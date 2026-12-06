@@ -31,6 +31,9 @@ concurrency:
   group: ${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: false
 
+env:
+  ANDROID_CMAKE_VERSION: "4.1.2"
+
 jobs:
   android:
     name: Android arm64 build and unit tests
@@ -100,7 +103,7 @@ jobs:
           "$SDKMANAGER" --install \
             "platforms;android-37.0" \
             "build-tools;37.0.0" \
-            "cmake;4.1.2" \
+            "cmake;${ANDROID_CMAKE_VERSION}" \
             "ndk;30.0.16248370"
           echo "ANDROID_NDK_HOME=$ANDROID_HOME/ndk/30.0.16248370" >> "$GITHUB_ENV"
           # AGP may resolve compileSdk 37 to android-37 or the
@@ -134,17 +137,19 @@ jobs:
           key: android-arm64-android-29-${{ env.NDK_VERSION }}-${{ hashFiles('contrib/ci/android/*') }}
       - name: Build Android arm64
         run: |
-          cmake -S build -B build-android -G Ninja \
+          cmake="$ANDROID_HOME/cmake/$ANDROID_CMAKE_VERSION/bin/cmake"
+          "$cmake" --version
+          "$cmake" -S build -B build-android -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DVCPKG_MANIFEST_DIR="$GITHUB_WORKSPACE/contrib/ci/android" \
             -DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/contrib/ci/android" \
             -DVCPKG_TARGET_TRIPLET=arm64-android \
-            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 \
+            -DANDROID_ABI=arm64-v8a -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DI2PD_BUILD_JNI=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
             -DI2PD_OPENSSL_EXPECT=OpenSSL
-          cmake --build build-android --parallel 2 --target i2pd_jni
+          "$cmake" --build build-android --parallel 2 --target i2pd_jni
           file build-android/libi2pd.so | grep 'ARM aarch64'
       - name: Android unit tests and Lint
         run: |
@@ -344,6 +349,7 @@ jobs:
         with:
           name: android-arm64-reports
           path: |
+            build-android/CMakeFiles/CMakeConfigureLog.yaml
             android/app/build/reports
             android/build/reports/java25
             android/app/build/test-results
@@ -581,7 +587,7 @@ jobs:
           "$SDKMANAGER" --install \
             "platforms;android-37.0" \
             "build-tools;37.0.0" \
-            "cmake;4.1.2" \
+            "cmake;${ANDROID_CMAKE_VERSION}" \
             "ndk;30.0.16248370" \
             "emulator" \
             "system-images;android-29;google_apis;x86_64" \
@@ -631,17 +637,19 @@ jobs:
         run: |
           # vcpkg names this architecture x64; Android's ABI is x86_64.
           # The overlay pins dependencies to the app's API 29 floor.
-          cmake -S build -B build-android-x86_64 -G Ninja \
+          cmake="$ANDROID_HOME/cmake/$ANDROID_CMAKE_VERSION/bin/cmake"
+          "$cmake" --version
+          "$cmake" -S build -B build-android-x86_64 -G Ninja \
             -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
             -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
             -DVCPKG_MANIFEST_DIR="$GITHUB_WORKSPACE/contrib/ci/android" \
             -DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/contrib/ci/android" \
             -DVCPKG_TARGET_TRIPLET=x64-android \
-            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
             -DI2PD_BUILD_JNI=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
             -DI2PD_OPENSSL_EXPECT=OpenSSL
-          cmake --build build-android-x86_64 --parallel 2 --target i2pd_jni
+          "$cmake" --build build-android-x86_64 --parallel 2 --target i2pd_jni
           file build-android-x86_64/libi2pd.so | grep 'x86-64'
       - name: Boot API 29 emulator
         timeout-minutes: 12
@@ -743,6 +751,7 @@ jobs:
         with:
           name: android-api29-ui-reports
           path: |
+            build-android-x86_64/CMakeFiles/CMakeConfigureLog.yaml
             android/app/build/reports
             android/app/build/outputs/androidTest-results
             android/app/build/test-results

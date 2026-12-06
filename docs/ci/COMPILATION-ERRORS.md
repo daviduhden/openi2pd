@@ -9,6 +9,16 @@ Tracks compile/configure/link failures reported by manual GitHub Actions.
 
 # Compilation error inventory
 
+## a3ef7b23: Android atomic probe fails during configuration
+
+[Run 47656150581](https://github.com/daviduhden/openi2pd/actions/runs/47656150581)
+found libatomic but failed the C++ atomic probe on both Android ABIs. The
+workflow used the host CMake from PATH, despite installing the CMake
+version pinned by Gradle. That run did not retain the configure log, so
+the precise compiler or linker diagnostic is unknown. The local workflow
+uses the SDK CMake and the same shared C++ runtime as Gradle for both
+native configurations, and uploads each configure log. Pending hosted CI.
+
 ## 4e6aed8d: executed configurations compile and link
 
 No new compile/link blocker appears in the latest ten workflows. Linux

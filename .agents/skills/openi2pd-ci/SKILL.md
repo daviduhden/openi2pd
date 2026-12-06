@@ -116,6 +116,9 @@ workflow, run `gh`, build or test.
 - Android signing downloads one exact same-run artifact by ID via
   `actions/download-artifact`. Keep digest mismatch fatal and verify the
   extracted `SHA256SUMS` before inspecting or signing the APK.
+- Invoke the SDK-pinned CMake by absolute path in both Android native lanes.
+  Match Gradle’s `c++_shared` setting and retain each lane’s CMake configure
+  log even when configuration fails before tests or APK creation.
 - The packaging containers are pinned to `alpine:3.24.4` and
   `debian:trixie`, matching the current stable branches. The Dockerfile
   builder and runtime stages use the same Alpine tag so the linked Boost,
