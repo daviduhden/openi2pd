@@ -46,7 +46,7 @@ grep -Fq 'targetCompatibility = JavaVersion.VERSION_25' "$app_gradle" ||
 grep -Fq 'languageVersion = JavaLanguageVersion.of(25)' "$app_gradle" ||
 	fail 'Java toolchain is not exact JDK 25'
 grep -Fq 'compileSdk 37' "$app_gradle" || fail 'compileSdk is not 37'
-grep -Fq "buildToolsVersion = '36.0.0'" "$app_gradle" || fail 'Build Tools pin is not 36.0.0'
+grep -Fq "buildToolsVersion = '37.0.0'" "$app_gradle" || fail 'Build Tools pin is not 37.0.0'
 grep -Fq 'targetSdk 37' "$app_gradle" || fail 'targetSdk is not 37'
 grep -Fq 'minSdk 29' "$app_gradle" || fail 'minSdk is not 29'
 grep -Fq '30.0.16248370' "$app_gradle" || fail 'NDK r30 LTS pin is missing'
@@ -60,8 +60,8 @@ grep -Fq 'org.gradle.jvmargs=-Xmx' "$properties" ||
 	fail 'Gradle daemon heap is not bounded'
 grep -Fq 'org.gradle.workers.max=' "$properties" ||
 	fail 'Gradle worker count is not bounded'
-grep -Fq 'version = "3.31.6"' "$app_gradle" ||
-	fail 'SDK CMake version pin is not 3.31.6'
+grep -Fq 'version = "4.1.2"' "$app_gradle" ||
+	fail 'SDK CMake version pin is not 4.1.2'
 # These settings are properties. Gradle 10 removes their generated
 # Groovy space and method assignment syntax.
 if grep -Eq '^[[:space:]]*(namespace|enable|universalApk|debugSymbolLevel|version|buildConfig|aidl|abortOnError|checkReleaseBuilds|textReport|xmlReport)([[:space:]]+[^=[:space:]]|[[:space:]]*\()' "$app_gradle"; then

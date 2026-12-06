@@ -592,7 +592,7 @@ sub crypto_tsan_errors {
     close $crypto_action_file;
     if ( defined $crypto_diagnostic ) {
         for my $required (
-            'OPENSSL_COMMIT: 2f4e3a5fec05394068cfa7379890ab552483a8a6',
+            'OPENSSL_COMMIT: e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39',
             'https://github.com/openssl/openssl.git',
 'test "$(git -C "$diagnostic/source" rev-parse HEAD)" = "$OPENSSL_COMMIT"',
 'patch_file="$GITHUB_WORKSPACE/.github/patches/openssl-tsan-compiler-macro.patch"',

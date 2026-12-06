@@ -904,7 +904,7 @@ sub crypto_workflow_fixtures {
     for my $boundary (
         [ '-fsanitize=thread',                        '-fsanitize=address' ],
         [ 'git apply --check "$patch_file"',          'true' ],
-        [ '2f4e3a5fec05394068cfa7379890ab552483a8a6', 'unpinned' ],
+        [ 'e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39', 'unpinned' ],
         [ '-DWITH_THREADSANITIZER=ON', '-DWITH_THREADSANITIZER=OFF' ],
         [
             '-DCMAKE_EXE_LINKER_FLAGS="-fsanitize=thread -Wl,--build-id=sha1"',

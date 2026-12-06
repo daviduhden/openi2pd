@@ -103,21 +103,25 @@ workflow, run `gh`, build or test.
   `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1),
   `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9`
   (v7.0.2), `actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`
-  (v6.1.0), `actions/setup-java@77dd5b2ce225ea11469928ac317850245a74ae78`
-  (v6.2.0), `msys2/setup-msys2@ec48f7c5447b3140e2b088413ae3a55687bccb6e`
-  (v2.33.0), and `vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3`
+  (v6.1.0), `actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880`
+  (v6.3.0), `msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c`
+  (v2.34.0), and `vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3`
   (v1.4.9). Resolve a replacement tag with
   `git ls-remote https://github.com/OWNER/REPO refs/tags/TAG`, review the
   upstream release notes, and change the SHA and comment together. Do not
   replace the manual-only OpenBSD/Windows images: `windows-2022` supplies
-  the documented Visual Studio 2022 generator, and Ubuntu 24.04 remains the
-  supported Homebrew host.
+  the documented Visual Studio 2022 generator. Use `ubuntu-latest` for
+  Linux hosts. The system OpenSSL floor job runs inside an Ubuntu 24.04
+  container to keep GCC 13, Clang 17 and system OpenSSL 3.0 available.
+- Android signing downloads one exact same-run artifact by ID via
+  `actions/download-artifact`. Keep digest mismatch fatal and verify the
+  extracted `SHA256SUMS` before inspecting or signing the APK.
 - The packaging containers are pinned to `alpine:3.24.4` and
   `debian:trixie`, matching the current stable branches. The Dockerfile
   builder and runtime stages use the same Alpine tag so the linked Boost,
   OpenSSL and zlib set is consistent. Android SDK components stay aligned
-  with `android/app/build.gradle`: `build-tools;36.0.0`,
-  `ndk;30.0.16248370`, and `cmake;3.31.6` are deliberate build inputs, not
+  with `android/app/build.gradle`: `build-tools;37.0.0`,
+  `ndk;30.0.16248370`, and `cmake;4.1.2` are deliberate build inputs, not
   independently upgradable workflow tools.
 - Do not add `continue-on-error`, ignore a failing test or suppress warnings to
   make a job green.
@@ -411,8 +415,8 @@ and termination stack still do not identify the failing initializer.
   MSVC build and CTest expression. A passing selected suite is not evidence
   that assertions evaluated unless that source contract is exercised.
 
-- `crypto-tsan.yml` isolates the OpenSSL 4.1.0 commit
-  `2f4e3a5fec05394068cfa7379890ab552483a8a6` for crypto race diagnosis.
+- `crypto-tsan.yml` isolates the OpenSSL 4.1.1 commit
+  `e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39` for crypto race diagnosis.
   Its library and providers use the same Clang TSan as the focused project
   regression, with assembly disabled and explicit library paths. All
   dependency builds/installations stay in RUNNER_TEMP; upstream Make is

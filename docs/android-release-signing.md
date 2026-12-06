@@ -16,7 +16,7 @@ version code before offering an update.
 
 Publish the reviewed workflow on `main`, then dispatch `Android` with
 `sign_release=true`. The build uses Java/JDK 25, Gradle 9.8.1, AGP
-9.4.1, SDK 37, Build Tools 36.0.0, NDK 30.0.16248370 and CMake 3.31.6.
+9.4.1, SDK 37, Build Tools 37.0.0, NDK 30.0.16248370 and CMake 4.1.2.
 The signed distribution lane selects the existing arm64 APK, including
 `libi2pd.so` and `libc++_shared.so`. The x86_64 emulator lane keeps
 its existing opt-in and test signing. Gradle keeps the existing per-ABI

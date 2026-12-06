@@ -15,7 +15,7 @@ runs:
     - id: build
       shell: bash
       env:
-        OPENSSL_COMMIT: 2f4e3a5fec05394068cfa7379890ab552483a8a6
+        OPENSSL_COMMIT: e6d19b7ea82019f3b12f1dc6c291e4d7bda36e39
         TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1
       run: |
         set -euo pipefail

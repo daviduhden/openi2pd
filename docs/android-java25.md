@@ -78,7 +78,7 @@ recorded in `docs/android-modernization.md` and the manual Android CI lane.
 | D8/R8 (verification) | AGP 9.4.1-selected; **no repository pin** | historical standalone probe used R8 9.4.28, but that jar is not the artifact AGP resolves and is not covered by CI |
 | Kotlin | **disabled** (AGP 9.4.1 resolves Kotlin 2.2.10) | module DSL `enableKotlin = false`; the version claim is a resolved-metadata observation, not a bundled JDK/ART fact |
 | compileSdk / targetSdk | **37** | unchanged in `android/app/build.gradle` |
-| SDK Build Tools | **36.0.0** | AGP 9.4 default; CI installs it explicitly |
+| SDK Build Tools | **37.0.0** | Explicit Gradle pin; CI installs it |
 | minSdk | **29** | Android 10 minimum; raised from 24 |
 | NDK | **30.0.16248370** (overridable) | r30 LTS; C++23 JNI build |
 | Device runtime | ART, API 29+ | no JVM/JDK in the APK |

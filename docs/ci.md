@@ -399,8 +399,8 @@ after reviewing and validating a refreshed build.
 ### Distribution compiler compatibility
 
 The Linux workflow accepts linux_floor_toolchains on manual dispatch.
-The two Ubuntu 24.04 jobs exercise GCC 13 and Clang 17 with the system
-OpenSSL 3.0 series. Clang uses the installed GCC 13 standard library,
+The two jobs run on `ubuntu-latest` using an Ubuntu 24.04 container and
+exercise GCC 13 and Clang 17 with the system OpenSSL 3.0 series. Clang uses the installed GCC 13 standard library,
 so the compiler and standard library choices are explicit. Both jobs
 record installed package versions, build logs and CTest JUnit. Ubuntu
 security updates remain enabled. The exact OpenSSL 3.0.2 floor, native

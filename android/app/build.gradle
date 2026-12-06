@@ -60,9 +60,9 @@ android {
     // getifaddrs at the API 29 baseline. ndkVersion belongs to the
     // Android extension, not DefaultConfig.
     ndkVersion = project.findProperty("i2pd.ndkVersion") ?: "30.0.16248370"
-    // AGP 9.4's supported default; CI installs this exact package
+    // CI installs this explicit Build Tools version
     // rather than relying on an SDK-manager side effect.
-    buildToolsVersion = '36.0.0'
+    buildToolsVersion = '37.0.0'
 
     // Keep resource packaging aligned with per-app locale metadata and
     // values/, values-es/, values-ru/ and
@@ -134,7 +134,7 @@ android {
             // The SDK CMake package is explicit: the project requires
             // 3.24+ and must not silently fall back to the older
             // bundled default.
-            version = "3.31.6"
+            version = "4.1.2"
             path "src/main/cpp/CMakeLists.txt"
         }
     }

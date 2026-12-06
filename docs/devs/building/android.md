@@ -17,7 +17,7 @@ use a Git submodule and it does not contain a second copy of the router.
 
 - OpenJDK 25 (Gradle JVM may be newer; the Java toolchain is exact 25)
 - Gradle 9.8.1 and AGP 9.4.1 (the wrapper is pinned)
-- Android SDK platform 37, Build Tools 36.0.0 (AGP 9.4 default), CMake 3.31.6
+- Android SDK platform 37, Build Tools 37.0.0 (explicit pin), CMake 4.1.2
   (pinned in Gradle) and NDK r30 LTS (`30.0.16248370` or newer)
 - Boost, OpenSSL/LibreSSL, zlib and MiniUPnPc 2.2.6+ built for the selected
   Android ABI with the **c++_shared** STL, findable by CMake (for example a

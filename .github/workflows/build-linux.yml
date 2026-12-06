@@ -31,7 +31,8 @@ jobs:
   system-openssl-floor:
     name: ${{ matrix.compiler }} and system OpenSSL 3.0
     if: ${{ inputs.linux_floor_toolchains }}
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
+    container: ubuntu:24.04@sha256:168a88cc61bdd95c8f871e3903d4e0a525e340c2b28a70dadd6d1503ecc7c391
     timeout-minutes: 90
     strategy:
       fail-fast: false
@@ -40,6 +41,8 @@ jobs:
     env:
       FLOOR_COMPILER: ${{ matrix.compiler }}
     steps:
+      - name: Install Git for checkout
+        run: apt-get update && apt-get install -y --no-install-recommends git ca-certificates
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
@@ -51,8 +54,8 @@ jobs:
             libboost-url1.83-dev libboost-container1.83-dev libncurses-dev
             libminiupnpc-dev zlib1g-dev)
           if [[ "$FLOOR_COMPILER" == clang-17 ]]; then packages+=(clang-17); fi
-          sudo apt-get -o APT::Update::Error-Mode=any update
-          sudo apt-get install -y --no-install-recommends -- "${packages[@]}"
+          apt-get -o APT::Update::Error-Mode=any update
+          apt-get install -y --no-install-recommends -- "${packages[@]}"
           dpkg-query -W -f='${Package}\t${Version}\n' "${packages[@]}" > floor-packages.tsv
       - name: Build and test the distribution toolchain
         shell: bash
@@ -101,7 +104,7 @@ jobs:
 
   install-components:
     name: Install components and consumer package
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
@@ -203,7 +206,7 @@ jobs:
 
   interop:
     name: I2P Java interoperability
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1

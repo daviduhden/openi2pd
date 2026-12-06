@@ -19,7 +19,7 @@ concurrency:
 jobs:
   crypto-tsan:
     name: Instrumented OpenSSL TSan diagnostic
-    runs-on: ubuntu-24.04
+    runs-on: ubuntu-latest
     timeout-minutes: 60
     env:
       TSAN_OPTIONS: halt_on_error=1:second_deadlock_stack=1

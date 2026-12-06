@@ -1,7 +1,7 @@
 OpenSSL diagnostic-only compiler macro guard.
 Derived from OpenSSL commit f99bbcd5afff69840f2bfed92458cd5ac092cf91.
 The upstream source retains its Apache-2.0 license and attribution.
-Only this hunk is applied to pinned OpenSSL 4.1.0 diagnostic sources.
+Only this hunk is applied to pinned OpenSSL 4.1.1 diagnostic sources.
 
 Index: include/internal/threads_common.h
 ===================================================================
