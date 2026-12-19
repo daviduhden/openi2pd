@@ -29,8 +29,11 @@ not dispatch, compile, run CTest, invoke sanitizers/fuzzers or call
 
 - `.github/workflows/build-linux.yml`, `build-android.yml`,
   `validation.yml`, `build-linux-openssl3.yml`, `build-linux-openssl4.yml`,
-  `build-openbsd.yml`, `build-windows.yml`, `packaging.yml`; the local
-  composite actions under `.github/actions/`.
+  `build-openbsd.yml`, `build-windows.yml`, `packaging.yml`,
+  `agent-maintenance.yml`, `crypto-tsan.yml` and `security.yml`; the local
+  composite actions under `.github/actions/`; `.github/dependabot.yml`,
+  `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml` and
+  `docs/security/github-security.md`.
 - `tests/CMakeLists.txt` as a read-only input for registration/labels;
   `openi2pd-build` owns CMake-side edits. Also inspect `tests/fuzz/`,
   `tests/check-*.cmake`, `.agents/skills/README.md`, `tools/*test*.cmake`,
@@ -102,9 +105,12 @@ workflow, run `gh`, build or test.
   `persist-credentials: false` on checkout. The reviewed pins are
   `actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1` (v7.0.1),
   `actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9`
-  (v7.0.2), `actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`
+  (v7.0.2), `actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333`
+  (v8.0.2), `actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9`
   (v6.1.0), `actions/setup-java@d1374f8ac74474200d16ef8ecee22c7ae7a51880`
-  (v6.3.0), `msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c`
+  (v6.3.0), `actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec`
+  (v5.0.1), `cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18`
+  (v7.0.0), `msys2/setup-msys2@3c51bf698df1e37b2261f53cb67797b97761185c`
   (v2.34.0), and `vmactions/openbsd-vm@f1ca8bc8ecc5b6ef7218e5b914836e067e1546d3`
   (v1.4.9). Resolve a replacement tag with
   `git ls-remote https://github.com/OWNER/REPO refs/tags/TAG`, review the
@@ -130,9 +136,40 @@ workflow, run `gh`, build or test.
   make a job green.
 - Never interpolate a `workflow_dispatch` input directly into a `run:` block.
   Pass it through `env:` and validate its shape first; the fuzz lane accepts
-  only digits in `FUZZ_SECONDS`.
-- `zizmor` 1.32.0 must report zero findings in regular, pedantic and auditor
-  modes. Current justified exceptions are all inline and rule-specific:
+  only digits in `FUZZ_SECONDS`, and the OpenBSD VM receives
+  `STRICT_WARNINGS` through `envs:` and checks `ON|OFF`.
+- `security.yml` is the manual dependency-review lane. It accepts required
+  `base_ref` and `head_ref` inputs, pins `actions/dependency-review-action`,
+  sets `license-check: false` because the project defines no license policy,
+  and must keep `fail-on-severity: high`. Do not add `pull_request`, `push`,
+  or `schedule` triggers to it; dispatch it with `gh workflow run "Security"`
+  on a published revision after the workflow exists on the default branch.
+- `.github/dependabot.yml` configures version updates only, for the present
+  `github-actions`, `gradle`, `docker`, and `vcpkg` surfaces. Dependabot
+  alerts and security updates are separate repository settings. Version
+  updates do not receive automatic CI because all workflows are manual; do
+  not add broad `ignore` rules. Keep the vcpkg manifest `builtin-baseline`,
+  the `VCPKG_COMMIT` env pin and both checkout steps synchronized. CMake
+  system libraries, packaging manifests, and Android SDK/NDK/CMake versions
+  are manual maintenance inputs.
+- CodeQL default setup is currently configured remotely; do not add an
+  advanced `.github/workflows/codeql.yml` or CodeQL SARIF upload while it is
+  active because GitHub treats default and advanced setup as incompatible.
+  Any switch to a manual-only CodeQL workflow requires disabling default
+  setup as an administrator, explicit build commands for C++/Android, and
+  updates to the workflow checker and CI skill first.
+- Private vulnerability reporting is the supported security channel and is
+  linked from `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, and
+  the documentation entry points. Keep ordinary issues enabled; never put
+  security report details or secrets into a public issue or workflow log.
+  Repository secret scanning, push protection, Dependabot alerts/security
+  updates, and the release environment are administrator-visible settings;
+  verify them read-only with `gh api` rather than assuming a local file
+  enabled them.
+- `zizmor` must report zero findings in regular, pedantic and auditor modes
+  (validated locally with 1.33.1 on 2026-12-19; the earlier 1.32.0 checkpoint
+  was also clean). Current justified exceptions are all inline and
+  rule-specific:
   `self-repository` on `uses: ./.github/actions/*` because actionlint 1.7.12
   rejects GitHub's `$/` syntax; `github-env` on the Homebrew composite action
   because it writes only validated formula/prefix values from a manual
@@ -267,6 +304,13 @@ and termination stack still do not identify the failing initializer.
   CTest is hidden by a shared compile blocker. Classify older-Boost package
   successes separately from modern-header regression builds and preserve
   missing test images as phase gaps, not sanitizer or startup evidence.
+
+- The same skills-static lane runs `tests/check-security-integration.cmake`
+  for the security policy, private reporting, Dependabot, manual
+  dependency-review workflow and secret-ignore contracts. It is a source
+  check only; it does not prove remote repository settings or execute the
+  dependency review action. Keep `.github/workflows/security.yml` manual-only
+  with explicit `base_ref`/`head_ref` inputs and `license-check: false`.
 
 
 - The nonce-free Windows loader probe may retain code disassembly around
@@ -693,6 +737,19 @@ and termination stack still do not identify the failing initializer.
   (`netDb/...`), not an unowned root-level file that dpkg may prune with an
   empty package-owned directory.
 
+- GitHub security integration decisions (2026-12-19, static): CodeQL default
+  setup is active remotely and is incompatible with an advanced workflow, so
+  no CodeQL workflow or SARIF upload is added while it remains configured;
+  switching requires an admin change plus a manual-only buildable workflow.
+  Dependency review is exposed only through manual `security.yml` because
+  automatic pull-request triggers violate the repository policy. Dependabot
+  version updates cover only present ecosystems and receive no automatic CI;
+  the vcpkg baseline must move with `VCPKG_COMMIT` and both checkout steps.
+  Remote settings (PVR, alerts, secret scanning, push protection, rulesets,
+  environment protection) are verified read-only and reported as pending
+  admin actions, not enabled by local files. `security-integration-static`
+  checks the file-level contracts; remote validation remains pending.
+
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic
@@ -702,6 +759,8 @@ and termination stack still do not identify the failing initializer.
   act on GitHub without explicit coordinator authorization.
 - Do not add `push`, `pull_request`, `schedule`, `repository_dispatch` or
   `workflow_call` triggers. Keep `workflow_dispatch` as the only trigger.
+  This includes CodeQL and dependency-review workflows; use explicit manual
+  inputs instead of automatic pull-request triggers.
 - Do not hide a failure by deleting a test, weakening an assertion or
   suppressing warnings.
 - Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.

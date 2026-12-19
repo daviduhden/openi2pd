@@ -3366,3 +3366,39 @@ Check every independently configured build tree when auditing strict
 compiler options. A wrapper may configure a second cache even within
 the same successful job. Retain the secondary transcript and verify
 that removing its flag alone fails the source contract.
+
+## GitHub security integration (2026-12-19, static)
+
+The repository keeps all repository-owned GitHub Actions workflows
+`workflow_dispatch`-only, including manual `security.yml` dependency review.
+GitHub-managed services are distinct from workflow files: `dependabot.yml`
+configures version updates only, while alerts, security updates, secret
+scanning, push protection, private vulnerability reporting, CodeQL default
+setup, repository rulesets and environment protection are administrator-visible
+settings. Do not assume a local file enables a remote feature; verify with
+read-only `gh api` calls and report admin-only changes as pending. Never add
+automatic `push`, `pull_request` or `schedule` triggers for dependency review
+or CodeQL. CodeQL default setup is currently configured remotely and is
+mutually incompatible with an advanced CodeQL workflow; do not add one until
+an administrator deliberately switches setup types.
+
+Security policy lives in `.github/SECURITY.md`; GitHub Private Vulnerability
+Reporting is the preferred channel and public issues must not carry
+vulnerability details. Do not invent email addresses, deadlines, bounties,
+maintained versions or SLA commitments. Maintainer advisory/CVE handling and
+secret handling are documented in `docs/security/vulnerability-management.md`;
+remote settings and coverage are documented in `docs/security/github-security.md`.
+Keep `.github/ISSUE_TEMPLATE/config.yml`, README/CONTRIBUTING entry points and
+the docs navigation coherent. Dependabot covers only present supported
+ecosystems (`github-actions`, `gradle`, `docker`, `vcpkg`); no artificial C++
+manifest is created, and the vcpkg baseline, `VCPKG_COMMIT` env pin and both
+Android checkout steps must be updated together. Dependabot PRs receive no
+automatic CI and require manual dispatch on the published revision.
+
+Local secret hygiene uses `.gitignore`/`.dockerignore` patterns for keys,
+keystores, backups and environment files; preserve tracked public `.crt`
+trust anchors. Never log, commit or request real secrets in reports, fixtures
+or CI artifacts. `tests/check-security-integration.cmake` (manual static lane)
+pins policy, reporting, Dependabot, workflow and ignore contracts. Keep the
+CI and documentation skills synchronized; track remote validation as pending,
+not validated, until the published revision is manually checked.

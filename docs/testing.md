@@ -425,6 +425,9 @@ The Java 2.13.0 static-interoperability and 2026-10-20 parity regressions are:
   phony-hop add/remove transitions without a router or tunnel pool.
 - `test-runnableservice-lifecycle.cpp` — self-stop from a posted handler and a
   bounded lifecycle without self-join; TSan/restart stress remains pending.
+- `security-integration-static` — compile-free checks for `.github/SECURITY.md`,
+  private vulnerability reporting entry points, Dependabot ecosystem coverage,
+  the manual dependency-review workflow and local secret-ignore patterns.
 - `packaging-static` — compile-free checks for POSIX make semantics, install
   development components, Ninja/OpenSSL guards, RPM generator/certificate
   metadata, static-package paths and Docker runtime dependencies.

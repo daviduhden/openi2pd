@@ -21,10 +21,20 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 | `build-openbsd.yml` | OpenBSD | LibreSSL build, full CTest, platform tests |
 | `build-windows.yml` | MSYS2/Clang64, MSVC | full Windows graph/CTest; TUI/API/install |
 | `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts; seven-manager Service staging; static Debian/RPM-style package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge |
+| `security.yml` | dependency-review (manual range) | explicit `base_ref`/`head_ref` dependency review; high-severity threshold; no license policy; no automatic pull-request trigger |
 
 Build/test/package workflows use `workflow_dispatch`; the compile-free
 agent-maintenance gate is a manual workflow. Actions are
-SHA-pinned and checkout credentials are not persisted.
+SHA-pinned and checkout credentials are not persisted. `.github/dependabot.yml`
+controls version updates for `github-actions`, `gradle`, `docker`, and `vcpkg`;
+alerts and security updates are separate repository settings. Dependabot
+version-update PRs have no automatic CI and require manual workflow dispatch
+on the published revision. CodeQL default setup is remote-managed; do not add
+an advanced CodeQL workflow while it is configured. Security reporting uses
+`.github/SECURITY.md` and GitHub Private Vulnerability Reporting; maintainer
+procedures and administrator actions are in
+[`../docs/security/github-security.md`](../../../../docs/security/github-security.md)
+and [`../docs/security/vulnerability-management.md`](../../../../docs/security/vulnerability-management.md).
 
 The interop job verifies the current Java 2.14.0 reference separately from
 historical 2.13.0 fixture provenance. Use `I2P_JAVA_REFERENCE` for the current

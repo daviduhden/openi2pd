@@ -26,7 +26,13 @@ Do not convert “source exists” into “validated”.
 
 - Relative link resolves from the current document directory.
 - Anchor matches the current heading text.
-- `docs/mkdocs.yml` navigation includes new pages.
+- `docs/mkdocs.yml` navigation includes new pages. Security policy links from
+  `.github/SECURITY.md` or issue configuration use explicit repository URLs
+  because the docs link checker only scans `docs/`.
+- Security reporting changes preserve `.github/SECURITY.md`,
+  `.github/ISSUE_TEMPLATE/config.yml`, `docs/security/vulnerability-management.md`
+  and `docs/security/github-security.md` together; do not invent contacts,
+  deadlines, bounties, or release commitments.
 - No duplicate normative paragraph that will drift; link to the canonical doc.
 - No stale “pending” statement contradicted by a later verified result.
 - Man pages and `--help` output stay consistent.

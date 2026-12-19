@@ -34,6 +34,9 @@ permanent policy; do not copy it wholesale into docs or skills.
 - `assets/branding/colors.md` and the SVG masters; do not redesign the mark.
 - `docs/mkdocs.yml`, `man/*.1`, `README.md`, `AGENTS.md`. Documentation owns man-page
   *content*; `openi2pd-packaging` owns install manifests and service files.
+- `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`,
+  `docs/security/vulnerability-management.md` and
+  `docs/security/github-security.md` for reporting or disclosure changes.
 - The current status vocabulary and task IDs in `TODO.md`; the historical
   chronology in `PROGRESS.md`; the workstreams in `ROADMAP.md`.
 
@@ -113,7 +116,18 @@ branding validators or a build.
 - Keep SVG masters real vector geometry; no embedded PNG, runtime font
   dependency or automatic pixel tracing.
 - Use relative links that resolve from the document's directory. Update anchors
-  when a heading changes.
+  when a heading changes. `.github/SECURITY.md` and issue/configuration files
+  outside `docs/` are not visited by `check-doc-links.pl`; use explicit
+  repository URLs there and keep the docs pages in `docs/mkdocs.yml`.
+- The security policy lives at `.github/SECURITY.md` and uses GitHub Private
+  Vulnerability Reporting as the only reporting channel. Do not invent an
+  email address, response deadline, bounty, support window, or maintained
+  version that the repository does not state. Keep supported versions tied to
+  `libi2pd/version.h`/`ChangeLog` and update them with a release decision.
+  Maintainer advisory/CVE steps and secret handling live in
+  `docs/security/vulnerability-management.md`; remote-only GitHub settings
+  and their read-only verification live in `docs/security/github-security.md`.
+  Do not promise remote validation from a local configuration file.
 - Distinguish implemented-by-static-analysis, pending CI compilation, pending
   CI tests and validated-by-CI. Never claim dynamic evidence that does not
   exist.
@@ -197,9 +211,11 @@ branding validators or a build.
   document's declared license. UI localization is owned by `openi2pd-i18n` and
   does not translate docs.
   do not add HTML/JS/web assets or duplicate AGENTS policy.
-- `check-doc-links.pl`, `check-doc-nav.pl`, `agent-skills-static` and
-  `language-modernization-static` are the relevant compile-free checks; the
-  latter two pin exact phrases and can break on cosmetic rewording.
+- `check-doc-links.pl`, `check-doc-nav.pl`, `agent-skills-static`,
+  `language-modernization-static` and `security-integration-static` are the
+  relevant compile-free checks; the latter two pin exact phrases and can break
+  on cosmetic rewording. `security-integration-static` also requires the CI
+  docs and CI skill reference to mention the manual `security.yml` lane.
 - Link/nav/branding and CI validation remain pending manual Linux runs.
 
 - Licensing is unified for project-authored docs: project code and documentation are
@@ -240,6 +256,17 @@ branding validators or a build.
   Shepherd file can trip a forbidden-wait-loop rule; reword the comment,
   never weaken the checker. Run the owning compile-free checker after a
   comment pass.
+
+- Security policy and vulnerability management (2026-12-19, static): the
+  public policy is `.github/SECURITY.md` using GitHub Private Vulnerability
+  Reporting; maintainer advisory/CVE and secret-handling procedures are in
+  `docs/security/vulnerability-management.md`, and the dated GitHub feature
+  audit plus admin-only actions are in `docs/security/github-security.md`.
+  `.github` links are not covered by `check-doc-links.pl`, so use explicit
+  repository URLs there. Do not invent contact addresses, deadlines, bounties,
+  or supported versions beyond `libi2pd/version.h`/`ChangeLog`. The compile-free
+  `security-integration-static` contract checks the linked files and docs
+  navigation; remote GitHub settings remain pending administrator validation.
 
 ## Do not
 

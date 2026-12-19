@@ -50,6 +50,13 @@ for unrelated jobs:
   bounded libFuzzer smoke pass. `check-workflows.pl` requires each job to
   stay in its owning workflow and refuses a reintroduced aggregate
   `build.yml` or `fuzz.yml`.
+- `security.yml` is a manual-only dependency review over explicit `base_ref`
+  and `head_ref` inputs. It uses `actions/dependency-review-action` with
+  `fail-on-severity: high` and `license-check: false` because the project has
+  no license policy; it deliberately has no pull-request trigger. Dependabot
+  alerts, security updates, private vulnerability reporting, CodeQL default
+  setup and administrator-only repository settings are documented in
+  [GitHub security integration](security/github-security.md).
 
 `validation.yml` always generates C++ API HTML with `docs/Doxyfile.source`;
 Android Javadoc runs with the Android lane, which already provides the debug
@@ -97,6 +104,12 @@ propagation and upload; no missing test binary is interpreted as a clean run.
 - All third-party actions are pinned to commit SHAs with a version comment.
 - Every `actions/checkout` uses `persist-credentials: false`, preventing the
   job token from being left in the workspace for later steps/artifacts.
+- Dispatch inputs pass through typed environment values and shell validation
+  rather than direct template expansion in `run:` blocks; the OpenBSD strict
+  warning input follows this rule. Artifact uploads keep short retention,
+  cache keys include toolchain pins, and the fuzzer step summary never embeds
+  raw crash stderr. `security-integration-static` checks the policy, private
+  reporting, Dependabot, manual security workflow and secret-hygiene files.
 - Workflow files start with `---` and pass `yamllint`.
 - `.yamllint.yml` allows the `on` key used by GitHub Actions and a bounded
   line length for long shell commands.
@@ -207,6 +220,7 @@ gh workflow run "Linux OpenSSL 4.x" --ref main
 gh workflow run "Linux" --ref main
 gh workflow run "Android" --ref main
 gh workflow run "Validation" --ref main
+gh workflow run "Security" --ref main -f base_ref=main -f head_ref=<reviewed-ref-or-sha>
 gh workflow run "Windows" --ref main
 gh workflow run "OpenBSD" --ref main
 gh run watch <run-id> --compact --exit-status
@@ -216,8 +230,9 @@ gh run view <run-id> --log > /tmp/openi2pd-ci.log
 The workflows are published on `main`; dispatches always run the remote
 revision, never the local uncommitted worktree.
 
-At the 2026-11-07 zizmor 1.32.0 checkpoint, regular, pedantic and auditor
-modes report no findings. The only auditor-level items are inline,
+At the 2026-12-19 local static checkpoint, `zizmor` 1.33.1 reports no findings
+in regular, pedantic and auditor modes; the earlier 2026-11-07 1.32.0
+checkpoint was also clean. The only auditor-level items are inline,
 rule-specific and justified: `self-repository` for the eight local
 `./.github/actions/*` calls that actionlint 1.7.12 cannot express with
 GitHub's `$/` syntax; `github-env` for the Homebrew composite action, which

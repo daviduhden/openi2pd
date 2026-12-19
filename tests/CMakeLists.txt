@@ -613,6 +613,16 @@ set_tests_properties(upstream-pins-static PROPERTIES
   LABELS "ci;docs;static"
   TIMEOUT 30)
 
+# Compile-free GitHub security integration contract. It reads only the
+# policy, issue config, Dependabot/workflow metadata and ignore files.
+add_test(NAME security-integration-static
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPROJECT_ROOT=${PROJECT_ROOT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-security-integration.cmake")
+set_tests_properties(security-integration-static PROPERTIES
+  LABELS "ci;security;docs;static"
+  TIMEOUT 30)
+
 # Tool inventory and documentation/packaging parity, without compiling
 # or running any tool.
 add_test(NAME tools-inventory-static

@@ -106,6 +106,8 @@ jobs:
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-tools-inventory.cmake
       - name: Validate legal metadata without compiling
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-legal-metadata.cmake
+      - name: Validate security integration without compiling
+        run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-security-integration.cmake
       - name: Validate upstream pins without compiling
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-upstream-pins.cmake
       - name: Validate service definitions without compiling
