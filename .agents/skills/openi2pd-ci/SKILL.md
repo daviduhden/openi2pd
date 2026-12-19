@@ -750,8 +750,11 @@ and termination stack still do not identify the failing initializer.
   also exports a manual SPDX SBOM through the asynchronous generate/fetch
   report API; the synchronous endpoint is deprecated. Dependabot version
   updates cover only present ecosystems and receive no automatic CI; the
-  vcpkg baseline must move with `VCPKG_COMMIT` and both checkout steps.
-  Actions SHA pinning and a minimal main ruleset blocking deletion and
+  vcpkg baseline must move with `VCPKG_COMMIT` and both checkout steps. When
+  a Dependabot baseline PR is merged externally, synchronize `VCPKG_COMMIT`
+  in `build-android.yml` before dispatching manual validation; the
+  security-integration static contract rejects a mismatch. Actions SHA
+  pinning and a minimal main ruleset blocking deletion and
   non-fast-forward updates are enabled remotely. Optional secret-scanning
   non-provider patterns and validity checks remain disabled because the
   repository API update did not change plan-gated state. PVR, alerts, secret

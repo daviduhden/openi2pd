@@ -33,7 +33,7 @@ concurrency:
 
 env:
   ANDROID_CMAKE_VERSION: "4.1.2"
-  VCPKG_COMMIT: "bf19794383e8fb95eba5aa553235bc8ec2271688"
+  VCPKG_COMMIT: "9eec002df1cd109f8f104cd966a763daf9751489"
 
 jobs:
   android:

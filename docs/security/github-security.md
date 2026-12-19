@@ -76,7 +76,7 @@ coverage is not claimed.
 | Private Vulnerability Reporting | Enabled (`{"enabled":true}`) | No action; linked from policy and issue config. |
 | Dependabot alerts | Enabled (`GET /vulnerability-alerts` returned 204) | No action. |
 | Dependabot security updates | Enabled in repository `security_and_analysis` | No action. |
-| Dependabot version updates | Active; update jobs succeeded and opened PRs for Gradle Wrapper, Alpine and vcpkg baseline | Review and validate each PR manually; update the vcpkg `VCPKG_COMMIT` pin with its baseline PR. |
+| Dependabot version updates | Active; update jobs succeeded and the initial Gradle Wrapper, Alpine and vcpkg baseline PRs were merged | Run manual CI on the merged revision; the vcpkg `VCPKG_COMMIT` pin has been synchronized with the merged baseline. |
 | Secret scanning | Enabled | No action. |
 | Push protection | Enabled | No action. |
 | Secret scanning non-provider patterns | Disabled; repository API update did not change the state | No action; enable through the UI only if the plan provides it. |
@@ -267,9 +267,11 @@ follow-up is listed after them.
 
 ### Remaining follow-up
 
-1. **Review the open Dependabot pull requests.** Validate the Gradle Wrapper
-   and Alpine updates manually before merging. The vcpkg baseline update must
-   also update `VCPKG_COMMIT` in `.github/workflows/build-android.yml`.
+1. **Validate the merged Dependabot updates manually.** Run the affected
+   manual Android, Container and Packaging workflows on the merged revision.
+   The vcpkg baseline update required and received a synchronized
+   `VCPKG_COMMIT` change in `.github/workflows/build-android.yml`; every future
+   baseline update must do the same.
 2. **Dispatch the manual Security workflow** after publication to validate
    dependency review and the new SPDX SBOM export job:
    ```sh

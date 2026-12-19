@@ -9249,6 +9249,10 @@ independent manual SPDX SBOM export job using the asynchronous
 validation, `SHA256SUMS` and a seven-day artifact. Updated
 `tests/check-security-integration.cmake`, `docs/security/github-security.md`,
 `docs/ci.md`, `AGENTS.md`, CI skills/index and tracking. Local static checks
-passed before commit; manual workflow dispatch results are recorded in the
-task report rather than inferred from repository configuration. No advisory
-or CVE was published.
+passed before commit; the Security workflow and Agent Knowledge Validation
+succeeded on the published security commit, while the remaining manual
+workflows were dispatched and were still in progress at the time of the
+report. After the initial Dependabot PRs were merged remotely, the vcpkg
+baseline changed and its `VCPKG_COMMIT` pin in `build-android.yml` was
+synchronized in a follow-up; manual validation on the merged revision
+remains pending. No advisory or CVE was published.

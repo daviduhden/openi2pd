@@ -54,6 +54,9 @@ for unrelated jobs:
   and `head_ref` inputs. It uses `actions/dependency-review-action` with
   `fail-on-severity: high` and `license-check: false` because the project has
   no license policy; it deliberately has no pull-request trigger. Its
+  independent `sbom` job exports an SPDX 2.3 SBOM from the dependency graph;
+  the synchronous SBOM endpoint is deprecated, so keep the asynchronous
+  `generate-report`/`sbom_url` flow. The
   independent `sbom` job exports the Dependency Graph SBOM through the
   asynchronous `generate-report`/`fetch-report` API, validates SPDX 2.3 JSON,
   writes `SHA256SUMS` and uploads a seven-day artifact. Dependabot alerts,
