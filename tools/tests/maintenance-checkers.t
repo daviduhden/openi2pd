@@ -891,17 +891,17 @@ sub openbsd_workflow_fixtures {
         [
             q{envs: 'STRICT_WARNINGS'},
             q{envs: ''},
-            qr/OpenBSD failure copyback missing: prepare envs: 'STRICT_WARNINGS'/x
+            q{OpenBSD failure copyback missing: prepare envs: 'STRICT_WARNINGS'}
         ],
         [
             q{-DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS"},
             q{-DI2PD_WARNINGS_AS_ERRORS=OFF},
-            qr/OpenBSD failure copyback missing: build -DI2PD_WARNINGS_AS_ERRORS/x
+            q{OpenBSD failure copyback missing: build -DI2PD_WARNINGS_AS_ERRORS}
         ],
         [
             q{-DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS"},
             q{-DI2PD_WARNINGS_AS_ERRORS=${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}},
-            qr/OpenBSD build must not interpolate inputs directly in run/x
+            q{OpenBSD build must not interpolate inputs directly in run}
         ]
       )
     {
@@ -913,7 +913,7 @@ sub openbsd_workflow_fixtures {
         ( $code, $out ) = run_checker($checker);
         is( $code, 1,
             'OpenBSD strict-warning input retains env and validation bounds' );
-        like( $out, $diagnostic, 'OpenBSD strict-warning diagnostic' );
+        like( $out, qr/\Q$diagnostic\E/x, 'OpenBSD strict-warning diagnostic' );
     }
     write_file( $openbsd, $openbsd_source );
     return;
