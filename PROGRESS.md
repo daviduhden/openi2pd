@@ -9254,5 +9254,8 @@ succeeded on the published security commit, while the remaining manual
 workflows were dispatched and were still in progress at the time of the
 report. After the initial Dependabot PRs were merged remotely, the vcpkg
 baseline changed and its `VCPKG_COMMIT` pin in `build-android.yml` was
-synchronized in a follow-up; manual validation on the merged revision
-remains pending. No advisory or CVE was published.
+synchronized in a follow-up. The merged Gradle wrapper 9.9.4 also required
+aligning the static wrapper guard in `android/tools/java25-probe/check-config.sh`
+and current toolchain references; the earlier Android run failed on the stale
+9.8.1 assertion. Manual validation on the merged revision remains pending.
+No advisory or CVE was published.

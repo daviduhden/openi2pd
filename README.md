@@ -65,7 +65,7 @@ manuals offline. See the [Windows manual build guide](docs/build-system.md).
 Android app sources are integrated under [android](android/). The app builds
 the in-tree router through CMake/JNI; it no longer depends on a Git submodule or
 an external i2pd checkout. Development requires OpenJDK 25+, Java 25
-source/target, Gradle 9.8.1, AGP 9.4.1, SDK 37 and NDK r30 LTS+. See
+source/target, Gradle 9.9.4, AGP 9.4.1, SDK 37 and NDK r30 LTS+. See
 [android/README.md](android/README.md)
 and [docs/android-java25.md](docs/android-java25.md).
 

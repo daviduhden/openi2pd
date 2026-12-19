@@ -24,7 +24,7 @@ environment.**
 |---|---|---|
 | Gradle JVM / compiler | **OpenJDK 25** | Gradle JVM >=25; Java toolchain exact 25 |
 | Java source/target | **25 / 25** | class-file major 69; not a JDK in the APK |
-| Gradle | 9.8.1 | checksum pinned |
+| Gradle | 9.9.4 | checksum pinned |
 | Android Gradle Plugin | 9.4.1 | compileSdk 37 |
 | compileSdk / targetSdk | 37 | |
 | minSdk | 29 | Android 10 minimum; pre-29 compatibility paths removed |

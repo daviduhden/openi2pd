@@ -53,7 +53,7 @@ grep -Fq '30.0.16248370' "$app_gradle" || fail 'NDK r30 LTS pin is missing'
 grep -Fq 'ndkVersion = ' "$app_gradle" || fail 'ndkVersion is not declared on the Android extension'
 grep -Fq "classpath 'com.android.tools.build:gradle:9.4.1'" "$root_gradle" ||
 	fail 'AGP pin is not 9.4.1'
-grep -Fq 'gradle-9.8.1-bin.zip' "$wrapper" || fail 'Gradle wrapper is not 9.8.1'
+grep -Fq 'gradle-9.9.4-bin.zip' "$wrapper" || fail 'Gradle wrapper is not 9.9.4'
 grep -Fq 'org.gradle.java.installations.auto-download=false' "$properties" ||
 	fail 'implicit JDK download is not disabled'
 grep -Fq 'org.gradle.jvmargs=-Xmx' "$properties" ||

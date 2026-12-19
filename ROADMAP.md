@@ -410,7 +410,7 @@ recorded separately from static review. No "compatible" claim without evidence.
    Android UI ships en/es/ru/zh-CN; `locales_config.xml`/`localeFilters` and the
    four resource catalogs must stay synchronized. Android plural categories
    are one/other for en/es, one/few/many/other for ru, and other only for zh-CN.
-2. Validate Gradle 9.8.1/AGP 9.4.1 and toolchain 25 in CI.
+2. Validate Gradle 9.9.4/AGP 9.4.1 and toolchain 25 in CI.
 3. Build APK/DEX; run Android Lint, unit tests and JNI/device tests.
 4. Continue Java 25 source refactor (records, sealed types, pattern matching,
    switch expressions, lifecycle separation); D8/R8 class-version support and

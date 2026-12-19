@@ -193,7 +193,7 @@ version branches; comment-only changes are included:
 | `Makefile` | POSIX-only CMake/Ninja front-end |
 | `tests/Makefile` | POSIX CTest wrapper |
 | `build/build_mingw.cmd` | CMake/Ninja, no `make`, no XP path |
-| `android/app/build.gradle` | Gradle 9.8.1/AGP 9.4.1, JDK 25 toolchain, CMake JNI, no hard-coded signing keys |
+| `android/app/build.gradle` | Gradle 9.9.4/AGP 9.4.1, JDK 25 toolchain, CMake JNI, no hard-coded signing keys |
 | `android/.../DaemonWrapper.java` | app-specific storage, new package and data directory |
 | `android/.../MainActivity.java`, fragments, `RouterService`, `RouterRepository`, `RouterViewModel` | Material 3 UI and service/observable-state architecture |
 | `android/.../I2PDActivity.java`, `SettingsActivity.java`, `MainPreferenceActivity.java`, `ForegroundService.java` | removed/replaced by the native UI/service architecture |

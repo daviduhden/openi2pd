@@ -89,7 +89,7 @@ coverage is not claimed.
 | Default workflow token permissions | `read`; no GitHub Actions PR approval | Suitable; keep read-only defaults. |
 | Fork PR workflow approval | First-time contributors require approval | Keep approval enabled; manual-only workflows already avoid fork execution. |
 | Actions allowed / SHA pinning | All actions allowed; `sha_pinning_required: true` | Keep every remote action pinned to a full commit SHA. |
-| Base image pinning | `FROM alpine:3.24.4` tags; optional pinned digests in `packaging.yml` | Keep tag updates explicit; pinned static images remain opt-in. |
+| Base image pinning | Dockerfile uses `alpine:3.25.0`; optional `packaging.yml` static digest input still names the reviewed `alpine:3.24.4` digest | Keep tag updates explicit; review and rotate the optional static digest separately. |
 | Repository rulesets | Active ruleset `Protect main from deletion and force pushes` blocks branch deletion and non-fast-forward updates on `refs/heads/main` | Keep normal pushes available for the sole maintainer. |
 | Branch protection on `main` | No classic branch protection; covered by the active repository ruleset | No additional required checks because CI is manual-only. |
 | Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Keep signing secrets only in this environment. |

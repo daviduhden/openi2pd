@@ -70,7 +70,7 @@ recorded in `docs/android-modernization.md` and the manual Android CI lane.
 | Layer | Selected | Evidence |
 |---|---|---|
 | Gradle launcher JVM | OpenJDK/Temurin **25.0.4.1+1-LTS** | `./gradlew --version` with `JAVA_HOME=/path/to/jdk25`; the wrapper also starts on JDK 27 |
-| Gradle | **9.8.1** | wrapper properties pin the distribution and SHA-256; `./gradlew --version` |
+| Gradle | **9.9.4** | wrapper properties pin the distribution and SHA-256; `./gradlew --version` |
 | Java compiler toolchain | **exact JDK 25** | `./gradlew javaToolchains` selects Temurin 25 from `JAVA_HOME` |
 | Java source level | **25** | `compileDebugJavaWithJavac` task: `source=25` |
 | Java target / class-file | **25 / major 69** | task: `target=25`; `javap` reports major 69 |
@@ -91,7 +91,7 @@ must be installed locally.
 
 AGP 9.4 is the current stable line and supports at most API level 37; it
 requires Gradle 9.6.0 or newer and defaults to SDK Build Tools 36.0.0. This
-tree pins Gradle 9.8.1 and uses the SDK 37 platform, so the supported
+tree pins Gradle 9.9.4 and uses the SDK 37 platform, so the supported
 combination is explicit. AGP's default NDK is 28.2.13676358, but this project
 uses the current r30 LTS (`30.0.16248370`) for its C++23 toolchain; that is a
 deliberate override, not an AGP default. AGP 9.5 is a preview and is not used.

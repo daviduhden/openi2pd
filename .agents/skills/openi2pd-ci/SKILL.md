@@ -125,13 +125,16 @@ workflow, run `gh`, build or test.
 - Invoke the SDK-pinned CMake by absolute path in both Android native lanes.
   Match Gradle’s `c++_shared` setting and retain each lane’s CMake configure
   log even when configuration fails before tests or APK creation.
-- The packaging containers are pinned to `alpine:3.24.4` and
-  `debian:trixie`, matching the current stable branches. The Dockerfile
-  builder and runtime stages use the same Alpine tag so the linked Boost,
-  OpenSSL and zlib set is consistent. Android SDK components stay aligned
+- The optional `packaging.yml` static digest input still names the reviewed
+  `alpine:3.24.4` digest, while the Dockerfile builder and runtime stages use
+  `alpine:3.25.0`; rotate the reviewed digest separately after validation.
+  Keep builder and runtime stages on the same Alpine tag so the linked Boost,
+  OpenSSL and zlib set stays consistent. Android SDK components stay aligned
   with `android/app/build.gradle`: `build-tools;37.0.0`,
   `ndk;30.0.16248370`, and `cmake;4.1.2` are deliberate build inputs, not
-  independently upgradable workflow tools.
+  independently upgradable workflow tools. When Dependabot updates the Gradle
+  wrapper, update `android/tools/java25-probe/check-config.sh` to the new
+  wrapper distribution name as well.
 - Do not add `continue-on-error`, ignore a failing test or suppress warnings to
   make a job green.
 - Never interpolate a `workflow_dispatch` input directly into a `run:` block.
