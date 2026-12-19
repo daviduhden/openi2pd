@@ -18,3 +18,20 @@ obj
 tests
 *.a
 *.so
+
+# Never send local credentials, signing material or router state into the
+# Docker build context.
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.gpg
+*.secret
+.env
+.env.*
+router.keys
+router.info
+i2p
+netDb

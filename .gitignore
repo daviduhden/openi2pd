@@ -277,3 +277,16 @@ android/**/*.keystore
 
 # Per-account Android Developer Console ownership challenge.
 /android/app/src/main/assets/adi-registration.properties
+
+# Local credential, signing-key and environment files (never commit).
+# Public trust anchors under contrib/certificates use .crt and are tracked.
+*.key
+*.pem
+*.p12
+*.pfx
+*.jks
+*.keystore
+*.gpg
+*.secret
+.env
+.env.*
