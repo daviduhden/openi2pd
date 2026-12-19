@@ -87,7 +87,13 @@ publication tool and is not a daemon or build dependency.
 The former HTTP administrative console has been removed. The I2P HTTP proxy,
 HTTP tunnels, reseeding and I2PControl remain available.
 
-Report issues at <https://github.com/daviduhden/openi2pd/issues>.
+Report ordinary issues at <https://github.com/daviduhden/openi2pd/issues>.
+Report security vulnerabilities privately through
+[GitHub Private Vulnerability Reporting](https://github.com/daviduhden/openi2pd/security/advisories/new);
+do not open a public issue for a vulnerability. See
+[SECURITY.md](.github/SECURITY.md) and
+[docs/security/vulnerability-management.md](docs/security/vulnerability-management.md)
+for the coordinated disclosure process.
 
 ## License
 

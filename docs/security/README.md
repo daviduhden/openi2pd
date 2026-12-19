@@ -10,6 +10,10 @@ Documents project documentation.
 
 # Security documentation
 
+- [Vulnerability management and security advisories](vulnerability-management.md):
+  private reporting, coordinated disclosure and CVE handling.
+- [GitHub security integration](github-security.md): dependency, code,
+  secret scanning and administrator configuration status.
 - [Full security audit](../security-audit.md): memory safety, concurrency,
   untrusted input, cryptography, findings and fixes.
 - [Memory-safety and concurrency audit — 2026-10-18](memory-safety-2026.md):

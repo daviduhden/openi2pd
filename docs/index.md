@@ -56,6 +56,9 @@ Fork guides
 * [Language policy](i18n.md)
 * [CMake and POSIX Make](build-system.md)
 * [Static compilation and linkage audit](static-build-audit.md)
+* [Security policy](https://github.com/daviduhden/openi2pd/blob/main/.github/SECURITY.md),
+  [vulnerability management](security/vulnerability-management.md) and
+  [GitHub security integration](security/github-security.md)
 * [Multiprocess IPC and privilege separation](security/privilege-separation.md)
 * [TUI and IPC](tui-ipc.md) and [TUI on Windows](TUI-WINDOWS.md)
 * [Native BitTorrent console](torrent/architecture.md)

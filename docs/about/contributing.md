@@ -37,6 +37,16 @@ Coding guideline
 7. Use CMake/Ninja or the POSIX make front-end. Do not add GNU make rules,
    submodules, configure-time downloads or a web console.
 
+Security reporting
+------------------
+
+Do not report security vulnerabilities in public issues, pull requests, or
+comments. Use [GitHub Private Vulnerability Reporting](https://github.com/daviduhden/openi2pd/security/advisories/new)
+and follow the [security policy](https://github.com/daviduhden/openi2pd/blob/main/.github/SECURITY.md).
+The maintainer process is documented in
+[vulnerability management](../security/vulnerability-management.md).
+Report ordinary bugs through the public issue tracker.
+
 Documentation and synchronization
 ---------------------------------
 

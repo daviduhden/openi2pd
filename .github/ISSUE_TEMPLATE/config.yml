@@ -1,0 +1,15 @@
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+#
+# openi2pd: issue template configuration.
+#
+# Keeps ordinary issue reporting available and directs vulnerabilities to
+# GitHub Private Vulnerability Reporting.
+---
+blank_issues_enabled: true
+contact_links:
+  - name: Report a security vulnerability privately
+    url: https://github.com/daviduhden/openi2pd/security/advisories/new
+    about: >-
+      Report a security vulnerability through GitHub Private Vulnerability
+      Reporting. Do not include secrets or exploit details in a public issue.

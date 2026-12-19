@@ -140,6 +140,8 @@ nav:
   - Protocols: protocols/README.md
   - Security:
       - Overview: security/README.md
+      - Vulnerability management: security/vulnerability-management.md
+      - GitHub security integration: security/github-security.md
       - Privilege separation: security/privilege-separation.md
       - IPC protocol: security/ipc-protocol.md
       - Process capabilities: security/process-capabilities.md
