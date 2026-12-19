@@ -432,6 +432,7 @@ my @consumers = (
     '.github/workflows/build-openbsd.yml',
     '.github/workflows/packaging.yml',
     '.github/workflows/agent-maintenance.yml',
+    '.github/workflows/security.yml',
     'debian/rules',
     'debian/control',
     'contrib/rpm/i2pd.spec',

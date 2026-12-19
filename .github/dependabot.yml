@@ -1,0 +1,83 @@
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+#
+# openi2pd: Dependabot configuration.
+#
+# Configures version updates for the manifest and image ecosystems that
+# exist in this repository. Dependabot alerts and security updates are
+# separate repository settings documented in docs/security/github-security.md.
+# Default Dependabot labels are kept; no repository-specific label exists.
+---
+version: 2
+updates:
+  # Workflow and composite-action references, including SHA-pinned pins.
+  - package-ecosystem: "github-actions"
+    directory: "/"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      official-actions:
+        patterns:
+          - "actions/*"
+        update-types:
+          - "minor"
+          - "patch"
+      third-party-actions:
+        patterns:
+          - "*"
+        exclude-patterns:
+          - "actions/*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # AGP, AndroidX, Material and test dependencies in the Android build.
+  # The Gradle wrapper and AGP remain separate pull requests because they
+  # change the build toolchain and require an explicit compatibility review.
+  - package-ecosystem: "gradle"
+    directory: "/android"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 5
+    groups:
+      android-test:
+        patterns:
+          - "junit:*"
+          - "androidx.test*"
+        update-types:
+          - "minor"
+          - "patch"
+      android-runtime:
+        patterns:
+          - "androidx.*"
+          - "com.google.android.material:*"
+        exclude-patterns:
+          - "androidx.test*"
+        update-types:
+          - "minor"
+          - "patch"
+
+  # Base image updates for the documented container build.
+  - package-ecosystem: "docker"
+    directory: "/contrib/docker"
+    schedule:
+      interval: "weekly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 2
+
+  # vcpkg currently supports builtin-baseline updates in manifest mode.
+  # Apply a baseline update together with the build-android.yml
+  # VCPKG_COMMIT env pin; both checkout steps consume that env value.
+  - package-ecosystem: "vcpkg"
+    directory: "/contrib/ci/android"
+    schedule:
+      interval: "monthly"
+    cooldown:
+      default-days: 7
+    open-pull-requests-limit: 1

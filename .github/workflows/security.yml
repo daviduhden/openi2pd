@@ -1,0 +1,51 @@
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+#
+# openi2pd: manual security review.
+#
+# Provides a maintainer-dispatched dependency review over a base/head
+# range. The repository keeps every workflow manual-only.
+---
+name: Security
+
+# All runs are manual. Do not add push, pull_request, schedule or
+# workflow_call triggers: this repository validates every revision only
+# when a maintainer explicitly dispatches the workflow.
+on:
+  workflow_dispatch:
+    inputs:
+      base_ref:
+        description: Base git ref or commit SHA for the dependency review
+        required: true
+        type: string
+      head_ref:
+        description: Head git ref or commit SHA for the dependency review
+        required: true
+        type: string
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  dependency-review:
+    name: Dependency review (manual range)
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Review dependency changes between the selected revisions
+        uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
+        with:
+          base-ref: ${{ inputs.base_ref }}
+          head-ref: ${{ inputs.head_ref }}
+          fail-on-severity: high
+          vulnerability-check: true
+          license-check: false
+          show-patched-versions: true
+          comment-summary-in-pr: never
