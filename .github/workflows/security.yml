@@ -4,7 +4,8 @@
 # openi2pd: manual security review.
 #
 # Provides a maintainer-dispatched dependency review over a base/head
-# range. The repository keeps every workflow manual-only.
+# range and an SPDX SBOM export from the dependency graph. The repository
+# keeps every workflow manual-only.
 ---
 name: Security
 
@@ -49,3 +50,40 @@ jobs:
           license-check: false
           show-patched-versions: true
           comment-summary-in-pr: never
+
+  sbom:
+    name: SPDX SBOM export (manual)
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Export dependency graph SBOM
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPOSITORY: ${{ github.repository }}
+        run: |
+          set -euo pipefail
+          response=$(gh api "repos/$REPOSITORY/dependency-graph/sbom/generate-report")
+          report_url=$(jq -r '.sbom_url // empty' <<<"$response")
+          test -n "$report_url"
+          sbom=openi2pd-sbom.spdx.json
+          for attempt in $(seq 1 30); do
+            if gh api "$report_url" > "$sbom" 2>/dev/null &&
+              jq -e '.spdxVersion == "SPDX-2.3"' "$sbom" >/dev/null; then
+              break
+            fi
+            if [ "$attempt" -eq 30 ]; then
+              echo "SBOM report was not ready before the deadline" >&2
+              exit 1
+            fi
+            sleep 5
+          done
+          sha256sum "$sbom" > SHA256SUMS
+      - name: Upload SPDX SBOM
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: spdx-sbom
+          path: |
+            openi2pd-sbom.spdx.json
+            SHA256SUMS
+          if-no-files-found: error
+          retention-days: 7

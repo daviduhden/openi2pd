@@ -58,9 +58,12 @@ coverage is not claimed.
 - `.github/workflows/security.yml` is a manual-only (`workflow_dispatch`)
   dependency review workflow using `actions/dependency-review-action` with
   explicit `base_ref`/`head_ref` inputs, `license-check: false` because the
-  project has no license policy, and `fail-on-severity: high`. It does not
-  trigger on pull requests because this repository requires all workflows to
-  be manual-only.
+  project has no license policy, and `fail-on-severity: high`. Its independent
+  `sbom` job exports the dependency graph SBOM through the asynchronous
+  `generate-report`/`fetch-report` API, validates SPDX 2.3 JSON, writes
+  `SHA256SUMS`, and uploads a short-retention artifact. It does not trigger on
+  pull requests because this repository requires all workflows to be
+  manual-only.
 - `.gitignore` and `.dockerignore` ignore common local key, keystore, backup,
   and environment files. They do not exclude checked-in public certificates.
 - Actions hardening updates are described under "Actions hardening" below.
@@ -69,25 +72,27 @@ coverage is not claimed.
 
 | Feature | Observed state | Action |
 | --- | --- | --- |
+| Security policy | Recognized at `security/policy` (`isSecurityPolicyEnabled: true`) | Keep the policy and entry links current. |
 | Private Vulnerability Reporting | Enabled (`{"enabled":true}`) | No action; linked from policy and issue config. |
 | Dependabot alerts | Enabled (`GET /vulnerability-alerts` returned 204) | No action. |
 | Dependabot security updates | Enabled in repository `security_and_analysis` | No action. |
+| Dependabot version updates | Active; update jobs succeeded and opened PRs for Gradle Wrapper, Alpine and vcpkg baseline | Review and validate each PR manually; update the vcpkg `VCPKG_COMMIT` pin with its baseline PR. |
 | Secret scanning | Enabled | No action. |
 | Push protection | Enabled | No action. |
-| Secret scanning non-provider patterns | Disabled | Administrator may enable if available for the plan. |
-| Secret scanning validity checks | Disabled | Administrator may enable if available for the plan. |
+| Secret scanning non-provider patterns | Disabled; repository API update did not change the state | No action; enable through the UI only if the plan provides it. |
+| Secret scanning validity checks | Disabled; repository API update did not change the state | No action; enable through the UI only if the plan provides it. |
 | Secret scanning alerts | No open alerts reported by read-only API query | Review any future alert individually; never dismiss without analysis. |
 | Dependabot alerts | No open alerts reported by read-only API query | Review future alerts individually. |
-| CodeQL default setup | Configured; initial GitHub-managed setup run succeeded for `c-cpp`, `java-kotlin`, `actions`, and `go` with 0 open code-scanning alerts at observation | See CodeQL section before switching setup type. |
+| CodeQL default setup | Configured with `actions`, `c-cpp`, `go` and `java-kotlin`, default suite, weekly schedule; initial setup and push scans succeeded with 0 open alerts at observation | Retained as the single CodeQL mechanism; see CodeQL section. |
 | Code scanning alerts | No open alerts reported by read-only API query | Review future alerts individually. |
 | Repository security advisories | None listed | Use the procedure in [vulnerability management](vulnerability-management.md). |
 | Default workflow token permissions | `read`; no GitHub Actions PR approval | Suitable; keep read-only defaults. |
 | Fork PR workflow approval | First-time contributors require approval | Keep approval enabled; manual-only workflows already avoid fork execution. |
-| Actions allowed / SHA pinning | All actions allowed; `sha_pinning_required: false` | Administrator can enable full-length SHA pinning enforcement. |
+| Actions allowed / SHA pinning | All actions allowed; `sha_pinning_required: true` | Keep every remote action pinned to a full commit SHA. |
 | Base image pinning | `FROM alpine:3.24.4` tags; optional pinned digests in `packaging.yml` | Keep tag updates explicit; pinned static images remain opt-in. |
-| Branch protection on `main` | Not protected (404) | Administrator decision; no required checks exist because CI is manual-only. |
-| Repository rulesets | None | Administrator decision; avoid rules that block the sole maintainer. |
-| Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Verify approver policy and keep signing secrets only in this environment. |
+| Repository rulesets | Active ruleset `Protect main from deletion and force pushes` blocks branch deletion and non-fast-forward updates on `refs/heads/main` | Keep normal pushes available for the sole maintainer. |
+| Branch protection on `main` | No classic branch protection; covered by the active repository ruleset | No additional required checks because CI is manual-only. |
+| Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Keep signing secrets only in this environment. |
 | Release tags/assets | None published | No attestation or SBOM release gate yet. |
 
 ## Security advisories and private reporting
@@ -123,19 +128,24 @@ unattended workflows.
 
 ## CodeQL and code scanning
 
-GitHub's CodeQL default setup is currently configured remotely and performs
-GitHub-managed scans of the languages it detects. Default setup automatically
-runs on pushes, pull requests, and a weekly schedule, which conflicts with this
-repository's manual-only workflow policy; however, changing that setting is an
-administrative action and is not performed by this change.
+GitHub's CodeQL default setup is configured remotely and performs
+GitHub-managed scans of `actions`, `c-cpp`, `go` and `java-kotlin`. The
+observed configuration uses the default query suite and a weekly schedule;
+the initial setup scan and the scan of the published integration commit ran
+with 0 open alerts at observation. Default setup automatically runs on
+pushes, pull requests, and a weekly schedule, which conflicts with this
+repository's manual-only workflow policy; changing that setting requires an
+explicit maintainer decision. The recorded decision for this integration is
+to retain default setup because it provides verified compiled-language
+coverage that a manual advanced workflow would have to reproduce.
 
 Do not add `.github/workflows/codeql.yml` while default setup is active:
 GitHub documents default setup and advanced setup as mutually incompatible,
 and default setup blocks CodeQL SARIF uploads that conflict with it. The
-current local tree therefore keeps CodeQL default setup as the single CodeQL
+current tree therefore keeps CodeQL default setup as the single CodeQL
 mechanism.
 
-If the maintainer decides that CodeQL must also be manual-only, switch
+If the maintainer later decides that CodeQL must also be manual-only, switch
 deliberately after reviewing the current CodeQL configurations:
 
 1. Disable default setup in **Settings > Advanced Security > CodeQL analysis**
@@ -212,10 +222,13 @@ action and does not require pull-request event triggers.
   attachment and `build-provenance.json`.
 - **OIDC:** no cloud registry or deployment target is configured, so no
   additional OIDC trust is introduced.
-- **SBOM:** GitHub dependency graph can export an SPDX SBOM on demand
-  (`gh api repos/daviduhden/openi2pd/dependency-graph/sbom`). It covers the
-  supported ecosystems above, not CMake system libraries or packaging
-  manifests; do not present it as a complete C++ dependency SBOM.
+- **SBOM:** the manual `sbom` job in `.github/workflows/security.yml`
+  requests a repository SBOM with `dependency-graph/sbom/generate-report`,
+  fetches the ready SPDX 2.3 JSON through the returned `sbom_url`, validates
+  the document and uploads it with `SHA256SUMS`. This uses the asynchronous
+  flow after the synchronous SBOM API deprecation. It covers the supported
+  ecosystems above, not CMake system libraries or packaging manifests; do not
+  present it as a complete C++ dependency SBOM.
 - **OpenSSF Scorecard:** not added. It requires a workflow/service integration
   that would add an automatic trigger or extra manual dependency for limited
   value while releases are not published. Review it when a release/attestation
@@ -226,59 +239,53 @@ action and does not require pull-request event triggers.
 
 ## Administrator actions
 
-The following settings are remote-only; repository files cannot change them.
-They are listed in priority order for the repository owner and are not executed
-by this task.
+Repository files cannot change remote-only settings. The following actions
+were applied to the repository configuration on 2026-12-19; remaining
+follow-up is listed after them.
 
-1. **Review CodeQL default setup vs manual-only policy.** Use **Settings >
-   Advanced Security > CodeQL analysis** and decide whether to retain default
-   setup or switch to a manual advanced workflow. Verify the languages list
-   and wait for the initial analysis to finish before interpreting alerts.
-2. **Enable Actions SHA pinning enforcement.** In **Settings > Actions >
-   General > Actions permissions**, enable **Require actions to be pinned to a
-   full-length commit SHA**, or run:
-   ```sh
-   gh api --method PUT repos/daviduhden/openi2pd/actions/permissions \
-     -F enabled=true -F allowed_actions=all -F sha_pinning_required=true
-   ```
-   The repository already SHA-pins all actions; this prevents a future
-   unpinned action from running.
-3. **Decide on `main` protection/rulesets.** Currently `main` is unprotected
-   and no ruleset exists. For a single-maintainer manual-only repository,
-   useful low-friction protections are blocking force pushes and branch
-   deletion while allowing the owner to merge directly. Avoid requiring
-   status checks from automatic PR workflows that do not exist, and avoid
-   mandatory review requirements that would block the sole maintainer. Commit
-   signing and linear history are optional policy choices, not prerequisites
-   for the current manual workflow. Configure via
-   **Settings > Branches/Rulesets**, then verify:
-   ```sh
-   gh api repos/daviduhden/openi2pd/branches/main/protection
-   gh api repos/daviduhden/openi2pd/rulesets
-   ```
-4. **Optionally enable advanced secret scanning features.** If available for
-   the repository plan, enable non-provider patterns and validity checks in
-   **Settings > Code security and analysis**. Do not add path exclusions that
-   hide real credentials; review alerts individually. Custom patterns are not
-   configured: the provider patterns cover standard credentials, while a
-   project-specific PEM/key regex would flag the documented synthetic family
-   key example and test fixtures and needs a narrower validated design first.
-5. **Optionally customize Dependabot labels.** Dependabot creates its default
-   `dependencies`, ecosystem and SemVer labels when needed. If the repository
-   adopts custom dependency labels, create them first and then add them to
-   `labels` in each `.github/dependabot.yml` update entry.
-6. **Verify the release environment.** The `android-openi2pd-release`
-   environment has a required reviewer and branch policy; confirm that only
-   the intended owner can approve releases and that secrets are scoped to
-   that environment.
-7. **Commit and push the local security files, then manually dispatch the
-   affected workflows.** Do not dispatch from uncommitted code or treat an
-   earlier run as validation of this change. Run:
+### Applied remote settings
+
+- **Actions SHA pinning:** enabled
+  `sha_pinning_required: true`; all remote workflows already use full SHA
+  pins with version comments.
+- **Main branch ruleset:** created active ruleset
+  `Protect main from deletion and force pushes` targeting `refs/heads/main`
+  with `deletion` and `non_fast_forward` rules. It allows normal fast-forward
+  pushes by the sole maintainer and does not require automatic status checks.
+- **Secret scanning optional features:** non-provider patterns and validity
+  checks remain disabled after a repository API update attempt; availability
+  appears to be plan-limited. No path exclusions or custom patterns were
+  added.
+- **CodeQL default setup decision:** retained as the single CodeQL mechanism
+  with `actions`, `c-cpp`, `go` and `java-kotlin`; no incompatible advanced
+  workflow or SARIF upload was added.
+- **Dependabot labels:** Dependabot created its default `dependencies`,
+  ecosystem and SemVer labels as needed. Custom label overrides remain
+  unnecessary.
+- **Release environment:** `android-openi2pd-release` retains its required
+  reviewer and branch policy; signing secrets stay scoped to that environment.
+
+### Remaining follow-up
+
+1. **Review the open Dependabot pull requests.** Validate the Gradle Wrapper
+   and Alpine updates manually before merging. The vcpkg baseline update must
+   also update `VCPKG_COMMIT` in `.github/workflows/build-android.yml`.
+2. **Dispatch the manual Security workflow** after publication to validate
+   dependency review and the new SPDX SBOM export job:
    ```sh
    gh workflow run "Security" --ref main \
      -f base_ref=main -f head_ref=<reviewed-branch-or-sha>
    ```
-   and the normal manual validation workflows on the published revision.
+3. **Run the normal manual validation workflows on the published revision.**
+4. **Enable optional secret scanning features through the UI** only if the
+   plan later offers them; do not add exclusions that hide credentials.
+5. **Custom patterns:** none configured; the provider patterns cover standard
+   credentials, while a project-specific PEM/key regex would flag the
+   documented synthetic family key example and test fixtures and needs a
+   narrower validated design first.
+6. **Release supply chain:** add Artifact Attestations and release SBOM
+   signing only with explicit authorization when a real release pipeline
+   exists.
 
 ## Validation status
 
@@ -286,6 +293,8 @@ Local validation is limited to static checks as required by `AGENTS.md`.
 `git diff --check`, YAML parsing/linting, `actionlint`, `zizmor`, the workflow
 policy checker, documentation link/navigation checks, and the compile-free
 security integration checker are run without compiling or executing project
-tests. Remote settings observed through read-only GitHub API calls are not
-re-verified by a workflow dispatch, and no public advisory or CVE was
-requested or published.
+tests. Remote settings observed through GitHub API calls are verified
+read-only where possible. Manual workflow results are recorded separately
+when dispatched on the published revision; remote settings cannot be proven
+by repository files alone, and no public advisory or CVE was requested or
+published.

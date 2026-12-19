@@ -3388,6 +3388,11 @@ vulnerability details. Do not invent email addresses, deadlines, bounties,
 maintained versions or SLA commitments. Maintainer advisory/CVE handling and
 secret handling are documented in `docs/security/vulnerability-management.md`;
 remote settings and coverage are documented in `docs/security/github-security.md`.
+The manual Security workflow also exports an SPDX SBOM through the
+asynchronous dependency-graph generate/fetch-report API; do not depend on the
+deprecated synchronous SBOM endpoint. Actions SHA pinning is required in the
+repository configuration, and the active main ruleset blocks branch deletion
+and non-fast-forward updates while allowing normal fast-forward pushes.
 Keep `.github/ISSUE_TEMPLATE/config.yml`, README/CONTRIBUTING entry points and
 the docs navigation coherent. Dependabot covers only present supported
 ecosystems (`github-actions`, `gradle`, `docker`, `vcpkg`); no artificial C++

@@ -2816,13 +2816,18 @@ revision. Retain the OpenBSD provisioning and live Java differential gaps.
 ## GitHub security integration (2026-12-19, static)
 
 Scope: version a security policy and issue-reporting link, manual-only
-dependency review, Dependabot configuration for present supported ecosystems,
-local secret-hygiene ignores, and workflow hardening without changing the
-repository's manual-only CI policy. Exit criteria: static contracts pass on
-the worktree; a published revision runs the manual Security/Validation lanes;
-the owner reviews remote-only settings (CodeQL default setup vs manual
-workflow, Actions SHA pinning, rulesets and optional secret-scanning
-features). Remaining blockers: no remote admin change was authorized or made,
-Dependabot PRs have no automatic CI, C++ CMake/system dependencies and
-packaging floors remain manual, and no release/attestation pipeline exists.
-Status: Implemented / static; Pending CI tests; administrator actions pending.
+dependency review, asynchronous SPDX SBOM export, Dependabot configuration for
+present supported ecosystems, local secret-hygiene ignores, workflow hardening
+and applicable safe repository settings without changing the repository's
+manual-only CI policy. Exit criteria: static contracts pass on the worktree; a
+published revision runs the manual Security/Validation lanes; remote settings
+are aligned with the documented policy. Applied follow-up: Actions SHA pinning
+is required, an active main ruleset blocks deletion and non-fast-forward
+updates, CodeQL default setup is retained with four languages, Security Policy
+and Dependabot version updates are recognized remotely, and the Security
+workflow exports an SPDX SBOM through the asynchronous API. Remaining blockers:
+manual workflow results are pending, Dependabot PRs have no automatic CI and
+need manual review, optional secret-scanning features remain plan-gated, C++
+CMake/system dependencies and packaging floors remain manual, and no
+release/attestation pipeline exists. Status: Implemented / static; Pending CI
+tests; optional plan-gated features pending.

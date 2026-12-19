@@ -138,12 +138,16 @@ workflow, run `gh`, build or test.
   Pass it through `env:` and validate its shape first; the fuzz lane accepts
   only digits in `FUZZ_SECONDS`, and the OpenBSD VM receives
   `STRICT_WARNINGS` through `envs:` and checks `ON|OFF`.
-- `security.yml` is the manual dependency-review lane. It accepts required
-  `base_ref` and `head_ref` inputs, pins `actions/dependency-review-action`,
-  sets `license-check: false` because the project defines no license policy,
-  and must keep `fail-on-severity: high`. Do not add `pull_request`, `push`,
-  or `schedule` triggers to it; dispatch it with `gh workflow run "Security"`
-  on a published revision after the workflow exists on the default branch.
+- `security.yml` is the manual dependency-review and SBOM-export lane. It
+  accepts required `base_ref` and `head_ref` inputs, pins
+  `actions/dependency-review-action`, sets `license-check: false` because the
+  project defines no license policy, and must keep `fail-on-severity: high`.
+  Its independent `sbom` job uses the asynchronous
+  `dependency-graph/sbom/generate-report` and `sbom_url` flow, validates
+  `spdxVersion == "SPDX-2.3"`, writes `SHA256SUMS` and uploads a
+  short-retention `spdx-sbom` artifact. Do not add `pull_request`, `push`, or
+  `schedule` triggers to it; dispatch it with `gh workflow run "Security"` on
+  a published revision after the workflow exists on the default branch.
 - `.github/dependabot.yml` configures version updates only, for the present
   `github-actions`, `gradle`, `docker`, and `vcpkg` surfaces. Dependabot
   alerts and security updates are separate repository settings. Version
@@ -738,17 +742,22 @@ and termination stack still do not identify the failing initializer.
   empty package-owned directory.
 
 - GitHub security integration decisions (2026-12-19, static): CodeQL default
-  setup is active remotely and is incompatible with an advanced workflow, so
-  no CodeQL workflow or SARIF upload is added while it remains configured;
-  switching requires an admin change plus a manual-only buildable workflow.
+  setup is active remotely with `actions`, `c-cpp`, `go` and `java-kotlin`,
+  default suite and weekly schedule, and is incompatible with an advanced
+  workflow; it was retained and no CodeQL workflow or SARIF upload was added.
   Dependency review is exposed only through manual `security.yml` because
-  automatic pull-request triggers violate the repository policy. Dependabot
-  version updates cover only present ecosystems and receive no automatic CI;
-  the vcpkg baseline must move with `VCPKG_COMMIT` and both checkout steps.
-  Remote settings (PVR, alerts, secret scanning, push protection, rulesets,
-  environment protection) are verified read-only and reported as pending
-  admin actions, not enabled by local files. `security-integration-static`
-  checks the file-level contracts; remote validation remains pending.
+  automatic pull-request triggers violate the repository policy. That workflow
+  also exports a manual SPDX SBOM through the asynchronous generate/fetch
+  report API; the synchronous endpoint is deprecated. Dependabot version
+  updates cover only present ecosystems and receive no automatic CI; the
+  vcpkg baseline must move with `VCPKG_COMMIT` and both checkout steps.
+  Actions SHA pinning and a minimal main ruleset blocking deletion and
+  non-fast-forward updates are enabled remotely. Optional secret-scanning
+  non-provider patterns and validity checks remain disabled because the
+  repository API update did not change plan-gated state. PVR, alerts, secret
+  scanning, push protection, and environment protection were verified
+  read-only. `security-integration-static` checks the file-level contracts;
+  new manual workflow runs must be recorded separately from local checks.
 
 ## Do not
 

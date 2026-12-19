@@ -109,6 +109,17 @@ assert_present("${security_workflow}" "license-check: false"
   "dependency review must not impose an undefined license policy")
 assert_present("${security_workflow}" "fail-on-severity: high"
   "dependency review severity threshold")
+foreach(needle IN ITEMS
+    "sbom:"
+    "dependency-graph/sbom/generate-report"
+    "sbom_url"
+    "spdxVersion"
+    "openi2pd-sbom.spdx.json"
+    "name: spdx-sbom"
+    "retention-days: 7")
+  assert_present("${security_workflow}" "${needle}"
+    "manual SBOM export workflow")
+endforeach()
 string(REGEX MATCH
   "uses: actions/dependency-review-action@[0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f][0-9a-f]"
   pinned_action "${security_workflow}")
@@ -144,6 +155,12 @@ assert_present("${github_security_docs}" "CodeQL default setup"
   "GitHub security documentation records CodeQL setup status")
 assert_present("${github_security_docs}" "Administrator actions"
   "GitHub security documentation lists remote-only actions")
+assert_present("${github_security_docs}" "generate-report"
+  "GitHub security documentation records the asynchronous SBOM flow")
+assert_present("${github_security_docs}" "sha_pinning_required: true"
+  "GitHub security documentation records SHA pinning enforcement")
+assert_present("${github_security_docs}" "non_fast_forward"
+  "GitHub security documentation records the main branch ruleset")
 
 read_required("${PROJECT_ROOT}/docs/ci.md" ci_docs)
 assert_present("${ci_docs}" "security.yml"

@@ -9224,3 +9224,31 @@ Remote behavior and the new manual Security workflow remain Pending CI
 tests; administrator actions remain pending and were not applied. Agent &
 Skills synchronization updated `AGENTS.md`, the CI skill/index and the
 documentation skill/tracking checklist.
+
+## 2026-12-19 — GitHub security follow-up (static and remote configuration)
+
+Post-publication read-only checks confirmed that GitHub recognizes the security
+policy, Dependabot parsed the configuration and opened pull requests for the
+Gradle Wrapper, Alpine and vcpkg baseline (with default labels created), and
+CodeQL default setup reports `actions`, `c-cpp`, `go` and `java-kotlin` with
+the default suite and weekly schedule. CodeQL default setup was retained as
+the single CodeQL mechanism; no advanced workflow was added.
+
+Applied safe repository settings: Actions now require full-length commit SHA
+pinning (`sha_pinning_required: true`), and an active main branch ruleset
+blocks deletion and non-fast-forward updates without requiring automatic
+status checks. Optional non-provider secret-scanning patterns and validity
+checks remained disabled after a repository API update attempt and are
+treated as plan-gated; no path exclusion or custom pattern was added. Dependabot
+pull requests remain open for manual validation, and the vcpkg baseline update
+still requires a synchronized `VCPKG_COMMIT` change.
+
+Local static follow-up extended `.github/workflows/security.yml` with an
+independent manual SPDX SBOM export job using the asynchronous
+`dependency-graph/sbom/generate-report` and `sbom_url` flow, SPDX 2.3 JSON
+validation, `SHA256SUMS` and a seven-day artifact. Updated
+`tests/check-security-integration.cmake`, `docs/security/github-security.md`,
+`docs/ci.md`, `AGENTS.md`, CI skills/index and tracking. Local static checks
+passed before commit; manual workflow dispatch results are recorded in the
+task report rather than inferred from repository configuration. No advisory
+or CVE was published.

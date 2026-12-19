@@ -53,9 +53,12 @@ for unrelated jobs:
 - `security.yml` is a manual-only dependency review over explicit `base_ref`
   and `head_ref` inputs. It uses `actions/dependency-review-action` with
   `fail-on-severity: high` and `license-check: false` because the project has
-  no license policy; it deliberately has no pull-request trigger. Dependabot
-  alerts, security updates, private vulnerability reporting, CodeQL default
-  setup and administrator-only repository settings are documented in
+  no license policy; it deliberately has no pull-request trigger. Its
+  independent `sbom` job exports the Dependency Graph SBOM through the
+  asynchronous `generate-report`/`fetch-report` API, validates SPDX 2.3 JSON,
+  writes `SHA256SUMS` and uploads a seven-day artifact. Dependabot alerts,
+  security updates, private vulnerability reporting, CodeQL default setup and
+  administrator-only repository settings are documented in
   [GitHub security integration](security/github-security.md).
 
 `validation.yml` always generates C++ API HTML with `docs/Doxyfile.source`;
