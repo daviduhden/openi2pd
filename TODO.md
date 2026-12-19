@@ -3051,3 +3051,9 @@ Implemented / static, Pending CI compilation and Pending CI tests.
 |---|---|---|
 | CI-FFC9-01 | Pending CI tests | Verify strict OpenBSD Make forwarding and retained log, per-image PageHeap arming and required Android SAF case outcomes. |
 | RT-FFC9-01 | Pending CI tests | Verify upload admission preserves a partially downloaded torrent piece. |
+
+## GitHub security integration (2026-12-19, static)
+
+| ID | State | Acceptance |
+|---|---|---|
+| GOV-010 | Implemented / static; Pending CI tests | **Scope:** `.github/SECURITY.md`, issue config, manual-only dependency review, Dependabot ecosystems/cooldown, secret-ignore hygiene, workflow hardening and documentation/runbooks. **Files:** `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`, `.github/dependabot.yml`, `.github/workflows/security.yml`, workflow hardening edits, `docs/security/vulnerability-management.md`, `docs/security/github-security.md`, `tests/check-security-integration.cmake` and synchronized docs/skills/tracking. **Validation:** local static checks passed (`git diff --check`, `yamllint`, `actionlint`, `zizmor` regular/pedantic/auditor, `check-workflows.pl`, `check-shell-policy.pl`, doc link/nav, branding, security/legal/build/skill/agent contracts). **Pending:** manual CI on a published revision, verification of Dependabot PR behavior, and administrator decisions for CodeQL default setup vs manual-only policy, Actions SHA pinning, branch rulesets, and optional secret-scanning features. No remote setting was changed and no advisory/CVE was published. |

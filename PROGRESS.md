@@ -9184,3 +9184,43 @@ and archive verification; the three sanitizer jobs, dedicated instrumented
 TSan and bounded fuzzing passed. The local follow-up records new
 partial-piece upload admission and platform evidence checks. See the
 [run inventory](docs/ci/TEST-FAILURES.md#ffc93c2e-manual-batch).
+
+## 2026-12-19 — GitHub security integration (static-only)
+
+Audited the repository on `main@94f6a938` without compiling, configuring a
+build, running tests or changing remote settings. Read-only GitHub API checks
+observed Private Vulnerability Reporting enabled, Dependabot alerts and
+security updates enabled, secret scanning and push protection enabled,
+`security_scanning_non_provider_patterns` and validity checks disabled, no
+open dependency/secret/code-scanning alerts or advisories, default workflow
+permissions `read`, Actions SHA pinning not required, `main` unprotected with
+no rulesets, and the `android-openi2pd-release` environment with required
+reviewer and branch policy. CodeQL default setup was configured; its initial
+GitHub-managed setup run succeeded for `c-cpp`, `java-kotlin`, `actions`, and
+`go` with 0 open code-scanning alerts at observation. It was not replaced by
+an advanced workflow because the two setups are incompatible.
+
+Added `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml`,
+`.github/dependabot.yml`, `.github/workflows/security.yml` (manual
+`workflow_dispatch` dependency review with explicit base/head refs and no
+license policy), `docs/security/vulnerability-management.md`,
+`docs/security/github-security.md`, and the compile-free
+`tests/check-security-integration.cmake`. Updated README/CONTRIBUTING,
+security/docs navigation, `.gitignore`/`.dockerignore`, CI skill and
+verification, workflow hardening (OpenBSD typed environment input and VM
+pass-through, ShellCheck pipefail fixes, retention, cache-key pins, Cygwin
+pin comment, fuzz-summary redaction, stable maintenance concurrency), and
+`tools/scripts/check-workflows.pl`.
+
+Local static checks passed: `git diff --check`; `yamllint .github`;
+`actionlint`; `zizmor` regular/pedantic/auditor; `check-workflows.pl`;
+`check-shell-policy.pl`; docs link/nav and branding checks;
+`security-integration-static`, legal metadata, build-system, tool-inventory,
+i18n, agent-skills and language-modernization CMake contracts; and
+`validate-agent-knowledge.pl --scope worktree` (AK004 warns for manual
+relevance review). No compiler, CTest, Gradle, sanitizer, fuzzer, workflow
+dispatch, commit, push, advisory publication or CVE request was performed.
+Remote behavior and the new manual Security workflow remain Pending CI
+tests; administrator actions remain pending and were not applied. Agent &
+Skills synchronization updated `AGENTS.md`, the CI skill/index and the
+documentation skill/tracking checklist.

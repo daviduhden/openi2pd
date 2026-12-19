@@ -2812,3 +2812,17 @@ Keep the succeeded MSYS2 lane in the matrix.
 Windows worker and manual validation passed. Exercise the new partial-piece
 upload controls and platform-specific evidence guards on the next published
 revision. Retain the OpenBSD provisioning and live Java differential gaps.
+
+## GitHub security integration (2026-12-19, static)
+
+Scope: version a security policy and issue-reporting link, manual-only
+dependency review, Dependabot configuration for present supported ecosystems,
+local secret-hygiene ignores, and workflow hardening without changing the
+repository's manual-only CI policy. Exit criteria: static contracts pass on
+the worktree; a published revision runs the manual Security/Validation lanes;
+the owner reviews remote-only settings (CodeQL default setup vs manual
+workflow, Actions SHA pinning, rulesets and optional secret-scanning
+features). Remaining blockers: no remote admin change was authorized or made,
+Dependabot PRs have no automatic CI, C++ CMake/system dependencies and
+packaging floors remain manual, and no release/attestation pipeline exists.
+Status: Implemented / static; Pending CI tests; administrator actions pending.
