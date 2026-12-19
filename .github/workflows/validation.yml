@@ -176,6 +176,7 @@ jobs:
             perlcritic.txt
             perlcritic-findings.txt
           if-no-files-found: warn
+          retention-days: 7
 
 
   sanitizers:
@@ -402,8 +403,8 @@ jobs:
               "$corpus" >"$log" 2>&1; then
               printf '| %s | pass |\n' "$fuzzer" >> "$summary"
             else
-              printf '| %s | **FAIL** |\n' "$fuzzer" >> "$summary"
-              tail -n 20 "$log" >> "$summary"
+              printf '| %s | **FAIL** | see artifact path fuzz-output/logs/fuzz-%s.log |\n' \
+                "$fuzzer" "$fuzzer" >> "$summary"
               rc=1
             fi
           done
@@ -412,8 +413,9 @@ jobs:
       - name: Stage fuzz corpora and crash artifacts
         if: always()
         run: |
-          mkdir -p fuzz-output
+          mkdir -p fuzz-output/logs
           cp -a "$RUNNER_TEMP/fuzz-artifacts" "$RUNNER_TEMP/corpus" fuzz-output/ 2>/dev/null || true
+          cp "$RUNNER_TEMP"/fuzz-*.log fuzz-output/logs/ 2>/dev/null || true
           find fuzz-output -type f -print | sort | sed -n '1,80p'
       - name: Upload fuzz corpora and crash artifacts
         if: always()

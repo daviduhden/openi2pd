@@ -887,6 +887,34 @@ sub openbsd_workflow_fixtures {
     my $openbsd_run = q{OpenBSD failure copyback forbids the action run input};
     like( $out, qr/\Q$openbsd_run\E/x,
         'OpenBSD action run diagnostic retains the known failure cause' );
+    for my $boundary (
+        [
+            q{envs: 'STRICT_WARNINGS'},
+            q{envs: ''},
+            qr/OpenBSD failure copyback missing: prepare envs: 'STRICT_WARNINGS'/x
+        ],
+        [
+            q{-DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS"},
+            q{-DI2PD_WARNINGS_AS_ERRORS=OFF},
+            qr/OpenBSD failure copyback missing: build -DI2PD_WARNINGS_AS_ERRORS/x
+        ],
+        [
+            q{-DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS"},
+            q{-DI2PD_WARNINGS_AS_ERRORS=${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}},
+            qr/OpenBSD build must not interpolate inputs directly in run/x
+        ]
+      )
+    {
+        my ( $before, $after, $diagnostic ) = @{$boundary};
+        my $candidate = $openbsd_source;
+        ok( $candidate =~ s/\Q$before\E/$after/x,
+            'OpenBSD strict-warning mutation changes the bound input' );
+        write_file( $openbsd, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1,
+            'OpenBSD strict-warning input retains env and validation bounds' );
+        like( $out, $diagnostic, 'OpenBSD strict-warning diagnostic' );
+    }
     write_file( $openbsd, $openbsd_source );
     return;
 }

@@ -33,6 +33,7 @@ concurrency:
 
 env:
   ANDROID_CMAKE_VERSION: "4.1.2"
+  VCPKG_COMMIT: "bf19794383e8fb95eba5aa553235bc8ec2271688"
 
 jobs:
   android:
@@ -64,7 +65,7 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle', 'android/gradle.properties') }}
+          key: android-gradle-jdk25-${{ env.ANDROID_CMAKE_VERSION }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.jar', 'android/**/*.gradle', 'android/gradle.properties') }}
       - name: Install JUnit XML reader
         run: |
           if ! command -v xmllint >/dev/null; then
@@ -120,7 +121,7 @@ jobs:
         with:
           persist-credentials: false
           repository: microsoft/vcpkg
-          ref: bf19794383e8fb95eba5aa553235bc8ec2271688
+          ref: ${{ env.VCPKG_COMMIT }}
           path: .ci-vcpkg
       - name: Prepare Android toolchain
         run: |
@@ -134,7 +135,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: android-arm64-android-29-${{ env.NDK_VERSION }}-${{ hashFiles('contrib/ci/android/*') }}
+          key: android-arm64-android-29-${{ env.NDK_VERSION }}-${{ env.ANDROID_CMAKE_VERSION }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('contrib/ci/android/*') }}
       - name: Build Android arm64
         run: |
           cmake="$ANDROID_HOME/cmake/$ANDROID_CMAKE_VERSION/bin/cmake"
@@ -271,7 +272,8 @@ jobs:
             || { echo "debug APK classes.dex has no dex magic" >&2; exit 1; }
           native=$(mktemp)
           unzip -p "$apk" lib/arm64-v8a/libi2pd.so > "$native"
-          file "$native" | grep -q 'ARM aarch64' \
+          file_output=$(file "$native")
+          grep -q 'ARM aarch64' <<<"$file_output" \
             || { echo "packaged libi2pd.so is not aarch64" >&2; exit 1; }
           symbols=$(nm -D --defined-only "$native")
           rm -f "$native"
@@ -519,6 +521,7 @@ jobs:
           name: openi2pd-android-release
           path: signed-android/
           if-no-files-found: error
+          retention-days: 7
 
   android-ui:
     name: Android API 29 UI and accessibility
@@ -552,10 +555,10 @@ jobs:
           path: |
             ~/.gradle/caches
             ~/.gradle/wrapper
-          key: android-ui-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle', 'android/gradle.properties') }}
+          key: android-ui-gradle-jdk25-${{ env.ANDROID_CMAKE_VERSION }}-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/gradle/wrapper/gradle-wrapper.jar', 'android/**/*.gradle', 'android/gradle.properties') }}
           # Reuse the matching arm64 job's Gradle cache on a UI cache miss.
           # vcpkg caches remain separate because their native triplets differ.
-          restore-keys: android-gradle-${{ hashFiles('android/gradle/wrapper/gradle-wrapper.properties', 'android/**/*.gradle', 'android/gradle.properties') }}
+          restore-keys: android-gradle-jdk25-${{ env.ANDROID_CMAKE_VERSION }}-
       - name: Install JUnit XML reader
         run: |
           if ! command -v xmllint >/dev/null; then
@@ -618,7 +621,7 @@ jobs:
         with:
           persist-credentials: false
           repository: microsoft/vcpkg
-          ref: bf19794383e8fb95eba5aa553235bc8ec2271688
+          ref: ${{ env.VCPKG_COMMIT }}
           path: .ci-vcpkg
       - name: Prepare Android toolchain
         run: |
@@ -632,7 +635,7 @@ jobs:
         uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
         with:
           path: ${{ env.VCPKG_DEFAULT_BINARY_CACHE }}
-          key: android-x64-android-29-${{ env.NDK_VERSION }}-${{ hashFiles('contrib/ci/android/*') }}
+          key: android-x64-android-29-${{ env.NDK_VERSION }}-${{ env.ANDROID_CMAKE_VERSION }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('contrib/ci/android/*') }}
       - name: Build Android x86_64
         run: |
           # vcpkg names this architecture x64; Android's ABI is x86_64.

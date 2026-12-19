@@ -240,11 +240,17 @@ sub openbsd_copyback_errors {
     my $prepare = openbsd_step( $without_comments, 'Prepare OpenBSD VM' );
     my $build   = openbsd_step( $without_comments, 'Build inside OpenBSD' );
     my $upload  = openbsd_step( $without_comments, 'Upload OpenBSD test logs' );
+    my $strict_env =
+      q{STRICT_WARNINGS: ${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}};
+    push @violations,
+      "$file: OpenBSD strict-warnings input must be mapped through env"
+      if index( $without_comments, $strict_env ) < 0;
     for my $required (
         'uses: vmactions/openbsd-vm@',
         'copyback: true',
         'sync: rsync',
-        'custom-shell-name: openbsd'
+        'custom-shell-name: openbsd',
+        "envs: 'STRICT_WARNINGS'"
       )
     {
         push @violations,
@@ -259,6 +265,9 @@ sub openbsd_copyback_errors {
         'id: build_openbsd',
         'run: |',
         'set -eu',
+        'case "$STRICT_WARNINGS" in',
+        'ON|OFF) ;;',
+        '-DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS"',
         'cmake --build build-output',
         'build_status=$?',
         'exit "$build_status"'
@@ -268,6 +277,9 @@ sub openbsd_copyback_errors {
           "$file: OpenBSD failure copyback missing: build $required"
           if !defined $build || index( $build, $required ) < 0;
     }
+    push @violations,
+      "$file: OpenBSD build must not interpolate inputs directly in run"
+      if defined $build && $build =~ /\$\{\{[ \t]*inputs\./x;
     my @openbsd_steps = (
         [
             'Run OpenBSD test suite',        'build_openbsd',
@@ -294,8 +306,10 @@ sub openbsd_copyback_errors {
         [
             'Build with the OpenBSD POSIX Make front end',
             'build_openbsd',
+            'case "$STRICT_WARNINGS" in',
+            'ON|OFF) ;;',
             'make BUILD_DIR=build-make',
-q{-DI2PD_WARNINGS_AS_ERRORS=${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}},
+            '-DI2PD_WARNINGS_AS_ERRORS=$STRICT_WARNINGS',
             'router > build-make.log 2>&1',
             'exit "$make_status"',
             'test -x build-make/i2pd'
@@ -314,6 +328,11 @@ q{-DI2PD_WARNINGS_AS_ERRORS=${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}},
               if !defined $step || index( $step, $required ) < 0;
         }
     }
+    my $make_step = openbsd_step( $without_comments,
+        'Build with the OpenBSD POSIX Make front end' );
+    push @violations,
+      "$file: OpenBSD Make step must not interpolate inputs directly in run"
+      if defined $make_step && $make_step =~ /\$\{\{[ \t]*inputs\./x;
     for my $required (
         'if: always()',         'uses: actions/upload-artifact@',
         'build-output/Testing', 'configure.log',

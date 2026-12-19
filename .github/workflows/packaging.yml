@@ -339,8 +339,10 @@ jobs:
           grep -qE '/usr/share/man/man1/i2pd-tui\.1(\.gz)?$' /tmp/i2pd-tui-files
           grep -q /etc/apparmor.d/usr.bin.i2pd /tmp/i2pd-files
           grep -qE '^d /var/lib/i2pd 0700 i2pd i2pd ' /usr/lib/tmpfiles.d/i2pd.conf
-          dpkg-query -W -f='${Breaks}' i2pd-tui | grep -q 'i2pd (<< 2.61.0-3)'
-          dpkg-query -W -f='${Replaces}' i2pd-tui | grep -q 'i2pd (<< 2.61.0-3)'
+          breaks=$(dpkg-query -W -f='${Breaks}' i2pd-tui)
+          grep -q 'i2pd (<< 2.61.0-3)' <<<"$breaks"
+          replaces=$(dpkg-query -W -f='${Replaces}' i2pd-tui)
+          grep -q 'i2pd (<< 2.61.0-3)' <<<"$replaces"
           sudo apparmor_parser -Q -T /etc/apparmor.d/usr.bin.i2pd
           desktop-file-validate /usr/share/applications/openi2pd.desktop
       - name: Preserve conffiles across reinstall

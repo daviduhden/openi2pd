@@ -13,8 +13,8 @@ permissions:
   contents: read
 
 concurrency:
-  group: agent-maintenance-${{ github.run_id }}
-  cancel-in-progress: true
+  group: agent-maintenance-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   instruction-sync:

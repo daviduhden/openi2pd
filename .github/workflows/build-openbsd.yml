@@ -32,6 +32,8 @@ jobs:
     name: OpenBSD 8.0 build and tests
     runs-on: ubuntu-latest
     timeout-minutes: 120
+    env:
+      STRICT_WARNINGS: ${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -46,6 +48,7 @@ jobs:
           copyback: true
           sync: rsync
           custom-shell-name: openbsd
+          envs: 'STRICT_WARNINGS'
           prepare: |
             set -eu
             pkg_add cmake ninja boost miniupnpc llvm libcxx git
@@ -56,10 +59,14 @@ jobs:
         shell: openbsd {0}  # zizmor: ignore[misfeature] custom shell required by vmactions/openbsd-vm failure copyback
         run: |
           set -eu
+          case "$STRICT_WARNINGS" in
+            ON|OFF) ;;
+            *) echo "warnings_as_errors must be ON or OFF" >&2; exit 1 ;;
+          esac
           if ! cmake -S build -B build-output -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
-            -DI2PD_WARNINGS_AS_ERRORS=${{ inputs.warnings_as_errors && 'ON' || 'OFF' }} \
+            -DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS" \
             -DI2PD_REQUIRE_PERL=ON \
             -DI2PD_OPENSSL_EXPECT=LibreSSL > configure.log 2>&1; then
             cat configure.log
@@ -149,8 +156,12 @@ jobs:
         shell: openbsd {0}  # zizmor: ignore[misfeature] custom shell required by vmactions/openbsd-vm failure copyback
         run: |
           set -eu
+          case "$STRICT_WARNINGS" in
+            ON|OFF) ;;
+            *) echo "warnings_as_errors must be ON or OFF" >&2; exit 1 ;;
+          esac
           if make BUILD_DIR=build-make \
-            CMAKE_FLAGS="-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DI2PD_OPENSSL_EXPECT=LibreSSL -DI2PD_WARNINGS_AS_ERRORS=${{ inputs.warnings_as_errors && 'ON' || 'OFF' }}" \
+            CMAKE_FLAGS="-DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF -DI2PD_OPENSSL_EXPECT=LibreSSL -DI2PD_WARNINGS_AS_ERRORS=$STRICT_WARNINGS" \
             router > build-make.log 2>&1; then
             cat build-make.log
           else

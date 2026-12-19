@@ -57,7 +57,7 @@ jobs:
           $manuals | Out-File manual-evidence/source-inventory.txt
       - name: Install mandoc from Cygwin
         id: cygwin
-        uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18  # v7
+        uses: cygwin/cygwin-install-action@5a1b0cd107181fa6bb6bf3f90d500f4fb3132f18  # v7.0.0
         with:
           packages: mandoc
           add-to-path: 'false'
@@ -164,6 +164,7 @@ jobs:
           name: windows-manual
           path: windows-manual-install/share/doc/i2pd/
           if-no-files-found: error
+          retention-days: 7
       - name: Upload compiled manual diagnostics
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
