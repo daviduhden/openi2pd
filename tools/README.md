@@ -248,12 +248,10 @@ verify signed router.info
     STCA8C946oas+8uLU+MCIQDe6Km/h8w+oCh+j6UHobN0EAVtQPQGwkq2XXs1jqX2
     bQ==
     -----END CERTIFICATE-----
-    $ cat myfam.pem
-    -----BEGIN PRIVATE KEY-----
-    MHcCAQEEIAFA82vZzZN8nZIOVnadSS73G2NNc5pUsh4qmpK2M0nsoAoGCCqGSM49
-    AwEHoUQDQgAEt6M2nVjW2cwYVpQi7M2k0vwH0q9p5JKH45aFFwefbHUPxM8JUDgg
-    xLSOIwih0Jx3JObPRCBJexYOpPYJsEwQ1A==
-    -----END EC PRIVATE KEY-----
+
+Keep `myfam.pem` private. Do not print it to the terminal, include it in
+logs, or share it with the certificate. Generate a fresh key for each
+independent family.
 
 ### b33offlinekeys
 

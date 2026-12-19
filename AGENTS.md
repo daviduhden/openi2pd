@@ -3402,6 +3402,8 @@ automatic CI and require manual dispatch on the published revision.
 Keep both the workflow root and the composite action glob in the Actions
 directory list. Check upstream pins inside each action when reviewing updates.
 
+Use only public certificate output in `famtool` examples. Keep generated
+private key files out of transcripts and documentation.
 Local secret hygiene uses `.gitignore`/`.dockerignore` patterns for keys,
 keystores, backups and environment files; preserve tracked public `.crt`
 trust anchors. Never log, commit or request real secrets in reports, fixtures
