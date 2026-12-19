@@ -27,7 +27,7 @@ only Go file is unwired legacy wrapper code with no `go.mod`.
 | C/C++23 | `libi2pd/`, `libi2pd_client/`, `privsep/`, `daemon/`, `tui/`, `tools/`, JNI, tests | CodeQL `c-cpp`; existing compiler/sanitizer/fuzzer lanes | System libraries are found through CMake, not a package lock. |
 | Java 25 / Android | `android/` (`build.gradle`, Java, AIDL, XML) | Dependabot `gradle`; CodeQL `java-kotlin` | Android SDK/NDK/build-tools/CMake versions are build inputs, not Maven dependencies. |
 | vcpkg manifest | `contrib/ci/android/vcpkg.json` | Dependabot `vcpkg` (`builtin-baseline` only) | The `build-android.yml` `VCPKG_COMMIT` env pin and both checkout steps use the same commit; update the manifest baseline, env pin and lockstep review together. |
-| GitHub Actions | `.github/workflows/`, `.github/actions/` | Dependabot `github-actions`; CodeQL `actions` | All remote actions are SHA-pinned; local actions are ignored by Dependabot. |
+| GitHub Actions | `.github/workflows/`, `.github/actions/` | Dependabot `github-actions`; CodeQL `actions` | All remote actions are SHA-pinned; Dependabot checks external references inside composite actions. |
 | Dockerfile | `contrib/docker/Dockerfile` | Dependabot `docker` | Only `FROM` tags are managed; `apk add` package versions remain manual. |
 | CMake/system libraries | `build/CMakeLists.txt`, packaging specs | Not automatically detected by Dependabot/dependency graph | Boost, OpenSSL/LibreSSL, zlib, MiniUPnPc, ncurses, Perl, Debian/RPM/OpenBSD packages remain manual inputs tracked in `docs/dependencies.md`. |
 | Perl, shell, CMake, AIDL, XML, packaging | Various | Not supported by CodeQL | Covered by existing compile-free contracts, ShellCheck, optional Perl::Critic, compiler warnings and sanitizer/fuzzer lanes. |
@@ -47,7 +47,8 @@ coverage is not claimed.
 - `.github/ISSUE_TEMPLATE/config.yml` keeps ordinary blank issues enabled and
   links security reports to GitHub Private Vulnerability Reporting.
 - `.github/dependabot.yml` configures supported ecosystems present in the
-  repository: `github-actions` at `/`, `gradle` at `/android`, `docker` at
+  repository: `github-actions` at `/` and `/.github/actions/*`,
+  `gradle` at `/android`, `docker` at
   `/contrib/docker`, and `vcpkg` at `/contrib/ci/android`. Version updates use
   a seven-day cooldown so a just-published release can be reviewed before a
   pull request opens; security updates are separate and are not disabled or

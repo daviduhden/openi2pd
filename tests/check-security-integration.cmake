@@ -61,7 +61,7 @@ read_required("${PROJECT_ROOT}/.github/dependabot.yml" dependabot)
 foreach(needle IN ITEMS
     "version: 2"
     "package-ecosystem: \"github-actions\""
-    "directory: \"/\""
+    "directories:\n      - \"/\"\n      - \"/.github/actions/*\""
     "package-ecosystem: \"gradle\""
     "directory: \"/android\""
     "package-ecosystem: \"docker\""

@@ -10,9 +10,11 @@
 ---
 version: 2
 updates:
-  # Workflow and composite-action references, including SHA-pinned pins.
+  # Scan external references in both workflows and local composite actions.
   - package-ecosystem: "github-actions"
-    directory: "/"
+    directories:
+      - "/"
+      - "/.github/actions/*"
     schedule:
       interval: "weekly"
     cooldown:

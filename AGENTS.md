@@ -3399,6 +3399,8 @@ ecosystems (`github-actions`, `gradle`, `docker`, `vcpkg`); no artificial C++
 manifest is created, and the vcpkg baseline, `VCPKG_COMMIT` env pin and both
 Android checkout steps must be updated together. Dependabot PRs receive no
 automatic CI and require manual dispatch on the published revision.
+Keep both the workflow root and the composite action glob in the Actions
+directory list. Check upstream pins inside each action when reviewing updates.
 
 Local secret hygiene uses `.gitignore`/`.dockerignore` patterns for keys,
 keystores, backups and environment files; preserve tracked public `.crt`
