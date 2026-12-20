@@ -93,6 +93,11 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- Feed ZIP parsing only the verified SU3 content. Seeking back in the
+  envelope leaves signature bytes visible to truncated ZIP headers
+  and descriptor scans. A valid signature over a four-byte local ZIP
+  marker must report a truncated header independently of its value.
+
 - Compare the SU3 reader before and after configuration finalization.
   A rejected legacy option must never bypass authentication in a
   stand-alone reader. Parse, verify and extract the same bounded input

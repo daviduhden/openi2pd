@@ -143,10 +143,18 @@ void TestMandatorySignature (const std::filesystem::path & directory)
 	i2p::data::Reseeder reader;
 	assert (reader.LoadCertificates () == 1);
 	const auto valid = WriteCase (directory, "signed.su3", bytes);
-	bytes.back () ^= 1;
+	bytes.at (offset) ^= 1;
 	const auto invalid = WriteCase (directory, "bad-signature.su3", bytes);
+	bytes.at (offset) ^= 1;
+	bytes.at (offset - 1) ^= 1;
+	const auto changed = WriteCase (directory, "changed-content.su3", bytes);
+	bytes.at (offset - 1) ^= 1;
+	bytes.push_back (0);
+	const auto trailing = WriteCase (directory, "trailing.su3", bytes);
 	assert (reader.ReadSU3File (valid.c_str ()).error == "protocol");
 	assert (reader.ReadSU3File (invalid.c_str ()).error == "signature");
+	assert (reader.ReadSU3File (changed.c_str ()).error == "signature");
+	assert (reader.ReadSU3File (trailing.c_str ()).error == "protocol");
 }
 }
 

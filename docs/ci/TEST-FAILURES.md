@@ -2214,3 +2214,14 @@ finding at `tools/scripts/check-workflows.pl:231`. The OpenBSD copyback
 routine combined VM, phase dependencies and uploads, scoring 21 for
 complexity. Extracted dependent phases and extended the gate deletion
 regression to the main suite. Pending manual CI.
+
+## TF-ED77-01 signed ZIP boundary
+
+[Linux GCC 13.3.0 and OpenSSL 3.0.13](https://github.com/daviduhden/openi2pd/actions/runs/50696164302/job/156434328238)
+at ed775217f2dfea7fa13151f92b79c971a3f29aec reached 281 registered
+cases with one failure and capability skips. At test-su3-bounds.cpp:148
+the signed four-byte ZIP marker yielded filename length 42814. That
+field lay beyond the signed content. The reader rewound into the full
+envelope and let the extractor read the signature. Limit every archive
+read to the verified content and retain the original protocol-error
+assertion. Added content mutation and trailing-byte controls. Pending CI.

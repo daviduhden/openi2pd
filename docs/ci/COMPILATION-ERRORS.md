@@ -2643,3 +2643,5 @@ lower bound at the mutation. Check signature success, envelope extent
 and mutation of the first signature byte with checked access.
 The adjacent SU3 case explicitly extends by 64 bytes before mutation.
 Compilation stopped before this regression ran. Pending CI compilation.
+The [OpenSSL 4.1.1 sibling](https://github.com/daviduhden/openi2pd/actions/runs/50696161377/job/156434313086)
+reported the same GCC 16.2.0 diagnostic on this revision.

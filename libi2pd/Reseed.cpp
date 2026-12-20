@@ -756,6 +756,7 @@ namespace data
 
 		// Readers outside daemon startup enforce the same policy.
 		bool verified = false;
+		std::string authenticated;
 		{
 			auto it = m_SigningKeys.find (signerID.data ());
 			if (it != m_SigningKeys.end ())
@@ -774,7 +775,7 @@ namespace data
 						|| headerLen > MAX_RESEED_CONTENT_LENGTH - contentLength)
 						return failure ("bounds");
 					const size_t tbsLen = headerLen + static_cast<size_t> (contentLength);
-					std::vector<uint8_t> tbs (tbsLen);
+					std::string tbs (tbsLen, '\0');
 					std::vector<uint8_t> signature (signatureLength);
 					s.seekg (0, std::ios::beg);
 					if (!readExact (tbs.data (), tbs.size ()) || !readExact (signature.data (), signature.size ()))
@@ -845,7 +846,11 @@ namespace data
 						BN_free (n);
 						BN_CTX_free (bnctx);
 					}
-					s.seekg (pos, std::ios::beg);
+					if (verified)
+					{
+						tbs.erase (0, headerLen);
+						authenticated = std::move (tbs);
+					}
 				}
 			}
 			else
@@ -858,8 +863,10 @@ namespace data
 			return failure ("signature");
 		}
 
-		// handle content
-		return ProcessZIPStream (s, contentLength, token);
+		// ZIP seeks, header reads and descriptor scans must all see
+		// EOF at the end of the signed content, before the signature.
+		std::istringstream archive (std::move (authenticated));
+		return ProcessZIPStream (archive, contentLength, token);
 	}
 
 	const uint32_t ZIP_HEADER_SIGNATURE = 0x04034B50;
