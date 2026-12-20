@@ -164,6 +164,95 @@ namespace torrents
 		return false;
 	}
 
+	std::optional<TransferLimits> TransferLimits::Parse (
+		std::string_view download, std::string_view upload, std::string_view slots)
+	{
+		const auto read = [] (std::string_view text, uint32_t & result)
+		{
+			if (text.empty () || text.size () > 10) return false;
+			const auto end = text.data () + text.size ();
+			auto [ptr, error] = std::from_chars (text.data (), end, result);
+			return error == std::errc { } && ptr == end;
+		};
+		TransferLimits limits;
+		if (!read (download, limits.downloadKiB) || limits.downloadKiB > MaxKiB || !read (upload, limits.uploadKiB)
+			|| limits.uploadKiB > MaxKiB || !read (slots, limits.uploadSlots) || !limits.uploadSlots
+			|| limits.uploadSlots > MAX_TOTAL_PEERS)
+			return std::nullopt;
+		return limits;
+	}
+
+	TransferBudget::TransferBudget (uint32_t kib)
+		: m_Rate (static_cast<uint64_t> (kib) * 1024)
+		, m_Capacity (std::max<uint64_t> (REQUEST_BLOCK_SIZE, m_Rate) * 1000)
+		, m_Credit (m_Capacity)
+	{
+	}
+
+	void TransferBudget::Refill (uint64_t now)
+	{
+		if (m_Last && now <= *m_Last) return;
+		// Even 1 KiB/s fills a one-block bucket in 16 seconds.
+		if (m_Last && Limited ())
+			m_Credit = std::min (m_Capacity, m_Credit + std::min<uint64_t> (now - *m_Last, 16000) * m_Rate);
+		m_Last = now;
+	}
+
+	bool TransferBudget::Charge (size_t length)
+	{
+		if (!length || length > REQUEST_BLOCK_SIZE) return false;
+		if (!Limited ()) return true;
+		if (length * 1000 > m_Credit) return false;
+		m_Credit -= length * 1000;
+		return true;
+	}
+
+	std::optional<size_t> TransferOrder::Next (std::span<const Candidate> peers, bool reciprocal)
+	{
+		if (peers.size () > MAX_TOTAL_PEERS) return std::nullopt;
+		std::optional<size_t> best;
+		const auto rank = [&] (const Candidate & peer)
+		{
+			return std::tuple { m_Last && peer.hash <= *m_Last, peer.hash,
+				reciprocal ? std::numeric_limits<uint64_t>::max () - peer.rate : 0, peer.lastTurn };
+		};
+		for (size_t i = 0; i < peers.size (); ++i)
+			if (peers[i].eligible && (!best || rank (peers[i]) < rank (peers[*best]))) best = i;
+		if (best) m_Last = peers[*best].hash;
+		return best;
+	}
+
+	uint32_t TransferOrder::SelectSlots (std::span<Candidate> peers, uint32_t limit, uint64_t now, uint64_t & turn)
+	{
+		constexpr auto duration = UploadSlotPolicy::RotationSeconds * 1000;
+		if (peers.size () > MAX_TOTAL_PEERS || limit > MAX_TOTAL_PEERS) limit = 0;
+		uint32_t count = 0;
+		for (auto & peer : peers)
+		{
+			peer.granted = peer.granted && peer.eligible && count < limit && now >= peer.since
+				&& now - peer.since < duration;
+			if (peer.granted)
+			{
+				peer.eligible = false;
+				++count;
+			}
+		}
+		while (count < limit)
+		{
+			// Alternate reciprocal and optimistic rounds even
+			// with a single slot. Seeds supply zero peer rates.
+			const auto next = Next (peers, ((now / duration + count) % 2) != 0);
+			if (!next) break;
+			auto & peer = peers[*next];
+			peer.granted = true;
+			peer.eligible = false;
+			peer.lastTurn = ++turn;
+			peer.since = now;
+			++count;
+		}
+		return count;
+	}
+
 	std::span<const UploadSlotPolicy::Peer> UploadSlotPolicy::Update (std::span<const Peer> eligible, uint64_t now)
 	{
 		if (eligible.empty () || eligible.size () > MAX_PEERS_PER_TORRENT)
@@ -5297,15 +5386,25 @@ namespace torrents
 		while (!m_IncomingRequestsQueue.empty () && m_NumPieces + m_UploadLoads.Size () < MAX_NUM_PIECES)
 		{
 			const auto request = m_IncomingRequestsQueue.front ();
-			m_IncomingRequestsQueue.pop_front ();
 			const auto [requestIndex, requestOffset, requestLength] = request;
 			const auto & requestedPiece = m_Torrent->GetPiece (requestIndex);
 			const auto epoch = requestedPiece.GetUploadEpoch (requestOffset, requestLength);
 			if (!epoch)
 			{
+				m_IncomingRequestsQueue.pop_front ();
 				if (m_IsFast) SendRejectRequestMsg (requestIndex, requestOffset, requestLength);
 				continue;
 			}
+			// A deferred request remains cancellable in the bounded
+			// queue. Charge before either a cache hit or disk work.
+			if (tunnel->m_UploadBudget.Limited ()
+				&& (!std::exchange (m_UploadDemand.admitted, false)
+					|| !tunnel->m_UploadBudget.Charge (requestLength)))
+			{
+				m_UploadDemand.waiting = true;
+				return;
+			}
+			m_IncomingRequestsQueue.pop_front ();
 			if (SendRequestedBlock (request)) continue;
 			auto ticket = m_UploadLoads.Acquire (request, *epoch, requestedPiece.GetSize ());
 			if (!ticket)
@@ -5486,9 +5585,12 @@ namespace torrents
 
 	void PeerConnection::SetUploadAllowed (bool allowed)
 	{
+		m_UploadNominated = allowed;
 		if (allowed)
 		{
-			if (!m_IsRemoteChoked || !IsUploadSlotCandidate ()) return;
+			// A torrent may nominate eight peers. Only the tunnel
+			// scheduler can spend a session slot on an unchoke.
+			if (!m_SessionGrant || !m_IsRemoteChoked || !IsUploadSlotCandidate ()) return;
 			m_IsRemoteChoked = false;
 			try
 			{
@@ -6178,8 +6280,17 @@ namespace torrents
 				}
 				m_LastRequestedPieceIndex = previousPiece;
 			});
+		const auto tunnel = GetTorrentsTunnel ();
+		if (!tunnel && !m_WriteObserverForTesting) return false;
 		while (m_NumRequests < m_MaxNumRequests)
 		{
+			// Wait without holding a piece lease. A grant covers
+			// one block, including a short final block.
+			if (tunnel && tunnel->m_DownloadBudget.Limited () && !std::exchange (m_DownloadDemand.admitted, false))
+			{
+				m_DownloadDemand.waiting = true;
+				break;
+			}
 			auto nextBlock = GetNextBlockToRequest ();
 			if (!nextBlock) break;
 			auto [index, offset, len, epoch] = *nextBlock;
@@ -6195,6 +6306,11 @@ namespace torrents
 					{ return request.index == index && request.offset == offset; }))
 				break;
 			if (m_BeforeRequestAdmissionForTesting) m_BeforeRequestAdmissionForTesting ();
+			if (tunnel && !tunnel->m_DownloadBudget.Charge (len))
+			{
+				m_DownloadDemand.waiting = true;
+				break;
+			}
 			m_OutgoingRequests.push_back (OutgoingRequest { index, offset, len, epoch, now });
 			if (!staged)
 			{

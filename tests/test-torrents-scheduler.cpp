@@ -20,8 +20,10 @@
  */
 
 #include <cassert>
+#include <array>
 #include <chrono>
 #include <cstdint>
+#include <limits>
 #include <algorithm>
 #include <stdexcept>
 #include <set>
@@ -194,6 +196,78 @@ void TestUploadScratchPublication ()
 	assert (!read (fragments) && !piece.HasData () && !piece.IsVerified ());
 }
 
+void TestSessionBudgets ()
+{
+	const auto limits = TransferLimits::Parse ("0", "1048576", "200");
+	assert (limits && !limits->downloadKiB && limits->uploadKiB == TransferLimits::MaxKiB);
+	assert (limits->uploadSlots == MAX_TOTAL_PEERS);
+	assert (!TransferLimits::Parse ("", "0", "1"));
+	assert (!TransferLimits::Parse ("-1", "0", "1"));
+	assert (!TransferLimits::Parse ("10x", "0", "1"));
+	assert (!TransferLimits::Parse ("0", "1048577", "1"));
+	assert (!TransferLimits::Parse ("0", "0", "0"));
+	assert (!TransferLimits::Parse ("0", "0", "201"));
+	TransferBudget unlimited;
+	assert (!unlimited.Limited () && unlimited.Charge (REQUEST_BLOCK_SIZE));
+	assert (!unlimited.Charge (0) && !unlimited.Charge (REQUEST_BLOCK_SIZE + 1));
+	TransferBudget slow (1);
+	slow.Refill (100);
+	assert (slow.Charge (REQUEST_BLOCK_SIZE) && !slow.Ready ());
+	assert (!slow.Charge (1));
+	slow.Refill (99);
+	assert (!slow.Charge (1));
+	// Preserve the fractional credit from repeated one-ms updates.
+	for (uint64_t t = 101; t < 1100; ++t) slow.Refill (t);
+	assert (!slow.Charge (1024));
+	slow.Refill (1100);
+	assert (slow.Charge (1024));
+	slow.Refill (17099);
+	assert (!slow.Ready ());
+	slow.Refill (17100);
+	assert (slow.Ready () && slow.Charge (REQUEST_BLOCK_SIZE));
+	slow.Refill (std::numeric_limits<uint64_t>::max ());
+	assert (slow.Charge (REQUEST_BLOCK_SIZE) && !slow.Charge (1));
+	TransferBudget fast (32);
+	assert (fast.Charge (REQUEST_BLOCK_SIZE) && fast.Charge (7));
+	assert (!fast.Charge (REQUEST_BLOCK_SIZE));
+	assert (fast.Charge (REQUEST_BLOCK_SIZE - 7) && !fast.Charge (1));
+}
+
+void TestSessionTurns ()
+{
+	TransferOrder order;
+	Torrent::InfoHash a { }, b { };
+	b[0] = 1;
+	using Row = TransferOrder::Candidate;
+	std::array rows { Row { a, 0, 0, true }, Row { a, 1, 50, true }, Row { b, 0, 0, true } };
+	assert (order.Next (rows) == 0);
+	rows[0].lastTurn = 2;
+	assert (order.Next (rows) == 2);
+	assert (order.Next (rows) == 1);
+	rows[2].eligible = false;
+	rows[0].lastTurn = 0;
+	assert (order.Next (rows, true) == 1);
+	assert (order.Next (rows) == 0);
+
+	TransferOrder slots;
+	uint64_t turn = 2;
+	rows[2].eligible = true;
+	assert (slots.SelectSlots (rows, 2, 0, turn) == 2);
+	assert (rows[0].granted && !rows[1].granted && rows[2].granted);
+	for (auto & row : rows) row.eligible = true;
+	assert (slots.SelectSlots (rows, 2, 29999, turn) == 2 && turn == 4);
+	for (auto & row : rows) row.eligible = true;
+	assert (slots.SelectSlots (rows, 2, 30000, turn) == 2);
+	assert (!rows[0].granted && rows[1].granted && rows[2].granted);
+	// A departed uploader cannot keep a grant or block a replacement.
+	rows[0].eligible = true;
+	assert (slots.SelectSlots (rows, 1, 30001, turn) == 1);
+	assert (rows[0].granted && !rows[1].granted && !rows[2].granted);
+	std::vector<Row> oversized (MAX_TOTAL_PEERS + 1, rows[0]);
+	assert (!slots.SelectSlots (oversized, 1, 30002, turn));
+	for (const auto & row : oversized) assert (!row.granted);
+}
+
 void TestUploadSlotPolicy ()
 {
 	std::vector<UploadSlotPolicy::Peer> peers;
@@ -280,6 +354,8 @@ int main ()
 	TestUploadLoadQuota ();
 	TestUploadScratchPublication ();
 	TestUploadSlotPolicy ();
+	TestSessionBudgets ();
+	TestSessionTurns ();
 	// --- request expiry boundaries
 	// -----------------------------------------
 	// requestedAt is monotonic seconds; the boundary is inclusive.

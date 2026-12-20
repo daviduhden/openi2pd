@@ -29,7 +29,7 @@ a thrown writer after submission cannot prove rollback. Canceled Piece replies
 do not apply data/statistics or release another peer's successor lease.
 The prepared test observes production WriteToStream bytes and state through a
 private observer, not a live Java connection. Full endgame, strict unsolicited
-Fast-message closure, global bandwidth queues and differential Java validation
+Fast-message closure, metadata rate limits and differential Java validation
 remain pending; outgoing CANCEL itself is no longer absent.
 
 Existing bounded magnet recovery and eight-uploader rotation were verified in
@@ -97,7 +97,7 @@ to the repository. “Present” means source exists and still requires manual C
 | Files and priorities | `Storage`, `PeerCoordinator` | `Torrent::SetFilePriority`, selected-byte accounting, `TorrentsState.*`, native controls | Implemented by static analysis: skip/normal/high, max selected priority for shared pieces, priority then rarity scheduling, dynamic refresh and persisted preferences. TUI f and Android dialogs connected. Local completion and promotion are selected-file based: a skipped file no longer prevents `Seeding`, selected files with every backing piece verified are promoted individually, and unselected `.part` files remain untouched. Per-file progress now uses the same complete+verified+not-saving rule as promotion, so a downloaded-but-unhashed or still-saving piece cannot report a finished file. Tracker `left` and `event=completed` are deliberately whole-torrent (Java `TrackerClient`): a partially selected torrent reports its missing bytes and never claims completion. `GetFullLeft()` supplies that accounting. Force recheck for a paused torrent is exposed as `TORRENT-RECHECK`/`V`/Android and hashes all pieces, including an incomplete bitmap-lost `.part`. Metainfo comment/created-by editing is exposed through `TORRENT-META-COMMENT`/`TORRENT-META-CREATED-BY` (TUI e/E, Android metadata dialog). A failed payload write now publishes `eTorrentErrorFilesystem` and suppresses announce/serving until a later verified write clears it. |
 | Integrity and incomplete resume | `Storage`, `BitField` | torrent piece verification, torrent loading/storage domain | SHA-1 piece validation and existing-data checks present. Resume bitfields now require exactly `ceil(pieces/8)` bytes with zero padding; short/spare-bit files are discarded. Native resume replacement is atomic and removes a stale bitmap when no piece or every piece is complete. Startup hashes every piece fully backed by an existing final or `.part` file, so a mixed final/missing restart does not re-download intact files. Explicit recheck hashes all pieces, including incomplete `.part` ranges. Pending writes remain withheld from HAVE/serving. Crash/failure injection and partial-piece differential tests remain pending. |
 | Statistics | `Peer`, `PeerCoordinator`, `Snark` | `TorrentInfo`, `TorrentPeerInfo`, `TorrentSessionInfo` | Torrent/peer progress, rates, transfer totals and state present; exact accounting semantics need differential review. |
-| Limits | `BandwidthManager`, utility configuration, peer coordinator | engine/tunnel bounds and control facade | Resource limits exist; equivalent per-session/per-torrent bandwidth and connection configuration with UI persistence pending. |
+| Limits | `BandwidthManager`, utility configuration, peer coordinator | `TransferBudget`, `TransferOrder`, `TorrentsTunnel::RunTransfers` | Per-session payload admission and uploader cap implemented statically. Metadata limiting, saved UI changes and live validation pending. |
 | Errors and state | `SnarkManager`, `Storage`, configuration persistence | `TorrentsState.*`, admin state loading/writing and bounded control facade | Versioned local stopped/priorities/comments state uses immutable snapshots and atomic no-follow replacement; startup gates announces until settings load. Bulk controls now respect pending state. Crash/failure injection and full magnet/session queue recovery remain pending. |
 | DHT | `dht/KRPC`, `DHTNodes`, `DHTTracker`, `NodeInfo`, `Token`, `MsgID` | `TorrentsDHT.*` | Global XOR nearest nodes, empty opaque token presence, seed/noseed filtering, raw reply-port binding, per-origin budgets, bounded attempts and immediate correlated KRPC errors are implemented by static analysis. The rendezvous path reuses local peers and advertises our destination when the torrent hash is in our own k-bucket. Queries from a full foreign bucket still receive replies; responses are capped at k nodes/64 fresh peer values; query timeouts are 60 s and an authenticated response clears prior failure state; incoming announce tokens are bound to the queried infohash and old tokens are evicted at capacity. Tokens now live in a bounded FIFO with a per-node quota (16) so one destination cannot flush every other token, and validation still binds node/port/infohash/age. Inbound repliable datagrams are copied into a bounded queue and parsed on the tunnel service thread; raw (sender-less) frames get a global 1024/60 s budget and malformed frames are never answered. The routing table admits at most two node IDs per destination, binds the persisted DHT port to 1..65534 so `rport` cannot wrap, and marks an errored node failed before advancing a lookup. The KRPC envelope decoder is side-effect free, rejects duplicate/unknown keys and truncated or mixed frames, tolerates BEP 5 `v`, and both `nodes` and `values` are consumed when a reply carries both. State is still loaded before the receiver is published and saved atomically or by the delegated worker, and a periodic 15-minute save was added. Private/stopped/removed suppression and self-unannounce remain. Metadata that reveals a private swarm now purges the served peers, our rendezvous identity, issued tokens and outstanding get_peers queries for that hash, and inbound get_peers/announce_peer for a locally private hash are refused; the bounded private-hash set keeps a removed private hash unservable. DHT state filenames are validated, loads are capped, and non-delegated saves use atomic replacement before the receiver is published. An `announce_peer` `port`/`implied_port` field is not interpreted locally (peer values are destination hashes) and our outgoing announce still omits it: that remains a Java-reference check before any change. Live Java, churn and OS-separated DHT persistence remain pending. |
 | Peer exchange | `ExtensionHandler.handlePEX/sendPEX` | `Torrents.h` I2P extension constants, peer extension handlers | I2P 32-byte destination hashes, not public compact IP peers. Inbound PEX is limited to two messages and 100 candidates per 60 s per connection and now also per torrent; zero/duplicate destinations are dropped, `added` must be a multiple of 32 and the whole dictionary must parse. Outgoing PEX announces only established non-seed peers, is rate-limited to 120 s even on the handshake path, and no longer misclassifies a peer that has not sent a bitfield as a seed. Extension IDs are positive and write-once; a repeated BEP 10 handshake is rejected instead of re-triggering metadata/PEX/DHT advertisement, `metadata_size` is omitted for a valid private torrent, and a DHT hint requires an established authenticated identity with a bounded 60 s window (a present-but-unrelated `rport` is tolerated for interop). PEX/DHT candidates now enter a bounded per-torrent table (256 entries, PEX 30 min / DHT 3 h TTL, 30 s to 900 s backoff, four failures) with per-origin 100/60 s admission instead of being dialed statelessly; the table is purged on stop/remove/private transition. Decoders are side-effect free and prepared for fuzzing. Malformed-extension regressions and Java differential runs remain pending CI. |
@@ -375,8 +375,8 @@ remain pending. Full endgame remains separate; bounded queue/magnet persistence 
 
 ## Native upload-slot continuation (static)
 
-`UploadSlotPolicy` admits eight interested established peers, preserves current
-grants between rotations and fills departures immediately. The identity cursor
+`UploadSlotPolicy` nominates up to eight interested established peers per
+torrent and fills vacant nominations immediately. The identity cursor
 rotates after 30 monotonic seconds when the next status/interest event runs;
 there is no exact-period timer. Closing peers and stopped/removed torrents
 lose grants. Choke is submitted before replacements are unchoked, and queued
@@ -386,7 +386,39 @@ retain their count/byte reservation until their final callback retires.
 Reference: Java 2.14.0, revision
 `3c98503c5f14efe7bdd783528ba7f621f12d8081`, `PeerCoordinator.java` and
 `PeerCheckerTask.java`, plus [BEP 6](https://www.bittorrent.org/beps/bep_0006.html).
-Java also ranks bandwidth/reciprocity; this native round-robin policy is a
-deliberate functional subset, not exact scheduling parity. Pure scheduler,
-ledger and negative source regressions are prepared. Compilation, sanitizers
-and live Java exchange remain Pending CI.
+The session scheduler below arbitrates between those nominees.
+
+## Session transfer limits (PROP-202 and PROP-203)
+
+Java 2.14.1 at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` uses
+`BandwidthManager.shouldSend/shouldRequest`, `PeerCoordinator.allowedUploaders`
+and `Snark.MAX_TOTAL_UPLOADERS`. The native approach keeps block queues and
+turns in each tunnel's service domain. A `type=torrents` section can set
+these unsigned decimal options at creation.
+
+| Option | Default | Range and meaning |
+|---|---|---|
+| `downloadkib` | 0 | 0 to 1048576 KiB/s of requested payload, zero unlimited |
+| `uploadkib` | 0 | 0 to 1048576 KiB/s of admitted upload payload, zero unlimited |
+| `uploadslots` | 20 | 1 to 200 interested uploaders across the tunnel |
+
+Invalid limits reject that tunnel section. Each direction has its own
+monotonic bucket, initially full, with capacity of one second or one
+16 KiB block, whichever is larger. Each turn waits for room for a full
+block and charges its actual length, including short tails. Canceled or
+failed work consumes admission credit. The limit covers admission, so
+network arrivals and delayed disk completions may bunch together.
+Metadata, headers and control frames are outside these budgets.
+
+Each limited tick checks demand every 100 ms and issues at most 200 turns
+per direction, cycling by torrent and then by least recent peer turn.
+With both rates unlimited, payload admission is immediate and the grant
+timer runs once a second. Session grants use 30-second cohorts with
+optimistic and recent-rate turns. Seeds give no preference to high rates.
+Slot expiration and grant changes take effect on a service tick.
+No peer ranking is persisted. This differs from Java's precise scoring.
+
+`test-torrents-scheduler` covers configuration bounds, credit rollover,
+short blocks, alternating torrents, reciprocity, expiry and vacancies.
+Implemented / static. Pending CI compilation and Pending CI tests.
+Live throughput, contention and Java peer behavior remain unmeasured.

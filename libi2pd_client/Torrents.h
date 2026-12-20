@@ -906,10 +906,10 @@ namespace torrents
 	};
 
 	/// Pure native upload fairness policy, owned by one service thread.
-	/// At most eight interested peers share slots, rotated every 30 s.
+	/// Nominate up to eight interested peers, rotated every 30 s.
 	/// Eligibility changes fill vacancies immediately without rerolling
 	/// incumbents. Keys are authenticated peer identities, never pointers.
-	/// This is independent of Java's reciprocity/bandwidth scheduling.
+	/// The session may grant fewer slots across competing torrents.
 	class UploadSlotPolicy final
 	{
 	public:
@@ -1675,6 +1675,58 @@ namespace torrents
 		std::atomic<bool> m_LocalVerificationActive { false };
 	};
 
+	/// Per-tunnel payload limits. Zero KiB/s means unlimited.
+	struct TransferLimits
+	{
+		static constexpr uint32_t MaxKiB = 1024 * 1024;
+		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 20;
+		/// Reject malformed or out-of-range decimal configuration.
+		static std::optional<TransferLimits> Parse (
+			std::string_view download, std::string_view upload, std::string_view slots);
+	};
+
+	/// Service-thread token bucket. Charge payload before issuing a
+	/// request or starting upload work, even if canceled afterwards.
+	/// Monotonic milliseconds retain fractional bytes across ticks.
+	class TransferBudget
+	{
+	public:
+		explicit TransferBudget (uint32_t kib = 0);
+		bool Limited () const { return m_Rate != 0; }
+		void Refill (uint64_t now);
+		bool Ready () const { return !Limited () || m_Credit >= REQUEST_BLOCK_SIZE * 1000; }
+		bool Charge (size_t length);
+
+	private:
+		uint64_t m_Rate, m_Capacity, m_Credit;
+		std::optional<uint64_t> m_Last;
+	};
+
+	/// One service-thread round. Pick torrents cyclically, then the
+	/// least recently served peer. An optional reciprocal turn favors
+	/// recent contributors. The returned index borrows the caller's
+	/// snapshot order. Ineligible peers never advance the cursor.
+	class TransferOrder
+	{
+	public:
+		struct Candidate
+		{
+			Torrent::InfoHash hash;
+			uint64_t lastTurn, rate;
+			bool eligible;
+			bool granted = false;
+			uint64_t since = 0;
+		};
+		std::optional<size_t> Next (std::span<const Candidate> peers, bool reciprocal = false);
+		/// Consume nominations in place and count selected grants.
+		/// Preserve unexpired incumbents under the current limit.
+		/// Use monotonic milliseconds and a session-owned turn counter.
+		uint32_t SelectSlots (std::span<Candidate> peers, uint32_t limit, uint64_t now, uint64_t & turn);
+
+	private:
+		std::optional<Torrent::InfoHash> m_Last;
+	};
+
 	class TorrentsTunnel;
 	/// One peer-wire connection, owned by the I2PService handler list and
 	/// referenced weakly by the torrent's connection map.
@@ -1764,6 +1816,7 @@ namespace torrents
 
 	private:
 		friend class Torrent;
+		friend class TorrentsTunnel;
 		/// Owner-only slot grant/revocation. Choke precedes queued/Fast
 		/// rejections; submitted wire frames may finish.
 		void SetUploadAllowed (bool allowed);
@@ -1851,6 +1904,15 @@ namespace torrents
 		// so an empty bitset is not mistaken for a seed.
 		bool m_RemoteBitfieldReceived = false;
 		bool m_IsHandshakeSent, m_IsEstablished, m_IsChoked, m_IsRemoteChoked, m_IsInterested, m_IsRemoteInterested;
+		// Local nomination and session-wide grant are separate.
+		bool m_UploadNominated = false, m_SessionGrant = false;
+		uint64_t m_SlotSince = 0, m_LastSlotTurn = 0;
+		struct TransferDemand
+		{
+			bool waiting = false, admitted = false;
+			uint64_t lastTurn = 0;
+		};
+		TransferDemand m_DownloadDemand, m_UploadDemand;
 		uint64_t m_LastReceiveTime, m_LastSendTime; // monotonic seconds
 		// Outgoing count includes pending Fast cancellation replies.
 		size_t m_NumRequests, m_NumPieces;

@@ -178,6 +178,8 @@ namespace torrents
 		uint64_t uploaded;
 		int active;
 		int paused;
+		uint32_t downloadKiB = 0, uploadKiB = 0;
+		uint32_t uploadSlots = 0, activeUploadSlots = 0;
 	};
 
 	struct TorrentCreationInfo

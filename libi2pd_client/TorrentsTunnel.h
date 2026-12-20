@@ -348,14 +348,14 @@ namespace torrents
 	public:
 		TorrentsTunnel (std::string_view name, std::shared_ptr<i2p::client::ClientDestination> localDestination,
 			std::string_view torrentsDir, std::string_view trackers = "", bool dht = true,
-			std::string_view dhtFileName = "", bool isolatedStorage = false);
+			std::string_view dhtFileName = "", bool isolatedStorage = false, TransferLimits limits = { });
 		~TorrentsTunnel () override;
 
 		/// Start the tunnel service: load persisted DHT state, begin
 		/// accepting inbound peer streams, enumerate the torrents directory
-		/// on the disk service and arm the
-		/// tracker/keep-alive/reconnect/status timers. The service thread
-		/// never walks the directory or opens a torrent file.
+		/// on the disk service and arm transfer, tracker, keep-alive,
+		/// reconnect and status timers. The service thread never
+		/// walks the directory or opens a torrent file.
 		/// @pre Serialize lifecycle calls; a restart follows completed
 		///      service teardown, not merely a timed-out Stop() return.
 		void Start () override;
@@ -462,6 +462,9 @@ namespace torrents
 		const char * GetName () const override { return m_Name.c_str (); }
 
 	private:
+		friend class PeerConnection;
+		void ScheduleTransfers ();
+		void RunTransfers ();
 		void StopOnService ();
 		std::optional<TorrentsSnapshot> BuildControlSnapshot () const;
 		TorrentCommandResult ExecuteControlCommandOnService (const TorrentCommand & command);
@@ -676,7 +679,13 @@ namespace torrents
 		// cleanup succeeds. Failures retain the reservation until restart.
 		std::set<Torrent::InfoHash> m_RemovingTorrents;
 		boost::asio::steady_timer m_TrackerRequestsCheckTimer, m_KeepAliveCheckTimer, m_ReconnectCheckTimer,
-			m_TorrentsStatusUpdateTimer;
+			m_TorrentsStatusUpdateTimer, m_TransferTimer;
+		TransferLimits m_TransferLimits;
+		TransferBudget m_DownloadBudget, m_UploadBudget;
+		TransferOrder m_DownloadOrder, m_UploadOrder, m_SlotOrder;
+		uint64_t m_TransferTurn = 0;
+		uint32_t m_ActiveUploadSlots = 0;
+		std::atomic<uint64_t> m_TransferGeneration { 0 };
 		DiskIOService m_DiskIOService;
 		bool m_UseIsolatedStorage = false;
 		std::shared_ptr<TorrentStorageWorker> m_StorageWorker;

@@ -355,13 +355,17 @@ A typed null completion and an allocation exception are separate paths.
   A saved self record must not silently bypass an RNG initialization failure.
   Preserve the existing identity format and never substitute fixed entropy.
   Provider-failure injection and no-advertisement validation remain CI work.
-- `UploadSlotPolicy` grants eight interested peers and rotates on the first
+- `UploadSlotPolicy` nominates eight interested peers and rotates on the first
   maintenance/interest event after 30 seconds. It preserves incumbents while
   filling vacancies, keys fairness by peer identity and resets on stop.
   Apply chokes before grants. Choke revokes disk publication and sends Fast
   rejections once while retaining load reservations until callbacks retire.
-  This native fair policy does not reproduce Java's bandwidth/reciprocity
-  ranking; keep that parity gap separate from wire compatibility.
+  `RunTransfers` grants the tunnel-wide slots across those nominations.
+  Review optimistic rotation separately from recent-rate ranking. A
+  payload budget is charged before block request or disk admission.
+  Preserve the service-thread retry of waiting peers, including downloads
+  that can recover a filesystem error. Never hold a piece reservation
+  across a wait for credit or charge CANCEL and Fast rejections.
   Include snapshot, policy and choke-preparation allocations in failure
   boundaries: an exception must revoke former grants before propagation.
   Fallback teardown walks the registry without allocating a new snapshot.
@@ -567,8 +571,9 @@ A typed null completion and an allocation exception are separate paths.
   get_peers/announce_peer. `TORRENT-REMOVE-ALL` is the session-wide verb and
   `TORRENT-COMMENT-UNHIDE` must stay in both parser branches. Android's JNI
   allowlist must admit every verb its UI builds.
-- `SNARK-012` tracks durable magnets, BEP 12, endgame/CANCEL, unchoke slots,
-  bandwidth limits, per-file recheck and typed result/truncation work.
+- `SNARK-012` retains BEP 12, endgame, per-file recheck, typed results
+  and live scheduling evidence. Distinguish payload admission from
+  measured network rates, metadata exchange and total router bandwidth.
 
 - DHT datagrams are network-thread input: repliable frames are queued and
   parsed on the service thread; raw frames are copied/posted by

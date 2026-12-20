@@ -123,7 +123,7 @@ namespace torrents
 
 	TorrentsTunnel::TorrentsTunnel (std::string_view name,
 		std::shared_ptr<i2p::client::ClientDestination> localDestination, std::string_view torrentsDir,
-		std::string_view trackers, bool dht, std::string_view dhtFileName, bool isolatedStorage)
+		std::string_view trackers, bool dht, std::string_view dhtFileName, bool isolatedStorage, TransferLimits limits)
 		: i2p::client::I2PService (localDestination)
 		, m_Name (name)
 		, m_TorrentsDir (torrentsDir)
@@ -131,6 +131,10 @@ namespace torrents
 		, m_KeepAliveCheckTimer (GetService ())
 		, m_ReconnectCheckTimer (GetService ())
 		, m_TorrentsStatusUpdateTimer (GetService ())
+		, m_TransferTimer (GetService ())
+		, m_TransferLimits (limits)
+		, m_DownloadBudget (limits.downloadKiB)
+		, m_UploadBudget (limits.uploadKiB)
 	{
 		m_UseIsolatedStorage = isolatedStorage;
 		if (!trackers.empty ())
@@ -197,6 +201,7 @@ namespace torrents
 
 	void TorrentsTunnel::Start ()
 	{
+		++m_TransferGeneration;
 		RevokeInboundAccepts ();
 		{
 			std::lock_guard<std::mutex> publication (m_InboundAcceptMutex);
@@ -265,6 +270,7 @@ namespace torrents
 		ScheduleReconnectCheck ();
 		ScheduleKeepAliveCheck ();
 		ScheduleStatusUpdate ();
+		ScheduleTransfers ();
 	}
 
 	void TorrentsTunnel::Stop ()
@@ -365,6 +371,9 @@ namespace torrents
 		m_KeepAliveCheckTimer.cancel ();
 		m_ReconnectCheckTimer.cancel ();
 		m_TorrentsStatusUpdateTimer.cancel ();
+		++m_TransferGeneration;
+		m_TransferTimer.cancel ();
+		m_ActiveUploadSlots = 0;
 		CancelAllTrackerRequests ();
 		for (auto it : GetTorrents ())
 		{
@@ -1562,6 +1571,10 @@ namespace torrents
 	{
 		TorrentsSnapshot snapshot { };
 		snapshot.tunnelName = m_Name;
+		snapshot.session.downloadKiB = m_TransferLimits.downloadKiB;
+		snapshot.session.uploadKiB = m_TransferLimits.uploadKiB;
+		snapshot.session.uploadSlots = m_TransferLimits.uploadSlots;
+		snapshot.session.activeUploadSlots = m_ActiveUploadSlots;
 		snapshot.creation = m_Creation;
 		if (m_CreationProgress)
 		{
@@ -3852,6 +3865,120 @@ namespace torrents
 
 			ScheduleReconnectCheck ();
 		}
+	}
+
+	void TorrentsTunnel::ScheduleTransfers ()
+	{
+		if (m_Stopping) return;
+		const auto generation = m_TransferGeneration.load ();
+		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
+		const bool limited = m_DownloadBudget.Limited () || m_UploadBudget.Limited ();
+		m_TransferTimer.expires_after (std::chrono::milliseconds (limited ? 100 : 1000));
+		m_TransferTimer.async_wait ([owner, generation] (const boost::system::error_code & ec)
+			{
+				const auto self = owner.lock ();
+				if (ec || !self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
+				// Rearm before any fallible transfer submission.
+				self->ScheduleTransfers ();
+				self->RunTransfers ();
+			});
+	}
+
+	void TorrentsTunnel::RunTransfers ()
+	{
+		// Copy owners under the registry mutex. All stream operations
+		// and final releases belong outside that critical section.
+		std::array<std::shared_ptr<PeerConnection>, MAX_TOTAL_PEERS> peers;
+		size_t count = 0;
+		IterateHandlers ([&] (const auto & handler)
+			{
+				if (handler && count < peers.size ()) peers[count++] = std::static_pointer_cast<PeerConnection> (handler);
+			});
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		m_DownloadBudget.Refill (now);
+		m_UploadBudget.Refill (now);
+		m_ActiveUploadSlots = 0;
+		if (!count) return;
+
+		std::array<TransferOrder::Candidate, MAX_TOTAL_PEERS> candidates { };
+		const auto rows = std::span (candidates).first (count);
+		std::array<bool, MAX_TOTAL_PEERS> live { };
+		for (size_t i = 0; i < count; ++i)
+		{
+			auto & peer = *peers[i];
+			const auto & torrent = peer.m_Torrent;
+			if (!torrent || torrent->IsStopped () || torrent->IsRemoved ()
+				|| !peer.IsEstablished ()
+				|| peer.m_UploadClosing.load () || FindTorrent (torrent->GetInfoHash ()) != torrent)
+				continue;
+			live[i] = true;
+			auto & row = rows[i];
+			row.hash = torrent->GetInfoHash ();
+			row.rate = torrent->IsComplete () ? 0 : peer.GetDownloadRate ();
+			row.lastTurn = peer.m_LastSlotTurn;
+			row.granted = !peer.IsRemoteChoked ();
+			row.since = peer.m_SlotSince;
+			row.eligible = peer.m_UploadNominated && peer.IsUploadSlotCandidate ()
+				&& torrent->GetError () == eTorrentErrorNoError;
+		}
+		m_SlotOrder.SelectSlots (rows, m_TransferLimits.uploadSlots, now, m_TransferTurn);
+		// Revoke across the whole tunnel before any new grant.
+		for (size_t i = 0; i < count; ++i)
+		{
+			auto & peer = *peers[i];
+			if (rows[i].granted || peer.IsRemoteChoked ()) continue;
+			const bool nominated = peer.m_UploadNominated;
+			peer.SetUploadAllowed (false);
+			peer.m_UploadNominated = nominated;
+		}
+		for (size_t i = 0; i < count; ++i)
+		{
+			auto & peer = *peers[i];
+			if (!rows[i].granted || !peer.m_UploadNominated) continue;
+			peer.m_LastSlotTurn = rows[i].lastTurn;
+			peer.m_SlotSince = rows[i].since;
+			if (peer.IsRemoteChoked ())
+			{
+				peer.m_SessionGrant = true;
+				auto reset = i2p::modern::ScopeExit ([&peer] { peer.m_SessionGrant = false; });
+				peer.SetUploadAllowed (true);
+			}
+			if (peer.IsUploading ()) ++m_ActiveUploadSlots;
+		}
+
+		auto pump = [&] (TransferBudget & budget, TransferOrder & order, bool upload)
+		{
+			if (!budget.Limited () || !budget.Ready ()) return;
+			auto demand = [upload] (PeerConnection & peer) -> auto &
+			{ return upload ? peer.m_UploadDemand : peer.m_DownloadDemand; };
+			for (size_t i = 0; i < count; ++i)
+			{
+				auto & peer = *peers[i];
+				auto & request = demand (peer);
+				rows[i].lastTurn = request.lastTurn;
+				// Downloads can recover a failed payload write.
+				rows[i].eligible = live[i] && request.waiting && (upload ? peer.IsUploading () : peer.IsDownloading ());
+			}
+			// Bound work even for tiny requests.
+			for (size_t turn = 0; turn < MAX_TOTAL_PEERS && budget.Ready (); ++turn)
+			{
+				const auto next = order.Next (rows);
+				if (!next) break;
+				auto & peer = *peers[*next];
+				auto & request = demand (peer);
+				request.waiting = false;
+				request.admitted = true;
+				auto reset = i2p::modern::ScopeExit ([&request] { request.admitted = false; });
+				if (upload)
+					peer.ProcessUploadRequests ();
+				else
+					peer.RequestNextBlocks ();
+				rows[*next].eligible = request.waiting;
+				rows[*next].lastTurn = request.lastTurn = ++m_TransferTurn;
+			}
+		};
+		pump (m_DownloadBudget, m_DownloadOrder, false);
+		pump (m_UploadBudget, m_UploadOrder, true);
 	}
 
 	void TorrentsTunnel::ScheduleStatusUpdate ()

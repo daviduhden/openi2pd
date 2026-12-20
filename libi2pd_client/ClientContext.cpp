@@ -1699,6 +1699,15 @@ namespace client
 #ifndef NO_TORRENTS
 					// mandatory params
 					std::string torrentsDir = section.second.get<std::string> (TORRENTS_TUNNEL_TORRENTS_DIR);
+					const auto limits = i2p::torrents::TransferLimits::Parse (
+						section.second.get<std::string> ("downloadkib", "0"),
+						section.second.get<std::string> ("uploadkib", "0"),
+						section.second.get<std::string> ("uploadslots", "20"));
+					if (!limits)
+					{
+						LogPrint (eLogError, "Clients: Invalid torrent transfer limits");
+						continue;
+					}
 					// optional params
 					if (!claimName (torrentsDir)) continue;
 					std::string keys = section.second.get<std::string> (TORRENTS_TUNNEL_KEYS, "transient");
@@ -1744,7 +1753,8 @@ namespace client
 							localDestination->SetPublic (true);
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
-						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false));
+						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),
+						*limits);
 					bool inserted = false;
 					{
 						std::lock_guard<std::mutex> l (m_TorrentsTunnelsMutex);
