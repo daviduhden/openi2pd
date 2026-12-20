@@ -12,6 +12,7 @@
 
 #include <cstring>
 #include "Log.h"
+#include "RouterContext.h"
 #include "Random.h"
 #include "SSU2.h"
 #include "SSU2OutOfSession.h"
@@ -65,13 +66,33 @@ namespace transport
 		}
 	} // namespace
 
+	bool AreSSU2AddressesClose (const boost::asio::ip::address & local, const boost::asio::ip::address & peer)
+	{
+		if (local.is_unspecified () || peer.is_unspecified () || local.is_v4 () != peer.is_v4 ()) return false;
+		if (local.is_v4 ())
+		{
+			auto ours = local.to_v4 ().to_bytes ();
+			auto theirs = peer.to_v4 ().to_bytes ();
+			return std::memcmp (ours.data (), theirs.data (), 2) == 0;
+		}
+		auto ours = local.to_v6 ().to_bytes ();
+		auto theirs = peer.to_v6 ().to_bytes ();
+		return std::memcmp (ours.data (), theirs.data (), 4) == 0;
+	}
+
+	bool IsSSU2TestAddressTooClose (const boost::asio::ip::address & peer)
+	{
+		if (!transports.IsCheckReserved () || peer.is_unspecified ()) return false;
+		return AreSSU2AddressesClose (i2p::context.GetSSU2Host (peer.is_v4 ()), peer);
+	}
+
 	bool IsValidPeerTestEndpoint (const boost::asio::ip::udp::endpoint & ep)
 	{
 		// A zero port and an unspecified address carry no usable return path.
 		if (ep.address ().is_unspecified () || !ep.port ()) return false;
 		if (!IsValidPeerTestPort (ep.port ())) return false;
 		// Respects the reservedrange switch used by local/test networks.
-		if (transports.IsInReservedRange (ep.address ())) return false;
+		if (transports.IsInReservedRange (ep.address ()) || IsSSU2TestAddressTooClose (ep.address ())) return false;
 		// The operator blocklist is checked before any PeerTest state or
 		// cryptographic work for this endpoint.
 		if (i2p::data::IsOperatorBlockedAddress (ep.address ())) return false;
@@ -109,7 +130,7 @@ namespace transport
 		const auto & sender = GetRemoteEndpoint ();
 		if (!IsValidPeerTestEndpoint (sender))
 		{
-			LogPrint (eLogWarning, "SSU2: PeerTest from invalid source ", sender);
+			LogPrint (eLogWarning, "SSU2: PeerTest from invalid source");
 			return false;
 		}
 		if (len < 56)
@@ -380,6 +401,7 @@ namespace transport
 
 	void SSU2PeerTestSession::SendPeerTest (uint8_t msg)
 	{
+		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return;
 		auto addr = GetAddress ();
 		if (!addr) return;
 		// Out-of-session PeerTest uses the 1280-byte SSU2 floor, matching
@@ -515,6 +537,7 @@ namespace transport
 
 	void SSU2HolePunchSession::SendHolePunch ()
 	{
+		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return;
 		auto addr = GetAddress ();
 		if (!addr) return;
 		auto & ep = GetRemoteEndpoint ();

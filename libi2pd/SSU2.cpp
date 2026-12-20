@@ -831,7 +831,8 @@ namespace transport
 			auto identity = session->GetRemoteIdentity ();
 			if (!identity || identity->GetIdentHash () == excluded) return false;
 			const auto & ident = identity->GetIdentHash ();
-			if (i2p::data::IsOperatorBlockedAddress (session->GetRemoteEndpoint ().address ())) return false;
+			const auto address = session->GetRemoteEndpoint ().address ();
+			if (i2p::data::IsOperatorBlockedAddress (address) || IsSSU2TestAddressTooClose (address)) return false;
 			return !i2p::data::IsRouterBanned (ident) && !i2p::data::IsOperatorBlockedRouter (ident);
 		};
 		int ind = static_cast<int> (m_Rng () % m_Sessions.size ());
@@ -1445,7 +1446,7 @@ namespace transport
 	{
 		if (!router) return false;
 		auto addr = v4 ? router->GetSSU2V4Address () : router->GetSSU2V6Address ();
-		if (!addr) return false;
+		if (!addr || IsSSU2TestAddressTooClose (addr->host)) return false;
 		auto session = FindSession (router->GetIdentHash ());
 		if (session)
 		{
@@ -1741,6 +1742,7 @@ namespace transport
 
 		std::vector<std::shared_ptr<SSU2Session>> eligible;
 		eligible.reserve (m_Sessions.size () / 2);
+		const auto local = transports.IsCheckReserved () ? context.GetSSU2Host (v4) : boost::asio::ip::address ();
 		auto ts = i2p::util::GetSecondsSinceEpoch ();
 		for (const auto & s : m_Sessions)
 		{
@@ -1748,7 +1750,9 @@ namespace transport
 			// family as the requested list (Java `cur.isIPv6() == ipv6`). The
 			// advertised transport mask can include both families, so it is not
 			// enough on its own.
-			const bool sessionV4 = s.second->GetRemoteEndpoint ().address ().is_v4 ();
+			const auto address = s.second->GetRemoteEndpoint ().address ();
+			const bool sessionV4 = address.is_v4 ();
+			if (AreSSU2AddressesClose (local, address)) continue;
 			if (!s.second->IsEstablished () || !s.second->GetRelayTag () || !s.second->IsOutgoing ()) continue;
 			auto identity = s.second->GetRemoteIdentity ();
 			if (!identity) continue; // established sessions normally have one
@@ -1776,8 +1780,9 @@ namespace transport
 			if (session) excluded.insert (ident);
 			if (session)
 			{
-				if (session->IsEstablished () && session->GetRelayTag () && session->IsOutgoing ()
-					&& // still session with introducer?
+				const auto address = session->GetRemoteEndpoint ().address ();
+				if (address.is_v4 () == v4 && !IsSSU2TestAddressTooClose (address) && session->IsEstablished ()
+					&& session->GetRelayTag () && session->IsOutgoing () && // still session with introducer?
 					ts < session->GetCreationTime () + SSU2_TO_INTRODUCER_SESSION_EXPIRATION)
 				{
 					session->SendKeepAlive ();
@@ -1835,6 +1840,8 @@ namespace transport
 				uint32_t tag = it->GetRelayTag ();
 				uint32_t exp = it->GetCreationTime () + SSU2_TO_INTRODUCER_SESSION_EXPIRATION;
 				if (!tag || ts >= exp) continue; // don't publish tagless or expired introducer
+				const auto address = it->GetRemoteEndpoint ().address ();
+				if (address.is_v4 () != v4 || IsSSU2TestAddressTooClose (address)) continue;
 				auto identity = it->GetRemoteIdentity ();
 				if (!identity) continue;
 				i2p::data::RouterInfo::Introducer introducer;
@@ -1872,11 +1879,8 @@ namespace transport
 				if (introducer)
 				{
 					auto address = v4 ? introducer->GetSSU2V4Address () : introducer->GetSSU2V6Address ();
-					if (address)
-					{
-						CreateSession (introducer, address);
-						excluded.insert (introducer->GetIdentHash ());
-					}
+					excluded.insert (introducer->GetIdentHash ());
+					if (address && !IsSSU2TestAddressTooClose (address->host)) CreateSession (introducer, address);
 				}
 				else
 				{

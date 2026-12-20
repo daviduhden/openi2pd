@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- SSU2 peer-test and RelayIntro proximity uses Java 2.14.1
+  `UDPTransport.isTooClose` prefixes (/16 IPv4, /32 IPv6). These
+  differ from the admission and tunnel-diversity masks. Snapshot the
+  local address outside session registry locks. Check both selection
+  and delayed transmission after an address change. Keep unknown-host
+  controls in `test-ssu2-control-plane`.
+
 - Charge a subnet to the admitted transport session owner. A failed
   NTCP2 candidate and a late SSU2 migration must not change another
   session's count. Snapshot the address on the session's thread and

@@ -397,6 +397,18 @@ void TestPeerTestEndpointValidation ()
 
 	assert (i2p::transport::SSU2_HOLE_PUNCH_VERSION == 2);
 
+	using boost::asio::ip::make_address;
+	using i2p::transport::AreSSU2AddressesClose;
+	const auto v4 = make_address ("192.0.2.1");
+	const auto v6 = make_address ("2001:db8:1::1");
+	assert (AreSSU2AddressesClose (v4, make_address ("192.0.255.254")));
+	assert (!AreSSU2AddressesClose (v4, make_address ("192.1.0.1")));
+	assert (AreSSU2AddressesClose (v6, make_address ("2001:db8:ffff::1")));
+	assert (!AreSSU2AddressesClose (v6, make_address ("2001:db9::1")));
+	assert (!AreSSU2AddressesClose (v6, v4));
+	assert (!AreSSU2AddressesClose (make_address ("0.0.0.0"), make_address ("0.0.1.1")));
+	assert (!AreSSU2AddressesClose (make_address ("::1"), make_address ("::")));
+
 	// Public address, plausible SSU2 port.
 	assert (i2p::transport::IsValidPeerTestEndpoint (endpoint (boost::asio::ip::make_address ("8.8.8.8"), 9151)));
 	assert (i2p::transport::IsValidPeerTestEndpoint (

@@ -23,6 +23,15 @@ namespace i2p
 namespace transport
 {
 	const int SSU2_PEER_TEST_RESEND_INTERVAL = 3000; // in milliseconds
+
+	/// Java UDPTransport.isTooClose uses IPv4 /16 and IPv6 /32.
+	/// Unknown addresses cannot prove proximity.
+	bool AreSSU2AddressesClose (const boost::asio::ip::address & local, const boost::asio::ip::address & peer);
+
+	/// Check the peer against our current address of the same family.
+	/// Takes the RouterInfo lock. Local test networks may opt out via
+	/// the existing reserved-range setting.
+	bool IsSSU2TestAddressTooClose (const boost::asio::ip::address & peer);
 	const int SSU2_PEER_TEST_RESEND_INTERVAL_VARIANCE = 2000; // in milliseconds
 	const int SSU2_PEER_TEST_MAX_NUM_RESENDS = 3;
 

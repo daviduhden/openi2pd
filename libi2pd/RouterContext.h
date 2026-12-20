@@ -141,6 +141,10 @@ public:
 	// tools). The live GetRouterInfo()/GetSharedRouterInfo() accessors
 	// remain for hot paths that only compare identity hashes.
 	std::shared_ptr<const i2p::data::RouterInfo> GetRouterInfoSnapshot () const;
+	/// Copy one local SSU2 address under the RouterInfo lock. Unknown
+	/// families return an unspecified address. Call without session
+	/// registry locks or an existing RouterInfo lock.
+	boost::asio::ip::address GetSSU2Host (bool v4) const;
 
 	const uint8_t * GetNTCP2StaticPublicKey () const { return m_NTCP2Keys ? m_NTCP2Keys->staticPublicKey : nullptr; };
 	const uint8_t * GetNTCP2StaticPrivateKey () const { return m_NTCP2Keys ? m_NTCP2Keys->staticPrivateKey : nullptr; };

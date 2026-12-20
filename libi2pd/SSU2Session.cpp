@@ -384,6 +384,8 @@ namespace transport
 
 	void SSU2Session::SendPeerTest ()
 	{
+		// A delayed test may use a migrated session or a new local IP.
+		if (IsSSU2TestAddressTooClose (m_RemoteEndpoint.address ())) return;
 		// we are Alice
 		if (!m_Server.IsPeerTestSessionAdmissionAllowed ())
 		{
@@ -5218,8 +5220,7 @@ namespace transport
 		s.Insert ((const uint8_t *)"PeerTestValidate", 16); // prologue
 		s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
 		s.Insert (signedData.data (), 10 + asz); // ver, nonce, ts, asz, Alice's endpoint
-		if (!asz || !s.Sign (i2p::context.GetPrivateKeys (), { signedData.data () + 10 + asz, signatureLen }))
-			return 0;
+		if (!asz || !s.Sign (i2p::context.GetPrivateKeys (), { signedData.data () + 10 + asz, signatureLen })) return 0;
 		return CreatePeerTestBlock (
 			buf, len, 1, eSSU2PeerTestCodeAccept, nullptr, signedData.data (), 10 + asz + signatureLen);
 	}

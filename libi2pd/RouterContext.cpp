@@ -298,6 +298,15 @@ std::shared_ptr<const i2p::data::RouterInfo> RouterContext::GetRouterInfoSnapsho
 	return std::make_shared<i2p::data::RouterInfo> (buffer->data (), buffer->GetBufferLen ());
 }
 
+boost::asio::ip::address RouterContext::GetSSU2Host (bool v4) const
+{
+	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
+	const auto addresses = m_RouterInfo.GetAddresses ();
+	if (!addresses) return { };
+	const auto & entry = (*addresses)[v4 ? i2p::data::RouterInfo::eSSU2V4Idx : i2p::data::RouterInfo::eSSU2V6Idx];
+	return entry ? entry->host : boost::asio::ip::address ();
+}
+
 void RouterContext::CreateNewRouter ()
 {
 	m_Keys = i2p::data::PrivateKeys::CreateRandomKeys (

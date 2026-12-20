@@ -21,6 +21,7 @@
 #include "NetDb.hpp"
 #include "Transports.h"
 #include "TransportConnector.h"
+#include "SSU2OutOfSession.h"
 #include "Config.h"
 #include "Profiling.h"
 #include "HTTP.h"
@@ -995,11 +996,16 @@ namespace transport
 			std::unordered_set<i2p::data::IdentHash> excluded;
 			excluded.insert (i2p::context.GetIdentHash ()); // don't pick own router
 			int testDelay = 0;
+			bool eligible = false;
 			for (int i = 0; i < 5; i++)
 			{
 				auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (true, excluded); // v4
 				if (router)
 				{
+					excluded.insert (router->GetIdentHash ());
+					const auto address = router->GetSSU2V4Address ();
+					if (!address || IsSSU2TestAddressTooClose (address->host)) continue;
+					eligible = true;
 					if (!i2p::context.GetTesting ())
 					{
 						i2p::context.SetTesting (true);
@@ -1027,10 +1033,9 @@ namespace transport
 								});
 						}
 					}
-					excluded.insert (router->GetIdentHash ());
 				}
 			}
-			if (excluded.size () <= 1) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv4");
+			if (!eligible) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv4");
 		}
 		if (ipv6 && i2p::context.SupportsV6 ())
 		{
@@ -1038,11 +1043,16 @@ namespace transport
 			std::unordered_set<i2p::data::IdentHash> excluded;
 			excluded.insert (i2p::context.GetIdentHash ()); // don't pick own router
 			int testDelay = 0;
+			bool eligible = false;
 			for (int i = 0; i < 5; i++)
 			{
 				auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (false, excluded); // v6
 				if (router)
 				{
+					excluded.insert (router->GetIdentHash ());
+					const auto address = router->GetSSU2V6Address ();
+					if (!address || IsSSU2TestAddressTooClose (address->host)) continue;
+					eligible = true;
 					if (!i2p::context.GetTestingV6 ())
 					{
 						i2p::context.SetTestingV6 (true);
@@ -1070,10 +1080,9 @@ namespace transport
 								});
 						}
 					}
-					excluded.insert (router->GetIdentHash ());
 				}
 			}
-			if (excluded.size () <= 1) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv6");
+			if (!eligible) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv6");
 		}
 	}
 
