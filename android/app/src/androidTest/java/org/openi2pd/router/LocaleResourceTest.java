@@ -68,6 +68,9 @@ public final class LocaleResourceTest {
             R.string.log_row_description,
             R.string.torrent_status_downloading,
             R.string.torrent_status_seeding,
+            R.string.torrent_verified_all,
+            R.string.torrent_not_verified_all,
+            R.string.torrent_verification_unknown,
             R.string.torrent_error_random,
             R.string.operation_permission_denied,
             R.string.operation_timed_out,
@@ -161,6 +164,14 @@ public final class LocaleResourceTest {
             Context context = localized(base, tag);
             assertEquals(context.getString(R.string.torrent_status_downloading),
                     UiText.torrentStatus(context, "downloading"));
+            assertEquals(context.getString(R.string.torrent_verified_all),
+                    UiText.torrentVerification(context, "1"));
+            assertEquals(context.getString(R.string.torrent_not_verified_all),
+                    UiText.torrentVerification(context, "0"));
+            assertEquals(context.getString(R.string.torrent_verification_unknown),
+                    UiText.torrentVerification(context, null));
+            assertEquals(context.getString(R.string.torrent_verification_unknown),
+                    UiText.torrentVerification(context, "seeding"));
             assertEquals(context.getString(R.string.torrent_error_random),
                     UiText.diagnostic(context, "Random source failure"));
             assertEquals(context.getString(R.string.operation_permission_denied),

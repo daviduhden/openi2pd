@@ -126,6 +126,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Route `detail.swarmSeed` through `UiText.torrentVerification` in
+  the detail dialog. `TorrentRow.isComplete()` follows the rounded
+  selection percentage and cannot establish full verification.
+  Exercise missing and unfamiliar values in `LocaleResourceTest`.
+
 - Verify both Android JUnit report shapes. Gradle writes one suite per
   file and instrumentation wraps the suites in a totals element. Check
   counts and testcase outcomes, including at least one executed case.

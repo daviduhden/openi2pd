@@ -898,6 +898,7 @@ namespace tui
 			uint32_t commentOffset, uint32_t commentLimit)
 		{
 			AppendTorrentSummary (payload, "detail", torrent);
+			AppendField (payload, "detail.swarmSeed", torrent.swarmSeed);
 			AppendField (payload, "detail.comment", torrent.metaComment);
 			AppendField (payload, "detail.createdBy", torrent.createdBy);
 			AppendField (payload, "comments.enabled", torrent.commentsEnabled);

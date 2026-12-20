@@ -527,6 +527,8 @@ namespace i18n
 			{ "Reseed last error", "上次重新播种错误" },
 			{ "Reseed phase", "重新播种阶段" },
 			{ "Selected size", "已选大小" },
+			{ "Selection progress", "已选文件进度" },
+			{ "Full torrent verified", "种子全部数据已验证" },
 			{ "Torrents / heard from", "种子任务 / 来源" },
 			{ "Tunnel build queue", "隧道构建队列" },
 			{ "testing", "测试中" },

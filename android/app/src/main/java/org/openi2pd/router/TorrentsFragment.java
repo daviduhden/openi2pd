@@ -923,6 +923,9 @@ public final class TorrentsFragment extends Fragment {
                     .append(UiText.torrentStatus(
                             requireContext(), fields.getOrDefault("detail.status", "")))
                     .append('\n')
+                    .append(UiText.torrentVerification(
+                            requireContext(), fields.get("detail.swarmSeed")))
+                    .append('\n')
                     .append(fields.getOrDefault("detail.hash", ""))
                     .append('\n')
                     .append(getString(R.string.torrent_transfer_summary,

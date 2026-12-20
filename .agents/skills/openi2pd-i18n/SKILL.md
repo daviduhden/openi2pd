@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- For optional status flags such as `detail.swarmSeed`, check all
+  three presentation paths (yes, no and unavailable). Keep the
+  exact numeric wire values outside the catalogs and avoid using
+  the local seeding label for full-payload verification.
+
 - Trusted-source catalog selection pins the full File::Spec abs2rel call.
   Perltidy can add spaces inside its parentheses without changing operands.
   Update exact expected spelling while preserving path/root identity; do not

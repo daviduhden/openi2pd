@@ -1058,6 +1058,15 @@ namespace tui
 			AppendField (payload, name, std::to_string (value));
 	}
 
+	/// Decode an AppendField boolean without retaining the input.
+	/// An absent or unfamiliar value leaves the state unknown.
+	[[nodiscard]] constexpr std::optional<bool> ParseBooleanField (std::string_view value) noexcept
+	{
+		if (value == "1") return true;
+		if (value == "0") return false;
+		return std::nullopt;
+	}
+
 	// Serialise one frame. The payload is not re-checked against
 	// MAX_RESPONSE_PAYLOAD here: the daemon verifies the bound while
 	// building the payload and substitutes a ResponseTooLarge error frame,

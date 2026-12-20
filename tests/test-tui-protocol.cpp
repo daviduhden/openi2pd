@@ -314,6 +314,12 @@ static void TestFraming ()
 	AppendField (payload, "enabled", true);
 	AppendField (payload, "disabled", false);
 	assert (payload == "count=42\nenabled=1\ndisabled=0\n");
+	// Selection progress cannot substitute for a missing seed flag.
+	assert (ParseBooleanField ("1") == true);
+	assert (ParseBooleanField ("0") == false);
+	assert (!ParseBooleanField ("").has_value ());
+	assert (!ParseBooleanField ("100").has_value ());
+	assert (!ParseBooleanField ("seeding").has_value ());
 
 	// Field names are silently ignored when empty or over the limit; a
 	// noisy snapshot producer must not be able to grow the frame through

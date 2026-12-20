@@ -563,6 +563,8 @@ namespace i18n
 			{ "Reseed last error", "Последняя ошибка пересева" },
 			{ "Reseed phase", "Фаза пересева" },
 			{ "Selected size", "Выбранный размер" },
+			{ "Selection progress", "Прогресс выбранных файлов" },
+			{ "Full torrent verified", "Весь торрент проверен" },
 			{ "Torrents / heard from", "Торренты / источники" },
 			{ "Tunnel build queue", "Очередь построения туннелей" },
 			{ "testing", "проверка" },

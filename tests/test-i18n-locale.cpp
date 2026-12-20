@@ -82,6 +82,7 @@ void TestEnvironmentPrecedence ()
 	// initialize from the same environment before explicit selection.
 	assert (i2p::i18n::GetLanguageTag () == "ru");
 	assert (i2p::i18n::tr ("Status") == "Статус");
+	assert (i2p::i18n::tr ("Full torrent verified") == "Весь торрент проверен");
 	WriteEnvironment ("LC_MESSAGES", "es.UTF-8");
 	i2p::i18n::SetLanguage ("");
 	assert (i2p::i18n::GetLanguageTag () == "es");
@@ -151,6 +152,7 @@ int main ()
 	i2p::i18n::SetLanguage ("es");
 	assert (i2p::i18n::GetLanguageTag () == "es");
 	assert (i2p::i18n::tr ("Status") == "Estado");
+	assert (i2p::i18n::tr ("Full torrent verified") == "Torrent completo verificado");
 	assert (i2p::i18n::tr ("Peers") == "Pares");
 
 	i2p::i18n::SetLanguage ("ru-RU");
@@ -178,6 +180,7 @@ int main ()
 	i2p::i18n::SetLanguage ("zh_CN");
 	assert (i2p::i18n::GetLanguageTag () == "zh-Hans");
 	assert (i2p::i18n::tr ("Status") == "状态");
+	assert (i2p::i18n::tr ("Full torrent verified") == "种子全部数据已验证");
 	assert (i2p::i18n::tr ("Tunnels") == "隧道");
 	assert (i2p::i18n::tr ("Uptime") == "运行时间");
 	// Simplified Chinese has one plural form for every count.

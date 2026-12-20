@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- In torrent details, `detail.swarmSeed` reports full verification.
+  Keep the percentage under selection progress. An old daemon or
+  list-only row lacks the field and must render an unknown value.
+  Decode optional boolean fields with `ParseBooleanField`.
+
 - ResolveSocket returns the configured language in its result; select that
   language rather than the earlier options copy. Early help uses explicit
   or environment language. Change only LC_CTYPE during terminal setup so

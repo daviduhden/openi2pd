@@ -272,6 +272,7 @@ struct TorrentRow
 	int leechers = 0;
 	double percent = -1.0;
 	bool privateTorrent = false;
+	std::optional<bool> swarmSeed;
 	std::optional<uint64_t> eta;
 };
 
@@ -1071,6 +1072,8 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.have = ToU64 (value);
 	else if (field == "private")
 		row.privateTorrent = value == "1";
+	else if (field == "swarmSeed")
+		row.swarmSeed = i2p::tui::ParseBooleanField (value);
 	else if (field == "downloaded")
 		row.downloaded = ToU64 (value);
 	else if (field == "uploaded")
@@ -4946,7 +4949,11 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 	if (!info.createdBy.empty ()) add ("Created by", info.createdBy);
 	char percent[32];
 	snprintf (percent, sizeof (percent), "%.1f%%", info.percent);
-	add ("Size", HumanBytes (info.total) + " (" + percent + " " + std::string (i2p::i18n::tr ("complete)")));
+	add ("Size", HumanBytes (info.total));
+	add ("Selection progress", percent);
+	add ("Full torrent verified",
+		info.swarmSeed ? (*info.swarmSeed ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"))
+					   : i2p::i18n::tr ("not reported"));
 	if (info.wanted && info.wanted != info.total)
 		add ("Selected size",
 			HumanBytes (info.wanted) + " (" + std::string (i2p::i18n::tr ("skipped bytes are not requested)")));

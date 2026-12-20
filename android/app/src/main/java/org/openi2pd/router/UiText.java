@@ -16,8 +16,8 @@ import java.util.Locale;
  * Presentation-only mappings.
  *
  * <p>Protocol tokens remain unchanged in snapshots and commands.
- * Unknown text is returned unchanged; it is not treated as a resource
- * key or a format string. This mapper does not redact diagnostics, so
+ * Unknown text remains data. Unrecognized verification flags have
+ * their own fallback. This mapper does not redact diagnostics, so
  * callers retain responsibility for safe publication.</p>
  *
  * <p>Never apply these mappings to names, paths, comments, tracker URLs
@@ -79,6 +79,15 @@ final class UiText {
             default -> 0;
         };
         return resource == 0 ? token : context.getString(resource);
+    }
+
+    /** Render whole-payload verification independently of progress. */
+    static String torrentVerification(Context context, String token) {
+        if ("1".equals(token))
+            return context.getString(R.string.torrent_verified_all);
+        if ("0".equals(token))
+            return context.getString(R.string.torrent_not_verified_all);
+        return context.getString(R.string.torrent_verification_unknown);
     }
 
     static String routerStatus(Context context, String token) {

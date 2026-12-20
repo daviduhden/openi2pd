@@ -566,6 +566,8 @@ namespace i18n
 			{ "Reseed last error", "Último error de reseed" },
 			{ "Reseed phase", "Fase de reseed" },
 			{ "Selected size", "Tamaño seleccionado" },
+			{ "Selection progress", "Progreso de la selección" },
+			{ "Full torrent verified", "Torrent completo verificado" },
 			{ "Torrents / heard from", "Torrents / contactos recibidos" },
 			{ "Tunnel build queue", "Cola de creación de túneles" },
 			{ "testing", "probando" },
