@@ -270,7 +270,13 @@ namespace torrents
 		ScheduleReconnectCheck ();
 		ScheduleKeepAliveCheck ();
 		ScheduleStatusUpdate ();
-		ScheduleTransfers ();
+		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
+		boost::asio::post (GetService (), [owner, generation = m_TransferGeneration.load ()]
+			{
+				const auto self = owner.lock ();
+				if (!self || generation != self->m_TransferGeneration.load ()) return;
+				self->ScheduleTransfers (self->m_DownloadBudget.Limited () || self->m_UploadBudget.Limited ());
+			});
 	}
 
 	void TorrentsTunnel::Stop ()
@@ -1772,10 +1778,15 @@ namespace torrents
 		try
 		{
 			boost::asio::post (GetService (),
-				[self, promise, command] ()
+				[self, promise, command, generation = m_TransferGeneration.load ()] ()
 				{
 					try
 					{
+						if (generation != self->m_TransferGeneration.load ())
+						{
+							promise->set_value ({ false, "torrent session changed", command.torrentId });
+							return;
+						}
 						promise->set_value (self->ExecuteControlCommandOnService (command));
 					}
 					catch (...)
@@ -1853,6 +1864,22 @@ namespace torrents
 		case TorrentCommandKind::RemoveAll:
 			RemoveAllTorrents (command.deleteFiles);
 			return { true, command.deleteFiles ? "remove all with files queued" : "remove all queued", 0 };
+		case TorrentCommandKind::SetLimits:
+		{
+			if (command.downloadKiB > TransferLimits::MaxKiB || command.uploadKiB > TransferLimits::MaxKiB
+				|| !command.uploadSlots || command.uploadSlots > MAX_TOTAL_PEERS)
+				return { false, "invalid transfer limits", 0 };
+			const bool limited = command.downloadKiB || command.uploadKiB;
+			if (limited != (m_DownloadBudget.Limited () || m_UploadBudget.Limited ()))
+				ScheduleTransfers (limited);
+			const auto now = i2p::util::GetMonotonicMilliseconds ();
+			m_DownloadBudget.SetLimit (command.downloadKiB, now);
+			m_UploadBudget.SetLimit (command.uploadKiB, now);
+			m_TransferLimits = { command.downloadKiB, command.uploadKiB, command.uploadSlots };
+			// Drain old waiters even when both rates are now unlimited.
+			RunTransfers ();
+			return { true, { }, 0 };
+		}
 		case TorrentCommandKind::StartAll:
 			for (const auto & torrent : GetTorrents ())
 			{
@@ -3867,21 +3894,28 @@ namespace torrents
 		}
 	}
 
-	void TorrentsTunnel::ScheduleTransfers ()
+	void TorrentsTunnel::ScheduleTransfers (bool limited)
 	{
 		if (m_Stopping) return;
+		// Service thread only. Register before retiring the old wait.
+		// An already queued success must not start a second chain.
 		const auto generation = m_TransferGeneration.load ();
+		const auto wait = m_TransferWait + 1;
 		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
-		const bool limited = m_DownloadBudget.Limited () || m_UploadBudget.Limited ();
-		m_TransferTimer.expires_after (std::chrono::milliseconds (limited ? 100 : 1000));
-		m_TransferTimer.async_wait ([owner, generation] (const boost::system::error_code & ec)
+		boost::asio::steady_timer replacement (GetService ());
+		replacement.expires_after (std::chrono::milliseconds (limited ? 100 : 1000));
+		replacement.async_wait ([owner, generation, wait, limited] (const boost::system::error_code & ec)
 			{
 				const auto self = owner.lock ();
-				if (ec || !self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
+				if (ec || !self || self->m_Stopping || generation != self->m_TransferGeneration.load ()
+					|| wait != self->m_TransferWait)
+					return;
 				// Rearm before any fallible transfer submission.
-				self->ScheduleTransfers ();
+				self->ScheduleTransfers (limited);
 				self->RunTransfers ();
 			});
+		m_TransferTimer = std::move (replacement);
+		m_TransferWait = wait;
 	}
 
 	void TorrentsTunnel::RunTransfers ()
@@ -3948,7 +3982,7 @@ namespace torrents
 
 		auto pump = [&] (TransferBudget & budget, TransferOrder & order, bool upload)
 		{
-			if (!budget.Limited () || !budget.Ready ()) return;
+			if (!budget.Ready ()) return;
 			auto demand = [upload] (PeerConnection & peer) -> auto &
 			{ return upload ? peer.m_UploadDemand : peer.m_DownloadDemand; };
 			for (size_t i = 0; i < count; ++i)

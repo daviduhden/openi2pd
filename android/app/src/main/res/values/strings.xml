@@ -406,6 +406,12 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_limits">Session limits</string>
+    <string name="torrent_limits_down">Download (KiB/s)</string>
+    <string name="torrent_limits_up">Upload (KiB/s)</string>
+    <string name="torrent_limits_slots">Upload slots (1–200)</string>
+    <string name="torrent_limits_help">Upload slots in use: %1$d/%2$d. Zero means unlimited speed. Changes last until restart.</string>
+    <string name="torrent_limits_invalid">Enter rates from 0 to 1048576 KiB/s and 1 to 200 upload slots.</string>
     <string name="torrent_not_verified_all">Torrent data not fully verified</string>
     <string name="torrent_verification_unknown">Torrent verification status unknown</string>
     <string name="torrent_private_trackers_fixed">Private torrents use a fixed tracker list; pause and edit the .torrent before adding it.</string>

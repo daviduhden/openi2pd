@@ -126,6 +126,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- For session limits, capture the owned dialog before requesting
+  `TORRENT-SESSION`. Recheck its tunnel binding on delivery and submit.
+  `TorrentControl.SessionLimits` bounds all fields, including occupied
+  slots, and builds the single JNI-allowlisted `TORRENT-LIMITS` edit.
+
 - Route `detail.swarmSeed` through `UiText.torrentVerification` in
   the detail dialog. `TorrentRow.isComplete()` follows the rounded
   selection percentage and cannot establish full verification.

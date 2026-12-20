@@ -49,6 +49,12 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 1 1:http://a.i2p/a payload"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 101 payload"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-CANCEL 0 trailing"));
+	auto rates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS 2 0 1048576 200");
+	assert (rates && rates->type == RequestType::TorrentLimits && rates->tunnelIndex == 2);
+	assert (!rates->downloadKiB && rates->uploadKiB == 1048576 && rates->uploadSlots == 200);
+	for (const auto * bad : { "0 1 1", "0 1 -1 1", "0 +1 0 2", "0 0 0 0", "0 0 0 201",
+			 "0 1 1 1 files", "0 1048577 0 1", "0 0 1048577 1" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-LIMITS ") + bad));
 
 	auto create = ParseRequest ("I2PDTUI/1 TORRENT-CREATE 0 payload");
 	assert (create && create->type == RequestType::TorrentCreate && create->argument == "payload");

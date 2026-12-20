@@ -210,6 +210,7 @@ namespace tui
 		TorrentAddMagnet,
 		TorrentAddFile,
 		TorrentSession,
+		TorrentLimits,
 		TorrentDht,
 		TorrentTunnels
 	};
@@ -220,6 +221,7 @@ namespace tui
 		uint64_t after = 0; // LOGS: last sequence seen by the client
 		uint32_t limit = 0; // LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK/TORRENTS: record count
 		uint32_t tunnelIndex = 0; // TORRENT-*: index into the sorted tunnel snapshot
+		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
 		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
 		bool deleteFiles = false;
@@ -733,6 +735,21 @@ namespace tui
 		else if (command == "TORRENT-TUNNELS")
 		{
 			request.type = RequestType::TorrentTunnels;
+		}
+		else if (command == "TORRENT-LIMITS")
+		{
+			const auto index = detail::ParseIndex (detail::NextToken (rest));
+			const auto download = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto upload = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto slots = detail::ParseUnsigned (detail::NextToken (rest));
+			if (!index || !download || !upload || !slots || *download > 1048576 || *upload > 1048576
+				|| !*slots || *slots > 200)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer limits" });
+			request.type = RequestType::TorrentLimits;
+			request.tunnelIndex = *index;
+			request.downloadKiB = static_cast<uint32_t> (*download);
+			request.uploadKiB = static_cast<uint32_t> (*upload);
+			request.uploadSlots = static_cast<uint32_t> (*slots);
 		}
 		else if (command == "TORRENTS")
 		{

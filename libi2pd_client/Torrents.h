@@ -1693,6 +1693,9 @@ namespace torrents
 	public:
 		explicit TransferBudget (uint32_t kib = 0);
 		bool Limited () const { return m_Rate != 0; }
+		/// Apply the old rate up to now and cap retained credit.
+		/// Toggling a limit never creates extra burst credit.
+		void SetLimit (uint32_t kib, uint64_t now);
 		void Refill (uint64_t now);
 		bool Ready () const { return !Limited () || m_Credit >= REQUEST_BLOCK_SIZE * 1000; }
 		bool Charge (size_t length);
@@ -1725,6 +1728,7 @@ namespace torrents
 
 	private:
 		std::optional<Torrent::InfoHash> m_Last;
+		bool m_ReciprocalRound = false;
 	};
 
 	class TorrentsTunnel;

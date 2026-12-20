@@ -189,6 +189,15 @@ namespace torrents
 	{
 	}
 
+	void TransferBudget::SetLimit (uint32_t kib, uint64_t now)
+	{
+		Refill (now);
+		TransferBudget updated (kib);
+		m_Rate = updated.m_Rate;
+		m_Capacity = updated.m_Capacity;
+		m_Credit = std::min (m_Credit, m_Capacity);
+	}
+
 	void TransferBudget::Refill (uint64_t now)
 	{
 		if (m_Last && now <= *m_Last) return;
@@ -239,10 +248,15 @@ namespace torrents
 		}
 		while (count < limit)
 		{
-			// Alternate reciprocal and optimistic rounds even
-			// with a single slot. Seeds supply zero peer rates.
-			const auto next = Next (peers, ((now / duration + count) % 2) != 0);
+			// Toggle on a full torrent cycle. Clock parity can
+			// starve one swarm's optimistic peers indefinitely
+			// with two torrents competing for one slot.
+			const bool wrap = m_Last && std::none_of (peers.begin (), peers.end (),
+				[&] (const auto & peer) { return peer.eligible && peer.hash > *m_Last; });
+			const bool reciprocal = m_ReciprocalRound != wrap;
+			const auto next = Next (peers, reciprocal);
 			if (!next) break;
+			m_ReciprocalRound = reciprocal;
 			auto & peer = peers[*next];
 			peer.granted = true;
 			peer.eligible = false;

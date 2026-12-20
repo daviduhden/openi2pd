@@ -395,6 +395,12 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_limits">会话限制</string>
+    <string name="torrent_limits_down">下载（KiB/s）</string>
+    <string name="torrent_limits_up">上传（KiB/s）</string>
+    <string name="torrent_limits_slots">上传槽数（1–200）</string>
+    <string name="torrent_limits_help">正在使用的上传槽：%1$d/%2$d。零表示不限速。更改在重启前有效。</string>
+    <string name="torrent_limits_invalid">请输入 0 到 1048576 KiB/s 的速率和 1 到 200 个上传槽。</string>
     <string name="torrent_not_verified_all">种子数据尚未全部验证</string>
     <string name="torrent_verification_unknown">种子验证状态未知</string>
     <string name="torrent_private_trackers_fixed">私有种子任务使用固定的 Tracker 列表；请在添加前暂停并编辑 .torrent 文件。</string>

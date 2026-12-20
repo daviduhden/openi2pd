@@ -60,7 +60,7 @@ TORRENT-TRACKER-ADD <tunnel-index> <torrent-id> <url>
 TORRENT-TRACKER-REMOVE <tunnel-index> <torrent-id> <url>
 TORRENT-CREATE <tunnel-index> <name>
 TORRENT-CREATE-V1 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <source>
-TORRENT-CREATE-CANCEL <tunnel-index> <torrent-id>
+TORRENT-CREATE-CANCEL <tunnel-index>
 TORRENT-FILE-PRIORITY <tunnel-index> <torrent-id> <file-index> <0|1|2>
 TORRENT-COMMENTS <tunnel-index> <torrent-id> ON|OFF
 TORRENT-COMMENT-ADD <tunnel-index> <torrent-id> <rating> <text>
@@ -74,8 +74,19 @@ TORRENT-REANNOUNCE-ALL <tunnel-index>
 TORRENT-ADD-MAGNET <tunnel-index> <magnet>
 TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
+TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
 TORRENT-DHT <tunnel-index>
 ```
+
+`TORRENT-SESSION` includes `session.downloadKiB`, `session.uploadKiB`,
+`session.uploadSlots` and `session.activeUploadSlots`. The latter counts
+active grants at the last scheduling pass. `TORRENT-LIMITS` replaces
+both rates and the grant cap together for this session. Use unsigned
+decimal rates of 0 to 1048576 KiB/s (0 means unlimited) and 1 to 200
+slots. No torrent ID, path or persistent configuration is accepted.
+The TUI uses **L** on the torrent tab. Android uses **Session limits**.
+Daemon restart restores the configured values. See the
+[payload admission rules](snark-compatibility.md#session-transfer-limits-prop-202-and-prop-203).
 
 `TORRENT-REMOVE-ALL` removes every torrent of the selected session; the only
 accepted option is the exact token `files`, which also deletes local payload

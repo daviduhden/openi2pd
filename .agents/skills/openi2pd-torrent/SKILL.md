@@ -130,6 +130,15 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- For live `TORRENT-LIMITS` edits, preserve credit at the prior rate
+  before shrinking the bucket. Exercise the unlimited transition with
+  demand already pending. Track the service generation separately from
+  each timer wait identity so a queued success cannot rearm a second
+  chain. See `test-torrents-scheduler` for credit and rate transitions.
+  For grant fairness include two swarms and one slot. Alternate the
+  reciprocal preference on cursor wrap, since alternating every fixed
+  interval can give one swarm the same preference on every turn.
+
 - Compare upload admission with the cold reader's whole-piece requirement.
   An available block in an incomplete piece cannot authorize a disk read
   whose failure invalidates the piece. Capture the complete piece epoch

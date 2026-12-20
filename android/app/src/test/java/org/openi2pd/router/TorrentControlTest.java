@@ -18,6 +18,24 @@ import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 
 public class TorrentControlTest {
+    @Test
+    public void sessionLimitsRequireBoundedDecimalFields() {
+        var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
+                "session.downloadKiB", "0", "session.uploadKiB", "1048576",
+                "session.uploadSlots", "200", "session.activeUploadSlots", "2"));
+        assertEquals(2, snapshot.active());
+        assertEquals("TORRENT-LIMITS 1 0 1048576 200",
+                TorrentControl.SessionLimits.command(1, "0", "1048576", "200"));
+        for (String bad : new String[] {"", "-1", "2 4", "1048577", "٣", "12345678"})
+            assertThrows(TorrentControl.UserMessageException.class,
+                    () -> TorrentControl.SessionLimits.command(1, bad, "1", "1"));
+        for (String slots : new String[] {"0", "201"})
+            assertThrows(TorrentControl.UserMessageException.class,
+                    () -> TorrentControl.SessionLimits.command(1, "0", "0", slots));
+        assertThrows(TorrentControl.UserMessageException.class,
+                () -> TorrentControl.SessionLimits.read(java.util.Map.of("session.uploadSlots", "1")));
+    }
+
     private String frame(String payload) {
         return "I2PDTUI/1 OK " + payload.getBytes(StandardCharsets.UTF_8).length + "\n" + payload;
     }

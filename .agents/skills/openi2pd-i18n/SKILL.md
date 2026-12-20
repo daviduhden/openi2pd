@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Rate prompts describe zero as unlimited only for the two KiB/s
+  operands. Keep upload slots positive in every locale. Android formats
+  occupancy with two positional integers while command operands always
+  use ASCII decimal digits independent of the display locale.
+
 - For optional status flags such as `detail.swarmSeed`, check all
   three presentation paths (yes, no and unavailable). Keep the
   exact numeric wire values outside the catalogs and avoid using

@@ -410,6 +410,13 @@ failed work consumes admission credit. The limit covers admission, so
 network arrivals and delayed disk completions may bunch together.
 Metadata, headers and control frames are outside these budgets.
 
+The [session command](ipc.md) changes all three limits on the tunnel
+service thread. Editing a rate refills under the previous rate first,
+then caps the remaining credit at the new capacity. Repeated edits
+cannot mint credit. Removing a limit wakes deferred demand. A cadence
+change replaces the pending timer and invalidates queued completions
+from the previous wait. No settings file is rewritten.
+
 Each limited tick checks demand every 100 ms and issues at most 200 turns
 per direction, cycling by torrent and then by least recent peer turn.
 With both rates unlimited, payload admission is immediate and the grant

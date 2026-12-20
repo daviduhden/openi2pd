@@ -463,7 +463,7 @@ namespace torrents
 
 	private:
 		friend class PeerConnection;
-		void ScheduleTransfers ();
+		void ScheduleTransfers (bool limited);
 		void RunTransfers ();
 		void StopOnService ();
 		std::optional<TorrentsSnapshot> BuildControlSnapshot () const;
@@ -686,6 +686,7 @@ namespace torrents
 		uint64_t m_TransferTurn = 0;
 		uint32_t m_ActiveUploadSlots = 0;
 		std::atomic<uint64_t> m_TransferGeneration { 0 };
+		uint64_t m_TransferWait = 0; // service-thread timer identity
 		DiskIOService m_DiskIOService;
 		bool m_UseIsolatedStorage = false;
 		std::shared_ptr<TorrentStorageWorker> m_StorageWorker;

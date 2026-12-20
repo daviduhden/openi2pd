@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- Torrent **L** acts on the session even with no selected torrent.
+  Bind index and tunnel name when the prompt opens, recheck both on
+  submission and validate all three operands through `ParseRequest`.
+  An absent slot cap means the daemon lacks the limits snapshot.
+
 - In torrent details, `detail.swarmSeed` reports full verification.
   Keep the percentage under selection progress. An old daemon or
   list-only row lacks the field and must render an unknown value.

@@ -1041,6 +1041,10 @@ namespace tui
 			AppendField (payload, "session.uploaded", snapshot->session.uploaded);
 			AppendField (payload, "session.active", snapshot->session.active);
 			AppendField (payload, "session.paused", snapshot->session.paused);
+			AppendField (payload, "session.downloadKiB", snapshot->session.downloadKiB);
+			AppendField (payload, "session.uploadKiB", snapshot->session.uploadKiB);
+			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
+			AppendField (payload, "session.activeUploadSlots", snapshot->session.activeUploadSlots);
 			AppendField (payload, "creation.job", snapshot->creation.job);
 			AppendField (payload, "creation.pending", snapshot->creation.pending);
 			AppendField (payload, "creation.success", snapshot->creation.success);
@@ -1405,6 +1409,14 @@ namespace tui
 				// files flag is the same exact token as TORRENT-REMOVE.
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::RemoveAll, 0, request->deleteFiles, { } }));
+			case RequestType::TorrentLimits:
+			{
+				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetLimits };
+				command.downloadKiB = request->downloadKiB;
+				command.uploadKiB = request->uploadKiB;
+				command.uploadSlots = request->uploadSlots;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentStartAll:
 				return makeOk (BuildTorrentCommandResult (
 					request->tunnelIndex, { i2p::torrents::TorrentCommandKind::StartAll, 0, false, { } }));

@@ -396,6 +396,12 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
+    <string name="torrent_limits">Лимиты сеанса</string>
+    <string name="torrent_limits_down">Приём (КиБ/с)</string>
+    <string name="torrent_limits_up">Отдача (КиБ/с)</string>
+    <string name="torrent_limits_slots">Слоты отдачи (1–200)</string>
+    <string name="torrent_limits_help">Занятые слоты отдачи: %1$d/%2$d. Ноль снимает ограничение скорости. Изменения действуют до перезапуска.</string>
+    <string name="torrent_limits_invalid">Укажите скорости от 0 до 1048576 КиБ/с и число слотов отдачи от 1 до 200.</string>
     <string name="torrent_not_verified_all">Не все данные торрента проверены</string>
     <string name="torrent_verification_unknown">Статус проверки торрента неизвестен</string>
     <string name="torrent_private_trackers_fixed">Для приватных торрентов используется фиксированный список трекеров; приостановите торрент и измените .torrent перед добавлением.</string>

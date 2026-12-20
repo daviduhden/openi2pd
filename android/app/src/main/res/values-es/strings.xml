@@ -393,6 +393,12 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_limits">Límites de sesión</string>
+    <string name="torrent_limits_down">Descarga (KiB/s)</string>
+    <string name="torrent_limits_up">Subida (KiB/s)</string>
+    <string name="torrent_limits_slots">Puestos de subida (1–200)</string>
+    <string name="torrent_limits_help">Puestos de subida ocupados: %1$d/%2$d. Cero indica velocidad ilimitada. Los cambios duran hasta el reinicio.</string>
+    <string name="torrent_limits_invalid">Indica tasas de 0 a 1048576 KiB/s y de 1 a 200 puestos de subida.</string>
     <string name="torrent_not_verified_all">No se han verificado todos los datos del torrent</string>
     <string name="torrent_verification_unknown">Se desconoce el estado de verificación del torrent</string>
     <string name="torrent_private_trackers_fixed">Los torrents privados usan una lista de trackers fija; pausa y edita el archivo .torrent antes de añadirlo.</string>

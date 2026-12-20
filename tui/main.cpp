@@ -142,6 +142,7 @@ enum class PromptKind
 	AddFile,
 	CreateTorrent,
 	CreateTorrentAdvanced,
+	TorrentLimits,
 	AddTracker,
 	RemoveTracker,
 	FilePriority,
@@ -326,6 +327,7 @@ struct TorrentTunnelRow
 
 struct TorrentSessionInfo
 {
+	int downloadKiB = 0, uploadKiB = 0, uploadSlots = 0, activeUploadSlots = 0;
 	uint64_t downloaded = 0;
 	uint64_t uploaded = 0;
 	int active = 0;
@@ -2518,6 +2520,10 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.uploaded = ToU64 (MapValue (fields, "session.uploaded"));
 	m_TorrentSession.active = ToInt (MapValue (fields, "session.active"));
 	m_TorrentSession.paused = ToInt (MapValue (fields, "session.paused"));
+	m_TorrentSession.downloadKiB = ToInt (MapValue (fields, "session.downloadKiB"));
+	m_TorrentSession.uploadKiB = ToInt (MapValue (fields, "session.uploadKiB"));
+	m_TorrentSession.uploadSlots = ToInt (MapValue (fields, "session.uploadSlots"));
+	m_TorrentSession.activeUploadSlots = ToInt (MapValue (fields, "session.activeUploadSlots"));
 	m_TorrentSession.creationJob = ToU64 (MapValue (fields, "creation.job"));
 	m_TorrentSession.creationBytesDone = ToU64 (MapValue (fields, "creation.bytesDone"));
 	m_TorrentSession.creationTotalBytes = ToU64 (MapValue (fields, "creation.totalBytes"));
@@ -3496,6 +3502,25 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::TorrentLimits)
+	{
+		const int tunnel = m_PendingTorrentTunnel;
+		m_PendingTorrentTunnel = -1;
+		if (!RequireTorrentTunnel () || tunnel != m_TorrentTunnel || tunnelName != m_TorrentTunnelName)
+		{
+			SetStatus ("Session changed, limits unchanged", true);
+			return;
+		}
+		const auto command = "TORRENT-LIMITS " + std::to_string (tunnel) + " " + Trim (input);
+		if (!i2p::tui::ParseRequest ("I2PDTUI/1 " + command))
+		{
+			SetStatus ("Enter two rates (0-1048576 KiB/s) and upload slots (1-200)", true);
+			return;
+		}
+		SendTorrentCommand (command);
+		return;
+	}
+
 	if (kind == PromptKind::CreateTorrent || kind == PromptKind::CreateTorrentAdvanced)
 	{
 		const int tunnel = m_PendingTorrentTunnel;
@@ -4124,6 +4149,9 @@ void App::DrawTorrentContext (int width)
 				+ std::string (i2p::i18n::tr ("paused")) + " " + std::to_string (m_TorrentSession.paused);
 		else
 			line += i2p::i18n::tr ("session loading");
+		if (m_TorrentSession.uploadSlots > 0)
+			line += " | " + std::string (i2p::i18n::tr ("L slots")) + " "
+				+ std::to_string (m_TorrentSession.activeUploadSlots) + "/" + std::to_string (m_TorrentSession.uploadSlots);
 		line += " | DHT ";
 		if (!m_TorrentDhtLoaded)
 			line += i2p::i18n::tr ("loading");
@@ -4720,6 +4748,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... source",
 		"                          pieceBytes 0=auto; tracker tiers contiguous 0..99",
 		"  K                       cancel creation for the selected torrent session",
+		"  L                       edit session rates and upload slots until restart",
 		"  t / T                   add / remove tracker URL for selected torrent",
 		"  p                       pause or resume the selected torrent",
 		"  R                       reannounce the selected torrent",
@@ -4976,6 +5005,13 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 			HumanBytes (m_TorrentSession.downloaded) + " / " + HumanBytes (m_TorrentSession.uploaded));
 		add ("Active / paused",
 			std::to_string (m_TorrentSession.active) + " / " + std::to_string (m_TorrentSession.paused));
+		if (m_TorrentSession.uploadSlots > 0)
+		{
+			add ("Down / up (KiB/s, 0 unlimited)",
+				std::to_string (m_TorrentSession.downloadKiB) + " / " + std::to_string (m_TorrentSession.uploadKiB));
+			add ("Upload slots in use",
+				std::to_string (m_TorrentSession.activeUploadSlots) + " / " + std::to_string (m_TorrentSession.uploadSlots));
+		}
 		if (m_TorrentSession.creationJob)
 		{
 			add (std::string (i2p::i18n::tr ("Creation job ")) + std::to_string (m_TorrentSession.creationJob),
@@ -5377,6 +5413,20 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Torrents)
 	{
+		if (key == 'L')
+		{
+			if (!RequireTorrentTunnel ()) return;
+			if (!m_TorrentSessionLoaded || m_TorrentSession.uploadSlots < 1)
+			{
+				SetStatus ("Session limits unavailable", true);
+				return;
+			}
+			m_PendingTorrentTunnel = m_TorrentTunnel;
+			BeginPrompt (PromptKind::TorrentLimits, "Down up (KiB/s, 0 unlimited) slots: ",
+				std::to_string (m_TorrentSession.downloadKiB) + " " + std::to_string (m_TorrentSession.uploadKiB)
+					+ " " + std::to_string (m_TorrentSession.uploadSlots));
+			return;
+		}
 		if (key == 'K')
 		{
 			if (RequireTorrentTunnel ())

@@ -112,6 +112,32 @@ final class TorrentControl {
         return java.util.Collections.unmodifiableMap(result);
     }
 
+    /** A validated session snapshot, including the current grant count. */
+    record SessionLimits(int down, int up, int slots, int active) {
+        static SessionLimits read(Map<String, String> fields) {
+            int slots = number(fields.get("session.uploadSlots"), 1, 200);
+            return new SessionLimits(number(fields.get("session.downloadKiB"), 0, 1048576),
+                    number(fields.get("session.uploadKiB"), 0, 1048576), slots,
+                    number(fields.get("session.activeUploadSlots"), 0, slots));
+        }
+
+        private static int number(String text, int min, int max) {
+            if (text == null || !text.matches("[0-9]{1,7}"))
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            int value = Integer.parseInt(text);
+            if (value < min || value > max)
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            return value;
+        }
+
+        static String command(int tunnel, String download, String upload, String slots) {
+            if (tunnel < 0)
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            return "TORRENT-LIMITS " + tunnel + " " + number(download, 0, 1048576) + " "
+                    + number(upload, 0, 1048576) + " " + number(slots, 1, 200);
+        }
+    }
+
     static String magnet(int tunnel, String magnet) {
         if (tunnel < 0 || magnet == null || !magnet.startsWith("magnet:?") || magnet.length() > 2048
                 || magnet.getBytes(StandardCharsets.UTF_8).length > 2048

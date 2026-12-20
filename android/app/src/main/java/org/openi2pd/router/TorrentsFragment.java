@@ -196,6 +196,14 @@ public final class TorrentsFragment extends Fragment {
         });
         button(content, R.string.torrent_creation_status,
                 ignored -> request("TORRENT-SESSION " + tunnel, this::showCreation));
+        button(content, R.string.torrent_limits, ignored -> {
+            var owner = dialogBuilder();
+            if (owner.ready())
+                request("TORRENT-SESSION " + tunnel, fields -> {
+                    if (owner.ready())
+                        showLimits(owner, TorrentControl.SessionLimits.read(fields));
+                });
+        });
         setBulkEnabled(false);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
@@ -1098,6 +1106,54 @@ public final class TorrentsFragment extends Fragment {
                             }
                         }));
         showDialog(dialogOwner, dialog);
+    }
+
+    private TextInputEditText limitField(LinearLayout form, int label, int value) {
+        TextInputLayout layout = new TextInputLayout(requireContext());
+        layout.setHint(label);
+        TextInputEditText input = new TextInputEditText(layout.getContext());
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        // Retain one excess digit for rejection of oversized pastes.
+        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(8)});
+        input.setText(Integer.toString(value));
+        layout.addView(input);
+        form.addView(layout);
+        return input;
+    }
+
+    private void showLimits(OwnedDialogBuilder owner, TorrentControl.SessionLimits limits) {
+        var scroll = new android.widget.ScrollView(requireContext());
+        var form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        int padding = getResources().getDimensionPixelSize(R.dimen.margin_medium);
+        form.setPadding(padding, padding, padding, 0);
+        scroll.addView(form);
+        var down = limitField(form, R.string.torrent_limits_down, limits.down());
+        var up = limitField(form, R.string.torrent_limits_up, limits.up());
+        var slots = limitField(form, R.string.torrent_limits_slots, limits.slots());
+        var dialog = owner.setTitle(R.string.torrent_limits)
+                             .setMessage(getString(R.string.torrent_limits_help,
+                                     limits.active(), limits.slots()))
+                             .setView(scroll)
+                             .setNegativeButton(R.string.action_cancel, null)
+                             .setPositiveButton(android.R.string.ok, null)
+                             .create();
+        dialog.setOnShowListener(ignored
+                -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                        .setOnClickListener(view -> {
+                            if (!owner.ready())
+                                return;
+                            try {
+                                String command = TorrentControl.SessionLimits.command(tunnel,
+                                        String.valueOf(down.getText()), String.valueOf(up.getText()),
+                                        String.valueOf(slots.getText()));
+                                dialog.dismiss();
+                                request(command, result -> refresh());
+                            } catch (IllegalArgumentException error) {
+                                slots.setError(errorText(error));
+                            }
+                        }));
+        showDialog(owner, dialog);
     }
 
     private void showCreation(Map<String, String> fields) {

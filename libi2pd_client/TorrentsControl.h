@@ -69,6 +69,7 @@ namespace torrents
 		Remove,
 		RemoveAll,
 		StartAll,
+		SetLimits,
 		StopAll,
 		ReannounceAll,
 		AddTracker,
@@ -274,6 +275,7 @@ namespace torrents
 		}
 
 		TorrentCommandKind kind;
+		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0;
 		bool deleteFiles = false;
 		std::string argument;

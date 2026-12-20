@@ -228,6 +228,19 @@ void TestSessionBudgets ()
 	slow.Refill (std::numeric_limits<uint64_t>::max ());
 	assert (slow.Charge (REQUEST_BLOCK_SIZE) && !slow.Charge (1));
 	TransferBudget fast (32);
+	TransferBudget edited (1);
+	edited.Refill (0);
+	assert (edited.Charge (REQUEST_BLOCK_SIZE));
+	edited.SetLimit (2, 1000);
+	assert (!edited.Charge (1025) && edited.Charge (1024));
+	edited.SetLimit (2, 1000);
+	assert (!edited.Charge (1));
+	edited.SetLimit (0, 1000);
+	assert (edited.Ready () && edited.Charge (REQUEST_BLOCK_SIZE));
+	edited.SetLimit (16, 2000);
+	assert (!edited.Ready ());
+	edited.Refill (3000);
+	assert (edited.Ready ());
 	assert (fast.Charge (REQUEST_BLOCK_SIZE) && fast.Charge (7));
 	assert (!fast.Charge (REQUEST_BLOCK_SIZE));
 	assert (fast.Charge (REQUEST_BLOCK_SIZE - 7) && !fast.Charge (1));
@@ -266,6 +279,19 @@ void TestSessionTurns ()
 	std::vector<Row> oversized (MAX_TOTAL_PEERS + 1, rows[0]);
 	assert (!slots.SelectSlots (oversized, 1, 30002, turn));
 	for (const auto & row : oversized) assert (!row.granted);
+
+	// Each swarm gets an optimistic round even with one global slot.
+	TransferOrder alternating;
+	std::array competitors { Row { a, 1, 0, true }, Row { a, 0, 50, true },
+		Row { b, 1, 0, true }, Row { b, 0, 50, true } };
+	uint64_t now = 0;
+	for (const size_t expected : { 1u, 3u, 1u, 3u, 0u, 2u })
+	{
+		for (auto & row : competitors) row.eligible = true;
+		assert (alternating.SelectSlots (competitors, 1, now, turn) == 1);
+		assert (competitors[expected].granted);
+		now += 30000;
+	}
 }
 
 void TestUploadSlotPolicy ()
