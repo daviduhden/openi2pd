@@ -13,6 +13,9 @@ not a claim of compatibility.
 
 - Product: I2P Java
 - Current target: `i2p-2.14.1`
+- For destination fixtures distinguish Java stream serialization from
+  the fixed-slot array overload. Compare consumed bytes, signed padding
+  and the following field independently in `test-protocol-bounds`.
 - Target commit (peeled tag): `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`
 - Tag object: `1e85daffd1d5ab4add91a0fc7af30525dcca2808`
 - Verification: official remote tag refs inspected with `git ls-remote`.

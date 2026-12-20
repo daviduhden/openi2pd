@@ -13,6 +13,7 @@
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "I2NPProtocol.h"
@@ -84,8 +85,57 @@ static void TestI2NPMessageLength ()
 	assert (i2p::GetI2NPMessageLength (buffer.data (), buffer.size ()) == buffer.size ());
 }
 
+// Java 2.14.1 Destination.size() counts a 32-byte encryption
+// key plus padding and the complete signing key plus seven bytes.
+// The signed extent excludes the following protocol field.
+static void TestDestinationExtents ()
+{
+	using namespace i2p::data;
+	struct Layout
+	{
+		SigningKeyType type;
+		size_t padding, signing, signature;
+	};
+	constexpr Layout layouts[] {
+		{ SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, 320, 32, 64 },
+		{ SIGNING_KEY_TYPE_ECDSA_SHA512_P521, 224, 132, 132 }
+	};
+	for (const auto & layout : layouts)
+	{
+		const auto size = 32 + layout.padding + layout.signing + 7;
+		auto keys = PrivateKeys::CreateRandomKeys (layout.type, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false);
+		auto identity = keys.GetPublic ();
+		assert (identity && identity->GetFullLen () == size);
+		std::vector<uint8_t> frame (size + 1, 0xa5);
+		assert (identity->ToBuffer (frame.data (), size) == size && frame.back () == 0xa5);
+		assert (frame[384] == 5 && bufbe16toh (frame.data () + 385) == size - 387);
+		assert (bufbe16toh (frame.data () + 387) == layout.type && bufbe16toh (frame.data () + 389) == 4);
+		IdentityEx parsed;
+		assert (parsed.FromBuffer (frame.data (), frame.size ()) == size);
+		assert (parsed.GetFullLen () == size && parsed.GetIdentHash () == identity->GetIdentHash ());
+		std::vector<uint8_t> copy (frame.size (), 0xa5);
+		assert (parsed.ToBuffer (copy.data (), size) == size && copy == frame);
+		std::vector<uint8_t> signature (layout.signature);
+		assert (keys.SignVerified (std::span (frame).first (size), signature));
+		assert (parsed.Verify (frame.data (), size, signature.data ()));
+		assert (!parsed.Verify (frame.data (), frame.size (), signature.data ()));
+		frame[32] ^= 1; // padding belongs to the signed bytes
+		assert (!parsed.Verify (frame.data (), size, signature.data ()));
+		frame[32] ^= 1;
+		assert (!parsed.FromBuffer (frame.data (), size - 1) && !parsed.IsValid ());
+		htobe16buf (frame.data () + 385, static_cast<uint16_t> (size - 387 + 1));
+		// Type 4 retains unknown certificate data. It changes the
+		// identity hash and invalidates the shorter signed record.
+		assert (parsed.FromBuffer (frame.data (), frame.size ()) == frame.size ());
+		assert (parsed.GetIdentHash () != identity->GetIdentHash ());
+		assert (parsed.ToBuffer (copy.data (), copy.size ()) == frame.size () && copy == frame);
+		assert (!parsed.Verify (frame.data (), frame.size (), signature.data ()));
+	}
+}
+
 int main ()
 {
+	TestDestinationExtents ();
 	TestLeaseSetTruncatedBuffer ();
 	TestLeaseSetShortBuffers ();
 	TestIdentityTruncation ();

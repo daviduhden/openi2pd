@@ -28,7 +28,33 @@ invented: every checked-in byte vector is reconstructed from a documented
 layout and carries line references to the pinned Java source; the validator
 re-checks those references.
 
-Status vocabulary:
+## Destination extents (PROP-303)
+
+The independent layout cases in `test-protocol-bounds` use ephemeral
+keys. They compare Java 2.14.1
+[`Destination.size()`](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/core/java/src/net/i2p/data/Destination.java#L161-L177)
+and [stream serialization](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/core/java/src/net/i2p/data/KeysAndCert.java#L242-L259)
+with native import, serialization and signed coverage.
+
+| X25519 signing suite | Padding | Certificate payload | Destination | Signature |
+|---|---:|---:|---:|---:|
+| Ed25519 | 320 | 4 | 391 | 64 |
+| P-521 | 224 | 8 | 395 | 132 |
+
+Both reject truncation. A following field stays outside the signed
+prefix. Padding belongs to that prefix. Declaring the extra byte
+inside a type-4 certificate changes the identity hash. Java
+[`SigningPublicKey`](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/core/java/src/net/i2p/data/SigningPublicKey.java#L136-L145)
+only enforces exact excess length for encryption type 0. For type 4
+the native parser preserves the extension byte, while Java's size
+formula counts only the defined key lengths, padding and header.
+The expired transient case lives in `test-signature-identity-hardening`
+and `test-leaseset2-multikey-negotiation-2026`. Java's byte-array
+overload copies the fixed encryption slot even for a shorter key.
+Keep that producer separate from stream serialization when capturing
+Java output. These cases are source-derived and await manual CI.
+
+## Status vocabulary
 
 | Status | Meaning |
 |---|---|
