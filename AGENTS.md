@@ -276,6 +276,12 @@ following shared interfaces require coordinator review before integration:
 
 ## Workflow
 
+For approved parity proposals, keep the audited initial state in
+docs/FEATURE-PARITY.md separate from the implementation status.
+Check both caller directions before claiming protocol equivalence.
+Track source comparison, fixture origin and CI checkout by distinct
+revisions when they differ.
+
 For ownership reviews, distinguish retaining authority from correlation:
 an inbound ratchet tagset must retain its session, while the session's pending
 reply index borrows that tagset. Exercise teardown as well as successful and

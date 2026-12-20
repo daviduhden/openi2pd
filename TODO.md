@@ -10,6 +10,15 @@ Documents project documentation.
 
 # Master TODO
 
+## Approved parity work (2026-12-21)
+
+PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
+PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
+are approved. See the [per-item register](docs/FEATURE-PARITY.md).
+Keep implementation and CI evidence separate. Start with the P0 delivery,
+DHT, signing, hybrid transcript, TLS and SU3 contracts. Follow the
+dependency column for the remaining items. Status at approval is Pending.
+
 ## Configuration wizard (2026-12-20)
 
 Run the tools regression transcripts for the 4096-byte answer boundary.

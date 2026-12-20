@@ -10,6 +10,114 @@ Documents project documentation.
 
 # I2P Java functional parity matrix
 
+## Approved Java 2.14.1 proposals
+
+The 92 approved items compare openi2pd at `ffcf472f` with
+[Java 2.14.1](https://github.com/i2p/i2p.i2p/tree/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7).
+The initial column describes the audited operation, including the scope
+of its control interface. The status tracks the approved work separately.
+The dependency column lists integration order by numeric ID. PROP-013
+absorbs the duplicate bootstrap finding, so there is no PROP-112.
+PROP-503 through PROP-510 are native isolation goals.
+See [interoperability evidence](INTEROPERABILITY.md) for reference scope.
+All pending items have no implementation commit or CI evidence for this
+increment. Record changes and evidence by ID in PROGRESS.md.
+
+| ID | Operation | Priority | Initial | Integrate after | Status |
+|---|---|---|---|---|---|
+| PROP-001 | Report verified MetaLeaseSet status to I2CP clients | P0 | Partial | — | Pending |
+| PROP-002 | Negotiate NTCP2 padding | P1 | Partial | — | Pending |
+| PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Pending |
+| PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Pending |
+| PROP-005 | Adapt SSU2 path MTU | P2 | Partial | — | Pending |
+| PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Pending |
+| PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Pending |
+| PROP-008 | Coordinate builds across destinations | P1 | Partial | 006 | Pending |
+| PROP-009 | Revalidate RouterInfo at selection | P1 | Partial | — | Pending |
+| PROP-010 | Adapt RouterInfo admission to load | P2 | Different | 009 | Pending |
+| PROP-011 | Correct stale floodfill information | P2 | Absent | 012 | Pending |
+| PROP-012 | Offer voluntary automatic floodfill participation | P3 | Partial | — | Pending |
+| PROP-013 | Make bootstrap reseed asynchronous and cancellable | P1 | Partial | — | Pending |
+| PROP-014 | Slew the router clock after initial synchronization | P1 | Different | — | Pending |
+| PROP-101 | Support deferred I2CP delivery | P1 | Partial | — | Pending |
+| PROP-102 | Multiplex I2CP sessions | P1 | Absent | 101 | Pending |
+| PROP-103 | Authenticate SAM clients | P1 | Absent | — | Pending |
+| PROP-104 | Authenticate I2CP clients | P1 | Absent | 103 | Pending |
+| PROP-105 | Protect SAM and I2CP listeners with TLS | P2 | Absent | 103, 104 | Pending |
+| PROP-106 | Honor Datagram2 and Datagram3 options | P1 | Different | — | Pending |
+| PROP-107 | Expose datagram capacity limits | P2 | Different | 106 | Pending |
+| PROP-108 | Handle Streaming overload with bounded responses | P2 | Partial | — | Pending |
+| PROP-109 | Import time-based tunnel filters | P1 | Different | — | Pending |
+| PROP-110 | Verify signed address book updates | P1 | Partial | — | Pending |
+| PROP-111 | Support multiple destinations per name | P2 | Absent | 110 | Pending |
+| PROP-113 | Filter IRC client and SOCKS IRC traffic | P2 | Absent | — | Pending |
+| PROP-114 | Offer a CONNECT-only proxy | P3 | Partial | — | Pending |
+| PROP-115 | Reuse HTTP connections safely | P3 | Different | — | Pending |
+| PROP-116 | Support Streamr over I2P | P3 | Absent | — | Pending |
+| PROP-117 | Pair HTTP server and proxy services | P3 | Partial | — | Pending |
+| PROP-118 | Retain bounded Streaming close state | P1 | Partial | — | Pending |
+| PROP-119 | Enforce negotiated Streaming size limits | P2 | Different | — | Pending |
+| PROP-201 | Announce complete swarms accurately in DHT | P0 | Different | — | Pending |
+| PROP-202 | Budget transfers per torrent session | P1 | Partial | — | Pending |
+| PROP-203 | Coordinate upload slots and reciprocity | P1 | Partial | 202 | Pending |
+| PROP-204 | Manage redundant endgame requests | P2 | Partial | 202 | Pending |
+| PROP-205 | Page files and transfers without omissions | P1 | Partial | — | Pending |
+| PROP-206 | Offer sequential download | P2 | Absent | — | Pending |
+| PROP-207 | Restore uploaded bytes and activity | P2 | Partial | — | Pending |
+| PROP-208 | Reduce idle torrent destination resources | P2 | Absent | — | Pending |
+| PROP-209 | Import metainfo from I2P sites | P2 | Absent | — | Pending |
+| PROP-210 | Fetch pieces from I2P web seeds | P3 | Absent | 209, 202 | Pending |
+| PROP-211 | Edit a local rating | P2 | Different | — | Pending |
+| PROP-212 | Apply actions to search results | P2 | Partial | 205 | Pending |
+| PROP-213 | Manage shared trackers | P2 | Partial | — | Pending |
+| PROP-214 | Watch an authorized local import directory | P3 | Partial | — | Pending |
+| PROP-301 | Propagate signing failures | P0 | Partial | — | Pending |
+| PROP-302 | Exchange hybrid transcripts in both directions | P0 | Unverified | — | Pending |
+| PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Pending |
+| PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Pending |
+| PROP-401 | Catalog statistics by interval | P1 | Partial | — | Pending |
+| PROP-402 | Expose bounded I2PControl GetRate | P2 | Absent | 401 | Pending |
+| PROP-403 | Record operational events | P2 | Partial | — | Pending |
+| PROP-404 | Report queue health and executor progress | P1 | Partial | — | Pending |
+| PROP-405 | Validate and persist typed configuration | P1 | Partial | — | Pending |
+| PROP-406 | Diagnose reachability by address family | P2 | Partial | — | Pending |
+| PROP-407 | Manage exploratory and client tunnel pools | P2 | Partial | 008, 405 | Pending |
+| PROP-408 | Page local netDb queries | P2 | Partial | — | Pending |
+| PROP-409 | Explain peer profile decisions | P2 | Partial | — | Pending |
+| PROP-410 | Summarize peer concentration | P3 | Absent | — | Pending |
+| PROP-411 | Manage encrypted destination credentials | P1 | Partial | 504 | Pending |
+| PROP-412 | Manage router family membership | P3 | Partial | 301, 405 | Pending |
+| PROP-413 | Inventory local trust anchors | P2 | Partial | — | Pending |
+| PROP-414 | Import signed reseed bundles from local media | P2 | Partial | 013, 701, 703 | Pending |
+| PROP-415 | Export filtered bootstrap sets | P3 | Absent | — | Pending |
+| PROP-416 | Temporarily adjust component log levels | P2 | Partial | — | Pending |
+| PROP-417 | Maintain logging at the file limit | P2 | Different | — | Pending |
+| PROP-418 | Guide initial connectivity setup | P2 | Partial | 006, 405, 406 | Pending |
+| PROP-419 | Customize accessible dashboards | P3 | Partial | — | Pending |
+| PROP-420 | Search address book entries by source | P2 | Partial | — | Pending |
+| PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Pending |
+| PROP-501 | Monitor router progress | P1 | Absent | 404 | Pending |
+| PROP-502 | Respond to memory pressure | P1 | Partial | — | Pending |
+| PROP-503 | Delegate transport I/O | P1 | Absent | — | Pending |
+| PROP-504 | Complete delegated core persistence | P1 | Partial | — | Pending |
+| PROP-505 | Provision torrent storage on OpenBSD | P1 | Different | — | Pending |
+| PROP-506 | Connect the Windows log worker | P1 | Partial | — | Pending |
+| PROP-507 | Isolate storage on Windows | P1 | Partial | 504, 506 | Pending |
+| PROP-508 | Separate Android presentation from the router process | P2 | Absent | — | Pending |
+| PROP-509 | Delegate purpose-bound signing | P1 | Absent | 301, 504 | Pending |
+| PROP-510 | Isolate bootstrap bundle verification | P2 | Absent | 013, 701, 703 | Pending |
+| PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Pending |
+| PROP-602 | Create and edit persistent services | P1 | Absent | 603 | Pending |
+| PROP-603 | Reload changed services with recovery | P1 | Partial | — | Pending |
+| PROP-604 | Retire services without deleting identity | P1 | Absent | 602 | Pending |
+| PROP-605 | Extend inventory and control across service types | P2 | Partial | — | Pending |
+| PROP-606 | Group tunnel operations | P2 | Absent | 605 | Pending |
+| PROP-607 | Accept TLS on client tunnels | P2 | Absent | — | Pending |
+| PROP-608 | Render QR codes for public addresses | P3 | Absent | — | Pending |
+| PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Pending |
+| PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Pending |
+| PROP-703 | Require successful SU3 authentication | P0 | Different | — | Pending |
+
 ## 2026-11-14 native continuation
 
 Outgoing torrent CANCEL and Fast request-retirement authority are implemented

@@ -10,6 +10,21 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
+## Approved comparison scope
+
+PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
+PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
+are tracked in the [functional register](FEATURE-PARITY.md).
+The source audit used `i2p-2.14.1` at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. This is separate from the
+existing 2.14.0 CI comparison pin and historical 2.13.0 captures.
+Development revision `e6295c5141e0a00ffbe1f279a848afe214a5781e` is
+excluded from stable acceptance. For PROP-302 report each transport,
+direction, advertised version, chosen version and provider separately.
+A capability probe alone gives no peer-exchange evidence. For PROP-001
+compare I2CP status bytes, and for PROP-201 inspect both the outgoing DHT
+announcement and the local rendezvous entry.
+
 ## 2026-11-14 request and proxy continuation
 
 The local BitTorrent increment follows BEP 3 CANCEL framing and BEP 6 exact

@@ -10,6 +10,17 @@ Documents project documentation.
 
 # Roadmap
 
+## Java 2.14.1 program (2026-12-21)
+
+PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
+PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
+are approved. The [register](docs/FEATURE-PARITY.md) records priorities.
+Run transport, client, torrent and provider work in parallel. Stabilize
+the control schema before exposing new commands. Separate queue telemetry
+from watchdog decisions and storage authority from network I/O. Prove
+each platform's actual delegation before enabling isolation. Keep desktop
+and Android controls native and preserve the historical interop fixtures.
+
 ## Configuration wizard (2026-12-20)
 
 Keep interactive input limits consistent across line endings and EOF.

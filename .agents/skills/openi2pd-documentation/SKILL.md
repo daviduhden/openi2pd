@@ -136,6 +136,11 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+- The PROP register in docs/FEATURE-PARITY.md owns the ID inventory.
+  Count rows instead of expanding a continuous range. The bootstrap
+  review was merged into PROP-013 before approval. Cross-link status
+  changes to the exact code revision and manual run in PROGRESS.md.
+
 - Windows Help is generated from the canonical manual sources under
   `man/`. When editing a manual or its aliases, review the generated
   topic links and index in the manual Windows CI job. Keep references

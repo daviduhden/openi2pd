@@ -9266,3 +9266,11 @@ Implemented / static. Count the extra byte read by formatted extraction
 instead of inspecting the next character. Added SSU proxy transcripts
 at 4095, 4096 and 4097 bytes with four endings. No local builds or
 runtime tests. Pending CI compilation and Pending CI tests.
+
+## 2026-12-21 — Java 2.14.1 proposal approval
+
+PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
+PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
+were accepted against ffcf472f. Pending at approval. The functional
+register records all 92 operations and initial states. No later development
+features or discarded alternatives were included in that count.
