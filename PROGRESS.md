@@ -9259,3 +9259,10 @@ aligning the static wrapper guard in `android/tools/java25-probe/check-config.sh
 and current toolchain references; the earlier Android run failed on the stale
 9.8.1 assertion. Manual validation on the merged revision remains pending.
 No advisory or CVE was published.
+
+## 2026-12-20 — Configuration wizard token boundary
+
+Implemented / static. Count the extra byte read by formatted extraction
+instead of inspecting the next character. Added SSU proxy transcripts
+at 4095, 4096 and 4097 bytes with four endings. No local builds or
+runtime tests. Pending CI compilation and Pending CI tests.

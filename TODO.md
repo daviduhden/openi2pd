@@ -10,6 +10,11 @@ Documents project documentation.
 
 # Master TODO
 
+## Configuration wizard (2026-12-20)
+
+Run the tools regression transcripts for the 4096-byte answer boundary.
+Implemented / static. Pending CI compilation and Pending CI tests.
+
 ## Published 4e6aed8d audit continuation (2026-11-20)
 
 585 runs/85 SHAs reviewed: 214 success/305 failure/66 cancelled; 582 full

@@ -408,6 +408,9 @@ a false positive. This checker does not resolve C++ symbol tables.
   multibyte `s`/`д` work. Other CLI output, usage and machine-readable
   (`host=dest#!action=`) lines stay English; standalone tools resolve the
   environment on first translation.
+  Keep the 4096-byte token limit independent of the delimiter. Test the
+  last SSU proxy answer with LF, CRLF, trailing whitespace and EOF so the
+  printed configuration and save prompt can be checked independently.
 - Never translate protocol/config identifiers or data labels that scripts
   parse. The i18n checker rejects such keys and `i2pdctl.t` pins its English
   argparse text.

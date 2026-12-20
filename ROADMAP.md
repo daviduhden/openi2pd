@@ -10,6 +10,11 @@ Documents project documentation.
 
 # Roadmap
 
+## Configuration wizard (2026-12-20)
+
+Keep interactive input limits consistent across line endings and EOF.
+Implemented / static. Pending CI compilation and Pending CI tests.
+
 ## Published 4e6aed8d audit continuation (2026-11-20)
 
 585 runs/85 SHAs reviewed: 214 success/305 failure/66 cancelled; 582 full

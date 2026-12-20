@@ -51,8 +51,8 @@ inline bool ReadToken (std::string & token)
 		ClearInputLine ();
 		return false;
 	}
-	if (token.size () >= MAX_INPUT_LENGTH && std::cin.peek () != '\n'
-		&& std::cin.peek () != std::char_traits<char>::eof ())
+	// The extra byte detects overflow even if the token ends at EOF.
+	if (token.size () > MAX_INPUT_LENGTH)
 	{
 		ClearInputLine ();
 		return false;
