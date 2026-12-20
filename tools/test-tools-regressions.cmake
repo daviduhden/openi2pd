@@ -957,7 +957,9 @@ file(WRITE "${WORK}/autoconf.in"
   "n\n"           # ssu2 enabled
   "-\n"           # ssu2 port
   "-\n"           # ssu2 proxy
-  "autoconf.conf\n")
+)
+file(READ "${WORK}/autoconf.in" AUTOCONF_ANSWERS)
+file(APPEND "${WORK}/autoconf.in" "autoconf.conf\n")
 set(TOOL_STDIN "${WORK}/autoconf.in")
 run_tool(autoconf_i2pd TRUE)
 unset(TOOL_STDIN)
@@ -970,6 +972,39 @@ assert_file_contains_literal("${WORK}/autoconf.conf" "ipv4=true" "autoconf ipv4 
 if(EXISTS "${WORK}/-")
   fail("autoconf transcript consumed a prompt answer as the save name")
 endif()
+
+set(TOOL_STDIN "${WORK}/autoconf.in")
+file(WRITE "${WORK}/i2pd_.conf" "keep")
+file(WRITE "${TOOL_STDIN}" "${AUTOCONF_ANSWERS}")
+run_tool(autoconf_i2pd FALSE)
+assert_output_contains("missing or unreadable file name" "EOF at save prompt")
+assert_file_hex("${WORK}/i2pd_.conf" "6b656570" "EOF preserves the default file")
+
+# Concatenate binary input outside CMake strings to preserve the NUL.
+file(WRITE "${WORK}/before.bin" "${AUTOCONF_ANSWERS}existing.conf")
+file(WRITE "${WORK}/after.bin" ".extra\n")
+file(WRITE "${WORK}/existing.conf" "keep")
+execute_process(COMMAND "${CMAKE_COMMAND}" -E cat before.bin nul-byte.bin after.bin
+  WORKING_DIRECTORY "${WORK}" OUTPUT_FILE "${TOOL_STDIN}"
+  RESULT_VARIABLE concat_result)
+if(NOT "${concat_result}" STREQUAL "0")
+  fail("could not assemble binary autoconf transcript")
+endif()
+run_tool(autoconf_i2pd FALSE)
+assert_output_contains("file name contains a NUL byte" "embedded NUL at save prompt")
+assert_file_hex("${WORK}/existing.conf" "6b656570" "NUL preserves the prefix file")
+
+string(REPEAT "x" 4097 TOO_LONG)
+file(WRITE "${TOOL_STDIN}" "${AUTOCONF_ANSWERS}${TOO_LONG}\n")
+run_tool(autoconf_i2pd FALSE)
+assert_output_contains("file name too long" "oversized save name")
+file(WRITE "${TOOL_STDIN}" "${AUTOCONF_ANSWERS}no-newline.conf")
+run_tool(autoconf_i2pd TRUE)
+assert_file_contains_literal("${WORK}/no-newline.conf" "[ntcp2]" "name ending at EOF")
+file(WRITE "${TOOL_STDIN}" "${AUTOCONF_ANSWERS}\n")
+run_tool(autoconf_i2pd TRUE)
+assert_file_contains_literal("${WORK}/i2pd_.conf" "[ntcp2]" "explicit default name")
+unset(TOOL_STDIN)
 
 file(REMOVE_RECURSE "${WORK}")
 message(STATUS "tools-regressions: all checks passed")

@@ -279,3 +279,7 @@ A program to help create the openi2pd configuration file
 For a now a better way to manual write the config file
 
 For usage run `./autoconf_i2pd` (or `autoconf_i2pd.exe` on Windows).
+
+At the save prompt, press Enter to use `i2pd_.conf`. A script may supply
+a nonempty path without a final newline. Missing input, embedded NUL bytes
+and names longer than 4096 bytes stop the wizard before it writes a file.

@@ -416,7 +416,9 @@ a false positive. This checker does not resolve C++ symbol tables.
   `LoadPrivateKeys`, `SecureBuffer`, and `SavePrivateKeys` over
   `fs::AtomicWritePrivate`. Never `O_TRUNC`/`ofstream` a key path. Tools that
   can name their own input call `SameFile` and refuse; `autoconf_i2pd` uses
-  `fs::AtomicWrite` and rejects a NUL file name.
+  `fs::AtomicWrite` only after a complete save answer. Check the counted
+  input for NUL before any C-string conversion. In tools-regressions keep
+  EOF distinct from an explicit blank line selecting the default path.
 - One `CryptoGuard` from `common/crypto.hpp`; no local clone or manual
   `InitCrypto`/`TerminateCrypto`. `x25519` uses core `X25519Keys`; numeric
   options use `ParseBounded`.

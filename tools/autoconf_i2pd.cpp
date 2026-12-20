@@ -23,7 +23,6 @@
 #include <regex>
 #include <iomanip>
 #include <cstddef>
-#include <cstring>
 
 #include "I18N.h"
 #include "FS.h"
@@ -264,20 +263,28 @@ int main (void)
 	//TODO: To Constexpr
 	std::cout << "Save File: (\"i2pd_.conf\"):";
 	std::array<char, AutoConf::MAX_INPUT_LENGTH + 2> nameBuffer { };
-	std::cin.clear ();
 	std::cin.getline (nameBuffer.data (), nameBuffer.size ());
-	if (std::cin.fail () && !std::cin.eof ())
+	const auto count = static_cast<std::size_t> (std::cin.gcount ());
+	if (std::cin.bad () || !count)
+	{
+		std::cerr << "missing or unreadable file name" << std::endl;
+		return 1;
+	}
+	if (std::cin.fail ())
 	{
 		std::cerr << "file name too long" << std::endl;
 		return 1;
 	}
-	const auto count = static_cast<size_t> (std::cin.gcount ());
-	// gcount() also counts the extracted delimiter, which is not stored in
-	// the buffer. Construct from the actual C string so a trailing NUL
-	// never becomes part of the path or truncates it silently.
-	std::string outFileName (nameBuffer.data (), ::strnlen (nameBuffer.data (), count));
-	while (!outFileName.empty () && (outFileName.back () == '\n' || outFileName.back () == '\r'))
+	// getline counts the delimiter unless EOF ended a nonempty line.
+	// Keep embedded NULs visible until the entire name has been checked.
+	std::string outFileName (nameBuffer.data (), std::cin.eof () ? count : count - 1);
+	if (!std::cin.eof () && !outFileName.empty () && outFileName.back () == '\r')
 		outFileName.pop_back ();
+	if (outFileName.size () > AutoConf::MAX_INPUT_LENGTH)
+	{
+		std::cerr << "file name too long" << std::endl;
+		return 1;
+	}
 	if (outFileName.find ('\0') != std::string::npos)
 	{
 		std::cerr << "file name contains a NUL byte" << std::endl;
