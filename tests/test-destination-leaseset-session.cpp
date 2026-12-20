@@ -2,7 +2,7 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * Pins LeaseSet1 session provenance and client cache expiration.
+ * Pins LeaseSet provenance, Meta reply handling and cache expiration.
  */
 
 #include <cassert>
@@ -18,11 +18,59 @@
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
+#include "I2CP.h"
 #include "LeaseSet.h"
 #include "Timestamp.h"
 
+namespace i2p::client
+{
+// Admit both kinds of waiter without running a tunnel or a floodfill.
+struct LeaseSetLookupTestAccess
+{
+	static void Admit (
+		LeaseSetDestination & destination, const data::IdentHash & key, int & direct, int & meta, int & legacy)
+	{
+		auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
+		request->requestComplete.push_back ({ [&direct] (auto) { ++direct; }, [&meta] { ++meta; } });
+		request->requestComplete.push_back ({ [&legacy] (auto ls)
+			{
+				assert (!ls);
+				++legacy;
+			},
+			{ } });
+		assert (destination.m_LeaseSetRequests.emplace (key, request).second);
+	}
+};
+}
+
 namespace
 {
+std::vector<uint8_t> MakeMeta (const i2p::data::PrivateKeys & keys, uint32_t published)
+{
+	using namespace i2p::data;
+	auto identity = keys.GetPublic ();
+	const auto size = identity->GetFullLen ();
+	// The signed prefix includes type 7. The store payload omits it.
+	std::vector<uint8_t> body (1 + size + 8 + 2 + 1 + 40 + 1, 0);
+	body[0] = NETDB_STORE_TYPE_META_LEASESET2;
+	assert (identity->ToBuffer (body.data () + 1, size) == size);
+	auto header = body.data () + 1 + size;
+	htobe32buf (header, published);
+	htobe16buf (header + 4, 300);
+	header[10] = 1;
+	auto entry = header + 11;
+	std::memset (entry, 0x42, 32);
+	entry[34] = NETDB_STORE_TYPE_STANDARD_LEASESET2;
+	htobe32buf (entry + 36, published + 300);
+	std::vector<uint8_t> signature (keys.GetSignatureLen ());
+	keys.Sign (body.data (), static_cast<int> (body.size ()), signature.data ());
+	std::vector<uint8_t> payload (i2p::DATABASE_STORE_HEADER_SIZE, 0);
+	std::memcpy (payload.data () + i2p::DATABASE_STORE_KEY_OFFSET, identity->GetIdentHash ().data (), IdentHash::len);
+	payload[i2p::DATABASE_STORE_TYPE_OFFSET] = body[0];
+	payload.insert (payload.end (), body.begin () + 1, body.end ());
+	payload.insert (payload.end (), signature.begin (), signature.end ());
+	return payload;
+}
 class DestinationFixture : public i2p::client::ClientDestination
 {
 public:
@@ -75,6 +123,31 @@ int main ()
 	const auto & remote = remoteKeys.GetPublic ()->GetIdentHash ();
 	const auto expires = i2p::util::GetMillisecondsSinceEpoch () + 300000;
 	auto payload = MakeStore (remoteKeys, expires);
+
+	static_assert (i2p::client::eI2CPMessageStatusMetaLeaseSet == 22);
+	static_assert (i2p::client::eI2CPMessageStatusNoLeaseSet == 21);
+	static_assert (i2p::client::eI2CPMessageStatusNoLocalTunnels == 16);
+	const auto now = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	int direct = 0, meta = 0, legacy = 0;
+	i2p::client::LeaseSetLookupTestAccess::Admit (*destination, remote, direct, meta, legacy);
+	const auto valid = MakeMeta (remoteKeys, now);
+	auto corrupt = valid;
+	corrupt.back () ^= 1;
+	destination->Store (corrupt, nullptr);
+	auto trailing = valid;
+	trailing.push_back (0);
+	destination->Store (trailing, nullptr);
+	auto mismatch = MakeMeta (localKeys, now);
+	std::memcpy (mismatch.data () + i2p::DATABASE_STORE_KEY_OFFSET, remote.data (), IdentHash::len);
+	destination->Store (mismatch, nullptr);
+	destination->Store (MakeMeta (remoteKeys, now - 900), nullptr);
+	destination->Store (valid, session.get ());
+	assert (direct == 0 && meta == 0 && legacy == 0);
+	assert (!session->GetDestinationPtr ());
+	destination->Store (valid, nullptr);
+	destination->Store (valid, nullptr);
+	assert (direct == 0 && meta == 1 && legacy == 1);
+	assert (!destination->FindLeaseSet (remote));
 
 	// Even a signature-valid LS1 cannot identify an ECIES session peer.
 	destination->Store (payload, session.get ());

@@ -917,7 +917,7 @@ namespace client
 		else
 		{
 			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
-			RequestDestination (ident,
+			RequestDestinationForSend (ident,
 				[weak, msg, nonce] (std::shared_ptr<i2p::data::LeaseSet> ls)
 				{
 					auto s = weak.lock ();
@@ -931,6 +931,12 @@ namespace client
 					}
 					else if (auto owner = s->GetSessionOwner ())
 						owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusNoLeaseSet);
+				},
+				[weak, nonce] ()
+				{
+					if (auto s = weak.lock ())
+						if (auto owner = s->GetSessionOwner ())
+							owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusMetaLeaseSet);
 				});
 		}
 	}

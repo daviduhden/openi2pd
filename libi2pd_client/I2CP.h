@@ -122,7 +122,7 @@ namespace client
 		eI2CPMessageStatusSendFailureExpired = 14,
 		eI2CPMessageStatusNoLocalTunnels = 16,
 		eI2CPMessageStatusNoLeaseSet = 21,
-		eI2CPMessageStatusNoTunnels = 22
+		eI2CPMessageStatusMetaLeaseSet = 22
 	};
 
 	// HostReplyMessage result codes (HostReplyMessage.java, proposal 167).

@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For Java 2.14.1 direct sends, compare the two MetaLeaseSet branches
+  in `OutboundClientMessageOneShotJob` with `MessageStatusMessage`.
+  Code 22 means verified Meta, 21 missing LeaseSet and 16 no local
+  tunnels. Keep Meta out of the routable cache, including after
+  decryption. Exercise ordinary and I2CP waiters on one lookup in
+  `test-destination-leaseset-session`. A malformed Meta reply must
+  not consume the pending request or bind an ECIES peer.
+
 - A LeaseSet lookup's send-drop and timeout callbacks use the same service
   thread authority: the exact registered request and its active attempt.
   A matching destination hash alone does not authorize work after a reply,

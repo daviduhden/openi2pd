@@ -186,8 +186,13 @@ namespace client
 	class LeaseSetDestination : public i2p::garlic::GarlicDestination,
 								public std::enable_shared_from_this<LeaseSetDestination>
 	{
+		friend struct LeaseSetLookupTestAccess;
 		typedef std::function<void (std::shared_ptr<i2p::data::LeaseSet> leaseSet)> RequestComplete;
-		// leaseSet = nullptr means not found
+		struct LookupCompletion
+		{
+			RequestComplete complete;
+			std::function<void ()> onMeta;
+		};
 		struct LeaseSetRequest
 		{
 			LeaseSetRequest (boost::asio::io_context & service)
@@ -201,7 +206,7 @@ namespace client
 			uint64_t requestTime;
 			uint64_t attempt = 0; // destination service only
 			boost::asio::steady_timer requestTimeoutTimer;
-			std::list<RequestComplete> requestComplete;
+			std::list<LookupCompletion> requestComplete;
 			std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
 			std::shared_ptr<i2p::tunnel::InboundTunnel> replyTunnel;
 			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey; // for encrypted LeaseSet2 only
@@ -211,10 +216,16 @@ namespace client
 			// (authType 2/3). Empty means "use the session key, if any".
 			std::vector<uint8_t> authSecret;
 
-			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls)
+			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls, bool verifiedMeta = false)
 			{
-				for (auto & it : requestComplete) it (ls);
-				requestComplete.clear ();
+				auto waiting = std::move (requestComplete);
+				for (auto & it : waiting)
+				{
+					if (verifiedMeta && it.onMeta)
+						it.onMeta ();
+					else
+						it.complete (ls);
+				}
 			}
 		};
 
@@ -267,6 +278,14 @@ namespace client
 		void SetPublic (bool pub) { m_IsPublic = pub; };
 
 	protected:
+		/// Like RequestDestination, but a verified Meta reply invokes
+		/// onMeta instead of returning a routable LeaseSet. Supply both
+		/// callbacks for send reporting. They must own their captures.
+		/// The executor delivers replies. Teardown can fail pending
+		/// requests from the final owner thread.
+		bool RequestDestinationForSend (
+			const i2p::data::IdentHash & dest, RequestComplete requestComplete, std::function<void ()> onMeta);
+
 		// implements GarlicDestination
 		void HandleI2NPMessage (const uint8_t * buf, size_t len) override;
 		bool HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_t * payload, size_t len, uint32_t msgID,
@@ -299,7 +318,7 @@ namespace client
 
 		void RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
 			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey = nullptr,
-			std::vector<uint8_t> authSecret = { });
+			std::vector<uint8_t> authSecret = { }, std::function<void ()> onMeta = { });
 		bool SendLeaseSetRequest (const i2p::data::IdentHash & dest,
 			std::shared_ptr<const i2p::data::RouterInfo> nextFloodfill, std::shared_ptr<LeaseSetRequest> request);
 		void SendNextLeaseSetRequest (const i2p::data::IdentHash & key, std::shared_ptr<LeaseSetRequest> request);

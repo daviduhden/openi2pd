@@ -603,6 +603,7 @@ namespace client
 		i2p::data::IdentHash key (buf + DATABASE_STORE_KEY_OFFSET);
 		std::shared_ptr<i2p::data::LeaseSet> leaseSet;
 		std::shared_ptr<LeaseSetRequest> request;
+		bool verifiedMeta = false;
 		// DatabaseStoreMessage masks the upper four type bits. Future option
 		// bits must not make an otherwise valid store disappear at the client
 		// layer; the router-level handler already masks them.
@@ -692,6 +693,20 @@ namespace client
 			}
 			break;
 		}
+		case i2p::data::NETDB_STORE_TYPE_META_LEASESET2:
+		{
+			// Meta carries no session encryption key. It cannot bind an
+			// ECIES peer or answer a request for a blinded store key.
+			auto pending = m_LeaseSetRequests.find (key);
+			if (from || pending == m_LeaseSetRequests.end () || pending->second->requestedBlindedKey) return;
+			i2p::data::LeaseSet2 meta (storeType, buf + offset, len - offset, false);
+			if (!meta.IsValid () || meta.GetBufferLen () != len - offset || meta.GetIdentHash () != key
+				|| meta.IsExpired ())
+				return;
+			// Never publish indirect destinations in the routing cache.
+			verifiedMeta = true;
+			break;
+		}
 		case i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2: // 5
 		{
 			auto it2 = m_LeaseSetRequests.find (key);
@@ -731,6 +746,8 @@ namespace client
 							LogPrint (eLogDebug, "Destination: Remote encrypted LeaseSet2 is not newer. Not updated");
 							if (cached->second->IsValid () && !cached->second->IsExpired ()) leaseSet = cached->second;
 						}
+						else if (ls2->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+							verifiedMeta = true;
 						else
 						{
 							leaseSet = ls2;
@@ -769,14 +786,7 @@ namespace client
 				LogPrint (eLogWarning, "Destination: Couldn't find request for encrypted LeaseSet2");
 			break;
 		}
-		default:
-			// Store type 7 (Meta LS2) is a known parity gap, not a malformed
-			// message: a floodfill stores and serves it, but this client switch
-			// resolves only 1/3/5 and does not follow MetaLease entries to the
-			// selected sub-destinations yet. Any other type is unexpected.
-			// Tracked in FEATURE-PARITY/TODO; do not turn this into a silent
-			// accept path.
-			LogPrint (eLogError, "Destination: Unexpected client's DatabaseStore type ", storeType, ", dropped");
+		default: LogPrint (eLogError, "Destination: Unexpected client's DatabaseStore type ", storeType, ", dropped");
 		}
 
 		if (!request)
@@ -791,7 +801,7 @@ namespace client
 		if (request)
 		{
 			request->requestTimeoutTimer.cancel ();
-			request->Complete (leaseSet);
+			request->Complete (leaseSet, verifiedMeta);
 		}
 	}
 
@@ -1109,6 +1119,12 @@ namespace client
 
 	bool LeaseSetDestination::RequestDestination (const i2p::data::IdentHash & dest, RequestComplete requestComplete)
 	{
+		return RequestDestinationForSend (dest, std::move (requestComplete), { });
+	}
+
+	bool LeaseSetDestination::RequestDestinationForSend (
+		const i2p::data::IdentHash & dest, RequestComplete requestComplete, std::function<void ()> onMeta)
+	{
 		if (!m_Pool || !IsReady ())
 		{
 			if (requestComplete) boost::asio::post (m_Service, [requestComplete] (void) { requestComplete (nullptr); });
@@ -1116,10 +1132,10 @@ namespace client
 		}
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
-			[weak, dest, requestComplete = std::move (requestComplete)] () mutable
+			[weak, dest, requestComplete = std::move (requestComplete), onMeta = std::move (onMeta)] () mutable
 			{
 				if (auto self = weak.lock ())
-					self->RequestLeaseSet (dest, requestComplete, nullptr, { });
+					self->RequestLeaseSet (dest, requestComplete, nullptr, { }, std::move (onMeta));
 				else if (requestComplete)
 					requestComplete (nullptr);
 			});
@@ -1187,7 +1203,8 @@ namespace client
 	}
 
 	void LeaseSetDestination::RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
-		std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey, std::vector<uint8_t> authSecret)
+		std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey, std::vector<uint8_t> authSecret,
+		std::function<void ()> onMeta)
 	{
 		std::unordered_set<i2p::data::IdentHash> excluded;
 		auto floodfill = i2p::data::netdb.GetClosestFloodfill (dest, excluded);
@@ -1196,7 +1213,7 @@ namespace client
 			auto request = std::make_shared<LeaseSetRequest> (m_Service);
 			request->requestedBlindedKey = requestedBlindedKey; // for encrypted LeaseSet2
 			request->authSecret = std::move (authSecret);
-			if (requestComplete) request->requestComplete.push_back (requestComplete);
+			if (requestComplete) request->requestComplete.push_back ({ requestComplete, std::move (onMeta) });
 			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 			auto ret = m_LeaseSetRequests.insert (
 				std::pair<i2p::data::IdentHash, std::shared_ptr<LeaseSetRequest>> (dest, request));
@@ -1222,14 +1239,16 @@ namespace client
 			else // duplicate
 			{
 				LogPrint (eLogInfo, "Destination: Request of LeaseSet ", dest.ToBase64 (), " is pending already");
-				if (ts > ret.first->second->requestTime + MAX_LEASESET_REQUEST_TIMEOUT)
+				auto pending = ret.first->second;
+				pending->requestComplete.splice (pending->requestComplete.end (), request->requestComplete);
+				if (ts > pending->requestTime + MAX_LEASESET_REQUEST_TIMEOUT)
 				{
-					// something went wrong
+					// Retire before invoking either kind of waiter. A callback
+					// may immediately request the same destination again.
 					m_LeaseSetRequests.erase (ret.first);
-					if (requestComplete) requestComplete (nullptr);
+					pending->requestTimeoutTimer.cancel ();
+					pending->Complete (nullptr);
 				}
-				else if (requestComplete)
-					ret.first->second->requestComplete.push_back (requestComplete);
 			}
 		}
 		else
