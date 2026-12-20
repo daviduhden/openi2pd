@@ -514,9 +514,25 @@ namespace data
 	ReseedResult Reseeder::ReadSU3File (const char * filename)
 	{
 		ReseedResult result;
-		std::ifstream s (filename, std::ifstream::binary);
-		if (s.is_open ()) return ProcessSU3Stream (s, std::stop_token { });
-		LogPrint (eLogCritical, "Reseed: Can't open file ", filename);
+		// Header parsing, authentication and ZIP extraction must all
+		// observe the same bytes even if a local file changes.
+		std::ifstream s (filename, std::ios::binary | std::ios::ate);
+		const std::streamoff length = s.tellg ();
+		if (length > static_cast<std::streamoff> (MAX_RESEED_HTTP_RESPONSE_SIZE))
+		{
+			SetReseedReason (result.error, "bounds");
+			return result;
+		}
+		if (length >= 0 && s.seekg (0))
+		{
+			std::string bytes (static_cast<size_t> (length), '\0');
+			if (s.read (bytes.data (), static_cast<std::streamsize> (length)))
+			{
+				std::istringstream snapshot (std::move (bytes));
+				return ProcessSU3Stream (snapshot, std::stop_token { });
+			}
+		}
+		LogPrint (eLogCritical, "Reseed: Can't read SU3 file");
 		SetReseedReason (result.error, "file");
 		return result;
 	}
@@ -738,12 +754,8 @@ namespace data
 		if (!readExact (signerID.data (), signerIDLength)) return failure ("protocol");
 		signerID[signerIDLength] = 0;
 
-		// GetOption() clears the value when the option is absent. Keep the
-		// fail-closed default even if Finalize() has not populated the option
-		// (for example in tools or tests that only read a local SU3 file).
-		bool verify = true;
-		if (!i2p::config::GetOption ("reseed.verify", verify)) verify = true;
-		if (verify)
+		// Readers outside daemon startup enforce the same policy.
+		bool verified = false;
 		{
 			auto it = m_SigningKeys.find (signerID.data ());
 			if (it != m_SigningKeys.end ())
@@ -793,7 +805,7 @@ namespace data
 							|| !verifier.Verify (digest.data (), digestLength, signature.data ()))
 							LogPrint (eLogWarning, "Reseed: SU3 EdDSA signature verification failed");
 						else
-							verify = false; // verified
+							verified = true;
 					}
 					else
 					{
@@ -828,7 +840,7 @@ namespace data
 									 enSigBuf.data (), enSigBuf.size (), digest.data (), digestLength))
 							LogPrint (eLogWarning, "Reseed: SU3 signature verification failed");
 						else
-							verify = false; // verified
+							verified = true;
 						BN_free (sig);
 						BN_free (n);
 						BN_CTX_free (bnctx);
@@ -837,10 +849,10 @@ namespace data
 				}
 			}
 			else
-				LogPrint (eLogWarning, "Reseed: Certificate for ", signerID.data (), " not loaded");
+				LogPrint (eLogWarning, "Reseed: Unknown SU3 signer");
 		}
 
-		if (verify) // not verified
+		if (!verified)
 		{
 			LogPrint (eLogCritical, "Reseed: SU3 verification failed");
 			return failure ("signature");
@@ -929,7 +941,7 @@ namespace data
 				compressedSize = le32toh (compressedSize);
 				s.read ((char *)&uncompressedSize, 4);
 				uncompressedSize = le32toh (uncompressedSize);
-				uint16_t fileNameLength, extraFieldLength;
+				uint16_t fileNameLength = 0, extraFieldLength = 0;
 				s.read ((char *)&fileNameLength, 2);
 				fileNameLength = le16toh (fileNameLength);
 				s.read ((char *)&extraFieldLength, 2);

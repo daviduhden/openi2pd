@@ -15,8 +15,13 @@
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
+#include <memory>
+#include <stdexcept>
 #include <string>
 #include <vector>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #include "Config.h"
 #include "FS.h"
@@ -78,6 +83,70 @@ void AppendBe64 (std::vector<uint8_t> & out, uint64_t value)
 std::vector<uint8_t> HeaderPrefix ()
 {
 	return { 'I', '2', 'P', 's', 'u', '3' };
+}
+
+// Generate an ephemeral signer. Only its public certificate and
+// the signed fixture reach disk. A truncated ZIP header witnesses
+// entry into the extractor independently of netDb admission.
+void TestMandatorySignature (const std::filesystem::path & directory)
+{
+	const auto previous = i2p::fs::GetCertsDir ();
+	auto restore = i2p::modern::ScopeExit ([&] { i2p::fs::SetCertsDir (previous); });
+	const auto root = directory / "signature";
+	std::filesystem::create_directories (root / "reseed");
+	i2p::fs::SetCertsDir (root.string ());
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> generator (
+		EVP_PKEY_CTX_new_id (EVP_PKEY_ED25519, nullptr), EVP_PKEY_CTX_free);
+	assert (generator && EVP_PKEY_keygen_init (generator.get ()) == 1);
+	EVP_PKEY * raw = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &raw) == 1);
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (raw, EVP_PKEY_free);
+	std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
+	assert (cert && X509_set_pubkey (cert.get (), key.get ()) == 1);
+	assert (ASN1_INTEGER_set (X509_get_serialNumber (cert.get ()), 1) == 1);
+	assert (X509_gmtime_adj (X509_getm_notBefore (cert.get ()), -60));
+	assert (X509_gmtime_adj (X509_getm_notAfter (cert.get ()), 3600));
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
+	constexpr unsigned char signer[] = "fixture";
+	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, signer, -1, -1, 0) == 1);
+	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
+	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
+	assert (X509_sign (cert.get (), key.get (), nullptr) > 0);
+	{
+		const auto path = (root / "reseed" / "fixture.crt").string ();
+		std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.c_str (), "w"), BIO_free);
+		assert (file && PEM_write_bio_X509 (file.get (), cert.get ()) == 1);
+	}
+	auto bytes = HeaderPrefix ();
+	AppendBe16 (bytes, 0);
+	AppendBe16 (bytes, 7);
+	AppendBe16 (bytes, 64);
+	AppendBe16 (bytes, 16);
+	AppendBe16 (bytes, 7);
+	AppendBe64 (bytes, 4);
+	AppendBe16 (bytes, 0);
+	AppendBe16 (bytes, 3);
+	bytes.resize (40, 0);
+	bytes.resize (56, '0');
+	bytes.insert (bytes.end (), signer, signer + 7);
+	bytes.insert (bytes.end (), { 'P', 'K', 3, 4 });
+	unsigned char digest[64] { };
+	unsigned int length = 0;
+	assert (EVP_Digest (bytes.data (), bytes.size (), digest, &length, EVP_sha512 (), nullptr) == 1);
+	assert (length == sizeof (digest));
+	std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (EVP_MD_CTX_new (), EVP_MD_CTX_free);
+	assert (ctx && EVP_DigestSignInit (ctx.get (), nullptr, nullptr, nullptr, key.get ()) == 1);
+	size_t size = 64;
+	const auto offset = bytes.size ();
+	bytes.resize (offset + size);
+	assert (EVP_DigestSign (ctx.get (), bytes.data () + offset, &size, digest, length) == 1 && size == 64);
+	i2p::data::Reseeder reader;
+	assert (reader.LoadCertificates () == 1);
+	const auto valid = WriteCase (directory, "signed.su3", bytes);
+	bytes.back () ^= 1;
+	const auto invalid = WriteCase (directory, "bad-signature.su3", bytes);
+	assert (reader.ReadSU3File (valid.c_str ()).error == "protocol");
+	assert (reader.ReadSU3File (invalid.c_str ()).error == "signature");
 }
 }
 
@@ -175,7 +244,7 @@ int main ()
 	i2p::data::Reseeder reseeder;
 	for (const auto & path : cases) assert (reseeder.ProcessSU3File (path.c_str ()) == 0);
 
-	// Java SU3File always verifies. The compiled default must be
+	// Java's reseed path verifies SU3. The compiled default must be
 	// fail-closed when the configuration does not mention reseed.verify at
 	// all.
 	{
@@ -195,6 +264,30 @@ int main ()
 		assert (verify);
 	}
 
+	TestMandatorySignature (directory);
+	for (const bool enabled : { true, false })
+	{
+		i2p::config::Init ();
+		const auto path = directory / "explicit.conf";
+		{
+			std::ofstream out (path);
+			out << "[reseed]\nverify = " << (enabled ? "true" : "false") << '\n';
+			out.close ();
+			assert (out);
+		}
+		i2p::config::ParseConfig (path.string ());
+		bool rejected = false;
+		try
+		{
+			i2p::config::Finalize ();
+		}
+		catch (const std::invalid_argument &)
+		{
+			rejected = true;
+		}
+		assert (rejected == !enabled);
+		TestMandatorySignature (directory);
+	}
 	std::filesystem::remove_all (directory, error);
 	return 0;
 }

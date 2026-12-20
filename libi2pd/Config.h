@@ -137,8 +137,8 @@ namespace config
 	void ParseConfig (const std::string & path);
 
 	/*
-	 * @brief Used to combine options from cmdline, config and default
-	 *        values
+	 * @brief Notify option consumers and enforce startup policy.
+	 * @throws std::invalid_argument if SU3 verification is disabled.
 	 */
 	void Finalize ();
 

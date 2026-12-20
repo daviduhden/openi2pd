@@ -269,7 +269,7 @@ precomputation.elgamal                 | Use ElGamal precomputated tables. (defa
 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-reseed.verify                          | Verify .su3 signature. (default: true)
+reseed.verify                          | SU3 signatures are mandatory. Remove the option or set it to true. A legacy false setting prevents startup. This applies to local and downloaded SU3 bundles.
 reseed.urls                            | Reseed URLs, separated by comma; the built-in mainline list is used when unset
 reseed.yggurls                         | Reseed Yggdrasil's URLs, separated by comma; the built-in list is used when unset
 reseed.file                            | Path to local .su3 file or HTTPS URL to reseed from

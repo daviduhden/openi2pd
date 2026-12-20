@@ -93,6 +93,11 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- Compare the SU3 reader before and after configuration finalization.
+  A rejected legacy option must never bypass authentication in a
+  stand-alone reader. Parse, verify and extract the same bounded input
+  snapshot. Test the signature outcome separately from ZIP acceptance.
+
 Treat provider key generation and private export as separate fallible
 operations. Check each half before publication. A valid public key
 cannot establish successful export of its private scalar.

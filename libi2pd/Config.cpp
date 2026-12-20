@@ -20,6 +20,7 @@
 #include <fstream>
 #include <map>
 #include <sstream>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #if defined(_WIN32)
@@ -353,9 +354,9 @@ namespace config
 			"Enable or disable elgamal precomputation table");
 
 		options_description reseed ("Reseed options");
-		// Java SU3File always verifies signatures. Keep the compiled default
-		// fail-closed so an absent option never disables verification.
-		reseed.add_options () ("reseed.verify", value<bool> ()->default_value (true), "Verify .su3 signature") (
+		// Accept existing explicit true settings. The reseed reader
+		// independently authenticates every SU3 bundle.
+		reseed.add_options () ("reseed.verify", value<bool> ()->default_value (true), "Require SU3 signature (must be true)") (
 			"reseed.disable", value<bool> ()->default_value (false),
 			"Disable reseed: no automatic or administrative RouterInfo bootstrap") (
 			"i2p.noReseed", value<bool> ()->default_value (false), "Alias for reseed.disable") ("reseed.threshold",
@@ -820,6 +821,9 @@ namespace config
 	void Finalize ()
 	{
 		notify (m_Options);
+		bool verify = true;
+		if (GetOption ("reseed.verify", verify) && !verify)
+			throw std::invalid_argument ("SU3 verification is mandatory. Remove reseed.verify or set it to true.");
 	}
 
 	bool IsDefault (const char * name)
