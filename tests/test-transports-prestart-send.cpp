@@ -4,7 +4,7 @@
  *
  * openi2pd: transports lifecycle and admission guards.
  *
- * Three contracts are pinned here without starting a service:
+ * These contracts are pinned here without starting a service:
  *
  * - A component may try to send before Transports::Start() created its
  *   io_context. The online flag defaults to true, so the guard must test
@@ -32,6 +32,37 @@
 
 namespace
 {
+void CheckSubnetAccounting ()
+{
+	using namespace i2p::transport;
+	NTCP2Server server;
+	ConnectedNetworks networks;
+	const auto prefix = boost::asio::ip::make_address ("192.0.2.0");
+	const auto other = boost::asio::ip::make_address ("2001:db8:1::");
+	auto admitted = std::make_shared<NTCP2Session> (server);
+	auto refused = std::make_shared<NTCP2Session> (server);
+	networks.Add (admitted, prefix);
+	networks.Add (admitted, prefix);
+	networks.Remove (refused);
+	assert (networks.Count (prefix) == 1 && networks.Count (admitted) == 1);
+	assert (networks.Count (refused) == 0);
+	networks.Add (refused, prefix);
+	assert (networks.Count (admitted) == 2);
+	networks.Remove (admitted);
+	networks.Remove (admitted);
+	assert (networks.Count (refused) == 1);
+	networks.Migrate (admitted, other);
+	assert (networks.Count (other) == 0);
+	networks.Add (admitted, prefix);
+	networks.Migrate (admitted, other);
+	assert (networks.Count (prefix) == 1 && networks.Count (other) == 1);
+	admitted.reset ();
+	networks.Prune ();
+	assert (networks.Count (other) == 0 && networks.Count (prefix) == 1);
+	networks.Clear ();
+	assert (networks.Count (prefix) == 0 && networks.Count (refused) == 0);
+}
+
 void CheckSendGuards ()
 {
 	i2p::transport::Transports & transports = i2p::transport::transports;
@@ -119,6 +150,7 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	CheckSubnetAccounting ();
 	CheckSendGuards ();
 	CheckPeerTestRunGeneration ();
 	CheckTrustedRouterSnapshot ();

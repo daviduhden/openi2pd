@@ -5473,6 +5473,7 @@ namespace transport
 		if (migrated)
 		{
 			m_RemoteEndpoint = m_PathChallenge->endpoint;
+			transports.PeerMigrated (shared_from_this (), m_RemoteEndpoint.address ());
 			// Java resets the MTU to MIN_MTU on a successful migration.
 			AdjustMaxPayloadSize (SSU2_MIN_PACKET_SIZE);
 			m_WindowSize = SSU2_MIN_WINDOW_SIZE;

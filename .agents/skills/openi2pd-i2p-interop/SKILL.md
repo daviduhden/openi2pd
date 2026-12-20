@@ -99,6 +99,12 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Charge a subnet to the admitted transport session owner. A failed
+  NTCP2 candidate and a late SSU2 migration must not change another
+  session's count. Snapshot the address on the session's thread and
+  transfer the charge only after path validation. Review cleanup and
+  restarted executors with `test-transports-prestart-send`.
+
 - For Java 2.14.1 direct sends, compare the two MetaLeaseSet branches
   in `OutboundClientMessageOneShotJob` with `MessageStatusMessage`.
   Code 22 means verified Meta, 21 missing LeaseSet and 16 no local

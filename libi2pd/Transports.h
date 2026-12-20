@@ -202,6 +202,35 @@ namespace transport
 		uint64_t TotalTransitTransmittedBytes;
 	};
 
+	/// Track one subnet charge per admitted session owner. The caller
+	/// serializes all access. Weak keys never extend socket lifetimes.
+	class ConnectedNetworks
+	{
+		using Address = boost::asio::ip::address;
+		using Owner = std::weak_ptr<TransportSession>;
+		std::map<Owner, Address, std::owner_less<Owner>> m_Owners;
+		std::map<Address, size_t> m_Counts;
+
+	public:
+		/// Register a canonical subnet once. Allocation failure leaves
+		/// both indexes unchanged.
+		void Add (const Owner & owner, const Address & network);
+		/// Release only this session's current charge, even after
+		/// an endpoint change or a failed handshake on the same subnet.
+		void Remove (const Owner & owner);
+		/// Transfer a live charge after an authenticated path change.
+		/// A stale notification cannot create a new charge.
+		void Migrate (const Owner & owner, const Address & network);
+		/// Remove orphaned charges during the regular peer sweep.
+		void Prune ();
+		/// Return the number of registered sessions on this subnet.
+		size_t Count (const Address & network) const;
+		/// Query the charged subnet without reading a moving endpoint.
+		size_t Count (const Owner & owner) const;
+		/// Drop all charges before the next transport run.
+		void Clear ();
+	};
+
 	/// Transport manager: owns the NTCP2 and SSU2 servers, the peer table,
 	/// the ban list and the traffic samples, and runs one service thread.
 	///
@@ -241,6 +270,9 @@ namespace transport
 
 		void PeerConnected (std::weak_ptr<TransportSession> session);
 		void PeerDisconnected (std::weak_ptr<TransportSession> session);
+		/// Post from the session's owning service after path validation.
+		/// Transfers an existing admission only within this run.
+		void PeerMigrated (std::weak_ptr<TransportSession> session, const boost::asio::ip::address & address);
 		bool IsConnected (const i2p::data::IdentHash & ident) const;
 		void UpdatePeerParams (std::shared_ptr<const i2p::data::RouterInfo> r);
 
@@ -321,7 +353,9 @@ namespace transport
 		template <typename Filter>
 		std::shared_ptr<const i2p::data::RouterInfo> GetRandomPeer (
 			Filter filter, i2p::data::PeerOrdering * peerOrdering) const;
-		boost::asio::ip::address GetNetworkAddress (std::shared_ptr<TransportSession> session) const;
+		void HandlePeerConnected (
+			const std::shared_ptr<TransportSession> & session, const boost::asio::ip::address & network);
+		void HandlePeerDisconnected (const std::shared_ptr<TransportSession> & session);
 		boost::asio::ip::address GetNetworkAddress (const boost::asio::ip::address & addr) const;
 
 	private:
@@ -350,7 +384,11 @@ namespace transport
 		mutable std::mutex m_PeersMutex;
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<Peer>> m_Peers;
 		mutable std::mutex m_ConnectedNetworksMutex;
-		std::map<boost::asio::ip::address, int> m_ConnectedNetworks; // /24 or /56 address -> count
+		ConnectedNetworks m_ConnectedNetworks;
+		// Created before either server starts. Stop joins the consumer
+		// and both producers before releasing this run's target.
+		using PeerEventTarget = std::reference_wrapper<Transports>;
+		std::shared_ptr<PeerEventTarget> m_PeerEvents;
 
 		X25519KeysPairSupplier m_X25519KeysPairSupplier;
 

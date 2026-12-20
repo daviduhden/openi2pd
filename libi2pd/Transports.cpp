@@ -290,6 +290,7 @@ namespace transport
 		bool ipv6;
 		i2p::config::GetOption ("ipv6", ipv6);
 		i2p::config::GetOption ("nat", m_IsNAT);
+		m_PeerEvents = std::make_shared<PeerEventTarget> (*this);
 		m_X25519KeysPairSupplier.Start ();
 		// Publish the generation before any deferred handler of the previous
 		// instance can run again (the io_context below is restarted, not
@@ -515,6 +516,11 @@ namespace transport
 		{
 			std::lock_guard<std::mutex> l (m_PeersMutex);
 			m_Peers.clear ();
+		}
+		m_PeerEvents.reset ();
+		{
+			std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
+			m_ConnectedNetworks.Clear ();
 		}
 		m_SSU2Server.reset ();
 		m_NTCP2Server.reset ();
@@ -1081,168 +1087,270 @@ namespace transport
 		m_X25519KeysPairSupplier.Return (pair);
 	}
 
+	void ConnectedNetworks::Add (const Owner & owner, const Address & network)
+	{
+		if (owner.expired () || network.is_unspecified ()) return;
+		auto [it, inserted] = m_Owners.emplace (owner, network);
+		if (!inserted) return;
+		try
+		{
+			++m_Counts[network];
+		}
+		catch (...)
+		{
+			m_Owners.erase (it);
+			throw;
+		}
+	}
+
+	void ConnectedNetworks::Remove (const Owner & owner)
+	{
+		auto it = m_Owners.find (owner);
+		if (it == m_Owners.end ()) return;
+		auto count = m_Counts.find (it->second);
+		if (--count->second == 0) m_Counts.erase (count);
+		m_Owners.erase (it);
+	}
+
+	void ConnectedNetworks::Migrate (const Owner & owner, const Address & network)
+	{
+		auto it = m_Owners.find (owner);
+		if (it == m_Owners.end () || network.is_unspecified () || network == it->second) return;
+		// Reserve before releasing the old charge. An allocation failure
+		// leaves the old network and its owner intact.
+		++m_Counts[network];
+		auto count = m_Counts.find (it->second);
+		if (--count->second == 0) m_Counts.erase (count);
+		it->second = network;
+	}
+
+	void ConnectedNetworks::Prune ()
+	{
+		for (auto it = m_Owners.begin (); it != m_Owners.end ();)
+		{
+			auto current = it++;
+			if (current->first.expired ()) Remove (current->first);
+		}
+	}
+
+	size_t ConnectedNetworks::Count (const Address & network) const
+	{
+		auto it = m_Counts.find (network);
+		return it == m_Counts.end () ? 0 : it->second;
+	}
+
+	size_t ConnectedNetworks::Count (const Owner & owner) const
+	{
+		auto it = m_Owners.find (owner);
+		return it == m_Owners.end () ? 0 : Count (it->second);
+	}
+
+	void ConnectedNetworks::Clear ()
+	{
+		m_Owners.clear ();
+		m_Counts.clear ();
+	}
+
 	void Transports::PeerConnected (std::weak_ptr<TransportSession> session)
 	{
+		auto source = session.lock ();
+		if (!source || !IsRunning () || !m_Service) return;
+		// Read the endpoint on its owning transport before posting.
+		const auto network
+			= IsCheckReserved () ? GetNetworkAddress (source->GetRemoteAddress ()) : boost::asio::ip::address ();
+		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
 		boost::asio::post (*m_Service,
-			[weakSession = std::move (session), this] ()
+			[target, session, network] ()
 			{
-				auto session = weakSession.lock ();
-				if (!session) return;
-				auto remoteIdentity = session->GetRemoteIdentity ();
-				if (!remoteIdentity) return;
-				auto ident = remoteIdentity->GetIdentHash ();
-				std::shared_ptr<Peer> peer;
-				{
-					std::lock_guard<std::mutex> l (m_PeersMutex);
-					auto it = m_Peers.find (ident);
-					if (it != m_Peers.end ()) peer = it->second;
-				}
-				if (peer)
-				{
-					if (peer->numAttempts > 1)
-					{
-						// exclude failed transports
-						i2p::data::RouterInfo::CompatibleTransports excludeTransports = 0;
-						int numExcluded = peer->numAttempts - 1;
-						if (numExcluded > (int)peer->priority.size ())
-							numExcluded = static_cast<int> (peer->priority.size ());
-						for (int i = 0; i < numExcluded; i++) excludeTransports |= peer->priority[i];
-						i2p::data::netdb.ExcludeReachableTransports (ident, excludeTransports);
-					}
-					if (peer->router && peer->numAttempts)
-					{
-						auto transport = peer->priority[peer->numAttempts - 1];
-						if (transport == i2p::data::RouterInfo::eNTCP2V4 || transport == i2p::data::RouterInfo::eNTCP2V6
-							|| transport == i2p::data::RouterInfo::eNTCP2V6Mesh)
-							i2p::data::UpdateRouterProfile (ident,
-								[] (std::shared_ptr<i2p::data::RouterProfile> profile)
-								{
-									if (profile) profile->Connected (); // outgoing NTCP2 connection if always real
-								});
-						i2p::data::netdb.SetUnreachable (ident, false); // clear unreachable
-					}
-					bool sendDatabaseStore = true;
-					if (peer->delayedMessages.size () > 0)
-					{
-						// check if first message is our DatabaseStore (publishing)
-						auto firstMsg = peer->delayedMessages.front ();
-						if (firstMsg && firstMsg->GetTypeID () == eI2NPDatabaseStore
-							&& i2p::data::IdentHash (firstMsg->GetPayload () + DATABASE_STORE_KEY_OFFSET)
-								== i2p::context.GetIdentHash ())
-							sendDatabaseStore = false; // we have it in the list already
-					}
-					if (sendDatabaseStore)
-						session->SendLocalRouterInfo ();
-					else
-						session->SetTerminationTimeout (
-							10); // most likely it's publishing, no follow-up messages expected, set timeout to 10 seconds
-					{
-						std::lock_guard<std::mutex> l (m_PeersMutex);
-						peer->numAttempts = 0;
-						peer->router = nullptr; // we don't need RouterInfo after successive connect
-						peer->sessions.push_back (session);
-					}
-					session->SendI2NPMessages (peer->delayedMessages); // send and clear
-				}
-				else // incoming connection or peer test
-				{
-					if (RoutesRestricted () && !IsRestrictedPeer (ident))
-					{
-						// not trusted
-						LogPrint (
-							eLogWarning, "Transports: Closing untrusted inbound connection from ", ident.ToBase64 ());
-						session->Done ();
-						return;
-					}
-					if (!session->IsOutgoing ()) // incoming
-						session->SendLocalRouterInfo (); // send DatabaseStore
-					auto r = i2p::data::netdb.FindRouter (ident); // router should be in netdb after SessionConfirmed
+				auto run = target.lock ();
+				if (!run || !run->get ().IsRunning ()) return;
+				if (auto peer = session.lock ()) run->get ().HandlePeerConnected (peer, network);
+			});
+	}
+
+	void Transports::HandlePeerConnected (
+		const std::shared_ptr<TransportSession> & session, const boost::asio::ip::address & network)
+	{
+		auto remoteIdentity = session->GetRemoteIdentity ();
+		if (!remoteIdentity) return;
+		auto ident = remoteIdentity->GetIdentHash ();
+		std::shared_ptr<Peer> peer;
+		{
+			std::lock_guard<std::mutex> l (m_PeersMutex);
+			auto it = m_Peers.find (ident);
+			if (it != m_Peers.end ())
+			{
+				peer = it->second;
+				if (std::find (peer->sessions.begin (), peer->sessions.end (), session) != peer->sessions.end ())
+					return;
+			}
+		}
+		if (peer)
+		{
+			if (peer->numAttempts > 1)
+			{
+				// exclude failed transports
+				i2p::data::RouterInfo::CompatibleTransports excludeTransports = 0;
+				int numExcluded = peer->numAttempts - 1;
+				if (numExcluded > (int)peer->priority.size ()) numExcluded = static_cast<int> (peer->priority.size ());
+				for (int i = 0; i < numExcluded; i++) excludeTransports |= peer->priority[i];
+				i2p::data::netdb.ExcludeReachableTransports (ident, excludeTransports);
+			}
+			if (peer->router && peer->numAttempts)
+			{
+				auto transport = peer->priority[peer->numAttempts - 1];
+				if (transport == i2p::data::RouterInfo::eNTCP2V4 || transport == i2p::data::RouterInfo::eNTCP2V6
+					|| transport == i2p::data::RouterInfo::eNTCP2V6Mesh)
 					i2p::data::UpdateRouterProfile (ident,
 						[] (std::shared_ptr<i2p::data::RouterProfile> profile)
 						{
-							if (profile) profile->Connected ();
+							if (profile) profile->Connected (); // outgoing NTCP2 connection if always real
 						});
-					auto ts = i2p::util::GetSecondsSinceEpoch ();
-					auto newPeer = std::make_shared<Peer> (r, ts);
-					newPeer->sessions.push_back (session);
-					newPeer->router = nullptr;
-					{
-						std::lock_guard<std::mutex> l (m_PeersMutex);
-						m_Peers.emplace (ident, newPeer);
-					}
-				}
-				if (IsCheckReserved ())
+				i2p::data::netdb.SetUnreachable (ident, false); // clear unreachable
+			}
+			bool sendDatabaseStore = true;
+			if (peer->delayedMessages.size () > 0)
+			{
+				// check if first message is our DatabaseStore (publishing)
+				auto firstMsg = peer->delayedMessages.front ();
+				if (firstMsg && firstMsg->GetTypeID () == eI2NPDatabaseStore
+					&& i2p::data::IdentHash (firstMsg->GetPayload () + DATABASE_STORE_KEY_OFFSET)
+						== i2p::context.GetIdentHash ())
+					sendDatabaseStore = false; // we have it in the list already
+			}
+			if (sendDatabaseStore)
+				session->SendLocalRouterInfo ();
+			else
+				session->SetTerminationTimeout (
+					10); // most likely it's publishing, no follow-up messages expected, set timeout to 10 seconds
+			{
+				std::lock_guard<std::mutex> l (m_PeersMutex);
+				peer->numAttempts = 0;
+				peer->router = nullptr; // we don't need RouterInfo after successive connect
+				peer->sessions.push_back (session);
+				try
 				{
-					auto addr = GetNetworkAddress (session);
-					if (!addr.is_unspecified ())
-					{
-						std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
-						auto [it1, inserted] = m_ConnectedNetworks.try_emplace (addr, 0);
-						it1->second++;
-					}
+					std::lock_guard<std::mutex> networks (m_ConnectedNetworksMutex);
+					m_ConnectedNetworks.Add (session, network);
 				}
+				catch (...)
+				{
+					peer->sessions.pop_back ();
+					throw;
+				}
+			}
+			session->SendI2NPMessages (peer->delayedMessages); // send and clear
+		}
+		else // incoming connection or peer test
+		{
+			if (RoutesRestricted () && !IsRestrictedPeer (ident))
+			{
+				// not trusted
+				LogPrint (eLogWarning, "Transports: Closing untrusted inbound connection from ", ident.ToBase64 ());
+				session->Done ();
+				return;
+			}
+			if (!session->IsOutgoing ()) // incoming
+				session->SendLocalRouterInfo (); // send DatabaseStore
+			auto r = i2p::data::netdb.FindRouter (ident); // router should be in netdb after SessionConfirmed
+			i2p::data::UpdateRouterProfile (ident,
+				[] (std::shared_ptr<i2p::data::RouterProfile> profile)
+				{
+					if (profile) profile->Connected ();
+				});
+			auto ts = i2p::util::GetSecondsSinceEpoch ();
+			auto newPeer = std::make_shared<Peer> (r, ts);
+			newPeer->sessions.push_back (session);
+			newPeer->router = nullptr;
+			{
+				std::lock_guard<std::mutex> l (m_PeersMutex);
+				auto [entry, inserted] = m_Peers.emplace (ident, newPeer);
+				if (!inserted) return;
+				try
+				{
+					std::lock_guard<std::mutex> networks (m_ConnectedNetworksMutex);
+					m_ConnectedNetworks.Add (session, network);
+				}
+				catch (...)
+				{
+					m_Peers.erase (entry);
+					throw;
+				}
+			}
+		}
+	}
+
+	void Transports::PeerMigrated (std::weak_ptr<TransportSession> session, const boost::asio::ip::address & address)
+	{
+		if (!IsRunning () || !m_Service) return;
+		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
+		boost::asio::post (*m_Service,
+			[target, session, network = GetNetworkAddress (address)] ()
+			{
+				auto run = target.lock ();
+				if (!run || !run->get ().IsRunning ()) return;
+				auto & manager = run->get ();
+				std::lock_guard<std::mutex> networks (manager.m_ConnectedNetworksMutex);
+				manager.m_ConnectedNetworks.Migrate (session, network);
 			});
 	}
 
 	void Transports::PeerDisconnected (std::weak_ptr<TransportSession> session)
 	{
+		if (!IsRunning () || !m_Service) return;
+		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
 		boost::asio::post (*m_Service,
-			[weakSession = std::move (session), this] ()
+			[target, session] ()
 			{
-				auto session = weakSession.lock ();
-				if (!session) return;
-				auto remoteIdentity = session->GetRemoteIdentity ();
-				if (!remoteIdentity) return;
-				auto ident = remoteIdentity->GetIdentHash ();
-				std::shared_ptr<Peer> peer;
-				bool wasConnected = false;
-				{
-					std::lock_guard<std::mutex> l (m_PeersMutex);
-					auto it = m_Peers.find (ident);
-					if (it != m_Peers.end ())
-					{
-						peer = it->second;
-						wasConnected = peer->IsConnected ();
-						peer->sessions.remove (session);
-					}
-				}
-				if (peer)
-				{
-					if (!peer->IsConnected ())
-					{
-						if (peer->delayedMessages.size () > 0)
-						{
-							if (wasConnected) // we had an active session before
-								peer->numAttempts = 0; // start over
-							ConnectToPeer (ident, peer);
-						}
-						else
-						{
-							{
-								std::lock_guard<std::mutex> l (m_PeersMutex);
-								m_Peers.erase (ident);
-							}
-							// delete buffer of just disconnected router
-							auto r = i2p::data::netdb.FindRouter (ident);
-							if (r && !r->IsUpdated ()) r->ScheduleBufferToDelete ();
-						}
-					}
-				}
-				if (IsCheckReserved ())
-				{
-					auto addr = GetNetworkAddress (session);
-					if (!addr.is_unspecified ())
-					{
-						std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
-						auto it1 = m_ConnectedNetworks.find (addr);
-						if (it1 != m_ConnectedNetworks.end ())
-						{
-							it1->second--;
-							if (it1->second <= 0) m_ConnectedNetworks.erase (it1);
-						}
-					}
-				}
+				auto run = target.lock ();
+				if (!run || !run->get ().IsRunning ()) return;
+				if (auto peer = session.lock ()) run->get ().HandlePeerDisconnected (peer);
 			});
+	}
+
+	void Transports::HandlePeerDisconnected (const std::shared_ptr<TransportSession> & session)
+	{
+		{
+			std::lock_guard<std::mutex> networks (m_ConnectedNetworksMutex);
+			m_ConnectedNetworks.Remove (session);
+		}
+		auto remoteIdentity = session->GetRemoteIdentity ();
+		if (!remoteIdentity) return;
+		auto ident = remoteIdentity->GetIdentHash ();
+		std::shared_ptr<Peer> peer;
+		bool wasConnected = false;
+		{
+			std::lock_guard<std::mutex> l (m_PeersMutex);
+			auto it = m_Peers.find (ident);
+			if (it != m_Peers.end ())
+			{
+				peer = it->second;
+				wasConnected = peer->IsConnected ();
+				peer->sessions.remove (session);
+			}
+		}
+		if (peer)
+		{
+			if (!peer->IsConnected ())
+			{
+				if (peer->delayedMessages.size () > 0)
+				{
+					if (wasConnected) // we had an active session before
+						peer->numAttempts = 0; // start over
+					ConnectToPeer (ident, peer);
+				}
+				else
+				{
+					{
+						std::lock_guard<std::mutex> l (m_PeersMutex);
+						m_Peers.erase (ident);
+					}
+					// delete buffer of just disconnected router
+					auto r = i2p::data::netdb.FindRouter (ident);
+					if (r && !r->IsUpdated ()) r->ScheduleBufferToDelete ();
+				}
+			}
+		}
 	}
 
 	bool Transports::IsConnected (const i2p::data::IdentHash & ident) const
@@ -1377,6 +1485,11 @@ namespace transport
 				}
 			}
 
+			{
+				std::lock_guard<std::mutex> networks (m_ConnectedNetworksMutex);
+				for (const auto & session : sessionsToRemove) m_ConnectedNetworks.Remove (session);
+				m_ConnectedNetworks.Prune ();
+			}
 			bool ipv4Testing = i2p::context.GetTesting ();
 			if (!ipv4Testing)
 				ipv4Testing
@@ -1568,14 +1681,8 @@ namespace transport
 				if (IsCheckReserved ())
 				{
 					// check if max num connections from subnet is not exceeded
-					auto addr = GetNetworkAddress (session);
-					if (!addr.is_unspecified ())
-					{
-						std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
-						auto it = m_ConnectedNetworks.find (addr);
-						if (it != m_ConnectedNetworks.end () && it->second > MAX_NUM_CONNECTIONS_FROM_SUBNET_FOR_PEER)
-							return false;
-					}
+					std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
+					if (m_ConnectedNetworks.Count (session) > MAX_NUM_CONNECTIONS_FROM_SUBNET_FOR_PEER) return false;
 				}
 				return true;
 			},
@@ -1756,12 +1863,6 @@ namespace transport
 		return boost::asio::ip::address ();
 	}
 
-	boost::asio::ip::address Transports::GetNetworkAddress (std::shared_ptr<TransportSession> session) const
-	{
-		if (session) return GetNetworkAddress (session->GetRemoteAddress ());
-		return boost::asio::ip::address ();
-	}
-
 	bool Transports::IsTooManyConnectionsFromSubnet (std::shared_ptr<const i2p::data::RouterInfo> r) const
 	{
 		if (!r || !IsCheckReserved ()) return false;
@@ -1774,9 +1875,7 @@ namespace transport
 				if (!networkAddr.is_unspecified ())
 				{
 					std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
-					auto it = m_ConnectedNetworks.find (networkAddr);
-					if (it != m_ConnectedNetworks.end () && it->second > MAX_NUM_CONNECTIONS_FROM_SUBNET_FOR_PEER)
-						return true;
+					if (m_ConnectedNetworks.Count (networkAddr) > MAX_NUM_CONNECTIONS_FROM_SUBNET_FOR_PEER) return true;
 				}
 			}
 		return false;
