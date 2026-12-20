@@ -75,8 +75,49 @@ namespace transport
 		SetVersion (2);
 	}
 
-	bool ValidateNTCP2SessionConfirmedPayload (const uint8_t * payload, size_t len, size_t & routerInfoDataSize)
+	void NTCP2Padding::WriteOffer (std::span<uint8_t, BlockSize> block)
 	{
+		block[0] = eNTCP2BlkOptions;
+		htobe16buf (block.data () + 1, static_cast<uint16_t> (Offer.size ()));
+		std::ranges::copy (Offer, block.begin () + 3);
+	}
+
+	NTCP2Padding NTCP2Padding::Merge (std::span<const uint8_t> peer) const
+	{
+		if (peer.size () < Offer.size ()) return *this;
+		// NTCP2Options.merge crosses the directions and lowers an
+		// incompatible minimum to the shared maximum. Local zeros
+		// force all four dummy and delay fields to remain zero.
+		const auto merge = [&peer] (Range local, size_t index)
+		{
+			auto high = std::min<size_t> (local.high, peer[index + 1]);
+			return Range { std::min (high, std::max<size_t> (local.low, peer[index])), high };
+		};
+		NTCP2Padding result;
+		result.m_Send = merge (result.m_Send, 2);
+		result.m_Receive = merge (result.m_Receive, 0);
+		return result;
+	}
+
+	std::optional<NTCP2Padding::Range> NTCP2Padding::SendRange (size_t data, size_t capacity) const
+	{
+		if (data >= NTCP2_UNENCRYPTED_FRAME_MAX_SIZE) return std::nullopt;
+		const size_t room = std::min (capacity, NTCP2_UNENCRYPTED_FRAME_MAX_SIZE - data);
+		if (room <= 3) return std::nullopt;
+		// NTCPConnection.getPaddingSize measures small messages as
+		// 256 bytes. Lower the minimum to allow 16 bytes of variation
+		// where possible, then cap the spread at 128 bytes.
+		const auto base = std::max<size_t> (256, data);
+		auto low = std::min (room - 3, base * m_Send.low / 16);
+		const auto high = std::min (room - 3, base * m_Send.high / 16);
+		if (high - low < 16) low = high > 16 ? high - 16 : 0;
+		return Range { low, std::min (high, low + 128) };
+	}
+
+	bool ValidateNTCP2SessionConfirmedPayload (
+		const uint8_t * payload, size_t len, size_t & routerInfoDataSize, NTCP2Padding * padding)
+	{
+		NTCP2Padding negotiated;
 		routerInfoDataSize = 0;
 		if (!payload || len < 4) return false; // block header + at least the flag byte
 		if (payload[0] != eNTCP2BlkRouterInfo) return false;
@@ -95,6 +136,7 @@ namespace transport
 			{
 				// Options may only appear once, before padding.
 				if (gotOptions || gotPadding) return false;
+				negotiated = negotiated.Merge ({ payload + offset, blockSize });
 				gotOptions = true;
 			}
 			else if (blk == eNTCP2BlkPadding)
@@ -108,6 +150,7 @@ namespace transport
 			offset += blockSize;
 		}
 		routerInfoDataSize = size;
+		if (padding) *padding = negotiated;
 		return true;
 	}
 
@@ -317,12 +360,17 @@ namespace transport
 		// calculate m3p2Len
 		auto riBuffer = i2p::context.CopyRouterInfoBuffer ();
 		auto bufLen = riBuffer->GetBufferLen ();
-		size_t part2Len = bufLen + 4 + 16; // (RI header + RI + MAC for now) TODO: implement options
+		size_t part2Len = bufLen + 4 + 16; // RI block and MAC
 		if (part2Len > NTCP2_SESSION_CONFIRMED_PART2_MAX_SIZE || part2Len > std::numeric_limits<uint16_t>::max ())
 		{
 			LogPrint (eLogError, "NTCP2: Local RouterInfo is too large for SessionConfirmed (", part2Len, " bytes)");
 			return false;
 		}
+		// Keep a maximum-size RI usable by omitting the optional
+		// block when it cannot fit the advertised part 2 length.
+		constexpr size_t offerSize = NTCP2Padding::BlockSize;
+		const bool sendOffer = part2Len <= NTCP2_SESSION_CONFIRMED_PART2_MAX_SIZE - offerSize;
+		if (sendOffer) part2Len += offerSize;
 		m3p2Len = static_cast<uint16_t> (part2Len);
 		htobe16buf (options + 4, m3p2Len);
 		// 2 bytes reserved
@@ -359,6 +407,7 @@ namespace transport
 		htobe16buf (m3p2 + 1, static_cast<uint16_t> (bufLen + 1)); // flag + RI
 		m3p2[3] = 0; // flag
 		memcpy (m3p2 + 4, riBuffer->data (), bufLen); // TODO: eliminate extra copy
+		if (sendOffer) NTCP2Padding::WriteOffer (std::span<uint8_t, offerSize> (m3p2 + 4 + bufLen, offerSize));
 
 		return true;
 	}
@@ -1350,15 +1399,16 @@ namespace transport
 				// payload
 				// RI block must be first, then optional Options and (last) Padding.
 				size_t size = 0;
-				if (!ValidateNTCP2SessionConfirmedPayload (buf->data (), buf->size (), size))
+				NTCP2Padding padding;
+				if (!ValidateNTCP2SessionConfirmedPayload (buf->data (), buf->size (), size, &padding))
 				{
 					LogPrint (eLogWarning, "NTCP2: Malformed SessionConfirmed payload");
 					boost::asio::post (
 						m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 					return;
 				}
-				boost::asio::post (m_Server.GetService (),
-					[s = shared_from_this (), buf, size] () { s->EstablishSessionAfterSessionConfirmed (buf, size); });
+				boost::asio::post (m_Server.GetService (), [s = shared_from_this (), buf, size, padding] ()
+					{ s->EstablishSessionAfterSessionConfirmed (buf, size, padding); });
 			}
 			else
 				boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
@@ -1367,7 +1417,8 @@ namespace transport
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 	}
 
-	void NTCP2Session::EstablishSessionAfterSessionConfirmed (std::shared_ptr<std::vector<uint8_t>> buf, size_t size)
+	void NTCP2Session::EstablishSessionAfterSessionConfirmed (
+		std::shared_ptr<std::vector<uint8_t>> buf, size_t size, NTCP2Padding padding)
 	{
 		// run on main NTCP2 thread
 		if (!KeyDerivationFunctionDataPhase ())
@@ -1517,7 +1568,7 @@ namespace transport
 			Terminate ();
 			return;
 		}
-		// TODO: process options block
+		m_Padding = padding;
 
 		// ready to communicate
 		SetRemoteIdentity (ri1->GetRouterIdentity ());
@@ -1869,6 +1920,7 @@ namespace transport
 	{
 		size_t offset = 0;
 		bool gotPadding = false;
+		auto negotiated = m_Padding;
 		// A block header is 3 bytes (type + 16-bit size). A truncated header
 		// or a block that claims more bytes than the frame contains is
 		// malformed; stop processing instead of reading into the MAC or the
@@ -1895,7 +1947,8 @@ namespace transport
 			if (size > len - offset)
 			{
 				LogPrint (eLogError, "NTCP2: Unexpected block length ", size, " of type ", (int)blk);
-				break;
+				m_Handler.Flush ();
+				return;
 			}
 			switch (blk)
 			{
@@ -1928,10 +1981,7 @@ namespace transport
 				}
 				break;
 			}
-			case eNTCP2BlkOptions:
-				if (size < 12) LogPrint (eLogWarning, "NTCP2: Options block is too short ", size);
-				LogPrint (eLogDebug, "NTCP2: Options");
-				break;
+			case eNTCP2BlkOptions: negotiated = negotiated.Merge ({ frame + offset, size }); break;
 			case eNTCP2BlkRouterInfo:
 			{
 				if (size < 1)
@@ -2026,6 +2076,7 @@ namespace transport
 			}
 			offset += size;
 		}
+		if (offset == len) m_Padding = negotiated;
 		m_Handler.Flush ();
 	}
 
@@ -2307,28 +2358,13 @@ namespace transport
 		if (!msgs.empty ()) other->SendI2NPMessages (msgs);
 	}
 
-	// Data-phase padding policy. The block grows with the payload up to
-	// NTCP2_MAX_PADDING_RATIO percent and the emitted length is drawn from
-	// a batch of random bytes instead of being recomputed per frame, so
-	// two frames of equal size do not share a padding length. A short
-	// frame is measured as 256 bytes so the block is not always zero. The
-	// result is clamped to the caller-supplied capacity and to
-	// NTCP2_UNENCRYPTED_FRAME_MAX_SIZE, so no input can produce a frame
-	// the encryptor must reject.
 	size_t NTCP2Session::CreatePaddingBlock (size_t msgLen, uint8_t * buf, size_t len)
 	{
-		if (len < 3) return 0;
-		len -= 3;
-		if (msgLen < 256) msgLen = 256; // for short message padding should not be always zero
-		size_t paddingSize = (msgLen * NTCP2_MAX_PADDING_RATIO) / 100;
-		if (msgLen + paddingSize + 3 > NTCP2_UNENCRYPTED_FRAME_MAX_SIZE)
-		{
-			int l = static_cast<int> (NTCP2_UNENCRYPTED_FRAME_MAX_SIZE - msgLen - 3);
-			if (l <= 0) return 0;
-			paddingSize = l;
-		}
-		if (paddingSize > len) paddingSize = len;
-		if (paddingSize)
+		const auto range = m_Padding.SendRange (msgLen, len);
+		if (!range) return 0;
+		size_t paddingSize = range->low;
+		const size_t choices = range->high - range->low + 1;
+		while (choices > 1)
 		{
 			if (m_NextPaddingSize >= 16)
 			{
@@ -2347,7 +2383,11 @@ namespace transport
 				}
 				m_NextPaddingSize = 0;
 			}
-			paddingSize = m_PaddingSizes[m_NextPaddingSize++] % (paddingSize + 1);
+			// Reject the incomplete final bucket for uniform sampling.
+			const size_t sample = m_PaddingSizes[m_NextPaddingSize++];
+			if (sample >= 65536 - 65536 % choices) continue;
+			paddingSize += sample % choices;
+			break;
 		}
 		buf[0] = eNTCP2BlkPadding; // blk
 		htobe16buf (buf + 1, static_cast<uint16_t> (paddingSize)); // size

@@ -10,6 +10,7 @@
  *
  */
 
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <vector>
@@ -54,10 +55,59 @@ bool Validate (const Payload & payload)
 	size_t ignored = 0;
 	return Validate (payload, ignored);
 }
+
+void TestNegotiatedPadding ()
+{
+	using namespace i2p::transport;
+	using Range = NTCP2Padding::Range;
+	std::array<uint8_t, 15> block;
+	block.fill (0xff);
+	NTCP2Padding::WriteOffer (block);
+	// Java 2.14.1 OutboundNTCP2State, NTCP2Options.merge and
+	// NTCPConnection.getPaddingSize. Limits include both ends.
+	const std::array<uint8_t, 15> expected { 1, 0, 12, 0, 1, 0, 1 };
+	assert (block == expected);
+	NTCP2Padding policy;
+	assert ((policy.SendRange (12, 19) == Range { 0, 16 }));
+	assert ((policy.SendRange (4096, 4096) == Range { 0, 128 }));
+	assert ((policy.SendRange (4096, 11) == Range { 0, 8 }));
+	assert (!policy.SendRange (64, 3));
+	constexpr auto maximum = NTCP2_UNENCRYPTED_FRAME_MAX_SIZE;
+	assert (!policy.SendRange (maximum, 100));
+	assert (!policy.SendRange (maximum - 3, 100));
+	assert ((policy.SendRange (maximum - 4, 100) == Range { 0, 1 }));
+
+	// The peer sends at zero and requests at least two sixteenths.
+	// Our ceiling wins, then the 16-byte variation lowers the floor.
+	Payload extended (13, 0xff);
+	extended[0] = extended[1] = 0;
+	extended[2] = 2;
+	Payload frame;
+	AppendRouterInfoBlock (frame);
+	AppendBlock (frame, eNTCP2BlkOptions, extended);
+	size_t ri = 0;
+	assert (ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
+	assert ((policy.ReceiveRatios () == Range { 0, 0 }));
+	assert ((policy.SendRange (4096, 1000) == Range { 240, 256 }));
+	assert ((policy.SendRange (4096, 103) == Range { 84, 100 }));
+	policy = policy.Merge (Payload (11, 0));
+	assert ((policy.SendRange (4096, 1000) == Range { 240, 256 }));
+	// Replacements use the original local limits, even after zero.
+	policy = policy.Merge (Payload (12, 0));
+	assert ((policy.SendRange (4096, 1000) == Range { 0, 0 }));
+	policy = policy.Merge (NTCP2Padding::Offer);
+	assert ((policy.ReceiveRatios () == Range { 0, 1 }));
+	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
+	// Reject a malformed suffix before publishing a negotiated value.
+	frame.push_back (eNTCP2BlkPadding);
+	assert (!ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
+	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
+}
 }
 
 int main ()
 {
+	TestNegotiatedPadding ();
 	static_assert (i2p::transport::NTCP2_SESSION_CONFIRMED_PART2_MIN_SIZE == 459,
 		"Java 2.14.0 InboundEstablishState.MSG3P2_MIN is 459");
 	static_assert (i2p::transport::NTCP2_SESSION_CONFIRMED_PART2_MAX_SIZE == 4048,

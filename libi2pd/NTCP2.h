@@ -21,6 +21,8 @@
 #include <list>
 #include <map>
 #include <array>
+#include <optional>
+#include <span>
 #include <random>
 #include <string>
 #include <atomic>
@@ -50,7 +52,37 @@ namespace transport
 	// overhead). Keep both directions on the reference bounds.
 	constexpr size_t NTCP2_SESSION_CONFIRMED_PART2_MIN_SIZE = 459;
 	constexpr size_t NTCP2_SESSION_CONFIRMED_PART2_MAX_SIZE = 4048;
-	const int NTCP2_MAX_PADDING_RATIO = 6; // in %
+	/// Per-session NTCP2 Options, in sixteenths of the payload.
+	/// Only the transport service publishes negotiated snapshots.
+	class NTCP2Padding
+	{
+	public:
+		/// Local offer. Dummy traffic and delay are disabled.
+		static constexpr std::array<uint8_t, 12> Offer { 0, 1, 0, 1 };
+		/// The complete Options block, including type and size.
+		/// Append only if this many bytes fit before the MAC.
+		static constexpr size_t BlockSize = Offer.size () + 3;
+		static void WriteOffer (std::span<uint8_t, BlockSize> block);
+		/// Short input preserves this snapshot. Each complete offer
+		/// replaces the previous one using the local limits.
+		[[nodiscard]] NTCP2Padding Merge (std::span<const uint8_t> peer) const;
+
+		struct Range
+		{
+			size_t low;
+			size_t high;
+			bool operator== (const Range &) const = default;
+		};
+		/// Inclusive padding bytes, excluding the three-byte header.
+		/// Capacity includes the header and excludes the tag. No
+		/// result means that the entire block must be omitted.
+		[[nodiscard]] std::optional<Range> SendRange (size_t data, size_t capacity) const;
+		/// Receive ratios are advisory. Never reject a frame by ratio.
+		[[nodiscard]] Range ReceiveRatios () const { return m_Receive; }
+
+	private:
+		Range m_Send { Offer[0], Offer[1] }, m_Receive { Offer[2], Offer[3] };
+	};
 
 	// Bob must reject a SessionRequest whose encrypted ephemeral key was
 	// seen before. Java uses a 10 minute decaying set (DecayingHashSet in
@@ -277,8 +309,10 @@ namespace transport
 	// last (spec/ntcp2 "Block Ordering Rules"). No other block type is
 	// allowed in the handshake. Returns false on any malformed or
 	// out-of-order block and stores the RouterInfo block data size (flag +
-	// RouterInfo) on success.
-	bool ValidateNTCP2SessionConfirmedPayload (const uint8_t * payload, size_t len, size_t & routerInfoDataSize);
+	// RouterInfo) on success. Publish the optional padding snapshot
+	// only after validating the entire payload.
+	bool ValidateNTCP2SessionConfirmedPayload (
+		const uint8_t * payload, size_t len, size_t & routerInfoDataSize, NTCP2Padding * padding = nullptr);
 
 	/// Owns the transient Noise transcript and key material for one NTCP2
 	/// handshake. Failed KDF or message processing must abort
@@ -447,7 +481,8 @@ namespace transport
 		void HandleSessionConfirmedSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionConfirmedReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void ProcessSessionConfirmed ();
-		void EstablishSessionAfterSessionConfirmed (std::shared_ptr<std::vector<uint8_t>> buf, size_t size);
+		void EstablishSessionAfterSessionConfirmed (
+			std::shared_ptr<std::vector<uint8_t>> buf, size_t size, NTCP2Padding padding);
 
 		// data
 		void ReceiveLength ();
@@ -540,6 +575,7 @@ namespace transport
 		std::list<std::shared_ptr<I2NPMessage>> m_IntermediateQueue; // from transports
 		mutable std::mutex m_IntermediateQueueMutex;
 
+		NTCP2Padding m_Padding;
 		uint16_t m_PaddingSizes[16];
 		int m_NextPaddingSize;
 	};

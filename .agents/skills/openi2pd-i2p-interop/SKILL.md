@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- NTCP2 data padding uses Java 2.14.1 `NTCP2Options.merge` and
+  `NTCPConnection.getPaddingSize`. Recompute each complete offer from
+  local sixteenths with the directions crossed. A short update leaves
+  the last policy intact. Reserve the MAC and block header before
+  computing the range, including the optional SessionConfirmed offer.
+  Keep the receive ratio advisory and dummy traffic and delay disabled.
+  Compare the wire bytes and limited room cases in
+  `test-ntcp2-session-confirmed-payload`.
+
 - SSU2 peer-test and RelayIntro proximity uses Java 2.14.1
   `UDPTransport.isTooClose` prefixes (/16 IPv4, /32 IPv6). These
   differ from the admission and tunnel-diversity masks. Snapshot the
