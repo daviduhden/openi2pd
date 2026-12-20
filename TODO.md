@@ -19,6 +19,11 @@ Keep implementation and CI evidence separate. Start with the P0 delivery,
 DHT, signing, hybrid transcript, TLS and SU3 contracts. Follow the
 dependency column for the remaining items. Status at approval is Pending.
 
+Pending CI compilation and Pending CI tests for the first implementation
+group in [PROGRESS](PROGRESS.md#2026-12-21-first-implementation-and-ci-corrections).
+Prioritize the MetaLeaseSet regression and OpenBSD checker correction.
+PROP-302 still requires actual peer adapters and two-way transcripts.
+
 ## Configuration wizard (2026-12-20)
 
 Run the tools regression transcripts for the 4096-byte answer boundary.

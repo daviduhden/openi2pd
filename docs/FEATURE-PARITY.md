@@ -25,10 +25,10 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 
 | ID | Operation | Priority | Initial | Integrate after | Status |
 |---|---|---|---|---|---|
-| PROP-001 | Report verified MetaLeaseSet status to I2CP clients | P0 | Partial | — | Pending |
+| PROP-001 | Report verified MetaLeaseSet status to I2CP clients | P0 | Partial | — | Partially implemented / static |
 | PROP-002 | Negotiate NTCP2 padding | P1 | Partial | — | Pending |
-| PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Pending |
-| PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Pending |
+| PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Partially implemented / static |
+| PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Partially implemented / static |
 | PROP-005 | Adapt SSU2 path MTU | P2 | Partial | — | Pending |
 | PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Pending |
 | PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Pending |
@@ -39,7 +39,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-012 | Offer voluntary automatic floodfill participation | P3 | Partial | — | Pending |
 | PROP-013 | Make bootstrap reseed asynchronous and cancellable | P1 | Partial | — | Pending |
 | PROP-014 | Slew the router clock after initial synchronization | P1 | Different | — | Pending |
-| PROP-101 | Support deferred I2CP delivery | P1 | Partial | — | Pending |
+| PROP-101 | Support deferred I2CP delivery | P1 | Partial | — | Partially implemented / static |
 | PROP-102 | Multiplex I2CP sessions | P1 | Absent | 101 | Pending |
 | PROP-103 | Authenticate SAM clients | P1 | Absent | — | Pending |
 | PROP-104 | Authenticate I2CP clients | P1 | Absent | 103 | Pending |
@@ -57,9 +57,9 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-117 | Pair HTTP server and proxy services | P3 | Partial | — | Pending |
 | PROP-118 | Retain bounded Streaming close state | P1 | Partial | — | Pending |
 | PROP-119 | Enforce negotiated Streaming size limits | P2 | Different | — | Pending |
-| PROP-201 | Announce complete swarms accurately in DHT | P0 | Different | — | Pending |
-| PROP-202 | Budget transfers per torrent session | P1 | Partial | — | Pending |
-| PROP-203 | Coordinate upload slots and reciprocity | P1 | Partial | 202 | Pending |
+| PROP-201 | Announce complete swarms accurately in DHT | P0 | Different | — | Implemented / static |
+| PROP-202 | Budget transfers per torrent session | P1 | Partial | — | Partially implemented / static |
+| PROP-203 | Coordinate upload slots and reciprocity | P1 | Partial | 202 | Partially implemented / static |
 | PROP-204 | Manage redundant endgame requests | P2 | Partial | 202 | Pending |
 | PROP-205 | Page files and transfers without omissions | P1 | Partial | — | Pending |
 | PROP-206 | Offer sequential download | P2 | Absent | — | Pending |
@@ -71,9 +71,9 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-212 | Apply actions to search results | P2 | Partial | 205 | Pending |
 | PROP-213 | Manage shared trackers | P2 | Partial | — | Pending |
 | PROP-214 | Watch an authorized local import directory | P3 | Partial | — | Pending |
-| PROP-301 | Propagate signing failures | P0 | Partial | — | Pending |
-| PROP-302 | Exchange hybrid transcripts in both directions | P0 | Unverified | — | Pending |
-| PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Pending |
+| PROP-301 | Propagate signing failures | P0 | Partial | — | Implemented / static |
+| PROP-302 | Exchange hybrid transcripts in both directions | P0 | Unverified | — | In progress |
+| PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Partially implemented / static |
 | PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Pending |
 | PROP-401 | Catalog statistics by interval | P1 | Partial | — | Pending |
 | PROP-402 | Expose bounded I2PControl GetRate | P2 | Absent | 401 | Pending |
@@ -106,7 +106,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-508 | Separate Android presentation from the router process | P2 | Absent | — | Pending |
 | PROP-509 | Delegate purpose-bound signing | P1 | Absent | 301, 504 | Pending |
 | PROP-510 | Isolate bootstrap bundle verification | P2 | Absent | 013, 701, 703 | Pending |
-| PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Pending |
+| PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Partially implemented / static |
 | PROP-602 | Create and edit persistent services | P1 | Absent | 603 | Pending |
 | PROP-603 | Reload changed services with recovery | P1 | Partial | — | Pending |
 | PROP-604 | Retire services without deleting identity | P1 | Absent | 602 | Pending |
@@ -116,7 +116,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-608 | Render QR codes for public addresses | P3 | Absent | — | Pending |
 | PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Pending |
 | PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Pending |
-| PROP-703 | Require successful SU3 authentication | P0 | Different | — | Pending |
+| PROP-703 | Require successful SU3 authentication | P0 | Different | — | Implemented / static |
 
 ## 2026-11-14 native continuation
 

@@ -136,6 +136,10 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+- When a parity batch spans multiple revisions, link the exact commits
+  for file scope and list the subset included in each dispatch. Record
+  corrections against the failing job before citing a later passing run.
+
 - The PROP register in docs/FEATURE-PARITY.md owns the ID inventory.
   Count rows instead of expanding a continuous range. The bootstrap
   review was merged into PROP-013 before approval. Cross-link status

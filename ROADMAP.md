@@ -21,6 +21,10 @@ from watchdog decisions and storage authority from network I/O. Prove
 each platform's actual delegation before enabling isolation. Keep desktop
 and Android controls native and preserve the historical interop fixtures.
 
+The first group introduces verified signing for PROP-509 and session
+budgets for PROP-202/203. Validate publication failure and grant
+retirement before delegating signing or persisting live scheduler changes.
+
 ## Configuration wizard (2026-12-20)
 
 Keep interactive input limits consistent across line endings and EOF.

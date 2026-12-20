@@ -9274,3 +9274,30 @@ PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
 were accepted against ffcf472f. Pending at approval. The functional
 register records all 92 operations and initial states. No later development
 features or discarded alternatives were included in that count.
+
+## 2026-12-21 — First implementation and CI corrections
+
+The [register](docs/FEATURE-PARITY.md) records scope and status.
+Commit links provide the exact file inventories. Test names under
+`tests/` omit the `test-` prefix. All rows await manual CI on the
+combined revision. The first dispatch at ed775217 covers only the
+earlier PROP-001, 201, 601 and 703 changes. The compiler rejected the
+MetaLeaseSet fixture before execution. See CE-ED77-01 and the
+[separate Perl quality finding](docs/ci/TEST-FAILURES.md#perl-quality-on-ed775217)
+addressed in 654e6ecb. A passed source pin check cannot establish a
+successful Java exchange.
+
+| ID | Commits and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-001 | [a2d6b1ee](https://github.com/daviduhden/openi2pd/commit/a2d6b1ee), [e163b907](https://github.com/daviduhden/openi2pd/commit/e163b907) | Destination and I2CP status 22 | destination-leaseset-session | CE-ED77-01. Encrypted and peer differentials pending. |
+| PROP-003 | [39c7b213](https://github.com/daviduhden/openi2pd/commit/39c7b213), [84994591](https://github.com/daviduhden/openi2pd/commit/84994591) | NTCP2 admission, subnet accounting | ntcp2-handshake-bounds, transports-prestart-send | Surface capacity counters. |
+| PROP-004 | [66bdc85d](https://github.com/daviduhden/openi2pd/commit/66bdc85d) | SSU2 peer tests and introductions | ssu2-control-plane | Exercise migration and expose inconclusive counts. |
+| PROP-101 | [9111e371](https://github.com/daviduhden/openi2pd/commit/9111e371) | Bounded inbound I2CP delivery | i2cp-session-lifecycle | Check real expiry and Java client behavior. |
+| PROP-201 | [e21963e4](https://github.com/daviduhden/openi2pd/commit/e21963e4), [ed775217](https://github.com/daviduhden/openi2pd/commit/ed775217) | Whole-torrent seeding and local progress views | torrents-priorities, tui-protocol, i18n-locale, LocaleResourceTest | Verify wire and local rendezvous against a peer. |
+| PROP-202 | [8d9a33af](https://github.com/daviduhden/openi2pd/commit/8d9a33af) | Session payload budgets | torrents-scheduler | Runtime controls and throughput. |
+| PROP-203 | [8d9a33af](https://github.com/daviduhden/openi2pd/commit/8d9a33af) | Session uploader grants | torrents-scheduler | Live contention and controls. |
+| PROP-301 | [7706a020](https://github.com/daviduhden/openi2pd/commit/7706a020) | Verified publication with explicit errors | signature-identity-hardening, leaseset2-multikey-negotiation-2026 | Provider cost, ABI and raw suite adapter compatibility. |
+| PROP-302 | [1742b912](https://github.com/daviduhden/openi2pd/commit/1742b912) | Pin Java tag and commit separately from historical vectors | upstream-pins-static | Both peer adapters and message exchanges outstanding. |
+| PROP-303 | [0c9fd7c8](https://github.com/daviduhden/openi2pd/commit/0c9fd7c8), [7706a020](https://github.com/daviduhden/openi2pd/commit/7706a020) | Extended identity extents and offline expiry | protocol-bounds, signature-identity-hardening | Capture Java stream and byte-array behavior separately. |
+| PROP-601 | [72bff779](https://github.com/daviduhden/openi2pd/commit/72bff779) | TLS target and certificate validation | i2ptunnel-targets | Live trust-chain cases and typed diagnostics. |
+| PROP-703 | [87095c26](https://github.com/daviduhden/openi2pd/commit/87095c26) | Signed SU3 snapshot and configuration guard | su3-bounds | Provider and reseed integration. |
