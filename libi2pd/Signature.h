@@ -17,6 +17,8 @@
 #include <inttypes.h>
 #include <string.h>
 #include <memory>
+#include <span>
+#include "Expected.h"
 #include <limits>
 #include <openssl/dsa.h>
 #include <openssl/ec.h>
@@ -50,11 +52,23 @@ namespace crypto
 		virtual void SetPublicKey (const uint8_t * signingKey) = 0;
 	};
 
+	enum class SigningError { InvalidSize, Unavailable, VerificationFailed };
+	using SigningResult = i2p::expected<void, SigningError>;
+
 	class Signer
 	{
 	public:
 		virtual ~Signer () { };
+		/// Publish exactly one signature only after verifying it against
+		/// the supplied authority. Input and output may overlap. On failure
+		/// the caller's output is unchanged. Borrow all arguments for this
+		/// call only. Callers must serialize changes to the key material.
+		[[nodiscard]] SigningResult SignVerified (std::span<const uint8_t> message,
+			std::span<uint8_t> signature, const Verifier & verifier) const;
+		/// Raw suite primitive for compatibility and provider fixtures.
+		/// Production publication requires SignVerified.
 		virtual void Sign (const uint8_t * buf, int len, uint8_t * signature) const = 0;
+		virtual size_t SignatureSize () const = 0;
 	};
 
 	// DSA
@@ -87,6 +101,7 @@ namespace crypto
 		DSASigner (const uint8_t * signingPrivateKey, const uint8_t * signingPublicKey);
 		// openssl 1.1 always requires DSA public key even for signing
 		~DSASigner () override;
+		size_t SignatureSize () const override { return DSA_SIGNATURE_LENGTH; }
 
 		// implements Signer
 		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
@@ -147,6 +162,7 @@ namespace crypto
 		 */
 		ECDSASigner (int curve, size_t keyLen, const EVP_MD * hash, const uint8_t * signingPrivateKey);
 		~ECDSASigner () override;
+		size_t SignatureSize () const override { return m_KeyLen; }
 
 		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
 
@@ -330,6 +346,7 @@ namespace crypto
 		}
 
 		~ECDSASigner () override { EC_KEY_free (m_PrivateKey); }
+		size_t SignatureSize () const override { return keyLen; }
 
 		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override
 		{
@@ -484,6 +501,7 @@ namespace crypto
 		 */
 		EDDSA25519SignerCompat (const uint8_t * signingPrivateKey, const uint8_t * signingPublicKey = nullptr);
 		~EDDSA25519SignerCompat () override;
+		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
 		[[nodiscard]] bool IsValid () const { return m_Valid; }
 
 		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
@@ -506,6 +524,7 @@ namespace crypto
 		 */
 		EDDSA25519Signer (const uint8_t * signingPrivateKey, const uint8_t * signingPublicKey = nullptr);
 		~EDDSA25519Signer () override;
+		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
 		/** Report whether a validated signing backend is available. */
 		[[nodiscard]] virtual bool IsValid () const { return m_Pkey || (m_Fallback && m_Fallback->IsValid ()); }
 
@@ -661,6 +680,7 @@ namespace crypto
 			m_PrivateKey = BN_bin2bn (signingPrivateKey, keyLen, nullptr);
 		}
 		~GOSTR3410Signer () override { BN_clear_free (m_PrivateKey); }
+		size_t SignatureSize () const override { return 2 * Hash::hashLen; }
 
 		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override
 		{
@@ -775,6 +795,7 @@ namespace crypto
 			m_Valid = true;
 		}
 		~RedDSA25519Signer () override { OPENSSL_cleanse (m_PrivateKey, sizeof (m_PrivateKey)); }
+		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
 		[[nodiscard]] bool IsValid () const { return m_Valid; }
 
 		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override

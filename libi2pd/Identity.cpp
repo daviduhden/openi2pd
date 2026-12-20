@@ -1022,45 +1022,54 @@ namespace data
 		return i2p::data::ByteStreamToBase64 (buf.data (), l);
 	}
 
-	/*
-	 * @brief Sign a message buffer with the destination or transient key.
-	 *
-	 * @warning The interface cannot report failure. A negative
-	 *          length, a missing signer (unsupported type, malformed
-	 *          identity) or a provider error results in an all-zero
-	 *          signature of the correct length, and the caller cannot
-	 *          distinguish that from a real signature. Do not treat the
-	 *          output as authenticated without verifying it, and do not
-	 *          use this path to decide whether a key is usable. Making the
-	 *          interface fallible is tracked as `CRY-236`; until then
-	 *          callers must check that the returned signature is not all
-	 *          zero before publishing a RouterInfo or LeaseSet.
-	 */
-	void PrivateKeys::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	// The long-term authorization is checked on import or creation.
+	// Recheck its lifetime on every use, including day-bound b33 keys.
+	static i2p::crypto::SigningResult SignTransient (const i2p::crypto::Signer & signer,
+		std::span<const uint8_t> authorization, std::span<const uint8_t> message, std::span<uint8_t> signature)
 	{
-		if (!m_Public || !signature) return;
-		if (len < 0 || (!buf && len))
-		{
-			// A negative length would be converted to a huge size_t by the
-			// provider interface and read past the caller's buffer.
-			memset (signature, 0, GetSignatureLen ());
-			return;
-		}
-		if (!m_Signer) CreateSigner ();
-		if (!m_Signer)
-		{
-			// Unsupported signing type (for example RSA, or a malformed
-			// identity). Never dereference a null
-			// signer or emit uninitialised signature bytes.
-			LogPrint (eLogError, "Identity: No signer for signing key type ", (int)m_Public->GetSigningKeyType ());
-			memset (signature, 0, GetSignatureLen ());
-			return;
-		}
-		m_Signer->Sign (buf, len, signature);
+		if (authorization.size () < OFFLINE_SIGNATURE_HEADER_LENGTH
+			|| bufbe32toh (authorization.data ()) < i2p::util::GetSecondsSinceEpoch ())
+			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
+		std::unique_ptr<i2p::crypto::Verifier> verifier (
+			IdentityEx::CreateVerifier (bufbe16toh (authorization.data () + 4)));
+		if (!verifier || verifier->GetPublicKeyLen () > authorization.size () - OFFLINE_SIGNATURE_HEADER_LENGTH)
+			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
+		verifier->SetPublicKey (authorization.data () + OFFLINE_SIGNATURE_HEADER_LENGTH);
+		return signer.SignVerified (message, signature, *verifier);
+	}
+
+	i2p::crypto::SigningResult OfflinePrivateKeys::SignVerified (
+		std::span<const uint8_t> message, std::span<uint8_t> signature) const
+	{
+		if (!m_Signer) return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
+		return SignTransient (*m_Signer, m_OfflineSignature, message, signature);
+	}
+
+	i2p::crypto::SigningResult PrivateKeys::SignVerified (
+		std::span<const uint8_t> message, std::span<uint8_t> signature) const
+	{
+		if (!m_Public || !m_Public->m_Verifier || !m_Signer)
+			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
+		if (IsOfflineSignature ())
+			return SignTransient (*m_Signer, m_OfflineSignature, message, signature);
+		return m_Signer->SignVerified (message, signature, *m_Public->m_Verifier);
+	}
+
+	bool PrivateKeys::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	{
+		if (!m_Public || !signature) return false;
+		const size_t size = GetSignatureLen ();
+		if (len >= 0 && (buf || !len) && SignVerified ({ buf, static_cast<size_t> (len) }, { signature, size }))
+			return true;
+		memset (signature, 0, size);
+		return false;
 	}
 
 	void PrivateKeys::UpdateOfflineSignature (const PrivateKeys & other)
 	{
+		if (!m_Public || !other.m_Public || !other.IsOfflineSignature ()
+			|| m_Public->GetIdentHash () != other.m_Public->GetIdentHash ())
+			return;
 		// same identity (m_Public): refresh only the transient material and
 		// the signer
 		m_SigningPrivateKey = other.m_SigningPrivateKey;
@@ -1428,10 +1437,8 @@ namespace data
 				keys.CreateSigner ();
 				return keys;
 			}
-			Sign (keys.m_OfflineSignature.data (), static_cast<int> (pubKeyLen + 6),
-				keys.m_OfflineSignature.data () + 6 + pubKeyLen); // signature
-			if (!m_Public->Verify (
-					keys.m_OfflineSignature.data (), pubKeyLen + 6, keys.m_OfflineSignature.data () + 6 + pubKeyLen))
+			auto authorization = std::span (keys.m_OfflineSignature);
+			if (!SignVerified (authorization.first (pubKeyLen + 6), authorization.subspan (pubKeyLen + 6)))
 			{
 				LogPrint (eLogError, "Identity: Generated offline signature does not verify");
 				keys.m_SigningPrivateKey = m_SigningPrivateKey;

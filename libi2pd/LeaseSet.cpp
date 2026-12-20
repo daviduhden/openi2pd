@@ -1503,6 +1503,7 @@ namespace data
 		: LocalLeaseSet (keys.GetPublic (), nullptr, 0)
 	{
 		auto identity = keys.GetPublic ();
+		if (!identity || !identity->IsValid ()) return;
 		// assume standard LS2
 		int num = static_cast<int> (tunnels.size ());
 		if (num > MAX_NUM_LEASES) num = MAX_NUM_LEASES;
@@ -1639,8 +1640,14 @@ namespace data
 			SetExpirationTime (publishedTimestamp * 1000LL);
 			memset (expiresBuf, 0, 2); // expires immediately
 		}
-		// sign
-		keys.Sign (m_Buffer.get (), static_cast<int> (offset), m_Buffer.get () + offset); // LS + leading store type
+		// Include the store type. An unsigned candidate must remain
+		// unavailable both to publication and to outer encryption.
+		if (offset > m_BufferLen + 1
+			|| !keys.SignVerified ({ m_Buffer.get (), offset }, { m_Buffer.get () + offset, m_BufferLen + 1 - offset }))
+		{
+			m_BufferLen = 0;
+			m_Buffer.reset ();
+		}
 	}
 
 	LocalLeaseSet2::LocalLeaseSet2 (
@@ -1662,6 +1669,12 @@ namespace data
 		if (!ls)
 		{
 			LogPrint (eLogError, "LeaseSet2: Can't encrypt a null inner LeaseSet");
+			return;
+		}
+		if (!ls->GetIdentity () || !keys.GetPublic ()
+			|| ls->GetIdentity ()->GetIdentHash () != keys.GetPublic ()->GetIdentHash ())
+		{
+			LogPrint (eLogError, "LeaseSet2: Wrong signing authority for encrypted LeaseSet");
 			return;
 		}
 		if (!ls->GetBuffer () || !ls->GetBufferLen ())
@@ -1723,9 +1736,11 @@ namespace data
 				= blindedKey.GetBlindedKey (date, blindedPub); // the transient is authorized by it, not blinded from it
 		else if (!keys.IsOfflineSignature ())
 		{
+			auto clearPrivate = i2p::modern::ScopeExit (
+				[&blindedPriv] { OPENSSL_cleanse (blindedPriv, sizeof (blindedPriv)); });
 			publicKeyLen = blindedKey.BlindPrivateKey (keys.GetSigningPrivateKey (), date, blindedPriv, blindedPub);
+			if (!publicKeyLen) return;
 			blindedSigner.reset (i2p::data::PrivateKeys::CreateSigner (blindedKey.GetBlindedSigType (), blindedPriv));
-			memset (blindedPriv, 0, sizeof (blindedPriv)); // it would give the destination's key away
 		}
 		if (!publicKeyLen || (!blindedSigner && !offlineKeys.IsOfflineSignature ()))
 		{
@@ -1841,11 +1856,20 @@ namespace data
 			m_Buffer.get () + offset); // encrypt Layer 2
 		offset += static_cast<int> (lenInnerPlaintext);
 		i2p::crypto::ChaCha20 (outerPlainText, lenOuterPlaintext, keys1, keys1 + 32, outerPlainText); // encrypt Layer 1
-		// signature
+		// The outer record uses the daily blinded authority or its
+		// authorized transient, independently of the inner signature.
+		if (offset < 0 || static_cast<size_t> (offset) > m_BufferLen + 1) return;
+		auto record = std::span (m_Buffer.get (), m_BufferLen + 1);
+		auto body = record.first (static_cast<size_t> (offset));
+		auto signature = record.subspan (body.size ());
 		if (blindedSigner)
-			blindedSigner->Sign (m_Buffer.get (), offset, m_Buffer.get () + offset);
-		else
-			offlineKeys.Sign (m_Buffer.get (), offset, m_Buffer.get () + offset);
+		{
+			std::unique_ptr<i2p::crypto::Verifier> verifier (IdentityEx::CreateVerifier (blindedKey.GetBlindedSigType ()));
+			if (!verifier || verifier->GetPublicKeyLen () != publicKeyLen) return;
+			verifier->SetPublicKey (blindedPub);
+			if (!blindedSigner->SignVerified (body, signature, *verifier)) return;
+		}
+		else if (!offlineKeys.SignVerified (body, signature)) return;
 		// store hash
 		m_StoreHash = blindedKey.GetStoreHash (date);
 		discardIncomplete.dismiss ();

@@ -113,9 +113,15 @@ static std::vector<uint8_t> createB33OfflineKeys (
 			i2p::tools::Wipe (buf);
 			return buf;
 		}
-		i2p::data::PrivateKeys::GenerateSigningKeyPair (transientSigType,
-			signedData + signedDataLen + blindedSignatureLen, signedData + i2p::data::OFFLINE_SIGNATURE_HEADER_LENGTH);
-		blindedSigner->Sign (signedData, signedDataLen, signedData + signedDataLen);
+		blindedVerifier->SetPublicKey (blindedPub);
+		if (!i2p::data::PrivateKeys::GenerateSigningKeyPair (transientSigType,
+				signedData + signedDataLen + blindedSignatureLen, signedData + i2p::data::OFFLINE_SIGNATURE_HEADER_LENGTH)
+			|| !blindedSigner->SignVerified (
+				{ signedData, signedDataLen }, { signedData + signedDataLen, blindedSignatureLen }, *blindedVerifier))
+		{
+			i2p::tools::Wipe (buf);
+			return buf;
+		}
 		offset += keyLen;
 	}
 	return buf;

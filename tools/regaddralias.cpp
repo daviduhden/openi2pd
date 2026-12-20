@@ -71,9 +71,11 @@ int main (int argc, char * argv[])
 	{
 		const std::string signedPart = out.str ();
 		std::vector<uint8_t> signature (keys.GetPublic ()->GetSignatureLen ());
-		keys.Sign (reinterpret_cast<const uint8_t *> (signedPart.data ()), static_cast<int> (signedPart.size ()),
-			signature.data ());
+		if (keys.IsOfflineSignature () || !keys.SignVerified (
+				{ reinterpret_cast<const uint8_t *> (signedPart.data ()), signedPart.size () }, signature))
+			return false;
 		out << marker << i2p::data::ByteStreamToBase64 (signature.data (), signature.size ());
+		return true;
 	};
 
 	// Two signatures over one accumulated record, in this order:
@@ -84,8 +86,11 @@ int main (int argc, char * argv[])
 	// proves the operator still controls the previous address. Both key
 	// files are read before any output is produced, so a missing or empty
 	// key file cannot leave a partially signed record on stdout.
-	appendSignature (oldKeys, "#oldsig=");
-	appendSignature (newKeys, "#sig=");
+	if (!appendSignature (oldKeys, "#oldsig=") || !appendSignature (newKeys, "#sig="))
+	{
+		std::cerr << "Registration signing failed" << std::endl;
+		return 2;
+	}
 	std::cout << out.str () << std::endl;
 
 	return 0;

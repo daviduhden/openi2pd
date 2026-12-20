@@ -168,7 +168,7 @@ cannot establish successful export of its private scalar.
   evidence of a legacy key. Publish only an IsValid signer; reject invalid
   online serialized pairs and retain modern/RFC plus genuine historical
   controls. Ed25519ph needs a provider key and must not report a legacy-only
-  fallback as ready. Full Sign failure propagation remains separate.
+  fallback as ready. Use the checked signing path below for publication.
 - Private-key expansion returns checked success. Digest failure clears all
   64 output bytes and must abort both compatibility signing and private-key
   blinding; never clamp an unavailable digest into a usable scalar. Keep
@@ -178,7 +178,7 @@ cannot establish successful export of its private scalar.
   inversion and multiplication outcomes before encoding. Compatibility and
   RedDSA constructors publish readiness only after encoding; key factories
   and random-key wrappers must honor it. MulB/Sum/Dbl allocation handling
-  remains outside that guarantee, as does full Sign failure propagation.
+  remains outside that guarantee.
 - When adding an override in a signature family, review all sibling methods
   and both provider branches. Mixed annotations can produce one diagnostic
   per translation unit. Use compile-time bounded int components/digests at
@@ -309,8 +309,7 @@ cannot establish successful export of its private scalar.
   compare with `std::memcmp`; `actual.data()` is ill-formed (CE-070).
 - RouterInfo and LS1 carry exactly one signature whose length is the
   identity's. An offline/transient signer of another type must be refused,
-  not written into a slot sized for the primary key (RT-022). Keep
-  `Signer::Sign` fallibility open (CRY-236).
+  not written into a slot sized for the primary key (RT-022).
 
 - An all-zero X25519 scalar is rejected by the constructor and
   `SetPrivateKey`; it is not a secret. `CreateECIESX25519AEADRatchetRandomKeys`
@@ -358,10 +357,18 @@ cannot establish successful export of its private scalar.
   DSA/ECDSA DER buffers are sized by `i2d_*`; RSA rejects a modulus that does
   not fill the wire field. Reserved EC LeaseSet2 types (1/2/3) are never
   selectable and hybrid types require `IsMLKEMSupported`.
-- `Signer::Sign` is still `void`; publication of an all-zero signature on a
-  provider without DSA remains a planned fallible-interface change
-  (`CRY-236`), not a fixed path. The I2PControl certificate/key pair is
-  verified before use and TLS contexts set an explicit 1.2 floor.
+- Production signing uses `SignVerified` with exact spans. Raw suite
+  `Sign` remains a compatibility primitive and cannot authorize publication.
+  Check failure through the outer packet builder and any pending reply
+  registration. An overlapping signature field must remain unchanged
+  until verification succeeds. Match the authority to the actual record,
+  including transient and blinded outer keys. This adds one verification
+  per signature and reconstructs transient verifiers per use. Measure the
+  cost under load before considering any generation-bound cache.
+  `test-signature-identity-hardening` includes partial provider output,
+  expired authorization and mismatched field widths.
+- The I2PControl certificate/key pair is verified before use and TLS
+  contexts set an explicit 1.2 floor.
 - NSR timer lifecycle, provider PQ transcripts, Java type-8/blinding/NTCP2
   `pq` vectors, restricted-provider lanes, LibreSSL/OpenSSL 4 builds and
   ASan/UBSan/TSan crypto runs remain pending manual CI. `test-x25519-rfc7748`

@@ -362,6 +362,24 @@ void TestLocalKeySectionPublishing ()
 	assert (local.GetBuffer () != nullptr);
 	assert (local.GetBufferLen () > 0);
 
+	// A genuine but expired authorization must not produce either
+	// an inner record or a publishable encrypted envelope.
+	auto expired = keys.CreateOfflineKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, 1);
+	assert (expired.IsOfflineSignature ());
+	std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> noTunnels;
+	auto rejected = std::make_shared<i2p::data::LocalLeaseSet2> (
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, expired, sections, noTunnels, false, now);
+	assert (!rejected->GetBuffer () && !rejected->GetBufferLen ());
+	i2p::data::LocalEncryptedLeaseSet2 wrapped (rejected, keys, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, nullptr);
+	assert (!wrapped.GetBuffer () && !wrapped.GetBufferLen ());
+	auto other = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto inner = std::make_shared<i2p::data::LocalLeaseSet2> (
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, noTunnels, false, now);
+	assert (inner->GetBuffer ());
+	i2p::data::LocalEncryptedLeaseSet2 mismatched (inner, other, ENCRYPTED_LEASESET_AUTH_TYPE_NONE, nullptr);
+	assert (!mismatched.GetBuffer () && !mismatched.GetBufferLen ());
+
 	// key sections start after the LS2 header (identity +
 	// published/expires/
 	// flags), the two-byte properties length and the one-byte key count.

@@ -2150,11 +2150,13 @@ namespace client
 				uint8_t * leaseSetBuffer = leaseSet->LocalLeaseSet::GetBuffer ();
 				const size_t leaseSetBufferLen = leaseSet->LocalLeaseSet::GetBufferLen ();
 				const size_t signatureLen = leaseSet->GetSignatureLen ();
-				if (leaseSetBuffer && leaseSetBufferLen >= signatureLen)
-					Sign (leaseSetBuffer, static_cast<int> (leaseSetBufferLen - signatureLen),
-						leaseSetBuffer + leaseSetBufferLen - signatureLen);
-				else
-					LogPrint (eLogError, "Destination: LS1 buffer is too short to sign");
+				if (!leaseSetBuffer || leaseSetBufferLen < signatureLen
+					|| !m_Keys.SignVerified ({ leaseSetBuffer, leaseSetBufferLen - signatureLen },
+						{ leaseSetBuffer + leaseSetBufferLen - signatureLen, signatureLen }))
+				{
+					LogPrint (eLogError, "Destination: LS1 signing failed");
+					return;
+				}
 			}
 			else
 				LogPrint (eLogError, "Destinations: Wrong encryption key type for LeaseSet type 1");

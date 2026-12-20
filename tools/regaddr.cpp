@@ -72,7 +72,12 @@ int main (int argc, char * argv[])
 	out << argv[2] << "=" << keys.GetPublic ()->ToBase64 ();
 	const std::string signedPart = out.str ();
 	std::vector<uint8_t> signature (keys.GetPublic ()->GetSignatureLen ());
-	keys.Sign (reinterpret_cast<const uint8_t *> (signedPart.data ()), signedPart.size (), signature.data ());
+	if (keys.IsOfflineSignature () || !keys.SignVerified (
+			{ reinterpret_cast<const uint8_t *> (signedPart.data ()), signedPart.size () }, signature))
+	{
+		std::cerr << "Registration signing failed" << std::endl;
+		return 2;
+	}
 	out << "#!sig=" << i2p::data::ByteStreamToBase64 (signature.data (), signature.size ());
 	std::cout << out.str () << std::endl;
 

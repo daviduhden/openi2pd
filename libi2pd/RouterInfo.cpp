@@ -1937,10 +1937,8 @@ namespace data
 	 * offline (transient) signer signs with another key and another
 	 * length, so signing with it would write past the reserved space and
 	 * produce a descriptor that no peer can verify; such keys are refused
-	 * before a byte is written. A provider failure is only observable as
-	 * an all-zero signature because PrivateKeys::Sign() is still `void`
-	 * (CRY-236), so the scratch signature is validated before it becomes
-	 * part of the published descriptor.
+	 * before a byte is written. Verify the scratch signature before
+	 * replacing any part of the published descriptor.
 	 */
 	void LocalRouterInfo::CreateBuffer (const PrivateKeys & privateKeys)
 	{
@@ -1988,16 +1986,8 @@ namespace data
 			// signature must leave the previously published descriptor
 			// untouched rather than a body without a usable signature.
 			std::array<uint8_t, MAX_RI_SIGNATURE_SIZE> signature { };
-			privateKeys.Sign (
-				reinterpret_cast<const uint8_t *> (body.data ()), static_cast<int> (len), signature.data ());
-			bool isSigned = false;
-			for (size_t i = 0; i < signatureLen; i++)
-				if (signature[i])
-				{
-					isSigned = true;
-					break;
-				}
-			if (isSigned)
+			if (privateKeys.SignVerified (
+					{ reinterpret_cast<const uint8_t *> (body.data ()), len }, { signature.data (), signatureLen }))
 			{
 				UpdateBuffer ((const uint8_t *)body.data (), len);
 				auto buffer = GetSharedBuffer ();

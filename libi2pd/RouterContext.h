@@ -267,7 +267,6 @@ private:
 	void UpdateSSU2Keys ();
 	bool Load ();
 	void SaveKeys ();
-	void Sign (const uint8_t * buf, int len, uint8_t * signature) const { m_Keys.Sign (buf, len, signature); };
 	uint16_t SelectRandomPort () const;
 	void PublishNTCP2Address (
 		std::shared_ptr<i2p::data::RouterInfo::Address> address, int port, bool publish, int version) const;

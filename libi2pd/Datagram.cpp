@@ -40,18 +40,6 @@ namespace datagram
 			return (static_cast<uint32_t> (protocol) << 16) | port;
 		}
 
-		// The project signer is a void interface that leaves zeroed output
-		// behind when the provider operation fails. A zero signature can
-		// never verify, so it must never be published; the fallible
-		// Signer::Sign interface is tracked separately.
-		bool IsZeroSignature (const uint8_t * signature, size_t len)
-		{
-			if (!signature || !len) return true;
-			uint8_t accumulator = 0;
-			for (size_t i = 0; i < len; ++i) accumulator |= signature[i];
-			return accumulator == 0;
-		}
-
 		// Datagram2 offline section: expires(4) || transient key type(2) ||
 		// transient public key || long-term signature (PrivateKeys::
 		// CreateOfflineKeys). A shorter section cannot be parsed by the
@@ -212,15 +200,14 @@ namespace datagram
 					LogPrint (eLogError, "Datagram: no usable signing key for datagram1");
 					break;
 				}
+				std::span<const uint8_t> message (payload, len);
+				uint8_t hash[32];
 				if (m_Owner->GetIdentity ()->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1)
 				{
-					uint8_t hash[32];
-					SHA256 (payload, len, hash);
-					m_Owner->Sign (hash, 32, signature.data ());
+					if (!SHA256 (payload, len, hash)) break;
+					message = hash;
 				}
-				else
-					m_Owner->Sign (payload, static_cast<int> (len), signature.data ());
-				if (IsZeroSignature (signature.data (), signature.size ()))
+				if (!m_Owner->GetPrivateKeys ().SignVerified (message, signature))
 				{
 					if (g_SignatureFailures.Record ())
 						LogPrint (eLogError, "Datagram: datagram1 signing failed, message dropped (",
@@ -276,8 +263,7 @@ namespace datagram
 				std::vector<uint8_t> signature (keys.GetSignatureLen ());
 				if (!signature.empty ())
 				{
-					m_Owner->Sign (signedData.data (), static_cast<int> (signedData.size ()), signature.data ());
-					if (IsZeroSignature (signature.data (), signature.size ()))
+					if (!keys.SignVerified (signedData, signature))
 					{
 						if (g_SignatureFailures.Record ())
 							LogPrint (eLogError, "Datagram: datagram2 signing failed, message dropped (",

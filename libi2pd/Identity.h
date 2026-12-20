@@ -163,6 +163,7 @@ namespace data
 			CryptoKeyType keyType, const uint8_t * key);
 
 	private:
+		friend class PrivateKeys;
 		void CreateVerifier ();
 		const uint8_t * GetExtendedBuffer () const
 		{
@@ -237,14 +238,14 @@ namespace data
 		bool IsOfflineSignature () const { return m_TransientSignatureLen > 0; };
 		uint8_t * GetPadding ();
 		void RecalculateIdentHash (uint8_t * buf = nullptr) { m_Public->RecalculateIdentHash (buf); }
-		/// Sign with the identity's own signer, created on first use. A
-		/// missing identity, an unsupported signing type or a malformed
-		/// length zeroes the signature and returns without signing, because
-		/// the signer interface itself is `void`; a provider failure is
-		/// therefore only visible as an all-zero signature. Callers must not
-		/// publish a signature they did not verify. See `CRY-236` for the
-		/// planned fallible interface.
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const;
+		/// Require an exact output extent and verify before committing.
+		/// The caller serializes key replacement with this operation.
+		/// Failure leaves output unchanged, including overlapping bytes.
+		[[nodiscard]] i2p::crypto::SigningResult SignVerified (
+			std::span<const uint8_t> message, std::span<uint8_t> signature) const;
+		/// Compatibility adapter requiring GetSignatureLen() writable
+		/// bytes. Clears that extent on failure when the key is known.
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const;
 
 		size_t GetFullLen () const;
 		/// Parse a complete keys file: identity, crypto private key and
@@ -314,13 +315,11 @@ namespace data
 			return m_TransientPrivateKey.empty () ? PrivateKeys::GetSigningPrivateKey ()
 												  : m_TransientPrivateKey.data ();
 		};
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const
-		{
-			if (m_Signer)
-				m_Signer->Sign (buf, len, signature);
-			else
-				PrivateKeys::Sign (buf, len, signature);
-		};
+		/// Require the transient authorized for the selected day.
+		/// Never fall back to the underlying destination signer.
+		[[nodiscard]] i2p::crypto::SigningResult SignVerified (
+			std::span<const uint8_t> message, std::span<uint8_t> signature) const;
+		bool Sign (const uint8_t *, int, uint8_t *) const = delete;
 		size_t GetSignatureLen () const { return m_Signer ? m_SignatureLen : PrivateKeys::GetSignatureLen (); };
 		const std::vector<uint8_t> & GetOfflineSignature () const { return m_OfflineSignature; };
 

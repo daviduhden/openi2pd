@@ -317,8 +317,11 @@ namespace transport
 		s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
 		s.Insert (session->GetRemoteIdentity ()->GetIdentHash (), 32); // chash
 		s.Insert (payload + 4, 14 + asz); // nonce, relay tag, timestamp, ver, asz and Alice's endpoint
-		s.Sign (i2p::context.GetPrivateKeys (), payload + packet->payloadSize);
-		packet->payloadSize += i2p::context.GetIdentity ()->GetSignatureLen ();
+		const auto signatureLen = i2p::context.GetIdentity ()->GetSignatureLen ();
+		if (packet->payloadSize > m_MaxPayloadSize || signatureLen > m_MaxPayloadSize - packet->payloadSize
+			|| !s.Sign (i2p::context.GetPrivateKeys (), { payload + packet->payloadSize, signatureLen }))
+			return false;
+		packet->payloadSize += signatureLen;
 		htobe16buf (payload + 1, static_cast<uint16_t> (packet->payloadSize - 3)); // size
 		packet->payloadSize
 			+= CreatePaddingBlock (payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
@@ -390,6 +393,10 @@ namespace transport
 		uint32_t nonce;
 		i2p::crypto::FillRandomBytes (std::span { reinterpret_cast<uint8_t *> (&nonce), sizeof (nonce) });
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
+		// Sign before registering the reply session.
+		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
+		packet->payloadSize = CreatePeerTestBlock (packet->payload, m_MaxPayloadSize, nonce);
+		if (!packet->payloadSize) return;
 		// session for message 5
 		auto session = std::make_shared<SSU2PeerTestSession> (m_Server, htobe64 (((uint64_t)nonce << 32) | nonce), 0);
 		m_Server.AddRequestedPeerTest (nonce, session, ts / 1000);
@@ -400,9 +407,6 @@ namespace transport
 			return;
 		}
 		// peer test block
-		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-		packet->payloadSize = CreatePeerTestBlock (packet->payload, m_MaxPayloadSize, nonce);
-		if (packet->payloadSize > 0)
 		{
 			packet->payloadSize
 				+= CreatePaddingBlock (packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
@@ -3641,8 +3645,10 @@ namespace transport
 		{
 			auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
 			packet->payloadSize = CreateAckBlock (packet->payload, m_MaxPayloadSize);
-			packet->payloadSize += CreateRelayResponseBlock (
+			const auto responseSize = CreateRelayResponseBlock (
 				packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize, code, nonce, 0, false);
+			if (!responseSize) return;
+			packet->payloadSize += responseSize;
 			packet->payloadSize
 				+= CreatePaddingBlock (packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
 			uint32_t packetNum = 0;
@@ -3888,6 +3894,7 @@ namespace transport
 		if (code == eSSU2RelayResponseCodeAccept && !incomingToken) return;
 		packet->payloadSize = CreateRelayResponseBlock (
 			packet->payload, m_MaxPayloadSize, code, nonce, incomingToken, ep.address ().is_v4 ());
+		if (!packet->payloadSize) return;
 		if (code == eSSU2RelayResponseCodeAccept && addr)
 		{
 			// send HolePunch
@@ -4346,7 +4353,7 @@ namespace transport
 			s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
 			s.Insert (buf + 3, 32); // ahash
 			s.Insert (newSignedData.data (), asz + 10); // ver, nonce, ts, asz, Alice's endpoint
-			s.Sign (i2p::context.GetPrivateKeys (), newSignedData.data () + 10 + asz);
+			if (!s.Sign (i2p::context.GetPrivateKeys (), std::span (newSignedData).subspan (10 + asz))) return;
 			// send response (msg 3) back and msg 5 if accepted
 			SSU2PeerTestCode code = eSSU2PeerTestCodeAccept;
 			auto r = i2p::data::netdb.FindRouter (buf + 3); // find Alice
@@ -5149,7 +5156,7 @@ namespace transport
 		else // Bob's reject
 			s.Insert (i2p::context.GetIdentity ()->GetIdentHash (), 32); // bhash
 		s.Insert (buf + 5, 10 + csz); // nonce, timestamp, ver, csz and Charlie's endpoint
-		s.Sign (i2p::context.GetPrivateKeys (), buf + 15 + csz);
+		if (!s.Sign (i2p::context.GetPrivateKeys (), { buf + 15 + csz, signatureLen })) return 0;
 		size_t payloadSize = 12 + csz + signatureLen;
 		if (!code)
 		{
@@ -5211,7 +5218,8 @@ namespace transport
 		s.Insert ((const uint8_t *)"PeerTestValidate", 16); // prologue
 		s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
 		s.Insert (signedData.data (), 10 + asz); // ver, nonce, ts, asz, Alice's endpoint
-		s.Sign (i2p::context.GetPrivateKeys (), signedData.data () + 10 + asz);
+		if (!asz || !s.Sign (i2p::context.GetPrivateKeys (), { signedData.data () + 10 + asz, signatureLen }))
+			return 0;
 		return CreatePeerTestBlock (
 			buf, len, 1, eSSU2PeerTestCodeAccept, nullptr, signedData.data (), 10 + asz + signatureLen);
 	}

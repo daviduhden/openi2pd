@@ -227,6 +227,44 @@ void TestPrivateKeysRoundTrip (i2p::data::SigningKeyType type)
 	assert (!parsed.GetPublic ());
 }
 
+void TestVerifiedSigning ()
+{
+	using namespace i2p::data;
+	using namespace i2p::crypto;
+	// A nonzero partial provider write must never escape scratch.
+	struct FailedSigner final : Signer
+	{
+		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
+		void Sign (const uint8_t *, int, uint8_t * signature) const override { signature[0] = 1; }
+	};
+	auto keys = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	std::array<uint8_t, EDDSA25519_SIGNATURE_LENGTH> output {};
+	output.fill (0xa5);
+	const auto unchanged = output;
+	EDDSA25519Verifier verifier;
+	verifier.SetPublicKey (keys.GetPublic ()->GetSigningPublicKeyBuffer ());
+	auto rejected = FailedSigner ().SignVerified (TEST_MESSAGE, output, verifier);
+	assert (!rejected && rejected.error () == SigningError::VerificationFailed && output == unchanged);
+	assert (!PrivateKeys ().SignVerified (TEST_MESSAGE, output) && output == unchanged);
+	assert (!keys.SignVerified (TEST_MESSAGE, std::span (output).first (63)) && output == unchanged);
+	memcpy (output.data (), TEST_MESSAGE, sizeof (TEST_MESSAGE));
+	assert (keys.SignVerified (std::span (output).first (sizeof (TEST_MESSAGE)), output));
+	assert (verifier.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), output.data ()));
+
+	// A transient signature must verify against the authorized key,
+	// even when its size differs from the destination signature.
+	auto offline = keys.CreateOfflineKeys (SIGNING_KEY_TYPE_ECDSA_SHA384_P384, UINT32_MAX);
+	assert (offline.IsOfflineSignature () && offline.GetSignatureLen () == ECDSAP384_KEY_LENGTH);
+	assert (!offline.SignVerified (TEST_MESSAGE, output));
+	std::array<uint8_t, ECDSAP384_KEY_LENGTH> transient {};
+	assert (offline.SignVerified (TEST_MESSAGE, transient));
+	ECDSAP384Verifier temporary;
+	temporary.SetPublicKey (offline.GetOfflineSignature ().data () + OFFLINE_SIGNATURE_HEADER_LENGTH);
+	assert (temporary.Verify (TEST_MESSAGE, sizeof (TEST_MESSAGE), transient.data ()));
+	auto expired = keys.CreateOfflineKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, 1);
+	assert (expired.IsOfflineSignature () && !expired.SignVerified (TEST_MESSAGE, output));
+}
+
 void TestEddsaFallbackPairValidation ()
 {
 	using namespace i2p::crypto;
@@ -483,6 +521,7 @@ int main ()
 	TestPrivateKeysRoundTrip (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
 	TestPrivateKeysRoundTrip (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519ph);
 	TestEddsaFallbackPairValidation ();
+	TestVerifiedSigning ();
 	TestInvalidSignatureParameters ();
 	TestRsaRawSignatureVerification ();
 	return 0;

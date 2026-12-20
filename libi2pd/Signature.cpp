@@ -13,6 +13,7 @@
  */
 
 #include <memory>
+#include <array>
 #include <vector>
 #include <openssl/evp.h>
 #include <openssl/crypto.h>
@@ -67,6 +68,28 @@ namespace i2p
 {
 namespace crypto
 {
+	SigningResult Signer::SignVerified (std::span<const uint8_t> message, std::span<uint8_t> signature,
+		const Verifier & verifier) const
+	{
+		// All signing suites fit the P-521 width. RSA is verify-only.
+		struct Scratch
+		{
+			std::array<uint8_t, ECDSAP521_KEY_LENGTH> bytes {};
+			~Scratch () { OPENSSL_cleanse (bytes.data (), bytes.size ()); }
+		} scratch;
+		if (message.size () > static_cast<size_t> (std::numeric_limits<int>::max ()) || signature.empty ()
+			|| signature.size () > scratch.bytes.size () || signature.size () != SignatureSize ()
+			|| signature.size () != verifier.GetSignatureLen ())
+			return i2p::unexpected (SigningError::InvalidSize);
+		const uint8_t empty = 0;
+		const auto * data = message.empty () ? &empty : message.data ();
+		Sign (data, static_cast<int> (message.size ()), scratch.bytes.data ());
+		if (!verifier.Verify (data, message.size (), scratch.bytes.data ()))
+			return i2p::unexpected (SigningError::VerificationFailed);
+		memcpy (signature.data (), scratch.bytes.data (), signature.size ());
+		return {};
+	}
+
 #ifndef LIBRESSL_VERSION_NUMBER // OpenSSL 3.0.2 is the minimum
 	DSAVerifier::DSAVerifier ()
 		: m_PublicKey (nullptr)

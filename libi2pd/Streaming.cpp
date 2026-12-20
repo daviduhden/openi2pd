@@ -392,7 +392,7 @@ namespace stream
 		LogPrint (eLogDebug, "Streaming: Stream deleted");
 	}
 
-	void Stream::Terminate (bool deleteFromDestination) // should be called from StreamingDestination::Stop only
+	void Stream::Terminate (bool deleteFromDestination)
 	{
 		m_AckSendTimer.cancel ();
 		m_ReceiveTimer.cancel ();
@@ -1496,7 +1496,12 @@ namespace stream
 					htobe16buf (
 						optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
 					size += m_SendBuffer.Get (packet + size, m_MTU); // payload
-					m_LocalDestination.GetOwner ()->Sign (packet, static_cast<int> (size), signature);
+					if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
+							{ packet, size }, { signature, signatureLen }))
+					{
+						Terminate (true);
+						return;
+					}
 				}
 			}
 			else
@@ -1751,7 +1756,9 @@ namespace stream
 			memset (signature, 0, signatureLen); // zeroes for now
 			size += signatureLen; // signature
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
-			m_LocalDestination.GetOwner ()->Sign (packet, static_cast<int> (size), signature);
+			if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
+					{ packet, size }, { signature, signatureLen }))
+				return;
 		}
 		p.len = size;
 		SendPackets ({ &p });
@@ -1851,7 +1858,12 @@ namespace stream
 			memset (signature, 0, signatureLen); // zeroes for now
 			size += signatureLen; // signature
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
-			m_LocalDestination.GetOwner ()->Sign (packet, static_cast<int> (size), signature);
+			if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
+					{ packet, size }, { signature, signatureLen }))
+			{
+				Terminate (true);
+				return;
+			}
 		}
 
 		p->len = size;
@@ -1924,7 +1936,9 @@ namespace stream
 			memset (signature, 0, signatureLen);
 			size += signatureLen;
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize));
-			m_LocalDestination.GetOwner ()->Sign (packet, static_cast<int> (size), signature);
+			if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
+					{ packet, size }, { signature, signatureLen }))
+				return nullptr;
 		}
 		p->len = size;
 		return pending.release ();
@@ -1933,6 +1947,7 @@ namespace stream
 	void Stream::SendReset ()
 	{
 		std::unique_ptr<Packet> pending (CreateResetPacket ());
+		if (!pending) return;
 		boost::asio::post (m_Service,
 			[self = weak_from_this (), packet = std::move (pending)] () mutable
 			{
@@ -1950,6 +1965,7 @@ namespace stream
 	{
 		if (!m_SendStreamID) return false;
 		std::unique_ptr<Packet> pending (CreateResetPacket ());
+		if (!pending) return false;
 		// Send synchronously and do not retain the packet: a RESET for a
 		// connection we never accepted must not enter the resend queue, which
 		// would retransmit it and arm timers for a stream nobody owns.

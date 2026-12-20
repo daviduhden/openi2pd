@@ -17,6 +17,7 @@
 #include <inttypes.h>
 #include <string.h>
 #include <memory>
+#include <span>
 #include <vector>
 #include <list>
 #include <mutex>
@@ -77,9 +78,10 @@ namespace transport
 			return ident->Verify (m_Buf, m_Size, signature);
 		}
 
-		void Sign (const i2p::data::PrivateKeys & keys, uint8_t * signature) const
+		/// Router transcripts require the identity's own signature.
+		[[nodiscard]] bool Sign (const i2p::data::PrivateKeys & keys, std::span<uint8_t> signature) const
 		{
-			keys.Sign (m_Buf, static_cast<int> (m_Size), signature);
+			return !keys.IsOfflineSignature () && keys.SignVerified ({ m_Buf, m_Size }, signature);
 		}
 
 	private:

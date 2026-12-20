@@ -77,18 +77,16 @@ i2p::expected<std::string, std::string> ReadText (const char * path)
 	 * including `#oldsig=`. Appending a field after a signature therefore
 	 * invalidates that signature instead of silently changing what was
 	 * signed.
-	 * @return Always true today. `PrivateKeys::Sign` is still a void
-	 * interface, so a provider that cannot sign is not observable here and
-	 * would produce a zero-filled signature field; a fallible signing
-	 * result (tracked as CRY-236) must be propagated through this return
-	 * value rather than ignored.
+	 * @return False without appending anything on signing failure.
+	 * Registration records have no transient authorization section.
 	 */
 bool AppendSignature (std::ostringstream & out, i2p::data::PrivateKeys & keys, const char * marker)
 {
 	const std::string signedPart = out.str ();
 	std::vector<uint8_t> signature (keys.GetPublic ()->GetSignatureLen ());
-	keys.Sign (reinterpret_cast<const uint8_t *> (signedPart.data ()), static_cast<int> (signedPart.size ()),
-		signature.data ());
+	if (keys.IsOfflineSignature () || !keys.SignVerified (
+			{ reinterpret_cast<const uint8_t *> (signedPart.data ()), signedPart.size () }, signature))
+		return false;
 	out << marker << i2p::data::ByteStreamToBase64 (signature.data (), signature.size ());
 	return true;
 }
@@ -164,7 +162,11 @@ int main (int argc, char * argv[])
 				// service decides whether the record is fresh enough.
 				out << *regtxt << "#date=" << std::time (nullptr) << "#olddest=" << keys.GetPublic ()->ToBase64 ()
 					<< "#oldname=" << argv[4];
-				AppendSignature (out, keys, "#oldsig=");
+				if (!AppendSignature (out, keys, "#oldsig="))
+				{
+					std::cerr << "Registration signing failed" << std::endl;
+					return 2;
+				}
 				std::cout << out.str () << std::endl;
 			}
 		}
@@ -188,7 +190,11 @@ int main (int argc, char * argv[])
 			{
 				std::ostringstream out;
 				out << *regtxt;
-				AppendSignature (out, keys, "#sig=");
+				if (!AppendSignature (out, keys, "#sig="))
+				{
+					std::cerr << "Registration signing failed" << std::endl;
+					return 2;
+				}
 				std::cout << out.str () << std::endl;
 			}
 		}

@@ -413,7 +413,6 @@ namespace client
 		const i2p::data::PrivateKeys & GetPrivateKeys () const { return m_Keys; };
 		void SetPrivateKeys (const i2p::data::PrivateKeys & keys);
 		void UpdateOfflineSignature (const i2p::data::PrivateKeys & keys);
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const { m_Keys.Sign (buf, len, signature); };
 
 		// ref counter
 		int Acquire () { return ++m_RefCounter; };
