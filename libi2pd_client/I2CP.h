@@ -18,6 +18,7 @@
 #include <string_view>
 #include <memory>
 #include <atomic>
+#include <chrono>
 #include <mutex>
 #include <thread>
 #include <map>
@@ -38,6 +39,9 @@ namespace client
 	const size_t I2CP_SESSION_BUFFER_SIZE = 4096;
 	const size_t I2CP_MAX_MESSAGE_LENGTH = 65535;
 	const size_t I2CP_MAX_SEND_QUEUE_SIZE = 1024 * 1024; // in bytes, 1M
+	inline constexpr size_t I2CP_MAX_RECEIVE_RECORDS = 64;
+	inline constexpr size_t I2CP_MAX_RECEIVE_BYTES = 1024 * 1024;
+	inline constexpr auto I2CP_RECEIVE_LIFETIME = std::chrono::seconds (60);
 	const int I2CP_LEASESET_CREATION_TIMEOUT = 10; // in seconds
 	const int I2CP_DESTINATION_READINESS_CHECK_INTERVAL = 5; // in seconds
 	const int I2CP_SESSION_ACK_REQUEST_INTERVAL = 12100; // in milliseconds
@@ -93,6 +97,8 @@ namespace client
 	const uint8_t I2CP_CREATE_LEASESET2_MESSAGE = 41;
 	const uint8_t I2CP_BLINDING_INFO_MESSAGE = 42;
 	const uint8_t I2CP_SEND_MESSAGE_MESSAGE = 5;
+	const uint8_t I2CP_RECEIVE_BEGIN_MESSAGE = 6;
+	const uint8_t I2CP_RECEIVE_END_MESSAGE = 7;
 	const uint8_t I2CP_SEND_MESSAGE_EXPIRES_MESSAGE = 36;
 	const uint8_t I2CP_MESSAGE_PAYLOAD_MESSAGE = 31;
 	const uint8_t I2CP_MESSAGE_STATUS_MESSAGE = 22;
@@ -469,7 +475,11 @@ namespace client
 		///        aborted by the teardown; a stalled client is bounded by the
 		///        reply deadline
 		void SendI2CPMessage (uint8_t type, const uint8_t * payload, size_t len, bool closeAfterFlush = false);
+		/// Copy one inbound payload before returning to its producer.
+		/// Only an explicit fastReceive skips the bounded handshake.
 		void SendMessagePayloadMessage (const uint8_t * payload, size_t len);
+		/// Snapshot the number of inbound frames refused for capacity.
+		uint64_t GetReceiveDrops () const { return m_ReceiveDrops.load (); }
 		// `sessionID` defaults to this session's identifier; a BAD_SESSION
 		// status echoes the identifier the client used instead.
 		void SendMessageStatusMessage (uint32_t nonce, I2CPMessageStatus status, uint16_t sessionID = 0xFFFF);
@@ -486,6 +496,8 @@ namespace client
 		void CreateLeaseSet2MessageHandler (const uint8_t * buf, size_t len);
 		void SendMessageMessageHandler (const uint8_t * buf, size_t len);
 		void SendMessageExpiresMessageHandler (const uint8_t * buf, size_t len);
+		void ReceiveBeginMessageHandler (const uint8_t * buf, size_t len);
+		void ReceiveEndMessageHandler (const uint8_t * buf, size_t len);
 		void HostLookupMessageHandler (const uint8_t * buf, size_t len);
 		void DestLookupMessageHandler (const uint8_t * buf, size_t len);
 		void BlindingInfoMessageHandler (const uint8_t * buf, size_t len);
@@ -510,7 +522,10 @@ namespace client
 		void Terminate ();
 		void TerminateInOwnerThread ();
 
-		void QueueI2CPMessage (std::shared_ptr<i2p::stream::SendBuffer> && sendBuf, size_t len, bool closeAfterFlush);
+		bool QueueI2CPMessage (std::shared_ptr<i2p::stream::SendBuffer> && sendBuf, size_t len, bool closeAfterFlush);
+		struct Incoming;
+		void DeliverIncoming (const std::shared_ptr<Incoming> & record);
+		void FinishIncoming (const uint8_t * buf, size_t len, bool deliver);
 		void StartNextI2CPWrite (size_t len);
 		void HandleI2CPMessageSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 
@@ -540,6 +555,12 @@ namespace client
 		std::atomic<uint32_t> m_MessageID;
 		std::atomic<bool> m_IsSendAccepted;
 		std::atomic<bool> m_Terminated { false };
+		std::atomic<bool> m_FastReceive { false };
+		// Workers reserve space before posting to the server executor.
+		// Only the executor accesses the map and its expiry timers.
+		std::atomic<size_t> m_IncomingCount { 0 }, m_IncomingBytes { 0 };
+		std::atomic<uint64_t> m_ReceiveDrops { 0 };
+		std::map<uint32_t, std::shared_ptr<Incoming>> m_Incoming;
 
 		// to client; guarded by m_SendMutex and only started from the service
 		// thread. The queue holds complete buffers, so no caller-owned memory

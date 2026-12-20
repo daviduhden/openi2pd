@@ -20,11 +20,14 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <vector>
 
 #include <boost/asio.hpp>
 
 #include "I2CP.h"
 #include "Identity.h"
+#include "I2PEndian.h"
+#include "Timestamp.h"
 
 namespace
 {
@@ -67,6 +70,96 @@ void AssertClosed (boost::asio::ip::tcp::socket & socket)
 			return true;
 		},
 		std::chrono::seconds (2)));
+}
+
+using Socket = boost::asio::ip::tcp::socket;
+
+void SendFrame (Socket & socket, uint8_t type, const uint8_t * data, size_t length)
+{
+	auto frame = i2p::client::CreateI2CPMessageFrame (type, data, length);
+	assert (frame);
+	boost::asio::write (socket, boost::asio::buffer (frame->buf, frame->len));
+}
+
+std::vector<uint8_t> ReadFrame (Socket & socket, uint8_t type)
+{
+	std::array<uint8_t, i2p::client::I2CP_HEADER_SIZE> header {};
+	assert (WaitUntil ([&] { return socket.available () >= header.size (); }, std::chrono::seconds (3)));
+	boost::asio::read (socket, boost::asio::buffer (header));
+	assert (header[4] == type);
+	const auto length = bufbe32toh (header.data ());
+	assert (length <= i2p::client::I2CP_MAX_MESSAGE_LENGTH);
+	std::vector<uint8_t> message (length);
+	assert (WaitUntil ([&] { return socket.available () >= length; }, std::chrono::seconds (3)));
+	boost::asio::read (socket, boost::asio::buffer (message));
+	return message;
+}
+
+uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bool fast)
+{
+	using namespace i2p::client;
+	std::array<uint8_t, 2048> body {};
+	auto size = keys.GetPublic ()->ToBuffer (body.data (), body.size ());
+	assert (size);
+	i2p::util::Mapping params;
+	if (fast) assert (params.Insert ("i2cp.fastReceive", "TrUe"));
+	size += params.ToBuffer (body.data () + size, body.size () - size);
+	htobe64buf (body.data () + size, i2p::util::GetMillisecondsSinceEpoch ());
+	size += 8;
+	assert (size + keys.GetPublic ()->GetSignatureLen () <= body.size ());
+	assert (keys.Sign (body.data (), static_cast<int> (size), body.data () + size));
+	SendFrame (socket, I2CP_CREATE_SESSION_MESSAGE, body.data (), size + keys.GetPublic ()->GetSignatureLen ());
+	const auto status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
+	assert (status.size () == 3 && status[2] == eI2CPSessionStatusCreated);
+	return bufbe16toh (status.data ());
+}
+
+void TestDelivery (bool fast)
+{
+	using namespace i2p::client;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto id = CreateSession (socket, keys, fast);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	const uint8_t payload[] { 1, 2, 3 };
+	session->SendMessagePayloadMessage (payload, sizeof (payload));
+	if (!fast)
+	{
+		auto status = ReadFrame (socket, I2CP_MESSAGE_STATUS_MESSAGE);
+		assert (status.size () == 15 && status[6] == eI2CPMessageStatusAvailable);
+		assert (bufbe16toh (status.data ()) == id && bufbe32toh (status.data () + 2) == 0);
+		assert (bufbe32toh (status.data () + 7) == 3 && bufbe32toh (status.data () + 11) == 1);
+		status[0] ^= 1;
+		SendFrame (socket, I2CP_RECEIVE_BEGIN_MESSAGE, status.data (), 6);
+		SendFrame (socket, I2CP_RECEIVE_END_MESSAGE, status.data (), 6);
+		status[0] ^= 1;
+		SendFrame (socket, I2CP_RECEIVE_BEGIN_MESSAGE, status.data (), 5);
+		SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+		ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+		for (auto type : { I2CP_RECEIVE_BEGIN_MESSAGE, I2CP_RECEIVE_END_MESSAGE })
+			for (int i = 0; i < 2; ++i) SendFrame (socket, type, status.data (), 6);
+	}
+	auto data = ReadFrame (socket, I2CP_MESSAGE_PAYLOAD_MESSAGE);
+	assert (data.size () == 13 && bufbe16toh (data.data ()) == id);
+	assert (bufbe32toh (data.data () + 2) == 0 && bufbe32toh (data.data () + 6) == 3);
+	assert (data[10] == 1 && data[11] == 2 && data[12] == 3);
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	if (!fast)
+	{
+		for (size_t n = 0; n <= I2CP_MAX_RECEIVE_RECORDS; ++n)
+			session->SendMessagePayloadMessage (payload, sizeof (payload));
+		assert (session->GetReceiveDrops () == 1);
+	}
+	server.Stop ();
+	assert (server.GetSessionsList ().empty ());
 }
 
 void TestServerLifecycle ()
@@ -301,5 +394,7 @@ int main ()
 
 	server.Stop ();
 	TestServerLifecycle ();
+	TestDelivery (false);
+	TestDelivery (true);
 	return 0;
 }

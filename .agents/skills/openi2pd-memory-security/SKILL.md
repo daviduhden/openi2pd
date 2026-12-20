@@ -344,6 +344,14 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- I2CP inbound transfers reserve both a record and the complete framed
+  size before posting from a destination. The reservation follows the
+  pending payload through notification and expires on the server timer.
+  Bind BEGIN/END to the session before extracting a record. A BEGIN
+  consumes the payload once, so duplicate BEGIN and later END cannot
+  redeliver it. Keep the explicit fastReceive path and idle expiry
+  independent of the control socket read deadline. Exercise both modes
+  in `test-i2cp-session-lifecycle` with a signed CREATE SESSION.
 - `I2CPServer` owns its own `jthread` and shared executor. Lifecycle calls
   serialize on the control thread; admission and accept generations share a
   separate barrier. Stop joins before transferring exclusive executor

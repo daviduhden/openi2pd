@@ -20,6 +20,8 @@
 #include <chrono>
 #include <future>
 #include <limits>
+#include <optional>
+#include <boost/algorithm/string/predicate.hpp>
 #include <openssl/rand.h>
 #include "Base.h"
 #include "I2PEndian.h"
@@ -1418,6 +1420,7 @@ namespace client
 		// timer handler holds a reference to this session and would otherwise
 		// keep it alive for up to the full timeout.
 		CancelReadTimeout ();
+		m_Incoming.clear ();
 		if (m_Destination)
 		{
 			m_Destination->Stop ();
@@ -1489,10 +1492,10 @@ namespace client
 		}
 	}
 
-	void I2CPSession::QueueI2CPMessage (
+	bool I2CPSession::QueueI2CPMessage (
 		std::shared_ptr<i2p::stream::SendBuffer> && sendBuf, size_t len, bool closeAfterFlush)
 	{
-		if (m_Terminated.load () || IsOwnerStopping ()) return;
+		if (m_Terminated.load () || IsOwnerStopping () || m_CloseAfterFlush.load ()) return false;
 		if (closeAfterFlush)
 		{
 			// Recorded before the queue decision so a frame that cannot be
@@ -1503,23 +1506,26 @@ namespace client
 			ArmReadTimeout (I2CP_BODY_TIMEOUT);
 		}
 		std::lock_guard<std::mutex> l (m_SendMutex);
-		if (m_Terminated.load () || !m_Socket) return;
+		if (m_Terminated.load () || !m_Socket) return false;
 		if (m_IsSending)
 		{
 			if (m_SendQueue.GetSize () + len <= I2CP_MAX_SEND_QUEUE_SIZE)
+			{
 				m_SendQueue.Add (std::move (sendBuf));
-			else
-				LogPrint (eLogWarning, "I2CP: Send queue size exceeds ", I2CP_MAX_SEND_QUEUE_SIZE);
-			return;
+				return true;
+			}
+			LogPrint (eLogWarning, "I2CP: Send queue size exceeds ", I2CP_MAX_SEND_QUEUE_SIZE);
+			return false;
 		}
 		if (len > sizeof (m_SendBuffer))
 		{
 			LogPrint (eLogError, "I2CP: Message to send is too long ", len);
-			return;
+			return false;
 		}
 		memcpy (m_SendBuffer, sendBuf->buf, len);
 		m_IsSending = true;
 		StartNextI2CPWrite (len);
+		return true;
 	}
 
 	void I2CPSession::StartNextI2CPWrite (size_t len)
@@ -1742,6 +1748,7 @@ namespace client
 			{
 				m_Destination = destination;
 				m_IsSendAccepted.store (isSendAccepted);
+				m_FastReceive.store (boost::algorithm::iequals (params["i2cp.fastReceive"], "true"));
 				LogPrint (eLogDebug, "I2CP: Session ", GetSessionID (), " created");
 				m_Destination->Start ();
 				SendSessionStatusMessage (eI2CPSessionStatusCreated); // created
@@ -2492,31 +2499,134 @@ namespace client
 		SendI2CPMessage (I2CP_BANDWIDTH_LIMITS_MESSAGE, limits, 64);
 	}
 
+	// One reservation follows the frame from the producer through
+	// executor handoff and any wait for RECEIVE BEGIN. Destruction also
+	// refunds failed posts and discarded executor work.
+	struct I2CPSession::Incoming
+	{
+		std::weak_ptr<I2CPSession> owner;
+		std::shared_ptr<i2p::stream::SendBuffer> frame;
+		std::optional<boost::asio::steady_timer> timer;
+		std::chrono::steady_clock::time_point expires = std::chrono::steady_clock::now () + I2CP_RECEIVE_LIFETIME;
+		uint32_t id = 0;
+		size_t bytes = 0;
+
+		~Incoming ()
+		{
+			if (auto session = owner.lock ())
+			{
+				session->m_IncomingBytes.fetch_sub (bytes);
+				session->m_IncomingCount.fetch_sub (1);
+			}
+		}
+	};
+
 	void I2CPSession::SendMessagePayloadMessage (const uint8_t * payload, size_t len)
 	{
 		auto authority = LockOwner ();
-		if (m_Terminated.load () || !m_OwnerAuthority->owner || m_Owner.IsStopping ()) return;
-		// we don't use SendI2CPMessage to eliminate additional copy
-		auto sendBuf = CreateI2CPMessageFrame (I2CP_MESSAGE_PAYLOAD_MESSAGE, payload, len, 10);
-		if (!sendBuf)
+		const auto sessionID = GetSessionID ();
+		if (m_Terminated.load () || !m_OwnerAuthority->owner || m_Owner.IsStopping () || sessionID == 0xFFFF
+			|| (!payload && len) || len > I2CP_MAX_MESSAGE_LENGTH - I2CP_HEADER_SIZE - 10)
+			return;
+
+		auto record = std::make_shared<Incoming> ();
+		if (m_IncomingCount.fetch_add (1) >= I2CP_MAX_RECEIVE_RECORDS)
 		{
-			LogPrint (eLogError, "I2CP: Invalid outbound payload, ", len, " bytes");
+			m_IncomingCount.fetch_sub (1);
+			++m_ReceiveDrops;
 			return;
 		}
-		const size_t l = sendBuf->len;
-		uint8_t * buf = sendBuf->buf;
-		htobe16buf (buf + I2CP_HEADER_SIZE, m_SessionID.load ());
-		htobe32buf (buf + I2CP_HEADER_SIZE + 2, m_MessageID.fetch_add (1));
-		htobe32buf (buf + I2CP_HEADER_SIZE + 6, static_cast<uint32_t> (len));
+		record->owner = weak_from_this ();
+		record->bytes = I2CP_HEADER_SIZE + 10 + len;
+		if (m_IncomingBytes.fetch_add (record->bytes) > I2CP_MAX_RECEIVE_BYTES - record->bytes)
+		{
+			++m_ReceiveDrops;
+			return;
+		}
+		record->frame = CreateI2CPMessageFrame (I2CP_MESSAGE_PAYLOAD_MESSAGE, payload, len, 10);
+		if (!record->frame) return;
+		record->id = m_MessageID.fetch_add (1);
+		auto body = record->frame->buf + I2CP_HEADER_SIZE;
+		htobe16buf (body, sessionID);
+		htobe32buf (body + 2, record->id);
+		htobe32buf (body + 6, static_cast<uint32_t> (len));
 
 		if (m_Owner.IsInServiceThread ())
-			QueueI2CPMessage (std::move (sendBuf), l, false);
+			DeliverIncoming (record);
 		else
+			boost::asio::post (m_Owner.GetService (), [record]
+				{ if (auto session = record->owner.lock ()) session->DeliverIncoming (record); });
+	}
+
+	void I2CPSession::DeliverIncoming (const std::shared_ptr<Incoming> & record)
+	{
+		if (m_Terminated.load () || IsOwnerStopping () || m_CloseAfterFlush.load ()
+			|| record->expires <= std::chrono::steady_clock::now ())
+			return;
+		if (m_FastReceive.load ())
 		{
-			auto s = shared_from_this ();
-			boost::asio::post (m_Owner.GetService (), [s, sendBuf = std::move (sendBuf), l] () mutable
-				{ s->QueueI2CPMessage (std::move (sendBuf), l, false); });
+			if (!QueueI2CPMessage (std::move (record->frame), record->bytes, false)) ++m_ReceiveDrops;
+			return;
 		}
+
+		// MessageReceivedJob.messageAvailable uses the payload size
+		// without its framing and a fixed nonce of one.
+		uint8_t status[15] {};
+		memcpy (status, record->frame->buf + I2CP_HEADER_SIZE, 6);
+		status[6] = eI2CPMessageStatusAvailable;
+		memcpy (status + 7, record->frame->buf + I2CP_HEADER_SIZE + 6, 4);
+		htobe32buf (status + 11, 1);
+		auto notification = CreateI2CPMessageFrame (I2CP_MESSAGE_STATUS_MESSAGE, status, sizeof (status));
+		if (!notification) return;
+		record->timer.emplace (*m_ExecutorAuthority);
+		record->timer->expires_at (record->expires);
+		record->timer->async_wait ([weak = std::weak_ptr<Incoming> (record)] (const boost::system::error_code & ec)
+			{
+				if (ec) return;
+				auto current = weak.lock ();
+				if (!current) return;
+				if (auto session = current->owner.lock ())
+				{
+					auto & pending = session->m_Incoming;
+					auto it = pending.find (current->id);
+					if (it != pending.end () && it->second == current) pending.erase (it);
+				}
+			});
+		auto [it, inserted] = m_Incoming.emplace (record->id, record);
+		if (!inserted) return;
+		try
+		{
+			if (QueueI2CPMessage (std::move (notification), I2CP_HEADER_SIZE + sizeof (status), false)) return;
+			++m_ReceiveDrops;
+		}
+		catch (...)
+		{
+			m_Incoming.erase (it);
+			throw;
+		}
+		m_Incoming.erase (it);
+	}
+
+	void I2CPSession::FinishIncoming (const uint8_t * buf, size_t len, bool deliver)
+	{
+		if (!buf || len != 6 || bufbe16toh (buf) != GetSessionID ()) return;
+		// Consume once. END can discard an unclaimed message. After
+		// BEGIN the queue owns its bytes and END is idempotent.
+		auto node = m_Incoming.extract (bufbe32toh (buf + 2));
+		if (node.empty () || !deliver) return;
+		auto & record = node.mapped ();
+		if (record->expires <= std::chrono::steady_clock::now ()) return;
+		if (!QueueI2CPMessage (std::move (record->frame), record->bytes, false)) ++m_ReceiveDrops;
+	}
+
+	void I2CPSession::ReceiveBeginMessageHandler (const uint8_t * buf, size_t len)
+	{
+		FinishIncoming (buf, len, true);
+	}
+
+	void I2CPSession::ReceiveEndMessageHandler (const uint8_t * buf, size_t len)
+	{
+		FinishIncoming (buf, len, false);
 	}
 
 	I2CPServer::I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread)
@@ -2536,6 +2646,8 @@ namespace client
 		m_MessagesHandlers[I2CP_CREATE_LEASESET_MESSAGE] = &I2CPSession::CreateLeaseSetMessageHandler;
 		m_MessagesHandlers[I2CP_CREATE_LEASESET2_MESSAGE] = &I2CPSession::CreateLeaseSet2MessageHandler;
 		m_MessagesHandlers[I2CP_SEND_MESSAGE_MESSAGE] = &I2CPSession::SendMessageMessageHandler;
+		m_MessagesHandlers[I2CP_RECEIVE_BEGIN_MESSAGE] = &I2CPSession::ReceiveBeginMessageHandler;
+		m_MessagesHandlers[I2CP_RECEIVE_END_MESSAGE] = &I2CPSession::ReceiveEndMessageHandler;
 		m_MessagesHandlers[I2CP_SEND_MESSAGE_EXPIRES_MESSAGE] = &I2CPSession::SendMessageExpiresMessageHandler;
 		m_MessagesHandlers[I2CP_HOST_LOOKUP_MESSAGE] = &I2CPSession::HostLookupMessageHandler;
 		m_MessagesHandlers[I2CP_DEST_LOOKUP_MESSAGE] = &I2CPSession::DestLookupMessageHandler;
