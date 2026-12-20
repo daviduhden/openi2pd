@@ -2204,3 +2204,13 @@ file must emit its own arming marker before a clean result is accepted.
 
 The provider versions above leave OpenSSL 3.0.2, the OpenSSL 4.0.x
 series and LibreSSL 4.0 unverified by this batch.
+
+## Perl quality on ed775217
+
+[Validation job 156434380100](https://github.com/daviduhden/openi2pd/actions/runs/50696176601/job/156434380100)
+on Linux at `ed775217f2dfea7fa13151f92b79c971a3f29aec` passed Test::More
+(8 files, 1642 tests). Artifact 17394557240 records one Perl::Critic
+finding at `tools/scripts/check-workflows.pl:231`. The OpenBSD copyback
+routine combined VM, phase dependencies and uploads, scoring 21 for
+complexity. Extracted dependent phases and extended the gate deletion
+regression to the main suite. Pending manual CI.

@@ -849,6 +849,7 @@ sub openbsd_workflow_fixtures {
         'OpenBSD upload diagnostic is independent of command capture' );
 
     for my $entry (
+        [ 'Run OpenBSD test suite', 'build_openbsd' ],
         [ 'Run OpenBSD non-root credential checks', 'provision_credentials' ],
         [
             'Run OpenBSD privileged credential drop check',

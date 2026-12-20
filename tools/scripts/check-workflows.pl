@@ -228,6 +228,60 @@ sub indented_named_step {
     return $block;
 }
 
+sub openbsd_dependent_step_errors {
+    my ( $without_comments, $file ) = @_;
+    my @violations;
+    my @openbsd_steps = (
+        [
+            'Run OpenBSD test suite',        'build_openbsd',
+            'ctest --test-dir build-output', 'ctest-openbsd.xml'
+        ],
+        [
+            'Provision OpenBSD credential fixture account',
+            'build_openbsd',
+            'id: provision_credentials',
+            'useradd -d /var/empty'
+        ],
+        [
+            'Run OpenBSD non-root credential checks',
+            'provision_credentials',
+            'su -s /bin/sh openi2pd-ci',
+            'ctest-openbsd-credentials.xml'
+        ],
+        [
+            'Run OpenBSD privileged credential drop check',
+            'provision_credentials',
+            '--verify-privileged-drop',
+            'ctest-openbsd-credential-drop.xml'
+        ],
+        [
+            'Build with the OpenBSD POSIX Make front end',
+            'build_openbsd',
+            'case "$STRICT_WARNINGS" in',
+            'ON|OFF) ;;',
+            'make BUILD_DIR=build-make',
+            '-DI2PD_WARNINGS_AS_ERRORS=$STRICT_WARNINGS',
+            'router > build-make.log 2>&1',
+            'exit "$make_status"',
+            'test -x build-make/i2pd'
+        ]
+    );
+    for my $step_contract (@openbsd_steps) {
+        my ( $name, $dependency, @required ) = @{$step_contract};
+        my $step = openbsd_step( $without_comments, $name );
+        my $condition =
+            'if: ${{ !cancelled() && steps.'
+          . $dependency
+          . ".outcome == 'success' }}";
+        for my $required ( $condition, 'shell: openbsd {0}', @required ) {
+            push @violations,
+              "$file: OpenBSD failure copyback missing: $name / $required"
+              if !defined $step || index( $step, $required ) < 0;
+        }
+    }
+    return @violations;
+}
+
 sub openbsd_copyback_errors {
     my ($text) = @_;
     my @violations;
@@ -280,54 +334,7 @@ sub openbsd_copyback_errors {
     push @violations,
       "$file: OpenBSD build must not interpolate inputs directly in run"
       if defined $build && $build =~ /\$\{\{[ \t]*inputs\./x;
-    my @openbsd_steps = (
-        [
-            'Run OpenBSD test suite',        'build_openbsd',
-            'ctest --test-dir build-output', 'ctest-openbsd.xml'
-        ],
-        [
-            'Provision OpenBSD credential fixture account',
-            'build_openbsd',
-            'id: provision_credentials',
-            'useradd -d /var/empty'
-        ],
-        [
-            'Run OpenBSD non-root credential checks',
-            'provision_credentials',
-            'su -s /bin/sh openi2pd-ci',
-            'ctest-openbsd-credentials.xml'
-        ],
-        [
-            'Run OpenBSD privileged credential drop check',
-            'provision_credentials',
-            '--verify-privileged-drop',
-            'ctest-openbsd-credential-drop.xml'
-        ],
-        [
-            'Build with the OpenBSD POSIX Make front end',
-            'build_openbsd',
-            'case "$STRICT_WARNINGS" in',
-            'ON|OFF) ;;',
-            'make BUILD_DIR=build-make',
-            '-DI2PD_WARNINGS_AS_ERRORS=$STRICT_WARNINGS',
-            'router > build-make.log 2>&1',
-            'exit "$make_status"',
-            'test -x build-make/i2pd'
-        ]
-    );
-    for my $step_contract (@openbsd_steps) {
-        my ( $name, $dependency, @required ) = @{$step_contract};
-        my $step = openbsd_step( $without_comments, $name );
-        my $condition =
-            'if: ${{ !cancelled() && steps.'
-          . $dependency
-          . ".outcome == 'success' }}";
-        for my $required ( $condition, 'shell: openbsd {0}', @required ) {
-            push @violations,
-              "$file: OpenBSD failure copyback missing: $name / $required"
-              if !defined $step || index( $step, $required ) < 0;
-        }
-    }
+    push @violations, openbsd_dependent_step_errors( $without_comments, $file );
     my $make_step = openbsd_step( $without_comments,
         'Build with the OpenBSD POSIX Make front end' );
     push @violations,

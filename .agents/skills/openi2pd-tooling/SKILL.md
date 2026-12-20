@@ -122,6 +122,11 @@ a TUI client.
 
 ## Known issues and decisions
 
+- Check OpenBSD dependent phases independently of VM setup and artifact
+  upload. Removing one success gate must name that step even when
+  its siblings use the same condition. Keep phase checks separate to
+  preserve the Perl::Critic complexity budget.
+
 A negative CLI case must check the documented exit code. When a CMake
 driver captures stderr, scan it with the shared sanitizer report patterns
 before accepting the result. Report only the operation and failure type
