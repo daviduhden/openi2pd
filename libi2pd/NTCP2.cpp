@@ -17,11 +17,14 @@
 #include <openssl/sha.h>
 #include <openssl/hmac.h>
 #include <stdlib.h>
+#include <algorithm>
 #include <exception>
+#include <utility>
 #include <vector>
 #include <chrono>
 #include <limits>
 #include <cstring>
+#include "Config.h"
 #include "Log.h"
 #include "I2PEndian.h"
 #include "Crypto.h"
@@ -2541,11 +2544,18 @@ namespace transport
 		Stop ();
 	}
 
+	void NTCP2Server::SetSessionLimit (int limit) noexcept
+	{
+		m_SessionLimit.store (static_cast<size_t> (std::clamp (limit, 1, 8192)), std::memory_order_relaxed);
+	}
+
 	void NTCP2Server::Start ()
 	{
 		m_EstablisherService.Start ();
 		if (!IsRunning ())
 		{
+			int limit;
+			if (i2p::config::GetOption ("ntcp2.maxsessions", limit)) SetSessionLimit (limit);
 			StartIOService ();
 			if (UsingProxy ())
 			{
@@ -2667,6 +2677,7 @@ namespace transport
 							for (auto & it : ntcpSessions) it.second->Terminate ();
 							for (auto & it : pendingSessions) it.second->Terminate ();
 							m_NTCP2Sessions.clear ();
+							m_Occupied.store (0, std::memory_order_relaxed);
 							m_PendingIncomingSessions.clear ();
 						}))
 					.get ();
@@ -2681,6 +2692,7 @@ namespace transport
 		else
 		{
 			m_NTCP2Sessions.clear ();
+			m_Occupied.store (0, std::memory_order_relaxed);
 			m_PendingIncomingSessions.clear ();
 		}
 		{
@@ -2731,42 +2743,66 @@ namespace transport
 	bool NTCP2Server::AddNTCP2Session (std::shared_ptr<NTCP2Session> session, bool incoming)
 	{
 		if (!session || !m_IsReady || session->IsTerminated ()) return false;
-		if (incoming)
+		std::shared_ptr<NTCP2Session> replaced;
+		if (!RegisterSession (session, incoming, replaced))
 		{
-			// A delayed handshake completion must not release a newer
-			// session's admission slot for the same source prefix.
-			const auto key = NTCP2AdmissionAddress (session->GetRemoteEndpoint ().address ());
-			auto pending = m_PendingIncomingSessions.find (key);
-			if (pending != m_PendingIncomingSessions.end () && pending->second == session)
-				m_PendingIncomingSessions.erase (pending);
-		}
-		if (!session->GetRemoteIdentity ())
-		{
-			LogPrint (eLogWarning, "NTCP2: Unknown identity for ", session->GetRemoteEndpoint ());
 			session->Terminate ();
 			return false;
 		}
-		auto & ident = session->GetRemoteIdentity ()->GetIdentHash ();
+		if (replaced)
+		{
+			// Publish before callbacks. Removal by the displaced session
+			// compares the map owner and cannot revoke its successor.
+			try
+			{
+				replaced->MoveSendQueue (session);
+			}
+			catch (...)
+			{
+				replaced->Terminate ();
+				session->Terminate ();
+				throw;
+			}
+			replaced->Terminate ();
+		}
+		return true;
+	}
+
+	bool NTCP2Server::RegisterSession (
+		const std::shared_ptr<NTCP2Session> & session, bool incoming, std::shared_ptr<NTCP2Session> & replaced)
+	{
+		auto identity = session->GetRemoteIdentity ();
+		if (!identity) return false;
+		auto pending = m_PendingIncomingSessions.end ();
+		if (incoming)
+		{
+			const auto key = NTCP2AdmissionAddress (session->GetRemoteEndpoint ().address ());
+			pending = m_PendingIncomingSessions.find (key);
+			if (!(pending != m_PendingIncomingSessions.end () && pending->second == session)) return false;
+		}
+		const auto & ident = identity->GetIdentHash ();
 		auto it = m_NTCP2Sessions.find (ident);
 		if (it != m_NTCP2Sessions.end ())
 		{
-			LogPrint (eLogWarning, "NTCP2: Session with ", ident.ToBase64 (), " already exists. ",
-				incoming ? "Replaced" : "Dropped");
-			if (incoming)
+			if (it->second == session) return true;
+			if (!incoming) return false;
+			replaced = std::exchange (it->second, session);
+		}
+		else
+		{
+			// New identities, including proxy attempts, share one hard
+			// ceiling. Reserve the last 5% for locally initiated dials.
+			const auto limit = m_SessionLimit.load (std::memory_order_relaxed);
+			const auto ceiling = incoming ? limit - limit / 20 : limit;
+			if (m_NTCP2Sessions.size () >= ceiling)
 			{
-				// replace by new session
-				auto s = it->second;
-				s->MoveSendQueue (session);
-				m_NTCP2Sessions.erase (it);
-				s->Terminate ();
-			}
-			else
-			{
-				session->Terminate ();
+				m_Refused.fetch_add (1, std::memory_order_relaxed);
 				return false;
 			}
+			m_NTCP2Sessions.emplace (ident, session);
+			m_Occupied.store (m_NTCP2Sessions.size (), std::memory_order_relaxed);
 		}
-		m_NTCP2Sessions.emplace (ident, session);
+		if (incoming) m_PendingIncomingSessions.erase (pending);
 		return true;
 	}
 
@@ -2783,10 +2819,14 @@ namespace transport
 			if (pending != m_PendingIncomingSessions.end () && pending->second == session)
 				m_PendingIncomingSessions.erase (pending);
 		}
-		if (session->GetRemoteIdentity ())
+		if (auto identity = session->GetRemoteIdentity ())
 		{
-			auto it = m_NTCP2Sessions.find (session->GetRemoteIdentity ()->GetIdentHash ());
-			if (it != m_NTCP2Sessions.end () && it->second == session) m_NTCP2Sessions.erase (it);
+			auto it = m_NTCP2Sessions.find (identity->GetIdentHash ());
+			if (it != m_NTCP2Sessions.end () && it->second == session)
+			{
+				m_NTCP2Sessions.erase (it);
+				m_Occupied.store (m_NTCP2Sessions.size (), std::memory_order_relaxed);
+			}
 		}
 	}
 
@@ -3008,10 +3048,10 @@ namespace transport
 				++it;
 				if (session->IsEstablished () || session->IsTerminationTimeoutExpired (ts) || session->IsTerminated ())
 				{
-					// Terminate() may remove the pending entry itself, so erase
-					// by key here instead of using an iterator it invalidated.
-					session->Terminate ();
+					// Release the selected prefix before callbacks. A newly
+					// admitted successor must keep its own reservation.
 					m_PendingIncomingSessions.erase (address);
+					session->Terminate ();
 				}
 			}
 			ScheduleTermination ();

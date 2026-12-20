@@ -105,6 +105,7 @@ ntcp2.enabled                          | Enable NTCP2 (default: true)
 ntcp2.published                        | Enable incoming NTCP2 connections (default: true)
 ntcp2.port                             | Port to listen for incoming NTCP2 connections (default: auto - port from general section)
 ntcp2.addressv6                        | External IPv6 for incoming connections
+ntcp2.maxsessions                      | Limit on NTCP2 peer identities, including direct and proxied outbound attempts (default 1024, clamped to 1–8192 at startup). The last 5% of slots, rounded down, admit only new outbound identities. An authenticated inbound replacement reuses its identity's slot. Pending incoming handshakes have a separate limit of 512 source prefixes.
 ntcp2.proxy                            | Specify proxy server for NTCP2. Should be http://address:port or socks://address:port
 ntcp2.version                          | Protocol version. 2 - standard crypto, 3 - ML-KEM-512, 4 - ML-KEM-768, 5 - ML-KEM-1024 (default: 4 with post-quantum support and 2 without post-quantum support) 
 

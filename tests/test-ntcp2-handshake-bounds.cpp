@@ -17,10 +17,74 @@
 #include <vector>
 
 #include "I2PEndian.h"
+#include "Identity.h"
 #include "NTCP2.h"
 
 namespace i2p::transport
 {
+// Isolate the service-thread registry from global transport callbacks.
+struct NTCP2AdmissionTestAccess
+{
+	static void Check ()
+	{
+		NTCP2Server server;
+		assert (server.GetSessionUsage ().limit == 1024);
+		server.SetSessionLimit (-1);
+		assert (server.GetSessionUsage ().limit == 1);
+		server.SetSessionLimit (9000);
+		assert (server.GetSessionUsage ().limit == 8192);
+		server.SetSessionLimit (20);
+		const auto address = boost::asio::ip::make_address ("192.0.2.1");
+		auto makeSession = [&server, address] ()
+		{
+			auto session = std::make_shared<NTCP2Session> (server);
+			auto keys = data::PrivateKeys::CreateRandomKeys (
+				data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			session->SetRemoteIdentity (keys.GetPublic ());
+			session->SetRemoteEndpoint ({ address, 12345 });
+			return session;
+		};
+		std::shared_ptr<NTCP2Session> replaced;
+		for (int i = 0; i < 19; ++i)
+		{
+			auto peer = makeSession ();
+			assert (server.m_PendingIncomingSessions.emplace (address, peer).second);
+			assert (server.RegisterSession (peer, true, replaced));
+			assert (!replaced && server.m_PendingIncomingSessions.empty ());
+		}
+		auto refused = makeSession ();
+		assert (server.m_PendingIncomingSessions.emplace (address, refused).second);
+		assert (!server.RegisterSession (refused, true, replaced));
+		server.RemoveNTCP2Session (refused);
+		assert (server.GetSessionUsage ().occupied == 19);
+		auto outbound = makeSession ();
+		assert (server.RegisterSession (outbound, false, replaced));
+		assert (!server.RegisterSession (refused, false, replaced));
+		assert (server.GetSessionUsage ().refused == 2);
+
+		// An outgoing duplicate cannot evict the current identity. An
+		// authenticated replacement needs its own live source slot.
+		auto successor = std::make_shared<NTCP2Session> (server);
+		auto identity = outbound->GetRemoteIdentity ();
+		successor->SetRemoteIdentity (identity);
+		successor->SetRemoteEndpoint ({ address, 12346 });
+		assert (!server.RegisterSession (successor, false, replaced));
+		assert (server.m_PendingIncomingSessions.emplace (address, successor).second);
+		assert (!server.RegisterSession (refused, true, replaced));
+		server.RemoveNTCP2Session (refused);
+		assert (server.RegisterSession (successor, true, replaced));
+		assert (replaced == outbound);
+		server.RemoveNTCP2Session (outbound);
+		assert (server.FindNTCP2Session (identity->GetIdentHash ()) == successor);
+		assert (server.GetSessionUsage ().occupied == 20);
+		assert (server.GetSessionUsage ().refused == 2);
+		server.RemoveNTCP2Session (successor);
+		assert (server.RegisterSession (refused, false, replaced));
+		server.Stop ();
+		assert (server.GetSessionUsage ().occupied == 0);
+	}
+};
+
 struct NTCP2InitialReadTestAccess
 {
 	static uint64_t Arm (NTCP2Session & session)
@@ -126,6 +190,7 @@ void TestInitialReadDeadlineLifetime ()
 int main ()
 {
 	TestAdmissionPrefixes ();
+	i2p::transport::NTCP2AdmissionTestAccess::Check ();
 	TestInitialReadDeadlineLifetime ();
 	// spec/ntcp2-hybrid Maximum Padding: message 1 (SessionRequest).
 	static_assert (i2p::transport::NTCP2GetMaxHandshakePadding (2, false) == 880);

@@ -428,12 +428,14 @@ namespace config
 			"exploratory.outbound.quantity", value<int> ()->default_value (3), "Exploratory outbound tunnels quantity");
 
 		options_description ntcp2 ("NTCP2 Options");
-		ntcp2.add_options () (
-			"ntcp2.enabled", value<bool> ()->default_value (true), "Enable NTCP2 (default: enabled)") (
-			"ntcp2.published", value<bool> ()->default_value (true), "Publish NTCP2 (default: enabled)") ("ntcp2.port",
-			value<uint16_t> ()->default_value (0), "Port to listen for incoming NTCP2 connections (default: auto)") (
-			"ntcp2.addressv6", value<std::string> ()->default_value ("::"), "Address to publish NTCP2 with") (
-			"ntcp2.proxy", value<std::string> ()->default_value (""), "Proxy URL for NTCP2 transport")
+		ntcp2.add_options () ("ntcp2.enabled", value<bool> ()->default_value (true),
+			"Enable NTCP2 (default: enabled)") ("ntcp2.published", value<bool> ()->default_value (true),
+			"Publish NTCP2 (default: enabled)") ("ntcp2.port", value<uint16_t> ()->default_value (0),
+			"Port to listen for incoming NTCP2 connections (default: auto)") ("ntcp2.addressv6",
+			value<std::string> ()->default_value ("::"),
+			"Address to publish NTCP2 with") ("ntcp2.proxy", value<std::string> ()->default_value (""),
+			"Proxy URL for NTCP2 transport") ("ntcp2.maxsessions", value<int> ()->default_value (1024),
+			"Maximum NTCP2 peer identities, including outbound attempts (1-8192, default: 1024)")
 #if OPENSSL_PQ
 			("ntcp2.version", value<int> ()->default_value (4),
 				"Protocol version. 2 - standard, 3,4,5 - post quantum (default: 4)")

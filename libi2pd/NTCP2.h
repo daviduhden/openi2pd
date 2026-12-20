@@ -61,6 +61,16 @@ namespace transport
 	// per IPv4 address or IPv6 /64 is enforced by the admission map.
 	const size_t NTCP2_MAX_PENDING_INCOMING_SESSIONS = 512;
 
+	/// Aggregate diagnostics without access to the peer registry.
+	/// Occupancy includes outbound connection attempts. The refusal
+	/// count covers capacity only and is cumulative for this server.
+	struct NTCP2SessionUsage
+	{
+		size_t occupied;
+		size_t limit;
+		uint64_t refused;
+	};
+
 	/// Canonical pending-handshake key: IPv4 /32 or IPv6 /64.
 	/// Mapped IPv4 shares its native IPv4 key; IPv6 scope IDs do not
 	/// grant extra slots. This is admission policy, not a wire address.
@@ -585,6 +595,16 @@ namespace transport
 		bool AEADChaCha20Poly1305Decrypt (const uint8_t * msg, size_t msgLen, const uint8_t * ad, size_t adLen,
 			const uint8_t * key, const uint8_t * nonce, uint8_t * buf, size_t len);
 
+		/// Thread-safe samples. Fields may reflect adjacent events.
+		NTCP2SessionUsage GetSessionUsage () const noexcept
+		{
+			return { m_Occupied.load (std::memory_order_relaxed), m_SessionLimit.load (std::memory_order_relaxed),
+				m_Refused.load (std::memory_order_relaxed) };
+		}
+
+		/// Admit on the service thread. An incoming session must own
+		/// its pending slot. Only it can replace an existing identity.
+		/// A capacity refusal terminates the candidate.
 		bool AddNTCP2Session (std::shared_ptr<NTCP2Session> session, bool incoming = false);
 		void RemoveNTCP2Session (std::shared_ptr<NTCP2Session> session);
 		std::shared_ptr<NTCP2Session> FindNTCP2Session (const i2p::data::IdentHash & ident);
@@ -623,7 +643,15 @@ namespace transport
 		void HandleTerminationTimer (const boost::system::error_code & ecode);
 
 	private:
+		friend struct NTCP2AdmissionTestAccess;
+		void SetSessionLimit (int limit) noexcept;
+		bool RegisterSession (
+			const std::shared_ptr<NTCP2Session> & session, bool incoming, std::shared_ptr<NTCP2Session> & replaced);
+
 		boost::asio::steady_timer m_TerminationTimer;
+		// Only the map size counts against the configured limit.
+		std::atomic<size_t> m_Occupied { 0 }, m_SessionLimit { 1024 };
+		std::atomic<uint64_t> m_Refused { 0 };
 		std::unique_ptr<boost::asio::ip::tcp::acceptor> m_NTCP2Acceptor, m_NTCP2V6Acceptor;
 		std::map<i2p::data::IdentHash, std::shared_ptr<NTCP2Session>> m_NTCP2Sessions;
 		// Canonical NTCP2AdmissionAddress keys; endpoint addresses stay intact.

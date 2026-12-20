@@ -117,6 +117,14 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+- NTCP2 admission uses the service-thread identity map as its only
+  slot ledger. Direct and proxy dials charge before connecting.
+  Incoming promotion must own the pending address slot and may replace
+  an existing identity even at capacity. Publish by exchanging owners
+  before moving queues or retiring the old socket. The aggregate
+  `GetSessionUsage()` samples are diagnostic only. Exercise a stale
+  removal after replacement in `test-ntcp2-handshake-bounds`.
+
 - Fixture conditionals have a type before comparison: int literals in
   `fault ? 1 : 0` can trigger MSVC C4389 against unsigned counters. Use
   unsigned literals for unsigned observations and std::size_t expectations
