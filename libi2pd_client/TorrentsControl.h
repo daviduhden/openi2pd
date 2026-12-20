@@ -168,6 +168,8 @@ namespace torrents
 		std::vector<TorrentFileInfo> files;
 		std::vector<TorrentPeerInfo> peerDetails;
 		std::vector<TorrentTrackerInfo> trackers;
+		// Whole payload verified, independent of file selection.
+		bool swarmSeed = false;
 	};
 
 	struct TorrentSessionInfo

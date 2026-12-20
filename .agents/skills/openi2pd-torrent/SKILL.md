@@ -534,6 +534,12 @@ A typed null completion and an allocation exception are separate paths.
   blocks. Likewise, local verification remains piece-bounded and DHT
   transaction IDs use `RAND_bytes`, not a weaker convenience RNG.
 
+- Keep DHT `announce_peer.seed`, the local rendezvous slot and tracker
+  completion on `Torrent::IsSwarmSeed()`. Exercise both the encoded
+  argument and a refreshed slot with `test-torrents-priorities`.
+  `get_peers.noseed` filters wanted sources by local selection and must
+  not become a whole-payload availability claim.
+
 - Tracker announces separate local selection from swarm accounting: `left` and
   `event=completed` come from `Torrent::GetAnnounceProgress ()` (whole torrent,
   completed only after full verification), while `IsComplete`/status/promotion

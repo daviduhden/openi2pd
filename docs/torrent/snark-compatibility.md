@@ -128,6 +128,18 @@ to the repository. “Present” means source exists and still requires manual C
 
 ## DHT changes in this revision
 
+PROP-201 (Implemented / static, Pending CI compilation, Pending CI tests)
+compares Java 2.14.1 at `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`,
+`TrackerClient.getPeersFromDHT`, `PeerCoordinator.completed` and
+`Storage.complete`. A DHT announcement and local rendezvous refresh use
+`Torrent::IsSwarmSeed()`, as do tracker completion and the control
+snapshot. The whole payload must be verified with no pending writes or
+torrent error. Local selection can reach seeding earlier. The outgoing
+`noseed` filter follows local demand independently. Previously sent
+announcements remain subject to peer refresh and expiry.
+`test-torrents-priorities` checks encoded arguments and local refresh,
+without sending datagrams. A live Java exchange is still pending.
+
 The DHT pass replaces integer tokens with opaque bytes, uses cryptographic
 randomness for generated tokens and transaction IDs, prevents transaction
 collisions from replacing pending requests, and validates reply NID/destination/

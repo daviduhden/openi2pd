@@ -1296,6 +1296,10 @@ namespace torrents
 		// event=completed; only the tracker view changes, never the local
 		// progress semantics.
 		AnnounceProgress GetAnnounceProgress () const;
+		/// Service-thread snapshot of whole-swarm payload availability.
+		/// Requires valid metadata and all pieces verified and stored.
+		/// Callers enforce privacy and lifecycle before publication.
+		bool IsSwarmSeed () const;
 		std::string GetHexStringInfoHash () const; // in url format
 		size_t GetNumPieces () const { return m_Pieces.size (); }
 		Piece & GetPiece (int index) { return m_Pieces[index]; }

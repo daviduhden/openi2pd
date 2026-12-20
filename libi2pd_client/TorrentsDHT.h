@@ -322,6 +322,15 @@ namespace torrents
 		// local=true reserves one slot for our own rendezvous identity even
 		// when remote announcers have filled the normal per-torrent cap.
 		bool AddPeer (const i2p::data::IdentHash & peer, bool seed = false, bool local = false);
+		/// Refresh our reserved slot on the service thread. Returns
+		/// true only on insertion, just like AddPeer.
+		bool AddLocalPeer (const i2p::data::IdentHash & peer, const Torrent & torrent)
+		{
+			return AddPeer (peer, torrent.IsSwarmSeed (), true);
+		}
+		/// Encode owned arguments for an admitted announce on the
+		/// service thread. The caller bounds the borrowed token.
+		static std::string AnnounceArguments (const NodeID & id, const Torrent & torrent, std::string_view token);
 		bool RemovePeer (const i2p::data::IdentHash & peer);
 		bool CleanUp (uint64_t ts); // return true if empty
 		bool HasPeers (bool noSeeds = false) const;

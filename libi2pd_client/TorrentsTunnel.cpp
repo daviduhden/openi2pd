@@ -1607,12 +1607,13 @@ namespace torrents
 
 			const auto total = torrent->GetLength ();
 			const auto wanted = torrent->GetSelectedWantedBytes ();
-			const auto left = torrent->GetLeft ();
 			const auto have = torrent->GetSelectedVerifiedBytes ();
+			const auto left = wanted > have ? wanted - have : 0;
 			info.totalSize = total;
 			info.wantedSize = wanted;
 			info.have = have;
 			info.privateTorrent = torrent->IsPrivate ();
+			info.swarmSeed = torrent->IsSwarmSeed ();
 			info.downloaded = torrent->GetDownloaded ();
 			info.uploaded = torrent->GetUploaded ();
 			info.downRate = torrent->GetDownloadRate ();

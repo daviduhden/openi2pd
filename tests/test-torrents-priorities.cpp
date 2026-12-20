@@ -18,6 +18,7 @@
 #include <string>
 #include <vector>
 #include "Torrents.h"
+#include "TorrentsDHT.h"
 #ifndef NO_TORRENTS
 int main ()
 {
@@ -28,6 +29,23 @@ int main ()
 	auto torrent = Torrent::CreateV1 ("selection", { { "a", 8192 }, { "b", 16384 }, { "c", 24576 }, { "empty", 0 } },
 		MIN_PIECE_LENGTH, { hash, hash, hash });
 	assert (torrent && torrent->GetFilePriorities () == std::vector<uint8_t> ({ 1, 1, 1, 1 }));
+	// Compare actual KRPC arguments with the local rendezvous entry.
+	// Reuse the slot to witness transitions in both directions.
+	DHTTorrent rendezvous;
+	i2p::data::IdentHash local { };
+	local.Fill (0);
+	const auto checkSeed = [&] (const Torrent & source, bool expected)
+	{
+		const auto encoded = DHTTorrent::AnnounceArguments (NodeID { }, source, "fixture");
+		const auto [fields, consumed] = ExtractDictionary (encoded);
+		assert (consumed == encoded.size () && fields.size () == 4);
+		assert (fields.at ("seed") == (expected ? "i1e" : "i0e"));
+		const bool inserted = rendezvous.AddLocalPeer (local, source);
+		assert (inserted || rendezvous.HasPeers ());
+		assert (rendezvous.HasPeers (true) == !expected);
+		assert (source.GetAnnounceProgress ().completed == expected);
+	};
+	checkSeed (Torrent (torrent->GetInfoHash ()), false);
 	assert (torrent->GetSelectedWantedBytes () == 49152 && !torrent->IsSelectedComplete ());
 	assert (!torrent->SetFilePriority (10, 1) && !torrent->SetFilePriority (0, 3));
 	assert (torrent->GetFilePriority (10) == -1);
@@ -66,6 +84,7 @@ int main ()
 	assert (torrent->IsFileComplete (1));
 	torrent->SetSelectedComplete ();
 	assert (torrent->IsComplete () && torrent->GetStatus () == eTorrentStatusSeeding);
+	checkSeed (*torrent, false);
 	assert (!torrent->AreAllPiecesVerified () && torrent->GetFullLeft () == 16384);
 	assert (!torrent->GetPiece (2).IsComplete () && !torrent->GetPiece (2).IsVerified ());
 	// A boundary piece includes skipped bytes and must retain both
@@ -98,6 +117,17 @@ int main ()
 	auto finished = torrent->GetAnnounceProgress ();
 	assert (finished.left == 0 && finished.completed);
 	assert (torrent->GetLeft () == 0);
+	checkSeed (*torrent, true);
+	torrent->GetPiece (2).SetIsSaving (true);
+	checkSeed (*torrent, false);
+	torrent->GetPiece (2).SetIsSaving (false);
+	checkSeed (*torrent, true);
+	torrent->SetError (eTorrentErrorFilesystem);
+	checkSeed (*torrent, false);
+	torrent->SetError (eTorrentErrorNoError);
+	checkSeed (*torrent, true);
+	torrent->InvalidatePiece (2);
+	checkSeed (*torrent, false);
 
 	// --- status wire tokens ------
 	// ------------------------------------------- The token table is the

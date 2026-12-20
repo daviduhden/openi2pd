@@ -2856,8 +2856,13 @@ namespace torrents
 		// seeding locally. A torrent without metadata has no pieces and is
 		// never "completed" here; once the metadata is parsed a zero-length
 		// payload is still rejected earlier.
-		progress.completed = !m_Pieces.empty () && IsValid () && AreAllPiecesVerified ();
+		progress.completed = IsSwarmSeed ();
 		return progress;
+	}
+
+	bool Torrent::IsSwarmSeed () const
+	{
+		return IsValid () && AreAllPiecesVerified () && GetError () == eTorrentErrorNoError;
 	}
 
 	int TrackerSchedule::AdvertisedInterval (int64_t intervalSeconds)
@@ -3319,7 +3324,7 @@ namespace torrents
 	bool Torrent::AreAllPiecesVerified () const
 	{
 		for (const auto & it : m_Pieces)
-			if (!it.IsComplete () || !it.IsVerified () || it.IsSaving ()) return false;
+			if (!it.IncludeInBitfield (BitfieldUse::Advertise)) return false;
 		return !m_Pieces.empty ();
 	}
 

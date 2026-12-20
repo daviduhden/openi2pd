@@ -1807,6 +1807,8 @@ namespace torrents
 	{
 		if (!info || !info->torrent || info->torrent->IsPrivate () || info->torrent->IsStopped ()) return;
 		const auto & infoHash = info->torrent->GetInfoHash ();
+		// noseed filters sources for our selected files. It makes
+		// no claim about what we can supply to others.
 		SendQueryMsg (eKRPCQueryGetPeers,
 			CreateDictionary (
 				{ { "id", CreateByteString (std::string_view ((const char *)m_NodeID.data (), m_NodeID.size ())) },
@@ -1919,19 +1921,22 @@ namespace torrents
 			transactionID, toIdent, toPort);
 	}
 
+	std::string DHTTorrent::AnnounceArguments (const NodeID & id, const Torrent & torrent, std::string_view token)
+	{
+		const auto & hash = torrent.GetInfoHash ();
+		return CreateDictionary (
+			{ { "id", CreateByteString ({ reinterpret_cast<const char *> (id.data ()), id.size () }) },
+				{ "seed", CreateInteger (torrent.IsSwarmSeed () ? 1 : 0) },
+				{ "info_hash", CreateByteString ({ reinterpret_cast<const char *> (hash.data ()), hash.size () }) },
+				{ "token", CreateByteString (token) } });
+	}
+
 	void TorrentsDHT::SendAnnouncePeerQuery (
 		std::shared_ptr<RequestInfo> info, GetPeersToken token, const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
 		if (!info || !info->torrent || info->torrent->IsPrivate () || info->torrent->IsStopped () || token.size () > 64)
 			return;
-		auto infoHash = info->torrent->GetInfoHash ();
-		SendQueryMsg (eKRPCQueryAnnouncePeer,
-			CreateDictionary (
-				{ { "id", CreateByteString (std::string_view ((const char *)m_NodeID.data (), m_NodeID.size ())) },
-					{ "seed", CreateInteger (info->torrent->IsComplete () ? 1 : 0) },
-					{ "info_hash",
-						CreateByteString (std::string_view ((const char *)infoHash.data (), infoHash.size ())) },
-					{ "token", CreateByteString (token) } }),
+		SendQueryMsg (eKRPCQueryAnnouncePeer, DHTTorrent::AnnounceArguments (m_NodeID, *info->torrent, token),
 			toIdent, toPort, true, info); // raw
 	}
 
@@ -2378,11 +2383,9 @@ namespace torrents
 					LogPrint (eLogDebug, "TorrentsDHT: ", peers.size (), " rendezvous peers received");
 					m_Tunnel.ConnectToNewPeers (torrent, peers, ePeerConnectionOriginDHT);
 				}
-				// Mark ourselves as a seed when complete so a later noseed
-				// query does not receive a leecher-only result. Reserve one
-				// slot so a full remote peer map cannot suppress the
-				// rendezvous announcement.
-				if (!it->second->AddPeer (dest->GetIdentHash (), torrent->IsComplete (), true))
+				// Refresh our reserved slot with the same seed flag
+				// that remote nodes receive in announce_peer.
+				if (!it->second->AddLocalPeer (dest->GetIdentHash (), *torrent))
 					LogPrint (eLogDebug, "TorrentsDHT: Rendezvous peer was refreshed or the map is full");
 			}
 		}
