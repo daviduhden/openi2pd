@@ -18,6 +18,8 @@
 #include <string_view>
 #include <memory>
 #include <atomic>
+#include <array>
+#include <bitset>
 #include <chrono>
 #include <mutex>
 #include <thread>
@@ -65,6 +67,8 @@ namespace client
 	const size_t I2CP_MAX_CONNECTIONS_LIMIT = 2048;
 	const size_t I2CP_MAX_SESSIONS_DEFAULT = 512;
 	const size_t I2CP_MAX_SESSIONS_LIMIT = 4096;
+	// ClientConnectionRunner admits a primary plus four subsessions.
+	inline constexpr size_t I2CP_MAX_SUBSESSIONS = 4;
 
 	// Pure, socket-free admission policy. A configuration value of 0 means
 	// "use the default"; anything above the hard limit is clamped. Pinned
@@ -287,7 +291,8 @@ namespace client
 		eI2CPSessionStatusCreated = 1,
 		eI2CPSessionStatusUpdated = 2,
 		eI2CPSessionStatusInvalid = 3,
-		eI2CPSessionStatusRefused = 4
+		eI2CPSessionStatusRefused = 4,
+		eI2CPSessionStatusDuplicate = 5
 	};
 
 	// params
@@ -456,7 +461,13 @@ namespace client
 		// has been checked for collisions. The identifier is never assigned
 		// from an unvalidated CREATE SESSION request.
 		void AssignSessionID (uint16_t sessionID) { m_SessionID.store (sessionID); };
-		std::shared_ptr<const I2CPDestination> GetDestination () const { return m_Destination; };
+		/// Pin the destination while a server snapshot is inspected.
+		/// A session being retired may already have detached it.
+		std::shared_ptr<const I2CPDestination> GetDestination () const
+		{
+			std::lock_guard lock (m_DestinationMutex);
+			return m_Destination;
+		}
 
 		// called from I2CPDestination
 		/// Queue one I2CP message to the client.
@@ -529,7 +540,7 @@ namespace client
 		void StartNextI2CPWrite (size_t len);
 		void HandleI2CPMessageSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 
-		void SendSessionStatusMessage (I2CPSessionStatus status, bool closeAfterFlush = false);
+		bool SendSessionStatusMessage (I2CPSessionStatus status, bool closeAfterFlush = false);
 		// Shared SEND MESSAGE / SEND MESSAGE EXPIRES path.
 		void SendMessageRequest (const uint8_t * buf, size_t len, bool withExpiration);
 		void SendHostReplyMessage (uint32_t requestID, uint16_t sessionID,
@@ -547,12 +558,23 @@ namespace client
 		uint8_t m_Header[I2CP_HEADER_SIZE], m_Payload[I2CP_MAX_MESSAGE_LENGTH];
 		size_t m_PayloadLen;
 
+		// Primary owns the reader, writer and these child slots. A
+		// child owns one distinct destination and borrows the writer.
+		// No session ID is reissued after DESTROY on this connection.
+		struct ConnectionSessions
+		{
+			std::array<std::shared_ptr<I2CPSession>, I2CP_MAX_SUBSESSIONS> children {};
+			std::bitset<65536> assigned;
+		};
+		std::unique_ptr<ConnectionSessions> m_Sessions;
+		std::weak_ptr<I2CPSession> m_Primary;
+		std::shared_ptr<std::atomic<uint32_t>> m_MessageID;
+		mutable std::mutex m_DestinationMutex;
 		std::shared_ptr<I2CPDestination> m_Destination;
 		std::mutex m_RoutingSessionsMutex;
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::garlic::GarlicRoutingSession>>
 			m_RoutingSessions; // destination ident hash -> session
 		std::atomic<uint16_t> m_SessionID;
-		std::atomic<uint32_t> m_MessageID;
 		std::atomic<bool> m_IsSendAccepted;
 		std::atomic<bool> m_Terminated { false };
 		std::atomic<bool> m_FastReceive { false };
@@ -618,7 +640,8 @@ namespace client
 		// Inserts with an explicit, already validated identifier. The
 		// session's identifier is assigned only after the insertion succeeds.
 		bool InsertSession (std::shared_ptr<I2CPSession> session, uint16_t sessionID);
-		void RemoveSession (uint16_t sessionID);
+		/// Remove only the supplied owner when retiring a session.
+		void RemoveSession (uint16_t sessionID, const I2CPSession * expected = nullptr);
 		std::shared_ptr<I2CPSession> FindSessionByIdentHash (const i2p::data::IdentHash & ident) const;
 
 		// Concurrent-connection admission. The counter is incremented once

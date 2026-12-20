@@ -344,6 +344,16 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- I2CP multiplexing uses one primary socket and a bounded child array.
+  Route only session-prefixed bodies through that connection's slots.
+  Never use the server-wide lookup to select a child from client input.
+  The primary chooses fastReceive and reliability. Children own distinct
+  destinations, pending payloads and routing sessions. Compare the typed
+  encryption key without padding, verify each signed SessionConfig, and
+  bind the LeaseSet store key to its selected destination before installing
+  private keys. Retired IDs stay unavailable on the same connection.
+  Check stale callback refusal and primary teardown with outstanding
+  children in both modes of `test-i2cp-session-lifecycle`.
 - I2CP inbound transfers reserve both a record and the complete framed
   size before posting from a destination. The reservation follows the
   pending payload through notification and expires on the server timer.

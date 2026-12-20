@@ -15,6 +15,7 @@
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
+#include <cstring>
 #include <functional>
 #include <future>
 #include <memory>
@@ -95,22 +96,27 @@ std::vector<uint8_t> ReadFrame (Socket & socket, uint8_t type)
 	return message;
 }
 
-uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bool fast)
+uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bool fast,
+	const uint8_t * sharedEncryptionKey = nullptr,
+	i2p::client::I2CPSessionStatus expected = i2p::client::eI2CPSessionStatusCreated, bool corrupt = false)
 {
 	using namespace i2p::client;
 	std::array<uint8_t, 2048> body {};
 	auto size = keys.GetPublic ()->ToBuffer (body.data (), body.size ());
 	assert (size);
+	// Each Ed25519 signer authenticates the same ElGamal public key.
+	if (sharedEncryptionKey) std::memcpy (body.data (), sharedEncryptionKey, 256);
 	i2p::util::Mapping params;
 	if (fast) assert (params.Insert ("i2cp.fastReceive", "TrUe"));
 	size += params.ToBuffer (body.data () + size, body.size () - size);
 	htobe64buf (body.data () + size, i2p::util::GetMillisecondsSinceEpoch ());
 	size += 8;
 	assert (size + keys.GetPublic ()->GetSignatureLen () <= body.size ());
-	assert (keys.Sign (body.data (), static_cast<int> (size), body.data () + size));
+	assert (keys.SignVerified ({ body.data (), size }, { body.data () + size, keys.GetSignatureLen () }));
+	if (corrupt) body[size] ^= 1;
 	SendFrame (socket, I2CP_CREATE_SESSION_MESSAGE, body.data (), size + keys.GetPublic ()->GetSignatureLen ());
 	const auto status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
-	assert (status.size () == 3 && status[2] == eI2CPSessionStatusCreated);
+	assert (status.size () == 3 && status[2] == expected);
 	return bufbe16toh (status.data ());
 }
 
@@ -160,6 +166,77 @@ void TestDelivery (bool fast)
 	}
 	server.Stop ();
 	assert (server.GetSessionsList ().empty ());
+}
+
+void TestSubsessions (bool singleThread)
+{
+	using namespace i2p::client;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, singleThread);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto makeKeys = []
+	{
+		return i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	};
+	auto first = makeKeys (), second = makeKeys ();
+	const auto encryption = first.GetPublic ()->GetEncryptionPublicKey ();
+	const auto primaryID = CreateSession (socket, first, false);
+	auto primary = server.FindSessionByID (primaryID);
+	assert (primary);
+	assert (CreateSession (socket, first, false, nullptr, eI2CPSessionStatusDuplicate) == 0xFFFF);
+	assert (CreateSession (socket, second, true, nullptr, eI2CPSessionStatusInvalid) == 0xFFFF);
+	assert (CreateSession (socket, second, true, encryption, eI2CPSessionStatusInvalid, true) == 0xFFFF);
+	assert (server.GetSessionsList ().size () == 1);
+	const auto childID = CreateSession (socket, second, true, encryption);
+	auto child = server.FindSessionByID (childID);
+	assert (child && child != primary && childID != primaryID);
+	assert (child->GetDestination () != primary->GetDestination ());
+	assert (server.GetNumConnections () == 1);
+
+	// The primary negotiated deferred delivery for both destinations.
+	const uint8_t a = 1, b = 2;
+	primary->SendMessagePayloadMessage (&a, 1);
+	child->SendMessagePayloadMessage (&b, 1);
+	auto one = ReadFrame (socket, I2CP_MESSAGE_STATUS_MESSAGE);
+	auto two = ReadFrame (socket, I2CP_MESSAGE_STATUS_MESSAGE);
+	assert (one.size () == 15 && two.size () == 15);
+	assert (bufbe16toh (one.data ()) == primaryID && bufbe16toh (two.data ()) == childID);
+	assert (bufbe32toh (one.data () + 2) != bufbe32toh (two.data () + 2));
+	htobe16buf (two.data (), primaryID);
+	SendFrame (socket, I2CP_RECEIVE_BEGIN_MESSAGE, two.data (), 6);
+	htobe16buf (two.data (), childID);
+	SendFrame (socket, I2CP_RECEIVE_BEGIN_MESSAGE, two.data (), 6);
+	SendFrame (socket, I2CP_RECEIVE_BEGIN_MESSAGE, one.data (), 6);
+	auto reply = ReadFrame (socket, I2CP_MESSAGE_PAYLOAD_MESSAGE);
+	assert (reply.size () == 11 && bufbe16toh (reply.data ()) == childID && reply.back () == b);
+	reply = ReadFrame (socket, I2CP_MESSAGE_PAYLOAD_MESSAGE);
+	assert (reply.size () == 11 && bufbe16toh (reply.data ()) == primaryID && reply.back () == a);
+	SendFrame (socket, I2CP_DESTROY_SESSION_MESSAGE, two.data (), 2);
+	auto status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
+	assert (status.size () == 3 && status[2] == eI2CPSessionStatusDestroyed && bufbe16toh (status.data ()) == childID);
+	SendFrame (socket, I2CP_DESTROY_SESSION_MESSAGE, two.data (), 2);
+	const auto replacement = CreateSession (socket, second, true, encryption);
+	assert (child->GetSessionID () == 0xFFFF && replacement != childID && !server.FindSessionByID (childID));
+	child->SendMessagePayloadMessage (&b, 1);
+	for (size_t i = 1; i < I2CP_MAX_SUBSESSIONS; ++i)
+		assert (CreateSession (socket, makeKeys (), false, encryption) != 0xFFFF);
+	assert (CreateSession (socket, makeKeys (), false, encryption, eI2CPSessionStatusRefused) == 0xFFFF);
+	assert (server.GetSessionsList ().size () == I2CP_MAX_SUBSESSIONS + 1);
+	auto current = server.FindSessionByID (replacement);
+	assert (current);
+	current->SendMessagePayloadMessage (&b, 1);
+	ReadFrame (socket, I2CP_MESSAGE_STATUS_MESSAGE);
+	SendFrame (socket, I2CP_DESTROY_SESSION_MESSAGE, one.data (), 2);
+	status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
+	assert (status.size () == 3 && status[2] == eI2CPSessionStatusDestroyed && bufbe16toh (status.data ()) == primaryID);
+	AssertClosed (socket);
+	assert (WaitUntil ([&] { return server.GetSessionsList ().empty (); }, std::chrono::seconds (3)));
+	assert (current->GetSessionID () == 0xFFFF && !current->GetDestination ());
+	server.Stop ();
 }
 
 void TestServerLifecycle ()
@@ -396,5 +473,7 @@ int main ()
 	TestServerLifecycle ();
 	TestDelivery (false);
 	TestDelivery (true);
+	TestSubsessions (true);
+	TestSubsessions (false);
 	return 0;
 }

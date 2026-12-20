@@ -16,6 +16,7 @@
 
 #include <string.h>
 #include <stdlib.h>
+#include <algorithm>
 #include <charconv>
 #include <chrono>
 #include <future>
@@ -1161,8 +1162,9 @@ namespace client
 		, m_OwnerAuthority (owner.m_Lifetime)
 		, m_Owner (owner)
 		, m_Socket (socket)
+		, m_Sessions (std::make_unique<ConnectionSessions> ())
+		, m_MessageID (std::make_shared<std::atomic<uint32_t>> (0))
 		, m_SessionID (0xFFFF)
-		, m_MessageID (0)
 		, m_IsSendAccepted (true)
 		, m_IsSending (false)
 		, m_ReadTimer (owner.GetService ())
@@ -1382,11 +1384,42 @@ namespace client
 	void I2CPSession::HandleMessage ()
 	{
 		if (m_Terminated.load () || IsOwnerStopping ()) return;
-		auto handler = m_Owner.GetMessagesHandlers ()[m_Header[I2CP_HEADER_TYPE_OFFSET]];
-		if (handler)
-			(this->*handler) (m_Payload, m_PayloadLen);
-		else
-			LogPrint (eLogError, "I2CP: Unknown I2CP message ", (int)m_Header[I2CP_HEADER_TYPE_OFFSET]);
+		const auto type = m_Header[I2CP_HEADER_TYPE_OFFSET];
+		auto handler = m_Owner.GetMessagesHandlers ()[type];
+		if (!handler)
+		{
+			LogPrint (eLogError, "I2CP: Unknown I2CP message ", (int)type);
+			return;
+		}
+		// Only these bodies start with a session identifier. Resolve
+		// it locally so a different socket cannot select a child.
+		switch (type)
+		{
+		case I2CP_DESTROY_SESSION_MESSAGE:
+		case I2CP_RECONFIGURE_SESSION_MESSAGE:
+		case I2CP_CREATE_LEASESET_MESSAGE:
+		case I2CP_CREATE_LEASESET2_MESSAGE:
+		case I2CP_SEND_MESSAGE_MESSAGE:
+		case I2CP_SEND_MESSAGE_EXPIRES_MESSAGE:
+		case I2CP_RECEIVE_BEGIN_MESSAGE:
+		case I2CP_RECEIVE_END_MESSAGE:
+		case I2CP_HOST_LOOKUP_MESSAGE:
+		case I2CP_BLINDING_INFO_MESSAGE:
+			if (m_PayloadLen >= 2 && m_Sessions)
+			{
+				const auto id = bufbe16toh (m_Payload);
+				for (const auto & slot : m_Sessions->children)
+					if (slot && slot->GetSessionID () == id)
+					{
+						auto child = slot;
+						(child.get ()->*handler) (m_Payload, m_PayloadLen);
+						return;
+					}
+			}
+			break;
+		default: break;
+		}
+		(this->*handler) (m_Payload, m_PayloadLen);
 	}
 
 	void I2CPSession::Terminate ()
@@ -1421,11 +1454,21 @@ namespace client
 		// keep it alive for up to the full timeout.
 		CancelReadTimeout ();
 		m_Incoming.clear ();
-		if (m_Destination)
+		if (m_Sessions)
 		{
-			m_Destination->Stop ();
-			m_Destination = nullptr;
+			auto children = std::move (m_Sessions->children);
+			for (auto & child : children)
+				if (child) child->TerminateInOwnerThread ();
 		}
+		else if (auto primary = m_Primary.lock ())
+			for (auto & child : primary->m_Sessions->children)
+				if (child.get () == this) child.reset ();
+		std::shared_ptr<I2CPDestination> destination;
+		{
+			std::lock_guard lock (m_DestinationMutex);
+			destination = std::move (m_Destination);
+		}
+		if (destination) destination->Stop ();
 		if (m_Socket)
 		{
 			boost::system::error_code ec;
@@ -1446,7 +1489,7 @@ namespace client
 		{
 			// Remove exactly the identifier that was inserted, even if a second
 			// CREATE SESSION arrived in the meantime.
-			m_Owner.RemoveSession (sessionID);
+			m_Owner.RemoveSession (sessionID, this);
 			LogPrint (eLogDebug, "I2CP: Session ", sessionID, " terminated");
 		}
 		// The admission slot is released exactly once, and only when this
@@ -1496,6 +1539,11 @@ namespace client
 		std::shared_ptr<i2p::stream::SendBuffer> && sendBuf, size_t len, bool closeAfterFlush)
 	{
 		if (m_Terminated.load () || IsOwnerStopping () || m_CloseAfterFlush.load ()) return false;
+		if (!m_Sessions)
+		{
+			auto primary = m_Primary.lock ();
+			return primary && !closeAfterFlush && primary->QueueI2CPMessage (std::move (sendBuf), len, false);
+		}
 		if (closeAfterFlush)
 		{
 			// Recorded before the queue decision so a frame that cannot be
@@ -1591,13 +1639,26 @@ namespace client
 
 	void I2CPSession::CreateSessionMessageHandler (const uint8_t * buf, size_t len)
 	{
-		// A second CREATE SESSION must not touch the identifier of the
-		// session that is already inserted. Reject it before any local state
-		// changes.
 		if (m_Destination)
 		{
-			LogPrint (eLogError, "I2CP: Session already exists");
-			SendSessionStatusMessage (eI2CPSessionStatusRefused); // refused
+			if (!m_Sessions) return;
+			// A candidate has no socket or assigned ID. An invalid
+			// CREATE cannot overwrite any primary session field.
+			auto child = std::make_shared<I2CPSession> (m_Owner, nullptr);
+			child->m_Sessions.reset ();
+			child->m_Primary = shared_from_this ();
+			child->m_MessageID = m_MessageID;
+			child->CreateSessionMessageHandler (buf, len);
+			return;
+		}
+		auto primary = m_Primary.lock ();
+		auto & connection = primary ? *primary : *this;
+		if (!connection.m_Sessions || connection.m_Terminated.load ()) return;
+		auto & sessions = *connection.m_Sessions;
+		auto slot = std::find (sessions.children.begin (), sessions.children.end (), nullptr);
+		if (primary && slot == sessions.children.end ())
+		{
+			SendSessionStatusMessage (eI2CPSessionStatusRefused);
 			return;
 		}
 		auto identity = std::make_shared<i2p::data::IdentityEx> ();
@@ -1608,11 +1669,20 @@ namespace client
 			SendSessionStatusMessage (eI2CPSessionStatusInvalid); // invalid
 			return;
 		}
-		if (m_Owner.FindSessionByIdentHash (identity->GetIdentHash ()))
+		if (primary)
 		{
-			LogPrint (eLogError, "I2CP: Create session duplicate address ", identity->GetIdentHash ().ToBase32 ());
-			SendSessionStatusMessage (eI2CPSessionStatusInvalid); // invalid
-			return;
+			const auto parent = primary->m_Destination->GetIdentity ();
+			const auto type = identity->GetCryptoKeyType ();
+			// Compare typed public keys, excluding random padding.
+			const size_t length = type == i2p::data::CRYPTO_KEY_TYPE_ELGAMAL ? 256
+				: type >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD
+					&& type <= i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM1024_X25519_AEAD ? 32 : 0;
+			if (!length || type != parent->GetCryptoKeyType ()
+				|| memcmp (identity->GetEncryptionPublicKey (), parent->GetEncryptionPublicKey (), length))
+			{
+				SendSessionStatusMessage (eI2CPSessionStatusInvalid);
+				return;
+			}
 		}
 		if (offset + 2 > len)
 		{
@@ -1631,7 +1701,8 @@ namespace client
 		i2p::util::Mapping params;
 		params.FromBuffer (optionsSize, buf + offset, len - offset);
 		offset += optionsSize; // options
-		bool isSendAccepted = params[I2CP_PARAM_MESSAGE_RELIABILITY] != "none";
+		const bool isSendAccepted = primary ? primary->m_IsSendAccepted.load ()
+			: !boost::algorithm::iequals (params[I2CP_PARAM_MESSAGE_RELIABILITY], "none");
 
 		if (offset + 8 > len)
 		{
@@ -1719,9 +1790,9 @@ namespace client
 		}
 
 		auto signatureLen = transientVerifier ? transientVerifier->GetSignatureLen () : identity->GetSignatureLen ();
-		if (offset + signatureLen > len)
+		if (signatureLen != len - offset)
 		{
-			LogPrint (eLogError, "I2CP: Create session message is too short for signature");
+			LogPrint (eLogError, "I2CP: Invalid session signature length");
 			SendSessionStatusMessage (eI2CPSessionStatusInvalid); // invalid
 			return;
 		}
@@ -1729,6 +1800,11 @@ namespace client
 												: identity->Verify (buf, offset, buf + offset);
 		if (signatureValid)
 		{
+			if (m_Owner.FindSessionByIdentHash (identity->GetIdentHash ()))
+			{
+				SendSessionStatusMessage (eI2CPSessionStatusDuplicate);
+				return;
+			}
 			auto destination = m_Owner.IsSingleThread ()
 				? std::make_shared<I2CPDestination> (
 					  m_Owner.GetService (), shared_from_this (), identity, true, true, params)
@@ -1741,17 +1817,31 @@ namespace client
 			{
 				uint16_t sessionID = 0xFFFF;
 				if (RAND_bytes ((uint8_t *)&sessionID, sizeof (sessionID)) != 1) break;
-				if (sessionID == 0xFFFF) continue; // reserved
+				if (sessionID == 0xFFFF || sessions.assigned.test (sessionID)) continue;
 				inserted = m_Owner.InsertSession (shared_from_this (), sessionID);
 			}
 			if (inserted)
 			{
-				m_Destination = destination;
+				sessions.assigned.set (GetSessionID ());
+				if (primary) *slot = shared_from_this ();
+				{
+					std::lock_guard lock (m_DestinationMutex);
+					m_Destination = destination;
+				}
 				m_IsSendAccepted.store (isSendAccepted);
-				m_FastReceive.store (boost::algorithm::iequals (params["i2cp.fastReceive"], "true"));
+				m_FastReceive.store (primary ? primary->m_FastReceive.load ()
+					: boost::algorithm::iequals (params["i2cp.fastReceive"], "true"));
 				LogPrint (eLogDebug, "I2CP: Session ", GetSessionID (), " created");
-				m_Destination->Start ();
-				SendSessionStatusMessage (eI2CPSessionStatusCreated); // created
+				try
+				{
+					m_Destination->Start ();
+					if (!SendSessionStatusMessage (eI2CPSessionStatusCreated)) TerminateInOwnerThread ();
+				}
+				catch (...)
+				{
+					TerminateInOwnerThread ();
+					throw;
+				}
 			}
 			else
 			{
@@ -1769,9 +1859,16 @@ namespace client
 		}
 	}
 
-	void I2CPSession::DestroySessionMessageHandler (const uint8_t *, size_t)
+	void I2CPSession::DestroySessionMessageHandler (const uint8_t * buf, size_t len)
 	{
+		if (len != 2 || GetSessionID () == 0xFFFF || bufbe16toh (buf) != GetSessionID ()) return;
 		LogPrint (eLogDebug, "I2CP: Session ", m_SessionID.load (), " destroyed");
+		if (!m_Sessions)
+		{
+			SendSessionStatusMessage (eI2CPSessionStatusDestroyed);
+			TerminateInOwnerThread ();
+			return;
+		}
 		// The SESSION STATUS DESTROYED reply is terminal: the connection is
 		// closed only after the frame has been written (Java writes the
 		// status before it stops the reader), and the reply deadline bounds
@@ -1843,12 +1940,13 @@ namespace client
 		SendSessionStatusMessage (status);
 	}
 
-	void I2CPSession::SendSessionStatusMessage (I2CPSessionStatus status, bool closeAfterFlush)
+	bool I2CPSession::SendSessionStatusMessage (I2CPSessionStatus status, bool closeAfterFlush)
 	{
 		uint8_t buf[3];
 		htobe16buf (buf, m_SessionID.load ());
 		buf[2] = (uint8_t)status;
-		SendI2CPMessage (I2CP_SESSION_STATUS_MESSAGE, buf, 3, closeAfterFlush);
+		auto frame = CreateI2CPMessageFrame (I2CP_SESSION_STATUS_MESSAGE, buf, sizeof (buf));
+		return frame && QueueI2CPMessage (std::move (frame), I2CP_HEADER_SIZE + sizeof (buf), closeAfterFlush);
 	}
 
 	void I2CPSession::SendMessageStatusMessage (uint32_t nonce, I2CPMessageStatus status, uint16_t sessionID)
@@ -1857,7 +1955,7 @@ namespace client
 		uint8_t buf[15];
 		if (sessionID == 0xFFFF) sessionID = m_SessionID.load ();
 		htobe16buf (buf, sessionID);
-		htobe32buf (buf + 2, m_MessageID.fetch_add (1));
+		htobe32buf (buf + 2, m_MessageID->fetch_add (1));
 		buf[6] = (uint8_t)status;
 		memset (buf + 7, 0, 4); // size
 		htobe32buf (buf + 11, nonce);
@@ -2018,6 +2116,17 @@ namespace client
 			LogPrint (eLogError, "I2CP: Invalid LeaseSet2 of type ", storeType);
 			return;
 		}
+		// Check the selected session before installing any keys. A
+		// valid signature alone can belong to a sibling destination.
+		const auto identity = m_Destination->GetIdentity ();
+		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+		{
+			i2p::data::BlindedPublicKey blinded (identity);
+			char date[9];
+			i2p::util::GetDateString (ls.GetPublishedTimestamp (), date);
+			if (!blinded.IsValid () || !ls.IsStoreKey (blinded.GetStoreHash (date))) return;
+		}
+		else if (!ls.IsStoreKey (identity->GetIdentHash ())) return;
 		offset += ls.GetBufferLen ();
 		if (storeType == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
 		{
@@ -2545,7 +2654,7 @@ namespace client
 		}
 		record->frame = CreateI2CPMessageFrame (I2CP_MESSAGE_PAYLOAD_MESSAGE, payload, len, 10);
 		if (!record->frame) return;
-		record->id = m_MessageID.fetch_add (1);
+		record->id = m_MessageID->fetch_add (1);
 		auto body = record->frame->buf + I2CP_HEADER_SIZE;
 		htobe16buf (body, sessionID);
 		htobe32buf (body + 2, record->id);
@@ -2935,10 +3044,16 @@ namespace client
 		return true;
 	}
 
-	void I2CPServer::RemoveSession (uint16_t sessionID)
+	void I2CPServer::RemoveSession (uint16_t sessionID, const I2CPSession * expected)
 	{
-		std::lock_guard<std::mutex> l (m_SessionsMutex);
-		m_Sessions.erase (sessionID);
+		std::shared_ptr<I2CPSession> retired;
+		{
+			std::lock_guard lock (m_SessionsMutex);
+			auto it = m_Sessions.find (sessionID);
+			if (it == m_Sessions.end () || (expected && it->second.get () != expected)) return;
+			retired = std::move (it->second);
+			m_Sessions.erase (it);
+		}
 	}
 
 	std::shared_ptr<I2CPSession> I2CPServer::FindSessionByIdentHash (const i2p::data::IdentHash & ident) const
