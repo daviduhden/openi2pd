@@ -126,6 +126,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Keep `getTunnelServices` on the desktop protocol's `ServiceField`
+  helper. Review JNI and TUI together when changing the 256-byte cap,
+  UTF-8 clipping or pipe-delimited service row grammar.
+
 - For session limits, capture the owned dialog before requesting
   `TORRENT-SESSION`. Recheck its tunnel binding on delivery and submit.
   `TorrentControl.SessionLimits` bounds all fields, including occupied

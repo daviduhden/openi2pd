@@ -1174,28 +1174,19 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
 			// A configuration value may contain the row separator or a control
 			// character; replace those so one field cannot forge another row.
-			auto clean = [] (std::string text)
-			{
-				constexpr size_t MAX_FIELD = 256;
-				if (text.size () > MAX_FIELD) text.resize (MAX_FIELD);
-				for (auto & ch : text)
-					if (ch == '|' || ch == '\n' || ch == '\r' || static_cast<unsigned char> (ch) < 0x20 || ch == 0x7f)
-						ch = ' ';
-				return text;
-			};
 			std::string out;
 			for (const auto & service : i2p::client::context.GetTunnelServices ())
 			{
 				if (out.size () > 48 * 1024) break;
-				out.append (clean (service.name));
+				out.append (i2p::tui::ServiceField (service.name));
 				out.push_back ('|');
-				out.append (clean (service.kind));
+				out.append (i2p::tui::ServiceField (service.kind));
 				out.push_back ('|');
 				out.push_back (service.running ? '1' : '0');
 				out.push_back ('|');
-				out.append (clean (service.localEndpoint));
+				out.append (i2p::tui::ServiceField (service.localEndpoint));
 				out.push_back ('|');
-				out.append (clean (service.destination));
+				out.append (i2p::tui::ServiceField (service.destination));
 				out.push_back ('\n');
 			}
 			return NewStringChecked (env, out);

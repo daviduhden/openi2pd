@@ -1516,3 +1516,13 @@ host classpath. [Protobuf upstream issue](https://github.com/protocolbuffers/pro
 Windows debugger output also contains a module checksum lookup warning.
 The CHM artifact digest and HHC verification are separate evidence.
 No new project native compiler warning was identified in the batch.
+
+## CW-ED77-01 Debian service fields
+
+[Debian packages, job 156434371179](https://github.com/daviduhden/openi2pd/actions/runs/50696179559/job/156434371179)
+succeeded at ed775217f2dfea7fa13151f92b79c971a3f29aec. GCC 15 emitted
+two `-Wstringop-overflow` diagnostics in char_traits after inlining
+BuildServices at daemon/TuiServerCommon.cpp:609-616. Both stem from
+resizing and returning a string by value. No runtime overwrite was
+observed. Bound the view before allocation in both TUI and JNI.
+The TUI regression covers separators and split UTF-8. Pending CI.

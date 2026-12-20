@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- Both desktop and JNI service rows use `ServiceField`. Clip the
+  borrowed view before constructing a string. GCC 15 LTO reported
+  overflow for the former resize-and-move path. Inspect 256-byte
+  boundaries with multi-byte UTF-8 and row delimiters together.
+
 - Torrent **L** acts on the session even with no selected torrent.
   Bind index and tunnel name when the prompt opens, recheck both on
   submission and validate all three operands through `ParseRequest`.

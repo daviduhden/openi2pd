@@ -38,6 +38,14 @@ using namespace i2p::tui;
 
 static void TestRequests ()
 {
+	assert (ServiceField ("").empty ());
+	assert (ServiceField ("a|\n\r\x7f") == "a    ");
+	const std::string full (256, 'x');
+	assert (ServiceField (full) == full);
+	assert (ServiceField (full + "a") == full);
+	assert (ServiceField (full + "中文") == full);
+	assert (ServiceField (std::string (255, 'x') + "中") == std::string (255, 'x'));
+	assert (ServiceField (std::string (253, 'x') + "中文") == std::string (253, 'x') + "中");
 	auto advanced = ParseRequest (
 		"I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 3 0:http://a.i2p/a 0:http://b.i2p/a 1:udp://c.i2p/a payload");
 	assert (advanced && advanced->type == RequestType::TorrentCreateV1 && advanced->createPrivate);

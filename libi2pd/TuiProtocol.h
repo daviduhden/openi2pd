@@ -115,6 +115,25 @@ namespace tui
 	inline constexpr size_t MAX_ADDRESS_DESTINATION_LENGTH = 1024;
 	inline constexpr size_t MAX_TUNNEL_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_SERVICE_RECORDS_PER_REQUEST = 200;
+
+	/// Copy one public service field for pipe-delimited TUI/JNI rows.
+	/// Bound before allocating and never split a valid UTF-8 scalar.
+	/// Original malformed input still requires display sanitization.
+	inline std::string ServiceField (std::string_view text)
+	{
+		constexpr size_t cap = 256;
+		if (text.size () > cap)
+		{
+			size_t end = cap;
+			while (end && (static_cast<unsigned char> (text[end]) & 0xc0) == 0x80) --end;
+			text = text.substr (0, end);
+		}
+		std::string field (text);
+		for (auto & ch : field)
+			if (ch == '|' || static_cast<unsigned char> (ch) < 0x20 || ch == 0x7f) ch = ' ';
+		return field;
+	}
+
 	inline constexpr size_t MAX_TORRENT_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_TORRENT_FILE_RECORDS_PER_REQUEST = 1000;
 	inline constexpr size_t MAX_TORRENT_PEER_RECORDS_PER_REQUEST = 200;

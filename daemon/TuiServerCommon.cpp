@@ -533,23 +533,17 @@ namespace tui
 		{
 			std::string payload;
 			size_t count = 0;
-			auto clean = [] (std::string text)
-			{
-				for (auto & ch : text)
-					if (ch == '|' || static_cast<unsigned char> (ch) < 0x20 || ch == 0x7f) ch = ' ';
-				return text;
-			};
-			auto add = [&] (std::string_view kind, std::string_view name, std::string endpoint, std::string address,
+			auto add = [&] (std::string_view kind, std::string_view name, std::string_view endpoint, std::string_view address,
 						   bool enabled)
 			{
 				if (count >= limit) return;
 				std::string value (kind);
 				value.push_back ('|');
-				value.append (clean (std::string (name)));
+				value.append (ServiceField (name));
 				value.push_back ('|');
-				value.append (clean (std::move (endpoint)));
+				value.append (ServiceField (endpoint));
 				value.push_back ('|');
-				value.append (clean (std::move (address)));
+				value.append (ServiceField (address));
 				value.push_back ('|');
 				value.push_back (enabled ? '1' : '0');
 				AppendField (payload, "service", value);
@@ -603,25 +597,19 @@ namespace tui
 			// beyond the already-published listener endpoint. Each field is
 			// additionally capped so a hostile configuration value cannot
 			// turn one row into a large snapshot.
-			auto cap = [] (std::string text)
-			{
-				constexpr size_t MAX_FIELD = 256;
-				if (text.size () > MAX_FIELD) text.resize (MAX_FIELD);
-				return text;
-			};
 			size_t tunnelCount = 0;
 			for (const auto & service : i2p::client::context.GetTunnelServices ())
 			{
 				if (tunnelCount >= limit) break;
-				std::string value = cap (clean (service.name));
+				std::string value = ServiceField (service.name);
 				value.push_back ('|');
-				value.append (cap (clean (service.kind)));
+				value.append (ServiceField (service.kind));
 				value.push_back ('|');
 				value.push_back (service.running ? '1' : '0');
 				value.push_back ('|');
-				value.append (cap (clean (service.localEndpoint)));
+				value.append (ServiceField (service.localEndpoint));
 				value.push_back ('|');
-				value.append (cap (clean (service.destination)));
+				value.append (ServiceField (service.destination));
 				AppendField (payload, "tunnel.service", value);
 				++tunnelCount;
 			}
