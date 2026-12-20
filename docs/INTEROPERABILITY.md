@@ -16,8 +16,8 @@ PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
 PROP-301..304, PROP-401..421, PROP-501..510, PROP-601..608 and PROP-701..703
 are tracked in the [functional register](FEATURE-PARITY.md).
 The source audit used `i2p-2.14.1` at
-`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. This is separate from the
-existing 2.14.0 CI comparison pin and historical 2.13.0 captures.
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Manual CI uses the same target
+and a separate checkout for historical 2.13.0 captures.
 Development revision `e6295c5141e0a00ffbe1f279a848afe214a5781e` is
 excluded from stable acceptance. For PROP-302 report each transport,
 direction, advertised version, chosen version and provider separately.
@@ -32,8 +32,7 @@ terminal-response tuples/choke semantics while preserving I2P-only transport.
 Private observer regressions do not constitute a live Java peer exchange.
 SSU2 proxy changes isolate callback attempts and preserve SOCKS wire bytes;
 I2CP framing rejects over-capacity data without changing accepted encoding.
-These local corrections remain pending CI and differential validation. Latest
-stable metadata does not move the pinned 2.14.0 comparison baseline below.
+These local corrections remain pending CI and differential validation.
 
 > Historical interoperability record. “Local CTest passed” cells describe the capture date and are not current evidence; use the manual CI matrix and `tests/interop/FIXTURES.md` for the active target.
 
@@ -42,11 +41,11 @@ Current comparison target and historical audit provenance:
 | Item | Value |
 |---|---|
 | Repository | https://github.com/i2p/i2p.i2p |
-| Latest stable verified 2026-11-14 | `i2p-2.14.1`, published 2026-11-06; peeled commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
-| Current target tag | `i2p-2.14.0` |
-| Target commit (peeled tag) | `3c98503c5f14efe7bdd783528ba7f621f12d8081` |
-| Tag object | `9db233ed7241599eba76f29b8c334eaaf3db2e87` |
-| Pin verification | Official remote tag refs inspected with `git ls-remote`; scoped 2026-10-21 source review completed for selected router/tunnel, admin, address-book, client-service and torrent candidates; full wire re-audit pending |
+| Latest stable verified 2026-11-14 | `i2p-2.14.1`, published 2026-11-04; peeled commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
+| Current target tag | `i2p-2.14.1` |
+| Target commit (peeled tag) | `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
+| Tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
+| Pin verification | External checkout and annotated tag checked against the approved audit. Peer differentials remain pending. |
 | Historical audited tag | `i2p-2.13.0` |
 | Historical audited commit | `9134f808337b401e8e53c73734c81fab04280c9d` |
 | Reference use | External read-only sources; not bundled or built |
@@ -57,11 +56,11 @@ The matrices, Java method references and findings below record historical
 2026-10-21 read-only review checked selected 2.14.0 sources for router/tunnel,
 administration, address-book, client-service and torrent candidates, but the
 full matrix and wire evidence have not been migrated. Historical claims that
-no newer stable tag existed are superseded by the verified 2.14.0 target above.
+no newer stable tag existed are superseded by the verified 2.14.1 target above.
 Existing test names and historical validation records remain tied to their
-original revisions; they provide no 2.14.0 validation.
+original revisions; they provide no 2.14.1 validation.
 
-The newer 2.14.1 release does not relabel the pinned 2.14.0 comparison or
+The new target retains the provenance of earlier 2.14.0 comparisons and
 historical fixtures. Its 15-commit patch window was inspected selectively:
 the Java NTCP2 PQ offset/length correction already has explicit native
 counterparts, and IdentityEx sizes its actual certificate extent rather than

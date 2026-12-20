@@ -154,11 +154,11 @@ of new protocol parity or a full Java 2.14.1 audit. See the complete
 | Item | Value |
 |---|---|
 | Repository | <https://github.com/i2p/i2p.i2p> |
-| Latest stable verified 2026-11-14 | `i2p-2.14.1`, peeled commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; release published 2026-11-06 |
-| Current target tag | `i2p-2.14.0` |
-| Target commit (peeled tag) | `3c98503c5f14efe7bdd783528ba7f621f12d8081` |
-| Tag object | `9db233ed7241599eba76f29b8c334eaaf3db2e87` |
-| Pin verification | Official remote tag refs inspected; a read-only 2026-10-31 source audit covers router/netDb/transports, client/admin/address book/reseed, I2PSnark and Android; dynamic Java/native differentials remain pending |
+| Latest stable verified 2026-11-14 | `i2p-2.14.1`, peeled commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; release published 2026-11-04 |
+| Current target tag | `i2p-2.14.1` |
+| Target commit (peeled tag) | `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
+| Tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
+| Pin verification | External checkout and annotated tag checked against the approved audit. Peer differentials remain pending. |
 | Historical audit baseline | `i2p-2.13.0`, commit `9134f808337b401e8e53c73734c81fab04280c9d` |
 | Reference use | Read-only external clone; no Java source is vendored, built or shipped |
 | Historical audited C++ tree | `bce8771b` plus the parity increment recorded at that audit |

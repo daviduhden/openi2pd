@@ -31,20 +31,20 @@ building Java/C++ or running peers locally.
 | Item | Value |
 |---|---|
 | Repository | `https://github.com/i2p/i2p.i2p` (official mirror) |
-| Current target tag | `i2p-2.14.0` |
-| Target commit | `3c98503c5f14efe7bdd783528ba7f621f12d8081` |
-| Annotated tag object | `9db233ed7241599eba76f29b8c334eaaf3db2e87` |
-| Target checked | 2026-10-31; official remote tag and peeled commit verified; scoped router/transport/client/admin/address-book/reseed/Snark source audit completed; Java execution and CI remain pending |
+| Current target tag | `i2p-2.14.1` |
+| Target commit | `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
+| Annotated tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
+| Target checked | 2026-12-21, external tag object and peeled commit inspected. Java execution remains pending. |
 | Existing corpus tag | `i2p-2.13.0` |
 | Corpus commit | `9134f808337b401e8e53c73734c81fab04280c9d` |
 
 Keep the clone outside this repository and make it read-only:
 
 ```sh
-git clone --depth 1 --branch i2p-2.14.0 \
-  https://github.com/i2p/i2p.i2p.git /var/tmp/i2p-java-2.14.0
-chmod -R a-w /var/tmp/i2p-java-2.14.0
-I2P_JAVA_REFERENCE=/var/tmp/i2p-java-2.14.0 \
+git clone --depth 1 --branch i2p-2.14.1 \
+  https://github.com/i2p/i2p.i2p.git /var/tmp/i2p-java-2.14.1
+chmod -R a-w /var/tmp/i2p-java-2.14.1
+I2P_JAVA_REFERENCE=/var/tmp/i2p-java-2.14.1 \
   tests/interop/check-reference.sh
 ```
 
@@ -58,8 +58,8 @@ source, with `I2P_JAVA_FIXTURE_REFERENCE` as its default environment variable.
 The checker reads cited Java lines from blobs at the pinned corpus commit.
 Checkout filters and alternate working-tree contents cannot supply the lines.
 It deliberately does not inherit `I2P_JAVA_REFERENCE`, which names the current
-2.14.0 target. Updating the target neither re-derives fixtures nor establishes
-2.14.0 compatibility. Keep the historical checkout separate:
+2.14.1 target. Updating the target neither re-derives fixtures nor establishes
+2.14.1 compatibility. Keep the historical checkout separate:
 
 ```sh
 git clone --depth 1 --branch i2p-2.13.0 \
@@ -67,7 +67,7 @@ git clone --depth 1 --branch i2p-2.13.0 \
 chmod -R a-w /var/tmp/i2p-java-2.13.0
 ```
 
-CMake uses `I2PD_INTEROP_REFERENCE` for the 2.14.0 target and
+CMake uses `I2PD_INTEROP_REFERENCE` for the 2.14.1 target and
 `I2PD_INTEROP_FIXTURE_REFERENCE` for the historical 2.13.0 corpus. Either
 optional checkout may be supplied independently.
 
@@ -87,7 +87,7 @@ optional checkout may be supplied independently.
 
 ```sh
 # Validate the reference tag, commit, cleanliness and read-only state.
-I2P_JAVA_REFERENCE=/var/tmp/i2p-java-2.14.0 \
+I2P_JAVA_REFERENCE=/var/tmp/i2p-java-2.14.1 \
   tests/interop/check-reference.sh
 
 # Validate every checked-in fixture: SHA-256, I2NP size/checksum and I2CP
@@ -144,7 +144,7 @@ test can be added safely. I2NP-only cases can already be implemented with
 `i2p::GetI2NPMessageLength()` and the `I2NPMessage` accessors.
 
 The static fixtures run in CTest as `interop-static` and in the manual Linux
-CI job. The `interop` CI job clones the current 2.14.0 target and historical
+CI job. The `interop` CI job clones the current 2.14.1 target and historical
 2.13.0 corpus source into separate temporary read-only directories, runs
 `check-reference.sh` for the target and checks corpus provenance against 2.13.0.
 Neither path publishes, downloads into the repository, or contacts a live I2P
@@ -180,13 +180,13 @@ run before any row is promoted from static to validated.
 ## Runbook
 
 Commands below are runbooks for manually dispatched CI only. No command was
-executed for the 2.14.0 target update. Dynamic sections require a disposable,
+executed for the 2.14.1 target update. Dynamic sections require a disposable,
 network-isolated environment.
 
 ### 1. Reference and fixture checks — manual CI
 
 ```sh
-I2P_JAVA_REFERENCE=/var/tmp/i2p-java-2.14.0 \
+I2P_JAVA_REFERENCE=/var/tmp/i2p-java-2.14.1 \
   tests/interop/check-reference.sh
 I2P_JAVA_FIXTURE_REFERENCE=/var/tmp/i2p-java-2.13.0 \
   tests/interop/check-vectors.pl
@@ -312,8 +312,8 @@ using the reference's built classpath and a disposable config:
 ```sh
 mkdir -p /var/tmp/i2p-java-interop
 printf 'router.networkID=42\n' >> /var/tmp/i2p-java-interop/router.config
-java -cp '/var/tmp/i2p-java-2.14.0/lib/*' \
-  -Di2p.dir.base=/var/tmp/i2p-java-2.14.0 \
+java -cp '/var/tmp/i2p-java-2.14.1/lib/*' \
+  -Di2p.dir.base=/var/tmp/i2p-java-2.14.1 \
   -Drouter.configLocation=/var/tmp/i2p-java-interop/router.config \
   net.i2p.router.RouterLaunch
 ```

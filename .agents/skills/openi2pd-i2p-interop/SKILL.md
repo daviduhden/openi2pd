@@ -1,6 +1,6 @@
 ---
 name: openi2pd-i2p-interop
-description: Use when checking or changing I2P wire behavior against the pinned I2P Java 2.14.0 target, including NTCP2, SSU2, I2NP, netDb, RouterInfo, LeaseSet, SAM, I2CP, Streaming and Datagram parity.
+description: Use when checking or changing I2P wire behavior against the pinned I2P Java 2.14.1 target, including NTCP2, SSU2, I2NP, netDb, RouterInfo, LeaseSet, SAM, I2CP, Streaming and Datagram parity.
 ---
 
 ## Maintenance & Continuous Learning
@@ -22,12 +22,12 @@ Combine it with the transport/client implementation skill and with
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. The current comparison
 target is
-I2P Java `i2p-2.14.0`, peeled commit
-`3c98503c5f14efe7bdd783528ba7f621f12d8081` (tag object
-`9db233ed7241599eba76f29b8c334eaaf3db2e87`), verified from the official
+I2P Java `i2p-2.14.1`, peeled commit
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (tag object
+`1e85daffd1d5ab4add91a0fc7af30525dcca2808`), verified from the official
 remote tag refs. It is external and read-only. Existing audit matrices use
-historical 2.13.0 evidence and are pending a 2.14.0 source re-audit; do not
-relabel old findings, fixtures or runs as 2.14.0 evidence.
+historical 2.13.0 evidence and are pending a 2.14.1 source re-audit; do not
+relabel old findings, fixtures or runs as 2.14.1 evidence.
 
 ## Inspect first
 
@@ -221,8 +221,8 @@ peer or add a hidden external checkout. The reference is for reading only.
   same `SSUExt::mutex`, so never iterate or index `address->ssu->introducers`
   directly in transport code. Local add/remove/update and `RouterContext`
   clears take that lock. Wire fields (`itag`/`ih`/`iexp`) are unchanged.
-- The comparison target is I2P Java 2.14.0
-  (`3c98503c5f14efe7bdd783528ba7f621f12d8081`); 2.13.0 citations and fixtures
+- The comparison target is I2P Java 2.14.1
+  (`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`); 2.13.0 citations and fixtures
   are historical and must keep that provenance.
 - Outbound transport priority is a Strategy in `TransportConnector.h`:
   `false` advances to the next transport, but a pending SSU2 endpoint reports

@@ -14,10 +14,10 @@ Historical corpus provenance: I2P Java `i2p-2.13.0`, commit
 `9134f808337b401e8e53c73734c81fab04280c9d`, at
 `$I2P_JAVA_FIXTURE_REFERENCE` (read-only, outside this repository).
 
-The current compatibility target is I2P Java `i2p-2.14.0`, commit
-`3c98503c5f14efe7bdd783528ba7f621f12d8081`. The existing fixtures, templates
+The current compatibility target is I2P Java `i2p-2.14.1`, commit
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. The existing fixtures, templates
 and line citations below retain 2.13.0 provenance; they have not been
-re-derived or validated against 2.14.0. The reference checker and manual CI
+re-derived or validated against 2.14.1. The reference checker and manual CI
 keep target and corpus checkouts separate. No fixture bytes or expected
 results were changed by the target update.
 
@@ -38,7 +38,7 @@ Status vocabulary:
 | **Dynamic** | End-to-end scenario, not a file. Recorded in a run log, not in this repository. |
 
 **No dynamic test has been executed.** Historical fixture-integrity evidence
-does not validate the current tree or the 2.14.0 target. All checks for this
+does not validate the current tree or the 2.14.1 target. All checks for this
 update remain pending manual CI.
 
 ## 1. NetDb data structures

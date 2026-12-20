@@ -38,7 +38,7 @@ Reporting; maintainer procedures and administrator decisions are in
 [`../docs/security/github-security.md`](../../../../docs/security/github-security.md)
 and [`../docs/security/vulnerability-management.md`](../../../../docs/security/vulnerability-management.md).
 
-The interop job verifies the current Java 2.14.0 reference separately from
+The interop job verifies the current Java 2.14.1 reference separately from
 historical 2.13.0 fixture provenance. Use `I2P_JAVA_REFERENCE` for the current
 target checker and `I2P_JAVA_FIXTURE_REFERENCE` for the existing corpus
 checker. The corresponding CMake options are `I2PD_INTEROP_REFERENCE` and

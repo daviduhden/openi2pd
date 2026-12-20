@@ -800,7 +800,7 @@ endif()
 # Current comparison target and historical fixture provenance are
 # separate read-only external checkouts. Do not apply old source-line
 # citations to a newer release merely by changing its reference pin.
-set(I2PD_INTEROP_REFERENCE "" CACHE PATH "Read-only I2P Java 2.14.0 comparison checkout")
+set(I2PD_INTEROP_REFERENCE "" CACHE PATH "Read-only I2P Java 2.14.1 comparison checkout")
 if(I2PD_INTEROP_REFERENCE)
   add_test(NAME interop-reference
     COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/interop/check-reference.sh")

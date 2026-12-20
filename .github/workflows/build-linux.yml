@@ -221,8 +221,8 @@ jobs:
           git -c init.defaultBranch=main init --quiet "$RUNNER_TEMP/i2p-java"
           git -C "$RUNNER_TEMP/i2p-java" remote add origin https://github.com/i2p/i2p.i2p.git
           git -C "$RUNNER_TEMP/i2p-java" fetch --depth 1 origin \
-            refs/tags/i2p-2.14.0:refs/tags/i2p-2.14.0
-          git -C "$RUNNER_TEMP/i2p-java" checkout --detach refs/tags/i2p-2.14.0
+            refs/tags/i2p-2.14.1:refs/tags/i2p-2.14.1
+          git -C "$RUNNER_TEMP/i2p-java" checkout --detach refs/tags/i2p-2.14.1
           chmod -R a-w "$RUNNER_TEMP/i2p-java"
       - name: Validate current comparison reference
         env:

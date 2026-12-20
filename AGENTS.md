@@ -772,7 +772,7 @@ and signature scopes), and the native init-service/Debian packaging
 modernization (systemd, GNU Shepherd, OpenRC, runit, s6/s6-rc, SysVinit,
 CMake `Service` selection and Debian `i2pd`/`i2pd-tui`). The earlier Java
 2.13.0 static-interoperability passes are historical evidence, not the current
-comparison target; the target is 2.14.0 as pinned below.
+comparison target; the target is 2.14.1 as pinned below.
 
 Current changes are pending manual CI compilation and tests; no service
 manager, Debian package, lintian, autopkgtest, init-script or daemon lifecycle
@@ -942,13 +942,13 @@ only. Global netDb/config/profile/client persistence, networking/router/verifier
 process separation and cross-platform completion remain implementation tasks;
 never relabel all remaining work as pending tests.
 
-## Current Java comparison reference (updated 2026-10-21)
+## Current Java comparison reference (updated 2026-12-21)
 
-The comparison target is I2P Java `i2p-2.14.0`, peeled commit
-`3c98503c5f14efe7bdd783528ba7f621f12d8081` (official annotated tag object
-`9db233ed7241599eba76f29b8c334eaaf3db2e87`, verified by remote ref inspection).
-Earlier Java 2.13.0 audits, source-line citations and vectors remain historical
-evidence; they have not been re-audited or validated against 2.14.0. Never
+The comparison target is I2P Java `i2p-2.14.1`, peeled commit
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` (official annotated tag object
+`1e85daffd1d5ab4add91a0fc7af30525dcca2808`, verified by remote ref inspection).
+Earlier Java 2.13.0 and 2.14.0 audits, source-line citations and vectors remain historical
+evidence; they have not been re-audited or validated against 2.14.1. Never
 relabel their provenance. The current-reference check and historical fixture
 provenance check use separate external checkouts. NET-026 tracks the 2.14.0
 review and evidence migration; no Java checkout/build/test is implied by

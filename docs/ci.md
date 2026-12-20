@@ -148,11 +148,11 @@ the component-install lane checks every tool binary, `i2pdctl` and
   the vcpkg-installed arm64 prefix, c++_shared and the runner's NDK; no
   dependency is downloaded into the source tree. Instrumentation tests remain
   a device/emulator-only manual step.
-- The `interop` job checks the current comparison target `i2p-2.14.0` with
+- The `interop` job checks the current comparison target `i2p-2.14.1` with
   `check-reference.sh`. A separate read-only `i2p-2.13.0` checkout validates
   the historical vectors' source-line provenance using `check-vectors.pl`.
   Both checkouts are temporary and external to the source tree. Neither
-  reference verification nor historical fixture checks establish 2.14.0
+  reference verification nor historical fixture checks establish 2.14.1
   interoperability. The job never contacts a live I2P peer or publishes.
 - The sanitizer matrix builds ASan+UBSan, UBSan-only and TSan configurations
   separately and runs the full CTest suite serially with 300 s per-test
