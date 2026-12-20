@@ -443,3 +443,8 @@ they appear inside sanitizer or packaging jobs. The
 which jobs reached that assertion and which actually reported runtime
 test failures. Windows Help tool output is retained separately from
 the native compiler diagnostics.
+
+The Linux OpenSSL 3.x and 4.x matrices and the OpenBSD build run the Android
+configuration check and Perl maintenance fixtures immediately after checkout.
+Failures at this step concern the source tree on the Ubuntu host. No compiler
+or VM result is available yet. Both contracts still run under CTest.

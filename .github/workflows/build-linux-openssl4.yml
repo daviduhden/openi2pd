@@ -46,6 +46,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Check source contracts before toolchain setup
+        run: |
+          sh android/tools/java25-probe/check-config.sh
+          prove tools/tests/maintenance-checkers.t
       - name: Install latest build tools from Homebrew
         timeout-minutes: 20
         uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax

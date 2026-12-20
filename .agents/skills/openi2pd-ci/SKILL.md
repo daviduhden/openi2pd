@@ -783,6 +783,10 @@ and termination stack still do not identify the failing initializer.
 
 ## Prepare for CI
 
+- Linux OpenSSL 3/4 and OpenBSD check Android configuration and maintenance
+  fixtures on the Ubuntu host before provisioning. Keep these checks free
+  of build dependencies and retain the target-side CTest coverage.
+
 - Verify tests registered by `openi2pd-build` carry the correct labels; keep
   the workflow label inventory complete. Add a new gate-relevant label to the
   explicit workflow loop.
