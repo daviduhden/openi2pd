@@ -63,7 +63,8 @@ std::vector<uint8_t> MakeMeta (const i2p::data::PrivateKeys & keys, uint32_t pub
 	entry[34] = NETDB_STORE_TYPE_STANDARD_LEASESET2;
 	htobe32buf (entry + 36, published + 300);
 	std::vector<uint8_t> signature (keys.GetSignatureLen ());
-	keys.Sign (body.data (), static_cast<int> (body.size ()), signature.data ());
+	assert (!signature.empty ());
+	assert (keys.Sign (body.data (), static_cast<int> (body.size ()), signature.data ()));
 	std::vector<uint8_t> payload (i2p::DATABASE_STORE_HEADER_SIZE, 0);
 	std::memcpy (payload.data () + i2p::DATABASE_STORE_KEY_OFFSET, identity->GetIdentHash ().data (), IdentHash::len);
 	payload[i2p::DATABASE_STORE_TYPE_OFFSET] = body[0];
@@ -96,7 +97,8 @@ std::vector<uint8_t> MakeStore (const i2p::data::PrivateKeys & keys, uint64_t ex
 	htobe32buf (leaseSet.data () + offset, 37);
 	htobe64buf (leaseSet.data () + offset + 4, expiration);
 	std::vector<uint8_t> signature (keys.GetSignatureLen ());
-	keys.Sign (leaseSet.data (), static_cast<int> (leaseSet.size ()), signature.data ());
+	assert (!signature.empty ());
+	assert (keys.Sign (leaseSet.data (), static_cast<int> (leaseSet.size ()), signature.data ()));
 	leaseSet.insert (leaseSet.end (), signature.begin (), signature.end ());
 	i2p::data::LeaseSet parsed (leaseSet.data (), leaseSet.size ());
 	assert (parsed.IsValid ());
@@ -132,7 +134,11 @@ int main ()
 	i2p::client::LeaseSetLookupTestAccess::Admit (*destination, remote, direct, meta, legacy);
 	const auto valid = MakeMeta (remoteKeys, now);
 	auto corrupt = valid;
-	corrupt.back () ^= 1;
+	const auto signatureSize = remoteKeys.GetSignatureLen ();
+	assert (signatureSize && corrupt.size () > i2p::DATABASE_STORE_HEADER_SIZE + signatureSize);
+	const auto signatureStart = corrupt.size () - signatureSize;
+	corrupt.at (signatureStart) ^= 1;
+	assert (corrupt.at (signatureStart) != valid.at (signatureStart));
 	destination->Store (corrupt, nullptr);
 	auto trailing = valid;
 	trailing.push_back (0);

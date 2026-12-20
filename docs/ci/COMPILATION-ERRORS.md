@@ -2631,3 +2631,15 @@ incremental logs. The corrected Windows documentation target reached
 HHC and archive verification. The strict OpenBSD coverage gap concerns
 a second CMake cache initialized by Make; see CP-FFC9-01.
 [Manual batch and toolchains](TEST-FAILURES.md#ffc93c2e-manual-batch)
+
+## CE-ED77-01 signed fixture mutation
+
+[Run 50696158382, job 156434304087](https://github.com/daviduhden/openi2pd/actions/runs/50696158382/job/156434304087)
+at `ed775217f2dfea7fa13151f92b79c971a3f29aec`, Linux GCC 16.2.0,
+OpenSSL 3.5.10. The first fatal diagnostic was
+`test-destination-leaseset-session.cpp:135`, writing one byte into a
+zero-size region (`-Werror=stringop-overflow`). The copy had no explicit
+lower bound at the mutation. Check signature success, envelope extent
+and mutation of the first signature byte with checked access.
+The adjacent SU3 case explicitly extends by 64 bytes before mutation.
+Compilation stopped before this regression ran. Pending CI compilation.

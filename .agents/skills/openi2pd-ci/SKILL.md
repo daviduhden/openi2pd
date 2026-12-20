@@ -257,6 +257,11 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+- For generated signed fixtures, check signer success and the complete
+  envelope extent before changing the signature. Locate the field by
+  its actual width and witness the changed byte. GCC 16 can reject an
+  unchecked last-byte mutation after a vector copy under strict warnings.
+
 A successful module-load lmvm can still report deferred symbols. When
 exact evidence needs PDB provenance, force loading for that fixed module
 with .reload /f before lmvm under the existing collection deadline. Keep
