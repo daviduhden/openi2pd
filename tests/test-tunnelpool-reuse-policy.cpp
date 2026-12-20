@@ -14,6 +14,7 @@
  *
  */
 
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -193,6 +194,40 @@ void TestRoleAssignment ()
 	assert (GetTunnelPeerRole (0, 1, false) == TunnelPeerRole::Endpoint);
 }
 
+void TestPathDiversity ()
+{
+	using boost::asio::ip::make_address;
+	const uint8_t key[32] { 0x11 };
+	const uint8_t iv[16] { 0x22 };
+	auto makeHop = [&] (const char * host)
+	{
+		auto router = std::make_shared<LocalRouterInfo> ();
+		router->SetRouterIdentity (MakeEciesKeys ().GetPublic ());
+		if (host) router->AddNTCP2Address (key, iv, make_address (host), 12345);
+		return router;
+	};
+	auto first = makeHop ("8.8.8.8");
+	auto middle = makeHop ("9.9.9.9");
+	auto last = makeHop ("1.1.1.1");
+	first->AddNTCP2Address (key, iv, make_address ("2001:4860:1:100::1"), 12345);
+	last->AddNTCP2Address (key, iv, make_address ("2001:4860:1:1ff::2"), 12345);
+	assert (!first->IsSameSubnet (*middle) && !middle->IsSameSubnet (*last));
+	assert (first->IsSameSubnet (*last));
+	std::atomic<uint64_t> rejected { 0 };
+	TunnelPathDiversity path (rejected);
+	assert (path.Admit (first));
+	assert (path.Admit (middle));
+	assert (!path.Admit (last));
+	assert (!path.Admit (first));
+	assert (!path.Admit (MakeRouter (MakeEciesKeys ())));
+	assert (rejected.load () == 3);
+	// A failed candidate cannot reserve its otherwise unique v4.
+	assert (path.Admit (makeHop ("1.1.1.1")));
+	assert (path.Admit (makeHop ("2001:4860:1:200::1")));
+	assert (path.Admit (makeHop (nullptr)));
+	assert (path.Admit (makeHop (nullptr)));
+}
+
 void TestFarEndTransports ()
 {
 	auto router = MakeRouter (MakeEciesKeys ());
@@ -249,6 +284,7 @@ int main ()
 {
 	TestAdmissionPredicate ();
 	TestRoleAssignment ();
+	TestPathDiversity ();
 	TestFarEndTransports ();
 	TestNoReuseOfFailedPath ();
 	return 0;

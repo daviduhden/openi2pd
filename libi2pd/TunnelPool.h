@@ -15,6 +15,7 @@
 #define TUNNEL_POOL__
 
 #include <inttypes.h>
+#include <array>
 #include <atomic>
 #include <algorithm>
 #include <set>
@@ -74,6 +75,26 @@ namespace tunnel
 	class OutboundTunnel;
 
 	typedef std::shared_ptr<const i2p::data::IdentityEx> Peer;
+
+	/// Per-selection set of pinned RouterInfos. The path is short,
+	/// so a bounded scan avoids allocating separate prefix indexes.
+	/// Confine to one thread. The counter must outlive the set.
+	class TunnelPathDiversity
+	{
+	public:
+		explicit TunnelPathDiversity (std::atomic<uint64_t> & rejected)
+			: m_Rejected (rejected)
+		{
+		}
+		/// Retain the candidate only on success. Identity exclusion
+		/// remains mandatory even on local test networks.
+		bool Admit (const std::shared_ptr<const i2p::data::RouterInfo> & candidate);
+
+	private:
+		std::atomic<uint64_t> & m_Rejected;
+		std::array<std::shared_ptr<const i2p::data::RouterInfo>, MAX_NUM_RECORDS> m_Hops;
+		size_t m_Count = 0;
+	};
 	struct Path
 	{
 		std::vector<Peer> peers;
@@ -307,8 +328,11 @@ namespace tunnel
 		std::shared_ptr<const i2p::data::RouterInfo> SelectNextHop (
 			std::shared_ptr<const i2p::data::RouterInfo> prevHop, bool reverse, bool endpoint);
 		bool StandardSelectPeers (Path & path, int numHops, bool inbound, SelectHopFunc nextHop);
+		/// Cumulative candidate conflicts across this pool's paths.
+		uint64_t GetDiversityRejections () const { return m_DiversityRejections.load (std::memory_order_relaxed); }
 
 	private:
+		mutable std::atomic<uint64_t> m_DiversityRejections { 0 };
 		// A local attempt identity survives in callbacks independently of a
 		// reusable wire message ID. It carries no secret or protocol data.
 		struct TunnelTestAuthority

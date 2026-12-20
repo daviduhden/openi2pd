@@ -1905,17 +1905,20 @@ namespace data
 
 	bool RouterInfo::IsSameSubnet (const RouterInfo & other) const
 	{
-		auto transports = m_SupportedTransports.load () & other.m_SupportedTransports.load ();
-		if (!transports) return false;
+		// Different transports may expose the same prefix. Check
+		// every concrete IP even if the first family is independent.
 		auto addresses1 = GetAddresses (), addresses2 = other.GetAddresses ();
 		if (!addresses1 || !addresses2) return false;
 		for (int i = 0; i < eNumTransports; i++)
-			if (i != eNTCP2V6MeshIdx && (transports & (1 << i)))
+		{
+			const auto & first = (*addresses1)[i];
+			if (i == eNTCP2V6MeshIdx || !first || first->host.is_unspecified ()) continue;
+			for (int j = 0; j < eNumTransports; j++)
 			{
-				auto addr1 = (*addresses1)[i], addr2 = (*addresses2)[i];
-				if (addr1 && addr2 && !addr1->host.is_unspecified () && !addr2->host.is_unspecified ())
-					return addr1->IsSameSubnet (*addr2); // first address with IPs
+				const auto & second = (*addresses2)[j];
+				if (j != eNTCP2V6MeshIdx && second && first->IsSameSubnet (*second)) return true;
 			}
+		}
 		return false;
 	}
 

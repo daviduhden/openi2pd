@@ -11,6 +11,7 @@
  */
 
 #include <algorithm>
+#include <span>
 #include "I2PEndian.h"
 #include "Blocklist.h"
 #include "Crypto.h"
@@ -33,6 +34,27 @@ namespace i2p
 {
 namespace tunnel
 {
+	bool TunnelPathDiversity::Admit (const std::shared_ptr<const i2p::data::RouterInfo> & candidate)
+	{
+		if (!candidate || !candidate->GetIdentity () || m_Count >= m_Hops.size ()) return false;
+		const auto local = i2p::context.GetRouterInfo ().GetIdentity ();
+		const bool checkNetworks = i2p::transport::transports.IsCheckReserved ();
+		auto conflicts = [&] (const auto & hop)
+		{
+			return candidate->GetIdentHash () == hop->GetIdentHash ()
+				|| (checkNetworks && (candidate->IsSameFamily (*hop) || candidate->IsSameSubnet (*hop)));
+		};
+		if ((local && local->GetIdentHash () == candidate->GetIdentHash ())
+			|| std::ranges::any_of (std::span (m_Hops).first (m_Count), conflicts))
+		{
+			m_Rejected.fetch_add (1, std::memory_order_relaxed);
+			LogPrint (eLogDebug, "Tunnels: Path diversity conflict");
+			return false;
+		}
+		m_Hops[m_Count++] = candidate;
+		return true;
+	}
+
 	void Path::Add (std::shared_ptr<const i2p::data::RouterInfo> r)
 	{
 		if (r) peers.push_back (r->GetRouterIdentity ());
@@ -917,6 +939,9 @@ namespace tunnel
 		std::shared_ptr<const i2p::data::RouterInfo> prevHop, bool reverse, bool endpoint)
 	{
 		bool tryClient = !IsExploratory () && !i2p::context.IsLimitedConnectivity ();
+		const auto local = i2p::context.GetRouterInfo ().GetIdentity ();
+		const bool first
+			= local && prevHop && prevHop->GetIdentity () && prevHop->GetIdentHash () == local->GetIdentHash ();
 		std::shared_ptr<const i2p::data::RouterInfo> hop;
 		for (int i = 0; i < TUNNEL_POOL_MAX_HOP_SELECTION_ATTEMPTS; i++)
 		{
@@ -929,9 +954,9 @@ namespace tunnel
 			if (hop)
 			{
 				if ((!hop->HasProfile () || !hop->GetProfile ()->IsBad ())
-					&& (prevHop != i2p::context.GetSharedRouterInfo ()
-						|| !i2p::transport::transports.IsTooManyConnectionsFromSubnet (hop)))
+					&& (!first || !i2p::transport::transports.IsTooManyConnectionsFromSubnet (hop)))
 					break;
+				hop.reset ();
 			}
 			else if (tryClient)
 				tryClient = false;
@@ -943,8 +968,12 @@ namespace tunnel
 
 	bool TunnelPool::StandardSelectPeers (Path & path, int numHops, bool inbound, SelectHopFunc nextHop)
 	{
+		if (!path.peers.empty () || numHops <= 0 || numHops > (inbound ? MAX_INBOUND_HOPS : MAX_NUM_RECORDS))
+			return false;
+		TunnelPathDiversity diversity (m_DiversityRejections);
 		int start = 0;
-		std::shared_ptr<const i2p::data::RouterInfo> prevHop = i2p::context.GetSharedRouterInfo ();
+		auto prevHop = i2p::context.GetRouterInfoSnapshot ();
+		if (!prevHop || !prevHop->GetIdentity ()) return false;
 		bool hasTrustedRouters;
 		{
 			std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
@@ -955,7 +984,7 @@ namespace tunnel
 			/* if routes are restricted or trusted prepend trusted first hop */
 			auto hop
 				= hasTrustedRouters ? SelectTrustedRouter (inbound) : i2p::transport::transports.GetRestrictedPeer ();
-			if (!hop) return false;
+			if (!diversity.Admit (hop)) return false;
 			path.Add (hop);
 			prevHop = hop;
 			start++;
@@ -969,8 +998,7 @@ namespace tunnel
 				= i2p::transport::transports.GetRandomPeer (m_IsHighBandwidth && !i2p::context.IsLimitedConnectivity (),
 					inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering);
 			if (r && r->IsECIES () && (!r->HasProfile () || !r->GetProfile ()->IsBad ())
-				&& (numHops > 1
-					|| (r->IsV4 () && (!inbound || r->IsPublished (true))))) // first inbound must be published ipv4
+				&& (numHops > 1 || (r->IsV4 () && (!inbound || r->IsPublished (true)))) && diversity.Admit (r))
 			{
 				prevHop = r;
 				path.Add (r);
@@ -978,13 +1006,6 @@ namespace tunnel
 			}
 		}
 
-		auto isDuplicate = [&path] (const std::shared_ptr<const i2p::data::RouterInfo> & hop) -> bool
-		{
-			if (!hop) return false;
-			for (const auto & peer : path.peers)
-				if (peer && peer->GetIdentHash () == hop->GetIdentHash ()) return true;
-			return false;
-		};
 		const bool clientTunnel = !IsExploratory ();
 		for (int i = start; i < numHops; i++)
 		{
@@ -1003,8 +1024,7 @@ namespace tunnel
 					hop = nullptr;
 					continue;
 				}
-				if (!isDuplicate (hop)) break;
-				LogPrint (eLogDebug, "Tunnels: Rejecting duplicate peer in tunnel path");
+				if (diversity.Admit (hop)) break;
 				hop = nullptr;
 			}
 			if (!hop && i == start) // if no suitable peer found for the first hop, try already connected
@@ -1016,18 +1036,13 @@ namespace tunnel
 				// not against our own RouterInfo, which is only a stand-in at
 				// the start of a path.
 				if (hop
-					&& (!hop->IsECIES ()
-						|| !IsRouterUsableForTunnel (*hop, prevHop.get (), role, inbound, clientTunnel)))
+					&& (!hop->IsECIES () || !IsRouterUsableForTunnel (*hop, prevHop.get (), role, inbound, clientTunnel)
+						|| !diversity.Admit (hop)))
 					hop = nullptr;
 			}
-			if (hop && isDuplicate (hop)) hop = nullptr;
 			if (!hop)
 			{
-				// The local RouterInfo has no identity until the router is
-				// initialised, so never dereference it just to log.
-				auto prevIdentity = prevHop ? prevHop->GetIdentity () : nullptr;
-				LogPrint (eLogError, "Tunnels: Can't select next hop for ",
-					prevIdentity ? prevIdentity->GetIdentHash ().ToBase64 () : std::string ("an unknown router"));
+				LogPrint (eLogError, "Tunnels: Can't select a compatible next hop");
 				return false;
 			}
 			prevHop = hop;
@@ -1081,7 +1096,11 @@ namespace tunnel
 		const auto selector = GetCustomPeerSelector ();
 		switch (selector.TrySelectPeers (path, numHops, isInbound))
 		{
-		case TunnelPeerSelectorHandle::Result::Accepted: return true;
+		case TunnelPeerSelectorHandle::Result::Accepted:
+			// A matched destination may append a gateway. Check
+			// the complete path, including any custom suffix.
+			return path.peers.size () >= static_cast<size_t> (numHops)
+				&& path.peers.size () <= static_cast<size_t> (maxHops) && ValidatePeers (path.peers, isInbound);
 		case TunnelPeerSelectorHandle::Result::Rejected: return false;
 		case TunnelPeerSelectorHandle::Result::OwnerGone:
 			// The selector's owner was released: drop any partial path and fall
@@ -1109,7 +1128,8 @@ namespace tunnel
 								: m_NumOutboundHops.load (std::memory_order_relaxed);
 		const int maxHops = isInbound ? MAX_INBOUND_HOPS : MAX_NUM_RECORDS;
 		if (numHops > maxHops) numHops = maxHops;
-		if (numHops > (int)explicitPeers.size ()) numHops = static_cast<int> (explicitPeers.size ());
+		if (numHops > static_cast<int> (explicitPeers.size ())) return false;
+		TunnelPathDiversity diversity (m_DiversityRejections);
 		for (int i = 0; i < numHops; i++)
 		{
 			auto & ident = explicitPeers[i];
@@ -1120,6 +1140,7 @@ namespace tunnel
 				// the operator names routers, not a licence to ignore a ban or
 				// an unreachable peer.
 				const auto role = GetTunnelPeerRole (i, numHops, isInbound);
+				if (!diversity.Admit (r)) return false;
 				if (IsRouterUsableForTunnel (*r, nullptr, role, isInbound, m_IsHighBandwidth))
 				{
 					path.Add (r);
@@ -1379,13 +1400,16 @@ namespace tunnel
 		std::vector<std::shared_ptr<const i2p::data::IdentityEx>> & peers, bool inbound) const
 	{
 		const bool clientTunnel = !IsExploratory ();
-		const auto ourRouter = i2p::context.GetSharedRouterInfo ();
+		const auto ourRouter = i2p::context.GetRouterInfoSnapshot ();
+		if (!ourRouter || !ourRouter->GetIdentity ()) return false;
+		TunnelPathDiversity diversity (m_DiversityRejections);
 		const int numPeers = static_cast<int> (peers.size ());
 		for (int i = 0; i < numPeers; i++)
 		{
 			auto & it = peers[static_cast<size_t> (i)];
+			if (!it) return false;
 			auto r = i2p::data::netdb.FindRouter (it->GetIdentHash ());
-			if (!r) return false;
+			if (!diversity.Admit (r)) return false;
 			// Reuse must pass exactly the same admission rules as fresh
 			// selection: blocklist, runtime ban, reachability, version floor,
 			// congestion, ECIES requirement and endpoint families.

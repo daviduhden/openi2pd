@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For tunnel diversity, use a single bounded set per candidate path.
+  Include the trusted or connected first hop and recheck the complete
+  custom path, since matched destinations can append a gateway. Cover
+  nonadjacent collisions, cross-transport /24 and secondary IPv6 /56
+  in `test-tunnelpool-reuse-policy`. A rejected candidate must leave
+  no reservation. Compare a local RouterInfo snapshot by identity
+  when applying the first-hop transport quota.
+
 - NTCP2 data padding uses Java 2.14.1 `NTCP2Options.merge` and
   `NTCPConnection.getPaddingSize`. Recompute each complete offer from
   local sixteenths with the directions crossed. A short update leaves
