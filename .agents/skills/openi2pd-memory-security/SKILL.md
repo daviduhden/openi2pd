@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+For server-tunnel TLS, trace the configured target before DNS resolution
+through each TCP, HTTP and IRC connection factory. Bind verification to
+that target, including per-port mappings. Keep HTTP header overrides out
+of SNI and certificate matching. Review reload from a plaintext handler
+and trust-store replacement separately. The in-memory handshake matrix
+in `tests/test-i2ptunnel-targets.cpp` exercises both IP and DNS identity
+checks. It cannot establish that the service sandbox admits a CA path.
+
 For readiness queues, publish wait authority after async registration
 succeeds. Reserve selection capacity before moving callbacks; if rearm
 fails, preserve selected outcomes and detach remaining callbacks by swap

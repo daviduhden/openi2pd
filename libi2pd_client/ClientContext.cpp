@@ -1392,7 +1392,16 @@ namespace client
 					std::string address = section.second.get<std::string> (I2P_SERVER_TUNNEL_ADDRESS, "");
 					bool isUniqueLocal
 						= section.second.get (I2P_SERVER_TUNNEL_ENABLE_UNIQUE_LOCAL, (host == "::1") ? false : true);
-					bool ssl = section.second.get (I2P_SERVER_TUNNEL_SSL, false);
+					// A malformed TLS switch must never select plaintext.
+					const auto tlsOption = section.second.get_optional<bool> (I2P_SERVER_TUNNEL_SSL);
+					const bool ssl = tlsOption && *tlsOption;
+					const auto caFile = section.second.get_optional<std::string> ("sslca");
+					if ((!tlsOption && section.second.count (I2P_SERVER_TUNNEL_SSL))
+						|| (caFile && (!ssl || caFile->empty ())) || (ssl && type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER))
+					{
+						LogPrint (eLogError, "Clients: Invalid server tunnel TLS options");
+						continue;
+					}
 					// Claim the name before any destination is created, so a
 					// duplicated section does not allocate a second identity.
 					if (!claimName (host + ":" + std::to_string (port))) continue;
@@ -1512,7 +1521,7 @@ namespace client
 						LogPrint (eLogInfo, "Clients: Disabling loopback address mapping");
 						serverTunnel->SetUniqueLocal (isUniqueLocal);
 					}
-					if (ssl) serverTunnel->SetSSL (true);
+					if (ssl) serverTunnel->EnableBackendTLS (caFile ? *caFile : std::string {});
 					serverTunnel->SetDefaultAcceptor (
 						section.second.get<bool> (I2P_SERVER_TUNNEL_DEFAULT_ACCEPTOR, false));
 					if (double delayOpen = section.second.get<double> (I2P_SERVER_TUNNEL_DELAY_OPEN, 0.0);
@@ -1521,6 +1530,7 @@ namespace client
 
 					// targetForPort.&lt;port&gt;=host:port (bounded, Java compatible)
 					I2PServerTunnelTargetMap targets;
+					bool invalidTarget = false;
 					for (const auto & property : section.second)
 					{
 						if (!property.second.empty ()) continue; // not a leaf value
@@ -1535,8 +1545,11 @@ namespace client
 							std::string reason = error.empty () ? std::string ("invalid port") : error;
 							LogPrint (eLogError, "Clients: invalid targetForPort entry for server tunnel ", name, ": ",
 								reason);
+							invalidTarget = true;
 						}
 					}
+					// Never verify a default endpoint in place of a bad mapping.
+					if (ssl && invalidTarget) continue;
 					serverTunnel->SetTargets (targets);
 
 					std::string filterDefinition
@@ -1627,9 +1640,19 @@ namespace client
 						if (!inserted)
 						{
 							existing = ins.first->second;
-							if (existing) existing->isUpdated = true;
+							// Reusing a plaintext service here would silently
+							// ignore TLS enabled by a reload. Replace the whole
+							// policy, including mappings and trust anchors.
+							if (existing && !existing->isUpdated && (ssl || existing->GetSSLCtx ()))
+							{
+								ins.first->second = serverTunnel;
+								inserted = true;
+							}
+							else if (existing)
+								existing->isUpdated = true;
 						}
 					}
+					if (inserted && existing) existing->Stop (true);
 					if (inserted)
 					{
 						if (enable)

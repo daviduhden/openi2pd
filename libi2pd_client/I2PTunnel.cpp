@@ -14,13 +14,18 @@
 
 #include <algorithm>
 #include <cassert>
+#include <chrono>
+#include <filesystem>
+#include <stdexcept>
 #include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 #include <cstring>
 #include <boost/algorithm/string.hpp>
 #include "Base.h"
 #include "Log.h"
 #include "Destination.h"
 #include "ClientContext.h"
+#include "Crypto.h"
 #include "I2PTunnel.h"
 #include "util.h"
 
@@ -69,7 +74,12 @@ namespace client
 	{
 		m_Socket = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
 		if (sslCtx)
+		{
 			m_SSL = std::make_shared<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> (*m_Socket, *sslCtx);
+			const auto * server = dynamic_cast<const I2PServerTunnel *> (owner.get ());
+			if (!server || !stream || !server->ConfigureBackendTLS (m_SSL->native_handle (), stream->GetLocalPort ()))
+				throw std::runtime_error ("Unable to bind tunnel TLS peer identity");
+		}
 	}
 
 	I2PTunnelConnection::~I2PTunnelConnection () { }
@@ -188,7 +198,9 @@ namespace client
 	void I2PTunnelConnection::Terminate ()
 	{
 		if (Kill ()) return;
-		if (m_SSL) m_SSL = nullptr;
+		// Keep the TLS stream alive until composed operations drain.
+		m_Closed = true;
+		m_HandshakePending = false;
 		if (m_Stream)
 		{
 			// Close() mutates the stream state and belongs to the destination
@@ -340,6 +352,7 @@ namespace client
 
 	void I2PTunnelConnection::HandleConnect (const boost::system::error_code & ecode)
 	{
+		if (m_Closed) return;
 		if (ecode)
 		{
 			LogPrint (eLogError, "I2PTunnel: Connect error to ", m_RemoteEndpoint, " : ", ecode.message ());
@@ -349,8 +362,31 @@ namespace client
 		{
 			LogPrint (eLogDebug, "I2PTunnel: Connected to ", m_RemoteEndpoint);
 			if (m_SSL)
-				m_SSL->async_handshake (boost::asio::ssl::stream_base::client,
-					std::bind (&I2PTunnelConnection::HandleHandshake, shared_from_this (), std::placeholders::_1));
+			{
+				try
+				{
+					auto timer = std::make_shared<boost::asio::steady_timer> (
+						m_Socket->get_executor (), std::chrono::seconds (15));
+					m_HandshakePending = true;
+					timer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & error)
+					{
+						if (error) return;
+						if (auto self = weak.lock (); self && self->m_HandshakePending.exchange (false))
+							self->Terminate ();
+					});
+					m_SSL->async_handshake (boost::asio::ssl::stream_base::client,
+						[self = shared_from_this (), timer] (const boost::system::error_code & error)
+						{
+							// The last timer owner cancels the disposable wait.
+							(void)timer;
+							self->HandleHandshake (error);
+						});
+				}
+				catch (...)
+				{
+					Terminate ();
+				}
+			}
 			else
 				Established ();
 		}
@@ -358,9 +394,10 @@ namespace client
 
 	void I2PTunnelConnection::HandleHandshake (const boost::system::error_code & ecode)
 	{
-		if (ecode)
+		if (!m_HandshakePending.exchange (false) || m_Closed) return;
+		if (ecode || SSL_get_verify_result (m_SSL->native_handle ()) != X509_V_OK)
 		{
-			LogPrint (eLogError, "I2PTunnel: Handshake error: ", ecode.message ());
+			LogPrint (eLogError, "I2PTunnel: Backend TLS handshake failed");
 			Terminate ();
 		}
 		else
@@ -410,8 +447,6 @@ namespace client
 		, m_ResponseHeader (I2PTunnelHTTPHeader::Mode::ServerResponse)
 		, m_Policy (std::move (policy))
 	{
-		if (sslCtx && SSL_set_tlsext_host_name (GetSSL ()->native_handle (), host.c_str ()) != 1)
-			LogPrint (eLogError, "I2PTunnel: Failed to set SNI for local upstream ", host);
 	}
 
 	void I2PServerTunnelConnectionHTTP::RejectRequest (int status, std::string_view reason)
@@ -1053,24 +1088,56 @@ namespace client
 			LogPrint (eLogError, "I2PTunnel: Can't set local address ", localAddress);
 	}
 
-	void I2PServerTunnel::SetSSL (bool ssl)
+	void I2PServerTunnel::EnableBackendTLS (const std::string & caFile)
 	{
-		if (ssl)
-		{
-			// This context is used for the client handshake to the local SSL
-			// upstream server (I2PTunnelConnection::HandleConnect uses
-			// stream_base::client), not for accepting TLS.
-			m_SSLCtx = std::make_shared<boost::asio::ssl::context> (boost::asio::ssl::context::tls_client);
-			m_SSLCtx->set_options (boost::asio::ssl::context::default_workarounds | boost::asio::ssl::context::no_sslv2
-				| boost::asio::ssl::context::no_sslv3 | boost::asio::ssl::context::no_tlsv1
-				| boost::asio::ssl::context::no_tlsv1_1);
-			// Keep an explicit floor independent of the Asio option bits.
-			if (SSL_CTX_set_min_proto_version (m_SSLCtx->native_handle (), TLS1_2_VERSION) != 1)
-				LogPrint (eLogError, "I2PTunnel: Can't set the upstream TLS 1.2 minimum version");
-			m_SSLCtx->set_verify_mode (boost::asio::ssl::context::verify_none);
-		}
+		auto ctx = std::make_shared<boost::asio::ssl::context> (boost::asio::ssl::context::tls_client);
+		if (SSL_CTX_set_min_proto_version (ctx->native_handle (), TLS1_2_VERSION) != 1)
+			throw std::runtime_error ("Unable to require TLS 1.2 for tunnel backend");
+		ctx->set_verify_mode (boost::asio::ssl::verify_peer);
+		if (caFile.empty ())
+			ctx->set_default_verify_paths ();
 		else
-			m_SSLCtx = nullptr;
+		{
+			if (caFile.find ('\0') != std::string::npos || !std::filesystem::path (caFile).is_absolute ())
+				throw std::runtime_error ("Tunnel CA file requires an absolute path");
+			ctx->load_verify_file (caFile);
+		}
+		m_SSLCtx = std::move (ctx);
+	}
+
+	bool I2PServerTunnel::ConfigureBackendTLS (SSL * ssl, uint16_t localPort) const
+	{
+		if (!ssl || !m_SSLCtx || SSL_get_SSL_CTX (ssl) != m_SSLCtx->native_handle ()
+			|| !(SSL_get_verify_mode (ssl) & SSL_VERIFY_PEER))
+			return false;
+		// Preserve the original DNS authority across resolution. HTTP
+		// rewrites must never select the TLS peer or its SNI.
+		const auto selected = m_Targets.Select (localPort);
+		if (selected.status == I2PServerTunnelTargetMap::Selection::Status::eReset) return false;
+		const auto & host = selected.status == I2PServerTunnelTargetMap::Selection::Status::eTarget
+			? selected.host : m_Address;
+		if (host.empty () || host.size () > 253 || host.find ('\0') != std::string::npos) return false;
+		boost::system::error_code ec;
+		const auto ip = boost::asio::ip::make_address (host, ec);
+		if (!ec)
+		{
+			auto bindIP = [ssl] (const auto & bytes)
+			{
+				return X509_VERIFY_PARAM_set1_ip (SSL_get0_param (ssl), bytes.data (), bytes.size ()) == 1;
+			};
+			return ip.is_v4 () ? bindIP (ip.to_v4 ().to_bytes ()) : bindIP (ip.to_v6 ().to_bytes ());
+		}
+		if (host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")
+				!= std::string::npos
+			|| SSL_set_tlsext_host_name (ssl, host.c_str ()) != 1)
+			return false;
+#if I2PD_HAVE_SSL_SET1_DNSNAME
+		return SSL_set1_dnsname (ssl, host.c_str ()) == 1;
+#elif I2PD_HAVE_SSL_SET1_HOST
+		return SSL_set1_host (ssl, host.c_str ()) == 1;
+#else
+#error "No TLS hostname verification API is available"
+#endif
 	}
 
 	void I2PServerTunnel::Accept ()
@@ -1209,7 +1276,15 @@ namespace client
 		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target)
 	{
 		// new connection
-		auto conn = CreateI2PConnection (stream, target);
+		std::shared_ptr<I2PTunnelConnection> conn;
+		try
+		{
+			conn = CreateI2PConnection (stream, target);
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "I2PTunnel: Backend connection setup failed");
+		}
 		if (!conn)
 		{
 			if (stream) stream->AbortWithReset ();

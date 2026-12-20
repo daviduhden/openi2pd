@@ -211,8 +211,26 @@ Optional parameters:
 Parameter           | Description
 --------------------|--------------------
 hostoverride        | Value to send in 'Host:' header, default: the same as *host* parameter
-ssl                 | Use SSL connection to upstream server. `hostoverride` parameter can be used to set SNI domain. default: false (since 2.44.0)
+ssl                 | Require authenticated TLS 1.2 or newer to the upstream service. Default is false.
+sslca               | Optional absolute path to a PEM bundle of trusted CA certificates, replacing the provider defaults for this tunnel. Requires `ssl = true`.
 i2pheaders          | Add X-I2P-* headers to HTTP requests. (default: true)
+
+### Migrating server tunnels to verified TLS
+
+For `server`, `http` and `irc` tunnels with `ssl = true`, the configured
+`host` or the selected `targetForPort` host must match the backend
+certificate. DNS targets send that name as SNI. IP literals require a
+matching IP subject alternative name, including loopback addresses.
+`hostoverride` and `spoofedHost` affect HTTP only.
+
+Before upgrading, provision a certificate for each backend. If the
+certificate covers a DNS name, configure that name as the target and
+ensure it resolves locally as intended. For a private CA, set `sslca`
+to a trusted, administrator-controlled certificate bundle readable
+under the service sandbox. An unavailable trust file prevents startup
+of that tunnel. A failed or timed-out TLS handshake closes the connection
+without sending application data or retrying over plaintext. Reloading
+a TLS tunnel replaces its connections, so plan for reconnects.
 
 Server/IRC tunnels
 -------------------

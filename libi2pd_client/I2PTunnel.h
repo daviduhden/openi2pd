@@ -94,7 +94,6 @@ namespace client
 
 		std::shared_ptr<boost::asio::ip::tcp::socket> GetSocket () const { return m_Socket; };
 		std::shared_ptr<i2p::stream::Stream> GetStream () const { return m_Stream; };
-		std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> GetSSL () const { return m_SSL; };
 		uint8_t * GetStreamBuffer () { return m_StreamBuffer; };
 
 	private:
@@ -107,6 +106,8 @@ namespace client
 		uint8_t m_Buffer[I2P_TUNNEL_CONNECTION_BUFFER_SIZE], m_StreamBuffer[I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE];
 		std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
 		std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> m_SSL;
+		std::atomic<bool> m_HandshakePending { false };
+		std::atomic<bool> m_Closed { false };
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
 		boost::asio::ip::tcp::endpoint m_RemoteEndpoint;
 		bool m_IsReceiving;
@@ -331,7 +332,12 @@ namespace client
 		void SetUniqueLocal (bool isUniqueLocal) { m_IsUniqueLocal = isUniqueLocal; }
 		bool IsUniqueLocal () const { return m_IsUniqueLocal; }
 
-		void SetSSL (bool ssl);
+		/// Configure before publication. A nonempty PEM file replaces
+		/// provider roots. Failure throws and leaves the context intact.
+		void EnableBackendTLS (const std::string & caFile = {});
+		/// Bind a fresh client SSL to the configured target for this
+		/// port. Caller owns the SSL and must discard it on failure.
+		[[nodiscard]] bool ConfigureBackendTLS (SSL * ssl, uint16_t localPort) const;
 		std::shared_ptr<boost::asio::ssl::context> GetSSLCtx () const { return m_SSLCtx; };
 
 		void SetLocalAddress (const std::string & localAddress);

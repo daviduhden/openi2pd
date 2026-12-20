@@ -4,19 +4,24 @@
  *
  * openi2pd: server-tunnel option and lifecycle regression.
  *
- * Covers the pure target/policy helpers of a server tunnel:
+ * Covers in-memory TLS peer verification and server tunnel policy:
  * `targetForPort` parsing and selection, the 443/22 reset rule,
  * `spoofedHost` fallback, the inproxy/referer/user-agent rejects, the
  * bounded POST window, `limitAction` mapping, the administrative name
- * helpers and Start/Stop idempotence. No socket, DNS lookup or timer is
- * used.
+ * helpers and Start/Stop idempotence. No external service is needed.
  *
  */
 
 #include <cassert>
+#include <ctime>
+#include <memory>
 #include <string>
 
 #include <boost/asio.hpp>
+#include <openssl/err.h>
+#include <openssl/rsa.h>
+#include <openssl/ssl.h>
+#include <openssl/x509v3.h>
 
 #include "ClientContext.h"
 #include "Destination.h"
@@ -58,6 +63,103 @@ struct Fixture
 
 const std::string BasicPost = "POST /upload HTTP/1.1\r\nHost: peer\r\nContent-Length: 0\r\n\r\n";
 const std::string BasicGet = "GET / HTTP/1.1\r\nHost: peer\r\n\r\n";
+
+// Generate a private, short-lived test identity in memory. Handshake
+// both endpoints over memory BIOs so a successful control also proves
+// that the failure cases reached certificate verification.
+void CheckBackendTLS (Fixture & fixture)
+{
+	auto tunnel = std::make_shared<I2PServerTunnel> ("tls", "127.0.0.1", 443, fixture.destination);
+	I2PServerTunnelTargetMap targets;
+	std::string error;
+	assert (targets.Add (80, "backend.example", 443, error));
+	assert (targets.Add (81, "other.example", 443, error));
+	assert (targets.Add (82, "127.0.0.2", 443, error));
+	assert (targets.Add (83, "::1", 443, error));
+	tunnel->SetTargets (targets);
+	tunnel->EnableBackendTLS ();
+	auto * ctx = tunnel->GetSSLCtx ()->native_handle ();
+	assert (SSL_CTX_get_verify_mode (ctx) & SSL_VERIFY_PEER);
+	using Session = std::unique_ptr<SSL, decltype (&SSL_free)>;
+	Session reserved (SSL_new (ctx), SSL_free);
+	assert (reserved && !tunnel->ConfigureBackendTLS (reserved.get (), 22));
+	SSL_set_verify (reserved.get (), SSL_VERIFY_NONE, nullptr);
+	assert (!tunnel->ConfigureBackendTLS (reserved.get (), 80));
+
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> generator (
+		EVP_PKEY_CTX_new_id (EVP_PKEY_RSA, nullptr), EVP_PKEY_CTX_free);
+	assert (generator && EVP_PKEY_keygen_init (generator.get ()) > 0);
+	assert (EVP_PKEY_CTX_set_rsa_keygen_bits (generator.get (), 2048) > 0);
+	EVP_PKEY * raw = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &raw) > 0);
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (raw, EVP_PKEY_free);
+	std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
+	assert (cert && X509_set_version (cert.get (), 2) == 1);
+	assert (ASN1_INTEGER_set (X509_get_serialNumber (cert.get ()), 1) == 1);
+	assert (X509_gmtime_adj (X509_getm_notBefore (cert.get ()), -3600));
+	assert (X509_gmtime_adj (X509_getm_notAfter (cert.get ()), 3600));
+	assert (X509_set_pubkey (cert.get (), key.get ()) == 1);
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
+	const unsigned char cn[] = "backend.example";
+	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, cn, -1, -1, 0) == 1);
+	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
+	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
+	char sans[] = "DNS:backend.example,IP:127.0.0.1,IP:::1";
+	std::unique_ptr<X509_EXTENSION, decltype (&X509_EXTENSION_free)> ext (
+		X509V3_EXT_nconf_nid (nullptr, nullptr, NID_subject_alt_name, sans), X509_EXTENSION_free);
+	assert (ext && X509_add_ext (cert.get (), ext.get (), -1) == 1);
+	assert (X509_sign (cert.get (), key.get (), EVP_sha256 ()) > 0);
+	boost::asio::ssl::context server (boost::asio::ssl::context::tls_server);
+	assert (SSL_CTX_use_certificate (server.native_handle (), cert.get ()) == 1);
+	assert (SSL_CTX_use_PrivateKey (server.native_handle (), key.get ()) == 1);
+
+	auto handshake = [&] (uint16_t port, bool expired = false)
+	{
+		Session client (SSL_new (ctx), SSL_free), peer (SSL_new (server.native_handle ()), SSL_free);
+		assert (client && peer && tunnel->ConfigureBackendTLS (client.get (), port));
+		if (expired)
+			X509_VERIFY_PARAM_set_time (SSL_get0_param (client.get ()), std::time (nullptr) + 7200);
+		SSL_set_connect_state (client.get ());
+		SSL_set_accept_state (peer.get ());
+		for (auto * endpoint : { client.get (), peer.get () })
+		{
+			auto * in = BIO_new (BIO_s_mem ());
+			auto * out = BIO_new (BIO_s_mem ());
+			assert (in && out);
+			SSL_set_bio (endpoint, in, out);
+		}
+		for (int step = 0; step < 32; ++step)
+		{
+			auto * from = step % 2 ? peer.get () : client.get ();
+			auto * to = step % 2 ? client.get () : peer.get ();
+			ERR_clear_error ();
+			int rc = SSL_do_handshake (from);
+			if (rc == 1 && from == client.get ()) return true;
+			if (rc != 1 && SSL_get_error (from, rc) != SSL_ERROR_WANT_READ)
+			{
+				assert (from == client.get () && SSL_get_verify_result (from) != X509_V_OK);
+				ERR_clear_error ();
+				return false;
+			}
+			char buf[4096];
+			while (BIO_ctrl_pending (SSL_get_wbio (from)))
+			{
+				int size = BIO_read (SSL_get_wbio (from), buf, sizeof (buf));
+				assert (size > 0 && BIO_write (SSL_get_rbio (to), buf, size) == size);
+			}
+		}
+		assert (false);
+		return false;
+	};
+	assert (!handshake (80));
+	assert (X509_STORE_add_cert (SSL_CTX_get_cert_store (ctx), cert.get ()) == 1);
+	assert (handshake (80));
+	assert (!handshake (81));
+	assert (!handshake (82));
+	assert (handshake (83));
+	assert (handshake (84));
+	assert (!handshake (80, true));
+}
 } // namespace
 
 int main ()
@@ -102,6 +204,7 @@ int main ()
 	// --- target selection through a tunnel
 	// --------------------------------
 	Fixture fixture;
+	CheckBackendTLS (fixture);
 	auto tunnel = std::make_shared<I2PServerTunnel> ("targets", "127.0.0.1", 8080, fixture.destination, 0, false);
 	tunnel->Start ();
 	assert (tunnel->IsRunning ());
