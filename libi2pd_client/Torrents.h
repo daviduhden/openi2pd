@@ -852,11 +852,12 @@ namespace torrents
 		eTorrentErrorNonSupportedVersion = 2,
 		eTorrentErrorFilesystem = 3,
 		eTorrentErrorRandomSource = 4,
+		eTorrentErrorLocation = 5,
 		eNumTorrentErrors
 	};
 
 	constexpr std::array<std::string_view, eNumTorrentErrors> TorrentErrorStr { "", "Malformed metaInfo",
-		"Non-supported version", "Filesystem error", "Random source failure" };
+		"Non-supported version", "Filesystem error", "Random source failure", "Torrent storage location unavailable" };
 
 	using RequestedBlock = std::tuple<uint32_t, uint32_t, uint32_t>; // (index, offset, len)
 

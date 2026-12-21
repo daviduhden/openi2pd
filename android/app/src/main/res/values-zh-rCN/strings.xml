@@ -689,6 +689,7 @@ Defines native Android application resources.
     <string name="torrent_status_queued_seed">等待做种</string>
     <string name="torrent_status_seeding">正在做种</string>
     <string name="torrent_error_metainfo">种子元数据格式错误</string>
+    <string name="torrent_error_location">种子存储位置不可用</string>
     <string name="torrent_error_version">不支持的种子版本</string>
     <string name="torrent_error_filesystem">种子存储操作失败</string>
     <string name="torrent_error_random">安全随机源不可用</string>

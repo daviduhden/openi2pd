@@ -697,6 +697,7 @@ Defines native Android application resources.
     <string name="torrent_status_queued_seed">En cola para compartir</string>
     <string name="torrent_status_seeding">Compartiendo</string>
     <string name="torrent_error_metainfo">Metadatos del torrent mal formados</string>
+    <string name="torrent_error_location">La ubicación de almacenamiento del torrent no está disponible</string>
     <string name="torrent_error_version">Versión del torrent no compatible</string>
     <string name="torrent_error_filesystem">Falló la operación de almacenamiento del torrent</string>
     <string name="torrent_error_random">Fuente aleatoria segura no disponible</string>

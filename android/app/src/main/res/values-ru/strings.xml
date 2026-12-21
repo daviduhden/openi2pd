@@ -701,6 +701,7 @@ Defines native Android application resources.
     <string name="torrent_status_queued_seed">В очереди на раздачу</string>
     <string name="torrent_status_seeding">Раздача</string>
     <string name="torrent_error_metainfo">Некорректные метаданные торрента</string>
+    <string name="torrent_error_location">Место хранения торрента недоступно</string>
     <string name="torrent_error_version">Неподдерживаемая версия торрента</string>
     <string name="torrent_error_filesystem">Ошибка операции с хранилищем торрента</string>
     <string name="torrent_error_random">Источник безопасных случайных чисел недоступен</string>

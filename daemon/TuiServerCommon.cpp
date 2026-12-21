@@ -2037,13 +2037,13 @@ namespace tui
 			auto tunnels = GetSortedTorrentsTunnels ();
 			if (tunnelIndex >= tunnels.size ())
 				return { MakeErrorResponse (ErrorCode::BadArgument, "torrent tunnel not found"), false };
-			auto [torrent, id] = tunnels[tunnelIndex]->AddTorrentFromRpc (
+			const auto result = tunnels[tunnelIndex]->AddTorrentFromRpc (
 				std::string_view (reinterpret_cast<const char *> (content.data ()), content.size ()));
 			std::string payload;
-			AppendField (payload, "result", torrent && id ? "ok" : "error");
-			AppendField (
-				payload, "message", torrent && id ? "torrent imported" : "invalid metainfo or import timed out");
-			AppendField (payload, "id", id);
+			AppendField (payload, "result", result.success ? "ok" : "error");
+			AppendField (payload, "message", result.success ? "torrent imported"
+				: result.message.empty () ? "invalid metainfo or import timed out" : result.message);
+			AppendField (payload, "id", result.id);
 			AppendField (payload, "tunnel", tunnelIndex);
 			return { MakeResponse (ResponseStatus::Ok, payload), false };
 #else

@@ -973,6 +973,7 @@ namespace i18n
 			{ "Dest", "地址" },
 			{ "Conn", "连接" },
 			{ "Malformed metaInfo", "元信息格式错误" },
+			{ "Torrent storage location unavailable", "种子存储位置不可用" },
 			{ "Non-supported version", "不支持的版本" },
 			{ "Filesystem error", "文件系统错误" },
 			{ "Random source failure", "随机源故障" },

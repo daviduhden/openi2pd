@@ -225,6 +225,15 @@ public final class TorrentSafProviderCancellationTest {
                     TorrentSafStorageService.sameDocument(
                             before, after, TorrentSafFixtureProvider.PART_ONE_SIZE));
             assertFalse(TorrentSafStorageService.sameDocumentIdentity(before, after));
+            var claims = new TorrentSafStorageService.DocumentClaims();
+            assertTrue(claims.admit(1, before));
+            assertTrue(claims.admit(1, before));
+            assertFalse(claims.admit(2, before));
+            assertFalse(claims.admit(0, before));
+            assertTrue(claims.admit(2, after));
+            claims.release(1);
+            assertTrue(claims.admit(2, before));
+            assertFalse(claims.admit(1, after));
             byte[] original = new byte[64], replaced = new byte[64];
             Os.pread(first.getFileDescriptor(), original, 0, original.length, 0);
             Os.pread(second.getFileDescriptor(), replaced, 0, replaced.length, 0);

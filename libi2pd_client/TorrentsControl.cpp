@@ -192,7 +192,8 @@ namespace torrents
 	std::string BuildTorrentMagnet (const Torrent & torrent)
 	{
 		if (!torrent.IsValid () || torrent.IsPrivate () || torrent.IsRemoved ()
-			|| torrent.GetError () == eTorrentErrorMalformedMetaInfo) return { };
+			|| torrent.GetError () == eTorrentErrorMalformedMetaInfo || torrent.GetError () == eTorrentErrorLocation)
+			return { };
 		const auto & infoHash = torrent.GetInfoHash ();
 		const auto name = torrent.GetName ();
 		std::string magnet = "magnet:?xt=urn:btih:";

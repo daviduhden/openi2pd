@@ -15,6 +15,7 @@
 
 #ifndef NO_TORRENTS
 
+#include <array>
 #include <fstream>
 #include <utility>
 #include <future>
@@ -25,6 +26,7 @@
 #include <exception>
 #include <limits>
 #include <system_error>
+#include <type_traits>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/hex.hpp>
 #include <boost/asio.hpp>
@@ -433,6 +435,12 @@ namespace torrents
 			}
 		}
 		m_DiskIOService.Stop ();
+		{
+			std::lock_guard lock (m_TorrentsMutex);
+			// Failed or pending removals keep their names quarantined.
+			std::erase_if (m_PathLeases,
+				[this] (const auto & entry) { return !m_RemovingTorrents.contains (entry.first); });
+		}
 		m_InboxEnabled = m_InboxError = m_InboxClose = false;
 		m_InboxCursor.reset ();
 		m_InboxJob.reset ();
@@ -712,6 +720,101 @@ namespace torrents
 		return IsPathWithinRoot (m_TorrentsDir, path, allowDirectoryLeaf);
 	}
 
+	// One reservation covers the payload subtree and its siblings.
+	// Use a shared registry so two sessions configured for the same
+	// root cannot acquire incompatible names. This is a lexical gate,
+	// independent of the worker's no-follow and ownership checks.
+	struct TorrentsTunnel::PathLease
+	{
+		using Path = std::filesystem::path;
+		struct Registry
+		{
+			std::mutex mutex;
+			std::set<Path> names;
+		};
+
+		static std::shared_ptr<Registry> SharedRegistry ()
+		{
+			static const auto registry = std::make_shared<Registry> ();
+			return registry;
+		}
+
+		std::shared_ptr<Registry> registry = SharedRegistry ();
+		std::array<Path, 4> names;
+		size_t held = 0;
+
+		PathLease () = default;
+		PathLease (const PathLease &) = delete;
+		PathLease & operator= (const PathLease &) = delete;
+
+		~PathLease ()
+		{
+			std::lock_guard lock (registry->mutex);
+			while (held) registry->names.erase (names[--held]);
+		}
+
+		enum class Kind { State, Payload };
+		bool Acquire (const Path & base, Kind kind)
+		{
+			auto key = std::filesystem::absolute (base).lexically_normal ();
+#ifdef _WIN32
+			// Win32 strips trailing dots/spaces and folds case. Reject
+			// ambiguous leaf spellings before reserving any sibling.
+			auto name = key.filename ().native ();
+			if (name.empty () || name.back () == L'.' || name.back () == L' ') return false;
+			auto text = key.native ();
+			if (text.size () > static_cast<size_t> (std::numeric_limits<int>::max ())) return false;
+			const auto length = static_cast<int> (text.size ());
+			std::wstring folded (text.size (), L'\0');
+			if (LCMapStringEx (LOCALE_NAME_INVARIANT, LCMAP_UPPERCASE, text.data (), length,
+					folded.data (), length, nullptr, nullptr, 0) != length) return false;
+			key = std::move (folded);
+			if (key.filename () == L".OPENI2PD-STATE"
+				|| key.filename ().native ().starts_with (L".OPENI2PD-PENDING-")) return false;
+			constexpr std::array dataSuffixes = { L"", L".PART", L".TORRENT", L".RESUME" };
+			constexpr std::array stateSuffixes = { L".STATE", L".MAGNET" };
+#else
+			if (key.filename () == ".openi2pd-state"
+				|| key.filename ().native ().starts_with (".openi2pd-pending-")) return false;
+			constexpr std::array dataSuffixes = { "", ".part", ".torrent", ".resume" };
+			constexpr std::array stateSuffixes = { ".state", ".magnet" };
+#endif
+			const bool state = kind == Kind::State;
+			const auto count = state ? stateSuffixes.size () : dataSuffixes.size ();
+			for (size_t i = 0; i < count; ++i)
+			{
+				names[i] = key;
+				names[i] += state ? stateSuffixes[i] : dataSuffixes[i];
+			}
+			std::lock_guard lock (registry->mutex);
+			for (size_t i = 0; i < count; ++i)
+			{
+				const auto & path = names[i];
+				// Components sort before their descendants. Check both
+				// directions for tunnels with nested storage roots.
+				auto next = registry->names.lower_bound (path);
+				if (next != registry->names.end ()
+					&& std::mismatch (path.begin (), path.end (), next->begin (), next->end ()).first == path.end ())
+					return false;
+				for (auto parent = path.parent_path (); parent.has_relative_path (); parent = parent.parent_path ())
+					if (registry->names.contains (parent)) return false;
+				if (!registry->names.insert (path).second) return false;
+				++held;
+			}
+			return true;
+		}
+	};
+
+	bool TorrentsTunnel::ReservePayloadLocked (const std::shared_ptr<Torrent> & torrent)
+	{
+		auto & claims = m_PathLeases.at (torrent->GetInfoHash ());
+		if (claims.payload || torrent->GetFullPath ().empty ()) return false;
+		auto lease = std::make_shared<PathLease> ();
+		if (!lease->Acquire (torrent->GetFullPath (), PathLease::Kind::Payload)) return false;
+		claims.payload = std::move (lease);
+		return true;
+	}
+
 	bool TorrentsTunnel::SetTorrentPathWithinRoot (const std::shared_ptr<Torrent> & torrent) const
 	{
 		if (!torrent || torrent->GetName () == ".openi2pd-state") return false;
@@ -746,7 +849,8 @@ namespace torrents
 
 	bool TorrentsTunnel::SaveTorrentFile (std::shared_ptr<Torrent> torrent, const std::string & content)
 	{
-		if (!torrent || torrent->IsRemoved () || FindTorrent (torrent->GetInfoHash ()) != torrent) return false;
+		if (!torrent || torrent->IsRemoved () || torrent->GetFullPath ().empty ()
+			|| FindTorrent (torrent->GetInfoHash ()) != torrent) return false;
 		auto torrentFilePath = torrent->GetFullPath ();
 		torrentFilePath += ".torrent";
 		if (!IsContainedPath (torrentFilePath, false))
@@ -2405,10 +2509,7 @@ namespace torrents
 			std::vector<uint8_t> content;
 			std::string error;
 			if (!ReadTorrentFileForControl (command.argument, content, error)) return { false, error, 0 };
-			auto [torrent, id]
-				= AddTorrent (std::string_view (reinterpret_cast<const char *> (content.data ()), content.size ()));
-			if (!torrent || !id) return { false, "invalid torrent file", 0 };
-			return { true, "torrent added", id };
+			return ImportOnService ({ reinterpret_cast<const char *> (content.data ()), content.size () });
 		}
 		default: return { false, "unsupported command", command.torrentId };
 		}
@@ -2457,8 +2558,7 @@ namespace torrents
 				return { false, "import not ready", 0 };
 			auto content = std::move (m_FetchBytes);
 			ClearFetch ();
-			const auto [torrent, id] = AddTorrent (content);
-			return { torrent && id, torrent && id ? "" : "invalid torrent", id };
+			return ImportOnService (content);
 		}
 		auto resource = TorrentHttpResource::Parse (command.argument);
 		if (!resource || m_FetchReader || !m_FetchBytes.empty () || now < m_FetchNext)
@@ -2559,12 +2659,13 @@ namespace torrents
 							}
 							try
 							{
-								auto [torrent, id] = self->AddTorrent (content);
+								bool locationFailure = false;
+								auto [torrent, id] = self->AddTorrent (content, &locationFailure);
 								self->m_Creation.success = torrent && id;
 								self->m_Creation.torrentId = id;
 								self->m_Creation.message = torrent && id
 									? "torrent created; metainfo persistence queued"
-									: "unable to add created torrent";
+									: locationFailure ? "Torrent storage location unavailable" : "unable to add created torrent";
 							}
 							catch (...)
 							{
@@ -2583,10 +2684,10 @@ namespace torrents
 	}
 
 	template <typename F>
-	static std::pair<std::shared_ptr<Torrent>, int> RunAddOnService (
+	static std::invoke_result_t<F &> RunAddOnService (
 		const std::shared_ptr<TorrentsTunnel> & self, F && operation)
 	{
-		auto promise = std::make_shared<std::promise<std::pair<std::shared_ptr<Torrent>, int>>> ();
+		auto promise = std::make_shared<std::promise<std::invoke_result_t<F &>>> ();
 		auto future = promise->get_future ();
 		try
 		{
@@ -2605,24 +2706,24 @@ namespace torrents
 		}
 		catch (const std::exception &)
 		{
-			return { nullptr, 0 };
+			return { };
 		}
-		if (future.wait_for (CONTROL_DEFAULT_TIMEOUT) != std::future_status::ready) return { nullptr, 0 };
+		if (future.wait_for (CONTROL_DEFAULT_TIMEOUT) != std::future_status::ready) return { };
 		try
 		{
 			return future.get ();
 		}
 		catch (const std::exception &)
 		{
-			return { nullptr, 0 };
+			return { };
 		}
 	}
 
-	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddTorrentFromRpc (std::string_view torrentFileContent)
+	TorrentCommandResult TorrentsTunnel::AddTorrentFromRpc (std::string_view torrentFileContent)
 	{
 		auto self = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		std::string content (torrentFileContent);
-		return RunAddOnService (self, [self, content = std::move (content)] () { return self->AddTorrent (content); });
+		return RunAddOnService (self, [self, content = std::move (content)] () { return self->ImportOnService (content); });
 	}
 
 	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnetFromRpc (std::string_view magnet)
@@ -2632,8 +2733,18 @@ namespace torrents
 		return RunAddOnService (self, [self, value = std::move (value)] () { return self->AddMagnet (value); });
 	}
 
-	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddTorrent (std::string_view torrentFileContent)
+	TorrentCommandResult TorrentsTunnel::ImportOnService (std::string_view content)
 	{
+		bool locationFailure = false;
+		auto [torrent, id] = AddTorrent (content, &locationFailure);
+		if (torrent && id) return { true, "torrent added", id };
+		return { false, locationFailure ? "Torrent storage location unavailable" : "invalid torrent file", 0 };
+	}
+
+	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddTorrent (
+		std::string_view torrentFileContent, bool * locationFailure)
+	{
+		if (locationFailure) *locationFailure = false;
 		if (m_Stopping) return { nullptr, 0 };
 		auto torrent = std::make_shared<Torrent> (torrentFileContent);
 		// An unparseable or incomplete metainfo must not enter the session:
@@ -2694,7 +2805,7 @@ namespace torrents
 		if (!existing)
 		{
 			if (!SetTorrentPathWithinRoot (torrent)) return { nullptr, 0 };
-			auto [id, inserted] = InsertTorrent (torrent);
+			auto [id, inserted] = InsertTorrent (torrent, locationFailure);
 			if (inserted)
 			{
 				auto & initial = m_AdminState[torrent->GetInfoHash ()];
@@ -2844,7 +2955,7 @@ namespace torrents
 		return { FindTorrentByID (id), id };
 	}
 
-	std::pair<int, bool> TorrentsTunnel::InsertTorrent (std::shared_ptr<Torrent> torrent)
+	std::pair<int, bool> TorrentsTunnel::InsertTorrent (std::shared_ptr<Torrent> torrent, bool * locationFailure)
 	{
 		if (!torrent || torrent->IsRemoved ()) return { 0, false };
 		std::lock_guard<std::mutex> l (m_TorrentsMutex);
@@ -2853,16 +2964,26 @@ namespace torrents
 		if (inserted)
 		{
 			int admittedID = 0;
-			bool trackersRegistered = false;
+			bool trackersRegistered = false, reserved = false;
 			// Roll back only local registry authority. Initialization may
 			// already have scheduled storage work or changed private DHT state.
 			auto rollback = i2p::modern::ScopeExit (
 				[&]
 				{
+					if (reserved) m_PathLeases.erase (torrent->GetInfoHash ());
 					if (trackersRegistered) ReleaseTorrentTrackers (torrent->GetInfoHash ());
 					if (admittedID) m_TorrentsByID.erase (admittedID);
 					m_Torrents.erase (admittedTorrent);
 				});
+			// A pending magnet owns only hash-bound recovery leaves.
+			// Its display name must never reserve or authorize a path.
+			if (locationFailure) *locationFailure = true;
+			auto state = std::make_shared<PathLease> ();
+			const auto base = m_TorrentsDir / ".openi2pd-state" / ToHexString (torrent->GetInfoHash ());
+			if (!state->Acquire (base, PathLease::Kind::State)) return { 0, false };
+			reserved = m_PathLeases.emplace (torrent->GetInfoHash (), PathClaims { std::move (state), { } }).second;
+			if (!reserved || (torrent->IsValid () && !ReservePayloadLocked (torrent))) return { 0, false };
+			if (locationFailure) *locationFailure = false;
 			// Reuse freed ids instead of overflowing int after INT_MAX
 			// additions. The map is ordered, so a hole scan is bounded by the
 			// number of live torrents and only happens at the wrap point.
@@ -2983,7 +3104,9 @@ namespace torrents
 		// A removed hash must not keep a served peer set, our rendezvous
 		// identity or any token we issued for it.
 		if (m_DHT) m_DHT->Forget (infoHash);
-		const bool hasMetadata = torrent->IsValid ();
+		// Metadata alone cannot authorize deletion. A magnet may have
+		// parsed a valid dictionary but lost the path reservation.
+		const bool hasMetadata = !torrent->GetFullPath ().empty ();
 		auto self = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		boost::asio::post (GetDiskIOService (),
 			[this, self, torrent, deleteFiles, hasMetadata] ()
@@ -3004,7 +3127,7 @@ namespace torrents
 						[self, hash = removed->GetInfoHash ()]
 						{
 							std::lock_guard lock (self->m_TorrentsMutex);
-							self->m_RemovingTorrents.erase (hash);
+							if (self->m_RemovingTorrents.erase (hash)) self->m_PathLeases.erase (hash);
 						});
 				};
 				std::unique_ptr<Torrent, decltype (finish)> completion (torrent.get (), finish);
@@ -3340,8 +3463,17 @@ namespace torrents
 
 	void TorrentsTunnel::UpdateTorrentInfo (std::shared_ptr<Torrent> torrent, std::string_view info)
 	{
-		if (!torrent || torrent->IsRemoved () || torrent->IsStopped ()) return;
+		if (!torrent || torrent->IsRemoved () || torrent->IsStopped () || torrent->IsValid ()) return;
+		const auto admittedHash = torrent->GetInfoHash ();
 		torrent->ParseInfo (info);
+		if (torrent->GetInfoHash () != admittedHash)
+		{
+			// A second digest failure cannot change the registry key.
+			torrent->m_InfoHash = admittedHash;
+			torrent->SetError (eTorrentErrorMalformedMetaInfo);
+			torrent->SetStopped (true);
+			return;
+		}
 		// The info hash was already verified, but a hash-valid document can
 		// still be unusable: an unsupported version or a broken file layout
 		// records an error instead of building a file list. Persisting it or
@@ -3352,7 +3484,6 @@ namespace torrents
 			LogPrint (eLogError, "TorrentsTunnel: Rejecting unusable magnet metadata: ", torrent->GetErrorStr ());
 			return;
 		}
-		if (torrent->IsValid ()) LoadTorrentAdminState (torrent);
 		if (torrent->IsPrivate ())
 		{
 			// Metadata may reveal a private swarm after trackerless discovery.
@@ -3363,12 +3494,28 @@ namespace torrents
 			auto connections = torrent->GetConnections ();
 			for (const auto & connection : connections) connection->Close ();
 		}
-		if (!SetTorrentPathWithinRoot (torrent))
+		bool reserved = false;
+		try
 		{
-			torrent->SetError (eTorrentErrorMalformedMetaInfo);
-			LogPrint (eLogError, "TorrentsTunnel: Magnet metadata has an unsafe name");
+			std::lock_guard lock (m_TorrentsMutex);
+			const auto current = m_Torrents.find (torrent->GetInfoHash ());
+			if (current == m_Torrents.end () || current->second != torrent) return;
+			reserved = torrent->IsValid () && SetTorrentPathWithinRoot (torrent) && ReservePayloadLocked (torrent);
+		}
+		catch (const std::exception &)
+		{
+			// Path encoding and index allocation failures have the
+			// same closed outcome as an existing name reservation.
+		}
+		if (!reserved)
+		{
+			torrent->m_FullPath.clear ();
+			torrent->SetError (eTorrentErrorLocation);
+			torrent->SetStopped (true);
+			LogPrint (eLogError, "TorrentsTunnel: Magnet payload name unavailable");
 			return;
 		}
+		LoadTorrentAdminState (torrent);
 		auto self = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
 		if (!self) return;
 		boost::asio::post (GetDiskIOService (),
@@ -5174,9 +5321,9 @@ namespace torrents
 		if (approve)
 		{
 			if (FindTorrent (item.hash)) return { false, "torrent already present", 0 };
-			id = AddTorrent (std::string_view (reinterpret_cast<const char *> (item.bytes.data ()),
-				item.bytes.size ())).second;
-			if (!id) return { false, "inbox admission failed", 0 };
+			auto result = ImportOnService ({ reinterpret_cast<const char *> (item.bytes.data ()), item.bytes.size () });
+			if (!result.success) return result;
+			id = result.id;
 		}
 		m_Inbox.erase (m_Inbox.begin () + static_cast<std::ptrdiff_t> (index));
 		m_InboxRevision = NextPageRevision ();

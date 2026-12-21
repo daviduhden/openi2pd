@@ -2996,8 +2996,13 @@ namespace torrents
 					if (i) normalized.push_back ('/');
 					normalized += components[i];
 				}
-				bool collision
-					= normalized.empty () || filePaths.contains (normalized) || directoryPaths.contains (normalized);
+				// The unfinished sibling is also a write and deletion
+				// target. Reserve it against files and directories even
+				// if the corresponding final file is already complete.
+				const auto temporary = normalized + ".part";
+				bool collision = normalized.empty () || filePaths.contains (normalized)
+					|| directoryPaths.contains (normalized) || filePaths.contains (temporary)
+					|| directoryPaths.contains (temporary);
 				std::string prefix;
 				for (size_t i = 0; !collision && i + 1 < components.size (); i++)
 				{
@@ -3018,6 +3023,7 @@ namespace torrents
 					return len;
 				}
 				filePaths.insert (normalized);
+				filePaths.insert (temporary);
 				prefix.clear ();
 				for (size_t i = 0; i + 1 < components.size (); i++)
 				{
@@ -4402,8 +4408,10 @@ namespace torrents
 
 	void Torrent::SetStopped (bool stopped)
 	{
-		// Administrative resume cannot repair failed identity generation.
-		if (!HasPeerID ()) stopped = true;
+		// Administrative resume cannot repair failed identity
+		// generation or a rejected metadata or payload location.
+		if (!HasPeerID () || GetError () == eTorrentErrorMalformedMetaInfo || GetError () == eTorrentErrorLocation)
+			stopped = true;
 		m_IsStopped = stopped;
 		// A stopped torrent refuses dials, so remembered candidates would
 		// only accumulate and survive into the next start.

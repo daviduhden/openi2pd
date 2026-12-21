@@ -135,17 +135,20 @@ struct TorrentAdmissionTestAccess
 			assert (tunnel.m_Torrents.at (incumbent->GetInfoHash ()) == incumbent);
 			assert (tunnel.m_TorrentsByID.at (1).lock () == incumbent);
 			assert (!tunnel.m_TrackerMemberships.contains (candidate->GetInfoHash ()));
+			assert (!tunnel.m_PathLeases.contains (candidate->GetInfoHash ()));
 			CheckReferences (tunnel, before);
 			const auto retry = tunnel.InsertTorrent (candidate);
 			assert (retry.first == 2 && retry.second);
 			tunnel.ReleaseTorrentTrackers (candidate->GetInfoHash ());
 			tunnel.m_TorrentsByID.erase (2);
 			tunnel.m_Torrents.erase (candidate->GetInfoHash ());
+			tunnel.m_PathLeases.erase (candidate->GetInfoHash ());
 			CheckReferences (tunnel, before);
 		}
 		tunnel.ReleaseTorrentTrackers (incumbent->GetInfoHash ());
 		tunnel.m_TorrentsByID.clear ();
 		tunnel.m_Torrents.clear ();
+		tunnel.m_PathLeases.clear ();
 	}
 
 	static void Fetch (TorrentsTunnel & tunnel)
@@ -566,6 +569,7 @@ struct TorrentAdmissionTestAccess
 		batch.selected = { 1, 202 };
 		tunnel.m_TorrentsByID.erase (202);
 		tunnel.m_Torrents.erase (previous->GetInfoHash ());
+		tunnel.m_PathLeases.erase (previous->GetInfoHash ());
 		tunnel.ReleaseTorrentTrackers (previous->GetInfoHash ());
 		const auto replacement = std::make_shared<Torrent> (Hash (203));
 		assert (tunnel.InsertTorrent (replacement).second && tunnel.FindTorrentByID (202) == replacement);
@@ -575,6 +579,7 @@ struct TorrentAdmissionTestAccess
 		assert (replacement->IsStopped () && tunnel.FindTorrentByID (1)->IsStopped ());
 		tunnel.m_TorrentsByID.clear ();
 		tunnel.m_Torrents.clear ();
+		tunnel.m_PathLeases.clear ();
 
 		std::vector<std::pair<std::filesystem::path, size_t>> files;
 		for (unsigned i = 0; i <= 1000; ++i) files.emplace_back ("data-" + std::to_string (i), 1);

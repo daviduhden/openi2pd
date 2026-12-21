@@ -706,6 +706,7 @@ Defines native Android application resources.
     <string name="torrent_status_queued_seed">Queued for seeding</string>
     <string name="torrent_status_seeding">Seeding</string>
     <string name="torrent_error_metainfo">Malformed torrent metadata</string>
+    <string name="torrent_error_location">Torrent storage location unavailable</string>
     <string name="torrent_error_version">Unsupported torrent version</string>
     <string name="torrent_error_filesystem">Torrent storage operation failed</string>
     <string name="torrent_error_random">Secure random source unavailable</string>

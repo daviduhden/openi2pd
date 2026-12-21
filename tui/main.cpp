@@ -1508,6 +1508,8 @@ std::string_view TorrentStatusText (std::string_view status)
 std::string_view TorrentErrorText (std::string_view error)
 {
 	if (error == "Malformed metaInfo") return i2p::i18n::tr ("Malformed metaInfo");
+	if (error == "Torrent storage location unavailable")
+		return i2p::i18n::tr ("Torrent storage location unavailable");
 	if (error == "Non-supported version") return i2p::i18n::tr ("Non-supported version");
 	if (error == "Filesystem error") return i2p::i18n::tr ("Filesystem error");
 	if (error == "Random source failure") return i2p::i18n::tr ("Random source failure");

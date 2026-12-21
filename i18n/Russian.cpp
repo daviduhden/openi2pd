@@ -1030,6 +1030,7 @@ namespace i18n
 			{ "Dest", "Адреса" },
 			{ "Conn", "Соед." },
 			{ "Malformed metaInfo", "Некорректные метаданные" },
+			{ "Torrent storage location unavailable", "Место хранения торрента недоступно" },
 			{ "Non-supported version", "Неподдерживаемая версия" },
 			{ "Filesystem error", "Ошибка файловой системы" },
 			{ "Random source failure", "Сбой источника случайных данных" },

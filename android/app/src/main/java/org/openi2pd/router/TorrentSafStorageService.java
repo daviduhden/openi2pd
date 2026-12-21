@@ -261,6 +261,37 @@ public class TorrentSafStorageService extends Service {
     private final Admission<Operation> admission = new Admission<>();
     // Control-table state below is guarded by ioLock.
     private final ExportGrants exports = new ExportGrants();
+    // A provider can expose one document through several grants.
+    // Keep ownership across descriptor eviction until root revocation.
+    // Calls are serialized by ioLock, including export admission.
+    static final class DocumentClaims {
+        private record Identity(long device, long inode) {}
+        private static final int LIMIT = 65536;
+        private final Map<Identity, Long> owners = new HashMap<>();
+
+        boolean admit(long root, StructStat stat) {
+            if (root < 0 || !OsConstants.S_ISREG(stat.st_mode))
+                return false;
+            var identity = new Identity(stat.st_dev, stat.st_ino);
+            Long existing = owners.get(identity);
+            if (existing != null)
+                return existing == root;
+            // Single-document exports have no payload root. Their
+            // live descriptors are checked separately below.
+            if (root == 0)
+                return true;
+            if (owners.size() >= LIMIT)
+                return false;
+            owners.put(identity, root);
+            return true;
+        }
+
+        void release(long root) {
+            owners.values().removeIf(owner -> owner == root);
+        }
+    }
+
+    private final DocumentClaims claims = new DocumentClaims();
     private final Map<Long, Root> roots = new HashMap<>();
     private final Map<Long, File> files = new ConcurrentHashMap<>();
     // Two watchdog threads so a provider listener that blocks inside
@@ -454,6 +485,14 @@ public class TorrentSafStorageService extends Service {
         }
     }
 
+    private boolean admitDocument(long root, StructStat stat) throws android.system.ErrnoException {
+        for (File open : files.values()) {
+            if (open.root == 0 && sameDocumentIdentity(stat, Os.fstat(open.fd.getFileDescriptor())))
+                return false;
+        }
+        return claims.admit(root, stat);
+    }
+
     private final ITorrentSafStorage.Stub binder = new ITorrentSafStorage.Stub() {
         @Override
         public long handshake() {
@@ -530,8 +569,7 @@ public class TorrentSafStorageService extends Service {
                     ParcelFileDescriptor fd = null;
                     try {
                         fd = getContentResolver().openFileDescriptor(uri, "rw", current.signal);
-                        if (fd == null
-                                || !OsConstants.S_ISREG(Os.fstat(fd.getFileDescriptor()).st_mode))
+                        if (fd == null || !admitDocument(0, Os.fstat(fd.getFileDescriptor())))
                             return 0;
                         current.signal.throwIfCanceled();
                         Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
@@ -674,8 +712,8 @@ public class TorrentSafStorageService extends Service {
                         // access. No unbounded staging fallback.
                         Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
                         StructStat stat = Os.fstat(fd.getFileDescriptor());
-                        if (!OsConstants.S_ISREG(stat.st_mode))
-                            throw new IOException("Document is not a regular seekable file");
+                        if (!admitDocument(rootId, stat))
+                            throw new IOException("Document unavailable for this root");
                         long actual = stat.st_size;
                         if (!create && actual != length)
                             throw new IOException("Document size changed");
@@ -873,7 +911,7 @@ public class TorrentSafStorageService extends Service {
                         if (opened == null)
                             return false;
                         StructStat first = Os.fstat(opened.getFileDescriptor());
-                        if (!OsConstants.S_ISREG(first.st_mode))
+                        if (!admitDocument(rootId, first))
                             return false;
                         try (ParcelFileDescriptor fresh = getContentResolver().openFileDescriptor(
                                      doc, "r", current.signal)) {
@@ -951,6 +989,7 @@ public class TorrentSafStorageService extends Service {
                     if (root == null || !sameOwner(root.owner, owner))
                         return;
                     roots.remove(rootId);
+                    claims.release(rootId);
                     for (long key : new ArrayList<>(files.keySet())) {
                         File file = files.get(key);
                         if (file != null && file.root == rootId && sameOwner(file.owner, owner))

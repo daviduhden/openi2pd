@@ -1040,6 +1040,7 @@ namespace i18n
 			{ "Dest", "Dest." },
 			{ "Conn", "Conex." },
 			{ "Malformed metaInfo", "Metainfo malformada" },
+			{ "Torrent storage location unavailable", "La ubicación de almacenamiento del torrent no está disponible" },
 			{ "Non-supported version", "Versión no compatible" },
 			{ "Filesystem error", "Error del sistema de archivos" },
 			{ "Random source failure", "Fallo de la fuente aleatoria" },

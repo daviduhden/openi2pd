@@ -751,6 +751,18 @@ void TestUnsafeTorrentPaths ()
 	Torrent absoluteName (MakeMultiFileTorrent ("/root", { "file.bin" }));
 	assert (absoluteName.GetError () == eTorrentErrorMalformedMetaInfo);
 
+	// Temporary names must not overlap another file or a directory.
+	auto fileEntry = [] (std::initializer_list<std::string_view> components)
+	{ return Dict ({ { "length", "i8192e" }, { "path", StringList (components) } }); };
+	const auto first = fileEntry ({ "data" });
+	for (const auto & other : { fileEntry ({ "data.part" }), fileEntry ({ "data.part", "child" }) })
+		for (const auto & files : { first + other, other + first })
+		{
+			const auto info = Dict ({ { "files", "l" + files + "e" }, { "name", Bytes ("collision") },
+				{ "piece length", "i16384e" }, { "pieces", Bytes (std::string (SHA_DIGEST_LENGTH, 'A')) } });
+			Torrent colliding (Dict ({ { "info", info } }));
+			assert (colliding.GetError () == eTorrentErrorMalformedMetaInfo);
+		}
 	Torrent valid (MakeMultiFileTorrent ("root", { "sub", "file.bin" }));
 	assert (valid.GetError () == eTorrentErrorNoError);
 	assert (!valid.GetFiles ().empty ());
@@ -1482,6 +1494,27 @@ void TestRemovalQueueAndReadd ()
 	const auto content = MakeMultiFileTorrent ("queued", { "file.bin" }, 32768, 2);
 	auto [torrent, id] = tunnel->AddTorrent (content);
 	assert (torrent && id > 0);
+	const auto conflict = MakeMultiFileTorrent ("queued", { "different.bin" });
+	Torrent contender (conflict);
+	assert (contender.IsValid () && contender.GetInfoHash () != torrent->GetInfoHash ());
+	bool unavailable = false;
+	assert (!tunnel->AddTorrent (conflict, &unavailable).first && unavailable);
+	for (const auto * name : { "queued.part", "queued.resume", "queued.torrent" })
+		assert (!tunnel->AddTorrent (MakeMultiFileTorrent (name, { "different.bin" })).first);
+#ifdef _WIN32
+	assert (!tunnel->AddTorrent (MakeMultiFileTorrent ("Queued", { "different.bin" })).first);
+#endif
+	auto other = std::make_shared<TorrentsTunnel> ("other", destination, dir.path.string (), "", false);
+	assert (!other->AddTorrent (conflict).first);
+	assert (!other->AddMagnet ("magnet:?xt=urn:btih:" + ToHexString (torrent->GetInfoHash ())).first);
+	auto [magnet, pendingId] = tunnel->AddMagnet ("magnet:?xt=urn:btih:" + ToHexString (contender.GetInfoHash ()));
+	assert (magnet && pendingId > 0 && !magnet->IsValid ());
+	const auto & info = contender.GetInfo ();
+	tunnel->UpdateTorrentInfo (magnet, { reinterpret_cast<const char *> (info.data ()), info.size () });
+	assert (magnet->IsStopped () && magnet->GetError () == eTorrentErrorLocation);
+	magnet->SetStopped (false);
+	assert (magnet->IsStopped () && magnet->GetFullPath ().empty ());
+	assert (tunnel->RemoveTorrent (pendingId, true));
 	const auto state = std::filesystem::path (".openi2pd-state") / (ToHexString (torrent->GetInfoHash ()) + ".state");
 	std::filesystem::create_directories (dir.path / state.parent_path ());
 	{
@@ -1496,6 +1529,8 @@ void TestRemovalQueueAndReadd ()
 	assert (tunnel->RemoveTorrent (id, false));
 	assert (torrent->IsRemoved ());
 	assert (!tunnel->AddTorrent (content).first); // cleanup not dispatched yet
+	assert (!tunnel->AddTorrent (conflict).first);
+	assert (!other->AddTorrent (conflict).first);
 	// Drive both domains explicitly, without threads, sleeps, a router or
 	// peers.
 	auto pump = [&]
@@ -1544,6 +1579,7 @@ void TestRemovalQueueAndReadd ()
 	pump ();
 	assert (std::filesystem::exists (dir.path / state / "keep"));
 	assert (!tunnel->AddTorrent (content).first);
+	assert (!other->AddTorrent (conflict).first);
 	tunnel.reset ();
 }
 

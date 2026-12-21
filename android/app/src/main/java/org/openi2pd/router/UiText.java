@@ -121,6 +121,7 @@ final class UiText {
             case "Invalid operation" -> R.string.operation_invalid;
             case "Operation failed" -> R.string.operation_failed;
             case "Malformed metaInfo" -> R.string.torrent_error_metainfo;
+            case "Torrent storage location unavailable" -> R.string.torrent_error_location;
             case "Non-supported version" -> R.string.torrent_error_version;
             case "Filesystem error" -> R.string.torrent_error_filesystem;
             case "Random source failure" -> R.string.torrent_error_random;

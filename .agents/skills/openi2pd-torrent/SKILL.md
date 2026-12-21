@@ -130,6 +130,19 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Trace every file-authority change through both torrent identity and
+  payload path. `TorrentsTunnel::PathLease` reserves hash-based state
+  across sessions before insertion. Reserve the data subtree and
+  sibling names only after metainfo validation. Retain both through
+  serialized cleanup and quarantine failed removals. A rejected magnet
+  must never acquire deletion authority. Check both file orders for a
+  final name colliding with another file's unfinished sibling.
+- Android grants can share a tree. The broker binds regular document
+  device/inode pairs to a live root under its I/O lock through handle
+  eviction. Check admission before extension, export truncation and
+  relative deletion. These process-local reservations do not arbitrate
+  independent daemons, external writers or unstable provider identity.
+
 - Sharing requires public metainfo. Keep the snapshot and optional
   JSON RPC on the same `BuildTorrentMagnet(const Torrent&)` path.
   An unresolved transfer may become private, so exporting it before

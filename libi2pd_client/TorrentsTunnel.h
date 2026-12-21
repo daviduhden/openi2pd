@@ -445,17 +445,18 @@ namespace torrents
 		/// effects. Trackers must be explicit I2P endpoints and a private
 		/// torrent needs at least one; the download root is confined beneath
 		/// the torrents directory before the session map is touched.
+		/// The optional location failure flag is borrowed synchronously.
 		/// @return (torrent, id > 0) on success, (nullptr, 0) on rejection.
 		std::pair<std::shared_ptr<Torrent>, int> AddTorrent (
-			std::string_view torrentFileContent); // retrun (torrent, id)
+			std::string_view torrentFileContent, bool * locationFailure = nullptr);
 		/// Insert a BEP 9 magnet. Without metadata it yields a metadata-less
 		/// stub whose files, trackers and privacy are validated only when the
 		/// info dictionary arrives (UpdateTorrentInfo).
 		std::pair<std::shared_ptr<Torrent>, int> AddMagnet (std::string_view magnet); // return (torrent, id)
 		// RPC entry points marshal to the tunnel service thread; they never
-		// touch m_Torrents from an HTTP I/O thread. Return {nullptr, 0} on
-		// timeout.
-		std::pair<std::shared_ptr<Torrent>, int> AddTorrentFromRpc (std::string_view torrentFileContent);
+		// touch m_Torrents from an HTTP I/O thread. A timeout returns
+		// a value-initialized failure with no id or error detail.
+		TorrentCommandResult AddTorrentFromRpc (std::string_view torrentFileContent);
 		std::pair<std::shared_ptr<Torrent>, int> AddMagnetFromRpc (std::string_view magnet);
 		void UpdateTorrentInfo (std::shared_ptr<Torrent> torrent, std::string_view info); // magnet
 		/// Remove one torrent. The instance is tombstoned immediately, its
@@ -582,7 +583,8 @@ namespace torrents
 		///          commit is tracked (CONC-005).
 		void InitTorrentFiles (std::shared_ptr<Torrent> torrent);
 		std::pair<int, bool> InsertTorrent (
-			std::shared_ptr<Torrent> torrent); // returns id > 0 if success and 0 if failed, true if innserted
+			std::shared_ptr<Torrent> torrent, bool * locationFailure = nullptr);
+		TorrentCommandResult ImportOnService (std::string_view content);
 		void RemoveTorrent (std::shared_ptr<Torrent> torrent, bool deleteFiles);
 		int FindTorrentID (std::shared_ptr<Torrent> torrent) const; // 0 if not found
 		bool CreateAndReserveFile (const std::filesystem::path & filePath, size_t reserve);
@@ -744,6 +746,15 @@ namespace torrents
 		// Protected by m_TorrentsMutex; re-add is rejected until serialized
 		// cleanup succeeds. Failures retain the reservation until restart.
 		std::set<Torrent::InfoHash> m_RemovingTorrents;
+		// Held under m_TorrentsMutex through serialized removal. The
+		// process registry is a leaf lock shared across tunnel roots.
+		struct PathLease;
+		struct PathClaims
+		{
+			std::shared_ptr<PathLease> state, payload;
+		};
+		std::map<Torrent::InfoHash, PathClaims> m_PathLeases;
+		bool ReservePayloadLocked (const std::shared_ptr<Torrent> & torrent);
 		boost::asio::steady_timer m_TrackerRequestsCheckTimer, m_KeepAliveCheckTimer, m_ReconnectCheckTimer,
 			m_TorrentsStatusUpdateTimer, m_TransferTimer;
 		void UpdatePoolDemand (uint64_t now);
