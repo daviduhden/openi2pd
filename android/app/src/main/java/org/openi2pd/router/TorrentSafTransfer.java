@@ -13,6 +13,56 @@ package org.openi2pd.router;
  * calls nor extends their lifetime; a failed write may have changed bytes.
  */
 final class TorrentSafTransfer {
+    /**
+     * One export owns its cancellation signal from queue admission.
+     * Pin the binding before preparing the token. Neither the token
+     * nor the open handle has authority after a broker reconnect.
+     */
+    static final class Export {
+        private final java.util.function.BooleanSupplier revoked;
+        private volatile boolean stopped;
+        private long generation = -1;
+        private Runnable current;
+
+        Export(java.util.function.BooleanSupplier revoked) {
+            this.revoked = revoked;
+        }
+
+        boolean canceled() {
+            return stopped || revoked.getAsBoolean();
+        }
+
+        boolean begin(long binding, Runnable cancel) {
+            if (canceled()) return false;
+            synchronized (this) {
+                if (stopped || current != null || binding < 0
+                        || (generation >= 0 && generation != binding)) return false;
+                generation = binding;
+                current = cancel;
+                return true;
+            }
+        }
+
+        synchronized void end(Runnable cancel) {
+            if (current == cancel) current = null;
+        }
+
+        synchronized boolean canAbort(long binding) {
+            return generation >= 0 && generation == binding;
+        }
+
+        void cancel() {
+            Runnable operation;
+            synchronized (this) {
+                if (stopped) return;
+                stopped = true;
+                operation = current;
+            }
+            // Never call Binder under the export monitor.
+            if (operation != null) operation.run();
+        }
+    }
+
     @FunctionalInterface
     interface Cancellation {
         void check() throws Exception;

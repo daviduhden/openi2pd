@@ -2179,9 +2179,9 @@ public class RouterService extends Service {
      * provider stream to return. The response is posted to the main
      * handler.
      */
-    public void importTorrent(
-            int tunnel, android.net.Uri document, java.util.function.Consumer<String> callback) {
-        importDocument(tunnel, document, false, () -> false, callback);
+    public void importTorrent(int tunnel, android.net.Uri document,
+            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+        importDocument(tunnel, document, false, revoked, callback);
     }
 
     void leaseAccess(String ticket, java.util.function.BooleanSupplier revoked,
@@ -2293,12 +2293,13 @@ public class RouterService extends Service {
                 String response;
                 TorrentSafGrantLeases.Token grantLease = null;
                 try {
-                    if (destroyed)
+                    if (destroyed || revoked.getAsBoolean() || cancellation.isCanceled()
+                            || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch))
                         throw new java.io.IOException("Service stopped");
                     android.content.ContentResolver resolver = getContentResolver();
                     grantLease = TorrentSafStorage.acquireTemporaryGrant(getApplicationContext(),
                             document, Intent.FLAG_GRANT_READ_URI_PERMISSION);
-                    if (grantLease == null)
+                    if (grantLease == null || revoked.getAsBoolean() || cancellation.isCanceled())
                         throw new java.io.IOException("Document grant unavailable");
                     try (android.content.res.AssetFileDescriptor opened =
                                     resolver.openAssetFileDescriptor(document, "r", cancellation)) {
@@ -2436,7 +2437,7 @@ public class RouterService extends Service {
      * cleanup can itself fail.
      */
     public void exportTorrent(android.net.Uri target, byte[] metadata,
-            java.util.function.Consumer<Boolean> callback) {
+            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<Boolean> callback) {
         final long requestOwnerEpoch = ownerEpoch;
         if (target == null || !"content".equals(target.getScheme()) || metadata == null
                 || metadata.length > TorrentControl.MAX_IMPORT_BYTES || destroyed
@@ -2445,13 +2446,13 @@ public class RouterService extends Service {
                     command -> mainHandler.post(command), () -> callback.accept(false));
             return;
         }
-        var canceled = new java.util.concurrent.atomic.AtomicBoolean();
-        Runnable cancel = () -> {
-            canceled.set(true);
-            TorrentSafStorage.cancelPending();
-        };
+        long deadline = android.os.SystemClock.elapsedRealtime() + 20_000L;
+        var owner = new TorrentSafTransfer.Export(() -> destroyed
+                || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch) || revoked.getAsBoolean()
+                || android.os.SystemClock.elapsedRealtime() >= deadline);
+        Runnable cancel = owner::cancel;
         cancelTorrentImport = cancel;
-        mainHandler.postDelayed(cancel, 20_000L);
+        if (!mainHandler.postDelayed(cancel, 20_000L)) owner.cancel();
         try {
             if (destroyed)
                 throw new RejectedExecutionException();
@@ -2459,14 +2460,14 @@ public class RouterService extends Service {
                 boolean success = false;
                 TorrentSafGrantLeases.Token grantLease = null;
                 try {
+                    if (owner.canceled()) throw new java.io.IOException();
                     grantLease =
                             TorrentSafStorage.acquireTemporaryGrant(getApplicationContext(), target,
                                     Intent.FLAG_GRANT_READ_URI_PERMISSION
                                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     if (grantLease == null)
                         throw new java.io.IOException("Target grant unavailable");
-                    success =
-                            TorrentSafStorage.export(target, metadata, canceled) && !canceled.get();
+                    success = TorrentSafStorage.export(target, metadata, owner) && !owner.canceled();
                 } catch (Throwable ignored) {
                 } finally {
                     TorrentSafStorage.releaseTemporaryGrant(grantLease);

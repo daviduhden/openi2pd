@@ -16,7 +16,6 @@ import android.provider.DocumentsContract;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
-import java.util.concurrent.atomic.AtomicBoolean;
 
 /*
  * Client-side SAF capability registry and Binder adapter for torrent
@@ -82,11 +81,6 @@ final class TorrentSafStorage {
     private record BrokerAuthority(long generation, ITorrentSafControl control) {}
     // Guarded by lock and scoped to the current client binding.
     private static BrokerAuthority brokerAuthority;
-    // The one metadata export in progress, if any. Only this token may
-    // be cancelled administratively; payload IO belongs to the native
-    // engine.
-    private static volatile long exportOperation;
-    private static final AtomicBoolean exportCanceled = new AtomicBoolean();
     private static volatile IBinder retiringBinder;
     private static final int REQUIRED_API = ITorrentSafStorage.API_VERSION;
     // A bind is awaited at most this long before the typed fallback is
@@ -393,7 +387,6 @@ final class TorrentSafStorage {
             retiringBinder = session.remote.asBinder();
             authority = brokerAuthority;
             brokerAuthority = null;
-            exportOperation = 0;
             remote = null;
             generation++;
             lock.notifyAll();
@@ -434,7 +427,6 @@ final class TorrentSafStorage {
                 return;
             remote = null;
             brokerAuthority = null;
-            exportOperation = 0;
             generation++;
             lock.notifyAll();
             scheduleBind();
@@ -955,71 +947,54 @@ final class TorrentSafStorage {
         invalidate(handle);
         return false;
     }
-    static boolean export(Uri target, byte[] metadata, AtomicBoolean canceled) {
+    static boolean export(Uri target, byte[] metadata, TorrentSafTransfer.Export owner) {
         if (target == null || !"content".equals(target.getScheme()) || metadata == null
-                || metadata.length == 0 || metadata.length > 8 * 1024 * 1024)
+                || metadata.length == 0 || metadata.length > 8 * 1024 * 1024 || owner.canceled())
             return false;
         byte[] owned = metadata.clone();
-        exportCanceled.set(false);
         // Each chunk is its own bounded Binder operation. A
         // multi-megabyte export must not consume one broker deadline
         // and then destroy every unrelated torrent handle. The
         // truncating open is authorized by a one-shot capability that
         // binds this caller, this URI, this length and this document
         // identity.
-        long token = exportCall(session
+        long token = exportCall(owner, session
                 -> session.remote.prepareExport(target.toString(), owned.length, session.operation),
                 0L);
         if (token == 0)
             return false;
         long handle =
-                exportCall(session -> session.remote.openExport(token, session.operation), 0L);
+                exportCall(owner, session -> session.remote.openExport(token, session.operation), 0L);
         if (handle == 0)
             return false;
         boolean committed = false;
         try {
             for (int offset = 0; offset < owned.length; offset += 16384) {
-                if (canceled.get() || exportCanceled.get())
+                if (owner.canceled())
                     return false;
                 final int at = offset;
                 byte[] chunk =
                         java.util.Arrays.copyOfRange(owned, at, Math.min(owned.length, at + 16384));
-                if (!exportCall(session
+                if (!exportCall(owner, session
                             -> session.remote.write(handle, at, chunk, session.operation),
                             false))
                     return false;
             }
-            committed = exportCall(
+            committed = exportCall(owner,
                     session -> session.remote.finishExport(handle, true, session.operation), false);
             return committed;
         } finally {
             if (!committed) {
                 try {
-                    exportCall(session
-                            -> session.remote.finishExport(handle, false, session.operation),
+                    // Cancellation stops writes but must not suppress
+                    // cleanup of a known handle on its original broker.
+                    call(session -> owner.canAbort(session.generation)
+                                    && session.remote.finishExport(handle, false, session.operation),
                             false);
                 } catch (RuntimeException ignored) {
                 }
             }
         }
-    }
-    /*
-     * Cancels the metadata export in progress and nothing else. Payload
-     * reads and writes belong to the native engine, which owns their
-     * invalidation, so an administrative "cancel export" must never
-     * abort a piece transfer.
-     */
-    static void cancelPending() {
-        exportCanceled.set(true);
-        Session session;
-        long operation;
-        synchronized (lock) {
-            operation = exportOperation;
-            if (operation == 0 || remote == null)
-                return;
-            session = new Session(remote, generation, operation);
-        }
-        cancelOperation(session);
     }
     public static boolean remove(long root, String path, long length) {
         if (!TorrentSafStorageService.validPath(path) || length < 0)
@@ -1182,25 +1157,16 @@ final class TorrentSafStorage {
     private static <T> T call(Operation<T> action, T fallback) {
         return run(action, fallback).value();
     }
-    /*
-     * Runs one metadata-export transaction and publishes its token so
-     * that cancelPending() can abort exactly this export and nothing
-     * else.
-     */
-    private static <T> T exportCall(Operation<T> action, T fallback) {
+    private static <T> T exportCall(
+            TorrentSafTransfer.Export owner, Operation<T> action, T fallback) {
+        if (owner.canceled()) return fallback;
         return call(session -> {
-            synchronized (lock) {
-                exportOperation = session.operation;
-            }
+            Runnable cancel = () -> cancelOperation(session);
+            if (!owner.begin(session.generation, cancel)) return fallback;
             try {
-                if (exportCanceled.get())
-                    return fallback;
                 return action.run(session);
             } finally {
-                synchronized (lock) {
-                    if (exportOperation == session.operation)
-                        exportOperation = 0;
-                }
+                owner.end(cancel);
             }
         }, fallback);
     }

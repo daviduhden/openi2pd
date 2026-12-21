@@ -128,6 +128,15 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+Follow SAF metainfo authority from the Binder request through executor
+admission. A queued export can expire before its first provider call.
+Keep one `TorrentSafTransfer.Export` per request and pin the client binding
+from prepare through finish. Cancellation must prevent a new truncating
+open while still allowing best-effort abort of a known handle on the same
+binding. Never replay a lost open or commit. Extend `TorrentSafTransferTest`
+for cancellation before dequeue, between calls, during a write and across
+rebinds. Verify actual provider cleanup separately on a device.
+
 - Exercise partial JNI status through the Binder codec. A list of
   the right size can still contain nulls when rates1..3 are missing.
   Keep the original positions and normalize absent pages to empty

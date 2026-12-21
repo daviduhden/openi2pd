@@ -18,6 +18,48 @@ import org.junit.Test;
 
 public class TorrentSafTransferTest {
     @Test
+    public void canceledOrRevokedQueueEntryCannotPrepareOrOpen() {
+        var revoked = new java.util.concurrent.atomic.AtomicBoolean();
+        var queued = new TorrentSafTransfer.Export(revoked::get);
+        queued.cancel();
+        assertFalse(queued.begin(1, () -> fail()));
+        assertFalse(queued.canAbort(1));
+
+        var pending = new TorrentSafTransfer.Export(revoked::get);
+        Runnable prepare = () -> fail();
+        assertTrue(pending.begin(1, prepare));
+        pending.end(prepare);
+        revoked.set(true);
+        assertFalse(pending.begin(1, () -> fail()));
+    }
+
+    @Test
+    public void cancelOnlyCurrentTransactionAndAbortOnlyOriginalBinding() {
+        var owner = new TorrentSafTransfer.Export(() -> false);
+        Runnable prepare = () -> fail();
+        int[] signals = {0};
+        Runnable write = () -> signals[0]++;
+        assertTrue(owner.begin(7, prepare));
+        assertFalse(owner.begin(7, write));
+        owner.end(prepare);
+        assertFalse(owner.begin(8, write));
+        assertTrue(owner.begin(7, write));
+        owner.end(prepare);
+        owner.cancel();
+        owner.end(write);
+        assertFalse(owner.begin(7, write));
+        assertTrue(owner.canAbort(7));
+        assertFalse(owner.canAbort(8));
+
+        var next = new TorrentSafTransfer.Export(() -> false);
+        assertTrue(next.begin(8, write));
+        owner.cancel();
+        assertEquals(1, signals[0]);
+        next.cancel();
+        assertEquals(2, signals[0]);
+    }
+
+    @Test
     public void fragmentsAdvanceBothOffsetsAndRemaining() throws Exception {
         List<String> calls = new ArrayList<>();
         int[] checks = {0};

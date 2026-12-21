@@ -364,9 +364,10 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                     if (metadata == null || !Long.toString(ticket).equals(args[1]))
                         ok.accept(false);
                     else
-                        service.exportTorrent(document(args[0]), metadata, ok);
+                        service.exportTorrent(document(args[0]), metadata, () -> !active(request), ok);
                 }
-                case IMPORT -> service.importTorrent(number, document(args[0]), result);
+                case IMPORT -> service.importTorrent(number, document(args[0]),
+                        () -> !active(request), result);
                 case TREE -> service.selectPayloadTree(args[0], args[1], document(args[2]), ok);
                 case DETACH -> service.detachPayload(args[0], args[1], ok);
                 case STORAGE -> service.readTorrentStorageStatus(args[0], args[1], result);
