@@ -1,5 +1,30 @@
 # Compilation and lint warning inventory
 
+## Release baseline 1974183a
+
+OpenBSD 50738391747 job 156567730774 recorded SSH guest host-key
+notices and expected unsupported OpenSSL capability probes on LibreSSL.
+Both builds completed. The runner notices are external.
+
+The [run table](../release/4.0.0-readiness.md) identifies the exact
+revision and matrix. No project C++ compiler warning was identified in
+the reviewed GCC, Clang and MSVC logs. Keep these diagnostics separate.
+
+- Android 50738398897 job 156567752824 reports ChromeOsAbiSupport in
+  debug and release at app/build.gradle lines 89 and 109. The arm64-only
+  build excluded the x86_64 ABI. The candidate builds both ABIs and checks
+  packaged native libraries. Recheck Lint, split IDs and the API 29 APK.
+  Gradle Configuration.setVisible and protobuf Unsafe notices require
+  toolchain follow-up.
+- Java differential jobs 156567721028 and 156567721433 in 50738388038
+  report external dep-ann notices in MLKEMGenerator.java line 34 and
+  MLKEMPrivateKeyParameters.java line 122 and CPUID native access.
+  Keep the reference unchanged.
+- Distinguish Debian DEP8 apt --force-yes (50738406052), MSYS2 package
+  advisories and debugger checksum diagnostics (50738395362) from build
+  warnings. Linux Landlock ABI 8 cannot establish all ABI 10 denials.
+  Retain runner capability gaps even after successful execution.
+
 ## 4e6aed8d: executed native logs remain free of own warnings
 
 No own native compiler warning was found in complete latest logs.

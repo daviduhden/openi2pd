@@ -85,6 +85,10 @@ local.properties
 [Dd]ebug/
 !/android/app/src/debug/
 [Rr]elease/
+# Keep only the reviewed Markdown under the release documentation path.
+!/docs/release/
+/docs/release/*
+!/docs/release/*.md
 x64/
 [Bb]in/
 [Oo]bj/

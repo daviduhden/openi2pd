@@ -10,6 +10,36 @@ Documents project documentation.
 
 # CI policy and workflow linting
 
+## Candidate validation on main
+
+The distribution compiler matrix retains its root suite and repeats
+eight worker and storage cases after dropping privileges. The second
+JUnit report must contain one executed success per selected case.
+Compare both reports before diagnosing a capability gap.
+
+Run `release-preparation.yml` manually with `long_soak` enabled.
+Its read-only source job compares two gzip archives and checks the Git
+commit, header and notices. A separate Linux job builds the Debug daemon
+without the TUI and runs `tests/daemon-recovery.pl` as the runner user
+inside a loopback-only network namespace. The short mode holds for 60
+seconds. The full mode holds for 1,800 seconds. Never upload the private
+directory, router identity, raw process arguments or daemon logs.
+
+Run both Linux OpenSSL branches, the distro compiler floor and Java
+differential, Windows, OpenBSD, Android with UI, packaging with pinned
+images, validation including Perl, sanitizers and fuzzing, crypto TSan,
+agent maintenance and security. Keep Android signing disabled during
+preparation. Verify workflow inputs and the full SHA on every job.
+
+The `stage-candidate` composite action labels successful main builds with
+version, target and commit. Source, staged installation, regular Debian,
+static Debian and unsigned APK artifacts have distinct scopes. The
+workflow-specific evidence uploads retain their diagnostic names.
+Check every archive against its SHA256SUMS and BUILDINFO independently.
+A successful sibling job can still produce artifacts in a failed run.
+Only the [release gate](release/4.0.0-readiness.md) evaluates the whole
+matrix. There is no publication step.
+
 Every workflow is **manual-only** (`workflow_dispatch`), including
 `.github/workflows/agent-maintenance.yml`, which runs compile-free agent/skill
 synchronization checks on demand. No workflow runs automatically; `push`,

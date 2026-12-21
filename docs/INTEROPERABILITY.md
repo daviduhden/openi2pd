@@ -10,6 +10,19 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
+## 4.0.0 compatibility gates
+
+| Boundary | Working tree | Required evidence |
+|---|---|---|
+| RouterInfo | Both creation and refresh set `router.version` from `I2P_VERSION` (0.9.70). The default network ID stays 2. | Parse a signed local record independently before and after restart. Check reachable IPv4 and IPv6 endpoints. |
+| NTCP2, SSU2, ratchet | The 4.0.0 product string grants no new provider capability. X25519 acquisition and failed key transitions changed. | Run provider failure controls, hybrid and classical peer sessions, NAT migration and loss recovery. |
+| netDb, LeaseSets, I2NP, garlic and tunnels | Check stale lookup and publication callbacks and mandatory wrapping. No new message or persisted layout. | Replay delayed drops across retries and exercise independent floodfill and tunnel peers. |
+| Reseed and naming | Retain signed SU3, trust anchors, blinded names and subscription policy. | Verify positive and negative bundles, unavailable sources and name persistence. |
+| SAM, I2CP, streaming and datagrams | Pending delivery has bounded admission and session identity checks in SAM. | Cover overload, port isolation, replacement, cancellation and restart with real clients. |
+
+The [readiness report](release/4.0.0-readiness.md) tracks the distinction
+between comparison, historical tests and candidate validation.
+
 ## Approved comparison scope
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,

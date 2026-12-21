@@ -10,6 +10,14 @@ Documents project documentation.
 
 # I2P Java functional parity matrix
 
+## 4.0.0 stabilization
+
+No parity status advances on a version bump. Recheck tunnel failure paths,
+router publication and lookup retries, SAM delivery, I2PSnark verification
+and storage completion, Android SAF cancellation and TUI input rejection.
+The [candidate gates](release/4.0.0-readiness.md) require end-to-end
+evidence before expanding support claims.
+
 ## Approved Java 2.14.1 proposals
 
 The 92 approved items compare openi2pd at `ffcf472f` with
