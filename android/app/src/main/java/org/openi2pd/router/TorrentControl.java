@@ -341,8 +341,12 @@ final class TorrentControl {
             throw new IllegalArgumentException("Invalid list filter");
         String term = filter.toLowerCase(java.util.Locale.ROOT);
         var visible = new java.util.ArrayList<TorrentRow>();
+        var seen = new java.util.HashSet<String>();
         for (int i = 0; i < count; ++i) {
             var row = TorrentRow.from(fields, "torrent." + i + ".");
+            selection(0, row.id());
+            if (!Integer.toString(Integer.parseInt(row.id())).equals(row.id()) || !seen.add(row.id()))
+                throw new IllegalArgumentException("Invalid list ID");
             if (row.name().toLowerCase(java.util.Locale.ROOT).contains(term)
                     || row.hash().toLowerCase(java.util.Locale.ROOT).contains(term))
                 visible.add(row);
@@ -353,19 +357,73 @@ final class TorrentControl {
         return visible;
     }
 
-    /** Freeze explicitly marked IDs at confirmation time. */
-    static String batch(int tunnel, long revision, boolean start, java.util.Set<String> ids) {
-        if (revision <= 0 || ids.isEmpty() || ids.size() > 16)
-            throw new IllegalArgumentException("Invalid batch");
-        StringBuilder command = new StringBuilder("TORRENT-BATCH ").append(tunnel)
-                .append(' ').append(revision).append(start ? " start" : " stop");
-        for (String id : ids) {
-            selection(tunnel, id);
-            if (!Integer.toString(Integer.parseInt(id)).equals(id))
-                throw new IllegalArgumentException("Invalid batch ID");
-            command.append(' ').append(id);
+    enum Outcome {
+        ACCEPTED, UNCHANGED, MISSING, BUSY, BLOCKED, UNKNOWN;
+
+        boolean confirmed() {
+            return this == ACCEPTED || this == UNCHANGED;
         }
-        return command.toString();
+    }
+
+    /** Freeze marked owners before opening the confirmation dialog. */
+    record Batch(int tunnel, long revision, boolean start, java.util.Set<String> ids) {
+        Batch {
+            if (revision <= 0 || ids.isEmpty() || ids.size() > 16)
+                throw new IllegalArgumentException("Invalid batch");
+            var ordered = new java.util.TreeSet<String>(java.util.Comparator.comparingInt(Integer::parseInt));
+            for (String id : ids) {
+                selection(tunnel, id);
+                if (!Integer.toString(Integer.parseInt(id)).equals(id))
+                    throw new IllegalArgumentException("Invalid batch ID");
+                ordered.add(id);
+            }
+            ids = java.util.Collections.unmodifiableSet(ordered);
+        }
+
+        boolean current(int session, long version, java.util.Set<String> marked) {
+            return tunnel == session && revision == version && ids.equals(marked);
+        }
+
+        String command() {
+            StringBuilder command = new StringBuilder("TORRENT-BATCH ").append(tunnel)
+                    .append(' ').append(revision).append(start ? " start" : " stop");
+            for (String id : ids)
+                command.append(' ').append(id);
+            return command.toString();
+        }
+
+        /** Require every ID in numeric order before clearing any mark. */
+        Map<String, Outcome> report(Map<String, String> fields) {
+            String wire = fields.getOrDefault("batch.outcomes", "");
+            if (!"ok".equals(fields.get("result"))
+                    || !Integer.toString(tunnel).equals(fields.get("tunnel"))
+                    || !Long.toString(revision).equals(fields.get("batch.revision"))
+                    || wire.length() > 512)
+                throw new UserMessageException(R.string.torrent_unconfirmed);
+            String[] items = wire.split(" ", -1);
+            if (items.length != ids.size())
+                throw new UserMessageException(R.string.torrent_unconfirmed);
+            var results = new LinkedHashMap<String, Outcome>();
+            for (String id : ids) {
+                String item = items[results.size()];
+                if (!item.startsWith(id + ":"))
+                    throw new UserMessageException(R.string.torrent_unconfirmed);
+                results.put(id, switch (item.substring(id.length() + 1)) {
+                    case "accepted" -> Outcome.ACCEPTED;
+                    case "unchanged" -> Outcome.UNCHANGED;
+                    case "missing" -> Outcome.MISSING;
+                    case "busy" -> Outcome.BUSY;
+                    case "blocked" -> Outcome.BLOCKED;
+                    case "unknown" -> Outcome.UNKNOWN;
+                    default -> throw new UserMessageException(R.string.torrent_unconfirmed);
+                });
+            }
+            return java.util.Collections.unmodifiableMap(results);
+        }
+    }
+
+    static String batch(int tunnel, long revision, boolean start, java.util.Set<String> ids) {
+        return new Batch(tunnel, revision, start, ids).command();
     }
 
     /** One validated window. Row keys are local to the reply. */
@@ -385,6 +443,23 @@ final class TorrentControl {
                     throw new IllegalArgumentException("Invalid page index");
             }
             return new Page(section, total, offset, count, next, revision);
+        }
+
+        /** Never consume a successor window as the requested one. */
+        boolean matches(int requestedOffset, long requestedRevision) {
+            return offset == requestedOffset
+                    && (requestedRevision == 0 ? requestedOffset == 0 : requestedRevision == revision);
+        }
+
+        /** A search stops at a match, cancellation or collection edge. */
+        int continuation(int direction, boolean found) {
+            if (section != Section.LIST || found || count == 0)
+                return -1;
+            if (direction > 0 && next > offset)
+                return next;
+            if (direction < 0 && offset > 0)
+                return Math.max(0, offset - 16);
+            return -1;
         }
 
         String setPriority(int tunnel, String id, int row, int priority) {

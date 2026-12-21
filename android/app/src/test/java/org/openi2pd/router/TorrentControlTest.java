@@ -46,6 +46,60 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void searchMovesOnlyPastUnmatchedPagesOfOneRevision() {
+        var list = TorrentControl.Section.LIST;
+        var first = new TorrentControl.Page(list, 33, 0, 16, 16, 7);
+        var middle = new TorrentControl.Page(list, 33, 16, 16, 32, 7);
+        var last = new TorrentControl.Page(list, 33, 32, 1, 0, 7);
+        assertEquals(16, first.continuation(1, false));
+        assertEquals(32, middle.continuation(1, false));
+        assertEquals(0, middle.continuation(-1, false));
+        assertEquals(-1, middle.continuation(1, true));
+        assertEquals(-1, middle.continuation(0, false));
+        assertEquals(-1, first.continuation(-1, false));
+        assertEquals(-1, last.continuation(1, false));
+        assertEquals(true, last.matches(32, 7));
+        assertEquals(false, last.matches(32, 8));
+        assertEquals(false, last.matches(16, 7));
+        var duplicate = java.util.Map.of("torrent.0.id", "1", "torrent.1.id", "1");
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.visible(duplicate, 2, "no match", true));
+    }
+
+    @Test
+    public void batchFreezesCrossPageIdsAndRequiresAllResults() {
+        var marked = new java.util.LinkedHashSet<>(java.util.List.of("17", "2", "33"));
+        var batch = new TorrentControl.Batch(1, 42, true, marked);
+        assertEquals("TORRENT-BATCH 1 42 start 2 17 33", batch.command());
+        assertEquals(true, batch.current(1, 42, marked));
+        assertEquals(false, batch.current(1, 43, marked));
+        assertEquals(false, batch.current(0, 42, marked));
+        marked.remove("2");
+        assertEquals(false, batch.current(1, 42, marked));
+        assertEquals("TORRENT-BATCH 1 42 start 2 17 33", batch.command());
+        var fields = new java.util.HashMap<>(java.util.Map.of("result", "ok", "tunnel", "1",
+                "batch.revision", "42", "batch.outcomes", "2:accepted 17:unchanged 33:missing"));
+        var report = batch.report(fields);
+        assertEquals(true, report.get("2").confirmed());
+        assertEquals(true, report.get("17").confirmed());
+        assertEquals(false, report.get("33").confirmed());
+        fields.put("batch.outcomes", "2:busy 17:unknown 33:blocked");
+        for (var outcome : batch.report(fields).values())
+            assertEquals(false, outcome.confirmed());
+        fields.put("batch.revision", "43");
+        assertThrows(IllegalArgumentException.class, () -> batch.report(fields));
+        fields.put("batch.revision", "42");
+        fields.put("tunnel", "0");
+        assertThrows(IllegalArgumentException.class, () -> batch.report(fields));
+        fields.put("tunnel", "1");
+        for (String invalid : java.util.List.of("", "2:accepted 17:busy", "2:busy 2:blocked 33:busy",
+                "2:busy 17:other 33:busy", "2:busy 17:busy 34:accepted", "2:busy 33:busy 17:busy")) {
+            fields.put("batch.outcomes", invalid);
+            assertThrows(IllegalArgumentException.class, () -> batch.report(fields));
+        }
+    }
+
+    @Test
     public void onlyMarkedIdsEnterBatch() {
         var fields = java.util.Map.of("torrent.0.id", "1", "torrent.0.name", "Zoo",
                 "torrent.1.id", "2", "torrent.1.name", "apple");
