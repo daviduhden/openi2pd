@@ -88,6 +88,7 @@ public final class RuntimeAdminFragment extends Fragment {
                                 }));
                     });
     private int importGeneration = -1;
+    private boolean readingBundle;
     private final androidx.activity.result.ActivityResultLauncher<String[]> signedBundle =
             registerForActivityResult(
                     new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
@@ -104,11 +105,11 @@ public final class RuntimeAdminFragment extends Fragment {
                                 .setNegativeButton(R.string.action_cancel, null)
                                 .setPositiveButton(R.string.local_su3, (dialog, which) -> {
                                     if (!maySubmitDialog(token)) return;
-                                    busy = true;
+                                    readingBundle = true;
                                     model.importReseed(source, outcome -> {
                                         if (!isAdded() || generation != expected || status == null)
                                             return;
-                                        busy = false;
+                                        readingBundle = false;
                                         status.setText(reseedOutcomeLabel(outcome));
                                         refresh();
                                     });
@@ -193,7 +194,7 @@ public final class RuntimeAdminFragment extends Fragment {
         MaterialButton local = UiFactory.button(requireContext());
         local.setText(R.string.local_su3);
         local.setOnClickListener(ignored -> {
-            if (busy || importGeneration == generation) return;
+            if (busy || readingBundle || importGeneration == generation) return;
             importGeneration = generation;
             try {
                 signedBundle.launch(new String[]{"*/*"});
@@ -203,6 +204,10 @@ public final class RuntimeAdminFragment extends Fragment {
             }
         });
         content.addView(local);
+        var cancelReseed = UiFactory.button(requireContext());
+        cancelReseed.setText(R.string.am_reseed_cancel);
+        cancelReseed.setOnClickListener(v -> cancelReseed(dialogs.token()));
+        content.addView(cancelReseed);
 
         content.addView(sectionTitle(R.string.runtime_admin_controls_title));
         TextView controlsHint = new TextView(requireContext());
@@ -276,6 +281,31 @@ public final class RuntimeAdminFragment extends Fragment {
                 return;
             }
             renderReseed(response);
+        });
+    }
+
+    private void cancelReseed(UiDialogEpoch.Token token) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("reseed-job", "0", 0, ticket -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            if (ticket == null || !ticket.matches("(read-)?[a-f0-9]{32}")) {
+                status.setText(R.string.reseed_no_job);
+                return;
+            }
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(R.string.am_reseed_cancel_confirm)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(android.R.string.ok, (d, w) -> {
+                        if (!maySubmitDialog(token)) return;
+                        busy = true;
+                        model.tunnelAdmin("reseed-cancel", ticket, 0, result -> {
+                            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                            policyResult(token, result);
+                            refresh();
+                        });
+                    }));
         });
     }
 

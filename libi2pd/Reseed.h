@@ -97,6 +97,7 @@ namespace data
 		uint64_t lastAttemptMs { 0 };
 		uint64_t lastSuccessMs { 0 };
 		std::string lastError; // bounded to RESEED_MAX_ERROR_LENGTH
+		std::string request; // transient cancellation handle, never log
 	};
 
 	// Result of one import pass. Imported and skipped entries are reported
@@ -138,6 +139,7 @@ namespace data
 		std::function<uint64_t ()> nowMs;
 		std::vector<std::string> sources;
 		bool overrideSources { false };
+		std::function<void (const std::stop_token &)> beforeImport {};
 	};
 
 	using ReseedBatch = std::vector<std::vector<uint8_t>>;
@@ -228,7 +230,8 @@ namespace data
 		ReseedResult ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token,
 			bool authenticated = false);
 
-		bool FindZipDataDescriptor (std::istream & s);
+		bool FindZipDataDescriptor (std::istream & s, const std::stop_token & token);
+		size_t LoadJobCertificates (const std::stop_token & token);
 
 		std::string HttpsRequest (const std::string & address, int redirects, const std::stop_token & token);
 		std::string YggdrasilRequest (const std::string & address, int redirects, const std::stop_token & token);
@@ -242,6 +245,8 @@ namespace data
 
 	private:
 		ReseedResult Publish (const ReseedBatch & candidates, const std::stop_token & token);
+		friend class NetDb;
+		bool m_OwnedJob = false;
 		std::shared_ptr<ReseedVerifier> m_Verifier;
 		std::optional<ReseedBatch> m_Extraction;
 		SigningKeys m_SigningKeys;

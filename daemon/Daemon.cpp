@@ -305,6 +305,14 @@ namespace util
 				SetAdminResultMessage (result, applied ? "applied" : "refused");
 				break;
 			}
+			case AdminCommandKind::CancelReseed:
+			{
+				const auto request = BoundedAdminText (command.name, sizeof (command.name));
+				const bool cancelled = i2p::data::netdb.CancelReseed (request);
+				if (!cancelled) result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, cancelled ? "applied" : "refused");
+				break;
+			}
 			case AdminCommandKind::Reseed:
 			{
 				// Never blocks the administrative thread. RequestReseed() starts

@@ -456,6 +456,7 @@ namespace tui
 			// never waits for the job and never carries a URL or a proxy.
 			const auto reseed = i2p::data::netdb.GetReseedState ();
 			AppendField (payload, "netdb.reseed.phase", ReseedPhaseName (reseed.phase));
+			AppendField (payload, "netdb.reseed.request", reseed.request);
 			AppendField (payload, "netdb.reseed.local", reseed.source != i2p::data::ReseedSource::Configured);
 			AppendField (payload, "netdb.reseed.verifier", reseed.isolated);
 			AppendField (payload, "netdb.reseed.imported", reseed.imported);
@@ -1911,6 +1912,13 @@ namespace tui
 				return runAdmin ("sam-accounts-reload", { AdminCommandKind::SamAccountsReload, 0, false });
 			case RequestType::AdminBlocklistReload:
 				return runAdmin ("blocklist-reload", { AdminCommandKind::BlocklistReload, 0, false });
+			case RequestType::AdminCancelReseed:
+			{
+				AdminCommand command;
+				command.kind = AdminCommandKind::CancelReseed;
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				return runAdmin ("reseed-cancel", command);
+			}
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, request->enabled });
 			case RequestType::AdminPoolApply:
 			case RequestType::AdminPoolPreview:

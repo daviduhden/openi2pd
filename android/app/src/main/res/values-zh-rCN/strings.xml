@@ -852,6 +852,9 @@ Defines native Android application resources.
     <string name="about_trust_label">加载时的信任状态</string>
     <string name="about_trust_counts">已加载 %1$d · 已拒绝 %2$d · 已吊销 %3$d · 有效期或指纹警告 %4$d</string>
     <string name="local_su3">导入已签名的 SU3</string>
+    <string name="am_reseed_cancel">取消引导</string>
+    <string name="am_reseed_cancel_confirm">导入之前取消此请求？</string>
+    <string name="reseed_no_job">没有可取消的引导任务</string>
     <string name="local_su3_confirm">验证此文档并导入近期路由器？仅接受不超过 8 MiB 的已签名 SU3 文件。</string>
     <string name="local_su3_counts">本地 SU3 · 已导入 %1$d · 已过期 %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\n在确定种子是否私有之前，发现过程可能会与 I2P 跟踪器和 DHT 节点分享此哈希。</string>

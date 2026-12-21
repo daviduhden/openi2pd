@@ -188,6 +188,7 @@ namespace tui
 		AdminLogWindow,
 		LogWindows,
 		AdminReseed,
+		AdminCancelReseed,
 		AdminHttpAccountsReload,
 		AdminSamAccountsReload,
 		AdminBlocklistReload,
@@ -1200,6 +1201,13 @@ namespace tui
 				request.type = RequestType::AdminSamAccountsReload;
 			else if (action == "BLOCKLIST-RELOAD")
 				request.type = RequestType::AdminBlocklistReload;
+			else if (action == "RESEED-CANCEL")
+			{
+				request.argument = detail::NextToken (rest);
+				if (!TunnelTicket (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid reseed request" });
+				request.type = RequestType::AdminCancelReseed;
+			}
 			else if (action == "RESEED" || action == "RESEED-LOCAL")
 			{
 				request.enabled = action == "RESEED-LOCAL";

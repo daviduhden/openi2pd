@@ -1102,8 +1102,13 @@ namespace data
 				if (bitFlag & ZIP_BIT_FLAG_DATA_DESCRIPTOR)
 				{
 					auto pos = s.tellg ();
-					if (!FindZipDataDescriptor (s))
+					if (!FindZipDataDescriptor (s, token))
 					{
+						if (token.stop_requested ())
+						{
+							result.cancelled = true;
+							return stopWith ("cancelled");
+						}
 						LogPrint (eLogError, "Reseed: SU3 archive data descriptor not found");
 						return stopWith ("protocol");
 					}
@@ -1240,14 +1245,20 @@ namespace data
 			return result;
 		}
 		const auto now = NowMilliseconds ();
+		// Revocation and shutdown compete with one admission before
+		// the first insert. Individual store-policy refusals still
+		// apply, but cancellation cannot split this extracted batch.
+		auto & database = TargetNetDb ();
+		std::lock_guard delivery (database.m_ReseedDeliveryMutex);
+		if (token.stop_requested () || !database.m_AcceptUpdates.load () ||
+			(m_OwnedJob && !database.AdmitReseedDelivery ()))
+		{
+			result.cancelled = true;
+			result.error = "cancelled";
+			return result;
+		}
 		for (const auto & candidate : candidates)
 		{
-			if (token.stop_requested ())
-			{
-				result.cancelled = true;
-				result.error = "cancelled";
-				return result;
-			}
 			uint64_t published = 0;
 			if (GetRouterInfoPublishedDate (candidate.data (), static_cast<int> (candidate.size ()), published)
 				&& now > published && now - published > RESEED_STALE_ROUTER_TIMEOUT)
@@ -1255,7 +1266,7 @@ namespace data
 				++result.skippedStale;
 				continue;
 			}
-			if (TargetNetDb ().ImportReseedRouter (candidate.data (), static_cast<int> (candidate.size ())))
+			if (database.ImportReseedRouter (candidate.data (), static_cast<int> (candidate.size ())))
 				++result.imported;
 		}
 		// A downloaded bundle can add or skip RouterInfos, but it never
@@ -1273,11 +1284,13 @@ namespace data
 	}
 
 	const uint8_t ZIP_DATA_DESCRIPTOR_SIGNATURE[] = { 0x50, 0x4B, 0x07, 0x08 };
-	bool Reseeder::FindZipDataDescriptor (std::istream & s)
+	bool Reseeder::FindZipDataDescriptor (std::istream & s, const std::stop_token & token)
 	{
 		size_t nextInd = 0;
+		size_t scanned = 0;
 		while (s.good ()) // a broken stream never reaches eof, see ProcessZIPStream
 		{
+			if ((scanned++ & 4095U) == 0 && token.stop_requested ()) return false;
 			uint8_t nextByte;
 			if (!s.read ((char *)&nextByte, 1)) return false;
 			if (nextByte == ZIP_DATA_DESCRIPTOR_SIGNATURE[nextInd])
@@ -1317,6 +1330,11 @@ namespace data
 
 	size_t Reseeder::LoadCertificates ()
 	{
+		return LoadJobCertificates ({});
+	}
+
+	size_t Reseeder::LoadJobCertificates (const std::stop_token & token)
+	{
 		m_SigningKeys.clear ();
 		m_Trust = {};
 		m_Trust.attempted = true;
@@ -1336,12 +1354,13 @@ namespace data
 			size_t count = 0;
 			for (; !ec && dir != end; dir.increment (ec))
 			{
-				if (++count > 512 || std::chrono::steady_clock::now () >= deadline) return false;
+				if (token.stop_requested () || ++count > 512 || std::chrono::steady_clock::now () >= deadline)
+					return false;
 				const auto & path = dir->path ();
 				const auto ext = path.extension ();
 				if (ext != ".crt" && ext != ".crl") continue;
 				std::string pem;
-				if (!ReadReseedLeaf (path, pem, 256 * 1024, deadline, {})) return false;
+				if (!ReadReseedLeaf (path, pem, 256 * 1024, deadline, token)) return false;
 				auto [entry, inserted] = manifest.try_emplace (path.filename ());
 				unsigned int length = 0;
 				if (!inserted || EVP_Digest (pem.data (), pem.size (), entry->second.data (),
@@ -1363,7 +1382,7 @@ namespace data
 						X509_CRL_get0_nextUpdate (list.get ()))) return false;
 				lists.push_back (std::move (list));
 			}
-			return !ec && std::chrono::steady_clock::now () < deadline;
+			return !ec && !token.stop_requested () && std::chrono::steady_clock::now () < deadline;
 		};
 		if (!collect (first, true) || !collect (second, false) || first != second) return 0;
 		m_Revocations.swap (lists);

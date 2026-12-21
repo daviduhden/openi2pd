@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+Reseed cancellation has two separate admissions. The SAF reader consumes
+its read ticket on cancellation or JNI handoff. The native job issues a
+new handle and revokes it at first batch delivery. Re-query after a lost
+race, never apply a stale read ticket to the running native worker. Check
+that shutdown fences the entire delivery pass and that cancelled verifier
+channels fail closed. Store policy can still skip individual records.
+
 Review `NETDB-PAGE` identity filters against Java NetDbRenderer's
 signature and encryption predicates. Use the RouterIdentity types,
 independent of advertised transport versions. Keep the 8192-entry

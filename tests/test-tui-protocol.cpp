@@ -619,6 +619,10 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN BLOCKLIST-RELOAD file"));
 	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed && !reseed->enabled);
 	auto localReseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL");
+	assert (ParseRequest ("I2PDTUI/1 ADMIN RESEED-CANCEL 0123456789abcdef0123456789abcdef"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-CANCEL 0123456789abcdef0123456789abcdef more"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-CANCEL"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-CANCEL 0"));
 	assert (localReseed && localReseed->type == RequestType::AdminReseed && localReseed->enabled);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL /tmp/other"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL https://example.invalid"));

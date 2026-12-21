@@ -25,6 +25,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <string>
+#include <string_view>
 #include <map>
 #include <thread>
 #include <mutex>
@@ -548,6 +549,9 @@ namespace data
 		/// Submit one manual SU3 source. Admission uses the same
 		/// single-flight worker and shutdown fence as network reseed.
 		bool RequestLocalReseed (ReseedSource source, std::string document = {});
+		/// Cancel only the named running request before first delivery.
+		/// Success closes admission without waiting for worker exit.
+		bool CancelReseed (std::string_view request);
 		// Bounded, non-secret administrative view. Never waits for the job.
 		ReseedState GetReseedState () const;
 		/// Copy the last reseed job's public anchor inventory.
@@ -681,6 +685,8 @@ namespace data
 		void RunReseedJob (Reseeder * reseeder, std::stop_token token, ReseedSource source, std::string document);
 		void PublishReseedCompletion (const ReseedResult & result, bool cancelled);
 		void CancelReseedJob ();
+		void CloseUpdates ();
+		bool AdmitReseedDelivery ();
 		void CheckDowntimeReseed (uint64_t steady);
 		void AssessDowntime (uint64_t steady, uint64_t wallMs, bool progress,
 			bool permitted, FloodfillHealth::Clock clock);
@@ -777,6 +783,9 @@ namespace data
 		ReseedTestHooks m_ReseedHooks;
 		std::atomic<bool> m_IsReseeding { false };
 		mutable std::mutex m_ReseedStateMutex;
+		// Delivery precedes state. Never join with either held.
+		std::mutex m_ReseedDeliveryMutex;
+		bool m_ReseedCancelled = false; // under state lock
 		ReseedState m_ReseedState;
 		TrustInventory m_ReseedTrust;
 		std::atomic<BootstrapPhase> m_Bootstrap { BootstrapPhase::Idle };

@@ -180,6 +180,7 @@ public class RouterService extends Service {
      */
     private final AtomicBoolean reseedInFlight = new AtomicBoolean(false);
     private volatile Runnable cancelTorrentImport;
+    private volatile RuntimeAdminPolicy.ReseedRead signedRead;
     private volatile Runnable cancelHostsDocument;
     private volatile Runnable cancelLeaseImport;
     private final DeferredRestart.Generation restart = new DeferredRestart.Generation();
@@ -1248,6 +1249,19 @@ public class RouterService extends Service {
     void tunnelAdmin(String action, String argument, int revision,
             java.util.function.Consumer<String> callback) {
         runOnWorker(() -> {
+            var read = signedRead;
+            if (revision == 0 && "reseed-job".equals(action) && read != null) {
+                String pending = read.pending();
+                if (!pending.isEmpty()) {
+                    mainHandler.post(() -> callback.accept(pending));
+                    return;
+                }
+            }
+            if (revision == 0 && "reseed-cancel".equals(action) && argument.startsWith("read-")) {
+                boolean cancelled = read != null && read.cancel(argument);
+                mainHandler.post(() -> callback.accept(cancelled ? "ok" : "failed"));
+                return;
+            }
             DaemonWrapper local = daemon;
             String result = local == null ? "" : local.tunnelAdmin(action, argument, revision);
             mainHandler.post(() -> callback.accept(result));
@@ -2381,6 +2395,14 @@ public class RouterService extends Service {
     private void importDocument(int tunnel, android.net.Uri document, boolean reseed,
             java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
         final long requestOwnerEpoch = ownerEpoch;
+        var cancellation = new android.os.CancellationSignal();
+        final RuntimeAdminPolicy.ReseedRead read;
+        try {
+            read = reseed ? new RuntimeAdminPolicy.ReseedRead(cancellation::cancel) : null;
+        } catch (RuntimeException unavailable) {
+            mainHandler.post(() -> callback.accept("failed"));
+            return;
+        }
         if (destroyed || tunnel < 0 || document == null || !"content".equals(document.getScheme())
                 || !torrentInFlight.compareAndSet(false, true)) {
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
@@ -2389,12 +2411,12 @@ public class RouterService extends Service {
                     () -> callback.accept("I2PDTUI/1 ERR 4 15\ninvalid request"));
             return;
         }
-        var cancellation = new android.os.CancellationSignal();
+        signedRead = read;
         // The worker owns the descriptor through try-with-resources.
         // The canceller must never close a descriptor another thread is
         // reading: the released fd number can be reused and return
         // unrelated bytes.
-        Runnable cancel = cancellation::cancel;
+        Runnable cancel = read == null ? cancellation::cancel : () -> read.cancel(read.pending());
         cancelTorrentImport = cancel;
         mainHandler.postDelayed(cancel, 20_000L);
         // Import reads a provider and must not occupy the serialized
@@ -2431,7 +2453,8 @@ public class RouterService extends Service {
                                     () -> cancellation.isCanceled() || revoked.getAsBoolean());
                         }
                         cancellation.throwIfCanceled();
-                        if (destroyed || revoked.getAsBoolean()) throw new java.io.IOException();
+                        if (destroyed || revoked.getAsBoolean() || !ServiceOwnerEpoch.isCurrent(requestOwnerEpoch)
+                                || (read != null && !read.handoff())) throw new java.io.IOException();
                         response = reseed ? I2PD_JNI.importReseed(metadata)
                                 : I2PD_JNI.importTorrent(tunnel, metadata);
                     }
@@ -2441,6 +2464,8 @@ public class RouterService extends Service {
                     // to peers/UI.
                     response = "I2PDTUI/1 ERR 4 13\nimport failed";
                 } finally {
+                    if (read != null) read.handoff();
+                    signedRead = null;
                     mainHandler.removeCallbacks(cancel);
                     cancelTorrentImport = null;
                     TorrentSafStorage.releaseTemporaryGrant(grantLease);
@@ -2451,6 +2476,8 @@ public class RouterService extends Service {
                         command -> mainHandler.post(command), () -> callback.accept(result));
             });
         } catch (RejectedExecutionException error) {
+            if (read != null) read.handoff();
+            signedRead = null;
             mainHandler.removeCallbacks(cancel);
             cancelTorrentImport = null;
             torrentInFlight.set(false);

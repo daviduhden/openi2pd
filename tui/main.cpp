@@ -189,6 +189,7 @@ enum class PromptKind
 	FamilyName,
 	ConfirmFamily,
 	ConfirmLocalReseed,
+	ConfirmCancelReseed,
 	ConfirmHttpReload,
 	ConfirmSamReload,
 	ConfirmBlocklistReload,
@@ -1872,6 +1873,7 @@ private:
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
 	std::string m_PreviousFamily, m_PendingFamily;
+	std::string m_PendingReseed;
 	bool m_ShowTrust = false;
 	bool m_ShowAccess = false;
 	size_t m_AccessIndex = 0;
@@ -4397,6 +4399,13 @@ void App::CommitPrompt ()
 		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN BLOCKLIST-RELOAD");
 		return;
 	}
+	if (kind == PromptKind::ConfirmCancelReseed)
+	{
+		auto ticket = std::exchange (m_PendingReseed, std::string {});
+		if (IsAffirmative (Trim (input)) && i2p::tui::TunnelTicket (ticket))
+			SendAdminCommand ("ADMIN RESEED-CANCEL " + ticket);
+		return;
+	}
 	if (kind == PromptKind::ConfirmReseed || kind == PromptKind::ConfirmLocalReseed)
 	{
 		auto answer = ToLowerAscii (Trim (input));
@@ -5548,6 +5557,7 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	m_PendingReseed.clear ();
 	// Preview consumed the view ticket even if the edit is abandoned.
 	if (m_Prompt == PromptKind::ConfirmPool)
 	{
@@ -6450,7 +6460,9 @@ void App::DrawNetDb (int top, int height, int width)
 				value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
 				+ " " + std::string (i2p::i18n::tr ("imported / stale")));
 		const auto phase = value ("netdb.reseed.phase");
-		show ("Reseed phase", phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase);
+		show ("Reseed phase", (phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase)
+			+ (i2p::tui::TunnelTicket (value ("netdb.reseed.request")) ?
+				"  " + std::string (i2p::i18n::tr ("X cancel reseed")) : ""));
 		show ("Reseed enabled",
 			std::string (value ("netdb.reseed.enabled") == "0" ? i2p::i18n::tr ("disabled") : i2p::i18n::tr ("enabled")));
 		show ("Reseed attempts",
@@ -8639,6 +8651,14 @@ void App::HandleKey (int key)
 		}
 	}
 
+	if (m_Tab == Tab::NetDb && !m_ShowTrust && key == 'X')
+	{
+		m_PendingReseed = MapValue (m_NetDb, "netdb.reseed.request");
+		if (i2p::tui::TunnelTicket (m_PendingReseed))
+			BeginPrompt (PromptKind::ConfirmCancelReseed, "Cancel this reseed before import? [y/N] ");
+		else SetStatus ("No cancellable reseed", true);
+		return;
+	}
 	if (m_Tab == Tab::NetDb && (key == 'i' || key == 'I'))
 	{
 		BeginPrompt (PromptKind::ConfirmLocalReseed, "Import signed i2preseed.su3 from the data directory? [y/N] ");

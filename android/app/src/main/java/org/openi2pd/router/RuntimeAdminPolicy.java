@@ -442,6 +442,27 @@ final class RuntimeAdminPolicy {
         };
     }
 
+    /** A document read ends at cancellation or JNI handoff, once. */
+    static final class ReseedRead {
+        private final String ticket = "read-" + java.util.UUID.randomUUID().toString().replace("-", "");
+        private final java.util.concurrent.atomic.AtomicBoolean open =
+                new java.util.concurrent.atomic.AtomicBoolean(true);
+        private final Runnable interrupt;
+
+        ReseedRead(Runnable interrupt) { this.interrupt = interrupt; }
+        String pending() { return open.get() ? ticket : ""; }
+        boolean handoff() { return open.compareAndSet(true, false); }
+        boolean cancel(String expected) {
+            if (!ticket.equals(expected) || !handoff()) return false;
+            try {
+                interrupt.run();
+            } catch (RuntimeException ignored) {
+                // Provider cancellation is advisory. Admission is closed.
+            }
+            return true;
+        }
+    }
+
     record RouterTypes(String revision, int total, boolean partial, List<String> rows) {}
 
     private static boolean revision(String text) {

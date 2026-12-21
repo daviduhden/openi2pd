@@ -32,6 +32,11 @@ namespace i2p::data
 {
 struct NetDbLifecycleTestAccess
 {
+	static bool Admit (NetDb & db)
+	{
+		std::lock_guard delivery (db.m_ReseedDeliveryMutex);
+		return db.AdmitReseedDelivery ();
+	}
 	static constexpr uint64_t wall = 100ULL * 24 * 60 * 60 * 1000;
 	static constexpr uint64_t old = wall - 60ULL * 24 * 60 * 60 * 1000;
 	static void Arm (NetDb & db, uint64_t previous = old)
@@ -122,6 +127,38 @@ int main ()
 
 	NetDb database;
 	database.SetReseedTestHooks (hooks);
+	{
+		auto local = std::make_unique<NetDb> ();
+		std::atomic<unsigned> entered { 0 };
+		ReseedTestHooks blocked;
+		blocked.beforeImport = [&] (const std::stop_token & token)
+		{
+			++entered;
+			assert (WaitFor ([&] { return token.stop_requested (); }, std::chrono::seconds (5)));
+		};
+		local->SetReseedTestHooks (blocked);
+		std::string previous;
+		for (unsigned round = 1; round <= 2; ++round)
+		{
+			assert (local->RequestLocalReseed (ReseedSource::Document, "bad"));
+			assert (WaitFor ([&] { return entered.load () == round; }, std::chrono::seconds (2)));
+			const auto ticket = local->GetReseedState ().request;
+			assert (ticket.size () == 32 && !local->CancelReseed (previous));
+			assert (local->CancelReseed (ticket));
+			assert (!NetDbLifecycleTestAccess::Admit (*local));
+			assert (!local->CancelReseed (ticket));
+			assert (WaitFor ([&] { return !local->IsReseeding (); }, std::chrono::seconds (2)));
+			const auto state = local->GetReseedState ();
+			assert (state.request.empty () && state.lastError == "cancelled" && state.imported == 0);
+			previous = ticket;
+		}
+		assert (local->RequestLocalReseed (ReseedSource::Inbox));
+		assert (WaitFor ([&] { return entered.load () == 3; }, std::chrono::seconds (2)));
+		const auto committed = local->GetReseedState ().request;
+		assert (committed.size () == 32 && NetDbLifecycleTestAccess::Admit (*local));
+		assert (!local->CancelReseed (committed));
+		local->Stop ();
+	}
 
 	assert (!database.IsReseeding ());
 	assert (database.GetReseedState ().phase == ReseedPhase::Idle);

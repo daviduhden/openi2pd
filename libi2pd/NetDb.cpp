@@ -404,7 +404,7 @@ namespace data
 			// A standalone administrative import may predate Start.
 			// Join it before opening a new generation of cache state.
 			std::lock_guard job (m_ReseedMutex);
-			m_AcceptUpdates.store (false, std::memory_order_relaxed);
+			CloseUpdates ();
 			if (m_ReseedThread) CancelReseedJob ();
 			m_PriorPublicationMs = 0;
 			m_DowntimeRequested.store (false);
@@ -514,7 +514,7 @@ namespace data
 		catch (...)
 		{
 			m_IsRunning.store (false, std::memory_order_relaxed);
-			m_AcceptUpdates.store (false, std::memory_order_relaxed);
+			CloseUpdates ();
 			std::lock_guard job (m_ReseedMutex);
 			CancelReseedJob ();
 			m_ReseedVerifier.reset ();
@@ -539,7 +539,7 @@ namespace data
 		// Reject new RouterInfo/LeaseSet insertions before stopping the
 		// worker so a handler racing with shutdown cannot populate the maps
 		// again.
-		m_AcceptUpdates.store (false, std::memory_order_relaxed);
+		CloseUpdates ();
 		// Cancel and join the owned reseed job before the worker, the maps or
 		// the storage are released. The job is cancellable at every phase, so
 		// this does not wait for the retry budget.
@@ -1432,6 +1432,39 @@ namespace data
 		return !IsBootstrapping () && StartReseedLocked (source, std::move (document));
 	}
 
+	void NetDb::CloseUpdates ()
+	{
+		// Let an admitted batch finish before closing the store.
+		std::lock_guard delivery (m_ReseedDeliveryMutex);
+		m_AcceptUpdates.store (false, std::memory_order_relaxed);
+	}
+
+	bool NetDb::AdmitReseedDelivery ()
+	{
+		std::lock_guard lock (m_ReseedStateMutex);
+		if (m_ReseedCancelled) return false;
+		m_ReseedState.request.clear ();
+		return true;
+	}
+
+	bool NetDb::CancelReseed (std::string_view request)
+	{
+		std::unique_lock job (m_ReseedMutex, std::try_to_lock);
+		if (!job || !m_ReseedThread || request.size () != 32) return false;
+		{
+			std::lock_guard state (m_ReseedStateMutex);
+			if (m_ReseedState.phase != ReseedPhase::Running || m_ReseedState.request != request) return false;
+			m_ReseedCancelled = true;
+			m_ReseedState.request.clear ();
+		}
+		// A successor cannot inherit this job's stop source. Invoke
+		// stop callbacks outside both lifecycle and state locks.
+		auto stop = m_ReseedThread->get_stop_source ();
+		job.unlock ();
+		stop.request_stop ();
+		return true;
+	}
+
 	bool NetDb::SetReseedVerifier (std::shared_ptr<ReseedVerifier> verifier)
 	{
 		std::lock_guard lifecycle (m_LifecycleMutex);
@@ -1497,6 +1530,16 @@ namespace data
 		try
 		{
 			m_Reseeder = std::make_unique<Reseeder> (m_ReseedVerifier);
+			m_Reseeder->m_OwnedJob = true;
+			std::array<uint8_t, 16> random {};
+			i2p::crypto::FillRandomBytes (random);
+			std::string request;
+			constexpr std::string_view hex = "0123456789abcdef";
+			for (const auto byte : random)
+			{
+				request.push_back (hex[byte >> 4]);
+				request.push_back (hex[byte & 15]);
+			}
 			if (m_ReseedHooks.fetch) m_Reseeder->SetFetchHookForTesting (m_ReseedHooks.fetch);
 			if (m_ReseedHooks.nowMs) m_Reseeder->SetClockForTesting (m_ReseedHooks.nowMs);
 			if (m_ReseedHooks.overrideSources) m_Reseeder->SetSourcesForTesting (m_ReseedHooks.sources);
@@ -1506,6 +1549,8 @@ namespace data
 			{
 				std::lock_guard<std::mutex> state (m_ReseedStateMutex);
 				m_ReseedState.phase = ReseedPhase::Running;
+				m_ReseedState.request = std::move (request);
+				m_ReseedCancelled = false;
 				m_ReseedTrust = {};
 				m_ReseedState.source = source;
 				m_ReseedState.isolated = static_cast<bool> (m_ReseedVerifier);
@@ -1518,8 +1563,14 @@ namespace data
 			m_IsReseeding.store (true, std::memory_order_relaxed);
 			auto * reseeder = m_Reseeder.get ();
 			m_ReseedThread = std::make_unique<std::jthread> (
-				[this, reseeder, source, document = std::move (document)] (std::stop_token token) mutable
+				[this, reseeder, source, document = std::move (document),
+					before = m_ReseedHooks.beforeImport] (std::stop_token token) mutable
 				{
+					if (before)
+					{
+						try { before (token); }
+						catch (...) { reseeder = nullptr; }
+					}
 					RunReseedJob (reseeder, std::move (token), source, std::move (document));
 				});
 		}
@@ -1530,6 +1581,7 @@ namespace data
 			m_ReseedThread.reset ();
 			std::lock_guard<std::mutex> state (m_ReseedStateMutex);
 			m_ReseedState.phase = ReseedPhase::Failed;
+			m_ReseedState.request.clear ();
 			SetReseedStateReason (m_ReseedState.lastError, "start");
 			throw;
 		}
@@ -1540,11 +1592,11 @@ namespace data
 	{
 		i2p::util::SetThreadName ("Reseed");
 		ReseedResult result;
-		if (reseeder)
+		if (reseeder && !token.stop_requested ())
 		{
 			try
 			{
-				reseeder->LoadCertificates (); // certificates are required for SU3 verification
+				reseeder->LoadJobCertificates (token);
 				{
 					std::lock_guard lock (m_ReseedStateMutex);
 					m_ReseedTrust = reseeder->GetTrustInventory ();
@@ -1573,6 +1625,8 @@ namespace data
 		{
 			std::lock_guard<std::mutex> lock (m_ReseedStateMutex);
 			m_ReseedState.imported = result.imported;
+			cancelled = cancelled || m_ReseedCancelled;
+			m_ReseedState.request.clear ();
 			m_ReseedState.skippedStale = result.skippedStale;
 			// `enabled` was published by StartReseedLocked(); this completion
 			// path deliberately avoids a configuration read so it also runs

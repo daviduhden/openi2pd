@@ -1382,6 +1382,11 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 				return NewStringChecked (env, TunnelCertificate (input.view ()));
 			if (verb.view () == "batch" && !revision)
 				return NewStringChecked (env, SubmitTunnelBatch (input.view ()));
+			if (!revision && verb.view () == "reseed-job" && input.view () == "0")
+				return NewStringChecked (env, i2p::data::netdb.GetReseedState ().request);
+			if (!revision && verb.view () == "reseed-cancel" && TunnelTicket (input.view ()))
+				return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::CancelReseed,
+					input.view (), {}, false));
 			if (!revision && verb.view () == "router-types")
 				return NewStringChecked (env, RouterTypesPage (input.view ()));
 			if (!revision && (verb.view () == "pool-preview" || verb.view () == "pool-apply"))

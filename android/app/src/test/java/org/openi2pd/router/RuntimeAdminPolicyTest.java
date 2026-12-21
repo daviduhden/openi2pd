@@ -121,6 +121,23 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void reseedCancellationCannotCrossTheDocumentHandoff() {
+        int[] stops = {0};
+        var read = new RuntimeAdminPolicy.ReseedRead(() -> stops[0]++);
+        String old = read.pending();
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"reseed-cancel", old}));
+        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"reseed-cancel", "0"}) == null);
+        assertTrue(read.cancel(old));
+        assertTrue(!read.handoff() && !read.cancel(old));
+        var next = new RuntimeAdminPolicy.ReseedRead(() -> stops[0]++);
+        String current = next.pending();
+        assertTrue(!next.cancel(old) && next.handoff());
+        assertTrue(!next.cancel(current) && next.pending().isEmpty());
+        assertEquals(1, stops[0]);
+    }
+
+    @Test
     public void routerQueriesRejectChangedRevisionsAndUnexpectedIdentities() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String cursor = "18446744073709551615";
