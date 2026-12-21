@@ -163,13 +163,71 @@ jobs:
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
       - name: Android Lint
         timeout-minutes: 20
+        shell: bash
         run: |
           cd android
-          ./gradlew :i2pd:lintDebug --no-daemon --warning-mode all --console=plain \
+          report="$GITHUB_WORKSPACE/android-lint-stacks.txt"
+          # This job runs one Gradle invocation at a time. Include a
+          # detached single-use daemon but exclude pre-existing VMs.
+          gradle_pids() {
+            timeout --kill-after=2s 5s "$JAVA_HOME/bin/jps" -l 2>/dev/null |
+              awk '$1 ~ /^[1-9][0-9]*$/ && NF == 2 &&
+                  ($2 == "org.gradle.launcher.daemon.bootstrap.GradleDaemon" ||
+                   $2 == "worker.org.gradle.process.internal.worker.GradleWorkerMain" ||
+                   $2 == "org.gradle.wrapper.GradleWrapperMain") { print $1 }'
+          }
+          before=$(gradle_pids) || before=unavailable
+          # Stream only VM states, CPU counters and code locations.
+          # Never save raw dumps, thread names, argv or properties.
+          lint_stacks() {
+            local pids pid count=0
+            echo "sample at ${SECONDS}s"
+            if [[ "$before" == unavailable ]]; then
+              echo "Starting JVM inventory unavailable"
+              return
+            fi
+            pids=$(gradle_pids) || { echo "JVM inventory unavailable"; return; }
+            for pid in $pids; do
+              grep -Fxq "$pid" <<<"$before" && continue
+              (( count < 6 )) || break
+              count=$((count + 1))
+              echo "JVM $pid"
+              timeout --kill-after=2s 8s "$JAVA_HOME/bin/jcmd" "$pid" Thread.print 2>/dev/null |
+                gawk '
+                  /^"/ {
+                    active = ++threads <= 256
+                    depth = 0
+                    if (active && match($0, / cpu=[0-9]+[.][0-9]+ms /))
+                      print "thread", threads, substr($0, RSTART, RLENGTH)
+                    next
+                  }
+                  active && $1 == "java.lang.Thread.State:" &&
+                      $2 ~ /^(NEW|RUNNABLE|BLOCKED|WAITING|TIMED_WAITING|TERMINATED)$/ {
+                    print "state", $2
+                  }
+                  active && $1 == "at" && ++depth <= 96 && length($0) <= 512 &&
+                      $0 ~ /^[[:space:]]+at [[:alnum:]_.$@<>\/-]+\(([[:alnum:]_.$-]+\.(java|kt|kts|groovy)(:[0-9]+)?|Native Method|Unknown Source)\)$/ {
+                    print $0
+                    frames++
+                  }
+                  END { exit !frames }' || echo "stack unavailable or incomplete"
+            done
+            echo "sampled JVMs $count"
+          }
+          (umask 077; set -C; echo "Lint stack sampler armed" > "$report")
+          SECONDS=0
+          timeout --kill-after=10s 18m ./gradlew :i2pd:lintDebug --no-daemon --warning-mode all --console=plain \
             -Pi2pd.ndkVersion="$NDK_VERSION" \
             -Pi2pd.abis=arm64-v8a \
             -Pandroid.injected.build.abi=arm64-v8a \
-            -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
+            -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS" &
+          lint_pid=$!
+          for target in 180 360; do
+            while (( SECONDS < target )) && kill -0 "$lint_pid" 2>/dev/null; do sleep 1; done
+            kill -0 "$lint_pid" 2>/dev/null || break
+            lint_stacks >> "$report"
+          done
+          wait "$lint_pid"
       - name: Compare checked-in JNI ABI with javac headers
         run: >-
           perl android/tools/check-android-jni-symbols.pl
@@ -361,6 +419,7 @@ jobs:
         with:
           name: android-arm64-reports
           path: |
+            android-lint-stacks.txt
             build-android/CMakeFiles/CMakeConfigureLog.yaml
             android/app/build/reports
             android/build/reports/java25

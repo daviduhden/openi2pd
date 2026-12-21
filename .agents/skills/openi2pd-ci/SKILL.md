@@ -257,6 +257,14 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+- When Android Lint stalls, inspect the arm64 JUnit XML separately.
+  Compare both delayed samples in `android-lint-stacks.txt` for repeated
+  analyzer frames and CPU progress. A missing sample, a zero VM count
+  or a failed attach cannot identify a blocker. Keep the sampler inside
+  the isolated Lint step, filter JVMs against its starting inventory and
+  stream only bounded frame/state data. Never retain raw thread dumps.
+  The final wait must return the original timeout or Gradle exit.
+
 - For GCC diagnostics emitted from atomic_base.h, retain the first
   project caller in the inlining chain. Check the floor toolchain,
   container image, static musl and Debian logs for the same caller
