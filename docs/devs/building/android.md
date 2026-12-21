@@ -45,11 +45,20 @@ cd android
   -Pi2pd.cmakeArgs="-DCMAKE_PREFIX_PATH=/path/to/dependencies/arm64-android"
 ```
 
-`arm64-v8a` is the default ABI because the maintained vcpkg prefix and CI lane
-build only that target. Add more ABI prefixes and pass
-`-Pi2pd.abis=arm64-v8a,armeabi-v7a` only after building the matching dependency
-prefixes; otherwise Gradle configures native targets whose libraries do not
-exist.
+`arm64-v8a` remains the local default. To reproduce the manual CI split
+selection, first prepare both API 29 dependency prefixes. With the same
+environment and working directory as above, use
+
+```sh
+./gradlew :i2pd:assembleDebug :i2pd:assembleRelease :i2pd:lintDebug :i2pd:lintRelease \
+  -Pi2pd.abis=arm64-v8a,x86_64 \
+  -Pi2pd.cmakeArgs="-DI2PD_ANDROID_ARM64_PREFIX=/path/to/arm64-android -DI2PD_ANDROID_X64_PREFIX=/path/to/x64-android"
+```
+
+The wrapper selects exactly one of these prefixes per native build.
+Use absolute paths without spaces. The optional API 29 emulator uses
+`-Pi2pd.abis=x86_64` with its own `x64-android` dependency prefix.
+Only the arm64 release split is eligible for production signing.
 
 APKs are produced in `android/app/build/outputs/apk/`. The wrapper CMake file
 allows package/header discovery outside the NDK sysroot (`BOTH` modes), so the

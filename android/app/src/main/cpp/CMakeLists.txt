@@ -40,5 +40,26 @@ set(CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH)
 set(CMAKE_FIND_ROOT_PATH_MODE_INCLUDE BOTH)
 set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
 
+# Gradle configures a separate CMake tree per ABI with the same
+# argument list. Keep the other architecture out of package lookup.
+# Local single-ABI builds may still supply a conventional prefix.
+if(DEFINED I2PD_ANDROID_ARM64_PREFIX OR DEFINED I2PD_ANDROID_X64_PREFIX)
+  if(ANDROID_ABI STREQUAL "arm64-v8a")
+    set(_i2pd_prefix "${I2PD_ANDROID_ARM64_PREFIX}")
+  elseif(ANDROID_ABI STREQUAL "x86_64")
+    set(_i2pd_prefix "${I2PD_ANDROID_X64_PREFIX}")
+  else()
+    message(FATAL_ERROR "No dependency prefix mapping for this Android ABI")
+  endif()
+  if(NOT IS_ABSOLUTE "${_i2pd_prefix}" OR
+     NOT IS_DIRECTORY "${_i2pd_prefix}/include" OR
+     NOT IS_DIRECTORY "${_i2pd_prefix}/lib")
+    message(FATAL_ERROR "Missing dependency prefix for ${ANDROID_ABI}")
+  endif()
+  set(CMAKE_PREFIX_PATH "${_i2pd_prefix}")
+  set(BOOST_ROOT "${_i2pd_prefix}")
+  set(OPENSSL_ROOT_DIR "${_i2pd_prefix}")
+endif()
+
 add_subdirectory("${CMAKE_CURRENT_LIST_DIR}/../../../../../build"
   "${CMAKE_BINARY_DIR}/i2pd")

@@ -440,6 +440,30 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         );
     }
     write_file( $android, $android_source );
+    # Mutate one occurrence at a time. Both jobs build x86_64, and
+    # neither signer check may borrow its sibling's assertion.
+    for my $guard (
+        [ '-DVCPKG_TARGET_TRIPLET=x64-android', 2, 'Android dependency boundary' ],
+        [ '-Pi2pd.abis=arm64-v8a,x86_64', 4, 'Android dependency boundary' ],
+        [ q{<<<"$listing" | sort -u)" = arm64-v8a}, 2, 'exact APK ABI check missing' ],
+      )
+    {
+        my ( $operand, $count, $message ) = @{$guard};
+        for my $which ( 1 .. $count ) {
+            my $candidate = $android_source;
+            my $seen = 0;
+            $candidate =~ s/\Q$operand\E/
+              ++$seen == $which ? 'missing-boundary' : $operand
+            /gex;
+            is( $seen, $count, 'all expected Android boundaries are present' );
+            isnt( $candidate, $android_source, 'one Android boundary changed' );
+            write_file( $android, $candidate );
+            ( $code, $out ) = run_checker($checker);
+            is( $code, 1, 'a correct sibling cannot authorize the missing boundary' );
+            like( $out, qr/\Q$message\E/x, 'diagnostic identifies the missing boundary' );
+        }
+    }
+    write_file( $android, $android_source );
     for my $boundary (
         [
             '-DVCPKG_TARGET_TRIPLET=x64-android',
@@ -448,6 +472,10 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         [ '/vcpkg_installed/x64-android', '/vcpkg_installed/x86_64-android' ],
         [ '-DANDROID_ABI=x86_64',         '-DANDROID_ABI=x64' ],
         [ '-Pi2pd.abis=x86_64',           '-Pi2pd.abis=x64' ],
+        [ '-DI2PD_ANDROID_X64_PREFIX=',  '-DI2PD_ANDROID_ARM64_PREFIX=' ],
+        [ 'for abi in arm64-v8a x86_64;', 'for abi in arm64-v8a;' ],
+        [ q{test "$architectures" = "$abi"}, 'true' ],
+        [ 'id="ChromeOsAbiSupport"', 'id="missing"' ],
         [
             q{-DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/contrib/ci/android"},
             '-DVCPKG_OVERLAY_TRIPLETS=missing'

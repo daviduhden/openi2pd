@@ -220,8 +220,17 @@ assert_present("${android_wrapper_text}" "CMAKE_FIND_ROOT_PATH_MODE_LIBRARY BOTH
   "the Android wrapper must search vcpkg prefixes outside the NDK sysroot")
 assert_present("${android_gradle_text}" "-DANDROID_STL=c++_shared"
   "the Android JNI build must use the vcpkg c++_shared STL")
-assert_present("${android_gradle_text}" "i2pd.abis"
-  "the Android ABI list must be property-driven and default to the built prefix")
+assert_present("${android_gradle_text}" [=[gradleProperty("i2pd.abis").getOrElse("arm64-v8a")]=]
+  "local Android builds must default to the arm64 dependency prefix")
+foreach(abi_selector IN ITEMS abiFilters include)
+  assert_present("${android_gradle_text}"
+    "${abi_selector}(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))"
+    "native and packaged Android ABI selections must match")
+endforeach()
+assert_present("${android_wrapper_text}" [=[set(_i2pd_prefix "${I2PD_ANDROID_ARM64_PREFIX}")]=]
+  "arm64 JNI dependency mapping missing")
+assert_present("${android_wrapper_text}" [=[set(_i2pd_prefix "${I2PD_ANDROID_X64_PREFIX}")]=]
+  "x86_64 JNI dependency mapping missing")
 assert_present("${package_config_text}" "@I2PD_BOOST_MIN_VERSION@"
   "installed consumers must discover the configured Boost floor")
 assert_present("${package_config_text}" "COMPONENTS @I2PD_BOOST_COMPONENTS@"

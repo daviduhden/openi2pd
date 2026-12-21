@@ -366,19 +366,18 @@ generation. The UI never asks the system for URI permissions itself.
 
 ## Manual Android CI matrix (prepared)
 
-The only currently dispatched Android job builds `arm64-v8a` debug, runs JVM
-unit tests and `lintDebug`, links the arm64 JNI target and assembles the debug
-and instrumentation APKs. The following matrix is the manual target; cells are
-not validated until the workflow or a device run passes.
+The main job targets both 64-bit Android ABIs in one Gradle selection.
+The optional emulator job runs on x86_64 alone. The table describes the
+configured checks. Each revision needs its own workflow and device evidence.
 
 | Axis | Values | Current coverage |
 |---|---|---|
 | Build type | debug, release (unsigned), AAB | debug was the only prepared build; release APK/lint release added to the manual job; AAB remains deferred because ABI splits and bundle packaging need an explicit policy |
-| ABI | arm64-v8a, armeabi-v7a, x86_64, x86, universal | the default job builds arm64-v8a; the opt-in UI lane builds x86_64 for the emulator. armeabi-v7a/x86 and universal packaging are not built |
-| API device | 29, 33, 36/37 | an opt-in `android_ui` dispatch input adds an API 29 x86_64 emulator lane running `connectedDebugAndroidTest`; no run exists yet |
+| ABI | arm64-v8a, armeabi-v7a, x86_64, x86, universal | the main job requires separate arm64-v8a and x86_64 debug and unsigned release APKs. Universal APKs cannot satisfy those checks. The 32-bit ABIs remain outside CI coverage |
+| API device | 29, 33, 36/37 | the opt-in `android_ui` dispatch input adds an API 29 x86_64 emulator lane running `connectedDebugAndroidTest` |
 | Java/D8/R8 | JDK 25 compiler, class-file 69, AGP-selected D8/R8, release R8 | class-file assertion added; AGP D8/R8 version remains unpinned and unproven |
-| NDK/CMake | r30 `30.0.16248370`, CMake 3.31.6, C++23 JNI | arm64 configure/link only; 32-bit and x86 branches compile only in a future ABI lane |
-| Resources | API 29 baseline, API 35+ edge-to-edge, API 37 target | unit/Lint only; no AAPT2/APK content assertion beyond the packaged `libi2pd.so` check |
+| NDK/CMake | r30 `30.0.16248370`, CMake 4.1.2, C++23 JNI | separate dependency triplets and JNI links for each 64-bit ABI |
+| Resources | API 29 baseline, API 35+ edge-to-edge, API 37 target | AAPT2 locale and APK asset checks on each required split |
 
 Required manual lanes:
 
@@ -386,12 +385,12 @@ Required manual lanes:
    `check-android-locales.pl`; assert the exact JDK 25 compiler and class-file 69.
 2. JVM/Lint: `testDebugUnitTest`, `lintDebug`, `lintRelease`; publish text/XML
    reports rather than relying on an intermediates path.
-3. Native/package: arm64 JNI link, debug APK, release APK, packaged-library and
-   symbol assertions; then each declared ABI in a bounded compile lane.
+3. Verify the ELF architecture of the JNI and shared C++ libraries, JNI
+   exports, DEX header, certificates and locales on all four required APKs.
 4. Device: `connectedDebugAndroidTest` on API 29 and a current API, including
    SAF provider faults, service lifecycle, broker death/rebind and negative
    seccomp checks. The `android-ui` job (dispatch input `android_ui`) prepares
-   the API 29 x86_64 lane with sdkmanager/avdmanager, but has never run.
+   the API 29 x86_64 lane with sdkmanager/avdmanager.
 
 Known tool limitations must remain explicit: Java 25 source/class-file support
 by the AGP-resolved D8/R8 is assumed until the CI class-file/DEX checks pass;

@@ -972,6 +972,11 @@ q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badgi
         push @violations,
           "build-android.yml: exact APK package check missing in $step"
           if !defined($body) || index( $body, $package_check ) < 0;
+        my $abi_check =
+q{test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a};
+        push @violations,
+          "build-android.yml: exact APK ABI check missing in $step"
+          if !defined($body) || index( $body, $abi_check ) < 0;
     }
     my $secrets_namespace   = 'secrets.OPENI2PD_';
     my $release_environment = 'android-openi2pd-release';
@@ -984,51 +989,88 @@ q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badgi
     return @violations;
 }
 
+sub android_split_errors {
+    my ($jobs) = @_;
+    my @violations;
+    my $main = $jobs->{android} // q{};
+    my $ui = $jobs->{'android-ui'} // q{};
+    push @violations, 'build-android.yml: Android dependency boundary in emulator'
+      if index( $ui, '-Pi2pd.abis=x86_64 ' ) < 0
+      || index( $ui, '-Pandroid.injected.build.abi=x86_64 ' ) < 0;
+    push @violations, 'build-android.yml: Android dependency boundary narrowed by injection'
+      if index( $main, '-Pandroid.injected.build.abi=' ) >= 0;
+    my $assemble = 'Build and verify both Android ABI splits';
+    for my $name ( 'Android JVM unit tests', 'Android Lint',
+        'Generate and check Android Javadoc', $assemble )
+    {
+        my $step = android_step_body( $main, $name ) // q{};
+        $step =~ s/^[ \t]*\#[^\n]*$//mgx;
+        my @selection = $step =~ /-Pi2pd[.]abis=([^\s\\]+)/gx;
+        push @violations, "build-android.yml: Android dependency boundary in $name"
+          unless @selection == 1 && $selection[0] eq 'arm64-v8a,x86_64'
+          && index( $step, q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"} ) >= 0;
+    }
+    my $apk = android_step_body( $main, $assemble ) // q{};
+    for my $required (
+        'for variant in debug release;', 'for abi in arm64-v8a x86_64;',
+        q{-name "i2pd-$abi-$suffix.apk"}, q{test "$architectures" = "$abi"},
+        q{grep -Fq "$machine" <<<"$file_output"}, q{id="ChromeOsAbiSupport"},
+      )
+    {
+        push @violations, "build-android.yml: Android dependency boundary lacks $required"
+          if index( $apk, $required ) < 0;
+    }
+    return @violations;
+}
+
 sub android_native_errors {
     my ( $root, $blocks_for ) = @_;
-    my @violations;
+    my @violations = android_split_errors( $blocks_for->{'build-android.yml'} // {} );
 
-    # Dependency triplets and Android ABIs use separate naming schemes.
-    # Check both prefixes and the overlay so a native build cannot resolve a
-    # different architecture or API floor before Gradle starts.
-    my %android_native = (
-        android      => [ 'arm64-android', 'arm64-v8a', 'build-android' ],
-        'android-ui' => [ 'x64-android',   'x86_64', 'build-android-x86_64' ],
-    );
-    for my $job ( sort keys %android_native ) {
+    # Check each CMake invocation in its own step. A correctly
+    # configured sibling cannot satisfy a missing dependency or ABI.
+    for my $selection (
+        [ 'android', 'arm64', 'arm64-android', 'arm64-v8a', 'build-android' ],
+        [ 'android', 'x86_64', 'x64-android', 'x86_64', 'build-android-x86_64' ],
+        [ 'android-ui', 'x86_64', 'x64-android', 'x86_64', 'build-android-x86_64' ],
+      )
+    {
+        my ( $job, $label, $triplet, $abi, $directory ) = @{$selection};
         if ( !exists $blocks_for->{'build-android.yml'}{$job} ) {
             push @violations,
               "build-android.yml: missing Android dependency job '$job'";
             next;
         }
-        my ( $triplet, $abi, $build_directory ) = @{ $android_native{$job} };
         my $active = $blocks_for->{'build-android.yml'}{$job};
         $active =~ s/^[ \t]*\#[^\n]*$//mgx;
+        my $step = android_step_body( $active, "Build Android $label" ) // q{};
         for my $required (
-            '-DVCPKG_TARGET_TRIPLET=' . $triplet,
             q{-DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/contrib/ci/android"},
-            '-DANDROID_ABI=' . $abi,
-            '-DANDROID_PLATFORM=android-29',
-            q{-DCMAKE_PREFIX_PATH=${{ github.workspace }}/}
-            . $build_directory
-            . '/vcpkg_installed/'
-            . $triplet,
-            q{-DBOOST_ROOT=${{ github.workspace }}/}
-            . $build_directory
-            . '/vcpkg_installed/'
-            . $triplet,
-            '-Pi2pd.abis=' . $abi,
-            '-Pandroid.injected.build.abi=' . $abi,
+            "-DVCPKG_TARGET_TRIPLET=$triplet ",
+            "-DANDROID_ABI=$abi ",
+            '-DANDROID_PLATFORM=android-29 ',
+            "-B $directory -G Ninja",
+            "--build $directory --parallel 2 --target i2pd_jni",
           )
         {
             push @violations,
-"build-android.yml: Android dependency boundary in $job lacks $required"
-              if index( $active, $required ) < 0;
+"build-android.yml: Android dependency boundary in $job/$abi lacks $required"
+              if index( $step, $required ) < 0;
         }
-        while ( $active =~ /-DVCPKG_TARGET_TRIPLET=([^\s\\]+)/gx ) {
+        while ( $step =~ /-DVCPKG_TARGET_TRIPLET=([^\s\\]+)/gx ) {
             push @violations,
 "build-android.yml: Android dependency boundary has wrong triplet in $job"
               if $1 ne $triplet;
+        }
+        my $prefix = q{=${{ github.workspace }}/} . "$directory/vcpkg_installed/$triplet";
+        my $mapped = $abi eq 'x86_64'
+          ? 'I2PD_ANDROID_X64_PREFIX'
+          : 'I2PD_ANDROID_ARM64_PREFIX';
+        my @settings = $job eq 'android-ui' ? qw(CMAKE_PREFIX_PATH BOOST_ROOT) : $mapped;
+        for my $setting (@settings) {
+            push @violations,
+"build-android.yml: Android dependency boundary in $job lacks $setting"
+              if index( $active, "-D$setting$prefix" ) < 0;
         }
         my $path = File::Spec->catfile( $root, 'contrib', 'ci', 'android',
             "$triplet.cmake" );
@@ -1418,9 +1460,11 @@ keep referencing their C<android_ui>/C<perl_style> input gate.
 
 Android dependencies use vcpkg triplets C<arm64-android> and C<x64-android>.
 Their Android ABI names remain C<arm64-v8a> and C<x86_64>, respectively.
-Both jobs must select matching install prefixes and repository overlays
-that pin API 29 after including the upstream triplet. The checker reads
-those overlay files without configuring CMake or running vcpkg.
+The main job builds both triplets, checks each standalone split and
+selects both ABIs during Lint. The optional emulator job selects x86_64.
+Both jobs must use matching prefixes and repository overlays that pin
+API 29 after including the upstream triplet. The checker reads those
+overlay files without configuring CMake or running vcpkg.
 
 =item *
 

@@ -95,7 +95,7 @@ run Gradle, install an APK or run a device test.
   9.4.1, compile/target 37, `minSdk 29` and NDK r30 unless a deliberate
   toolchain task updates the whole matrix.
 - Use explicit assignment for Gradle-generated Groovy property setters.
-  Keep real DSL method calls, such as `abiFilters(*i2pdAbis)`, as calls.
+  Keep real DSL methods such as `abiFilters` and `include` as calls.
   Update literal pin checks in `android/tools/java25-probe/check-config.sh`
   alongside syntax changes. Trace a plugin-facing deprecation to its caller
   before changing an unrelated app property.
@@ -127,6 +127,11 @@ run Gradle, install an APK or run a device test.
   artifact path, not an extra ABI filter alone.
 
 ## Known issues and decisions
+
+Verify the unsigned arm64 and x86_64 splits independently with aapt2.
+Stage them in different directories with their own digest manifests.
+Keep the production signer bound to the exact arm64 artifact ID.
+The universal output has a higher code than either split.
 
 Follow SAF metainfo authority from the Binder request through executor
 admission. A queued export can expire before its first provider call.
@@ -318,8 +323,12 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   explicit `--write` mode regenerates only pathData from the canonical SVG.
   Preserve contours, evenOdd holes and group transforms. Mathematical
   geometry checks do not establish pixel-identical rendering on ART.
-  ChromeOS ABI warnings require real x86_64 dependency/build/APK coverage,
-  not merely a broader ABI filter.
+  ChromeOS Lint examines the literal arguments of both ABI selectors.
+  Intersect each supported list with the same validated `i2pd.abis`.
+  The main build must exercise both 64-bit splits without an injected
+  single ABI. Check each vcpkg triplet in its own build step and select
+  just its prefix by `ANDROID_ABI` in the JNI wrapper. The optional UI job
+  still injects x86_64. Single-prefix local builds default to arm64.
 
 - WrongCommentType is Android Lint, not Checkstyle. Restore only affected
   Javadoc openers when prose already carries links/block tags; preserve
@@ -467,10 +476,10 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - AGP may place ABI-split and universal APKs below variant-specific output
   directories, with names that vary across plugin versions. CI should inspect
   all discovered app APKs, exclude instrumentation APKs, select debug/release
-  variants from their output metadata/path and confirm the expected arm64
-  library and app assets by archive contents. Reuse the selected debug APK
-  for package-content and DEX checks, export its exact path to later steps and
-  print discovered APK paths when selection fails. `GITHUB_ENV` values are
+  variants by exact split filename and confirm each library's ELF machine,
+  JNI exports and app assets. Reject mixed ABI directories in the split
+  checks and independently in both signer inspections. Export the exact
+  arm64 debug APK path for the DEX scan. `GITHUB_ENV` values are
   available to later runner steps but not interpolated into an action's
   `with:` expression; stage APKs to a fixed workspace directory before
   uploading artifacts.
@@ -866,8 +875,8 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - Android CI: `android/tools/java25-probe/check-config.sh`,
   `verify-java25.sh` (class-file 69, D8/R8 `--min-api 29`, DEX 039),
   `check-android-jni-symbols.pl` and `check-android-locales.pl`;
-  `:i2pd:testDebugUnitTest`, `lintDebug`, arm64 native JNI link, packaged-DEX
-  bootstrap scan and debug APK build; vcpkg/NDK prefix must be current. The
+  `:i2pd:testDebugUnitTest`, `lintDebug`, `lintRelease`, both 64-bit JNI links,
+  packaged-DEX bootstrap scan and debug and release split checks. The
   opt-in `android-ui` job builds x86_64 API 29 and runs
   `connectedDebugAndroidTest`; it remains Prepared / not executed.
 - Keep dependency coordinates pinned; no runtime download and no bundled JDK.

@@ -17,13 +17,15 @@ plugins {
     id 'com.android.application'
 }
 
-// Dependency prefixes are built for arm64-v8a by default. A builder
-// that also produces the other ABI prefixes can pass
-// -Pi2pd.abis=arm64-v8a,armeabi-v7a. Keeping the default aligned with
-// the available prefix avoids configuring native targets whose
-// dependencies do not exist.
-def i2pdAbis = (project.findProperty("i2pd.abis") ?: "arm64-v8a")
-        .split(",").collect { it.trim() }.findAll { it }
+// Local builds default to one dependency prefix. CI builds both
+// 64-bit splits, while the emulator requests just x86_64. Reject an
+// empty selection before Gradle can interpret it as every ABI.
+def i2pdAbis = providers.gradleProperty("i2pd.abis").getOrElse("arm64-v8a")
+        .split(",", -1).collect { it.trim() }
+def i2pdAbiCodes = ['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4]
+if (!i2pdAbiCodes.keySet().containsAll(i2pdAbis) || i2pdAbis.toSet().size() != i2pdAbis.size()) {
+    throw new GradleException('Invalid or duplicate Android ABI selection')
+}
 
 dependencies {
     // Stable AndroidX/Material releases used by the modernized UI.
@@ -86,7 +88,9 @@ android {
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
 
         ndk {
-            abiFilters(*i2pdAbis)
+            // Lint inspects the literal ABI vocabulary of each call.
+            // Keep the native build and split selections identical.
+            abiFilters(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))
         }
 
         externalNativeBuild {
@@ -106,7 +110,7 @@ android {
         abi {
             enable = true
             reset()
-            include(*i2pdAbis)
+            include(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))
             universalApk = true
         }
     }
@@ -186,7 +190,6 @@ java {
 
 // Capture these values in locals: AndroidComponents callbacks must not
 // read project.ext under the Gradle configuration cache.
-def i2pdAbiCodes = ['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4]
 def i2pdBaseVersionCode = 4000000
 
 androidComponents {

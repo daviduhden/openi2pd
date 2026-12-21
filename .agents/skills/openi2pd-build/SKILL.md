@@ -111,6 +111,10 @@ build.
 
 ## Known issues and decisions
 
+For a multi-ABI Android build, verify the dependency prefix selected for
+each ANDROID_ABI, both native libraries in each APK and the separate
+arm64-only signing input. Keep the emulator build selection independent.
+
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 Use set_version in build/cmake_modules/Version.cmake for the product
 triple. Exercise the standalone Windows help build and compare captured

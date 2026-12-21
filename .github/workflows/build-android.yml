@@ -37,16 +37,16 @@ env:
 
 jobs:
   android:
-    name: Android arm64 build and unit tests
+    name: Android arm64 and x86_64 builds and unit tests
     runs-on: ubuntu-latest
-    timeout-minutes: 90
+    timeout-minutes: 150
     outputs:
       unsigned-apk-id: ${{ steps.unsigned-apk.outputs.artifact-id }}
     env:
       I2PD_ANDROID_CMAKE_ARGS: >-
         -DWITH_HARDENING=ON
-        -DCMAKE_PREFIX_PATH=${{ github.workspace }}/build-android/vcpkg_installed/arm64-android
-        -DBOOST_ROOT=${{ github.workspace }}/build-android/vcpkg_installed/arm64-android
+        -DI2PD_ANDROID_ARM64_PREFIX=${{ github.workspace }}/build-android/vcpkg_installed/arm64-android
+        -DI2PD_ANDROID_X64_PREFIX=${{ github.workspace }}/build-android-x86_64/vcpkg_installed/x64-android
         -DCMAKE_FIND_ROOT_PATH_MODE_LIBRARY=BOTH
         -DCMAKE_FIND_ROOT_PATH_MODE_INCLUDE=BOTH
         -DCMAKE_FIND_ROOT_PATH_MODE_PACKAGE=BOTH
@@ -152,14 +152,39 @@ jobs:
             -DI2PD_OPENSSL_EXPECT=OpenSSL
           "$cmake" --build build-android --parallel 2 --target i2pd_jni
           file build-android/libi2pd.so | grep 'ARM aarch64'
+      - name: Cache Android x86_64 dependencies
+        uses: actions/cache@55cc8345863c7cc4c66a329aec7e433d2d1c52a9  # v6.1.0
+        with:
+          path: ${{ runner.temp }}/vcpkg-x64-cache
+          key: android-x64-android-29-${{ env.NDK_VERSION }}-${{ env.ANDROID_CMAKE_VERSION }}-${{ env.VCPKG_COMMIT }}-${{ hashFiles('contrib/ci/android/*') }}
+      - name: Build Android x86_64
+        env:
+          VCPKG_DEFAULT_BINARY_CACHE: ${{ runner.temp }}/vcpkg-x64-cache
+        run: |
+          mkdir -p "$VCPKG_DEFAULT_BINARY_CACHE"
+          # vcpkg names this architecture x64; Android's ABI is x86_64.
+          # The overlay pins dependencies to the app's API 29 floor.
+          cmake="$ANDROID_HOME/cmake/$ANDROID_CMAKE_VERSION/bin/cmake"
+          "$cmake" --version
+          "$cmake" -S build -B build-android-x86_64 -G Ninja \
+            -DCMAKE_TOOLCHAIN_FILE="$VCPKG_ROOT/scripts/buildsystems/vcpkg.cmake" \
+            -DVCPKG_CHAINLOAD_TOOLCHAIN_FILE="$ANDROID_NDK_HOME/build/cmake/android.toolchain.cmake" \
+            -DVCPKG_MANIFEST_DIR="$GITHUB_WORKSPACE/contrib/ci/android" \
+            -DVCPKG_OVERLAY_TRIPLETS="$GITHUB_WORKSPACE/contrib/ci/android" \
+            -DVCPKG_TARGET_TRIPLET=x64-android \
+            -DANDROID_ABI=x86_64 -DANDROID_PLATFORM=android-29 -DANDROID_STL=c++_shared \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=OFF \
+            -DI2PD_BUILD_JNI=ON -DWITH_BINARY=OFF -DWITH_HARDENING=ON \
+            -DI2PD_OPENSSL_EXPECT=OpenSSL
+          "$cmake" --build build-android-x86_64 --parallel 2 --target i2pd_jni
+          file build-android-x86_64/libi2pd.so | grep 'x86-64'
       - name: Android JVM unit tests
         timeout-minutes: 20
         run: |
           cd android
           ./gradlew :i2pd:testDebugUnitTest --no-daemon --warning-mode all --console=plain \
             -Pi2pd.ndkVersion="$NDK_VERSION" \
-            -Pi2pd.abis=arm64-v8a \
-            -Pandroid.injected.build.abi=arm64-v8a \
+            -Pi2pd.abis=arm64-v8a,x86_64 \
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
       - name: Android Lint
         timeout-minutes: 20
@@ -218,8 +243,7 @@ jobs:
           SECONDS=0
           timeout --kill-after=10s 18m ./gradlew :i2pd:lintDebug --no-daemon --warning-mode all --console=plain \
             -Pi2pd.ndkVersion="$NDK_VERSION" \
-            -Pi2pd.abis=arm64-v8a \
-            -Pandroid.injected.build.abi=arm64-v8a \
+            -Pi2pd.abis=arm64-v8a,x86_64 \
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS" &
           lint_pid=$!
           for target in 180 360; do
@@ -238,8 +262,7 @@ jobs:
           cd android
           ./gradlew :i2pd:sourceJavadoc --no-daemon --warning-mode all \
             -Pi2pd.ndkVersion="$NDK_VERSION" \
-            -Pi2pd.abis=arm64-v8a \
-            -Pandroid.injected.build.abi=arm64-v8a \
+            -Pi2pd.abis=arm64-v8a,x86_64 \
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
       - name: Assert Android JVM tests actually ran
         run: |
@@ -282,84 +305,68 @@ jobs:
           grep -q 'major version: 69' "$javap_out" \
             || { echo "RouterService.class is not class-file major 69" >&2; exit 1; }
           rm -f "$javap_out"
-      - name: Build debug APK for arm64
+      - name: Build and verify both Android ABI splits
+        shell: bash
         run: |
           cd android
           ./gradlew :i2pd:assembleDebug :i2pd:assembleDebugAndroidTest \
             :i2pd:assembleRelease :i2pd:lintRelease --no-daemon --warning-mode all \
             -Pi2pd.ndkVersion="$NDK_VERSION" \
-            -Pi2pd.abis=arm64-v8a \
-            -Pandroid.injected.build.abi=arm64-v8a \
+            -Pi2pd.abis=arm64-v8a,x86_64 \
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
-          find_application_apk() {
-            variant=$1
-            while IFS= read -r -d '' candidate; do
-              case "$candidate" in
-                *androidTest*) continue ;;
-                *"$variant"*|*"${variant^}"*) ;;
-                *) continue ;;
-              esac
-              contents=$(unzip -Z1 "$candidate" 2>/dev/null) || continue
-              if grep -Fxq 'lib/arm64-v8a/libi2pd.so' <<<"$contents" \
-                && grep -Fxq 'assets/i2pd.conf' <<<"$contents" \
-                && grep -Eq '^classes([0-9]+)?\.dex$' <<<"$contents"; then
-                printf '%s\n' "$candidate"
-                return 0
-              fi
-            done < <(find "$GITHUB_WORKSPACE" -type f -name '*.apk' -print0)
-            return 1
-          }
-          apk=$(find_application_apk debug) || {
-            echo "debug app APK with arm64 JNI library not found; APK outputs present:" >&2
-            find "$GITHUB_WORKSPACE" -type f -name '*.apk' -print >&2
-            exit 1
-          }
-          printf 'I2PD_DEBUG_APK=%s\n' "$apk" >> "$GITHUB_ENV"
-          listing=$(unzip -l "$apk")
-          # Query a here-string: a pipe into `grep -q` lets the reader exit
-          # after the first match, and under `pipefail` the producer's
-          # SIGPIPE would then be reported instead of the assertion result.
-          grep -q 'lib/arm64-v8a/libi2pd.so' <<<"$listing" \
-            || { echo "debug APK does not package lib/arm64-v8a/libi2pd.so" >&2; exit 1; }
-          grep -q 'lib/arm64-v8a/libc++_shared.so' <<<"$listing" \
-            || { echo "debug APK does not package libc++_shared.so" >&2; exit 1; }
-          grep -q 'assets/i2pd.conf' <<<"$listing" \
-            || { echo "debug APK does not package the bundled i2pd.conf" >&2; exit 1; }
-          expected_certs=$(find ../contrib/certificates -type f -name '*.crt' | wc -l | tr -d ' ')
-          actual_certs=$(grep -cE 'assets/certificates/.*\.crt$' <<<"$listing" || true)
-          test "$actual_certs" -eq "$expected_certs" \
-            || { echo "APK has $actual_certs certificates, expected $expected_certs" >&2; exit 1; }
-          # Extract before reading: `unzip -p | od -N4 | grep -q` stops the
-          # reader after four bytes, so the producer's SIGPIPE would fail
-          # the step wherever `pipefail` is active.
-          dex_file=$(mktemp)
-          unzip -p "$apk" classes.dex > "$dex_file"
-          magic=$(od -An -t x1 -N4 "$dex_file" | tr -d ' \n')
-          rm -f "$dex_file"
-          test "$magic" = "6465780a" \
-            || { echo "debug APK classes.dex has no dex magic" >&2; exit 1; }
-          native=$(mktemp)
-          unzip -p "$apk" lib/arm64-v8a/libi2pd.so > "$native"
-          file_output=$(file "$native")
-          grep -q 'ARM aarch64' <<<"$file_output" \
-            || { echo "packaged libi2pd.so is not aarch64" >&2; exit 1; }
-          symbols=$(nm -D --defined-only "$native")
-          rm -f "$native"
-          grep -q 'Java_org_openi2pd_router_I2PD' <<<"$symbols" \
-            || { echo "packaged libi2pd.so exports no JNI entry points" >&2; exit 1; }
-          if ! release_apk=$(find_application_apk release); then
-            echo "release app APK with arm64 JNI library not found; APK outputs present:" >&2
-            find "$GITHUB_WORKSPACE" -type f -name '*.apk' -print >&2
-            exit 1
-          fi
+          set -euo pipefail
           aapt2="$ANDROID_HOME/build-tools/37.0.0/aapt2"
-          for candidate in "$apk" "$release_apk"; do
-            configurations=$("$aapt2" dump configurations "$candidate")
-            for locale in es ru zh-rCN; do
-              grep -Fxq "$locale" <<<"$configurations" || {
-                echo "APK lacks the $locale resource configuration: $candidate" >&2
-                exit 1
-              }
+          expected_certs=$(find ../contrib/certificates -type f -name '*.crt' | wc -l | tr -d ' ')
+          native=$(mktemp)
+          dex_file=$(mktemp)
+          trap 'rm -f "$native" "$dex_file"' EXIT
+          for variant in debug release; do
+            report="app/build/reports/lint-results-$variant.xml"
+            test -s "$report"
+            if grep -Fq 'id="ChromeOsAbiSupport"' "$report"; then
+              echo "ABI coverage warning remains in $variant" >&2
+              exit 1
+            fi
+            suffix=$variant
+            if [[ "$variant" == release ]]; then suffix=release-unsigned; fi
+            for abi in arm64-v8a x86_64; do
+              # A universal APK cannot witness either standalone split.
+              mapfile -d '' -t files < <(find app/build -type f -name "i2pd-$abi-$suffix.apk" -print0)
+              test "${#files[@]}" -eq 1
+              apk="$PWD/${files[0]}"
+              if [[ "$abi" == arm64-v8a ]]; then
+                machine='ARM aarch64'
+                if [[ "$variant" == debug ]]; then
+                  printf 'I2PD_DEBUG_APK=%s\n' "$apk" >> "$GITHUB_ENV"
+                fi
+              else
+                machine='x86-64'
+              fi
+              listing=$(unzip -Z1 "$apk")
+              architectures=$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)
+              test "$architectures" = "$abi"
+              for library in libi2pd.so libc++_shared.so; do
+                entry="lib/$abi/$library"
+                test "$(grep -Fxc "$entry" <<<"$listing")" -eq 1
+                unzip -p "$apk" "$entry" > "$native"
+                file_output=$(file "$native")
+                grep -Fq "$machine" <<<"$file_output"
+                if [[ "$library" == libi2pd.so ]]; then
+                  symbols=$(nm -D --defined-only "$native")
+                  grep -Fq 'Java_org_openi2pd_router_I2PD' <<<"$symbols"
+                fi
+              done
+              grep -Fxq 'assets/i2pd.conf' <<<"$listing"
+              actual_certs=$(grep -cE '^assets/certificates/.*\.crt$' <<<"$listing" || true)
+              test "$actual_certs" -eq "$expected_certs"
+              unzip -p "$apk" classes.dex > "$dex_file"
+              magic=$(od -An -t x1 -N4 "$dex_file" | tr -d ' \n')
+              test "$magic" = "6465780a"
+              configurations=$("$aapt2" dump configurations "$apk")
+              for locale in es ru zh-rCN; do
+                grep -Fxq "$locale" <<<"$configurations"
+              done
+              echo "Verified $variant standalone APK for $abi"
             done
           done
       - name: Probe Java 25 D8/R8 dexing
@@ -421,6 +428,7 @@ jobs:
           path: |
             android-lint-stacks.txt
             build-android/CMakeFiles/CMakeConfigureLog.yaml
+            build-android-x86_64/CMakeFiles/CMakeConfigureLog.yaml
             android/app/build/reports
             android/build/reports/java25
             android/app/build/test-results
@@ -496,6 +504,7 @@ jobs:
             exit 1
           fi
           listing=$(unzip -Z1 "$apk")
+          test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a
           grep -Fxq 'lib/arm64-v8a/libi2pd.so' <<<"$listing"
           grep -Fxq 'lib/arm64-v8a/libc++_shared.so' <<<"$listing"
           if grep -Eiq '^META-INF/.*[.](RSA|DSA|EC|SF)$' <<<"$listing"; then
@@ -562,6 +571,7 @@ jobs:
             exit 1
           fi
           listing=$(unzip -Z1 "$apk")
+          test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a
           for library in libi2pd.so libc++_shared.so; do
             grep -Fxq "lib/arm64-v8a/$library" <<<"$listing"
           done
@@ -594,10 +604,8 @@ jobs:
 
   android-ui:
     name: Android API 29 UI and accessibility
-    # Opt-in at dispatch time. This lane needs an x86_64 native build
-    # plus an API 29 system image, so a normal Android dispatch stays
-    # arm64-only. It exercises the prepared Espresso/contract tests on a
-    # real ART image; it is not evidence for the arm64 device matrix.
+    # Only the optional emulator job selects x86_64 alone. Its ART
+    # evidence applies to the API 29 image and this ABI.
     if: ${{ inputs.android_ui == true }}
     runs-on: ubuntu-latest
     timeout-minutes: 90
