@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- Bare torrent hashes require the untrimmed ASCII grammar in
+  IsBareInfoHash. Confirm the whole hash and discovery notice
+  under the same tunnel and check the final terminal dimensions
+  before emitting the canonical magnet request.
+
 - Address review includes the primary even without alternatives.
   Only alternatives authorize select/drop. Keep alias pagination
   anchored to the last displayed name and original book revision.

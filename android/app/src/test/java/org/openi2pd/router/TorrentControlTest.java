@@ -317,6 +317,14 @@ public class TorrentControlTest {
         assertThrows(IllegalArgumentException.class,
                 () -> TorrentControl.magnet(0, magnet + "a".repeat(2048)));
         assertThrows(IllegalArgumentException.class, () -> TorrentControl.magnet(-1, magnet));
+        for (String value : new String[] {"f".repeat(40), "A".repeat(40), "a".repeat(32), "7".repeat(32)}) {
+            assertEquals("TORRENT-ADD-MAGNET 0 magnet:?xt=urn:btih:" + value,
+                    TorrentControl.magnet(0, value));
+            assertThrows(IllegalArgumentException.class, () -> TorrentControl.magnet(0, value + " "));
+            assertThrows(IllegalArgumentException.class, () -> TorrentControl.magnet(0, value + "&tr=test"));
+        }
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.magnet(0, "0".repeat(32)));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.magnet(0, "g".repeat(40)));
     }
 
     @Test

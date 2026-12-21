@@ -142,6 +142,7 @@ enum class PromptKind
 	LogFilter,
 	LogWindow,
 	AddMagnet,
+	ConfirmMagnet,
 	AddFile,
 	CreateTorrent,
 	CreateTorrentAdvanced,
@@ -1914,7 +1915,7 @@ private:
 	uint64_t m_PendingFileRevision = 0, m_MarkedFileRevision = 0;
 	std::set<long> m_MarkedFiles;
 	std::string m_FileBatch;
-	std::string m_PendingPolicy, m_FetchPreview;
+	std::string m_PendingPolicy, m_FetchPreview, m_PendingInfoHash;
 	uint64_t m_PromptStartup = 0, m_PromptLimits = 0;
 	size_t m_CatalogIndex = 0, m_InboxIndex = 0;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
@@ -4397,9 +4398,39 @@ void App::CommitPrompt ()
 		return;
 	}
 
-	if (kind == PromptKind::AddMagnet)
+	if (kind == PromptKind::AddMagnet || kind == PromptKind::ConfirmMagnet)
 	{
-		auto magnet = Trim (input);
+		const auto tunnel = std::exchange (m_PendingTorrentTunnel, -1);
+		auto hash = std::exchange (m_PendingInfoHash, std::string { });
+		if (!RequireTorrentTunnel () || tunnel != m_TorrentTunnel || tunnelName != m_TorrentTunnelName)
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		if (kind == PromptKind::ConfirmMagnet)
+		{
+			int height = 0, width = 0;
+			terminal::Dimensions (height, width);
+			const auto lines = WrapUtf8 (std::exchange (m_FetchPreview, std::string { }), width);
+			if (height < 6 || width < 40 || static_cast<int> (lines.size ()) > height - 4)
+				SetStatus ("Terminal too small", true);
+			else if (i2p::tui::IsBareInfoHash (hash) && IsAffirmative (Trim (input)))
+				SendTorrentCommand ("TORRENT-ADD-MAGNET " + std::to_string (tunnel) + " magnet:?xt=urn:btih:" + hash);
+			return;
+		}
+		if (i2p::tui::IsBareInfoHash (input))
+		{
+			BeginPrompt (PromptKind::ConfirmMagnet, "Import? [y/N] ");
+			if (m_Prompt == PromptKind::ConfirmMagnet)
+			{
+				m_PendingTorrentTunnel = tunnel;
+				m_PendingInfoHash = input;
+				m_FetchPreview = input + " | " + std::string (i2p::i18n::tr (
+					"Discovery may share this hash with I2P trackers and DHT peers before privacy is known."));
+			}
+			return;
+		}
+		const auto & magnet = input;
 		if (magnet.empty ())
 		{
 			SetStatus ("no magnet supplied", true);
@@ -4415,8 +4446,12 @@ void App::CommitPrompt ()
 			SetStatus ("magnet contains a line break", true);
 			return;
 		}
-		if (!RequireTorrentTunnel ()) return;
-		SendTorrentCommand ("TORRENT-ADD-MAGNET " + std::to_string (m_TorrentTunnel) + " " + magnet);
+		if (!magnet.starts_with ("magnet:?"))
+		{
+			SetStatus ("Invalid magnet or v1 infohash", true);
+			return;
+		}
+		SendTorrentCommand ("TORRENT-ADD-MAGNET " + std::to_string (tunnel) + " " + magnet);
 		return;
 	}
 
@@ -4980,6 +5015,8 @@ void App::CancelPrompt ()
 	m_PendingTorrentName.clear ();
 	m_PendingTransit = false;
 	m_PendingTrackerHash.clear ();
+	m_PendingInfoHash.clear ();
+	m_FetchPreview.clear ();
 	m_PendingCommentId.clear ();
 	SetStatus ("cancelled", false);
 }
@@ -6951,6 +6988,7 @@ void App::Draw ()
 	case Tab::Torrents:
 		if (m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
 			|| m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
+			|| m_Prompt == PromptKind::ConfirmMagnet
 			|| m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
 				&& (m_PendingPolicy.ends_with (" web-on") || m_PendingPolicy.ends_with (" web-off"))))
 		{
@@ -7351,7 +7389,10 @@ void App::HandleKey (int key)
 					m_NextTorrentList = std::chrono::steady_clock::now ();
 				}
 				return;
-			case 'a': BeginPrompt (PromptKind::AddMagnet, "add magnet URI: "); return;
+			case 'a':
+				m_PendingTorrentTunnel = m_TorrentTunnel;
+				BeginPrompt (PromptKind::AddMagnet, "magnet URI or v1 infohash: ");
+				return;
 			case 'A': BeginPrompt (PromptKind::AddFile, "add .torrent path: "); return;
 			case 'n':
 			case 'N':

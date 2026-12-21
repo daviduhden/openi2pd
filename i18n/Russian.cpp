@@ -375,7 +375,7 @@ namespace i18n
 			{ "] older", "] старее" },
 			{ "active", "активно" },
 			{ "add .torrent path: ", "путь к .torrent: " },
-			{ "add magnet URI: ", "URI magnet: " },
+
 			{ "address added", "адрес добавлен" },
 			{ "address input must be: name.i2p base64-destination", "ввод должен быть: имя.i2p назначение-base64" },
 			{ "address name must not be empty or contain spaces",
@@ -471,6 +471,9 @@ namespace i18n
 			{ "no file information reported", "информация о файлах не передана" },
 			{ "no log records at this level", "нет записей этого уровня" },
 			{ "no log records match the filter", "ни одна запись не соответствует фильтру" },
+			{ "Discovery may share this hash with I2P trackers and DHT peers before privacy is known.", "При поиске хеш может попасть к трекерам I2P и пирам DHT до проверки приватности торрента." },
+			{ "Invalid magnet or v1 infohash", "Некорректная magnet-ссылка или инфохеш v1" },
+			{ "magnet URI or v1 infohash: ", "Magnet-ссылка или инфохеш v1: " },
 			{ "no magnet supplied", "magnet не указан" },
 			{ "no peer information reported", "информация о пирах не передана" },
 			{ "no proxies or protocol servers configured", "прокси или серверы протоколов не настроены" },

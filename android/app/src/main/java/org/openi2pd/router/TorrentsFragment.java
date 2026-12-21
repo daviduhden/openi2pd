@@ -1402,12 +1402,21 @@ public final class TorrentsFragment extends Fragment {
                             if (!dialogOwner.ready())
                                 return;
                             try {
-                                String command = TorrentControl.magnet(
-                                        tunnel, String.valueOf(input.getText()).trim());
+                                String raw = String.valueOf(input.getText());
+                                String command = TorrentControl.magnet(tunnel, raw);
                                 if (busy)
                                     return;
                                 dialog.dismiss();
-                                request(command, result -> refresh());
+                                if (TorrentControl.bareInfoHash(raw)) {
+                                    dialogBuilder().setTitle(R.string.torrent_add_magnet)
+                                            .setMessage(getString(R.string.torrent_hash_preview, raw))
+                                            .setNegativeButton(R.string.action_cancel, null)
+                                            .setPositiveButton(android.R.string.ok,
+                                                    (confirmation, which) -> request(command, result -> refresh()))
+                                            .show();
+                                } else {
+                                    request(command, result -> refresh());
+                                }
                             } catch (IllegalArgumentException error) {
                                 layout.setError(errorText(error));
                             }

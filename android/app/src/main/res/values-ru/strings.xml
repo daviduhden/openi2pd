@@ -421,7 +421,7 @@ Defines native Android application resources.
     <string name="torrent_stop_all">Остановить все торренты</string>
     <string name="torrent_reannounce_all">Повторно объявить все торренты</string>
     <string name="torrent_add_magnet">Добавить magnet</string>
-    <string name="torrent_magnet_hint">magnet:?xt=urn:btih:…</string>
+    <string name="torrent_magnet_hint">Magnet-ссылка или инфохеш v1 (40 hex или 32 Base32)</string>
     <string name="torrent_dht">Состояние DHT</string>
     <string name="torrent_loading">Загрузка…</string>
     <string name="torrent_error">Операция с торрентом не удалась: %1$s</string>
@@ -803,4 +803,5 @@ Defines native Android application resources.
     <string name="local_su3">Импортировать подписанный SU3</string>
     <string name="local_su3_confirm">Проверить документ и импортировать недавние маршрутизаторы? Допускаются только подписанные архивы SU3 до 8 МиБ.</string>
     <string name="local_su3_counts">Локальный SU3 · импортировано %1$d · устарело %2$d</string>
+    <string name="torrent_hash_preview">%1$s\n\nПри поиске хеш может попасть к трекерам I2P и пирам DHT до проверки приватности торрента.</string>
 </resources>

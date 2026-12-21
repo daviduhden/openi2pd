@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- The torrent discovery warning precedes import of a bare
+  infohash. Keep the 32/40 ASCII digits unchanged and separate
+  from translated prose. In Android the hash is a positional
+  string operand, while the TUI wraps it with the notice.
+
 - In address review preserve the `a` (aliases) and `n` (note)
   actions for both primary and alternate bindings. Keep the
   empty-to-delete warning in each locale. Notes are user text,

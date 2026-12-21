@@ -419,7 +419,7 @@ Defines native Android application resources.
     <string name="torrent_stop_all">Detener todos los torrents</string>
     <string name="torrent_reannounce_all">Reanunciar todos los torrents</string>
     <string name="torrent_add_magnet">Añadir magnet</string>
-    <string name="torrent_magnet_hint">magnet:?xt=urn:btih:…</string>
+    <string name="torrent_magnet_hint">URI magnet o infohash v1 (40 hex o 32 Base32)</string>
     <string name="torrent_dht">Estado de DHT</string>
     <string name="torrent_loading">Cargando…</string>
     <string name="torrent_error">Error en la operación de torrent: %1$s</string>
@@ -799,4 +799,5 @@ Defines native Android application resources.
     <string name="local_su3">Importar SU3 firmado</string>
     <string name="local_su3_confirm">¿Verificar el documento e importar routers recientes? Solo se aceptan archivos SU3 firmados de hasta 8 MiB.</string>
     <string name="local_su3_counts">SU3 local · importados %1$d · obsoletos %2$d</string>
+    <string name="torrent_hash_preview">%1$s\n\nLa búsqueda puede compartir este hash con trackers I2P y pares DHT antes de saber si el torrent es privado.</string>
 </resources>

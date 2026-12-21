@@ -373,7 +373,7 @@ namespace i18n
 			{ "] older", "] más antiguos" },
 			{ "active", "activo" },
 			{ "add .torrent path: ", "ruta del .torrent: " },
-			{ "add magnet URI: ", "URI magnet: " },
+
 			{ "address added", "dirección añadida" },
 			{ "address input must be: name.i2p base64-destination", "la entrada debe ser: nombre.i2p destino-base64" },
 			{ "address name must not be empty or contain spaces",
@@ -470,6 +470,9 @@ namespace i18n
 			{ "no file information reported", "no se informó información de archivos" },
 			{ "no log records at this level", "no hay registros en este nivel" },
 			{ "no log records match the filter", "ningún registro coincide con el filtro" },
+			{ "Discovery may share this hash with I2P trackers and DHT peers before privacy is known.", "La búsqueda puede compartir este hash con trackers I2P y pares DHT antes de saber si el torrent es privado." },
+			{ "Invalid magnet or v1 infohash", "Magnet o infohash v1 no válido" },
+			{ "magnet URI or v1 infohash: ", "URI magnet o infohash v1: " },
 			{ "no magnet supplied", "no se indicó ningún magnet" },
 			{ "no peer information reported", "no se informó información de pares" },
 			{ "no proxies or protocol servers configured", "no hay proxies ni servidores de protocolo configurados" },

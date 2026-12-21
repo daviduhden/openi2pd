@@ -356,7 +356,7 @@ namespace i18n
 			{ "] older", "] 较旧" },
 			{ "active", "活跃" },
 			{ "add .torrent path: ", ".torrent 路径： " },
-			{ "add magnet URI: ", "磁力链接 URI： " },
+
 			{ "address added", "地址已添加" },
 			{ "address input must be: name.i2p base64-destination", "输入格式：名称.i2p base64 目标" },
 			{ "address name must not be empty or contain spaces", "地址名称不能为空或包含空格" },
@@ -443,6 +443,9 @@ namespace i18n
 			{ "no file information reported", "未报告文件信息" },
 			{ "no log records at this level", "此级别没有日志记录" },
 			{ "no log records match the filter", "没有日志记录匹配过滤器" },
+			{ "Discovery may share this hash with I2P trackers and DHT peers before privacy is known.", "在确定种子是否私有之前，发现过程可能会与 I2P 跟踪器和 DHT 节点分享此哈希。" },
+			{ "Invalid magnet or v1 infohash", "磁力链接或 v1 信息哈希无效" },
+			{ "magnet URI or v1 infohash: ", "磁力链接或 v1 信息哈希： " },
 			{ "no magnet supplied", "未提供磁力链接" },
 			{ "no peer information reported", "未报告节点信息" },
 			{ "no proxies or protocol servers configured", "未配置代理或协议服务器" },

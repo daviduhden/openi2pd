@@ -128,6 +128,12 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- For bare torrent hashes, use TorrentControl.bareInfoHash on
+  the exact field value before wrapping it in magnet syntax.
+  Keep discovery confirmation under the original tunnel and
+  dialog epoch. Never treat a URI with tracker parameters as
+  a bare-hash preview or put its full value in a warning.
+
 - For address details preserve the selected hash through the
   REVIEW allowlist, JNI dispatcher and note dialog. Treat the
   unsigned revision as a decimal string. Keep the dialog secure,

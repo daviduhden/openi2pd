@@ -1056,6 +1056,12 @@ static void TestTorrentRequests ()
 	assert (commentUnhide->tunnelIndex == 0 && commentUnhide->torrentId == 3 && commentUnhide->argument == "42");
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3").has_value ());
 
+	assert (IsBareInfoHash ("000102030405060708090a0b0c0d0e0f10111213"));
+	assert (IsBareInfoHash ("AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQT"));
+	assert (!IsBareInfoHash (std::string (32, '0')));
+	assert (!IsBareInfoHash (std::string (40, 'g')));
+	assert (!IsBareInfoHash (std::string (32, 'a') + "&dn=test"));
+	assert (!IsBareInfoHash (std::string (40, 'a') + " "));
 	auto add = ParseRequest ("I2PDTUI/1 TORRENT-ADD-MAGNET 0 magnet:?xt=urn:btih:abc");
 	assert (add.has_value () && add->type == RequestType::TorrentAddMagnet);
 	assert (add->argument == "magnet:?xt=urn:btih:abc");

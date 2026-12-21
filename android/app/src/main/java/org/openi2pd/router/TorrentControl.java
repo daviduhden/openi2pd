@@ -551,7 +551,14 @@ final class TorrentControl {
         }
     }
 
+    static boolean bareInfoHash(String value) {
+        return value != null && ((value.length() == 40 && value.matches("[0-9a-fA-F]{40}"))
+                || (value.length() == 32 && value.matches("[A-Za-z2-7]{32}")));
+    }
+
     static String magnet(int tunnel, String magnet) {
+        if (bareInfoHash(magnet))
+            magnet = "magnet:?xt=urn:btih:" + magnet;
         if (tunnel < 0 || magnet == null || !magnet.startsWith("magnet:?") || magnet.length() > 2048
                 || magnet.getBytes(StandardCharsets.UTF_8).length > 2048
                 || magnet.chars().anyMatch(value -> value <= 32 || value >= 127)) {

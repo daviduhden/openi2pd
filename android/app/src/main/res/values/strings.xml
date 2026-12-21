@@ -433,7 +433,7 @@ Defines native Android application resources.
     <string name="torrent_stop_all">Stop all torrents</string>
     <string name="torrent_reannounce_all">Reannounce all torrents</string>
     <string name="torrent_add_magnet">Add magnet</string>
-    <string name="torrent_magnet_hint">magnet:?xt=urn:btih:…</string>
+    <string name="torrent_magnet_hint">Magnet URI or v1 infohash (40 hex or 32 Base32)</string>
     <string name="torrent_dht">DHT status</string>
     <string name="torrent_loading">Loading…</string>
     <string name="torrent_error">Torrent operation failed: %1$s</string>
@@ -808,4 +808,5 @@ Defines native Android application resources.
     <string name="local_su3">Import signed SU3</string>
     <string name="local_su3_confirm">Verify this document and import recent routers? Only signed SU3 bundles up to 8 MiB are accepted.</string>
     <string name="local_su3_counts">Local SU3 · imported %1$d · stale %2$d</string>
+    <string name="torrent_hash_preview">%1$s\n\nDiscovery may share this hash with I2P trackers and DHT peers before privacy is known.</string>
 </resources>

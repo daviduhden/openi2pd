@@ -413,6 +413,16 @@ namespace tui
 			text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|") == text.npos;
 	}
 
+	/// Recognize a bare v1 topic before adding URI syntax.
+	/// The engine independently decodes the resulting magnet.
+	constexpr bool IsBareInfoHash (std::string_view text)
+	{
+		if (text.size () == 40)
+			return text.find_first_not_of ("0123456789abcdefABCDEF") == text.npos;
+		return text.size () == 32
+			&& text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ234567") == text.npos;
+	}
+
 	namespace detail
 	{
 		inline i2p::expected<uint64_t, ProtocolError> ParseUnsigned (std::string_view text)
