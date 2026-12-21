@@ -803,6 +803,15 @@ Defines native Android application resources.
     <string name="memory_critical">Critical memory pressure</string>
     <string name="memory_emergency">Stopping due to insufficient memory</string>
     <string name="book_review">Review signed changes</string>
+    <string name="hosts_import">Import hosts.txt</string>
+    <string name="hosts_export">Export hosts.txt</string>
+    <string name="hosts_scope">a all, f feeds, u other + prefix or *</string>
+    <string name="hosts_review">Review transfer</string>
+    <string name="hosts_alternatives">Include alternative destinations</string>
+    <string name="hosts_saved">Export saved</string>
+    <string name="hosts_failed">Transfer unavailable. Check the file, filter and permissions.</string>
+    <string name="hosts_export_summary">Public entries: %1$d · Missing: %2$d. Private entries and notes are excluded.</string>
+    <string name="hosts_import_summary">New: %1$d · Duplicates: %2$d · Conflicts: %3$d · Blocked: %4$d. Existing names stay unchanged. For repeated new names the last entry wins.</string>
     <string name="book_choices">Destinations and details</string>
     <string name="book_aliases">Local aliases</string>
     <string name="book_note">Private note</string>

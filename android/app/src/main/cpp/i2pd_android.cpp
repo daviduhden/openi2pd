@@ -1786,12 +1786,31 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
 			return NewStringChecked (env, NetDbCounts ());
 		}
-		const auto line = std::string ("I2PDTUI/1 ").append (request.view ());
+		auto operand = request.view ();
+		std::string owner;
+		if (operand.starts_with ("@"))
+		{
+			const auto end = operand.find (' ');
+			if (end < 2 || end > 20 || operand.substr (1, end - 1).find_first_not_of ("0123456789") != operand.npos)
+				return NewStringChecked (env, "");
+			owner = std::string ("android-").append (operand.substr (1, end - 1));
+			operand.remove_prefix (end + 1);
+		}
+		const auto line = std::string ("I2PDTUI/1 ").append (operand);
 		auto parsed = i2p::tui::ParseRequest (line);
 		if (!parsed) return NewStringChecked (env, "");
 		using Type = i2p::tui::RequestType;
+		bool transfer = false;
 		switch (parsed->type)
 		{
+		case Type::HostsBegin:
+		case Type::HostsPart:
+		case Type::HostsExport:
+		case Type::HostsCancel:
+		case Type::HostsRead:
+		case Type::AdminHostsApply:
+			transfer = true;
+			break;
 		case Type::AdminAddressReplace:
 			if (!parsed->pageRevision) return NewStringChecked (env, "");
 			break;
@@ -1814,9 +1833,10 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 		case Type::AdminAddressChoice: break;
 		default: return NewStringChecked (env, "");
 		}
+		if (transfer != !owner.empty ()) return NewStringChecked (env, "");
 		i2p::android::NativeCallGuard call;
 		if (!call.IsRunning ()) return NewStringChecked (env, "");
-		const auto result = i2p::tui::Dispatch (line).response;
+		const auto result = i2p::tui::Dispatch (line, owner).response;
 		const auto start = result.find ('\n');
 		if (start == result.npos || !result.starts_with ("I2PDTUI/1 OK ")) return NewStringChecked (env, "");
 		return NewStringChecked (env, std::string_view (result).substr (start + 1));

@@ -19,6 +19,8 @@ import android.view.ViewGroup;
 import android.widget.LinearLayout;
 import android.widget.ScrollView;
 import android.widget.TextView;
+import androidx.activity.result.ActivityResultLauncher;
+import androidx.activity.result.contract.ActivityResultContracts;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
@@ -77,6 +79,12 @@ public final class AddressBookFragment extends Fragment {
      * view.
      */
     private int generation;
+    private int pickerOwner = -1;
+    private HostsTransfer.Review exportReview;
+    private final ActivityResultLauncher<String[]> openHosts = registerForActivityResult(
+            new ActivityResultContracts.OpenDocument(), uri -> documentSelected(uri, false));
+    private final ActivityResultLauncher<String> saveHosts = registerForActivityResult(
+            new ActivityResultContracts.CreateDocument("text/plain"), uri -> documentSelected(uri, true));
 
     @Nullable
     @Override
@@ -96,6 +104,8 @@ public final class AddressBookFragment extends Fragment {
         button(content, R.string.address_book_block, ignored -> blockDialog());
         button(content, R.string.address_book_blocked_list, ignored -> blockedDialog());
         button(content, R.string.book_review, ignored -> review(""));
+        button(content, R.string.hosts_import, ignored -> chooseDocument(null));
+        button(content, R.string.hosts_export, ignored -> filterExport());
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -119,6 +129,7 @@ public final class AddressBookFragment extends Fragment {
     @Override
     public void onDestroyView() {
         dialogs.retireView();
+        exportReview = null;
         ++generation;
         busy = false;
         rows = null;
@@ -565,6 +576,111 @@ public final class AddressBookFragment extends Fragment {
                                         });
                                     })
                             .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    /** Hold only the current view's temporary document selection. */
+    private void chooseDocument(HostsTransfer.Review plan) {
+        if (busy || status == null || !isAdded() || pickerOwner != -1) return;
+        busy = true;
+        pickerOwner = generation;
+        exportReview = plan;
+        try {
+            if (plan == null) openHosts.launch(new String[]{"text/plain", "application/octet-stream"});
+            else saveHosts.launch("hosts.txt");
+        } catch (RuntimeException unavailable) {
+            busy = false;
+            pickerOwner = -1;
+            exportReview = null;
+            cancelHosts(plan);
+            status.setText(R.string.hosts_failed);
+        }
+    }
+
+    private void documentSelected(android.net.Uri uri, boolean save) {
+        int owner = pickerOwner;
+        if (owner == -1) return;
+        pickerOwner = -1;
+        var plan = exportReview;
+        exportReview = null;
+        if (owner != generation || !isAdded() || status == null) return;
+        busy = false;
+        if (uri == null || !"content".equals(uri.getScheme()) || save != (plan != null)) {
+            cancelHosts(plan);
+            return;
+        }
+        if (!save) {
+            previewHosts("HOSTS-IMPORT " + uri, false);
+            return;
+        }
+        busy = true;
+        model.addressReview("HOSTS-SAVE " + plan.ticket() + " " + plan.bytes() + " " + uri, outcome -> {
+            if (generation != owner || !isAdded() || status == null) return;
+            busy = false;
+            status.setText("ok".equals(outcome) ? R.string.hosts_saved : R.string.hosts_failed);
+        });
+    }
+
+    private void cancelHosts(HostsTransfer.Review plan) {
+        if (plan != null && isAdded() && status != null)
+            model.addressReview("HOSTS-CANCEL " + plan.ticket(), ignored -> {});
+    }
+
+    private void filterExport() {
+        if (busy || status == null) return;
+        var token = dialogs.token();
+        var layout = new LinearLayout(requireContext());
+        layout.setOrientation(LinearLayout.VERTICAL);
+        var box = new TextInputLayout(requireContext());
+        box.setHint(R.string.hosts_scope);
+        var input = new TextInputEditText(box.getContext());
+        input.setSaveEnabled(false);
+        input.setText("a *");
+        box.addView(input);
+        layout.addView(box);
+        var alternatives = new MaterialCheckBox(requireContext());
+        alternatives.setText(R.string.hosts_alternatives);
+        layout.addView(alternatives);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.hosts_export).setView(layout)
+                .setPositiveButton(R.string.hosts_review, (d, w) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String query = String.valueOf(input.getText());
+                    if (query.matches("[afu] ([A-Za-z0-9_.-]{1,255}|[*])"))
+                        previewHosts("HOSTS-EXPORT " + query.charAt(0)
+                                + (alternatives.isChecked() ? " all " : " primary ") + query.substring(2), true);
+                    else status.setText(R.string.hosts_failed);
+                }).setNegativeButton(R.string.action_cancel, null), true);
+    }
+
+    private void previewHosts(String command, boolean save) {
+        int owner = generation;
+        busy = true;
+        model.addressReview(command, raw -> {
+            if (generation != owner || !isAdded() || status == null) return;
+            busy = false;
+            var plan = HostsTransfer.parse(raw);
+            if (plan == null) {
+                status.setText(R.string.hosts_failed);
+                return;
+            }
+            String summary = save ? getString(R.string.hosts_export_summary, plan.records(), plan.missing())
+                    : getString(R.string.hosts_import_summary, plan.records(), plan.duplicates(),
+                            plan.conflicts(), plan.blocked());
+            if (plan.records() == 0) {
+                status.setText(summary);
+                cancelHosts(plan);
+                return;
+            }
+            var token = dialogs.token();
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.hosts_review).setMessage(summary)
+                    .setPositiveButton(save ? R.string.hosts_export : R.string.hosts_import, (d, w) -> {
+                        if (!maySubmitDialog(token)) return;
+                        if (save) chooseDocument(plan);
+                        else submitDecision(token, "ADMIN HOSTS-APPLY " + plan.ticket());
+                    }).setNegativeButton(R.string.action_cancel, (d, w) -> cancelHosts(plan))
+                    .setOnCancelListener(d -> cancelHosts(plan)), true);
         });
     }
 

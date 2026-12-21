@@ -180,6 +180,7 @@ public class RouterService extends Service {
      */
     private final AtomicBoolean reseedInFlight = new AtomicBoolean(false);
     private volatile Runnable cancelTorrentImport;
+    private volatile Runnable cancelHostsDocument;
     private volatile Runnable cancelLeaseImport;
     private final DeferredRestart.Generation restart = new DeferredRestart.Generation();
     private final RouterControlEndpoint binder = new RouterControlEndpoint(this);
@@ -771,6 +772,8 @@ public class RouterService extends Service {
         Runnable cancelImport = cancelTorrentImport;
         if (cancelImport != null)
             cancelImport.run();
+        Runnable hostsCancel = cancelHostsDocument;
+        if (hostsCancel != null) hostsCancel.run();
         Runnable leaseCancel = cancelLeaseImport;
         if (leaseCancel != null) leaseCancel.run();
         safWorker.shutdownNow();
@@ -2252,6 +2255,78 @@ public class RouterService extends Service {
             mainHandler.removeCallbacks(cancel);
             cancelLeaseImport = null;
             callback.accept("failed");
+        }
+    }
+
+    /**
+     * Admit one temporary document grant on the main lane. Transfer
+     * only on the SAF worker. The session, service and time limit
+     * must all still authorize each JNI call and provider write.
+     */
+    void hostsDocument(android.net.Uri document, String session, String ticket, int bytes,
+            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+        var local = daemon;
+        if (local == null || destroyed || cancelHostsDocument != null || revoked.getAsBoolean()
+                || !"content".equals(document.getScheme()) || bytes < 0 || bytes > HostsTransfer.MAX_EXPORT) {
+            callback.accept("");
+            return;
+        }
+        long owner = ownerEpoch;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 20_000L;
+        var signal = new android.os.CancellationSignal();
+        Runnable cancel = signal::cancel;
+        java.util.function.BooleanSupplier stale = () -> destroyed || signal.isCanceled()
+                || android.os.SystemClock.elapsedRealtime() >= deadline
+                || !ServiceOwnerEpoch.isCurrent(owner) || revoked.getAsBoolean();
+        if (!mainHandler.postDelayed(cancel, 20_000L)) {
+            callback.accept("");
+            return;
+        }
+        cancelHostsDocument = cancel;
+        try {
+            safWorker.execute(() -> {
+                String outcome;
+                try {
+                    java.util.function.Function<String, String> send = line ->
+                            stale.getAsBoolean() ? "" : local.addressReview(session + line);
+                    if (stale.getAsBoolean()) throw new java.io.IOException();
+                    boolean save = !ticket.isEmpty();
+                    byte[] data = save ? HostsTransfer.download(ticket, bytes, send) : null;
+                    try (var fd = getContentResolver().openFileDescriptor(document, save ? "rw" : "r", signal)) {
+                        if (fd == null || stale.getAsBoolean()) throw new java.io.IOException();
+                        var stat = android.system.Os.fstat(fd.getFileDescriptor());
+                        if (!android.system.OsConstants.S_ISREG(stat.st_mode)) throw new java.io.IOException();
+                        if (save) {
+                            if (stat.st_size != 0 || stale.getAsBoolean()) throw new java.io.IOException();
+                            try (var output = new android.os.ParcelFileDescriptor.AutoCloseOutputStream(fd)) {
+                                output.write(data);
+                                output.flush();
+                                if (fd.getStatSize() != bytes) throw new java.io.IOException();
+                            }
+                            outcome = "ok";
+                        } else {
+                            if (stat.st_size <= 0 || stat.st_size > HostsTransfer.LIMIT) throw new java.io.IOException();
+                            try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                                outcome = HostsTransfer.upload(input, (int) stat.st_size, send);
+                            }
+                        }
+                    } finally {
+                        if (data != null) java.util.Arrays.fill(data, (byte) 0);
+                    }
+                } catch (Exception | LinkageError error) {
+                    outcome = "";
+                } finally {
+                    mainHandler.removeCallbacks(cancel);
+                    cancelHostsDocument = null;
+                }
+                String result = stale.getAsBoolean() ? "" : outcome;
+                TorrentSafCallbackPublisher.post(owner, command -> mainHandler.post(command),
+                        () -> callback.accept(result));
+            });
+        } catch (RejectedExecutionException error) {
+            mainHandler.removeCallbacks(cancel);
+            cancelHostsDocument = null;
+            callback.accept("");
         }
     }
 

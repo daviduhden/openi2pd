@@ -786,6 +786,15 @@ Defines native Android application resources.
     <string name="memory_critical">内存压力严重</string>
     <string name="memory_emergency">内存不足，正在停止路由器</string>
     <string name="book_review">审阅已签名的更改</string>
+    <string name="hosts_import">导入 hosts.txt</string>
+    <string name="hosts_export">导出 hosts.txt</string>
+    <string name="hosts_scope">a 全部，f 订阅，u 其他，后接前缀或 *</string>
+    <string name="hosts_review">检查传输</string>
+    <string name="hosts_alternatives">包含备选目标</string>
+    <string name="hosts_saved">导出已保存</string>
+    <string name="hosts_failed">传输不可用。请检查文件、筛选条件和权限。</string>
+    <string name="hosts_export_summary">公开条目：%1$d · 缺失：%2$d。不包含私人条目和备注。</string>
+    <string name="hosts_import_summary">新增：%1$d · 重复：%2$d · 冲突：%3$d · 已屏蔽：%4$d。已有名称保持不变，重复的新名称采用最后一条记录。</string>
     <string name="book_choices">目标及详情</string>
     <string name="book_aliases">本地别名</string>
     <string name="book_note">私人备注</string>

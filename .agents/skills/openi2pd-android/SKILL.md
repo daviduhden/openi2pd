@@ -128,6 +128,14 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Hosts document transfers keep picker authority in the view generation
+  and derive the native owner from the admitted Binder session. Binder
+  may select a temporary content URI but cannot supply a native owner
+  tag or raw chunk verb. Keep descriptor operations on the SAF worker,
+  require regular files and empty export targets, and verify exact
+  sizes before reporting success. Device coverage must include revoked
+  grants, stale sessions and a provider ignoring cancellation.
+
 - For bare torrent hashes, use TorrentControl.bareInfoHash on
   the exact field value before wrapping it in magnet syntax.
   Keep discovery confirmation under the original tunnel and

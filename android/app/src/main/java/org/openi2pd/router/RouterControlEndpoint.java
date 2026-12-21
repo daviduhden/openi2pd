@@ -331,7 +331,23 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 case BAN -> service.banCommand(args[0], enabled, result);
                 case LOG_LEVEL -> service.applyRuntimeLogLevel(args[0], ok);
                 case BOOK -> service.readAddressBook(result);
-                case REVIEW -> service.addressReview(args[0], result);
+                case REVIEW -> {
+                    // This tag is not accepted by the Binder grammar.
+                    String owner = "@" + id + " ";
+                    String line = args[0];
+                    if (line.startsWith("HOSTS-IMPORT ")) {
+                        service.hostsDocument(document(line.substring(13)), owner, "", 0,
+                                () -> !active(request), result);
+                    } else if (line.startsWith("HOSTS-SAVE ")) {
+                        String[] parts = line.split(" ", 4);
+                        service.hostsDocument(document(parts[3]), owner, parts[1], Integer.parseInt(parts[2]),
+                                () -> !active(request), result);
+                    } else if (line.startsWith("HOSTS-") || line.startsWith("ADMIN HOSTS-")) {
+                        service.addressReview(owner + line, result);
+                    } else {
+                        service.addressReview(line, result);
+                    }
+                }
                 case BLOCKED -> service.readBlockedAddresses(result);
                 case BLOCK -> service.blockAddress(args[0], ok);
                 case UNBLOCK -> service.unblockAddress(args[0], ok);

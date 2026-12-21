@@ -794,6 +794,15 @@ Defines native Android application resources.
     <string name="memory_critical">Presión de memoria crítica</string>
     <string name="memory_emergency">Deteniendo el router por falta de memoria</string>
     <string name="book_review">Revisar cambios firmados</string>
+    <string name="hosts_import">Importar hosts.txt</string>
+    <string name="hosts_export">Exportar hosts.txt</string>
+    <string name="hosts_scope">a todos, f suscripciones, u otros + prefijo o *</string>
+    <string name="hosts_review">Revisar transferencia</string>
+    <string name="hosts_alternatives">Incluir destinos alternativos</string>
+    <string name="hosts_saved">Exportación guardada</string>
+    <string name="hosts_failed">Transferencia no disponible. Revisa el archivo, el filtro y los permisos.</string>
+    <string name="hosts_export_summary">Entradas públicas: %1$d · Ausentes: %2$d. Se excluyen las privadas y las notas.</string>
+    <string name="hosts_import_summary">Nuevas: %1$d · Duplicadas: %2$d · Conflictos: %3$d · Bloqueadas: %4$d. Se conservan los nombres existentes. Para los nuevos repetidos se usa la última entrada.</string>
     <string name="book_choices">Destinos y detalles</string>
     <string name="book_aliases">Alias locales</string>
     <string name="book_note">Nota privada</string>
