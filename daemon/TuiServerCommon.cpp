@@ -964,6 +964,7 @@ namespace tui
 			AppendField (payload, "page.offset", page.offset);
 			AppendField (payload, "page.count", page.count);
 			AppendField (payload, "page.revision", page.revision);
+			if (page.cursor) AppendField (payload, "page.cursor", page.cursor);
 			AppendField (payload, "page.stale", page.stale);
 			AppendField (payload, "page.next", page.offset + page.count < page.total ? page.offset + page.count : 0);
 		}
@@ -1910,7 +1911,14 @@ namespace tui
 			{
 				ControlPage page { PageSection::List, request->torrentId, request->pageOffset, request->limit,
 					request->pageRevision };
-				if (request->argument == "list") return makeQuery (BuildTorrentList (request->tunnelIndex, page));
+				if (request->argument == "list")
+				{
+					page.cursor = request->listCursor;
+					page.order = request->listOrder;
+					page.filter = request->listFilter;
+					page.descending = request->listDescending;
+					return makeQuery (BuildTorrentList (request->tunnelIndex, page));
+				}
 				if (request->argument == "files") page.section = PageSection::Files;
 				else if (request->argument == "peers") page.section = PageSection::Peers;
 				else page.section = PageSection::Trackers;

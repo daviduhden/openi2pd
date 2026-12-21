@@ -71,9 +71,17 @@ public final class TorrentsFragment extends Fragment {
     private long fileRevision;
     private long listRevision;
     private String listFilter = "";
-    private boolean orderByName;
-    private int searchDirection;
-    private MaterialButton cancelSearch;
+    private long listCursor;
+    private int sortIndex;
+    private boolean descending;
+    private static final String[] ORDERS = {
+        "id", "name", "status", "progress", "down", "up", "peers", "size", "ratio"
+    };
+    private static final int[] ORDER_LABELS = {
+        R.string.torrent_order_id, R.string.torrent_order_name, R.string.torrent_sort_state,
+        R.string.torrent_sort_progress, R.string.torrent_sort_down, R.string.torrent_sort_up,
+        R.string.torrent_sort_peers, R.string.torrent_sort_size, R.string.torrent_sort_ratio
+    };
     private int importTunnel;
     private String storageTunnel = "", storageHash = "", currentTunnelName = "";
     private final ActivityResultLauncher<android.net.Uri> selectPayloadTree =
@@ -166,6 +174,8 @@ public final class TorrentsFragment extends Fragment {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
         button(content, R.string.torrent_refresh, ignored -> discover());
+        button(content, R.string.torrent_sort, ignored -> chooseOrder());
+        button(content, R.string.torrent_search_page, ignored -> searchTransfers());
         button(content, R.string.torrent_add_magnet, ignored -> addMagnet());
         button(content, R.string.torrent_fetch, ignored -> fetchMetadata());
         bulkStart = button(content, R.string.torrent_start_all,
@@ -240,8 +250,6 @@ public final class TorrentsFragment extends Fragment {
                 });
         });
         setBulkEnabled(false);
-        cancelSearch = button(content, R.string.torrent_search_cancel, ignored -> stopSearch());
-        cancelSearch.setVisibility(View.GONE);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -298,7 +306,7 @@ public final class TorrentsFragment extends Fragment {
             busy = false;
             try {
                 TorrentControl.fields(result.response());
-                tunnel = result.tunnel();
+                selectSession(result.tunnel());
                 refresh();
             } catch (IllegalArgumentException error) {
                 status.setText(R.string.torrent_import_failed);
@@ -312,8 +320,7 @@ public final class TorrentsFragment extends Fragment {
         marked.clear();
         listFilter = "";
         listRevision = 0;
-        searchDirection = 0;
-        cancelSearch = null;
+        listCursor = 0;
         dialogOwners.clear();
         ++generation;
         busy = false;
@@ -404,7 +411,6 @@ public final class TorrentsFragment extends Fragment {
                 status.setText("");
                 done.accept(fields);
             } catch (IllegalArgumentException error) {
-                stopSearch();
                 if (error instanceof TorrentControl.UserMessageException rejected
                         && rejected.messageRes() == R.string.torrent_page_stale) {
                     if (batch)
@@ -548,6 +554,18 @@ public final class TorrentsFragment extends Fragment {
         return result;
     }
 
+    private void selectSession(int index) {
+        if (index != tunnel) {
+            marked.clear();
+            listRevision = listCursor = 0;
+            listFilter = "";
+            currentTunnelName = "";
+            rows.removeAllViews();
+            setBulkEnabled(false);
+        }
+        tunnel = index;
+    }
+
     private void discover() {
         request("TORRENT-TUNNELS", fields -> {
             int count = number(fields, "torrent.tunnels", 200);
@@ -562,7 +580,7 @@ public final class TorrentsFragment extends Fragment {
                 return;
             }
             if (count == 1) {
-                tunnel = 0;
+                selectSession(0);
                 currentTunnelName =
                         safeTunnelName(fields.getOrDefault("torrent.tunnel.0.name", ""));
                 refresh();
@@ -575,7 +593,7 @@ public final class TorrentsFragment extends Fragment {
                     .setTitle(R.string.torrent_session)
                     .setItems(names,
                             (dialog, which) -> {
-                                tunnel = which;
+                                selectSession(which);
                                 currentTunnelName = safeTunnelName(names[which]);
                                 refresh();
                             })
@@ -584,21 +602,8 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void refresh() {
-        if (!busy)
-            seek(0, 0, 1);
-    }
-
-    private void stopSearch() {
-        searchDirection = 0;
-        cancelSearch.setVisibility(View.GONE);
-    }
-
-    private void seek(int offset, long revision, int direction) {
-        if (!ready())
-            return;
-        searchDirection = listFilter.isEmpty() ? 0 : direction;
-        cancelSearch.setVisibility(searchDirection == 0 ? View.GONE : View.VISIBLE);
-        transfers(offset, revision);
+        if (ready())
+            transfers(0, 0);
     }
 
     private String pageTitle(TorrentControl.Page page) {
@@ -655,7 +660,46 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
-    private void searchTransfers(TorrentControl.Page page) {
+    private void chooseOrder() {
+        if (!ready())
+            return;
+        String[] options = new String[2 * ORDERS.length];
+        for (int i = 0; i < options.length; ++i)
+            options[i] = getString(ORDER_LABELS[i / 2]) + " · " + getString(i % 2 == 0
+                    ? R.string.torrent_sort_asc : R.string.torrent_sort_desc);
+        dialogBuilder().setTitle(R.string.torrent_sort)
+                .setSingleChoiceItems(options, sortIndex * 2 + (descending ? 1 : 0), (dialog, which) -> {
+                    dialog.dismiss();
+                    if (ready()) {
+                        sortIndex = which / 2;
+                        descending = which % 2 != 0;
+                        refresh();
+                    }
+                }).show();
+    }
+
+    private void jumpToPage(TorrentControl.Page page) {
+        if (!ready())
+            return;
+        long cursor = listCursor;
+        TextInputEditText input = new TextInputEditText(requireContext());
+        input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        input.setHint("1–" + (1 + (page.total() - 1) / 16));
+        dialogBuilder().setTitle(R.string.torrent_jump).setView(input)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    if (!ready() || listCursor != cursor)
+                        return;
+                    try {
+                        int number = Integer.parseInt(String.valueOf(input.getText()));
+                        transfers(TorrentControl.ListQuery.jump(number, page.total()), page.revision());
+                    } catch (IllegalArgumentException ex) {
+                        status.setText(R.string.torrent_invalid_selection);
+                    }
+                }).show();
+    }
+
+    private void searchTransfers() {
         if (!ready())
             return;
         TextInputEditText input = new TextInputEditText(requireContext());
@@ -673,9 +717,14 @@ public final class TorrentsFragment extends Fragment {
                 .setPositiveButton(android.R.string.ok, (dialog, which) -> {
                     if (!ready())
                         return;
+                    String term = input.getText() == null ? "" : input.getText().toString().trim();
+                    if (!TorrentControl.ListQuery.validFilter(term)) {
+                        status.setText(R.string.torrent_filter_invalid);
+                        return;
+                    }
                     marked.clear();
-                    listFilter = input.getText() == null ? "" : input.getText().toString().trim();
-                    seek(0, page.revision(), 1);
+                    listFilter = term;
+                    refresh();
                 })
                 .show();
     }
@@ -732,9 +781,21 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void transfers(int offset, long revision) {
-        var query = new TorrentControl.ListQuery(tunnel, offset, revision);
+        if (!ready())
+            return;
+        long cursor = revision == 0 ? 0 : listCursor;
+        if (revision != 0 && (cursor == 0 || revision != listRevision))
+            return;
+        if (cursor == 0) {
+            // A rejected replacement must not leave the preceding
+            // filter's rows actionable under a new selection.
+            rows.removeAllViews();
+            listCursor = 0;
+        }
+        var query = new TorrentControl.ListQuery(tunnel, offset, revision, cursor);
         setBulkEnabled(false);
-        request(query.command(), new TransferPageReceiver(query));
+        request(query.ordered(ORDERS[sortIndex], descending, cursor == 0 ? listFilter : ""),
+                new TransferPageReceiver(query));
     }
 
     /**
@@ -753,24 +814,18 @@ public final class TorrentsFragment extends Fragment {
         public void accept(Map<String, String> fields) {
             var page = query.read(tunnel, fields);
             int count = page.count();
-            boolean stale = "1".equals(fields.get("page.stale"));
-            rows.removeAllViews();
-            currentTunnelName = safeTunnelName(fields.getOrDefault("torrent.tunnel.name", ""));
-            if (stale || page.revision() != listRevision) {
+            listCursor = query.resultCursor(fields, page);
+            if (page.revision() != listRevision) {
                 marked.clear();
-                listFilter = "";
                 listRevision = page.revision();
-                stopSearch();
             }
-            var visible = TorrentControl.visible(fields, count, listFilter, orderByName);
-            // Each continuation waits for the previous reply. Cancellation
-            // prevents another request and leaves the current page usable.
-            int cursor = page.continuation(searchDirection, !visible.isEmpty());
-            if (cursor >= 0 && isResumed()) {
-                transfers(cursor, page.revision());
+            rows.removeAllViews();
+            if (listCursor == 0) {
+                refresh();
                 return;
             }
-            stopSearch();
+            currentTunnelName = safeTunnelName(fields.getOrDefault("torrent.tunnel.name", ""));
+            var visible = TorrentControl.visible(fields, count, "", false);
             setBulkEnabled(count > 0 && !busy);
             status.setText(currentTunnelName.isEmpty()
                             ? getResources().getQuantityString(
@@ -779,8 +834,9 @@ public final class TorrentsFragment extends Fragment {
                                       page.total(), currentTunnelName, page.total()));
             if (page.total() > 16)
                 status.append(" · " + pageTitle(page));
-            if (stale)
-                status.append("\n" + getString(R.string.torrent_batch_stale));
+            status.append(" · " + getString(ORDER_LABELS[sortIndex]) + (descending ? " ↓" : " ↑"));
+            if (page.total() > 16)
+                button(rows, R.string.torrent_jump, ignored -> jumpToPage(page));
             if (!listFilter.isEmpty()) {
                 status.append("\n" + getString(visible.isEmpty() ? R.string.torrent_search_empty
                                                                  : R.string.torrent_filter_active));
@@ -788,21 +844,13 @@ public final class TorrentsFragment extends Fragment {
                     if (ready()) {
                         marked.clear();
                         listFilter = "";
-                        transfers(0, page.revision());
+                        refresh();
                     }
                 });
             }
             if (page.offset() > 0)
                 button(rows, R.string.torrent_previous_page, ignored
-                        -> seek(Math.max(0, page.offset() - 16), page.revision(), -1));
-            button(rows, R.string.torrent_search_page, ignored -> searchTransfers(page));
-            button(rows, orderByName ? R.string.torrent_order_id : R.string.torrent_order_name,
-                    ignored -> {
-                        if (ready()) {
-                            orderByName = !orderByName;
-                            transfers(page.offset(), page.revision());
-                        }
-                    });
+                        -> transfers(Math.max(0, page.offset() - 16), page.revision()));
             var clear = button(rows, R.string.torrent_marked, ignored -> {
                 if (ready()) {
                     marked.clear();
@@ -851,7 +899,7 @@ public final class TorrentsFragment extends Fragment {
             }
             if (page.next() > 0)
                 button(rows, R.string.torrent_next_page,
-                        ignored -> seek(page.next(), page.revision(), 1));
+                        ignored -> transfers(page.next(), page.revision()));
         }
     }
 

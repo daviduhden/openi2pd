@@ -14,6 +14,7 @@ package org.openi2pd.router;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
 import java.nio.charset.StandardCharsets;
 import org.junit.Test;
 
@@ -65,6 +66,32 @@ public class TorrentControlTest {
         org.junit.Assert.assertFalse(TorrentControl.Check.read(fields).follows(first));
         fields.put("detail.checkErrors", "8");
         assertThrows(IllegalArgumentException.class, () -> TorrentControl.Check.read(fields));
+    }
+
+    @Test
+    public void orderedQueryPinsCursorAndNeverRepeatsFilter() {
+        var first = new TorrentControl.ListQuery(3, 0, 0);
+        assertEquals("TORRENT-PAGE 3 0 list 0 16 0 0 ratio desc two words",
+                first.ordered("ratio", true, "two words"));
+        assertTrue(TorrentControl.ListQuery.validFilter("ñ".repeat(128)));
+        assertThrows(IllegalArgumentException.class, () -> first.ordered("name", false, "ñ".repeat(129)));
+        assertThrows(IllegalArgumentException.class, () -> first.ordered("name", false, "a\nb"));
+        assertThrows(IllegalArgumentException.class, () -> first.ordered("unknown", false, ""));
+        var next = new TorrentControl.ListQuery(3, 16, 42, 789);
+        assertEquals("TORRENT-PAGE 3 0 list 16 16 42 789 ratio desc",
+                next.ordered("ratio", true, ""));
+        assertThrows(IllegalArgumentException.class, () -> next.ordered("ratio", true, "two words"));
+        var page = new TorrentControl.Page(TorrentControl.Section.LIST, 17, 16, 1, 0, 42);
+        assertEquals(789, next.resultCursor(java.util.Map.of("page.cursor", "789"), page));
+        assertThrows(IllegalArgumentException.class,
+                () -> next.resultCursor(java.util.Map.of("page.cursor", "790"), page));
+        assertThrows(IllegalArgumentException.class, () -> next.resultCursor(java.util.Map.of(), page));
+        var empty = new TorrentControl.Page(TorrentControl.Section.LIST, 0, 0, 0, 0, 42);
+        assertEquals(0, next.resultCursor(java.util.Map.of("page.stale", "1"), empty));
+        assertEquals(64, TorrentControl.ListQuery.jump(5, 65));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.ListQuery.jump(5, 64));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.ListQuery.jump(Integer.MAX_VALUE, 17));
     }
 
     @Test

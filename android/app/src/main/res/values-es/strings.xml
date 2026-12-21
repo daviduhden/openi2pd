@@ -445,8 +445,7 @@ Defines native Android application resources.
     <string name="torrent_catalog_reset">Restablecer trackers adicionales</string>
     <string name="torrent_catalog_error">Destino no válido o error del catálogo</string>
     <string name="torrent_search_page">Buscar por nombre o hash en todas las páginas</string>
-    <string name="torrent_search_cancel">Detener búsqueda</string>
-    <string name="torrent_search_empty">Sin coincidencias en esta página</string>
+    <string name="torrent_search_empty">Sin coincidencias</string>
     <string name="torrent_filter_active">Filtro activo</string>
     <string name="torrent_filter_clear">Borrar filtro y selección</string>
     <string name="torrent_batch_results">Resultados de la selección</string>
@@ -459,8 +458,8 @@ Defines native Android application resources.
     <string name="torrent_batch_unknown">Resultado desconocido, compruébalo antes de reintentar</string>
     <string name="torrent_batch_stale">La lista cambió. Vuelve a seleccionar las transferencias.</string>
     <string name="torrent_detail_stale">La lista cambió. Se muestra la primera página.</string>
-    <string name="torrent_order_id">Ordenar página por ID</string>
-    <string name="torrent_order_name">Ordenar página por nombre</string>
+    <string name="torrent_order_id">ID</string>
+    <string name="torrent_order_name">Nombre</string>
     <string name="torrent_marked">Selección entre páginas: %1$d</string>
     <string name="torrent_clear_marked">Limpiar selección (%1$d/16)</string>
     <string name="torrent_mark">Seleccionar %1$s</string>
@@ -806,4 +805,16 @@ Defines native Android application resources.
     <string name="torrent_view_ratings">Mostrar puntuaciones</string>
     <string name="torrent_view_apply">Aplicar ajustes de visualización</string>
     <string name="torrent_ratings_summary">Media: %1$s/5 · Puntuaciones: %2$s</string>
+    <string name="torrent_sort">Ordenar transferencias</string>
+    <string name="torrent_sort_asc">Ascendente</string>
+    <string name="torrent_sort_desc">Descendente</string>
+    <string name="torrent_sort_state">Estado</string>
+    <string name="torrent_sort_progress">Progreso</string>
+    <string name="torrent_sort_down">Velocidad de descarga</string>
+    <string name="torrent_sort_up">Velocidad de subida</string>
+    <string name="torrent_sort_peers">Pares</string>
+    <string name="torrent_sort_size">Tamaño</string>
+    <string name="torrent_sort_ratio">Proporción de subida</string>
+    <string name="torrent_jump">Ir a la página</string>
+    <string name="torrent_filter_invalid">Introduce hasta 256 bytes UTF-8 sin caracteres de control</string>
 </resources>

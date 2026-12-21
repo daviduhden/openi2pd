@@ -868,9 +868,11 @@ A typed null completion and an allocation exception are separate paths.
   must leave both the replacement and every unchanged owner untouched.
   Android freezes a numeric ID set before confirmation. Require tunnel,
   revision and complete ordered outcomes before removing marks, even
-  if an older daemon returns a successful envelope. Search locally with
-  one outstanding page and stop at cancellation, revision change or
-  the first match. Never use a search term as a continuation token.
+  if an older daemon returns a successful envelope. Verify the ordered
+  list cursor and structural revision independently on both frontends.
+  Keep search terms out of printable request records and histories.
+  Exercise direct page jumps, empty matches and cursor eviction while
+  retaining selections only across the same collection revision.
   Re-read IsStopped after a resume because missing peer identity blocks
   the transition even with valid metadata.
 - Comments stay disabled by default and private torrents never exchange them.

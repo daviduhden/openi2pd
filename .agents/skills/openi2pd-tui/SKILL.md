@@ -150,9 +150,10 @@ both ASCII and split multibyte input.
   consume one header row before data. Reserve it when clamping scroll
   or the last record on each page is unreachable.
 
-Torrent search advances one page per refresh. Never act on the old
-page after moving its cursor. Keep the term local and check empty-page
-continuations in both directions. Correlate the full sorted ID set
+Send a torrent filter only on the initial ordered list request over
+local IPC. Preserve server order and verify the cursor independently of
+the structural revision. Stale cursors return no rows. Restart from zero
+without falling back to unfiltered data. Correlate the full sorted ID set
 and list revision before dropping successful marks. Exercise malformed,
 duplicate and incomplete reports and prevent session-wide operations
 while marks or a filter remain.

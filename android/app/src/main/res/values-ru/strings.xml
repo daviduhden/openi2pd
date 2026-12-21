@@ -448,8 +448,7 @@ Defines native Android application resources.
     <string name="torrent_catalog_reset">Сбросить дополнительные трекеры</string>
     <string name="torrent_catalog_error">Недопустимый адрес или ошибка каталога</string>
     <string name="torrent_search_page">Поиск по имени или хешу на всех страницах</string>
-    <string name="torrent_search_cancel">Остановить поиск</string>
-    <string name="torrent_search_empty">На этой странице совпадений нет</string>
+    <string name="torrent_search_empty">Совпадений нет</string>
     <string name="torrent_filter_active">Фильтр включён</string>
     <string name="torrent_filter_clear">Сбросить фильтр и выделение</string>
     <string name="torrent_batch_results">Результаты для выбранных передач</string>
@@ -462,8 +461,8 @@ Defines native Android application resources.
     <string name="torrent_batch_unknown">Результат неизвестен, проверьте перед повтором</string>
     <string name="torrent_batch_stale">Список изменился. Выберите передачи заново.</string>
     <string name="torrent_detail_stale">Список изменился. Открыта первая страница.</string>
-    <string name="torrent_order_id">По ID на странице</string>
-    <string name="torrent_order_name">По имени на странице</string>
+    <string name="torrent_order_id">ID</string>
+    <string name="torrent_order_name">Имя</string>
     <string name="torrent_marked">Выбрано на всех страницах: %1$d</string>
     <string name="torrent_clear_marked">Сбросить выбор (%1$d/16)</string>
     <string name="torrent_mark">Выбрать %1$s</string>
@@ -810,4 +809,16 @@ Defines native Android application resources.
     <string name="torrent_view_ratings">Показывать оценки</string>
     <string name="torrent_view_apply">Применить настройки отображения</string>
     <string name="torrent_ratings_summary">Средняя оценка: %1$s/5 · Оценок: %2$s</string>
+    <string name="torrent_sort">Сортировка передач</string>
+    <string name="torrent_sort_asc">По возрастанию</string>
+    <string name="torrent_sort_desc">По убыванию</string>
+    <string name="torrent_sort_state">Статус</string>
+    <string name="torrent_sort_progress">Прогресс</string>
+    <string name="torrent_sort_down">Скорость загрузки</string>
+    <string name="torrent_sort_up">Скорость отдачи</string>
+    <string name="torrent_sort_peers">Пиры</string>
+    <string name="torrent_sort_size">Размер</string>
+    <string name="torrent_sort_ratio">Рейтинг отдачи</string>
+    <string name="torrent_jump">Перейти к странице</string>
+    <string name="torrent_filter_invalid">Введите до 256 байт UTF-8 без управляющих символов</string>
 </resources>

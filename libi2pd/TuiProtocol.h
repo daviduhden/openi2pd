@@ -294,7 +294,9 @@ namespace tui
 		bool fileFolder = false;
 		uint32_t trackerSlot = 0, trackerTier = 0;
 		bool trackerPrimary = false, trackerDelete = false;
-		uint64_t pageRevision = 0;
+		uint64_t pageRevision = 0, listCursor = 0;
+		std::string listOrder { }, listFilter { };
+		bool listDescending = false;
 		std::vector<int> selected { };
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
@@ -567,7 +569,7 @@ namespace tui
 		}
 	}
 
-	/// Match display data locally. Never encode a search in a request.
+	/// Local matching for legacy responses without an ordered cursor.
 	/// ASCII folds for both fields. UTF-8 bytes otherwise match exactly.
 	inline bool TorrentMatchesFilter (std::string_view filter, std::string_view name, std::string_view hash)
 	{
@@ -1366,6 +1368,28 @@ namespace tui
 				request.pageOffset = static_cast<uint32_t> (*offset);
 				request.limit = static_cast<uint32_t> (*limit);
 				request.pageRevision = *revision;
+				if (section == "list" && !rest.empty ())
+				{
+					const auto cursor = detail::ParseUnsigned (detail::NextToken (rest));
+					const auto order = detail::NextToken (rest);
+					const auto direction = detail::NextToken (rest);
+					if (!cursor || (*cursor ? !*revision : (*revision || *offset))
+						|| (order != "id" && order != "name" && order != "size" && order != "status"
+							&& order != "progress" && order != "ratio" && order != "down" && order != "up"
+							&& order != "peers") || (direction != "asc" && direction != "desc"))
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid list cursor" });
+					request.listCursor = *cursor;
+					request.listOrder = order;
+					request.listDescending = direction == "desc";
+					if (!rest.empty ())
+					{
+						const auto filter = detail::ParseRestOfLine (rest);
+						if (*cursor || !filter || filter->size () > 256)
+							return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid list filter" });
+						request.listFilter = *filter;
+						rest = { };
+					}
+				}
 			}
 			else
 			{

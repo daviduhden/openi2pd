@@ -76,6 +76,7 @@ TORRENT-ADD-MAGNET <tunnel-index> <magnet>
 TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
 TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
+TORRENT-PAGE <tunnel-index> 0 list <offset> <limit> <revision> <cursor> <order> <asc|desc> [filter]
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
 TORRENT-FILES-SET <tunnel-index> <torrent-id> <revision> files <index:priority> [index:priority ...]
 TORRENT-FILES-SET <tunnel-index> <torrent-id> <revision> folder <index:priority>
@@ -292,17 +293,29 @@ report. Refresh before deciding whether to retry because a change
 may have taken effect before an error. Acceptance does not confirm
 durable writes.
 
-Filtering and sorting run locally. Mark transfers explicitly with
+The local torrent service filters and sorts before paging. Mark transfers with
 TUI `m` (clear with `M`) or Android checkboxes, then confirm the count
 with `+` or `-` or the Start selected and Stop selected buttons. Changing
-the filter or list revision clears marks. Search terms are never sent
-to the router. No batch removal action exists.
+the filter or list revision clears marks. No batch removal action exists.
+
+Ordered lists start with zero cursor, offset and revision. The optional
+filter occupies the rest of the first command, up to 256 UTF-8 bytes.
+It goes only to the local service. Match names and hexadecimal info hashes
+with ASCII case folding. Order by `id`, `name`, `status`, `progress`,
+`size`, `ratio`, `down`, `up` or `peers`. Reuse the returned
+`page.cursor`, order, direction and revision without repeating the
+filter. Row values can change while the order stays fixed. A session
+retains four ID lists for up to 120 seconds and allows 24 new queries
+per minute. Each query covers up to 8192 transfers, 8 MiB of name data
+and 4194304 file and piece entries for progress sorting. A stale
+ordered reply is empty. Restart from zero with the intended filter.
 
 Start `TORRENT-PAGE` with offset and revision zero. Use ID zero only
 for `list`. Other sections take a positive torrent ID. Limit is 1 to 16.
 Each reply includes `page.total`, `page.offset`, `page.count`,
 `page.next`, `page.revision` and `page.stale`. Continue with the same
-revision and the next offset until `page.next` is zero. When stale is 1,
+revision and the next offset until `page.next` is zero. For ordinary
+pages without a cursor, when stale is 1,
 replace all old rows with the returned first page. A missing target
 requires refreshing the list. Revisions are process-local and must be
 discarded on reconnect.
@@ -316,8 +329,8 @@ revision for older clients. `TORRENT-DETAIL` is a preview of up to 16
 files, peers and trackers, with independent comment paging.
 
 The TUI uses comma and period on the transfer list, and square brackets
-in a detail section. Sorting and filtering apply to the visible page.
-Android replaces a window on Previous/Next. Both displays retain the
+in a detail section. Android supports direct page jumps as well as
+Previous/Next. Both displays retain the
 file leaf when shortening a relative label longer than 2048 bytes.
 No absolute filesystem path or durable peer token is issued.
 

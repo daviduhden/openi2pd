@@ -58,6 +58,15 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 101 payload"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-CANCEL 0 trailing"));
 	auto rates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS 2 0 1048576 200");
+	const auto sorted = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 0 list 0 16 0 0 size desc long name");
+	assert (sorted && sorted->listOrder == "size" && sorted->listDescending && !sorted->listCursor
+		&& sorted->listFilter == "long name");
+	const auto resumed = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 0 list 16 16 841 72 ratio asc");
+	assert (resumed && resumed->listCursor == 72 && resumed->pageRevision == 841 && resumed->listFilter.empty ());
+	for (auto bad : { "0 16 0 1 size asc", "0 16 3 0 size asc", "16 16 3 1 size asc term",
+			"0 16 0 0 size side", "0 16 0 0 unknown desc", "0 16 0 0 peers desc bad\tinput" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list ") + bad));
+	assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list 0 16 0 0 name asc ") + std::string (257, 'x')));
 	auto page = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 files 992 16 841");
 	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841
 		&& page->pageOffset == 992 && page->argument == "files");

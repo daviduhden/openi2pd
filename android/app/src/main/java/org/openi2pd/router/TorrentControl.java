@@ -398,7 +398,7 @@ final class TorrentControl {
         }
     }
 
-    /** Filter one page in memory. Search terms never enter IPC. */
+    /** Preserve wire order for ordered pages. Legacy callers may sort locally. */
     static java.util.List<TorrentRow> visible(Map<String, String> fields, int count,
             String filter, boolean byName) {
         if (count < 0 || count > 16 || filter.length() > 256)
@@ -491,7 +491,43 @@ final class TorrentControl {
     }
 
     /** Bind a list response to its original tunnel and page window. */
-    record ListQuery(int tunnel, int offset, long revision) {
+    record ListQuery(int tunnel, int offset, long revision, long cursor) {
+        ListQuery(int tunnel, int offset, long revision) {
+            this(tunnel, offset, revision, 0);
+        }
+
+        // Send the filter only once, outside the printable query record.
+        String ordered(String order, boolean descending, String filter) {
+            if (!order.matches("id|name|status|progress|down|up|peers|size|ratio")
+                    || cursor < 0 || (cursor == 0 ? revision != 0 || offset != 0
+                                                  : revision <= 0 || !filter.isEmpty())
+                    || !validFilter(filter))
+                throw new IllegalArgumentException("Invalid list query");
+            return command() + " " + cursor + " " + order + (descending ? " desc" : " asc")
+                    + (filter.isEmpty() ? "" : " " + filter);
+        }
+
+        static boolean validFilter(String filter) {
+            return filter.length() <= 256
+                    && filter.getBytes(java.nio.charset.StandardCharsets.UTF_8).length <= 256
+                    && filter.chars().noneMatch(Character::isISOControl);
+        }
+
+        long resultCursor(Map<String, String> fields, Page page) {
+            long result = Long.parseLong(fields.getOrDefault("page.cursor", "0"));
+            boolean stale = "1".equals(fields.get("page.stale"));
+            if (stale ? cursor == 0 || result != 0 || page.total() != 0
+                      : result <= 0 || (cursor != 0 && result != cursor))
+                throw new IllegalArgumentException("Invalid list cursor");
+            return result;
+        }
+
+        static int jump(int number, int total) {
+            if (number <= 0 || total <= 0 || number - 1 > (total - 1) / 16)
+                throw new IllegalArgumentException("Invalid page number");
+            return (number - 1) * 16;
+        }
+
         String command() {
             return Section.LIST.query(tunnel, "0", offset, revision);
         }

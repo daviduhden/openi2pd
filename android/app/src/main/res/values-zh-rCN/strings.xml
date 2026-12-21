@@ -447,8 +447,7 @@ Defines native Android application resources.
     <string name="torrent_catalog_reset">重置附加 Tracker</string>
     <string name="torrent_catalog_error">地址无效或目录错误</string>
     <string name="torrent_search_page">在所有页面按名称或哈希搜索</string>
-    <string name="torrent_search_cancel">停止搜索</string>
-    <string name="torrent_search_empty">本页没有匹配项</string>
+    <string name="torrent_search_empty">没有匹配项</string>
     <string name="torrent_filter_active">已启用筛选</string>
     <string name="torrent_filter_clear">清除筛选和选择</string>
     <string name="torrent_batch_results">选择结果</string>
@@ -461,8 +460,8 @@ Defines native Android application resources.
     <string name="torrent_batch_unknown">结果未知，请先检查再重试</string>
     <string name="torrent_batch_stale">列表已更改。请重新选择传输。</string>
     <string name="torrent_detail_stale">列表已更改。正在显示第一页。</string>
-    <string name="torrent_order_id">按 ID 排序本页</string>
-    <string name="torrent_order_name">按名称排序本页</string>
+    <string name="torrent_order_id">ID</string>
+    <string name="torrent_order_name">名称</string>
     <string name="torrent_marked">跨页已选：%1$d</string>
     <string name="torrent_clear_marked">取消选择（%1$d/16）</string>
     <string name="torrent_mark">选择 %1$s</string>
@@ -798,4 +797,16 @@ Defines native Android application resources.
     <string name="torrent_view_ratings">显示评分</string>
     <string name="torrent_view_apply">应用显示设置</string>
     <string name="torrent_ratings_summary">平均分：%1$s/5 · 评分数：%2$s</string>
+    <string name="torrent_sort">传输排序</string>
+    <string name="torrent_sort_asc">升序</string>
+    <string name="torrent_sort_desc">降序</string>
+    <string name="torrent_sort_state">状态</string>
+    <string name="torrent_sort_progress">进度</string>
+    <string name="torrent_sort_down">下载速度</string>
+    <string name="torrent_sort_up">上传速度</string>
+    <string name="torrent_sort_peers">对等节点</string>
+    <string name="torrent_sort_size">大小</string>
+    <string name="torrent_sort_ratio">分享率</string>
+    <string name="torrent_jump">跳转到页</string>
+    <string name="torrent_filter_invalid">请输入不超过 256 字节的 UTF-8 文本，且不含控制字符</string>
 </resources>

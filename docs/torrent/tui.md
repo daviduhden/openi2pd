@@ -45,8 +45,9 @@ the model is:
 ## Torrent table
 
 Search matches ASCII letters without regard to case. Other UTF-8 bytes
-match exactly. The client requests one page per refresh and keeps the
-term local. Press `c` to clear the filter and selection. Changing the list
+match exactly. The local service filters and sorts the entire collection
+before paging. A cursor holds this order for at most two minutes, even
+when speeds change. Press `c` to clear the filter and selection. Changing the list
 revision also invalidates the selection. Whole-session start, stop,
 reannounce and removal are unavailable while filtering or marking rows.
 
