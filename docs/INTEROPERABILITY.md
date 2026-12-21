@@ -1448,3 +1448,14 @@ Compare the same peer and tunnel pair with and without reuse, then change
 either lease or tunnel and introduce loss. Record first delivery time,
 retransmissions and tail latency. Do not treat faster startup on one
 route as evidence of acceptable loss on other routes.
+
+### Local trust and client controls
+
+PROP-701 compares two bounded manifests of public reseed trust inputs.
+Both include the exact bytes used for certificate and revocation parsing.
+A changed set fails closed. Operators must still deploy a complete directory
+atomically. The reader does not authenticate a writer or detect an
+intermediate configuration that stays unchanged across both scans.
+PROP-407 changes future local pool builds only. PROP-1018 dates and
+PROP-1020 labels are local data and must never enter the torrent info
+dictionary. These changes do not revise I2P messages or peer capabilities.

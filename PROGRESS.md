@@ -9799,3 +9799,19 @@ See the approved register for the initial gaps.
 | 1016 | 318566f28, c76257150 | Bounded web sources, explicit selection and revocation. Admission, JVM and protocol tests | Actual peer and storage faults |
 | 409 | f1229f278 | Profile, tunnel and transport counters. Selection and prestart tests | Interactive presentation |
 | 1009 | 35665a5ee | Clarify saved policy shortcut in all catalogs | Catalog gate |
+
+| PROP | Commit | Implementation and regression scope | Outstanding |
+|---|---|---|---|
+| 407 | ee8b57a3c, d1c5bea8e | Registered pools, expiring previews, native clients. Ownership, parser and Android form tests | Future builds only. Live pool replacement |
+| 409 | aad2f8276 | Selection counters on both clients. Android parser and codec | Device presentation |
+| 413, 701 | fa77c7b1c, 53bef39db | Refresh expiry at display time. Compare bounded certificate and CRL manifests. SU3 bounds and security contract | Operator atomic directory deployment and dedicated trust reader |
+| 416 | ab78a5546 | Three more fixed-event sources. Sink, protocol and JVM cases | Device threshold exercise |
+| 603 | 289fb19af | Listener admission rollback and failed restoration marker. Registry, stop and target tests | Faults across unrelated services |
+| 923, 924 | 3b1422016, 46f942b69, 6d77b0afe | Session-bound IPC, SAF and local file transfer. JVM, parser and filename cases | Provider cancellation and Windows ACL execution |
+| 1018 | 4524b1cb9 | Optional transfer hours, volatile session consent. State, admission, IPC and JVM tests | Restart on actual payload storage |
+| 1020 | 4dff770fc | Named revision-bound tracker catalog. Admission, protocol and JVM tests | Live tracker behavior |
+| TUI | 86acb2203 | CE-1937-01 explicit success severity and source guard | Rebuild all consumers |
+
+All rows above remain pending the manual jobs that include their commits.
+For exact paths use `git show --stat <commit>`. A passing older batch
+cannot validate a later integration. See [manual evidence](docs/ci/parity-december.md).

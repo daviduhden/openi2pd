@@ -3520,3 +3520,10 @@ For anonymous torrent scratch, check platform guards on descriptor
 ownership as well as opening. Keep worker handles independent. For
 peer tests, distinguish a recent completed exchange from an attempted
 probe and from gateway mapping observations shared across protocols.
+
+For a mixed native UI change, check the exact staged parser, owning
+daemon branch and Android operation validator together. Keep the
+destination pool preview and apply paths separate. A page offset counts
+rows that have a pool, and a displayed ordinal never authorizes a write.
+The volatile default for torrent history applies at metadata admission,
+not when a pending magnet first appears.

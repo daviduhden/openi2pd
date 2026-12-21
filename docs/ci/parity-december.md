@@ -75,3 +75,32 @@ a segmentation fault in the same fixture. Each sanitizer suite
 failed one of 286 tests. This was not a race diagnosis. The standalone
 provider job is independent. See RT-4951-01 for details. Android
 completed 226 host and 66 device tests despite the override warnings.
+
+## Batch 4
+
+Revision `0d0595e9690a64accab68735f093cd2bcfe0fd36`
+
+| Workflow | Run | Conclusion | Exceptions by job |
+|---|---|---|---|
+| Agent Knowledge Validation | [50806542513](https://github.com/daviduhden/openi2pd/actions/runs/50806542513) | success | None |
+| Validation | [50806547888](https://github.com/daviduhden/openi2pd/actions/runs/50806547888) | failure | 156805932725 Agent Skills static contract failure, 156805932790 Sanitizers (ubsan) failure, 156805932816 Sanitizers (asan-ubsan) failure, 156805932846 Perl quality (Test::More and Perl::Critic) failure, 156805932875 Sanitizers (tsan) failure |
+| Linux | [50806553712](https://github.com/daviduhden/openi2pd/actions/runs/50806553712) | failure | 156793731215 gcc-13 and system OpenSSL 3.0 failure, 156793731777 clang-17 and system OpenSSL 3.0 failure |
+| Windows | [50806559514](https://github.com/daviduhden/openi2pd/actions/runs/50806559514) | failure | 156795347230 Windows MSVC build and tests failure, 156796093726 Windows MSYS2 Clang64 build and tests failure |
+| Android | [50806566166](https://github.com/daviduhden/openi2pd/actions/runs/50806566166) | failure | 156794297430 Android arm64 and x86_64 builds and unit tests failure, 156794297981 Android API 29 UI and accessibility failure, 156797091312 Sign Android production APK skipped |
+| Linux OpenSSL 3.x | [50806572057](https://github.com/daviduhden/openi2pd/actions/runs/50806572057) | failure | 156793756856 Linux (clang, OpenSSL 3.x) failure, 156793757378 Linux (gcc, OpenSSL 3.x) failure |
+| Linux OpenSSL 4.x | [50806577589](https://github.com/daviduhden/openi2pd/actions/runs/50806577589) | failure | 156793772407 Linux (gcc, OpenSSL 4.x) failure, 156793772992 Linux (clang, OpenSSL 4.x) failure |
+| Packaging and service validation | [50806583053](https://github.com/daviduhden/openi2pd/actions/runs/50806583053) | success | None |
+| Instrumented OpenSSL TSan diagnostic | [50806587966](https://github.com/daviduhden/openi2pd/actions/runs/50806587966) | success | None |
+| Release preparation | [50806593408](https://github.com/daviduhden/openi2pd/actions/runs/50806593408) | success | None |
+| Security | [50806599496](https://github.com/daviduhden/openi2pd/actions/runs/50806599496) | success | None |
+| OpenBSD | [50806604524](https://github.com/daviduhden/openi2pd/actions/runs/50806604524) | failure | 156793863696 OpenBSD 8.0 build and tests failure |
+
+JNI policy dispatch was misplaced on both ABIs (05ca3296b).
+A duplicate local in the streaming fixture blocked native builds and
+all three sanitizer jobs (bd688b16). MSYS2 also diagnosed an unused
+POSIX descriptor (e144e43a2). The security source contract expected
+the previous SSU2 token comparison (6e95ad85c). Perl::Critic reported
+complexity 29 for change_sam (8a0e73987). See CE-0D05-01 through 03.
+The passing 15 fuzz smoke tests do not establish sanitizer matrix
+coverage. Packaging repeated the external apt force-yes warning.
+JVM native access and MSYS2 environment notices remain external.
