@@ -12,6 +12,11 @@ Documents project documentation.
 
 ![openi2pd logo](assets/branding/logo-horizontal.svg)
 
+**4.0.0 is in preparation.** Read the [release notes](RELEASE.md),
+[change summary](CHANGELOG.md) and [readiness report](docs/release/4.0.0-readiness.md)
+before deploying a build. Development stays on `main`. Stable versions
+use immutable `vX.Y.Z` tags on validated main commits.
+
 openi2pd is an independent fork of [i2pd](https://github.com/PurpleI2P/i2pd),
 a C++ implementation of the I2P router. I2P provides encrypted, anonymous
 communication for applications and services.

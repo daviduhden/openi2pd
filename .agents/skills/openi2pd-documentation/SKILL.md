@@ -136,6 +136,12 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Keep the unreleased CHANGELOG.md section separate from historical
+ChangeLog. Update RELEASE.md, the MkDocs readiness page and its
+navigation together. Preserve the previous main SHA as baseline evidence
+until a complete candidate matrix is available.
+
 - When reporting Java exchange results, name the provider version and
   the JUnit cases for each matrix job. A successful stream comparison
   can coexist with a documented Java array-writer divergence. Record the

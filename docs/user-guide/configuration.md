@@ -11,6 +11,13 @@ Documents project documentation.
 openi2pd configuration
 ==================
 
+For 4.0.0, preserve the current network ID and transport settings when
+upgrading. The daemon runs without a connected TUI. Keep its PID file in
+a private service-owned directory on Unix. A symlink, hard-linked file or
+file owned by another user can prevent startup. Check for a live daemon
+before repairing a stale PID path. Use the [upgrade checklist](install.md)
+and review each optional worker's prerequisites before enabling isolation.
+
 openi2pd can be configured via either command-line arguments or config files.
 Modifying `i2pd.conf` is just a way of passing command line arguments to i2pd at boot;
 for example, running i2pd with argument `--port=10123` and setting option `port = 10123` in config file will have

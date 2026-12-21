@@ -16,6 +16,45 @@ configuration file and data paths retain the `i2pd` name for compatibility;
 distribution packages named `i2pd` may still point at the upstream PurpleI2P
 project and are not automatically an update path for this fork.
 
+## Preparing for 4.0.0
+
+Check the [release status](../release/4.0.0-readiness.md) first.
+Select the correct platform and architecture, verify the published
+signature against the expected identity and run `sha256sum -c SHA256SUMS`
+in the extracted bundle directory. Compare BUILDINFO with the validated
+main commit. Never install an unsigned Android candidate over an existing app.
+
+### Upgrade and recovery
+
+Keep the zero-length `i2pd.lock` file in the data directory. The daemon
+holds it from initialization through final persistence. Never delete or
+replace it while a process may be active. A custom AppArmor profile must
+permit locking it. Stop older binaries first because they do not share
+this lock. Use a private local filesystem with reliable locking.
+
+If startup rejects missing or inconsistent keys, stop all writers and
+restore a consistent private backup. Do not remove individual key files
+to force regeneration. Legacy DSA or ElGamal migration can change the
+router identity. Verify provider support before upgrading.
+
+1. Record the current version and package source. Stop transfers, stop
+   the service cleanly and wait for its workers to finish. Keep only one
+   writer for each data directory.
+2. Back up the entire configuration, data directory and payloads privately.
+   Preserve ownership and permissions. Include router and destination keys,
+   torrent metadata, settings, resume data and address book files.
+   Record Android provider access separately. Copying a URI grants no access.
+3. Upgrade the matching daemon, libraries, tools and TUI together.
+   On Debian retain local conffiles and install the matching `i2pd-tui`
+   package. On Windows check runtime DLLs and offline help. Android upgrades
+   require the same package and signing identity and an increasing version code.
+4. Verify `i2pd --version`, service startup, the existing router identity,
+   configured clients, tunnel health and storage access. Recheck incomplete
+   payloads before resuming uploads. Never disclose key material in reports.
+5. On failure, stop the new service before restoring the complete private
+   snapshot and matching previous binaries. Keep modified payloads separate
+   until their integrity is checked. Avoid purge or app data deletion.
+
 ## Supported platforms
 
 | Platform | Supported installation path |
