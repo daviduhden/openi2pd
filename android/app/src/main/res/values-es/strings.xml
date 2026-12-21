@@ -393,6 +393,7 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_edit_rating">Editar mi valoración</string>
     <string name="torrent_web">Fuente HTTP en I2P</string>
     <string name="torrent_web_on">¿Permitir que %1$s observe las peticiones de archivos del torrent?</string>
     <string name="torrent_web_off">¿Desactivar la fuente %1$s?</string>

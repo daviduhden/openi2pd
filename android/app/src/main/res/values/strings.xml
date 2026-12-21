@@ -406,6 +406,7 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_edit_rating">Edit my rating</string>
     <string name="torrent_web">I2P web seed</string>
     <string name="torrent_web_on">Allow %1$s to observe requests for torrent files?</string>
     <string name="torrent_web_off">Disable source %1$s?</string>

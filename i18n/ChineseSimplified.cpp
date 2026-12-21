@@ -545,6 +545,8 @@ namespace i18n
 			{ "Reseed phase", "重新播种阶段" },
 			{ "Selected size", "已选大小" },
 			{ "Selection progress", "已选文件进度" },
+			{ "j edit my rating (one active vote)", "j 修改我的评分（一个有效投票）" },
+			{ "my comment ID and rating (0 removes, 1-5): ", "我的评论 ID 和评分（0 撤销，1-5）： " },
 			{ "g I2P web seed", "g I2P 网络种子" },
 			{ "HTTP source", "HTTP 来源" },
 			{ "No I2P web seed available", "没有可用的 I2P 网络种子" },

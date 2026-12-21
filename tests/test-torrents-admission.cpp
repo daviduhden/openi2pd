@@ -299,6 +299,16 @@ struct TorrentAdmissionTestAccess
 		setting.argument = "sequence-on";
 		setting.policyRevision = detail ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (setting).success && detail ().inOrder);
+		assert (tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentsEnable, 1, false, "ON" }).success);
+		assert (tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentAdd, 1, false, "4 |mine" }).success);
+		setting.argument = "rating 1 3";
+		setting.policyRevision = detail ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (setting).success);
+		assert (torrent->GetCommentStore ().AverageRating () == 3);
+		assert (tunnel.ExecuteControlCommandOnService (setting).stalePage);
+		setting.policyRevision = detail ().policyRevision;
+		setting.argument = "rating 1 6";
+		assert (!tunnel.ExecuteControlCommandOnService (setting).success);
 		first = tunnel.BuildControlSnapshot ({ PageSection::Files, 1, 0, 16 });
 		assert (first && first->page.total == 1001);
 		const ControlPage tail { PageSection::Files, 1, 992, 16, first->page.revision };

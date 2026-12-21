@@ -152,6 +152,7 @@ enum class PromptKind
 	FilePriority,
 	CommentsToggle,
 	CommentAdd,
+	CommentRating,
 	CommentHide,
 	CommentUnhide,
 	ConfirmCommentHide,
@@ -3824,7 +3825,7 @@ void App::CommitPrompt ()
 	}
 
 	if (kind == PromptKind::TorrentPolicy || kind == PromptKind::FilePriority
-		|| kind == PromptKind::CommentsToggle || kind == PromptKind::CommentAdd
+		|| kind == PromptKind::CommentsToggle || kind == PromptKind::CommentAdd || kind == PromptKind::CommentRating
 		|| kind == PromptKind::CommentHide || kind == PromptKind::CommentUnhide
 		|| kind == PromptKind::TorrentMetaComment || kind == PromptKind::TorrentMetaCreatedBy)
 	{
@@ -3867,6 +3868,14 @@ void App::CommitPrompt ()
 				}
 			}
 			value = std::move (m_PendingPolicy);
+		}
+		else if (kind == PromptKind::CommentRating)
+		{
+			const auto split = value.find (' ');
+			valid = valid && split != std::string::npos && digits (value.substr (0, split))
+				&& split + 2 == value.size () && value.back () >= '0' && value.back () <= '5';
+			command = "TORRENT-POLICY ";
+			value = m_PendingPolicy + " rating " + value;
 		}
 		else if (kind == PromptKind::FilePriority)
 		{
@@ -5532,6 +5541,7 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 			i2p::i18n::tr ("c enable/disable | C add local comment | H/U hide/unhide local ID (confirmed)")));
 	lines.push_back (
 		"  " + std::string (i2p::i18n::tr ("[ / ] previous/next comment page | author is an unverified pseudonym")));
+	lines.push_back ("  " + std::string (i2p::i18n::tr ("j edit my rating (one active vote)")));
 	if (detail.comments.empty ())
 	{
 		lines.push_back ("  " + std::string (i2p::i18n::tr ("no comment snapshot reported")));
@@ -5888,6 +5898,7 @@ void App::HandleKey (int key)
 			case 'f':
 			case 'c':
 			case 'C':
+			case 'j':
 			case 'H':
 			case 'U':
 			case 'e':
@@ -5895,12 +5906,12 @@ void App::HandleKey (int key)
 			{
 				const auto * torrent = SelectedTorrent ();
 				if (!RequireTorrentTunnel () || !torrent || torrent->hash.empty ()) return;
-				if ((key == 'c' || key == 'C') && m_TorrentDetail.info.privateTorrent)
+				if ((key == 'c' || key == 'C' || key == 'j') && m_TorrentDetail.info.privateTorrent)
 				{
 					SetStatus ("comments are disabled for private torrents", true);
 					return;
 				}
-				if (key == 'C')
+				if (key == 'C' || key == 'j')
 				{
 					auto enabled = m_TorrentDetail.comments.find ("comments.enabled");
 					if (enabled == m_TorrentDetail.comments.end () || enabled->second != "1")
@@ -5912,13 +5923,19 @@ void App::HandleKey (int key)
 				m_PendingTorrentId = torrent->id;
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = torrent->hash;
-				if (key == 'I' || key == 'J' || key == 'Y' || key == 'g')
+				if (key == 'I' || key == 'J' || key == 'Y' || key == 'g' || key == 'j')
 				{
 					const auto & info = m_TorrentDetail.info;
 					if (!m_TorrentDetail.loaded || info.id != torrent->id || info.hash != torrent->hash
 						|| !info.policyRevision || (key == 'Y' && !info.historyEnabled))
 					{
 						SetStatus ("selected torrent changed; edit cancelled", true);
+						return;
+					}
+					if (key == 'j')
+					{
+						m_PendingPolicy = std::to_string (info.policyRevision);
+						BeginPrompt (PromptKind::CommentRating, "my comment ID and rating (0 removes, 1-5): ");
 						return;
 					}
 					if (key == 'g')

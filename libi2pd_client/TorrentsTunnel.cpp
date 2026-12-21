@@ -2079,6 +2079,18 @@ namespace torrents
 					torrent->m_PolicyRevision = NextPageRevision ();
 					return { true, { }, command.torrentId };
 				}
+				else if (action.starts_with ("rating "))
+				{
+					const auto fields = std::string_view (action).substr (7);
+					const auto split = fields.find (' ');
+					uint64_t id = 0, rating = 0;
+					if (torrent->IsPrivate () || split == std::string_view::npos
+						|| !number (fields.substr (0, split), id) || !id
+						|| !number (fields.substr (split + 1), rating) || rating > 5
+						|| !torrent->GetCommentStore ().SetLocalRating (id, static_cast<uint8_t> (rating)))
+						return { false, "visible local comment and rating 0-5 required", command.torrentId };
+					torrent->PublishComments ();
+				}
 				else if (action == "history-on")
 					torrent->m_History.enabled = true;
 				else if (action == "history-off" || action == "history-clear")
@@ -2145,6 +2157,8 @@ namespace torrents
 				// throttle; comments are never unsolicited-pushed.
 				torrent->PublishComments ();
 			}
+			if (command.kind != TorrentCommandKind::SetPolicy && command.kind != TorrentCommandKind::FilePriority)
+				torrent->m_PolicyRevision = NextPageRevision ();
 			SaveTorrentAdminState (torrent);
 			return { true, "settings updated; persistence queued", command.torrentId };
 		}

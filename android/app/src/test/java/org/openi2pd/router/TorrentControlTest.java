@@ -46,6 +46,9 @@ public class TorrentControlTest {
         assertEquals("TORRENT-POLICY 0 7 11 sequence-on", policy.command(0, "7", 0));
         assertEquals("TORRENT-POLICY 0 7 11 history-off", policy.command(0, "7", 1));
         assertEquals("TORRENT-POLICY 0 7 11 history-clear", policy.command(0, "7", 2));
+        assertEquals("TORRENT-POLICY 0 7 11 rating 98 0", policy.rate(0, "7", "98", 0));
+        assertThrows(IllegalArgumentException.class, () -> policy.rate(0, "7", "0", 2));
+        assertThrows(IllegalArgumentException.class, () -> policy.rate(0, "7", "98", 6));
         fields.put("detail.activityHour", "-1");
         assertThrows(IllegalArgumentException.class, () -> TorrentControl.TransferPolicy.read(fields));
         fields.put("detail.activityHour", "2");

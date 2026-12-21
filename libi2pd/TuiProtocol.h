@@ -819,10 +819,18 @@ namespace tui
 				if (!*id || !revision || !*revision
 					|| (action != "sequence-on" && action != "sequence-off" && action != "history-on"
 						&& action != "history-off" && action != "history-clear"
-						&& action != "web-on" && action != "web-off"))
+						&& action != "web-on" && action != "web-off" && action != "rating"))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer policy" });
 				request.type = RequestType::TorrentPolicy;
 				request.argument = action;
+				if (action == "rating")
+				{
+					const auto comment = detail::ParseUnsigned (detail::NextToken (rest));
+					const auto rating = detail::ParseUnsigned (detail::NextToken (rest));
+					if (!comment || !*comment || *comment >= 9223372036854775807ULL || !rating || *rating > 5)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid local rating" });
+					request.argument = "rating " + std::to_string (*comment) + " " + std::to_string (*rating);
+				}
 				request.pageRevision = *revision;
 			}
 			else if (command == "TORRENT-PAGE")

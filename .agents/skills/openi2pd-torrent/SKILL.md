@@ -647,7 +647,10 @@ A typed null completion and an allocation exception are separate paths.
   `filter` is an ignored 0..64-byte hint; TAB is normalized to a space, other
   C0/DEL/C1 controls are rejected. Dedupe uses a normalized owner/text key
   (whitespace collapse, zero-width removal) while storing the original text;
-  ratings are immutable for a normalized pair. Anonymous entries have a
+  peer replays cannot change a rating. Only a revision-bound operator
+  action on a visible record with the persisted local flag can edit a
+  vote. Test spoofed owner labels, unhide and migration from multiple
+  local ratings together. Anonymous entries have a
   separate 16-entry visible quota.
 - A connection admits at most 40 new entries/60 s and a torrent 80/min;
   duplicates are free. Local operator adds bypass peer budgets but not store

@@ -250,6 +250,15 @@ final class TorrentControl {
                     flag(fields, "settingsPending"), flag(fields, "settingsError"));
         }
 
+        String rate(int tunnel, String id, String comment, int rating) {
+            selection(tunnel, id);
+            validateCommentId(comment);
+            if (revision <= 0 || rating < 0 || rating > 5)
+                throw new IllegalArgumentException("Invalid rating");
+            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision + " rating "
+                    + comment + " " + rating;
+        }
+
         String command(int tunnel, String id, int choice) {
             selection(tunnel, id);
             String action = switch (choice) {
@@ -481,8 +490,7 @@ final class TorrentControl {
         return "TORRENT-DETAIL " + tunnel + " " + torrentId + " " + offset + " " + limit;
     }
 
-    static String commentId(int tunnel, String torrentId, String commentId, boolean hide) {
-        selection(tunnel, torrentId);
+    private static void validateCommentId(String commentId) {
         if (commentId == null || !commentId.matches("[0-9]{1,19}"))
             throw new IllegalArgumentException("Invalid comment selection");
         try {
@@ -491,6 +499,11 @@ final class TorrentControl {
         } catch (NumberFormatException error) {
             throw new IllegalArgumentException("Invalid comment selection");
         }
+    }
+
+    static String commentId(int tunnel, String torrentId, String commentId, boolean hide) {
+        selection(tunnel, torrentId);
+        validateCommentId(commentId);
         return (hide ? "TORRENT-COMMENT-HIDE " : "TORRENT-COMMENT-UNHIDE ") + tunnel + " "
                 + torrentId + " " + commentId;
     }

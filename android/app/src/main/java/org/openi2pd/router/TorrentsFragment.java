@@ -1567,6 +1567,33 @@ public final class TorrentsFragment extends Fragment {
                         .show();
             });
             content.addView(entry);
+            if (enabled && !privateTorrent && local && !hidden)
+                button(content, R.string.torrent_edit_rating, ignored -> {
+                    if (!dialogOwner.ready())
+                        return;
+                    dialogBuilder()
+                            .setTitle(R.string.torrent_edit_rating)
+                            .setItems(new String[] {getString(R.string.torrent_comment_no_rating),
+                                              "1", "2", "3", "4", "5"},
+                                    (selection, choice) -> {
+                                        if (!dialogOwner.ready())
+                                            return;
+                                        try {
+                                            String command = TorrentControl.TransferPolicy.read(fields)
+                                                    .rate(tunnel, id, localId, choice);
+                                            dialog.dismiss();
+                                            request(command, result -> request(
+                                                    TorrentControl.commentPage(tunnel, id, offset,
+                                                            TorrentControl.COMMENT_PAGE),
+                                                    refreshed -> comments(id, refreshed)));
+                                        } catch (IllegalArgumentException error) {
+                                            status.setText(getString(
+                                                    R.string.torrent_error, errorText(error)));
+                                        }
+                                    })
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .show();
+                });
         }
         if (shown == 0) {
             TextView empty = new TextView(requireContext());

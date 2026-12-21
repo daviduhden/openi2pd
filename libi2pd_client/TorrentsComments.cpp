@@ -315,9 +315,39 @@ bool TorrentCommentStore::Add (TorrentComment comment)
 	comment.localId = m_NextId++;
 	m_TextUnits += textUnits;
 	m_Comments.push_back (std::move (comment));
+	if (m_Comments.back ().local && m_Comments.back ().rating)
+		RetireOtherVotes (m_Comments.back ().localId);
 	TrimHidden ();
 	++m_Revision;
 	return true;
+}
+
+void TorrentCommentStore::RetireOtherVotes (uint64_t keep)
+{
+	for (auto & entry : m_Comments)
+		if (entry.local && !entry.hidden && entry.rating && entry.localId != keep)
+		{
+			// A bare vote has no text to retain in the feed.
+			if (entry.text.empty ()) entry.hidden = true;
+			else entry.rating = 0;
+		}
+}
+
+bool TorrentCommentStore::SetLocalRating (uint64_t id, uint8_t rating)
+{
+	if (!m_Enabled || rating > 5) return false;
+	for (auto & entry : m_Comments)
+		if (entry.localId == id && entry.local && !entry.hidden)
+		{
+			if (!rating && entry.text.empty ()) return HideId (id);
+			if (entry.rating == rating) return true;
+			entry.rating = rating;
+			if (rating) RetireOtherVotes (id);
+			TrimHidden ();
+			++m_Revision;
+			return true;
+		}
+	return false;
 }
 
 bool TorrentCommentStore::Hide (size_t localIndex)
@@ -374,6 +404,11 @@ bool TorrentCommentStore::UnhideId (uint64_t id)
 					return false;
 				comment.hidden = false;
 				m_TextUnits += units;
+				if (comment.local && comment.rating)
+				{
+					RetireOtherVotes (id);
+					TrimHidden ();
+				}
 				++m_Revision;
 			}
 			return true;
@@ -403,6 +438,11 @@ bool TorrentCommentStore::Restore (bool enabled, const std::vector<TorrentCommen
 	m_TextUnits = units;
 	m_NextId = next;
 	m_Enabled = enabled;
+	// Older stores may contain several visible local votes.
+	uint64_t newest = 0;
+	for (const auto & entry : m_Comments)
+		if (entry.local && !entry.hidden && entry.rating) newest = std::max (newest, entry.localId);
+	if (newest) RetireOtherVotes (newest);
 	TrimHidden ();
 	++m_Revision;
 	return true;
@@ -463,8 +503,15 @@ namespace
 	template <typename Callback> void ForEachRating (const std::vector<TorrentComment> & comments, Callback callback)
 	{
 		std::set<std::string> seenOwners;
+		// A peer may have used our display label before we voted.
 		for (const auto & comment : comments)
-			if (!comment.hidden && comment.rating)
+			if (comment.local && !comment.hidden && comment.rating)
+			{
+				if (!comment.owner.empty ()) seenOwners.insert (comment.owner);
+				callback (comment.rating);
+			}
+		for (const auto & comment : comments)
+			if (!comment.local && !comment.hidden && comment.rating)
 			{
 				if (!comment.owner.empty () && !seenOwners.insert (comment.owner).second) continue;
 				callback (comment.rating);

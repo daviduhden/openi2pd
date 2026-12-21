@@ -183,7 +183,16 @@ The source is never silently replaced by another URL.
 ## Per-torrent transfer settings
 
 Read `detail.policyRevision` from a detail snapshot. A nonzero value binds
-one edit to a resolved, loaded torrent. Actions are `sequence-on`,
+one edit to a resolved, loaded torrent. Use `rating <comment-id> <0..5>`
+on a visible local entry with comments enabled outside private swarms
+(TUI detail key `j` or Android Edit my rating). Zero removes that vote
+and hides an otherwise empty entry. A positive value replaces any earlier
+local vote. Unhiding a rated local entry restores it as the sole local
+vote. Peers may retain a prior rating or comment. On loading legacy
+settings the newest visible rated local ID takes precedence. The wire
+format and peer replay rules are unchanged.
+
+Other actions include `sequence-on`,
 `sequence-off`, `history-on`, `history-off` and `history-clear`. A successful
 edit changes the revision. A stale revision requires a fresh read and user
 confirmation. Inspect `detail.inOrder`, `detail.historyEnabled`,

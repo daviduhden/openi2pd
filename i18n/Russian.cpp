@@ -581,6 +581,8 @@ namespace i18n
 			{ "Reseed phase", "Фаза пересева" },
 			{ "Selected size", "Выбранный размер" },
 			{ "Selection progress", "Прогресс выбранных файлов" },
+			{ "j edit my rating (one active vote)", "j изменить мою оценку (один голос)" },
+			{ "my comment ID and rating (0 removes, 1-5): ", "ID моего комментария и оценка (0 удалить, 1-5): " },
 			{ "g I2P web seed", "g Веб-сид в I2P" },
 			{ "HTTP source", "Источник HTTP" },
 			{ "No I2P web seed available", "Нет доступных веб-сидов в I2P" },

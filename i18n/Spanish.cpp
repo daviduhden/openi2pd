@@ -584,6 +584,8 @@ namespace i18n
 			{ "Reseed phase", "Fase de reseed" },
 			{ "Selected size", "Tamaño seleccionado" },
 			{ "Selection progress", "Progreso de la selección" },
+			{ "j edit my rating (one active vote)", "j editar mi valoración (un voto activo)" },
+			{ "my comment ID and rating (0 removes, 1-5): ", "ID de mi comentario y valoración (0 retira, 1-5): " },
 			{ "g I2P web seed", "g Fuente HTTP en I2P" },
 			{ "HTTP source", "Fuente HTTP" },
 			{ "No I2P web seed available", "No hay fuentes HTTP disponibles en I2P" },

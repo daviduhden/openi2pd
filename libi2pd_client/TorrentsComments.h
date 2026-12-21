@@ -136,6 +136,9 @@ public:
 	uint64_t Revision () const { return m_Revision; }
 	bool IsEnabled () const { return m_Enabled; }
 	bool Add (TorrentComment comment);
+	/// Service thread only. Revise a visible local entry. Zero
+	/// withdraws its vote. Disabled and foreign entries fail closed.
+	bool SetLocalRating (uint64_t id, uint8_t rating);
 	// Same normalized-key predicate Add uses, including hidden entries.
 	// Callers that charge an admission budget call this first so a
 	// duplicate replay cannot consume another peer's share of it.
@@ -157,6 +160,7 @@ public:
 private:
 	// Returns true when at least one hidden entry was dropped.
 	bool TrimHidden ();
+	void RetireOtherVotes (uint64_t keep);
 	uint64_t m_Revision = 0;
 	uint64_t m_NextId = 1;
 	bool m_Enabled = false;

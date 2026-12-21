@@ -71,6 +71,10 @@ static void TestRequests ()
 	assert (idle && idle->type == RequestType::TorrentIdle && idle->pageRevision == 841 && idle->argument == "on");
 	for (const auto invalid : { "0 0 on", "-1 2 off", "0 2 off extra", "0 1 disabled" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-IDLE ") + invalid));
+	auto vote = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 rating 12 0");
+	assert (vote && vote->pageRevision == 841 && vote->argument == "rating 12 0");
+	for (auto bad : { "0 1", "3 6", "5 -1", "2 4 5", "1", "9223372036854775807 1" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-POLICY 2 7 841 rating ") + bad));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-on"));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-off"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-on other.i2p"));

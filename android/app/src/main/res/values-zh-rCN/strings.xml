@@ -395,6 +395,7 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_edit_rating">修改我的评分</string>
     <string name="torrent_web">I2P 网络种子</string>
     <string name="torrent_web_on">允许 %1$s 获知对此种子文件的请求吗？</string>
     <string name="torrent_web_off">停用来源 %1$s？</string>
