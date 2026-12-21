@@ -396,3 +396,26 @@ writes/removes are not replayed. A correlated wire Busy keeps a channel usable;
 client LastStatus Busy also covers local admission/transport failure and does
 not establish health. These checks are Implemented / static with a negative
 source contract; malformed-worker live injection remains pending coverage.
+## Runtime artifact transactions
+
+The existing DataStorageRequest envelope and the one-frame payload for
+classes 1 through 3 are unchanged. Older workers refuse the additional
+classes. Upgrade daemon and worker together. No on-disk conversion is required.
+
+| Kind | Canonical name | Target relative to the data root | Maximum bytes |
+|---|---|---|---|
+| 4 | base32 identity | `tags/<name>.tags` | 4096 records of 68 bytes |
+| 5 | base32 identity | `addressbook/b<first>/<name>.b32` | 16 KiB |
+| 6 | `addresses.csv` or `addresses.csv.previous` | `addressbook/<name>` | 32 MiB |
+| 6 | `deleted.txt` or `entry-sources.txt` | `addressbook/<name>` | 64 KiB or 1 MiB respectively |
+| 7 | base32 subscription hash | `addressbook/etags/<name>.txt` | 16 KiB |
+| 8 | `subscriptions.txt` | `subscriptions.txt` | 64 KiB |
+
+An empty payload always requests removal. New writes carry two big-endian
+u32 fields for total length and byte offset followed by the next 8192 bytes
+or the exact remainder. Two zero fields encode an empty state file for
+classes 6 and 8. The client holds the channel through every reply under
+one five-second budget. A worker stages at most one replacement, binds
+it to the name, kind, total and consecutive request IDs, and publishes
+only the complete final chunk. Offset zero starts a new replacement.
+A failed or ambiguous operation is never replayed automatically.

@@ -352,8 +352,16 @@ the direct file as a fallback.
   destination private keys to the data-storage worker with canonical names,
   staging slots and an atomic no-follow replace; the installed writer is the
   only path and a failure must never fall back to a local write. Startup reads
-  remain direct. Garlic tags, address book, torrent state, bootstrap keys and
-  config are still core-written — do not describe the core as write-free.
+  remain direct. Review garlic tag retirement before publication, and
+  preserve preprovisioned tunnel key reads without granting arbitrary
+  creation. Trace identity, ETag, index, backup, tombstone, source and
+  subscription changes through the same dispatcher. A hosts export
+  has no delegated path. Other core writes still exist.
+- For classes 4..8, distinguish a zero-byte removal from an eight-byte
+  empty-state write. Pin the canonical extent, consecutive IDs, matching
+  kind and name, contiguous offsets and shared deadline. Check aborted
+  multi-frame work against a prior file and verify the original classes
+  still use a single frame. Keep the worker link independent of libi2pd.
 - `privsep/DataStorage.cpp` keeps standalone codecs for artifact names so the
   worker does not link the core library. I2P base64 uses its `-~` alphabet and
   `=` padding; the lower-case base32 encoding emits a zero-filled final

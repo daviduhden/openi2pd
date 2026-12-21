@@ -827,10 +827,15 @@ string(REGEX MATCH "std::ofstream[^:]" addressbook_ofstream "${addressbook_sourc
 if(addressbook_ofstream)
   message(FATAL_ERROR "Address book still writes through a non-atomic ofstream")
 endif()
-string(FIND "${addressbook_source2}" "AtomicWrite" addressbook_atomic)
-if(addressbook_atomic EQUAL -1)
-  message(FATAL_ERROR "Address book does not use the atomic writer")
-endif()
+foreach(required IN ITEMS "i2p::data::WriteArtifact (" "StorageArtifact::AddressIdentity"
+    "StorageArtifact::AddressBookState" "StorageArtifact::AddressEtag"
+    "StorageArtifact::Subscriptions" "i2p::data::RemoveArtifact ("
+    "if (!m_HostsFile.empty () && DelegatedStorage ())")
+  string(FIND "${addressbook_source2}" "${required}" addressbook_atomic)
+  if(addressbook_atomic EQUAL -1)
+    message(FATAL_ERROR "Missing address book atomic delegation: ${required}")
+  endif()
+endforeach()
 
 foreach(required IN ITEMS
     "RestrictSocketPath"

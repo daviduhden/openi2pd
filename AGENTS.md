@@ -1748,8 +1748,10 @@ applies only to `fromTunnel` garlic; a full ElGamal tag budget must not discard
 the payload; ROUTER-mode ratchet cloves are rejected rather than forwarded in
 cleartext.
 
-Garlic keys/decryption/tag state remain core-only; do not add garlic
-operations to the IPC protocol. Open and tracked: NTCP2 established-session cap,
+Garlic processing and live tag state remain core-only. The delegated
+storage role may persist opaque private tag files, as it does key files.
+Never add encryption, decryption or tag lookup operations to IPC.
+Open and tracked: NTCP2 established-session cap,
 12-byte options and establisher-thread socket ownership (NET-172), SSU2 socket
 sharing and memory-pool lifetime after deferred teardown (SEC-025), local
 RouterInfo address-slot copy-on-write, `TorrentsTunnel::InitTorrentFiles`
@@ -1900,8 +1902,11 @@ touching the channel or applying its policy. Never put the role record on
 3 = channel, 4 = inherited storage root (OpenBSD), 5 = one-shot identity, ≥6
 closed. Never reuse one of these numbers for a new purpose.
 
-When `privsep.artifacts` is enabled, the netDb RouterInfo cache, peer profiles
-and destination private keys are written only by the data-storage worker
+When `privsep.artifacts` is enabled, the data-storage worker exclusively
+writes fixed address-book artifacts, subscriptions and tag files. Accept
+only the closed inventory in `docs/security/ipc-protocol.md`. A configured
+tunnel key path requires preprovisioning. Do not send arbitrary paths to
+the worker. It also owns cache, profile and destination key artifacts
 (`netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt`,
 `destinations/<b32>.<type>.dat`). Names are canonical (44-char base64 identity
 or `<52-char b32>.<keyType>`) and re-encoded before use; reject separators,
@@ -1928,7 +1933,7 @@ path, including failure diagnostics.
 
 Open and tracked (`PRIVSEP-022`): the network worker (listener/connect
 handoff first), the crypto signing worker (fallible `Signer::Sign` first),
-direct startup/read paths, garlic tags/address book/torrent state/bootstrap
+direct startup/read paths, torrent state/bootstrap
 keys, a core write-denying Landlock profile, OpenBSD `sendfd`/post-pledge
 respawn, Windows `--privsep-worker`/`WSADuplicateSocketW`, and broker subtree
 registration. Do not claim global privilege separation: the core still owns

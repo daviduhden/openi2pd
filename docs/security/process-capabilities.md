@@ -27,7 +27,7 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 
 | Process | OpenBSD pledge/unveil | Linux | Windows |
 |---|---|---|---|
-| Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` owns the sink, `proc` is retained for bounded supervisor reaping/signalling; `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
+| Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` owns the sink, `proc` is retained for bounded supervisor reaping/signalling; `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
 | Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`; stdout `pledge("stdio unix")`. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock write restriction to the log file and no `EXECUTE`; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame; `requireLandlock=false` for pre-opened/stdout compatibility | Low-privilege AppContainer (no `internetClient`) with a delegated log root, protected pipe DACL, PID/session/container/nonce-bound accept and role-bound per-operation IPC; no Windows log backend yet |
 | Supervisor and storage broker | Separate processes; the supervisor owns one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage fails closed pending an exec-free design | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named-pipe primitives/Job Object policy implemented; supervisor integration pending |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | `LinuxSandbox` profile builder: sockets allowed, Landlock persistent-write deny, no seccomp socket deny; backend not migrated | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
@@ -87,11 +87,11 @@ Descriptor contract: 3 = channel, 4 = inherited storage root (OpenBSD),
 ### Data-storage worker (implemented, opt-in)
 
 With `privsep.artifacts=true` the core installs a `DataStorageClient` as the
-only writer for three hash-named artifact kinds: the netDb RouterInfo cache,
-peer profiles and destination private keys. The worker validates the delegated
-root and creates the three `0700` directories before applying the storage
+only writer for the netDb RouterInfo cache, peer profiles, destination key
+artifacts, garlic tag files and fixed address-book state. The worker validates
+the delegated root and creates fixed `0700` directories before applying the storage
 policy; it has no network capability. Names are canonical (44-character I2P
-base64 identity hash, or `<52-char b32>.<keyType>`), re-encoded and compared
+base64 identity hash, base32 or `<52-char b32>.<keyType>`), re-encoded and compared
 before use; separators, NUL, `..`, drive colons, symlinked/hardlinked or
 foreign-owned targets are rejected, and writes use fixed staging slots plus an
 atomic no-follow replace. Startup reads remain direct in this phase.
@@ -415,8 +415,17 @@ Track one artifact family at a time through the existing scoped writer
 seams. RouterContext fixed files, RouterInfo artifacts and profile writes
 already have delegation paths under the applicable configuration. Startup
 reads and writes through the legacy path still need separate accounting.
-Address-book hosts, subscriptions, tombstones and source-index artifacts
-continue to use core-side AtomicWrite in AddressBook.cpp. Torrent state
+The [data-storage protocol](ipc-protocol.md) also handles private tag
+records, address identities, ETags, indexes, backups, subscriptions,
+tombstones and source mappings. The worker can see the persisted bytes,
+including private session material. The core retains decryption and tag
+selection. It loads a tag file only after confirming its removal.
+
+With delegated writes, provision valid operator-named tunnel key files
+before startup. Existing keys remain readable. The core refuses to generate
+missing keys at operator paths and skips optional `addressbook.hostsfile`
+exports with a warning. A configured pathname cannot authorize worker IO.
+Use direct mode only when its broader authority is acceptable. Torrent state
 and payload each have distinct worker or broker boundaries with separate
 legacy paths. Keep these scopes separate when specifying the next typed
 worker operations; the existing storage role does not authorize arbitrary

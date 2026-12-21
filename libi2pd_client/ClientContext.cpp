@@ -20,6 +20,7 @@
 #include <boost/property_tree/ini_parser.hpp>
 #include "Config.h"
 #include "FS.h"
+#include "PersistentStorage.h"
 #include "Log.h"
 #include "Identity.h"
 #include "Crypto.h"
@@ -705,6 +706,13 @@ namespace client
 		}
 		else
 		{
+			// A user-selected path grants no artifact authority.
+			// Existing private keys can still be loaded above.
+			if (i2p::data::AreArtifactWritesDelegated () || i2p::data::IsArtifactStorageInstalled ())
+			{
+				LogPrint (eLogCritical, "Clients: Delegated storage requires provisioned tunnel keys");
+				return false;
+			}
 			LogPrint (eLogInfo, "Clients: Can't open file ", fullPath, " Creating new one with signature type ",
 				sigType, " crypto type ", cryptoType);
 			keys = i2p::data::PrivateKeys::CreateRandomKeys (sigType, cryptoType, true);

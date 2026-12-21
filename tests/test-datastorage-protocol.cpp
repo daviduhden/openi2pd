@@ -140,7 +140,8 @@ int main ()
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	assert (!IsKnownArtifactKind (4));
+	for (uint8_t kind = 4; kind <= 8; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (9));
 	assert (!IsKnownArtifactKind (255));
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::RouterInfoCache)) == "netDb");
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::PeerProfile)) == "peerProfiles");
@@ -152,6 +153,17 @@ int main ()
 		const auto base32 = Base32Name (1);
 		assert (base64.size () == 44);
 		assert (base32.size () == 52);
+		assert (ArtifactRelativePath (StorageArtifact::GarlicTags, base32) == "tags/" + base32 + ".tags");
+		assert (ArtifactRelativePath (StorageArtifact::AddressIdentity, base32)
+			== "addressbook/b" + base32.substr (0, 1) + "/" + base32 + ".b32");
+		assert (ArtifactRelativePath (StorageArtifact::AddressEtag, base32)
+			== "addressbook/etags/" + base32 + ".txt");
+		assert (ArtifactRelativePath (StorageArtifact::AddressBookState, "addresses.csv")
+			== "addressbook/addresses.csv");
+		assert (ArtifactRelativePath (StorageArtifact::Subscriptions, "subscriptions.txt") == "subscriptions.txt");
+		assert (!IsCanonicalArtifactName (StorageArtifact::AddressBookState, "local.csv"));
+		assert (!IsCanonicalArtifactName (StorageArtifact::Subscriptions, "router.keys"));
+		assert (!IsCanonicalArtifactName (StorageArtifact::GarlicTags, base32 + ".tags"));
 		assert (IsCanonicalArtifactName (StorageArtifact::RouterInfoCache, base64));
 		assert (IsCanonicalArtifactName (StorageArtifact::PeerProfile, base64));
 		// The fields of a canonical name are fixed: a name of the wrong

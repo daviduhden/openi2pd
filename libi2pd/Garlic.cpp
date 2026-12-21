@@ -37,6 +37,8 @@
 #include "Timestamp.h"
 #include "Log.h"
 #include "FS.h"
+#include "PersistentStorage.h"
+#include <filesystem>
 #include "ECIESX25519AEADRatchetSession.h"
 #include "Garlic.h"
 
@@ -56,6 +58,8 @@ namespace garlic
 	// On-disk form of one incoming ElGamal/AES session tag: a 4-byte
 	// creation time in host order, the 32-byte tag and its 32-byte AES key.
 	constexpr size_t TAG_RECORD_SIZE = 4 + 32 + 32;
+	static_assert (TAG_RECORD_SIZE == i2p::data::STORED_TAG_BYTES);
+	static_assert (MAX_INCOMING_ELGAMAL_TAGS == i2p::data::MAX_STORED_TAGS);
 
 	namespace
 	{
@@ -1556,7 +1560,6 @@ namespace garlic
 	void GarlicDestination::SaveTags ()
 	{
 		std::string ident = GetIdentHash ().ToBase32 ();
-		std::string path = i2p::fs::DataDirPath ("tags", (ident + ".tags"));
 		// A session tag authorises exactly one message, so the tag file is
 		// secret material. Build the records under the lock and replace the
 		// file with one private atomic write outside it: opening the final
@@ -1564,9 +1567,11 @@ namespace garlic
 		// a replacement in between redirect the secrets. This also keeps
 		// file I/O out of a lock that the tag receive path needs.
 		std::vector<uint8_t> contents;
+		i2p::modern::ScopeExit cleanse ([&contents]
+			{ if (!contents.empty ()) OPENSSL_cleanse (contents.data (), contents.size ()); });
 		{
 			std::lock_guard<std::mutex> l (m_TagsMutex);
-			if (m_Tags.empty ()) return;
+			if (m_Tags.empty () || m_Tags.size () > MAX_INCOMING_ELGAMAL_TAGS) return;
 			contents.reserve (m_Tags.size () * TAG_RECORD_SIZE);
 			const uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 			// 4 bytes timestamp, 32 bytes tag, 32 bytes key. The timestamp is
@@ -1584,65 +1589,44 @@ namespace garlic
 			}
 		}
 		if (contents.empty ()) return;
-		if (!i2p::fs::AtomicWritePrivate (
-				path, std::string_view (reinterpret_cast<const char *> (contents.data ()), contents.size ())))
-			LogPrint (eLogWarning, "Garlic: Can't save the incoming tag set for ", ident);
+		if (!i2p::data::WriteArtifact (i2p::data::StorageArtifact::GarlicTags, ident, contents))
+			LogPrint (eLogWarning, "Garlic: Unable to save incoming tags");
 	}
 
 	void GarlicDestination::LoadTags ()
 	{
-		// Tags are handed over exactly once per clean shutdown: SaveTags()
-		// writes them, this function installs only records still inside
-		// INCOMING_TAGS_EXPIRATION_TIMEOUT and then removes the file (see the
-		// Remove at the end). A crash therefore cannot leave a stale tag set
-		// that a later start would install as if it were fresh. A short read
-		// stops the loop instead of publishing a partially filled tag or key.
-		std::string ident = GetIdentHash ().ToBase32 ();
-		std::string path = i2p::fs::DataDirPath ("tags", (ident + ".tags"));
-		uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-		if (ts < i2p::fs::GetLastUpdateTime (path) + INCOMING_TAGS_EXPIRATION_TIMEOUT)
+		// Exclusive data directory ownership is required during
+		// startup. Do not publish a single-use tag before its file
+		// has been retired by the selected backend.
+		const auto ident = GetIdentHash ().ToBase32 ();
+		const auto path = i2p::fs::DataDirPath ("tags", ident + ".tags");
+		constexpr auto kind = i2p::data::StorageArtifact::GarlicTags;
+		std::error_code error;
+		if (!std::filesystem::is_regular_file (std::filesystem::symlink_status (path, error))) return;
+		std::ifstream input (path, std::ios::binary | std::ios::ate);
+		if (!input) return;
+		const std::streamoff length = input.tellg ();
+		if (length <= 0 || length > static_cast<std::streamoff> (MAX_INCOMING_ELGAMAL_TAGS * TAG_RECORD_SIZE)
+			|| !ValidArtifactSize (kind, ident, static_cast<size_t> (length)))
+			return;
+		std::vector<uint8_t> contents (static_cast<size_t> (length));
+		i2p::modern::ScopeExit cleanse ([&contents] { OPENSSL_cleanse (contents.data (), contents.size ()); });
+		input.seekg (0);
+		if (!input.read (reinterpret_cast<char *> (contents.data ()), static_cast<std::streamsize> (length))) return;
+		input.close ();
+		if (!input || !i2p::data::RemoveArtifact (kind, ident)) return;
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		for (size_t offset = 0; offset < contents.size (); offset += TAG_RECORD_SIZE)
 		{
-			// might contain non-expired tags
-			std::ifstream f (path, std::ifstream::binary);
-			if (f)
-			{
-				std::map<i2p::crypto::AESKey, std::shared_ptr<AESDecryption>> keys;
-				// 4 bytes timestamp, 32 bytes tag, 32 bytes key
-				while (f)
-				{
-					uint32_t t = 0;
-					uint8_t tag[32] = { }, key[32] = { };
-					if (!f.read ((char *)&t, 4)) break;
-					if (ts < t + INCOMING_TAGS_EXPIRATION_TIMEOUT)
-					{
-						// a short read must not leave tag/key partially
-						// initialised and then install a tag from it
-						if (!f.read ((char *)tag, 32) || !f.read ((char *)key, 32)) break;
-					}
-					else
-					{
-						f.seekg (64, std::ios::cur); // skip
-						if (!f) break;
-					}
-
-					std::shared_ptr<AESDecryption> decryption;
-					auto it = keys.find (key);
-					if (it != keys.end ())
-						decryption = it->second;
-					else
-						decryption = std::make_shared<AESDecryption> (key);
-					{
-						std::lock_guard<std::mutex> l (m_TagsMutex);
-						m_Tags.insert (std::make_pair (SessionTag (tag, ts), decryption));
-					}
-				}
-				{
-					std::lock_guard<std::mutex> l (m_TagsMutex);
-					if (!m_Tags.empty ()) LogPrint (eLogInfo, "Garlic: ", m_Tags.size (), " tags loaded for ", ident);
-				}
-			}
+			const auto * record = contents.data () + offset;
+			uint32_t created;
+			std::memcpy (&created, record, sizeof (created));
+			if (created > now || now - created >= INCOMING_TAGS_EXPIRATION_TIMEOUT) continue;
+			auto decryption = std::make_shared<AESDecryption> (record + 36);
+			std::lock_guard lock (m_TagsMutex);
+			if (m_Tags.size () >= MAX_INCOMING_ELGAMAL_TAGS) break;
+			m_Tags.try_emplace (SessionTag (record + 4, created), std::move (decryption));
 		}
-		i2p::fs::Remove (path);
 	}
 
 	void CleanUpTagsFiles ()
@@ -1650,8 +1634,16 @@ namespace garlic
 		std::vector<std::string> files;
 		i2p::fs::ReadDir (i2p::fs::DataDirPath ("tags"), files);
 		uint32_t ts = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
-		for (auto it : files)
-			if (ts >= i2p::fs::GetLastUpdateTime (it) + INCOMING_TAGS_EXPIRATION_TIMEOUT) i2p::fs::Remove (it);
+		for (const auto & file : files)
+		{
+			const auto path = std::filesystem::path (file);
+			if (path.extension () != ".tags") continue;
+			const auto name = path.stem ().string ();
+			constexpr auto kind = i2p::data::StorageArtifact::GarlicTags;
+			if (IsValidArtifactName (kind, name)
+				&& ts >= i2p::fs::GetLastUpdateTime (file) + INCOMING_TAGS_EXPIRATION_TIMEOUT)
+				i2p::data::RemoveArtifact (kind, name);
+		}
 	}
 
 	void GarlicDestination::HandleECIESx25519GarlicClove (

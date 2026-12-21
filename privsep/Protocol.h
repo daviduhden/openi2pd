@@ -59,11 +59,9 @@ inline constexpr size_t MAX_TEXT_SIZE = 8 * 1024;
 inline constexpr size_t MAX_PATH_SIZE = 4096;
 inline constexpr size_t MAX_ERROR_DETAIL = 256;
 /*
- * Artifact names and payloads for the data-storage worker. A name is
- * either a 44-character canonical I2P-base64 identity hash or a
- * 52-character canonical base32 identity plus ".keyType", so 80 bytes
- * is a generous fixed ceiling. The payload bound matches the 16 KiB
- * metadata chunk the router already uses for isolated persistence.
+ * Artifact names are canonical identities, typed key names or
+ * fixed state files. The bound applies to each encoded payload,
+ * including the extent header for chunked artifacts.
  */
 inline constexpr size_t MAX_ARTIFACT_NAME_SIZE = 80;
 inline constexpr size_t MAX_ARTIFACT_PAYLOAD_SIZE = 16 * 1024;
@@ -113,8 +111,9 @@ enum class MessageType : uint16_t
 	/*
 	 * One artifact operation. Payload: u8 kind, u8 nameLen, name bytes,
 	 * u32 payloadLen, payload bytes. A zero payloadLen is a removal
-	 * request; a zero-length write is not representable and is not
-	 * meaningful.
+	 * request. Kinds 1..3 retain the original one-frame encoding.
+	 * Kinds 4..8 use u32 total, u32 offset, up to 8192 data bytes.
+	 * A zero-length state write carries an eight-byte header.
 	 */
 	DataStorageRequest = 18,
 	/*

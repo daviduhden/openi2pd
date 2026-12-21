@@ -2,13 +2,13 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: hash-named runtime artifact storage.
+ * openi2pd: typed runtime artifact storage.
  *
  * Declares the artifact-name/kind semantics, the validated target
  * predicate and the restart backoff shared by the isolated storage
  * clients, plus the data-storage worker entry point and its
- * generation-fenced client. The worker owns the three hash-named
- * directories (netDb, peerProfiles and destinations) and has no network
+ * generation-fenced client. The worker handles a fixed layout of
+ * runtime artifacts and has no network
  * capability; startup reads stay in the core, so this boundary covers
  * writes and removals only.
  */
@@ -33,8 +33,8 @@ namespace i2p::privsep
 /* True for the artifact kinds this worker is allowed to own. */
 bool IsKnownArtifactKind (uint8_t kind);
 /*
- * Fixed per-kind root directory name ("netDb", "peerProfiles",
- * "destinations"). */
+ * Fixed per-kind directory, or "." for the root subscription file.
+ */
 const char * ArtifactDirectory (i2p::data::StorageArtifact kind);
 
 /*
@@ -44,7 +44,9 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind);
  * 44-character I2P-base64 identity hash; `DestinationKeys` accepts a
  * canonical lower-case 52-character base32 identity, '.', and a
  * canonical decimal key type in 0..65535 (0 is ElGamal, which the core
- * still persists). Every kind rejects path separators, ':', NUL, "..",
+ * still persists). Tags, identities and ETags use a canonical base32
+ * hash. Index and subscription files use a fixed list.
+ * Every kind rejects path separators, ':', NUL, "..",
  * an upper-case/invalid alphabet, non-canonical padding or trailing
  * bits. The check is a decode plus re-encode equality, so a name that
  * would map to a different file than the core's read path is refused
@@ -54,7 +56,7 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 
 /*
  * Relative path of one artifact inside the delegated root. The layout
- * matches the core's existing readers exactly:
+ * matches the core's existing readers. The legacy classes use
  * `netDb/r&lt;first&gt;/routerInfo-&lt;name&gt;.dat`,
  * `peerProfiles/p&lt;first&gt;/profile-&lt;name&gt;.txt` and
  * `destinations/&lt;name&gt;.dat`. Returns an empty string for an
@@ -163,7 +165,9 @@ public:
 	bool Start (const std::filesystem::path & root, std::string & error);
 	void Stop ();
 	/*
-	 * Write or remove one artifact. A stopped token cancels the operation
+	 * Borrow the bytes for one replacement or explicitly remove a file.
+	 * One transaction deadline covers every chunk after worker startup.
+	 * A stopped token cancels the operation
 	 * cooperatively: before the send nothing happens, after the send the
 	 * worker is told to abandon the request if it has not run yet, the
 	 * reply is drained and the call returns false. An ambiguous write is
@@ -205,7 +209,7 @@ private:
 
 /*
  * Data-storage worker entry point. Validates the delegated root
- * (identity, owner, mode), creates the three fixed 0700 directories,
+ * (identity, owner, mode), creates the fixed 0700 directories,
  * applies the storage sandbox of the platform and then serves artifact
  * operations until Shutdown, a protocol violation or channel EOF.
  */

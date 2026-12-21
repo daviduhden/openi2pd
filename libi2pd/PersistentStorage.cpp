@@ -33,7 +33,7 @@ namespace
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 3> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 8> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -49,6 +49,11 @@ namespace
 		case StorageArtifact::RouterInfoCache: return 0;
 		case StorageArtifact::PeerProfile: return 1;
 		case StorageArtifact::DestinationKeys: return 2;
+		case StorageArtifact::GarlicTags: return 3;
+		case StorageArtifact::AddressIdentity: return 4;
+		case StorageArtifact::AddressBookState: return 5;
+		case StorageArtifact::AddressEtag: return 6;
+		case StorageArtifact::Subscriptions: return 7;
 		}
 		return 0;
 	}
@@ -59,6 +64,11 @@ namespace
 		{
 		case StorageArtifact::RouterInfoCache:
 		case StorageArtifact::PeerProfile:
+		case StorageArtifact::GarlicTags:
+		case StorageArtifact::AddressIdentity:
+		case StorageArtifact::AddressBookState:
+		case StorageArtifact::AddressEtag:
+		case StorageArtifact::Subscriptions:
 		case StorageArtifact::DestinationKeys: return true;
 		}
 		return false;
@@ -133,6 +143,12 @@ namespace
 			return i2p::fs::DataDirPath ("netDb", std::string ("r") + encoded[0], "routerInfo-" + encoded + ".dat");
 		case StorageArtifact::PeerProfile:
 			return i2p::fs::DataDirPath ("peerProfiles", std::string ("p") + encoded[0], "profile-" + encoded + ".txt");
+		case StorageArtifact::GarlicTags: return i2p::fs::DataDirPath ("tags", encoded + ".tags");
+		case StorageArtifact::AddressIdentity:
+			return i2p::fs::DataDirPath ("addressbook", std::string ("b") + encoded[0], encoded + ".b32");
+		case StorageArtifact::AddressBookState: return i2p::fs::DataDirPath ("addressbook", encoded);
+		case StorageArtifact::AddressEtag: return i2p::fs::DataDirPath ("addressbook", "etags", encoded + ".txt");
+		case StorageArtifact::Subscriptions: return i2p::fs::DataDirPath (encoded);
 		case StorageArtifact::DestinationKeys: return i2p::fs::DataDirPath ("destinations", encoded + ".dat");
 		}
 		return { };
@@ -141,10 +157,11 @@ namespace
 	bool DirectWriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
 	{
 		const auto path = DirectArtifactPath (kind, name);
-		const std::string_view contents (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+		const std::string_view contents (bytes.empty () ? "" : reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 		// Destination keys are secret material: the direct fallback keeps the
 		// private mode the worker uses and replaces the file atomically.
-		if (kind == StorageArtifact::DestinationKeys) return i2p::fs::AtomicWritePrivate (path, contents);
+		if (kind == StorageArtifact::DestinationKeys || UsesArtifactChunks (kind))
+			return i2p::fs::AtomicWritePrivate (path, contents);
 		return i2p::fs::AtomicWrite (path, contents);
 	}
 
@@ -191,6 +208,11 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::RouterInfoCache: return "routerInfo";
 	case StorageArtifact::PeerProfile: return "peerProfile";
 	case StorageArtifact::DestinationKeys: return "destinationKeys";
+	case StorageArtifact::GarlicTags: return "garlicTags";
+	case StorageArtifact::AddressIdentity: return "addressIdentity";
+	case StorageArtifact::AddressBookState: return "addressBookState";
+	case StorageArtifact::AddressEtag: return "addressEtag";
+	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
 	return nullptr;
 }
@@ -201,6 +223,11 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::RouterInfoCache:
 	case StorageArtifact::PeerProfile: return IsCanonicalIdentityHashBase64 (name);
 	case StorageArtifact::DestinationKeys: return IsCanonicalDestinationKeyName (name);
+	case StorageArtifact::GarlicTags:
+	case StorageArtifact::AddressIdentity:
+	case StorageArtifact::AddressEtag: return name.size () == 52 && IsCanonicalIdentityHashBase32 (name);
+	case StorageArtifact::Subscriptions: return name == "subscriptions.txt";
+	case StorageArtifact::AddressBookState: return IsAddressBookState (name);
 	}
 	return false;
 }
@@ -229,8 +256,7 @@ bool IsArtifactStorageInstalled ()
 }
 bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
 {
-	if (!IsKnownArtifact (kind) || !IsValidArtifactName (kind, name) || bytes.empty ()
-		|| bytes.size () > MAX_ARTIFACT_SIZE)
+	if (!IsKnownArtifact (kind) || !IsValidArtifactName (kind, name) || !ValidArtifactSize (kind, name, bytes.size ()))
 	{
 		LogArtifactError (kind, "rejected an invalid artifact request", { });
 		return false;
@@ -246,7 +272,7 @@ bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const
 		// artifact. A failure is reported to the caller and never retried on
 		// disk.
 		if (writer (kind, name, bytes)) return true;
-		LogArtifactError (kind, "writer failed for", name);
+		LogArtifactError (kind, "writer failed", { });
 		return false;
 	}
 	if (!IsDirectArtifactFallbackAllowed (AreArtifactWritesDelegated ()))
@@ -277,7 +303,7 @@ bool RemoveArtifact (StorageArtifact kind, std::string_view name)
 	if (remover)
 	{
 		if (remover (kind, name)) return true;
-		LogArtifactError (kind, "remover failed for", name);
+		LogArtifactError (kind, "remover failed", { });
 		return false;
 	}
 	if (writer)

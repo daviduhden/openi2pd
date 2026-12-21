@@ -97,6 +97,12 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 	case StorageArtifact::PeerProfile:
 		return root / "peerProfiles" / (std::string ("p") + name[0]) / ("profile-" + name + ".txt");
 	case StorageArtifact::DestinationKeys: return root / "destinations" / (name + ".dat");
+	case StorageArtifact::GarlicTags: return root / "tags" / (name + ".tags");
+	case StorageArtifact::AddressIdentity:
+		return root / "addressbook" / (std::string ("b") + name[0]) / (name + ".b32");
+	case StorageArtifact::AddressEtag: return root / "addressbook" / "etags" / (name + ".txt");
+	case StorageArtifact::AddressBookState: return root / "addressbook" / name;
+	case StorageArtifact::Subscriptions: return root / name;
 	}
 	return { };
 }
@@ -190,6 +196,18 @@ void TestNameFormats ()
 	assert (!IsValidArtifactName (StorageArtifact::DestinationKeys, base32 + ".65536"));
 	assert (!IsValidArtifactName (StorageArtifact::DestinationKeys, base32 + ".4/../0"));
 	assert (!IsValidArtifactName (StorageArtifact::DestinationKeys, base64 + ".4"));
+
+	assert (IsValidArtifactName (StorageArtifact::GarlicTags, base32));
+	assert (!IsValidArtifactName (StorageArtifact::GarlicTags, base32 + ".tags"));
+	assert (!IsValidArtifactName (StorageArtifact::AddressIdentity, "../" + base32));
+	assert (IsValidArtifactName (StorageArtifact::AddressBookState, "addresses.csv.previous"));
+	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "local.csv"));
+	assert (!IsValidArtifactName (StorageArtifact::Subscriptions, "router.keys"));
+	assert (ValidArtifactSize (StorageArtifact::GarlicTags, base32, 68 * 4096));
+	assert (!ValidArtifactSize (StorageArtifact::GarlicTags, base32, 68 * 4097));
+	assert (!ValidArtifactSize (StorageArtifact::GarlicTags, base32, 67));
+	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "deleted.txt", 0));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "deleted.txt", 65537));
 
 	const std::string_view router = StorageArtifactName (StorageArtifact::RouterInfoCache);
 	const std::string_view profile = StorageArtifactName (StorageArtifact::PeerProfile);

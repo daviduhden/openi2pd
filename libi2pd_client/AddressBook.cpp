@@ -31,11 +31,8 @@
  * a feed. Deletion is persistent: it records the same tombstone as an
  * administrative remove.
  *
- * Every persisted artifact (identity files, the address index, the
- * hosts.txt dump, the subscription ETags, deleted.txt and
- * entry-sources.txt) is replaced through
- * i2p::fs::AtomicWrite/AtomicWritePrivate, which never opens the target
- * path for truncation and never follows a symlink placed at it.
+ * Fixed artifacts use the typed storage dispatcher. A configured
+ * hosts export is a separate path and requires direct write mode.
  *
  */
 
@@ -64,6 +61,7 @@
 #include "Timestamp.h"
 #include "Identity.h"
 #include "FS.h"
+#include "PersistentStorage.h"
 #include "Log.h"
 #include "Config.h"
 #include "HTTP.h"
@@ -81,6 +79,19 @@ namespace client
 {
 	namespace
 	{
+		using i2p::data::StorageArtifact;
+
+		bool DelegatedStorage ()
+		{
+			return i2p::data::AreArtifactWritesDelegated () || i2p::data::IsArtifactStorageInstalled ();
+		}
+
+		bool WriteBook (StorageArtifact kind, std::string_view name, std::string_view bytes)
+		{
+			return i2p::data::WriteArtifact (
+				kind, name, { reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size () });
+		}
+
 		constexpr size_t MAX_SUBSCRIPTION_BODY = 5 * 1024 * 1024;
 		constexpr size_t MAX_SUBSCRIPTION_ENTRIES = 10000;
 		// Conflict diagnostics are bounded: a hostile source may offer a
@@ -817,11 +828,11 @@ namespace client
 	{
 		storage.SetPlace (i2p::fs::GetDataDir ());
 		// init storage
-		if (storage.Init (i2p::data::GetBase32SubstitutionTable ()))
+		if (DelegatedStorage () || storage.Init (i2p::data::GetBase32SubstitutionTable ()))
 		{
 			// init ETags
 			etagsPath = i2p::fs::StorageRootPath (storage, "etags");
-			if (!i2p::fs::Exists (etagsPath)) i2p::fs::CreateDirectory (etagsPath);
+			if (!DelegatedStorage () && !i2p::fs::Exists (etagsPath)) i2p::fs::CreateDirectory (etagsPath);
 			// init address files
 			indexPath = i2p::fs::StorageRootPath (storage, "addresses.csv");
 			localPath = i2p::fs::StorageRootPath (storage, "local.csv");
@@ -920,13 +931,8 @@ namespace client
 		if (address->ToBuffer (buf.data (), len) != len) return false;
 		if (m_IsPersist)
 		{
-			std::string path = storage.Path (address->GetIdentHash ().ToBase32 ());
-			// A same-directory atomic replacement never opens the target path
-			// for truncation and never follows a symlink placed at it. The
-			// identity is a per-destination file, so it is written with private
-			// permissions.
-			if (!i2p::fs::AtomicWritePrivate (
-					path, std::string_view (reinterpret_cast<const char *> (buf.data ()), buf.size ())))
+			if (!i2p::data::WriteArtifact (
+					StorageArtifact::AddressIdentity, address->GetIdentHash ().ToBase32 (), buf))
 				return false;
 		}
 		std::lock_guard lock (m_FullAddressCacheMutex);
@@ -942,7 +948,7 @@ namespace client
 			m_FullAddressCache.erase (ident);
 		}
 		if (!m_IsPersist) return;
-		storage.Remove (ident.ToBase32 ());
+		i2p::data::RemoveArtifact (StorageArtifact::AddressIdentity, ident.ToBase32 ());
 	}
 
 	int AddressBookFilesystemStorage::LoadFromFile (const std::string & filename, Addresses & addresses)
@@ -1053,10 +1059,12 @@ namespace client
 			if (footer.empty () || index.size () + footer.size () > MaxIndexSize) return -1;
 			index.append (footer);
 			// A repeated shutdown save must not rotate the backup.
-			if (index != m_LastIndex && !i2p::fs::AtomicWritePrivate (indexPath + ".previous", m_LastIndex)) return -1;
+			if (index != m_LastIndex && !WriteBook (StorageArtifact::AddressBookState, "addresses.csv.previous", m_LastIndex)) return -1;
 		}
 
-		if (!m_HostsFile.empty ())
+		if (!m_HostsFile.empty () && DelegatedStorage ())
+			LogPrint (eLogWarning, "Addressbook: External hosts export requires direct storage");
+		else if (!m_HostsFile.empty ())
 		{
 			// dump full hosts.txt
 			std::string hosts;
@@ -1082,7 +1090,7 @@ namespace client
 			}
 		}
 
-		if (!i2p::fs::AtomicWrite (indexPath, index))
+		if (!WriteBook (StorageArtifact::AddressBookState, "addresses.csv", index))
 		{
 			LogPrint (eLogWarning, "Addressbook: Could not replace ", indexPath);
 			return -1;
@@ -1101,7 +1109,7 @@ namespace client
 		contents.push_back ('\n');
 		contents.append (lastModified);
 		contents.push_back ('\n');
-		if (!i2p::fs::AtomicWrite (fname, contents)) LogPrint (eLogError, "Addressbook: Could not write ", fname);
+		if (!WriteBook (StorageArtifact::AddressEtag, subscription.ToBase32 (), contents)) LogPrint (eLogError, "Addressbook: Could not write ", fname);
 	}
 
 	bool AddressBookFilesystemStorage::GetEtag (
@@ -1120,10 +1128,14 @@ namespace client
 	void AddressBookFilesystemStorage::ResetEtags ()
 	{
 		LogPrint (eLogError, "Addressbook: Resetting eTags");
-		for (fs_lib::directory_iterator it (etagsPath); it != fs_lib::directory_iterator (); ++it)
+		std::error_code error;
+		for (fs_lib::directory_iterator it (etagsPath, error); !error && it != fs_lib::directory_iterator ();
+			 it.increment (error))
 		{
-			if (!fs_lib::is_regular_file (it->status ())) continue;
-			fs_lib::remove (it->path ());
+			if (!fs_lib::is_regular_file (it->symlink_status (error)) || it->path ().extension () != ".txt") continue;
+			const auto name = it->path ().stem ().string ();
+			if (i2p::data::IsValidArtifactName (StorageArtifact::AddressEtag, name))
+				i2p::data::RemoveArtifact (StorageArtifact::AddressEtag, name);
 		}
 	}
 
@@ -1172,7 +1184,7 @@ namespace client
 			contents.append (pattern);
 			contents.push_back ('\n');
 		}
-		if (!i2p::fs::AtomicWrite (deletedPath, contents))
+		if (!WriteBook (StorageArtifact::AddressBookState, "deleted.txt", contents))
 		{
 			LogPrint (eLogWarning, "Addressbook: Could not replace ", deletedPath);
 			return false;
@@ -1247,7 +1259,7 @@ namespace client
 		if (truncated)
 			LogPrint (eLogWarning, "Addressbook: ", truncated,
 				" entry origins exceed the entry-sources.txt bound; those names are treated as locally added");
-		if (!i2p::fs::AtomicWrite (sourcesPath, contents))
+		if (!WriteBook (StorageArtifact::AddressBookState, "entry-sources.txt", contents))
 		{
 			LogPrint (eLogWarning, "Addressbook: Could not replace ", sourcesPath);
 			return false;
@@ -2498,7 +2510,7 @@ namespace client
 		}
 		// Same-directory, no-follow replacement from i2p::fs: the list is
 		// never written by chmod()ing a pathname and reopening it.
-		if (!i2p::fs::AtomicWrite (i2p::fs::DataDirPath ("subscriptions.txt"), contents))
+		if (!WriteBook (StorageArtifact::Subscriptions, "subscriptions.txt", contents))
 		{
 			error = "could not write subscriptions.txt";
 			return false;

@@ -105,7 +105,11 @@ int main (int argc, char ** argv)
 	};
 	for (const auto & expectation : { Expectation { StorageArtifact::RouterInfoCache, infoName },
 			 Expectation { StorageArtifact::PeerProfile, profileName },
-			 Expectation { StorageArtifact::DestinationKeys, destinationName } })
+			 Expectation { StorageArtifact::DestinationKeys, destinationName },
+			 Expectation { StorageArtifact::AddressIdentity, Base32Identity (5) },
+			 Expectation { StorageArtifact::AddressEtag, Base32Identity (6) },
+			 Expectation { StorageArtifact::Subscriptions, "subscriptions.txt" },
+			 Expectation { StorageArtifact::AddressBookState, "addresses.csv" } })
 	{
 		const auto bytes = Bytes (static_cast<uint8_t> (expectation.name.size ()), 96);
 		assert (client.Write (expectation.kind, expectation.name, bytes));
@@ -119,6 +123,23 @@ int main (int argc, char ** argv)
 		std::vector<uint8_t> read;
 		assert (ReadBack (path, read));
 		assert (read == bytes);
+	}
+
+	// A multi-frame replacement publishes only complete records.
+	{
+		const auto name = Base32Identity (4);
+		const auto tags = Bytes (17, 68 * 300);
+		assert (client.Write (StorageArtifact::GarlicTags, name, tags));
+		assert (!client.Write (StorageArtifact::GarlicTags, name, Bytes (18, 67)));
+		std::vector<uint8_t> read;
+		assert (ReadBack (root / "tags" / (name + ".tags"), read));
+		assert (read == tags);
+		assert (client.Remove (StorageArtifact::GarlicTags, name));
+		assert (!std::filesystem::exists (root / "tags" / (name + ".tags")));
+		assert (client.Write (StorageArtifact::AddressBookState, "addresses.csv", { }));
+		assert (std::filesystem::file_size (root / "addressbook" / "addresses.csv") == 0);
+		assert (client.Remove (StorageArtifact::AddressBookState, "addresses.csv"));
+		assert (!std::filesystem::exists (root / "addressbook" / "addresses.csv"));
 	}
 
 	// Replacement keeps one file and the newest bytes.

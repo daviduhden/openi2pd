@@ -4,7 +4,7 @@
  *
  * openi2pd: hash-named runtime artifact storage.
  *
- * Implements the data-storage worker, which owns the three hash-named
+ * Implements the data-storage worker, which owns the typed runtime
  * artifact directories and has no network capability, plus its
  * generation-fenced client. Writes and removals use the same validated
  * atomic replacement as the fixed-file router storage: an
@@ -69,6 +69,8 @@ bool StorageClientRestart::CanAttempt (std::chrono::steady_clock::time_point now
 #include <atomic>
 #include <cerrno>
 #include <cstdio>
+#include <cstring>
+#include <memory>
 #include <fcntl.h>
 #include <limits>
 #include <mutex>
@@ -289,6 +291,21 @@ namespace
 		const std::string base (name);
 		switch (kind)
 		{
+		case i2p::data::StorageArtifact::GarlicTags:
+			out = { "tags", { }, base + ".tags" };
+			return true;
+		case i2p::data::StorageArtifact::AddressIdentity:
+			out = { "addressbook", std::string ("b") + base.front (), base + ".b32" };
+			return true;
+		case i2p::data::StorageArtifact::AddressEtag:
+			out = { "addressbook", "etags", base + ".txt" };
+			return true;
+		case i2p::data::StorageArtifact::AddressBookState:
+			out = { "addressbook", { }, base };
+			return true;
+		case i2p::data::StorageArtifact::Subscriptions:
+			out = { ".", { }, base };
+			return true;
 		case i2p::data::StorageArtifact::RouterInfoCache:
 			out.directory = "netDb";
 			out.shard = std::string ("r") + base.front ();
@@ -346,12 +363,10 @@ namespace
 		return true;
 	}
 
-	bool AtomicArtifactWrite (int root, const TargetLayout & layout, std::string_view bytes)
+	bool AtomicArtifactWrite (int root, const TargetLayout & layout, i2p::data::StorageArtifact kind,
+		std::string_view name, std::string_view bytes)
 	{
-		// An empty payload means "remove" on the wire and an empty artifact
-		// has no meaning on disk; refuse rather than create a zero-length
-		// file.
-		if (bytes.empty () || bytes.size () > MAX_ARTIFACT_PAYLOAD_SIZE) return false;
+		if (!ValidArtifactSize (kind, name, bytes.size ())) return false;
 		Fd kindDirectory { OpenChildDirectory (root, layout.directory) };
 		if (kindDirectory.value < 0) return false;
 		int directory = kindDirectory.value;
@@ -446,6 +461,72 @@ namespace
 		return ::unlinkat (directory, layout.file.c_str (), 0) == 0 && ::fsync (directory) == 0;
 	}
 
+	constexpr size_t CHUNK_SIZE = 8192;
+
+	// One bounded buffer per authenticated worker generation. A first
+	// chunk supersedes abandoned work. Only an exact final chunk may
+	// publish, and a missing acknowledgement never triggers replay.
+	struct PendingArtifact
+	{
+		using Clock = std::chrono::steady_clock;
+		Clock::time_point deadline = Clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
+		uint8_t kind = 0;
+		std::string name;
+		uint32_t last = 0;
+		size_t total = 0, used = 0;
+		std::unique_ptr<char[]> data;
+
+		~PendingArtifact ()
+		{
+			if (kind == static_cast<uint8_t> (i2p::data::StorageArtifact::GarlicTags))
+			{
+				volatile char * p = data.get ();
+				for (size_t i = 0; i < used; ++i) p[i] = 0;
+			}
+		}
+	};
+
+	bool ApplyArtifact (int root, const TargetLayout & layout, const DataStorageRequestFrame & frame,
+		uint32_t id, std::optional<PendingArtifact> & pending)
+	{
+		const auto kind = static_cast<i2p::data::StorageArtifact> (frame.kind);
+		if (frame.payload.empty () || !UsesArtifactChunks (kind))
+		{
+			pending.reset ();
+			if (frame.payload.empty ()) return RemoveArtifact (root, layout);
+			return AtomicArtifactWrite (root, layout, kind, frame.name, frame.payload);
+		}
+		PayloadReader reader (frame.payload);
+		const auto total = reader.ReadU32 ();
+		const auto offset = reader.ReadU32 ();
+		if (!total || !offset || !ValidArtifactSize (kind, frame.name, *total) || *offset > *total
+			|| (*total && *offset == *total))
+			return false;
+		const size_t count = std::min<size_t> (CHUNK_SIZE, *total - *offset);
+		const auto bytes = reader.ReadRaw (count);
+		if (!bytes || !reader.Done ()) return false;
+		if (!*offset)
+		{
+			auto & current = pending.emplace ();
+			current.name = frame.name;
+			current.kind = frame.kind;
+			current.total = *total;
+			current.data = std::make_unique<char[]> (current.total + 1);
+		}
+		if (!pending || (*offset && id - 1 != pending->last) || pending->kind != frame.kind
+			|| pending->name != frame.name || pending->total != *total || pending->used != *offset
+			|| PendingArtifact::Clock::now () >= pending->deadline)
+			return false;
+		if (count) std::memcpy (pending->data.get () + pending->used, bytes->data (), count);
+		pending->used += count;
+		pending->last = id;
+		if (pending->used < pending->total) return true;
+		const bool ok = AtomicArtifactWrite (
+			root, layout, kind, frame.name, std::string_view (pending->data.get (), pending->total));
+		pending.reset ();
+		return ok;
+	}
+
 	/*
 	 * Send the single status reply of one request. It is used for the
 	 * configuration acknowledgement, for the result of an operation and
@@ -470,6 +551,11 @@ bool IsKnownArtifactKind (uint8_t kind)
 	{
 	case i2p::data::StorageArtifact::RouterInfoCache:
 	case i2p::data::StorageArtifact::PeerProfile:
+	case i2p::data::StorageArtifact::GarlicTags:
+	case i2p::data::StorageArtifact::AddressIdentity:
+	case i2p::data::StorageArtifact::AddressBookState:
+	case i2p::data::StorageArtifact::AddressEtag:
+	case i2p::data::StorageArtifact::Subscriptions:
 	case i2p::data::StorageArtifact::DestinationKeys: return true;
 	}
 	return false;
@@ -482,6 +568,11 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::RouterInfoCache: return "netDb";
 	case i2p::data::StorageArtifact::PeerProfile: return "peerProfiles";
 	case i2p::data::StorageArtifact::DestinationKeys: return "destinations";
+	case i2p::data::StorageArtifact::GarlicTags: return "tags";
+	case i2p::data::StorageArtifact::AddressIdentity:
+	case i2p::data::StorageArtifact::AddressBookState:
+	case i2p::data::StorageArtifact::AddressEtag: return "addressbook";
+	case i2p::data::StorageArtifact::Subscriptions: return ".";
 	}
 	return nullptr;
 }
@@ -507,6 +598,17 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 		std::array<uint8_t, 32> decoded { };
 		if (DecodeBase64 (name, decoded.data (), decoded.size ()) != static_cast<int> (decoded.size ())) return false;
 		return EncodeBase64 (decoded.data (), decoded.size ()) == name;
+	}
+	case i2p::data::StorageArtifact::Subscriptions: return name == "subscriptions.txt";
+	case i2p::data::StorageArtifact::AddressBookState: return i2p::data::IsAddressBookState (name);
+	case i2p::data::StorageArtifact::AddressIdentity:
+	case i2p::data::StorageArtifact::AddressEtag:
+	case i2p::data::StorageArtifact::GarlicTags:
+	{
+		std::array<uint8_t, 32> decoded { };
+		return name.size () == 52
+			&& DecodeBase32 (name, decoded.data (), decoded.size ()) == static_cast<int> (decoded.size ())
+			&& EncodeBase32 (decoded.data (), decoded.size ()) == name;
 	}
 	case i2p::data::StorageArtifact::DestinationKeys:
 	{
@@ -542,6 +644,7 @@ std::string ArtifactRelativePath (i2p::data::StorageArtifact kind, std::string_v
 {
 	TargetLayout layout;
 	if (!BuildLayout (kind, name, layout)) return { };
+	if (layout.directory == ".") return layout.file;
 	std::string path = layout.directory;
 	if (!layout.shard.empty ()) path += "/" + layout.shard;
 	path += "/" + layout.file;
@@ -566,7 +669,7 @@ bool IsCurrentDataStorageReply (
  * 2. accept exactly one configuration frame, from an allowed parent
  * uid, whose dev/inode identity matches the root this worker actually
  * received, so a swapped or forged root is refused;
- * 3. keep the root above the inherited descriptors and create the three
+ * 3. keep the root above the inherited descriptors and create the
  * fixed 0700 kind directories before the sandbox, so a missing
  * directory is a configuration failure rather than a later per-request
  * rejection; 4. drop stdio and install the storage sandbox
@@ -620,12 +723,13 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		::close (root.value);
 		root.value = replacement;
 	}
-	// The three kind directories are fixed, owner-only and created before
+	// The kind directories are fixed, owner-only and created before
 	// the sandbox so a missing directory is reported as a configuration
 	// failure rather than surfacing later as a mysterious per-request
 	// rejection.
 	for (auto kind : { i2p::data::StorageArtifact::RouterInfoCache, i2p::data::StorageArtifact::PeerProfile,
-			 i2p::data::StorageArtifact::DestinationKeys })
+			 i2p::data::StorageArtifact::DestinationKeys, i2p::data::StorageArtifact::GarlicTags,
+			 i2p::data::StorageArtifact::AddressBookState })
 	{
 		const auto * name = ArtifactDirectory (kind);
 		if (!name) return 1;
@@ -656,9 +760,11 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	uint32_t lastRequest = config.message.requestId;
 	unsigned violations = 0;
 	std::optional<uint32_t> cancelledRequest;
+	std::optional<PendingArtifact> pending;
 	while (true)
 	{
-		auto incoming = channel.ReceiveWithFd (30000);
+		if (pending && PendingArtifact::Clock::now () >= pending->deadline) pending.reset ();
+		auto incoming = channel.ReceiveWithFd (pending ? 500 : 30000);
 		if (!incoming) return 1;
 		if (!*incoming) continue;
 		auto & frame = **incoming;
@@ -752,8 +858,8 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			continue;
 		}
 		lastRequest = request.requestId;
-		const bool ok = decoded->payload.empty () ? RemoveArtifact (root.value, layout)
-												  : AtomicArtifactWrite (root.value, layout, decoded->payload);
+		const bool ok = ApplyArtifact (root.value, layout, *decoded, request.requestId, pending);
+		if (!ok) pending.reset ();
 		if (!SendStatus (channel, request.requestId, ok ? DataStorageStatus::Ok : DataStorageStatus::Rejected,
 				decoded->kind, generation))
 			return 1;
@@ -986,7 +1092,7 @@ struct DataStorageClient::Impl
 			return false;
 		}
 		if (!IsKnownArtifactKind (static_cast<uint8_t> (kind)) || !IsCanonicalArtifactName (kind, name)
-			|| (!remove && (bytes.empty () || bytes.size () > MAX_ARTIFACT_PAYLOAD_SIZE)))
+			|| (!remove && !ValidArtifactSize (kind, name, bytes.size ())))
 		{
 			lastStatus.store (DataStorageStatus::Rejected);
 			return false;
@@ -1000,6 +1106,33 @@ struct DataStorageClient::Impl
 		{
 			// Not ready yet: the backoff delay or a failed respawn is a Busy
 			// refusal, never a substituted or replayed write.
+			lastStatus.store (DataStorageStatus::Busy);
+			return false;
+		}
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
+		if (remove || !UsesArtifactChunks (kind)) return Exchange (kind, name, bytes, token, deadline);
+		size_t offset = 0;
+		do
+		{
+			const auto chunk = bytes.subspan (offset, std::min (CHUNK_SIZE, bytes.size () - offset));
+			PayloadWriter writer;
+			writer.WriteU32 (static_cast<uint32_t> (bytes.size ()));
+			writer.WriteU32 (static_cast<uint32_t> (offset));
+			writer.WriteBytes (chunk);
+			const auto & data = writer.Data ();
+			if (!Exchange (kind, name, { reinterpret_cast<const uint8_t *> (data.data ()), data.size () },
+					token, deadline))
+				return false;
+			offset += chunk.size ();
+		} while (offset < bytes.size ());
+		return true;
+	}
+
+	bool Exchange (i2p::data::StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes,
+		std::stop_token token, std::chrono::steady_clock::time_point deadline)
+	{
+		if (token.stop_requested () || std::chrono::steady_clock::now () >= deadline)
+		{
 			lastStatus.store (DataStorageStatus::Busy);
 			return false;
 		}
@@ -1021,7 +1154,6 @@ struct DataStorageClient::Impl
 		}
 		const auto id = ++nextRequest;
 		auto & channel = child.ChannelFd ();
-		const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
 		if (!channel.IsOpen () || !channel.SendUntil ({ MessageType::DataStorageRequest, id, *encoded }, deadline))
 		{
 			// The request may or may not have been applied. It is never

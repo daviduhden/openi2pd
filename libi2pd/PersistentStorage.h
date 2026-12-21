@@ -30,8 +30,7 @@ bool WriteRouterPersistentFile (RouterPersistentFile file, std::span<const uint8
 const char * RouterPersistentFileName (RouterPersistentFile file);
 
 /*
- * Bulk router artifacts that are still written by the socket-owning
- * core.
+ * Typed runtime artifacts.
  *
  * The name is the only authority for the destination path; it is
  * canonical and therefore cannot select a directory outside the
@@ -50,20 +49,56 @@ enum class StorageArtifact : uint8_t
 {
 	RouterInfoCache = 1,
 	PeerProfile = 2,
-	DestinationKeys = 3
+	DestinationKeys = 3,
+	GarlicTags,
+	AddressIdentity,
+	AddressBookState,
+	AddressEtag,
+	Subscriptions
 };
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
 using ArtifactRemover = std::function<bool (StorageArtifact kind, std::string_view name)>;
 
-/*
- * Upper bound for one artifact payload; a cached RouterInfo is at most
- * 4 KiB.
- */
-// Must match the data-storage worker's per-frame artifact cap
-// (privsep/Protocol.h MAX_ARTIFACT_PAYLOAD_SIZE): the worker rejects a
-// larger payload, so accepting it here would only defer the failure.
+/// Original classes use a single unframed payload.
 constexpr size_t MAX_ARTIFACT_SIZE = 16 * 1024;
+constexpr size_t MAX_STORED_TAGS = 4096;
+constexpr size_t STORED_TAG_BYTES = 68;
+
+/// New classes use an explicit extent, even for empty writes.
+constexpr bool UsesArtifactChunks (StorageArtifact kind)
+{
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::Subscriptions;
+}
+
+/// Closed path inventory shared by both ends of the channel.
+constexpr bool IsAddressBookState (std::string_view name)
+{
+	return name == "addresses.csv" || name == "addresses.csv.previous" || name == "deleted.txt"
+		|| name == "entry-sources.txt";
+}
+
+/// Check the entire replacement size before accepting any bytes.
+/// Callers independently authenticate the class and canonical name.
+constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, size_t size)
+{
+	switch (kind)
+	{
+	case StorageArtifact::GarlicTags:
+		return size && size <= MAX_STORED_TAGS * STORED_TAG_BYTES && size % STORED_TAG_BYTES == 0;
+	case StorageArtifact::AddressBookState:
+		if (name == "deleted.txt") return size <= 64 * 1024;
+		if (name == "entry-sources.txt") return size <= 1024 * 1024;
+		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
+	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
+	case StorageArtifact::AddressEtag:
+	case StorageArtifact::AddressIdentity:
+	case StorageArtifact::RouterInfoCache:
+	case StorageArtifact::PeerProfile:
+	case StorageArtifact::DestinationKeys: return size && size <= MAX_ARTIFACT_SIZE;
+	}
+	return false;
+}
 
 /*
  * Process capability invariant.
