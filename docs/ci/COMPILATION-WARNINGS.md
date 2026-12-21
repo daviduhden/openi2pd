@@ -1556,3 +1556,12 @@ substitution and require init-system-helpers explicitly. Inspect the
 built package field in CI. The same two warnings occurred in 50696179559,
 50698207867, 50699951021, 50704366865, 50706115406 and 50708157426.
 This is package metadata, separate from compiler diagnostics.
+
+### CW-7769-01 — Windows manual
+
+Run 50713835239 at 7769da7a, job 156492370391. Cygwin mandoc
+1.14.6-1 stopped on source-i2pd-tui.1:65:30 before CHM generation.
+Artifact 17402290257 confirms the dashboard text from c68b8ca4 put
+two sentences on one source line. Split them in man/i2pd-tui.1 and
+guard prose in all 19 manual pages in build-system-static. Leave
+the mandoc warning threshold and roff control lines intact.

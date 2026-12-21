@@ -412,6 +412,16 @@ foreach(payload IN ITEMS
   endif()
 endforeach()
 
+# Catch consecutive prose sentences before the Windows CHM build.
+# Roff control lines can legitimately contain ellipses and macros.
+file(GLOB manual_pages "${PROJECT_ROOT}/man/*.1")
+foreach(page IN LISTS manual_pages)
+  file(STRINGS "${page}" joined_sentences REGEX "^[A-Za-z].*[a-z][.] +[A-Z]")
+  if(NOT "${joined_sentences}" STREQUAL "")
+    message(FATAL_ERROR "Start each manual sentence on a new line in ${page}")
+  endif()
+endforeach()
+
 # Every executable component owns its man page on every platform that has
 # components, not only on UNIX: the Windows/MSVC install builds the same
 # Runtime/Tui/Tools components and tools/test-perl-install.cmake checks

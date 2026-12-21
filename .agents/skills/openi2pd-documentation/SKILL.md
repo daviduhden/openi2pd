@@ -136,6 +136,11 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+- Start each sentence of mdoc prose on a new source line. Windows
+  compiles the same pages with fatal mandoc warnings. Check the
+  source topic in the manual evidence before diagnosing CHM output.
+  Keep roff macros and ellipses distinct from prose punctuation.
+
 - For partial proposal validation, link the run and job, name the
   adapter or fixture exercised, and record later changes excluded
   from that revision. Distinguish split authentication from a full
