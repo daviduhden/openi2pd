@@ -1418,3 +1418,19 @@ typed build messages, opaque forwarding and conversion at a zero-hop
 gateway. Short transport headers remain outside this check. Local NetDb
 selection in 486116b2b can prefer a farther floodfill on another subnet.
 Neighbor lists in search replies retain XOR ordering.
+
+### Delivery and recovery policy
+
+For PROP-808 compare `EstablishmentManager.getInboundToken` in the
+2.14.1 source with SSU2 SessionCreated. The optional block is independent
+of a required Retry or relay token. Native occupancy includes reservations.
+For PROP-810 the byte window is off by default. Compare both modes against
+the same path MTU, loss, reordering and migration trace before changing
+that default. Neither change introduces new wire fields.
+
+PROP-008 measures the time from local handoff to an authenticated reply
+or expiration. Java BuildExecutor measures local request preparation.
+The native three-second target cannot be inferred from that Java timer.
+For PROP-818 verify the received signed RouterInfo and expected tunnel
+separately from the identity of the responder, which a DatabaseStore
+does not attest.

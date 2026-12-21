@@ -9733,3 +9733,30 @@ The first published batch at 21abfaea97ccb40fe7b1f6dc972780ccd80164da
 passed the twelve manual workflows listed in the [CI ledger](docs/ci/parity-december.md).
 These results cover that revision only. Crypto TSan on 49515aaa1
 passed with CW-4951-01, corrected in 44e85f9cb pending revalidation.
+
+### December 21 continued implementation
+
+Pending CI compilation and tests for the changes below. The commit for
+each row identifies its full file inventory (`git show --stat <commit>`).
+See the approved register for the initial gaps.
+
+| PROP | Commits | Implementation and regression focus | Outstanding evidence or scope |
+|---|---|---|---|
+| 006 | 1162843a5 | Queue reliable SSU2 sends before sealing and starting loss timers. Admission and cancellation | Control, retries and receive use immediate budgets |
+| 008 | cb3a830be | Independent tunnel build windows. Timeout, reserve, recovery and restart cases | Real latency and fairness |
+| 108 | 64804953b | Per-peer and global overload budgets with fixed HTTP 503. Streaming throttle cases | No arbitrary response editor |
+| 109 | df7459777 | Bounded explicit list expansion before preview. Filter and private input coverage | One fixed file, no dynamic watch |
+| 808 | 34a549db4 | Suppress optional tokens above capacity or on symmetric NAT. Check expiry units and reserve | Live family-specific handshake |
+| 810 | d60b40c13 | Opt-in byte credit and flight loss recovery. Deterministic clock cases | Throughput, fairness and latency before default activation |
+| 814 | abfaa8ce1 | Expiring bounded negative RI cache. Repeated exhaustion | Measure churn |
+| 817 | 41e12cae4, b184610ca | Atomic blocklist refresh, malformed source, concurrent readers and admin requests | Existing connections survive. Test under unveil |
+| 818 | d0ea9500a | Check signed RI propagation over a second lookup. Startup and timeout policy | Reply tunnel cannot prove which floodfill answered |
+| 819 | 9231895c1 | One-shot reseed assessment after long downtime. Clock and progress conditions | Offline recovery under actual clock changes |
+| 912 | 3cd6d37c1, c5becbf6e, b184610ca | Principal-scoped HTTP access and reload. Replay and command tests | Refuse delegated artifact mode until verifier access is isolated |
+| 913 | 77de5bcdf | SOCKS5 and HTTP CONNECT over I2P. Handshake parsing | Live exit interoperability |
+| 919 | 1b10cd7e5, b184610ca | SAM principal rotation and revocation. Test admission and malformed commands | Confirm session retirement on device and under load |
+| 921, 922 | ca2bc2640, 0b0b51024 | Reverse index and private notes. Persistence, binding and worker tests | Native controls and restart validation |
+| 1010 | 951ca8e1c | Distinguish invalid pieces from read failures. Recheck progress | Interrupted storage and SAF providers |
+| 1011 | 77a7b3eb9 | Tracker revision, tier and primary in one transaction. Admission and protocol cases | Storage interruption |
+| 1012 | 5e4514123 | Atomic file and folder priorities. Shared pieces, stale revision, Android grammar | Native interactive paging |
+| 1017 | fedf95cee | Incoming framing backoff. Bounds and expiry in torrent security suite | Surface counters and measure churn |

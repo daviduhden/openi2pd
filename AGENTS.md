@@ -3501,3 +3501,8 @@ For a supervised restart, check the successor's published generation
 after PID lock transfer and service startup. A starting successor
 must withhold its generation and cannot accept restart requests.
 Test stop during startup before interpreting the TUI result.
+
+For a transport policy comparison, identify the clock units and both
+events being timed. Compare required and optional token consumers
+separately. For admission counters, distinguish reservations from
+established sessions and queued reloads from installed revisions.
