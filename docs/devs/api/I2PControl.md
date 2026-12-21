@@ -58,3 +58,19 @@ Reply:
                     "destination": "5xeoyfvtddmo5k3kxzv7b3d5risil6333ntqrr3yvx3yubz5tk3a.b32.i2p",
                     "sent": "611", "received": "519"}]},
      "jsonrpc": "2.0"}
+
+## GetRate
+
+Authenticated callers can query one of `bw.recvRate`, `bw.sendRate`
+or the local extension `bw.transitRate` with `Stat` and a `Period` of
+60000, 300000 or 3600000 milliseconds. The numeric `Result` is bytes
+per second over the last closed interval. Empty intervals return zero.
+Unknown names, duplicate operands and unsupported periods return
+-32602. The service never registers names on request.
+
+The native producer measures aggregate byte deltas over actual elapsed
+time. Java samples the bandwidth limiter. Compare steady rates and
+units, allowing for different interval boundaries and smoothing. The
+last 16 results per period live in memory. A counter reset or pause over
+five seconds creates a gap. The desktop Status view cycles windows with
+G and marks missing values with a dash.

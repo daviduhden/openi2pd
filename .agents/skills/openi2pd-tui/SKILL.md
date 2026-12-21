@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+- Status G cycles complete native windows independently of the
+  terminal polling history. Keep a missing sample distinct from zero
+  and draw the selected chart before the scrollable status fields.
+
 - In `TORRENT-PAGE`, the row key is local to the reply. Display the
   absolute `.index` and pin the file revision when opening the prompt.
   A sorted position or a revision from a later poll cannot authorize

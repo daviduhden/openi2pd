@@ -266,6 +266,7 @@ namespace client
 		m_MethodHandlers["Echo"] = &I2PControlService::EchoHandler;
 		m_MethodHandlers["I2PControl"] = &I2PControlService::I2PControlHandler;
 		m_MethodHandlers["RouterInfo"] = &I2PControlHandlers::RouterInfoHandler;
+		m_MethodHandlers["GetRate"] = &I2PControlHandlers::GetRateHandler;
 		m_MethodHandlers["RouterManager"] = &I2PControlService::RouterManagerHandler;
 		m_MethodHandlers["NetworkSetting"] = &I2PControlHandlers::NetworkSettingHandler;
 		m_MethodHandlers["ClientServicesInfo"] = &I2PControlHandlers::ClientServicesInfoHandler;

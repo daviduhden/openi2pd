@@ -287,6 +287,15 @@ namespace tui
 			AppendField (payload, "bandwidth.in15", transports.GetInBandwidth15s ());
 			AppendField (payload, "bandwidth.out15", transports.GetOutBandwidth15s ());
 			AppendField (payload, "traffic.received", transports.GetTotalReceivedBytes ());
+			const auto pages = transports.GetHistory ().Snapshot ();
+			AppendField (payload, "rates.generation", pages.front ().generation);
+			for (size_t i = 0; i < pages.size (); ++i)
+			{
+				const auto key = "rates." + std::to_string (i + 1);
+				AppendField (payload, key + ".in", pages[i].Encode (0));
+				AppendField (payload, key + ".out", pages[i].Encode (1));
+				AppendField (payload, key + ".transit", pages[i].Encode (2));
+			}
 			AppendField (payload, "traffic.sent", transports.GetTotalSentBytes ());
 			AppendField (payload, "traffic.transit", transports.GetTotalTransitTransmittedBytes ());
 			AppendField (payload, "peers.count", transports.GetNumPeers ());

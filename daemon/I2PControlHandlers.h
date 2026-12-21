@@ -19,17 +19,40 @@
 #include <charconv>
 #include <cstdint>
 #include <map>
+#include <optional>
 #include <sstream>
 #include <string>
 #include <string_view>
 #include <system_error>
 #include <utility>
 #include <boost/property_tree/ptree.hpp>
+#include "TrafficHistory.h"
 
 namespace i2p
 {
 namespace client
 {
+	/// Select the last complete aggregate. Missing samples yield the
+	/// empty Java rate value. Unknown series never allocate a new rate.
+	inline std::optional<double> ControlRate (const boost::property_tree::ptree & params,
+		const i2p::transport::TrafficHistory & history)
+	{
+		using Catalog = i2p::transport::TrafficHistory;
+		if (params.count ("Stat") != 1 || params.count ("Period") != 1) return std::nullopt;
+		const auto & stat = params.get_child ("Stat");
+		const auto & period = params.get_child ("Period");
+		if (!stat.empty () || !period.empty ()) return std::nullopt;
+		for (size_t i = 0; i < Catalog::Names.size (); ++i)
+			if (stat.data () == Catalog::Names[i])
+				for (size_t j = 0; j < Catalog::Periods.size (); ++j)
+					if (period.data () == std::to_string (Catalog::Periods[j]))
+					{
+						const auto sample = history.Snapshot ()[j].values.back ();
+						return sample ? (*sample)[i] : 0.0;
+					}
+		return std::nullopt;
+	}
+
 	/*
 	 * JSON-RPC 2.0 error codes.
 	 *
@@ -525,6 +548,8 @@ namespace client
 		// methods
 		// TODO: make protected
 		void RouterInfoHandler (const boost::property_tree::ptree & params, std::ostringstream & results);
+		/// Authenticated GetRate for the fixed traffic catalog.
+		void GetRateHandler (const boost::property_tree::ptree & params, std::ostringstream & results);
 		void NetworkSettingHandler (const boost::property_tree::ptree & params, std::ostringstream & results);
 		void ClientServicesInfoHandler (const boost::property_tree::ptree & params, std::ostringstream & results);
 		void LocalDestinationInfoHandler (const boost::property_tree::ptree & params, std::ostringstream & results);

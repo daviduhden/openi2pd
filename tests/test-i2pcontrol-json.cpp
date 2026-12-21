@@ -99,6 +99,25 @@ std::string BuildError (const std::string & id, int code, std::string_view messa
 
 int main ()
 {
+	{
+		using History = i2p::transport::TrafficHistory;
+		History history;
+		boost::property_tree::ptree args;
+		args.put ("Stat", "bw.sendRate");
+		args.put ("Period", 60000);
+		Check (i2p::client::ControlRate (args, history) == 0.0, "Empty rate");
+		for (int tick = 0; tick <= 60; ++tick)
+			history.Sample ({ 0, static_cast<uint64_t> (tick * 5), 0 },
+				History::Clock::time_point {} + std::chrono::seconds (tick));
+		Check (i2p::client::ControlRate (args, history) == 5.0, "Average bytes per second");
+		args.put ("Period", -1);
+		Check (!i2p::client::ControlRate (args, history), "Reject unsupported rate period");
+		args.put ("Period", 60000);
+		args.put ("Stat", "custom");
+		Check (!i2p::client::ControlRate (args, history), "Reject unknown statistic");
+		args.add ("Stat", "bw.recvRate");
+		Check (!i2p::client::ControlRate (args, history), "Reject duplicate statistic");
+	}
 	// --- request id typing
 	// -------------------------------------------------
 	{

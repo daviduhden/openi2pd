@@ -13,6 +13,7 @@
  */
 
 #include <iomanip>
+#include <locale>
 #include <boost/property_tree/json_parser.hpp>
 
 #include "Log.h"
@@ -160,6 +161,15 @@ namespace client
 	}
 
 	// RouterInfo
+
+	void I2PControlHandlers::GetRateHandler (
+		const boost::property_tree::ptree & params, std::ostringstream & results)
+	{
+		const auto rate = ControlRate (params, i2p::transport::transports.GetHistory ());
+		if (!rate) throw I2PControlError (I2P_CONTROL_ERROR_INVALID_PARAMS, "Unknown statistic or period");
+		results.imbue (std::locale::classic ());
+		results << "\"Result\":" << std::setprecision (17) << *rate;
+	}
 
 	void I2PControlHandlers::RouterInfoHandler (
 		const boost::property_tree::ptree & params, std::ostringstream & results)

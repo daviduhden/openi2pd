@@ -1740,6 +1740,7 @@ private:
 	int m_LogLevel = eLogDebug;
 	std::string m_DaemonLogLevel = "info";
 	std::deque<uint32_t> m_InHistory;
+	unsigned int m_RatePeriod = 0;
 	std::deque<uint32_t> m_OutHistory;
 	int m_Scroll = 0;
 	int m_HelpScroll = 0;
@@ -4264,6 +4265,7 @@ void App::DrawStatus (int top, int height, int width)
 	// the fixed rows; the bandwidth history is only drawn on the first
 	// page so a scrolled view never hides a status field behind it.
 	const int scroll = std::clamp (m_Scroll, 0, 25);
+	if (m_RatePeriod) DrawRateHistory (row, top, height, width);
 	int lineIndex = 0;
 	auto show = [&] (std::string_view label, std::string_view value)
 	{
@@ -4326,12 +4328,38 @@ void App::DrawStatus (int top, int height, int width)
 	show ("Log queue drops", Field ("log.dropped"));
 	show ("Max bandwidth", HumanBytes (ToLong (Field ("router.bandwidth_limit")) * 1024) + "/s");
 	show ("Local time", Timestamp (static_cast<long> (std::time (nullptr))));
-	if (scroll == 0) DrawRateHistory (row, top, height, width);
+	if (scroll == 0 && !m_RatePeriod) DrawRateHistory (row, top, height, width);
 }
 
 void App::DrawRateHistory (int & row, int top, int height, int width)
 {
-	if (m_InHistory.empty () || width < 28 || row + 4 > top + height) return;
+	if (width < 28 || row + 4 > top + height) return;
+	if (m_RatePeriod)
+	{
+		constexpr std::array periods { "15 s", "60 s", "300 s", "3600 s" };
+		PutLine (row++, std::string (" G  ") + periods.at (m_RatePeriod) + "  B/s", width);
+		for (const auto label : { "in", "out", "transit" })
+		{
+			std::istringstream input (Field ("rates." + std::to_string (m_RatePeriod) + "." + label));
+			std::vector<std::string> values;
+			uint64_t peak = 1;
+			for (std::string value; values.size () < 16 && std::getline (input, value, ',');)
+			{
+				if (value != "-") peak = std::max<uint64_t> (peak, ToU64 (value));
+				values.push_back (value);
+			}
+			std::string line = "  ";
+			for (const auto & value : values)
+				line += value == "-" ? '-' : " .:+=*#@"[static_cast<size_t> (
+					7.0 * static_cast<double> (ToU64 (value)) / static_cast<double> (peak))];
+			line += " " + std::string (i2p::i18n::tr (label)) + " ";
+			if (!values.empty () && values.back () != "-") line += HumanRate (ToU64 (values.back ()));
+			else line += "-";
+			PutLine (row++, line, width);
+		}
+		return;
+	}
+	if (m_InHistory.empty ()) return;
 	PutLine (row++, "", width);
 	PutLine (row++, " " + std::string (i2p::i18n::tr ("Bandwidth history (15-second samples)")), width,
 		m_Theme.Attributes (ThemeRole::Muted));
@@ -5918,6 +5946,7 @@ void App::HandleKey (int key)
 		case 'o':
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
+		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 4; return;
 		case 's': BeginShutdownPrompt (false); return;
 		case 'S': BeginShutdownPrompt (true); return;
 		case 'b':
