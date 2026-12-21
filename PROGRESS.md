@@ -9325,3 +9325,33 @@ Commit links identify affected files and exact diffs.
 | PROP-701 | [7e08d1cc](https://github.com/daviduhden/openi2pd/commit/7e08d1cc) | Subject identity and local CRLs | su3-bounds | Delegated trust reads and diagnostics |
 | PROP-702 | [315f76bb](https://github.com/daviduhden/openi2pd/commit/315f76bb) | ECDSA SU3 on three named curves | su3-bounds | Java-produced bundles and provider comparison |
 | PROP-703 | [a101f353](https://github.com/daviduhden/openi2pd/commit/a101f353) | Authenticated archive extent | su3-bounds | TF-ED77-01 revalidation |
+
+## Java 2.14.1 implementation through ac24f73
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-005 | [7693d849](https://github.com/daviduhden/openi2pd/commit/7693d849) | SSU2 path size adaptation | ssu2-control-plane | Loss and migration with peers |
+| PROP-011 | [100f946a](https://github.com/daviduhden/openi2pd/commit/100f946a) | Limited direct session floodfill correction | transports-prestart-send | Network cost and peer behavior |
+| PROP-012 | [55235abf](https://github.com/daviduhden/openi2pd/commit/55235abf) | Opt-in floodfill participation and hysteresis | routerinfo-update-transaction, netdb-router-admission | Live role changes and operator controls |
+| PROP-013 | [4f5c1541](https://github.com/daviduhden/openi2pd/commit/4f5c1541) | Cancellable bootstrap worker | reseed-lifecycle, netdb-router-admission | Long outages and real fetch cancellation |
+| PROP-014 | [8ebef7f2](https://github.com/daviduhden/openi2pd/commit/8ebef7f2) | Clock correction with bounded slew | timestamp-offset | Long suspension and NTP validation |
+| PROP-105 | [109f422c](https://github.com/daviduhden/openi2pd/commit/109f422c) | Listener shutdown visibility correction | sam-stream-lifecycle | CE-8633-01 revalidation |
+| PROP-106 | [c66f613e](https://github.com/daviduhden/openi2pd/commit/c66f613e) | All-or-nothing Datagram2/3 mappings | datagram-options, datagram-version-dispatch | Differential option vectors |
+| PROP-107 | [922ac5ed](https://github.com/daviduhden/openi2pd/commit/922ac5ed) | Account for sender and framing overhead | datagram-version-dispatch, sam-stream-lifecycle | Cross-client capacities |
+| PROP-108 | [38b73830](https://github.com/daviduhden/openi2pd/commit/38b73830) | Bounded HTTP 429 on eligible authenticated SYNs | streaming-limitaction, i2ptunnel-targets | Java response capture and customized responses |
+| PROP-109 | [7ece0a5a](https://github.com/daviduhden/openi2pd/commit/7ece0a5a) | Timed per-peer filter histories and staged INI reload | streaming-limitaction, i2ptunnel-filter | File and recorder directives excluded, reload recovery |
+| PROP-110 | [275bf712](https://github.com/daviduhden/openi2pd/commit/275bf712) | Signed naming decisions with expiry | addressbook-actions | Review UI and Java fixtures |
+| PROP-204 | [ab8fb2a1](https://github.com/daviduhden/openi2pd/commit/ab8fb2a1) | Endgame claims and CANCEL | torrents-requests | Live contention and late replies |
+| PROP-206 | [c6b31f92](https://github.com/daviduhden/openi2pd/commit/c6b31f92) | Optional sequential scheduling | torrents-requests, torrents-state | Multi-peer scheduling |
+| PROP-207 | [c6b31f92](https://github.com/daviduhden/openi2pd/commit/c6b31f92) | Opt-in uploaded bytes and coarse local activity | torrents-state, TorrentControlTest | Crash and downgrade behavior |
+| PROP-208 | [241b0b6c](https://github.com/daviduhden/openi2pd/commit/241b0b6c) | Reduce demand for idle dedicated destinations | torrents-admission, tui-protocol | Wake latency and in-flight work |
+| PROP-304 | [ac24f73](https://github.com/daviduhden/openi2pd/commit/ac24f73) | Provider and publication status from signed RouterInfo | ssu2-control-plane, RouterStatusParserTest | Restricted providers and devices |
+| PROP-401 | [56f217c2](https://github.com/daviduhden/openi2pd/commit/56f217c2) | Fixed-size aggregate traffic histories | transports-prestart-send | Counter wrap and long runs |
+| PROP-401 | [7a342384](https://github.com/daviduhden/openi2pd/commit/7a342384) | Android interval selection and gaps | RouterStatusParserTest | TalkBack and rotation |
+| PROP-402 | [f438330c](https://github.com/daviduhden/openi2pd/commit/f438330c) | Authenticated GetRate and TUI chart | i2pcontrol-json | Compare smoothing with Java |
+| PROP-404 | [8d1821f0](https://github.com/daviduhden/openi2pd/commit/8d1821f0) | Queue timing and atomic transit admission | tunnels-inbound-queue | Processing after dequeue is separate |
+| PROP-404 | [ee3ee4c8](https://github.com/daviduhden/openi2pd/commit/ee3ee4c8) | Native pressure dashboard and service counters | RouterStatusParserTest | Device and TUI review |
+| PROP-501 | [0410b103](https://github.com/daviduhden/openi2pd/commit/0410b103) | Independent observer with bounded receipts | daemon-init-rollback | Stalled executors and suspend on device |

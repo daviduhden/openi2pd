@@ -2235,3 +2235,9 @@ reported one failure per 281 cases on ASan with UBSan (156434380157),
 UBSan (156434380176) and TSan (156434380059). The logs identify the
 assertion without a separate sanitizer report. The fix is a101f353.
 Only subsequent revisions can validate the correction.
+
+The b0a86bd8 runs still predate the correction. The same assertion
+appeared on OpenSSL 3 (50697177253) and 4 (50697309668), and on the
+distribution toolchains (50697182198). The [Clang OpenSSL 4 job](https://github.com/daviduhden/openi2pd/actions/runs/50698204436/job/156444810875)
+on ad573228 subsequently passed test-su3-bounds and all 284 tests.
+The later subject binding, CRLs and EC fixtures were absent there.

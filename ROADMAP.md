@@ -21,6 +21,11 @@ from watchdog decisions and storage authority from network I/O. Prove
 each platform's actual delegation before enabling isolation. Keep desktop
 and Android controls native and preserve the historical interop fixtures.
 
+The first live differential milestone is the Linux Java hybrid adapter
+on ad573228. Extend the comparison through transport endpoints. Exercise
+the new queue and progress signals under load before allowing them to
+drive any resource decisions. Retain the voluntary floodfill default.
+
 The first group introduces verified signing for PROP-509 and session
 budgets for PROP-202/203. Validate publication failure and grant
 retirement before delegating signing or persisting live scheduler changes.

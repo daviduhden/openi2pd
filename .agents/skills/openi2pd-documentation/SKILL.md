@@ -136,6 +136,11 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+- For partial proposal validation, link the run and job, name the
+  adapter or fixture exercised, and record later changes excluded
+  from that revision. Distinguish split authentication from a full
+  session established over a transport.
+
 - When a parity batch spans multiple revisions, link the exact commits
   for file scope and list the subset included in each dispatch. Record
   corrections against the failing job before citing a later passing run.

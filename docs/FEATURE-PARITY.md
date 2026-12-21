@@ -29,26 +29,26 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-002 | Negotiate NTCP2 padding | P1 | Partial | — | Partially implemented / static |
 | PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Partially implemented / static |
 | PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Partially implemented / static |
-| PROP-005 | Adapt SSU2 path MTU | P2 | Partial | — | Pending |
+| PROP-005 | Adapt SSU2 path MTU | P2 | Partial | — | Partially implemented / static |
 | PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Pending |
 | PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Partially implemented / static |
 | PROP-008 | Coordinate builds across destinations | P1 | Partial | 006 | Partially implemented / static |
 | PROP-009 | Revalidate RouterInfo at selection | P1 | Partial | — | Partially implemented / static |
 | PROP-010 | Adapt RouterInfo admission to load | P2 | Different | 009 | Partially implemented / static |
-| PROP-011 | Correct stale floodfill information | P2 | Absent | 012 | Pending |
-| PROP-012 | Offer voluntary automatic floodfill participation | P3 | Partial | — | Pending |
-| PROP-013 | Make bootstrap reseed asynchronous and cancellable | P1 | Partial | — | Pending |
-| PROP-014 | Slew the router clock after initial synchronization | P1 | Different | — | Pending |
+| PROP-011 | Correct stale floodfill information | P2 | Absent | 012 | Partially implemented / static |
+| PROP-012 | Offer voluntary automatic floodfill participation | P3 | Partial | — | Partially implemented / static |
+| PROP-013 | Make bootstrap reseed asynchronous and cancellable | P1 | Partial | — | Partially implemented / static |
+| PROP-014 | Slew the router clock after initial synchronization | P1 | Different | — | Partially implemented / static |
 | PROP-101 | Support deferred I2CP delivery | P1 | Partial | — | Partially implemented / static |
 | PROP-102 | Multiplex I2CP sessions | P1 | Absent | 101 | Partially implemented / static |
 | PROP-103 | Authenticate SAM clients | P1 | Absent | — | Partially implemented / static |
 | PROP-104 | Authenticate I2CP clients | P1 | Absent | 103 | Partially implemented / static |
 | PROP-105 | Protect SAM and I2CP listeners with TLS | P2 | Absent | 103, 104 | Partially implemented / static |
-| PROP-106 | Honor Datagram2 and Datagram3 options | P1 | Different | — | Pending |
-| PROP-107 | Expose datagram capacity limits | P2 | Different | 106 | Pending |
-| PROP-108 | Handle Streaming overload with bounded responses | P2 | Partial | — | Pending |
-| PROP-109 | Import time-based tunnel filters | P1 | Different | — | Pending |
-| PROP-110 | Verify signed address book updates | P1 | Partial | — | Pending |
+| PROP-106 | Honor Datagram2 and Datagram3 options | P1 | Different | — | Partially implemented / static |
+| PROP-107 | Expose datagram capacity limits | P2 | Different | 106 | Partially implemented / static |
+| PROP-108 | Handle Streaming overload with bounded responses | P2 | Partial | — | Partially implemented / static |
+| PROP-109 | Import time-based tunnel filters | P1 | Different | — | Partially implemented / static |
+| PROP-110 | Verify signed address book updates | P1 | Partial | — | Partially implemented / static |
 | PROP-111 | Support multiple destinations per name | P2 | Absent | 110 | Pending |
 | PROP-113 | Filter IRC client and SOCKS IRC traffic | P2 | Absent | — | Pending |
 | PROP-114 | Offer a CONNECT-only proxy | P3 | Partial | — | Pending |
@@ -60,11 +60,11 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-201 | Announce complete swarms accurately in DHT | P0 | Different | — | Implemented / static |
 | PROP-202 | Budget transfers per torrent session | P1 | Partial | — | Partially implemented / static |
 | PROP-203 | Coordinate upload slots and reciprocity | P1 | Partial | 202 | Partially implemented / static |
-| PROP-204 | Manage redundant endgame requests | P2 | Partial | 202 | Pending |
+| PROP-204 | Manage redundant endgame requests | P2 | Partial | 202 | Partially implemented / static |
 | PROP-205 | Page files and transfers without omissions | P1 | Partial | — | Partially implemented / static |
-| PROP-206 | Offer sequential download | P2 | Absent | — | Pending |
-| PROP-207 | Restore uploaded bytes and activity | P2 | Partial | — | Pending |
-| PROP-208 | Reduce idle torrent destination resources | P2 | Absent | — | Pending |
+| PROP-206 | Offer sequential download | P2 | Absent | — | Partially implemented / static |
+| PROP-207 | Restore uploaded bytes and activity | P2 | Partial | — | Partially implemented / static |
+| PROP-208 | Reduce idle torrent destination resources | P2 | Absent | — | Partially implemented / static |
 | PROP-209 | Import metainfo from I2P sites | P2 | Absent | — | Pending |
 | PROP-210 | Fetch pieces from I2P web seeds | P3 | Absent | 209, 202 | Pending |
 | PROP-211 | Edit a local rating | P2 | Different | — | Pending |
@@ -74,11 +74,11 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-301 | Propagate signing failures | P0 | Partial | — | Implemented / static |
 | PROP-302 | Exchange hybrid transcripts in both directions | P0 | Unverified | — | In progress |
 | PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Partially implemented / static |
-| PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Pending |
-| PROP-401 | Catalog statistics by interval | P1 | Partial | — | Pending |
-| PROP-402 | Expose bounded I2PControl GetRate | P2 | Absent | 401 | Pending |
+| PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Partially implemented / static |
+| PROP-401 | Catalog statistics by interval | P1 | Partial | — | Partially implemented / static |
+| PROP-402 | Expose bounded I2PControl GetRate | P2 | Absent | 401 | Partially implemented / static |
 | PROP-403 | Record operational events | P2 | Partial | — | Pending |
-| PROP-404 | Report queue health and executor progress | P1 | Partial | — | Pending |
+| PROP-404 | Report queue health and executor progress | P1 | Partial | — | Partially implemented / static |
 | PROP-405 | Validate and persist typed configuration | P1 | Partial | — | Pending |
 | PROP-406 | Diagnose reachability by address family | P2 | Partial | — | Pending |
 | PROP-407 | Manage exploratory and client tunnel pools | P2 | Partial | 008, 405 | Pending |
@@ -96,7 +96,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-419 | Customize accessible dashboards | P3 | Partial | — | Pending |
 | PROP-420 | Search address book entries by source | P2 | Partial | — | Pending |
 | PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Pending |
-| PROP-501 | Monitor router progress | P1 | Absent | 404 | Pending |
+| PROP-501 | Monitor router progress | P1 | Absent | 404 | Partially implemented / static |
 | PROP-502 | Respond to memory pressure | P1 | Partial | — | Pending |
 | PROP-503 | Delegate transport I/O | P1 | Absent | — | Pending |
 | PROP-504 | Complete delegated core persistence | P1 | Partial | — | Pending |

@@ -21,8 +21,10 @@ dependency column for the remaining items. Status at approval is Pending.
 
 Pending CI compilation and Pending CI tests for the first implementation
 group in [PROGRESS](PROGRESS.md#2026-12-21-first-implementation-and-ci-corrections).
-Prioritize the MetaLeaseSet regression and OpenBSD checker correction.
-PROP-302 still requires actual peer adapters and two-way transcripts.
+PROP-302 has passing bidirectional adapter evidence on ad573228.
+Retain end-to-end sessions, migration and ratchet reply cases. The
+OpenBSD SAM shutdown correction in 109f422c needs its own validation.
+Track optional torrent v2 persistence separately from v1 migration.
 
 ## Configuration wizard (2026-12-20)
 
