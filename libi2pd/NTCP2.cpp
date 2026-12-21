@@ -917,6 +917,12 @@ namespace transport
 		boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 	}
 
+	NegotiatedVersions & RecentVersions () noexcept
+	{
+		static NegotiatedVersions observations;
+		return observations;
+	}
+
 	void NTCP2Session::Established (bool congested)
 	{
 		if (IsTerminated ()) return;
@@ -939,6 +945,9 @@ namespace transport
 		m_NextRouterInfoResendTime = i2p::util::GetSecondsSinceEpoch () + NTCP2_ROUTERINFO_RESEND_INTERVAL
 			+ m_Server.GetRng () () % NTCP2_ROUTERINFO_RESEND_INTERVAL_VARIANCE;
 		SendQueue ();
+		if (!m_RemoteEndpoint.address ().is_unspecified ())
+			RecentVersions ().Record (false, m_RemoteEndpoint.address ().is_v6 (), m_Version,
+				i2p::util::GetMonotonicSeconds ());
 		transports.PeerConnected (shared_from_this ());
 	}
 

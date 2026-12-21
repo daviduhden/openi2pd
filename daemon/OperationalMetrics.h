@@ -44,7 +44,7 @@ namespace i2p::util
 	{
 		static constexpr std::array names { "netDb", "tunnels", "build", "log" };
 		std::array<std::optional<QueueHealth>, 4> queues;
-		std::array<std::string, 7> counters;
+		std::array<std::string, 11> counters;
 		std::string hybrid;
 		std::array<unsigned, 2> mtu {};
 
@@ -203,6 +203,18 @@ namespace i2p::util
 				i2p::client::SAM_RAW_SEND_MAX_SIZE, i2p::datagram::GetDatagramOptionRejections ());
 			const auto & transports = i2p::transport::transports;
 			data.counters[6] = Row (transports.PeerTestExhausted (true), transports.PeerTestExhausted (false));
+			const auto time = i2p::util::GetMonotonicSeconds ();
+			auto & versions = i2p::transport::RecentVersions ();
+			data.counters[7] = Row (versions.Recent (false, false, time), versions.Recent (false, true, time),
+				versions.Recent (true, false, time), versions.Recent (true, true, time));
+			const auto bids = transports.GetSelectionStats ();
+			data.counters[8] = Row (bids.ntcp2, bids.ssu2, bids.mesh, bids.reused, bids.capacityFallback, bids.saturated);
+			auto window = [] (const auto & stats)
+			{
+				return Row (stats.meanMs, stats.samples, stats.limit, static_cast<unsigned> (stats.reason));
+			};
+			data.counters[9] = window (builds.clientWindow);
+			data.counters[10] = window (builds.exploratoryWindow);
 			return data;
 		}
 

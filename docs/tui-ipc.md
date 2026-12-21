@@ -1011,3 +1011,17 @@ only queues the replacement on the bridge. Check the revision after refresh.
 The bootstrap row ends with HTTP account count, SAM account count, SAM
 revision and the total of merged IPv4 ranges, IPv6 addresses and router
 hashes. These counters do not grant authorization.
+
+### Transport and build observations
+
+On status responses, `metric.7` contains NTCP2 IPv4, NTCP2 IPv6, SSU2 IPv4
+and SSU2 IPv6 masks. Values 1, 2, 4 and 8 denote versions 2, 3, 4 and 5
+seen at establishment over the last 900 seconds. The masks reset on
+restart. A zero mask is inconclusive. The separate `hybrid` marks report
+current local configuration, provider and publication conditions.
+
+`metric.8` counts attempted NTCP2, SSU2 and mesh sessions, reused
+attempts, capacity fallbacks and capacity refusals. `metric.9` and
+`metric.10` describe client and exploratory builds. Each reports mean
+milliseconds, sample count, slot limit and reason (0 normal, 1 slow,
+2 recovering, 3 local queue lag).

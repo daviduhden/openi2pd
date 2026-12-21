@@ -22,6 +22,7 @@
 #include <vector>
 #include <list>
 #include <mutex>
+#include <array>
 #include "Identity.h"
 #include "Crypto.h"
 #include "RouterInfo.h"
@@ -32,6 +33,44 @@ namespace i2p
 {
 namespace transport
 {
+	/// Local diagnostics only. Remember negotiated versions for
+	/// fifteen minutes without retaining a peer or remote endpoint.
+	class NegotiatedVersions
+	{
+	public:
+		void Record (bool udp, bool ipv6, unsigned version, uint64_t now) noexcept
+		{
+			if (version < 2 || version > (udp ? 4u : 5u)) return;
+			m_Last[Slot (udp, ipv6)][version - 2].store (now, std::memory_order_relaxed);
+		}
+
+		/// Bits 0 through 3 indicate versions 2 through 5.
+		unsigned Recent (bool udp, bool ipv6, uint64_t now) const noexcept
+		{
+			unsigned result = 0, bit = 1;
+			for (const auto & sample : m_Last[Slot (udp, ipv6)])
+			{
+				const auto then = sample.load (std::memory_order_relaxed);
+				if (then && now >= then && now - then < 900) result |= bit;
+				bit <<= 1;
+			}
+			return result;
+		}
+
+		void Reset () noexcept
+		{
+			for (auto & row : m_Last)
+				for (auto & sample : row) sample.store (0, std::memory_order_relaxed);
+		}
+
+	private:
+		static constexpr size_t Slot (bool udp, bool ipv6) { return (udp ? 2 : 0) + (ipv6 ? 1 : 0); }
+		std::array<std::array<std::atomic<uint64_t>, 4>, 4> m_Last {};
+	};
+
+	/// Shared by the two transport implementations in the core.
+	NegotiatedVersions & RecentVersions () noexcept;
+
 	const size_t IPV4_HEADER_SIZE = 20;
 	const size_t IPV6_HEADER_SIZE = 40;
 	const size_t UDP_HEADER_SIZE = 8;

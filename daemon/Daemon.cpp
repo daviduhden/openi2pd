@@ -1834,6 +1834,7 @@ namespace util
 	{
 		Events ().Record (RouterEvents::Kind::Start, 0, 1);
 		RouterMemoryPressure ().Reset ();
+		i2p::transport::RecentVersions ().Reset ();
 		bool requireVerifier = false;
 		i2p::config::GetOption ("privsep.reseedverifier", requireVerifier);
 		if (requireVerifier)

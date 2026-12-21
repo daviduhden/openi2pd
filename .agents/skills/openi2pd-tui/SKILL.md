@@ -461,3 +461,9 @@ labels when extending an existing operational metric row.
 - Match policy reload verbs against zero operands in the desktop parser
   and the literal zero placeholder plus revision zero in Binder and JNI.
   Keep queued SAM admission distinct from the installed policy revision.
+
+- Treat transport selections as attempts, independent of successful
+  handshakes. The four recent-version masks use TCP4, TCP6, UDP4,
+  UDP6 order. Bits 0 to 3 represent versions 2 to 5. Zero means
+  no observation during the last fifteen minutes. Do not merge this
+  state into the signed-address advertisement string.

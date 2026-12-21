@@ -510,6 +510,18 @@ int main ()
 		assert (window.Lost (64, 80, 1000, 100, sample + std::chrono::seconds (6)) == 24);
 		assert (window.Lost (80, 81, 1000, 0, sample + std::chrono::seconds (7)) == 16);
 	}
+	i2p::transport::NegotiatedVersions observed;
+	observed.Record (false, true, 5, 50);
+	observed.Record (true, true, 5, 50);
+	observed.Record (true, false, 2, 60);
+	observed.Record (true, false, 4, 70);
+	assert (observed.Recent (false, true, 949) == 8);
+	assert (observed.Recent (true, true, 949) == 0);
+	assert (observed.Recent (true, false, 949) == 5);
+	assert (!observed.Recent (false, true, 950));
+	assert (observed.Recent (true, false, 960) == 4);
+	observed.Reset ();
+	assert (!observed.Recent (true, false, 960));
 	using i2p::transport::SSU2Capacity;
 	SSU2Capacity capacity;
 	capacity.Configure (20);

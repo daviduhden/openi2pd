@@ -518,6 +518,9 @@ namespace transport
 		m_NextRouterInfoResendTime = i2p::util::GetMillisecondsSinceEpoch () + SSU2_ROUTERINFO_RESEND_INTERVAL
 			+ m_Server.GetRng () () % SSU2_ROUTERINFO_RESEND_INTERVAL_VARIANCE;
 		SendQueue ();
+		if (!m_RemoteEndpoint.address ().is_unspecified ())
+			RecentVersions ().Record (true, m_RemoteEndpoint.address ().is_v6 (), GetVersion (),
+				i2p::util::GetMonotonicSeconds ());
 		transports.PeerConnected (shared_from_this ());
 
 		LogPrint (eLogDebug, "SSU2: Session with ", GetRemoteEndpoint (), " (",
