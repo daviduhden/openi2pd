@@ -206,6 +206,9 @@ namespace tui
 	/// Parse a router filter, page offset and revision. Return only
 	/// numeric types and caps, or an empty string on invalid input.
 	std::string RouterTypesPage (std::string_view input);
+	/// After explicit consent, return an unsigned ZIP of 50 public
+	/// records, or empty on refusal. Never receive a filesystem path.
+	std::string ExportReseed ();
 	/// Empty means refused. Accepted is unresolved. A successful
 	/// preview returns one apply ticket, an applied edit returns ok.
 	std::string SubmitPoolEdit (bool apply, std::string_view input);

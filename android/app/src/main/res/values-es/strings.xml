@@ -869,6 +869,10 @@ Defines native Android application resources.
     <string name="about_trust_label">Confianza al cargar</string>
     <string name="about_trust_counts">Cargados %1$d · rechazados %2$d · revocados %3$d · alertas de vigencia o huella %4$d</string>
     <string name="local_su3">Importar SU3 firmado</string>
+    <string name="zip_disclosure">El ZIP sin firma revela 50 pares en caché. Compartirlo puede vincularte a ellos.</string>
+    <string name="am_reseed_export">Exportar ZIP sin firma</string>
+    <string name="am_reseed_failure">Error al exportar. Comprueba la muestra y el archivo nuevo.</string>
+    <string name="am_reseed_saved">ZIP sin firma guardado</string>
     <string name="am_reseed_cancel">Cancelar reseed</string>
     <string name="am_reseed_cancel_confirm">¿Cancelar esta solicitud antes de importar?</string>
     <string name="reseed_no_job">No hay reseed que se pueda cancelar</string>

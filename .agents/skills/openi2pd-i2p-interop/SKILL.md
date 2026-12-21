@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+Compare the public ZIP filter in `libi2pd/ReseedExport.h` with
+`tools/reseed.hpp` and Java's ReseedBundler. For UI export require
+50 signed, recent, resident RouterInfos within 63 KiB including ZIP
+overhead. Exercise self, duplicate, private and corrupt exclusions.
+Check the disclosure confirmation and temporary SAF grant separately.
+Keep paths and URIs out of JNI. The unsigned archive must never enter
+the signed SU3 inbox.
+
 Reseed cancellation has two separate admissions. The SAF reader consumes
 its read ticket on cancellation or JNI handoff. The native job issues a
 new handle and revokes it at first batch delivery. Re-query after a lost

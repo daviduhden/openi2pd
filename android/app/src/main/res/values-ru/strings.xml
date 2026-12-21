@@ -873,6 +873,10 @@ Defines native Android application resources.
     <string name="about_trust_label">Доверие при загрузке</string>
     <string name="about_trust_counts">Загружено %1$d · отклонено %2$d · отозвано %3$d · ошибки срока или отпечатка %4$d</string>
     <string name="local_su3">Импортировать подписанный SU3</string>
+    <string name="zip_disclosure">Архив ZIP без подписи раскрывает 50 узлов из кеша. Передача архива может связать вас с ними.</string>
+    <string name="am_reseed_export">Экспорт ZIP без подписи</string>
+    <string name="am_reseed_failure">Ошибка экспорта. Проверьте выборку и новый файл.</string>
+    <string name="am_reseed_saved">Архив ZIP без подписи сохранён</string>
     <string name="am_reseed_cancel">Отменить начальную загрузку</string>
     <string name="am_reseed_cancel_confirm">Отменить запрос до импорта?</string>
     <string name="reseed_no_job">Нет доступных для отмены загрузок</string>

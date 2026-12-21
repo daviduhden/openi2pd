@@ -1205,6 +1205,36 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (
 	}, "failed");
 }
 
+JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_exportReseed (JNIEnv * env, jclass) noexcept
+{
+	try
+	{
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return nullptr;
+		const auto zip = i2p::tui::ExportReseed ();
+		if (zip.empty () || zip.size () > i2p::tui::MAX_RESEED_EXPORT) return nullptr;
+		const auto size = static_cast<jsize> (zip.size ());
+		ScopedLocalRef<jbyteArray> result (env, env->NewByteArray (size));
+		if (!result || env->ExceptionCheck ())
+		{
+			ClearJniException (env);
+			return nullptr;
+		}
+		env->SetByteArrayRegion (result.get (), 0, size, reinterpret_cast<const jbyte *> (zip.data ()));
+		if (env->ExceptionCheck ())
+		{
+			ClearJniException (env);
+			return nullptr;
+		}
+		return result.release ();
+	}
+	catch (...)
+	{
+		ClearJniException (env);
+		return nullptr;
+	}
+}
+
 // The SAF worker submits a bounded byte snapshot. No URI or path
 // crosses JNI. NetDb owns the same single-flight reseed job as TUI.
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (

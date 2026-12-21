@@ -288,6 +288,11 @@ final class RouterControlClient {
         send(RouterControlOp.LEASE_ACCESS, result, "failed", 0, 0, ticket);
     }
 
+    void exportReseed(Uri target, Consumer<String> result) {
+        send(RouterControlOp.RESEED_EXPORT, result, "failed", 0, 0,
+                target == null ? null : target.toString(), "ACK-CACHE-DISCLOSURE");
+    }
+
     void importReseed(Uri source, Consumer<String> result) {
         send(RouterControlOp.LOCAL_RESEED, result, "unavailable",
                 0, 0, source == null ? null : source.toString());

@@ -11,6 +11,7 @@ package org.openi2pd.router;
 enum RouterControlOp {
     WATCH(1, 0), UNWATCH(2, 0), REFRESH(3, 0), CLEAR_LOGS(4, 0),
     LEASE_IMPORT(7, 1), LEASE_ACCESS(8, 1), LOCAL_RESEED(9, 1),
+    RESEED_EXPORT(39, 2),
     RESEED(10, 0), TRANSIT(11, 0, 1), BANDWIDTH(12, 1), SHARE(13, 0),
     RESEED_STATUS(14, 0), SERVICES(15, 0), TUNNEL(16, 1, 1),
     BAN(17, 1, 1), LOG_LEVEL(18, 1), TUNNEL_ADMIN(19, 2),
@@ -56,6 +57,8 @@ enum RouterControlOp {
             if (op == INBOX && (number < 0 || !args[0].matches("[0-9a-f]{32}")
                     || !(args[1].equals("close") || args[1].matches("[0-7]")
                             || args[1].matches("content://[^\\p{Cc}\\p{Cf} ]+")))) return null;
+            if (op == RESEED_EXPORT && (!args[0].matches("content://[^\\p{Cc}\\p{Cf} ]+")
+                    || !args[1].equals("ACK-CACHE-DISCLOSURE"))) return null;
             if (op == LEASE_IMPORT && (!args[0].startsWith("content://")
                     || args[0].length() <= 10 || args[0].matches("(?s).*[\\p{Cc}\\p{Cf}].*")))
                 return null;
@@ -119,7 +122,7 @@ enum RouterControlOp {
     long deadlineMillis() {
         return switch (this) {
             case CREATE -> 31 * 60_000L;
-            case IMPORT, EXPORT, TREE, DETACH, STORAGE, INBOX -> 120_000L;
+            case IMPORT, EXPORT, TREE, DETACH, STORAGE, INBOX, RESEED_EXPORT -> 120_000L;
             default -> 30_000L;
         };
     }

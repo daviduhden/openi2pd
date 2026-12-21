@@ -89,6 +89,25 @@ public final class RuntimeAdminFragment extends Fragment {
                                     model.importLease(source, result -> policyResult(token, result));
                                 }));
                     });
+    private int exportGeneration = -1;
+    private final androidx.activity.result.ActivityResultLauncher<String> reseedTarget =
+            registerForActivityResult(
+                    new androidx.activity.result.contract.ActivityResultContracts.CreateDocument(
+                            "application/zip"), target -> {
+                        int expected = exportGeneration;
+                        exportGeneration = -1;
+                        if (target == null || !isAdded() || status == null || generation != expected)
+                            return;
+                        var token = dialogs.token();
+                        if (!maySubmitDialog(token)) return;
+                        busy = true;
+                        model.exportReseed(target, outcome -> {
+                            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                            busy = false;
+                            status.setText("ok".equals(outcome) ? R.string.am_reseed_saved
+                                    : R.string.am_reseed_failure);
+                        });
+                    });
     private int importGeneration = -1;
     private boolean readingBundle;
     private final androidx.activity.result.ActivityResultLauncher<String[]> signedBundle =
@@ -210,6 +229,26 @@ public final class RuntimeAdminFragment extends Fragment {
         cancelReseed.setText(R.string.am_reseed_cancel);
         cancelReseed.setOnClickListener(v -> cancelReseed(dialogs.token()));
         content.addView(cancelReseed);
+        var exportZip = UiFactory.button(requireContext());
+        exportZip.setText(R.string.am_reseed_export);
+        exportZip.setOnClickListener(v -> {
+            var token = dialogs.token();
+            if (!maySubmitDialog(token) || exportGeneration != -1) return;
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(R.string.zip_disclosure)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(R.string.am_reseed_export, (dialog, which) -> {
+                        if (!maySubmitDialog(token) || exportGeneration != -1) return;
+                        exportGeneration = generation;
+                        try {
+                            reseedTarget.launch("i2preseed.zip");
+                        } catch (RuntimeException unavailable) {
+                            exportGeneration = -1;
+                            status.setText(R.string.am_reseed_failure);
+                        }
+                    }));
+        });
+        content.addView(exportZip);
 
         content.addView(sectionTitle(R.string.runtime_admin_controls_title));
         TextView controlsHint = new TextView(requireContext());

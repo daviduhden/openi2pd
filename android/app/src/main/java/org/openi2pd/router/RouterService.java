@@ -2581,9 +2581,20 @@ public class RouterService extends Service {
      */
     public void exportTorrent(android.net.Uri target, byte[] metadata,
             java.util.function.BooleanSupplier revoked, java.util.function.Consumer<Boolean> callback) {
+        exportDocument(target, metadata, false, revoked, callback);
+    }
+
+    /** Sample the cache only after acquiring a temporary grant. */
+    void exportReseed(android.net.Uri target, java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<Boolean> callback) {
+        exportDocument(target, null, true, revoked, callback);
+    }
+
+    private void exportDocument(android.net.Uri target, byte[] metadata, boolean reseed,
+            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<Boolean> callback) {
         final long requestOwnerEpoch = ownerEpoch;
-        if (target == null || !"content".equals(target.getScheme()) || metadata == null
-                || metadata.length > TorrentControl.MAX_IMPORT_BYTES || destroyed
+        if (target == null || !"content".equals(target.getScheme()) || destroyed
+                || (!reseed && (metadata == null || metadata.length > TorrentControl.MAX_IMPORT_BYTES))
                 || !torrentInFlight.compareAndSet(false, true)) {
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
                     command -> mainHandler.post(command), () -> callback.accept(false));
@@ -2610,7 +2621,12 @@ public class RouterService extends Service {
                                             | Intent.FLAG_GRANT_WRITE_URI_PERMISSION);
                     if (grantLease == null)
                         throw new java.io.IOException("Target grant unavailable");
-                    success = TorrentSafStorage.export(target, metadata, owner) && !owner.canceled();
+                    if (owner.canceled()) throw new java.io.IOException();
+                    byte[] bytes = reseed ? I2PD_JNI.exportReseed() : metadata;
+                    if (reseed && (bytes == null || bytes.length < 22 || bytes.length > 63 * 1024))
+                        throw new java.io.IOException();
+                    success = !owner.canceled() && TorrentSafStorage.export(target, bytes, owner)
+                            && !owner.canceled();
                 } catch (Throwable ignored) {
                 } finally {
                     TorrentSafStorage.releaseTemporaryGrant(grantLease);

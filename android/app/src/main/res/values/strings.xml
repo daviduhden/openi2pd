@@ -878,6 +878,10 @@ Defines native Android application resources.
     <string name="about_trust_label">Trust at load time</string>
     <string name="about_trust_counts">Loaded %1$d · rejected %2$d · revoked %3$d · date or digest alerts %4$d</string>
     <string name="local_su3">Import signed SU3</string>
+    <string name="zip_disclosure">Unsigned ZIP reveals 50 cached peers. Sharing it may link you to them.</string>
+    <string name="am_reseed_export">Export unsigned ZIP</string>
+    <string name="am_reseed_failure">Could not export. Check the sample and new file.</string>
+    <string name="am_reseed_saved">Unsigned ZIP saved</string>
     <string name="am_reseed_cancel">Cancel reseed</string>
     <string name="am_reseed_cancel_confirm">Cancel this request before import?</string>
     <string name="reseed_no_job">No cancellable reseed</string>

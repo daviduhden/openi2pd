@@ -261,6 +261,7 @@ int main ()
 
 	// Export fresh public records verbatim. No sockets are opened.
 	const auto output = directory / "sample.zip";
+	std::vector<std::shared_ptr<const RouterInfo>> resident;
 	const auto makeRecord = [&] (const std::string & host, bool self, bool corrupt)
 	{
 		auto keys = CreateKeys ();
@@ -277,7 +278,9 @@ int main ()
 		const auto shard = directory / "netDb" / (std::string ("r") + hash.front ());
 		std::filesystem::create_directories (shard);
 		std::vector<uint8_t> bytes (record.GetBuffer (), record.GetBuffer () + record.GetBufferLen ());
-		if (corrupt) bytes.back () ^= 1;
+		assert (!bytes.empty ());
+		if (corrupt) bytes.at (bytes.size () - 1) ^= 1;
+		resident.push_back (std::make_shared<RouterInfo> (bytes.data (), bytes.size ()));
 		if (self) WriteFile (directory, "router.info", bytes);
 		WriteFile (shard, "routerInfo-" + hash + ".dat", bytes);
 		return hash;
@@ -290,6 +293,21 @@ int main ()
 	std::vector<std::string> accepted;
 	for (size_t i = 1; i <= 50; ++i)
 		accepted.push_back (makeRecord ("8.112.0." + std::to_string (i), false, false));
+	{
+		const auto own = resident.front ()->GetIdentHash ();
+		const auto stamp = i2p::util::GetMillisecondsSinceEpoch ();
+		// Duplicated references cannot make a short sample eligible.
+		auto shortSample = resident;
+		shortSample.pop_back ();
+		shortSample.push_back (shortSample.back ());
+		assert (bootstrap::Sample (own, std::move (shortSample), stamp).empty ());
+		const auto zip = bootstrap::Sample (own, resident, stamp);
+		assert (!zip.empty () && zip.size () <= 63 * 1024 && zip.starts_with ("PK\003\004"));
+		assert (zip.size () >= 22 && zip.compare (zip.size () - 22, 4, "PK\005\006") == 0);
+		for (const auto & hash : { self, reserved, damaged }) assert (zip.find (hash) == std::string::npos);
+		for (const auto & hash : accepted) assert (zip.find ("routerInfo-" + hash + ".dat") != std::string::npos);
+		assert (bootstrap::Sample (own, resident, stamp + 3600001).empty ());
+	}
 	assert (i2p::tools::reseed::Export (directory, output) == 50);
 	assert (!i2p::tools::reseed::Export (directory, output));
 	{

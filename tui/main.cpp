@@ -190,6 +190,7 @@ enum class PromptKind
 	ConfirmFamily,
 	ConfirmLocalReseed,
 	ConfirmCancelReseed,
+	ConfirmExportReseed,
 	ConfirmHttpReload,
 	ConfirmSamReload,
 	ConfirmBlocklistReload,
@@ -3504,9 +3505,15 @@ HANDLE OpenHostsFile (const std::string & name, bool save)
 // Reads require a regular, single-link file with the exact announced
 // size. A failed exclusive export may leave a private partial file.
 // Never unlink a path that may already identify a different file.
-bool HostsFile (const std::string & name, std::string & data, bool save)
+bool HostsFile (const std::string & name, std::string & data, bool save, bool reseed = false)
 {
-	if (!HostsFilename (name) || (save && (data.empty () || data.size () > 1048576))) return false;
+	if (reseed)
+	{
+		if (!save || name != "i2preseed.zip" || data.size () > i2p::tui::MAX_RESEED_EXPORT ||
+			data.size () < 22 || !data.starts_with ("PK\003\004") ||
+			data.compare (data.size () - 22, 4, "PK\005\006")) return false;
+	}
+	else if (!HostsFilename (name) || (save && (data.empty () || data.size () > 1048576))) return false;
 	if (!save) data.reserve (262144);
 #ifdef _WIN32
 	auto handle = OpenHostsFile (name, save);
@@ -4430,6 +4437,19 @@ void App::CommitPrompt ()
 	if (kind == PromptKind::ConfirmBlocklistReload)
 	{
 		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN BLOCKLIST-RELOAD");
+		return;
+	}
+	if (kind == PromptKind::ConfirmExportReseed)
+	{
+		if (!IsAffirmative (Trim (input))) return;
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (width < 64 || height < 12) return SetStatus ("Terminal too small", true);
+		std::string archive;
+		if (Request ("ADMIN RESEED-EXPORT ACK-CACHE-DISCLOSURE", archive, false) &&
+			HostsFile ("i2preseed.zip", archive, true, true))
+			SetStatus ("Export saved", false);
+		else SetStatus ("ZIP export failed. Check sample and new file.", true);
 		return;
 	}
 	if (kind == PromptKind::ConfirmCancelReseed)
@@ -6427,6 +6447,14 @@ void App::DrawTunnels (int top, int height, int width)
 void App::DrawNetDb (int top, int height, int width)
 {
 	int row = top;
+	if (m_Prompt == PromptKind::ConfirmExportReseed)
+	{
+		for (const auto & line : WrapUtf8 (i2p::i18n::tr (
+			"Unsigned ZIP reveals 50 cached peers. Sharing it may link you to them."), width))
+			if (row < top + height) PutLine (row++, line, width);
+		if (row < top + height) PutLine (row, "i2preseed.zip", width);
+		return;
+	}
 	if (!m_Connected && row < top + height)
 		PutLine (row++, "  " + std::string (i2p::i18n::tr ("netDb snapshot is stale: daemon disconnected")), width,
 			m_Theme.Attributes (ThemeRole::Warning));
@@ -6552,7 +6580,7 @@ void App::DrawNetDb (int top, int height, int width)
 			m_Theme.Attributes (ThemeRole::Muted));
 
 		if (row >= top + height) return;
-		PutLine (row++, i2p::i18n::tr ("routerinfo --export-reseed shares a cache sample in an unsigned ZIP"), width,
+		PutLine (row++, i2p::i18n::tr ("Z export unsigned reseed ZIP"), width,
 			m_Theme.Attributes (ThemeRole::Muted));
 		if (row >= top + height) return;
 	}
@@ -8741,6 +8769,11 @@ void App::HandleKey (int key)
 		}
 	}
 
+	if (m_Tab == Tab::NetDb && !m_ShowTrust && key == 'Z')
+	{
+		BeginPrompt (PromptKind::ConfirmExportReseed, "Create i2preseed.zip here? [y/N] ");
+		return;
+	}
 	if (m_Tab == Tab::NetDb && !m_ShowTrust && key == 'X')
 	{
 		m_PendingReseed = MapValue (m_NetDb, "netdb.reseed.request");

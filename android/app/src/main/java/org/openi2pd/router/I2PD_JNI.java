@@ -307,6 +307,9 @@ public final class I2PD_JNI {
     /** Submit one bounded provider snapshot for SU3 verification. */
     static native String importReseed(byte[] data);
 
+    /** Caller holds explicit export consent and one document grant. */
+    static native byte[] exportReseed();
+
     /* Apply transit acceptance through the typed admin queue. */
     static native String setTransit(boolean enabled);
 

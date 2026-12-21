@@ -52,6 +52,7 @@
 #include "UDPTunnel.h"
 #include "TuiProtocol.h"
 #include "OperationalMetrics.h"
+#include "ReseedExport.h"
 #include "NetworkPlanStore.h"
 #include "version.h"
 
@@ -1388,6 +1389,23 @@ namespace tui
 		return "new";
 	}
 
+	std::string ExportReseed ()
+	{
+		static_assert (i2p::data::bootstrap::MaxBytes <= MAX_RESEED_EXPORT &&
+			MAX_RESEED_EXPORT + 1024 <= 64 * 1024 && MAX_RESEED_EXPORT <= MAX_RESPONSE_PAYLOAD);
+		static std::mutex gate;
+		static std::chrono::steady_clock::time_point next;
+		std::unique_lock lock (gate, std::try_to_lock);
+		const auto now = std::chrono::steady_clock::now ();
+		if (!lock || now < next) return {};
+		const auto identity = i2p::context.GetIdentity ();
+		if (!identity || i2p::context.IsHidden () || i2p::context.IsLimitedConnectivity () ||
+			i2p::transport::transports.RoutesRestricted ()) return {};
+		next = now + std::chrono::seconds (30);
+		return i2p::data::bootstrap::Sample (identity->GetIdentHash (),
+			i2p::data::netdb.GetRouterInfosSnapshot (8192), i2p::util::GetMillisecondsSinceEpoch ());
+	}
+
 	std::string RouterTypesPage (std::string_view input)
 	{
 		if (input.empty () || input.size () > 64) return {};
@@ -1937,6 +1955,12 @@ namespace tui
 				return runAdmin ("sam-accounts-reload", { AdminCommandKind::SamAccountsReload, 0, false });
 			case RequestType::AdminBlocklistReload:
 				return runAdmin ("blocklist-reload", { AdminCommandKind::BlocklistReload, 0, false });
+			case RequestType::AdminExportReseed:
+			{
+				auto bytes = ExportReseed ();
+				if (bytes.empty ()) return { MakeErrorResponse (ErrorCode::Internal, "sample unavailable"), false };
+				return makeOk (std::move (bytes));
+			}
 			case RequestType::AdminCancelReseed:
 			{
 				AdminCommand command;

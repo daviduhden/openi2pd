@@ -96,6 +96,7 @@ namespace tui
 	// MAX_REQUEST_LINE.
 	inline constexpr size_t MAX_REQUEST_LINE = 4096;
 	inline constexpr size_t MAX_RESPONSE_PAYLOAD = 256 * 1024;
+	inline constexpr size_t MAX_RESEED_EXPORT = 63 * 1024;
 	inline constexpr size_t MAX_FIELD_NAME = 64;
 	inline constexpr size_t MAX_LOG_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_PEER_RECORDS_PER_REQUEST = 200;
@@ -189,6 +190,7 @@ namespace tui
 		LogWindows,
 		AdminReseed,
 		AdminCancelReseed,
+		AdminExportReseed,
 		AdminHttpAccountsReload,
 		AdminSamAccountsReload,
 		AdminBlocklistReload,
@@ -1239,6 +1241,12 @@ namespace tui
 				request.type = RequestType::AdminSamAccountsReload;
 			else if (action == "BLOCKLIST-RELOAD")
 				request.type = RequestType::AdminBlocklistReload;
+			else if (action == "RESEED-EXPORT")
+			{
+				if (detail::NextToken (rest) != "ACK-CACHE-DISCLOSURE")
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "missing disclosure consent" });
+				request.type = RequestType::AdminExportReseed;
+			}
 			else if (action == "RESEED-CANCEL")
 			{
 				request.argument = detail::NextToken (rest);

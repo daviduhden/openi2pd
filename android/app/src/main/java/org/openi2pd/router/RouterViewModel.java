@@ -242,6 +242,11 @@ public class RouterViewModel extends AndroidViewModel {
         repository.importReseed(source, callback);
     }
 
+    /** Submit a user-created ZIP document after disclosure consent. */
+    void exportReseed(android.net.Uri target, java.util.function.Consumer<String> callback) {
+        repository.exportReseed(target, callback);
+    }
+
     void importLease(android.net.Uri source, java.util.function.Consumer<String> callback) {
         repository.importLease(source, callback);
     }

@@ -861,6 +861,10 @@ Defines native Android application resources.
     <string name="about_trust_label">加载时的信任状态</string>
     <string name="about_trust_counts">已加载 %1$d · 已拒绝 %2$d · 已吊销 %3$d · 有效期或指纹警告 %4$d</string>
     <string name="local_su3">导入已签名的 SU3</string>
+    <string name="zip_disclosure">未签名的 ZIP 会披露 50 个缓存节点。分享后他人可能推断出您与这些节点的关联。</string>
+    <string name="am_reseed_export">导出未签名的 ZIP</string>
+    <string name="am_reseed_failure">导出失败。请检查样本和新文件。</string>
+    <string name="am_reseed_saved">已保存未签名的 ZIP</string>
     <string name="am_reseed_cancel">取消引导</string>
     <string name="am_reseed_cancel_confirm">导入之前取消此请求？</string>
     <string name="reseed_no_job">没有可取消的引导任务</string>

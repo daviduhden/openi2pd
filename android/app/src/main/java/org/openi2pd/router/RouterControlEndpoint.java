@@ -322,6 +322,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 case LEASE_ACCESS -> service.leaseAccess(args[0], () -> !active(request), result);
                 case LOCAL_RESEED -> service.importReseed(document(args[0]),
                         () -> !active(request), result);
+                case RESEED_EXPORT -> service.exportReseed(document(args[0]),
+                        () -> !active(request), ok -> result.accept(ok ? "ok" : "failed"));
                 case RESEED -> service.requestReseed(result);
                 case TRANSIT -> service.setTransit(enabled, result);
                 case BANDWIDTH -> service.setBandwidth(args[0], result);

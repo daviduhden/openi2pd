@@ -22,6 +22,7 @@
 #include "NetDb.hpp"
 #include "Random.h"
 #include "RouterInfo.h"
+#include "ReseedExport.h"
 #include "Timestamp.h"
 #include "util.h"
 #include "firewall.hpp"
@@ -37,7 +38,7 @@ namespace i2p::tools::reseed
 {
 namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
-inline constexpr size_t Minimum = 50, Maximum = 100;
+inline constexpr size_t Minimum = data::bootstrap::Minimum, Maximum = 100;
 
 namespace detail
 {
@@ -84,98 +85,19 @@ namespace detail
 		return bytes;
 	}
 
-	// Use a direct, public IPv4 subset. A parser-discarded address
-	// makes the whole descriptor unsuitable for verbatim sharing.
+	using Archive = data::bootstrap::Archive;
+
 	inline bool Eligible (const data::RouterInfo & peer, const Bytes & bytes, uint64_t now,
 		std::set<std::string> & hosts)
 	{
-		if (peer.IsUnreachable () || !peer.GetRouterIdentity () || peer.IsHidden ()
-			|| (peer.GetCaps () & data::RouterInfo::eUnreachable) || peer.HasSSUIntroducers ()
-			|| !peer.IsPublished (true) || peer.GetVersion () < MAKE_VERSION_NUMBER (0, 9, 59)
-			|| peer.GetBandwidthCap () == 'K' || peer.GetCongestion () == data::RouterInfo::eRejectAll
-			|| peer.GetTimestamp () > now || now - peer.GetTimestamp () > 60 * 60 * 1000ULL)
-			return false;
-		const size_t countOffset = peer.GetRouterIdentity ()->GetFullLen () + 8;
-		auto addresses = peer.GetAddresses ();
-		if (!addresses || countOffset >= bytes.size ()) return false;
-		std::set<const data::RouterInfo::Address *> seen;
-		std::set<std::string> current;
-		for (const auto & address : *addresses)
+		return data::bootstrap::Eligible (peer, bytes, now, hosts, [] (const auto & address)
 		{
-			if (!address || !seen.insert (address.get ()).second) continue;
 			firewall::Endpoint endpoint {};
-			const auto transport = address->IsNTCP2 () ? firewall::Transport::NTCP2 : firewall::Transport::SSU2;
-			if (!address->published || util::net::IsInReservedRange (address->host)
-				|| firewall::ValidateEndpoint (util::net::FormatAddress (address->host), address->port,
-					transport, endpoint) != firewall::EndpointRejection::None
-				|| hosts.contains (endpoint.address)) return false;
-			current.insert (endpoint.address);
-		}
-		if (current.empty () || seen.size () != bytes[countOffset]) return false;
-		hosts.merge (current);
-		return true;
+			const auto transport = address.IsNTCP2 () ? firewall::Transport::NTCP2 : firewall::Transport::SSU2;
+			return firewall::ValidateEndpoint (util::net::FormatAddress (address.host), address.port,
+				transport, endpoint) == firewall::EndpointRejection::None;
+		});
 	}
-
-	// ZIP32, stored entries with a fixed DOS epoch. Never include a
-	// source pathname, filesystem time, user name or archive comment.
-	class Archive
-	{
-		public:
-			size_t Count () const { return count; }
-			void Add (const std::string & hash, const Bytes & bytes)
-			{
-				const std::string name = "routerInfo-" + hash + ".dat";
-				const auto crc = static_cast<uint32_t> (crc32 (0, bytes.data (), static_cast<uInt> (bytes.size ())));
-				const auto offset = static_cast<uint32_t> (output.size ());
-				for (auto * target : { &output, &index })
-				{
-					const bool central = target == &index;
-					Put (*target, central ? 0x02014b50 : 0x04034b50);
-					if (central) Put (*target, 20, 2);
-					Put (*target, 20, 2);
-					Put (*target, 0); // flags, method
-					Put (*target, 0x00210000); // 1980-01-01
-					Put (*target, crc);
-					Put (*target, static_cast<uint32_t> (bytes.size ()));
-					Put (*target, static_cast<uint32_t> (bytes.size ()));
-					Put (*target, static_cast<uint32_t> (name.size ())); // name, no extra
-					if (central)
-					{
-						Put (*target, 0); // comment length, disk
-						Put (*target, 0, 2); // internal attributes
-						Put (*target, 0); // external attributes
-						Put (*target, offset);
-					}
-					target->append (name);
-				}
-				output.append (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
-				++count;
-			}
-			std::string Finish () &&
-			{
-				const auto start = static_cast<uint32_t> (output.size ());
-				output.append (index);
-				Put (output, 0x06054b50);
-				Put (output, 0);
-				Put (output, count, 2);
-				Put (output, count, 2);
-				Put (output, static_cast<uint32_t> (index.size ()));
-				Put (output, start);
-				Put (output, 0, 2);
-				return std::move (output);
-			}
-		private:
-			static void Put (std::string & target, uint32_t value, unsigned width = 4)
-			{
-				for (unsigned i = 0; i < width; ++i)
-				{
-					target.push_back (static_cast<char> (value & 255));
-					value >>= 8;
-				}
-			}
-			uint32_t count = 0;
-			std::string output, index;
-	};
 }
 
 /// Export one bounded unsigned ZIP into an operator-owned directory.
