@@ -25,6 +25,7 @@
 #include "Tunnel.h"
 #include "Transports.h"
 #include "TransportConnector.h"
+#include "PostQuantum.h"
 #include "SSU2OutOfSession.h"
 #include "Config.h"
 #include "Profiling.h"
@@ -67,11 +68,18 @@ namespace transport
 			}
 		}
 
-		bool IsBlockedConnectAddress (
-			const i2p::data::RouterInfo & router, i2p::data::RouterInfo::SupportedTransports transport)
+		bool HybridAddress (const RouterInfo::Address & address, int version)
 		{
-			auto address = GetConnectAddress (router, transport);
-			return address && !address->host.is_unspecified () && i2p::data::IsOperatorBlockedAddress (address->host);
+#if OPENSSL_PQ
+			if (version <= 2) return false;
+			if (address.IsNTCP2 ()) return address.v > 2 && crypto::CanPublishPQ (address.v);
+			for (int v = std::min (version, 4); v >= 3; --v)
+				if (address.SupportsSSU2Version (v) && crypto::CanPublishPQ (v)) return true;
+#else
+			(void)address;
+			(void)version;
+#endif
+			return false;
 		}
 	} // namespace
 	X25519KeysPairSupplier::X25519KeysPairSupplier (int size)
@@ -279,6 +287,8 @@ namespace transport
 		for (auto & slot : m_TestRequest) slot.store (0);
 		for (auto & slot : m_LastTest) slot.store (0);
 		m_PeerTestSelections.Reset ();
+		m_SelectedNTCP2 = m_SelectedSSU2 = m_SelectedMesh = 0;
+		m_Reused = m_CapacityFallback = m_Saturated = 0;
 		std::string ntcp2proxy;
 		i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
 		int ntcp2version = 2, ssu2version = 2;
@@ -654,7 +664,7 @@ namespace transport
 			return nullptr;
 		}
 		if (RoutesRestricted () && !IsRestrictedPeer (ident)) return nullptr;
-		if (i2p::data::IsRuntimeRouterBanned (ident)) return nullptr;
+		if (i2p::data::IsOperatorBlockedRouter (ident) || i2p::data::IsRuntimeRouterBanned (ident)) return nullptr;
 		std::shared_ptr<Peer> peer;
 		{
 			std::lock_guard<std::mutex> l (m_PeersMutex);
@@ -688,7 +698,7 @@ namespace transport
 					std::lock_guard<std::mutex> l (m_PeersMutex);
 					peer = m_Peers.emplace (ident, peer).first->second;
 				}
-				if (peer) connected = ConnectToPeer (ident, peer);
+				if (peer) connected = ConnectToPeer (ident, peer, msgs.empty () ? 0 : msgs.front ()->GetLength ());
 			}
 			catch (std::exception & ex)
 			{
@@ -701,7 +711,11 @@ namespace transport
 		if (peer->IsConnected ())
 		{
 			auto session = peer->sessions.front ();
-			if (session) session->SendI2NPMessages (msgs);
+			if (session)
+			{
+				++m_Reused;
+				session->SendI2NPMessages (msgs);
+			}
 			return session;
 		}
 		else
@@ -741,7 +755,7 @@ namespace transport
 		return nullptr;
 	}
 
-	bool Transports::ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer)
+	bool Transports::ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer, size_t bytes)
 	{
 		// Peer priority is consumed monotonically: peer->numAttempts advances
 		// through peer->priority and is only reset by SetPriority() (a new
@@ -754,9 +768,10 @@ namespace transport
 		// do not retry. The historical profile-tier unreachable check is
 		// deliberately NOT applied here: it has a decay window and the
 		// original code still retried a peer that already had a RouterInfo.
-		if (i2p::data::IsOperatorBlockedRouter (ident) || i2p::data::IsRuntimeRouterBanned (ident))
+		if (i2p::data::IsOperatorBlockedRouter (ident) || i2p::data::IsRuntimeRouterBanned (ident)
+			|| (RoutesRestricted () && !IsRestrictedPeer (ident)))
 		{
-			LogPrint (eLogWarning, "Transports: Router ", ident.ToBase64 (), " is banned. Peer dropped");
+			LogPrint (eLogWarning, "Transports: Peer rejected by route policy");
 			{
 				std::lock_guard<std::mutex> l (m_PeersMutex);
 				m_Peers.erase (ident);
@@ -778,27 +793,82 @@ namespace transport
 			if (peer->priority.empty ()) SetPriority (peer);
 			const TransportConnectContext connectContext { peer->router, m_NTCP2Server.get (), m_SSU2Server.get (),
 				IsCheckReserved () };
-			while (peer->numAttempts < (int)peer->priority.size ())
+			if (!bytes && !peer->delayedMessages.empty () && peer->delayedMessages.front ())
+				bytes = peer->delayedMessages.front ()->GetLength ();
+			const auto tcp = m_NTCP2Server ? m_NTCP2Server->GetSessionUsage () : NTCP2SessionUsage {};
+			const auto udp = m_SSU2Server ? m_SSU2Server->GetSessionUsage () : SSU2Capacity::Usage {};
+			const auto first = static_cast<size_t> (peer->numAttempts.load ());
+			while (first < peer->priority.size ())
 			{
-				auto tr = peer->priority[peer->numAttempts];
-				peer->numAttempts++;
-				if (IsBlockedConnectAddress (*peer->router, tr))
+				TransportChoice choice;
+				for (size_t i = first; i < peer->priority.size (); ++i)
 				{
-					LogPrint (
-						eLogInfo, "Transports: Blocklisted address for ", ident.ToBase64 (), " on transport ", (int)tr);
-					continue;
+					const auto type = peer->priority[i];
+					const auto * connector = FindTransportConnector (type);
+					const auto address = GetConnectAddress (*peer->router, type);
+					const bool mesh = type == RouterInfo::eNTCP2V6Mesh;
+					if (!connector || !address || !TransportOffer::Matches (*address, type) ||
+						(!mesh && connectContext.IsReserved (address->host)) ||
+						(!address->host.is_unspecified () &&
+							(IsOperatorBlockedAddress (address->host) || IsBanned (address->host)))) continue;
+					TransportOffer offer;
+					offer.bytes = bytes;
+					offer.compatible = true;
+					offer.direct = !address->host.is_unspecified () && address->port;
+					if (address->IsSSU2 ())
+					{
+						if (!m_SSU2Server) continue;
+						auto family = address->host;
+						if (family.is_unspecified () && type == RouterInfo::eSSU2V6)
+							family = boost::asio::ip::address_v6 ();
+						if (!m_SSU2Server->IsSupported (family)) continue;
+						offer.pending = SSU2Connector::Pending (connectContext, *address);
+						offer.proxy = m_SSU2Server->UsesProxy ();
+						offer.hybrid = HybridAddress (*address, m_SSU2Server->GetVersion ());
+						offer.occupied = udp.occupied;
+						offer.limit = udp.limit;
+					}
+					else
+					{
+						if (!m_NTCP2Server || (mesh && m_NTCP2Server->UsingProxy ())) continue;
+						offer.proxy = m_NTCP2Server->UsingProxy ();
+						offer.hybrid = HybridAddress (*address, m_NTCP2Server->GetVersion ());
+						offer.occupied = tcp.occupied;
+						offer.limit = tcp.limit;
+					}
+					choice.Consider (i, *connector, offer);
 				}
-				const auto * connector = FindTransportConnector (tr);
-				if (!connector)
+				const auto winner = choice.Best ();
+				if (!winner)
 				{
-					LogPrint (eLogError, "Transports: Unknown transport ", (int)tr);
-					continue;
+					if (choice.CapacityRefused ()) ++m_Saturated;
+					peer->localRefusal = true;
+					break;
 				}
-				if (connector->TryConnect (connectContext, tr)) return true;
+				// Only started attempts enter the history consumed
+				// by HandlePeerConnected. Keep the remaining order.
+				auto begin = peer->priority.begin () + static_cast<std::ptrdiff_t> (first);
+				auto selected = peer->priority.begin () + static_cast<std::ptrdiff_t> (*winner);
+				const auto type = *selected;
+				const auto * connector = FindTransportConnector (type);
+				if (connector && connector->TryConnect (connectContext, type))
+				{
+					std::rotate (begin, selected, selected + 1);
+					++peer->numAttempts;
+					if (choice.CapacityRefused ()) ++m_CapacityFallback;
+					if (choice.Pending ()) ++m_Reused;
+					else if (type == RouterInfo::eNTCP2V6Mesh) ++m_SelectedMesh;
+					else if (type == RouterInfo::eSSU2V4 || type == RouterInfo::eSSU2V6) ++m_SelectedSSU2;
+					else ++m_SelectedNTCP2;
+					return true;
+				}
+				peer->localRefusal = true;
+				peer->priority.erase (selected);
 			}
 
 			LogPrint (eLogInfo, "Transports: No compatible addresses available");
-			if (!i2p::context.IsLimitedConnectivity () && peer->router->IsReachableFrom (i2p::context.GetRouterInfo ()))
+			if (first && !peer->localRefusal && !i2p::context.IsLimitedConnectivity () &&
+				peer->router->IsReachableFrom (i2p::context.GetRouterInfo ()))
 				i2p::data::netdb.SetUnreachable (
 					ident, true); // we are here because all connection attempts failed but router claimed them
 			{
@@ -829,15 +899,9 @@ namespace transport
 
 	void Transports::SetPriority (std::shared_ptr<Peer> peer)
 	{
-		// Builds the ordered attempt list once per RouterInfo generation. The
-		// transport family is picked at random (a 1/2 chance of SSU2) and
-		// SSU2 is only kept when the peer's profile looks real; direct
-		// (published to us) addresses come first, then the remaining
-		// compatible transports. Post-quantum SSU2 is only attempted when the
-		// peer publishes a PQ version on every address it offers, otherwise
-		// the classic/NTCP2 ladder is used. A peer with no usable transport
-		// falls back to a recently seen SSU2 endpoint from its profile, which
-		// is the only way to reach a firewalled NAT peer.
+		// Freeze policy exclusions for this RouterInfo generation.
+		// Preserve IPv6 preference and random protocol order for
+		// equal quotes. Never randomize eligibility itself.
 		static constexpr std::array ntcp2Priority = { i2p::data::RouterInfo::eNTCP2V6, i2p::data::RouterInfo::eNTCP2V4,
 			i2p::data::RouterInfo::eSSU2V6, i2p::data::RouterInfo::eSSU2V4, i2p::data::RouterInfo::eNTCP2V6Mesh },
 									ssu2Priority
@@ -848,43 +912,23 @@ namespace transport
 			= context.GetRouterInfo ().GetCompatibleTransports (false) & peer->router->GetCompatibleTransports (true);
 		auto directTransports = compatibleTransports & peer->router->GetPublishedTransports ();
 		peer->numAttempts = 0;
+		peer->localRefusal = false;
 		peer->priority.clear ();
 
 		std::shared_ptr<RouterProfile> profile;
 		if (peer->router->HasProfile ()) profile = peer->router->GetProfile (); // only if in memory
-		bool ssu2 = false; // NTCP2 by default
-		bool isReal = profile ? profile->IsReal () : true;
-		if (isReal)
+		if (!profile && m_SSU2Server && (compatibleTransports & (RouterInfo::eSSU2V4 | RouterInfo::eSSU2V6)))
 		{
-			ssu2 = m_Rng () & 1; // 1/2
-			if (ssu2 && (compatibleTransports & (i2p::data::RouterInfo::eSSU2V4 | i2p::data::RouterInfo::eSSU2V6)))
-			{
-				bool isSSU2PQ = false;
-#if OPENSSL_PQ
-				if (m_SSU2Server && m_SSU2Server->GetVersion () > 2)
-				{
-					isSSU2PQ = true;
-					// both ipv4 and ipv6 must be post-quantum if presented
-					auto addr = peer->router->GetSSU2V4Address ();
-					if (addr && addr->v == 2) isSSU2PQ = false;
-					if (isSSU2PQ)
-					{
-						auto addrV6 = peer->router->GetSSU2V6Address ();
-						if (addrV6 && addrV6->v == 2) isSSU2PQ = false;
-					}
-				}
-#endif
-				if (!isSSU2PQ && !profile) // check profile only if SSU2 is not post-quantum
-				{
-					profile = peer->router->GetProfile (); // load profile if necessary
-					isReal = profile->IsReal ();
-					if (!isReal) ssu2 = false; // try NTCP2 if router is not confirmed real
-				}
-			}
-			else
-				ssu2 = false;
+			// A mixed classic/hybrid advertisement still needs
+			// the profile check for its classic addresses.
+			const auto v4 = peer->router->GetSSU2V4Address ();
+			const auto v6 = peer->router->GetSSU2V6Address ();
+			const auto version = m_SSU2Server->GetVersion ();
+			if ((v4 && !HybridAddress (*v4, version)) || (v6 && !HybridAddress (*v6, version)))
+				profile = peer->router->GetProfile ();
 		}
-		const auto & priority = ssu2 ? ssu2Priority : ntcp2Priority;
+		const bool isReal = !profile || profile->IsReal ();
+		const auto & priority = isReal && (m_Rng () & 1) ? ssu2Priority : ntcp2Priority;
 		if (directTransports)
 		{
 			// direct connections have higher priority

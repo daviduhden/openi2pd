@@ -129,6 +129,8 @@ namespace transport
 		void SetLocalAddress (const boost::asio::ip::address & localAddress);
 		bool SetProxy (const std::string & address, uint16_t port);
 		bool UsesProxy () const { return m_IsThroughProxy; };
+		/// Copy capacity without reading the session registry.
+		SSU2Capacity::Usage GetSessionUsage () const { return m_Capacity.GetUsage (); }
 		bool IsSupported (const boost::asio::ip::address & addr) const;
 		uint16_t GetPort (bool v4) const;
 		bool IsForcedFirewalled (bool v4) const { return v4 ? m_IsForcedFirewalled4 : m_IsForcedFirewalled6; }

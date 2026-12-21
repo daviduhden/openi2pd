@@ -292,6 +292,7 @@ namespace transport
 	struct Peer
 	{
 		std::atomic<int> numAttempts;
+		bool localRefusal = false; // transports executor only
 		uint64_t lookupAttempt = 0; // transports executor only
 		std::shared_ptr<const i2p::data::RouterInfo> router;
 		std::list<std::shared_ptr<TransportSession>> sessions;
@@ -333,6 +334,11 @@ namespace transport
 
 		void SetRouter (std::shared_ptr<const i2p::data::RouterInfo> r)
 		{
+			if (r != router)
+			{
+				priority.clear ();
+				numAttempts = 0;
+			}
 			router = r;
 			UpdateParams (router);
 		}
@@ -554,6 +560,17 @@ namespace transport
 		int GetCongestionLevel (bool longTerm) const;
 		size_t GetNumPeers () const;
 		size_t GetNumConnectedPeers () const;
+		struct SelectionStats
+		{
+			uint64_t ntcp2, ssu2, mesh, reused, capacityFallback, saturated;
+		};
+		/// Independent per-run counts. These track attempts,
+		/// reuse and local capacity, never successful delivery.
+		SelectionStats GetSelectionStats () const
+		{
+			return { m_SelectedNTCP2.load (), m_SelectedSSU2.load (), m_SelectedMesh.load (),
+				m_Reused.load (), m_CapacityFallback.load (), m_Saturated.load () };
+		}
 		std::vector<PeerSnapshot> GetPeersSnapshot (size_t max) const;
 		/*
 		 * bounded snapshot containing only peers with at least one live
@@ -616,7 +633,7 @@ namespace transport
 			const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer, uint64_t attempt);
 		std::shared_ptr<TransportSession> PostMessages (
 			const i2p::data::IdentHash & ident, std::list<std::shared_ptr<i2p::I2NPMessage>> & msgs);
-		bool ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer);
+		bool ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer, size_t bytes = 0);
 		void SetPriority (std::shared_ptr<Peer> peer);
 		void HandlePeerCleanupTimer (const boost::system::error_code & ecode);
 		void HandlePeerTestTimer (const boost::system::error_code & ecode);
@@ -696,6 +713,8 @@ namespace transport
 
 		i2p::I2NPMessagesHandler m_LoopbackHandler;
 		std::mt19937 m_Rng;
+		std::atomic<uint64_t> m_SelectedNTCP2 { 0 }, m_SelectedSSU2 { 0 }, m_SelectedMesh { 0 },
+			m_Reused { 0 }, m_CapacityFallback { 0 }, m_Saturated { 0 };
 
 		std::map<boost::asio::ip::address, uint64_t> m_BanList; // ip->expiration time in seconds
 		mutable std::mutex m_BanListMutex;

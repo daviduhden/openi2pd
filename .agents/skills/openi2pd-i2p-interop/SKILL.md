@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+For transport bids, enforce route and address policy before scoring.
+Use the first queued message even when the initial send precedes the
+delayed queue. Quote bounded usage snapshots, never iterate another
+executor's session map. A pending SSU2 endpoint requires matching
+identity. Keep rejected bids out of the attempted prefix consumed by
+peer success accounting. Pin proxy, hybrid, family and full-capacity
+cases in `test-transport-connector`, including equal-cost ordering.
+
 For long-downtime reseed, consume only the previous verified local
 RouterInfo timestamp before rebuilding it. Keep the 60-day wall-clock
 threshold separate from the 60-to-120-second monotonic opportunity.

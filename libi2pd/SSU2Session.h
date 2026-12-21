@@ -931,6 +931,18 @@ namespace transport
 		std::shared_ptr<State> m_State = std::make_shared<State> ();
 
 	public:
+		struct Usage
+		{
+			size_t occupied, limit;
+		};
+
+		/// Advisory outbound capacity. Admit rechecks the limit.
+		Usage GetUsage () const
+		{
+			std::lock_guard lock (m_State->mutex);
+			return { m_State->used, m_State->limit };
+		}
+
 		class Slot
 		{
 			friend class SSU2Capacity;

@@ -1396,7 +1396,8 @@ namespace transport
 			bool isValidEndpoint = !address->host.is_unspecified () && address->port;
 			if (isValidEndpoint)
 			{
-				if (i2p::transport::transports.IsInReservedRange (address->host)) return false;
+				if (transports.IsInReservedRange (address->host) || transports.IsBanned (address->host)
+					|| i2p::data::IsOperatorBlockedAddress (address->host)) return false;
 				if (CheckPendingOutgoingSession (
 						boost::asio::ip::udp::endpoint (address->host, static_cast<uint16_t> (address->port)),
 						peerTest))
@@ -1409,7 +1410,11 @@ namespace transport
 				// router doesn't publish endpoint, but we connected before and hole
 				// punch might be alive
 				auto ep = router->GetProfile ()->GetLastEndpoint ();
-				if (IsConnectedRecently (ep, false))
+				// This cached endpoint was not in the offer. Recheck
+				// policy before substituting it for an introduction.
+				if (ep.port () && !ep.address ().is_unspecified () && address->IsCompatible (ep.address ())
+					&& !transports.IsInReservedRange (ep.address ()) && !transports.IsBanned (ep.address ())
+					&& !i2p::data::IsOperatorBlockedAddress (ep.address ()) && IsConnectedRecently (ep, false))
 				{
 					if (CheckPendingOutgoingSession (ep, peerTest)) return false;
 					session->SetRemoteEndpoint (ep);
