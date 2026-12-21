@@ -150,6 +150,42 @@ CI job. The `interop` CI job clones the current 2.14.1 target and historical
 Neither path publishes, downloads into the repository, or contacts a live I2P
 peer.
 
+## Java 2.14.1 ECDSA SU3 exchange
+
+The manual Linux `interop` job enables `I2PD_INTEROP_SU3`. It compiles
+`Su3Exchange.java` against the pinned checkout's `core/java/src` with
+the same JDK 17+ used for the Noise exchange. The native `su3-peer`
+target links the production reseed reader. Both are test-only targets.
+
+| CTest | Java SigType | Wire ID | Signature length |
+|---|---|---|---|
+| `interop-su3-P256` | `ECDSA_SHA256_P256` | 1 | 64 |
+| `interop-su3-P384` | `ECDSA_SHA384_P384` | 2 | 96 |
+| `interop-su3-P521` | `ECDSA_SHA512_P521` | 3 | 132 |
+
+Each JVM creates a disposable 0700 profile. Java's `SelfSignedGenerator`
+creates a key pair for the selected curve and a second pair for a
+different curve under the same test subject. Only the public certificates
+are exported. `SU3File.write` signs a ZIP carrying one synthetic member.
+`SU3File.verifyAndMigrate` must reproduce the ZIP and reject independent
+content and signature mutations without retaining the rejected output.
+The sources are under `core/java/src/net/i2p/crypto` in the current
+comparison checkout. The historical vector checkout is never used here.
+
+The native reader loads one test anchor, authenticates the same file via
+`ImportLocal` and passes its signed bytes to `Reseeder::ExtractSigned`.
+The observer checks the exact extracted marker and withholds it from netDb.
+Both native verification paths must reject the two altered files. The
+import path also rejects truncation, appended bytes and a newly loaded
+certificate on the wrong curve before entering the extractor. These
+tests exercise the in-process verifier and the signed container format.
+They do not exercise IPC, real RouterInfo admission or live reseed servers.
+
+Each case has a 120-second deadline. Missing curve support fails the
+case. The job disables core dumps and removes its private temporary tree
+on exit. The upload selects only the JUnit file. Dynamic evidence remains
+pending manual CI.
+
 ## Fixture policy
 
 - Only deterministic inputs are checked in: field layouts, length framing,

@@ -803,11 +803,14 @@ endif()
 # citations to a newer release merely by changing its reference pin.
 set(I2PD_INTEROP_REFERENCE "" CACHE PATH "Read-only I2P Java 2.14.1 comparison checkout")
 option(I2PD_INTEROP_HYBRID "Run the manual Linux Java Noise exchange" OFF)
-if(I2PD_INTEROP_HYBRID)
+option(I2PD_INTEROP_SU3 "Verify Java ECDSA SU3 reseed fixtures on Linux" OFF)
+if(I2PD_INTEROP_HYBRID OR I2PD_INTEROP_SU3)
   if(NOT I2PD_INTEROP_REFERENCE OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
-    message(FATAL_ERROR "Hybrid exchange requires Linux and the external Java reference")
+    message(FATAL_ERROR "Java exchanges require Linux and the external Java reference")
   endif()
   find_package(Java 17 REQUIRED COMPONENTS Runtime Development)
+endif()
+if(I2PD_INTEROP_HYBRID)
   set(peer_classes "${CMAKE_CURRENT_BINARY_DIR}/hybrid-classes")
   set(peer_source "${CMAKE_CURRENT_SOURCE_DIR}/interop/HybridExchange.java")
   set(java_paths "${I2PD_INTEROP_REFERENCE}/core/java/src:${I2PD_INTEROP_REFERENCE}/router/java/src")
@@ -825,6 +828,29 @@ if(I2PD_INTEROP_HYBRID)
       -cp "${peer_classes}" HybridExchange "$<TARGET_FILE:hybrid-peer>")
   set_tests_properties(interop-hybrid PROPERTIES LABELS "interop;security" TIMEOUT 120
     DEPENDS interop-reference)
+endif()
+if(I2PD_INTEROP_SU3)
+  set(su3_classes "${CMAKE_CURRENT_BINARY_DIR}/su3-classes")
+  add_custom_target(su3-java
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${su3_classes}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" -proc:none -encoding UTF-8
+      -sourcepath "${I2PD_INTEROP_REFERENCE}/core/java/src" -d "${su3_classes}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/interop/Su3Exchange.java"
+    VERBATIM)
+  add_executable(su3-peer interop/su3-peer.cpp)
+  target_compile_features(su3-peer PRIVATE cxx_std_23)
+  target_link_libraries(su3-peer PRIVATE libi2pd libi2pdlang i2pd_warnings)
+  add_dependencies(su3-peer su3-java)
+  # Each JVM owns a private temporary profile. No shared trust root.
+  set(su3_code 0)
+  foreach(curve IN ITEMS P256 P384 P521)
+    math(EXPR su3_code "${su3_code} + 1")
+    add_test(NAME interop-su3-${curve}
+      COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${su3_classes}"
+        Su3Exchange "$<TARGET_FILE:su3-peer>" "${su3_code}")
+    set_tests_properties(interop-su3-${curve} PROPERTIES
+      LABELS "interop;security;reseed" TIMEOUT 120 DEPENDS interop-reference)
+  endforeach()
 endif()
 if(I2PD_INTEROP_REFERENCE)
   add_test(NAME interop-reference

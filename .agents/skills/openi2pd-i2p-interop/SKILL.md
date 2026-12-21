@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For SU3 ECDSA, follow the current Java checkout's `SU3File.write`
+  and `verifyAndMigrate` with a fresh reader for each file. Exercise
+  P-256, P-384 and P-521 in separate ephemeral trust roots. Compare
+  the extracted marker byte-for-byte before withholding it from netDb.
+  Count native extraction callbacks on altered content, signature and
+  same-CN wrong-curve anchors. A ZIP failure alone cannot demonstrate
+  signature enforcement. The test drives `ExtractSigned` in process
+  and supplies no evidence about the verifier worker's confinement.
+
 - For age summaries use `NetDb::GetLeaseMetadata` under the table lock.
   LS1 lacks a publication time. Keep that bucket separate from expired
   entries and never derive age by subtracting a lifetime from expiry.

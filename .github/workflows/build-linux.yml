@@ -244,7 +244,7 @@ jobs:
           perl tests/interop/check-vectors.pl --require-reference
       - name: Install native interop toolchain
         uses: ./.github/actions/brew-toolchain
-      - name: Authenticate hybrid Noise traffic in both directions
+      - name: Authenticate hybrid Noise traffic and Java ECDSA reseeds
         run: |
           set -euo pipefail
           java -version
@@ -253,9 +253,14 @@ jobs:
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DI2PD_INTEROP_REFERENCE="$RUNNER_TEMP/i2p-java" \
-            -DI2PD_INTEROP_HYBRID=ON -DI2PD_OPENSSL_EXPECT=OpenSSL
-          cmake --build build-interop --target hybrid-peer --parallel 2
-          ctest --test-dir build-interop -j 1 -V -R '^interop-(reference|hybrid)$' \
+            -DI2PD_INTEROP_HYBRID=ON -DI2PD_INTEROP_SU3=ON -DI2PD_OPENSSL_EXPECT=OpenSSL
+          cmake --build build-interop --target hybrid-peer su3-peer --parallel 2
+          ulimit -c 0
+          umask 077
+          profile=$(mktemp -d "$RUNNER_TEMP/interop.XXXXXXXX")
+          trap 'rm -rf -- "$profile"' EXIT
+          export JAVA_TOOL_OPTIONS="-Djava.io.tmpdir=$profile"
+          ctest --test-dir build-interop -j 1 -V -R '^interop-(reference|hybrid|su3-P(256|384|521))$' \
             --no-tests=error --output-junit "$PWD/interop-ctest.xml"
       - name: Upload interop verdicts
         if: always()
