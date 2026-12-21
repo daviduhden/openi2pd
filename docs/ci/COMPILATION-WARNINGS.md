@@ -1650,3 +1650,14 @@ capture method and its field require API 30. Keep the existing secure
 window on API 29. Also address the tracker tier default formatting,
 the unused edit label and the count-dependent English piece label
 with a dashboard heading before the fraction. No Lint baseline change.
+
+### CW-A696-01
+
+CE-A696-02 is an exhaustive switch warning promoted to an error on
+the strict Linux matrix. Repair both missing cases in the fixture.
+Android emulator output about unmapping a protected range on
+50819346740/156840895082 is separate from the javac failure.
+
+The successful Clang 17 distribution job 50819341276/156837517571
+also emitted CW-A696-01. It reached 286 tests with eight initial
+capability skips and passed the eight-test follow-up.

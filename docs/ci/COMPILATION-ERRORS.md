@@ -2812,3 +2812,18 @@ At `193727aec74545662d3f61cc184ffb2317bab8e0`, Linux run 50812512245
 require a severity. The valid offline signature branch omitted it.
 Use false on success and reject one-argument literal calls in the
 i18n contract. Downstream tests did not execute in those jobs.
+
+### CE-A696-01 and CE-A696-02
+
+Revision a6964c16b2ba6df26e145f7a608e8887055a5aeb.
+
+* Android 50819346740, jobs 156840895082 and 156840895567.
+  RouterControlEndpoint.java:326 reused the enclosing callback name
+  as a lambda parameter. Changed the export result name in e5139e296.
+  A device job cannot run its tests after this compilation failure.
+* Linux OpenSSL 4.x 50819356689, Clang job 156837574368 and GCC
+  job 156837573706, also OpenSSL 3.x 50819350744/156837554179.
+  The DirectPath switch in test-artifact-storage.cpp:95 omitted
+  TrafficArchive. The later FamilyReference addition also requires
+  a case. 3d881c301 covers both fixed leaves with size boundaries,
+  retention on invalid writes and idempotent removal.

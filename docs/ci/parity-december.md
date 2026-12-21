@@ -133,3 +133,30 @@ complexity finding is addressed by 8a0e73987. Android lint on job
 a5f74e2e8. MSVC skipped the local I2PControl socket test. OpenBSD
 reran the four capability tests. The runner Landlock ABI warning
 remains relevant to the effective restrictions.
+
+## Batch 6
+
+Revision `193727aec74545662d3f61cc184ffb2317bab8e0`
+
+| Workflow | Run | Conclusion | Exceptions by job |
+|---|---|---|---|
+| Agent Knowledge Validation | [50812506016](https://github.com/daviduhden/openi2pd/actions/runs/50812506016) | success | None |
+| Linux | [50812512245](https://github.com/daviduhden/openi2pd/actions/runs/50812512245) | failure | 156813971137 gcc-13 and system OpenSSL 3.0 failure, 156813971234 Install components and consumer package failure, 156813971356 clang-17 and system OpenSSL 3.0 failure |
+| Windows | [50812518361](https://github.com/daviduhden/openi2pd/actions/runs/50812518361) | failure | 156824817483 Windows MSVC build and tests failure, 156825816823 Windows MSYS2 Clang64 build and tests failure |
+| Android | [50812524168](https://github.com/daviduhden/openi2pd/actions/runs/50812524168) | success | 156825715668 Sign Android production APK skipped |
+| Linux OpenSSL 3.x | [50812529725](https://github.com/daviduhden/openi2pd/actions/runs/50812529725) | failure | 156814547671 Linux (gcc, OpenSSL 3.x) failure, 156814548199 Linux (clang, OpenSSL 3.x) failure |
+| Linux OpenSSL 4.x | [50812535407](https://github.com/daviduhden/openi2pd/actions/runs/50812535407) | failure | 156815949278 Linux (clang, OpenSSL 4.x) failure, 156815950106 Linux (gcc, OpenSSL 4.x) failure |
+| Packaging and service validation | [50812541493](https://github.com/daviduhden/openi2pd/actions/runs/50812541493) | failure | 156814078528 Debian packages failure |
+| Instrumented OpenSSL TSan diagnostic | [50812547005](https://github.com/daviduhden/openi2pd/actions/runs/50812547005) | success | None |
+| Release preparation | [50812552233](https://github.com/daviduhden/openi2pd/actions/runs/50812552233) | success | None |
+| Security | [50812557455](https://github.com/daviduhden/openi2pd/actions/runs/50812557455) | success | None |
+| OpenBSD | [50812562704](https://github.com/daviduhden/openi2pd/actions/runs/50812562704) | failure | 156818946935 OpenBSD 8.0 build and tests failure |
+| Validation | [50813339662](https://github.com/daviduhden/openi2pd/actions/runs/50813339662) | failure | 156836584310 Sanitizers (tsan) failure, 156836584884 Sanitizers (asan-ubsan) failure, 156836585182 Agent Skills static contract failure, 156836585451 Sanitizers (ubsan) failure |
+
+CE-1937-01 affected both distribution toolchains, the Linux install
+consumer, both OpenSSL branches, Debian, OpenBSD, both Windows builds
+and all sanitizer builds. The missing install, debug symbol and MSVC
+Testing artifacts followed the build stop. The static validation job
+also caught TF-2105-01. Android's reports contain 234 host tests and
+66 API 29 tests without failures, errors or skips. Lint reported no
+issues. This evidence predates the later Android export and archive.
