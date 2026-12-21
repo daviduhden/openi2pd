@@ -134,7 +134,7 @@ name                | Stable tunnel name used by the TUI/Android start/stop verb
 enable              | Start the tunnel when the router starts. (default: true)
 startOnLoad         | Alias for `enable`.
 filterDefinition    | Java-compatible access filter: `default=allow|deny;explicit allow|deny <b32|*.*.*.*|*>;file allow|deny <absolute-path>;record allow|deny <threshold>`. First match wins; a denied SYN is rejected before it reaches the acceptor. `record` counters are memory-only.
-limitAction         | Wire action for a refused peer: `drop` (silence, default for filter denials) or `reset` (one signed RESET). Unknown values fall back to drop for filter denials and reset for streaming limits.
+limitAction         | Use `drop` for silence, `reset` for one signed RESET or `http` on HTTP server tunnels for an overload reply. Unknown or absent values select silence for filter denials and RESET for streaming limits.
 targetForPort.<port>| Route an accepted stream whose local port is `<port>` to a different target `host:port` (up to 16 mappings). Ports 443/22 without a mapping are reset, so an HTTP tunnel never forwards TLS to the plaintext target by mistake.
 spoofedHost.<port>  | `Host:` header override for that local port (falls back to `hostoverride`).
 defaultacceptor     | Allow this tunnel to take the destination-wide (port 0) acceptor. Off by default; a port-specific tunnel must not receive traffic for other ports.
@@ -149,6 +149,14 @@ destination         | The I2P destination /hostname.
 datagramversion     | UDPClient tunnels only! Sets the I2P datagram protocol version (1-3). (default: 3)
 
 So, given the example above, if you connected to 127.0.0.1:6668 on localhost, i2pd would tunnel that connection to irc.ilita.i2p.
+
+With `limitAction=http`, an HTTP server tunnel may answer a signed
+connection attempt refused by the Streaming limits with a single
+signed SYN+CLOSE containing HTTP 429 and `Retry-After: 60`. This
+reveals service availability. It never opens a backend connection.
+Filter denials, ports 22 and 443, recently closed IDs and attempts
+beyond eight per minute per streaming listener remain silent. The
+budget is shared across peers. Custom response bodies are unsupported.
 
 Server/generic tunnels
 ----------------------

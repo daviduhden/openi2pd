@@ -38,7 +38,7 @@ namespace stream
 		// must not make GetFlags()/GetOptionSize() read stale pool memory.
 		bool ValidatePacket (const Packet * packet)
 		{
-			if (!packet || packet->len < 22) return false;
+			if (!packet || packet->len < 22 || packet->len > MAX_PACKET_SIZE) return false;
 			size_t numNacks = packet->buf[16];
 			if (packet->len < 22 + numNacks * 4) return false;
 			size_t optionsOffset = 17 + numNacks * 4 + 3; // option size field
@@ -128,12 +128,13 @@ namespace stream
 		const size_t optionOffset = optionData - packet->buf;
 		const size_t optionSize = packet->GetOptionSize ();
 		if (optionOffset > packet->len || optionSize > packet->len - optionOffset || !optionSize) return std::nullopt;
-		// The FROM identity is the first option of a SYN (streaming spec
-		// order, same assumption ProcessOptions validates before using it).
+		// DELAY precedes FROM, including on an initial SYN.
+		const size_t skip = packet->GetFlags () & PACKET_FLAG_DELAY_REQUESTED ? 2 : 0;
+		if (optionSize <= skip) return std::nullopt;
 		// The signature is verified later by the normal path; a forged
 		// identity only makes its sender choose its own admission outcome.
 		i2p::data::IdentityEx identity;
-		if (!identity.FromBuffer (optionData, optionSize)) return std::nullopt;
+		if (!identity.FromBuffer (optionData + skip, optionSize - skip)) return std::nullopt;
 		return identity.GetIdentHash ();
 	}
 
@@ -701,7 +702,7 @@ namespace stream
 		}
 	}
 
-	bool Stream::ProcessOptions (uint16_t flags, Packet * packet)
+	bool Stream::ProcessOptions (uint16_t flags, Packet * packet, bool rejecting)
 	{
 		const uint8_t * optionData = packet->GetOptionData ();
 		size_t optionOffset = optionData - packet->buf;
@@ -725,7 +726,7 @@ namespace stream
 			uint16_t delayRequested = bufbe16toh (optionData);
 			if (!delayRequested) // 0 requests an immediate ack
 				immediateAckRequested = true;
-			else if (!m_IsAckSendScheduled)
+			else if (!rejecting && !m_IsAckSendScheduled)
 			{
 				if (delayRequested < m_RTT)
 				{
@@ -931,7 +932,7 @@ namespace stream
 				LogPrint (eLogError, "Streaming: Signature too big, ", signatureLen, " bytes");
 				return false;
 			}
-			if (!verified) // packet was not verified through session
+			if (!verified || rejecting) // require a signed SYN for HTTP replies
 			{
 				if (!m_TransientVerifier && !m_RemoteIdentity)
 				{
@@ -975,7 +976,7 @@ namespace stream
 			LogPrint (eLogError, "Streaming: Missing signature, sSID=", m_SendStreamID, ", rSID=", m_RecvStreamID);
 			return false;
 		}
-		if (immediateAckRequested)
+		if (!rejecting && immediateAckRequested)
 		{
 			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 			if (m_LastACKSendTime != ts) // preventing multiple acks when reading m_SavedPackets
@@ -2042,7 +2043,7 @@ namespace stream
 			return false;
 	}
 
-	void Stream::SendPackets (const std::list<Packet *> & packets)
+	void Stream::SendPackets (const std::list<Packet *> & packets, std::optional<uint16_t> replyPort)
 	{
 		// the local destination is a reference and it can be gone already: a
 		// handler queued before the destination was stopped runs after it
@@ -2141,7 +2142,7 @@ namespace stream
 			for (const auto & it : packets)
 			{
 				auto msg = m_RoutingSession->WrapSingleMessage (m_LocalDestination.CreateDataMessage (
-					it->GetBuffer (), it->GetLength (), m_Port, !m_RoutingSession->IsRatchets (), it->IsSYN ()));
+					it->GetBuffer (), it->GetLength (), m_Port, !m_RoutingSession->IsRatchets (), it->IsSYN (), replyPort));
 				if (!msg)
 				{
 					LogPrint (eLogWarning, "Streaming: Failed to wrap outbound packet");
@@ -2910,10 +2911,89 @@ namespace stream
 		return action;
 	}
 
-	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason)
+	void StreamingDestination::SetHTTPRejectionPredicate (HTTPRejectionPredicate allow)
+	{
+		auto policy = allow ? std::make_shared<const HTTPRejectionPredicate> (std::move (allow)) : nullptr;
+		std::lock_guard lock (m_AcceptorMutex);
+		m_HTTPRejection.swap (policy);
+	}
+
+	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejection (Stream & stream, Packet & syn,
+		uint16_t port, const HTTPRejectionPredicate & allow)
+	{
+		if (!allow || port == 443 || port == 22 || !ValidatePacket (&syn) || syn.offset ||
+			!syn.IsSYN () || syn.GetSeqn () || syn.GetSendStreamID () || !syn.GetReceiveStreamID ()) return nullptr;
+		const auto flags = syn.GetFlags ();
+		if ((flags & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET | PACKET_FLAG_ECHO))
+			|| !(flags & PACKET_FLAG_FROM_INCLUDED) || !(flags & PACKET_FLAG_SIGNATURE_INCLUDED)) return nullptr;
+		if (syn.GetNACKCount () == 8 && memcmp (syn.GetNACKs (), m_Owner->GetIdentHash (), 32)) return nullptr;
+		// No ACK timer, SYNACK, stream registry or upstream accept.
+		stream.m_Status = eStreamStatusReset;
+		stream.m_SendStreamID = syn.GetReceiveStreamID ();
+		if (!stream.ProcessOptions (flags, &syn, true) || !stream.m_RemoteIdentity
+			|| !allow (stream.m_RemoteIdentity->GetIdentHash (), port)) return nullptr;
+
+		constexpr std::string_view response = "HTTP/1.1 429 Too Many Requests\r\n"
+			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n";
+		const auto & keys = m_Owner->GetPrivateKeys ();
+		const auto identity = m_Owner->GetIdentity ();
+		const auto identityLen = identity->GetFullLen ();
+		const auto signatureLen = keys.GetSignatureLen ();
+		const auto & offline = keys.GetOfflineSignature ();
+		const size_t available = MAX_PACKET_SIZE - 22 - response.size ();
+		if (!stream.m_RecvStreamID || !signatureLen || identityLen > available
+			|| offline.size () > available - identityLen || signatureLen > available - identityLen - offline.size ())
+			return nullptr;
+		auto reply = std::make_unique<Packet> ();
+		auto * buf = reply->buf;
+		std::memset (buf, 0, 22);
+		htobe32buf (buf, stream.m_SendStreamID);
+		htobe32buf (buf + 4, stream.m_RecvStreamID);
+		uint16_t replyFlags = PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_CLOSE
+			| PACKET_FLAG_FROM_INCLUDED | PACKET_FLAG_SIGNATURE_INCLUDED;
+		if (keys.IsOfflineSignature ()) replyFlags |= PACKET_FLAG_OFFLINE_SIGNATURE;
+		htobe16buf (buf + 18, replyFlags);
+		const auto options = identityLen + offline.size () + signatureLen;
+		htobe16buf (buf + 20, static_cast<uint16_t> (options));
+		if (identity->ToBuffer (buf + 22, identityLen) != identityLen) return nullptr;
+		if (!offline.empty ()) std::memcpy (buf + 22 + identityLen, offline.data (), offline.size ());
+		auto * signature = buf + 22 + options - signatureLen;
+		std::memset (signature, 0, signatureLen);
+		std::memcpy (buf + 22 + options, response.data (), response.size ());
+		reply->len = 22 + options + response.size ();
+		if (!keys.SignVerified ({ buf, reply->len }, { signature, signatureLen })) return nullptr;
+		return reply;
+	}
+
+	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
+		const HTTPRejectionPredicate & allow)
+	{
+		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+		return BuildHTTPRejection (*stream, syn, port, allow);
+	}
+
+	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason, bool overload)
 	{
 		std::unique_ptr<Packet> pending (packet);
 		LogSynRejection (reason, receiveStreamID);
+		std::shared_ptr<const HTTPRejectionPredicate> policy;
+		{
+			std::lock_guard lock (m_AcceptorMutex);
+			policy = m_HTTPRejection;
+		}
+		if (policy)
+		{
+			if (!overload || !m_HTTPBudget.Charge (HTTPRejectionBudget::Clock::now ())) return;
+			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+			stream->SetPorts (m_LastFromPort, m_LastToPort);
+			if (auto reply = BuildHTTPRejection (*stream, *packet, m_LastToPort, *policy))
+			{
+				RememberRecentlyClosed (receiveStreamID);
+				stream->SendPackets ({ reply.get () }, m_LastToPort);
+			}
+			stream->Terminate (false);
+			return;
+		}
 		if (m_RejectionAction.load () == StreamAdmission::eDrop)
 		{
 			// `limitAction=drop`: the peer gets no answer at all, so the SYN is
@@ -3286,7 +3366,7 @@ namespace stream
 				case SynAdmission::eRecentlyClosed:
 					// A retransmitted SYN must not resurrect a connection that is
 					// already gone (Java ConnectionManager._recentlyClosed).
-					RejectSyn (pending.release (), receiveStreamID, "recently closed"); // consumes the packet
+					RejectSyn (pending.release (), receiveStreamID, "recently closed", false); // consumes the packet
 					return;
 				case SynAdmission::eOverLimit:
 					RejectSyn (pending.release (), receiveStreamID, "concurrent stream limit");
@@ -3803,7 +3883,8 @@ namespace stream
 	}
 
 	std::shared_ptr<I2NPMessage> StreamingDestination::CreateDataMessage (
-		const uint8_t * payload, size_t len, uint16_t toPort, bool checksum, bool gzip)
+		const uint8_t * payload, size_t len, uint16_t toPort, bool checksum, bool gzip,
+		std::optional<uint16_t> replyPort)
 	{
 		size_t size;
 		auto msg = (len <= STREAMING_MTU_RATCHETS) ? m_I2NPMsgsPool.AcquireShared () : NewI2NPMessage ();
@@ -3819,7 +3900,7 @@ namespace stream
 		if (size)
 		{
 			htobe32buf (msg->GetPayload (), static_cast<uint32_t> (size)); // length
-			htobe16buf (buf + 4, m_LocalPort); // source port
+			htobe16buf (buf + 4, replyPort.value_or (m_LocalPort)); // source port
 			htobe16buf (buf + 6, toPort); // destination port
 			buf[9] = i2p::client::PROTOCOL_TYPE_STREAMING; // streaming protocol
 			msg->len += size;

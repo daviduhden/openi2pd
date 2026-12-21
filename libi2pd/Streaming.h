@@ -20,6 +20,7 @@
 #include <condition_variable>
 #include <cstring>
 #include <string>
+#include <string_view>
 #include <unordered_map>
 #include <set>
 #include <vector>
@@ -267,6 +268,29 @@ namespace stream
 	// by the normal authentication path, never by the admission policy).
 	std::optional<i2p::data::IdentHash> ExtractSynPeerIdentity (const Packet * packet);
 
+	/// Bound verification and reply signing per streaming port.
+	/// Use only on the owning destination service thread.
+	class HTTPRejectionBudget
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		bool Charge (Clock::time_point now)
+		{
+			if (now >= m_Next)
+			{
+				m_Next = now + std::chrono::minutes (1);
+				m_Remaining = 8;
+			}
+			if (!m_Remaining) return false;
+			--m_Remaining;
+			return true;
+		}
+
+	private:
+		Clock::time_point m_Next = Clock::time_point::min ();
+		unsigned m_Remaining = 0;
+	};
+
 	class Stream;
 
 	// Shared state for the blocking StreamingDestination::AcceptStream
@@ -420,7 +444,8 @@ namespace stream
 		// Consumes the packet even when preparation or transport throws.
 		// Undelivered control handlers own it independently of the pool.
 		bool SendPacket (std::unique_ptr<Packet> packet);
-		void SendPackets (const std::list<Packet *> & packets);
+		friend class StreamingDestination;
+		void SendPackets (const std::list<Packet *> & packets, std::optional<uint16_t> replyPort = std::nullopt);
 		void SendUpdatedLeaseSet ();
 
 		// These operations consume their packet on every exit. Saved nodes
@@ -449,7 +474,7 @@ namespace stream
 		friend struct StreamPacketOwnershipTestAccess;
 		friend struct StreamingDestinationPacketTestAccess;
 		void ProcessPacket (Packet * packet);
-		bool ProcessOptions (uint16_t flags, Packet * packet);
+		bool ProcessOptions (uint16_t flags, Packet * packet, bool rejecting = false);
 		void ProcessAck (Packet * packet);
 		size_t ConcatenatePackets (uint8_t * buf, size_t len);
 
@@ -603,7 +628,12 @@ namespace stream
 		void SetAdmissionPredicate (const AdmissionPredicate & predicate);
 		void ResetAdmissionPredicate ();
 		bool IsAdmissionPredicateSet () const;
-		// Action for a SYN refused by a limit or by the access filter. Java
+		/// Optional HTTP overload responder. The immutable callback
+		/// validates peer and port after SYN authentication. Clearing
+		/// it disables HTTP for subsequent attempts.
+		using HTTPRejectionPredicate = std::function<bool (const i2p::data::IdentHash &, uint16_t)>;
+		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow);
+		// Fallback action for a refused SYN. Java
 		// i2ptunnel's `limitAction` selects `drop` (silence) or `reset` (one
 		// signed RESET); the default keeps the historical RESET.
 		void SetRejectionAction (StreamAdmission action) { m_RejectionAction.store (action); }
@@ -635,7 +665,8 @@ namespace stream
 		void HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from);
 		std::shared_ptr<I2NPMessage> CreateDataMessage (
-			const uint8_t * payload, size_t len, uint16_t toPort, bool checksum = true, bool gzip = false);
+			const uint8_t * payload, size_t len, uint16_t toPort, bool checksum = true, bool gzip = false,
+			std::optional<uint16_t> replyPort = std::nullopt);
 
 		Packet * NewPacket () { return m_PacketsPool.Acquire (); }
 		void DeletePacket (Packet * p) { return m_PacketsPool.Release (p); }
@@ -693,9 +724,11 @@ namespace stream
 		void RememberRecentlyClosed (uint32_t receiveStreamID);
 		void ClearRecentlyClosed ();
 		void LogSynRejection (const char * reason, uint32_t receiveStreamID);
-		// Consumes a SYN refused by a limit: drops it silently or answers
-		// with one signed RESET according to m_RejectionAction.
-		void RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason);
+		// Consume a refused SYN once. HTTP policy handles overload
+		// only. The remaining modes are silence and signed RESET.
+		void RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason, bool overload = true);
+		std::unique_ptr<Packet> BuildHTTPRejection (Stream & stream, Packet & syn, uint16_t port,
+			const HTTPRejectionPredicate & allow);
 		// Copies the installed predicate out of the registration lock and
 		// invokes it. Returns eAllow when no predicate is installed.
 		StreamAdmission EvaluateAdmission (const i2p::data::IdentHash & peer) const;
@@ -725,6 +758,8 @@ namespace stream
 		};
 		Acceptor m_Acceptor;
 		std::shared_ptr<const AdmissionPredicate> m_AdmissionPredicate;
+		std::shared_ptr<const HTTPRejectionPredicate> m_HTTPRejection;
+		HTTPRejectionBudget m_HTTPBudget;
 		std::atomic<StreamAdmission> m_RejectionAction { StreamAdmission::eReset };
 		std::vector<AcceptorRegistration> m_ArmedAcceptors; // back() is the newest
 		std::shared_ptr<const PongHandler> m_PongHandler;
@@ -785,6 +820,10 @@ namespace stream
 		// Builds (and counts) the one-shot RESET a rejected SYN receives
 		// without requiring a signed SYN packet.
 		bool BuildRejectionResetForTesting (uint32_t receiveStreamID);
+		/// Borrow a SYN and return the signed one-shot response
+		/// without network delivery or stream registration.
+		std::unique_ptr<Packet> BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
+			const HTTPRejectionPredicate & allow);
 		// Runs the installed admission predicate exactly as the SYN path
 		// does.
 		StreamAdmission EvaluateAdmissionForTesting (const i2p::data::IdentHash & peer) const

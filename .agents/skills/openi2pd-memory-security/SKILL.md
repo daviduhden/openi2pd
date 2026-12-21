@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+For HTTP streaming overload, inspect the detached SYN consumer before
+the normal accept path. Charge the per-port attempt budget before
+signature verification. Require a signed FROM, account for DELAY before
+FROM, skip ACK scheduling and consult the live tunnel generation and
+filter after authentication. Check the return port on wildcard listeners,
+the signed SYN+CLOSE and silence for repeats, denied peers and 22/443.
+Keep arbitrary operator-supplied response payloads out of this path.
+
 For server-tunnel TLS, trace the configured target before DNS resolution
 through each TCP, HTTP and IRC connection factory. Bind verification to
 that target, including per-port mappings. Keep HTTP header overrides out

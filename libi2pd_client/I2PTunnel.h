@@ -318,7 +318,10 @@ namespace client
 		// is created; `limitAction=reset` answers a denial with a signed
 		// RESET, anything else (the default) keeps the peer in silence.
 		void SetAccessFilter (std::shared_ptr<const FilterDefinition> definition, std::string_view limitAction);
+		/// Configure before Start. Only HTTP tunnels may opt in
+		/// to overload replies. Filter denials remain separate.
 		void SetLimitAction (std::string_view limitAction);
+		bool UsesHTTPRejection () const { return m_HTTPRejection; }
 		// Wire action used for a refused SYN (`limitAction`). Filter denials
 		// default to a silent drop; `limitAction=reset` opts into a signed
 		// RESET.
@@ -357,6 +360,7 @@ namespace client
 		void DetachAcceptor (); // called before the tunnels are read again on reload
 
 	protected:
+		virtual bool SupportsHTTPRejection () const { return false; }
 		virtual void HandleAccept (std::shared_ptr<i2p::stream::Stream> stream);
 		void Connect (std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target);
 		virtual std::shared_ptr<I2PTunnelConnection> CreateI2PConnection (
@@ -398,6 +402,7 @@ namespace client
 		std::shared_ptr<TunnelAccessFilter> m_AccessFilter;
 		TunnelAccessRejectAction m_AccessRejectAction;
 		bool m_LimitActionConfigured;
+		bool m_HTTPRejection = false;
 		I2PServerTunnelTargetMap m_Targets;
 		mutable std::mutex m_TargetsMutex;
 		std::map<uint16_t, boost::asio::ip::tcp::endpoint> m_ResolvedTargets;
@@ -504,6 +509,7 @@ namespace client
 		const I2PServerTunnelHTTPPolicy & GetPolicy () const { return *m_Policy; }
 
 	protected:
+		bool SupportsHTTPRejection () const override { return true; }
 		std::shared_ptr<I2PTunnelConnection> CreateI2PConnection (
 			std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target) override;
 

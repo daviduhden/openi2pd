@@ -14,6 +14,10 @@
  */
 
 #include <cassert>
+#include <chrono>
+#include <cstring>
+#include <string_view>
+#include <vector>
 #include <cstdint>
 #include <memory>
 
@@ -45,11 +49,60 @@ struct Fixture
 		portDestination = std::make_shared<StreamingDestination> (owner, 5555);
 	}
 };
+
+void TestHTTPResponse (Fixture & fixture)
+{
+	using namespace i2p::stream;
+	HTTPRejectionBudget budget;
+	const auto start = HTTPRejectionBudget::Clock::now ();
+	for (int i = 0; i < 8; ++i) assert (budget.Charge (start));
+	assert (!budget.Charge (start + std::chrono::seconds (59)));
+	assert (budget.Charge (start + std::chrono::seconds (60)));
+
+	const auto & keys = fixture.owner->GetPrivateKeys ();
+	const auto id = keys.GetPublic ();
+	const auto signature = keys.GetSignatureLen ();
+	Packet syn;
+	const auto size = id->GetFullLen ();
+	syn.len = 24 + size + signature;
+	assert (syn.len <= sizeof (syn.buf));
+	std::memset (syn.buf, 0, syn.len);
+	htobe32buf (syn.buf + 4, 321);
+	htobe16buf (syn.buf + 18, PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_FROM_INCLUDED
+		| PACKET_FLAG_DELAY_REQUESTED | PACKET_FLAG_SIGNATURE_INCLUDED);
+	htobe16buf (syn.buf + 20, static_cast<uint16_t> (syn.len - 22));
+	assert (id->ToBuffer (syn.buf + 24, size) == size);
+	assert (keys.SignVerified ({ syn.buf, syn.len }, { syn.buf + 24 + size, signature }));
+	assert (ExtractSynPeerIdentity (&syn) == id->GetIdentHash ());
+	auto & destination = *fixture.defaultDestination;
+	auto allow = [] (const auto &, uint16_t) { return true; };
+	auto deny = [] (const auto &, uint16_t) { return false; };
+	assert (!destination.BuildHTTPRejectionForTesting (syn, 443, allow));
+	assert (!destination.BuildHTTPRejectionForTesting (syn, 22, allow));
+	assert (!destination.BuildHTTPRejectionForTesting (syn, 80, deny));
+	auto response = destination.BuildHTTPRejectionForTesting (syn, 80, allow);
+	assert (response && response->IsSYN () && (response->GetFlags () & PACKET_FLAG_CLOSE));
+	assert (response->GetSendStreamID () == 321 && response->GetReceiveStreamID ());
+	assert (!response->GetSeqn () && !response->GetAckThrough ());
+	const auto * payload = response->GetPayload ();
+	std::string_view text (reinterpret_cast<const char *> (payload),
+		response->len - static_cast<size_t> (payload - response->buf));
+	assert (text.starts_with ("HTTP/1.1 429 ") && text.find ("Retry-After: 60\r\n") != text.npos);
+	auto * field = response->buf + 22 + size;
+	assert (field + signature == payload);
+	std::vector<uint8_t> saved (field, field + signature);
+	std::memset (field, 0, signature);
+	assert (id->Verify (response->buf, response->len, saved.data ()));
+	syn.buf[syn.len - 1] ^= 1;
+	assert (!destination.BuildHTTPRejectionForTesting (syn, 80, allow));
+	assert (!destination.GetNumStreams ());
+}
 } // namespace
 
 int main ()
 {
 	Fixture fixture;
+	TestHTTPResponse (fixture);
 	auto & defaultDestination = *fixture.defaultDestination;
 	auto & portDestination = *fixture.portDestination;
 	assert (defaultDestination.GetLocalPort () == 0);

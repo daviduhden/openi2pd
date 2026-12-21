@@ -304,6 +304,15 @@ int main ()
 		assert (tunnel->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eReset);
 		tunnel->SetLimitAction ("drop");
 		assert (tunnel->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
+		tunnel->SetLimitAction ("http");
+		assert (!tunnel->UsesHTTPRejection ());
+		auto http = std::make_shared<i2p::client::I2PServerTunnelHTTP> (
+			"http-limit", "127.0.0.1", 8080, fixture.destination, "example.i2p", 80);
+		http->SetAccessFilter (denyAll, "http");
+		assert (http->UsesHTTPRejection ());
+		assert (http->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
+		http->SetLimitAction ("reset");
+		assert (!http->UsesHTTPRejection ());
 		tunnel->SetLimitAction ("bogus"); // unsupported value falls back
 		assert (tunnel->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
 	}

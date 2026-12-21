@@ -832,12 +832,16 @@ namespace client
 			// stopping it cannot disable another tunnel that shares the
 			// destination.
 			m_PortDestination->SetAcceptor (nullptr);
+			m_PortDestination->SetHTTPRejectionPredicate ({});
 			m_PortDestination->ResetAdmissionPredicate ();
+			m_PortDestination->SetRejectionAction (i2p::stream::StreamAdmission::eReset);
 		}
 		if (m_DefaultAcceptorDestination)
 		{
 			m_DefaultAcceptorDestination->SetAcceptor (nullptr);
+			m_DefaultAcceptorDestination->SetHTTPRejectionPredicate ({});
 			m_DefaultAcceptorDestination->ResetAdmissionPredicate ();
+			m_DefaultAcceptorDestination->SetRejectionAction (i2p::stream::StreamAdmission::eReset);
 			m_DefaultAcceptorDestination = nullptr;
 		}
 		m_HasAcceptor = false;
@@ -1056,6 +1060,7 @@ namespace client
 
 	void I2PServerTunnel::SetLimitAction (std::string_view limitAction)
 	{
+		m_HTTPRejection = limitAction == "http" && SupportsHTTPRejection ();
 		if (limitAction.empty ())
 		{
 			// Filter denials are silent by default; streaming limits keep the
@@ -1067,7 +1072,7 @@ namespace client
 		m_LimitActionConfigured = true;
 		if (limitAction == "reset")
 			m_AccessRejectAction = TunnelAccessRejectAction::eReset;
-		else if (limitAction == "drop")
+		else if (limitAction == "drop" || m_HTTPRejection)
 			m_AccessRejectAction = TunnelAccessRejectAction::eDrop;
 		else
 		{
@@ -1208,11 +1213,31 @@ namespace client
 	void I2PServerTunnel::InstallAdmissionPolicy (
 		const std::shared_ptr<i2p::stream::StreamingDestination> & destination)
 	{
-		if (!destination || !m_AccessFilter) return;
+		if (!destination) return;
 		auto filter = m_AccessFilter;
 		const auto filterAction = m_AccessRejectAction == TunnelAccessRejectAction::eReset
 			? i2p::stream::StreamAdmission::eReset
 			: i2p::stream::StreamAdmission::eDrop;
+		destination->SetRejectionAction (m_LimitActionConfigured ? filterAction : i2p::stream::StreamAdmission::eReset);
+		if (m_HTTPRejection)
+		{
+			std::weak_ptr<I2PServerTunnel> weak = std::static_pointer_cast<I2PServerTunnel> (shared_from_this ());
+			destination->SetHTTPRejectionPredicate ([weak, generation = m_Generation.load (), filter]
+				(const i2p::data::IdentHash & peer, uint16_t)
+				{
+					auto tunnel = weak.lock ();
+					if (!tunnel || !tunnel->IsRunning () || tunnel->m_Generation.load () != generation) return false;
+					if (filter) return filter->Evaluate (peer, i2p::util::GetSecondsSinceEpoch ()).allow;
+					return !tunnel->m_IsAccessList || tunnel->m_AccessList.count (peer) != 0;
+				});
+		}
+		else
+			destination->SetHTTPRejectionPredicate ({});
+		if (!filter)
+		{
+			destination->ResetAdmissionPredicate ();
+			return;
+		}
 		destination->SetAdmissionPredicate (
 			[filter, filterAction] (const i2p::data::IdentHash & peer, uint16_t) -> i2p::stream::StreamAdmission
 			{
@@ -1221,7 +1246,6 @@ namespace client
 				auto decision = filter->Evaluate (peer, i2p::util::GetSecondsSinceEpoch ());
 				return decision.allow ? i2p::stream::StreamAdmission::eAllow : filterAction;
 			});
-		if (m_LimitActionConfigured) destination->SetRejectionAction (filterAction);
 	}
 
 	// Server-side admission of one accepted I2P stream. The filter
