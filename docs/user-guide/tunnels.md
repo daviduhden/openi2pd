@@ -292,8 +292,15 @@ one canonical lowercase destination hash ending in `.b32.i2p`. The
 first explicit match wins. A missing default permits other peers.
 
 The importer accepts up to 256 explicit rules, 0 to 256 attempts and
-1 to 86,400 seconds. Zero and one both deny every attempt. It refuses
-file references and recorders. No peer history is written to disk.
+1 to 86,400 seconds. Zero and one both deny every attempt.
+One rule may use the fixed list, for example
+`filterDefinition=java-v1:deny default;3/5 file tunnel-filter.b32`.
+Place one canonical destination hash with the suffix per line in
+the private data-directory file (16 KiB maximum). Blank lines and
+lines starting with # are ignored. Supply at least one entry.
+The reload preview includes the expanded rules. Invalid data
+rejects the reload before replacement. Arbitrary paths and recorders
+are unavailable in java-v1. No peer history is written to disk.
 Up to 4,096 timed histories are retained per filter. When full, new
 timed peers are denied until space expires. The authenticated SYN
 is checked before updating the counter and again on admission.

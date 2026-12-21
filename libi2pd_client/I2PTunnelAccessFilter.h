@@ -107,7 +107,10 @@ namespace client
 		static std::shared_ptr<const FilterDefinition> AllowAll ();
 		static std::shared_ptr<const FilterDefinition> DenyAll ();
 
-		/// Imported definitions never delegate files or recorders.
+		/// Expand the fixed list into explicit rules before computing
+		/// a section digest. Failure leaves the input unchanged.
+		static bool ImportList (std::string & definition, std::string_view contents);
+		/// Runtime Java definitions never read files or run recorders.
 		bool IsJavaV1 () const { return m_JavaV1; }
 		Interval DefaultInterval () const { return m_DefaultInterval; }
 		bool IsDefaultAllow () const { return m_DefaultAllow; }

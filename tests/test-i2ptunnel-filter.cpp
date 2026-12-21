@@ -71,6 +71,14 @@ int main ()
 
 	{
 		const auto target = allowed.ToBase32 () + ".b32.i2p";
+		std::string rule = "java-v1:deny default;3/5 file tunnel-filter.b32";
+		const auto original = rule;
+		assert (!FilterDefinition::ImportList (rule, target + "\ninvalid\n"));
+		assert (!FilterDefinition::ImportList (rule, "# no entries\n"));
+		assert (!FilterDefinition::ImportList (rule, std::string (16385, 'x')));
+		assert (rule == original);
+		assert (FilterDefinition::ImportList (rule, "# list\n" + target + "\n"));
+		assert (rule == "java-v1:deny default;3/5 explicit " + target);
 		std::string error;
 		auto definition = FilterDefinition::Parse ("java-v1:deny default;3/5 explicit " + target
 			+ ";allow explicit " + target, error);

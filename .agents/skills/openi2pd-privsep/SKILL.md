@@ -625,3 +625,8 @@ prefixed leaves with exactly 32 lowercase hex digits and the respective
 reject replacing a retained identity. Exercise the dedicated writer
 failure path without direct fallback. A profile tombstone is a bounded
 replacement, never a request to unlink a key.
+
+Review Java interval list imports against private input class 16.
+Expand the fixed leaf before the preview digest and reuse those
+explicit rules on apply. Keep the native path grammar separate.
+A malformed later entry must invalidate the entire candidate.

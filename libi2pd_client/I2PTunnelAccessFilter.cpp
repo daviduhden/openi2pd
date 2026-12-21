@@ -243,6 +243,38 @@ namespace client
 		return FilterDefinition::FromAccessList (destinations);
 	}
 
+	bool FilterDefinition::ImportList (std::string & definition, std::string_view contents)
+	{
+		constexpr std::string_view marker = " file tunnel-filter.b32";
+		if (!definition.starts_with ("java-v1:") || definition.size () > MAX_DEFINITION_LENGTH
+			|| contents.empty () || contents.size () > 16384 || contents.find ('\0') != contents.npos) return false;
+		const auto end = definition.find (marker);
+		if (end == definition.npos || end < 8) return false;
+		const auto previous = definition.find_last_of (";\n", end);
+		const auto begin = previous == definition.npos ? 8 : previous + 1;
+		const auto action = Trim (std::string_view (definition).substr (begin, end - begin));
+		if (action.empty () || action.size () > 16 || action.find_first_of (" \t") != action.npos) return false;
+		std::string expanded = definition.substr (0, begin);
+		size_t count = 0;
+		while (!contents.empty ())
+		{
+			const auto split = contents.find ('\n');
+			const auto line = Trim (contents.substr (0, split));
+			contents.remove_prefix (split == contents.npos ? contents.size () : split + 1);
+			if (line.empty () || line.front () == '#') continue;
+			if (line.size () != 60 || !line.ends_with (".b32.i2p")
+				|| line.substr (0, 52).find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") != line.npos
+				|| ++count > MAX_ELEMENTS) return false;
+			if (count > 1) expanded += ';';
+			expanded.append (action).append (" explicit ").append (line);
+		}
+		expanded.append (definition, end + marker.size ());
+		std::string error;
+		if (!count || !Parse (expanded, error)) return false;
+		definition.swap (expanded);
+		return true;
+	}
+
 	std::shared_ptr<const FilterDefinition> FilterDefinition::ParseJavaV1 (std::string_view text, std::string & error)
 	{
 		auto result = std::make_shared<FilterDefinition> ();

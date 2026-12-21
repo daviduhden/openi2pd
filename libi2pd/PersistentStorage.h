@@ -111,6 +111,7 @@ inline constexpr size_t ROUTER_CACHE_LIMIT = 4096;
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
 	if (name == "lease-access") return { 1, 512 };
+	if (name == "tunnel-filter.b32") return { 16, 16384 };
 	if (name == "managed-server-ports") return { 2, 1024 };
 	if (IsManagedLeaf (StorageArtifact::TunnelProfile, name)) return { 3, 1024 };
 	if (IsManagedLeaf (StorageArtifact::TunnelIdentity, name)) return { 4, 4096 };

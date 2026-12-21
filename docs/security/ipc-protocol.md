@@ -522,6 +522,7 @@ Direct mode keeps the original filenames and contents.
 | 13 | `family/<local-family-name>.key` | 16,384 |
 | 14 | `ri-<hash>` | 4,096 |
 | 15 | `pp-<hash>` | 16,384 |
+| 16 | `tunnel-filter.b32` | 16,384 |
 
 Read class numbers are independent of write kinds. The worker checks
 the entire selector against the requested class. The family class

@@ -1556,6 +1556,29 @@ namespace client
 		return sections;
 	}
 
+	namespace
+	{
+		// Import once per reload. The expanded bytes are part of
+		// both the preview digest and the applied section snapshot.
+		bool ExpandTunnelFilter (boost::property_tree::ptree & section,
+			std::optional<std::string> & list, size_t & budget)
+		{
+			auto filter = section.get_optional<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION);
+			if (!filter || !filter->starts_with ("java-v1:")
+				|| filter->find (" file tunnel-filter.b32") == filter->npos) return true;
+			if (!list)
+				list = ReadPrivateLeaf ("tunnel-filter.b32", 16384,
+					[] (std::string_view input) { return std::string (input); });
+			const auto before = filter->size ();
+			if (!FilterDefinition::ImportList (*filter, *list)) return false;
+			const auto growth = filter->size () > before ? filter->size () - before : 0;
+			if (growth > budget) return false;
+			budget -= growth;
+			section.put (I2P_SERVER_TUNNEL_FILTER_DEFINITION, *filter);
+			return true;
+		}
+	}
+
 	// Validate the full reload input before touching any service.
 	bool ClientContext::ReadTunnels (bool reload, bool preview, int32_t expected)
 	{
@@ -1609,6 +1632,7 @@ namespace client
 			// then discover a syntax error or read another file version.
 			if (sources.size () > 256) return false;
 			std::vector<boost::property_tree::ptree> snapshot (sources.size ());
+			std::optional<std::string> list;
 			size_t budget = 4 * 1024 * 1024;
 			try
 			{
@@ -1623,8 +1647,9 @@ namespace client
 					budget -= bytes.size ();
 					std::istringstream text (std::move (bytes));
 					boost::property_tree::read_ini (text, snapshot[i]);
-					for (const auto & section : snapshot[i])
+					for (auto & section : snapshot[i])
 					{
+						if (!ExpandTunnelFilter (section.second, list, budget)) return false;
 						const auto filter = section.second.get_optional<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION);
 						std::string error;
 						if (filter && (filter->empty () || !FilterDefinition::Parse (*filter, error))) return false;
@@ -1773,6 +1798,17 @@ namespace client
 				eLogWarning, "Clients: ", tunConf, " read section by section, ", numSections, " section(s) accepted");
 		}
 
+		std::optional<std::string> list;
+		size_t budget = 4 * 1024 * 1024;
+		for (auto & section : pt)
+		{
+			try
+			{
+				if (ExpandTunnelFilter (section.second, list, budget)) continue;
+			}
+			catch (const std::exception &) { }
+			throw std::runtime_error ("Tunnel filter import rejected");
+		}
 		ApplyTunnelSections (tunConf, pt, numClientTunnels, numServerTunnels);
 	}
 
