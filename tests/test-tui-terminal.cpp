@@ -352,6 +352,14 @@ int main ()
 	for (const auto invalid : { "", "RBPTLCR", "PP", "X", "0T", "U", "TP R" })
 		assert (!layout.Set (invalid) && layout.Order () == "TPR");
 	assert (layout.Set ("0") && layout.Order () == "RBPTLC");
+	assert (HostsFilename ("hosts.txt"));
+	assert (HostsFilename ("hosts-export_v1.txt"));
+	assert (HostsFilename (std::string (96, 'x') + ".txt"));
+	assert (!HostsFilename (std::string (97, 'x') + ".txt"));
+	assert (!HostsFilename (std::string ("x\0y.txt", 7)));
+	for (const auto name : { ".txt", "..", "a/hosts.txt", "a\\hosts.txt", "a:x.txt", "Com1.txt",
+		"LPT9.txt", "NUL.txt", "prn.txt", "aux.txt", "con.txt", ".hidden.txt", "a .txt" })
+		assert (!HostsFilename (name));
 	TestColorFgbgParsing ();
 	TestKeys ();
 	TestAttributes ();

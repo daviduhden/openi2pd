@@ -25,6 +25,22 @@ namespace tui
 {
 	namespace terminal
 	{
+		/// Limit exchange to one local filename. Windows devices
+		/// retain their special meaning even with a .txt suffix.
+		inline bool HostsFilename (std::string_view name)
+		{
+			if (name.size () < 5 || name.size () > 100 || !name.ends_with (".txt")) return false;
+			name.remove_suffix (4);
+			if (name.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789_-") != name.npos)
+				return false;
+			std::string stem (name);
+			for (auto & c : stem)
+				if (c >= 'A' && c <= 'Z') c = static_cast<char> (c + ('a' - 'A'));
+			return stem != "con" && stem != "nul" && stem != "aux" && stem != "prn"
+				&& !(stem.size () == 4 && (stem.starts_with ("com") || stem.starts_with ("lpt"))
+					&& stem.back () >= '0' && stem.back () <= '9');
+		}
+
 		/*
 		 * Terminal-column policy for UTF-8 text.
 		 *

@@ -101,6 +101,12 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Hosts import and export prompts localize only the review labels,
+  counts and confirmation hints. Preserve the a/f/u source tokens,
+  wildcard and file extension, and keep ticket values and document
+  paths out of translation lookups. Test an empty selection as well
+  as repeated names, dropped entries and missing identities.
+
 - The torrent discovery warning precedes import of a bare
   infohash. Keep the 32/40 ASCII digits unchanged and separate
   from translated prose. In Android the hash is a positional

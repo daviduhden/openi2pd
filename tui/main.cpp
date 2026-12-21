@@ -40,9 +40,13 @@
 #include <wchar.h>
 
 #ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
 #include <signal.h>
 #else
 #include <windows.h>
+#include <sddl.h>
 #endif
 
 #include "I18N.h"
@@ -204,6 +208,7 @@ enum class PromptKind
 	PlanField,
 	ConfirmPlan,
 	Share,
+	HostsInput, HostsFilter, HostsAlternatives, HostsConfirm, HostsOutput,
 	AddressReview,
 	AddressNote,
 	AddressChoices,
@@ -1763,6 +1768,12 @@ private:
 	std::vector<AddressReviewItem> m_Reviews;
 	size_t m_ReviewIndex = 0;
 	std::string m_ReviewPreview;
+	std::string m_HostsTicket, m_HostsFilter;
+	int m_HostsBytes = 0;
+	bool m_HostsExport = false;
+	bool PreviewHosts (const std::string & input, bool exporting);
+	bool SaveHosts (const std::string & name);
+	void DropHosts ();
 	void ReviewAddresses (std::string name);
 	void PromptReview ();
 	void AskAddressReplace (std::string name, std::string destination);
@@ -3338,6 +3349,173 @@ void App::BeginSharePrompt ()
 	BeginPrompt (PromptKind::Share, "share ratio percent 0-100: ");
 }
 
+using terminal::HostsFilename;
+#ifdef _WIN32
+// Explicit user SID and a protected DACL prevent inherited access.
+HANDLE OpenHostsFile (const std::string & name, bool save)
+{
+	const std::wstring path (name.begin (), name.end ());
+	if (!save)
+		return CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+			FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	HANDLE token = nullptr;
+	if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token)) return INVALID_HANDLE_VALUE;
+	alignas (TOKEN_USER) std::array<BYTE, sizeof (TOKEN_USER) + SECURITY_MAX_SID_SIZE> storage {};
+	DWORD used = 0;
+	const auto fetched = GetTokenInformation (token, TokenUser, storage.data (), static_cast<DWORD> (storage.size ()), &used);
+	CloseHandle (token);
+	if (!fetched) return INVALID_HANDLE_VALUE;
+	LPWSTR sid = nullptr;
+	if (!ConvertSidToStringSidW (reinterpret_cast<TOKEN_USER *> (storage.data ())->User.Sid, &sid))
+		return INVALID_HANDLE_VALUE;
+	std::array<wchar_t, 512> policy {};
+	const auto length = std::swprintf (policy.data (), policy.size (), L"O:%lsD:P(A;;FA;;;%ls)", sid, sid);
+	LocalFree (sid);
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	if (length <= 0 || !ConvertStringSecurityDescriptorToSecurityDescriptorW (
+		policy.data (), SDDL_REVISION_1, &descriptor, nullptr)) return INVALID_HANDLE_VALUE;
+	SECURITY_ATTRIBUTES attributes { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+	auto handle = CreateFileW (path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, &attributes, CREATE_NEW,
+		FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	LocalFree (descriptor);
+	return handle;
+}
+#endif
+
+// Reads require a regular, single-link file with the exact announced
+// size. A failed exclusive export may leave a private partial file.
+// Never unlink a path that may already identify a different file.
+bool HostsFile (const std::string & name, std::string & data, bool save)
+{
+	if (!HostsFilename (name) || (save && (data.empty () || data.size () > 1048576))) return false;
+	if (!save) data.reserve (262144);
+#ifdef _WIN32
+	auto handle = OpenHostsFile (name, save);
+	if (handle == INVALID_HANDLE_VALUE) return false;
+	BY_HANDLE_FILE_INFORMATION info {};
+	bool ok = GetFileType (handle) == FILE_TYPE_DISK && GetFileInformationByHandle (handle, &info)
+		&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+		&& info.nNumberOfLinks == 1 && !info.nFileSizeHigh;
+	DWORD count = 0;
+	if (ok && save)
+	{
+		DWORD flags = 0;
+		ok = !info.nFileSizeLow && GetVolumeInformationByHandleW (handle, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)
+			&& (flags & FILE_PERSISTENT_ACLS)
+			&& WriteFile (handle, data.data (), static_cast<DWORD> (data.size ()), &count, nullptr)
+			&& count == data.size () && FlushFileBuffers (handle);
+	}
+	else if (ok)
+	{
+		ok = info.nFileSizeLow && info.nFileSizeLow <= 262144;
+		if (ok)
+		{
+			data.resize (info.nFileSizeLow);
+			ok = ReadFile (handle, data.data (), info.nFileSizeLow, &count, nullptr) && count == data.size ();
+		}
+	}
+	return CloseHandle (handle) && ok;
+#else
+	const int flags = O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+	const int fd = save ? ::open (name.c_str (), flags | O_WRONLY | O_CREAT | O_EXCL, 0600)
+		: ::open (name.c_str (), flags | O_RDONLY);
+	if (fd < 0) return false;
+	struct stat info {};
+	bool ok = !::fstat (fd, &info) && S_ISREG (info.st_mode) && info.st_nlink == 1;
+	if (save) ok = ok && !info.st_size && !(info.st_mode & 0077);
+	else if (ok)
+	{
+		ok = info.st_size > 0 && info.st_size <= 262144;
+		if (ok) data.resize (static_cast<size_t> (info.st_size));
+	}
+	for (size_t pos = 0; ok && pos < data.size ();)
+	{
+		const auto amount = save ? ::write (fd, data.data () + pos, data.size () - pos)
+			: ::read (fd, data.data () + pos, data.size () - pos);
+		if (amount <= 0) ok = false;
+		else pos += static_cast<size_t> (amount);
+	}
+	char extra;
+	if (ok) ok = save ? ::fsync (fd) == 0 : ::read (fd, &extra, 1) == 0;
+	return ::close (fd) == 0 && ok;
+#endif
+}
+
+void App::DropHosts ()
+{
+	auto id = std::exchange (m_HostsTicket, std::string {});
+	std::string ignored;
+	if (m_Connected && !id.empty ()) Request ("HOSTS-CANCEL " + id, ignored, false);
+}
+
+bool App::PreviewHosts (const std::string & input, bool exporting)
+{
+	DropHosts ();
+	std::string payload;
+	m_HostsExport = exporting;
+	if (exporting)
+	{
+		if (!i2p::tui::ParseRequest ("I2PDTUI/1 " + input) || !Request (input, payload, false)) return false;
+	}
+	else
+	{
+		std::string data;
+		if (!HostsFile (input, data, false) || !Request ("HOSTS-BEGIN " + std::to_string (data.size ()), payload, false))
+			return false;
+		auto id = MapValue (ParseFieldMap (payload), "ticket");
+		if (!i2p::tui::HostsTicket (id)) return false;
+		m_HostsTicket = id;
+		const auto deadline = std::chrono::steady_clock::now () + 20s;
+		for (size_t pos = 0; pos < data.size (); pos += 448)
+		{
+			const auto part = std::string_view (data).substr (pos, 448);
+			if (g_Stop || std::chrono::steady_clock::now () >= deadline ||
+				!Request ("HOSTS-PART " + id + " " + std::to_string (pos) + " " + i2p::tui::EncodeHostsPart (part),
+					payload, false)) return false;
+			const auto reply = ParseFieldMap (payload);
+			if (ToInt (MapValue (reply, "bytes"), -1) != static_cast<int> (pos + part.size ())
+				|| (MapValue (reply, "ticket") == id) == (pos + part.size () == data.size ())) return false;
+		}
+	}
+	const auto fields = ParseFieldMap (payload);
+	const auto & id = MapValue (fields, "ticket");
+	if (!i2p::tui::HostsTicket (id)) return false;
+	m_HostsTicket = id;
+	m_HostsBytes = ToInt (MapValue (fields, "bytes"), -1);
+	const auto records = ToInt (MapValue (fields, "records"), -1);
+	if (records < 0 || records > 2048 || m_HostsBytes < 0 || m_HostsBytes > 1048576) return false;
+	m_ReviewPreview = exporting
+		? i2p::i18n::tr ("Public entries: %d. Missing: %d. Private entries and notes excluded.",
+			records, ToInt (MapValue (fields, "missing")))
+		: i2p::i18n::tr ("New: %d. Duplicates: %d. Conflicts: %d. Blocked: %d. Last new entry wins. Existing names stay unchanged.",
+			records, ToInt (MapValue (fields, "duplicates")), ToInt (MapValue (fields, "conflicts")),
+			ToInt (MapValue (fields, "blocked")));
+	if (!records)
+	{
+		DropHosts ();
+		SetStatus (m_ReviewPreview, false);
+	}
+	else BeginPrompt (PromptKind::HostsConfirm, "Confirm hosts.txt transfer? [y/N] ");
+	return true;
+}
+
+bool App::SaveHosts (const std::string & name)
+{
+	if (!HostsFilename (name) || m_HostsBytes <= 0 || m_HostsBytes > 1048576) return false;
+	const auto deadline = std::chrono::steady_clock::now () + 20s;
+	std::string data, page;
+	data.reserve (static_cast<size_t> (m_HostsBytes));
+	for (int pos = 0; pos < m_HostsBytes; pos += 4096)
+	{
+		if (g_Stop || std::chrono::steady_clock::now () >= deadline ||
+			!Request ("HOSTS-READ " + m_HostsTicket + " " + std::to_string (pos), page, false)
+			|| page.size () != static_cast<size_t> (std::min (4096, m_HostsBytes - pos))) return false;
+		data += page;
+	}
+	m_HostsTicket.clear ();
+	return data.ends_with ('\n') && HostsFile (name, data, true);
+}
+
 void App::ReviewAddresses (std::string name)
 {
 	m_Reviews.clear ();
@@ -4212,6 +4390,56 @@ void App::CommitPrompt ()
 		m_ReviewPreview.clear ();
 		if (token.empty () || command.empty ()) SetStatus ("Invalid note (maximum 255 UTF-8 bytes)", true);
 		else SendAdminCommand (command + token);
+		return;
+	}
+	if (kind == PromptKind::HostsFilter)
+	{
+		if (input.size () < 3 || input[1] != ' ' || input.find (' ', 2) != input.npos
+			|| !i2p::tui::ParseRequest ("I2PDTUI/1 HOSTS-EXPORT " + input.substr (0, 1) + " primary " + input.substr (2)))
+		{
+			SetStatus ("Invalid export filter", true);
+			return;
+		}
+		m_HostsFilter = input;
+		BeginPrompt (PromptKind::HostsAlternatives, "Include alternative destinations? [y/N] ");
+		return;
+	}
+	if (kind == PromptKind::HostsInput || kind == PromptKind::HostsAlternatives || kind == PromptKind::HostsOutput)
+	{
+		bool ok = false;
+		if (kind == PromptKind::HostsInput) ok = PreviewHosts (input, false);
+		else if (kind == PromptKind::HostsOutput)
+		{
+			ok = SaveHosts (input);
+			if (ok) SetStatus ("Export saved", false);
+		}
+		else if (m_HostsFilter.size () >= 3)
+		{
+			const auto filter = std::exchange (m_HostsFilter, std::string {});
+			ok = PreviewHosts ("HOSTS-EXPORT " + filter.substr (0, 1)
+				+ (IsAffirmative (input) ? " all " : " primary ") + filter.substr (2), true);
+		}
+		if (!ok)
+		{
+			DropHosts ();
+			SetStatus ("Transfer failed. Check filename, permissions and size.", true);
+		}
+		return;
+	}
+	if (kind == PromptKind::HostsConfirm)
+	{
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (!IsAffirmative (input) || m_HostsTicket.empty ()) CancelPrompt ();
+		else if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
+		{
+			DropHosts ();
+			SetStatus ("Terminal too small", true);
+		}
+		else if (m_HostsExport)
+			BeginPrompt (PromptKind::HostsOutput, "New .txt file here: ", "hosts-export.txt");
+		else SendAdminCommand ("ADMIN HOSTS-APPLY " + std::exchange (m_HostsTicket, std::string {}));
+		m_ReviewPreview.clear ();
 		return;
 	}
 	if (kind == PromptKind::AddressReview && m_ReviewIndex < m_Reviews.size ())
@@ -5152,6 +5380,8 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	DropHosts ();
+	m_HostsFilter.clear ();
 	m_PrivateChange.clear ();
 	m_PrivateRevision.clear ();
 	m_NoteCommand.clear ();
@@ -5453,7 +5683,8 @@ void App::DrawFooter (int height, int width)
 		line += i2p::i18n::tr (
 			" | / filter c clear l level L daemon level O reopen log | q quit, Tab/0-9 switch, ? help");
 	else if (m_Tab == Tab::Destinations)
-		line += std::string (i2p::i18n::tr (" | / search")) + std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
+		line += std::string (i2p::i18n::tr (" | / search")) + std::string (i2p::i18n::tr (" | I import E export"))
+			+ std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
 			" | a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help"));
 	else
 		line += i2p::i18n::tr (" | q quit, Tab/0-9 switch, r refresh, ? help");
@@ -6185,7 +6416,8 @@ void App::DrawConfig (int top, int height, int width)
 
 void App::DrawDestinations (int top, int height, int width)
 {
-	if (m_Prompt == PromptKind::PrivateConfirm || m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext || m_Prompt == PromptKind::AddressNote)
+	if (m_Prompt == PromptKind::HostsConfirm || m_Prompt == PromptKind::PrivateConfirm
+		|| m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext || m_Prompt == PromptKind::AddressNote)
 	{
 		auto preview = m_ReviewPreview;
 		if (m_Prompt == PromptKind::AddressNote) preview += "   " + SanitizeText (m_InputBuffer.View ());
@@ -8142,6 +8374,12 @@ void App::HandleKey (int key)
 	if (m_Tab == Tab::Destinations && key == '/')
 	{
 		BeginPrompt (PromptKind::BookPrefix, "p private, a all, f feed, u unknown + prefix: ", "a *");
+		return;
+	}
+	if (m_Tab == Tab::Destinations && (key == 'I' || key == 'E'))
+	{
+		if (key == 'I') BeginPrompt (PromptKind::HostsInput, "Local .txt file here: ", "hosts.txt");
+		else BeginPrompt (PromptKind::HostsFilter, "a all, f feeds, u other + prefix or *: ", "a *");
 		return;
 	}
 	if (m_Tab == Tab::Destinations && (key == 'p' || key == 'j'))
