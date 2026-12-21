@@ -15,6 +15,7 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <string>
 #include <string_view>
@@ -57,6 +58,27 @@ namespace client
 	class I2PServerTunnelHTTPPolicy;
 	class I2PServerTunnelTargetMap;
 
+	/// Incremental plaintext IRC parser for one direction of one
+	/// connection. Calls are serialized on the tunnel executor.
+	class IRCClientFilter
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		explicit IRCClientFilter (bool outbound) : m_Outbound (outbound) { }
+		~IRCClientFilter ();
+		/// Replace output with complete permitted lines. False
+		/// requires closing the connection and discarding output.
+		bool Feed (std::string_view input, std::string & output, Clock::time_point now);
+		/// An incomplete line has an absolute completion deadline.
+		bool Expired (Clock::time_point now) const;
+
+	private:
+		bool m_Outbound;
+		std::string m_Line;
+		Clock::time_point m_Started {}, m_Window {};
+		size_t m_Count = 0;
+	};
+
 	/// Bridges a local TCP socket and an I2P stream, optionally through
 	/// TLS. The service holds the handler while its reverse reference is
 	/// weak; Terminate closes its transports and removes the handler from
@@ -67,7 +89,7 @@ namespace client
 		I2PTunnelConnection (std::shared_ptr<I2PService> owner, std::shared_ptr<boost::asio::ip::tcp::socket> socket,
 			std::shared_ptr<const i2p::data::LeaseSet> leaseSet, uint16_t port = 0); // to I2P
 		I2PTunnelConnection (std::shared_ptr<I2PService> owner, std::shared_ptr<boost::asio::ip::tcp::socket> socket,
-			std::shared_ptr<i2p::stream::Stream> stream); // to I2P using simplified API
+			std::shared_ptr<i2p::stream::Stream> stream, bool filterIRC = false); // client
 		I2PTunnelConnection (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
 			const boost::asio::ip::tcp::endpoint & target,
 			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr); // from I2P
@@ -97,6 +119,17 @@ namespace client
 		uint8_t * GetStreamBuffer () { return m_StreamBuffer; };
 
 	private:
+		struct IRCSession
+		{
+			explicit IRCSession (boost::asio::io_context & service) : timer (service) { }
+			IRCClientFilter incoming { false }, outgoing { true };
+			std::string pendingWrite;
+			boost::asio::steady_timer timer;
+			using Clock = IRCClientFilter::Clock;
+			Clock::time_point writeStarted {}, expires = Clock::now () + std::chrono::hours (12);
+		};
+		std::unique_ptr<IRCSession> m_IRC;
+		void CheckIRCDeadline ();
 		void HandleConnect (const boost::system::error_code & ecode);
 		void HandleHandshake (const boost::system::error_code & ecode);
 		void HandleReceive (const boost::system::error_code & ecode, std::size_t bytes_transferred);
@@ -218,6 +251,9 @@ namespace client
 		I2PClientTunnel (const std::string & name, const std::string & destination, const std::string & address,
 			uint16_t port, std::shared_ptr<ClientDestination> localDestination, uint16_t destinationPort = 0);
 		~I2PClientTunnel () { }
+		/// Set only before publishing the listener.
+		void EnableIRCFilter () { m_FilterIRC = true; }
+		bool FiltersIRC () const { return m_FilterIRC; }
 
 		void Start () override;
 		void Stop () override;
@@ -236,6 +272,7 @@ namespace client
 
 	private:
 		std::string m_Name;
+		bool m_FilterIRC = false;
 		std::vector<std::string> m_Destinations;
 		std::vector<std::shared_ptr<const Address>> m_Addresses; // resolved lazily, same order
 		size_t m_NextAddress;

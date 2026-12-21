@@ -15,6 +15,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <initializer_list>
 #include <memory>
 #include <string>
@@ -100,6 +101,30 @@ struct Fixture
 int main ()
 {
 	using i2p::client::I2PServerTunnel;
+	{
+		using Filter = i2p::client::IRCClientFilter;
+		const auto now = Filter::Clock::time_point {};
+		std::string output;
+		Filter client (true), server (false);
+		assert (client.Feed ("USER local 127.0.", output, now) && output.empty ());
+		assert (client.Feed ("0.1 * :real\r\nPING 123 127.0.0.1\n", output, now));
+		assert (output == "USER i2p 0 * :I2P\r\nPING :123\r\n");
+		assert (client.Feed ("PONG :123\r\nWEBIRC x y z 127.0.0.1\n", output, now));
+		assert (output == "PONG :123\r\n");
+		assert (client.Feed ("PRIVMSG n :\001DC", output, now) && output.empty ());
+		assert (client.Feed ("C SEND x 1 2\001\r\nNOTICE n :dCc send x 1 2\n", output, now) && output.empty ());
+		assert (server.Feed (":peer PRIVMSG n :\001DCC CHAT\001\r\n:s PING :123\n", output, now));
+		assert (output == ":s PING :123\r\n");
+		assert (client.Feed ("PRIVMSG n :hello\r", output, now) && output.empty ());
+		assert (client.Feed ("\n", output, now) && output == "PRIVMSG n :hello\r\n");
+		assert (server.Feed ("PING", output, now));
+		assert (!server.Feed (" :123\n", output, now + std::chrono::seconds (30)));
+		Filter limit (true);
+		assert (!limit.Feed (std::string (512, 'x'), output, now));
+		Filter quota (true);
+		for (int i = 0; i < 240; ++i) assert (quota.Feed ("PING 1\n", output, now));
+		assert (!quota.Feed ("PING 1\n", output, now));
+	}
 	using i2p::client::I2PServiceHandler;
 	// An unstarted pipe has no completion retaining it. Releasing its
 	// last owner must close both endpoints without shared_from_this().
@@ -181,7 +206,10 @@ int main ()
 	// every live handler is torn down once and the set is emptied.
 	auto first = std::make_shared<CountingHandler> (tunnel);
 	auto second = std::make_shared<CountingHandler> (tunnel);
-	tunnel->AddHandler (first);
+	auto prior = std::make_shared<CountingHandler> (tunnel);
+	tunnel->AddHandler (prior);
+	assert (tunnel->ReplaceHandler (prior, first));
+	assert (!tunnel->ReplaceHandler (prior, second));
 	tunnel->AddHandler (second);
 	assert (tunnel->GetNumHandlers () == 2);
 	assert (tunnel->IsInUse ());
@@ -202,6 +230,7 @@ int main ()
 	tunnel->Start ();
 	assert (tunnel->IsRunning ());
 	assert (defaultDestination->IsAcceptorSet ());
+	assert (!tunnel->ReplaceHandler (first, prior));
 	tunnel->Start (); // idempotent enough: the acceptor is replaced, not lost
 	assert (tunnel->IsRunning ());
 	assert (defaultDestination->IsAcceptorSet ());

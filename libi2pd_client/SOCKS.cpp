@@ -25,7 +25,7 @@
 #include <atomic>
 #include <boost/algorithm/string/predicate.hpp>
 #include <openssl/crypto.h>
-#include <openssl/rand.h>
+#include "Random.h"
 #include "SOCKS.h"
 #include "SOCKSAddress.h"
 #include "Identity.h"
@@ -222,6 +222,7 @@ namespace proxy
 		// Local RFC 1929 credential, snapshotted from the acceptor at accept
 		// time.
 		SOCKSUserPassAuth m_Auth;
+		const bool m_FilterIRC;
 		std::array<char, SOCKS_AUTH_BUFFER_SIZE> m_authUser { };
 		std::array<char, SOCKS_AUTH_BUFFER_SIZE> m_authPassword { };
 		std::size_t m_authUserLen = 0;
@@ -260,6 +261,7 @@ namespace proxy
 			, m_UpstreamProxyAddress (upstreamAddr)
 			, m_UpstreamProxyPort (upstreamPort)
 			, m_Auth (std::static_pointer_cast<SOCKSServer> (parent)->GetAuth ())
+			, m_FilterIRC (std::static_pointer_cast<SOCKSServer> (parent)->FiltersIRC ())
 		{
 			m_address.ip = 0;
 			EnterState (GET_SOCKSV);
@@ -578,6 +580,12 @@ namespace proxy
 	// because it maps the name to a fake 255/8 address and opens nothing.
 	bool SOCKSHandler::ValidateSOCKSRequest ()
 	{
+		if (m_FilterIRC && (m_cmd != CMD_CONNECT || !m_port || m_addrtype != ADDR_DNS
+			|| !i2p::client::IsI2PHost (m_address.dns.GetString ())))
+		{
+			SocksRequestFailed (SOCKS5_CMD_UNSUP);
+			return false;
+		}
 		if (m_cmd != CMD_CONNECT && m_cmd != CMD_UDP && m_cmd != CMD_RESOLVE)
 		{
 			LogPrint (eLogError, "SOCKS: Unsupported command: ", m_cmd);
@@ -934,13 +942,15 @@ namespace proxy
 			if (m_state == READY)
 			{
 				m_HandshakeTimer.cancel ();
-				if (GetServer ()->HasResolvedAddresses ())
+				const auto listener = GetServer ();
+				if (!listener) return Terminate ();
+				if (!m_FilterIRC && listener->HasResolvedAddresses ())
 				{
 					std::string resolved;
 					if (m_addrtype == ADDR_IPV4)
 					{
 						if ((m_address.ip & 0xFF000000) == 0xFF000000) // 255.x.x.x
-							resolved = GetServer ()->GetResolvedAddress (boost::asio::ip::address_v4 (m_address.ip));
+							resolved = listener->GetResolvedAddress (boost::asio::ip::address_v4 (m_address.ip));
 					}
 					else if (m_addrtype == ADDR_DNS)
 					{
@@ -951,7 +961,7 @@ namespace proxy
 							boost::system::error_code addrEcode;
 							auto addr = boost::asio::ip::make_address (m_address.dns.GetString (), addrEcode);
 							if (!addrEcode && addr.is_v4 ())
-								resolved = GetServer ()->GetResolvedAddress (addr.to_v4 ());
+								resolved = listener->GetResolvedAddress (addr.to_v4 ());
 						}
 					}
 					if (!resolved.empty ())
@@ -1050,7 +1060,7 @@ namespace proxy
 					default:;
 					}
 				}
-				else if (m_UseUpstreamProxy)
+				else if (!m_FilterIRC && m_UseUpstreamProxy)
 					// forward it to upstream proxy
 					ForwardSOCKS ();
 				else
@@ -1074,18 +1084,19 @@ namespace proxy
 		{
 			if (m_cmd == CMD_CONNECT)
 			{
-				if (Kill ()) return;
-				if (m_sock && m_sock->is_open ())
+				auto owner = GetOwner ();
+				if (owner && m_sock && m_sock->is_open ())
 				{
-					LogPrint (eLogInfo, "SOCKS: New I2PTunnel connection");
-					auto owner = GetOwner ();
-					if (!owner)
+					if (Kill ()) return;
+					auto connection = std::make_shared<i2p::client::I2PTunnelConnection> (
+						owner, m_sock, m_stream, m_FilterIRC);
+					if (!owner->ReplaceHandler (shared_from_this (), connection))
 					{
-						Terminate ();
+						i2p::client::I2PServiceHandler * handler = connection.get ();
+						handler->Terminate ();
+						Done (shared_from_this ());
 						return;
 					}
-					auto connection = std::make_shared<i2p::client::I2PTunnelConnection> (owner, m_sock, m_stream);
-					owner->AddHandler (connection);
 					connection->I2PConnect (m_remaining_data, m_remaining_data_len);
 					Done (shared_from_this ());
 				}
@@ -1330,20 +1341,9 @@ namespace proxy
 		m_UseUpstreamProxy = false;
 		if (outAddress.length () > 0 && outEnable) SetUpstreamProxy (outAddress, outPort);
 
-		// The torsocks fake-IP key is per process: two runs of the same
-		// destination name do not share an address, so a stale client cache
-		// cannot point at a different destination after a restart. If the
-		// CSPRNG is unavailable the mapping falls back to a time-derived key;
-		// that weakens only the unpredictability of a routing hint, never a
-		// credential or a signature.
-		std::array<uint8_t, 16> resolveKey { };
-		if (RAND_bytes (resolveKey.data (), static_cast<int> (resolveKey.size ())) != 1)
-		{
-			LogPrint (eLogCritical, "SOCKS: CSPRNG unavailable for the RESOLVE cache key");
-			const auto seed = static_cast<uint64_t> (std::chrono::steady_clock::now ().time_since_epoch ().count ());
-			socks_detail::StoreLe64 (seed, resolveKey.data ());
-			socks_detail::StoreLe64 (seed ^ 0x9e3779b97f4a7c15ULL, resolveKey.data () + 8);
-		}
+		// Abort listener creation if the routing key cannot be drawn.
+		std::array<uint8_t, 16> resolveKey {};
+		i2p::crypto::FillRandomBytes (resolveKey);
 		m_ResolveCache.SetKey (resolveKey);
 
 		// Local SOCKS5 authentication. Keys (see libi2pd/Config.cpp):

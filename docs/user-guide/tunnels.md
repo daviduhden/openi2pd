@@ -65,9 +65,24 @@ Type          | Description
 ------------- | --------------------------------------
 client        | Client tunnel to remote I2P destination (TCP)
 socks         | Custom Socks proxy service to use I2P with
+ircclient     | Filtered plaintext IRC client using a TCP tunnel destination
+socksirc      | Filtered plaintext IRC via SOCKS CONNECT to I2P host names
 httpproxy     | Custom HTTP proxy service to use I2P with
 udpclient     | Forwards local UDP endpoint to remote I2P destination
 torrents      | BitTorrent over I2P tunnel with optional loopback JSON-RPC
+
+For plaintext IRC use `type = ircclient` with the usual client fields or
+`type = socksirc` with SOCKS listener settings. Keep the listener on loopback.
+SOCKS IRC requires a named I2P destination and a nonzero port. It disables
+outproxies, resolution hints and UDP. Both profiles replace USER identity
+fields, strip the second PING argument, and suppress CTCP, DCC, tagged
+messages, PASS and unsupported commands. A client may need to disable
+extensions. Only complete lines up to 510 bytes of text are forwarded.
+A partial line or pending local write times out after about 30 seconds.
+Connections close after 12 hours or above 240 outgoing or 4096 incoming
+lines per minute. Text you type and nicknames can still identify you.
+These profiles do not support end-to-end TLS. A generic tunnel carrying
+encrypted IRC cannot filter its contents.
 
 **Server Tunnels**
 

@@ -430,14 +430,14 @@ namespace client
 				info.localEndpoint = FormatTcpEndpoint (acceptor->GetLocalEndpoint ());
 			if (auto * tunnel = dynamic_cast<I2PClientTunnel *> (service.get ()))
 			{
-				info.kind = "client";
+				info.kind = tunnel->FiltersIRC () ? "ircclient" : "client";
 				info.target = JoinDestinations (tunnel->GetDestinations ());
 				info.destination = info.target;
 			}
 			else if (dynamic_cast<i2p::proxy::HTTPProxy *> (service.get ()))
 				info.kind = "httpproxy";
-			else if (dynamic_cast<i2p::proxy::SOCKSProxy *> (service.get ()))
-				info.kind = "socksproxy";
+			else if (auto * socks = dynamic_cast<i2p::proxy::SOCKSProxy *> (service.get ()))
+				info.kind = socks->FiltersIRC () ? "socksirc" : "socksproxy";
 			else
 				info.kind = "client";
 			services.push_back (std::move (info));
@@ -1173,13 +1173,15 @@ namespace client
 						"; the section is skipped");
 					return false;
 				};
-				if (type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_SOCKS
+				const bool ircClient = type == I2P_TUNNELS_SECTION_TYPE_IRCCLIENT;
+				const bool socksIRC = type == I2P_TUNNELS_SECTION_TYPE_SOCKSIRC;
+				if (ircClient || socksIRC || type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_SOCKS
 					|| type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS || type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
 					|| type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 				{
 					// mandatory params
 					std::string dest;
-					if (type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
+					if (ircClient || type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 						dest = section.second.get<std::string> (I2P_CLIENT_TUNNEL_DESTINATION);
 					uint16_t port = section.second.get<uint16_t> (I2P_CLIENT_TUNNEL_PORT);
 					// optional params
@@ -1306,12 +1308,18 @@ namespace client
 					{
 						boost::asio::ip::tcp::endpoint clientEndpoint;
 						std::shared_ptr<I2PService> clientTunnel;
-						if (type == I2P_TUNNELS_SECTION_TYPE_SOCKS)
+						if (socksIRC || type == I2P_TUNNELS_SECTION_TYPE_SOCKS)
 						{
 							// socks proxy
 							std::string outproxy = section.second.get ("outproxy", "");
+							if (socksIRC && !outproxy.empty ())
+							{
+								LogPrint (eLogError, "Clients: SOCKS IRC does not allow an outproxy");
+								continue;
+							}
 							auto tun = std::make_shared<i2p::proxy::SOCKSProxy> (
 								name, address, port, !outproxy.empty (), outproxy, destinationPort, localDestination);
+							if (socksIRC) tun->EnableIRCFilter ();
 							if (section.second.get<bool> ("auth.enabled", false))
 								tun->SetAuth (section.second.get<std::string> ("auth.username", ""),
 									section.second.get<std::string> ("auth.password", ""));
@@ -1343,6 +1351,7 @@ namespace client
 							// tcp client
 							auto tun = std::make_shared<I2PClientTunnel> (
 								name, dest, address, port, localDestination, destinationPort);
+							if (ircClient) tun->EnableIRCFilter ();
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();
 
@@ -1396,7 +1405,24 @@ namespace client
 						}
 						else if (existing)
 						{
-							// TODO: update
+							// A filter change needs a fresh listener. Never
+							// reactivate a generic bridge as filtered IRC.
+							const auto oldClient = std::dynamic_pointer_cast<I2PClientTunnel> (existing);
+							const auto oldSocks = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (existing);
+							if (ircClient != (oldClient && oldClient->FiltersIRC ())
+								|| socksIRC != (oldSocks && oldSocks->FiltersIRC ()))
+							{
+								existing->Stop ();
+								{
+									std::lock_guard lock (m_ProxyMutex);
+									auto found = m_ClientTunnels.find (clientEndpoint);
+									if (found == m_ClientTunnels.end () || found->second != existing) continue;
+									found->second = clientTunnel;
+									clientTunnel->isUpdated = true;
+								}
+								if (enable) clientTunnel->Start ();
+								continue;
+							}
 							if (!enable && existing->IsRunning ())
 							{
 								LogPrint (eLogInfo, "Clients: stopping disabled I2P client tunnel ", name);

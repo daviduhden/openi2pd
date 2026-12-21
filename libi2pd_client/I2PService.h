@@ -57,6 +57,18 @@ namespace client
 			std::unique_lock<std::mutex> l (m_HandlersMutex);
 			m_Handlers.insert (conn);
 		}
+		/// Transfer a live registration under the same barrier as
+		/// ClearHandlers. The caller retains both owners and closes
+		/// the successor on failure. A restart cannot revive an
+		/// already detached handoff.
+		bool ReplaceHandler (std::shared_ptr<I2PServiceHandler> prior, std::shared_ptr<I2PServiceHandler> next)
+		{
+			std::lock_guard lock (m_HandlersMutex);
+			if (!next || !m_Running.load () || !m_Handlers.contains (prior)) return false;
+			if (!m_Handlers.insert (next).second) return false;
+			m_Handlers.erase (prior);
+			return true;
+		}
 		inline void RemoveHandler (std::shared_ptr<I2PServiceHandler> conn)
 		{
 			std::unique_lock<std::mutex> l (m_HandlersMutex);

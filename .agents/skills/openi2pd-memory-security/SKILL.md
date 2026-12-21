@@ -116,6 +116,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For direct and SOCKS client handoffs, require the original handler
+registration under the ClearHandlers mutex before activating a bridge.
+Test replacement after stop and restart. Keep initial listener admission
+and socket operation serialization separate from replacement authority.
+The audit matrix records both IRC parser paths.
+
 For multi-destination names, trace immutable primary swaps through
 subscription merges, jump links, delayed resolver replies and file
 retirement. A secondary identity still owns a reference. Load the

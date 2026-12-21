@@ -34,6 +34,130 @@ namespace i2p
 namespace client
 {
 
+	IRCClientFilter::~IRCClientFilter ()
+	{
+		if (!m_Line.empty ()) OPENSSL_cleanse (m_Line.data (), m_Line.size ());
+	}
+
+	bool IRCClientFilter::Expired (Clock::time_point now) const
+	{
+		return !m_Line.empty () && now - m_Started >= std::chrono::seconds (30);
+	}
+
+	namespace
+	{
+		// Closed grammar for automated client commands. Free text
+		// remains user-controlled. Tags, CTCP and DCC stay disabled.
+		void FilterIRCLine (std::string_view line, bool outbound, std::string & output)
+		{
+			if (line.empty () || line.starts_with (' ') || line.starts_with ('@')) return;
+			for (unsigned char ch : line)
+				if (ch < 32 || ch == 127) return;
+			auto text = line;
+			auto take = [&text] ()
+			{
+				auto token = text.substr (0, text.find (' '));
+				text.remove_prefix (token.size ());
+				while (text.starts_with (' ')) text.remove_prefix (1);
+				return token;
+			};
+			if (line.starts_with (':'))
+			{
+				if (outbound || take ().size () <= 1) return;
+			}
+			const auto verb = take ();
+			if (verb.empty ()) return;
+			auto is = [verb] (std::string_view name) { return boost::iequals (verb, name); };
+			if (is ("NOTICE") || is ("PRIVMSG"))
+			{
+				if (take ().empty ()) return;
+				while (text.starts_with (':') || text.starts_with (' ')) text.remove_prefix (1);
+				if (text.empty () || boost::iequals (text.substr (0, 3), "DCC")) return;
+			}
+			else if (outbound)
+			{
+				if (is ("USER"))
+				{
+					output.append ("USER i2p 0 * :I2P\r\n");
+					return;
+				}
+				if (is ("PING") || is ("PONG"))
+				{
+					auto nonce = take ();
+					if (nonce.starts_with (':')) nonce.remove_prefix (1);
+					if (nonce.empty () || nonce.size () > 64
+						|| nonce.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-_")
+							!= nonce.npos) return;
+					output.append (is ("PING") ? "PING :" : "PONG :").append (nonce).append ("\r\n");
+					return;
+				}
+				if (is ("QUIT"))
+				{
+					output.append ("QUIT\r\n");
+					return;
+				}
+				if (!(is ("NICK") || is ("JOIN") || is ("PART") || is ("MODE") || is ("CAP")
+					|| is ("WHO") || is ("WHOIS") || is ("LIST") || is ("NAMES") || is ("TOPIC")
+					|| is ("AWAY") || is ("INVITE") || is ("KICK") || is ("ISON"))) return;
+			}
+			else if (!(is ("PING") || is ("PONG") || is ("JOIN") || is ("PART") || is ("MODE")
+				|| is ("QUIT") || is ("CAP") || is ("NICK") || is ("KICK") || is ("TOPIC") || is ("INVITE")
+				|| is ("ERROR") || (verb.size () == 3 && verb.find_first_not_of ("0123456789") == verb.npos)))
+				return;
+			output.append (line).append ("\r\n");
+		}
+	}
+
+	bool IRCClientFilter::Feed (std::string_view input, std::string & output, Clock::time_point now)
+	{
+		output.clear ();
+		if (Expired (now) || input.size () > I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE) return false;
+		if (!m_Count || now - m_Window >= std::chrono::minutes (1))
+		{
+			m_Window = now;
+			m_Count = 0;
+		}
+		if (m_Line.capacity () < 512) m_Line.reserve (512);
+		for (char ch : input)
+		{
+			if (m_Line.empty ()) m_Started = now;
+			if (ch == '\n')
+			{
+				if (++m_Count > (m_Outbound ? 240u : 4096u)) return false;
+				auto line = std::string_view (m_Line);
+				if (line.ends_with ('\r')) line.remove_suffix (1);
+				if (line.size () > 510) return false;
+				FilterIRCLine (line, m_Outbound, output);
+				if (!m_Line.empty ()) OPENSSL_cleanse (m_Line.data (), m_Line.size ());
+				m_Line.clear ();
+			}
+			else
+			{
+				if (m_Line.size () >= 511 || m_Line.ends_with ('\r') || ch == '\0') return false;
+				m_Line.push_back (ch);
+			}
+		}
+		return true;
+	}
+
+	void I2PTunnelConnection::CheckIRCDeadline ()
+	{
+		if (m_Closed || !m_IRC) return;
+		const auto now = IRCClientFilter::Clock::now ();
+		if (m_IRC->incoming.Expired (now) || m_IRC->outgoing.Expired (now) || now >= m_IRC->expires
+			|| (!m_IRC->pendingWrite.empty () && now - m_IRC->writeStarted >= std::chrono::seconds (30)))
+		{
+			Terminate ();
+			return;
+		}
+		m_IRC->timer.expires_after (std::chrono::seconds (1));
+		m_IRC->timer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
+		{
+			if (!ec)
+				if (auto self = weak.lock ()) self->CheckIRCDeadline ();
+		});
+	}
+
 	/* set standard socket options */
 	static void I2PTunnelSetSocketOptions (std::shared_ptr<boost::asio::ip::tcp::socket> socket)
 	{
@@ -56,8 +180,10 @@ namespace client
 	}
 
 	I2PTunnelConnection::I2PTunnelConnection (std::shared_ptr<I2PService> owner,
-		std::shared_ptr<boost::asio::ip::tcp::socket> socket, std::shared_ptr<i2p::stream::Stream> stream)
+		std::shared_ptr<boost::asio::ip::tcp::socket> socket, std::shared_ptr<i2p::stream::Stream> stream,
+		bool filterIRC)
 		: I2PServiceHandler (owner)
+		, m_IRC (filterIRC ? std::make_unique<IRCSession> (owner->GetService ()) : nullptr)
 		, m_Socket (socket)
 		, m_Stream (stream)
 		, m_IsReceiving (false)
@@ -86,8 +212,18 @@ namespace client
 
 	void I2PTunnelConnection::I2PConnect (const uint8_t * msg, size_t len)
 	{
-		if (m_Stream && m_Socket && m_Socket->is_open ())
+		if (!m_Closed && m_Stream && m_Socket && m_Socket->is_open ())
 		{
+			std::string filtered;
+			if (m_IRC)
+			{
+				CheckIRCDeadline ();
+				if (m_Closed) return;
+				if (msg && !m_IRC->outgoing.Feed ({ reinterpret_cast<const char *> (msg), len }, filtered,
+					IRCClientFilter::Clock::now ())) return Terminate ();
+				msg = filtered.empty () ? nullptr : reinterpret_cast<const uint8_t *> (filtered.data ());
+				len = filtered.size ();
+			}
 			if (msg)
 				m_Stream->Send (msg, len); // connect and send
 			else
@@ -221,7 +357,7 @@ namespace client
 
 	void I2PTunnelConnection::Receive ()
 	{
-		if (m_IsReceiving) return; // already receiving
+		if (m_Closed || m_IsReceiving) return; // already receiving
 		size_t bufSize = I2P_TUNNEL_CONNECTION_BUFFER_SIZE;
 		size_t unsentSize = m_Stream ? m_Stream->GetSendBufferSize () : 0;
 		if (unsentSize)
@@ -255,7 +391,17 @@ namespace client
 		}
 		else
 		{
-			WriteToStream (m_Buffer, bytes_transferred);
+			if (m_Closed) return;
+			if (m_IRC)
+			{
+				std::string filtered;
+				if (!m_IRC->outgoing.Feed ({ reinterpret_cast<const char *> (m_Buffer), bytes_transferred }, filtered,
+					IRCClientFilter::Clock::now ())) return Terminate ();
+				if (!filtered.empty ())
+					WriteToStream (reinterpret_cast<const uint8_t *> (filtered.data ()), filtered.size ());
+			}
+			else
+				WriteToStream (m_Buffer, bytes_transferred);
 			Receive (); // try to receive more while being sent to stream
 		}
 	}
@@ -288,8 +434,11 @@ namespace client
 				Terminate ();
 			}
 		}
-		else
+		else if (!m_Closed)
+		{
+			if (m_IRC) m_IRC->pendingWrite.clear ();
 			StreamReceive ();
+		}
 	}
 
 	void I2PTunnelConnection::StreamReceive ()
@@ -340,6 +489,17 @@ namespace client
 
 	void I2PTunnelConnection::Write (const uint8_t * buf, size_t len)
 	{
+		if (m_Closed) return;
+		if (m_IRC)
+		{
+			auto & filtered = m_IRC->pendingWrite;
+			m_IRC->writeStarted = IRCClientFilter::Clock::now ();
+			if (!m_IRC->incoming.Feed ({ reinterpret_cast<const char *> (buf), len }, filtered, m_IRC->writeStarted))
+				return Terminate ();
+			if (filtered.empty ()) return StreamReceive ();
+			buf = reinterpret_cast<const uint8_t *> (filtered.data ());
+			len = filtered.size ();
+		}
 		if (m_SSL)
 			boost::asio::async_write (*m_SSL, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
 				std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
@@ -618,23 +778,26 @@ namespace client
 	{
 		if (stream)
 		{
-			if (Kill ()) return;
+			if (Kill ())
+			{
+				stream->AsyncClose ();
+				return;
+			}
 			if (m_Socket && m_Socket->is_open ())
 			{
 				LogPrint (eLogDebug, "I2PTunnel: New connection");
 				auto owner = GetOwner ();
 				if (!owner)
 				{
-					Done (shared_from_this ());
+					stream->AsyncClose ();
+					boost::system::error_code ignored;
+					m_Socket->close (ignored);
 					return;
 				}
-				auto connection = std::make_shared<I2PTunnelConnection> (owner, m_Socket, stream);
-				owner->AddHandler (connection);
-				if (!owner->IsRunning ())
+				const auto client = std::static_pointer_cast<I2PClientTunnel> (owner);
+				auto connection = std::make_shared<I2PTunnelConnection> (owner, m_Socket, stream, client->FiltersIRC ());
+				if (!owner->ReplaceHandler (shared_from_this (), connection))
 				{
-					// The tunnel stopped while the stream request completed; the
-					// connection was published after the stop snapshot, so close
-					// it here (through the public base declaration).
 					I2PServiceHandler * handler = connection.get ();
 					handler->Terminate ();
 					Done (shared_from_this ());
@@ -646,7 +809,7 @@ namespace client
 			else
 			{
 				stream->AsyncClose ();
-				Terminate ();
+				Done (shared_from_this ());
 			}
 		}
 		else

@@ -356,6 +356,10 @@ namespace proxy
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr);
 		~SOCKSServer () { };
 
+		/// Set only before publishing the listener. Restricts the
+		/// command set to I2P CONNECT with plaintext IRC filtering.
+		void EnableIRCFilter () { m_FilterIRC = true; }
+		bool FiltersIRC () const { return m_FilterIRC; }
 		void SetUpstreamProxy (const std::string & addr, const uint16_t port);
 		/// Allocate a local UDP port for a UDP ASSOCIATE relay. The scan
 		/// starts at the listener's own port and takes the first port not
@@ -400,6 +404,7 @@ namespace proxy
 		std::string m_UpstreamProxyAddress;
 		uint16_t m_UpstreamProxyPort;
 		bool m_UseUpstreamProxy;
+		bool m_FilterIRC = false;
 		SOCKSUserPassAuth m_Auth;
 		std::set<uint16_t> m_UDPPorts;
 		SocksResolveCache m_ResolveCache;
