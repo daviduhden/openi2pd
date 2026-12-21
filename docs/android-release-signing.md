@@ -35,9 +35,10 @@ uncompressed native entries to 16 KiB and signs with APK schemes v2 and
 v3 after checking the keystore certificate. Build Tools 37.0.0 `aapt2`
 reports the floor as `minSdkVersion:'29'`. The build separately checks
 ELF LOAD alignment for the two JNI libraries. The signer verifies the
-expected certificate, rejects debuggable APKs or a debug signer, and
-checks that signature processing preserved package metadata and native
-library bytes.
+expected certificate (Build Tools 37.0.0 prints `V3.0 Signer:
+certificate SHA-256 digest:`), rejects debuggable APKs or a debug signer,
+and checks that signature processing preserved package metadata and
+native library bytes.
 
 If a signer-only workflow defect is corrected after the verified
 unsigned artifact was produced, dispatch the fixed workflow on `main`

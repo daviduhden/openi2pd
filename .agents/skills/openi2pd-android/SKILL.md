@@ -129,9 +129,12 @@ run Gradle, install an APK or run a device test.
 ## Known issues and decisions
 
 - Build Tools 37.0.0 `aapt2 dump badging` reports the minimum API as
-  `minSdkVersion:'29'`. Pin signer checks to that label instead of the
-  older `sdkVersion:'29'`; keep package, version, ABI and API checks on
-  both the unsigned and signed APK.
+  `minSdkVersion:'29'`, and `apksigner verify --print-certs` labels the
+  certificate as `V3.0 Signer: certificate SHA-256 digest:`. Pin signer
+  checks to those labels instead of the older `sdkVersion:'29'` or
+  `Signer #1 certificate SHA-256 digest:`; keep package, version, ABI,
+  API and expected-certificate checks on both the unsigned and signed
+  APK.
 
 - With `privsep.reseedverifier`, exercise a real bind and role
   handshake before daemon startup. The SU3 service alone uses an

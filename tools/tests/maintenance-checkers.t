@@ -493,6 +493,21 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         'diagnostic identifies the artifact-download token contract'
     );
     write_file( $android, $android_source );
+    my $legacy_cert_label = $android_source;
+    ok(
+        $legacy_cert_label =~
+          s/V3\.0 Signer: certificate SHA-256 digest:/Signer #1 certificate SHA-256 digest:/x,
+        'fixture restores the legacy apksigner certificate label'
+    );
+    write_file( $android, $legacy_cert_label );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires the Build Tools 37 cert label' );
+    like(
+        $out,
+        qr/signing[ ]boundary[ ]lacks[ ]V3\.0[ ]Signer:/x,
+        'diagnostic identifies the certificate label contract'
+    );
+    write_file( $android, $android_source );
     # Mutate one occurrence at a time. Both jobs build x86_64, and
     # neither signer check may borrow its sibling's assertion.
     for my $guard (

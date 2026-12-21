@@ -121,7 +121,11 @@ test, dispatch workflows, or modify tracked files.
   `android-openi2pd-release` environment and the existing arm64 signer.
   Never generate replacement keys or publish unsigned/debug APKs. Build
   Tools 37 `aapt2 dump badging` reports the floor as
-  `minSdkVersion:'29'`, not the older `sdkVersion:'29'`.
+  `minSdkVersion:'29'`, not the older `sdkVersion:'29'`, and `apksigner
+  verify --print-certs` prints `V3.0 Signer: certificate SHA-256 digest:`,
+  not the older `Signer #1 certificate SHA-256 digest:` label. Pin both
+  exact observations so signer inspection cannot stop on a cosmetic
+  output-format mismatch.
 - If a signer-only workflow defect is fixed after the verified unsigned
   artifact exists, dispatch the fixed workflow on `main` with
   `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
