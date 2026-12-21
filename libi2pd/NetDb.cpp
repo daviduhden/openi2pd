@@ -1612,6 +1612,21 @@ namespace data
 		return leaseSets;
 	}
 
+	std::vector<std::pair<uint8_t, uint32_t>> NetDb::GetLeaseMetadata (size_t max) const
+	{
+		std::vector<std::pair<uint8_t, uint32_t>> rows;
+		if (!max) return rows;
+		std::lock_guard lock (m_LeaseSetsMutex);
+		rows.reserve (std::min (max, m_LeaseSets.size ()));
+		for (const auto & entry : m_LeaseSets)
+		{
+			const auto & ls = entry.second;
+			if (ls) rows.emplace_back (ls->GetStoreType (), ls->GetPublishedTimestamp ());
+			if (rows.size () == max) break;
+		}
+		return rows;
+	}
+
 	void NetDb::VisitLeaseSets (LeaseSetVisitor v)
 	{
 		// Callbacks may call back into NetDb. Snapshot under the lock and run

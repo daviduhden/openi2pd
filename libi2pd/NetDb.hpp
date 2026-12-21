@@ -503,6 +503,11 @@ namespace data
 		/// Like GetRouterInfosSnapshot(), but also returns each LeaseSet key.
 		std::vector<std::pair<IdentHash, std::shared_ptr<LeaseSet>>> GetLeaseSetsSnapshot (size_t max) const;
 
+		/// Copy at most max public type and publication-time pairs
+		/// under the table lock. Times use UTC seconds, zero for LS1.
+		/// No identity, destination or object escapes to the caller.
+		std::vector<std::pair<uint8_t, uint32_t>> GetLeaseMetadata (size_t max) const;
+
 		/// Snapshot membership under the container lock, then invoke v
 		/// unlocked.
 		void VisitLeaseSets (LeaseSetVisitor v);

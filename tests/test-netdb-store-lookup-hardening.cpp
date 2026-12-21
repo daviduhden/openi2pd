@@ -342,6 +342,9 @@ void TestLeaseSetCrossTypeFreshness ()
 	assert (db.AddLeaseSet (ident, ls1.data (), ls1.size ()));
 	auto storedLs1 = db.FindLeaseSet (ident);
 	assert (storedLs1 && storedLs1->GetStoreType () == NETDB_STORE_TYPE_LEASESET);
+	assert (db.GetLeaseMetadata (0).empty ());
+	const auto before = db.GetLeaseMetadata (1);
+	assert (before.size () == 1 && before.front ().first == NETDB_STORE_TYPE_LEASESET && !before.front ().second);
 
 	// Java isNewer() uses the earliest lease date for an LS1<->LS2
 	// transition.
@@ -349,6 +352,9 @@ void TestLeaseSetCrossTypeFreshness ()
 	assert (db.AddLeaseSet2 (ident, ls2Newer.data () + 1, ls2Newer.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
 	auto storedLs2 = db.FindLeaseSet (ident);
 	assert (storedLs2 && storedLs2 != storedLs1);
+	const auto after = db.GetLeaseMetadata (2);
+	assert (after.size () == 1 && after.front ().first == NETDB_STORE_TYPE_STANDARD_LEASESET2);
+	assert (after.front ().second == nowSec - 60 && !before.front ().second);
 	assert (storedLs2->GetStoreType () == NETDB_STORE_TYPE_STANDARD_LEASESET2);
 
 	// The reverse direction also compares earliest leases, not header

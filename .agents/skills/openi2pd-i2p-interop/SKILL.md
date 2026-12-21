@@ -99,6 +99,10 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For age summaries use `NetDb::GetLeaseMetadata` under the table lock.
+  LS1 lacks a publication time. Keep that bucket separate from expired
+  entries and never derive age by subtracting a lifetime from expiry.
+
 - Charge transport bytes at dispatch, including each retransmission,
   before SOCKS encapsulation. NTCP2 must hold the encrypted frame and
   its owners across pacing waits, preserve FIFO and the AEAD drain,
