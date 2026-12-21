@@ -469,6 +469,7 @@ namespace data
 			m_AcceptUpdates.store (false, std::memory_order_relaxed);
 			std::lock_guard job (m_ReseedMutex);
 			CancelReseedJob ();
+			m_ReseedVerifier.reset ();
 			m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
 			throw;
 		}
@@ -495,6 +496,7 @@ namespace data
 		{
 			std::lock_guard<std::mutex> reseed (m_ReseedMutex);
 			CancelReseedJob ();
+			m_ReseedVerifier.reset ();
 			m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
 		}
 		// Stop and join the worker before touching the request manager or the
@@ -1260,6 +1262,15 @@ namespace data
 		return !IsBootstrapping () && StartReseedLocked (source, std::move (document));
 	}
 
+	bool NetDb::SetReseedVerifier (std::shared_ptr<ReseedVerifier> verifier)
+	{
+		std::lock_guard lifecycle (m_LifecycleMutex);
+		std::lock_guard lock (m_ReseedMutex);
+		if (m_IsRunning.load () || m_ReseedThread || (verifier && m_ReseedVerifier)) return false;
+		m_ReseedVerifier.swap (verifier);
+		return true;
+	}
+
 	TrustInventory NetDb::GetReseedTrust () const
 	{
 		std::lock_guard lock (m_ReseedStateMutex);
@@ -1309,7 +1320,7 @@ namespace data
 		}
 		try
 		{
-			m_Reseeder = std::make_unique<Reseeder> ();
+			m_Reseeder = std::make_unique<Reseeder> (m_ReseedVerifier);
 			if (m_ReseedHooks.fetch) m_Reseeder->SetFetchHookForTesting (m_ReseedHooks.fetch);
 			if (m_ReseedHooks.nowMs) m_Reseeder->SetClockForTesting (m_ReseedHooks.nowMs);
 			if (m_ReseedHooks.overrideSources) m_Reseeder->SetSourcesForTesting (m_ReseedHooks.sources);
@@ -1321,6 +1332,7 @@ namespace data
 				m_ReseedState.phase = ReseedPhase::Running;
 				m_ReseedTrust = {};
 				m_ReseedState.source = source;
+				m_ReseedState.isolated = static_cast<bool> (m_ReseedVerifier);
 				m_ReseedState.imported = m_ReseedState.skippedStale = 0;
 				m_ReseedState.enabled = true;
 				++m_ReseedState.attempts;

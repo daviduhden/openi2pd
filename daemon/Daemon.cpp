@@ -87,6 +87,7 @@
 #include "privsep/DataStorage.h"
 #include "privsep/Network.h"
 #include "privsep/RouterSigner.h"
+#include "privsep/ReseedVerifier.h"
 #include "privsep/Credentials.h"
 #include "PersistentStorage.h"
 #endif
@@ -140,6 +141,7 @@ namespace util
 		std::atomic<bool> logSupervisorStop { false };
 		std::chrono::steady_clock::time_point logWorkerStarted;
 		bool privsepLog = false;
+		bool verifierPrepared = false;
 		bool privsepArtifacts = false;
 		bool privsepSyslog = false;
 		bool privsepCanRestart = true;
@@ -666,6 +668,16 @@ namespace util
 #if defined(I2PD_NO_PRIVSEP)
 		return true;
 #elif !defined(_WIN32)
+#if defined(__OpenBSD__) || (defined(__linux__) && !defined(__ANDROID__))
+		bool verifier = false;
+		i2p::config::GetOption ("privsep.reseedverifier", verifier);
+		if (verifier && !d->verifierPrepared)
+		{
+			auto owner = i2p::privsep::MakeReseedVerifier ();
+			if (!owner || !i2p::data::netdb.SetReseedVerifier (std::move (owner))) return false;
+			d->verifierPrepared = true;
+		}
+#endif
 		if (!d->privsepLog || d->logWorker) return true;
 		return StartPrivsepLogWorker ();
 #else
@@ -676,6 +688,11 @@ namespace util
 	void Daemon_Singleton::StopPrivsepWorkers ()
 	{
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		if (d->verifierPrepared)
+		{
+			i2p::data::netdb.SetReseedVerifier ({});
+			d->verifierPrepared = false;
+		}
 		// Unix startup can fail after init() has installed these backends.
 		// Revoke callbacks before reaping their workers; delegated writes
 		// must fail closed rather than retain a stopped storage authority.
@@ -982,9 +999,13 @@ namespace util
 			bool artifacts = false;
 			bool network = false;
 			bool signer = false;
+			bool verifier = false;
 			bool isolatedTorrentStorage = false;
 
-			bool Any () const { return enabled || routerStorage || artifacts || network || signer || isolatedTorrentStorage; }
+			bool Any () const
+			{
+				return enabled || routerStorage || artifacts || network || signer || verifier || isolatedTorrentStorage;
+			}
 		};
 
 		PrivsepFeatures ReadPrivsepFeatures ()
@@ -995,6 +1016,7 @@ namespace util
 			i2p::config::GetOption ("privsep.artifacts", features.artifacts);
 			i2p::config::GetOption ("privsep.network", features.network);
 			i2p::config::GetOption ("privsep.routersigner", features.signer);
+			i2p::config::GetOption ("privsep.reseedverifier", features.verifier);
 			features.isolatedTorrentStorage = InstalledTunnelsRequestIsolatedStorage ();
 			return features;
 		}
@@ -1605,6 +1627,20 @@ namespace util
 	{
 		Events ().Record (RouterEvents::Kind::Start, 0, 1);
 		RouterMemoryPressure ().Reset ();
+		bool requireVerifier = false;
+		i2p::config::GetOption ("privsep.reseedverifier", requireVerifier);
+		if (requireVerifier)
+		{
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
+			// The Unix daemon has completed its optional fork here.
+			if (!PreparePrivsepWorkers ()) return false;
+#elif defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP)
+			if (!d->verifierPrepared) return false;
+#else
+			LogPrint (eLogCritical, "Reseed verifier unavailable on this platform");
+			return false;
+#endif
+		}
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepLog)
 		{

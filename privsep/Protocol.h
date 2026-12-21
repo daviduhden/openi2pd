@@ -151,10 +151,15 @@ enum class MessageType : uint16_t
 	WindowsRouterWrite = 26,
 	ConfigureRouterSigner = 27,
 	SignRouterInfo = 28,
-	RouterSignature = 29
+	RouterSignature = 29,
+	ReseedBegin = 30,
+	ReseedChunk = 31,
+	ReseedExtract = 32,
+	ReseedNext = 33,
+	ReseedReply = 34
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::RouterSignature);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::ReseedReply);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -218,6 +223,7 @@ enum class EndpointRole : uint8_t
 	Core,
 	Network,
 	RouterSigner,
+	ReseedVerifier,
 	Count
 };
 
@@ -252,7 +258,7 @@ constexpr uint16_t RoleBit (EndpointRole role)
 constexpr uint16_t kAllWorkersMask = RoleBit (EndpointRole::Supervisor) | RoleBit (EndpointRole::Log)
 	| RoleBit (EndpointRole::RouterStorage) | RoleBit (EndpointRole::TorrentStorage)
 	| RoleBit (EndpointRole::StorageBroker) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network)
-	| RoleBit (EndpointRole::RouterSigner);
+	| RoleBit (EndpointRole::RouterSigner) | RoleBit (EndpointRole::ReseedVerifier);
 /// Every endpoint, including the requesting side. Only the typed
 /// `Error` refusal is addressed this broadly.
 constexpr uint16_t kAnyReceiverMask = kAllWorkersMask | RoleBit (EndpointRole::Core);
@@ -265,7 +271,7 @@ constexpr uint16_t kAnyReceiverMask = kAllWorkersMask | RoleBit (EndpointRole::C
  */
 constexpr uint16_t kPureWorkerMask = RoleBit (EndpointRole::Log) | RoleBit (EndpointRole::RouterStorage)
 	| RoleBit (EndpointRole::TorrentStorage) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network)
-	| RoleBit (EndpointRole::RouterSigner);
+	| RoleBit (EndpointRole::RouterSigner) | RoleBit (EndpointRole::ReseedVerifier);
 
 /*
  * One row of the protocol registry. It is the single authority for
@@ -365,6 +371,17 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::SignRouterInfo, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 4036,
 		DescriptorPolicy::None },
 	{ MessageType::RouterSignature, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 68,
+		DescriptorPolicy::None },
+	// Generation-bound public key, sequential bytes, extract and pull.
+	{ MessageType::ReseedBegin, 6, MessageDirection::Request, RoleBit (EndpointRole::ReseedVerifier), 2048,
+		DescriptorPolicy::None },
+	{ MessageType::ReseedChunk, 6, MessageDirection::Request, RoleBit (EndpointRole::ReseedVerifier), 8200,
+		DescriptorPolicy::None },
+	{ MessageType::ReseedExtract, 6, MessageDirection::Request, RoleBit (EndpointRole::ReseedVerifier), 4,
+		DescriptorPolicy::None },
+	{ MessageType::ReseedNext, 6, MessageDirection::Request, RoleBit (EndpointRole::ReseedVerifier), 8,
+		DescriptorPolicy::None },
+	{ MessageType::ReseedReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 4106,
 		DescriptorPolicy::None },
 };
 

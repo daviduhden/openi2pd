@@ -92,6 +92,7 @@ enum class ProcessRole : uint8_t
 	StorageBroker,
 	Network,
 	Crypto,
+	ReseedVerifier,
 	Count
 };
 
@@ -110,6 +111,7 @@ constexpr const char * ProcessRoleName (ProcessRole role)
 	case ProcessRole::StorageBroker: return "storage-broker";
 	case ProcessRole::Network: return "network";
 	case ProcessRole::Crypto: return "crypto";
+	case ProcessRole::ReseedVerifier: return "reseed-verifier";
 	case ProcessRole::Count: break;
 	}
 	return "unknown";
@@ -201,7 +203,9 @@ inline constexpr CapabilityMask NETWORK_CAPABILITIES
 	= CapabilityMask ().With (Capability::ExternalNetwork).With (Capability::Ipc);
 inline constexpr CapabilityMask CRYPTO_CAPABILITIES = CapabilityMask ().With (Capability::Ipc);
 
-inline constexpr std::array<RoleCapabilityRow, 10> ROLE_CAPABILITY_MATRIX {
+inline constexpr std::array<RoleCapabilityRow, 11> ROLE_CAPABILITY_MATRIX {
+	RoleCapabilityRow { ProcessRole::ReseedVerifier, false, CapabilityMask ().With (Capability::Ipc),
+		"Signed public bootstrap in memory only. No path, network or signing key." },
 	RoleCapabilityRow { ProcessRole::Core, true, CORE_LEGACY_CAPABILITIES,
 		"Current core: netDb/profile/destination/config persistence is still "
 		"performed in-process. Migration backlog, not the target." },

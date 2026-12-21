@@ -655,7 +655,9 @@ namespace util
 		// contains exec, id, chown, unveil or any privileged ioctl promise.
 		i2p::privsep::OpenBSDPledgeWindow runtimeWindow;
 		runtimeWindow.upnp = upnp;
-		runtimeWindow.reapChildren = privsepEnabled && privsepLog;
+		bool reseedVerifier = false;
+		i2p::config::GetOption ("privsep.reseedverifier", reseedVerifier);
+		runtimeWindow.reapChildren = (privsepEnabled && privsepLog) || reseedVerifier;
 		runtimeWindow.descriptorReception = true;
 		auto promises
 			= i2p::privsep::OpenBSDPledgePromiseList (i2p::privsep::OpenBSDPledgePhase::Runtime, runtimeWindow);

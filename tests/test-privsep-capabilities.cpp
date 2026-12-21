@@ -133,6 +133,8 @@ void TestNetworkFreeRoles ()
 	assert (network.has_value ());
 	assert (network->Has (Capability::ExternalNetwork));
 	assert (!network->Has (Capability::PersistentWrite));
+	const auto verifier = TargetMask (ProcessRole::ReseedVerifier);
+	assert (verifier && verifier->Bits () == CapabilityMask::Bit (Capability::Ipc));
 	const auto crypto = TargetMask (ProcessRole::Crypto);
 	assert (crypto.has_value ());
 	assert (*crypto == CRYPTO_CAPABILITIES);

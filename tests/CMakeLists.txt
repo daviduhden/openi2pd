@@ -308,6 +308,7 @@ if(CMAKE_SYSTEM_NAME STREQUAL "OpenBSD")
   list(APPEND I2PD_TESTS
     test-privsep-openbsd-policy
     test-privsep-openbsd-imsg
+    test-router-storage
     test-torrent-storage-openbsd)
 endif()
 

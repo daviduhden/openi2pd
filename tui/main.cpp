@@ -5338,8 +5338,10 @@ void App::DrawNetDb (int top, int height, int width)
 	show ("Reseeding",
 		value ("netdb.reseeding") == "1" ? std::string (i2p::i18n::tr ("active"))
 										 : std::string (i2p::i18n::tr ("idle")));
-	if (value ("netdb.reseed.local") == "1")
-		show ("Local SU3", value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
+	const bool verifier = value ("netdb.reseed.verifier") == "1";
+	if (verifier || value ("netdb.reseed.local") == "1")
+		show (verifier ? "SU3 verifier" : "Local SU3",
+			value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
 			+ " " + std::string (i2p::i18n::tr ("imported / stale")));
 	const auto phase = value ("netdb.reseed.phase");
 	show ("Reseed phase", phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase);

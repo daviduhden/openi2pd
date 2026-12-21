@@ -77,7 +77,8 @@ enum class WorkerRole : uint8_t
 	DataStorage = 8,
 	DataStorageInherited = 9,
 	Network = 10,
-	RouterSigner = 11
+	RouterSigner = 11,
+	ReseedVerifier = 12
 };
 
 const char * WorkerRoleName (WorkerRole role);

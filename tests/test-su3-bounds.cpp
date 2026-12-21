@@ -201,6 +201,27 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
 	// A valid signature reaches the intentionally truncated ZIP.
 	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "protocol");
+	// Only authenticated input may reach the installed verifier.
+	// Losing it cannot silently retry the ZIP in the caller.
+	struct Unavailable final : i2p::data::ReseedVerifier
+	{
+		int calls = 0;
+		std::optional<i2p::data::ReseedBatch> Extract (std::string_view identity, std::span<const uint8_t> der,
+			std::string_view payload, std::span<const uint8_t> sig, bool fresh,
+			const std::stop_token &) override
+		{
+			assert (identity == "fixture" && !der.empty () && !payload.empty () && !sig.empty () && fresh);
+			++calls;
+			return {};
+		}
+	};
+	auto unavailable = std::make_shared<Unavailable> ();
+	i2p::data::Reseeder isolated (unavailable);
+	isolated.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
+	assert (isolated.LoadCertificates () == 1);
+	assert (isolated.ImportLocal (ReseedSource::Document, document (), {}).error == "verifier");
+	assert (isolated.ReadZIPFile (valid.c_str ()).error == "signature");
+	assert (unavailable->calls == 1);
 	assert (reader.ImportLocal (ReseedSource::Configured, document (), {}).error == "bounds");
 	assert (reader.ImportLocal (ReseedSource::Document, std::string (i2p::data::MAX_LOCAL_RESEED_BYTES + 1, 'x'),
 		{}).error == "bounds");
@@ -215,6 +236,8 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	bytes.at (offset) ^= 1;
 	const auto invalid = WriteCase (directory, "bad-signature.su3", bytes);
 	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "signature");
+	assert (isolated.ImportLocal (ReseedSource::Document, document (), {}).error == "signature");
+	assert (unavailable->calls == 1);
 	bytes.at (offset) ^= 1;
 	bytes.at (offset - 1) ^= 1;
 	const auto changed = WriteCase (directory, "changed-content.su3", bytes);

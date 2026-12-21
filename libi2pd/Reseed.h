@@ -23,6 +23,8 @@
 #include <iostream>
 #include <map>
 #include <memory>
+#include <optional>
+#include <span>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -89,6 +91,7 @@ namespace data
 		bool enabled { true };
 		uint32_t attempts { 0 };
 		ReseedSource source = ReseedSource::Configured;
+		bool isolated = false;
 		int imported = 0, skippedStale = 0;
 		uint32_t succeeded { 0 };
 		uint64_t lastAttemptMs { 0 };
@@ -137,6 +140,23 @@ namespace data
 		bool overrideSources { false };
 	};
 
+	using ReseedBatch = std::vector<std::vector<uint8_t>>;
+	inline constexpr size_t MAX_RESEED_ENTRIES = 400;
+	inline constexpr size_t MAX_SIGNED_RESEED_BYTES = MAX_LOCAL_RESEED_BYTES + 512;
+
+	/// Single-flight extraction of an already authenticated archive.
+	/// All inputs are borrowed through return. No partial result may
+	/// escape on cancellation or failure. Records still require netDb
+	/// admission and signature checks in the requesting process.
+	class ReseedVerifier
+	{
+	public:
+		virtual ~ReseedVerifier () = default;
+		virtual std::optional<ReseedBatch> Extract (std::string_view signer, std::span<const uint8_t> publicKey,
+			std::string_view signedBytes, std::span<const uint8_t> signature, bool fresh,
+			const std::stop_token & token) = 0;
+	};
+
 	/// Imports bootstrap RouterInfos from configured local or remote
 	/// sources. Remote SU3 bundles are checked against loaded signing
 	/// certificates; a local ZIP import is a separate entry point and has
@@ -148,7 +168,13 @@ namespace data
 		typedef Tag<512> PublicKey;
 
 	public:
-		Reseeder ();
+		/// An installed verifier is mandatory for this job's lifetime.
+		explicit Reseeder (std::shared_ptr<ReseedVerifier> verifier = {});
+		/// Reverify and extract into memory only. The caller supplies
+		/// exactly one pinned public key (DER SubjectPublicKeyInfo).
+		/// This entry point never consults files or publishes records.
+		static std::optional<ReseedBatch> ExtractSigned (std::string signer, std::string_view publicKey,
+			std::string bytes, bool fresh);
 		~Reseeder ();
 
 		// One bootstrap pass: a configured local file/URL when present,
@@ -215,6 +241,9 @@ namespace data
 		NetDb & TargetNetDb () const;
 
 	private:
+		ReseedResult Publish (const ReseedBatch & candidates, const std::stop_token & token);
+		std::shared_ptr<ReseedVerifier> m_Verifier;
+		std::optional<ReseedBatch> m_Extraction;
 		SigningKeys m_SigningKeys;
 		TrustInventory m_Trust;
 		std::function<std::string (const std::string & url, const std::stop_token & token)> m_FetchHook;

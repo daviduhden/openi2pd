@@ -78,7 +78,6 @@ namespace data
 	const uint64_t MAX_RESEED_CONTENT_LENGTH = 8 * 1024 * 1024; // 8 MB signed SU3 content
 	const uint32_t MAX_RESEED_FILE_SIZE = 1 * 1024 * 1024; // 1 MB per ZIP entry
 	const uint64_t MAX_RESEED_UNCOMPRESSED_TOTAL = 32 * 1024 * 1024; // 32 MB total inflated data
-	const size_t MAX_RESEED_ENTRIES = 400; // Java Reseeder local archive entry cap
 	// HTTP headers, chunk framing and redirect bodies are small compared
 	// with the signed payload. Refuse to buffer more than the SU3 cap plus
 	// a small allowance so a malicious or broken reseed server cannot grow
@@ -228,7 +227,26 @@ namespace data
 		return out;
 	}
 
-	Reseeder::Reseeder () { }
+	Reseeder::Reseeder (std::shared_ptr<ReseedVerifier> verifier): m_Verifier (std::move (verifier)) { }
+
+	std::optional<ReseedBatch> Reseeder::ExtractSigned (std::string signer, std::string_view publicKey,
+		std::string bytes, bool fresh)
+	{
+		if (signer.empty () || signer.size () > 255 || publicKey.empty () || publicKey.size () > 1024
+			|| bytes.empty () || bytes.size () > MAX_SIGNED_RESEED_BYTES) return {};
+		const auto * cursor = reinterpret_cast<const unsigned char *> (publicKey.data ());
+		const auto * end = cursor + publicKey.size ();
+		std::shared_ptr<EVP_PKEY> key (d2i_PUBKEY (nullptr, &cursor, static_cast<long> (publicKey.size ())),
+			EVP_PKEY_free);
+		if (!key || cursor != end) return {};
+		Reseeder worker;
+		worker.m_Extraction.emplace ();
+		worker.m_SigningKeys.emplace (std::move (signer), Anchor { {}, std::move (key) });
+		std::istringstream input (std::move (bytes));
+		auto result = worker.ProcessSU3Stream (input, {}, fresh);
+		if (!result.error.empty ()) return {};
+		return std::move (worker.m_Extraction);
+	}
 
 	Reseeder::~Reseeder () { }
 
@@ -625,6 +643,11 @@ namespace data
 	ReseedResult Reseeder::ReadZIPFile (const char * filename)
 	{
 		ReseedResult result;
+		if (m_Verifier)
+		{
+			result.error = "signature";
+			return result;
+		}
 		std::ifstream s (filename, std::ifstream::binary);
 		if (s.is_open ())
 		{
@@ -951,6 +974,21 @@ namespace data
 					}
 					if (verified)
 					{
+						if (m_Verifier)
+						{
+							// Bind this batch to the exact key and bytes just
+							// verified. Never reopen the file or re-fetch a URL.
+							std::array<uint8_t, 1024> der {};
+							const int length = i2d_PUBKEY (key, nullptr);
+							if (length <= 0 || static_cast<size_t> (length) > der.size ())
+								return failure ("signature");
+							auto * output = der.data ();
+							if (i2d_PUBKEY (key, &output) != length) return failure ("signature");
+							auto batch = m_Verifier->Extract (it->first,
+								std::span (der).first (static_cast<size_t> (length)), tbs, signature, requireFresh, token);
+							if (!batch) return failure (token.stop_requested () ? "cancelled" : "verifier");
+							return Publish (*batch, token);
+						}
 						tbs.erase (0, headerLen);
 						authenticated = std::move (tbs);
 					}
@@ -984,12 +1022,6 @@ namespace data
 		std::vector<std::vector<uint8_t>> candidates;
 		size_t processedEntries = 0;
 		uint64_t totalUncompressed = 0;
-		// Entries that passed the archive/CRC checks and were offered to the
-		// netDb store policy (which may still reject an outdated descriptor).
-		size_t considered = 0;
-		// One clock reading keeps the freshness decision of every entry
-		// consistent for the whole archive.
-		const uint64_t now = NowMilliseconds ();
 		auto stopWith = [&result] (std::string_view reason)
 		{
 			SetReseedReason (result.error, reason);
@@ -1000,18 +1032,7 @@ namespace data
 		// cached peer.
 		auto addRouterInfo = [&] (const uint8_t * data, size_t size)
 		{
-			if (!data || !size || size > static_cast<size_t> (std::numeric_limits<int>::max ())) return;
-			uint64_t published = 0;
-			if (GetRouterInfoPublishedDate (data, static_cast<int> (size), published)
-				&& now > published + RESEED_STALE_ROUTER_TIMEOUT)
-			{
-				++result.skippedStale;
-				LogPrint (eLogInfo, "Reseed: Skipping outdated RouterInfo by ", (now - published) / 1000LL / 3600LL,
-					" hours");
-				return;
-			}
-			++considered;
-			if (size <= MAX_RI_BUFFER_SIZE) candidates.emplace_back (data, data + size);
+			if (data && size && size <= MAX_RI_BUFFER_SIZE) candidates.emplace_back (data, data + size);
 		};
 
 		auto contentPosition = s.tellg ();
@@ -1199,12 +1220,38 @@ namespace data
 			}
 		}
 		if (!result.error.empty ()) return result;
+		if (m_Extraction)
+		{
+			*m_Extraction = std::move (candidates);
+			return result;
+		}
+		return Publish (candidates, token);
+	}
+
+	ReseedResult Reseeder::Publish (const ReseedBatch & candidates, const std::stop_token & token)
+	{
+		ReseedResult result;
+		if (candidates.size () > MAX_RESEED_ENTRIES || std::any_of (candidates.begin (), candidates.end (),
+			[] (const auto & record) { return record.empty () || record.size () > MAX_RI_BUFFER_SIZE; }))
+		{
+			result.error = "bounds";
+			return result;
+		}
+		const auto now = NowMilliseconds ();
 		for (const auto & candidate : candidates)
 		{
 			if (token.stop_requested ())
 			{
 				result.cancelled = true;
-				return stopWith ("cancelled");
+				result.error = "cancelled";
+				return result;
+			}
+			uint64_t published = 0;
+			if (GetRouterInfoPublishedDate (candidate.data (), static_cast<int> (candidate.size ()), published)
+				&& now > published && now - published > RESEED_STALE_ROUTER_TIMEOUT)
+			{
+				++result.skippedStale;
+				continue;
 			}
 			if (TargetNetDb ().ImportReseedRouter (candidate.data (), static_cast<int> (candidate.size ())))
 				++result.imported;
@@ -1216,7 +1263,7 @@ namespace data
 		{
 			if (result.skippedStale > 0)
 				SetReseedReason (result.error, "stale bundle");
-			else if (considered > 0)
+			else if (!candidates.empty ())
 				// Every entry reached the netDb and its store policy refused it.
 				SetReseedReason (result.error, "rejected");
 		}

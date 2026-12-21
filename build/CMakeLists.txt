@@ -718,6 +718,7 @@ if(UNIX)
     "${PROJECT_ROOT}/privsep/DataStorage.cpp"
     "${PROJECT_ROOT}/privsep/Network.cpp"
     "${PROJECT_ROOT}/privsep/RouterSigner.cpp"
+    "${PROJECT_ROOT}/privsep/ReseedVerifier.cpp"
     "${PROJECT_ROOT}/privsep/LinuxSandbox.cpp"
     "${PROJECT_ROOT}/privsep/OpenBSDImsg.cpp"
     "${PROJECT_ROOT}/privsep/OpenBSDSandbox.cpp"

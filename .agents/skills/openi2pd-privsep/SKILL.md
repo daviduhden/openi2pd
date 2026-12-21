@@ -324,8 +324,15 @@ the direct file as a fallback.
 
 - Do not claim global privilege separation. The log worker has historical Linux
   evidence; payload storage, router storage and the Android SAF broker are
-  static boundaries pending CI/device validation. Network, router and verifier
-  workers do not exist.
+  static boundaries pending CI/device validation. Direct SSU2, RouterInfo
+  signing and SU3 extraction are opt-in, with separate roles.
+- Trace a signed reseed from the core's pinned key through
+  `privsep/ReseedVerifier.cpp`, the worker's second verification and
+  `Reseeder::Publish`. A partial upload or reply cannot reach admission.
+  Preserve the 20-second batch deadline across chunks, post-fork setup,
+  pre-pledge startup and absence of in-core fallback on channel failure.
+  `test-router-storage` exercises the real worker on Linux and OpenBSD.
+  `test-su3-bounds` also covers a verifier lost after authentication.
 - Worker channels are descriptor 3; OpenBSD storage inherits the authorized root
   at fd4 and installs its own sandbox. Never send a directory FD after pledge.
 - IPC bounds and typed errors are normative in

@@ -377,6 +377,14 @@ int main ()
 	// meaningless.
 	const std::string outside = std::string (created) + "-outside";
 
+	// The verifier reuses this policy with no delegated path.
+	const auto verifier = GetLinuxSandboxProfile (WorkerClass::Crypto);
+	assert (verifier.writablePaths.empty () && verifier.restrictFilesystemReads);
+	RequireExitZero (RunChild (verifier, &ExpectStorageDeniesNetwork), "verifier network");
+	RequireExitZero (RunChild (verifier, &ExpectStorageDeniesOutsideRead), "verifier read");
+	RequireExitZero (RunChild (verifier, [&] { return ExpectStorageDeniesOutsideWrite (outside); }),
+		"verifier write");
+
 	LinuxSandboxProfile storageProfile = storage;
 	storageProfile.writablePaths = { created };
 	// The two checks are separate child processes because a successful

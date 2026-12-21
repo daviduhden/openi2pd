@@ -28,7 +28,7 @@ namespace
 {
 constexpr EndpointRole kWorkers[] = { EndpointRole::Supervisor, EndpointRole::Log, EndpointRole::RouterStorage,
 	EndpointRole::TorrentStorage, EndpointRole::StorageBroker, EndpointRole::DataStorage, EndpointRole::Network,
-	EndpointRole::RouterSigner };
+	EndpointRole::RouterSigner, EndpointRole::ReseedVerifier };
 
 std::string Frame (uint16_t version, uint16_t type, uint32_t requestId, std::string_view payload)
 {
@@ -107,6 +107,11 @@ void TestRoleDirections ()
 	assert (AllowsOperation (EndpointRole::Core, MessageType::WorkerHello));
 	for (auto role : kWorkers) assert (!AllowsOperation (role, MessageType::WorkerHello));
 	// Replies are not globally accepted: a worker cannot inject one.
+	assert (AllowsOperation (EndpointRole::ReseedVerifier, MessageType::ReseedExtract));
+	assert (!AllowsOperation (EndpointRole::Core, MessageType::ReseedNext));
+	assert (!AllowsOperation (EndpointRole::RouterSigner, MessageType::ReseedChunk));
+	assert (!AllowsOperation (EndpointRole::ReseedVerifier, MessageType::SignRouterInfo));
+	assert (!AllowsOperation (EndpointRole::ReseedVerifier, MessageType::RouterStorageRequest));
 	assert (AllowsOperation (EndpointRole::RouterSigner, MessageType::ConfigureRouterSigner));
 	assert (AllowsOperation (EndpointRole::RouterSigner, MessageType::SignRouterInfo));
 	assert (!AllowsOperation (EndpointRole::RouterSigner, MessageType::RouterSignature));

@@ -635,6 +635,7 @@ namespace i18n
 			{ "Reseed last error", "Último error de reseed" },
 			{ "Reseed phase", "Fase de reseed" },
 			{ "Local SU3", "SU3 local" },
+			{ "SU3 verifier", "Verificador SU3" },
 			{ "routerinfo --export-reseed shares a cache sample in an unsigned ZIP", "routerinfo --export-reseed comparte una muestra de caché en un ZIP sin firma" },
 			{ "imported / stale", "importados / obsoletos" },
 			{ " i local SU3", " i SU3 local" },

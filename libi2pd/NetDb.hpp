@@ -462,6 +462,10 @@ namespace data
 		ReseedState GetReseedState () const;
 		/// Copy the last reseed job's public anchor inventory.
 		TrustInventory GetReseedTrust () const;
+		/// Bind a single process owner before Start. A new job
+		/// inherits this owner until Stop joins and retires it.
+		/// Null revokes only outside an active run.
+		bool SetReseedVerifier (std::shared_ptr<ReseedVerifier> verifier);
 		// Test seam: replaces the transport, clock and source decisions so a
 		// regression never needs a network or a configuration file.
 		void SetReseedTestHooks (const ReseedTestHooks & hooks);
@@ -650,6 +654,7 @@ namespace data
 		// needs m_ReseedMutex and Stop()/Start() can join it while holding
 		// the lock.
 		std::unique_ptr<Reseeder> m_Reseeder;
+		std::shared_ptr<ReseedVerifier> m_ReseedVerifier;
 		std::unique_ptr<std::jthread> m_ReseedThread;
 		std::mutex m_ReseedMutex;
 		ReseedTestHooks m_ReseedHooks;

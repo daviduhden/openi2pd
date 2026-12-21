@@ -7,6 +7,12 @@
  */
 #include "../privsep/RouterStorage.h"
 #include "../privsep/RouterSigner.h"
+#include "../privsep/ReseedVerifier.h"
+#include "../privsep/Worker.h"
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__OpenBSD__)
+#include "../tools/reseed.hpp"
+#include <openssl/x509.h>
+#endif
 #include <span>
 #include <vector>
 #include "../privsep/RunWorker.h"
@@ -19,15 +25,114 @@
 #include <unistd.h>
 #include "privsep-test-executable.h"
 
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__OpenBSD__)
+namespace
+{
+// Send multiple chunks and require the exact candidate bytes in
+// order. These markers must never pass independent netDb admission.
+void ExerciseVerifier ()
+{
+	auto verifier = i2p::privsep::MakeReseedVerifier ();
+	assert (verifier);
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> generator (
+		EVP_PKEY_CTX_new_id (EVP_PKEY_ED25519, nullptr), EVP_PKEY_CTX_free);
+	assert (generator && EVP_PKEY_keygen_init (generator.get ()) == 1);
+	EVP_PKEY * raw = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &raw) == 1);
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (raw, EVP_PKEY_free);
+	const int length = i2d_PUBKEY (key.get (), nullptr);
+	assert (length > 0 && length <= 1024);
+	std::vector<uint8_t> der (static_cast<size_t> (length));
+	auto * cursor = der.data ();
+	assert (i2d_PUBKEY (key.get (), &cursor) == length);
+
+	i2p::tools::reseed::detail::Archive zip;
+	i2p::data::ReseedBatch expected;
+	for (uint8_t marker = 1; marker <= 3; ++marker)
+	{
+		expected.emplace_back (3500, marker);
+		zip.Add (std::string (44, static_cast<char> ('a' + marker)), expected.back ());
+	}
+	const auto archive = std::move (zip).Finish ();
+	std::string body ("I2Psu3");
+	body.resize (40, 0);
+	body[9] = 7;
+	body[11] = 64;
+	body[13] = 16;
+	body[15] = 7;
+	for (unsigned i = 0; i < 8; ++i)
+		body[23 - i] = static_cast<char> ((static_cast<uint64_t> (archive.size ()) >> (8 * i)) & 255);
+	body[27] = 3;
+	body.append ("1700000000");
+	body.resize (56, 0);
+	body.append ("fixture").append (archive);
+	std::array<uint8_t, 64> digest {}, signature {};
+	unsigned used = 0;
+	assert (EVP_Digest (body.data (), body.size (), digest.data (), &used, EVP_sha512 (), nullptr) == 1);
+	std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> sign (EVP_MD_CTX_new (), EVP_MD_CTX_free);
+	assert (sign && EVP_DigestSignInit (sign.get (), nullptr, nullptr, nullptr, key.get ()) == 1);
+	size_t size = signature.size ();
+	assert (EVP_DigestSign (sign.get (), signature.data (), &size, digest.data (), digest.size ()) == 1);
+	assert (size == signature.size ());
+	assert (!verifier->Extract ("other", der, body, signature, false, {}));
+	assert (!verifier->Extract ("fixture", der, body.substr (0, body.size () - 1), signature, false, {}));
+	signature.front () ^= 1;
+	assert (!verifier->Extract ("fixture", der, body, signature, false, {}));
+	signature.front () ^= 1;
+	std::stop_source cancelled;
+	cancelled.request_stop ();
+	assert (!verifier->Extract ("fixture", der, body, signature, false, cancelled.get_token ()));
+	assert (verifier->Extract ("fixture", der, body, signature, false, {}) == expected);
+	verifier.reset ();
+
+	// Interrupt an acknowledged partial batch. An early extract
+	// must close the worker with no record or count reply.
+	using namespace i2p::privsep;
+	auto child = SpawnWorker ("reseed-verifier", {});
+	assert (child);
+	auto & channel = child->ChannelFd ();
+	assert (channel.Send ({ MessageType::Ping, 1, {} }));
+	auto ready = channel.Receive (5000);
+	assert (ready && *ready && (**ready).type == MessageType::Pong);
+	PayloadWriter setup;
+	setup.WriteU32 (1);
+	setup.WriteU32 (static_cast<uint32_t> (body.size () + signature.size ()));
+	setup.WriteU8 (0);
+	setup.WriteString ("fixture");
+	setup.WriteBytes (der);
+	assert (channel.Send ({ MessageType::ReseedBegin, 2, setup.Data () }));
+	auto ack = channel.Receive (5000);
+	assert (ack && *ack && (**ack).requestId == 2);
+	PayloadWriter chunk;
+	chunk.WriteU32 (1);
+	chunk.WriteU32 (0);
+	chunk.WriteRaw (body.substr (0, 100));
+	assert (channel.Send ({ MessageType::ReseedChunk, 3, chunk.Data () }));
+	ack = channel.Receive (5000);
+	assert (ack && *ack && (**ack).requestId == 3);
+	PayloadWriter finish;
+	finish.WriteU32 (1);
+	assert (channel.Send ({ MessageType::ReseedExtract, 4, finish.Data () }));
+	assert (!channel.Receive (5000));
+	child->Stop ();
+}
+}
+#endif
+
 int main (int argc, char ** argv)
 {
 	i2p::privsep::PinTestExecutable (argv[0]);
 	if (argc == 4 && std::string_view (argv[1]) == "--privsep-worker")
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
+#if defined(__OpenBSD__)
+	if (::geteuid () == 0) return 77;
+	ExerciseVerifier ();
+#endif
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;
 	const auto support = i2p::privsep::ProbeLinuxIsolation ();
 	if (!support.filesystem || !support.seccompFilter) return 77;
+	ExerciseVerifier ();
 	auto root = std::filesystem::temp_directory_path () / ("openi2pd-router-storage-" + std::to_string (::getpid ()));
 	assert (std::filesystem::create_directory (root));
 	struct Cleanup

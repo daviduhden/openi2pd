@@ -183,6 +183,46 @@ and fails startup; it never falls back to a local log file.
 Storage requests are fixed-name or bounded relative-path operations under
 a delegated root. File and socket authority is operation-specific.
 
+## Signed reseed verifier
+
+With `privsep.reseedverifier=true` one unprivileged process is provisioned
+after daemonization and before netDb startup. On OpenBSD it starts before
+the process creation barrier, then pledges only `stdio`. The core retains
+`proc` to reap this child. On Linux the verifier uses the crypto role's
+socket-denying seccomp profile and Landlock with no delegated path.
+No directory, file descriptor, private key, mirror URL or destination
+identifier is an input to the protocol.
+
+The core owns transport, signer selection, certificate and CRL checks.
+It authenticates the original SU3 bytes before transfer. The worker
+rechecks the signature with that exact public key and extracts into
+memory. The core admits a complete response only, then applies its own
+per-record expiry, signature, identity and network checks. The core still
+parses the SU3 envelope. A compromised worker could omit or substitute
+independently valid records. Isolation does not prove archive membership
+against a malicious worker.
+
+| v6 operation | Bound and correlation |
+|---|---|
+| 30 `ReseedBegin` | Strictly increasing batch generation, total length, freshness bit, signer ID and one DER public key, up to 2,048 bytes |
+| 31 `ReseedChunk` | Generation, contiguous byte offset and up to 8,192 bytes |
+| 32 `ReseedExtract` | Generation after exact input completion, returns candidate count or a parser refusal |
+| 33 `ReseedNext` | Generation and next index, up to 400 records |
+| 34 `ReseedReply` | Same request ID, generation and operation, with index and up to 4,096 bytes for one record |
+
+The worker accepts at most 8 MiB of signed data plus a 512-byte signature.
+The client has one 20-second budget across messages. Wrong correlation,
+quota violations, cancellation in flight, channel loss or timeout retire
+the worker without local extraction or automatic replay. Restart the
+daemon to restore a lost worker. A fully correlated parse refusal permits
+a new generation. Unsigned ZIP import is disabled with this option.
+The TUI shows aggregate counts. Android and Windows reject requested
+isolation and retain their existing defaults when disabled.
+
+The worker handshake, negative Linux profile checks, re-verification of
+a generated multi-frame fixture, and interrupted uploads require manual
+CI. OpenBSD denial under pledge and live Java inputs remain unverified.
+
 ## RouterInfo signer
 
 Linux `privsep.routersigner=true` requires an existing service-owned

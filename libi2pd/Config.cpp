@@ -158,6 +158,8 @@ namespace config
 			"Enable isolated worker processes (log and opt-in storage) (default: false)") ("privsep.log",
 			value<bool> ()->default_value (true), "Isolate log writing in a worker process") ("privsep.routerstorage",
 			value<bool> ()->default_value (false), "Delegate fixed router state writes to a storage worker") (
+			"privsep.reseedverifier", value<bool> ()->default_value (false),
+			"Require a confined signed reseed extractor on Linux or OpenBSD") (
 			"privsep.routersigner", value<bool> ()->default_value (false),
 			"Linux: delegate RouterInfo signing for pre-provisioned NTCP2-only routers") (
 			"privsep.network", value<bool> ()->default_value (false),

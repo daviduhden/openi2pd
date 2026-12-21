@@ -435,6 +435,7 @@ namespace tui
 			const auto reseed = i2p::data::netdb.GetReseedState ();
 			AppendField (payload, "netdb.reseed.phase", ReseedPhaseName (reseed.phase));
 			AppendField (payload, "netdb.reseed.local", reseed.source != i2p::data::ReseedSource::Configured);
+			AppendField (payload, "netdb.reseed.verifier", reseed.isolated);
 			AppendField (payload, "netdb.reseed.imported", reseed.imported);
 			AppendField (payload, "netdb.reseed.skipped", reseed.skippedStale);
 			AppendField (payload, "netdb.reseed.enabled", reseed.enabled);

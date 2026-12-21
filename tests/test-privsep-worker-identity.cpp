@@ -326,7 +326,7 @@ int main (int argc, char ** argv)
 	for (auto role : { WorkerRole::Log, WorkerRole::Supervisor, WorkerRole::RouterStorage,
 			 WorkerRole::RouterStorageInherited, WorkerRole::TorrentStorage, WorkerRole::TorrentStorageInherited,
 			 WorkerRole::TorrentStorageSupervisor, WorkerRole::DataStorage, WorkerRole::DataStorageInherited,
-			 WorkerRole::Network, WorkerRole::RouterSigner })
+			 WorkerRole::Network, WorkerRole::RouterSigner, WorkerRole::ReseedVerifier })
 	{
 		const auto * name = WorkerRoleName (role);
 		assert (name && *name);

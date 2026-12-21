@@ -596,6 +596,7 @@ namespace i18n
 			{ "Reseed last error", "上次重新播种错误" },
 			{ "Reseed phase", "重新播种阶段" },
 			{ "Local SU3", "本地 SU3" },
+			{ "SU3 verifier", "SU3 验证进程" },
 			{ "routerinfo --export-reseed shares a cache sample in an unsigned ZIP", "routerinfo --export-reseed 使用未签名 ZIP 分享部分缓存" },
 			{ "imported / stale", "已导入 / 已过期" },
 			{ " i local SU3", " i 本地 SU3" },
