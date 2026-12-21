@@ -149,12 +149,13 @@ not imply that the openi2pd APK, minified release or ART runtime is validated.
 - The `java { toolchain { languageVersion = JavaLanguageVersion.of(25) } }`
   block is kept, so compilation uses JDK 25 rather than the Gradle JVM.
 - Stable pinned dependencies were added for the UI work:
-  `androidx.core:core:1.19.1`, `androidx.appcompat:appcompat:1.8.0`,
-  `androidx.activity:activity:1.13.0`, `androidx.fragment:fragment:1.9.1`,
+  `androidx.core:core:1.20.0`, `androidx.appcompat:appcompat:1.8.0`,
+  `androidx.activity:activity:1.13.1`, `androidx.fragment:fragment:1.9.2`,
   `androidx.lifecycle:lifecycle-viewmodel:2.11.1`,
   `androidx.lifecycle:lifecycle-livedata:2.11.1`,
   `androidx.preference:preference:1.2.1`,
   `androidx.recyclerview:recyclerview:1.4.0`,
+  `com.google.zxing:core:3.6.0`,
   `com.google.android.material:material:1.14.0`.
   Unused `constraintlayout`, `swiperefreshlayout` and
   `commons-configuration2` entries were removed; the UI uses plain

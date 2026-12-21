@@ -106,6 +106,11 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+For Android QR library upgrades, match the ZXing Core Gradle version
+to both NOTICE entries and compare the tagged upstream LICENSE with
+the APK asset. For AndroidX AARs check the manifest minimum API and
+the compile SDK and plugin requirements in aar-metadata.properties.
+
 Keep the systemd restart marker and both status-75 directives together.
 The daemon binds a single request to a public generation and consumes it
 only after successful ordered shutdown. Test stale generation, duplicate
