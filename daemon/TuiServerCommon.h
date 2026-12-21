@@ -43,6 +43,8 @@ namespace tui
 		ReloadTunnels,
 		SetTunnel,
 		BatchTunnels,
+		PreviewPool,
+		ApplyPool,
 		SaveTunnel,
 		RetireTunnel,
 		PreviewTunnels,
@@ -195,6 +197,11 @@ namespace tui
 	/// Return at most 16 rows with generation tickets. Only server
 	/// endpoints expose their own public address.
 	std::string TunnelInventoryPage (size_t offset);
+	/// Return up to 16 live rows without labels or destination data.
+	std::string PoolPage (size_t offset);
+	/// Empty means refused. Accepted is unresolved. A successful
+	/// preview returns one apply ticket, an applied edit returns ok.
+	std::string SubmitPoolEdit (bool apply, std::string_view input);
 
 	/// Return the requested live leaf validity and SHA-256 digest.
 	/// A stale ticket or unavailable certificate returns empty.

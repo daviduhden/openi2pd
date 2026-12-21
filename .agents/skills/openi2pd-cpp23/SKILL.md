@@ -116,6 +116,14 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+
+`PoolEdit::Parse` borrows the ticket from its operand. Consume it before
+the operand dies and reparse the owning command on the daemon thread.
+Stage and validate the whole numbered pool page before enabling edits.
+Keep the six signed values in the same order across JNI and local IPC.
+The apply operation consumes only the preview ticket, never the displayed
+ordinal or a new shape. An accepted command can still be in flight, so
+refresh before retrying and never automatically replay an edit.
 For tunnel build admission, freeze the class when reserving a slot.
 A detached client pool must never consume the exploratory reserve.
 Java's buildRequestTime measures local request work. The native

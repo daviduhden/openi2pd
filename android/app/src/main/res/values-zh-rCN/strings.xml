@@ -10,6 +10,19 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="pool_title">目标隧道池</string>
+    <string name="pool_none">无目标隧道池</string>
+    <string name="pool_readonly">只读</string>
+    <string name="pool_inactive">未启用的隧道池</string>
+    <string name="pool_order">跃点数、变化量、数量 · 先入站后出站</string>
+    <string name="pool_warning">仅影响后续构建。减少跃点可能降低隐私保护。</string>
+    <string name="pool_invalid">隧道池更改无效或已过期</string>
+    <string name="am_pool_hops_in">入站跃点数（1–7）</string>
+    <string name="am_pool_hops_out">出站跃点数（1–8）</string>
+    <string name="am_pool_var_in">入站变化量</string>
+    <string name="am_pool_var_out">出站变化量</string>
+    <string name="am_pool_qty_in">入站隧道数（1–16）</string>
+    <string name="am_pool_qty_out">出站隧道数（1–16）</string>
     <string name="select_profile">配置 · 缺失 / 不可达 / 重复 / 拒绝 / 无记录 / 比率 / 超时 / 接受</string>
     <string name="select_tunnel">跃点 · 身份 / 屏蔽列表 / 封禁 / 策略 / 版本 / 拥堵 / 连接 / 多样性</string>
     <string name="select_transport">传输 · 离线 / 不符合 / 带宽 / 队列 / 慢速 / 配额 / 子网 / 接受</string>

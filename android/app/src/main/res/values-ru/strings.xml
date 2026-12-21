@@ -10,6 +10,19 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="pool_title">Пулы назначений</string>
+    <string name="pool_none">Нет пулов назначений</string>
+    <string name="pool_readonly">Только чтение</string>
+    <string name="pool_inactive">Неактивный пул</string>
+    <string name="pool_order">Узлы, разброс, число · вход и выход</string>
+    <string name="pool_warning">Только новые туннели. Меньше узлов снижает приватность.</string>
+    <string name="pool_invalid">Параметры пула неверны или устарели</string>
+    <string name="am_pool_hops_in">Входящие узлы (1–7)</string>
+    <string name="am_pool_hops_out">Исходящие узлы (1–8)</string>
+    <string name="am_pool_var_in">Разброс входящих</string>
+    <string name="am_pool_var_out">Разброс исходящих</string>
+    <string name="am_pool_qty_in">Входящие туннели (1–16)</string>
+    <string name="am_pool_qty_out">Исходящие туннели (1–16)</string>
     <string name="select_profile">Профиль · нет / недоступен / дубликат / отказ / нет данных / доля / тайм-аут / принят</string>
     <string name="select_tunnel">Узел · личность / список / запрет / правило / версия / нагрузка / связь / разнообразие</string>
     <string name="select_transport">Транспорт · нет сети / не подходит / полоса / очередь / медленно / квота / подсеть / принят</string>

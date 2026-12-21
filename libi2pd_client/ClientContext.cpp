@@ -860,10 +860,10 @@ namespace client
 		std::erase_if (m_PoolTickets, [now] (const auto & item) { return item.second.expires <= now; });
 		for (const auto & [key, owner] : m_Destinations)
 		{
-			if (offset) { --offset; continue; }
 			if (rows.size () == limit) break;
 			const auto pool = owner ? owner->GetTunnelPool () : nullptr;
 			if (!pool) continue;
+			if (offset) { --offset; continue; }
 			const auto review = pool->Review (*owner);
 			std::string token;
 			auto oldest = m_PoolTickets.end ();

@@ -10,6 +10,19 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="pool_title">Pools de destinos</string>
+    <string name="pool_none">Sin pools de destinos</string>
+    <string name="pool_readonly">Solo lectura</string>
+    <string name="pool_inactive">Pool inactivo</string>
+    <string name="pool_order">Saltos, varianza, cantidad · entrada y salida</string>
+    <string name="pool_warning">Solo túneles futuros. Menos saltos pueden reducir la privacidad.</string>
+    <string name="pool_invalid">Edición del pool no válida o caducada</string>
+    <string name="am_pool_hops_in">Saltos de entrada (1–7)</string>
+    <string name="am_pool_hops_out">Saltos de salida (1–8)</string>
+    <string name="am_pool_var_in">Varianza de entrada</string>
+    <string name="am_pool_var_out">Varianza de salida</string>
+    <string name="am_pool_qty_in">Túneles de entrada (1–16)</string>
+    <string name="am_pool_qty_out">Túneles de salida (1–16)</string>
     <string name="select_profile">Perfil · ausente / inaccesible / duplicado / rechazo / sin historial / tasa / espera / admitido</string>
     <string name="select_tunnel">Salto · identidad / lista / veto / política / versión / congestión / enlace / diversidad</string>
     <string name="select_transport">Transporte · sin conexión / no apto / ancho / cola / lento / cuota / subred / admitido</string>

@@ -435,6 +435,28 @@ namespace util
 				else
 					SetAdminResultMessage (result, "graceful shutdown cancelled");
 				break;
+			case AdminCommandKind::PreviewPool:
+			case AdminCommandKind::ApplyPool:
+			{
+				const auto text = BoundedAdminText (command.destination, sizeof (command.destination));
+				if (command.kind == AdminCommandKind::ApplyPool)
+				{
+					if (!i2p::client::context.ApplyPool (text)) result.code = AdminResultCode::Failed;
+					break;
+				}
+				const auto edit = i2p::tui::PoolEdit::Parse (text);
+				if (!edit)
+				{
+					result.code = AdminResultCode::Invalid;
+					break;
+				}
+				const auto & v = edit->values;
+				const auto ticket = i2p::client::context.PreviewPool (
+					edit->ticket, { v[0], v[1], v[2], v[3], v[4], v[5] });
+				if (ticket.empty ()) result.code = AdminResultCode::Failed;
+				else SetAdminResultMessage (result, ticket.c_str ());
+				break;
+			}
 			case AdminCommandKind::BatchTunnels:
 			{
 				const auto batch = i2p::tui::TunnelBatch::Parse (

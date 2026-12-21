@@ -201,6 +201,9 @@ namespace tui
 		AdminRestart,
 		AdminReloadTunnels,
 		TunnelInventory,
+		PoolList,
+		AdminPoolPreview,
+		AdminPoolApply,
 		TunnelCertificate,
 		TunnelOffline,
 		AdminTunnelSet,
@@ -373,6 +376,37 @@ namespace tui
 	{
 		return text.size () == 32 && text.find_first_not_of ("0123456789abcdef") == text.npos;
 	}
+
+	/// Parse a view ticket and six comma-separated values. Mirror
+	/// the core limits here without linking the TUI to router code.
+	struct PoolEdit
+	{
+		std::string_view ticket;
+		std::array<int, 6> values {};
+		static std::optional<PoolEdit> Parse (std::string_view input)
+		{
+			PoolEdit result;
+			if (input.size () < 44 || input.size () > 48 || input[32] != ':') return {};
+			result.ticket = input.substr (0, 32);
+			if (!TunnelTicket (result.ticket)) return {};
+			input.remove_prefix (33);
+			for (size_t i = 0; i < result.values.size (); ++i)
+			{
+				const auto end = input.find (',');
+				if ((end == input.npos) != (i == 5)) return {};
+				const auto field = input.substr (0, end);
+				if (field.empty () || field.size () > 2 || field == "-0" || (field.size () > 1 && field[0] == '0'))
+					return {};
+				auto [ptr, error] = std::from_chars (field.data (), field.data () + field.size (), result.values[i]);
+				if (error != std::errc {} || ptr != field.data () + field.size ()) return {};
+				if (end != input.npos) input.remove_prefix (end + 1);
+			}
+			const auto & [in, out, vi, vo, qi, qo] = result.values;
+			if (in < 1 || in > 7 || out < 1 || out > 8 || in + vi < 1 || in + vi > 7 ||
+				out + vo < 1 || out + vo > 8 || qi < 1 || qi > 16 || qo < 1 || qo > 16) return {};
+			return result;
+		}
+	};
 
 	/// Borrow a single bounded operand for immediate submission.
 	struct TunnelBatch
@@ -808,12 +842,12 @@ namespace tui
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel ticket" });
 			request.type = command == "TUNNEL-CERT" ? RequestType::TunnelCertificate : RequestType::TunnelOffline;
 		}
-		else if (command == "TUNNEL-LIST")
+		else if (command == "TUNNEL-LIST" || command == "POOL-LIST")
 		{
 			auto offset = detail::ParseUnsigned (detail::NextToken (rest));
 			if (!offset || *offset > 65535)
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel offset" });
-			request.type = RequestType::TunnelInventory;
+			request.type = command == "POOL-LIST" ? RequestType::PoolList : RequestType::TunnelInventory;
 			request.after = *offset;
 		}
 		else if (command == "TUNNEL-PROFILE")
@@ -1142,6 +1176,14 @@ namespace tui
 						ErrorCode::BadArgument, "admin shutdown expects GRACEFUL, IMMEDIATE or CANCEL" });
 				request.shutdownMode = *mode;
 				request.type = RequestType::AdminShutdown;
+			}
+			else if (action == "POOL-PREVIEW" || action == "POOL-APPLY")
+			{
+				request.argument = detail::NextToken (rest);
+				const bool apply = action == "POOL-APPLY";
+				if (apply ? !TunnelTicket (request.argument) : !PoolEdit::Parse (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid pool edit" });
+				request.type = apply ? RequestType::AdminPoolApply : RequestType::AdminPoolPreview;
 			}
 			else if (action == "TUNNEL-BATCH")
 			{

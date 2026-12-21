@@ -409,6 +409,45 @@ final class RuntimeAdminPolicy {
         };
     }
 
+    record Pool(String ticket, boolean active, boolean editable, String shape) {}
+    record PoolPage(boolean more, List<Pool> rows) {}
+
+    /** Match the native PoolEdit grammar, including the inbound spare record. */
+    static boolean validPoolEdit(String input) {
+        if (input == null || input.length() < 44 || input.length() > 48
+                || !input.matches("[0-9a-f]{32}:[1-7],[1-8],(0|-?[1-6]),(0|-?[1-7]),([1-9]|1[0-6]),([1-9]|1[0-6])"))
+            return false;
+        String[] parts = input.substring(33).split(",");
+        int in = Integer.parseInt(parts[0]) + Integer.parseInt(parts[2]);
+        int out = Integer.parseInt(parts[1]) + Integer.parseInt(parts[3]);
+        return in >= 1 && in <= 7 && out >= 1 && out <= 8;
+    }
+
+    /** Parse the entire page before exposing any editable ticket. */
+    static PoolPage pools(String raw, int offset) {
+        if (raw == null || raw.length() > 4096 || offset < 0 || offset > 65535) return null;
+        String[] lines = raw.split("\n", -1);
+        if (lines.length < 4 || lines.length > 20 || !lines[lines.length - 1].isEmpty()
+                || !lines[0].equals("offset=" + offset) || !lines[1].equals("count=" + (lines.length - 4))
+                || !lines[2].matches("more=[01]")) return null;
+        boolean more = lines[2].equals("more=1");
+        if (more && (lines.length != 20 || offset + 16 > 65535)) return null;
+        var rows = new ArrayList<Pool>();
+        var unique = new java.util.HashSet<String>();
+        for (int i = 3; i < lines.length - 1; ++i) {
+            if (!lines[i].startsWith("pool=")) return null;
+            String[] parts = lines[i].substring(5).split("\\|", -1);
+            if (parts.length != 4 || !parts[0].matches("[0-9a-f]{32}") || !unique.add(parts[0])
+                    || !parts[1].matches("[01]") || !parts[2].matches("[01]")
+                    || !parts[3].matches("-?[0-9]{1,10}(,-?[0-9]{1,10}){5}")) return null;
+            boolean active = parts[1].equals("1");
+            boolean editable = parts[2].equals("1");
+            if (editable && (!active || !validPoolEdit(parts[0] + ":" + parts[3]))) return null;
+            rows.add(new Pool(parts[0], active, editable, parts[3]));
+        }
+        return new PoolPage(more, Collections.unmodifiableList(rows));
+    }
+
     record Inventory(int total, List<Entry> services) {}
 
     /** A truncated page never authorizes a partial selection. */

@@ -145,6 +145,10 @@ public final class RuntimeAdminFragment extends Fragment {
         preview.setText(R.string.tunnel_reload_preview);
         preview.setOnClickListener(ignored -> reload(dialogs.token(), "preview", 0, true, 0));
         content.addView(preview);
+        var pools = UiFactory.button(requireContext());
+        pools.setText(R.string.pool_title);
+        pools.setOnClickListener(v -> readPools(dialogs.token(), 0));
+        content.addView(pools);
         content.addView(policyButton(R.string.policy_http_reload, "http-reload"));
         content.addView(policyButton(R.string.policy_sam_reload, "sam-reload"));
         content.addView(policyButton(R.string.policy_block_reload, "block-reload"));
@@ -951,6 +955,95 @@ public final class RuntimeAdminFragment extends Fragment {
         layout.addView(input);
         content.addView(layout);
         return input;
+    }
+
+    private void readPools(UiDialogEpoch.Token token, int offset) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("pools", Integer.toString(offset), 0, raw -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var page = RuntimeAdminPolicy.pools(raw, offset);
+            if (page == null) {
+                status.setText(R.string.pool_invalid);
+                return;
+            }
+            if (offset > 0 && page.rows().isEmpty()) {
+                readPools(token, 0);
+                return;
+            }
+            var column = UiFactory.scrollingColumn(requireContext());
+            var hint = new TextView(requireContext());
+            hint.setText(page.rows().isEmpty() ? R.string.pool_none : R.string.pool_order);
+            column.content().addView(hint);
+            for (int i = 0; i < page.rows().size(); ++i) {
+                int ordinal = offset + i + 1;
+                var item = page.rows().get(i);
+                var button = UiFactory.button(requireContext());
+                String suffix = item.editable() ? "" : "  " + getString(
+                        item.active() ? R.string.pool_readonly : R.string.pool_inactive);
+                String label = "#" + ordinal + "  " + item.shape() + suffix;
+                button.setText(label);
+                button.setEnabled(item.editable());
+                button.setOnClickListener(v -> editPool(token, item, ordinal));
+                column.content().addView(button);
+            }
+            var builder = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.pool_title).setView(column.scroll())
+                    .setNegativeButton(R.string.action_cancel, null);
+            if (offset > 0) builder.setNeutralButton(R.string.torrent_previous_page,
+                    (d, w) -> readPools(token, offset - 16));
+            if (page.more()) builder.setPositiveButton(R.string.torrent_next_page,
+                    (d, w) -> readPools(token, offset + 16));
+            showDialog(token, builder);
+        });
+    }
+
+    private void editPool(UiDialogEpoch.Token token, RuntimeAdminPolicy.Pool item, int ordinal) {
+        if (!item.editable() || !maySubmitDialog(token)) return;
+        var column = UiFactory.scrollingColumn(requireContext());
+        String title = getString(R.string.pool_title) + " #" + ordinal;
+        int[] hints = {R.string.am_pool_hops_in, R.string.am_pool_hops_out,
+                R.string.am_pool_var_in, R.string.am_pool_var_out,
+                R.string.am_pool_qty_in, R.string.am_pool_qty_out};
+        String[] values = item.shape().split(",", -1);
+        var fields = new TextInputEditText[hints.length];
+        for (int i = 0; i < hints.length; ++i) {
+            fields[i] = profileField(column.content(), hints[i], "", 2, true);
+            if (i == 2 || i == 3) fields[i].setInputType(android.text.InputType.TYPE_CLASS_NUMBER
+                    | android.text.InputType.TYPE_NUMBER_FLAG_SIGNED);
+            fields[i].setText(values[i]);
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title).setView(column.scroll()).setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_continue, (dialog, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    for (int i = 0; i < fields.length; ++i) values[i] = String.valueOf(fields[i].getText());
+                    String shape = String.join(",", values);
+                    String operand = item.ticket() + ":" + shape;
+                    if (!RuntimeAdminPolicy.validPoolEdit(operand) || item.shape().equals(shape)) {
+                        status.setText(R.string.pool_invalid);
+                        return;
+                    }
+                    busy = true;
+                    model.tunnelAdmin("pool-preview", operand, 0, result -> {
+                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                        busy = false;
+                        if (result == null || !result.matches("[0-9a-f]{32}")) {
+                            status.setText(controlOutcomeLabel(result));
+                            return;
+                        }
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(title).setMessage(getString(R.string.pool_order) + "\n"
+                                        + item.shape() + "\n→ " + shape + "\n" + getString(R.string.pool_warning))
+                                .setNegativeButton(R.string.action_cancel, null)
+                                .setPositiveButton(android.R.string.ok, (d, w) -> {
+                                    if (!maySubmitDialog(token)) return;
+                                    busy = true;
+                                    model.tunnelAdmin("pool-apply", result, 0, reply -> policyResult(token, reply));
+                                }));
+                    });
+                }));
     }
 
     private void lookupProfile(UiDialogEpoch.Token token) {

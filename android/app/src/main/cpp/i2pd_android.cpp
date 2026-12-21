@@ -1382,6 +1382,15 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 				return NewStringChecked (env, TunnelCertificate (input.view ()));
 			if (verb.view () == "batch" && !revision)
 				return NewStringChecked (env, SubmitTunnelBatch (input.view ()));
+			if (!revision && (verb.view () == "pool-preview" || verb.view () == "pool-apply"))
+				return NewStringChecked (env, SubmitPoolEdit (verb.view () == "pool-apply", input.view ()));
+			if (!revision && verb.view () == "pools")
+			{
+				const auto offset = i2p::tui::detail::ParseUnsigned (input.view ());
+				if (offset && *offset <= 65535)
+					return NewStringChecked (env, PoolPage (static_cast<size_t> (*offset)));
+				return NewStringChecked (env, "");
+			}
 			if (verb.view () == "list" && revision == 0)
 			{
 				auto offset = i2p::tui::detail::ParseUnsigned (input.view ());

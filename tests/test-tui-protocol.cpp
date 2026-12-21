@@ -635,6 +635,19 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE site"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE ../site"));
 	{
+		const std::string ticket (32, 'f');
+		const std::string preview = "I2PDTUI/1 ADMIN POOL-PREVIEW " + ticket + ":";
+		assert (ParseRequest ("I2PDTUI/1 POOL-LIST 0"));
+		assert (!ParseRequest ("I2PDTUI/1 POOL-LIST 65536"));
+		assert (ParseRequest ("I2PDTUI/1 ADMIN POOL-APPLY " + ticket));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN POOL-APPLY " + ticket + " extra"));
+		assert (ParseRequest (preview + "7,8,-6,-7,16,16"));
+		assert (ParseRequest (preview + "1,1,0,0,1,1"));
+		for (auto bad : { "0,1,0,0,1,1", "3,3,-3,0,1,1", "3,8,0,1,1,1", "7,8,1,0,1,1",
+				"2,2,0,0,17,1", "2,2,0,0,1,1,", "2,2,0,0,1,01", "2,2,0,0,1", "2,2,0,-0,1,1" })
+			assert (!ParseRequest (preview + bad));
+	}
+	{
 		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-BATCH ";
 		std::string group = prefix + "restart:";
 		for (char value : std::string_view ("0123456789abcdef"))

@@ -225,6 +225,8 @@ enum class PromptKind
 	NetDbBan,
 	NetDbUnban,
 	ConfirmTunnelStart,
+	PoolValues,
+	ConfirmPool,
 	ConfirmTunnelStop
 };
 
@@ -1736,6 +1738,7 @@ private:
 	void ParseTunnels (const std::string & payload);
 	void ParseDestinations (const std::string & payload);
 	void ParseServices (const std::string & payload);
+	void ReadPools (size_t offset);
 	void ParseAddressBook (const std::string & payload);
 	void ParseBlockedAddresses (const std::string & payload);
 	void ParseSubscriptions (const std::string & payload);
@@ -1892,6 +1895,11 @@ private:
 	std::vector<std::string> m_Destinations;
 	std::vector<ServiceRow> m_Services;
 	std::vector<TunnelServiceRow> m_TunnelServices;
+	struct PoolRow { std::string ticket, shape; bool active, editable; };
+	std::vector<PoolRow> m_Pools;
+	bool m_PoolsOpen = false, m_PoolsMore = false;
+	size_t m_PoolOffset = 0, m_PoolSelection = 0;
+	std::string m_PoolDraft, m_PoolApply;
 	int m_ServiceSelection = 0, m_ServiceOffset = 0, m_ServiceTotal = 0;
 	std::vector<TunnelServiceRow> m_ServiceGroup;
 	std::string m_GroupAction, m_GroupResults;
@@ -2578,6 +2586,49 @@ void App::ParseDestinations (const std::string & payload)
 		if (separator != std::string::npos) value.resize (separator);
 		if (m_Destinations.size () < 600) m_Destinations.push_back (std::move (value));
 	}
+}
+
+void App::ReadPools (size_t offset)
+{
+	m_Dirty = true;
+	m_PoolsOpen = false;
+	m_Pools.clear ();
+	std::string payload;
+	if (!Request ("POOL-LIST " + std::to_string (offset), payload)) return;
+	const auto lines = Split (payload, '\n');
+	if (lines.size () < 4 || lines.size () > 20 || !lines.back ().empty () ||
+		lines[0] != "offset=" + std::to_string (offset) ||
+		lines[1] != "count=" + std::to_string (lines.size () - 4) ||
+		(lines[2] != "more=0" && (lines[2] != "more=1" || lines.size () != 20 || offset > 65519)))
+		return SetStatus ("Invalid or expired pool edit", true);
+	std::vector<PoolRow> rows;
+	for (size_t i = 3; i + 1 < lines.size (); ++i)
+	{
+		if (!lines[i].starts_with ("pool=")) return SetStatus ("Invalid or expired pool edit", true);
+		const auto parts = Split (lines[i].substr (5), '|');
+		if (parts.size () != 4 || !i2p::tui::TunnelTicket (parts[0]) ||
+			(parts[1] != "0" && parts[1] != "1") || (parts[2] != "0" && parts[2] != "1") ||
+			parts[3].size () > 71 ||
+			std::any_of (rows.begin (), rows.end (), [&] (const auto & item) { return item.ticket == parts[0]; }))
+			return SetStatus ("Invalid or expired pool edit", true);
+		const auto shape = Split (parts[3], ',');
+		if (shape.size () != 6) return SetStatus ("Invalid or expired pool edit", true);
+		for (auto value : shape)
+		{
+			if (value.starts_with ('-')) value.remove_prefix (1);
+			if (value.empty () || value.size () > 10 || value.find_first_not_of ("0123456789") != std::string_view::npos)
+				return SetStatus ("Invalid or expired pool edit", true);
+		}
+		rows.push_back ({ std::string (parts[0]), std::string (parts[3]), parts[1] == "1", parts[2] == "1" });
+		const auto & item = rows.back ();
+		if (item.editable && (!item.active || !i2p::tui::PoolEdit::Parse (item.ticket + ":" + item.shape)))
+			return SetStatus ("Invalid or expired pool edit", true);
+	}
+	m_Pools = std::move (rows);
+	m_PoolOffset = offset;
+	m_PoolSelection = 0;
+	m_PoolsMore = lines[2] == "more=1";
+	m_PoolsOpen = true;
 }
 
 void App::ParseServices (const std::string & payload)
@@ -4083,6 +4134,46 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::PoolValues || kind == PromptKind::ConfirmPool)
+	{
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
+		if (!m_PoolsOpen || m_PoolSelection >= m_Pools.size () || !m_Pools[m_PoolSelection].editable)
+			return SetStatus ("Invalid or expired pool edit", true);
+		std::string payload;
+		const bool apply = kind == PromptKind::ConfirmPool;
+		if (apply)
+		{
+			auto ticket = std::exchange (m_PoolApply, std::string {});
+			m_PoolDraft.clear ();
+			if (!IsAffirmative (Trim (input))) return ReadPools (m_PoolOffset);
+			m_PoolsOpen = false;
+			m_Pools.clear ();
+			if (!i2p::tui::TunnelTicket (ticket) || !Request ("ADMIN POOL-APPLY " + ticket, payload)) return;
+		}
+		else
+		{
+			const auto & item = m_Pools[m_PoolSelection];
+			const auto operand = item.ticket + ":" + input;
+			if (item.shape == input || !i2p::tui::PoolEdit::Parse (operand))
+				return SetStatus ("Invalid or expired pool edit", true);
+			if (!Request ("ADMIN POOL-PREVIEW " + operand, payload)) return;
+		}
+		const auto result = MapValue (ParseFieldMap (payload), "pool.result");
+		if (result == "accepted")
+		{
+			m_PoolsOpen = false;
+			m_Pools.clear ();
+			return SetStatus ("Pool request pending. Refresh before retrying.", false);
+		}
+		if (apply && result == "ok") return SetStatus ("Pool changes applied", false);
+		if (apply || !i2p::tui::TunnelTicket (result)) return SetStatus ("Invalid or expired pool edit", true);
+		m_PoolApply = result;
+		m_PoolDraft = input;
+		BeginPrompt (PromptKind::ConfirmPool, "Apply pool changes? [y/N] ");
+		return;
+	}
 	if (kind == PromptKind::FamilyName)
 	{
 		if ((input != "-" && !i2p::data::IsLocalFamilyName (input)) || input == m_PreviousFamily)
@@ -5399,6 +5490,14 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	// Preview consumed the view ticket even if the edit is abandoned.
+	if (m_Prompt == PromptKind::ConfirmPool)
+	{
+		m_PoolsOpen = false;
+		m_Pools.clear ();
+	}
+	m_PoolApply.clear ();
+	m_PoolDraft.clear ();
 	DropHosts ();
 	m_HostsFilter.clear ();
 	m_PrivateChange.clear ();
@@ -6474,6 +6573,37 @@ void App::DrawDestinations (int top, int height, int width)
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
+	if (m_PoolsOpen)
+	{
+		const int bottom = top + height;
+		auto line = [&] (const std::string & text)
+		{
+			if (row < bottom) PutLine (row++, text, width);
+		};
+		line (std::string (i2p::i18n::tr ("Destination pools")) + "  " +
+			std::string (i2p::i18n::tr ("Enter edit · [ ] page · r refresh · Esc back")));
+		line (std::string (i2p::i18n::tr ("Hops, variance, quantity · inbound then outbound")));
+		if (m_Prompt == PromptKind::ConfirmPool && m_PoolSelection < m_Pools.size ())
+		{
+			line ("#" + std::to_string (m_PoolOffset + m_PoolSelection + 1) + "  " +
+				m_Pools[m_PoolSelection].shape + " -> " + m_PoolDraft);
+			line (std::string (i2p::i18n::tr ("Future builds only. Fewer hops can reduce privacy.")));
+			return;
+		}
+		if (m_Pools.empty ()) line (std::string (i2p::i18n::tr ("No destination pools")));
+		const auto visible = static_cast<size_t> (std::max (1, bottom - row));
+		const auto first = m_PoolSelection >= visible ? m_PoolSelection + 1 - visible : 0;
+		for (size_t i = first; i < m_Pools.size () && row < bottom; ++i)
+		{
+			const auto & item = m_Pools[i];
+			auto label = (m_PoolSelection == i ? "> #" : "  #") + std::to_string (m_PoolOffset + i + 1)
+				+ "  " + item.shape;
+			if (!item.editable) label += "  " + std::string (item.active ?
+				i2p::i18n::tr ("Read only") : i2p::i18n::tr ("Inactive pool"));
+			line (label);
+		}
+		return;
+	}
 	if (!m_ServiceDetail.empty ())
 	{
 		PutLine (row++, m_ServiceHeading, width, m_Theme.Attributes (ThemeRole::Primary));
@@ -6532,7 +6662,8 @@ void App::DrawServices (int top, int height, int width)
 		return;
 	}
 	const std::string hint = m_ServiceGroup.empty ()
-		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
+		? std::string (i2p::i18n::tr ("P pools")) + "  " +
+			std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
 			+ "  " + std::string (i2p::i18n::tr ("o check offline signature"))
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
@@ -7524,6 +7655,29 @@ void App::HandleKey (int key)
 		HandlePromptKey (key);
 		return;
 	}
+	if (m_Tab == Tab::Services && m_PoolsOpen)
+	{
+		m_Dirty = true;
+		if (key == 27 || key == 'P')
+		{
+			m_PoolsOpen = false;
+			m_Pools.clear ();
+		}
+		else if (key == 'r') ReadPools (m_PoolOffset);
+		else if (key == '[' && m_PoolOffset >= 16) ReadPools (m_PoolOffset - 16);
+		else if (key == ']' && m_PoolsMore) ReadPools (m_PoolOffset + 16);
+		else if (key == terminal::KEY_UP && m_PoolSelection) --m_PoolSelection;
+		else if (key == terminal::KEY_DOWN && m_PoolSelection + 1 < m_Pools.size ()) ++m_PoolSelection;
+		else if ((key == terminal::KEY_ENTER || key == '\r' || key == '\n') &&
+			m_PoolSelection < m_Pools.size () && m_Pools[m_PoolSelection].editable)
+		{
+			int height = 0, width = 0;
+			terminal::Dimensions (height, width);
+			if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
+			BeginPrompt (PromptKind::PoolValues, "Pool values: ", m_Pools[m_PoolSelection].shape);
+		}
+		return;
+	}
 
 	if (m_Tab == Tab::Torrents)
 	{
@@ -8218,6 +8372,7 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Services)
 	{
+		if (key == 'P') return ReadPools (0);
 		if ((key == '[' && m_ServiceOffset > 0) || (key == ']' && m_ServiceOffset + 16 < m_ServiceTotal))
 		{
 			m_ServiceOffset += key == '[' ? -16 : 16;

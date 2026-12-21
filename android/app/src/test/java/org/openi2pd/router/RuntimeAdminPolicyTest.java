@@ -120,6 +120,23 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void poolEditsRequireCompleteRowsAndBoundedLengths() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String id = "0123456789abcdef0123456789abcdef";
+        String shape = "7,8,-6,-7,16,16";
+        String page = "offset=0\ncount=1\nmore=0\npool=" + id + "|1|1|" + shape + "\n";
+        assertEquals(shape, RuntimeAdminPolicy.pools(page, 0).rows().get(0).shape());
+        assertTrue(RuntimeAdminPolicy.pools(page, 16) == null);
+        assertTrue(RuntimeAdminPolicy.pools(page.replace("count=1", "count=2"), 0) == null);
+        assertTrue(RuntimeAdminPolicy.pools(page.replace("|1|1|", "|0|1|"), 0) == null);
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"pool-preview", id + ":" + shape}));
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"pool-apply", id}));
+        for (String invalid : new String[] {"7,8,1,0,1,1", "1,8,0,1,1,1", "1,1,0,-1,1,1", "3,3,0,0,2,17"})
+            assertTrue(RouterControlOp.decode(op.code, 0, 0,
+                    new String[] {"pool-preview", id + ":" + invalid}) == null);
+    }
+
+    @Test
     public void pagedTicketsRejectPartialOrTransferAuthority() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String ticket = "0123456789abcdef0123456789abcdef";

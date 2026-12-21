@@ -1355,6 +1355,42 @@ namespace tui
 		return "new";
 	}
 
+	std::string PoolPage (size_t offset)
+	{
+		if (offset > 65535) return {};
+		const auto rows = i2p::client::context.PoolInventory (offset, 17);
+		std::string payload;
+		AppendField (payload, "offset", offset);
+		AppendField (payload, "count", std::min<size_t> (rows.size (), 16));
+		AppendField (payload, "more", rows.size () > 16 && offset + 16 <= 65535 ? "1" : "0");
+		for (size_t i = 0; i < rows.size () && i < 16; ++i)
+		{
+			const auto & row = rows[i];
+			const auto & s = row.shape;
+			AppendField (payload, "pool", row.ticket + (row.active ? "|1" : "|0") +
+				(row.editable ? "|1|" : "|0|") + std::to_string (s.inboundHops) + "," +
+				std::to_string (s.outboundHops) + "," + std::to_string (s.inboundVariance) + "," +
+				std::to_string (s.outboundVariance) + "," + std::to_string (s.inboundQuantity) + "," +
+				std::to_string (s.outboundQuantity));
+		}
+		return payload;
+	}
+
+	std::string SubmitPoolEdit (bool apply, std::string_view input)
+	{
+		if (apply ? !TunnelTicket (input) : !PoolEdit::Parse (input)) return {};
+		AdminCommand command;
+		command.kind = apply ? AdminCommandKind::ApplyPool : AdminCommandKind::PreviewPool;
+		std::copy (input.begin (), input.end (), command.destination);
+		auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
+		if (result.code == AdminResultCode::Accepted) return "accepted";
+		if (result.code != AdminResultCode::Ok) return {};
+		if (apply) return "ok";
+		if (result.messageLength != 32) return {};
+		std::string ticket (result.message, result.messageLength);
+		return TunnelTicket (ticket) ? ticket : std::string {};
+	}
+
 	std::string SubmitTunnelBatch (std::string_view input)
 	{
 		const auto batch = TunnelBatch::Parse (input);
@@ -1627,6 +1663,7 @@ namespace tui
 				AppendField (payload, "certificate", TunnelCertificate (request->argument));
 				return makeOk (payload);
 			}
+			case RequestType::PoolList: return makeOk (PoolPage (static_cast<size_t> (request->after)));
 			case RequestType::TunnelInventory:
 				return makeOk (TunnelInventoryPage (static_cast<size_t> (request->after)) + BuildServices (5, true));
 			case RequestType::TunnelProfile:
@@ -1844,6 +1881,14 @@ namespace tui
 			case RequestType::AdminBlocklistReload:
 				return runAdmin ("blocklist-reload", { AdminCommandKind::BlocklistReload, 0, false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, request->enabled });
+			case RequestType::AdminPoolApply:
+			case RequestType::AdminPoolPreview:
+			{
+				std::string payload;
+				AppendField (payload, "pool.result", SubmitPoolEdit (
+					request->type == RequestType::AdminPoolApply, request->argument));
+				return makeOk (payload);
+			}
 			case RequestType::AdminTunnelBatch:
 			{
 				std::string payload;

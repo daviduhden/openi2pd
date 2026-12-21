@@ -10,6 +10,19 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="pool_title">Destination pools</string>
+    <string name="pool_none">No destination pools</string>
+    <string name="pool_readonly">Read only</string>
+    <string name="pool_inactive">Inactive pool</string>
+    <string name="pool_order">Hops, variance, quantity · inbound then outbound</string>
+    <string name="pool_warning">Future builds only. Fewer hops can reduce privacy.</string>
+    <string name="pool_invalid">Invalid or expired pool edit</string>
+    <string name="am_pool_hops_in">Inbound hops (1–7)</string>
+    <string name="am_pool_hops_out">Outbound hops (1–8)</string>
+    <string name="am_pool_var_in">Inbound variance</string>
+    <string name="am_pool_var_out">Outbound variance</string>
+    <string name="am_pool_qty_in">Inbound tunnels (1–16)</string>
+    <string name="am_pool_qty_out">Outbound tunnels (1–16)</string>
     <string name="select_profile">Profile · absent / unreachable / duplicate / declined / unproven / ratio / timeout / accepted</string>
     <string name="select_tunnel">Hop · identity / blocklist / ban / policy / version / congestion / link / diversity</string>
     <string name="select_transport">Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted</string>
