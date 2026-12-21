@@ -6433,6 +6433,43 @@ namespace torrents
 		}
 	}
 
+	void PeerConnection::ReplyMetadata (size_t index, TransferBudget & upload)
+	{
+		if (!m_Torrent || !m_RemoteMsgIDUtMetadata || !m_IsEstablished || m_UploadClosing.load ()
+			|| m_UploadDispatchFailed.load () || (!m_Stream && !m_WriteObserverForTesting)
+			|| m_Torrent->IsStopped () || m_Torrent->IsRemoved () || m_Torrent->IsPrivate ()
+			|| index > std::numeric_limits<size_t>::max () / REQUEST_BLOCK_SIZE)
+			return;
+		// Hold the session object across possible stream teardown.
+		const auto torrent = m_Torrent;
+		const auto & info = torrent->GetInfo ();
+		if (info.size () > MAX_PEER_METADATA_SIZE) return;
+		const auto offset = index * REQUEST_BLOCK_SIZE;
+		const auto length = offset < info.size () ? std::min (info.size () - offset, REQUEST_BLOCK_SIZE) : 0;
+		// Count attempts before the shared bandwidth check. Allow
+		// three passes over the dictionary with a small minimum.
+		const auto limit = std::max<size_t> (4, (info.size () * 3) / REQUEST_BLOCK_SIZE);
+		if (m_MetadataRequests < limit)
+		{
+			++m_MetadataRequests;
+			if (length && torrent->IsValid () && upload.Charge (length))
+			{
+				SendExtendedMsg (m_RemoteMsgIDUtMetadata,
+					CreateDictionary ({ { "msg_type", CreateInteger (1) }, { "piece", CreateInteger (index) },
+						{ "total_size", CreateInteger (info.size ()) } }),
+					std::string_view (reinterpret_cast<const char *> (info.data ()) + offset, length));
+				torrent->m_MetadataUploaded += length;
+				return;
+			}
+		}
+		// Avoid amplifying a flood with unbounded rejection frames.
+		if (m_MetadataRejects >= 4) return;
+		++m_MetadataRejects;
+		SendExtendedMsg (m_RemoteMsgIDUtMetadata,
+			CreateDictionary ({ { "msg_type", CreateInteger (2) }, { "piece", CreateInteger (index) } }));
+		++torrent->m_MetadataRejected;
+	}
+
 	void PeerConnection::HandleUtMetadataExtension (const uint8_t * buf, size_t len)
 	{
 		if (!m_Torrent || m_Torrent->IsStopped () || m_Torrent->IsRemoved ()) return;
@@ -6478,20 +6515,8 @@ namespace torrents
 		auto & download = m_Torrent->GetMetadataDownload ();
 		if (msgType == 0)
 		{
-			if (payloadLen != len || (m_Torrent->IsPrivate () && m_Torrent->IsValid ())) return;
-			const auto & info = m_Torrent->GetInfo ();
-			const auto offset = index * REQUEST_BLOCK_SIZE;
-			if (m_Torrent->IsValid () && offset < info.size ())
-			{
-				SendExtendedMsg (m_RemoteMsgIDUtMetadata,
-					CreateDictionary ({ { "msg_type", CreateInteger (1) }, { "piece", CreateInteger (piece) },
-						{ "total_size", CreateInteger (info.size ()) } }),
-					std::string_view (
-						(const char *)info.data () + offset, std::min (info.size () - offset, REQUEST_BLOCK_SIZE)));
-			}
-			else
-				SendExtendedMsg (m_RemoteMsgIDUtMetadata,
-					CreateDictionary ({ { "msg_type", CreateInteger (2) }, { "piece", CreateInteger (piece) } }));
+			if (payloadLen != len) return;
+			if (auto tunnel = GetTorrentsTunnel ()) ReplyMetadata (index, tunnel->m_UploadBudget);
 			return;
 		}
 		if (m_Torrent->IsValid ()) return;

@@ -273,6 +273,7 @@ namespace torrents
 		bool webEnabled = false, webActive = false;
 		std::string webHost;
 		uint64_t uploadedHistory = 0, activityHour = 0;
+		uint64_t metadataUploaded = 0, metadataRejected = 0;
 	};
 
 	struct InboxPreview

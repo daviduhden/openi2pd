@@ -1834,6 +1834,9 @@ namespace torrents
 		std::vector<uint8_t> m_Info; // for BEP9
 		InfoHash m_InfoHash; // SHA1
 		MetadataDownload m_MetadataDownload;
+		// Service-thread BEP 9 totals exclude headers and never
+		// enter the tracker payload counters or share history.
+		uint64_t m_MetadataUploaded = 0, m_MetadataRejected = 0;
 		MetadataDownload::Owner m_NextMetadataOwner = 0;
 		std::vector<Piece> m_Pieces;
 		std::vector<uint8_t> m_FilePriorities, m_PiecePriorities;
@@ -2067,6 +2070,7 @@ namespace torrents
 		void SendExtendedMsg (uint8_t extendedMsgID = 0, std::string_view payload = "", std::string_view data = "");
 		void AddExtendedMsgHandler (std::string_view extensionName, int64_t msgID);
 		void HandleUtMetadataExtension (const uint8_t * buf, size_t len); // BEP9
+		void ReplyMetadata (size_t index, TransferBudget & upload);
 		void RequestUtMetadata (); // BEP9
 		void HandleCommentExtension (const uint8_t * buf, size_t len);
 		void RequestComments ();
@@ -2166,6 +2170,7 @@ namespace torrents
 		// BEP9
 		size_t m_RemoteMetadataSize;
 		MetadataDownload::Owner m_MetadataOwner = 0;
+		size_t m_MetadataRequests = 0, m_MetadataRejects = 0;
 		// BEP6
 		bool m_IsFast;
 		int m_SuggestedPieceIndex;

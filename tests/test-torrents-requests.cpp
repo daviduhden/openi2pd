@@ -34,6 +34,13 @@ struct PeerRequestLedgerTestAccess
 		peer.m_WriteObserverForTesting = std::move (observer);
 	}
 	static void Have (PeerConnection & peer, uint32_t index) { peer.SendHaveMsg (index); }
+	static void Metadata (PeerConnection & peer, size_t index, TransferBudget & budget)
+	{
+		peer.m_RemoteMsgIDUtMetadata = 5;
+		peer.ReplyMetadata (index, budget);
+	}
+	static uint64_t MetadataBytes (const Torrent & torrent) { return torrent.m_MetadataUploaded; }
+	static uint64_t MetadataRejects (const Torrent & torrent) { return torrent.m_MetadataRejected; }
 	static void Sequential (Torrent & torrent) { torrent.m_InOrder = true; }
 	static void Register (const std::shared_ptr<PeerConnection> & peer, uint8_t id, bool onlyFirst = false)
 	{
@@ -198,6 +205,53 @@ struct Fixture
 };
 
 using Access = PeerRequestLedgerTestAccess;
+
+void TestMetadataBudget ()
+{
+	constexpr size_t count = 820;
+	std::vector<Torrent::InfoHash> hashes (count);
+	auto torrent = Torrent::CreateV1 ("metadata", { { "", count * MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, hashes);
+	assert (torrent && torrent->GetInfo ().size () > REQUEST_BLOCK_SIZE);
+	const auto left = torrent->GetAnnounceProgress ().left;
+	auto owner = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	auto & peer = *owner;
+	std::vector<std::vector<uint8_t>> frames;
+	auto observe = [&frames] (std::span<const uint8_t> bytes) { frames.emplace_back (bytes.begin (), bytes.end ()); };
+	Access::Prepare (peer, true, observe);
+	TransferBudget shared (1);
+	shared.Refill (1);
+	Access::Metadata (peer, 0, shared);
+	assert (Access::MetadataBytes (*torrent) == REQUEST_BLOCK_SIZE && !shared.Charge (1));
+	assert (frames.size () == 1 && frames.back ()[5] == 5 && frames.back ().size () > REQUEST_BLOCK_SIZE);
+	assert (std::equal (frames.back ().end () - REQUEST_BLOCK_SIZE, frames.back ().end (), torrent->GetInfo ().begin ()));
+	Access::Metadata (peer, 1, shared);
+	assert (Access::MetadataRejects (*torrent) == 1 && Access::MetadataBytes (*torrent) == REQUEST_BLOCK_SIZE);
+	const std::string rejection (frames.back ().begin () + 6, frames.back ().end ());
+	assert (rejection == "d8:msg_typei2e5:piecei1ee");
+	shared.Refill (16001);
+	Access::Metadata (peer, 1, shared);
+	const auto tail = torrent->GetInfo ().size () - REQUEST_BLOCK_SIZE;
+	assert (Access::MetadataBytes (*torrent) == torrent->GetInfo ().size ());
+	assert (shared.Charge (REQUEST_BLOCK_SIZE - tail) && !shared.Charge (1));
+	TransferBudget unlimited;
+	Access::Metadata (peer, 0, unlimited);
+	for (int i = 0; i < 30; ++i) Access::Metadata (peer, 0, unlimited);
+	assert (Access::MetadataRejects (*torrent) == 4 && frames.size () == 7);
+	assert (Access::MetadataBytes (*torrent) == torrent->GetInfo ().size () + REQUEST_BLOCK_SIZE);
+	assert (torrent->GetUploaded () == 0 && torrent->GetAnnounceProgress ().left == left);
+
+	auto privateTorrent = Torrent::CreateV1 ("private", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH,
+		{ hashes.front () }, { { "http://tracker.i2p/a" } }, true);
+	assert (privateTorrent && privateTorrent->IsPrivate ());
+	auto privatePeer = std::make_shared<PeerConnection> (nullptr, nullptr, privateTorrent);
+	Access::Prepare (*privatePeer, true, observe);
+	Access::Metadata (*privatePeer, 0, unlimited);
+	torrent->SetStopped (true);
+	auto paused = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	Access::Prepare (*paused, true, observe);
+	Access::Metadata (*paused, 0, unlimited);
+	assert (frames.size () == 7 && Access::MetadataBytes (*privateTorrent) == 0);
+}
 
 std::shared_ptr<PeerConnection> Join (Fixture & fixture, uint8_t id, bool onlyFirst = false)
 {
@@ -516,6 +570,7 @@ void TestChokeAndExplicitRetirement ()
 
 int main ()
 {
+	TestMetadataBudget ();
 	TestHaveAfterStorage ();
 	TestLegacyExpiryAndSilence ();
 	TestFastCancellationAuthority ();

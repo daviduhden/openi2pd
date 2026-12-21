@@ -504,6 +504,11 @@ A typed null completion and an allocation exception are separate paths.
   and survives cancellation until actual retirement. Invalidate partial
   block maps with their bytes on inactivity or pause. Never hash an
   incomplete buffer allocated for overwrite.
+- For BEP 9, trace ReplyMetadata separately from payload uploads.
+  Count connection attempts before bandwidth admission, cap rejection
+  frames, and debit only the actual dictionary slice from the shared
+  bucket. Test a short tail and verify both tracker left and payload
+  totals remain unchanged. Submission is not remote delivery.
 - Trace capacity checks after persisted selection, re-selection,
   explicit resume and magnet conversion. Include all shared piece
   fragments, skip unrelated files and avoid treating POSIX sparse

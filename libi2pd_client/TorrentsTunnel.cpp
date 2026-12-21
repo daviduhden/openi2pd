@@ -2000,6 +2000,8 @@ namespace torrents
 			info.activityHour = torrent->m_History.activityHour;
 			info.downloaded = torrent->GetDownloaded ();
 			info.uploaded = torrent->GetUploaded ();
+			info.metadataUploaded = torrent->m_MetadataUploaded;
+			info.metadataRejected = torrent->m_MetadataRejected;
 			info.downRate = torrent->GetDownloadRate ();
 			info.upRate = torrent->GetUploadRate ();
 			const auto connections = torrent->GetConnections ();
