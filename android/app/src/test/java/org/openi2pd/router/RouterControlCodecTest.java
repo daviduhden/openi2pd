@@ -52,6 +52,35 @@ public final class RouterControlCodecTest {
     }
 
     @Test
+    public void netDbSummaryCannotRequestDetailsOrLeakExtraFields() {
+        int op = RouterControlOp.REVIEW.code;
+        assertEquals(RouterControlOp.REVIEW,
+                RouterControlOp.decode(op, 0, 0, new String[]{"NETDB-COUNTS"}));
+        for (String request : List.of("NETDB-COUNTS 1", "NETDB-COUNTS\n", "NETDB-LEASESETS",
+                "NETDB-ROUTERS", "NETDB-COUNTS *"))
+            assertNull(RouterControlOp.decode(op, 0, 0, new String[]{request}));
+
+        String valid = "v1/1/0/4095/0/0/0/0/0/1/0/0/0/0/0/0/0/3/1/2/3/4/0" + "/0".repeat(15);
+        var counts = NetDbCounts.parse(valid);
+        assertTrue(counts.routersPartial());
+        assertTrue(!counts.leasesPartial());
+        assertEquals(4095, counts.rows().get(0).recent());
+        assertEquals(1, counts.rows().get(1).withinHour());
+        assertEquals(3, counts.rows().get(2).unknown());
+        assertEquals(10, counts.rows().get(3).total());
+        assertEquals(4, counts.rows().get(3).future());
+        assertEquals(7, counts.rows().size());
+        String full = "v1/0/1" + "/0".repeat(34) + "/4096";
+        assertTrue(NetDbCounts.parse(full).leasesPartial());
+        for (String invalid : List.of(valid + "/destination", valid.replace("v1", "v2"),
+                valid.replace("4095", "4094"), valid.replace("4095", "4096"),
+                valid.replace("4095", "-1"), valid.replace("4095", "00"),
+                "v1/0/0" + "/0".repeat(10) + "/1" + "/0".repeat(24),
+                full.replace("4096", "4097"), full.substring(0, full.length() - 5)))
+            assertNull(NetDbCounts.parse(invalid));
+    }
+
+    @Test
     public void trustSummaryCannotRequestOrRenderCertificateDetails() {
         int op = RouterControlOp.REVIEW.code;
         assertEquals(RouterControlOp.REVIEW, RouterControlOp.decode(op, 0, 0, new String[]{"TRUST"}));

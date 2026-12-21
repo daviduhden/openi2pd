@@ -135,9 +135,18 @@ order. Keep retired IDs unavailable for reuse. Check old preferences in
 Reorder only on setup or explicit edits to preserve TalkBack focus across
 snapshot updates. Alerts and administrative controls stay outside the list.
 
-The JNI address review bridge only accepts the four review request
-types. Keep the primary and chosen label together in the confirmation
-record. A queued result requires refresh before another submission.
+The JNI review bridge has separate address, network and diagnostics
+allowlists. Keep the primary and chosen label together for address
+confirmation. A queued result requires refresh before another submission.
+
+Keep NETDB-COUNTS exact and local to JNI. StatisticsFragment requests it
+on demand. One entry beyond each 4096-row budget is the independent
+truncation witness. Read RouterInfo atomics and GetLeaseMetadata, never
+LeaseSet references after unlocking. Keep the seven type rows and five
+publication-age columns synchronized with NetDbCounts and
+RouterControlCodecTest. LS1 has no publication time. Check dropped
+callbacks on view destruction, uptime rollback and service disconnect.
+A successful UI inflation test does not verify a live Binder response.
 
 OperationalMetrics publishes literal and indexed keys. JNI must consume
 both as synchronous string views. Check both ABI builds when changing

@@ -624,6 +624,17 @@ Defines native Android application resources.
     <string name="backend_time">Certificate outside validity period</string>
     <string name="backend_identity">Certificate name or IP mismatch</string>
     <string name="backend_verified">Last connection verified</string>
+    <string name="netdb_refresh">Refresh netDb breakdown</string>
+    <string name="netdb_publication">Local records by publication age</string>
+    <string name="netdb_regular">Non-floodfill routers</string>
+    <string name="netdb_other">Other LeaseSet types</string>
+    <string name="netdb_recent">Under 5 minutes</string>
+    <string name="netdb_hour">5 minutes to under 1 hour</string>
+    <string name="netdb_older">1 hour or more</string>
+    <string name="netdb_future">Future timestamp</string>
+    <string name="netdb_unknown">Publication time unknown</string>
+    <string name="netdb_router_cap">Partial RouterInfo sample limited to 4096 records</string>
+    <string name="netdb_lease_cap">Partial LeaseSet sample limited to 4096 records</string>
     <string name="tunnel_reload_preview">Tunnel reload preview</string>
     <string name="tunnel_reload_results">Tunnel reload results</string>
     <string name="tunnel_reload_unavailable">Reload report unavailable</string>

@@ -68,6 +68,10 @@ public class StatisticsFragment extends Fragment {
     private int period;
     private TextView window;
     private TextView metrics;
+    private View netDbRefresh;
+    private TextView netDbCounts;
+    private long netDbRequest;
+    private long netDbUptime = -1;
 
     @Nullable
     @Override
@@ -81,6 +85,9 @@ public class StatisticsFragment extends Fragment {
         super.onViewCreated(view, savedInstanceState);
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
 
+        netDbRefresh = view.findViewById(R.id.netdb_refresh);
+        netDbCounts = view.findViewById(R.id.netdb_counts);
+        netDbRefresh.setOnClickListener(ignored -> refreshNetDb());
         trafficChart = view.findViewById(R.id.traffic_chart);
         window = view.findViewById(R.id.rate_window);
         metrics = view.findViewById(R.id.operational_metrics);
@@ -115,6 +122,54 @@ public class StatisticsFragment extends Fragment {
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
     }
 
+    /** Fetch on demand. A stopped or restarted router invalidates
+     * the outstanding request and any previous aggregate.
+     */
+    private void refreshNetDb() {
+        if (netDbUptime < 0 || !netDbRefresh.isEnabled()) return;
+        long expected = ++netDbRequest;
+        netDbRefresh.setEnabled(false);
+        netDbCounts.setText(R.string.logs_loading);
+        viewModel.addressReview("NETDB-COUNTS", reply -> {
+            if (netDbRequest != expected || getView() == null || !isAdded()) return;
+            netDbRefresh.setEnabled(true);
+            var counts = NetDbCounts.parse(reply);
+            if (counts == null) {
+                netDbCounts.setText(R.string.about_data_unavailable);
+                return;
+            }
+            String[] types = {getString(R.string.netdb_regular), "Floodfill",
+                    "LeaseSet", "LeaseSet2", "EncryptedLeaseSet", "MetaLeaseSet",
+                    getString(R.string.netdb_other)};
+            int[] ages = {R.string.netdb_recent, R.string.netdb_hour, R.string.netdb_older,
+                    R.string.netdb_future, R.string.netdb_unknown};
+            var text = new StringBuilder(getString(R.string.netdb_publication));
+            if (counts.routersPartial()) text.append('\n').append(getString(R.string.netdb_router_cap));
+            if (counts.leasesPartial()) text.append('\n').append(getString(R.string.netdb_lease_cap));
+            for (int i = 0; i < types.length; ++i) {
+                var row = counts.rows().get(i);
+                text.append("\n\n").append(types[i]).append(" · ")
+                        .append(UiFormat.count(requireContext(), row.total()));
+                int[] values = {row.recent(), row.withinHour(), row.older(), row.future(), row.unknown()};
+                for (int j = 0; j < values.length; ++j) {
+                    if (values[j] == 0) continue;
+                    text.append('\n').append(getString(ages[j])).append(" · ")
+                            .append(UiFormat.count(requireContext(), values[j]));
+                }
+            }
+            netDbCounts.setText(text);
+        });
+    }
+
+    @Override
+    public void onDestroyView() {
+        ++netDbRequest;
+        netDbUptime = -1;
+        netDbRefresh = null;
+        netDbCounts = null;
+        super.onDestroyView();
+    }
+
     /*
      * Render one snapshot and extend the chart history.
      *
@@ -127,6 +182,13 @@ public class StatisticsFragment extends Fragment {
      */
     private void render(@Nullable RouterSnapshot snapshot) {
         boolean hasData = UiFormat.hasLiveMetrics(snapshot);
+        long observed = hasData ? snapshot.uptimeSeconds() : -1;
+        if (!hasData || netDbUptime < 0 || observed < netDbUptime) {
+            ++netDbRequest;
+            netDbRefresh.setEnabled(hasData);
+            UiFormat.setTextIfChanged(netDbCounts, "");
+        }
+        netDbUptime = observed;
         StringBuilder rows = new StringBuilder();
         if (hasData && snapshot.metrics().size() == 10) {
             String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb",

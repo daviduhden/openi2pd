@@ -49,6 +49,8 @@
 #include <sstream>
 #include "Tunnel.h"
 #include "NetDb.hpp"
+#include "Timestamp.h"
+#include "LeaseSet.h"
 #include "Log.h"
 #include "TuiProtocol.h"
 #include "OperationalMetrics.h"
@@ -750,6 +752,54 @@ void AppendAddress (std::string & value, bool & first, const AddressSnapshot & a
 	value.append (std::to_string (address.port));
 	value.push_back ('|');
 	value.push_back (address.published ? '1' : '0');
+}
+
+// LS1 carries no publication timestamp. Never infer one from expiry.
+constexpr size_t PublicationAge (uint64_t now, uint64_t published) noexcept
+{
+	if (!published) return 4;
+	if (published > now) return 3;
+	const auto elapsed = now - published;
+	return elapsed < 300000 ? 0 : elapsed < 3600000 ? 1 : 2;
+}
+
+static_assert (PublicationAge (3600001, 3300002) == 0 && PublicationAge (3600001, 3300001) == 1);
+static_assert (PublicationAge (3600001, 1) == 2 && PublicationAge (1, 2) == 3 && PublicationAge (1, 0) == 4);
+
+// The extra entry witnesses truncation independently for each table.
+// No network lookup, sorting or destination formatting is necessary.
+std::string NetDbCounts ()
+{
+	constexpr size_t limit = 4096;
+	std::array<std::array<unsigned, 5>, 7> counts {};
+	const auto & local = i2p::data::netdb;
+	const auto routers = local.GetRouterInfosSnapshot (limit + 1);
+	const auto leases = local.GetLeaseMetadata (limit + 1);
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	for (size_t i = 0; i < routers.size () && i < limit; ++i)
+	{
+		const auto & router = routers[i];
+		++counts[router->IsFloodfill () ? 1 : 0][PublicationAge (now, router->GetTimestamp ())];
+	}
+	for (size_t i = 0; i < leases.size () && i < limit; ++i)
+	{
+		const auto [type, published] = leases[i];
+		size_t row;
+		switch (type)
+		{
+		case i2p::data::NETDB_STORE_TYPE_LEASESET: row = 2; break;
+		case i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2: row = 3; break;
+		case i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2: row = 4; break;
+		case i2p::data::NETDB_STORE_TYPE_META_LEASESET2: row = 5; break;
+		default: row = 6;
+		}
+		++counts[row][PublicationAge (now, row == 2 ? 0 : uint64_t (published) * 1000)];
+	}
+	std::string result = routers.size () > limit ? "v1/1" : "v1/0";
+	result += leases.size () > limit ? "/1" : "/0";
+	for (const auto & row : counts)
+		for (const auto number : row) result += "/" + std::to_string (number);
+	return result;
 }
 
 // Consume literal and dynamically indexed keys within this call.
@@ -1709,7 +1759,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (
 		"");
 }
 
-/// Closed dispatch for address review, network plans and peer tests.
+/// Closed dispatch for local reviews and typed control requests.
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 	JNIEnv * env, jclass, jstring input) noexcept
 {
@@ -1718,6 +1768,12 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 		if (!JavaStringWithin (env, input, 1024)) return NewStringChecked (env, "");
 		ScopedUtfChars request (env, input);
 		if (!request || request.view ().size () > 1024) return NewStringChecked (env, "");
+		if (request.view () == "NETDB-COUNTS")
+		{
+			i2p::android::NativeCallGuard call;
+			if (!call.IsRunning ()) return NewStringChecked (env, "");
+			return NewStringChecked (env, NetDbCounts ());
+		}
 		const auto line = std::string ("I2PDTUI/1 ").append (request.view ());
 		auto parsed = i2p::tui::ParseRequest (line);
 		if (!parsed) return NewStringChecked (env, "");

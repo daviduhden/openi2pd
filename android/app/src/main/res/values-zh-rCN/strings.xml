@@ -608,6 +608,17 @@ Defines native Android application resources.
     <string name="backend_time">证书不在有效期内</string>
     <string name="backend_identity">证书名称或 IP 不匹配</string>
     <string name="backend_verified">上次连接验证成功</string>
+    <string name="netdb_refresh">刷新 netDb 分类统计</string>
+    <string name="netdb_publication">按发布时间统计本地记录</string>
+    <string name="netdb_regular">非 floodfill 路由器</string>
+    <string name="netdb_other">其他 LeaseSet 类型</string>
+    <string name="netdb_recent">不足 5 分钟</string>
+    <string name="netdb_hour">满 5 分钟但不足 1 小时</string>
+    <string name="netdb_older">至少 1 小时</string>
+    <string name="netdb_future">未来时间戳</string>
+    <string name="netdb_unknown">发布时间未知</string>
+    <string name="netdb_router_cap">RouterInfo 仅统计 4096 条记录</string>
+    <string name="netdb_lease_cap">LeaseSet 仅统计 4096 条记录</string>
     <string name="tunnel_reload_preview">隧道重新加载预览</string>
     <string name="tunnel_reload_results">隧道重新加载结果</string>
     <string name="tunnel_reload_unavailable">重新加载报告不可用</string>

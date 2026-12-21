@@ -83,7 +83,7 @@ enum RouterControlOp {
     /** Mirror only the UI vocabulary. JNI validates field semantics. */
     private static boolean review(String line) {
         return line.length() <= 1024 && switch (line) {
-            case "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
+            case "NETDB-COUNTS", "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
                     "NETWORK-POLICY", "TRUST", "LOG-WINDOWS" -> true;
             default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
                     || line.matches("ADMIN LOG-WINDOW [0-4] [3-5] (0|300)")

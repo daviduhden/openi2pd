@@ -67,7 +67,9 @@ public final class I2PD_JNI {
      */
     static final String PROCESS_ROLE_CONFLICT = "process-role-conflict";
 
-    /** Read or resolve a bounded address review on the service worker. */
+    /** Issue a closed review command on the service worker.
+     * NETDB-COUNTS returns aggregate counts only.
+     */
     static native String addressReview(String request);
 
     /**

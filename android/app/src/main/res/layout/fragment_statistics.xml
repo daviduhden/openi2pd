@@ -415,6 +415,22 @@ Defines native Android application resources.
                     android:layout_marginTop="@dimen/margin_tiny"
                     android:text="@string/value_unknown"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/netdb_refresh"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_small"
+                    android:minHeight="48dp"
+                    android:text="@string/netdb_refresh" />
+
+                <TextView
+                    android:id="@+id/netdb_counts"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_small"
+                    android:accessibilityLiveRegion="polite"
+                    android:saveEnabled="false"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
             </LinearLayout>
         </com.google.android.material.card.MaterialCardView>
     </org.openi2pd.router.MaxWidthLinearLayout>

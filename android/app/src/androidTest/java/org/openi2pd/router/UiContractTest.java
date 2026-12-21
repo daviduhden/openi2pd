@@ -82,6 +82,11 @@ public final class UiContractTest {
         assertNotNull(view.findViewById(R.id.stat_download_now));
         assertNotNull(view.findViewById(R.id.stat_upload_now));
         assertNotNull(view.findViewById(R.id.stat_chart_peak));
+        MaterialButton refresh = view.findViewById(R.id.netdb_refresh);
+        assertEquals(view.getContext().getString(R.string.netdb_refresh), refresh.getText().toString());
+        TextView counts = view.findViewById(R.id.netdb_counts);
+        assertEquals(View.ACCESSIBILITY_LIVE_REGION_POLITE, counts.getAccessibilityLiveRegion());
+        assertTrue(!counts.isSaveEnabled());
     }
 
     @Test
