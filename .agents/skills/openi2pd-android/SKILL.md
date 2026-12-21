@@ -128,6 +128,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Check lambda parameters against the enclosing dispatch locals in
+  RouterControlEndpoint. The shared Boolean callback named `ok`
+  emits numeric flags. Document export uses dedicated text outcomes
+  and must keep its own distinct parameter name.
+
 - Android About displays verified membership separately from the next
   start reference. Admit only FAMILY-SAVE through REVIEW, never a live
   membership mutation. Recheck the saved name after confirmation, and
