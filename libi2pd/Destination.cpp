@@ -1580,6 +1580,7 @@ namespace client
 					&& (m_StreamingMaxWindowSize < i2p::stream::MIN_WINDOW_SIZE))
 					m_StreamingMaxWindowSize = i2p::stream::MIN_WINDOW_SIZE;
 				params->Get (I2CP_PARAM_STREAMING_ANSWER_PINGS, m_IsStreamingAnswerPings);
+				params->Get ("i2p.streaming.shareEstimates", m_ShareEstimates);
 				params->Get (I2CP_PARAM_STREAMING_DONT_SIGN, m_IsStreamingDontSign);
 				params->Get (I2CP_PARAM_STREAMING_MAX_RESENDS, m_StreamingMaxResends);
 

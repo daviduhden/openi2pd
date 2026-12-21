@@ -1211,6 +1211,9 @@ namespace stream
 			m_LastACKRecieveTime = 0;
 			m_ACKRecieveInterval = m_AckDelay;
 		}
+		if (acknowledged && !m_IsFirstACK && !m_PathLoss && rttSample != INT_MAX && !m_IsNAcked
+			&& !m_NumResendAttempts && !m_IsWinDropped && m_LocalDestination.GetOwner ()->ShareEstimates ())
+			m_LocalDestination.RecordPath (*this);
 		if (acknowledged && m_IsFirstACK)
 		{
 			if (m_RoutingSession)
@@ -2084,6 +2087,9 @@ namespace stream
 				m_CurrentOutboundTunnel = routingPath->outboundTunnel;
 				m_CurrentRemoteLease = routingPath->remoteLease;
 				m_RTT = routingPath->rtt;
+				if (!m_PathLoss && !m_IsIncoming && m_SequenceNumber <= 1
+					&& m_LocalDestination.GetOwner ()->ShareEstimates ())
+					m_LocalDestination.SeedPath (*this);
 			}
 		}
 
@@ -2414,6 +2420,8 @@ namespace stream
 		// select tunnels if necessary and send
 		if (packets.size () > 0 && m_IsSendTime)
 		{
+			m_PathLoss = true;
+			m_LocalDestination.ForgetPath (*this);
 			if (m_IsNAcked)
 				m_NumResendAttempts = 1;
 			else if (m_IsTimeOutResend)
@@ -2702,8 +2710,56 @@ namespace stream
 		}
 	}
 
+	void StreamingDestination::RecordPath (const Stream & stream)
+	{
+		if (!stream.m_RemoteIdentity || !stream.m_CurrentOutboundTunnel || !stream.m_CurrentRemoteLease) return;
+		const auto & key = stream.m_RemoteIdentity->GetIdentHash ();
+		const auto now = PathEstimate::Clock::now ();
+		if (m_PathEstimates.size () >= 128 && !m_PathEstimates.contains (key))
+		{
+			std::erase_if (m_PathEstimates, [now] (const auto & item) { return !item.second.Fresh (now); });
+			if (m_PathEstimates.size () >= 128) return;
+		}
+		auto & hint = m_PathEstimates[key];
+		if (hint.tunnel.lock () != stream.m_CurrentOutboundTunnel || hint.lease.lock () != stream.m_CurrentRemoteLease)
+			hint = {};
+		hint.tunnel = stream.m_CurrentOutboundTunnel;
+		hint.lease = stream.m_CurrentRemoteLease;
+		hint.Observe (stream.GetRTT (), static_cast<int> (std::min<double> (stream.m_Jitter, INITIAL_RTT)),
+			stream.GetWindowSize (), now);
+	}
+
+	void StreamingDestination::SeedPath (Stream & stream)
+	{
+		if (!stream.m_RemoteIdentity || !stream.m_CurrentOutboundTunnel || !stream.m_CurrentRemoteLease) return;
+		auto it = m_PathEstimates.find (stream.m_RemoteIdentity->GetIdentHash ());
+		if (it == m_PathEstimates.end ()) return;
+		const auto & hint = it->second;
+		if (!hint.Fresh (PathEstimate::Clock::now ()) || hint.tunnel.lock () != stream.m_CurrentOutboundTunnel
+			|| hint.lease.lock () != stream.m_CurrentRemoteLease)
+		{
+			m_PathEstimates.erase (it);
+			return;
+		}
+		stream.m_RTT = hint.rtt;
+		stream.m_Jitter = hint.deviation;
+		stream.m_WindowSize = std::min (stream.m_MaxWindowSize, static_cast<float> (hint.window));
+		stream.m_RTO = std::clamp (hint.rtt + 4 * hint.deviation, INITIAL_RTT, INITIAL_RTO);
+	}
+
+	void StreamingDestination::ForgetPath (const Stream & stream)
+	{
+		if (!stream.m_RemoteIdentity) return;
+		auto it = m_PathEstimates.find (stream.m_RemoteIdentity->GetIdentHash ());
+		if (it != m_PathEstimates.end () && it->second.tunnel.lock () == stream.m_CurrentOutboundTunnel
+			&& it->second.lease.lock () == stream.m_CurrentRemoteLease)
+			m_PathEstimates.erase (it);
+	}
+
 	void Stream::ResetRoutingPath ()
 	{
+		m_LocalDestination.ForgetPath (*this);
+		m_PathLoss = true;
 		m_CurrentOutboundTunnel = nullptr;
 		m_CurrentRemoteLease = nullptr;
 		m_RTT = INITIAL_RTT;
@@ -3242,6 +3298,7 @@ namespace stream
 	void StreamingDestination::StopInternal ()
 	{
 		m_Started.store (false);
+		m_PathEstimates.clear ();
 		ResetAcceptor ();
 		ResetPongHandler ();
 		while (!m_Probes.empty ())

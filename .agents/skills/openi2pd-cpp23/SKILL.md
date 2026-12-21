@@ -535,3 +535,8 @@ Check ticket generation, size and expiry before encryption. Only a
 granted frame may bypass the immediate budget check. Trace queue
 release on session teardown and the resend tick with no packets in
 flight. Keep control and receive processing nonblocking.
+
+- Keep experimental Streaming estimates local to one destination.
+  Match both weak lease and outbound tunnel owners, expire by steady
+  time, forget on loss and clamp the seed to the configured ceiling.
+  Do not attach mutable estimates to paths also used by Datagram.

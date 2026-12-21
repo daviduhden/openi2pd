@@ -547,6 +547,7 @@ namespace client
 		int GetStreamingMaxTotalConnsPerDay () const { return m_StreamingMaxTotalConnsPerDay; }
 		bool IsStreamingAnswerPings () const { return m_IsStreamingAnswerPings; }
 		bool IsStreamingDontSign () const { return m_IsStreamingDontSign; }
+		bool ShareEstimates () const { return m_ShareEstimates; }
 		int GetStreamingMaxWindowSize () const { return m_StreamingMaxWindowSize; }
 		/// Immutable ceiling for all ports on this destination.
 		size_t GetStreamingMessageSize () const { return m_StreamingMessageSize; }
@@ -603,6 +604,7 @@ namespace client
 		size_t m_StreamingMessageSize = i2p::stream::STREAMING_MTU_RATCHETS;
 		std::shared_ptr<i2p::stream::StreamingConnectionThrottle> m_StreamingConnectionThrottle;
 		bool m_IsStreamingAnswerPings, m_IsStreamingDontSign;
+		bool m_ShareEstimates = false;
 		// SAM creates and removes per-port streaming destinations from its
 		// own control thread while the destination service thread dispatches
 		// data messages, so the default pointer and the port map are guarded.

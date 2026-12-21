@@ -150,6 +150,35 @@ namespace stream
 	const uint64_t STREAMING_DESTINATION_POOLS_CLEANUP_INTERVAL = 646; // in seconds
 	const uint64_t STREAMING_CONNECTION_CLEANUP_INTERVAL = 60; // in seconds
 
+	/// Local, opt-in Streaming hints. Only a fresh estimate for
+	/// the same lease and tunnel may seed the next stream.
+	struct PathEstimate
+	{
+		using Clock = std::chrono::steady_clock;
+		Clock::time_point sampled {};
+		std::weak_ptr<i2p::tunnel::OutboundTunnel> tunnel;
+		std::weak_ptr<const i2p::data::Lease> lease;
+		int rtt = 0, deviation = 0, window = 0;
+
+		bool Fresh (Clock::time_point now) const
+		{
+			return rtt > 0 && now >= sampled && now - sampled < std::chrono::seconds (30);
+		}
+
+		void Observe (int delay, int jitter, int packets, Clock::time_point now)
+		{
+			const bool smooth = Fresh (now);
+			const auto blend = [smooth] (int previous, int sample)
+			{
+				return smooth ? (3 * previous + sample) / 4 : sample;
+			};
+			rtt = blend (rtt, std::clamp (delay, MIN_RTO, INITIAL_RTT * 2));
+			deviation = blend (deviation, std::clamp (jitter, 5, INITIAL_RTT));
+			window = blend (window, std::clamp (packets, MIN_WINDOW_SIZE, INITIAL_WINDOW_SIZE * 2));
+			sampled = now;
+		}
+	};
+
 	/// Buffered streaming wire packet. Header accessors assume the caller
 	/// has checked len, the NACK count and option length before accessing
 	/// fields. `from` is a borrowed ratchet session pointer used during
@@ -591,6 +620,7 @@ namespace stream
 		uint16_t m_Port, m_LocalPort;
 
 		SendBufferQueue m_SendBuffer;
+		bool m_PathLoss = false;
 		double m_RTT, m_MinRTT, m_SlowRTT, m_FastRTT;
 		float m_WindowSize, m_MaxWindowSize, m_LastWindowDropSize, m_WindowDropTargetSize;
 		int m_WindowIncCounter, m_RTO, m_AckDelay, m_PrevRTTSample;
@@ -862,6 +892,11 @@ namespace stream
 			ProbeHandler handler;
 		};
 		std::unordered_map<uint32_t, std::shared_ptr<PendingProbe>> m_Probes;
+		// Destination service thread only. No path retention.
+		std::unordered_map<i2p::data::IdentHash, PathEstimate> m_PathEstimates;
+		void RecordPath (const Stream & stream);
+		void SeedPath (Stream & stream);
+		void ForgetPath (const Stream & stream);
 		void MatchProbe (uint32_t id, const i2p::data::IdentHash * peer, std::span<const uint8_t> echo);
 		void FinishProbe (uint32_t id, const ProbeHandle & token, bool matched);
 		std::atomic<size_t> m_ExpiredCloses { 0 };

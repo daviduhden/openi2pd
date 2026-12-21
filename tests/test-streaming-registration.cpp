@@ -34,6 +34,16 @@ struct StreamingRegistrationTestAccess
 	}
 	static void Run (const std::shared_ptr<StreamingDestination> & destination)
 	{
+		PathEstimate hint;
+		const PathEstimate::Clock::time_point epoch {};
+		assert (!hint.Fresh (epoch));
+		hint.Observe (9000, 9000, 500, epoch);
+		assert (hint.rtt == 3000 && hint.deviation == 1500 && hint.window == 20);
+		hint.Observe (1000, 100, 4, epoch);
+		assert (hint.rtt == 2500 && hint.deviation == 1150 && hint.window == 16);
+		assert (!hint.Fresh (epoch + std::chrono::seconds (30)));
+		hint.Observe (100, 0, 1, epoch + std::chrono::seconds (31));
+		assert (hint.rtt == 100 && hint.deviation == 5 && hint.window == MIN_WINDOW_SIZE);
 		auto incumbent = Make (destination, 11, 17);
 		destination->RegisterStream (incumbent, 17);
 		assert (destination->m_Streams.at (11) == incumbent);
