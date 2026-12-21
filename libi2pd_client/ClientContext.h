@@ -331,6 +331,9 @@ namespace client
 		/// Sorted full inventory. Tickets authorize one operation on
 		/// the observed owner and state, never on a successor.
 		std::vector<TunnelServiceInfo> TunnelInventory ();
+		/// A stale ticket or non-TLS service returns an empty digest.
+		/// No certificate or private key bytes cross this boundary.
+		i2p::data::TrustEntry ListenerCertificate (std::string_view ticket);
 		/// Serialize a reviewed action with reload and consume the
 		/// ticket on admission. False also covers stale tickets.
 		bool SetTunnelState (std::string_view ticket, bool start);

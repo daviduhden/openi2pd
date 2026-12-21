@@ -27,6 +27,9 @@ namespace i2p::client
 		using Service = LocalClientAuth::Service;
 		static std::shared_ptr<LocalClientTLS> Load (Service service);
 		LocalClientTLS (Service service, std::string_view chain, std::string_view key);
+		/// Configure an unpublished server context from borrowed PEM
+		/// views. Throw on provider, key-pair or validity failure.
+		static void Configure (boost::asio::ssl::context & context, std::string_view chain, std::string_view key);
 		bool ValidNow ();
 		Service GetService () const { return m_Service; }
 

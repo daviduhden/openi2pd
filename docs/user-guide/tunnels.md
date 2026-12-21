@@ -392,6 +392,29 @@ ssl                 | Require authenticated TLS 1.2 or newer to the upstream ser
 sslca               | Optional absolute path to a PEM bundle of trusted CA certificates, replacing the provider defaults for this tunnel. Requires `ssl = true`.
 i2pheaders          | Add X-I2P-* headers to HTTP requests. (default: true)
 
+### Protecting a local client tunnel with TLS
+
+For an INI `client` or `ircclient` section, set `listentls = true` to
+require TLS 1.2 or newer before opening an I2P stream. Omit the option
+for existing plaintext listeners. Only literal `true` and `false` are
+accepted. The default listener remains loopback. Keep that boundary
+unless an independent access policy protects the port. TLS here
+authenticates the local server to the application. It does not require
+a client certificate or protect the remote application beyond I2P.
+
+Provision an unencrypted PEM key in `tunnel.key` and a matching PEM chain
+in `tunnel.crt` in the data directory. All participating listeners use
+this fixed pair. Limit the key to 16 KiB and the chain to 64 KiB. Restrict
+both to the service account (0600 on POSIX). A missing or invalid pair
+prevents activation. Configure clients to verify the chain and the
+listener hostname or IP address. A handshake has 15 seconds and an
+established TLS write has 60 seconds. There is no plaintext retry.
+
+Replace both files before previewing and applying a reload. Explicit
+`listentls` sections are reloaded even when the INI text is unchanged.
+Check the result for each listener. Failed replacement can leave the
+previous listener active on its previous certificate.
+
 ### Migrating server tunnels to verified TLS
 
 For `server`, `http` and `irc` tunnels with `ssl = true`, the configured

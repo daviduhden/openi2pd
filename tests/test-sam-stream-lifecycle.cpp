@@ -134,6 +134,63 @@ void TestListenerTLS ()
 	ssl::context trust (ssl::context::tls_client);
 	trust.set_verify_mode (ssl::verify_peer);
 	assert (X509_STORE_add_cert (SSL_CTX_get_cert_store (trust.native_handle ()), cert.get ()) == 1);
+	// Exercise the real TLS acceptor without an I2P peer. Hold
+	// destination readiness so only a completed local handshake
+	// can enter the second phase.
+	{
+		io_context reactor;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto local = std::make_shared<ClientDestination> (reactor, keys, false);
+		auto credentials = std::make_shared<TunnelListenerTLS> (pem (chain.get ()), pem (secret.get ()));
+		const auto observed = credentials->Certificate ();
+		assert (observed.current && observed.expiresSoon && observed.fingerprint.size () == 64);
+		assert (observed.fingerprint == i2p::data::TrustEntry::Observe (cert.get ()).fingerprint);
+		auto listener = std::make_shared<I2PClientTunnel> ("tls", local->GetIdentHash ().ToBase32 () + ".b32.i2p",
+			"127.0.0.1", 0, local, 80);
+		listener->SetConnectTimeout (60);
+		listener->SetListenerTLS (credentials);
+		listener->Start ();
+		assert (rejected ([&] { listener->SetListenerTLS (credentials); }));
+		const auto endpoint = listener->GetLocalEndpoint ();
+		auto await = [&] (auto ready, int seconds)
+		{
+			const auto end = std::chrono::steady_clock::now () + std::chrono::seconds (seconds);
+			while (!ready () && std::chrono::steady_clock::now () < end)
+				reactor.run_one_until (end);
+			assert (ready ());
+		};
+		{
+			ip::tcp::socket plain (reactor);
+			plain.connect (endpoint);
+			await ([&] { return listener->GetNumHandlers () == 1; }, 5);
+			write (plain, buffer ("GET / HTTP/1.0\r\n\r\n", 18));
+			await ([&] { return listener->GetNumHandlers () == 0; }, 5);
+		}
+		{
+			ip::tcp::socket stalled (reactor);
+			stalled.connect (endpoint);
+			await ([&] { return listener->GetNumHandlers () == 1; }, 5);
+			await ([&] { return listener->GetNumHandlers () == 0; }, 20);
+		}
+		ssl::stream<ip::tcp::socket> client (reactor, trust);
+		client.next_layer ().connect (endpoint);
+		bool negotiated = false;
+		client.async_handshake (ssl::stream_base::client, [&] (auto ec)
+		{
+			assert (!ec);
+			negotiated = true;
+		});
+		await ([&] { return negotiated; }, 5);
+		ip::tcp::socket pending (reactor);
+		pending.connect (endpoint);
+		await ([&] { return listener->GetNumHandlers () == 2; }, 5);
+		std::jthread stopping ([listener] { listener->Stop (); });
+		reactor.run_for (std::chrono::seconds (3));
+		stopping.join ();
+		assert (!listener->GetNumHandlers ());
+		local->Stop ();
+	}
 	auto exchange = [&] (ip::tcp::endpoint ep, std::string_view request, size_t expected)
 	{
 		io_context io;

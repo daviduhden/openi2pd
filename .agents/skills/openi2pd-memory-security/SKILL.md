@@ -208,6 +208,13 @@ nested dialogs and render ordered per-service results only when their
 count matches. Keep the Binder action grammar synchronized with the
 native parser, including empty elements and duplicate tickets.
 
+For listentls on TCP clients, trace admission through the first
+handshake, stream request, handler replacement and final writes.
+The application gate serializes shutdown with transitions. The
+transport mutex separately guards inner Asio socket initiations with
+close. Test partial handshakes, timeout and concurrent stop. Keep the
+fixed listener key pair separate from SAM, I2CP and backend trust.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

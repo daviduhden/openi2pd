@@ -541,6 +541,7 @@ namespace client
 			if (auto * tunnel = dynamic_cast<I2PClientTunnel *> (service.get ()))
 			{
 				info.kind = tunnel->FiltersIRC () ? "ircclient" : "client";
+				if (extended && tunnel->ListenerTLS ()) info.kind.insert (0, "tls");
 				info.target = JoinDestinations (tunnel->GetDestinations ());
 				info.destination = info.target;
 			}
@@ -682,6 +683,22 @@ namespace client
 		std::vector<TunnelServiceInfo> rows;
 		for (auto & adapter : TicketedServices ()) rows.push_back (std::move (adapter.info));
 		return rows;
+	}
+
+	i2p::data::TrustEntry ClientContext::ListenerCertificate (std::string_view ticket)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (!ManagedTunnel::ValidId (ticket)) return {};
+		for (const auto & [endpoint, service] : GetClientTunnelsSnapshot ())
+		{
+			if (!service) continue;
+			auto found = m_ServiceTickets.find (service->GetName ());
+			if (found == m_ServiceTickets.end () || found->second.token != ticket ||
+				found->second.owner.lock () != service) continue;
+			auto tunnel = std::dynamic_pointer_cast<I2PClientTunnel> (service);
+			if (tunnel && tunnel->ListenerTLS ()) return tunnel->ListenerTLS ()->Certificate ();
+		}
+		return {};
 	}
 
 	bool ClientContext::SetTunnelState (std::string_view ticket, bool start)
@@ -1587,7 +1604,7 @@ namespace client
 						if (!desired.emplace (name, stamp).second) return false;
 						const auto current = m_ActiveSections.find (name);
 						const auto action = current == m_ActiveSections.end () ? TunnelChange::Add
-							: current->second == stamp && !section.second.count ("sslca")
+							: current->second == stamp && !section.second.count ("sslca") && !section.second.count ("listentls")
 								? TunnelChange::Keep : TunnelChange::Replace;
 						report.entries.emplace (name, action);
 					}
@@ -1745,12 +1762,20 @@ namespace client
 					LogPrint (eLogError, "Clients: Refusing duplicate or invalid service name");
 					continue;
 				}
+				bool listenTLS = false;
+				if (auto setting = section.second.get_optional<std::string> ("listentls"))
+				{
+					if ((type != I2P_TUNNELS_SECTION_TYPE_CLIENT && type != I2P_TUNNELS_SECTION_TYPE_IRCCLIENT) ||
+						(*setting != "true" && *setting != "false"))
+						throw std::invalid_argument ("Invalid listener TLS option");
+					listenTLS = *setting == "true";
+				}
 				const auto digest = SectionDigest (section.second);
 				auto current = m_ActiveSections.find (name);
 				if (current != m_ActiveSections.end ())
 				{
 					if (managed != m_ManagedOwners.contains (name)) continue;
-					if (current->second == digest && !section.second.count ("sslca"))
+					if (current->second == digest && !section.second.count ("sslca") && !section.second.count ("listentls"))
 					{
 						outcome = TunnelChange::Keep;
 						continue;
@@ -1980,6 +2005,7 @@ namespace client
 							// tcp client
 							auto tun = std::make_shared<I2PClientTunnel> (
 								name, dest, address, port, localDestination, destinationPort);
+							if (listenTLS) tun->SetListenerTLS (TunnelListenerTLS::Load ());
 							if (ircClient) tun->EnableIRCFilter ();
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();

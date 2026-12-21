@@ -27,6 +27,8 @@
 #include "ClientContext.h"
 #include "Crypto.h"
 #include "I2PTunnel.h"
+#include "PrivateLeaf.h"
+#include "LocalClientTLS.h"
 #include "HTTPProxy.h"
 #include "util.h"
 
@@ -169,6 +171,97 @@ namespace client
 		}
 	}
 
+	std::shared_ptr<TunnelListenerTLS> TunnelListenerTLS::Load ()
+	{
+		return ReadPrivateLeaf ("tunnel.crt", 65536, [] (std::string_view chain)
+		{
+			return ReadPrivateLeaf ("tunnel.key", 16384, [chain] (std::string_view key)
+			{ return std::make_shared<TunnelListenerTLS> (chain, key); });
+		});
+	}
+
+	TunnelListenerTLS::TunnelListenerTLS (std::string_view chain, std::string_view key)
+	{
+		LocalClientTLS::Configure (m_Context, chain, key);
+	}
+
+	bool TunnelListenerTLS::ValidNow () const
+	{
+		auto * leaf = SSL_CTX_get0_certificate (m_Context.native_handle ());
+		return leaf && i2p::crypto::X509TimeWindow (X509_get0_notBefore (leaf), X509_get0_notAfter (leaf));
+	}
+
+	i2p::data::TrustEntry TunnelListenerTLS::Certificate () const
+	{
+		auto * leaf = SSL_CTX_get0_certificate (m_Context.native_handle ());
+		std::unique_ptr<X509, decltype (&X509_free)> snapshot (leaf ? X509_dup (leaf) : nullptr, X509_free);
+		return i2p::data::TrustEntry::Observe (snapshot.get ());
+	}
+
+	// Serialize the native socket initiations inside each Asio
+	// composed TLS operation with administrative close. Neither
+	// cancellation nor a stale handler check alone protects them.
+	class TunnelTLSWire
+	{
+		using Socket = boost::asio::ip::tcp::socket;
+		class Transport
+		{
+		public:
+			using lowest_layer_type = Transport;
+			using executor_type = Socket::executor_type;
+			explicit Transport (std::shared_ptr<Socket> socket)
+				: m_Socket (std::move (socket)), m_Executor (m_Socket->get_executor ()) {}
+			Transport & lowest_layer () { return *this; }
+			const Transport & lowest_layer () const { return *this; }
+			executor_type get_executor () const noexcept { return m_Executor; }
+			template <typename Buffers, typename Handler>
+			void async_read_some (const Buffers & buffers, Handler && handler)
+			{
+				std::lock_guard lock (m_Mutex);
+				m_Socket->async_read_some (buffers, std::forward<Handler> (handler));
+			}
+			template <typename Buffers, typename Handler>
+			void async_write_some (const Buffers & buffers, Handler && handler)
+			{
+				std::lock_guard lock (m_Mutex);
+				m_Socket->async_write_some (buffers, std::forward<Handler> (handler));
+			}
+			void Close ()
+			{
+				std::lock_guard lock (m_Mutex);
+				boost::system::error_code ignored;
+				m_Socket->close (ignored);
+			}
+
+		private:
+			std::shared_ptr<Socket> m_Socket;
+			executor_type m_Executor;
+			std::mutex m_Mutex;
+		};
+
+	public:
+		TunnelTLSWire (std::shared_ptr<TunnelListenerTLS> identity, const std::shared_ptr<Socket> & socket)
+			: listener (std::move (identity)), stream (socket, listener->m_Context) {}
+		// Owner callbacks can synchronously re-enter Terminate.
+		// Gate precedes the inner socket lock. SSL operations
+		// themselves run only on the destination executor.
+		std::shared_ptr<TunnelListenerTLS> listener;
+		std::recursive_mutex gate;
+		boost::asio::ssl::stream<Transport> stream;
+		std::shared_ptr<boost::asio::steady_timer> deadline;
+		void Close ()
+		{
+			deadline.reset ();
+			stream.next_layer ().Close ();
+		}
+	};
+
+	std::unique_lock<std::recursive_mutex> I2PTunnelConnection::ListenerGuard ()
+	{
+		if (m_Listener) return std::unique_lock (m_Listener->gate);
+		return {};
+	}
+
 	I2PTunnelConnection::I2PTunnelConnection (std::shared_ptr<I2PService> owner,
 		std::shared_ptr<boost::asio::ip::tcp::socket> socket, std::shared_ptr<const i2p::data::LeaseSet> leaseSet,
 		uint16_t port)
@@ -182,10 +275,11 @@ namespace client
 
 	I2PTunnelConnection::I2PTunnelConnection (std::shared_ptr<I2PService> owner,
 		std::shared_ptr<boost::asio::ip::tcp::socket> socket, std::shared_ptr<i2p::stream::Stream> stream,
-		bool filterIRC)
+		bool filterIRC, std::shared_ptr<TunnelTLSWire> listener)
 		: I2PServiceHandler (owner)
 		, m_IRC (filterIRC ? std::make_unique<IRCSession> (owner->GetService ()) : nullptr)
 		, m_Socket (socket)
+		, m_Listener (std::move (listener))
 		, m_Stream (stream)
 		, m_IsReceiving (false)
 	{
@@ -213,6 +307,7 @@ namespace client
 
 	void I2PTunnelConnection::I2PConnect (const uint8_t * msg, size_t len)
 	{
+		auto admission = ListenerGuard ();
 		if (!m_Closed && m_Stream && m_Socket && m_Socket->is_open ())
 		{
 			std::string filtered;
@@ -334,6 +429,7 @@ namespace client
 
 	void I2PTunnelConnection::Terminate ()
 	{
+		auto admission = ListenerGuard ();
 		if (Kill ()) return;
 		// Keep the TLS stream alive until composed operations drain.
 		m_Closed = true;
@@ -347,7 +443,8 @@ namespace client
 			m_Stream = nullptr;
 			stream->AsyncClose ();
 		}
-		if (m_Socket && m_Socket->is_open ())
+		if (m_Listener) m_Listener->Close ();
+		else if (m_Socket && m_Socket->is_open ())
 		{
 			boost::system::error_code ec;
 			m_Socket->shutdown (boost::asio::ip::tcp::socket::shutdown_send, ec); // avoid RST
@@ -358,6 +455,7 @@ namespace client
 
 	void I2PTunnelConnection::Receive ()
 	{
+		auto admission = ListenerGuard ();
 		if (m_Closed || m_IsReceiving) return; // already receiving
 		size_t bufSize = I2P_TUNNEL_CONNECTION_BUFFER_SIZE;
 		size_t unsentSize = m_Stream ? m_Stream->GetSendBufferSize () : 0;
@@ -368,7 +466,11 @@ namespace client
 				bufSize = I2P_TUNNEL_CONNECTION_STREAM_MAX_SEND_BUFFER_SIZE - unsentSize;
 		}
 		m_IsReceiving = true;
-		if (m_SSL)
+		if (m_Listener)
+			m_Listener->stream.async_read_some (boost::asio::buffer (m_Buffer, bufSize),
+				std::bind (&I2PTunnelConnection::HandleReceive, shared_from_this (), std::placeholders::_1,
+					std::placeholders::_2));
+		else if (m_SSL)
 			m_SSL->async_read_some (boost::asio::buffer (m_Buffer, bufSize),
 				std::bind (&I2PTunnelConnection::HandleReceive, shared_from_this (), std::placeholders::_1,
 					std::placeholders::_2));
@@ -380,6 +482,7 @@ namespace client
 
 	void I2PTunnelConnection::HandleReceive (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		auto admission = ListenerGuard ();
 		m_IsReceiving = false;
 		if (ecode)
 		{
@@ -409,6 +512,7 @@ namespace client
 
 	void I2PTunnelConnection::WriteToStream (const uint8_t * buf, size_t len)
 	{
+		auto admission = ListenerGuard ();
 		if (m_Stream)
 		{
 			m_Stream->AsyncSend (buf, len,
@@ -426,6 +530,8 @@ namespace client
 
 	void I2PTunnelConnection::HandleWrite (const boost::system::error_code & ecode)
 	{
+		auto admission = ListenerGuard ();
+		if (m_Listener) m_Listener->deadline.reset ();
 		if (ecode)
 		{
 			if (ecode != boost::asio::error::operation_aborted)
@@ -444,6 +550,7 @@ namespace client
 
 	void I2PTunnelConnection::StreamReceive ()
 	{
+		auto admission = ListenerGuard ();
 		if (m_Stream)
 		{
 			if (m_Stream->GetStatus () == i2p::stream::eStreamStatusNew
@@ -469,6 +576,7 @@ namespace client
 	void I2PTunnelConnection::HandleStreamReceive (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		auto admission = ListenerGuard ();
 		if (ecode)
 		{
 			if (ecode != boost::asio::error::operation_aborted)
@@ -490,6 +598,7 @@ namespace client
 
 	void I2PTunnelConnection::Write (const uint8_t * buf, size_t len)
 	{
+		auto admission = ListenerGuard ();
 		if (m_Closed) return;
 		if (m_IRC)
 		{
@@ -501,7 +610,30 @@ namespace client
 			buf = reinterpret_cast<const uint8_t *> (filtered.data ());
 			len = filtered.size ();
 		}
-		if (m_SSL)
+		if (m_Listener)
+		{
+			try
+			{
+				using Timer = boost::asio::steady_timer;
+				auto timer = std::make_shared<Timer> (m_Listener->stream.get_executor (), std::chrono::seconds (60));
+				timer->async_wait ([weak = weak_from_this (), active = std::weak_ptr<Timer> (timer)]
+					(const boost::system::error_code & ec)
+				{
+					if (ec) return;
+					if (auto self = weak.lock ())
+					{
+						auto lock = self->ListenerGuard ();
+						if (auto wait = active.lock (); wait && self->m_Listener->deadline == wait)
+							self->Terminate ();
+					}
+				});
+				m_Listener->deadline = std::move (timer);
+				boost::asio::async_write (m_Listener->stream, boost::asio::buffer (buf, len),
+					std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
+			}
+			catch (const std::exception &) { return Terminate (); }
+		}
+		else if (m_SSL)
 			boost::asio::async_write (*m_SSL, boost::asio::buffer (buf, len), boost::asio::transfer_all (),
 				std::bind (&I2PTunnelConnection::HandleWrite, shared_from_this (), std::placeholders::_1));
 		else
@@ -750,25 +882,62 @@ namespace client
 	{
 	public:
 		I2PClientTunnelHandler (std::shared_ptr<I2PService> parent, std::shared_ptr<const Address> address,
-			uint16_t destinationPort, std::shared_ptr<boost::asio::ip::tcp::socket> socket)
+			uint16_t destinationPort, std::shared_ptr<boost::asio::ip::tcp::socket> socket,
+			std::shared_ptr<TunnelListenerTLS> identity)
 			: I2PServiceHandler (parent)
 			, m_Address (address)
 			, m_DestinationPort (destinationPort)
-			, m_Socket (socket) { };
+			, m_Socket (socket)
+			, m_Listener (identity ? std::make_shared<TunnelTLSWire> (identity, socket) : nullptr) { }
 		void Handle () override;
 		void Terminate () override;
 
 	private:
+		void OpenStream ();
 		void HandleStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream);
 		std::shared_ptr<const Address> m_Address;
 		uint16_t m_DestinationPort;
 		std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
+		std::shared_ptr<TunnelTLSWire> m_Listener;
 	};
 
 	void I2PClientTunnelHandler::Handle ()
 	{
+		try
+		{
+			if (!m_Listener) return OpenStream ();
+			std::lock_guard admission (m_Listener->gate);
+			auto timer = std::make_shared<boost::asio::steady_timer> (
+				m_Listener->stream.get_executor (), std::chrono::seconds (15));
+			timer->async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
+			{
+				if (ec) return;
+				if (auto self = weak.lock ())
+				{
+					std::lock_guard lock (self->m_Listener->gate);
+					if (self->m_Listener->deadline) self->Terminate ();
+				}
+			});
+			m_Listener->deadline = std::move (timer);
+			m_Listener->stream.async_handshake (boost::asio::ssl::stream_base::server,
+				[self = shared_from_this ()] (const boost::system::error_code & ec)
+				{
+					std::lock_guard lock (self->m_Listener->gate);
+					if (!self->m_Listener->deadline) return;
+					const auto expiry = self->m_Listener->deadline->expiry ();
+					self->m_Listener->deadline.reset ();
+					if (ec || std::chrono::steady_clock::now () >= expiry) return self->Terminate ();
+					try { self->OpenStream (); }
+					catch (const std::exception &) { self->Terminate (); }
+				});
+		}
+		catch (const std::exception &) { Terminate (); }
+	}
+
+	void I2PClientTunnelHandler::OpenStream ()
+	{
 		auto owner = GetOwner ();
-		if (!owner) return;
+		if (!owner || !owner->IsRunning ()) return Terminate ();
 		owner->UpdateLastActivityTime ();
 		owner->CreateStream (std::bind (&I2PClientTunnelHandler::HandleStreamRequestComplete, shared_from_this (),
 								 std::placeholders::_1),
@@ -777,57 +946,51 @@ namespace client
 
 	void I2PClientTunnelHandler::HandleStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream)
 	{
-		if (stream)
+		if (!stream) return Terminate ();
+		std::unique_lock<std::recursive_mutex> admission;
+		if (m_Listener) admission = std::unique_lock (m_Listener->gate);
+		if (Kill ())
 		{
-			if (Kill ())
+			stream->AsyncClose ();
+			return;
+		}
+		std::shared_ptr<I2PServiceHandler> successor;
+		try
+		{
+			auto owner = std::static_pointer_cast<I2PClientTunnel> (GetOwner ());
+			if (owner && m_Socket->is_open ())
 			{
-				stream->AsyncClose ();
-				return;
-			}
-			if (m_Socket && m_Socket->is_open ())
-			{
-				LogPrint (eLogDebug, "I2PTunnel: New connection");
-				auto owner = GetOwner ();
-				if (!owner)
+				auto connection = std::make_shared<I2PTunnelConnection> (
+					owner, m_Socket, stream, owner->FiltersIRC (), m_Listener);
+				successor = connection;
+				if (owner->ReplaceHandler (shared_from_this (), connection))
 				{
-					stream->AsyncClose ();
-					boost::system::error_code ignored;
-					m_Socket->close (ignored);
+					connection->I2PConnect ();
 					return;
 				}
-				const auto client = std::static_pointer_cast<I2PClientTunnel> (owner);
-				auto connection = std::make_shared<I2PTunnelConnection> (owner, m_Socket, stream, client->FiltersIRC ());
-				if (!owner->ReplaceHandler (shared_from_this (), connection))
-				{
-					I2PServiceHandler * handler = connection.get ();
-					handler->Terminate ();
-					Done (shared_from_this ());
-					return;
-				}
-				connection->I2PConnect ();
-				Done (shared_from_this ());
-			}
-			else
-			{
-				stream->AsyncClose ();
-				Done (shared_from_this ());
 			}
 		}
+		catch (const std::exception &) { }
+		if (successor) successor->Terminate ();
 		else
 		{
-			LogPrint (eLogError,
-				"I2PTunnel: Client Tunnel Issue when creating the stream, check the previous warnings for more info.");
-			Terminate ();
+			boost::system::error_code ignored;
+			m_Socket->close (ignored);
+			stream->AsyncClose ();
 		}
+		Done (shared_from_this ());
 	}
 
 	void I2PClientTunnelHandler::Terminate ()
 	{
+		std::unique_lock<std::recursive_mutex> admission;
+		if (m_Listener) admission = std::unique_lock (m_Listener->gate);
 		if (Kill ()) return;
-		if (m_Socket)
+		if (m_Listener) m_Listener->Close ();
+		else
 		{
-			m_Socket->close ();
-			m_Socket = nullptr;
+			boost::system::error_code ignored;
+			m_Socket->close (ignored);
 		}
 		Done (shared_from_this ());
 	}
@@ -856,8 +1019,15 @@ namespace client
 	{
 	}
 
+	void I2PClientTunnel::SetListenerTLS (std::shared_ptr<TunnelListenerTLS> identity)
+	{
+		if (!identity || IsRunning () || m_ListenerTLS) throw std::invalid_argument ("Invalid listener identity");
+		m_ListenerTLS = std::move (identity);
+	}
+
 	void I2PClientTunnel::Start ()
 	{
+		if (m_ListenerTLS && !m_ListenerTLS->ValidNow ()) throw std::runtime_error ("Invalid listener certificate");
 		TCPIPAcceptor::Start ();
 		GetAddress ();
 		std::lock_guard lock (m_AddressMutex);
@@ -910,11 +1080,15 @@ namespace client
 	std::shared_ptr<I2PServiceHandler> I2PClientTunnel::CreateHandler (
 		std::shared_ptr<boost::asio::ip::tcp::socket> socket)
 	{
-		auto address = GetAddress ();
-		if (address)
-			return std::make_shared<I2PClientTunnelHandler> (shared_from_this (), address, m_DestinationPort, socket);
-		else
-			return nullptr;
+		try
+		{
+			if (m_ListenerTLS && !m_ListenerTLS->ValidNow ()) return nullptr;
+			if (auto address = GetAddress ())
+				return std::make_shared<I2PClientTunnelHandler> (
+					shared_from_this (), address, m_DestinationPort, socket, m_ListenerTLS);
+		}
+		catch (const std::exception &) { }
+		return nullptr;
 	}
 
 	void I2PClientTunnel::ScheduleKeepAliveTimer ()

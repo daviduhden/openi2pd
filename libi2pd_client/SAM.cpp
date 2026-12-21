@@ -70,15 +70,22 @@ namespace client
 	LocalClientTLS::LocalClientTLS (Service service, std::string_view chain, std::string_view key)
 		: m_Service (service)
 	{
+		Configure (m_Context, chain, key);
+	}
+
+	void LocalClientTLS::Configure (boost::asio::ssl::context & listener, std::string_view chain, std::string_view key)
+	{
 		using Context = boost::asio::ssl::context;
-		auto * ctx = m_Context.native_handle ();
+		auto * ctx = listener.native_handle ();
 		if (SSL_CTX_set_min_proto_version (ctx, TLS1_2_VERSION) != 1)
 			throw std::runtime_error ("Cannot require listener TLS 1.2");
-		m_Context.set_password_callback ([] (std::size_t, Context::password_purpose) { return std::string {}; });
+		listener.set_password_callback ([] (std::size_t, Context::password_purpose) { return std::string {}; });
 		boost::system::error_code ec;
-		m_Context.use_certificate_chain (boost::asio::buffer (chain.data (), chain.size ()), ec);
-		if (!ec) m_Context.use_private_key (boost::asio::buffer (key.data (), key.size ()), Context::pem, ec);
-		if (ec || SSL_CTX_check_private_key (ctx) != 1 || !ValidNow ())
+		listener.use_certificate_chain (boost::asio::buffer (chain.data (), chain.size ()), ec);
+		if (!ec) listener.use_private_key (boost::asio::buffer (key.data (), key.size ()), Context::pem, ec);
+		const auto * cert = SSL_CTX_get0_certificate (ctx);
+		if (ec || SSL_CTX_check_private_key (ctx) != 1 || !cert ||
+			!i2p::crypto::X509TimeWindow (X509_get0_notBefore (cert), X509_get0_notAfter (cert)))
 			throw std::runtime_error ("Invalid listener TLS certificate or key");
 	}
 

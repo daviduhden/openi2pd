@@ -32,6 +32,7 @@
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include "Identity.h"
+#include "TrustInventory.h"
 #include "Destination.h"
 #include "Streaming.h"
 #include "I2PService.h"
@@ -79,6 +80,25 @@ namespace client
 		size_t m_Count = 0;
 	};
 
+	/// Server identity for a local client tunnel. Only the public
+	/// leaf digest and validity are available for inspection.
+	class TunnelListenerTLS final
+	{
+	public:
+		/// Load the private fixed pair before binding a listener.
+		static std::shared_ptr<TunnelListenerTLS> Load ();
+		/// Borrow PEM views during construction. Throw on failure.
+		TunnelListenerTLS (std::string_view chain, std::string_view key);
+		i2p::data::TrustEntry Certificate () const;
+		bool ValidNow () const;
+
+	private:
+		friend class TunnelTLSWire;
+		mutable boost::asio::ssl::context m_Context { boost::asio::ssl::context::tls_server };
+	};
+
+	class TunnelTLSWire;
+
 	/// Bridges a local TCP socket and an I2P stream, optionally through
 	/// TLS. The service holds the handler while its reverse reference is
 	/// weak; Terminate closes its transports and removes the handler from
@@ -89,7 +109,8 @@ namespace client
 		I2PTunnelConnection (std::shared_ptr<I2PService> owner, std::shared_ptr<boost::asio::ip::tcp::socket> socket,
 			std::shared_ptr<const i2p::data::LeaseSet> leaseSet, uint16_t port = 0); // to I2P
 		I2PTunnelConnection (std::shared_ptr<I2PService> owner, std::shared_ptr<boost::asio::ip::tcp::socket> socket,
-			std::shared_ptr<i2p::stream::Stream> stream, bool filterIRC = false); // client
+			std::shared_ptr<i2p::stream::Stream> stream, bool filterIRC = false,
+			std::shared_ptr<TunnelTLSWire> listener = nullptr); // client
 		I2PTunnelConnection (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
 			const boost::asio::ip::tcp::endpoint & target,
 			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr); // from I2P
@@ -139,6 +160,8 @@ namespace client
 		uint8_t m_Buffer[I2P_TUNNEL_CONNECTION_BUFFER_SIZE], m_StreamBuffer[I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE];
 		std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
 		std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> m_SSL;
+		std::shared_ptr<TunnelTLSWire> m_Listener;
+		std::unique_lock<std::recursive_mutex> ListenerGuard ();
 		std::atomic<bool> m_HandshakePending { false };
 		std::atomic<bool> m_Closed { false };
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
@@ -251,6 +274,10 @@ namespace client
 		I2PClientTunnel (const std::string & name, const std::string & destination, const std::string & address,
 			uint16_t port, std::shared_ptr<ClientDestination> localDestination, uint16_t destinationPort = 0);
 		~I2PClientTunnel () { }
+		/// Set before publication only. Replacing the identity
+		/// requires a new listener generation.
+		void SetListenerTLS (std::shared_ptr<TunnelListenerTLS> identity);
+		std::shared_ptr<TunnelListenerTLS> ListenerTLS () const { return m_ListenerTLS; }
 		/// Set only before publishing the listener.
 		void EnableIRCFilter () { m_FilterIRC = true; }
 		bool FiltersIRC () const { return m_FilterIRC; }
@@ -272,6 +299,7 @@ namespace client
 
 	private:
 		std::string m_Name;
+		std::shared_ptr<TunnelListenerTLS> m_ListenerTLS;
 		bool m_FilterIRC = false;
 		std::vector<std::string> m_Destinations;
 		std::vector<std::shared_ptr<const Address>> m_Addresses; // resolved lazily, same order
