@@ -340,6 +340,198 @@ void TestSignedActions ()
 	assert (book.FindAddress ("new.i2p")->identHash == Hash (second));
 }
 
+void TestSignedCanonicalizationAndBounds ()
+{
+	using Result = i2p::client::AddressBookMutationResult;
+	using Action = i2p::client::HostActionType;
+	auto first = MakeKeys (), second = MakeKeys ();
+	const auto nowValue = i2p::util::GetSecondsSinceEpoch ();
+	const auto now = std::to_string (nowValue);
+	auto storage = std::make_unique<FakeStorage> ();
+	i2p::client::AddressBook book (std::move (storage));
+	auto feed = [&] (const std::string & line)
+	{
+		assert (book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p"));
+		return book.GetPendingHostActions (16);
+	};
+
+	// Java canonicalizes the trimmed name to lower case and trims the
+	// destination, so mixed-case/whitespace lines verify when signed over
+	// that canonical form. Property order is sorted regardless of input.
+	const auto updateCanonical = "canon.example.i2p=" + Base64 (first) + "#!action=update#date=" + now;
+	const auto updateLine = "  Canon.Example.I2P  =  " + Base64 (first) + "  #!date=" + now
+		+ "#action=update#sig=" + SignRecord (first, updateCanonical);
+	auto rows = feed (updateLine);
+	assert (rows.size () == 1 && rows[0].action == Action::Update && rows[0].name == "canon.example.i2p");
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (book.FindAddress ("CANON.EXAMPLE.I2P")->identHash == Hash (first));
+
+	// Replaying the same canonical action with another spelling/order is
+	// rejected by the reviewed-action digest.
+	const auto replayLine = "canon.example.i2p=" + Base64 (first) + "#!action=update#date=" + now
+		+ "#sig=" + SignRecord (first, updateCanonical);
+	assert (feed (replayLine).empty ());
+
+	// Expired actions and unknown/duplicate properties are refused before
+	// review.
+	const auto expiredCanonical = "expired.i2p=" + Base64 (second) + "#!action=update#date=" + now
+		+ "#expires=" + now;
+	const auto expiredLine = expiredCanonical + "#sig=" + SignRecord (second, expiredCanonical);
+	assert (feed (expiredLine).empty ());
+	assert (!book.FindAddress ("expired.i2p"));
+	const auto liveCanonical = "live-expiry.i2p=" + Base64 (second) + "#!date=" + now
+		+ "#expires=" + std::to_string (nowValue + 3600);
+	const auto liveLine = liveCanonical + "#sig=" + SignRecord (second, liveCanonical);
+	rows = feed (liveLine);
+	assert (rows.size () == 1 && rows[0].action == Action::Add && rows[0].name == "live-expiry.i2p");
+	assert (book.ResolveHostAction (rows[0].id, false) == Result::Ok);
+	assert (!book.FindAddress ("live-expiry.i2p"));
+	const auto unknownLine = "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now
+		+ "#extra=1#sig=" + SignRecord (second, "unknown.i2p=" + Base64 (second) + "#!action=update#date=" + now + "#extra=1");
+	assert (feed (unknownLine).empty ());
+	assert (!book.FindAddress ("unknown.i2p"));
+	assert (feed ("dupe-prop.i2p=" + Base64 (second) + "#!date=" + now + "#date=" + now).empty ());
+	assert (!book.FindAddress ("dupe-prop.i2p"));
+
+	// Alias action with mixed case and unsorted properties.
+	const auto aliasCanonical = "alias.example.i2p=" + Base64 (first) + "#!action=addname#date=" + now
+		+ "#oldname=canon.example.i2p";
+	const auto aliasLine = " Alias.Example.I2P = " + Base64 (first) + " #!oldname=canon.example.i2p#date=" + now
+		+ "#action=addname#sig=" + SignRecord (first, aliasCanonical);
+	rows = feed (aliasLine);
+	assert (rows.size () == 1 && rows[0].action == Action::AddName && rows[0].name == "alias.example.i2p");
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (book.FindAddress ("alias.example.i2p")->identHash == Hash (first));
+
+	// Command-only removal with outer whitespace and a property order that
+	// differs from the sorted signed form.
+	const auto removeCanonical = "#!action=remove#date=" + now + "#dest=" + Base64 (first)
+		+ "#name=canon.example.i2p";
+	const auto removeLine = "#!  name=canon.example.i2p#dest=" + Base64 (first) + "#date=" + now
+		+ "#action=remove#sig=" + SignRecord (first, removeCanonical) + "  ";
+	rows = feed (removeLine);
+	assert (rows.size () == 1 && rows[0].action == Action::Remove && rows[0].name == "canon.example.i2p");
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (!book.FindAddress ("canon.example.i2p"));
+	assert (book.GetDeletedHosts (10).size () == 1);
+
+	// Add-destination with both signatures over their sorted canonical
+	// forms and a raw line with another case, order and outer spaces.
+	const auto alternate = MakeKeys ();
+	const auto alternateDest = Base64 (alternate);
+	const auto addInner = "alias.example.i2p=" + alternateDest + "#!action=adddest#date=" + now
+		+ "#olddest=" + Base64 (first);
+	const auto addOuter = addInner + "#oldsig=" + SignRecord (first, addInner);
+	const auto addLine = " Alias.Example.I2P = " + alternateDest + " #!oldsig=" + SignRecord (first, addInner)
+		+ "#olddest=" + Base64 (first) + "#date=" + now + "#action=adddest#sig="
+		+ SignRecord (alternate, addOuter) + "  ";
+	rows = feed (addLine);
+	assert (rows.size () == 1 && rows[0].action == Action::AddDestination
+		&& rows[0].name == "alias.example.i2p");
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (book.GetDestinations ("alias.example.i2p", 0, 8).size () == 2);
+
+	// A tombstone blocks a signed add before it can be queued; an explicit
+	// unblock allows the same canonical action to enter review.
+	const auto blockedCanonical = "canon.example.i2p=" + Base64 (second) + "#!date=" + now;
+	const auto blockedLine = blockedCanonical + "#sig=" + SignRecord (second, blockedCanonical);
+	assert (feed (blockedLine).empty ());
+	assert (!book.FindAddress ("canon.example.i2p"));
+	assert (book.UnblockAddress ("canon.example.i2p") == Result::Ok);
+	rows = feed (blockedLine);
+	assert (rows.size() == 1 && rows[0].action == Action::Add && rows[0].name == "canon.example.i2p");
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (book.FindAddress ("canon.example.i2p")->identHash == Hash (second));
+}
+
+void TestOrdinaryPropertiesAndBounds ()
+{
+	auto keys = MakeKeys ();
+	const auto dest = Base64 (keys);
+	const auto hash = Hash (keys);
+	auto storage = std::make_unique<FakeStorage> ();
+	i2p::client::AddressBook book (std::move (storage));
+	auto load = [&] (const std::string & line)
+	{
+		return book.LoadHostsFromStream (std::istringstream (line + "\n"), true, "source.i2p");
+	};
+
+	// Ordinary (#!k=v) entries merge as plain names; their properties are
+	// validated and then ignored, never trusted as metadata.
+	assert (load ("props.i2p=" + dest + "#!key=value#note=hello"));
+	assert (book.FindAddress ("props.i2p")->identHash == hash);
+	assert (load ("  Mixed.Props.I2P  =  " + dest + "  #!key=value"));
+	assert (book.FindAddress ("mixed.props.i2p")->identHash == hash);
+	// Java's split drops trailing empty property fields.
+	assert (load ("trailing.i2p=" + dest + "#!key=value#"));
+	assert (book.FindAddress ("trailing.i2p"));
+
+	// Malformed, empty or duplicate properties reject the complete line;
+	// they never degrade into a plain name=dest merge.
+	assert (load ("malformed1.i2p=" + dest + "#!broken"));
+	assert (!book.FindAddress ("malformed1.i2p"));
+	assert (load ("malformed2.i2p=" + dest + "#!=value"));
+	assert (!book.FindAddress ("malformed2.i2p"));
+	assert (load ("malformed3.i2p=" + dest + "#!key="));
+	assert (!book.FindAddress ("malformed3.i2p"));
+	assert (load ("malformed4.i2p=" + dest + "#!key=1##other=2"));
+	assert (!book.FindAddress ("malformed4.i2p"));
+	assert (load ("malformed5.i2p=" + dest + "#!   "));
+	assert (!book.FindAddress ("malformed5.i2p"));
+	assert (load ("malformed6.i2p=" + dest + "#!"));
+	assert (!book.FindAddress ("malformed6.i2p"));
+	assert (load ("dupe.i2p=" + dest + "#!k=1#k=2"));
+	assert (!book.FindAddress ("dupe.i2p"));
+
+	// Signed-action metadata stays on the explicit review path and is
+	// never merged automatically.
+	const auto now = std::to_string (i2p::util::GetSecondsSinceEpoch ());
+	assert (load ("reserved.i2p=" + dest + "#!action=update#date=" + now));
+	assert (!book.FindAddress ("reserved.i2p"));
+	assert (book.GetPendingHostActions (16).empty ());
+	const auto reviewBody = "review-only.i2p=" + dest + "#!date=" + now;
+	assert (load (reviewBody + "#sig=" + SignRecord (keys, reviewBody)));
+	assert (!book.FindAddress ("review-only.i2p"));
+	auto rows = book.GetPendingHostActions (16);
+	assert (rows.size () == 1 && rows[0].name == "review-only.i2p");
+
+	// Java's exclusive 4096-character property text bound.
+	auto propsOfLength = [] (size_t length)
+	{
+		std::string props ("a=");
+		props.append (length - 2, 'x');
+		return props;
+	};
+	assert (propsOfLength (4095).size () == 4095);
+	assert (load ("props4095.i2p=" + dest + "#!" + propsOfLength (4095)));
+	assert (book.FindAddress ("props4095.i2p"));
+	assert (load ("props4096.i2p=" + dest + "#!" + propsOfLength (4096)));
+	assert (!book.FindAddress ("props4096.i2p"));
+	assert (load ("props4097.i2p=" + dest + "#!" + propsOfLength (4097)));
+	assert (!book.FindAddress ("props4097.i2p"));
+
+	// Hostname bound: 67 characters accepted, 68 rejected.
+	const std::string name67 = std::string (63, 'a') + ".i2p";
+	const std::string name68 = std::string (64, 'a') + ".i2p";
+	assert (name67.size () == 67 && name68.size () == 68);
+	assert (load (name67 + "=" + dest));
+	assert (book.FindAddress (name67));
+	assert (load (name68 + "=" + dest));
+	assert (!book.FindAddress (name68));
+
+	// Destination bounds: 515 and 617 are refused; 516 and 616 are covered
+	// by IsValidDestinationLength in the existing bounds test.
+	assert (load ("dest515.i2p=" + std::string (515, 'A')));
+	assert (!book.FindAddress ("dest515.i2p"));
+	assert (load ("dest617.i2p=" + std::string (617, 'A')));
+	assert (!book.FindAddress ("dest617.i2p"));
+
+	// Tombstones still win over an ordinary property-bearing entry.
+	assert (book.BlockAddress ("props-blocked.i2p") == i2p::client::AddressBookMutationResult::Ok);
+	assert (load ("props-blocked.i2p=" + dest + "#!key=value"));
+	assert (!book.FindAddress ("props-blocked.i2p"));
+}
+
 void TestRetractionOutsideFeed ()
 {
 	auto key = MakeKeys ();
@@ -363,6 +555,8 @@ int main ()
 	TestNameRules ();
 	TestAddAddressChecked ();
 	TestSignedActions ();
+	TestSignedCanonicalizationAndBounds ();
+	TestOrdinaryPropertiesAndBounds ();
 	TestFeedRetraction ();
 	TestRetractionOutsideFeed ();
 	return 0;

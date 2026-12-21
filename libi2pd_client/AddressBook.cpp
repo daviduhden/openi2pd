@@ -31,6 +31,16 @@
  * a feed. Deletion is persistent: it records the same tombstone as an
  * administrative remove.
  *
+ * Host lines accept Java's trimmed/lower-cased name and trimmed
+ * destination for signed Proposal 112 verification. Property-bearing
+ * ordinary entries are parsed under Java's 4096-character exclusive
+ * bound but their properties are ignored; signed-action metadata stays
+ * in the explicit local review queue and is never auto-applied.
+ *
+ * Subscription ETag/Last-Modified records are keyed by the resolved
+ * destination identity, so mixed-case subscription hosts share one
+ * case-folded metadata entry.
+ *
  * Fixed artifacts use the typed storage dispatcher. A configured
  * hosts export is a separate path and requires direct write mode.
  *
@@ -109,9 +119,13 @@ namespace client
 		// the timer belongs to the destination's io_context and must not be
 		// armed with a zero delay from another thread.
 		constexpr std::chrono::seconds SUBSCRIPTION_RELOAD_DELAY { 1 };
-		// HostTxtEntry signed lines carry full identities and signatures.
-		// They have a separate, bounded grammar from feed retractions.
-		constexpr size_t MAX_SIGNED_LINE = 4096;
+		// Java HostTxtParser rejects property text at 4096 characters
+		// (the limit is exclusive) and bounds the host name and base64
+		// destination separately. The whole-line guard stays above those
+		// limits so a maximum-length valid entry is not truncated before
+		// the field rules apply.
+		constexpr size_t MAX_HOST_PROPS_LENGTH = 4096;
+		constexpr size_t MAX_HOST_LINE = 8 * 1024;
 		constexpr size_t MAX_SIGNED_ACTIONS = 128;
 		constexpr uint64_t SIGNED_LIFETIME = 7 * 86400;
 		// entry-sources.txt is written by the book itself: one
@@ -178,8 +192,9 @@ namespace client
 
 		struct HostLine
 		{
-			std::string_view prefix, name, destination;
+			std::string name, destination;
 			std::map<std::string_view, std::string_view> properties;
+			bool hasPrefix = false;
 
 			std::string_view Get (std::string_view key) const
 			{
@@ -187,48 +202,137 @@ namespace client
 				return it == properties.end () ? std::string_view {} : it->second;
 			}
 
-			bool Parse (std::string_view line)
+			// Java String.trim() removes chars <= U+0020 from both ends.
+			static std::string_view Trim (std::string_view value)
 			{
-				if (line.size () > MAX_SIGNED_LINE) return false;
-				const auto marker = line.find ("#!");
-				if (marker == line.npos) return false;
-				prefix = line.substr (0, marker);
-				if (!prefix.empty ())
-				{
-					const auto eq = prefix.find ('=');
-					if (eq == prefix.npos || !eq) return false;
-					name = prefix.substr (0, eq);
-					destination = prefix.substr (eq + 1);
-				}
-				line.remove_prefix (marker + 2);
+				size_t start = 0;
+				while (start < value.size () && static_cast<unsigned char> (value[start]) <= 0x20) ++start;
+				size_t end = value.size ();
+				while (end > start && static_cast<unsigned char> (value[end - 1]) <= 0x20) --end;
+				return value.substr (start, end - start);
+			}
+
+			// HostTxtEntry.parseProps: trim the whole property text, split
+			// on '#', require non-empty unique keys and non-empty values.
+			// The text length is checked before trimming to match Java's
+			// exclusive 4096-character limit. Trailing empty split fields
+			// are ignored like Java String.split(). Unlike Java's fallback
+			// to a property-less entry, oversized or malformed text rejects
+			// the complete line so it cannot become an accepted entry.
+			static bool ParseProperties (std::string_view text, std::map<std::string_view, std::string_view> & output)
+			{
+				if (text.size () >= MAX_HOST_PROPS_LENGTH) return false;
+				text = Trim (text);
+				if (text.empty ()) return false;
+				size_t effective = text.size ();
+				while (effective && text[effective - 1] == '#') --effective;
+				if (!effective) return false;
+				text = text.substr (0, effective);
+				size_t start = 0;
+				bool found = false;
 				for (;;)
 				{
-					const auto end = line.find ('#');
-					const auto pair = line.substr (0, end);
+					const auto end = text.find ('#', start);
+					const auto pair = text.substr (
+						start, end == std::string_view::npos ? std::string_view::npos : end - start);
+					if (pair.empty ()) return false;
 					const auto eq = pair.find ('=');
-					if (eq == pair.npos || !eq || eq + 1 >= pair.size () || properties.size () >= 9) return false;
-					const auto key = pair.substr (0, eq);
-					if (key != "action" && key != "date" && key != "expires" && key != "sig"
-						&& key != "oldsig" && key != "olddest" && key != "oldname" && key != "name" && key != "dest")
-						return false;
-					if (!properties.emplace (key, pair.substr (eq + 1)).second) return false;
-					if (end == line.npos) break;
-					line.remove_prefix (end + 1);
+					if (eq == std::string_view::npos || !eq || eq + 1 >= pair.size ()) return false;
+					if (!output.emplace (pair.substr (0, eq), pair.substr (eq + 1)).second) return false;
+					found = true;
+					if (end == std::string_view::npos) break;
+					start = end + 1;
 				}
-				if (prefix.empty ())
-				{
-					name = Get ("name");
-					destination = Get ("dest");
-				}
-				else if (!Get ("name").empty () || !Get ("dest").empty ()) return false;
+				return found;
+			}
+
+			static bool IsActionProperty (std::string_view key)
+			{
+				return key == "action" || key == "date" || key == "expires" || key == "sig"
+					|| key == "oldsig" || key == "olddest" || key == "oldname" || key == "name" || key == "dest";
+			}
+
+			bool HasActionProperty () const
+			{
+				for (const auto & property : properties)
+					if (IsActionProperty (property.first)) return true;
+				return false;
+			}
+
+			// Signed action records keep the strict Java property
+			// allowlist. Ordinary property-bearing entries are validated
+			// syntactically above but may carry arbitrary keys; their
+			// properties are ignored by the merge so untrusted values can
+			// never change trust, origin or tombstone decisions.
+			bool ValidateActionProperties () const
+			{
+				if (hasPrefix && (!Get ("name").empty () || !Get ("dest").empty ())) return false;
+				for (const auto & property : properties)
+					if (!IsActionProperty (property.first)) return false;
 				return true;
 			}
 
-			// Java OrderedProperties sorts keys. The inner and
-			// removal signatures omit both signature properties.
+			bool Parse (std::string_view line)
+			{
+				name.clear ();
+				destination.clear ();
+				properties.clear ();
+				hasPrefix = false;
+				if (line.size () > MAX_HOST_LINE) return false;
+				if (line.find ('\0') != line.npos || line.find ('\r') != line.npos) return false;
+				if (line.starts_with (';')) return false;
+				const auto comment = line.find ('#');
+				std::string_view kv = line;
+				std::string_view props;
+				bool hasProps = false;
+				if (comment != line.npos)
+				{
+					if (comment + 1 < line.size () && line[comment + 1] == '!')
+					{
+						hasProps = true;
+						if (comment + 2 < line.size ()) props = line.substr (comment + 2);
+					}
+					kv = line.substr (0, comment);
+				}
+				if (comment == 0)
+				{
+					if (!hasProps) return false;
+					if (!ParseProperties (props, properties)) return false;
+					name.assign (Get ("name"));
+					destination.assign (Get ("dest"));
+					return true;
+				}
+				const auto eq = kv.find ('=');
+				if (eq == std::string_view::npos || !eq) return false;
+				const auto rawName = Trim (kv.substr (0, eq));
+				const auto rawDest = Trim (kv.substr (eq + 1));
+				if (rawName.empty () || rawDest.empty ()) return false;
+				hasPrefix = true;
+				name.assign (rawName);
+				destination.assign (rawDest);
+				if (hasProps && !ParseProperties (props, properties)) return false;
+				return true;
+			}
+
+			// Java HostTxtParser lowercases the trimmed name and trims
+			// the destination before HostTxtEntry signs or verifies it.
+			// OrderedProperties sorts keys; inner and removal signatures
+			// omit both signature properties. A command-only removal line
+			// signs only its properties.
 			std::string Canonical (bool inner) const
 			{
-				std::string output (prefix);
+				std::string output;
+				if (hasPrefix)
+				{
+					output.reserve (name.size () + destination.size () + 1);
+					for (char ch : name)
+					{
+						if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
+						output.push_back (ch);
+					}
+					output.push_back ('=');
+					output.append (destination);
+				}
 				bool first = true;
 				for (auto [key, value] : properties)
 				{
@@ -2833,7 +2937,7 @@ namespace client
 		ExpireHostActionsLocked (now);
 		if (m_PendingActions.size () >= MAX_SIGNED_ACTIONS || m_ReviewedActions.size () >= 1024) return;
 		HostLine parsed;
-		if (!parsed.Parse (line)) return;
+		if (!parsed.Parse (line) || !parsed.ValidateActionProperties ()) return;
 		VerifiedHostAction action;
 		auto & row = action.review;
 		const auto verb = parsed.Get ("action");
@@ -2852,7 +2956,7 @@ namespace client
 			|| row.action == HostActionType::AddDestination || row.action == HostActionType::AddSubdomain;
 		const bool alias = row.action == HostActionType::AddName || row.action == HostActionType::ChangeName
 			|| row.action == HostActionType::AddSubdomain;
-		if (remove != parsed.prefix.empty () || rotate != !parsed.Get ("olddest").empty ()
+		if (remove == parsed.hasPrefix || rotate != !parsed.Get ("olddest").empty ()
 			|| rotate != !parsed.Get ("oldsig").empty () || alias != !parsed.Get ("oldname").empty ()) return;
 		auto date = [] (std::string_view value, uint64_t & number)
 		{
@@ -3035,151 +3139,176 @@ namespace client
 		{
 			if (s.ends_with ('\r')) s.pop_back ();
 			if (s.empty ()) continue;
-			auto marker = s.find ("#!");
-			const bool legacyDelete = marker != s.npos && marker == s.find ('#')
-				&& std::string_view (s).substr (marker) == "#!action=delete";
-			if (marker != s.npos && !legacyDelete)
+			if (s[0] == ';') continue;
+			if (s[0] == '#')
 			{
-				if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+				// Java HostTxtIterator allows command-only removal lines
+				// starting with "#!"; ordinary comments are ignored.
+				if (s.starts_with ("#!"))
+				{
+					if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+				}
 				continue;
 			}
-			if (s[0] == '#') continue;
 
-			size_t pos = s.find ('=');
-
-			if (pos != std::string::npos)
+			HostLine parsed;
+			const auto firstHash = s.find ('#');
+			const bool legacyDelete = firstHash != s.npos
+				&& std::string_view (s).substr (firstHash) == "#!action=delete";
+			if (!parsed.Parse (s))
 			{
-				if (numAddresses >= (int)MAX_SUBSCRIPTION_ENTRIES)
+				if (s.find ('=') == s.npos) incomplete = f.eof ();
+				continue;
+			}
+			if (legacyDelete)
+			{
+				if (!parsed.hasPrefix)
 				{
-					LogPrint (eLogWarning, "Addressbook: Subscription entry limit reached");
-					break;
+					if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+					continue;
 				}
-				std::string_view name = std::string_view (s).substr (0, pos++);
-				std::string_view addr = std::string_view (s).substr (pos);
-
-				// Signed actions never reach the ordinary merge.
-				addr = addr.substr (0, addr.find ('#'));
+				const std::string_view name = parsed.name;
 				if (!IsValidHostName (name))
 				{
 					LogPrint (eLogWarning, "Addressbook: Invalid subscription host name");
 					continue;
 				}
-				// The map key is the normalised name; the original spelling is
-				// kept in diagnostics (and in the jump-link writer's output).
 				auto key = NormalizeHostName (name);
-				if (legacyDelete)
+				// Only the feed that supplied a name may retract it, and only
+				// while merging a fetched source. A locally added name, a name
+				// from another feed and a name without a recorded origin are
+				// always kept.
+				if (!is_update || source.empty ())
 				{
-					// Only the feed that supplied a name may retract it, and only
-					// while merging a fetched source. A locally added name, a name
-					// from another feed and a name without a recorded origin are
-					// always kept.
-					if (!is_update || source.empty ())
-					{
-						LogPrint (
-							eLogInfo, "Addressbook: Ignoring retraction of ", name, " outside a subscription merge");
-						continue;
-					}
-					if (!IsFeedOriginLocked (key, source))
-					{
-						LogPrint (eLogWarning, "Addressbook: ", std::string (source), " asked to retract ", name,
-							" which it did not supply; keeping it");
-						continue;
-					}
-					const auto claimed = HostLine::Decode (addr);
-					const auto entry = m_Addresses.find (key);
-					if (!claimed || entry == m_Addresses.end () || !entry->second || !entry->second->IsIdentHash ()
-						|| entry->second->identHash != claimed->GetIdentHash ()) continue;
-					if (ApplyFeedDeleteLocked (key, name))
-						deletions++;
-					else
-						ForgetAddressSourceLocked (key); // the entry is already gone
+					LogPrint (eLogInfo, "Addressbook: Ignoring retraction of ", name, " outside a subscription merge");
 					continue;
 				}
-				if (is_update && IsDeletedHostLocked (key))
+				if (!IsFeedOriginLocked (key, source))
 				{
-					LogPrint (eLogInfo, "Addressbook: Skipping deleted host ", name);
+					LogPrint (eLogWarning, "Addressbook: ", std::string (source), " asked to retract ", name,
+						" which it did not supply; keeping it");
 					continue;
 				}
-				if (key.ends_with (".b32.i2p"))
-				{
-					LogPrint (eLogError, "Addressbook: Skipped adding of b32 address: ", name);
-					continue;
-				}
-
-				if (!key.ends_with (".i2p"))
-				{
-					LogPrint (eLogError, "Addressbook: Malformed domain: ", name);
-					continue;
-				}
-
-				// Java bounds the base64 destination before decoding it. The value
-				// is an identity, so a rejection never logs it.
-				if (!IsValidDestinationLength (addr))
-				{
-					LogPrint (eLogError, "Addressbook: Rejected destination for ", name, " of length ", addr.size (),
-						" (expected ", MIN_DESTINATION_BASE64_LENGTH, "..", MAX_DESTINATION_BASE64_LENGTH, ")");
-					incomplete = f.eof ();
-					continue;
-				}
-
-				auto ident = std::make_shared<i2p::data::IdentityEx> ();
-				if (!ident->FromBase64 (addr))
-				{
-					LogPrint (eLogError, "Addressbook: Malformed destination for ", name);
-					incomplete = f.eof ();
-					continue;
-				}
-				numAddresses++;
-				auto it = m_Addresses.find (key);
-				if (it != m_Addresses.end ()) // already exists ?
-				{
-					const bool sameDestination
-						= it->second->IsIdentHash () && it->second->identHash == ident->GetIdentHash ();
-					if (!batchNames.contains (key))
-					{
-						// The name was known before this merge: keep it. Only an
-						// explicit local add/replace may re-point it.
-						if (!sameDestination)
-						{
-							conflicts++;
-							RecordMergeConflict ();
-							if (conflictLogs++ < MAX_CONFLICT_LOG_LINES)
-								LogPrint (eLogWarning,
-									"Addressbook: ", source.empty () ? "Bulk source" : std::string (source),
-									" offers another destination for ", name, "; keeping the existing entry");
-						}
-					}
-					else if (!sameDestination && it->second->IsIdentHash () && // address changed inside this source?
-						ident->GetSigningKeyType () != i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) // don't replace by DSA
-					{
-						const auto old = it->second->identHash;
-						if (m_Storage && !m_Storage->StoreIdentity (ident)) continue;
-						m_SearchRevision = 0;
-						it->second = std::make_shared<Address> (ident->GetIdentHash ());
-						if (m_Storage && std::ranges::none_of (m_Addresses, [&old] (const auto & item)
-							{ return item.second && item.second->References (old); }))
-							m_Storage->RemoveAddress (old);
-						LogPrint (eLogInfo, "Addressbook: Updated host: ", name);
-					}
-				}
+				const auto claimed = HostLine::Decode (parsed.destination);
+				const auto entry = m_Addresses.find (key);
+				if (!claimed || entry == m_Addresses.end () || !entry->second || !entry->second->IsIdentHash ()
+					|| entry->second->identHash != claimed->GetIdentHash ()) continue;
+				if (ApplyFeedDeleteLocked (key, name))
+					deletions++;
 				else
+					ForgetAddressSourceLocked (key); // the entry is already gone
+				continue;
+			}
+
+			// A command-only record or any record carrying signed-action
+			// metadata stays on the explicit review path. Java would
+			// validate and merge a signed ordinary-properties entry; this
+			// implementation never persists arbitrary properties, so
+			// ordinary property-bearing entries below are merged without
+			// their properties after strict syntax and size checks.
+			if (!parsed.hasPrefix || parsed.HasActionProperty ())
+			{
+				if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+				continue;
+			}
+
+			if (numAddresses >= (int)MAX_SUBSCRIPTION_ENTRIES)
+			{
+				LogPrint (eLogWarning, "Addressbook: Subscription entry limit reached");
+				break;
+			}
+			const std::string_view name = parsed.name;
+			const std::string_view addr = parsed.destination;
+			if (!IsValidHostName (name))
+			{
+				LogPrint (eLogWarning, "Addressbook: Invalid subscription host name");
+				continue;
+			}
+			// The map key is the normalised name; the original spelling is
+			// kept in diagnostics (and in the jump-link writer's output).
+			auto key = NormalizeHostName (name);
+			if (is_update && IsDeletedHostLocked (key))
+			{
+				LogPrint (eLogInfo, "Addressbook: Skipping deleted host ", name);
+				continue;
+			}
+			if (key.ends_with (".b32.i2p"))
+			{
+				LogPrint (eLogError, "Addressbook: Skipped adding of b32 address: ", name);
+				continue;
+			}
+
+			if (!key.ends_with (".i2p"))
+			{
+				LogPrint (eLogError, "Addressbook: Malformed domain: ", name);
+				continue;
+			}
+
+			// Java bounds the base64 destination before decoding it. The value
+			// is an identity, so a rejection never logs it.
+			if (!IsValidDestinationLength (addr))
+			{
+				LogPrint (eLogError, "Addressbook: Rejected destination for ", name, " of length ", addr.size (),
+					" (expected ", MIN_DESTINATION_BASE64_LENGTH, "..", MAX_DESTINATION_BASE64_LENGTH, ")");
+				incomplete = f.eof ();
+				continue;
+			}
+
+			auto ident = std::make_shared<i2p::data::IdentityEx> ();
+			if (!ident->FromBase64 (addr))
+			{
+				LogPrint (eLogError, "Addressbook: Malformed destination for ", name);
+				incomplete = f.eof ();
+				continue;
+			}
+			numAddresses++;
+			auto it = m_Addresses.find (key);
+			if (it != m_Addresses.end ()) // already exists ?
+			{
+				const bool sameDestination
+					= it->second->IsIdentHash () && it->second->identHash == ident->GetIdentHash ();
+				if (!batchNames.contains (key))
 				{
-					batchNames.insert (key);
-					m_SearchRevision = 0;
-					m_Addresses.emplace (key, std::make_shared<Address> (ident->GetIdentHash ()));
-					if (m_Storage) m_Storage->AddAddress (ident);
-					// Remember that this feed supplied the name, so only that feed
-					// may retract it later.
-					if (!source.empty ())
+					// The name was known before this merge: keep it. Only an
+					// explicit local add/replace may re-point it.
+					if (!sameDestination)
 					{
-						m_AddressSources[key] = std::string (source);
-						sourcesChanged = true;
+						conflicts++;
+						RecordMergeConflict ();
+						if (conflictLogs++ < MAX_CONFLICT_LOG_LINES)
+							LogPrint (eLogWarning,
+								"Addressbook: ", source.empty () ? "Bulk source" : std::string (source),
+								" offers another destination for ", name, "; keeping the existing entry");
 					}
-					if (is_update) LogPrint (eLogInfo, "Addressbook: Added new host: ", name);
+				}
+				else if (!sameDestination && it->second->IsIdentHash () && // address changed inside this source?
+					ident->GetSigningKeyType () != i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) // don't replace by DSA
+				{
+					const auto old = it->second->identHash;
+					if (m_Storage && !m_Storage->StoreIdentity (ident)) continue;
+					m_SearchRevision = 0;
+					it->second = std::make_shared<Address> (ident->GetIdentHash ());
+					if (m_Storage && std::ranges::none_of (m_Addresses, [&old] (const auto & item)
+						{ return item.second && item.second->References (old); }))
+						m_Storage->RemoveAddress (old);
+					LogPrint (eLogInfo, "Addressbook: Updated host: ", name);
 				}
 			}
 			else
-				incomplete = f.eof ();
+			{
+				batchNames.insert (key);
+				m_SearchRevision = 0;
+				m_Addresses.emplace (key, std::make_shared<Address> (ident->GetIdentHash ()));
+				if (m_Storage) m_Storage->AddAddress (ident);
+				// Remember that this feed supplied the name, so only that feed
+				// may retract it later.
+				if (!source.empty ())
+				{
+					m_AddressSources[key] = std::string (source);
+					sourcesChanged = true;
+				}
+				if (is_update) LogPrint (eLogInfo, "Addressbook: Added new host: ", name);
+			}
 		}
 		if (f.bad ()) incomplete = true;
 		if (conflicts > MAX_CONFLICT_LOG_LINES)
@@ -3863,6 +3992,9 @@ namespace client
 			});
 		if (m_Etag.empty () && m_LastModified.empty ())
 		{
+			// Metadata is stored under the destination identity resolved
+			// from url.host. AddressBook lookup case-folds the host, so a
+			// mixed-case subscription URL reads and writes the same record.
 			m_Book.GetEtag (m_Ident, m_Etag, m_LastModified);
 			LogPrint (eLogDebug, "Addressbook: Loaded for ", url.host, ": ETag: ", m_Etag,
 				", Last-Modified: ", m_LastModified);

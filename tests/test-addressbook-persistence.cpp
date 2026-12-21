@@ -29,6 +29,7 @@
 #include "Timestamp.h"
 #include "Config.h"
 #include "FS.h"
+#include "HTTP.h"
 #include "Identity.h"
 
 namespace fs = std::filesystem;
@@ -471,6 +472,54 @@ int main ()
 		assert (book.SetNote ("single.i2p", choice, page.revision, note) == Result::Unavailable);
 		book.Stop ();
 		assert (ReadFile (notes) == broken);
+	}
+
+	// Subscription metadata is keyed by the resolved destination identity
+	// rather than by the literal URL case. A mixed-case URL stores the
+	// original spelling, resolves the same host identity, persists its
+	// ETag/Last-Modified pair and keeps both on a 304 response.
+	const auto subscriptionKeys = MakeKeys ();
+	const auto subscriptionDest = Base64 (subscriptionKeys);
+	const auto subscriptionHash = subscriptionKeys.GetPublic ()->GetIdentHash ();
+	const std::string mixedSubscription = "HTTP://STATS.I2P/hosts/V1?Case=Keep";
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.AddAddressChecked ("Stats.I2P", subscriptionDest, false)
+			== i2p::client::AddressAddResult::Ok);
+		std::string error;
+		assert (book.AddSubscription (mixedSubscription, error));
+		assert (error.empty ());
+		const auto subscriptions = book.GetSubscriptions (4);
+		assert (subscriptions.size () == 1 && subscriptions[0] == mixedSubscription);
+		i2p::http::URL parsed (mixedSubscription);
+		assert (parsed.host == "STATS.I2P");
+		const auto resolved = book.GetAddress (parsed.host);
+		assert (resolved && resolved->IsIdentHash () && resolved->identHash == subscriptionHash);
+		const auto etagPath = etagsPath / (subscriptionHash.ToBase32 () + ".txt");
+		book.DownloadComplete (i2p::client::AddressBookDownloadResult::Updated, resolved->identHash,
+			"\"etag-mixed\"", "last-mod-mixed");
+		assert (ReadFile (etagPath) == "\"etag-mixed\"\nlast-mod-mixed\n");
+		std::string etag, lastModified;
+		assert (book.GetEtag (subscriptionHash, etag, lastModified));
+		assert (etag == "\"etag-mixed\"" && lastModified == "last-mod-mixed");
+		book.DownloadComplete (i2p::client::AddressBookDownloadResult::NotModified, resolved->identHash,
+			"\"ignored\"", "ignored");
+		etag.clear ();
+		lastModified.clear ();
+		assert (book.GetEtag (subscriptionHash, etag, lastModified));
+		assert (etag == "\"etag-mixed\"" && lastModified == "last-mod-mixed");
+		book.Stop ();
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto resolved = book.GetAddress ("stats.i2p");
+		assert (resolved && resolved->IsIdentHash () && resolved->identHash == subscriptionHash);
+		std::string etag, lastModified;
+		assert (book.GetEtag (resolved->identHash, etag, lastModified));
+		assert (etag == "\"etag-mixed\"" && lastModified == "last-mod-mixed");
+		book.Stop ();
 	}
 
 	std::error_code ignored;

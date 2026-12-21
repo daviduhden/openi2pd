@@ -23,6 +23,14 @@
  * missing or unreadable sidecar means no entry has a feed origin and
  * therefore no feed can delete anything.
  *
+ * Signed feed actions follow Java HostTxtParser canonicalization
+ * (trimmed lower-case name, trimmed destination, sorted properties)
+ * but are staged for explicit local review instead of being applied
+ * automatically. Ordinary property-bearing host entries are parsed
+ * under Java's bounded syntax and their properties are ignored.
+ * Subscription ETag/Last-Modified metadata is keyed by the resolved
+ * destination identity, independent of the URL host's letter case.
+ *
  */
 
 #ifndef ADDRESS_BOOK_H__
