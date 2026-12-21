@@ -686,20 +686,41 @@ namespace client
 
 	bool ClientContext::SetTunnelState (std::string_view ticket, bool start)
 	{
-		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (!ManagedTunnel::ValidId (ticket)) return false;
-		try
+		return ApplyTunnelBatch ({ &ticket, 1 }, start ? TunnelAction::Start : TunnelAction::Stop) == "a";
+	}
+
+	std::string ClientContext::ApplyTunnelBatch (std::span<const std::string_view> tickets, TunnelAction action)
+	{
+		if (tickets.empty () || tickets.size () > 16 ||
+			(action != TunnelAction::Start && action != TunnelAction::Stop && action != TunnelAction::Restart))
+			return {};
+		for (size_t i = 0; i < tickets.size (); ++i)
 		{
-			for (auto & service : TicketedServices ())
-			{
-				if (service.info.ticket != ticket) continue;
-				if (!service.info.controllable || !service.set || service.info.running == start) return false;
-				m_ServiceTickets.erase (service.info.name);
-				return service.set (start);
-			}
+			if (!ManagedTunnel::ValidId (tickets[i])) return {};
+			for (size_t j = 0; j < i; ++j)
+				if (tickets[j] == tickets[i]) return {};
 		}
-		catch (const std::exception &) { return false; }
-		return false;
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		auto services = TicketedServices ();
+		std::string result (tickets.size (), 's');
+		for (size_t i = 0; i < tickets.size (); ++i)
+		{
+			auto found = std::find_if (services.begin (), services.end (),
+				[&] (const ServiceAdapter & item) { return item.info.ticket == tickets[i]; });
+			if (found == services.end () || !found->info.controllable || !found->set ||
+				found->info.running == (action == TunnelAction::Start)) continue;
+			// Consume before touching sockets. Failed starts may
+			// leave a stopped owner requiring a new review.
+			m_ServiceTickets.erase (found->info.name);
+			result[i] = 'f';
+			try
+			{
+				if (action == TunnelAction::Restart && !found->set (false)) continue;
+				if (found->set (action != TunnelAction::Stop)) result[i] = 'a';
+			}
+			catch (const std::exception &) { }
+		}
+		return result;
 	}
 
 	bool ClientContext::StartTunnel (std::string_view name, std::string & error)

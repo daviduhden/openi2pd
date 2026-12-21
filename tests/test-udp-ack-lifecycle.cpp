@@ -54,7 +54,57 @@ struct TunnelInventoryTestAccess
 		install ("server");
 		assert (!registry.SetTunnelState (old.ticket, true));
 		install ("successor");
-		assert (registry.TunnelInventory ().at (0).name == "successor");
+		const auto successor = registry.TunnelInventory ().at (0);
+		assert (successor.name == "successor");
+		using Action = ClientContext::TunnelAction;
+		const std::array<std::string_view, 2> duplicate { successor.ticket, successor.ticket };
+		assert (registry.ApplyTunnelBatch (duplicate, Action::Start).empty ());
+		const std::array<std::string_view, 2> selected { old.ticket, successor.ticket };
+		assert (registry.ApplyTunnelBatch (selected, Action::Restart) == "ss");
+		assert (registry.ApplyTunnelBatch (selected, Action::Start) == "sa");
+		assert (registry.ApplyTunnelBatch (selected, Action::Stop) == "ss");
+		const auto running = registry.TunnelInventory ().at (0);
+		const std::array<std::string_view, 1> restart { running.ticket };
+		assert (registry.ApplyTunnelBatch (restart, Action::Restart) == "a");
+		assert (registry.ApplyTunnelBatch (restart, Action::Restart) == "s");
+		assert (registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, false));
+		// Occupied listener between two valid starts. Each UDP
+		// entry uses its own destination, including the late one.
+		{
+			ClientContext batch;
+			auto & io = destination->GetService ();
+			auto makeDestination = [&]
+			{
+				auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+					i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+				return std::make_shared<ClientDestination> (io, keys, false);
+			};
+			auto addServer = [&] (const char * name)
+			{
+				auto owner = makeDestination ();
+				batch.m_ServerForwards[{ owner->GetIdentHash (), 1 }] = std::make_shared<I2PUDPServerTunnel> (
+					name, owner, address_v4::loopback (), udp::endpoint (address_v4::loopback (), 1), 1, false);
+				return owner;
+			};
+			auto a = addServer ("a");
+			auto b = makeDestination ();
+			auto c = addServer ("c");
+			udp::socket held (io, udp::endpoint (address_v4::loopback (), 0));
+			auto occupied = held.local_endpoint ();
+			batch.m_ClientForwards[occupied] = std::make_shared<I2PUDPClientTunnel> (
+				"b", "unused.i2p", occupied, b, 1, false, i2p::datagram::eDatagramV3);
+			const auto snapshot = batch.TunnelInventory ();
+			const std::array<std::string_view, 3> group {
+				snapshot.at (0).ticket, snapshot.at (1).ticket, snapshot.at (2).ticket };
+			auto d = addServer ("d");
+			assert (batch.ApplyTunnelBatch (group, Action::Start) == "afa");
+			assert (batch.ApplyTunnelBatch (group, Action::Start) == "sss");
+			const auto after = batch.TunnelInventory ();
+			assert (!after.at (3).running);
+			assert (batch.SetTunnelState (after.at (0).ticket, false));
+			assert (batch.SetTunnelState (after.at (2).ticket, false));
+			for (auto & owner : { a, b, c, d }) owner->Stop ();
+		}
 		udp::endpoint bind (address_v4::loopback (), 0);
 		registry.m_ClientForwards[bind] = std::make_shared<I2PUDPClientTunnel> (
 			"client", "unused.i2p", bind, destination, 1, false, i2p::datagram::eDatagramV3);

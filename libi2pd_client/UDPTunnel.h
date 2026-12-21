@@ -31,6 +31,7 @@
 #include <list>
 #include <unordered_map>
 #include <mutex>
+#include <condition_variable>
 #include <boost/asio.hpp>
 #include "util.h"
 #include "Identity.h"
@@ -573,6 +574,8 @@ namespace client
 		std::shared_ptr<LocalReceive> m_LocalReceive;
 		uint16_t RemotePort, m_LastPort;
 		std::atomic<bool> m_cancel_resolve;
+		std::mutex m_ResolveMutex;
+		std::condition_variable m_ResolveWake;
 		bool m_Gzip;
 		bool m_StartCleanupFailed = false;
 		bool m_IsStarted = false; // see the comment in I2PUDPServerTunnel

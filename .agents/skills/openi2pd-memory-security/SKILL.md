@@ -192,6 +192,12 @@ updating rows. Keep UI navigation independent from the ticket action.
 A late read must never authorize transferring a displayed name to an
 operation on an unseen replacement, even across a Binder reconnect.
 
+For a batch, validate all distinct generation tickets before the
+first transition. Exercise an occupied UDP port between valid starts,
+an unselected late registration, duplicate submission and restart of
+a paused owner. A failed restart can leave that service stopped.
+Resolver shutdown should wake the retry wait before joining.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

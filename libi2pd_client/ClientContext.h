@@ -23,6 +23,7 @@
 #include <set>
 #include <utility>
 #include <functional>
+#include <span>
 #include <mutex>
 #include <memory>
 #include <algorithm>
@@ -333,6 +334,11 @@ namespace client
 		/// Serialize a reviewed action with reload and consume the
 		/// ticket on admission. False also covers stale tickets.
 		bool SetTunnelState (std::string_view ticket, bool start);
+		enum class TunnelAction { Start, Stop, Restart };
+		/// Execute up to 16 distinct reviewed tickets in order. A
+		/// result byte is a (applied), s (stale or ineligible) or
+		/// f (failed). Invalid sets return empty without mutation.
+		std::string ApplyTunnelBatch (std::span<const std::string_view> tickets, TunnelAction action);
 		// Start or stop one configured tunnel by its unique service name.
 		// Both are idempotent (starting a running tunnel succeeds without a
 		// second bind) and never touch another tunnel that shares a

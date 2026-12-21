@@ -1214,7 +1214,11 @@ namespace client
 
 		m_DatagramReceiver.Reset ();
 		m_RawReceiver.Reset ();
-		m_cancel_resolve.store (true);
+		{
+			std::lock_guard lock (m_ResolveMutex);
+			m_cancel_resolve.store (true);
+		}
+		m_ResolveWake.notify_one ();
 
 		{
 			std::lock_guard<std::mutex> lock (m_SessionsMutex);
@@ -1426,10 +1430,11 @@ namespace client
 		LogPrint (eLogInfo, "UDP Tunnel: Trying to resolve ", m_RemoteDest);
 
 		std::shared_ptr<const Address> remoteAddr;
-		while (!(remoteAddr = context.GetAddressBook ().GetAddress (m_RemoteDest)) && !m_cancel_resolve.load ())
+		while (!m_cancel_resolve.load () && !(remoteAddr = context.GetAddressBook ().GetAddress (m_RemoteDest)))
 		{
 			LogPrint (eLogWarning, "UDP Tunnel: Failed to lookup ", m_RemoteDest);
-			std::this_thread::sleep_for (std::chrono::seconds (1));
+			std::unique_lock lock (m_ResolveMutex);
+			m_ResolveWake.wait_for (lock, std::chrono::seconds (1), [this] { return m_cancel_resolve.load (); });
 		}
 		if (m_cancel_resolve.load ())
 		{
