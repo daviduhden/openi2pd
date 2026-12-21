@@ -320,6 +320,8 @@ namespace config
 			"SAM listen TCP port") ("sam.portudp", value<uint16_t> ()->default_value (0), "SAM listen UDP port") (
 			"sam.tls", value<bool> ()->default_value (false), "Require TLS for SAM TCP connections") (
 			"sam.auth", value<bool> ()->default_value (false), "Require SAM tokens from sam.auth") (
+			"sam.pinginterval", value<uint16_t> ()->default_value (0),
+			"Idle SAM 3.2+ session PING interval and reply timeout in seconds (0 disables, 30-3600)") (
 			"sam.singlethread", value<bool> ()->default_value (true), "Sessions run in the SAM bridge's thread");
 
 		options_description bob ("BOB options");

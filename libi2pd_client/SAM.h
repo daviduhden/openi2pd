@@ -71,8 +71,9 @@ namespace client
 	inline constexpr size_t SAM_MAX_UDP_BYTES = 1024 * 1024;
 	// Control-connection deadlines. SAMHandlerFactory closes a connection
 	// that stays silent before HELLO (HELLO_TIMEOUT 60 s) and then
-	// disables the socket timeout, so an idle *session* control connection
-	// must never be closed. The second deadline only bounds a partially
+	// disables the socket timeout. Idle sessions stay open unless the
+	// operator enables active probes and a matching PONG is missing.
+	// The second deadline only bounds a partially
 	// received command line, so a slow or stalled sender cannot hold the
 	// parser indefinitely.
 	const int SAM_CONTROL_HELLO_TIMEOUT = 60; // in seconds
@@ -119,7 +120,11 @@ namespace client
 	const char SAM_DEST_REPLY[] = "DEST REPLY PUB=%s PRIV=%s\n";
 	const char SAM_DEST_REPLY_I2P_ERROR[] = "DEST REPLY RESULT=I2P_ERROR\n";
 	const char SAM_NAMING_LOOKUP[] = "NAMING LOOKUP";
-	const char SAM_NAMING_REPLY[] = "NAMING REPLY RESULT=OK NAME=%s VALUE=%s\n";
+	/// Build one complete SAM naming response. Only verified public
+	/// properties belong here. Invalid names and oversize responses
+	/// yield an error line without echoing any client operands.
+	std::string MakeSAMNamingReply (std::string_view name, std::string_view base64,
+		const i2p::util::Mapping * properties = nullptr);
 	// SAM 3.2 adds the port fields. Do not advertise them when the
 	// negotiated version is older
 	// (SAMv1Handler.receiveDatagramBytes/receiveRawBytes).
@@ -127,8 +132,6 @@ namespace client
 	const char SAM_DATAGRAM_RECEIVED_PORTS[] = "DATAGRAM RECEIVED DESTINATION=%s SIZE=%lu FROM_PORT=%u TO_PORT=%u\n";
 	const char SAM_RAW_RECEIVED[] = "RAW RECEIVED SIZE=%lu\n";
 	const char SAM_RAW_RECEIVED_PORTS[] = "RAW RECEIVED SIZE=%lu PROTOCOL=%u FROM_PORT=%u TO_PORT=%u\n";
-	const char SAM_NAMING_REPLY_INVALID_KEY[] = "NAMING REPLY RESULT=INVALID_KEY NAME=%s\n";
-	const char SAM_NAMING_REPLY_KEY_NOT_FOUND[] = "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=%s\n";
 	const char SAM_PARAM_MIN[] = "MIN";
 	const char SAM_PARAM_MAX[] = "MAX";
 	const char SAM_PARAM_STYLE[] = "STYLE";
@@ -717,6 +720,36 @@ namespace client
 		eSAMSocketTypeTerminated
 	};
 
+	/// Per-socket correlation on the SAM executor. An unanswered
+	/// probe retains its original deadline across unrelated traffic.
+	struct SAMSessionProbe
+	{
+		using Clock = std::chrono::steady_clock;
+		std::string expected;
+		Clock::time_point expires {};
+		uint64_t sequence = 0;
+
+		static bool Enabled (uint16_t interval, int version, SAMSocketType type)
+		{
+			return interval && version >= SAM_VERSION_32 && type == SAMSocketType::eSAMSocketTypeSession;
+		}
+
+		bool Begin (Clock::time_point deadline)
+		{
+			if (!expected.empty ()) return false;
+			expires = deadline;
+			expected = std::to_string (++sequence);
+			return true;
+		}
+
+		bool Accept (std::string_view argument, Clock::time_point now)
+		{
+			if (expected.empty () || now >= expires || argument != expected) return false;
+			expected.clear ();
+			return true;
+		}
+	};
+
 	class SAMBridge;
 	struct SAMSession;
 	/// One SAM TCP control or stream socket. The bridge is borrowed and
@@ -780,6 +813,8 @@ namespace client
 		// commands.
 		void ArmControlDeadline (int seconds, const char * reason);
 		void CancelControlDeadline ();
+		void ArmSessionProbe ();
+		void HandleSessionProbe (uint64_t generation);
 		void HandleControlDeadline (const boost::system::error_code & ecode);
 		void ReleaseControlConnection ();
 
@@ -855,9 +890,8 @@ namespace client
 
 		void Connect (std::shared_ptr<const i2p::data::LeaseSet> remote, std::shared_ptr<SAMSession> session = nullptr);
 		void HandleConnectLeaseSetRequestComplete (std::shared_ptr<i2p::data::LeaseSet> leaseSet);
-		void SendNamingLookupReply (const std::string & name, std::shared_ptr<const i2p::data::IdentityEx> identity);
-		void HandleNamingLookupLeaseSetRequestComplete (
-			std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::string name);
+		void SendNamingLookupReply (const std::string & name,
+			const std::shared_ptr<i2p::data::LeaseSet> & leaseSet, bool options);
 		void HandleSessionReadinessCheckTimer (const boost::system::error_code & ecode);
 		void HandleStreamConnectTimer (const boost::system::error_code & ecode);
 		void SendSessionCreateReplyOk ();
@@ -884,6 +918,9 @@ namespace client
 		// used by the connect poll, the readiness check and the stream
 		// lifecycle, and must not be overwritten by a control deadline.
 		boost::asio::steady_timer m_ControlDeadline;
+		boost::asio::steady_timer m_ProbeTimer;
+		SAMSessionProbe m_Probe;
+		uint64_t m_ProbeGeneration = 0;
 		uint64_t m_DeadlineGeneration = 0;
 		std::chrono::steady_clock::time_point m_HandshakeDeadline {};
 		const char * m_ControlDeadlineReason = nullptr;
@@ -1196,7 +1233,8 @@ namespace client
 	{
 	public:
 		SAMBridge (const std::string & address, uint16_t portTCP, uint16_t portUDP, bool singleThread,
-			std::shared_ptr<LocalClientAuth> auth = nullptr, std::shared_ptr<LocalClientTLS> tls = nullptr);
+			std::shared_ptr<LocalClientAuth> auth = nullptr, std::shared_ptr<LocalClientTLS> tls = nullptr,
+			uint16_t pingInterval = 0);
 		bool RequiresAuthentication () const { return static_cast<bool> (m_Auth); }
 		bool RequiresTLS () const { return static_cast<bool> (m_TLS); }
 		bool IsCertificateCurrent () const { return m_TLS && m_TLS->ValidNow (); }
@@ -1273,6 +1311,7 @@ namespace client
 		friend class SAMSocket;
 		const std::shared_ptr<LocalClientAuth> m_Auth;
 		const std::shared_ptr<LocalClientTLS> m_TLS;
+		const uint16_t m_PingInterval;
 		std::atomic<bool> m_Stopping { false };
 		bool m_IsSingleThread;
 		boost::asio::ip::tcp::acceptor m_Acceptor;

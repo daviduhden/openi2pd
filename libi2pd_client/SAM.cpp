@@ -100,6 +100,7 @@ namespace client
 		, m_Socket (owner.GetService ())
 		, m_Timer (m_Owner.GetService ())
 		, m_ControlDeadline (m_Owner.GetService ())
+		, m_ProbeTimer (m_Owner.GetService ())
 		, m_BufferOffset (0)
 		, m_InputSize (0)
 		, m_IsWriting (false)
@@ -132,6 +133,8 @@ namespace client
 		m_SocketType = SAMSocketType::eSAMSocketTypeTerminated;
 		ResetAllDatagramReceivers ();
 		CancelControlDeadline ();
+		++m_ProbeGeneration;
+		m_ProbeTimer.cancel ();
 		ReleaseControlConnection ();
 		m_Wire.CancelWrite ();
 
@@ -245,6 +248,36 @@ namespace client
 		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated) return;
 		LogPrint (eLogInfo, "SAM: Control connection closed: ", m_ControlDeadlineReason ? m_ControlDeadlineReason : "");
 		Terminate (m_ControlDeadlineReason);
+	}
+
+	void SAMSocket::ArmSessionProbe ()
+	{
+		if (!SAMSessionProbe::Enabled (m_Owner.m_PingInterval, m_Version, m_SocketType)) return;
+		if (m_Probe.expected.empty ())
+			m_ProbeTimer.expires_after (std::chrono::seconds (m_Owner.m_PingInterval));
+		else
+			m_ProbeTimer.expires_at (m_Probe.expires);
+		m_ProbeTimer.async_wait ([weak = weak_from_this (), generation = ++m_ProbeGeneration]
+			(const boost::system::error_code & ec)
+			{
+				if (ec) return;
+				if (auto socket = weak.lock ()) socket->HandleSessionProbe (generation);
+			});
+	}
+
+	void SAMSocket::HandleSessionProbe (uint64_t generation)
+	{
+		if (generation != m_ProbeGeneration || m_Owner.m_Stopping.load () ||
+			!SAMSessionProbe::Enabled (m_Owner.m_PingInterval, m_Version, m_SocketType)) return;
+		if (!m_Probe.expected.empty ()) return Terminate ("SAM: PONG timeout");
+		// Probe only between complete frames, on a dedicated SESSION
+		// socket. STREAM handoffs and active writes stay untouched.
+		if (!m_IsReading || m_InputSize || m_IsCommandPending || m_IsReplyQueued) return;
+		if (m_IsWriting) return ArmSessionProbe ();
+		if (!m_Probe.Begin (SAMSessionProbe::Clock::now () + std::chrono::seconds (m_Owner.m_PingInterval))) return;
+		ArmSessionProbe ();
+		const auto ping = "PING " + m_Probe.expected + "\n";
+		QueueI2PData (reinterpret_cast<const uint8_t *> (ping.data ()), ping.size ());
 	}
 
 	void SAMSocket::ReleaseControlConnection ()
@@ -570,6 +603,13 @@ namespace client
 			auto reply = MakeSAMControlReply (control, word, argument);
 			// Log only the operation: command operands can carry credentials.
 			LogPrint (eLogDebug, "SAM: Control command received");
+			// The argument borrows the input that ConsumeInput clears.
+			if (control == SAMControlCommand::eSAMControlCommandPong &&
+				m_Probe.Accept (argument, SAMSessionProbe::Clock::now ()))
+			{
+				++m_ProbeGeneration;
+				m_ProbeTimer.cancel ();
+			}
 			ConsumeInput (lineLength);
 			switch (control)
 			{
@@ -1563,49 +1603,108 @@ namespace client
 		SendMessageReply ({ m_Buffer, static_cast<size_t> (l) }, false);
 	}
 
+	namespace
+	{
+		bool SAMNamingToken (std::string_view text)
+		{
+			if (text.empty () || text.size () > 1024) return false;
+			for (unsigned char c : text)
+				if (c <= 0x20 || c >= 0x7f || c == '"' || c == '\\') return false;
+			return true;
+		}
+
+		bool SAMHashName (std::string_view name)
+		{
+			if (name.size () > 4 && SAMCommandEquals (name.substr (name.size () - 4), ".alt"))
+				name.remove_suffix (4);
+			if (name.size () <= 8) return false;
+			auto suffix = name.substr (name.size () - 8);
+			return SAMCommandEquals (suffix, ".b32.i2p") || SAMCommandEquals (suffix, ".b33.i2p");
+		}
+	}
+
+	std::string MakeSAMNamingReply (std::string_view name, std::string_view base64,
+		const i2p::util::Mapping * properties)
+	{
+		if (!SAMNamingToken (name)) return "NAMING REPLY RESULT=INVALID_KEY NAME=\"\"\n";
+		if (base64.empty ()) return std::string ("NAMING REPLY RESULT=KEY_NOT_FOUND NAME=").append (name) + '\n';
+		constexpr auto invalid = "NAMING REPLY RESULT=I2P_ERROR NAME=\"\"\n";
+		if (!SAMNamingToken (base64)) return invalid;
+		std::string reply ("NAMING REPLY RESULT=OK NAME=");
+		reply.append (name).append (" VALUE=").append (base64);
+		if (properties)
+		{
+			for (const auto & [key, value] : properties->GetOptions ())
+			{
+				// Proposal 167 has no key escape. Address book metadata
+				// and private configuration are never service records.
+				if (!SAMNamingToken (key) || key.find ('=') != key.npos ||
+					(!SAMHashName (name) && (key == "a" || key == "s" || key == "v"))) continue;
+				const auto upper = ToUpperSAMCommand (key);
+				if (upper.starts_with ("I2CP.") || upper.starts_with ("SAM.") ||
+					upper.find ("PASSWORD") != upper.npos || upper.find ("SECRET") != upper.npos ||
+					upper.find ("PRIVATEKEY") != upper.npos || upper.find ("TOKEN") != upper.npos) continue;
+				if (key.size () > 255 || value.size () > 255) return invalid;
+				std::string field (" OPTION:");
+				field.append (key).append ("=\"");
+				for (unsigned char c : value)
+				{
+					if (c == '"' || c == '\\') field.push_back ('\\');
+					field.push_back (c < 0x20 || c == 0x7f ? ' ' : static_cast<char> (c));
+				}
+				field.push_back ('"');
+				if (field.size () >= SAM_SOCKET_BUFFER_SIZE - reply.size ()) return invalid;
+				reply.append (field);
+			}
+		}
+		reply.push_back ('\n');
+		return reply;
+	}
+
 	void SAMSocket::ProcessNamingLookup (std::string_view buf)
 	{
-		// A lease set request can defer the NAMING REPLY; keep later commands
-		// from producing replies first.
 		m_IsCommandPending = true;
-		LogPrint (eLogDebug, "SAM: Naming lookup request");
 		i2p::util::Mapping params;
 		if (!GetCommandParams (buf, params)) return;
 		std::string name (params[SAM_PARAM_NAME]);
-		std::shared_ptr<const i2p::data::IdentityEx> identity;
-		std::shared_ptr<const Address> addr;
+		if (!SAMNamingToken (name)) return SendMessageReply (MakeSAMNamingReply ({}, {}), false);
+		const bool options = SAMCommandEquals (params["OPTIONS"], SAM_VALUE_TRUE);
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
-		auto dest = session == nullptr ? context.GetSharedLocalDestination () : session->GetLocalDestination ();
+		auto dest = session ? session->GetLocalDestination () : context.GetSharedLocalDestination ();
+		if (!dest || (name == "ME" && !session)) return SendMessageReply (MakeSAMNamingReply (name, {}), false);
 		if (name == "ME")
-			SendNamingLookupReply (name, dest->GetIdentity ());
-		else if ((identity = context.GetAddressBook ().GetFullAddress (name)) != nullptr)
-			SendNamingLookupReply (name, identity);
-		else if ((addr = context.GetAddressBook ().GetAddress (name)))
 		{
-			if (addr->IsIdentHash ())
-			{
-				auto leaseSet = dest->FindLeaseSet (addr->identHash);
-				if (leaseSet)
-					SendNamingLookupReply (name, leaseSet->GetIdentity ());
-				else
-					dest->RequestDestination (addr->identHash,
-						std::bind (&SAMSocket::HandleNamingLookupLeaseSetRequestComplete, shared_from_this (),
-							std::placeholders::_1, name));
-			}
-			else
-				dest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey,
-					std::bind (&SAMSocket::HandleNamingLookupLeaseSetRequestComplete, shared_from_this (),
-						std::placeholders::_1, name));
+			auto identity = dest->GetIdentity ();
+			return SendMessageReply (MakeSAMNamingReply (name, identity ? identity->ToBase64 () : ""), false);
+		}
+		// A cached identity alone cannot answer a service lookup.
+		if (!options || !SAMHashName (name))
+			if (auto identity = context.GetAddressBook ().GetFullAddress (name))
+				return SendMessageReply (MakeSAMNamingReply (name, identity->ToBase64 ()), false);
+		auto addr = context.GetAddressBook ().GetAddress (name);
+		if (!addr) return SendMessageReply (MakeSAMNamingReply (name, {}), false);
+		const bool plain = addr->IsIdentHash ();
+		auto complete = [weak = weak_from_this (), name, options, plain] (std::shared_ptr<i2p::data::LeaseSet> ls)
+		{
+			if (auto owner = weak.lock ())
+				boost::asio::post (owner->m_Owner.GetService (), [weak, name, options, plain, ls = std::move (ls)]
+				{
+					auto socket = weak.lock ();
+					if (!socket || socket->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated ||
+						socket->m_Owner.m_Stopping.load ()) return;
+					if (plain && ls && ls->IsValid () && !ls->IsExpired ())
+						context.GetAddressBook ().InsertFullAddress (ls->GetIdentity ());
+					socket->SendNamingLookupReply (name, ls, options);
+				});
+		};
+		if (plain)
+		{
+			if (auto cached = dest->FindLeaseSet (addr->identHash))
+				return SendNamingLookupReply (name, cached, options);
+			dest->RequestDestination (addr->identHash, std::move (complete));
 		}
 		else
-		{
-			LogPrint (eLogError, "SAM: Naming failed, unknown address");
-			const int formatted
-				= std::snprintf (m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_NAMING_REPLY_KEY_NOT_FOUND, name.c_str ());
-			const size_t len
-				= formatted <= 0 ? 0 : std::min<size_t> (static_cast<size_t> (formatted), SAM_SOCKET_BUFFER_SIZE - 1);
-			SendMessageReply ({ m_Buffer, len }, false);
-		}
+			dest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, std::move (complete));
 	}
 
 	void SAMSocket::ProcessSessionAdd (std::string_view buf)
@@ -1917,40 +2016,14 @@ namespace client
 		SendReplyWithMessage (SAM_STREAM_STATUS_CANT_REACH_PEER, msg, true);
 	}
 
-	void SAMSocket::HandleNamingLookupLeaseSetRequestComplete (
-		std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::string name)
+	void SAMSocket::SendNamingLookupReply (const std::string & name,
+		const std::shared_ptr<i2p::data::LeaseSet> & leaseSet, bool options)
 	{
-		auto s = shared_from_this ();
-		boost::asio::post (m_Owner.GetService (),
-			[s, leaseSet, name = std::move (name)] ()
-			{
-				if (leaseSet)
-				{
-					context.GetAddressBook ().InsertFullAddress (leaseSet->GetIdentity ());
-					s->SendNamingLookupReply (name, leaseSet->GetIdentity ());
-				}
-				else
-				{
-					LogPrint (eLogError, "SAM: Naming lookup failed, LeaseSet not found");
-					const int formatted = std::snprintf (
-						s->m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_NAMING_REPLY_KEY_NOT_FOUND, name.c_str ());
-					const size_t len = formatted <= 0
-						? 0
-						: std::min<size_t> (static_cast<size_t> (formatted), SAM_SOCKET_BUFFER_SIZE - 1);
-					s->SendMessageReply ({ s->m_Buffer, len }, false);
-				}
-			});
-	}
-
-	void SAMSocket::SendNamingLookupReply (
-		const std::string & name, std::shared_ptr<const i2p::data::IdentityEx> identity)
-	{
-		auto base64 = identity->ToBase64 ();
-		const int formatted
-			= std::snprintf (m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_NAMING_REPLY, name.c_str (), base64.c_str ());
-		const size_t l
-			= formatted <= 0 ? 0 : std::min<size_t> (static_cast<size_t> (formatted), SAM_SOCKET_BUFFER_SIZE - 1);
-		SendMessageReply ({ m_Buffer, l }, false);
+		if (!leaseSet || !leaseSet->IsValid () || leaseSet->IsExpired () || !leaseSet->GetIdentity ())
+			return SendMessageReply (MakeSAMNamingReply (name, {}), false);
+		auto identity = leaseSet->GetIdentity ();
+		const auto * ls2 = options ? dynamic_cast<const i2p::data::LeaseSet2 *> (leaseSet.get ()) : nullptr;
+		SendMessageReply (MakeSAMNamingReply (name, identity->ToBase64 (), ls2 ? &ls2->GetProperties () : nullptr), false);
 	}
 
 	i2p::util::Mapping SAMSocket::ExtractParams (std::string_view buf)
@@ -1996,17 +2069,17 @@ namespace client
 				Terminate ("SAM: control input overflow");
 				return;
 			}
-			// Before HELLO the client has 60 s
-			// (SAMHandlerFactory.HELLO_TIMEOUT). After HELLO Java calls
-			// setSoTimeout(0): a session control socket may stay idle for hours,
-			// so only a *partially* received command line is bounded, and an
-			// idle connection is left to the peer.
+			// By default only HELLO and partial frames have a deadline.
+			// Active session probes are a separate opt-in policy.
 			if (!m_IsHandshakeDone)
 				ArmControlDeadline (SAM_CONTROL_HELLO_TIMEOUT, "HELLO timeout");
 			else if (m_InputSize)
 				ArmControlDeadline (SAM_CONTROL_PARTIAL_TIMEOUT, "incomplete command");
 			else
+			{
 				CancelControlDeadline ();
+				if (m_Probe.expected.empty ()) ArmSessionProbe ();
+			}
 			m_IsReading = true;
 			m_ControlReadOffset = m_InputSize;
 			m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_InputBuffer + m_ControlReadOffset, capacity),
@@ -2922,10 +2995,11 @@ namespace client
 	}
 
 	SAMBridge::SAMBridge (const std::string & address, uint16_t portTCP, uint16_t portUDP, bool singleThread,
-		std::shared_ptr<LocalClientAuth> auth, std::shared_ptr<LocalClientTLS> tls)
+		std::shared_ptr<LocalClientAuth> auth, std::shared_ptr<LocalClientTLS> tls, uint16_t pingInterval)
 		: RunnableService ("SAM")
 		, m_Auth (std::move (auth))
 		, m_TLS (std::move (tls))
+		, m_PingInterval (pingInterval)
 		, m_IsSingleThread (singleThread)
 		, m_Acceptor (GetIOService (), SAMListener (address, portTCP, m_Auth, m_TLS))
 		, m_DatagramEndpoint (
@@ -2944,6 +3018,8 @@ namespace client
 			{ "RedDSA_SHA512_Ed25519", i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519 },
 		}
 	{
+		if (pingInterval && (pingInterval < 30 || pingInterval > 3600))
+			throw std::invalid_argument ("SAM ping interval must be 0 or 30 to 3600 seconds");
 		if (!m_Auth && !m_TLS)
 		{
 			m_DatagramSocket.open (m_DatagramEndpoint.protocol ());

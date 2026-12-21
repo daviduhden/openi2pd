@@ -94,12 +94,15 @@ namespace client
 			i2p::config::GetOption ("sam.auth", requireAuth);
 			bool requireTLS = false;
 			i2p::config::GetOption ("sam.tls", requireTLS);
+			uint16_t pingInterval = 0;
+			i2p::config::GetOption ("sam.pinginterval", pingInterval);
 			LogPrint (eLogInfo, "Clients: Starting SAM bridge at ", samAddr, ":", samPortTCP);
 			try
 			{
 				auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::SAM) : nullptr;
 				auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::SAM) : nullptr;
-				m_SamBridge = std::make_unique<SAMBridge> (samAddr, samPortTCP, samPortUDP, singleThread, policy, tls);
+				m_SamBridge = std::make_unique<SAMBridge> (
+					samAddr, samPortTCP, samPortUDP, singleThread, policy, tls, pingInterval);
 				m_SamBridge->Start ();
 			}
 			catch (std::exception & e)

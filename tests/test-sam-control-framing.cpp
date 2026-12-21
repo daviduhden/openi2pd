@@ -18,6 +18,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <string>
 #include <string_view>
 
@@ -492,6 +493,58 @@ void TestControlReplies ()
 	assert (MakeSAMControlReply (Command::eSAMControlCommandAuth, "auth", "").find ("PASSWORD") == std::string::npos);
 }
 
+void TestSessionProbe ()
+{
+	using Probe = SAMSessionProbe;
+	constexpr auto session = SAMSocketType::eSAMSocketTypeSession;
+	assert (!Probe::Enabled (0, SAM_VERSION_33, session));
+	assert (!Probe::Enabled (180, MAKE_SAM_VERSION_NUMBER (3, 1), session));
+	assert (Probe::Enabled (180, SAM_VERSION_32, session));
+	assert (Probe::Enabled (180, SAM_VERSION_33, session));
+	assert (!Probe::Enabled (180, SAM_VERSION_33, SAMSocketType::eSAMSocketTypeStream));
+	assert (!Probe::Enabled (180, SAM_VERSION_33, SAMSocketType::eSAMSocketTypeUnknown));
+	assert (!Probe::Enabled (180, SAM_VERSION_33, SAMSocketType::eSAMSocketTypeTerminated));
+	Probe probe;
+	const auto now = Probe::Clock::time_point {};
+	const auto limit = now + std::chrono::seconds (180);
+	assert (!probe.Accept ("", now));
+	assert (probe.Begin (limit));
+	const auto first = probe.expected;
+	assert (!probe.Begin (limit + std::chrono::seconds (1)));
+	assert (probe.expires == limit);
+	assert (!probe.Accept ("wrong", now));
+	assert (probe.Accept (first, now));
+	assert (!probe.Accept (first, now));
+	assert (probe.Begin (limit));
+	assert (!probe.Accept (first, now));
+	const auto second = probe.expected;
+	assert (second != first && !probe.Accept (second, limit));
+	assert (probe.expected == second);
+}
+
+void TestNamingOptions ()
+{
+	i2p::util::Mapping properties;
+	assert (properties.Insert ("service", "a\\b\"c\r\nd\t"));
+	assert (properties.Insert ("a", "metadata"));
+	assert (properties.Insert ("=feed", "metadata"));
+	assert (properties.Insert ("i2cp.password", "private"));
+	assert (properties.Insert ("bad key", "invalid"));
+	assert (properties.Insert ("bad\nline", "invalid"));
+	const std::string plain = "NAMING REPLY RESULT=OK NAME=test.i2p VALUE=abcd";
+	assert (MakeSAMNamingReply ("test.i2p", "abcd") == plain + "\n");
+	assert (MakeSAMNamingReply ("test.i2p", "abcd", &properties) ==
+		plain + " OPTION:service=\"a\\\\b\\\"c  d \"\n");
+	assert (MakeSAMNamingReply ("abc.B32.I2P", "abcd", &properties).find (" OPTION:a=\"metadata\"") !=
+		std::string::npos);
+	assert (MakeSAMNamingReply ("abc\nPING", "abcd") == "NAMING REPLY RESULT=INVALID_KEY NAME=\"\"\n");
+	assert (MakeSAMNamingReply ("test.i2p", {}, &properties) == "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=test.i2p\n");
+	i2p::util::Mapping large;
+	for (int i = 0; i < 128; ++i)
+		assert (large.Insert (std::to_string (i), std::string (255, '\\')));
+	assert (MakeSAMNamingReply ("test.i2p", "abcd", &large) == "NAMING REPLY RESULT=I2P_ERROR NAME=\"\"\n");
+}
+
 void TestSendCommandDetection ()
 {
 	assert (IsSAMSendCommand ("DATAGRAM SEND DESTINATION=abc SIZE=1"));
@@ -519,6 +572,8 @@ int main ()
 	TestSessionNameRule ();
 	TestControlGrammar ();
 	TestControlReplies ();
+	TestSessionProbe ();
+	TestNamingOptions ();
 	TestSendCommandDetection ();
 	return 0;
 }

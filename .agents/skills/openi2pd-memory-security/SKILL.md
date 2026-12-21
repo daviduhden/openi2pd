@@ -564,6 +564,14 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- SAM naming service records come only from the verified LeaseSet on an
+  explicit option request. A cached identity alone cannot satisfy that
+  lookup. Escape complete values before appending, reject oversized
+  replies as a unit and keep private metadata out of the response.
+- Active SAM PING is opt-in on dedicated 3.2+ session sockets. Do not
+  probe a connection that may become binary. Compare PONG before
+  consuming the input view and keep the original deadline on mismatch.
+  Exercise both rules in `test-sam-control-framing`.
 - Review SAM and I2CP TLS from endpoint selection to the last write.
   A non-loopback bind requires both service-matched TLS and tokens.
   Keep TLS off the UDP/forwarding paths by disabling those paths.
