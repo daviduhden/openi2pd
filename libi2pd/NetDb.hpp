@@ -118,11 +118,24 @@ namespace data
 		uint64_t LifetimeMs (const RouterInfo & router) const;
 	};
 
+	/// Drop weight out of 128 for new, verified publications only.
+	/// Occupancy is sampled before entering the store critical
+	/// section. The authoritative hard cap is enforced separately.
+	constexpr uint32_t RouterStoreDropWeight (size_t count, bool floodfill, uint64_t ageMs) noexcept
+	{
+		const auto cap = floodfill ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
+		const auto start = cap * 3 / 4;
+		if (ageMs <= 600000 || count <= start || count >= cap) return 0;
+		const size_t peak = ageMs >= 1800000 ? 96 : 48;
+		return static_cast<uint32_t> (1 + (count - start) * (peak - 1) / (cap - start));
+	}
+
 	/// Bounded, identity-free sample for administrative clients.
 	struct RouterAgeStatus
 	{
 		size_t sampled = 0, expired = 0, refreshDue = 0;
 		uint64_t oldestMs = 0;
+		uint64_t rejectedCapacity = 0, rejectedPressure = 0, rejectedRandom = 0;
 	};
 
 	/* function for visiting a leaseset stored in a floodfill */
@@ -439,13 +452,9 @@ namespace data
 		/// Snapshot in-memory membership under the container lock, then
 		/// invoke v unlocked.
 		void VisitRouterInfos (RouterInfoVisitor v);
-		/// Select up to n matching routers and visit the selected entries
-		/// unlocked.
-		/// @warning The filter runs while the RouterInfo container
-		///          mutex is held; it must not reenter operations that
-		///          acquire the same mutex.
-		/// @return Number visited, which may be less than n after bounded
-		///         retries.
+		/// Filter and visit a shuffled, bounded membership snapshot.
+		/// Both callbacks run unlocked and may reenter the database.
+		/// @return Number visited, at most n distinct matching entries.
 		size_t VisitRandomRouterInfos (RouterInfoFilter f, RouterInfoVisitor v, size_t n);
 
 		void ClearRouterInfos ()
@@ -516,7 +525,7 @@ namespace data
 		void CancelReseedJob ();
 
 		std::shared_ptr<const RouterInfo> AddRouterInfo (
-			const IdentHash & ident, const uint8_t * buf, int len, bool & updated);
+			const IdentHash & ident, const uint8_t * buf, int len, bool & updated, bool publication = false);
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
@@ -563,6 +572,8 @@ namespace data
 		std::atomic<uint64_t> m_DroppedQueueMessages { 0 };
 		// Cumulative count of new RouterInfos rejected by the store cap.
 		std::atomic<uint64_t> m_RejectedStoreCap { 0 };
+		std::atomic<bool> m_AdaptiveAdmission { false };
+		std::atomic<uint64_t> m_RejectedPressure { 0 }, m_RejectedRandom { 0 };
 
 		GzipInflator m_Inflator;
 		// Reseed ownership: the job is single-flight and owns the reseeder it

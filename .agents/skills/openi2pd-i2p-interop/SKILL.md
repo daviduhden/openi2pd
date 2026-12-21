@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Keep adaptive admission off by default. Only token-bearing new
+  RouterInfo publications enter the optional draw. Preserve the final
+  map-locked hard cap, independent counters for entropy failure and
+  pressure, and replacement priority after concurrent insertion.
+  Exercise random-visitor filter reentry into `GetRouterUsePolicy`
+  without holding the map or RNG lock.
+
 - Keep RouterInfo storage separate from use. `RouterInfoUsePolicy`
   checks freshness at selection and reply time, while replacement
   compares against the stored generation even after expiry. Publish

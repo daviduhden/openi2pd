@@ -144,6 +144,27 @@ std::vector<uint8_t> BuildRouterInfo (
 	return buffer;
 }
 
+void TestPublicationPressure ()
+{
+	constexpr auto cap = NETDB_MAX_ROUTER_INFOS;
+	constexpr auto start = cap * 3 / 4;
+	constexpr auto old = 1800000;
+	static_assert (!RouterStoreDropWeight (start, false, old));
+	static_assert (RouterStoreDropWeight (start + 1, false, old));
+	static_assert (!RouterStoreDropWeight (cap - 1, false, 600000));
+	static_assert (!RouterStoreDropWeight (cap - 1, true, old));
+	static_assert (RouterStoreDropWeight (NETDB_MAX_ROUTER_INFOS_FLOODFILL - 1, true, old) > 0);
+	static_assert (!RouterStoreDropWeight (cap, false, old));
+	uint32_t last = 0;
+	for (size_t count = start + 1; count < cap; ++count)
+	{
+		auto weight = RouterStoreDropWeight (count, false, old);
+		assert (weight >= last && weight <= 96);
+		assert (RouterStoreDropWeight (count, false, 600001) <= weight);
+		last = weight;
+	}
+}
+
 void TestRouterInfoStoreCap ()
 {
 	auto keys
@@ -167,6 +188,7 @@ void TestRouterInfoStoreCap ()
 	auto other = BuildRouterInfo (otherKeys, now, "O");
 	bool updated = false;
 	assert (!database.AddRouterInfo (other.data (), other.size (), updated));
+	assert (database.GetRouterAgeStatus ().rejectedCapacity == 1);
 	assert (!updated);
 	assert (database.GetNumRouters () == static_cast<int> (NETDB_MAX_ROUTER_INFOS));
 
@@ -270,6 +292,12 @@ void TestRouterFreshness ()
 	auto replacement = database.FindRouter (ident);
 	assert (replacement && replacement != peer && replacement->GetTimestamp () == now);
 	assert (!database.GetRouterAgeStatus ().expired);
+	bool visited = false;
+	assert (database.VisitRandomRouterInfos ([&] (const auto & ri)
+				{ return database.GetRouterUsePolicy ().CanSelect (*ri); },
+				[&] (const auto & ri) { visited = database.FindRouter (ident) == ri; }, 1)
+		== 1);
+	assert (visited);
 
 	auto middle = BuildRouterInfo (keys, now + 1, "O", true);
 	auto newest = BuildRouterInfo (keys, now + 2, "O", true);
@@ -340,6 +368,7 @@ void TestSelectionDoesNotLoadProfiles ()
 
 int main ()
 {
+	TestPublicationPressure ();
 	TestRouterInfoStoreCap ();
 	TestTransportFloodAdmission ();
 	TestRouterFreshness ();

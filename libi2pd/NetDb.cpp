@@ -324,6 +324,9 @@ namespace data
 	{
 		const auto policy = GetRouterUsePolicy ();
 		RouterAgeStatus result;
+		result.rejectedCapacity = m_RejectedStoreCap.load (std::memory_order_relaxed);
+		result.rejectedPressure = m_RejectedPressure.load (std::memory_order_relaxed);
+		result.rejectedRandom = m_RejectedRandom.load (std::memory_order_relaxed);
 		for (const auto & router : GetRouterInfosSnapshot (NETDB_MAX_ROUTER_INFOS_FLOODFILL))
 		{
 			++result.sampled;
@@ -372,6 +375,9 @@ namespace data
 			m_Storage.SetPlace (i2p::fs::GetDataDir ());
 			m_Storage.Init (i2p::data::GetBase64SubstitutionTable ());
 		}
+		bool adaptiveAdmission = false;
+		i2p::config::GetOption ("netdb.adaptiveadmission", adaptiveAdmission);
+		m_AdaptiveAdmission.store (adaptiveAdmission, std::memory_order_relaxed);
 		InitProfilesStorage ();
 		m_Families.LoadCertificates ();
 		// Java Router.runRouter() reads the operator blocklist before netDb
@@ -755,7 +761,7 @@ namespace data
 	}
 
 	std::shared_ptr<const RouterInfo> NetDb::AddRouterInfo (
-		const IdentHash & ident, const uint8_t * buf, int len, bool & updated)
+		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, bool publication)
 	{
 		updated = false;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -815,6 +821,29 @@ namespace data
 			return nullptr;
 		}
 
+		// A token-bearing publication is distinct from a lookup
+		// reply. Never charge updates, reseed or transport handshakes.
+		// Draw outside map locks, then recheck key membership below.
+		bool shed = false, drawFailed = false;
+		if (publication && !r && m_AdaptiveAdmission.load (std::memory_order_relaxed)
+			&& !m_IsReseeding.load (std::memory_order_relaxed))
+		{
+			const auto time = candidate->GetTimestamp ();
+			const auto weight
+				= RouterStoreDropWeight (GetNumRouters (), i2p::context.IsFloodfill (), now > time ? now - time : 0);
+			if (weight)
+			{
+				try
+				{
+					shed = i2p::crypto::RandomBelow (128) < weight;
+				}
+				catch (const std::runtime_error &)
+				{
+					drawFailed = true;
+				}
+			}
+		}
+
 		std::shared_ptr<RouterInfo> stored;
 		bool wasFloodfill = false;
 		bool overCapacity = false;
@@ -837,6 +866,12 @@ namespace data
 				}
 				else
 				{
+					if (drawFailed || (shed && !m_IsReseeding.load (std::memory_order_relaxed)))
+					{
+						auto & counter = drawFailed ? m_RejectedRandom : m_RejectedPressure;
+						counter.fetch_add (1, std::memory_order_relaxed);
+						return nullptr;
+					}
 					// The entry was removed while the candidate was being parsed.
 					stored = candidate;
 					m_RouterInfos.emplace (ident, stored);
@@ -1491,57 +1526,20 @@ namespace data
 
 	size_t NetDb::VisitRandomRouterInfos (RouterInfoFilter filter, RouterInfoVisitor v, size_t n)
 	{
-		std::vector<std::shared_ptr<const RouterInfo>> found;
-		const size_t max_iters_per_cyle = 3;
-		size_t iters = max_iters_per_cyle;
-		while (n > 0)
+		if (!n) return 0;
+		auto sample = GetRouterInfosSnapshot (NETDB_MAX_ROUTER_INFOS_FLOODFILL);
 		{
-			uint32_t randomValue;
-			{
-				std::lock_guard<std::mutex> rng (m_RngMutex);
-				randomValue = m_Rng ();
-			}
-			std::lock_guard<std::mutex> lock (m_RouterInfosMutex);
-			if (m_RouterInfos.empty ()) break;
-			const RouterInfoUsePolicy policy { i2p::util::GetMillisecondsSinceEpoch (), i2p::context.GetUptime (),
-				m_RouterInfos.size (), i2p::context.IsFloodfill () };
-			uint32_t idx = randomValue % m_RouterInfos.size ();
-			uint32_t i = 0;
-			for (const auto & it : m_RouterInfos)
-			{
-				if (i >= idx) // are we at the random start point?
-				{
-					// yes, check if we want this one
-					if (it.second && policy.CanSelect (*it.second) && filter (it.second))
-					{
-						// we have a match
-						--n;
-						found.push_back (it.second);
-						// reset max iterations per cycle
-						iters = max_iters_per_cyle;
-						break;
-					}
-				}
-				else // not there yet
-					++i;
-			}
-			// we have enough
-			if (n == 0) break;
-			--iters;
-			// have we tried enough this cycle ?
-			if (!iters)
-			{
-				// yes let's try the next cycle
-				--n;
-				iters = max_iters_per_cyle;
-			}
+			std::lock_guard rng (m_RngMutex);
+			std::shuffle (sample.begin (), sample.end (), m_Rng);
 		}
-		// visit the ones we found
+		const auto policy = GetRouterUsePolicy ();
 		size_t visited = 0;
-		for (const auto & ri : found)
+		for (const auto & router : sample)
 		{
-			v (ri);
-			++visited;
+			if (!policy.CanSelect (*router) || !filter (router)) continue;
+			if (FindRouter (router->GetIdentHash ()) != router) continue;
+			v (router);
+			if (++visited == n) break;
 		}
 		return visited;
 	}
@@ -1917,7 +1915,7 @@ namespace data
 			uint8_t uncompressed[MAX_RI_BUFFER_SIZE];
 			size_t uncompressedSize = m_Inflator.Inflate (buf + offset, size, uncompressed, MAX_RI_BUFFER_SIZE);
 			if (uncompressedSize && uncompressedSize <= MAX_RI_BUFFER_SIZE)
-				updated = AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize));
+				AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated, wireReplyToken != 0);
 			else
 			{
 				LogPrint (eLogInfo, "NetDb: Decompression failed ", uncompressedSize);
