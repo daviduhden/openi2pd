@@ -258,6 +258,14 @@ int main ()
 	SAMBridge bridge ("127.0.0.1", 0, 0, true);
 	assert (!bridge.RequiresAuthentication ());
 	TestSession session (bridge);
+	assert (!session.DatagramSendLimit ());
+	TestSession raw (bridge);
+	raw.Type = SAMSessionType::eSAMSessionTypeRaw;
+	assert (raw.DatagramSendLimit () == 32768);
+	TestSession repliable (bridge);
+	repliable.Type = SAMSessionType::eSAMSessionTypeDatagram;
+	assert (!repliable.DatagramSendLimit ());
+	static_assert (SAM_DATAGRAM_SEND_MAX_SIZE == 31744);
 
 	std::vector<std::shared_ptr<SAMSocket>> sockets;
 	for (size_t i = 0; i < 60; i++) sockets.emplace_back (std::make_shared<SAMSocket> (bridge));

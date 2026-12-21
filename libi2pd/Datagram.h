@@ -345,6 +345,13 @@ namespace datagram
 	inline constexpr size_t DATAGRAM2_OPTIONS_CAPACITY = 512;
 	inline constexpr size_t DATAGRAM3_OPTIONS_CAPACITY = 256;
 
+	/// Capacity of the inflated frame after subtracting the actual
+	/// sender, flags, options (including their length), offline
+	/// certificate and signature. Returns nullopt for unsupported
+	/// framing. A successful size check cannot guarantee delivery.
+	[[nodiscard]] std::optional<size_t> DatagramPayloadLimit (DatagramVersion version,
+		const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes = 0);
+
 	/// Process-wide count of rejected outbound option sets.
 	[[nodiscard]] uint64_t GetDatagramOptionRejections ();
 

@@ -1113,6 +1113,10 @@ namespace client
 		void AddForwardAcceptor (uint16_t port);
 		void RemoveForwardAcceptor (uint16_t port);
 
+		/// Current SAM payload ceiling before any destination
+		/// resolution. Zero means no usable datagram sender.
+		[[nodiscard]] size_t DatagramSendLimit ();
+
 		// Resolves a datagram destination - a full base64 destination, a
 		// plain b32 or a blinded b33 .i2p host - the same way a stream
 		// connect does, then sends the payload. A b33 lookup is async, so the

@@ -65,6 +65,37 @@ namespace datagram
 		i2p::I2NPDropCounter g_InvalidOptions;
 	}
 
+	std::optional<size_t> DatagramPayloadLimit (DatagramVersion version,
+		const i2p::data::PrivateKeys & keys, size_t identityBytes, size_t optionsBytes)
+	{
+		if (optionsBytes && optionsBytes < 2) return std::nullopt;
+		if (version == eDatagramV3)
+		{
+			if (optionsBytes > DATAGRAM3_OPTIONS_CAPACITY) return std::nullopt;
+			return MAX_DATAGRAM_SIZE - 32 - 2 - optionsBytes;
+		}
+		if (version != eDatagramV1 && version != eDatagramV2) return std::nullopt;
+		if (version == eDatagramV1 && (keys.IsOfflineSignature () || optionsBytes)) return std::nullopt;
+		if (optionsBytes > DATAGRAM2_OPTIONS_CAPACITY) return std::nullopt;
+		if (!identityBytes || identityBytes > MAX_DATAGRAM_SIZE) return std::nullopt;
+		auto remaining = MAX_DATAGRAM_SIZE - identityBytes;
+		const auto signature = keys.GetSignatureLen ();
+		if (!signature || signature > remaining) return std::nullopt;
+		remaining -= signature;
+		if (version == eDatagramV2)
+		{
+			if (optionsBytes + 2 > remaining) return std::nullopt;
+			remaining -= optionsBytes + 2;
+			if (keys.IsOfflineSignature ())
+			{
+				const auto offline = keys.GetOfflineSignature ().size ();
+				if (offline > remaining) return std::nullopt;
+				remaining -= offline;
+			}
+		}
+		return remaining;
+	}
+
 	uint64_t GetDatagramOptionRejections () { return g_InvalidOptions.GetCount (); }
 
 	// Datagram2/3 options are a Mapping prefixed by its 16-bit length. A
@@ -121,7 +152,7 @@ namespace datagram
 	void DatagramDestination::SendDatagramTo (const uint8_t * payload, size_t len,
 		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, DatagramVersion version)
 	{
-		if (!payload && len) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
 		auto session = GetSession (identity);
 		SendDatagram (session, payload, len, fromPort, toPort, nullptr, version);
 		FlushSendQueue (session);
@@ -130,7 +161,7 @@ namespace datagram
 	void DatagramDestination::SendRawDatagramTo (const uint8_t * payload, size_t len,
 		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, uint8_t protocol)
 	{
-		if (!payload && len) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
 		auto session = ObtainSession (identity);
 		SendRawDatagram (session, payload, len, fromPort, toPort, protocol);
 		FlushSendQueue (session);
@@ -144,7 +175,7 @@ namespace datagram
 	void DatagramDestination::SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
 		size_t len, uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options, DatagramVersion version)
 	{
-		if (!payload && len) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
 		// Empty datagrams are valid; signing backends still receive a
 		// backed pointer so their empty-range operations remain defined.
 		static constexpr uint8_t emptyPayload = 0;
@@ -182,6 +213,8 @@ namespace datagram
 				std::lock_guard<std::mutex> l (m_FromMutex);
 				from = m_From;
 			}
+			const auto limit = DatagramPayloadLimit (framing, m_Owner->GetPrivateKeys (), from.size (), optionsBuf.size ());
+			if (!limit || len > *limit) return;
 			std::shared_ptr<I2NPMessage> msg;
 			switch (framing)
 			{
@@ -291,7 +324,7 @@ namespace datagram
 	void DatagramDestination::SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
 		size_t len, uint16_t fromPort, uint16_t toPort, uint8_t protocol)
 	{
-		if (!payload && len) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
 		static constexpr uint8_t emptyPayload = 0;
 		if (!payload) payload = &emptyPayload;
 		if (session)

@@ -142,6 +142,40 @@ void TestExactOptions ()
 	fixture.session->SetSendObserverForTesting ({});
 }
 
+void TestInflatedLimit ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	Observe (fixture);
+	std::vector<uint8_t> bytes (MAX_DATAGRAM_SIZE + 1, 0xab);
+	const auto identity = fixture.keys.GetPublic ()->GetFullLen ();
+	auto offline = fixture.keys.CreateOfflineKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, UINT32_MAX);
+	assert (offline.IsOfflineSignature ());
+	assert (!DatagramPayloadLimit (eDatagramV1, offline, identity));
+	assert (DatagramPayloadLimit (eDatagramV2, offline, identity)
+		== MAX_DATAGRAM_SIZE - identity - 2 - offline.GetSignatureLen () - offline.GetOfflineSignature ().size ());
+	assert (!DatagramPayloadLimit (eDatagramV2, fixture.keys, SIZE_MAX));
+	assert (!DatagramPayloadLimit (eDatagramV3, fixture.keys, identity, SIZE_MAX));
+	i2p::util::Mapping options { { "a", "b" } };
+	for (auto version : { eDatagramV1, eDatagramV2, eDatagramV3 })
+	{
+		auto map = version == eDatagramV1 ? nullptr : &options;
+		auto limit = DatagramPayloadLimit (version, fixture.keys, identity, map ? 8 : 0);
+		assert (limit && *limit > 0 && *limit < MAX_DATAGRAM_SIZE);
+		fixture.sent.clear ();
+		for (auto size : { *limit - 1, *limit, *limit + 1 })
+			fixture.destination->SendDatagram (fixture.session, bytes.data (), size, 1, 2, map, version);
+		assert (fixture.sent.size () == 2);
+		assert (fixture.sent[0].content.size () == MAX_DATAGRAM_SIZE - 1);
+		assert (fixture.sent[1].content.size () == MAX_DATAGRAM_SIZE);
+	}
+	fixture.sent.clear ();
+	for (auto size : { MAX_DATAGRAM_SIZE - 1, MAX_DATAGRAM_SIZE, MAX_DATAGRAM_SIZE + 1 })
+		fixture.destination->SendRawDatagram (fixture.session, bytes.data (), size, 1, 2, DATAGRAM_RAW_PROTOCOL);
+	assert (fixture.sent.size () == 2 && fixture.sent.back ().content.size () == MAX_DATAGRAM_SIZE);
+	fixture.session->SetSendObserverForTesting (nullptr);
+}
+
 void TestPerSendVersion ()
 {
 	auto fixture = MakeFixture ();
@@ -301,6 +335,7 @@ void TestVersionHelpers ()
 
 int main ()
 {
+	TestInflatedLimit ();
 	TestExactOptions ();
 	TestPerSendVersion ();
 	TestEmptyAndMissingPayload ();

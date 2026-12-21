@@ -604,6 +604,11 @@ so asynchronous lookups complete even when registration is refused.
   deadlines, and no blocking `available()`/`read()` on the service thread. An
   idle established control connection is not closed (Java disables the socket
   timeout after HELLO).
+- Separate the SAM TCP payload ceiling from the UDP packet bound
+  and the full inflated frame. Subtract the actual offline section,
+  transient signature and encoded options before signing. Check both
+  sides of each limit with uncompressed output. The extra byte on
+  SAM UDP receive detects truncation and is never payload capacity.
 - Datagram2/3 must omit empty options. For nonempty maps, preflight
   every 8-bit field and the complete 16-bit body before the first
   write. Keep the 512/256-byte sender budgets inclusive of the prefix.

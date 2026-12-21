@@ -1511,7 +1511,7 @@ namespace client
 		size_t size = 0;
 		// SAMRawSession/SAMDatagramSession limits
 		if (!ParseSAMNumber (params[SAM_PARAM_SIZE], size) || !size
-			|| size > (isRaw ? SAM_RAW_SEND_MAX_SIZE : SAM_DATAGRAM_SEND_MAX_SIZE))
+			|| size > session->DatagramSendLimit ())
 		{
 			LogPrint (eLogWarning, "SAM: Invalid SEND size");
 			Terminate ("SAM: invalid SEND size");
@@ -2669,9 +2669,23 @@ namespace client
 		}
 	}
 
+	size_t SAMSession::DatagramSendLimit ()
+	{
+		if (Type == SAMSessionType::eSAMSessionTypeRaw)
+			return std::min (SAM_RAW_SEND_MAX_SIZE, i2p::datagram::MAX_DATAGRAM_SIZE);
+		if (Type != SAMSessionType::eSAMSessionTypeDatagram) return 0;
+		const auto local = GetLocalDestination ();
+		if (!local || !local->GetIdentity ()) return 0;
+		const auto limit = i2p::datagram::DatagramPayloadLimit (
+			DatagramVersion, local->GetPrivateKeys (), local->GetIdentity ()->GetFullLen ());
+		return std::min (SAM_DATAGRAM_SEND_MAX_SIZE, limit.value_or (0));
+	}
+
 	void SAMSession::SendDatagram (std::string_view destination, const uint8_t * payload, size_t len, uint16_t fromPort,
 		uint16_t toPort, uint8_t protocol)
 	{
+		const auto limit = DatagramSendLimit ();
+		if (!limit || len > limit || (!payload && len)) return;
 		auto localDest = GetLocalDestination ();
 		auto datagramDest = localDest ? localDest->GetDatagramDestination () : nullptr;
 		if (!datagramDest)
@@ -3208,12 +3222,15 @@ namespace client
 	{
 		if (m_Stopping.load ()) return;
 		m_DatagramSocket.async_receive_from (
-			boost::asio::buffer (m_DatagramReceiveBuffer, i2p::datagram::MAX_DATAGRAM_SIZE), m_SenderEndpoint,
+			boost::asio::buffer (m_DatagramReceiveBuffer), m_SenderEndpoint,
 			std::bind (&SAMBridge::HandleReceivedDatagram, this, std::placeholders::_1, std::placeholders::_2));
 	}
 
 	void SAMBridge::HandleReceivedDatagram (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
+		// One sentinel byte detects silent UDP truncation.
+		if (ecode == boost::asio::error::message_size || bytes_transferred > i2p::datagram::MAX_DATAGRAM_SIZE)
+			return ReceiveDatagram ();
 		if (!ecode)
 		{
 			m_DatagramReceiveBuffer[bytes_transferred] = 0;
@@ -3223,7 +3240,7 @@ namespace client
 				*eol = 0;
 				eol++;
 				size_t payloadLen = bytes_transferred - ((uint8_t *)eol - m_DatagramReceiveBuffer);
-				LogPrint (eLogDebug, "SAM: Datagram received ", m_DatagramReceiveBuffer, " size=", payloadLen);
+				LogPrint (eLogDebug, "SAM: Datagram received size=", payloadLen);
 				SAMDatagramHeader header;
 				if (ParseSAMDatagramHeader ({ (const char *)m_DatagramReceiveBuffer,
 												(size_t)((char *)eol - 1 - (char *)m_DatagramReceiveBuffer) },
