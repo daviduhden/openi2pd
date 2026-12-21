@@ -15,6 +15,7 @@
 #define TUNNEL_H__
 
 #include <inttypes.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <algorithm>
@@ -56,6 +57,41 @@ namespace tunnel
 	const int TUNNEL_POOLS_MANAGE_INTERVAL = 5; // in seconds
 	const int TUNNEL_MEMORY_POOL_MANAGE_INTERVAL = 120; // in seconds
 
+	/// Per-class admission feedback. The pending registry mutex
+	/// serializes observations, maintenance ticks and readers.
+	class TunnelBuildWindow
+	{
+	public:
+		using Time = std::chrono::steady_clock::time_point;
+		enum class Reason : uint8_t { Normal, Slow, Recovering, Lag };
+		static constexpr size_t MaxSlots = 12;
+		struct Status
+		{
+			uint32_t meanMs = 0;
+			size_t samples = 0;
+			size_t limit = MaxSlots;
+			Reason reason = Reason::Normal;
+		};
+
+		/// Add a validated response or timeout. Call Advance once
+		/// after each batch, including ticks without completions.
+		void Observe (Time now, uint32_t elapsedMs);
+		void Advance (Time now);
+		/// Apply the current aggregate bandwidth and lag ceiling.
+		Status Snapshot (size_t ceiling) const;
+
+	private:
+		struct Sample
+		{
+			Time observed {};
+			uint32_t ms = 0;
+		};
+		std::array<Sample, 32> m_Samples {};
+		size_t m_Cursor = 0;
+		Time m_NextIncrease {};
+		Status m_Status {};
+	};
+
 	/// Aggregate build capacity across both directions. Limits
 	/// control admission, so a decrease never cancels live work.
 	struct TunnelBuildStatus
@@ -65,6 +101,7 @@ namespace tunnel
 		size_t limit = 0;
 		uint64_t lagMs = 0;
 		uint64_t deferred = 0;
+		TunnelBuildWindow::Status clientWindow {}, exploratoryWindow {};
 
 		/// Java BuildExecutor bandwidth and scheduler lag bounds.
 		static size_t Limit (uint64_t outboundKiB, uint64_t lag, uint32_t uptime);
@@ -218,6 +255,7 @@ namespace tunnel
 
 	private:
 		friend class Tunnels;
+		friend struct TunnelBuildTestAccess;
 		friend struct TunnelBuildEnvelopeTestAccess;
 		using RouterEnvelope = std::shared_ptr<I2NPMessage> (*) (std::shared_ptr<I2NPMessage>, const uint8_t *);
 		// Delivery failure and reply processing compete for one build.
@@ -233,6 +271,12 @@ namespace tunnel
 		// nonlocal builds enter the pending registry.
 		const std::chrono::steady_clock::time_point m_BuildDeadline
 			= std::chrono::steady_clock::now () + std::chrono::seconds (TUNNEL_CREATION_TIMEOUT);
+		// Freeze the class at admission, even if a pool detaches.
+		bool m_ExploratoryBuild = false;
+		// Published with the record count before transport handoff.
+		std::atomic<uint64_t> m_BuildSubmittedMs { 0 };
+		std::atomic<bool> m_BuildHandedOff { false };
+		std::atomic<uint32_t> m_ValidatedResponseMs { 0 };
 		std::shared_ptr<TunnelConfig> m_Config;
 		std::vector<TunnelHop> m_Hops;
 		// Portable atomic shared_ptr storage with a libc++ fallback.
@@ -478,7 +522,7 @@ namespace tunnel
 		void ManageTunnels (uint64_t ts);
 		void ManageOutboundTunnels (uint64_t ts, std::vector<std::shared_ptr<Tunnel>> & toRecreate);
 		void ManageInboundTunnels (uint64_t ts, std::vector<std::shared_ptr<Tunnel>> & toRecreate);
-		TunnelBuildStatus GetBuildStatusLocked (const TunnelPool * exploratory) const;
+		TunnelBuildStatus GetBuildStatusLocked () const;
 		template <class TTunnel> bool AddPendingTunnel (uint32_t replyMsgID, const std::shared_ptr<TTunnel> & tunnel);
 		void ManagePendingTunnels (std::chrono::steady_clock::time_point now);
 		template <class PendingTunnels>
@@ -531,6 +575,7 @@ namespace tunnel
 		mutable std::mutex m_PendingTunnelsMutex;
 		std::weak_ptr<TunnelPool> m_LastClientBuild;
 		uint64_t m_BuildLagMs = 0, m_BuildDeferrals = 0;
+		TunnelBuildWindow m_ClientWindow, m_ExploratoryWindow;
 		std::list<std::shared_ptr<InboundTunnel>> m_InboundTunnels;
 		std::list<std::shared_ptr<OutboundTunnel>> m_OutboundTunnels;
 		mutable std::mutex m_TunnelsMutex;

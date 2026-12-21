@@ -193,8 +193,10 @@ namespace tunnel
 				msg = wrap (std::move (msg), ident->GetEncryptionPublicKey ());
 				if (!msg) return;
 			}
+			m_BuildSubmittedMs.store (i2p::util::GetMonotonicMilliseconds ());
 			m_NumBuildRecords.store (numRecords, std::memory_order_release);
 			outboundTunnel->SendTunnelDataMsgTo (GetNextIdentHash (), 0, msg);
+			m_BuildHandedOff.store (true);
 		}
 		else
 		{
@@ -209,8 +211,9 @@ namespace tunnel
 				else
 					i2p::context.SubmitECIESx25519Key (key, tag);
 			}
+			m_BuildSubmittedMs.store (i2p::util::GetMonotonicMilliseconds ());
 			m_NumBuildRecords.store (numRecords, std::memory_order_release);
-			i2p::transport::transports.SendMessage (GetNextIdentHash (), msg);
+			m_BuildHandedOff.store (i2p::transport::transports.SendMessage (GetNextIdentHash (), msg).valid ());
 		}
 		completed = true;
 	}
@@ -241,7 +244,7 @@ namespace tunnel
 			LogPrint (eLogError, "Tunnel: TunnelBuildResponse for a tunnel that already completed its build");
 			return false;
 		}
-		const int sentRecords = m_NumBuildRecords.load (std::memory_order_relaxed);
+		const int sentRecords = m_NumBuildRecords.load (std::memory_order_acquire);
 		if (!sentRecords || num != sentRecords)
 		{
 			// A reply that does not answer the record count we advertised is
@@ -285,6 +288,13 @@ namespace tunnel
 			hop = hop->prev;
 		}
 
+		// All hop records authenticated. Measure here so the next
+		// management tick cannot round a fast reply up to a second.
+		const auto startMs = m_BuildSubmittedMs.load ();
+		const auto nowMs = i2p::util::GetMonotonicMilliseconds ();
+		if (nowMs >= startMs)
+			m_ValidatedResponseMs.store (
+				static_cast<uint32_t> (std::clamp<uint64_t> (nowMs - startMs, 1, TUNNEL_CREATION_TIMEOUT * 1000)));
 		bool established = true;
 		size_t numHops = 0;
 		hop = m_Config->GetFirstHop ();
@@ -592,16 +602,78 @@ namespace tunnel
 
 	Tunnels tunnels;
 
+	void TunnelBuildWindow::Observe (Time now, uint32_t elapsedMs)
+	{
+		if (!elapsedMs) return;
+		m_Samples[m_Cursor] = { now, std::min<uint32_t> (elapsedMs, TUNNEL_CREATION_TIMEOUT * 1000) };
+		m_Cursor = (m_Cursor + 1) % m_Samples.size ();
+	}
+
+	void TunnelBuildWindow::Advance (Time now)
+	{
+		size_t count = 0;
+		uint64_t total = 0;
+		for (auto & sample : m_Samples)
+		{
+			if (!sample.ms) continue;
+			if (now < sample.observed || now - sample.observed >= std::chrono::seconds (60))
+			{
+				sample = {};
+				continue;
+			}
+			total += sample.ms;
+			++count;
+		}
+		m_Status.samples = count;
+		m_Status.meanMs = count ? static_cast<uint32_t> (total / count) : 0;
+		// Java's 75 ms target measures request construction.
+		// For network responses use a tenth of the build deadline.
+		constexpr size_t targetMs = TUNNEL_CREATION_TIMEOUT * 100;
+		const size_t target = count < 4 || m_Status.meanMs <= targetMs
+			? MaxSlots : std::max<size_t> (1, MaxSlots * targetMs / m_Status.meanMs);
+		if (target <= m_Status.limit)
+		{
+			m_Status.limit = target;
+			m_NextIncrease = now + std::chrono::seconds (TUNNEL_POOLS_MANAGE_INTERVAL);
+		}
+		else if (now >= m_NextIncrease)
+		{
+			++m_Status.limit;
+			m_NextIncrease = now + std::chrono::seconds (TUNNEL_POOLS_MANAGE_INTERVAL);
+		}
+		m_Status.reason = m_Status.limit < target ? Reason::Recovering
+			: target < MaxSlots ? Reason::Slow : Reason::Normal;
+	}
+
+	TunnelBuildWindow::Status TunnelBuildWindow::Snapshot (size_t ceiling) const
+	{
+		auto result = m_Status;
+		if (ceiling < 2)
+		{
+			result.limit = 0;
+			result.reason = Reason::Lag;
+		}
+		else
+		{
+			// Scale only the discretionary slots. Each class
+			// retains one slot even at the bandwidth floor.
+			const size_t extra = std::min (ceiling - 2, MaxSlots - 1);
+			result.limit = 1 + extra * (result.limit - 1) / (MaxSlots - 1);
+		}
+		return result;
+	}
+
 	size_t TunnelBuildStatus::Limit (uint64_t outboundKiB, uint64_t lag, uint32_t uptime)
 	{
 		if (lag > 2000 && uptime > 300) return 0;
-		return static_cast<size_t> (std::clamp<uint64_t> (outboundKiB / 6, 2, 13));
+		return static_cast<size_t> (std::clamp<uint64_t> (outboundKiB / 6, 2, TunnelBuildWindow::MaxSlots + 1));
 	}
 
 	bool TunnelBuildStatus::Allows (bool exploration) const
 	{
 		if (pending >= limit || exploratory > pending) return false;
-		return (exploration ? exploratory : pending - exploratory) < limit - 1;
+		const auto & window = exploration ? exploratoryWindow : clientWindow;
+		return (exploration ? exploratory : pending - exploratory) < std::min (window.limit, limit - 1);
 	}
 
 	Tunnels::Tunnels ()
@@ -837,6 +909,8 @@ namespace tunnel
 			m_PendingOutboundTunnels.clear ();
 			m_LastClientBuild.reset ();
 			m_BuildLagMs = m_BuildDeferrals = 0;
+			m_ClientWindow = {};
+			m_ExploratoryWindow = {};
 		}
 	}
 
@@ -1121,6 +1195,8 @@ namespace tunnel
 		std::lock_guard<std::mutex> l (m_PendingTunnelsMutex);
 		ManagePendingTunnels (m_PendingInboundTunnels, now);
 		ManagePendingTunnels (m_PendingOutboundTunnels, now);
+		m_ClientWindow.Advance (now);
+		m_ExploratoryWindow.Advance (now);
 	}
 
 	template <class PendingTunnels>
@@ -1131,6 +1207,7 @@ namespace tunnel
 		{
 			auto tunnel = it->second;
 			auto pool = tunnel->GetTunnelPool ();
+			auto & window = tunnel->m_ExploratoryBuild ? m_ExploratoryWindow : m_ClientWindow;
 			switch (tunnel->GetState ())
 			{
 			case eTunnelStatePending:
@@ -1156,6 +1233,8 @@ namespace tunnel
 					}
 					// delete
 					it = pendingTunnels.erase (it);
+					if (tunnel->m_BuildHandedOff.load ())
+						window.Observe (now, TUNNEL_CREATION_TIMEOUT * 1000);
 					FailedTunnelCreation ();
 					if (pool) pool->TunnelBuildFailed ();
 				}
@@ -1165,6 +1244,7 @@ namespace tunnel
 			case eTunnelStateBuildFailed:
 				LogPrint (eLogDebug, "Tunnel: Pending build request ", it->first, " failed, deleted");
 				it = pendingTunnels.erase (it);
+				window.Observe (now, tunnel->m_ValidatedResponseMs.load ());
 				FailedTunnelCreation ();
 				if (pool) pool->TunnelBuildFailed ();
 				break;
@@ -1182,6 +1262,7 @@ namespace tunnel
 			default:
 				// success
 				it = pendingTunnels.erase (it);
+				window.Observe (now, tunnel->m_ValidatedResponseMs.load ());
 				SuccesiveTunnelCreation ();
 				if (pool) pool->TunnelBuildSucceeded ();
 			}
@@ -1478,19 +1559,21 @@ namespace tunnel
 			return CreateZeroHopsOutboundTunnel (owner ? owner : replyPool);
 	}
 
-	TunnelBuildStatus Tunnels::GetBuildStatusLocked (const TunnelPool * exploratory) const
+	TunnelBuildStatus Tunnels::GetBuildStatusLocked () const
 	{
 		TunnelBuildStatus status;
 		status.lagMs = m_BuildLagMs;
 		status.deferred = m_BuildDeferrals;
 		status.limit
 			= TunnelBuildStatus::Limit (i2p::context.GetBandwidthLimit (), status.lagMs, i2p::context.GetUptime ());
+		status.clientWindow = m_ClientWindow.Snapshot (status.limit);
+		status.exploratoryWindow = m_ExploratoryWindow.Snapshot (status.limit);
+		status.limit = std::min (status.limit, status.clientWindow.limit + status.exploratoryWindow.limit);
 		auto count = [&] (const auto & pending)
 		{
 			for (const auto & entry : pending)
 			{
-				const auto pool = entry.second->GetTunnelPool ();
-				if (!pool || pool.get () == exploratory) ++status.exploratory;
+				if (entry.second->m_ExploratoryBuild) ++status.exploratory;
 				++status.pending;
 			}
 		};
@@ -1501,9 +1584,8 @@ namespace tunnel
 
 	TunnelBuildStatus Tunnels::GetBuildStatus () const
 	{
-		const auto exploratory = GetExploratoryPool ();
 		std::lock_guard lock (m_PendingTunnelsMutex);
-		return GetBuildStatusLocked (exploratory.get ());
+		return GetBuildStatusLocked ();
 	}
 
 	bool Tunnels::CanStartBuild (const TunnelPool * pool)
@@ -1511,7 +1593,7 @@ namespace tunnel
 		const auto exploratory = GetExploratoryPool ();
 		std::lock_guard lock (m_PendingTunnelsMutex);
 		if (pool && !pool->IsActive ()) return false;
-		if (GetBuildStatusLocked (exploratory.get ()).Allows (!pool || pool == exploratory.get ())) return true;
+		if (GetBuildStatusLocked ().Allows (!pool || pool == exploratory.get ())) return true;
 		++m_BuildDeferrals;
 		return false;
 	}
@@ -1526,12 +1608,13 @@ namespace tunnel
 		if (pool && !pool->IsActive ()) return false;
 		// Each map node owns one reservation. A collision never
 		// overwrites another build, even across directions.
-		if (!GetBuildStatusLocked (exploratory.get ()).Allows (exploration)
+		if (!GetBuildStatusLocked ().Allows (exploration)
 			|| m_PendingInboundTunnels.contains (replyMsgID) || m_PendingOutboundTunnels.contains (replyMsgID))
 		{
 			++m_BuildDeferrals;
 			return false;
 		}
+		tunnel->m_ExploratoryBuild = exploration;
 		if constexpr (std::is_same_v<TTunnel, InboundTunnel>)
 			m_PendingInboundTunnels.emplace (replyMsgID, tunnel);
 		else

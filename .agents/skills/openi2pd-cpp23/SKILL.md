@@ -116,6 +116,15 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+For tunnel build admission, freeze the class when reserving a slot.
+A detached client pool must never consume the exploratory reserve.
+Java's buildRequestTime measures local request work. The native
+response window measures authenticated replies and expired handoffs
+separately from scheduler lag. Record once on pending-map retirement,
+advance both windows even on idle ticks, and reset them on Stop.
+Use simulated monotonic ticks in `test-tunnelpool-build-backoff`
+to check sparse recovery and avoid a reader-driven rate increase.
+
 Server HTTP quotas use the Stream identity before header forwarding.
 Exercise missing identities and blocked peers across window rollover.
 Rejected peer requests must not exhaust the aggregate allowance.

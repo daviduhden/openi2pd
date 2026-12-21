@@ -37,13 +37,14 @@ namespace tunnel
 	struct TunnelBuildTestAccess
 	{
 		static auto Order () { return tunnels.GetBuildOrder (); }
-		static void ExpireOutbound ()
+		static void SimulateReply (Tunnel & tunnel, uint32_t elapsedMs)
 		{
-			// Single-thread fixture. Use the actual pending table
-			// with a clock beyond every outstanding deadline.
-			tunnels.ManagePendingTunnels (
-				std::chrono::steady_clock::now () + std::chrono::seconds (TUNNEL_CREATION_TIMEOUT + 1));
+			// Inject only the result of record validation.
+			tunnel.m_ValidatedResponseMs.store (elapsedMs);
+			tunnel.SetState (eTunnelStateEstablished);
 		}
+		static void SimulateHandoff (Tunnel & tunnel) { tunnel.m_BuildHandedOff.store (true); }
+		static void Tick (TunnelBuildWindow::Time now) { tunnels.ManagePendingTunnels (now); }
 	};
 }
 }
@@ -229,6 +230,54 @@ void TestPoolAccounting ()
 	tunnels.Stop ();
 }
 
+void TestResponseWindow ()
+{
+	using namespace std::chrono_literals;
+	using Reason = TunnelBuildWindow::Reason;
+	const auto epoch = TunnelBuildWindow::Time {};
+	TunnelBuildWindow clients, exploration;
+	for (int i = 0; i < 3; ++i) clients.Observe (epoch, 6000);
+	clients.Observe (epoch, 0);
+	clients.Advance (epoch);
+	assert (clients.Snapshot (13).samples == 3 && clients.Snapshot (13).limit == 12);
+	clients.Observe (epoch, 6000);
+	clients.Advance (epoch);
+	auto slow = clients.Snapshot (13);
+	assert (slow.meanMs == 6000 && slow.limit == 6 && slow.reason == Reason::Slow);
+	assert (clients.Snapshot (2).limit == 1);
+	assert (!clients.Snapshot (0).limit && clients.Snapshot (0).reason == Reason::Lag);
+	TunnelBuildStatus status;
+	status.limit = 13;
+	status.clientWindow = slow;
+	status.exploratoryWindow = exploration.Snapshot (13);
+	status.pending = 6;
+	assert (!status.Allows (false) && status.Allows (true));
+	status.pending = 13;
+	status.exploratory = 7;
+	assert (!status.Allows (false) && !status.Allows (true));
+	// A full turnover to fast replies must not cause a burst.
+	for (int i = 0; i < 40; ++i) clients.Observe (epoch + 1s, 120);
+	clients.Advance (epoch + 1s);
+	assert (clients.Snapshot (13).samples == 32 && clients.Snapshot (13).meanMs == 120);
+	assert (clients.Snapshot (13).limit == 6 && clients.Snapshot (13).reason == Reason::Recovering);
+	clients.Advance (epoch + 5s);
+	clients.Advance (epoch + 5s);
+	assert (clients.Snapshot (13).limit == 7);
+	for (int i = 2; i <= 6; ++i) clients.Advance (epoch + i * 5s);
+	assert (clients.Snapshot (13).limit == 12 && clients.Snapshot (13).reason == Reason::Normal);
+	// Sparse traffic must also recover after old samples expire.
+	for (int i = 0; i < 4; ++i) exploration.Observe (epoch, UINT32_MAX);
+	exploration.Advance (epoch);
+	assert (exploration.Snapshot (13).meanMs == TUNNEL_CREATION_TIMEOUT * 1000);
+	assert (exploration.Snapshot (13).limit == 1);
+	exploration.Advance (epoch + 59s);
+	assert (exploration.Snapshot (13).samples == 4);
+	exploration.Advance (epoch + 60s);
+	assert (!exploration.Snapshot (13).samples && exploration.Snapshot (13).limit == 1);
+	exploration.Advance (epoch + 64s);
+	assert (exploration.Snapshot (13).limit == 2);
+}
+
 void TestSharedBuildWindow ()
 {
 	assert (TunnelBuildStatus::Limit (0, 0, 0) == 2);
@@ -245,6 +294,8 @@ void TestSharedBuildWindow ()
 	// No configured bandwidth: one client slot and one reserved
 	// for exploration. Borrowing a reply path must not charge it.
 	assert (tunnels.GetBuildStatus ().limit == 2);
+	const auto finish = std::chrono::steady_clock::now () + std::chrono::hours (3);
+	size_t replies = 0;
 	for (const auto & pool : pools)
 	{
 		auto order = TunnelBuildTestAccess::Order ();
@@ -253,20 +304,39 @@ void TestSharedBuildWindow ()
 		assert (active && active->GetTunnelPool () == pool);
 		assert (!tunnels.CreateOutboundTunnel (config (), pool));
 		assert (tunnels.CanStartBuild (nullptr));
-		assert (tunnels.CreateOutboundTunnel (config (), nullptr));
+		auto probe = tunnels.CreateOutboundTunnel (config (), nullptr);
+		assert (probe);
+		active->SetTunnelPool (nullptr);
 		const auto full = tunnels.GetBuildStatus ();
 		assert (full.pending == 2 && full.exploratory == 1 && full.deferred > 0);
 		assert (!tunnels.CanStartBuild (nullptr));
 		assert (tunnels.CreateOutboundTunnel (nullptr, pool)->IsEstablished ());
 		assert (tunnels.GetBuildStatus ().pending == 2);
-		TunnelBuildTestAccess::ExpireOutbound ();
-		assert (tunnels.GetBuildStatus ().pending == 0);
+		// The first offline pair never reached transport admission.
+		// Simulate accepted handoffs only in subsequent rounds.
+		if (pool != pools.front ())
+		{
+			TunnelBuildTestAccess::SimulateReply (*active, 6000);
+			TunnelBuildTestAccess::SimulateHandoff (*probe);
+			++replies;
+		}
+		TunnelBuildTestAccess::Tick (finish);
+		TunnelBuildTestAccess::Tick (finish);
+		auto retired = tunnels.GetBuildStatus ();
+		assert (!retired.pending && retired.clientWindow.samples == replies);
+		assert (retired.exploratoryWindow.samples == replies);
+		if (replies)
+		{
+			assert (retired.clientWindow.meanMs == 6000);
+			assert (retired.exploratoryWindow.meanMs == TUNNEL_CREATION_TIMEOUT * 1000);
+		}
 	}
 	for (const auto & pool : pools) tunnels.DeleteTunnelPool (pool);
 	assert (TunnelBuildTestAccess::Order ().empty ());
 	assert (!tunnels.CreateOutboundTunnel (config (), pools.front ()));
 	tunnels.Stop ();
 	assert (tunnels.GetBuildStatus ().deferred == 0);
+	assert (!tunnels.GetBuildStatus ().clientWindow.samples && !tunnels.GetBuildStatus ().exploratoryWindow.samples);
 }
 }
 
@@ -283,6 +353,7 @@ int main ()
 	TestTestTimeout ();
 	TestInboundActivitySkip ();
 	TestPoolAccounting ();
+	TestResponseWindow ();
 	TestSharedBuildWindow ();
 	return 0;
 }
