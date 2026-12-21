@@ -989,18 +989,41 @@ Android exposes the same actions under Destinations and details.
 Open NetDb, press t and then K. Use I to import, brackets to select,
 and X to confirm revocation of the displayed entry. ACCESS-LIST returns
 only alias, type, Unix expiry and a random revocation ticket. ADMIN
-ACCESS-REVOKE takes that ticket. ADMIN ACCESS-IMPORT takes no operands.
+ACCESS-REVOKE takes that ticket. Keep these replies private.
 
-On POSIX, provision a private regular file named `lease-access` in the
-data directory. Use mode 0600, one link, and the daemon or root as owner.
+After operator confirmation the client sends `ACCESS-PREPARE` on
+the authenticated connection. The `ready=1` reply allows one
+`ADMIN ACCESS-IMPORT` on that same connection within 15 seconds.
+Neither command takes operands. At most 16 permits can be outstanding
+and each connection can own only one. Reconnection cannot transfer
+the permit. The queue checks its deadline before reading and consumes
+it even when the file is absent or invalid. Never replay an ambiguous
+result. Older clients must upgrade to use import.
+
+Provision a private regular file named `lease-access` in the trusted
+data directory, with one link. On POSIX use mode 0600 and the daemon
+or root as owner. With delegated artifacts the storage worker must be
+able to read the leaf. An unavailable worker never triggers direct I/O.
+On Windows direct reads require a filesystem supporting persistent ACLs,
+the daemon token user as owner and a protected DACL with explicit allow
+entries for that user and optionally SYSTEM. Inherited permissions,
+reparse points and other principals are refused.
+
+Android uses the system document picker and a temporary read grant.
+Select a regular, sized document. The app does not persist the grant
+or pass its URI through JNI. One admission permits a single provider
+open and one native import. A cancellation before native admission
+prevents import, even if a provider ignores its cancellation signal.
+
 Its first line contains six space-separated fields, in order, followed
 by one LF and exactly 32 binary key bytes. The entire file must fit in
 512 bytes. The fields are `v1`, a unique nonsecret alias (1–24 ASCII
 letters, digits, underscore or hyphen), the local destination hash in
 lowercase base32, the remote client-auth b33 label without suffix,
 `dh` or `psk`, and the Unix expiration second. Do not put keys in
-commands. Secure or remove the input after use. Windows file import
-is unavailable pending owner and ACL validation.
+commands. The read permit does not authorize deleting the source.
+Secure or remove the input after use. A later confirmed request can
+read a file left in place.
 
 Up to 16 grants live in memory. An explicit request or session key
 takes precedence. Each new use checks today's store hash. Expiration

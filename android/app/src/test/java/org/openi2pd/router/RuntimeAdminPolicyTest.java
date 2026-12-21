@@ -73,11 +73,31 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RouterControlOp.decode(access.code, 0, 1, new String[]{ticket}) == null);
         String line = "team|DH|1900000000|" + ticket + "\n";
         assertEquals("team", RuntimeAdminPolicy.accessList("v1\n" + line).get(0).alias());
+        assertEquals("LeaseAccess", RuntimeAdminPolicy.accessList("v1\n" + line).get(0).toString());
         assertTrue(RuntimeAdminPolicy.accessList("v1\n").isEmpty());
         for (String invalid : new String[]{line + line, line.replace("DH", "other"),
                 line.replace("team", "team|extra"), line.replace("team", "team\r"),
                 line.replace("1900000000", "18446744073709551616"), line.strip()})
             assertTrue(RuntimeAdminPolicy.accessList("v1\n" + invalid) == null);
+    }
+
+    @Test
+    public void leasePermitCannotReopenOrReplay() {
+        var canceled = new LeaseDocument.Permit();
+        assertTrue(canceled.cancel());
+        assertFalse(canceled.open());
+        var interrupted = new LeaseDocument.Permit();
+        assertTrue(interrupted.open());
+        assertTrue(interrupted.cancel());
+        assertFalse(interrupted.admit());
+        var active = new LeaseDocument.Permit();
+        assertFalse(active.admit());
+        assertTrue(active.open());
+        assertFalse(active.open());
+        assertTrue(active.admit());
+        assertFalse(active.admit());
+        assertFalse(active.cancel());
+        assertFalse(active.open());
     }
 
     @Test

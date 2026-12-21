@@ -452,7 +452,9 @@ final class RuntimeAdminPolicy {
     }
 
     /** Display only the alias, authentication mode and expiry. */
-    record Access(String alias, String mode, String expires, String ticket) {}
+    record Access(String alias, String mode, String expires, String ticket) {
+        @Override public String toString() { return "LeaseAccess"; }
+    }
 
     static List<Access> accessList(String data) {
         if (data == null || data.length() > 1536 || !data.startsWith("v1\n")

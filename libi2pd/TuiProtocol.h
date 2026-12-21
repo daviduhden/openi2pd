@@ -196,6 +196,7 @@ namespace tui
 		AdminSamAccountsReload,
 		AdminBlocklistReload,
 		AccessList,
+		AccessPrepare,
 		AdminAccess,
 		AdminSetFamily,
 		AdminPeerTest,
@@ -1039,6 +1040,7 @@ namespace tui
 			request.type = RequestType::Config;
 		}
 		else if (command == "ACCESS-LIST") request.type = RequestType::AccessList;
+		else if (command == "ACCESS-PREPARE") request.type = RequestType::AccessPrepare;
 		else if (command == "TRUST")
 		{
 			request.type = RequestType::Trust;

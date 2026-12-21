@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+For encrypted LeaseSet grants trace `ACCESS-PREPARE` from the local
+connection through the admin queue to `LeaseAccess::Consume` before
+the private read. A queue ticket stays daemon-only and cannot revoke
+a key. Exercise failed input, replay, foreign owners, stale store
+hashes and an already admitted decrypt across revocation. Check the
+Windows owner and protected DACL on the read handle. Android instead
+checks the picker permit a second time under the daemon epoch lock.
+Keep the binary input and 32-byte key out of all presentation paths.
+
 Address-book cursors depend on both membership and provenance.
 Interleave a subscription update between pages even when the last
 key survives. Retry a read once from zero only for the exact stale

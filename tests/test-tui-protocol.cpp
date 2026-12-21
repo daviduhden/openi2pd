@@ -290,6 +290,8 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/0/3"));
 	const auto join = ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET - example");
 	assert (ParseRequest ("I2PDTUI/1 ACCESS-LIST"));
+	assert (ParseRequest ("I2PDTUI/1 ACCESS-PREPARE"));
+	assert (!ParseRequest ("I2PDTUI/1 ACCESS-PREPARE extra"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN ACCESS-IMPORT"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN ACCESS-IMPORT extra"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN ACCESS-REVOKE name"));

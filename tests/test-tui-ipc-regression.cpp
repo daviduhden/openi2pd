@@ -30,6 +30,7 @@
 #include <unistd.h>
 
 #include "TuiProtocol.h"
+#include "LeaseAccess.h"
 #include "tui/PosixConnectRetry.h"
 #include "daemon/TuiServer.h"
 #include "daemon/TuiServerCommon.h"
@@ -55,6 +56,12 @@ void FakeAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminC
 
 	result = i2p::tui::AdminCommandResult { };
 	result.code = i2p::tui::AdminResultCode::Ok;
+	if (command.kind == i2p::tui::AdminCommandKind::LeaseAccess && command.enabled)
+	{
+		auto & ring = i2p::data::GetLeaseAccess ();
+		assert (ring.Consume (command.name));
+		assert (!ring.Consume (command.name));
+	}
 	result.value = command.value;
 	result.enabled = command.enabled;
 	std::snprintf (result.message, sizeof (result.message), "fake admin command executed");
@@ -221,6 +228,14 @@ void TestClientRoundTrip (const std::string & path)
 	auto ping = client.Request ("PING");
 	assert (ping.has_value ());
 	assert (ping->starts_with ("pong="));
+
+	assert (!client.Request ("ADMIN ACCESS-IMPORT"));
+	const auto permit = client.Request ("ACCESS-PREPARE");
+	assert (permit && *permit == "ready=1\n");
+	assert (!client.Request ("ACCESS-PREPARE"));
+	const auto applied = client.Request ("ADMIN ACCESS-IMPORT");
+	assert (applied && applied->find ("result=ok") != std::string::npos);
+	assert (!client.Request ("ADMIN ACCESS-IMPORT"));
 
 	// Read-only directory views must dispatch without requiring a running
 	// router subsystem. The process-global tables are empty in this test.

@@ -17,6 +17,34 @@ final class LeaseDocument {
 
     private LeaseDocument() {}
 
+    /**
+     * Bound one picker request to one provider open and one handoff.
+     * Cancellation can revoke the read until the router admits it.
+     * A late cancel cannot roll back a completed import.
+     */
+    static final class Permit {
+        private enum State { READY, READING, CLOSED }
+        private State state = State.READY;
+
+        synchronized boolean open() {
+            if (state != State.READY) return false;
+            state = State.READING;
+            return true;
+        }
+
+        synchronized boolean admit() {
+            if (state != State.READING) return false;
+            state = State.CLOSED;
+            return true;
+        }
+
+        synchronized boolean cancel() {
+            if (state == State.CLOSED) return false;
+            state = State.CLOSED;
+            return true;
+        }
+    }
+
     @FunctionalInterface
     interface Receiver {
         /** Borrow the first length bytes synchronously. */

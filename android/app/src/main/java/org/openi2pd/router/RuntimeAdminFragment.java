@@ -87,7 +87,7 @@ public final class RuntimeAdminFragment extends Fragment {
                                     if (!maySubmitDialog(token)) return;
                                     busy = true;
                                     model.importLease(source, result -> policyResult(token, result));
-                                }));
+                                }), true);
                     });
     private int exportGeneration = -1;
     private final androidx.activity.result.ActivityResultLauncher<String> reseedTarget =
@@ -419,8 +419,8 @@ public final class RuntimeAdminFragment extends Fragment {
                                     if (!maySubmitDialog(token)) return;
                                     busy = true;
                                     model.leaseAccess(item.ticket(), result -> policyResult(token, result));
-                                }));
-                    }));
+                                }), true);
+                    }), true);
         });
     }
 
@@ -1425,9 +1425,18 @@ public final class RuntimeAdminFragment extends Fragment {
 
     /* Show one dialog owned by the captured view, never its successor. */
     private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder) {
+        showDialog(token, builder, false);
+    }
+
+    private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
         if (!maySubmitDialog(token))
             return;
         var dialog = builder.create();
+        if (privateDetail) {
+            var window = dialog.getWindow();
+            if (window == null) return;
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
         var registration = dialogs.replace(token, dialog::dismiss);
         if (registration == null)
             return;

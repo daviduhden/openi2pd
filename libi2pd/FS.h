@@ -36,6 +36,13 @@ namespace fs
 	/// throw. The caller must cleanse the buffer even after failure.
 	size_t ReadRouterKeyFile (const std::filesystem::path & path, std::span<uint8_t> buffer);
 
+#ifdef _WIN32
+	/// Borrow a disk handle with READ_CONTROL. Require persistent
+	/// ACLs, service ownership and a protected service/SYSTEM DACL.
+	/// This does not validate the leaf type or its parent directories.
+	bool IsPrivateLeaseInput (void * file);
+#endif
+
 	/*
 	 * @brief Class to work with NetDb & Router profiles
 	 *

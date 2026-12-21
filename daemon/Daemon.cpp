@@ -351,8 +351,8 @@ namespace util
 				bool applied = false;
 				if (!command.enabled)
 					applied = ring.Revoke (BoundedAdminText (command.name, sizeof (command.name)));
-#if !defined(_WIN32) && !defined(__ANDROID__)
-				else
+#ifndef __ANDROID__
+				else if (ring.Consume (BoundedAdminText (command.name, sizeof (command.name))))
 				{
 					try
 					{

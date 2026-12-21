@@ -148,8 +148,12 @@ namespace
 		store ("lease-access", "v1 sample " + local.ToBase32 () + " " + authorized.ToB33 () + " psk "
 			+ std::to_string (i2p::util::GetSecondsSinceEpoch () + 600) + "\n" + std::string (32, 'x'));
 		LeaseAccess ring;
+		assert (ring.Prepare ("fixture"));
+		const auto readPermit = ring.Claim ("fixture");
+		assert (ring.Consume (readPermit));
 		assert (i2p::fs::ReadPrivateLeaf ("lease-access", 512,
 			[&ring] (std::string_view input) { return ring.Import (input); }));
+		assert (!ring.Consume (readPermit));
 		const auto active = ring.Acquire (local, authorized, authorized.GetStoreHash ());
 		assert (active && ring.Revoke (active->label.ticket));
 		assert (!ring.Acquire (local, authorized, authorized.GetStoreHash ()));

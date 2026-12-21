@@ -53,10 +53,14 @@ namespace i2p::fs
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > limit)
 			invalid ();
+		const bool lease = std::string_view (name) == "lease-access";
+		if (lease && !IsPrivateLeaseInput (file)) invalid ();
 		DWORD count = 0;
 		if (!ReadFile (file, records.data (), static_cast<DWORD> (records.size ()), &count, nullptr)
 			|| count != info.nFileSizeLow) invalid ();
 		used = count;
+		if (lease && (!GetFileInformationByHandle (file, &info) || info.nNumberOfLinks != 1
+			|| info.nFileSizeHigh || info.nFileSizeLow != count || !IsPrivateLeaseInput (file))) invalid ();
 #else
 		const int file = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
 		if (file < 0) invalid ();
@@ -72,7 +76,9 @@ namespace i2p::fs
 			if (!count) break;
 			used += static_cast<size_t> (count);
 		}
-		if (used != static_cast<size_t> (info.st_size)) invalid ();
+		if (used != static_cast<size_t> (info.st_size) || fstat (file, &info)
+			|| info.st_size != static_cast<off_t> (used) || info.st_nlink != 1
+			|| (info.st_uid != geteuid () && info.st_uid != 0) || (info.st_mode & 0077)) invalid ();
 #endif
 		return consume (std::string_view (records.data (), used));
 	}

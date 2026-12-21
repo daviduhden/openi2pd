@@ -33,6 +33,9 @@
 #include "PersistentStorage.h"
 #include "PrivateInput.h"
 #include "NetworkPlan.h"
+#ifdef _WIN32
+#include <sddl.h>
+#endif
 
 namespace
 {
@@ -286,6 +289,38 @@ void TestWriterReceivesArtifact ()
 	fs::remove_all (root);
 }
 
+#ifdef _WIN32
+// Set the token user explicitly. An elevated default owner can
+// instead be Administrators. This file contains only public text.
+void CreateLeaseFixture (const fs::path & leaf, bool shared)
+{
+	HANDLE token = nullptr;
+	assert (OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token));
+	DWORD size = 0;
+	GetTokenInformation (token, TokenUser, nullptr, 0, &size);
+	assert (GetLastError () == ERROR_INSUFFICIENT_BUFFER && size);
+	std::vector<BYTE> bytes (size);
+	assert (GetTokenInformation (token, TokenUser, bytes.data (), size, &size));
+	assert (CloseHandle (token));
+	LPWSTR sid = nullptr;
+	assert (ConvertSidToStringSidW (reinterpret_cast<TOKEN_USER *> (bytes.data ())->User.Sid, &sid));
+	const auto acl = L"O:" + std::wstring (sid) + L"D:P(A;;FA;;;" + sid + L")(A;;FA;;;SY)"
+		+ (shared ? L"(A;;FR;;;WD)" : L"");
+	LocalFree (sid);
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	assert (ConvertStringSecurityDescriptorToSecurityDescriptorW (
+		acl.c_str (), SDDL_REVISION_1, &descriptor, nullptr));
+	SECURITY_ATTRIBUTES attrs { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+	HANDLE output = CreateFileW (leaf.c_str (), GENERIC_WRITE, 0, &attrs,
+		CREATE_NEW, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+	LocalFree (descriptor);
+	assert (output != INVALID_HANDLE_VALUE);
+	DWORD written = 0;
+	assert (WriteFile (output, "fixture", 7, &written, nullptr) && written == 7);
+	assert (CloseHandle (output));
+}
+#endif
+
 void TestNoFallbackOnWriterFailure ()
 {
 	const auto root = MakeRoot ("nofallback");
@@ -372,6 +407,23 @@ void TestNoFallbackOnWriterFailure ()
 
 	ClearArtifactStorage ();
 	InitialiseConfig (root, false);
+	const auto leaf = root / "lease-access";
+#ifdef _WIN32
+	assert (fs::remove (leaf));
+	CreateLeaseFixture (leaf, false);
+#endif
+	assert (i2p::fs::ReadPrivateLeaf ("lease-access", 512,
+		[] (std::string_view input) { return input == "fixture"; }));
+	fs::create_hard_link (leaf, root / "second-link");
+	refused ();
+	assert (fs::remove (root / "second-link"));
+#ifdef _WIN32
+	assert (fs::remove (leaf));
+	CreateLeaseFixture (leaf, true);
+#else
+	fs::permissions (leaf, fs::perms::group_read, fs::perm_options::add);
+#endif
+	refused ();
 	fs::remove_all (root);
 }
 

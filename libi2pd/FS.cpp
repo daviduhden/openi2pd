@@ -26,6 +26,7 @@
 
 #ifdef _WIN32
 #include <windows.h>
+#include <aclapi.h>
 #include <sddl.h>
 #include <shlobj.h>
 #include <codecvt>
@@ -103,6 +104,48 @@ namespace fs
 	}
 
 #ifdef _WIN32
+	bool IsPrivateLeaseInput (void * file)
+	{
+		DWORD flags = 0;
+		if (!GetVolumeInformationByHandleW (file, nullptr, 0, nullptr, nullptr, &flags, nullptr, 0)
+			|| !(flags & FILE_PERSISTENT_ACLS)) return false;
+		HANDLE token = nullptr;
+		if (!OpenProcessToken (GetCurrentProcess (), TOKEN_QUERY, &token)) return false;
+		auto closeToken = i2p::modern::ScopeExit ([&] { CloseHandle (token); });
+		DWORD size = 0;
+		GetTokenInformation (token, TokenUser, nullptr, 0, &size);
+		if (GetLastError () != ERROR_INSUFFICIENT_BUFFER || !size) return false;
+		std::vector<BYTE> bytes (size);
+		if (!GetTokenInformation (token, TokenUser, bytes.data (), size, &size)) return false;
+		const auto user = reinterpret_cast<TOKEN_USER *> (bytes.data ())->User.Sid;
+		PSID owner = nullptr;
+		PACL acl = nullptr;
+		PSECURITY_DESCRIPTOR descriptor = nullptr;
+		if (GetSecurityInfo (file, SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+				&owner, nullptr, &acl, nullptr, &descriptor) != ERROR_SUCCESS) return false;
+		auto release = i2p::modern::ScopeExit ([&] { LocalFree (descriptor); });
+		SECURITY_DESCRIPTOR_CONTROL control = 0;
+		DWORD revision = 0;
+		if (!owner || !EqualSid (owner, user) || !acl || !IsValidAcl (acl)
+			|| !GetSecurityDescriptorControl (descriptor, &control, &revision)
+			|| !(control & SE_DACL_PROTECTED)) return false;
+		// Accept only explicit, simple allow entries. An inherited
+		// or conditional ACE must not silently broaden this grant.
+		bool found = false;
+		for (DWORD i = 0; i < acl->AceCount; ++i)
+		{
+			void * raw = nullptr;
+			if (!GetAce (acl, i, &raw) || !raw) return false;
+			const auto ace = static_cast<ACCESS_ALLOWED_ACE *> (raw);
+			if (ace->Header.AceType != ACCESS_ALLOWED_ACE_TYPE || ace->Header.AceFlags) return false;
+			PSID sid = &ace->SidStart;
+			if (!IsValidSid (sid)) return false;
+			if (EqualSid (sid, user)) found = true;
+			else if (!IsWellKnownSid (sid, WinLocalSystemSid)) return false;
+		}
+		return found;
+	}
+
 	bool BuildPrivateFileSecurity (PSECURITY_DESCRIPTOR & descriptor)
 	{
 		HANDLE token = nullptr;

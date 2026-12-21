@@ -2269,7 +2269,10 @@ public class RouterService extends Service {
         long owner = ownerEpoch;
         long deadline = android.os.SystemClock.elapsedRealtime() + 20_000L;
         var signal = new android.os.CancellationSignal();
-        Runnable cancel = signal::cancel;
+        var permit = new LeaseDocument.Permit();
+        Runnable cancel = () -> {
+            if (permit.cancel()) signal.cancel();
+        };
         java.util.function.BooleanSupplier stale = () -> destroyed || signal.isCanceled()
                 || android.os.SystemClock.elapsedRealtime() >= deadline
                 || !ServiceOwnerEpoch.isCurrent(owner) || revoked.getAsBoolean();
@@ -2282,7 +2285,7 @@ public class RouterService extends Service {
             safWorker.execute(() -> {
                 String outcome;
                 try {
-                    if (stale.getAsBoolean()) throw new java.io.IOException();
+                    if (stale.getAsBoolean() || !permit.open()) throw new java.io.IOException();
                     try (var fd = getContentResolver().openFileDescriptor(source, "r", signal)) {
                         if (fd == null || stale.getAsBoolean()) throw new java.io.IOException();
                         var stat = android.system.Os.fstat(fd.getFileDescriptor());
@@ -2292,13 +2295,14 @@ public class RouterService extends Service {
                         try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
                             outcome = LeaseDocument.consume(input, stale, (bytes, length) ->
                                     length == stat.st_size && !stale.getAsBoolean()
-                                            ? local.importLease(epoch, bytes, length) : "failed");
+                                            ? local.importLease(epoch, bytes, length, permit, stale) : "failed");
                         }
                     }
                 } catch (Exception | LinkageError failure) {
                     // Provider diagnostics can contain the document URI.
                     outcome = "failed";
                 } finally {
+                    permit.cancel();
                     mainHandler.removeCallbacks(cancel);
                     cancelLeaseImport = null;
                 }
@@ -2307,6 +2311,7 @@ public class RouterService extends Service {
                         () -> callback.accept(result));
             });
         } catch (RejectedExecutionException rejected) {
+            permit.cancel();
             mainHandler.removeCallbacks(cancel);
             cancelLeaseImport = null;
             callback.accept("failed");

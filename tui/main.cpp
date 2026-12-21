@@ -4476,7 +4476,13 @@ void App::CommitPrompt ()
 	{
 		if (IsAffirmative (ToLowerAscii (Trim (input))))
 		{
-			if (kind == PromptKind::ConfirmAccessImport) SendAdminCommand ("ADMIN ACCESS-IMPORT");
+			if (kind == PromptKind::ConfirmAccessImport)
+			{
+				std::string ready;
+				if (Request ("ACCESS-PREPARE", ready, false) && ready == "ready=1\n")
+					SendAdminCommand ("ADMIN ACCESS-IMPORT");
+				else SetStatus ("Transfer failed. Check filename, permissions and size.", true);
+			}
 			else if (i2p::tui::TunnelTicket (m_AccessTicket)) SendAdminCommand ("ADMIN ACCESS-REVOKE " + m_AccessTicket);
 			m_Trust.clear ();
 		}

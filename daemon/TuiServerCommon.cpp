@@ -1859,11 +1859,18 @@ namespace tui
 				AppendField (rows, "count", std::to_string (index));
 				return makeOk (rows);
 			}
+			case RequestType::AccessPrepare:
+				if (!i2p::data::GetLeaseAccess ().Prepare (owner))
+					return { MakeErrorResponse (ErrorCode::Internal, "read unavailable"), false };
+				return makeOk ("ready=1\n");
 			case RequestType::AdminAccess:
 			{
 				AdminCommand command { AdminCommandKind::LeaseAccess, 0, request->enabled };
-				if (request->argument.size () >= sizeof (command.name)) return makeOk ("result=error\n");
-				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				const auto ticket = request->enabled ? i2p::data::GetLeaseAccess ().Claim (owner)
+					: std::string (request->argument);
+				if (!TunnelTicket (ticket))
+					return { MakeErrorResponse (ErrorCode::BadArgument, "read not prepared"), false };
+				std::copy (ticket.begin (), ticket.end (), command.name);
 				return runAdmin ("lease-access", command);
 			}
 			case RequestType::Trust:

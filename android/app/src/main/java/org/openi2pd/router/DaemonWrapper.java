@@ -880,9 +880,11 @@ public class DaemonWrapper {
     /* Serialize only the short ring operation with state transitions.
      * Never hold this lock while reading the document provider.
      */
-    String importLease(long expected, byte[] bytes, int length) {
+    String importLease(long expected, byte[] bytes, int length, LeaseDocument.Permit permit,
+            java.util.function.BooleanSupplier stale) {
         synchronized (lock) {
-            if (leaseGeneration != expected || !state.isStartedOkay() || stopRequested.get())
+            if (leaseGeneration != expected || !state.isStartedOkay() || stopRequested.get()
+                    || stale.getAsBoolean() || !permit.admit())
                 return "failed";
             return I2PD_JNI.importLease(bytes, length);
         }
