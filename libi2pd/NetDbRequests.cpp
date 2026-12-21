@@ -398,7 +398,8 @@ namespace data
 	void NetDbRequests::RefreshOneRouter ()
 	{
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
-		if (now < m_NextRefreshMs || i2p::context.IsHidden () || !i2p::transport::transports.IsOnline ()
+		if (netdb.IsBootstrapping () || now < m_NextRefreshMs || i2p::context.IsHidden ()
+			|| !i2p::transport::transports.IsOnline ()
 			|| m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS / 2)
 			return;
 		// RefreshRoutersJob cadence. Use the existing service timer,
@@ -619,7 +620,7 @@ namespace data
 			auto nextExploratoryInterval = numRouters < 2500
 				? (EXPLORATORY_REQUEST_INTERVAL + m_Rng () % EXPLORATORY_REQUEST_INTERVAL) / 2
 				: EXPLORATORY_REQUEST_INTERVAL + m_Rng () % EXPLORATORY_REQUEST_INTERVAL_VARIANCE;
-			if (numRouters)
+			if (numRouters && !netdb.IsBootstrapping ())
 			{
 				if (i2p::transport::transports.IsOnline () && i2p::transport::transports.IsRunning ())
 				{

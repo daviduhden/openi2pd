@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Bootstrap and administrative reseed share one joinable worker.
+  `GetBootstrapPhase` controls initial tunnel construction, exploration
+  and refresh only. A degraded attempt permits discovery. Never let
+  ordinary traffic bypass the RouterInfo hard cap during a download.
+  Only `ImportReseedRouter` can admit a bounded import above capacity,
+  and a replay does not count as progress. Exercise stop during an
+  observed fetch in `test-reseed-lifecycle` and preserve the original
+  cache on source failure.
+
 - `floodfillauto` is separate consent and never overrides manual
   participation. Keep the monitor on the netDb thread with nonblocking
   lifecycle admission. Sign the role before changing the effective flag

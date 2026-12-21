@@ -7,7 +7,7 @@
  * The owned reseed job must be single-flight, non-blocking for the
  * caller and cancellable by NetDb::Stop() through its stop token, so an
  * administrative reseed can never freeze an admin/Android thread for
- * minutes. Deterministic: an injected fetcher stalls for at most 100 ms
+ * minutes. An injected fetcher waits for cancellation for at most 3 s
  * and no socket is opened.
  *
  */
@@ -71,9 +71,15 @@ int main ()
 	hooks.fetch = [&] (const std::string & url, const std::stop_token & token)
 	{
 		assert (url.find ("i2pseeds.su3") != std::string::npos);
+		std::stop_callback notify (token,
+			[&]
+			{
+				std::lock_guard guard (mutex);
+				cv.notify_all ();
+			});
 		fetchCount.fetch_add (1, std::memory_order_relaxed);
 		std::unique_lock<std::mutex> lock (mutex);
-		cv.wait_for (lock, std::chrono::milliseconds (100), [&token] { return token.stop_requested (); });
+		cv.wait_for (lock, std::chrono::seconds (3), [&token] { return token.stop_requested (); });
 		tokenObserved.store (token.stop_requested (), std::memory_order_relaxed);
 		return std::string { };
 	};
@@ -88,7 +94,8 @@ int main ()
 	// second request while it runs is refused instead of queued.
 	{
 		const auto start = std::chrono::steady_clock::now ();
-		assert (database.RequestReseed ());
+		database.Reseed ();
+		assert (database.GetBootstrapPhase () == NetDb::BootstrapPhase::Fetching);
 		const auto elapsed = std::chrono::steady_clock::now () - start;
 		assert (elapsed < std::chrono::seconds (1));
 	}
@@ -132,6 +139,8 @@ int main ()
 	assert (!database.IsReseeding ());
 	assert (fetchCount.load (std::memory_order_relaxed) >= 1);
 	assert (tokenObserved.load (std::memory_order_relaxed));
+	assert (database.GetBootstrapPhase () == NetDb::BootstrapPhase::Stopped);
+	assert (!database.RequestReseed ());
 	{
 		const auto state = database.GetReseedState ();
 		assert (state.phase == ReseedPhase::Idle);
@@ -157,16 +166,26 @@ int main ()
 		assert (fetchCount.load (std::memory_order_relaxed) == before);
 	}
 
-	// Re-enabling is honoured again by the next request.
+	// Disabled startup returns degraded without blocking discovery.
+	NetDb next;
+	next.SetReseedTestHooks (hooks);
+	next.Reseed ();
+	assert (next.GetBootstrapPhase () == NetDb::BootstrapPhase::Degraded);
+	assert (!next.IsBootstrapping ());
+
+	// Re-enabling is honoured by a fresh owner. The stopped owner
+	// cannot race teardown by launching another worker.
 	SetConfigValue ("reseed.disable", false);
 	{
 		const auto before = fetchCount.load (std::memory_order_relaxed);
-		assert (database.RequestReseed ());
-		assert (database.IsReseeding ());
+		assert (!database.RequestReseed ());
+		assert (next.RequestReseed ());
+		assert (next.IsReseeding ());
+		assert (!next.IsBootstrapping ());
 		assert (
 			WaitFor ([&] { return fetchCount.load (std::memory_order_relaxed) > before; }, std::chrono::seconds (2)));
-		database.Stop ();
-		assert (!database.IsReseeding ());
+		next.Stop ();
+		assert (!next.IsReseeding ());
 	}
 	return 0;
 }

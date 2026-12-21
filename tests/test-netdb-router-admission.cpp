@@ -63,6 +63,10 @@ struct NetDbLifecycleTestAccess
 		std::lock_guard lock (database.m_FloodfillsMutex);
 		database.m_Floodfills.Insert (router);
 	}
+	static bool Import (NetDb & database, const std::vector<uint8_t> & buffer)
+	{
+		return database.ImportReseedRouter (buffer.data (), static_cast<int> (buffer.size ()));
+	}
 	static void SetReseeding (NetDb & database, bool reseeding)
 	{
 		database.m_IsReseeding.store (reseeding, std::memory_order_relaxed);
@@ -233,8 +237,10 @@ void TestRouterInfoStoreCap ()
 	// flooded map.
 	Access::SetReseeding (database, true);
 	updated = false;
-	assert (database.AddRouterInfo (other.data (), other.size (), updated));
-	assert (updated);
+	assert (!database.AddRouterInfo (other.data (), other.size (), updated));
+	assert (!updated);
+	assert (Access::Import (database, other));
+	assert (!Access::Import (database, other)); // Replay is not progress.
 	assert (database.GetNumRouters () == static_cast<int> (NETDB_MAX_ROUTER_INFOS) + 1);
 	Access::SetReseeding (database, false);
 }

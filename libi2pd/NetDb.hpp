@@ -430,6 +430,25 @@ namespace data
 		void PostI2NPMsg (std::shared_ptr<const I2NPMessage> msg);
 		void PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg); // to NetdbReq thread
 
+		/// Startup progress is separate from administrative reseeds.
+		/// Degraded allows ordinary discovery on a partial cache.
+		enum class BootstrapPhase : uint8_t
+		{
+			Idle,
+			Loading,
+			Fetching,
+			Ready,
+			Degraded,
+			Stopped
+		};
+		BootstrapPhase GetBootstrapPhase () const { return m_Bootstrap.load (std::memory_order_acquire); }
+		bool IsBootstrapping () const
+		{
+			const auto phase = GetBootstrapPhase ();
+			return phase == BootstrapPhase::Loading || phase == BootstrapPhase::Fetching;
+		}
+		/// Queue the startup import without waiting for network I/O.
+		/// A running import is shared. Stop cancels and joins it.
 		void Reseed ();
 		// Non-blocking reseed request for administrative callers (TUI,
 		// Android, I2PControl). Returns false when reseed is disabled or when
@@ -461,7 +480,7 @@ namespace data
 			std::lock_guard<std::mutex> l (m_LeaseSetsMutex);
 			return static_cast<int> (m_LeaseSets.size ());
 		}
-		bool IsReseeding () const { return m_IsReseeding.load (std::memory_order_relaxed); }
+		bool IsReseeding () const { return m_IsReseeding.load (std::memory_order_acquire); }
 
 		/// Bounded snapshots of container membership for administrative
 		/// views. Returned shared pointers keep objects alive after the
@@ -553,9 +572,16 @@ namespace data
 		void RunReseedJob (Reseeder * reseeder, std::stop_token token);
 		void PublishReseedCompletion (const ReseedResult & result, bool cancelled);
 		void CancelReseedJob ();
+		enum class RouterSource
+		{
+			Ordinary,
+			Publication,
+			Reseed
+		};
+		bool ImportReseedRouter (const uint8_t * buf, int len);
 
-		std::shared_ptr<const RouterInfo> AddRouterInfo (
-			const IdentHash & ident, const uint8_t * buf, int len, bool & updated, bool publication = false);
+		std::shared_ptr<const RouterInfo> AddRouterInfo (const IdentHash & ident, const uint8_t * buf, int len,
+			bool & updated, RouterSource source = RouterSource::Ordinary);
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
@@ -573,6 +599,7 @@ namespace data
 		// workers.
 		friend struct NetDbLifecycleTestAccess;
 		friend class NetDbRequests;
+		friend class Reseeder;
 		i2p::util::MemoryPoolMt<RouterInfo::Buffer> m_RouterInfoBuffersPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Address> m_RouterInfoAddressesPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Addresses> m_RouterInfoAddressVectorsPool;
@@ -622,8 +649,8 @@ namespace data
 		std::atomic<bool> m_IsReseeding { false };
 		mutable std::mutex m_ReseedStateMutex;
 		ReseedState m_ReseedState;
-		std::mutex m_ReseedDoneMutex;
-		std::condition_variable m_ReseedDone;
+		std::atomic<BootstrapPhase> m_Bootstrap { BootstrapPhase::Idle };
+		uint16_t m_BootstrapThreshold = 0;
 		Families m_Families;
 		i2p::fs::HashedStorage m_Storage;
 		// HashedStorage is not internally synchronized. Serialize Init(),

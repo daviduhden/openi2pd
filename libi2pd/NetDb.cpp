@@ -368,8 +368,14 @@ namespace data
 		// thread.
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
 		if (m_IsRunning.load (std::memory_order_relaxed) || m_Thread) return;
-
-		m_AcceptUpdates.store (false, std::memory_order_relaxed);
+		{
+			// A standalone administrative import may predate Start.
+			// Join it before opening a new generation of cache state.
+			std::lock_guard job (m_ReseedMutex);
+			m_AcceptUpdates.store (false, std::memory_order_relaxed);
+			if (m_ReseedThread) CancelReseedJob ();
+			m_Bootstrap.store (BootstrapPhase::Loading, std::memory_order_release);
+		}
 		{
 			std::lock_guard<std::mutex> storage (m_StorageMutex);
 			m_Storage.SetPlace (i2p::fs::GetDataDir ());
@@ -409,16 +415,9 @@ namespace data
 			requests->Start ();
 		}
 
-		uint16_t threshold;
-		i2p::config::GetOption ("reseed.threshold", threshold);
-		if (GetNumRouters () < threshold
-			|| GetNumFloodfills ()
-				< NETDB_MIN_FLOODFILLS) // reseed if # of router less than threshold or too few floodfiils
-		{
-			Reseed ();
-		}
-		else if (!GetRandomRouter (i2p::context.GetSharedRouterInfo (), false, false, false))
-			Reseed (); // we don't have a router we can connect to. Trying to reseed
+		i2p::config::GetOption ("reseed.threshold", m_BootstrapThreshold);
+		const bool bootstrap = GetNumRouters () < m_BootstrapThreshold || GetNumFloodfills () < NETDB_MIN_FLOODFILLS
+			|| !GetRandomRouter (i2p::context.GetSharedRouterInfo (), false, false, false);
 
 		// The request thread may already be running. Mutate the maps under
 		// the same locks used by lookups and ClearRouterInfos; keep the
@@ -443,6 +442,13 @@ namespace data
 			}
 		}
 
+		// Install our own entry before the downloader can import.
+		// Only the discovery paths wait for the attempt to finish.
+		if (bootstrap)
+			Reseed ();
+		else
+			m_Bootstrap.store (BootstrapPhase::Ready, std::memory_order_release);
+
 		i2p::config::GetOption ("persist.profiles", m_PersistProfiles);
 
 		int persistInterval = 0;
@@ -460,6 +466,9 @@ namespace data
 		{
 			m_IsRunning.store (false, std::memory_order_relaxed);
 			m_AcceptUpdates.store (false, std::memory_order_relaxed);
+			std::lock_guard job (m_ReseedMutex);
+			CancelReseedJob ();
+			m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
 			throw;
 		}
 		{
@@ -485,6 +494,7 @@ namespace data
 		{
 			std::lock_guard<std::mutex> reseed (m_ReseedMutex);
 			CancelReseedJob ();
+			m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
 		}
 		// Stop and join the worker before touching the request manager or the
 		// containers it reads. The old order stopped requests and cleared
@@ -816,7 +826,7 @@ namespace data
 	}
 
 	std::shared_ptr<const RouterInfo> NetDb::AddRouterInfo (
-		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, bool publication)
+		const IdentHash & ident, const uint8_t * buf, int len, bool & updated, RouterSource source)
 	{
 		updated = false;
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -880,8 +890,7 @@ namespace data
 		// reply. Never charge updates, reseed or transport handshakes.
 		// Draw outside map locks, then recheck key membership below.
 		bool shed = false, drawFailed = false;
-		if (publication && !r && m_AdaptiveAdmission.load (std::memory_order_relaxed)
-			&& !m_IsReseeding.load (std::memory_order_relaxed))
+		if (source == RouterSource::Publication && !r && m_AdaptiveAdmission.load (std::memory_order_relaxed))
 		{
 			const auto time = candidate->GetTimestamp ();
 			const auto weight
@@ -915,13 +924,13 @@ namespace data
 				// reproduction, but it cannot drop an existing entry either.
 				const size_t limit
 					= i2p::context.IsFloodfill () ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
-				if (m_RouterInfos.size () >= limit && !m_IsReseeding.load (std::memory_order_relaxed))
+				if (m_RouterInfos.size () >= limit && source != RouterSource::Reseed)
 				{
 					overCapacity = true;
 				}
 				else
 				{
-					if (drawFailed || (shed && !m_IsReseeding.load (std::memory_order_relaxed)))
+					if (drawFailed || shed)
 					{
 						auto & counter = drawFailed ? m_RejectedRandom : m_RejectedPressure;
 						counter.fetch_add (1, std::memory_order_relaxed);
@@ -1187,24 +1196,39 @@ namespace data
 		}
 	}
 
+	bool NetDb::ImportReseedRouter (const uint8_t * buf, int len)
+	{
+		// Only the bounded reseed importer may bypass the store cap.
+		// Ordinary traffic can arrive while a download is running.
+		IdentityEx identity;
+		if (!buf || len <= 0 || !identity.FromBuffer (buf, len)) return false;
+		if (auto local = context.GetIdentity (); local && identity.GetIdentHash () == local->GetIdentHash ())
+			return false;
+		bool updated = false;
+		AddRouterInfo (identity.GetIdentHash (), buf, len, updated, RouterSource::Reseed);
+		return updated;
+	}
+
 	void NetDb::Reseed ()
 	{
-		// Blocking bootstrap used before client services start: start the
-		// owned job and wait for it. Stop() requests the job's stop token, so
-		// a shutdown during bootstrap is not delayed by the retry budget.
-		bool started = false;
+		std::lock_guard lock (m_ReseedMutex);
+		if (!m_AcceptUpdates.load (std::memory_order_relaxed) || m_IsReseeding.load (std::memory_order_relaxed)) return;
+		m_Bootstrap.store (BootstrapPhase::Fetching, std::memory_order_release);
+		try
 		{
-			std::lock_guard<std::mutex> lock (m_ReseedMutex);
-			started = StartReseedLocked ();
+			if (StartReseedLocked ()) return;
 		}
-		if (!started) return;
-		std::unique_lock<std::mutex> done (m_ReseedDoneMutex);
-		m_ReseedDone.wait (done, [this] { return !m_IsReseeding.load (std::memory_order_relaxed); });
+		catch (const std::exception &)
+		{
+			LogPrint (eLogWarning, "NetDb: Failed to start bootstrap");
+		}
+		m_Bootstrap.store (BootstrapPhase::Degraded, std::memory_order_release);
 	}
 
 	bool NetDb::RequestReseed ()
 	{
 		std::lock_guard<std::mutex> lock (m_ReseedMutex);
+		if (IsBootstrapping ()) return false;
 		// StartReseedLocked() publishes the Disabled state and returns false
 		// when reseed is disabled, and refuses a second request while a job
 		// runs.
@@ -1242,6 +1266,7 @@ namespace data
 			SetReseedStateReason (m_ReseedState.lastError, "disabled");
 			return false;
 		}
+		if (!m_AcceptUpdates.load (std::memory_order_relaxed)) return false;
 		// A second request while the job runs is refused instead of queued.
 		if (m_IsReseeding.load (std::memory_order_relaxed)) return false;
 		// The previous job has published !m_IsReseeding, so joining it here
@@ -1297,9 +1322,9 @@ namespace data
 				reseeder->LoadCertificates (); // certificates are required for SU3 verification
 				result = reseeder->Bootstrap (token);
 			}
-			catch (const std::exception & ex)
+			catch (const std::exception &)
 			{
-				LogPrint (eLogError, "NetDb: Reseed failed: ", ex.what ());
+				LogPrint (eLogError, "NetDb: Reseed failed");
 				SetReseedStateReason (result.error, "exception");
 			}
 			catch (...)
@@ -1338,15 +1363,17 @@ namespace data
 				SetReseedStateReason (m_ReseedState.lastError, result.error.empty () ? "no server" : result.error);
 			}
 		}
+		if (GetBootstrapPhase () == BootstrapPhase::Fetching)
+		{
+			// The local entry is not a usable remote peer. Completing
+			// a download does not imply a sufficient peer set.
+			const bool ready = !cancelled && result.imported > 0 && GetNumRouters () > m_BootstrapThreshold
+				&& GetNumFloodfills () >= NETDB_MIN_FLOODFILLS;
+			m_Bootstrap.store (ready ? BootstrapPhase::Ready : BootstrapPhase::Degraded, std::memory_order_release);
+		}
 		// Publish completion last: a caller that observed !m_IsReseeding may
 		// join this thread, so nothing in this function may touch the job.
-		m_IsReseeding.store (false, std::memory_order_relaxed);
-		{
-			// Notify under the wait mutex: it cannot interleave between a
-			// waiter's predicate check and its block.
-			std::lock_guard<std::mutex> done (m_ReseedDoneMutex);
-			m_ReseedDone.notify_all ();
-		}
+		m_IsReseeding.store (false, std::memory_order_release);
 	}
 
 	void NetDb::CancelReseedJob ()
@@ -1361,13 +1388,7 @@ namespace data
 			m_ReseedThread.reset ();
 		}
 		m_Reseeder.reset ();
-		m_IsReseeding.store (false, std::memory_order_relaxed);
-		{
-			// Notify under the wait mutex: it cannot interleave between a
-			// waiter's predicate check and its block.
-			std::lock_guard<std::mutex> done (m_ReseedDoneMutex);
-			m_ReseedDone.notify_all ();
-		}
+		m_IsReseeding.store (false, std::memory_order_release);
 		// Stop()/destruction must not read the configuration: the option
 		// map's static lifetime is not ordered against the netDb singleton.
 		// The published flag from the last start is authoritative here.
@@ -1975,7 +1996,8 @@ namespace data
 			size_t uncompressedSize = m_Inflator.Inflate (buf + offset, size, uncompressed, MAX_RI_BUFFER_SIZE);
 			if (uncompressedSize && uncompressedSize <= MAX_RI_BUFFER_SIZE)
 			{
-				AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated, wireReplyToken != 0);
+				AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated,
+					wireReplyToken ? RouterSource::Publication : RouterSource::Ordinary);
 				// Limit Java sendAck's extra descriptor to verified
 				// updates with a direct acknowledgement. Never
 				// answer an unvalidated or ignored LeaseSet.
@@ -2487,6 +2509,7 @@ namespace data
 
 	template <typename Filter> std::shared_ptr<const RouterInfo> NetDb::GetRandomRouter (Filter filter) const
 	{
+		if (GetBootstrapPhase () == BootstrapPhase::Fetching) return nullptr;
 		uint16_t inds[3];
 		i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (inds), sizeof (inds) });
 		std::lock_guard<std::mutex> l (m_RouterInfosMutex);

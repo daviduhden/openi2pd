@@ -949,14 +949,18 @@ namespace tunnel
 				if (i2p::transport::transports.IsOnline ())
 				{
 					uint64_t ts = i2p::util::GetSecondsSinceEpoch ();
-					if (ts - lastTs >= TUNNEL_MANAGE_INTERVAL || // manage tunnels every 15 seconds
-						ts + TUNNEL_MANAGE_INTERVAL < lastTs)
+					// Keep maintenance alive while bootstrap waits on
+					// the network. Do not retry builds against a
+					// partially imported initial peer set.
+					const bool ready = !i2p::data::netdb.IsBootstrapping ();
+					if (ready && (ts - lastTs >= TUNNEL_MANAGE_INTERVAL || ts + TUNNEL_MANAGE_INTERVAL < lastTs))
 					{
 						ManageTunnels (ts);
 						lastTs = ts;
 					}
-					if (ts - lastPoolsTs >= TUNNEL_POOLS_MANAGE_INTERVAL || // manage pools every 5 seconds
-						ts + TUNNEL_POOLS_MANAGE_INTERVAL < lastPoolsTs)
+					if (ready
+						&& (ts - lastPoolsTs >= TUNNEL_POOLS_MANAGE_INTERVAL
+							|| ts + TUNNEL_POOLS_MANAGE_INTERVAL < lastPoolsTs))
 					{
 						ManageTunnelPools (ts);
 						lastPoolsTs = ts;

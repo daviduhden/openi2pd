@@ -289,13 +289,13 @@ namespace data
 			}
 			else
 				result = ReadSU3File (su3FileName.c_str ());
-			if (result.imported <= 0) LogPrint (eLogWarning, "Reseed: Failed to reseed from ", su3FileName);
+			if (result.imported <= 0) LogPrint (eLogWarning, "Reseed: Configured SU3 import failed");
 			return result;
 		}
 		if (zipFileName.length () > 0) // bootstrap from ZIP file
 		{
 			result = ReadZIPFile (zipFileName.c_str ());
-			if (result.imported <= 0) LogPrint (eLogWarning, "Reseed: Failed to reseed from ", zipFileName);
+			if (result.imported <= 0) LogPrint (eLogWarning, "Reseed: Configured archive import failed");
 			return result;
 		}
 
@@ -921,7 +921,7 @@ namespace data
 				return;
 			}
 			++considered;
-			if (TargetNetDb ().AddRouterInfo (data, static_cast<int> (size))) ++result.imported;
+			if (TargetNetDb ().ImportReseedRouter (data, static_cast<int> (size))) ++result.imported;
 		};
 
 		auto contentPosition = s.tellg ();
