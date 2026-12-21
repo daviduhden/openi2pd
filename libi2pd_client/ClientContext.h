@@ -260,7 +260,9 @@ namespace client
 		/// False also covers ambiguous storage acknowledgments.
 		bool SaveManagedProfile (std::string_view draft);
 		/// Retire the exact reviewed record. Never delete an
-		/// identity. On failure check state before retrying.
+		/// identity. On ambiguous storage failure return false,
+		/// stop unless the old record is still readable, and
+		/// require a restart before further profile changes.
 		bool RetireManagedProfile (std::string_view record);
 
 		std::shared_ptr<ClientDestination> GetSharedLocalDestination () const
@@ -298,18 +300,11 @@ namespace client
 		bool ReplaceLocalDestinationHash (
 			const i2p::data::IdentHash & oldIdentHash, const i2p::data::IdentHash & newIdentHash);
 		std::shared_ptr<ClientDestination> FindLocalDestination (const i2p::data::IdentHash & destination) const;
-		/// Load a destination's private keys, generating a fresh identity
-		/// when
-		/// @a filename starts with "transient". The file is read relative to
-		/// the data directory, its size is bounded before reading, and only
-		/// the generated or loaded public address is ever logged. A missing
-		/// file is not an error: a new identity is created and written back.
-		/// A file that exists but is empty, oversized, truncated or
-		/// unparsable fails the call instead of silently creating a
-		/// replacement identity, so a damaged key file cannot rotate an
-		/// operator's address.
-		/// @return false only for an existing file that cannot be used as a
-		///         key.
+		/// Load destination keys or generate a transient identity.
+		/// Only ordinary key files support creation on first use.
+		/// Managed identities require a complete private read
+		/// through the selected storage backend. Missing or
+		/// unsafe managed inputs throw. Invalid keys return false.
 		bool LoadPrivateKeys (i2p::data::PrivateKeys & keys, std::string_view filename,
 			i2p::data::SigningKeyType sigType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
 			i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL);
@@ -454,7 +449,10 @@ namespace client
 
 		TunnelServiceNameRegistry m_ServiceNames;
 		std::map<std::string, ManagedTunnel> m_Managed;
-		bool m_ManagedReady = false;
+		// A scan cannot resolve ambiguous writes in a live
+		// generation. Stop must first revoke service ownership.
+		enum class ManagedState { Unloaded, Ready, Uncertain };
+		ManagedState m_ManagedState = ManagedState::Unloaded;
 		std::map<std::string, std::string> m_ManagedOwners;
 		// The daemon owner alone touches stamps. They cover
 		// credential-bearing fields and never cross IPC or logs.

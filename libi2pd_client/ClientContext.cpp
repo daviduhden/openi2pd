@@ -244,7 +244,7 @@ namespace client
 			m_Report = {};
 			m_Managed.clear ();
 			m_ManagedOwners.clear ();
-			m_ManagedReady = false;
+			m_ManagedState = ManagedState::Unloaded;
 		}
 
 		if (m_SamBridge)
@@ -1372,7 +1372,8 @@ namespace client
 
 	void ClientContext::LoadManagedProfiles ()
 	{
-		if (m_ManagedReady) return;
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (m_ManagedState != ManagedState::Unloaded) return;
 		// Read only at startup. Manual edits invalidate subsequent
 		// writes until the operator restarts the daemon.
 		std::map<std::string, ManagedTunnel> profiles;
@@ -1392,7 +1393,7 @@ namespace client
 			}
 			std::lock_guard lock (m_ReportMutex);
 			m_Managed.swap (profiles);
-			m_ManagedReady = true;
+			m_ManagedState = ManagedState::Ready;
 		}
 		catch (const std::exception &)
 		{
@@ -1403,7 +1404,7 @@ namespace client
 	bool ClientContext::SaveManagedProfile (std::string_view draft)
 	{
 		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (!m_ManagedReady) return false;
+		if (m_ManagedState != ManagedState::Ready) return false;
 		try
 		{
 			auto profile = ManagedTunnel::Parse (draft);
@@ -1439,13 +1440,13 @@ namespace client
 			if (create && profile->dedicated && !CreateManagedIdentity (*profile)) return false;
 			// A failed acknowledgement may follow a committed
 			// rename. Refuse further editing until the next scan.
-			m_ManagedReady = false;
+			m_ManagedState = ManagedState::Uncertain;
 			if (!StoreManaged (*profile, profile->Encode ())) return false;
-			m_ManagedReady = true;
 			std::lock_guard lock (m_ReportMutex);
 			m_Managed.swap (next);
 			m_Report = {};
 			m_PreviewSections.clear ();
+			m_ManagedState = ManagedState::Ready;
 			return true;
 		}
 		catch (const std::exception &) { return false; }
@@ -1454,7 +1455,7 @@ namespace client
 	bool ClientContext::RetireManagedProfile (std::string_view record)
 	{
 		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (!m_ManagedReady) return false;
+		if (m_ManagedState != ManagedState::Ready) return false;
 		try
 		{
 			const auto profile = ManagedTunnel::Parse (record);
@@ -1469,16 +1470,30 @@ namespace client
 			// Publish retirement before stop. A crash during drain
 			// must never restart the service. An uncertain commit
 			// prevents any further write until a fresh startup.
-			m_ManagedReady = false;
-			if (!StoreManaged (*profile, "retired-v1")) return false;
+			m_ManagedState = ManagedState::Uncertain;
 			{
 				std::lock_guard lock (m_ReportMutex);
-				m_Managed.erase (current);
 				m_PreviewSections.clear ();
 				m_Report = {};
 			}
+			bool acknowledged = false;
+			try { acknowledged = StoreManaged (*profile, "retired-v1"); }
+			catch (const std::exception &) { }
+			if (!acknowledged)
+			{
+				// The rename may have completed. Only an exact
+				// read through the configured backend justifies
+				// keeping this revision active. Never replay.
+				try { if (MatchesManagedFile (*profile)) return false; }
+				catch (const std::exception &) { }
+			}
+			{
+				std::lock_guard lock (m_ReportMutex);
+				m_Managed.erase (current);
+			}
 			if (owner != m_ManagedOwners.end ())
 			{
+				m_ServiceTickets.erase (name);
 				auto drain = [&] (auto & registry)
 				{
 					std::shared_ptr<I2PService> retired;
@@ -1501,8 +1516,8 @@ namespace client
 				m_TunnelTypes.erase (name);
 			}
 			if (!m_ActiveSections.contains (name)) m_ServiceNames.Forget (name);
-			m_ManagedReady = true;
-			return true;
+			if (acknowledged) m_ManagedState = ManagedState::Ready;
+			return acknowledged;
 		}
 		catch (const std::exception &) { return false; }
 	}
@@ -1538,6 +1553,7 @@ namespace client
 	// Validate the full reload input before touching any service.
 	bool ClientContext::ReadTunnels (bool reload, bool preview, int32_t expected)
 	{
+		if (m_ManagedState == ManagedState::Uncertain) return false;
 		m_ApplyFailure = false;
 		m_Reloading = reload;
 		auto finish = i2p::modern::ScopeExit ([this] { m_Reloading = false; });

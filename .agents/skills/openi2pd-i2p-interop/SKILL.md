@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For managed tunnel retirement, compare Java's confirmed deletion
+  with the native `retired-v1` marker. Exercise both sides of atomic
+  replacement in `test-i2ptunnel-targets`, with and without a working
+  storage reader. Only the exact prior revision may stay active on
+  lost acknowledgment. Fence edits and reload until a fresh start,
+  reopen the real directory and compare the retained public identity.
+  Never retry a write to resolve an uncertain outcome.
+
 - Check live Java lag gates in `BuildHandler` and `StartExplorersJob`.
   The old `RouterThrottleImpl` checks are commented out or deprecated.
   Native admission uses each FIFO's oldest timestamp, with a recovery

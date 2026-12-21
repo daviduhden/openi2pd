@@ -18,6 +18,8 @@
 #include <filesystem>
 #include <fstream>
 #include <memory>
+#include <span>
+#include <stdexcept>
 #include <string>
 
 #include <boost/asio.hpp>
@@ -34,6 +36,7 @@
 #include "Destination.h"
 #include "I2PTunnel.h"
 #include "Identity.h"
+#include "PersistentStorage.h"
 
 namespace
 {
@@ -644,6 +647,68 @@ int main ()
 		const auto leaf = "managed-" + profile->id;
 		assert (!restored.RetireManagedProfile (profile->Encode ()));
 		const auto reviewed = restored.ManagedProfiles ().front ();
+		// Interrupt the storage call on either side of the
+		// atomic replacement. Reopen the real directory in
+		// a fresh context, independent of the old inventory.
+		auto interrupt = [&] (const std::string & record, bool published, bool disconnected)
+		{
+			using i2p::data::StorageArtifact;
+			const auto parsed = ManagedTunnel::Parse (record);
+			assert (parsed);
+			const auto stem = "managed-" + parsed->id;
+			const auto filename = stem + ".profile";
+			i2p::client::ClientContext interrupted;
+			interrupted.LoadManagedProfiles ();
+			auto identity = [&]
+			{
+				i2p::data::PrivateKeys keys;
+				assert (interrupted.LoadPrivateKeys (keys, stem + ".identity"));
+				return keys.GetPublic ()->GetIdentHash ();
+			};
+			const auto retained = identity ();
+			unsigned int writes = 0, reads = 0;
+			std::string visible = record;
+			i2p::data::InstallArtifactStorage (
+				[&] (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)
+				{
+					assert (kind == StorageArtifact::TunnelProfile && name == filename);
+					const std::string_view marker (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+					assert (marker == "retired-v1" && ++writes == 1);
+					if (published)
+					{
+						assert (i2p::fs::AtomicWritePrivate ((root / filename).string (), marker));
+						visible = marker;
+					}
+					if (disconnected) throw std::runtime_error ("storage disconnected");
+					return false;
+				}, {}, [&] (std::string_view name, std::span<char> output) -> size_t
+				{
+					assert (name == filename && ++reads <= 2);
+					if (writes && disconnected) return 0;
+					assert (visible.size () <= output.size ());
+					return visible.copy (output.data (), output.size ());
+				});
+			assert (!interrupted.RetireManagedProfile (record));
+			i2p::data::ClearArtifactStorage ();
+			assert (reads == 2 && writes == 1);
+			interrupted.LoadManagedProfiles ();
+			assert (interrupted.ManagedProfiles ().empty () == (published || disconnected));
+			assert (!interrupted.SaveManagedProfile (record));
+			assert (!interrupted.RetireManagedProfile (record));
+			assert (!interrupted.PreviewTunnelReload ());
+			assert (identity () == retained);
+			i2p::client::ClientContext recovered;
+			recovered.LoadManagedProfiles ();
+			const auto live = recovered.ManagedProfiles ();
+			if (published)
+			{
+				assert (live.empty ());
+				assert (!recovered.RetireManagedProfile (record));
+			}
+			else assert (live.size () == 1 && live.front () == record);
+		};
+		interrupt (reviewed, false, false);
+		interrupt (reviewed, false, true);
 		assert (restored.RetireManagedProfile (reviewed));
 		assert (!restored.RetireManagedProfile (reviewed));
 		i2p::client::ClientContext restarted;
@@ -654,6 +719,18 @@ int main ()
 		const auto successor = ManagedTunnel::Parse (restarted.ManagedProfiles ().front ());
 		assert (successor && successor->id != profile->id);
 		const auto replacement = "managed-" + successor->id;
+		interrupt (successor->Encode (), true, true);
+		i2p::client::ClientContext afterLoss;
+		afterLoss.LoadManagedProfiles ();
+		assert (afterLoss.SaveManagedProfile ("v1|new|0|retry|client|14000|80|example.i2p|1|0"));
+		const auto pending = afterLoss.ManagedProfiles ();
+		assert (pending.size () == 1);
+		const auto last = ManagedTunnel::Parse (pending.front ());
+		assert (last && last->name == "retry");
+		interrupt (pending.front (), true, false);
+		const auto extra = "managed-" + last->id;
+		assert (std::filesystem::remove (root / (extra + ".profile")));
+		assert (std::filesystem::remove (root / (extra + ".identity")));
 		assert (std::filesystem::remove (root / (replacement + ".profile")));
 		assert (std::filesystem::remove (root / (replacement + ".identity")));
 		assert (std::filesystem::exists (root / (leaf + ".identity")));

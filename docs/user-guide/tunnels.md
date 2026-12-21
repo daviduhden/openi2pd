@@ -68,6 +68,11 @@ if another service references it. A new service using the same display
 name gets a new ID and a fresh identity. Stopping a service alone keeps
 its profile and configured startup behavior.
 
+An unconfirmed retirement blocks further profile writes and tunnel
+reloads until restart. The service stops unless the configured storage
+backend can still read the exact earlier revision. Restart and inspect
+the recovered profile inventory before deciding whether to retry.
+
 Address-book identity changes
 -----------------------------
 
