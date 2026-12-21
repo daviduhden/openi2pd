@@ -22,6 +22,7 @@
 #include <linux/capability.h>
 #include <netinet/in.h>
 #include <poll.h>
+#include <signal.h>
 #include <string>
 #include <sys/mman.h>
 #include <sys/socket.h>
@@ -50,7 +51,7 @@ struct ChildResult
 };
 
 template<typename Body>
-ChildResult RunChild (const LinuxSandboxProfile & profile, Body body)
+ChildResult RunChild (const LinuxSandboxProfile & profile, Body body, std::atomic<int> * sealedPhase = nullptr)
 {
 	pid_t pid = fork ();
 	assert (pid >= 0);
@@ -58,7 +59,18 @@ ChildResult RunChild (const LinuxSandboxProfile & profile, Body body)
 	{
 		auto applied = ApplyLinuxSandbox (profile);
 		if (!applied) _exit (77);
-		_exit (body ());
+		const int code = body ();
+		if (sealedPhase)
+		{
+			// Clang instruments _exit as a no-return call. ASan's
+			// stack cleanup requires a sigaltstack query, which the
+			// UDP filter must deny. Exit the forked child directly
+			// after the fully instrumented probe has returned.
+			if (!code) sealedPhase->store (14, std::memory_order_relaxed);
+			::syscall (SYS_exit_group, code);
+			_exit (125); // An unexpected syscall return is fatal.
+		}
+		_exit (code);
 	}
 	int status = 0;
 	assert (waitpid (pid, &status, 0) == pid);
@@ -78,6 +90,8 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	phase.store (3, std::memory_order_relaxed);
 	if (bind (socketFd, endpoint, length) || getsockname (socketFd, endpoint, &length)) return 3;
 	phase.store (4, std::memory_order_relaxed);
+	stack_t stack {};
+	if (::syscall (SYS_sigaltstack, static_cast<const stack_t *> (nullptr), &stack)) return 4;
 	if (!SealDatagramWorker ()) return 4;
 	phase.store (5, std::memory_order_relaxed);
 	if (socket (AF_INET, SOCK_DGRAM, 0) >= 0 || errno != EACCES) return 5;
@@ -92,8 +106,15 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	phase.store (9, std::memory_order_relaxed);
 	if (recvfrom (socketFd, data, sizeof (data), MSG_DONTWAIT, nullptr, nullptr) != 4) return 9;
 	phase.store (10, std::memory_order_relaxed);
-	close (socketFd);
-	return std::memcmp (data, "test", 4) == 0 ? 0 : 10;
+	if (close (socketFd)) return 10;
+	phase.store (11, std::memory_order_relaxed);
+	if (std::memcmp (data, "test", 4)) return 11;
+	phase.store (12, std::memory_order_relaxed);
+	errno = 0;
+	if (::syscall (SYS_sigaltstack, static_cast<const stack_t *> (nullptr), &stack) != -1 || errno != EACCES)
+		return 12;
+	phase.store (13, std::memory_order_relaxed);
+	return 0;
 }
 
 int ExpectStorageDeniesNetwork ()
@@ -484,12 +505,12 @@ int main ()
 		MAP_SHARED | MAP_ANONYMOUS, -1, 0);
 	assert (memory != MAP_FAILED);
 	auto * phase = std::construct_at (static_cast<Phase *> (memory), 1);
-	const auto result = RunChild (networkProfile, [phase] { return ExpectSealedUDP (*phase); });
+	const auto result = RunChild (networkProfile, [phase] { return ExpectSealedUDP (*phase); }, phase);
 	const int last = phase->load (std::memory_order_relaxed);
 	std::destroy_at (phase);
 	assert (munmap (memory, sizeof (Phase)) == 0);
 	RequireExitZero (result, "sealed UDP worker", last);
-	assert (last == 10);
+	assert (last == 14);
 	rmdir (created);
 	return 0;
 }

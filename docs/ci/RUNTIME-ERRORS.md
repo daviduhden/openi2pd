@@ -3350,3 +3350,13 @@ installation as the immediate stop location. Close, byte comparison,
 return and child exit were still covered by one marker. The earlier
 fixed-array change alone did not resolve the failure. No sanitizer
 stack was available for that child.
+
+The Clang 23.1.8 no-return path calls the [ASan runtime](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/compiler-rt/lib/asan/asan_rtl.cpp#L653).
+Its [POSIX stack cleanup](https://github.com/llvm/llvm-project/blob/llvmorg-23.1.8/compiler-rt/lib/asan/asan_posix.cpp#L45)
+requires sigaltstack to succeed. The sealed child must reject it.
+Exercise the query both before and after the seal, verify close,
+payload comparison and return separately, then finish the forked
+probe with exit_group. The parent requires phase 14 and exit zero.
+No filter, compiler instrumentation or production exit was changed.
+The incompatible runtime assumption is verified in source. The fault
+address of the earlier exit remains unknown.

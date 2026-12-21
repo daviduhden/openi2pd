@@ -111,6 +111,14 @@ For a child under the UDP seccomp seal, stderr writes can fail. The
 parent must retain the named probe, wait status, signal and shared
 operation number. Keep filter construction and cleanup free of heap
 dependencies. A phase marker alone cannot attribute a sanitizer abort.
+For a sealed fork probe, compare the pre-seal and post-seal
+`sigaltstack` query before reporting the result. Clang instruments
+`_exit` as a no-return call, and LLVM 23.1.8 compiler-rt
+`asan_posix.cpp::PlatformUnpoisonStacks` requires that query to
+succeed. Keep the seal and the probe instrumented. After the probe
+returns, use the allowed `exit_group` syscall in the forked child
+and verify the final shared phase and exit code independently.
+This fixture exit is not a replacement for daemon worker teardown.
 
 Distinguish logger queue overflow from failed Windows IPC submissions.
 `log.worker.dropped` counts the latter across supervisor replacements.
