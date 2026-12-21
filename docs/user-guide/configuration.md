@@ -144,6 +144,7 @@ ntcp2.version                          | Protocol version. 2 - standard crypto, 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 ssu2.enabled                           | Enable SSU2 (default: true)
+ssu2.maxsessions                       | Limit pending and registered SSU2 sessions across both IP families (default 1024, range 1–8192). The last 5% rounded down are reserved for outbound sessions. Pending promotion uses one slot. Retained sessions count until destruction.
 ssu2.published                         | Enable incoming SSU2 connections. (default: true)
 ssu2.port                              | Port to listen for incoming SSU2 connections (default: auto - 'port' from general section)
 ssu2.proxy                             | Specify UDP socks5 proxy server for SSU2. Should be socks://address:port
@@ -251,6 +252,7 @@ sam.address                            | The address to listen on (SAM bridge)
 sam.port                               | Port of SAM bridge. Usually 7656. SAM is off if not specified
 sam.portudp                            | PortUDP of SAM bridge. Usually 7655.
 sam.singlethread                       | If false every SAM session runs in own thread. (default: true)
+sam.pinginterval                       | Opt-in PING and matching PONG timeout for idle SAM 3.2+ session control sockets in seconds (0 disables, otherwise 30–3600). Stream sockets are excluded.
 sam.auth                               | Require a per-application token on TCP. Defaults to false.
 sam.tls                                | Require TLS on the SAM listener. Defaults to false.
 

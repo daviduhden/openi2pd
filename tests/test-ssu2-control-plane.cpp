@@ -494,6 +494,19 @@ void TestPeerTestEndpointValidation ()
 
 int main ()
 {
+	using i2p::transport::SSU2Capacity;
+	SSU2Capacity capacity;
+	capacity.Configure (20);
+	SSU2Capacity::Slot inbound[19], waiting;
+	for (auto & slot : inbound) assert (capacity.Admit (slot, false));
+	assert (!capacity.Admit (waiting, false));
+	{
+		SSU2Capacity::Slot pending;
+		assert (capacity.Admit (pending, true));
+		assert (capacity.Admit (pending, false));
+		assert (!capacity.Admit (waiting, true));
+	}
+	assert (capacity.Admit (waiting, true));
 	using i2p::util::HybridStatus;
 	static_assert (HybridStatus (4, true, true, 4, true, false, 1318, true, 16) == '+');
 	static_assert (HybridStatus (4, true, true, 4, true, true, 1318, true, 0) == 'M');

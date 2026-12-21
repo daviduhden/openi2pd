@@ -116,6 +116,10 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+Count SSU2 sessions before inserting into either index. A promoted
+session keeps its slot until the last owner releases it, including
+callbacks surviving server teardown. A capacity refusal must retire
+the pending relay operation before it submits a packet.
 
 Review tunnel path diversity in both NetDb candidate filters and the
 whole-path TunnelPool predicate. Disabling reserved address filtering

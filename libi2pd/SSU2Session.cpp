@@ -333,7 +333,11 @@ namespace transport
 		}
 		session->m_SourceConnID = htobe64 (((uint64_t)nonce << 32) | nonce);
 		session->m_DestConnID = ~session->m_SourceConnID;
-		m_Server.AddSession (session);
+		if (!m_Server.AddSession (session))
+		{
+			m_RelaySessions.erase (nonce);
+			return false;
+		}
 		uint32_t packetNum = 0;
 		if (!SendData (packet->payload, packet->payloadSize, 0, &packetNum))
 		{

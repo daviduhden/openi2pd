@@ -852,6 +852,57 @@ namespace transport
 	const uint8_t SSU2_ROUTER_INFO_FLAG_REQUEST_FLOOD = 0x01;
 	const uint8_t SSU2_ROUTER_INFO_FLAG_GZIP = 0x02;
 
+	/// Per-server admission budget shared by both session indexes.
+	/// A slot follows the session through promotion and migration.
+	/// The counter can outlive the server during deferred teardown.
+	class SSU2Capacity
+	{
+		struct State
+		{
+			std::mutex mutex;
+			size_t used = 0, limit = 1024;
+		};
+		std::shared_ptr<State> m_State = std::make_shared<State> ();
+
+	public:
+		class Slot
+		{
+			friend class SSU2Capacity;
+			std::shared_ptr<State> state;
+
+		public:
+			Slot () = default;
+			Slot (const Slot &) = delete;
+			Slot & operator= (const Slot &) = delete;
+			~Slot ()
+			{
+				if (!state) return;
+				std::lock_guard lock (state->mutex);
+				--state->used;
+			}
+		};
+
+		/// Configure before admitting the first session.
+		void Configure (int limit)
+		{
+			std::lock_guard lock (m_State->mutex);
+			m_State->limit = static_cast<size_t> (std::clamp (limit, 1, 8192));
+		}
+
+		/// Reserve once under the owning server's lock. Only outbound
+		/// sessions can acquire the last five percent of slots.
+		bool Admit (Slot & slot, bool outgoing)
+		{
+			std::lock_guard lock (m_State->mutex);
+			if (slot.state) return slot.state == m_State;
+			const size_t limit = m_State->limit;
+			if (m_State->used >= limit - (outgoing ? 0 : limit / 20)) return false;
+			slot.state = m_State;
+			++m_State->used;
+			return true;
+		}
+	};
+
 	class SSU2Server;
 	/// UDP transport session owning SSU2 handshake and data-phase state.
 	/// Packet acknowledgements, retransmissions and fragment reassembly
@@ -1113,6 +1164,7 @@ namespace transport
 
 	private:
 		SSU2Server & m_Server;
+		SSU2Capacity::Slot m_CapacitySlot;
 		std::shared_ptr<i2p::crypto::X25519Keys> m_EphemeralKeys;
 		std::unique_ptr<i2p::crypto::NoiseSymmetricState> m_NoiseState;
 		// SessionConfirmed fragments 1..n-1 that Alice must retransmit with

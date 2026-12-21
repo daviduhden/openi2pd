@@ -470,6 +470,8 @@ namespace config
 
 		options_description ssu2 ("SSU2 Options");
 		ssu2.add_options () ("ssu2.enabled", value<bool> ()->default_value (true), "Enable SSU2 (default: enabled)") (
+			"ssu2.maxsessions", value<int> ()->default_value (1024),
+			"Limit SSU2 sessions including pending connections (1-8192)") (
 			"ssu2.published", value<bool> ()->default_value (true), "Publish SSU2 (default: enabled)") ("ssu2.port",
 			value<uint16_t> ()->default_value (0), "Port to listen for incoming SSU2 packets (default: auto)") (
 			"ssu2.mtu4", value<uint16_t> ()->default_value (0), "MTU for ipv4 address (default: detect)") (

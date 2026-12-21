@@ -104,6 +104,9 @@ namespace transport
 			}
 			StartIOService ();
 			i2p::config::GetOption ("ssu2.published", m_IsPublished);
+			int sessionLimit = 1024;
+			i2p::config::GetOption ("ssu2.maxsessions", sessionLimit);
+			m_Capacity.Configure (sessionLimit);
 			i2p::config::GetOption ("nettime.frompeers", m_IsSyncClockFromPeers);
 			bool found = false;
 			if (m_Network && m_IsThroughProxy) return;
@@ -768,7 +771,8 @@ namespace transport
 
 	bool SSU2Server::AddSession (std::shared_ptr<SSU2Session> session)
 	{
-		if (session && !session->IsTerminated ())
+		if (session && !session->IsTerminated () && !m_Sessions.contains (session->GetConnID ())
+			&& m_Capacity.Admit (session->m_CapacitySlot, session->IsOutgoing ()))
 		{
 			if (m_Sessions.emplace (session->GetConnID (), session).second)
 			{
@@ -860,6 +864,8 @@ namespace transport
 	{
 		if (!session || session->IsTerminated ()) return false;
 		std::lock_guard<std::mutex> l (m_PendingOutgoingSessionsMutex);
+		if (m_PendingOutgoingSessions.contains (session->GetRemoteEndpoint ())
+			|| !m_Capacity.Admit (session->m_CapacitySlot, true)) return false;
 		return m_PendingOutgoingSessions.emplace (session->GetRemoteEndpoint (), session).second;
 	}
 
