@@ -9887,3 +9887,6 @@ the localized format string.
 | 509 | 257863fa5 | Charlie signs the original peer test version. Test IPv4 and IPv6 versions 1 through 5 by purpose | Mixed-version live peers |
 | 1005, 1006 | c8175eef6 | Per-torrent BEP 9 activity, session totals and revision-bound peer ceiling. Parser, admission and Android tests | Totals cover retained torrents only. Test simultaneous edits under load |
 | 005 | c8cd8aeff | Exercise IPv4 and IPv6 plateaus in both Java SSU2 hybrid directions after mixed loss, selective loss, migration, late ACKs and recovery | Synthetic signals. Confirm live path migration on direct and delegated sockets |
+| 909 | 2c2906d2a | Surface per-listener HTTP denials through the terminal and Android. Updated row decoders | Verify counts against live request load |
+| 1007 | b3ecfae9d | Complete two-link POSIX promotions on restart before rechecking. Test delegated and direct storage against unrelated links | Requires a stable exclusive root. Failure after unlink can leave durability unknown |
+| 915 | ecde1d48f | Review and change internal and exit User-Agent modes with expiring listener authority. Native, command and Android tests | Changes last for the listener lifetime. Legacy pass-through cannot be enabled by IPC |

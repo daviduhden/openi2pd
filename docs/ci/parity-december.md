@@ -160,3 +160,32 @@ Testing artifacts followed the build stop. The static validation job
 also caught TF-2105-01. Android's reports contain 234 host tests and
 66 API 29 tests without failures, errors or skips. Lint reported no
 issues. This evidence predates the later Android export and archive.
+
+## Batch 7
+
+Revision `21053c0647ad0f06987b9a22ba367dfb34347022`
+
+| Workflow | Run | Conclusion | Exceptions by job |
+|---|---|---|---|
+| Agent Knowledge Validation | [50815100942](https://github.com/daviduhden/openi2pd/actions/runs/50815100942) | success | None |
+| Linux | [50815107024](https://github.com/daviduhden/openi2pd/actions/runs/50815107024) | failure | 156822963558 gcc-13 and system OpenSSL 3.0 failure, 156822963689 clang-17 and system OpenSSL 3.0 failure |
+| Android | [50815114255](https://github.com/daviduhden/openi2pd/actions/runs/50815114255) | success | 156840892887 Sign Android production APK skipped |
+| Linux OpenSSL 3.x | [50815121169](https://github.com/daviduhden/openi2pd/actions/runs/50815121169) | failure | 156823002844 Linux (clang, OpenSSL 3.x) failure, 156823003319 Linux (gcc, OpenSSL 3.x) failure |
+| Linux OpenSSL 4.x | [50815127238](https://github.com/daviduhden/openi2pd/actions/runs/50815127238) | failure | 156823028521 Linux (gcc, OpenSSL 4.x) failure, 156823029129 Linux (clang, OpenSSL 4.x) failure |
+| Packaging and service validation | [50815133137](https://github.com/daviduhden/openi2pd/actions/runs/50815133137) | success | None |
+| Instrumented OpenSSL TSan diagnostic | [50815140442](https://github.com/daviduhden/openi2pd/actions/runs/50815140442) | success | None |
+| Release preparation | [50815146613](https://github.com/daviduhden/openi2pd/actions/runs/50815146613) | success | None |
+| Security | [50815153053](https://github.com/daviduhden/openi2pd/actions/runs/50815153053) | success | None |
+| OpenBSD | [50815159259](https://github.com/daviduhden/openi2pd/actions/runs/50815159259) | failure | 156824117803 OpenBSD 8.0 build and tests failure |
+| Windows | [50815859169](https://github.com/daviduhden/openi2pd/actions/runs/50815859169) | failure | 156843677951 Windows MSYS2 Clang64 build and tests failure |
+| Validation | [50819203857](https://github.com/daviduhden/openi2pd/actions/runs/50819203857) | failure | 156846850668 Sanitizers (asan-ubsan) failure, 156846850930 Sanitizers (ubsan) failure, 156846850933 Sanitizers (tsan) failure, 156846850951 Agent Skills static contract failure |
+
+The GCC, Clang, OpenBSD, MSYS2 and three sanitizer suites hit the
+uninitialized proxy options in test-i2ptunnel-stop and the countdown
+catalog mismatch in i18n-static. The latter also blocked static validation.
+See 809458610 and 54845bcaa. The MSVC selection passed 36 tests.
+The Windows I2PControl UNIX socket case was skipped. OpenBSD passed
+the separate four-case and single-case reruns. Both Java interoperability
+jobs passed six exchanges. Android passed 238 JVM and 66 API 29 tests
+with clean lint. External installation, JDK and Java dependency warnings
+continued. These successes do not close either suite failure.

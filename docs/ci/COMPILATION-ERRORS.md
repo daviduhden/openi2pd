@@ -2827,6 +2827,8 @@ Revision a6964c16b2ba6df26e145f7a608e8887055a5aeb.
   TrafficArchive. The later FamilyReference addition also requires
   a case. 3d881c301 covers both fixed leaves with size boundaries,
   retention on invalid writes and idempotent removal.
+  OpenBSD 50819390191/156850409193 and MSYS2 50821032740/156860581736
+  failed at the same switch.
 
 ### CE-31BE-01 — Android format contract
 
