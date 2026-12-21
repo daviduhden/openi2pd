@@ -52,6 +52,18 @@ public final class RouterControlCodecTest {
     }
 
     @Test
+    public void trustSummaryCannotRequestOrRenderCertificateDetails() {
+        int op = RouterControlOp.REVIEW.code;
+        assertEquals(RouterControlOp.REVIEW, RouterControlOp.decode(op, 0, 0, new String[]{"TRUST"}));
+        assertNull(RouterControlOp.decode(op, 0, 0, new String[]{"TRUST 0"}));
+        String rows = "family.attempted=1\nfamily.complete=1\nfamily.loaded=3\n"
+                + "family.rejected=2\nfamily.revoked=1\nfamily.warnings=0\n";
+        assertEquals(new TrustSummary(true, true, 3, 2, 1, 0), TrustSummary.parse(rows, "family"));
+        assertNull(TrustSummary.parse(rows, "reseed"));
+        assertNull(TrustSummary.parse(rows + "family.loaded=bad", "family"));
+    }
+
+    @Test
     public void networkReviewIsClosedAndVersioned() {
         int review = RouterControlOp.REVIEW.code;
         for (String line : List.of("NETWORK-POLICY", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",

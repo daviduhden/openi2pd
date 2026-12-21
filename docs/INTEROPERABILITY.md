@@ -1257,6 +1257,23 @@ Absent lists add no denials. An unreadable, premature or expired list
 blocks the snapshot. Reload after replacing lists. Existing certificate
 validity policy is unchanged. No IPC caller can supply a trust file.
 
+### Loader inventory (PROP-413)
+
+NetDb's **t** key displays the family and last reseed loader decisions.
+Use **[** and **]** to page through SHA-256 fingerprints of installed
+public certificates. The read-only `TRUST` request returns counts only.
+`TRUST <offset>` returns six details from up to 512 retained entries per
+purpose. Android About requests only the counts. No directory is rescanned.
+A reseed inventory appears after the first job loads its anchors.
+
+The date check uses the local clock at load time and warns for an invalid
+window or expiry within 30 days. An unavailable digest also raises a
+warning. Loaded means present in the verifier map. These diagnostics
+neither authorize signatures nor override the verifier. Rejected counts
+include duplicates and denied certificates observed in the pass.
+Revoked counts are a subset, based on the configured local CRLs. A failed
+load can have partial counts. Family reload retains previously loaded keys.
+
 PROP-702 accepts SU3 types 1, 2 and 3 only with the corresponding
 P-256, P-384 and P-521 keys. The reader verifies the precomputed
 digest against the fixed-width pair converted to DER. The native

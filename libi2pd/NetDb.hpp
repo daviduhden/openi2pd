@@ -457,6 +457,8 @@ namespace data
 		bool RequestReseed ();
 		// Bounded, non-secret administrative view. Never waits for the job.
 		ReseedState GetReseedState () const;
+		/// Copy the last reseed job's public anchor inventory.
+		TrustInventory GetReseedTrust () const;
 		// Test seam: replaces the transport, clock and source decisions so a
 		// regression never needs a network or a configuration file.
 		void SetReseedTestHooks (const ReseedTestHooks & hooks);
@@ -651,6 +653,7 @@ namespace data
 		std::atomic<bool> m_IsReseeding { false };
 		mutable std::mutex m_ReseedStateMutex;
 		ReseedState m_ReseedState;
+		TrustInventory m_ReseedTrust;
 		std::atomic<BootstrapPhase> m_Bootstrap { BootstrapPhase::Idle };
 		uint16_t m_BootstrapThreshold = 0;
 		Families m_Families;

@@ -656,4 +656,10 @@ Defines native Android application resources.
     <string name="peer_test_v6">Probar conectividad IPv6</string>
     <string name="peer_scheduled">Prueba programada</string>
     <string name="peer_unavailable">Prueba no disponible o demasiado reciente</string>
+    <string name="about_family">Certificados de familias</string>
+    <string name="about_reseed">Certificados de reseed</string>
+    <string name="about_trust_failed">fallo de carga</string>
+    <string name="about_trust_unloaded">sin cargar</string>
+    <string name="about_trust_label">Confianza al cargar</string>
+    <string name="about_trust_counts">Cargados %1$d · rechazados %2$d · revocados %3$d · alertas de vigencia o huella %4$d</string>
 </resources>

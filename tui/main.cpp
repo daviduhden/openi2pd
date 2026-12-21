@@ -1768,6 +1768,9 @@ private:
 	Tab m_Tab = Tab::Status;
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
+	bool m_ShowTrust = false;
+	size_t m_TrustOffset = 0;
+	std::map<std::string, std::string> m_Trust;
 	NetDbView m_NetDbView = NetDbView::Routers;
 	std::string m_DirectoryFilter = "all";
 	uint64_t m_DirectoryOffset = 0, m_DirectoryRevision = 0, m_DirectoryTotal = 0;
@@ -2038,7 +2041,15 @@ void App::Refresh ()
 		else if (m_Tab == Tab::NetDb)
 		{
 			if (Request ("NETDB", payload)) ParseNetDb (payload);
-			if (now >= m_NextNetDbList)
+			if (m_ShowTrust)
+			{
+				if (Request ("TRUST " + std::to_string (m_TrustOffset), payload))
+				{
+					m_Trust = ParseFieldMap (payload);
+					if (m_TrustOffset >= ToU64 (MapValue (m_Trust, "total"))) m_TrustOffset = 0;
+				}
+			}
+			else if (now >= m_NextNetDbList)
 			{
 				m_NextNetDbList = now + 5s;
 				const auto command = std::string (m_NetDbView == NetDbView::Routers
@@ -4621,8 +4632,8 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::Connections)
 		line += i2p::i18n::tr (" | t transit | q quit, Tab/0-9 switch, r refresh, ? help");
 	else if (m_Tab == Tab::NetDb)
-		line += i2p::i18n::tr (
-			" | n routers/leasesets b/u ban/unban e reseed | q quit, Tab/0-9 switch, r refresh, ? help");
+		line += std::string (i2p::i18n::tr (" | t certificates")) + std::string (i2p::i18n::tr (
+			" | n routers/leasesets b/u ban/unban e reseed | q quit, Tab/0-9 switch, r refresh, ? help"));
 	else if (m_Tab == Tab::Logs)
 		line += i2p::i18n::tr (
 			" | / filter c clear l level L daemon level O reopen log | q quit, Tab/0-9 switch, ? help");
@@ -5013,6 +5024,40 @@ void App::DrawNetDb (int top, int height, int width)
 		if (row >= top + height) return;
 		PutLine (row++, "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (value), width);
 	};
+	if (m_ShowTrust)
+	{
+		auto field = [&] (const std::string & key) { return MapValue (m_Trust, key); };
+		auto line = [&] (const std::string & text)
+		{
+			if (row < top + height) PutLine (row++, "  " + text, width);
+		};
+		line (std::string (i2p::i18n::tr ("Trust at load time | t back | [ ] page")));
+		line (std::string (i2p::i18n::tr ("Loaded / rejected / revoked / date or digest alerts")));
+		for (const std::string purpose : { "family", "reseed" })
+		{
+			std::string counts = field (purpose + ".loaded") + " / " + field (purpose + ".rejected")
+				+ " / " + field (purpose + ".revoked") + " / " + field (purpose + ".warnings");
+			if (field (purpose + ".attempted") != "1")
+				counts = std::string (i2p::i18n::tr ("not loaded"));
+			else if (field (purpose + ".complete") != "1")
+				counts += " " + std::string (i2p::i18n::tr ("load failed"));
+			show (purpose == "family" ? "Family certificates" : "Reseed certificates", counts);
+		}
+		line ("SHA-256 " + std::to_string (m_TrustOffset) + "/" + field ("total"));
+		for (size_t i = 0; i < 6 && i < ToU64 (field ("count")); ++i)
+		{
+			const auto prefix = "anchor." + std::to_string (i);
+			const auto validity = field (prefix + ".window");
+			const auto label = field (prefix + ".purpose") == "family"
+				? i2p::i18n::tr ("Family certificates") : i2p::i18n::tr ("Reseed certificates");
+			show (label, std::string (validity == "valid" ? i2p::i18n::tr ("current")
+				: validity == "soon" ? i2p::i18n::tr ("expires within 30 days")
+				: i2p::i18n::tr ("outside validity window")));
+			const auto hash = field (prefix + ".sha256");
+			line (hash.empty () ? std::string (i2p::i18n::tr ("unknown")) : hash);
+		}
+		return;
+	}
 	// Timestamps are milliseconds since the epoch in the protocol; the
 	// view shows them through the same age formatter the rest of the panel
 	// uses.
@@ -6591,6 +6636,30 @@ void App::HandleKey (int key)
 		}
 	}
 
+	if (m_Tab == Tab::NetDb && (key == 't' || key == 'T'))
+	{
+		m_ShowTrust = !m_ShowTrust;
+		m_TrustOffset = 0;
+		m_Trust.clear ();
+		m_NextNetDbList = std::chrono::steady_clock::now ();
+		return;
+	}
+	if (m_Tab == Tab::NetDb && m_ShowTrust)
+	{
+		switch (key)
+		{
+		case '[':
+			if (m_TrustOffset >= 6) m_TrustOffset -= 6;
+			m_Trust.clear ();
+			return;
+		case ']':
+			if (m_TrustOffset + 6 < ToU64 (MapValue (m_Trust, "total"))) m_TrustOffset += 6;
+			m_Trust.clear ();
+			return;
+		case 'b': case 'B': case 'u': case 'U': case 'f': case 'n': case 'N': return;
+		default: break;
+		}
+	}
 	if (m_Tab == Tab::NetDb && (key == '[' || key == ']' || key == 'f'))
 	{
 		if (key == 'f')

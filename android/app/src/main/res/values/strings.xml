@@ -665,4 +665,10 @@ Defines native Android application resources.
     <string name="peer_test_v6">Test reachability IPv6</string>
     <string name="peer_scheduled">Peer test scheduled</string>
     <string name="peer_unavailable">Test unavailable or too recent</string>
+    <string name="about_family">Family certificates</string>
+    <string name="about_reseed">Reseed certificates</string>
+    <string name="about_trust_failed">load failed</string>
+    <string name="about_trust_unloaded">not loaded</string>
+    <string name="about_trust_label">Trust at load time</string>
+    <string name="about_trust_counts">Loaded %1$d · rejected %2$d · revoked %3$d · date or digest alerts %4$d</string>
 </resources>

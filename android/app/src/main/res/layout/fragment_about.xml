@@ -137,6 +137,21 @@ Defines native Android application resources.
                     android:accessibilityHeading="true"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
+                    android:text="@string/about_trust_label"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
+
+                <TextView
+                    android:id="@+id/text_trust"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_small"
+                    android:textAppearance="@style/TextAppearance.OpenI2Pd.Body" />
+
+                <TextView
+                    android:accessibilityHeading="true"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:layout_marginTop="@dimen/margin_medium"
                     android:text="@string/about_license_label"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
 

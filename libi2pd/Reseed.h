@@ -30,6 +30,7 @@
 #include <boost/asio/io_context.hpp>
 #include "Identity.h"
 #include "Crypto.h"
+#include "TrustInventory.h"
 
 namespace i2p
 {
@@ -165,6 +166,8 @@ namespace data
 		/// verification instead of importing unverified data.
 		/// @return number of distinct usable signer identities loaded.
 		size_t LoadCertificates ();
+		/// Borrow until reload on the owning thread.
+		const TrustInventory & GetTrustInventory () const { return m_Trust; }
 
 		void SetFetchHookForTesting (
 			std::function<std::string (const std::string & url, const std::stop_token & token)> hook);
@@ -200,6 +203,7 @@ namespace data
 
 	private:
 		SigningKeys m_SigningKeys;
+		TrustInventory m_Trust;
 		std::function<std::string (const std::string & url, const std::stop_token & token)> m_FetchHook;
 		std::function<uint64_t ()> m_ClockHook;
 		std::vector<std::string> m_SourceOverride;

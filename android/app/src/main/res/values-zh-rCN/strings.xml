@@ -648,4 +648,10 @@ Defines native Android application resources.
     <string name="peer_test_v6">测试可达性 IPv6</string>
     <string name="peer_scheduled">已安排节点测试</string>
     <string name="peer_unavailable">测试不可用或请求过于频繁</string>
+    <string name="about_family">家族证书</string>
+    <string name="about_reseed">重新播种证书</string>
+    <string name="about_trust_failed">加载失败</string>
+    <string name="about_trust_unloaded">尚未加载</string>
+    <string name="about_trust_label">加载时的信任状态</string>
+    <string name="about_trust_counts">已加载 %1$d · 已拒绝 %2$d · 已吊销 %3$d · 有效期或指纹警告 %4$d</string>
 </resources>

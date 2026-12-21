@@ -660,4 +660,10 @@ Defines native Android application resources.
     <string name="peer_test_v6">Проверить доступность IPv6</string>
     <string name="peer_scheduled">Проверка запланирована</string>
     <string name="peer_unavailable">Проверка недоступна или недавно запрошена</string>
+    <string name="about_family">Сертификаты семейств</string>
+    <string name="about_reseed">Сертификаты пересева</string>
+    <string name="about_trust_failed">ошибка загрузки</string>
+    <string name="about_trust_unloaded">не загружено</string>
+    <string name="about_trust_label">Доверие при загрузке</string>
+    <string name="about_trust_counts">Загружено %1$d · отклонено %2$d · отозвано %3$d · ошибки срока или отпечатка %4$d</string>
 </resources>

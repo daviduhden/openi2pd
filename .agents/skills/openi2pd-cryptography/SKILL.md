@@ -108,6 +108,11 @@ LibreSSL and pre-4.1 branch without suppressing deprecations.
   preference mask. Keep IPv4 and IPv6 MTU thresholds distinct and
   avoid invoking a fresh provider operation on each display refresh.
 
+- Derive TrustInventory from the final family registry and the CRL-filtered
+  reseed map. Compare the same certificate across both purposes and test
+  before, inside and after the date window. Date alerts describe the load
+  instant, never grant permission. Keep the aggregate TRUST view separate
+  from TUI fingerprint pages. Never publish subjects or paths.
 - For SU3 ECDSA check the exact named curve and half-width
   (32/48/66 bytes). Verify the existing digest once. Remove temporary
   deny lists between successive configuration passes in fixtures.

@@ -1455,6 +1455,34 @@ namespace tui
 				}
 				return makeOk (rows);
 			}
+			case RequestType::Trust:
+			{
+				std::string rows;
+				size_t cursor = 0, emitted = 0;
+				auto append = [&] (const std::string & prefix, const i2p::data::TrustInventory & view)
+				{
+					AppendField (rows, prefix + ".attempted", view.attempted);
+					AppendField (rows, prefix + ".complete", view.complete);
+					AppendField (rows, prefix + ".loaded", view.loaded);
+					AppendField (rows, prefix + ".rejected", view.rejected);
+					AppendField (rows, prefix + ".revoked", view.revoked);
+					AppendField (rows, prefix + ".warnings", view.warnings);
+					for (const auto & item : view.entries)
+					{
+						if (cursor++ < request->pageOffset || emitted >= request->limit) continue;
+						const auto field = "anchor." + std::to_string (emitted++);
+						AppendField (rows, field + ".purpose", prefix);
+						AppendField (rows, field + ".sha256", item.fingerprint);
+						AppendField (rows, field + ".window",
+							item.current ? (item.expiresSoon ? "soon" : "valid") : "outside");
+					}
+				};
+				append ("family", i2p::data::netdb.GetFamilies ().GetTrustInventory ());
+				append ("reseed", i2p::data::netdb.GetReseedTrust ());
+				AppendField (rows, "total", cursor);
+				AppendField (rows, "count", emitted);
+				return makeOk (rows);
+			}
 			case RequestType::AddressChoices:
 			{
 				std::string rows;

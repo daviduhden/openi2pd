@@ -21,6 +21,7 @@
 #include <shared_mutex>
 #include <openssl/evp.h>
 #include "Identity.h"
+#include "TrustInventory.h"
 
 namespace i2p
 {
@@ -32,6 +33,7 @@ namespace data
 	{
 		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey { nullptr, EVP_PKEY_free };
 		FamilyID id = 0;
+		TrustEntry trust {};
 	};
 
 	class Families
@@ -40,6 +42,8 @@ namespace data
 		Families ();
 		~Families ();
 		void LoadCertificates ();
+		/// Copy the last load result under the family registry lock.
+		TrustInventory GetTrustInventory () const;
 		bool VerifyFamily (const std::string & family, const IdentHash & ident, std::string_view signature,
 			const char * key = nullptr) const;
 		FamilyID GetFamilyID (const std::string & family) const;
@@ -49,6 +53,7 @@ namespace data
 
 	private:
 		mutable std::shared_mutex m_SigningKeysMutex;
+		TrustInventory m_Trust;
 		std::map<std::string, FamilySigningKey> m_SigningKeys; // family -> verification key and id
 	};
 

@@ -72,7 +72,7 @@ enum RouterControlOp {
     private static boolean review(String line) {
         return line.length() <= 512 && switch (line) {
             case "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
-                    "NETWORK-POLICY" -> true;
+                    "NETWORK-POLICY", "TRUST" -> true;
             default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
                     || line.matches("ADDRESS-CHOICES [A-Za-z0-9_.-]{1,255}")
                     || line.matches("ADMIN ADDRESS-(APPROVE|REJECT) [0-9a-f]{32}")

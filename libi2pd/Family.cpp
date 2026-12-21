@@ -104,9 +104,16 @@ namespace data
 			return;
 		}
 
-		FamilySigningKey entry { std::move (pkey), static_cast<FamilyID> (m_SigningKeys.size () + 1) };
+		FamilySigningKey entry { std::move (pkey), static_cast<FamilyID> (m_SigningKeys.size () + 1),
+			TrustEntry::Observe (cert.get ()) };
 		if (!m_SigningKeys.emplace (family, std::move (entry)).second)
 			LogPrint (eLogError, "Family: Duplicated family name ", family);
+	}
+
+	TrustInventory Families::GetTrustInventory () const
+	{
+		std::shared_lock lock (m_SigningKeysMutex);
+		return m_Trust;
 	}
 
 	void Families::LoadCertificates ()
@@ -116,6 +123,9 @@ namespace data
 
 		std::vector<std::string> files;
 		const auto previousCount = m_SigningKeys.size ();
+		m_Trust.attempted = true;
+		m_Trust.complete = false;
+		m_Trust.rejected = 0;
 
 		if (!i2p::fs::ReadDir (certDir, files))
 		{
@@ -130,8 +140,15 @@ namespace data
 				LogPrint (eLogWarning, "Family: ignoring file ", file);
 				continue;
 			}
+			const auto count = m_SigningKeys.size ();
 			LoadCertificate (file);
+			if (count == m_SigningKeys.size ()) ++m_Trust.rejected;
 		}
+		TrustInventory trust;
+		trust.attempted = trust.complete = true;
+		trust.rejected = m_Trust.rejected;
+		for (const auto & item : m_SigningKeys) trust.Add (item.second.trust);
+		m_Trust = std::move (trust);
 		LogPrint (eLogInfo, "Family: ", m_SigningKeys.size () - previousCount, " new signing identities loaded; ",
 			m_SigningKeys.size (), " retained");
 	}

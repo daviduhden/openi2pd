@@ -1633,7 +1633,10 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 		{
 		case Type::NetworkPolicy:
 		case Type::AdminNetworkPolicy:
-		case Type::AdminPeerTest:
+		case Type::AdminPeerTest: break;
+		case Type::Trust:
+			if (parsed->limit) return NewStringChecked (env, "");
+			break;
 		case Type::AddressPending:
 		case Type::AddressChoices:
 		case Type::AdminAddressReview:

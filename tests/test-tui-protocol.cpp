@@ -151,6 +151,12 @@ static void TestRequests ()
 	assert (clampedConnections.has_value ());
 	assert (clampedConnections->limit == MAX_CONNECTION_RECORDS_PER_REQUEST);
 
+	auto summary = ParseRequest ("I2PDTUI/1 TRUST");
+	assert (summary && summary->type == RequestType::Trust && !summary->limit);
+	auto trustPage = ParseRequest ("I2PDTUI/1 TRUST 1020");
+	assert (trustPage && trustPage->pageOffset == 1020 && trustPage->limit == 6);
+	assert (!ParseRequest ("I2PDTUI/1 TRUST 1024"));
+	assert (!ParseRequest ("I2PDTUI/1 TRUST 0 file"));
 	auto netdb = ParseRequest ("I2PDTUI/1 NETDB");
 	assert (netdb.has_value ());
 	assert (netdb->type == RequestType::NetDb);

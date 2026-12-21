@@ -204,6 +204,7 @@ namespace tui
 		AdminAddressSubRemove,
 		AddressBook,
 		AddressBookBlocked,
+		Trust,
 		AddressPending,
 		AddressChoices,
 		AdminAddressReview,
@@ -614,6 +615,18 @@ namespace tui
 			auto trailing = detail::RejectTrailing (rest);
 			if (trailing) return i2p::unexpected (*trailing);
 			request.type = RequestType::Config;
+		}
+		else if (command == "TRUST")
+		{
+			request.type = RequestType::Trust;
+			if (!rest.empty ())
+			{
+				auto offset = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!offset || *offset >= 1024)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid trust offset" });
+				request.pageOffset = static_cast<uint32_t> (*offset);
+				request.limit = 6;
+			}
 		}
 		else if (command == "ADDRESS-PENDING")
 			request.type = RequestType::AddressPending;

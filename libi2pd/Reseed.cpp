@@ -1159,6 +1159,8 @@ namespace data
 	size_t Reseeder::LoadCertificates ()
 	{
 		m_SigningKeys.clear ();
+		m_Trust = {};
+		m_Trust.attempted = true;
 		m_Revocations.clear ();
 		SigningKeys loaded;
 		const auto root = std::filesystem::path (i2p::fs::GetCertsDir ()) / "reseed";
@@ -1174,6 +1176,7 @@ namespace data
 				|| dir->file_size (ec) > 256 * 1024 || ec) return 0;
 			if (file.ends_with (".crt"))
 			{
+				++m_Trust.rejected;
 				LoadCertificate (file, loaded);
 				continue;
 			}
@@ -1196,10 +1199,17 @@ namespace data
 				X509_REVOKED * entry = nullptr;
 				if (X509_NAME_cmp (X509_CRL_get_issuer (list.get ()), X509_get_issuer_name (cert)) == 0
 					&& X509_CRL_get0_by_serial (list.get (), &entry, X509_get_serialNumber (cert)) != 0)
+				{
+					++m_Trust.revoked;
 					return true;
+				}
 			}
 			return false;
 		});
+		for (const auto & item : loaded)
+			m_Trust.Add (TrustEntry::Observe (item.second.certificate.get ()));
+		m_Trust.rejected -= loaded.size ();
+		m_Trust.complete = true;
 		m_SigningKeys.swap (loaded);
 		LogPrint (eLogInfo, "Reseed: ", m_SigningKeys.size (), " signing identities loaded");
 		return m_SigningKeys.size ();

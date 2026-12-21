@@ -69,11 +69,34 @@ public class AboutFragment extends Fragment {
                 isDebuggable(context) ? R.string.about_build_debug : R.string.about_build_release);
         dataDirectory.setText(dataDirectory(context));
         license.setText(R.string.about_license_summary);
+        var model = new androidx.lifecycle.ViewModelProvider(requireActivity())
+                .get(RouterViewModel.class);
+        TextView trust = view.findViewById(R.id.text_trust);
+        model.getServiceConnected().observe(getViewLifecycleOwner(), connected -> {
+            trust.setText(R.string.value_unknown);
+            if (!Boolean.TRUE.equals(connected)) return;
+            model.addressReview("TRUST", raw -> {
+                if (!isAdded() || getView() != view) return;
+                trust.setText(trustLine(R.string.about_family, raw, "family") + "\n"
+                        + trustLine(R.string.about_reseed, raw, "reseed"));
+            });
+        });
 
         view.findViewById(R.id.button_open_repository)
                 .setOnClickListener(ignored -> openUrl(getString(R.string.repository_url)));
         view.findViewById(R.id.button_open_license)
                 .setOnClickListener(ignored -> openUrl(getString(R.string.license_url)));
+    }
+
+    @NonNull
+    private String trustLine(int purpose, String raw, String prefix) {
+        var summary = TrustSummary.parse(raw, prefix);
+        String status = summary == null ? getString(R.string.value_unknown)
+                : !summary.attempted() ? getString(R.string.about_trust_unloaded)
+                : getString(R.string.about_trust_counts, summary.loaded(), summary.rejected(),
+                        summary.revoked(), summary.warnings())
+                        + (summary.complete() ? "" : " " + getString(R.string.about_trust_failed));
+        return getString(purpose) + " · " + status;
     }
 
     @NonNull

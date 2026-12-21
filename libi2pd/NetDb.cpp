@@ -1251,6 +1251,12 @@ namespace data
 		return StartReseedLocked ();
 	}
 
+	TrustInventory NetDb::GetReseedTrust () const
+	{
+		std::lock_guard lock (m_ReseedStateMutex);
+		return m_ReseedTrust;
+	}
+
 	ReseedState NetDb::GetReseedState () const
 	{
 		// The job only publishes through m_ReseedStateMutex under this short
@@ -1304,6 +1310,7 @@ namespace data
 			{
 				std::lock_guard<std::mutex> state (m_ReseedStateMutex);
 				m_ReseedState.phase = ReseedPhase::Running;
+				m_ReseedTrust = {};
 				m_ReseedState.enabled = true;
 				++m_ReseedState.attempts;
 				m_ReseedState.lastAttemptMs = i2p::util::GetMillisecondsSinceEpoch ();
@@ -1336,6 +1343,10 @@ namespace data
 			try
 			{
 				reseeder->LoadCertificates (); // certificates are required for SU3 verification
+				{
+					std::lock_guard lock (m_ReseedStateMutex);
+					m_ReseedTrust = reseeder->GetTrustInventory ();
+				}
 				result = reseeder->Bootstrap (token);
 			}
 			catch (const std::exception &)

@@ -29,6 +29,7 @@
 #include "FS.h"
 #include "Modern.h"
 #include "Reseed.h"
+#include "Family.h"
 
 namespace
 {
@@ -46,12 +47,17 @@ void TestCertificateReload (const std::filesystem::path & directory)
 		invalid << "not a certificate";
 	}
 	i2p::data::Reseeder reseeder;
+	assert (!reseeder.GetTrustInventory ().attempted);
 	assert (reseeder.LoadCertificates () == 1); // malformed files do not count
+	const auto inventory = reseeder.GetTrustInventory ();
+	assert (inventory.complete && inventory.loaded == 1 && inventory.rejected == 1);
+	assert (inventory.entries.size () == 1 && inventory.entries.front ().fingerprint.size () == 64);
 	{
 		std::ofstream invalid (signers / "revoked.crl");
 		invalid << "unreadable list";
 	}
 	assert (reseeder.LoadCertificates () == 0);
+	assert (!reseeder.GetTrustInventory ().complete && !reseeder.GetTrustInventory ().loaded);
 	std::filesystem::remove (signers / "revoked.crl");
 	std::filesystem::copy_file (I2PD_TEST_RESEED_CERT, signers / "duplicate.crt");
 	assert (reseeder.LoadCertificates () == 1); // one signer, two public certificates
@@ -126,11 +132,25 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, issuer, -1, -1, 0) == 1);
 	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
 	assert (X509_sign (cert.get (), key.get (), md) > 0);
+	const auto observed = i2p::data::TrustEntry::Observe (cert.get ());
+	assert (observed.current && observed.expiresSoon && observed.fingerprint.size () == 64);
+	const auto now = std::time (nullptr);
+	assert (!i2p::data::TrustEntry::Observe (cert.get (), now - 86400).current);
+	assert (!i2p::data::TrustEntry::Observe (cert.get (), now + 86400).current);
 	{
 		const auto path = (root / "reseed" / "fixture.crt").string ();
 		std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.c_str (), "w"), BIO_free);
 		assert (file && PEM_write_bio_X509 (file.get (), cert.get ()) == 1);
 	}
+	std::filesystem::create_directories (root / "family");
+	std::filesystem::copy_file (root / "reseed" / "fixture.crt", root / "family" / "fixture.crt",
+		std::filesystem::copy_options::overwrite_existing);
+	i2p::data::Families families;
+	families.LoadCertificates ();
+	const auto familyTrust = families.GetTrustInventory ();
+	assert (familyTrust.complete);
+	assert (familyTrust.loaded == (curve == NID_X9_62_prime256v1 ? 1u : 0u));
+	assert (familyTrust.loaded + familyTrust.rejected == 1);
 	auto bytes = HeaderPrefix ();
 	AppendBe16 (bytes, 0);
 	AppendBe16 (bytes, type);
