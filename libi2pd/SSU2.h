@@ -180,9 +180,13 @@ namespace transport
 		bool AddRequestedPeerTest (uint32_t nonce, std::shared_ptr<SSU2PeerTestSession> session, uint64_t ts);
 		std::shared_ptr<SSU2PeerTestSession> GetRequestedPeerTest (uint32_t nonce);
 
-		void Send (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
+		/// Borrow buffers through the synchronous send. Return false on
+		/// budget rejection, missing socket or a failed datagram write.
+		bool Send (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
 			const boost::asio::ip::udp::endpoint & to);
-		void Send (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
+		/// Borrow buffers through the synchronous send. Return false on
+		/// budget rejection, missing socket or a failed datagram write.
+		bool Send (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
 			const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to);
 
 		bool CreateSession (std::shared_ptr<const i2p::data::RouterInfo> router,
@@ -289,7 +293,7 @@ namespace transport
 		void EvictIncomingToken (uint64_t now);
 		void EvictOutgoingToken (uint64_t now);
 
-		void SendThroughProxy (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
+		bool SendThroughProxy (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
 			const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to);
 		void ProcessNextPacketFromProxy (uint8_t * buf, size_t len);
 		struct ProxyAttempt

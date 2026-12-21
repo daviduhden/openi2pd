@@ -451,8 +451,8 @@ namespace transport
 		memset (n, 0, 12);
 		GetServer ().ChaCha20 (h + 16, 16, addr->i, n, h + 16);
 		// send
-		GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, GetRemoteEndpoint ());
-		UpdateNumSentBytes (payloadSize + 32);
+		if (GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, GetRemoteEndpoint ()))
+			UpdateNumSentBytes (payloadSize + 32);
 	}
 
 	void SSU2PeerTestSession::SendPeerTest (uint8_t msg, const uint8_t * signedData, size_t signedDataLen, bool delayed)
@@ -587,8 +587,8 @@ namespace transport
 		memset (n, 0, 12);
 		GetServer ().ChaCha20 (h + 16, 16, addr->i, n, h + 16);
 		// send
-		GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, ep);
-		UpdateNumSentBytes (payloadSize + 32);
+		if (GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, ep))
+			UpdateNumSentBytes (payloadSize + 32);
 	}
 
 	void SSU2HolePunchSession::SendHolePunch (const uint8_t * relayResponseBlock, size_t relayResponseBlockLen)

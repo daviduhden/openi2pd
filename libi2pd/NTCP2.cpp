@@ -779,6 +779,8 @@ namespace transport
 		, m_Socket (m_Server.GetService ())
 		, m_ReadTimer (m_Server.GetService ())
 		, m_InitialReadTimer (m_Server.GetService ())
+		, m_InBudgetTimer (m_Server.GetService ())
+		, m_OutBudgetTimer (m_Server.GetService ())
 		, m_IsEstablished (false)
 		, m_IsTerminated (false)
 		, m_IsClockSkew (false)
@@ -856,6 +858,8 @@ namespace transport
 			// not outlive the session; the handlers are idempotent but the timer
 			// keeps a shared reference to this session.
 			m_FailureDrain.Reset ();
+			m_InBudgetTimer.cancel ();
+			m_OutBudgetTimer.cancel ();
 			m_ReadTimer.cancel ();
 			boost::system::error_code ec;
 			m_Socket.shutdown (boost::asio::ip::tcp::socket::shutdown_both, ec);
@@ -1708,6 +1712,55 @@ namespace transport
 		return !ec && available > 0;
 	}
 
+	// Preserve cipher order by keeping one operation per direction
+	// outstanding. A waiting write owns the already encrypted frame.
+	// Charge at dispatch so delayed timer wakes cannot combine bursts.
+	template <typename Start>
+	bool NTCP2Session::WithBudget (
+		bool inbound, size_t bytes, bool control, Start start, std::shared_ptr<const BandwidthRequest> ticket)
+	{
+		if (IsTerminated ()) return false;
+		try
+		{
+			// A waiting write may overlap the start of an AEAD drain.
+			// Never write or shorten the drain while it is active.
+			const auto result = !inbound && m_FailureDrain.IsDraining ()
+				? TransportBudget::Result::Wait
+				: transports.Budget (inbound).Stream (bytes, control, ticket);
+			if (result == TransportBudget::Result::Granted)
+			{
+				start (*this);
+				return true;
+			}
+			if (result == TransportBudget::Result::Wait)
+			{
+				auto & timer = inbound ? m_InBudgetTimer : m_OutBudgetTimer;
+				timer.expires_after (std::chrono::milliseconds (25));
+				timer.async_wait (
+					[weak = weak_from_this (), inbound, bytes, control, start = std::move (start),
+						ticket = std::move (ticket)] (const boost::system::error_code & ec) mutable
+					{
+						if (auto self = weak.lock (); self && !self->IsTerminated ())
+						{
+							if (ec)
+								self->Terminate ();
+							else
+								self->WithBudget (inbound, bytes, control, std::move (start), std::move (ticket));
+						}
+					});
+				return true;
+			}
+		}
+		catch (...)
+		{
+			// Continuing after setup failure would skip a frame.
+			Terminate ();
+			throw;
+		}
+		Terminate ();
+		return false;
+	}
+
 	void NTCP2Session::ReceiveLength ()
 	{
 		if (IsTerminated ()) return;
@@ -1748,7 +1801,9 @@ namespace transport
 				CreateNextReceivedBuffer (m_NextReceivedLen);
 				// Even buffered bodies use the asynchronous path, which owns
 				// the read deadline and cannot block this service thread.
-				Receive ();
+				m_IsReceiving = true;
+				WithBudget (true, size_t (m_NextReceivedLen) + 2, m_NextReceivedLen <= 126,
+					[] (NTCP2Session & session) { session.Receive (); });
 			}
 			else
 			{
@@ -2180,10 +2235,15 @@ namespace transport
 		// it outlives the write
 		m_IsSending = true;
 		std::unique_ptr<uint8_t[]> sendBuffer = std::move (m_NextSendBuffer);
-		boost::asio::async_write (m_Socket, bufs, boost::asio::transfer_all (),
-			[s = shared_from_this (), msgs = std::move (msgs), sendBuffer = std::move (sendBuffer)] (
-				const boost::system::error_code & ecode, std::size_t bytes_transferred) mutable
-			{ s->HandleI2NPMsgsSent (ecode, bytes_transferred, std::move (msgs), std::move (sendBuffer)); });
+		WithBudget (false, totalLen + 18, false,
+			[bufs = std::move (bufs), msgs = std::move (msgs), sendBuffer = std::move (sendBuffer)] (
+				NTCP2Session & session) mutable
+			{
+				boost::asio::async_write (session.m_Socket, bufs, boost::asio::transfer_all (),
+					[s = session.shared_from_this (), msgs = std::move (msgs), sendBuffer = std::move (sendBuffer)] (
+						const boost::system::error_code & ecode, std::size_t bytes_transferred) mutable
+					{ s->HandleI2NPMsgsSent (ecode, bytes_transferred, std::move (msgs), std::move (sendBuffer)); });
+			});
 	}
 
 	void NTCP2Session::HandleI2NPMsgsSent (const boost::system::error_code & ecode, std::size_t bytes_transferred,
@@ -2243,11 +2303,14 @@ namespace transport
 		// Build the buffer view before moving its owner into the completion
 		// handler; argument evaluation order is otherwise unspecified.
 		auto writeBuffer = boost::asio::buffer (sendBuffer.get (), payloadLen + 16 + 2);
-		boost::asio::async_write (m_Socket, writeBuffer, boost::asio::transfer_all (),
-			[s = shared_from_this (), sendBuffer = std::move (sendBuffer)] (
-				const boost::system::error_code & ecode, std::size_t bytes_transferred) mutable
-			{ s->HandleNextFrameSent (ecode, bytes_transferred, std::move (sendBuffer)); });
-		return true;
+		return WithBudget (false, payloadLen + 18, true,
+			[writeBuffer, sendBuffer = std::move (sendBuffer)] (NTCP2Session & session) mutable
+			{
+				boost::asio::async_write (session.m_Socket, writeBuffer, boost::asio::transfer_all (),
+					[s = session.shared_from_this (), sendBuffer = std::move (sendBuffer)] (
+						const boost::system::error_code & ecode, std::size_t bytes_transferred) mutable
+					{ s->HandleNextFrameSent (ecode, bytes_transferred, std::move (sendBuffer)); });
+			});
 	}
 
 	void NTCP2Session::HandleNextFrameSent (const boost::system::error_code & ecode, std::size_t bytes_transferred,

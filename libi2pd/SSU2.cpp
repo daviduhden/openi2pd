@@ -1050,6 +1050,7 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: Oversized packet ", len);
 			return;
 		}
+		if (!transports.Budget (true).Datagram (len)) return;
 		// All SSU2 state (m_Sessions, m_LastSession,
 		// m_PendingOutgoingSessions) is owned by the SSU2 service thread;
 		// this function runs only there. The connection ID is demultiplexed
@@ -1172,13 +1173,13 @@ namespace transport
 		}
 	}
 
-	void SSU2Server::Send (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
+	bool SSU2Server::Send (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
 		const boost::asio::ip::udp::endpoint & to)
 	{
+		if (!transports.Budget (false).Datagram (headerLen + payloadLen)) return false;
 		if (m_IsThroughProxy)
 		{
-			SendThroughProxy (header, headerLen, nullptr, 0, payload, payloadLen, to);
-			return;
+			return SendThroughProxy (header, headerLen, nullptr, 0, payload, payloadLen, to);
 		}
 
 		std::vector<boost::asio::const_buffer> bufs { boost::asio::buffer (header, headerLen),
@@ -1189,12 +1190,12 @@ namespace transport
 			std::lock_guard socketLock (m_SocketMutex);
 			if (to.address ().is_v6 ())
 			{
-				if (!m_SocketV6.is_open ()) return;
+				if (!m_SocketV6.is_open ()) return false;
 				m_SocketV6.send_to (bufs, to, 0, ec);
 			}
 			else
 			{
-				if (!m_SocketV4.is_open ()) return;
+				if (!m_SocketV4.is_open ()) return false;
 				m_SocketV4.send_to (bufs, to, 0, ec);
 			}
 		}
@@ -1206,15 +1207,16 @@ namespace transport
 			LogPrint (ec == boost::asio::error::would_block ? eLogInfo : eLogError,
 				"SSU2: Send exception: ", ec.message (), " to ", to);
 		}
+		return !ec;
 	}
 
-	void SSU2Server::Send (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
+	bool SSU2Server::Send (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
 		const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
 	{
+		if (!transports.Budget (false).Datagram (headerLen + headerXLen + payloadLen)) return false;
 		if (m_IsThroughProxy)
 		{
-			SendThroughProxy (header, headerLen, headerX, headerXLen, payload, payloadLen, to);
-			return;
+			return SendThroughProxy (header, headerLen, headerX, headerXLen, payload, payloadLen, to);
 		}
 
 		std::vector<boost::asio::const_buffer> bufs { boost::asio::buffer (header, headerLen),
@@ -1225,12 +1227,12 @@ namespace transport
 			std::lock_guard socketLock (m_SocketMutex);
 			if (to.address ().is_v6 ())
 			{
-				if (!m_SocketV6.is_open ()) return;
+				if (!m_SocketV6.is_open ()) return false;
 				m_SocketV6.send_to (bufs, to, 0, ec);
 			}
 			else
 			{
-				if (!m_SocketV4.is_open ()) return;
+				if (!m_SocketV4.is_open ()) return false;
 				m_SocketV4.send_to (bufs, to, 0, ec);
 			}
 		}
@@ -1242,6 +1244,7 @@ namespace transport
 			LogPrint (ec == boost::asio::error::would_block ? eLogInfo : eLogError,
 				"SSU2: Send exception: ", ec.message (), " to ", to);
 		}
+		return !ec;
 	}
 
 	bool SSU2Server::CheckPendingOutgoingSession (const boost::asio::ip::udp::endpoint & ep, bool peerTest)
@@ -2031,13 +2034,13 @@ namespace transport
 #endif
 	}
 
-	void SSU2Server::SendThroughProxy (const uint8_t * header, size_t headerLen, const uint8_t * headerX,
+	bool SSU2Server::SendThroughProxy (const uint8_t * header, size_t headerLen, const uint8_t * headerX,
 		size_t headerXLen, const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
 	{
 		boost::asio::ip::udp::endpoint relay;
 		{
 			std::lock_guard<std::mutex> l (m_ProxyRelayEndpointMutex);
-			if (!m_ProxyRelayEndpoint) return;
+			if (!m_ProxyRelayEndpoint) return false;
 			relay = *m_ProxyRelayEndpoint;
 		}
 		// Build the SOCKS5 UDP header locally. Each control attempt
@@ -2069,13 +2072,14 @@ namespace transport
 		boost::system::error_code ec;
 		{
 			std::lock_guard socketLock (m_SocketMutex);
-			if (!m_SocketV4.is_open ()) return;
+			if (!m_SocketV4.is_open ()) return false;
 			m_SocketV4.send_to (bufs, relay, 0, ec);
 		} // The SOCKS UDP relay currently uses IPv4.
 		if (!ec)
 			i2p::transport::transports.UpdateSentBytes (headerLen + headerXLen + payloadLen);
 		else
 			LogPrint (eLogError, "SSU2: Send exception: ", ec.message (), " to ", to);
+		return !ec;
 	}
 
 	void SSU2Server::ProcessNextPacketFromProxy (uint8_t * buf, size_t len)

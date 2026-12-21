@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Charge transport bytes at dispatch, including each retransmission,
+  before SOCKS encapsulation. NTCP2 must hold the encrypted frame and
+  its owners across pacing waits, preserve FIFO and the AEAD drain,
+  and close on exhausted wait authority. SSU2 admission is lossy.
+  Check the split burst, abandoned tickets and stale generations in
+  `test-transports-prestart-send` when changing the directional budget.
+
 - SSU2 data-phase MTU sampling uses original packets from the current
   validated path only. Freeze sampling during a challenge. Reset the
   packet-number boundary on migration, retain the previous controller

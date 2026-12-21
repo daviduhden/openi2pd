@@ -88,11 +88,27 @@ netdb.correctfloodfill                 | Opt in to sending a local non-floodfill
 netdb.adaptiveadmission                | Opt in to probabilistic admission for unsolicited RouterInfo publications older than ten minutes above 75% occupancy (default: false). Keeps the hard cap. Updates, lookup replies and reseed bypass the probability check.
 bandwidth                              | Bandwidth limit: integer (kilobytes per second), letters: L (32), O (256), P (2048), X (unlimited), or integer with unit (b, kb, mb, gb), e.g., 100mb = 1000000 kb/s
 share                                  | Max % of bandwidth limit for transit. 0-100 (default: 100)
+transport.inboundkib                   | Received NTCP2 frames and SSU2 datagrams admitted per second in KiB. Zero disables pacing (default), capped at 1048576.
+transport.outboundkib                  | Outgoing transport budget in KiB/s. Same range and default as inbound.
+transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
 family                                 | Name of a family, router belongs to
 netid                                  | Network ID, router belongs to. Main I2P is 2.
 stan                                   | For places with limited connectivity (default: false)
 
 #### Notes
+
+The optional transport budgets apply independently of `bandwidth` and
+`share`. They count NTCP2 data-phase frames and SSU2 datagrams before
+SOCKS encapsulation, including retransmissions. TCP handshakes, failure
+drains and network headers are outside the budget. Limiting admission
+cannot prevent incoming traffic from reaching the network interface.
+
+Each direction reserves one eighth for each transport and one sixteenth
+for control frames or small packets. Unused reservations can reduce the
+effective rate. TCP bulk frames wait in arrival order, with up to 1024
+waiters per direction and a ten-second deadline. Exceeding either limit
+closes the affected session. Excess UDP packets are dropped. Very low
+rates can cause retransmissions, connection failures and tunnel expiry.
 
 `datadir` is only effective as a command-line argument: the data directory is
 resolved before `i2pd.conf` is parsed. `service` is read from the configuration

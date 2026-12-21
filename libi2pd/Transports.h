@@ -15,6 +15,10 @@
 #ifndef TRANSPORTS_H__
 #define TRANSPORTS_H__
 
+#include <algorithm>
+#include <chrono>
+#include <cstdint>
+#include <deque>
 #include <thread>
 #include <stop_token>
 #include <mutex>
@@ -47,6 +51,155 @@ namespace i2p
 {
 namespace transport
 {
+	/// A queued TCP operation owns its ticket until admission or
+	/// cancellation. An expired weak ticket cannot block later work.
+	struct BandwidthRequest
+	{
+		std::chrono::steady_clock::time_point deadline;
+		uint64_t generation;
+	};
+
+	/// Thread-safe budget shared by the TCP and UDP services for one
+	/// direction. All charges are transport bytes before proxy wrapping.
+	class TransportBudget
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		using Ticket = std::shared_ptr<const BandwidthRequest>;
+		enum class Result
+		{
+			Granted,
+			Wait,
+			Refused
+		};
+		struct Stats
+		{
+			uint32_t rateKiB = 0, burstKiB = 0;
+			uint64_t waits = 0, refused = 0;
+		};
+
+		/// Reset before starting either server. Old tickets are revoked.
+		void Reset (uint32_t rateKiB, uint32_t burstKiB, Clock::time_point now = Clock::now ())
+		{
+			std::lock_guard lock (m_Mutex);
+			m_Stats = { std::min (rateKiB, 1048576u), std::clamp (burstKiB, 128u, 65536u) };
+			m_Last = now;
+			m_Queue.clear ();
+			++m_Generation;
+			Refill (100000000);
+		}
+
+		/// Datagram admission never waits. Small datagrams may use
+		/// spare control credit without trusting an encrypted type.
+		bool Datagram (size_t bytes, Clock::time_point now = Clock::now ())
+		{
+			std::lock_guard lock (m_Mutex);
+			Trim (now);
+			if (Charge (bytes, false, bytes <= 128, now, m_Queue.empty ())) return true;
+			++m_Stats.refused;
+			return false;
+		}
+
+		/// Retry with the same ticket and operation on Wait. A caller
+		/// may abandon a ticket at any time by releasing it.
+		Result Stream (size_t bytes, bool control, Ticket & ticket, Clock::time_point now = Clock::now ())
+		{
+			std::lock_guard lock (m_Mutex);
+			Trim (now);
+			const bool first = ticket && !m_Queue.empty () && m_Queue.front ().lock () == ticket;
+			if (ticket && (ticket->deadline <= now || ticket->generation != m_Generation || m_Queue.empty ()))
+				return Refuse (ticket);
+			if ((first || m_Queue.empty () || (control && !ticket))
+				&& Charge (bytes, true, control, now, first || m_Queue.empty ()))
+			{
+				if (first) m_Queue.pop_front ();
+				ticket.reset ();
+				return Result::Granted;
+			}
+			if (!ticket)
+			{
+				if (m_Queue.size () >= 1024) return Refuse (ticket);
+				ticket = std::make_shared<BandwidthRequest> (
+					BandwidthRequest { now + std::chrono::seconds (10), m_Generation });
+				m_Queue.emplace_back (ticket);
+				++m_Stats.waits;
+			}
+			return Result::Wait;
+		}
+
+		/// Return aggregate counters for this run, without peer data.
+		Stats Snapshot () const
+		{
+			std::lock_guard lock (m_Mutex);
+			return m_Stats;
+		}
+
+	private:
+		void Trim (Clock::time_point now)
+		{
+			while (!m_Queue.empty ())
+			{
+				auto head = m_Queue.front ().lock ();
+				if (head && head->deadline > now) break;
+				m_Queue.pop_front ();
+			}
+		}
+
+		Result Refuse (Ticket & ticket)
+		{
+			ticket.reset ();
+			++m_Stats.refused;
+			return Result::Refused;
+		}
+
+		// In milli-bytes, assign 1/16 to control, 2/16 to each
+		// transport and the remainder to shared traffic. No pool can
+		// spend another transport's guarantee.
+		void Refill (uint64_t elapsed)
+		{
+			const uint64_t burst = uint64_t (m_Stats.burstKiB) * 64000;
+			const uint64_t credit = elapsed * m_Stats.rateKiB * 64;
+			m_Control = std::min (burst, m_Control + credit);
+			m_TCP = std::min (burst * 2, m_TCP + credit * 2);
+			m_UDP = std::min (burst * 2, m_UDP + credit * 2);
+			m_Shared = std::min (burst * 11, m_Shared + credit * 11);
+		}
+
+		bool Charge (size_t bytes, bool tcp, bool control, Clock::time_point now, bool share)
+		{
+			if (!m_Stats.rateKiB) return true;
+			if (bytes > 65537) return false;
+			const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds> (now - m_Last);
+			if (elapsed.count () > 0)
+			{
+				m_Last += elapsed;
+				Refill (static_cast<uint64_t> (std::min<int64_t> (elapsed.count (), 100000000)));
+			}
+			auto & reserved = tcp ? m_TCP : m_UDP;
+			uint64_t need = bytes * 1000;
+			// While the FIFO head accumulates a complete frame,
+			// bypasses may use only their own reserved credit.
+			if (need > (share || !tcp ? reserved : 0) + (share ? m_Shared : 0) + (control ? m_Control : 0))
+				return false;
+			const auto take = [&need] (uint64_t & pool)
+			{
+				const auto used = std::min (pool, need);
+				need -= used;
+				pool -= used;
+			};
+			if (control) take (m_Control);
+			take (reserved);
+			take (m_Shared);
+			return true;
+		}
+
+		mutable std::mutex m_Mutex;
+		Stats m_Stats;
+		std::deque<std::weak_ptr<const BandwidthRequest>> m_Queue;
+		Clock::time_point m_Last { };
+		uint64_t m_Generation = 0;
+		uint64_t m_TCP = 0, m_UDP = 0, m_Control = 0, m_Shared = 0;
+	};
 	/// Bounded pool of pre-generated X25519 handshake key pairs.
 	///
 	/// Key generation is the slowest step of an outbound handshake, so a
@@ -305,6 +458,8 @@ namespace transport
 		uint64_t GetTotalSentBytes () const { return m_TotalSentBytes; };
 		/// Aggregate history remains owned by this transport manager.
 		const TrafficHistory & GetHistory () const { return m_History; }
+		/// Borrow a directional budget owned by the transport manager.
+		TransportBudget & Budget (bool inbound) { return inbound ? m_InBudget : m_OutBudget; }
 		uint64_t GetTotalReceivedBytes () const { return m_TotalReceivedBytes; };
 		uint64_t GetTotalTransitTransmittedBytes () const { return m_TotalTransitTransmittedBytes; }
 		void UpdateTotalTransitTransmittedBytes (uint32_t add) { m_TotalTransitTransmittedBytes += add; };
@@ -423,6 +578,7 @@ namespace transport
 
 		TrafficSample m_TrafficSamples[TRAFFIC_SAMPLE_COUNT];
 		TrafficHistory m_History;
+		TransportBudget m_InBudget, m_OutBudget;
 		int m_TrafficSamplePtr;
 
 		// Bandwidth per second

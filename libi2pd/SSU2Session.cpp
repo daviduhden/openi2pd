@@ -2709,10 +2709,12 @@ namespace transport
 		}
 		header.ll[0] ^= CreateHeaderMask (m_Address->i, payload + (len - 8));
 		header.ll[1] ^= CreateHeaderMask (m_KeyDataSend + 32, payload + (len + 4));
-		m_Server.Send (header.buf, 16, payload, len + 16, m_RemoteEndpoint);
+		const bool sent = m_Server.Send (header.buf, 16, payload, len + 16, m_RemoteEndpoint);
 		if (packetNum) *packetNum = m_SendPacketNum;
 		m_SendPacketNum++;
-		UpdateNumSentBytes (len + 32);
+		// Treat local UDP loss like network loss for reliable data.
+		// Never reuse a packet number after sealing the payload.
+		if (sent) UpdateNumSentBytes (len + 32);
 		return true;
 	}
 

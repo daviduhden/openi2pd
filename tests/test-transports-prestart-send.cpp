@@ -26,6 +26,7 @@
 #include <list>
 #include <memory>
 #include <thread>
+#include <array>
 
 #include "Identity.h"
 #include "I2NPProtocol.h"
@@ -34,6 +35,44 @@
 
 namespace
 {
+void CheckTransportBudget ()
+{
+	using Budget = i2p::transport::TransportBudget;
+	using Result = Budget::Result;
+	using namespace std::chrono_literals;
+	Budget budget;
+	Budget::Ticket first, second;
+	const Budget::Clock::time_point now { };
+	budget.Reset (128, 128, now);
+	// A full burst has 104 KiB for TCP, 16 KiB for UDP and
+	// 8 KiB for control when TCP drains all shared credit.
+	assert (budget.Stream (65537, false, first, now) == Result::Granted);
+	assert (budget.Stream (40 * 1024 - 1, false, first, now) == Result::Granted);
+	assert (budget.Stream (1024, false, first, now) == Result::Wait);
+	assert (budget.Stream (512, false, second, now) == Result::Wait);
+	for (int i = 0; i < 16; ++i) assert (budget.Datagram (1024, now));
+	assert (!budget.Datagram (1024, now));
+	for (int i = 0; i < 64; ++i) assert (budget.Datagram (128, now));
+	assert (!budget.Datagram (1, now - 1s));
+	assert (budget.Stream (512, false, second, now + 1s) == Result::Wait);
+	first.reset ();
+	assert (budget.Stream (512, false, second, now + 1s) == Result::Granted);
+	assert (!second);
+	assert (budget.Snapshot ().waits == 2 && budget.Snapshot ().refused == 2);
+
+	budget.Reset (1, 128, now);
+	assert (budget.Stream (65536, false, first, now) == Result::Granted);
+	assert (budget.Stream (40960, false, first, now) == Result::Granted);
+	std::array<Budget::Ticket, 1024> waiting;
+	for (auto & slot : waiting) assert (budget.Stream (65536, false, slot, now) == Result::Wait);
+	assert (budget.Stream (65536, false, first, now) == Result::Refused);
+	assert (budget.Stream (65536, false, waiting.front (), now + 10s) == Result::Refused);
+	budget.Reset (0, 0, now + 11s);
+	assert (budget.Stream (65536, false, waiting.back (), now + 11s) == Result::Refused);
+	assert (budget.Stream (65536, false, first, now + 11s) == Result::Granted);
+	assert (budget.Snapshot ().burstKiB == 128);
+}
+
 void CheckSubnetAccounting ()
 {
 	using namespace i2p::transport;
@@ -187,6 +226,7 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	CheckTransportBudget ();
 	using History = i2p::transport::TrafficHistory;
 	History history;
 	const History::Clock::time_point start {};

@@ -127,6 +127,9 @@ namespace config
 			"netdb.correctfloodfill", bool_switch ()->default_value (false), "Correct stale floodfill status") (
 			"bandwidth", value<std::string> ()->default_value (""),
 			"Transit traffic bandwidth limit: integer in KBps or letters: L (32), O (256), P (2048), X (>9000)") (
+			"transport.inboundkib", value<uint32_t> ()->default_value (0), "Receive budget in KiB/s (0 unlimited)") (
+			"transport.outboundkib", value<uint32_t> ()->default_value (0), "Send budget in KiB/s (0 unlimited)") (
+			"transport.burstkib", value<uint32_t> ()->default_value (256), "Burst per direction in KiB (128..65536)") (
 			"share", value<int> ()->default_value (100),
 			"Limit of transit traffic from max bandwidth in percents. (default: 100)") ("ntcp",
 			bool_switch ()->default_value (false),

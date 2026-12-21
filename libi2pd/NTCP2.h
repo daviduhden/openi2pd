@@ -42,6 +42,7 @@ namespace i2p
 {
 namespace transport
 {
+	struct BandwidthRequest;
 
 	constexpr size_t NTCP2_UNENCRYPTED_FRAME_MAX_SIZE = 65519;
 	constexpr size_t NTCP2_SEND_AFTER_FRAME_SIZE = 16386; // send frame when exceeds this size
@@ -488,6 +489,9 @@ namespace transport
 		void ReceiveLength ();
 		void HandleReceivedLength (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void Receive ();
+		template <typename Start>
+		bool WithBudget (bool inbound, size_t bytes, bool control, Start start,
+			std::shared_ptr<const BandwidthRequest> ticket = { });
 		void HandleReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void ProcessNextFrame (const uint8_t * frame, size_t len);
 
@@ -524,6 +528,7 @@ namespace transport
 		// Independent of data-phase deadlines; generation rejects an
 		// already-queued expiry after close/reuse of an accept session.
 		boost::asio::steady_timer m_InitialReadTimer;
+		boost::asio::steady_timer m_InBudgetTimer, m_OutBudgetTimer;
 		std::atomic<uint64_t> m_InitialReadGeneration { 0 };
 		boost::asio::ip::tcp::endpoint m_RemoteEndpoint;
 		std::atomic<bool> m_IsEstablished, m_IsTerminated;
