@@ -1000,11 +1000,29 @@ namespace client
 	/// enforce its format-specific payload limit before dispatch.
 	bool ParseSAMUDPFrame (std::string_view packet, SAMDatagramHeader & header, std::string_view & payload);
 
-	/// Apply UDP overrides atomically to the caller's defaults.
-	/// Invalid or repeated fields leave all three unchanged. Only
-	/// RAW may override the protocol selected by the session.
+	/// Per-session defaults. Copy before applying UDP overrides.
+	struct SAMDeliveryOptions
+	{
+		using Clock = i2p::datagram::DatagramDelivery::Clock;
+		uint64_t timeoutMillis = 0;
+		i2p::garlic::GarlicDeliveryOptions garlic {};
+
+		/// Apply normalized SAM session properties atomically.
+		bool ApplyDefaults (const i2p::util::Mapping & params);
+		/// Start one monotonic budget before destination lookup.
+		i2p::datagram::DatagramDelivery ForSend (Clock::time_point now = Clock::now ()) const;
+	};
+
+	/// Invalid or repeated fields leave all defaults unchanged.
+	/// Only RAW can override the session protocol.
 	bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
-		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol);
+		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol, SAMDeliveryOptions & delivery);
+	inline bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
+		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol)
+	{
+		SAMDeliveryOptions defaults;
+		return ResolveSAMDatagramOptions (options, raw, fromPort, toPort, protocol, defaults);
+	}
 
 	// Byte offset the former single-buffer parser preserved between reads
 	// for a DATAGRAM SEND/RAW SEND frame. The socket now keeps an explicit
@@ -1150,6 +1168,7 @@ namespace client
 		std::map<uint16_t, std::size_t> forwardAcceptors;
 		uint16_t FromPort = 0, ToPort = 0;
 		uint8_t Protocol = i2p::datagram::DATAGRAM_RAW_PROTOCOL;
+		SAMDeliveryOptions Delivery;
 		bool Header = false; // raw UDP forwarding: prepend PROTOCOL/FROM/TO
 
 		SAMSession (SAMBridge & parent, std::string_view name, SAMSessionType type);
@@ -1188,7 +1207,7 @@ namespace client
 		// connect does, then sends the payload. A b33 lookup is async, so the
 		// payload is copied.
 		void SendDatagram (std::string_view destination, const uint8_t * payload, size_t len, uint16_t fromPort,
-			uint16_t toPort, uint8_t protocol = 0);
+			uint16_t toPort, uint8_t protocol, i2p::datagram::DatagramDelivery delivery);
 	};
 
 	struct SAMSingleSession : public SAMSession

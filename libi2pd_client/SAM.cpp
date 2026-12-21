@@ -44,6 +44,7 @@
 #include "ClientContext.h"
 #include "util.h"
 #include "SAM.h"
+#include "I2CP.h"
 #include "Crypto.h"
 
 namespace i2p
@@ -385,8 +386,58 @@ namespace client
 		return true;
 	}
 
+	namespace
+	{
+		bool ApplyDelivery (const i2p::util::Mapping & params, bool udp, SAMDeliveryOptions & settings)
+		{
+			// Match SendMessageOptions.valToCode: round the first
+			// positive value up and subsequent values down.
+			auto parseTags = [&params] (std::string_view key, const auto & table, uint16_t & out)
+			{
+				if (!params.Contains (key)) return true;
+				uint32_t value = 0;
+				if (!ParseSAMNumber (params[key], value) || value > 0x7fffffffU) return false;
+				out = value ? table[1] : 0;
+				for (const auto count : table)
+					if (count <= value && count > out) out = count;
+				return true;
+			};
+			auto candidate = settings;
+			if (!parseTags (udp ? "SEND_TAGS" : "CRYPTO.TAGSTOSEND",
+					I2CPSendPolicy::TagCounts, candidate.garlic.tags) ||
+				!parseTags (udp ? "TAG_THRESHOLD" : "CRYPTO.LOWTAGTHRESHOLD",
+					I2CPSendPolicy::TagThresholds, candidate.garlic.threshold)) return false;
+			const auto timeout = udp ? "EXPIRES" : "CLIENTMESSAGETIMEOUT";
+			if (params.Contains (timeout))
+			{
+				uint32_t value = 0;
+				if (!ParseSAMNumber (params[timeout], value) || value > 0x7fffffffU) return false;
+				candidate.timeoutMillis = udp ? uint64_t (value) * 1000 : value;
+			}
+			const auto bundle = udp ? "SEND_LEASESET" : "SHOULDBUNDLEREPLYINFO";
+			if (params.Contains (bundle))
+			{
+				// Preserve an explicit session privacy restriction.
+				if (SAMCommandEquals (params[bundle], SAM_VALUE_FALSE)) candidate.garlic.bundleLeaseSet = false;
+				else if (!SAMCommandEquals (params[bundle], SAM_VALUE_TRUE)) return false;
+			}
+			settings = candidate;
+			return true;
+		}
+	}
+
+	bool SAMDeliveryOptions::ApplyDefaults (const i2p::util::Mapping & params)
+	{
+		return ApplyDelivery (params, false, *this);
+	}
+
+	i2p::datagram::DatagramDelivery SAMDeliveryOptions::ForSend (Clock::time_point now) const
+	{
+		return { I2CPSendPolicy::FromEpoch (timeoutMillis, 0, now).limit, garlic };
+	}
+
 	bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
-		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol)
+		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol, SAMDeliveryOptions & delivery)
 	{
 		if (options.empty ()) return true;
 		const auto parsed = ParseSAMParams (options);
@@ -396,7 +447,8 @@ namespace client
 		if (parsed.duplicate || parsed.malformedQuote ||
 			!ParseSAMPort (parsed.values, SAM_PARAM_FROM_PORT, from) ||
 			!ParseSAMPort (parsed.values, SAM_PARAM_TO_PORT, to) ||
-			!ParseSAMProtocol (parsed.values, SAM_PARAM_PROTOCOL, proto)) return false;
+			!ParseSAMProtocol (parsed.values, SAM_PARAM_PROTOCOL, proto) ||
+			!ApplyDelivery (parsed.values, true, delivery)) return false;
 		fromPort = from;
 		toPort = to;
 		if (raw) protocol = proto;
@@ -1585,7 +1637,8 @@ namespace client
 			return available;
 		}
 		session->SendDatagram (
-			params[SAM_PARAM_DESTINATION], (const uint8_t *)payload, size, fromPort, toPort, protocol);
+			params[SAM_PARAM_DESTINATION], (const uint8_t *)payload, size, fromPort, toPort, protocol,
+			session->Delivery.ForSend ());
 		return size;
 	}
 
@@ -1892,6 +1945,11 @@ namespace client
 			// STREAM subsessions route incoming connections by LISTEN_PORT;
 			// FROM_PORT remains the outgoing source port.
 			auto subsession = std::make_shared<SAMSubSession> (masterSession, id, type, listenPort, receiveProtocol);
+			if (type != SAMSessionType::eSAMSessionTypeStream && !subsession->Delivery.ApplyDefaults (params))
+			{
+				SendSubsessionError (id, "Invalid datagram delivery options");
+				return;
+			}
 			if (m_Owner.AddSession (subsession))
 			{
 				subsession->FromPort = fromPort;
@@ -2762,8 +2820,9 @@ namespace client
 	}
 
 	void SAMSession::SendDatagram (std::string_view destination, const uint8_t * payload, size_t len, uint16_t fromPort,
-		uint16_t toPort, uint8_t protocol)
+		uint16_t toPort, uint8_t protocol, i2p::datagram::DatagramDelivery delivery)
 	{
+		if (delivery.Expired ()) return;
 		const auto limit = DatagramSendLimit ();
 		if (!limit || len > limit || (!payload && len)) return;
 		auto localDest = GetLocalDestination ();
@@ -2796,19 +2855,19 @@ namespace client
 		// DatagramDestination owns localDest, so retaining it in a callback
 		// stored by localDest's LeaseSet request map would form a cycle.
 		std::weak_ptr<i2p::datagram::DatagramDestination> weakDatagram = datagramDest;
-		auto sendTo = [weakDatagram, type = Type, version = DatagramVersion, fromPort, toPort, protocol] (
+		auto sendTo = [weakDatagram, type = Type, version = DatagramVersion, fromPort, toPort, protocol, delivery] (
 						  const uint8_t * p, size_t l, const i2p::data::IdentHash & ident)
 		{
 			auto datagram = weakDatagram.lock ();
-			if (!datagram) return;
+			if (!datagram || delivery.Expired ()) return;
 			if (type == SAMSessionType::eSAMSessionTypeDatagram)
 			{
 				// The session's SAM style selects the I2CP datagram framing:
 				// DATAGRAM3 must never emit Datagram1/Datagram2 payloads.
-				datagram->SendDatagramTo (p, l, ident, fromPort, toPort, version);
+				datagram->SendDatagramTo (p, l, ident, fromPort, toPort, version, delivery);
 			}
 			else if (type == SAMSessionType::eSAMSessionTypeRaw)
-				datagram->SendRawDatagramTo (p, l, ident, fromPort, toPort, protocol);
+				datagram->SendRawDatagramTo (p, l, ident, fromPort, toPort, protocol, delivery);
 			else
 				LogPrint (eLogError, "SAM: Unexpected session type ", (int)type, " for datagram send");
 		};
@@ -2873,6 +2932,7 @@ namespace client
 		, inProtocol (listenProtocol)
 	{
 		principal = master->principal;
+		Delivery = master->Delivery;
 		// Everything that selects receivers or the port-scoped streaming
 		// destination reads the base ListenPort.
 		ListenPort = port;
@@ -3199,6 +3259,9 @@ namespace client
 		LocalClientAuth::Principal principal)
 	{
 		const auto profile = params.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE);
+		SAMDeliveryOptions defaults;
+		if (type != SAMSessionType::eSAMSessionTypeStream && !defaults.ApplyDefaults (params))
+			return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 		const auto ceiling = i2p::stream::ParseStreamingMessageSize (params[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
 		if ((profile && !ceiling) || RequiresAuthentication () != (principal != 0))
 			return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
@@ -3254,6 +3317,7 @@ namespace client
 				? std::make_shared<SAMMasterSession> (*this, id, localDestination)
 				: std::make_shared<SAMSingleSession> (*this, id, type, localDestination);
 			session->principal = principal;
+			session->Delivery = defaults;
 			std::unique_lock<std::mutex> l (m_SessionsMutex);
 			auto ret = m_Sessions.emplace (id, session);
 			if (!ret.second) return i2p::unexpected (SAMSessionCreateError::DuplicateId);
@@ -3379,9 +3443,10 @@ namespace client
 					uint16_t fromPort = session->FromPort, toPort = session->ToPort;
 					uint8_t protocol = session->Protocol;
 					const bool raw = session->Type == SAMSessionType::eSAMSessionTypeRaw;
-					if (ResolveSAMDatagramOptions (header.options, raw, fromPort, toPort, protocol))
+					auto settings = session->Delivery;
+					if (ResolveSAMDatagramOptions (header.options, raw, fromPort, toPort, protocol, settings))
 						session->SendDatagram (header.destination, reinterpret_cast<const uint8_t *> (payload.data ()),
-							payload.size (), fromPort, toPort, protocol);
+							payload.size (), fromPort, toPort, protocol, settings.ForSend ());
 				}
 				else
 					LogPrint (eLogError, "SAM: Datagram session not found");

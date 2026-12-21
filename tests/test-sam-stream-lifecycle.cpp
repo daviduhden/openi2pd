@@ -399,6 +399,17 @@ int main ()
 	repliable.Type = SAMSessionType::eSAMSessionTypeDatagram;
 	assert (!repliable.DatagramSendLimit ());
 	static_assert (SAM_DATAGRAM_SEND_MAX_SIZE == 31744);
+	{
+		auto primary = std::make_shared<SAMMasterSession> (bridge, "primary", nullptr);
+		assert (primary->Delivery.ApplyDefaults (ParseSAMParams (
+			"crypto.tagsToSend=10 crypto.lowTagThreshold=29 clientMessageTimeout=1500").values));
+		SAMSubSession child (primary, "raw", SAMSessionType::eSAMSessionTypeRaw, 27);
+		assert (child.Delivery.ApplyDefaults (ParseSAMParams ("crypto.tagsToSend=1").values));
+		assert (child.Delivery.garlic.tags == 2 && child.Delivery.garlic.threshold == 27);
+		assert (child.Delivery.timeoutMillis == 1500 && primary->Delivery.garlic.tags == 8);
+		SAMSubSession sibling (primary, "other", SAMSessionType::eSAMSessionTypeDatagram, 28);
+		assert (sibling.Delivery.garlic.tags == 8);
+	}
 
 	std::vector<std::shared_ptr<SAMSocket>> sockets;
 	for (size_t i = 0; i < 60; i++) sockets.emplace_back (std::make_shared<SAMSocket> (bridge));

@@ -246,13 +246,16 @@ namespace client
 		Clock::time_point limit = Clock::time_point::max ();
 		i2p::garlic::GarlicDeliveryOptions delivery {};
 
+		static constexpr std::array<uint16_t, 16> TagCounts {
+			0, 2, 4, 6, 8, 12, 16, 24, 32, 40, 51, 64, 80, 100, 125, 160 };
+		static constexpr std::array<uint16_t, 16> TagThresholds {
+			0, 2, 3, 6, 9, 14, 20, 27, 35, 45, 57, 72, 92, 117, 147, 192 };
+
 		/// Java SendMessageOptions uses independent code tables.
 		/// Reliability is session-scoped here. Ignore other bits.
 		static constexpr i2p::garlic::GarlicDeliveryOptions Decode (uint16_t flags) noexcept
 		{
-			constexpr std::array<uint16_t, 16> tags { 0, 2, 4, 6, 8, 12, 16, 24, 32, 40, 51, 64, 80, 100, 125, 160 };
-			constexpr std::array<uint16_t, 16> threshold { 0, 2, 3, 6, 9, 14, 20, 27, 35, 45, 57, 72, 92, 117, 147, 192 };
-			return { tags[flags & 15], threshold[(flags >> 4) & 15], !(flags & 0x0100) };
+			return { TagCounts[flags & 15], TagThresholds[(flags >> 4) & 15], !(flags & 0x0100) };
 		}
 
 		static I2CPSendPolicy FromEpoch (uint64_t expiration, uint64_t epoch, Clock::time_point admitted,

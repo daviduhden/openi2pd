@@ -16,9 +16,11 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <string>
 #include <vector>
 
@@ -29,6 +31,23 @@
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "I2NPProtocol.h"
+
+namespace i2p::datagram
+{
+struct DatagramQueueTestAccess
+{
+	static void ExpireFirst (DatagramSession & session, DatagramDelivery::Clock::time_point deadline)
+	{
+		std::lock_guard lock (session.m_Mutex);
+		assert (session.m_RequestingLS && session.m_SendQueue.size () == 2);
+		const auto & first = session.m_SendQueue.front ().delivery;
+		assert (first.deadline == deadline && first.garlic.tags == 32 && !first.garlic.bundleLeaseSet);
+		assert (session.m_SendQueue.back ().delivery.IsDefault ());
+		session.PruneExpiredLocked (deadline);
+		assert (session.m_SendQueue.size () == 1 && session.m_SendQueue.front ().delivery.IsDefault ());
+	}
+};
+}
 
 namespace
 {
@@ -285,6 +304,24 @@ void TestSessionVersionSwitch ()
 	fixture.session->SetSendObserverForTesting (nullptr);
 }
 
+void TestDeliveryQueue ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	const auto deadline = DatagramDelivery::Clock::now () + std::chrono::minutes (1);
+	const uint8_t byte = 0x41;
+	fixture.destination->SendRawDatagramTo (
+		&byte, 1, fixture.remote, 0, 0, DATAGRAM_RAW_PROTOCOL, { deadline, { 32, 20, false } });
+	fixture.destination->SendDatagramTo (&byte, 1, fixture.remote, 0, 0, eDatagramV3);
+	DatagramQueueTestAccess::ExpireFirst (*fixture.session, deadline);
+	fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> (), { DatagramDelivery::Clock::now () });
+	assert (fixture.session->GetSendQueueSizeForTesting () == 1);
+	for (size_t i = 0; i < DATAGRAM_SEND_QUEUE_MAX_SIZE; ++i)
+		fixture.session->SendMsg (std::make_shared<i2p::I2NPMessage> ());
+	assert (fixture.session->GetSendQueueSizeForTesting () == DATAGRAM_SEND_QUEUE_MAX_SIZE);
+	fixture.session->Stop ();
+}
+
 void TestStopClearsSendQueue ()
 {
 	auto fixture = MakeFixture ();
@@ -341,6 +378,7 @@ int main ()
 	TestEmptyAndMissingPayload ();
 	TestSessionVersionSwitch ();
 	TestStopClearsSendQueue ();
+	TestDeliveryQueue ();
 	TestVersionHelpers ();
 	return 0;
 }

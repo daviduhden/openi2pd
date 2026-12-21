@@ -17,6 +17,7 @@
  */
 
 #include <string.h>
+#include <algorithm>
 #include "Crypto.h"
 #include "Log.h"
 #include "TunnelBase.h"
@@ -150,20 +151,22 @@ namespace datagram
 	}
 
 	void DatagramDestination::SendDatagramTo (const uint8_t * payload, size_t len,
-		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, DatagramVersion version)
+		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, DatagramVersion version,
+		DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
 		auto session = GetSession (identity);
-		SendDatagram (session, payload, len, fromPort, toPort, nullptr, version);
+		SendDatagram (session, payload, len, fromPort, toPort, nullptr, version, delivery);
 		FlushSendQueue (session);
 	}
 
 	void DatagramDestination::SendRawDatagramTo (const uint8_t * payload, size_t len,
-		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, uint8_t protocol)
+		const i2p::data::IdentHash & identity, uint16_t fromPort, uint16_t toPort, uint8_t protocol,
+		DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
 		auto session = ObtainSession (identity);
-		SendRawDatagram (session, payload, len, fromPort, toPort, protocol);
+		SendRawDatagram (session, payload, len, fromPort, toPort, protocol, delivery);
 		FlushSendQueue (session);
 	}
 
@@ -173,9 +176,10 @@ namespace datagram
 	}
 
 	void DatagramDestination::SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
-		size_t len, uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options, DatagramVersion version)
+		size_t len, uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options, DatagramVersion version,
+		DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
 		// Empty datagrams are valid; signing backends still receive a
 		// backed pointer so their empty-range operations remain defined.
 		static constexpr uint8_t emptyPayload = 0;
@@ -317,22 +321,24 @@ namespace datagram
 			}
 			default: LogPrint (eLogError, "Datagram: datagram type ", (int)framing, " is not supported");
 			}
-			if (msg) session->SendMsg (msg);
+			if (msg) session->SendMsg (msg, delivery);
 		}
 	}
 
 	void DatagramDestination::SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload,
-		size_t len, uint16_t fromPort, uint16_t toPort, uint8_t protocol)
+		size_t len, uint16_t fromPort, uint16_t toPort, uint8_t protocol, DatagramDelivery delivery)
 	{
-		if ((!payload && len) || len > MAX_DATAGRAM_SIZE) return;
+		if ((!payload && len) || len > MAX_DATAGRAM_SIZE || delivery.Expired ()) return;
 		static constexpr uint8_t emptyPayload = 0;
 		if (!payload) payload = &emptyPayload;
 		if (session)
+		{
 			// Protocol 0 (I2CP "any") is a valid per-message value and must not
 			// be rewritten to 18; callers that want the default pass
 			// DATAGRAM_RAW_PROTOCOL explicitly.
-			session->SendMsg (CreateDataMessage ({ { payload, len } }, fromPort, toPort, protocol,
-				!session->IsRatchets ())); // raw
+			auto msg = CreateDataMessage ({ { payload, len } }, fromPort, toPort, protocol, !session->IsRatchets ());
+			if (msg) session->SendMsg (std::move (msg), delivery);
+		}
 	}
 
 	void DatagramDestination::FlushSendQueue (std::shared_ptr<DatagramSession> session)
@@ -1135,8 +1141,9 @@ namespace datagram
 		return m_SendQueue.size ();
 	}
 
-	void DatagramSession::SendMsg (std::shared_ptr<I2NPMessage> msg)
+	void DatagramSession::SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery)
 	{
+		if (delivery.Expired ()) return;
 		// Read the observer under the lock, then invoke it outside so a test
 		// callback can inspect the message without re-entering the lock.
 		std::function<void (const I2NPMessage &)> observer;
@@ -1150,15 +1157,23 @@ namespace datagram
 			return;
 		}
 		std::lock_guard<std::mutex> lock (m_Mutex);
-		SendMsgLocked (std::move (msg));
+		SendMsgLocked (std::move (msg), delivery);
 	}
 
-	void DatagramSession::SendMsgLocked (std::shared_ptr<I2NPMessage> msg)
+	void DatagramSession::PruneExpiredLocked (DatagramDelivery::Clock::time_point now)
 	{
+		std::erase_if (m_SendQueue, [now] (const QueuedMessage & item) { return item.delivery.Expired (now); });
+	}
+
+	void DatagramSession::SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery)
+	{
+		const auto admitted = DatagramDelivery::Clock::now ();
+		PruneExpiredLocked (admitted);
+		if (delivery.Expired (admitted) || m_SendQueue.size () >= DATAGRAM_SEND_QUEUE_MAX_SIZE) return;
 		// we used this session
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		m_LastUse.store (now, std::memory_order_relaxed);
-		if (msg || m_SendQueue.empty ()) m_SendQueue.push_back (msg);
+		if (msg || m_SendQueue.empty ()) m_SendQueue.push_back ({ msg, delivery });
 		// flush queue right away if full
 		if (!msg || m_SendQueue.size () >= DATAGRAM_SEND_QUEUE_MAX_SIZE
 			|| now > m_LastFlush + DATAGRAM_MAX_FLUSH_INTERVAL)
@@ -1413,23 +1428,32 @@ namespace datagram
 
 	void DatagramSession::FlushSendQueueLocked (bool waitForLeaseSet)
 	{
-		// Drains the whole queue in one pass. V3 batches every queued clove
-		// into a single multi-message garlic payload; older framings wrap per
-		// message because those peers do not accept a multi-clove payload.
+		// Batch V3 only when every entry uses default delivery.
+		// A shared garlic cannot represent different bundling
+		// choices or expire just one clove after wrapping.
 		// Without a usable path the queue is dropped and counted in
 		// m_NumDroppedNoPath rather than retried forever; waitForLeaseSet
 		// only defers that decision while a LeaseSet request is genuinely
 		// outstanding (HandleLeaseSetUpdated then re-enters here). Called
 		// with m_Mutex held.
+		PruneExpiredLocked (DatagramDelivery::Clock::now ());
 		if (m_SendQueue.empty ()) return;
 		auto routingPath = GetSharedRoutingPath ();
 		if (!routingPath && waitForLeaseSet && m_RequestingLS) return; // defer to HandleLeaseSetUpdated
 		// if we don't have a routing path we will drop all queued messages
 		if (routingPath && routingPath->outboundTunnel && routingPath->remoteLease)
 		{
-			if (m_Version.load (std::memory_order_relaxed) == eDatagramV3)
+			// A later wrap or tunnel handoff may throw. Detach the
+			// batch first so accepted messages can never be replayed.
+			auto outgoing = std::exchange (m_SendQueue, {});
+			const bool defaults = std::all_of (outgoing.begin (), outgoing.end (),
+				[] (const QueuedMessage & item) { return item.delivery.IsDefault (); });
+			if (defaults && m_Version.load (std::memory_order_relaxed) == eDatagramV3)
 			{
-				auto msgs = m_RoutingSession->WrapMultipleMessages (m_SendQueue);
+				std::vector<std::shared_ptr<const I2NPMessage>> batch;
+				batch.reserve (outgoing.size ());
+				for (const auto & item : outgoing) batch.push_back (item.message);
+				auto msgs = m_RoutingSession->WrapMultipleMessages (batch);
 				if (!msgs.empty ())
 					routingPath->outboundTunnel->SendTunnelDataMsgsTo (
 						routingPath->remoteLease->tunnelGateway, routingPath->remoteLease->tunnelID, msgs);
@@ -1438,15 +1462,23 @@ namespace datagram
 			{
 				// for compatibility with older versions
 				std::vector<i2p::tunnel::TunnelMessageBlock> send;
-				for (const auto & msg : m_SendQueue)
+				for (const auto & [msg, delivery] : outgoing)
 				{
-					auto m = m_RoutingSession->WrapSingleMessage (msg);
-					if (m)
-						send.push_back (i2p::tunnel::TunnelMessageBlock { i2p::tunnel::eDeliveryTypeTunnel,
-							routingPath->remoteLease->tunnelGateway, routingPath->remoteLease->tunnelID, m });
+					if (delivery.Expired ()) continue;
+					auto m = m_RoutingSession->WrapSingleMessage (msg, delivery.garlic);
+					if (!m) continue;
+					send.push_back (i2p::tunnel::TunnelMessageBlock { i2p::tunnel::eDeliveryTypeTunnel,
+						routingPath->remoteLease->tunnelGateway, routingPath->remoteLease->tunnelID, m });
+					if (!defaults)
+					{
+						if (!delivery.Expired ()) routingPath->outboundTunnel->SendTunnelDataMsgs (send);
+						send.clear ();
+					}
 				}
-				routingPath->outboundTunnel->SendTunnelDataMsgs (send);
+				if (!send.empty ()) routingPath->outboundTunnel->SendTunnelDataMsgs (send);
 			}
+			outgoing.clear ();
+			m_SendQueue.swap (outgoing);
 		}
 		else
 		{

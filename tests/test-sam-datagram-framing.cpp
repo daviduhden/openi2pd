@@ -12,6 +12,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <initializer_list>
 #include <string>
@@ -79,6 +80,32 @@ int main ()
 	assert (ResolveSAMDatagramOptions ("FROM_PORT=65535 PROTOCOL=0", true, from, to, protocol));
 	assert (ResolveSAMDatagramOptions ("", true, from, to, protocol));
 	assert (from == 65535 && !to && !protocol);
+
+	SAMDeliveryOptions defaults;
+	assert (defaults.ApplyDefaults (ParseSAMParams ("crypto.tagsToSend=125 clientMessageTimeout=750").values));
+	auto first = defaults;
+	assert (ResolveSAMDatagramOptions (
+		"SEND_TAGS=52 TAG_THRESHOLD=2 SEND_LEASESET=false EXPIRES=2", true, from, to, protocol, first));
+	assert (first.garlic.tags == 51 && first.garlic.threshold == 2 && !first.garlic.bundleLeaseSet);
+	const auto admitted = SAMDeliveryOptions::Clock::time_point {};
+	assert (!first.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (1999)));
+	assert (first.ForSend (admitted).Expired (admitted + std::chrono::seconds (2)));
+	assert (defaults.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (750)));
+	assert (defaults.garlic.tags == 125 && defaults.garlic.bundleLeaseSet);
+	auto second = defaults;
+	assert (ResolveSAMDatagramOptions (
+		"SEND_TAGS=0 SEND_LEASESET=true TAG_THRESHOLD=2147483647 EXPIRES=0", false, from, to, protocol, second));
+	assert (second.garlic.bundleLeaseSet && !second.garlic.tags && second.garlic.threshold == 192);
+	assert (!second.ForSend (admitted).Expired (SAMDeliveryOptions::Clock::time_point::max ()));
+	for (const auto * bad : { "SEND_TAGS=-2", "SEND_TAGS=3 SEND_TAGS=2", "EXPIRES=2147483648",
+		"TAG_THRESHOLD=5x", "TO_PORT=1 SEND_TAGS=1 SEND_LEASESET=no", "EXPIRES=" })
+	{
+		assert (!ResolveSAMDatagramOptions (bad, true, from, to, protocol, defaults));
+		assert (!to && defaults.garlic.tags == 125 && defaults.timeoutMillis == 750);
+	}
+	assert (defaults.ApplyDefaults (ParseSAMParams ("shouldBundleReplyInfo=false").values));
+	assert (ResolveSAMDatagramOptions ("SEND_LEASESET=true", false, from, to, protocol, defaults));
+	assert (!defaults.garlic.bundleLeaseSet);
 
 	// Any 3.x version is accepted on the first line.
 	assert (ParseSAMDatagramHeader ("3.0 nick dest", header));

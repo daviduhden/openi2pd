@@ -627,11 +627,19 @@ so asynchronous lookups complete even when registration is refused.
   its update pending for the next eligible send. Check consecutive
   sends against the same ratchet in `test-eciesx25519-ratchet-session`.
   Count unsupported hints by category without retaining flags.
-- SAM UDP port and protocol overrides commit together. An omitted
+- SAM UDP port, protocol and delivery overrides commit together. An omitted
   operand inherits its default, but an invalid or repeated operand
   rejects the whole datagram before destination resolution. Exercise
   the shared parser in `test-sam-datagram-framing` with a valid first
   override followed by a malformed or duplicate field.
+  Copy session defaults per subsession and again per packet. Use
+  I2CP's code tables in the SAM adapter, convert EXPIRES seconds
+  separately from clientMessageTimeout milliseconds and keep a
+  disabled reply LeaseSet disabled. The core queue owns one local
+  policy per message, never a Datagram2/3 wire option. Prune before
+  admission and lookup, cap even a deferred queue, and batch only
+  defaults. In `test-datagram-version-dispatch` verify independent
+  expiry while the same LeaseSet request remains outstanding.
 - I2CP inbound transfers reserve both a record and the complete framed
   size before posting from a destination. The reservation follows the
   pending payload through notification and expires on the server timer.

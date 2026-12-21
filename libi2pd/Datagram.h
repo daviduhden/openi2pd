@@ -19,6 +19,7 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <memory>
 #include <functional>
@@ -145,6 +146,26 @@ namespace datagram
 	// equivalent.
 	const size_t DATAGRAM_SESSIONS_MAX_SIZE = 1024;
 
+	/// Local delivery constraints for one send. Never serialize
+	/// these as Datagram2 or Datagram3 options. The deadline covers
+	/// destination lookup through handoff to the outbound tunnel.
+	struct DatagramDelivery
+	{
+		using Clock = std::chrono::steady_clock;
+		Clock::time_point deadline = Clock::time_point::max ();
+		i2p::garlic::GarlicDeliveryOptions garlic {};
+
+		bool Expired (Clock::time_point now = Clock::now ()) const noexcept
+		{
+			return deadline != Clock::time_point::max () && now >= deadline;
+		}
+
+		bool IsDefault () const noexcept
+		{
+			return deadline == Clock::time_point::max () && garlic.bundleLeaseSet && !garlic.tags && !garlic.threshold;
+		}
+	};
+
 	enum DatagramVersion
 	{
 		// Unset: keep the session's framing (destination default or the style
@@ -236,8 +257,9 @@ namespace datagram
 		/* @brief ack the garlic routing path */
 		void Ack ();
 
-		/* send an i2np message to remote endpoint for this session */
-		void SendMsg (std::shared_ptr<I2NPMessage> msg);
+		/// Queue the message and policy together. Expired and
+		/// excess messages are dropped, including during lookup.
+		void SendMsg (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = {});
 		void FlushSendQueue (bool waitForLeaseSet = true);
 		/*
 		 * get the last time in milliseconds for when we used this datagram
@@ -304,7 +326,9 @@ namespace datagram
 		// FlushSendQueue through the LeaseSet request callback only after the
 		// lock is released.
 		std::shared_ptr<i2p::garlic::GarlicRoutingPath> GetSharedRoutingPath ();
-		void SendMsgLocked (std::shared_ptr<I2NPMessage> msg);
+		void SendMsgLocked (std::shared_ptr<I2NPMessage> msg, DatagramDelivery delivery = {});
+		void PruneExpiredLocked (DatagramDelivery::Clock::time_point now);
+		friend struct DatagramQueueTestAccess;
 		void FlushSendQueueLocked (bool waitForLeaseSet);
 		bool IsRatchetsLocked () const { return m_RoutingSession && m_RoutingSession->IsRatchets (); }
 
@@ -323,7 +347,12 @@ namespace datagram
 		std::shared_ptr<const i2p::data::LeaseSet> m_RemoteLeaseSet;
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> m_RoutingSession;
 		std::vector<std::weak_ptr<i2p::garlic::GarlicRoutingSession>> m_PendingRoutingSessions;
-		std::vector<std::shared_ptr<const I2NPMessage>> m_SendQueue;
+		struct QueuedMessage
+		{
+			std::shared_ptr<const I2NPMessage> message;
+			DatagramDelivery delivery;
+		};
+		std::vector<QueuedMessage> m_SendQueue;
 		// Relaxed atomics: liveness/counters read from CleanUp and the
 		// administrative views without taking m_Mutex.
 		std::atomic<uint64_t> m_LastUse { 0 }; // milliseconds
@@ -435,9 +464,11 @@ namespace datagram
 		// Borrow payload for this call. Null is valid only for length zero;
 		// invalid null/nonempty input is refused before session admission.
 		void SendDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
-			uint16_t fromPort = 0, uint16_t toPort = 0, DatagramVersion version = eDatagramDefault);
+			uint16_t fromPort = 0, uint16_t toPort = 0, DatagramVersion version = eDatagramDefault,
+			DatagramDelivery delivery = {});
 		void SendRawDatagramTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
-			uint16_t fromPort = 0, uint16_t toPort = 0, uint8_t protocol = DATAGRAM_RAW_PROTOCOL);
+			uint16_t fromPort = 0, uint16_t toPort = 0, uint8_t protocol = DATAGRAM_RAW_PROTOCOL,
+			DatagramDelivery delivery = {});
 		// Send-time entry points may be called from SAM socket threads. The
 		// session send queue and routing state are mutex-guarded; the message
 		// pool is thread-safe and the gzip deflator is serialized.
@@ -446,9 +477,10 @@ namespace datagram
 		// Direct send overloads share the same null/empty payload contract.
 		void SendDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
 			uint16_t fromPort, uint16_t toPort, const i2p::util::Mapping * options = nullptr,
-			DatagramVersion version = eDatagramDefault);
+			DatagramVersion version = eDatagramDefault, DatagramDelivery delivery = {});
 		void SendRawDatagram (std::shared_ptr<DatagramSession> session, const uint8_t * payload, size_t len,
-			uint16_t fromPort, uint16_t toPort, uint8_t protocol = DATAGRAM_RAW_PROTOCOL);
+			uint16_t fromPort, uint16_t toPort, uint8_t protocol = DATAGRAM_RAW_PROTOCOL,
+			DatagramDelivery delivery = {});
 		void FlushSendQueue (std::shared_ptr<DatagramSession> session);
 
 		void HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len,
