@@ -917,7 +917,7 @@ namespace transport
 		boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 	}
 
-	void NTCP2Session::Established ()
+	void NTCP2Session::Established (bool congested)
 	{
 		if (IsTerminated ()) return;
 		m_IsEstablished = true;
@@ -928,7 +928,14 @@ namespace transport
 		}
 		m_Version = (uint8_t)m_Establisher->m_CryptoType - 2;
 		m_Establisher.reset (nullptr);
-		SetTerminationTimeout (NTCP2_TERMINATION_TIMEOUT + m_Server.GetRng () () % NTCP2_TERMINATION_TIMEOUT_VARIANCE);
+		// Choose once to avoid moving the same deadline at
+		// every sweep. Set the congestion cap before notifying
+		// Transports, which can shorten it for a publication.
+		const auto sample = m_Server.GetRng () ();
+		m_IdleJitter = static_cast<int> (sample % (NTCP2_IDLE_JITTER + 1));
+		SetTerminationTimeout (congested
+			? (NTCP2_TERMINATION_TIMEOUT + static_cast<int> (sample % NTCP2_TERMINATION_TIMEOUT_VARIANCE)) / 2
+			: NTCP2_IDLE_MAX_BASE + m_IdleJitter);
 		m_NextRouterInfoResendTime = i2p::util::GetSecondsSinceEpoch () + NTCP2_ROUTERINFO_RESEND_INTERVAL
 			+ m_Server.GetRng () () % NTCP2_ROUTERINFO_RESEND_INTERVAL_VARIANCE;
 		SendQueue ();
@@ -1584,13 +1591,7 @@ namespace transport
 		SetRemoteIdentity (ri1->GetRouterIdentity ());
 		if (m_Server.AddNTCP2Session (shared_from_this (), true))
 		{
-			Established ();
-			if (ri1->GetCongestion () == i2p::data::RouterInfo::eRejectAll)
-			{
-				auto terminationTimeout = GetTerminationTimeout () / 2;
-				if (terminationTimeout < NTCP2_ESTABLISH_TIMEOUT) terminationTimeout = NTCP2_ESTABLISH_TIMEOUT;
-				SetTerminationTimeout (terminationTimeout);
-			}
+			Established (ri1->GetCongestion () == i2p::data::RouterInfo::eRejectAll);
 			ReceiveLength ();
 		}
 		else
@@ -2676,6 +2677,8 @@ namespace transport
 		{
 			int limit;
 			if (i2p::config::GetOption ("ntcp2.maxsessions", limit)) SetSessionLimit (limit);
+			m_IdleSeconds.store (NTCP2_IDLE_MAX_BASE, std::memory_order_relaxed);
+			m_PreviousPressure = 0;
 			StartIOService ();
 			if (UsingProxy ())
 			{
@@ -3145,21 +3148,56 @@ namespace transport
 		m_TerminationTimer.async_wait (std::bind (&NTCP2Server::HandleTerminationTimer, this, std::placeholders::_1));
 	}
 
+	int NTCP2Server::AdjustIdleSeconds () noexcept
+	{
+		// Require two consecutive sweeps in the same band.
+		// Contract at 80% occupancy and recover more slowly
+		// below two thirds. Replacements count as one slot.
+		const auto used = m_NTCP2Sessions.size ();
+		const auto limit = m_SessionLimit.load (std::memory_order_relaxed);
+		const int pressure = used * 5 >= limit * 4 ? 1 : (used * 3 < limit * 2 ? -1 : 0);
+		auto base = m_IdleSeconds.load (std::memory_order_relaxed);
+		if (pressure && pressure == m_PreviousPressure)
+		{
+			base = std::clamp (base + (pressure > 0 ? -60 : 30), NTCP2_TERMINATION_TIMEOUT, NTCP2_IDLE_MAX_BASE);
+			m_IdleSeconds.store (base, std::memory_order_relaxed);
+		}
+		m_PreviousPressure = pressure;
+		return base;
+	}
+
+	bool NTCP2Session::ExpireIfIdle (uint64_t ts, int base)
+	{
+		if (IsTerminated () || m_FailureDrain.IsDraining ()) return false;
+		const bool established = IsEstablished ();
+		const auto timeout = GetTerminationTimeout ();
+		const auto effective = established ? std::min (timeout, base + m_IdleJitter) : timeout;
+		if (!OutsideIdleWindow (ts, effective))
+		{
+			DeleteNextReceiveBuffer (ts);
+			return false;
+		}
+		const bool first = established && !m_IdleCloseRequested && !m_IsTerminating && m_PendingTerminationReason < 0;
+		if (first) m_IdleCloseRequested = true;
+		TerminateByTimeout ();
+		return first;
+	}
+
+	void NTCP2Server::SweepSessions (uint64_t ts)
+	{
+		const auto base = AdjustIdleSeconds ();
+		// Timeout closes are deferred until after this walk.
+		for (const auto & item : m_NTCP2Sessions)
+			if (item.second->ExpireIfIdle (ts, base))
+				m_IdleExpirations.fetch_add (1, std::memory_order_relaxed);
+	}
+
 	void NTCP2Server::HandleTerminationTimer (const boost::system::error_code & ecode)
 	{
 		if (ecode != boost::asio::error::operation_aborted)
 		{
 			auto ts = i2p::util::GetSecondsSinceEpoch ();
-			// established
-			for (auto & it : m_NTCP2Sessions)
-				if (it.second->IsTerminationTimeoutExpired (ts))
-				{
-					auto session = it.second;
-					LogPrint (eLogDebug, "NTCP2: No activity for ", session->GetTerminationTimeout (), " seconds");
-					session->TerminateByTimeout (); // it doesn't change m_NTCP2Session right a way
-				}
-				else
-					it.second->DeleteNextReceiveBuffer (ts);
+			SweepSessions (ts);
 			// pending
 			for (auto it = m_PendingIncomingSessions.begin (); it != m_PendingIncomingSessions.end ();)
 			{

@@ -224,7 +224,7 @@ namespace i18n
 			{ "Max bandwidth", "Макс. скорость" },
 			{ "Queue stalled", "Очередь остановилась" },
 			{ "Depth / limit / peak / rejected / age / wait / idle (ms) / drained", "Размер / лимит / пик / отказы / возраст / ожидание / простой (мс) / извлечено" },
-			{ "Sessions / limit / refused", "Сеансы / лимит / отказы" },
+			{ "Sessions / limit / refused / idle min–max (s) / idle closes", "Сеансы / лимит / отказы / мин.–макс. простоя (с) / закрытия из-за простоя" },
 			{ "Builds / limit / lag (ms) / deferred / diversity refusals", "Построения / лимит / задержка (мс) / отложено / отказы по разнообразию" },
 			{ "Bootstrap phase / auto floodfill", "Этап запуска / автоматический floodfill" },
 			{ "Auth / TLS / valid certificate / auth failures", "Вход / TLS / действующий сертификат / ошибки входа" },

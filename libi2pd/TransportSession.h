@@ -15,6 +15,7 @@
 #define TRANSPORT_SESSION_H__
 
 #include <inttypes.h>
+#include <atomic>
 #include <string.h>
 #include <memory>
 #include <span>
@@ -175,17 +176,26 @@ namespace transport
 			return std::max (m_InBandwidth, m_OutBandwidth) > limit;
 		}
 
-		int GetTerminationTimeout () const { return m_TerminationTimeout; };
-		void SetTerminationTimeout (int terminationTimeout) { m_TerminationTimeout = terminationTimeout; };
+		// The transport manager may shorten an established
+		// session's timeout outside its socket service.
+		int GetTerminationTimeout () const { return m_TerminationTimeout.load (std::memory_order_relaxed); };
+		void SetTerminationTimeout (int seconds) { m_TerminationTimeout.store (seconds, std::memory_order_relaxed); };
 		/// True when @a ts lies outside the idle window in either direction.
 		/// The symmetric comparison deliberately reaps a session after a
 		/// large backwards clock step instead of keeping it alive until wall
 		/// time catches up.
 		bool IsTerminationTimeoutExpired (uint64_t ts) const
 		{
-			return ts >= m_LastActivityTimestamp + GetTerminationTimeout ()
-				|| ts + GetTerminationTimeout () < m_LastActivityTimestamp;
+			return OutsideIdleWindow (ts, GetTerminationTimeout ());
 		};
+
+		/// Compare one timeout snapshot on the socket service.
+		/// Activity in either direction refreshes the same window.
+		bool OutsideIdleWindow (uint64_t ts, int seconds) const
+		{
+			const auto timeout = static_cast<uint64_t> (seconds);
+			return ts >= m_LastActivityTimestamp + timeout || ts + timeout < m_LastActivityTimestamp;
+		}
 
 		uint32_t GetCreationTime () const { return m_CreationTime; };
 		void SetCreationTime (uint32_t ts) { m_CreationTime = ts; }; // for introducers
@@ -236,7 +246,7 @@ namespace transport
 		std::shared_ptr<const i2p::data::IdentityEx> m_RemoteIdentity;
 		mutable std::mutex m_RemoteIdentityMutex;
 		bool m_IsOutgoing;
-		int m_TerminationTimeout;
+		std::atomic<int> m_TerminationTimeout;
 		uint32_t m_CreationTime; // seconds since epoch
 		int64_t
 			m_HandshakeInterval; // in milliseconds between SessionRequest->SessionCreated or SessionCreated->SessionConfirmed

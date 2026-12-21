@@ -102,6 +102,10 @@ namespace transport
 		size_t occupied;
 		size_t limit;
 		uint64_t refused;
+		/// Base idle seconds before per-session jitter or caps.
+		int idleSeconds;
+		/// Established idle closes initiated, excluding retries.
+		uint64_t idleExpirations;
 	};
 
 	/// Canonical pending-handshake key: IPv4 /32 or IPv6 /64.
@@ -170,6 +174,10 @@ namespace transport
 	// race the peer's keepalive/expiration decision.
 	const int NTCP2_TERMINATION_TIMEOUT = 120; // in seconds
 	const int NTCP2_TERMINATION_TIMEOUT_VARIANCE = 10; // 10 seconds
+	// EventPumper allows 120..660 seconds. Spread deadlines
+	// across more than one native termination sweep.
+	constexpr int NTCP2_IDLE_MAX_BASE = 600;
+	constexpr int NTCP2_IDLE_JITTER = 60;
 	const int NTCP2_TERMINATION_CHECK_TIMEOUT = 28; // 28 seconds
 	const int NTCP2_TERMINATION_CHECK_TIMEOUT_VARIANCE = 5; // 5 seconds
 	const int NTCP2_RECEIVE_BUFFER_DELETION_TIMEOUT = 3; // 3 seconds
@@ -447,6 +455,9 @@ namespace transport
 
 	private:
 		friend struct NTCP2InitialReadTestAccess;
+		friend struct NTCP2AdmissionTestAccess;
+		friend class NTCP2Server;
+		bool ExpireIfIdle (uint64_t ts, int base);
 		// Arming belongs to the socket service. Cancellation revokes the
 		// atomic generation immediately and dispatches timer mutation there.
 		// Later handshake phases still use the periodic timeout sweep.
@@ -454,7 +465,7 @@ namespace transport
 		void CancelInitialReadDeadline ();
 		void HandleInitialReadDeadline (const boost::system::error_code & ecode, uint64_t generation);
 
-		void Established ();
+		void Established (bool congested = false);
 
 		void CreateNonce (uint64_t seqn, uint8_t * nonce);
 		void CreateNextReceivedBuffer (size_t size);
@@ -534,6 +545,8 @@ namespace transport
 		std::atomic<uint64_t> m_InitialReadGeneration { 0 };
 		boost::asio::ip::tcp::endpoint m_RemoteEndpoint;
 		std::atomic<bool> m_IsEstablished, m_IsTerminated;
+		int m_IdleJitter = 0;
+		bool m_IdleCloseRequested = false;
 		// SessionRequest carried a tsA outside ±NTCP2_CLOCK_SKEW. Bob still
 		// sends SessionCreated so Alice can see our time, but terminates with
 		// reason 7 once SessionConfirmed arrived and the message 2 write has
@@ -642,7 +655,8 @@ namespace transport
 		NTCP2SessionUsage GetSessionUsage () const noexcept
 		{
 			return { m_Occupied.load (std::memory_order_relaxed), m_SessionLimit.load (std::memory_order_relaxed),
-				m_Refused.load (std::memory_order_relaxed) };
+				m_Refused.load (std::memory_order_relaxed), m_IdleSeconds.load (std::memory_order_relaxed),
+				m_IdleExpirations.load (std::memory_order_relaxed) };
 		}
 
 		/// Admit on the service thread. An incoming session must own
@@ -688,6 +702,8 @@ namespace transport
 	private:
 		friend struct NTCP2AdmissionTestAccess;
 		void SetSessionLimit (int limit) noexcept;
+		int AdjustIdleSeconds () noexcept;
+		void SweepSessions (uint64_t ts);
 		bool RegisterSession (
 			const std::shared_ptr<NTCP2Session> & session, bool incoming, std::shared_ptr<NTCP2Session> & replaced);
 
@@ -695,6 +711,9 @@ namespace transport
 		// Only the map size counts against the configured limit.
 		std::atomic<size_t> m_Occupied { 0 }, m_SessionLimit { 1024 };
 		std::atomic<uint64_t> m_Refused { 0 };
+		std::atomic<int> m_IdleSeconds { NTCP2_IDLE_MAX_BASE };
+		std::atomic<uint64_t> m_IdleExpirations { 0 };
+		int m_PreviousPressure = 0;
 		std::unique_ptr<boost::asio::ip::tcp::acceptor> m_NTCP2Acceptor, m_NTCP2V6Acceptor;
 		std::map<i2p::data::IdentHash, std::shared_ptr<NTCP2Session>> m_NTCP2Sessions;
 		// Canonical NTCP2AdmissionAddress keys; endpoint addresses stay intact.

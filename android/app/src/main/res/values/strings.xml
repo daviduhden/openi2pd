@@ -740,7 +740,7 @@ Defines native Android application resources.
     <string name="statistics_period">16 samples · %1$d s each</string>
     <string name="router_metric_0">Queue stalled</string>
     <string name="router_metric_1">Depth / limit / peak / rejected / age / wait / idle (ms) / drained</string>
-    <string name="router_metric_2">Sessions / limit / refused</string>
+    <string name="router_metric_2">Sessions / limit / refused / idle min–max (s) / idle closes</string>
     <string name="router_metric_3">Builds / limit / lag (ms) / deferred / diversity refusals</string>
     <string name="router_metric_4">Bootstrap phase / auto floodfill</string>
     <string name="listener_policy">Authentication required %1$s · TLS %2$s · Failed sign-ins %3$s</string>

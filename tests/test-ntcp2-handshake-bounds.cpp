@@ -78,8 +78,67 @@ struct NTCP2AdmissionTestAccess
 		assert (server.FindNTCP2Session (identity->GetIdentHash ()) == successor);
 		assert (server.GetSessionUsage ().occupied == 20);
 		assert (server.GetSessionUsage ().refused == 2);
+		assert (server.AdjustIdleSeconds () == 600);
+		assert (server.AdjustIdleSeconds () == 540);
+		for (int i = 0; i < 10; ++i) server.AdjustIdleSeconds ();
+		assert (server.GetSessionUsage ().idleSeconds == 120);
+		// Moving into the neutral band breaks the streak. A
+		// single low sample cannot raise the timeout either.
+		server.SetSessionLimit (28);
+		assert (server.AdjustIdleSeconds () == 120);
+		server.SetSessionLimit (32);
+		assert (server.AdjustIdleSeconds () == 120);
+		assert (server.AdjustIdleSeconds () == 150);
+		for (int i = 0; i < 20; ++i) server.AdjustIdleSeconds ();
+		assert (server.GetSessionUsage ().idleSeconds == 600);
+		server.SetSessionLimit (20);
+		for (int i = 0; i < 10; ++i) server.AdjustIdleSeconds ();
+		assert (server.GetSessionUsage ().idleSeconds == 120);
+
+		// Hold a write in flight so the real timeout path
+		// queues its reason without starting a socket write.
+		constexpr uint64_t now = 10000;
+		for (const auto & item : server.m_NTCP2Sessions)
+			item.second->SetLastActivityTimestamp (now);
+		successor->m_IsEstablished = true;
+		successor->m_IsSending = true;
+		successor->m_IdleJitter = 60;
+		successor->SetTerminationTimeout (660);
+		successor->SetLastActivityTimestamp (now - 179);
+		server.SweepSessions (now);
+		assert (successor->m_PendingTerminationReason < 0);
+		successor->SetLastActivityTimestamp (now - 180);
+		assert (successor->m_FailureDrain.Begin (NTCP2_AEAD_FAILURE_DRAIN_MIN_SIZE));
+		server.SweepSessions (now);
+		assert (server.GetSessionUsage ().idleExpirations == 0);
+		successor->m_FailureDrain.Reset ();
+		server.SweepSessions (now);
+		assert (successor->m_PendingTerminationReason == eNTCP2IdleTimeout);
+		assert (server.GetSessionUsage ().idleExpirations == 1);
+		assert (!outbound->m_IdleCloseRequested);
 		server.RemoveNTCP2Session (successor);
 		assert (server.RegisterSession (refused, false, replaced));
+		refused->m_IsSending = true;
+		refused->SetLastActivityTimestamp (now - NTCP2_ESTABLISH_TIMEOUT);
+		server.SweepSessions (now);
+		assert (refused->m_PendingTerminationReason == eNTCP2IdleTimeout);
+		assert (server.GetSessionUsage ().idleExpirations == 1);
+
+		auto active = makeSession ();
+		active->m_IsEstablished = true;
+		active->m_IsSending = true;
+		active->SetTerminationTimeout (660);
+		active->SetLastActivityTimestamp (1);
+		active->UpdateNumReceivedBytes (64);
+		assert (!active->ExpireIfIdle (active->GetLastActivityTimestamp () + 119, 120));
+		active->SetLastActivityTimestamp (1);
+		active->UpdateNumSentBytes (64);
+		assert (!active->ExpireIfIdle (active->GetLastActivityTimestamp () + 119, 120));
+		assert (active->m_PendingTerminationReason < 0);
+		active->SetTerminationTimeout (10);
+		assert (!active->ExpireIfIdle (active->GetLastActivityTimestamp () - 10, 600));
+		assert (active->ExpireIfIdle (active->GetLastActivityTimestamp () + 10, 600));
+		assert (active->m_PendingTerminationReason == eNTCP2IdleTimeout);
 		server.Stop ();
 		assert (server.GetSessionUsage ().occupied == 0);
 	}

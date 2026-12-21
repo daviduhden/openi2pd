@@ -215,7 +215,7 @@ namespace i18n
 			{ "Max bandwidth", "最大带宽" },
 			{ "Queue stalled", "队列停滞" },
 			{ "Depth / limit / peak / rejected / age / wait / idle (ms) / drained", "深度 / 限额 / 峰值 / 拒绝 / 队龄 / 等待 / 空闲（毫秒）/ 出队" },
-			{ "Sessions / limit / refused", "会话 / 限额 / 拒绝" },
+			{ "Sessions / limit / refused / idle min–max (s) / idle closes", "会话 / 限额 / 拒绝 / 空闲下限–上限（秒） / 空闲关闭次数" },
 			{ "Builds / limit / lag (ms) / deferred / diversity refusals", "构建 / 限额 / 延迟（毫秒）/ 推迟 / 多样性拒绝" },
 			{ "Bootstrap phase / auto floodfill", "启动阶段 / 自动 floodfill" },
 			{ "Auth / TLS / valid certificate / auth failures", "认证 / TLS / 有效证书 / 认证失败" },

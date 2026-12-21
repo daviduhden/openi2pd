@@ -864,6 +864,11 @@ proxied SSU2 or the 120 second family cooldown can prevent scheduling.
 The transport drops requests delayed over ten seconds and suppresses
 staggered sends while offline.
 
+Status J and Android Statistics report NTCP2 occupancy, capacity and
+refusals in `metric.0`. Three additional fields give the current idle
+timeout range in seconds (base and upper bound) and the number of idle
+closes initiated. A shorter explicit session timeout still applies.
+
 Status J and Android Statistics report `metric.6` as IPv4/IPv6 counts
 of SSU2 peer test rounds that exhausted the selection budget without
 an eligible candidate. Counters restart with the transport. Each round

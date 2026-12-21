@@ -220,7 +220,7 @@ namespace i18n
 			{ "Max bandwidth", "Ancho de banda máx." },
 			{ "Queue stalled", "Cola bloqueada" },
 			{ "Depth / limit / peak / rejected / age / wait / idle (ms) / drained", "Uso / límite / máximo / rechazos / edad / espera / inactividad (ms) / retirados" },
-			{ "Sessions / limit / refused", "Sesiones / límite / rechazos" },
+			{ "Sessions / limit / refused / idle min–max (s) / idle closes", "Sesiones / límite / rechazos / inactividad mín.–máx. (s) / cierres por inactividad" },
 			{ "Builds / limit / lag (ms) / deferred / diversity refusals", "Construcciones / límite / retraso (ms) / pendientes / rechazos por diversidad" },
 			{ "Bootstrap phase / auto floodfill", "Fase de arranque / floodfill automático" },
 			{ "Auth / TLS / valid certificate / auth failures", "Autenticación / TLS / certificado válido / fallos de autenticación" },

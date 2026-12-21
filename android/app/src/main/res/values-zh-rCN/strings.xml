@@ -723,7 +723,7 @@ Defines native Android application resources.
     <string name="statistics_period">16 个样本，每个 %1$d 秒</string>
     <string name="router_metric_0">队列停滞</string>
     <string name="router_metric_1">深度 / 限额 / 峰值 / 拒绝 / 队龄 / 等待 / 空闲（毫秒）/ 出队</string>
-    <string name="router_metric_2">会话 / 限额 / 拒绝</string>
+    <string name="router_metric_2">会话 / 限额 / 拒绝 / 空闲下限–上限（秒） / 空闲关闭次数</string>
     <string name="router_metric_3">构建 / 限额 / 延迟（毫秒）/ 推迟 / 多样性拒绝</string>
     <string name="router_metric_4">启动阶段 / 自动 floodfill</string>
     <string name="listener_policy">要求认证 %1$s · TLS %2$s · 登录失败次数 %3$s</string>

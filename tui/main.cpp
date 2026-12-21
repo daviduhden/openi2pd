@@ -5112,7 +5112,7 @@ void App::DrawStatus (int top, int height, int width)
 		constexpr std::array titles {
 			"Queue stalled",
 			"Depth / limit / peak / rejected / age / wait / idle (ms) / drained",
-			"Sessions / limit / refused",
+			"Sessions / limit / refused / idle min–max (s) / idle closes",
 			"Builds / limit / lag (ms) / deferred / diversity refusals",
 			"Bootstrap phase / auto floodfill",
 			"Auth / TLS / valid certificate / auth failures",

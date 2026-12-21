@@ -176,7 +176,8 @@ namespace i2p::util
 			if (auto server = i2p::transport::transports.GetNTCP2Server ())
 			{
 				const auto usage = server->GetSessionUsage ();
-				data.counters[0] = Row (usage.occupied, usage.limit, usage.refused);
+				data.counters[0] = Row (usage.occupied, usage.limit, usage.refused, usage.idleSeconds,
+					usage.idleSeconds + i2p::transport::NTCP2_IDLE_JITTER, usage.idleExpirations);
 			}
 			const auto builds = tunnels.GetBuildStatus ();
 			const auto pool = tunnels.GetExploratoryPool ();

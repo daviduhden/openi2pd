@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Compare NTCP2 idle sweeps with Java `EventPumper.run` separately
+  from handshake and frame deadlines. Use the identity map after
+  replacement, require sustained occupancy and keep jitter stable
+  for each session. Preserve shorter publication and congestion
+  caps. Check sends, receives, pending closes and AEAD drains in
+  `test-ntcp2-handshake-bounds` before changing the pressure bands.
+
 - For managed tunnel retirement, compare Java's confirmed deletion
   with the native `retired-v1` marker. Exercise both sides of atomic
   replacement in `test-i2ptunnel-targets`, with and without a working
