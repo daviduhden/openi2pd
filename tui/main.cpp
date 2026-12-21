@@ -2022,7 +2022,7 @@ private:
 	uint64_t m_ReplaceRevision = 0;
 	std::string m_PendingAddressDestination;
 	std::string m_PendingServiceTicket;
-	std::array<std::string, 17> m_Profile {};
+	std::array<std::string, 23> m_Profile {};
 	size_t m_ProfileColumn = 0;
 	// Last typed ADMIN outcome token
 	// (started/stopped/already-running/...); empty when the verb reports
@@ -3239,13 +3239,13 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		const auto data = ParseFieldMap (payload);
 		const auto & record = MapValue (data, "profile");
 		if (record == "new")
-			fields = { "v2", "new", "0", input, "", "", "", "", "0", "0", "64", "3", "3", "5", "5", "0", "off" };
+			fields = { "v2", "new", "0", input, "", "", "", "", "0", "0", "64", "3", "3", "5", "5", "0", "off", "6", "0", "60", "1200", "0", "-" };
 		else
 		{
 			if (!i2p::tui::ManagedRecord (record)) return reject ();
 			const auto parts = Split (record, '|');
-			if ((parts.size () != 10 && parts.size () != fields.size ()) || parts[3] != input) return reject ();
-			fields = { "", "", "", "", "", "", "", "", "", "", "64", "3", "3", "5", "5", "0", "off" };
+			if ((parts.size () != 10 && parts.size () != 17 && parts.size () != fields.size ()) || parts[3] != input) return reject ();
+			fields = { "", "", "", "", "", "", "", "", "", "", "64", "3", "3", "5", "5", "0", "off", "6", "0", "60", "1200", "0", "-" };
 			for (size_t i = 0; i < parts.size (); ++i) fields[i] = parts[i];
 		}
 		if (kind == PromptKind::RetireName)
@@ -3260,7 +3260,7 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 	{
 		if (!IsAffirmative (input)) return;
 		std::string record;
-		for (size_t i = 0; i < (fields[0] == "v1" ? 10u : fields.size ()); ++i)
+		for (size_t i = 0; i < (fields[0] == "v1" ? 10u : fields[0] == "v2" ? 17u : fields.size ()); ++i)
 		{
 			const auto & field = fields[i];
 			if (!record.empty ()) record.push_back ('|');
@@ -3284,7 +3284,7 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 	}
 	else
 	{
-		if (input.empty () || input.size () > 67 || m_ProfileColumn < 4 || m_ProfileColumn >= fields.size ())
+		if (input.empty () || input.size () > (m_ProfileColumn == 22 ? 640u : 67u) || m_ProfileColumn < 4 || m_ProfileColumn >= fields.size ())
 			return reject ();
 		switch (m_ProfileColumn)
 		{
@@ -3315,6 +3315,17 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		case 16:
 			if (input != "off" && input != "listener" && input != "system") return reject ();
 			break;
+		case 17: case 18: case 19: case 20: case 21:
+		{
+			const int value = ToInt (input);
+			if (value < (m_ProfileColumn == 19 ? 1 : 0) || value > (m_ProfileColumn < 19 ? 65535 : 86400)
+				|| std::to_string (value) != input) return reject ();
+			break;
+		}
+		case 22:
+			if (input.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_.:=,-")
+				!= input.npos) return reject ();
+			break;
 		default:
 			if (input != "0" && input != "1") return reject ();
 		}
@@ -3336,6 +3347,16 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		if (m_ProfileColumn == 8 && (fields[1] != "new" || type == "streamrclient")) m_ProfileColumn = 9;
 		if (m_ProfileColumn == 15 && type != "httpbidirserver" && type != "streamrserver") ++m_ProfileColumn;
 		if (m_ProfileColumn == 16 && (proxy || type.starts_with ("streamr"))) ++m_ProfileColumn;
+		if (m_ProfileColumn == 17)
+		{
+			if (type == "http" || type == "httpbidirserver") fields[0] = "v3";
+			else if (type == "server" || type == "irc")
+			{
+				fields[0] = "v3";
+				m_ProfileColumn = 22;
+			}
+			else m_ProfileColumn = fields.size ();
+		}
 	}
 	switch (m_ProfileColumn)
 	{
@@ -3355,6 +3376,14 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 	}
 	case 15: BeginPrompt (PromptKind::ManagedField, "Second local port: ", fields[15]); break;
 	case 16: BeginPrompt (PromptKind::ManagedField, "TLS (off, listener, system): ", fields[16]); break;
+	case 17: case 18: case 19: case 20: case 21: case 22:
+	{
+		const std::array names { i2p::i18n::tr ("POST/PUT limit for all peers"), i2p::i18n::tr ("POST/PUT limit per peer"),
+			i2p::i18n::tr ("Window (seconds)"), i2p::i18n::tr ("Peer ban (seconds)"),
+			i2p::i18n::tr ("Global ban (seconds)"), i2p::i18n::tr ("Public LS2 records (key=value,key=value or -)") };
+		BeginPrompt (PromptKind::ManagedField, std::string (names[m_ProfileColumn - 17]) + ": ", fields[m_ProfileColumn]);
+		break;
+	}
 	default: BeginPrompt (PromptKind::ConfirmManaged, "Save managed service? [y/N] "); break;
 	}
 }
@@ -6943,10 +6972,20 @@ void App::DrawServices (int top, int height, int width)
 				if (row < top + height) PutLine (row++, line, width);
 			return;
 		}
-		if (f[0] == "v2")
+		if (f[0] == "v3")
+		{
+			const auto notice = i2p::i18n::tr ("These records will be public. Never enter secrets. Restart the router after changing records on an existing destination.");
+			for (const auto & line : WrapUtf8 (notice, width))
+				if (row < top + height) PutLine (row++, line, width);
+			for (const auto & line : WrapUtf8 ("LS2 " + f[22], width))
+				if (row < top + height) PutLine (row++, line, width);
+			if (f[4].starts_with ("http") && row < top + height)
+				PutLine (row++, "POST/PUT " + f[17] + "/" + f[18] + " " + f[19] + "s " + f[20] + "/" + f[21] + "s", width);
+		}
+		if (f[0] == "v2" || f[0] == "v3")
 		{
 			std::string policy = std::string (i2p::i18n::tr ("Sessions / hops / quantities / second port / TLS")) + "  ";
-			for (size_t i = 10; i < f.size (); ++i) policy += f[i] + " ";
+			for (size_t i = 10; i < 17; ++i) policy += f[i] + " ";
 			for (const auto & line : WrapUtf8 (policy, width))
 				if (row < top + height) PutLine (row++, line, width);
 		}
