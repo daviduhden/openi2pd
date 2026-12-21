@@ -1937,16 +1937,19 @@ namespace tui
 				std::string rows;
 				i2p::util::NetworkPlanStore::Instance ().Publish (
 					[&] (auto key, const auto & value) { AppendField (rows, key, value); });
+				if (const auto rates = i2p::transport::transports.GetHistory ().Sustained ())
+					AppendField (rows, "policy.observed",
+						std::to_string (rates->front ()) + "/" + std::to_string (rates->back ()));
 				return makeOk (rows);
 			}
 			case RequestType::AdminSetFamily:
 			{
-				AdminCommand command { AdminCommandKind::SetFamily };
+				AdminCommand command { AdminCommandKind::SetFamily, 0, request->enabled };
 				if (request->argument.size () >= sizeof (command.name)
 					|| request->argument2.size () >= sizeof (command.destination)) return makeOk ("result=error\n");
 				std::copy (request->argument.begin (), request->argument.end (), command.name);
 				std::copy (request->argument2.begin (), request->argument2.end (), command.destination);
-				return runAdmin ("family-set", command);
+				return runAdmin (request->enabled ? "family-save" : "family-set", command);
 			}
 			case RequestType::AdminNetworkPolicy:
 			{

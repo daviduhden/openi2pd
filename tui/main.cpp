@@ -1962,6 +1962,7 @@ private:
 	std::optional<i2p::util::NetworkPlan> m_PreviousPlan;
 	size_t m_PlanIndex = 0;
 	bool m_Guide = false;
+	std::string m_ObservedRates;
 	std::string m_PlanPreview;
 	bool m_TorrentsLoaded = false;
 	TorrentSessionInfo m_TorrentSession;
@@ -3409,6 +3410,12 @@ void App::EditPlan ()
 		i2p::i18n::tr ("Inbound tunnels"),
 		i2p::i18n::tr ("Outbound tunnels") };
 	m_PlanPreview = m_Guide ? i2p::i18n::tr ("Suggest rates from line speeds") : i2p::i18n::tr ("Network settings");
+	if (m_Guide && !m_ObservedRates.empty ())
+	{
+		m_PlanPreview += " | ";
+		m_PlanPreview += i2p::i18n::tr ("Observed in/out KiB/s (not line speed)");
+		m_PlanPreview += " " + m_ObservedRates;
+	}
 	m_PlanPreview += " | ";
 	m_PlanPreview += i2p::i18n::tr ("Active");
 	m_PlanPreview += " / ";
@@ -8897,6 +8904,9 @@ void App::HandleKey (int key)
 			m_StoredPlan = m_DraftPlan = *next;
 			m_PlanIndex = 0;
 			m_Guide = key == 'W';
+			m_ObservedRates = MapValue (fields, "policy.observed");
+			if (m_ObservedRates.size () > 15 || m_ObservedRates.find_first_not_of ("0123456789/") != std::string::npos)
+				m_ObservedRates.clear ();
 			EditPlan ();
 			return;
 		}

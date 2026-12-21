@@ -801,6 +801,7 @@ namespace i18n
 			{ "Fewer hops can reduce privacy. Zero rate means unlimited.", "Меньше переходов может снизить анонимность. Нулевая скорость означает отсутствие лимита." },
 			{ "Settings locked or unavailable", "Настройки заблокированы или недоступны" },
 			{ "Suggest rates from line speeds", "Подобрать лимиты по скорости линии" },
+			{ "Observed in/out KiB/s (not line speed)", "Приём/отдача в КиБ/с (не скорость линии)" },
 			{ "Review previous settings", "Проверить предыдущие настройки" },
 			{ "Save for next start", "Сохранить до следующего запуска" },
 			{ "Download KiB/s", "Приём КиБ/с" },

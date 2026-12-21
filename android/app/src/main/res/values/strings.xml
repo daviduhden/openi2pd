@@ -52,6 +52,7 @@ Defines native Android application resources.
     <string name="plan_warn">Fewer hops can reduce privacy. Zero rate means unlimited.</string>
     <string name="plan_fail">Settings locked or unavailable</string>
     <string name="plan_speed">Suggest rates from line speeds</string>
+    <string name="plan_observed">Observed in/out KiB/s (not line speed)</string>
     <string name="plan_previous">Review previous settings</string>
     <string name="plan_save">Save for next start</string>
     <string name="plan_down">Download KiB/s</string>

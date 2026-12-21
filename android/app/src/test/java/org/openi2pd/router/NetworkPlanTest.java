@@ -26,6 +26,12 @@ public class NetworkPlanTest {
         assertNull(pending.edit(Arrays.asList("0", "1"), true));
         assertNull(pending.edit(Arrays.asList("1048577", "1"), true));
         assertNull(NetworkPlan.snapshot(data + "policy.locked=0\n"));
+        assertNull(NetworkPlan.snapshot(data).observed());
+        String sample = data + "policy.observed=2048/512\n";
+        assertEquals("2048/512", NetworkPlan.snapshot(sample).observed());
+        assertNull(NetworkPlan.snapshot(sample + "policy.observed=1/2\n"));
+        assertNull(NetworkPlan.snapshot(data + "policy.observed=1048577/2\n"));
+        assertNull(NetworkPlan.snapshot(data + "policy.observed=0/1\n"));
         assertNull(NetworkPlan.snapshot(data.replace("locked=0", "locked=1")));
         assertNull(NetworkPlan.snapshot(data.replace("/7/", "/8/")));
         assertNull(NetworkPlan.snapshot(data.replace("4/", "4294967296/")));

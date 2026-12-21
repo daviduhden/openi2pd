@@ -16,7 +16,7 @@ record NetworkPlan(long revision, List<Integer> values) {
         values = java.util.Collections.unmodifiableList(new ArrayList<>(values));
     }
 
-    record Snapshot(NetworkPlan active, NetworkPlan pending, NetworkPlan previous) {
+    record Snapshot(NetworkPlan active, NetworkPlan pending, NetworkPlan previous, String observed) {
         NetworkPlan rollback() {
             return previous == null ? null : new NetworkPlan(pending.revision(), previous.values());
         }
@@ -28,6 +28,7 @@ record NetworkPlan(long revision, List<Integer> values) {
         NetworkPlan pending = null;
         NetworkPlan previous = null;
         boolean writable = false;
+        String observed = null;
         for (String line : reply.split("\n")) {
             if (line.equals("policy.locked=0") && !writable) writable = true;
             else if (line.startsWith("policy.active=") && active == null) {
@@ -39,11 +40,16 @@ record NetworkPlan(long revision, List<Integer> values) {
             } else if (line.startsWith("policy.previous=") && previous == null) {
                 previous = parse(line.substring("policy.previous=".length()));
                 if (previous == null) return null;
+            } else if (line.startsWith("policy.observed=") && observed == null) {
+                observed = line.substring("policy.observed=".length());
+                if (!observed.matches("[1-9][0-9]{0,6}/[1-9][0-9]{0,6}")) return null;
+                for (String rate : observed.split("/"))
+                    if (Integer.parseInt(rate) > HIGH[0]) return null;
             } else return null;
         }
         return writable && active != null && pending != null && pending.revision >= active.revision
                         && (previous == null || previous.revision + 1 == pending.revision)
-                ? new Snapshot(active, pending, previous) : null;
+                ? new Snapshot(active, pending, previous, observed) : null;
     }
 
     static NetworkPlan parse(String wire) {

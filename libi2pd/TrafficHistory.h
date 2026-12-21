@@ -297,6 +297,32 @@ namespace i2p::transport
 			m_Previous = totals;
 		}
 
+		/// Second-highest minute in each direction, in KiB/s.
+		/// This is observed demand, never a line-speed measurement.
+		std::optional<std::array<unsigned, 2>> Sustained (
+			Clock::time_point now = Clock::now ()) const
+		{
+			std::lock_guard lock (m_Mutex);
+			if (!m_Last || now < *m_Last || now - *m_Last > std::chrono::seconds (5)) return {};
+			const auto & samples = m_Windows.front ().page.values;
+			std::array<unsigned, 2> result {};
+			for (size_t direction = 0; direction < result.size (); ++direction)
+			{
+				std::array<double, 8> rates {};
+				for (size_t i = 0; i < rates.size (); ++i)
+				{
+					const auto & sample = samples[samples.size () - 1 - i];
+					if (!sample) return {};
+					rates[i] = (*sample)[direction] / 1024;
+				}
+				std::sort (rates.begin (), rates.end ());
+				const auto observed = rates[rates.size () - 2];
+				if (!(observed >= 1 && observed <= 1048576)) return {};
+				result[direction] = static_cast<unsigned> (observed);
+			}
+			return result;
+		}
+
 		/// Fixed pages keep all three series at one revision.
 		std::array<Page, 3> Snapshot () const
 		{

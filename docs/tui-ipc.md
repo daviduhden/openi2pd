@@ -1124,3 +1124,12 @@ original defaults at revision zero. Before downgrading, stop the router
 and retain only the first record without the separator or a newline.
 Explicit configuration still locks the group. Active means loaded at
 startup, not that reachability has been confirmed.
+
+## Passive setup guidance
+
+An optional `policy.observed=down/up` pair in NETWORK-POLICY reports
+the second-highest completed one-minute rate per direction across the
+latest eight consecutive intervals, in whole KiB/s. A producer older
+than five seconds, a gap or an out-of-range value suppresses both.
+These rates describe demand under current limits. They cannot establish
+line capacity. The guide still needs operator input and confirmation.

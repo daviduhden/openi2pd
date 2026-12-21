@@ -138,6 +138,9 @@ public class NetworkFragment extends Fragment {
             var box = new TextInputLayout(requireContext());
             box.setHint(getString(LABELS[i]));
             box.setHelperText(NetworkPlan.range(i, guided));
+            if (guided && i == 0 && snapshot.observed() != null)
+                box.setHelperText(NetworkPlan.range(i, true) + "\n"
+                        + getString(R.string.plan_observed) + " " + snapshot.observed());
             var field = new TextInputEditText(box.getContext());
             field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(7)});

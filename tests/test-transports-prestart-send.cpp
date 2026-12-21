@@ -487,6 +487,26 @@ int main ()
 	CheckTransportBudget ();
 	using History = i2p::transport::TrafficHistory;
 	{
+		History history;
+		History::Clock::time_point now {};
+		History::Totals totals {};
+		history.Sample (totals, now);
+		for (int i = 0; i < 480; ++i)
+		{
+			totals[0] += i < 60 ? 65536 : 4096;
+			totals[1] += 2048;
+			now += std::chrono::seconds (1);
+			history.Sample (totals, now);
+			if (i < 479) assert (!history.Sustained (now));
+		}
+		const auto rates = history.Sustained (now);
+		assert (rates && rates->front () == 4 && rates->back () == 2);
+		now += std::chrono::seconds (6);
+		assert (!history.Sustained (now));
+		history.Sample (totals, now);
+		assert (!history.Sustained (now));
+	}
+	{
 		History sample;
 		constexpr int64_t day = 86400;
 		constexpr int64_t epoch = 19723 * day;
