@@ -1459,3 +1459,18 @@ intermediate configuration that stays unchanged across both scans.
 PROP-407 changes future local pool builds only. PROP-1018 dates and
 PROP-1020 labels are local data and must never enter the torrent info
 dictionary. These changes do not revise I2P messages or peer capabilities.
+
+### December 21 transport and isolation follow-up
+
+PROP-302 uses Java package-local bridges compiled only in the manual
+interop job. They serialize padding and termination through the pinned
+NTCP2, SSU2 and ratchet codecs. The opposite direction checks parsing,
+termination reason and transport counter. SSU2 authenticates the
+unmasked data header. No assertion about a complete network session
+or a live Java neighbor follows from this fixture.
+
+PROP-503 changes the TCP owner on Linux. PROP-509 changes control
+signature custody. Neither changes the advertised transport version.
+For PROP-510 require a matching terminal count before accepting any
+worker output and validate the signed router records again in the
+core. Verify Windows LPAC and Android isolated-service startup separately.

@@ -2827,3 +2827,14 @@ Revision a6964c16b2ba6df26e145f7a608e8887055a5aeb.
   TrafficArchive. The later FamilyReference addition also requires
   a case. 3d881c301 covers both fixed leaves with size boundaries,
   retention on invalid writes and idempotent removal.
+
+### CE-31BE-01 — Android format contract
+
+Run 50823264941 job 156851095786 on
+31beac8abf5e1595c23cc52347db0ac220fafff7 failed Android Lint.
+The four StringFormatMatches errors at StatisticsFragment.java:273
+refer to the same switch expression in a varargs position for an
+integer resource. Java compilation and 249 JVM tests had passed.
+No other direct switch expression was found in format arguments.
+a807e59e2 supplies an integer method and checks all six periods.
+Keep the resource numeric in every locale. Revalidation pending.

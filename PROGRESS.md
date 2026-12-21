@@ -9844,3 +9844,35 @@ The validation unit for this group is a6964c16b. The preceding
 b45ea6851 alone lacks the Android export verb required by one test.
 Corrections 54845bcaa and 809458610 address TF-2105-01 and the
 unconfigured HTTP listener failure respectively.
+
+### Delegated operations and application integration
+
+This table continues the December 21 register. Each number is a PROP
+suffix. Implementation is static, with CI results by exact revision
+in [the run ledger](docs/ci/parity-december.md). Use `git show --stat`
+on each revision for the exact file list. Cross-platform or live peer
+behavior requires separate evidence.
+
+| ID | Commits | Changes and checks | Remaining acceptance boundary |
+|---|---|---|---|
+| 505 | 827701ac3 | One-shot OpenBSD storage slot map, replaced roots and exhaustion | No replacement after pledge |
+| 418 | be9d8f924 | Second highest sustained traffic over eight consecutive minutes, TUI and Android | Demand is not measured link capacity |
+| 412 | 69ab4addf | Durable family enrollment, recheck pinned certificate and private key on restart | No delegation of family signing |
+| 914 | 890119265, 7c4973147 | Opt-in server gzip and bounded client expansion with controls and counters | Restricted to eligible responses, live proxy checks pending |
+| 420 | 57cec9fd5 | Origin and alias search with one stale cursor restart. Completes the status field introduced in 827701ac3 | Churn across repeated revisions |
+| 501 | 9eea7323f | Independent headless progress observer, gap and stale progress handling | Does not restart the process or prove successor readiness |
+| 507 | 88e8000c9 | Windows fixed-file reads via worker handles and metadata validation | Core opens source handles. Wider cache authority remains |
+| 411 | 7da2e7b1d | Single-use local access tickets and secure Android import, expiry and owner checks | Revocation blocks new admission, not prior work or the source file |
+| 816 | 566dc5074 | Pinned local region prefixes and exclusions, startup validation and status | Offline only, operator updates |
+| 1103 | 515f32104, e2973dd7d | Optional terminal mail and Android session UI with bounded MIME, listener and SAF checks | Local tunnel mappings must be trusted. Terminal is text only. Android accepts one small UTF-8 text attachment |
+| 509 | 2cd87fb76, 36ffa1c0d | Six SSU2 signing purposes, asynchronous dispatch, quota and signature refusal tests | Linux only. Session validation stays in core |
+| 503 | 9c44c0d43, fcb853cf7 | NTCP2 direct Linux relay, authenticated descriptor transfer, round trip and worker loss tests | No proxy, mesh, explicit bind or hot replacement |
+| 417 | 06a53f5d9, 947f9cc0a, ccdc966f7 | Acknowledged two-slot POSIX logging, cap and rollover regression | Archive both files offline after exhaustion. No Windows rotation |
+| 504 | e9751a59c, ccdc966f7 | Block direct key creation with partial authority, require preprovisioned TLS, expose installed callbacks. Reader-only regression | No global core write denial. Direct legacy inputs and bootstrap remain |
+| 302 | 4b9ffaf4e | Pinned Java block codecs, SSU2 header authentication and termination exchange | Split-state fixtures still exclude transport obfuscation, socket establishment and full ratchet routing |
+| 510 | 15fe7eb8d, 497422e2d | LPAC and Android isolated SU3 extractors with explicit end-of-batch checks. Pipe, Binder and signed import tests | Check actual LPAC launch, provider access and isolated UID on device |
+
+The ninth batch used 31beac8ab. Android Lint failed there despite
+249 host and 67 device tests passing. Correction a807e59e2 requires
+a new Android run. The Java chart now passes a primitive integer to
+the localized format string.
