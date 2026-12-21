@@ -895,13 +895,15 @@ namespace util
 				}
 				if (command.kind == AdminCommandKind::NetDbBan)
 				{
-					if (!i2p::data::AddRuntimeRouterBan (hash))
+					using BanResult = i2p::transport::Transports::BanResult;
+					const auto admission = i2p::transport::transports.BanRouter (hash);
+					if (admission == BanResult::Full)
 					{
 						result.code = AdminResultCode::Failed;
 						SetAdminResultMessage (result, "router ban list is full");
 						break;
 					}
-					if (i2p::transport::transports.DisconnectBanned (hash))
+					if (admission == BanResult::Scheduled)
 						SetAdminResultMessage (result, "router banned until restart");
 					else
 					{
@@ -911,7 +913,7 @@ namespace util
 				}
 				else
 				{
-					if (!i2p::data::RemoveRuntimeRouterBan (hash))
+					if (!i2p::transport::transports.UnbanRouter (hash))
 					{
 						result.code = AdminResultCode::Failed;
 						SetAdminResultMessage (result, "router is not in the runtime ban list");

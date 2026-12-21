@@ -178,6 +178,7 @@ namespace tui
 		Connections,
 		Tunnels,
 		NetDb,
+		NetDbBanStatus,
 		NetDbRouters,
 		NetDbLeaseSets,
 		Destinations,
@@ -966,6 +967,16 @@ namespace tui
 		else if (command == "NETDB")
 		{
 			request.type = RequestType::NetDb;
+		}
+		else if (command == "NETDB-BAN-STATUS")
+		{
+			const auto hash = detail::NextToken (rest);
+			if ((hash.size () != 43 && hash.size () != 44) || (hash.size () == 44 && hash.back () != '=')
+				|| hash.substr (0, 43).find_first_not_of (
+					"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~+/") != hash.npos)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid router hash" });
+			request.type = RequestType::NetDbBanStatus;
+			request.argument = hash;
 		}
 		else if (command == "NETDB-PAGE")
 		{

@@ -60,6 +60,10 @@ public final class RouterControlCodecTest {
     @Test
     public void netDbSummaryCannotRequestDetailsOrLeakExtraFields() {
         int op = RouterControlOp.REVIEW.code;
+        String check = "NETDB-BAN-STATUS " + "A".repeat(43) + "=";
+        assertEquals(RouterControlOp.REVIEW, RouterControlOp.decode(op, 0, 0, new String[]{check}));
+        for (String invalid : List.of(check + " 1", check + "\n", "NETDB-BAN-STATUS *", "NETDB-BAN-STATUS AAAA"))
+            assertNull(RouterControlOp.decode(op, 0, 0, new String[]{invalid}));
         assertEquals(RouterControlOp.REVIEW,
                 RouterControlOp.decode(op, 0, 0, new String[]{"NETDB-COUNTS"}));
         for (String request : List.of("NETDB-COUNTS 1", "NETDB-COUNTS\n", "NETDB-LEASESETS",

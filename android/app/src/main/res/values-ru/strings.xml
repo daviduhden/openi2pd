@@ -794,6 +794,13 @@ Defines native Android application resources.
     <string name="runtime_admin_ban_action">Заблокировать роутер</string>
     <string name="runtime_admin_unban_action">Разблокировать роутер</string>
     <string name="runtime_admin_ban_hint">Хеш идентификатора роутера в base64</string>
+    <string name="runtime_admin_ban_closed">Соединения закрыты</string>
+    <string name="runtime_admin_ban_pending">Ожидание закрытия</string>
+    <string name="runtime_admin_ban_failure">Закрытие не подтверждено</string>
+    <string name="runtime_admin_ban_missing">Нет заявки на закрытие</string>
+    <string name="runtime_admin_ban_check">Проверить закрытие</string>
+    <string name="runtime_admin_ban_queued">Запрос в очереди</string>
+    <string name="runtime_admin_ban_progress">Заявка №%1$s · %2$s/%3$s · %4$s</string>
     <string name="runtime_admin_ban_ok">Роутер заблокирован до перезапуска.</string>
     <string name="runtime_admin_unban_ok">Блокировка роутера снята.</string>
     <string name="runtime_admin_ban_invalid">Введите хеш идентификатора роутера в base64.</string>

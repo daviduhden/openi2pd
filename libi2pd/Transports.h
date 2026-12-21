@@ -617,9 +617,22 @@ namespace transport
 		/// retain the session across shutdown. May silently drop.
 		void CorrectFloodfill (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source);
 
-		/// Queue retirement on the current transport run. A true
-		/// result acknowledges scheduling only, not socket closure.
-		bool DisconnectBanned (const i2p::data::IdentHash & ident);
+		enum class BanResult { Full, Scheduled, Failed };
+		/// Publish the ban and dispatch retirement under the same
+		/// admission lock. Failed leaves the ban in force.
+		BanResult BanRouter (const i2p::data::IdentHash & ident);
+		/// Invalidate queued removal before admitting a new ban.
+		/// Already detached sessions still finish on their owners.
+		bool UnbanRouter (const i2p::data::IdentHash & ident);
+		struct BanStatus
+		{
+			uint64_t ticket = 0, admitted = 0, closed = 0;
+			bool dispatched = false, failed = false;
+			bool Complete () const { return ticket && dispatched && !failed && closed == admitted; }
+		};
+		/// Thread-safe point-in-time status. Zero ticket means
+		/// no current request. New rejected sessions may add work.
+		BanStatus InspectBan (const i2p::data::IdentHash & ident) const;
 		void PeerConnected (std::weak_ptr<TransportSession> session);
 		void PeerDisconnected (std::weak_ptr<TransportSession> session);
 		/// Post from the session's owning service after path validation.
@@ -722,6 +735,8 @@ namespace transport
 	private:
 		void Run ();
 		friend struct PeerLookupTestAccess;
+		/// Caller has published the ban and holds m_PeersMutex.
+		bool DisconnectBanned (const i2p::data::IdentHash & ident);
 		friend class SSU2PeerTestSession;
 		using LookupCompletion = std::function<void (std::shared_ptr<i2p::data::RouterInfo>)>;
 		LookupCompletion MakeLookupCompletion (const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer);
@@ -777,6 +792,10 @@ namespace transport
 		std::unique_ptr<NTCP2Server> m_NTCP2Server;
 		mutable std::mutex m_PeersMutex;
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<Peer>> m_Peers;
+		// One ticket per active runtime ban under m_PeersMutex.
+		// No ticket retains a session or an executor.
+		uint64_t m_LastBanTicket = 0;
+		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<BanRetirement>> m_BanRetirements;
 		mutable std::mutex m_ConnectedNetworksMutex;
 		ConnectedNetworks m_ConnectedNetworks;
 		// Created before either server starts. Stop joins the consumer

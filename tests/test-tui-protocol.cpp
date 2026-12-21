@@ -954,6 +954,11 @@ static void TestAdminCommands ()
 	assert (clampedBlocklist->limit == i2p::tui::MAX_BLOCKLIST_RECORDS_PER_REQUEST);
 	auto netDbBan = ParseRequest ("I2PDTUI/1 ADMIN NETDB-BAN AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 	assert (netDbBan.has_value () && netDbBan->type == RequestType::AdminNetDbBan);
+	auto banStatus = ParseRequest ("I2PDTUI/1 NETDB-BAN-STATUS " + netDbBan->argument);
+	assert (banStatus && banStatus->type == RequestType::NetDbBanStatus && banStatus->argument == netDbBan->argument);
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-BAN-STATUS " + netDbBan->argument + " 1"));
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-BAN-STATUS x"));
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-BAN-STATUS " + std::string (44, '=')));
 	assert (netDbBan->argument == "AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 	auto netDbUnban = ParseRequest ("I2PDTUI/1 ADMIN NETDB-UNBAN AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA=");
 	assert (netDbUnban.has_value () && netDbUnban->type == RequestType::AdminNetDbUnban);

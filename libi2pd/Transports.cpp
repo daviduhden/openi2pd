@@ -12,6 +12,7 @@
  */
 
 #include <algorithm>
+#include <set>
 #include <boost/algorithm/string.hpp> // for boost::to_lower
 #include "Log.h"
 #include "Crypto.h"
@@ -514,6 +515,7 @@ namespace transport
 		{
 			std::lock_guard<std::mutex> l (m_PeersMutex);
 			m_Peers.clear ();
+			m_BanRetirements.clear ();
 			m_PeerEvents.reset ();
 			m_CorrectionBudget = { };
 		}
@@ -713,6 +715,7 @@ namespace transport
 				peer = std::make_shared<Peer> (r, i2p::util::GetSecondsSinceEpoch ());
 				{
 					std::lock_guard<std::mutex> l (m_PeersMutex);
+					if (i2p::data::IsRuntimeRouterBanned (ident)) return nullptr;
 					peer = m_Peers.emplace (ident, peer).first->second;
 				}
 				if (peer) connected = ConnectToPeer (ident, peer, msgs.empty () ? 0 : msgs.front ()->GetLength ());
@@ -1328,14 +1331,37 @@ namespace transport
 			});
 	}
 
-	bool Transports::DisconnectBanned (const i2p::data::IdentHash & ident)
+	Transports::BanResult Transports::BanRouter (const i2p::data::IdentHash & ident)
 	{
 		std::lock_guard admission (m_PeersMutex);
-		if (!IsRunning () || !m_PeerEvents || !m_Service) return false;
+		if (!i2p::data::AddRuntimeRouterBan (ident)) return BanResult::Full;
+		return DisconnectBanned (ident) ? BanResult::Scheduled : BanResult::Failed;
+	}
+
+	bool Transports::DisconnectBanned (const i2p::data::IdentHash & ident)
+	{
+		if (!IsRunning () || !m_PeerEvents || !m_Service || !i2p::data::IsRuntimeRouterBanned (ident)) return false;
+		if (auto found = m_BanRetirements.find (ident); found != m_BanRetirements.end ())
+			return !found->second->failed;
+		if (m_BanRetirements.size () >= i2p::data::OPERATOR_BLOCKLIST_MAX_RUNTIME_BANS
+			|| m_LastBanTicket == UINT64_MAX) return false;
 		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
+		std::weak_ptr<Peer> authorized;
 		try
 		{
-			boost::asio::post (*m_Service, [target, ident] ()
+			std::set<std::weak_ptr<TransportSession>, std::owner_less<>> owners;
+			if (auto current = m_Peers.find (ident); current != m_Peers.end ())
+			{
+				authorized = current->second;
+				owners.insert (current->second->sessions.begin (), current->second->sessions.end ());
+			}
+			// Reserve before publication. A stopped service may
+			// keep this callback but never a session or its timers.
+			std::vector<std::shared_ptr<TransportSession>> retiring (owners.size ());
+			auto ticket = std::make_shared<BanRetirement> (++m_LastBanTicket);
+			m_BanRetirements.emplace (ident, ticket);
+			boost::asio::post (*m_Service, [target, ident, authorized, ticket, owners = std::move (owners),
+											  retiring = std::move (retiring)] () mutable
 			{
 				auto run = target.lock ();
 				if (!run || !run->get ().IsRunning ()) return;
@@ -1343,21 +1369,77 @@ namespace transport
 				std::shared_ptr<Peer> peer;
 				{
 					std::lock_guard lock (manager.m_PeersMutex);
-					if (!i2p::data::IsRuntimeRouterBanned (ident)) return;
+					auto active = manager.m_BanRetirements.find (ident);
+					if (active == manager.m_BanRetirements.end () || active->second != ticket) return;
+					if (!i2p::data::IsRuntimeRouterBanned (ident))
+					{
+						manager.m_BanRetirements.erase (active);
+						return;
+					}
 					auto it = manager.m_Peers.find (ident);
-					if (it == manager.m_Peers.end ()) return;
-					peer = std::move (it->second);
-					manager.m_Peers.erase (it);
+					if (it != manager.m_Peers.end () && it->second != authorized.lock ())
+					{
+						ticket->failed = true;
+						return;
+					}
+					// Ordinary cleanup may already have detached a
+					// session whose transport still has Done queued.
+					size_t index = 0;
+					for (const auto & owner : owners)
+					{
+						if (auto session = owner.lock ())
+						{
+							session->ObserveRetirement (ticket);
+							retiring[index++] = std::move (session);
+						}
+					}
+					if (it != manager.m_Peers.end ())
+					{
+						auto & sessions = it->second->sessions;
+						sessions.remove_if ([&owners] (const auto & entry) { return owners.contains (entry); });
+						if (sessions.empty ())
+						{
+							peer = std::move (it->second);
+							manager.m_Peers.erase (it);
+						}
+						else ticket->failed = true;
+					}
 				}
-				// Drops can reenter the transport registry.
-				peer->Done ();
+				// One failed post must not strand the other transport.
+				// Drops can reenter the registry. Never hold its lock.
+				for (const auto & session : retiring)
+				{
+					if (!session) continue;
+					try { session->Done (); }
+					catch (...) { ticket->failed = true; }
+				}
+				ticket->dispatched = true;
+				if (peer) peer->Done ();
 			});
 			return true;
 		}
 		catch (const std::exception &)
 		{
+			m_BanRetirements.erase (ident);
 			return false;
 		}
+	}
+
+	bool Transports::UnbanRouter (const i2p::data::IdentHash & ident)
+	{
+		std::lock_guard lock (m_PeersMutex);
+		if (!i2p::data::RemoveRuntimeRouterBan (ident)) return false;
+		m_BanRetirements.erase (ident);
+		return true;
+	}
+
+	Transports::BanStatus Transports::InspectBan (const i2p::data::IdentHash & ident) const
+	{
+		std::lock_guard lock (m_PeersMutex);
+		auto it = m_BanRetirements.find (ident);
+		if (it == m_BanRetirements.end () || !i2p::data::IsRuntimeRouterBanned (ident)) return {};
+		const auto & item = *it->second;
+		return { item.ticket, item.admitted, item.closed.load (), item.dispatched.load (), item.failed.load () };
 	}
 
 	void Transports::PeerConnected (std::weak_ptr<TransportSession> session)
@@ -1380,17 +1462,31 @@ namespace transport
 	void Transports::HandlePeerConnected (
 		const std::shared_ptr<TransportSession> & session, const boost::asio::ip::address & network)
 	{
+		if (session->RetiredByBan ()) return;
 		auto remoteIdentity = session->GetRemoteIdentity ();
 		if (!remoteIdentity) return;
 		auto ident = remoteIdentity->GetIdentHash ();
-		if (i2p::data::IsRuntimeRouterBanned (ident))
+		// Check both before starting and at publication. The
+		// administrative thread can ban during profile updates.
+		auto reject = [&] (std::unique_lock<std::mutex> & lock)
 		{
-			session->Done ();
-			return;
-		}
+			if (!i2p::data::IsRuntimeRouterBanned (ident)) return false;
+			std::shared_ptr<BanRetirement> ticket;
+			auto found = m_BanRetirements.find (ident);
+			if (found != m_BanRetirements.end ())
+			{
+				ticket = found->second;
+				session->ObserveRetirement (ticket);
+			}
+			lock.unlock ();
+			try { session->Done (); }
+			catch (...) { if (ticket) ticket->failed = true; }
+			return true;
+		};
 		std::shared_ptr<Peer> peer;
 		{
-			std::lock_guard<std::mutex> l (m_PeersMutex);
+			std::unique_lock l (m_PeersMutex);
+			if (reject (l)) return;
 			auto it = m_Peers.find (ident);
 			if (it != m_Peers.end ())
 			{
@@ -1438,7 +1534,8 @@ namespace transport
 				session->SetTerminationTimeout (
 					10); // most likely it's publishing, no follow-up messages expected, set timeout to 10 seconds
 			{
-				std::lock_guard<std::mutex> l (m_PeersMutex);
+				std::unique_lock l (m_PeersMutex);
+				if (reject (l)) return;
 				peer->numAttempts = 0;
 				++peer->lookupAttempt; // the connection supersedes any lookup
 				peer->router = nullptr; // we don't need RouterInfo after successive connect
@@ -1478,7 +1575,8 @@ namespace transport
 			newPeer->sessions.push_back (session);
 			newPeer->router = nullptr;
 			{
-				std::lock_guard<std::mutex> l (m_PeersMutex);
+				std::unique_lock l (m_PeersMutex);
+				if (reject (l)) return;
 				auto [entry, inserted] = m_Peers.emplace (ident, newPeer);
 				if (!inserted) return;
 				try
@@ -1529,6 +1627,9 @@ namespace transport
 			std::lock_guard<std::mutex> networks (m_ConnectedNetworksMutex);
 			m_ConnectedNetworks.Remove (session);
 		}
+		// A detached owner's disconnection cannot discard the
+		// successor's pending lookup after a rapid unban.
+		if (session->RetiredByBan ()) return;
 		auto remoteIdentity = session->GetRemoteIdentity ();
 		if (!remoteIdentity) return;
 		auto ident = remoteIdentity->GetIdentHash ();

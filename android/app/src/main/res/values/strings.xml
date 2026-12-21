@@ -807,6 +807,13 @@ Defines native Android application resources.
     <string name="runtime_admin_ban_action">Ban router</string>
     <string name="runtime_admin_unban_action">Unban router</string>
     <string name="runtime_admin_ban_hint">Base64 router identity hash</string>
+    <string name="runtime_admin_ban_closed">Sessions closed</string>
+    <string name="runtime_admin_ban_pending">Closure pending</string>
+    <string name="runtime_admin_ban_failure">Closure not confirmed</string>
+    <string name="runtime_admin_ban_missing">No closure ticket</string>
+    <string name="runtime_admin_ban_check">Check closure</string>
+    <string name="runtime_admin_ban_queued">Request queued</string>
+    <string name="runtime_admin_ban_progress">Request #%1$s · %2$s/%3$s · %4$s</string>
     <string name="runtime_admin_ban_ok">Router banned until restart.</string>
     <string name="runtime_admin_unban_ok">Router ban removed.</string>
     <string name="runtime_admin_ban_invalid">Enter the base64 router identity hash.</string>

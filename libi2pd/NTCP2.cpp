@@ -866,8 +866,9 @@ namespace transport
 			m_Socket.shutdown (boost::asio::ip::tcp::socket::shutdown_both, ec);
 			if (ec) LogPrint (eLogDebug, "NTCP2: Couldn't shutdown socket: ", ec.message ());
 			m_Socket.close ();
-			transports.PeerDisconnected (shared_from_this ());
 			m_Server.RemoveNTCP2Session (shared_from_this ());
+			ConfirmRetirement ();
+			transports.PeerDisconnected (shared_from_this ());
 			{
 				std::lock_guard<std::mutex> l (m_IntermediateQueueMutex);
 				if (!m_IntermediateQueue.empty ()) m_SendQueue.splice (m_SendQueue.end (), m_IntermediateQueue);
@@ -875,6 +876,7 @@ namespace transport
 			for (auto & it : m_SendQueue) it->Drop ();
 			m_SendQueue.clear ();
 			SetSendQueueSize (0);
+			if (RetiredByBan ()) return;
 			auto remoteIdentity = GetRemoteIdentity ();
 			if (remoteIdentity)
 			{

@@ -55,6 +55,9 @@ public final class RuntimeAdminFragment extends Fragment {
     private RouterViewModel model;
     private TextView status;
     private TextView reseedStatus;
+    private TextView banStatus;
+    private String watchedBan = "";
+    private int banGeneration;
     private LinearLayout rows;
     private boolean busy;
     private final java.util.Map<String, RuntimeAdminPolicy.Entry> marked =
@@ -283,6 +286,8 @@ public final class RuntimeAdminFragment extends Fragment {
         TextView banHint = new TextView(requireContext());
         banHint.setText(R.string.runtime_admin_bans_hint);
         content.addView(banHint);
+        banStatus = new TextView(requireContext());
+        content.addView(banStatus);
         MaterialButton ban = UiFactory.button(requireContext());
         ban.setText(R.string.runtime_admin_ban_action);
         ban.setOnClickListener(ignored -> banDialog(true));
@@ -311,6 +316,9 @@ public final class RuntimeAdminFragment extends Fragment {
         rows = null;
         status = null;
         reseedStatus = null;
+        banStatus = null;
+        watchedBan = "";
+        ++banGeneration;
         super.onDestroyView();
     }
 
@@ -327,6 +335,7 @@ public final class RuntimeAdminFragment extends Fragment {
         }
         int expected = generation;
         readPage(serviceOffset);
+        if (!watchedBan.isEmpty()) readBanStatus();
         model.readReseedStatus(response -> {
             if (expected != generation || reseedStatus == null || !isAdded()) {
                 return;
@@ -1152,6 +1161,26 @@ public final class RuntimeAdminFragment extends Fragment {
         };
     }
 
+    private void readBanStatus() {
+        int operation = ++banGeneration;
+        model.addressReview("NETDB-BAN-STATUS " + watchedBan, reply -> {
+            if (operation != banGeneration || banStatus == null || !isAdded())
+                return;
+            var progress = RuntimeAdminPolicy.BanProgress.parse(reply);
+            if (progress == null) {
+                banStatus.setText(R.string.runtime_admin_ban_missing);
+                return;
+            }
+            int label = switch (progress.phase()) {
+                case "closed" -> R.string.runtime_admin_ban_closed;
+                case "pending" -> R.string.runtime_admin_ban_pending;
+                default -> R.string.runtime_admin_ban_failure;
+            };
+            banStatus.setText(getString(R.string.runtime_admin_ban_progress, progress.ticket(),
+                    progress.closed(), progress.admitted(), getString(label)));
+        });
+    }
+
     private void banDialog(boolean ban) {
         var dialogToken = dialogs.token();
         if (!maySubmitDialog(dialogToken))
@@ -1167,6 +1196,17 @@ public final class RuntimeAdminFragment extends Fragment {
                         .setTitle(ban ? R.string.runtime_admin_ban_action
                                       : R.string.runtime_admin_unban_action)
                         .setView(layout)
+                        .setNeutralButton(R.string.runtime_admin_ban_check, (dialog, which) -> {
+                            if (!maySubmitDialog(dialogToken)) return;
+                            String hash = String.valueOf(input.getText()).trim();
+                            if (!hash.matches("[A-Za-z0-9+~/-]{43}=?")) {
+                                status.setText(R.string.runtime_admin_ban_invalid);
+                                return;
+                            }
+                            watchedBan = hash;
+                            banStatus.setText(null);
+                            readBanStatus();
+                        })
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_save, (dialog, which) -> {
                             if (!maySubmitDialog(dialogToken))
@@ -1183,13 +1223,20 @@ public final class RuntimeAdminFragment extends Fragment {
                             }
                             busy = true;
                             int expected = generation;
+                            watchedBan = "";
+                            ++banGeneration;
+                            banStatus.setText(null);
                             model.banCommand(hash, ban, outcome -> {
                                 if (expected != generation || status == null || !isAdded()) {
                                     return;
                                 }
                                 busy = false;
                                 String token = outcome == null ? "" : outcome;
-                                if ("ok".equals(token)) {
+                                if (ban && ("ok".equals(token) || "accepted".equals(token)))
+                                    watchedBan = hash;
+                                if ("accepted".equals(token)) {
+                                    status.setText(R.string.runtime_admin_ban_queued);
+                                } else if ("ok".equals(token)) {
                                     status.setText(ban ? R.string.runtime_admin_ban_ok
                                                        : R.string.runtime_admin_unban_ok);
                                 } else if ("invalid".equals(token)) {

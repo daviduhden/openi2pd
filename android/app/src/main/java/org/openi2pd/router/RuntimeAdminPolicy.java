@@ -331,6 +331,25 @@ final class RuntimeAdminPolicy {
         return true;
     }
 
+    /** A ticket acknowledges closure only after both owners retire. */
+    record BanProgress(String ticket, String phase, String closed, String admitted) {
+        static BanProgress parse(String reply) {
+            if (reply == null || reply.length() > 80 || !reply.matches(
+                    "[1-9][0-9]{0,19}[|](pending|closed|failed)[|][0-9]{1,20}[|][0-9]{1,20}"))
+                return null;
+            String[] fields = reply.split("[|]", -1);
+            try {
+                Long.parseUnsignedLong(fields[0]);
+                int order = Long.compareUnsigned(Long.parseUnsignedLong(fields[2]), Long.parseUnsignedLong(fields[3]));
+                if (order > 0 || (fields[1].equals("closed") && order != 0))
+                    return null;
+                return new BanProgress(fields[0], fields[1], fields[2], fields[3]);
+            } catch (NumberFormatException malformed) {
+                return null;
+            }
+        }
+    }
+
     /* Accept only the exact one-character bandwidth classes. */
     static boolean isValidBandwidthClass(String value) {
         if (value == null) {

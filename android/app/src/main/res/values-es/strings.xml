@@ -790,6 +790,13 @@ Defines native Android application resources.
     <string name="runtime_admin_ban_action">Bloquear router</string>
     <string name="runtime_admin_unban_action">Desbloquear router</string>
     <string name="runtime_admin_ban_hint">Hash de identidad del router en base64</string>
+    <string name="runtime_admin_ban_closed">Sesiones cerradas</string>
+    <string name="runtime_admin_ban_pending">Cierre pendiente</string>
+    <string name="runtime_admin_ban_failure">Cierre sin confirmar</string>
+    <string name="runtime_admin_ban_missing">Sin solicitud de cierre</string>
+    <string name="runtime_admin_ban_check">Consultar cierre</string>
+    <string name="runtime_admin_ban_queued">Solicitud en cola</string>
+    <string name="runtime_admin_ban_progress">Solicitud n.º %1$s · %2$s/%3$s · %4$s</string>
     <string name="runtime_admin_ban_ok">Router bloqueado hasta el reinicio.</string>
     <string name="runtime_admin_unban_ok">Bloqueo del router eliminado.</string>
     <string name="runtime_admin_ban_invalid">Introduce el hash de identidad del router en base64.</string>

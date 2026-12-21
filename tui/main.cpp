@@ -1903,6 +1903,7 @@ private:
 	Tab m_Tab = Tab::Status;
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
+	std::string m_WatchedBan, m_BanProgress;
 	std::string m_PreviousFamily, m_PendingFamily;
 	bool m_SaveFamily = false;
 	std::string m_PendingReseed;
@@ -2237,6 +2238,25 @@ void App::Refresh ()
 		else if (m_Tab == Tab::NetDb)
 		{
 			if (Request ("NETDB", payload)) ParseNetDb (payload);
+			if (!m_WatchedBan.empty ())
+			{
+				m_BanProgress.clear ();
+				if (Request ("NETDB-BAN-STATUS " + m_WatchedBan, payload))
+				{
+					const auto fields = Split (payload, '|');
+					if (fields.size () == 4 && ToU64 (fields[0]))
+					{
+						const auto phase = fields[1];
+						m_BanProgress = "#" + std::to_string (ToU64 (fields[0])) + " "
+							+ std::to_string (ToU64 (fields[2])) + "/" + std::to_string (ToU64 (fields[3])) + " ";
+						if (phase == "closed" && fields[2] == fields[3])
+							m_BanProgress += i2p::i18n::tr ("Sessions closed");
+						else if (phase == "pending") m_BanProgress += i2p::i18n::tr ("Closure pending");
+						else m_BanProgress += i2p::i18n::tr ("Closure not confirmed");
+					}
+					else m_BanProgress = i2p::i18n::tr ("No closure ticket");
+				}
+			}
 			if (m_ShowTrust)
 			{
 				if (Request (m_ShowAccess ? "ACCESS-LIST" : "TRUST " + std::to_string (m_TrustOffset), payload))
@@ -5097,7 +5117,11 @@ void App::CommitPrompt ()
 			SetStatus ("router hash must be the base64 identity hash", true);
 			return;
 		}
-		SendAdminCommand ((kind == PromptKind::NetDbBan ? "ADMIN NETDB-BAN " : "ADMIN NETDB-UNBAN ") + hash);
+		if (SendAdminCommand ((kind == PromptKind::NetDbBan ? "ADMIN NETDB-BAN " : "ADMIN NETDB-UNBAN ") + hash))
+		{
+			m_WatchedBan = kind == PromptKind::NetDbBan ? hash : "";
+			m_BanProgress.clear ();
+		}
 		return;
 	}
 
@@ -6734,6 +6758,7 @@ void App::DrawNetDb (int top, int height, int width)
 	};
 	if (!m_DirectorySignature && !m_DirectoryCrypto && m_DirectoryFilter == "all")
 	{
+		if (!m_BanProgress.empty ()) show ("Ban retirement", m_BanProgress);
 		show ("Routers", value ("netdb.routers"));
 		show ("Floodfills", value ("netdb.floodfills"));
 		show ("LeaseSets", value ("netdb.leasesets"));

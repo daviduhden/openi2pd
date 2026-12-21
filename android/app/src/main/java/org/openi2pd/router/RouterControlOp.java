@@ -103,6 +103,7 @@ enum RouterControlOp {
             case "NETDB-COUNTS", "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
                     "NETWORK-POLICY", "TRUST", "LOG-WINDOWS" -> true;
             default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
+                    || line.matches("NETDB-BAN-STATUS [A-Za-z0-9+~/-]{43}=?")
                     || line.matches("HOSTS-EXPORT [afu] (all|primary) ([A-Za-z0-9._-]{1,255}|[*])")
                     || line.matches("(HOSTS-CANCEL|ADMIN HOSTS-APPLY) [0-9a-f]{32}")
                     || line.matches("(HOSTS-IMPORT|HOSTS-SAVE [0-9a-f]{32} [1-9][0-9]{0,6}) content://[^\\p{Cc}\\p{Cf} ]+")

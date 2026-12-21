@@ -130,6 +130,7 @@ I2PDTUI/1 ADMIN ADDRESS-UNBLOCK <name-or-wildcard.i2p>
 I2PDTUI/1 ADMIN ADDRESS-SUB-ADD <http(s)-subscription-url>
 I2PDTUI/1 ADMIN ADDRESS-SUB-REMOVE <http(s)-subscription-url>
 I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
+I2PDTUI/1 NETDB-BAN-STATUS <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-LIST <offset>
 I2PDTUI/1 TUNNEL-CERT <ticket>
@@ -494,6 +495,20 @@ and `blocklist.runtime` plus bounded `blocklist.banned=<base64-hash>` rows.
 `ADMIN NETDB-BAN`/`NETDB-UNBAN` edit only the in-memory runtime set (1024
 entries, cleared on restart); they never rewrite the blocklist file. The
 startup blocklist is read once before netDb loads cached RouterInfos.
+
+An accepted ban request may still be queued. A successful ban starts
+retirement on the transport executors. Read `NETDB-BAN-STATUS` for
+the current ban. Its reply is `none` without a ticket, otherwise
+`ticket|phase|closed|admitted`. The phase is `pending`, `closed` or
+`failed`. Only `closed` confirms all observed sessions have retired.
+NTCP2 closes the socket and SSU2 removes the session while keeping
+the shared UDP socket. A new rejected connection can add pending
+work. Removing the ban retires the ticket. A later ban on that
+router receives a different ticket within this daemon lifetime.
+The terminal refreshes the last requested ban on the NetDb tab.
+On Android, refresh the administration view or check a hash in
+the ban dialog. Status replies contain no router identifiers.
+
 Removing an address persists an exact tombstone and subscription merges skip
 matching names; an explicit add clears matching patterns.
 

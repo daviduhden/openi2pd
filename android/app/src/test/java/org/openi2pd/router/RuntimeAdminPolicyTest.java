@@ -503,6 +503,17 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void closureAcknowledgementRequiresCompleteCounts() {
+        assertEquals("pending", RuntimeAdminPolicy.BanProgress.parse("7|pending|1|2").phase());
+        assertEquals("closed", RuntimeAdminPolicy.BanProgress.parse("7|closed|2|2").phase());
+        assertEquals("closed", RuntimeAdminPolicy.BanProgress.parse("8|closed|0|0").phase());
+        assertEquals("failed", RuntimeAdminPolicy.BanProgress.parse("9|failed|1|1").phase());
+        for (String bad : new String[] {"none", "0|closed|0|0", "7|closed|1|2", "7|pending|2|1",
+                "7|pending|0|0|extra", "8|ok|0|0", "18446744073709551616|closed|2|2"})
+            assertNull(RuntimeAdminPolicy.BanProgress.parse(bad));
+    }
+
+    @Test
     public void liveRouterControlsUseClosedValues() {
         for (String value : new String[] {"K", "L", "M", "N", "O", "P", "X"}) {
             assertTrue(RuntimeAdminPolicy.isValidBandwidthClass(value));

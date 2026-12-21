@@ -790,6 +790,13 @@ Defines native Android application resources.
     <string name="runtime_admin_ban_action">屏蔽路由器</string>
     <string name="runtime_admin_unban_action">解除屏蔽</string>
     <string name="runtime_admin_ban_hint">base64 路由器标识哈希</string>
+    <string name="runtime_admin_ban_closed">会话已关闭</string>
+    <string name="runtime_admin_ban_pending">等待关闭</string>
+    <string name="runtime_admin_ban_failure">尚未确认关闭</string>
+    <string name="runtime_admin_ban_missing">无关闭请求</string>
+    <string name="runtime_admin_ban_check">查询关闭状态</string>
+    <string name="runtime_admin_ban_queued">请求已排队</string>
+    <string name="runtime_admin_ban_progress">请求 #%1$s · %2$s/%3$s · %4$s</string>
     <string name="runtime_admin_ban_ok">路由器已屏蔽直到重启。</string>
     <string name="runtime_admin_unban_ok">路由器屏蔽已移除。</string>
     <string name="runtime_admin_ban_invalid">请输入 base64 路由器标识哈希。</string>

@@ -2060,6 +2060,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 			if (!parsed->pageRevision) return NewStringChecked (env, "");
 			break;
 		case Type::AddressFind:
+		case Type::NetDbBanStatus:
 		case Type::AddressAliases:
 		case Type::AddressNote:
 		case Type::AdminPrivateBinding:

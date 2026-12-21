@@ -133,10 +133,21 @@ namespace transport
 	const int64_t TRANSPORT_SESSION_MAX_HANDSHAKE_INTERVAL = 10000; // in milliseconds
 	const uint64_t TRANSPORT_SESSION_BANDWIDTH_UPDATE_MIN_INTERVAL = 5; // in seconds
 
+	/// Per-ban ledger. The peer registry serializes admission.
+	/// Transport executors acknowledge only their own retirements.
+	struct BanRetirement
+	{
+		explicit BanRetirement (uint64_t id) : ticket (id) {}
+		const uint64_t ticket;
+		uint64_t admitted = 0;
+		std::atomic<uint64_t> closed { 0 };
+		std::atomic<bool> dispatched { false }, failed { false };
+	};
+
 	/// State shared by the NTCP2 and SSU2 session implementations.
 	///
 	/// The derived class owns the socket, its timers and the protocol
-	/// state; this base only keeps the remote identity, byte counters, the
+	/// state; this base keeps retirement, identity, byte counters, the
 	/// sampled bandwidth and the idle deadline. Counters are updated from
 	/// the session's own I/O handlers, while the remote identity is
 	/// mutex-guarded because netDb and administrative readers resolve it
@@ -167,8 +178,28 @@ namespace transport
 			m_CreationTime = static_cast<uint32_t> (m_LastActivityTimestamp);
 		}
 
-		virtual ~TransportSession () { };
+		virtual ~TransportSession ()
+		{
+			if (m_Retirement && !m_Retired) m_Retirement->failed = true;
+		}
 		virtual void Done () = 0;
+
+		/// Called under the peer registry lock before posting Done.
+		/// Handles termination that raced ahead of registration.
+		void ObserveRetirement (const std::shared_ptr<BanRetirement> & ticket)
+		{
+			std::lock_guard lock (m_RemoteIdentityMutex);
+			if (ticket == m_Retirement) return;
+			m_Retirement = ticket;
+			++ticket->admitted;
+			if (m_Retired) ++ticket->closed;
+		}
+
+		bool RetiredByBan () const
+		{
+			std::lock_guard lock (m_RemoteIdentityMutex);
+			return static_cast<bool> (m_Retirement);
+		}
 
 		std::string GetIdentHashBase64 () const
 		{
@@ -281,7 +312,20 @@ namespace transport
 			}
 		}
 
+		std::shared_ptr<BanRetirement> m_Retirement;
+		bool m_Retired = false;
+
 	protected:
+		/// Call once the socket or datagram session is no longer
+		/// usable and the transport registry has released its slot.
+		void ConfirmRetirement ()
+		{
+			std::lock_guard lock (m_RemoteIdentityMutex);
+			if (m_Retired) return;
+			m_Retired = true;
+			if (m_Retirement) ++m_Retirement->closed;
+		}
+
 		std::shared_ptr<const i2p::data::IdentityEx> m_RemoteIdentity;
 		mutable std::mutex m_RemoteIdentityMutex;
 		bool m_IsOutgoing;

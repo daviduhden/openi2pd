@@ -538,7 +538,9 @@ namespace transport
 			m_ReceivedI2NPMsgIDs.clear ();
 			m_Server.RemovePendingOutgoingSession (m_RemoteEndpoint, shared_from_this ());
 			m_Server.RemoveSession (m_SourceConnID, shared_from_this ());
+			ConfirmRetirement ();
 			transports.PeerDisconnected (shared_from_this ());
+			if (RetiredByBan ()) return;
 			auto remoteIdentity = GetRemoteIdentity ();
 			if (remoteIdentity)
 				LogPrint (eLogDebug, "SSU2: Session with ", GetRemoteEndpoint (), " (",

@@ -1791,6 +1791,17 @@ namespace tui
 			case RequestType::Connections: return makeOk (BuildConnections (request->limit));
 			case RequestType::Tunnels: return makeOk (BuildTunnels ());
 			case RequestType::NetDb: return makeOk (BuildNetDb ());
+			case RequestType::NetDbBanStatus:
+			{
+				i2p::data::IdentHash hash {};
+				if (hash.FromBase64 (request->argument) != i2p::data::IdentHash::len)
+					return { MakeErrorResponse (ErrorCode::BadArgument, "invalid router hash"), false };
+				const auto state = i2p::transport::transports.InspectBan (hash);
+				if (!state.ticket) return makeOk ("none");
+				const auto phase = state.failed ? "failed" : state.Complete () ? "closed" : "pending";
+				return makeOk (std::to_string (state.ticket) + "|" + phase + "|" + std::to_string (state.closed)
+					+ "|" + std::to_string (state.admitted));
+			}
 			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());

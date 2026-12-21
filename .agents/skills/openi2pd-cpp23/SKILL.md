@@ -151,10 +151,16 @@ whole-path TunnelPool predicate. Disabling reserved address filtering
 alone must preserve family and subnet checks, including reused paths.
 Keep daemon and embedded startup policy identical.
 
-For peer bans test both admission and retirement of established
-owners. Recheck the live ban on the transport executor, remove the
-peer under its registry mutex and invoke Done after unlocking. An
-accepted post alone cannot confirm transport shutdown.
+For peer bans bind the scheduled retirement to the transport run,
+ticket, peer and session control blocks. The ban registry uses
+m_PeersMutex before the session identity lock. Never take that lock
+order in reverse or call Done under the registry lock. Unban revokes
+the ticket before a new ban can reuse the hash. Confirm retirement
+after NTCP2 socket close or SSU2 connection-ID removal and registry
+cleanup. The termination latch alone is too early. Exercise both
+executors separately in test-transports-prestart-send, then deliver
+the old disconnect to a fresh peer with a pending lookup. A late
+rejected session can increase the ticket count after a status read.
 
 - For SAM datagram handoffs, move the receive reservation into the
   posted handler and compare the original session after dequeue.
