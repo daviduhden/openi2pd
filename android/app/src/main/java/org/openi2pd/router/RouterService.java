@@ -2119,8 +2119,8 @@ public class RouterService extends Service {
      * <p>{@link TorrentSafStorage#status} reads the persisted grant map
      * and asks the system for live URI permissions. It may re-arm a
      * bounded broker bind, so it must never run on the main thread. The
-     * callback runs on the main thread, receives a fixed diagnostic
-     * string (never a URI, document name or account identifier) and is
+     * callback runs on the main thread, receives a closed diagnostic
+     * token (never a URI, document name or account identifier) and is
      * dropped once this owner is destroyed.</p>
      */
     public void readTorrentStorageStatus(

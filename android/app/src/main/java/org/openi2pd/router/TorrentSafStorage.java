@@ -1032,23 +1032,32 @@ final class TorrentSafStorage {
      * block on IPC: {@link RouterService#readTorrentStorageStatus} is
      * the UI-facing entry point that runs this on the SAF lane.</p>
      *
-     * <p>Strings are fixed diagnostics (no URI, document name or
-     * account data) and double as the bounded UI recovery path: an
+     * <p>Strings are closed presentation tokens (no URI, document name
+     * or account data) and double as the bounded UI recovery path: an
      * exhausted bind budget is re-armed at most once per stability
      * window, so a refresh can recover a transient failure without
      * letting a broken provider spawn and kill a broker on every tick.
-     * Reports "native private storage" when the torrent has no
-     * mapping.</p>
+     * The main thread maps them to localized resources. Reports
+     * {@link #STATUS_PRIVATE} when the torrent has no mapping.</p>
      */
+    static final String STATUS_UNAVAILABLE = "unavailable";
+    static final String STATUS_PRIVATE = "private";
+    static final String STATUS_REVOKED = "revoked";
+    static final String STATUS_READ_ONLY = "read-only";
+    static final String STATUS_CANCELLING = "cancelling";
+    static final String STATUS_BROKER_UNAVAILABLE = "broker-unavailable";
+    static final String STATUS_RECONNECTING = "reconnecting";
+    static final String STATUS_CONNECTED = "connected";
+
     static String status(String tunnel, String hash) {
         synchronized (lock) {
             if (context == null)
-                return "Storage bridge unavailable";
+                return STATUS_UNAVAILABLE;
             String uri = context.getSharedPreferences("torrent-saf-grants", Context.MODE_PRIVATE)
                                  .getString(tunnel + ":" + hash.toLowerCase(java.util.Locale.ROOT),
                                          null);
             if (uri == null)
-                return "Native private storage";
+                return STATUS_PRIVATE;
             boolean readPermission = false, writePermission = false;
             for (android.content.UriPermission grant :
                     context.getContentResolver().getPersistedUriPermissions())
@@ -1057,12 +1066,11 @@ final class TorrentSafStorage {
                     writePermission |= grant.isWritePermission();
                 }
             if (!readPermission)
-                return "Document permission revoked. Select the directory again.";
+                return STATUS_REVOKED;
             if (!writePermission)
-                return "SAF storage is read-only; existing data can seed but downloads need write "
-                        + "access.";
+                return STATUS_READ_ONLY;
             if (retiringBinder != null)
-                return "Storage provider cancellation pending; waiting for broker termination";
+                return STATUS_CANCELLING;
             if (budget.exhausted()) {
                 // A status refresh is the bounded UI recovery path: a
                 // transient bind failure must not require an
@@ -1071,11 +1079,11 @@ final class TorrentSafStorage {
                 // every refresh.
                 retryBindingLocked();
                 if (budget.exhausted())
-                    return "Storage broker unavailable; reselect the directory or restart the app.";
+                    return STATUS_BROKER_UNAVAILABLE;
             }
             if (remote == null)
-                return "Storage broker reconnecting. Failed pieces will be verified before reuse.";
-            return "SAF storage connected; random-access provider required";
+                return STATUS_RECONNECTING;
+            return STATUS_CONNECTED;
         }
     }
     /*

@@ -13,6 +13,30 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public final class TorrentSafStorageTest {
     @Test
+    public void payloadStorageStatusMapIsClosedAndLocalized() {
+        assertEquals(R.string.torrent_storage_status_unavailable,
+                TorrentsFragment.storageStatusResource("unavailable"));
+        assertEquals(R.string.torrent_storage_status_private,
+                TorrentsFragment.storageStatusResource("private"));
+        assertEquals(R.string.torrent_storage_status_revoked,
+                TorrentsFragment.storageStatusResource("revoked"));
+        assertEquals(R.string.torrent_storage_status_read_only,
+                TorrentsFragment.storageStatusResource("read-only"));
+        assertEquals(R.string.torrent_storage_status_cancelling,
+                TorrentsFragment.storageStatusResource("cancelling"));
+        assertEquals(R.string.torrent_storage_status_broker_unavailable,
+                TorrentsFragment.storageStatusResource("broker-unavailable"));
+        assertEquals(R.string.torrent_storage_status_reconnecting,
+                TorrentsFragment.storageStatusResource("reconnecting"));
+        assertEquals(R.string.torrent_storage_status_connected,
+                TorrentsFragment.storageStatusResource("connected"));
+        assertEquals(R.string.value_unknown, TorrentsFragment.storageStatusResource(""));
+        assertEquals(R.string.value_unknown, TorrentsFragment.storageStatusResource(null));
+        assertEquals(R.string.value_unknown,
+                TorrentsFragment.storageStatusResource("provider supplied text"));
+    }
+
+    @Test
     public void retiredLeaseDrainsAtNextAuthorityEntryAfterContention() throws Exception {
         var leases = new TorrentSafGrantLeases();
         var authority = new TorrentSafStorage.MappingAuthority(leases::drain);

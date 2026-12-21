@@ -1316,10 +1316,9 @@ public final class TorrentsFragment extends Fragment {
                 return;
             // An unavailable service owner answers with an empty
             // diagnostic; render the shared "unknown" value instead of
-            // an empty line inside the explanation.
-            String text = storageStatus == null || storageStatus.isEmpty()
-                    ? getString(R.string.value_unknown)
-                    : storageStatus;
+            // an empty line inside the explanation. Storage status is a
+            // closed token so locale catalogs never see provider text.
+            String text = getString(storageStatusResource(storageStatus));
             dialogBuilder()
                     .setMessage(getString(R.string.torrent_payload_message, text))
                     .setNegativeButton(R.string.action_cancel, null)
@@ -1327,6 +1326,22 @@ public final class TorrentsFragment extends Fragment {
                             (confirmation, which) -> selectPayloadTree.launch(null))
                     .show();
         });
+    }
+
+    static int storageStatusResource(String token) {
+        if (token == null || token.isEmpty()) return R.string.value_unknown;
+        return switch (token) {
+            case TorrentSafStorage.STATUS_UNAVAILABLE -> R.string.torrent_storage_status_unavailable;
+            case TorrentSafStorage.STATUS_PRIVATE -> R.string.torrent_storage_status_private;
+            case TorrentSafStorage.STATUS_REVOKED -> R.string.torrent_storage_status_revoked;
+            case TorrentSafStorage.STATUS_READ_ONLY -> R.string.torrent_storage_status_read_only;
+            case TorrentSafStorage.STATUS_CANCELLING -> R.string.torrent_storage_status_cancelling;
+            case TorrentSafStorage.STATUS_BROKER_UNAVAILABLE ->
+                    R.string.torrent_storage_status_broker_unavailable;
+            case TorrentSafStorage.STATUS_RECONNECTING -> R.string.torrent_storage_status_reconnecting;
+            case TorrentSafStorage.STATUS_CONNECTED -> R.string.torrent_storage_status_connected;
+            default -> R.string.value_unknown;
+        };
     }
 
     private void editMetadata(String id) {

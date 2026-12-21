@@ -75,6 +75,14 @@ public final class LocaleResourceTest {
             R.string.operation_permission_denied,
             R.string.operation_timed_out,
             R.string.torrent_invalid_tracker,
+            R.string.torrent_storage_status_unavailable,
+            R.string.torrent_storage_status_private,
+            R.string.torrent_storage_status_revoked,
+            R.string.torrent_storage_status_read_only,
+            R.string.torrent_storage_status_cancelling,
+            R.string.torrent_storage_status_broker_unavailable,
+            R.string.torrent_storage_status_reconnecting,
+            R.string.torrent_storage_status_connected,
             R.string.router_status_firewalled,
     };
 
