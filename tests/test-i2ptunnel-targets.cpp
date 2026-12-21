@@ -530,6 +530,23 @@ int main ()
 		assert (!previous.running && candidate.running);
 		assert (SwitchTunnel (&candidate, previous, false) == TunnelChange::Applied);
 		assert (!previous.running && !candidate.running);
+		struct Partial
+		{
+			bool listener = false, running = false, throws = false;
+			void Start ()
+			{
+				listener = true;
+				if (throws) throw std::runtime_error ("second listener");
+			}
+			bool IsRunning () const { return running; }
+			void Stop () { listener = running = false; }
+		};
+		for (bool throws : { false, true })
+		{
+			Partial stable { true, true, throws }, replacement { false, false, true };
+			assert (SwitchTunnel (&stable, replacement, true) == TunnelChange::RecoveryFailed);
+			assert (!stable.listener && !replacement.listener);
+		}
 	}
 	// The conflicting proxy cannot claim the loopback socket.
 	// An unrelated running listener must survive both transitions.

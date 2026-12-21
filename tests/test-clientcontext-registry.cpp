@@ -36,6 +36,17 @@ namespace i2p::client
 {
 struct TunnelInventoryTestAccess
 {
+	static void CheckReload ()
+	{
+		const ClientContext::SectionStamp stamp {};
+		ClientContext::ActiveSection last { stamp };
+		assert (last.Matches (stamp));
+		last.needsRecovery = true;
+		assert (!last.Matches (stamp));
+		last = ClientContext::ActiveSection { stamp };
+		assert (last.Matches (stamp));
+	}
+
 	static void CheckPool (ClientContext & registry, const std::shared_ptr<ClientDestination> & owner)
 	{
 		using Shape = i2p::tunnel::PoolShape;
@@ -204,6 +215,7 @@ bool Contains (const std::vector<std::pair<i2p::data::IdentHash, std::shared_ptr
 int main ()
 {
 	i2p::client::TunnelInventoryTestAccess::CheckOffline ();
+	i2p::client::TunnelInventoryTestAccess::CheckReload ();
 	boost::asio::io_context service;
 	auto work = boost::asio::make_work_guard (service);
 	std::thread serviceThread ([&service] { service.run (); });

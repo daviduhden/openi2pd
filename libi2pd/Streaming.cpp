@@ -3931,16 +3931,29 @@ namespace stream
 
 	StreamingDestination::Acceptor StreamingDestination::SetAcceptor (const Acceptor & acceptor)
 	{
+		// Copy before touching the live registration. Posting can
+		// fail after publication. Keep the same admission lock
+		// until the wake is queued or the previous owner restored.
+		// post never invokes the handler inline.
+		Acceptor prepared (acceptor);
 		Acceptor replaced;
 		{
 			std::lock_guard<std::mutex> lock (m_AcceptorMutex);
-			replaced = std::move (m_Acceptor);
-			m_Acceptor = acceptor; // we must set it immediately for IsAcceptorSet
-		}
-		if (acceptor)
-		{
-			auto self = shared_from_this ();
-			boost::asio::post (m_Owner->GetService (), [self] () { self->DispatchPendingIncoming (); });
+			replaced.swap (m_Acceptor);
+			m_Acceptor.swap (prepared);
+			if (m_Acceptor)
+			{
+				try
+				{
+					auto self = shared_from_this ();
+					boost::asio::post (m_Owner->GetService (), [self] () { self->DispatchPendingIncoming (); });
+				}
+				catch (...)
+				{
+					m_Acceptor.swap (replaced);
+					throw;
+				}
+			}
 		}
 		// Hand the previous registration back: the caller owns exactly what
 		// it displaced and can tell whether it took over another tunnel's

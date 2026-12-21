@@ -208,13 +208,17 @@ namespace client
 	TunnelChange SwitchTunnel (Service * previous, Service & candidate, bool enable)
 	{
 		const bool restore = previous && previous->IsRunning ();
-		try
+		if (restore)
 		{
-			if (restore)
+			try
 			{
 				previous->Stop ();
-				if (previous->IsRunning ()) return TunnelChange::RecoveryFailed;
 			}
+			catch (...) { return TunnelChange::RecoveryFailed; }
+			if (previous->IsRunning ()) return TunnelChange::RecoveryFailed;
+		}
+		try
+		{
 			if (enable)
 			{
 				candidate.Start ();
@@ -228,17 +232,21 @@ namespace client
 			{
 				candidate.Stop ();
 				if (candidate.IsRunning ()) return TunnelChange::RecoveryFailed;
-				if (!restore) return TunnelChange::Failed;
-				previous->Start ();
-				if (previous->IsRunning ()) return TunnelChange::Restored;
 			}
-			catch (...)
-			{
-				try { if (restore && previous->IsRunning ()) previous->Stop (); }
-				catch (...) { }
-			}
-			return TunnelChange::RecoveryFailed;
+			catch (...) { return TunnelChange::RecoveryFailed; }
 		}
+		if (!restore) return TunnelChange::Failed;
+		try
+		{
+			previous->Start ();
+			if (previous->IsRunning ()) return TunnelChange::Restored;
+		}
+		catch (...) { }
+		// A second listener may fail before IsRunning becomes true.
+		// Always compensate the partially restored generation.
+		try { previous->Stop (); }
+		catch (...) { }
+		return TunnelChange::RecoveryFailed;
 	}
 
 	/// Owns the client destination registry and configured client
@@ -505,7 +513,20 @@ namespace client
 		// credential-bearing fields and never cross IPC or logs.
 		using SectionStamp = std::array<unsigned char, 32>;
 		using Sections = std::map<std::string, SectionStamp>;
-		Sections m_ActiveSections, m_PreviewSections;
+		// Keep the last published configuration distinct from
+		// recovery state. A failed restoration requires a fresh
+		// activation even when the file returns to the old digest.
+		struct ActiveSection
+		{
+			SectionStamp stamp;
+			bool needsRecovery = false;
+			bool Matches (const SectionStamp & candidate) const noexcept
+			{
+				return !needsRecovery && stamp == candidate;
+			}
+		};
+		std::map<std::string, ActiveSection> m_ActiveSections;
+		Sections m_PreviewSections;
 		std::map<std::string, std::string> m_TunnelTypes;
 		int32_t m_NextPreview = 0;
 		// SIGHUP and direct JNI calls can overlap the admin queue.

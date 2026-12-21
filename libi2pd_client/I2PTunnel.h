@@ -389,6 +389,8 @@ namespace client
 		I2PServerTunnel (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<ClientDestination> localDestination, uint16_t inport = 0, bool gzip = true);
 
+		/// Requires lifecycle serialization. Throws if the streaming
+		/// listener is unavailable. Call Stop on partial startup.
 		void Start () override;
 		void Stop () override;
 		// Java I2PTunnelServer.stop(forced): stop accepting in both cases;

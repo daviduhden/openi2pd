@@ -1186,6 +1186,14 @@ namespace client
 		ResolveTargets ();
 		I2PService::Start ();
 		Accept ();
+		// IsRunning alone does not prove that the streaming
+		// listener was acquired. Never publish a replacement
+		// that lost admission to an existing default listener.
+		if (!HasInstalledAcceptor ())
+		{
+			Stop (true);
+			throw std::runtime_error ("Server listener unavailable");
+		}
 	}
 
 	void I2PServerTunnel::DetachAcceptor ()
@@ -1582,7 +1590,6 @@ namespace client
 				if (defaultDestination && defaultDestination != m_PortDestination)
 				{
 					InstallAcceptor (defaultDestination);
-					m_DefaultAcceptorDestination = defaultDestination;
 				}
 			}
 			return;
@@ -1616,10 +1623,13 @@ namespace client
 				}
 				self->HandleAccept (stream);
 			});
+		// Record exactly what SetAcceptor acquired before policy
+		// setup or diagnostics can throw. Stop can now detach both.
+		if (destination == m_PortDestination) m_HasAcceptor = true;
+		else m_DefaultAcceptorDestination = destination;
 		if (replaced)
 			LogPrint (eLogDebug, "I2PTunnel: ", m_Name, " took over an existing acceptor on port ",
 				destination->GetLocalPort ());
-		m_HasAcceptor = true;
 		InstallAdmissionPolicy (destination);
 	}
 

@@ -1979,7 +1979,7 @@ namespace client
 						if (!desired.emplace (name, stamp).second) return false;
 						const auto current = m_ActiveSections.find (name);
 						const auto action = current == m_ActiveSections.end () ? TunnelChange::Add
-							: current->second == stamp && !section.second.count ("sslca") && !section.second.count ("listentls")
+							: current->second.Matches (stamp) && !section.second.count ("sslca") && !section.second.count ("listentls")
 								? TunnelChange::Keep : TunnelChange::Replace;
 						report.entries.emplace (name, action);
 					}
@@ -2163,7 +2163,7 @@ namespace client
 				if (current != m_ActiveSections.end ())
 				{
 					if (managed != m_ManagedOwners.contains (name)) continue;
-					if (current->second == digest && !section.second.count ("sslca") && !section.second.count ("listentls"))
+					if (current->second.Matches (digest) && !section.second.count ("sslca") && !section.second.count ("listentls"))
 					{
 						outcome = TunnelChange::Keep;
 						continue;
@@ -2181,7 +2181,7 @@ namespace client
 				{
 					if (managed) m_ManagedOwners.emplace (name, m_Managed.at (name).id);
 					m_TunnelTypes.emplace (name, type);
-					current = m_ActiveSections.emplace (name, digest).first;
+					current = m_ActiveSections.emplace (name, ActiveSection { digest }).first;
 				}
 				auto publish = i2p::modern::ScopeExit ([&]
 				{
@@ -2190,13 +2190,14 @@ namespace client
 						m_ServiceTickets.erase (name);
 						m_Offline->Invalidate (name);
 					}
-					if (outcome == TunnelChange::Applied) current->second = digest;
+					if (outcome == TunnelChange::Applied) current->second = ActiveSection { digest };
 					else if (fresh)
 					{
 						m_TunnelTypes.erase (name);
 						m_ManagedOwners.erase (name);
 						m_ActiveSections.erase (current);
 					}
+					else if (outcome == TunnelChange::RecoveryFailed) current->second.needsRecovery = true;
 				});
 				const bool producer = type == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER;
 				if (producer || type == I2P_TUNNELS_SECTION_TYPE_STREAMR_CLIENT)

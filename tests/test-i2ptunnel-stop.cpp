@@ -174,6 +174,29 @@ int main ()
 		assert (refused && !paired->IsRunning () && !paired->HasBoundProxy ());
 		assert (!defaultDestination->IsAcceptorSet ());
 		conflict.close ();
+		// Fail on the second listener, after binding the proxy.
+		auto sibling = std::make_shared<I2PServerTunnel> ("sibling", "127.0.0.1", 8080, fixture.destination);
+		sibling->Start ();
+		refused = false;
+		try { paired->Start (); }
+		catch (const std::runtime_error &) { refused = true; }
+		assert (refused && !paired->IsRunning () && !paired->HasBoundProxy ());
+		assert (sibling->IsRunning () && defaultDestination->IsAcceptorSet ());
+		struct CopyFailure
+		{
+			CopyFailure () = default;
+			CopyFailure (CopyFailure &&) noexcept = default;
+			CopyFailure (const CopyFailure &) { throw std::runtime_error ("acceptor copy"); }
+			void operator() (std::shared_ptr<i2p::stream::Stream>) const {}
+		};
+		const i2p::stream::StreamingDestination::Acceptor failing { CopyFailure {} };
+		refused = false;
+		try { defaultDestination->SetAcceptor (failing); }
+		catch (const std::runtime_error &) { refused = true; }
+		assert (refused && defaultDestination->IsAcceptorSet ());
+		TCP::acceptor released (fixture.service, endpoint, false);
+		released.close ();
+		sibling->Stop ();
 		paired->Start ();
 		assert (paired->HasBoundProxy () && defaultDestination->IsAcceptorSet ());
 		paired->Stop (true);

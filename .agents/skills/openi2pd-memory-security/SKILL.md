@@ -107,6 +107,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- For tunnel replacement, record streaming registration as soon as
+  acquisition succeeds and compensate both listeners even if Start
+  never published a running flag. A failed restoration invalidates
+  the unchanged-section shortcut in preview and apply. Exercise a
+  busy second listener with an unrelated live default acceptor.
+
 - Hosts export is a public snapshot. A revision change during
   preparation aborts the selection. After review, serve the same
   immutable bytes in sequential chunks even if the public index
