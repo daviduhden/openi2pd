@@ -49,6 +49,20 @@ public class RouterStatusParserTest {
     }
 
     @Test
+    public void distinguishesListenerPolicyFromMissingMeasurements() {
+        RouterSnapshot snapshot = parse("metric.3=1/1/0/18446744073709551615\nmetric.4=0/1/1/0");
+        assertEquals(new RouterSnapshot.Listener(true, true, false, "18446744073709551615"),
+                snapshot.listener(true));
+        assertEquals(new RouterSnapshot.Listener(false, true, true, "0"), snapshot.listener(false));
+        assertEquals(new RouterSnapshot.Listener(false, false, false, "0"),
+                parse("metric.3=0/0/0/0").listener(true));
+        for (String invalid : new String[] {"", "0/0/1/0", "0/1/1/1", "1/2/0/0",
+                "1/0/0/00", "1/1/1/18446744073709551616", "1/1/1/1/1"}) {
+            org.junit.Assert.assertNull(parse("metric.4=" + invalid).listener(false));
+        }
+    }
+
+    @Test
     public void preservesMissingRateWindows() {
         String row = "-,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14";
         RouterSnapshot snapshot = parse("rates1=" + row + "|" + row + "|" + row);

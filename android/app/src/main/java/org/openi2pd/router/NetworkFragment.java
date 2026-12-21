@@ -291,16 +291,33 @@ public class NetworkFragment extends Fragment {
         setService(statusSocks, R.string.services_socks_proxy,
                 serviceData ? services.socksProxy() : null, context);
         setService(statusBob, R.string.services_bob, serviceData ? services.bob() : null, context);
-        setService(statusSam, R.string.services_sam, serviceData ? services.sam() : null, context);
+        setService(statusSam, R.string.services_sam, serviceData ? services.sam() : null, context,
+                serviceData ? snapshot.listener(true) : null);
         setService(
-                statusI2cp, R.string.services_i2cp, serviceData ? services.i2cp() : null, context);
+                statusI2cp, R.string.services_i2cp, serviceData ? services.i2cp() : null, context,
+                serviceData ? snapshot.listener(false) : null);
     }
 
     private void setService(@NonNull TextView view, int labelRes, @Nullable Boolean running,
             @NonNull Context context) {
-        UiFormat.setTextIfChanged(view,
-                getString(R.string.network_service_format, getString(labelRes),
-                        running == null ? getString(R.string.value_unknown)
-                                        : UiFormat.serviceState(context, running)));
+        setService(view, labelRes, running, context, null);
+    }
+
+    private void setService(@NonNull TextView view, int labelRes, @Nullable Boolean running,
+            @NonNull Context context, @Nullable RouterSnapshot.Listener policy) {
+        String label = getString(R.string.network_service_format, getString(labelRes),
+                running == null ? getString(R.string.value_unknown)
+                                : UiFormat.serviceState(context, running));
+        if (Boolean.TRUE.equals(running) && policy != null) {
+            label += "\n" + getString(R.string.listener_policy,
+                    getString(policy.authenticated() ? R.string.value_yes : R.string.value_no),
+                    getString(policy.tls() ? R.string.value_enabled : R.string.value_disabled),
+                    policy.failures());
+            if (policy.tls()) {
+                label += "\n" + getString(R.string.listener_validity,
+                        getString(policy.current() ? R.string.value_yes : R.string.value_no));
+            }
+        }
+        UiFormat.setTextIfChanged(view, label);
     }
 }

@@ -128,6 +128,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- SAM and I2CP policy comes from metric.3 and metric.4 after four queue
+  rows in RouterSnapshot. Decode the unsigned rejection count without
+  narrowing. Gate the validity window on TLS and live service state.
+  A current leaf alone establishes neither chain trust nor reachability.
+
 When adding a dashboard metric, keep `DashboardLayout.DEFAULT`, the direct
 children of `dashboard_metrics` and the editor label table in identical
 order. Keep retired IDs unavailable for reuse. Check old preferences in

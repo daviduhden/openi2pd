@@ -723,6 +723,8 @@ Defines native Android application resources.
     <string name="router_metric_2">会话 / 限额 / 拒绝</string>
     <string name="router_metric_3">构建 / 限额 / 延迟（毫秒）/ 推迟 / 多样性拒绝</string>
     <string name="router_metric_4">启动阶段 / 自动 floodfill</string>
+    <string name="listener_policy">要求认证 %1$s · TLS %2$s · 登录失败次数 %3$s</string>
+    <string name="listener_validity">证书在有效期内 %1$s</string>
     <string name="router_metric_5">认证 / TLS / 有效证书 / 认证失败</string>
     <string name="router_metric_6">Datagram / RAW（字节）/ 被拒选项</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C 构建，P 提供程序，D 已禁用</string>

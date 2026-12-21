@@ -85,6 +85,25 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         return result;
     }
 
+    /** Snapshot of listener policy. Current refers only to the leaf validity window. */
+    record Listener(boolean authenticated, boolean tls, boolean current, String failures) {}
+
+    /** Return no policy when a row is missing, contradictory or outside the native width. */
+    Listener listener(boolean sam) {
+        if (metrics.size() != 10) return null;
+        String row = metrics.get(sam ? 7 : 8);
+        if (row == null || !row.matches("[01]/[01]/[01]/(0|[1-9][0-9]{0,19})")) return null;
+        String failures = row.substring(6);
+        boolean auth = row.charAt(0) == '1';
+        boolean tls = row.charAt(2) == '1';
+        boolean current = row.charAt(4) == '1';
+        if ((!tls && current) || (!auth && !failures.equals("0"))
+                || (failures.length() == 20 && failures.compareTo("18446744073709551615") > 0)) {
+            return null;
+        }
+        return new Listener(auth, tls, current, failures);
+    }
+
     public RouterSnapshot {
         metrics = metrics == null || metrics.size() != 10 ? Collections.emptyList()
                 : Collections.unmodifiableList(new ArrayList<>(metrics));

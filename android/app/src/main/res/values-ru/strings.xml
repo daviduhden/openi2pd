@@ -735,6 +735,8 @@ Defines native Android application resources.
     <string name="router_metric_2">Сеансы / лимит / отказы</string>
     <string name="router_metric_3">Построения / лимит / задержка (мс) / отложено / отказы по разнообразию</string>
     <string name="router_metric_4">Этап запуска / автоматический floodfill</string>
+    <string name="listener_policy">Требуется вход %1$s · TLS %2$s · Ошибок входа %3$s</string>
+    <string name="listener_validity">Сертификат в пределах срока действия %1$s</string>
     <string name="router_metric_5">Вход / TLS / действующий сертификат / ошибки входа</string>
     <string name="router_metric_6">Datagram / RAW (Б) / отклонённые параметры</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C сборка, P провайдер, D выключено</string>
