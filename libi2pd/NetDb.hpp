@@ -63,7 +63,6 @@ namespace data
 	const int NETDB_MIN_FLOODFILLS = 5;
 	const int NETDB_MIN_TRANSPORTS = 10; // otherwise assume offline
 	const int NETDB_NUM_FLOODFILLS_THRESHOLD = 2000;
-	const int NETDB_NUM_ROUTERS_THRESHOLD = 4 * NETDB_NUM_FLOODFILLS_THRESHOLD;
 	const int NETDB_TUNNEL_CREATION_RATE_THRESHOLD = 10; // in %
 	const int NETDB_CHECK_FOR_EXPIRATION_UPTIME = 600; // 10 minutes, in seconds
 	const int NETDB_FLOODFILL_EXPIRATION_TIMEOUT = 60 * 60; // 1 hour, in seconds
@@ -135,6 +134,43 @@ namespace data
 		return static_cast<uint32_t> (1 + (count - start) * (peak - 1) / (cap - start));
 	}
 
+	/// Optional retirement of otherwise valid entries. The
+	/// admission cap is also the lower bound for this sweep.
+	struct RouterExpiryPressure
+	{
+		size_t remaining;
+		bool floodfill;
+		uint64_t nowMs;
+
+		/// ExpireRoutersJob probability in units of 1/128.
+		constexpr uint32_t Weight () const noexcept
+		{
+			const auto limit = floodfill ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
+			if (remaining <= limit || remaining <= NETDB_MIN_ROUTERS) return 0;
+			if (remaining >= 2 * limit) return 115;
+			const auto scaled = static_cast<uint32_t> ((remaining - limit) * 128 / limit);
+			return scaled < 10 ? 10 : (scaled > 115 ? 115 : scaled);
+		}
+
+		/// The U capability is distinct from local failure.
+		constexpr bool OldEnough (uint64_t published, bool introduced) const noexcept
+		{
+			return published && nowMs > published && nowMs - published > (introduced ? 12 : 30) * 60000ULL;
+		}
+
+		/// Protect the same rollover window used for flooding.
+		constexpr bool NearMidnight () const noexcept
+		{
+			return 1440 - nowMs / 60000 % 1440 < NETDB_NEXT_DAY_ROUTER_INFO_THRESHOLD;
+		}
+
+		/// Preserve the native seven-bit neighborhood.
+		constexpr bool Selected (uint32_t draw, uint8_t today, uint8_t tomorrow) const noexcept
+		{
+			return draw < Weight () && (!floodfill || (today >= 2 && (!NearMidnight () || tomorrow >= 2)));
+		}
+	};
+
 	/// Inputs to the opt-in floodfill monitor. Time is monotonic,
 	/// bandwidth is shared KiB/s and peers are established sessions.
 	struct FloodfillConditions
@@ -163,6 +199,7 @@ namespace data
 		uint64_t oldestMs = 0;
 		uint64_t rejectedCapacity = 0, rejectedPressure = 0, rejectedRandom = 0;
 		uint64_t refreshSkipped = 0;
+		uint64_t pressureEvictions = 0;
 	};
 
 	/* function for visiting a leaseset stored in a floodfill */
@@ -630,6 +667,8 @@ namespace data
 		friend struct NetDbLifecycleTestAccess;
 		friend class NetDbRequests;
 		bool HasUsableFloodfills (const RouterInfoUsePolicy & policy, size_t required) const;
+		bool RemoveForPressure (const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills,
+			std::list<std::string> & removals);
 		friend class Reseeder;
 		i2p::util::MemoryPoolMt<RouterInfo::Buffer> m_RouterInfoBuffersPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Address> m_RouterInfoAddressesPool;
@@ -666,6 +705,7 @@ namespace data
 		std::atomic<uint64_t> m_RejectedStoreCap { 0 };
 		std::atomic<bool> m_AdaptiveAdmission { false }, m_CorrectFloodfill { false };
 		std::atomic<uint64_t> m_RejectedPressure { 0 }, m_RejectedRandom { 0 };
+		std::atomic<uint64_t> m_PressureEvictions { 0 };
 
 		GzipInflator m_Inflator;
 		// Reseed ownership: the job is single-flight and owns the reseeder it

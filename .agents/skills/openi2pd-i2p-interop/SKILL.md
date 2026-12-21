@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Separate `ExpireRoutersJob` pressure retirement from admission
+  and mandatory expiry. Recompute the excess after mandatory
+  removals. Check both daily neighborhoods near rollover and
+  preserve the native seven-bit range. Before dropping a cached
+  descriptor, verify ownership in the map and check for a live
+  replacement again in the single-flight persistence job. Never
+  mark a reachable peer failed just to reduce cache size.
+
 - Compare `RefreshRoutersJob` at pass boundaries. Keep the first
   eligible refresh after restart, then check the live floodfill
   index before copying the router map. Count only selectable,

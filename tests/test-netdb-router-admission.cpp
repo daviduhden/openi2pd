@@ -17,6 +17,7 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <list>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -79,6 +80,14 @@ struct NetDbLifecycleTestAccess
 	static void SetReseeding (NetDb & database, bool reseeding)
 	{
 		database.m_IsReseeding.store (reseeding, std::memory_order_relaxed);
+	}
+	static bool Evict (NetDb & database, const std::shared_ptr<RouterInfo> & candidate)
+	{
+		std::list<std::string> removals;
+		const bool removed = database.RemoveForPressure (candidate, 0, removals);
+		assert (removed ? removals.size () == 1 && removals.front () == candidate->GetIdentHash ().ToBase64 ()
+			: removals.empty ());
+		return removed;
 	}
 };
 }
@@ -190,6 +199,27 @@ void TestAutomaticFloodfill ()
 
 void TestPublicationPressure ()
 {
+	constexpr uint64_t minute = 60000;
+	RouterExpiryPressure expiry { NETDB_MIN_ROUTERS, false, 1380 * minute };
+	assert (!expiry.Weight ());
+	expiry.remaining = NETDB_MAX_ROUTER_INFOS;
+	assert (!expiry.Weight ());
+	++expiry.remaining;
+	assert (expiry.Weight () == 10 && expiry.Selected (9, 0, 0) && !expiry.Selected (10, 0, 0));
+	assert (!expiry.OldEnough (expiry.nowMs - 30 * minute, false));
+	assert (expiry.OldEnough (expiry.nowMs - 30 * minute - 1, false));
+	assert (!expiry.OldEnough (expiry.nowMs - 12 * minute, true));
+	assert (expiry.OldEnough (expiry.nowMs - 12 * minute - 1, true));
+	expiry.floodfill = true;
+	assert (!expiry.Weight ());
+	expiry.remaining = 3 * NETDB_MAX_ROUTER_INFOS_FLOODFILL / 2;
+	assert (expiry.Weight () == 64 && !expiry.Selected (0, 1, 2));
+	assert (expiry.Selected (63, 2, 1));
+	expiry.nowMs = 1439 * minute;
+	assert (!expiry.Selected (63, 2, 1) && expiry.Selected (63, 2, 2));
+	expiry.remaining *= 2;
+	assert (expiry.Weight () == 115 && !expiry.Selected (115, 2, 2));
+
 	constexpr auto cap = NETDB_MAX_ROUTER_INFOS;
 	constexpr auto start = cap * 3 / 4;
 	constexpr auto old = 1800000;
@@ -252,7 +282,19 @@ void TestRouterInfoStoreCap ()
 	assert (Access::Import (database, other));
 	assert (!Access::Import (database, other)); // Replay is not progress.
 	assert (database.GetNumRouters () == static_cast<int> (NETDB_MAX_ROUTER_INFOS) + 1);
+	auto victim = database.FindRouter (ident);
+	assert (victim);
+	victim->SetUpdated (false);
+	assert (!Access::Evict (database, victim));
 	Access::SetReseeding (database, false);
+	auto successor = std::make_shared<RouterInfo> (
+		netdb.NewRouterInfoBuffer (newer.data (), newer.size ()), newer.size ());
+	Access::InsertStored (database, successor);
+	assert (!Access::Evict (database, victim));
+	assert (!Access::Evict (database, successor));
+	successor->SetUpdated (false);
+	assert (Access::Evict (database, successor));
+	assert (!successor->IsUnreachable () && database.GetRouterAgeStatus ().pressureEvictions == 1);
 }
 
 void TestTransportFloodAdmission ()

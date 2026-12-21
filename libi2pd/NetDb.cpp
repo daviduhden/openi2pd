@@ -345,6 +345,7 @@ namespace data
 		const auto policy = GetRouterUsePolicy ();
 		RouterAgeStatus result;
 		if (auto requests = GetRequests ()) result.refreshSkipped = requests->GetSkippedRefreshes ();
+		result.pressureEvictions = m_PressureEvictions.load (std::memory_order_relaxed);
 		result.rejectedCapacity = m_RejectedStoreCap.load (std::memory_order_relaxed);
 		result.rejectedPressure = m_RejectedPressure.load (std::memory_order_relaxed);
 		result.rejectedRandom = m_RejectedRandom.load (std::memory_order_relaxed);
@@ -1750,6 +1751,32 @@ namespace data
 		LogPrint (eLogInfo, "NetDb: ", GetNumRouters (), " routers loaded (", GetNumFloodfills (), " floodfils)");
 	}
 
+	bool NetDb::RemoveForPressure (const std::shared_ptr<RouterInfo> & candidate, size_t lostFloodfills,
+		std::list<std::string> & removals)
+	{
+		const auto & ident = candidate->GetIdentHash ();
+		// Never nest transport locks under either database lock.
+		if (i2p::transport::transports.IsConnected (ident) || i2p::transport::transports.IsTrustedRouter (ident))
+			return false;
+		std::list<std::string> staged { ident.ToBase64 () };
+		std::lock_guard lock (m_RouterInfosMutex);
+		auto current = m_RouterInfos.find (ident);
+		if (current == m_RouterInfos.end () || current->second != candidate || candidate->IsUpdated ()
+			|| m_RouterInfos.size () <= NETDB_MIN_ROUTERS || IsReseeding () || IsBootstrapping ()) return false;
+		if (candidate->IsFloodfill ())
+		{
+			std::lock_guard floodLock (m_FloodfillsMutex);
+			if (m_Floodfills.GetSize () <= NETDB_MIN_FLOODFILLS + lostFloodfills) return false;
+			m_Floodfills.Remove (ident);
+		}
+		// Pressure is not a reachability verdict. The snapshot
+		// retains the owner until after both locks are released.
+		m_RouterInfos.erase (current);
+		removals.splice (removals.end (), staged);
+		m_PressureEvictions.fetch_add (1, std::memory_order_relaxed);
+		return true;
+	}
+
 	void NetDb::SaveUpdated ()
 	{
 		if (m_PersistingRouters.valid ())
@@ -1782,7 +1809,7 @@ namespace data
 		uint64_t expirationTimeout = NETDB_MAX_EXPIRATION_TIMEOUT * 1000LL;
 		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
 		auto uptime = i2p::context.GetUptime ();
-		double minTunnelCreationSuccessRate;
+		double minTunnelCreationSuccessRate = 0;
 		i2p::config::GetOption ("limits.zombies", minTunnelCreationSuccessRate);
 		bool isLowRate = i2p::tunnel::tunnels.GetPreciseTunnelCreationSuccessRate () < minTunnelCreationSuccessRate;
 		// Two different gates apply here. Age-based expiry is only considered
@@ -1811,7 +1838,7 @@ namespace data
 		std::list<std::string> removeFromDisk;
 
 		auto own = i2p::context.GetSharedRouterInfo ();
-		for (const auto & [ident, r] : routers)
+		for (auto & [ident, r] : routers)
 		{
 			if (!r || r == own) continue; // skip own
 			std::shared_ptr<RouterInfo::Buffer> buffer;
@@ -1826,6 +1853,7 @@ namespace data
 					saveToDisk.emplace_back (ident.ToBase64 (), buffer);
 				}
 				updatedCount++;
+				r.reset (); // exclude this write from pressure eviction
 				continue;
 			}
 			else if (r->GetBuffer () && ts > r->GetTimestamp () + NETDB_MIN_EXPIRATION_TIMEOUT * 1000LL)
@@ -1856,13 +1884,6 @@ namespace data
 				{
 					if (ts > r->GetTimestamp () + expirationTimeout)
 						r->SetUnreachable (true);
-					else if ((ts > r->GetTimestamp () + expirationTimeout / 2) && // more than half of expiration
-						total > NETDB_NUM_ROUTERS_THRESHOLD && !r->IsHighBandwidth () && // low bandwidth
-						!r->IsFloodfill ()
-						&& (!i2p::context.IsFloodfill () || // non floodfill
-							(CreateRoutingKey (ident) ^ i2p::context.GetIdentHash ()).metric[0]
-								>= 0x02)) // different first 7 bits
-						r->SetUnreachable (true);
 				}
 			}
 			// make router reachable back if connected now or trusted router
@@ -1880,6 +1901,45 @@ namespace data
 				if (total - deletedCount < NETDB_MIN_ROUTERS) checkForExpiration = false;
 			}
 		} // m_RouterInfos iteration
+
+		// Account for mandatory removals first. Ordinary admissions
+		// cannot exceed the cap, but imports and role changes can.
+		const bool floodfill = i2p::context.IsFloodfill ();
+		RouterExpiryPressure pressure { total - static_cast<size_t> (deletedCount), floodfill, ts };
+		if (checkForExpiration && !isOffline && !isLowRate && !IsBootstrapping () && !IsReseeding ()
+			&& m_IsRunning.load (std::memory_order_relaxed)
+			&& pressure.Weight ())
+		{
+			const RouterInfoUsePolicy policy { ts, uptime, total, floodfill };
+			const auto & local = i2p::context.GetIdentHash ();
+			// Limit disk churn and avoid always sampling the
+			// same prefix of the unordered map.
+			size_t budget = (floodfill ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS) / 32;
+			{
+				std::lock_guard lock (m_RngMutex);
+				std::shuffle (routers.begin (), routers.end (), m_Rng);
+			}
+			for (const auto & [ident, router] : routers)
+			{
+				if (!budget || !pressure.Weight ()) break;
+				if (!router || router == own || ident == local || !policy.CanSelect (*router)
+					|| !pressure.OldEnough (router->GetTimestamp (), router->GetCaps () & RouterInfo::eUnreachable))
+					continue;
+				uint32_t draw;
+				try { draw = i2p::crypto::RandomBelow (128); }
+				catch (const std::runtime_error &) { break; }
+				if (draw >= pressure.Weight ()) continue;
+				const uint8_t today = floodfill ? (CreateRoutingKey (ident) ^ local).metric[0] : 0;
+				const uint8_t tomorrow = floodfill && pressure.NearMidnight ()
+					? (CreateRoutingKey (ident, true) ^ local).metric[0] : 0;
+				if (pressure.Selected (draw, today, tomorrow)
+					&& RemoveForPressure (router, static_cast<size_t> (deletedFloodfillsCount), removeFromDisk))
+				{
+					--pressure.remaining;
+					--budget;
+				}
+			}
+		}
 
 		// Persistence is single-flight. A previous std::async job is joined
 		// when it is already finished, otherwise this tick is skipped; the
@@ -1941,6 +2001,17 @@ namespace data
 		size_t failedRemovals = 0;
 		for (const auto & it : remove)
 		{
+			// A replacement may have arrived after the snapshot.
+			// Save jobs are serialized, so a later publication
+			// cannot reach disk during this removal.
+			IdentHash key;
+			if (key.FromBase64 (it) != IdentHash::len || key.ToBase64 () != it)
+			{
+				++failedRemovals;
+				continue;
+			}
+			auto current = FindStoredRouter (key);
+			if (current && !current->IsUnreachable ()) continue;
 			if (!RemoveArtifact (StorageArtifact::RouterInfoCache, it)) failedRemovals++;
 		}
 		if (failedRemovals)

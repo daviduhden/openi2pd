@@ -460,6 +460,23 @@ void TestArtifactRoutedPersistence ()
 	std::string fileIdent;
 	assert (ClassifyRouterInfoFile (cachePath, fileIdent) == RouterInfoFileKind::Load);
 	assert (fileIdent == name);
+	unsigned failures = 0;
+	InstallArtifactStorage ({}, [&] (StorageArtifact kind, std::string_view id)
+	{
+		assert (kind == StorageArtifact::RouterInfoCache && id == name);
+		++failures;
+		return false;
+	});
+	using Access = NetDbLifecycleTestAccess;
+	Access::Persist (database, {}, { name });
+	assert (failures == 1 && std::filesystem::exists (cachePath));
+	auto replacement = std::make_shared<RouterInfo> (
+		netdb.NewRouterInfoBuffer (buffer.data (), buffer.size ()), buffer.size ());
+	replacement->SetUpdated (false);
+	Access::Insert (database, replacement);
+	Access::Persist (database, {}, { name });
+	assert (failures == 1 && Access::Stored (database, ident) == replacement);
+	ClearArtifactStorage ();
 	assert (RemoveArtifact (StorageArtifact::RouterInfoCache, removedName));
 	assert (RemoveArtifact (StorageArtifact::RouterInfoCache, name));
 	assert (!std::filesystem::exists (cachePath));
