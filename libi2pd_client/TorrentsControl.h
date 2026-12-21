@@ -22,12 +22,15 @@
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
+#include <limits>
 #include <optional>
 #include <span>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
 #include <vector>
+#include "Random.h"
 #include "TorrentsComments.h"
 
 namespace i2p
@@ -43,12 +46,57 @@ namespace torrents
 	inline constexpr size_t MAX_CONTROL_TRACKERS = 100;
 	inline constexpr size_t MAX_CONTROL_PAGE = 16;
 
-	/// Process-local structural identity, never a security token.
-	/// Zero starts a new read. No peer identifier is serialized here.
+	namespace detail
+	{
+		// Reserve zero for fresh reads and stay within Java long.
+		// A random origin reduces collisions across daemon restarts.
+		// The ordinal covers the full range once, even if the
+		// visible revision passes the numeric boundary early.
+		inline constexpr uint64_t MaxPageRevision = std::numeric_limits<int64_t>::max ();
+		template <uint64_t Count = MaxPageRevision>
+		class PageRevisionSequence
+		{
+			static_assert (Count > 0 && Count <= MaxPageRevision);
+
+		public:
+			/// Read both provider words synchronously. A throw
+			/// prevents publication. All-zero output is valid.
+			template <i2p::crypto::detail::RandomWordSource Word>
+			explicit PageRevisionSequence (Word word) : m_Origin (ReadOrigin (word)) {}
+
+			/// Concurrent calls reserve distinct ordinals. No
+			/// owner state is synchronized by this counter.
+			/// Exhaustion permanently refuses further revisions.
+			uint64_t Next ()
+			{
+				auto ordinal = m_Issued.load (std::memory_order_relaxed);
+				while (ordinal < Count)
+				{
+					if (m_Issued.compare_exchange_weak (ordinal, ordinal + 1, std::memory_order_relaxed))
+						return (m_Origin + ordinal) % Count + 1;
+				}
+				throw std::overflow_error ("torrent page revisions exhausted");
+			}
+
+		private:
+			template <typename Word> static uint64_t ReadOrigin (Word & word)
+			{
+				const uint64_t high = word ();
+				return ((high << 32) | word ()) % Count;
+			}
+
+			const uint64_t m_Origin;
+			std::atomic<uint64_t> m_Issued { 0 };
+		};
+	}
+
+	/// Allocate a process-local structural identity, never a security
+	/// token. Compare for equality only. Initialization can throw on
+	/// provider failure and is retried on the next independent call.
 	inline uint64_t NextPageRevision ()
 	{
-		static std::atomic<uint64_t> next { 1 };
-		return next.fetch_add (1, std::memory_order_relaxed);
+		static detail::PageRevisionSequence<> sequence { i2p::crypto::RandomUInt32 };
+		return sequence.Next ();
 	}
 
 	enum class PageSection { List, Files, Peers, Trackers, Detail, Session };

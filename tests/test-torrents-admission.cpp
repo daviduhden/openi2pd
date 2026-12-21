@@ -12,6 +12,7 @@
 #include <initializer_list>
 #include <memory>
 #include <new>
+#include <stdexcept>
 #include <string>
 #include <vector>
 #include <boost/asio/io_context.hpp>
@@ -348,6 +349,57 @@ struct TorrentAdmissionTestAccess
 		assert (tunnel.GetTrackerAnnounce (slot).empty ());
 	}
 
+	static void Revisions ()
+	{
+		for (unsigned failed : { 1u, 2u })
+		{
+			unsigned calls = 0;
+			try
+			{
+				detail::PageRevisionSequence<> unavailable {
+					[&] () -> uint32_t
+					{
+						if (++calls == failed) throw std::runtime_error ("provider unavailable");
+						return 0;
+					}
+				};
+				(void)unavailable.Next ();
+				assert (false);
+			}
+			catch (const std::runtime_error &)
+			{
+				assert (calls == failed);
+			}
+		}
+
+		detail::PageRevisionSequence<> zero { [] () -> uint32_t { return 0; } };
+		assert (zero.Next () == 1 && zero.Next () == 2);
+
+		// Different origins for otherwise identical sessions.
+		unsigned calls = 0;
+		detail::PageRevisionSequence<> boundary {
+			[&calls] () -> uint32_t { return ++calls == 1 ? 0x7fffffffu : 0xfffffffeu; }
+		};
+		const auto maximum = boundary.Next ();
+		assert (calls == 2 && maximum == detail::MaxPageRevision);
+		assert (std::to_string (maximum) == "9223372036854775807");
+		assert (boundary.Next () == 1 && calls == 2);
+		const ControlPage stale { PageSection::List, 0, 0, 16, maximum };
+		assert (ControlSlice::Read (stale, 1, zero.Next ()).stale);
+
+		detail::PageRevisionSequence<3> tiny { [] () -> uint32_t { return 1; } };
+		assert (tiny.Next () == 3 && tiny.Next () == 1 && tiny.Next () == 2);
+		for (unsigned i = 0; i < 2; ++i)
+		{
+			try
+			{
+				(void)tiny.Next ();
+				assert (false);
+			}
+			catch (const std::overflow_error &) {}
+		}
+	}
+
 	static void Pages (TorrentsTunnel & tunnel)
 	{
 		// Start the retained suffix inside a multibyte scalar.
@@ -608,6 +660,7 @@ struct TorrentAdmissionTestAccess
 		TorrentIndexes (tunnel);
 		Fetch (tunnel);
 		WebSeeds (tunnel);
+		Revisions ();
 		Pages (tunnel);
 		Catalog (tunnel);
 		Inbox (tunnel);
