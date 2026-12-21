@@ -2273,3 +2273,7 @@ Disabling idle policy does not supply inbound and outbound paths.
 WakePool still refuses tracker dispatch before fault injection.
 Retain that refusal as an independent control and exercise allocation
 rollback on a separate ready owner. Pending manual CI tests.
+
+OpenSSL 4.x 50705112103 on 551c714f95c0caa5a6d2b85e69babc8bd85a75f3
+also reached TF-1306-01 in GCC 156462728709 and Clang 156462728932.
+The isolated-owner correction is e69db76a.

@@ -9397,3 +9397,24 @@ Commit links identify affected files and exact diffs.
 | PROP-410 | [0281c12](https://github.com/daviduhden/openi2pd/commit/0281c12) | Coarse prefix, family and exploratory hop shares | profile-static-lifetime | Sampling under load and device checks |
 | PROP-503 | [7d090794](https://github.com/daviduhden/openi2pd/commit/7d090794) | Opt-in Linux direct SSU2 datagram worker | privsep-worker-identity | TCP, proxy modes, OS backends and live peers |
 | PROP-504 | [1306c65b](https://github.com/daviduhden/openi2pd/commit/1306c65b) | Delegated bounded address book and garlic state | artifact-storage, datastorage-worker, datastorage-protocol | Reads, other writers and core write denial |
+
+## Profile, policy and process boundaries
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-214 | [deedb3b](https://github.com/daviduhden/openi2pd/commit/deedb3b) | Approve local incoming metainfo | test-torrents-admission | Restart and consent checks |
+| PROP-403 | [8bc2d42](https://github.com/daviduhden/openi2pd/commit/8bc2d42) | Display bounded operational event history | RouterStatusParserTest, test-profile-static-lifetime | UI and lifecycle validation |
+| PROP-505 | [8d18be6](https://github.com/daviduhden/openi2pd/commit/8d18be6) | Provision OpenBSD storage slots before pledge (aee5ede) | OpenBSD nonroot lane | Runtime capability evidence |
+| PROP-406 | [ea7deaa](https://github.com/daviduhden/openi2pd/commit/ea7deaa) | Per-family PeerTest and latest UPnP operation | test-transports-prestart-send, test-tui-protocol | IGD and live NAT evidence |
+| PROP-603 | [a7f1dc8](https://github.com/daviduhden/openi2pd/commit/a7f1dc8) | Reload per service with one-use previews (5bf0601, 7f9ccb1) | test-i2ptunnel-targets, RuntimeAdminPolicyTest | Recovery across service types |
+| PROP-508 | [8ce6aa2](https://github.com/daviduhden/openi2pd/commit/8ce6aa2) | Move router into :router with scoped control session under same UID | RouterControlCodecTest | Binder death and device validation |
+| PROP-506 | [939f649](https://github.com/daviduhden/openi2pd/commit/939f649) | Delegate Windows log append handle | test-privsep-windows-ipc | LPAC and live service evidence |
+| PROP-405 | [a7324a9](https://github.com/daviduhden/openi2pd/commit/a7324a9) | Atomic startup policy with revision checks and native editors (7614ea4, 6902c77, 7475941) | NetworkPlanTest, test-tui-protocol | Further option groups and rollback |
+| PROP-407 | [6902c77](https://github.com/daviduhden/openi2pd/commit/6902c77) | Review directional exploratory pool sizes and lengths (a7324a9, 7475941) | NetworkPlanTest | Client templates and live changes |
+| PROP-418 | [7475941](https://github.com/daviduhden/openi2pd/commit/7475941) | Suggest rates from explicit line speeds on mobile and desktop (6902c77) | NetworkPlanTest | First-run flow and connectivity diagnosis |
+| PROP-602 | [851c01a](https://github.com/daviduhden/openi2pd/commit/851c01a) | Create persistent profiles and keep identities separate (d33a6f9, 0cb85655) | test-i2ptunnel-targets, test-tui-protocol | Mobile controls and lifecycle evidence |
+| PROP-413 | [c304010](https://github.com/daviduhden/openi2pd/commit/c304010) | Bounded public trust inventory and loader outcomes | test-su3-bounds, RouterControlCodecTest | Device and loader coverage |
+| PROP-507 | [fc0909b](https://github.com/daviduhden/openi2pd/commit/fc0909b) | Delegate four router file writes on Windows to a storage worker | test-privsep-windows-ipc | Reads, parent publication, torrent and artifact separation |

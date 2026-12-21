@@ -3439,3 +3439,14 @@ When comparing signed import outcomes across platforms, record the
 verified content extent separately from the outer file length. Exercise
 an accepted signer before checking archive rejection. Never let a
 negative test pass only because an earlier case retired the signer.
+
+## Native parity integration
+
+The approved register in docs/FEATURE-PARITY.md supersedes historical
+backlog descriptions. Check the per-ID implementation and outstanding
+columns in PROGRESS.md before claiming parity. A loaded trust summary
+is a point-in-time observation. Never reuse its validity flags for
+authorization. Android policy writes cross a same-UID process boundary.
+Verify the scheduled revision separately from the active snapshot.
+IPC version 6 adds Windows file delegation. Review the MessageSpec
+registry before using historical v5 role or payload assumptions.

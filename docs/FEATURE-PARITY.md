@@ -77,22 +77,22 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Partially implemented / static |
 | PROP-401 | Catalog statistics by interval | P1 | Partial | — | Partially implemented / static |
 | PROP-402 | Expose bounded I2PControl GetRate | P2 | Absent | 401 | Partially implemented / static |
-| PROP-403 | Record operational events | P2 | Partial | — | Pending |
+| PROP-403 | Record operational events | P2 | Partial | — | Partially implemented / static |
 | PROP-404 | Report queue health and executor progress | P1 | Partial | — | Partially implemented / static |
-| PROP-405 | Validate and persist typed configuration | P1 | Partial | — | Pending |
-| PROP-406 | Diagnose reachability by address family | P2 | Partial | — | Pending |
-| PROP-407 | Manage exploratory and client tunnel pools | P2 | Partial | 008, 405 | Pending |
+| PROP-405 | Validate and persist typed configuration | P1 | Partial | — | Partially implemented / static |
+| PROP-406 | Diagnose reachability by address family | P2 | Partial | — | Partially implemented / static |
+| PROP-407 | Manage exploratory and client tunnel pools | P2 | Partial | 008, 405 | Partially implemented / static |
 | PROP-408 | Page local netDb queries | P2 | Partial | — | Partially implemented / static |
 | PROP-409 | Explain peer profile decisions | P2 | Partial | — | Partially implemented / static |
 | PROP-410 | Summarize peer concentration | P3 | Absent | — | Partially implemented / static |
 | PROP-411 | Manage encrypted destination credentials | P1 | Partial | 504 | Pending |
 | PROP-412 | Manage router family membership | P3 | Partial | 301, 405 | Pending |
-| PROP-413 | Inventory local trust anchors | P2 | Partial | — | Pending |
+| PROP-413 | Inventory local trust anchors | P2 | Partial | — | Partially implemented / static |
 | PROP-414 | Import signed reseed bundles from local media | P2 | Partial | 013, 701, 703 | Pending |
 | PROP-415 | Export filtered bootstrap sets | P3 | Absent | — | Pending |
 | PROP-416 | Temporarily adjust component log levels | P2 | Partial | — | Pending |
 | PROP-417 | Maintain logging at the file limit | P2 | Different | — | Partially implemented / static |
-| PROP-418 | Guide initial connectivity setup | P2 | Partial | 006, 405, 406 | Pending |
+| PROP-418 | Guide initial connectivity setup | P2 | Partial | 006, 405, 406 | Partially implemented / static |
 | PROP-419 | Customize accessible dashboards | P3 | Partial | — | Pending |
 | PROP-420 | Search address book entries by source | P2 | Partial | — | Pending |
 | PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Pending |
@@ -100,15 +100,15 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-502 | Respond to memory pressure | P1 | Partial | — | Partially implemented / static |
 | PROP-503 | Delegate transport I/O | P1 | Absent | — | Partially implemented / static |
 | PROP-504 | Complete delegated core persistence | P1 | Partial | — | Partially implemented / static |
-| PROP-505 | Provision torrent storage on OpenBSD | P1 | Different | — | Pending |
-| PROP-506 | Connect the Windows log worker | P1 | Partial | — | Pending |
-| PROP-507 | Isolate storage on Windows | P1 | Partial | 504, 506 | Pending |
-| PROP-508 | Separate Android presentation from the router process | P2 | Absent | — | Pending |
+| PROP-505 | Provision torrent storage on OpenBSD | P1 | Different | — | Partially implemented / static |
+| PROP-506 | Connect the Windows log worker | P1 | Partial | — | Partially implemented / static |
+| PROP-507 | Isolate storage on Windows | P1 | Partial | 504, 506 | Partially implemented / static |
+| PROP-508 | Separate Android presentation from the router process | P2 | Absent | — | Partially implemented / static |
 | PROP-509 | Delegate purpose-bound signing | P1 | Absent | 301, 504 | Pending |
 | PROP-510 | Isolate bootstrap bundle verification | P2 | Absent | 013, 701, 703 | Pending |
 | PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Partially implemented / static |
-| PROP-602 | Create and edit persistent services | P1 | Absent | 603 | Pending |
-| PROP-603 | Reload changed services with recovery | P1 | Partial | — | Pending |
+| PROP-602 | Create and edit persistent services | P1 | Absent | 603 | Partially implemented / static |
+| PROP-603 | Reload changed services with recovery | P1 | Partial | — | Partially implemented / static |
 | PROP-604 | Retire services without deleting identity | P1 | Absent | 602 | Pending |
 | PROP-605 | Extend inventory and control across service types | P2 | Partial | — | Pending |
 | PROP-606 | Group tunnel operations | P2 | Absent | 605 | Pending |
