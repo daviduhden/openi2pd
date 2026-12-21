@@ -331,10 +331,23 @@ struct WindowsWorkerSupervisorConfig
 };
 
 /*
+ * Stable observation of the authenticated channel owned by a
+ * supervisor. It never exposes the channel object or its lifetime.
+ */
+struct WindowsWorkerChannelSnapshot
+{
+	bool open = false;
+	bool roleSet = false;
+	bool coreSide = false;
+	WindowsWorkerRole role = WindowsWorkerRole::Admin;
+};
+
+/*
  * Owns exactly one worker role for its lifetime: creates the listener
  * with the AppContainer SID of the role, spawns the child, accepts only
  * that child (PID, session, role and nonce) and exposes the
- * authenticated channel.
+ * authenticated channel through serialized operation methods and
+ * snapshots.
  * Lifecycle: `Start()` publishes Starting, authenticates generation 1
  * and publishes Ready. `RunMonitor()` (or repeated `PumpOnce()`)
  * replaces an exited worker under the restart ladder, publishing
@@ -343,14 +356,19 @@ struct WindowsWorkerSupervisorConfig
  * monitor, sends the advisory Shutdown frame, closes the channel,
  * terminates the Job Object and waits within the supplied budget;
  * KILL_ON_JOB_CLOSE remains the backstop if the wait expires.
- * Threading: status accessors are lock-free (atomics). Start/PumpOnce/
- * RunMonitor/Stop/Send/Receive share one lifecycle mutex, so a control
- * thread may Stop a supervisor whose monitor loop runs on another
- * thread. Stop first waits for the slice that is currently running, and
- * a slice can be inside the accept of a replacement generation or a
- * bounded worker release, so the caller's budget starts after that wait
- * and should be sized above one slice. The type never posts a callback
- * and never captures `this`, so no completion can outlive the object.
+ * Threading: status accessors are lock-free (atomics), while mutable
+ * policy, channel and worker observations return lock-guarded
+ * snapshots. Start/PumpOnce/RunMonitor/Stop/Send/SendUntil/Receive/
+ * ReceiveUntil/CloseChannel, router-file and log operations share one
+ * lifecycle mutex, so a control thread may Stop a supervisor whose
+ * monitor loop runs on another thread. Stop first waits for the slice
+ * that is currently running, and a slice can be inside the accept of a
+ * replacement generation or a bounded worker release, so the caller's
+ * budget starts after that wait and should be sized above one slice.
+ * The type never posts a callback and never captures `this`, so no
+ * completion can outlive the object. The caller must not invoke methods
+ * concurrently with destruction; the destructor serializes its Stop
+ * through the same lifecycle mutex.
  */
 class WindowsWorkerSupervisor
 {
@@ -367,13 +385,8 @@ public:
 	/*
 	 * Validate the role policy and identity, create the stop event, then
 	 * spawn and authenticate generation 1. Any failure is terminal and
-	 * published.
-	 * @pre Called once per object and before RunMonitor(). The
-	 * construction does not guard re-entry: a second call after a
-	 * successful start would create a new AppContainer/container reference
-	 * and generation and replace the live worker and channel without
-	 * stopping them, which loses the previous generation instead of
-	 * restarting it.
+	 * published. Single-use: a second call, or a call after Stop(),
+	 * returns a typed error without changing state or the live worker.
 	 */
 	i2p::expected<void, std::string> Start ();
 
@@ -390,12 +403,11 @@ public:
 	bool PumpOnce (uint32_t maxWaitMs);
 
 	/*
-	 * Borrow the current authenticated channel, or nullptr. Use it
-	 * only while the generation is held stable by the caller: pumping
-	 * or stopping the supervisor can destroy the channel.
+	 * Lock-guarded observation of the current channel identity, or
+	 * nullopt when no generation owns a channel. Never exposes a raw
+	 * channel pointer that Stop/ReleaseWorker could invalidate.
 	 */
-	WindowsChannel * Channel () { return m_Channel ? &*m_Channel : nullptr; }
-	const WindowsChannel * Channel () const { return m_Channel ? &*m_Channel : nullptr; }
+	std::optional<WindowsWorkerChannelSnapshot> ChannelSnapshot () const;
 
 	/// Serialize one fixed-file transaction with worker retirement.
 	/// Consume the input before returning, without replay or fallback.
@@ -418,8 +430,17 @@ public:
 	}
 	uint64_t LogDrops () const noexcept { return m_LogDrops.load (std::memory_order_relaxed); }
 
+	/*
+	 * Serialized channel operations. A stopped, terminal or channel-less
+	 * supervisor returns a typed error without touching a retired
+	 * channel.
+	 */
 	i2p::expected<void, std::string> Send (const Message & message);
+	i2p::expected<void, std::string> SendUntil (const Message & message, WindowsDeadline deadline);
 	i2p::expected<std::optional<Message>, std::string> Receive (uint32_t timeoutMs);
+	i2p::expected<std::optional<Message>, std::string> ReceiveUntil (WindowsDeadline deadline);
+	/* Close the current channel without terminating its worker. */
+	void CloseChannel () noexcept;
 
 	/* Stop with the caller's budget; idempotent. */
 	bool Stop (uint32_t budgetMs);
@@ -429,20 +450,22 @@ public:
 	bool IsTerminal () const { return m_Terminal.load (std::memory_order_acquire); }
 	bool StopRequested () const { return m_StopRequested.load (std::memory_order_acquire); }
 	SupervisorWorkerState State () const { return m_State.load (std::memory_order_acquire); }
-	uint32_t Generation () const { return m_Policy.Generation (); }
-	uint32_t Restarts () const { return m_Policy.Restarts (); }
+	uint32_t Generation () const;
+	uint32_t Restarts () const;
 	/*
-	 * Not a destructor barrier; the caller must stop before dropping
-	 * it. */
-	const WindowsWorkerRestartPolicy & Policy () const { return m_Policy; }
+	 * Lock-guarded copy; not a destructor barrier: the caller must stop
+	 * before dropping the supervisor.
+	 */
+	WindowsWorkerRestartPolicy Policy () const;
 	const std::string & Name () const { return m_Name; }
 	/*
-	 * Pipe name of the current generation. It is cleared together with the
-	 * worker, so an empty value means no generation owns a listener (a
-	 * failed spawn, a released generation or a completed stop).
+	 * Copy of the pipe name of the current generation. It is cleared
+	 * together with the worker, so an empty value means no generation
+	 * owns a listener (a failed spawn, a released generation or a
+	 * completed stop).
 	 */
-	const std::wstring & PipeName () const { return m_PipeName; }
-	DWORD WorkerProcessId () const { return m_ProcessId; }
+	std::wstring PipeName () const;
+	DWORD WorkerProcessId () const;
 	bool IsInsideJobObject () const { return m_InsideJob; }
 
 	/*
@@ -455,6 +478,9 @@ public:
 private:
 	std::optional<size_t> TransferRouterFile (uint8_t id, std::span<const uint8_t> input,
 		std::span<uint8_t> output, bool write) noexcept;
+	/*
+	 * The generation helpers below require m_LifecycleMutex to be held.
+	 */
 	i2p::expected<void, std::string> SpawnGeneration (uint32_t generation);
 	void HandleWorkerExit ();
 	/*
@@ -501,14 +527,16 @@ private:
 	 * A Failed snapshot is published at most once per supervisor
 	 * lifetime. */
 	bool m_FailedPublished = false;
+	/* Start is single-use and serialized by the lifecycle mutex. */
+	bool m_StartAttempted = false;
 
 	mutable std::mutex m_Mutex;
 	std::string m_Diagnostic;
 	std::string m_JobDiagnostic;
 	/*
-	 * Serialises the generation state between the monitor and a control
-	 * stop. */
-	std::mutex m_LifecycleMutex;
+	 * Serialises the generation state between start, the monitor, channel
+	 * operations and a control stop. */
+	mutable std::mutex m_LifecycleMutex;
 };
 
 /* Dynamic Job Object topology probe used by the spawn preflight. */

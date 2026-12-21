@@ -44,15 +44,39 @@ namespace
 	public:
 #ifdef _WIN32
 		using Owner = std::unique_ptr<WindowsWorkerSupervisor>;
-		WindowsChannel & Connection () { return *m_Child->Channel (); }
 #else
 		using Owner = ChildProcess;
-		Channel & Connection () { return m_Child.ChannelFd (); }
 #endif
 		explicit Client (Owner child): m_Child (std::move (child)) { }
+		i2p::expected<void, std::string> SendUntil (const Message & message,
+			std::chrono::steady_clock::time_point deadline)
+		{
+#ifdef _WIN32
+			return m_Child->SendUntil (message, deadline);
+#else
+			return m_Child.ChannelFd ().SendUntil (message, deadline);
+#endif
+		}
+		i2p::expected<std::optional<Message>, std::string> ReceiveUntil (
+			std::chrono::steady_clock::time_point deadline)
+		{
+#ifdef _WIN32
+			return m_Child->ReceiveUntil (deadline);
+#else
+			return m_Child.ChannelFd ().ReceiveUntil (deadline);
+#endif
+		}
+		void Close () noexcept
+		{
+#ifdef _WIN32
+			m_Child->CloseChannel ();
+#else
+			m_Child.ChannelFd ().Close ();
+#endif
+		}
 		bool Ready ()
 		{
-			auto & channel = Connection ();
+			auto & channel = *this;
 			const auto deadline = Clock::now () + 5s;
 			if (!channel.SendUntil ({ MessageType::Ping, ++m_Request, {} }, deadline)) return false;
 			auto reply = channel.ReceiveUntil (deadline);
@@ -71,7 +95,7 @@ namespace
 				|| key.empty () || key.size () > 1024) return {};
 			const auto deadline = Clock::now () + Budget;
 			++m_Epoch;
-			auto & channel = Connection ();
+			auto & channel = *this;
 			bool complete = false;
 			auto retire = modern::ScopeExit ([&] () noexcept
 			{
@@ -193,8 +217,10 @@ std::shared_ptr<data::ReseedVerifier> MakeReseedVerifier ()
 	config.executable.resize (length);
 	auto worker = std::make_unique<WindowsWorkerSupervisor> (
 		std::string (WindowsWorkerSupervisorName (config.role)), std::move (config));
-	if (!worker->Start () || !worker->Channel () || !worker->Channel ()->IsCoreSide ()
-		|| worker->Channel ()->Role () != WindowsWorkerRole::ReseedVerifier) return {};
+	if (!worker->Start ()) return {};
+	const auto channel = worker->ChannelSnapshot ();
+	if (!channel || !channel->open || !channel->roleSet || !channel->coreSide
+		|| channel->role != WindowsWorkerRole::ReseedVerifier) return {};
 	// Only the owner may retire the authenticated generation. No
 	// concurrent supervisor pump can replace it during a batch.
 	auto client = std::make_shared<Client> (std::move (worker));

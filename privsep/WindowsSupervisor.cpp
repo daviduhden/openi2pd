@@ -98,6 +98,10 @@ WindowsWorkerSupervisor::~WindowsWorkerSupervisor ()
 
 i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 {
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	if (m_StartAttempted) return i2p::unexpected ("windows worker supervisor already started");
+	if (StopRequested () || IsTerminal ()) return i2p::unexpected ("windows worker supervisor is stopped");
+	m_StartAttempted = true;
 	if (m_Config.executable.empty ())
 		return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "empty worker executable");
 	if (!m_StopEvent.IsValid ()) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "stop event unavailable");
@@ -347,6 +351,8 @@ void WindowsWorkerSupervisor::HandleWorkerExit ()
 	{
 		m_LogFile.Reset ();
 		m_RouterFiles.reset ();
+		m_StopEvent.Reset ();
+		if (m_Container) m_Container.reset ();
 		m_Terminal.store (true, std::memory_order_release);
 		m_Running.store (false, std::memory_order_release);
 		m_RestartPending = false;
@@ -619,11 +625,85 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Send (const Message & 
 	return m_Channel->Send (message, WINDOWS_WORKER_SEND_TIMEOUT_MS);
 }
 
+i2p::expected<void, std::string> WindowsWorkerSupervisor::SendUntil (const Message & message, WindowsDeadline deadline)
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("windows worker channel is not open");
+	return m_Channel->SendUntil (message, deadline);
+}
+
 i2p::expected<std::optional<Message>, std::string> WindowsWorkerSupervisor::Receive (uint32_t timeoutMs)
 {
 	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
 	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("windows worker channel is not open");
 	return m_Channel->Receive (timeoutMs);
+}
+
+i2p::expected<std::optional<Message>, std::string> WindowsWorkerSupervisor::ReceiveUntil (WindowsDeadline deadline)
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("windows worker channel is not open");
+	return m_Channel->ReceiveUntil (deadline);
+}
+
+void WindowsWorkerSupervisor::CloseChannel () noexcept
+{
+	try
+	{
+		std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+		if (m_Channel)
+		{
+			m_Channel->Close ();
+			m_Channel.reset ();
+		}
+	}
+	catch (...)
+	{
+		// The channel is already closed or unreachable; retirement proceeds
+		// through Stop().
+	}
+}
+
+std::optional<WindowsWorkerChannelSnapshot> WindowsWorkerSupervisor::ChannelSnapshot () const
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	if (!m_Channel) return std::nullopt;
+	WindowsWorkerChannelSnapshot snapshot;
+	snapshot.open = m_Channel->IsOpen ();
+	snapshot.roleSet = m_Channel->RoleSet ();
+	snapshot.coreSide = m_Channel->IsCoreSide ();
+	snapshot.role = m_Channel->Role ();
+	return snapshot;
+}
+
+uint32_t WindowsWorkerSupervisor::Generation () const
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	return m_Policy.Generation ();
+}
+
+uint32_t WindowsWorkerSupervisor::Restarts () const
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	return m_Policy.Restarts ();
+}
+
+WindowsWorkerRestartPolicy WindowsWorkerSupervisor::Policy () const
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	return m_Policy;
+}
+
+std::wstring WindowsWorkerSupervisor::PipeName () const
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	return m_PipeName;
+}
+
+DWORD WindowsWorkerSupervisor::WorkerProcessId () const
+{
+	std::lock_guard<std::mutex> lock (m_LifecycleMutex);
+	return m_ProcessId;
 }
 
 void WindowsWorkerSupervisor::SetDiagnostic (std::string detail)

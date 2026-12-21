@@ -45,6 +45,7 @@ int main ()
 
 #include <windows.h>
 
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstddef>
@@ -54,6 +55,7 @@ int main ()
 #include <initializer_list>
 #include <iterator>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "privsep/WindowsSupervisor.h"
@@ -538,6 +540,161 @@ void TestFailClosedSetup ()
 }
 
 /*
+ * Lifecycle contract: Start is single-use and serialized with Stop,
+ * snapshots never expose a retired channel, and a terminal failure
+ * rejects repeated starts without rewriting the published state.
+ */
+void TestLifecycleSynchronization ()
+{
+	SupervisorStatus status;
+	WindowsWorkerSupervisorConfig config;
+	WindowsWorkerSupervisor supervisor ("test-single-start", config, status);
+	assert (!supervisor.ChannelSnapshot ().has_value ());
+	auto first = supervisor.Start ();
+	assert (!first.has_value ());
+	assert (supervisor.IsTerminal ());
+	assert (!supervisor.IsRunning ());
+	assert (supervisor.State () == SupervisorWorkerState::Failed);
+	assert (!supervisor.ChannelSnapshot ().has_value ());
+	const auto before = RequireSnapshot (status, "test-single-start");
+	const auto firstPolicy = supervisor.Policy ();
+	assert (firstPolicy.Generation () == 0);
+	assert (firstPolicy.Restarts () == 0);
+	auto second = supervisor.Start ();
+	assert (!second.has_value ());
+	assert (!second.error ().empty ());
+	assert (supervisor.IsTerminal ());
+	assert (supervisor.Generation () == 0);
+	assert (supervisor.Restarts () == 0);
+	assert (supervisor.PipeName ().empty ());
+	assert (supervisor.WorkerProcessId () == 0);
+	assert (!supervisor.ChannelSnapshot ().has_value ());
+	const auto after = RequireSnapshot (status, "test-single-start");
+	assert (after.state == before.state);
+	assert (after.generation == before.generation);
+	assert (after.restarts == before.restarts);
+	assert (after.reason == before.reason);
+	assert (status.Size () == 1);
+
+	const auto stoppedSend = supervisor.Send ({ MessageType::Ping, 1, { } });
+	assert (!stoppedSend.has_value ());
+	assert (!stoppedSend.error ().empty ());
+	const auto stoppedSendUntil = supervisor.SendUntil ({ MessageType::Ping, 2, { } }, Clock::now ());
+	assert (!stoppedSendUntil.has_value ());
+	assert (!stoppedSendUntil.error ().empty ());
+	const auto stoppedReceive = supervisor.Receive (1);
+	assert (!stoppedReceive.has_value ());
+	assert (!stoppedReceive.error ().empty ());
+	const auto stoppedReceiveUntil = supervisor.ReceiveUntil (Clock::now ());
+	assert (!stoppedReceiveUntil.has_value ());
+	assert (!stoppedReceiveUntil.error ().empty ());
+	supervisor.CloseChannel ();
+	assert (!supervisor.ChannelSnapshot ().has_value ());
+	assert (supervisor.Stop (100));
+	assert (supervisor.Stop (100));
+	assert (status.Size () == 1);
+	assert (RequireSnapshot (status, "test-single-start").state == SupervisorWorkerState::Failed);
+	const auto afterStop = supervisor.Start ();
+	assert (!afterStop.has_value ());
+	assert (!afterStop.error ().empty ());
+	assert (!supervisor.IsRunning ());
+	assert (!supervisor.ChannelSnapshot ().has_value ());
+}
+
+/*
+ * Start and Stop racing on one supervisor must serialize through the
+ * lifecycle mutex while readers take snapshots; both orders are legal
+ * and neither may leave state or handles behind.
+ */
+void TestStartStopRace ()
+{
+	for (unsigned iteration = 0; iteration < 32; ++iteration)
+	{
+		SupervisorStatus status;
+		WindowsWorkerSupervisorConfig config;
+		WindowsWorkerSupervisor supervisor ("test-start-stop-race", config, status);
+		std::atomic<bool> go { false };
+		std::atomic<bool> finished { false };
+		i2p::expected<void, std::string> startResult;
+		bool stopResult = false;
+		std::thread observer ([&] ()
+		{
+			while (!finished.load (std::memory_order_acquire))
+			{
+				(void)supervisor.IsRunning ();
+				(void)supervisor.IsTerminal ();
+				(void)supervisor.StopRequested ();
+				(void)supervisor.State ();
+				(void)supervisor.Generation ();
+				(void)supervisor.Restarts ();
+				(void)supervisor.Policy ();
+				(void)supervisor.PipeName ();
+				(void)supervisor.WorkerProcessId ();
+				(void)supervisor.ChannelSnapshot ();
+				(void)supervisor.Diagnostic ();
+				(void)supervisor.JobDiagnostic ();
+				std::this_thread::yield ();
+			}
+		});
+		std::thread starter ([&] ()
+		{
+			while (!go.load (std::memory_order_acquire)) std::this_thread::yield ();
+			startResult = supervisor.Start ();
+		});
+		std::thread stopper ([&] ()
+		{
+			while (!go.load (std::memory_order_acquire)) std::this_thread::yield ();
+			stopResult = supervisor.Stop (100);
+		});
+		go.store (true, std::memory_order_release);
+		starter.join ();
+		stopper.join ();
+		finished.store (true, std::memory_order_release);
+		observer.join ();
+		assert (!startResult.has_value ());
+		assert (!startResult.error ().empty ());
+		assert (stopResult);
+		assert (!supervisor.IsRunning ());
+		assert (supervisor.StopRequested ());
+		assert (!supervisor.ChannelSnapshot ().has_value ());
+		assert (supervisor.Generation () == 0);
+		assert (supervisor.PipeName ().empty ());
+		assert (supervisor.WorkerProcessId () == 0);
+		assert (supervisor.Stop (100));
+		const auto stopped = supervisor.Send ({ MessageType::Ping, 1, { } });
+		assert (!stopped.has_value ());
+		assert (!stopped.error ().empty ());
+	}
+}
+
+void TestDestructorStop ()
+{
+	SupervisorStatus status;
+	{
+		WindowsWorkerSupervisorConfig config;
+		WindowsWorkerSupervisor supervisor ("test-destructor-start-failed", config, status);
+		auto started = supervisor.Start ();
+		assert (!started.has_value ());
+		assert (supervisor.IsTerminal ());
+		// No explicit Stop: the destructor finishes the idempotent stop.
+	}
+	assert (status.Size () == 1);
+	{
+		WindowsWorkerSupervisorConfig config;
+		WindowsWorkerSupervisor supervisor ("test-destructor-never-started", config, status);
+		assert (!supervisor.ChannelSnapshot ().has_value ());
+		// Never started; the destructor calls Stop safely.
+	}
+	{
+		WindowsWorkerSupervisorConfig config;
+		WindowsWorkerSupervisor supervisor ("test-destructor-stopped", config, status);
+		assert (supervisor.Stop (100));
+		assert (supervisor.Stop (100));
+		// Destructor after an explicit stop is idempotent.
+	}
+}
+
+/*
  * A spawn that cannot succeed must terminate every intermediate object:
  * the listener, the stop event and the Job Object. One warm-up call
  * absorbs one-time loader/BCrypt allocations before the delta is
@@ -769,10 +926,21 @@ int TestLiveWorker ()
 		}
 		if (!supervisor.IsRunning ()) return 1;
 		if (!(supervisor.Generation () == 1)) return 1;
-		if (supervisor.Channel () == nullptr) return 1;
+		const auto initialChannel = supervisor.ChannelSnapshot ();
+		if (!initialChannel || !initialChannel->open || !initialChannel->roleSet || !initialChannel->coreSide
+			|| initialChannel->role != WindowsWorkerRole::Supervisor)
+			return 1;
 		if (supervisor.PipeName ().empty ()) return 1;
 		const auto initial = status.Get ("test-live-worker");
 		if (!initial || initial->state != SupervisorWorkerState::Ready) return 1;
+
+		// Start is single-use: a second call while running is refused
+		// without touching the live worker, generation or channel.
+		const auto duplicateStart = supervisor.Start ();
+		if (duplicateStart || duplicateStart.error ().empty ()) return 1;
+		if (!supervisor.IsRunning () || supervisor.Generation () != 1) return 1;
+		const auto afterDuplicate = supervisor.ChannelSnapshot ();
+		if (!afterDuplicate || !afterDuplicate->open || afterDuplicate->role != WindowsWorkerRole::Supervisor) return 1;
 
 		if (!PingPong (supervisor, 7, 5000))
 		{
@@ -804,6 +972,7 @@ int TestLiveWorker ()
 		}
 		if (supervisor.IsRunning ()) return 1;
 		if (!(supervisor.Generation () == 2)) return 1;
+		if (supervisor.ChannelSnapshot ().has_value ()) return 1;
 		const auto restarting = status.Get ("test-live-worker");
 		if (!restarting) return 1;
 		if (!(restarting->state == SupervisorWorkerState::Restarting)) return 1;
@@ -818,6 +987,10 @@ int TestLiveWorker ()
 		}
 		if (!supervisor.IsRunning ()) return 1;
 		if (!(supervisor.Generation () == 2)) return 1;
+		const auto replacedChannel = supervisor.ChannelSnapshot ();
+		if (!replacedChannel || !replacedChannel->open || !replacedChannel->coreSide
+			|| replacedChannel->role != WindowsWorkerRole::Supervisor)
+			return 1;
 		const auto ready = status.Get ("test-live-worker");
 		if (!ready) return 1;
 		if (!(ready->state == SupervisorWorkerState::Ready)) return 1;
@@ -827,9 +1000,33 @@ int TestLiveWorker ()
 		if (!supervisor.Stop (10000)) return 1;
 		if (supervisor.IsRunning ()) return 1;
 		if (!(supervisor.WorkerProcessId () == 0)) return 1;
-		if (supervisor.Channel () != nullptr) return 1;
+		if (supervisor.ChannelSnapshot ().has_value ()) return 1;
 		// The stopped supervisor owns no listener and no pipe name either.
 		if (!supervisor.PipeName ().empty ()) return 1;
+		const auto stoppedSend = supervisor.Send ({ MessageType::Ping, 9, { } });
+		if (stoppedSend || stoppedSend.error ().empty ()) return 1;
+		const auto stoppedReceive = supervisor.Receive (1);
+		if (stoppedReceive || stoppedReceive.error ().empty ()) return 1;
+		supervisor.CloseChannel ();
+		if (supervisor.ChannelSnapshot ().has_value ()) return 1;
+
+		// Destructor stop: no explicit Stop, but the scope exit must
+		// close the channel and terminate the worker without leaking
+		// handles.
+		{
+			WindowsWorkerSupervisor destructorSupervisor ("test-live-destructor", config, status);
+			auto destructorStarted = destructorSupervisor.Start ();
+			if (!destructorStarted)
+			{
+				std::printf ("failure: cannot start destructor worker (%s)\n",
+					destructorSupervisor.Diagnostic ().c_str ());
+				return 1;
+			}
+			if (!destructorSupervisor.IsRunning ()) return 1;
+			const auto destructorChannel = destructorSupervisor.ChannelSnapshot ();
+			if (!destructorChannel || !destructorChannel->open || !destructorChannel->coreSide)
+				return 1;
+		}
 		return 0;
 	}();
 
@@ -917,6 +1114,9 @@ int main (int argc, char ** argv)
 	TestWorkerJobContainment ();
 	TestRoleIdentityPolicy ();
 	TestFailClosedSetup ();
+	TestLifecycleSynchronization ();
+	TestStartStopRace ();
+	TestDestructorStop ();
 	TestFailedSpawnLeavesNoHandles ();
 	TestServiceDrainContract ();
 	TestFixtureOutcomeClassification ();
