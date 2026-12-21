@@ -452,6 +452,17 @@ size_t AvailableTorrentStorageSlots ()
 	return static_cast<size_t> (std::count_if (storageSlots.begin (), storageSlots.end (),
 		[] (const StorageSlot & slot) { return slot.channel.IsOpen (); }));
 }
+
+std::string TorrentStorageSlotMap ()
+{
+	std::unique_lock lock (storageSupervisorMutex, std::try_to_lock);
+	if (!lock) return {};
+	std::string slots;
+	slots.reserve (storageSlots.size ());
+	for (const auto & slot : storageSlots)
+		slots += slot.channel.IsOpen () ? '+' : '-';
+	return slots;
+}
 #endif
 
 int RunTorrentStorageSupervisor (int fd)

@@ -717,6 +717,7 @@ namespace i18n
 			{ "Last reseed attempt", "上次重新播种尝试" },
 			{ "Last reseed success", "上次成功重新播种" },
 			{ "Local time", "本地时间" },
+			{ "Storage slots (+ free)", "存储槽（+ 空闲）" },
 			{ "Log queue drops", "日志队列丢弃" },
 			{ "Magnet", "磁力链接" },
 			{ "Nodes / buckets", "节点 / 桶" },

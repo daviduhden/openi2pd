@@ -244,3 +244,8 @@ When registering a worker fixture that returns 77 for root, include
 its executable in both the credential staging loop and the JUnit
 presence check. In particular test-router-storage exercises signed SU3
 extraction on OpenBSD. It does not exercise Linux storage in that VM.
+
+For a slot status change, inspect the replacement-root denial, last
+successful adoption, exhausted claim and post-clear map in
+test-torrent-storage-openbsd. A consumed slot stays spent even if
+the worker fails the adoption ping. Never probe a worker from the TUI.

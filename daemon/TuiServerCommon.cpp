@@ -13,6 +13,9 @@
  */
 
 #include "TuiServerCommon.h"
+#if defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
+#include "../privsep/Supervisor.h"
+#endif
 
 #include <algorithm>
 #include <array>
@@ -287,6 +290,10 @@ namespace tui
 			AppendField (payload, "log.level", static_cast<int> (i2p::log::Logger ().GetLogLevel ()));
 			AppendField (payload, "log.file", std::string (i2p::log::Logger ().FileStatus ()));
 			AppendField (payload, "log.dropped", i2p::log::Logger ().GetDroppedCount ());
+#if defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
+			if (auto slots = i2p::privsep::TorrentStorageSlotMap (); !slots.empty ())
+				AppendField (payload, "storage.slots", slots);
+#endif
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			AppendField (payload, "log.worker.dropped", i2p::log::Logger ().GetWorkerDrops ());
 #ifdef _WIN32
@@ -1885,6 +1892,7 @@ namespace tui
 				std::string rows;
 				AppendField (rows, "revision", page.revision);
 				AppendField (rows, "next", page.next);
+				if (page.stale) AppendField (rows, "stale", true);
 				for (const auto & [entry, feed] : page.entries)
 					AppendField (rows, "entry", entry.name + "|" + entry.destination + (source == 'p' ? (feed ? "|shadow" : "|p") : (feed ? "|f" : "|u")));
 				return makeOk (rows);

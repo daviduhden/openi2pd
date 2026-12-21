@@ -59,6 +59,7 @@ int main (int argc, char ** argv)
 	std::filesystem::create_directory (root / "swarm");
 	i2p::torrents::TorrentStorageWorker replaced;
 	assert (!replaced.Start (root / "swarm", error));
+	assert (i2p::privsep::TorrentStorageSlotMap () == "+++++");
 	assert (i2p::privsep::AvailableTorrentStorageSlots () == 5);
 	std::filesystem::remove (root / "swarm");
 	std::filesystem::rename (root / "saved", root / "swarm");
@@ -106,11 +107,14 @@ int main (int argc, char ** argv)
 	::close (swarmFd);
 	assert (!mismatched);
 	assert (i2p::privsep::AvailableTorrentStorageSlots () == 1);
+	assert (i2p::privsep::TorrentStorageSlotMap () == "----+");
 	assert (worker.Start (root / "swarm", error));
 	worker.Stop ();
 	assert (i2p::privsep::AvailableTorrentStorageSlots () == 0);
 	assert (!worker.Start (root / "swarm", error));
+	assert (i2p::privsep::TorrentStorageSlotMap () == "-----");
 	i2p::privsep::ClearPreparedTorrentStorage ();
+	assert (i2p::privsep::TorrentStorageSlotMap ().empty ());
 	return 0;
 #else
 	return i2p::test::SkipCapability ("OpenBSD storage supervisor requires OpenBSD");

@@ -756,6 +756,7 @@ namespace i18n
 			{ "Last reseed attempt", "Último intento de reseed" },
 			{ "Last reseed success", "Último reseed correcto" },
 			{ "Local time", "Hora local" },
+			{ "Storage slots (+ free)", "Almacén (+ libre)" },
 			{ "Log queue drops", "Registros descartados" },
 			{ "Magnet", "Magnet" },
 			{ "Nodes / buckets", "Nodos / depósitos" },

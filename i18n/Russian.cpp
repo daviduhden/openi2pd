@@ -753,6 +753,7 @@ namespace i18n
 			{ "Last reseed attempt", "Последняя попытка пересева" },
 			{ "Last reseed success", "Последний успешный пересев" },
 			{ "Local time", "Местное время" },
+			{ "Storage slots (+ free)", "Хранилище (+ свободно)" },
 			{ "Log queue drops", "Потери очереди журнала" },
 			{ "Magnet", "Magnet" },
 			{ "Nodes / buckets", "Узлы / бакеты" },

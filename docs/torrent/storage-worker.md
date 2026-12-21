@@ -127,3 +127,12 @@ administratively authorized legacy flat names are supported. Authorization
 never grants directories or internal staging/state names. Delegated failures
 have no parent writer fallback. Nested or external administrative DHT paths
 remain outside this flat capability and are rejected explicitly.
+
+## OpenBSD reservation display
+
+Status group T shows the free count, total and creation-order map.
+In the local `storage.slots` field a plus marks an unclaimed channel
+and a minus marks an irrevocably consumed one, including a failed
+adoption. A zero free count requires a restart for new claims.
+The field is absent while busy, after cleanup or without reservations.
+It carries no paths. It does not certify that the worker is alive.

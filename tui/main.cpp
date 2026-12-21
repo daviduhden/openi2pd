@@ -6226,6 +6226,10 @@ void App::DrawStatus (int top, int height, int width)
 			show ("Reseeding", Field ("netdb.reseeding") == "1" ? i2p::i18n::tr ("active") : i2p::i18n::tr ("idle"));
 			break;
 		case 'T':
+			if (const auto & slots = Field ("storage.slots"); !slots.empty () && slots.size () <= 8
+				&& slots.find_first_not_of ("+-") == std::string::npos)
+				show ("Storage slots (+ free)", std::to_string (std::count (slots.begin (), slots.end (), '+'))
+					+ "/" + std::to_string (slots.size ()) + " " + slots);
 			show ("Tunnels in / out / transit",
 				Field ("tunnels.inbound") + " / " + Field ("tunnels.outbound") + " / " + Field ("tunnels.transit"));
 			show ("Transit tunnels",

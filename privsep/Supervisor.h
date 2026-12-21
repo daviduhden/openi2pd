@@ -63,6 +63,10 @@ inline constexpr size_t MAX_PREPARED_TORRENT_WORKERS = 8;
 void ClearPreparedTorrentStorage ();
 /// Return unclaimed slots. Liveness is verified at adoption time.
 size_t AvailableTorrentStorageSlots ();
+/// Return one character per reservation in provisioning order.
+/// '+' means unclaimed, '-' consumed. Empty means unavailable.
+/// Never use this observation as authority or a liveness check.
+std::string TorrentStorageSlotMap ();
 #endif
 /// Before the creation barrier, provision one detached OpenBSD
 /// worker for an existing, canonical directory. No process is
