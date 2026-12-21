@@ -76,6 +76,26 @@ namespace proxy
 	{
 	}
 
+	std::string_view UserAgentPolicy::Profile (bool internal) const noexcept
+	{
+		switch (internal ? m_Internal : m_External)
+		{
+			case Mode::Original: return "original";
+			case Mode::Anonymous: return "anonymous";
+			case Mode::Browser: return "browser";
+			case Mode::Omit: return "omit";
+		}
+		return {};
+	}
+
+	bool UserAgentPolicy::Select (bool internal, std::string_view profile)
+	{
+		// Never reactivate legacy pass-through from a control edit.
+		if (profile != "anonymous" && profile != "browser" && profile != "omit") return false;
+		(internal ? m_Internal : m_External) = Parse (profile, internal, false);
+		return true;
+	}
+
 	bool UserAgentPolicy::Apply (i2p::http::HTTPReq & request, bool internal) const
 	{
 		const auto count = request.GetNumHeaders ("User-Agent");

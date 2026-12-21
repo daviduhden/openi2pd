@@ -554,6 +554,19 @@ namespace util
 				else SetAdminResultMessage (result, ticket.c_str ());
 				break;
 			}
+			case AdminCommandKind::HTTPAgent:
+			{
+				const auto operation = i2p::tui::HTTPAgent::Parse (BoundedAdminText (command.name, sizeof (command.name)));
+				if (!operation)
+				{
+					result.code = AdminResultCode::Invalid;
+					break;
+				}
+				const auto state = i2p::client::context.HTTPAgentState (operation->ticket, operation->first, operation->second);
+				if (state.empty ()) result.code = AdminResultCode::Failed;
+				else SetAdminResultMessage (result, state.c_str ());
+				break;
+			}
 			case AdminCommandKind::HTTPGzip:
 			{
 				auto target = BoundedAdminText (command.name, sizeof (command.name));

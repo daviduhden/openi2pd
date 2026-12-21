@@ -26,6 +26,7 @@
 #include <boost/asio.hpp>
 
 #include "ClientContext.h"
+#include "HTTPProxy.h"
 #include "Destination.h"
 #include "Identity.h"
 #include "Modern.h"
@@ -36,6 +37,28 @@ namespace i2p::client
 {
 struct TunnelInventoryTestAccess
 {
+	static void CheckAgentTickets (ClientContext & registry, const std::shared_ptr<ClientDestination> & owner)
+	{
+		auto proxy = std::make_shared<i2p::proxy::HTTPProxy> ("main", "127.0.0.1", 0, owner);
+		registry.m_HttpProxy = proxy;
+		const auto review = registry.HTTPAgentState ("main");
+		const auto ticket = review.substr (0, 32);
+		assert (ticket.size () == 32 && review == ticket + "|anonymous|browser");
+		const auto accepted = proxy->UserAgents ();
+		assert (registry.HTTPAgentState ("main", "i2p", "omit").empty ());
+		assert (registry.HTTPAgentState (ticket, "exit", "original").empty ());
+		assert (registry.HTTPAgentState (ticket, "i2p", "omit") == "ok");
+		assert (registry.HTTPAgentState (ticket, "exit", "omit").empty ());
+		assert (accepted.Profile (true) == "anonymous");
+		const auto changed = registry.HTTPAgentState ("main");
+		assert (changed.ends_with ("|omit|browser") && !changed.starts_with (ticket));
+		auto replacement = std::make_shared<i2p::proxy::HTTPProxy> ("main", "127.0.0.1", 0, owner);
+		registry.m_HttpProxy = replacement;
+		assert (registry.HTTPAgentState (changed.substr (0, 32), "exit", "anonymous").empty ());
+		assert (replacement->UserAgents ().Profile (false) == "browser");
+		registry.m_HttpProxy.reset ();
+	}
+
 	static void CheckReload ()
 	{
 		const ClientContext::SectionStamp stamp {};
@@ -243,6 +266,7 @@ int main ()
 		assert (winner->GetStreamingDestination ());
 		for (const auto & result : results) assert (result == winner);
 		assert (context.GetDestinationsList ().size () == 1);
+		i2p::client::TunnelInventoryTestAccess::CheckAgentTickets (context, winner);
 		i2p::client::TunnelInventoryTestAccess::CheckPool (context, winner);
 		context.DeleteLocalDestination (winner);
 		assert (context.PoolInventory ().empty ());

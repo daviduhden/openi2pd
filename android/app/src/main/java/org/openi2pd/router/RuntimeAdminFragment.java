@@ -186,6 +186,10 @@ public final class RuntimeAdminFragment extends Fragment {
         gzip.setText(R.string.service_gzip_main);
         gzip.setOnClickListener(v -> showGzip(dialogs.token(), "main", getString(R.string.service_gzip_main)));
         content.addView(gzip);
+        var agents = UiFactory.button(requireContext());
+        agents.setText(R.string.service_agent_main);
+        agents.setOnClickListener(v -> showAgents(dialogs.token(), "main", getString(R.string.service_agent_main)));
+        content.addView(agents);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -494,6 +498,12 @@ public final class RuntimeAdminFragment extends Fragment {
                 share.setOnClickListener(v -> showAddress(dialogs.token(), service));
                 row.addView(share);
             }
+            if ("httpproxy".equals(service.kind())) {
+                var agents = UiFactory.button(requireContext());
+                agents.setText(R.string.service_agent);
+                agents.setOnClickListener(v -> showAgents(dialogs.token(), service.ticket(), service.name()));
+                row.addView(agents);
+            }
             if (service.kind().matches("httpproxy|http|httpbidirserver")) {
                 var gzip = UiFactory.button(requireContext());
                 gzip.setText(R.string.service_gzip);
@@ -641,6 +651,59 @@ public final class RuntimeAdminFragment extends Fragment {
                         previewListenerTLS(token, service));
             }
             showDialog(token, inspection);
+        });
+    }
+
+    private String agentLabel(String id) {
+        return getString(switch (id) {
+            case "anonymous" -> R.string.agent_anon;
+            case "browser" -> R.string.agent_browser;
+            case "omit" -> R.string.agent_omit;
+            default -> R.string.agent_original;
+        });
+    }
+
+    private void showAgents(UiDialogEpoch.Token token, String target, String title) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("http-agent", target, 0, response -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var state = RuntimeAdminPolicy.agentReport(response);
+            if (state == null || (!target.equals("main") && !target.equals(state.ticket()))) {
+                status.setText("accepted".equals(response)
+                        ? R.string.runtime_admin_control_queued : R.string.tunnel_reload_unavailable);
+                return;
+            }
+            String[] ids = {"anonymous", "browser", "omit"};
+            String exit = getString(R.string.agent_exit);
+            String[] choices = new String[6];
+            for (int i = 0; i < choices.length; ++i)
+                choices[i] = (i < 3 ? "I2P" : exit) + " · " + agentLabel(ids[i % 3]);
+            String current = title + "\nI2P · " + agentLabel(state.internal())
+                    + "\n" + exit + " · " + agentLabel(state.external());
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(current)
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setItems(choices, (dialog, index) -> {
+                        if (!maySubmitDialog(token)) return;
+                        String edit = state.ticket() + (index < 3 ? ":i2p:" : ":exit:") + ids[index % 3];
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(title)
+                                .setMessage(choices[index] + "\n" + getString(R.string.agent_warning))
+                                .setNegativeButton(android.R.string.cancel, null)
+                                .setPositiveButton(android.R.string.ok, (confirmation, which) -> {
+                                    if (!maySubmitDialog(token)) return;
+                                    busy = true;
+                                    model.tunnelAdmin("http-agent", edit, 0, result -> {
+                                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                                        busy = false;
+                                        status.setText(result == null || result.isEmpty()
+                                                ? R.string.service_unknown : controlOutcomeLabel(result));
+                                        readPage(serviceOffset);
+                                    });
+                                }));
+                    }));
         });
     }
 

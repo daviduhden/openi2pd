@@ -210,6 +210,7 @@ namespace tui
 		PoolList,
 		AdminPoolPreview,
 		AdminPoolApply,
+		AdminHTTPAgent,
 		AdminHTTPGzip,
 		AdminListenerTLSPreview,
 		AdminListenerTLSApply,
@@ -396,6 +397,37 @@ namespace tui
 		else if (text.starts_with ("off:")) text.remove_prefix (4);
 		return TunnelTicket (text);
 	}
+
+	/// The original browser identity is read-only legacy state.
+	/// A write chooses one safe route profile on one reviewed proxy.
+	struct HTTPAgent
+	{
+		std::string_view ticket, first, second;
+
+		static bool Selectable (std::string_view token)
+		{
+			return token == "anonymous" || token == "browser" || token == "omit";
+		}
+
+		/// Views borrow the whole input through submission or display.
+		static std::optional<HTTPAgent> Parse (std::string_view input, bool report = false)
+		{
+			if (!report && (input == "main" || TunnelTicket (input))) return HTTPAgent { input, {}, {} };
+			const char delimiter = report ? '|' : ':';
+			if (input.size () < 39 || input.size () > 52 || !TunnelTicket (input.substr (0, 32))
+				|| input[32] != delimiter) return {};
+			const auto split = input.find (delimiter, 33);
+			if (split == input.npos) return {};
+			HTTPAgent item { input.substr (0, 32), input.substr (33, split - 33), input.substr (split + 1) };
+			if (report)
+			{
+				if ((!Selectable (item.first) && item.first != "original") ||
+					(!Selectable (item.second) && item.second != "original")) return {};
+			}
+			else if ((item.first != "i2p" && item.first != "exit") || !Selectable (item.second)) return {};
+			return item;
+		}
+	};
 
 	/// Views borrow the original response through display only.
 	struct HTTPGzipReport
@@ -1333,6 +1365,13 @@ namespace tui
 				if (apply ? !TunnelTicket (request.argument) : !PoolEdit::Parse (request.argument))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid pool edit" });
 				request.type = apply ? RequestType::AdminPoolApply : RequestType::AdminPoolPreview;
+			}
+			else if (action == "HTTP-AGENT")
+			{
+				request.argument = detail::NextToken (rest);
+				if (!HTTPAgent::Parse (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid proxy profile" });
+				request.type = RequestType::AdminHTTPAgent;
 			}
 			else if (action == "HTTP-GZIP")
 			{

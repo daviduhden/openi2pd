@@ -510,6 +510,17 @@ static void CheckUserAgentRoutes ()
 {
 	using i2p::proxy::UserAgentPolicy;
 	const UserAgentPolicy defaults ("default", "default", false);
+	auto changed = defaults;
+	for (auto bad : { "original", "default", "custom", "omit\n", "browser\r\n" })
+		assert (!changed.Select (true, bad));
+	assert (changed.Profile (true) == "anonymous" && changed.Profile (false) == "browser");
+	assert (changed.Select (false, "anonymous"));
+	assert (changed.Select (true, "omit"));
+	i2p::http::HTTPReq routed;
+	routed.headers.emplace_back ("USER-AGENT", "original");
+	assert (changed.Apply (routed, false) && routed.GetHeader ("User-Agent") == "MYOB/6.66 (AN/ON)");
+	assert (changed.Apply (routed, true) && routed.headers.empty ());
+	assert (changed.Select (true, "browser") && changed.Profile (false) == "anonymous");
 	i2p::http::HTTPReq request;
 	assert (defaults.Apply (request, true) && request.headers.empty ());
 	request.headers.emplace_back ("user-agent", "original");

@@ -698,6 +698,14 @@ Defines native Android application resources.
     <string name="service_replace">为新连接替换监听器证书吗？</string>
     <string name="service_gzip">HTTP 压缩</string>
     <string name="service_gzip_main">主 HTTP 代理压缩</string>
+    <string name="service_agent_main">主代理 User-Agent</string>
+    <string name="service_agent">User-Agent 配置</string>
+    <string name="agent_exit">出口代理</string>
+    <string name="agent_anon">匿名</string>
+    <string name="agent_browser">通用浏览器</string>
+    <string name="agent_omit">省略请求头</string>
+    <string name="agent_original">暴露原始值</string>
+    <string name="agent_warning">独特的配置可能暴露身份。更改仅对新连接生效，重启后恢复。</string>
     <string name="service_gzip_bytes">原始 / gzip 字节数 · %1$s / %2$s\n压缩可能暴露内容大小。仅适用于新请求。</string>
     <string name="service_gzip_enable">启用 gzip</string>
     <string name="service_gzip_disable">停用 gzip</string>

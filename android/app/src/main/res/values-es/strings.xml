@@ -696,6 +696,14 @@ Defines native Android application resources.
     <string name="service_replace">¿Sustituir el certificado del servicio para las conexiones nuevas?</string>
     <string name="service_gzip">Compresión HTTP</string>
     <string name="service_gzip_main">Compresión del proxy HTTP principal</string>
+    <string name="service_agent_main">User-Agent del proxy principal</string>
+    <string name="service_agent">Perfiles User-Agent</string>
+    <string name="agent_exit">Proxy de salida</string>
+    <string name="agent_anon">Anónimo</string>
+    <string name="agent_browser">Navegador genérico</string>
+    <string name="agent_omit">Omitir cabecera</string>
+    <string name="agent_original">Original visible</string>
+    <string name="agent_warning">Un perfil distintivo puede identificarte. Los cambios afectan a conexiones nuevas hasta reiniciar.</string>
     <string name="service_gzip_bytes">Bytes originales / gzip · %1$s / %2$s\nLa compresión puede revelar el tamaño del contenido. Solo solicitudes nuevas.</string>
     <string name="service_gzip_enable">Activar gzip</string>
     <string name="service_gzip_disable">Desactivar gzip</string>

@@ -358,6 +358,12 @@ namespace client
 		/// tickets and unsupported services return empty.
 		std::string HTTPCompressionState (std::string_view target, std::optional<bool> edit = {});
 
+		/// Read effective User-Agent IDs under the service lifecycle
+		/// lock. A route edit consumes a current proxy ticket.
+		/// Return ticket|i2p-profile|exit-profile, "ok" or empty.
+		std::string HTTPAgentState (std::string_view target, std::string_view route = {},
+			std::string_view profile = {});
+
 		/// Up to 64 registered destination pools per page. Offsets
 		/// are for navigation only and never authorize mutation.
 		std::vector<PoolInfo> PoolInventory (size_t offset = 0, size_t limit = 64);

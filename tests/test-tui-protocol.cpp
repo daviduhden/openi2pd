@@ -737,6 +737,20 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE ../key"));
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE 0123456789abcdef0123456789abcdef"));
 	{
+		const std::string prefix = "I2PDTUI/1 ADMIN HTTP-AGENT ";
+		const std::string id (32, 'f');
+		assert (ParseRequest (prefix + "main"));
+		assert (ParseRequest (prefix + id));
+		assert (ParseRequest (prefix + id + ":i2p:anonymous"));
+		assert (ParseRequest (prefix + id + ":exit:omit"));
+		assert (ParseRequest (prefix + id + ":exit:browser"));
+		assert (HTTPAgent::Parse (id + "|original|anonymous", true));
+		assert (!HTTPAgent::Parse (id + "|omit|anonymous|omit", true));
+		assert (!ParseRequest (prefix + "main:exit:omit"));
+		for (auto suffix : { ":i2p:original", ":exit:default", ":other:omit", ":i2p:omit extra", ":exit:omit\n" })
+			assert (!ParseRequest (prefix + id + suffix));
+	}
+	{
 		const std::string prefix = "I2PDTUI/1 ADMIN HTTP-GZIP ";
 		const std::string id (32, 'f');
 		assert (ParseRequest (prefix + "main"));

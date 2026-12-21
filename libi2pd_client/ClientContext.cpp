@@ -1009,6 +1009,48 @@ namespace client
 		return rows;
 	}
 
+	std::string ClientContext::HTTPAgentState (std::string_view target, std::string_view route,
+		std::string_view profile)
+	{
+		const bool global = target == "main";
+		if ((global && !route.empty ()) || (!global && !ManagedTunnel::ValidId (target))
+			|| (route.empty () != profile.empty ()) || (!route.empty () && route != "i2p" && route != "exit"))
+			return {};
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (m_Offline->stopping) return {};
+		std::lock_guard registry (m_ProxyMutex);
+		auto inspect = [&] (const auto & service, ServiceTicket & record) -> std::string
+		{
+			auto proxy = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (service);
+			if (!proxy || proxy->IsConnectOnly () || !record.Matches (service, proxy->IsRunning ())) return {};
+			if (!route.empty ())
+			{
+				if (!proxy->SelectUserAgent (route == "i2p", profile)) return {};
+				record = ServiceTicket {};
+				return "ok";
+			}
+			const auto policy = proxy->UserAgents ();
+			return record.token + "|" + std::string (policy.Profile (true)) + "|" + std::string (policy.Profile (false));
+		};
+		if (global)
+		{
+			if (!m_HttpProxy) return {};
+			const bool active = m_HttpProxy->IsRunning ();
+			if (!m_DefaultHTTPTicket.Matches (m_HttpProxy, active))
+				m_DefaultHTTPTicket = ServiceTicket { m_HttpProxy, active, NewTunnelIdentifier () };
+			return inspect (m_HttpProxy, m_DefaultHTTPTicket);
+		}
+		if (target == m_DefaultHTTPTicket.token) return inspect (m_HttpProxy, m_DefaultHTTPTicket);
+		for (const auto & [endpoint, service] : m_ClientTunnels)
+		{
+			if (!service) continue;
+			auto it = m_ServiceTickets.find (service->GetName ());
+			if (it != m_ServiceTickets.end () && it->second.token == target)
+				return inspect (service, it->second);
+		}
+		return {};
+	}
+
 	std::string ClientContext::HTTPCompressionState (std::string_view target, std::optional<bool> edit)
 	{
 		const bool global = target == "main";

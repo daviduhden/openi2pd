@@ -43,6 +43,7 @@ namespace tui
 		Restart,
 		ReloadTunnels,
 		SetTunnel,
+		HTTPAgent,
 		HTTPGzip,
 		PreviewListenerTLS,
 		ApplyListenerTLS,
@@ -222,6 +223,8 @@ namespace tui
 	/// Queue a compression review or change. Return a report,
 	/// "ok", "accepted", "failed" or empty on invalid input/output.
 	std::string SubmitHTTPGzip (std::string_view input);
+	/// Return a bounded proxy review or a closed edit outcome.
+	std::string SubmitHTTPAgent (std::string_view input);
 
 	/// Queue a listener preview or apply. Return the preview
 	/// token and leaf digest, "ok", "accepted", "failed" or empty.

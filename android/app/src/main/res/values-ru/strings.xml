@@ -699,6 +699,14 @@ Defines native Android application resources.
     <string name="service_replace">Заменить сертификат службы для новых подключений?</string>
     <string name="service_gzip">Сжатие HTTP</string>
     <string name="service_gzip_main">Сжатие основного HTTP-прокси</string>
+    <string name="service_agent_main">User-Agent основного прокси</string>
+    <string name="service_agent">Профили User-Agent</string>
+    <string name="agent_exit">Выходной прокси</string>
+    <string name="agent_anon">Анонимный</string>
+    <string name="agent_browser">Типовой браузер</string>
+    <string name="agent_omit">Без заголовка</string>
+    <string name="agent_original">Исходный раскрыт</string>
+    <string name="agent_warning">Особый профиль может раскрыть вас. Изменения действуют для новых подключений до перезапуска.</string>
     <string name="service_gzip_bytes">Байты до / после gzip · %1$s / %2$s\nСжатие может раскрыть размер данных. Только для новых запросов.</string>
     <string name="service_gzip_enable">Включить gzip</string>
     <string name="service_gzip_disable">Отключить gzip</string>

@@ -100,6 +100,13 @@ the console.
 
 ## Known issues and decisions
 
+For `HTTP-AGENT`, keep the review status `original` outside the three
+editable profile IDs. Exercise each route independently through
+`UserAgentPolicy`, the consumed listener ticket and the Android
+`TUNNEL_ADMIN` filter. Check the accepted handler's policy snapshot
+after a proxy edit. CONNECT always omits the outer User-Agent.
+The runtime ticket is shared with HTTP compression reviews.
+
 For a `TUNNEL-LIST` change, review both `ParseServices` and Android
 `RuntimeAdminPolicy.inventory`. An HTTP server's ninth field carries
 a saturating 429 count, even when zero. Preserve the eighth field

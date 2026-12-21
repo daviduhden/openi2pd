@@ -230,6 +230,8 @@ enum class PromptKind
 	NetDbUnban,
 	ConfirmTunnelStart,
 	PoolValues,
+	ChooseAgent,
+	ConfirmAgent,
 	ConfirmHTTPGzip,
 	ConfirmListenerTLS,
 	ConfirmPool,
@@ -270,6 +272,14 @@ struct ServiceRow
 };
 
 // Only the ticket identifies a specific reviewed generation.
+std::string AgentLabel (std::string_view profile)
+{
+	if (profile == "anonymous") return std::string (i2p::i18n::tr ("Anonymous"));
+	if (profile == "browser") return std::string (i2p::i18n::tr ("Generic browser"));
+	if (profile == "omit") return std::string (i2p::i18n::tr ("Omit header"));
+	return std::string (i2p::i18n::tr ("Original exposed"));
+}
+
 std::string OfflineWarning (std::string_view status)
 {
 	if (status == "soon") return std::string (i2p::i18n::tr ("Offline signature expires within 30 days"));
@@ -1931,7 +1941,7 @@ private:
 	std::string m_GroupAction;
 	i2p::tui::ServiceReview m_Review;
 	std::string m_ServiceDetail, m_ServiceHeading;
-	std::string m_GzipApply;
+	std::string m_AgentApply, m_GzipApply;
 	std::string m_TLSService, m_TLSName, m_TLSApply;
 	size_t m_GroupPosition = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
@@ -4291,6 +4301,38 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::ChooseAgent || kind == PromptKind::ConfirmAgent)
+	{
+		auto edit = std::exchange (m_AgentApply, std::string {});
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		m_ServiceDetail.clear ();
+		auto heading = std::exchange (m_ServiceHeading, std::string {});
+		if (height < 14 || width < 68) return SetStatus ("Terminal too small", true);
+		if (kind == PromptKind::ChooseAgent)
+		{
+			if (input.size () != 1 || input[0] < '1' || input[0] > '6' || !i2p::tui::TunnelTicket (edit))
+				return SetStatus ("Profile unavailable or invalid", true);
+			const std::array profiles { "anonymous", "browser", "omit" };
+			const auto choice = static_cast<size_t> (input[0] - '1');
+			const auto profile = profiles[choice % 3];
+			m_AgentApply = edit + (choice < 3 ? ":i2p:" : ":exit:") + profile;
+			m_ServiceHeading = std::move (heading);
+			m_ServiceDetail = (choice < 3 ? std::string ("I2P") : std::string (i2p::i18n::tr ("Exit proxy")))
+				+ " " + AgentLabel (profile) + "  " + std::string (i2p::i18n::tr ("A distinctive profile can identify you. Changes affect new connections until restart."));
+			return BeginPrompt (PromptKind::ConfirmAgent, "Apply profile? [y/N] ");
+		}
+		if (!IsAffirmative (Trim (input)) || !i2p::tui::HTTPAgent::Parse (edit) || edit.find (':') == edit.npos) return;
+		std::string payload;
+		m_NextRefresh = std::chrono::steady_clock::now ();
+		if (!Request ("ADMIN HTTP-AGENT " + edit, payload)) return SetStatus ("Outcome unknown", true);
+		const auto result = MapValue (ParseFieldMap (payload), "agent.result");
+		if (result == "ok") SetStatus ("Applied", false);
+		else if (result == "accepted") SetStatus ("Pending", false);
+		else if (result == "failed") SetStatus ("Failed", true);
+		else SetStatus ("Outcome unknown", true);
+		return;
+	}
 	if (kind == PromptKind::ConfirmHTTPGzip)
 	{
 		auto edit = std::exchange (m_GzipApply, std::string {});
@@ -5749,8 +5791,9 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
-	if (m_Prompt == PromptKind::ConfirmHTTPGzip)
+	if (m_Prompt == PromptKind::ConfirmHTTPGzip || m_Prompt == PromptKind::ChooseAgent || m_Prompt == PromptKind::ConfirmAgent)
 	{
+		m_AgentApply.clear ();
 		m_GzipApply.clear ();
 		m_ServiceDetail.clear ();
 		m_ServiceHeading.clear ();
@@ -7035,7 +7078,7 @@ void App::DrawServices (int top, int height, int width)
 		return;
 	}
 	const std::string hint = m_ServiceGroup.empty ()
-		? std::string (i2p::i18n::tr ("P pools")) + "  " +
+		? std::string (i2p::i18n::tr ("P pools")) + "  " + std::string (i2p::i18n::tr ("u User-Agent, U main proxy")) + "  " +
 			std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
 			+ "  " + std::string (i2p::i18n::tr ("g HTTP gzip, G main proxy"))
 			+ "  " + std::string (i2p::i18n::tr ("o check offline signature"))
@@ -8787,6 +8830,32 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Services)
 	{
+		if (key == 'u' || key == 'U')
+		{
+			int height = 0, width = 0;
+			terminal::Dimensions (height, width);
+			if (height < 14 || width < 68) return SetStatus ("Terminal too small", true);
+			const auto * item = key == 'u' ? SelectedTunnelService () : nullptr;
+			if (key == 'u' && (!item || item->kind != "httpproxy"))
+				return SetStatus ("Profile unavailable or invalid", true);
+			const std::string target = item ? item->ticket : "main";
+			const std::string heading = item ? SanitizeText (item->name) :
+				std::string (i2p::i18n::tr ("Main HTTP proxy"));
+			std::string payload;
+			if (!Request ("ADMIN HTTP-AGENT " + target, payload)) return;
+			const auto result = MapValue (ParseFieldMap (payload), "agent.result");
+			const auto state = i2p::tui::HTTPAgent::Parse (result, true);
+			if (!state || (target != "main" && state->ticket != target))
+				return SetStatus ("Profile unavailable or invalid", true);
+			m_AgentApply.assign (state->ticket);
+			m_ServiceHeading = heading;
+			const std::string external (i2p::i18n::tr ("Exit proxy"));
+			m_ServiceDetail = "I2P (" + AgentLabel (state->first) + ")  1 " + AgentLabel ("anonymous")
+				+ "  2 " + AgentLabel ("browser") + "  3 " + AgentLabel ("omit") + "     " + external
+				+ " (" + AgentLabel (state->second) + ")  4 " + AgentLabel ("anonymous")
+				+ "  5 " + AgentLabel ("browser") + "  6 " + AgentLabel ("omit");
+			return BeginPrompt (PromptKind::ChooseAgent, "Select profile (1-6): ");
+		}
 		if (key == 'g' || key == 'G')
 		{
 			int height = 0, width = 0;

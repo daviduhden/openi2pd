@@ -45,6 +45,11 @@ namespace proxy
 	public:
 		/// Reject unknown profiles before accepting a connection.
 		UserAgentPolicy (std::string_view internal, std::string_view external, bool legacy);
+		/// Static effective ID, including any legacy pass-through.
+		std::string_view Profile (bool internal) const noexcept;
+		/// Select one fixed replacement or omission. Invalid edits
+		/// leave both routes unchanged. Caller owns synchronization.
+		bool Select (bool internal, std::string_view profile);
 		/// Refuse duplicate or malformed values before forwarding.
 		bool Apply (i2p::http::HTTPReq & request, bool internal) const;
 	private:
@@ -775,7 +780,19 @@ namespace proxy
 			return m_ConnectOnly || m_AuthScheme != ProxyAuthScheme::None ? nullptr : m_Compression;
 		}
 		bool GetHelperSupport () const { return m_Addresshelper; }
-		UserAgentPolicy UserAgents () const { return m_UserAgents; }
+		/// Snapshot both routes for the lifetime of a new handler.
+		UserAgentPolicy UserAgents () const
+		{
+			std::lock_guard lock (m_UserAgentMutex);
+			return m_UserAgents;
+		}
+		/// Apply one route edit to future connection snapshots.
+		bool SelectUserAgent (bool internal, std::string_view profile)
+		{
+			if (m_ConnectOnly) return false;
+			std::lock_guard lock (m_UserAgentMutex);
+			return m_UserAgents.Select (internal, profile);
+		}
 
 		/*
 		 * Local authentication state. The constructor reads
@@ -817,6 +834,7 @@ namespace proxy
 		const OutproxyGroups m_Routes;
 		bool m_Addresshelper;
 		const std::shared_ptr<i2p::client::HTTPGzipStats> m_Compression = std::make_shared<i2p::client::HTTPGzipStats> ();
+		mutable std::mutex m_UserAgentMutex;
 		UserAgentPolicy m_UserAgents;
 		bool m_ConnectOnly = false, m_BrowserReuse = false;
 		std::atomic<uint64_t> m_ReuseCount { 0 };

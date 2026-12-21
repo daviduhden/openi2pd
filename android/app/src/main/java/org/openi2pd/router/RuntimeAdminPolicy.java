@@ -522,6 +522,17 @@ final class RuntimeAdminPolicy {
     record Certificate(String validity, String digest) {}
 
     /** Keep unsigned byte counts exact on API 29. */
+    record AgentReport(String ticket, String internal, String external) {}
+
+    static AgentReport agentReport(String data) {
+        if (data == null || data.length() > 52) return null;
+        String[] parts = data.split("\\|", -1);
+        String ids = "anonymous|browser|omit|original";
+        if (parts.length != 3 || !parts[0].matches("[0-9a-f]{32}")
+                || !parts[1].matches(ids) || !parts[2].matches(ids)) return null;
+        return new AgentReport(parts[0], parts[1], parts[2]);
+    }
+
     record GzipReport(String ticket, boolean enabled, String plain, String encoded) {}
 
     static GzipReport gzipReport(String data) {

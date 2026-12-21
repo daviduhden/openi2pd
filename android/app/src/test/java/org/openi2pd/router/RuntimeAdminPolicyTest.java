@@ -169,6 +169,24 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void agentEditsAreRouteScopedAndCannotForwardOriginal() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String ticket = "ab".repeat(16);
+        for (String edit : new String[] {"main", ticket, ticket + ":i2p:anonymous", ticket + ":exit:omit"}) {
+            String[] args = {"http-agent", edit};
+            assertEquals(op, RouterControlOp.decode(op.code, 0, 0, args));
+            assertNull(RouterControlOp.decode(op.code, 0, 1, args));
+        }
+        for (String edit : new String[] {"main:exit:omit", ticket + ":i2p:original", ticket + ":exit:default",
+                ticket + ":proxy:browser", ticket + ":exit:omit\n"})
+            assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {"http-agent", edit}));
+        assertEquals(new RuntimeAdminPolicy.AgentReport(ticket, "original", "browser"),
+                RuntimeAdminPolicy.agentReport(ticket + "|original|browser"));
+        assertNull(RuntimeAdminPolicy.agentReport(ticket + "|omit|browser|"));
+        assertNull(RuntimeAdminPolicy.agentReport(ticket + "|custom|anonymous"));
+    }
+
+    @Test
     public void gzipEditsRequireServiceAuthorityAndBoundedCounters() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String ticket = "ab".repeat(16);

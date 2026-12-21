@@ -134,6 +134,7 @@ I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-LIST <offset>
 I2PDTUI/1 TUNNEL-CERT <ticket>
 I2PDTUI/1 ADMIN HTTP-GZIP main|<ticket>|on:<ticket>|off:<ticket>
+I2PDTUI/1 ADMIN HTTP-AGENT main|<ticket>|<ticket>:<route>:<profile>
 I2PDTUI/1 ADMIN TUNNEL-TLS-PREVIEW <ticket>
 I2PDTUI/1 ADMIN TUNNEL-TLS-APPLY <review>
 I2PDTUI/1 ADMIN TUNNEL-SET start|stop <ticket>
@@ -344,6 +345,26 @@ is stale. Execution reports each result without group rollback.
 A ticket is 32 lowercase hexadecimal characters and changes on replacement
 or admitted action. A stale selection requires a new review. The previous
 name-based commands remain available to legacy clients for TCP and Streamr.
+
+In Services press `u` for the selected HTTP proxy or `U` for the main
+proxy. Android offers the same choices under runtime administration.
+Read `ADMIN HTTP-AGENT main` or issue the command with a proxy ticket.
+The `agent.result` field contains `ticket|internal|external`.
+Choose the `i2p` or `exit` route and one fixed profile. The TUI assigns
+1–3 to I2P and 4–6 to exit requests in this order.
+
+- `anonymous` substitutes a fixed anonymous identifier.
+- `browser` substitutes a fixed generic browser identifier.
+- `omit` removes the header.
+
+A legacy `original` response indicates exposure of the actual browser
+identifier. The editor cannot enable it. Changes require confirmation,
+consume the current ticket and preserve the other route. The setting
+lives on the listener and affects newly accepted connections. Existing
+handlers retain their snapshot. Restart or listener replacement restores
+the configured settings. A distinctive profile can identify you.
+CONNECT strips the outer header regardless of profile. The proxy does
+not edit headers inside TLS, and CONNECT-only listeners have no selector.
 
 In Services press `g` for the selected HTTP server or HTTP proxy, or
 `G` for the built-in HTTP proxy. Android offers both in runtime

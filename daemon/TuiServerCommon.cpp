@@ -1471,6 +1471,23 @@ namespace tui
 		return TunnelTicket (ticket) ? ticket : std::string {};
 	}
 
+	std::string SubmitHTTPAgent (std::string_view input)
+	{
+		AdminCommand command {};
+		const auto operation = HTTPAgent::Parse (input);
+		if (!operation || input.size () >= sizeof (command.name)) return {};
+		command.kind = AdminCommandKind::HTTPAgent;
+		std::copy (input.begin (), input.end (), command.name);
+		auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
+		if (result.code == AdminResultCode::Accepted) return "accepted";
+		if (result.code != AdminResultCode::Ok) return "failed";
+		if (result.messageLength >= sizeof (result.message)) return {};
+		std::string review (result.message, result.messageLength);
+		if (!operation->first.empty ()) return review == "ok" ? review : std::string {};
+		const auto state = HTTPAgent::Parse (review, true);
+		return state && (input == "main" || input == state->ticket) ? review : std::string {};
+	}
+
 	std::string SubmitHTTPGzip (std::string_view input)
 	{
 		AdminCommand command {};
@@ -2040,6 +2057,12 @@ namespace tui
 				std::string payload;
 				AppendField (payload, "pool.result", SubmitPoolEdit (
 					request->type == RequestType::AdminPoolApply, request->argument));
+				return makeOk (payload);
+			}
+			case RequestType::AdminHTTPAgent:
+			{
+				std::string payload;
+				AppendField (payload, "agent.result", SubmitHTTPAgent (request->argument));
 				return makeOk (payload);
 			}
 			case RequestType::AdminHTTPGzip:
