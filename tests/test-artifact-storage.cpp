@@ -103,6 +103,8 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 		return root / "addressbook" / (std::string ("b") + name[0]) / (name + ".b32");
 	case StorageArtifact::AddressEtag: return root / "addressbook" / "etags" / (name + ".txt");
 	case StorageArtifact::AddressBookState: return root / "addressbook" / name;
+	case StorageArtifact::TunnelProfile:
+	case StorageArtifact::TunnelIdentity:
 	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
 	}
@@ -205,6 +207,14 @@ void TestNameFormats ()
 	assert (IsValidArtifactName (StorageArtifact::AddressBookState, "addresses.csv.previous"));
 	assert (!IsValidArtifactName (StorageArtifact::AddressBookState, "local.csv"));
 	assert (!IsValidArtifactName (StorageArtifact::Subscriptions, "router.keys"));
+	const auto prefix = "managed-" + std::string (32, 'f');
+	assert (IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".profile"));
+	assert (!IsValidArtifactName (StorageArtifact::TunnelProfile, prefix + ".identity"));
+	assert (ValidArtifactSize (StorageArtifact::TunnelIdentity, prefix + ".identity", 4096));
+	assert (!ValidArtifactSize (StorageArtifact::TunnelIdentity, prefix + ".identity", 4097));
+	assert (!ValidArtifactSize (StorageArtifact::TunnelProfile, prefix + ".profile", 1025));
+	assert (!RemoveArtifact (StorageArtifact::TunnelIdentity, prefix + ".identity"));
+	assert (!RemoveArtifact (StorageArtifact::TunnelProfile, prefix + ".profile"));
 	assert (ValidArtifactSize (StorageArtifact::GarlicTags, base32, 68 * 4096));
 	assert (!ValidArtifactSize (StorageArtifact::GarlicTags, base32, 68 * 4097));
 	assert (!ValidArtifactSize (StorageArtifact::GarlicTags, base32, 67));

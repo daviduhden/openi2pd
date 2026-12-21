@@ -125,6 +125,22 @@ int main (int argc, char ** argv)
 		assert (read == bytes);
 	}
 
+	// Managed identity leaves survive profile changes and removal.
+	{
+		const auto base = "managed-" + std::string (32, 'f');
+		const auto identity = base + ".identity";
+		const auto profile = base + ".profile";
+		const auto first = Bytes (12, 64);
+		assert (client.Write (StorageArtifact::TunnelIdentity, identity, first));
+		assert (!client.Write (StorageArtifact::TunnelIdentity, identity, Bytes (13, 64)));
+		assert (!client.Remove (StorageArtifact::TunnelIdentity, identity));
+		assert (client.Write (StorageArtifact::TunnelProfile, profile, Bytes (14, 16)));
+		assert (client.Write (StorageArtifact::TunnelProfile, profile, Bytes (15, 16)));
+		assert (!client.Remove (StorageArtifact::TunnelProfile, profile));
+		std::vector<uint8_t> read;
+		assert (ReadBack (root / identity, read));
+		assert (read == first);
+	}
 	// A multi-frame replacement publishes only complete records.
 	{
 		const auto name = Base32Identity (4);

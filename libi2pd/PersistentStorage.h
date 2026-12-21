@@ -55,7 +55,9 @@ enum class StorageArtifact : uint8_t
 	AddressBookState,
 	AddressEtag,
 	Subscriptions,
-	NetworkPlan
+	NetworkPlan,
+	TunnelProfile,
+	TunnelIdentity
 };
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
@@ -69,7 +71,23 @@ constexpr size_t STORED_TAG_BYTES = 68;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::NetworkPlan;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::TunnelIdentity;
+}
+
+/// Managed identities and profile tombstones survive retirement.
+constexpr bool IsManagedArtifact (StorageArtifact kind)
+{
+	return kind == StorageArtifact::TunnelProfile || kind == StorageArtifact::TunnelIdentity;
+}
+
+/// Only service-generated IDs can name a managed leaf. Validate the
+/// complete typed name at both the writer and the worker.
+constexpr bool IsManagedLeaf (StorageArtifact kind, std::string_view name)
+{
+	if (!IsManagedArtifact (kind) || !name.starts_with ("managed-")) return false;
+	const std::string_view suffix = kind == StorageArtifact::TunnelProfile ? ".profile" : ".identity";
+	if (name.size () != 40 + suffix.size () || !name.ends_with (suffix)) return false;
+	return name.substr (8, 32).find_first_not_of ("0123456789abcdef") == std::string_view::npos;
 }
 
 /// Closed path inventory shared by both ends of the channel.
@@ -91,6 +109,8 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 		if (name == "deleted.txt") return size <= 64 * 1024;
 		if (name == "entry-sources.txt") return size <= 1024 * 1024;
 		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
+	case StorageArtifact::TunnelProfile: return IsManagedLeaf (kind, name) && size > 0 && size <= 1024;
+	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name) && size > 0 && size <= 4096;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
 	case StorageArtifact::AddressEtag:

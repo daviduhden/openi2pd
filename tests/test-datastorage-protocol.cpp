@@ -140,8 +140,13 @@ int main ()
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	for (uint8_t kind = 4; kind <= 9; ++kind) assert (IsKnownArtifactKind (kind));
-	assert (!IsKnownArtifactKind (10));
+	for (uint8_t kind = 4; kind <= 11; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (12));
+	const auto managed = "managed-" + std::string (32, '9');
+	assert (ArtifactRelativePath (StorageArtifact::TunnelProfile, managed + ".profile") == managed + ".profile");
+	assert (ArtifactRelativePath (StorageArtifact::TunnelIdentity, managed + ".identity") == managed + ".identity");
+	assert (!IsCanonicalArtifactName (StorageArtifact::TunnelProfile, managed + ".identity"));
+	assert (!IsCanonicalArtifactName (StorageArtifact::TunnelIdentity, "../" + managed + ".identity"));
 	assert (ArtifactRelativePath (StorageArtifact::NetworkPlan, "network-plan-v1") == "network-plan-v1");
 	assert (!IsCanonicalArtifactName (StorageArtifact::NetworkPlan, "i2pd.conf"));
 	assert (!IsKnownArtifactKind (255));

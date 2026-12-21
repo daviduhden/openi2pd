@@ -303,6 +303,8 @@ namespace
 		case i2p::data::StorageArtifact::AddressBookState:
 			out = { "addressbook", { }, base };
 			return true;
+		case i2p::data::StorageArtifact::TunnelProfile:
+		case i2p::data::StorageArtifact::TunnelIdentity:
 		case i2p::data::StorageArtifact::NetworkPlan:
 		case i2p::data::StorageArtifact::Subscriptions:
 			out = { ".", { }, base };
@@ -381,6 +383,7 @@ namespace
 		struct stat target { };
 		bool exists = false;
 		if (!TargetStatus (directory, layout.file, target, exists)) return false;
+		if (exists && kind == i2p::data::StorageArtifact::TunnelIdentity) return false;
 		if (exists && !AcceptsArtifactTarget (S_ISREG (target.st_mode), target.st_uid, ::geteuid (), target.st_nlink))
 			return false;
 		// One request is in flight at a time and this process is single
@@ -428,7 +431,8 @@ namespace
 		bool currentExists = false;
 		const bool rechecked = TargetStatus (directory, layout.file, current, currentExists)
 			&& (!currentExists
-				|| AcceptsArtifactTarget (S_ISREG (current.st_mode), current.st_uid, ::geteuid (), current.st_nlink));
+				|| (kind != i2p::data::StorageArtifact::TunnelIdentity
+					&& AcceptsArtifactTarget (S_ISREG (current.st_mode), current.st_uid, ::geteuid (), current.st_nlink)));
 		if (!rechecked || ::fsync (output.value) != 0
 			|| ::renameat (directory, staging.c_str (), directory, layout.file.c_str ()) != 0)
 		{
@@ -479,7 +483,8 @@ namespace
 
 		~PendingArtifact ()
 		{
-			if (kind == static_cast<uint8_t> (i2p::data::StorageArtifact::GarlicTags))
+			if (kind == static_cast<uint8_t> (i2p::data::StorageArtifact::GarlicTags)
+				|| kind == static_cast<uint8_t> (i2p::data::StorageArtifact::TunnelIdentity))
 			{
 				volatile char * p = data.get ();
 				for (size_t i = 0; i < used; ++i) p[i] = 0;
@@ -494,7 +499,7 @@ namespace
 		if (frame.payload.empty () || !UsesArtifactChunks (kind))
 		{
 			pending.reset ();
-			if (frame.payload.empty ()) return RemoveArtifact (root, layout);
+			if (frame.payload.empty ()) return !IsManagedArtifact (kind) && RemoveArtifact (root, layout);
 			return AtomicArtifactWrite (root, layout, kind, frame.name, frame.payload);
 		}
 		PayloadReader reader (frame.payload);
@@ -556,6 +561,8 @@ bool IsKnownArtifactKind (uint8_t kind)
 	case i2p::data::StorageArtifact::AddressIdentity:
 	case i2p::data::StorageArtifact::AddressBookState:
 	case i2p::data::StorageArtifact::AddressEtag:
+	case i2p::data::StorageArtifact::TunnelProfile:
+	case i2p::data::StorageArtifact::TunnelIdentity:
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions:
 	case i2p::data::StorageArtifact::DestinationKeys: return true;
@@ -574,6 +581,8 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::AddressIdentity:
 	case i2p::data::StorageArtifact::AddressBookState:
 	case i2p::data::StorageArtifact::AddressEtag: return "addressbook";
+	case i2p::data::StorageArtifact::TunnelProfile:
+	case i2p::data::StorageArtifact::TunnelIdentity:
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions: return ".";
 	}
@@ -602,6 +611,8 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 		if (DecodeBase64 (name, decoded.data (), decoded.size ()) != static_cast<int> (decoded.size ())) return false;
 		return EncodeBase64 (decoded.data (), decoded.size ()) == name;
 	}
+	case i2p::data::StorageArtifact::TunnelProfile:
+	case i2p::data::StorageArtifact::TunnelIdentity: return i2p::data::IsManagedLeaf (kind, name);
 	case i2p::data::StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case i2p::data::StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case i2p::data::StorageArtifact::AddressBookState: return i2p::data::IsAddressBookState (name);
@@ -1096,7 +1107,7 @@ struct DataStorageClient::Impl
 			return false;
 		}
 		if (!IsKnownArtifactKind (static_cast<uint8_t> (kind)) || !IsCanonicalArtifactName (kind, name)
-			|| (!remove && !ValidArtifactSize (kind, name, bytes.size ())))
+			|| (remove && IsManagedArtifact (kind)) || (!remove && !ValidArtifactSize (kind, name, bytes.size ())))
 		{
 			lastStatus.store (DataStorageStatus::Rejected);
 			return false;

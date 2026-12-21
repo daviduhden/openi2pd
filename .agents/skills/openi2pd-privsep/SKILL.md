@@ -566,4 +566,9 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 
 Artifact class 9 is a fixed network-plan-v1 leaf, at most 128 bytes.
 Its numeric schema is validated again on startup. It cannot name the
-primary configuration. Keep class 10 rejected until a new grant exists.
+primary configuration. Classes 10 and 11 accept only managed-
+prefixed leaves with exactly 32 lowercase hex digits and the respective
+.profile or .identity suffix. Reject deletion on both channel ends and
+reject replacing a retained identity. Exercise the dedicated writer
+failure path without direct fallback. A profile tombstone is a bounded
+replacement, never a request to unlink a key.
