@@ -1132,6 +1132,7 @@ namespace i18n
 			{ "s / x                   start / stop the selected tunnel (confirmed)",
 				"s / x                   запустить / остановить выбранный туннель (с подтверждением)" },
 			{ "share, transit, address add/replace and daemon", "доля отдачи, транзит, добавление/замена адресов и" },
+			{ "Observe router progress without a terminal", "Следить за работой маршрутизатора без терминала" },
 			{ "show the version", "показать версию" },
 			{ "show this help", "показать справку" },
 			{ "socket", "сокет" },

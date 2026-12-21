@@ -2277,6 +2277,7 @@ namespace util
 				last = now;
 				RouterMemoryPressure ().Observe (pressure, complete);
 				progressFlags.store (flags, std::memory_order_release);
+				progressSequence.fetch_add (1, std::memory_order_release);
 				for (int tick = 0; tick < 10 && !stop.stop_requested (); ++tick)
 					std::this_thread::sleep_for (std::chrono::milliseconds (200));
 			}
@@ -2298,6 +2299,7 @@ namespace util
 			d->trafficArchive.join ();
 		}
 		progressFlags.store (0, std::memory_order_release);
+		progressSequence.store (0, std::memory_order_release);
 		LogPrint (eLogInfo, "Daemon: Shutting down");
 		// These two own threads and read router state, so they must stop
 		// before the subsystems they observe are torn down.

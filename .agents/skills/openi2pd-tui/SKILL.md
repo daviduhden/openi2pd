@@ -502,3 +502,8 @@ Never present admission as a successful renewal.
 Clamp the operational status page to the number of rows actually
 rendered, including optional diagnostics. Check End followed by Down
 and Page Down. A sentinel at INT_MAX cannot be incremented directly.
+
+The optional --watch-progress observer uses only PROGRESS over
+the existing authenticated local endpoint. Exercise frozen sequence,
+observer suspension, unavailable sampler and a live service stall
+separately. Never trigger a restart from missing or delayed samples.

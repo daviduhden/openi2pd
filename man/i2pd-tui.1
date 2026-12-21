@@ -17,6 +17,7 @@
 .Op Fl -datadir Ar directory
 .Op Fl -conf Ar file
 .Op Fl -dashboard=IDS
+.Op Fl -watch-progress
 .Op Fl -service
 .Op Fl -help
 .Op Fl -version
@@ -71,6 +72,11 @@ Use the system service data directory.
 Print usage and exit.
 .It Fl -version
 Print the client version and exit.
+.It Fl -watch-progress
+Monitor progress in a separate process without opening the terminal.
+Report state changes and the last observed sequence on standard output.
+A gap longer than six seconds resets timing after observer suspension.
+The observer never sends a restart request.
 .El
 .Sh KEYS
 .Bl -tag -width Ds

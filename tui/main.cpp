@@ -13,6 +13,8 @@
  */
 
 #include "TuiClient.h"
+#include "ProgressWatch.h"
+#include <thread>
 
 #include <algorithm>
 #include <array>
@@ -9207,6 +9209,7 @@ int main (int argc, char * argv[])
 		option ("--dashboard=IDS", "Dashboard order (RBPTLC). Omit groups to hide them.");
 		option ("--help", "show this help");
 		option ("--version", "show the version");
+		option ("--watch-progress", "Observe router progress without a terminal");
 		return EXIT_SUCCESS;
 	}
 	if (options->showVersion)
@@ -9252,6 +9255,36 @@ int main (int argc, char * argv[])
 	// Selecting it again keeps explicit --lang precedence and never
 	// changes LC_CTYPE or the already pinned numeric formatting locale.
 	i2p::i18n::SetLanguage (resolved->language);
+
+	if (resolved->watchProgress)
+	{
+		i2p::tui::Client client (resolved->socketPath);
+		i2p::tui::ProgressWatch observer;
+		std::string_view previous;
+		while (!g_Stop)
+		{
+			uint64_t sequence = 0, stalled = 0;
+			if (client.IsConnected () || client.Connect ())
+			{
+				if (auto reply = client.Request ("PROGRESS"))
+				{
+					const auto fields = ParseFieldMap (*reply);
+					stalled = ToU64 (MapValue (fields, "stalled"), 128);
+					if (stalled <= 127) sequence = ToU64 (MapValue (fields, "sequence"));
+				}
+			}
+			const auto reason = observer.Observe (std::chrono::steady_clock::now (), sequence, stalled != 0);
+			if (reason != previous)
+			{
+				if (std::printf ("%.*s %llu\n", static_cast<int> (reason.size ()), reason.data (),
+					static_cast<unsigned long long> (sequence)) < 0 || std::fflush (stdout)) return EXIT_FAILURE;
+				previous = reason;
+			}
+			for (int tick = 0; tick < 10 && !g_Stop; ++tick)
+				std::this_thread::sleep_for (std::chrono::milliseconds (200));
+		}
+		return EXIT_SUCCESS;
+	}
 
 	if (!i2p::tui::terminal::Init ())
 	{

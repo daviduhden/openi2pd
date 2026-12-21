@@ -1079,6 +1079,7 @@ namespace i18n
 			{ "s / x                   start / stop the selected tunnel (confirmed)",
 				"s / x                   启动 / 停止所选隧道（需确认）" },
 			{ "share, transit, address add/replace and daemon", "共享比例、中转、添加/替换地址及守护进程" },
+			{ "Observe router progress without a terminal", "无需终端即可监测路由器运行进度" },
 			{ "show the version", "显示版本" },
 			{ "show this help", "显示此帮助" },
 			{ "socket", "套接字" },

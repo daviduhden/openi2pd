@@ -34,6 +34,7 @@ namespace tui
 		bool showHelp = false;
 		bool showVersion = false;
 		Dashboard dashboard {};
+		bool watchProgress = false;
 	};
 
 	/*

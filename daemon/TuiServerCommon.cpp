@@ -1726,6 +1726,13 @@ namespace tui
 			switch (request->type)
 			{
 			case RequestType::State: return makeOk (BuildState ());
+			case RequestType::Progress:
+			{
+				std::string fields;
+				AppendField (fields, "sequence", i2p::util::progressSequence.load (std::memory_order_acquire));
+				AppendField (fields, "stalled", (i2p::util::progressFlags.load (std::memory_order_acquire) >> 8) & 127U);
+				return makeOk (fields);
+			}
 			case RequestType::Peers: return makeOk (BuildPeers (request->limit));
 			case RequestType::Connections: return makeOk (BuildConnections (request->limit));
 			case RequestType::Tunnels: return makeOk (BuildTunnels ());

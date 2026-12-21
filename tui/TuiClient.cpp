@@ -148,6 +148,8 @@ namespace tui
 				options.showHelp = true;
 			else if (arg == "--version")
 				options.showVersion = true;
+			else if (arg == "--watch-progress")
+				options.watchProgress = true;
 			else if (arg == "--service")
 				service = true;
 			else if (arg == "--lang")

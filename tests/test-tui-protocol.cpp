@@ -211,6 +211,9 @@ static void TestRequests ()
 	auto state = ParseRequest ("I2PDTUI/1 STATE");
 	assert (state.has_value ());
 	assert (state->type == RequestType::State);
+	auto progress = ParseRequest ("I2PDTUI/1 PROGRESS");
+	assert (progress && progress->type == RequestType::Progress);
+	assert (!ParseRequest ("I2PDTUI/1 PROGRESS extra"));
 
 	auto ping = ParseRequest ("I2PDTUI/1 PING");
 	assert (ping.has_value ());

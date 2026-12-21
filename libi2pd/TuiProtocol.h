@@ -172,6 +172,7 @@ namespace tui
 	enum class RequestType
 	{
 		State,
+		Progress,
 		Peers,
 		Connections,
 		Tunnels,
@@ -858,6 +859,10 @@ namespace tui
 		if (command == "STATE")
 		{
 			request.type = RequestType::State;
+		}
+		else if (command == "PROGRESS")
+		{
+			request.type = RequestType::Progress;
 		}
 		else if (command == "PEERS")
 		{

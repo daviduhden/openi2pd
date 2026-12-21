@@ -10,6 +10,7 @@
 #include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
 #include <memory>
 #include <optional>
 #include <utility>
@@ -59,5 +60,7 @@ namespace i2p::util
 	/// One word per observation. Each byte covers transport, SAM,
 	/// I2CP, netDb, tunnel, transit build and logging in that order.
 	inline std::atomic<unsigned> progressFlags { 0 };
+	/// Advance only after a complete observer cycle.
+	inline std::atomic<std::uint64_t> progressSequence { 0 };
 }
 #endif

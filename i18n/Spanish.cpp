@@ -1142,6 +1142,7 @@ namespace i18n
 				"s / x                   iniciar / detener el túnel seleccionado (con confirmación)" },
 			{ "share, transit, address add/replace and daemon",
 				"porcentaje compartido, tránsito, alta/sustitución de direcciones y" },
+			{ "Observe router progress without a terminal", "Observar el progreso del router sin terminal" },
 			{ "show the version", "mostrar la versión" },
 			{ "show this help", "mostrar esta ayuda" },
 			{ "socket", "socket" },

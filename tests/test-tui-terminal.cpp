@@ -17,6 +17,7 @@
 #include <string_view>
 
 #include "Dashboard.h"
+#include "ProgressWatch.h"
 #include "Terminal.h"
 #include "TerminalText.h"
 #include "Theme.h"
@@ -348,6 +349,19 @@ static void TestPromptLimit ()
 int main ()
 {
 	i2p::tui::Dashboard layout;
+	{
+		using namespace std::chrono_literals;
+		i2p::tui::ProgressWatch observer;
+		i2p::tui::ProgressWatch::Clock::time_point start {};
+		assert (observer.Observe (start, 1, false) == "sampling");
+		for (int i = 1; i < 15; ++i)
+			assert (observer.Observe (start + i * 2s, 1, false) == (i < 5 ? "progress" : "sampler-late"));
+		assert (observer.Observe (start + 30s, 1, false) == "sampler-stalled");
+		assert (observer.Observe (start + 45s, 1, false) == "observer-gap");
+		assert (observer.Observe (start + 47s, 2, true) == "service-stalled");
+		assert (observer.Observe (start + 49s, 0, false) == "unavailable");
+		assert (observer.Observe (start + 51s, 7, false) == "sampling");
+	}
 	static_assert (i2p::tui::Dashboard::PinnedAlerts (4, 2, true) == 0);
 	static_assert (i2p::tui::Dashboard::PinnedAlerts (4, 2, false) == 1);
 	static_assert (i2p::tui::Dashboard::PinnedAlerts (4, 6, true) == 4);
