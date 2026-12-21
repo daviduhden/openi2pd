@@ -4707,6 +4707,8 @@ namespace transport
 			{
 				if (msg->GetTypeID () == eI2NPDatabaseLookup || msg->GetTypeID () == eI2NPDatabaseStore)
 					msg->immediateTransport = weak_from_this ();
+				if (msg->GetTypeID () == eI2NPShortTunnelBuild || msg->GetTypeID () == eI2NPVariableTunnelBuild)
+					msg->buildSender = GetRemoteIdentity ();
 				m_Handler.PutNextMessage (std::move (msg));
 			}
 			else

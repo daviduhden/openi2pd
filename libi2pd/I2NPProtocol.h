@@ -407,6 +407,9 @@ struct I2NPMessage
 	// Local authority for an optional reply to this exact peer.
 	// Never serialized or propagated into copies or garlic cloves.
 	std::weak_ptr<transport::TransportSession> immediateTransport;
+	// Pin only authenticated peer identity through the build queues.
+	// Never infer a previous hop from an encrypted record or a clove.
+	std::shared_ptr<const data::IdentityEx> buildSender;
 	std::function<void ()> onDrop;
 	uint64_t enqueueTime; // monotonic microseconds
 
@@ -426,6 +429,11 @@ struct I2NPMessage
 	// True when this message crossed an I2NP tunnel, either directly
 	// (`from` set) or as a clove of a tunnel-delivered garlic.
 	bool IsTunnelOrigin () const { return from != nullptr || fromTunnel; }
+	/// Borrow the direct sender hash for this build message's lifetime.
+	const data::IdentHash * GetBuildSender () const
+	{
+		return buildSender && !fromClove && !IsTunnelOrigin () ? &buildSender->GetIdentHash () : nullptr;
+	}
 
 	// header accessors
 	uint8_t * GetHeader () { return GetBuffer (); };
@@ -499,6 +507,7 @@ struct I2NPMessage
 		fromClove = other.fromClove;
 		fromTunnel = other.fromTunnel;
 		immediateTransport.reset ();
+		buildSender.reset ();
 		return *this;
 	}
 
@@ -507,6 +516,7 @@ struct I2NPMessage
 	size_t GetNTCP2Length () const { return GetPayloadLength () + I2NP_NTCP2_HEADER_SIZE; };
 	void FromNTCP2 ()
 	{
+		buildSender.reset ();
 		const uint8_t * ntcp2 = GetNTCP2Header ();
 		memcpy (GetHeader () + I2NP_HEADER_TYPEID_OFFSET, ntcp2 + I2NP_HEADER_TYPEID_OFFSET, 5); // typeid + msgid
 		SetExpiration (bufbe32toh (ntcp2 + I2NP_HEADER_EXPIRATION_OFFSET) * 1000LL);

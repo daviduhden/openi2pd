@@ -99,6 +99,24 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Check I2NP framing at the consumer of a complete wire header.
+  Java 2.14.1 uses the ordinary reader for tunnel build messages,
+  the fast reader for DatabaseLookup and other common types, and
+  deferred checksum verification in `UnknownI2NPMessage.convert`.
+  Preserve that distinction for zero-hop inbound and opaque outbound
+  tunneling. A reconstructed NTCP2/SSU2 header has no wire checksum.
+  Pin the modes separately in `tests/test-i2np-dispatch-policy.cpp`.
+
+- For transit builds, snapshot the authenticated neighbor before the
+  NTCP2/SSU2 handoff. Charge the short and variable requests together
+  only after separating our own pending replies. Never infer the
+  previous hop from a clove. Keep the 110-second request window apart
+  from active hop counts. Java uses shorter rolling participation
+  buckets. Native reservations cover the entire installed lifetime,
+  excluding the IBGW sender and OBEP reply gateway. Exercise duplicate
+  registration and expiration with retained admin snapshots in
+  `tests/test-transit-tunnel-build-replay.cpp`.
+
 - Compare LeaseSet DatabaseStore receipts with Java `StoreJob.sendStore`.
   Zero omits the reply tunnel and one is a real token. Keep retries and
   verification outside the pending receipt phase. Fence both queued drops

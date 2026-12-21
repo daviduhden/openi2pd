@@ -18,12 +18,15 @@
 #include <atomic>
 #include <deque>
 #include <list>
+#include <map>
+#include <optional>
 #include <unordered_set>
 #include <vector>
 #include <mutex>
 #include <memory>
 #include <string_view>
 #include <thread>
+#include <utility>
 #include "Crypto.h"
 #include "Queue.h"
 #include "Tag.h"
@@ -142,6 +145,63 @@ namespace tunnel
 	const int TRANSIT_TUNNELS_QUEUE_WAIT_INTERVAL = 10; // in seconds
 	const int TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE = 100;
 
+	/// Per-window pre-decryption budget. The transit owner serializes
+	/// calls. An unknown sender never consumes an identified peer's slot.
+	class TransitRequestBudget
+	{
+	public:
+		static constexpr uint64_t WindowMs = 110000;
+		static constexpr size_t MaxPeers = 4096;
+		static constexpr size_t MaxRequests = 11000;
+		bool Admit (const data::IdentHash * sender, size_t active, uint64_t nowMs);
+		void Clear ();
+
+	private:
+		std::map<data::IdentHash, size_t> m_Counts;
+		uint64_t m_StartMs = 0;
+		size_t m_Unknown = 0, m_Total = 0;
+	};
+
+	enum class TransitAdmission { Accept, Reject, Drop };
+
+	/// Live participation in both directions shares a per-peer limit.
+	/// Only manager list nodes own reservations. Admin snapshots cannot
+	/// prolong one after tunnel expiry. Serialize under the list lock.
+	class TransitParticipation
+	{
+		struct Count
+		{
+			size_t active = 0, excess = 0;
+		};
+		using Peers = std::map<data::IdentHash, Count>;
+		Peers m_Peers;
+
+	public:
+		TransitParticipation () = default;
+		TransitParticipation (const TransitParticipation &) = delete;
+		TransitParticipation & operator= (const TransitParticipation &) = delete;
+
+		/// The ledger must outlive every reservation. A failed operation
+		/// holds no capacity. Insertion failure releases via destruction.
+		class Reservation
+		{
+		public:
+			Reservation () = default;
+			Reservation (const Reservation &) = delete;
+			Reservation & operator= (const Reservation &) = delete;
+			~Reservation ();
+		private:
+			friend class TransitParticipation;
+			Peers * owner = nullptr;
+			std::optional<Peers::iterator> previous, next;
+		};
+
+		/// Borrow authenticated and validated hop identities. Exclude
+		/// the sender at an IBGW and the reply router at an OBEP.
+		TransitAdmission Reserve (Reservation & slot, const data::IdentHash * previous,
+			const data::IdentHash & next, bool gateway, bool endpoint, size_t active);
+	};
+
 	// A transit build request is replayed when the same derived reply key
 	// is seen again inside this window. The key is derived from the
 	// request's DH, so it is unique per legitimate request; only a replay
@@ -229,6 +289,8 @@ namespace tunnel
 	/// is only touched by the worker, so it needs no lock of its own.
 	class TransitTunnels
 	{
+		friend struct TransitAdmissionTestAccess;
+
 	public:
 		TransitTunnels ();
 		~TransitTunnels ();
@@ -248,12 +310,14 @@ namespace tunnel
 		int GetTransitTunnelsExpirationTimeout ();
 
 	private:
-		bool AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel);
+		TransitAdmission AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel,
+			const data::IdentHash * previous, bool gateway, bool endpoint);
 		void ManageTransitTunnels (uint64_t ts);
 
 		void HandleShortTransitTunnelBuildMsg (std::shared_ptr<I2NPMessage> && msg);
 		void HandleVariableTransitTunnelBuildMsg (std::shared_ptr<I2NPMessage> && msg);
-		bool HandleBuildRequestRecords (int num, uint8_t * records, uint8_t * clearText);
+		bool HandleBuildRequestRecords (int num, uint8_t * records, uint8_t * clearText,
+			const data::IdentHash * previous);
 
 		void Run ();
 
@@ -261,7 +325,15 @@ namespace tunnel
 		std::atomic<bool> m_IsRunning;
 		std::unique_ptr<std::thread> m_Thread;
 		mutable std::mutex m_TransitTunnelsMutex;
-		std::list<std::shared_ptr<TransitTunnel>> m_TransitTunnels;
+		struct ActiveTunnel
+		{
+			explicit ActiveTunnel (std::shared_ptr<TransitTunnel> value) : tunnel (std::move (value)) { }
+			std::shared_ptr<TransitTunnel> tunnel;
+			TransitParticipation::Reservation reservation;
+		};
+		TransitRequestBudget m_RequestBudget;
+		TransitParticipation m_Participation;
+		std::list<ActiveTunnel> m_TransitTunnels;
 		i2p::util::Queue<std::shared_ptr<I2NPMessage>, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE> m_TunnelBuildMsgQueue;
 		// The manager thread is the only producer, so no lock is needed.
 		TransitBuildReplayFilter m_BuildReplayFilter;
@@ -273,7 +345,10 @@ namespace tunnel
 		std::vector<std::shared_ptr<TransitTunnel>> GetTransitTunnelsList () const
 		{
 			std::lock_guard<std::mutex> l (m_TransitTunnelsMutex);
-			return std::vector<std::shared_ptr<TransitTunnel>> (m_TransitTunnels.begin (), m_TransitTunnels.end ());
+			std::vector<std::shared_ptr<TransitTunnel>> result;
+			result.reserve (m_TransitTunnels.size ());
+			for (const auto & entry : m_TransitTunnels) result.push_back (entry.tunnel);
+			return result;
 		}
 		size_t GetTunnelBuildMsgQueueSize () const { return m_TunnelBuildMsgQueue.GetSize (); };
 		/// Best-effort transit admission and queue wait statistics.

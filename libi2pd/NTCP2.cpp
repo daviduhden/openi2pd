@@ -2105,6 +2105,9 @@ namespace transport
 						&& (nextMsg->GetTypeID () == eI2NPDatabaseLookup
 							|| nextMsg->GetTypeID () == eI2NPDatabaseStore))
 						nextMsg->immediateTransport = weak_from_this ();
+					if (IsEstablished () && (nextMsg->GetTypeID () == eI2NPShortTunnelBuild
+							|| nextMsg->GetTypeID () == eI2NPVariableTunnelBuild))
+						nextMsg->buildSender = GetRemoteIdentity ();
 					m_Handler.PutNextMessage (std::move (nextMsg));
 				}
 				else

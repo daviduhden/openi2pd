@@ -11,6 +11,7 @@
  */
 
 #include <string.h>
+#include <algorithm>
 #include "I2PEndian.h"
 #include "Crypto.h"
 #include "Log.h"
@@ -289,6 +290,92 @@ namespace tunnel
 		}
 	}
 
+	bool TransitRequestBudget::Admit (const data::IdentHash * sender, size_t active, uint64_t nowMs)
+	{
+		// RequestThrottler uses one sixth of an eleven-minute lifetime.
+		// Saturate before multiplication, including on 32-bit targets.
+		if (!m_Total || nowMs < m_StartMs || nowMs - m_StartMs >= WindowMs)
+		{
+			Clear ();
+			m_StartMs = nowMs;
+		}
+		if (m_Total >= MaxRequests) return false;
+		const auto limit = std::clamp<size_t> (std::min<size_t> (active, 1350) * 2 / 100, 7, 27);
+		auto * count = &m_Unknown;
+		if (sender)
+		{
+			if (m_Counts.size () >= MaxPeers && !m_Counts.contains (*sender)) return false;
+			count = &m_Counts[*sender];
+		}
+		if (*count >= limit) return false;
+		++*count;
+		++m_Total;
+		return true;
+	}
+
+	void TransitRequestBudget::Clear ()
+	{
+		m_Counts.clear ();
+		m_Unknown = m_Total = 0;
+	}
+
+	TransitParticipation::Reservation::~Reservation ()
+	{
+		if (!owner) return;
+		const auto release = [this] (const auto & hop)
+		{
+			if (!hop) return;
+			auto & count = (*hop)->second;
+			count.excess = 0;
+			if (!--count.active) owner->erase (*hop);
+		};
+		release (previous);
+		release (next);
+	}
+
+	TransitAdmission TransitParticipation::Reserve (Reservation & slot, const data::IdentHash * previous,
+		const data::IdentHash & next, bool gateway, bool endpoint, size_t active)
+	{
+		if (slot.owner || (gateway && endpoint)) return TransitAdmission::Drop;
+		if (gateway) previous = nullptr;
+		if (previous && !endpoint && *previous == next) return TransitAdmission::Drop;
+		// Java counts a third of a lifetime per window. Here reservations
+		// live for the actual tunnel lifetime, using the full 12..66 range.
+		const auto limit = std::clamp<size_t> (std::min<size_t> (active, 2200) * 3 / 100, 12, 66);
+		const auto check = [this, limit] (const data::IdentHash & peer)
+		{
+			auto it = m_Peers.find (peer);
+			if (it == m_Peers.end () || it->second.active < limit) return TransitAdmission::Accept;
+			auto & count = it->second;
+			if (count.excess < limit) ++count.excess;
+			return count.active + count.excess > limit * 9 / 8 ? TransitAdmission::Drop : TransitAdmission::Reject;
+		};
+		if (previous)
+		{
+			auto result = check (*previous);
+			if (result != TransitAdmission::Accept) return result;
+		}
+		if (!endpoint)
+		{
+			auto result = check (next);
+			if (result != TransitAdmission::Accept) return result;
+		}
+		// Stable map iterators let a partially populated list node
+		// unwind its previous hop if allocating the next entry fails.
+		slot.owner = &m_Peers;
+		if (previous)
+		{
+			slot.previous = m_Peers.try_emplace (*previous).first;
+			++(*slot.previous)->second.active;
+		}
+		if (!endpoint)
+		{
+			slot.next = m_Peers.try_emplace (next).first;
+			++(*slot.next)->second.active;
+		}
+		return TransitAdmission::Accept;
+	}
+
 	TransitTunnels::TransitTunnels ()
 		: m_IsRunning (false)
 		, m_Rng (i2p::util::GetRngSeed ())
@@ -322,7 +409,11 @@ namespace tunnel
 
 	void TransitTunnels::Stop ()
 	{
-		m_IsRunning.store (false, std::memory_order_relaxed);
+		{
+			std::lock_guard lock (m_TransitTunnelsMutex);
+			m_IsRunning.store (false, std::memory_order_relaxed);
+			m_RequestBudget.Clear ();
+		}
 		m_TunnelBuildMsgQueue.WakeUp ();
 		if (m_Thread)
 		{
@@ -385,8 +476,13 @@ namespace tunnel
 
 	void TransitTunnels::PostTransitTunnelBuildMsg (std::shared_ptr<I2NPMessage> && msg)
 	{
+		std::lock_guard lock (m_TransitTunnelsMutex);
 		if (msg && m_IsRunning.load (std::memory_order_relaxed))
 		{
+			// Locally pending build replies have already been separated.
+			// Charge the authenticated neighbor before queueing work.
+			if (!m_RequestBudget.Admit (msg->GetBuildSender (), m_TransitTunnels.size (),
+					i2p::util::GetMonotonicMilliseconds ())) return;
 			if (!m_TunnelBuildMsgQueue.PutIfBelow (msg, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE))
 				m_TunnelBuildMsgQueue.WakeUp (); // tell TBM thread to process queue
 		}
@@ -550,7 +646,13 @@ namespace tunnel
 							= CreateTransitTunnel (bufbe32toh (clearText + SHORT_REQUEST_RECORD_RECEIVE_TUNNEL_OFFSET),
 								nextIdent, bufbe32toh (clearText + SHORT_REQUEST_RECORD_NEXT_TUNNEL_OFFSET), layerKey,
 								ivKey, isGateway, isEndpoint);
-						if (!AddTransitTunnel (transitTunnel)) retCode = 30;
+						auto result = AddTransitTunnel (transitTunnel, msg->GetBuildSender (), isGateway, isEndpoint);
+						if (result == TransitAdmission::Drop) return;
+						if (result == TransitAdmission::Reject)
+						{
+							transitTunnel.reset ();
+							retCode = 30;
+						}
 					}
 					else
 						// decline tunnel going to duplicated router
@@ -665,7 +767,8 @@ namespace tunnel
 		}
 	}
 
-	bool TransitTunnels::HandleBuildRequestRecords (int num, uint8_t * records, uint8_t * clearText)
+	bool TransitTunnels::HandleBuildRequestRecords (
+		int num, uint8_t * records, uint8_t * clearText, const data::IdentHash * previous)
 	{
 		for (int i = 0; i < num; i++)
 		{
@@ -742,7 +845,9 @@ namespace tunnel
 							bufbe32toh (clearText + ECIES_BUILD_REQUEST_RECORD_NEXT_TUNNEL_OFFSET),
 							clearText + ECIES_BUILD_REQUEST_RECORD_LAYER_KEY_OFFSET,
 							clearText + ECIES_BUILD_REQUEST_RECORD_IV_KEY_OFFSET, isGateway, isEndpoint);
-						if (!AddTransitTunnel (transitTunnel)) retCode = 30;
+						auto result = AddTransitTunnel (transitTunnel, previous, isGateway, isEndpoint);
+						if (result == TransitAdmission::Drop) return false;
+						if (result == TransitAdmission::Reject) retCode = 30;
 					}
 					else
 						// decline tunnel going to duplicated router
@@ -811,7 +916,7 @@ namespace tunnel
 			return;
 		}
 		uint8_t clearText[ECIES_BUILD_REQUEST_RECORD_CLEAR_TEXT_SIZE];
-		if (HandleBuildRequestRecords (num, buf + 1, clearText))
+		if (HandleBuildRequestRecords (num, buf + 1, clearText, msg->GetBuildSender ()))
 		{
 			const uint32_t sendMsgID = bufbe32toh (clearText + ECIES_BUILD_REQUEST_RECORD_SEND_MSG_ID_OFFSET);
 			if (clearText[ECIES_BUILD_REQUEST_RECORD_FLAG_OFFSET]
@@ -839,22 +944,30 @@ namespace tunnel
 		}
 	}
 
-	bool TransitTunnels::AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel)
+	TransitAdmission TransitTunnels::AddTransitTunnel (std::shared_ptr<TransitTunnel> tunnel,
+		const data::IdentHash * previous, bool gateway, bool endpoint)
 	{
-		if (!tunnel) return false;
-		if (!m_IsRunning.load (std::memory_order_relaxed)) return false;
+		if (!tunnel) return TransitAdmission::Reject;
 		// Keep the transit-list -> global-tunnel lock order used by
 		// ManageTransitTunnels()/Stop(). Taking the global tunnel map first
 		// and the transit list second would deadlock against the cleanup
 		// path.
 		std::lock_guard<std::mutex> l (m_TransitTunnelsMutex);
+		if (!m_IsRunning.load (std::memory_order_relaxed)) return TransitAdmission::Drop;
+		// Prepare list storage before publishing the global ID. A
+		// duplicate or allocation failure releases both hop slots.
+		std::list<ActiveTunnel> candidate;
+		auto & entry = candidate.emplace_back (tunnel);
+		auto decision = m_Participation.Reserve (entry.reservation, previous, tunnel->GetNextIdentHash (),
+			gateway, endpoint, m_TransitTunnels.size ());
+		if (decision != TransitAdmission::Accept) return decision;
 		if (!tunnels.AddTunnel (tunnel))
 		{
 			LogPrint (eLogError, "TransitTunnel: Tunnel with id ", tunnel->GetTunnelID (), " already exists");
-			return false;
+			return TransitAdmission::Reject;
 		}
-		m_TransitTunnels.push_back (tunnel);
-		return true;
+		m_TransitTunnels.splice (m_TransitTunnels.end (), candidate);
+		return TransitAdmission::Accept;
 	}
 
 	void TransitTunnels::ManageTransitTunnels (uint64_t ts)
@@ -862,7 +975,7 @@ namespace tunnel
 		std::lock_guard<std::mutex> l (m_TransitTunnelsMutex);
 		for (auto it = m_TransitTunnels.begin (); it != m_TransitTunnels.end ();)
 		{
-			auto tunnel = *it;
+			auto tunnel = it->tunnel;
 			if (ts > tunnel->GetCreationTime () + TUNNEL_EXPIRATION_TIMEOUT
 				|| ts + TUNNEL_EXPIRATION_TIMEOUT < tunnel->GetCreationTime ()
 				|| (!tunnel->GetNumTransmittedBytes ()
@@ -888,7 +1001,7 @@ namespace tunnel
 		std::lock_guard<std::mutex> l (m_TransitTunnelsMutex);
 		for (const auto & it : m_TransitTunnels)
 		{
-			int t = it->GetCreationTime () + TUNNEL_EXPIRATION_TIMEOUT - ts;
+			int t = it.tunnel->GetCreationTime () + TUNNEL_EXPIRATION_TIMEOUT - ts;
 			if (t > timeout) timeout = t;
 		}
 		return timeout;
