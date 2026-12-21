@@ -393,6 +393,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_search_page">Filtrar página por nombre o hash</string>
+    <string name="torrent_order_id">Ordenar página por ID</string>
+    <string name="torrent_order_name">Ordenar página por nombre</string>
+    <string name="torrent_marked">Selección entre páginas: %1$d</string>
+    <string name="torrent_clear_marked">Limpiar selección (%1$d/16)</string>
+    <string name="torrent_mark">Seleccionar %1$s</string>
+    <string name="torrent_unconfirmed">IDs sin confirmar</string>
+    <string name="torrent_mark_limit">Límite de selección: 16</string>
+    <string name="torrent_start_selected">Iniciar selección</string>
+    <string name="torrent_stop_selected">Detener selección</string>
     <string name="torrent_edit_rating">Editar mi valoración</string>
     <string name="torrent_web">Fuente HTTP en I2P</string>
     <string name="torrent_web_on">¿Permitir que %1$s observe las peticiones de archivos del torrent?</string>

@@ -396,6 +396,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
+    <string name="torrent_search_page">Фильтр страницы по имени или хешу</string>
+    <string name="torrent_order_id">По ID на странице</string>
+    <string name="torrent_order_name">По имени на странице</string>
+    <string name="torrent_marked">Выбрано на всех страницах: %1$d</string>
+    <string name="torrent_clear_marked">Сбросить выбор (%1$d/16)</string>
+    <string name="torrent_mark">Выбрать %1$s</string>
+    <string name="torrent_unconfirmed">Неподтверждённые ID</string>
+    <string name="torrent_mark_limit">Лимит выбора: 16</string>
+    <string name="torrent_start_selected">Запустить выбранные</string>
+    <string name="torrent_stop_selected">Остановить выбранные</string>
     <string name="torrent_edit_rating">Изменить мою оценку</string>
     <string name="torrent_web">Веб-сид в I2P</string>
     <string name="torrent_web_on">Разрешить %1$s видеть запросы файлов торрента?</string>

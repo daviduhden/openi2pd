@@ -36,6 +36,23 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void onlyMarkedIdsEnterBatch() {
+        var fields = java.util.Map.of("torrent.0.id", "1", "torrent.0.name", "Zoo",
+                "torrent.1.id", "2", "torrent.1.name", "apple");
+        assertEquals(2, TorrentControl.visible(fields, 2, "", false).size());
+        assertEquals("2", TorrentControl.visible(fields, 2, "", true).get(0).id());
+        assertEquals("1", TorrentControl.visible(fields, 2, "ZOO", false).get(0).id());
+        assertEquals("TORRENT-BATCH 1 7 stop 17",
+                TorrentControl.batch(1, 7, false, java.util.Set.of("17")));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.batch(0, 0, true, java.util.Set.of("1")));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.batch(0, 2, true, java.util.Set.of()));
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.batch(0, 2, true, java.util.Set.of("1", "01")));
+    }
+
+    @Test
     public void transferPolicyPreservesUnsignedHistoryAndRevision() {
         var fields = new java.util.HashMap<>(java.util.Map.of(
                 "detail.policyRevision", "11", "detail.inOrder", "0", "detail.historyEnabled", "1",

@@ -294,6 +294,40 @@ final class TorrentControl {
         }
     }
 
+    /** Filter one page in memory. Search terms never enter IPC. */
+    static java.util.List<TorrentRow> visible(Map<String, String> fields, int count,
+            String filter, boolean byName) {
+        if (count < 0 || count > 16 || filter.length() > 256)
+            throw new IllegalArgumentException("Invalid list filter");
+        String term = filter.toLowerCase(java.util.Locale.ROOT);
+        var visible = new java.util.ArrayList<TorrentRow>();
+        for (int i = 0; i < count; ++i) {
+            var row = TorrentRow.from(fields, "torrent." + i + ".");
+            if (row.name().toLowerCase(java.util.Locale.ROOT).contains(term)
+                    || row.hash().toLowerCase(java.util.Locale.ROOT).contains(term))
+                visible.add(row);
+        }
+        if (byName)
+            visible.sort(java.util.Comparator.comparing(TorrentRow::name,
+                    String.CASE_INSENSITIVE_ORDER));
+        return visible;
+    }
+
+    /** Freeze explicitly marked IDs at confirmation time. */
+    static String batch(int tunnel, long revision, boolean start, java.util.Set<String> ids) {
+        if (revision <= 0 || ids.isEmpty() || ids.size() > 16)
+            throw new IllegalArgumentException("Invalid batch");
+        StringBuilder command = new StringBuilder("TORRENT-BATCH ").append(tunnel)
+                .append(' ').append(revision).append(start ? " start" : " stop");
+        for (String id : ids) {
+            selection(tunnel, id);
+            if (!Integer.toString(Integer.parseInt(id)).equals(id))
+                throw new IllegalArgumentException("Invalid batch ID");
+            command.append(' ').append(id);
+        }
+        return command.toString();
+    }
+
     /** One validated window. Row keys are local to the reply. */
     record Page(Section section, int total, int offset, int count, int next, long revision) {
         static Page read(Section section, Map<String, String> fields) {

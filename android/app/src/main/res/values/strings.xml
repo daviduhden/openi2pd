@@ -406,6 +406,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_search_page">Filter page by name or hash</string>
+    <string name="torrent_order_id">Sort page by ID</string>
+    <string name="torrent_order_name">Sort page by name</string>
+    <string name="torrent_marked">Selected across pages: %1$d</string>
+    <string name="torrent_clear_marked">Clear selection (%1$d/16)</string>
+    <string name="torrent_mark">Select %1$s</string>
+    <string name="torrent_unconfirmed">Unconfirmed IDs</string>
+    <string name="torrent_mark_limit">Selection limit: 16</string>
+    <string name="torrent_start_selected">Start selected</string>
+    <string name="torrent_stop_selected">Stop selected</string>
     <string name="torrent_edit_rating">Edit my rating</string>
     <string name="torrent_web">I2P web seed</string>
     <string name="torrent_web_on">Allow %1$s to observe requests for torrent files?</string>

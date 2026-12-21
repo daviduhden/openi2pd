@@ -76,6 +76,7 @@ TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
 TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
+TORRENT-BATCH <tunnel-index> <list-revision> <start|stop> <id> [<id> ...]
 TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
 TORRENT-IDLE <tunnel-index> <idle-revision> <on|off>
 TORRENT-FETCH <tunnel-index> <job> <http://host.i2p/path>
@@ -205,6 +206,18 @@ history while keeping it enabled. Android offers the same choices under
 Download order and history.
 
 ## Collection pages
+
+Use `TORRENT-BATCH` with 1 to 16 distinct IDs across pages of one list
+revision. A stale selection rejects the entire request. An accepted
+request reports any unconfirmed IDs in `batch.failed` separated by spaces.
+One item may have changed state before its error. Refresh before deciding
+whether to retry. Acceptance does not confirm durable writes.
+
+Filter and sort the current page locally. Mark transfers explicitly with
+TUI `m` (clear with `M`) or Android checkboxes, then confirm the count
+with `+` or `-` or the Start selected and Stop selected buttons. Changing
+the filter or list revision clears marks. Search terms are never sent
+to the router. No batch removal action exists.
 
 Start `TORRENT-PAGE` with offset and revision zero. Use ID zero only
 for `list`. Other sections take a positive torrent ID. Limit is 1 to 16.

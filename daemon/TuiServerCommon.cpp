@@ -1136,6 +1136,16 @@ namespace tui
 			AppendField (payload, "message", result.message);
 			AppendField (payload, "id", result.id);
 			if (result.stalePage) AppendField (payload, "page.stale", true);
+			if (!result.failed.empty ())
+			{
+				std::string ids;
+				for (const int id : result.failed)
+				{
+					if (!ids.empty ()) ids.push_back (' ');
+					ids += std::to_string (id);
+				}
+				AppendField (payload, "batch.failed", ids);
+			}
 			AppendField (payload, "tunnel", tunnelIndex);
 			return payload;
 		}
@@ -1534,6 +1544,14 @@ namespace tui
 				command.downloadKiB = request->downloadKiB;
 				command.uploadKiB = request->uploadKiB;
 				command.uploadSlots = request->uploadSlots;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
+			case RequestType::TorrentBatch:
+			{
+				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::Batch, 0,
+					false, request->argument };
+				command.listRevision = request->pageRevision;
+				command.selected = request->selected;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}
 			case RequestType::TorrentStartAll:

@@ -109,6 +109,7 @@ namespace torrents
 		Reannounce,
 		Remove,
 		RemoveAll,
+		Batch,
 		StartAll,
 		SetLimits,
 		SetIdle,
@@ -339,6 +340,8 @@ namespace torrents
 
 		TorrentCommandKind kind;
 		uint64_t fileRevision = 0;
+		uint64_t listRevision = 0;
+		std::vector<int> selected { };
 		uint64_t policyRevision = 0;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0;
@@ -358,6 +361,9 @@ namespace torrents
 		std::string message;
 		int id;
 		bool stalePage = false;
+		// A batch may apply only a subset. IDs never include
+		// a replacement instance from another list revision.
+		std::vector<int> failed { };
 	};
 
 	// True only for a well-formed I2P host name ending in ".i2p". The

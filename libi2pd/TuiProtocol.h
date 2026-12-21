@@ -215,6 +215,7 @@ namespace tui
 		TorrentRecheck,
 		TorrentRemove,
 		TorrentRemoveAll,
+		TorrentBatch,
 		TorrentStartAll,
 		TorrentStopAll,
 		TorrentReannounceAll,
@@ -253,6 +254,7 @@ namespace tui
 		uint32_t tunnelIndex = 0; // TORRENT-*: index into the sorted tunnel snapshot
 		uint32_t pageOffset = 0;
 		uint64_t pageRevision = 0;
+		std::vector<int> selected { };
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
 		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
@@ -803,6 +805,26 @@ namespace tui
 		else if (command == "TORRENT-TUNNELS")
 		{
 			request.type = RequestType::TorrentTunnels;
+		}
+		else if (command == "TORRENT-BATCH")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto action = detail::NextToken (rest);
+			if (!tunnel || !revision || !*revision || (action != "start" && action != "stop"))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid batch" });
+			request.type = RequestType::TorrentBatch;
+			request.tunnelIndex = *tunnel;
+			request.pageRevision = *revision;
+			request.argument = action;
+			do
+			{
+				const auto id = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!id || !*id || *id > 2147483647 || request.selected.size () >= 16
+					|| std::ranges::find (request.selected, static_cast<int> (*id)) != request.selected.end ())
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid selection" });
+				request.selected.push_back (static_cast<int> (*id));
+			} while (!rest.empty ());
 		}
 		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET" || command == "TORRENT-POLICY")
 		{

@@ -136,6 +136,7 @@ enum class TorrentDetailTab
 enum class PromptKind
 {
 	None = 0,
+	ConfirmBatch,
 	Filter,
 	LogFilter,
 	AddMagnet,
@@ -1799,6 +1800,8 @@ private:
 	TorrentSort m_TorrentSort = TorrentSort::Name;
 	bool m_TorrentSortDescending = false;
 	std::string m_TorrentFilter;
+	std::set<int> m_Marked;
+	std::string m_PendingBatch;
 	bool m_TorrentsLoaded = false;
 	TorrentSessionInfo m_TorrentSession;
 	bool m_TorrentSessionLoaded = false;
@@ -2580,7 +2583,9 @@ void App::ParseTorrents (const std::string & payload)
 	if (preferred < 0 && m_TorrentDetails) preferred = m_TorrentDetail.info.id;
 
 	auto fields = ParseFieldMap (payload);
+	const auto previousRevision = m_ListPage.revision;
 	m_ListPage.Read (fields);
+	if (previousRevision != m_ListPage.revision) m_Marked.clear ();
 	if (MapValue (fields, "page.stale") == "1")
 	{
 		LeaveTorrentDetails ();
@@ -3019,7 +3024,17 @@ void App::SendTorrentCommand (std::string_view command)
 	}
 	std::string payload;
 	if (!Request (command, payload)) return;
-	ParseCommandResult (payload);
+	if (ParseCommandResult (payload) && command.starts_with ("TORRENT-BATCH "))
+	{
+		const auto failed = MapValue (ParseFieldMap (payload), "batch.failed");
+		for (auto it = m_Marked.begin (); it != m_Marked.end ();)
+		{
+			if ((" " + failed + " ").find (" " + std::to_string (*it) + " ") == std::string::npos)
+				it = m_Marked.erase (it);
+			else ++it;
+		}
+		if (!failed.empty ()) SetStatus (std::string (i2p::i18n::tr ("Unconfirmed IDs: ")) + failed, true);
+	}
 	ScheduleTorrentRefresh (false);
 }
 
@@ -3036,6 +3051,8 @@ void App::ScheduleTorrentRefresh (bool includeTunnels)
 void App::ResetTorrentAuxState ()
 {
 	m_ListPage = m_DetailPage = { };
+	m_Marked.clear ();
+	m_PendingBatch.clear ();
 	m_PendingFileRevision = 0;
 	// Session and DHT counters belong to one tunnel (and one daemon
 	// instance). Never keep showing the previous values while the new
@@ -3379,8 +3396,22 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::ConfirmBatch)
+	{
+		auto command = std::move (m_PendingBatch);
+		if (!IsAffirmative (Trim (input))) return;
+		if (command.empty () || tunnelName != m_TorrentTunnelName || m_Marked.empty ())
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		SendTorrentCommand (command);
+		return;
+	}
+
 	if (kind == PromptKind::Filter)
 	{
+		m_Marked.clear ();
 		m_TorrentFilter = BoundUtf8 (Trim (input), 256);
 		int preferred = CurrentSelectedId ();
 		RebuildTorrentView (preferred);
@@ -4419,6 +4450,9 @@ void App::DrawTorrentContext (int width)
 	else
 	{
 		auto tunnel = ActiveTunnel ();
+		if (!m_TorrentDetails)
+			line += std::string (i2p::i18n::tr ("m mark, M clear, +/- start/stop: "))
+				+ std::to_string (m_Marked.size ()) + "/16 | ";
 		if (!m_TorrentDetails && m_ListPage.total > 16) line += ", / . " + m_ListPage.Range () + " | ";
 		size_t position = 0;
 		for (size_t i = 0; i < m_TorrentTunnels.size (); ++i)
@@ -5253,6 +5287,7 @@ void App::DrawTorrents (int top, int height, int width)
 		const auto & torrent = m_Torrents[m_TorrentView[i]];
 		bool selected = i == m_TorrentSelection;
 		std::string line = selected ? "> " : "  ";
+		if (m_Marked.contains (torrent.id)) line[1] = '*';
 		line += column (torrent.name, layout.name);
 		line += column (TorrentStatusText (torrent.status), TORRENT_STATUS_COLS);
 		if (layout.showSize) line += column (HumanBytes (torrent.total), TORRENT_SIZE_COLS, true);
@@ -6090,6 +6125,7 @@ void App::HandleKey (int key)
 			case 'S': ToggleTorrentSortDirection (); return;
 			case 'c':
 			case 'C':
+				m_Marked.clear ();
 				m_TorrentFilter.clear ();
 				RebuildTorrentView (CurrentSelectedId ());
 				m_TorrentScroll = 0;
@@ -6163,14 +6199,51 @@ void App::HandleKey (int key)
 			case 4: // Ctrl-D: session-wide removal with local data
 				RemoveAllTorrents (true);
 				return;
+			case 'm':
+			{
+				const int id = CurrentSelectedId ();
+				if (id <= 0 || !m_ListPage.revision || !m_ListPage.count) return;
+				if (!m_Marked.erase (id))
+				{
+					if (m_Marked.size () == 16) SetStatus ("Selection limit: 16", true);
+					else m_Marked.insert (id);
+				}
+				m_Dirty = true;
+				return;
+			}
+			case 'M':
+				m_Marked.clear ();
+				m_Dirty = true;
+				return;
+			case '+':
+			case '-':
+			{
+				if (!RequireTorrentTunnel ()) return;
+				if (m_Marked.empty () || !m_ListPage.revision)
+				{
+					SetStatus ("select a torrent first", true);
+					return;
+				}
+				m_PendingBatch = "TORRENT-BATCH " + std::to_string (m_TorrentTunnel) + " "
+					+ std::to_string (m_ListPage.revision) + (key == '+' ? " start" : " stop");
+				for (const int id : m_Marked) m_PendingBatch += " " + std::to_string (id);
+				BeginPrompt (PromptKind::ConfirmBatch,
+					std::string (key == '+' ? i2p::i18n::tr ("Start selected? ") : i2p::i18n::tr ("Stop selected? "))
+						+ std::to_string (m_Marked.size ()) + " " + std::string (i2p::i18n::tr ("[y/N] ")));
+				return;
+			}
 			case 'x':
 			case 'X':
-				if (RequireTorrentTunnel ())
+				if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+					SetStatus ("Use m and +/- for selected transfers", true);
+				else if (RequireTorrentTunnel ())
 					SendTorrentCommand ("TORRENT-START-ALL " + std::to_string (m_TorrentTunnel));
 				return;
 			case 'z':
 			case 'Z':
-				if (RequireTorrentTunnel ())
+				if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+					SetStatus ("Use m and +/- for selected transfers", true);
+				else if (RequireTorrentTunnel ())
 					SendTorrentCommand ("TORRENT-STOP-ALL " + std::to_string (m_TorrentTunnel));
 				return;
 			case 18: // Ctrl-R

@@ -395,6 +395,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_search_page">按名称或哈希筛选本页</string>
+    <string name="torrent_order_id">按 ID 排序本页</string>
+    <string name="torrent_order_name">按名称排序本页</string>
+    <string name="torrent_marked">跨页已选：%1$d</string>
+    <string name="torrent_clear_marked">取消选择（%1$d/16）</string>
+    <string name="torrent_mark">选择 %1$s</string>
+    <string name="torrent_unconfirmed">未确认的 ID</string>
+    <string name="torrent_mark_limit">选择上限：16</string>
+    <string name="torrent_start_selected">启动所选项</string>
+    <string name="torrent_stop_selected">停止所选项</string>
     <string name="torrent_edit_rating">修改我的评分</string>
     <string name="torrent_web">I2P 网络种子</string>
     <string name="torrent_web_on">允许 %1$s 获知对此种子文件的请求吗？</string>

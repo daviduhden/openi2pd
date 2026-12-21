@@ -2011,6 +2011,57 @@ namespace torrents
 			RunTransfers ();
 			return { true, { }, 0 };
 		}
+		case TorrentCommandKind::Batch:
+		{
+			if (command.selected.empty () || command.selected.size () > 16
+				|| (command.argument != "start" && command.argument != "stop"))
+				return { false, "invalid batch", 0 };
+			std::map<int, std::shared_ptr<Torrent>> selected;
+			{
+				// Pin the exact instances in one revision. A later
+				// lookup must never select the target of an edit.
+				std::lock_guard lock (m_TorrentsMutex);
+				if (!command.listRevision || command.listRevision != m_ListRevision)
+					return { false, "stale selection", 0, true };
+				for (const int id : command.selected)
+				{
+					if (id <= 0 || selected.contains (id)) return { false, "invalid selection", 0 };
+					const auto it = m_TorrentsByID.find (id);
+					selected.emplace (id, it == m_TorrentsByID.end () ? nullptr : it->second.lock ());
+				}
+			}
+			TorrentCommandResult result { true, { }, 0 };
+			result.failed.reserve (selected.size ());
+			for (const auto & [id, torrent] : selected)
+			{
+				if (!torrent || m_Stopping || torrent->IsRemoved () || FindTorrentByID (id) != torrent
+					|| (torrent->IsValid () && (!m_AdminState.contains (torrent->GetInfoHash ())
+						|| !m_AdminState.at (torrent->GetInfoHash ()).loaded)))
+				{
+					result.failed.push_back (id);
+					continue;
+				}
+				try
+				{
+					const bool stop = command.argument == "stop";
+					if (torrent->IsStopped () == stop) continue;
+					if (stop) StopTorrent (torrent);
+					else
+					{
+						torrent->SetStopped (false);
+						RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+					}
+					SaveTorrentAdminState (torrent);
+				}
+				catch (const std::exception &)
+				{
+					// Side effects may already have occurred. Never
+					// replay after reporting an uncertain outcome.
+					result.failed.push_back (id);
+				}
+			}
+			return result;
+		}
 		case TorrentCommandKind::StartAll:
 			for (const auto & torrent : GetTorrents ())
 			{

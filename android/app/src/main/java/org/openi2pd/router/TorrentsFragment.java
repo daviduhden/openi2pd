@@ -66,6 +66,10 @@ public final class TorrentsFragment extends Fragment {
     private final java.util
             .Map<androidx.appcompat.app.AlertDialog, OwnedDialogBuilder> dialogOwners =
             new java.util.IdentityHashMap<>();
+    private final java.util.Set<String> marked = new java.util.LinkedHashSet<>();
+    private long listRevision;
+    private String listFilter = "";
+    private boolean orderByName;
     private int importTunnel;
     private String storageTunnel = "", storageHash = "", currentTunnelName = "";
     private final ActivityResultLauncher<android.net.Uri> selectPayloadTree =
@@ -291,6 +295,9 @@ public final class TorrentsFragment extends Fragment {
     @Override
     public void onDestroyView() {
         dialogs.retireView();
+        marked.clear();
+        listFilter = "";
+        listRevision = 0;
         dialogOwners.clear();
         ++generation;
         busy = false;
@@ -321,6 +328,7 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void setBulkEnabled(boolean enabled) {
+        enabled = enabled && marked.isEmpty() && listFilter.isEmpty();
         if (bulkStart != null)
             bulkStart.setEnabled(enabled);
         if (bulkStop != null)
@@ -561,6 +569,54 @@ public final class TorrentsFragment extends Fragment {
                 page.offset() + page.count(), page.total());
     }
 
+    private void searchTransfers(TorrentControl.Page page) {
+        if (!ready())
+            return;
+        TextInputEditText input = new TextInputEditText(requireContext());
+        input.setHint(R.string.torrent_search_page);
+        input.setSaveEnabled(false);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(256)});
+        input.setText(listFilter);
+        dialogBuilder().setTitle(R.string.torrent_search_page)
+                .setView(input)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                    if (!ready())
+                        return;
+                    marked.clear();
+                    listFilter = input.getText() == null ? "" : input.getText().toString().trim();
+                    transfers(page.offset(), page.revision());
+                })
+                .show();
+    }
+
+    private void confirmBatch(boolean start, TorrentControl.Page page) {
+        if (!ready() || marked.isEmpty() || page.revision() != listRevision)
+            return;
+        String command = TorrentControl.batch(tunnel, listRevision, start, marked);
+        int action = start ? R.string.torrent_start_selected : R.string.torrent_stop_selected;
+        dialogBuilder().setTitle(action)
+                .setMessage(getString(R.string.torrent_marked, marked.size()))
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(action, (dialog, which) -> {
+                    if (!ready() || page.revision() != listRevision)
+                        return;
+                    request(command, result -> {
+                        marked.clear();
+                        String failed = result.getOrDefault("batch.failed", "");
+                        if (!failed.isEmpty())
+                            dialogBuilder().setTitle(R.string.torrent_unconfirmed)
+                                    .setMessage(failed).setPositiveButton(android.R.string.ok, null).show();
+                        transfers(page.offset(), page.revision());
+                    });
+                })
+                .show();
+    }
+
     private void transfers(int offset, long revision) {
         request(TorrentControl.Section.LIST.query(tunnel, "0", offset, revision), fields -> {
             var page = TorrentControl.Page.read(TorrentControl.Section.LIST, fields);
@@ -569,6 +625,11 @@ public final class TorrentsFragment extends Fragment {
                 throw new IllegalArgumentException("Invalid list count");
             rows.removeAllViews();
             currentTunnelName = safeTunnelName(fields.getOrDefault("torrent.tunnel.name", ""));
+            if (page.revision() != listRevision) {
+                marked.clear();
+                listFilter = "";
+                listRevision = page.revision();
+            }
             setBulkEnabled(count > 0 && !busy);
             status.setText(currentTunnelName.isEmpty()
                             ? getResources().getQuantityString(
@@ -580,8 +641,31 @@ public final class TorrentsFragment extends Fragment {
             if (page.offset() > 0)
                 button(rows, R.string.torrent_previous_page, ignored
                         -> transfers(Math.max(0, page.offset() - 16), page.revision()));
-            for (int i = 0; i < count; ++i) {
-                TorrentRow row = TorrentRow.from(fields, "torrent." + i + ".");
+            button(rows, R.string.torrent_search_page, ignored -> searchTransfers(page));
+            button(rows, orderByName ? R.string.torrent_order_id : R.string.torrent_order_name,
+                    ignored -> {
+                        if (ready()) {
+                            orderByName = !orderByName;
+                            transfers(page.offset(), page.revision());
+                        }
+                    });
+            var clear = button(rows, R.string.torrent_marked, ignored -> {
+                if (ready()) {
+                    marked.clear();
+                    transfers(page.offset(), page.revision());
+                }
+            });
+            var start = button(rows, R.string.torrent_start_selected, ignored -> confirmBatch(true, page));
+            var stop = button(rows, R.string.torrent_stop_selected, ignored -> confirmBatch(false, page));
+            Runnable update = () -> {
+                clear.setText(getString(R.string.torrent_clear_marked, marked.size()));
+                clear.setEnabled(!marked.isEmpty());
+                start.setEnabled(!marked.isEmpty());
+                stop.setEnabled(!marked.isEmpty());
+                setBulkEnabled(count > 0 && !busy);
+            };
+            update.run();
+            for (var row : TorrentControl.visible(fields, count, listFilter, orderByName)) {
                 String badge = getString(R.string.torrent_private_badge);
                 String stateLabel = UiText.torrentStatus(requireContext(), row.status());
                 String progress = UiText.percent(requireContext(), row.percent());
@@ -592,6 +676,24 @@ public final class TorrentsFragment extends Fragment {
                                 UiText.diagnostic(requireContext(), row.error())));
                 button.setOnClickListener(view -> actions(row));
                 rows.addView(button);
+                var mark = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+                mark.setText(getString(R.string.torrent_mark, row.name()));
+                mark.setChecked(marked.contains(row.id()));
+                mark.setOnClickListener(view -> {
+                    if (!ready() || page.revision() != listRevision) {
+                        mark.setChecked(marked.contains(row.id()));
+                        return;
+                    }
+                    if (!mark.isChecked())
+                        marked.remove(row.id());
+                    else if (marked.size() == 16) {
+                        mark.setChecked(false);
+                        status.setText(R.string.torrent_mark_limit);
+                    } else
+                        marked.add(row.id());
+                    update.run();
+                });
+                rows.addView(mark);
             }
             if (page.next() > 0)
                 button(rows, R.string.torrent_next_page,

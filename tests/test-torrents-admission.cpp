@@ -259,7 +259,30 @@ struct TorrentAdmissionTestAccess
 		const ControlPage last { PageSection::List, 0, 200, 16, first->page.revision };
 		auto page = tunnel.BuildControlSnapshot (last);
 		assert (page && page->torrents.size () == 1 && page->torrents.front ().id == 201);
+		TorrentCommand batch { TorrentCommandKind::Batch, 0, false, "stop" };
+		batch.listRevision = first->page.revision;
+		batch.selected = { 1, 201, 202 };
+		const auto recovery = tunnel.m_StartupRecoveryPending.exchange (true);
+		for (const int id : { 1, 2, 201 })
+		{
+			const auto selectedTorrent = tunnel.FindTorrentByID (id);
+			assert (selectedTorrent && !selectedTorrent->IsValid ());
+			selectedTorrent->SetStopped (false);
+			tunnel.m_AdminState[selectedTorrent->GetInfoHash ()].pending = true;
+		}
+		auto result = tunnel.ExecuteControlCommandOnService (batch);
+		assert (result.success && result.failed.size () == 1 && result.failed.front () == 202);
+		assert (tunnel.FindTorrentByID (1)->IsStopped () && tunnel.FindTorrentByID (201)->IsStopped ());
+		assert (!tunnel.FindTorrentByID (2)->IsStopped ());
+		batch.argument = "start";
+		batch.selected = { 1, 1 };
+		assert (!tunnel.ExecuteControlCommandOnService (batch).success);
+		batch.selected = { 1, 201 };
+		tunnel.m_StartupRecoveryPending.store (recovery);
+		tunnel.m_AdminState.clear ();
 		assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (202))).second);
+		assert (tunnel.ExecuteControlCommandOnService (batch).stalePage);
+		assert (tunnel.FindTorrentByID (1)->IsStopped ());
 		page = tunnel.BuildControlSnapshot (last);
 		assert (page && page->page.stale && !page->page.offset && page->page.total == 202);
 		tunnel.m_TorrentsByID.clear ();
