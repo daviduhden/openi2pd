@@ -126,6 +126,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Parse the three aggregate traffic windows separately from live
+  samples. Preserve gaps through chart rendering. Never restore a
+  closed window into the live polling ring after view recreation.
+
 - `TorrentControl.Page` validates the page bounds, continuation and
   every absolute index. A file dialog retains that page and the
   selected ID and hash. Do not fetch a fresh revision to retry an

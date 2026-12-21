@@ -568,4 +568,6 @@ Defines native Android application resources.
     <string name="router_error_symmetric_nat">NAT simétrica</string>
     <string name="router_error_full_cone_nat">NAT de cono completo</string>
     <string name="router_error_descriptors">No hay descriptores de archivo disponibles</string>
+    <string name="statistics_change_period">Cambiar intervalo de la gráfica</string>
+    <string name="statistics_period">16 muestras de %1$d s</string>
 </resources>

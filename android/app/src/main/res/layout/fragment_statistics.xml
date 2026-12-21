@@ -46,6 +46,13 @@ Defines native Android application resources.
                     android:text="@string/statistics_chart_title"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/rate_period"
+                    android:layout_width="wrap_content"
+                    android:layout_height="wrap_content"
+                    android:minHeight="48dp"
+                    android:text="@string/statistics_chart_window" />
+
                 <org.openi2pd.router.TrafficChartView
                     android:id="@+id/traffic_chart"
                     android:layout_width="match_parent"
@@ -79,6 +86,7 @@ Defines native Android application resources.
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/margin_tiny"
+                    android:id="@+id/rate_window"
                     android:text="@string/statistics_chart_window"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.Label" />
 

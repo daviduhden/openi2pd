@@ -65,6 +65,8 @@ public class StatisticsFragment extends Fragment {
     private TextView routers;
     private TextView tunnels;
     private long lastSampleUptime = -1L;
+    private int period;
+    private TextView window;
 
     @Nullable
     @Override
@@ -79,6 +81,15 @@ public class StatisticsFragment extends Fragment {
         viewModel = new ViewModelProvider(requireActivity()).get(RouterViewModel.class);
 
         trafficChart = view.findViewById(R.id.traffic_chart);
+        window = view.findViewById(R.id.rate_window);
+        TextView selector = view.findViewById(R.id.rate_period);
+        selector.setText(R.string.statistics_change_period);
+        selector.setOnClickListener(ignored -> {
+            period = (period + 1) % 4;
+            trafficChart.clear();
+            lastSampleUptime = -1L;
+            render(viewModel.getSnapshot().getValue());
+        });
         downloadRate = view.findViewById(R.id.stat_download_rate);
         uploadRate = view.findViewById(R.id.stat_upload_rate);
         downloadNow = view.findViewById(R.id.stat_download_now);
@@ -129,13 +140,25 @@ public class StatisticsFragment extends Fragment {
                 downloadNow, getString(R.string.statistics_now_format, downloadCurrent));
         UiFormat.setTextIfChanged(
                 uploadNow, getString(R.string.statistics_now_format, uploadCurrent));
-        CharSequence chartDescription =
+        String interval = period == 0 ? getString(R.string.statistics_chart_window)
+                : getString(R.string.statistics_period, period == 1 ? 60 : period == 2 ? 300 : 3600);
+        UiFormat.setTextIfChanged(window, interval);
+        if (hasData && period != 0) {
+            long[] received = snapshot.rates(period - 1, 0);
+            long[] sent = snapshot.rates(period - 1, 1);
+            trafficChart.showPage(received, sent);
+            download = received[15] < 0 ? getString(R.string.value_unknown)
+                    : UiFormat.rate(requireContext(), received[15]);
+            upload = sent[15] < 0 ? getString(R.string.value_unknown)
+                    : UiFormat.rate(requireContext(), sent[15]);
+        }
+        CharSequence chartDescription = interval + ". " +
                 getString(R.string.statistics_chart_description, download, upload);
         if (!TextUtils.equals(trafficChart.getContentDescription(), chartDescription)) {
             trafficChart.setContentDescription(chartDescription);
         }
 
-        if (hasData) {
+        if (hasData && period == 0) {
             if (snapshot.uptimeSeconds() < lastSampleUptime) {
                 // The daemon restarted or the counter wrapped; do not
                 // append a stale-history sample to the new run.
@@ -180,7 +203,7 @@ public class StatisticsFragment extends Fragment {
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle outState) {
-        if (trafficChart != null) {
+        if (trafficChart != null && period == 0) {
             outState.putLongArray(STATE_CHART_DOWNLOAD, trafficChart.copyDownloadHistory());
             outState.putLongArray(STATE_CHART_UPLOAD, trafficChart.copyUploadHistory());
         }

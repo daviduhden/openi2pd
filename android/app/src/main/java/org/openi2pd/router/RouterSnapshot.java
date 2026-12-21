@@ -45,8 +45,46 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate, long inRate15,
         long outRate15, long totalReceived, long totalSent, long totalTransit,
         List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
+        String errorText, String startResult, List<String> ratePages) {
+    /** Build a snapshot from a producer without aggregate traffic history. */
+    public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
+        String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
+        int peers, int routers, int inboundTunnels, int outboundTunnels, int transitTunnels,
+        boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate, long inRate15,
+        long outRate15, long totalReceived, long totalSent, long totalTransit,
+        List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
         String errorText, String startResult) {
+        this(state, nativeStarted, online, routerStatus, routerStatusCode, routerError, uptimeSeconds,
+                peers, routers, inboundTunnels, outboundTunnels, transitTunnels, reseeding, ntcp2, ssu2,
+                inRate, outRate, inRate15, outRate15, totalReceived, totalSent, totalTransit, addresses,
+                services, graceRemainingMillis, errorText, startResult, Collections.emptyList());
+    }
+
+    /** Return a fixed page with negative markers for absent samples. */
+    long[] rates(int page, int column) {
+        long[] result = new long[16];
+        java.util.Arrays.fill(result, -1L);
+        if (page < 0 || page >= ratePages.size() || column < 0 || column >= 3) return result;
+        String packed = ratePages.get(page);
+        if (packed == null || packed.length() > 1024) return result;
+        String[] series = packed.split("\\|", 4);
+        if (series.length != 3) return result;
+        String[] samples = series[column].split(",", 17);
+        if (samples.length != result.length) return result;
+        for (int i = 0; i < samples.length; ++i) {
+            if (samples[i].equals("-")) continue;
+            try {
+                result[i] = Math.max(-1L, Long.parseLong(samples[i]));
+            } catch (NumberFormatException ignored) {
+                // A missing value must not flatten the graph to zero.
+            }
+        }
+        return result;
+    }
+
     public RouterSnapshot {
+        ratePages = ratePages == null || ratePages.size() != 3 ? Collections.emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(ratePages));
         state = state == null ? DaemonWrapper.State.uninitialized : state;
         routerStatus = routerStatus == null ? "" : routerStatus;
         routerError = routerError == null ? "" : routerError;

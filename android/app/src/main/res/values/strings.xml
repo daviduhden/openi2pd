@@ -577,4 +577,6 @@ Defines native Android application resources.
     <string name="router_error_symmetric_nat">Symmetric NAT</string>
     <string name="router_error_full_cone_nat">Full cone NAT</string>
     <string name="router_error_descriptors">No file descriptors available</string>
+    <string name="statistics_change_period">Change chart interval</string>
+    <string name="statistics_period">16 samples · %1$d s each</string>
 </resources>

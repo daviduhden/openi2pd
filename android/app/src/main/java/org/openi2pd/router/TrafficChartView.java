@@ -121,6 +121,17 @@ public class TrafficChartView extends View {
         invalidate();
     }
 
+    /** Replace a complete page, preserving missing samples as gaps. */
+    void showPage(long[] received, long[] sent) {
+        clear();
+        int size = Math.min(MAX_SAMPLES, Math.min(received.length, sent.length));
+        System.arraycopy(received, 0, downloadHistory, 0, size);
+        System.arraycopy(sent, 0, uploadHistory, 0, size);
+        sampleCount = size;
+        nextIndex = size % MAX_SAMPLES;
+        invalidate();
+    }
+
     /*
      * Actual peak across the retained download/upload samples, or zero.
      */
@@ -217,13 +228,26 @@ public class TrafficChartView extends View {
         float plotWidth = right - left;
         float plotHeight = bottom - top;
 
+        boolean open = false;
+        float lastX = left;
         for (int point = 0; point < pointCount; point++) {
             int sample = sampleCount == 1 ? 0 : Math.min(point, sampleCount - 1);
             float x = left + plotWidth * point / (pointCount - 1f);
+            if (values[indexAt(sample)] < 0) {
+                if (open) {
+                    fill.lineTo(lastX, bottom);
+                    fill.close();
+                }
+                open = false;
+                continue;
+            }
+            lastX = x;
             float ratio = (float) Math.min(1.0d, values[indexAt(sample)] / (double) maximum);
             float y = bottom - plotHeight * ratio;
-            if (point == 0) {
+            if (!open) {
+                open = true;
                 line.moveTo(x, y);
+                line.lineTo(Math.min(right, x + 0.5f), y);
                 fill.moveTo(x, bottom);
                 fill.lineTo(x, y);
             } else {
@@ -231,8 +255,10 @@ public class TrafficChartView extends View {
                 fill.lineTo(x, y);
             }
         }
-        fill.lineTo(right, bottom);
-        fill.close();
+        if (open) {
+            fill.lineTo(lastX, bottom);
+            fill.close();
+        }
     }
 
     @NonNull

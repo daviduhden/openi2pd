@@ -560,4 +560,6 @@ Defines native Android application resources.
     <string name="router_error_symmetric_nat">对称 NAT</string>
     <string name="router_error_full_cone_nat">完全锥形 NAT</string>
     <string name="router_error_descriptors">没有可用的文件描述符</string>
+    <string name="statistics_change_period">更改图表间隔</string>
+    <string name="statistics_period">16 个样本，每个 %1$d 秒</string>
 </resources>

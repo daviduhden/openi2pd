@@ -797,6 +797,14 @@ std::string BuildStatusSnapshot ()
 	AppendField (out, "transit", std::to_string (tunnels.CountTransitTunnels ()));
 	AppendField (out, "reseeding", netdb.IsReseeding () ? "1" : "0");
 	AppendField (out, "inRate", std::to_string (transports.GetInBandwidth ()));
+	const auto pages = transports.GetHistory ().Snapshot ();
+	AppendField (out, "rateGeneration", std::to_string (pages.front ().generation));
+	for (size_t i = 0; i < pages.size (); ++i)
+	{
+		const auto key = "rates" + std::to_string (i + 1);
+		AppendField (out, key.c_str (), pages[i].Encode (0) + "|" + pages[i].Encode (1)
+			+ "|" + pages[i].Encode (2));
+	}
 	AppendField (out, "outRate", std::to_string (transports.GetOutBandwidth ()));
 	AppendField (out, "inRate15", std::to_string (transports.GetInBandwidth15s ()));
 	AppendField (out, "outRate15", std::to_string (transports.GetOutBandwidth15s ()));
