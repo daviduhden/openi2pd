@@ -6,6 +6,7 @@
  * use loopback only; retained handlers model queued timer completions.
  */
 
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <cassert>
@@ -393,8 +394,41 @@ private:
 };
 }
 
+static void TestStreamrSubscriptions ()
+{
+	using namespace std::chrono_literals;
+	using Table = i2p::client::StreamrSubscriptions;
+	Table table;
+	const Table::Clock::time_point now {};
+	i2p::data::IdentHash peer {};
+	const std::array<uint8_t, 1> subscribe { 0 }, remove { 1 }, invalid { 2 };
+	assert (!table.Apply (peer, 1, {}, now));
+	assert (!table.Apply (peer, 1, invalid, now));
+	assert (!table.Apply (peer, 0, subscribe, now));
+	for (uint16_t port = 1; port <= 10; ++port)
+		assert (table.Apply (peer, port, subscribe, now));
+	assert (!table.Apply (peer, 11, subscribe, now));
+	assert (table.Apply (peer, 2, remove, now));
+	assert (!table.Apply (peer, 2, remove, now));
+	assert (table.Apply (peer, 11, subscribe, now));
+	assert (table.Apply (peer, 1, subscribe, now + 10s));
+	assert (table.Live (now + 59s).size () == 10);
+	auto survivors = table.Live (now + 60s);
+	assert (survivors.size () == 1 && survivors.front ().port == 1);
+	assert (table.Live (now + 70s).empty ());
+	assert (!table.Charge (0, 1, now));
+	assert (!table.Charge (16385, 1, now));
+	for (unsigned i = 0; i < 6; ++i) assert (table.Charge (16384, 10, now));
+	assert (!table.Charge (16384, 10, now));
+	assert (table.Charge (16384, 4, now));
+	assert (!table.Charge (1, 1, now));
+	for (unsigned i = 0; i < 1024; ++i) assert (table.Charge (1, 1, now + 1s));
+	assert (!table.Charge (1, 1, now + 1s));
+}
+
 int main ()
 {
+	TestStreamrSubscriptions ();
 	TestKeepAliveReadAuthority ();
 	TestFailedStartupRollback ();
 	TestKeepAliveDeadlineBounds ();

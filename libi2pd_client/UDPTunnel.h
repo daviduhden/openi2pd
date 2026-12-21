@@ -15,6 +15,8 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <chrono>
+#include "I2PService.h"
 #include <array>
 #include <span>
 #include <cstddef>
@@ -40,6 +42,61 @@ namespace i2p
 {
 namespace client
 {
+	/// Serialized by its tunnel. Only verified protocol 17 senders
+	/// may supply control messages. Java swaps the two control ports
+	/// for the raw payload reply.
+	class StreamrSubscriptions
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		struct Peer
+		{
+			i2p::data::IdentHash identity;
+			uint16_t port;
+			Clock::time_point expires;
+		};
+		/// Process one signed subscribe (0) or unsubscribe (1) byte.
+		bool Apply (const i2p::data::IdentHash & peer, uint16_t port, std::span<const uint8_t> data,
+			Clock::time_point now);
+		/// Borrow live entries through the next mutation only.
+		std::span<const Peer> Live (Clock::time_point now);
+		/// Charge all intended copies against the same one-second
+		/// payload and packet quotas, or refuse the entire fanout.
+		bool Charge (size_t bytes, size_t copies, Clock::time_point now);
+
+	private:
+		std::vector<Peer> m_Peers;
+		Clock::time_point m_Window {};
+		size_t m_Bytes = 0, m_Copies = 0;
+	};
+
+	/// A producer accepts UDP from one loopback source port. A
+	/// consumer sends raw, unauthenticated payloads to one fixed
+	/// loopback endpoint. Each start owns a new callback generation.
+	class StreamrTunnel final : public I2PService
+	{
+	public:
+		using Endpoint = boost::asio::ip::udp::endpoint;
+		StreamrTunnel (std::shared_ptr<ClientDestination> local, std::string name, Endpoint endpoint,
+			uint16_t sourcePort, uint16_t servicePort, std::optional<i2p::data::IdentHash> remote);
+		~StreamrTunnel () override;
+		void Start () override;
+		void Stop () override;
+		bool IsProducer () const { return !m_Remote; }
+		size_t Subscribers () const;
+		const Endpoint & LocalEndpoint () const { return m_Endpoint; }
+		const char * GetName () const override { return m_Name.c_str (); }
+
+	private:
+		struct Run;
+		const std::string m_Name;
+		const Endpoint m_Endpoint;
+		const uint16_t m_SourcePort, m_ServicePort;
+		const std::optional<i2p::data::IdentHash> m_Remote;
+		mutable std::mutex m_Lifecycle;
+		std::shared_ptr<Run> m_Run;
+	};
+
 	/// Revocable authority for one tunnel's periodic timer generation.
 	/// Lifecycle operations are serialized by the owning service (or run
 	/// while quiescent). Callbacks acquire mutex before owner work; Stop

@@ -346,7 +346,30 @@ webircpassword      | Password to send with WEBIRC command
 UDP Tunnels
 -----------
 
-There are 2 types of UDP tunnels: `udpclient` and `udpserver`
+Point-to-point UDP uses `udpclient` and `udpserver`. Streamr distributes
+one local UDP stream to multiple subscribers.
+
+For `type = streamrserver`, bind the producer application to `sourceport`
+and send its packets to `port` on the same loopback `address` (default
+`127.0.0.1`). These two UDP ports must be different and nonzero. Use
+a dedicated `keys` file for a stable producer identity. The default is
+transient. Any I2P identity can subscribe using signed protocol 17
+datagrams. This mode is suitable for public content only.
+
+For `type = streamrclient`, specify the producer's unblinded I2P
+`destination` and the player's loopback `address` and UDP `port`. The client
+requires transient keys. Both profiles use dedicated public destinations.
+Match the producer's `inport` to the client's `destinationport` (default 0).
+Java Streamr swaps the subscription ports for payload delivery. Its raw
+protocol 18 payloads have **no sender authentication**. Use only a player
+prepared to process arbitrary, untrusted UDP input.
+
+Subscribers renew every 10 seconds. Each producer keeps at most ten
+destination and port pairs and expires each after 60 seconds of silence.
+Both sides drop oversized packets (over 16 KiB) and cap delivery at
+1 MiB and 1024 copies per second, including fanout. Stopping retires local
+admission and attempts to unsubscribe. Packets already handed to I2P can
+still arrive.
 
 
 `udpclient` forwards 1 local UDP endpoint to 1 remote I2P destination

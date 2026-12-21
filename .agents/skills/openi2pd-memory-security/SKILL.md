@@ -116,6 +116,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For Streamr, trace the signed protocol 17 subscription and reversed
+port pair separately from the unauthenticated protocol 18 payload. Keep
+the sink loopback-only, charge the full fanout before dispatch, and
+drain receiver registrations outside the gate shared with callbacks.
+Check stale completions against a fresh run on every restart.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

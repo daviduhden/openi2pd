@@ -246,6 +246,13 @@ namespace client
 			m_I2CPServer.reset ();
 		}
 
+		decltype (m_StreamrTunnels) streams;
+		{
+			std::lock_guard lock (m_ForwardsMutex);
+			streams.swap (m_StreamrTunnels);
+		}
+		for (auto & item : streams) item.second->Stop ();
+
 		LogPrint (eLogInfo, "Clients: Stopping AddressBook");
 		m_AddressBook.Stop ();
 
@@ -463,6 +470,24 @@ namespace client
 			services.push_back (std::move (info));
 		}
 
+		decltype (m_StreamrTunnels) streams;
+		{
+			std::lock_guard lock (m_ForwardsMutex);
+			streams = m_StreamrTunnels;
+		}
+		for (const auto & [name, service] : streams)
+		{
+			TunnelServiceInfo info;
+			info.name = name;
+			info.kind = service->IsProducer () ? "streamrserver" : "streamrclient";
+			info.running = service->IsRunning ();
+			info.destination = service->GetLocalDestination ()->GetIdentHash ().ToBase32 ();
+			const auto & endpoint = service->LocalEndpoint ();
+			info.localEndpoint = FormatTcpEndpoint ({ endpoint.address (), endpoint.port () });
+			info.subscribers = service->Subscribers ();
+			services.push_back (std::move (info));
+		}
+
 		std::sort (services.begin (), services.end (),
 			[] (const TunnelServiceInfo & first, const TunnelServiceInfo & second)
 			{ return first.name < second.name; });
@@ -491,6 +516,11 @@ namespace client
 					service = item.second;
 					break;
 				}
+		if (!service)
+		{
+			std::lock_guard lock (m_ForwardsMutex);
+			if (auto entry = m_StreamrTunnels.find (name); entry != m_StreamrTunnels.end ()) service = entry->second;
+		}
 		if (!service)
 		{
 			error = "unknown tunnel";
@@ -538,6 +568,11 @@ namespace client
 					service = item.second;
 					break;
 				}
+		if (!service)
+		{
+			std::lock_guard lock (m_ForwardsMutex);
+			if (auto entry = m_StreamrTunnels.find (name); entry != m_StreamrTunnels.end ()) service = entry->second;
+		}
 		if (!service)
 		{
 			error = "unknown tunnel";
@@ -1173,6 +1208,60 @@ namespace client
 						"; the section is skipped");
 					return false;
 				};
+				const bool producer = type == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER;
+				if (producer || type == I2P_TUNNELS_SECTION_TYPE_STREAMR_CLIENT)
+				{
+					const auto address = section.second.get<std::string> ("address", "127.0.0.1");
+					const auto port = section.second.get<uint16_t> ("port");
+					const auto source = section.second.get<uint16_t> ("sourceport", 0);
+					const auto servicePort = section.second.get<uint16_t> (producer ? "inport" : "destinationport", 0);
+					const auto keys = section.second.get<std::string> ("keys", "transient");
+					StreamrTunnel::Endpoint endpoint (boost::asio::ip::make_address (address), port);
+					if (!endpoint.address ().is_loopback () || !port || (producer && (!source || source == port))
+						|| keys.empty () || keys == "shareddest" || (!producer && !UsesTransientTunnelKeys (keys)))
+						throw std::invalid_argument ("Invalid Streamr endpoint or identity policy");
+					if (!claimName (address + ":" + std::to_string (port))) continue;
+					std::optional<i2p::data::IdentHash> remote;
+					if (!producer)
+					{
+						const auto target = section.second.get<std::string> ("destination");
+						const auto resolved = m_AddressBook.GetAddress (target);
+						if (!resolved || !resolved->IsIdentHash ())
+							throw std::invalid_argument ("Streamr requires an unblinded I2P destination");
+						remote = resolved->identHash;
+					}
+					i2p::util::Mapping options;
+					ReadI2CPOptions (section, producer, options);
+					i2p::data::PrivateKeys identity;
+					if (!LoadPrivateKeys (identity, keys, i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+						i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)) continue;
+					std::shared_ptr<StreamrTunnel> previous;
+					{
+						std::lock_guard lock (m_ForwardsMutex);
+						auto entry = m_StreamrTunnels.find (name);
+						if (entry != m_StreamrTunnels.end ()) previous = entry->second;
+					}
+					auto local = FindLocalDestination (identity.GetPublic ()->GetIdentHash ());
+					if (local && (!previous || previous->GetLocalDestination () != local))
+						throw std::invalid_argument ("Streamr requires an exclusive identity");
+					if (!local) local = CreateNewLocalDestination (identity, true, &options);
+					if (previous)
+					{
+						previous->Stop ();
+						std::lock_guard lock (m_ForwardsMutex);
+						m_StreamrTunnels.erase (name);
+					}
+					previous.reset ();
+					auto stream = std::make_shared<StreamrTunnel> (local, name, endpoint, source, servicePort, remote);
+					if (enable) stream->Start ();
+					{
+						std::lock_guard lock (m_ForwardsMutex);
+						m_StreamrTunnels.emplace (name, stream);
+					}
+					if (producer) ++numServerTunnels;
+					else ++numClientTunnels;
+					continue;
+				}
 				const bool ircClient = type == I2P_TUNNELS_SECTION_TYPE_IRCCLIENT;
 				const bool socksIRC = type == I2P_TUNNELS_SECTION_TYPE_SOCKSIRC;
 				const bool connectOnly = type == I2P_TUNNELS_SECTION_TYPE_CONNECT;
@@ -2084,6 +2173,19 @@ namespace client
 		}
 		{
 			std::lock_guard<std::mutex> l (m_ForwardsMutex);
+			for (auto it = m_StreamrTunnels.begin (); it != m_StreamrTunnels.end ();)
+			{
+				if (clean && !it->second->isUpdated)
+				{
+					tcpTunnels.push_back (it->second);
+					it = m_StreamrTunnels.erase (it);
+				}
+				else
+				{
+					it->second->isUpdated = false;
+					++it;
+				}
+			}
 			for (auto it = m_ClientForwards.begin (); it != m_ClientForwards.end ();)
 			{
 				if (clean && (!it->second || !it->second->isUpdated))

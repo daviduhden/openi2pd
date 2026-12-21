@@ -50,6 +50,8 @@ namespace client
 	const char I2P_TUNNELS_SECTION_TYPE_SERVER[] = "server";
 	const char I2P_TUNNELS_SECTION_TYPE_HTTP[] = "http";
 	const char I2P_TUNNELS_SECTION_TYPE_IRC[] = "irc";
+	const char I2P_TUNNELS_SECTION_TYPE_STREAMR_CLIENT[] = "streamrclient";
+	const char I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER[] = "streamrserver";
 	const char I2P_TUNNELS_SECTION_TYPE_UDPCLIENT[] = "udpclient";
 	const char I2P_TUNNELS_SECTION_TYPE_UDPSERVER[] = "udpserver";
 	const char I2P_TUNNELS_SECTION_TYPE_SOCKS[] = "socks";
@@ -133,6 +135,7 @@ namespace client
 		// the configured local host:port upstream.
 		std::string target;
 		bool running = false;
+		size_t subscribers = 0;
 	};
 
 	// Stable administrative service name: the configured `name=` value
@@ -336,6 +339,7 @@ namespace client
 			m_ServerTunnels; // <destination,port> -> tunnel
 
 		mutable std::mutex m_ForwardsMutex;
+		std::map<std::string, std::shared_ptr<StreamrTunnel>, std::less<>> m_StreamrTunnels;
 		std::map<boost::asio::ip::udp::endpoint, std::shared_ptr<I2PUDPClientTunnel>>
 			m_ClientForwards; // local endpoint -> udp tunnel
 		std::map<std::pair<i2p::data::IdentHash, int>, std::shared_ptr<I2PUDPServerTunnel>>

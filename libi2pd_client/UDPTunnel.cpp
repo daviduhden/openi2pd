@@ -12,6 +12,7 @@
  */
 
 #include <string_view>
+#include <algorithm>
 #include <boost/system/system_error.hpp>
 #include "Log.h"
 #include "util.h"
@@ -50,6 +51,248 @@ namespace client
 				state->cancellationError = error.code ();
 			}
 		}
+	}
+
+	std::span<const StreamrSubscriptions::Peer> StreamrSubscriptions::Live (Clock::time_point now)
+	{
+		std::erase_if (m_Peers, [now] (const auto & peer) { return peer.expires <= now; });
+		return m_Peers;
+	}
+
+	bool StreamrSubscriptions::Apply (const i2p::data::IdentHash & peer, uint16_t port,
+		std::span<const uint8_t> data, Clock::time_point now)
+	{
+		if (data.size () != 1 || data[0] > 1 || !port) return false;
+		Live (now);
+		auto it = std::ranges::find_if (m_Peers, [&] (const auto & entry)
+			{ return entry.identity == peer && entry.port == port; });
+		if (data[0])
+		{
+			if (it == m_Peers.end ()) return false;
+			m_Peers.erase (it);
+			return true;
+		}
+		const auto expires = now + std::chrono::seconds (60);
+		if (it != m_Peers.end ()) it->expires = expires;
+		else
+		{
+			if (m_Peers.size () >= 10) return false;
+			m_Peers.push_back ({ peer, port, expires });
+		}
+		return true;
+	}
+
+	bool StreamrSubscriptions::Charge (size_t bytes, size_t copies, Clock::time_point now)
+	{
+		if (!bytes || bytes > 16384 || !copies || copies > 10) return false;
+		if (!m_Copies || now - m_Window >= std::chrono::seconds (1))
+		{
+			m_Window = now;
+			m_Bytes = m_Copies = 0;
+		}
+		if (m_Bytes + bytes * copies > 1024 * 1024 || m_Copies + copies > 1024) return false;
+		m_Bytes += bytes * copies;
+		m_Copies += copies;
+		return true;
+	}
+
+	struct StreamrTunnel::Run : std::enable_shared_from_this<Run>
+	{
+		using Clock = StreamrSubscriptions::Clock;
+		explicit Run (StreamrTunnel & owner)
+			: socket (owner.GetService ()), timer (owner.GetService ()), endpoint (owner.m_Endpoint),
+			  sourcePort (owner.m_SourcePort), servicePort (owner.m_ServicePort), remote (owner.m_Remote),
+			  datagrams (owner.GetLocalDestination ()->CreateDatagramDestination (false, i2p::datagram::eDatagramV1))
+		{
+		}
+
+		void Start ()
+		{
+			socket.open (endpoint.protocol ());
+			socket.bind (remote ? Endpoint (endpoint.address (), 0) : endpoint);
+			socket.non_blocking (true);
+			const auto weak = weak_from_this ();
+			if (remote)
+			{
+				localPort = socket.local_endpoint ().port ();
+				receiver = datagrams->SetRawReceiver (
+					[weak] (uint8_t protocol, uint16_t from, uint16_t to, const uint8_t * data, size_t length)
+					{
+						auto self = weak.lock ();
+						if (!self || !data || protocol != i2p::datagram::DATAGRAM_RAW_PROTOCOL) return;
+						std::lock_guard lock (self->gate);
+						if (!self->active || from != self->servicePort || to != self->localPort
+							|| !self->subscriptions.Charge (length, 1, Clock::now ())) return;
+						// Nonblocking UDP drops backpressure, never queues it.
+						boost::system::error_code ignored;
+						self->socket.send_to (boost::asio::buffer (data, length), self->endpoint, 0, ignored);
+					}, localPort, i2p::datagram::DATAGRAM_RAW_PROTOCOL);
+			}
+			else
+			{
+				receiver = datagrams->SetReceiver (
+					[weak] (const i2p::data::IdentityEx & from, uint16_t port, uint16_t target,
+						const uint8_t * data, size_t length, const i2p::util::Mapping *)
+					{
+						auto self = weak.lock ();
+						if (!self || !data || length != 1) return;
+						std::lock_guard lock (self->gate);
+						if (self->active && target == self->servicePort)
+							self->subscriptions.Apply (from.GetIdentHash (), port, { data, length }, Clock::now ());
+					}, servicePort, 17);
+			}
+			if (!receiver) throw std::runtime_error ("Streamr receiver refused");
+			std::lock_guard lock (gate);
+			active = true;
+			if (remote) ScheduleLocked (std::chrono::seconds (0));
+			else
+			{
+				ReceiveLocked ();
+				ScheduleLocked (std::chrono::seconds (10));
+			}
+		}
+
+		void ScheduleLocked (std::chrono::seconds delay)
+		{
+			timer.expires_after (delay);
+			timer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
+			{
+				auto self = weak.lock ();
+				if (!self || ec) return;
+				std::lock_guard lock (self->gate);
+				if (!self->active) return;
+				if (self->remote)
+				{
+					const uint8_t control = 0;
+					self->subscribed = true;
+					self->datagrams->SendDatagramTo (&control, 1, *self->remote, self->localPort, self->servicePort,
+						i2p::datagram::eDatagramV1);
+				}
+				else self->subscriptions.Live (Clock::now ());
+				self->ScheduleLocked (std::chrono::seconds (10));
+			});
+		}
+
+		void ReceiveLocked ()
+		{
+			// A one-byte sentinel rejects oversized UDP messages even
+			// on platforms which silently truncate the packet.
+			struct Packet
+			{
+				std::array<uint8_t, 16385> bytes;
+				Endpoint from;
+			};
+			auto packet = std::make_shared<Packet> ();
+			socket.async_receive_from (boost::asio::buffer (packet->bytes), packet->from,
+				[weak = weak_from_this (), packet] (const boost::system::error_code & ec, size_t count)
+				{
+					auto self = weak.lock ();
+					if (!self || (ec && ec != boost::asio::error::message_size)) return;
+					std::lock_guard lock (self->gate);
+					if (!self->active) return;
+					if (!ec && packet->from.address () == self->endpoint.address ()
+						&& packet->from.port () == self->sourcePort)
+					{
+						const auto now = Clock::now ();
+						auto peers = self->subscriptions.Live (now);
+						if (self->subscriptions.Charge (count, peers.size (), now))
+							for (const auto & peer : peers)
+								self->datagrams->SendRawDatagramTo (packet->bytes.data (), count,
+									peer.identity, self->servicePort, peer.port);
+					}
+					self->ReceiveLocked ();
+				});
+		}
+
+		void Retire ()
+		{
+			{
+				std::lock_guard lock (gate);
+				active = false;
+				boost::system::error_code ignored;
+				socket.close (ignored);
+			}
+			// Reset may wait for a receiver trying to acquire gate.
+			receiver.Reset ();
+			if (remote && subscribed)
+			{
+				try
+				{
+					const uint8_t control = 1;
+					datagrams->SendDatagramTo (&control, 1, *remote, localPort, servicePort,
+						i2p::datagram::eDatagramV1);
+				}
+				catch (...)
+				{
+					// The peer also expires silent subscriptions.
+					LogPrint (eLogWarning, "Streamr: unsubscribe failed");
+				}
+			}
+		}
+
+		std::mutex gate;
+		bool active = false, subscribed = false;
+		boost::asio::ip::udp::socket socket;
+		boost::asio::steady_timer timer;
+		Endpoint endpoint;
+		uint16_t sourcePort, servicePort, localPort = 0;
+		std::optional<i2p::data::IdentHash> remote;
+		std::shared_ptr<i2p::datagram::DatagramDestination> datagrams;
+		i2p::datagram::DatagramDestination::ReceiverRegistration receiver;
+		StreamrSubscriptions subscriptions;
+	};
+
+	StreamrTunnel::StreamrTunnel (std::shared_ptr<ClientDestination> local, std::string name, Endpoint endpoint,
+		uint16_t sourcePort, uint16_t servicePort, std::optional<i2p::data::IdentHash> remote)
+		: I2PService (local), m_Name (std::move (name)), m_Endpoint (endpoint),
+		  m_SourcePort (sourcePort), m_ServicePort (servicePort), m_Remote (remote)
+	{
+		if (!local || !endpoint.address ().is_loopback () || !endpoint.port () || (!remote && !sourcePort))
+			throw std::invalid_argument ("Streamr requires a fixed loopback endpoint");
+	}
+
+	StreamrTunnel::~StreamrTunnel ()
+	{
+		try { Stop (); }
+		catch (...) { }
+	}
+
+	void StreamrTunnel::Start ()
+	{
+		std::lock_guard lock (m_Lifecycle);
+		if (m_Run) return;
+		if (GetLocalDestination ()->GetRefCounter () > 1)
+			throw std::logic_error ("Streamr requires a dedicated destination");
+		auto run = std::make_shared<Run> (*this);
+		try
+		{
+			I2PService::Start ();
+			run->Start ();
+			m_Run = std::move (run);
+		}
+		catch (...)
+		{
+			I2PService::Stop ();
+			run->Retire ();
+			throw;
+		}
+	}
+
+	void StreamrTunnel::Stop ()
+	{
+		std::lock_guard lock (m_Lifecycle);
+		if (!m_Run) return;
+		I2PService::Stop ();
+		auto retired = std::move (m_Run);
+		retired->Retire ();
+	}
+
+	size_t StreamrTunnel::Subscribers () const
+	{
+		std::lock_guard lock (m_Lifecycle);
+		if (!m_Run) return 0;
+		std::lock_guard admission (m_Run->gate);
+		return m_Run->subscriptions.Live (StreamrSubscriptions::Clock::now ()).size ();
 	}
 
 	constexpr std::string_view UDP_SESSION_SEQN { "seqn" };
