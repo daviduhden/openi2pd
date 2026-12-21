@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+For signed address-book changes, verify HostTxtEntry over sorted properties.
+The inner key signs without either signature and the outer key includes
+`oldsig`. Removals have no prefix. Reject invalid `#!` records before
+ordinary insertion. Review approval must recheck the original bindings
+including the whole removal set. Keep the legacy feed delete restricted
+to its original source and destination. Expiry and replay records are
+process-local and approvals are not durable across restart.
+
 For `java-v1:` tunnel filters, keep Java's Nth-attempt rejection,
 inclusive millisecond window and first explicit match. Verify a copy
 of each SYN before charging the announced identity. Saturation must

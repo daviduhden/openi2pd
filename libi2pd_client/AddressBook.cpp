@@ -21,7 +21,7 @@
  * is written.
  *
  * Feed retraction: a subscription may ask for the removal of a name it
- * created with the Java advanced form
+ * created with the legacy feed form
  * "&lt;name&gt;=&lt;destination&gt;#!action=delete". The origin of
  * every feed-supplied entry is remembered in memory and in the bounded
  * entry-sources.txt sidecar, so the index keeps its legacy
@@ -42,6 +42,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include <algorithm>
+#include <array>
 #include <cctype>
 #include <limits>
 #include <string>
@@ -50,6 +51,8 @@
 #include <filesystem>
 #include <fstream>
 #include <chrono>
+#include <charconv>
+#include <openssl/sha.h>
 #include <future>
 #include <utility>
 #include <openssl/rand.h>
@@ -92,14 +95,11 @@ namespace client
 		// the timer belongs to the destination's io_context and must not be
 		// armed with a zero delay from another thread.
 		constexpr std::chrono::seconds SUBSCRIPTION_RELOAD_DELAY { 1 };
-		// The advanced hosts.txt form appends "#!key=value,key=value" pairs.
-		// Only a bounded number of short pairs is honoured; an over-long
-		// block is ignored as comment text so a hostile source cannot spend
-		// parser time.
-		constexpr size_t MAX_ACTION_PAIRS = 8;
-		constexpr size_t MAX_ACTION_KEY_LENGTH = 24;
-		constexpr size_t MAX_ACTION_VALUE_LENGTH = 128;
-		constexpr size_t MAX_ACTION_BLOCK_LENGTH = 256;
+		// HostTxtEntry signed lines carry full identities and signatures.
+		// They have a separate, bounded grammar from feed retractions.
+		constexpr size_t MAX_SIGNED_LINE = 4096;
+		constexpr size_t MAX_SIGNED_ACTIONS = 128;
+		constexpr uint64_t SIGNED_LIFETIME = 7 * 86400;
 		// entry-sources.txt is written by the book itself: one
 		// "name&lt;TAB&gt;origin" line per entry that a subscription
 		// supplied. The bounds follow the merge entry cap (10000 addresses)
@@ -162,42 +162,88 @@ namespace client
 			return label.size () > B33_ADDRESS_THRESHOLD;
 		}
 
-		struct SubscriptionLineAction
+		struct HostLine
 		{
-			bool deleteRequested = false;
-		};
+			std::string_view prefix, name, destination;
+			std::map<std::string_view, std::string_view> properties;
 
-		// Parses the "#!..." tail of a hosts.txt line. Unknown keys,
-		// malformed pairs and the "action=update" no-op are ignored; only a
-		// well-formed "action=delete" has an effect. The result is false when
-		// the block exceeds its bounds, in which case the whole block is
-		// ignored.
-		bool ParseSubscriptionAction (std::string_view block, SubscriptionLineAction & action)
-		{
-			action = SubscriptionLineAction { };
-			if (block.size () > MAX_ACTION_BLOCK_LENGTH) return false;
-			size_t pairs = 0;
-			size_t start = 0;
-			while (start <= block.size ())
+			std::string_view Get (std::string_view key) const
 			{
-				auto end = block.find_first_of (",;", start);
-				if (end == std::string_view::npos) end = block.size ();
-				auto pair = block.substr (start, end - start);
-				start = end + 1;
-				while (!pair.empty () && (pair.front () == ' ' || pair.front () == '\t')) pair.remove_prefix (1);
-				while (!pair.empty () && (pair.back () == ' ' || pair.back () == '\t')) pair.remove_suffix (1);
-				if (pair.empty ()) continue;
-				if (++pairs > MAX_ACTION_PAIRS) return false;
-				auto equals = pair.find ('=');
-				if (equals == std::string_view::npos) continue;
-				auto key = pair.substr (0, equals);
-				auto value = pair.substr (equals + 1);
-				if (key.size () > MAX_ACTION_KEY_LENGTH || value.size () > MAX_ACTION_VALUE_LENGTH) continue;
-				if (EqualIgnoreCase (key, "action") && EqualIgnoreCase (value, "delete")) action.deleteRequested = true;
+				auto it = properties.find (key);
+				return it == properties.end () ? std::string_view {} : it->second;
 			}
-			return true;
-		}
 
+			bool Parse (std::string_view line)
+			{
+				if (line.size () > MAX_SIGNED_LINE) return false;
+				const auto marker = line.find ("#!");
+				if (marker == line.npos) return false;
+				prefix = line.substr (0, marker);
+				if (!prefix.empty ())
+				{
+					const auto eq = prefix.find ('=');
+					if (eq == prefix.npos || !eq) return false;
+					name = prefix.substr (0, eq);
+					destination = prefix.substr (eq + 1);
+				}
+				line.remove_prefix (marker + 2);
+				for (;;)
+				{
+					const auto end = line.find ('#');
+					const auto pair = line.substr (0, end);
+					const auto eq = pair.find ('=');
+					if (eq == pair.npos || !eq || eq + 1 >= pair.size () || properties.size () >= 9) return false;
+					const auto key = pair.substr (0, eq);
+					if (key != "action" && key != "date" && key != "expires" && key != "sig"
+						&& key != "oldsig" && key != "olddest" && key != "oldname" && key != "name" && key != "dest")
+						return false;
+					if (!properties.emplace (key, pair.substr (eq + 1)).second) return false;
+					if (end == line.npos) break;
+					line.remove_prefix (end + 1);
+				}
+				if (prefix.empty ())
+				{
+					name = Get ("name");
+					destination = Get ("dest");
+				}
+				else if (!Get ("name").empty () || !Get ("dest").empty ()) return false;
+				return true;
+			}
+
+			// Java OrderedProperties sorts keys. The inner and
+			// removal signatures omit both signature properties.
+			std::string Canonical (bool inner) const
+			{
+				std::string output (prefix);
+				bool first = true;
+				for (auto [key, value] : properties)
+				{
+					if (key == "sig" || (inner && key == "oldsig")) continue;
+					output.append (first ? "#!" : "#").append (key).append ("=").append (value);
+					first = false;
+				}
+				return output;
+			}
+
+			static bool Verify (const i2p::data::IdentityEx & identity, std::string_view body, std::string_view signature)
+			{
+				const auto size = identity.GetSignatureLen ();
+				if (!size || size > 512 || signature.size () != 4 * ((size + 2) / 3)) return false;
+				std::vector<uint8_t> bytes (size);
+				return i2p::data::Base64ToByteStream (signature, bytes) == size
+					&& i2p::data::ByteStreamToBase64 (bytes.data (), size) == signature
+					&& identity.Verify (reinterpret_cast<const uint8_t *> (body.data ()), body.size (), bytes.data ());
+			}
+
+			static std::shared_ptr<const i2p::data::IdentityEx> Decode (std::string_view encoded)
+			{
+				if (!IsValidDestinationLength (encoded)) return nullptr;
+				auto identity = std::make_shared<i2p::data::IdentityEx> ();
+				if (!identity->FromBase64 (encoded) || identity->ToBase64 () != encoded || identity->IsRSA ()
+					|| identity->GetFullLen () > MAX_IDENTITY_LENGTH) return nullptr;
+				return identity;
+			}
+		};
 		// One persisted "name&lt;TAB&gt;origin" line. Names and origins are
 		// host names, so a tab (which neither can contain) is an unambiguous
 		// separator.
@@ -724,6 +770,7 @@ namespace client
 		}
 		std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash & ident) override;
 		void AddAddress (std::shared_ptr<const i2p::data::IdentityEx> address) override;
+		bool StoreIdentity (std::shared_ptr<const i2p::data::IdentityEx> identity) override;
 		void RemoveAddress (const i2p::data::IdentHash & ident) override;
 		void CleanUpCache () override;
 
@@ -851,18 +898,17 @@ namespace client
 
 	void AddressBookFilesystemStorage::AddAddress (std::shared_ptr<const i2p::data::IdentityEx> address)
 	{
-		if (!address) return;
+		if (!StoreIdentity (std::move (address))) LogPrint (eLogError, "Addressbook: Identity storage failed");
+	}
+
+	bool AddressBookFilesystemStorage::StoreIdentity (std::shared_ptr<const i2p::data::IdentityEx> address)
+	{
+		if (!address) return false;
 		size_t len = address->GetFullLen ();
-		std::vector<uint8_t> buf;
-		if (!len) return; // invalid address
-		{
-			std::lock_guard<std::mutex> l (m_FullAddressCacheMutex);
-			auto [it, inserted]
-				= m_FullAddressCache.try_emplace (address->GetIdentHash (), len, i2p::util::GetMonotonicSeconds ());
-			if (inserted) address->ToBuffer (it->second.first.data (), len);
-			if (m_IsPersist) buf = it->second.first;
-		}
-		if (m_IsPersist && !buf.empty ())
+		if (!len) return false;
+		std::vector<uint8_t> buf (len);
+		if (address->ToBuffer (buf.data (), len) != len) return false;
+		if (m_IsPersist)
 		{
 			std::string path = storage.Path (address->GetIdentHash ().ToBase32 ());
 			// A same-directory atomic replacement never opens the target path
@@ -870,9 +916,13 @@ namespace client
 			// identity is a per-destination file, so it is written with private
 			// permissions.
 			if (!i2p::fs::AtomicWritePrivate (
-					path, std::string_view (reinterpret_cast<const char *> (buf.data ()), len)))
-				LogPrint (eLogError, "Addressbook: Could not write identity file ", path);
+					path, std::string_view (reinterpret_cast<const char *> (buf.data ()), buf.size ())))
+				return false;
 		}
+		std::lock_guard lock (m_FullAddressCacheMutex);
+		m_FullAddressCache.insert_or_assign (address->GetIdentHash (),
+			std::make_pair (std::move (buf), i2p::util::GetMonotonicSeconds ()));
+		return true;
 	}
 
 	void AddressBookFilesystemStorage::RemoveAddress (const i2p::data::IdentHash & ident)
@@ -1354,6 +1404,8 @@ namespace client
 		{
 			std::lock_guard<std::mutex> l (m_AddressBookMutex);
 			m_AddressSources.clear ();
+			m_PendingActions.clear ();
+			m_ReviewedActions.clear ();
 		}
 	}
 
@@ -1803,6 +1855,207 @@ namespace client
 		m_Storage->ResetEtags ();
 	}
 
+	void AddressBook::ExpireHostActionsLocked (uint64_t now)
+	{
+		std::erase_if (m_PendingActions, [now] (const auto & item)
+			{ return item.second.review.expires <= now || item.second.issued > now + 300; });
+		std::erase_if (m_ReviewedActions, [now] (const auto & item) { return item.second <= now; });
+	}
+
+	bool AddressBook::MatchHostActionLocked (const VerifiedHostAction & action, std::vector<std::string> & removals) const
+	{
+		const auto & row = action.review;
+		const auto & hash = action.identity->GetIdentHash ();
+		auto matches = [&] (const auto & name, const auto & expected)
+		{
+			auto it = m_Addresses.find (name);
+			return it != m_Addresses.end () && it->second && it->second->IsIdentHash ()
+				&& it->second->identHash == expected;
+		};
+		const bool vacant = !m_Addresses.contains (row.name) && !IsDeletedHostLocked (row.name);
+		switch (row.action)
+		{
+		case HostActionType::Add: return vacant;
+		case HostActionType::Update: return action.wasPresent ? matches (row.name, hash) : vacant;
+		case HostActionType::AddDestination:
+		case HostActionType::ChangeDestination:
+			return action.previous && action.previous->GetIdentHash () != hash
+				&& matches (row.name, action.previous->GetIdentHash ());
+		case HostActionType::AddSubdomain:
+			return vacant && row.name.ends_with ("." + row.previousName)
+				&& action.previous && matches (row.previousName, action.previous->GetIdentHash ());
+		case HostActionType::ChangeName:
+			removals.push_back (row.previousName);
+			[[fallthrough]];
+		case HostActionType::AddName: return vacant && matches (row.previousName, hash);
+		case HostActionType::Remove:
+			removals.push_back (row.name);
+			return matches (row.name, hash);
+		case HostActionType::RemoveAll:
+			if (!row.name.empty () && !matches (row.name, hash)) return false;
+			for (const auto & [name, address] : m_Addresses)
+				if (address && address->IsIdentHash () && address->identHash == hash)
+				{
+					if (removals.size () >= 64) return false;
+					removals.push_back (name);
+				}
+			return !removals.empty ();
+		}
+		return false;
+	}
+
+	void AddressBook::StageHostActionLocked (std::string_view line)
+	{
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		ExpireHostActionsLocked (now);
+		if (m_PendingActions.size () >= MAX_SIGNED_ACTIONS || m_ReviewedActions.size () >= 1024) return;
+		HostLine parsed;
+		if (!parsed.Parse (line)) return;
+		VerifiedHostAction action;
+		auto & row = action.review;
+		const auto verb = parsed.Get ("action");
+		if (verb.empty ()) row.action = HostActionType::Add;
+		else if (verb == "update") row.action = HostActionType::Update;
+		else if (verb == "adddest") row.action = HostActionType::AddDestination;
+		else if (verb == "addname") row.action = HostActionType::AddName;
+		else if (verb == "addsubdomain") row.action = HostActionType::AddSubdomain;
+		else if (verb == "changedest") row.action = HostActionType::ChangeDestination;
+		else if (verb == "changename") row.action = HostActionType::ChangeName;
+		else if (verb == "remove") row.action = HostActionType::Remove;
+		else if (verb == "removeall") row.action = HostActionType::RemoveAll;
+		else return;
+		const bool remove = row.action == HostActionType::Remove || row.action == HostActionType::RemoveAll;
+		const bool rotate = row.action == HostActionType::ChangeDestination
+			|| row.action == HostActionType::AddDestination || row.action == HostActionType::AddSubdomain;
+		const bool alias = row.action == HostActionType::AddName || row.action == HostActionType::ChangeName
+			|| row.action == HostActionType::AddSubdomain;
+		if (remove != parsed.prefix.empty () || rotate != !parsed.Get ("olddest").empty ()
+			|| rotate != !parsed.Get ("oldsig").empty () || alias != !parsed.Get ("oldname").empty ()) return;
+		auto date = [] (std::string_view value, uint64_t & number)
+		{
+			if (value.empty () || value.size () > 12) return false;
+			auto end = value.data () + value.size ();
+			const auto result = std::from_chars (value.data (), end, number);
+			return result.ec == std::errc {} && result.ptr == end;
+		};
+		if (!date (parsed.Get ("date"), action.issued) || action.issued > now + 300) return;
+		row.expires = action.issued + SIGNED_LIFETIME;
+		if (const auto expiry = parsed.Get ("expires"); !expiry.empty ())
+		{
+			uint64_t end = 0;
+			if (!date (expiry, end) || end <= action.issued) return;
+			row.expires = std::min (row.expires, end);
+		}
+		if (row.expires <= now) return;
+		if ((!parsed.name.empty () || row.action != HostActionType::RemoveAll) && !IsValidHostName (parsed.name)) return;
+		if (alias && !IsValidHostName (parsed.Get ("oldname"))) return;
+		row.name = NormalizeHostName (parsed.name);
+		if (alias) row.previousName = NormalizeHostName (parsed.Get ("oldname"));
+		action.identity = HostLine::Decode (parsed.destination);
+		if (!action.identity) return;
+		if (rotate)
+		{
+			action.previous = HostLine::Decode (parsed.Get ("olddest"));
+			if (!action.previous) return;
+		}
+		const auto canonical = parsed.Canonical (true);
+		std::array<uint8_t, 32> digest {};
+		if (!SHA256 (reinterpret_cast<const uint8_t *> (canonical.data ()), canonical.size (), digest.data ())) return;
+		auto key = i2p::data::ByteStreamToBase64 (digest.data (), digest.size ());
+		if (m_ReviewedActions.contains (key)) return;
+		if (!HostLine::Verify (*action.identity, parsed.Canonical (remove), parsed.Get ("sig"))) return;
+		if (rotate && !HostLine::Verify (*action.previous, canonical, parsed.Get ("oldsig"))) return;
+		action.wasPresent = m_Addresses.contains (row.name);
+		if (!MatchHostActionLocked (action, action.removals)) return;
+		row.affected = action.removals.size () + (remove ? 0 : 1);
+		std::array<uint8_t, 16> random {};
+		try
+		{
+			i2p::crypto::FillRandomBytes (random);
+		}
+		catch (const std::runtime_error &)
+		{
+			return;
+		}
+		constexpr char hex[] = "0123456789abcdef";
+		for (auto byte : random)
+		{
+			row.id.push_back (hex[byte >> 4]);
+			row.id.push_back (hex[byte & 15]);
+		}
+		const auto id = row.id;
+		if (m_PendingActions.contains (id)) return;
+		m_ReviewedActions.emplace (std::move (key), row.expires);
+		m_PendingActions.emplace (id, std::move (action));
+	}
+
+	std::vector<PendingHostAction> AddressBook::GetPendingHostActions (size_t limit)
+	{
+		std::lock_guard lock (m_AddressBookMutex);
+		ExpireHostActionsLocked (i2p::util::GetSecondsSinceEpoch ());
+		std::vector<PendingHostAction> rows;
+		for (const auto & item : m_PendingActions)
+		{
+			if (rows.size () >= limit) break;
+			rows.push_back (item.second.review);
+		}
+		return rows;
+	}
+
+	AddressBookMutationResult AddressBook::ResolveHostAction (std::string_view id, bool approve)
+	{
+		using Result = AddressBookMutationResult;
+		std::lock_guard lock (m_AddressBookMutex);
+		ExpireHostActionsLocked (i2p::util::GetSecondsSinceEpoch ());
+		auto it = m_PendingActions.find (id);
+		if (it == m_PendingActions.end ()) return Result::NotFound;
+		if (!approve)
+		{
+			m_PendingActions.erase (it);
+			return Result::Ok;
+		}
+		if (!m_Storage) return Result::Unavailable;
+		const auto & action = it->second;
+		const auto & row = action.review;
+		std::vector<std::string> removals;
+		if (!MatchHostActionLocked (action, removals) || removals != action.removals)
+		{
+			m_PendingActions.erase (it);
+			return Result::Exists;
+		}
+		// Adding a secondary identity must never replace a primary.
+		if (row.action == HostActionType::AddDestination) return Result::Unavailable;
+		auto next = m_Addresses;
+		auto origins = m_AddressSources;
+		auto deleted = m_DeletedHosts;
+		for (const auto & name : removals)
+		{
+			next.erase (name);
+			origins.erase (name);
+			if (!IsDeletedHostLocked (name)) deleted.push_back (name);
+		}
+		if (deleted.size () > 256) return Result::Unavailable;
+		if (row.action != HostActionType::Remove && row.action != HostActionType::RemoveAll)
+		{
+			next[row.name] = std::make_shared<Address> (action.identity->GetIdentHash ());
+			origins.erase (row.name);
+			if (!m_Storage->StoreIdentity (action.identity)) return Result::Unavailable;
+		}
+		// Sidecars may only narrow feed authority before publication.
+		// Each artifact is atomic. A failed index write can leave a
+		// stricter sidecar or an unreferenced identity on disk.
+		if (origins != m_AddressSources && !m_Storage->SaveAddressSources (origins)) return Result::Unavailable;
+		m_AddressSources.swap (origins);
+		if (deleted != m_DeletedHosts && !m_Storage->SaveDeletedHosts (deleted)) return Result::Unavailable;
+		m_DeletedHosts.swap (deleted);
+		if (m_Storage->Save (next) < 0) return Result::Unavailable;
+		m_Addresses.swap (next);
+		m_NegativeCache.Clear ();
+		m_IsLoaded = true;
+		m_PendingActions.erase (it);
+		return Result::Ok;
+	}
+
 	bool AddressBook::LoadHostsFromStream (std::istream && f, bool is_update)
 	{
 		return LoadHostsFromStream (std::move (f), is_update, std::string_view ());
@@ -1843,9 +2096,20 @@ namespace client
 		size_t conflicts = 0;
 		size_t conflictLogs = 0;
 		std::string s;
+		size_t signedAttempts = 0;
 		while (std::getline (f, s))
 		{
-			if (s.empty () || s[0] == '#') continue; // skip empty or comment line
+			if (s.ends_with ('\r')) s.pop_back ();
+			if (s.empty ()) continue;
+			auto marker = s.find ("#!");
+			const bool legacyDelete = marker != s.npos && marker == s.find ('#')
+				&& std::string_view (s).substr (marker) == "#!action=delete";
+			if (marker != s.npos && !legacyDelete)
+			{
+				if (signedAttempts++ < MAX_SIGNED_ACTIONS) StageHostActionLocked (s);
+				continue;
+			}
+			if (s[0] == '#') continue;
 
 			size_t pos = s.find ('=');
 
@@ -1859,26 +2123,17 @@ namespace client
 				std::string_view name = std::string_view (s).substr (0, pos++);
 				std::string_view addr = std::string_view (s).substr (pos);
 
-				// The Java advanced form appends "#!key=value" pairs after the
-				// destination; text after a plain '#' is a comment. Only a bounded
-				// block is parsed and an over-long one is treated as comment text.
-				SubscriptionLineAction action;
-				size_t commentPos = addr.find ('#');
-				if (commentPos != addr.npos)
-				{
-					auto tail = addr.substr (commentPos);
-					if (tail.size () > 1 && tail[1] == '!') ParseSubscriptionAction (tail.substr (2), action);
-					addr = addr.substr (0, commentPos); // remove comments
-				}
+				// Signed actions never reach the ordinary merge.
+				addr = addr.substr (0, addr.find ('#'));
 				if (!IsValidHostName (name))
 				{
-					LogPrint (eLogWarning, "Addressbook: Invalid subscription host name ", name);
+					LogPrint (eLogWarning, "Addressbook: Invalid subscription host name");
 					continue;
 				}
 				// The map key is the normalised name; the original spelling is
 				// kept in diagnostics (and in the jump-link writer's output).
 				auto key = NormalizeHostName (name);
-				if (action.deleteRequested)
+				if (legacyDelete)
 				{
 					// Only the feed that supplied a name may retract it, and only
 					// while merging a fetched source. A locally added name, a name
@@ -1896,6 +2151,10 @@ namespace client
 							" which it did not supply; keeping it");
 						continue;
 					}
+					const auto claimed = HostLine::Decode (addr);
+					const auto entry = m_Addresses.find (key);
+					if (!claimed || entry == m_Addresses.end () || !entry->second || !entry->second->IsIdentHash ()
+						|| entry->second->identHash != claimed->GetIdentHash ()) continue;
 					if (ApplyFeedDeleteLocked (key, name))
 						deletions++;
 					else

@@ -14,7 +14,7 @@
  * the administration thread may list, add and remove; the destination's
  * io_context reloads them.
  *
- * A source may retract a name it created with the Java advanced
+ * A source may retract a name it created with the legacy feed
  * hosts.txt form "&lt;name&gt;=&lt;destination&gt;#!action=delete". To
  * honour that without letting a feed delete a locally curated name, the
  * book records which subscription first supplied each entry. The legacy
@@ -171,6 +171,20 @@ namespace client
 		Updated
 	};
 
+	/// Typed review rows omit key material and raw signed lines.
+	enum class HostActionType : uint8_t
+	{
+		Add, Update, AddDestination, AddName, AddSubdomain, ChangeDestination, ChangeName, Remove, RemoveAll
+	};
+
+	struct PendingHostAction
+	{
+		std::string id, name, previousName;
+		HostActionType action = HostActionType::Add;
+		size_t affected = 0;
+		uint64_t expires = 0;
+	};
+
 	struct AddressBookEntry
 	{
 		std::string name;
@@ -242,6 +256,15 @@ namespace client
 		virtual ~AddressBookStorage () { };
 		virtual std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash & ident) = 0;
 		virtual void AddAddress (std::shared_ptr<const i2p::data::IdentityEx> address) = 0;
+		/// Stage an identity before committing an approved index.
+		/// Durable backends must acknowledge the private file write.
+		virtual bool StoreIdentity (std::shared_ptr<const i2p::data::IdentityEx> identity)
+		{
+			if (!identity) return false;
+			AddAddress (identity);
+			const auto stored = GetAddress (identity->GetIdentHash ());
+			return stored && stored->GetIdentHash () == identity->GetIdentHash ();
+		}
 		virtual void RemoveAddress (const i2p::data::IdentHash & ident) = 0;
 		/**
 		 * Runs under the owning book's cache admission barrier.
@@ -347,6 +370,11 @@ namespace client
 		// public labels; identity files and storage paths never cross the
 		// local administration boundary.
 		std::vector<AddressBookEntry> GetEntries (size_t limit);
+		/// Return owned pending action summaries under book admission.
+		std::vector<PendingHostAction> GetPendingHostActions (size_t limit);
+		/// Consume a local approval or denial exactly once. Revalidate
+		/// the original name bindings before committing any change.
+		AddressBookMutationResult ResolveHostAction (std::string_view id, bool approve);
 		// Administrative add. The rejected destination value is never logged;
 		// only the reason and the name are. AddAddress() keeps the historical
 		// AddressBookMutationResult contract for the existing callers and is
@@ -478,6 +506,20 @@ namespace client
 		void ScheduleCacheUpdateLocked ();
 
 	private:
+		struct VerifiedHostAction
+		{
+			PendingHostAction review;
+			std::shared_ptr<const i2p::data::IdentityEx> identity, previous;
+			std::vector<std::string> removals;
+			uint64_t issued = 0;
+			bool wasPresent = false;
+		};
+
+		void StageHostActionLocked (std::string_view line);
+		bool MatchHostActionLocked (const VerifiedHostAction & action, std::vector<std::string> & removals) const;
+		void ExpireHostActionsLocked (uint64_t now);
+		std::map<std::string, VerifiedHostAction, std::less<>> m_PendingActions;
+		std::map<std::string, uint64_t, std::less<>> m_ReviewedActions;
 		std::mutex m_AddressBookMutex;
 		AddressBookStorage::Addresses m_Addresses;
 		std::vector<std::string> m_DeletedHosts;

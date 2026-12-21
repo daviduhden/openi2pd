@@ -22,6 +22,8 @@
 #include <vector>
 
 #include "AddressBook.h"
+#include "Base.h"
+#include "Timestamp.h"
 #include "Identity.h"
 
 namespace
@@ -225,23 +227,21 @@ void TestFeedRetraction ()
 	assert (book.LoadHostsFromStream (std::move (otherDelete), true, "other.i2p"));
 	assert (book.FindAddress ("fromfeed.i2p"));
 
-	// "action=update" and unknown keys stay a no-op, and the entry is
-	// merged.
+	// A failed action may not become an ordinary add.
 	std::istringstream update ("updated.i2p=" + Base64 (feedKey) + "#!action=update,updated=now\n");
 	assert (book.LoadHostsFromStream (std::move (update), true, "stats.i2p"));
-	assert (book.FindAddress ("updated.i2p"));
+	assert (!book.FindAddress ("updated.i2p"));
 
-	// An over-long metainfo block is treated as comment text: the line is
-	// still a normal entry and no action is honoured.
+	// Oversized legacy blocks cannot silently become normal entries.
 	std::istringstream oversize (
 		"oversize.i2p=" + Base64 (feedKey) + "#!action=delete," + std::string (400, 'x') + "\n");
 	assert (book.LoadHostsFromStream (std::move (oversize), true, "stats.i2p"));
-	assert (book.FindAddress ("oversize.i2p"));
+	assert (!book.FindAddress ("oversize.i2p"));
+	assert (book.LoadHostsFromStream (std::istringstream ("shared.i2p=" + Base64 (feedKey) + "\n"), true));
 
 	// The originating feed retracts its own name: the entry is gone and a
 	// tombstone keeps another feed from resurrecting it, but the shared
-	// identity file stays because updated.i2p and oversize.i2p reference
-	// the same destination.
+	// identity file stays because shared.i2p still references it.
 	std::istringstream retract ("fromfeed.i2p=" + Base64 (feedKey) + "#!action=delete\n");
 	assert (book.LoadHostsFromStream (std::move (retract), true, "stats.i2p"));
 	assert (!book.FindAddress ("fromfeed.i2p"));
@@ -273,6 +273,73 @@ void TestFeedRetraction ()
 	assert (book.FindAddress ("good.i2p"));
 }
 
+std::string SignRecord (const i2p::data::PrivateKeys & keys, const std::string & record)
+{
+	std::vector<uint8_t> bytes (keys.GetSignatureLen ());
+	assert (keys.SignVerified ({ reinterpret_cast<const uint8_t *> (record.data ()), record.size () }, bytes));
+	return i2p::data::ByteStreamToBase64 (bytes.data (), bytes.size ());
+}
+
+void TestSignedActions ()
+{
+	using Result = i2p::client::AddressBookMutationResult;
+	using Action = i2p::client::HostActionType;
+	auto first = MakeKeys (), second = MakeKeys ();
+	const auto now = std::to_string (i2p::util::GetSecondsSinceEpoch ());
+	auto storage = std::make_unique<FakeStorage> ();
+	i2p::client::AddressBook book (std::move (storage));
+	auto feed = [&] (const std::string & text)
+	{
+		assert (book.LoadHostsFromStream (std::istringstream (text + "\n"), true, "source.i2p"));
+		return book.GetPendingHostActions (10);
+	};
+	auto approve = [&] (std::string body, const auto & key, Action expected)
+	{
+		const auto line = body + "#sig=" + SignRecord (key, body);
+		const auto rows = feed (line);
+		assert (rows.size () == 1 && rows[0].action == expected && rows[0].id.size () == 32);
+		assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+		assert (book.ResolveHostAction (rows[0].id, true) == Result::NotFound);
+		assert (feed (line).empty ());
+	};
+	const auto plain = "one.i2p=" + Base64 (first);
+	const auto update = plain + "#!action=update#date=" + now;
+	assert (feed (update).empty ());
+	assert (feed (update + "#sig=" + SignRecord (second, update)).empty ());
+	const auto ancient = plain + "#!date=1";
+	assert (feed (ancient + "#sig=" + SignRecord (first, ancient)).empty ());
+	assert (feed (update + "#date=" + now + "#sig=" + SignRecord (first, update)).empty ());
+	assert (!book.FindAddress ("one.i2p"));
+	approve (update, first, Action::Update);
+	assert (book.FindAddress ("one.i2p")->identHash == Hash (first));
+	const auto alias = "two.i2p=" + Base64 (first) + "#!action=addname#date=" + now + "#oldname=one.i2p";
+	approve (alias, first, Action::AddName);
+	const auto rename = "three.i2p=" + Base64 (first) + "#!action=changename#date=" + now + "#oldname=two.i2p";
+	approve (rename, first, Action::ChangeName);
+	assert (!book.FindAddress ("two.i2p") && book.FindAddress ("three.i2p"));
+	const auto child = "sub.one.i2p=" + Base64 (second) + "#!action=addsubdomain#date=" + now
+		+ "#olddest=" + Base64 (first) + "#oldname=one.i2p";
+	approve (child + "#oldsig=" + SignRecord (first, child), second, Action::AddSubdomain);
+	const auto rotate = "one.i2p=" + Base64 (second) + "#!action=changedest#date=" + now
+		+ "#olddest=" + Base64 (first);
+	const auto forged = rotate + "#oldsig=" + SignRecord (second, rotate);
+	assert (feed (forged + "#sig=" + SignRecord (second, forged)).empty ());
+	approve (rotate + "#oldsig=" + SignRecord (first, rotate), second, Action::ChangeDestination);
+	assert (book.FindAddress ("one.i2p")->identHash == Hash (second));
+	const auto remove = "#!action=remove#date=" + now + "#dest=" + Base64 (first) + "#name=three.i2p";
+	approve (remove, first, Action::Remove);
+	assert (!book.FindAddress ("three.i2p"));
+	const auto purge = "#!action=removeall#date=" + now + "#dest=" + Base64 (second);
+	approve (purge, second, Action::RemoveAll);
+	assert (!book.FindAddress ("one.i2p") && !book.FindAddress ("sub.one.i2p"));
+	const auto candidate = "new.i2p=" + Base64 (first) + "#!date=" + now;
+	auto rows = feed (candidate + "#sig=" + SignRecord (first, candidate));
+	assert (rows.size () == 1 && !book.FindAddress ("new.i2p"));
+	assert (book.AddAddress ("new.i2p", Base64 (second), false) == Result::Ok);
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Exists);
+	assert (book.FindAddress ("new.i2p")->identHash == Hash (second));
+}
+
 void TestRetractionOutsideFeed ()
 {
 	auto key = MakeKeys ();
@@ -295,6 +362,7 @@ int main ()
 	TestDestinationLengthBounds ();
 	TestNameRules ();
 	TestAddAddressChecked ();
+	TestSignedActions ();
 	TestFeedRetraction ();
 	TestRetractionOutsideFeed ();
 	return 0;
