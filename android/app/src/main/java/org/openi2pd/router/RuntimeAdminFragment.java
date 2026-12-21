@@ -257,6 +257,14 @@ public final class RuntimeAdminFragment extends Fragment {
             previous.setOnClickListener(v -> readPage(serviceOffset - 16));
             rows.addView(previous);
         }
+        var eligible = new java.util.ArrayList<RuntimeAdminPolicy.Entry>();
+        for (var service : page.services()) if (service.controllable()) eligible.add(service);
+        if (!eligible.isEmpty()) {
+            var batch = UiFactory.button(requireContext());
+            batch.setText(R.string.service_group);
+            batch.setOnClickListener(v -> chooseGroup(dialogs.token(), eligible));
+            rows.addView(batch);
+        }
         for (var service : page.services()) {
             LinearLayout row = new LinearLayout(requireContext());
             row.setOrientation(LinearLayout.VERTICAL);
@@ -308,6 +316,89 @@ public final class RuntimeAdminFragment extends Fragment {
             empty.setText(R.string.runtime_admin_tunnels_empty);
             rows.addView(empty);
         }
+    }
+
+    private void chooseGroup(UiDialogEpoch.Token token,
+            java.util.List<RuntimeAdminPolicy.Entry> entries) {
+        if (!maySubmitDialog(token)) return;
+        String[] names = new String[entries.size()];
+        boolean[] selected = new boolean[entries.size()];
+        for (int i = 0; i < entries.size(); ++i) {
+            var row = entries.get(i);
+            names[i] = getString(R.string.runtime_admin_tunnel_row, row.name(), row.kind(),
+                    getString(row.running() ? R.string.runtime_admin_state_running
+                                            : R.string.runtime_admin_state_stopped));
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.service_group)
+                .setMultiChoiceItems(names, selected, (dialog, index, checked) -> selected[index] = checked)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_continue, (dialog, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    var group = new java.util.ArrayList<RuntimeAdminPolicy.Entry>();
+                    for (int i = 0; i < selected.length; ++i)
+                        if (selected[i]) group.add(entries.get(i));
+                    if (group.isEmpty()) {
+                        status.setText(R.string.runtime_admin_control_invalid);
+                        return;
+                    }
+                    String[] actions = {"start", "stop", "restart"};
+                    String[] labels = {getString(R.string.runtime_admin_tunnel_start),
+                            getString(R.string.runtime_admin_tunnel_stop), getString(R.string.service_restart)};
+                    showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                            .setTitle(R.string.service_group)
+                            .setItems(labels, (d, index) ->
+                                    confirmGroup(token, group, actions[index], labels[index]))
+                            .setNegativeButton(R.string.action_cancel, null));
+                }));
+    }
+
+    private void confirmGroup(UiDialogEpoch.Token token,
+            java.util.List<RuntimeAdminPolicy.Entry> group, String action, String title) {
+        if (!maySubmitDialog(token)) return;
+        StringBuilder summary = new StringBuilder(getString(R.string.service_group_effect));
+        StringBuilder command = new StringBuilder(action).append(':');
+        for (var item : group) {
+            if (command.charAt(command.length() - 1) != ':') command.append(',');
+            command.append(item.ticket());
+            summary.append('\n').append(getString(R.string.runtime_admin_tunnel_row,
+                    item.name(), item.kind(), getString(item.running()
+                            ? R.string.runtime_admin_state_running : R.string.runtime_admin_state_stopped)));
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(title).setMessage(summary.toString())
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(title, (dialog, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    busy = true;
+                    model.tunnelAdmin("batch", command.toString(), 0, response -> {
+                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                        busy = false;
+                        readPage(serviceOffset);
+                        if ("accepted".equals(response)) {
+                            status.setText(R.string.runtime_admin_control_queued);
+                            return;
+                        }
+                        if (response == null || response.length() != group.size()
+                                || !response.matches("[asf]+")) {
+                            status.setText(R.string.runtime_admin_control_failed);
+                            return;
+                        }
+                        StringBuilder results = new StringBuilder();
+                        for (int i = 0; i < group.size(); ++i) {
+                            int result = switch (response.charAt(i)) {
+                                case 'a' -> R.string.tunnel_reload_applied;
+                                case 's' -> R.string.service_skipped;
+                                default -> R.string.tunnel_reload_failed;
+                            };
+                            results.append(group.get(i).name()).append(" · ")
+                                    .append(getString(result)).append('\n');
+                        }
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(title).setMessage(results.toString())
+                                .setPositiveButton(android.R.string.ok, null));
+                    });
+                }));
     }
 
     private void reload(UiDialogEpoch.Token token, String action, int ticket,

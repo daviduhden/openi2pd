@@ -203,6 +203,11 @@ Validate the action, ticket count, grammar and uniqueness both at
 ingress and before execution. Preserve outcome ordering across skips.
 An accepted batch is never a list of confirmed results.
 
+Android batch confirmation must retain the exact page selection through
+nested dialogs and render ordered per-service results only when their
+count matches. Keep the Binder action grammar synchronized with the
+native parser, including empty elements and duplicate tickets.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

@@ -569,6 +569,10 @@ Defines native Android application resources.
     <string name="profile_publish">启动时会在 I2P 上发布此本地服务。需预先授权本地端口。</string>
     <string name="profile_client">共享身份可能使不同服务的活动相关联。</string>
     <string name="profile_saved">已保存。请预览并应用重新加载以更新运行中的服务。</string>
+    <string name="service_group">管理此页中选择的服务</string>
+    <string name="service_restart">重启活动服务</string>
+    <string name="service_group_effect">停止或重启会关闭现有连接。已处于目标状态或已替换的服务会跳过。</string>
+    <string name="service_skipped">已跳过</string>
     <string name="tunnel_reload_preview">隧道重新加载预览</string>
     <string name="tunnel_reload_results">隧道重新加载结果</string>
     <string name="tunnel_reload_unavailable">重新加载报告不可用</string>

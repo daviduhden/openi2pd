@@ -30,6 +30,18 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void serviceBatchRejectsDuplicatesAndUnknownActions() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String id = "0123456789abcdef0123456789abcdef";
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                new String[] {"batch", "restart:" + id}));
+        for (String invalid : new String[] {"start:", "stop:" + id + ",", "delete:" + id,
+                "start:" + id + "," + id, "restart:web", "stop:" + id + " "})
+            assertTrue(RouterControlOp.decode(op.code, 0, 0,
+                    new String[] {"batch", invalid}) == null);
+    }
+
+    @Test
     public void pagedTicketsRejectPartialOrTransferAuthority() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String ticket = "0123456789abcdef0123456789abcdef";

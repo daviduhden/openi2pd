@@ -56,6 +56,7 @@ enum RouterControlOp {
             if (op == REVIEW && !review(args[0])) return null;
             if (op == TUNNEL_ADMIN) {
                 boolean valid = switch (args[0]) {
+                    case "batch" -> number == 0 && RuntimeAdminPolicy.validBatch(args[1]);
                     case "list" -> number == 0 && args[1].matches("[0-9]{1,5}")
                             && Integer.parseInt(args[1]) <= 65535;
                     case "start", "stop" -> number == 0 && args[1].matches("[a-f0-9]{32}");

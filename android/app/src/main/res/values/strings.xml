@@ -585,6 +585,10 @@ Defines native Android application resources.
     <string name="profile_publish">Starting publishes this local service on I2P. The local port requires prior authorization.</string>
     <string name="profile_client">Sharing an identity can link activity across services.</string>
     <string name="profile_saved">Saved. Preview and apply a reload to update running services.</string>
+    <string name="service_group">Manage selected services on this page</string>
+    <string name="service_restart">Restart active services</string>
+    <string name="service_group_effect">Stopping or restarting closes live connections. Unchanged or replaced services will be skipped.</string>
+    <string name="service_skipped">Skipped</string>
     <string name="tunnel_reload_preview">Tunnel reload preview</string>
     <string name="tunnel_reload_results">Tunnel reload results</string>
     <string name="tunnel_reload_unavailable">Reload report unavailable</string>

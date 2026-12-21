@@ -287,6 +287,19 @@ final class RuntimeAdminPolicy {
         return services;
     }
 
+    /** Enforce the native selection limit before crossing Binder. */
+    static boolean validBatch(String input) {
+        if (input == null || input.length() > 535) return false;
+        int split = input.indexOf(':');
+        if (split < 0 || !input.substring(0, split).matches("start|stop|restart")) return false;
+        String[] ids = input.substring(split + 1).split(",", -1);
+        if (ids.length > 16) return false;
+        var seen = new java.util.HashSet<String>();
+        for (String id : ids)
+            if (!id.matches("[0-9a-f]{32}") || !seen.add(id)) return false;
+        return true;
+    }
+
     record Entry(String name, String kind, boolean running, String local,
             String address, String ticket, boolean controllable) {}
     record Inventory(int total, List<Entry> services) {}
