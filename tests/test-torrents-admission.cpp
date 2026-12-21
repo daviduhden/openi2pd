@@ -227,6 +227,15 @@ struct TorrentAdmissionTestAccess
 		};
 		assert (valid ("bytes 1-2/4") && !valid ("bytes 0-1/4") && !valid ("bytes 1-2/5"));
 		assert (!valid ("bytes 1-2/*") && !valid ("bytes 1-3/4"));
+		// Expired shared authority refuses before stream lookup.
+		auto reader = std::make_shared<TorrentHttpReader> (tunnel.GetService ());
+		auto expired = std::make_shared<unsigned> (0);
+		reader->Start (tunnel, *source, [expired] (std::string bytes)
+			{
+				assert (bytes.empty ());
+				++*expired;
+			}, parts.front ().range, TorrentHttpReader::Clock::now ());
+		assert (*expired == 1);
 		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
 		tunnel.m_TorrentsByID.emplace (1, torrent);
 		tunnel.m_AdminState[torrent->GetInfoHash ()].loaded = true;
@@ -236,6 +245,8 @@ struct TorrentAdmissionTestAccess
 		toggle.policyRevision = snapshot->torrents.front ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (toggle).success);
 		torrent->SetStopped (false);
+		assert (tunnel.NextWebTorrent () == torrent);
+		assert (tunnel.NextWebTorrent () == torrent);
 		auto & piece = torrent->GetPiece (0);
 		const auto block = piece.AcquireBlockRequest ();
 		assert (block);
@@ -247,6 +258,20 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_WebBlock = job;
 		tunnel.FinishWebPart ("x"); // short first part, no network
 		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && !piece.IsComplete ());
+		assert (!tunnel.NextWebTorrent ()); // failure backoff
+		// A correct second range past the original deadline
+		// cannot finish the lease or account a download.
+		const auto renewed = piece.AcquireBlockRequest ();
+		assert (renewed);
+		job->lease.epoch = renewed->epoch;
+		job->next = 1;
+		job->bytes = "xy";
+		job->deadline = TorrentHttpReader::Clock::now ();
+		tunnel.m_WebBlock = job;
+		const auto before = torrent->GetDownloaded ();
+		tunnel.FinishWebPart ("abc");
+		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && job->next == 1);
+		assert (job->bytes == "xy" && torrent->GetDownloaded () == before);
 		toggle.argument = "web-off";
 		assert (tunnel.ExecuteControlCommandOnService (toggle).stalePage);
 		snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });

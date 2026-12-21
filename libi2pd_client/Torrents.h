@@ -1134,7 +1134,7 @@ namespace torrents
 		bool m_InOrder = false;
 		bool m_WebEnabled = false;
 		std::atomic<bool> m_WebActive { false };
-		uint64_t m_WebRetry = 0;
+		uint64_t m_WebRetry = 0, m_WebLastTurn = 0;
 		std::string m_WebURL;
 		TorrentHistory m_History;
 		uint64_t m_TrackerRevision = NextPageRevision ();
@@ -1763,7 +1763,11 @@ namespace torrents
 			bool granted = false;
 			uint64_t since = 0;
 		};
-		std::optional<size_t> Next (std::span<const Candidate> peers, bool reciprocal = false);
+		/// An optional web source competes for download turns only.
+		/// Its borrowed row has index peers.size() and consumes no
+		/// peer slot. A null pointer preserves peer-only selection.
+		std::optional<size_t> Next (std::span<const Candidate> peers, bool reciprocal = false,
+			const Candidate * web = nullptr);
 		/// Consume nominations in place and count selected grants.
 		/// Preserve unexpired incumbents under the current limit.
 		/// Use monotonic milliseconds and a session-owned turn counter.

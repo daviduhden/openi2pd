@@ -179,9 +179,12 @@ session consent and an in-flight HTTP block. Consent is never persisted.
 
 The shared direct reader requires HTTP 206 with an exact `Content-Range`,
 file length and response length. Metainfo components are encoded separately
-from local paths. Up to 16 consenting torrents rotate through one fallback
-slot per session after peer budget allocation. One block may start per
-second. A block crossing more than 16 nonempty files stays peer-only.
+from local paths. Up to 16 consenting torrents rotate through one HTTP
+slot per session. Its candidate participates in the download turn order
+even when all peer slots are full. A candidate waiting for credit keeps
+its place until selected or ineligible. One block may start per second.
+All file ranges for a block share a single 60-second deadline. A block
+crossing more than 16 nonempty files stays peer-only.
 On failure the torrent waits five minutes before retrying HTTP. Partial
 blocks are discarded and the usual piece digest gates storage and serving.
 The source is never silently replaced by another URL.

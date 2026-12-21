@@ -216,7 +216,8 @@ namespace torrents
 		return true;
 	}
 
-	std::optional<size_t> TransferOrder::Next (std::span<const Candidate> peers, bool reciprocal)
+	std::optional<size_t> TransferOrder::Next (
+		std::span<const Candidate> peers, bool reciprocal, const Candidate * web)
 	{
 		if (peers.size () > MAX_TOTAL_PEERS) return std::nullopt;
 		std::optional<size_t> best;
@@ -227,6 +228,11 @@ namespace torrents
 		};
 		for (size_t i = 0; i < peers.size (); ++i)
 			if (peers[i].eligible && (!best || rank (peers[i]) < rank (peers[*best]))) best = i;
+		if (!reciprocal && web && web->eligible && (!best || rank (*web) < rank (peers[*best])))
+		{
+			m_Last = web->hash;
+			return peers.size ();
+		}
 		if (best) m_Last = peers[*best].hash;
 		return best;
 	}

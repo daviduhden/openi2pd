@@ -165,10 +165,14 @@ namespace i2p::torrents
 				== "bytes " + range->Interval () + "/" + std::to_string (range->total);
 		}
 
+		using Clock = std::chrono::steady_clock;
+		static constexpr auto Timeout = std::chrono::seconds (60);
+
 		/// Start once on the tunnel service. Empty bytes mean failure.
 		/// The caller owns a strong reference until delivery or cancel.
+		/// A multipart block shares one absolute deadline.
 		void Start (i2p::client::I2PService & service, const TorrentHttpResource & resource, Completion done,
-			std::optional<TorrentHttpRange> range = { })
+			std::optional<TorrentHttpRange> range = { }, Clock::time_point deadline = Clock::time_point::max ())
 		{
 			m_Complete = std::move (done);
 			// The range planner appends metainfo path components.
@@ -186,7 +190,9 @@ namespace i2p::torrents
 			if (resource.port != 80) request += ":" + std::to_string (resource.port);
 			if (range) request += "\r\nRange: bytes=" + range->Interval ();
 			request += "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
-			m_Timer.expires_after (std::chrono::seconds (60));
+			const auto now = Clock::now ();
+			if (deadline <= now) return Finish ({ });
+			m_Timer.expires_at (std::min (deadline, now + Timeout));
 			auto weak = weak_from_this ();
 			m_Timer.async_wait ([weak] (const boost::system::error_code & ec)
 				{

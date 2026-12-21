@@ -262,6 +262,26 @@ void TestSessionTurns ()
 	assert (order.Next (rows, true) == 1);
 	assert (order.Next (rows) == 0);
 
+	// A full handler table and a single block of credit per
+	// interval cannot permanently defer a web-only swarm.
+	TransferOrder downloads;
+	std::vector<Row> saturated (MAX_TOTAL_PEERS, Row { a, 0, 0, true });
+	Row web { b, 0, 0, true };
+	TransferBudget budget (16);
+	for (uint64_t interval = 0; interval < 8; ++interval)
+	{
+		budget.Refill (interval * 1000);
+		assert (budget.Ready ());
+		const auto chosen = downloads.Next (saturated, false, &web);
+		assert (chosen && *chosen <= saturated.size ());
+		assert ((*chosen == saturated.size ()) == (interval % 2 == 1));
+		assert (budget.Charge (REQUEST_BLOCK_SIZE) && !budget.Ready ());
+	}
+	assert (downloads.Next ({ }, false, &web) == 0);
+	assert (!downloads.Next ({ }, true, &web));
+	web.eligible = false;
+	assert (!downloads.Next ({ }, false, &web));
+
 	TransferOrder slots;
 	uint64_t turn = 2;
 	rows[2].eligible = true;

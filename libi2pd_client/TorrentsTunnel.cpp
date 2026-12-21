@@ -4328,11 +4328,6 @@ namespace torrents
 		m_DownloadBudget.Refill (now);
 		m_UploadBudget.Refill (now);
 		m_ActiveUploadSlots = 0;
-		if (!count)
-		{
-			ScheduleWebBlock ();
-			return;
-		}
 
 		std::array<TransferOrder::Candidate, MAX_TOTAL_PEERS> candidates { };
 		const auto rows = std::span (candidates).first (count);
@@ -4393,11 +4388,28 @@ namespace torrents
 				// Downloads can recover a failed payload write.
 				rows[i].eligible = live[i] && request.waiting && (upload ? peer.IsUploading () : peer.IsDownloading ());
 			}
+			// A fully utilized peer budget must not starve
+			// another torrent whose only source is HTTP.
+			auto web = upload ? std::shared_ptr<Torrent> { } : NextWebTorrent ();
+			TransferOrder::Candidate alternative { };
+			if (web)
+			{
+				alternative.hash = web->GetInfoHash ();
+				alternative.lastTurn = web->m_WebLastTurn;
+				alternative.eligible = true;
+			}
 			// Bound work even for tiny requests.
 			for (size_t turn = 0; turn < MAX_TOTAL_PEERS && budget.Ready (); ++turn)
 			{
-				const auto next = order.Next (rows);
+				const auto next = order.Next (rows, false, web ? &alternative : nullptr);
 				if (!next) break;
+				if (*next == rows.size ())
+				{
+					alternative.eligible = false;
+					web->m_WebLastTurn = ++m_TransferTurn;
+					ScheduleWebBlock (web);
+					continue;
+				}
 				auto & peer = *peers[*next];
 				auto & request = demand (peer);
 				request.waiting = false;
@@ -4413,7 +4425,6 @@ namespace torrents
 		};
 		pump (m_DownloadBudget, m_DownloadOrder, false);
 		pump (m_UploadBudget, m_UploadOrder, true);
-		ScheduleWebBlock ();
 	}
 
 	void TorrentsTunnel::CancelWebBlock (bool failed)
@@ -4428,54 +4439,61 @@ namespace torrents
 		if (job->reader) job->reader->Cancel ();
 	}
 
-	void TorrentsTunnel::ScheduleWebBlock ()
+	std::shared_ptr<Torrent> TorrentsTunnel::NextWebTorrent ()
 	{
-		if (m_WebBlock || m_WebQueue.empty () || m_Stopping || !m_DownloadBudget.Ready ()) return;
+		if (m_WebBlock || m_WebQueue.empty () || m_Stopping || !m_DownloadBudget.Ready ()) return { };
 		const auto now = i2p::util::GetMonotonicSeconds ();
-		if (now < m_WebNext) return;
-		m_WebNext = now + 1;
-		// Rotate consented sources. The regular peers have priority
-		// over this optional fallback for any remaining credit.
+		if (now < m_WebNext) return { };
+		// Leave an eligible candidate at the front until it gets
+		// a turn, including across ticks with only one block.
 		for (size_t n = 0; n < m_WebQueue.size (); ++n)
 		{
 			auto torrent = m_WebQueue.front ().lock ();
+			if (torrent && torrent->m_WebEnabled && !torrent->IsPrivate () && !torrent->IsComplete ()
+				&& torrent->m_WebRetry <= now && !torrent->IsLocalVerificationRequested ()
+				&& CanDiscoverTorrent (torrent)) return torrent;
 			std::rotate (m_WebQueue.begin (), m_WebQueue.begin () + 1, m_WebQueue.end ());
-			if (!torrent || !torrent->m_WebEnabled || torrent->IsPrivate () || torrent->IsComplete ()
-				|| torrent->m_WebRetry > now || torrent->IsLocalVerificationRequested ()
-				|| !CanDiscoverTorrent (torrent)) continue;
-			auto source = TorrentHttpResource::Parse (torrent->GetWebSeed ());
-			if (!source || !WakePool ()) return;
-			for (uint8_t priority = 2; priority; --priority)
+		}
+		return { };
+	}
+
+	void TorrentsTunnel::ScheduleWebBlock (const std::shared_ptr<Torrent> & torrent)
+	{
+		if (!torrent || NextWebTorrent () != torrent) return;
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		m_WebNext = now + 1;
+		std::rotate (m_WebQueue.begin (), m_WebQueue.begin () + 1, m_WebQueue.end ());
+		auto source = TorrentHttpResource::Parse (torrent->GetWebSeed ());
+		if (!source || !WakePool ()) return;
+		for (uint8_t priority = 2; priority; --priority)
+		{
+			size_t visible = 0;
+			for (size_t index = 0; index < torrent->GetNumPieces (); ++index)
 			{
-				size_t visible = 0;
-				for (size_t index = 0; index < torrent->GetNumPieces (); ++index)
+				if (torrent->GetPiecePriority (index) != priority) continue;
+				auto & piece = torrent->GetPiece (static_cast<int> (index));
+				if (piece.IsComplete ()) continue;
+				if (torrent->m_InOrder && ++visible > 32) return;
+				auto block = piece.AcquireBlockRequest ();
+				if (!block) continue;
+				auto release = i2p::modern::ScopeExit ([&] { piece.ReleaseBlock (block->offset, block->epoch); });
+				auto job = std::make_shared<WebBlock> ();
+				job->torrent = torrent;
+				job->lease = { static_cast<uint32_t> (index), static_cast<uint32_t> (block->offset),
+					static_cast<uint32_t> (block->length), block->epoch };
+				job->parts = PlanTorrentWebBlock (*torrent, *source, job->lease);
+				if (job->parts.empty ())
 				{
-					if (torrent->GetPiecePriority (index) != priority) continue;
-					auto & piece = torrent->GetPiece (static_cast<int> (index));
-					if (piece.IsComplete ()) continue;
-					if (torrent->m_InOrder && ++visible > 32) return;
-					auto block = piece.AcquireBlockRequest ();
-					if (!block) continue;
-					auto release = i2p::modern::ScopeExit ([&] { piece.ReleaseBlock (block->offset, block->epoch); });
-					auto job = std::make_shared<WebBlock> ();
-					job->torrent = torrent;
-					job->lease = { static_cast<uint32_t> (index), static_cast<uint32_t> (block->offset),
-						static_cast<uint32_t> (block->length), block->epoch };
-					job->parts = PlanTorrentWebBlock (*torrent, *source, job->lease);
-					if (job->parts.empty ())
-					{
-						torrent->m_WebRetry = now + 300;
-						return;
-					}
-					if (!m_DownloadBudget.Charge (block->length)) return;
-					m_WebBlock = job;
-					release.dismiss ();
-					torrent->m_WebActive = true;
-					ReadWebPart ();
+					torrent->m_WebRetry = now + 300;
 					return;
 				}
+				if (!m_DownloadBudget.Charge (block->length)) return;
+				m_WebBlock = job;
+				release.dismiss ();
+				torrent->m_WebActive = true;
+				ReadWebPart ();
+				return;
 			}
-			return;
 		}
 	}
 
@@ -4496,7 +4514,7 @@ namespace torrents
 						return;
 					try { self->FinishWebPart (std::move (bytes)); }
 					catch (...) { self->CancelWebBlock (true); }
-				}, part.range);
+				}, part.range, job->deadline);
 		}
 		catch (...) { CancelWebBlock (true); }
 	}
@@ -4506,7 +4524,8 @@ namespace torrents
 		auto job = m_WebBlock;
 		auto torrent = job->torrent;
 		const auto & lease = job->lease;
-		if (bytes.size () != job->parts[job->next].range.length || !torrent->m_WebEnabled
+		if (TorrentHttpReader::Clock::now () >= job->deadline
+			|| bytes.size () != job->parts[job->next].range.length || !torrent->m_WebEnabled
 			|| torrent->IsPrivate () || !CanDiscoverTorrent (torrent) || !torrent->GetPiecePriority (lease.index)
 			|| !torrent->CanAcceptPieceBlock (lease.index, lease.offset, lease.length))
 			return CancelWebBlock (true);

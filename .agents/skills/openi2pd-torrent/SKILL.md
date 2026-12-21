@@ -135,6 +135,11 @@ For BEP 19, follow one leased block across file ranges in
 the origin-form path, exact 206 intervals and the shared verified write
 through `PeerConnection::SaveVerifiedPiece`. File promotion must never
 change the remote path. Keep web consent ephemeral and instance-bound.
+For a cross-file request, pass the same absolute deadline to every
+reader and reject late delivery before advancing the lease. Verify
+`TransferOrder::Next` with a full peer table and one block of credit.
+The optional web row has the one-past-end index and participates only
+in download turns. Never use that index to dereference a peer.
 
 For direct Streaming imports, inspect `TorrentsHttp.h` and
 `TorrentsTunnel::PreviewMetadata`. The timer spans resolution, send
