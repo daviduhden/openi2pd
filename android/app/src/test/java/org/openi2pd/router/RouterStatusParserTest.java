@@ -25,6 +25,23 @@ import java.util.List;
  * call JNI and do not require an emulator.
  */
 public class RouterStatusParserTest {
+    @Test
+    public void samplerRequiresContinuousReceipts() throws Exception {
+        var watch = new SamplerWatch();
+        var value = parse("progress.sequence=7");
+        long receipt = RouterControlCodec.snapshot(RouterControlCodec.snapshot(value)).progressSequence();
+        assertEquals(7L, receipt);
+        for (long now = 0; now < 30000; now += 5000)
+            assertEquals(false, watch.observe(now, receipt));
+        assertEquals(true, watch.observe(30000, receipt));
+        assertEquals(false, watch.observe(30001, 8));
+        assertEquals(false, watch.observe(90000, 8));
+        assertEquals(false, watch.observe(91000, 1));
+        assertEquals(false, watch.observe(92000, 0));
+        assertEquals(0L, parse("progress.sequence=9999999999999999999").progressSequence());
+        assertEquals(0L, parse("").progressSequence());
+    }
+
     private static RouterSnapshot parse(String text) {
         return RouterStatusParser.parseStatus(
                 text, DaemonWrapper.State.startedOkay, ServiceStates.NONE, 0L, "", "ok");

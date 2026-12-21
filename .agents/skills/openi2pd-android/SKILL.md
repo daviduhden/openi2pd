@@ -1063,3 +1063,8 @@ Keep the Binder row count, label indices and final codec fixture row aligned.
 Private dialogs must set FLAG_SECURE before show, including on API
 29. Gate the additional per-view content capture call and constant at
 API 30. Keep autofill and IME restrictions independent of that guard.
+
+For dashboard liveness, trace progress.sequence through metric row 23,
+the bounded Binder codec and SamplerWatch. Preserve the 23-row reader
+migration. A UI delivery gap restarts observation, and an unchanged
+receipt says nothing about a specific executor until sampling resumes.

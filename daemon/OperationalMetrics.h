@@ -297,6 +297,7 @@ namespace i2p::util
 			sink ("diversity", Row (shares[0], shares[1], shares[2], shares[3]));
 			sink ("diversity.warning", std::ranges::max (shares) > 5 ? std::string ("1") : std::string ("0"));
 			const unsigned flags = progressFlags.load (std::memory_order_acquire);
+			sink ("progress.sequence", std::to_string (progressSequence.load (std::memory_order_acquire)));
 			sink ("progress.late", std::to_string (flags & 127U));
 			sink ("progress.stalled", std::to_string ((flags >> 8) & 127U));
 			sink ("progress.unavailable", std::to_string ((flags >> 16) & 127U));

@@ -185,6 +185,7 @@ public class DashboardFragment extends Fragment {
      * command still goes through the service and is re-validated there.
      */
     private RouterSnapshot lastSnapshot;
+    private final SamplerWatch samplerWatch = new SamplerWatch();
 
     @Override
     public void onSaveInstanceState(@NonNull Bundle out) {
@@ -194,6 +195,7 @@ public class DashboardFragment extends Fragment {
 
     @Override
     public void onDestroyView() {
+        samplerWatch.reset();
         AlertDialog retiring = editorDialog;
         editorDialog = null;
         if (retiring != null)
@@ -326,7 +328,12 @@ public class DashboardFragment extends Fragment {
                 if ((snapshot.stalled() & (1 << i)) != 0) warning.append(' ').append(queues[i]);
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
-        if (UiFormat.hasLiveMetrics(snapshot) && snapshot.unresponsive() != 0) {
+        boolean staleSampler = samplerWatch.observe(android.os.SystemClock.elapsedRealtime(),
+                hasData ? snapshot.progressSequence() : 0L);
+        if (staleSampler) {
+            String warning = getString(R.string.sampler_stalled);
+            detail = detail.isEmpty() ? warning : detail + "\n" + warning;
+        } else if (hasData && snapshot.unresponsive() != 0) {
             String[] services = {"NTCP2/SSU2", "SAM", "I2CP", "netDb", "Tunnel", "Build", "Log"};
             StringBuilder warning = new StringBuilder(getString(R.string.progress_stalled));
             for (int i = 0; i < services.length; ++i)

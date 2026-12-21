@@ -117,9 +117,11 @@ final class RouterStatusParser {
                 case 18 -> "connectivity";
                 case 19, 20, 21 -> "selection." + (i - 19);
                 case 22 -> "diversity.trend";
+                case 23 -> "progress.sequence";
                 default -> i < 4 ? "queue." + i : "metric." + (i - 4);
             });
-            String pattern = i == 22 ? "(10|[0-9])(/(10|[0-9])){5}"
+            String pattern = i == 23 ? "[1-9][0-9]{0,18}"
+                    : i == 22 ? "(10|[0-9])(/(10|[0-9])){5}"
                     : i >= 19 ? "[0-9]{1,20}(/[0-9]{1,20}){7}" : "[0-9/]+";
             metrics.add(row != null && row.length() <= 168 && row.matches(pattern) ? row : "-");
         }

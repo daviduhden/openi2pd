@@ -49,7 +49,18 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String hybrid, int unresponsive, int memoryPressure, boolean concentrationWarning,
         String events, String reachability) {
     /** Fixed-size local diagnostics, in RouterStatusParser order. */
-    static final int METRIC_ROWS = 23;
+    static final int METRIC_ROWS = 24;
+
+    /** Zero marks an absent, retired or unreadable sampler. */
+    long progressSequence() {
+        if (metrics.size() != METRIC_ROWS) return 0L;
+        try {
+            long sequence = Long.parseLong(metrics.get(23));
+            return Math.max(0L, sequence);
+        } catch (NumberFormatException unavailable) {
+            return 0L;
+        }
+    }
 
     /** Previous then current deciles for family, IPv4 and IPv6. */
     String diversityTrend() {
@@ -150,6 +161,11 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     }
 
     public RouterSnapshot {
+        // Older same-app senders have no progress receipt.
+        if (metrics != null && metrics.size() == METRIC_ROWS - 1) {
+            metrics = new ArrayList<>(metrics);
+            metrics.add("-");
+        }
         metrics = rows(metrics, METRIC_ROWS, 168, "-");
         if (stalled < 0 || stalled > 15) stalled = 0;
         if (unresponsive < 0 || unresponsive > 127) unresponsive = 0;

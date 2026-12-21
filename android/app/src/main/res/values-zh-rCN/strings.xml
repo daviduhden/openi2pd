@@ -878,6 +878,7 @@ Defines native Android application resources.
     <string name="offline_expired">离线签名已过期</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C 构建，P 提供程序，D 已禁用</string>
     <string name="hybrid_marks">A 无地址，M MTU，+ 已发布，. 已省略，- 不适用</string>
+    <string name="sampler_stalled">路由器监控数据已停止更新</string>
     <string name="progress_stalled">服务无响应</string>
     <string name="memory_elevated">内存压力较高</string>
     <string name="memory_critical">内存压力严重</string>
