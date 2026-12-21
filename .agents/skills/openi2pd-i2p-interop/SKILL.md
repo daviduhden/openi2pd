@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Floodfill correction is opt-in. Never infer the requester from a
+  reply hash alone. Only direct transport ingress can attach a weak
+  session to the original message. Verify membership at admission and
+  before dispatch on the transport thread. Never use a general send
+  that can reconnect to a different peer. Keep the bounded per-peer
+  window and copy/expiry cases in `test-transports-prestart-send`.
+
 - Keep adaptive admission off by default. Only token-bearing new
   RouterInfo publications enter the optional draw. Preserve the final
   map-locked hard cap, independent counters for entropy failure and

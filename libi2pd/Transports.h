@@ -231,6 +231,24 @@ namespace transport
 		void Clear ();
 	};
 
+	/// Serialized by the peer mutex. One bounded RouterInfo per
+	/// authenticated peer every ten minutes, up to 64 per window.
+	class FloodfillCorrectionBudget
+	{
+	public:
+		/// Charge before posting. Refuse a full table, never evict a
+		/// live entry. Time is monotonic in seconds.
+		bool Admit (const i2p::data::IdentHash & peer, uint64_t now)
+		{
+			std::erase_if (
+				m_Sent, [now] (const auto & item) { return now >= item.second && now - item.second >= 600; });
+			return m_Sent.size () < 64 && m_Sent.emplace (peer, now).second;
+		}
+
+	private:
+		std::unordered_map<i2p::data::IdentHash, uint64_t> m_Sent;
+	};
+
 	/// Transport manager: owns the NTCP2 and SSU2 servers, the peer table,
 	/// the ban list and the traffic samples, and runs one service thread.
 	///
@@ -267,6 +285,11 @@ namespace transport
 			const i2p::data::IdentHash & ident, std::shared_ptr<i2p::I2NPMessage> msg);
 		std::future<std::shared_ptr<TransportSession>> SendMessages (
 			const i2p::data::IdentHash & ident, std::list<std::shared_ptr<i2p::I2NPMessage>> && msgs);
+
+		/// Queue one local non-floodfill descriptor only for the
+		/// authenticated incoming session. Never dial, redirect or
+		/// retain the session across shutdown. May silently drop.
+		void CorrectFloodfill (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source);
 
 		void PeerConnected (std::weak_ptr<TransportSession> session);
 		void PeerDisconnected (std::weak_ptr<TransportSession> session);
@@ -389,6 +412,7 @@ namespace transport
 		// and both producers before releasing this run's target.
 		using PeerEventTarget = std::reference_wrapper<Transports>;
 		std::shared_ptr<PeerEventTarget> m_PeerEvents;
+		FloodfillCorrectionBudget m_CorrectionBudget;
 
 		X25519KeysPairSupplier m_X25519KeysPairSupplier;
 

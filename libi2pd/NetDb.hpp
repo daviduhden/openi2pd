@@ -222,6 +222,13 @@ namespace data
 		return msg.fromClove ? DatabaseStoreOrigin::DirectGarlic : DatabaseStoreOrigin::Direct;
 	}
 
+	/// Corrections require the original data-phase message.
+	/// A clove cannot identify a directly connected requester.
+	inline bool CanCorrectFloodfill (const I2NPMessage & msg)
+	{
+		return !msg.IsTunnelOrigin () && !msg.fromClove && !msg.immediateTransport.expired ();
+	}
+
 	inline bool IsDirectDatabaseStoreOrigin (DatabaseStoreOrigin origin)
 	{
 		return origin != DatabaseStoreOrigin::Tunnel;
@@ -572,7 +579,7 @@ namespace data
 		std::atomic<uint64_t> m_DroppedQueueMessages { 0 };
 		// Cumulative count of new RouterInfos rejected by the store cap.
 		std::atomic<uint64_t> m_RejectedStoreCap { 0 };
-		std::atomic<bool> m_AdaptiveAdmission { false };
+		std::atomic<bool> m_AdaptiveAdmission { false }, m_CorrectFloodfill { false };
 		std::atomic<uint64_t> m_RejectedPressure { 0 }, m_RejectedRandom { 0 };
 
 		GzipInflator m_Inflator;

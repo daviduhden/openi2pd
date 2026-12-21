@@ -29,6 +29,7 @@
 #include "Identity.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
+#include "NetDb.hpp"
 
 namespace
 {
@@ -61,6 +62,41 @@ void CheckSubnetAccounting ()
 	assert (networks.Count (other) == 0 && networks.Count (prefix) == 1);
 	networks.Clear ();
 	assert (networks.Count (prefix) == 0 && networks.Count (refused) == 0);
+}
+
+void CheckCorrectionBudget ()
+{
+	using namespace i2p::transport;
+	FloodfillCorrectionBudget budget;
+	i2p::data::IdentHash peer;
+	for (uint8_t i = 1; i <= 64; ++i)
+	{
+		peer.Fill (i);
+		assert (budget.Admit (peer, 10));
+		assert (!budget.Admit (peer, 11));
+	}
+	peer.Fill (65);
+	assert (!budget.Admit (peer, 609));
+	assert (budget.Admit (peer, 610));
+
+	NTCP2Server server;
+	auto source = std::make_shared<NTCP2Session> (server);
+	auto query = i2p::NewI2NPShortMessage ();
+	assert (query && !i2p::data::CanCorrectFloodfill (*query));
+	query->immediateTransport = source;
+	assert (i2p::data::CanCorrectFloodfill (*query));
+	auto copy = i2p::NewI2NPShortMessage ();
+	assert (copy);
+	*copy = *query;
+	assert (!i2p::data::CanCorrectFloodfill (*copy));
+	query->fromClove = true;
+	assert (!i2p::data::CanCorrectFloodfill (*query));
+	query->fromClove = false;
+	query->fromTunnel = true;
+	assert (!i2p::data::CanCorrectFloodfill (*query));
+	query->fromTunnel = false;
+	source.reset ();
+	assert (!i2p::data::CanCorrectFloodfill (*query));
 }
 
 void CheckSendGuards ()
@@ -151,6 +187,7 @@ void CheckTrustedRouterSnapshot ()
 int main ()
 {
 	CheckSubnetAccounting ();
+	CheckCorrectionBudget ();
 	CheckSendGuards ();
 	CheckPeerTestRunGeneration ();
 	CheckTrustedRouterSnapshot ();

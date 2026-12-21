@@ -2036,6 +2036,10 @@ namespace transport
 				{
 					memcpy (nextMsg->GetNTCP2Header (), frame + offset, size);
 					nextMsg->FromNTCP2 ();
+					if (IsEstablished ()
+						&& (nextMsg->GetTypeID () == eI2NPDatabaseLookup
+							|| nextMsg->GetTypeID () == eI2NPDatabaseStore))
+						nextMsg->immediateTransport = weak_from_this ();
 					m_Handler.PutNextMessage (std::move (nextMsg));
 				}
 				else

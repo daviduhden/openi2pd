@@ -378,6 +378,9 @@ namespace data
 		bool adaptiveAdmission = false;
 		i2p::config::GetOption ("netdb.adaptiveadmission", adaptiveAdmission);
 		m_AdaptiveAdmission.store (adaptiveAdmission, std::memory_order_relaxed);
+		bool correctFloodfill = false;
+		i2p::config::GetOption ("netdb.correctfloodfill", correctFloodfill);
+		m_CorrectFloodfill.store (correctFloodfill, std::memory_order_relaxed);
 		InitProfilesStorage ();
 		m_Families.LoadCertificates ();
 		// Java Router.runRouter() reads the operator blocklist before netDb
@@ -1807,6 +1810,7 @@ namespace data
 		const uint32_t replyToken = keepReplyToken ? wireReplyToken : 0;
 		if (wireReplyToken && !keepReplyToken)
 			LogPrint (eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
+		bool directAcknowledgement = false;
 		size_t offset = DATABASE_STORE_HEADER_SIZE;
 		if (wireReplyToken) // the block is present on the wire even when ignored
 		{
@@ -1827,7 +1831,10 @@ namespace data
 				}
 				auto deliveryStatus = CreateDeliveryStatusMsg (replyToken);
 				if (!tunnelID) // send response directly
+				{
+					directAcknowledgement = deliveryStatus != nullptr;
 					transports.SendMessage (replyIdent, deliveryStatus);
+				}
 				else
 				{
 					bool direct = true;
@@ -1915,7 +1922,17 @@ namespace data
 			uint8_t uncompressed[MAX_RI_BUFFER_SIZE];
 			size_t uncompressedSize = m_Inflator.Inflate (buf + offset, size, uncompressed, MAX_RI_BUFFER_SIZE);
 			if (uncompressedSize && uncompressedSize <= MAX_RI_BUFFER_SIZE)
+			{
 				AddRouterInfo (ident, uncompressed, static_cast<int> (uncompressedSize), updated, wireReplyToken != 0);
+				// Limit Java sendAck's extra descriptor to verified
+				// updates with a direct acknowledgement. Never
+				// answer an unvalidated or ignored LeaseSet.
+				if (directAcknowledgement && updated && size == len - offset && !context.IsFloodfill ()
+					&& !context.IsHidden () && m_CorrectFloodfill.load (std::memory_order_relaxed)
+					&& CanCorrectFloodfill (*m))
+					transports.CorrectFloodfill (
+						IdentHash (buf + DATABASE_STORE_HEADER_SIZE + 4), m->immediateTransport);
+			}
 			else
 			{
 				LogPrint (eLogInfo, "NetDb: Decompression failed ", uncompressedSize);
@@ -2267,7 +2284,16 @@ namespace data
 				}
 			}
 			else
+			{
 				transports.SendMessage (replyIdent, replyMsg);
+				// Only a direct RI miss reached sendClosest. No
+				// correction for a self query or tunnel reply.
+				if (flag == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP && !replyKeyAvailable
+					&& replyMsg->GetTypeID () == eI2NPDatabaseSearchReply && ident != context.GetIdentHash ()
+					&& !context.IsFloodfill () && !context.IsHidden ()
+					&& m_CorrectFloodfill.load (std::memory_order_relaxed) && CanCorrectFloodfill (*msg))
+					transports.CorrectFloodfill (replyIdent, msg->immediateTransport);
+			}
 		}
 	}
 

@@ -291,7 +291,10 @@ namespace transport
 		bool ipv6;
 		i2p::config::GetOption ("ipv6", ipv6);
 		i2p::config::GetOption ("nat", m_IsNAT);
-		m_PeerEvents = std::make_shared<PeerEventTarget> (*this);
+		{
+			std::lock_guard lock (m_PeersMutex);
+			m_PeerEvents = std::make_shared<PeerEventTarget> (*this);
+		}
 		m_X25519KeysPairSupplier.Start ();
 		// Publish the generation before any deferred handler of the previous
 		// instance can run again (the io_context below is restarted, not
@@ -517,8 +520,9 @@ namespace transport
 		{
 			std::lock_guard<std::mutex> l (m_PeersMutex);
 			m_Peers.clear ();
+			m_PeerEvents.reset ();
+			m_CorrectionBudget = { };
 		}
-		m_PeerEvents.reset ();
 		{
 			std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
 			m_ConnectedNetworks.Clear ();
@@ -1158,6 +1162,51 @@ namespace transport
 	{
 		m_Owners.clear ();
 		m_Counts.clear ();
+	}
+
+	void Transports::CorrectFloodfill (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source)
+	{
+		if (source.expired () || !IsRunning () || !IsOnline () || peer == i2p::context.GetIdentHash ()) return;
+		std::lock_guard admission (m_PeersMutex);
+		if (!IsRunning () || !m_PeerEvents) return;
+		auto it = m_Peers.find (peer);
+		if (it == m_Peers.end () || !it->second) return;
+		const auto & sessions = it->second->sessions;
+		if (std::none_of (sessions.begin (), sessions.end (), [&source] (const auto & entry)
+				{ return entry && !source.owner_before (entry) && !entry.owner_before (source); }))
+			return;
+		if (!m_CorrectionBudget.Admit (peer, i2p::util::GetMonotonicSeconds ())) return;
+		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
+		boost::asio::post (*m_Service,
+			[target, peer, source] ()
+			{
+				auto run = target.lock ();
+				if (!run || !run->get ().IsRunning () || !run->get ().IsOnline () || i2p::context.IsHidden ()
+					|| i2p::context.IsFloodfill () || i2p::data::IsRouterBanned (peer))
+					return;
+				// Pin only on the service thread. Stop joins it
+				// before releasing either session's server.
+				auto session = source.lock ();
+				if (!session || !session->IsEstablished ()) return;
+				auto remote = session->GetRemoteIdentity ();
+				if (!remote || remote->GetIdentHash () != peer) return;
+				auto & manager = run->get ();
+				{
+					std::lock_guard lock (manager.m_PeersMutex);
+					auto current = manager.m_Peers.find (peer);
+					if (current == manager.m_Peers.end () || !current->second) return;
+					const auto & active = current->second->sessions;
+					if (std::find (active.begin (), active.end (), session) == active.end ()) return;
+				}
+				auto local = i2p::context.GetRouterInfoSnapshot ();
+				if (!local || local->IsUnreachable () || local->IsHidden () || local->IsDeclaredFloodfill ()
+					|| local->GetIdentHash () != i2p::context.GetIdentHash ())
+					return;
+				auto message = i2p::CreateDatabaseStoreMsg (local);
+				if (!message || message->GetLength () > 8192) return;
+				std::list<std::shared_ptr<I2NPMessage>> messages { std::move (message) };
+				session->SendI2NPMessages (messages);
+			});
 	}
 
 	void Transports::PeerConnected (std::weak_ptr<TransportSession> session)

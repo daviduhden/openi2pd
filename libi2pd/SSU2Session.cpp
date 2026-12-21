@@ -4672,7 +4672,11 @@ namespace transport
 			// that sends many unique messages must not grow it without limit.
 			if (m_ReceivedI2NPMsgIDs.size () >= SSU2_MAX_NUM_RECEIVED_I2NP_MSGIDS) m_ReceivedI2NPMsgIDs.clear ();
 			if (m_ReceivedI2NPMsgIDs.emplace (msgID, (uint32_t)GetLastActivityTimestamp ()).second)
+			{
+				if (msg->GetTypeID () == eI2NPDatabaseLookup || msg->GetTypeID () == eI2NPDatabaseStore)
+					msg->immediateTransport = weak_from_this ();
 				m_Handler.PutNextMessage (std::move (msg));
+			}
 			else
 				LogPrint (eLogDebug, "SSU2: Message ", msgID, " already received");
 		}

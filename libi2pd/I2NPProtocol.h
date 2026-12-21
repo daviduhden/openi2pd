@@ -180,6 +180,11 @@ const size_t DATABASE_SEARCH_REPLY_PEERS_OFFSET = DATABASE_SEARCH_REPLY_COUNT_OF
 const size_t DATABASE_SEARCH_REPLY_MIN_SIZE = DATABASE_SEARCH_REPLY_PEERS_OFFSET + 32; // num=0 plus from
 const size_t DATABASE_SEARCH_REPLY_MAX_NUM_PEERS = 255;
 
+namespace transport
+{
+	class TransportSession;
+}
+
 namespace tunnel
 {
 	class InboundTunnel;
@@ -394,6 +399,9 @@ struct I2NPMessage
 	// dispatch paths from the outer garlic's `from` pointer; never set for
 	// a non-clove message.
 	bool fromTunnel = false;
+	// Local authority for an optional reply to this exact peer.
+	// Never serialized or propagated into copies or garlic cloves.
+	std::weak_ptr<transport::TransportSession> immediateTransport;
 	std::function<void ()> onDrop;
 	uint64_t enqueueTime; // monotonic microseconds
 
@@ -485,6 +493,7 @@ struct I2NPMessage
 		from = other.from;
 		fromClove = other.fromClove;
 		fromTunnel = other.fromTunnel;
+		immediateTransport.reset ();
 		return *this;
 	}
 
