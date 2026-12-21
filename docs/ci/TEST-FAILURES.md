@@ -2520,7 +2520,10 @@ full suite showed 99%, four failures of 286):
   validates. Commit it before the preview-only return as well so
   `PreviewMetainfo` sees a valid string marker; otherwise both
   `test-torrent-bencode` and `test-torrents-security` fail on preview
-  privacy. This is a parser-state fix, not a marker relaxation.
+  privacy. A malformed info dictionary can still borrow the enclosing
+  top-level terminator, so the top-level constructor restores the
+  previous privacy flag whenever final document validation fails. This
+  is a parser-state fix, not a marker relaxation.
 
 The Linux floor jobs also failed the same four; all other tests passed.
 Fresh CI is required for the corrected candidate.

@@ -1068,8 +1068,8 @@ precede hashing. Recheck the piece at the queued announcement boundary.
 `m_IsPrivate` only after the complete info document validates, including
 the preview-only return path so `PreviewMetainfo` preserves a valid
 string marker: a truncated `i1` can consume the enclosing dictionary
-terminator and otherwise leak private state into an errored parse
-(TF-34FA-01).
+terminator, so the top-level constructor must also restore the previous
+privacy flag when final document validation fails (TF-34FA-01).
 Torrent admission requires a valid reservation root directory; to test
 a later durability-write failure, keep the root valid and block its
 `.openi2pd-state` child rather than making the root a regular file.

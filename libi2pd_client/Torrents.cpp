@@ -2666,6 +2666,7 @@ namespace torrents
 	Torrent::Torrent (std::string_view buf, Purpose purpose)
 		: Torrent (purpose)
 	{
+		const bool previousPrivate = m_IsPrivate;
 		auto len = ParseDictionary (buf,
 			[this] (std::string_view key, std::string_view buf) -> size_t
 			{
@@ -2757,7 +2758,11 @@ namespace torrents
 		// makes the parsed torrent and its info hash ambiguous to other
 		// implementations.
 		if (!len || len != buf.size ()) m_Error = eTorrentErrorMalformedMetaInfo;
-		if (m_PreviewOnly) return;
+		if (m_PreviewOnly)
+		{
+			if (m_Error) m_IsPrivate = previousPrivate;
+			return;
+		}
 		// A primary announce outside a non-empty announce-list is still part
 		// of the tracker policy. Preserve it in tier 0 so announce, display
 		// and removal all see the same endpoint; the info hash is unchanged.
@@ -2811,6 +2816,7 @@ namespace torrents
 				}
 				break;
 			}
+		if (m_Error) m_IsPrivate = previousPrivate;
 	}
 
 	Torrent::Torrent (const InfoHash & infoHash)
