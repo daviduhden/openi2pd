@@ -244,7 +244,15 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	bool requireSigner = false;
 	i2p::config::GetOption ("privsep.routersigner", requireSigner);
 	if (requireSigner && !signer) throw std::runtime_error ("Router: required signing worker unavailable");
+	if (signer)
+	{
+		bool useSSU2 = true;
+		i2p::config::GetOption ("ssu2.enabled", useSSU2);
+		if (useSSU2 != signer->AllowsSSU2 ())
+			throw std::runtime_error ("Router: mismatched SSU2 signing authority");
+	}
 	m_RouterSigner = std::move (signer);
+	m_DelegatesSSU2.store (m_RouterSigner && m_RouterSigner->AllowsSSU2 ());
 	m_SignerRejections.store (0);
 	m_SignerState.store (m_RouterSigner ? SignerState::Unavailable : SignerState::Local);
 	if (m_RouterSigner)
@@ -550,6 +558,25 @@ uint16_t RouterContext::SelectRandomPort () const
 	} while (i2p::util::net::IsPortInReservedRange (port));
 
 	return port;
+}
+
+bool RouterContext::SignSSU2 (const i2p::data::SSU2SignatureInput & input, std::span<uint8_t> signature)
+{
+	const auto identity = GetIdentity ();
+	if (!identity || signature.size () != identity->GetSignatureLen () || m_Keys.IsOfflineSignature ()) return false;
+	const auto & local = identity->GetIdentHash ();
+	if (!i2p::data::SSU2SignatureInput::Decode (input.Kind (), input.Payload (),
+			{ local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ())) return false;
+	const auto body = input.Body ();
+	if (!m_RouterSigner) return m_Keys.SignVerified (body, signature);
+	const bool verified = m_RouterSigner->SignSSU2 (input, signature)
+		&& identity->Verify (body.data (), body.size (), signature.data ());
+	if (!verified)
+	{
+		OPENSSL_cleanse (signature.data (), signature.size ());
+		m_SignerRejections.fetch_add (1);
+	}
+	return verified;
 }
 
 bool RouterContext::SignRouterInfo (i2p::data::LocalRouterInfo & info)

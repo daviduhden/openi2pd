@@ -622,6 +622,8 @@ namespace data
 		virtual ~RouterInfoSigner () = default;
 		virtual bool Load (PrivateKeys & encryptionOnly) = 0;
 		virtual bool Sign (std::span<const uint8_t> body, std::span<uint8_t> signature) noexcept = 0;
+		/// Immutable for the lifetime of the provisioning request.
+		virtual bool AllowsSSU2 () const noexcept { return false; }
 		/// Optional, explicitly provisioned SSU2 control capability.
 		virtual bool SignSSU2 (const SSU2SignatureInput &, std::span<uint8_t>) noexcept { return false; }
 		virtual void Stop () noexcept = 0;

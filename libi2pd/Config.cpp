@@ -167,9 +167,11 @@ namespace config
 			"privsep.reseedverifier", value<bool> ()->default_value (false),
 			"Require a confined signed reseed extractor on Linux or OpenBSD") (
 			"privsep.routersigner", value<bool> ()->default_value (false),
-			"Linux: delegate RouterInfo signing for pre-provisioned NTCP2-only routers") (
+			"Linux: delegate RouterInfo and enabled SSU2 control signing for pre-provisioned routers") (
 			"privsep.network", value<bool> ()->default_value (false),
 			"Delegate direct SSU2 datagrams to a Linux worker (default: disabled)") (
+			"privsep.ntcp2", value<bool> ()->default_value (false),
+			"Delegate direct NTCP2 connections and listeners to a Linux worker (default: disabled)") (
 			"privsep.torrentroots", value<std::string> ()->default_value (""),
 			"OpenBSD: comma-separated worker reservations relative to the data directory's torrents folder") (
 			"privsep.artifacts", value<bool> ()->default_value (false),

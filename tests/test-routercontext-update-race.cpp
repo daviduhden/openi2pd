@@ -11,6 +11,9 @@
  */
 
 #include <atomic>
+#include <array>
+#include <algorithm>
+#include "Timestamp.h"
 #include <cassert>
 #include <chrono>
 #include <future>
@@ -41,6 +44,48 @@ struct RouterPersistenceTestAccess
 		auto buffer = info.GetSharedBuffer ();
 		assert (buffer && buffer->GetBufferLen ());
 		return Bytes (buffer->data (), buffer->data () + buffer->GetBufferLen ());
+	}
+
+	static void CheckControlSignature ()
+	{
+		RouterContext router;
+		router.m_Keys = data::PrivateKeys::CreateRandomKeys (
+			data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		using Input = data::SSU2SignatureInput;
+		using Purpose = Input::Purpose;
+		const auto & local = router.GetIdentHash ();
+		const std::span<const uint8_t> self (local.data (), local.len);
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		std::array<uint8_t, 42> reply {};
+		std::copy (self.begin (), self.end (), reply.begin ());
+		htobe32buf (reply.data () + 36, static_cast<uint32_t> (now));
+		reply[40] = 2;
+		const auto input = Input::Decode (Purpose::BobReject, reply, self, now);
+		std::array<uint8_t, 64> signature {};
+		assert (input && router.SignSSU2 (*input, signature));
+		assert (router.GetIdentity ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
+		assert (!router.SignSSU2 (*input, std::span (signature).first (63)));
+		struct Broken final : data::RouterInfoSigner
+		{
+			bool Load (data::PrivateKeys &) override { return false; }
+			bool Sign (std::span<const uint8_t>, std::span<uint8_t>) noexcept override { return false; }
+			bool AllowsSSU2 () const noexcept override { return true; }
+			bool SignSSU2 (const Input &, std::span<uint8_t> out) noexcept override
+			{
+				std::fill (out.begin (), out.end (), 7);
+				return success;
+			}
+			void Stop () noexcept override {}
+			bool success = true;
+		};
+		auto broken = std::make_shared<Broken> ();
+		router.m_RouterSigner = broken;
+		// Even a context with working local keys cannot fall back.
+		assert (!router.SignSSU2 (*input, signature));
+		assert (std::all_of (signature.begin (), signature.end (), [] (uint8_t v) { return !v; }));
+		broken->success = false;
+		assert (!router.SignSSU2 (*input, signature));
+		assert (router.GetSignerRejections () == 2);
 	}
 
 	static void CheckReads ()
@@ -148,6 +193,7 @@ struct RouterPersistenceTestAccess
 
 int main ()
 {
+	i2p::RouterPersistenceTestAccess::CheckControlSignature ();
 	i2p::RouterPersistenceTestAccess::CheckReads ();
 	i2p::RouterPersistenceTestAccess::CheckDrain ();
 	i2p::RouterContext router;

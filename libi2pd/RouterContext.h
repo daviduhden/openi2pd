@@ -19,6 +19,7 @@
 #include <inttypes.h>
 #include <atomic>
 #include <chrono>
+#include <span>
 #include <functional>
 #include <future>
 #include <string>
@@ -142,6 +143,13 @@ public:
 	enum class SignerState : uint8_t { Local, Ready, Unavailable };
 	SignerState GetSignerState () const { return m_SignerState.load (); }
 	uint64_t GetSignerRejections () const { return m_SignerRejections.load (); }
+	/// Stable between router initialization and transport shutdown.
+	bool DelegatesSigning () const noexcept { return static_cast<bool> (m_RouterSigner); }
+	/// Reports startup policy, independent of later worker health.
+	bool DelegatesSSU2 () const noexcept { return m_DelegatesSSU2.load (); }
+	/// A delegated operation may wait on IPC. Run it off the network
+	/// thread. Only an independently verified result may be sent.
+	bool SignSSU2 (const i2p::data::SSU2SignatureInput & input, std::span<uint8_t> signature);
 	const i2p::data::PrivateKeys & GetPrivateKeys () const { return m_Keys; };
 	// Returns the live RouterInfo by reference. Mutators take
 	// m_RouterInfoMutex, but this accessor cannot hold it for the caller:
@@ -381,6 +389,7 @@ private:
 	i2p::data::PrivateKeys m_Keys;
 	std::shared_ptr<i2p::data::RouterInfoSigner> m_RouterSigner;
 	std::atomic<SignerState> m_SignerState { SignerState::Local };
+	std::atomic<bool> m_DelegatesSSU2 { false };
 	std::atomic<uint64_t> m_SignerRejections { 0 };
 	std::shared_ptr<i2p::crypto::CryptoKeyDecryptor> m_Decryptor, m_TunnelDecryptor;
 	std::shared_ptr<i2p::garlic::RouterIncomingRatchetSession> m_ECIESSession;

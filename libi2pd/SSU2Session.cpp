@@ -268,6 +268,36 @@ namespace transport
 		}
 	}
 
+	bool SSU2Session::SignControl (Purpose purpose, const uint8_t * other, std::span<const uint8_t> fields,
+		SignedControl complete)
+	{
+		auto peer = GetRemoteIdentity ();
+		const auto identity = i2p::context.GetIdentity ();
+		if (!peer || !identity || !IsEstablished () || fields.size () > 32 || !complete) return false;
+		const auto & local = identity->GetIdentHash ();
+		const auto & bob = purpose == Purpose::BobReject ? local : peer->GetIdentHash ();
+		const size_t prefix = other ? 64 : 32;
+		std::array<uint8_t, 96> payload {};
+		memcpy (payload.data (), bob.data (), 32);
+		if (other) memcpy (payload.data () + 32, other, 32);
+		memcpy (payload.data () + prefix, fields.data (), fields.size ());
+		const auto input = i2p::data::SSU2SignatureInput::Decode (purpose, { payload.data (), prefix + fields.size () },
+			{ local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ());
+		if (!input) return false;
+		return m_Server.QueueSignature (*input,
+			[weak = weak_from_this (), peer, endpoint = m_RemoteEndpoint, complete = std::move (complete),
+				input = *input, prefix] (std::span<const uint8_t> signature)
+			{
+				auto self = weak.lock ();
+				if (!self || !self->IsEstablished () || self->GetRemoteIdentity () != peer
+					|| self->m_RemoteEndpoint != endpoint) return;
+				const auto bytes = input.Payload ().subspan (prefix);
+				std::vector<uint8_t> result (bytes.begin (), bytes.end ());
+				result.insert (result.end (), signature.begin (), signature.end ());
+				complete (*self, result);
+			});
+	}
+
 	// RelayRequest (Alice to Bob) asks Bob to introduce this session to
 	// Charlie, who answers with a HolePunch. The pending introduction is
 	// keyed by a random nonce with a bounded lifetime and a per-role
@@ -304,56 +334,60 @@ namespace transport
 			return false;
 		}
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		// payload
-		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-		uint8_t * payload = packet->payload;
-		payload[0] = eSSU2BlkRelayRequest;
-		payload[3] = 0; // flag
-		htobe32buf (payload + 4, nonce);
-		htobe32buf (payload + 8, relayTag);
-		htobe32buf (payload + 12, static_cast<uint32_t> (ts / 1000));
-		payload[16] = 2; // relay protocol version is fixed to 2
-		size_t asz = CreateEndpoint (payload + 18, m_MaxPayloadSize - 18,
+		const auto charlie = session->GetRemoteIdentity ();
+		if (!charlie) return false;
+		std::array<uint8_t, 32> data {};
+		htobe32buf (data.data (), nonce);
+		htobe32buf (data.data () + 4, relayTag);
+		htobe32buf (data.data () + 8, static_cast<uint32_t> (ts / 1000));
+		data[12] = 2;
+		const size_t asz = CreateEndpoint (data.data () + 14, 18,
 			boost::asio::ip::udp::endpoint (localAddress->host, static_cast<uint16_t> (localAddress->port)));
 		if (!asz) return false;
-		payload[17] = static_cast<uint8_t> (asz);
-		packet->payloadSize = asz + 18;
-		SignedData<128> s;
-		s.Insert ((const uint8_t *)"RelayRequestData", 16); // prologue
-		s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
-		s.Insert (session->GetRemoteIdentity ()->GetIdentHash (), 32); // chash
-		s.Insert (payload + 4, 14 + asz); // nonce, relay tag, timestamp, ver, asz and Alice's endpoint
-		const auto signatureLen = i2p::context.GetIdentity ()->GetSignatureLen ();
-		if (packet->payloadSize > m_MaxPayloadSize || signatureLen > m_MaxPayloadSize - packet->payloadSize
-			|| !s.Sign (i2p::context.GetPrivateKeys (), { payload + packet->payloadSize, signatureLen }))
-			return false;
-		packet->payloadSize += signatureLen;
-		htobe16buf (payload + 1, static_cast<uint16_t> (packet->payloadSize - 3)); // size
+		data[13] = static_cast<uint8_t> (asz);
+		return SignControl (Purpose::RelayRequest, charlie->GetIdentHash ().data (), { data.data (), 14 + asz },
+			[weak = session->weak_from_this (), charlie, nonce] (SSU2Session & self, std::span<const uint8_t> signedFields)
+			{
+				auto target = weak.lock ();
+				if (target && target->GetState () == eSSU2SessionStateIntroduced && target->GetRemoteIdentity () == charlie)
+					self.FinishIntroduction (target, nonce, signedFields);
+			});
+	}
+
+	void SSU2Session::FinishIntroduction (const std::shared_ptr<SSU2Session> & session, uint32_t nonce,
+		std::span<const uint8_t> signedFields)
+	{
+		if (signedFields.size () + 4 > m_MaxPayloadSize || m_RelaySessions.size () >= SSU2_MAX_RELAY_SESSIONS) return;
+		const auto ts = i2p::util::GetMillisecondsSinceEpoch ();
+		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
+		packet->payload[0] = eSSU2BlkRelayRequest;
+		packet->payload[3] = 0;
+		memcpy (packet->payload + 4, signedFields.data (), signedFields.size ());
+		packet->payloadSize = 4 + signedFields.size ();
+		htobe16buf (packet->payload + 1, static_cast<uint16_t> (packet->payloadSize - 3));
 		packet->payloadSize
-			+= CreatePaddingBlock (payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
+			+= CreatePaddingBlock (packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
 		// send
 		if (!m_RelaySessions.emplace (nonce, RelaySession { session, ts / 1000, eSSU2RelayRoleAlice }).second)
 		{
 			LogPrint (eLogWarning, "SSU2: Relay nonce ", nonce, " already exists");
-			return false;
+			return;
 		}
 		session->m_SourceConnID = htobe64 (((uint64_t)nonce << 32) | nonce);
 		session->m_DestConnID = ~session->m_SourceConnID;
 		if (!m_Server.AddSession (session))
 		{
 			m_RelaySessions.erase (nonce);
-			return false;
+			return;
 		}
 		uint32_t packetNum = 0;
 		if (!SendData (packet->payload, packet->payloadSize, 0, &packetNum))
 		{
 			m_RelaySessions.erase (nonce);
-			return false;
+			return;
 		}
 		packet->sendTime = ts;
 		m_SentPackets.emplace (packetNum, packet);
-
-		return true;
 	}
 
 	void SSU2Session::WaitForIntroduction ()
@@ -404,10 +438,29 @@ namespace transport
 		}
 		uint32_t nonce;
 		i2p::crypto::FillRandomBytes (std::span { reinterpret_cast<uint8_t *> (&nonce), sizeof (nonce) });
+		auto localAddress = FindLocalAddress ();
+		if (!localAddress || !localAddress->port || localAddress->host.is_unspecified ()
+			|| localAddress->host.is_v4 () != m_RemoteEndpoint.address ().is_v4 ()) return;
+		std::array<uint8_t, 28> data {};
+		data[0] = 2;
+		htobe32buf (data.data () + 1, nonce);
+		htobe32buf (data.data () + 5, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()));
+		const auto asz = CreateEndpoint (data.data () + 10, 18,
+			boost::asio::ip::udp::endpoint (localAddress->host, static_cast<uint16_t> (localAddress->port)));
+		if (!asz) return;
+		data[9] = static_cast<uint8_t> (asz);
+		SignControl (Purpose::AliceTest, nullptr, { data.data (), 10 + asz },
+			[nonce] (SSU2Session & self, std::span<const uint8_t> fields) { self.FinishPeerTest (nonce, fields); });
+	}
+
+	void SSU2Session::FinishPeerTest (uint32_t nonce, std::span<const uint8_t> signedFields)
+	{
+		if (!m_Server.IsPeerTestSessionAdmissionAllowed () || IsSSU2TestAddressTooClose (m_RemoteEndpoint.address ()))
+			return;
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		// Sign before registering the reply session.
 		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-		packet->payloadSize = CreatePeerTestBlock (packet->payload, m_MaxPayloadSize, nonce);
+		packet->payloadSize = CreatePeerTestBlock (packet->payload, m_MaxPayloadSize, 1, eSSU2PeerTestCodeAccept,
+			nullptr, signedFields.data (), signedFields.size ());
 		if (!packet->payloadSize) return;
 		// session for message 5
 		auto session = std::make_shared<SSU2PeerTestSession> (m_Server, htobe64 (((uint64_t)nonce << 32) | nonce), 0);
@@ -3775,24 +3828,9 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: RelayRequest length ", len, " does not match endpoint/signature");
 			return;
 		}
-		auto sendRelayResponse = [this, nonce, mts] (SSU2RelayResponseCode code)
+		auto sendRelayResponse = [this, nonce] (SSU2RelayResponseCode code)
 		{
-			auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-			packet->payloadSize = CreateAckBlock (packet->payload, m_MaxPayloadSize);
-			const auto responseSize = CreateRelayResponseBlock (
-				packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize, code, nonce, 0, false);
-			if (!responseSize) return;
-			packet->payloadSize += responseSize;
-			packet->payloadSize
-				+= CreatePaddingBlock (packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
-			uint32_t packetNum = 0;
-			if (!SendData (packet->payload, packet->payloadSize, 0, &packetNum)) return;
-			if (m_RemoteVersion >= SSU2_MIN_RELAY_RESPONSE_RESEND_VERSION)
-			{
-				// sometimes Alice doesn't ack this RelayResponse in older versions
-				packet->sendTime = mts;
-				m_SentPackets.emplace (packetNum, packet);
-			}
+			SendRelayResponse (code, nonce, {}, nullptr);
 		};
 		auto session = m_Server.FindRelaySession (relayTag);
 		if (!session)
@@ -4018,19 +4056,57 @@ namespace transport
 			LogPrint (eLogInfo, "SSU2: RelayIntro rate limit for ", ep);
 			code = eSSU2RelayResponseCodeCharlieLimit;
 		}
-		// send relay response to Bob. Do not mint a token for a rejected
-		// intro.
-		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-		uint32_t nonce = bufbe32toh (buf + 33);
-		const uint64_t incomingToken = code == eSSU2RelayResponseCodeAccept ? m_Server.GetIncomingToken (ep) : 0;
-		// A failed token request must not authorize an introduction or
-		// create a hole-punch session with an unusable credential.
-		if (code == eSSU2RelayResponseCodeAccept && !incomingToken) return;
-		packet->payloadSize = CreateRelayResponseBlock (
-			packet->payload, m_MaxPayloadSize, code, nonce, incomingToken, ep.address ().is_v4 ());
-		if (!packet->payloadSize) return;
-		if (code == eSSU2RelayResponseCodeAccept && addr)
+		SendRelayResponse (code, bufbe32toh (buf + 33), ep, addr);
+	}
+
+	void SSU2Session::SendRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
+		const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr)
+	{
+		std::array<uint8_t, 28> fields {};
+		htobe32buf (fields.data (), nonce);
+		htobe32buf (fields.data () + 4, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ()));
+		fields[8] = 2;
+		size_t size = 0;
+		const bool accept = code == eSSU2RelayResponseCodeAccept;
+		if (accept)
 		{
+			auto local = i2p::context.GetRouterInfo ().GetSSU2Address (ep.address ().is_v4 ());
+			if (!local || !addr) return;
+			size = CreateEndpoint (fields.data () + 10, 18,
+				boost::asio::ip::udp::endpoint (local->host, static_cast<uint16_t> (local->port)));
+			if (!size) return;
+		}
+		fields[9] = static_cast<uint8_t> (size);
+		const auto purpose = accept ? Purpose::CharlieAccept : code >= 64 ? Purpose::CharlieReject : Purpose::BobReject;
+		SignControl (purpose, nullptr, { fields.data (), 10 + size },
+			[code, nonce, ep, addr] (SSU2Session & self, std::span<const uint8_t> bytes)
+			{
+				self.FinishRelayResponse (code, nonce, ep, addr, bytes);
+			});
+	}
+
+	void SSU2Session::FinishRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
+		const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr,
+		std::span<const uint8_t> signedFields)
+	{
+		const bool accept = code == eSSU2RelayResponseCodeAccept;
+		if (accept && (!addr || !IsValidPeerTestEndpoint (ep))) return;
+		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
+		const size_t offset = !accept && code < 64 ? CreateAckBlock (packet->payload, m_MaxPayloadSize) : 0;
+		const size_t length = 2 + signedFields.size () + (accept ? 8 : 0);
+		if (offset > m_MaxPayloadSize || 3 + length > m_MaxPayloadSize - offset) return;
+		auto * block = packet->payload + offset;
+		block[0] = eSSU2BlkRelayResponse;
+		htobe16buf (block + 1, static_cast<uint16_t> (length));
+		block[3] = 0;
+		block[4] = static_cast<uint8_t> (code);
+		memcpy (block + 5, signedFields.data (), signedFields.size ());
+		packet->payloadSize = offset + 3 + length;
+		const uint64_t incomingToken = accept ? m_Server.GetIncomingToken (ep) : 0;
+		if (code == eSSU2RelayResponseCodeAccept && !incomingToken) return;
+		if (accept)
+		{
+			memcpy (block + 5 + signedFields.size (), &incomingToken, 8);
 			// send HolePunch
 			auto holePunchSession = std::make_shared<SSU2HolePunchSession> (m_Server, nonce, ep, addr);
 			if (m_Server.AddSession (holePunchSession))
@@ -4047,7 +4123,7 @@ namespace transport
 		if (!SendData (packet->payload, packet->payloadSize, 0, &packetNum)) return;
 		if (m_RemoteVersion >= SSU2_MIN_RELAY_RESPONSE_RESEND_VERSION)
 		{
-			// sometimes Bob doesn't ack this RelayResponse in older versions
+			// Older peers may not acknowledge RelayResponse.
 			packet->sendTime = i2p::util::GetMillisecondsSinceEpoch ();
 			m_SentPackets.emplace (packetNum, packet);
 		}
@@ -4288,6 +4364,106 @@ namespace transport
 			LogPrint (eLogDebug, "SSU2: RelayResponse unknown nonce ", nonce);
 	}
 
+	void SSU2Session::ReplyToPeerTest (uint32_t nonce, const i2p::data::IdentHash & alice,
+		std::span<const uint8_t> newSignedData, std::span<const uint8_t> original)
+	{
+		if (newSignedData.size () < 10) return;
+		const size_t asz = newSignedData[9];
+		if ((asz != 6 && asz != 18) || newSignedData.size () < asz + 10) return;
+		// send response (msg 3) back and msg 5 if accepted
+		SSU2PeerTestCode code = eSSU2PeerTestCodeAccept;
+		auto r = i2p::data::netdb.FindRouter (alice); // find Alice
+		if (r)
+		{
+			size_t signatureLen = r->GetIdentity ()->GetSignatureLen ();
+			if (original.size () == signatureLen)
+			{
+				SignedData<128> s;
+				s.Insert ((const uint8_t *)"PeerTestValidate", 16); // prologue
+				s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
+				s.Insert (newSignedData.data (), asz + 10); // signed data
+				if (s.Verify (r->GetIdentity (), original.data ()))
+				{
+					// Never open a test toward Alice when her router hash is
+					// excluded by the operator (reason 69, the existing
+					// "Alice is banned" code).
+					if (i2p::data::IsRouterBanned (r->GetIdentHash ())
+						|| i2p::data::IsOperatorBlockedRouter (r->GetIdentHash ()))
+					{
+						LogPrint (eLogInfo, "SSU2: PeerTest msg 2 Alice is banned or operator-blocked");
+						code = eSSU2PeerTestCodeCharlieAliceIsBanned;
+					}
+					else if (IsSSU2PeerTestFamilyAvailable (m_Server.FindSession (r->GetIdentHash ()), asz == 6))
+					{
+						boost::asio::ip::udp::endpoint ep;
+						std::shared_ptr<const i2p::data::RouterInfo::Address> addr;
+						const bool endpointValid
+							= ExtractEndpoint (newSignedData.data () + 10, asz, ep) && IsValidPeerTestEndpoint (ep);
+						if (endpointValid) addr = r->GetSSU2Address (ep.address ().is_v4 ());
+						const bool supported = endpointValid && m_Server.IsSupported (ep.address ());
+						// This endpoint is where Charlie will send msg 5, so
+						// it must be routable, supported and not blocked.
+						if (AllowSSU2PeerTestTarget (endpointValid, supported,
+								endpointValid && i2p::data::IsOperatorBlockedAddress (ep.address ()))
+							&& addr && i2p::context.GetRouterInfo ().IsSSU2PeerTesting (ep.address ().is_v4 ()))
+						{
+							if (!m_Server.IsConnectedRecently (ep)) // no alive hole punch
+							{
+								if (!m_Server.IsPeerTestSessionAdmissionAllowed ())
+								{
+									LogPrint (eLogWarning,
+										"SSU2: Too many PeerTest sessions, refusing msg 2 for nonce ", nonce);
+									code = eSSU2PeerTestCodeCharlieLimitExceeded;
+								}
+								else
+								{
+									// send msg 5 to Alice
+									auto session = std::make_shared<SSU2PeerTestSession> (
+										m_Server, 0, htobe64 (((uint64_t)nonce << 32) | nonce));
+									session->SetRemoteEndpoint (ep); // might be different
+									if (m_Server.AddSession (session))
+										session->SendPeerTest (
+											5, newSignedData.data (), newSignedData.size (), addr);
+									else
+									{
+										LogPrint (eLogWarning,
+											"SSU2: Could not register PeerTest session for nonce ", nonce);
+										code = eSSU2PeerTestCodeCharlieLimitExceeded;
+									}
+								}
+							}
+							else
+								code = eSSU2PeerTestCodeCharlieAliceIsAlreadyConnected;
+						}
+						else
+							code = eSSU2PeerTestCodeCharlieUnsupportedAddress;
+					}
+					else
+						code = eSSU2PeerTestCodeCharlieAliceIsAlreadyConnected;
+				}
+				else
+					code = eSSU2PeerTestCodeCharlieSignatureFailure;
+			}
+			else // malformed message
+				code = eSSU2PeerTestCodeCharlieReasonUnspecified;
+		}
+		else
+			code = eSSU2PeerTestCodeCharlieAliceIsUnknown;
+		// send msg 3 back to Bob
+		auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
+		packet->payloadSize = CreatePeerTestBlock (
+			packet->payload, m_MaxPayloadSize, 3, code, nullptr, newSignedData.data (), newSignedData.size ());
+		if (!packet->payloadSize) return;
+		packet->payloadSize
+			+= CreatePaddingBlock (packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
+		uint32_t packetNum = 0;
+		if (SendData (packet->payload, packet->payloadSize, 0, &packetNum))
+		{
+			packet->sendTime = i2p::util::GetMillisecondsSinceEpoch ();
+			m_SentPackets.emplace (packetNum, packet);
+		}
+	}
+
 	void SSU2Session::HandlePeerTest (const uint8_t * buf, size_t len)
 	{
 		// msgs 1-4. Layout: msg, code, flag [, 32-byte hash for 2/4],
@@ -4476,109 +4652,17 @@ namespace transport
 				LogPrint (eLogWarning, "SSU2: PeerTest msg 2 from banned or operator-blocked Bob ignored");
 				return;
 			}
-			// Sign the forwarded request with Charlie's key. The incoming
-			// signature is Alice's and may use a different signature type, so
-			// its length must not be compared with Charlie's signature length.
-			size_t l = asz + 10 + i2p::context.GetIdentity ()->GetSignatureLen ();
-			std::vector<uint8_t> newSignedData (l);
-			memcpy (newSignedData.data (), buf + offset, asz + 10);
-			SignedData<128> s;
-			s.Insert ((const uint8_t *)"PeerTestValidate", 16); // prologue
-			s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
-			s.Insert (buf + 3, 32); // ahash
-			s.Insert (newSignedData.data (), asz + 10); // ver, nonce, ts, asz, Alice's endpoint
-			if (!s.Sign (i2p::context.GetPrivateKeys (), std::span (newSignedData).subspan (10 + asz))) return;
-			// send response (msg 3) back and msg 5 if accepted
-			SSU2PeerTestCode code = eSSU2PeerTestCodeAccept;
-			auto r = i2p::data::netdb.FindRouter (buf + 3); // find Alice
-			if (r)
-			{
-				size_t signatureLen = r->GetIdentity ()->GetSignatureLen ();
-				if (len >= offset + asz + 10 + signatureLen)
+			// Keep Alice's public signature separate from the
+			// signed fields. Her key type may differ from ours.
+			const size_t length = 10 + static_cast<size_t> (asz);
+			const auto tail = offset + length;
+			if (len - tail > 512) return;
+			SignControl (Purpose::CharlieTest, buf + 3, { buf + offset, length },
+				[nonce, alice = i2p::data::IdentHash (buf + 3), original = std::vector<uint8_t> (buf + tail, buf + len)]
+				(SSU2Session & self, std::span<const uint8_t> fields)
 				{
-					s.Reset ();
-					s.Insert ((const uint8_t *)"PeerTestValidate", 16); // prologue
-					s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
-					s.Insert (buf + offset, asz + 10); // signed data
-					if (s.Verify (r->GetIdentity (), buf + offset + asz + 10))
-					{
-						// Never open a test toward Alice when her router hash is
-						// excluded by the operator (reason 69, the existing
-						// "Alice is banned" code).
-						if (i2p::data::IsRouterBanned (r->GetIdentHash ())
-							|| i2p::data::IsOperatorBlockedRouter (r->GetIdentHash ()))
-						{
-							LogPrint (eLogInfo, "SSU2: PeerTest msg 2 Alice is banned or operator-blocked");
-							code = eSSU2PeerTestCodeCharlieAliceIsBanned;
-						}
-						else if (IsSSU2PeerTestFamilyAvailable (m_Server.FindSession (r->GetIdentHash ()), asz == 6))
-						{
-							boost::asio::ip::udp::endpoint ep;
-							std::shared_ptr<const i2p::data::RouterInfo::Address> addr;
-							const bool endpointValid
-								= ExtractEndpoint (buf + offset + 10, asz, ep) && IsValidPeerTestEndpoint (ep);
-							if (endpointValid) addr = r->GetSSU2Address (ep.address ().is_v4 ());
-							const bool supported = endpointValid && m_Server.IsSupported (ep.address ());
-							// This endpoint is where Charlie will send msg 5, so
-							// it must be routable, supported and not blocked.
-							if (AllowSSU2PeerTestTarget (endpointValid, supported,
-									endpointValid && i2p::data::IsOperatorBlockedAddress (ep.address ()))
-								&& addr && i2p::context.GetRouterInfo ().IsSSU2PeerTesting (ep.address ().is_v4 ()))
-							{
-								if (!m_Server.IsConnectedRecently (ep)) // no alive hole punch
-								{
-									if (!m_Server.IsPeerTestSessionAdmissionAllowed ())
-									{
-										LogPrint (eLogWarning,
-											"SSU2: Too many PeerTest sessions, refusing msg 2 for nonce ", nonce);
-										code = eSSU2PeerTestCodeCharlieLimitExceeded;
-									}
-									else
-									{
-										// send msg 5 to Alice
-										auto session = std::make_shared<SSU2PeerTestSession> (
-											m_Server, 0, htobe64 (((uint64_t)nonce << 32) | nonce));
-										session->SetRemoteEndpoint (ep); // might be different
-										if (m_Server.AddSession (session))
-											session->SendPeerTest (
-												5, newSignedData.data (), newSignedData.size (), addr);
-										else
-										{
-											LogPrint (eLogWarning,
-												"SSU2: Could not register PeerTest session for nonce ", nonce);
-											code = eSSU2PeerTestCodeCharlieLimitExceeded;
-										}
-									}
-								}
-								else
-									code = eSSU2PeerTestCodeCharlieAliceIsAlreadyConnected;
-							}
-							else
-								code = eSSU2PeerTestCodeCharlieUnsupportedAddress;
-						}
-						else
-							code = eSSU2PeerTestCodeCharlieAliceIsAlreadyConnected;
-					}
-					else
-						code = eSSU2PeerTestCodeCharlieSignatureFailure;
-				}
-				else // malformed message
-					code = eSSU2PeerTestCodeCharlieReasonUnspecified;
-			}
-			else
-				code = eSSU2PeerTestCodeCharlieAliceIsUnknown;
-			// send msg 3 back to Bob
-			auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-			packet->payloadSize = CreatePeerTestBlock (
-				packet->payload, m_MaxPayloadSize, 3, code, nullptr, newSignedData.data (), newSignedData.size ());
-			packet->payloadSize
-				+= CreatePaddingBlock (packet->payload + packet->payloadSize, m_MaxPayloadSize - packet->payloadSize);
-			uint32_t packetNum = 0;
-			if (SendData (packet->payload, packet->payloadSize, 0, &packetNum))
-			{
-				packet->sendTime = ts;
-				m_SentPackets.emplace (packetNum, packet);
-			}
+					self.ReplyToPeerTest (nonce, alice, fields, original);
+				});
 			break;
 		}
 		case 3: // Bob from Charlie
@@ -5254,63 +5338,7 @@ namespace transport
 		return payloadSize + 3;
 	}
 
-	size_t SSU2Session::CreateRelayResponseBlock (
-		uint8_t * buf, size_t len, SSU2RelayResponseCode code, uint32_t nonce, uint64_t token, bool v4)
-	{
-		if (len < 15) return 0; // fixed fields before the optional endpoint/signature
-		buf[0] = eSSU2BlkRelayResponse;
-		buf[3] = 0; // flag
-		buf[4] = static_cast<uint8_t> (code); // code
-		htobe32buf (buf + 5, nonce); // nonce
-		htobe32buf (buf + 9, static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ())); // timestamp
-		buf[13] = 2; // ver
-		size_t csz = 0;
-		if (code == eSSU2RelayResponseCodeAccept)
-		{
-			auto addr = i2p::context.GetRouterInfo ().GetSSU2Address (v4);
-			if (!addr)
-			{
-				LogPrint (eLogError, "SSU2: Can't find local address for RelayResponse");
-				return 0;
-			}
-			csz = CreateEndpoint (
-				buf + 15, len - 15, boost::asio::ip::udp::endpoint (addr->host, static_cast<uint16_t> (addr->port)));
-			if (!csz)
-			{
-				LogPrint (eLogError, "SSU2: Can't create local endpoint for RelayResponse");
-				return 0;
-			}
-		}
-		buf[14] = static_cast<uint8_t> (csz); // csz
-		// signature
-		size_t signatureLen = i2p::context.GetIdentity ()->GetSignatureLen ();
-		if (15 + csz + signatureLen > len)
-		{
-			LogPrint (eLogError, "SSU2: Buffer for RelayResponse signature is too small ", len);
-			return 0;
-		}
-		SignedData<128> s;
-		s.Insert ((const uint8_t *)"RelayAgreementOK", 16); // prologue
-		if (code == eSSU2RelayResponseCodeAccept || code >= 64) // Charlie
-			s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
-		else // Bob's reject
-			s.Insert (i2p::context.GetIdentity ()->GetIdentHash (), 32); // bhash
-		s.Insert (buf + 5, 10 + csz); // nonce, timestamp, ver, csz and Charlie's endpoint
-		if (!s.Sign (i2p::context.GetPrivateKeys (), { buf + 15 + csz, signatureLen })) return 0;
-		size_t payloadSize = 12 + csz + signatureLen;
-		if (!code)
-		{
-			if (payloadSize + 11 > len)
-			{
-				LogPrint (eLogError, "SSU2: Buffer for RelayResponse token is too small ", len);
-				return 0;
-			}
-			memcpy (buf + 3 + payloadSize, &token, 8);
-			payloadSize += 8;
-		}
-		htobe16buf (buf + 1, static_cast<uint16_t> (payloadSize)); // size
-		return payloadSize + 3;
-	}
+
 
 	size_t SSU2Session::CreatePeerTestBlock (uint8_t * buf, size_t len, uint8_t msg, SSU2PeerTestCode code,
 		const uint8_t * routerHash, const uint8_t * signedData, size_t signedDataLen)
@@ -5334,34 +5362,7 @@ namespace transport
 		return payloadSize + 3;
 	}
 
-	size_t SSU2Session::CreatePeerTestBlock (uint8_t * buf, size_t len, uint32_t nonce)
-	{
-		auto localAddress = FindLocalAddress ();
-		if (!localAddress || !localAddress->port || localAddress->host.is_unspecified ()
-			|| localAddress->host.is_v4 () != m_RemoteEndpoint.address ().is_v4 ())
-		{
-			LogPrint (eLogWarning, "SSU2: Can't find local address for peer test");
-			return 0;
-		}
-		// signed data
-		auto ts = i2p::util::GetSecondsSinceEpoch ();
-		auto signatureLen = i2p::context.GetIdentity ()->GetSignatureLen ();
-		std::vector<uint8_t> signedData (10 + 18 + signatureLen);
-		signedData[0] = 2; // ver
-		htobe32buf (signedData.data () + 1, nonce);
-		htobe32buf (signedData.data () + 5, static_cast<uint32_t> (ts));
-		size_t asz = CreateEndpoint (signedData.data () + 10, signedData.size () - 10,
-			boost::asio::ip::udp::endpoint (localAddress->host, static_cast<uint16_t> (localAddress->port)));
-		signedData[9] = static_cast<uint8_t> (asz);
-		// signature
-		SignedData<128> s;
-		s.Insert ((const uint8_t *)"PeerTestValidate", 16); // prologue
-		s.Insert (GetRemoteIdentity ()->GetIdentHash (), 32); // bhash
-		s.Insert (signedData.data (), 10 + asz); // ver, nonce, ts, asz, Alice's endpoint
-		if (!asz || !s.Sign (i2p::context.GetPrivateKeys (), { signedData.data () + 10 + asz, signatureLen })) return 0;
-		return CreatePeerTestBlock (
-			buf, len, 1, eSSU2PeerTestCodeAccept, nullptr, signedData.data (), 10 + asz + signatureLen);
-	}
+
 
 	size_t SSU2Session::CreateTerminationBlock (uint8_t * buf, size_t len)
 	{

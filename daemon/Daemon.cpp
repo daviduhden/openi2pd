@@ -1843,12 +1843,12 @@ namespace util
 			std::string configuredFamily;
 			i2p::config::GetOption ("ssu2.enabled", useSSU2);
 			i2p::config::GetOption ("family", configuredFamily);
-			if (isDaemon || useSSU2 || !configuredFamily.empty () || netID != I2PD_NET_ID)
+			if (isDaemon || !configuredFamily.empty () || netID != I2PD_NET_ID)
 			{
-				LogPrint (eLogCritical, "Router signer requires foreground, SSU2 off, no family and the default network");
+				LogPrint (eLogCritical, "Router signer requires foreground, no family and the default network");
 				return false;
 			}
-			routerSigner = i2p::privsep::MakeRouterSigner (i2p::fs::DataDirPath (i2p::ROUTER_KEYS));
+			routerSigner = i2p::privsep::MakeRouterSigner (i2p::fs::DataDirPath (i2p::ROUTER_KEYS), useSSU2);
 #else
 			LogPrint (eLogCritical, "Router signer unavailable on this platform");
 			return false;

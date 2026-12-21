@@ -66,6 +66,8 @@ namespace i18n
 			{ "Last signature verified", "Последняя подпись проверена" },
 			{ "Signing unavailable", "Подпись недоступна" },
 			{ "Signature refusals", "Отказы подписи" },
+			{ "SSU2 signing", "Подпись SSU2" },
+			{ "Worker policy", "Политика рабочего процесса" },
 			{ "Status", "Статус" },
 			{ "Peers", "Пиры" },
 			{ "Tunnels", "Туннели" },

@@ -60,6 +60,8 @@ namespace i18n
 			{ "Last signature verified", "上次签名验证通过" },
 			{ "Signing unavailable", "签名不可用" },
 			{ "Signature refusals", "签名拒绝次数" },
+			{ "SSU2 signing", "SSU2 签名" },
+			{ "Worker policy", "工作进程策略" },
 			{ "Status", "状态" },
 			{ "Peers", "节点" },
 			{ "Tunnels", "隧道" },

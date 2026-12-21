@@ -59,6 +59,7 @@ namespace transport
 
 	SSU2Server::~SSU2Server ()
 	{
+		StopSigning ();
 		RevokeProxyAuthority ();
 		if (m_Network) m_Network->Stop ();
 	}
@@ -103,6 +104,12 @@ namespace transport
 			{
 				m_ProxyAuthority = std::make_shared<ProxyAuthority> ();
 				m_ProxyAuthority->owner = this;
+			}
+			if (i2p::context.DelegatesSigning ())
+			{
+				std::lock_guard lock (m_SigningMutex);
+				m_SigningRun = std::make_shared<SigningRun> ();
+				m_SigningPool = std::make_unique<boost::asio::thread_pool> (1);
 			}
 			i2p::config::GetOption ("ssu2.bytewindow", m_ByteWindow);
 			StartIOService ();
@@ -233,8 +240,67 @@ namespace transport
 		}
 	}
 
+	bool SSU2Server::QueueSignature (i2p::data::SSU2SignatureInput input,
+		std::function<void (std::span<const uint8_t>)> complete)
+	{
+		if (!i2p::context.DelegatesSigning ())
+		{
+			const auto identity = i2p::context.GetIdentity ();
+			if (!identity) return false;
+			std::vector<uint8_t> signature (identity->GetSignatureLen ());
+			if (!i2p::context.SignSSU2 (input, signature)) return false;
+			complete (signature);
+			return true;
+		}
+		std::lock_guard lock (m_SigningMutex);
+		if (!m_SigningPool || !m_SigningRun || m_SigningRun->pending.load () >= 16) return false;
+		struct Ticket
+		{
+			explicit Ticket (std::shared_ptr<SigningRun> owner): run (std::move (owner)) { ++run->pending; }
+			~Ticket () { --run->pending; }
+			std::shared_ptr<SigningRun> run;
+			std::chrono::steady_clock::time_point deadline =
+				std::chrono::steady_clock::now () + std::chrono::seconds (2);
+			bool Live () const { return run->live.load () && std::chrono::steady_clock::now () < deadline; }
+		};
+		// Stop joins the pool before the borrowed executor retires.
+		auto ticket = std::make_shared<Ticket> (m_SigningRun);
+		boost::asio::post (*m_SigningPool,
+			[ticket, executor = GetService ().get_executor (), input, complete = std::move (complete)] () mutable
+			{
+				try
+				{
+					std::array<uint8_t, 64> signature {};
+					if (!ticket->Live () || !i2p::context.SignSSU2 (input, signature) || !ticket->Live ()) return;
+					boost::asio::post (executor, [ticket, signature, complete = std::move (complete)] ()
+					{
+						if (ticket->Live ()) complete (signature);
+					});
+				}
+				catch (...) { LogPrint (eLogWarning, "SSU2: Control signature unavailable"); }
+			});
+		return true;
+	}
+
+	void SSU2Server::StopSigning ()
+	{
+		std::unique_ptr<boost::asio::thread_pool> pool;
+		{
+			std::lock_guard lock (m_SigningMutex);
+			if (m_SigningRun) m_SigningRun->live.store (false);
+			m_SigningRun.reset ();
+			pool = std::move (m_SigningPool);
+		}
+		if (pool)
+		{
+			pool->stop ();
+			pool->join ();
+		}
+	}
+
 	void SSU2Server::Stop ()
 	{
+		StopSigning ();
 		RevokeProxyAuthority ();
 		if (IsRunning ())
 		{

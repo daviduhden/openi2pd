@@ -115,6 +115,8 @@ namespace
 			return false;
 		}
 
+		bool AllowsSSU2 () const noexcept override { return m_AllowSSU2; }
+
 		bool SignSSU2 (const i2p::data::SSU2SignatureInput & input, std::span<uint8_t> signature) noexcept override
 		{
 			std::lock_guard lock (m_Mutex);

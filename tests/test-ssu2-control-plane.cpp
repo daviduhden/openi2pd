@@ -53,6 +53,63 @@ struct SSU2CloseTestAccess
 		void Stop () override {}
 	};
 
+	static void CheckSignatureDomains ()
+	{
+		using Input = data::SSU2SignatureInput;
+		using Kind = Input::Purpose;
+		constexpr uint32_t now = 12345678;
+		std::array<uint8_t, 32> local { 3 };
+		for (auto kind : { Kind::RelayRequest, Kind::BobReject, Kind::CharlieReject, Kind::CharlieAccept,
+				Kind::AliceTest, Kind::CharlieTest })
+		{
+			const bool request = kind == Kind::RelayRequest;
+			const bool peerTest = kind == Kind::AliceTest || kind == Kind::CharlieTest;
+			const bool reject = kind == Kind::BobReject || kind == Kind::CharlieReject;
+			const size_t hashes = request || kind == Kind::CharlieTest ? 64 : 32;
+			const size_t fixed = request ? 14 : 10;
+			for (uint8_t size : std::array<uint8_t, 2> { 6, 18 })
+			{
+				std::vector<uint8_t> payload (hashes + fixed + (reject ? 0 : size));
+				payload[0] = kind == Kind::BobReject ? 3 : 1;
+				if (hashes == 64) payload[32] = 2;
+				auto * fields = payload.data () + hashes;
+				if (request) fields[7] = 1;
+				htobe32buf (fields + (peerTest ? 5 : request ? 8 : 4), now);
+				auto & version = fields[peerTest ? 0 : fixed - 2];
+				version = 2;
+				if (!reject)
+				{
+					fields[fixed - 1] = size;
+					htobe16buf (fields + fixed, 12345);
+					fields[fixed + 2] = 0x20;
+				}
+				const auto input = Input::Decode (kind, payload, local, now + 120);
+				assert (input && input->Body ().size () == 16 + payload.size ());
+				const auto domain = request ? "RelayRequestData" : peerTest ? "PeerTestValidate" : "RelayAgreementOK";
+				assert (!std::memcmp (input->Body ().data (), domain, 16));
+				assert (!std::memcmp (input->Payload ().data (), payload.data (), payload.size ()));
+				assert (!Input::Decode (kind, payload, local, now - 121));
+				version = 3;
+				assert (!Input::Decode (kind, payload, local, now));
+				version = 2;
+				if (request)
+				{
+					fields[7] = 0;
+					assert (!Input::Decode (kind, payload, local, now));
+					fields[7] = 1;
+				}
+				if (hashes == 64)
+				{
+					payload[32] = payload[0];
+					assert (!Input::Decode (kind, payload, local, now));
+					payload[32] = 2;
+				}
+				payload.push_back (0);
+				assert (!Input::Decode (kind, payload, local, now));
+			}
+		}
+	}
+
 	static void Exercise (const std::shared_ptr<const data::IdentityEx> & identity)
 	{
 		using Endpoint = boost::asio::ip::udp::endpoint;
@@ -697,6 +754,7 @@ int main ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	assert (keys.GetPublic ());
 
+	i2p::transport::SSU2CloseTestAccess::CheckSignatureDomains ();
 	i2p::transport::SSU2CloseTestAccess::Exercise (keys.GetPublic ());
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();

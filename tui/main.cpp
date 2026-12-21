@@ -6267,6 +6267,7 @@ void App::DrawStatus (int top, int height, int width)
 	{
 		show ("RouterInfo signer", signer == "1" ? i2p::i18n::tr ("Last signature verified")
 												: i2p::i18n::tr ("Signing unavailable"));
+		if (Field ("router.signer.ssu2") == "1") show ("SSU2 signing", i2p::i18n::tr ("Worker policy"));
 		show ("Signature refusals", Field ("router.signer.rejects"));
 	}
 	show ("Network status (IPv4)",

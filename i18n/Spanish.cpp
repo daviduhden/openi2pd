@@ -60,6 +60,8 @@ namespace i18n
 			{ "Last signature verified", "Última firma verificada" },
 			{ "Signing unavailable", "Firma no disponible" },
 			{ "Signature refusals", "Firmas rechazadas" },
+			{ "SSU2 signing", "Firma SSU2" },
+			{ "Worker policy", "Política del proceso auxiliar" },
 			{ "Status", "Estado" },
 			{ "Peers", "Pares" },
 			{ "Tunnels", "Túneles" },

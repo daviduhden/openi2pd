@@ -148,6 +148,11 @@ Do not treat the saved name or the cached RouterInfo as an authorization.
   domain, token or generic signing request. A common bootstrap
   descriptor and data root still imply filesystem access to both
   secrets. Exercise test-router-storage with real worker execution.
+  Review every SSU2 send site through SignControl. Delegate IPC from
+  the bounded signing pool, retire that pool before the server executor,
+  and recheck session identity and endpoint when the reply arrives.
+  Include accepted and rejected roles in test-ssu2-control-plane and a
+  false signer with valid local keys in test-routercontext-update-race.
 
 OpenSSL 4.1 uses ASN1_STRING_get_length and ASN1_STRING_set1_string.
 Review fixture writers alongside library readers and retain the

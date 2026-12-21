@@ -34,8 +34,8 @@ I2P 0.9.70 on network 2. The product reports 4.0.0.
   requires no JVM. See the [tool inventory](docs/tools/provenance.md).
 - Process separation depends on the platform and selected mode. Linux
   has narrowly scoped logging, storage, direct SSU2 and RouterInfo
-  signing paths. The optional signer requires SSU2 disabled, so the two
-  optional roles cannot be deployed together. NTCP2 and other sockets
+  signing paths. With SSU2 enabled the optional signer also validates
+  relay and peer test signatures. NTCP2 and other sockets
   remain in the core. Android processes share an app UID.
 
 ## Targets and requirements

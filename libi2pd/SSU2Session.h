@@ -16,6 +16,7 @@
 #define SSU2_SESSION_H__
 
 #include <chrono>
+#include <span>
 #include <memory>
 #include <optional>
 #include <functional>
@@ -1102,6 +1103,7 @@ namespace transport
 		};
 
 		virtual void Connect ();
+		/// True reports admission. Delegated signing completes later.
 		bool Introduce (std::shared_ptr<SSU2Session> session, uint32_t relayTag);
 		void WaitForIntroduction ();
 		void SendPeerTest (); // Alice, Data message
@@ -1259,10 +1261,20 @@ namespace transport
 		size_t CreateFollowOnFragmentBlock (
 			uint8_t * buf, size_t len, std::shared_ptr<I2NPMessage> msg, uint8_t & fragmentNum, uint32_t msgID);
 		size_t CreateRelayIntroBlock (uint8_t * buf, size_t len, const uint8_t * introData, size_t introDataLen);
-		size_t CreateRelayResponseBlock (
-			uint8_t * buf, size_t len, SSU2RelayResponseCode code, uint32_t nonce, uint64_t token, bool v4);
-
-		size_t CreatePeerTestBlock (uint8_t * buf, size_t len, uint32_t nonce); // Alice
+		using Purpose = i2p::data::SSU2SignatureInput::Purpose;
+		using SignedControl = std::function<void (SSU2Session &, std::span<const uint8_t>)>;
+		bool SignControl (Purpose purpose, const uint8_t * other, std::span<const uint8_t> fields,
+			SignedControl complete);
+		void SendRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
+			const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr);
+		void FinishRelayResponse (SSU2RelayResponseCode code, uint32_t nonce,
+			const boost::asio::ip::udp::endpoint & ep, std::shared_ptr<const i2p::data::RouterInfo::Address> addr,
+			std::span<const uint8_t> signedFields);
+		void FinishIntroduction (const std::shared_ptr<SSU2Session> & session, uint32_t nonce,
+			std::span<const uint8_t> signedFields);
+		void FinishPeerTest (uint32_t nonce, std::span<const uint8_t> signedFields);
+		void ReplyToPeerTest (uint32_t nonce, const i2p::data::IdentHash & alice,
+			std::span<const uint8_t> signedFields, std::span<const uint8_t> original);
 		size_t CreateTerminationBlock (uint8_t * buf, size_t len);
 
 	private:

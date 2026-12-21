@@ -16,6 +16,8 @@
 #define SSU2_H__
 
 #include <atomic>
+#include <chrono>
+#include <span>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -29,6 +31,7 @@
 #include <string>
 #include <future>
 #include <memory>
+#include <boost/asio/thread_pool.hpp>
 #include "util.h"
 #include "SSU2Session.h"
 #include "SSU2OutOfSession.h"
@@ -334,6 +337,20 @@ namespace transport
 			bool retrying = false;
 			bool handshakeComplete = false;
 		};
+		// One queue per server generation. The job quota includes
+		// posted replies that have not yet reached the service.
+		struct SigningRun
+		{
+			std::atomic<bool> live { true };
+			std::atomic<unsigned> pending { 0 };
+		};
+		std::mutex m_SigningMutex;
+		std::shared_ptr<SigningRun> m_SigningRun;
+		std::unique_ptr<boost::asio::thread_pool> m_SigningPool;
+		void StopSigning ();
+		bool QueueSignature (i2p::data::SSU2SignatureInput input,
+			std::function<void (std::span<const uint8_t>)> complete);
+
 		struct ProxyAuthority
 		{
 			std::mutex mutex;
