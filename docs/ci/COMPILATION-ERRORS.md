@@ -2656,3 +2656,14 @@ now use the public Terminate(nullptr) operation wrapped by that helper.
 Internal SAMSocket callers can retain the private helper. The partial
 TLS handshake regression also checks for socket closure at the client.
 Compilation and execution pending on the correction.
+
+### CE-C716-01 — Android status key deduction
+
+[50701407944](https://github.com/daviduhden/openi2pd/actions/runs/50701407944)
+on c7168832f5ea32f941e74f392b13c0a3b87372e5, NDK Clang jobs 156451395100
+(x86_64) and 156451395514 (arm64). The first JNI diagnostic at
+`i2pd_android.cpp:802` invokes a string member on a character array.
+Literal keys in OperationalMetrics and indexed string keys need the same
+synchronous view sink. The failed overload is a consequence. The TUI
+already passed keys directly. Both Android builds stopped before device
+validation. Static correction includes a compile-time call contract.

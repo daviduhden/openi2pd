@@ -126,6 +126,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+OperationalMetrics publishes literal and indexed keys. JNI must consume
+both as synchronous string views. Check both ABI builds when changing
+the metric sink, since Java parser tests never instantiate the C++ adapter.
+
 - Router memory samples run through the service control executor even
   when no Activity is bound. Keep the process role, current service
   owner and active run generation checks on the JNI hint and stop

@@ -749,7 +749,8 @@ void AppendAddress (std::string & value, bool & first, const AddressSnapshot & a
 	value.push_back (address.published ? '1' : '0');
 }
 
-void AppendField (std::string & out, const char * key, const std::string & value)
+// Consume literal and dynamically indexed keys within this call.
+void AppendField (std::string & out, std::string_view key, std::string_view value)
 {
 	out.append (key);
 	out.push_back ('=');
@@ -757,13 +758,12 @@ void AppendField (std::string & out, const char * key, const std::string & value
 	out.push_back ('\n');
 }
 
-void AppendField (std::string & out, const char * key, const char * value)
+static_assert (requires (std::string & output, const std::string & generated)
 {
-	out.append (key);
-	out.push_back ('=');
-	out.append (value);
-	out.push_back ('\n');
-}
+	AppendField (output, "queue.stalled", generated);
+	AppendField (output, generated, "0");
+	AppendField (output, std::string_view (generated), generated);
+});
 
 /*
 	 * Collect a status snapshot. Values are read from the existing const
@@ -800,13 +800,13 @@ std::string BuildStatusSnapshot ()
 	AppendField (out, "reseeding", netdb.IsReseeding () ? "1" : "0");
 	AppendField (out, "inRate", std::to_string (transports.GetInBandwidth ()));
 	i2p::util::OperationalMetrics::Read ().Publish (
-		[&out] (const auto & key, const auto & value) { AppendField (out, key.c_str (), value); });
+		[&out] (std::string_view key, std::string_view value) { AppendField (out, key, value); });
 	const auto pages = transports.GetHistory ().Snapshot ();
 	AppendField (out, "rateGeneration", std::to_string (pages.front ().generation));
 	for (size_t i = 0; i < pages.size (); ++i)
 	{
 		const auto key = "rates" + std::to_string (i + 1);
-		AppendField (out, key.c_str (), pages[i].Encode (0) + "|" + pages[i].Encode (1)
+		AppendField (out, key, pages[i].Encode (0) + "|" + pages[i].Encode (1)
 			+ "|" + pages[i].Encode (2));
 	}
 	AppendField (out, "outRate", std::to_string (transports.GetOutBandwidth ()));
