@@ -300,6 +300,29 @@ final class RuntimeAdminPolicy {
         return true;
     }
 
+    /** Display only the alias, authentication mode and expiry. */
+    record Access(String alias, String mode, String expires, String ticket) {}
+
+    static List<Access> accessList(String data) {
+        if (data == null || data.length() > 1536 || !data.startsWith("v1\n")
+                || !data.endsWith("\n")) return null;
+        var entries = new ArrayList<Access>();
+        var tickets = new java.util.HashSet<String>();
+        var aliases = new java.util.HashSet<String>();
+        String[] lines = data.split("\n", -1);
+        if (lines.length > 18) return null;
+        for (int i = 1; i < lines.length - 1; ++i) {
+            String[] fields = lines[i].split("\\|", -1);
+            if (fields.length != 4 || !fields[0].matches("[a-zA-Z0-9_-]{1,24}")
+                    || !fields[1].matches("DH|PSK") || !fields[2].matches("[1-9][0-9]{0,19}")
+                    || (fields[2].length() == 20 && fields[2].compareTo("18446744073709551615") > 0)
+                    || !fields[3].matches("[0-9a-f]{32}")
+                    || !aliases.add(fields[0]) || !tickets.add(fields[3])) return null;
+            entries.add(new Access(fields[0], fields[1], fields[2], fields[3]));
+        }
+        return Collections.unmodifiableList(entries);
+    }
+
     /** Public leaf data only. No subject, file or private key. */
     record Certificate(String validity, String digest) {}
 

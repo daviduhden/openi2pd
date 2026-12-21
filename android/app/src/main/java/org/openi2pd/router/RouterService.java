@@ -181,6 +181,7 @@ public class RouterService extends Service {
      */
     private final AtomicBoolean reseedInFlight = new AtomicBoolean(false);
     private volatile Runnable cancelTorrentImport;
+    private volatile Runnable cancelLeaseImport;
     private final AtomicBoolean restartInProgress = new AtomicBoolean(false);
     private final AtomicLong restartRequestGeneration = new AtomicLong();
     private final RouterControlEndpoint binder = new RouterControlEndpoint(this);
@@ -766,6 +767,8 @@ public class RouterService extends Service {
         Runnable cancelImport = cancelTorrentImport;
         if (cancelImport != null)
             cancelImport.run();
+        Runnable leaseCancel = cancelLeaseImport;
+        if (leaseCancel != null) leaseCancel.run();
         safWorker.shutdownNow();
         if (memoryTick != null) mainHandler.removeCallbacks(memoryTick);
         mainHandler.removeCallbacks(pollTick);
@@ -2168,6 +2171,77 @@ public class RouterService extends Service {
     public void importTorrent(
             int tunnel, android.net.Uri document, java.util.function.Consumer<String> callback) {
         importDocument(tunnel, document, false, () -> false, callback);
+    }
+
+    void leaseAccess(String ticket, java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
+        var local = daemon;
+        long epoch = local == null ? -1 : local.leaseEpoch();
+        runOnWorker(() -> {
+            String result = epoch < 0 || revoked.getAsBoolean() ? "failed"
+                    : local.leaseAccess(epoch, ticket);
+            mainHandler.post(() -> callback.accept(result));
+        }, () -> callback.accept("failed"));
+    }
+
+    /**
+     * The main lane admits one temporary grant. No durable URI lease
+     * is acquired. Only the SAF worker reads or closes the descriptor.
+     */
+    void importLease(android.net.Uri source, java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
+        var local = daemon;
+        long epoch = local == null ? -1 : local.leaseEpoch();
+        if (epoch < 0 || destroyed || cancelLeaseImport != null || revoked.getAsBoolean()
+                || source == null || !"content".equals(source.getScheme())) {
+            callback.accept("failed");
+            return;
+        }
+        long owner = ownerEpoch;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 20_000L;
+        var signal = new android.os.CancellationSignal();
+        Runnable cancel = signal::cancel;
+        java.util.function.BooleanSupplier stale = () -> destroyed || signal.isCanceled()
+                || android.os.SystemClock.elapsedRealtime() >= deadline
+                || !ServiceOwnerEpoch.isCurrent(owner) || revoked.getAsBoolean();
+        if (!mainHandler.postDelayed(cancel, 20_000L)) {
+            callback.accept("failed");
+            return;
+        }
+        cancelLeaseImport = cancel;
+        try {
+            safWorker.execute(() -> {
+                String outcome;
+                try {
+                    if (stale.getAsBoolean()) throw new java.io.IOException();
+                    try (var fd = getContentResolver().openFileDescriptor(source, "r", signal)) {
+                        if (fd == null || stale.getAsBoolean()) throw new java.io.IOException();
+                        var stat = android.system.Os.fstat(fd.getFileDescriptor());
+                        if (!android.system.OsConstants.S_ISREG(stat.st_mode)
+                                || stat.st_size <= 0 || stat.st_size > LeaseDocument.LIMIT)
+                            throw new java.io.IOException();
+                        try (var input = new android.os.ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+                            outcome = LeaseDocument.consume(input, stale, (bytes, length) ->
+                                    length == stat.st_size && !stale.getAsBoolean()
+                                            ? local.importLease(epoch, bytes, length) : "failed");
+                        }
+                    }
+                } catch (Exception | LinkageError failure) {
+                    // Provider diagnostics can contain the document URI.
+                    outcome = "failed";
+                } finally {
+                    mainHandler.removeCallbacks(cancel);
+                    cancelLeaseImport = null;
+                }
+                String result = outcome;
+                TorrentSafCallbackPublisher.post(owner, command -> mainHandler.post(command),
+                        () -> callback.accept(result));
+            });
+        } catch (RejectedExecutionException rejected) {
+            mainHandler.removeCallbacks(cancel);
+            cancelLeaseImport = null;
+            callback.accept("failed");
+        }
     }
 
     /** The caller supplies session revocation, never a storage path. */

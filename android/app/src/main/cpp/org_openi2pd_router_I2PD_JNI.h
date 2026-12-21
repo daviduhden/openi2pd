@@ -54,6 +54,8 @@ extern "C"
 	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_reloadTunnelsConfigs (JNIEnv *, jclass);
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importLease (JNIEnv *, jclass, jbyteArray, jint) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (JNIEnv *, jclass, jstring) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (JNIEnv *, jclass, jbyteArray) noexcept;
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setTransit (JNIEnv *, jclass, jboolean);

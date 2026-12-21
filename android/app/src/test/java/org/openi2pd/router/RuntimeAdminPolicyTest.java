@@ -30,6 +30,59 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void leaseAdmissionAndListRejectExtraFields() {
+        var access = RouterControlOp.LEASE_ACCESS;
+        var load = RouterControlOp.LEASE_IMPORT;
+        String ticket = "0123456789abcdef".repeat(2);
+        assertEquals(access, RouterControlOp.decode(access.code, 0, 0, new String[]{ticket}));
+        assertEquals(access, RouterControlOp.decode(access.code, 0, 0, new String[]{"list"}));
+        assertEquals(load, RouterControlOp.decode(load.code, 0, 0, new String[]{"content://p/f"}));
+        assertTrue(RouterControlOp.decode(load.code, 0, 0, new String[]{"file:///a"}) == null);
+        assertTrue(RouterControlOp.decode(access.code, 0, 0, new String[]{"a"}) == null);
+        assertTrue(RouterControlOp.decode(access.code, 0, 1, new String[]{ticket}) == null);
+        String line = "team|DH|1900000000|" + ticket + "\n";
+        assertEquals("team", RuntimeAdminPolicy.accessList("v1\n" + line).get(0).alias());
+        assertTrue(RuntimeAdminPolicy.accessList("v1\n").isEmpty());
+        for (String invalid : new String[]{line + line, line.replace("DH", "other"),
+                line.replace("team", "team|extra"), line.replace("team", "team\r"),
+                line.replace("1900000000", "18446744073709551616"), line.strip()})
+            assertTrue(RuntimeAdminPolicy.accessList("v1\n" + invalid) == null);
+    }
+
+    @Test
+    public void leaseDocumentScrubsOnSuccessFailureAndCancellation() throws Exception {
+        byte[][] seen = new byte[1][];
+        byte[] source = new byte[513];
+        java.util.Arrays.fill(source, (byte) 7);
+        for (int length : new int[]{0, 512, 513}) {
+            seen[0] = null;
+            var input = new java.io.ByteArrayInputStream(source, 0, length);
+            String outcome = LeaseDocument.consume(input, () -> false, (bytes, count) -> {
+                seen[0] = bytes;
+                assertEquals(512, count);
+                assertEquals(7, bytes[511]);
+                return "ok";
+            });
+            assertEquals(length == 512 ? "ok" : "failed", outcome);
+            if (length == 512) org.junit.Assert.assertArrayEquals(new byte[513], seen[0]);
+            else assertTrue(seen[0] == null);
+        }
+        var input = new java.io.ByteArrayInputStream(source, 0, 32);
+        assertEquals("failed", LeaseDocument.consume(input, () -> input.available() == 0,
+                (bytes, count) -> "unexpected"));
+        try {
+            LeaseDocument.consume(new java.io.ByteArrayInputStream(source, 0, 32),
+                    () -> false, (bytes, count) -> {
+                        seen[0] = bytes;
+                        throw new IllegalStateException();
+                    });
+            org.junit.Assert.fail();
+        } catch (IllegalStateException expected) {
+            org.junit.Assert.assertArrayEquals(new byte[513], seen[0]);
+        }
+    }
+
+    @Test
     public void certificateOnlyAdmitsPublicDigestAndValidity() {
         String digest = "0123456789abcdef".repeat(4);
         assertEquals(digest, RuntimeAdminPolicy.certificate("soon|" + digest).digest());

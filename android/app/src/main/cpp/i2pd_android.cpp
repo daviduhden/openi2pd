@@ -20,7 +20,10 @@
 // makes a changed return/parameter type or a missing `noexcept` a compile
 // error; the compile-free symbol checker can only compare names.
 #include "org_openi2pd_router_I2PD_JNI.h"
+#include <array>
 #include <atomic>
+#include <openssl/crypto.h>
+#include "LeaseAccess.h"
 #include <cstddef>
 #include <algorithm>
 #include <cstdint>
@@ -1097,6 +1100,49 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIE
 			return NewStringChecked (env, SubmitAdminOutcome (i2p::tui::AdminCommandKind::Reseed, { }, { }, false));
 		},
 		"failed");
+}
+
+// The SAF source never becomes a path or a command operand. The
+// extra Java byte is the overflow witness and never enters the ring.
+JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importLease (
+	JNIEnv * env, jclass, jbyteArray data, jint length) noexcept
+{
+	return JniStringCall (env, [&] () -> jstring
+	{
+		if (!data || length <= 0 || length > 512) return nullptr;
+		const auto capacity = env->GetArrayLength (data);
+		if (env->ExceptionCheck () || capacity != 513) return nullptr;
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return nullptr;
+		std::array<char, 512> bytes {};
+		i2p::modern::ScopeExit wipe ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		env->GetByteArrayRegion (data, 0, length, reinterpret_cast<jbyte *> (bytes.data ()));
+		if (env->ExceptionCheck ()) return nullptr;
+		return NewStringChecked (env, i2p::data::GetLeaseAccess ().Import (
+			std::string_view (bytes.data (), static_cast<size_t> (length))) ? "ok" : "failed");
+	}, "failed");
+}
+
+JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (
+	JNIEnv * env, jclass, jstring ticket) noexcept
+{
+	return JniStringCall (env, [&] () -> jstring
+	{
+		if (!ticket || !JavaStringWithin (env, ticket, 32)) return nullptr;
+		ScopedUtfChars id (env, ticket);
+		if (!id || (id.view () != "list" && (id.view ().size () != 32 ||
+			id.view ().find_first_not_of ("0123456789abcdef") != std::string_view::npos))) return nullptr;
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return nullptr;
+		auto & access = i2p::data::GetLeaseAccess ();
+		if (id.view () != "list")
+			return NewStringChecked (env, access.Revoke (id.view ()) ? "ok" : "failed");
+		std::string result = "v1\n";
+		for (const auto & label : access.List ())
+			result += label.alias + "|" + (label.flag == 1 ? "DH" : "PSK") + "|" +
+				std::to_string (label.expires) + "|" + label.ticket + "\n";
+		return NewStringChecked (env, result);
+	}, "failed");
 }
 
 // The SAF worker submits a bounded byte snapshot. No URI or path

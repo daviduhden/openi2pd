@@ -238,6 +238,14 @@ public class RouterViewModel extends AndroidViewModel {
         repository.importReseed(source, callback);
     }
 
+    void importLease(android.net.Uri source, java.util.function.Consumer<String> callback) {
+        repository.importLease(source, callback);
+    }
+
+    void leaseAccess(String ticket, java.util.function.Consumer<String> callback) {
+        repository.leaseAccess(ticket, callback);
+    }
+
     public void requestReseed(java.util.function.Consumer<String> callback) {
         repository.requestReseed(callback);
     }

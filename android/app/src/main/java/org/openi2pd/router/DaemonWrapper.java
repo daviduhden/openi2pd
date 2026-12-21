@@ -154,6 +154,7 @@ public class DaemonWrapper {
 
     private volatile File dataDir;
     private volatile State state = State.uninitialized;
+    private long leaseGeneration;
     private volatile Throwable lastThrowable;
     private volatile String daemonStartResult = "N/A";
     private volatile boolean startThreadRunning;
@@ -869,6 +870,36 @@ public class DaemonWrapper {
         }
     }
 
+    /** Capture authority before the SAF read or worker submission. */
+    long leaseEpoch() {
+        synchronized (lock) {
+            return state.isStartedOkay() ? leaseGeneration : -1;
+        }
+    }
+
+    /* Serialize only the short ring operation with state transitions.
+     * Never hold this lock while reading the document provider.
+     */
+    String importLease(long expected, byte[] bytes, int length) {
+        synchronized (lock) {
+            if (leaseGeneration != expected || !state.isStartedOkay() || stopRequested.get())
+                return "failed";
+            return I2PD_JNI.importLease(bytes, length);
+        }
+    }
+
+    String leaseAccess(long expected, String ticket) {
+        synchronized (lock) {
+            if (leaseGeneration != expected || !state.isStartedOkay() || stopRequested.get())
+                return "failed";
+            try {
+                return I2PD_JNI.leaseAccess(ticket);
+            } catch (RuntimeException | LinkageError failure) {
+                return "failed";
+            }
+        }
+    }
+
     /* Start one configured tunnel by its bounded service name. */
     public String startTunnel(String name) {
         return tunnelCommand(name, true);
@@ -1134,6 +1165,7 @@ public class DaemonWrapper {
         if (oldState == newState) {
             return null;
         }
+        ++leaseGeneration;
         state = newState;
         return new StateChange(oldState, newState, new ArrayList<>(stateUpdateListeners));
     }

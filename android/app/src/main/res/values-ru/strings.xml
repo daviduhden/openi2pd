@@ -588,6 +588,14 @@ Defines native Android application resources.
     <string name="service_soon">Срок истекает в течение 30 дней</string>
     <string name="service_expired">Вне срока действия</string>
     <string name="service_qr">Показать QR-код публичного адреса</string>
+    <string name="lease_title">Доступ к зашифрованным адресатам</string>
+    <string name="lease_import">Импортировать файл доступа</string>
+    <string name="lease_confirm">Использовать локальный файл до истечения срока доступа или остановки маршрутизатора? Исходный файл останется на устройстве.</string>
+    <string name="lease_review">Просмотреть или отозвать доступ</string>
+    <string name="lease_revoke">Отозвать</string>
+    <string name="lease_revoke_confirm">Отозвать доступ для новых запросов? Уже полученные данные сохранятся.</string>
+    <string name="lease_expiry">Истекает (UTC) · %1$s</string>
+    <string name="lease_empty">Нет действующих разрешений</string>
     <string name="tunnel_reload_preview">Предпросмотр перезагрузки туннелей</string>
     <string name="tunnel_reload_results">Результаты перезагрузки туннелей</string>
     <string name="tunnel_reload_unavailable">Отчёт о перезагрузке недоступен</string>

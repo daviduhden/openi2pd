@@ -587,6 +587,14 @@ Defines native Android application resources.
     <string name="service_soon">将在 30 天内到期</string>
     <string name="service_expired">不在有效期内</string>
     <string name="service_qr">显示公开地址二维码</string>
+    <string name="lease_title">加密目标访问权限</string>
+    <string name="lease_import">导入访问文件</string>
+    <string name="lease_confirm">要使用此本地文件直到授权过期或路由器停止吗？原文件仍将保留在设备上。</string>
+    <string name="lease_review">查看或撤销访问权限</string>
+    <string name="lease_revoke">撤销</string>
+    <string name="lease_revoke_confirm">要撤销后续请求的访问权限吗？已接收的数据将保留。</string>
+    <string name="lease_expiry">到期时间 (UTC) · %1$s</string>
+    <string name="lease_empty">暂无有效授权</string>
     <string name="tunnel_reload_preview">隧道重新加载预览</string>
     <string name="tunnel_reload_results">隧道重新加载结果</string>
     <string name="tunnel_reload_unavailable">重新加载报告不可用</string>

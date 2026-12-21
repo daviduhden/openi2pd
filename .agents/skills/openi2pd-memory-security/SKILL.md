@@ -220,6 +220,14 @@ TLS context. Keep the public leaf digest out of recurring snapshots.
 Do not confuse that digest with the input stamp, which covers secret
 configuration and never crosses a UI boundary.
 
+For encrypted destination access on Android, trace the temporary
+content grant from LEASE_IMPORT to the service SAF worker. No durable
+grant or credential string is needed. LeaseDocument consumes one
+bounded regular file and scrubs the overflow byte too. Check the
+DaemonWrapper epoch again before JNI, wipe native scratch on every
+path and keep list and revoke limited to public descriptors and opaque
+tickets. Test stale owners, cancellation and exceptional cleanup.
+
 For service sharing, check the server-kind allowlist in the TUNNEL-LIST producer
 and both views. The canonical 52-character hash ends in a or q.
 Keep QR generation in RuntimeAdminFragment behind an explicit action.

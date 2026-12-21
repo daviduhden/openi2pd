@@ -296,6 +296,12 @@ public final class I2PD_JNI {
      */
     public static native String requestReseed();
 
+    /** Borrow the prefix of a 513-byte caller-scrubbed buffer. */
+    static native String importLease(byte[] data, int length);
+
+    /** Pass list for descriptors. A full ticket revokes. */
+    static native String leaseAccess(String ticket);
+
     /** Submit one bounded provider snapshot for SU3 verification. */
     static native String importReseed(byte[] data);
 

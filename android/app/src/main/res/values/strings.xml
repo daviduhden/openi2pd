@@ -603,6 +603,14 @@ Defines native Android application resources.
     <string name="service_soon">Expires within 30 days</string>
     <string name="service_expired">Outside validity period</string>
     <string name="service_qr">Show public address QR code</string>
+    <string name="lease_title">Encrypted destination access</string>
+    <string name="lease_import">Import access file</string>
+    <string name="lease_confirm">Use this local file until expiry or router shutdown? The original file stays on the device.</string>
+    <string name="lease_review">Review or revoke access</string>
+    <string name="lease_revoke">Revoke</string>
+    <string name="lease_revoke_confirm">Revoke access for future requests? Data already received will remain.</string>
+    <string name="lease_expiry">Expires (UTC) · %1$s</string>
+    <string name="lease_empty">No active grants</string>
     <string name="tunnel_reload_preview">Tunnel reload preview</string>
     <string name="tunnel_reload_results">Tunnel reload results</string>
     <string name="tunnel_reload_unavailable">Reload report unavailable</string>

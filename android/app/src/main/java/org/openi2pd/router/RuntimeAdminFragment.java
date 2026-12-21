@@ -67,6 +67,26 @@ public final class RuntimeAdminFragment extends Fragment {
      * a recreated screen.
      */
     private int generation;
+    private int leasePicker = -1;
+    private final androidx.activity.result.ActivityResultLauncher<String[]> leaseSource =
+            registerForActivityResult(
+                    new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+                    source -> {
+                        int expected = leasePicker;
+                        leasePicker = -1;
+                        if (source == null || generation != expected || !isAdded() || status == null)
+                            return;
+                        var token = dialogs.token();
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(R.string.lease_import)
+                                .setMessage(R.string.lease_confirm)
+                                .setNegativeButton(R.string.action_cancel, null)
+                                .setPositiveButton(R.string.lease_import, (dialog, which) -> {
+                                    if (!maySubmitDialog(token)) return;
+                                    busy = true;
+                                    model.importLease(source, result -> leaseResult(token, result));
+                                }));
+                    });
     private int importGeneration = -1;
     private final androidx.activity.result.ActivityResultLauncher<String[]> signedBundle =
             registerForActivityResult(
@@ -132,6 +152,25 @@ public final class RuntimeAdminFragment extends Fragment {
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
+
+        content.addView(sectionTitle(R.string.lease_title));
+        var grant = UiFactory.button(requireContext());
+        grant.setText(R.string.lease_import);
+        grant.setOnClickListener(v -> {
+            if (busy || leasePicker != -1) return;
+            leasePicker = generation;
+            try {
+                leaseSource.launch(new String[]{"*/*"});
+            } catch (RuntimeException unavailable) {
+                leasePicker = -1;
+                status.setText(R.string.runtime_admin_control_failed);
+            }
+        });
+        content.addView(grant);
+        var review = UiFactory.button(requireContext());
+        review.setText(R.string.lease_review);
+        review.setOnClickListener(v -> reviewAccess(dialogs.token()));
+        content.addView(review);
 
         content.addView(sectionTitle(R.string.runtime_admin_reseed_title));
         reseedStatus = new TextView(requireContext());
@@ -226,6 +265,56 @@ public final class RuntimeAdminFragment extends Fragment {
                 return;
             }
             renderReseed(response);
+        });
+    }
+
+    private void leaseResult(UiDialogEpoch.Token token, String result) {
+        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+        busy = false;
+        status.setText(controlOutcomeLabel(result));
+    }
+
+    private static String expiryUtc(String seconds) {
+        try {
+            return java.time.Instant.ofEpochSecond(Long.parseLong(seconds)).toString();
+        } catch (NumberFormatException | java.time.DateTimeException unknown) {
+            return seconds;
+        }
+    }
+
+    private void reviewAccess(UiDialogEpoch.Token token) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.leaseAccess("list", raw -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var entries = RuntimeAdminPolicy.accessList(raw);
+            if (entries == null || entries.isEmpty()) {
+                status.setText(entries == null ? R.string.runtime_admin_control_failed
+                                               : R.string.lease_empty);
+                return;
+            }
+            String[] labels = new String[entries.size()];
+            for (int i = 0; i < labels.length; ++i) {
+                var item = entries.get(i);
+                labels[i] = item.alias() + " · " + item.mode() + "\n"
+                        + getString(R.string.lease_expiry, expiryUtc(item.expires()));
+            }
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.lease_review)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setItems(labels, (ignored, index) -> {
+                        if (!maySubmitDialog(token) || index < 0 || index >= entries.size()) return;
+                        var item = entries.get(index);
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(item.alias()).setMessage(R.string.lease_revoke_confirm)
+                                .setNegativeButton(R.string.action_cancel, null)
+                                .setPositiveButton(R.string.lease_revoke, (dialog, which) -> {
+                                    if (!maySubmitDialog(token)) return;
+                                    busy = true;
+                                    model.leaseAccess(item.ticket(), result -> leaseResult(token, result));
+                                }));
+                    }));
         });
     }
 
