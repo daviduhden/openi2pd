@@ -504,6 +504,12 @@ A typed null completion and an allocation exception are separate paths.
   and survives cancellation until actual retirement. Invalidate partial
   block maps with their bytes on inactivity or pause. Never hash an
   incomplete buffer allocated for overwrite.
+- Trace capacity checks after persisted selection, re-selection,
+  explicit resume and magnet conversion. Include all shared piece
+  fragments, skip unrelated files and avoid treating POSIX sparse
+  length as allocated storage. The worker reports whole MiB and SAF
+  quota is unknown. A successful estimate never replaces handling
+  actual allocation, write and sync failures.
 - For pieces above 8 MiB, trace the scratch claim from first lease
   through the serialized disk queue. One slot per tunnel, 4 MiB of
   process-wide queued bytes, weak per-claim authority and exact written

@@ -1262,6 +1262,11 @@ namespace torrents
 		uint64_t m_PeerRevision = NextPageRevision ();
 		std::vector<uint64_t> m_PeerOrder;
 		size_t m_PageFileCount = 0;
+		// Service-thread allocation gate and a single coalesced
+		// recheck. Disk jobs only consume snapshots.
+		bool m_CapacityManaged = false, m_CapacityPending = false, m_CapacityAgain = false;
+		bool m_AnnounceAfterCapacity = false;
+		std::atomic<bool> m_SpaceDeficit { false };
 		using TrackerStats = std::tuple<std::unordered_set<i2p::data::IdentHash>, int, uint64_t, int, int, uint64_t,
 			std::string, int, int>;
 		// (peers, interval, next tracker request time in monotonic
@@ -1402,7 +1407,9 @@ namespace torrents
 		}
 		TorrentError GetError () const
 		{
-			return HasPeerID () ? m_Error.load (std::memory_order_acquire) : eTorrentErrorRandomSource;
+			if (!HasPeerID ()) return eTorrentErrorRandomSource;
+			const auto error = m_Error.load (std::memory_order_acquire);
+			return error == eTorrentErrorNoError && m_SpaceDeficit ? eTorrentErrorFilesystem : error;
 		}
 		std::string_view GetErrorStr () const { return TorrentErrorStr[GetError ()]; }
 		void SetError (TorrentError error)
@@ -1433,6 +1440,14 @@ namespace torrents
 		bool SetFilePriorities (const std::vector<uint8_t> & priorities);
 		uint8_t GetPiecePriority (size_t index) const;
 		size_t GetSelectedWantedBytes () const;
+		/// Service-thread snapshot of bytes touched per file,
+		/// including boundary pieces shared with skipped files.
+		std::vector<size_t> SelectedStorageBytes () const;
+		/// Unknown quota cannot establish a deficit.
+		static bool InsufficientSpace (uint64_t needed, std::optional<uint64_t> available)
+		{
+			return available && needed > *available;
+		}
 		size_t GetSelectedVerifiedBytes () const;
 		// Empty selection is complete; this does not mark the torrent or any
 		// skipped piece complete, verified, or available for upload.

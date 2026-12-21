@@ -582,6 +582,8 @@ namespace torrents
 		///          the remaining split into a disk phase plus service-thread
 		///          commit is tracked (CONC-005).
 		void InitTorrentFiles (std::shared_ptr<Torrent> torrent);
+		void QueueCapacityCheck (const std::shared_ptr<Torrent> & torrent);
+		void ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent);
 		std::pair<int, bool> InsertTorrent (
 			std::shared_ptr<Torrent> torrent, bool * locationFailure = nullptr);
 		TorrentCommandResult ImportOnService (std::string_view content);

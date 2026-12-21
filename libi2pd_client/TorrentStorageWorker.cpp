@@ -268,6 +268,25 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 	return false;
 #endif
 }
+std::optional<uint64_t> TorrentStorageWorker::AvailableBytes ()
+{
+	std::lock_guard lock (m_Impl->mutex);
+#ifdef I2PD_HAS_TORRENT_STORAGE_WORKER
+	using namespace i2p::privsep;
+	const Impl::ExceptionRetirement retireOnException { *m_Impl };
+	if (!m_Impl->ready) return { };
+	PayloadWriter request;
+	request.WriteU8 (static_cast<uint8_t> (StorageOperation::Capacity));
+	std::string reply, error;
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return { };
+	PayloadReader reader (reply);
+	auto amount = reader.ReadU64BE ();
+	if (amount && reader.Done () && *amount <= (std::numeric_limits<uint64_t>::max () >> 20))
+		return *amount << 20;
+#endif
+	return { };
+}
+
 uint32_t TorrentStorageWorker::OpenScratch (std::string & error)
 {
 	std::lock_guard lock (m_Impl->mutex);

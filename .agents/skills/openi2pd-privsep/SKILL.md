@@ -105,6 +105,9 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- The torrent Capacity query has no operands. Obtain availability
+  only from the pinned root descriptor, round to whole MiB and
+  preserve unknown separately from zero. Never retry by pathname.
 - Torrent scratch uses a single anonymous inode under the delegated
   root. Exercise second-open rejection, the upper byte boundary, stale
   handles and ordinary payload operations on the same worker. A scratch

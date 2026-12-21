@@ -59,6 +59,13 @@ int main ()
 	assert (torrent->SetFilePriorities ({ 0, 1, 0, 0 }));
 	assert (torrent->GetPiecePriority (0) == 1 && torrent->GetPiecePriority (1) == 1);
 	assert (torrent->GetPiecePriority (2) == 0 && torrent->GetSelectedWantedBytes () == 16384);
+	assert (torrent->SelectedStorageBytes () == std::vector<size_t> ({ 8192, 16384, 8192, 0 }));
+	assert (!Torrent::InsufficientSpace (32768, std::nullopt));
+	assert (Torrent::InsufficientSpace (32768, 0) && Torrent::InsufficientSpace (32768, 32767));
+	assert (!Torrent::InsufficientSpace (32768, 32768));
+	assert (torrent->SetFilePriorities ({ 1, 0, 0, 0 }));
+	assert (torrent->SelectedStorageBytes () == std::vector<size_t> ({ 8192, 8192, 0, 0 }));
+	assert (torrent->SetFilePriorities ({ 0, 1, 0, 0 }));
 	boost::dynamic_bitset<> skipped (3);
 	skipped.set (2);
 	assert (!torrent->HasIncompletePieces (skipped));

@@ -10,6 +10,7 @@
 #include <cstdint>
 #include <filesystem>
 #include <memory>
+#include <optional>
 #include <span>
 #include <string>
 #include <vector>
@@ -37,6 +38,9 @@ public:
 	/// an exception closes it and retires partial startup authority before
 	/// propagating. Rejecting an already running worker preserves it.
 	bool Start (const std::filesystem::path & root, std::string & error);
+	/// Available bytes rounded down to whole MiB on the
+	/// delegated root. Unknown is distinct from a full volume.
+	std::optional<uint64_t> AvailableBytes ();
 	/// Allocate the single unnamed scratch handle under the
 	/// delegated root. Return zero on refusal. Release via
 	/// Release() or worker shutdown. Never name it as a payload.

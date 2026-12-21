@@ -3948,7 +3948,9 @@ namespace torrents
 		RebuildPiecePriorities ();
 		if (m_IsComplete.load (std::memory_order_acquire) && !IsSelectedComplete ())
 			m_IsComplete.store (false, std::memory_order_release);
-		for (auto & connection : GetConnections ()) connection->RefreshFileSelection ();
+		// Managed selections refresh only after quota admission.
+		if (!m_CapacityManaged)
+			for (auto & connection : GetConnections ()) connection->RefreshFileSelection ();
 		return true;
 	}
 
@@ -3996,6 +3998,26 @@ namespace torrents
 	uint8_t Torrent::GetPiecePriority (size_t index) const
 	{
 		return index < m_PiecePriorities.size () ? m_PiecePriorities[index] : 0;
+	}
+
+	std::vector<size_t> Torrent::SelectedStorageBytes () const
+	{
+		std::vector<size_t> needed;
+		needed.reserve (m_Files.size ());
+		size_t offset = 0;
+		for (const auto & file : m_Files)
+		{
+			const auto end = offset + file->GetFileLength ();
+			size_t bytes = 0;
+			while (offset < end && m_PieceLength)
+			{
+				const auto count = std::min (end - offset, m_PieceLength - offset % m_PieceLength);
+				if (GetPiecePriority (offset / m_PieceLength)) bytes += count;
+				offset += count;
+			}
+			needed.push_back (bytes);
+		}
+		return needed;
 	}
 
 	size_t Torrent::GetSelectedWantedBytes () const
@@ -4059,6 +4081,7 @@ namespace torrents
 	std::optional<RequestedBlockLease> Torrent::SelectNextBlockToRequest (
 		std::shared_ptr<PeerConnection> conn, bool skipRequested)
 	{
+		if (m_CapacityPending || m_SpaceDeficit) return { };
 		if (conn)
 		{
 			if (m_InOrder)
@@ -4135,6 +4158,7 @@ namespace torrents
 
 	std::optional<RequestedBlockLease> Torrent::SelectEndGameBlock (const PeerConnection & peer)
 	{
+		if (m_CapacityPending || m_SpaceDeficit) return { };
 		// Java PeerCoordinator.wantPiece bounds endgame to eight
 		// wanted pieces and four holders. Check all remaining work
 		// after ordinary selection, including lower priorities.
@@ -4345,7 +4369,8 @@ namespace torrents
 		// Stopping a torrent must stop all inbound payload mutation and the
 		// disk writes it would schedule. Empty blocks are not progress and
 		// must not touch the block map.
-		if (IsRemoved () || m_IsStopped || !len || index >= m_Pieces.size ()) return false;
+		if (IsRemoved () || m_IsStopped || m_CapacityPending || m_SpaceDeficit || !len || index >= m_Pieces.size ())
+			return false;
 		const auto pieceSize = m_Pieces[index].GetSize ();
 		return offset <= pieceSize && len <= pieceSize - offset;
 	}

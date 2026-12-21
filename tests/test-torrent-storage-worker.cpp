@@ -108,6 +108,8 @@ int main (int argc, char ** argv)
 	auto reader = worker.Register ("nested/piece.bin", 8, error);
 	assert (reader);
 	std::array<uint8_t, 4> sent { 1, 2, 3, 4 }, received { };
+	const auto available = worker.AvailableBytes ();
+	assert (available && !(*available % (1024 * 1024)));
 	const auto scratch = worker.OpenScratch (error);
 	assert (scratch && !worker.OpenScratch (error));
 	assert (worker.Write (scratch, TorrentScratchLimit - sent.size (), sent, error));
@@ -192,6 +194,7 @@ int main (int argc, char ** argv)
 	assert (worker.Release (handle, error));
 	assert (!worker.Read (handle, 0, received, error));
 	worker.Stop ();
+	assert (!worker.AvailableBytes ());
 	assert (!worker.Read (handle, 0, received, error));
 	auto pid = ::fork ();
 	assert (pid >= 0);

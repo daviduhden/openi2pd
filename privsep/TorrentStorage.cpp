@@ -40,6 +40,7 @@
 #include <stdio.h>
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #endif
 namespace i2p::privsep
@@ -585,6 +586,19 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 					result = writer.Data ();
 					success = true;
 				}
+			}
+		}
+		else if (operation && *operation == static_cast<uint8_t> (StorageOperation::Capacity))
+		{
+			struct statvfs space { };
+			if (reader.Done () && !::fstatvfs (root.fd, &space) && space.f_frsize
+				&& space.f_bavail < std::numeric_limits<decltype (space.f_bavail)>::max ()
+				&& space.f_bavail <= std::numeric_limits<uint64_t>::max () / space.f_frsize)
+			{
+				PayloadWriter writer;
+				writer.WriteU64BE ((static_cast<uint64_t> (space.f_bavail) * space.f_frsize) >> 20);
+				result = writer.Data ();
+				success = true;
 			}
 		}
 		else if (operation && *operation == static_cast<uint8_t> (StorageOperation::Scratch))

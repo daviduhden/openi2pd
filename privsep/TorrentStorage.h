@@ -127,7 +127,9 @@ enum class StorageOperation : uint8_t
 	// One byte: visit (1) or close (0) the fixed inbox cursor.
 	InboxNext,
 	// No path. One ephemeral handle per delegated worker.
-	Scratch
+	Scratch,
+	// No operands. Whole MiB available under the delegated root.
+	Capacity
 };
 
 inline constexpr uint64_t TorrentScratchLimit = 256ULL * 1024 * 1024;

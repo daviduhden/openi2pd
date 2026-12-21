@@ -43,6 +43,8 @@
 #include "../privsep/TorrentStorageInbox.h"
 #ifdef _WIN32
 #include <windows.h>
+#else
+#include <sys/stat.h>
 #endif
 
 namespace i2p
@@ -1025,21 +1027,10 @@ namespace torrents
 					LogPrint (eLogError, "TorrentsTunnel: Can't inspect ", partFilePath, " : ", ec.message ());
 					torrent->SetError (eTorrentErrorFilesystem);
 				}
-				else if (!partExists)
-				{
-					// A freshly created part file is empty: it is prepared but
-					// not "present" data, so it keeps the original
-					// verification contract. The disk worker owns file
-					// preparation, so a failure is published through the
-					// atomic error state read by the service thread.
-					if (!CreateAndReserveFile (partFilePath, it->GetFileLength ()))
-					{
-						LogPrint (eLogError, "TorrentsTunnel: Can't create part file ", partFilePath);
-						torrent->SetError (eTorrentErrorFilesystem);
-					}
-				}
-				else
+				else if (partExists)
 					presentFiles[currentFile] = true;
+				// Allocate missing parts after the service has
+				// applied the persisted selection and quota gate.
 			}
 			else
 			{
@@ -1112,7 +1103,7 @@ namespace torrents
 
 		const bool hasPresentFiles
 			= std::any_of (presentFiles.begin (), presentFiles.end (), [] (bool value) { return value; });
-		if (!resumeBitfield && !hasPresentFiles) return;
+		// Even an empty directory needs the allocation check.
 		// Apply both disk observations before starting the verifier. An
 		// existing file or resume bit is a claim about bytes, and only
 		// successful hashing may publish them as available.
@@ -1120,11 +1111,18 @@ namespace torrents
 		auto relativeResume = resumeFilePath.lexically_relative (m_TorrentsDir);
 		boost::asio::post (GetService (),
 			[owner, torrent, hash, presentFiles = std::move (presentFiles), resumeBitfield = std::move (resumeBitfield),
-				relativeResume = std::move (relativeResume), hasPresentFiles] ()
+				relativeResume = std::move (relativeResume), hasPresentFiles, documentStorage] ()
 			{
 				auto tunnel = owner.lock ();
 				if (!tunnel || tunnel->m_Stopping || torrent->IsRemoved () || tunnel->FindTorrent (hash) != torrent)
 					return;
+				torrent->m_CapacityPending = false;
+				torrent->m_CapacityManaged = !documentStorage;
+				if (!documentStorage)
+				{
+					torrent->m_AnnounceAfterCapacity = true;
+					tunnel->QueueCapacityCheck (torrent);
+				}
 				const bool applyResume = resumeBitfield.has_value () && !torrent->IsComplete ();
 				bool verify = hasPresentFiles && torrent->RequestLocalVerificationForExistingFiles (presentFiles) != 0;
 				if (applyResume)
@@ -1156,6 +1154,13 @@ namespace torrents
 					}
 				}
 				if (verify) tunnel->ScheduleLocalVerification (torrent);
+				if (documentStorage && !torrent->IsStopped ())
+				{
+					if (tunnel->m_AdminState[hash].initialDiscoveryPending)
+						tunnel->DiscoverAddedTorrent (torrent);
+					else
+						tunnel->RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+				}
 			});
 	}
 
@@ -1168,8 +1173,9 @@ namespace torrents
 			= m_MagnetRecoveryPause.contains (hash) ? m_MagnetRecoveryPause.at (hash) : torrent->IsStopped ();
 		auto & status = m_AdminState[hash];
 		status = { };
-		// Do not announce before the persisted pause/privacy policy is
-		// loaded.
+		// Keep admission closed until disk inspection and the
+		// persisted pause/privacy policy are both complete.
+		torrent->m_CapacityPending = true;
 		torrent->SetStopped (true);
 		const auto relative = std::filesystem::path (".openi2pd-state") / (ToHexString (hash) + ".state");
 		boost::asio::post (GetDiskIOService (),
@@ -1324,6 +1330,129 @@ namespace torrents
 			status.dirty = true;
 			status.error = "cannot queue torrent settings";
 		}
+	}
+
+	void TorrentsTunnel::ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent)
+	{
+		torrent->SetStopped (false);
+		if (torrent->IsStopped ()) return;
+		if (torrent->m_CapacityManaged)
+		{
+			torrent->m_AnnounceAfterCapacity = true;
+			QueueCapacityCheck (torrent);
+		}
+		else if (torrent->GetError () == eTorrentErrorNoError)
+			RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+	}
+
+	void TorrentsTunnel::QueueCapacityCheck (const std::shared_ptr<Torrent> & torrent)
+	{
+		if (!torrent->m_CapacityManaged || torrent->IsRemoved () || m_Stopping) return;
+		if (torrent->m_CapacityPending)
+		{
+			torrent->m_CapacityAgain = true;
+			return;
+		}
+		auto session = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
+		std::weak_ptr<TorrentsTunnel> owner = session;
+		const auto generation = m_TransferGeneration.load ();
+		auto active = [owner, generation, instance = std::weak_ptr<Torrent> (torrent)]
+		{
+			auto self = owner.lock ();
+			auto item = instance.lock ();
+			return self && item && !item->IsRemoved () && !self->m_Stopping
+				&& self->m_TransferGeneration.load () == generation && self->FindTorrent (item->GetInfoHash ()) == item;
+		};
+		auto wanted = torrent->SelectedStorageBytes ();
+		torrent->m_CapacityPending = true;
+		auto rollback = i2p::modern::ScopeExit ([&] { torrent->m_CapacityPending = false; });
+		boost::asio::post (GetDiskIOService (), [owner, active, torrent, wanted = std::move (wanted)]
+		{
+			auto self = owner.lock ();
+			if (!self || !active ()) return;
+			bool deficit = false, failed = false;
+			try
+			{
+				uint64_t needed = 0;
+				std::vector<std::pair<std::filesystem::path, size_t>> missing;
+				const auto & files = torrent->GetFiles ();
+				for (size_t i = 0; i < files.size (); ++i)
+				{
+					const auto length = files[i]->GetFileLength ();
+					if (!wanted[i] && length) continue;
+					auto path = files[i]->GetFullFilePath ();
+					if (!self->IsContainedPath (path, false)) { failed = true; break; }
+					if (!std::filesystem::exists (path))
+					{
+						path += ".part";
+						if (!self->IsContainedPath (path, false)) { failed = true; break; }
+						if (!std::filesystem::exists (path))
+						{
+							needed += wanted[i];
+							missing.emplace_back (std::move (path), length);
+							continue;
+						}
+					}
+					// Sparse extension is not allocated storage.
+					uint64_t allocated = std::filesystem::file_size (path);
+#ifndef _WIN32
+					struct stat status { };
+					if (!::lstat (path.c_str (), &status) && status.st_blocks >= 0)
+						allocated = std::min<uint64_t> (allocated, static_cast<uint64_t> (status.st_blocks) * 512);
+#endif
+					if (allocated < wanted[i]) needed += wanted[i] - allocated;
+				}
+				std::optional<uint64_t> available;
+				if (self->m_StorageWorker)
+				{
+					available = self->m_StorageWorker->AvailableBytes ();
+					// Compare only complete MiB. A partial MiB
+					// is not proof of a shortfall.
+					needed = (needed >> 20) << 20;
+				}
+				else
+				{
+					std::error_code ec;
+					const auto space = std::filesystem::space (self->m_TorrentsDir, ec);
+					if (!ec && space.available != std::numeric_limits<uintmax_t>::max ()) available = space.available;
+				}
+				deficit = Torrent::InsufficientSpace (needed, available);
+				if (!failed && !deficit)
+					for (const auto & [path, size] : missing)
+					{
+						if (!active ()) return;
+						if (!self->CreateAndReserveFile (path, size)) { failed = true; break; }
+					}
+			}
+			catch (...) { failed = true; }
+			boost::asio::post (self->GetService (), [owner, active, torrent, deficit, failed]
+			{
+				auto live = owner.lock ();
+				if (!live || !active ()) return;
+				torrent->m_CapacityPending = false;
+				if (std::exchange (torrent->m_CapacityAgain, false))
+					return live->QueueCapacityCheck (torrent);
+				torrent->m_SpaceDeficit = deficit || failed;
+				const bool announce = std::exchange (torrent->m_AnnounceAfterCapacity, false);
+				auto state = live->m_AdminState.find (torrent->GetInfoHash ());
+				const bool initial = state != live->m_AdminState.end () && state->second.initialDiscoveryPending;
+				if (deficit || failed)
+				{
+					if (initial) torrent->SetStopped (true);
+					else if (!torrent->IsStopped ()) live->StopTorrent (torrent);
+					LogPrint (eLogWarning, deficit ? "Torrents: Insufficient payload space"
+												   : "Torrents: Payload preparation failed");
+					return;
+				}
+				if (torrent->IsStopped ()) return;
+				if (initial)
+					live->DiscoverAddedTorrent (torrent);
+				else if (announce)
+					live->RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+				for (const auto & peer : torrent->GetConnections ()) peer->RefreshFileSelection ();
+			});
+		});
+		rollback.dismiss ();
 	}
 
 	bool TorrentsTunnel::CreateAndReserveFile (const std::filesystem::path & filePath, size_t reserve)
@@ -2111,8 +2240,7 @@ namespace torrents
 				StopTorrent (torrent);
 			else
 			{
-				torrent->SetStopped (false);
-				RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+				ResumeWithCapacity (torrent);
 			}
 			SaveTorrentAdminState (torrent);
 			return { true, "state updated; persistence queued", command.torrentId };
@@ -2225,13 +2353,12 @@ namespace torrents
 					if (stop) StopTorrent (torrent);
 					else
 					{
-						torrent->SetStopped (false);
+						ResumeWithCapacity (torrent);
 						if (torrent->IsStopped ())
 						{
 							fail ("blocked");
 							continue;
 						}
-						RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
 					}
 					SaveTorrentAdminState (torrent);
 					result.outcomes.emplace_back (id, "accepted");
@@ -2252,8 +2379,7 @@ namespace torrents
 					&& (!m_AdminState.contains (torrent->GetInfoHash ())
 						|| !m_AdminState.at (torrent->GetInfoHash ()).loaded))
 					continue;
-				torrent->SetStopped (false);
-				RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+				ResumeWithCapacity (torrent);
 				SaveTorrentAdminState (torrent);
 			}
 			return { true, "start all queued", 0 };
@@ -2368,6 +2494,7 @@ namespace torrents
 					|| index > std::numeric_limits<size_t>::max ()
 					|| !torrent->SetFilePriority (static_cast<size_t> (index), static_cast<uint8_t> (priority)))
 					return { false, "expected file index and priority 0, 1 or 2", command.torrentId };
+				QueueCapacityCheck (torrent);
 			}
 			else
 			{
@@ -2878,7 +3005,7 @@ namespace torrents
 	bool TorrentsTunnel::CanDiscoverTorrent (const std::shared_ptr<Torrent> & torrent) const
 	{
 		if (m_Stopping || m_StartupRecoveryPending || !torrent || !torrent->HasPeerID () || torrent->IsStopped ()
-			|| torrent->IsRemoved () || torrent->GetError () != eTorrentErrorNoError
+			|| torrent->IsRemoved () || torrent->m_CapacityPending || torrent->GetError () != eTorrentErrorNoError
 			|| FindTorrent (torrent->GetInfoHash ()) != torrent)
 			return false;
 		auto state = m_AdminState.find (torrent->GetInfoHash ());
@@ -3405,11 +3532,7 @@ namespace torrents
 		boost::asio::post (GetService (),
 			[self, torrent] ()
 			{
-				torrent->SetStopped (false);
-				// inform trackers that we started, unless storage/metadata is
-				// known to be unusable
-				if (torrent->GetError () == eTorrentErrorNoError)
-					self->RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+				self->ResumeWithCapacity (torrent);
 				self->SaveTorrentAdminState (torrent);
 			});
 		return true;
@@ -3429,9 +3552,7 @@ namespace torrents
 			{
 				for (auto it : torrentsToStart) // TODO: announce with random intervals
 				{
-					it->SetStopped (false);
-					if (it->GetError () == eTorrentErrorNoError)
-						self->RequestTorrentTrackers (it, eTrackerAnnounceEventStarted);
+					self->ResumeWithCapacity (it);
 					self->SaveTorrentAdminState (it);
 				}
 			});
