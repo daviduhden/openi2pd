@@ -1248,6 +1248,21 @@ namespace tui
 		return "new";
 	}
 
+	std::string SubmitTunnelBatch (std::string_view input)
+	{
+		const auto batch = TunnelBatch::Parse (input);
+		AdminCommand command;
+		if (!batch || input.size () >= sizeof (command.destination)) return {};
+		command.kind = AdminCommandKind::BatchTunnels;
+		std::copy (input.begin (), input.end (), command.destination);
+		auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
+		if (result.code == AdminResultCode::Accepted) return "accepted";
+		if (result.code != AdminResultCode::Ok || result.messageLength != batch->count) return {};
+		std::string outcomes (result.message, result.messageLength);
+		if (outcomes.find_first_not_of ("asf") != outcomes.npos) return {};
+		return outcomes;
+	}
+
 	std::string TunnelInventoryPage (size_t offset)
 	{
 		const auto rows = i2p::client::context.TunnelInventory ();
@@ -1601,6 +1616,12 @@ namespace tui
 			case RequestType::AdminPeerTest:
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, request->enabled });
+			case RequestType::AdminTunnelBatch:
+			{
+				std::string payload;
+				AppendField (payload, "batch", SubmitTunnelBatch (request->argument));
+				return makeOk (payload);
+			}
 			case RequestType::AdminTunnelSet:
 			{
 				AdminCommand command;

@@ -1802,6 +1802,9 @@ private:
 	std::vector<ServiceRow> m_Services;
 	std::vector<TunnelServiceRow> m_TunnelServices;
 	int m_ServiceSelection = 0, m_ServiceOffset = 0, m_ServiceTotal = 0;
+	std::vector<TunnelServiceRow> m_ServiceGroup;
+	std::string m_GroupAction, m_GroupResults;
+	size_t m_GroupPosition = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
 	bool m_TunnelPreview = false;
 	std::vector<std::string> m_TunnelChanges;
@@ -5534,6 +5537,29 @@ void App::DrawDestinations (int top, int height, int width)
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
+	if (!m_GroupAction.empty ())
+	{
+		auto title = m_GroupAction == "start" ? i2p::i18n::tr ("Start selected services")
+			: m_GroupAction == "stop" ? i2p::i18n::tr ("Stop selected services")
+			: i2p::i18n::tr ("Restart active services");
+		PutLine (row++, std::string (title) + "  " + std::to_string (m_GroupPosition + 1) + "/"
+			+ std::to_string (m_ServiceGroup.size ()), width, m_Theme.Attributes (ThemeRole::Primary));
+		const auto & item = m_ServiceGroup.at (m_GroupPosition);
+		for (const auto & line : WrapUtf8 (SanitizeText (item.name), width))
+			if (row < top + height) PutLine (row++, line, width);
+		PutLine (row++, item.kind + "  " + item.endpoint + "  " +
+			i2p::i18n::tr (item.running ? "running" : "stopped"), width);
+		if (!m_GroupResults.empty ())
+		{
+			const auto code = m_GroupResults.at (m_GroupPosition);
+			PutLine (row++, code == 'a' ? i2p::i18n::tr ("Applied")
+				: code == 'f' ? i2p::i18n::tr ("Failed") : i2p::i18n::tr ("Skipped"), width);
+		}
+		PutLine (row, m_GroupResults.empty () && m_GroupPosition + 1 == m_ServiceGroup.size ()
+			? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
+			: i2p::i18n::tr ("Up/Down browse, Esc close"), width);
+		return;
+	}
 	if (m_Prompt == PromptKind::ConfirmManaged || m_Prompt == PromptKind::ConfirmRetire)
 	{
 		const auto & f = m_Profile;
@@ -5561,7 +5587,9 @@ void App::DrawServices (int top, int height, int width)
 				: i2p::i18n::tr ("Up/Down browse, Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
 		return;
 	}
-	const std::string hint = std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload"));
+	const std::string hint = m_ServiceGroup.empty ()
+		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + i2p::i18n::tr ("b mark")
+		: std::to_string (m_ServiceGroup.size ()) + "  " + i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart");
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
 		+ std::to_string (m_ServiceTotal) + "  " + i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark");
@@ -5591,6 +5619,8 @@ void App::DrawServices (int top, int height, int width)
 			const bool selected = i == m_ServiceSelection;
 			std::string line = selected ? " > " : "   ";
 			if (!service.controllable) line[2] = '*';
+			else if (std::ranges::any_of (m_ServiceGroup,
+				[&] (const auto & item) { return item.ticket == service.ticket; })) line[2] = '+';
 			line += FitUtf8 (service.name, 25) + FitUtf8 (service.kind, 12)
 				+ FitUtf8 (i2p::i18n::tr (service.running ? "running" : "stopped"), 8) + FitUtf8 (service.endpoint, 26)
 				+ FitUtf8 (service.destination, 24);
@@ -7009,6 +7039,51 @@ void App::HandleKey (int key)
 		return;
 	}
 
+	if (m_Tab == Tab::Services && !m_GroupAction.empty ())
+	{
+		m_Dirty = true;
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (key != 27 && (height < 11 || width < 40))
+		{
+			SetStatus ("Terminal too small", true);
+			return;
+		}
+		if (key == 27)
+		{
+			m_GroupAction.clear ();
+			m_ServiceGroup.clear ();
+			m_GroupResults.clear ();
+		}
+		else if (key == terminal::KEY_DOWN && m_GroupPosition + 1 < m_ServiceGroup.size ()) ++m_GroupPosition;
+		else if (key == terminal::KEY_UP && m_GroupPosition) --m_GroupPosition;
+		else if (key == 'a' && m_GroupResults.empty () && m_GroupPosition + 1 == m_ServiceGroup.size ())
+		{
+			std::string command = "ADMIN TUNNEL-BATCH " + m_GroupAction + ":";
+			for (const auto & item : m_ServiceGroup)
+			{
+				if (command.back () != ':') command.push_back (',');
+				command += item.ticket;
+			}
+			std::string payload;
+			const bool delivered = Request (command, payload);
+			const auto result = MapValue (ParseFieldMap (payload), "batch");
+			m_NextRefresh = std::chrono::steady_clock::now ();
+			if (!delivered || result.size () != m_ServiceGroup.size () || result.find_first_not_of ("asf") != result.npos)
+			{
+				m_GroupAction.clear ();
+				m_ServiceGroup.clear ();
+				if (result == "accepted") SetStatus ("Batch pending. Refresh before retrying.", false);
+				else SetStatus ("Batch unavailable. Refresh before retrying.", true);
+			}
+			else
+			{
+				m_GroupResults = result;
+				m_GroupPosition = 0;
+			}
+		}
+		return;
+	}
 	if (m_Tab == Tab::Services && m_TunnelTicket > 0)
 	{
 		if (key == 27) m_TunnelTicket = 0;
@@ -7068,6 +7143,26 @@ void App::HandleKey (int key)
 		case terminal::KEY_END:
 			m_ServiceSelection = std::max (0, count - 1);
 			EnsureServiceSelectionVisible (page);
+			return;
+		case 'b':
+		{
+			const auto * item = SelectedTunnelService ();
+			if (!item || !item->controllable) return;
+			auto found = std::ranges::find (m_ServiceGroup, item->ticket, &TunnelServiceRow::ticket);
+			if (found != m_ServiceGroup.end ()) m_ServiceGroup.erase (found);
+			else if (m_ServiceGroup.size () < 16) m_ServiceGroup.push_back (*item);
+			else SetStatus ("Selection limit: 16", true);
+			m_Dirty = true;
+			return;
+		}
+		case 'B': m_ServiceGroup.clear (); m_Dirty = true; return;
+		case '+':
+		case '-':
+		case 'R':
+			if (m_ServiceGroup.empty ()) return;
+			m_GroupAction = key == '+' ? "start" : key == '-' ? "stop" : "restart";
+			m_GroupPosition = 0;
+			m_Dirty = true;
 			return;
 		case 's':
 		case 'S': BeginTunnelServicePrompt (true); return;

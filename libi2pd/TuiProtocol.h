@@ -14,6 +14,7 @@
 #ifndef TUI_PROTOCOL_H__
 #define TUI_PROTOCOL_H__
 
+#include <array>
 #include <charconv>
 #include <concepts>
 #include <cstdint>
@@ -190,6 +191,7 @@ namespace tui
 		AdminReloadTunnels,
 		TunnelInventory,
 		AdminTunnelSet,
+		AdminTunnelBatch,
 		AdminSaveTunnel,
 		AdminRetireTunnel,
 		TunnelProfile,
@@ -344,6 +346,35 @@ namespace tui
 	{
 		return text.size () == 32 && text.find_first_not_of ("0123456789abcdef") == text.npos;
 	}
+
+	/// Borrow a single bounded operand for immediate submission.
+	struct TunnelBatch
+	{
+		std::string_view action;
+		std::array<std::string_view, 16> tickets {};
+		size_t count = 0;
+
+		static std::optional<TunnelBatch> Parse (std::string_view input)
+		{
+			TunnelBatch result;
+			const auto colon = input.find (':');
+			if (colon == input.npos || input.size () > 535) return {};
+			result.action = input.substr (0, colon);
+			if (result.action != "start" && result.action != "stop" && result.action != "restart") return {};
+			input.remove_prefix (colon + 1);
+			for (;;)
+			{
+				const auto comma = input.find (',');
+				const auto ticket = input.substr (0, comma);
+				if (!TunnelTicket (ticket) || result.count == result.tickets.size ()) return {};
+				for (size_t i = 0; i < result.count; ++i)
+					if (result.tickets[i] == ticket) return {};
+				result.tickets[result.count++] = ticket;
+				if (comma == input.npos) return result;
+				input.remove_prefix (comma + 1);
+			}
+		}
+	};
 
 	/// Bounded profile lookup accepts a service label, never a path.
 	inline bool ManagedLabel (std::string_view name)
@@ -824,6 +855,13 @@ namespace tui
 						ErrorCode::BadArgument, "admin shutdown expects GRACEFUL, IMMEDIATE or CANCEL" });
 				request.shutdownMode = *mode;
 				request.type = RequestType::AdminShutdown;
+			}
+			else if (action == "TUNNEL-BATCH")
+			{
+				request.argument = detail::NextToken (rest);
+				if (!TunnelBatch::Parse (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel batch" });
+				request.type = RequestType::AdminTunnelBatch;
 			}
 			else if (action == "TUNNEL-SET")
 			{

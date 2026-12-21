@@ -198,6 +198,11 @@ an unselected late registration, duplicate submission and restart of
 a paused owner. A failed restart can leave that service stopped.
 Resolver shutdown should wake the retry wait before joining.
 
+For TUI batches, freeze the selected rows separately from refresh.
+Validate the action, ticket count, grammar and uniqueness both at
+ingress and before execution. Preserve outcome ordering across skips.
+An accepted batch is never a list of confirmed results.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

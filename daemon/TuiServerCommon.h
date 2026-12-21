@@ -40,6 +40,7 @@ namespace tui
 		ShutdownCancel,
 		ReloadTunnels,
 		SetTunnel,
+		BatchTunnels,
 		SaveTunnel,
 		RetireTunnel,
 		PreviewTunnels,
@@ -184,6 +185,10 @@ namespace tui
 	/// Return at most 16 rows with generation tickets. Only server
 	/// endpoints expose their own public address.
 	std::string TunnelInventoryPage (size_t offset);
+
+	/// Return ordered outcome bytes, "accepted" for an unresolved
+	/// submission or empty on refusal. Never retry automatically.
+	std::string SubmitTunnelBatch (std::string_view input);
 
 	/// Copy up to 16 public service names and closed change tokens.
 	/// A stale revision yields an empty page without retrying.

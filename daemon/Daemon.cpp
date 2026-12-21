@@ -72,6 +72,7 @@
 #include "TuiServer.h"
 #endif
 #include "TuiServerCommon.h"
+#include "TuiProtocol.h"
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 #include <filesystem>
 #include "privsep/WindowsSupervisor.h"
@@ -318,6 +319,23 @@ namespace util
 				else
 					SetAdminResultMessage (result, "graceful shutdown cancelled");
 				break;
+			case AdminCommandKind::BatchTunnels:
+			{
+				const auto batch = i2p::tui::TunnelBatch::Parse (
+					BoundedAdminText (command.destination, sizeof (command.destination)));
+				if (!batch)
+				{
+					result.code = AdminResultCode::Invalid;
+					break;
+				}
+				using Action = i2p::client::ClientContext::TunnelAction;
+				const auto outcomes = i2p::client::context.ApplyTunnelBatch (
+					{ batch->tickets.data (), batch->count },
+					batch->action == "start" ? Action::Start : batch->action == "stop" ? Action::Stop : Action::Restart);
+				if (outcomes.size () != batch->count) result.code = AdminResultCode::Failed;
+				else SetAdminResultMessage (result, outcomes.c_str ());
+				break;
+			}
 			case AdminCommandKind::SetTunnel:
 			{
 				const auto ticket = BoundedAdminText (command.name, sizeof (command.name));

@@ -129,6 +129,7 @@ I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-LIST <offset>
 I2PDTUI/1 ADMIN TUNNEL-SET start|stop <ticket>
+I2PDTUI/1 ADMIN TUNNEL-BATCH <mode>:<ticket>[,<ticket>...]
 I2PDTUI/1 TUNNEL-PROFILE <name>
 I2PDTUI/1 ADMIN TUNNEL-SAVE <record>
 I2PDTUI/1 ADMIN TUNNEL-RETIRE <record>
@@ -294,6 +295,17 @@ to open transfer controls. UDP control requires a dedicated destination.
 A ticket is 32 lowercase hexadecimal characters and changes on replacement
 or admitted action. A stale selection requires a new review. The previous
 name-based commands remain available to legacy clients for TCP and Streamr.
+
+Mark up to 16 services with `b`, clear with `B`, then use `+`, `-` or
+`R` for `start`, `stop` or `restart`. Review the selected names in order
+with the arrow keys. Press `a` on the last row to apply or Esc to cancel.
+The admin queue serializes the set with reload. Restart only acts on
+active services. Inspect each result with the arrow keys. The `batch`
+response gives one character per reviewed ticket in order. An `a`
+indicates application, `s` a stale or ineligible entry, and `f` a
+failure. A failed restart may leave its service stopped. If the wait
+expires, `accepted` indicates unresolved work. An empty value indicates
+no confirmed outcome. Refresh before retrying in either case.
 
 On Status press `H` to preview a tunnel reload. The Services view shows
 the proposed changes. Browse with Up/Down, close with Esc or press `a`

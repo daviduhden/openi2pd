@@ -499,6 +499,20 @@ static void TestAdminCommands ()
 	assert (retirement && retirement->type == RequestType::AdminRetireTunnel);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE site"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE ../site"));
+	{
+		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-BATCH ";
+		std::string group = prefix + "restart:";
+		for (char value : std::string_view ("0123456789abcdef"))
+		{
+			if (value != '0') group += ',';
+			group += std::string (32, value);
+		}
+		assert (ParseRequest (group));
+		assert (!ParseRequest (group + ",0123456789abcdef0123456789abcdef"));
+		assert (!ParseRequest (prefix + "start:" + std::string (32, '1') + "," + std::string (32, '1')));
+		assert (!ParseRequest (prefix + "stop:" + std::string (32, '1') + ","));
+		assert (!ParseRequest (prefix + "remove:" + std::string (32, '1')));
+	}
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-LIST 16"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-LIST 65536"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-LIST"));
