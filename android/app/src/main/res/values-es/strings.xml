@@ -10,6 +10,9 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="select_profile">Perfil · ausente / inaccesible / duplicado / rechazo / sin historial / tasa / espera / admitido</string>
+    <string name="select_tunnel">Salto · identidad / lista / veto / política / versión / congestión / enlace / diversidad</string>
+    <string name="select_transport">Transporte · sin conexión / no apto / ancho / cola / lento / cuota / subred / admitido</string>
     <string name="book_search">Buscar nombres</string>
     <string name="book_query">p privada, a todo, f suscripción, u desconocido + prefijo</string>
     <string name="private_binding">Privada · + nombre destino o - nombre</string>

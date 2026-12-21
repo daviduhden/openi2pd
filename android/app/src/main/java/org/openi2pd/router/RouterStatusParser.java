@@ -115,9 +115,11 @@ final class RouterStatusParser {
                 case 15, 16 -> "latency." + (i - 15);
                 case 17 -> "ssu2.closed";
                 case 18 -> "connectivity";
+                case 19, 20, 21 -> "selection." + (i - 19);
                 default -> i < 4 ? "queue." + i : "metric." + (i - 4);
             });
-            metrics.add(row != null && row.length() <= 168 && row.matches("[0-9/]+") ? row : "-");
+            String pattern = i >= 19 ? "[0-9]{1,20}(/[0-9]{1,20}){7}" : "[0-9/]+";
+            metrics.add(row != null && row.length() <= 168 && row.matches(pattern) ? row : "-");
         }
         return new RouterSnapshot(safeState, started, online, status, statusCode, routerError,
                 uptime, peers, routers, inbound, outbound, transit, reseeding, ntcp2, ssu2, inRate,

@@ -114,6 +114,9 @@ peer or add a hidden external checkout. The reference is for reading only.
   Inspecting counters must not invoke IsBad, load profiles, record
   router hashes or refresh cache residency. Exercise an absent
   profile before and after a runtime ban in the reuse fixture.
+  Keep the three eight-counter rows aligned with the translated
+  labels and Android snapshot indices 19 through 21. Check the
+  last row after a codec round trip and reject short rows.
 
 - For reachability, separate the age of an attempted PeerTest
   from the completed observation. Require msg 7 from the Charlie

@@ -43,6 +43,10 @@ public class RouterStatusParserTest {
         assertEquals("0/0/0/1/5/8", extra.metrics().get(16));
         assertEquals("1/2/3/4/5", extra.metrics().get(17));
         assertEquals("10/1", extra.metrics().get(18));
+        var choices = parse("selection.0=1/2/3/4/5/6/7/8\nselection.1=1/2\nselection.2=9/0/1/2/3/4/5/6");
+        assertEquals("1/2/3/4/5/6/7/8", choices.metrics().get(19));
+        assertEquals("-", choices.metrics().get(20));
+        assertEquals("9/0/1/2/3/4/5/6", choices.metrics().get(21));
     }
 
     @Test

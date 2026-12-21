@@ -10,6 +10,9 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="select_profile">Profile · absent / unreachable / duplicate / declined / unproven / ratio / timeout / accepted</string>
+    <string name="select_tunnel">Hop · identity / blocklist / ban / policy / version / congestion / link / diversity</string>
+    <string name="select_transport">Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted</string>
     <string name="book_search">Search names</string>
     <string name="book_query">p private, a all, f feed, u unknown + prefix</string>
     <string name="private_binding">Private · + name destination or - name</string>

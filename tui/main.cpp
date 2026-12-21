@@ -5620,6 +5620,17 @@ void App::DrawStatus (int top, int height, int width)
 		put (std::string (i2p::i18n::tr ("Dispatch · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.0"));
 		put (std::string (i2p::i18n::tr ("RouterInfo save · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.1"));
 		put (std::string (i2p::i18n::tr ("Late closes · kept / replies / confirmed / refused / expired")) + " " + Field ("ssu2.closed"));
+		auto decisions = [&] (std::string_view title, std::string_view values)
+		{
+			const auto labels = Split (title, '/');
+			const auto counts = Split (values, '/');
+			if (labels.size () != 8 || counts.size () != 8) return;
+			for (size_t i = 0; i < counts.size (); ++i)
+				put (std::string (labels[i]) + "  " + std::string (counts[i]));
+		};
+		decisions (i2p::i18n::tr ("Profile · absent / unreachable / duplicate / declined / unproven / ratio / timeout / accepted"), Field ("selection.0"));
+		decisions (i2p::i18n::tr ("Hop · identity / blocklist / ban / policy / version / congestion / link / diversity"), Field ("selection.1"));
+		decisions (i2p::i18n::tr ("Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted"), Field ("selection.2"));
 		m_Scroll = std::clamp (m_Scroll, 0, std::max (0, static_cast<int> (lines.size ()) - std::max (1, top + height - row)));
 		for (size_t i = static_cast<size_t> (m_Scroll); i < lines.size () && row < top + height; ++i)
 			PutLine (row++, lines[i], width);

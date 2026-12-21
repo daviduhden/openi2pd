@@ -28,10 +28,12 @@ public final class RouterControlCodecTest {
                 10, 11, 12, 13, 14, 15, 16, List.of(new AddressInfo("NTCP2", "host", 9, true)),
                 new ServiceStates(true, false, true, true, false), 17, "text", "result",
                 List.of("one", "two", "three"), List.of("1", "2", "3", "4", "5",
-                        "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "6/7"), 8, "CPDAM+CPDAM+", 9, 2, true,
+                        "6", "7", "8", "9", "10", "11", "12", "13", "14", "15", "16", "17", "18", "6/7",
+                        "1/2/3/4/5/6/7/8", "2/3/4/5/6/7/8/9", "3/4/5/6/7/8/9/0"), 8, "CPDAM+CPDAM+", 9, 2, true,
                 "event", "42/7");
         assertEquals(RouterSnapshot.METRIC_ROWS, value.metrics().size());
         assertEquals("6/7", value.metrics().get(18));
+        assertEquals("3/4/5/6/7/8/9/0", value.metrics().get(21));
         byte[] bytes = RouterControlCodec.snapshot(value);
         assertEquals(value, RouterControlCodec.snapshot(bytes));
         assertThrows(IOException.class, () -> RouterControlCodec.snapshot(

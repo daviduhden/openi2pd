@@ -221,6 +221,11 @@ public class StatisticsFragment extends Fragment {
                 if (labels[i] != 0) rows.append(getString(labels[i])).append('\n');
                 rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');
             }
+            int[] selection = {R.string.select_profile, R.string.select_tunnel, R.string.select_transport};
+            for (int i = 0; i < selection.length; ++i) {
+                rows.append(getString(selection[i])).append('\n');
+                rows.append(snapshot.metrics().get(19 + i)).append('\n');
+            }
         }
         if (hasData && period != 0) {
             int[] delayLabels = {R.string.delay_rtt, R.string.delay_db, R.string.delay_tunnels};
