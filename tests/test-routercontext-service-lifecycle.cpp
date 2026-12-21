@@ -11,17 +11,86 @@
  */
 
 #include <atomic>
+#include <cassert>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <memory>
 #include <thread>
 
+#include "I2NPProtocol.h"
 #include "RouterContext.h"
+#include "Transports.h"
+
+namespace i2p
+{
+struct RouterPublicationTestAccess
+{
+	static void CheckResend ()
+	{
+		// Drive the router executor on this thread. Stay offline so a
+		// valid retry schedules its timer without a network or identity.
+		transport::transports.SetOnline (false);
+		RouterContext router;
+		router.m_LastUpdateTime.store (UINT64_MAX / 2);
+		auto install = [&]
+		{
+			auto run = std::make_shared<RouterContext::RouterService> ();
+			router.m_Service.Store (run);
+			router.m_PublishTimer = std::make_unique<boost::asio::steady_timer> (run->GetService ());
+			router.Publish ();
+			return run;
+		};
+		auto run = install ();
+		const auto first = router.m_PublishAttempt;
+		assert (first && !first->replyToken);
+		auto zero = CreateDeliveryStatusMsg (1);
+		std::memset (zero->GetPayload () + DELIVERY_STATUS_MSGID_OFFSET, 0, 4);
+		router.PostDeliveryStatusMessage (zero);
+		assert (router.m_PublishAttempt == first);
+
+		// A posted drop and a ready timeout lose authority even
+		// when the next publication happens to reuse the wire token.
+		first->replyToken = 73;
+		auto dropped = router.MakePublishDrop ();
+		dropped ();
+		router.PostDeliveryStatusMessage (CreateDeliveryStatusMsg (73));
+		assert (!router.m_PublishAttempt);
+		router.Publish ();
+		const auto second = router.m_PublishAttempt;
+		second->replyToken = 73;
+		assert (run->GetService ().poll () >= 1);
+		RouterContext::RetryPublish (first);
+		assert (router.m_PublishAttempt == second);
+
+		auto retry = router.MakePublishDrop ();
+		retry ();
+		retry ();
+		assert (run->GetService ().poll_one () == 1);
+		const auto third = router.m_PublishAttempt;
+		assert (third && third != second && !third->replyToken);
+		assert (run->GetService ().poll () >= 1);
+		assert (router.m_PublishAttempt == third);
+
+		auto retired = router.MakePublishDrop ();
+		router.Stop ();
+		assert (!router.m_PublishAttempt);
+		auto next = install ();
+		const auto fourth = router.m_PublishAttempt;
+		retired ();
+		run->GetService ().poll ();
+		assert (!next->GetService ().poll ());
+		assert (router.m_PublishAttempt == fourth);
+		router.Stop ();
+	}
+};
+}
 
 int main ()
 {
+	i2p::RouterPublicationTestAccess::CheckResend ();
 	i2p::RouterContext router;
 	std::atomic<bool> stop { false };
 	std::atomic<bool> finished { false };

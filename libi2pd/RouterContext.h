@@ -18,6 +18,7 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <functional>
 #include <future>
 #include <string>
 #include <optional>
@@ -305,9 +306,18 @@ private:
 	void HandleInitialPublishTimer (const boost::system::error_code & ecode);
 	void SchedulePublish ();
 	void HandlePublishTimer (const boost::system::error_code & ecode);
+	friend struct RouterPublicationTestAccess;
+	// Only the router executor locks a weak attempt. Stop joins it
+	// before releasing the owning reference and the timers.
+	struct PublishAttempt
+	{
+		RouterContext & owner;
+		uint32_t replyToken = 0;
+	};
+	std::function<void ()> MakePublishDrop () const;
+	static void RetryPublish (const std::weak_ptr<PublishAttempt> & attempt);
 	uint64_t Publish (); // return actual publish confirmation timeout in milliseconds
 	void SchedulePublishResend (uint64_t publishConfirmationTimeout);
-	void HandlePublishResendTimer (const boost::system::error_code & ecode);
 	void ScheduleCongestionUpdate ();
 	void HandleCongestionUpdateTimer (const boost::system::error_code & ecode);
 	void UpdateCongestion ();
@@ -347,7 +357,7 @@ private:
 	mutable i2p::util::AtomicSharedPtr<RouterService> m_Service;
 	std::unique_ptr<boost::asio::steady_timer> m_PublishTimer, m_CongestionUpdateTimer, m_CleanupTimer;
 	std::unordered_set<i2p::data::IdentHash> m_PublishExcluded;
-	uint32_t m_PublishReplyToken;
+	std::shared_ptr<PublishAttempt> m_PublishAttempt;
 	std::atomic<bool> m_IsHiddenMode; // not publish
 	// Guards m_RouterInfo, its m_Properties map and every Address
 	// reachable through it, including the signed-buffer rebuild. Helpers

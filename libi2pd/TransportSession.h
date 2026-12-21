@@ -198,7 +198,9 @@ namespace transport
 		virtual uint32_t GetRelayTag () const { return 0; };
 		virtual void SendLocalRouterInfo (bool /* update */ = false)
 		{
-			std::list<std::shared_ptr<I2NPMessage>> msgs { CreateDatabaseStoreMsg () };
+			auto message = CreateDatabaseStoreMsg ();
+			if (!message) return;
+			std::list<std::shared_ptr<I2NPMessage>> msgs { message };
 			SendI2NPMessages (msgs);
 		};
 		virtual void SendI2NPMessages (std::list<std::shared_ptr<I2NPMessage>> & msgs) = 0;

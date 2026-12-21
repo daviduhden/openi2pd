@@ -167,7 +167,6 @@ RouterContext::RouterContext ()
 	, m_Testing (false)
 	, m_TestingV6 (false)
 	, m_NetID (I2PD_NET_ID)
-	, m_PublishReplyToken (0)
 	, m_IsHiddenMode (false)
 {
 	// Router/session teardown must precede shared profile destruction.
@@ -302,6 +301,8 @@ void RouterContext::Stop ()
 	// joins the router thread. Cancel the timers only afterwards, when no
 	// handler can be using them concurrently.
 	service->Stop ();
+	m_PublishAttempt.reset ();
+	m_PublishExcluded.clear ();
 	if (m_PublishTimer) m_PublishTimer->cancel ();
 	if (m_CongestionUpdateTimer) m_CongestionUpdateTimer->cancel ();
 	if (m_CleanupTimer) m_CleanupTimer->cancel ();
@@ -1963,11 +1964,12 @@ void RouterContext::PostDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg)
 				badDeliveryStatus.GetCount (), " such messages)");
 		return;
 	}
-	if (m_PublishReplyToken == bufbe32toh (msg->GetPayload () + DELIVERY_STATUS_MSGID_OFFSET))
+	const auto token = bufbe32toh (msg->GetPayload () + DELIVERY_STATUS_MSGID_OFFSET);
+	if (token && m_PublishAttempt && m_PublishAttempt->replyToken == token)
 	{
-		LogPrint (eLogInfo, "Router: Publishing confirmed. reply token=", m_PublishReplyToken);
+		LogPrint (eLogInfo, "Router: Publishing confirmed");
 		m_PublishExcluded.clear ();
-		m_PublishReplyToken = 0;
+		m_PublishAttempt.reset ();
 		SchedulePublish ();
 	}
 	else
@@ -2119,7 +2121,7 @@ void RouterContext::HandlePublishTimer (const boost::system::error_code & ecode)
 		if (!m_IsHiddenMode.load (std::memory_order_relaxed) && !IsLimitedConnectivity ())
 		{
 			m_PublishExcluded.clear ();
-			m_PublishReplyToken = 0;
+			m_PublishAttempt.reset ();
 			if (IsFloodfill ())
 			{
 				UpdateStats (); // for floodfill
@@ -2134,6 +2136,8 @@ void RouterContext::HandlePublishTimer (const boost::system::error_code & ecode)
 
 uint64_t RouterContext::Publish ()
 {
+	// Even an offline retry supersedes any previous confirmation.
+	m_PublishAttempt = std::make_shared<PublishAttempt> (PublishAttempt { *this });
 	if (!i2p::transport::transports.IsOnline ()) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 	if (m_PublishExcluded.size () > ROUTER_INFO_MAX_PUBLISH_EXCLUDED_FLOODFILLS)
 	{
@@ -2147,17 +2151,10 @@ uint64_t RouterContext::Publish ()
 	auto floodfill = i2p::data::netdb.GetClosestFloodfill (i2p::context.GetIdentHash (), m_PublishExcluded);
 	if (floodfill)
 	{
-		uint32_t replyToken;
-		i2p::crypto::FillRandomBytes (std::span { reinterpret_cast<uint8_t *> (&replyToken), sizeof (replyToken) });
+		// Zero omits the reply instructions from a DatabaseStore.
+		const uint32_t replyToken = 1U + i2p::crypto::RandomBelow (UINT32_MAX);
 		LogPrint (eLogInfo, "Router: Publishing our RouterInfo to ",
 			i2p::data::GetIdentHashAbbreviation (floodfill->GetIdentHash ()));
-		auto onDrop = [this] ()
-		{
-			auto service = m_Service.Load (std::memory_order_acquire);
-			if (service)
-				boost::asio::post (
-					service->GetService (), [this] () { HandlePublishResendTimer (boost::system::error_code ()); });
-		};
 		if (i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()) || // already connected
 			(floodfill->IsReachableFrom (i2p::context.GetRouterInfo ()) && // are we able to connect
 				!IsLimitedConnectivity () && // and not limited connectivity
@@ -2165,7 +2162,8 @@ uint64_t RouterContext::Publish ()
 		{
 			// send directly
 			auto msg = CreateDatabaseStoreMsg (i2p::context.GetSharedRouterInfo (), replyToken);
-			msg->onDrop = onDrop;
+			if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
+			msg->onDrop = MakePublishDrop ();
 			i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), msg);
 		}
 		else
@@ -2182,10 +2180,12 @@ uint64_t RouterContext::Publish ()
 			{
 				// encrypt for floodfill
 				auto msg = CreateDatabaseStoreMsg (i2p::context.GetSharedRouterInfo (), replyToken, inbound);
-				msg->onDrop = onDrop;
-				outbound->SendTunnelDataMsgTo (floodfill->GetIdentHash (), 0,
-					i2p::garlic::WrapECIESX25519MessageForRouter (
-						msg, floodfill->GetIdentity ()->GetEncryptionPublicKey ()));
+				if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
+				msg = i2p::garlic::WrapECIESX25519MessageForRouter (
+					std::move (msg), floodfill->GetIdentity ()->GetEncryptionPublicKey ());
+				if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
+				msg->onDrop = MakePublishDrop ();
+				outbound->SendTunnelDataMsgTo (floodfill->GetIdentHash (), 0, msg);
 				publishConfirmationTimeout += inbound->LatencyIsKnown ()
 					? (uint64_t)(inbound->GetMeanLatency ()) / 1000LL
 					: inbound->GetNumHops () * (uint64_t)(i2p::tunnel::HIGH_LATENCY_PER_HOP) / 1000LL;
@@ -2198,10 +2198,11 @@ uint64_t RouterContext::Publish ()
 				publishConfirmationTimeout = ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 				LogPrint (eLogWarning, "Router: Can't publish our RouterInfo. No tunnels. Try again in ",
 					publishConfirmationTimeout, " milliseconds");
+				return publishConfirmationTimeout;
 			}
 		}
 		m_PublishExcluded.insert (floodfill->GetIdentHash ());
-		m_PublishReplyToken = replyToken;
+		m_PublishAttempt->replyToken = replyToken;
 	}
 	else
 	{
@@ -2211,25 +2212,44 @@ uint64_t RouterContext::Publish ()
 	return publishConfirmationTimeout;
 }
 
+std::function<void ()> RouterContext::MakePublishDrop () const
+{
+	// A transport can return a drop after confirmation or restart.
+	// Never look up a successor executor from a transport thread.
+	const std::weak_ptr<RouterService> service = m_Service.Load (std::memory_order_acquire);
+	const std::weak_ptr<PublishAttempt> attempt = m_PublishAttempt;
+	return [service, attempt]
+	{
+		if (auto run = service.lock (); run && !attempt.expired ())
+			boost::asio::post (run->GetService (), [attempt] { RetryPublish (attempt); });
+	};
+}
+
 void RouterContext::SchedulePublishResend (uint64_t publishConfirmationTimeout)
 {
 	if (m_PublishTimer)
 	{
 		m_PublishTimer->cancel ();
 		m_PublishTimer->expires_after (std::chrono::milliseconds (publishConfirmationTimeout));
-		m_PublishTimer->async_wait (std::bind (&RouterContext::HandlePublishResendTimer, this, std::placeholders::_1));
+		const std::weak_ptr<PublishAttempt> attempt = m_PublishAttempt;
+		m_PublishTimer->async_wait ([attempt] (const boost::system::error_code & error)
+		{
+			if (!error) RetryPublish (attempt);
+		});
 	}
 	else
 		LogPrint (eLogError, "Router: Publish timer is NULL");
 }
 
-void RouterContext::HandlePublishResendTimer (const boost::system::error_code & ecode)
+void RouterContext::RetryPublish (const std::weak_ptr<PublishAttempt> & attempt)
 {
-	if (ecode != boost::asio::error::operation_aborted)
-	{
-		i2p::context.UpdateTimestamp (i2p::util::GetSecondsSinceEpoch ());
-		SchedulePublishResend (Publish ());
-	}
+	const auto current = attempt.lock ();
+	if (!current) return;
+	auto & owner = current->owner;
+	if (owner.m_PublishAttempt != current || !owner.m_Service.Load ()) return;
+	owner.m_PublishAttempt.reset ();
+	owner.UpdateTimestamp (i2p::util::GetSecondsSinceEpoch ());
+	owner.SchedulePublishResend (owner.Publish ());
 }
 
 void RouterContext::ScheduleCongestionUpdate ()

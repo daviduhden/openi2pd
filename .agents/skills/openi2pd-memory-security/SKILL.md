@@ -117,6 +117,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   messages outside the peer lock. Cover both ends in
   `test-netdb-dsrm-correlation` and `test-transports-prestart-send`.
 
+- RouterInfo publication retries share a weak per-attempt owner.
+  Bind drops to the original executor and check attempt identity
+  inside that executor, including for ready timers after cancellation.
+  Zero means no DatabaseStore acknowledgement. Check failed creation
+  and encryption before enabling a nonzero confirmation token.
+  Use `test-routercontext-service-lifecycle` to exercise a queued drop
+  across confirmation, token reuse and service replacement.
+
 - For inbound short tunnel builds, require a garlic envelope whenever
   the carrier endpoint differs from the intended gateway. Exercise
   wrapper refusal and the same-endpoint exception independently.
