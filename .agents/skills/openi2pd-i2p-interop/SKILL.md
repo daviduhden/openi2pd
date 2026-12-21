@@ -158,6 +158,10 @@ peer or add a hidden external checkout. The reference is for reading only.
   recheck bounded snapshot keys on the request service and require
   exploratory tunnels. Extend `test-netdb-router-admission` with both
   a signed transport and a storage-only control for age changes.
+  For `test-reseed-outdated-bundle`, compare the exact cached owners
+  through friend access to `FindStoredRouter` before and after each
+  import. Public `FindRouter` must still reject those expired records
+  and return the fresh control.
 
 - Count nonzero-hop builds through the two pending maps under one
   lock. Keep the owner receiving the capacity charge separate from

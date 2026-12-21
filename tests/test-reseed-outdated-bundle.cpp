@@ -43,6 +43,13 @@ struct NetDbLifecycleTestAccess
 		std::lock_guard<std::mutex> lock (database.m_RouterInfosMutex);
 		database.m_RouterInfos.emplace (router->GetIdentHash (), router);
 	}
+	// Lookup eligibility expires independently of cache membership.
+	static void AssertRetainedButExpired (const NetDb & database, const std::shared_ptr<RouterInfo> & router)
+	{
+		const auto & ident = router->GetIdentHash ();
+		assert (database.FindStoredRouter (ident) == router);
+		assert (!database.FindRouter (ident));
+	}
 	static void ClearRouterInfos (NetDb & database)
 	{
 		std::lock_guard<std::mutex> lock (database.m_RouterInfosMutex);
@@ -118,7 +125,7 @@ std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, uint64_t publish
 	buffer.insert (buffer.end (), body.begin (), body.end ());
 
 	std::vector<uint8_t> signature (identity->GetSignatureLen ());
-	keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ());
+	assert (keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ()));
 	buffer.insert (buffer.end (), signature.begin (), signature.end ());
 	return buffer;
 }
@@ -201,6 +208,8 @@ int main ()
 	Access::InsertRouterInfo (database, cachedRouterA);
 	Access::InsertRouterInfo (database, cachedRouterB);
 	assert (database.GetNumRouters () == 2);
+	Access::AssertRetainedButExpired (database, cachedRouterA);
+	Access::AssertRetainedButExpired (database, cachedRouterB);
 
 	// The bundle carries two outdated entries and one fresh entry.
 	auto staleKeysA = CreateKeys ();
@@ -225,8 +234,8 @@ int main ()
 	assert (mixed.error.empty ());
 	// No reset: both cached peers survive next to the imported entry.
 	assert (database.GetNumRouters () == 3);
-	assert (database.FindRouter (cachedKeysA.GetPublic ()->GetIdentHash ()));
-	assert (database.FindRouter (cachedKeysB.GetPublic ()->GetIdentHash ()));
+	Access::AssertRetainedButExpired (database, cachedRouterA);
+	Access::AssertRetainedButExpired (database, cachedRouterB);
 	assert (database.FindRouter (freshKeys.GetPublic ()->GetIdentHash ()));
 
 	// A bundle that only carries outdated entries reports the reason and
@@ -237,8 +246,8 @@ int main ()
 	assert (staleOnly.skippedStale == 2);
 	assert (staleOnly.error == "stale bundle");
 	assert (database.GetNumRouters () == 3);
-	assert (database.FindRouter (cachedKeysA.GetPublic ()->GetIdentHash ()));
-	assert (database.FindRouter (cachedKeysB.GetPublic ()->GetIdentHash ()));
+	Access::AssertRetainedButExpired (database, cachedRouterA);
+	Access::AssertRetainedButExpired (database, cachedRouterB);
 
 	// The injected target was used; the process netDb was never populated.
 	assert (i2p::data::netdb.GetNumRouters () == 0);

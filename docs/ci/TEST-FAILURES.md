@@ -2250,3 +2250,15 @@ failed on octal expressions, RNG handle lifetime, argument unpacking and
 an ambiguous verifier name. Keep one exact-length read per account,
 close before writing, and assert distinct credentials without TAP data.
 The correction is pending manual validation.
+
+### TF-38B7-01 — Cache retention and lookup eligibility
+
+[50699944424](https://github.com/daviduhden/openi2pd/actions/runs/50699944424),
+38b7383039825b9db541ddd8aa1e8dcdfed5e748, OpenBSD 8.0 job 156446249733.
+The openbsd-ctest XML reports test-reseed-outdated-bundle.cpp:228.
+Two 294-hour records were skipped and one current record imported.
+The test expected a stale cached peer to be eligible for use. The
+PROP-009 lookup policy separates retention from selection. Check
+stored owner equality and public lookup refusal before and after the
+imports, plus successful lookup for the fresh control. Both credential
+steps passed separately. Pending new manual execution.
