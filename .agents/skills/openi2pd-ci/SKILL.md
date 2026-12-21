@@ -257,6 +257,12 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+- The Linux interop job must validate the external Java commit before
+  compiling the ephemeral test endpoint. Keep annotation processing
+  off and class output outside the checkout. The CTest deadline owns
+  blocked pipe reads. Publish only verdicts, never the temporary Java
+  profile, keys or transcript bytes.
+
 - For generated signed fixtures, check signer success and the complete
   envelope extent before changing the signature. Locate the field by
   its actual width and witness the changed byte. GCC 16 can reject an

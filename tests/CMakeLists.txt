@@ -801,6 +801,30 @@ endif()
 # separate read-only external checkouts. Do not apply old source-line
 # citations to a newer release merely by changing its reference pin.
 set(I2PD_INTEROP_REFERENCE "" CACHE PATH "Read-only I2P Java 2.14.1 comparison checkout")
+option(I2PD_INTEROP_HYBRID "Run the manual Linux Java Noise exchange" OFF)
+if(I2PD_INTEROP_HYBRID)
+  if(NOT I2PD_INTEROP_REFERENCE OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
+    message(FATAL_ERROR "Hybrid exchange requires Linux and the external Java reference")
+  endif()
+  find_package(Java 17 REQUIRED COMPONENTS Runtime Development)
+  set(peer_classes "${CMAKE_CURRENT_BINARY_DIR}/hybrid-classes")
+  set(peer_source "${CMAKE_CURRENT_SOURCE_DIR}/interop/HybridExchange.java")
+  set(java_paths "${I2PD_INTEROP_REFERENCE}/core/java/src:${I2PD_INTEROP_REFERENCE}/router/java/src")
+  add_custom_target(hybrid-java
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${peer_classes}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" -proc:none -encoding UTF-8
+      -sourcepath "${java_paths}" -d "${peer_classes}" "${peer_source}"
+    VERBATIM)
+  add_executable(hybrid-peer interop/hybrid-peer.cpp)
+  target_compile_features(hybrid-peer PRIVATE cxx_std_23)
+  target_link_libraries(hybrid-peer PRIVATE libi2pd libi2pdlang i2pd_warnings)
+  add_dependencies(hybrid-peer hybrid-java)
+  add_test(NAME interop-hybrid
+    COMMAND "${Java_JAVA_EXECUTABLE}" "-Di2p.dir.config=${CMAKE_CURRENT_BINARY_DIR}/java-profile"
+      -cp "${peer_classes}" HybridExchange "$<TARGET_FILE:hybrid-peer>")
+  set_tests_properties(interop-hybrid PROPERTIES LABELS "interop;security" TIMEOUT 120
+    DEPENDS interop-reference)
+endif()
 if(I2PD_INTEROP_REFERENCE)
   add_test(NAME interop-reference
     COMMAND "${CMAKE_CURRENT_SOURCE_DIR}/interop/check-reference.sh")

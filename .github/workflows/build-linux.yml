@@ -207,7 +207,7 @@ jobs:
   interop:
     name: I2P Java interoperability
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    timeout-minutes: 45
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
@@ -242,3 +242,26 @@ jobs:
           I2P_JAVA_FIXTURE_REFERENCE: ${{ runner.temp }}/i2p-java-fixtures
         run: |
           perl tests/interop/check-vectors.pl --require-reference
+      - name: Install native interop toolchain
+        uses: ./.github/actions/brew-toolchain
+      - name: Authenticate hybrid Noise traffic in both directions
+        run: |
+          set -euo pipefail
+          java -version
+          javac -version
+          cmake -S build -B build-interop -G Ninja \
+            -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DI2PD_INTEROP_REFERENCE="$RUNNER_TEMP/i2p-java" \
+            -DI2PD_INTEROP_HYBRID=ON -DI2PD_OPENSSL_EXPECT=OpenSSL
+          cmake --build build-interop --target hybrid-peer --parallel 2
+          ctest --test-dir build-interop -j 1 -V -R '^interop-(reference|hybrid)$' \
+            --no-tests=error --output-junit "$PWD/interop-ctest.xml"
+      - name: Upload interop verdicts
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: hybrid-verdicts
+          path: interop-ctest.xml
+          if-no-files-found: warn
+          retention-days: 7

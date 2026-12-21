@@ -13,6 +13,10 @@ not a claim of compatibility.
 
 - Product: I2P Java
 - Current target: `i2p-2.14.1`
+- For PROP-302 run the Java peer only in the manual Linux lane.
+  Keep the class output outside the checkout. Require both split
+  directions for each pattern and initiator. Transport framing,
+  retransmits and ratchet delivery require separate evidence.
 - For destination fixtures distinguish Java stream serialization from
   the fixed-slot array overload. Compare consumed bytes, signed padding
   and the following field independently in `test-protocol-bounds`.

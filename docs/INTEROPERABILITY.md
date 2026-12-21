@@ -25,6 +25,18 @@ A capability probe alone gives no peer-exchange evidence. For PROP-001
 compare I2CP status bytes, and for PROP-201 inspect both the outgoing DHT
 announcement and the local rendezvous entry.
 
+### PROP-302 hybrid Noise differential
+
+The manual Linux job pairs upstream `HandshakeState` with a C++ test
+driver over native Noise, X25519, ML-KEM and AEAD APIs. Both sides
+initiate in separate cases. NTCP2 XK covers ranks 512, 768 and 1024
+with zero and maximum transcript padding. SSU2 XK covers 512 and 768.
+Ratchet IK covers all three ranks. Both split keys must authenticate
+traffic independently. Only the test target needs the external JDK.
+The adapter supplies fixed marker payloads. Transport headers, MTU,
+loss, retransmission, actual ratchet NSR payloads and providers outside
+the selected Linux lane remain pending. No live peer result is implied.
+
 ## 2026-11-14 request and proxy continuation
 
 The local BitTorrent increment follows BEP 3 CANCEL framing and BEP 6 exact
@@ -48,7 +60,7 @@ Current comparison target and historical audit provenance:
 | Pin verification | External checkout and annotated tag checked against the approved audit. Peer differentials remain pending. |
 | Historical audited tag | `i2p-2.13.0` |
 | Historical audited commit | `9134f808337b401e8e53c73734c81fab04280c9d` |
-| Reference use | External read-only sources; not bundled or built |
+| Reference use | External read-only sources. Only the manual interop test compiles Java into a separate build directory. |
 | Harness recheck | 2026-10-20: previous 26 cases re-reviewed statically; the new parity regressions are prepared; the pinned checkout and differential runner were not executed |
 
 The matrices, Java method references and findings below record historical

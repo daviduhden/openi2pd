@@ -154,6 +154,10 @@ the component-install lane checks every tool binary, `i2pdctl` and
   Both checkouts are temporary and external to the source tree. Neither
   reference verification nor historical fixture checks establish 2.14.1
   interoperability. The job never contacts a live I2P peer or publishes.
+  The opt-in CMake target `hybrid-peer` compiles the Java endpoint
+  outside the checkout. CTest `interop-hybrid` uses anonymous pipes
+  for 22 exchanges and uploads only the verdict XML. This target
+  requires ML-KEM on the selected Linux OpenSSL provider.
 - The sanitizer matrix builds ASan+UBSan, UBSan-only and TSan configurations
   separately and runs the full CTest suite serially with 300 s per-test
   budgets. Sanitizer failures are not suppressed.

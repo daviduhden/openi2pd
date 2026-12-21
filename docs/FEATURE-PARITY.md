@@ -160,7 +160,7 @@ of new protocol parity or a full Java 2.14.1 audit. See the complete
 | Tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
 | Pin verification | External checkout and annotated tag checked against the approved audit. Peer differentials remain pending. |
 | Historical audit baseline | `i2p-2.13.0`, commit `9134f808337b401e8e53c73734c81fab04280c9d` |
-| Reference use | Read-only external clone; no Java source is vendored, built or shipped |
+| Reference use | Read-only external clone. Java compilation is confined to the manual test harness, outside the reference tree. |
 | Historical audited C++ tree | `bce8771b` plus the parity increment recorded at that audit |
 
 Older matrices and findings retain their historical Java 2.13.0 evidence.
