@@ -11,9 +11,9 @@ COMMENT = client for the I2P anonymous network
 
 GH_ACCOUNT = daviduhden
 GH_PROJECT = openi2pd
-GH_TAGNAME = 2.61.0
-DISTNAME = openi2pd-${GH_TAGNAME}
-PKGNAME = i2pd-${GH_TAGNAME}
+GH_TAGNAME = v4.0.0
+DISTNAME = openi2pd-${GH_TAGNAME:S/^v//}
+PKGNAME = i2pd-${GH_TAGNAME:S/^v//}
 
 CATEGORIES = net
 HOMEPAGE = https://github.com/daviduhden/openi2pd

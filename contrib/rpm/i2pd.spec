@@ -9,8 +9,8 @@
 #
 
 Name:          i2pd
-Version:       2.61.0
-Release:       2%{?dist}
+Version:       4.0.0
+Release:       1%{?dist}
 %global _cmake_generator Ninja
 
 Summary:       C++ daemon for accessing the I2P network
@@ -18,7 +18,7 @@ Conflicts:     i2pd-git
 
 License:       BSD-3-Clause
 URL:           https://github.com/daviduhden/openi2pd
-Source0:       https://github.com/daviduhden/openi2pd/archive/%{version}/%name-%version.tar.gz
+Source0:       https://github.com/daviduhden/openi2pd/archive/refs/tags/v%{version}.tar.gz#/openi2pd-%{version}.tar.gz
 
 Provides: group(i2pd) = %{version}-%{release}
 Provides:  user(i2pd) = %{version}-%{release}

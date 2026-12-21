@@ -106,6 +106,13 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Compare the header triple with the leading Debian entry, RPM sources,
+OpenBSD GH_TAGNAME and Windows product resources. Exercise an upgrade
+across the original Tui package split without changing its historical
+threshold. Verify each candidate archive against SHA256SUMS after
+downloading it.
+
 For Android QR library upgrades, match the ZXing Core Gradle version
 to both NOTICE entries and compare the tagged upstream LICENSE with
 the APK asset. For AndroidX AARs check the manifest minimum API and

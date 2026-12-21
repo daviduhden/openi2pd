@@ -7,10 +7,11 @@
 # and versioned by the current Git hash.
 #
 
-%define git_hash %(git rev-parse HEAD | cut -c -7)
+# Pass the reviewed full main SHA to both spectool and rpmbuild.
+%{!?git_hash:%{error:Define git_hash with the full source commit}}
 
 Name:          i2pd-git
-Version:       2.61.0
+Version:       4.0.0
 Release:       git%{git_hash}%{?dist}
 %global _cmake_generator Ninja
 
@@ -19,7 +20,7 @@ Conflicts:     i2pd
 
 License:       BSD-3-Clause
 URL:           https://github.com/daviduhden/openi2pd
-Source0:       https://github.com/daviduhden/openi2pd/archive/main/openi2pd-main.tar.gz
+Source0:       https://github.com/daviduhden/openi2pd/archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz
 
 Provides: group(i2pd) = %{version}-%{release}
 Provides:  user(i2pd) = %{version}-%{release}
@@ -56,7 +57,7 @@ C++ implementation of I2P.
 
 
 %prep
-%setup -q -n openi2pd-main
+%setup -q -n openi2pd-%{git_hash}
 
 
 %build
@@ -92,41 +93,41 @@ chrpath -d i2pd
 %{__install} -D -m 755 tools/vain %{buildroot}%{_bindir}/vain
 %{__install} -D -m 755 tools/verifyhost %{buildroot}%{_bindir}/verifyhost
 %{__install} -D -m 755 tools/x25519 %{buildroot}%{_bindir}/x25519
-%{__install} -D -m 755 %{_builddir}/openi2pd-main/tools/scripts/i2pdctl %{buildroot}%{_bindir}/i2pdctl
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/tools/LICENSE %{buildroot}%{_docdir}/i2pd/LICENSE.i2pd-tools
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/tools/README.md %{buildroot}%{_docdir}/i2pd/README.i2pd-tools
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/openi2pd.desktop %{buildroot}%{_datadir}/applications/openi2pd.desktop
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/assets/branding/symbol.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/artwork/openi2pd-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/openi2pd.png
+%{__install} -D -m 755 %{_builddir}/openi2pd-%{git_hash}/tools/scripts/i2pdctl %{buildroot}%{_bindir}/i2pdctl
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/tools/LICENSE %{buildroot}%{_docdir}/i2pd/LICENSE.i2pd-tools
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/tools/README.md %{buildroot}%{_docdir}/i2pd/README.i2pd-tools
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/openi2pd.desktop %{buildroot}%{_datadir}/applications/openi2pd.desktop
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/assets/branding/symbol.svg %{buildroot}%{_datadir}/icons/hicolor/scalable/apps/openi2pd.svg
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/artwork/openi2pd-256.png %{buildroot}%{_datadir}/icons/hicolor/256x256/apps/openi2pd.png
 %{__install} -d -m 755 %{buildroot}%{_datadir}/i2pd
 %{__install} -d -m 700 %{buildroot}%{_sharedstatedir}/i2pd
 %{__install} -d -m 700 %{buildroot}%{_localstatedir}/log/i2pd
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/i2pd.conf %{buildroot}%{_sysconfdir}/i2pd/i2pd.conf
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/subscriptions.txt %{buildroot}%{_sysconfdir}/i2pd/subscriptions.txt
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/tunnels.conf %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/i2pd.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/i2pd
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/contrib/i2pd.service %{buildroot}%{_unitdir}/i2pd.service
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/i2pd.1 %{buildroot}%{_mandir}/man1/i2pd.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/i2pd-tui.1 %{buildroot}%{_mandir}/man1/i2pd-tui.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/i2pdctl.1 %{buildroot}%{_mandir}/man1/i2pdctl.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/openi2pd-tools.1 %{buildroot}%{_mandir}/man1/openi2pd-tools.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/autoconf_i2pd.1 %{buildroot}%{_mandir}/man1/autoconf_i2pd.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/b33address.1 %{buildroot}%{_mandir}/man1/b33address.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/b33offlinekeys.1 %{buildroot}%{_mandir}/man1/b33offlinekeys.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/famtool.1 %{buildroot}%{_mandir}/man1/famtool.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/i2pbase64.1 %{buildroot}%{_mandir}/man1/i2pbase64.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/keygen.1 %{buildroot}%{_mandir}/man1/keygen.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/keyinfo.1 %{buildroot}%{_mandir}/man1/keyinfo.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/offlinekeys.1 %{buildroot}%{_mandir}/man1/offlinekeys.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/regaddr.1 %{buildroot}%{_mandir}/man1/regaddr.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/regaddr_3ld.1 %{buildroot}%{_mandir}/man1/regaddr_3ld.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/regaddralias.1 %{buildroot}%{_mandir}/man1/regaddralias.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/routerinfo.1 %{buildroot}%{_mandir}/man1/routerinfo.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/vain.1 %{buildroot}%{_mandir}/man1/vain.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/verifyhost.1 %{buildroot}%{_mandir}/man1/verifyhost.1
-%{__install} -D -m 644 %{_builddir}/openi2pd-main/man/x25519.1 %{buildroot}%{_mandir}/man1/x25519.1
-%{__cp} -r %{_builddir}/openi2pd-main/contrib/certificates/ %{buildroot}%{_datadir}/i2pd/certificates
-%{__cp} -r %{_builddir}/openi2pd-main/contrib/tunnels.d/ %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf.d
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/i2pd.conf %{buildroot}%{_sysconfdir}/i2pd/i2pd.conf
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/subscriptions.txt %{buildroot}%{_sysconfdir}/i2pd/subscriptions.txt
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/tunnels.conf %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/i2pd.logrotate %{buildroot}%{_sysconfdir}/logrotate.d/i2pd
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/contrib/i2pd.service %{buildroot}%{_unitdir}/i2pd.service
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pd.1 %{buildroot}%{_mandir}/man1/i2pd.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pd-tui.1 %{buildroot}%{_mandir}/man1/i2pd-tui.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pdctl.1 %{buildroot}%{_mandir}/man1/i2pdctl.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/openi2pd-tools.1 %{buildroot}%{_mandir}/man1/openi2pd-tools.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/autoconf_i2pd.1 %{buildroot}%{_mandir}/man1/autoconf_i2pd.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/b33address.1 %{buildroot}%{_mandir}/man1/b33address.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/b33offlinekeys.1 %{buildroot}%{_mandir}/man1/b33offlinekeys.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/famtool.1 %{buildroot}%{_mandir}/man1/famtool.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/i2pbase64.1 %{buildroot}%{_mandir}/man1/i2pbase64.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/keygen.1 %{buildroot}%{_mandir}/man1/keygen.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/keyinfo.1 %{buildroot}%{_mandir}/man1/keyinfo.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/offlinekeys.1 %{buildroot}%{_mandir}/man1/offlinekeys.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/regaddr.1 %{buildroot}%{_mandir}/man1/regaddr.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/regaddr_3ld.1 %{buildroot}%{_mandir}/man1/regaddr_3ld.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/regaddralias.1 %{buildroot}%{_mandir}/man1/regaddralias.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/routerinfo.1 %{buildroot}%{_mandir}/man1/routerinfo.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/vain.1 %{buildroot}%{_mandir}/man1/vain.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/verifyhost.1 %{buildroot}%{_mandir}/man1/verifyhost.1
+%{__install} -D -m 644 %{_builddir}/openi2pd-%{git_hash}/man/x25519.1 %{buildroot}%{_mandir}/man1/x25519.1
+%{__cp} -r %{_builddir}/openi2pd-%{git_hash}/contrib/certificates/ %{buildroot}%{_datadir}/i2pd/certificates
+%{__cp} -r %{_builddir}/openi2pd-%{git_hash}/contrib/tunnels.d/ %{buildroot}%{_sysconfdir}/i2pd/tunnels.conf.d
 ln -s %{_datadir}/i2pd/certificates %{buildroot}%{_sharedstatedir}/i2pd/certificates
 
 

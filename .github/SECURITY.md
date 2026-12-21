@@ -12,17 +12,18 @@ Documents responsible vulnerability disclosure and supported versions.
 ## Supported versions
 
 Security fixes are developed and integrated on the `main` branch. The current
-development version is `2.61.0`, as defined in `libi2pd/version.h` and the
+development version is `4.0.0`, as defined in `libi2pd/version.h` and the
 Android build metadata.
 
 | Version / branch | Security updates |
 | --- | --- |
 | `main` | Yes. Security fixes are developed on `main`. |
-| `2.61.0` | Current development version; fixes are delivered through `main`. |
+| `4.0.0` | Current development version; fixes are delivered through `main`. |
 | Older versions or tags | No. This repository currently publishes no release tags and does not maintain older release lines. |
 
-If a tagged release or maintenance branch is created, this table must be
-updated in the same change.
+Update this table when a stable tag is authorized. All fixes land on
+`main`. The planned first stable version is v4.0.0. No release branches
+are maintained.
 
 ## Reporting a vulnerability
 
@@ -70,8 +71,7 @@ Maintainers review reports in the private GitHub Security Advisory, confirm
 affected and fixed versions, and prepare a fix with focused tests. A public
 advisory is published after a fix or mitigation is available. A CVE identifier
 is requested when appropriate. No fixed response deadline, bounty, or support
-window is promised; the repository currently has a single maintainer and no
-release-tag process.
+window is promised. Follow the main-only release policy for fixed versions.
 
 Before public disclosure, keep the details private and coordinate timing with
 the maintainers through the advisory. The maintainer procedure for private

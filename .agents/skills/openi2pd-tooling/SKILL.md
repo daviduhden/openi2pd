@@ -122,6 +122,11 @@ a TUI client.
 
 ## Known issues and decisions
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Review the i2pdctl user agent against libi2pd/version.h and check all
+packaged roff .Os fields. Keep protocol banners and persisted formats
+independent of product branding.
+
 - Keep `routerinfo --export-reseed` separate from address listing.
   Listing disables reserved-range filtering to inspect documentation
   fixtures. Export requires signed public records, self exclusion and

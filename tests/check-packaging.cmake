@@ -172,7 +172,7 @@ assert_absent("${debian_i2pd_install}" "openi2pd.desktop"
   "daemon package must not own the TUI desktop entry")
 assert_contains("${debian_tui_install}" "openi2pd.desktop"
   "TUI package must own the desktop entry")
-assert_contains("${debian_watch}" "archive/(?:refs/tags/)?v?"
+assert_contains("${debian_watch}" "archive/(?:refs/tags/)?v("
   "uscan must accept GitHub archive URLs")
 
 assert_contains("${openbsd_port_make}" "-DI2PD_SERVICE_MANAGER=none"
@@ -618,12 +618,39 @@ assert_contains("${docker}" "boost-url" "container runtime must install the Boos
 
 include("${PROJECT_ROOT}/build/cmake_modules/Version.cmake")
 set_version("${PROJECT_ROOT}/libi2pd/version.h" _version)
+
+read_file("${PROJECT_ROOT}/android/app/build.gradle" android_product)
+assert_contains("${android_product}" "versionName \"${_version}\"" "Android product version")
+string(REPLACE "." ";" version_numbers "${_version}")
+list(GET version_numbers 0 major)
+list(GET version_numbers 1 minor)
+list(GET version_numbers 2 micro)
+math(EXPR android_base "${major} * 1000000 + ${minor} * 10000 + ${micro} * 100")
+assert_contains("${android_product}" "versionCode ${android_base}" "Android version code")
+assert_contains("${android_product}" "def i2pdBaseVersionCode = ${android_base}" "Android split base")
 assert_contains("${rpm}" "Version:       ${_version}"
   "RPM spec version must match libi2pd/version.h")
-assert_contains("${openbsd_port_make}" "GH_TAGNAME = ${_version}"
+assert_contains("${rpm_git}" "Version:       ${_version}"
+  "Development RPM version must match the product")
+assert_contains("${rpm}" "archive/refs/tags/v%{version}.tar.gz"
+  "Stable RPM sources must use a version tag")
+assert_contains("${openbsd_port_make}" "GH_TAGNAME = v${_version}"
   "OpenBSD port tag must match libi2pd/version.h")
-assert_contains("${debian_changelog}" "i2pd (${_version}"
-  "Debian changelog version must match libi2pd/version.h")
+string(FIND "${debian_changelog}" "i2pd (${_version}-" _first_release)
+if(NOT _first_release EQUAL 0)
+  message(FATAL_ERROR "The first Debian changelog entry must match the product")
+endif()
+assert_contains("${rpm_git}" "archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz"
+  "Snapshot source and package revision must agree")
+foreach(page IN ITEMS i2pd i2pd-tui i2pdctl openi2pd-tools)
+  read_file("${PROJECT_ROOT}/man/${page}.1" manual)
+  assert_contains("${manual}" ".Os openi2pd ${_version}" "Manual product version")
+endforeach()
+read_file("${PROJECT_ROOT}/tools/scripts/i2pdctl" ctl)
+assert_contains("${ctl}" "my $VERSION = '${_version}'" "CLI user agent")
+read_file("${PROJECT_ROOT}/Win32/Resource.rc2" resource)
+assert_contains("${resource}" "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
+  "Windows product version must be independent of the wire version")
 unset(_version)
 
 # The OpenBSD PLIST ships the certificate tree file by file. A new

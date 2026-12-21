@@ -46,7 +46,7 @@ foreach(needle IN ITEMS
     "https://github.com/daviduhden/openi2pd/security/advisories"
     "docs/security/vulnerability-management.md"
     "docs/security/github-security.md"
-    "2.61.0")
+    "4.0.0")
   assert_present("${security_policy}" "${needle}" "security policy")
 endforeach()
 

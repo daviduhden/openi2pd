@@ -1,3 +1,11 @@
+i2pd (4.0.0-1) UNRELEASED; urgency=medium
+
+  * Prepare the first stable openi2pd release on main.
+  * Keep existing package names, service identity, data directories and
+    the earlier i2pd-tui file transition boundary.
+
+ -- openi2pd maintainers <daviduhden@users.noreply.github.com>  Mon, 21 Dec 2026 00:00:00 +0000
+
 i2pd (2.61.0-5) unstable; urgency=medium
 
   * Fix the Debian install manifests to match the CMake Documentation and

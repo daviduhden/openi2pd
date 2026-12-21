@@ -264,6 +264,10 @@ with the existing version definitions. Inno Setup installs and tracks the
 file under the application directory, and removes it and the Start menu
 shortcut during uninstall.
 
+For the rolling RPM spec supply the same full reviewed main SHA as the
+git_hash macro to both spectool and rpmbuild. The stable RPM and OpenBSD
+port require the future immutable version tag.
+
 Open **openi2pd Manual** from the Start menu or open
 `openi2pd.chm` from an extracted ZIP on a local drive. Windows HTML Help
 supplies the viewer, contents, index and search. Windows security policies
