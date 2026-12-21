@@ -256,6 +256,10 @@ namespace i2p::util
 			const bool bound6 = server && server->GetPort (false);
 			const bool bound = delegated && (bound4 || bound6);
 			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
+			bool delegatedTCP = false;
+			i2p::config::GetOption ("privsep.ntcp2", delegatedTCP);
+			const auto * tcpServer = i2p::transport::transports.GetNTCP2Server ();
+			sink ("network.tcp", std::to_string (delegatedTCP ? (tcpServer && tcpServer->HasStreamWorker () ? 1 : 2) : 0));
 			const auto observation = i2p::transport::mappingObservation.load ();
 			const auto stamp = observation >> 3;
 			const auto now = i2p::transport::MappingSeconds ();

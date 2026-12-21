@@ -17,6 +17,7 @@
 #include <string>
 #include <string_view>
 #include "DatagramTransport.h"
+#include "StreamTransport.h"
 #include "Protocol.h"
 
 namespace i2p::privsep
@@ -49,7 +50,7 @@ struct NetworkBatch
 			writer.WriteU8 (item.address.v6 ? 6 : 4);
 			writer.WriteU16 (item.address.port);
 			writer.WriteBytes (item.address.ip);
-			if (type != MessageType::ConfigureNetwork)
+			if (type != MessageType::ConfigureNetwork && type != MessageType::ConfigureStream)
 			{
 				writer.WriteU16 (static_cast<uint16_t> (item.bytes.size ()));
 				writer.WriteRaw (item.bytes);
@@ -63,13 +64,14 @@ struct NetworkBatch
 		const Message & message, MessageType type, uint32_t request, uint64_t expectedGeneration, uint8_t submitted = 0)
 	{
 		if (!request || message.requestId != request || message.type != type || submitted > 8) return { };
-		const bool configure = type == MessageType::ConfigureNetwork;
+		const bool stream = type == MessageType::ConfigureStream;
+		const bool configure = type == MessageType::ConfigureNetwork || stream;
 		if (!configure && type != MessageType::NetworkReply && type != MessageType::NetworkExchange) return { };
 		PayloadReader reader (message.payload);
 		auto generationId = reader.ReadU64BE ();
 		auto size = reader.ReadU8 ();
 		if (!generationId || !*generationId || (!configure && *generationId != expectedGeneration) || !size || *size > 8
-			|| (configure && (!*size || *size > 2)))
+			|| (configure && ((!stream && !*size) || *size > 2)))
 			return { };
 		NetworkBatch result;
 		result.generation = *generationId;
@@ -117,6 +119,11 @@ struct NetworkBatch
 std::shared_ptr<i2p::transport::DatagramTransport> MakeNetworkTransport ();
 /// Adopt the authenticated child channel. No file delegation.
 int RunNetworkWorker (int fd);
+/// Allocate a single-use client for a separate TCP worker.
+std::shared_ptr<i2p::transport::StreamTransport> MakeStreamTransport ();
+class Channel;
+/// Enter only from the sandboxed, authenticated network worker.
+int RunStreamWorker (Channel & channel, const Message & first);
 #endif
 }
 #endif

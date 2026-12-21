@@ -19,6 +19,7 @@
 #include <stdlib.h>
 #include <algorithm>
 #include <exception>
+#include <stdexcept>
 #include <utility>
 #include <vector>
 #include <chrono>
@@ -1786,7 +1787,7 @@ namespace transport
 		if (IsTerminated ()) return;
 #ifdef __linux__
 		const int one = 1;
-		setsockopt (m_Socket.native_handle (), IPPROTO_TCP, TCP_QUICKACK, &one, sizeof (one));
+		if (GetSocket ().is_open ()) setsockopt (GetSocket ().native_handle (), IPPROTO_TCP, TCP_QUICKACK, &one, sizeof (one));
 #endif
 		boost::asio::async_read (m_Socket, boost::asio::buffer (&m_NextReceivedLen, 2), boost::asio::transfer_all (),
 			std::bind (&NTCP2Session::HandleReceivedLength, shared_from_this (), std::placeholders::_1,
@@ -1843,7 +1844,7 @@ namespace transport
 		if (IsTerminated ()) return;
 #ifdef __linux__
 		const int one = 1;
-		setsockopt (m_Socket.native_handle (), IPPROTO_TCP, TCP_QUICKACK, &one, sizeof (one));
+		if (GetSocket ().is_open ()) setsockopt (GetSocket ().native_handle (), IPPROTO_TCP, TCP_QUICKACK, &one, sizeof (one));
 #endif
 		m_IsReceiving = true;
 		// The obfuscated length is known, so a stalled body is a peer that
@@ -2679,6 +2680,138 @@ namespace transport
 		m_SessionLimit.store (static_cast<size_t> (std::clamp (limit, 1, 8192)), std::memory_order_relaxed);
 	}
 
+	void NTCP2Server::StartStreams ()
+	{
+		if (UsingProxy () || context.SupportsMesh () || m_YggdrasilAddress || m_Address4 || m_Address6)
+			throw std::runtime_error ("Unsupported isolated NTCP2 binding");
+		auto addresses = context.GetRouterInfo ().GetAddresses ();
+		if (!addresses) throw std::runtime_error ("Missing NTCP2 addresses");
+		std::vector<DatagramAddress> listeners;
+		for (const auto & address : *addresses)
+		{
+			if (!address || !address->IsPublishedNTCP2 () || !address->port) continue;
+			if (!address->IsV4 () && (!address->IsV6 () || !context.SupportsV6 ())) continue;
+			DatagramAddress local;
+			local.port = static_cast<uint16_t> (address->port);
+			local.v6 = !address->IsV4 ();
+			listeners.push_back (local);
+		}
+		if (!m_Stream->Start (listeners)) throw std::runtime_error ("NTCP2 worker unavailable");
+		m_StreamRun = std::make_shared<StreamRun> (*this);
+		m_IsReady = true;
+		ScheduleTermination ();
+		ScheduleStreams ();
+	}
+
+	void NTCP2Server::ScheduleStreams ()
+	{
+		// Stop joins this executor before releasing the run. A
+		// canceled callback cannot keep the run or timer alive.
+		m_StreamRun->timer.expires_after (std::chrono::milliseconds (10));
+		m_StreamRun->timer.async_wait ([weak = std::weak_ptr<StreamRun> (m_StreamRun)]
+			(const boost::system::error_code & ec)
+		{
+			auto run = weak.lock ();
+			if (ec || !run || !run->server.m_IsReady) return;
+			try
+			{
+				run->server.DrainStreams ();
+				if (run->server.m_IsReady) run->server.ScheduleStreams ();
+			}
+			catch (...)
+			{
+				run->server.m_IsReady = false;
+				run->server.m_Stream->Revoke ();
+			}
+		});
+	}
+
+	static bool PermittedStream (const boost::asio::ip::address & ip)
+	{
+		return !ip.is_unspecified () && !ip.is_multicast () && !i2p::util::net::IsYggdrasilAddress (ip)
+			&& !transports.IsInReservedRange (ip) && !i2p::data::IsOperatorBlockedAddress (ip)
+			&& !transports.IsBanned (ip);
+	}
+
+	void NTCP2Server::ConnectStream (const std::shared_ptr<NTCP2Session> & conn,
+		const std::shared_ptr<boost::asio::steady_timer> & timer)
+	{
+		const auto & ep = conn->GetRemoteEndpoint ();
+		const auto ip = ep.address ();
+		if (m_StreamAttempts.size () < 64 && m_StreamAttempt != UINT64_MAX && PermittedStream (ip)
+			&& (!ip.is_v6 () || !ip.to_v6 ().scope_id ()))
+		{
+			DatagramAddress remote;
+			remote.port = ep.port ();
+			remote.v6 = ip.is_v6 ();
+			if (remote.v6)
+				remote.ip = ip.to_v6 ().to_bytes ();
+			else
+			{
+				const auto bytes = ip.to_v4 ().to_bytes ();
+				std::copy (bytes.begin (), bytes.end (), remote.ip.begin ());
+			}
+			++m_StreamAttempt;
+			try
+			{
+				m_StreamAttempts.emplace (m_StreamAttempt, StreamAttempt { conn, timer });
+				if (m_Stream->Connect (m_StreamAttempt, remote)) return;
+			}
+			catch (...) {}
+			m_StreamAttempts.erase (m_StreamAttempt);
+		}
+		timer->cancel ();
+		conn->Terminate ();
+	}
+
+	void NTCP2Server::DrainStreams ()
+	{
+		if (!m_Stream->Running ())
+		{
+			m_IsReady = false;
+			return;
+		}
+		std::erase_if (m_StreamAttempts, [] (const auto & entry)
+			{ return entry.second.session->IsTerminated (); });
+		for (unsigned i = 0; i < 32 && m_IsReady; ++i)
+		{
+			auto event = m_Stream->Next ();
+			if (!event) break;
+			boost::asio::ip::address ip;
+			if (event->peer.v6)
+				ip = boost::asio::ip::address_v6 (event->peer.ip);
+			else
+			{
+				boost::asio::ip::address_v4::bytes_type bytes {};
+				std::copy_n (event->peer.ip.begin (), bytes.size (), bytes.begin ());
+				ip = boost::asio::ip::address_v4 (bytes);
+			}
+			const boost::asio::ip::tcp::endpoint ep (ip, event->peer.port);
+			if (event->attempt)
+			{
+				auto match = m_StreamAttempts.extract (event->attempt);
+				if (!match) continue;
+				auto & [session, timer] = match.mapped ();
+				if (session->IsTerminated ()) continue;
+				if (timer->expiry () <= std::chrono::steady_clock::now () || ep != session->GetRemoteEndpoint ()
+					|| !PermittedStream (ip) || !session->m_Socket.Attach (event->handle))
+				{
+					timer->cancel ();
+					session->Terminate ();
+					continue;
+				}
+				HandleConnect ({}, session, timer);
+				continue;
+			}
+			if (!PermittedStream (ip)) continue;
+			auto session = std::make_shared<NTCP2Session> (*this);
+			if (!session->m_Socket.Attach (event->handle)) continue;
+			session->SetRemoteEndpoint (ep);
+			if (ip.is_v6 ()) HandleAcceptV6 (session, {});
+			else HandleAccept (session, {});
+		}
+	}
+
 	void NTCP2Server::Start ()
 	{
 		m_EstablisherService.Start ();
@@ -2689,6 +2822,11 @@ namespace transport
 			m_IdleSeconds.store (NTCP2_IDLE_MAX_BASE, std::memory_order_relaxed);
 			m_PreviousPressure = 0;
 			StartIOService ();
+			if (m_Stream)
+			{
+				StartStreams ();
+				return;
+			}
 			if (UsingProxy ())
 			{
 				ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Using proxy to connect to peers");
@@ -2833,6 +2971,9 @@ namespace transport
 			m_HandshakeReplayCacheOutgoing.clear ();
 		}
 		StopIOService ();
+		m_StreamRun.reset ();
+		m_StreamAttempts.clear ();
+		if (m_Stream) m_Stream->Stop ();
 	}
 
 	bool NTCP2Server::IsHandshakeReplay (const uint8_t * encrypted, std::unordered_map<uint64_t, uint64_t> & cache)
@@ -2997,6 +3138,11 @@ namespace transport
 								conn->Terminate ();
 							}
 						});
+					if (m_Stream)
+					{
+						ConnectStream (conn, timer);
+						return;
+					}
 					// bind to local address
 					std::shared_ptr<boost::asio::ip::tcp::endpoint> localAddress;
 					if (conn->GetRemoteEndpoint ().address ().is_v6 ())
@@ -3050,7 +3196,7 @@ namespace transport
 		if (!error && conn && m_IsReady)
 		{
 			boost::system::error_code ec;
-			auto ep = conn->GetSocket ().remote_endpoint (ec);
+			auto ep = m_Stream ? conn->GetRemoteEndpoint () : conn->GetSocket ().remote_endpoint (ec);
 			if (!ec)
 			{
 				LogPrint (eLogDebug, "NTCP2: Connected from ", ep);
@@ -3085,7 +3231,7 @@ namespace transport
 			}
 		}
 
-		if (error != boost::asio::error::operation_aborted)
+		if (!m_Stream && error != boost::asio::error::operation_aborted)
 		{
 			if (!conn) // connection is used, create new one
 				conn = std::make_shared<NTCP2Session> (*this);
@@ -3101,7 +3247,7 @@ namespace transport
 		if (!error && conn && m_IsReady)
 		{
 			boost::system::error_code ec;
-			auto ep = conn->GetSocket ().remote_endpoint (ec);
+			auto ep = m_Stream ? conn->GetRemoteEndpoint () : conn->GetSocket ().remote_endpoint (ec);
 			if (!ec)
 			{
 				LogPrint (eLogDebug, "NTCP2: Connected from ", ep);
@@ -3139,7 +3285,7 @@ namespace transport
 			}
 		}
 
-		if (error != boost::asio::error::operation_aborted)
+		if (!m_Stream && error != boost::asio::error::operation_aborted)
 		{
 			if (!conn) // connection is used, create new one
 				conn = std::make_shared<NTCP2Session> (*this);
@@ -3225,14 +3371,14 @@ namespace transport
 
 			// try to restart acceptors if no description
 			// we do it after timer to let timer take descriptor first
-			if (i2p::context.GetError () == eRouterErrorNoDescriptors)
+			if (m_NTCP2Acceptor && i2p::context.GetError () == eRouterErrorNoDescriptors)
 			{
 				i2p::context.SetError (eRouterErrorNone);
 				auto conn = std::make_shared<NTCP2Session> (*this);
 				m_NTCP2Acceptor->async_accept (
 					conn->GetSocket (), std::bind (&NTCP2Server::HandleAccept, this, conn, std::placeholders::_1));
 			}
-			if (i2p::context.GetErrorV6 () == eRouterErrorNoDescriptors)
+			if (m_NTCP2V6Acceptor && i2p::context.GetErrorV6 () == eRouterErrorNoDescriptors)
 			{
 				i2p::context.SetErrorV6 (eRouterErrorNone);
 				auto conn = std::make_shared<NTCP2Session> (*this);
@@ -3244,7 +3390,7 @@ namespace transport
 
 	void NTCP2Server::ConnectWithProxy (std::shared_ptr<NTCP2Session> conn)
 	{
-		if (!m_ProxyEndpoint) return;
+		if (m_Stream || !m_ProxyEndpoint) return;
 		if (!conn || conn->GetRemoteEndpoint ().address ().is_unspecified ())
 		{
 			LogPrint (eLogError, "NTCP2: Can't connect to unspecified address");

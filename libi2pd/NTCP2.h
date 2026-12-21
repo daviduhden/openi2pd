@@ -37,6 +37,7 @@
 #include "util.h"
 #include "RouterInfo.h"
 #include "TransportSession.h"
+#include "StreamTransport.h"
 
 namespace i2p
 {
@@ -408,6 +409,94 @@ namespace transport
 		bool m_IsLongPadding;
 	};
 
+	/// Asio stream for either direct TCP or a local relay.
+	/// A delegated session never opens its direct socket.
+	class NTCP2Stream
+	{
+	public:
+		using Direct = boost::asio::ip::tcp::socket;
+		using executor_type = Direct::executor_type;
+		explicit NTCP2Stream (boost::asio::io_context & service) : m_Direct (service) {}
+		Direct & Socket () { return m_Direct; }
+		executor_type get_executor () noexcept { return m_Direct.get_executor (); }
+
+		/// Consume a previously authenticated socket on success.
+		bool Attach (StreamHandle & handle)
+		{
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (handle.Get () < 0 || m_Local || m_Direct.is_open ()) return false;
+			boost::system::error_code ec;
+			m_Local.emplace (get_executor ());
+			m_Local->assign (boost::asio::local::stream_protocol (), handle.Get (), ec);
+			if (ec) return false;
+			handle.Release ();
+			return true;
+#else
+			(void)handle;
+			return false;
+#endif
+		}
+
+		template<typename Buffers, typename Handler>
+		void async_read_some (const Buffers & buffers, Handler && handler)
+		{
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (m_Local)
+			{
+				m_Local->async_read_some (buffers, std::forward<Handler> (handler));
+				return;
+			}
+#endif
+			m_Direct.async_read_some (buffers, std::forward<Handler> (handler));
+		}
+
+		template<typename Buffers, typename Handler>
+		void async_write_some (const Buffers & buffers, Handler && handler)
+		{
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (m_Local)
+			{
+				m_Local->async_write_some (buffers, std::forward<Handler> (handler));
+				return;
+			}
+#endif
+			m_Direct.async_write_some (buffers, std::forward<Handler> (handler));
+		}
+
+		size_t available (boost::system::error_code & ec) const
+		{
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (m_Local) return m_Local->available (ec);
+#endif
+			return m_Direct.available (ec);
+		}
+
+		void shutdown (boost::asio::socket_base::shutdown_type how, boost::system::error_code & ec)
+		{
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (m_Local)
+			{
+				m_Local->shutdown (how, ec);
+				return;
+			}
+#endif
+			m_Direct.shutdown (how, ec);
+		}
+		void close ()
+		{
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (m_Local) m_Local->close ();
+#endif
+			m_Direct.close ();
+		}
+
+	private:
+		Direct m_Direct;
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+		std::optional<boost::asio::local::stream_protocol::socket> m_Local;
+#endif
+	};
+
 	class NTCP2Server;
 	/// TCP transport session spanning NTCP2 establishment and data
 	/// framing. The server must outlive its sessions; data-frame send
@@ -426,7 +515,7 @@ namespace transport
 		void Close (); // for accept
 		void DeleteNextReceiveBuffer (uint64_t ts);
 
-		boost::asio::ip::tcp::socket & GetSocket () { return m_Socket; };
+		boost::asio::ip::tcp::socket & GetSocket () { return m_Socket.Socket (); };
 		const boost::asio::ip::tcp::endpoint & GetRemoteEndpoint () { return m_RemoteEndpoint; };
 		void SetRemoteEndpoint (const boost::asio::ip::tcp::endpoint & ep) { m_RemoteEndpoint = ep; };
 
@@ -533,7 +622,7 @@ namespace transport
 
 	private:
 		NTCP2Server & m_Server;
-		boost::asio::ip::tcp::socket m_Socket;
+		NTCP2Stream m_Socket;
 		// One timer for the data phase: the per-frame read deadline and,
 		// after a failure, the bounded drain deadline. Both are cancelled on
 		// close/Stop.
@@ -681,11 +770,36 @@ namespace transport
 		void UseProxy (ProxyType proxy, const std::string & address, uint16_t port, const std::string & user,
 			const std::string & pass);
 
+		/// Install once before startup. A failed worker is terminal.
+		void SetStreamTransport (std::shared_ptr<StreamTransport> worker) { m_Stream = std::move (worker); }
+		/// The installed transport is immutable throughout the run.
+		bool HasStreamWorker () const noexcept { return m_Stream && m_Stream->Running (); }
 		void SetLocalAddress (const boost::asio::ip::address & localAddress);
 		void SetVersion (int version);
 		int GetVersion () const { return m_Version; }
 
 	private:
+		struct StreamRun
+		{
+			NTCP2Server & server;
+			boost::asio::steady_timer timer;
+			explicit StreamRun (NTCP2Server & owner) : server (owner), timer (owner.GetService ()) {}
+		};
+		struct StreamAttempt
+		{
+			std::shared_ptr<NTCP2Session> session;
+			std::shared_ptr<boost::asio::steady_timer> timer;
+		};
+		void StartStreams ();
+		void ScheduleStreams ();
+		void DrainStreams ();
+		void ConnectStream (const std::shared_ptr<NTCP2Session> & conn,
+			const std::shared_ptr<boost::asio::steady_timer> & timer);
+		std::shared_ptr<StreamTransport> m_Stream;
+		std::shared_ptr<StreamRun> m_StreamRun;
+		std::map<uint64_t, StreamAttempt> m_StreamAttempts;
+		uint64_t m_StreamAttempt = 0;
+
 		void HandleAccept (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code & error);
 		void HandleAcceptV6 (std::shared_ptr<NTCP2Session> conn, const boost::system::error_code & error);
 

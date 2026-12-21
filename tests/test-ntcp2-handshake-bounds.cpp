@@ -248,6 +248,31 @@ void TestInitialReadDeadlineLifetime ()
 
 int main ()
 {
+#if defined(__linux__) && defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+	{
+		// Exercise the exact Asio bridge used by NTCP2 handshake
+		// and data framing, including single-use ownership.
+		int pair[2];
+		assert (!socketpair (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0, pair));
+		i2p::transport::StreamHandle left (pair[0]), right (pair[1]);
+		boost::asio::io_context service;
+		i2p::transport::NTCP2Stream first (service), second (service);
+		assert (first.Attach (left) && left.Get () < 0);
+		assert (!first.Attach (right) && right.Get () >= 0);
+		assert (second.Attach (right));
+		assert (!first.Socket ().is_open () && !second.Socket ().is_open ());
+		const std::array<uint8_t, 4> expected { 9, 8, 7, 6 };
+		std::array<uint8_t, 4> received {};
+		boost::asio::async_write (first, boost::asio::buffer (expected),
+			[] (const boost::system::error_code & ec, size_t count) { assert (!ec && count == 4); });
+		boost::asio::async_read (second, boost::asio::buffer (received),
+			[] (const boost::system::error_code & ec, size_t count) { assert (!ec && count == 4); });
+		service.run_for (std::chrono::seconds (2));
+		assert (service.stopped () && received == expected);
+		first.close ();
+		second.close ();
+	}
+#endif
 	TestAdmissionPrefixes ();
 	i2p::transport::NTCP2AdmissionTestAccess::Check ();
 	TestInitialReadDeadlineLifetime ();

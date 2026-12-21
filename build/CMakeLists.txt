@@ -720,6 +720,7 @@ if(UNIX)
     "${PROJECT_ROOT}/privsep/Credentials.cpp"
     "${PROJECT_ROOT}/privsep/DataStorage.cpp"
     "${PROJECT_ROOT}/privsep/Network.cpp"
+    "${PROJECT_ROOT}/privsep/Stream.cpp"
     "${PROJECT_ROOT}/privsep/RouterSigner.cpp"
     "${PROJECT_ROOT}/privsep/ReseedVerifier.cpp"
     "${PROJECT_ROOT}/privsep/LinuxSandbox.cpp"

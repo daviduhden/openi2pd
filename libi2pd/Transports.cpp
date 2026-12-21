@@ -235,7 +235,8 @@ namespace transport
 		}
 	}
 
-	void Transports::Start (bool enableNTCP2, bool enableSSU2, std::shared_ptr<DatagramTransport> network)
+	void Transports::Start (bool enableNTCP2, bool enableSSU2, std::shared_ptr<DatagramTransport> network,
+		std::shared_ptr<StreamTransport> stream)
 	{
 		bool expected = false;
 		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel))
@@ -310,6 +311,7 @@ namespace transport
 			// The server must exist independently of proxy configuration. An
 			// invalid or unsupported proxy URL disables the proxy, not NTCP2.
 			m_NTCP2Server = std::make_unique<NTCP2Server> ();
+			m_NTCP2Server->SetStreamTransport (std::move (stream));
 			m_HasNTCP2.store (true, std::memory_order_release);
 			if (!ntcp2proxy.empty () && enableNTCP2)
 			{

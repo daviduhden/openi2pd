@@ -141,6 +141,10 @@ not compile.
 | `WindowsRouterRead` | core → Windows storage (v6) | Type 37. Same 31-byte layout, existing file handle and writable output mapping. A zero mapping requests size confirmation only. Zeroes after a valid file ID request acknowledgement of an absent leaf. Reply uses `RouterStorageReply`. |
 | `ConfigureWindowsLog` | core → Windows log (v6) | Child-local handle (u64), volume (u32), file index (u64), all big-endian. Request 1 once, then Ping/Pong 2. |
 | `NetworkReply` | network → core (v6) | Sent mask and up to eight datagrams, 12178 bytes |
+| `ConfigureStream` | core → network (v6) | Zero to two TCP bindings, 47 bytes |
+| `StreamExchange` | core → network (v6) | Poll or one numeric connect, 35 bytes |
+| `StreamReply` | network → core (v6) | Empty result or failed attempt, 16 bytes |
+| `StreamSession` | network → core (v6) | Session and numeric peer, 43 bytes and one anonymous local stream socket |
 | `Cancel` | core → storage worker (v4) | `u32 request-id`; advisory, no reply, never a rollback |
 
 Per-type payload ceilings come from the single `MessageSpec` registry
@@ -285,8 +289,52 @@ retires the channel and triggers ordered shutdown without replay or
 fallback. The worker polls up to ten milliseconds on empty submissions.
 The status field `network.udp` is 0 for native operation, 1 for an active
 delegation and 2 for an unavailable requested worker. Local queue
-admission is distinct from a successful kernel write. NTCP2 and
-auxiliary connections remain in the core.
+admission is distinct from a successful kernel write. NTCP2 delegation
+is independent. Auxiliary connections remain in the core.
+
+## Direct TCP worker
+
+On Linux, `privsep.ntcp2` starts a separate instance of the network role.
+Its first request selects the TCP loop for its lifetime. Setup uses the
+UDP configuration encoding with zero, one or two listener addresses.
+Zero means outbound only. The daemon requires direct NTCP2, wildcard
+bindings, no proxy and no mesh transport. A failed bind, sandbox or
+configuration aborts startup. Listener sockets stay in the worker.
+After setup seccomp restricts socket creation to nonblocking TCP sockets
+and anonymous local stream pairs with close-on-exec. New binds, listeners,
+file opens and process creation are denied. This delegates transport I/O
+without removing the core's own OS networking privileges.
+
+After configuration, requests and replies start with big-endian generation
+and attempt numbers (u64 each). The generation is nonzero and constant
+per channel. Each nonzero request attempt strictly increases and includes
+one peer in the UDP address encoding. Zero polls for completions. A
+descriptor-free reply with attempt zero acknowledges configuration or
+reports no event. A nonzero attempt in this reply reports connect failure.
+A session reply adds an increasing nonzero u64 session number, one peer
+and exactly one SCM_RIGHTS socket. Attempt zero denotes an incoming
+connection. An outbound completion must match a pending attempt and
+exact peer. One poll can return an earlier attempt's completion. Request
+IDs advance from 1 without wrap and every reply echoes its request ID.
+
+The core checks both anonymous socket names, stream type, flags and
+SO_PEERCRED against the spawned worker. Closing the local socket retires
+the relay. NTCP2 retains the handshake, cryptography, peer policy, timers
+and admission checks. No TCP descriptor, key, host name or plaintext
+protocol payload is sent over control IPC. The worker sees transport
+bytes and numeric endpoints. Endpoint policy and authentication remain
+core responsibilities. The worker is trusted to report source addresses.
+
+The worker caps connecting plus active streams at 1024, with up to 64
+pending connects and 4096 bytes buffered in each direction per stream.
+A buffered chunk must drain within thirty seconds.
+The core limits active attempts to 64 and queues at most 128 events.
+Connections keep the ten-second NTCP2 establishment deadline. Control
+I/O uses one thread, five seconds at setup and one second per exchange.
+Channel loss or timeout revokes the generation and requests shutdown.
+There is no direct TCP fallback, replay or in-place worker replacement.
+The TUI reports `network.tcp` as 0 for direct mode, 1 for an active worker
+and 2 for an unavailable requested worker.
 
 ## Enforcement and recoverability
 
@@ -406,7 +454,7 @@ channel.
 `Error` message and the shared endpoint allowlist, version 3 the data-storage
 frame family, version 4 the message registry plus the advisory `Cancel`, and
 version 5 the Windows `WorkerHello` spawn proof. Version 6 introduces
-the Linux direct UDP worker operations.
+the Linux direct UDP and TCP worker operations.
 Versioning is per type: a frame carrying a type whose `minVersion` is newer
 than its header is rejected with `UnsupportedVersion` instead of being
 interpreted with older semantics, and a header outside `1..6` is rejected.

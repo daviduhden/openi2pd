@@ -99,6 +99,18 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For delegated NTCP2, trace both session admission paths through
+  `NTCP2Stream` and the Linux relay in `privsep/Stream.cpp`. Match the
+  IPC generation and request independently of the connection attempt.
+  An exchange can deliver another pending attempt or an inbound stream.
+  Preserve the peer check and original timer even when a session arrives
+  after cancellation. Recheck that anonymous local sockets are bound to
+  the worker PID and credentials before giving Asio ownership, and that
+  only direct TCP receives TCP-specific socket options. Pair the real
+  relay fixture in `test-privsep-worker-identity` with the separate TCP
+  and UDP denial probes in `test-privsep-linux-sandbox`. Neither fixture
+  establishes live Java handshake interoperability.
+
 For encrypted LeaseSet grants trace `ACCESS-PREPARE` from the local
 connection through the admin queue to `LeaseAccess::Consume` before
 the private read. A queue ticket stays daemon-only and cannot revoke

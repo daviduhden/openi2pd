@@ -478,7 +478,7 @@ namespace
 	}
 }
 
-bool SealDatagramWorker ()
+static bool SealNetworkWorker (bool stream)
 {
 	const auto arch = SeccompArchitecture ();
 	if (!arch) return false;
@@ -488,8 +488,8 @@ bool SealDatagramWorker ()
 		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
 		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, nr))),
 	};
-	// No new files, sockets, processes or executable images. The
-	// worker has no descriptors other than stdio, IPC and UDP.
+	// The datagram profile ends here. Neither profile can open
+	// files, launch a process or bind another listener.
 	constexpr uint32_t allowed[] {
 		SYS_sendmsg, SYS_recvmsg, SYS_sendto, SYS_recvfrom, SYS_getsockopt,
 		SYS_close, SYS_clock_gettime, SYS_exit, SYS_exit_group, SYS_futex,
@@ -504,7 +504,36 @@ bool SealDatagramWorker ()
 	// Installing the final filter must not invoke a heap deleter
 	// afterwards. In particular, allocator instrumentation can depend
 	// on system calls that this role may no longer make.
-	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 1> filter {};
+	constexpr uint32_t deny = SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA);
+	constexpr uint32_t args = offsetof (struct seccomp_data, args);
+	// Channel checks F_GETFD before passing a borrowed descriptor.
+	// Restrict both creation calls to their exact argument tuples.
+	const sock_filter extra[] {
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_accept4, 0, 1),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_connect, 0, 1),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_fcntl, 0, 4),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args + 8),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, F_GETFD, 0, 1),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+		BPF_STMT (BPF_RET | BPF_K, deny),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socket, 0, 4),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AF_INET, 6, 0),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AF_INET6, 5, 0),
+		BPF_STMT (BPF_RET | BPF_K, deny),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_socketpair, 0, 2),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, AF_UNIX, 1, 0),
+		BPF_STMT (BPF_RET | BPF_K, deny),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args + 8),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SOCK_STREAM | SOCK_NONBLOCK | SOCK_CLOEXEC, 0, 3),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, args + 16),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
+	};
+	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + std::size (extra) + 1> filter {};
 	size_t next = 0;
 	for (const auto & instruction : header) filter[next++] = instruction;
 	for (uint32_t nr : allowed)
@@ -512,10 +541,16 @@ bool SealDatagramWorker ()
 		filter[next++] = BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 1);
 		filter[next++] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
 	}
-	filter[next] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA));
-	struct sock_fprog program { static_cast<unsigned short> (filter.size ()), filter.data () };
+	if (stream)
+		for (const auto & instruction : extra) filter[next++] = instruction;
+	filter[next++] = BPF_STMT (BPF_RET | BPF_K, deny);
+	struct sock_fprog program { static_cast<unsigned short> (next), filter.data () };
 	return prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
 }
+
+bool SealDatagramWorker () { return SealNetworkWorker (false); }
+
+bool SealStreamWorker () { return SealNetworkWorker (true); }
 
 LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 {

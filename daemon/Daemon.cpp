@@ -1361,6 +1361,9 @@ namespace util
 			i2p::config::GetOption ("privsep.routerstorage", features.routerStorage);
 			i2p::config::GetOption ("privsep.artifacts", features.artifacts);
 			i2p::config::GetOption ("privsep.network", features.network);
+			bool tcp = false;
+			i2p::config::GetOption ("privsep.ntcp2", tcp);
+			features.network |= tcp;
 			i2p::config::GetOption ("privsep.routersigner", features.signer);
 			i2p::config::GetOption ("privsep.reseedverifier", features.verifier);
 			features.isolatedTorrentStorage = InstalledTunnelsRequestIsolatedStorage ();
@@ -2121,13 +2124,26 @@ namespace util
 		if (!ssu2) LogPrint (eLogInfo, "Daemon: SSU2 disabled");
 		if (!ntcp2) LogPrint (eLogInfo, "Daemon: NTCP2 disabled");
 
-		bool delegateUDP = false;
+		bool delegateUDP = false, delegateTCP = false;
+		i2p::config::GetOption ("privsep.ntcp2", delegateTCP);
+		std::shared_ptr<i2p::transport::StreamTransport> stream;
 		i2p::config::GetOption ("privsep.network", delegateUDP);
 		std::shared_ptr<i2p::transport::DatagramTransport> network;
 		bool started = false;
 		try
 		{
 #if defined(__linux__) && !defined(I2PD_NO_PRIVSEP)
+#if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
+			if (delegateTCP && ntcp2 && !i2p::context.SupportsMesh ())
+			{
+				std::string proxy, address4, address6;
+				i2p::config::GetOption ("ntcp2.proxy", proxy);
+				i2p::config::GetOption ("address4", address4);
+				i2p::config::GetOption ("address6", address6);
+				if (proxy.empty () && address4.empty () && address6.empty ())
+					stream = i2p::privsep::MakeStreamTransport ();
+			}
+#endif
 			if (delegateUDP && ssu2)
 			{
 				std::string proxy;
@@ -2135,17 +2151,20 @@ namespace util
 				if (proxy.empty ()) network = i2p::privsep::MakeNetworkTransport ();
 			}
 #endif
-			if (!delegateUDP || network)
+			if ((!delegateUDP || network) && (!delegateTCP || stream))
 			{
-				i2p::transport::transports.Start (ntcp2, ssu2, network);
+				i2p::transport::transports.Start (ntcp2, ssu2, network, stream);
 				started = network ? (network->Port (false) || network->Port (true))
 					: (i2p::transport::transports.IsBoundSSU2 () || i2p::transport::transports.IsBoundNTCP2 ());
+				if (stream && !stream->Running ()) started = false;
 			}
 		}
 		catch (...)
 		{
-			if (!delegateUDP) throw;
+			if (!delegateUDP && !delegateTCP) throw;
 		}
+		if (delegateTCP && !started)
+			LogPrint (eLogCritical, "Daemon: Isolated direct NTCP2 unavailable");
 		if (delegateUDP && !started)
 			LogPrint (eLogCritical, "Daemon: Isolated direct SSU2 unavailable");
 		if (started)
@@ -2279,7 +2298,7 @@ namespace util
 		const std::array<Executor *, 3> services { &i2p::transport::transports.GetService (),
 			i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
 		d->trafficArchive = StartTrafficArchive ();
-		d->progress = std::jthread ([services, network] (std::stop_token stop)
+		d->progress = std::jthread ([services, network, stream] (std::stop_token stop)
 		{
 			using Clock = ProgressProbe::Clock;
 			std::array<ProgressProbe, 3> probes;
@@ -2289,7 +2308,7 @@ namespace util
 			while (!stop.stop_requested ())
 			{
 				if (RouterMemoryPressure ().Current () == MemoryPressure::Emergency
-					|| (network && !network->Port (false) && !network->Port (true)))
+					|| (stream && !stream->Running ()) || (network && !network->Port (false) && !network->Port (true)))
 				{
 					Daemon.RequestImmediateShutdown ();
 					break;

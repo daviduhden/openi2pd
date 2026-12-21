@@ -256,6 +256,7 @@ int RunNetworkWorker (int fd)
 	if (!ApplyLinuxSandbox (GetLinuxSandboxProfile (WorkerClass::Network))) return 1;
 	auto first = channel.Receive (5000);
 	if (!first || !*first) return 1;
+	if ((**first).type == MessageType::ConfigureStream) return RunStreamWorker (channel, **first);
 	auto config = NetworkBatch::Parse (**first, MessageType::ConfigureNetwork, 1, 0);
 	if (!config) return 1;
 	std::array<Socket, 2> sockets;

@@ -117,6 +117,30 @@ int ExpectSealedUDP (std::atomic<int> & phase)
 	return 0;
 }
 
+int ExpectSealedTCP (std::atomic<int> & phase)
+{
+	constexpr int flags = SOCK_CLOEXEC | SOCK_NONBLOCK;
+	phase.store (2, std::memory_order_relaxed);
+	if (!SealStreamWorker ()) return 2;
+	phase.store (3, std::memory_order_relaxed);
+	if (socket (AF_INET, SOCK_DGRAM | flags, 0) >= 0 || errno != EACCES) return 3;
+	if (socket (AF_UNIX, SOCK_STREAM | flags, 0) >= 0 || errno != EACCES) return 4;
+	if (socket (AF_INET, SOCK_STREAM, 0) >= 0 || errno != EACCES) return 5;
+	if (open ("/dev/null", O_RDONLY) >= 0 || errno != EACCES) return 6;
+	phase.store (7, std::memory_order_relaxed);
+	const int fd = socket (AF_INET, SOCK_STREAM | flags, 0);
+	if (fd < 0) return 7;
+	if (bind (fd, nullptr, 0) == 0 || errno != EACCES) return 8;
+	if (listen (fd, 1) == 0 || errno != EACCES) return 9;
+	if (fcntl (fd, F_GETFD) < 0 || fcntl (fd, F_SETFD, 0) == 0 || errno != EACCES) return 10;
+	phase.store (11, std::memory_order_relaxed);
+	int pair[2];
+	if (socketpair (AF_UNIX, SOCK_DGRAM | flags, 0, pair) == 0 || errno != EACCES) return 11;
+	if (socketpair (AF_UNIX, SOCK_STREAM | flags, 0, pair)) return 12;
+	if (close (pair[0]) || close (pair[1]) || close (fd)) return 13;
+	return 0;
+}
+
 int ExpectStorageDeniesNetwork ()
 {
 	errno = 0;
@@ -507,10 +531,15 @@ int main ()
 	auto * phase = std::construct_at (static_cast<Phase *> (memory), 1);
 	const auto result = RunChild (networkProfile, [phase] { return ExpectSealedUDP (*phase); }, phase);
 	const int last = phase->load (std::memory_order_relaxed);
+	phase->store (1, std::memory_order_relaxed);
+	const auto streams = RunChild (networkProfile, [phase] { return ExpectSealedTCP (*phase); }, phase);
+	const auto streamPhase = phase->load (std::memory_order_relaxed);
 	std::destroy_at (phase);
 	assert (munmap (memory, sizeof (Phase)) == 0);
 	RequireExitZero (result, "sealed UDP worker", last);
 	assert (last == 14);
+	RequireExitZero (streams, "sealed TCP worker", streamPhase);
+	assert (streamPhase == 14);
 	rmdir (created);
 	return 0;
 }

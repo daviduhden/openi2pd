@@ -6163,7 +6163,7 @@ void App::DrawStatus (int top, int height, int width)
 				put (std::string (i ? " IPv6 " : " IPv4 ") +
 					std::string (i2p::i18n::tr (reasons[code < reasons.size () ? code : 0])));
 			}
-		put (" SSU2 IPC " + Field ("network.udp"));
+		put (" SSU2 IPC " + Field ("network.udp") + " NTCP2 IPC " + Field ("network.tcp"));
 		const auto net = Split (Field ("reachability"), '/');
 		if (net.size () == 13)
 		{

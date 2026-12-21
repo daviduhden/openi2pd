@@ -29,6 +29,7 @@
 #include <sys/socket.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
+#include <poll.h>
 #include <netinet/in.h>
 #include <future>
 #include "privsep/LinuxSandbox.h"
@@ -262,6 +263,84 @@ ScenarioResult RunHelloScenario (
 #include "capability-skip.h"
 
 #if defined(__linux__)
+static void CheckStreamWorker ()
+{
+	using namespace std::chrono_literals;
+	using i2p::transport::StreamHandle;
+	StreamHandle probe (socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+	assert (probe.Get () >= 0);
+	sockaddr_in local {};
+	local.sin_family = AF_INET;
+	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	auto endpoint = reinterpret_cast<sockaddr *> (&local);
+	socklen_t length = sizeof (local);
+	assert (!bind (probe.Get (), endpoint, length));
+	assert (!getsockname (probe.Get (), endpoint, &length));
+	i2p::transport::DatagramAddress address;
+	address.port = ntohs (local.sin_port);
+	std::memcpy (address.ip.data (), &local.sin_addr, 4);
+	assert (!MakeStreamTransport ()->Start ({ &address, 1 }));
+	probe = StreamHandle ();
+	auto worker = MakeStreamTransport ();
+	assert (worker->Start ({ &address, 1 }));
+	assert (worker->Running ());
+	assert (!worker->Connect (0, address));
+	assert (!worker->Connect (1, {}));
+	assert (worker->Connect (1, address));
+	assert (!worker->Connect (1, address));
+	StreamHandle incoming, outgoing;
+	const auto deadline = std::chrono::steady_clock::now () + 5s;
+	while ((incoming.Get () < 0 || outgoing.Get () < 0) && std::chrono::steady_clock::now () < deadline)
+	{
+		auto event = worker->Next ();
+		if (!event)
+		{
+			assert (worker->Running ());
+			std::this_thread::sleep_for (1ms);
+			continue;
+		}
+		assert (event->peer.ip == address.ip && !event->peer.v6 && event->peer.port);
+		assert (event->attempt <= 1 && (!event->attempt || event->peer.port == address.port));
+		sockaddr_storage name {};
+		length = sizeof (name);
+		assert (!getpeername (event->handle.Get (), reinterpret_cast<sockaddr *> (&name), &length));
+		assert (name.ss_family == AF_UNIX);
+		auto & sink = event->attempt ? outgoing : incoming;
+		assert (sink.Get () < 0);
+		sink = std::move (event->handle);
+	}
+	assert (incoming.Get () >= 0 && outgoing.Get () >= 0);
+	auto transfer = [] (int from, int to)
+	{
+		std::array<char, 8193> data {}, received {};
+		for (size_t i = 0; i < data.size (); ++i) data[i] = static_cast<char> (i % 127);
+		assert (send (from, data.data (), data.size (), MSG_NOSIGNAL) == static_cast<ssize_t> (data.size ()));
+		size_t position = 0;
+		const auto end = std::chrono::steady_clock::now () + 5s;
+		while (position < received.size () && std::chrono::steady_clock::now () < end)
+		{
+			pollfd ready { to, POLLIN, 0 };
+			if (!poll (&ready, 1, 50)) continue;
+			const auto bytes = recv (to, received.data () + position, received.size () - position, MSG_DONTWAIT);
+			assert (bytes > 0);
+			position += static_cast<size_t> (bytes);
+		}
+		assert (position == received.size () && received == data);
+	};
+	transfer (outgoing.Get (), incoming.Get ());
+	transfer (incoming.Get (), outgoing.Get ());
+	worker->Revoke ();
+	assert (!worker->Connect (2, address) && !worker->Next ());
+	worker->Stop ();
+	char byte = 0;
+	assert (recv (incoming.Get (), &byte, 1, MSG_DONTWAIT) == 0);
+	assert (!worker->Start ({}));
+	auto successor = MakeStreamTransport ();
+	assert (successor->Start ({}));
+	assert (successor->Running () && !successor->Next ());
+	successor->Stop ();
+}
+
 static void CheckNetworkWorker ()
 {
 	const int probe = socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
@@ -317,7 +396,11 @@ int main (int argc, char ** argv)
 	assert (!frozen.empty ());
 	assert (frozen.front () == '/');
 #if defined(__linux__)
-	if (ProbeLinuxIsolation ().filesystem) CheckNetworkWorker ();
+	if (ProbeLinuxIsolation ().filesystem)
+	{
+		CheckNetworkWorker ();
+		CheckStreamWorker ();
+	}
 	else std::fprintf (stderr, "Network worker unavailable without Landlock\n");
 #endif
 
