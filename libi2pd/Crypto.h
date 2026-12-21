@@ -114,7 +114,12 @@ namespace crypto
 			if (type != V_ASN1_UTCTIME && type != V_ASN1_GENERALIZEDTIME) return false;
 			const int length = type == V_ASN1_UTCTIME ? 13 : 15;
 			const auto * bytes = ASN1_STRING_get0_data (value);
-			if (!bytes || ASN1_STRING_length (value) != length || bytes[length - 1] != 'Z') return false;
+#if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x40100000L
+			if (ASN1_STRING_get_length (value) != static_cast<size_t> (length)) return false;
+#else
+			if (ASN1_STRING_length (value) != length) return false;
+#endif
+			if (!bytes || bytes[length - 1] != 'Z') return false;
 			for (int i = 0; i < length - 1; ++i)
 				if (bytes[i] < '0' || bytes[i] > '9') return false;
 			return true;

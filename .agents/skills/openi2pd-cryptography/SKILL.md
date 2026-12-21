@@ -93,6 +93,10 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+OpenSSL 4.1 uses ASN1_STRING_get_length and ASN1_STRING_set1_string.
+Review fixture writers alongside library readers and retain the
+LibreSSL and pre-4.1 branch without suppressing deprecations.
+
 - OpenSSL 4 deprecates both X.509 clock comparison entry points.
   Route CRL and local listener validity through `X509TimeWindow`.
   Preserve second-resolution UTC syntax, accept equality only at

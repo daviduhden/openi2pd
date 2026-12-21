@@ -221,9 +221,17 @@ static void CheckTimeWindow ()
 	assert (!X509TimeWindow (nullptr, end.get (), now));
 	assert (!X509TimeWindow (start.get (), nullptr, now));
 	assert (!X509TimeWindow (start.get (), end.get (), std::time_t (-1)));
-	assert (ASN1_STRING_set (start.get (), "231331000000Z", 13) == 1);
+	const auto setTime = [&start] (const char * text)
+	{
+#if !defined(LIBRESSL_VERSION_NUMBER) && OPENSSL_VERSION_NUMBER >= 0x40100000L
+		return ASN1_STRING_set1_string (start.get (), text);
+#else
+		return ASN1_STRING_set (start.get (), text, -1);
+#endif
+	};
+	assert (setTime ("231331000000Z") == 1);
 	assert (!X509TimeWindow (start.get (), end.get (), now));
-	assert (ASN1_STRING_set (start.get (), "2311010000Z", 11) == 1);
+	assert (setTime ("2311010000Z") == 1);
 	assert (!X509TimeWindow (start.get (), end.get (), now));
 }
 

@@ -2702,3 +2702,14 @@ the refresh and reuse paths. Pending provider matrix and SU3 regression.
 CE-FE37-01 also blocked Debian job 156454421920 in
 [50702511481](https://github.com/daviduhden/openi2pd/actions/runs/50702511481)
 on 602f15c098f05c8aeba18d1d1e5f4c6efcd4c055 before package generation.
+
+### CE-8AB6-01 — OpenSSL 4.1 ASN.1 accessors
+
+[50703079651](https://github.com/daviduhden/openi2pd/actions/runs/50703079651)
+on 8ab66682cf49ce97fdd715ec4ed60d9f2e6e276e, Linux Clang 156456230084
+and GCC 156456230363. Crypto.h line 117 caused repeated diagnostics from
+Blinding and api. The explicit UTC length check needs the size_t getter
+on 4.1. The test mutation also needs the new string setter according to
+the [4.1.1 header](https://github.com/openssl/openssl/blob/openssl-4.1.1/include/openssl/asn1.h.in).
+This latter use was a static finding. Keep the existing APIs for older
+versions and LibreSSL. Pending manual CI.
