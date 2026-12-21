@@ -127,6 +127,8 @@ I2PDTUI/1 ADMIN ADDRESS-SUB-ADD <http(s)-subscription-url>
 I2PDTUI/1 ADMIN ADDRESS-SUB-REMOVE <http(s)-subscription-url>
 I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
+I2PDTUI/1 TUNNEL-PROFILE <name>
+I2PDTUI/1 ADMIN TUNNEL-SAVE <record>
 I2PDTUI/1 ADMIN TUNNEL-PREVIEW
 I2PDTUI/1 TUNNEL-REPORT <ticket> <offset>
 I2PDTUI/1 ADMIN TUNNEL-APPLY <ticket>
@@ -266,6 +268,14 @@ of a spurious action). `NETDB` also carries the reseed status:
 `netdb.reseed.phase` (`idle|running|succeeded|failed|disabled`),
 `.enabled`, `.attempts`, `.succeeded`, `.last_attempt_ms`,
 `.last_success_ms` and `.last_error` (a bounded, non-secret reason token).
+
+In Services press `m` and enter a managed profile name to create or edit
+a service. `TUNNEL-PROFILE` returns the canonical
+[profile record](user-guide/tunnels.md#managed-services) or `new`.
+For creation, use `new` and revision `0` in the record. The daemon
+revalidates every field, name ownership and revision before saving.
+No record carries private key bytes or supplies a path. External
+services cannot be edited or replaced. Reload explicitly after saving.
 
 On Status press `H` to preview a tunnel reload. The Services view shows
 the proposed changes. Browse with Up/Down, close with Esc or press `a`

@@ -1225,6 +1225,17 @@ namespace tui
 #endif
 	}
 
+	std::string TunnelProfile (std::string_view name)
+	{
+		if (!ManagedLabel (name)) return {};
+		for (const auto & record : i2p::client::context.ManagedProfiles ())
+		{
+			const auto profile = i2p::client::ManagedTunnel::Parse (record);
+			if (profile && profile->name == name) return record;
+		}
+		return "new";
+	}
+
 	std::string TunnelReportPage (int32_t revision, size_t offset)
 	{
 		auto report = i2p::client::context.GetTunnelReloadReport ();
@@ -1437,6 +1448,12 @@ namespace tui
 			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
+			case RequestType::TunnelProfile:
+			{
+				std::string response;
+				AppendField (response, "profile", TunnelProfile (request->argument));
+				return makeOk (response);
+			}
 			case RequestType::TunnelReport:
 				return makeOk (TunnelReportPage (static_cast<int32_t> (request->adminValue),
 					static_cast<size_t> (request->after)));
@@ -1521,6 +1538,13 @@ namespace tui
 			case RequestType::AdminPeerTest:
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, false });
+			case RequestType::AdminSaveTunnel:
+			{
+				AdminCommand command;
+				command.kind = AdminCommandKind::SaveTunnel;
+				std::copy (request->argument.begin (), request->argument.end (), command.destination);
+				return runAdmin ("tunnel-save", command);
+			}
 			case RequestType::AdminPreviewTunnels:
 				return runAdmin ("tunnel-preview", { AdminCommandKind::PreviewTunnels, 0, false });
 			case RequestType::AdminApplyTunnels:

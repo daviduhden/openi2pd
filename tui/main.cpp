@@ -171,6 +171,9 @@ enum class PromptKind
 	ConfirmTransit,
 	ConfirmOnline,
 	ConfirmReseed,
+	ManagedName,
+	ManagedField,
+	ConfirmManaged,
 	ConfirmReloadTunnels,
 	ConfirmShutdownGraceful,
 	ConfirmShutdownImmediate,
@@ -1672,6 +1675,7 @@ private:
 	void BeginReseedPrompt ();
 	void BeginReloadTunnelsPrompt ();
 	void ReadTunnelReport (int position);
+	void EditProfile (PromptKind kind, const std::string & input);
 	void BeginShutdownPrompt (bool immediate);
 	void BeginBandwidthPrompt ();
 	void EditPlan ();
@@ -1875,6 +1879,8 @@ private:
 	std::string m_PendingAddressName;
 	std::string m_PendingAddressDestination;
 	std::string m_PendingServiceName;
+	std::array<std::string, 10> m_Profile {};
+	size_t m_ProfileColumn = 0;
 	// Last typed ADMIN outcome token
 	// (started/stopped/already-running/...); empty when the verb reports
 	// no discrete outcome.
@@ -2959,6 +2965,89 @@ void App::BeginReloadTunnelsPrompt ()
 	ReadTunnelReport (0);
 }
 
+void App::EditProfile (PromptKind kind, const std::string & input)
+{
+	auto & fields = m_Profile;
+	auto reject = [this] { SetStatus ("Profile unavailable or invalid", true); };
+	if (!m_Connected) return reject ();
+	if (kind == PromptKind::ManagedName)
+	{
+		if (!i2p::tui::ManagedLabel (input)) return reject ();
+		std::string payload;
+		if (!Request ("TUNNEL-PROFILE " + input, payload)) return;
+		const auto data = ParseFieldMap (payload);
+		const auto & record = MapValue (data, "profile");
+		if (record == "new")
+			fields = { "v1", "new", "0", input, "", "", "", "", "0", "0" };
+		else
+		{
+			if (!i2p::tui::ManagedRecord (record)) return reject ();
+			const auto parts = Split (record, '|');
+			if (parts.size () != fields.size () || parts[3] != input) return reject ();
+			for (size_t i = 0; i < fields.size (); ++i) fields[i] = parts[i];
+		}
+		m_ProfileColumn = fields[1] == "new" ? 4 : 5;
+	}
+	else if (kind == PromptKind::ConfirmManaged)
+	{
+		if (!IsAffirmative (input)) return;
+		std::string record;
+		for (const auto & field : fields)
+		{
+			if (!record.empty ()) record.push_back ('|');
+			record += field;
+		}
+		if (!i2p::tui::ManagedRecord (record)) return reject ();
+		std::string payload;
+		if (!Request ("ADMIN TUNNEL-SAVE " + record, payload)) return;
+		if (MapValue (ParseFieldMap (payload), "result") == "ok")
+			SetStatus ("Profile saved. Preview reload to apply.", false);
+		else SetStatus ("Profile save unconfirmed. Check before retrying.", true);
+		return;
+	}
+	else
+	{
+		if (input.empty () || input.size () > 67 || m_ProfileColumn < 4 || m_ProfileColumn > 9)
+			return reject ();
+		switch (m_ProfileColumn)
+		{
+		case 4:
+			if (input != "client" && input != "ircclient" && input != "server" && input != "http")
+				return reject ();
+			break;
+		case 5:
+		case 6:
+			if (ToInt (input) < (m_ProfileColumn == 5 ? 1024 : 1) || ToInt (input) > 65535 ||
+				std::to_string (ToInt (input)) != input) return reject ();
+			break;
+		case 7:
+			if (!input.ends_with (".i2p") ||
+				input.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789.-") != input.npos) return reject ();
+			break;
+		default:
+			if (input != "0" && input != "1") return reject ();
+		}
+		fields[m_ProfileColumn++] = input;
+		if (m_ProfileColumn == 7 && (fields[4] == "server" || fields[4] == "http"))
+		{
+			fields[7] = "-";
+			fields[8] = "1";
+			m_ProfileColumn = 9;
+		}
+		if (m_ProfileColumn == 8 && fields[1] != "new") m_ProfileColumn = 9;
+	}
+	switch (m_ProfileColumn)
+	{
+	case 4: BeginPrompt (PromptKind::ManagedField, "Service type (client, ircclient, server, http): "); break;
+	case 5: BeginPrompt (PromptKind::ManagedField, "Loopback port (1024-65535): ", fields[5]); break;
+	case 6: BeginPrompt (PromptKind::ManagedField, "I2P port (1-65535): ", fields[6]); break;
+	case 7: BeginPrompt (PromptKind::ManagedField, "Destination (.i2p): ", fields[7]); break;
+	case 8: BeginPrompt (PromptKind::ManagedField, "Dedicated identity (1 persistent, 0 transient): ", fields[8]); break;
+	case 9: BeginPrompt (PromptKind::ManagedField, "Start on load (1 yes, 0 no): ", fields[9]); break;
+	default: BeginPrompt (PromptKind::ConfirmManaged, "Save managed service? [y/N] "); break;
+	}
+}
+
 void App::ReadTunnelReport (int position)
 {
 	std::string payload;
@@ -3590,6 +3679,8 @@ void App::CommitPrompt ()
 		else if (IsAffirmative (Trim (input))) SendAdminCommand ("ADMIN NETWORK-POLICY " + m_DraftPlan.Encode ());
 		return;
 	}
+	if (kind == PromptKind::ManagedName || kind == PromptKind::ManagedField || kind == PromptKind::ConfirmManaged)
+		return EditProfile (kind, input);
 	if (kind == PromptKind::ConfirmBatch)
 	{
 		auto command = std::move (m_PendingBatch);
@@ -5337,6 +5428,18 @@ void App::DrawDestinations (int top, int height, int width)
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
+	if (m_Prompt == PromptKind::ConfirmManaged)
+	{
+		const auto & f = m_Profile;
+		PutLine (row++, f[3], width, m_Theme.Attributes (ThemeRole::Primary));
+		PutLine (row++, f[4] + "  127.0.0.1:" + f[5] + "  I2P:" + f[6], width);
+		PutLine (row++, f[7], width);
+		PutLine (row++, std::string (i2p::i18n::tr ("Dedicated identity (1 persistent, 0 transient): ")) + f[8], width);
+		PutLine (row++, std::string (i2p::i18n::tr ("Start on load (1 yes, 0 no): ")) + f[9], width);
+		if (f[7] == "-")
+			PutLine (row, i2p::i18n::tr ("Server publishes the authorized loopback backend."), width);
+		return;
+	}
 	if (m_TunnelTicket > 0)
 	{
 		auto title = m_TunnelPreview ? i2p::i18n::tr ("Tunnel reload preview") : i2p::i18n::tr ("Tunnel reload results");
@@ -5352,7 +5455,7 @@ void App::DrawServices (int top, int height, int width)
 				: i2p::i18n::tr ("Up/Down browse, Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
 		return;
 	}
-	const std::string hint = std::string (i2p::i18n::tr ("Up/Down select, s start, x stop (both confirmed)"));
+	const std::string hint = std::string (i2p::i18n::tr ("Up/Down select, s start, x stop, m manage, H reload"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_TunnelServices.size ());
 	if (!m_Connected) title += " [stale]";
@@ -6822,6 +6925,8 @@ void App::HandleKey (int key)
 			return;
 		case 's':
 		case 'S': BeginTunnelServicePrompt (true); return;
+		case 'm': BeginPrompt (PromptKind::ManagedName, "Managed service name: "); return;
+		case 'H': BeginReloadTunnelsPrompt (); return;
 		case 'x':
 		case 'X': BeginTunnelServicePrompt (false); return;
 		default: break;

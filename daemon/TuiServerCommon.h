@@ -39,6 +39,7 @@ namespace tui
 		ShutdownImmediate,
 		ShutdownCancel,
 		ReloadTunnels,
+		SaveTunnel,
 		PreviewTunnels,
 		ApplyTunnels,
 		Bandwidth,
@@ -170,6 +171,10 @@ namespace tui
 	 * result.
 	 */
 	using AdminCommandExecutor = void (*) (const AdminCommand &, AdminCommandResult &);
+
+	/// A named managed profile or "new" for an unclaimed draft.
+	/// No identity data is included. External names fail at save.
+	std::string TunnelProfile (std::string_view name);
 
 	/// Copy up to 16 public service names and closed change tokens.
 	/// A stale revision yields an empty page without retrying.

@@ -186,6 +186,8 @@ namespace tui
 		AdminNetworkPolicy,
 		AdminShutdown,
 		AdminReloadTunnels,
+		AdminSaveTunnel,
+		TunnelProfile,
 		AdminPreviewTunnels,
 		AdminApplyTunnels,
 		TunnelReport,
@@ -330,6 +332,22 @@ namespace tui
 		uint32_t payloadSize;
 		ErrorCode errorCode;
 	};
+
+	/// Bounded profile lookup accepts a service label, never a path.
+	inline bool ManagedLabel (std::string_view name)
+	{
+		return !name.empty () && name.size () <= 64 &&
+			name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-") == name.npos;
+	}
+
+	/// Validate control framing before copying into the queue. The
+	/// client owner also checks every typed field and the revision.
+	inline bool ManagedRecord (std::string_view text)
+	{
+		return text.starts_with ("v1|") && text.size () <= 256 && !text.ends_with ('|') &&
+			text.find ("||") == text.npos && std::count (text.begin (), text.end (), '|') == 9 &&
+			text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|") == text.npos;
+	}
 
 	namespace detail
 	{
@@ -566,6 +584,13 @@ namespace tui
 		{
 			request.type = RequestType::Destinations;
 		}
+		else if (command == "TUNNEL-PROFILE")
+		{
+			request.argument = detail::NextToken (rest);
+			if (!ManagedLabel (request.argument))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel label" });
+			request.type = RequestType::TunnelProfile;
+		}
 		else if (command == "TUNNEL-REPORT")
 		{
 			auto revision = detail::ParseUnsigned (detail::NextToken (rest));
@@ -744,6 +769,14 @@ namespace tui
 						ErrorCode::BadArgument, "admin shutdown expects GRACEFUL, IMMEDIATE or CANCEL" });
 				request.shutdownMode = *mode;
 				request.type = RequestType::AdminShutdown;
+			}
+			else if (action == "TUNNEL-SAVE")
+			{
+				const auto draft = detail::NextToken (rest);
+				if (!ManagedRecord (draft))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel profile" });
+				request.argument = draft;
+				request.type = RequestType::AdminSaveTunnel;
 			}
 			else if (action == "TUNNEL-PREVIEW") request.type = RequestType::AdminPreviewTunnels;
 			else if (action == "TUNNEL-APPLY")

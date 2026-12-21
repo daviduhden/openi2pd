@@ -316,6 +316,12 @@ namespace util
 				else
 					SetAdminResultMessage (result, "graceful shutdown cancelled");
 				break;
+			case AdminCommandKind::SaveTunnel:
+			{
+				auto draft = BoundedAdminText (command.destination, sizeof (command.destination));
+				if (!i2p::client::context.SaveManagedProfile (draft)) result.code = AdminResultCode::Failed;
+				break;
+			}
 			case AdminCommandKind::PreviewTunnels:
 				result.value = i2p::client::context.PreviewTunnelReload ();
 				if (result.value <= 0) result.code = AdminResultCode::Failed;

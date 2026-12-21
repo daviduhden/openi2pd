@@ -163,6 +163,9 @@ stale edit and refusal of an unlisted loopback backend. ReadPrivateLeaf
 takes fixed or validated leaf names only. A missing identity must not
 enter the legacy create-on-miss key path. An ambiguous profile write
 disables editing until the daemon can re-read the committed revision.
+The TUI wizard must keep the original ID and revision through every
+prompt. A lost save reply requires a new lookup before retrying.
+ManagedRecord checks framing only. The daemon validates semantics.
 
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
