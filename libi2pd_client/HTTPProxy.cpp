@@ -100,9 +100,12 @@ namespace proxy
 
 	static UserAgentPolicy ConfiguredUserAgents (bool legacy)
 	{
-		std::string internal = "default", external = "default";
-		i2p::config::GetOption ("httpproxy.useragent.i2p", internal);
-		i2p::config::GetOption ("httpproxy.useragent.exit", external);
+		// Embedded tunnels can start without the global option
+		// registry. GetOption clears its output on a miss. An
+		// explicitly empty or unknown profile remains invalid.
+		std::string internal, external;
+		if (!i2p::config::GetOption ("httpproxy.useragent.i2p", internal)) internal = "default";
+		if (!i2p::config::GetOption ("httpproxy.useragent.exit", external)) external = "default";
 		return UserAgentPolicy (internal, external, legacy);
 	}
 
@@ -3134,12 +3137,12 @@ namespace proxy
 		std::string authUsername;
 		std::string authPassword;
 		std::string authRealm = std::string (HTTP_PROXY_AUTH_REALM);
-		std::string authFailureDelay = "0";
+		std::string authFailureDelay;
 		i2p::config::GetOption ("httpproxy.auth.type", authType);
 		i2p::config::GetOption ("httpproxy.auth.username", authUsername);
 		i2p::config::GetOption ("httpproxy.auth.password", authPassword);
 		i2p::config::GetOption ("httpproxy.auth.realm", authRealm);
-		i2p::config::GetOption ("httpproxy.auth.failuredelay", authFailureDelay);
+		if (!i2p::config::GetOption ("httpproxy.auth.failuredelay", authFailureDelay)) authFailureDelay = "0";
 		m_Auth.enabled = authEnabled;
 		m_Auth.username = std::move (authUsername);
 		m_Auth.password = std::move (authPassword);

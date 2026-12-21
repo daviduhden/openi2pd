@@ -25,6 +25,7 @@
 #include <boost/asio.hpp>
 
 #include "Destination.h"
+#include "HTTPProxy.h"
 #include "I2PService.h"
 #include "I2PTunnel.h"
 #include "Identity.h"
@@ -150,6 +151,23 @@ int main ()
 
 	Fixture fixture;
 	auto & destination = *fixture.destination;
+
+	// No daemon configuration has been loaded. Both route defaults
+	// still protect the original user agent in embedded listeners.
+	{
+		i2p::proxy::HTTPProxy embedded ("direct", "127.0.0.1", 0, "", false, false, fixture.destination);
+		i2p::http::HTTPReq request;
+		request.method = "GET";
+		request.headers.emplace_back ("User-Agent", "original");
+		auto policy = embedded.UserAgents ();
+		assert (policy.Apply (request, true) && request.GetHeader ("User-Agent") == "MYOB/6.66 (AN/ON)");
+		assert (policy.Apply (request, false) && request.GetHeader ("User-Agent").starts_with ("Mozilla/"));
+		bool refused = false;
+		try { (void)i2p::proxy::UserAgentPolicy ("", "default", false); }
+		catch (const std::invalid_argument &) { refused = true; }
+		assert (refused);
+	}
+
 
 	// The default streaming destination is the port-0 destination. It has
 	// no

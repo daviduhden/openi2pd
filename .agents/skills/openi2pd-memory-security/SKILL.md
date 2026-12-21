@@ -107,6 +107,13 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Embedded HTTP and paired tunnel proxies may be constructed without
+  daemon options. GetOption clears its output on a miss. Select route
+  defaults from its boolean result and keep explicit empty or unknown
+  User-Agent profiles invalid. Exercise both routes without populating
+  global options in test-i2ptunnel-stop.
+
+
 - For tunnel replacement, record streaming registration as soon as
   acquisition succeeds and compensate both listeners even if Start
   never published a running flag. A failed restoration invalidates
