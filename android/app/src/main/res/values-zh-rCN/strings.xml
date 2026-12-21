@@ -816,4 +816,9 @@ Defines native Android application resources.
     <string name="torrent_sort_ratio">分享率</string>
     <string name="torrent_jump">跳转到页</string>
     <string name="torrent_filter_invalid">请输入不超过 256 字节的 UTF-8 文本，且不含控制字符</string>
+    <string name="torrent_magnet_sources">包含 Tracker</string>
+    <string name="torrent_magnet_preview">预览链接</string>
+    <string name="torrent_magnet_too_long">链接超过 2048 字节。请选择更少的 Tracker。</string>
+    <string name="torrent_magnet_confirm">请只选择确定为公开的 Tracker。链接将包含其地址和种子内容大小。</string>
+    <string name="torrent_magnet_none">此页没有符合条件的 Tracker</string>
 </resources>

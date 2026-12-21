@@ -297,6 +297,7 @@ namespace tui
 		bool trackerPrimary = false, trackerDelete = false;
 		uint64_t pageRevision = 0, listCursor = 0;
 		std::string listOrder { }, listFilter { };
+		std::vector<uint32_t> magnetSlots { };
 		bool listDescending = false;
 		std::vector<int> selected { };
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
@@ -1272,7 +1273,7 @@ namespace tui
 			} while (!rest.empty ());
 		}
 		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET" || command == "TORRENT-POLICY"
-			|| command == "TORRENT-TRACKER-EDIT" || command == "TORRENT-FILES-SET")
+			|| command == "TORRENT-TRACKER-EDIT" || command == "TORRENT-FILES-SET" || command == "TORRENT-MAGNET")
 		{
 			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
 			const auto id = detail::ParseUnsigned (detail::NextToken (rest));
@@ -1280,7 +1281,24 @@ namespace tui
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page target" });
 			request.tunnelIndex = *tunnel;
 			request.torrentId = static_cast<int> (*id);
-			if (command == "TORRENT-FILES-SET")
+			if (command == "TORRENT-MAGNET")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!*id || !revision || !*revision)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid magnet target" });
+				request.type = RequestType::TorrentPage;
+				request.pageRevision = *revision;
+				request.argument = "magnet";
+				do
+				{
+					const auto slot = detail::ParseUnsigned (detail::NextToken (rest));
+					if (!slot || !*slot || *slot > 512 || request.magnetSlots.size () >= 16
+						|| std::ranges::find (request.magnetSlots, *slot) != request.magnetSlots.end ())
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid magnet source" });
+					request.magnetSlots.push_back (static_cast<uint32_t> (*slot));
+				} while (!rest.empty ());
+			}
+			else if (command == "TORRENT-FILES-SET")
 			{
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 				const auto mode = detail::NextToken (rest);

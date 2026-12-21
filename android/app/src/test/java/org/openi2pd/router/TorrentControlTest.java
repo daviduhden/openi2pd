@@ -350,6 +350,35 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void magnetPreviewRequiresSelectedSourcesAndRevision() {
+        String hash = "a".repeat(40);
+        String base = "magnet:?xt=urn:btih:" + hash + "&dn=A%26B";
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "id", "3", "hash", hash, "magnet", base, "private", "0", "total", "5"));
+        var row = TorrentRow.from(fields, "");
+        assertTrue(TorrentControl.minimalMagnet(row));
+        var slots = new java.util.LinkedHashSet<>(java.util.List.of(2, 1));
+        assertEquals("TORRENT-MAGNET 0 3 77 2 1", TorrentControl.previewMagnet(0, "3", 77, slots));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.previewMagnet(0, "3", 0, slots));
+        slots.add(513);
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.previewMagnet(0, "3", 77, slots));
+        String uri = base + "&xl=5&tr=http%3A%2F%2Ftwo.i2p%2Fannounce&tr=udp%3A%2F%2Fone.i2p%3A6969%2F";
+        var response = java.util.Map.of("magnet.state", "ok", "magnet.id", "3", "magnet.hash", hash,
+                "magnet.revision", "77", "magnet.uri", uri);
+        var endpoints = java.util.List.of("http://two.i2p/announce", "udp://one.i2p:6969/");
+        assertEquals(uri, TorrentControl.checkedMagnet(row, 77, endpoints, response));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.checkedMagnet(row, 76, endpoints, response));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.checkedMagnet(row, 77,
+                java.util.List.of("http://two.i2p/announce"), response));
+        fields.put("private", "1");
+        assertThrows(IllegalArgumentException.class,
+                () -> TorrentControl.checkedMagnet(TorrentRow.from(fields, ""), 77, endpoints, response));
+        for (String endpoint : java.util.List.of("http://x@two.i2p/announce", "http://two.i2p/key/announce",
+                "http://two.i2p/announce?token=x", "http://two.i2p/announce#x", "http://two.example/"))
+            assertTrue(!TorrentControl.publicSource(endpoint));
+    }
+
+    @Test
     public void magnetPreventsControlInjectionAndBoundsArguments() {
         String magnet = "magnet:?xt=urn:btih:"
                 + "a".repeat(40);

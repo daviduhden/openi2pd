@@ -610,6 +610,54 @@ final class TorrentControl {
         }
     }
 
+    static String previewMagnet(int tunnel, String id, long revision, java.util.Set<Integer> slots) {
+        selection(tunnel, id);
+        if (revision <= 0 || slots.isEmpty() || slots.size() > 16)
+            throw new IllegalArgumentException("Invalid source selection");
+        StringBuilder text = new StringBuilder("TORRENT-MAGNET ").append(tunnel).append(' ')
+                .append(id).append(' ').append(revision);
+        for (int slot : slots) {
+            if (slot < 1 || slot > 512)
+                throw new IllegalArgumentException("Invalid source slot");
+            text.append(' ').append(slot);
+        }
+        return text.toString();
+    }
+
+    // Reject stale or substituted sources before offering ACTION_SEND.
+    static String checkedMagnet(TorrentRow row, long revision, java.util.List<String> endpoints,
+            Map<String, String> fields) {
+        if ("too-long".equals(fields.get("magnet.state")))
+            throw new UserMessageException(R.string.torrent_magnet_too_long);
+        if (row.privateTorrent() || !minimalMagnet(row) || revision <= 0 || endpoints.isEmpty()
+                || endpoints.size() > 16 || !"ok".equals(fields.get("magnet.state"))
+                || !row.id().equals(fields.get("magnet.id")) || !row.hash().equals(fields.get("magnet.hash"))
+                || !Long.toString(revision).equals(fields.get("magnet.revision")))
+            throw new UserMessageException(R.string.torrent_detail_stale);
+        StringBuilder expected = new StringBuilder(row.magnet()).append("&xl=").append(row.total());
+        for (String endpoint : endpoints) {
+            if (!publicSource(endpoint))
+                throw new UserMessageException(R.string.torrent_invalid_response);
+            expected.append("&tr=").append(endpoint.replace(":", "%3A").replace("/", "%2F"));
+        }
+        if (expected.length() > 2048 || !expected.toString().equals(fields.get("magnet.uri")))
+            throw new UserMessageException(R.string.torrent_invalid_response);
+        return expected.toString();
+    }
+
+    static boolean publicSource(String endpoint) {
+        return endpoint != null && endpoint.length() <= 300
+                && endpoint.matches("(?i)(http|udp)://[a-z0-9.-]+[.]i2p(:[0-9]{1,5})?/(announce)?");
+    }
+
+    static boolean minimalMagnet(TorrentRow row) {
+        String base = "magnet:?xt=urn:btih:" + row.hash();
+        String uri = row.magnet();
+        return !row.privateTorrent() && row.hash().matches("[a-f0-9]{40}") && uri.length() <= 2048
+                && (uri.equals(base) || (uri.startsWith(base + "&dn=")
+                        && uri.substring(base.length() + 4).matches("[a-zA-Z0-9._~%\\-]+")));
+    }
+
     static boolean bareInfoHash(String value) {
         return value != null && ((value.length() == 40 && value.matches("[0-9a-fA-F]{40}"))
                 || (value.length() == 32 && value.matches("[A-Za-z2-7]{32}")));

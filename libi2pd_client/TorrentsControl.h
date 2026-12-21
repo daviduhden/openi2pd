@@ -113,6 +113,8 @@ namespace torrents
 		uint64_t cursor = 0;
 		std::string order { }, filter { };
 		bool descending = false;
+		// Nonempty only for an explicitly requested magnet preview.
+		std::vector<uint32_t> magnetSlots { };
 	};
 
 	/// A stale ordered list has no rows and requires a new query.
@@ -222,6 +224,7 @@ namespace torrents
 		int tier = -1; // -1 = common/default endpoint, otherwise announce-list tier
 		uint32_t slot = 0; // One-based, valid only with trackerRevision.
 		bool primary = false;
+		bool shareable = false;
 		int peers;
 		int seeders;
 		int leechers;
@@ -373,6 +376,7 @@ namespace torrents
 	struct TorrentsSnapshot
 	{
 		ControlSlice page;
+		bool magnetTooLong = false;
 		std::string tunnelName;
 		std::vector<TorrentInfo> torrents;
 		TorrentSessionInfo session;
@@ -509,10 +513,18 @@ namespace torrents
 	std::optional<TorrentMagnet> ParseTorrentMagnet (std::string_view uri);
 
 	class Torrent;
-	/// On the service thread, export only known public metainfo.
-	/// Private, removed, malformed and unresolved rows return an empty
-	/// string. Tracker URLs and local paths never enter the link.
-	std::string BuildTorrentMagnet (const Torrent & torrent);
+	/// Check an exact metainfo endpoint for public export. A
+	/// display label or an implicit session tracker cannot grant
+	/// permission to share a URL. Call on the service thread.
+	bool CanShareTracker (const Torrent & torrent, std::string_view endpoint);
+
+	/// Return an owned link only for verified public metainfo.
+	/// The default omits trackers. Supply up to 16 explicitly
+	/// selected endpoints for a length and source preview.
+	/// On the service thread, return empty on any refusal, setting
+	/// tooLong only when the complete URI exceeds the import limit.
+	std::string BuildTorrentMagnet (const Torrent & torrent,
+		std::span<const std::string> trackers = { }, bool * tooLong = nullptr);
 
 	// Reads a local .torrent file for TORRENT-ADD-FILE. The caller is the
 	// daemon; the TUI never reads the file. Symlinks, non-regular files,

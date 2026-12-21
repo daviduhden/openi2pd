@@ -161,6 +161,8 @@ enum class PromptKind
 	AddTracker,
 	RemoveTracker,
 	EditTracker,
+	MagnetSources,
+	MagnetPreview,
 	FilePriority,
 	ConfirmFiles,
 	CommentsToggle,
@@ -357,7 +359,7 @@ struct TorrentTrackerRow
 {
 	std::string announce;
 	int slot = 0;
-	bool primary = false;
+	bool primary = false, shareable = false;
 	int tier = -1;
 	int peers = 0;
 	int seeders = 0;
@@ -1390,6 +1392,8 @@ TorrentDetail BuildTorrentDetail (const std::map<std::string, std::string> & fie
 				tracker.slot = ToInt (value);
 			else if (field == "primary")
 				tracker.primary = value == "1";
+			else if (field == "shareable")
+				tracker.shareable = value == "1";
 			else if (field == "peers")
 				tracker.peers = ToInt (value);
 			else if (field == "seeders")
@@ -3797,7 +3801,8 @@ bool App::HandlePromptKey (int key)
 /// The function is the single place where prompt text turns into an
 /// action, so the accepted grammar of every verb is visible together.
 ///
-/// Local filters take effect immediately without IPC.
+/// The log filter stays local. A torrent filter opens an ordered
+/// list cursor on the next local service request.
 ///
 /// `Confirm*` prompts read yes/no through IsAffirmative before emitting
 /// the typed `ADMIN`/`TORRENT-*` verb. The target captured when the
@@ -4788,7 +4793,13 @@ void App::CommitPrompt ()
 		SendTorrentCommand (command + std::to_string (tunnel) + " " + std::to_string (id) + " " + value);
 		return;
 	}
-	if (kind == PromptKind::AddTracker || kind == PromptKind::RemoveTracker || kind == PromptKind::EditTracker)
+	if (kind == PromptKind::MagnetPreview)
+	{
+		m_FetchPreview.clear ();
+		return;
+	}
+	if (kind == PromptKind::AddTracker || kind == PromptKind::RemoveTracker || kind == PromptKind::EditTracker
+		|| kind == PromptKind::MagnetSources)
 	{
 		const int id = m_PendingTorrentId;
 		const int tunnel = m_PendingTorrentTunnel;
@@ -4811,6 +4822,40 @@ void App::CommitPrompt ()
 		if (!present)
 		{
 			SetStatus ("selected torrent changed; tracker edit cancelled", true);
+			return;
+		}
+		if (kind == PromptKind::MagnetSources)
+		{
+			const auto command = "TORRENT-MAGNET " + std::to_string (tunnel) + " " + std::to_string (id)
+				+ " " + std::to_string (m_PendingTrackerRevision) + " " + Trim (input);
+			const auto query = i2p::tui::ParseRequest ("I2PDTUI/1 " + command);
+			if (!query || query->magnetSlots.empty () || m_PendingTrackerRevision != m_TorrentDetail.info.trackerRevision
+				|| !std::ranges::all_of (query->magnetSlots, [&] (uint32_t slot)
+				{
+					return std::ranges::any_of (m_TorrentDetail.trackers, [slot] (const auto & item)
+					{ return item.shareable && item.slot == static_cast<int> (slot); });
+				}))
+			{
+				SetStatus ("Invalid tracker selection or stale page", true);
+				return;
+			}
+			std::string payload;
+			if (!Request (command, payload)) return;
+			const auto fields = ParseFieldMap (payload);
+			const auto & uri = MapValue (fields, "magnet.uri");
+			if (MapValue (fields, "magnet.state") == "too-long")
+				SetStatus ("Magnet exceeds 2048 bytes", true);
+			else if (MapValue (fields, "magnet.state") != "ok" || ToInt (MapValue (fields, "magnet.id")) != id
+				|| ToU64 (MapValue (fields, "magnet.revision")) != m_PendingTrackerRevision
+				|| MapValue (fields, "magnet.hash") != hash || uri.size () > 2048
+				|| !uri.starts_with ("magnet:?xt=urn:btih:" + hash + "&")
+				|| std::ranges::any_of (uri, [] (unsigned char c) { return c <= 32 || c >= 127; }))
+				SetStatus ("Invalid tracker selection or stale page", true);
+			else
+			{
+				BeginPrompt (PromptKind::MagnetPreview, "Copy from terminal, Enter to close: ");
+				if (m_Prompt == PromptKind::MagnetPreview) m_FetchPreview = uri;
+			}
 			return;
 		}
 		if (kind == PromptKind::EditTracker)
@@ -6717,6 +6762,8 @@ void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDe
 	else if (detail.info.trackerEdited) lines.emplace_back (i2p::i18n::tr ("Tracker changes saved"));
 	if (!detail.info.privateTorrent)
 		lines.emplace_back (i2p::i18n::tr ("t Edit: slot (0 add), tier (0 keep), 0 keep/1 primary/2 delete, optional URL"));
+	if (std::ranges::any_of (detail.trackers, [] (const auto & item) { return item.shareable; }))
+		lines.emplace_back (i2p::i18n::tr ("M Preview magnet with selected public trackers (+)"));
 	if (detail.trackers.empty ())
 	{
 		lines.push_back ("  " + std::string (i2p::i18n::tr ("no tracker information reported")));
@@ -6724,7 +6771,8 @@ void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDe
 	}
 	for (const auto & tracker : detail.trackers)
 	{
-		lines.push_back (std::to_string (tracker.slot) + (tracker.primary ? "* " : "  ")
+		lines.push_back (std::string (tracker.shareable ? "+" : " ") + std::to_string (tracker.slot)
+			+ (tracker.primary ? "* " : "  ")
 			+ TruncateUtf8 (SanitizeText (tracker.announce), std::max (8, width - 6), true));
 		lines.push_back ("    " + std::string (i2p::i18n::tr ("tier "))
 			+ (tracker.tier >= 0 ? std::to_string (tracker.tier + 1) : std::string (i2p::i18n::tr ("common"))) + " | "
@@ -7009,7 +7057,18 @@ void App::Draw ()
 	case Tab::NetDb: DrawNetDb (top, contentHeight, width); break;
 	case Tab::Destinations: DrawDestinations (top, contentHeight, width); break;
 	case Tab::Torrents:
-		if (m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
+		if (m_Prompt == PromptKind::MagnetPreview)
+		{
+			// A partial URI could silently drop a selected source.
+			// Bypass the generic wrapper's 32-line display cap.
+			const auto columns = static_cast<size_t> (std::max (width - 1, 1));
+			if (contentHeight < 1 || m_FetchPreview.size () > columns * static_cast<size_t> (contentHeight))
+				PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
+			else
+				for (size_t offset = 0; offset < m_FetchPreview.size (); offset += columns)
+					PutLine (top + static_cast<int> (offset / columns), m_FetchPreview.substr (offset, columns), width);
+		}
+		else if (m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
 			|| m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
 			|| m_Prompt == PromptKind::ConfirmMagnet
 			|| m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
@@ -7178,6 +7237,7 @@ void App::HandleKey (int key)
 				// is Q (and works from the table). The footer documents this.
 				LeaveTorrentDetails ();
 				return;
+			case 'M':
 			case 't':
 			{
 				const auto * selected = SelectedTorrent ();
@@ -7189,7 +7249,9 @@ void App::HandleKey (int key)
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = info.hash;
 				m_PendingTrackerRevision = info.trackerRevision;
-				BeginPrompt (PromptKind::EditTracker, "Slot tier action [URL]: ");
+				if (key == 'M')
+					BeginPrompt (PromptKind::MagnetSources, "Confirmed public slots (+), separated by spaces: ");
+				else BeginPrompt (PromptKind::EditTracker, "Slot tier action [URL]: ");
 				return;
 			}
 			case 'o':

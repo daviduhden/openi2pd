@@ -1103,6 +1103,7 @@ namespace tui
 				AppendField (payload, prefix + ".announce", tracker.announce);
 				AppendField (payload, prefix + ".tier", tracker.tier);
 				AppendField (payload, prefix + ".slot", tracker.slot);
+				AppendField (payload, prefix + ".shareable", tracker.shareable);
 				AppendField (payload, prefix + ".primary", tracker.primary);
 				AppendField (payload, prefix + ".peers", tracker.peers);
 				AppendField (payload, prefix + ".seeders", tracker.seeders);
@@ -1169,8 +1170,22 @@ namespace tui
 
 			auto it = std::find_if (snapshot->torrents.begin (), snapshot->torrents.end (),
 				[torrentId] (const auto & torrent) { return torrent.id == torrentId; });
-			if (it == snapshot->torrents.end ()) return i2p::unexpected ("torrent not found");
 			std::string payload;
+			if (!page.magnetSlots.empty ())
+			{
+				if (it == snapshot->torrents.end ())
+					AppendField (payload, "magnet.state", std::string (snapshot->magnetTooLong ? "too-long" : "rejected"));
+				else
+				{
+					AppendField (payload, "magnet.state", std::string ("ok"));
+					AppendField (payload, "magnet.id", it->id);
+					AppendField (payload, "magnet.hash", it->hash);
+					AppendField (payload, "magnet.revision", it->trackerRevision);
+					AppendField (payload, "magnet.uri", it->magnet);
+				}
+				return payload;
+			}
+			if (it == snapshot->torrents.end ()) return i2p::unexpected ("torrent not found");
 			if (page.section != PageSection::Detail) AppendPage (payload, snapshot->page);
 			AppendTorrentDetail (payload, *it, commentOffset, commentLimit, snapshot->page.offset);
 			return payload;
@@ -1926,6 +1941,7 @@ namespace tui
 					page.descending = request->listDescending;
 					return makeQuery (BuildTorrentList (request->tunnelIndex, page));
 				}
+				if (request->argument == "magnet") page.magnetSlots = request->magnetSlots;
 				if (request->argument == "files") page.section = PageSection::Files;
 				else if (request->argument == "peers") page.section = PageSection::Peers;
 				else page.section = PageSection::Trackers;

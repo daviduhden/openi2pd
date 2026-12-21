@@ -221,11 +221,17 @@ Do not let them edit, build or run tests.
   independent daemons, external writers or unstable provider identity.
 
 - Sharing requires public metainfo. Keep the snapshot and optional
-  JSON RPC on the same `BuildTorrentMagnet(const Torrent&)` path.
+  JSON RPC on the minimal `BuildTorrentMagnet` path.
   An unresolved transfer may become private, so exporting it before
   resolution can leave a stale Android share action. Check the
   unresolved-to-private transition, removed rows, public round trips
   and omission of tracker URLs, including in the RPC table format.
+  Only TORRENT-MAGNET may request an extended preview. Require live
+  slots and a matching tracker revision. Recheck each exact URL
+  against metainfo in CanShareTracker. A redacted TrackerLabel may
+  hide a passkey, so never export a label or reconstruct a URL from
+  it. Test whole-selection refusal, byte caps and stale edits. Keep
+  Android's endpoint comparison in sync with query-value encoding.
 
 Audit Piece::CoversPayload and its call in Piece::ReadVerifiedBlock
 separately. Require exact fragment coverage before the cache fast path

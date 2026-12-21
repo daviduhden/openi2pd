@@ -33,7 +33,7 @@ namespace torrents
 				|| ch == '.' || ch == '_' || ch == '~';
 		}
 
-		std::string PercentEncodeMagnetName (std::string_view name)
+		std::string EncodeMagnetValue (std::string_view name)
 		{
 			static constexpr char hex[] = "0123456789ABCDEF";
 			std::string encoded;
@@ -199,8 +199,32 @@ namespace torrents
 		return out;
 	}
 
-	std::string BuildTorrentMagnet (const Torrent & torrent)
+	bool CanShareTracker (const Torrent & torrent, std::string_view endpoint)
 	{
+		// Only export a canonical public announce URI. A redacted
+		// label can hide a passkey or collide with another slot.
+		if (!torrent.IsValid () || torrent.IsPrivate () || torrent.IsRemoved () || endpoint.empty ()
+			|| endpoint.size () > MAX_CONTROL_ARGUMENT || endpoint.find_first_of ("@?#%") != std::string_view::npos)
+			return false;
+		i2p::http::URL url;
+		if (!url.parse (endpoint) || (url.schema != "http" && url.schema != "udp")
+			|| !url.user.empty () || !url.pass.empty () || url.ipv6 || !IsI2PTrackerHost (url.host)
+			|| (url.path != "/announce" && url.path != "/") || url.hasquery || !url.frag.empty ()
+			|| url.to_string () != endpoint || url.host.size () > 253 || url.host.front () == '.'
+			|| url.host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")
+				!= std::string::npos) return false;
+		const auto & tiers = torrent.GetTrackerTiers ();
+		if (tiers.empty ()) return torrent.GetAnnounce () == endpoint;
+		return std::ranges::any_of (tiers, [endpoint] (const auto & tier)
+		{
+			return std::ranges::find (tier, endpoint) != tier.end ();
+		});
+	}
+
+	std::string BuildTorrentMagnet (const Torrent & torrent, std::span<const std::string> trackers, bool * tooLong)
+	{
+		if (tooLong) *tooLong = false;
+		if (trackers.size () > 16) return { };
 		if (!torrent.IsValid () || torrent.IsPrivate () || torrent.IsRemoved ()
 			|| torrent.GetError () == eTorrentErrorMalformedMetaInfo || torrent.GetError () == eTorrentErrorLocation)
 			return { };
@@ -211,7 +235,25 @@ namespace torrents
 		if (!name.empty ())
 		{
 			magnet += "&dn=";
-			magnet += PercentEncodeMagnetName (name);
+			magnet += EncodeMagnetValue (name);
+		}
+		if (!trackers.empty ())
+		{
+			magnet += "&xl=" + std::to_string (torrent.GetLength ());
+			for (size_t i = 0; i < trackers.size (); ++i)
+			{
+				const auto & endpoint = trackers[i];
+				const auto previous = trackers.first (i);
+				if (!CanShareTracker (torrent, endpoint)
+					|| std::ranges::find (previous, endpoint) != previous.end ()) return { };
+				magnet += "&tr=";
+				magnet += EncodeMagnetValue (endpoint);
+			}
+		}
+		if (magnet.size () > MAX_CONTROL_ARGUMENT)
+		{
+			if (tooLong) *tooLong = true;
+			return { };
 		}
 		return magnet;
 	}

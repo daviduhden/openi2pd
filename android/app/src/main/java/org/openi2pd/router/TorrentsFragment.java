@@ -903,6 +903,108 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
+    private void sharePreview(TorrentRow row, String link, boolean minimal) {
+        var owner = dialogBuilder();
+        owner.setTitle(row.name()).setMessage(link)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.torrent_share, (dialog, button) -> {
+                    Intent intent = new Intent(Intent.ACTION_SEND)
+                            .setType("text/plain").putExtra(Intent.EXTRA_TEXT, link);
+                    startActivity(Intent.createChooser(intent, getString(R.string.torrent_share)));
+                });
+        if (minimal)
+            owner.setNeutralButton(R.string.torrent_magnet_sources,
+                    (dialog, button) -> new SourcePicker(row).load(0));
+        owner.show();
+    }
+
+    /** One transient tracker selection across pages of one revision. */
+    private final class SourcePicker {
+        private final TorrentRow row;
+        private final Map<Integer, String> chosen = new java.util.LinkedHashMap<>();
+        private long revision;
+
+        SourcePicker(TorrentRow row) {
+            this.row = row;
+        }
+
+        void load(int offset) {
+            var owner = dialogBuilder();
+            var section = TorrentControl.Section.TRACKERS;
+            request(section.query(tunnel, row.id(), offset, revision), fields -> {
+                if (!owner.ready())
+                    return;
+                var page = TorrentControl.Page.read(section, fields);
+                if (!row.id().equals(fields.get("detail.id")) || !row.hash().equals(fields.get("detail.hash"))
+                        || !row.magnet().equals(fields.get("detail.magnet"))
+                        || !"0".equals(fields.get("detail.private")) || !"0".equals(fields.get("detail.trackerPending"))
+                        || !page.matches(offset, revision) || !"0".equals(fields.get("page.stale")))
+                    throw new TorrentControl.UserMessageException(R.string.torrent_detail_stale);
+                revision = page.revision();
+                var form = new LinearLayout(requireContext());
+                form.setOrientation(LinearLayout.VERTICAL);
+                var notice = new TextView(requireContext());
+                notice.setText(R.string.torrent_magnet_confirm);
+                form.addView(notice);
+                for (int i = 0; i < page.count(); ++i) {
+                    String prefix = "tracker." + i + ".";
+                    if (!"1".equals(fields.get(prefix + "shareable")))
+                        continue;
+                    int slot = Integer.parseInt(fields.getOrDefault(prefix + "slot", "0"));
+                    String endpoint = fields.get(prefix + "announce");
+                    if (slot < 1 || slot > 512 || !TorrentControl.publicSource(endpoint)
+                            || (chosen.containsKey(slot) && !endpoint.equals(chosen.get(slot))))
+                        throw new TorrentControl.UserMessageException(R.string.torrent_invalid_response);
+                    var box = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+                    box.setSaveEnabled(false);
+                    box.setText(endpoint);
+                    box.setChecked(chosen.containsKey(slot));
+                    box.setOnCheckedChangeListener((view, checked) -> {
+                        if (!owner.ready())
+                            return;
+                        if (!checked)
+                            chosen.remove(slot);
+                        else if (chosen.size() < 16)
+                            chosen.put(slot, endpoint);
+                        else {
+                            box.setChecked(false);
+                            notice.setText(R.string.torrent_mark_limit);
+                        }
+                    });
+                    form.addView(box);
+                }
+                if (form.getChildCount() == 1)
+                    notice.setText(R.string.torrent_magnet_none);
+                var scroll = new ScrollView(requireContext());
+                scroll.addView(form);
+                owner.setTitle(getString(R.string.torrent_magnet_sources) + " · " + pageTitle(page))
+                        .setView(scroll).setPositiveButton(R.string.torrent_magnet_preview,
+                                (dialog, button) -> preview());
+                if (page.offset() > 0)
+                    owner.setNeutralButton(R.string.torrent_previous_page,
+                            (dialog, button) -> load(Math.max(0, page.offset() - 16)));
+                if (page.next() > 0)
+                    owner.setNegativeButton(R.string.torrent_next_page, (dialog, button) -> load(page.next()));
+                else
+                    owner.setNegativeButton(R.string.action_cancel, null);
+                owner.show();
+            });
+        }
+
+        private void preview() {
+            if (chosen.isEmpty()) {
+                status.setText(R.string.torrent_invalid_selection);
+                return;
+            }
+            var owner = dialogBuilder();
+            var endpoints = new java.util.ArrayList<>(chosen.values());
+            request(TorrentControl.previewMagnet(tunnel, row.id(), revision, chosen.keySet()), fields -> {
+                if (owner.ready())
+                    sharePreview(row, TorrentControl.checkedMagnet(row, revision, endpoints, fields), false);
+            });
+        }
+    }
+
     private void actions(TorrentRow selection) {
         String id = selection.id();
         String magnet = selection.magnet();
@@ -917,7 +1019,7 @@ public final class TorrentsFragment extends Fragment {
                 getString(R.string.action_start), getString(R.string.action_stop),
                 getString(R.string.torrent_peers), getString(R.string.torrent_policy),
                 getString(R.string.torrent_web)};
-        final boolean shareable = !selection.privateTorrent() && !magnet.isEmpty();
+        final boolean shareable = TorrentControl.minimalMagnet(selection);
         var actions = new java.util.ArrayList<>(java.util.Arrays.asList(labels));
         if (!shareable)
             actions.remove(3);
@@ -934,15 +1036,7 @@ public final class TorrentsFragment extends Fragment {
                             case 2 ->
                                 request("TORRENT-RESUME " + tunnel + " " + id,
                                         ignored -> refresh());
-                            case 3 -> {
-                                if (!magnet.startsWith("magnet:?") || magnet.length() > 2048)
-                                    return;
-                                Intent intent = new Intent(Intent.ACTION_SEND)
-                                                        .setType("text/plain")
-                                                        .putExtra(Intent.EXTRA_TEXT, magnet);
-                                startActivity(Intent.createChooser(
-                                        intent, getString(R.string.torrent_share)));
-                            }
+                            case 3 -> sharePreview(selection, magnet, true);
                             case 4 ->
                                 dialogBuilder()
                                         .setMessage(R.string.torrent_remove_confirm)

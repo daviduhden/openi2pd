@@ -67,6 +67,12 @@ static void TestRequests ()
 			"0 16 0 0 size side", "0 16 0 0 unknown desc", "0 16 0 0 peers desc bad\tinput" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list ") + bad));
 	assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-PAGE 2 0 list 0 16 0 0 name asc ") + std::string (257, 'x')));
+	const auto magnetPreview = ParseRequest ("I2PDTUI/1 TORRENT-MAGNET 2 7 841 1 512");
+	assert (magnetPreview && magnetPreview->type == RequestType::TorrentPage && magnetPreview->argument == "magnet"
+		&& magnetPreview->pageRevision == 841 && magnetPreview->magnetSlots == std::vector<uint32_t> ({ 1, 512 }));
+	for (auto bad : { "0 841 1", "7 0 1", "7 841", "7 841 0", "7 841 513", "7 841 1 1", "7 841 http://test.i2p/",
+			"7 841 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-MAGNET 2 ") + bad));
 	auto page = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 files 992 16 841");
 	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841
 		&& page->pageOffset == 992 && page->argument == "files");

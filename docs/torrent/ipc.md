@@ -73,6 +73,7 @@ TORRENT-START-ALL <tunnel-index>
 TORRENT-STOP-ALL <tunnel-index>
 TORRENT-REANNOUNCE-ALL <tunnel-index>
 TORRENT-ADD-MAGNET <tunnel-index> <magnet>
+TORRENT-MAGNET <tunnel-index> <id> <tracker-revision> <slot> [slot ...]
 TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
 TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
@@ -355,7 +356,7 @@ settings write.
   percent/eta`. `wanted` is the selected-file size; `percent` compares
   selected verified bytes with `wanted`; `private` disables DHT/PEX/comments.
 - Details: `detail.*`, `file.<n>.*`, `peer.<n>.*`,
-  `tracker.<n>.announce/slot/primary/tier/peers/seeders/leechers/lastResult/lastAnnounce/
+  `tracker.<n>.announce/slot/shareable/primary/tier/peers/seeders/leechers/lastResult/lastAnnounce/
   nextAnnounce` (`tier=-1` is a common tunnel endpoint).
 - Comments: `comments.enabled/total/count/ratingCount/average/
   persistenceError/truncated` and `comment.<n>.id/owner/text/rating/time/
@@ -401,6 +402,29 @@ boundary. The daemon remains monolithic and does not yet satisfy the invariant
 that no process both connects to peers and writes persistent storage. That
 remains `TORRENT-IPC-003` / `PRIVSEP-006/007` and must not be claimed as
 completed until implemented and validated on each platform.
+
+### Sharing a public torrent
+
+List and detail snapshots and the optional JSON RPC expose a minimal
+magnet link only after public v1 metainfo is available. The link carries
+the info hash and optional display name. It excludes all tracker hints.
+
+For a separate preview, pass `TORRENT-MAGNET` the current
+`detail.trackerRevision` and 1 to 16 distinct one-based slots with
+`shareable=1`. The user must confirm that these trackers are public.
+The service rechecks each live slot and requires a canonical HTTP or
+UDP I2P endpoint in the torrent's explicit tracker list. Only paths
+`/` and `/announce` qualify. User information, query strings, percent
+escapes, custom paths and fragments disqualify an endpoint. Redacted
+labels and implicit session defaults never grant export authority.
+
+On success `magnet.state=ok` accompanies `magnet.id`, `magnet.hash`,
+`magnet.revision` and the complete `magnet.uri`. This preview includes
+the total byte length as `xl` and one percent-encoded `tr` per selected
+endpoint in request order. The service returns `too-long` for links
+over 2048 bytes and `rejected` for a stale or invalid selection. Neither
+response includes a partial link. A preview has no persistence or
+network side effect.
 
 ### Paused torrent tracker administration
 

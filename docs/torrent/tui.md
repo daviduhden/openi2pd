@@ -85,6 +85,21 @@ The details view is tabbed or sectioned by:
 Unsupported engine capabilities are shown as unavailable, not fabricated.
 The details view is refreshed at a bounded interval and does not block drawing.
 
+## Sharing a public torrent
+
+The general view uses a minimal magnet without trackers. To include
+sources for recipients without DHT, open the Trackers section and press
+`M`. Enter one to sixteen space-separated slot numbers marked `+` on
+the current page. Select only trackers you know are public. The marker
+indicates URL eligibility and does not establish a tracker's policy.
+
+Copy the complete preview from the terminal and press Enter to close
+it. If it does not fit, enlarge the terminal or choose fewer sources.
+The client never writes to the system clipboard automatically. Android
+offers **Include trackers** from its share preview and retains the
+checked slots while paging. The final confirmation opens the system
+share sheet with plain text.
+
 ## Actions and safety
 
 - Add file sends a local path to the daemon; the daemon validates that it is a

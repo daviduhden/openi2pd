@@ -824,4 +824,9 @@ Defines native Android application resources.
     <string name="torrent_sort_ratio">Proporción de subida</string>
     <string name="torrent_jump">Ir a la página</string>
     <string name="torrent_filter_invalid">Introduce hasta 256 bytes UTF-8 sin caracteres de control</string>
+    <string name="torrent_magnet_sources">Incluir trackers</string>
+    <string name="torrent_magnet_preview">Vista previa del enlace</string>
+    <string name="torrent_magnet_too_long">El enlace supera los 2048 bytes. Elige menos trackers.</string>
+    <string name="torrent_magnet_confirm">Elige solo trackers que sepas que son públicos. El enlace incluirá sus direcciones y el tamaño del torrent.</string>
+    <string name="torrent_magnet_none">No hay trackers aptos en esta página</string>
 </resources>

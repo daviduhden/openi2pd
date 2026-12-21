@@ -876,6 +876,49 @@ struct TorrentAdmissionTestAccess
 		const auto initial = detail ();
 		assert (initial.trackers.size () == 2 && initial.trackers.front ().primary);
 		assert (initial.trackers.back ().announce == "http://two.i2p/...");
+		assert (initial.trackers.front ().shareable && !initial.trackers.back ().shareable);
+		ControlPage share { PageSection::Trackers, 1, 0, 16, initial.trackerRevision };
+		share.magnetSlots = { initial.trackers.front ().slot };
+		const auto preview = tunnel.BuildControlSnapshot (share);
+		assert (preview && preview->torrents.size () == 1);
+		const auto decoded = ParseTorrentMagnet (preview->torrents.front ().magnet);
+		assert (decoded && decoded->infoHash == hash && decoded->trackers == std::vector<std::string> { first });
+		share.magnetSlots.push_back (initial.trackers.back ().slot);
+		const auto refused = tunnel.BuildControlSnapshot (share);
+		assert (refused && refused->torrents.empty () && !refused->magnetTooLong);
+		share.magnetSlots.pop_back ();
+
+		const std::vector<std::string> sources { first, third };
+		const std::string label = "A&B + \xc3\xb1";
+		const auto publicItem = Torrent::CreateV1 (label, { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) }, { sources });
+		assert (publicItem && !CanShareTracker (*publicItem, second));
+		const auto extended = BuildTorrentMagnet (*publicItem, sources);
+		assert (extended.find ("&dn=A%26B%20%2B%20%C3%B1&xl=1&tr=http%3A%2F%2Fone.i2p%2Fannounce") != std::string::npos);
+		const auto reimported = ParseTorrentMagnet (extended);
+		assert (reimported && reimported->infoHash == publicItem->GetInfoHash ()
+			&& reimported->trackers == sources && reimported->name == label);
+		assert (BuildTorrentMagnet (*publicItem).find ("&tr=") == std::string::npos);
+		assert (BuildTorrentMagnet (*publicItem, std::vector<std::string> { first, first }).empty ());
+		const auto privateItem = Torrent::CreateV1 ("closed", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
+			{ sources }, true);
+		assert (privateItem && BuildTorrentMagnet (*privateItem, sources).empty ());
+		for (const std::string unsafe : { "http://user:fixture@two.i2p/announce", "http://two.i2p/announce?key=x",
+				"http://two.i2p/abc/announce", "http://two.i2p/announce#x", "http://abc%40two.i2p/announce",
+				"http://tracker.example/announce" })
+		{
+			const std::vector<std::string> endpoints { unsafe };
+			assert (publicItem->SetTrackerTiers ({ endpoints }));
+			assert (!CanShareTracker (*publicItem, unsafe) && BuildTorrentMagnet (*publicItem, endpoints).empty ());
+		}
+		std::vector<std::string> many;
+		for (int i = 0; i < 16; ++i)
+			many.push_back ("http://" + std::to_string (i) + std::string (55, 'a') + "." + std::string (55, 'b')
+				+ ".i2p/announce");
+		assert (publicItem->SetTrackerTiers ({ many }));
+		bool tooLong = false;
+		assert (BuildTorrentMagnet (*publicItem, many, &tooLong).empty () && tooLong);
+		many.push_back (first);
+		assert (BuildTorrentMagnet (*publicItem, many, &tooLong).empty () && !tooLong);
 		const auto refs = References (tunnel);
 		TorrentCommand edit { TorrentCommandKind::EditTracker, 1 };
 		edit.trackerSlot = initial.trackers.back ().slot;
@@ -913,6 +956,8 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_TrackerEdit->outcome.store (1);
 		tunnel.PublishTrackerEdit ();
 		assert (item->GetAnnounce () == second && detail ().lastTrackerEdit == edit.policyRevision);
+		const auto expired = tunnel.BuildControlSnapshot (share);
+		assert (expired && expired->torrents.empty ());
 		assert (!detail ().trackerError && detail ().trackers.back ().primary);
 		CheckReferences (tunnel, refs);
 		edit.policyRevision = detail ().trackerRevision;

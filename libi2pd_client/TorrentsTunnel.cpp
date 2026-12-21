@@ -2154,6 +2154,31 @@ namespace torrents
 	{
 		TorrentsSnapshot snapshot { };
 		snapshot.tunnelName = m_Name;
+		if (!page.magnetSlots.empty ())
+		{
+			// Slot numbers are reusable. Authorize the complete
+			// selection against one live tracker generation.
+			if (page.section != PageSection::Trackers || !page.revision || page.offset
+				|| page.magnetSlots.size () > 16) return snapshot;
+			auto torrent = FindTorrentByID (page.torrentId);
+			if (!torrent || torrent->m_TrackerRevision != page.revision || EditingTrackers (torrent))
+				return snapshot;
+			std::vector<std::string> urls;
+			for (auto slot : page.magnetSlots)
+			{
+				if (!slot || slot > m_Trackers.size () || !IsTorrentTracker (slot - 1, *torrent))
+					return snapshot;
+				urls.push_back (GetTrackerAnnounce (slot - 1));
+			}
+			TorrentInfo info { };
+			info.magnet = BuildTorrentMagnet (*torrent, urls, &snapshot.magnetTooLong);
+			if (info.magnet.empty ()) return snapshot;
+			info.id = page.torrentId;
+			info.hash = ToHexString (torrent->GetInfoHash ());
+			info.trackerRevision = page.revision;
+			snapshot.torrents.push_back (std::move (info));
+			return snapshot;
+		}
 		snapshot.session.downloadKiB = m_TransferLimits.downloadKiB;
 		snapshot.session.uploadKiB = m_TransferLimits.uploadKiB;
 		snapshot.session.uploadSlots = m_TransferLimits.uploadSlots;
@@ -2438,6 +2463,8 @@ namespace torrents
 					TorrentTrackerInfo tracker { };
 					const auto address = GetTrackerAnnounce (trackerID);
 					tracker.announce = TrackerLabel (address);
+					tracker.shareable = !info.trackerPending && !info.magnet.empty ()
+						&& CanShareTracker (*torrent, address);
 					tracker.slot = static_cast<uint32_t> (trackerID + 1);
 					tracker.primary = !torrent->GetAnnounce ().empty ()
 						&& i2p::http::URL (torrent->GetAnnounce ()).to_string () == address;
