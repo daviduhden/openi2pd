@@ -49,7 +49,7 @@ jobs:
       - name: Install Ubuntu development packages
         shell: bash
         run: |
-          packages=(gcc-13 g++-13 cmake ninja-build perl pkgconf openssl
+          packages=(gcc-13 g++-13 cmake ninja-build perl pkgconf openssl util-linux libxml2-utils
             libssl-dev libboost-program-options1.83-dev libboost-json1.83-dev
             libboost-url1.83-dev libboost-container1.83-dev libncurses-dev
             libminiupnpc-dev zlib1g-dev)
@@ -88,6 +88,33 @@ jobs:
           /usr/bin/cmake --build build-floor --parallel 2 2>&1 | tee floor-build.log
           /usr/bin/ctest --test-dir build-floor -j 2 --output-on-failure \
             --no-tests=error --output-junit "$PWD/floor-ctest.xml"
+      - name: Require all eight non-root worker and storage cases
+        shell: bash
+        run: |
+          set -euo pipefail
+          cases=(test-privsep-worker-identity test-privsep-credentials
+            test-torrent-storage-worker test-torrent-storage-lifecycle
+            test-router-storage test-datastorage-worker test-datastorage-client
+            test-torrents-dht-persistence)
+          # Keep the original registrations and binaries root-owned.
+          # Only the fresh CTest results directory needs write access.
+          mv build-floor/Testing floor-root-Testing
+          install -d -m 0700 -o nobody -g nogroup build-floor/Testing
+          drop=(setpriv --reuid=nobody --regid=nogroup --clear-groups --no-new-privs)
+          test "$("${drop[@]}" id -u)" -ne 0
+          pattern=$(IFS='|'; printf '%s' "${cases[*]}")
+          report="$PWD/build-floor/Testing/floor-unprivileged.xml"
+          "${drop[@]}" /usr/bin/ctest --test-dir build-floor -j 1 --output-on-failure \
+            -R "^($pattern)$" --no-tests=error --output-junit "$report"
+          # CTest exits successfully on SKIP_RETURN_CODE 77.
+          test "$(xmllint --nonet --xpath 'count(/testsuite/testcase)' "$report")" = 8
+          for name in "${cases[@]}"; do
+            selector="/testsuite/testcase[@name='$name' and @status='run' and not(skipped or failure or error)]"
+            if [[ "$(xmllint --nonet --xpath "count($selector)" "$report")" != 1 ]]; then
+              echo "Missing, skipped or failed unprivileged case: $name" >&2
+              exit 1
+            fi
+          done
       - name: Upload distribution toolchain evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -98,6 +125,7 @@ jobs:
             floor-configure.log
             floor-build.log
             floor-ctest.xml
+            floor-root-Testing
             build-floor/Testing
           if-no-files-found: warn
           retention-days: 7

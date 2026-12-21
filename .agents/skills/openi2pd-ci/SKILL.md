@@ -257,6 +257,12 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+For compiler-floor jobs compare floor-ctest.xml and floor-root-Testing
+with build-floor/Testing/floor-unprivileged.xml. Require a unique run
+for each of the eight named cases after dropping privileges. CTest exit
+zero alone can include a skip. Keep binary and registration ownership
+unchanged when transferring the results directory.
+
 - When Android Lint stalls, inspect the arm64 JUnit XML separately.
   Compare both delayed samples in `android-lint-stacks.txt` for repeated
   analyzer frames and CPU progress. A missing sample, a zero VM count
