@@ -107,9 +107,18 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         return new Listener(auth, tls, current, failures);
     }
 
+    /** Preserve positional gaps and keep every row safe for Binder writeUTF. */
+    private static List<String> rows(List<String> source, int count, int limit, String missing) {
+        if (source == null || source.size() != count) return Collections.emptyList();
+        var result = new ArrayList<String>(count);
+        for (String item : source) {
+            result.add(item == null || item.length() > limit ? missing : item);
+        }
+        return Collections.unmodifiableList(result);
+    }
+
     public RouterSnapshot {
-        metrics = metrics == null || metrics.size() != METRIC_ROWS ? Collections.emptyList()
-                : Collections.unmodifiableList(new ArrayList<>(metrics));
+        metrics = rows(metrics, METRIC_ROWS, 168, "-");
         if (stalled < 0 || stalled > 15) stalled = 0;
         if (unresponsive < 0 || unresponsive > 127) unresponsive = 0;
         if (events == null || events.length() > 3072) events = "";
@@ -117,8 +126,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 || !reachability.matches("[0-9/]+")) reachability = "";
         if (memoryPressure < 0 || memoryPressure > 3) memoryPressure = 0;
         if (hybrid == null || !hybrid.matches("[CPDAM+.-]{12}")) hybrid = "";
-        ratePages = ratePages == null || ratePages.size() != 3 ? Collections.emptyList()
-                : Collections.unmodifiableList(new ArrayList<>(ratePages));
+        ratePages = rows(ratePages, 3, 1024, "");
         state = state == null ? DaemonWrapper.State.uninitialized : state;
         routerStatus = routerStatus == null ? "" : routerStatus;
         routerError = routerError == null ? "" : routerError;

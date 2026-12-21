@@ -36,6 +36,7 @@ public class RouterStatusParserTest {
         var snapshot = parse("metric.6=" + counts);
         var decoded = RouterControlCodec.snapshot(RouterControlCodec.snapshot(snapshot));
         assertEquals(counts, decoded.metrics().get(10));
+        assertEquals(-1L, decoded.rates(0, 0)[0]);
         assertEquals("-", parse("").metrics().get(10));
     }
 
@@ -72,13 +73,20 @@ public class RouterStatusParserTest {
     }
 
     @Test
-    public void preservesMissingRateWindows() {
+    public void preservesMissingRateWindows() throws java.io.IOException {
         String row = "-,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14";
         RouterSnapshot snapshot = parse("rates1=" + row + "|" + row + "|" + row);
         assertEquals(-1L, snapshot.rates(0, 0)[0]);
         assertEquals(0L, snapshot.rates(0, 0)[1]);
         assertEquals(14L, snapshot.rates(0, 1)[15]);
         assertEquals(-1L, snapshot.rates(2, 1)[15]);
+        var partial = parse("rates2=" + row + "|" + row + "|" + row);
+        var decoded = RouterControlCodec.snapshot(RouterControlCodec.snapshot(partial));
+        assertEquals(-1L, decoded.rates(0, 1)[15]);
+        assertEquals(-1L, decoded.rates(1, 0)[0]);
+        assertEquals(0L, decoded.rates(1, 0)[1]);
+        assertEquals(14L, decoded.rates(1, 1)[15]);
+        assertEquals(-1L, decoded.rates(2, 1)[15]);
     }
 
     @Test

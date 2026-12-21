@@ -128,6 +128,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Exercise partial JNI status through the Binder codec. A list of
+  the right size can still contain nulls when rates1..3 are missing.
+  Keep the original positions and normalize absent pages to empty
+  rows before writeUTF. Preserve gaps separately from measured zero.
+
 - Keep display counts separate from editable values. Network policy and
   torrent limits accept ASCII decimal operands, so prefill them through
   `UiFormat.numericInput` and check both parsers under a locale with
