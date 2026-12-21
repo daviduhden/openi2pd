@@ -1500,6 +1500,7 @@ namespace proxy
 		UserAgentPolicy m_UserAgents;
 		const bool m_ConnectOnly, m_BrowserReuse;
 		std::optional<BrowserSequence> m_Sequence;
+		std::shared_ptr<i2p::client::HTTPGzipStats> m_Compression;
 		std::string m_ConnectData;
 		// Snapshot of the owner's local credential at accept time. Later
 		// configuration changes apply to new connections only.
@@ -1936,6 +1937,9 @@ namespace proxy
 		req.RemoveHeader ("Forwarded");
 		req.RemoveHeader ("DNT"); // Useless DoNotTrack flag
 		req.RemoveHeader ("Accept", "Accept-Encoding"); // Accept*, but Accept-Encoding
+		req.RemoveHeader ("X-Accept-Encoding");
+		req.headers.remove_if ([] (const auto & field)
+			{ return boost::iequals (field.first, "Accept-Encoding") && boost::icontains (field.second, "x-i2p-gzip"); });
 		/* drop proxy-disclosing headers */
 		req.RemoveHeader ("X-Forwarded");
 		req.RemoveHeader ("Proxy-"); // Proxy-*
@@ -2064,6 +2068,17 @@ namespace proxy
 		// Local authentication runs before any address-book mutation,
 		// redirect or stream creation. It also rewrites the parsed request so
 		// the local credential is gone whatever happens below.
+		bool publicGet = m_ClientRequest.method == "GET" && !m_Sequence && m_AuthScheme == ProxyAuthScheme::None
+			&& m_ClientRequest.uri.find_first_of ("?#@") == std::string::npos
+			&& m_recv_buf.size () == static_cast<size_t> (m_req_len);
+		for (const auto & [name, value] : m_ClientRequest.headers)
+		{
+			if (i2p::client::HTTPGzipOffer::Sensitive (name) || boost::iequals (name, "Cache-Control")
+				|| boost::iequals (name, "X-Accept-Encoding")) publicGet = false;
+			if (boost::iequals (name, "Accept-Encoding") &&
+				(boost::icontains (value, "identity") || value.find ('*') != std::string::npos ||
+					boost::icontains (value, "x-i2p-gzip"))) publicGet = false;
+		}
 		if (!AuthorizeClient ()) return true;
 
 		// Only the method and the validated destination host are logged: the
@@ -2332,6 +2347,21 @@ namespace proxy
 		m_RequestURL.host = "";
 		m_ClientRequest.uri = m_RequestURL.to_string ();
 
+		if (publicGet && !m_Sequence && !useConnect && i2p::client::IsI2PHost (dest_host)
+			&& m_ClientRequest.uri.starts_with ("/") && !i2p::client::HasConnectionUpgradeToken (connection))
+		{
+			if (auto owner = GetOwner ())
+			{
+				auto stats = owner->HTTPCompression ();
+				if (stats && stats->enabled.load ())
+				{
+					m_Compression = std::move (stats);
+					m_ClientRequest.RemoveHeader ("Accept-Encoding");
+					m_ClientRequest.AddHeader ("Accept-Encoding", "identity");
+					m_ClientRequest.AddHeader ("X-Accept-Encoding", std::string (i2p::client::HTTPGzipOffer::JavaOffer));
+				}
+			}
+		}
 		/* drop original request from recv buffer */
 		m_recv_buf.erase (0, m_req_len);
 		/* Combine the rewritten request with the unread body bytes. */
@@ -2767,8 +2797,9 @@ namespace proxy
 		~HTTPProxyClientConnection () { m_ResponseTimer.cancel (); }
 
 		/* Arm the response-header deadline, then start the connection. */
-		void StartResponse (const uint8_t * msg, size_t len)
+		void StartResponse (const uint8_t * msg, size_t len, std::shared_ptr<i2p::client::HTTPGzipStats> compression)
 		{
+			m_Compression = std::move (compression);
 			ArmResponseDeadline ();
 			I2PConnect (msg, len);
 		}
@@ -2776,8 +2807,11 @@ namespace proxy
 	protected:
 		void Write (const uint8_t * buf, size_t len) override
 		{
+			if (m_TimedOut) return;
 			if (m_ResponseHeader.State () == i2p::client::I2PTunnelHTTPHeader::Result::Complete)
 			{
+				if (m_ResponseHeader.HasI2PCoding ())
+					return DecodeResponse ({ reinterpret_cast<const char *> (buf), len });
 				I2PTunnelConnection::Write (buf, len);
 				return;
 			}
@@ -2785,8 +2819,10 @@ namespace proxy
 			{
 			case i2p::client::I2PTunnelHTTPHeader::Result::Complete:
 			{
-				m_ResponseTimer.cancel ();
 				const auto & output = m_ResponseHeader.Output ();
+				if (m_ResponseHeader.HasI2PCoding ()) return DecodeResponse (output);
+				m_Published = true;
+				m_ResponseTimer.cancel ();
 				I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (output.data ()), output.size ());
 				break;
 			}
@@ -2801,6 +2837,44 @@ namespace proxy
 		}
 
 	private:
+		void WriteToStream (const uint8_t * buf, size_t len) override
+		{
+			if (m_Compression) return Terminate ();
+			I2PTunnelConnection::WriteToStream (buf, len);
+		}
+
+		void DecodeResponse (std::string_view input)
+		{
+			using Result = i2p::client::HTTPGzipFilter::Result;
+			switch (m_Gzip.Feed (input, false, m_Compression.get ()))
+			{
+				case Result::Pending: return StreamReceive ();
+				case Result::Done:
+				{
+					// Keep the original deadline through the final
+					// write. Never resume reads for a second reply.
+					auto socket = GetSocket ();
+					if (!socket || !socket->is_open ()) return Terminate ();
+					const auto data = m_Gzip.Output ();
+					auto self = std::static_pointer_cast<HTTPProxyClientConnection> (shared_from_this ());
+					try
+					{
+						boost::asio::async_write (*socket, boost::asio::buffer (data.data (), data.size ()),
+							[self] (const boost::system::error_code &, size_t)
+							{
+								self->m_Published = true;
+								self->m_ResponseTimer.cancel ();
+								self->Terminate ();
+							});
+					}
+					catch (...) { Terminate (); }
+					return;
+				}
+				case Result::Pass:
+				case Result::Reject: return Terminate ();
+			}
+		}
+
 		void ArmResponseDeadline ()
 		{
 			auto weak = weak_from_this ();
@@ -2817,6 +2891,9 @@ namespace proxy
 
 		void HandleResponseDeadline ()
 		{
+			if (m_Published || m_TimedOut) return;
+			m_TimedOut = true;
+			if (m_ResponseHeader.HasI2PCoding ()) return Terminate ();
 			LogPrint (eLogWarning, "HTTPProxy: destination response header exceeded ",
 				HTTP_PROXY_RESPONSE_HEADER_TIMEOUT, " seconds");
 			auto socket = GetSocket ();
@@ -2841,6 +2918,9 @@ namespace proxy
 
 		i2p::client::I2PTunnelHTTPHeader m_ResponseHeader { i2p::client::I2PTunnelHTTPHeader::Mode::ClientResponse };
 		boost::asio::steady_timer m_ResponseTimer;
+		std::shared_ptr<i2p::client::HTTPGzipStats> m_Compression;
+		i2p::client::HTTPGzipFilter m_Gzip;
+		bool m_Published = false, m_TimedOut = false;
 	};
 
 	// Relay exactly one fixed-length response. Nothing from this
@@ -3103,7 +3183,8 @@ namespace proxy
 			Done (shared_from_this ());
 			return;
 		}
-		connection->StartResponse (reinterpret_cast<const uint8_t *> (m_send_buf.data ()), m_send_buf.length ());
+		connection->StartResponse (reinterpret_cast<const uint8_t *> (m_send_buf.data ()), m_send_buf.length (),
+			std::move (m_Compression));
 		// Ownership of the client socket is handed to the tunnel connection.
 		// Do not close it from this handler's destructor.
 		m_sock = nullptr;

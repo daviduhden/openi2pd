@@ -15,6 +15,7 @@
 #include "Identity.h"
 #include "ClientContext.h"
 #include "I2PService.h"
+#include "HTTPGzip.h"
 #include <algorithm>
 #include <limits>
 #include <boost/asio/error.hpp>
@@ -52,6 +53,14 @@ namespace client
 		ResetReadyGeneration (false);
 		ClearHandlers ();
 		if (m_LocalDestination) m_LocalDestination->Release ();
+	}
+
+	bool I2PService::SetHTTPCompression (bool enabled)
+	{
+		auto stats = HTTPCompression ();
+		if (!stats) return false;
+		stats->enabled.store (enabled);
+		return true;
 	}
 
 	void I2PService::Start ()

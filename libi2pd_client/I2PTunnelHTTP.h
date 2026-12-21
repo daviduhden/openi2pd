@@ -12,6 +12,7 @@
 #ifndef I2PTUNNEL_HTTP_H__
 #define I2PTUNNEL_HTTP_H__
 
+#include "HTTPGzip.h"
 #include <array>
 #include <charconv>
 #include <optional>
@@ -153,6 +154,7 @@ public:
 				}
 				m_Output += "\r\n";
 				if (m_Output.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE) return Reject ();
+				if (i + 1 != input.size ()) m_CanGzip = false;
 				m_Output.append (input.substr (i + 1)); // body is binary, not header syntax
 				m_Line.clear ();
 				return m_Result = Result::Complete;
@@ -162,6 +164,51 @@ public:
 			if (!m_Line.empty () && (m_Line.front () == ' ' || m_Line.front () == '\t')) return Reject ();
 			if (++m_Lines > I2P_TUNNEL_MAX_NUM_HTTP_HEADERS) return Reject ();
 			if (m_Mode == Mode::SequentialResponse && !CheckResponseLine ()) return Reject ();
+			if (m_Mode == Mode::ServerRequest)
+			{
+				auto line = std::string_view (m_Line);
+				if (!line.ends_with ('\r')) m_CanGzip = false;
+				else line.remove_suffix (1);
+				if (m_Lines == 1)
+					m_CanGzip = m_Line.ends_with ('\r') && line.starts_with ("GET /")
+						&& line.find_first_of ("?#@") == line.npos
+						&& (line.ends_with (" HTTP/1.1") || line.ends_with (" HTTP/1.0"));
+				else
+				{
+					const auto colon = line.find (':');
+					if (!colon || colon == line.npos || line.substr (0, colon).find_first_of (" \t") != line.npos)
+						m_CanGzip = false;
+					else
+					{
+						const auto name = line.substr (0, colon), value = line.substr (colon + 1);
+						m_Offer.Field (name, value);
+						HTTPGzipOffer field;
+						field.Field (name, value);
+						if (StartsWith (line, "X-Accept-Encoding:") || field.Seen ())
+						{
+							m_Line.clear ();
+							continue;
+						}
+					}
+				}
+			}
+			else if (m_Mode != Mode::ClientRequest && StartsWith (m_Line, "Content-Encoding:"))
+			{
+				auto value = std::string_view (m_Line).substr (17);
+				while (!value.empty ())
+				{
+					auto comma = value.find (',');
+					auto token = HTTPGzipOffer::Trim (value.substr (0, comma));
+					if (token.ends_with ('\r')) token.remove_suffix (1);
+					if (HTTPGzipOffer::Equal (HTTPGzipOffer::Trim (token), "x-i2p-gzip"))
+					{
+						if (m_Mode == Mode::SequentialResponse || m_Mode == Mode::ServerResponse) return Reject ();
+						m_I2PCoding = true;
+					}
+					if (comma == value.npos) break;
+					value.remove_prefix (comma + 1);
+				}
+			}
 			TransformLine ();
 			m_Line.clear ();
 			if (m_Output.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE) return Reject ();
@@ -176,6 +223,10 @@ public:
 		return m_Result == Result::Complete ? m_Length : std::nullopt;
 	}
 	Result State () const noexcept { return m_Result; }
+
+	/// A request with any coalesced bytes cannot negotiate.
+	bool GzipRequested () const { return m_CanGzip && m_Offer.Accepted (); }
+	bool HasI2PCoding () const { return m_I2PCoding; }
 
 private:
 	static char Lower (char ch) noexcept { return ch >= 'A' && ch <= 'Z' ? ch + ('a' - 'A') : ch; }
@@ -292,6 +343,8 @@ private:
 	std::optional<size_t> m_Length;
 	size_t m_Bytes = 0, m_Lines = 0;
 	bool m_Connection = false, m_ProxyConnection = false;
+	HTTPGzipOffer m_Offer;
+	bool m_CanGzip = false, m_I2PCoding = false;
 };
 }
 #endif

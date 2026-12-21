@@ -245,6 +245,10 @@ namespace client
 		I2PTunnelHTTPHeader m_RequestHeader, m_ResponseHeader;
 		std::shared_ptr<I2PServerTunnelHTTPPolicy> m_Policy;
 		bool m_RequestRejected = false;
+		std::shared_ptr<HTTPGzipStats> m_Compression;
+		HTTPGzipFilter m_Gzip;
+		std::shared_ptr<boost::asio::steady_timer> m_GzipDeadline;
+		void SendResponse (std::string_view input);
 	};
 
 	/// IRC server-tunnel connection: it prefixes the first outbound line
@@ -622,6 +626,7 @@ namespace client
 		using I2PServerTunnel::Stop;
 		void Stop (bool forced) override;
 		uint16_t ProxyPort () const { return m_ProxyPort; }
+		std::shared_ptr<HTTPGzipStats> HTTPCompression () const override { return m_Compression; }
 		/// Observe the active paired identity during quiescence.
 		bool HasBoundProxy () const
 		{
@@ -652,6 +657,7 @@ namespace client
 		std::shared_ptr<I2PServerTunnelHTTPPolicy> m_Policy;
 		const uint16_t m_ProxyPort;
 		std::shared_ptr<TCPIPAcceptor> m_Proxy;
+		const std::shared_ptr<HTTPGzipStats> m_Compression = std::make_shared<HTTPGzipStats> ();
 	};
 
 	class I2PServerTunnelIRC : public I2PServerTunnel

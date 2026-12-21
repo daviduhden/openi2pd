@@ -159,6 +159,12 @@ int main ()
 		i2p::http::HTTPReq request;
 		request.method = "GET";
 		request.headers.emplace_back ("User-Agent", "original");
+		const auto counters = embedded.HTTPCompression ();
+		assert (counters && !counters->enabled.load ());
+		assert (embedded.SetHTTPCompression (true) && counters->enabled.load ());
+		assert (embedded.SetHTTPCompression (false) && !counters->enabled.load ());
+		embedded.SetConnectOnly ();
+		assert (!embedded.HTTPCompression () && !embedded.SetHTTPCompression (true));
 		auto policy = embedded.UserAgents ();
 		assert (policy.Apply (request, true) && request.GetHeader ("User-Agent") == "MYOB/6.66 (AN/ON)");
 		assert (policy.Apply (request, false) && request.GetHeader ("User-Agent").starts_with ("Mozilla/"));

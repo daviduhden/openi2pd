@@ -4,6 +4,7 @@
  *
  * openi2pd: HTTP tunnel incremental parsing regressions.
  */
+#include <array>
 #include <cassert>
 #include <string>
 #include <string_view>
@@ -36,8 +37,106 @@ static void EverySplit (Parser::Mode mode, const std::string & message, const st
 	assert (bytes.Output () == expected);
 }
 
+static void CheckHTTPGzip ()
+{
+	using Offer = i2p::client::HTTPGzipOffer;
+	using Filter = i2p::client::HTTPGzipFilter;
+	using Step = Filter::Result;
+	i2p::client::HTTPGzipStats stats;
+	assert (!stats.enabled.load ());
+	const std::string offer = "X-Accept-Encoding: " + std::string (Offer::JavaOffer) + "\r\n";
+	const std::string request = "GET / HTTP/1.1\r\n" + offer + "\r\n";
+	for (size_t split = 0; split < request.size (); ++split)
+	{
+		Parser parser (Parser::Mode::ServerRequest);
+		assert (parser.Feed (std::string_view (request).substr (0, split)) == Result::Incomplete);
+		assert (parser.Feed (std::string_view (request).substr (split)) == Result::Complete);
+		assert (parser.GzipRequested ());
+		assert (parser.Output () == "GET / HTTP/1.1\r\nConnection: close\r\n\r\n");
+	}
+	for (auto field : { "X-Accept-Encoding: x-i2p-gzip;q=0", "Accept-Encoding: x-i2p-gzip;q=0.000",
+			 "X-Accept-Encoding: x-i2p-gzip;q=1.1", "X-Accept-Encoding: *", "Accept-Encoding: not-x-i2p-gzip" })
+	{
+		Parser parser (Parser::Mode::ServerRequest);
+		assert (parser.Feed (std::string ("GET / HTTP/1.1\r\n") + field + "\r\n\r\n") == Result::Complete);
+		assert (!parser.GzipRequested ());
+	}
+	for (auto prefix : { "HEAD / HTTP/1.1", "CONNECT example.i2p:443 HTTP/1.1", "GET /?query HTTP/1.1",
+			 "GET / HTTP/1.1\r\nAuthorization: test", "GET / HTTP/1.1\r\nCookie: test",
+			 "GET / HTTP/1.1\r\nX-Accept-Encoding: x-i2p-gzip;q=0", "GET / HTTP/1.1\r\nUpgrade: websocket" })
+	{
+		Parser parser (Parser::Mode::ServerRequest);
+		assert (parser.Feed (std::string (prefix) + "\r\n" + offer + "\r\n") == Result::Complete);
+		assert (!parser.GzipRequested ());
+	}
+
+	const std::string header = "HTTP/1.1 200 OK\r\nContent-Type: text/plain\r\nCache-Control: public\r\n";
+	const std::string fixed = header + "Content-Length: 4096\r\n\r\n";
+	const std::string body (4096, 'z');
+	Filter server;
+	assert (server.Feed (fixed + body.substr (0, 1), true, &stats) == Step::Pending);
+	assert (server.Output ().empty ());
+	assert (server.Feed (std::string_view (body).substr (1), true, &stats) == Step::Done);
+	const std::string wire (server.Output ());
+	assert (wire.find ("Content-Encoding: x-i2p-gzip\r\n") != wire.npos);
+	assert (stats.plain.load () == body.size () && stats.encoded.load () < stats.plain.load ());
+	assert (server.Feed ("another", true, &stats) == Step::Reject);
+	const size_t end = wire.find ("\r\n\r\n") + 4;
+	for (size_t split = end; split < wire.size (); ++split)
+	{
+		Filter client;
+		assert (client.Feed (std::string_view (wire).substr (0, split), false, &stats) == Step::Pending);
+		assert (client.Output ().empty ());
+		assert (client.Feed (std::string_view (wire).substr (split), false, &stats) == Step::Done);
+		assert (client.Output () == header + "Connection: close\r\nContent-Length: 4096\r\n\r\n" + body);
+		assert (client.Feed (wire, false, &stats) == Step::Reject);
+	}
+	for (auto field : { "Cache-Control: private", "Cache-Control: no-transform", "Set-Cookie: test",
+			 "Content-Encoding: gzip", "Content-Type: image/png", "Content-Range: bytes 0-4095/8192" })
+	{
+		Filter privateReply;
+		assert (privateReply.Feed (header + field + "\r\nContent-Length: 4096\r\n\r\n", true, &stats) == Step::Pass);
+	}
+	Filter unsolicited;
+	assert (unsolicited.Feed (wire, false, nullptr) == Step::Reject);
+	auto corrupt = wire;
+	corrupt.back () ^= 1;
+	auto wrongLength = wire;
+	wrongLength.replace (wire.find ("4096"), 4, "4095");
+	for (const auto & bad : { corrupt, wrongLength, wire + "HTTP/1.1 200 OK\r\n\r\n",
+			header + "Content-Encoding: x-i2p-gzip\r\nContent-Length: 524289\r\n\r\n",
+			header + "Content-Encoding: x-i2p-gzip\r\nTransfer-Encoding: chunked\r\nContent-Length: 1\r\n\r\n" })
+	{
+		Filter invalid;
+		assert (invalid.Feed (bad, false, &stats) == Step::Reject && invalid.Output ().empty ());
+	}
+	Parser sequential (Parser::Mode::SequentialResponse);
+	assert (sequential.Feed (wire) == Result::Rejected);
+	Parser ordinary (Parser::Mode::ClientResponse);
+	assert (ordinary.Feed (wire) == Result::Complete && ordinary.HasI2PCoding ());
+
+	// Java may gzip chunk framing. Publish one normalized body.
+	const std::string chunks = "800\r\n" + std::string (2048, 'a') + "\r\n0\r\n\r\n";
+	Filter fixture;
+	assert (fixture.Feed (header + "Content-Length: " + std::to_string (chunks.size ()) + "\r\n\r\n" + chunks,
+		true, &stats) == Step::Done);
+	auto compressed = fixture.Output ();
+	const auto payload = compressed.substr (compressed.find ("\r\n\r\n") + 4);
+	Filter chunked;
+	assert (chunked.Feed (header + "Transfer-Encoding: chunked\r\nContent-Encoding: x-i2p-gzip\r\n\r\n"
+		+ std::string (payload), false, &stats) == Step::Done);
+	assert (chunked.Output () == header + "Connection: close\r\nContent-Length: 2048\r\n\r\n" + std::string (2048, 'a'));
+
+	std::array<Filter, 17> bounded;
+	size_t admitted = 0;
+	for (auto & slot : bounded)
+		if (slot.Feed (wire.substr (0, end), false, &stats) == Step::Pending) ++admitted;
+	assert (admitted > 0 && admitted <= 16);
+}
+
 int main ()
 {
+	CheckHTTPGzip ();
 	const std::string first = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\none";
 	const std::string expectedFirst = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\none";
 	EverySplit (Parser::Mode::SequentialResponse, first, expectedFirst);

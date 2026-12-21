@@ -209,6 +209,8 @@ namespace config
 			value<bool> ()->default_value (false), "Keep bounded in-memory outproxy affinity per host and port") (
 			"httpproxy.httpoutproxy", value<std::string> (), "HTTP outproxy list. Empty disables HTTP exits") (
 			"httpproxy.connectoutproxy", value<std::string> (), "CONNECT outproxy list. Empty disables CONNECT exits") (
+			"httpproxy.httpgzip", value<bool> ()->default_value (false),
+			"Negotiate bounded x-i2p-gzip for direct public HTTP resources") (
 			"httpproxy.addresshelper",
 			value<bool> ()->default_value (true), "Enable or disable addresshelper") ("httpproxy.senduseragent",
 			value<bool> ()->default_value (false), "Pass through user's User-Agent if enabled. Disabled by default") (

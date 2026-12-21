@@ -30,6 +30,7 @@
 #include <string_view>
 #include <vector>
 
+#include "HTTPGzip.h"
 #include "I2PService.h"
 #include "HTTP.h"
 
@@ -769,6 +770,10 @@ namespace proxy
 		void RecordReuse () { m_ReuseCount.fetch_add (1, std::memory_order_relaxed); }
 		uint64_t ReuseCount () const { return m_ReuseCount.load (std::memory_order_relaxed); }
 		bool IsConnectOnly () const { return m_ConnectOnly; }
+		std::shared_ptr<i2p::client::HTTPGzipStats> HTTPCompression () const override
+		{
+			return m_ConnectOnly || m_AuthScheme != ProxyAuthScheme::None ? nullptr : m_Compression;
+		}
 		bool GetHelperSupport () const { return m_Addresshelper; }
 		UserAgentPolicy UserAgents () const { return m_UserAgents; }
 
@@ -811,6 +816,7 @@ namespace proxy
 		std::string m_Name;
 		const OutproxyGroups m_Routes;
 		bool m_Addresshelper;
+		const std::shared_ptr<i2p::client::HTTPGzipStats> m_Compression = std::make_shared<i2p::client::HTTPGzipStats> ();
 		UserAgentPolicy m_UserAgents;
 		bool m_ConnectOnly = false, m_BrowserReuse = false;
 		std::atomic<uint64_t> m_ReuseCount { 0 };

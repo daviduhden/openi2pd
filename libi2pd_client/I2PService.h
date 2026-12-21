@@ -39,6 +39,7 @@ namespace client
 	constexpr size_t MAX_SERVICE_READY_CALLBACKS = 1024;
 	constexpr size_t MAX_ACCEPTED_HANDLERS = 1024;
 
+	struct HTTPGzipStats;
 	class I2PServiceHandler;
 	/// Shared owner for a client destination and its active service
 	/// handlers. Handler entries retain shared ownership; handlers refer
@@ -53,6 +54,13 @@ namespace client
 		I2PService (std::shared_ptr<ClientDestination> localDestination = nullptr);
 		I2PService (i2p::data::SigningKeyType kt);
 		virtual ~I2PService ();
+
+		/// Optional HTTP content coding policy and counters. A
+		/// snapshot can outlive its service. Null means unsupported.
+		virtual std::shared_ptr<HTTPGzipStats> HTTPCompression () const { return {}; }
+		/// Change future negotiations only. Unsupported listeners
+		/// return false and never advertise the coding.
+		bool SetHTTPCompression (bool enabled);
 
 		/// Configure an additional per-listener cap before Start.
 		/// Zero preserves the existing service admission policy.

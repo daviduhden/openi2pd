@@ -107,6 +107,15 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- For negotiated HTTP gzip, compare Java HTTPResponseOutputStream and
+  I2PTunnelHTTPServer with HTTPGzip.h. The I2P Content-Length counts
+  decoded bytes. Java may compress the chunk framing too. Keep explicit
+  positive consent, public server policy, one-member CRC/end checks and
+  the ratio and absolute limits independent. Never reuse a browser
+  connection or release validated output storage during an async write.
+  Exercise the real split headers and codec in test-i2ptunnel-http.
+
+
 - Embedded HTTP and paired tunnel proxies may be constructed without
   daemon options. GetOption clears its output on a miss. Select route
   defaults from its boolean result and keep explicit empty or unknown

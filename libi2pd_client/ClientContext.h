@@ -350,6 +350,12 @@ namespace client
 		/// the observed owner and state, never on a successor.
 		std::vector<TunnelServiceInfo> TunnelInventory ();
 
+		/// Inspect "main" or a current tunnel ticket. Returns
+		/// ticket|enabled|plain|encoded. An edit requires the
+		/// returned ticket, consumes it and returns "ok". Stale
+		/// tickets and unsupported services return empty.
+		std::string HTTPCompressionState (std::string_view target, std::optional<bool> edit = {});
+
 		/// Up to 64 registered destination pools per page. Offsets
 		/// are for navigation only and never authorize mutation.
 		std::vector<PoolInfo> PoolInventory (size_t offset = 0, size_t limit = 64);
@@ -442,6 +448,7 @@ namespace client
 			}
 		};
 		std::map<std::string, ServiceTicket> m_ServiceTickets;
+		ServiceTicket m_DefaultHTTPTicket;
 		struct TLSReview
 		{
 			std::string service;

@@ -1006,6 +1006,51 @@ namespace client
 		return rows;
 	}
 
+	std::string ClientContext::HTTPCompressionState (std::string_view target, std::optional<bool> edit)
+	{
+		const bool global = target == "main";
+		if ((global && edit) || (!global && !ManagedTunnel::ValidId (target))) return {};
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (m_Offline->stopping) return {};
+		std::lock_guard registry (m_ProxyMutex);
+		auto inspect = [&] (const auto & service, ServiceTicket & record) -> std::string
+		{
+			if (!service || !record.Matches (service, service->IsRunning ())) return {};
+			const auto stats = service->HTTPCompression ();
+			if (!stats) return {};
+			if (edit)
+			{
+				if (!service->SetHTTPCompression (*edit)) return {};
+				record = ServiceTicket {};
+				return "ok";
+			}
+			return record.token + (stats->enabled.load () ? "|1|" : "|0|")
+				+ std::to_string (stats->plain.load ()) + "|" + std::to_string (stats->encoded.load ());
+		};
+		if (global)
+		{
+			if (!m_HttpProxy) return {};
+			const bool active = m_HttpProxy->IsRunning ();
+			if (!m_DefaultHTTPTicket.Matches (m_HttpProxy, active))
+				m_DefaultHTTPTicket = ServiceTicket { m_HttpProxy, active, NewTunnelIdentifier () };
+			return inspect (m_HttpProxy, m_DefaultHTTPTicket);
+		}
+		if (target == m_DefaultHTTPTicket.token) return inspect (m_HttpProxy, m_DefaultHTTPTicket);
+		auto find = [&] (const auto & entries) -> std::string
+		{
+			for (const auto & [key, service] : entries)
+			{
+				if (!service) continue;
+				auto it = m_ServiceTickets.find (service->GetName ());
+				if (it != m_ServiceTickets.end () && it->second.token == target)
+					return inspect (service, it->second);
+			}
+			return {};
+		};
+		auto result = find (m_ClientTunnels);
+		return result.empty () ? find (m_ServerTunnels) : result;
+	}
+
 	std::shared_ptr<I2PClientTunnel> ClientContext::FindTLSListener (std::string_view ticket)
 	{
 		if (!ManagedTunnel::ValidId (ticket) || m_Offline->stopping) return {};
@@ -2555,6 +2600,7 @@ namespace client
 							if (section.second.get<bool> ("auth.enabled", false))
 								tun->SetBasicAuth (section.second.get<std::string> ("auth.username", ""),
 									section.second.get<std::string> ("auth.password", ""));
+							if (section.second.get<bool> ("httpgzip", false)) tun->SetHTTPCompression (true);
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();
 						}
@@ -2815,6 +2861,7 @@ namespace client
 					if (paired || type == I2P_TUNNELS_SECTION_TYPE_HTTP)
 					{
 						auto httpTunnel = std::static_pointer_cast<I2PServerTunnelHTTP> (serverTunnel);
+						httpTunnel->SetHTTPCompression (section.second.get<bool> ("httpgzip", false));
 
 						for (const auto & property : section.second)
 						{
@@ -3047,6 +3094,9 @@ namespace client
 				auto proxy = std::make_shared<i2p::proxy::HTTPProxy> ("HTTP Proxy", httpProxyAddr, httpProxyPort,
 					httpOutProxyURL, httpAddresshelper, httpSendUserAgent, localDestination, affinity,
 					group ("httpproxy.httpoutproxy"), group ("httpproxy.connectoutproxy"));
+				bool httpGzip = false;
+				i2p::config::GetOption ("httpproxy.httpgzip", httpGzip);
+				proxy->SetHTTPCompression (httpGzip);
 				uint64_t closeIdleTime = 0, reduceIdleTime = 0;
 				i2p::config::GetOption ("httpproxy.i2cp.reduceIdleTime", reduceIdleTime);
 				proxy->SetReduceIdleTime (reduceIdleTime);

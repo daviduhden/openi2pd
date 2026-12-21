@@ -160,6 +160,31 @@ pipelining. New connections retain the regular Upgrade and CONNECT paths.
 Browser reuse can correlate visits. Performance against representative
 sites still needs measurement.
 
+For a custom `httpproxy`, `http` or `httpbidirserver` section, set
+`httpgzip = true` to opt into I2P HTTP content coding. The built-in
+proxy uses `httpproxy.httpgzip`. Both default to false. This is separate
+from Streaming compression. On a paired server the setting covers the
+server response path, not the paired browser proxy.
+
+Use this only for public resources. Compression can expose size changes
+and the offer identifies a client capability. The proxy advertises
+`x-i2p-gzip` only for direct, single-use I2P GETs without query strings,
+authentication, cookies, ranges or upgrades. CONNECT, outproxies and
+browser reuse never negotiate. The server requires an explicit positive
+offer, status 200, text, JavaScript, JSON or XML, public cache policy
+and a fixed body of 1300 bytes through 48 KiB. Existing encodings,
+private responses, no-transform and Set-Cookie prevent compression.
+Only smaller results use the coding.
+
+Java I2P uses the original body length. The receiving proxy verifies
+one gzip member before writing any decoded bytes. It accepts at most
+516 KiB of input, 512 KiB of output and an expansion of 256 times
+the input plus 16 KiB. A chunked representation must contain simple
+chunks with no extensions or trailers. The proxy restores one exact
+Content-Length and closes the connection. Corrupt, excessive or
+ambiguous coded responses close without a plaintext retry. At most
+16 filters can hold body storage at once across the process.
+
 The `connectclient` profile accepts the same listener, authentication and
 outproxy settings as `httpproxy`. It disables address helpers and requires
 the exact CONNECT method with an explicit port. A supplied Host header

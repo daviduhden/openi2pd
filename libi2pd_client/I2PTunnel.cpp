@@ -770,6 +770,7 @@ namespace client
 
 	void I2PServerTunnelConnectionHTTP::Write (const uint8_t * buf, size_t len)
 	{
+		if (m_Compression) return Terminate ();
 		if (m_RequestHeader.State () == I2PTunnelHTTPHeader::Result::Complete)
 		{
 			I2PTunnelConnection::Write (buf, len);
@@ -800,6 +801,14 @@ namespace client
 				case I2PServerTunnelRequestDecision::eAllow: break;
 				}
 			}
+			if (m_RequestHeader.GzipRequested ())
+			{
+				if (auto owner = GetOwner ())
+				{
+					auto stats = owner->HTTPCompression ();
+					if (stats && stats->enabled.load ()) m_Compression = std::move (stats);
+				}
+			}
 			// The parser owns this output until connection destruction. It is
 			// never mutated after completion, including by response parsing.
 			I2PTunnelConnection::Write (reinterpret_cast<const uint8_t *> (output.data ()), output.size ());
@@ -813,19 +822,61 @@ namespace client
 		}
 	}
 
+	void I2PServerTunnelConnectionHTTP::SendResponse (std::string_view input)
+	{
+		if (m_Compression)
+		{
+			using Result = HTTPGzipFilter::Result;
+			switch (m_Gzip.Feed (input, true, m_Compression.get ()))
+			{
+				case Result::Pass: break;
+				case Result::Pending:
+				{
+					if (m_GzipDeadline) return;
+					try
+					{
+						using Timer = boost::asio::steady_timer;
+						auto owner = GetOwner ();
+						if (!owner) return Terminate ();
+						auto deadline = std::make_shared<Timer> (owner->GetService (), std::chrono::seconds (30));
+						deadline->async_wait ([weak = weak_from_this (), active = std::weak_ptr<Timer> (deadline)]
+							(const boost::system::error_code & ec)
+						{
+							if (ec || active.expired ()) return;
+							if (auto self = std::static_pointer_cast<I2PServerTunnelConnectionHTTP> (weak.lock ()))
+								self->Terminate ();
+						});
+						m_GzipDeadline = std::move (deadline);
+					}
+					catch (...) { Terminate (); }
+					return;
+				}
+				case Result::Done:
+					// AsyncSend owns a copy. Queue the FIN after
+					// this single bounded response, as for refusal.
+					m_GzipDeadline.reset ();
+					input = m_Gzip.Output ();
+					I2PTunnelConnection::WriteToStream (
+						reinterpret_cast<const uint8_t *> (input.data ()), input.size ());
+					return Terminate ();
+				case Result::Reject: return Terminate ();
+			}
+		}
+		I2PTunnelConnection::WriteToStream (reinterpret_cast<const uint8_t *> (input.data ()), input.size ());
+	}
+
 	void I2PServerTunnelConnectionHTTP::WriteToStream (const uint8_t * buf, size_t len)
 	{
 		if (m_ResponseHeader.State () == I2PTunnelHTTPHeader::Result::Complete)
 		{
-			I2PTunnelConnection::WriteToStream (buf, len);
+			SendResponse ({ reinterpret_cast<const char *> (buf), len });
 			return;
 		}
 		switch (m_ResponseHeader.Feed ({ reinterpret_cast<const char *> (buf), len }))
 		{
 		case I2PTunnelHTTPHeader::Result::Complete:
 		{
-			const auto & output = m_ResponseHeader.Output ();
-			I2PTunnelConnection::WriteToStream (reinterpret_cast<const uint8_t *> (output.data ()), output.size ());
+			SendResponse (m_ResponseHeader.Output ());
 			break;
 		}
 		case I2PTunnelHTTPHeader::Result::Incomplete: Receive (); break;
