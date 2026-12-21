@@ -616,12 +616,8 @@ assert_contains("${docker}" "boost-json" "container runtime must install the Boo
 assert_contains("${docker}" "boost-container" "builder must resolve the compiled Boost.Container dependency")
 assert_contains("${docker}" "boost-url" "container runtime must install the Boost.URL library")
 
-string(REGEX MATCH "#define I2PD_VERSION_MAJOR ([0-9]+)" _version_major "${version_header}")
-set(_version "${CMAKE_MATCH_1}")
-string(REGEX MATCH "#define I2PD_VERSION_MINOR ([0-9]+)" _version_minor "${version_header}")
-string(APPEND _version ".${CMAKE_MATCH_1}")
-string(REGEX MATCH "#define I2PD_VERSION_MICRO ([0-9]+)" _version_micro "${version_header}")
-string(APPEND _version ".${CMAKE_MATCH_1}")
+include("${PROJECT_ROOT}/build/cmake_modules/Version.cmake")
+set_version("${PROJECT_ROOT}/libi2pd/version.h" _version)
 assert_contains("${rpm}" "Version:       ${_version}"
   "RPM spec version must match libi2pd/version.h")
 assert_contains("${openbsd_port_make}" "GH_TAGNAME = ${_version}"

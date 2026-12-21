@@ -44,6 +44,8 @@ project(
   LANGUAGES C CXX
 )
 
+file(WRITE "${CMAKE_CURRENT_BINARY_DIR}/product-version.txt" "${PROJECT_VERSION}\n")
+
 # Win32/Resource.rc carries the executable icon and version block.
 # Without the RC language CMake ignores it as a non-compilable source.
 # enable_language() has no working OPTIONAL mode, so probe with

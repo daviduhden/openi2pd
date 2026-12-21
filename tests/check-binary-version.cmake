@@ -129,6 +129,13 @@ endfunction()
 i2pd_informational_probe(--version "${version_budget}" version_output)
 i2pd_require_banner("${version_output}" --version ${captured_banner_optional})
 
+include("${CMAKE_CURRENT_LIST_DIR}/../build/cmake_modules/Version.cmake")
+set_version("${CMAKE_CURRENT_LIST_DIR}/../libi2pd/version.h" product)
+string(FIND "${version_output}" "openi2pd version ${product} " banner)
+if(NOT version_output STREQUAL "" AND banner EQUAL -1)
+  message(FATAL_ERROR "Unexpected product version, expected ${product}")
+endif()
+
 # The library versions are part of the answer; their absence means a
 # truncated write rather than a healthy quiet build. They are only required
 # from an answer that exists at all.

@@ -6,19 +6,17 @@
 # Configures build and manual CI integration.
 #
 
-# read version
-
+# Read the product triple independently of the I2P wire version.
 function(set_version version_file output_var)
-    file(READ "${version_file}" version_data)
-
-    string(REGEX MATCH "I2PD_VERSION_MAJOR ([0-9]*)" _ ${version_data})
-    set(version_major ${CMAKE_MATCH_1})
-
-    string(REGEX MATCH "I2PD_VERSION_MINOR ([0-9]*)" _ ${version_data})
-    set(version_minor ${CMAKE_MATCH_1})
-
-    string(REGEX MATCH "I2PD_VERSION_MICRO ([0-9]*)" _ ${version_data})
-    set(version_micro ${CMAKE_MATCH_1})
-
-    set(${output_var} "${version_major}.${version_minor}.${version_micro}" PARENT_SCOPE)
+    set(parts "")
+    foreach(field IN ITEMS MAJOR MINOR MICRO)
+        file(STRINGS "${version_file}" rows REGEX "^#define I2PD_VERSION_${field} ")
+        list(LENGTH rows count)
+        if(NOT count EQUAL 1 OR NOT rows MATCHES "^#define I2PD_VERSION_${field} (0|[1-9][0-9]*)$")
+            message(FATAL_ERROR "Missing, duplicate or invalid product ${field}")
+        endif()
+        list(APPEND parts "${CMAKE_MATCH_1}")
+    endforeach()
+    list(JOIN parts "." product)
+    set(${output_var} "${product}" PARENT_SCOPE)
 endfunction()

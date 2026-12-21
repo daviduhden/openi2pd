@@ -111,6 +111,12 @@ build.
 
 ## Known issues and decisions
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Use set_version in build/cmake_modules/Version.cmake for the product
+triple. Exercise the standalone Windows help build and compare captured
+daemon banners against that same header. Review ABI and RouterInfo
+declarations separately.
+
 For native and fuzz CTest entries, apply the shared sanitizer report
 patterns to captured output. Forked cases can leave their diagnostics
 on inherited stderr even when the enclosing test exits successfully.
