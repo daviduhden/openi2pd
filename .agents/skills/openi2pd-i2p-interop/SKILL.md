@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Runtime pool templates cover registered client destinations.
+  Keep the view and apply tickets distinct, expire both and bind
+  the reviewed shape to the registry owner, pool and generation.
+  Test hash replacement and a stop/start cycle even if the same
+  shape returns. Draw length and variance from one locked copy.
+  Admin templates reject zero hops and invalid extrema. I2CP
+  retains its existing clamping and zero-hop semantics. Edits
+  affect future builds, leaving live and pending paths intact.
+
 - Selection counters represent predicate evaluations, including
   retries. Preserve short-circuit order, the exact random draws and
   the distinction between absent profiles and actual rejections.

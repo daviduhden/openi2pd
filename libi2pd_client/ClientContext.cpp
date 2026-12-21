@@ -496,6 +496,7 @@ namespace client
 				if (it.second) destinations.push_back (it.second);
 			LogPrint (eLogInfo, "Clients: Stopping Destinations - Clear");
 			m_Destinations.clear ();
+			m_PoolTickets.clear ();
 			sharedLocalDestination = m_SharedLocalDestination;
 			m_SharedLocalDestination = nullptr;
 		}
@@ -834,6 +835,106 @@ namespace client
 		}
 	}
 
+	void ClientContext::RevokePoolLocked (const i2p::data::IdentHash & key)
+	{
+		std::erase_if (m_PoolTickets, [&] (const auto & item) { return item.second.key == key; });
+	}
+
+	ClientDestination * ClientContext::ResolvePoolLocked (const PoolTicket & record) const
+	{
+		if (record.expires <= PoolClock::now ()) return nullptr;
+		const auto it = m_Destinations.find (record.key);
+		if (it == m_Destinations.end () || !it->second || record.owner.lock () != it->second) return nullptr;
+		const auto pool = it->second->GetTunnelPool ();
+		if (!pool || record.pool.lock () != pool) return nullptr;
+		return it->second.get ();
+	}
+
+	std::vector<PoolInfo> ClientContext::PoolInventory (size_t offset, size_t limit)
+	{
+		std::vector<PoolInfo> rows;
+		limit = std::min<size_t> (64, limit);
+		std::lock_guard lock (m_DestinationsMutex);
+		if (!limit || offset >= m_Destinations.size ()) return rows;
+		const auto now = PoolClock::now ();
+		std::erase_if (m_PoolTickets, [now] (const auto & item) { return item.second.expires <= now; });
+		for (const auto & [key, owner] : m_Destinations)
+		{
+			if (offset) { --offset; continue; }
+			if (rows.size () == limit) break;
+			const auto pool = owner ? owner->GetTunnelPool () : nullptr;
+			if (!pool) continue;
+			const auto review = pool->Review (*owner);
+			std::string token;
+			auto oldest = m_PoolTickets.end ();
+			for (auto it = m_PoolTickets.begin (); it != m_PoolTickets.end (); ++it)
+			{
+				const auto & item = it->second;
+				if (item.desired) continue;
+				if (item.key == key && item.generation == review.generation &&
+					item.owner.lock () == owner && item.pool.lock () == pool)
+				{
+					token = it->first;
+					break;
+				}
+				if ((oldest == m_PoolTickets.end () || item.expires < oldest->second.expires) &&
+					std::none_of (rows.begin (), rows.end (), [&] (const auto & row) { return row.ticket == it->first; }))
+					oldest = it;
+			}
+			if (token.empty ())
+			{
+				token = NewTunnelIdentifier ();
+				if (m_PoolTickets.contains (token)) return {};
+				// Paging can retire old views, never pending edits.
+				if (m_PoolTickets.size () >= 256)
+				{
+					if (oldest == m_PoolTickets.end ()) return {};
+					m_PoolTickets.erase (oldest);
+				}
+				m_PoolTickets.emplace (token, PoolTicket { key, owner, pool, review.generation,
+					now + std::chrono::seconds (120), std::nullopt });
+			}
+			rows.push_back ({ std::move (token), review.active, review.editable, review.shape });
+		}
+		return rows;
+	}
+
+	std::string ClientContext::PreviewPool (std::string_view ticket, i2p::tunnel::PoolShape desired)
+	{
+		if (!ManagedTunnel::ValidId (ticket) || !desired.Valid ()) return {};
+		std::lock_guard lock (m_DestinationsMutex);
+		const auto it = m_PoolTickets.find (ticket);
+		if (it == m_PoolTickets.end () || it->second.desired) return {};
+		auto & record = it->second;
+		const auto owner = ResolvePoolLocked (record);
+		if (!owner) return {};
+		const auto review = owner->GetTunnelPool ()->Review (*owner);
+		if (!review.editable || review.generation != record.generation || desired == review.shape) return {};
+		const auto now = PoolClock::now ();
+		if (std::count_if (m_PoolTickets.begin (), m_PoolTickets.end (), [now] (const auto & item)
+			{ return item.second.desired && item.second.expires > now; }) >= 64) return {};
+		auto token = NewTunnelIdentifier ();
+		if (m_PoolTickets.contains (token)) return {};
+		auto prepared = record;
+		prepared.expires = now + std::chrono::seconds (120);
+		prepared.desired = desired;
+		m_PoolTickets.emplace (token, std::move (prepared));
+		m_PoolTickets.erase (it);
+		return token;
+	}
+
+	bool ClientContext::ApplyPool (std::string_view ticket)
+	{
+		if (!ManagedTunnel::ValidId (ticket)) return false;
+		std::lock_guard lock (m_DestinationsMutex);
+		const auto it = m_PoolTickets.find (ticket);
+		if (it == m_PoolTickets.end () || !it->second.desired) return false;
+		const auto node = m_PoolTickets.extract (it);
+		const auto & record = node.mapped ();
+		const auto owner = ResolvePoolLocked (record);
+		return owner && owner->GetTunnelPool ()->ApplyShape (*owner, record.generation, *record.desired);
+	}
+
 	std::vector<ClientContext::ServiceAdapter> ClientContext::TicketedServices ()
 	{
 		auto services = CollectServices (true);
@@ -1114,6 +1215,7 @@ namespace client
 				else
 				{
 					unusedDestinations.push_back (dest);
+					RevokePoolLocked (it->first);
 					it = m_Destinations.erase (it);
 				}
 			}
@@ -1271,6 +1373,7 @@ namespace client
 			auto it = m_Destinations.find (destination->GetIdentHash ());
 			if (it != m_Destinations.end () && it->second == destination)
 			{
+				RevokePoolLocked (it->first);
 				m_Destinations.erase (it);
 				removed = true;
 			}
@@ -1282,6 +1385,7 @@ namespace client
 				for (it = m_Destinations.begin (); it != m_Destinations.end (); ++it)
 					if (it->second == destination)
 					{
+						RevokePoolLocked (it->first);
 						m_Destinations.erase (it);
 						removed = true;
 						break;
@@ -1302,6 +1406,7 @@ namespace client
 		if (oldIdentHash == newIdentHash) return true;
 		if (m_Destinations.contains (newIdentHash)) return false;
 		m_Destinations.emplace (newIdentHash, dest);
+		RevokePoolLocked (it->first);
 		m_Destinations.erase (it);
 		return true;
 	}

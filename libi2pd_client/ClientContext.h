@@ -17,6 +17,8 @@
 
 #include <map>
 #include <array>
+#include <chrono>
+#include <optional>
 #include <cstdint>
 #include <unordered_map>
 #include <vector>
@@ -126,6 +128,15 @@ namespace client
 
 	constexpr int STOP_DESTINATIONS_TIMEOUT = 8; // in seconds
 	constexpr size_t I2P_TUNNEL_SERVICE_NAME_MAX_LENGTH = 64;
+
+	/// Local status row. The opaque ticket expires after two
+	/// minutes and conveys no destination or service identifier.
+	struct PoolInfo
+	{
+		std::string ticket;
+		bool active, editable;
+		i2p::tunnel::PoolShape shape;
+	};
 
 	// Administrative view of one configured client or server tunnel. Names
 	// are unique across tunnels.conf and tunnels.d so the typed
@@ -330,6 +341,16 @@ namespace client
 		/// Sorted full inventory. Tickets authorize one operation on
 		/// the observed owner and state, never on a successor.
 		std::vector<TunnelServiceInfo> TunnelInventory ();
+
+		/// Up to 64 registered destination pools per page. Offsets
+		/// are for navigation only and never authorize mutation.
+		std::vector<PoolInfo> PoolInventory (size_t offset = 0, size_t limit = 64);
+		/// Bind an exact eligible shape to a fresh one-use ticket.
+		/// An empty result means refusal. No builds are changed.
+		std::string PreviewPool (std::string_view ticket, i2p::tunnel::PoolShape desired);
+		/// Apply the reviewed runtime shape to future builds only.
+		/// False includes stale, expired and already used previews.
+		bool ApplyPool (std::string_view ticket);
 		/// A stale ticket or non-TLS service returns an empty digest.
 		/// No certificate or private key bytes cross this boundary.
 		i2p::data::TrustEntry ListenerCertificate (std::string_view ticket);
@@ -438,6 +459,20 @@ namespace client
 
 	private:
 		mutable std::mutex m_DestinationsMutex;
+		// Registry before pool locks. No ticket owns a destination.
+		using PoolClock = std::chrono::steady_clock;
+		struct PoolTicket
+		{
+			i2p::data::IdentHash key;
+			std::weak_ptr<ClientDestination> owner;
+			std::weak_ptr<i2p::tunnel::TunnelPool> pool;
+			uint64_t generation;
+			PoolClock::time_point expires;
+			std::optional<i2p::tunnel::PoolShape> desired;
+		};
+		std::map<std::string, PoolTicket, std::less<>> m_PoolTickets;
+		void RevokePoolLocked (const i2p::data::IdentHash & key);
+		ClientDestination * ResolvePoolLocked (const PoolTicket & record) const;
 		// Factory publication/start lock precedes m_DestinationsMutex.
 		std::mutex m_DestinationCreationMutex;
 		std::map<i2p::data::IdentHash, std::shared_ptr<ClientDestination>> m_Destinations;

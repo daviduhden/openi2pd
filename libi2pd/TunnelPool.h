@@ -224,6 +224,33 @@ namespace tunnel
 	/// quantities, hop lengths and existing tunnels remain untouched.
 	enum class PoolDemand : uint8_t { Active, Reduced, Suspended };
 
+	/// Runtime policy for new builds. Admin edits cannot enable
+	/// zero-hop paths or silently clamp an out-of-range template.
+	struct PoolShape
+	{
+		int inboundHops = 0, outboundHops = 0;
+		int inboundVariance = 0, outboundVariance = 0;
+		int inboundQuantity = 0, outboundQuantity = 0;
+		constexpr bool operator== (const PoolShape &) const = default;
+		constexpr bool Valid () const noexcept
+		{
+			// Check bases first so even hostile int extrema are safe.
+			return inboundHops >= 1 && inboundHops <= MAX_INBOUND_HOPS &&
+				outboundHops >= 1 && outboundHops <= MAX_NUM_RECORDS &&
+				inboundVariance >= 1 - inboundHops && inboundVariance <= MAX_INBOUND_HOPS - inboundHops &&
+				outboundVariance >= 1 - outboundHops && outboundVariance <= MAX_NUM_RECORDS - outboundHops &&
+				inboundQuantity >= 1 && inboundQuantity <= TUNNEL_POOL_MAX_INBOUND_TUNNELS_QUANTITY &&
+				outboundQuantity >= 1 && outboundQuantity <= TUNNEL_POOL_MAX_OUTBOUND_TUNNELS_QUANTITY;
+		}
+	};
+
+	struct PoolReview
+	{
+		PoolShape shape;
+		uint64_t generation;
+		bool active, editable;
+	};
+
 	constexpr int PoolBuildTarget (PoolDemand demand, int configured)
 	{
 		if (demand == PoolDemand::Suspended) return 0;
@@ -269,12 +296,20 @@ namespace tunnel
 
 		bool IsExploratory () const;
 		bool IsActive () const { return m_IsActive.load (std::memory_order_relaxed); };
-		void SetActive (bool isActive) { m_IsActive.store (isActive, std::memory_order_relaxed); };
+		void SetActive (bool isActive)
+		{
+			std::lock_guard lock (m_PeersConfigMutex);
+			if (m_IsActive.exchange (isActive) != isActive) ++m_ConfigGeneration;
+		}
 		void DetachTunnels ();
 
 		/// Publish the next build target under destination ownership.
 		/// Previously admitted builds may still complete.
-		void SetDemand (PoolDemand demand) { m_Demand.store (demand); }
+		void SetDemand (PoolDemand demand)
+		{
+			std::lock_guard lock (m_PeersConfigMutex);
+			if (m_Demand.exchange (demand) != demand) ++m_ConfigGeneration;
+		}
 		PoolDemand GetDemand () const { return m_Demand.load (); }
 
 		int GetNumInboundTunnels () const { return m_NumInboundTunnels.load (std::memory_order_relaxed); };
@@ -283,12 +318,14 @@ namespace tunnel
 		int GetNumOutboundHops () const { return m_NumOutboundHops.load (std::memory_order_relaxed); };
 		bool AcceptsInboundLength (int hops) const
 		{
+			std::lock_guard lock (m_PeersConfigMutex);
 			const int base = m_NumInboundHops.load (std::memory_order_relaxed);
 			const int variance = m_InboundVariance.load (std::memory_order_relaxed);
 			return hops >= base + std::min (0, variance) && hops <= base + std::max (0, variance);
 		}
 		bool AcceptsOutboundLength (int hops) const
 		{
+			std::lock_guard lock (m_PeersConfigMutex);
 			const int base = m_NumOutboundHops.load (std::memory_order_relaxed);
 			const int variance = m_OutboundVariance.load (std::memory_order_relaxed);
 			return hops >= base + std::min (0, variance) && hops <= base + std::max (0, variance);
@@ -296,6 +333,13 @@ namespace tunnel
 
 		/* i2cp reconfigure */
 		bool Reconfigure (int inboundHops, int outboundHops, int inboundQuant, int outboundQuant);
+
+		/// Inspect the current shape under the pool locks. Only
+		/// the active registered owner can apply a reviewed edit.
+		PoolReview Review (const i2p::garlic::GarlicDestination & owner) const;
+		/// Update future builds only. Reject a stale generation,
+		/// owner change, fixed peer selection or invalid shape.
+		bool ApplyShape (const i2p::garlic::GarlicDestination & owner, uint64_t generation, const PoolShape & shape);
 
 		void SetCustomPeerSelector (ITunnelPeerSelector * selector, std::shared_ptr<void> owner = nullptr);
 		void UnsetCustomPeerSelector ();
@@ -395,6 +439,8 @@ namespace tunnel
 		std::atomic<int> m_NumInboundHops, m_NumOutboundHops, m_NumInboundTunnels, m_NumOutboundTunnels,
 			m_InboundVariance, m_OutboundVariance;
 		mutable std::mutex m_PeersConfigMutex;
+		uint64_t m_ConfigGeneration = 0;
+		PoolReview ReviewLocked (const i2p::garlic::GarlicDestination & owner) const;
 		std::vector<i2p::data::IdentHash> m_ExplicitPeers, m_TrustedRouters;
 		mutable std::mutex m_InboundTunnelsMutex;
 		std::set<std::shared_ptr<InboundTunnel>, TunnelCreationTimeCmp> m_InboundTunnels; // recent tunnel appears first

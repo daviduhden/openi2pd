@@ -15,6 +15,7 @@
 #include <cassert>
 #include <chrono>
 #include <future>
+#include <limits>
 #include <span>
 #include <string>
 #include <openssl/crypto.h>
@@ -35,6 +36,69 @@ namespace i2p::client
 {
 struct TunnelInventoryTestAccess
 {
+	static void CheckPool (ClientContext & registry, const std::shared_ptr<ClientDestination> & owner)
+	{
+		using Shape = i2p::tunnel::PoolShape;
+		constexpr Shape desired { 4, 3, -2, 2, 2, 4 };
+		static_assert (desired.Valid ());
+		static_assert (Shape { 7, 8, 0, 0, 16, 16 }.Valid ());
+		static_assert (!Shape { 7, 8, 1, 0, 1, 1 }.Valid ());
+		static_assert (!Shape { 1, 1, 0, -1, 1, 1 }.Valid ());
+		static_assert (!Shape { 1, 1, 0, 0, 1, 17 }.Valid ());
+		static_assert (!Shape { 1, 1, std::numeric_limits<int>::max (), 0, 1, 1 }.Valid ());
+		const auto pool = owner->GetTunnelPool ();
+		const auto initial = registry.PoolInventory ().at (0);
+		assert (initial.editable && initial.active && initial.ticket.size () == 32);
+		assert (registry.PoolInventory (1).empty () && registry.PoolInventory (0, 0).empty ());
+		assert (!registry.ApplyPool (initial.ticket));
+		assert (registry.PreviewPool (initial.ticket, { 0, 1, 0, 0, 1, 1 }).empty ());
+		assert (registry.PreviewPool (initial.ticket, initial.shape).empty ());
+		const auto first = registry.PreviewPool (initial.ticket, desired);
+		assert (first.size () == 32 && first != initial.ticket);
+		assert (registry.PreviewPool (initial.ticket, desired).empty ());
+		assert (pool->Review (*owner).shape == initial.shape);
+		const auto other = registry.PreviewPool (registry.PoolInventory ().at (0).ticket, desired);
+		assert (!other.empty () && registry.ApplyPool (first));
+		assert (!registry.ApplyPool (first) && !registry.ApplyPool (other));
+		assert (pool->Review (*owner).shape == desired);
+		assert (pool->AcceptsInboundLength (2) && !pool->AcceptsInboundLength (1));
+		assert (pool->AcceptsOutboundLength (5) && !pool->AcceptsOutboundLength (6));
+		auto prepare = [&]
+		{
+			auto token = registry.PreviewPool (registry.PoolInventory ().at (0).ticket, initial.shape);
+			assert (!token.empty ());
+			return token;
+		};
+		const auto expired = prepare ();
+		{
+			std::lock_guard lock (registry.m_DestinationsMutex);
+			registry.m_PoolTickets.at (expired).expires = ClientContext::PoolClock::now ();
+		}
+		assert (!registry.ApplyPool (expired));
+		const auto suspended = prepare ();
+		pool->SetActive (false);
+		assert (!registry.PoolInventory ().at (0).editable);
+		pool->SetActive (true);
+		assert (!registry.ApplyPool (suspended));
+		const auto revised = prepare ();
+		assert (pool->Reconfigure (4, 3, 2, 4));
+		assert (!registry.ApplyPool (revised));
+		const auto moved = prepare ();
+		auto key = owner->GetIdentHash ();
+		auto alternate = key;
+		alternate.Fill (0x4A);
+		assert (registry.ReplaceLocalDestinationHash (key, alternate));
+		assert (registry.ReplaceLocalDestinationHash (alternate, key));
+		assert (!registry.ApplyPool (moved));
+		const auto reduced = prepare ();
+		pool->SetDemand (i2p::tunnel::PoolDemand::Reduced);
+		assert (!registry.PoolInventory ().at (0).editable);
+		pool->SetDemand (i2p::tunnel::PoolDemand::Active);
+		assert (!registry.ApplyPool (reduced));
+		assert (registry.ApplyPool (prepare ()));
+		assert (pool->Review (*owner).shape == initial.shape);
+	}
+
 	static void CheckOffline ()
 	{
 		using namespace std::chrono_literals;
@@ -167,7 +231,9 @@ int main ()
 		assert (winner->GetStreamingDestination ());
 		for (const auto & result : results) assert (result == winner);
 		assert (context.GetDestinationsList ().size () == 1);
+		i2p::client::TunnelInventoryTestAccess::CheckPool (context, winner);
 		context.DeleteLocalDestination (winner);
+		assert (context.PoolInventory ().empty ());
 		assert (context.GetDestinationsList ().empty ());
 	}
 

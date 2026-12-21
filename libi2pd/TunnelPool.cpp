@@ -98,7 +98,7 @@ namespace tunnel
 		{
 			if (hops + variance <= 0) variance = hops ? -hops + 1 : 0;
 		}
-		else if (variance > 0 && hops + variance > maxHops)
+		else if (variance > maxHops - hops)
 			variance = (hops < maxHops) ? maxHops - hops : 0;
 	}
 
@@ -276,8 +276,9 @@ namespace tunnel
 
 	void TunnelPool::SetLocalDestination (std::shared_ptr<i2p::garlic::GarlicDestination> destination)
 	{
-		std::lock_guard<std::mutex> l (m_LocalDestinationMutex);
-		m_LocalDestination = std::move (destination);
+		std::scoped_lock lock (m_PeersConfigMutex, m_LocalDestinationMutex);
+		++m_ConfigGeneration;
+		m_LocalDestination.swap (destination);
 	}
 
 	uint32_t TunnelPool::NextRng ()
@@ -290,6 +291,7 @@ namespace tunnel
 	{
 		std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
 		m_ExplicitPeers.swap (explicitPeers);
+		++m_ConfigGeneration;
 		int size = static_cast<int> (m_ExplicitPeers.size ());
 		if (size > 0)
 		{
@@ -314,6 +316,7 @@ namespace tunnel
 	{
 		std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
 		m_TrustedRouters.swap (routers);
+		++m_ConfigGeneration;
 	}
 
 	void TunnelPool::SetInboundPeerOrderingKey (const uint8_t * key)
@@ -349,10 +352,45 @@ namespace tunnel
 		m_NextBuildTime.store (0, std::memory_order_relaxed);
 	}
 
+	PoolReview TunnelPool::ReviewLocked (const i2p::garlic::GarlicDestination & owner) const
+	{
+		const PoolShape shape { GetNumInboundHops (), GetNumOutboundHops (), m_InboundVariance.load (),
+			m_OutboundVariance.load (), GetNumInboundTunnels (), GetNumOutboundTunnels () };
+		const bool active = IsActive ();
+		const bool editable = active && m_LocalDestination.get () == &owner && shape.Valid () &&
+			GetDemand () == PoolDemand::Active && m_ExplicitPeers.empty () && m_TrustedRouters.empty () &&
+			!m_CustomPeerSelector.HasSelector ();
+		return { shape, m_ConfigGeneration, active, editable };
+	}
+
+	PoolReview TunnelPool::Review (const i2p::garlic::GarlicDestination & owner) const
+	{
+		std::scoped_lock lock (m_PeersConfigMutex, m_LocalDestinationMutex, m_CustomPeerSelectorMutex);
+		return ReviewLocked (owner);
+	}
+
+	bool TunnelPool::ApplyShape (const i2p::garlic::GarlicDestination & owner, uint64_t generation, const PoolShape & shape)
+	{
+		if (!shape.Valid ()) return false;
+		std::scoped_lock lock (m_PeersConfigMutex, m_LocalDestinationMutex, m_CustomPeerSelectorMutex);
+		const auto current = ReviewLocked (owner);
+		if (!current.editable || current.generation != generation || shape == current.shape) return false;
+		m_NumInboundHops = shape.inboundHops;
+		m_NumOutboundHops = shape.outboundHops;
+		m_InboundVariance = shape.inboundVariance;
+		m_OutboundVariance = shape.outboundVariance;
+		m_NumInboundTunnels = shape.inboundQuantity;
+		m_NumOutboundTunnels = shape.outboundQuantity;
+		++m_ConfigGeneration;
+		return true;
+	}
+
 	bool TunnelPool::Reconfigure (int inHops, int outHops, int inQuant, int outQuant)
 	{
 		if (inHops >= 0 && outHops >= 0 && inQuant > 0 && outQuant > 0)
 		{
+			std::lock_guard lock (m_PeersConfigMutex);
+			++m_ConfigGeneration;
 			// Re-clamp the stored variance too: a length change must not let the
 			// next selection exceed the record table (inbound also reserves the
 			// phony record slot).
@@ -1118,32 +1156,19 @@ namespace tunnel
 	{
 		// explicit peers in use
 		bool hasExplicitPeers;
+		int numHops, variance;
 		{
 			std::lock_guard<std::mutex> lock (m_PeersConfigMutex);
 			hasExplicitPeers = !m_ExplicitPeers.empty ();
+			numHops = isInbound ? GetNumInboundHops () : GetNumOutboundHops ();
+			variance = isInbound ? m_InboundVariance.load () : m_OutboundVariance.load ();
 		}
 		if (hasExplicitPeers) return SelectExplicitPeers (path, isInbound);
-		// calculate num hops
-		int numHops;
-		if (isInbound)
+		// Draw from a coherent pair, even during reconfiguration.
+		if (variance)
 		{
-			numHops = m_NumInboundHops.load (std::memory_order_relaxed);
-			if (m_InboundVariance.load (std::memory_order_relaxed))
-			{
-				int offset = tunnels.GetRng () % (std::abs (m_InboundVariance.load (std::memory_order_relaxed)) + 1);
-				if (m_InboundVariance.load (std::memory_order_relaxed) < 0) offset = -offset;
-				numHops += offset;
-			}
-		}
-		else
-		{
-			numHops = m_NumOutboundHops.load (std::memory_order_relaxed);
-			if (m_OutboundVariance.load (std::memory_order_relaxed))
-			{
-				int offset = tunnels.GetRng () % (std::abs (m_OutboundVariance.load (std::memory_order_relaxed)) + 1);
-				if (m_OutboundVariance.load (std::memory_order_relaxed) < 0) offset = -offset;
-				numHops += offset;
-			}
+			const int offset = static_cast<int> (tunnels.GetRng () % (std::abs (variance) + 1));
+			numHops += variance < 0 ? -offset : offset;
 		}
 		// Defense in depth: even a stale or misconfigured variance must never
 		// produce a path longer than the build record table can describe.
@@ -1303,7 +1328,8 @@ namespace tunnel
 		// Avoid replacing every expiring path after a reduction.
 		// The normal build round will refill the reduced target.
 		if (GetDemand () != PoolDemand::Active) return;
-		if (IsExploratory () || tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel)) // create a fresh path
+		if (!AcceptsInboundLength (tunnel->GetNumHops ()) || IsExploratory () ||
+			tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel))
 		{
 			CreateInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
 			return;
@@ -1387,7 +1413,8 @@ namespace tunnel
 		// Avoid replacing every expiring path after a reduction.
 		// The normal build round will refill the reduced target.
 		if (GetDemand () != PoolDemand::Active) return;
-		if (IsExploratory () || tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel)) // create a fresh path
+		if (!AcceptsOutboundLength (tunnel->GetNumHops ()) || IsExploratory () ||
+			tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel))
 		{
 			CreateOutboundTunnel (i2p::util::GetSecondsSinceEpoch ());
 			return;
@@ -1429,7 +1456,8 @@ namespace tunnel
 	void TunnelPool::SetCustomPeerSelector (ITunnelPeerSelector * selector, std::shared_ptr<void> owner)
 	{
 		TunnelPeerSelectorHandle handle (selector, std::move (owner));
-		std::lock_guard<std::mutex> lock (m_CustomPeerSelectorMutex);
+		std::scoped_lock lock (m_PeersConfigMutex, m_CustomPeerSelectorMutex);
+		++m_ConfigGeneration;
 		m_CustomPeerSelector = handle;
 	}
 
