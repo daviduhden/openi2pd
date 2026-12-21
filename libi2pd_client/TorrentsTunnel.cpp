@@ -141,6 +141,7 @@ namespace torrents
 		, m_ReconnectCheckTimer (GetService ())
 		, m_TorrentsStatusUpdateTimer (GetService ())
 		, m_TransferTimer (GetService ())
+		, m_ConfiguredLimits (limits)
 		, m_TransferLimits (limits)
 		, m_DownloadBudget (limits.downloadKiB)
 		, m_UploadBudget (limits.uploadKiB)
@@ -221,6 +222,7 @@ namespace torrents
 		StartPeerDials ();
 		m_StartupAt = i2p::util::GetMonotonicSeconds ();
 		m_StartupWrite.reset ();
+		m_LimitsWrite.reset ();
 		m_RecoveryOutstanding = false;
 		m_StartupRevision = NextPageRevision ();
 		m_StartupRecoveryPending.store (true);
@@ -466,6 +468,7 @@ namespace torrents
 		switch (file)
 		{
 		case SessionFile::Startup: return ".openi2pd-state/startup-v1";
+		case SessionFile::Limits: return ".openi2pd-state/limits-v1";
 		}
 		return { };
 	}
@@ -482,7 +485,8 @@ namespace torrents
 		std::vector<uint8_t> bytes;
 		std::string error;
 		const bool ok = m_StorageWorker ? m_StorageWorker->ReadMetadata (path, bytes, error)
-			: ReadFileBoundedNoFollow (m_TorrentsDir, path, 4, bytes, error);
+			: ReadFileBoundedNoFollow (m_TorrentsDir, path,
+				file == SessionFile::Limits ? TransferLimits::RecordSize : 4, bytes, error);
 		if (!ok || bytes.empty ()) return { };
 		return std::string (bytes.begin (), bytes.end ());
 	}
@@ -602,6 +606,7 @@ namespace torrents
 						bool recoveryPolicyComplete = false;
 						const auto stateRoot = self->m_TorrentsDir / ".openi2pd-state";
 						const auto startup = self->ReadSessionFile (SessionFile::Startup);
+						const auto limits = self->ReadSessionFile (SessionFile::Limits);
 						std::vector<uint8_t> catalog;
 						{
 							std::string error;
@@ -701,7 +706,7 @@ namespace torrents
 						// service. Insertion and tracker scheduling stay there.
 						boost::asio::post (self->GetService (),
 							[self, generation, loaded = std::move (loaded), magnets = std::move (magnets),
-								catalog = std::move (catalog), startup] () mutable
+								catalog = std::move (catalog), startup, limits] () mutable
 							{
 								if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
 								try
@@ -711,6 +716,7 @@ namespace torrents
 										: TorrentStartupPolicy::Decode (startup.value_or (""));
 									self->m_StartupPolicy = policy.value_or (TorrentStartupPolicy { true, 0 });
 									self->m_StartupError = !policy;
+									self->RestoreLimits (limits);
 									self->m_ApplyingRecovery = true;
 									auto recoveryGuard = i2p::modern::ScopeExit (
 										[&] { self->m_ApplyingRecovery = false; });
@@ -2050,7 +2056,12 @@ namespace torrents
 		}
 		snapshot.dht.supported = SupportsDHT ();
 		snapshot.maxPeersPerTorrent = ClampToInt (PeerCeiling ());
-		snapshot.session.limitsRevision = m_LimitsRevision;
+		snapshot.session.limitsRevision = m_StartupRecoveryPending ? 0 : m_LimitsRevision;
+		snapshot.session.limitsPending = static_cast<bool> (m_LimitsWrite);
+		snapshot.session.limitsError = m_LimitsError;
+		snapshot.session.limitsConfigured = m_LimitsConfigured;
+		snapshot.session.limitsPersisted = m_LimitsPersisted;
+		snapshot.session.limitsClamped = m_LimitsClamped;
 		snapshot.session.startup = m_StartupPolicy;
 		snapshot.session.startupRevision = m_StartupRecoveryPending ? 0 : m_StartupRevision;
 		snapshot.session.startupPending = static_cast<bool> (m_StartupWrite);
@@ -2425,20 +2436,22 @@ namespace torrents
 				|| !command.uploadSlots || command.uploadSlots > MAX_TOTAL_PEERS)
 				return { false, "invalid transfer limits", 0 };
 			if (command.maxPeersPerTorrent > MAX_PEERS_PER_TORRENT) return { false, "invalid peer limit", 0 };
-			if ((command.maxPeersPerTorrent || command.policyRevision)
-				&& (!m_LimitsRevision || command.policyRevision != m_LimitsRevision))
+			if (m_StartupRecoveryPending || m_LimitsWrite
+				|| ((command.persistLimits || command.maxPeersPerTorrent || command.policyRevision)
+					&& (!m_LimitsRevision || command.policyRevision != m_LimitsRevision)))
 				return { false, "stale transfer limits", 0, true };
-			const auto torrents = GetTorrents ();
-			const bool limited = command.downloadKiB || command.uploadKiB;
-			if (limited != (m_DownloadBudget.Limited () || m_UploadBudget.Limited ()))
-				ScheduleTransfers (limited);
-			const auto now = i2p::util::GetMonotonicMilliseconds ();
-			m_DownloadBudget.SetLimit (command.downloadKiB, now);
-			m_UploadBudget.SetLimit (command.uploadKiB, now);
-			m_TransferLimits = { command.downloadKiB, command.uploadKiB, command.uploadSlots };
-			if (command.maxPeersPerTorrent) m_PeerCeiling.store (command.maxPeersPerTorrent);
-			m_LimitsRevision = NextPageRevision ();
-			for (const auto & torrent : torrents) ApplyPeerLimit (*torrent);
+			TransferLimits requested { command.downloadKiB, command.uploadKiB, command.uploadSlots,
+				command.maxPeersPerTorrent ? command.maxPeersPerTorrent : static_cast<uint32_t> (PeerCeiling ()) };
+			const bool clamped = requested.Constrain (m_ConfiguredLimits);
+			if (command.persistLimits)
+			{
+				m_LimitsWrite = SaveSessionFile (SessionFile::Limits, requested.Encode ());
+				if (!m_LimitsWrite) return { false, "limits persistence unavailable", 0 };
+				m_ProposedLimits = requested;
+				m_ProposedClamped = clamped;
+				return { true, "limits persistence queued", 0 };
+			}
+			ApplyLimits (requested, false, clamped);
 			// Drain old waiters even when both rates are now unlimited.
 			RunTransfers ();
 			return { true, { }, 0 };
@@ -4771,6 +4784,35 @@ namespace torrents
 		}
 	}
 
+	void TorrentsTunnel::RestoreLimits (const std::optional<std::string> & record)
+	{
+		auto saved = TransferLimits::Decode (record.value_or (""));
+		auto effective = saved.value_or (m_ConfiguredLimits);
+		const bool clamped = effective.Constrain (m_ConfiguredLimits);
+		ApplyLimits (effective, saved.has_value (), clamped);
+		m_LimitsConfigured = !saved;
+		m_LimitsError = !saved && (!record || !record->empty ());
+	}
+
+	void TorrentsTunnel::ApplyLimits (TransferLimits limits, bool persisted, bool clamped)
+	{
+		const auto torrents = GetTorrents ();
+		const bool limited = limits.downloadKiB || limits.uploadKiB;
+		if (limited != (m_DownloadBudget.Limited () || m_UploadBudget.Limited ()))
+			ScheduleTransfers (limited);
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		m_DownloadBudget.SetLimit (limits.downloadKiB, now);
+		m_UploadBudget.SetLimit (limits.uploadKiB, now);
+		m_TransferLimits = limits;
+		m_PeerCeiling.store (limits.peerCeiling);
+		m_LimitsPersisted = persisted;
+		m_LimitsConfigured = false;
+		m_LimitsError = false;
+		m_LimitsClamped = clamped;
+		m_LimitsRevision = NextPageRevision ();
+		for (const auto & torrent : torrents) ApplyPeerLimit (*torrent);
+	}
+
 	void TorrentsTunnel::ScheduleTransfers (bool limited)
 	{
 		if (m_Stopping) return;
@@ -4797,6 +4839,19 @@ namespace torrents
 
 	void TorrentsTunnel::RunTransfers ()
 	{
+		if (m_LimitsWrite)
+		{
+			if (const auto outcome = m_LimitsWrite->load ())
+			{
+				if (outcome > 0) ApplyLimits (m_ProposedLimits, true, m_ProposedClamped);
+				else
+				{
+					m_LimitsError = true;
+					m_LimitsRevision = NextPageRevision ();
+				}
+				m_LimitsWrite.reset ();
+			}
+		}
 		PumpRecovery (i2p::util::GetMonotonicSeconds ());
 		PollInbox ();
 		if (m_CatalogWrite)

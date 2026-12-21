@@ -2348,7 +2348,7 @@ namespace client
 #ifndef NO_TORRENTS
 					// mandatory params
 					std::string torrentsDir = section.second.get<std::string> (TORRENTS_TUNNEL_TORRENTS_DIR);
-					const auto limits = i2p::torrents::TransferLimits::Parse (
+					auto limits = i2p::torrents::TransferLimits::Parse (
 						section.second.get<std::string> ("downloadkib", "0"),
 						section.second.get<std::string> ("uploadkib", "0"),
 						section.second.get<std::string> ("uploadslots", "20"));
@@ -2357,6 +2357,7 @@ namespace client
 						LogPrint (eLogError, "Clients: Invalid torrent transfer limits");
 						continue;
 					}
+					limits->explicitSlots = section.second.count ("uploadslots") != 0;
 					// optional params
 
 					std::string keys = section.second.get<std::string> (TORRENTS_TUNNEL_KEYS, "transient");

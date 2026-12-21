@@ -77,6 +77,14 @@ int main (int argc, char ** argv)
 		assert (worker.ReadMetadata (startup, restored, error));
 		assert (std::equal (restored.begin (), restored.end (), policy.begin (), policy.end ()));
 		assert (worker.RemoveMetadata (startup, error));
+		const auto limits = ".openi2pd-state/limits-v1";
+		const std::array<uint8_t, 11> rates { 1, 0, 0, 0, 0, 0, 0, 0, 1, 20, 40 };
+		assert (worker.ReplaceMetadata (limits, rates, error));
+		assert (!worker.ReplaceMetadata (limits, std::vector<uint8_t> (12, 0), error));
+		assert (!worker.ReplaceMetadata (".openi2pd-state/limits-v2", rates, error));
+		assert (worker.ReadMetadata (limits, restored, error));
+		assert (std::equal (restored.begin (), restored.end (), rates.begin (), rates.end ()));
+		assert (worker.RemoveMetadata (limits, error));
 		const auto catalog = ".openi2pd-state/catalog-v1";
 		assert (worker.ReplaceMetadata (catalog, record, error));
 		assert (!worker.ReplaceMetadata (catalog, oversized, error));

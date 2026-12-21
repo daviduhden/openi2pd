@@ -44,6 +44,31 @@ std::string CommentEntry (int64_t id, std::string_view owner, std::string_view t
 		{ "text", CreateByteString (text) }, { "time", CreateInteger (time) } });
 }
 
+void TestLimits ()
+{
+	using namespace i2p::torrents;
+	TransferLimits policy { TransferLimits::MaxKiB, 0, 200, 1 };
+	auto bytes = policy.Encode ();
+	assert (bytes.size () == 11 && bytes[2] == 16);
+	const auto saved = TransferLimits::Decode (bytes);
+	assert (saved && saved->downloadKiB == TransferLimits::MaxKiB && saved->uploadKiB == 0
+		&& saved->uploadSlots == 200 && saved->peerCeiling == 1);
+	assert (!TransferLimits::Decode (bytes + "x"));
+	for (size_t i = 0; i < bytes.size (); ++i) assert (!TransferLimits::Decode (bytes.substr (0, i)));
+	for (const auto offset : { 0, 1, 5, 9, 10 })
+	{
+		auto bad = bytes;
+		bad[offset] = static_cast<char> (255);
+		assert (!TransferLimits::Decode (bad));
+	}
+	TransferLimits config { 1024, 512, 20 };
+	assert (policy.Constrain (config));
+	assert (policy.downloadKiB == 1024 && policy.uploadKiB == 512 && policy.uploadSlots == 200);
+	config.explicitSlots = true;
+	assert (policy.Constrain (config) && policy.uploadSlots == 20);
+	assert (!policy.Constrain (config));
+}
+
 void TestStartupPolicy ()
 {
 	using namespace i2p::torrents;
@@ -115,6 +140,7 @@ void TestMagnetState ()
 int main ()
 {
 	using namespace i2p::torrents;
+	TestLimits ();
 	TestStartupPolicy ();
 	TestMagnetState ();
 	{

@@ -1899,6 +1899,15 @@ namespace torrents
 	{
 		static constexpr uint32_t MaxKiB = 1024 * 1024;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 20;
+		uint32_t peerCeiling = MAX_PEERS_PER_TORRENT;
+		bool explicitSlots = false; // Configuration only.
+		static constexpr size_t RecordSize = 11;
+		/// Bound rates and explicit slots. Report any reduction.
+		bool Constrain (const TransferLimits & configured);
+		/// Encode a validated local record, or return empty.
+		std::string Encode () const;
+		/// Reject unknown versions, lengths and invalid limits.
+		static std::optional<TransferLimits> Decode (std::string_view bytes);
 		/// Reject malformed or out-of-range decimal configuration.
 		static std::optional<TransferLimits> Parse (
 			std::string_view download, std::string_view upload, std::string_view slots);

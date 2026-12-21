@@ -130,6 +130,15 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- TransferLimits uses limits-v1 (version 1, two big-endian
+  uint32 KiB/s rates, one slot byte and one peer ceiling byte).
+  Missing or invalid records keep configuration, flag invalid
+  reads separately. A configured finite rate caps even unlimited
+  requests. Only an explicit uploadslots caps the slot choice.
+  Stage the effective values until storage acknowledges them.
+  Failed writes rotate the revision without changing the source
+  or active limits. Temporary changes leave the last record intact.
+
 - Trace every file-authority change through both torrent identity and
   payload path. `TorrentsTunnel::PathLease` reserves hash-based state
   across sessions before insertion. Reserve the data subtree and

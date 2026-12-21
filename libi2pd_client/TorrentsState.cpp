@@ -20,6 +20,49 @@
 
 namespace i2p::torrents
 {
+bool TransferLimits::Constrain (const TransferLimits & configured)
+{
+	const auto bound = [] (uint32_t & rate, uint32_t cap)
+	{
+		if (!cap || (rate && rate <= cap)) return false;
+		rate = cap;
+		return true;
+	};
+	const bool download = bound (downloadKiB, configured.downloadKiB);
+	const bool upload = bound (uploadKiB, configured.uploadKiB);
+	const bool slots = configured.explicitSlots && bound (uploadSlots, configured.uploadSlots);
+	return download || upload || slots;
+}
+
+std::string TransferLimits::Encode () const
+{
+	static_assert (MAX_TOTAL_PEERS <= 255 && MAX_PEERS_PER_TORRENT <= 255);
+	if (downloadKiB > MaxKiB || uploadKiB > MaxKiB || !uploadSlots || uploadSlots > MAX_TOTAL_PEERS
+		|| !peerCeiling || peerCeiling > MAX_PEERS_PER_TORRENT)
+		return { };
+	std::string result (1, char (1));
+	for (const auto rate : { downloadKiB, uploadKiB })
+		for (int shift = 24; shift >= 0; shift -= 8)
+			result.push_back (static_cast<char> (rate >> shift));
+	result.push_back (static_cast<char> (uploadSlots));
+	result.push_back (static_cast<char> (peerCeiling));
+	return result;
+}
+
+std::optional<TransferLimits> TransferLimits::Decode (std::string_view bytes)
+{
+	if (bytes.size () != RecordSize || bytes.front () != 1) return { };
+	TransferLimits result;
+	size_t pos = 1;
+	for (auto rate : { &result.downloadKiB, &result.uploadKiB })
+		for (int i = 0; i < 4; ++i)
+			*rate = (*rate << 8) | static_cast<uint8_t> (bytes[pos++]);
+	result.uploadSlots = static_cast<uint8_t> (bytes[pos++]);
+	result.peerCeiling = static_cast<uint8_t> (bytes[pos]);
+	if (result.Encode ().empty ()) return { };
+	return result;
+}
+
 std::string TorrentStartupPolicy::Encode () const
 {
 	if (minutes > 1440 || (pause && minutes)) return { };

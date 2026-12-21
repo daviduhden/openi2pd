@@ -295,6 +295,9 @@ namespace torrents
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
 		uint64_t limitsRevision = 0;
+		/// Pending writes leave the active policy and origin intact.
+		bool limitsPending = false, limitsError = false, limitsPersisted = false, limitsClamped = false;
+		bool limitsConfigured = true;
 		TorrentStartupPolicy startup;
 		uint64_t startupRevision = 0, startupRemainingSeconds = 0;
 		bool startupPending = false, startupError = false;
@@ -417,6 +420,7 @@ namespace torrents
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		// Zero preserves the existing cap for legacy rate edits.
 		uint32_t maxPeersPerTorrent = 0;
+		bool persistLimits = false;
 		TorrentStartupPolicy startup;
 		int torrentId = 0;
 		bool deleteFiles = false;

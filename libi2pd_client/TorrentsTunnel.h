@@ -770,7 +770,13 @@ namespace torrents
 		TorrentIdlePolicy m_IdlePolicy;
 		uint64_t m_IdleRevision = NextPageRevision ();
 		bool m_IdleCapable = false, m_IdleEnabled = false, m_Waking = false;
-		TransferLimits m_TransferLimits;
+		void ApplyLimits (TransferLimits limits, bool persisted, bool clamped);
+		void RestoreLimits (const std::optional<std::string> & record);
+		const TransferLimits m_ConfiguredLimits;
+		TransferLimits m_TransferLimits, m_ProposedLimits;
+		std::shared_ptr<std::atomic<int>> m_LimitsWrite;
+		bool m_LimitsError = false, m_LimitsPersisted = false, m_LimitsClamped = false;
+		bool m_ProposedClamped = false, m_LimitsConfigured = true;
 		std::atomic<size_t> m_PeerCeiling { MAX_PEERS_PER_TORRENT };
 		uint64_t m_LimitsRevision = NextPageRevision ();
 		TransferBudget m_DownloadBudget, m_UploadBudget;
@@ -816,7 +822,7 @@ namespace torrents
 		std::unique_ptr<TorrentsDHT> m_DHT;
 		std::atomic<bool> m_Stopping { false };
 		std::atomic<bool> m_StartupRecoveryPending { false };
-		enum class SessionFile { Startup };
+		enum class SessionFile { Startup, Limits };
 		static std::filesystem::path SessionPath (SessionFile file);
 		std::optional<std::string> ReadSessionFile (SessionFile file);
 		std::shared_ptr<std::atomic<int>> SaveSessionFile (SessionFile file, std::string content);

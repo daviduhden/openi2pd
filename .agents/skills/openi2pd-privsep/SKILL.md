@@ -105,6 +105,9 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- The limits-v1 leaf shares the fixed torrent state namespace.
+  Keep its independent 11-byte ceiling on load and replace even
+  when another fixed leaf admits larger catalog records.
 - Keep startup-v1 in the fixed torrent state namespace. Apply
   its four-byte ceiling to both metadata open and replacement,
   independently of the caller's policy codec.

@@ -178,6 +178,7 @@ namespace
 	constexpr uint64_t MetadataPathLimit (std::string_view path)
 	{
 		if (path == ".openi2pd-state/startup-v1") return 4;
+		if (path == ".openi2pd-state/limits-v1") return 11;
 		if (path == ".openi2pd-state/catalog-v1") return 16 * 1024;
 		return path.starts_with (".openi2pd-state/") && path.ends_with (".magnet") ? 16 * 1024 : MetadataLimit;
 	}
@@ -188,7 +189,7 @@ namespace
 		if (path.starts_with (prefix))
 		{
 			auto leaf = path.substr (prefix.size ());
-			if (leaf == "catalog-v1" || leaf == "startup-v1") return true;
+			if (leaf == "catalog-v1" || leaf == "startup-v1" || leaf == "limits-v1") return true;
 			if (!((leaf.size () == 46 && leaf.ends_with (".state"))
 					|| (leaf.size () == 47 && leaf.ends_with (".magnet"))))
 				return false;
