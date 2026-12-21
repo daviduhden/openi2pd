@@ -1596,6 +1596,11 @@ namespace util
 		i2p::config::GetOption ("logclftime", logclftime);
 
 		/* setup logging */
+#if defined(_WIN32) || defined(I2PD_NO_PRIVSEP)
+		bool rotateLog = false;
+		i2p::config::GetOption ("privsep.logrotate", rotateLog);
+		if (rotateLog) return false;
+#endif
 		initTransaction.Run (DaemonInitPhase::Logging, [] { });
 		i2p::log::Logger ().SetTimeFormat (logclftime ? "[%d/%b/%Y:%H:%M:%S %z]" : "%H:%M:%S");
 
@@ -1603,27 +1608,22 @@ namespace util
 		// The Windows GUI logs to a file
 		logs = "file";
 #else
-#if defined(_WIN32) || defined(I2PD_NO_PRIVSEP)
-		bool rotateLog = false;
-		i2p::config::GetOption ("privsep.logrotate", rotateLog);
-		if (rotateLog) return false;
-#endif
 		if (isDaemon && (logs == "" || logs == "stdout")) logs = "file";
 #endif
 
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		bool privsepLogEnabled = false;
+		i2p::config::GetOption ("privsep.logrotate", d->rotateLog);
 		i2p::config::GetOption ("privsep.log", privsepLogEnabled);
 		d->privsepLog = privsepEnabled && privsepLogEnabled && !logstream;
+		if (d->rotateLog && (!d->privsepLog || logs != "file")) return false;
 		d->privsepArtifacts = privsepEnabled && privsepArtifacts;
 #ifdef __OpenBSD__
 		// The runtime policy drops proc/exec. The supervisor itself owns
 		// bounded log-worker replacement; the core must not attempt to fork a
 		// replacement supervisor after that policy is installed.
-		i2p::config::GetOption ("privsep.logrotate", d->rotateLog);
 		bool openbsdPledge = false, openbsdUnveil = false;
 		i2p::config::GetOption ("openbsd.pledge_enabled", openbsdPledge);
-		if (d->rotateLog && (!d->privsepLog || logs != "file")) return false;
 		i2p::config::GetOption ("openbsd.unveil_enabled", openbsdUnveil);
 		d->privsepCanRestart = !(openbsdPledge || openbsdUnveil);
 #endif
