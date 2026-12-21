@@ -35,7 +35,7 @@ namespace
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 11> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 12> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -59,6 +59,7 @@ namespace
 		case StorageArtifact::NetworkPlan: return 8;
 		case StorageArtifact::TunnelProfile: return 9;
 		case StorageArtifact::TunnelIdentity: return 10;
+		case StorageArtifact::TrafficArchive: return 11;
 		}
 		return 0;
 	}
@@ -75,6 +76,7 @@ namespace
 		case StorageArtifact::AddressEtag:
 		case StorageArtifact::TunnelProfile:
 		case StorageArtifact::TunnelIdentity:
+		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
 		case StorageArtifact::DestinationKeys: return true;
@@ -158,6 +160,7 @@ namespace
 		case StorageArtifact::AddressEtag: return i2p::fs::DataDirPath ("addressbook", "etags", encoded + ".txt");
 		case StorageArtifact::TunnelProfile:
 		case StorageArtifact::TunnelIdentity:
+		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions: return i2p::fs::DataDirPath (encoded);
 		case StorageArtifact::DestinationKeys: return i2p::fs::DataDirPath ("destinations", encoded + ".dat");
@@ -187,7 +190,15 @@ namespace
 	bool DirectRemoveArtifact (StorageArtifact kind, std::string_view name)
 	{
 		const auto path = DirectArtifactPath (kind, name);
-		if (!i2p::fs::Exists (path)) return true;
+		if (kind == StorageArtifact::TrafficArchive)
+		{
+			std::error_code ec;
+			const auto status = std::filesystem::symlink_status (path, ec);
+			if (status.type () == std::filesystem::file_type::not_found) return true;
+			if (ec || !std::filesystem::is_regular_file (status)
+				|| std::filesystem::hard_link_count (path, ec) != 1 || ec) return false;
+		}
+		else if (!i2p::fs::Exists (path)) return true;
 		return i2p::fs::Remove (path);
 	}
 }
@@ -233,6 +244,7 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::AddressEtag: return "addressEtag";
 	case StorageArtifact::TunnelProfile: return "tunnel-profile";
 	case StorageArtifact::TunnelIdentity: return "tunnel-identity";
+	case StorageArtifact::TrafficArchive: return "traffic-archive";
 	case StorageArtifact::NetworkPlan: return "network-plan";
 	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
@@ -250,6 +262,7 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::AddressEtag: return name.size () == 52 && IsCanonicalIdentityHashBase32 (name);
 	case StorageArtifact::TunnelProfile:
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name);
+	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case StorageArtifact::AddressBookState: return IsAddressBookState (name);

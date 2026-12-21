@@ -523,6 +523,21 @@ Direct mode keeps the original filenames and contents.
 | 14 | `ri-<hash>` | 4,096 |
 | 15 | `pp-<hash>` | 16,384 |
 | 16 | `tunnel-filter.b32` | 16,384 |
+| 17, 18 | `addressbook/notes-v1.txt`, `addressbook/private-v1.txt` | 65,536 |
+| 19 | `traffic-history-v1` | 392 |
+
+Traffic history uses artifact write/remove kind 12 and read class 19
+with one fixed private filename. The optional v1 record is exactly 392
+bytes. It starts with ASCII `OIH1` followed by the unsigned UTC Unix
+six-hour interval index at the right edge of the chart. The remaining
+32 triples hold 16 six-hour then 16 daily averages, oldest first, in
+received, sent and transit bytes per second. Integers are unsigned
+32-bit big-endian. Three all-ones words represent a missing sample.
+Partial sentinels are invalid. Rates saturate at 4,294,967,294 B/s.
+Read class 19 returns the four-byte marker `OIH0` only for an absent
+leaf. Existing files must have the full length. A rejected or interrupted
+read leaves the previous file untouched. No migration is needed on
+installations without a record.
 
 Read class numbers are independent of write kinds. The worker checks
 the entire selector against the requested class. The family class

@@ -980,6 +980,27 @@ and revocation prevent new admissions. Active decryptions and cached
 results may survive revocation. Shutdown clears the ring. Restart
 does not read the file automatically.
 
+## Long-term traffic charts
+
+With `trafficarchive=true`, press `G` in Status or change the period in
+Android Statistics to view six-hour and daily bandwidth. The two pages
+contain 16 completed UTC intervals each, oldest first. A dash means no
+sample. A zero is a measured idle interval. Android also lists every
+download, upload and transit rate in reading order. These local pages
+use `rates.4` and `rates.5` in TUI snapshots and stay outside I2PControl.
+
+The feature defaults to off. It stores coarse traffic patterns that may
+reveal when the router ran. No destination, tunnel, peer, individual
+transfer, delay or log data is recorded. An interruption over five seconds,
+a counter reset or a clock discontinuity can leave a gap. Restart discards
+partial periods and ages completed periods before display. Expiration and
+file removal require a running daemon with working storage.
+
+Disable the option and restart to remove `traffic-history-v1` from the
+data directory. Check for a purge error and verify the file is absent.
+Removal does not erase backups or guarantee physical erasure. Older
+versions ignore this new file. Purge before a downgrade.
+
 ## Event history filters
 
 In the event view, search for `IPv4@1735689600` to select IPv4 changes

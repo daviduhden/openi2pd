@@ -865,6 +865,13 @@ std::string BuildStatusSnapshot ()
 		if (rates.size () + delays.size () <= 1024) rates += delays;
 		AppendField (out, key, rates);
 	}
+	if (const auto archive = transports.GetHistory ().ArchiveSnapshot ())
+		for (size_t i = 0; i < archive->size (); ++i)
+		{
+			const auto & page = (*archive)[i];
+			AppendField (out, "rates" + std::to_string (4 + i),
+				page.Encode (0) + "|" + page.Encode (1) + "|" + page.Encode (2));
+		}
 	AppendField (out, "outRate", std::to_string (transports.GetOutBandwidth ()));
 	AppendField (out, "inRate15", std::to_string (transports.GetInBandwidth15s ()));
 	AppendField (out, "outRate15", std::to_string (transports.GetOutBandwidth15s ()));

@@ -59,8 +59,12 @@ enum class StorageArtifact : uint8_t
 	Subscriptions,
 	NetworkPlan,
 	TunnelProfile,
-	TunnelIdentity
+	TunnelIdentity,
+	TrafficArchive
 };
+inline constexpr char TRAFFIC_ARCHIVE_LEAF[] = "traffic-history-v1";
+inline constexpr size_t TRAFFIC_ARCHIVE_SIZE = 392;
+inline constexpr std::string_view TRAFFIC_ARCHIVE_ABSENT = "OIH0";
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
 using ArtifactRemover = std::function<bool (StorageArtifact kind, std::string_view name)>;
@@ -73,7 +77,7 @@ constexpr size_t STORED_TAG_BYTES = 68;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::TunnelIdentity;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::TrafficArchive;
 }
 
 /// Managed identities and profile tombstones survive retirement.
@@ -115,6 +119,7 @@ inline constexpr size_t ROUTER_CACHE_LIMIT = 4096;
 /// directory component is the fixed family directory.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
+	if (name == TRAFFIC_ARCHIVE_LEAF) return { 19, TRAFFIC_ARCHIVE_SIZE };
 	if (name == "lease-access") return { 1, 512 };
 	if (name == "tunnel-filter.b32") return { 16, 16384 };
 	if (name == "addressbook/notes-v1.txt") return { 17, ADDRESS_NOTES_LIMIT };
@@ -178,6 +183,7 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
 	case StorageArtifact::TunnelProfile: return IsManagedLeaf (kind, name) && size > 0 && size <= 1024;
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name) && size > 0 && size <= 4096;
+	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF && size == TRAFFIC_ARCHIVE_SIZE;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
 	case StorageArtifact::AddressEtag:

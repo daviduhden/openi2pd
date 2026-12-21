@@ -781,6 +781,8 @@ Defines native Android application resources.
     <string name="delay_db">netDb 排队时长</string>
     <string name="delay_tunnels">隧道排队时长</string>
     <string name="statistics_period">16 个样本，每个 %1$d 秒</string>
+    <string name="pref_traffic_archive_title">在本地保存流量历史记录</string>
+    <string name="pref_traffic_archive_summary">平均流量可能会暴露最长 16 天的活动规律。重启路由器后生效。关闭此选项并重启即可删除文件。</string>
     <string name="router_metric_0">队列停滞</string>
     <string name="router_metric_1">深度 / 限额 / 峰值 / 拒绝 / 队龄 / 等待 / 空闲（毫秒）/ 出队</string>
     <string name="router_metric_2">会话 / 限额 / 拒绝 / 空闲下限–上限（秒） / 空闲关闭次数</string>

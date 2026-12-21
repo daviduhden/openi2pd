@@ -94,7 +94,8 @@ public class StatisticsFragment extends Fragment {
         TextView selector = view.findViewById(R.id.rate_period);
         selector.setText(R.string.statistics_change_period);
         selector.setOnClickListener(ignored -> {
-            period = (period + 1) % 4;
+            var sample = viewModel.getSnapshot().getValue();
+            period = (period + 1) % (sample != null && sample.ratePages().size() == 5 ? 6 : 4);
             trafficChart.clear();
             lastSampleUptime = -1L;
             render(viewModel.getSnapshot().getValue());
@@ -118,7 +119,7 @@ public class StatisticsFragment extends Fragment {
             lastSampleUptime = savedInstanceState.getLong(STATE_LAST_SAMPLE_UPTIME, -1L);
         }
 
-        render(null);
+        render(viewModel.getSnapshot().getValue());
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
     }
 
@@ -181,7 +182,8 @@ public class StatisticsFragment extends Fragment {
      * actually appended.</p>
      */
     private void render(@Nullable RouterSnapshot snapshot) {
-        if (snapshot == null) {
+        if (snapshot == null || (period > 3 && snapshot.ratePages().size() != 5)) {
+            period = 0;
             trafficChart.clear();
             lastSampleUptime = -1L;
         }
@@ -231,7 +233,17 @@ public class StatisticsFragment extends Fragment {
                 rows.append(snapshot.metrics().get(19 + i)).append('\n');
             }
         }
-        if (hasData && period != 0) {
+        if (hasData && period > 3) {
+            int[] labels = {R.string.statistics_chart_download, R.string.statistics_chart_upload,
+                    R.string.statistics_total_transit};
+            for (int i = 0; i < labels.length; ++i) {
+                rows.append(getString(labels[i])).append('\n');
+                for (long value : snapshot.rates(period - 1, i)) {
+                    rows.append(value < 0 ? getString(R.string.value_unknown)
+                            : UiFormat.rate(requireContext(), value)).append('\n');
+                }
+            }
+        } else if (hasData && period != 0) {
             int[] delayLabels = {R.string.delay_rtt, R.string.delay_db, R.string.delay_tunnels};
             for (int i = 0; i < delayLabels.length; ++i) {
                 rows.append(getString(delayLabels[i])).append(" (ms)\n");
@@ -258,7 +270,13 @@ public class StatisticsFragment extends Fragment {
         UiFormat.setTextIfChanged(
                 uploadNow, getString(R.string.statistics_now_format, uploadCurrent));
         String interval = period == 0 ? getString(R.string.statistics_chart_window)
-                : getString(R.string.statistics_period, period == 1 ? 60 : period == 2 ? 300 : 3600);
+                : getString(R.string.statistics_period, switch (period) {
+                    case 1 -> 60;
+                    case 2 -> 300;
+                    case 3 -> 3600;
+                    case 4 -> 21600;
+                    default -> 86400;
+                });
         UiFormat.setTextIfChanged(window, interval);
         if (hasData && period != 0) {
             long[] received = snapshot.rates(period - 1, 0);

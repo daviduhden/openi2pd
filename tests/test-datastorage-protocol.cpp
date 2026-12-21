@@ -120,12 +120,14 @@ int main ()
 		check (MessageType::PrivateInputReply, 8258);
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
-		const std::array<std::string, 18> valid { "lease-access", "managed-server-ports",
+		const std::array<std::string, 19> valid { "lease-access", "managed-server-ports",
 			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
 			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key",
-			"ri-" + hash, "pp-" + hash, "tunnel-filter.b32", "addressbook/notes-v1.txt", "addressbook/private-v1.txt" };
-		constexpr std::array<size_t, 18> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
-			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536 };
+			"ri-" + hash, "pp-" + hash, "tunnel-filter.b32", "addressbook/notes-v1.txt", "addressbook/private-v1.txt",
+			"traffic-history-v1" };
+		constexpr std::array<size_t, 19> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
+			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384, 16384, 65536, 65536, 392 };
+		assert (!i2p::data::ClassifyPrivateInput ("../traffic-history-v1").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("private-v1.txt").kind);
 		assert (!i2p::data::ClassifyPrivateInput ("addressbook/../notes-v1.txt").kind);
@@ -176,8 +178,10 @@ int main ()
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	for (uint8_t kind = 4; kind <= 11; ++kind) assert (IsKnownArtifactKind (kind));
-	assert (!IsKnownArtifactKind (12));
+	for (uint8_t kind = 4; kind <= 12; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (13));
+	assert (ArtifactRelativePath (StorageArtifact::TrafficArchive, "traffic-history-v1") == "traffic-history-v1");
+	assert (!IsCanonicalArtifactName (StorageArtifact::TrafficArchive, "router.keys"));
 	const auto managed = "managed-" + std::string (32, '9');
 	assert (ArtifactRelativePath (StorageArtifact::TunnelProfile, managed + ".profile") == managed + ".profile");
 	assert (ArtifactRelativePath (StorageArtifact::TunnelIdentity, managed + ".identity") == managed + ".identity");

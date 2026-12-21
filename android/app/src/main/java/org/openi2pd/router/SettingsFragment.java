@@ -133,6 +133,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
             values.put("ssu2.enabled", localStore.getString("ssu2.enabled", "true"));
             values.put("notransit", localStore.getString("notransit", "false"));
             values.put("floodfill", localStore.getString("floodfill", "false"));
+            values.put("trafficarchive", localStore.getString("trafficarchive", "false"));
             values.put(
                     "limits.transittunnels", localStore.getString("limits.transittunnels", "3000"));
             values.put("bandwidth", localStore.getString("bandwidth", "L"));
@@ -177,6 +178,7 @@ public class SettingsFragment extends PreferenceFragmentCompat {
 
         bindSwitch("noTransitPreference", "notransit", false);
         bindSwitch("floodfillPreference", "floodfill", false);
+        bindSwitch("trafficArchivePreference", "trafficarchive", false);
         bindText("transitTunnelPreference", "limits.transittunnels", "3000", Kind.POSITIVE_INTEGER);
 
         bindList("bandwidthPreference", "bandwidth", "L");

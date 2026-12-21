@@ -127,8 +127,11 @@ final class RouterStatusParser {
                 uptime, peers, routers, inbound, outbound, transit, reseeding, ntcp2, ssu2, inRate,
                 outRate, inRate15, outRate15, totalIn, totalOut, totalTransit, addresses,
                 services == null ? ServiceStates.NONE : services, graceRemainingMillis, errorText,
-                startResult, java.util.Arrays.asList(values.get("rates1"), values.get("rates2"),
-                        values.get("rates3")), metrics, intValue(values.get("queue.stalled"), 0, false),
+                startResult, values.containsKey("rates4") && values.containsKey("rates5")
+                        ? java.util.Arrays.asList(values.get("rates1"), values.get("rates2"),
+                                values.get("rates3"), values.get("rates4"), values.get("rates5"))
+                        : java.util.Arrays.asList(values.get("rates1"), values.get("rates2"), values.get("rates3")),
+                metrics, intValue(values.get("queue.stalled"), 0, false),
                 values.get("hybrid"), intValue(values.get("progress.stalled"), 0, false),
                 intValue(values.get("memory.pressure"), 0, false),
                 "1".equals(values.get("diversity.warning")), values.get("events"), values.get("reachability"));

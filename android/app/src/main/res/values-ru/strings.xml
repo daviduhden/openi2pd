@@ -793,6 +793,8 @@ Defines native Android application resources.
     <string name="delay_db">Возраст очереди netDb</string>
     <string name="delay_tunnels">Возраст очереди туннелей</string>
     <string name="statistics_period">16 отсчётов по %1$d с</string>
+    <string name="pref_traffic_archive_title">Хранить историю трафика на устройстве</string>
+    <string name="pref_traffic_archive_summary">Средние показатели трафика могут раскрыть активность за 16 дней. Для применения перезапустите маршрутизатор. Чтобы удалить файл, отключите настройку и перезапустите маршрутизатор.</string>
     <string name="router_metric_0">Очередь остановилась</string>
     <string name="router_metric_1">Размер / лимит / пик / отказы / возраст / ожидание / простой (мс) / извлечено</string>
     <string name="router_metric_2">Сеансы / лимит / отказы / мин.–макс. простоя (с) / закрытия из-за простоя</string>

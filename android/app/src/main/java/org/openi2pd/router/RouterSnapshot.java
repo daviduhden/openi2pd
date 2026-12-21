@@ -146,7 +146,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 || !reachability.matches("[0-9/]+")) reachability = "";
         if (memoryPressure < 0 || memoryPressure > 3) memoryPressure = 0;
         if (hybrid == null || !hybrid.matches("[CPDAM+.-]{12}")) hybrid = "";
-        ratePages = rows(ratePages, 3, 1024, "");
+        ratePages = rows(ratePages, ratePages != null && ratePages.size() == 5 ? 5 : 3, 1024, "");
         state = state == null ? DaemonWrapper.State.uninitialized : state;
         routerStatus = routerStatus == null ? "" : routerStatus;
         routerError = routerError == null ? "" : routerError;

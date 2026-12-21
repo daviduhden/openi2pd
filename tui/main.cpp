@@ -6260,9 +6260,9 @@ void App::DrawRateHistory (int & row, int top, int height, int width)
 	if (width < 28 || row + 4 > top + height) return;
 	if (m_RatePeriod)
 	{
-		constexpr std::array periods { "15 s", "60 s", "300 s", "3600 s" };
-		const bool delays = m_RatePeriod > 3;
-		const auto period = delays ? m_RatePeriod - 3 : m_RatePeriod;
+		constexpr std::array periods { "15 s", "60 s", "300 s", "3600 s", "6 h", "24 h" };
+		const bool delays = m_RatePeriod > 3 && m_RatePeriod <= 6;
+		const auto period = m_RatePeriod > 3 ? m_RatePeriod - 3 : m_RatePeriod;
 		PutLine (row++, std::string (" G  ") + periods.at (period) + (delays ? "  ms" : "  B/s"), width);
 		constexpr std::array keys { "in", "out", "transit", "rtt", "dbAge", "tunnelAge" };
 		constexpr std::array labels { "in", "out", "transit", "Tunnel RTT", "netDb queue age", "Tunnel queue age" };
@@ -6277,9 +6277,14 @@ void App::DrawRateHistory (int & row, int top, int height, int width)
 				values.push_back (value);
 			}
 			std::string line = "  ";
+			static constexpr std::array blocks { " ", "\xE2\x96\x81", "\xE2\x96\x82", "\xE2\x96\x83",
+				"\xE2\x96\x84", "\xE2\x96\x85", "\xE2\x96\x86", "\xE2\x96\x87" };
 			for (const auto & value : values)
-				line += value == "-" ? '-' : " .:+=*#@"[static_cast<size_t> (
-					7.0 * static_cast<double> (ToU64 (value)) / static_cast<double> (peak))];
+			{
+				const auto rate = ToU64 (value);
+				const auto index = static_cast<size_t> (7.0 * static_cast<double> (rate) / static_cast<double> (peak));
+				line += value == "-" ? "-" : blocks[rate ? std::clamp<size_t> (index, 1, 7) : 0];
+			}
 			line += " " + std::string (i2p::i18n::tr (labels[i])) + " ";
 			if (!values.empty () && values.back () != "-")
 				line += delays ? std::to_string (ToU64 (values.back ())) + " ms" : HumanRate (ToU64 (values.back ()));
@@ -8832,7 +8837,9 @@ void App::HandleKey (int key)
 		case 'o':
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
-		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 7; return;
+		case 'G':
+			m_RatePeriod = (m_RatePeriod + 1) % (Field ("rates.4.in").empty () ? 7u : 9u);
+			return;
 		case 'w':
 		case 'W':
 		{

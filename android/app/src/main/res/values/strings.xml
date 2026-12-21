@@ -798,6 +798,8 @@ Defines native Android application resources.
     <string name="delay_db">netDb queue age</string>
     <string name="delay_tunnels">Tunnel queue age</string>
     <string name="statistics_period">16 samples · %1$d s each</string>
+    <string name="pref_traffic_archive_title">Save local traffic history</string>
+    <string name="pref_traffic_archive_summary">Traffic averages can reveal activity for up to 16 days. Restart to apply. Turn off and restart to remove the file.</string>
     <string name="router_metric_0">Queue stalled</string>
     <string name="router_metric_1">Depth / limit / peak / rejected / age / wait / idle (ms) / drained</string>
     <string name="router_metric_2">Sessions / limit / refused / idle min–max (s) / idle closes</string>

@@ -329,6 +329,15 @@ namespace tui
 				AppendField (payload, key + ".dbAge", pages[i].EncodeDelay (1));
 				AppendField (payload, key + ".tunnelAge", pages[i].EncodeDelay (2));
 			}
+			if (const auto archive = transports.GetHistory ().ArchiveSnapshot ())
+				for (size_t i = 0; i < archive->size (); ++i)
+				{
+					const auto key = "rates." + std::to_string (4 + i);
+					const auto & page = (*archive)[i];
+					AppendField (payload, key + ".in", page.Encode (0));
+					AppendField (payload, key + ".out", page.Encode (1));
+					AppendField (payload, key + ".transit", page.Encode (2));
+				}
 			AppendField (payload, "traffic.sent", transports.GetTotalSentBytes ());
 			AppendField (payload, "traffic.transit", transports.GetTotalTransitTransmittedBytes ());
 			AppendField (payload, "peers.count", transports.GetNumPeers ());

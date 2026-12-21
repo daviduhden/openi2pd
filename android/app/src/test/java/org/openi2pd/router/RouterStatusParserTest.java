@@ -110,6 +110,15 @@ public class RouterStatusParserTest {
         assertEquals(0L, decoded.rates(1, 0)[1]);
         assertEquals(14L, decoded.rates(1, 1)[15]);
         assertEquals(-1L, decoded.rates(2, 1)[15]);
+        assertEquals(3, decoded.ratePages().size());
+        var rates = String.join("|", row, row, row);
+        var history = parse("rates4=" + rates + "\nrates5=" + rates);
+        var archive = RouterControlCodec.snapshot(RouterControlCodec.snapshot(history));
+        assertEquals(5, archive.ratePages().size());
+        assertEquals(-1L, archive.rates(3, 0)[0]);
+        assertEquals(14L, archive.rates(4, 2)[15]);
+        assertEquals(-1L, archive.rates(4, 3)[15]);
+        assertEquals(3, parse("rates4=" + rates).ratePages().size());
     }
 
     @Test

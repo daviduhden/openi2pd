@@ -15,6 +15,9 @@
  */
 
 #include <thread>
+#include <optional>
+#include <cstring>
+#include <stdexcept>
 #include <memory>
 #include <regex>
 #include <algorithm>
@@ -180,11 +183,91 @@ namespace util
 #endif
 	};
 
+	// Startup owns the decision to retain local traffic history.
+	// Keep storage waits off network, UI and watchdog threads.
+	static std::jthread StartTrafficArchive ()
+	{
+		using Record = i2p::transport::TrafficHistory::Archive;
+		static_assert (Record::Size == i2p::data::TRAFFIC_ARCHIVE_SIZE);
+		constexpr auto kind = i2p::data::StorageArtifact::TrafficArchive;
+		constexpr const char * leaf = i2p::data::TRAFFIC_ARCHIVE_LEAF;
+		bool enabled = false;
+		i2p::config::GetOption ("trafficarchive", enabled);
+		if (!enabled)
+		{
+			if (!i2p::data::RemoveArtifact (kind, leaf))
+				LogPrint (eLogError, "Daemon: Traffic history purge failed");
+			return {};
+		}
+		std::optional<Record::Bytes> previous;
+		try
+		{
+			const bool delegated = i2p::data::RequiresArtifactStorage ();
+			std::error_code ec;
+			if (!delegated && std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf), ec).type ()
+				== std::filesystem::file_type::not_found)
+				i2p::transport::transports.EnableTrafficArchive ({});
+			else
+			{
+				const bool ok = i2p::fs::ReadPrivateLeaf (leaf, Record::Size, [&] (std::string_view bytes)
+				{
+					if (delegated && bytes == i2p::data::TRAFFIC_ARCHIVE_ABSENT)
+						return i2p::transport::transports.EnableTrafficArchive ({});
+					if (bytes.size () != Record::Size || !i2p::transport::transports.EnableTrafficArchive (bytes))
+						return false;
+					auto & record = previous.emplace ();
+					std::memcpy (record.data (), bytes.data (), record.size ());
+					return true;
+				});
+				if (!ok)
+				{
+					LogPrint (eLogWarning, "Daemon: Traffic history record rejected");
+					return {};
+				}
+			}
+		}
+		catch (const std::runtime_error &)
+		{
+			// A refused or interrupted read grants no replacement.
+			LogPrint (eLogWarning, "Daemon: Traffic history unavailable");
+			return {};
+		}
+		return std::jthread ([previous] (std::stop_token stop) mutable
+		{
+			for (;;)
+			{
+				const bool last = stop.stop_requested ();
+				const auto next = i2p::transport::transports.GetHistory ().ArchiveRecord ();
+				if (next != previous)
+				{
+					try
+					{
+						constexpr auto target = i2p::data::StorageArtifact::TrafficArchive;
+						constexpr const char * name = i2p::data::TRAFFIC_ARCHIVE_LEAF;
+						// A lost acknowledgment does not prove a
+						// failed write. Wait for a new snapshot.
+						previous = next;
+						if (!(next ? i2p::data::WriteArtifact (target, name, *next)
+							: i2p::data::RemoveArtifact (target, name)))
+							LogPrint (eLogError, "Daemon: Traffic history update was not confirmed");
+					}
+					catch (const std::exception &)
+					{
+						LogPrint (eLogError, "Daemon: Traffic history update failed");
+					}
+				}
+				if (last) break;
+				for (int tick = 0; tick < 60 && !stop.stop_requested (); ++tick)
+					std::this_thread::sleep_for (std::chrono::seconds (1));
+			}
+		});
+	}
+
 	class Daemon_Singleton::Daemon_Singleton_Private
 	{
 	public:
 		std::unique_ptr<DataDirectoryLock> directoryLock;
-		std::jthread progress;
+		std::jthread progress, trafficArchive;
 		Daemon_Singleton_Private () { };
 		~Daemon_Singleton_Private ()
 		{
@@ -2136,6 +2219,7 @@ namespace util
 		using Executor = boost::asio::io_context;
 		const std::array<Executor *, 3> services { &i2p::transport::transports.GetService (),
 			i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
+		d->trafficArchive = StartTrafficArchive ();
 		d->progress = std::jthread ([services, network] (std::stop_token stop)
 		{
 			using Clock = ProgressProbe::Clock;
@@ -2202,6 +2286,11 @@ namespace util
 		{
 			d->progress.request_stop ();
 			d->progress.join ();
+		}
+		if (d->trafficArchive.joinable ())
+		{
+			d->trafficArchive.request_stop ();
+			d->trafficArchive.join ();
 		}
 		progressFlags.store (0, std::memory_order_release);
 		LogPrint (eLogInfo, "Daemon: Shutting down");

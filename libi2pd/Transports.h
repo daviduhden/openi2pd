@@ -633,6 +633,8 @@ namespace transport
 		uint64_t GetTotalSentBytes () const { return m_TotalSentBytes; };
 		/// Aggregate history remains owned by this transport manager.
 		const TrafficHistory & GetHistory () const { return m_History; }
+		/// Startup only. Parse and age a borrowed private record.
+		bool EnableTrafficArchive (std::string_view input) { return m_History.EnableArchive (input); }
 		/// Batch dispatch delay and handler time, excluding wire I/O.
 		util::OperationLatency::Snapshot GetDispatchLatency () const noexcept { return m_DispatchLatency.Read (); }
 		void ObserveTunnelTest (uint64_t micros) { m_History.ObserveTunnel (micros); }

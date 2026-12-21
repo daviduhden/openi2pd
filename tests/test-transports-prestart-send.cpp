@@ -26,6 +26,7 @@
 #include <list>
 #include <memory>
 #include <thread>
+#include <string_view>
 #include <utility>
 #include <array>
 
@@ -485,6 +486,43 @@ int main ()
 	i2p::transport::EphemeralSupplierTestAccess::Check ();
 	CheckTransportBudget ();
 	using History = i2p::transport::TrafficHistory;
+	{
+		History sample;
+		constexpr int64_t day = 86400;
+		constexpr int64_t epoch = 19723 * day;
+		const History::Clock::time_point origin {};
+		assert (!sample.ArchiveSnapshot () && !sample.ArchiveRecord ());
+		sample.Sample ({}, origin, {}, {}, epoch);
+		assert (sample.EnableArchive ({}, epoch));
+		assert (!sample.ArchiveRecord ());
+		for (int64_t tick = 5; tick <= day; tick += 5)
+		{
+			const auto n = static_cast<uint64_t> (tick);
+			sample.Sample ({ n, n * 2, n * 3 }, origin + std::chrono::seconds (tick), {}, {}, epoch + tick);
+		}
+		const auto pages = sample.ArchiveSnapshot ();
+		assert (pages && (*pages)[0].Encode (0).ends_with ("-,1,1,1,1"));
+		assert ((*pages)[1].Encode (2).ends_with ("-,3"));
+		assert ((*pages)[1].EncodeDelay (0).ends_with ("-,-"));
+		auto record = sample.ArchiveRecord ();
+		assert (record && record->size () == 392);
+		const std::string_view input (reinterpret_cast<const char *> (record->data ()), record->size ());
+		History restored;
+		assert (restored.EnableArchive (input, epoch + 2 * day));
+		const auto restarted = restored.ArchiveSnapshot ();
+		assert (restarted && (*restarted)[1].Encode (1).ends_with ("-,2,-"));
+		assert (restored.EnableArchive (input, epoch + 17 * day));
+		assert (!restored.ArchiveRecord ());
+		assert (restored.EnableArchive (input, epoch));
+		assert (!restored.ArchiveRecord ());
+		assert (!restored.EnableArchive (input.substr (1), epoch));
+		(*record)[8] = 0;
+		assert (!restored.EnableArchive (input, epoch + day));
+		sample.Sample ({}, origin + std::chrono::seconds (day + 1), {}, {}, epoch + day - 1);
+		assert (!sample.ArchiveRecord ());
+		sample.Reset ();
+		assert (!sample.ArchiveSnapshot ());
+	}
 	History history;
 	const History::Clock::time_point start {};
 	for (int64_t tick = 0; tick <= 3600; ++tick)

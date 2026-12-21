@@ -127,6 +127,8 @@ namespace config
 			"Allow automatic public floodfill participation (default: disabled)") ("netdb.adaptiveadmission",
 			bool_switch ()->default_value (false), "Reduce unsolicited older RouterInfo stores under pressure") (
 			"netdb.correctfloodfill", bool_switch ()->default_value (false), "Correct stale floodfill status") (
+			"trafficarchive", bool_switch ()->default_value (false),
+			"Keep local six-hour and daily traffic averages. Disable and restart to purge") (
 			"bandwidth", value<std::string> ()->default_value (""),
 			"Transit traffic bandwidth limit: integer in KBps or letters: L (32), O (256), P (2048), X (>9000)") (
 			"transport.inboundkib", value<uint32_t> ()->default_value (0), "Receive budget in KiB/s (0 unlimited)") (

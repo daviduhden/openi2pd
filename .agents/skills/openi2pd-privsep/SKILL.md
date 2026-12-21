@@ -105,6 +105,13 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Traffic history uses separate write kind 12 and read class 19.
+  Keep the exact private leaf and record size aligned with
+  `TrafficHistory::Archive`. Exercise removal and distinguish the
+  absence marker from a forged short file or an interrupted read.
+  Keep file operations off transport callbacks
+  and join the archive writer before revoking artifact authority.
+
 - Address notes use private input class 17 and the existing
   AddressBookState writer. Return the initial version header only
   on ENOENT at the fixed leaf after validating its parent directory.

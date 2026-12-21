@@ -128,6 +128,12 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Accept either three live rate pages or five including both
+  optional archive intervals. Preserve missing slots through JNI,
+  RouterStatusParser and RouterControlCodec. Expose all three rates
+  as text for each long interval. Never restore archived chart
+  values into the rolling live sample buffer.
+
 - Every router bind attempt has its own ServiceConnection. On disconnect
   clear both LiveData values and the retained log filter source. Android
   may reconnect that same binding before its watchdog expires. A retired
