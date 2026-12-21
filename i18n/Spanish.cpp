@@ -151,6 +151,8 @@ namespace i18n
 			{ "Alternatives for name.i2p: ", "Alternativas para nombre.i2p: " },
 			{ " | p pending j alternatives", " | p pendientes j alternativas" },
 			{ "Memory pressure", "Presión de memoria" },
+			{ "Peak share in tenths (0 unknown)", "Cuota máxima en décimas (0 sin datos)" },
+			{ "Family / IPv4 / IPv6 / hops", "Familia / IPv4 / IPv6 / saltos" },
 			{ "Unresponsive services", "Servicios sin respuesta" },
 			{ "Bandwidth history (15-second samples)", "Historial de ancho de banda (muestras de 15 s)" },
 			{ "no torrents in this tunnel", "no hay torrents en este túnel" },

@@ -24,6 +24,9 @@
 #include "ProgressMonitor.h"
 #include "MemoryPressure.h"
 #include "HybridStatus.h"
+#include "DiversitySample.h"
+#include <chrono>
+#include <algorithm>
 #include "Config.h"
 #include "RouterContext.h"
 #include "PostQuantum.h"
@@ -39,6 +42,64 @@ namespace i2p::util
 		std::array<std::optional<QueueHealth>, 4> queues;
 		std::array<std::string, 6> counters;
 		std::string hybrid;
+
+		/// Sample public prefixes and exploratory hops only. Discard
+		/// keys on return. A contended or over-budget pass is unknown.
+		static std::array<unsigned, 4> Concentration ()
+		{
+			using Clock = std::chrono::steady_clock;
+			static std::mutex guard;
+			static Clock::time_point next;
+			static std::array<unsigned, 4> cached {};
+			std::unique_lock lock (guard, std::try_to_lock);
+			if (!lock) return {};
+			const auto now = Clock::now ();
+			if (now < next) return cached;
+			next = now + std::chrono::seconds (30);
+			cached = {};
+			const auto deadline = now + std::chrono::milliseconds (25);
+			DiversitySample<int> families;
+			DiversitySample<std::array<unsigned char, 3>> v4;
+			DiversitySample<std::array<unsigned char, 6>> v6;
+			DiversitySample<i2p::data::IdentHash> hops;
+			for (const auto & ri : i2p::data::netdb.GetRouterInfosSnapshot (1024))
+			{
+				if (Clock::now () >= deadline) return {};
+				if (const auto family = ri->VerifiedFamily ()) families.Observe (family);
+				auto a = ri->GetPublishedNTCP2V4Address ();
+				if (!a) a = ri->GetSSU2V4Address ();
+				if (a && a->published && a->host.is_v4 () && !a->host.is_unspecified ())
+				{
+					const auto b = a->host.to_v4 ().to_bytes ();
+					v4.Observe ({ b[0], b[1], b[2] });
+				}
+				a = ri->GetPublishedNTCP2V6Address ();
+				if (!a) a = ri->GetSSU2V6Address ();
+				if (a && a->published && a->host.is_v6 () && !a->host.is_unspecified ())
+				{
+					const auto b = a->host.to_v6 ().to_bytes ();
+					v6.Observe ({ b[0], b[1], b[2], b[3], b[4], b[5] });
+				}
+			}
+			if (auto pool = i2p::tunnel::tunnels.GetExploratoryPool ())
+			{
+				auto sample = [&] (const auto & paths)
+				{
+					for (const auto & path : paths)
+					{
+						if (Clock::now () >= deadline) return;
+						if (path && path->IsEstablished ())
+							for (const auto & peer : path->GetPeers ())
+								if (peer) hops.Observe (peer->GetIdentHash ());
+					}
+				};
+				sample (pool->GetInboundTunnelsList ());
+				sample (pool->GetOutboundTunnelsList ());
+			}
+			if (Clock::now () >= deadline) return {};
+			cached = { families.Decile (), v4.Decile (), v6.Decile (), hops.Decile () };
+			return cached;
+		}
 
 		/// Cache only the local signed public record. Provider availability
 		/// comes from the same once-only probes used for publication.
@@ -146,6 +207,9 @@ namespace i2p::util
 			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
 			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
+			const auto shares = Concentration ();
+			sink ("diversity", Row (shares[0], shares[1], shares[2], shares[3]));
+			sink ("diversity.warning", std::ranges::max (shares) > 5 ? std::string ("1") : std::string ("0"));
 			const unsigned flags = progressFlags.load (std::memory_order_acquire);
 			sink ("progress.late", std::to_string (flags & 127U));
 			sink ("progress.stalled", std::to_string ((flags >> 8) & 127U));

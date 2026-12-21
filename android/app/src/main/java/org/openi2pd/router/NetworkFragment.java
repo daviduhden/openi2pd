@@ -145,6 +145,9 @@ public class NetworkFragment extends Fragment {
                 udp += "\nIPv4 " + codes.substring(6, 9) + " · IPv6 " + codes.substring(9)
                         + "\n" + getString(R.string.hybrid_codes) + "\n" + getString(R.string.hybrid_marks);
             }
+            if (snapshot.concentrationWarning()) {
+                tcp += "\n" + getString(R.string.diversity_notice);
+            }
             UiFormat.setTextIfChanged(textNtcp2, tcp);
             UiFormat.setTextIfChanged(textSsu2, udp);
         } else {

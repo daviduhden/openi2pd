@@ -356,3 +356,7 @@ For directory pages check membership churn independently of profile
 counters. Use InspectProfile for resident facts. An administrative read
 must not load a missing profile, refresh eviction time or run IsBad.
 Keep the legacy eight-field router reply separate from extended pages.
+
+Keep directory and exploratory concentration diagnostics aggregate only.
+A zero decile is unknown. Use a fresh bounded sample outside selection,
+discard grouping keys and never interpret the advisory as a ban.

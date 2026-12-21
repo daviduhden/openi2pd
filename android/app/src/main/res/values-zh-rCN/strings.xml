@@ -627,4 +627,5 @@ Defines native Android application resources.
     <string name="book_reject">拒绝</string>
     <string name="book_drop">删除备选项</string>
     <string name="book_queued">请求已排队，请刷新后再试。</string>
+    <string name="diversity_notice">有限样本显示节点多样性可能较低。</string>
 </resources>

@@ -635,4 +635,5 @@ Defines native Android application resources.
     <string name="book_reject">Rechazar</string>
     <string name="book_drop">Quitar alternativa</string>
     <string name="book_queued">Solicitud en cola. Actualiza antes de reintentar.</string>
+    <string name="diversity_notice">Una muestra limitada sugiere menor diversidad de pares.</string>
 </resources>

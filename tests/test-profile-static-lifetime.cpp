@@ -12,6 +12,7 @@
 
 #include "NetDb.hpp"
 #include "Profiling.h"
+#include "DiversitySample.h"
 
 namespace
 {
@@ -52,6 +53,18 @@ ExitProfileOwner owner;
 
 int main ()
 {
+	i2p::util::DiversitySample<unsigned> sparse, dense;
+	for (unsigned i = 0; i < 19; ++i)
+	{
+		sparse.Observe (i);
+		dense.Observe (1);
+	}
+	assert (!sparse.Decile () && !dense.Decile ());
+	sparse.Observe (19);
+	dense.Observe (2);
+	assert (sparse.Decile () == 1 && dense.Decile () == 10);
+	for (unsigned i = 20; i < 4096; ++i) sparse.Observe (i < 1024 ? i : 0);
+	assert (sparse.Decile () == 1);
 	// External ownership keeps the recycler alive even after its NetDb
 	// has destroyed every member. Releasing the profile exercises the
 	// retained deleter, rather than only reading the still-live object.

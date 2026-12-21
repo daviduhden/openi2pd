@@ -4608,6 +4608,9 @@ void App::DrawStatus (int top, int height, int width)
 				if (unresponsive & (1U << i)) warning += " " + std::string (services[i]);
 			put (warning);
 		}
+		put (" SSU2 IPC " + Field ("network.udp"));
+		put (std::string (i2p::i18n::tr ("Peak share in tenths (0 unknown)")) + " "
+			+ std::string (i2p::i18n::tr ("Family / IPv4 / IPv6 / hops")) + " " + Field ("diversity"));
 		const auto & hybrid = Field ("hybrid");
 		if (hybrid.size () == 12 && hybrid.find_first_not_of ("CPDAM+.-") == std::string::npos)
 		{

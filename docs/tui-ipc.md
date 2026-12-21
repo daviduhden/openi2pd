@@ -721,3 +721,15 @@ response counts. Unknown means no cached profile. Blocked and banned
 take precedence over profile facts. This does not predict probabilistic
 admission or perform a peer lookup. Legacy directory verbs keep their
 row formats.
+
+The operating panel prints four largest shares in tenths rounded up.
+The order is verified family among signed members, published IPv4 /24,
+published IPv6 /48 and exploratory hop identity. Zero means insufficient
+observations (under 20), contention or an expired sampling budget.
+Every 30 seconds the first status reader samples up to 1024 directory
+entries and up to 1024 hop observations. This local sample can be biased.
+The 25 ms cooperative cutoff cannot interrupt a lock acquisition.
+Android displays only an advisory if a share exceeds half.
+No group key leaves the sampler and no count changes routing or bans.
+SSU2 IPC values are 0 for direct mode, 1 for a delegated bound port and
+2 for requested delegation without an observed port.

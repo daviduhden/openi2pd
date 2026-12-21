@@ -515,6 +515,8 @@ namespace data
 			auto id = m_FamilyID.load ();
 			return id && id == famid;
 		};
+		/// Local family identifier after signature verification, or zero.
+		FamilyID VerifiedFamily () const { return m_FamilyID.load (); }
 		bool IsSameFamily (const RouterInfo & other) const { return IsFamily (other.m_FamilyID.load ()); };
 
 		// implements RoutingDestination

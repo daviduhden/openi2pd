@@ -644,4 +644,5 @@ Defines native Android application resources.
     <string name="book_reject">Reject</string>
     <string name="book_drop">Remove alternative</string>
     <string name="book_queued">Request queued. Refresh before retrying.</string>
+    <string name="diversity_notice">Limited sample suggests reduced peer diversity.</string>
 </resources>

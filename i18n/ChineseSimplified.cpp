@@ -146,6 +146,8 @@ namespace i18n
 			{ "Alternatives for name.i2p: ", "name.i2p 的备选项： " },
 			{ " | p pending j alternatives", " | p 待处理 j 备选项" },
 			{ "Memory pressure", "内存压力" },
+			{ "Peak share in tenths (0 unknown)", "最高占比，单位为十分之一（0 未知）" },
+			{ "Family / IPv4 / IPv6 / hops", "家族 / IPv4 / IPv6 / 跳点" },
 			{ "Unresponsive services", "服务无响应" },
 			{ "Bandwidth history (15-second samples)", "带宽历史（15 秒采样）" },
 			{ "no torrents in this tunnel", "此隧道中没有 Torrent" },
