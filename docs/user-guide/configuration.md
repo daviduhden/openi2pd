@@ -85,6 +85,7 @@ ifname6                                | Network interface to bind to for IPv6
 address4                               | Local address to bind to for IPv4
 address6                               | Local address to bind to for clearnet IPv6
 reservedrange                          | Check remote RI for being in blacklist of reserved IP ranges (default: enabled)
+tunneldiversity                        | Reject repeated families and shared subnets throughout tunnel paths (default enabled). Only isolated labs with both this and reservedrange disabled can relax these checks. Duplicate identities remain forbidden.
 nat                                    | If true, assume we are behind NAT (default: true)
 ipv4                                   | Enable communication through IPv4 (default: true)
 ipv6                                   | Enable communication through clearnet IPv6 (default: false)

@@ -27,6 +27,7 @@
 #include "I2PEndian.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
+#include "Transports.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
 #include "Timestamp.h"
@@ -215,6 +216,9 @@ void TestPathDiversity ()
 	assert (!first->IsSameSubnet (*middle) && !middle->IsSameSubnet (*last));
 	assert (first->IsSameSubnet (*last));
 	std::atomic<uint64_t> rejected { 0 };
+	auto & transport = i2p::transport::transports;
+	const bool previous = transport.IsCheckReserved ();
+	transport.SetCheckReserved (false);
 	TunnelPathDiversity path (rejected);
 	assert (path.Admit (first));
 	assert (path.Admit (middle));
@@ -222,6 +226,14 @@ void TestPathDiversity ()
 	assert (!path.Admit (first));
 	assert (!path.Admit (MakeRouter (MakeEciesKeys ())));
 	assert (rejected.load () == 3);
+	transport.SetTunnelDiversity (false);
+	TunnelPathDiversity lab (rejected);
+	assert (lab.Admit (first) && lab.Admit (last));
+	assert (!lab.Admit (first));
+	transport.SetCheckReserved (true);
+	assert (transport.RequiresTunnelDiversity ());
+	transport.SetTunnelDiversity (true);
+	transport.SetCheckReserved (previous);
 	// A failed candidate cannot reserve its otherwise unique v4.
 	assert (path.Admit (makeHop ("1.1.1.1")));
 	assert (path.Admit (makeHop ("2001:4860:1:200::1")));

@@ -38,7 +38,7 @@ namespace tunnel
 	{
 		if (!candidate || !candidate->GetIdentity () || m_Count >= m_Hops.size ()) return false;
 		const auto local = i2p::context.GetRouterInfo ().GetIdentity ();
-		const bool checkNetworks = i2p::transport::transports.IsCheckReserved ();
+		const bool checkNetworks = i2p::transport::transports.RequiresTunnelDiversity ();
 		auto conflicts = [&] (const auto & hop)
 		{
 			return candidate->GetIdentHash () == hop->GetIdentHash ()
@@ -189,7 +189,7 @@ namespace tunnel
 			if (inbound ? (!compatibleWith->IsReachableFrom (router) || !router.GetCompatibleTransports (true))
 						: !router.IsReachableFrom (*compatibleWith))
 				return false;
-			if (i2p::transport::transports.IsCheckReserved ()
+			if (i2p::transport::transports.RequiresTunnelDiversity ()
 				&& (router.IsSameFamily (*compatibleWith) || router.IsSameSubnet (*compatibleWith)))
 				return false;
 		}

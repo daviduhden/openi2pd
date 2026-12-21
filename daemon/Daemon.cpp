@@ -1510,6 +1510,9 @@ namespace util
 		bool checkReserved;
 		i2p::config::GetOption ("reservedrange", checkReserved);
 		i2p::transport::transports.SetCheckReserved (checkReserved);
+		bool diversity = true;
+		i2p::config::GetOption ("tunneldiversity", diversity);
+		i2p::transport::transports.SetTunnelDiversity (diversity);
 
 		bool routerStorage = false;
 		i2p::config::GetOption ("privsep.routerstorage", routerStorage);

@@ -558,6 +558,9 @@ namespace transport
 
 		void SetCheckReserved (bool check) { m_CheckReserved = check; };
 		bool IsCheckReserved () const { return m_CheckReserved; };
+		/// Startup policy. Only lab networks may opt out of diversity.
+		void SetTunnelDiversity (bool enabled) { m_TunnelDiversity = enabled; }
+		bool RequiresTunnelDiversity () const { return m_CheckReserved || m_TunnelDiversity; }
 		bool IsInReservedRange (const boost::asio::ip::address & host) const;
 
 		bool IsBanned (const boost::asio::ip::address & addr);
@@ -610,6 +613,7 @@ namespace transport
 		std::atomic<bool> m_HasSSU2 { false };
 		std::atomic<bool> m_HasNTCP2 { false };
 		bool m_IsNAT, m_CheckReserved;
+		bool m_TunnelDiversity = true;
 		std::unique_ptr<std::thread> m_Thread;
 		std::shared_ptr<boost::asio::io_context> m_Service;
 		std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> m_Work;

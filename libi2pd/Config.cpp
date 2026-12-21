@@ -112,6 +112,8 @@ namespace config
 			value<std::string> ()->default_value (""),
 			"Local address to bind ipv6 transport sockets to") ("reservedrange", bool_switch ()->default_value (true),
 			"Check remote RI for being in blacklist of reserved IP ranges (default: enabled)") (
+			"tunneldiversity", bool_switch ()->default_value (true),
+			"Require tunnel family and subnet diversity even on private networks (default: enabled)") (
 			"netid", value<int> ()->default_value (I2PD_NET_ID), "Specify NetID. Main I2P is 2") ("daemon",
 			bool_switch ()->default_value (false), "Router will go to background after start (default: disabled)") (
 			"foreground", bool_switch ()->default_value (false),

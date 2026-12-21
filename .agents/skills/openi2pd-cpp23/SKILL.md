@@ -117,6 +117,11 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+Review tunnel path diversity in both NetDb candidate filters and the
+whole-path TunnelPool predicate. Disabling reserved address filtering
+alone must preserve family and subnet checks, including reused paths.
+Keep daemon and embedded startup policy identical.
+
 For peer bans test both admission and retirement of established
 owners. Recheck the live ban on the transport executor, remove the
 peer under its registry mutex and invoke Done after unlocking. An

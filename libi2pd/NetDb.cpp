@@ -2525,7 +2525,7 @@ namespace data
 								: router->IsReachableFrom (*compatibleWith))
 					&& !router->IsNAT2NATOnly (*compatibleWith) && router->GetVersion () >= NETDB_MIN_ALLOWED_VERSION
 					&& router->IsECIES () && !router->IsHighCongestion (clientTunnel)
-					&& (!i2p::transport::transports.IsCheckReserved ()
+					&& (!i2p::transport::transports.RequiresTunnelDiversity ()
 						|| (!router->IsSameFamily (*compatibleWith) && !router->IsSameSubnet (*compatibleWith)))
 					&& (!checkIsReal || IsProfileRealOrUnknown (*router))
 					&& (!endpoint
@@ -2583,7 +2583,7 @@ namespace data
 					&& !router->IsNAT2NATOnly (*compatibleWith) && (router->GetCaps () & RouterInfo::eHighBandwidth)
 					&& router->GetVersion () >= NETDB_MIN_HIGHBANDWIDTH_VERSION && router->IsECIES ()
 					&& !router->IsHighCongestion (true)
-					&& (!i2p::transport::transports.IsCheckReserved ()
+					&& (!i2p::transport::transports.RequiresTunnelDiversity ()
 						|| (!router->IsSameFamily (*compatibleWith) && !router->IsSameSubnet (*compatibleWith)))
 					&& (!checkIsReal || IsProfileRealOrUnknown (*router))
 					&& (!endpoint
