@@ -777,7 +777,10 @@ namespace client
 			const auto & output = m_RequestHeader.Output ();
 			if (m_Policy)
 			{
-				switch (m_Policy->Check (output, i2p::util::GetSecondsSinceEpoch ()))
+				auto stream = GetStream ();
+				auto origin = stream ? stream->GetRemoteIdentity () : nullptr;
+				switch (m_Policy->Check (output, i2p::util::GetMonotonicSeconds (),
+					origin ? &origin->GetIdentHash () : nullptr))
 				{
 				case I2PServerTunnelRequestDecision::eForbidden:
 					// rejectInproxy/rejectReferer/rejectUserAgents. The header
@@ -2068,7 +2071,21 @@ namespace client
 		m_PostLimit = perWindow;
 	}
 
-	I2PServerTunnelRequestDecision I2PServerTunnelHTTPPolicy::Check (std::string_view header, uint64_t nowSeconds)
+	void I2PServerTunnelHTTPPolicy::SetPostPolicy (int total, int perPeer, int window, int peerBan, int totalBan)
+	{
+		if (total < 0 || perPeer < 0 || window < 1 || window > 86400 ||
+			peerBan < 0 || peerBan > 86400 || totalBan < 0 || totalBan > 86400)
+			throw std::invalid_argument ("Invalid server POST policy");
+		std::lock_guard lock (m_Mutex);
+		m_PostLimit = total;
+		m_PerPeer = perPeer;
+		m_Window = static_cast<uint64_t> (window);
+		m_PeerBan = static_cast<uint64_t> (peerBan);
+		m_TotalBan = static_cast<uint64_t> (totalBan);
+	}
+
+	I2PServerTunnelRequestDecision I2PServerTunnelHTTPPolicy::Check (std::string_view header, uint64_t nowSeconds,
+		const i2p::data::IdentHash * origin)
 	{
 		const bool isPost = IsPostMethod (header);
 		std::lock_guard<std::mutex> lock (m_Mutex);
@@ -2105,15 +2122,41 @@ namespace client
 					if (lower.find (pattern) != std::string::npos) return I2PServerTunnelRequestDecision::eForbidden;
 			}
 		}
-		if (isPost && m_PostLimit > 0)
+		if (isPost && (m_PostLimit || m_PerPeer))
 		{
-			if (!m_PostWindowStart || nowSeconds >= m_PostWindowStart + I2P_SERVER_TUNNEL_POST_WINDOW)
+			constexpr auto deny = I2PServerTunnelRequestDecision::eTooManyRequests;
+			if (nowSeconds < m_BlockedUntil || nowSeconds < m_PostWindowStart) return deny;
+			if (!m_WindowActive || nowSeconds - m_PostWindowStart >= m_Window)
 			{
+				m_WindowActive = true;
 				m_PostWindowStart = nowSeconds;
 				m_PostCount = 0;
+				std::erase_if (m_Origins, [nowSeconds] (const auto & item)
+					{ return item.second.blockedUntil <= nowSeconds; });
+				for (auto & item : m_Origins) item.second.count = 0;
 			}
-			if (++m_PostCount > static_cast<uint32_t> (m_PostLimit))
-				return I2PServerTunnelRequestDecision::eTooManyRequests;
+			if (m_PostLimit && m_PostCount >= static_cast<uint32_t> (m_PostLimit))
+			{
+				if (!m_BlockedUntil || m_BlockedUntil <= m_PostWindowStart)
+					m_BlockedUntil = nowSeconds + m_TotalBan;
+				return deny;
+			}
+			if (m_PerPeer)
+			{
+				// Only the authenticated stream can supply this key.
+				// Never let an origin evict another peer's active ban.
+				if (!origin || (m_Origins.size () >= 4096 && !m_Origins.contains (*origin))) return deny;
+				auto & peer = m_Origins[*origin];
+				if (peer.blockedUntil > nowSeconds) return deny;
+				if (peer.count >= m_PerPeer)
+				{
+					if (!peer.blockedUntil || peer.blockedUntil <= m_PostWindowStart)
+						peer.blockedUntil = nowSeconds + m_PeerBan;
+					return deny;
+				}
+				++peer.count;
+			}
+			if (m_PostLimit) ++m_PostCount;
 		}
 		return I2PServerTunnelRequestDecision::eAllow;
 	}

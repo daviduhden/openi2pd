@@ -2304,8 +2304,15 @@ namespace client
 								LogPrint (eLogError, "Clients: invalid rejectUserAgents for server tunnel ", name, ": ",
 									error);
 						}
-						if (auto postMax = section.second.get_optional<int> (I2P_SERVER_TUNNEL_POST_MAX))
-							httpTunnel->SetPostLimit (*postMax);
+						auto limit = [&section] (const char * optionName, int fallback)
+						{
+							if (!section.second.count (optionName)) return fallback;
+							return section.second.get<int> (optionName);
+						};
+						httpTunnel->SetPostPolicy (
+							limit ("maxTotalPosts", limit (I2P_SERVER_TUNNEL_POST_MAX, I2P_SERVER_TUNNEL_DEFAULT_POST_MAX)),
+							limit ("maxPosts", 0), limit ("postCheckTime", I2P_SERVER_TUNNEL_POST_WINDOW),
+							limit ("postBanTime", 1200), limit ("postTotalBanTime", 0));
 					}
 					outcome = InstallTunnel (m_ServerTunnels, m_ProxyMutex,
 						{ localDestination->GetIdentHash (), inPort }, serverTunnel, enable);

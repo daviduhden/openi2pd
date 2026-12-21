@@ -265,6 +265,11 @@ rejectInproxy       | Reject requests carrying `X-Forwarded-For`/`Via` with 403.
 rejectReferer       | Reject requests that carry a `Referer`. (default: false)
 rejectUserAgents    | Comma-separated, case-insensitive user-agent substrings rejected with 403.
 postMax             | Maximum POST/PUT requests per throttle window before 429. (default: 6; 0 disables)
+maxTotalPosts       | Overrides postMax for the entire tunnel. Zero disables the aggregate quota.
+maxPosts            | Requests per authenticated I2P destination per window (default 0, disabled). Missing identities and new origins beyond the 4096-entry cap receive 429 when enabled.
+postCheckTime       | Window length in seconds, 1–86400 (default 60).
+postBanTime         | Peer hold after exceeding maxPosts in seconds, 0–86400 (default 1200).
+postTotalBanTime    | Tunnel hold after exceeding the aggregate limit in seconds, 0–86400 (default 0). A zero hold still enforces the window.
 gzip                | Turns internal compression off if set to false. (default: false)
 connecttimeout      | Sets the connection timeout for client-side tunnels. (default: 0, in seconds)
 matchtunnels        | Enables matched-tunnel destination behavior (for sharing/aligning tunnels with the same destination). (default: false)

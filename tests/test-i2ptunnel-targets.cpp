@@ -421,6 +421,25 @@ int main ()
 				policy.Check (BasicPost, 9000 + static_cast<uint64_t> (i)) == I2PServerTunnelRequestDecision::eAllow);
 	}
 
+	{
+		I2PServerTunnelHTTPPolicy policy;
+		policy.SetPostPolicy (2, 1, 60, 120, 0);
+		i2p::data::IdentHash a, b;
+		a.Fill (1);
+		b.Fill (2);
+		constexpr auto allow = I2PServerTunnelRequestDecision::eAllow;
+		constexpr auto deny = I2PServerTunnelRequestDecision::eTooManyRequests;
+		assert (policy.Check (BasicPost, 0) == deny);
+		assert (policy.Check (BasicPost, 0, &a) == allow);
+		assert (policy.Check ("PUT / HTTP/1.1\r\n\r\n", 1, &a) == deny);
+		assert (policy.Check (BasicPost, 2, &b) == allow);
+		assert (policy.Check (BasicPost, 3, &b) == deny);
+		assert (policy.Check (BasicPost, 60, &a) == deny);
+		assert (policy.Check (BasicGet, 60, &a) == allow);
+		assert (policy.Check (BasicPost, 60, &b) == allow);
+		assert (policy.Check (BasicPost, 121, &a) == allow);
+	}
+
 	// --- limitAction mapping
 	// ----------------------------------------------
 	{

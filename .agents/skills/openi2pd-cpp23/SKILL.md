@@ -116,6 +116,10 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+Server HTTP quotas use the Stream identity before header forwarding.
+Exercise missing identities and blocked peers across window rollover.
+Rejected peer requests must not exhaust the aggregate allowance.
+
 Keep local floodfill replication and lookup selection separate from
 protocol neighbor replies. Snapshot earlier contacts before taking the
 DHT mutex. Preserve the nearest eligible fallback on sparse networks.

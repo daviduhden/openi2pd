@@ -565,7 +565,11 @@ namespace client
 
 		// Inspects one complete transformed request header (request line and
 		// header lines, CRLF or LF terminated).
-		I2PServerTunnelRequestDecision Check (std::string_view header, uint64_t nowSeconds);
+		I2PServerTunnelRequestDecision Check (std::string_view header, uint64_t nowSeconds,
+			const i2p::data::IdentHash * origin = nullptr);
+
+		/// Configure before accepting streams. Durations use seconds.
+		void SetPostPolicy (int total, int perPeer, int window, int peerBan, int totalBan);
 
 	private:
 		static constexpr size_t MAX_SPOOFED_HOSTS = 16;
@@ -578,7 +582,16 @@ namespace client
 		std::vector<std::string> m_RejectUserAgents; // lowercased substrings
 		bool m_RejectInproxy = false, m_RejectReferer = false;
 		int m_PostLimit = I2P_SERVER_TUNNEL_DEFAULT_POST_MAX;
-		uint64_t m_PostWindowStart = 0;
+		struct PostOrigin
+		{
+			uint64_t blockedUntil = 0;
+			int count = 0;
+		};
+		std::map<i2p::data::IdentHash, PostOrigin> m_Origins;
+		int m_PerPeer = 0;
+		uint64_t m_Window = I2P_SERVER_TUNNEL_POST_WINDOW, m_PeerBan = 0, m_TotalBan = 0;
+		uint64_t m_PostWindowStart = 0, m_BlockedUntil = 0;
+		bool m_WindowActive = false;
 		uint32_t m_PostCount = 0;
 	};
 
@@ -608,6 +621,10 @@ namespace client
 		void SetRejectReferer (bool reject);
 		bool SetRejectUserAgents (const std::string & list, std::string & error);
 		void SetPostLimit (int perWindow);
+		void SetPostPolicy (int total, int perPeer, int window, int peerBan, int totalBan)
+		{
+			m_Policy->SetPostPolicy (total, perPeer, window, peerBan, totalBan);
+		}
 		const I2PServerTunnelHTTPPolicy & GetPolicy () const { return *m_Policy; }
 
 	protected:
