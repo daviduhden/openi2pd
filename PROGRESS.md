@@ -9355,3 +9355,45 @@ Commit links identify affected files and exact diffs.
 | PROP-404 | [8d1821f0](https://github.com/daviduhden/openi2pd/commit/8d1821f0) | Queue timing and atomic transit admission | tunnels-inbound-queue | Processing after dequeue is separate |
 | PROP-404 | [ee3ee4c8](https://github.com/daviduhden/openi2pd/commit/ee3ee4c8) | Native pressure dashboard and service counters | RouterStatusParserTest | Device and TUI review |
 | PROP-501 | [0410b103](https://github.com/daviduhden/openi2pd/commit/0410b103) | Independent observer with bounded receipts | daemon-init-rollback | Stalled executors and suspend on device |
+
+## Directional budgets, native review and resource handling
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-006 | [c7168832](https://github.com/daviduhden/openi2pd/commit/c7168832) | Directional budgets and bounded NTCP2 wait queues | transports-prestart-send | Handshake, SOCKS and error drain accounting |
+| PROP-110 | [44dd5946](https://github.com/daviduhden/openi2pd/commit/44dd5946) | Signed action review via typed local commands | tui-protocol | Device and concurrent action tests |
+| PROP-111 | [babd7242](https://github.com/daviduhden/openi2pd/commit/babd7242) | Seven alternatives per primary and persisted operator selection | addressbook-persistence | Downgrade and interruption |
+| PROP-111 | [0e4d3f1f](https://github.com/daviduhden/openi2pd/commit/0e4d3f1f) | TUI selection and signed action review | tui-protocol | Android and terminal resizing |
+| PROP-113 | [bb39ff1b](https://github.com/daviduhden/openi2pd/commit/bb39ff1b) | Plaintext IRC client and SOCKS profiles with filtered first bytes | i2ptunnel-stop | Real clients, socket synchronization |
+| PROP-114 | [fe370b7e](https://github.com/daviduhden/openi2pd/commit/fe370b7e) | CONNECT-only listener with authority validation | http-proxy-limits, addressbook-persistence | Live handoff and configuration UI |
+| PROP-115 | [52f08858](https://github.com/daviduhden/openi2pd/commit/52f08858) | Opt-in bounded HTTP/1.1 GET reuse on browser side | http-proxy-limits, i2ptunnel-http | Traffic measurements and UI |
+| PROP-209 | [0267b181](https://github.com/daviduhden/openi2pd/commit/0267b181) | I2P-only metainfo preview with expiry | torrents-admission, tui-protocol | Live origins and cancellation |
+| PROP-210 | [66cfa7e1](https://github.com/daviduhden/openi2pd/commit/66cfa7e1) | Opt-in bounded multi-file I2P web seed ranges | torrents-admission, tui-protocol | Live HTTP and private transition |
+| PROP-417 | [49c15901](https://github.com/daviduhden/openi2pd/commit/49c15901) | Correct direct log budget and delivery state introduced in f509e941 | log-lifecycle, control-security | Delegated rotation and failure feedback |
+| PROP-502 | [81e52a98](https://github.com/daviduhden/openi2pd/commit/81e52a98) | Monitor queue occupancy, OS hints and selected allocation failures | daemon-init-rollback, RouterStatusParserTest | OS process eviction and other allocators |
+
+## Client interoperability, transfer control, directory and storage continuation
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-110 | [71fc2ed0](https://github.com/daviduhden/openi2pd/commit/71fc2ed0) | Android signed change review | RuntimeAdminPolicyTest | Device verification |
+| PROP-111 | [71fc2ed0](https://github.com/daviduhden/openi2pd/commit/71fc2ed0) | Android promotion of alternatives | RuntimeAdminPolicyTest | Device verification |
+| PROP-116 | [ab2d23a4](https://github.com/daviduhden/openi2pd/commit/ab2d23a4) | Streamr loopback bridge and signed subscriptions | udp-ack-lifecycle | Live counterpart and editors |
+| PROP-117 | [e82e1e70](https://github.com/daviduhden/openi2pd/commit/e82e1e70) | Explicit identity sharing and coupled HTTP listener | i2ptunnel-stop | Cross-platform lifecycle and editors |
+| PROP-118 | [3865326c](https://github.com/daviduhden/openi2pd/commit/3865326c) | Retained signed close and bounded retransmission | streaming-registration | Java close exchange |
+| PROP-119 | [895f43b](https://github.com/daviduhden/openi2pd/commit/895f43b) | Payload negotiation and message size configuration | streaming-packet-ownership | Cross-peer sizes and service editor |
+| PROP-211 | [980664c9](https://github.com/daviduhden/openi2pd/commit/980664c9) | Revision-bound local rating changes | torrents-comments | Java comment corpus |
+| PROP-212 | [4d830e24](https://github.com/daviduhden/openi2pd/commit/4d830e24) | Cross-page start and stop batches, refusals in 20ae4468 | torrents-admission | Other bulk actions |
+| PROP-213 | [b4cff558](https://github.com/daviduhden/openi2pd/commit/b4cff558) | Supplemental local trackers for new public transfers | torrents-admission, torrent-storage-worker, TorrentControlTest | Configured defaults remain read-only |
+| PROP-214 | [3d26ae3](https://github.com/daviduhden/openi2pd/commit/3d26ae3) | Bounded fixed inbox cursor | torrent-storage-worker | Admission and user confirmation |
+| PROP-408 | [5f3939b4](https://github.com/daviduhden/openi2pd/commit/5f3939b4) | Local filtered pages with revision and sample cap | tui-protocol, tui-ipc-regression | Android, live churn and additional filters |
+| PROP-409 | [5f3939b4](https://github.com/daviduhden/openi2pd/commit/5f3939b4) | Non-mutating resident profile facts and response counters | profile-static-lifetime | Full tunnel decision context |
+| PROP-410 | [0281c12](https://github.com/daviduhden/openi2pd/commit/0281c12) | Coarse prefix, family and exploratory hop shares | profile-static-lifetime | Sampling under load and device checks |
+| PROP-503 | [7d090794](https://github.com/daviduhden/openi2pd/commit/7d090794) | Opt-in Linux direct SSU2 datagram worker | privsep-worker-identity | TCP, proxy modes, OS backends and live peers |
+| PROP-504 | [1306c65b](https://github.com/daviduhden/openi2pd/commit/1306c65b) | Delegated bounded address book and garlic state | artifact-storage, datastorage-worker, datastorage-protocol | Reads, other writers and core write denial |

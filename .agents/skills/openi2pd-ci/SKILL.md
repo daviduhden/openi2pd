@@ -934,3 +934,8 @@ the job reaches each stage.
 For the OpenBSD POSIX Make phase, check the dispatch flag in CMAKE_FLAGS
 and its own build-make.log upload. The direct Ninja phase has a separate
 cache and transcript.
+
+When a translation-view error moves with an unrelated feature, match
+the overload and both operands at the failing SHA before assigning a
+new incident. A sanitizer configuration that stops building the TUI
+does not supply a runtime finding for the router.

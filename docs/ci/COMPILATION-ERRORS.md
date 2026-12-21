@@ -2723,3 +2723,21 @@ review and ongoing metainfo retrieval. Lines 4942 and 5786 pass
 translation views to PutLine. Mark the two statuses informational,
 borrow rendered labels synchronously, and guard both cases in the i18n
 contract. Four passing jobs did not prove Debian compilation.
+
+CE-8AB6-02 recurred at 20ae4468e06d207a452eb412b5c25aff5493d36f
+in [Linux](https://github.com/daviduhden/openi2pd/actions/runs/50703726408)
+jobs 156458301222, 156458301467 and 156458301633,
+[OpenSSL 4](https://github.com/daviduhden/openi2pd/actions/runs/50703719356)
+jobs 156458280666 and 156458280932 and
+[ASan/UBSan](https://github.com/daviduhden/openi2pd/actions/runs/50703729280)
+job 156459905098. The same calls moved to 2943, 4976, 5821 and 5877.
+The independent Java exchange job passed. The sanitizer build stop
+does not establish any runtime result. Correction e5722163.
+
+CE-38B7-01 also blocked [MSYS2](https://github.com/daviduhden/openi2pd/actions/runs/50701411394)
+job 156458556276 at c7168832 in Reseed.cpp lines 805, 1185 and 1186.
+CE-FE37-01 blocked [OpenBSD](https://github.com/daviduhden/openi2pd/actions/runs/50702312278)
+job 156458736642 at fe370b7e and the
+[fuzzer build](https://github.com/daviduhden/openi2pd/actions/runs/50702514858)
+job 156458060598 at 602f15c0. Log.cpp line 551 precedes the cascading
+diagnostics. See 49c15901 for the corrected writer.

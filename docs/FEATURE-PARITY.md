@@ -30,7 +30,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Partially implemented / static |
 | PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Partially implemented / static |
 | PROP-005 | Adapt SSU2 path MTU | P2 | Partial | — | Partially implemented / static |
-| PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Pending |
+| PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Partially implemented / static |
 | PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Partially implemented / static |
 | PROP-008 | Coordinate builds across destinations | P1 | Partial | 006 | Partially implemented / static |
 | PROP-009 | Revalidate RouterInfo at selection | P1 | Partial | — | Partially implemented / static |
@@ -49,14 +49,14 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-108 | Handle Streaming overload with bounded responses | P2 | Partial | — | Partially implemented / static |
 | PROP-109 | Import time-based tunnel filters | P1 | Different | — | Partially implemented / static |
 | PROP-110 | Verify signed address book updates | P1 | Partial | — | Partially implemented / static |
-| PROP-111 | Support multiple destinations per name | P2 | Absent | 110 | Pending |
-| PROP-113 | Filter IRC client and SOCKS IRC traffic | P2 | Absent | — | Pending |
-| PROP-114 | Offer a CONNECT-only proxy | P3 | Partial | — | Pending |
-| PROP-115 | Reuse HTTP connections safely | P3 | Different | — | Pending |
-| PROP-116 | Support Streamr over I2P | P3 | Absent | — | Pending |
-| PROP-117 | Pair HTTP server and proxy services | P3 | Partial | — | Pending |
-| PROP-118 | Retain bounded Streaming close state | P1 | Partial | — | Pending |
-| PROP-119 | Enforce negotiated Streaming size limits | P2 | Different | — | Pending |
+| PROP-111 | Support multiple destinations per name | P2 | Absent | 110 | Partially implemented / static |
+| PROP-113 | Filter IRC client and SOCKS IRC traffic | P2 | Absent | — | Partially implemented / static |
+| PROP-114 | Offer a CONNECT-only proxy | P3 | Partial | — | Partially implemented / static |
+| PROP-115 | Reuse HTTP connections safely | P3 | Different | — | Partially implemented / static |
+| PROP-116 | Support Streamr over I2P | P3 | Absent | — | Partially implemented / static |
+| PROP-117 | Pair HTTP server and proxy services | P3 | Partial | — | Partially implemented / static |
+| PROP-118 | Retain bounded Streaming close state | P1 | Partial | — | Partially implemented / static |
+| PROP-119 | Enforce negotiated Streaming size limits | P2 | Different | — | Partially implemented / static |
 | PROP-201 | Announce complete swarms accurately in DHT | P0 | Different | — | Implemented / static |
 | PROP-202 | Budget transfers per torrent session | P1 | Partial | — | Partially implemented / static |
 | PROP-203 | Coordinate upload slots and reciprocity | P1 | Partial | 202 | Partially implemented / static |
@@ -65,12 +65,12 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-206 | Offer sequential download | P2 | Absent | — | Partially implemented / static |
 | PROP-207 | Restore uploaded bytes and activity | P2 | Partial | — | Partially implemented / static |
 | PROP-208 | Reduce idle torrent destination resources | P2 | Absent | — | Partially implemented / static |
-| PROP-209 | Import metainfo from I2P sites | P2 | Absent | — | Pending |
-| PROP-210 | Fetch pieces from I2P web seeds | P3 | Absent | 209, 202 | Pending |
-| PROP-211 | Edit a local rating | P2 | Different | — | Pending |
-| PROP-212 | Apply actions to search results | P2 | Partial | 205 | Pending |
-| PROP-213 | Manage shared trackers | P2 | Partial | — | Pending |
-| PROP-214 | Watch an authorized local import directory | P3 | Partial | — | Pending |
+| PROP-209 | Import metainfo from I2P sites | P2 | Absent | — | Partially implemented / static |
+| PROP-210 | Fetch pieces from I2P web seeds | P3 | Absent | 209, 202 | Partially implemented / static |
+| PROP-211 | Edit a local rating | P2 | Different | — | Partially implemented / static |
+| PROP-212 | Apply actions to search results | P2 | Partial | 205 | Partially implemented / static |
+| PROP-213 | Manage shared trackers | P2 | Partial | — | Partially implemented / static |
+| PROP-214 | Watch an authorized local import directory | P3 | Partial | — | Partially implemented / static |
 | PROP-301 | Propagate signing failures | P0 | Partial | — | Implemented / static |
 | PROP-302 | Exchange hybrid transcripts in both directions | P0 | Unverified | — | In progress |
 | PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Partially implemented / static |
@@ -82,24 +82,24 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-405 | Validate and persist typed configuration | P1 | Partial | — | Pending |
 | PROP-406 | Diagnose reachability by address family | P2 | Partial | — | Pending |
 | PROP-407 | Manage exploratory and client tunnel pools | P2 | Partial | 008, 405 | Pending |
-| PROP-408 | Page local netDb queries | P2 | Partial | — | Pending |
-| PROP-409 | Explain peer profile decisions | P2 | Partial | — | Pending |
-| PROP-410 | Summarize peer concentration | P3 | Absent | — | Pending |
+| PROP-408 | Page local netDb queries | P2 | Partial | — | Partially implemented / static |
+| PROP-409 | Explain peer profile decisions | P2 | Partial | — | Partially implemented / static |
+| PROP-410 | Summarize peer concentration | P3 | Absent | — | Partially implemented / static |
 | PROP-411 | Manage encrypted destination credentials | P1 | Partial | 504 | Pending |
 | PROP-412 | Manage router family membership | P3 | Partial | 301, 405 | Pending |
 | PROP-413 | Inventory local trust anchors | P2 | Partial | — | Pending |
 | PROP-414 | Import signed reseed bundles from local media | P2 | Partial | 013, 701, 703 | Pending |
 | PROP-415 | Export filtered bootstrap sets | P3 | Absent | — | Pending |
 | PROP-416 | Temporarily adjust component log levels | P2 | Partial | — | Pending |
-| PROP-417 | Maintain logging at the file limit | P2 | Different | — | Pending |
+| PROP-417 | Maintain logging at the file limit | P2 | Different | — | Partially implemented / static |
 | PROP-418 | Guide initial connectivity setup | P2 | Partial | 006, 405, 406 | Pending |
 | PROP-419 | Customize accessible dashboards | P3 | Partial | — | Pending |
 | PROP-420 | Search address book entries by source | P2 | Partial | — | Pending |
 | PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Pending |
 | PROP-501 | Monitor router progress | P1 | Absent | 404 | Partially implemented / static |
-| PROP-502 | Respond to memory pressure | P1 | Partial | — | Pending |
-| PROP-503 | Delegate transport I/O | P1 | Absent | — | Pending |
-| PROP-504 | Complete delegated core persistence | P1 | Partial | — | Pending |
+| PROP-502 | Respond to memory pressure | P1 | Partial | — | Partially implemented / static |
+| PROP-503 | Delegate transport I/O | P1 | Absent | — | Partially implemented / static |
+| PROP-504 | Complete delegated core persistence | P1 | Partial | — | Partially implemented / static |
 | PROP-505 | Provision torrent storage on OpenBSD | P1 | Different | — | Pending |
 | PROP-506 | Connect the Windows log worker | P1 | Partial | — | Pending |
 | PROP-507 | Isolate storage on Windows | P1 | Partial | 504, 506 | Pending |
