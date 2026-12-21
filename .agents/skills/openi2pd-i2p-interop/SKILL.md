@@ -99,6 +99,12 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Inspect both Linux interop matrix jobs and their distinct
+  `interop-openssl-3-verdicts` and `interop-openssl-4-verdicts`.
+  Check the selected formula, CMake major assertion and named JUnit
+  cases independently. A passing exchange on one provider does not
+  validate a different provider or the production socket path.
+
 - For typed encryption keys compare Destination.readBytes(InputStream)
   and writeBytes(OutputStream) separately from the array writer.
   Require a matching stream and signature even if the pinned array

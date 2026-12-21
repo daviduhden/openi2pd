@@ -205,7 +205,11 @@ jobs:
           retention-days: 7
 
   interop:
-    name: I2P Java interoperability
+    name: I2P Java interoperability (OpenSSL ${{ matrix.major }}.x)
+    strategy:
+      fail-fast: false
+      matrix:
+        major: [3, 4]
     runs-on: ubuntu-latest
     timeout-minutes: 45
     steps:
@@ -244,16 +248,22 @@ jobs:
           perl tests/interop/check-vectors.pl --require-reference
       - name: Install native interop toolchain
         uses: ./.github/actions/brew-toolchain
+        with:
+          openssl: openssl@${{ matrix.major }}
       - name: Authenticate hybrid Noise traffic, signed destinations and Java ECDSA reseeds
+        env:
+          INTEROP_MAJOR: ${{ matrix.major }}
         run: |
           set -euo pipefail
+          "$OPENSSL_ROOT_DIR/bin/openssl" version
           java -version
           javac -version
           cmake -S build -B build-interop -G Ninja \
             -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
             -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
             -DI2PD_INTEROP_REFERENCE="$RUNNER_TEMP/i2p-java" \
-            -DI2PD_INTEROP_HYBRID=ON -DI2PD_INTEROP_IDENTITY=ON -DI2PD_INTEROP_SU3=ON -DI2PD_OPENSSL_EXPECT=OpenSSL
+            -DI2PD_INTEROP_HYBRID=ON -DI2PD_INTEROP_IDENTITY=ON -DI2PD_INTEROP_SU3=ON \
+            -DI2PD_OPENSSL_EXPECT=OpenSSL -DI2PD_OPENSSL_EXPECT_MAJOR="$INTEROP_MAJOR"
           cmake --build build-interop --target hybrid-peer identity-peer su3-peer --parallel 2
           ulimit -c 0
           umask 077
@@ -266,7 +276,7 @@ jobs:
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:
-          name: hybrid-verdicts
+          name: interop-openssl-${{ matrix.major }}-verdicts
           path: interop-ctest.xml
           if-no-files-found: warn
           retention-days: 7
