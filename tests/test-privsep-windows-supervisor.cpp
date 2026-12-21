@@ -344,7 +344,7 @@ void TestFailureClassification ()
 	policy.NoteReady (At (0));
 
 	for (const auto kind : { WindowsWorkerFailureKind::Spawn, WindowsWorkerFailureKind::Assign,
-			 WindowsWorkerFailureKind::Accept, WindowsWorkerFailureKind::Budget })
+			 WindowsWorkerFailureKind::Accept, WindowsWorkerFailureKind::Storage, WindowsWorkerFailureKind::Budget })
 	{
 		auto outcome = PlanWindowsWorkerFailure (policy, kind, At (1));
 		assert (outcome.terminal);

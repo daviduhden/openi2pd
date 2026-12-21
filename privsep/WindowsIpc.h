@@ -24,6 +24,7 @@
 #define I2PD_PRIVSEP_WINDOWS_IPC_H__
 
 #include <chrono>
+#include <functional>
 #include <cstdint>
 #include <optional>
 #include <span>
@@ -210,6 +211,28 @@ private:
 /// Pin a single append-only local log. Reject reparse points,
 /// multiple links, and files outside the service's private ACL.
 i2p::expected<WindowsHandle, std::string> OpenWindowsLogFile (const std::wstring & path);
+
+/// Single-flight parent authority. Hold the root and all ancestors
+/// against replacement until worker retirement. Stage exactly one
+/// fixed router file per operation. The caller must retire the
+/// worker on any failure after handle delegation, including unwind.
+class WindowsRouterStorage final
+{
+public:
+	/// Bind once to a fixed local directory. Reject reparse points.
+	bool Bind (const std::wstring & directory);
+	/// Keep the mapping alive until synchronous acknowledgement.
+	/// Publish the named slot atomically only on confirmed success.
+	bool Commit (uint8_t id, std::span<const uint8_t> bytes, HANDLE process, uint32_t request,
+		const std::function<bool (const Message &)> & exchange) const;
+	/// Consume a single authenticated delegation in the worker.
+	/// The caller must exit on failure. Never retry a request id.
+	static bool Serve (const Message & message, uint32_t & lastRequest);
+
+private:
+	std::wstring m_Root;
+	std::vector<WindowsHandle> m_Pins;
+};
 
 /// Single-threaded receiver for one authenticated log generation.
 /// Configure adopts a process-local handle only after validation.

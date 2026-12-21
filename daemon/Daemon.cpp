@@ -144,7 +144,7 @@ namespace util
 		std::string privsepLogPath;
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		std::wstring windowsLogPath;
-		std::shared_ptr<i2p::privsep::WindowsWorkerSupervisor> windowsLog;
+		std::shared_ptr<i2p::privsep::WindowsWorkerSupervisor> windowsLog, windowsStorage;
 #endif
 		std::unique_ptr<i2p::client::I2PControlService> m_I2PControlService;
 		std::unique_ptr<i2p::transport::UPnP> UPnP;
@@ -644,6 +644,13 @@ namespace util
 			d->routerStorage.reset ();
 		}
 		if (d->privsepLog) StopPrivsepLogWorker ();
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		if (d->windowsStorage)
+		{
+			i2p::data::InstallRouterPersistenceWriter ([] (auto, auto) { return false; });
+			d->windowsStorage->Stop ();
+			d->windowsStorage.reset ();
+		}
 #endif
 	}
 
@@ -1023,6 +1030,8 @@ namespace util
 					d->routerStorage->Stop ();
 					d->routerStorage.reset ();
 				}
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+				StopPrivsepWorkers ();
 #endif
 				break;
 			case DaemonInitPhase::DataStorage:
@@ -1283,6 +1292,29 @@ namespace util
 					}
 					i2p::data::InstallRouterPersistenceWriter (
 						[worker = d->routerStorage] (auto file, auto bytes) { return worker->Write (file, bytes); });
+					return true;
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+					using namespace i2p::privsep;
+					std::error_code ec;
+					auto root = std::filesystem::absolute (i2p::fs::GetDataDir (), ec);
+					if (ec || root.empty ()) return false;
+					std::wstring image (32768, L'\0');
+					const auto length = GetModuleFileNameW (nullptr, image.data (), static_cast<DWORD> (image.size ()));
+					if (!length || length >= image.size ()) return false;
+					image.resize (length);
+					WindowsWorkerSupervisorConfig workerConfig;
+					workerConfig.executable = std::move (image);
+					workerConfig.role = WindowsWorkerRole::Storage;
+					workerConfig.persistentWriteRoot = root.make_preferred ().native ();
+					auto worker = std::make_shared<WindowsWorkerSupervisor> ("windows-storage", std::move (workerConfig));
+					if (!worker->Start ()) return false;
+					d->windowsStorage = worker;
+					i2p::data::InstallRouterPersistenceWriter (
+						[target = std::weak_ptr (worker)] (auto file, auto bytes)
+						{
+							auto live = target.lock ();
+							return live && live->WriteRouterFile (static_cast<uint8_t> (file), bytes);
+						});
 					return true;
 #else
 					LogPrint (eLogError, "Daemon: Router storage worker unavailable on this platform");
@@ -1844,6 +1876,8 @@ namespace util
 			d->dataStorage.reset ();
 		}
 		if (d->routerStorage) d->routerStorage->Stop ();
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		StopPrivsepWorkers ();
 #endif
 		i2p::crypto::TerminateCrypto ();
 		// Keep the worker and its monitor alive while the logger drains the

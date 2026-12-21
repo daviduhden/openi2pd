@@ -146,10 +146,12 @@ enum class MessageType : uint16_t
 	NetworkExchange = 23,
 	NetworkReply = 24,
 	// Child-local append handle, volume serial and file index.
-	ConfigureWindowsLog = 25
+	ConfigureWindowsLog = 25,
+	// Fixed router file, read-only mapping and writable staging file.
+	WindowsRouterWrite = 26
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::ConfigureWindowsLog);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::WindowsRouterWrite);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -347,6 +349,8 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	// The authenticated parent duplicates a file into this process
 	// first. A numerical value on its own never transfers a handle.
 	{ MessageType::ConfigureWindowsLog, 6, MessageDirection::Request, RoleBit (EndpointRole::Log), 20,
+		DescriptorPolicy::None },
+	{ MessageType::WindowsRouterWrite, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterStorage), 31,
 		DescriptorPolicy::None },
 };
 

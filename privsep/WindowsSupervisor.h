@@ -24,6 +24,7 @@
 #include <memory>
 #include <mutex>
 #include <optional>
+#include <span>
 #include <string>
 #include <string_view>
 
@@ -116,6 +117,8 @@ enum class WindowsWorkerFailureKind : uint8_t
 	Assign,
 	/* The spawned child never authenticated the pipe. */
 	Accept,
+	/* A failed fixed-file transaction invalidates both capabilities. */
+	Storage,
 	/* The authenticated worker left. The only restartable kind. */
 	Exit,
 	/* The restart ladder is exhausted for this supervisor. */
@@ -144,6 +147,7 @@ constexpr std::string_view WindowsWorkerFailureReason (WindowsWorkerFailureKind 
 	case WindowsWorkerFailureKind::Spawn: return "worker spawn failed";
 	case WindowsWorkerFailureKind::Assign: return "worker job assignment failed";
 	case WindowsWorkerFailureKind::Accept: return "worker authentication failed";
+	case WindowsWorkerFailureKind::Storage: return "storage transaction failed";
 	case WindowsWorkerFailureKind::Exit: return "worker exited";
 	case WindowsWorkerFailureKind::Budget: return "restart budget exhausted";
 	}
@@ -390,6 +394,10 @@ public:
 	WindowsChannel * Channel () { return m_Channel ? &*m_Channel : nullptr; }
 	const WindowsChannel * Channel () const { return m_Channel ? &*m_Channel : nullptr; }
 
+	/// Serialize one fixed-file transaction with worker retirement.
+	/// Consume the input before returning, without replay or fallback.
+	bool WriteRouterFile (uint8_t id, std::span<const uint8_t> bytes) noexcept;
+
 	/// Poll the worker on the serialized logger consumer and submit
 	/// one record under a short deadline. Failed submissions count as
 	/// drops. Success acknowledges pipe delivery only.
@@ -462,6 +470,8 @@ private:
 	std::unique_ptr<WindowsChannel> m_Channel;
 	std::atomic<uint64_t> m_LogDrops { 0 };
 	WindowsHandle m_LogFile;
+	std::optional<WindowsRouterStorage> m_RouterFiles;
+	uint32_t m_NextRouterRequest = 0;
 	WindowsHandle m_StopEvent;
 	DWORD m_ProcessId = 0;
 	std::wstring m_PipeName;

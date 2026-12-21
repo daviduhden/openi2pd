@@ -141,7 +141,11 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 25);
+	assert (MAX_MESSAGE_TYPE == 26);
+	assert (AllowsOperation (EndpointRole::RouterStorage, MessageType::WindowsRouterWrite));
+	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::WindowsRouterWrite));
+	assert (!AllowsOperation (EndpointRole::TorrentStorage, MessageType::WindowsRouterWrite));
+	assert (!Encode ({ MessageType::WindowsRouterWrite, 1, std::string (32, 'x') }));
 	assert (AllowsOperation (EndpointRole::Log, MessageType::ConfigureWindowsLog));
 	assert (!AllowsOperation (EndpointRole::Core, MessageType::ConfigureWindowsLog));
 	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::ConfigureWindowsLog));

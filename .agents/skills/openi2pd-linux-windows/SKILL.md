@@ -333,8 +333,8 @@ worker exit; retain both without removing containment to change results.
 - `WindowsIsolation.cpp` is the role authority: storage/log/crypto/admin are
   low-privilege AppContainers with no `internetClient`; network has Internet
   capability and no write root; supervisor uses a restricted token. Never
-  grant Everyone/ALL APPLICATION PACKAGES; grant only the delegated root to the
-  container SID. Fail closed instead of falling back to a restricted token.
+  grant Everyone/ALL APPLICATION PACKAGES. Keep directory ACL mutation
+  outside worker launch. Fail closed when LPAC cannot start.
 - Spawn is suspended with only preopened NUL std handles in an explicit
   inheritance list, Job-List + security-capabilities attributes, Job limits
   and mitigations. Stop terminates the Job Object within a budget. A
@@ -343,6 +343,12 @@ worker exit; retain both without removing containment to change results.
   Check the file identity and link count in WindowsLogSink and require
   Ping/Pong before publishing Ready. Keep the parent handle across restarts.
   The in-process duplicate test does not validate LPAC or service startup.
+- WindowsRouterWrite has two process-local objects. Keep the staging file
+  and read-only input mapping alive through the correlated reply, revoke
+  admission on unwind and terminate the Job after ambiguous transfers.
+  Cover independent roots, lost acknowledgement and stale request rejection
+  in test-privsep-windows-ipc. The parent still creates and publishes the
+  fixed slot, so the daemon retains filesystem authority.
 
 - The Windows TUI installs a console control handler for Ctrl-C/Break, close,
   logoff and shutdown; it only sets the TUI stop flag and the normal shutdown

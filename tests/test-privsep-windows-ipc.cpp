@@ -242,10 +242,12 @@ void TestPolicyAndRoles ()
 		assert (!WindowsAllowsOperation (role, MessageType::Pong));
 	}
 
-	// Storage owns the three storage request families and nothing else.
-	assert (WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::RouterStorageRequest));
-	assert (WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::TorrentStorageRequest));
-	assert (WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::DataStorageRequest));
+	// A Windows storage worker owns only the fixed-file operation.
+	assert (WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::WindowsRouterWrite));
+	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::RouterStorageRequest));
+	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::TorrentStorageRequest));
+	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::DataStorageRequest));
+	assert (!WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::WindowsRouterWrite));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::LogRecord));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::DataStorageReply));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::RouterStorageReply));
@@ -1060,6 +1062,62 @@ void TestReconnectAfterClose ()
 }
 }
 
+static void TestRouterFileDelegation ()
+{
+	namespace fs = std::filesystem;
+	auto root = fs::temp_directory_path () / ("openi2pd-storage-" + std::to_string (GetCurrentProcessId ()));
+	const auto second = root / "second";
+	assert (fs::create_directory (root));
+	assert (fs::create_directory (second));
+	{
+		WindowsRouterStorage a, b;
+		assert (!a.Bind ((root / "..").native ()));
+		assert (a.Bind (root.native ()));
+		assert (!a.Bind (second.native ()));
+		assert (b.Bind (second.native ()));
+		uint32_t last = 0;
+		const auto serve = [&] (const Message & msg)
+		{
+			assert (msg.type == MessageType::WindowsRouterWrite);
+			assert (msg.payload.size () == 31);
+			if (!WindowsRouterStorage::Serve (msg, last)) return false;
+			assert (!WindowsRouterStorage::Serve (msg, last));
+			return true;
+		};
+		const auto read = [] (const fs::path & path)
+		{
+			std::ifstream stream (path, std::ios::binary);
+			return std::string { std::istreambuf_iterator<char> (stream), std::istreambuf_iterator<char> () };
+		};
+		const auto process = GetCurrentProcess ();
+		const uint8_t before[] { 'o', 'l', 'd' }, after[] { 'n', 'e', 'w' };
+		assert (!a.Commit (0, before, process, 1, serve));
+		assert (!a.Commit (5, before, process, 1, serve));
+		assert (!a.Commit (1, { }, process, 1, serve));
+		assert (a.Commit (1, before, process, 1, serve));
+		assert (b.Commit (1, before, process, 2, serve));
+		assert (a.Commit (1, after, process, 3, serve));
+		assert (read (root / "router.keys") == "new");
+		assert (read (second / "router.keys") == "old");
+		const auto lostReply = [&] (const Message & msg)
+		{
+			assert (serve (msg));
+			return false;
+		};
+		assert (!a.Commit (1, before, process, 4, lostReply));
+		assert (read (root / "router.keys") == "new");
+		assert (!fs::exists (root / ".openi2pd-router.keys.new"));
+		fs::create_hard_link (root / "router.keys", root / "alias");
+		assert (!a.Commit (1, before, process, 5, serve));
+		assert (read (root / "alias") == "new");
+		assert (fs::remove (root / "alias"));
+		assert (fs::remove (root / "router.keys"));
+		assert (fs::remove (second / "router.keys"));
+	}
+	assert (fs::remove (second));
+	assert (fs::remove (root));
+}
+
 static void TestLogFileDelegation ()
 {
 	namespace fs = std::filesystem;
@@ -1113,6 +1171,7 @@ static void TestLogFileDelegation ()
 int main ()
 {
 	TestLogFileDelegation ();
+	TestRouterFileDelegation ();
 	TestPolicyAndRoles ();
 	TestNonceCodec ();
 	TestWorkerHelloCodec ();

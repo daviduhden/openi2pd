@@ -16,6 +16,7 @@
 
 #include "WindowsSupervisor.h"
 #include "LogWorker.h"
+#include "Modern.h"
 
 #ifdef _WIN32
 
@@ -125,6 +126,11 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 			if (!file) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, file.error ());
 			m_LogFile = std::move (*file);
 		}
+		else if (m_Config.role == WindowsWorkerRole::Storage)
+		{
+			if (!m_RouterFiles.emplace ().Bind (m_Config.persistentWriteRoot))
+				return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, "invalid router storage directory");
+		}
 	}
 	const uint32_t generation = m_Policy.BeginGeneration ();
 	return SpawnGeneration (generation);
@@ -162,7 +168,7 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 	if (!nonce) return FailTerminal (WindowsWorkerFailureKind::Spawn, generation, nonce.error ());
 
 	auto policy = GetWindowsWorkerPolicy (m_Config.role);
-	if (m_Config.role == WindowsWorkerRole::Log) policy.persistentWriteRoot = m_Config.persistentWriteRoot;
+	policy.persistentWriteRoot = m_Config.persistentWriteRoot;
 	auto spawned = SpawnWindowsWorker (m_Config.executable, m_Config.role, pipeName, GetCurrentProcessId (),
 		CurrentProcessSessionId (), *nonce, container, policy);
 	if (!spawned)
@@ -340,6 +346,7 @@ void WindowsWorkerSupervisor::HandleWorkerExit ()
 	if (outcome.terminal)
 	{
 		m_LogFile.Reset ();
+		m_RouterFiles.reset ();
 		m_Terminal.store (true, std::memory_order_release);
 		m_Running.store (false, std::memory_order_release);
 		m_RestartPending = false;
@@ -404,6 +411,7 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::FailTerminal (
 	// handle-neutral.
 	m_Server.reset ();
 	m_LogFile.Reset ();
+	m_RouterFiles.reset ();
 	m_StopEvent.Reset ();
 	if (m_Container) m_Container.reset ();
 	m_ProcessId = 0;
@@ -497,6 +505,7 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 	}
 	m_Server.reset ();
 	m_LogFile.Reset ();
+	m_RouterFiles.reset ();
 	m_StopEvent.Reset ();
 	if (m_Container) m_Container.reset ();
 	m_PipeName.clear ();
@@ -505,6 +514,43 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 	m_PendingGeneration = 0;
 	m_Running.store (false, std::memory_order_release);
 	return clean;
+}
+
+bool WindowsWorkerSupervisor::WriteRouterFile (uint8_t id, std::span<const uint8_t> bytes) noexcept
+{
+	try
+	{
+		if (m_Config.role != WindowsWorkerRole::Storage || !PumpOnce (0)) return false;
+		std::lock_guard lock (m_LifecycleMutex);
+		if (StopRequested () || !IsRunning () || !m_RouterFiles || !m_Worker || !m_Channel
+			|| !m_Channel->IsOpen () || m_NextRouterRequest == UINT32_MAX)
+			return false;
+		// On unwind, close admission before unlocking. A duplicated
+		// child handle might already exist when allocation fails.
+		auto revoke = i2p::modern::ScopeExit (
+			[this] () noexcept { m_StopRequested.store (true, std::memory_order_release); });
+		const auto exchange = [this] (const Message & request)
+		{
+			const auto deadline = Clock::now () + std::chrono::seconds (5);
+			if (!m_Channel->SendUntil (request, deadline)) return false;
+			auto reply = m_Channel->ReceiveUntil (deadline);
+			return reply && *reply && (**reply).type == MessageType::RouterStorageReply
+				&& (**reply).requestId == request.requestId && (**reply).payload.size () == 1
+				&& (**reply).payload[0] == '\0' && Clock::now () < deadline && !StopRequested ();
+		};
+		if (m_RouterFiles->Commit (id, bytes, m_Worker->process.Native (), ++m_NextRouterRequest, exchange))
+		{
+			revoke.dismiss ();
+			return true;
+		}
+		// Kill any unconsumed duplicates before releasing admission.
+		(void)FailTerminal (WindowsWorkerFailureKind::Storage, m_Policy.Generation (), "router storage write failed");
+	}
+	catch (...)
+	{
+		try { (void)Stop (); } catch (...) { }
+	}
+	return false;
 }
 
 bool WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept

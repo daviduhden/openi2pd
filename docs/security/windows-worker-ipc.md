@@ -163,8 +163,9 @@ use a low-privilege AppContainer (no `internetClient`); network uses a
 non-low-privilege AppContainer with `internetClient` and
 `privateNetworkClientServer`; the supervisor uses the restricted token because
 it must spawn children. `CreateWindowsAppContainer` creates or derives the
-durable per-role profile (`openi2pd.<role>`) and capability SIDs; `GrantApp
-ContainerPath` grants only the delegated write root to the container SID. The
+durable per-role profile (`openi2pd.<role>`) and capability SIDs.
+Worker startup never grants persistent directory ACLs. The standalone
+`GrantAppContainerPath` helper is tested separately. The
 role table rejects any role that combines an Internet capability with a write
 root. `SpawnWindowsWorker` refuses a container role without a container, a
 container for a non-container role, or a persistent-write role without a
@@ -197,17 +198,41 @@ startup, denial outside the file, restart and stop remains pending.
 
 The AppContainer capability set is the boundary:
 
-- storage/log/crypto/admin: no `internetClient`; storage/log receive one
-  delegated write root; crypto/admin have no write root;
+- storage/log/crypto/admin: no `internetClient`; storage/log receive
+  individual file handles after authentication. Crypto/admin have no write root.
 - network: `internetClient` and `privateNetworkClientServer`, no delegated
   write root; it can still write inside its own AppContainer profile folder,
   which is a documented residual;
 - supervisor: restricted token, no container, no network/write capability.
 
-These are still role profiles for the future worker backends: the storage and
-network engines remain in the core process today. The IPC, DACL, token,
-AppContainer, Job Object and supervisor foundations are implemented; no live
-storage/network worker is wired into the daemon yet.
+### Fixed router files
+
+`privsep.routerstorage=true` requires the storage worker. The supervisor
+pins an existing local data directory on a fixed drive and all ancestors.
+Use a trusted service-owned hierarchy without reparse points, aliases
+or other writers. Existing router files must have a single link, be
+owned by the service user and have a private ACL limited to the user
+and SYSTEM. A rejected setup or write has no local write fallback.
+
+The four identifiers select `router.keys`, `router.info`, `ntcp2.keys`
+and `ssu2.keys`. The process receives only a writable staging file and
+a read-only view of the 1–32768 byte input via two noninheritable
+duplicates. It checks volume, file identity, empty size and link count,
+writes, flushes, then releases both before sending a correlated reply.
+The input mapping is wiped on return. No path or key bytes cross the pipe.
+The daemon creates the private staging file and renames it by handle
+after a successful reply within five seconds. The IPC deadline does not
+bound filesystem calls in the daemon. A failed transaction retires the
+worker and never replays automatically. If a crash leaves
+`.openi2pd-<file>.new`, stop the service and inspect the private
+staging file before removing it. Existing slots are never truncated.
+
+This is partial isolation. Creation, publication, startup reads and
+long-term keys remain in the core. Artifact storage, torrent payloads
+and network workers are not activated by this option. Different roots
+receive distinct per-operation objects without cumulative directory
+ACL grants. A common AppContainer profile is not a separate user or a
+complete security boundary between mutually hostile workers.
 
 ## Tests
 
@@ -236,7 +261,7 @@ worker. Those require a dedicated Windows host and the manual workflow.
 ## Known limitations
 
 - No current Windows compilation/CTest run exists for this change.
-- The storage and network data paths remain pending.
+- Artifact, payload and network worker backends remain pending.
 - AppContainer profiles are durable and operator-owned; the code never deletes
   one automatically.
 - The nonce travels on the worker command line, so it is not a secret from a
@@ -253,7 +278,7 @@ worker. Those require a dedicated Windows host and the manual workflow.
 - `SpawnWindowsWorker` still inherits the parent environment and current
   directory; `DETACHED_PROCESS` and NUL std handles are set, but a minimal
   environment block and explicit install-directory CWD remain pending.
-- Only the optional file logger starts a worker from the daemon.
+- The daemon starts optional file log and fixed router storage workers.
 
 ## Manual CI matrix
 

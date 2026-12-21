@@ -1255,13 +1255,19 @@ foreach(required IN ITEMS
     "ImpersonateNamedPipeClient"
     "TokenIsAppContainer"
     "PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES"
-    "GrantAppContainerPath"
+    "DuplicateHandle"
+    "WindowsRouterStorage::Serve"
+    "MessageType::WindowsRouterWrite"
     "TerminateJobObject")
   string(FIND "${windows_ipc_source}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing Windows IPC hardening: ${required}")
   endif()
 endforeach()
+string(FIND "${windows_ipc_source}" "GrantAppContainerPath" broad_grant)
+if(NOT broad_grant EQUAL -1)
+  message(FATAL_ERROR "Windows worker spawn must not grant an AppContainer the entire data directory")
+endif()
 foreach(required IN ITEMS
     "SetRole"
     "SpawnWindowsWorker"
