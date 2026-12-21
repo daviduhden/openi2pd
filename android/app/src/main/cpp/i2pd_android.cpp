@@ -48,6 +48,7 @@
 #include "NetDb.hpp"
 #include "Log.h"
 #include "TuiProtocol.h"
+#include "OperationalMetrics.h"
 #include "TuiServerCommon.h"
 #include "Torrents.h"
 #include "TorrentsControl.h"
@@ -797,6 +798,8 @@ std::string BuildStatusSnapshot ()
 	AppendField (out, "transit", std::to_string (tunnels.CountTransitTunnels ()));
 	AppendField (out, "reseeding", netdb.IsReseeding () ? "1" : "0");
 	AppendField (out, "inRate", std::to_string (transports.GetInBandwidth ()));
+	i2p::util::OperationalMetrics::Read ().Publish (
+		[&out] (const auto & key, const auto & value) { AppendField (out, key.c_str (), value); });
 	const auto pages = transports.GetHistory ().Snapshot ();
 	AppendField (out, "rateGeneration", std::to_string (pages.front ().generation));
 	for (size_t i = 0; i < pages.size (); ++i)

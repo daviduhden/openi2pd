@@ -1758,6 +1758,7 @@ private:
 	std::string m_DaemonLogLevel = "info";
 	std::deque<uint32_t> m_InHistory;
 	unsigned int m_RatePeriod = 0;
+	bool m_ShowQueues = false;
 	std::deque<uint32_t> m_OutHistory;
 	int m_Scroll = 0;
 	int m_HelpScroll = 0;
@@ -4290,6 +4291,37 @@ void App::DrawStatus (int top, int height, int width)
 	// the fixed rows; the bandwidth history is only drawn on the first
 	// page so a scrolled view never hides a status field behind it.
 	const int scroll = std::clamp (m_Scroll, 0, 25);
+	if (m_ShowQueues)
+	{
+		constexpr std::array titles {
+			"Queue stalled",
+			"Depth / limit / peak / rejected / age / wait / idle (ms) / drained",
+			"Sessions / limit / refused",
+			"Builds / limit / lag (ms) / deferred / diversity refusals",
+			"Bootstrap phase / auto floodfill",
+			"Auth / TLS / valid certificate / auth failures",
+			"Datagram / RAW (B) / rejected options",
+		};
+		constexpr std::array names { "netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel",
+			"netDb", "SAM", "I2CP", "SAM" };
+		constexpr std::array indices { 1, 1, 1, 1, 2, 3, 4, 5, 5, 6 };
+		const auto stalled = ToU64 (Field ("queue.stalled"));
+		int line = 0;
+		auto put = [&] (const std::string & text)
+		{
+			if (line++ >= std::min (scroll, 15) && row < top + height) PutLine (row++, text, width);
+		};
+		for (size_t i = 0; i < names.size (); ++i)
+		{
+			if (!i || indices[i] != indices[i - 1])
+				put (" " + std::string (i2p::i18n::tr (titles[indices[i]])));
+			const auto & fields = Field (i < 4 ? "queue." + std::to_string (i) : "metric." + std::to_string (i - 4));
+			std::string text = "  " + std::string (names[i]) + "  " + (fields.empty () ? "-" : fields);
+			if (i < 4 && (stalled & (1U << i))) text += " " + std::string (i2p::i18n::tr (titles[0]));
+			put (text);
+		}
+		return;
+	}
 	if (m_RatePeriod) DrawRateHistory (row, top, height, width);
 	int lineIndex = 0;
 	auto show = [&] (std::string_view label, std::string_view value)
@@ -6006,6 +6038,7 @@ void App::HandleKey (int key)
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
 		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 4; return;
+		case 'J': m_ShowQueues = !m_ShowQueues; m_Scroll = 0; return;
 		case 's': BeginShutdownPrompt (false); return;
 		case 'S': BeginShutdownPrompt (true); return;
 		case 'b':

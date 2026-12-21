@@ -584,4 +584,11 @@ Defines native Android application resources.
     <string name="router_error_descriptors">Нет доступных файловых дескрипторов</string>
     <string name="statistics_change_period">Изменить интервал графика</string>
     <string name="statistics_period">16 отсчётов по %1$d с</string>
+    <string name="router_metric_0">Очередь остановилась</string>
+    <string name="router_metric_1">Размер / лимит / пик / отказы / возраст / ожидание / простой (мс) / извлечено</string>
+    <string name="router_metric_2">Сеансы / лимит / отказы</string>
+    <string name="router_metric_3">Построения / лимит / задержка (мс) / отложено / отказы по разнообразию</string>
+    <string name="router_metric_4">Этап запуска / автоматический floodfill</string>
+    <string name="router_metric_5">Вход / TLS / действующий сертификат / ошибки входа</string>
+    <string name="router_metric_6">Datagram / RAW (Б) / отклонённые параметры</string>
 </resources>

@@ -67,6 +67,7 @@ public class StatisticsFragment extends Fragment {
     private long lastSampleUptime = -1L;
     private int period;
     private TextView window;
+    private TextView metrics;
 
     @Nullable
     @Override
@@ -82,6 +83,7 @@ public class StatisticsFragment extends Fragment {
 
         trafficChart = view.findViewById(R.id.traffic_chart);
         window = view.findViewById(R.id.rate_window);
+        metrics = view.findViewById(R.id.operational_metrics);
         TextView selector = view.findViewById(R.id.rate_period);
         selector.setText(R.string.statistics_change_period);
         selector.setOnClickListener(ignored -> {
@@ -125,6 +127,19 @@ public class StatisticsFragment extends Fragment {
      */
     private void render(@Nullable RouterSnapshot snapshot) {
         boolean hasData = UiFormat.hasLiveMetrics(snapshot);
+        StringBuilder rows = new StringBuilder();
+        if (hasData && snapshot.metrics().size() == 10) {
+            String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb",
+                    "SAM", "I2CP", "SAM"};
+            int[] labels = {R.string.router_metric_1, 0, 0, 0, R.string.router_metric_2,
+                    R.string.router_metric_3, R.string.router_metric_4, R.string.router_metric_5,
+                    0, R.string.router_metric_6};
+            for (int i = 0; i < names.length; ++i) {
+                if (labels[i] != 0) rows.append(getString(labels[i])).append('\n');
+                rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');
+            }
+        }
+        UiFormat.setTextIfChanged(metrics, rows.toString());
         String download = hasData ? UiFormat.rate(requireContext(), snapshot.inRate15())
                                   : getString(R.string.value_unknown);
         String upload = hasData ? UiFormat.rate(requireContext(), snapshot.outRate15())

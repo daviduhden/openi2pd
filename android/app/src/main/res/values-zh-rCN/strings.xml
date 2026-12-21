@@ -572,4 +572,11 @@ Defines native Android application resources.
     <string name="router_error_descriptors">没有可用的文件描述符</string>
     <string name="statistics_change_period">更改图表间隔</string>
     <string name="statistics_period">16 个样本，每个 %1$d 秒</string>
+    <string name="router_metric_0">队列停滞</string>
+    <string name="router_metric_1">深度 / 限额 / 峰值 / 拒绝 / 队龄 / 等待 / 空闲（毫秒）/ 出队</string>
+    <string name="router_metric_2">会话 / 限额 / 拒绝</string>
+    <string name="router_metric_3">构建 / 限额 / 延迟（毫秒）/ 推迟 / 多样性拒绝</string>
+    <string name="router_metric_4">启动阶段 / 自动 floodfill</string>
+    <string name="router_metric_5">认证 / TLS / 有效证书 / 认证失败</string>
+    <string name="router_metric_6">Datagram / RAW（字节）/ 被拒选项</string>
 </resources>

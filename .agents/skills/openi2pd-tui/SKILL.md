@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+- Status J and Android consume OperationalMetrics. Keep queue order
+  and bit positions synchronized. Missing rows mean unavailable.
+  Stalled requires both age and lack of progress while nonempty.
+
 Bind transfer confirmations to the selected hash and the detail policy
 revision. Keep that revision independent of file and list pagination and
 display pending or failed settings writes alongside the applied values.

@@ -580,4 +580,11 @@ Defines native Android application resources.
     <string name="router_error_descriptors">No hay descriptores de archivo disponibles</string>
     <string name="statistics_change_period">Cambiar intervalo de la gráfica</string>
     <string name="statistics_period">16 muestras de %1$d s</string>
+    <string name="router_metric_0">Cola bloqueada</string>
+    <string name="router_metric_1">Uso / límite / máximo / rechazos / edad / espera / inactividad (ms) / retirados</string>
+    <string name="router_metric_2">Sesiones / límite / rechazos</string>
+    <string name="router_metric_3">Construcciones / límite / retraso (ms) / pendientes / rechazos por diversidad</string>
+    <string name="router_metric_4">Fase de arranque / floodfill automático</string>
+    <string name="router_metric_5">Autenticación / TLS / certificado válido / fallos de autenticación</string>
+    <string name="router_metric_6">Datagram / RAW (B) / opciones rechazadas</string>
 </resources>

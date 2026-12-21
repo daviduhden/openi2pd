@@ -126,6 +126,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Display only bounded decimal groups from the native operational
+  snapshot. Discard unknown queue bits and never substitute raw
+  diagnostics for an absent counter.
+
 For transfer settings, retain the original detail ID, hash, dialog owner
 and revision through confirmation. Keep uploaded history as validated
 unsigned decimal text so a saturated native counter stays readable.

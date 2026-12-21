@@ -31,6 +31,15 @@ public class RouterStatusParserTest {
     }
 
     @Test
+    public void limitsOperationalSnapshot() {
+        RouterSnapshot status = parse("queue.stalled=5\nqueue.0=1/10/4\nmetric.1=untrusted");
+        assertEquals(5, status.stalled());
+        assertEquals("1/10/4", status.metrics().get(0));
+        assertEquals("-", status.metrics().get(5));
+        assertEquals(0, parse("queue.stalled=16").stalled());
+    }
+
+    @Test
     public void preservesMissingRateWindows() {
         String row = "-,0,1,2,3,4,5,6,7,8,9,10,11,12,13,14";
         RouterSnapshot snapshot = parse("rates1=" + row + "|" + row + "|" + row);

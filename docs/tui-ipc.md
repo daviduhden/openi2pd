@@ -415,6 +415,17 @@ code, but its ACLs and cross-user rejection are pending runtime validation.
   `v`. All eleven views are reachable by cycling with `Tab` or the arrow keys.
   Narrow terminals show the active view in the header instead of truncated tab
   labels.
+- Status G cycles the live chart and 60, 300 and 3600 second windows.
+  Status J toggles operational counters. Queue rows 0 through 3 are
+  netDb, tunnel messages, transit builds and logging. Each reports
+  depth, capacity, high water mark, rejections, oldest age, previous
+  batch wait, time without progress (milliseconds) and dequeued count.
+  The stalled bit needs ten seconds of age and no dequeue for ten
+  seconds. A missing row indicates contention. Counters do not include
+  work already handed to a consumer. This does not detect every hang.
+  Bootstrap phases 0 through 5 mean idle, loading, fetching, ready,
+  degraded and stopped. Boolean fields use 1 for true. An absent
+  listener has no row. TLS validity applies only when TLS is enabled.
 - Status: Up/Down/PgUp/PgDn scroll the fixed fields; Home/End jump to the
   first/last field. `t` opens a typed confirmation and toggles transit acceptance;
   `e` confirms a NetDb reseed, `H` reloads tunnels, `s`/`S` begin graceful or

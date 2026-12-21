@@ -1,0 +1,93 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ *
+ * Closed, non-identifying metrics shared by the local status adapters.
+ */
+#ifndef OPENI2PD_OPERATIONAL_METRICS_H
+#define OPENI2PD_OPERATIONAL_METRICS_H
+
+#include <array>
+#include <cstdint>
+#include <optional>
+#include <string>
+#include "ClientContext.h"
+#include "Datagram.h"
+#include "I2CP.h"
+#include "Log.h"
+#include "NetDb.hpp"
+#include "NTCP2.h"
+#include "SAM.h"
+#include "Transports.h"
+#include "Tunnel.h"
+#include "TunnelPool.h"
+
+namespace i2p::util
+{
+	/// Wire order is stable. No dynamic labels or peer operands.
+	struct OperationalMetrics
+	{
+		static constexpr std::array names { "netDb", "tunnels", "build", "log" };
+		std::array<std::optional<QueueHealth>, 4> queues;
+		std::array<std::string, 6> counters;
+
+		/// Scalar groups use a fixed number of decimal fields.
+		template <typename... Values> static std::string Row (Values... values)
+		{
+			std::string result;
+			((result += (result.empty () ? "" : "/") + std::to_string (values)), ...);
+			return result;
+		}
+
+		/// Take only during an admitted daemon status request.
+		/// Every local lock is released before encoding a snapshot.
+		static OperationalMetrics Read ()
+		{
+			const auto & tunnels = i2p::tunnel::tunnels;
+			const auto & db = i2p::data::netdb;
+			OperationalMetrics data {};
+			data.queues = { db.GetQueueHealth (), tunnels.GetQueueHealth (),
+				tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
+			if (auto server = i2p::transport::transports.GetNTCP2Server ())
+			{
+				const auto usage = server->GetSessionUsage ();
+				data.counters[0] = Row (usage.occupied, usage.limit, usage.refused);
+			}
+			const auto builds = tunnels.GetBuildStatus ();
+			const auto pool = tunnels.GetExploratoryPool ();
+			data.counters[1] = Row (builds.pending, builds.limit, builds.lagMs, builds.deferred,
+				pool ? pool->GetDiversityRejections () : 0);
+			data.counters[2] = Row (static_cast<unsigned> (db.GetBootstrapPhase ()), db.IsAutomaticFloodfill ());
+			auto access = [] (const auto * service)
+			{
+				if (!service) return std::string {};
+				return Row (service->RequiresAuthentication (), service->RequiresTLS (),
+					service->IsCertificateCurrent (), service->GetAuthenticationFailures ());
+			};
+			data.counters[3] = access (i2p::client::context.GetSAMBridge ());
+			data.counters[4] = access (i2p::client::context.GetI2CPServer ());
+			data.counters[5] = Row (i2p::client::SAM_DATAGRAM_SEND_MAX_SIZE,
+				i2p::client::SAM_RAW_SEND_MAX_SIZE, i2p::datagram::GetDatagramOptionRejections ());
+			return data;
+		}
+
+		/// Emit one bounded row per queue. Missing rows indicate
+		/// contention and must never be shown as idle or stalled.
+		template <typename Sink> void Publish (Sink sink) const
+		{
+			unsigned stalled = 0;
+			for (size_t i = 0; i < queues.size (); ++i)
+			{
+				if (!queues[i]) continue;
+				const auto & q = *queues[i];
+				if (q.stalled ()) stalled |= 1U << i;
+				sink ("queue." + std::to_string (i), Row (q.depth, q.limit, q.peak, q.rejected,
+					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
+			}
+			sink ("queue.stalled", std::to_string (stalled));
+			for (size_t i = 0; i < counters.size (); ++i)
+				if (!counters[i].empty ()) sink ("metric." + std::to_string (i), counters[i]);
+		}
+	};
+}
+#endif

@@ -45,7 +45,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         boolean reseeding, boolean ntcp2, boolean ssu2, long inRate, long outRate, long inRate15,
         long outRate15, long totalReceived, long totalSent, long totalTransit,
         List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
-        String errorText, String startResult, List<String> ratePages) {
+        String errorText, String startResult, List<String> ratePages, List<String> metrics, int stalled) {
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
         String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
@@ -57,7 +57,8 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         this(state, nativeStarted, online, routerStatus, routerStatusCode, routerError, uptimeSeconds,
                 peers, routers, inboundTunnels, outboundTunnels, transitTunnels, reseeding, ntcp2, ssu2,
                 inRate, outRate, inRate15, outRate15, totalReceived, totalSent, totalTransit, addresses,
-                services, graceRemainingMillis, errorText, startResult, Collections.emptyList());
+                services, graceRemainingMillis, errorText, startResult, Collections.emptyList(),
+                Collections.emptyList(), 0);
     }
 
     /** Return a fixed page with negative markers for absent samples. */
@@ -83,6 +84,9 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     }
 
     public RouterSnapshot {
+        metrics = metrics == null || metrics.size() != 10 ? Collections.emptyList()
+                : Collections.unmodifiableList(new ArrayList<>(metrics));
+        if (stalled < 0 || stalled > 15) stalled = 0;
         ratePages = ratePages == null || ratePages.size() != 3 ? Collections.emptyList()
                 : Collections.unmodifiableList(new ArrayList<>(ratePages));
         state = state == null ? DaemonWrapper.State.uninitialized : state;

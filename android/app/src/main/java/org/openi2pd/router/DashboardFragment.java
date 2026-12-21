@@ -206,6 +206,13 @@ public class DashboardFragment extends Fragment {
         statusTitle.setTextColor(ContextCompat.getColor(context, UiFormat.stateColorRes(state)));
         UiFormat.setTextIfChanged(statusSubtitle, UiFormat.statusSubtitle(context, snapshot));
         String detail = UiFormat.routerDetail(requireContext(), snapshot);
+        if (UiFormat.hasLiveMetrics(snapshot) && snapshot.stalled() != 0) {
+            String[] queues = {"netDb", "Tunnel", "Build", "Log"};
+            StringBuilder warning = new StringBuilder(getString(R.string.router_metric_0));
+            for (int i = 0; i < queues.length; ++i)
+                if ((snapshot.stalled() & (1 << i)) != 0) warning.append(' ').append(queues[i]);
+            detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
+        }
         statusDetail.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
         if (!detail.isEmpty())
             UiFormat.setTextIfChanged(statusDetail, detail);

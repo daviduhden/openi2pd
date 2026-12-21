@@ -109,12 +109,17 @@ final class RouterStatusParser {
         appendAddresses(values.get("ipv4"), addresses);
         appendAddresses(values.get("ipv6"), addresses);
 
+        List<String> metrics = new ArrayList<>(10);
+        for (int i = 0; i < 10; ++i) {
+            String row = values.get(i < 4 ? "queue." + i : "metric." + (i - 4));
+            metrics.add(row != null && row.length() <= 168 && row.matches("[0-9/]+") ? row : "-");
+        }
         return new RouterSnapshot(safeState, started, online, status, statusCode, routerError,
                 uptime, peers, routers, inbound, outbound, transit, reseeding, ntcp2, ssu2, inRate,
                 outRate, inRate15, outRate15, totalIn, totalOut, totalTransit, addresses,
                 services == null ? ServiceStates.NONE : services, graceRemainingMillis, errorText,
                 startResult, java.util.Arrays.asList(values.get("rates1"), values.get("rates2"),
-                        values.get("rates3")));
+                        values.get("rates3")), metrics, intValue(values.get("queue.stalled"), 0, false));
     }
 
     /*

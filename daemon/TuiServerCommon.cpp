@@ -48,6 +48,7 @@
 #include "Tunnel.h"
 #include "UDPTunnel.h"
 #include "TuiProtocol.h"
+#include "OperationalMetrics.h"
 #include "version.h"
 
 namespace i2p
@@ -287,6 +288,8 @@ namespace tui
 			AppendField (payload, "bandwidth.in15", transports.GetInBandwidth15s ());
 			AppendField (payload, "bandwidth.out15", transports.GetOutBandwidth15s ());
 			AppendField (payload, "traffic.received", transports.GetTotalReceivedBytes ());
+			i2p::util::OperationalMetrics::Read ().Publish (
+				[&payload] (const auto & key, const auto & value) { AppendField (payload, key, value); });
 			const auto pages = transports.GetHistory ().Snapshot ();
 			AppendField (payload, "rates.generation", pages.front ().generation);
 			for (size_t i = 0; i < pages.size (); ++i)
