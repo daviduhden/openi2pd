@@ -760,6 +760,7 @@ Defines native Android application resources.
     <string name="diversity_notice">Ограниченная выборка указывает на возможное снижение разнообразия узлов.</string>
     <string name="router_events">События маршрутизатора</string>
     <string name="event_clear">Очистить список событий</string>
+    <string name="event_loss">Потеряно событий (%1$d)</string>
     <string name="peer_test_v4">Проверить доступность IPv4</string>
     <string name="peer_test_v6">Проверить доступность IPv6</string>
     <string name="peer_scheduled">Проверка запланирована</string>

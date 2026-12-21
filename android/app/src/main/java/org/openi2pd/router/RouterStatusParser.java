@@ -127,6 +127,14 @@ final class RouterStatusParser {
 
     /** Decode a complete native event snapshot, rejecting gaps and arbitrary labels. */
     static List<LogEntry> parseEvents(String text) {
+        return parseEvents(text, 0, "");
+    }
+
+    /** Validate the entire ring before exposing any filtered rows. */
+    static List<LogEntry> parseEvents(String text, long floor, String filter) {
+        String[] criteria = filter.split("@", 2);
+        long since = criteria.length == 2 ? longValue(criteria[1], -1) : 0;
+        if (since < 0) return java.util.Collections.emptyList();
         if (text == null || text.isEmpty() || text.length() > 3072) return java.util.Collections.emptyList();
         String[] rows = text.split(",", 33);
         if (rows.length > 32) return java.util.Collections.emptyList();
@@ -139,9 +147,12 @@ final class RouterStatusParser {
             String[] parts = row.split("/", 6);
             long id = longValue(parts[0], 0);
             if (id <= 0 || (last != 0 && id != last + 1)) return java.util.Collections.emptyList();
-            result.add(new LogEntry(id, longValue(parts[2], 0), "info",
-                    "#" + id + " G" + parts[1] + " " + parts[3] + " " + parts[4] + " → " + parts[5]));
             last = id;
+            long observed = longValue(parts[2], 0);
+            if (id <= floor || observed < since
+                    || (!criteria[0].isEmpty() && !parts[3].equalsIgnoreCase(criteria[0]))) continue;
+            result.add(new LogEntry(id, observed, "info",
+                    "#" + id + " G" + parts[1] + " " + parts[3] + " " + parts[4] + " → " + parts[5]));
         }
         return result;
     }

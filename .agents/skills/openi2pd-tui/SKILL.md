@@ -422,3 +422,7 @@ For address searches invalidate the revision on every index or origin
 mutation, including resolver insertions and subscription updates.
 An empty filtered page can have a continuation. A missing origin is
 unknown and cannot serve as evidence of manual ownership or trust.
+
+For router events, filter by observed Unix time but advance clear
+cursors by sequence. Test backward clock steps, ring eviction and
+generation changes. Android must validate even filtered-out rows.

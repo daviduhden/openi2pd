@@ -86,6 +86,9 @@ public class LogsFragment extends Fragment {
     private final List<LogEntry> allLogs = new ArrayList<>();
     private final List<LogEntry> events = new ArrayList<>();
     private long eventFloor;
+    private long eventLost;
+    private String eventData = "";
+    private String eventGeneration = "";
 
     private List<LogEntry> selectedRows() {
         return filterId == R.id.filter_events ? events : allLogs;
@@ -176,6 +179,7 @@ public class LogsFragment extends Fragment {
         clearLogs.setOnClickListener(ignored -> {
             if (filterId == R.id.filter_events) {
                 if (!events.isEmpty()) eventFloor = events.get(events.size() - 1).sequence();
+                eventLost = 0;
                 events.clear();
                 applyFilters(false);
                 return;
@@ -195,8 +199,17 @@ public class LogsFragment extends Fragment {
         });
 
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), snapshot -> {
-            List<LogEntry> rows = RouterStatusParser.parseEvents(snapshot == null ? "" : snapshot.events());
-            if (!rows.isEmpty() && rows.get(rows.size() - 1).sequence() < eventFloor) eventFloor = 0;
+            eventData = snapshot == null ? "" : snapshot.events();
+            List<LogEntry> rows = RouterStatusParser.parseEvents(eventData);
+            eventLost = 0;
+            if (!rows.isEmpty()) {
+                String generation = eventData.substring(eventData.lastIndexOf(',') + 1).split("/", 3)[1];
+                if (!generation.equals(eventGeneration) || rows.get(rows.size() - 1).sequence() < eventFloor) {
+                    eventFloor = 0;
+                    eventGeneration = generation;
+                }
+                eventLost = Math.max(0L, rows.get(0).sequence() - 1 - eventFloor);
+            }
             events.clear();
             for (LogEntry row : rows) {
                 if (row.sequence() > eventFloor) events.add(row);
@@ -252,7 +265,9 @@ public class LogsFragment extends Fragment {
         boolean wasAtBottom = isAtBottom();
         List<LogEntry> filtered = new ArrayList<>();
         String normalizedQuery = query.toLowerCase(Locale.ROOT);
-        for (LogEntry entry : selectedRows()) {
+        if (filterId == R.id.filter_events && normalizedQuery.contains("@")) {
+            filtered.addAll(RouterStatusParser.parseEvents(eventData, eventFloor, normalizedQuery));
+        } else for (LogEntry entry : selectedRows()) {
             if ((filterId == R.id.filter_events || matchesLevel(entry)) && matchesQuery(entry, normalizedQuery)) {
                 filtered.add(entry);
             }
@@ -343,7 +358,9 @@ public class LogsFragment extends Fragment {
         }
         summary.setVisibility(View.VISIBLE);
         UiFormat.setTextIfChanged(summary,
-                getResources().getQuantityString(R.plurals.logs_summary, shown, shown, retained));
+                getResources().getQuantityString(R.plurals.logs_summary, shown, shown, retained)
+                        + (filterId == R.id.filter_events && eventLost > 0
+                                ? " · " + getString(R.string.event_loss, eventLost) : ""));
     }
 
     private void updateClearButton() {

@@ -55,6 +55,10 @@ public class RouterStatusParserTest {
         assertEquals(2, RouterStatusParser.parseEvents(parse("events=" + events).events()).size());
         assertEquals(0, RouterStatusParser.parseEvents(events.replace("START", "other")).size());
         assertEquals(0, RouterStatusParser.parseEvents(events.replace("10/", "11/")).size());
+        assertEquals(9L, RouterStatusParser.parseEvents(events, 0, "ipv4@17").get(0).sequence());
+        assertEquals(0, RouterStatusParser.parseEvents(events, 9, "@16").size());
+        assertEquals(0, RouterStatusParser.parseEvents(events, 0, "start@bad").size());
+        assertEquals(0, RouterStatusParser.parseEvents(events.replace("10/", "11/"), 0, "ipv4@0").size());
         assertEquals(0, parse("memory.pressure=4").memoryPressure());
     }
 

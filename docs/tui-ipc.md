@@ -930,3 +930,14 @@ takes precedence. Each new use checks today's store hash. Expiration
 and revocation prevent new admissions. Active decryptions and cached
 results may survive revocation. Shutdown clears the ring. Restart
 does not read the file automatically.
+
+## Event history filters
+
+In the event view, search for `IPv4@1735689600` to select IPv4 changes
+observed at or after that Unix second. Use `@1735689600` for all kinds
+or `online@0` for every retained ONLINE transition. Android accepts
+the same syntax. Ordinary text searches are unchanged. The TUI minus
+count and Android history loss count indicate records overwritten
+since the last local clear, before filtering. The daemon keeps 32
+records in memory. A new start generation resets the local clear
+cursor. The generation is process-local.

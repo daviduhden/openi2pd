@@ -1828,6 +1828,7 @@ private:
 	std::deque<LogRow> m_Logs;
 	bool m_ShowEvents = false;
 	uint64_t m_EventFloor = 0;
+	uint64_t m_EventGeneration = 0;
 	std::string m_LogFilter;
 	std::string m_WindowPreview;
 	uint64_t m_LastLogSequence = 0;
@@ -5893,18 +5894,32 @@ void App::DrawLogs (int top, int height, int width)
 	if (m_ShowEvents)
 	{
 		const auto cursor = ToU64 (Field ("events.cursor"));
-		if (cursor < m_EventFloor) m_EventFloor = 0;
+		const auto generation = ToU64 (Field ("events.generation"));
+		if (cursor < m_EventFloor || generation != m_EventGeneration) m_EventFloor = 0;
+		m_EventGeneration = generation;
+		const auto lost = ToU64 (Field ("events.lost"));
 		std::vector<std::string> lines;
 		const auto filter = ToLowerAscii (m_LogFilter);
+		const auto at = filter.find ('@');
 		for (const auto entry : Split (Field ("events"), ','))
 		{
 			if (ToU64 (entry.substr (0, entry.find ('/'))) <= m_EventFloor) continue;
+			if (at != std::string::npos)
+			{
+				const auto fields = Split (entry, '/');
+				if (fields.size () != 6 ||
+					(at && ToLowerAscii (std::string (fields[3])) != filter.substr (0, at)) ||
+					ToU64 (fields[2]) < ToU64 (filter.substr (at + 1), UINT64_MAX)) continue;
+				lines.push_back (SanitizeText (entry));
+				continue;
+			}
 			auto line = SanitizeText (entry);
 			if (filter.empty () || ToLowerAscii (line).find (filter) != std::string::npos)
 				lines.push_back (std::move (line));
 		}
 		PutLine (top, std::string (i2p::i18n::tr ("Router events")) + " #" + std::to_string (cursor)
-			+ " (-" + Field ("events.lost") + ")  e / x", width);
+			+ " (-" + std::to_string (lost > m_EventFloor ? lost - m_EventFloor : 0)
+			+ ")  e / x", width);
 		const int maximum = std::max (0, static_cast<int> (lines.size ()) - height + 1);
 		m_Scroll = std::clamp (m_Scroll, 0, maximum);
 		for (int i = 0; i + 1 < height && i + m_Scroll < static_cast<int> (lines.size ()); ++i)
