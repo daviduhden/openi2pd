@@ -98,6 +98,12 @@ for local and delegated keys. A previous successful signature cannot
 authorize a new snapshot. Test rejection before writer admission and
 check storage completion independently.
 
+Check ReadRouterKeyFile and RouterContext::Load together. Only a
+missing identity with no remaining descriptor or transport keys can
+enter fresh generation. Test short and trailing data, links, provider
+failure and inconsistent public halves before allowing legacy migration.
+The delegated signer must keep its own restricted provisioning path.
+
 Local family publication requires a freshly loaded, unique current
 self-signed P-256 certificate, exact subject and issuer and a matching
 installed key. Unknown remote families are tolerated by VerifyFamily,

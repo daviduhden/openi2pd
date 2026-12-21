@@ -20,6 +20,7 @@
 #include <cstring>
 #include <fstream>
 #include <mutex>
+#include <stdexcept>
 #include <system_error>
 #include <sys/stat.h>
 
@@ -47,6 +48,59 @@ namespace i2p
 namespace fs
 {
 	static std::mutex g_AtomicWriteMutex;
+
+	size_t ReadRouterKeyFile (const fs_lib::path & path, std::span<uint8_t> buffer)
+	{
+		// Treat only a missing leaf as first startup. A permissions
+		// or device error must not trigger replacement of an identity.
+		if (buffer.empty () || buffer.size () > 65536)
+			throw std::invalid_argument ("Router: invalid key capacity");
+#ifdef _WIN32
+		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (handle == INVALID_HANDLE_VALUE)
+		{
+			if (GetLastError () == ERROR_FILE_NOT_FOUND) return 0;
+			throw std::runtime_error ("Router: cannot open key file");
+		}
+		auto closeFile = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });
+		BY_HANDLE_FILE_INFORMATION info {};
+		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
+			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
+			|| info.nFileSizeLow > buffer.size ())
+			throw std::runtime_error ("Router: unsafe key file");
+		DWORD received = 0;
+		if (!ReadFile (handle, buffer.data (), info.nFileSizeLow, &received, nullptr)
+			|| received != info.nFileSizeLow)
+			throw std::runtime_error ("Router: incomplete key file");
+		return received;
+#else
+		const int fd = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+		if (fd < 0)
+		{
+			if (errno == ENOENT) return 0;
+			throw std::runtime_error ("Router: cannot open key file");
+		}
+		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
+		struct stat info {};
+		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
+			|| info.st_size <= 0 || static_cast<uintmax_t> (info.st_size) > buffer.size ())
+			throw std::runtime_error ("Router: unsafe key file");
+		const auto size = static_cast<size_t> (info.st_size);
+		size_t offset = 0;
+		while (offset < size)
+		{
+			const auto count = read (fd, buffer.data () + offset, size - offset);
+			if (count < 0 && errno == EINTR) continue;
+			if (count <= 0) throw std::runtime_error ("Router: incomplete key file");
+			offset += static_cast<size_t> (count);
+		}
+		if (fstat (fd, &info) || info.st_nlink != 1 || info.st_size != static_cast<off_t> (size))
+			throw std::runtime_error ("Router: key file changed during startup");
+		return size;
+#endif
+	}
 
 #ifdef _WIN32
 	bool BuildPrivateFileSecurity (PSECURITY_DESCRIPTOR & descriptor)

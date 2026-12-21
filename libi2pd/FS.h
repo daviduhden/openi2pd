@@ -30,6 +30,12 @@ namespace fs
 {
 	extern std::string dirSep;
 
+	/// Read a single-link regular file in a trusted, exclusive data
+	/// directory. Zero means absent. Unsafe paths, empty files, I/O
+	/// errors and sizes outside the caller's 1..65536 byte capacity
+	/// throw. The caller must cleanse the buffer even after failure.
+	size_t ReadRouterKeyFile (const std::filesystem::path & path, std::span<uint8_t> buffer);
+
 	/*
 	 * @brief Class to work with NetDb & Router profiles
 	 *

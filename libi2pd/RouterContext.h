@@ -295,6 +295,7 @@ private:
 	void NewSSU2Keys ();
 	void UpdateNTCP2Keys ();
 	void UpdateSSU2Keys ();
+	// False permits first startup. Invalid existing keys throw.
 	bool Load ();
 	void SaveKeys ();
 	uint16_t SelectRandomPort () const;
