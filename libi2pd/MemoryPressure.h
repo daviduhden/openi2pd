@@ -46,6 +46,14 @@ public:
 	/// Return the current aggregate level without blocking.
 	Level Current () const noexcept { return m_Level.load (); }
 
+	/// Apply the same hysteresis to reconstructible free lists.
+	/// Active objects and pending operations keep their ownership.
+	size_t Retention (size_t capacity) const noexcept
+	{
+		const auto level = Current ();
+		return level == Normal ? capacity : level == Elevated ? capacity / 4 : 0;
+	}
+
 	/// Classify a queue bounded by the local service.
 	static constexpr Level Occupancy (size_t depth, size_t limit) noexcept
 	{

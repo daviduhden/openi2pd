@@ -9,6 +9,7 @@
  *
  */
 
+#include <array>
 #include <atomic>
 #include <thread>
 #include <cassert>
@@ -21,10 +22,51 @@
 #include "daemon/DaemonInit.h"
 #include "daemon/ProgressMonitor.h"
 #include "MemoryPressure.h"
+#include "util.h"
 #include "SupervisedRestart.h"
 
 using i2p::util::DaemonInitPhase;
 using i2p::util::DaemonInitTransaction;
+
+static void CheckPressureCache ()
+{
+	using namespace i2p::util;
+	struct alignas (64) Cell
+	{
+		explicit Cell (bool fail = false)
+		{
+			if (fail) throw std::runtime_error ("pool fault");
+		}
+		uint64_t marker = 17;
+	};
+	struct Cache : MemoryPool<Cell>
+	{
+		size_t Count () const { return m_Size; }
+	};
+	Cache cache;
+	auto & state = RouterMemoryPressure ();
+	state.Reset ();
+	auto active = cache.AcquireUnique ();
+	std::array<Cell *, 70> freeList {};
+	for (auto & slot : freeList) slot = cache.Acquire ();
+	for (auto slot : freeList) cache.Release (slot);
+	assert (cache.Count () == freeList.size ());
+	state.Observe (MemoryPressure::Elevated, true);
+	cache.Release (cache.Acquire ());
+	assert (!cache.Count () && active->marker == 17);
+	cache.Release (cache.Acquire ());
+	assert (cache.Count () == 1);
+	state.Observe (MemoryPressure::Critical, true);
+	cache.Release (cache.Acquire ());
+	assert (!cache.Count () && active->marker == 17);
+	state.Reset ();
+	MemoryPoolMt<Cell> shared;
+	shared.ReleaseMt (shared.AcquireMt ());
+	bool threw = false;
+	try { shared.ReleaseMt (shared.AcquireMt (true)); }
+	catch (const std::runtime_error &) { threw = true; }
+	assert (threw && shared.AcquireSharedMt ()->marker == 17);
+}
 
 static void CheckMemoryPressure ()
 {
@@ -115,6 +157,7 @@ int main ()
 {
 	CheckRestart ();
 	CheckMemoryPressure ();
+	CheckPressureCache ();
 	using Probe = i2p::util::ProgressProbe;
 	Probe observed;
 	std::vector<std::function<void ()>> pending;

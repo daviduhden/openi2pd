@@ -34,6 +34,7 @@
 #include <string_view>
 #include <boost/asio.hpp>
 #include "AddressFormat.h"
+#include "MemoryPressure.h"
 
 namespace i2p
 {
@@ -42,9 +43,6 @@ namespace util
 
 	template <class T> class MemoryPool
 	{
-		// BOOST_STATIC_ASSERT_MSG(sizeof(T) >= sizeof(void*), "size cannot be
-		// less that general pointer size");
-
 	public:
 		MemoryPool ()
 			: m_Head (nullptr)
@@ -52,44 +50,21 @@ namespace util
 		{
 		}
 		~MemoryPool () { CleanUp (); }
+		MemoryPool (const MemoryPool &) = delete;
+		MemoryPool & operator= (const MemoryPool &) = delete;
 
-		void CleanUp ()
-		{
-			// detach the list first: while it is being freed m_Head would point
-			// to already deleted memory, and Acquire or Release from another
-			// thread reads or writes it
-			auto head = m_Head;
-			m_Head = nullptr;
-			m_Size = 0;
-			CleanUp (head);
-		}
+		void CleanUp () { CleanUp (Detach ()); }
 
 		template <typename... TArgs> T * Acquire (TArgs &&... args)
 		{
-			if (!m_Head)
-				return new T (std::forward<TArgs> (args)...);
-			else
-			{
-				auto tmp = m_Head;
-				m_Head = static_cast<T *> (*(void **)m_Head); // next
-				--m_Size;
-				return new (tmp) T (std::forward<TArgs> (args)...);
-			}
+			return Construct (Pop (), std::forward<TArgs> (args)...);
 		}
 
 		void Release (T * t)
 		{
 			if (!t) return;
 			t->~T ();
-			// The pool is a cache, not an unbounded allocator. A long-lived
-			// parser must not retain every discarded RouterInfo/Buffer.
-			if (m_Size >= MAX_CACHED)
-			{
-				::operator delete ((void *)t);
-				return;
-			}
-			Splice (t);
-			++m_Size;
+			CleanUp (Recycle (t));
 		}
 
 		/*
@@ -118,31 +93,73 @@ namespace util
 		}
 
 	protected:
-		void CleanUp (T * head)
+		static T * Next (T * slot) noexcept
+		{
+			T * next;
+			std::memcpy (&next, static_cast<const void *> (slot), sizeof (next));
+			return next;
+		}
+
+		static void Free (T * slot) noexcept
+		{
+			if constexpr (alignof (T) > __STDCPP_DEFAULT_NEW_ALIGNMENT__)
+				::operator delete (slot, std::align_val_t (alignof (T)));
+			else
+				::operator delete (slot);
+		}
+
+		static void CleanUp (T * head) noexcept
 		{
 			while (head)
 			{
-				auto tmp = head;
-				head = static_cast<T *> (*(void **)head); // next
-				// Release() already ran ~T() before placing the object on the
-				// free list; destroying it again would be a double destruction.
-				::operator delete ((void *)tmp);
+				auto old = head;
+				head = Next (head);
+				Free (old);
 			}
 		}
 
-		void Splice (T * t)
+		T * Pop () noexcept
 		{
-			*(void **)t = m_Head; // next
-			m_Head = t;
+			if (!m_Head) return nullptr;
+			--m_Size;
+			return std::exchange (m_Head, Next (m_Head));
 		}
 
-		void Splice (T * first, T * last)
+		T * Detach () noexcept
 		{
-			*(void **)last = m_Head; // next
-			m_Head = first;
+			m_Size = 0;
+			return std::exchange (m_Head, nullptr);
 		}
 
-	protected:
+		// Detach the entire free chain on pressure escalation.
+		// A full steady-state cache discards only the new slot.
+		T * Recycle (T * slot) noexcept
+		{
+			static_assert (sizeof (T) >= sizeof (T *));
+			const auto limit = RouterMemoryPressure ().Retention (MAX_CACHED);
+			if (m_Size < limit)
+			{
+				std::memcpy (static_cast<void *> (slot), &m_Head, sizeof (m_Head));
+				m_Head = slot;
+				++m_Size;
+				return nullptr;
+			}
+			T * retired = m_Size > limit ? Detach () : nullptr;
+			std::memcpy (static_cast<void *> (slot), &retired, sizeof (retired));
+			return slot;
+		}
+
+		template <typename... Args> static T * Construct (T * slot, Args &&... args)
+		{
+			if (!slot) return new T (std::forward<Args> (args)...);
+			try { return ::new (static_cast<void *> (slot)) T (std::forward<Args> (args)...); }
+			catch (...)
+			{
+				Free (slot);
+				throw;
+			}
+		}
+
 		static constexpr size_t MAX_CACHED = 256;
 		T * m_Head;
 		size_t m_Size;
@@ -158,21 +175,24 @@ namespace util
 		/// throwing constructor does not leave the pool locked.
 		template <typename... TArgs> T * AcquireMt (TArgs &&... args)
 		{
-			T * ret = nullptr;
+			T * slot;
 			{
 				std::lock_guard<std::mutex> l (m_Mutex);
-				if (this->m_Head) // not empty
-					ret = this->Acquire (std::forward<TArgs> (args)...);
+				slot = this->Pop ();
 			}
-			if (!ret) ret = new T (std::forward<TArgs> (args)...);
-			return ret;
+			return this->Construct (slot, std::forward<TArgs> (args)...);
 		}
 
 		void ReleaseMt (T * t)
 		{
 			if (!t) return;
-			std::lock_guard<std::mutex> l (m_Mutex);
-			this->Release (t);
+			t->~T ();
+			T * retired;
+			{
+				std::lock_guard<std::mutex> l (m_Mutex);
+				retired = this->Recycle (t);
+			}
+			this->CleanUp (retired);
 		}
 
 		void ReleaseMt (T ** arr, size_t num)
@@ -185,7 +205,7 @@ namespace util
 				T * t = arr[i];
 				if (!t) continue;
 				t->~T ();
-				::operator delete ((void *)t);
+				this->Free (t);
 			}
 		}
 
@@ -196,7 +216,7 @@ namespace util
 				T * t = it;
 				if (!t) continue;
 				t->~T ();
-				::operator delete ((void *)t);
+				this->Free (t);
 			}
 		}
 
@@ -219,9 +239,7 @@ namespace util
 			T * head;
 			{
 				std::lock_guard<std::mutex> l (m_Mutex);
-				head = this->m_Head;
-				this->m_Head = nullptr;
-				this->m_Size = 0;
+				head = this->Detach ();
 			}
 			if (head) this->CleanUp (head);
 		}

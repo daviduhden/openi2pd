@@ -540,3 +540,9 @@ flight. Keep control and receive processing nonblocking.
   Match both weak lease and outbound tunnel owners, expire by steady
   time, forget on loss and clamp the seed to the configured ceiling.
   Do not attach mutable estimates to paths also used by Datagram.
+
+- Treat a free pool slot as raw storage. Match alignment at
+  deallocation, return storage if placement construction throws,
+  and keep object construction, destruction and evicted-list release
+  outside the shared pool mutex. Pressure may evict only free slots.
+  Test a live borrower through both pressure transitions.
