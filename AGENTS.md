@@ -3545,3 +3545,13 @@ registries together. A missing delegated RouterInfo must remain absent
 until reconstruction. The default RouterInfo constructor is protected.
 Do not infer liveness from an unclaimed OpenBSD storage slot or a
 successful write to an IPC channel.
+
+## Delegated persistence and delivery evidence
+
+For PROP-417, check the supervisor forwarding path as well as the
+worker before claiming delivery. Use the same slot and exhaustion
+fixtures on promotion. For PROP-504, review reader-only, remover-only,
+absent and failed writer states. An installed reader does not authorize
+a direct write. Preprovision the control TLS pair for delegated
+artifacts, including mismatch recovery. Check staged insertion context
+after splitting adjacent configuration and platform guard changes.

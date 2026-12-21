@@ -446,11 +446,13 @@ the direct file as a fallback.
   killing the client. OpenBSD cannot respawn an exec'ed worker after the
   runtime pledge, so a lost data worker is terminal there until restart.
 - Log records are sanitised (UTF-8/C1), secrets are redacted by key name, the
-  file sink stops at 64 MiB without rotation, and the client sends outside the
-  logging mutex. The pre-opened descriptor is the production file sink:
-  `Configure/Reattach` passes it over IPC and `ValidateLogDescriptorIdentity`
-  checks dev/inode/owner/`st_nlink == 1` before use. Rotation itself is still
-  absent; do not describe the sink as missing.
+  default sink stops at 64 MiB. Check the supervised ConfigureProxy
+  path separately from legacy descriptor transfer. With logrotate,
+  validate both worker-opened files before confinement. Recheck sizes
+  on standby promotion. Match each delivery to its request under one
+  deadline and never retry an ambiguous write. Confirmation means
+  stdio flush, not durable storage. The UI shows the last observed
+  file slot and installed callbacks, not current process health.
 
 - `privsep/Protocol.h` is the single `MessageSpec` authority (min version,
   direction, receivers, per-type ceiling, descriptor policy). Do not add a

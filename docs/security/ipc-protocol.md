@@ -122,6 +122,8 @@ not compile.
 | Type | Direction | Payload |
 |---|---|---|
 | `ConfigureLog` | core → supervisor → log worker | path mode: `u8 syslog`, `u32 path-len + path`, `u32 tag-len + tag` |
+| `ConfigureRotatingLog` | core → supervisor → log worker (v6, 44) | Same fields as ConfigureLog. File only. No descriptor. |
+| `LogDelivery` | log worker → supervisor → core (v6, 45) | Matching record ID. One byte for dropped (0), primary (1) or secondary (2). |
 | `ConfigureLogFd` | direct test/legacy path only | same payload, plus exactly one `SCM_RIGHTS` file descriptor for a file sink |
 | `LogRecord` | core → supervisor → log worker | `u8 level`, `u64 timestamp`, `u32 text-len + text` |
 | `Shutdown` | parent → worker | empty; request-id echoed |
@@ -134,6 +136,8 @@ not compile.
 | `WorkerHello` | worker → supervisor/server (v5) | `u8 role`, `u8 nonce-len`, nonce (32 bytes on Windows); spawn proof |
 | `ConfigureRouterSigner` | core → router signer (v6) | Generation (u32), identity hash (32 bytes), one read-only regular file descriptor |
 | `SignRouterInfo` | core → router signer (v6) | Generation (u32) and unsigned descriptor including identity, up to 4032 bytes |
+| `ConfigureRouterSignerSSU2` | core → router signer (v6, 38) | Same identity, generation and descriptor as ConfigureRouterSigner, with SSU2 authorization. |
+| `SignSSU2` | core → router signer (v6, 39) | Generation, purpose, one or two hashes and fixed control fields, up to 101 bytes. |
 | `RouterSignature` | router signer → core (v6) | Generation (u32), followed by 64 signature bytes only for a signing request |
 | `ConfigureNetwork` | core → network (v6) | Up to two UDP bindings, 47 bytes |
 | `NetworkExchange` | core → network (v6) | Up to eight datagrams, 12177 bytes |
@@ -153,7 +157,7 @@ upper bound, while frames such as `ConfigureLog`, `LogRecord`, data-storage and
 router/torrent storage requests have smaller declared ceilings. A frame above
 its type ceiling is `TooLarge` even when it fits the 64 KiB transport bound.
 Descriptor policy per type: `None` for every control/log/storage-request frame;
-`RequiredFile` for `ConfigureLogFd` and `ConfigureRouterSigner`, `OptionalDirectory` for the three configure
+`RequiredFile` for `ConfigureLogFd` and both RouterSigner setup messages, `OptionalDirectory` for the three configure
 frames that may carry a delegated root; `OptionalSocket` for
 `TorrentStorageSupervisorReply` (the broker acknowledges without a descriptor,
 the supervisor hands one accepted worker socket to the core, which still
@@ -232,8 +236,7 @@ CI. OpenBSD denial under pledge and live Java inputs remain unverified.
 
 Linux `privsep.routersigner=true` requires an existing service-owned
 `router.keys` of exactly 455 bytes (Ed25519 and X25519), with one link
-and no group or other permissions. Set `ssu2.enabled=false` explicitly
-and use the default network with no router family. Incompatible
+and no group or other permissions. Use the default network with no router family. Incompatible
 configurations fail startup. There is no generated replacement key,
 automatic downgrade or signing fallback. The operating system must
 support Landlock and seccomp. Use a trusted, exclusively managed data
@@ -261,7 +264,14 @@ The core independently verifies the signature over the original bytes
 before publication. Failure preserves the last signed buffer. A bad
 request or a lost reply ends signing for this run. The TUI reports
 the last observed result and rejection count. This is not a continuous
-liveness check. SSU2 control signatures need separate typed policies.
+liveness check. When SSU2 is enabled, provisioning separately admits relay requests,
+Bob rejections, Charlie rejections and acceptances, and Alice and
+Charlie peer tests. The worker reconstructs the prologue, checks
+identity and time (120 seconds either way) and only admits control
+signing below 32 used requests in the shared minute budget. A
+generation-only RouterSignature is a recoverable control refusal.
+The core owns session and endpoint validation, a queue of up to
+16 outstanding requests and a two-second result lifetime.
 
 ## Direct UDP worker
 
