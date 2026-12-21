@@ -1007,6 +1007,7 @@ namespace transport
 	class SSU2Session : public TransportSession, public std::enable_shared_from_this<SSU2Session>
 	{
 		friend class SSU2Server; // service-thread shutdown/expiry calls Terminate()
+		friend struct SSU2CloseTestAccess;
 	protected:
 		/// First 16 bytes of an SSU2 long header, in wire order. `connID` is
 		/// the destination connection ID, `packetNum`/`type` follow, then
@@ -1105,11 +1106,9 @@ namespace transport
 		void WaitForIntroduction ();
 		void SendPeerTest (); // Alice, Data message
 		void SendKeepAlive ();
-		/// Ask for an orderly close. In an established/closing session this
-		/// sends an ACK+Termination frame and moves to Closing; in every
-		/// other state there is no authenticated channel to notify, so it
-		/// drops the session immediately. It never blocks and never waits for
-		/// the peer's reply.
+		/// On the service thread, send one authenticated close
+		/// for an established session. Late replies belong only
+		/// to the server's bounded cache. Never wait for an ACK.
 		void RequestTermination (SSU2TerminationReason reason);
 		void CleanUp (uint64_t ts);
 		void FlushData ();
@@ -1221,7 +1220,7 @@ namespace transport
 		bool SendGranted (const WaitingPacket & item);
 		void DrainWaiting ();
 		void SendQuickAck ();
-		void SendTermination ();
+		bool SendTermination ();
 		void SendPathResponse (const uint8_t * data, size_t len);
 		void SendPathChallenge (const boost::asio::ip::udp::endpoint & to);
 		bool SendPathChallengePacket (const SSU2PathChallengeState & state);

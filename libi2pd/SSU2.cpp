@@ -16,6 +16,8 @@
 #include <mutex>
 #include <random>
 #include <cstring>
+#include <openssl/crypto.h>
+#include "I2PEndian.h"
 #include "Log.h"
 #include "Timestamp.h"
 #include "RouterContext.h"
@@ -290,6 +292,8 @@ namespace transport
 		// the service stop; no service thread is running now.
 		m_Sessions.clear ();
 		m_LastSession = nullptr;
+		m_Closing.clear ();
+		m_LastCloseSweep = 0;
 
 		CloseSocket (m_SocketV4);
 		CloseSocket (m_SocketV6);
@@ -777,6 +781,7 @@ namespace transport
 		{
 			if (m_Sessions.emplace (session->GetConnID (), session).second)
 			{
+				m_Closing.erase (session->GetConnID ());
 				if (session->GetState () != eSSU2SessionStatePeerTest) AddSessionByRouterHash (session);
 				return true;
 			}
@@ -867,7 +872,9 @@ namespace transport
 		std::lock_guard<std::mutex> l (m_PendingOutgoingSessionsMutex);
 		if (m_PendingOutgoingSessions.contains (session->GetRemoteEndpoint ())
 			|| !m_Capacity.Admit (session->m_CapacitySlot, true)) return false;
-		return m_PendingOutgoingSessions.emplace (session->GetRemoteEndpoint (), session).second;
+		if (!m_PendingOutgoingSessions.emplace (session->GetRemoteEndpoint (), session).second) return false;
+		m_Closing.erase (session->GetConnID ());
+		return true;
 	}
 
 	std::shared_ptr<SSU2Session> SSU2Server::FindSession (const i2p::data::IdentHash & ident)
@@ -1120,6 +1127,153 @@ namespace transport
 		return nullptr;
 	}
 
+	SSU2Server::Closing::~Closing ()
+	{
+		OPENSSL_cleanse (send, sizeof (send));
+		OPENSSL_cleanse (receive, sizeof (receive));
+		OPENSSL_cleanse (intro, sizeof (intro));
+	}
+
+	void SSU2Server::RememberClose (const SSU2Session & session, uint64_t now)
+	{
+		const auto id = session.GetConnID ();
+		const auto owner = m_Sessions.find (id);
+		const auto address = session.GetAddress ();
+		if (owner == m_Sessions.end () || owner->second.get () != &session ||
+			session.GetState () != eSSU2SessionStateClosing || session.m_SendPacketNum == UINT32_MAX ||
+			!address || !session.m_RemoteEndpoint.port () || session.m_RemoteEndpoint.address ().is_unspecified ())
+			return;
+		const auto peer = owner->second->GetRemoteIdentity ();
+		if (!peer || m_Closing.contains (id)) return;
+		if (m_Closing.size () >= MaxClosing)
+		{
+			++m_Refused;
+			return;
+		}
+		auto & entry = m_Closing.try_emplace (id).first->second;
+		entry.endpoint = session.m_RemoteEndpoint;
+		entry.peer = peer->GetIdentHash ();
+		entry.destination = session.m_DestConnID;
+		entry.created = entry.lastReply = now;
+		entry.next = session.m_SendPacketNum;
+		entry.highest = session.GetHighestReceivedPacketNum ();
+		entry.reason = static_cast<uint8_t> (session.m_TerminationReason);
+		std::memcpy (entry.send, session.m_KeyDataSend, sizeof (entry.send));
+		std::memcpy (entry.receive, session.m_KeyDataReceive, sizeof (entry.receive));
+		std::memcpy (entry.intro, address->i.data (), sizeof (entry.intro));
+		++m_Retained;
+	}
+
+	void SSU2Server::ExpireClosed (uint64_t now)
+	{
+		if (now >= m_LastCloseSweep && now - m_LastCloseSweep < 1000) return;
+		m_LastCloseSweep = now;
+		m_Expired += std::erase_if (m_Closing, [now] (const auto & item)
+		{
+			return now < item.second.created || now - item.second.created >= CloseLifetimeMs;
+		});
+	}
+
+	bool SSU2Server::HandleClosed (uint64_t id, const uint8_t * buf, size_t len,
+		const boost::asio::ip::udp::endpoint & sender, uint64_t now)
+	{
+		auto it = m_Closing.find (id);
+		if (it == m_Closing.end ()) return false;
+		auto & entry = it->second;
+		// Consume every match, including malformed packets. Never
+		// reinterpret a failed close as a fresh handshake.
+		if (now < entry.created || now - entry.created >= CloseLifetimeMs)
+		{
+			m_Closing.erase (it);
+			++m_Expired;
+			return true;
+		}
+		auto refuse = [this] { ++m_Refused; return true; };
+		if (!buf || len < SSU2_MIN_RECEIVED_PACKET_SIZE || len > SSU2_MAX_PACKET_SIZE || sender != entry.endpoint
+			|| transports.IsInReservedRange (sender.address ()) || transports.IsBanned (sender.address ())
+			|| data::IsOperatorBlockedAddress (sender.address ()) || data::IsOperatorBlockedRouter (entry.peer)
+			|| data::IsRuntimeRouterBanned (entry.peer)) return refuse ();
+
+		// ProcessNextPacket already recovered the first header
+		// half. Authenticate the full short header and body before
+		// spending any part of the response budget.
+		SSU2Session::Header header;
+		header.ll[0] = id;
+		std::memcpy (header.buf + 8, buf + 8, 8);
+		const auto receiveMask = CreateHeaderMask (entry.receive + 32, buf + len - 12);
+		if (!receiveMask) return refuse ();
+		header.ll[1] ^= receiveMask;
+		const auto number = bufbe32toh (header.buf + 8);
+		if (header.h.type != eSSU2Data || number <= entry.highest) return refuse ();
+		uint8_t nonce[12], plain[SSU2_MAX_PACKET_SIZE];
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (plain, sizeof (plain)); });
+		CreateNonce (number, nonce);
+		const auto size = len - 32;
+		if (!AEADChaCha20Poly1305Decrypt (buf + 16, size, header.buf, 16, entry.receive, nonce, plain, sizeof (plain))
+			|| !ValidateSSU2PayloadBlocks (eSSU2SessionStateClosing, plain, size)) return refuse ();
+		bool respond = false;
+		for (size_t offset = 0; offset < size;)
+		{
+			const auto type = plain[offset];
+			const auto length = bufbe16toh (plain + offset + 1);
+			offset += 3;
+			if (type == eSSU2BlkTermination)
+			{
+				if (plain[offset + 8] == eSSU2TerminationReasonTerminationReceived)
+				{
+					m_Closing.erase (it);
+					++m_Confirmed;
+					return true;
+				}
+				entry.reason = eSSU2TerminationReasonTerminationReceived;
+				respond = true;
+			}
+			else if ((type == eSSU2BlkI2NPMessage && length >= 9)
+				|| (type == eSSU2BlkFirstFragment && length > 9)
+				|| (type == eSSU2BlkFollowOnFragment && length > 5)) respond = true;
+			offset += length;
+		}
+		entry.highest = number;
+		if (!respond || now < entry.lastReply || now - entry.lastReply < 250) return refuse ();
+
+		// ACK only the new packet. Do not claim any gaps. Spend
+		// the nonce and budget even on local send failure.
+		uint8_t reply[20] { eSSU2BlkAck, 0, 5 };
+		htobe32buf (reply + 3, number);
+		reply[8] = eSSU2BlkTermination;
+		reply[10] = 9;
+		htobe64buf (reply + 11, number);
+		reply[19] = entry.reason;
+		header.ll[0] = entry.destination;
+		header.ll[1] = 0;
+		htobe32buf (header.buf + 8, entry.next);
+		header.h.type = eSSU2Data;
+		CreateNonce (entry.next++, nonce);
+		entry.lastReply = now;
+		--entry.remaining;
+		uint8_t sealed[sizeof (reply) + 16];
+		if (!AEADChaCha20Poly1305Encrypt (reply, sizeof (reply), header.buf, 16, entry.send, nonce, sealed, sizeof (sealed)))
+		{
+			m_Closing.erase (it);
+			return refuse ();
+		}
+		const auto firstMask = CreateHeaderMask (entry.intro, sealed + sizeof (sealed) - 24);
+		const auto secondMask = CreateHeaderMask (entry.send + 32, sealed + sizeof (sealed) - 12);
+		// The provider adapter wipes failed mask output. Reject
+		// ambiguous zero masks instead of exposing a clear header.
+		if (!firstMask || !secondMask)
+		{
+			m_Closing.erase (it);
+			return refuse ();
+		}
+		header.ll[0] ^= firstMask;
+		header.ll[1] ^= secondMask;
+		if (!entry.remaining || entry.next == UINT32_MAX) m_Closing.erase (it);
+		if (Send (header.buf, 16, sealed, sizeof (sealed), sender)) ++m_Replied;
+		else ++m_Refused;
+		return true;
+	}
+
 	void SSU2Server::ProcessNextPacket (
 		uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & senderEndpoint)
 	{
@@ -1140,11 +1294,9 @@ namespace transport
 		// this function runs only there. The connection ID is demultiplexed
 		// with the intro-key header mask, and m_LastSession caches the last
 		// match so a burst for one session does not search the map per
-		// packet. Before switching to a different session the previous one is
-		// flushed, and m_LastSession is the only place a termination is
-		// detected: a state that has already ended (Closing/ Terminated)
-		// drops the cached pointer instead of processing further data. An
-		// unknown ID is either an outgoing handshake still in progress
+		// packet. The close cache owns late traffic before and
+		// after removal. No closed packet reaches payload
+		// dispatch. An unknown ID is either a pending handshake
 		// (SessionCreated/Retry are matched by remote endpoint, not by
 		// connID) or a new inbound session, which is admitted only after the
 		// address, blocklist and admission checks below.
@@ -1161,6 +1313,8 @@ namespace transport
 			else
 				m_LastSession = nullptr;
 		}
+		if ((!m_LastSession || m_LastSession->GetState () == eSSU2SessionStateClosing) && !m_Closing.empty ()
+			&& HandleClosed (connID, buf, len, senderEndpoint, i2p::util::GetMonotonicMilliseconds ())) return;
 		if (m_LastSession)
 		{
 			switch (m_LastSession->GetState ())
@@ -1196,10 +1350,6 @@ namespace transport
 				m_LastSession->ProcessFirstIncomingMessage (connID, buf, len); // SessionRequest
 				break;
 			case eSSU2SessionStateClosing:
-				m_LastSession->ProcessData (buf, len, senderEndpoint); // we might receive termination block
-				if (m_LastSession && m_LastSession->GetState () == eSSU2SessionStateClosing)
-					m_LastSession->RequestTermination (eSSU2TerminationReasonIdleTimeout); // send termination again
-				break;
 			case eSSU2SessionStateClosingConfirmed:
 			case eSSU2SessionStateTerminated: m_LastSession = nullptr; break;
 			default: LogPrint (eLogWarning, "SSU2: Invalid session state ", (int)m_LastSession->GetState ());
@@ -1728,6 +1878,7 @@ namespace transport
 		if (ecode != boost::asio::error::operation_aborted)
 		{
 			size_t resentPacketsNum = 0;
+			if (!m_Closing.empty ()) ExpireClosed (i2p::util::GetMonotonicMilliseconds ());
 			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 			for (auto it : m_Sessions)
 			{

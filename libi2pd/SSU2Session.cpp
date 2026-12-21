@@ -16,7 +16,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstdint>
+#include <new>
 #include <utility>
+#include <openssl/crypto.h>
 #include <openssl/rand.h>
 #include "Log.h"
 #include "Modern.h"
@@ -218,7 +220,11 @@ namespace transport
 		}
 	}
 
-	SSU2Session::~SSU2Session () { }
+	SSU2Session::~SSU2Session ()
+	{
+		OPENSSL_cleanse (m_KeyDataSend, sizeof (m_KeyDataSend));
+		OPENSSL_cleanse (m_KeyDataReceive, sizeof (m_KeyDataReceive));
+	}
 
 	void SSU2Session::Connect ()
 	{
@@ -441,6 +447,8 @@ namespace transport
 	{
 		if (m_Terminated.exchange (true, std::memory_order_acq_rel)) return;
 		auto state = m_State.exchange (eSSU2SessionStateTerminated);
+		OPENSSL_cleanse (m_KeyDataSend, sizeof (m_KeyDataSend));
+		OPENSSL_cleanse (m_KeyDataReceive, sizeof (m_KeyDataReceive));
 		if (state != eSSU2SessionStateTerminated)
 		{
 			m_ConnectTimer.cancel ();
@@ -489,14 +497,27 @@ namespace transport
 
 	void SSU2Session::RequestTermination (SSU2TerminationReason reason)
 	{
-		if (m_State == eSSU2SessionStateEstablished || m_State == eSSU2SessionStateClosing)
+		if (m_State == eSSU2SessionStateEstablished)
 		{
 			m_TerminationReason = reason;
-			SendTermination ();
+			const bool sealed = SendTermination ();
 			m_State = eSSU2SessionStateClosing;
+			// Stop terminates synchronously after this call.
+			if (reason == eSSU2TerminationReasonRouterShutdown) return;
+			if (sealed)
+			{
+				try
+				{
+					m_Server.RememberClose (*this, i2p::util::GetMonotonicMilliseconds ());
+				}
+				catch (const std::bad_alloc &)
+				{
+					// Cache admission is optional under pressure.
+					++m_Server.m_Refused;
+				}
+			}
 		}
-		else
-			Done ();
+		Done ();
 	}
 
 	void SSU2Session::Established ()
@@ -2728,6 +2749,11 @@ namespace transport
 	bool SSU2Session::SendData (
 		const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted)
 	{
+		// Once the cache owns the next nonce even a queued retry
+		// must never seal data using the old session.
+		const auto state = GetState ();
+		if (state == eSSU2SessionStateClosing || state == eSSU2SessionStateClosingConfirmed ||
+			state == eSSU2SessionStateTerminated) return false;
 		// Previously assembled fragments retain their exact layout.
 		// A smaller probe budget only affects future packetization.
 		const auto limit = retry && retry->payload == buf && retry->payloadSize == len && m_PathMtu.Ceiling ()
@@ -2764,13 +2790,17 @@ namespace transport
 			LogPrint (eLogError, "SSU2: Data message AEAD encryption failed");
 			return false;
 		}
-		header.ll[0] ^= CreateHeaderMask (m_Address->i, payload + (len - 8));
-		header.ll[1] ^= CreateHeaderMask (m_KeyDataSend + 32, payload + (len + 4));
+		// Commit before a potentially throwing transport handoff.
+		const auto sealedNumber = m_SendPacketNum++;
+		const auto firstMask = CreateHeaderMask (m_Address->i, payload + (len - 8));
+		const auto secondMask = CreateHeaderMask (m_KeyDataSend + 32, payload + (len + 4));
+		if (!firstMask || !secondMask) return false;
+		header.ll[0] ^= firstMask;
+		header.ll[1] ^= secondMask;
 		const bool sent = granted
 			? m_Server.SendGranted (header.buf, 16, payload, len + 16, m_RemoteEndpoint)
 			: m_Server.Send (header.buf, 16, payload, len + 16, m_RemoteEndpoint);
-		if (packetNum) *packetNum = m_SendPacketNum;
-		m_SendPacketNum++;
+		if (packetNum) *packetNum = sealedNumber;
 		// Treat local UDP loss like network loss for reliable data.
 		// Never reuse a packet number after sealing the payload.
 		if (sent) UpdateNumSentBytes (len + 32);
@@ -2779,6 +2809,7 @@ namespace transport
 
 	void SSU2Session::ProcessData (uint8_t * buf, size_t len, const boost::asio::ip::udp::endpoint & from)
 	{
+		if (!IsEstablished () && GetState () != eSSU2SessionStateSessionConfirmedSent) return;
 		// Minimum wire size: 16 byte short header + 8 byte payload + 16 byte
 		// MAC. The header mask also reads the final 24 bytes, so reject
 		// before any header or AEAD processing.
@@ -3051,7 +3082,8 @@ namespace transport
 					}
 					else if (m_State != eSSU2SessionStateTerminated)
 					{
-						if (m_State == eSSU2SessionStateClosing && rsn == eSSU2TerminationReasonTerminationReceived)
+						if ((IsEstablished () || m_State == eSSU2SessionStateClosing)
+							&& rsn == eSSU2TerminationReasonTerminationReceived)
 							m_State = eSSU2SessionStateClosingConfirmed;
 						m_TerminationReason = (SSU2TerminationReason)rsn;
 						Done ();
@@ -5453,16 +5485,16 @@ namespace transport
 		SendData (payload, payloadSize);
 	}
 
-	void SSU2Session::SendTermination ()
+	bool SSU2Session::SendTermination ()
 	{
 		// The SSU2 spec recommends including an ACK block with Termination.
 		// Java PacketBuilder2.buildSessionDestroyPacket() always does so.
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
 		size_t payloadSize = CreateAckBlock (payload, m_MaxPayloadSize - 15);
 		payloadSize += CreateTerminationBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
-		if (!payloadSize) return;
+		if (!payloadSize) return false;
 		payloadSize += CreatePaddingBlock (payload + payloadSize, m_MaxPayloadSize - payloadSize);
-		SendData (payload, payloadSize);
+		return SendData (payload, payloadSize);
 	}
 
 	void SSU2Session::SendPathResponse (const uint8_t * data, size_t len)
@@ -5680,7 +5712,7 @@ namespace transport
 		// A packet batch can terminate a session (Termination block or a bad
 		// payload). Do not emit an ACK/resend afterwards from the flushed
 		// state.
-		if (m_State.load () == eSSU2SessionStateTerminated) return;
+		if (!IsEstablished ()) return;
 		bool sent = SendQueue (); // if we have something to send
 		if (sent) SetSendQueueSize (m_SendQueue.size ());
 		if (m_IsDataReceived)

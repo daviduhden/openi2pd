@@ -15,6 +15,7 @@
 #ifndef SSU2_H__
 #define SSU2_H__
 
+#include <atomic>
 #include <unordered_map>
 #include <unordered_set>
 #include <vector>
@@ -131,6 +132,16 @@ namespace transport
 		bool UsesProxy () const { return m_IsThroughProxy; };
 		/// Copy capacity without reading the session registry.
 		SSU2Capacity::Usage GetSessionUsage () const { return m_Capacity.GetUsage (); }
+		struct CloseStats
+		{
+			uint64_t retained, replied, confirmed, refused, expired;
+		};
+		/// Independent lifetime counters. Replied counts datagrams
+		/// admitted to the send path, not delivery confirmations.
+		CloseStats GetCloseStats () const
+		{
+			return { m_Retained.load (), m_Replied.load (), m_Confirmed.load (), m_Refused.load (), m_Expired.load () };
+		}
 		bool IsSupported (const boost::asio::ip::address & addr) const;
 		uint16_t GetPort (bool v4) const;
 		bool IsForcedFirewalled (bool v4) const { return v4 ? m_IsForcedFirewalled4 : m_IsForcedFirewalled6; }
@@ -159,6 +170,8 @@ namespace transport
 		void RemoveSession (uint64_t connID, const std::shared_ptr<SSU2Session> & owner = nullptr);
 		void RequestRemoveSession (uint64_t connID, const std::shared_ptr<SSU2Session> & owner = nullptr);
 		void AddSessionByRouterHash (std::shared_ptr<SSU2Session> session);
+		/// Service thread only. Successful admission also retires
+		/// cached close authority for this connection ID.
 		bool AddPendingOutgoingSession (std::shared_ptr<SSU2Session> session);
 		void RemovePendingOutgoingSession (
 			const boost::asio::ip::udp::endpoint & ep, const std::shared_ptr<SSU2Session> & owner = nullptr);
@@ -363,6 +376,28 @@ namespace transport
 		void ScheduleProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
 		void CancelProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
 		friend class SSU2Session;
+		friend struct SSU2CloseTestAccess;
+		// SSU2 service only. No session, message or pool ownership.
+		// After handoff only this entry can use the next nonce.
+		struct Closing
+		{
+			Closing () = default;
+			Closing (const Closing &) = delete;
+			Closing & operator= (const Closing &) = delete;
+			~Closing ();
+			boost::asio::ip::udp::endpoint endpoint;
+			i2p::data::IdentHash peer;
+			uint64_t destination = 0, created = 0, lastReply = 0;
+			uint32_t next = 0, highest = 0;
+			uint8_t send[64] {}, receive[64] {}, intro[32] {};
+			uint8_t reason = 0, remaining = 3;
+		};
+		static constexpr size_t MaxClosing = 256;
+		static constexpr uint64_t CloseLifetimeMs = 120000;
+		void RememberClose (const SSU2Session & session, uint64_t now);
+		void ExpireClosed (uint64_t now);
+		bool HandleClosed (uint64_t id, const uint8_t * buf, size_t len,
+			const boost::asio::ip::udp::endpoint & sender, uint64_t now);
 		bool SendGranted (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
 			const boost::asio::ip::udp::endpoint & to);
 		friend struct SSU2ProxyTestAccess;
@@ -390,6 +425,9 @@ namespace transport
 		SSU2Capacity m_Capacity;
 		bool m_ByteWindow = false;
 		SSU2Sessions m_Sessions;
+		std::unordered_map<uint64_t, Closing> m_Closing;
+		std::atomic<uint64_t> m_Retained { 0 }, m_Replied { 0 }, m_Confirmed { 0 }, m_Refused { 0 }, m_Expired { 0 };
+		uint64_t m_LastCloseSweep = 0;
 		std::unordered_map<i2p::data::IdentHash, std::weak_ptr<SSU2Session>> m_SessionsByRouterHash;
 		mutable std::mutex m_SessionsByRouterHashMutex;
 		std::map<boost::asio::ip::udp::endpoint, std::shared_ptr<SSU2Session>> m_PendingOutgoingSessions;

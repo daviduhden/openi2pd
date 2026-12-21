@@ -11,6 +11,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include "daemon/HybridStatus.h"
 #include <cassert>
 #include <cstdint>
@@ -25,11 +26,158 @@
 #include "Identity.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
+#include "Random.h"
+#include "SSU2.h"
 #if OPENSSL_PQ
 #include "PostQuantum.h"
 #endif
 #include "SSU2OutOfSession.h"
 #include "Transports.h"
+
+namespace i2p::transport
+{
+struct SSU2CloseTestAccess
+{
+	struct Capture final : DatagramTransport
+	{
+		std::vector<uint8_t> last;
+		unsigned sent = 0;
+		bool Start (std::span<const DatagramAddress>, Receiver, Sent) override { return false; }
+		bool Send (const DatagramAddress &, Bytes packet) override
+		{
+			last.assign (packet.begin (), packet.end ());
+			++sent;
+			return true;
+		}
+		uint16_t Port (bool) const noexcept override { return 0; }
+		void Stop () override {}
+	};
+
+	static void Exercise (const std::shared_ptr<const data::IdentityEx> & identity)
+	{
+		using Endpoint = boost::asio::ip::udp::endpoint;
+		const Endpoint remote (boost::asio::ip::make_address ("8.8.8.8"), 12345);
+		auto wire = std::make_shared<Capture> ();
+		SSU2Server server;
+		server.SetNetworkTransport (wire);
+		auto close = [&] (uint64_t id)
+		{
+			auto session = std::make_shared<SSU2Session> (server);
+			auto address = std::make_shared<data::RouterInfo::Address> ();
+			address->i.Fill (7);
+			session->m_Address = address;
+			session->SetRemoteEndpoint (remote);
+			session->SetRemoteIdentity (identity);
+			session->m_SourceConnID = id;
+			session->m_DestConnID = 9999;
+			session->m_SendPacketNum = 5;
+			session->m_ReceivePacketNum = 10;
+			crypto::FillRandomBytes (session->m_KeyDataReceive);
+			crypto::FillRandomBytes (session->m_KeyDataSend);
+			session->m_State = eSSU2SessionStateEstablished;
+			assert (server.AddSession (session));
+			session->RequestTermination (eSSU2TerminationReasonIdleTimeout);
+			assert (session->GetState () == eSSU2SessionStateClosing);
+			uint8_t retry[12] {};
+			assert (!session->SendData (retry, sizeof (retry)));
+			std::weak_ptr<SSU2Session> owner = session;
+			session.reset ();
+			assert (server.GetService ().poll () && owner.expired ());
+			assert (server.m_Sessions.empty () && !server.GetSessionUsage ().occupied);
+		};
+		// The production demultiplexer passes the unmasked ID.
+		// Seal the remaining wire fields with the real AEAD.
+		auto packet = [&] (uint64_t id, uint32_t number, uint8_t reason)
+		{
+			const auto & entry = server.m_Closing.at (id);
+			SSU2Session::Header header {};
+			header.ll[0] = id;
+			htobe32buf (header.buf + 8, number);
+			header.h.type = eSSU2Data;
+			uint8_t plain[12] { eSSU2BlkTermination, 0, 9 };
+			plain[11] = reason;
+			uint8_t nonce[12];
+			CreateNonce (number, nonce);
+			std::array<uint8_t, 44> bytes {};
+			assert (server.AEADChaCha20Poly1305Encrypt (plain, sizeof (plain), header.buf, 16, entry.receive,
+				nonce, bytes.data () + 16, bytes.size () - 16));
+			header.ll[1] ^= CreateHeaderMask (entry.receive + 32, bytes.data () + bytes.size () - 12);
+			std::memcpy (bytes.data (), header.buf, 16);
+			return bytes;
+		};
+		close (1);
+		assert (wire->sent == 1 && server.GetCloseStats ().retained == 1);
+		auto now = server.m_Closing.at (1).created + 250;
+		auto late = packet (1, 11, eSSU2TerminationReasonIdleTimeout);
+		const Endpoint other (remote.address (), 12346);
+		assert (!server.HandleClosed (99, late.data (), late.size (), remote, now));
+		assert (server.HandleClosed (1, late.data (), 39, remote, now));
+		assert (server.HandleClosed (1, late.data (), late.size (), other, now));
+		auto corrupt = late;
+		corrupt[16] ^= 1;
+		assert (server.HandleClosed (1, corrupt.data (), corrupt.size (), remote, now));
+		assert (wire->sent == 1 && server.m_Closing.at (1).remaining == 3);
+		assert (server.HandleClosed (1, late.data (), late.size (), remote, now));
+		assert (wire->sent == 2 && wire->last.size () == 52);
+		{
+			const auto & entry = server.m_Closing.at (1);
+			SSU2Session::Header header;
+			std::memcpy (header.buf, wire->last.data (), 16);
+			header.ll[0] ^= CreateHeaderMask (entry.intro, wire->last.data () + 28);
+			header.ll[1] ^= CreateHeaderMask (entry.send + 32, wire->last.data () + 40);
+			assert (header.ll[0] == 9999 && bufbe32toh (header.buf + 8) == 6 && header.h.type == eSSU2Data);
+			uint8_t plain[20], nonce[12];
+			CreateNonce (6, nonce);
+			assert (server.AEADChaCha20Poly1305Decrypt (wire->last.data () + 16, sizeof (plain), header.buf,
+				16, entry.send, nonce, plain, sizeof (plain)));
+			assert (plain[0] == eSSU2BlkAck && bufbe32toh (plain + 3) == 11);
+			assert (plain[8] == eSSU2BlkTermination && plain[19] == eSSU2TerminationReasonTerminationReceived);
+		}
+		assert (server.HandleClosed (1, late.data (), late.size (), remote, now + 250));
+		assert (wire->sent == 2);
+		for (uint32_t number = 12; number <= 13; ++number)
+		{
+			now += 250;
+			late = packet (1, number, eSSU2TerminationReasonIdleTimeout);
+			assert (server.HandleClosed (1, late.data (), late.size (), remote, now));
+		}
+		assert (!server.m_Closing.contains (1) && server.GetCloseStats ().replied == 3);
+		close (2);
+		late = packet (2, 11, eSSU2TerminationReasonTerminationReceived);
+		now = server.m_Closing.at (2).created;
+		assert (server.HandleClosed (2, late.data (), late.size (), remote, now));
+		assert (!server.m_Closing.contains (2) && server.GetCloseStats ().confirmed == 1);
+		close (3);
+		late = packet (3, 11, eSSU2TerminationReasonNormalClose);
+		close (3);
+		now = server.m_Closing.at (3).created;
+		assert (server.HandleClosed (3, late.data (), late.size (), remote, now + 250));
+		assert (server.GetCloseStats ().replied == 3);
+		server.ExpireClosed (now + SSU2Server::CloseLifetimeMs);
+		assert (server.m_Closing.empty () && server.GetCloseStats ().expired == 1);
+		close (5);
+		late = packet (5, 11, eSSU2TerminationReasonNormalClose);
+		now = server.m_Closing.at (5).created;
+		assert (server.HandleClosed (5, late.data (), late.size (), remote, now + 249));
+		assert (server.m_Closing.at (5).remaining == 3);
+		assert (server.HandleClosed (5, late.data (), late.size (), remote, now + SSU2Server::CloseLifetimeMs));
+		assert (!server.m_Closing.contains (5) && server.GetCloseStats ().expired == 2);
+		close (6);
+		auto pending = std::make_shared<SSU2Session> (server);
+		pending->m_SourceConnID = 6;
+		pending->SetRemoteEndpoint (remote);
+		assert (server.AddPendingOutgoingSession (pending));
+		assert (server.m_Closing.empty ());
+		server.RemovePendingOutgoingSession (remote, pending);
+		pending.reset ();
+		for (size_t n = 0; n < SSU2Server::MaxClosing; ++n) server.m_Closing.try_emplace (n + 10);
+		close (4);
+		assert (server.m_Closing.size () == SSU2Server::MaxClosing && !server.m_Closing.contains (4));
+		server.Stop ();
+		assert (server.m_Closing.empty ());
+	}
+};
+}
 
 namespace
 {
@@ -549,6 +697,7 @@ int main ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	assert (keys.GetPublic ());
 
+	i2p::transport::SSU2CloseTestAccess::Exercise (keys.GetPublic ());
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();
 	TestPQPublicationUsesPerFamilyMTU (keys);

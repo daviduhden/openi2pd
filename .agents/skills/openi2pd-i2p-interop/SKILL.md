@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+After an SSU2 close, keep the next send nonce under exactly one
+owner. Verify the pinned endpoint, complete short-header AEAD,
+packet number and block framing before a late reply. Never route
+these packets through ordinary data dispatch. Test the lost final
+ACK with a capture transport in `test-ssu2-control-plane`. Check
+that a reused pending or admitted ID retires the old keys, a final
+reason-1 ACK receives no reply, and expiry and Stop wipe the cache.
+
 For client tunnel preferences, compare at most two random candidates
 using resident profiles. Keep a quarter of draws unranked and leave
 exploratory pools unrestricted by tiers. Evaluate admission, peer
