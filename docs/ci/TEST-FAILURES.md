@@ -2326,6 +2326,10 @@ Java certificate binding and self-signature checks. Keep the pinned
 Java SU3 writer, reader and native mutation checks. Pending CI
 compilation and tests for all three curves.
 
+Run 50721665023 on 7f7c3d96 passed all six exchanges. Both provider
+jobs in 50724621480 on fb230bd0 then passed independently. See
+[the exchange results](../INTEROPERABILITY.md#signed-public-data-comparisons).
+
 ### TF-D5CA-01 — Windows enumerated cache shard spelling
 
 Windows MSYS2 Clang64 23.1.8 run 50718356353, job 156515754441,
@@ -2348,3 +2352,37 @@ shard letter on Windows only after confirming equivalent non-reparse
 directories. Require exact root, prefix and leaf. Keep both integration
 assertions and add deterministic storage checks for shared and distinct
 shards and foreign paths. Pending CI compilation and tests.
+
+Run 50724271253 at 155db891 passed both affected assertions and
+the new storage checks in MSYS2 job 156527627129. The unrelated
+test-i2pcontrol-socket was skipped. The MSVC selection passed 36/36.
+The loader probe's checksum warning followed OPENI2PD_ENTRY and
+did not establish an image integrity result.
+
+### TF-AF9D-01 — Missing traffic windows in Binder snapshots
+
+Android run 50729710028 at af9d5de0, arm64 job 156545237064,
+one failure in 222 JVM tests. In the uploaded RouterStatusParserTest
+XML, exhaustedPeerTestRoundsSurviveBinderEncoding:37 reached
+DataOutputStream.writeUTF via RouterControlCodec.strings:104 and
+snapshot:65. A metric without rates1..3 left null entries in the
+three-element list. Production also permits partial JNI status.
+API 29 job 156545237537 passed independently.
+
+Commit 10968cb9 preserves page positions with empty rows, normalizes
+missing metric elements and bounds both lists before encoding.
+Require a real zero and missing samples on both sides of the only
+populated page. The older codec test also supplied ten metrics
+after the schema grew to eleven. Both snapshots had discarded the
+list, so equality was vacuous. Assert the complete row count and
+the last value before encoding. Retain truncation and suffix checks.
+
+Android 50731494406 on 93c6c1fa also predates 10968cb9. Its
+arm64 job 156548377756 repeated the same single failure at the
+same five frames in 223 JVM tests. The new locale regression
+passed. Keep the two pre-fix failures under TF-AF9D-01.
+
+Android 50732314092 at 10968cb9 passed 223 JVM tests in job
+156553204529. The log names the previously failing case, the gap
+and zero case, and the complete row and trailer case as passed.
+The 66 API 29 cases in 156553204241 also passed without skips.

@@ -25,8 +25,12 @@ The PROP-302 adapter passed on 7769da7a with four records per direction.
 Retain end-to-end sessions, migration and ratchet reply cases.
 OpenBSD d44cfd57 passed test-sam-stream-lifecycle after 109f422c.
 Keep worker isolation, device coverage and system integration separate
-from individual component tests. Track CE-7769-01, CW-7769-01 and
-RT-A732-01 on their correction revisions.
+from individual component tests. CE-7769-01, CW-7769-01 and
+RT-A732-01 passed their focused checks on 5949ae4b. Keep the original
+sandbox fault attribution open. The Java exchanges in fb230bd0 cover
+OpenSSL 3 and 4. Windows shard identity passed at 155db891.
+Android Lint completed at d2720725. See TF-AF9D-01 for the separate
+failure delivering partial status across Binder.
 Track optional torrent v2 persistence separately from v1 migration.
 
 ## Configuration wizard (2026-12-20)

@@ -1574,3 +1574,27 @@ with GCC 13 in 50713828373 job 156490220419 and GCC 15 in
 All four jobs succeeded on 7769da7a. Compare them to 5949ae4b
 or a descendant before claiming a clean build. The DEP-8
 force-yes warning comes from the packaging toolchain.
+
+### CW-D272-01 — Android display formatting and library versions
+
+Android 50729304841 on d2720725, job 156539284691. Each Lint
+variant reported eleven warnings. AboutFragment:84 concatenated a
+summary. NetworkFragment:137 and TorrentsFragment:1577 prefilled
+decimal editors with display-independent digits. The editors require
+ASCII input. strings.xml:478 formatted two independent byte counts
+with one unit spelling. Line 556 retained address_book_replaced after
+the action changed. Commit 93c6c1fa uses a positional resource,
+explicit root-locale input formatting and localized exact byte values,
+and removes the unused label in all four catalogs.
+
+The other six were four library update notices and two ABI warnings
+on the arm64-only artifact. The x86_64 emulator uses its own native
+prefix. Keep that coverage separate from the ABIs shipped in an APK.
+Commit 96e77d70 updates AndroidX Core, Activity, Fragment and ZXing.
+The tagged Apache license asset is unchanged. The Gradle protobuf
+UnsafeUtil warning originates in the toolchain.
+
+Android 50732314092 on 10968cb9, job 156553204529, passed the locale
+regression. Both uploaded Lint reports have zero errors and only
+ChromeOsAbiSupport at build.gradle lines 89 and 109. The Gradle
+protobuf warning remains. No detector was disabled.

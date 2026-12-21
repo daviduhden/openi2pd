@@ -9498,3 +9498,123 @@ Commit links identify affected files and exact diffs.
 | PROP-408 | [52dec36f](https://github.com/daviduhden/openi2pd/commit/52dec36f) | Directory filter cycle and final row access | tui-protocol | Churn over 8192 entries |
 | PROP-504 | [72fbd0a1](https://github.com/daviduhden/openi2pd/commit/72fbd0a1) | Delegate 13 classes of private reads in one bounded snapshot | artifact-storage, datastorage-worker, router-storage, privsep-authorization | Early network plan, cache reads and direct filesystem authority |
 | PROP-212 | [f1fbc1f7](https://github.com/daviduhden/openi2pd/commit/f1fbc1f7) | Make revision origin process-specific and prevent reuse | torrents-admission | Cross-process collision remains probabilistic |
+
+## Java signed formats, listener status and delegated cache reads
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-702 | [6e7f37a6](https://github.com/daviduhden/openi2pd/commit/6e7f37a6) | Compare Java ECDSA archives with both SU3 readers | interop-su3-P256, interop-su3-P384, interop-su3-P521 | Worker and live reseed |
+| PROP-703 | [6e7f37a6](https://github.com/daviduhden/openi2pd/commit/6e7f37a6) | Count extraction attempts for tampered Java archives | interop-su3-P256, interop-su3-P384, interop-su3-P521 | Worker and live reseed |
+| PROP-103 | [074107fb](https://github.com/daviduhden/openi2pd/commit/074107fb) | SAM authentication status on Android | RouterStatusParserTest | Device validation |
+| PROP-104 | [074107fb](https://github.com/daviduhden/openi2pd/commit/074107fb) | I2CP authentication status on Android | RouterStatusParserTest | Device validation |
+| PROP-105 | [074107fb](https://github.com/daviduhden/openi2pd/commit/074107fb) | Separate certificate validity and client authentication | RouterStatusParserTest | Java TLS client |
+| PROP-303 | [c6f75853](https://github.com/daviduhden/openi2pd/commit/c6f75853) | Verify signed destination extents in Java | interop-identity | Array and stream results recorded separately |
+| PROP-213 | [91eff111](https://github.com/daviduhden/openi2pd/commit/91eff111) | Hold tracker slots for pending HTTP and BEP 15 work | torrents-admission | Live trackers and disk fault |
+| PROP-504 | [d5ca6b2d](https://github.com/daviduhden/openi2pd/commit/d5ca6b2d) | Delegate cache and profile reads through the data worker | netdb-persistence, router-profile-storage, datastorage-worker | Directory enumeration and expiry metadata in core |
+
+## Provider matrix and Windows cache discovery
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-702 | [7f7c3d96](https://github.com/daviduhden/openi2pd/commit/7f7c3d96) | Use Java key binding and ephemeral issuer pipe | interop-su3-P256, interop-su3-P384, interop-su3-P521 | Live reseed validation |
+| PROP-703 | [7f7c3d96](https://github.com/daviduhden/openi2pd/commit/7f7c3d96) | Verify tamper refusal after certificate provisioning | interop-su3-P521 | Live worker |
+| PROP-504 | [155db891](https://github.com/daviduhden/openi2pd/commit/155db891) | Match Windows enumerated shard identity | router-profile-storage, netdb-persistence | Windows cache worker remains unavailable |
+| PROP-302 | [fb230bd0](https://github.com/daviduhden/openi2pd/commit/fb230bd0) | Run Java comparisons against both OpenSSL branches | interop-hybrid | LibreSSL exchange |
+| PROP-303 | [fb230bd0](https://github.com/daviduhden/openi2pd/commit/fb230bd0) | Run Java comparisons against both OpenSSL branches | interop-identity | LibreSSL exchange |
+| PROP-702 | [fb230bd0](https://github.com/daviduhden/openi2pd/commit/fb230bd0) | Run Java comparisons against both OpenSSL branches | interop-su3-P256, interop-su3-P384, interop-su3-P521 | LibreSSL exchange |
+
+## Peer test selection and Android page delivery
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-205 | [d2720725](https://github.com/daviduhden/openi2pd/commit/d2720725) | Separate list validation and page delivery from the Fragment lifecycle traversal | TorrentControlTest.listQueryRequiresOwnerAndWindowBeforeRendering | Lint, JVM and device |
+| PROP-212 | [d2720725](https://github.com/daviduhden/openi2pd/commit/d2720725) | Keep batch selection and pagination under the original list owner | TorrentControlTest | Device and churn |
+| PROP-004 | [af9d5de0](https://github.com/daviduhden/openi2pd/commit/af9d5de0) | Report exhausted SSU2 selections by family through native metrics, TUI and Android | test-transports-prestart-send, RouterStatusParserTest | Live migration and operator checks |
+
+## Dashboard dependencies of the transport and netDb proposals
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-003 | [ee3ee4c8](https://github.com/daviduhden/openi2pd/commit/ee3ee4c8) | Export identity occupancy, limit and capacity refusals in both dashboards | RouterStatusParserTest, test-ntcp2-handshake-bounds | Live saturation |
+| PROP-007 | [ee3ee4c8](https://github.com/daviduhden/openi2pd/commit/ee3ee4c8) | Expose exploratory diversity rejection count without identifiers | test-tunnelpool-reuse-policy | Path yield |
+| PROP-008 | [ee3ee4c8](https://github.com/daviduhden/openi2pd/commit/ee3ee4c8) | Show builds in flight, ceiling, lag and deferrals | test-tunnelpool-build-backoff | Live fairness |
+| PROP-012 | [ee3ee4c8](https://github.com/daviduhden/openi2pd/commit/ee3ee4c8) | Report opt-in automatic floodfill mode with bootstrap phase | test-netdb-router-admission | Live role changes and operator controls |
+
+## Android Lint follow-up
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-405 | [93c6c1fa](https://github.com/daviduhden/openi2pd/commit/93c6c1fa) | Preserve ASCII edit values independently of UI numeral selection | UiFormatTest | Locale and device results |
+| PROP-202 | [93c6c1fa](https://github.com/daviduhden/openi2pd/commit/93c6c1fa) | Keep torrent limits parseable under non-Latin locales | UiFormatTest | Locale and device results |
+| PROP-209 | [93c6c1fa](https://github.com/daviduhden/openi2pd/commit/93c6c1fa) | Show exact localized counts and units before importing | Android Lint | Live fetch |
+| PROP-413 | [93c6c1fa](https://github.com/daviduhden/openi2pd/commit/93c6c1fa) | Use ordered placeholders for the trust inventory | Android Lint | Device checks |
+| PROP-608 | [96e77d70](https://github.com/daviduhden/openi2pd/commit/96e77d70) | Pin ZXing Core 3.6.0 and match the upstream notice | Android Lint and API 29 | Round-trip on a physical display |
+
+## Binder partial-snapshot correction
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-004 | [10968cb9](https://github.com/daviduhden/openi2pd/commit/10968cb9) | Deliver selection counters when no rate windows are available | RouterStatusParserTest | Binder run |
+| PROP-401 | [10968cb9](https://github.com/daviduhden/openi2pd/commit/10968cb9) | Preserve gaps and numeric zero through the rate page codec | RouterStatusParserTest | Device validation |
+| PROP-508 | [10968cb9](https://github.com/daviduhden/openi2pd/commit/10968cb9) | Bound and normalize positional snapshot lists before IPC | RouterControlCodecTest | Process death and external UID tests |
+
+## Evidence by revision for Java 2.14.1 proposals
+
+The matrix is cumulative. Only the listed revisions have the cited
+evidence. The initial reference was ffcf472f. No production release
+or signing job was requested.
+
+- 155db891 passed Windows 50724271253, Validation 50724280341,
+  OpenBSD 50724277313 and OpenSSL 4 run 50724274310.
+- fb230bd0 passed Linux 50724621480 with both Java exchanges and
+  OpenSSL 3 run 50724624241.
+- d2720725 passed Android 50729304841 after e84c621c isolated the
+  Lint traversal. See CW-D272-01 and the Android runtime inventory.
+- af9d5de0 passed OpenSSL 3 run 50729632142 and OpenSSL 4 run
+  50729635378 with GCC and Clang, 284/284 per compiler. Linux
+  50729638420 passed installation and both Java exchanges. Each
+  distribution compiler selected 284 tests and skipped eight
+  worker-dependent cases. Separate native suites ran those cases.
+- af9d5de0 passed Windows 50729622771 with 36 MSVC cases and 267
+  MSYS2 selections including one POSIX-only skip. Validation
+  50729625832 passed ASan plus UBSan, UBSan and TSan with 284 cases
+  each, 15 fuzz smoke cases, API documentation, Perl and skills.
+  Instrumented OpenSSL 50729714131 passed its focused TSan test.
+- af9d5de0 passed packaging 50729641762, security 50729717712 and
+  knowledge 50729721332. After updating the Android dependency pins
+  and NOTICE, 93c6c1fa passed packaging 50731501173 and security
+  50731497771. External diagnostics include the Landlock ABI on
+  hosted runners, DEP-8 package options, Java reference annotation
+  and CPUID warnings and Gradle protobuf use of Unsafe.
+- Android 50729710028 and 50731494406 hit TF-AF9D-01 before Lint.
+  Their JVM results do not validate 10968cb9.
+- OpenBSD 8.0 run 50729628871 on af9d5de0 passed. Of 280 selected
+  cases, four skipped under root. test-privsep-worker-identity,
+  test-privsep-credentials, test-torrent-storage-openbsd and
+  test-router-storage then passed under the dedicated unprivileged
+  account. The separate test-privsep-credential-drop passed as root.
+- Android 50732314092 on 10968cb9 passed all 223 JVM cases and 66
+  API 29 cases without skips, including TF-AF9D-01 in the JVM suite.
+  Java 25 dex lowering, JNI ABI checks and Lint completed. Both Lint
+  variants retain two ChromeOS ABI notices. No production APK signing
+  was selected. See CW-D272-01. The Android changes after af9d5de0
+  do not alter native sources. Cross-UID, hardware, real peer and
+  long-running checks remain separate evidence requirements.

@@ -3360,3 +3360,51 @@ probe with exit_group. The parent requires phase 14 and exit zero.
 No filter, compiler instrumentation or production exit was changed.
 The incompatible runtime assumption is verified in source. The fault
 address of the earlier exit remains unknown.
+
+### RT-FB44-01 and RT-A732-01 follow-up
+
+Android 50709333690 on fb44df38 hit the job deadline at 03:13 UTC.
+The arm64 reports contain 29 JUnit XML files with 208 JVM tests,
+zero failures, errors or skips. The last logged task in job
+156476017074 was lintAnalyzeDebug at 01:49:48. No lint report or
+stack was available. This narrows the interval without identifying
+the blocked thread. The API 29 emulator job succeeded independently.
+The next run separates the JVM and lint tasks under individual bounds.
+
+Run 50713838863 on 7769da7a also predates the exit change.
+ASan and UBSan job 156494473641 recorded signal 11 at phase 10
+in the sealed UDP probe. Standalone UBSan and TSan passed 284 tests
+each and all 15 fuzz smoke tests passed.
+
+At 5949ae4b, run 50715490453, ASan and UBSan job 156506517022
+passed test-privsep-linux-sandbox and all 284 tests after the
+probe exit change. This confirms completion of the revised probe.
+The original fault address remains unavailable.
+
+The isolated Android Lint step hit its 20-minute deadline on
+3cc876ff, run 50713075745, job 156508720506. The 30 JVM reports
+cover 216 tests without failures, errors or skips. The last logged
+task was lintAnalyzeDebug at 03:21:24 UTC. API 29 job 156508720811
+passed independently. Revision e84c621c adds bounded Gradle samples.
+
+Run 50719684883 on d5ca6b2d reproduced the 20-minute lint timeout
+in job 156518822936. JVM reports covered 220 tests without errors,
+failures or skips. Job 156518822626 passed the API 29 UI checks.
+
+The isolated sampler on e84c621c (run 50722893018, job 156528149899)
+recorded the same runnable thread at 180 and 360 seconds.
+The thread CPU counter increased from 158564.88 to 338155.93 ms.
+Both stacks repeatedly entered AndroidX Fragment
+RecursiveMethodVisitor.visitCallExpression at
+UnsafeFragmentLifecycleObserverDetector.kt line 187. Lint timed out
+with status 124. JVM tests passed. The UI job was not selected for
+this analyzer-only run. The two samples establish active traversal,
+without identifying the source line by themselves.
+
+Commit d2720725 moved page delivery to TransferPageReceiver with
+an explicit ListQuery owner and window. Android 50729304841 job
+156539284691 completed the Android Lint step from 04:43:23 through
+04:44:04 UTC with the detector enabled. Both variants reported zero
+errors and eleven warnings (CW-D272-01). JVM XML recorded 221 tests
+and job 156539284922 recorded 66 API 29 tests. Neither set reported
+skips, failures or errors. This run predates the metric.6 addition.

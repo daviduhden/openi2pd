@@ -1343,3 +1343,48 @@ passed both interoperability tests with 22 completed handshakes and
 176 verified data records. Bouncy Castle annotations and the Java
 CPUID native-access warning remain external. This job predates the
 handshake scheduling changes in 3bb2d796.
+
+## Signed public data comparisons
+
+PROP-303 compares native Ed25519 and P-521 destination signatures
+with Java stream decoding and independently records the array
+writer result. PROP-702 and PROP-703 use Java SU3 generation and
+both native verification paths. See the [exchange conditions](../tests/interop/README.md).
+The first SU3 run 50717170958 on 6e7f37a6 stopped in the Java
+certificate fixture before any archive reached the native verifier.
+
+On d5ca6b2d, Linux run 50718817312, job 156514858503,
+`interop-identity` verified native Ed25519 (391 bytes) and P-521
+(395 bytes) signatures with Java 2.14.1. Both streams round-tripped
+exactly. For both inputs the separate array overload raised the
+expected source extent exception at Destination.java line 123.
+Its 256-byte copy cannot read from a typed 32-byte public key.
+Do not change native padding or wire lengths in response.
+The hybrid and revision cases also passed. All three SU3 cases
+repeated TF-6E7F-01 before the issuer change in 7f7c3d96.
+
+PROP-001 and PROP-601 are implemented for the documented contracts.
+In 50718300039 and 50718303447 at d5ca6b2d both GCC and Clang
+passed test-i2cp-session-lifecycle and test-i2ptunnel-targets.
+OpenBSD 50716070995 passed the same tests at 72fbd0a1.
+The I2CP fixture observes status codes 16, 21 and 22 on the socket
+with an ordered barrier, including encrypted Meta and damaged inputs.
+The server fixture checks private trust, IP and host selection, expiry
+and rejection before forwarding. See the [migration guide](user-guide/tunnels.md).
+These results cover the native fixtures. Live Java clients and
+operator-specific certificates remain independent deployment checks.
+
+The issuer correction in 7f7c3d96 passed all six cases on
+[run 50721665023](https://github.com/daviduhden/openi2pd/actions/runs/50721665023).
+On fb230bd0 the [two-provider matrix](https://github.com/daviduhden/openi2pd/actions/runs/50724621480)
+also passed six cases each on OpenSSL 3.5.10 (156524877388)
+and 4.1.1 (156524877396). Both JUnit artifacts include the pinned
+reference, hybrid, destination and three SU3 cases. Each ECDSA
+curve accepted the authorized original and rejected changed
+content and signature. The native reader also rejected truncation,
+trailing data and a wrong-curve certificate. This does not cover a
+live network, worker confinement or a Java exchange with LibreSSL.
+
+The [af9d5de0 repeat](https://github.com/daviduhden/openi2pd/actions/runs/50729638420)
+reported six cases per provider with no failures, disabled cases or
+skips in either `interop-ctest.xml` artifact.

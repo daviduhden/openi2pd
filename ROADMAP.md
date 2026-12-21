@@ -26,8 +26,9 @@ on ad573228. Extend the comparison through transport endpoints. Exercise
 the new queue and progress signals under load before allowing them to
 drive any resource decisions. Retain the voluntary floodfill default.
 
-The next isolation milestone after 72fbd0a1 is to cover pre-worker
-startup and direct cache reads. Verify the private-input boundary
+After the delegated RouterInfo and profile reads in d5ca6b2d, cover
+pre-worker startup, cache enumeration and expiry metadata. Verify the
+private-input boundary
 on Linux and OpenBSD independently. Keep TCP socket delegation,
 core write denial, durable key custody and Windows storage coverage
 as separate deliverables. Android process separation retains one UID.

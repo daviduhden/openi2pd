@@ -20,12 +20,14 @@ The dependency column lists integration order by numeric ID. PROP-013
 absorbs the duplicate bootstrap finding, so there is no PROP-112.
 PROP-503 through PROP-510 are native isolation goals.
 See [interoperability evidence](INTEROPERABILITY.md) for reference scope.
-All pending items have no implementation commit or CI evidence for this
-increment. Record changes and evidence by ID in PROGRESS.md.
+All 92 items have changes recorded by ID in PROGRESS.md. Seven are
+implemented in the stated static scope. PROP-302 has provider exchange
+evidence but lacks end-to-end sessions. The other 84 retain open work
+or acceptance criteria. A green build does not close a feature row.
 
 | ID | Operation | Priority | Initial | Integrate after | Status |
 |---|---|---|---|---|---|
-| PROP-001 | Report verified MetaLeaseSet status to I2CP clients | P0 | Partial | — | Partially implemented / static |
+| PROP-001 | Report verified MetaLeaseSet status to I2CP clients | P0 | Partial | — | Implemented / static |
 | PROP-002 | Negotiate NTCP2 padding | P1 | Partial | — | Partially implemented / static |
 | PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Partially implemented / static |
 | PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Partially implemented / static |
@@ -73,7 +75,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-214 | Watch an authorized local import directory | P3 | Partial | — | Partially implemented / static |
 | PROP-301 | Propagate signing failures | P0 | Partial | — | Implemented / static |
 | PROP-302 | Exchange hybrid transcripts in both directions | P0 | Unverified | — | In progress |
-| PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Partially implemented / static |
+| PROP-303 | Compare extended identity vectors | P1 | Unverified | — | Implemented / static |
 | PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Partially implemented / static |
 | PROP-401 | Catalog statistics by interval | P1 | Partial | — | Partially implemented / static |
 | PROP-402 | Expose bounded I2PControl GetRate | P2 | Absent | 401 | Partially implemented / static |
@@ -106,7 +108,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-508 | Separate Android presentation from the router process | P2 | Absent | — | Partially implemented / static |
 | PROP-509 | Delegate purpose-bound signing | P1 | Absent | 301, 504 | Partially implemented / static |
 | PROP-510 | Isolate bootstrap bundle verification | P2 | Absent | 013, 701, 703 | Partially implemented / static |
-| PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Partially implemented / static |
+| PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Implemented / static |
 | PROP-602 | Create and edit persistent services | P1 | Absent | 603 | Partially implemented / static |
 | PROP-603 | Reload changed services with recovery | P1 | Partial | — | Partially implemented / static |
 | PROP-604 | Retire services without deleting identity | P1 | Absent | 602 | Partially implemented / static |
@@ -115,7 +117,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-607 | Accept TLS on client tunnels | P2 | Absent | — | Partially implemented / static |
 | PROP-608 | Render QR codes for public addresses | P3 | Absent | — | Partially implemented / static |
 | PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Partially implemented / static |
-| PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Partially implemented / static |
+| PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Implemented / static |
 | PROP-703 | Require successful SU3 authentication | P0 | Different | — | Implemented / static |
 
 ## 2026-11-14 native continuation

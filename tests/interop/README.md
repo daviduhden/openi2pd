@@ -200,8 +200,9 @@ They do not exercise IPC, real RouterInfo admission or live reseed servers.
 
 Each case has a 120-second deadline. Missing curve support fails the
 case. The job disables core dumps and removes its private temporary tree
-on exit. The upload selects only the JUnit file. Dynamic evidence remains
-pending manual CI.
+on exit. Each provider job uploads only its JUnit file. Run 50724621480
+passed all six cases on OpenSSL 3.5.10 and 4.1.1 at fb230bd0.
+See [interoperability evidence](../../docs/INTEROPERABILITY.md).
 
 ## Fixture policy
 

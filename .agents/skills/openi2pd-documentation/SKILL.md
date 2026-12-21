@@ -136,6 +136,11 @@ branding validators or a build.
 
 ## Known issues and decisions
 
+- When reporting Java exchange results, name the provider version and
+  the JUnit cases for each matrix job. A successful stream comparison
+  can coexist with a documented Java array-writer divergence. Record the
+  actual operation and keep live transport and worker claims separate.
+
 - Start each sentence of mdoc prose on a new source line. Windows
   compiles the same pages with fatal mandoc warnings. Check the
   source topic in the manual evidence before diagnosing CHM output.
