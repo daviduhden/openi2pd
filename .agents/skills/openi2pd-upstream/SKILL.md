@@ -92,6 +92,12 @@ run tests.
 
 ## Known issues and decisions
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Keep upstream branch names and release tags as read-only comparison
+inputs. Check the fork's main commit and its own vX.Y.Z namespace
+independently. Never derive the product version from git describe or an
+upstream tag.
+
 - Locate the latest audited SHA across the complete synchronization report,
   not its first historical section. Classify dependent fixes together: an
   averaging-formula correction is obsolete if that averaging was deferred;

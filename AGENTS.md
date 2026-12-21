@@ -13,6 +13,26 @@ Documents project documentation.
 This file is for agents working in this repository. It is not user-facing
 documentation.
 
+## Stable releases on main
+
+Develop only on `main`. Never create or maintain a version branch,
+including `release/*`, `stable/*`, `beta/*` or similar branches.
+The first planned stable version is 4.0.0. Identify stable releases by
+immutable annotated `vX.Y.Z` tags on the exact commit validated by manual
+CI on main. Sign with the configured signing identity whenever available.
+Never move, replace or delete a published tag. A correction requires a new
+version and fresh validation. Preserve the user's Git author, committer
+and signing configuration. Preparation grants no publication authority.
+
+Each release requires parallel reconnaissance by specialist subagents,
+static-only local inspection, global searches for equivalent defects and
+review of all failures, skips and warnings including successful jobs.
+Compile and test exclusively in manual CI. Reproduce the source archive,
+bind each platform bundle to the full SHA and verify its checksums and
+notices. Record toolchain differences before claiming reproducible binaries.
+Keep preparation, signing and publication separate. See RELEASE.md and
+docs/release/4.0.0-readiness.md for the evidence and decision procedure.
+
 ## Permanent priority policy: static-only local work
 
 This policy applies to the coordinator and to every current and future
