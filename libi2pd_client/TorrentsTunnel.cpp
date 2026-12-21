@@ -370,6 +370,7 @@ namespace torrents
 		}
 		WakePool ();
 		m_IdleEnabled = false;
+		ClearFetch ();
 		if (m_DHT) m_DHT->Stop ();
 		auto localDestination = GetLocalDestination ();
 		if (localDestination)
@@ -1618,6 +1619,7 @@ namespace torrents
 				}
 			}
 		}
+		snapshot.fetch = m_Fetch;
 		snapshot.creation = m_Creation;
 		if (m_CreationProgress)
 		{
@@ -1863,7 +1865,8 @@ namespace torrents
 	TorrentCommandResult TorrentsTunnel::ExecuteControlCommand (
 		const TorrentCommand & command, std::chrono::milliseconds timeout)
 	{
-		if ((command.kind == TorrentCommandKind::AddMagnet || command.kind == TorrentCommandKind::AddFile)
+		if ((command.kind == TorrentCommandKind::AddMagnet || command.kind == TorrentCommandKind::AddFile
+				|| command.kind == TorrentCommandKind::Fetch)
 			&& (command.argument.empty () || command.argument.size () > MAX_CONTROL_ARGUMENT))
 			return { false, "invalid command argument", command.torrentId };
 
@@ -2232,6 +2235,9 @@ namespace torrents
 				[this, torrent, content = std::move (content)] { SaveTorrentFile (torrent, content); });
 			return { true, "trackers updated; persistence queued", command.torrentId };
 		}
+		case TorrentCommandKind::Fetch:
+		case TorrentCommandKind::FetchConfirm:
+		case TorrentCommandKind::FetchCancel: return FetchMetadata (command);
 		case TorrentCommandKind::Create: return QueueTorrentCreation (command);
 		case TorrentCommandKind::CancelCreate:
 			if (!m_Creation.pending || !m_CreationProgress) return { false, "no creation job pending", 0 };
@@ -2255,6 +2261,80 @@ namespace torrents
 		}
 		default: return { false, "unsupported command", command.torrentId };
 		}
+	}
+
+	void TorrentsTunnel::ClearFetch ()
+	{
+		m_Fetch = { };
+		m_Fetch.job = NextPageRevision ();
+		m_FetchExpiry = 0;
+		std::string ().swap (m_FetchBytes);
+		if (auto reader = std::exchange (m_FetchReader, nullptr)) reader->Cancel ();
+	}
+
+	void TorrentsTunnel::PreviewMetadata (uint64_t job, std::string bytes)
+	{
+		if (m_Stopping || job != m_Fetch.job || m_Fetch.phase != "reading") return;
+		m_FetchReader.reset ();
+		m_Fetch.phase = "failed";
+		if (bytes.empty () || bytes.size () > MAX_PEER_METADATA_SIZE) return;
+		// No registry, payload or metadata write until confirmation.
+		Torrent preview { std::string_view (bytes) };
+		if (!preview.IsValid () || preview.GetError () != eTorrentErrorNoError) return;
+		m_Fetch.hash = ToHexString (preview.GetInfoHash ());
+		m_Fetch.payload = preview.GetLength ();
+		m_Fetch.bytes = bytes.size ();
+		m_FetchBytes = std::move (bytes);
+		m_FetchExpiry = i2p::util::GetMonotonicSeconds () + 300;
+		m_Fetch.phase = "ready";
+	}
+
+	TorrentCommandResult TorrentsTunnel::FetchMetadata (const TorrentCommand & command)
+	{
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		if (m_FetchExpiry && now >= m_FetchExpiry) ClearFetch ();
+		if (!command.policyRevision || command.policyRevision != m_Fetch.job)
+			return { false, "stale import", 0 };
+		if (command.kind != TorrentCommandKind::Fetch)
+		{
+			if (command.kind == TorrentCommandKind::FetchCancel)
+			{
+				ClearFetch ();
+				return { true, { }, 0 };
+			}
+			if (command.kind != TorrentCommandKind::FetchConfirm || m_Fetch.phase != "ready")
+				return { false, "import not ready", 0 };
+			auto content = std::move (m_FetchBytes);
+			ClearFetch ();
+			const auto [torrent, id] = AddTorrent (content);
+			return { torrent && id, torrent && id ? "" : "invalid torrent", id };
+		}
+		auto resource = TorrentHttpResource::Parse (command.argument);
+		if (!resource || m_FetchReader || !m_FetchBytes.empty () || now < m_FetchNext)
+			return { false, "invalid or busy import", 0 };
+		if (!WakePool ()) return { false, "destination waking", 0 };
+		ClearFetch ();
+		m_FetchNext = now + 10;
+		const auto job = m_Fetch.job;
+		m_Fetch.host = resource->host;
+		m_Fetch.phase = "reading";
+		m_FetchExpiry = now + 300;
+		try
+		{
+			auto reader = std::make_shared<TorrentHttpReader> (GetService ());
+			m_FetchReader = reader;
+			std::weak_ptr<TorrentsTunnel> weak = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
+			reader->Start (*this, *resource, [weak, job] (std::string bytes)
+				{
+					if (auto self = weak.lock ()) self->PreviewMetadata (job, std::move (bytes));
+				});
+		}
+		catch (...)
+		{
+			ClearFetch ();
+			return { false, "import unavailable", 0 };
+		}
+		return { true, { }, 0 };
 	}
 
 	TorrentCommandResult TorrentsTunnel::QueueTorrentCreation (const TorrentCommand & command)
@@ -4191,7 +4271,7 @@ namespace torrents
 		auto destination = GetLocalDestination ();
 		if (!destination) return;
 		auto streams = destination->GetStreamingDestination ();
-		const bool busy = m_StartupRecoveryPending || m_Creation.pending || !m_PendingDials.empty ()
+		const bool busy = m_StartupRecoveryPending || m_Creation.pending || m_FetchReader || !m_PendingDials.empty ()
 			|| m_TrackerRequests.Size () || !m_DatragramTrackerTransactions.empty () || GetNumHandlers ()
 			|| !streams || streams->GetNumStreams ();
 		const bool running = std::ranges::any_of (GetTorrents (),
@@ -4221,6 +4301,7 @@ namespace torrents
 		{
 			auto ts = i2p::util::GetMonotonicSeconds ();
 			ExpireDials (ts);
+			if (m_FetchExpiry && ts >= m_FetchExpiry) ClearFetch ();
 			UpdatePoolDemand (ts);
 			for (auto torrent : GetTorrents ())
 			{

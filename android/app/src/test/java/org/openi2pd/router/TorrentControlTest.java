@@ -69,6 +69,20 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void fetchRequiresI2pAndConfirmedPreview() {
+        var job = TorrentControl.Fetch.read(java.util.Map.of("fetch.job", "17", "fetch.phase", "idle"));
+        assertEquals("TORRENT-FETCH 0 17 http://a.i2p/b", job.start(0, "http://a.i2p/b"));
+        for (String bad : new String[] {"http://a.org/b", "http://x@a.i2p/b", "http://a.i2p/b?x"})
+            assertThrows(IllegalArgumentException.class, () -> job.start(0, bad));
+        assertThrows(IllegalArgumentException.class, () -> job.finish(0, true));
+        var preview = TorrentControl.Fetch.read(java.util.Map.of("fetch.job", "18",
+                "fetch.phase", "ready", "fetch.host", "a.i2p", "fetch.bytes", "20",
+                "fetch.payload", "30", "fetch.hash", "a".repeat(40)));
+        assertEquals("TORRENT-FETCH-CONFIRM 0 18", preview.finish(0, true));
+        assertEquals("TORRENT-FETCH-CANCEL 0 18", preview.finish(0, false));
+    }
+
+    @Test
     public void sessionLimitsRequireBoundedDecimalFields() {
         var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",

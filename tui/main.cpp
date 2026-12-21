@@ -145,6 +145,8 @@ enum class PromptKind
 	TorrentLimits,
 	TorrentPolicy,
 	TorrentIdle,
+	TorrentFetch,
+	TorrentFetchConfirm,
 	AddTracker,
 	RemoveTracker,
 	FilePriority,
@@ -333,6 +335,8 @@ struct TorrentSessionInfo
 {
 	int downloadKiB = 0, uploadKiB = 0, uploadSlots = 0, activeUploadSlots = 0;
 	uint64_t idleRevision = 0;
+	uint64_t fetchJob = 0, fetchBytes = 0, fetchPayload = 0;
+	std::string fetchHost, fetchPhase, fetchHash;
 	bool idleEnabled = false, idleAvailable = false;
 	std::string demand;
 	uint64_t downloaded = 0;
@@ -1789,7 +1793,7 @@ private:
 	int m_TorrentDetailScroll = 0;
 	TorrentPageCursor m_ListPage, m_DetailPage;
 	uint64_t m_PendingFileRevision = 0;
-	std::string m_PendingPolicy;
+	std::string m_PendingPolicy, m_FetchPreview;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
 	// but emits at most 16 per response, so the comments tab pages
 	// explicitly.
@@ -2602,6 +2606,12 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.uploadKiB = ToInt (MapValue (fields, "session.uploadKiB"));
 	m_TorrentSession.uploadSlots = ToInt (MapValue (fields, "session.uploadSlots"));
 	m_TorrentSession.activeUploadSlots = ToInt (MapValue (fields, "session.activeUploadSlots"));
+	m_TorrentSession.fetchJob = ToU64 (MapValue (fields, "fetch.job"));
+	m_TorrentSession.fetchBytes = ToU64 (MapValue (fields, "fetch.bytes"));
+	m_TorrentSession.fetchPayload = ToU64 (MapValue (fields, "fetch.payload"));
+	m_TorrentSession.fetchHost = SanitizeText (MapValue (fields, "fetch.host"));
+	m_TorrentSession.fetchPhase = MapValue (fields, "fetch.phase");
+	m_TorrentSession.fetchHash = SanitizeText (MapValue (fields, "fetch.hash"));
 	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
 	m_TorrentSession.idleEnabled = MapValue (fields, "session.idleEnabled") == "1";
 	m_TorrentSession.idleAvailable = MapValue (fields, "session.idleAvailable") == "1";
@@ -3613,6 +3623,29 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::TorrentFetch || kind == PromptKind::TorrentFetchConfirm)
+	{
+		const auto tunnel = m_PendingTorrentTunnel;
+		m_PendingTorrentTunnel = -1;
+		if (!RequireTorrentTunnel () || tunnel != m_TorrentTunnel || tunnelName != m_TorrentTunnelName)
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		const auto target = std::to_string (tunnel) + " " + m_PendingPolicy;
+		if (kind == PromptKind::TorrentFetchConfirm)
+		{
+			int height = 0, width = 0;
+			terminal::Dimensions (height, width);
+			if (height < 6 || width < 40 || static_cast<int> (WrapUtf8 (m_FetchPreview, width).size ()) > height - 4)
+				SetStatus ("Terminal too small", true);
+			else if (IsAffirmative (Trim (input))) SendTorrentCommand ("TORRENT-FETCH-CONFIRM " + target);
+		}
+		else if (input.starts_with ("http://") && input.find_first_of (" \r\n\t") == std::string::npos)
+			SendTorrentCommand ("TORRENT-FETCH " + target + " " + input);
+		else SetStatus ("Invalid I2P resource", true);
+		return;
+	}
 	if (kind == PromptKind::TorrentIdle)
 	{
 		const auto tunnel = m_PendingTorrentTunnel;
@@ -4291,6 +4324,9 @@ void App::DrawTorrentContext (int width)
 				+ std::to_string (m_TorrentSession.activeUploadSlots) + "/" + std::to_string (m_TorrentSession.uploadSlots);
 		if (m_TorrentSessionLoaded)
 			line += " | " + std::string (i2p::i18n::tr ("B Idle policy")) + " " + m_TorrentSession.demand;
+		if (m_TorrentSession.fetchPhase == "reading") line += i2p::i18n::tr (" | Fetching metainfo");
+		if (m_TorrentSession.fetchPhase == "ready") line += i2p::i18n::tr (" | w Confirm import");
+		if (m_TorrentSession.fetchPhase == "failed") line += i2p::i18n::tr (" | Import failed");
 		line += " | DHT ";
 		if (!m_TorrentDhtLoaded)
 			line += i2p::i18n::tr ("loading");
@@ -4958,6 +4994,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  Enter                   open torrent details",
 		"  Esc / q                 back from details, or cancel a prompt",
 		"  a / A                   add magnet / add .torrent file path",
+		"  w / W                   fetch or confirm I2P metainfo / cancel",
 		"  n                       create from file/directory in torrent root",
 		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... source",
 		"                          pieceBytes 0=auto; tracker tiers contiguous 0..99",
@@ -5605,7 +5642,15 @@ void App::Draw ()
 	case Tab::NetDb: DrawNetDb (top, contentHeight, width); break;
 	case Tab::Destinations: DrawDestinations (top, contentHeight, width); break;
 	case Tab::Torrents:
-		if (m_TorrentDetails)
+		if (m_Prompt == PromptKind::TorrentFetchConfirm)
+		{
+			const auto lines = WrapUtf8 (m_FetchPreview, width);
+			if (static_cast<int> (lines.size ()) > contentHeight)
+				PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
+			else
+				for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
+		}
+		else if (m_TorrentDetails)
 			DrawTorrentDetails (top, contentHeight, width);
 		else
 			DrawTorrents (top, contentHeight, width);
@@ -5642,6 +5687,26 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Torrents)
 	{
+		if (key == 'w' || key == 'W')
+		{
+			const auto & session = m_TorrentSession;
+			if (!RequireTorrentTunnel () || !m_TorrentSessionLoaded || !session.fetchJob) return;
+			m_PendingPolicy = std::to_string (session.fetchJob);
+			m_PendingTorrentTunnel = m_TorrentTunnel;
+			if (key == 'W')
+				SendTorrentCommand ("TORRENT-FETCH-CANCEL " + std::to_string (m_TorrentTunnel) + " " + m_PendingPolicy);
+			else if (session.fetchPhase == "ready")
+			{
+				m_FetchPreview = i2p::i18n::tr ("Import %s from %s (%s, payload %s)?",
+					session.fetchHash.c_str (), session.fetchHost.c_str (), HumanBytes (session.fetchBytes).c_str (),
+					HumanBytes (session.fetchPayload).c_str ());
+				BeginPrompt (PromptKind::TorrentFetchConfirm, "Import? [y/N] ");
+			}
+			else if (session.fetchPhase == "reading") SetStatus ("Fetching metainfo, W cancels");
+			else
+				BeginPrompt (PromptKind::TorrentFetch, "I2P metainfo URL (http://host.i2p/file): ");
+			return;
+		}
 		if (key == 'B')
 		{
 			if (!RequireTorrentTunnel ()) return;

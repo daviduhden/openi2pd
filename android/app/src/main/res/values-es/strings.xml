@@ -393,6 +393,12 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_fetch">Obtener metadatos por I2P</string>
+    <string name="torrent_fetch_hint">http://sitio.i2p/archivo.torrent</string>
+    <string name="torrent_fetch_preview">¿Importar desde %1$s?\n%2$s\nMetadatos %3$d bytes · Contenido %4$d bytes</string>
+    <string name="torrent_fetch_reading">Obteniendo metadatos de %1$s</string>
+    <string name="torrent_fetch_failed">Error al importar metadatos</string>
+    <string name="torrent_fetch_invalid">Recurso I2P no válido</string>
     <string name="torrent_idle">Túneles inactivos</string>
     <string name="torrent_idle_active">Objetivo completo de túneles</string>
     <string name="torrent_idle_reduced">Un túnel por sentido</string>

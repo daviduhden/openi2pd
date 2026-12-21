@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+For direct Streaming imports, inspect `TorrentsHttp.h` and
+`TorrentsTunnel::PreviewMetadata`. The timer spans resolution, send
+and receipt. Check issuer identity again before publishing the preview,
+and rotate the job on cancellation, expiry and confirmation. A successful
+preview alone must never insert a torrent or schedule persistence.
+
 Check idle demand at both periodic build and pre-expiry recreation.
 A second service reference must restore the full target under the same
 lock as a demand change. Exercise the peerless seed, DHT exclusion,

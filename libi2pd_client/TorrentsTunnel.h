@@ -51,6 +51,7 @@
 #include "TorrentsControl.h"
 #include "TorrentsDHT.h"
 #include "TorrentsState.h"
+#include "TorrentsHttp.h"
 #include "TunnelPool.h"
 
 namespace i2p
@@ -789,6 +790,13 @@ namespace torrents
 		};
 		std::shared_ptr<CreationProgress> m_CreationProgress;
 
+		TorrentCommandResult FetchMetadata (const TorrentCommand & command);
+		void PreviewMetadata (uint64_t job, std::string bytes);
+		void ClearFetch ();
+		std::shared_ptr<TorrentHttpReader> m_FetchReader;
+		TorrentImportInfo m_Fetch { NextPageRevision (), 0, 0, "idle", { }, { } };
+		uint64_t m_FetchNext = 0, m_FetchExpiry = 0;
+		std::string m_FetchBytes;
 		TorrentCreationInfo m_Creation;
 	};
 

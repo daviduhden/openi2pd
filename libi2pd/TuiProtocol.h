@@ -231,6 +231,9 @@ namespace tui
 		TorrentSession,
 		TorrentLimits,
 		TorrentIdle,
+		TorrentFetch,
+		TorrentFetchCancel,
+		TorrentFetchConfirm,
 		TorrentPage,
 		TorrentPolicy,
 		TorrentFileSet,
@@ -808,6 +811,27 @@ namespace tui
 				request.pageRevision = *revision;
 				request.argument = std::to_string (*index) + " " + std::to_string (*priority);
 			}
+		}
+		else if (command == "TORRENT-FETCH" || command == "TORRENT-FETCH-CANCEL"
+			|| command == "TORRENT-FETCH-CONFIRM")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto job = detail::ParseUnsigned (detail::NextToken (rest));
+			if (!tunnel || !job || !*job)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid import job" });
+			request.tunnelIndex = *tunnel;
+			request.pageRevision = *job;
+			if (command == "TORRENT-FETCH")
+			{
+				const auto resource = detail::NextToken (rest);
+				if (!resource.starts_with ("http://") || resource.size () > 2048)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid import resource" });
+				request.type = RequestType::TorrentFetch;
+				request.argument = resource;
+			}
+			else
+				request.type = command == "TORRENT-FETCH-CANCEL" ? RequestType::TorrentFetchCancel
+																  : RequestType::TorrentFetchConfirm;
 		}
 		else if (command == "TORRENT-IDLE")
 		{

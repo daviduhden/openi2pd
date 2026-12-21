@@ -139,6 +139,50 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_Torrents.clear ();
 	}
 
+	static void Fetch (TorrentsTunnel & tunnel)
+	{
+		auto site = TorrentHttpResource::Parse ("http://test.i2p:8080/a%20file");
+		assert (site && site->host == "test.i2p" && site->port == 8080 && site->path == "/a%20file");
+		for (auto bad : { "http://a.i2p.evil/x", "http://127.0.0.1/x", "http://a.i2p:0/x",
+			"http://a.i2p:65536/x", "http://user@a.i2p/x", "http://a.i2p//b", "http://a.i2p/a\r\nX",
+			"http://a.i2p/x?query", "http://a.i2p/x#fragment", "http://a.i2p/x%zz" })
+			assert (!TorrentHttpResource::Parse (bad));
+		const auto valid = [] (const std::string & response)
+		{
+			TorrentHttpReader::Parser parser;
+			parser.eager (true);
+			parser.body_limit (MAX_PEER_METADATA_SIZE);
+			boost::system::error_code ec;
+			const auto used = parser.put (boost::asio::buffer (response), ec);
+			return !ec && used == response.size () && TorrentHttpReader::Valid (parser);
+		};
+		assert (valid ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\n\r\nxy"));
+		assert (!valid ("HTTP/1.1 302 Found\r\nContent-Length: 2\r\n\r\nxy"));
+		assert (!valid ("HTTP/1.1 200 OK\r\nContent-Length: 3\r\n\r\nxy"));
+		assert (!valid ("HTTP/1.1 200 OK\r\nContent-Length: 8388609\r\n\r\nxy"));
+		assert (!valid ("HTTP/1.1 200 OK\r\nContent-Length: 1\r\n\r\nxy"));
+		assert (!valid ("HTTP/1.1 200 OK\r\nContent-Length: 2\r\nContent-Encoding: gzip\r\n\r\nxy"));
+
+		const auto torrent = Torrent::CreateV1 ("preview", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (5) });
+		assert (torrent);
+		const auto bytes = torrent->CreateTorrentFileContent ();
+		tunnel.m_Fetch.phase = "reading";
+		const auto job = tunnel.m_Fetch.job;
+		tunnel.PreviewMetadata (job, bytes);
+		assert (tunnel.m_Fetch.phase == "ready" && tunnel.m_Fetch.hash == ToHexString (torrent->GetInfoHash ()));
+		assert (tunnel.m_Fetch.bytes == bytes.size () && !tunnel.FindTorrent (torrent->GetInfoHash ()));
+		TorrentCommand cancel { TorrentCommandKind::FetchCancel };
+		cancel.policyRevision = job;
+		assert (tunnel.FetchMetadata (cancel).success && tunnel.m_FetchBytes.empty ());
+		assert (!tunnel.FetchMetadata (cancel).success);
+		tunnel.m_Fetch.phase = "reading";
+		tunnel.PreviewMetadata (job, bytes);
+		assert (tunnel.m_Fetch.phase == "reading" && tunnel.m_FetchBytes.empty ());
+		tunnel.PreviewMetadata (tunnel.m_Fetch.job, "invalid");
+		assert (tunnel.m_Fetch.phase == "failed" && tunnel.m_FetchBytes.empty ());
+		tunnel.ClearFetch ();
+	}
+
 	static void Pages (TorrentsTunnel & tunnel)
 	{
 		for (unsigned i = 1; i <= 201; ++i)
@@ -306,6 +350,7 @@ struct TorrentAdmissionTestAccess
 		tunnel.ReleaseTrackerRequest (incumbentKey, incumbentAuthority);
 		Memberships (tunnel);
 		TorrentIndexes (tunnel);
+		Fetch (tunnel);
 		Pages (tunnel);
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;

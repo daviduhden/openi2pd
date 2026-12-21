@@ -78,6 +78,9 @@ TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <l
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
 TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
 TORRENT-IDLE <tunnel-index> <idle-revision> <on|off>
+TORRENT-FETCH <tunnel-index> <job> <http://host.i2p/path>
+TORRENT-FETCH-CONFIRM <tunnel-index> <job>
+TORRENT-FETCH-CANCEL <tunnel-index> <job>
 TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
 TORRENT-DHT <tunnel-index>
 ```
@@ -114,6 +117,31 @@ compatibility. `magnet` and `path` are the bounded rest of the request line
 (maximum 2048 bytes), not shell fragments. `tunnel-index` refers to a sorted snapshot of
 configured torrents tunnels; IDs are per tunnel. All IDs/indexes must resolve;
 unknown values return an error rather than creating state.
+
+## Fetch and preview metainfo
+
+Read `fetch.job` from `TORRENT-SESSION` before each action. Starting a
+fetch rotates the job. The TUI w key and Android Fetch I2P metainfo button
+open the input or show the current preview. Use W or Cancel to discard it.
+After a failed read the same input can start a new job. Reopen or refresh
+the Android dialog to inspect progress.
+
+The service permits one pending or staged import per session, with at
+least ten seconds between starts. The 2,048-byte HTTP URL must have a
+named I2P authority and an absolute origin-form path. Optional numeric
+ports and percent escapes are accepted. Credentials, queries, fragments,
+redirects, compressed and chunked responses are unsupported. Direct I2P
+Streaming has a 60-second transaction deadline, 16 KiB HTTP header and
+8 MiB metainfo bounds. Cancellation revokes publication even if a lookup
+cannot be cancelled. The request tells the chosen I2P service which
+resource the torrent destination requested.
+
+`fetch.phase` is idle, reading, failed or ready. A ready preview reports
+`fetch.host`, `fetch.hash`, `fetch.bytes` and `fetch.payload`. Verify
+the infohash separately if source authenticity matters. Confirmation
+within five minutes sends the staged bytes through the normal metainfo
+import and storage path. It can start network discovery after persistence.
+No path, metainfo bytes or filesystem capability appears in the response.
 
 ## Idle tunnel management
 

@@ -395,6 +395,12 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_fetch">通过 I2P 获取元数据</string>
+    <string name="torrent_fetch_hint">http://host.i2p/file.torrent</string>
+    <string name="torrent_fetch_preview">从 %1$s 导入？\n%2$s\n元数据 %3$d 字节 · 内容 %4$d 字节</string>
+    <string name="torrent_fetch_reading">正在从 %1$s 获取元数据</string>
+    <string name="torrent_fetch_failed">元数据导入失败</string>
+    <string name="torrent_fetch_invalid">I2P 资源无效</string>
     <string name="torrent_idle">空闲隧道策略</string>
     <string name="torrent_idle_active">完整隧道目标</string>
     <string name="torrent_idle_reduced">每个方向一条隧道</string>

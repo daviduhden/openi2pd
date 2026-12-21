@@ -112,6 +112,9 @@ namespace torrents
 		StartAll,
 		SetLimits,
 		SetIdle,
+		Fetch,
+		FetchCancel,
+		FetchConfirm,
 		SetPolicy,
 		StopAll,
 		ReannounceAll,
@@ -242,6 +245,13 @@ namespace torrents
 		uint64_t bytesDone = 0, totalBytes = 0, filesDone = 0, totalFiles = 0;
 	};
 
+	/// Public preview. The resource path and staged bytes stay private.
+	struct TorrentImportInfo
+	{
+		uint64_t job = 0, bytes = 0, payload = 0;
+		std::string phase = "idle", host, hash;
+	};
+
 	struct TorrentDhtInfo
 	{
 		bool supported;
@@ -265,6 +275,7 @@ namespace torrents
 		TorrentSessionInfo session;
 		TorrentDhtInfo dht;
 		TorrentCreationInfo creation;
+		TorrentImportInfo fetch;
 		// Session-wide connection limits, reported so a client never has to
 		// guess the engine bound.
 		int maxPeersPerTorrent = 0;

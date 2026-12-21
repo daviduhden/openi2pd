@@ -1085,6 +1085,12 @@ namespace tui
 			AppendField (payload, "session.idleEnabled", snapshot->session.idleEnabled);
 			AppendField (payload, "session.idleAvailable", snapshot->session.idleAvailable);
 			AppendField (payload, "session.demand", snapshot->session.demand);
+			AppendField (payload, "fetch.job", snapshot->fetch.job);
+			AppendField (payload, "fetch.phase", snapshot->fetch.phase);
+			AppendField (payload, "fetch.host", snapshot->fetch.host);
+			AppendField (payload, "fetch.hash", snapshot->fetch.hash);
+			AppendField (payload, "fetch.bytes", snapshot->fetch.bytes);
+			AppendField (payload, "fetch.payload", snapshot->fetch.payload);
 			AppendField (payload, "creation.job", snapshot->creation.job);
 			AppendField (payload, "creation.pending", snapshot->creation.pending);
 			AppendField (payload, "creation.success", snapshot->creation.success);
@@ -1462,6 +1468,17 @@ namespace tui
 				// files flag is the same exact token as TORRENT-REMOVE.
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::RemoveAll, 0, request->deleteFiles, { } }));
+			case RequestType::TorrentFetch:
+			case RequestType::TorrentFetchConfirm:
+			case RequestType::TorrentFetchCancel:
+			{
+				using Kind = i2p::torrents::TorrentCommandKind;
+				const auto kind = request->type == RequestType::TorrentFetch ? Kind::Fetch
+					: request->type == RequestType::TorrentFetchCancel ? Kind::FetchCancel : Kind::FetchConfirm;
+				i2p::torrents::TorrentCommand command { kind, 0, false, request->argument };
+				command.policyRevision = request->pageRevision;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentIdle:
 			case RequestType::TorrentPolicy:
 			{

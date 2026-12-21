@@ -114,6 +114,37 @@ final class TorrentControl {
         return java.util.Collections.unmodifiableMap(result);
     }
 
+    /** A preview job belongs to a specific session and expires in the engine. */
+    record Fetch(long job, String phase, String host, String hash, int bytes, long payload) {
+        static Fetch read(Map<String, String> fields) {
+            long job = Long.parseLong(fields.getOrDefault("fetch.job", "0"));
+            String phase = fields.getOrDefault("fetch.phase", "");
+            String host = fields.getOrDefault("fetch.host", "");
+            String hash = fields.getOrDefault("fetch.hash", "");
+            int bytes = Integer.parseInt(fields.getOrDefault("fetch.bytes", "0"));
+            long payload = Long.parseLong(fields.getOrDefault("fetch.payload", "0"));
+            if (job <= 0 || !phase.matches("idle|failed|reading|ready") || host.length() > 253
+                    || (!"idle".equals(phase) && !host.matches("[A-Za-z0-9.-]+[.][iI]2[pP]"))
+                    || ("ready".equals(phase) && (!hash.matches("[a-f0-9]{40}") || payload < 0
+                            || bytes <= 0 || bytes > 8388608)))
+                throw new UserMessageException(R.string.torrent_fetch_failed);
+            return new Fetch(job, phase, host, hash, bytes, payload);
+        }
+
+        String start(int tunnel, String resource) {
+            if (tunnel < 0 || resource == null || resource.length() > 2048
+                    || !resource.matches("http://[A-Za-z0-9.-]+[.][iI]2[pP](:[0-9]{1,5})?/[A-Za-z0-9._~%/-]*"))
+                throw new UserMessageException(R.string.torrent_fetch_invalid);
+            return "TORRENT-FETCH " + tunnel + " " + job + " " + resource;
+        }
+
+        String finish(int tunnel, boolean confirm) {
+            if (tunnel < 0 || (confirm && !"ready".equals(phase)))
+                throw new UserMessageException(R.string.torrent_fetch_failed);
+            return (confirm ? "TORRENT-FETCH-CONFIRM " : "TORRENT-FETCH-CANCEL ") + tunnel + " " + job;
+        }
+    }
+
     /** A session-scoped toggle with a closed set of demand labels. */
     record IdlePolicy(long revision, boolean available, boolean enabled, int stateLabel) {
         private static boolean flag(Map<String, String> fields, String key) {

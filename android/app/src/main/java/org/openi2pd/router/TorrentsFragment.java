@@ -159,6 +159,7 @@ public final class TorrentsFragment extends Fragment {
         content.addView(status);
         button(content, R.string.torrent_refresh, ignored -> discover());
         button(content, R.string.torrent_add_magnet, ignored -> addMagnet());
+        button(content, R.string.torrent_fetch, ignored -> fetchMetadata());
         bulkStart = button(content, R.string.torrent_start_all,
                 ignored -> sendBulk(TorrentControl.Bulk.START_ALL));
         bulkStop = button(content, R.string.torrent_stop_all,
@@ -1004,6 +1005,56 @@ public final class TorrentsFragment extends Fragment {
                             }
                         }));
         showDialog(dialogOwner, dialog);
+    }
+
+    private void fetchMetadata() {
+        var owner = dialogBuilder();
+        if (!owner.ready())
+            return;
+        request("TORRENT-SESSION " + tunnel, fields -> {
+            if (!owner.ready())
+                return;
+            var fetch = TorrentControl.Fetch.read(fields);
+            owner.setTitle(R.string.torrent_fetch);
+            if ("ready".equals(fetch.phase()) || "reading".equals(fetch.phase())) {
+                boolean ready = "ready".equals(fetch.phase());
+                owner.setMessage(ready
+                                ? getString(R.string.torrent_fetch_preview, fetch.host(), fetch.hash(),
+                                        fetch.bytes(), fetch.payload())
+                                : getString(R.string.torrent_fetch_reading, fetch.host()))
+                        .setNegativeButton(R.string.action_cancel, (dialog, button) ->
+                                request(fetch.finish(tunnel, false), result -> refresh()))
+                        .setPositiveButton(ready ? android.R.string.ok : R.string.action_refresh,
+                                (dialog, button) -> {
+                                    if (ready)
+                                        request(fetch.finish(tunnel, true), result -> refresh());
+                                    else
+                                        fetchMetadata();
+                                })
+                        .show();
+                return;
+            }
+            TextInputLayout layout = new TextInputLayout(requireContext());
+            TextInputEditText input = new TextInputEditText(layout.getContext());
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
+                    | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+            input.setHint(R.string.torrent_fetch_hint);
+            input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(2048)});
+            layout.addView(input);
+            if ("failed".equals(fetch.phase()))
+                layout.setError(getString(R.string.torrent_fetch_failed));
+            owner.setView(layout)
+                    .setPositiveButton(R.string.torrent_fetch, (dialog, button) -> {
+                        try {
+                            request(fetch.start(tunnel, String.valueOf(input.getText())),
+                                    result -> fetchMetadata());
+                        } catch (IllegalArgumentException error) {
+                            status.setText(errorText(error));
+                        }
+                    })
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .show();
+        });
     }
 
     private void addMagnet() {

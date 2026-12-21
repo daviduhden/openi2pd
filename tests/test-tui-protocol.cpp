@@ -61,6 +61,12 @@ static void TestRequests ()
 	auto page = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 files 992 16 841");
 	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841
 		&& page->pageOffset == 992 && page->argument == "files");
+	auto fetch = ParseRequest ("I2PDTUI/1 TORRENT-FETCH 2 9 http://site.i2p/file");
+	assert (fetch && fetch->type == RequestType::TorrentFetch && fetch->pageRevision == 9
+		&& fetch->argument == "http://site.i2p/file");
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-FETCH-CANCEL 0 0"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-FETCH-CONFIRM 0 9 extra"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-FETCH 0 9 file:///test"));
 	auto idle = ParseRequest ("I2PDTUI/1 TORRENT-IDLE 2 841 on");
 	assert (idle && idle->type == RequestType::TorrentIdle && idle->pageRevision == 841 && idle->argument == "on");
 	for (const auto invalid : { "0 0 on", "-1 2 off", "0 2 off extra", "0 1 disabled" })
