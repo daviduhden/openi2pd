@@ -104,6 +104,8 @@ namespace i18n
 			{ "Retire this service and keep any stored keys? [y/N] ", "Удалить службу и оставить сохранённые ключи? [д/Н] " },
 			{ "Service retired. Stored keys retained.", "Служба удалена. Записанные ключи сохранены." },
 			{ "Retirement unconfirmed. Verify service status.", "Удаление не подтверждено. Проверьте службу." },
+			{ "Read-only service", "Служба только для чтения" },
+			{ "[ ] pages, Enter opens I2PSnark", "[ ] страницы, Enter открывает I2PSnark" },
 			{ "Reload tunnel configuration? [y/N] ", "Перезагрузить конфигурацию туннелей? [д/Н] " },
 			{ "Stop the daemon immediately? Type SHUTDOWN to confirm: ",
 				"Немедленно остановить демон? Введите SHUTDOWN для подтверждения: " },

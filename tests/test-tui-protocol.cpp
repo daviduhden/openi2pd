@@ -493,6 +493,13 @@ static void TestAdminCommands ()
 	assert (retirement && retirement->type == RequestType::AdminRetireTunnel);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE site"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE ../site"));
+	assert (ParseRequest ("I2PDTUI/1 TUNNEL-LIST 16"));
+	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-LIST 65536"));
+	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-LIST"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET start 0123456789abcdef0123456789abcdef"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET delete 0123456789abcdef0123456789abcdef"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET start web"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SET stop 0123456789abcdef0123456789abcdef foo"));
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE MySite_1"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE ../site"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE site extra"));

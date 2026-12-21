@@ -601,7 +601,7 @@ namespace tui
 			return payload;
 		}
 
-		std::string BuildServices (uint32_t limit)
+		std::string BuildServices (uint32_t limit, bool auxiliaryOnly = false)
 		{
 			std::string payload;
 			size_t count = 0;
@@ -624,31 +624,34 @@ namespace tui
 			auto addressOf = [] (const std::shared_ptr<const i2p::client::ClientDestination> & destination)
 			{ return destination ? destination->GetIdentHash ().ToBase32 () + ".b32.i2p" : std::string (); };
 
-			for (const auto & [endpoint, service] : i2p::client::context.GetClientTunnelsSnapshot ())
+			if (!auxiliaryOnly)
 			{
-				if (!service) continue;
-				add ("tcp-client", service->GetName (), i2p::util::net::FormatEndpoint (endpoint),
-					addressOf (service->GetLocalDestination ()), true);
-			}
-			for (const auto & entry : i2p::client::context.GetServerTunnelsSnapshot ())
-			{
-				const auto & service = entry.second;
-				if (!service) continue;
-				add ("tcp-server", service->GetName (),
-					service->GetAddress () + ":" + std::to_string (service->GetPort ()),
-					addressOf (service->GetLocalDestination ()), true);
-			}
-			for (const auto & [endpoint, service] : i2p::client::context.GetClientForwardsSnapshot ())
-			{
-				if (!service) continue;
-				add ("udp-client", service->GetName (), i2p::util::net::FormatEndpoint (endpoint),
-					addressOf (service->GetLocalDestination ()), true);
-			}
-			for (const auto & [key, service] : i2p::client::context.GetServerForwardsSnapshot ())
-			{
-				if (!service) continue;
-				add ("udp-server", service->GetName (), "i2p port " + std::to_string (key.second),
-					addressOf (service->GetLocalDestination ()), true);
+				for (const auto & [endpoint, service] : i2p::client::context.GetClientTunnelsSnapshot ())
+				{
+					if (!service) continue;
+					add ("tcp-client", service->GetName (), i2p::util::net::FormatEndpoint (endpoint),
+						addressOf (service->GetLocalDestination ()), true);
+				}
+				for (const auto & entry : i2p::client::context.GetServerTunnelsSnapshot ())
+				{
+					const auto & service = entry.second;
+					if (!service) continue;
+					add ("tcp-server", service->GetName (),
+						service->GetAddress () + ":" + std::to_string (service->GetPort ()),
+						addressOf (service->GetLocalDestination ()), true);
+				}
+				for (const auto & [endpoint, service] : i2p::client::context.GetClientForwardsSnapshot ())
+				{
+					if (!service) continue;
+					add ("udp-client", service->GetName (), i2p::util::net::FormatEndpoint (endpoint),
+						addressOf (service->GetLocalDestination ()), true);
+				}
+				for (const auto & [key, service] : i2p::client::context.GetServerForwardsSnapshot ())
+				{
+					if (!service) continue;
+					add ("udp-server", service->GetName (), "i2p port " + std::to_string (key.second),
+						addressOf (service->GetLocalDestination ()), true);
+				}
 			}
 			if (auto proxy = i2p::client::context.GetHttpProxy ())
 				add ("http-proxy", proxy->GetName (), "local proxy", addressOf (proxy->GetLocalDestination ()), true);
@@ -661,6 +664,7 @@ namespace tui
 			const auto i2cp = i2p::client::context.GetI2CPServer ();
 			add ("i2cp", "I2CP server", "local control", { }, i2cp != nullptr);
 			AppendField (payload, "service.count", count);
+			if (auxiliaryOnly) return payload;
 
 			// Configured client/server tunnels, each with its unique service
 			// name, kind and running state so the console can start or stop
@@ -1241,6 +1245,30 @@ namespace tui
 		return "new";
 	}
 
+	std::string TunnelInventoryPage (size_t offset)
+	{
+		const auto rows = i2p::client::context.TunnelInventory ();
+		if (offset > 65535 || rows.size () > 65536) return {};
+		std::string payload;
+		AppendField (payload, "offset", offset);
+		AppendField (payload, "total", rows.size ());
+		for (size_t i = offset; i < rows.size () && i < offset + 16; ++i)
+		{
+			const auto & row = rows[i];
+			const bool server = row.kind == "server" || row.kind == "http" || row.kind == "irc" ||
+				row.kind == "httpbidirserver" || row.kind == "udpserver" || row.kind == "streamrserver";
+			const auto label = ServiceField (row.name);
+			const bool control = row.controllable && label == row.name;
+			std::string destination;
+			if (server && row.destination.size () == 52 &&
+				row.destination.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == std::string::npos)
+				destination = row.destination;
+			AppendField (payload, "tunnel.service", label + "|" + row.kind + (row.running ? "|1|" : "|0|")
+				+ ServiceField (row.localEndpoint) + "|" + destination + "|" + row.ticket + (control ? "|1" : "|0"));
+		}
+		return payload;
+	}
+
 	std::string TunnelReportPage (int32_t revision, size_t offset)
 	{
 		auto report = i2p::client::context.GetTunnelReloadReport ();
@@ -1453,6 +1481,8 @@ namespace tui
 			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
+			case RequestType::TunnelInventory:
+				return makeOk (TunnelInventoryPage (static_cast<size_t> (request->after)) + BuildServices (5, true));
 			case RequestType::TunnelProfile:
 			{
 				std::string response;
@@ -1557,6 +1587,14 @@ namespace tui
 			case RequestType::AdminPeerTest:
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, request->enabled });
+			case RequestType::AdminTunnelSet:
+			{
+				AdminCommand command;
+				command.kind = AdminCommandKind::SetTunnel;
+				command.enabled = request->enabled;
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				return runAdmin ("tunnel-set", command);
+			}
 			case RequestType::AdminSaveTunnel:
 			case RequestType::AdminRetireTunnel:
 			{

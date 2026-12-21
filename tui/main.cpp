@@ -232,12 +232,11 @@ struct ServiceRow
 	bool enabled = false;
 };
 
-// One configured client or server tunnel from the bounded SERVICES
-// snapshot. `name` is the unique service name the typed
-// TUNNEL-START/TUNNEL-STOP verbs address; `destination` is a public
-// label only (no keys, no identity file).
+// Only the ticket identifies a specific reviewed generation.
 struct TunnelServiceRow
 {
+	std::string ticket;
+	bool controllable = false;
 	std::string name;
 	std::string kind;
 	std::string endpoint;
@@ -1800,7 +1799,7 @@ private:
 	std::vector<std::string> m_Destinations;
 	std::vector<ServiceRow> m_Services;
 	std::vector<TunnelServiceRow> m_TunnelServices;
-	int m_ServiceSelection = 0;
+	int m_ServiceSelection = 0, m_ServiceOffset = 0, m_ServiceTotal = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
 	bool m_TunnelPreview = false;
 	std::vector<std::string> m_TunnelChanges;
@@ -1883,7 +1882,7 @@ private:
 	// retyped.
 	std::string m_PendingAddressName;
 	std::string m_PendingAddressDestination;
-	std::string m_PendingServiceName;
+	std::string m_PendingServiceTicket;
 	std::array<std::string, 10> m_Profile {};
 	size_t m_ProfileColumn = 0;
 	// Last typed ADMIN outcome token
@@ -2095,7 +2094,7 @@ void App::Refresh ()
 		}
 		else if (m_Tab == Tab::Config && Request ("CONFIG", payload))
 			ParseConfig (payload);
-		else if (m_Tab == Tab::Services && Request ("SERVICES 200", payload))
+		else if (m_Tab == Tab::Services && Request ("TUNNEL-LIST " + std::to_string (m_ServiceOffset), payload))
 		{
 			ParseServices (payload);
 			m_ServicesLoaded = true;
@@ -2454,12 +2453,19 @@ void App::ParseServices (const std::string & payload)
 	m_TunnelServices.clear ();
 	for (auto line : Split (payload, '\n'))
 	{
+		if (line.starts_with ("total="))
+		{
+			m_ServiceTotal = std::clamp (ToInt (line.substr (6)), 0, 65536);
+			if (m_ServiceOffset && m_ServiceOffset >= m_ServiceTotal) m_ServiceOffset = 0;
+		}
 		if (line.starts_with ("tunnel.service="))
 		{
 			auto value = i2p::tui::UnescapeValue (line.substr (15));
 			auto parts = Split (value, '|');
-			if (parts.size () != 5) continue;
+			if (parts.size () != 7 || !i2p::tui::TunnelTicket (parts[5])) continue;
 			TunnelServiceRow row;
+			row.ticket = std::string (parts[5]);
+			row.controllable = parts[6] == "1";
 			row.name = std::string (parts[0]);
 			row.kind = std::string (parts[1]);
 			row.running = parts[2] == "1";
@@ -3270,6 +3276,11 @@ void App::BeginTunnelServicePrompt (bool start)
 		SetStatus (std::string (i2p::i18n::tr ("no configured tunnel is selected")), true);
 		return;
 	}
+	if (!service->controllable)
+	{
+		SetStatus ("Read-only service", true);
+		return;
+	}
 	if (start == service->running)
 	{
 		SetStatus (std::string (start ? i2p::i18n::tr ("tunnel is already running")
@@ -3277,9 +3288,7 @@ void App::BeginTunnelServicePrompt (bool start)
 			false);
 		return;
 	}
-	// The selected name is a bounded, printable service name from the
-	// daemon's own snapshot; it is never assembled from typed input.
-	m_PendingServiceName = service->name;
+	m_PendingServiceTicket = service->ticket;
 	const std::string label = start ? i2p::i18n::tr ("Start tunnel '%s'?", service->name.c_str ())
 									: i2p::i18n::tr ("Stop tunnel '%s'?", service->name.c_str ());
 	BeginPrompt (start ? PromptKind::ConfirmTunnelStart : PromptKind::ConfirmTunnelStop,
@@ -3800,15 +3809,15 @@ void App::CommitPrompt ()
 	{
 		auto answer = ToLowerAscii (Trim (input));
 		const bool start = kind == PromptKind::ConfirmTunnelStart;
-		const std::string name = m_PendingServiceName;
-		m_PendingServiceName.clear ();
+		const std::string ticket = m_PendingServiceTicket;
+		m_PendingServiceTicket.clear ();
 		if (!IsAffirmative (answer))
 		{
 			SetStatus (std::string (i2p::i18n::tr ("tunnel action cancelled")), false);
 			return;
 		}
-		if (name.empty ()) return;
-		const std::string command = (start ? "ADMIN TUNNEL-START " : "ADMIN TUNNEL-STOP ") + name;
+		if (!i2p::tui::TunnelTicket (ticket)) return;
+		const std::string command = (start ? "ADMIN TUNNEL-SET start " : "ADMIN TUNNEL-SET stop ") + ticket;
 		if (!SendAdminCommand (command))
 		{
 			const auto text = AdminOutcomeText (m_LastAdminOutcome);
@@ -5499,7 +5508,8 @@ void App::DrawServices (int top, int height, int width)
 	}
 	const std::string hint = std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
-		+ std::to_string (m_TunnelServices.size ());
+		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
+		+ std::to_string (m_ServiceTotal) + "  " + i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark");
 	if (!m_Connected) title += " [stale]";
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	if (m_TunnelServices.empty ())
@@ -5525,6 +5535,7 @@ void App::DrawServices (int top, int height, int width)
 			const auto & service = m_TunnelServices[static_cast<size_t> (i)];
 			const bool selected = i == m_ServiceSelection;
 			std::string line = selected ? " > " : "   ";
+			if (!service.controllable) line[2] = '*';
 			line += FitUtf8 (service.name, 25) + FitUtf8 (service.kind, 12)
 				+ FitUtf8 (i2p::i18n::tr (service.running ? "running" : "stopped"), 8) + FitUtf8 (service.endpoint, 26)
 				+ FitUtf8 (service.destination, 24);
@@ -6956,9 +6967,25 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Services)
 	{
-		// Per-tunnel selection and lifecycle. Both verbs are typed ADMIN
-		// commands addressed by the unique configured service name and are
-		// confirmed because stopping a tunnel closes its live connections.
+		if ((key == '[' && m_ServiceOffset > 0) || (key == ']' && m_ServiceOffset + 16 < m_ServiceTotal))
+		{
+			m_ServiceOffset += key == '[' ? -16 : 16;
+			m_Scroll = m_ServiceSelection = 0;
+			m_TunnelServices.clear ();
+			m_NextRefresh = std::chrono::steady_clock::now ();
+			return;
+		}
+		if (key == 10 || key == 13)
+		{
+			if (const auto * service = SelectedTunnelService (); service && service->kind == "torrents")
+			{
+				m_Tab = Tab::Torrents;
+				m_Scroll = 0;
+				ScheduleTorrentRefresh (true);
+				m_Dirty = true;
+			}
+			return;
+		}
 		const int count = static_cast<int> (m_TunnelServices.size ());
 		const int page = std::max (1, m_ServiceVisible);
 		switch (key)

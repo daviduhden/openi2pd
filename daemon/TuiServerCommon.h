@@ -39,6 +39,7 @@ namespace tui
 		ShutdownImmediate,
 		ShutdownCancel,
 		ReloadTunnels,
+		SetTunnel,
 		SaveTunnel,
 		RetireTunnel,
 		PreviewTunnels,
@@ -178,6 +179,10 @@ namespace tui
 	/// A named managed profile or "new" for an unclaimed draft.
 	/// No identity data is included. External names fail at save.
 	std::string TunnelProfile (std::string_view name);
+
+	/// Return at most 16 rows with generation tickets. Only server
+	/// endpoints expose their own public address.
+	std::string TunnelInventoryPage (size_t offset);
 
 	/// Copy up to 16 public service names and closed change tokens.
 	/// A stale revision yields an empty page without retrying.

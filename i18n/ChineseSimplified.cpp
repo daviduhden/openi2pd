@@ -98,6 +98,8 @@ namespace i18n
 			{ "Retire this service and keep any stored keys? [y/N] ", "移除此服务并保留已存储密钥？[y/N] " },
 			{ "Service retired. Stored keys retained.", "服务已移除，保留已存储密钥。" },
 			{ "Retirement unconfirmed. Verify service status.", "移除未确认，请检查服务状态。" },
+			{ "Read-only service", "只读服务" },
+			{ "[ ] pages, Enter opens I2PSnark", "[ ] 翻页，回车打开 I2PSnark" },
 			{ "Reload tunnel configuration? [y/N] ", "是否重新加载隧道配置？[y/N] " },
 			{ "Stop the daemon immediately? Type SHUTDOWN to confirm: ",
 				"是否立即停止守护进程？输入 SHUTDOWN 确认： " },

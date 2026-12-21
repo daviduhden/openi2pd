@@ -188,6 +188,8 @@ namespace tui
 		AdminNetworkPolicy,
 		AdminShutdown,
 		AdminReloadTunnels,
+		TunnelInventory,
+		AdminTunnelSet,
 		AdminSaveTunnel,
 		AdminRetireTunnel,
 		TunnelProfile,
@@ -335,6 +337,12 @@ namespace tui
 		uint32_t payloadSize;
 		ErrorCode errorCode;
 	};
+
+	/// Tickets are generation identifiers, never names or paths.
+	inline bool TunnelTicket (std::string_view text)
+	{
+		return text.size () == 32 && text.find_first_not_of ("0123456789abcdef") == text.npos;
+	}
 
 	/// Bounded profile lookup accepts a service label, never a path.
 	inline bool ManagedLabel (std::string_view name)
@@ -587,6 +595,14 @@ namespace tui
 		{
 			request.type = RequestType::Destinations;
 		}
+		else if (command == "TUNNEL-LIST")
+		{
+			auto offset = detail::ParseUnsigned (detail::NextToken (rest));
+			if (!offset || *offset > 65535)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel offset" });
+			request.type = RequestType::TunnelInventory;
+			request.after = *offset;
+		}
 		else if (command == "TUNNEL-PROFILE")
 		{
 			request.argument = detail::NextToken (rest);
@@ -787,6 +803,16 @@ namespace tui
 						ErrorCode::BadArgument, "admin shutdown expects GRACEFUL, IMMEDIATE or CANCEL" });
 				request.shutdownMode = *mode;
 				request.type = RequestType::AdminShutdown;
+			}
+			else if (action == "TUNNEL-SET")
+			{
+				auto mode = detail::NextToken (rest);
+				auto ticket = detail::NextToken (rest);
+				if ((mode != "start" && mode != "stop") || !TunnelTicket (ticket))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel action" });
+				request.type = RequestType::AdminTunnelSet;
+				request.enabled = mode == "start";
+				request.argument = ticket;
 			}
 			else if (action == "TUNNEL-SAVE" || action == "TUNNEL-RETIRE")
 			{

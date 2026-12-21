@@ -318,6 +318,14 @@ namespace util
 				else
 					SetAdminResultMessage (result, "graceful shutdown cancelled");
 				break;
+			case AdminCommandKind::SetTunnel:
+			{
+				const auto ticket = BoundedAdminText (command.name, sizeof (command.name));
+				if (!i2p::client::context.SetTunnelState (ticket, command.enabled))
+					result.code = AdminResultCode::Failed;
+				else result.outcome = command.enabled ? AdminOutcome::Started : AdminOutcome::Stopped;
+				break;
+			}
 			case AdminCommandKind::SaveTunnel:
 			case AdminCommandKind::RetireTunnel:
 			{

@@ -127,6 +127,8 @@ I2PDTUI/1 ADMIN ADDRESS-SUB-ADD <http(s)-subscription-url>
 I2PDTUI/1 ADMIN ADDRESS-SUB-REMOVE <http(s)-subscription-url>
 I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
+I2PDTUI/1 TUNNEL-LIST <offset>
+I2PDTUI/1 ADMIN TUNNEL-SET start|stop <ticket>
 I2PDTUI/1 TUNNEL-PROFILE <name>
 I2PDTUI/1 ADMIN TUNNEL-SAVE <record>
 I2PDTUI/1 ADMIN TUNNEL-RETIRE <record>
@@ -281,6 +283,17 @@ Press `d` to retire a managed service. Confirm the reviewed record before
 the daemon retires the profile and closes its connections. It keeps any
 dedicated identity. A stale record cannot remove a new service of the
 same name.
+
+Services uses `TUNNEL-LIST` with offsets 0 through 65535, displaying
+16 sorted entries per page. Use `[` and `]` for pages. Each response
+has `offset`, `total`, auxiliary services and `tunnel.service` rows.
+The seven fields are name, kind, running flag, local endpoint, public
+server address label, generation ticket and control flag, separated
+by pipes. A star marks a read-only service. For I2PSnark press Enter
+to open transfer controls. UDP control requires a dedicated destination.
+A ticket is 32 lowercase hexadecimal characters and changes on replacement
+or admitted action. A stale selection requires a new review. The previous
+name-based commands remain available to legacy clients for TCP and Streamr.
 
 On Status press `H` to preview a tunnel reload. The Services view shows
 the proposed changes. Browse with Up/Down, close with Esc or press `a`

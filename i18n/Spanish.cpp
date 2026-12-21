@@ -99,6 +99,8 @@ namespace i18n
 			{ "Retire this service and keep any stored keys? [y/N] ", "¿Retirar el servicio y conservar las claves guardadas? [s/N] " },
 			{ "Service retired. Stored keys retained.", "Servicio retirado. Claves guardadas conservadas." },
 			{ "Retirement unconfirmed. Verify service status.", "Retirada sin confirmar. Comprueba el servicio." },
+			{ "Read-only service", "Servicio de solo lectura" },
+			{ "[ ] pages, Enter opens I2PSnark", "[ ] páginas, Intro abre I2PSnark" },
 			{ "Reload tunnel configuration? [y/N] ", "¿Recargar la configuración de túneles? [s/N] " },
 			{ "Stop the daemon immediately? Type SHUTDOWN to confirm: ",
 				"¿Detener el daemon inmediatamente? Escriba SHUTDOWN para confirmar: " },

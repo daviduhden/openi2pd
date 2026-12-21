@@ -182,6 +182,11 @@ UDP control requires exclusive destination use. Exercise restart with
 an undrained executor. Retire the old resolver, receiver slots and
 ACK waits before clearing the outbound identity and window.
 
+Keep the seven-field TUNNEL-LIST decoder separate from legacy SERVICES.
+Pin exact action and ticket grammar and confirm from the captured row.
+Torrents only navigate to transfer controls. Client targets are absent
+from the paged inventory, including configuration-supplied values.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only
