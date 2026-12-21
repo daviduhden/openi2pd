@@ -907,6 +907,31 @@ the reviewed nonzero revision, name and public destination. The book
 checks the snapshot and existence under its mutation lock. Legacy
 ADDRESS-REPLACE remains explicitly unconditional.
 
+### Local aliases and private notes
+
+On Destinations, press `j` and enter a name to review its primary and
+alternate bindings. Press Enter to advance, `a` for aliases or `n` to
+open a private note. Only an alternate can be promoted or removed.
+Android exposes the same actions under Destinations and details.
+
+- `ADDRESS-ALIASES source hash revision after` takes the same source
+  and pagination fields as `ADDRESS-FIND`. Use a bare, canonical
+  lowercase 52-character Base32 destination hash. Start with `0 *`.
+  The local index includes primary and inactive bindings, returns up
+  to ten names once each and never initiates a network lookup. Resume
+  with the returned revision and last displayed matching name. A zero
+  revision rejects the query or invalidates the cursor.
+- `ADDRESS-NOTE name hash` reads that exact binding and returns
+  `revision` and `note`. The latter is lowercase hex of single-line
+  UTF-8 (at most 255 bytes before encoding), or `*` when absent.
+  Encoding preserves spaces and provides no confidentiality. Missing
+  bindings and unavailable storage are errors.
+- `ADMIN ADDRESS-NOTE revision name hash note` requires the nonzero
+  revision from that detail read. Save an empty note (`*`) to erase it.
+  Concurrent changes invalidate the revision. Reopen the detail before
+  editing again. Never include these requests or replies in diagnostics.
+  General address listings do not include notes.
+
 ### Encrypted destination authorizations
 
 Open NetDb, press t and then K. Use I to import, brackets to select,

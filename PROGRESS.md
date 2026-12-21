@@ -9760,3 +9760,13 @@ See the approved register for the initial gaps.
 | 1011 | 77a7b3eb9 | Tracker revision, tier and primary in one transaction. Admission and protocol cases | Storage interruption |
 | 1012 | 5e4514123 | Atomic file and folder priorities. Shared pieces, stale revision, Android grammar | Native interactive paging |
 | 1017 | fedf95cee | Incoming framing backoff. Bounds and expiry in torrent security suite | Surface counters and measure churn |
+
+| PROP | Commits | Further implementation and regressions | Remaining validation |
+|---|---|---|---|
+| 811 | b05cc4eae | Compare eligible bids, retained attempts, hybrid preference, saturation and fallback. Transport connector suite | Live path choice and aggregate UI |
+| 907 | e390ceb22 | Echo payloads, bounded probe registry and BOB command expiry. Streaming registration test | Peer latency, TUI and Android diagnostics |
+| 908 | c2b3a2afb | Weak route ownership and capped estimate reuse. Streaming registration test | Opt-in only. Compare loss and latency before default activation |
+| 921, 922 | 629eb787a | Native selection, reverse paging and private note edits, protocol and JVM tests | Device, terminal and delegated storage recovery |
+| 1015 | 9194b9f56, 8d5690b6f | Shared BTIH decoder and confirmation in both clients. Magnet, admission, TUI and JVM cases | Device and interactive discovery |
+| 1017 | f94edf447 | Separate session refusal total and strike window in both clients. TorrentControlTest | Churn |
+| 1019 | 8234f4f22 | Four presentation modes and nested version migration. State and admission tests | UI and downgrade handling |

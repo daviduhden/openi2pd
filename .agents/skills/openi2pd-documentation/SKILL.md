@@ -359,3 +359,8 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 When an audit reuses a proposal ID, compare the approved delta and
 acceptance criteria against the new source baseline. Preserve the earlier
 scope and results in their original register.
+
+- In Streaming diagnostic examples describe echo correlation and
+  authenticated identity separately. Document the caller deadline,
+  including lookup, independently from the per-probe maximum. Keep
+  address note and command payloads out of example transcripts.

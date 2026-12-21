@@ -1434,3 +1434,17 @@ The native three-second target cannot be inferred from that Java timer.
 For PROP-818 verify the received signed RouterInfo and expected tunnel
 separately from the identity of the responder, which a DatabaseStore
 does not attest.
+
+PROP-907 signs the echo bytes as part of a signed Streaming ping when
+signing is enabled. A pong only establishes correlation. BOB supplies
+a random 16-byte challenge and returns elapsed time without claiming a
+verified sender. A session can admit up to 64 outstanding probes, each
+with an independent expiry of at most one minute. BOB limits its complete
+lookup and echo to eight seconds.
+
+PROP-908 is off by default. A destination may opt in with
+`i2p.streaming.shareEstimates=true`. No hints are transferred on the wire.
+Compare the same peer and tunnel pair with and without reuse, then change
+either lease or tunnel and introduce loss. Record first delivery time,
+retransmissions and tail latency. Do not treat faster startup on one
+route as evidence of acceptable loss on other routes.
