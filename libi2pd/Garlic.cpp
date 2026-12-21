@@ -1149,6 +1149,7 @@ namespace garlic
 				// The trailer (CloveID, Date, Certificate) has a fixed length, so
 				// the message plus trailer must fit in what is left.
 				wellFramed = messageLength >= I2NP_HEADER_SIZE && messageLength + messageOffset + 15 <= len;
+				if (wellFramed) wellFramed = ValidateFullI2NPMessage ({ message, messageLength });
 				if (wellFramed) fresh = IsFreshCloveDate (bufbe64toh (message + messageLength + 4));
 			}
 			// Only a DESTINATION clove names a destination; the other types are

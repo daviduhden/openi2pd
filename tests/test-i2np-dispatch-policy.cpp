@@ -14,7 +14,9 @@
  *
  */
 
+#include <array>
 #include <cassert>
+#include <span>
 #include <cstdint>
 #include <cstring>
 #include <list>
@@ -273,6 +275,44 @@ void TestCreateI2NPMessageBounds ()
 	ResetDispatchState ();
 }
 
+void TestFullHeaderChecksums ()
+{
+	ResetDispatchState ();
+	// Historical Java 2.13.0 i2np-header-bad-checksum.hex. The
+	// 2.14.1 typed DatabaseLookup reader is fast. Converting a
+	// preserved opaque message at a zero-hop gateway checks it.
+	std::array<uint8_t, I2NP_HEADER_SIZE + 67> wire {
+		2, 0x11, 0x22, 0x33, 0x44, 0, 0, 1, 0x8b, 0xcf, 0xe5, 0x68, 0, 0, 0x43, 0x2e };
+	for (uint8_t i = 0; i < 64; ++i) wire[I2NP_HEADER_SIZE + i] = i;
+	assert (ValidateFullI2NPMessage (wire));
+	assert (!ValidateFullI2NPMessage (wire, I2NPReadMode::ConvertOpaque));
+	assert (!ValidateFullI2NPMessage (std::span (wire).first (I2NP_HEADER_SIZE - 1)));
+	assert (!ValidateFullI2NPMessage (std::span (wire).first (wire.size () - 1)));
+	--wire[I2NP_HEADER_SIZE_OFFSET + 1];
+	assert (!ValidateFullI2NPMessage (wire, I2NPReadMode::ForwardOpaque));
+	assert (GetI2NPDispatchCounters ().invalidFullLength.load () == 3);
+
+	for (auto type : { eI2NPTunnelBuild, eI2NPTunnelBuildReply, eI2NPVariableTunnelBuild,
+			 eI2NPVariableTunnelBuildReply, eI2NPShortTunnelBuild, eI2NPShortTunnelBuildReply })
+	{
+		auto msg = CreateI2NPMessage (type, wire.data () + I2NP_HEADER_SIZE, 67, 1);
+		assert (msg);
+		std::span<const uint8_t> bytes (msg->GetBuffer (), msg->GetLength ());
+		assert (ValidateFullI2NPMessage (bytes));
+		assert (ValidateFullI2NPMessage (bytes, I2NPReadMode::ConvertOpaque));
+		msg->GetHeader ()[I2NP_HEADER_CHKS_OFFSET] ^= 1;
+		assert (!ValidateFullI2NPMessage (bytes));
+		assert (ValidateFullI2NPMessage (bytes, I2NPReadMode::ForwardOpaque));
+		// NTCP2 and SSU2 only carry the compact header.
+		msg->ToNTCP2 ();
+		msg->FromNTCP2 ();
+		assert (msg->GetTypeID () == type && msg->GetSize () == 67);
+		assert (!msg->GetHeader ()[I2NP_HEADER_CHKS_OFFSET]);
+	}
+	assert (GetI2NPDispatchCounters ().invalidFullChecksum.load () == 7);
+	ResetDispatchState ();
+}
+
 void TestStrictPayloadLengths ()
 {
 	// DeliveryStatus is exactly msgID + timestamp.
@@ -313,6 +353,7 @@ int main ()
 	TestCloveAllowListByOrigin ();
 	TestDispatcherDropsExpiredAndDuplicate ();
 	TestCreateI2NPMessageBounds ();
+	TestFullHeaderChecksums ();
 	TestStrictPayloadLengths ();
 	TestGarlicQueueBound ();
 	return 0;

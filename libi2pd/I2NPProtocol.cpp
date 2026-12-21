@@ -568,6 +568,28 @@ std::shared_ptr<I2NPMessage> CreateTunnelGatewayMsg (
 	return msg;
 }
 
+bool ValidateFullI2NPMessage (std::span<const uint8_t> message, I2NPReadMode mode)
+{
+	if (message.size () < I2NP_HEADER_SIZE
+		|| message.size () - I2NP_HEADER_SIZE != bufbe16toh (message.data () + I2NP_HEADER_SIZE_OFFSET))
+	{
+		++GetI2NPDispatchCounters ().invalidFullLength;
+		return false;
+	}
+	// TunnelBuildMessageBase uses the ordinary reader. Java's fast
+	// reader retains the byte for forwarding. UnknownI2NPMessage
+	// checks it on conversion at a zero-hop inbound gateway.
+	const auto type = message[I2NP_HEADER_TYPEID_OFFSET];
+	if (mode == I2NPReadMode::ForwardOpaque
+		|| (mode == I2NPReadMode::Typed && (type < eI2NPTunnelBuild || type > eI2NPShortTunnelBuildReply)))
+		return true;
+	const auto payload = message.subspan (I2NP_HEADER_SIZE);
+	uint8_t hash[SHA256_DIGEST_LENGTH];
+	if (SHA256 (payload.data (), payload.size (), hash) && hash[0] == message[I2NP_HEADER_CHKS_OFFSET]) return true;
+	++GetI2NPDispatchCounters ().invalidFullChecksum;
+	return false;
+}
+
 size_t GetI2NPMessageLength (const uint8_t * msg, size_t len)
 {
 	// Both failures are reachable from an unauthenticated peer, so the log

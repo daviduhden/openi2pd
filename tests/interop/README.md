@@ -417,7 +417,7 @@ These are real divergences or unverified areas; the fixtures do not hide them:
 
 | Case | Divergence |
 |---|---|
-| `i2np-header-bad-checksum` | openi2pd does not verify the 1-byte I2NP checksum on receive; Java rejects a bad checksum. This is not used by the NTCP2/SSU2 9-byte header paths, so its wire relevance is limited to legacy/full-header I2NP paths. |
+| `i2np-header-bad-checksum` | Historical DatabaseLookup fixture. Java 2.14.1 uses the fast reader for this type and verifies the saved byte when converting an opaque message at a zero-hop inbound gateway. The ordinary tunnel-build reader checks it immediately. Native `test-i2np-dispatch-policy` distinguishes those paths. NTCP2/SSU2 compact headers carry no checksum. Runtime comparison is pending. |
 
 MetaLeaseSet, DLM `0x12`, DSRM sender binding, tunnel-build windows, floodfill
 RouterInfo freshness, SAM 3.2 framing, I2CP BlindingInfo, Datagram3 first

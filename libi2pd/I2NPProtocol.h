@@ -24,6 +24,7 @@
 #include <atomic>
 #include <deque>
 #include <mutex>
+#include <span>
 #include <unordered_set>
 #include <memory>
 #include <list>
@@ -272,6 +273,8 @@ struct I2NPDispatchCounters
 	std::atomic<uint64_t> replayedClove { 0 };
 	std::atomic<uint64_t> wrongDestination { 0 };
 	std::atomic<uint64_t> oversizedMessage { 0 };
+	std::atomic<uint64_t> invalidFullLength { 0 };
+	std::atomic<uint64_t> invalidFullChecksum { 0 };
 
 	void Reset ()
 	{
@@ -283,6 +286,8 @@ struct I2NPDispatchCounters
 		replayedClove.store (0, std::memory_order_relaxed);
 		wrongDestination.store (0, std::memory_order_relaxed);
 		oversizedMessage.store (0, std::memory_order_relaxed);
+		invalidFullLength.store (0, std::memory_order_relaxed);
+		invalidFullChecksum.store (0, std::memory_order_relaxed);
 	}
 };
 
@@ -693,6 +698,12 @@ std::shared_ptr<I2NPMessage> CreateTunnelGatewayMsg (uint32_t tunnelID, std::sha
 /// message is counted (the log is throttled because any peer can
 /// trigger it).
 size_t GetI2NPMessageLength (const uint8_t * msg, size_t len);
+/// Select the Java reader at the enclosing wire boundary.
+enum class I2NPReadMode { Typed, ForwardOpaque, ConvertOpaque };
+/// Borrow one complete 16-byte-header message. Reject a size mismatch
+/// and check the payload digest where the selected reader requires it.
+/// Never use with a synthetic header reconstructed from NTCP2 or SSU2.
+bool ValidateFullI2NPMessage (std::span<const uint8_t> message, I2NPReadMode mode = I2NPReadMode::Typed);
 void HandleI2NPMessage (std::shared_ptr<I2NPMessage> msg);
 
 const uint64_t TUNNEL_BUILD_MESSAGES_MIN_INTERVAL = 500; // in milliseconds

@@ -444,7 +444,7 @@ namespace tunnel
 
 	void ZeroHopsInboundTunnel::SendTunnelDataMsg (std::shared_ptr<i2p::I2NPMessage> msg)
 	{
-		if (msg)
+		if (msg && ValidateFullI2NPMessage ({ msg->GetBuffer (), msg->GetLength () }, I2NPReadMode::ConvertOpaque))
 		{
 			m_NumReceivedBytes += msg->GetLength ();
 			msg->from = GetSharedFromThis ();
@@ -1010,6 +1010,7 @@ namespace tunnel
 		// Validate the contained I2NP expiration as well as the wrapper. Java
 		// TunnelDispatcher checks both against the same clock-skew window.
 		const uint8_t * inner = payload + TUNNEL_GATEWAY_HEADER_SIZE;
+		if (!ValidateFullI2NPMessage ({ inner, len }, I2NPReadMode::ForwardOpaque)) return;
 		const uint64_t innerExpiration = bufbe64toh (inner + I2NP_HEADER_EXPIRATION_OFFSET);
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
 		if (now > innerExpiration + I2NP_MESSAGE_CLOCK_SKEW || now < innerExpiration - 3 * I2NP_MESSAGE_CLOCK_SKEW)

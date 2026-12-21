@@ -454,6 +454,9 @@ namespace tunnel
 				" bytes is shorter than I2NP header, dropped");
 			return;
 		}
+		if (!ValidateFullI2NPMessage ({ msg.data->GetBuffer (), msg.data->GetLength () },
+				m_IsInbound ? I2NPReadMode::Typed : I2NPReadMode::ForwardOpaque))
+			return;
 		if (!m_IsInbound && msg.data->IsExpired ())
 		{
 			LogPrint (eLogInfo, "TunnelMessage: Message expired");
