@@ -84,7 +84,7 @@ public final class RuntimeAdminFragment extends Fragment {
                                 .setPositiveButton(R.string.lease_import, (dialog, which) -> {
                                     if (!maySubmitDialog(token)) return;
                                     busy = true;
-                                    model.importLease(source, result -> leaseResult(token, result));
+                                    model.importLease(source, result -> policyResult(token, result));
                                 }));
                     });
     private int importGeneration = -1;
@@ -145,6 +145,9 @@ public final class RuntimeAdminFragment extends Fragment {
         preview.setText(R.string.tunnel_reload_preview);
         preview.setOnClickListener(ignored -> reload(dialogs.token(), "preview", 0, true, 0));
         content.addView(preview);
+        content.addView(policyButton(R.string.policy_http_reload, "http-reload"));
+        content.addView(policyButton(R.string.policy_sam_reload, "sam-reload"));
+        content.addView(policyButton(R.string.policy_block_reload, "block-reload"));
         MaterialButton manage = UiFactory.button(requireContext());
         manage.setText(R.string.profile_manage);
         manage.setOnClickListener(ignored -> lookupProfile(dialogs.token()));
@@ -268,7 +271,25 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
-    private void leaseResult(UiDialogEpoch.Token token, String result) {
+    private MaterialButton policyButton(int label, String action) {
+        MaterialButton button = UiFactory.button(requireContext());
+        button.setText(label);
+        button.setOnClickListener(ignored -> {
+            var token = dialogs.token();
+            if (!maySubmitDialog(token)) return;
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setMessage(label)
+                    .setNegativeButton(R.string.action_cancel, null)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                        if (!maySubmitDialog(token)) return;
+                        busy = true;
+                        model.tunnelAdmin(action, "0", 0, result -> policyResult(token, result));
+                    }));
+        });
+        return button;
+    }
+
+    private void policyResult(UiDialogEpoch.Token token, String result) {
         if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
         busy = false;
         status.setText(controlOutcomeLabel(result));
@@ -312,7 +333,7 @@ public final class RuntimeAdminFragment extends Fragment {
                                 .setPositiveButton(R.string.lease_revoke, (dialog, which) -> {
                                     if (!maySubmitDialog(token)) return;
                                     busy = true;
-                                    model.leaseAccess(item.ticket(), result -> leaseResult(token, result));
+                                    model.leaseAccess(item.ticket(), result -> policyResult(token, result));
                                 }));
                     }));
         });

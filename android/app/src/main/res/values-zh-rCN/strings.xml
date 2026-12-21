@@ -745,7 +745,10 @@ Defines native Android application resources.
     <string name="router_metric_1">深度 / 限额 / 峰值 / 拒绝 / 队龄 / 等待 / 空闲（毫秒）/ 出队</string>
     <string name="router_metric_2">会话 / 限额 / 拒绝 / 空闲下限–上限（秒） / 空闲关闭次数</string>
     <string name="router_metric_3">构建 / 限额 / 延迟（毫秒）/ 推迟 / 多样性拒绝</string>
-    <string name="router_metric_4">启动 / 自动 floodfill / 健康状态 / HTTP 账户</string>
+    <string name="router_metric_4">启动 / 自动 floodfill / 健康状态 / HTTP 账户 / SAM / 版本 / 规则</string>
+    <string name="policy_http_reload">重新加载 HTTP 账户？</string>
+    <string name="policy_sam_reload">重新加载 SAM 账户？</string>
+    <string name="policy_block_reload">重新加载封锁列表？</string>
     <string name="listener_policy">要求认证 %1$s · TLS %2$s · 登录失败次数 %3$s</string>
     <string name="listener_validity">证书在有效期内 %1$s</string>
     <string name="router_metric_5">认证 / TLS / 有效证书 / 认证失败</string>

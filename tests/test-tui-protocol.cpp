@@ -553,6 +553,12 @@ static void TestAdminCommands ()
 	auto accountReload = ParseRequest ("I2PDTUI/1 ADMIN HTTP-ACCOUNTS-RELOAD");
 	assert (accountReload && accountReload->type == RequestType::AdminHttpAccountsReload);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN HTTP-ACCOUNTS-RELOAD file"));
+	auto samReload = ParseRequest ("I2PDTUI/1 ADMIN SAM-ACCOUNTS-RELOAD");
+	assert (samReload && samReload->type == RequestType::AdminSamAccountsReload);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN SAM-ACCOUNTS-RELOAD file"));
+	auto blockReload = ParseRequest ("I2PDTUI/1 ADMIN BLOCKLIST-RELOAD");
+	assert (blockReload && blockReload->type == RequestType::AdminBlocklistReload);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN BLOCKLIST-RELOAD file"));
 	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed && !reseed->enabled);
 	auto localReseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL");
 	assert (localReseed && localReseed->type == RequestType::AdminReseed && localReseed->enabled);

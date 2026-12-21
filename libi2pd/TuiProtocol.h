@@ -189,6 +189,8 @@ namespace tui
 		LogWindows,
 		AdminReseed,
 		AdminHttpAccountsReload,
+		AdminSamAccountsReload,
+		AdminBlocklistReload,
 		AccessList,
 		AdminAccess,
 		AdminSetFamily,
@@ -963,6 +965,10 @@ namespace tui
 			}
 			else if (action == "HTTP-ACCOUNTS-RELOAD")
 				request.type = RequestType::AdminHttpAccountsReload;
+			else if (action == "SAM-ACCOUNTS-RELOAD")
+				request.type = RequestType::AdminSamAccountsReload;
+			else if (action == "BLOCKLIST-RELOAD")
+				request.type = RequestType::AdminBlocklistReload;
 			else if (action == "RESEED" || action == "RESEED-LOCAL")
 			{
 				request.enabled = action == "RESEED-LOCAL";

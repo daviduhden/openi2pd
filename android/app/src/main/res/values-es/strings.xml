@@ -753,7 +753,10 @@ Defines native Android application resources.
     <string name="router_metric_1">Uso / límite / máximo / rechazos / edad / espera / inactividad (ms) / retirados</string>
     <string name="router_metric_2">Sesiones / límite / rechazos / inactividad mín.–máx. (s) / cierres por inactividad</string>
     <string name="router_metric_3">Construcciones / límite / retraso (ms) / pendientes / rechazos por diversidad</string>
-    <string name="router_metric_4">Arranque / floodfill automático / salud / cuentas HTTP</string>
+    <string name="router_metric_4">Arranque / floodfill automático / salud / cuentas HTTP / SAM / revisión / reglas</string>
+    <string name="policy_http_reload">¿Recargar cuentas HTTP?</string>
+    <string name="policy_sam_reload">¿Recargar cuentas SAM?</string>
+    <string name="policy_block_reload">¿Recargar lista de bloqueo?</string>
     <string name="listener_policy">Autenticación obligatoria %1$s · TLS %2$s · Intentos fallidos %3$s</string>
     <string name="listener_validity">Certificado dentro del plazo de validez %1$s</string>
     <string name="router_metric_5">Autenticación / TLS / certificado válido / fallos de autenticación</string>

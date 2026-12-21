@@ -19,6 +19,7 @@
 #include "NTCP2.h"
 #include "SAM.h"
 #include "HTTPProxy.h"
+#include "Blocklist.h"
 #include "Transports.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
@@ -184,8 +185,12 @@ namespace i2p::util
 			const auto pool = tunnels.GetExploratoryPool ();
 			data.counters[1] = Row (builds.pending, builds.limit, builds.lagMs, builds.deferred,
 				pool ? pool->GetDiversityRejections () : 0);
+			const auto * bridge = i2p::client::context.GetSAMBridge ();
+			const auto rules = i2p::data::GetOperatorBlocklistStats ();
 			data.counters[2] = Row (static_cast<unsigned> (db.GetBootstrapPhase ()), db.IsAutomaticFloodfill (),
-				static_cast<unsigned> (db.GetFloodfillHealth ()), i2p::proxy::HTTPProxy::AccountCount ());
+				static_cast<unsigned> (db.GetFloodfillHealth ()), i2p::proxy::HTTPProxy::AccountCount (),
+				bridge ? bridge->AccountCount () : 0, bridge ? bridge->AccountRevision () : 0,
+				rules.ipv4Ranges + rules.ipv6Addresses + rules.routerHashes);
 			auto access = [] (const auto * service)
 			{
 				if (!service) return std::string {};

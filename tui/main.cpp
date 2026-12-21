@@ -179,6 +179,8 @@ enum class PromptKind
 	ConfirmFamily,
 	ConfirmLocalReseed,
 	ConfirmHttpReload,
+	ConfirmSamReload,
+	ConfirmBlocklistReload,
 	ConfirmAccessImport,
 	ConfirmAccessRevoke,
 	ManagedName,
@@ -3987,6 +3989,16 @@ void App::CommitPrompt ()
 		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN HTTP-ACCOUNTS-RELOAD");
 		return;
 	}
+	if (kind == PromptKind::ConfirmSamReload)
+	{
+		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN SAM-ACCOUNTS-RELOAD");
+		return;
+	}
+	if (kind == PromptKind::ConfirmBlocklistReload)
+	{
+		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN BLOCKLIST-RELOAD");
+		return;
+	}
 	if (kind == PromptKind::ConfirmReseed || kind == PromptKind::ConfirmLocalReseed)
 	{
 		auto answer = ToLowerAscii (Trim (input));
@@ -5263,7 +5275,7 @@ void App::DrawStatus (int top, int height, int width)
 			"Depth / limit / peak / rejected / age / wait / idle (ms) / drained",
 			"Sessions / limit / refused / idle min–max (s) / idle closes",
 			"Builds / limit / lag (ms) / deferred / diversity refusals",
-			"Bootstrap / auto floodfill / health / HTTP accounts (U)",
+			"Bootstrap / auto floodfill / health / HTTP accounts (U) / SAM / revision / rules (K/L)",
 			"Auth / TLS / valid certificate / auth failures",
 			"Datagram / RAW (B) / rejected options",
 			"Peer test rounds without candidates (IPv4 / IPv6)",
@@ -7811,6 +7823,12 @@ void App::HandleKey (int key)
 		{
 		case 'U':
 			BeginPrompt (PromptKind::ConfirmHttpReload, "Reload HTTP accounts? [y/N] ");
+			return;
+		case 'K':
+			BeginPrompt (PromptKind::ConfirmSamReload, "Reload SAM accounts? [y/N] ");
+			return;
+		case 'L':
+			BeginPrompt (PromptKind::ConfirmBlocklistReload, "Reload operator blocklist? [y/N] ");
 			return;
 		case 'e':
 		case 'E': BeginReseedPrompt (); return;

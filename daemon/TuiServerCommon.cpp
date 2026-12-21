@@ -1726,6 +1726,10 @@ namespace tui
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminHttpAccountsReload:
 				return runAdmin ("http-accounts-reload", { AdminCommandKind::HttpAccountsReload, 0, false });
+			case RequestType::AdminSamAccountsReload:
+				return runAdmin ("sam-accounts-reload", { AdminCommandKind::SamAccountsReload, 0, false });
+			case RequestType::AdminBlocklistReload:
+				return runAdmin ("blocklist-reload", { AdminCommandKind::BlocklistReload, 0, false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, request->enabled });
 			case RequestType::AdminTunnelBatch:
 			{

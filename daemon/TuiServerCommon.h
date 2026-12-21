@@ -74,7 +74,9 @@ namespace tui
 		SetFamily,
 		PeerTest,
 		NetworkPolicy,
-		HttpAccountsReload
+		HttpAccountsReload,
+		SamAccountsReload,
+		BlocklistReload
 	};
 
 	/*

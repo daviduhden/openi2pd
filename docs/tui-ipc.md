@@ -974,3 +974,15 @@ active. Metric 2 reports bootstrap phase, automatic floodfill, promotion
 health and the HTTP account count. Health codes 0 through 4 mean no
 sample, waiting for clock, skewed clock, waiting for transit and ready.
 The Android statistics screen reads the same row.
+
+### Runtime policy refresh
+
+On Status, K sends `ADMIN SAM-ACCOUNTS-RELOAD`, L sends
+`ADMIN BLOCKLIST-RELOAD` and U reloads HTTP accounts. All three require
+confirmation. Android Runtime Administration sends the corresponding closed
+operation with a fixed zero placeholder and revision zero. No path, token,
+account name or credential can accompany these requests. A SAM acceptance
+only queues the replacement on the bridge. Check the revision after refresh.
+The bootstrap row ends with HTTP account count, SAM account count, SAM
+revision and the total of merged IPv4 ranges, IPv6 addresses and router
+hashes. These counters do not grant authorization.

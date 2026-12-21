@@ -757,7 +757,10 @@ Defines native Android application resources.
     <string name="router_metric_1">Размер / лимит / пик / отказы / возраст / ожидание / простой (мс) / извлечено</string>
     <string name="router_metric_2">Сеансы / лимит / отказы / мин.–макс. простоя (с) / закрытия из-за простоя</string>
     <string name="router_metric_3">Построения / лимит / задержка (мс) / отложено / отказы по разнообразию</string>
-    <string name="router_metric_4">Запуск / авто floodfill / состояние / учётные записи HTTP</string>
+    <string name="router_metric_4">Запуск / авто floodfill / состояние / учётные записи HTTP / SAM / редакция / правила</string>
+    <string name="policy_http_reload">Перезагрузить учётные записи HTTP?</string>
+    <string name="policy_sam_reload">Перезагрузить учётные записи SAM?</string>
+    <string name="policy_block_reload">Перезагрузить список блокировок?</string>
     <string name="listener_policy">Требуется вход %1$s · TLS %2$s · Ошибок входа %3$s</string>
     <string name="listener_validity">Сертификат в пределах срока действия %1$s</string>
     <string name="router_metric_5">Вход / TLS / действующий сертификат / ошибки входа</string>

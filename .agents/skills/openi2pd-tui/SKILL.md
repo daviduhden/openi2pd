@@ -445,3 +445,7 @@ generation changes. Android must validate even filtered-out rows.
 For HTTP account refresh, keep the verb operand-free and the
 statistics field numeric. Check both the Android and terminal
 labels when extending an existing operational metric row.
+
+- Match policy reload verbs against zero operands in the desktop parser
+  and the literal zero placeholder plus revision zero in Binder and JNI.
+  Keep queued SAM admission distinct from the installed policy revision.

@@ -762,7 +762,10 @@ Defines native Android application resources.
     <string name="router_metric_1">Depth / limit / peak / rejected / age / wait / idle (ms) / drained</string>
     <string name="router_metric_2">Sessions / limit / refused / idle min–max (s) / idle closes</string>
     <string name="router_metric_3">Builds / limit / lag (ms) / deferred / diversity refusals</string>
-    <string name="router_metric_4">Bootstrap / auto floodfill / health / HTTP accounts</string>
+    <string name="router_metric_4">Bootstrap / auto floodfill / health / HTTP accounts / SAM / revision / rules</string>
+    <string name="policy_http_reload">Reload HTTP accounts?</string>
+    <string name="policy_sam_reload">Reload SAM accounts?</string>
+    <string name="policy_block_reload">Reload operator blocklist?</string>
     <string name="listener_policy">Authentication required %1$s · TLS %2$s · Failed sign-ins %3$s</string>
     <string name="listener_validity">Certificate within validity period %1$s</string>
     <string name="router_metric_5">Auth / TLS / valid certificate / auth failures</string>

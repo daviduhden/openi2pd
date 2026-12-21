@@ -159,6 +159,11 @@ public class RuntimeAdminPolicyTest {
         var op = RouterControlOp.TUNNEL_ADMIN;
         assertEquals(op, RouterControlOp.decode(op.code, 7, 0, new String[] {"apply", "0"}));
         assertEquals(op, RouterControlOp.decode(op.code, 7, 0, new String[] {"report", "16"}));
+        for (String action : new String[] {"sam-reload", "http-reload", "block-reload"}) {
+            assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {action, "0"}) == op);
+            assertTrue(RouterControlOp.decode(op.code, 1, 0, new String[] {action, "0"}) == null);
+            assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {action, "path"}) == null);
+        }
         assertTrue(RouterControlOp.decode(op.code, 7, 0, new String[] {"preview", "0"}) == null);
         assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"apply", "0"}) == null);
         assertTrue(RouterControlOp.decode(op.code, 7, 0, new String[] {"report", "2049"}) == null);

@@ -118,7 +118,9 @@ Each direction reserves one eighth for each transport and one sixteenth
 for control frames or small packets. Unused reservations can reduce the
 effective rate. TCP bulk frames wait in arrival order, with up to 1024
 waiters per direction and a ten-second deadline. Exceeding either limit
-closes the affected session. Excess UDP packets are dropped. Very low
+closes the affected session. Reliable SSU2 sends can wait up to two seconds
+before sealing, with at most 1024 tickets and 64 queued slabs per session.
+Control packets, retries and receive admission retain immediate limits. Very low
 rates can cause retransmissions, connection failures and tunnel expiry.
 
 `datadir` is only effective as a command-line argument: the data directory is
@@ -531,3 +533,24 @@ Local addressbook
 There is also a special addressbook config file in the working directory at `addressbook/local.csv`.
 It lets your routers to work as a resolver for 3ld domains if you run that 2ld address on your router and it' presented in addressbook.
 Only openi2pd can resolve such addresses, by sending special datagram requests.
+
+### Policy and forwarding details
+
+From the private POSIX directory containing `sam.auth`, use
+`tools/scripts/provision-client-auth.pl` (by its installed or absolute path)
+with `rotate USER` or `revoke USER`. Deliver a new `sam-rotation/USER.token`
+privately and retire the staging directory before another rotation. Revocation
+cannot remove the last account. Request SAM reload on the Status tab (K)
+or in Android runtime administration. Check for an increased revision.
+A malformed candidate leaves the old accounts active.
+
+`socksproxy.outproxytype` (tunnel key `outproxytype`) defaults to `auto`.
+This selects SOCKS5 for an I2P outproxy and the local route otherwise.
+Explicit `socks5` and `connect` require an I2P outproxy. The remote
+handshake allows 30 seconds, SOCKS5 without authentication or HTTP
+CONNECT with status 200. A refusal does not authorize direct fallback.
+
+Tunnel filters can use the Java explicit list suffix
+`file tunnel-filter.b32`. Provision the private file under the data root
+before previewing the configuration. The list is limited to 16 KiB and
+256 entries. Review a new preview after replacing it.

@@ -100,6 +100,7 @@
 #endif
 #include "ClientContext.h"
 #include "HTTPProxy.h"
+#include "SAM.h"
 #include "Crypto.h"
 #include "UPnP.h"
 #include "Timestamp.h"
@@ -278,6 +279,21 @@ namespace util
 					catch (const std::exception &) { applied = false; }
 				}
 #endif
+				if (!applied) result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, applied ? "applied" : "refused");
+				break;
+			}
+			case AdminCommandKind::SamAccountsReload:
+			{
+				const auto * bridge = i2p::client::context.GetSAMBridge ();
+				const bool queued = bridge && bridge->RequestAccountReload ();
+				result.code = queued ? AdminResultCode::Accepted : AdminResultCode::Failed;
+				SetAdminResultMessage (result, queued ? "accepted" : "refused");
+				break;
+			}
+			case AdminCommandKind::BlocklistReload:
+			{
+				const bool applied = i2p::data::ReloadOperatorBlocklist ();
 				if (!applied) result.code = AdminResultCode::Failed;
 				SetAdminResultMessage (result, applied ? "applied" : "refused");
 				break;
