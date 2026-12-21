@@ -43,6 +43,8 @@
 
 #include "Daemon.h"
 #include "DaemonInit.h"
+#include "ProgressMonitor.h"
+#include <boost/asio/post.hpp>
 
 #include "Config.h"
 #include "Log.h"
@@ -104,6 +106,7 @@ namespace util
 	class Daemon_Singleton::Daemon_Singleton_Private
 	{
 	public:
+		std::jthread progress;
 		Daemon_Singleton_Private () { };
 		~Daemon_Singleton_Private ()
 		{
@@ -1572,11 +1575,61 @@ namespace util
 			d->logSupervisor = std::thread ([this] { RunPrivsepLogSupervisor (); });
 		}
 #endif
+		using Executor = boost::asio::io_context;
+		const std::array<Executor *, 3> services { &i2p::transport::transports.GetService (),
+			i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
+		d->progress = std::jthread ([services] (std::stop_token stop)
+		{
+			using Clock = ProgressProbe::Clock;
+			std::array<ProgressProbe, 3> probes;
+			std::array<std::optional<QueueHealth>, 4> previous {};
+			std::array<Clock::time_point, 4> changed {};
+			auto last = Clock::now ();
+			while (!stop.stop_requested ())
+			{
+				const auto now = Clock::now ();
+				unsigned flags = 0;
+				for (size_t i = 0; i < probes.size (); ++i)
+				{
+					if (!services[i]) continue;
+					const auto state = probes[i].Observe (now,
+						[io = services[i]] (auto receipt) { boost::asio::post (*io, std::move (receipt)); });
+					if (state != ProgressProbe::State::Waiting)
+						flags |= 1U << (i + 8U * (static_cast<unsigned> (state) - 1U));
+				}
+				const auto & tunnels = i2p::tunnel::tunnels;
+				const std::array current { i2p::data::netdb.GetQueueHealth (), tunnels.GetQueueHealth (),
+					tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
+				for (size_t i = 0; i < current.size (); ++i)
+				{
+					const auto bit = 1U << (i + 3);
+					if (!current[i]) { flags |= bit << 16; continue; }
+					if (!previous[i] || current[i]->polls != previous[i]->polls
+						|| current[i]->completed != previous[i]->completed || now - last > std::chrono::seconds (6))
+						changed[i] = now;
+					previous[i] = current[i];
+					if (!current[i]->polls && !current[i]->depth) continue;
+					const auto age = now - changed[i];
+					if (age >= std::chrono::seconds (30)) flags |= bit << 8;
+					else if (age >= std::chrono::seconds (15)) flags |= bit;
+				}
+				last = now;
+				progressFlags.store (flags, std::memory_order_release);
+				for (int tick = 0; tick < 10 && !stop.stop_requested (); ++tick)
+					std::this_thread::sleep_for (std::chrono::milliseconds (200));
+			}
+		});
 		return true;
 	}
 
 	bool Daemon_Singleton::stop ()
 	{
+		if (d->progress.joinable ())
+		{
+			d->progress.request_stop ();
+			d->progress.join ();
+		}
+		progressFlags.store (0, std::memory_order_release);
 		LogPrint (eLogInfo, "Daemon: Shutting down");
 		// These two own threads and read router state, so they must stop
 		// before the subsystems they observe are torn down.

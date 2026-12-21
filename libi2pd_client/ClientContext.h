@@ -251,6 +251,10 @@ namespace client
 		const BOBCommandChannel * GetBOBCommandChannel () const { return m_BOBCommandChannel.get (); };
 		const SAMBridge * GetSAMBridge () const { return m_SamBridge.get (); };
 		const I2CPServer * GetI2CPServer () const { return m_I2CPServer.get (); };
+		/// Borrow only between Start and Stop. The daemon joins the
+		/// progress monitor before ending either listener lifetime.
+		boost::asio::io_context * SAMExecutor () { return m_SamBridge ? &m_SamBridge->GetService () : nullptr; }
+		boost::asio::io_context * I2CPExecutor () { return m_I2CPServer ? &m_I2CPServer->GetService () : nullptr; }
 
 		// --- administrative tunnel inventory and lifecycle
 		// ------------------- Sorted, stable snapshot of every configured TCP

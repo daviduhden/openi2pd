@@ -670,3 +670,15 @@ runs to its own bounded completion, and a plain timeout keeps the "accepted;
 still running" result. `StartAdminCommandQueue`/`StopAdminCommandQueue` and
 the local `Server::Start`/`Stop` are single-owner and restartable; a repeated
 start does not bind a second listener and a repeated stop is harmless.
+
+## Progress flags
+
+The status fields `progress.late`, `progress.stalled` and
+`progress.unavailable` are separate bit masks. Bits 0 through 6
+refer to the transport dispatcher, SAM, I2CP, netDb, tunnel messages,
+transit builds and logging respectively. The observer polls every two
+seconds, with at most one outstanding receipt per dispatcher. Ten
+seconds (15 for queue consumers) is late and 30 seconds is stalled.
+A long observer pause resets the grace interval. A missed queue
+snapshot is unavailable. These local observations measure neither
+connectivity nor service quality. No automatic restart follows.

@@ -117,6 +117,11 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+- Progress probes own one receipt per executor generation. A late
+  completion may update only that receipt. Join the observer before
+  stopping any borrowed listener. Do not equate an offline network
+  or a suspended observer with an unresponsive event loop.
+
 - Fixed telemetry queues stamp admitted entries only. Retire one
   timestamp per dequeue or the whole batch on swap. A peek or an
   empty drain is not consumer progress. An unavailable snapshot is

@@ -35,7 +35,7 @@ namespace util
 	struct QueueHealth
 	{
 		size_t depth = 0, peak = 0, limit = 0;
-		uint64_t rejected = 0, completed = 0;
+		uint64_t rejected = 0, completed = 0, polls = 0;
 		std::chrono::milliseconds oldest {}, lastWait {}, sinceProgress {};
 		bool stalled () const { return depth && oldest >= std::chrono::seconds (10)
 			&& sinceProgress >= std::chrono::seconds (10); }
@@ -137,6 +137,7 @@ namespace util
 		bool Wait (int sec, int usec)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
+			if constexpr (Capacity > 0) Increment (m_Health.polls);
 			return m_NonEmpty.wait_for (l, std::chrono::seconds (sec) + std::chrono::milliseconds (usec))
 				!= std::cv_status::timeout;
 		}

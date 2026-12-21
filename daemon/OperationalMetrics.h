@@ -21,6 +21,7 @@
 #include "Transports.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
+#include "ProgressMonitor.h"
 
 namespace i2p::util
 {
@@ -85,6 +86,10 @@ namespace i2p::util
 					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
 			}
 			sink ("queue.stalled", std::to_string (stalled));
+			const unsigned flags = progressFlags.load (std::memory_order_acquire);
+			sink ("progress.late", std::to_string (flags & 127U));
+			sink ("progress.stalled", std::to_string ((flags >> 8) & 127U));
+			sink ("progress.unavailable", std::to_string ((flags >> 16) & 127U));
 			for (size_t i = 0; i < counters.size (); ++i)
 				if (!counters[i].empty ()) sink ("metric." + std::to_string (i), counters[i]);
 		}

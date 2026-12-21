@@ -10,17 +10,45 @@
  */
 
 #include <cassert>
+#include <chrono>
+#include <functional>
 #include <stdexcept>
 #include <string>
 #include <vector>
 
 #include "daemon/DaemonInit.h"
+#include "daemon/ProgressMonitor.h"
 
 using i2p::util::DaemonInitPhase;
 using i2p::util::DaemonInitTransaction;
 
 int main ()
 {
+	using Probe = i2p::util::ProgressProbe;
+	Probe observed;
+	std::vector<std::function<void ()>> pending;
+	auto submit = [&] (auto receipt) { pending.emplace_back (std::move (receipt)); };
+	Probe::Clock::time_point now {};
+	auto observe = [&] (int seconds)
+	{
+		now += std::chrono::seconds (seconds);
+		return observed.Observe (now, submit);
+	};
+	assert (observe (0) == Probe::State::Waiting);
+	assert (observe (5) == Probe::State::Waiting);
+	assert (observe (5) == Probe::State::Late);
+	assert (observe (90) == Probe::State::Waiting); // suspend
+	for (int i = 0; i < 5; ++i) observe (5);
+	assert (observe (5) == Probe::State::Stalled && pending.size () == 1);
+	pending.front () ();
+	assert (observe (1) == Probe::State::Waiting && pending.size () == 2);
+	observed = Probe {};
+	assert (observe (1) == Probe::State::Waiting && pending.size () == 3);
+	pending[1] ();
+	assert (observe (1) == Probe::State::Waiting && pending.size () == 3);
+	pending.back () ();
+	assert (observed.Observe (now, [] (auto) { throw std::runtime_error ("submission"); })
+		== Probe::State::Unavailable);
 	std::vector<DaemonInitPhase> released;
 	int loggingResources = 0;
 	int cryptoResources = 0;
