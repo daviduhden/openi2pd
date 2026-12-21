@@ -560,3 +560,7 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 - [Privilege-separation architecture](../../../docs/security/privilege-separation.md)
 - [Internal IPC protocol](../../../docs/security/ipc-protocol.md)
 - [Global policy](../../../AGENTS.md)
+
+Artifact class 9 is a fixed network-plan-v1 leaf, at most 128 bytes.
+Its numeric schema is validated again on startup. It cannot name the
+primary configuration. Keep class 10 rejected until a new grant exists.

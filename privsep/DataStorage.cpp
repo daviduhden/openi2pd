@@ -303,6 +303,7 @@ namespace
 		case i2p::data::StorageArtifact::AddressBookState:
 			out = { "addressbook", { }, base };
 			return true;
+		case i2p::data::StorageArtifact::NetworkPlan:
 		case i2p::data::StorageArtifact::Subscriptions:
 			out = { ".", { }, base };
 			return true;
@@ -555,6 +556,7 @@ bool IsKnownArtifactKind (uint8_t kind)
 	case i2p::data::StorageArtifact::AddressIdentity:
 	case i2p::data::StorageArtifact::AddressBookState:
 	case i2p::data::StorageArtifact::AddressEtag:
+	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions:
 	case i2p::data::StorageArtifact::DestinationKeys: return true;
 	}
@@ -572,6 +574,7 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::AddressIdentity:
 	case i2p::data::StorageArtifact::AddressBookState:
 	case i2p::data::StorageArtifact::AddressEtag: return "addressbook";
+	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions: return ".";
 	}
 	return nullptr;
@@ -599,6 +602,7 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 		if (DecodeBase64 (name, decoded.data (), decoded.size ()) != static_cast<int> (decoded.size ())) return false;
 		return EncodeBase64 (decoded.data (), decoded.size ()) == name;
 	}
+	case i2p::data::StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case i2p::data::StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case i2p::data::StorageArtifact::AddressBookState: return i2p::data::IsAddressBookState (name);
 	case i2p::data::StorageArtifact::AddressIdentity:

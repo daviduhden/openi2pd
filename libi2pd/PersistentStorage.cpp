@@ -33,7 +33,7 @@ namespace
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 8> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 9> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -54,6 +54,7 @@ namespace
 		case StorageArtifact::AddressBookState: return 5;
 		case StorageArtifact::AddressEtag: return 6;
 		case StorageArtifact::Subscriptions: return 7;
+		case StorageArtifact::NetworkPlan: return 8;
 		}
 		return 0;
 	}
@@ -68,6 +69,7 @@ namespace
 		case StorageArtifact::AddressIdentity:
 		case StorageArtifact::AddressBookState:
 		case StorageArtifact::AddressEtag:
+		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
 		case StorageArtifact::DestinationKeys: return true;
 		}
@@ -148,6 +150,7 @@ namespace
 			return i2p::fs::DataDirPath ("addressbook", std::string ("b") + encoded[0], encoded + ".b32");
 		case StorageArtifact::AddressBookState: return i2p::fs::DataDirPath ("addressbook", encoded);
 		case StorageArtifact::AddressEtag: return i2p::fs::DataDirPath ("addressbook", "etags", encoded + ".txt");
+		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions: return i2p::fs::DataDirPath (encoded);
 		case StorageArtifact::DestinationKeys: return i2p::fs::DataDirPath ("destinations", encoded + ".dat");
 		}
@@ -212,6 +215,7 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::AddressIdentity: return "addressIdentity";
 	case StorageArtifact::AddressBookState: return "addressBookState";
 	case StorageArtifact::AddressEtag: return "addressEtag";
+	case StorageArtifact::NetworkPlan: return "network-plan";
 	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
 	return nullptr;
@@ -226,6 +230,7 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::GarlicTags:
 	case StorageArtifact::AddressIdentity:
 	case StorageArtifact::AddressEtag: return name.size () == 52 && IsCanonicalIdentityHashBase32 (name);
+	case StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case StorageArtifact::Subscriptions: return name == "subscriptions.txt";
 	case StorageArtifact::AddressBookState: return IsAddressBookState (name);
 	}

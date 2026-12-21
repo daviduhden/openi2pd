@@ -31,6 +31,7 @@
 #include "FS.h"
 #include "Identity.h"
 #include "PersistentStorage.h"
+#include "NetworkPlan.h"
 
 namespace
 {
@@ -102,6 +103,7 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 		return root / "addressbook" / (std::string ("b") + name[0]) / (name + ".b32");
 	case StorageArtifact::AddressEtag: return root / "addressbook" / "etags" / (name + ".txt");
 	case StorageArtifact::AddressBookState: return root / "addressbook" / name;
+	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
 	}
 	return { };
@@ -455,6 +457,15 @@ void TestDestinationKeyArtifact ()
 
 int main ()
 {
+	using i2p::util::NetworkPlan;
+	const auto plan = NetworkPlan::Parse ("0/128/64/256/2/3/3/4");
+	assert (plan && NetworkPlan::Parse (plan->Encode ()) == plan);
+	assert (!NetworkPlan::Parse ("0/128/64/256/0/3/3/4"));
+	assert (!NetworkPlan::Parse ("0/128/64/256/8/3/3/4"));
+	assert (!NetworkPlan::Parse ("0/128/64/256/2/3/3/4/1"));
+	assert (!NetworkPlan::Parse ("0/128/64/256/2/3/03/4"));
+	assert (NetworkPlan::Recommend (100) == 80 && !NetworkPlan::Recommend (0));
+	assert (!i2p::data::ValidArtifactSize (i2p::data::StorageArtifact::NetworkPlan, "network-plan-v1", 129));
 	TestCapabilityInvariant ();
 	TestNameFormats ();
 	TestWriterReceivesArtifact ();

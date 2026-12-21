@@ -54,7 +54,8 @@ enum class StorageArtifact : uint8_t
 	AddressIdentity,
 	AddressBookState,
 	AddressEtag,
-	Subscriptions
+	Subscriptions,
+	NetworkPlan
 };
 using ArtifactWriter
 	= std::function<bool (StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes)>;
@@ -68,7 +69,7 @@ constexpr size_t STORED_TAG_BYTES = 68;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::Subscriptions;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::NetworkPlan;
 }
 
 /// Closed path inventory shared by both ends of the channel.
@@ -90,6 +91,7 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 		if (name == "deleted.txt") return size <= 64 * 1024;
 		if (name == "entry-sources.txt") return size <= 1024 * 1024;
 		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
+	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;
 	case StorageArtifact::AddressEtag:
 	case StorageArtifact::AddressIdentity:

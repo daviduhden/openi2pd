@@ -140,8 +140,10 @@ int main ()
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::PeerProfile)));
 	assert (IsKnownArtifactKind (static_cast<uint8_t> (StorageArtifact::DestinationKeys)));
 	assert (!IsKnownArtifactKind (0));
-	for (uint8_t kind = 4; kind <= 8; ++kind) assert (IsKnownArtifactKind (kind));
-	assert (!IsKnownArtifactKind (9));
+	for (uint8_t kind = 4; kind <= 9; ++kind) assert (IsKnownArtifactKind (kind));
+	assert (!IsKnownArtifactKind (10));
+	assert (ArtifactRelativePath (StorageArtifact::NetworkPlan, "network-plan-v1") == "network-plan-v1");
+	assert (!IsCanonicalArtifactName (StorageArtifact::NetworkPlan, "i2pd.conf"));
 	assert (!IsKnownArtifactKind (255));
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::RouterInfoCache)) == "netDb");
 	assert (std::string_view (ArtifactDirectory (StorageArtifact::PeerProfile)) == "peerProfiles");
