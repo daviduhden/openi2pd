@@ -173,6 +173,26 @@ LPAC all-applications opt-out for containers. A restricted token is never
 silently substituted for a role that requires a container. Profiles are durable
 and are not deleted automatically; cleanup is an operator action.
 
+## File logging
+
+Set `privsep.enabled=true`, `privsep.log=true` and `log=file` to delegate
+appends. Use a private local `.log` file on a fixed drive. Existing files
+must be owned by the service user, allow only that user or SYSTEM, have
+one link and contain no reparse point in their path. The parent pins the
+file across restarts without granting the log AppContainer a directory ACL.
+After authentication, it duplicates only append, read-attributes and
+synchronization rights into that process. The child checks the volume and
+file index before acknowledging setup. The file stays open across worker
+restarts. Rotate it externally while the service is stopped.
+
+The logger consumer polls the supervisor on delivery. Each record gets
+one bounded send. The worker redacts and sanitizes records before appending
+a CRLF-terminated timestamp, numeric severity and text. A short write or
+the 64 MiB ceiling terminates the worker. A successful send does not prove
+disk persistence. Failed submissions count as drops, with no replay or
+direct fallback. MSVC and MSYS2 validation of service accounts, LPAC
+startup, denial outside the file, restart and stop remains pending.
+
 ## Networking and storage separation
 
 The AppContainer capability set is the boundary:
@@ -216,8 +236,7 @@ worker. Those require a dedicated Windows host and the manual workflow.
 ## Known limitations
 
 - No current Windows compilation/CTest run exists for this change.
-- The worker backends and typed storage/network operations are pending, and no
-  daemon path instantiates the supervisor yet.
+- The storage and network data paths remain pending.
 - AppContainer profiles are durable and operator-owned; the code never deletes
   one automatically.
 - The nonce travels on the worker command line, so it is not a secret from a
@@ -234,9 +253,7 @@ worker. Those require a dedicated Windows host and the manual workflow.
 - `SpawnWindowsWorker` still inherits the parent environment and current
   directory; `DETACHED_PROCESS` and NUL std handles are set, but a minimal
   environment block and explicit install-directory CWD remain pending.
-- The Windows `--privsep-worker` entry point and `WindowsWorkerSupervisor` exist,
-  but no daemon path starts a Windows worker yet, so production wiring remains
-  pending.
+- Only the optional file logger starts a worker from the daemon.
 
 ## Manual CI matrix
 

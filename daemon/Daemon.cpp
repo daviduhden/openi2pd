@@ -71,6 +71,11 @@
 #include "TuiServer.h"
 #endif
 #include "TuiServerCommon.h"
+#if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+#include <filesystem>
+#include "privsep/WindowsSupervisor.h"
+#include "privsep/LogWorker.h"
+#endif
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 #include <filesystem>
 #include <fstream>
@@ -136,6 +141,9 @@ namespace util
 		bool privsepSyslog = false;
 		bool privsepCanRestart = true;
 		std::string privsepLogPath;
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		std::wstring windowsLogPath;
+		std::shared_ptr<i2p::privsep::WindowsWorkerSupervisor> windowsLog;
 #endif
 		std::unique_ptr<i2p::client::I2PControlService> m_I2PControlService;
 		std::unique_ptr<i2p::transport::UPnP> UPnP;
@@ -1145,6 +1153,17 @@ namespace util
 #endif
 #endif
 
+#if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		bool enabled = false, delegateLog = false;
+		i2p::config::GetOption ("privsep.enabled", enabled);
+		i2p::config::GetOption ("privsep.log", delegateLog);
+		d->windowsLogPath.clear ();
+		if (enabled && delegateLog && (logs != "file" || logstream))
+		{
+			LogPrint (eLogCritical, "Windows: Isolated logging requires a dedicated file");
+			return false;
+		}
+#endif
 		i2p::log::Logger ().SetLogLevel (loglevel);
 		if (logstream)
 		{
@@ -1161,6 +1180,15 @@ namespace util
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			if (d->privsepLog)
 				d->privsepLogPath = logfile;
+			else
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+			if (enabled && delegateLog)
+			{
+				std::error_code ec;
+				auto path = std::filesystem::absolute (logfile, ec);
+				if (ec || path.empty ()) return false;
+				d->windowsLogPath = path.make_preferred ().native ();
+			}
 			else
 #endif
 			{
@@ -1471,6 +1499,26 @@ namespace util
 			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
 				{ sink->Write (static_cast<uint8_t> (level), timestamp, text); });
 		}
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		if (!d->windowsLogPath.empty ())
+		{
+			using namespace i2p::privsep;
+			std::wstring image (32768, L'\0');
+			const auto length = GetModuleFileNameW (nullptr, image.data (), static_cast<DWORD> (image.size ()));
+			if (!length || length >= image.size ()) return false;
+			image.resize (length);
+			WindowsWorkerSupervisorConfig workerConfig;
+			workerConfig.executable = std::move (image);
+			workerConfig.role = WindowsWorkerRole::Log;
+			workerConfig.persistentWriteRoot = d->windowsLogPath;
+			auto sink = std::make_shared<WindowsWorkerSupervisor> ("windows-log", std::move (workerConfig));
+			if (!sink->Start ()) return false;
+			d->windowsLog = sink;
+			// The logger's bounded consumer queue serializes deliveries.
+			// An ambiguous send is dropped, never retried or redirected.
+			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
+				{ sink->WriteLog (static_cast<uint8_t> (level), timestamp, text); });
+		}
 #endif
 		i2p::log::Logger ().Start ();
 		LogPrint (eLogInfo, "Daemon: Starting NetDB");
@@ -1555,6 +1603,13 @@ namespace util
 				i2p::log::Logger ().Stop ();
 				i2p::log::Logger ().SetSink (nullptr);
 				StopPrivsepLogWorker ();
+			}
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+			if (d->windowsLog)
+			{
+				i2p::log::Logger ().Stop ();
+				i2p::log::Logger ().SetSink (nullptr);
+				d->windowsLog.reset ();
 			}
 #endif
 			return false;
@@ -1782,6 +1837,8 @@ namespace util
 		i2p::log::Logger ().SetSink (nullptr);
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepLog) StopPrivsepLogWorker ();
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		d->windowsLog.reset ();
 #endif
 
 		return true;

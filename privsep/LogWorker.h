@@ -196,12 +196,9 @@ std::string SanitizeLogText (std::string_view text);
  * key&gt;&lt;separator&gt;&lt;value&gt;` pair with LOG_REDACTED_VALUE.
  * The key set is compiled in (password, private key, privatekey,
  * passphrase, token, secret), matched case-insensitively at an
- * identifier boundary, with '=' or ':' as separator. Everything that is
- * not a matched pair is copied byte for byte. The pass is linear in the
- * input and the redaction count is capped at MAX_LOG_REDACTIONS, so the
- * output is bounded by the input plus MAX_LOG_REDACTIONS ×
- * (LOG_REDACTED_VALUE.size () - 1) bytes. Hostile input cannot make the
- * pass expensive.
+ * identifier boundary, with '=' or ':' as separator. The pass is
+ * linear. After MAX_LOG_REDACTIONS the unexamined tail is replaced
+ * with LOG_TRUNCATION_MARKER to avoid copying further secrets.
  */
 std::string RedactLogSecrets (std::string_view text);
 }

@@ -301,6 +301,8 @@ void TestLogRedaction ()
 		++redactions;
 	}
 	assert (redactions == MAX_LOG_REDACTIONS);
+	assert (capped.find ("token=x") == std::string::npos);
+	assert (capped.ends_with (LOG_TRUNCATION_MARKER));
 }
 
 /*

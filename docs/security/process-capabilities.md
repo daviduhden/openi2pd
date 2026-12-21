@@ -28,7 +28,7 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 | Process | OpenBSD pledge/unveil | Linux | Windows |
 |---|---|---|---|
 | Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` owns the sink, `proc` is retained for bounded supervisor reaping/signalling; `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
-| Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`; stdout `pledge("stdio unix")`. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock write restriction to the log file and no `EXECUTE`; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame; `requireLandlock=false` for pre-opened/stdout compatibility | Low-privilege AppContainer (no `internetClient`) with a delegated log root, protected pipe DACL, PID/session/container/nonce-bound accept and role-bound per-operation IPC; no Windows log backend yet |
+| Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`; stdout `pledge("stdio unix")`. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock write restriction to the log file and no `EXECUTE`; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame; `requireLandlock=false` for pre-opened/stdout compatibility | Low-privilege AppContainer (no `internetClient`) with an append-only log handle delegated after authenticated pipe binding. Pending runtime checks |
 | Supervisor and storage broker | Separate processes; the supervisor owns one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named-pipe primitives/Job Object policy implemented; supervisor integration pending |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | `LinuxSandbox` profile builder: sockets allowed, Landlock persistent-write deny, no seccomp socket deny; backend not migrated | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
 | Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with one delegated write root granted to the container SID; protected pipe DACL; Job Object/mitigations; backend not migrated |
@@ -152,8 +152,8 @@ AppContainer identity, spawns and authenticates the child, restarts it under
 the shared 250 ms→30 s / 8-in-60 s budget with a monotonic generation, and
 terminates the Job Object within a bounded stop. The service drains
 `Daemon.stop()` within a non-zero wait hint instead of reporting STOPPED while
-the router runs. No daemon path instantiates the supervisor yet, and the
-storage/network engines remain in the core; no live Windows worker exists.
+the router runs. The opt-in file logger uses this supervisor. Storage and
+network workers require separate integration and runtime evidence.
 
 ### Linux backend hardening (2026-10-26)
 
@@ -366,9 +366,9 @@ allowlisting is role-specific (`WindowsAllowsOperation`).
 Workers are spawned with a `CreateRestrictedToken` token that deletes every
 parent privilege and adds `LUA_TOKEN` for elevated parents, an optional Job
 Object (`KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`, process/job memory
-and basic UI restrictions) and mitigation attributes; `bInheritHandles=FALSE`
-and the pipe name is passed on the command line, so no handle is inherited or
-duplicated. Canceled overlapped I/O is drained before buffers are released and
+and basic UI restrictions where supported) and mitigation attributes.
+The log worker receives a duplicated append handle after peer binding.
+Canceled overlapped I/O is drained before buffers are released and
 timeouts close the channel.
 AppContainer/LPAC is probed through documented `userenv.dll` exports but is not
 silently substituted; requesting it fails closed. No undocumented ALPC API is

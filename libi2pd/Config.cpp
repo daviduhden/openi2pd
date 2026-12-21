@@ -153,7 +153,7 @@ namespace config
 			value<uint16_t> ()->default_value (0),
 			"Ignored") ("limits.ntcpthreads", value<uint16_t> ()->default_value (1), "Ignored");
 
-		options_description privsep ("Privilege-separation options (Unix only)");
+		options_description privsep ("Privilege-separation options (platform dependent)");
 		privsep.add_options () ("privsep.enabled", value<bool> ()->default_value (false),
 			"Enable isolated worker processes (log and opt-in storage) (default: false)") ("privsep.log",
 			value<bool> ()->default_value (true), "Isolate log writing in a worker process") ("privsep.routerstorage",

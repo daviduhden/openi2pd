@@ -141,8 +141,12 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 24);
-	for (uint16_t type = 22; type <= 24; ++type)
+	assert (MAX_MESSAGE_TYPE == 25);
+	assert (AllowsOperation (EndpointRole::Log, MessageType::ConfigureWindowsLog));
+	assert (!AllowsOperation (EndpointRole::Core, MessageType::ConfigureWindowsLog));
+	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::ConfigureWindowsLog));
+	assert (!Encode ({ MessageType::ConfigureWindowsLog, 1, std::string (21, 'x') }));
+	for (uint16_t type = 22; type <= MAX_MESSAGE_TYPE; ++type)
 		ExpectDecodeError (Header (PROTOCOL_MAGIC, 5, type, 1, 0), ErrorCode::UnsupportedVersion);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, MAX_MESSAGE_TYPE + 1, 0, 0), ErrorCode::UnknownType);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 0xffff, 0, 0), ErrorCode::UnknownType);

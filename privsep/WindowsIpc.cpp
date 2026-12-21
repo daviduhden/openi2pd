@@ -28,6 +28,7 @@
 // cycle is
 // resolved by the include guard.
 #include "WindowsIsolation.h"
+#include "LogWorker.h"
 #include "Modern.h"
 
 #ifndef WIN32_LEAN_AND_MEAN
@@ -701,6 +702,109 @@ void WindowsHandle::Reset (HANDLE handle)
 {
 	if (IsValid ()) CloseHandle (m_Handle);
 	m_Handle = handle;
+}
+
+i2p::expected<WindowsHandle, std::string> OpenWindowsLogFile (const std::wstring & path)
+{
+	if (path.size () < 8 || path.size () >= MAX_PATH || path[1] != L':' || path[2] != L'\\'
+		|| path.find (L'\0') != std::wstring::npos || path.find (L':', 2) != std::wstring::npos
+		|| path.find (L'/') != std::wstring::npos || !path.ends_with (L".log")
+		|| GetDriveTypeW (path.substr (0, 3).c_str ()) != DRIVE_FIXED)
+		return i2p::unexpected ("expected an absolute local .log file");
+	// Keep every ancestor pinned against rename across leaf creation.
+	std::vector<WindowsHandle> pins;
+	for (size_t pos = 3;;)
+	{
+		const auto end = path.find (L'\\', pos);
+		if (end == pos || (end != std::wstring::npos && (path[end - 1] == L'.' || path[end - 1] == L' ')))
+			return i2p::unexpected ("noncanonical log directory");
+		if (end == std::wstring::npos) break;
+		WindowsHandle directory (CreateFileW (path.substr (0, end).c_str (), FILE_READ_ATTRIBUTES,
+			FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr, OPEN_EXISTING,
+			FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+		BY_HANDLE_FILE_INFORMATION info { };
+		if (!directory.IsValid () || !GetFileInformationByHandle (directory.Native (), &info)
+			|| !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+			|| (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT))
+			return i2p::unexpected ("unsafe log directory");
+		pins.push_back (std::move (directory));
+		pos = end + 1;
+	}
+	std::string error;
+	const auto sid = CurrentUserSid (error);
+	PSECURITY_DESCRIPTOR descriptor = nullptr;
+	const auto permissions = L"O:" + sid + L"D:P(A;;GA;;;" + sid + L")(A;;GA;;;SY)";
+	if (sid.empty () || !ConvertStringSecurityDescriptorToSecurityDescriptorW (
+			permissions.c_str (), SDDL_REVISION_1, &descriptor, nullptr))
+		return i2p::unexpected ("cannot build private log ACL");
+	LocalPtr owner (descriptor);
+	SECURITY_ATTRIBUTES security { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
+	WindowsHandle file (CreateFileW (path.c_str (), FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
+		FILE_SHARE_READ, &security, OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+	BY_HANDLE_FILE_INFORMATION info { };
+	if (!file.IsValid () || GetFileType (file.Native ()) != FILE_TYPE_DISK
+		|| !GetFileInformationByHandle (file.Native (), &info) || info.nNumberOfLinks != 1
+		|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+		return i2p::unexpected ("unsafe or unavailable log file");
+	PSECURITY_DESCRIPTOR actual = nullptr;
+	PSID fileOwner = nullptr;
+	PACL acl = nullptr;
+	if (GetSecurityInfo (file.Native (), SE_FILE_OBJECT, OWNER_SECURITY_INFORMATION | DACL_SECURITY_INFORMATION,
+			&fileOwner, nullptr, &acl, nullptr, &actual) != ERROR_SUCCESS)
+		return i2p::unexpected ("cannot inspect log file ACL");
+	LocalPtr fileSecurity (actual);
+	std::wstring name;
+	if (!acl || !SidToString (fileOwner, name) || name != sid)
+		return i2p::unexpected ("invalid log file ownership");
+	for (DWORD i = 0; i < acl->AceCount; ++i)
+	{
+		void * raw = nullptr;
+		if (!GetAce (acl, i, &raw) || !raw || static_cast<ACE_HEADER *> (raw)->AceType != ACCESS_ALLOWED_ACE_TYPE
+			|| !SidToString (&static_cast<ACCESS_ALLOWED_ACE *> (raw)->SidStart, name)
+			|| (name != sid && name != L"S-1-5-18"))
+			return i2p::unexpected ("log file ACL is not private");
+	}
+	return file;
+}
+
+bool WindowsLogSink::Configure (const Message & message)
+{
+	if (message.type != MessageType::ConfigureWindowsLog || m_File.IsValid () || message.requestId != 1) return false;
+	PayloadReader reader (message.payload);
+	auto value = reader.ReadU64BE ();
+	auto volume = reader.ReadU32 ();
+	auto index = reader.ReadU64BE ();
+	if (!value || !*value || static_cast<uint64_t> (static_cast<uintptr_t> (*value)) != *value
+		|| !volume || !index || !reader.Done ())
+		return false;
+	auto handle = reinterpret_cast<HANDLE> (static_cast<uintptr_t> (*value));
+	BY_HANDLE_FILE_INFORMATION info { };
+	if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
+		|| info.nNumberOfLinks != 1 || (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+		|| info.dwVolumeSerialNumber != *volume
+		|| ((static_cast<uint64_t> (info.nFileIndexHigh) << 32) | info.nFileIndexLow) != *index)
+		return false;
+	m_File.Reset (handle);
+	return true;
+}
+
+bool WindowsLogSink::Write (const Message & message)
+{
+	if (message.type != MessageType::LogRecord || message.requestId != 0 || !m_File.IsValid ()) return false;
+	auto record = DecodeLogRecord (message.payload);
+	if (!record || std::get<0> (*record) > 5) return false;
+	const auto & [level, timestamp, text] = *record;
+	auto line = std::to_string (timestamp) + " [" + std::to_string (level) + "] "
+		+ SanitizeLogText (RedactLogSecrets (text)) + "\r\n";
+	BY_HANDLE_FILE_INFORMATION info { };
+	if (!GetFileInformationByHandle (m_File.Native (), &info) || info.nNumberOfLinks != 1
+		|| !FitsLogSinkBudget ((static_cast<uint64_t> (info.nFileSizeHigh) << 32) | info.nFileSizeLow, line.size ()))
+		return false;
+	DWORD written = 0;
+	if (!WriteFile (m_File.Native (), line.data (), static_cast<DWORD> (line.size ()), &written, nullptr)
+		|| written != line.size ())
+		return false;
+	return true;
 }
 
 std::wstring EncodeWindowsWorkerNonce (std::string_view nonce)
@@ -1426,8 +1530,8 @@ bool WindowsAllowsOperation (WindowsWorkerRole role, MessageType type)
 	case WindowsWorkerRole::Log:
 		// ConfigureLogFd promises one descriptor. The Windows pipe transport
 		// has no descriptor channel, so accepting it would silently drop the
-		// capability; only path configuration is valid on this backend.
-		if (type == MessageType::ConfigureLogFd) return false;
+		// capability; use the bound handle and file identity instead.
+		if (type == MessageType::ConfigureLogFd || type == MessageType::ConfigureLog) return false;
 		return AllowsOperation (EndpointRole::Log, type);
 	case WindowsWorkerRole::Storage:
 		// The OpenBSD broker's inherited-root configure is never valid here:
@@ -1464,7 +1568,7 @@ WindowsWorkerPolicy GetWindowsWorkerPolicy (WindowsWorkerRole role)
 		break;
 	case WindowsWorkerRole::Log:
 		policy.allowNetwork = false;
-		policy.allowPersistentWrites = false;
+		policy.allowPersistentWrites = true;
 		policy.useJobObject = true;
 		// One process: a log worker never spawns a child.
 		policy.processLimit = 1;
@@ -1709,8 +1813,13 @@ namespace
 			if (!useContainer) return i2p::unexpected ("persistent-write worker requires an AppContainer");
 			if (policy.persistentWriteRoot.empty ())
 				return i2p::unexpected ("persistent-write worker has no delegated root");
-			auto granted = GrantAppContainerPath (*container, policy.persistentWriteRoot, true);
-			if (!granted) return i2p::unexpected ("AppContainer root grant: " + granted.error ());
+			// Log workers receive only a child-local file handle after
+			// authentication. Never grant the containing directory.
+			if (role != WindowsWorkerRole::Log)
+			{
+				auto granted = GrantAppContainerPath (*container, policy.persistentWriteRoot, true);
+				if (!granted) return i2p::unexpected ("AppContainer root grant: " + granted.error ());
+			}
 		}
 		const bool lowPrivilege = useContainer && (container->LowPrivilege () || isolation.lowPrivilegeAppContainer);
 
@@ -2214,6 +2323,7 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	// The handshake is consumed and accepted before the role applies: the
 	// registry lets only the core receive WorkerHello.
 	channel.SetRole (*role);
+	WindowsLogSink logFile;
 	while (true)
 	{
 		auto received = channel.Receive (1000);
@@ -2227,6 +2337,7 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 		switch (message.type)
 		{
 		case MessageType::Ping:
+			if (*role == WindowsWorkerRole::Log && !logFile.Ready ()) return 1;
 			if (!message.payload.empty ())
 			{
 				WorkerFault ("privsep worker: invalid ping");
@@ -2238,11 +2349,17 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 				return 1;
 			}
 			break;
+		case MessageType::ConfigureWindowsLog:
+			if (*role != WindowsWorkerRole::Log || !logFile.Configure (message)) return 1;
+			break;
+		case MessageType::LogRecord:
+			if (*role != WindowsWorkerRole::Log || !logFile.Write (message)) return 1;
+			break;
 		case MessageType::Shutdown: return 0;
 		case MessageType::Error: WorkerFault ("privsep worker: supervisor refused a frame"); return 1;
 		default:
-			// No Windows data-plane backend is implemented for any role yet. A
-			// data frame is answered with a typed refusal and the worker exits
+			// A role without a corresponding backend may not consume a
+			// data frame. Send a typed refusal and exit
 			// instead of silently ignoring it or starting the router here.
 			(void)channel.Send ({ MessageType::Error, message.requestId,
 									EncodeError (message.type, ErrorCode::NotAuthorized,

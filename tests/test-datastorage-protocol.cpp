@@ -108,7 +108,7 @@ int main ()
 	for (uint16_t type = static_cast<uint16_t> (MessageType::ConfigureTorrentStorageSupervised);
 		type <= static_cast<uint16_t> (MessageType::DataStorageReply); ++type)
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, type, 1, 0)).has_value ());
-	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::NetworkReply));
+	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::ConfigureWindowsLog));
 	assert (!Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, MAX_MESSAGE_TYPE + 1, 1, 0)).has_value ());
 
 	// The data-storage endpoint can neither log nor touch the fixed router

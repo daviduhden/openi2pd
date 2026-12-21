@@ -15,6 +15,7 @@
  */
 
 #include "WindowsSupervisor.h"
+#include "LogWorker.h"
 
 #ifdef _WIN32
 
@@ -118,8 +119,12 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::Start ()
 		if (!m_Container)
 			return FailTerminal (WindowsWorkerFailureKind::Spawn, 0,
 				"role requires an AppContainer identity and cannot run with a restricted token");
-		auto granted = GrantAppContainerPath (*m_Container, m_Config.persistentWriteRoot, true);
-		if (!granted) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, granted.error ());
+		if (m_Config.role == WindowsWorkerRole::Log)
+		{
+			auto file = OpenWindowsLogFile (m_Config.persistentWriteRoot);
+			if (!file) return FailTerminal (WindowsWorkerFailureKind::Spawn, 0, file.error ());
+			m_LogFile = std::move (*file);
+		}
 	}
 	const uint32_t generation = m_Policy.BeginGeneration ();
 	return SpawnGeneration (generation);
@@ -156,8 +161,10 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 	auto nonce = GenerateWindowsWorkerNonce ();
 	if (!nonce) return FailTerminal (WindowsWorkerFailureKind::Spawn, generation, nonce.error ());
 
+	auto policy = GetWindowsWorkerPolicy (m_Config.role);
+	if (m_Config.role == WindowsWorkerRole::Log) policy.persistentWriteRoot = m_Config.persistentWriteRoot;
 	auto spawned = SpawnWindowsWorker (m_Config.executable, m_Config.role, pipeName, GetCurrentProcessId (),
-		CurrentProcessSessionId (), *nonce, container, GetWindowsWorkerPolicy (m_Config.role));
+		CurrentProcessSessionId (), *nonce, container, policy);
 	if (!spawned)
 	{
 		// A nested-job topology is the usual cause of a rejected assignment,
@@ -216,6 +223,31 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::SpawnGeneration (uint3
 	// original handle is already closed and must not disconnect that pipe.
 	m_Server.reset ();
 
+	if (m_Config.role == WindowsWorkerRole::Log)
+	{
+		// Transfer authority only after AcceptBound verified the
+		// launched PID, session, user, container, role and nonce.
+		BY_HANDLE_FILE_INFORMATION info { };
+		HANDLE remote = nullptr;
+		if (!GetFileInformationByHandle (m_LogFile.Native (), &info) || info.nNumberOfLinks != 1
+			|| !DuplicateHandle (GetCurrentProcess (), m_LogFile.Native (), m_Worker->process.Native (), &remote,
+				FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0))
+			return FailTerminal (WindowsWorkerFailureKind::Accept, generation, "log file delegation failed");
+		// A failed setup retires the Job, including the remote
+		// handle. Its numeric value is never local authority.
+		PayloadWriter setup;
+		setup.WriteU64BE (static_cast<uint64_t> (reinterpret_cast<uintptr_t> (remote)));
+		setup.WriteU32 (info.dwVolumeSerialNumber);
+		setup.WriteU64BE ((static_cast<uint64_t> (info.nFileIndexHigh) << 32) | info.nFileIndexLow);
+		const auto deadline = Clock::now () + std::chrono::milliseconds (WINDOWS_WORKER_SEND_TIMEOUT_MS);
+		if (!m_Channel->SendUntil ({ MessageType::ConfigureWindowsLog, 1, setup.Data () }, deadline)
+			|| !m_Channel->SendUntil ({ MessageType::Ping, 2, { } }, deadline))
+			return FailTerminal (WindowsWorkerFailureKind::Accept, generation, "log setup failed");
+		auto pong = m_Channel->ReceiveUntil (deadline);
+		if (!pong || !*pong || (**pong).type != MessageType::Pong || (**pong).requestId != 2
+			|| !(**pong).payload.empty () || Clock::now () >= deadline)
+			return FailTerminal (WindowsWorkerFailureKind::Accept, generation, "log setup acknowledgement failed");
+	}
 	m_Policy.NoteReady (Clock::now ());
 	m_State.store (SupervisorWorkerState::Ready, std::memory_order_release);
 	m_Running.store (true, std::memory_order_release);
@@ -307,6 +339,7 @@ void WindowsWorkerSupervisor::HandleWorkerExit ()
 	m_State.store (outcome.state, std::memory_order_release);
 	if (outcome.terminal)
 	{
+		m_LogFile.Reset ();
 		m_Terminal.store (true, std::memory_order_release);
 		m_Running.store (false, std::memory_order_release);
 		m_RestartPending = false;
@@ -370,6 +403,7 @@ i2p::expected<void, std::string> WindowsWorkerSupervisor::FailTerminal (
 	// a terminal failure; releasing them keeps a failed spawn
 	// handle-neutral.
 	m_Server.reset ();
+	m_LogFile.Reset ();
 	m_StopEvent.Reset ();
 	if (m_Container) m_Container.reset ();
 	m_ProcessId = 0;
@@ -462,6 +496,7 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 		m_Worker.reset ();
 	}
 	m_Server.reset ();
+	m_LogFile.Reset ();
 	m_StopEvent.Reset ();
 	if (m_Container) m_Container.reset ();
 	m_PipeName.clear ();
@@ -470,6 +505,30 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 	m_PendingGeneration = 0;
 	m_Running.store (false, std::memory_order_release);
 	return clean;
+}
+
+bool WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept
+{
+	try
+	{
+		if (m_Config.role == WindowsWorkerRole::Log && level <= 5 && PumpOnce (0))
+		{
+			auto payload = EncodeLogRecord (level, timestamp,
+				SanitizeLogText (RedactLogSecrets (text.substr (0, MAX_TEXT_SIZE))));
+			std::lock_guard lock (m_LifecycleMutex);
+			if (!StopRequested () && IsRunning () && m_Channel && m_Channel->IsOpen ()
+				&& m_Channel->Send ({ MessageType::LogRecord, 0, std::move (payload) }, 100))
+				return true;
+		}
+	}
+	catch (...)
+	{
+		// Avoid recursive logging. Revoke a partially configured
+		// replacement before another record can use its channel.
+		try { (void)Stop (); } catch (...) { }
+	}
+	m_LogDrops.fetch_add (1, std::memory_order_relaxed);
+	return false;
 }
 
 i2p::expected<void, std::string> WindowsWorkerSupervisor::Send (const Message & message)

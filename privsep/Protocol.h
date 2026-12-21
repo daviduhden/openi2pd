@@ -144,10 +144,12 @@ enum class MessageType : uint16_t
 	WorkerHello = 21,
 	ConfigureNetwork = 22,
 	NetworkExchange = 23,
-	NetworkReply = 24
+	NetworkReply = 24,
+	// Child-local append handle, volume serial and file index.
+	ConfigureWindowsLog = 25
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::NetworkReply);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::ConfigureWindowsLog);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -341,6 +343,10 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::NetworkExchange, 6, MessageDirection::Request, RoleBit (EndpointRole::Network), 12177,
 		DescriptorPolicy::None },
 	{ MessageType::NetworkReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 12178,
+		DescriptorPolicy::None },
+	// The authenticated parent duplicates a file into this process
+	// first. A numerical value on its own never transfers a handle.
+	{ MessageType::ConfigureWindowsLog, 6, MessageDirection::Request, RoleBit (EndpointRole::Log), 20,
 		DescriptorPolicy::None },
 };
 

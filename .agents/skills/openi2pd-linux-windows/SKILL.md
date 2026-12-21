@@ -284,14 +284,10 @@ worker exit; retain both without removing containment to change results.
   Landlock headers reject sandbox installation rather than bypass it.
 - Storage sources include `<stdio.h>` for POSIX `renameat`; do not depend on
   `<filesystem>` or string headers to declare it on another libc.
-- Windows has a named-pipe worker transport and restricted-token/Job policy, but
-  no `--privsep-worker` daemon wiring, AppContainer/LPAC token construction or
-  per-role WFP/ACL enforcement. Do not claim Windows separation.
-- `WindowsWorkerSupervisor::Start()` currently does not share the lifecycle
-  mutex used by stop/monitor operations, and its public channel/state getters
-  expose or read mutable state without synchronization. Before production
-  wiring, serialize start/stop and replace raw channel access with an owned or
-  locked snapshot contract; add lifecycle concurrency coverage.
+- Publish a Windows supervisor only after its single Start call succeeds.
+  The log consumer serializes delivery and restart polling. Stop the logger
+  before releasing the supervisor. Raw channel getters remain unsuitable
+  for concurrent monitoring.
 - Linux storage/log boundaries exist; network/router/verifier workers and
   complete storage authority remain pending. OpenBSD-only inherited-root roles
   are rejected on Linux.
@@ -343,8 +339,10 @@ worker exit; retain both without removing containment to change results.
   inheritance list, Job-List + security-capabilities attributes, Job limits
   and mitigations. Stop terminates the Job Object within a budget. A
   completed-during-cancel record must be delivered; a timed-out write closes.
-- No daemon path starts the Windows supervisor and no Windows role backend
-  exists yet (`WIN-013`); do not describe production separation as wired.
+- Windows file logging duplicates an append-only capability after AcceptBound.
+  Check the file identity and link count in WindowsLogSink and require
+  Ping/Pong before publishing Ready. Keep the parent handle across restarts.
+  The in-process duplicate test does not validate LPAC or service startup.
 
 - The Windows TUI installs a console control handler for Ctrl-C/Break, close,
   logoff and shutdown; it only sets the TUI stop flag and the normal shutdown

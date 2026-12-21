@@ -739,6 +739,7 @@ if(WIN32)
     "${PROJECT_ROOT}/Win32/Win32NetState.cpp"
   )
   list(APPEND PRIVSEP_SOURCES
+    "${PROJECT_ROOT}/privsep/LogWorker.cpp"
     "${PROJECT_ROOT}/privsep/WindowsIpc.cpp"
     "${PROJECT_ROOT}/privsep/WindowsIsolation.cpp"
     "${PROJECT_ROOT}/privsep/WindowsSupervisor.cpp"

@@ -14,16 +14,15 @@
  */
 
 #include "LogWorker.h"
+#include <algorithm>
+#include <array>
+#ifndef _WIN32
 #include "Credentials.h"
 #include "Worker.h"
 #include "LinuxSandbox.h"
 #include "OpenBSDSandbox.h"
 
-#ifndef _WIN32
-
-#include <array>
 #include <cerrno>
-#include <algorithm>
 #include <chrono>
 #include <cstddef>
 #include <cstdio>
@@ -34,7 +33,6 @@
 #include <unistd.h>
 #include <sys/stat.h>
 
-#ifndef _WIN32
 #include <syslog.h>
 #endif
 
@@ -249,6 +247,12 @@ std::string RedactLogSecrets (std::string_view text)
 				out.append (LOG_REDACTED_VALUE);
 				pos = FindValueEnd (text, valueStart);
 				++redactions;
+				if (redactions == MAX_LOG_REDACTIONS && pos < text.size ())
+				{
+					// Never copy an unexamined tail into a record.
+					out.append (LOG_TRUNCATION_MARKER);
+					break;
+				}
 				continue;
 			}
 		}
@@ -257,6 +261,7 @@ std::string RedactLogSecrets (std::string_view text)
 	return out;
 }
 
+#ifndef _WIN32
 namespace
 {
 	struct LogConfig
@@ -973,6 +978,5 @@ int RunLogWorker (int fd)
 		}
 	}
 }
-}
-
 #endif
+}

@@ -312,7 +312,8 @@ struct WindowsWorkerSupervisorConfig
 	WindowsWorkerRole role = WindowsWorkerRole::Admin;
 	/*
 	 * Delegated write root for a role that needs persistent writes. The
-	 * supervisor grants the container SID and refuses to start without it.
+	 * log role uses the exact local file, never its parent directory.
+	 * The supervisor refuses to start without an explicit target.
 	 */
 	std::wstring persistentWriteRoot;
 	/* Test pipe name; empty selects a per-spawn random name. */
@@ -389,6 +390,12 @@ public:
 	WindowsChannel * Channel () { return m_Channel ? &*m_Channel : nullptr; }
 	const WindowsChannel * Channel () const { return m_Channel ? &*m_Channel : nullptr; }
 
+	/// Poll the worker on the serialized logger consumer and submit
+	/// one record under a short deadline. Failed submissions count as
+	/// drops. Success acknowledges pipe delivery only.
+	bool WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept;
+	uint64_t LogDrops () const noexcept { return m_LogDrops.load (std::memory_order_relaxed); }
+
 	i2p::expected<void, std::string> Send (const Message & message);
 	i2p::expected<std::optional<Message>, std::string> Receive (uint32_t timeoutMs);
 
@@ -453,6 +460,8 @@ private:
 	std::optional<WindowsServer> m_Server;
 	std::unique_ptr<WindowsWorkerProcess> m_Worker;
 	std::unique_ptr<WindowsChannel> m_Channel;
+	std::atomic<uint64_t> m_LogDrops { 0 };
+	WindowsHandle m_LogFile;
 	WindowsHandle m_StopEvent;
 	DWORD m_ProcessId = 0;
 	std::wstring m_PipeName;

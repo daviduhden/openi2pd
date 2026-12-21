@@ -263,17 +263,15 @@ namespace
 	 * The Windows isolation authority. Every OS policy for a Windows
 	 * worker role must be reviewable against exactly one row.
 	 *
-	 * A row is a policy, not a backend. The supervisor can spawn any role,
-	 * but RunWindowsWorker serves control frames only: no Windows role
-	 * executes router, storage or network work yet, so these rows never
-	 * justify a claim that Windows privilege separation is wired.
+	 * The daemon delegates log appends after authentication. Other
+	 * policy rows alone do not establish active worker backends.
 	 */
 	constexpr std::array<WindowsRoleIsolation, WINDOWS_ROLE_COUNT> WINDOWS_ROLE_ISOLATION_TABLE {
 		// Supervisor: it must spawn workers, so it cannot be an AppContainer
 		// child of its own profile. Restricted token only, no network, no
 		// write root; the spawned worker is what receives the container.
 		MakeIsolation (false, false, false, false, false),
-		// Log: writes one delegated log root, no capability and no network.
+		// Log: appends to one delegated file, no capability and no network.
 		MakeIsolation (true, true, false, false, true),
 		// Storage: writes one delegated root, no capability and no network.
 		MakeIsolation (true, true, false, false, true),

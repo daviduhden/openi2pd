@@ -465,7 +465,10 @@ the direct file as a fallback.
   restricted token; never silently substitute it for a container role.
 - `WindowsWorkerSupervisor` owns one role and restarts under the shared budget
   with generation fencing; the service drains `Daemon.stop()` with non-zero
-  wait hints. No daemon path instantiates it yet (`WIN-013`).
+  wait hints. The opt-in file logger uses ConfigureWindowsLog after
+  authentication. Keep the child-local handle and volume/index tuple together,
+  refuse POSIX configuration on Windows and truncate at the redaction budget
+  before either side can copy an unchecked tail.
 
 - Android is a two-process same-UID app: `:torrent_storage` is a SAF capability
   broker (containment, not privilege separation) and the default process hosts

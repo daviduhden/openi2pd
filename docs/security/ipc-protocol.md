@@ -134,6 +134,7 @@ not compile.
 | `WorkerHello` | worker → supervisor/server (v5) | `u8 role`, `u8 nonce-len`, nonce (32 bytes on Windows); spawn proof |
 | `ConfigureNetwork` | core → network (v6) | Up to two UDP bindings, 47 bytes |
 | `NetworkExchange` | core → network (v6) | Up to eight datagrams, 12177 bytes |
+| `ConfigureWindowsLog` | core → Windows log (v6) | Child-local handle (u64), volume (u32), file index (u64), all big-endian. Request 1 once, then Ping/Pong 2. |
 | `NetworkReply` | network → core (v6) | Sent mask and up to eight datagrams, 12178 bytes |
 | `Cancel` | core → storage worker (v4) | `u32 request-id`; advisory, no reply, never a rollback |
 
@@ -150,7 +151,7 @@ the supervisor hands one accepted worker socket to the core, which still
 requires it before adoption). A received descriptor is `FD_CLOEXEC` and is
 closed on every rejection path.
 
-The production supervisor path forwards `ConfigureLog`; the **log worker**
+The production POSIX supervisor path forwards `ConfigureLog`; the **log worker**
 owns the file capability and opens the configured path with
 `O_CLOEXEC|O_NOFOLLOW` and `0600`. The supervisor never opens the log file, so
 it has neither network nor persistent-write capability. `ConfigureLogFd`
@@ -158,7 +159,7 @@ remains for direct/legacy tests: the sender pre-opens the file, transfers one
 descriptor with `SCM_RIGHTS`, and retains no copy. The supervisor rejects an
 unexpected descriptor.
 
-A log worker rejects `LogRecord` before `ConfigureLog`, rejects unknown types
+A POSIX log worker rejects `LogRecord` before `ConfigureLog`, rejects unknown types
 and malformed/oversized fields. `Ping` and `Shutdown` are accepted before
 configuration so a supervisor can probe or stop a freshly spawned worker.
 `ConfigureLog` is accepted exactly once; a duplicate is a bounded typed
@@ -285,7 +286,7 @@ channel.
   `SO_PASSCRED` before use. There is no generic descriptor-passing API.
 - `WindowsServer::AcceptBound()` binds the accepted pipe to the spawned
   worker PID/session; SID equality alone remains only for legacy/tests.
-  Windows daemon wiring of the bound accept path is still pending.
+  The Windows log path duplicates the append handle only after authentication.
 
 ## Failure behavior
 
@@ -366,7 +367,7 @@ the remaining backends are migrated; the adapter is not a weaker fallback.
 | Local transport | UNIX `SOCK_SEQPACKET` (implemented); native `imsg` adapter prepared/tested in CI | UNIX `SOCK_SEQPACKET` (implemented) | Local message-mode Named Pipe (`PIPE_TYPE_MESSAGE`, `PIPE_REJECT_REMOTE_CLIENTS`) implemented as primitives; random per-spawn names, server-authenticated connect, listener re-arm and cancel/drain hardening; worker integration pending |
 | Peer identity | `getpeereid(3)` at adoption (implemented) | `SO_PEERCRED` at adoption plus a spawner-set per-frame `SCM_CREDENTIALS` expectation (uid/gid/pid, root-parent allowance) | Client PID/session + token user SID via `GetNamedPipeClient*` (implemented); no impersonation |
 | Message boundaries | `SOCK_SEQPACKET`; imsg adapter preserves versioned frame | `SOCK_SEQPACKET` | One message-mode pipe message per versioned frame |
-| Descriptor transfer | `SCM_RIGHTS` for `ConfigureLogFd`; torrent-storage broker receives its root as inherited fd 4 (directories are not sent through `sendfd` after pledge) | `SCM_RIGHTS` for `ConfigureLogFd`; Linux router storage passes a validated root descriptor | No inheritance/`DuplicateHandle`; worker reconnects by local pipe name |
+| Descriptor transfer | `SCM_RIGHTS` for `ConfigureLogFd`; torrent-storage broker receives its root as inherited fd 4 (directories are not sent through `sendfd` after pledge) | `SCM_RIGHTS` for `ConfigureLogFd`; Linux router storage passes a validated root descriptor | NUL stdio inheritance only. A log worker receives an append handle via `DuplicateHandle` after authentication |
 | Process supervision | `waitpid`, signals; separate supervisor process for log worker (implemented) | eager `pidfd` preferred, `waitpid` fallback; separate supervisor process (implemented) | Restricted token + Job Object + mitigation attributes implemented as primitives; supervisor integration pending |
 | OS capability policy | `unveil` + `pledge` per role in `OpenBSDSandbox` (log/supervisor implemented statically; storage broker disabled because it required `exec`; network/crypto/admin backends pending) | `LinuxSandbox`: seccomp socket filters, Landlock write paths, capability drop, optional net namespace and cgroup v2 limits. The log worker applies its full profile; the supervisor uses capability-only bootstrap so exec'ed children can apply delegated roles. Router/torrent storage workers are implemented statically; netDb/profile/key and network backends remain pending | Privileges are deleted from the restricted token and Job UI/exception limits are applied; AppContainer/LPAC and per-role storage/network ACLs remain fail-closed/pending |
 | Backpressure | Bounded send timeout (1 s); close and drop on failure; no file fallback; logger queue capped and counted | Same | Overlapped I/O deadlines; oversized message closes the pipe before a tail can become a second frame |

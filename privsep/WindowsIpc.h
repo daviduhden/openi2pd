@@ -105,9 +105,8 @@ struct WindowsWorkerPolicy
 	bool allowLan = false;
 	bool allowPersistentWrites = false;
 	/*
-	 * Absolute directory granted to the worker's AppContainer SID before
-	 * the
-	 * spawn. A role whose isolation table demands persistent writes is
+	 * Absolute target. For log workers this is a single file
+	 * delegated by handle after authentication. A write role is
 	 * refused when this is empty; there is no implicit current directory.
 	 */
 	std::wstring persistentWriteRoot;
@@ -208,6 +207,24 @@ private:
 	HANDLE m_Handle = INVALID_HANDLE_VALUE;
 };
 
+/// Pin a single append-only local log. Reject reparse points,
+/// multiple links, and files outside the service's private ACL.
+i2p::expected<WindowsHandle, std::string> OpenWindowsLogFile (const std::wstring & path);
+
+/// Single-threaded receiver for one authenticated log generation.
+/// Configure adopts a process-local handle only after validation.
+/// A failed operation requires retirement of the entire worker.
+class WindowsLogSink final
+{
+public:
+	bool Configure (const Message & message);
+	bool Write (const Message & message);
+	bool Ready () const noexcept { return m_File.IsValid (); }
+
+private:
+	WindowsHandle m_File;
+};
+
 /*
  * Restricted token for a non-AppContainer worker role.
  *
@@ -296,12 +313,9 @@ struct WindowsWorkerProcess
  * spawned with PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES; a role that
  * needs
  * persistent writes additionally requires `policy.persistentWriteRoot`
- * and an
- * explicit AppContainer grant before the spawn. There is no silent
- * fallback to
- * an unseparated token, and every failure terminates the child and
- * closes its
- * handles.
+ * with no directory grant for the log role. There is no silent
+ * fallback to an unseparated token. Every failure terminates the
+ * child and closes its handles.
  *
  * Job membership is attempted atomically through
  * PROC_THREAD_ATTRIBUTE_JOB_LIST. When the kernel rejects that

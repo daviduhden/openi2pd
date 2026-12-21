@@ -37,7 +37,10 @@
 #include <atomic>
 #include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <fstream>
 #include <functional>
+#include <iterator>
 #include <memory>
 #include <optional>
 #include <string>
@@ -226,10 +229,10 @@ void TestPolicyAndRoles ()
 		assert (!policy.allowLan);
 		assert (policy.persistentWriteRoot.empty ());
 		assert (policy.allowNetwork == (role == WindowsWorkerRole::Network));
-		assert (policy.allowPersistentWrites == (role == WindowsWorkerRole::Storage));
+		assert (policy.allowPersistentWrites == (role == WindowsWorkerRole::Storage || role == WindowsWorkerRole::Log));
 		assert (policy.processLimit == (role == WindowsWorkerRole::Supervisor ? 2u : 1u));
 
-		// Every worker accepts the control plane only; a handshake and a core
+		// Every worker accepts control frames. A handshake and a core
 		// reply are never receivable by a worker endpoint. The typed Error
 		// refusal is the one reply it must be able to read.
 		assert (WindowsAllowsOperation (role, MessageType::Ping));
@@ -250,7 +253,9 @@ void TestPolicyAndRoles ()
 
 	// The log worker never receives the descriptor variant.
 	assert (WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::LogRecord));
-	assert (WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::ConfigureLog));
+	assert (WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::ConfigureWindowsLog));
+	assert (!WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::ConfigureLog));
+	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::ConfigureWindowsLog));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::ConfigureLogFd));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Log, MessageType::TorrentStorageRequest));
 
@@ -1055,8 +1060,59 @@ void TestReconnectAfterClose ()
 }
 }
 
+static void TestLogFileDelegation ()
+{
+	namespace fs = std::filesystem;
+	auto root = fs::temp_directory_path () / ("openi2pd-log-" + std::to_string (GetCurrentProcessId ()));
+	assert (fs::create_directory (root));
+	auto path = root / "worker.log";
+	assert (!OpenWindowsLogFile (path.native () + L":ads.log"));
+	assert (!OpenWindowsLogFile ((root / ".." / "escape.log").native ()));
+	{
+		auto file = OpenWindowsLogFile (path.native ());
+		assert (file);
+		BY_HANDLE_FILE_INFORMATION info { };
+		assert (GetFileInformationByHandle (file->Native (), &info));
+		HANDLE duplicate = nullptr;
+		assert (DuplicateHandle (GetCurrentProcess (), file->Native (), GetCurrentProcess (), &duplicate,
+			FILE_APPEND_DATA | FILE_READ_ATTRIBUTES | SYNCHRONIZE, FALSE, 0));
+		const auto setup = [&] (DWORD volume)
+		{
+			PayloadWriter payload;
+			payload.WriteU64BE (static_cast<uint64_t> (reinterpret_cast<uintptr_t> (duplicate)));
+			payload.WriteU32 (volume);
+			payload.WriteU64BE ((static_cast<uint64_t> (info.nFileIndexHigh) << 32) | info.nFileIndexLow);
+			return Message { MessageType::ConfigureWindowsLog, 1, payload.Data () };
+		};
+		WindowsLogSink sink;
+		Message record { MessageType::LogRecord, 0, EncodeLogRecord (3, 10, "line\npassword=fixture") };
+		assert (!sink.Write (record));
+		assert (!sink.Configure (setup (info.dwVolumeSerialNumber ^ 1U)));
+		assert (sink.Configure (setup (info.dwVolumeSerialNumber)));
+		assert (!sink.Configure (setup (info.dwVolumeSerialNumber)));
+		assert (!sink.Write ({ MessageType::LogRecord, 0, "invalid" }));
+		assert (sink.Write (record));
+	}
+	{
+		std::ifstream stream (path, std::ios::binary);
+		const std::string line { std::istreambuf_iterator<char> (stream), std::istreambuf_iterator<char> () };
+		assert (line.starts_with ("10 [3] line"));
+		assert (line.ends_with ("password=<redacted>\r\n"));
+		assert (line.find ("fixture") == std::string::npos);
+		assert (line.find ('\n') == line.size () - 1);
+	}
+	const auto link = root / "alias.log";
+	fs::create_hard_link (path, link);
+	assert (!OpenWindowsLogFile (path.native ()));
+	assert (fs::remove (link));
+	assert (OpenWindowsLogFile (path.native ()));
+	assert (fs::remove (path));
+	assert (fs::remove (root));
+}
+
 int main ()
 {
+	TestLogFileDelegation ();
 	TestPolicyAndRoles ();
 	TestNonceCodec ();
 	TestWorkerHelloCodec ();
