@@ -112,8 +112,8 @@ as a residual risk rather than presented as privilege-separated.
 
 See [functional and protocol matrices](snark-compatibility.md) for exact scope.
 Android now enables the bundled engine and a Material Views torrent panel using
-bounded JNI dispatch on the service worker. This remains a same-process control
-boundary. Network/storage/verification workers and negative capability tests
+private Binder control and bounded JNI dispatch in the router process.
+Network/storage/verification workers and negative capability tests
 are still required before claiming operating-system privilege separation.
 
 Tracker edits require paused torrents with complete metadata. The TUI uses

@@ -106,9 +106,11 @@ run Gradle, install an APK or run a device test.
 - Activities/Fragments observe immutable state; the service owns native
   lifecycle, no JNI on the main thread. Use one worker executor for status/log
   polling and graceful stop.
-- The router service remains same-process and non-exported; do not expose JNI
-  or raw storage to UI. A future isolated router process needs a separate
-  security/lifecycle design.
+- Keep RouterService, BootUpReceiver and I2PdQSTileService in `:router`.
+  Only this process may open the run-state preferences in production.
+  MainActivity keeps its permission hand-off in `router_presentation`.
+  FirstLaunch must recheck the service's durable state at dispatch time.
+  Do not read a UI-process copy of the router-running flag.
 - SAF uses provider URI authority. Never manufacture a filesystem path, copy
   the whole tree or add unrestricted staging. Use exact document/tree
   capabilities, persist grants, rehash existing pieces and fail closed on
@@ -565,8 +567,19 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 
 - Android permissions are per UID: a second same-UID process is containment,
   not privilege separation; `isolatedProcess` loses INTERNET and persisted SAF
-  grants. The SAF broker stays `:torrent_storage`; the router/presentation split
-  is `ANDROID-026` and needs a closed `IRouterControl` AIDL.
+  grants. The SAF broker stays `:torrent_storage`. Review the UI boundary
+  (`IRouterControl` and `IRouterObserver`) independently of SAF recovery.
+  For new operations update RouterControlOp, RouterControlClient,
+  RouterControlEndpoint and repository/service consumers together. Keep
+  synchronous reads on the client FIFO. Bind every page to the caller
+  UID/PID and generation, and never rely on a remote oneway PID. Watch
+  callbacks must match the current subscription as well as the connection.
+  Keep SAF metadata behind a session-scoped export ticket. When extending
+  the address/network REVIEW vocabulary update RouterControlOp.review,
+  JNI's closed dispatch and the positive and negative JVM fixtures.
+  When extending RouterSnapshot update both directions of RouterControlCodec and the
+  full-record JVM fixture. Device evidence must include a remote Binder
+  and stale-session denial, not only a same-process interface test.
 - `RouterService` owns the router, not an Activity. `RouterRunState` persists
   `run_phase`/`graceful_deadline_epoch_ms`/`run_generation` plus the legacy
   `should_run` mirror; an expired drain is terminal across START_STICKY/boot, a

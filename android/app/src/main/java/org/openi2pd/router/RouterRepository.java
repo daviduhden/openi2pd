@@ -35,7 +35,7 @@ import java.util.Locale;
  *
  * <p>Commands that must create/maintain the started foreground service
  * are delivered as explicit service intents. Observation and commands
- * directed to the bound service use the local binder.</p>
+ * directed to the bound service use a versioned AIDL session.</p>
  */
 public final class RouterRepository implements RouterService.Listener {
     private static final String TAG = "RouterRepository";
@@ -47,7 +47,10 @@ public final class RouterRepository implements RouterService.Listener {
             new MutableLiveData<>(Collections.emptyList());
     private final MutableLiveData<Boolean> serviceConnected = new MutableLiveData<>(false);
 
-    private volatile RouterService service;
+    private volatile RouterControlClient service;
+    private RouterControlClient opening;
+    private boolean retryPending;
+    private int retries;
     private volatile List<LogEntry> allLogs = Collections.emptyList();
     private volatile String logFilterLevel;
     private boolean binding;
@@ -63,43 +66,73 @@ public final class RouterRepository implements RouterService.Listener {
     private final ServiceConnection connection = new ServiceConnection() {
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
+            if (closed || (!binding && !bound)) return;
             binding = false;
             bound = true;
-            RouterService connected =
-                    binder instanceof RouterService.LocalBinder local ? local.getService() : null;
-            if (connected == null || closed) {
-                if (closed) {
-                    // close() may have run before this callback was
-                    // delivered. Drop the callback's binding instead of
-                    // retaining a service connection no owner will
-                    // release.
-                    try {
-                        appContext.unbindService(connection);
-                    } catch (RuntimeException e) {
-                        Log.i(TAG, "service already unbound");
-                    }
-                    bound = false;
-                    service = null;
+            detachClient();
+            var client = new RouterControlClient(IRouterControl.Stub.asInterface(binder),
+                    RouterRepository.this::bindingFailed);
+            opening = client;
+            client.open(() -> {
+                if (closed || opening != client) return;
+                opening = null;
+                service = client;
+                retries = 0;
+                serviceConnected.setValue(true);
+                if (uiVisible && !listening) {
+                    client.registerListener(RouterRepository.this);
+                    listening = true;
                 }
-                return;
-            }
-            service = connected;
-            serviceConnected.setValue(true);
-            if (uiVisible) {
-                connected.registerListener(RouterRepository.this);
-                listening = true;
-            }
+            });
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            binding = false;
-            bound = false;
-            listening = false;
-            service = null;
-            serviceConnected.setValue(false);
+            // The registration survives ordinary process death.
+            // Android reconnects it without another bindService call.
+            detachClient();
+        }
+
+        @Override
+        public void onBindingDied(ComponentName name) {
+            bindingFailed();
+        }
+
+        @Override
+        public void onNullBinding(ComponentName name) {
+            bindingFailed();
         }
     };
+
+    private void detachClient() {
+        if (opening != null) opening.close();
+        opening = null;
+        if (service != null) service.close();
+        service = null;
+        listening = false;
+        lastSnapshot = null;
+        serviceConnected.setValue(false);
+    }
+
+    private void bindingFailed() {
+        if (closed || retryPending) return;
+        detachClient();
+        if (bound || binding) {
+            try {
+                appContext.unbindService(connection);
+            } catch (RuntimeException ignored) {
+                Log.i(TAG, "binding already released");
+            }
+        }
+        bound = false;
+        binding = false;
+        if (retries >= 4) return;
+        retryPending = true;
+        mainHandler.postDelayed(() -> {
+            retryPending = false;
+            ensureBound();
+        }, 250L << retries++);
+    }
 
     public RouterRepository(Context context) {
         Context app = context.getApplicationContext();
@@ -136,7 +169,7 @@ public final class RouterRepository implements RouterService.Listener {
                 return;
             }
             uiVisible = visible;
-            RouterService local = service;
+            RouterControlClient local = service;
             if (local == null) {
                 return;
             }
@@ -151,11 +184,16 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void refresh() {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (local != null) {
             local.refresh();
         } else {
-            bind();
+            runOnMain(() -> {
+                if (closed || opening != null || retryPending) return;
+                retries = 0;
+                if (bound) bindingFailed();
+                else ensureBound();
+            });
         }
     }
 
@@ -171,7 +209,7 @@ public final class RouterRepository implements RouterService.Listener {
      * failure.</p>
      */
     public void torrentCommand(String request, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("I2PDTUI/1 ERR 6 14\nrouter stopped"));
             return;
@@ -180,7 +218,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void readAddressBook(java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -188,9 +226,9 @@ public final class RouterRepository implements RouterService.Listener {
         local.readAddressBook(callback);
     }
 
-    /** Forward a native address review without retaining its operands. */
+    /** Forward a bounded address decision or network request. */
     public void addressReview(String request, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -199,7 +237,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void readBlockedAddresses(java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -208,7 +246,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void blockAddress(String name, java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
@@ -217,7 +255,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void unblockAddress(String name, java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
@@ -226,7 +264,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void removeAddress(String name, java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
@@ -236,8 +274,8 @@ public final class RouterRepository implements RouterService.Listener {
 
     public void createSafTorrent(android.net.Uri source, boolean tree, int pieceLength,
             String[] trackers, boolean privateTorrent, java.util.function.LongConsumer progress,
-            java.util.function.Consumer<byte[]> callback) {
-        RouterService local = service;
+            java.util.function.Consumer<RouterControlClient.ExportTicket> callback) {
+        RouterControlClient local = service;
         if (closed || local == null) {
             callback.accept(null);
             return;
@@ -246,13 +284,13 @@ public final class RouterRepository implements RouterService.Listener {
                 source, tree, pieceLength, trackers, privateTorrent, progress, callback);
     }
     public void cancelSafCreation() {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (local != null)
             local.cancelSafCreation();
     }
-    public void exportTorrent(android.net.Uri target, byte[] metadata,
+    public void exportTorrent(android.net.Uri target, RouterControlClient.ExportTicket metadata,
             java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             callback.accept(false);
             return;
@@ -268,7 +306,7 @@ public final class RouterRepository implements RouterService.Listener {
      */
     public void importTorrent(
             int tunnel, android.net.Uri document, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("I2PDTUI/1 ERR 6 14\nrouter stopped"));
             return;
@@ -281,7 +319,7 @@ public final class RouterRepository implements RouterService.Listener {
      */
     public void selectPayloadTree(String tunnel, String hash, android.net.Uri tree,
             java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
@@ -295,7 +333,7 @@ public final class RouterRepository implements RouterService.Listener {
      */
     public void detachPayload(
             String tunnel, String hash, java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
@@ -309,7 +347,7 @@ public final class RouterRepository implements RouterService.Listener {
      */
     public void readTorrentStorageStatus(
             String tunnel, String hash, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -328,12 +366,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void stopRouter() {
-        RouterService local = service;
-        if (local != null) {
-            local.stopRouter();
-        } else {
-            sendCommand(RouterService.ACTION_STOP, false);
-        }
+        sendCommand(RouterService.ACTION_STOP, false);
     }
 
     public void restartRouter() {
@@ -347,21 +380,11 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void cancelGracefulStop() {
-        RouterService local = service;
-        if (local != null) {
-            local.cancelGracefulStop();
-        } else {
-            sendCommand(RouterService.ACTION_CANCEL_GRACEFUL_STOP, false);
-        }
+        sendCommand(RouterService.ACTION_CANCEL_GRACEFUL_STOP, false);
     }
 
     public void reloadTunnels() {
-        RouterService local = service;
-        if (local != null) {
-            local.reloadTunnels();
-        } else {
-            sendCommand(RouterService.ACTION_RELOAD_TUNNELS, false);
-        }
+        sendCommand(RouterService.ACTION_RELOAD_TUNNELS, false);
     }
 
     /*
@@ -372,7 +395,7 @@ public final class RouterRepository implements RouterService.Listener {
      * result is part of the contract.
      */
     public void requestReseed(java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -381,7 +404,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void setTransit(boolean enabled, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -390,7 +413,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void setBandwidth(String bandwidthClass, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -399,7 +422,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void setShareRatio(int percent, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -412,7 +435,7 @@ public final class RouterRepository implements RouterService.Listener {
      * running.
      */
     public void readReseedStatus(java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -422,7 +445,7 @@ public final class RouterRepository implements RouterService.Listener {
 
     /* Configured tunnel rows; empty when the router is not running. */
     public void readTunnelServices(java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -432,7 +455,7 @@ public final class RouterRepository implements RouterService.Listener {
 
     public void tunnelCommand(
             String name, boolean start, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -442,7 +465,7 @@ public final class RouterRepository implements RouterService.Listener {
 
     public void addAddressChecked(String name, String destination, boolean replace,
             java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -451,7 +474,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void readSubscriptions(java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(""));
             return;
@@ -461,7 +484,7 @@ public final class RouterRepository implements RouterService.Listener {
 
     public void subscriptionCommand(
             String url, boolean add, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -470,7 +493,7 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     public void banCommand(String hash, boolean ban, java.util.function.Consumer<String> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept("unavailable"));
             return;
@@ -483,7 +506,7 @@ public final class RouterRepository implements RouterService.Listener {
      * value is the caller's explicit, separate step.
      */
     public void applyRuntimeLogLevel(String level, java.util.function.Consumer<Boolean> callback) {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (closed || local == null) {
             mainHandler.post(() -> callback.accept(false));
             return;
@@ -491,16 +514,14 @@ public final class RouterRepository implements RouterService.Listener {
         local.applyRuntimeLogLevel(level, callback);
     }
 
-    /*
-     * True only when no run state has ever been persisted by the
-     * service.
-     */
-    public boolean shouldStartOnFirstLaunch() {
-        return !RouterService.hasPersistedRunState(appContext);
+    /** The service checks its own durable state at dispatch time. */
+    public void startOnFirstLaunchIfNeeded() {
+        bind();
+        sendCommand(RouterService.ACTION_FIRST_LAUNCH, false);
     }
 
     public void clearLogs() {
-        RouterService local = service;
+        RouterControlClient local = service;
         if (local != null) {
             local.clearLogs();
         }
@@ -529,12 +550,7 @@ public final class RouterRepository implements RouterService.Listener {
                 return;
             }
             closed = true;
-            RouterService local = service;
-            service = null;
-            if (listening && local != null) {
-                local.unregisterListener(this);
-            }
-            listening = false;
+            detachClient();
             if (bound || binding) {
                 try {
                     appContext.unbindService(connection);
@@ -584,7 +600,7 @@ public final class RouterRepository implements RouterService.Listener {
     // -------------------------------------------------------------
 
     private void ensureBound() {
-        if (closed || bound || binding) {
+        if (closed || bound || binding || retryPending) {
             return;
         }
         binding = true;

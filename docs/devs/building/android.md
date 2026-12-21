@@ -96,6 +96,6 @@ Historical javac/D8/R8 probe results and an earlier app Java compile predate the
 latest lifecycle/JNI edits. CI must run `:i2pd:assembleDebug`,
 `:i2pd:testDebugUnitTest` and `:i2pd:lintDebug` with OpenJDK 25 and record the
 result before claiming validation. Device/FGS/rotation/boot tests remain
-manual. The Android same-process service is not full privilege separation;
+manual. The Android router and UI processes still share an app UID;
 see [Android modernization](../../android-modernization.md) and TODO
 `PRIVSEP-012`/`AND-013`.

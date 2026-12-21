@@ -1,0 +1,370 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright and
+ * license details.
+ *
+ * openi2pd: RouterControlEndpoint.
+ */
+
+package org.openi2pd.router;
+
+import android.net.Uri;
+import android.os.Binder;
+import android.os.Handler;
+import android.os.IBinder;
+import android.os.Looper;
+import android.os.Process;
+import android.os.RemoteException;
+
+import java.io.IOException;
+import java.nio.charset.StandardCharsets;
+import java.security.SecureRandom;
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.function.Consumer;
+
+/**
+ * Non-exported router endpoint. Binder threads only admit work and
+ * serve immutable pages. The service main thread owns dispatch, SAF
+ * tickets and listener registration. Never call a remote object under
+ * the session registry or a page lock.
+ */
+final class RouterControlEndpoint extends IRouterControl.Stub {
+    private final RouterService service;
+    private final Handler main = new Handler(Looper.getMainLooper());
+    private final Map<Long, Session> sessions = new HashMap<>();
+    private final SecureRandom random = new SecureRandom();
+    private boolean accepting;
+    private boolean stopped;
+
+    RouterControlEndpoint(RouterService service) {
+        this.service = service;
+    }
+
+    IBinder attach() {
+        synchronized (sessions) {
+            accepting = !stopped;
+            return this;
+        }
+    }
+
+    @Override
+    public long open(int protocolVersion, IRouterObserver observer) {
+        int pid = Binder.getCallingPid();
+        if (Binder.getCallingUid() != Process.myUid() || pid <= 0
+                || protocolVersion != RouterControlOp.VERSION || observer == null)
+            return 0;
+        long id = random.nextLong() & Long.MAX_VALUE;
+        Session session = new Session(id, pid, observer);
+        synchronized (sessions) {
+            if (!accepting || id == 0 || sessions.size() >= 4 || sessions.containsKey(id))
+                return 0;
+            sessions.put(id, session);
+        }
+        try {
+            observer.asBinder().linkToDeath(session, 0);
+            if (session.live()) return id;
+            session.unlink();
+        } catch (RemoteException | RuntimeException error) {
+            session.binderDied();
+        }
+        return 0;
+    }
+
+    private Session owner(long id) {
+        if (Binder.getCallingUid() != Process.myUid()) return null;
+        synchronized (sessions) {
+            Session value = sessions.get(id);
+            return value != null && value.pid == Binder.getCallingPid() ? value : null;
+        }
+    }
+
+    @Override
+    public boolean submit(long generation, long request, int operation, int number, int flags,
+            String[] arguments) {
+        Session session = owner(generation);
+        if (session == null || arguments == null || arguments.length > 33) return false;
+        String[] args = arguments.clone();
+        RouterControlOp op = RouterControlOp.decode(operation, number, flags, args);
+        return op != null && session.enqueue(request, op, number, flags, args);
+    }
+
+    @Override
+    public byte[] readPage(long generation, long delivery, int offset) {
+        Session session = owner(generation);
+        return session == null ? null : session.page(delivery, offset);
+    }
+
+    @Override
+    public void release(long generation, long delivery) {
+        Session session = owner(generation);
+        if (session != null) session.release(delivery);
+    }
+
+    @Override
+    public void close(long generation) {
+        Session session = owner(generation);
+        if (session != null) session.binderDied();
+    }
+
+    /** Revoke all clients at last unbind or permanent destruction. */
+    void detach(boolean permanent) {
+        List<Session> retired;
+        synchronized (sessions) {
+            accepting = false;
+            stopped |= permanent;
+            retired = new ArrayList<>(sessions.values());
+            sessions.clear();
+        }
+        for (Session session : retired) session.retire();
+    }
+
+    private static Uri document(String text) {
+        Uri uri = Uri.parse(text);
+        if (!"content".equals(uri.getScheme()) || uri.getAuthority() == null)
+            throw new IllegalArgumentException();
+        return uri;
+    }
+
+    private record Page(byte[] bytes, Runnable expiry) {}
+
+    private final class Session implements RouterService.Listener, IBinder.DeathRecipient {
+        final long id;
+        final int pid;
+        final IRouterObserver observer;
+        final Map<Long, Runnable> requests = new HashMap<>();
+        final Map<Long, Page> pages = new HashMap<>();
+        long lastRequest, lastDelivery;
+        int retained;
+        // Only touched by the service main thread.
+        long watch, creation, ticket;
+        byte[] metadata;
+        Runnable cancel;
+
+        Session(long id, int pid, IRouterObserver observer) {
+            this.id = id;
+            this.pid = pid;
+            this.observer = observer;
+        }
+
+        boolean live() {
+            synchronized (sessions) {
+                return sessions.get(id) == this;
+            }
+        }
+
+        @Override
+        public void binderDied() {
+            synchronized (sessions) {
+                if (!sessions.remove(id, this)) return;
+            }
+            main.post(this::retire);
+        }
+
+        void unlink() {
+            try {
+                observer.asBinder().unlinkToDeath(this, 0);
+            } catch (RuntimeException ignored) {
+                // Already dead or detached before registration.
+            }
+        }
+
+        void retire() {
+            unlink();
+            service.unregisterListener(this);
+            if (cancel != null) cancel.run();
+            cancel = null;
+            metadata = null;
+            synchronized (this) {
+                for (Runnable expiry : requests.values()) main.removeCallbacks(expiry);
+                for (Page page : pages.values()) main.removeCallbacks(page.expiry());
+                requests.clear();
+                pages.clear();
+                retained = 0;
+            }
+        }
+
+        synchronized boolean enqueue(long request, RouterControlOp op, int number, int flags,
+                String[] args) {
+            if (!live() || request <= lastRequest
+                    || requests.size() >= RouterControlOp.MAX_PENDING)
+                return false;
+            lastRequest = request;
+            Runnable expiry = () -> finish(request, null);
+            requests.put(request, expiry);
+            if (main.postDelayed(expiry, op.deadlineMillis())
+                    && main.post(() -> {
+                        if (!active(request)) return;
+                        try {
+                            dispatch(request, op, number, flags, args);
+                        } catch (RuntimeException ignored) {
+                            finish(request, null);
+                        }
+                    })) return true;
+            main.removeCallbacks(expiry);
+            requests.remove(request);
+            return false;
+        }
+
+        synchronized boolean active(long request) {
+            return live() && requests.containsKey(request);
+        }
+
+        synchronized byte[] page(long delivery, int offset) {
+            Page page = pages.get(delivery);
+            if (page == null || !live() || offset < 0 || offset >= page.bytes().length
+                    || offset % RouterControlOp.PAGE != 0) return null;
+            return Arrays.copyOfRange(page.bytes(), offset,
+                    Math.min(offset + RouterControlOp.PAGE, page.bytes().length));
+        }
+
+        synchronized void release(long delivery) {
+            Page page = pages.remove(delivery);
+            if (page != null) {
+                main.removeCallbacks(page.expiry());
+                retained -= page.bytes().length;
+            }
+        }
+
+        void publish(long request, int kind, byte[] bytes) {
+            if (!live()) return;
+            long delivery;
+            synchronized (this) {
+                if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES
+                        || pages.size() >= 20 || retained + bytes.length > 3 * RouterControlOp.MAX_BYTES
+                        || lastDelivery == Long.MAX_VALUE) {
+                    kind = RouterControlOp.FAILURE;
+                    bytes = new byte[0];
+                }
+                delivery = bytes.length == 0 ? 0 : ++lastDelivery;
+                if (delivery != 0) {
+                    Runnable expiry = () -> release(delivery);
+                    pages.put(delivery, new Page(bytes, expiry));
+                    retained += bytes.length;
+                    main.postDelayed(expiry, 30_000L);
+                }
+            }
+            try {
+                observer.ready(id, request, delivery, kind, bytes.length);
+            } catch (RemoteException | RuntimeException error) {
+                binderDied();
+            }
+        }
+
+        void finish(long request, String value) {
+            synchronized (this) {
+                Runnable expiry = requests.remove(request);
+                if (expiry == null) return;
+                main.removeCallbacks(expiry);
+            }
+            if (creation == request) {
+                if (cancel != null && value == null) cancel.run();
+                creation = 0;
+                cancel = null;
+            }
+            publish(request, RouterControlOp.TEXT, value == null ? null
+                    : value.getBytes(StandardCharsets.UTF_8));
+        }
+
+        @Override
+        public void onRouterSnapshot(RouterSnapshot value) {
+            if (watch == 0 || !live()) return;
+            try {
+                publish(watch, RouterControlOp.SNAPSHOT, RouterControlCodec.snapshot(value));
+            } catch (IOException ignored) {
+                publish(watch, RouterControlOp.FAILURE, null);
+            }
+        }
+
+        @Override
+        public void onRouterLogs(List<LogEntry> value) {
+            if (watch == 0 || !live()) return;
+            try {
+                publish(watch, RouterControlOp.LOGS, RouterControlCodec.logs(value));
+            } catch (IOException ignored) {
+                publish(watch, RouterControlOp.FAILURE, null);
+            }
+        }
+
+        void progress(long request, long bytes) {
+            if (!active(request)) return;
+            try {
+                observer.progress(id, request, bytes);
+            } catch (RemoteException | RuntimeException error) {
+                binderDied();
+            }
+        }
+
+        void dispatch(long request, RouterControlOp operation, int number, int flags,
+                String[] args) {
+            Consumer<String> result = value -> finish(request, value);
+            Consumer<Boolean> ok = success -> result.accept(success ? "1" : "0");
+            boolean enabled = (flags & 1) != 0;
+            switch (operation) {
+                case WATCH -> {
+                    watch = request;
+                    service.registerListener(this);
+                    result.accept("");
+                }
+                case UNWATCH -> {
+                    watch = 0;
+                    service.unregisterListener(this);
+                    result.accept("");
+                }
+                case REFRESH -> { service.refresh(); result.accept(""); }
+                case CLEAR_LOGS -> { service.clearLogs(); result.accept(""); }
+                case RESEED -> service.requestReseed(result);
+                case TRANSIT -> service.setTransit(enabled, result);
+                case BANDWIDTH -> service.setBandwidth(args[0], result);
+                case SHARE -> service.setShareRatio(number, result);
+                case RESEED_STATUS -> service.readReseedStatus(result);
+                case SERVICES -> service.readTunnelServices(result);
+                case TUNNEL -> service.tunnelCommand(args[0], enabled, result);
+                case BAN -> service.banCommand(args[0], enabled, result);
+                case LOG_LEVEL -> service.applyRuntimeLogLevel(args[0], ok);
+                case BOOK -> service.readAddressBook(result);
+                case REVIEW -> service.addressReview(args[0], result);
+                case BLOCKED -> service.readBlockedAddresses(result);
+                case BLOCK -> service.blockAddress(args[0], ok);
+                case UNBLOCK -> service.unblockAddress(args[0], ok);
+                case REMOVE -> service.removeAddress(args[0], ok);
+                case ADD -> service.addAddressChecked(args[0], args[1], enabled, result);
+                case SUBSCRIPTIONS -> service.readSubscriptions(result);
+                case SUBSCRIBE -> service.subscriptionCommand(args[0], enabled, result);
+                case TORRENT -> service.torrentCommand(args[0], result);
+                case CREATE -> {
+                    if (creation != 0) {
+                        result.accept(null);
+                        return;
+                    }
+                    creation = request;
+                    metadata = null;
+                    cancel = service.createSafTorrent(document(args[0]), enabled, number,
+                            Arrays.copyOfRange(args, 1, args.length), (flags & 2) != 0,
+                            bytes -> progress(request, bytes), data -> {
+                                if (!active(request)) return;
+                                metadata = data;
+                                ticket = request;
+                                result.accept(data == null ? null : Long.toString(request));
+                            });
+                }
+                case CANCEL_CREATE -> {
+                    if (cancel != null) cancel.run();
+                    result.accept("");
+                }
+                case EXPORT -> {
+                    if (metadata == null || !Long.toString(ticket).equals(args[1]))
+                        ok.accept(false);
+                    else
+                        service.exportTorrent(document(args[0]), metadata, ok);
+                }
+                case IMPORT -> service.importTorrent(number, document(args[0]), result);
+                case TREE -> service.selectPayloadTree(args[0], args[1], document(args[2]), ok);
+                case DETACH -> service.detachPayload(args[0], args[1], ok);
+                case STORAGE -> service.readTorrentStorageStatus(args[0], args[1], result);
+            }
+        }
+    }
+}

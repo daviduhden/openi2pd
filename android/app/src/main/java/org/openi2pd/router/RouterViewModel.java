@@ -75,7 +75,7 @@ public class RouterViewModel extends AndroidViewModel {
         repository.readAddressBook(callback);
     }
 
-    /** Forward a native address review without retaining its operands. */
+    /** Forward a bounded address decision or network request. */
     public void addressReview(String request, java.util.function.Consumer<String> callback) {
         repository.addressReview(request, callback);
     }
@@ -129,10 +129,11 @@ public class RouterViewModel extends AndroidViewModel {
 
     /*
      * Progress or terminal result for one SAF metainfo creation.
-     * Running values report hashed bytes; terminal values carry encoded
-     * metainfo or a localized error, never payload authority.
+     * Running values report hashed bytes. The service keeps metainfo
+     * and returns a session-bound ticket or a localized error.
      */
-    public record SafCreation(boolean running, long bytes, byte[] metadata, String error) {}
+    public record SafCreation(boolean running, long bytes,
+            RouterControlClient.ExportTicket metadata, String error) {}
     private final MutableLiveData<SafCreation> safCreation = new MutableLiveData<>();
     public LiveData<SafCreation> getSafCreation() {
         return safCreation;
@@ -143,7 +144,7 @@ public class RouterViewModel extends AndroidViewModel {
      *
      * <p>Main-thread only. Progress is published as it is hashed and
      * exactly one terminal {@link SafCreation} follows; a null result
-     * carries a localized error. The result is metadata only and grants
+     * carries a localized error. The ticket references metadata and grants
      * no payload authority, and a second creation is ignored while one
      * runs.</p>
      */
@@ -305,9 +306,7 @@ public class RouterViewModel extends AndroidViewModel {
      * process restarts.
      */
     public void startOnFirstLaunchIfNeeded() {
-        if (repository.shouldStartOnFirstLaunch()) {
-            repository.startRouter();
-        }
+        repository.startOnFirstLaunchIfNeeded();
     }
 
     /* Optional; the UI may instead filter its adapter locally. */

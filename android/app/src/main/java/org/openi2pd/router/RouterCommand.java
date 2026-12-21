@@ -37,6 +37,8 @@ sealed interface RouterCommand {
     /* Null or absent action: the START_STICKY restore path. */
     record Restore() implements RouterCommand {}
 
+    record FirstLaunch() implements RouterCommand {}
+
     record Start() implements RouterCommand {}
 
     record Stop() implements RouterCommand {}
@@ -93,6 +95,7 @@ sealed interface RouterCommand {
     static RouterCommand fromAction(String action, String runtimeLogLevel) {
         return switch (action) {
             case null -> new Restore();
+            case "org.openi2pd.router.action.FIRST_LAUNCH" -> new FirstLaunch();
             case "org.openi2pd.router.action.START" -> new Start();
             case "org.openi2pd.router.action.STOP" -> new Stop();
             case "org.openi2pd.router.action.RESTART" -> new Restart();

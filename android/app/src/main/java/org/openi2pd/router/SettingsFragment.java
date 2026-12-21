@@ -440,9 +440,10 @@ public class SettingsFragment extends PreferenceFragmentCompat {
                         .show();
                 return;
             }
+            RouterSnapshot snapshot = local.getSnapshot().getValue();
             Toast.makeText(requireContext(),
-                         RouterService.isRouterRunning() ? R.string.pref_log_level_failed
-                                                         : R.string.pref_apply_restart,
+                         snapshot != null && snapshot.nativeStarted()
+                                 ? R.string.pref_log_level_failed : R.string.pref_apply_restart,
                          Toast.LENGTH_SHORT)
                     .show();
         });

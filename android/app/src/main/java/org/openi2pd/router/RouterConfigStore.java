@@ -37,9 +37,8 @@ import java.util.Objects;
  *
  * <p>Keys and values are validated to prevent section/option injection.
  * Keys that name key material, passwords or other secrets are refused
- * outright: this class must never become a secret store. The resulting
- * configuration is not used to launch an external process; only the
- * in-process router reads it.</p>
+ * outright. This editor owns the UI configuration file. The router
+ * service reads the atomically replaced file in its own process.</p>
  */
 public final class RouterConfigStore {
     private static final String TAG = "RouterConfigStore";

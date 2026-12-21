@@ -57,6 +57,7 @@ public final class MainActivityNavigationTest {
         context.getSharedPreferences("router_state", Context.MODE_PRIVATE)
                 .edit()
                 .putBoolean("should_run", false)
+                .putString("run_phase", "stopped")
                 .commit();
     }
 

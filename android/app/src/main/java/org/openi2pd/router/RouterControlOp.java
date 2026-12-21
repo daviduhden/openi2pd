@@ -1,0 +1,81 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright and
+ * license details.
+ *
+ * openi2pd: RouterControlOp.
+ */
+
+package org.openi2pd.router;
+
+/** Versioned command grammar shared by both Binder endpoints. */
+enum RouterControlOp {
+    WATCH(1, 0), UNWATCH(2, 0), REFRESH(3, 0), CLEAR_LOGS(4, 0),
+    RESEED(10, 0), TRANSIT(11, 0, 1), BANDWIDTH(12, 1), SHARE(13, 0),
+    RESEED_STATUS(14, 0), SERVICES(15, 0), TUNNEL(16, 1, 1),
+    BAN(17, 1, 1), LOG_LEVEL(18, 1),
+    BOOK(20, 0), REVIEW(21, 1), BLOCKED(22, 0), BLOCK(23, 1),
+    UNBLOCK(24, 1), REMOVE(25, 1), ADD(26, 2, 1), SUBSCRIPTIONS(27, 0),
+    SUBSCRIBE(28, 1, 1), TORRENT(30, 1), CREATE(31, 1, 3),
+    CANCEL_CREATE(32, 0), EXPORT(33, 2), IMPORT(34, 1), TREE(35, 3),
+    DETACH(36, 2), STORAGE(37, 2);
+
+    static final int VERSION = 1;
+    static final int SNAPSHOT = 1, LOGS = 2, TEXT = 3, FAILURE = 4;
+    static final int PAGE = 16 * 1024;
+    static final int MAX_BYTES = 1024 * 1024;
+    static final int MAX_PENDING = 16;
+    static final String STOPPED = "I2PDTUI/1 ERR 6 14\nrouter stopped";
+    final int code;
+    private final int count;
+    private final int mask;
+
+    RouterControlOp(int code, int count) {
+        this(code, count, 0);
+    }
+
+    RouterControlOp(int code, int count, int mask) {
+        this.code = code;
+        this.count = count;
+        this.mask = mask;
+    }
+
+    static RouterControlOp decode(int code, int number, int flags, String[] args) {
+        for (RouterControlOp op : values()) {
+            if (op.code != code) continue;
+            if (args == null || (flags & ~op.mask) != 0
+                    || (op == CREATE ? args.length < 1 || args.length > 33 : args.length != op.count)
+                    || (op != CREATE && op != IMPORT && op != SHARE && number != 0))
+                return null;
+            int remaining = 30 * 1024;
+            for (String arg : args) {
+                if (arg == null || arg.length() > 8192 || arg.indexOf('\0') >= 0
+                        || (remaining -= arg.length()) < 0)
+                    return null;
+            }
+            if (op == REVIEW && !review(args[0])) return null;
+            return op;
+        }
+        return null;
+    }
+
+    /** Mirror only the UI vocabulary. JNI validates field semantics. */
+    private static boolean review(String line) {
+        return line.length() <= 512 && switch (line) {
+            case "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
+                    "NETWORK-POLICY" -> true;
+            default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
+                    || line.matches("ADDRESS-CHOICES [A-Za-z0-9_.-]{1,255}")
+                    || line.matches("ADMIN ADDRESS-(APPROVE|REJECT) [0-9a-f]{32}")
+                    || line.matches("ADMIN ADDRESS-(SELECT|DROP) [A-Za-z0-9_.-]{1,255}"
+                            + " [a-z2-7]{52} [a-z2-7]{52}");
+        };
+    }
+
+    long deadlineMillis() {
+        return switch (this) {
+            case CREATE -> 31 * 60_000L;
+            case IMPORT, EXPORT, TREE, DETACH, STORAGE -> 120_000L;
+            default -> 30_000L;
+        };
+    }
+}

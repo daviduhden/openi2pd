@@ -143,8 +143,8 @@ prove -v tools/tests/i2pdctl.t
 
 ## Android cross-check (Torrent IPC design)
 
-The torrent IPC remains local to the daemon; Android's same-process service is
-not claimed to provide network/storage separation. Device/Gradle checks remain
+The Android UI uses a private Binder interface to the router service.
+Both processes share one application UID. Device/Gradle checks remain
 in the Android plan. The user instruction after the checkpoint is that all
 builds/tests run only in CI.
 

@@ -363,7 +363,7 @@ public record RouterRunState(Phase phase, long gracefulDeadlineEpochMs, long gen
 
     /*
      * True when the store holds any part of a run record. Used by
-     * {@code RouterRepository.shouldStartOnFirstLaunch()} so a fresh
+     * the service's {@code FirstLaunch} dispatch so a fresh
      * install is distinguishable from a stopped router.
      */
     public static boolean hasPersisted(SharedPreferences preferences) {

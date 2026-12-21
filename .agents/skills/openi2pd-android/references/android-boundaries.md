@@ -14,7 +14,8 @@ Use with `SKILL.md`. This is a static boundary map.
 |---|---|---|
 | Activity/Fragments | `MainActivity`, `*Fragment`, layouts/resources | observe immutable state; no daemon/JNI ownership |
 | ViewModel/repository | `RouterViewModel`, `RouterRepository`, `RouterSnapshot`, `LogEntry` | LiveData; deduplicated values |
-| Service | `RouterService`, `DaemonWrapper`, `ServiceStates` | owns native lifecycle, non-exported, same process |
+| Service | `RouterService`, `DaemonWrapper`, `ServiceStates` | owns native lifecycle and run preferences, non-exported, `:router` |
+| Router Binder | `IRouterControl`, `IRouterObserver`, `RouterControlOp`, `RouterControlClient`, `RouterControlEndpoint`, `RouterControlCodec` | bind by UID/PID, retire by generation, page immutable replies |
 | JNI | `I2PD_JNI`, `i2pd_android.cpp`, `DaemonAndroid.*` | worker-thread calls, bounded strings/arrays |
 | Config | `RouterConfigStore`, preferences XML | line-based validation; no UI-thread disk I/O |
 | Torrent control | `TorrentControl`, `TorrentsFragment` | typed commands/snapshots via bounded JNI |
@@ -63,7 +64,8 @@ Use with `SKILL.md`. This is a static boundary map.
 | `PresentationModelTest`, `UiFormatTest`, `RouterStatusParserTest` | JVM unit |
 | `RouterConfigStoreTest`, `TorrentControlTest`, `TorrentDocumentReaderTest` | JVM unit |
 | `TorrentMetadataJniTest`, `RuntimeAdminParityTest` | instrumentation |
-| `MainActivityNavigationTest`, `RouterServiceLifecycleTest` | instrumentation |
+| `RouterControlCodecTest` | JVM command schema, snapshot and log bounds |
+| `MainActivityNavigationTest`, `RouterServiceLifecycleTest` | instrumentation, remote page and session revocation |
 | `BootResumePolicyTest` | JVM boot/package-replace resume matrix |
 | `TorrentSafStorageTest`, `TorrentSafCancellationWireTest`, `TorrentSafProviderCancellationTest`, `TorrentSafFixtureProvider` | instrumentation/provider |
 | `LocaleResourceTest`, `check-android-locales.pl` | static/device |

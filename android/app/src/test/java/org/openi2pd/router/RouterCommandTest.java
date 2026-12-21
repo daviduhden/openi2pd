@@ -40,6 +40,8 @@ public class RouterCommandTest {
 
     @Test
     public void mapsEveryPublicAction() {
+        assertEquals(new RouterCommand.FirstLaunch(),
+                RouterCommand.fromAction("org.openi2pd.router.action.FIRST_LAUNCH"));
         assertEquals(new RouterCommand.Start(), RouterCommand.fromAction(ACTION_START));
         assertEquals(new RouterCommand.Stop(), RouterCommand.fromAction(ACTION_STOP));
         assertEquals(new RouterCommand.Restart(), RouterCommand.fromAction(ACTION_RESTART));

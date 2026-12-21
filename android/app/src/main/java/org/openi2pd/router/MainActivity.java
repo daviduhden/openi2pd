@@ -154,7 +154,7 @@ public class MainActivity extends AppCompatActivity {
         }
 
         viewModel = new ViewModelProvider(this).get(RouterViewModel.class);
-        pendingAutostart = getSharedPreferences("router_state", MODE_PRIVATE)
+        pendingAutostart = getSharedPreferences("router_presentation", MODE_PRIVATE)
                                    .getBoolean(PREF_PENDING_AUTOSTART, false);
         if (savedInstanceState != null) {
             startAfterPermissionResult =
@@ -171,13 +171,13 @@ public class MainActivity extends AppCompatActivity {
             startAfterPermissionResult = requestStartupPermissions();
             if (startAfterPermissionResult) {
                 pendingAutostart = true;
-                getSharedPreferences("router_state", MODE_PRIVATE)
+                getSharedPreferences("router_presentation", MODE_PRIVATE)
                         .edit()
                         .putBoolean(PREF_PENDING_AUTOSTART, true)
                         .apply();
             } else {
                 pendingAutostart = false;
-                getSharedPreferences("router_state", MODE_PRIVATE)
+                getSharedPreferences("router_presentation", MODE_PRIVATE)
                         .edit()
                         .remove(PREF_PENDING_AUTOSTART)
                         .apply();
@@ -776,7 +776,7 @@ public class MainActivity extends AppCompatActivity {
         if (startAfterPermissionResult) {
             startAfterPermissionResult = false;
             pendingAutostart = false;
-            getSharedPreferences("router_state", MODE_PRIVATE)
+            getSharedPreferences("router_presentation", MODE_PRIVATE)
                     .edit()
                     .remove(PREF_PENDING_AUTOSTART)
                     .apply();
@@ -792,7 +792,7 @@ public class MainActivity extends AppCompatActivity {
             viewModel.setUiVisible(true);
             if (pendingAutostart && !startAfterPermissionResult) {
                 pendingAutostart = false;
-                getSharedPreferences("router_state", MODE_PRIVATE)
+                getSharedPreferences("router_presentation", MODE_PRIVATE)
                         .edit()
                         .remove(PREF_PENDING_AUTOSTART)
                         .apply();

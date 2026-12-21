@@ -74,8 +74,8 @@ MainActivity (AppCompatActivity)
   └── AboutFragment
         │ observe LiveData only
 RouterViewModel / RouterRepository
-        │ application-context binding, no JNI
-RouterService (started + bound, non-exported, same process)
+        │ private IRouterControl AIDL, no JNI
+RouterService (started + bound, non-exported, :router process)
         │ owns DaemonWrapper and foreground notification
         ├── DaemonWrapper ──> I2PD_JNI ──> in-tree libi2pd
         └── app-specific files directory
@@ -104,12 +104,23 @@ RouterService (started + bound, non-exported, same process)
   `BOOT_COMPLETED` additionally requires the boot-autostart marker;
   `MY_PACKAGE_REPLACED` resumes a run the package update interrupted. Only a
   user action (the tile or an Activity) may persist a new running intent.
-- The service uses an in-process `LocalBinder`. It is deliberately not
-  exported. A future isolated router process would require AIDL plus
-  Parcelable snapshots and a new security review; that is not claimed here.
-  AIDL is not justified while the router, service and UI share one process:
-  it would add parcel limits, death/rebind handling and a second ART process
-  without creating a security boundary.
+- A non-exported service exposes version 1 of `IRouterControl`.
+  Synchronous calls bind a positive generation to the calling app UID
+  and PID. Each of four sessions admits up to sixteen outstanding requests
+  with increasing IDs. The UI uses a bounded background FIFO. The service
+  dispatches only declared operations, retaining the existing native
+  validation and service workers. Observer death revokes the session.
+- The oneway observer announces immutable results. The owner retrieves
+  aligned 16 KiB pages for at most 30 seconds. A session retains at most
+  twenty deliveries and 3 MiB. A single result is limited to 1 MiB.
+  The log view keeps the newest complete records that fit this limit.
+  Created torrent metadata stays in the service. An export ticket refers
+  to one creation in one live session and grants no document access.
+- Disconnect fails pending operations. An admitted mutation may have
+  taken effect, so reconnection restores observation only. The existing
+  retry button can renew a lost binding. The OS may reconnect a surviving
+  registration after process death. A replacement binding uses fresh
+  callback and request authority.
 - Service observation is foreground-gated: the activity registers the
   repository listener in `onStart` and unregisters it in `onStop`, and hidden
   fragments are moved to `CREATED` with `setMaxLifecycle`. JNI status/log
@@ -118,7 +129,7 @@ RouterService (started + bound, non-exported, same process)
 - The Android JNI CMake graph sets `WITH_BINARY=OFF`, `WITH_TORRENTS=ON` and
   `WITH_UPNP=ON`, builds the common daemon lifecycle plus `UPnP.cpp`, and does
   not link `i2pd_privsep`; `I2PD_NO_PRIVSEP` removes the POSIX supervisor path
-  from the Android build. The Android service remains same-process; the C++
+  from the Android build. The Android service uses Binder. The C++
   supervisor/log worker and the planned network/storage/crypto workers are
   desktop/OpenBSD/Windows work, not an Android process boundary. `AND-013` and
   `PRIVSEP-012` remain open.
@@ -320,17 +331,21 @@ RouterService (started + bound, non-exported, same process)
   asserts `logs_empty_text`; it is prepared, not executed.
 - Confirm Java 25/D8/R8 behavior for the final APK and any AGP/Kotlin toolchain
   migration beyond AGP 10.
-- Decide isolated-process/AIDL migration after the native worker separation.
+- Verify UI and router death independently, remote callback revocation,
+  rotation, expired drains, foreign-UID denial and SAF recovery on devices.
 
 ## Multiprocess and SAF lifecycle continuation (static)
 
-The router remains embedded and same-process with the Activity/UI. This preserves
-`stopWithTask="false"` and the persisted `should_run` intent, so destroying an
-Activity or rotating the screen does not stop router or torrent transfers.
-`android:process` only provides crash/lifetime containment, not a new UID:
-`INTERNET` remains per-UID and `isolatedProcess` cannot retain persisted SAF
-grants. A true router/UI separation therefore needs a typed Binder/AIDL boundary
-and later a companion-UID design; it is not claimed here.
+The router, Quick Settings tile and boot receiver share the private
+`:router` process and the authoritative `router_state` preferences.
+The Activity uses `router_presentation` only for its permission hand-off.
+The legacy pending-autostart bit carries no run authority and is ignored.
+First launch checks the persisted intent inside the service, even after
+a delayed permission response. The service retains `stopWithTask="false"`.
+All processes share the application UID, network permission and SAF
+authority. Separate heaps provide crash containment. Android
+`isolatedProcess` would lose network permission and persisted grants.
+Device verification remains pending.
 
 SAF hardening in this increment: tree selection validates `isTreeUri` and real
 read/write grants, releases a replaced persisted grant, exposes detach, and

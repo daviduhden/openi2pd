@@ -5,11 +5,8 @@
  * openi2pd: RouterServiceLifecycleTest.
  *
  * Instrumentation tests that bind the non-exported {@link
- * RouterService} through {@code ServiceTestRule}, check the binder is
- * the in-process {@code LocalBinder} and unbind again, and prove that a
- * boot broadcast cannot resurrect a stopped run intent. The tests clear
- * the persisted run flag first so binding never starts the daemon or
- * opens sockets.
+ * RouterService} through a remote Binder, check page and session
+ * isolation, and prove that boot respects the durable stop intent.
  *
  */
 
@@ -31,6 +28,10 @@ import androidx.test.core.app.ApplicationProvider;
 import androidx.test.ext.junit.runners.AndroidJUnit4;
 import androidx.test.rule.ServiceTestRule;
 
+import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.TimeUnit;
+import java.util.concurrent.atomic.AtomicLong;
+
 import org.junit.Rule;
 import org.junit.Test;
 import org.junit.runner.RunWith;
@@ -51,23 +52,68 @@ import org.openi2pd.router.receivers.BootUpReceiver;
 public final class RouterServiceLifecycleTest {
     @Rule public final ServiceTestRule serviceRule = new ServiceTestRule();
 
+    private static final class Observer extends IRouterObserver.Stub {
+        final CountDownLatch snapshot = new CountDownLatch(1);
+        final AtomicLong delivery = new AtomicLong();
+        volatile long generation;
+        volatile int length;
+
+        @Override
+        public void ready(long id, long request, long token, int kind, int size) {
+            if (request == 1 && kind == RouterControlOp.SNAPSHOT
+                    && delivery.compareAndSet(0, token)) {
+                generation = id;
+                length = size;
+                snapshot.countDown();
+            }
+        }
+
+        @Override
+        public void progress(long id, long request, long bytes) {}
+    }
+
     @Test
-    public void bindsNonExportedRouterServiceAndReturnsLocalBinder() throws Exception {
+    public void remoteControlRejectsStaleSessionsAndForeignPages() throws Exception {
         Context context = ApplicationProvider.getApplicationContext();
-        context.getSharedPreferences("router_state", Context.MODE_PRIVATE)
-                .edit()
-                .remove("should_run")
-                .commit();
-
-        Intent intent = new Intent(context, RouterService.class);
-        IBinder binder = serviceRule.bindService(intent);
-
-        assertNotNull("RouterService returned no binder", binder);
-        assertTrue("unexpected binder type", binder instanceof RouterService.LocalBinder);
-        RouterService service = ((RouterService.LocalBinder) binder).getService();
-        assertNotNull("LocalBinder returned no service", service);
-
-        serviceRule.unbindService();
+        assertTrue(context.getSharedPreferences("router_state", Context.MODE_PRIVATE)
+                .edit().putBoolean("should_run", false).putString("run_phase", "stopped").commit());
+        IBinder binder = serviceRule.bindService(new Intent(context, RouterService.class));
+        assertNotNull(binder);
+        try {
+            // Even the same app UID must cross the actual process boundary.
+            assertNull(binder.queryLocalInterface(binder.getInterfaceDescriptor()));
+            var remote = IRouterControl.Stub.asInterface(binder);
+            var observer = new Observer();
+            assertEquals(0, remote.open(-1, observer));
+            long session = remote.open(RouterControlOp.VERSION, observer);
+            assertTrue(session > 0);
+            String[] empty = new String[0];
+            int watch = RouterControlOp.WATCH.code;
+            assertFalse(remote.submit(0, 1, watch, 0, 0, empty));
+            assertFalse(remote.submit(session, 1, -1, 0, 0, empty));
+            assertTrue(remote.submit(session, 1, watch, 0, 0, empty));
+            assertFalse(remote.submit(session, 1, watch, 0, 0, empty));
+            assertTrue(observer.snapshot.await(10, TimeUnit.SECONDS));
+            assertEquals(session, observer.generation);
+            long page = observer.delivery.get();
+            assertTrue(page > 0);
+            long second = remote.open(RouterControlOp.VERSION, new Observer());
+            assertTrue(second > 0 && second != session);
+            assertNull(remote.readPage(second, page, 0));
+            assertNull(remote.readPage(session, page, -1));
+            assertNull(remote.readPage(session, page, 1));
+            byte[] data = remote.readPage(session, page, 0);
+            assertNotNull(data);
+            assertEquals(observer.length, data.length);
+            assertFalse(RouterControlCodec.snapshot(data).nativeStarted());
+            remote.release(session, page);
+            assertNull(remote.readPage(session, page, 0));
+            remote.close(session);
+            assertFalse(remote.submit(session, 2, watch, 0, 0, empty));
+            remote.close(second);
+        } finally {
+            serviceRule.unbindService();
+        }
     }
 
     /* Exercise the receiver callback without sending a protected broadcast. */

@@ -390,9 +390,10 @@ all `ParcelFileDescriptor`s; no descriptor crosses Binder. This is a real
 heap/crash/network containment boundary, not a privilege boundary: both
 processes share the app UID, data directory, keystore and INTERNET permission.
 An `isolatedProcess` cannot replace the router or broker because it loses both
-INTERNET and persisted SAF grants. A separate `:i2pd_router` process for the
-router/JNI is the next slice (`ANDROID-026`) and needs a closed `IRouterControl`
-AIDL; networking cannot be split into a separate Android permission domain.
+INTERNET and persisted SAF grants. The dedicated `:router` process for
+router/JNI uses a closed `IRouterControl` AIDL (`ANDROID-026`). The
+presentation and router processes share the same UID and network
+permission. Process death and independent recovery need device evidence.
 The Activity is not the router owner: `RouterService` is a foreground service
 with `stopWithTask=false`, a persisted run intent (`run_phase`/graceful
 deadline/generation) and a boot/package-replace restart path. Do not claim

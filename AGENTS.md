@@ -2144,8 +2144,10 @@ not a privilege boundary; `isolatedProcess` loses both `INTERNET` and persisted
 SAF grants and therefore cannot host the router or the SAF broker. Never claim
 Android privilege separation. The SAF broker remains `:torrent_storage` (same
 UID, non-exported, seccomp/no-new-privs); the Activity/ViewModel stay in the
-default process; the router/presentation split is `ANDROID-026` and requires a
-closed `IRouterControl` AIDL before it may be enabled.
+default process. The `ANDROID-026` router/presentation split is implemented
+statically with `:router` and a closed `IRouterControl` AIDL. Keep persisted
+run state in the router process. Reject stale session generations and
+never replay an ambiguous mutation after Binder death.
 
 The router is owned by `RouterService`, never by an Activity: `stopWithTask`
 is false, the run intent is persisted in `RouterRunState` (`run_phase`,
@@ -2182,8 +2184,8 @@ second router. The JNI string boundary never passes a null `jchar*` to
 `NewString`, clears pending exceptions and deletes local refs on failure;
 `stopDaemon` publishes a native stop token before any monitor and a start
 returns `start-canceled`; SAF payloads are detached on the stop path and no JNI
-may run from bridge/payload destructors. Open: `ANDROID-026` router/presentation
-split, helper-APK foreign-UID denial, provider-blocking >30 s and device/CheckJNI
+may run from bridge/payload destructors. Open: `ANDROID-026` process death
+coverage, helper-APK foreign-UID denial, provider-blocking >30 s and device/CheckJNI
 evidence.
 
 ## I2PSnark scheduler, tracker and privacy continuation (2026-10-26, static)

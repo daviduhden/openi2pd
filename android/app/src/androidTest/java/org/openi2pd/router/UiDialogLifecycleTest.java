@@ -45,6 +45,10 @@ public final class UiDialogLifecycleTest {
         assertTrue(context.getSharedPreferences("router_state", Context.MODE_PRIVATE)
                         .edit()
                         .putBoolean("should_run", false)
+                        .putString("run_phase", "stopped")
+                        .commit());
+        assertTrue(context.getSharedPreferences("router_presentation", Context.MODE_PRIVATE)
+                        .edit()
                         .remove("pending_autostart")
                         .commit());
         var automation = InstrumentationRegistry.getInstrumentation().getUiAutomation();

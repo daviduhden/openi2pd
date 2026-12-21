@@ -31,7 +31,6 @@ import android.content.SharedPreferences;
 import android.content.pm.ServiceInfo;
 import android.net.ConnectivityManager;
 import android.net.wifi.WifiManager;
-import android.os.Binder;
 import android.os.Build;
 import android.os.Handler;
 import android.os.IBinder;
@@ -89,18 +88,15 @@ import java.util.function.UnaryOperator;
  * <p>SAF work may finish provider cleanup after retirement, but its
  * progress and completion callbacks are fenced at delivery.</p>
  *
- * <p><b>Process model:</b> the service is intentionally same-process
- * and not exported. {@link LocalBinder} is therefore an in-process
- * Binder, not AIDL. The migration path for a future isolated router
- * process is: split the daemon into a separate {@code android:process}
- * service, replace this binder with an AIDL {@code IRouterService}
- * exposing the same commands plus a Parcelable snapshot/log record, and
- * keep all native calls in the isolated process. That migration needs
- * its own security/lifecycle review; it is not part of this stage.</p>
+ * <p><b>Process model:</b> the non-exported router and its run
+ * state live in the router process. UI clients use bounded AIDL
+ * requests. Process separation contains crashes and heap pressure
+ * but leaves the application UID and its permissions shared.</p>
  */
 public class RouterService extends Service {
     private static final String TAG = "RouterService";
 
+    static final String ACTION_FIRST_LAUNCH = "org.openi2pd.router.action.FIRST_LAUNCH";
     public static final String ACTION_START = "org.openi2pd.router.action.START";
     public static final String ACTION_STOP = "org.openi2pd.router.action.STOP";
     public static final String ACTION_RESTART = "org.openi2pd.router.action.RESTART";
@@ -187,7 +183,7 @@ public class RouterService extends Service {
     private volatile Runnable cancelTorrentImport;
     private final AtomicBoolean restartInProgress = new AtomicBoolean(false);
     private final AtomicLong restartRequestGeneration = new AtomicLong();
-    private final IBinder binder = new LocalBinder();
+    private final RouterControlEndpoint binder = new RouterControlEndpoint(this);
 
     private final ExecutorService safWorker = TorrentSafTaskExecutor.create();
     private Executor worker;
@@ -415,17 +411,6 @@ public class RouterService extends Service {
         });
     }
 
-    /*
-     * In-process binder. Do not turn this into an exported interface:
-     * clients in another UID would gain router control. See the class
-     * documentation for the future AIDL/isolated-process design.
-     */
-    public final class LocalBinder extends Binder {
-        public RouterService getService() {
-            return RouterService.this;
-        }
-    }
-
     /**
      * Acquire the owner epoch and reconcile the durable run intent
      * once.
@@ -562,6 +547,17 @@ public class RouterService extends Service {
             }
             return START_STICKY;
         }
+        case RouterCommand.FirstLaunch ignored -> {
+            // A delayed permission response must respect any stop that
+            // was persisted while the Activity waited for the user.
+            if (hasPersistedRunState(this)) {
+                stopSelfIfIdle(startId);
+            } else {
+                if (!ensureForegroundOrFail(startId)) return START_NOT_STICKY;
+                beginRunRequest();
+                enqueueControl(this::startDaemonWithMulticast);
+            }
+        }
         case RouterCommand.Start ignored -> {
             if (!ensureForegroundOrFail(startId)) {
                 return START_NOT_STICKY;
@@ -682,30 +678,31 @@ public class RouterService extends Service {
         }
     }
 
-    /**
-     * Return the in-process binder. Clients must go through {@link
-     * RouterRepository}; this is deliberately not an AIDL interface and
-     * the service is not exported, so no other UID gains router
-     * control.
-     */
+    /** The only bound entry point is the private AIDL endpoint. */
     @Override
     public IBinder onBind(Intent intent) {
-        return binder;
+        return binder.attach();
     }
 
     /*
      * Safety net for a client that died without unregistering:
      * observation stops, while the daemon, the notification and the
-     * persisted run state keep running. Returning {@code false} means
-     * no rebind callback is wanted.
+     * persisted run state keep running. A retained started service
+     * reopens admission when the next binding arrives.
      */
     @Override
     public boolean onUnbind(Intent intent) {
+        binder.detach(false);
         // The repository unregisters explicitly; this is the safety net
         // for a client that died without doing so.
         listeners.clear();
         mainHandler.removeCallbacks(pollTick);
-        return false;
+        return true;
+    }
+
+    @Override
+    public void onRebind(Intent intent) {
+        binder.attach();
     }
 
     /*
@@ -747,6 +744,7 @@ public class RouterService extends Service {
      */
     @Override
     public void onDestroy() {
+        binder.detach(true);
         ServiceOwnerEpoch.retireAndQueueStop(ownerEpoch,
                 wasCurrentOwner
                 -> {
@@ -815,7 +813,7 @@ public class RouterService extends Service {
     }
 
     // -----------------------------------------------------------------
-    // Binder API (same process, main-thread safe)
+    // Main-thread operations behind the Binder endpoint
     // -----------------------------------------------------------------
 
     /*
@@ -1938,7 +1936,7 @@ public class RouterService extends Service {
         }
     }
 
-    /** Forward a native address review without retaining its operands. */
+    /** Forward a bounded address decision or network request. */
     public void addressReview(String request, java.util.function.Consumer<String> callback) {
         Executor executor = worker;
         try {
@@ -2251,17 +2249,18 @@ public class RouterService extends Service {
      * <p>The result is metadata only and does not establish payload
      * seeding authority.</p>
      *
-     * @param progress optional hashed-byte reporter; {@code null} is a
-     *                 valid request that simply reports no progress
+     * The progress consumer is optional.
+     *
+     * @return operation-specific cancellation or null when busy
      */
-    public void createSafTorrent(android.net.Uri source, boolean tree, int pieceLength,
+    Runnable createSafTorrent(android.net.Uri source, boolean tree, int pieceLength,
             String[] trackers, boolean privateTorrent, java.util.function.LongConsumer progress,
             java.util.function.Consumer<byte[]> callback) {
         final long requestOwnerEpoch = ownerEpoch;
         if (destroyed || !torrentInFlight.compareAndSet(false, true)) {
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
                     command -> mainHandler.post(command), () -> callback.accept(null));
-            return;
+            return null;
         }
         // Progress is optional reporting, not a precondition for the
         // creation itself: a caller that does not want it must not turn
@@ -2315,18 +2314,9 @@ public class RouterService extends Service {
             TorrentSafCallbackPublisher.post(requestOwnerEpoch,
                     command -> mainHandler.post(command), () -> callback.accept(null));
         }
-    }
-
-    /*
-     * Request cancellation of the SAF import or creation currently in
-     * flight. The hook only signals; the worker still owns the
-     * descriptor and closes it, so cancelling never races a read on
-     * another thread.
-     */
-    public void cancelSafCreation() {
-        Runnable cancel = cancelTorrentImport;
-        if (cancel != null)
-            cancel.run();
+        // Bind cancellation to this operation, never to the next
+        // import or export admitted after worker completion.
+        return cancel::cancel;
     }
 
     /*

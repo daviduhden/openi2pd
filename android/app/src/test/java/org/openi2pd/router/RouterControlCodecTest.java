@@ -1,0 +1,84 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright and
+ * license details.
+ *
+ * openi2pd: RouterControlCodecTest.
+ */
+
+package org.openi2pd.router;
+
+import static org.junit.Assert.assertArrayEquals;
+import static org.junit.Assert.assertEquals;
+import static org.junit.Assert.assertNull;
+import static org.junit.Assert.assertThrows;
+import static org.junit.Assert.assertTrue;
+
+import java.io.IOException;
+import java.util.Arrays;
+import java.util.List;
+
+import org.junit.Test;
+
+/** JVM fixtures for the closed AIDL grammar and versioned copies. */
+public final class RouterControlCodecTest {
+    @Test
+    public void fullSnapshotRequiresEveryFieldAndNoTrailer() throws Exception {
+        var value = new RouterSnapshot(DaemonWrapper.State.uninitialized, true, false,
+                "status", 3, "error", 44, 5, 6, 7, 8, 9, true, false, true,
+                10, 11, 12, 13, 14, 15, 16, List.of(new AddressInfo("NTCP2", "host", 9, true)),
+                new ServiceStates(true, false, true, true, false), 17, "text", "result",
+                List.of("one", "two", "three"), List.of("1", "2", "3", "4", "5",
+                        "6", "7", "8", "9", "10"), 8, "CPDAM+CPDAM+", 9, 2, true,
+                "event", "42/7");
+        byte[] bytes = RouterControlCodec.snapshot(value);
+        assertEquals(value, RouterControlCodec.snapshot(bytes));
+        assertThrows(IOException.class, () -> RouterControlCodec.snapshot(
+                Arrays.copyOf(bytes, bytes.length - 1)));
+        assertThrows(IOException.class, () -> RouterControlCodec.snapshot(
+                Arrays.copyOf(bytes, bytes.length + 1)));
+    }
+
+    @Test
+    public void newestWholeLogsSurviveThePageLimit() throws Exception {
+        var rows = new java.util.ArrayList<LogEntry>();
+        String line = "x".repeat(16_384);
+        for (int i = 1; i <= 100; ++i) rows.add(new LogEntry(i, i, "info", line));
+        byte[] bytes = RouterControlCodec.logs(rows);
+        assertTrue(bytes.length > RouterControlOp.PAGE && bytes.length <= RouterControlOp.MAX_BYTES);
+        var decoded = RouterControlCodec.logs(bytes);
+        assertTrue(decoded.size() > 0 && decoded.size() < rows.size());
+        assertEquals(rows.subList(rows.size() - decoded.size(), rows.size()), decoded);
+        assertArrayEquals(bytes, RouterControlCodec.logs(decoded));
+    }
+
+    @Test
+    public void networkReviewIsClosedAndVersioned() {
+        int review = RouterControlOp.REVIEW.code;
+        for (String line : List.of("NETWORK-POLICY", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
+                "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2", "ADDRESS-PENDING",
+                "ADMIN ADDRESS-APPROVE " + "f".repeat(32))) {
+            assertEquals(RouterControlOp.REVIEW,
+                    RouterControlOp.decode(review, 0, 0, new String[]{line}));
+        }
+        for (String line : List.of("ADMIN PEERTEST 5", "NETWORK-POLICY\n", "ADMIN STOP",
+                "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2",
+                "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2/2",
+                "ADMIN NETWORK-POLICY 1/100/100/200/-3/3/2/2")) {
+            assertNull(RouterControlOp.decode(review, 0, 0, new String[]{line}));
+        }
+    }
+
+    @Test
+    public void opcodesAndOperandShapesAreClosed() {
+        var visited = new java.util.HashSet<Integer>();
+        for (RouterControlOp op : RouterControlOp.values()) assertTrue(visited.add(op.code));
+        int code = RouterControlOp.CREATE.code;
+        assertNull(RouterControlOp.decode(-1, 0, 0, new String[0]));
+        assertNull(RouterControlOp.decode(code, 1, 4, new String[]{"content://x"}));
+        assertNull(RouterControlOp.decode(code, 1, 3, new String[34]));
+        assertNull(RouterControlOp.decode(code, 1, 3, new String[]{"a\0b"}));
+        assertNull(RouterControlOp.decode(code, 1, 3, new String[]{"x".repeat(8193)}));
+        assertEquals(RouterControlOp.CREATE,
+                RouterControlOp.decode(code, 1, 3, new String[]{"content://x"}));
+    }
+}
