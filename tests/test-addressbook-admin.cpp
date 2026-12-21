@@ -335,6 +335,47 @@ void TestReviewedImport ()
 	assert (!book.FindAddress ("next.i2p") && !book.FindAddress ("last.i2p"));
 }
 
+void TestPublicExport ()
+{
+	using namespace i2p::client;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto storage = std::make_unique<FakeStorage> ();
+	auto * fake = storage.get ();
+	AddressBook book (std::move (storage));
+	std::string expected;
+	for (int i = 0; i < 9; ++i)
+	{
+		const auto name = "pick" + std::to_string (i) + ".i2p";
+		assert (book.AddAddress (name, Base64 (keys), false) == AddressBookMutationResult::Ok);
+		expected += name + "=" + Base64 (keys) + "\n";
+	}
+	assert (book.AddAddress ("skip.i2p", Base64 (keys), false) == AddressBookMutationResult::Ok);
+	assert (book.PreviewExport ("ui", "", 'p', false).ticket.empty ());
+	const auto plan = book.PreviewExport ("ui", "PiCk", 'u', false);
+	assert (plan.records == 9 && plan.bytes == expected.size () && !plan.missing);
+	assert (!book.CommitHosts ("ui", plan.ticket));
+	assert (!book.ReadExport ("foreign", plan.ticket, 0) && !book.ReadExport ("ui", plan.ticket, 10));
+	const auto first = book.ReadExport ("ui", plan.ticket, 0);
+	assert (first && first->size () == 4096 && !book.ReadExport ("ui", plan.ticket, 0));
+	assert (book.RemoveAddress ("pick8.i2p") == AddressBookMutationResult::Ok);
+	const auto last = book.ReadExport ("ui", plan.ticket, first->size ());
+	assert (last && *first + *last == expected);
+	assert (!book.ReadExport ("ui", plan.ticket, expected.size ()));
+	AddressBook target (std::make_unique<FakeStorage> ());
+	const auto imported = target.PreviewHosts ("ui", expected);
+	assert (imported.records == 9 && target.CommitHosts ("ui", imported.ticket));
+	assert (target.FindAddress ("pick8.i2p") && !target.FindAddress ("skip.i2p"));
+	fake->identities.clear ();
+	const auto missing = book.PreviewExport ("ui", "pick", 'a', false);
+	assert (!missing.records && missing.missing == 8 && !missing.bytes);
+	const auto empty = book.ReadExport ("ui", missing.ticket, 0);
+	assert (empty && empty->empty () && !book.ReadExport ("ui", missing.ticket, 0));
+	const auto canceled = book.PreviewExport ("ui", "", 'f', true);
+	assert (!canceled.records && !canceled.missing && book.CancelHosts ("ui", canceled.ticket));
+	assert (!book.ReadExport ("ui", canceled.ticket, 0));
+}
+
 void TestSubscriptionRoundTrip ()
 {
 	const auto root = std::filesystem::temp_directory_path ()
@@ -429,6 +470,7 @@ int main ()
 	TestSearchPages ();
 	TestDeletedHosts ();
 	TestReviewedImport ();
+	TestPublicExport ();
 	TestSubscriptionValidation ();
 	TestSubscriptionRoundTrip ();
 	return 0;

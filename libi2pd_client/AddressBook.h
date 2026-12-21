@@ -425,6 +425,15 @@ namespace client
 		/// One attempt within 120 seconds. Stale revisions, storage
 		/// failures or wrong owners cannot publish a partial index.
 		bool CommitHosts (std::string_view owner, std::string_view ticket);
+		/// Freeze public records only. Use Search's source codes.
+		/// With alternatives, emit the primary last as in Java.
+		/// Omitted identities count as missing. Over 2048 selected
+		/// bindings or 1 MiB fails without a partial snapshot.
+		HostsReview PreviewExport (std::string_view owner, std::string_view prefix, char source, bool alternatives);
+		/// After confirmation read sequential bytes, offset zero
+		/// first. Up to 4096 per call. The final chunk consumes the
+		/// plan, including an empty export. Nullopt means refusal.
+		std::optional<std::string> ReadExport (std::string_view owner, std::string_view ticket, size_t offset);
 		/// Drop a live plan. Adapters cancel before retiring a session.
 		bool CancelHosts (std::string_view owner, std::string_view ticket);
 		/// Query a canonical bare hash in this book only. Include
@@ -624,7 +633,10 @@ namespace client
 			uint64_t revision = 0;
 			std::chrono::steady_clock::time_point deadline;
 			std::map<std::string, std::shared_ptr<const i2p::data::IdentityEx>, std::less<>> additions;
+			std::string snapshot; // zero revision selects export
+			size_t offset = 0;
 		};
+		std::mutex m_ExportMutex;
 		friend struct HostsReviewTestAccess;
 		std::map<std::string, HostsPlan, std::less<>> m_HostsPlans;
 		void ExpirePlansLocked ();

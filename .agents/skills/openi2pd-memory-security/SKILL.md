@@ -107,6 +107,13 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Hosts export is a public snapshot. A revision change during
+  preparation aborts the selection. After review, serve the same
+  immutable bytes in sequential chunks even if the public index
+  changes. Never resolve a name to export it. Report missing local
+  identities and keep alternatives before their active primary for
+  Java single-file importers. Test notes and private names separately.
+
 - For reviewed hosts imports, bind an opaque CSPRNG ticket to the
   authenticated principal and session generation supplied by the
   adapter. A caller-selected owner is unsafe. Check expiry, the exact

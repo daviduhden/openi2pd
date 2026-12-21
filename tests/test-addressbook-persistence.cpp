@@ -312,6 +312,10 @@ int main ()
 		assert (ReadFile (notes).find (note) != std::string::npos);
 		assert (ReadFile (indexPath).find (note) == std::string::npos);
 		assert (ReadFile (hostsDump).find (note) == std::string::npos);
+		const auto snapshot = book.PreviewExport ("ui", "multi.", 'a', true);
+		assert (snapshot.records == 2 && !snapshot.missing);
+		const auto hosts = book.ReadExport ("ui", snapshot.ticket, 0);
+		assert (hosts && *hosts == "multi.i2p=" + Base64 (alternate) + "\nmulti.i2p=" + destination + "\n");
 #ifndef _WIN32
 		const auto permissions = fs::symlink_status (notes).permissions ();
 		assert ((permissions & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
@@ -418,6 +422,11 @@ int main ()
 		assert (book.PutPrivate ("private.i2p", destination, next.revision, false));
 		assert (!book.FindAddress ("private.i2p"));
 		assert (book.GetTunnelAddress ("private.i2p")->ToBase32 () == b32);
+		const auto publicOnly = book.PreviewExport ("ui", "private.", 'a', true);
+		assert (!publicOnly.ticket.empty () && !publicOnly.records && !publicOnly.missing);
+		const auto shared = book.PreviewExport ("ui", "single.", 'a', false);
+		const auto text = book.ReadExport ("ui", shared.ticket, 0);
+		assert (text && *text == "single.i2p=" + Base64 (alternate) + "\n");
 		book.Stop ();
 		assert (ReadFile (indexPath).find ("private.i2p") == std::string::npos);
 		assert (ReadFile (hostsDump).find ("private.i2p") == std::string::npos);

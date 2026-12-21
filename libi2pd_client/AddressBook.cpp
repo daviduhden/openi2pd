@@ -2278,6 +2278,86 @@ namespace client
 		return true;
 	}
 
+	AddressBook::HostsReview AddressBook::PreviewExport (
+		std::string_view owner, std::string_view prefix, char source, bool alternatives)
+	{
+		if (prefix.size () > 255 || (source != 'a' && source != 'u' && source != 'f')) return {};
+		std::unique_lock single (m_ExportMutex, std::try_to_lock);
+		if (!single.owns_lock ()) return {};
+		std::vector<std::pair<std::string, i2p::data::IdentHash>> selected;
+		HostsReview review;
+		uint64_t revision;
+		{
+			std::lock_guard lock (m_AddressBookMutex);
+			if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return {};
+			revision = m_SearchRevision;
+			const auto key = NormalizeHostName (prefix);
+			for (auto it = m_Addresses.lower_bound (key); it != m_Addresses.end () && it->first.starts_with (key); ++it)
+			{
+				const auto & [name, address] = *it;
+				const bool feed = m_AddressSources.contains (name);
+				if ((source == 'u' && feed) || (source == 'f' && !feed)) continue;
+				if (selected.size () + review.missing >= 2048) return {};
+				if (!address || !address->IsIdentHash () || !ReviewedName (name))
+				{
+					++review.missing;
+					continue;
+				}
+				if (alternatives)
+				{
+					if (selected.size () + review.missing + address->alternatives.size () >= 2048) return {};
+					for (auto alt = address->alternatives.rbegin (); alt != address->alternatives.rend (); ++alt)
+						selected.emplace_back (name, *alt);
+				}
+				selected.emplace_back (name, address->identHash);
+			}
+		}
+		HostsPlan plan;
+		plan.owner = owner;
+		// Release the registry between identity reads. A changed
+		// index rejects the entire preparation. Once published,
+		// chunks use only the immutable bytes the operator reviewed.
+		for (const auto & [name, hash] : selected)
+		{
+			std::shared_ptr<const i2p::data::IdentityEx> identity;
+			{
+				std::lock_guard lock (m_AddressBookMutex);
+				if (!m_Storage || m_SearchRevision != revision) return {};
+				identity = m_Storage->GetAddress (hash);
+			}
+			if (!identity || identity->GetIdentHash () != hash || identity->IsRSA ()
+				|| identity->GetFullLen () < MIN_IDENTITY_LENGTH || identity->GetFullLen () > MAX_IDENTITY_LENGTH)
+			{
+				++review.missing;
+				continue;
+			}
+			const auto text = identity->ToBase64 ();
+			if (!IsValidDestinationLength (text) || plan.snapshot.size () + name.size () + text.size () + 2 > 1024 * 1024)
+				return {};
+			plan.snapshot.append (name).append ("=").append (text).push_back ('\n');
+			++review.records;
+		}
+		review.bytes = plan.snapshot.size ();
+		std::lock_guard lock (m_AddressBookMutex);
+		if (m_SearchRevision != revision || !AdmitPlanLocked (owner)) return {};
+		return PublishPlanLocked (std::move (plan), std::move (review));
+	}
+
+	std::optional<std::string> AddressBook::ReadExport (std::string_view owner, std::string_view ticket, size_t offset)
+	{
+		if (ticket.size () != 32 || owner.empty () || owner.size () > 64) return {};
+		std::lock_guard lock (m_AddressBookMutex);
+		ExpirePlansLocked ();
+		auto found = m_HostsPlans.find (ticket);
+		if (found == m_HostsPlans.end () || found->second.owner != owner || found->second.revision ||
+			found->second.offset != offset) return {};
+		auto & plan = found->second;
+		auto result = plan.snapshot.substr (offset, 4096);
+		plan.offset += result.size ();
+		if (plan.offset == plan.snapshot.size ()) m_HostsPlans.erase (found);
+		return result;
+	}
+
 	bool AddressBook::CancelHosts (std::string_view owner, std::string_view ticket)
 	{
 		if (ticket.size () != 32 || owner.empty () || owner.size () > 64) return false;
