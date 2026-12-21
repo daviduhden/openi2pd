@@ -107,6 +107,15 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- For reviewed hosts imports, bind an opaque CSPRNG ticket to the
+  authenticated principal and session generation supplied by the
+  adapter. A caller-selected owner is unsafe. Check expiry, the exact
+  reviewed public revision and deleted patterns before installation.
+  Keep the index as the commit point. A failed acknowledgment can
+  leave staged public identities, so deleting them blindly is unsafe.
+  Test stale plans separately from cross-owner attempts, which must
+  leave the legitimate operator's review intact.
+
 - `GetTunnelAddress` is reserved for configured tunnel targets. Never
   route proxy operands, SAM, I2CP, subscriptions or resolver answers
   through the private overlay. Test the same name in both layers and a

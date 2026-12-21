@@ -285,6 +285,9 @@ namespace client
 		virtual int Load (Addresses & addresses) = 0;
 		virtual int LoadLocal (Addresses & addresses) = 0;
 		virtual int Save (const Addresses & addresses) = 0;
+		/// Publish the entire reviewed index in one replacement.
+		/// Secondary exports cannot precede this commit.
+		virtual bool SaveImport (const Addresses & addresses) { return Save (addresses) >= 0; }
 
 		virtual void SaveEtag (
 			const i2p::data::IdentHash & subscription, const std::string & etag, const std::string & lastModified) = 0;
@@ -407,6 +410,23 @@ namespace client
 		bool PutPrivate (std::string_view name, std::string_view destination, uint64_t revision, bool allowShadow);
 		/// Refuse unreviewed changes and implicit public fallback.
 		bool RemovePrivate (std::string_view name, uint64_t revision, bool revealPublic);
+		struct HostsReview
+		{
+			std::string ticket;
+			size_t records = 0, duplicates = 0, conflicts = 0, blocked = 0, missing = 0, bytes = 0;
+		};
+		/// Bind each review to a trusted adapter's authenticated
+		/// principal and non-reused session generation (1..64 bytes).
+		/// Never take owner from a request or use a client-supplied
+		/// correlation ID. Up to two plans per owner and eight total.
+		/// Empty ticket rejects the entire file. Accept at most
+		/// 256 KiB, 2048 lines and 512 ordinary public records.
+		HostsReview PreviewHosts (std::string_view owner, std::string_view text);
+		/// One attempt within 120 seconds. Stale revisions, storage
+		/// failures or wrong owners cannot publish a partial index.
+		bool CommitHosts (std::string_view owner, std::string_view ticket);
+		/// Drop a live plan. Adapters cancel before retiring a session.
+		bool CancelHosts (std::string_view owner, std::string_view ticket);
 		/// Query a canonical bare hash in this book only. Include
 		/// inactive bindings once. Use Search's source codes and
 		/// pass the previous revision and next name to continue.
@@ -598,6 +618,18 @@ namespace client
 		bool PrivateRevisionLocked (uint64_t revision);
 		bool PublicFallbackLocked (std::string_view name) const;
 		uint64_t m_SearchRevision = 0; // invalidated by mutations under the book lock
+		struct HostsPlan
+		{
+			std::string owner;
+			uint64_t revision = 0;
+			std::chrono::steady_clock::time_point deadline;
+			std::map<std::string, std::shared_ptr<const i2p::data::IdentityEx>, std::less<>> additions;
+		};
+		friend struct HostsReviewTestAccess;
+		std::map<std::string, HostsPlan, std::less<>> m_HostsPlans;
+		void ExpirePlansLocked ();
+		bool AdmitPlanLocked (std::string_view owner);
+		HostsReview PublishPlanLocked (HostsPlan && plan, HostsReview review);
 		bool EnsureRevisionLocked (uint64_t revision);
 		std::optional<AddressBookStorage::NoteKey> NoteBindingLocked (
 			std::string_view name, std::string_view label) const;

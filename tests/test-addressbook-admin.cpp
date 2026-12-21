@@ -18,6 +18,7 @@
 #include <iterator>
 #include <map>
 #include <memory>
+#include <mutex>
 #include <sstream>
 #include <string>
 #include <utility>
@@ -26,6 +27,18 @@
 #include "AddressBook.h"
 #include "FS.h"
 #include "Identity.h"
+
+namespace i2p::client
+{
+struct HostsReviewTestAccess
+{
+	static void Expire (AddressBook & book, const std::string & ticket)
+	{
+		std::lock_guard lock (book.m_AddressBookMutex);
+		book.m_HostsPlans.at (ticket).deadline = std::chrono::steady_clock::now ();
+	}
+};
+}
 
 namespace
 {
@@ -51,6 +64,7 @@ public:
 	int Save (const Addresses & addresses) override
 	{
 		saveCount++;
+		if (refuseSave) return -1;
 		return static_cast<int> (addresses.size ());
 	}
 	void SaveEtag (const i2p::data::IdentHash &, const std::string &, const std::string &) override { }
@@ -59,6 +73,7 @@ public:
 
 	std::map<i2p::data::IdentHash, std::shared_ptr<const i2p::data::IdentityEx>> identities;
 	int saveCount = 0;
+	bool refuseSave = false;
 };
 
 std::string Base64 (const i2p::data::PrivateKeys & keys)
@@ -267,6 +282,59 @@ void TestSubscriptionValidation ()
 	assert (!error.empty ());
 }
 
+void TestReviewedImport ()
+{
+	using namespace i2p::client;
+	auto keys = []
+	{
+		return i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	};
+	const auto a = keys ();
+	const auto b = keys ();
+	auto storage = std::make_unique<FakeStorage> ();
+	auto * fake = storage.get ();
+	AddressBook book (std::move (storage));
+	const auto text = "new.i2p=" + Base64 (a) + "\r\n";
+	assert (book.AddAddress ("old.i2p", Base64 (a), false) == AddressBookMutationResult::Ok);
+	assert (book.BlockAddress ("blocked.i2p") == AddressBookMutationResult::Ok);
+	assert (book.PreviewHosts ("", text).ticket.empty ());
+	assert (book.PreviewHosts ("one", std::string (256 * 1024 + 1, 'x')).ticket.empty ());
+	assert (book.PreviewHosts ("one", std::string (2049, '\n') + text).ticket.empty ());
+	assert (book.PreviewHosts ("one", text + "#!action=delete").ticket.empty ());
+	assert (book.PreviewHosts ("one", "old.i2p=" + Base64 (a) + "#!action=delete").ticket.empty ());
+	assert (book.PreviewHosts ("one", text + "broken.i2p=malformed").ticket.empty ());
+	assert (book.PreviewHosts ("one", text + '\0').ticket.empty ());
+	const auto accepted = book.PreviewHosts ("one", "# source\n" + text + text +
+		"old.i2p=" + Base64 (b) + "\nblocked.i2p=" + Base64 (b) + "\nNew.i2p=" + Base64 (b));
+	assert (accepted.ticket.size () == 32 && accepted.records == 1 && accepted.duplicates == 1);
+	assert (accepted.conflicts == 2 && accepted.blocked == 1);
+	assert (!book.FindAddress ("new.i2p") && !book.FindAddress ("blocked.i2p"));
+	assert (!book.CommitHosts ("two", accepted.ticket) && !book.CancelHosts ("two", accepted.ticket));
+	assert (book.CommitHosts ("one", accepted.ticket));
+	assert (!book.CommitHosts ("one", accepted.ticket));
+	assert (book.FindAddress ("new.i2p")->identHash == b.GetPublic ()->GetIdentHash ());
+	assert (book.FindAddress ("old.i2p")->identHash == a.GetPublic ()->GetIdentHash ());
+	assert (!book.FindAddress ("blocked.i2p"));
+	const auto more = "next.i2p=" + Base64 (a) + "\nlast.i2p=" + Base64 (b);
+	const auto stale = book.PreviewHosts ("one", more);
+	const auto canceled = book.PreviewHosts ("one", more);
+	assert (!stale.ticket.empty () && !canceled.ticket.empty () && book.PreviewHosts ("one", more).ticket.empty ());
+	assert (book.CancelHosts ("one", canceled.ticket) && !book.CommitHosts ("one", canceled.ticket));
+	assert (book.BlockAddress ("last.i2p") == AddressBookMutationResult::Ok);
+	assert (!book.CommitHosts ("one", stale.ticket));
+	assert (book.UnblockAddress ("last.i2p") == AddressBookMutationResult::Ok);
+	const auto expired = book.PreviewHosts ("one", more);
+	HostsReviewTestAccess::Expire (book, expired.ticket);
+	assert (!book.CommitHosts ("one", expired.ticket));
+	const auto refused = book.PreviewHosts ("one", more);
+	fake->refuseSave = true;
+	assert (refused.records == 2 && !book.CommitHosts ("one", refused.ticket));
+	fake->refuseSave = false;
+	assert (!book.CommitHosts ("one", refused.ticket));
+	assert (!book.FindAddress ("next.i2p") && !book.FindAddress ("last.i2p"));
+}
+
 void TestSubscriptionRoundTrip ()
 {
 	const auto root = std::filesystem::temp_directory_path ()
@@ -360,6 +428,7 @@ int main ()
 	TestAddReplaceRemove ();
 	TestSearchPages ();
 	TestDeletedHosts ();
+	TestReviewedImport ();
 	TestSubscriptionValidation ();
 	TestSubscriptionRoundTrip ();
 	return 0;

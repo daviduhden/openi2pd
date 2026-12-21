@@ -796,7 +796,8 @@ namespace client
 		bool SavePrivate (const Personal & entries) override;
 		int Load (Addresses & addresses) override;
 		int LoadLocal (Addresses & addresses) override;
-		int Save (const Addresses & addresses) override;
+		int Save (const Addresses & addresses) override { return SaveIndex (addresses, false); }
+		bool SaveImport (const Addresses & addresses) override { return m_IsPersist && SaveIndex (addresses, true) >= 0; }
 
 		void SaveEtag (const i2p::data::IdentHash & subscription, const std::string & etag,
 			const std::string & lastModified) override;
@@ -812,6 +813,7 @@ namespace client
 
 	private:
 		using Notes = std::map<NoteKey, std::string>;
+		int SaveIndex (const Addresses & addresses, bool importing);
 		static constexpr size_t MaxNotes = 256;
 		std::optional<Notes> m_Notes;
 		bool m_PendingPrune = false;
@@ -1029,10 +1031,8 @@ namespace client
 		// key suffix or subscription command after a valid prefix.
 		std::shared_ptr<const i2p::data::IdentityEx> ReviewedIdentity (std::string_view text)
 		{
-			if (!IsValidDestinationLength (text)) return {};
-			auto identity = std::make_shared<i2p::data::IdentityEx> ();
-			if (!identity->FromBase64 (text) || identity->GetFullLen () < MIN_IDENTITY_LENGTH ||
-				identity->GetFullLen () > MAX_IDENTITY_LENGTH || identity->ToBase64 () != text) return {};
+			auto identity = HostLine::Decode (text);
+			if (!identity || identity->GetFullLen () < MIN_IDENTITY_LENGTH) return {};
 			return identity;
 		}
 
@@ -1247,7 +1247,7 @@ namespace client
 		return num;
 	}
 
-	int AddressBookFilesystemStorage::Save (const Addresses & addresses)
+	int AddressBookFilesystemStorage::SaveIndex (const Addresses & addresses, bool importing)
 	{
 		// Finish any previous retirement before permitting a
 		// re-add of the same (name, hash) in a later index.
@@ -1286,6 +1286,7 @@ namespace client
 			if (index != m_LastIndex && !WriteBook (StorageArtifact::AddressBookState, "addresses.csv.previous", m_LastIndex)) return -1;
 		}
 
+		std::optional<std::string> prepared;
 		if (!m_HostsFile.empty () && DelegatedStorage ())
 			LogPrint (eLogWarning, "Addressbook: External hosts export requires direct storage");
 		else if (!m_HostsFile.empty ())
@@ -1307,7 +1308,8 @@ namespace client
 					}
 				}
 			}
-			if (!i2p::fs::AtomicWrite (m_HostsFile, hosts))
+			if (importing) prepared.emplace (std::move (hosts));
+			else if (!i2p::fs::AtomicWrite (m_HostsFile, hosts))
 			{
 				LogPrint (eLogWarning, "Addressbook: Could not write ", m_HostsFile);
 				return -1;
@@ -1320,6 +1322,15 @@ namespace client
 			return -1;
 		}
 		m_LastIndex.swap (index);
+		// Once the public index is committed a failed secondary
+		// copy must not roll the in-memory book back.
+		if (prepared)
+		{
+			bool written = false;
+			try { written = i2p::fs::AtomicWrite (m_HostsFile, *prepared); }
+			catch (const std::exception &) {}
+			if (!written) LogPrint (eLogWarning, "Addressbook: External copy pending");
+		}
 		// A refused index write leaves all old notes intact.
 		// Startup repeats this check after a crash between files.
 		PruneNotes (addresses);
@@ -1694,6 +1705,7 @@ namespace client
 			// addresses.csv authoritative and permanently mask hosts.txt.
 			if (m_IsLoaded && m_Storage) m_Storage->Save (m_Addresses);
 			m_Private.reset ();
+			m_HostsPlans.clear ();
 			m_PrivateRevision = 0;
 			m_Storage.reset ();
 		}
@@ -2155,6 +2167,125 @@ namespace client
 		if (!m_Storage->SavePrivate (next)) return false;
 		m_Private->swap (next);
 		m_PrivateRevision = 0;
+		return true;
+	}
+
+	void AddressBook::ExpirePlansLocked ()
+	{
+		const auto now = std::chrono::steady_clock::now ();
+		std::erase_if (m_HostsPlans, [now] (const auto & item) { return item.second.deadline <= now; });
+	}
+
+	bool AddressBook::AdmitPlanLocked (std::string_view owner)
+	{
+		ExpirePlansLocked ();
+		return m_Storage && !owner.empty () && owner.size () <= 64 && m_HostsPlans.size () < 8 &&
+			std::count_if (m_HostsPlans.begin (), m_HostsPlans.end (),
+				[owner] (const auto & item) { return item.second.owner == owner; }) < 2;
+	}
+
+	AddressBook::HostsReview AddressBook::PublishPlanLocked (HostsPlan && plan, HostsReview review)
+	{
+		std::array<unsigned char, 16> random {};
+		if (RAND_bytes (random.data (), static_cast<int> (random.size ())) != 1) return {};
+		constexpr std::string_view hex = "0123456789abcdef";
+		for (auto byte : random)
+		{
+			review.ticket.push_back (hex[byte >> 4]);
+			review.ticket.push_back (hex[byte & 15]);
+		}
+		plan.deadline = std::chrono::steady_clock::now () + std::chrono::seconds (120);
+		if (!m_HostsPlans.emplace (review.ticket, std::move (plan)).second) return {};
+		return review;
+	}
+
+	AddressBook::HostsReview AddressBook::PreviewHosts (std::string_view owner, std::string_view text)
+	{
+		if (text.empty () || text.size () > 256 * 1024 || text.find ('\0') != text.npos) return {};
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return {};
+		HostsPlan plan;
+		plan.owner = owner;
+		plan.revision = m_SearchRevision;
+		HostsReview review;
+		review.bytes = text.size ();
+		size_t lines = 0, records = 0;
+		while (!text.empty ())
+		{
+			const auto end = text.find ('\n');
+			auto line = text.substr (0, end);
+			text.remove_prefix (end == text.npos ? text.size () : end + 1);
+			if (line.ends_with ('\r') && end != text.npos) line.remove_suffix (1);
+			if (++lines > 2048 || line.size () > 1024 || line.find ('\r') != line.npos ||
+				line.find ("#!") != line.npos) return {};
+			if (line.empty () || line.starts_with ('#')) continue;
+			const auto split = line.find ('=');
+			if (++records > 512 || split == line.npos || !ReviewedName (line.substr (0, split))) return {};
+			auto identity = ReviewedIdentity (line.substr (split + 1));
+			if (!identity) return {};
+			const auto key = NormalizeHostName (line.substr (0, split));
+			if (IsDeletedHostLocked (key))
+			{
+				++review.blocked;
+				continue;
+			}
+			const auto prior = m_Addresses.find (key);
+			if (prior != m_Addresses.end ())
+			{
+				if (prior->second && prior->second->References (identity->GetIdentHash ())) ++review.duplicates;
+				else ++review.conflicts;
+				continue;
+			}
+			// Java's single-file importer keeps the last value.
+			// Never apply that rule to an existing public name.
+			auto [it, added] = plan.additions.try_emplace (key, identity);
+			if (!added)
+			{
+				if (it->second->GetIdentHash () == identity->GetIdentHash ()) ++review.duplicates;
+				else ++review.conflicts;
+				it->second = std::move (identity);
+			}
+		}
+		if (!records) return {};
+		review.records = plan.additions.size ();
+		return PublishPlanLocked (std::move (plan), std::move (review));
+	}
+
+	bool AddressBook::CommitHosts (std::string_view owner, std::string_view ticket)
+	{
+		if (ticket.size () != 32 || owner.empty () || owner.size () > 64) return false;
+		std::lock_guard lock (m_AddressBookMutex);
+		ExpirePlansLocked ();
+		const auto found = m_HostsPlans.find (ticket);
+		if (found == m_HostsPlans.end () || found->second.owner != owner || !found->second.revision) return false;
+		auto node = m_HostsPlans.extract (found);
+		const auto & plan = node.mapped ();
+		if (!m_Storage || m_SearchRevision != plan.revision) return false;
+		if (plan.additions.empty ()) return true;
+		auto next = m_Addresses;
+		for (const auto & [name, identity] : plan.additions)
+			if (IsDeletedHostLocked (name) || m_AddressSources.contains (name) ||
+				!next.emplace (name, std::make_shared<Address> (identity->GetIdentHash ())).second) return false;
+		// Content-addressed staging may leave an unreferenced file.
+		// Never remove it after an ambiguous storage acknowledgment.
+		for (const auto & [name, identity] : plan.additions)
+			if (!m_Storage->StoreIdentity (identity)) return false;
+		if (!m_Storage->SaveImport (next)) return false;
+		m_Addresses.swap (next);
+		m_SearchRevision = 0;
+		m_NegativeCache.Clear ();
+		m_IsLoaded = true;
+		return true;
+	}
+
+	bool AddressBook::CancelHosts (std::string_view owner, std::string_view ticket)
+	{
+		if (ticket.size () != 32 || owner.empty () || owner.size () > 64) return false;
+		std::lock_guard lock (m_AddressBookMutex);
+		ExpirePlansLocked ();
+		auto found = m_HostsPlans.find (ticket);
+		if (found == m_HostsPlans.end () || found->second.owner != owner) return false;
+		m_HostsPlans.erase (found);
 		return true;
 	}
 
