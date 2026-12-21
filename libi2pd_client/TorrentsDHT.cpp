@@ -560,6 +560,40 @@ namespace torrents
 		return true;
 	}
 
+	bool DHTTorrent::AddLocalPeer (
+		const i2p::data::IdentHash & peer, const std::shared_ptr<Torrent> & torrent)
+	{
+		if (!torrent || !CanAnnounce (*torrent))
+		{
+			RemovePeer (peer);
+			return false;
+		}
+		if (m_Local && m_Local->peer != peer)
+		{
+			m_Peers.erase (m_Local->peer);
+			m_Local.reset ();
+		}
+		const auto epoch = torrent->SwarmEpoch ();
+		const auto inserted = AddPeer (peer, torrent->IsSwarmSeed (), true);
+		if (m_Peers.contains (peer)) m_Local = Local { peer, torrent, epoch };
+		return inserted;
+	}
+
+	bool DHTTorrent::Visible (const i2p::data::IdentHash & peer,
+		uint64_t now, uint64_t updated, bool seed, bool noSeeds) const
+	{
+		if (m_Local && m_Local->peer == peer)
+		{
+			auto source = m_Local->owner.lock ();
+			if (!source || !CanAnnounce (*source)) return false;
+			// Incoming queries never scan the piece vector.
+			// Only a new local refresh can replace a stale epoch.
+			seed = seed && source->SwarmEpoch () == m_Local->epoch
+				&& source->GetError () == eTorrentErrorNoError && !source->IsLocalVerificationRequested ();
+		}
+		return IsFresh (now, updated, seed, noSeeds);
+	}
+
 	std::string DHTTorrent::GetBEncodedPeers (bool noSeeds, const i2p::data::IdentHash * exclude) const
 	{
 		// Serve only fresh peers, freshest first, and cap the response. A
@@ -568,7 +602,7 @@ namespace torrents
 		std::vector<std::pair<uint64_t, i2p::data::IdentHash>> candidates;
 		candidates.reserve (m_Peers.size ());
 		for (const auto & [peer, state] : m_Peers)
-			if ((!exclude || peer != *exclude) && IsFresh (now, state.first, state.second, noSeeds))
+			if ((!exclude || peer != *exclude) && Visible (peer, now, state.first, state.second, noSeeds))
 				candidates.emplace_back (state.first, peer);
 		std::sort (candidates.begin (), candidates.end (),
 			[] (const auto & left, const auto & right) { return left.first > right.first; });
@@ -584,7 +618,7 @@ namespace torrents
 	{
 		const auto now = i2p::util::GetMonotonicSeconds ();
 		return std::any_of (m_Peers.begin (), m_Peers.end (), [this, now, noSeeds] (const auto & entry)
-			{ return IsFresh (now, entry.second.first, entry.second.second, noSeeds); });
+			{ return Visible (entry.first, now, entry.second.first, entry.second.second, noSeeds); });
 	}
 
 	std::unordered_set<i2p::data::IdentHash> DHTTorrent::GetPeers () const
@@ -593,12 +627,13 @@ namespace torrents
 		std::unordered_set<i2p::data::IdentHash> peers;
 		peers.reserve (m_Peers.size ());
 		for (const auto & [peer, state] : m_Peers)
-			if (IsFresh (now, state.first, state.second, false)) peers.insert (peer);
+			if (Visible (peer, now, state.first, state.second, false)) peers.insert (peer);
 		return peers;
 	}
 
 	bool DHTTorrent::AddPeer (const i2p::data::IdentHash & peer, bool seed, bool local)
 	{
+		if (!local && m_Local && m_Local->peer == peer) return false;
 		auto ts = i2p::util::GetMonotonicSeconds ();
 		auto it = m_Peers.find (peer);
 		if (it != m_Peers.end ())
@@ -614,7 +649,9 @@ namespace torrents
 
 	bool DHTTorrent::RemovePeer (const i2p::data::IdentHash & peer)
 	{
-		return m_Peers.erase (peer) > 0;
+		const bool removed = m_Peers.erase (peer) > 0;
+		if (m_Local && m_Local->peer == peer) m_Local.reset ();
+		return removed;
 	}
 
 	bool DHTTorrent::CleanUp (uint64_t ts)
@@ -627,6 +664,7 @@ namespace torrents
 			else
 				it++;
 		}
+		if (m_Local && !m_Peers.contains (m_Local->peer)) m_Local.reset ();
 		return m_Peers.empty ();
 	}
 
@@ -1606,7 +1644,7 @@ namespace torrents
 				}
 				case eKRPCQueryGetPeers:
 				{
-					if (!info || !info->torrent) break;
+					if (!info || !CanPublish (info->torrent)) break;
 					LogPrint (eLogDebug, "TorrentsDHT: get_peers response received from ", nodeID.ToBase64 (),
 						" after attempt #", info->numAttempts);
 					if (!hasValues)
@@ -1671,8 +1709,7 @@ namespace torrents
 		const std::vector<std::string_view> & peers, std::optional<GetPeersToken> token,
 		const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
-		if (!info || !info->torrent || info->torrent->IsPrivate () || info->torrent->IsStopped ()) return;
-		if (IsLocallyPrivate (info->torrent->GetInfoHash ())) return;
+		if (!info || !CanPublish (info->torrent)) return;
 		if (!info->torrent->IsComplete ())
 		{
 			std::vector<i2p::data::IdentHash> decoded;
@@ -1714,7 +1751,9 @@ namespace torrents
 	void TorrentsDHT::HandleAnnouncePeerResponse (std::shared_ptr<RequestInfo> info)
 	{
 		if (info && info->torrent)
-			info->torrent->SetLastDHTAnnounceTime (i2p::util::GetMonotonicSeconds ());
+		{
+			if (CanPublish (info->torrent)) info->torrent->SetLastDHTAnnounceTime (i2p::util::GetMonotonicSeconds ());
+		}
 		else
 			LogPrint (eLogError, "TorrentsDHT: Announced torrent not found");
 	}
@@ -1805,7 +1844,7 @@ namespace torrents
 	void TorrentsDHT::SendGetPeersQuery (
 		std::shared_ptr<RequestInfo> info, const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
-		if (!info || !info->torrent || info->torrent->IsPrivate () || info->torrent->IsStopped ()) return;
+		if (!info || !CanPublish (info->torrent)) return;
 		const auto & infoHash = info->torrent->GetInfoHash ();
 		// noseed filters sources for our selected files. It makes
 		// no claim about what we can supply to others.
@@ -1820,7 +1859,7 @@ namespace torrents
 
 	void TorrentsDHT::SendNextGetPeersQuery (std::shared_ptr<RequestInfo> info)
 	{
-		if (!info || !info->torrent || info->torrent->IsPrivate () || info->torrent->IsStopped ()) return;
+		if (!info || !CanPublish (info->torrent)) return;
 		bool sent = false;
 		if (!info->IsDone () && m_RoutingTable)
 		{
@@ -1923,6 +1962,7 @@ namespace torrents
 
 	std::string DHTTorrent::AnnounceArguments (const NodeID & id, const Torrent & torrent, std::string_view token)
 	{
+		if (!CanAnnounce (torrent) || token.size () > 64) return { };
 		const auto & hash = torrent.GetInfoHash ();
 		return CreateDictionary (
 			{ { "id", CreateByteString ({ reinterpret_cast<const char *> (id.data ()), id.size () }) },
@@ -1934,10 +1974,9 @@ namespace torrents
 	void TorrentsDHT::SendAnnouncePeerQuery (
 		std::shared_ptr<RequestInfo> info, GetPeersToken token, const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
-		if (!info || !info->torrent || info->torrent->IsPrivate () || info->torrent->IsStopped () || token.size () > 64)
-			return;
-		SendQueryMsg (eKRPCQueryAnnouncePeer, DHTTorrent::AnnounceArguments (m_NodeID, *info->torrent, token),
-			toIdent, toPort, true, info); // raw
+		if (!info || !CanPublish (info->torrent)) return;
+		auto args = DHTTorrent::AnnounceArguments (m_NodeID, *info->torrent, token);
+		if (!args.empty ()) SendQueryMsg (eKRPCQueryAnnouncePeer, args, toIdent, toPort, true, info);
 	}
 
 	void TorrentsDHT::Explore ()
@@ -2337,7 +2376,8 @@ namespace torrents
 		{
 			const auto & pending = it->second;
 			const auto & request = pending.request;
-			if (pending.query == eKRPCQueryGetPeers && request && request->torrent
+			if ((pending.query == eKRPCQueryGetPeers || pending.query == eKRPCQueryAnnouncePeer)
+				&& request && request->torrent
 				&& request->torrent->GetInfoHash () == infoHash)
 				it = m_Queries.erase (it);
 			else
@@ -2358,11 +2398,15 @@ namespace torrents
 		PurgeInfoHash (infoHash);
 	}
 
+	bool TorrentsDHT::CanPublish (const std::shared_ptr<Torrent> & torrent) const
+	{
+		return torrent && DHTTorrent::CanAnnounce (*torrent) && !IsLocallyPrivate (torrent->GetInfoHash ())
+			&& m_Tunnel.FindTorrent (torrent->GetInfoHash ()) == torrent;
+	}
+
 	void TorrentsDHT::GetPeersAndAnnounce (std::shared_ptr<Torrent> torrent)
 	{
-		if (!torrent || !torrent->HasPeerID () || torrent->IsPrivate () || IsLocallyPrivate (torrent->GetInfoHash ())
-			|| torrent->IsStopped () || torrent->IsRemoved () || !m_RoutingTable)
-			return;
+		if (!CanPublish (torrent) || !m_RoutingTable) return;
 
 		// If this torrent's hash is in our own k-bucket, we are one of the
 		// closest DHT nodes for the swarm. Reuse peers that already announced
@@ -2385,7 +2429,7 @@ namespace torrents
 				}
 				// Refresh our reserved slot with the same seed flag
 				// that remote nodes receive in announce_peer.
-				if (!it->second->AddLocalPeer (dest->GetIdentHash (), *torrent))
+				if (!it->second->AddLocalPeer (dest->GetIdentHash (), torrent))
 					LogPrint (eLogDebug, "TorrentsDHT: Rendezvous peer was refreshed or the map is full");
 			}
 		}

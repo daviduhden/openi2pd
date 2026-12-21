@@ -410,11 +410,9 @@ void TestDHTPrivacyApi ()
 	const auto privateHash = MakeHash (0x44);
 	const auto publicHash = MakeHash (0x55);
 
-	// A private hash is refused by every DHT entry point once marked. Here
-	// the served peer map and the token table are empty, so the purge
-	// itself is not observable without a live KRPC peer; the admission and
-	// the retained marker are pinned below and the purge stays a manual-CI
-	// integration check.
+	// This fixture covers marker retention with empty tables.
+	// test-torrents-dht-protocol stages real pending queries,
+	// a rendezvous slot and an issued token before the purge.
 	dht.MarkPrivate (privateHash);
 	assert (dht.IsLocallyPrivate (privateHash));
 	assert (!dht.IsLocallyPrivate (publicHash));

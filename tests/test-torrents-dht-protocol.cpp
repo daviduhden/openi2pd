@@ -33,10 +33,32 @@
 
 namespace i2p::torrents
 {
-// Restrict the fixture seam to the periodic callback and its generation.
-// Persistence still goes through the production queue and revocation gate.
+// Stage pending requests without a peer and drive real callbacks.
+// Persistence still uses the production queue and revocation gate.
 struct DHTLifecycleTestAccess
 {
+	static void PrivateTransition (TorrentsDHT & dht, const DHTIncomingToken & token,
+		const Torrent::InfoHash & other)
+	{
+		auto source = std::make_shared<Torrent> (token.infoHash);
+		auto request = std::make_shared<RequestInfo> (source, 1);
+		auto unrelated = std::make_shared<RequestInfo> (std::make_shared<Torrent> (other), 1);
+		auto swarm = std::make_shared<DHTTorrent> ();
+		assert (swarm->AddLocalPeer (token.peer, source));
+		dht.m_Torrents.emplace (token.infoHash, swarm);
+		assert (dht.m_IncomingTokens.Issue (token) == DHTTokenStore::Admission::Issued);
+		using Row = TorrentsDHT::PendingQuery;
+		dht.m_Queries.emplace (1, Row { token.peer, token.port, eKRPCQueryGetPeers, request, 1 });
+		dht.m_Queries.emplace (2, Row { token.peer, token.port, eKRPCQueryAnnouncePeer, request, 1 });
+		dht.m_Queries.emplace (3, Row { token.peer, token.port, eKRPCQueryGetPeers, unrelated, 1 });
+		assert (dht.m_Queries.size () == 3 && dht.GetNumTorrents () == 1 && dht.GetNumIncomingTokens () == 1);
+		dht.MarkPrivate (token.infoHash);
+		assert (!dht.GetNumTorrents () && !dht.GetNumIncomingTokens ());
+		assert (dht.m_Queries.size () == 1 && dht.m_Queries.at (3).request == unrelated);
+		assert (dht.IsLocallyPrivate (token.infoHash) && !dht.IsLocallyPrivate (other));
+		dht.Forget (other);
+		assert (dht.m_Queries.empty ());
+	}
 	static void QueueSave (TorrentsDHT & dht)
 	{
 		std::lock_guard admission (dht.m_ServiceState->ownerMutex);
@@ -677,6 +699,12 @@ void TestPersistenceGeneration ()
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
 	TorrentsTunnel tunnel ("dht-generation-test", owner, "/unused-authority", std::string_view { }, false);
+	{
+		TorrentsDHT privacy (tunnel, 1234, "privacy.dht");
+		const auto peer = MakePeer (0x31);
+		DHTLifecycleTestAccess::PrivateTransition (privacy,
+			MakeToken (0x55, MakeNodeID (peer, 1234, 1), peer, MakeInfoHash (1), 1234, 42), MakeInfoHash (2));
+	}
 	TorrentsDHT dht (tunnel, 1234, "generation.dht");
 	assert (dht.IsInitialized ());
 	std::vector<std::vector<uint8_t>> writes;

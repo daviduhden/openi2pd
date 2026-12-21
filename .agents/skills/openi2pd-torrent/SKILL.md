@@ -130,6 +130,16 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+DHT rendezvous state borrows a weak torrent owner and a verification
+epoch. Advance `SwarmEpoch` on payload invalidation, resume claims or a
+recheck. Never rescan pieces for an incoming `noseed` filter. Check the
+encoded list before refreshing the local announcement, then check the
+next outbound seed bit independently. Keep `CanPublish` on deferred
+query continuations and purge both lookups and announcements when
+metadata discloses a private hash. Exercise actual nonempty tables in
+`test-torrents-dht-protocol` and transitions in
+`test-torrents-priorities`.
+
 For BEP 19, follow one leased block across file ranges in
 `PlanTorrentWebBlock` and `FinishWebPart`. Verify authority after building
 the origin-form path, exact 206 intervals and the shared verified write

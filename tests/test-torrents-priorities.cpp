@@ -14,6 +14,7 @@
  */
 
 #include <cassert>
+#include <memory>
 #include <span>
 #include <string>
 #include <vector>
@@ -34,18 +35,19 @@ int main ()
 	DHTTorrent rendezvous;
 	i2p::data::IdentHash local { };
 	local.Fill (0);
-	const auto checkSeed = [&] (const Torrent & source, bool expected)
+	const auto checkSeed = [&] (const std::shared_ptr<Torrent> & source, bool expected)
 	{
-		const auto encoded = DHTTorrent::AnnounceArguments (NodeID { }, source, "fixture");
+		const auto encoded = DHTTorrent::AnnounceArguments (NodeID { }, *source, "fixture");
 		const auto [fields, consumed] = ExtractDictionary (encoded);
 		assert (consumed == encoded.size () && fields.size () == 4);
 		assert (fields.at ("seed") == (expected ? "i1e" : "i0e"));
 		const bool inserted = rendezvous.AddLocalPeer (local, source);
 		assert (inserted || rendezvous.HasPeers ());
 		assert (rendezvous.HasPeers (true) == !expected);
-		assert (source.GetAnnounceProgress ().completed == expected);
+		assert (source->GetAnnounceProgress ().completed == expected);
 	};
-	checkSeed (Torrent (torrent->GetInfoHash ()), false);
+	checkSeed (std::make_shared<Torrent> (torrent->GetInfoHash ()), false);
+	assert (!rendezvous.HasPeers () && rendezvous.GetPeers ().empty ());
 	assert (torrent->GetSelectedWantedBytes () == 49152 && !torrent->IsSelectedComplete ());
 	assert (!torrent->SetFilePriority (10, 1) && !torrent->SetFilePriority (0, 3));
 	assert (torrent->GetFilePriority (10) == -1);
@@ -84,7 +86,7 @@ int main ()
 	assert (torrent->IsFileComplete (1));
 	torrent->SetSelectedComplete ();
 	assert (torrent->IsComplete () && torrent->GetStatus () == eTorrentStatusSeeding);
-	checkSeed (*torrent, false);
+	checkSeed (torrent, false);
 	assert (!torrent->AreAllPiecesVerified () && torrent->GetFullLeft () == 16384);
 	assert (!torrent->GetPiece (2).IsComplete () && !torrent->GetPiece (2).IsVerified ());
 	// A boundary piece includes skipped bytes and must retain both
@@ -117,17 +119,45 @@ int main ()
 	auto finished = torrent->GetAnnounceProgress ();
 	assert (finished.left == 0 && finished.completed);
 	assert (torrent->GetLeft () == 0);
-	checkSeed (*torrent, true);
+	checkSeed (torrent, true);
 	torrent->GetPiece (2).SetIsSaving (true);
-	checkSeed (*torrent, false);
+	checkSeed (torrent, false);
 	torrent->GetPiece (2).SetIsSaving (false);
-	checkSeed (*torrent, true);
+	checkSeed (torrent, true);
 	torrent->SetError (eTorrentErrorFilesystem);
-	checkSeed (*torrent, false);
+	checkSeed (torrent, false);
 	torrent->SetError (eTorrentErrorNoError);
-	checkSeed (*torrent, true);
+	checkSeed (torrent, true);
+	assert (!rendezvous.AddPeer (local, false));
+	assert (rendezvous.GetBEncodedPeers (true) == "le");
 	torrent->InvalidatePiece (2);
-	checkSeed (*torrent, false);
+	// A local query between announcements already sees a
+	// leecher. The next announce sends seed=0 independently.
+	assert (rendezvous.HasPeers (true) && rendezvous.GetBEncodedPeers (true) != "le");
+	checkSeed (torrent, false);
+	auto & repaired = torrent->GetPiece (2);
+	auto request = repaired.AcquireBlockRequest ();
+	assert (request && request->length == bytes.size ());
+	assert (repaired.BlockReceived (reinterpret_cast<const uint8_t *> (bytes.data ()), request->length, 0));
+	assert (repaired.VerifyHash ());
+	checkSeed (torrent, true);
+	torrent->RequestLocalVerification (true, true);
+	assert (rendezvous.HasPeers (true));
+	checkSeed (torrent, false);
+	torrent->SetStopped (true);
+	assert (!rendezvous.HasPeers () && rendezvous.GetBEncodedPeers () == "le");
+	assert (DHTTorrent::AnnounceArguments (NodeID { }, *torrent, "fixture").empty ());
+	torrent->SetStopped (false);
+	checkSeed (torrent, false);
+	torrent->MarkRemoved ();
+	assert (!rendezvous.HasPeers () && rendezvous.GetPeers ().empty ());
+	assert (DHTTorrent::AnnounceArguments (NodeID { }, *torrent, "fixture").empty ());
+	auto hidden = Torrent::CreateV1 ("private", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH,
+		{ hash }, { { "http://tracker.i2p/announce" } }, true);
+	assert (hidden && hidden->IsPrivate ());
+	assert (!rendezvous.AddLocalPeer (local, hidden));
+	assert (!rendezvous.HasPeers () && rendezvous.GetBEncodedPeers () == "le");
+	assert (DHTTorrent::AnnounceArguments (NodeID { }, *hidden, "fixture").empty ());
 
 	// --- status wire tokens ------
 	// ------------------------------------------- The token table is the
@@ -202,7 +232,10 @@ int main ()
 		// A zero-length file has no payload and no covering pieces.
 		assert (!missing->InvalidateFilePieces (2));
 		assert (!missing->InvalidateFilePieces (7));
+		checkSeed (missing, true);
 		assert (missing->InvalidateFilePieces (0));
+		assert (rendezvous.HasPeers (true));
+		checkSeed (missing, false);
 		assert (!missing->GetPiece (0).IsComplete ());
 		assert (!missing->GetPiece (0).IsVerified ());
 		// The neighbour keeps its own complete piece; the shared boundary

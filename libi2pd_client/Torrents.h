@@ -1343,6 +1343,10 @@ namespace torrents
 		/// Requires valid metadata and all pieces verified and stored.
 		/// Callers enforce privacy and lifecycle before publication.
 		bool IsSwarmSeed () const;
+		/// Revoke a cached positive DHT seed claim when a
+		/// formerly verified payload can no longer be trusted.
+		/// A matching epoch alone never establishes completion.
+		uint64_t SwarmEpoch () const { return m_SwarmEpoch.load (std::memory_order_acquire); }
 		std::string GetHexStringInfoHash () const; // in url format
 		size_t GetNumPieces () const { return m_Pieces.size (); }
 		Piece & GetPiece (int index) { return m_Pieces[index]; }
@@ -1350,6 +1354,7 @@ namespace torrents
 		{
 			if (index >= m_Pieces.size ()) return;
 			m_Pieces[index].MarkCorrupt ();
+			++m_SwarmEpoch;
 			m_IsComplete.store (false, std::memory_order_release);
 		}
 		// A peer-supplied block is acceptable only while the torrent is
@@ -1665,6 +1670,7 @@ namespace torrents
 		// service only, never part of any persisted format.
 		uint64_t m_NextResumeUpdateTime = 0;
 		std::atomic<bool> m_Removed { false };
+		std::atomic<uint64_t> m_SwarmEpoch { 0 };
 		std::string m_Name, m_Announce;
 		std::string m_MetaComment, m_CreatedBy;
 		// Raw top-level bencode values other than

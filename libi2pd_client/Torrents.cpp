@@ -3468,6 +3468,7 @@ namespace torrents
 	{
 		const size_t numPieces = m_Pieces.size ();
 		if (!IsBitfieldValid (bitfield)) return false;
+		++m_SwarmEpoch;
 		bool complete = true;
 		size_t idx = 0;
 		for (size_t i = 0; i < bitfield.size (); i++)
@@ -3557,10 +3558,9 @@ namespace torrents
 				if (m_Pieces[piece].IsSaving ()) continue;
 				// MarkCorrupt() makes even a verified piece downloadable
 				// again; Reset() would keep the complete flag.
-				m_Pieces[piece].MarkCorrupt ();
+				InvalidatePiece (piece);
 				invalidated = true;
 			}
-			if (invalidated) m_IsComplete.store (false, std::memory_order_release);
 			return invalidated;
 		}
 		return false;
@@ -3596,6 +3596,7 @@ namespace torrents
 
 	void Torrent::RequestLocalVerification (bool markAllPieces, bool includeIncomplete)
 	{
+		++m_SwarmEpoch;
 		// A resume bitfield or a pre-existing final file only claims which
 		// bytes should be on disk. Both are marked pending: they are excluded
 		// from CreateBitfield()/HAVE until the storage service has hashed
@@ -3645,6 +3646,7 @@ namespace torrents
 				}
 			}
 			if (!backedByExistingFiles) continue;
+			if (!marked) ++m_SwarmEpoch;
 			piece.MarkPendingVerification ();
 			++marked;
 		}

@@ -322,14 +322,17 @@ namespace torrents
 		// local=true reserves one slot for our own rendezvous identity even
 		// when remote announcers have filled the normal per-torrent cap.
 		bool AddPeer (const i2p::data::IdentHash & peer, bool seed = false, bool local = false);
-		/// Refresh our reserved slot on the service thread. Returns
-		/// true only on insertion, just like AddPeer.
-		bool AddLocalPeer (const i2p::data::IdentHash & peer, const Torrent & torrent)
+		/// Refresh our reserved slot on the service thread. Retain
+		/// only weak session authority. True means insertion.
+		bool AddLocalPeer (const i2p::data::IdentHash & peer, const std::shared_ptr<Torrent> & torrent);
+		/// The caller must also check tunnel membership and the
+		/// private hash registry before starting any network work.
+		static bool CanAnnounce (const Torrent & torrent)
 		{
-			return AddPeer (peer, torrent.IsSwarmSeed (), true);
+			return torrent.HasPeerID () && !torrent.IsStopped () && !torrent.IsRemoved () && !torrent.IsPrivate ();
 		}
-		/// Encode owned arguments for an admitted announce on the
-		/// service thread. The caller bounds the borrowed token.
+		/// Encode owned arguments or return empty on refusal.
+		/// Call on the service thread with an opaque token.
 		static std::string AnnounceArguments (const NodeID & id, const Torrent & torrent, std::string_view token);
 		bool RemovePeer (const i2p::data::IdentHash & peer);
 		bool CleanUp (uint64_t ts); // return true if empty
@@ -343,6 +346,14 @@ namespace torrents
 		std::unordered_set<i2p::data::IdentHash> GetPeers () const;
 
 	private:
+		struct Local
+		{
+			i2p::data::IdentHash peer;
+			std::weak_ptr<const Torrent> owner;
+			uint64_t epoch;
+		};
+		std::optional<Local> m_Local;
+		bool Visible (const i2p::data::IdentHash & peer, uint64_t now, uint64_t updated, bool seed, bool noSeeds) const;
 		std::unordered_map<i2p::data::IdentHash, std::pair<uint64_t, bool>> m_Peers; // monotonic update time, seed
 	};
 
@@ -731,6 +742,7 @@ namespace torrents
 		// The protocol regression drives the real periodic-save callback
 		// without waiting for its production timer or opening a network.
 		friend struct DHTLifecycleTestAccess;
+		bool CanPublish (const std::shared_ptr<Torrent> & torrent) const;
 
 		using TimerCallback = std::function<void (const boost::system::error_code &)>;
 		using TimerAction = std::function<void (TorrentsDHT &, const boost::system::error_code &)>;
