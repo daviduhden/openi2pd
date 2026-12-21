@@ -32,6 +32,14 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Restart not confirmed", "未确认重启" },
+			{ "Connected to a new router generation", "已连接到新的路由器实例" },
+			{ "Waiting for a new router generation", "正在等待新的路由器实例" },
+			{ "Restart pending | c cancel", "等待重启 | c 取消" },
+			{ "Restart | x after drain | X now", "重启 | x 等待中转隧道结束 | X 立即重启" },
+			{ "Supervised restart unavailable", "无法由服务管理器重启" },
+			{ "Restart after draining transit tunnels? [y/N] ", "在中转隧道结束后重启吗？[y/N] " },
+			{ "Restart now? Type RESTART to confirm: ", "立即重启？输入 RESTART 确认： " },
 			{ "K back | [ ] select | I import | X revoke", "K 返回 | [ ] 选择 | I 导入 | X 撤销" },
 			{ "Expires (Unix time)", "到期时间 (Unix)" },
 			{ "K encrypted destinations", "K 加密目标" },

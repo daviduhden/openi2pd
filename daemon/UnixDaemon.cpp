@@ -21,6 +21,8 @@
 #ifndef _WIN32
 
 #include <cstdio>
+#include <cstdlib>
+#include "Random.h"
 #include <errno.h>
 #include <signal.h>
 #include <stdlib.h>
@@ -190,6 +192,7 @@ static void HandlePendingSignals ()
 			i2p::log::Logger ().Reopen ();
 			break;
 		case SIGINT:
+			i2p::util::RestartPolicy ().Stop ();
 			if (i2p::context.AcceptsTunnels () && Daemon.gracefulShutdownInterval.load () == 0)
 			{
 				// Route the signal-driven drain through the shared entry point so
@@ -202,6 +205,7 @@ static void HandlePendingSignals ()
 				Daemon.running = 0;
 			break;
 		case SIGTERM:
+			i2p::util::RestartPolicy ().Stop ();
 			// Prompt ordered shutdown: stop accepting work, stop the owned
 			// workers and flush state. SIGINT is the slower transit-tunnel
 			// drain. SIGABRT is deliberately not handled: an abort must keep
@@ -574,6 +578,18 @@ namespace util
 			}
 		}
 		gracefulShutdownInterval = 0; // not specified
+#if defined(__linux__) && !defined(__ANDROID__)
+		// The unit explicitly claims the exit protocol. Never send
+		// its invocation identifier to the presentation channel.
+		const char * mode = std::getenv ("OPENI2PD_RESTART");
+		const char * invocation = std::getenv ("INVOCATION_ID");
+		if (mode && invocation && SupervisedRestart::SystemdContract (
+			!isDaemon && IsService (), getppid () == 1, mode, invocation))
+		{
+			const uint64_t high = i2p::crypto::RandomUInt32 ();
+			RestartPolicy ().Enable ((high << 32) | i2p::crypto::RandomUInt32 ());
+		}
+#endif
 
 		// handle signal TSTP
 		bool handleTSTP = false;
@@ -974,6 +990,8 @@ namespace util
 			close (pidFH);
 			pidFH = -1;
 		}
+		// A stop received during teardown overrides the restart.
+		if (g_PendingSignals[SIGINT] || g_PendingSignals[SIGTERM]) RestartPolicy ().Stop ();
 		return stopped;
 	}
 
@@ -1019,14 +1037,10 @@ namespace util
 			if (!running) break;
 #endif
 			HandlePendingSignals ();
-			if (gracefulShutdownInterval)
+			if (AdvanceDrain ())
 			{
-				gracefulShutdownInterval--; // - 1 second
-				if (gracefulShutdownInterval <= 0 || i2p::tunnel::tunnels.CountTransitTunnels () <= 0)
-				{
-					LogPrint (eLogInfo, "Graceful shutdown");
-					return;
-				}
+				LogPrint (eLogInfo, "Graceful shutdown");
+				return;
 			}
 		}
 	}

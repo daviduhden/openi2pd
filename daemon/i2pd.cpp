@@ -214,8 +214,10 @@ int RunI2PD (int argc, char * argv[])
 	if (!Daemon.init (argc, argv)) return EXIT_FAILURE;
 	if (!Daemon.start ()) return EXIT_FAILURE;
 	Daemon.run ();
-	Daemon.stop ();
-	return EXIT_SUCCESS;
+	const bool stopped = Daemon.stop ();
+	if (i2p::util::RestartPolicy ().Consume (stopped))
+		return i2p::util::SupervisedRestart::ExitStatus;
+	return stopped ? EXIT_SUCCESS : EXIT_FAILURE;
 }
 
 #ifdef _WIN32

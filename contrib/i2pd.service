@@ -61,6 +61,11 @@ SendSIGKILL=yes
 # KillSignal and TimeoutStopSec, so a `systemctl restart` and a
 # package upgrade wait for the same drain.
 # StartLimitIntervalSec/StartLimitBurst in [Unit] bound the retry rate.
+# A confirmed TUI restart uses a clean, distinct exit only after
+# ordered shutdown. Keep this opt-in and both directives together.
+Environment=OPENI2PD_RESTART=systemd-v1
+SuccessExitStatus=75
+RestartForceExitStatus=75
 Restart=on-failure
 RestartSec=5s
 LimitNOFILE=8192

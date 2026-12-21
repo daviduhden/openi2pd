@@ -186,6 +186,8 @@ enum class PromptKind
 	ConfirmReloadTunnels,
 	ConfirmShutdownGraceful,
 	ConfirmShutdownImmediate,
+	ConfirmRestart,
+	ConfirmRestartNow,
 	Bandwidth,
 	PlanField,
 	ConfirmPlan,
@@ -1770,6 +1772,8 @@ private:
 	i2p::tui::Client m_Client;
 	const Theme & m_Theme;
 	bool m_Connected = false;
+	std::string m_RestartPrompt, m_AwaitingRestart;
+	std::chrono::steady_clock::time_point m_RestartDeadline {};
 	// True once a successful snapshot arrived. A disconnected client keeps
 	// the last snapshot for reference, but every panel marks it stale
 	// instead of presenting cached rows as live.
@@ -1967,6 +1971,11 @@ int App::Run ()
 /// @post Success sets `m_Connected` and resets refresh deadlines.
 void App::ConnectIfNeeded ()
 {
+	if (!m_AwaitingRestart.empty () && std::chrono::steady_clock::now () >= m_RestartDeadline)
+	{
+		m_AwaitingRestart.clear ();
+		SetStatus ("Restart not confirmed", true);
+	}
 	if (m_Connected) return;
 	auto now = std::chrono::steady_clock::now ();
 	if (now < m_NextConnect) return;
@@ -2059,6 +2068,20 @@ void App::Refresh ()
 		{
 			ParseState (payload);
 			m_StateLoaded = true;
+			if (!m_AwaitingRestart.empty ())
+			{
+				const auto & generation = Field ("restart.generation");
+				if (i2p::util::SupervisedRestart::ValidGeneration (generation) && generation != m_AwaitingRestart)
+				{
+					m_AwaitingRestart.clear ();
+					SetStatus ("Connected to a new router generation", false);
+				}
+				else if (Field ("restart.pending") != "1")
+				{
+					m_AwaitingRestart.clear ();
+					SetStatus ("Restart not confirmed", true);
+				}
+			}
 		}
 
 		if (m_Tab == Tab::Peers && Request ("PEERS 200", payload))
@@ -3913,6 +3936,20 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::ConfirmRestart || kind == PromptKind::ConfirmRestartNow)
+	{
+		const bool immediate = kind == PromptKind::ConfirmRestartNow;
+		if (immediate ? Trim (input) != "RESTART" : !IsAffirmative (ToLowerAscii (Trim (input)))) return;
+		const auto mode = immediate ? "ADMIN RESTART IMMEDIATE " : "ADMIN RESTART GRACEFUL ";
+		if (SendAdminCommand (mode + m_RestartPrompt))
+		{
+			m_AwaitingRestart = m_RestartPrompt;
+			m_RestartDeadline = std::chrono::steady_clock::now () + 720s;
+			SetStatus ("Waiting for a new router generation", false);
+		}
+		return;
+	}
+
 	if (kind == PromptKind::ConfirmShutdownGraceful)
 	{
 		auto answer = ToLowerAscii (Trim (input));
@@ -5106,6 +5143,10 @@ void App::DrawStatus (int top, int height, int width)
 	if (ToU64 (Field ("queue.stalled"))) alert ("Queue stalled");
 	if (ToU64 (Field ("memory.pressure"))) alert ("Memory pressure");
 	if (!alarm.empty ()) PutLine (row++, alarm, width, m_Theme.Attributes (ThemeRole::Error));
+	if (row < top + height && i2p::util::SupervisedRestart::ValidGeneration (Field ("restart.generation")))
+		PutLine (row++, Field ("restart.pending") == "1"
+			? i2p::i18n::tr ("Restart pending | c cancel")
+			: i2p::i18n::tr ("Restart | x after drain | X now"), width);
 	if (m_Prompt == PromptKind::Dashboard)
 	{
 		if (row < top + height)
@@ -7480,13 +7521,27 @@ void App::HandleKey (int key)
 			BeginPrompt (PromptKind::Dashboard, "Order (0 resets): ", m_Options.dashboard.Order ());
 			return;
 		case 'J': m_ShowQueues = !m_ShowQueues; m_Scroll = 0; return;
+		case 'x':
+		case 'X':
+			m_RestartPrompt = Field ("restart.generation");
+			if (!m_Connected || !i2p::util::SupervisedRestart::ValidGeneration (m_RestartPrompt)
+				|| Field ("restart.pending") != "0" || !m_AwaitingRestart.empty ())
+			{
+				SetStatus ("Supervised restart unavailable", true);
+				return;
+			}
+			if (key == 'x') BeginPrompt (PromptKind::ConfirmRestart, "Restart after draining transit tunnels? [y/N] ");
+			else BeginPrompt (PromptKind::ConfirmRestartNow, "Restart now? Type RESTART to confirm: ");
+			return;
 		case 's': BeginShutdownPrompt (false); return;
 		case 'S': BeginShutdownPrompt (true); return;
 		case 'b':
 		case 'B': BeginBandwidthPrompt (); return;
 		case '%': BeginSharePrompt (); return;
 		case 'c':
-		case 'C': SendAdminCommand ("ADMIN SHUTDOWN CANCEL"); return;
+		case 'C':
+			if (SendAdminCommand ("ADMIN SHUTDOWN CANCEL")) m_AwaitingRestart.clear ();
+			return;
 		default: break;
 		}
 	}

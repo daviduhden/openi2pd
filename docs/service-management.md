@@ -80,13 +80,38 @@ has to observe a crash and apply its restart policy. The same applies to
 |---|---|
 | `0` | Clean stop, including an orderly `SIGINT`/`SIGTERM` stop. |
 | `1` | Configuration, pidfile, sandbox, log or startup failure, or a caught fatal exception. |
+| `75` | One ordered restart requested under the packaged systemd contract. |
 | `128+N` | Terminated by signal `N`; for example `137` is `SIGKILL` and `134` is `SIGABRT`. |
 
 Restart-on-failure policies (`Restart=on-failure`, `respawn`, `restart =
-on-failure`) must treat `0` as healthy and every non-zero or signal exit as a
-failure. The drain budget is 600 s; a 660 s stop timeout leaves a 60 s margin
+on-failure`) treat `0` as healthy. The systemd unit reserves status `75`
+for the explicit restart contract below. The drain budget is 600 s. A
+660 s stop timeout leaves a 60 s margin
 for the ordered stop body. Do not set a shorter timeout without measuring the
 shutdown path.
+
+### Restart from the TUI
+
+The packaged Linux systemd unit supplies `OPENI2PD_RESTART=systemd-v1`,
+`SuccessExitStatus=75` and `RestartForceExitStatus=75`. Keep these three
+settings together. A custom unit without this contract must omit the
+environment variable. The daemon checks foreground service mode, a direct
+parent of PID 1 and a systemd invocation ID, then creates a fresh public
+generation number. It cannot verify the manager's effective unit overrides.
+
+In Status, press `x` to drain before restarting or `X` for an immediate
+ordered restart. Confirm the prompt. Press `c` to cancel an active drain.
+The supervisor retains all launch authority. A normal stop clears the
+request and the daemon only returns 75 after a completed drain and clean
+teardown. Failure keeps the existing bounded manager policy. A new process
+never inherits the previous restart request. The TUI waits up to twelve
+minutes for a different generation, without automatically retrying.
+This confirms a new local connection, independent of network readiness.
+
+Other desktop service managers receive no restart request from this
+implementation. OpenBSD keeps its existing pledge restrictions. Android
+uses the service-owned restart controller and observes the native startup
+outcome before retiring the request.
 
 ### Manager matrix
 

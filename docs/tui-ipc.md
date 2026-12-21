@@ -115,6 +115,7 @@ I2PDTUI/1 ADMIN LOG-REOPEN
 I2PDTUI/1 ADMIN LOGLEVEL none|critical|error|warn|info|debug
 I2PDTUI/1 ADMIN RESEED
 I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL|IMMEDIATE|CANCEL
+I2PDTUI/1 ADMIN RESTART GRACEFUL|IMMEDIATE <generation>
 I2PDTUI/1 ADMIN RELOAD TUNNELS
 I2PDTUI/1 ADMIN BANDWIDTH K|L|M|N|O|P|X
 I2PDTUI/1 ADMIN SHARE 0..100
@@ -232,6 +233,13 @@ response is still subject to the 256 KiB payload limit. Unknown fields must be
 ignored, so later schemas can add fields without a new protocol version.
 
 Any argument after `CONFIG` is rejected with error code 4 (`BadArgument`).
+`STATE` exposes `restart.generation` and `restart.pending` only with
+the [systemd restart contract](service-management.md#restart-from-the-tui).
+The unsigned decimal generation is public correlation data and may be
+zero. Stale generations, concurrent requests and unsupported supervisors
+are refused. `ADMIN SHUTDOWN CANCEL` cancels the associated drain and
+clears restart intent. A successful request acknowledges admission only.
+
 `TRUST` includes the `membership` label verified at publication or a
 single dash for no family. On the NetDb trust panel (`t`), press `J`
 to preview a change and confirm it. Joining creates a public link to

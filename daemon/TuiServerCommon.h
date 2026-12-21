@@ -39,6 +39,7 @@ namespace tui
 		ShutdownGraceful,
 		ShutdownImmediate,
 		ShutdownCancel,
+		Restart,
 		ReloadTunnels,
 		SetTunnel,
 		BatchTunnels,

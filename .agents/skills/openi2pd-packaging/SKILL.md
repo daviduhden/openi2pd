@@ -106,6 +106,12 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+Keep the systemd restart marker and both status-75 directives together.
+The daemon binds a single request to a public generation and consumes it
+only after successful ordered shutdown. Test stale generation, duplicate
+admission, cancellation, stop precedence and failed teardown independently
+of manager startup and of the existing start-limit settings.
+
 - shfmt spaces grouped case alternatives and can move branch indentation.
   Compare full maintained phase groups and branch actions in source contracts,
   including static/regular postinst, preinst and purge-only postrm. An early

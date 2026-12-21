@@ -21,6 +21,7 @@
 #include "daemon/DaemonInit.h"
 #include "daemon/ProgressMonitor.h"
 #include "MemoryPressure.h"
+#include "SupervisedRestart.h"
 
 using i2p::util::DaemonInitPhase;
 using i2p::util::DaemonInitTransaction;
@@ -61,8 +62,47 @@ static void CheckMemoryPressure ()
 	assert (state.Current () == Pressure::Normal);
 }
 
+static void CheckRestart ()
+{
+	using Restart = i2p::util::SupervisedRestart;
+	constexpr auto invocation = "0123456789abcdef0123456789abcdef";
+	assert (Restart::SystemdContract (true, true, "systemd-v1", invocation));
+	assert (!Restart::SystemdContract (true, false, "systemd-v1", invocation));
+	assert (!Restart::SystemdContract (false, true, "systemd-v1", invocation));
+	assert (!Restart::SystemdContract (true, true, "systemd-v1", ""));
+	assert (!Restart::SystemdContract (true, true, "", invocation));
+	Restart disabled;
+	assert (!disabled.Arm ("1"));
+	Restart active;
+	active.Enable (0);
+	assert (!active.Arm ("1"));
+	assert (active.Arm ("0"));
+	assert (!active.Arm ("0"));
+	active.Cancel ();
+	active.Drained ();
+	assert (active.Get () == Restart::State::Ready);
+	assert (active.Arm ("0"));
+	active.Drained ();
+	assert (active.Consume (true));
+	assert (!active.Consume (true));
+	Restart next;
+	next.Enable (1);
+	assert (!next.Arm ("0"));
+	assert (next.Arm ("1"));
+	next.Drained ();
+	next.Stop ();
+	assert (!next.Consume (true));
+	Restart failed;
+	failed.Enable (2);
+	assert (failed.Arm ("2"));
+	failed.Drained ();
+	assert (!failed.Consume (false));
+	assert (!failed.Consume (true));
+}
+
 int main ()
 {
+	CheckRestart ();
 	CheckMemoryPressure ();
 	using Probe = i2p::util::ProgressProbe;
 	Probe observed;

@@ -38,6 +38,14 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Restart not confirmed", "Перезапуск не подтверждён" },
+			{ "Connected to a new router generation", "Установлено соединение с новым экземпляром маршрутизатора" },
+			{ "Waiting for a new router generation", "Ожидание нового экземпляра маршрутизатора" },
+			{ "Restart pending | c cancel", "Ожидается перезапуск | c отменить" },
+			{ "Restart | x after drain | X now", "Перезапуск | x после завершения туннелей | X сейчас" },
+			{ "Supervised restart unavailable", "Перезапуск службой недоступен" },
+			{ "Restart after draining transit tunnels? [y/N] ", "Перезапустить после завершения транзитных туннелей? [д/Н] " },
+			{ "Restart now? Type RESTART to confirm: ", "Перезапустить сейчас? Введите RESTART для подтверждения: " },
 			{ "K back | [ ] select | I import | X revoke", "K назад | [ ] выбор | I импорт | X отзыв" },
 			{ "Expires (Unix time)", "Истекает (время Unix)" },
 			{ "K encrypted destinations", "K зашифрованные адреса" },

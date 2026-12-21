@@ -319,6 +319,11 @@ namespace util
 				SetAdminResultMessage (result, start ? "tunnel started" : "tunnel stopped");
 				break;
 			}
+			case AdminCommandKind::Restart:
+				if (!Daemon.RequestRestart (BoundedAdminText (command.name, sizeof (command.name)), command.enabled))
+					result.code = AdminResultCode::Unavailable;
+				SetAdminResultMessage (result, result.code == AdminResultCode::Ok ? "requested" : "unavailable");
+				break;
 			case AdminCommandKind::ShutdownGraceful:
 				if (!Daemon.BeginGracefulShutdown ())
 				{
@@ -906,25 +911,60 @@ namespace util
 		return service;
 	}
 
+	bool Daemon_Singleton::RequestRestart (std::string_view generation, bool immediate)
+	{
+		std::lock_guard lock (m_DrainMutex);
+		if (!SupportsGracefulShutdown () || !running || GetGracefulShutdownInterval () > 0
+			|| !RestartPolicy ().Arm (generation)) return false;
+		StartDrainLocked (immediate);
+		return true;
+	}
+
 	bool Daemon_Singleton::BeginGracefulShutdown ()
 	{
+		std::lock_guard lock (m_DrainMutex);
 		if (!SupportsGracefulShutdown ()) return false;
+		if (!running)
+		{
+			RestartPolicy ().Stop ();
+			return false;
+		}
+		RestartPolicy ().Cancel ();
 		// Signal-driven and IPC-driven requests are idempotent: a second
 		// request while the drain is active must not restart the countdown.
 		if (GetGracefulShutdownInterval () > 0) return true;
+		StartDrainLocked (false);
+		return true;
+	}
+
+	void Daemon_Singleton::StartDrainLocked (bool immediate)
+	{
 
 		m_GracefulTransitRestore = i2p::context.AcceptsTunnels ();
 		i2p::context.SetAcceptsTunnels (false);
-		int timeout = i2p::tunnel::tunnels.GetTransitTunnelsExpirationTimeout ();
+		int timeout = immediate ? 1 : i2p::tunnel::tunnels.GetTransitTunnelsExpirationTimeout ();
 		if (timeout <= 0) timeout = 10 * 60;
 		SetGracefulShutdownInterval (timeout);
 		LogPrint (eLogInfo, "Daemon: Graceful shutdown after ", timeout, " seconds");
+	}
+
+	bool Daemon_Singleton::AdvanceDrain ()
+	{
+		std::lock_guard lock (m_DrainMutex);
+		const int left = GetGracefulShutdownInterval ();
+		if (!running || left <= 0) return false;
+		SetGracefulShutdownInterval (left - 1);
+		if (left > 1 && i2p::tunnel::tunnels.CountTransitTunnels ()) return false;
+		running.store (false);
+		RestartPolicy ().Drained ();
 		return true;
 	}
 
 	bool Daemon_Singleton::CancelGracefulShutdown ()
 	{
-		if (!SupportsGracefulShutdown ()) return false;
+		std::lock_guard lock (m_DrainMutex);
+		if (!SupportsGracefulShutdown () || !running) return false;
+		RestartPolicy ().Cancel ();
 		if (GetGracefulShutdownInterval () <= 0) return true;
 		SetGracefulShutdownInterval (0);
 		i2p::context.SetAcceptsTunnels (m_GracefulTransitRestore);

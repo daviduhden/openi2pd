@@ -32,6 +32,14 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Restart not confirmed", "Reinicio sin confirmar" },
+			{ "Connected to a new router generation", "Conexión a una nueva ejecución del router" },
+			{ "Waiting for a new router generation", "Esperando una nueva ejecución del router" },
+			{ "Restart pending | c cancel", "Reinicio pendiente | c cancelar" },
+			{ "Restart | x after drain | X now", "Reiniciar | x tras el drenaje | X ahora" },
+			{ "Supervised restart unavailable", "Reinicio supervisado no disponible" },
+			{ "Restart after draining transit tunnels? [y/N] ", "¿Reiniciar al finalizar los túneles de tránsito? [s/N] " },
+			{ "Restart now? Type RESTART to confirm: ", "¿Reiniciar ahora? Escribe RESTART para confirmar: " },
 			{ "K back | [ ] select | I import | X revoke", "K volver | [ ] elegir | I importar | X revocar" },
 			{ "Expires (Unix time)", "Caduca (tiempo Unix)" },
 			{ "K encrypted destinations", "K destinos cifrados" },

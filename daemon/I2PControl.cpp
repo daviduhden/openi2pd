@@ -1016,6 +1016,7 @@ namespace client
 
 	void I2PControlService::ShutdownHandler (std::ostringstream & results)
 	{
+		i2p::util::RestartPolicy ().Stop ();
 		LogPrint (eLogInfo, "I2PControl: Shutdown requested");
 		InsertParam (results, "Shutdown", "");
 		m_ShutdownTimer.expires_after (std::chrono::seconds (1)); // 1 second to make sure response has been sent
@@ -1030,6 +1031,7 @@ namespace client
 	{
 		i2p::context.SetAcceptsTunnels (false);
 		int timeout = i2p::tunnel::tunnels.GetTransitTunnelsExpirationTimeout ();
+		i2p::util::RestartPolicy ().Stop ();
 		LogPrint (eLogInfo, "I2PControl: Graceful shutdown requested, ", timeout, " seconds remains");
 		InsertParam (results, "ShutdownGraceful", "");
 		m_ShutdownTimer.expires_after (std::chrono::seconds (timeout + 1)); // + 1 second

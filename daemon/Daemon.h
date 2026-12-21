@@ -15,6 +15,8 @@
 #define DAEMON_H__
 
 #include <atomic>
+#include <mutex>
+#include "SupervisedRestart.h"
 #include <memory>
 #include <string>
 #include <string_view>
@@ -58,7 +60,14 @@ namespace util
 		 */
 		bool BeginGracefulShutdown ();
 		bool CancelGracefulShutdown ();
-		void RequestImmediateShutdown () { running.store (false, std::memory_order_release); };
+		/// Arm one successor for this service generation. The daemon
+		/// thread owns teardown, even for an immediate restart.
+		bool RequestRestart (std::string_view generation, bool immediate);
+		void RequestImmediateShutdown ()
+		{
+			RestartPolicy ().Stop ();
+			running.store (false, std::memory_order_release);
+		}
 		void setDataDir (std::string_view path);
 
 	public:
@@ -70,6 +79,9 @@ namespace util
 		virtual ~Daemon_Singleton ();
 
 		bool IsService () const;
+		/// Advance an active drain on the daemon thread. Stop
+		/// accepting cancellation once the final tick commits.
+		bool AdvanceDrain ();
 
 		/*
 		 * Prepare workers before the parent installs its runtime sandbox.
@@ -99,6 +111,8 @@ namespace util
 		// Transit acceptance observed when a graceful drain started, so a
 		// cancellation restores the configured policy instead of forcing ON.
 		std::atomic<bool> m_GracefulTransitRestore { false };
+		std::mutex m_DrainMutex;
+		void StartDrainLocked (bool immediate);
 
 		std::string DaemonDataDir;
 	};

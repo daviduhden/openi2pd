@@ -268,6 +268,13 @@ namespace tui
 			AppendField (payload, "router.floodfill", i2p::context.IsFloodfill ());
 			AppendField (payload, "router.accepts_tunnels", i2p::context.AcceptsTunnels ());
 			AppendField (payload, "router.uptime", i2p::context.GetUptime ());
+			const auto restart = i2p::util::RestartPolicy ().Get ();
+			if (restart == i2p::util::SupervisedRestart::State::Ready
+				|| restart == i2p::util::SupervisedRestart::State::Pending)
+			{
+				AppendField (payload, "restart.generation", std::string (i2p::util::RestartPolicy ().Generation ()));
+				AppendField (payload, "restart.pending", restart == i2p::util::SupervisedRestart::State::Pending);
+			}
 			AppendField (payload, "router.bandwidth_limit", i2p::context.GetBandwidthLimit ());
 			AppendField (payload, "log.level", static_cast<int> (i2p::log::Logger ().GetLogLevel ()));
 			AppendField (payload, "log.file", std::string (i2p::log::Logger ().FileStatus ()));
@@ -1780,6 +1787,13 @@ namespace tui
 				command.kind = add ? AdminCommandKind::AddressSubAdd : AdminCommandKind::AddressSubRemove;
 				std::snprintf (command.destination, sizeof (command.destination), "%s", request->argument.c_str ());
 				return runAdmin (add ? "address-sub-add" : "address-sub-remove", command);
+			}
+			case RequestType::AdminRestart:
+			{
+				AdminCommand command { AdminCommandKind::Restart, 0, request->enabled };
+				if (request->argument.size () >= sizeof (command.name)) return makeOk ("result=error\n");
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				return runAdmin ("restart", command);
 			}
 			case RequestType::AdminShutdown:
 			{

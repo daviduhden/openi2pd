@@ -22,6 +22,7 @@
 #include "Expected.h"
 #include "NetworkPlan.h"
 #include "FamilyName.h"
+#include "SupervisedRestart.h"
 #include <limits>
 #include <optional>
 #include <string>
@@ -192,6 +193,7 @@ namespace tui
 		NetworkPolicy,
 		AdminNetworkPolicy,
 		AdminShutdown,
+		AdminRestart,
 		AdminReloadTunnels,
 		TunnelInventory,
 		TunnelCertificate,
@@ -881,6 +883,17 @@ namespace tui
 			{
 				request.enabled = action == "RESEED-LOCAL";
 				request.type = RequestType::AdminReseed;
+			}
+			else if (action == "RESTART")
+			{
+				const auto mode = detail::NextToken (rest);
+				const auto generation = detail::NextToken (rest);
+				if ((mode != "GRACEFUL" && mode != "IMMEDIATE")
+					|| !i2p::util::SupervisedRestart::ValidGeneration (generation))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid restart request" });
+				request.type = RequestType::AdminRestart;
+				request.enabled = mode == "IMMEDIATE";
+				request.argument = generation;
 			}
 			else if (action == "SHUTDOWN")
 			{

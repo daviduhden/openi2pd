@@ -493,6 +493,14 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL https://example.invalid"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED now").has_value ());
 
+	const auto restartRequest = ParseRequest ("I2PDTUI/1 ADMIN RESTART GRACEFUL 0");
+	assert (restartRequest && restartRequest->type == RequestType::AdminRestart
+		&& !restartRequest->enabled && restartRequest->argument == "0");
+	const auto quick = ParseRequest ("I2PDTUI/1 ADMIN RESTART IMMEDIATE 18446744073709551615");
+	assert (quick && quick->enabled);
+	for (const char * invalid : { "GRACEFUL", "GRACEFUL 00", "CANCEL 0", "GRACEFUL 7 8",
+		"IMMEDIATE -1", "IMMEDIATE 18446744073709551616", "IMMEDIATE /bin/router" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN RESTART ") + invalid));
 	auto graceful = ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL");
 	assert (graceful.has_value () && graceful->type == RequestType::AdminShutdown);
 	assert (graceful->shutdownMode == AdminShutdownMode::Graceful);
