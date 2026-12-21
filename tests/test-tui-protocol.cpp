@@ -61,6 +61,11 @@ static void TestRequests ()
 	auto page = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 files 992 16 841");
 	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841
 		&& page->pageOffset == 992 && page->argument == "files");
+	auto policy = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 sequence-on");
+	assert (policy && policy->type == RequestType::TorrentPolicy && policy->pageRevision == 841
+		&& policy->argument == "sequence-on");
+	for (const auto invalid : { "0 0 1 history-on", "1 7 0 history-off", "1 2 3 history-clear extra", "0 1 1 on" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-POLICY ") + invalid));
 	auto edit = ParseRequest ("I2PDTUI/1 TORRENT-FILE-SET 2 7 841 1000 2");
 	assert (edit && edit->type == RequestType::TorrentFileSet && edit->argument == "1000 2");
 	for (const auto * invalid : { "PAGE 0 0 files 0 16 0", "PAGE 0 2 list 0 16 0", "PAGE 0 1 bogus 0 1 1",

@@ -36,6 +36,24 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void transferPolicyPreservesUnsignedHistoryAndRevision() {
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "detail.policyRevision", "11", "detail.inOrder", "0", "detail.historyEnabled", "1",
+                "detail.uploadedHistory", "18446744073709551615", "detail.activityHour", "1",
+                "detail.uploaded", "42", "detail.settingsPending", "0", "detail.settingsError", "0"));
+        var policy = TorrentControl.TransferPolicy.read(fields);
+        assertEquals("18446744073709551615", policy.uploaded());
+        assertEquals("TORRENT-POLICY 0 7 11 sequence-on", policy.command(0, "7", 0));
+        assertEquals("TORRENT-POLICY 0 7 11 history-off", policy.command(0, "7", 1));
+        assertEquals("TORRENT-POLICY 0 7 11 history-clear", policy.command(0, "7", 2));
+        fields.put("detail.activityHour", "-1");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.TransferPolicy.read(fields));
+        fields.put("detail.activityHour", "2");
+        fields.put("detail.policyRevision", "0");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.TransferPolicy.read(fields));
+    }
+
+    @Test
     public void sessionLimitsRequireBoundedDecimalFields() {
         var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",

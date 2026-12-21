@@ -143,6 +143,7 @@ enum class PromptKind
 	CreateTorrent,
 	CreateTorrentAdvanced,
 	TorrentLimits,
+	TorrentPolicy,
 	AddTracker,
 	RemoveTracker,
 	FilePriority,
@@ -274,6 +275,8 @@ struct TorrentRow
 	double percent = -1.0;
 	bool privateTorrent = false;
 	std::optional<bool> swarmSeed;
+	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0;
+	bool inOrder = false, historyEnabled = false, settingsPending = false, settingsError = false;
 	std::optional<uint64_t> eta;
 };
 
@@ -1113,6 +1116,20 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.privateTorrent = value == "1";
 	else if (field == "swarmSeed")
 		row.swarmSeed = i2p::tui::ParseBooleanField (value);
+	else if (field == "policyRevision")
+		row.policyRevision = ToU64 (value);
+	else if (field == "uploadedHistory")
+		row.uploadedHistory = ToU64 (value);
+	else if (field == "activityHour")
+		row.activityHour = ToU64 (value);
+	else if (field == "inOrder")
+		row.inOrder = value == "1";
+	else if (field == "historyEnabled")
+		row.historyEnabled = value == "1";
+	else if (field == "settingsPending")
+		row.settingsPending = value == "1";
+	else if (field == "settingsError")
+		row.settingsError = value == "1";
 	else if (field == "downloaded")
 		row.downloaded = ToU64 (value);
 	else if (field == "uploaded")
@@ -1767,6 +1784,7 @@ private:
 	int m_TorrentDetailScroll = 0;
 	TorrentPageCursor m_ListPage, m_DetailPage;
 	uint64_t m_PendingFileRevision = 0;
+	std::string m_PendingPolicy;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
 	// but emits at most 16 per response, so the comments tab pages
 	// explicitly.
@@ -2670,7 +2688,7 @@ bool App::ParseCommandResult (const std::string & payload)
 	if (error && MapValue (fields, "page.stale") == "1")
 	{
 		m_DetailPage = { };
-		SetStatus ("File list changed, edit cancelled", true);
+		SetStatus ("selected torrent changed; edit cancelled", true);
 		return false;
 	}
 	if (message.empty ())
@@ -3647,7 +3665,8 @@ void App::CommitPrompt ()
 		return;
 	}
 
-	if (kind == PromptKind::FilePriority || kind == PromptKind::CommentsToggle || kind == PromptKind::CommentAdd
+	if (kind == PromptKind::TorrentPolicy || kind == PromptKind::FilePriority
+		|| kind == PromptKind::CommentsToggle || kind == PromptKind::CommentAdd
 		|| kind == PromptKind::CommentHide || kind == PromptKind::CommentUnhide
 		|| kind == PromptKind::TorrentMetaComment || kind == PromptKind::TorrentMetaCreatedBy)
 	{
@@ -3675,7 +3694,13 @@ void App::CommitPrompt ()
 				&& std::all_of (text.begin (), text.end (), [] (char c) { return c >= '0' && c <= '9'; });
 		};
 		std::string command;
-		if (kind == PromptKind::FilePriority)
+		if (kind == PromptKind::TorrentPolicy)
+		{
+			if (!IsAffirmative (value)) return;
+			command = "TORRENT-POLICY ";
+			value = std::move (m_PendingPolicy);
+		}
+		else if (kind == PromptKind::FilePriority)
 		{
 			auto split = value.find (' ');
 			valid = valid && split != std::string::npos && digits (value.substr (0, split))
@@ -5094,6 +5119,18 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 	snprintf (percent, sizeof (percent), "%.1f%%", info.percent);
 	add ("Size", HumanBytes (info.total));
 	add ("Selection progress", percent);
+	if (info.policyRevision)
+	{
+		add ("I Sequential", i2p::i18n::tr (info.inOrder ? "yes" : "no"));
+		add ("J Save history", i2p::i18n::tr (info.historyEnabled ? "yes" : "no"));
+		if (info.historyEnabled)
+		{
+			add ("Y Clear uploads", HumanBytes (info.uploadedHistory));
+			add ("Activity (Unix hour)", info.activityHour ? std::to_string (info.activityHour) : "-");
+		}
+		if (info.settingsError) add ("Settings", i2p::i18n::tr ("Save failed"));
+		else if (info.settingsPending) add ("Settings", i2p::i18n::tr ("Save pending"));
+	}
 	add ("Full torrent verified",
 		info.swarmSeed ? (*info.swarmSeed ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"))
 					   : i2p::i18n::tr ("not reported"));
@@ -5558,6 +5595,9 @@ void App::HandleKey (int key)
 				// is Q (and works from the table). The footer documents this.
 				LeaveTorrentDetails ();
 				return;
+			case 'I':
+			case 'J':
+			case 'Y':
 			case 'f':
 			case 'c':
 			case 'C':
@@ -5585,6 +5625,25 @@ void App::HandleKey (int key)
 				m_PendingTorrentId = torrent->id;
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = torrent->hash;
+				if (key == 'I' || key == 'J' || key == 'Y')
+				{
+					const auto & info = m_TorrentDetail.info;
+					if (!m_TorrentDetail.loaded || info.id != torrent->id || info.hash != torrent->hash
+						|| !info.policyRevision || (key == 'Y' && !info.historyEnabled))
+					{
+						SetStatus ("selected torrent changed; edit cancelled", true);
+						return;
+					}
+					const auto action = key == 'I' ? (info.inOrder ? "sequence-off" : "sequence-on")
+						: key == 'J' ? (info.historyEnabled ? "history-off" : "history-on") : "history-clear";
+					m_PendingPolicy = std::to_string (info.policyRevision) + " " + action;
+					BeginPrompt (PromptKind::TorrentPolicy, key == 'I'
+						? i2p::i18n::tr ("Toggle sequential download? [y/N] ")
+						: key == 'Y' ? i2p::i18n::tr ("Clear local transfer history? [y/N] ")
+						: info.historyEnabled ? i2p::i18n::tr ("Disable and erase history? [y/N] ")
+						: i2p::i18n::tr ("Save uploaded bytes and activity hour locally? [y/N] "));
+					return;
+				}
 				if (key == 'f')
 				{
 					if (m_TorrentDetailTab != TorrentDetailTab::Files || !m_DetailPage.count)

@@ -406,6 +406,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_policy">Download order and history</string>
+    <string name="torrent_policy_session">Uploaded this session (bytes) %1$s</string>
+    <string name="torrent_history_stats">Saved upload count (bytes) %1$s · Activity (Unix hour) %2$s</string>
+    <string name="torrent_policy_error">Save failed</string>
+    <string name="torrent_policy_pending">Save pending</string>
+    <string name="torrent_order_on">Download pieces in order</string>
+    <string name="torrent_order_off">Prioritize rare pieces</string>
+    <string name="torrent_history_on">Save uploaded bytes and activity hour locally</string>
+    <string name="torrent_history_off">Disable and erase history</string>
+    <string name="torrent_history_clear">Clear local transfer history</string>
     <string name="torrent_page_range">%1$d–%2$d of %3$d</string>
     <string name="torrent_previous_page">Previous page</string>
     <string name="torrent_next_page">Next page</string>

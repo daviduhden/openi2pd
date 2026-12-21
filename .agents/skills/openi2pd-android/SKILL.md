@@ -126,6 +126,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+For transfer settings, retain the original detail ID, hash, dialog owner
+and revision through confirmation. Keep uploaded history as validated
+unsigned decimal text so a saturated native counter stays readable.
+
 - Parse the three aggregate traffic windows separately from live
   samples. Preserve gaps through chart rendering. Never restore a
   closed window into the live polling ring after view recreation.

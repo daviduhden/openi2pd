@@ -3771,11 +3771,45 @@ namespace torrents
 		return true;
 	}
 
+	void Torrent::AddUploaded (size_t add)
+	{
+		m_Uploaded += add;
+		if (add && m_History.enabled) m_History.Record (add, i2p::util::GetSecondsSinceEpoch ());
+	}
+
+	void Torrent::AddDownloaded (size_t add)
+	{
+		m_Downloaded += add;
+		if (add && m_History.enabled) m_History.Record (0, i2p::util::GetSecondsSinceEpoch ());
+	}
+
 	std::optional<RequestedBlockLease> Torrent::SelectNextBlockToRequest (
 		std::shared_ptr<PeerConnection> conn, bool skipRequested)
 	{
 		if (conn)
 		{
+			if (m_InOrder)
+			{
+				// Keep the first 32 incomplete pieces this peer
+				// offers in the highest available priority. Do
+				// not bypass an active piece with missing blocks.
+				for (uint8_t priority = 2; priority; --priority)
+				{
+					size_t visible = 0;
+					for (size_t i = 0; i < m_Pieces.size (); ++i)
+					{
+						if (GetPiecePriority (i) != priority || !conn->IsPieceAvailable (i)
+							|| m_Pieces[i].IsComplete ())
+							continue;
+						if (++visible > 32) return { };
+						if (auto lease = m_Pieces[i].AcquireBlockRequest ())
+							return RequestedBlockLease { static_cast<uint32_t> (i),
+								static_cast<uint32_t> (lease->offset), static_cast<uint32_t> (lease->length),
+								lease->epoch };
+					}
+				}
+				return { };
+			}
 			uint8_t highest = 0;
 			for (size_t index = 0; index < m_Pieces.size (); ++index)
 				if (conn->IsPieceAvailable (index) && (!skipRequested || !m_Pieces[index].IsRequested ())
@@ -6384,7 +6418,8 @@ namespace torrents
 		auto block = m_Torrent->SelectNextBlockToRequest (shared_from_this (), true); // skip already requested pieces
 		if (block) return block;
 		// try to get block from requested by another connection piece
-		auto block1 = m_Torrent->SelectNextBlockToRequest (shared_from_this (), false);
+		auto block1 = m_Torrent->m_InOrder ? std::optional<RequestedBlockLease> { }
+			: m_Torrent->SelectNextBlockToRequest (shared_from_this (), false);
 		if (block1) return block1;
 		if (auto shared = m_Torrent->SelectEndGameBlock (*this)) return shared;
 		if (m_LastRequestedPieceIndex >= 0)

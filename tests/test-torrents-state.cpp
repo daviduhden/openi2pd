@@ -98,6 +98,40 @@ int main ()
 {
 	using namespace i2p::torrents;
 	TestMagnetState ();
+	{
+		using namespace i2p::torrents;
+		TorrentLocalState settings;
+		std::string error;
+		const auto v1 = EncodeTorrentLocalState (settings, error);
+		settings.history.Record (27, 3600);
+		assert (settings.history == TorrentHistory { });
+		settings.inOrder = settings.history.enabled = true;
+		settings.history.Record (std::numeric_limits<uint64_t>::max () - 1, 7201);
+		settings.history.Record (16, 7202);
+		const auto v2 = EncodeTorrentLocalState (settings, error);
+		TorrentLocalState restored;
+		assert (DecodeTorrentLocalState (v2, 7203, restored, error));
+		assert (restored.inOrder && restored.history.enabled && restored.history.activityHour == 2);
+		assert (restored.history.uploaded == std::numeric_limits<uint64_t>::max ());
+		assert (EncodeTorrentLocalState (restored, error) == v2);
+		const auto pos = v2.find ("18446744073709551615");
+		assert (pos != std::string::npos);
+		for (char value : { '6', 'x' })
+		{
+			auto invalid = v2;
+			invalid[pos + 19] = value;
+			assert (!DecodeTorrentLocalState (invalid, 7203, restored, error));
+			assert (EncodeTorrentLocalState (restored, error) == v2);
+		}
+		assert (DecodeTorrentLocalState (v2, 3600, restored, error));
+		assert (restored.history.activityHour == 1);
+		restored.history.enabled = false;
+		const auto orderOnly = EncodeTorrentLocalState (restored, error);
+		assert (DecodeTorrentLocalState (orderOnly, 7203, restored, error));
+		assert (restored.inOrder && restored.history == TorrentHistory { });
+		restored.inOrder = false;
+		assert (EncodeTorrentLocalState (restored, error) == v1);
+	}
 	constexpr uint64_t now = 1800000000;
 	TorrentLocalState original;
 	original.stopped = true;

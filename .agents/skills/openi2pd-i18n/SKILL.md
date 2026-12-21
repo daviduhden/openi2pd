@@ -101,6 +101,10 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+Keep sequence and history action tokens internal. Translate history
+consent, clearing and revocation as distinct actions and preserve the
+affirmative keys in localized confirmation prompts.
+
 - Page ranges refer to the current window and whole collection.
   Keep the three positional integers in Android's range and use the
   whole collection size for plural selection. TUI page help must

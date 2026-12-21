@@ -112,6 +112,8 @@ to the repository. “Present” means source exists and still requires manual C
 
 | Wire surface | Reference / format | Native implementation | Compatibility boundary |
 |---|---|---|---|
+| Piece ordering | Java 2.14.1 `Storage`, `SnarkManager` | `Torrent::SelectNextBlockToRequest` | Optional sequential selection considers the first 32 incomplete pieces offered per priority. Shared pieces take the highest selected priority. Rarest first remains the default. |
+| Upload history | Java 2.14.1 `SnarkManager` | `TorrentHistory` | Opt-in upload bytes and activity hour use [native state](local-state.md) with separate session statistics. Both options await CI. |
 | BitTorrent v1 | BEP 3; `MetaInfo`, `PeerState` | 20-byte SHA-1 infohash and piece hashes | Supported target. Hash the original encoded info dictionary, preserve interoperable byte sequences. |
 | v2 and hybrids | BEP 52; historical 2.13.0/master `MetaInfo` pieces check | v1 parser/creator | Pure v2 is unsupported. A hybrid is eligible only through a valid v1 layout and v1 hash; no claim of SHA-256 Merkle validation or v2 exchange. Unknown dictionaries must not silently become v2 support. |
 | Extension handshake | BEP 10; `ExtensionHandler.getHandshake` | Native peer extension maps | Use negotiated remote message IDs, bounded dictionaries and per-torrent privacy restrictions. |

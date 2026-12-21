@@ -739,6 +739,8 @@ namespace torrents
 			std::weak_ptr<Torrent> initialDiscoveryOwner;
 			uint64_t generation = 0;
 			uint64_t commentRevision = 0;
+			TorrentHistory history;
+			uint64_t historySavedAt = 0;
 			std::string error;
 		};
 		std::map<Torrent::InfoHash, AdminStateStatus> m_AdminState;

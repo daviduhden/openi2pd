@@ -140,6 +140,47 @@ final class TorrentControl {
         }
     }
 
+    /** Local settings edits are bound to one observed transfer revision. */
+    record TransferPolicy(long revision, boolean sequential, boolean history, String session,
+            String uploaded, String hour, boolean pending, boolean failed) {
+        private static boolean flag(Map<String, String> fields, String key) {
+            return switch (fields.getOrDefault("detail." + key, "")) {
+                case "0" -> false;
+                case "1" -> true;
+                default -> throw new IllegalArgumentException("Invalid transfer flag");
+            };
+        }
+
+        private static String counter(Map<String, String> fields, String key) {
+            String value = fields.getOrDefault("detail." + key, "");
+            if (!value.matches("[0-9]{1,20}"))
+                throw new IllegalArgumentException("Invalid transfer count");
+            Long.parseUnsignedLong(value);
+            return value;
+        }
+
+        static TransferPolicy read(Map<String, String> fields) {
+            long revision = Long.parseLong(fields.getOrDefault("detail.policyRevision", "0"));
+            if (revision <= 0)
+                throw new UserMessageException(R.string.torrent_page_stale);
+            return new TransferPolicy(revision, flag(fields, "inOrder"),
+                    flag(fields, "historyEnabled"), counter(fields, "uploaded"),
+                    counter(fields, "uploadedHistory"), counter(fields, "activityHour"),
+                    flag(fields, "settingsPending"), flag(fields, "settingsError"));
+        }
+
+        String command(int tunnel, String id, int choice) {
+            selection(tunnel, id);
+            String action = switch (choice) {
+                case 0 -> sequential ? "sequence-off" : "sequence-on";
+                case 1 -> history ? "history-off" : "history-on";
+                case 2 -> "history-clear";
+                default -> throw new IllegalArgumentException("Invalid transfer setting");
+            };
+            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision + " " + action;
+        }
+    }
+
     enum Section {
         LIST("list", "torrent"), FILES("files", "file"), PEERS("peers", "peer"),
         TRACKERS("trackers", "tracker");

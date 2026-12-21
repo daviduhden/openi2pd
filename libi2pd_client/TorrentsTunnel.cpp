@@ -1037,6 +1037,9 @@ namespace torrents
 							valid = torrent->SetFilePriorities (state.priorities);
 							if (valid)
 							{
+								torrent->m_InOrder = state.inOrder;
+								torrent->m_History = state.history;
+								torrent->m_PolicyRevision = NextPageRevision ();
 								torrent->GetCommentStore () = std::move (state.comments);
 								torrent->SetCommentsEnabled (
 									torrent->GetCommentStore ().IsEnabled () && !torrent->IsPrivate ());
@@ -1067,6 +1070,8 @@ namespace torrents
 		if (!status.loaded || (status.pending && !final)) return;
 		TorrentLocalState state;
 		state.stopped = torrent->IsStopped ();
+		state.inOrder = torrent->m_InOrder;
+		state.history = torrent->m_History;
 		state.comments = torrent->GetCommentStore ();
 		state.priorities = torrent->GetFilePriorities ();
 		std::string error;
@@ -1088,6 +1093,8 @@ namespace torrents
 		}
 		status.pending = true;
 		status.dirty = false;
+		status.history = state.history;
+		status.historySavedAt = i2p::util::GetMonotonicSeconds ();
 		status.commentRevision = torrent->GetCommentStore ().Revision ();
 		const auto hash = torrent->GetInfoHash ();
 		const auto generation = status.generation;
@@ -1664,6 +1671,10 @@ namespace torrents
 			info.have = have;
 			info.privateTorrent = torrent->IsPrivate ();
 			info.swarmSeed = torrent->IsSwarmSeed ();
+			info.inOrder = torrent->m_InOrder;
+			info.historyEnabled = torrent->m_History.enabled;
+			info.uploadedHistory = torrent->m_History.uploaded;
+			info.activityHour = torrent->m_History.activityHour;
 			info.downloaded = torrent->GetDownloaded ();
 			info.uploaded = torrent->GetUploaded ();
 			info.downRate = torrent->GetDownloadRate ();
@@ -1715,7 +1726,11 @@ namespace torrents
 			info.ratingCount = torrent->GetCommentStore ().RatingCount ();
 			info.averageRating = torrent->GetCommentStore ().AverageRating ();
 			if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ())
+			{
 				info.commentPersistenceError = state->second.error;
+				info.settingsPending = state->second.pending || state->second.dirty;
+				if (state->second.loaded && torrent->IsValid ()) info.policyRevision = torrent->m_PolicyRevision;
+			}
 
 			const bool detail = page.section == PageSection::Detail;
 			const auto fileTotal = torrent->GetFiles ().size ();
@@ -1973,6 +1988,7 @@ namespace torrents
 			}
 			return { true, "stop all queued", 0 };
 		case TorrentCommandKind::ReannounceAll: ReannounceAllTorrents (); return { true, "reannounce all queued", 0 };
+		case TorrentCommandKind::SetPolicy:
 		case TorrentCommandKind::CommentsEnable:
 		case TorrentCommandKind::CommentAdd:
 		case TorrentCommandKind::CommentHide:
@@ -1989,7 +2005,22 @@ namespace torrents
 				auto parsed = std::from_chars (input.data (), input.data () + input.size (), value);
 				return !input.empty () && parsed.ec == std::errc { } && parsed.ptr == input.data () + input.size ();
 			};
-			if (command.kind == TorrentCommandKind::CommentsEnable)
+			if (command.kind == TorrentCommandKind::SetPolicy)
+			{
+				if (!command.policyRevision || command.policyRevision != torrent->m_PolicyRevision)
+					return { false, "stale transfer policy", command.torrentId, true };
+				const auto & action = command.argument;
+				if (action == "sequence-on" || action == "sequence-off")
+					torrent->m_InOrder = action == "sequence-on";
+				else if (action == "history-on")
+					torrent->m_History.enabled = true;
+				else if (action == "history-off" || action == "history-clear")
+					torrent->m_History = TorrentHistory { action == "history-clear" && torrent->m_History.enabled };
+				else
+					return { false, "invalid transfer policy", command.torrentId };
+				torrent->m_PolicyRevision = NextPageRevision ();
+			}
+			else if (command.kind == TorrentCommandKind::CommentsEnable)
 			{
 				if (command.argument != "ON" && command.argument != "OFF")
 					return { false, "expected ON or OFF", command.torrentId };
@@ -2598,6 +2629,7 @@ namespace torrents
 			m_TorrentsByID.emplace (id, torrent);
 			m_ListRevision = NextPageRevision ();
 			torrent->m_FileRevision = NextPageRevision ();
+			torrent->m_PolicyRevision = NextPageRevision ();
 			admittedID = id;
 			if (torrent->IsValid ()) LoadTorrentAdminState (torrent);
 			// Reference the announce URL and every tier once, keyed by this
@@ -4135,7 +4167,9 @@ namespace torrents
 					auto state = m_AdminState.find (torrent->GetInfoHash ());
 					if (state != m_AdminState.end () && state->second.loaded
 						&& (state->second.dirty
-							|| state->second.commentRevision != torrent->GetCommentStore ().Revision ()))
+							|| state->second.commentRevision != torrent->GetCommentStore ().Revision ()
+							|| (!state->second.pending && state->second.history != torrent->m_History
+								&& ts >= state->second.historySavedAt && ts - state->second.historySavedAt >= 60)))
 						SaveTorrentAdminState (torrent);
 					torrent->SetNextUpdateStatusTime (ts + TORRENTS_STATUS_UPDATE_INTERVAL
 						+ GetLocalDestination ()->GetRng () () % TORRENTS_STATUS_UPDATE_INTERVAL_VARIANCE);

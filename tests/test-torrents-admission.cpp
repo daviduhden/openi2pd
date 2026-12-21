@@ -163,6 +163,31 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_TorrentsByID.emplace (1, torrent);
 		auto & state = tunnel.m_AdminState[torrent->GetInfoHash ()];
 		state.loaded = state.pending = true;
+		auto detail = [&]
+		{
+			const auto snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+			assert (snapshot && snapshot->torrents.size () == 1);
+			return snapshot->torrents.front ();
+		};
+		TorrentCommand setting { TorrentCommandKind::SetPolicy, 1, false, "history-on" };
+		torrent->AddUploaded (7);
+		setting.policyRevision = detail ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (setting).success);
+		torrent->AddUploaded (3);
+		assert (detail ().uploadedHistory == 3 && detail ().uploaded == 10);
+		setting.argument = "history-clear";
+		assert (tunnel.ExecuteControlCommandOnService (setting).stalePage && detail ().uploadedHistory == 3);
+		setting.policyRevision = detail ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (setting).success);
+		assert (detail ().historyEnabled && !detail ().uploadedHistory);
+		torrent->AddUploaded (4);
+		setting.argument = "history-off";
+		setting.policyRevision = detail ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (setting).success);
+		assert (!detail ().historyEnabled && !detail ().uploadedHistory && detail ().uploaded == 14);
+		setting.argument = "sequence-on";
+		setting.policyRevision = detail ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (setting).success && detail ().inOrder);
 		first = tunnel.BuildControlSnapshot ({ PageSection::Files, 1, 0, 16 });
 		assert (first && first->page.total == 1001);
 		const ControlPage tail { PageSection::Files, 1, 992, 16, first->page.revision };

@@ -393,6 +393,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_policy">Orden de descarga e historial</string>
+    <string name="torrent_policy_session">Bytes subidos en esta sesión %1$s</string>
+    <string name="torrent_history_stats">Bytes subidos acumulados %1$s · Actividad (hora Unix) %2$s</string>
+    <string name="torrent_policy_error">Error al guardar</string>
+    <string name="torrent_policy_pending">Guardado pendiente</string>
+    <string name="torrent_order_on">Descargar piezas en orden</string>
+    <string name="torrent_order_off">Priorizar las piezas escasas</string>
+    <string name="torrent_history_on">Guardar localmente los bytes subidos y la hora de actividad</string>
+    <string name="torrent_history_off">Desactivar y borrar el historial</string>
+    <string name="torrent_history_clear">Borrar historial local de transferencias</string>
     <string name="torrent_page_range">%1$d–%2$d de %3$d</string>
     <string name="torrent_previous_page">Página anterior</string>
     <string name="torrent_next_page">Página siguiente</string>

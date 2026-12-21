@@ -76,6 +76,7 @@ TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
 TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
+TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
 TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
 TORRENT-DHT <tunnel-index>
 ```
@@ -112,6 +113,21 @@ compatibility. `magnet` and `path` are the bounded rest of the request line
 (maximum 2048 bytes), not shell fragments. `tunnel-index` refers to a sorted snapshot of
 configured torrents tunnels; IDs are per tunnel. All IDs/indexes must resolve;
 unknown values return an error rather than creating state.
+
+## Per-torrent transfer settings
+
+Read `detail.policyRevision` from a detail snapshot. A nonzero value binds
+one edit to a resolved, loaded torrent. Actions are `sequence-on`,
+`sequence-off`, `history-on`, `history-off` and `history-clear`. A successful
+edit changes the revision. A stale revision requires a fresh read and user
+confirmation. Inspect `detail.inOrder`, `detail.historyEnabled`,
+`detail.uploadedHistory` and `detail.activityHour`. Acknowledgement covers
+the in-memory edit. Check `detail.settingsPending` and `detail.settingsError`
+for write status. See [local storage and downgrade](local-state.md).
+
+In TUI torrent details, I toggles order, J toggles history and Y resets
+history while keeping it enabled. Android offers the same choices under
+Download order and history.
 
 ## Collection pages
 

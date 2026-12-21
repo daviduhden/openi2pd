@@ -43,6 +43,7 @@
 #include "util.h"
 #include "TorrentsComments.h"
 #include "TorrentsControl.h"
+#include "TorrentsState.h"
 #include "TorrentPayloadStorage.h"
 #include "Streaming.h"
 #include "I2PService.h"
@@ -1122,6 +1123,9 @@ namespace torrents
 		std::optional<RequestedBlockLease> SelectEndGameBlock (const PeerConnection & peer);
 		void CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease);
 		uint64_t m_FileRevision = NextPageRevision ();
+		uint64_t m_PolicyRevision = NextPageRevision ();
+		bool m_InOrder = false;
+		TorrentHistory m_History;
 		uint64_t m_TrackerRevision = NextPageRevision ();
 		uint64_t m_PeerRevision = NextPageRevision ();
 		std::vector<uint64_t> m_PeerOrder;
@@ -1530,9 +1534,9 @@ namespace torrents
 		uint64_t GetNextTrackerRequestTime (size_t trackerID) const;
 		void SetNextTrackerRequestTime (size_t trackerID, uint64_t ts);
 		size_t GetUploaded () const { return m_Uploaded; }
-		void AddUploaded (size_t add) { m_Uploaded += add; }
+		void AddUploaded (size_t add);
 		size_t GetDownloaded () const { return m_Downloaded; }
-		void AddDownloaded (size_t add) { m_Downloaded += add; }
+		void AddDownloaded (size_t add);
 
 		/// Persist the current advertisement bitmap as the .resume state.
 		/// Skipped entirely while removed, path-less or a verification pass

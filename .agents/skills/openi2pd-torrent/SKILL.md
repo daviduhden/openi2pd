@@ -130,6 +130,11 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+Trace sequential ordering through shared-file priority, peer availability,
+the 32-piece window and the endgame fallback. Check local v2 settings
+against the v1 downgrade path. Only payload events update opted-in
+history. Never replay a session total into the persisted counter.
+
 - Select each control window from the owner collection before copying
   any detail rows. Keep list, file, peer and tracker revisions separate.
   Exercise 201 transfers and 1001 files in `test-torrents-admission`

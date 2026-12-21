@@ -592,7 +592,7 @@ public final class TorrentsFragment extends Fragment {
                 getString(R.string.torrent_recheck), getString(R.string.torrent_payload_action),
                 getString(R.string.torrent_meta), getString(R.string.torrent_remove_files),
                 getString(R.string.action_start), getString(R.string.action_stop),
-                getString(R.string.torrent_peers)};
+                getString(R.string.torrent_peers), getString(R.string.torrent_policy)};
         dialogBuilder()
                 .setTitle(selection.name())
                 .setItems(labels,
@@ -687,6 +687,7 @@ public final class TorrentsFragment extends Fragment {
                             case 12 -> single(id, TorrentControl.Action.START);
                             case 13 -> single(id, TorrentControl.Action.STOP);
                             case 14 -> detailPage(id, hash, TorrentControl.Section.PEERS, 0, 0);
+                            case 15 -> transferPolicy(id, hash, name);
                             default -> {
                             }
                             }
@@ -809,6 +810,41 @@ public final class TorrentsFragment extends Fragment {
         } catch (IllegalArgumentException error) {
             status.setText(getString(R.string.torrent_meta_failed));
         }
+    }
+
+    private void transferPolicy(String id, String hash, String name) {
+        var owner = dialogBuilder();
+        request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
+            if (!owner.ready())
+                return;
+            if (!id.equals(fields.get("detail.id")) || hash.isEmpty()
+                    || !hash.equalsIgnoreCase(fields.get("detail.hash")))
+                throw new TorrentControl.UserMessageException(R.string.torrent_page_stale);
+            var policy = TorrentControl.TransferPolicy.read(fields);
+            String summary = getString(R.string.torrent_policy_session, policy.session());
+            if (policy.history())
+                summary += "\n" + getString(R.string.torrent_history_stats, policy.uploaded(),
+                        policy.hour().equals("0") ? "-" : policy.hour());
+            if (policy.failed() || policy.pending())
+                summary += "\n" + getString(policy.failed() ? R.string.torrent_policy_error
+                                                          : R.string.torrent_policy_pending);
+            String order = getString(policy.sequential() ? R.string.torrent_order_off
+                                                        : R.string.torrent_order_on);
+            String history = getString(policy.history() ? R.string.torrent_history_off
+                                                       : R.string.torrent_history_on);
+            String[] options = policy.history()
+                    ? new String[] {order, history, getString(R.string.torrent_history_clear)}
+                    : new String[] {order, history};
+            owner.setTitle(name + "\n" + summary)
+                    .setItems(options, (dialog, choice) -> dialogBuilder()
+                            .setTitle(name)
+                            .setMessage(options[choice])
+                            .setPositiveButton(android.R.string.ok, (confirm, button) ->
+                                    request(policy.command(tunnel, id, choice), ignored -> refresh()))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show())
+                    .show();
+        });
     }
 
     private void detailPage(String id, String hash, TorrentControl.Section section, int offset,

@@ -6,7 +6,7 @@ openi2pd local torrent administration state.
 
 Specifies the native-only versioned state and bounded persistence boundary.
 -->
-# Local administration state version 1
+# Local administration state versions 1 and 2
 
 ## Unresolved magnet recovery version 1
 
@@ -72,14 +72,38 @@ writes use immutable service-thread snapshots, exclusive staging, file sync,
 atomic replacement and parent sync. A parent-sync failure reports uncertain
 durability even if the replacement already exists; no truncate fallback is used.
 
-The canonical bencode dictionary contains exactly these fields:
+Version 1 has exactly four fields. Version 2 has those four and the
+four additional fields in the second table.
 
 | Key | Type and interpretation |
 |---|---|
-| `version` | Integer `1`; unsupported versions are rejected. |
+| `version` | Integer `1` or `2`. |
 | `stopped` | Integer `0` or `1`, the explicit administrative pause state. |
 | `priorities` | Byte string with one byte per metainfo file: `0` skip, `1` normal, `2` high. An empty value is encoded as `0:`. |
 | `comments` | Nested comment-state dictionary described below. |
+
+| Additional v2 key | Type and interpretation |
+|---|---|
+| `inOrder` | Integer 0 or 1. Download pieces in order within priority groups. |
+| `history` | Integer 0 or 1. Opt in to local payload history. |
+| `uploaded` | Canonical decimal unsigned 64-bit byte count in a byte string. |
+| `activityHour` | Nonnegative integer hours since the Unix epoch, clamped to the current hour on load. Zero means unavailable. |
+
+Both options default to off for v1. A successful save upgrades a record
+when either is on. Before downgrading, disable both and wait for a successful
+save to restore v1. Older readers reject v2. Magnet hints and nested comment
+records keep their original schemas.
+
+When history is off, both counters must be zero. Enabling starts with future
+payload events. The upload total saturates at the unsigned maximum and
+downloads also update the last activity hour. Session and tracker totals
+start independently. Neither peers nor a timeline are recorded. Activity
+changes alone trigger saves at status checks at least 60 seconds apart.
+Shutdown and explicit changes can also flush the snapshot. A crash or
+failed save can lose increments or leave a previous record on disk.
+Clearing history resets both values and retains consent. Disabling resets
+both and revokes consent. Replacement cannot erase backups or guarantee
+physical erasure.
 
 The maximum file size is 256 KiB. The decoder builds a candidate and replaces
 state only after complete type, length, version and value validation. Priorities

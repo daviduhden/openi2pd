@@ -34,6 +34,7 @@ struct PeerRequestLedgerTestAccess
 		peer.m_WriteObserverForTesting = std::move (observer);
 	}
 	static void Have (PeerConnection & peer, uint32_t index) { peer.SendHaveMsg (index); }
+	static void Sequential (Torrent & torrent) { torrent.m_InOrder = true; }
 	static void Register (const std::shared_ptr<PeerConnection> & peer, uint8_t id, bool onlyFirst = false)
 	{
 		i2p::data::IdentHash identity;
@@ -287,6 +288,34 @@ void TestEndGameCancelFailure ()
 	assert (fixture.torrent->GetDownloaded () == blockLength);
 }
 
+void TestSequentialWindow ()
+{
+	Fixture fixture (false, MIN_PIECE_LENGTH * 33);
+	Access::Release (fixture.peer, false);
+	Access::Sequential (*fixture.torrent);
+	for (uint32_t i = 0; i < 32; ++i)
+	{
+		auto lease = fixture.torrent->SelectNextBlockToRequest (fixture.peerOwner, true);
+		assert (lease && lease->index == i);
+	}
+	assert (!fixture.torrent->SelectNextBlockToRequest (fixture.peerOwner, false));
+
+	auto torrent = Torrent::CreateV1 ("mixed", { { "a", 8192 }, { "b", 16384 }, { "c", 24576 },
+		{ "d", 16384 } }, MIN_PIECE_LENGTH, std::vector<Torrent::InfoHash> (4));
+	assert (torrent && torrent->SetFilePriorities ({ 0, 1, 2, 0 }));
+	Access::Sequential (*torrent);
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, torrent);
+	Access::Prepare (*peer, false, [] (std::span<const uint8_t>) { });
+	// Shared pieces take the highest selected priority. The final
+	// skipped file owns a whole piece and must stay unrequested.
+	for (const auto i : { 1u, 2u, 0u })
+	{
+		auto lease = torrent->SelectNextBlockToRequest (peer, true);
+		assert (lease && lease->index == i);
+	}
+	assert (!torrent->SelectNextBlockToRequest (peer, true));
+}
+
 void TestEndGameThreshold ()
 {
 	Fixture large (false, MIN_PIECE_LENGTH * 9);
@@ -497,6 +526,7 @@ int main ()
 	TestEndGameWinner ();
 	TestEndGameRetirement ();
 	TestEndGameCancelFailure ();
+	TestSequentialWindow ();
 	TestEndGameThreshold ();
 	return 0;
 }

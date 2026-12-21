@@ -111,6 +111,7 @@ namespace torrents
 		RemoveAll,
 		StartAll,
 		SetLimits,
+		SetPolicy,
 		StopAll,
 		ReannounceAll,
 		AddTracker,
@@ -212,6 +213,9 @@ namespace torrents
 		std::vector<TorrentTrackerInfo> trackers;
 		// Whole payload verified, independent of file selection.
 		bool swarmSeed = false;
+		uint64_t policyRevision = 0;
+		bool inOrder = false, historyEnabled = false, settingsPending = false;
+		uint64_t uploadedHistory = 0, activityHour = 0;
 	};
 
 	struct TorrentSessionInfo
@@ -318,6 +322,7 @@ namespace torrents
 
 		TorrentCommandKind kind;
 		uint64_t fileRevision = 0;
+		uint64_t policyRevision = 0;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0;
 		bool deleteFiles = false;

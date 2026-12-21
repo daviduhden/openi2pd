@@ -395,6 +395,16 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_policy">下载顺序和历史记录</string>
+    <string name="torrent_policy_session">本次会话上传字节数 %1$s</string>
+    <string name="torrent_history_stats">累计上传字节数 %1$s · 活动（Unix 小时数）%2$s</string>
+    <string name="torrent_policy_error">保存失败</string>
+    <string name="torrent_policy_pending">待保存</string>
+    <string name="torrent_order_on">按顺序下载分块</string>
+    <string name="torrent_order_off">优先下载稀有分块</string>
+    <string name="torrent_history_on">在本地保存上传字节数和活动时间（按小时）</string>
+    <string name="torrent_history_off">停用并清除历史记录</string>
+    <string name="torrent_history_clear">清除本地传输历史记录</string>
     <string name="torrent_page_range">%1$d–%2$d，共 %3$d</string>
     <string name="torrent_previous_page">上一页</string>
     <string name="torrent_next_page">下一页</string>

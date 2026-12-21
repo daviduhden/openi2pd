@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Bind transfer confirmations to the selected hash and the detail policy
+revision. Keep that revision independent of file and list pagination and
+display pending or failed settings writes alongside the applied values.
+
 - Status G cycles complete native windows independently of the
   terminal polling history. Keep a missing sample distinct from zero
   and draw the selected chart before the scrollable status fields.

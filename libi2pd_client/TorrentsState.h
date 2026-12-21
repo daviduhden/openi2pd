@@ -35,6 +35,18 @@ struct TorrentMagnetState
 std::string EncodeTorrentMagnetState (const TorrentMagnetState & state, std::string & error);
 /// Decode one complete v1 record; failure leaves state unchanged.
 bool DecodeTorrentMagnetState (std::string_view encoded, TorrentMagnetState & state, std::string & error);
+/// Optional local telemetry. Restored totals only accumulate new
+/// payload events. Neither reading nor saving adds session counters.
+struct TorrentHistory
+{
+	bool enabled = false;
+	uint64_t uploaded = 0;
+	uint64_t activityHour = 0;
+
+	void Record (uint64_t uploadBytes, uint64_t epochSeconds);
+	bool operator== (const TorrentHistory &) const = default;
+};
+
 /// Administrative state kept separately from metainfo and resume
 /// bitfields.
 struct TorrentLocalState
@@ -44,17 +56,18 @@ struct TorrentLocalState
 	// Empty means default priorities; otherwise indexed by metainfo file
 	// order. The caller checks the count against its specific torrent.
 	std::vector<uint8_t> priorities;
+	bool inOrder = false;
+	TorrentHistory history;
 };
 
-/// Encode the local v1 bencode dictionary: comments, priorities (binary
-/// values 0..2), stopped (0/1) and version (1). This is not an I2PSnark
-/// state format and must not replace metainfo or a .resume bitfield.
+/// Encode v1 when both options are off, v2 otherwise. The local
+/// specification and migration are in docs/torrent/local-state.md.
 /// @param state Validated state snapshot to encode.
 /// @param error Cleared on entry and set if validation or size checks
 ///              fail.
 /// @return Encoded state, or an empty string on failure.
 std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::string & error);
-/// Decode exactly one bounded v1 dictionary, rejecting unknown keys or
+/// Decode exactly one bounded v1 or v2 dictionary, rejecting unknown keys or
 /// version.
 /// @param encoded Bencoded dictionary, consumed only when it validates
 ///                completely.

@@ -909,6 +909,13 @@ namespace tui
 		{
 			AppendTorrentSummary (payload, "detail", torrent);
 			AppendField (payload, "detail.swarmSeed", torrent.swarmSeed);
+			AppendField (payload, "detail.policyRevision", torrent.policyRevision);
+			AppendField (payload, "detail.inOrder", torrent.inOrder);
+			AppendField (payload, "detail.historyEnabled", torrent.historyEnabled);
+			AppendField (payload, "detail.uploadedHistory", torrent.uploadedHistory);
+			AppendField (payload, "detail.activityHour", torrent.activityHour);
+			AppendField (payload, "detail.settingsPending", torrent.settingsPending);
+			AppendField (payload, "detail.settingsError", !torrent.commentPersistenceError.empty ());
 			AppendField (payload, "detail.comment", torrent.metaComment);
 			AppendField (payload, "detail.createdBy", torrent.createdBy);
 			AppendField (payload, "comments.enabled", torrent.commentsEnabled);
@@ -1448,6 +1455,13 @@ namespace tui
 				// files flag is the same exact token as TORRENT-REMOVE.
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::RemoveAll, 0, request->deleteFiles, { } }));
+			case RequestType::TorrentPolicy:
+			{
+				i2p::torrents::TorrentCommand command {
+					i2p::torrents::TorrentCommandKind::SetPolicy, request->torrentId, false, request->argument };
+				command.policyRevision = request->pageRevision;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentLimits:
 			{
 				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetLimits };

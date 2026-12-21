@@ -13,6 +13,7 @@
 #include "TorrentsControl.h"
 #include "HTTP.h"
 #include <algorithm>
+#include <charconv>
 #include <limits>
 #include <unordered_set>
 #include <utility>
@@ -118,6 +119,13 @@ bool DecodeTorrentMagnetState (std::string_view encoded, TorrentMagnetState & st
 	return true;
 }
 
+void TorrentHistory::Record (uint64_t uploadBytes, uint64_t epochSeconds)
+{
+	if (!enabled) return;
+	uploaded += std::min (uploadBytes, std::numeric_limits<uint64_t>::max () - uploaded);
+	activityHour = epochSeconds / 3600;
+}
+
 std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::string & error)
 {
 	error.clear ();
@@ -140,8 +148,27 @@ std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::strin
 	// The local format requires the priorities key, including an explicit
 	// zero-length byte string when no overrides are present.
 	auto encodedPriorities = priorities.empty () ? std::string ("0:") : CreateByteString (priorities);
-	auto encoded = CreateDictionary ({ { "comments", comments }, { "priorities", encodedPriorities },
-		{ "stopped", CreateInteger (state.stopped) }, { "version", CreateInteger (1) } });
+	std::string encoded;
+	if (state.inOrder || state.history.enabled)
+	{
+		const auto & history = state.history;
+		if (history.enabled && history.activityHour > std::numeric_limits<uint64_t>::max () / 3600)
+		{
+			error = "invalid history clock";
+			return { };
+		}
+		// Uploaded may exceed signed bencode integer capacity.
+		encoded = CreateDictionary ({
+			{ "activityHour", CreateInteger (static_cast<int64_t> (history.enabled ? history.activityHour : 0)) },
+			{ "comments", comments }, { "history", CreateInteger (history.enabled) },
+			{ "inOrder", CreateInteger (state.inOrder) }, { "priorities", encodedPriorities },
+			{ "stopped", CreateInteger (state.stopped) },
+			{ "uploaded", CreateByteString (std::to_string (history.enabled ? history.uploaded : 0)) },
+			{ "version", CreateInteger (2) } });
+	}
+	else
+		encoded = CreateDictionary ({ { "comments", comments }, { "priorities", encodedPriorities },
+			{ "stopped", CreateInteger (state.stopped) }, { "version", CreateInteger (1) } });
 	if (encoded.size () > MAX_TORRENT_LOCAL_STATE_BYTES)
 	{
 		error = "local torrent state exceeds size limit";
@@ -161,11 +188,12 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 	if (encoded.empty () || encoded.size () > MAX_TORRENT_LOCAL_STATE_BYTES)
 		return fail ("invalid local torrent state size");
 	auto [fields, consumed] = ExtractDictionary (encoded);
-	if (!consumed || consumed != encoded.size () || fields.size () != 4 || !fields.count ("comments")
+	if (!consumed || consumed != encoded.size () || !fields.count ("comments")
 		|| !fields.count ("priorities") || !fields.count ("stopped") || !fields.count ("version"))
 		return fail ("invalid local torrent state dictionary");
 	int64_t version = 0, stopped = -1;
-	if (!IntegerField (fields, "version", version) || version != 1)
+	if (!IntegerField (fields, "version", version)
+		|| !((version == 1 && fields.size () == 4) || (version == 2 && fields.size () == 8)))
 		return fail ("unsupported local torrent state version");
 	if (!IntegerField (fields, "stopped", stopped) || (stopped != 0 && stopped != 1))
 		return fail ("invalid local torrent stopped flag");
@@ -173,6 +201,25 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 	if (!length || length != fields.at ("priorities").size () || priorities.size () > MAX_NUM_TORRENT_FILES)
 		return fail ("invalid local torrent priority count");
 	TorrentLocalState candidate;
+	if (version == 2)
+	{
+		int64_t order = 0, history = 0, hour = 0;
+		if (!IntegerField (fields, "inOrder", order) || order < 0 || order > 1
+			|| !IntegerField (fields, "history", history) || history < 0 || history > 1
+			|| !IntegerField (fields, "activityHour", hour) || hour < 0 || !fields.contains ("uploaded"))
+			return fail ("invalid local transfer settings");
+		auto [text, consumedBytes] = ExtractByteString (fields.at ("uploaded"));
+		if (text.empty () || text.size () > 20 || (text.size () > 1 && text.front () == '0')
+			|| consumedBytes != fields.at ("uploaded").size ())
+			return fail ("invalid upload history");
+		const auto end = text.data () + text.size ();
+		const auto parsed = std::from_chars (text.data (), end, candidate.history.uploaded);
+		if (parsed.ec != std::errc { } || parsed.ptr != end || (!history && (candidate.history.uploaded || hour)))
+			return fail ("invalid upload history");
+		candidate.inOrder = order == 1;
+		candidate.history.enabled = history == 1;
+		candidate.history.activityHour = std::min (static_cast<uint64_t> (hour), now / 3600);
+	}
 	candidate.stopped = stopped == 1;
 	candidate.priorities.reserve (priorities.size ());
 	for (unsigned char value : priorities)

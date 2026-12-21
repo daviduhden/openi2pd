@@ -231,6 +231,7 @@ namespace tui
 		TorrentSession,
 		TorrentLimits,
 		TorrentPage,
+		TorrentPolicy,
 		TorrentFileSet,
 		TorrentDht,
 		TorrentTunnels
@@ -759,7 +760,7 @@ namespace tui
 		{
 			request.type = RequestType::TorrentTunnels;
 		}
-		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET")
+		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET" || command == "TORRENT-POLICY")
 		{
 			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
 			const auto id = detail::ParseUnsigned (detail::NextToken (rest));
@@ -767,7 +768,19 @@ namespace tui
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page target" });
 			request.tunnelIndex = *tunnel;
 			request.torrentId = static_cast<int> (*id);
-			if (command == "TORRENT-PAGE")
+			if (command == "TORRENT-POLICY")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto action = detail::NextToken (rest);
+				if (!*id || !revision || !*revision
+					|| (action != "sequence-on" && action != "sequence-off" && action != "history-on"
+						&& action != "history-off" && action != "history-clear"))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer policy" });
+				request.type = RequestType::TorrentPolicy;
+				request.argument = action;
+				request.pageRevision = *revision;
+			}
+			else if (command == "TORRENT-PAGE")
 			{
 				const auto section = detail::NextToken (rest);
 				const auto offset = detail::ParseUnsigned (detail::NextToken (rest));
