@@ -546,3 +546,7 @@ flight. Keep control and receive processing nonblocking.
   and keep object construction, destruction and evicted-list release
   outside the shared pool mutex. Pressure may evict only free slots.
   Test a live borrower through both pressure transitions.
+
+- In combined lifetime fixtures distinguish a replacement stream
+  from a successor probe in both declaration and cancellation.
+  Keep a repeated cancellation control and assert one completion.

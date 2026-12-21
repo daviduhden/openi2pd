@@ -210,10 +210,11 @@ struct StreamingRegistrationTestAccess
 		destination->MatchProbe (72, nullptr, fullProbe->reply.echo);
 		destination->MatchProbe (71, nullptr, {});
 		assert (matched == 2 && !canceled);
-		auto replacement = probe (71, 0);
+		auto successorProbe = probe (71, 0);
 		destination->FinishProbe (71, emptyProbe->token, false);
 		assert (!canceled);
-		destination->CancelProbe (replacement->token);
+		destination->CancelProbe (successorProbe->token);
+		destination->CancelProbe (successorProbe->token);
 		assert (canceled == 1);
 		probe (74, 0)->timer.expires_after (0s);
 		destination->MatchProbe (74, nullptr, {});

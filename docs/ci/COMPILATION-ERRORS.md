@@ -2783,3 +2783,15 @@ Android 50806566166 job 156794297430 at
 single policy block inserted at the running guard on getReseedStatus.
 Move it to the guarded tunnelAdmin handler after operand validation.
 Pin all three verbs between the exact JNI function signatures.
+
+The x86_64 cross-build 50806566166/156794297981 reproduced
+CE-0D05-01 independently. The correction is 05ca3296b.
+
+## CE-0D05-02 - Streaming registration fixture
+
+Linux Clang 17 run 50806553712/156793731777 at
+0d0595e9690a64accab68735f093cd2bcfe0fd36 reported a duplicate
+`replacement` at test-streaming-registration.cpp:213. The earlier
+owner at line 120 is a Stream. Its missing token is a cascading
+diagnostic. Name the probe successor separately and exercise
+duplicate cancellation without weakening the original stream case.
