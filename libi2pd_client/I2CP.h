@@ -228,24 +228,45 @@ namespace client
 	I2CPSendMessageCheck CheckI2CPSendMessage (
 		const I2CPSendMessageRequest & request, uint16_t ownSessionID, bool hasDestination, uint64_t nowMilliseconds);
 
-	/// Bind an absolute wire expiry to one monotonic admission sample.
+	/// Process-wide hint counters without session identifiers.
+	/// Counts refer to attempts, including a cached-path retry.
+	struct I2CPDeliveryDiagnostics
+	{
+		uint64_t reserved, reliability, ratchetTags;
+	};
+	/// Independent atomic snapshots, safe on any thread.
+	I2CPDeliveryDiagnostics GetI2CPDeliveryDiagnostics () noexcept;
+
+	/// Bind per-message hints to one monotonic admission sample.
 	/// Zero disables expiry. Saturation keeps finite dates distinct
 	/// from the disabled sentinel even on nanosecond clocks.
-	struct I2CPSendDeadline
+	struct I2CPSendPolicy
 	{
 		using Clock = std::chrono::steady_clock;
 		Clock::time_point limit = Clock::time_point::max ();
+		i2p::garlic::GarlicDeliveryOptions delivery {};
 
-		static I2CPSendDeadline FromEpoch (uint64_t expiration, uint64_t epoch, Clock::time_point admitted)
+		/// Java SendMessageOptions uses independent code tables.
+		/// Reliability is session-scoped here. Ignore other bits.
+		static constexpr i2p::garlic::GarlicDeliveryOptions Decode (uint16_t flags) noexcept
+		{
+			constexpr std::array<uint16_t, 16> tags { 0, 2, 4, 6, 8, 12, 16, 24, 32, 40, 51, 64, 80, 100, 125, 160 };
+			constexpr std::array<uint16_t, 16> threshold { 0, 2, 3, 6, 9, 14, 20, 27, 35, 45, 57, 72, 92, 117, 147, 192 };
+			return { tags[flags & 15], threshold[(flags >> 4) & 15], !(flags & 0x0100) };
+		}
+
+		static I2CPSendPolicy FromEpoch (uint64_t expiration, uint64_t epoch, Clock::time_point admitted,
+			uint16_t flags = 0)
 		{
 			using std::chrono::milliseconds;
-			if (!expiration) return {};
-			if (expiration <= epoch) return { admitted };
+			const auto options = Decode (flags);
+			if (!expiration) return { Clock::time_point::max (), options };
+			if (expiration <= epoch) return { admitted, options };
 			const auto last = Clock::time_point::max () - Clock::duration (1);
 			const auto base = admitted > Clock::time_point {} ? admitted : Clock::time_point {};
 			const auto room = std::chrono::duration_cast<milliseconds> (last - base).count ();
-			if (expiration - epoch > static_cast<uint64_t> (room)) return { last };
-			return { admitted + milliseconds (static_cast<milliseconds::rep> (expiration - epoch)) };
+			if (expiration - epoch > static_cast<uint64_t> (room)) return { last, options };
+			return { admitted + milliseconds (static_cast<milliseconds::rep> (expiration - epoch)), options };
 		}
 
 		bool Expired (Clock::time_point now = Clock::now ()) const noexcept
@@ -367,11 +388,11 @@ namespace client
 		/// Optional blinding material belongs to this connection.
 		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr,
-			std::vector<uint8_t> secret = { }, I2CPSendDeadline deadline = {});
+			std::vector<uint8_t> secret = { }, I2CPSendPolicy policy = {});
 		/// Try the cached path synchronously. A failed attempt can
 		/// fall back to lookup only within the original time budget.
 		bool SendMsg (const uint8_t * payload, size_t len,
-			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendDeadline deadline);
+			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy);
 
 		// implements LocalDestination
 		bool Decrypt (
@@ -402,11 +423,11 @@ namespace client
 	private:
 		friend struct LeaseSetLookupTestAccess;
 		LookupCompletion MakeSendCompletion (std::shared_ptr<I2NPMessage> msg,
-			const i2p::data::IdentHash & ident, uint32_t nonce, I2CPSendDeadline deadline = {});
+			const i2p::data::IdentHash & ident, uint32_t nonce, I2CPSendPolicy policy = {});
 		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg,
-			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendDeadline deadline);
+			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy);
 		bool SendMsg (std::shared_ptr<I2NPMessage> garlic, std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
-			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendDeadline deadline = {});
+			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy = {});
 
 		void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels);
 

@@ -620,6 +620,13 @@ so asynchronous lookups complete even when registration is refused.
   per caller, release the expired payload independently of the lookup,
   and check again at the tunnel handoff. Exercise both timer-first and
   completion-first order in `test-i2cp-session-lifecycle`.
+- Carry I2CP delivery hints by value through the same admission and
+  fallback callbacks. Apply the Java tag tables independently and
+  only to ElGamal sessions. Use the same capped count for capacity
+  and generation. Suppress only the optional LeaseSet clove and leave
+  its update pending for the next eligible send. Check consecutive
+  sends against the same ratchet in `test-eciesx25519-ratchet-session`.
+  Count unsupported hints by category without retaining flags.
 - SAM UDP port and protocol overrides commit together. An omitted
   operand inherits its default, but an invalid or repeated operand
   rejects the whole datagram before destination resolution. Exercise

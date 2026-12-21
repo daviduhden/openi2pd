@@ -55,6 +55,16 @@ namespace client
 
 	namespace
 	{
+		std::atomic<uint64_t> reservedHints { 0 }, reliabilityHints { 0 }, ratchetTagHints { 0 };
+
+		std::shared_ptr<I2NPMessage> WrapForClient (i2p::garlic::GarlicRoutingSession & session,
+			std::shared_ptr<const I2NPMessage> message, i2p::garlic::GarlicDeliveryOptions options)
+		{
+			if ((options.tags || options.threshold) && session.IsRatchets ())
+				ratchetTagHints.fetch_add (1, std::memory_order_relaxed);
+			return session.WrapSingleMessage (std::move (message), options);
+		}
+
 		// ClientMessageEventListener.handleBlindingInfo() keeps this in the
 		// router's netDb keyed by the unblinded SigningPublicKey. The local
 		// equivalent is bounded and only trusted for the duration announced
@@ -108,6 +118,12 @@ namespace client
 			}
 		}
 	} // namespace
+
+	I2CPDeliveryDiagnostics GetI2CPDeliveryDiagnostics () noexcept
+	{
+		return { reservedHints.load (std::memory_order_relaxed), reliabilityHints.load (std::memory_order_relaxed),
+			ratchetTagHints.load (std::memory_order_relaxed) };
+	}
 
 	I2CPAdmissionPolicy MakeI2CPAdmissionPolicy (size_t configuredConnections, size_t configuredSessions)
 	{
@@ -875,9 +891,9 @@ namespace client
 	void I2CPDestination::SendMsgTo (
 		const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret,
-		I2CPSendDeadline deadline)
+		I2CPSendPolicy policy)
 	{
-		if (deadline.Expired ())
+		if (policy.Expired ())
 		{
 			if (auto owner = GetSessionOwner ())
 				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusSendFailureExpired);
@@ -895,7 +911,7 @@ namespace client
 		}
 		msg->FillI2NPMessageHeader (eI2NPData, GetRng () ());
 		const auto key = blinded ? blinded->GetStoreHash () : ident;
-		auto completion = MakeSendCompletion (std::move (msg), ident, nonce, deadline);
+		auto completion = MakeSendCompletion (std::move (msg), ident, nonce, policy);
 		if (auto remote = FindLeaseSet (key))
 		{
 			if (m_IsSameThread)
@@ -910,7 +926,7 @@ namespace client
 
 	LeaseSetDestination::LookupCompletion I2CPDestination::MakeSendCompletion (
 		std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident, uint32_t nonce,
-		I2CPSendDeadline deadline)
+		I2CPSendPolicy policy)
 	{
 		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
 		auto report = [weak, nonce] (I2CPMessageStatus status)
@@ -929,9 +945,9 @@ namespace client
 		};
 		auto pending = std::make_shared<PendingSend> ();
 		pending->message = std::move (msg);
-		if (deadline.limit != I2CPSendDeadline::Clock::time_point::max ())
+		if (policy.limit != I2CPSendPolicy::Clock::time_point::max ())
 		{
-			pending->timer.emplace (GetService (), deadline.limit);
+			pending->timer.emplace (GetService (), policy.limit);
 			pending->timer->async_wait ([state = std::weak_ptr<PendingSend> (pending), report]
 				(const boost::system::error_code & ec)
 				{
@@ -942,10 +958,10 @@ namespace client
 					report (eI2CPMessageStatusSendFailureExpired);
 				});
 		}
-		auto claim = [pending, deadline, report] ()
+		auto claim = [pending, policy, report] ()
 		{
 			if (pending->claimed.exchange (true)) return false;
-			if (!deadline.Expired ()) return true;
+			if (!policy.Expired ()) return true;
 			pending->message.reset ();
 			report (eI2CPMessageStatusSendFailureExpired);
 			return false;
@@ -953,7 +969,7 @@ namespace client
 		// The daily blinded store key identifies a signing key. A
 		// SendMessage also specifies the entire destination identity.
 		return {
-			[weak, pending, ident, report, deadline, claim] (std::shared_ptr<i2p::data::LeaseSet> ls)
+			[weak, pending, ident, report, policy, claim] (std::shared_ptr<i2p::data::LeaseSet> ls)
 			{
 				if (!claim ()) return;
 				auto message = std::move (pending->message);
@@ -962,7 +978,7 @@ namespace client
 				if (!ls || !ls->IsValid () || ls->IsExpired () || !ls->GetIdentity () || ls->GetIdentHash () != ident)
 					report (eI2CPMessageStatusNoLeaseSet);
 				else
-					report (self->SendMsg (std::move (message), ls, deadline));
+					report (self->SendMsg (std::move (message), ls, policy));
 			},
 			[ident, report, claim] (const i2p::data::IdentHash & actual)
 			{
@@ -973,9 +989,9 @@ namespace client
 	}
 
 	I2CPMessageStatus I2CPDestination::SendMsg (
-		std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendDeadline deadline)
+		std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendPolicy policy)
 	{
-		if (deadline.Expired ()) return eI2CPMessageStatusSendFailureExpired;
+		if (policy.Expired ()) return eI2CPMessageStatusSendFailureExpired;
 		if (!IsReady ()) return eI2CPMessageStatusNoLocalTunnels;
 		auto remoteSession = GetRoutingSession (remote, true);
 		if (!remoteSession)
@@ -983,8 +999,8 @@ namespace client
 			LogPrint (eLogError, "I2CP: Failed to create remote session");
 			return eI2CPMessageStatusGuaranteedFailure;
 		}
-		if (deadline.Expired ()) return eI2CPMessageStatusSendFailureExpired;
-		auto garlic = remoteSession->WrapSingleMessage (msg);
+		if (policy.Expired ()) return eI2CPMessageStatusSendFailureExpired;
+		auto garlic = WrapForClient (*remoteSession, msg, policy.delivery);
 		if (!garlic)
 		{
 			LogPrint (eLogError, "I2CP: Failed to wrap message");
@@ -1036,17 +1052,17 @@ namespace client
 		if (auto owner = GetSessionOwner ()) owner->AddRoutingSession (remote->GetIdentHash (), remoteSession);
 		if (!remoteLease) return eI2CPMessageStatusNoLeaseSet;
 		if (!outboundTunnel) return eI2CPMessageStatusNoLocalTunnels;
-		if (SendMsg (garlic, outboundTunnel, remoteLease, deadline)) return eI2CPMessageStatusGuaranteedSuccess;
-		return deadline.Expired () ? eI2CPMessageStatusSendFailureExpired : eI2CPMessageStatusGuaranteedFailure;
+		if (SendMsg (garlic, outboundTunnel, remoteLease, policy)) return eI2CPMessageStatusGuaranteedSuccess;
+		return policy.Expired () ? eI2CPMessageStatusSendFailureExpired : eI2CPMessageStatusGuaranteedFailure;
 	}
 
 	bool I2CPDestination::SendMsg (std::shared_ptr<I2NPMessage> garlic,
 		std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
-		std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendDeadline deadline)
+		std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendPolicy policy)
 	{
 		if (remoteLease && outboundTunnel)
 		{
-			if (deadline.Expired ()) return false;
+			if (policy.Expired ()) return false;
 			outboundTunnel->SendTunnelDataMsgs ({ i2p::tunnel::TunnelMessageBlock {
 				i2p::tunnel::eDeliveryTypeTunnel, remoteLease->tunnelGateway, remoteLease->tunnelID, garlic } });
 			return true;
@@ -1062,9 +1078,9 @@ namespace client
 	}
 
 	bool I2CPDestination::SendMsg (const uint8_t * payload, size_t len,
-		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendDeadline deadline)
+		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendPolicy policy)
 	{
-		if (!remoteSession || deadline.Expired ()) return false;
+		if (!remoteSession || policy.Expired ()) return false;
 		auto path = remoteSession->GetSharedRoutingPath ();
 		if (!path) return false;
 		// get tunnels
@@ -1089,16 +1105,16 @@ namespace client
 			return false;
 		}
 		msg->FillI2NPMessageHeader (eI2NPData, GetRng () ());
-		if (deadline.Expired ()) return false;
-		auto garlic = remoteSession->WrapSingleMessage (msg);
+		if (policy.Expired ()) return false;
+		auto garlic = WrapForClient (*remoteSession, msg, policy.delivery);
 		if (!garlic)
 		{
 			remoteSession->SetSharedRoutingPath (nullptr);
 			return false;
 		}
 		// send
-		const bool sent = SendMsg (garlic, outboundTunnel, remoteLease, deadline);
-		if (!sent && !deadline.Expired ()) remoteSession->SetSharedRoutingPath (nullptr);
+		const bool sent = SendMsg (garlic, outboundTunnel, remoteLease, policy);
+		if (!sent && !policy.Expired ()) remoteSession->SetSharedRoutingPath (nullptr);
 		return sent;
 	}
 
@@ -2433,7 +2449,7 @@ namespace client
 				SendMessageStatusMessage (request.nonce, eI2CPMessageStatusBadMessage, request.sessionID);
 			return;
 		}
-		const auto admitted = I2CPSendDeadline::Clock::now ();
+		const auto admitted = I2CPSendPolicy::Clock::now ();
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		switch (CheckI2CPSendMessage (request, m_SessionID.load (), m_Destination != nullptr, now))
 		{
@@ -2453,13 +2469,10 @@ namespace client
 			return;
 		case I2CPSendMessageCheck::Ok: break;
 		}
-		if (request.flags)
-		{
-			// Proposal 167 defines no bit yet; an undefined bit must not change
-			// the delivery semantics of the send. The parsed value is kept so a
-			// future definition does not silently disappear here.
-			LogPrint (eLogWarning, "I2CP: Send message carries undefined flags ", request.flags);
-		}
+		// Never log the wire operand. Reliability hints cannot
+		// override the owning session's status contract.
+		if (request.flags & 0xf800) reservedHints.fetch_add (1, std::memory_order_relaxed);
+		if (request.flags & 0x0600) reliabilityHints.fetch_add (1, std::memory_order_relaxed);
 
 		if (!m_Destination->IsReady ())
 		{
@@ -2484,12 +2497,12 @@ namespace client
 					m_RoutingSessions.erase (it);
 			}
 		}
-		const auto deadline = I2CPSendDeadline::FromEpoch (request.expiration, now, admitted);
+		const auto policy = I2CPSendPolicy::FromEpoch (request.expiration, now, admitted, request.flags);
 		const bool sent = remoteSession &&
-			m_Destination->SendMsg (request.payload, request.payloadLen, remoteSession, deadline);
+			m_Destination->SendMsg (request.payload, request.payloadLen, remoteSession, policy);
 		if (sent)
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusGuaranteedSuccess);
-		else if (deadline.Expired ())
+		else if (policy.Expired ())
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusSendFailureExpired);
 		else
 		{
@@ -2519,7 +2532,7 @@ namespace client
 				return;
 			}
 			m_Destination->SendMsgTo (request.payload, request.payloadLen, remoteIdentHash, request.nonce,
-				std::move (blinded), std::move (secret), deadline);
+				std::move (blinded), std::move (secret), policy);
 		}
 	}
 

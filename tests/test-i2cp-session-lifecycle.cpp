@@ -48,7 +48,7 @@ struct LeaseSetLookupTestAccess
 		auto message = std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
 		std::weak_ptr<I2NPMessage> payload = message;
 		auto completion = destination.MakeSendCompletion (std::move (message), identity, 8,
-			{ I2CPSendDeadline::Clock::now () });
+			{ I2CPSendPolicy::Clock::now () });
 		return [completion = std::move (completion), payload, identity]
 		{
 			assert (payload.expired ());
@@ -62,14 +62,14 @@ struct LeaseSetLookupTestAccess
 	{
 		// The executor is still in this handler. Expiry must win
 		// even before the ready timer gets its turn.
-		const I2CPSendDeadline expired { I2CPSendDeadline::Clock::now () };
+		const I2CPSendPolicy expired { I2CPSendPolicy::Clock::now () };
 		auto late = destination.MakeSendCompletion (nullptr, identity, 9, expired);
 		late.complete (nullptr);
 		late.onNoTunnels ();
 		auto noNonce = destination.MakeSendCompletion (nullptr, identity, 0, expired);
 		noNonce.onMeta (identity);
 		auto ready = destination.MakeSendCompletion (nullptr, identity, 10,
-			{ I2CPSendDeadline::Clock::now () + std::chrono::minutes (1) });
+			{ I2CPSendPolicy::Clock::now () + std::chrono::minutes (1) });
 		ready.onMeta (identity);
 		ready.complete (nullptr);
 	}

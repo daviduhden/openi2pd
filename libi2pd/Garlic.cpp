@@ -46,10 +46,6 @@ namespace i2p
 {
 namespace garlic
 {
-	// Java's ElGamalAESEngine.MAX_TAGS_RECEIVED and the ElGamal/AES
-	// specification allow at most 200 tags in one AES block. A larger
-	// count must be rejected before the receiver grows its tag table.
-	constexpr uint16_t MAX_ELGAMAL_AES_TAGS = 200;
 	// Per-destination bounds. A peer can otherwise add up to 200 ElGamal
 	// tags per block (retained for INCOMING_TAGS_EXPIRATION_TIMEOUT) or
 	// request up to 800 ECIES tags in one NEXT_KEY block.
@@ -223,7 +219,8 @@ namespace garlic
 		m_SessionTags.back ().creationTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 	}
 
-	std::shared_ptr<I2NPMessage> ElGamalAESSession::WrapSingleMessage (std::shared_ptr<const I2NPMessage> msg)
+	std::shared_ptr<I2NPMessage> ElGamalAESSession::WrapSingleMessage (
+		std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
 	{
 		// The tag list, the CBC state, the IV and the unconfirmed-tag map are
 		// shared by every caller that wraps to this destination, and the
@@ -242,12 +239,7 @@ namespace garlic
 		// Worst case envelope: length, ElGamal block, freshly generated tags,
 		// AES block header, garlic payload and padding. Refuse oversized
 		// input before consuming a tag or mutating session state.
-		size_t worstTags = 0;
-		if (m_NumTags > 0)
-		{
-			if (static_cast<size_t> (m_NumTags) > (std::numeric_limits<size_t>::max () - 636) / 32) return nullptr;
-			worstTags = static_cast<size_t> (m_NumTags) * 32;
-		}
+		const size_t worstTags = static_cast<size_t> (options.TagCount (m_NumTags)) * 32;
 		const size_t worstOverhead = 636 + worstTags;
 		if (msg && (capacity < worstOverhead || msg->GetLength () > capacity - worstOverhead))
 		{
@@ -335,7 +327,7 @@ namespace garlic
 			LogPrint (eLogError, "Garlic: No room for AES block");
 			return nullptr;
 		}
-		const size_t blockSize = CreateAESBlock (buf, capacity - 4 - len, msg);
+		const size_t blockSize = CreateAESBlock (buf, capacity - 4 - len, msg, options);
 		if (!blockSize)
 		{
 			LogPrint (eLogError, "Garlic: Can't create AES block");
@@ -348,22 +340,19 @@ namespace garlic
 		return m;
 	}
 
-	size_t ElGamalAESSession::CreateAESBlock (uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg)
+	size_t ElGamalAESSession::CreateAESBlock (uint8_t * buf, size_t capacity,
+		std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
 	{
 		size_t blockSize = 0;
-		bool createNewTags
-			= GetOwner () && m_NumTags && (m_SessionTags.size () <= static_cast<size_t> (m_NumTags) * 2 / 3);
+		const int count = GetOwner () && options.NeedsTags (m_NumTags, m_SessionTags.size ())
+			? options.TagCount (m_NumTags) : 0;
 		const size_t headerSize = 2 + 4 + 32 + 1; // tag count, payload size, hash, flag
-		size_t tagsSize = 0;
-		if (createNewTags)
-		{
-			if (static_cast<size_t> (m_NumTags) > (std::numeric_limits<size_t>::max () - headerSize) / 32) return 0;
-			tagsSize = static_cast<size_t> (m_NumTags) * 32;
-		}
+		const size_t tagsSize = static_cast<size_t> (count) * 32;
 		// Keep room for the worst-case PKCS#7-style block padding below.
 		constexpr size_t maxPadding = 15;
 		if (capacity < headerSize + tagsSize + maxPadding) return 0;
-		std::unique_ptr<UnconfirmedTags> newTags = createNewTags ? GenerateSessionTags () : nullptr;
+		auto newTags = count ? GenerateSessionTags (count) : nullptr;
+		if (count && !newTags) return 0;
 		htobuf16 (buf, newTags ? htobe16 (static_cast<uint16_t> (newTags->sessionTags.size ())) : 0); // tag count
 		blockSize += 2;
 		if (newTags) // session tags recreated
@@ -383,7 +372,8 @@ namespace garlic
 		// Ownership of newTags moves into CreateGarlicPayload: it either
 		// stores the tags together with the DeliveryStatus message that
 		// confirms them or releases them on failure.
-		size_t len = CreateGarlicPayload (buf + blockSize, capacity - blockSize - maxPadding, msg, std::move (newTags));
+		size_t len = CreateGarlicPayload (buf + blockSize, capacity - blockSize - maxPadding, msg,
+			std::move (newTags), options.bundleLeaseSet);
 		if (!len) return 0;
 		htobe32buf (payloadSize, static_cast<uint32_t> (len));
 		SHA256 (buf + blockSize, len, payloadHash);
@@ -410,7 +400,7 @@ namespace garlic
 	}
 
 	size_t ElGamalAESSession::CreateGarlicPayload (uint8_t * payload, size_t capacity,
-		std::shared_ptr<const I2NPMessage> msg, std::unique_ptr<UnconfirmedTags> newTags)
+		std::shared_ptr<const I2NPMessage> msg, std::unique_ptr<UnconfirmedTags> newTags, bool bundleLeaseSet)
 	{
 		const bool isDestination = m_Destination ? m_Destination->IsDestination () : false;
 		const size_t mainCloveSize = msg ? 1 + (isDestination ? 32 : 0) + msg->GetLength () + 4 + 8 + 3 : 0;
@@ -444,7 +434,8 @@ namespace garlic
 			}
 
 			// attach DeliveryStatus if necessary
-			if (newTags || GetLeaseSetUpdateStatus () == eLeaseSetUpdated) // new tags created or leaseset updated
+			const bool attach = bundleLeaseSet && GetLeaseSetUpdateStatus () == eLeaseSetUpdated;
+			if (newTags || attach)
 			{
 				// clove is DeliveryStatus
 				auto cloveSize = CreateDeliveryStatusClove (payload + size, optionalCapacity, msgID);
@@ -464,7 +455,7 @@ namespace garlic
 					LogPrint (eLogWarning, "Garlic: DeliveryStatus clove was not created");
 			}
 			// attach LeaseSet
-			if (GetLeaseSetUpdateStatus () == eLeaseSetUpdated)
+			if (attach)
 			{
 				auto leaseSet = GetOwner ()->GetLeaseSet ();
 				auto leaseSetMsg = leaseSet ? CreateDatabaseStoreMsg (leaseSet) : nullptr;
@@ -611,9 +602,9 @@ namespace garlic
 		return size;
 	}
 
-	std::unique_ptr<ElGamalAESSession::UnconfirmedTags> ElGamalAESSession::GenerateSessionTags ()
+	std::unique_ptr<ElGamalAESSession::UnconfirmedTags> ElGamalAESSession::GenerateSessionTags (int count)
 	{
-		auto tags = std::make_unique<UnconfirmedTags> (m_NumTags);
+		auto tags = std::make_unique<UnconfirmedTags> (count);
 		tags->tagsCreationTime = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
 		for (auto & tag : tags->sessionTags)
 		{

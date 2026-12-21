@@ -1763,7 +1763,7 @@ namespace garlic
 	}
 
 	std::shared_ptr<I2NPMessage> ECIESX25519AEADRatchetSession::WrapSingleMessage (
-		std::shared_ptr<const I2NPMessage> msg)
+		std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options)
 	{
 		// Serialized with the receive path: the send tagset, ratchet keys,
 		// ACK list and LeaseSet bookkeeping are shared with
@@ -1779,7 +1779,7 @@ namespace garlic
 			if (fallback) SetSendTagset (std::move (fallback));
 		}
 		auto payload = std::make_unique<uint8_t[]> (I2NP_MAX_MESSAGE_SIZE);
-		size_t len = CreatePayload (msg, m_State != eSessionStateEstablished, payload.get ());
+		size_t len = CreatePayload (msg, m_State != eSessionStateEstablished, payload.get (), options.bundleLeaseSet);
 		if (!len) return nullptr;
 		return WrapPayload (payload.get (), len);
 	}
@@ -1924,7 +1924,7 @@ namespace garlic
 	}
 
 	size_t ECIESX25519AEADRatchetSession::CreatePayload (
-		std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload)
+		std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload, bool bundleLeaseSet)
 	{
 		if (!payload) return 0;
 		if (!first && !m_SendTagset) return 0;
@@ -1945,7 +1945,10 @@ namespace garlic
 			SetLeaseSetUpdateStatus (eLeaseSetUpdated);
 			SetSharedRoutingPath (nullptr); // invalidate path since leaseset was not confirmed
 		}
-		auto leaseSet = (GetLeaseSetUpdateStatus () == eLeaseSetUpdated) ? GetOwner ()->GetLeaseSet () : nullptr;
+		// Only the optional DatabaseStore clove is suppressed.
+		// Keep the update pending and all NS/NSR fields intact.
+		auto leaseSet = (bundleLeaseSet && GetLeaseSetUpdateStatus () == eLeaseSetUpdated)
+			? GetOwner ()->GetLeaseSet () : nullptr;
 		if (leaseSet)
 		{
 			payloadLen += leaseSet->GetBufferLen () + DATABASE_STORE_HEADER_SIZE + 13;

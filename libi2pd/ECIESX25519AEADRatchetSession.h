@@ -305,7 +305,8 @@ namespace garlic
 
 		bool HandleNextMessage (
 			uint8_t * buf, size_t len, std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int index = 0);
-		std::shared_ptr<I2NPMessage> WrapSingleMessage (std::shared_ptr<const I2NPMessage> msg) override;
+		std::shared_ptr<I2NPMessage> WrapSingleMessage (
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
 		std::vector<std::shared_ptr<I2NPMessage>> WrapMultipleMessages (
 			const std::vector<std::shared_ptr<const I2NPMessage>> & msgs) override;
 
@@ -430,7 +431,8 @@ namespace garlic
 		bool CreateNewSessionReplyMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
 		bool NewExistingSessionMessage (const uint8_t * payload, size_t len, uint8_t * out, size_t outLen);
 
-		size_t CreatePayload (std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload);
+		size_t CreatePayload (std::shared_ptr<const I2NPMessage> msg, bool first, uint8_t * payload,
+			bool bundleLeaseSet);
 		size_t CreateGarlicClove (
 			std::shared_ptr<const I2NPMessage> msg, uint8_t * buf, size_t len, bool alwaysLocal = false);
 		size_t CreateLeaseSetClove (

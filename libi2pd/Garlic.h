@@ -161,6 +161,34 @@ namespace garlic
 		uint32_t updateTime; // seconds since epoch
 	};
 
+	// ElGamalAESEngine.MAX_TAGS_RECEIVED applies in both directions.
+	inline constexpr uint16_t MAX_ELGAMAL_AES_TAGS = 200;
+
+	/// Per-message hints. Zero selects the session default for
+	/// each tag field independently. Ratchets ignore both fields.
+	struct GarlicDeliveryOptions
+	{
+		uint16_t tags = 0;
+		uint16_t threshold = 0;
+		bool bundleLeaseSet = true;
+
+		/// A session without tag support stays disabled.
+		constexpr int TagCount (int configured) const noexcept
+		{
+			if (configured <= 0) return 0;
+			const int count = tags ? tags : configured;
+			return count > MAX_ELGAMAL_AES_TAGS ? MAX_ELGAMAL_AES_TAGS : count;
+		}
+
+		/// Check the remaining confirmed inventory after consumption.
+		constexpr bool NeedsTags (int configured, size_t remaining) const noexcept
+		{
+			if (configured <= 0) return false;
+			if (threshold) return remaining < threshold;
+			return remaining <= static_cast<size_t> (configured) * 2 / 3;
+		}
+	};
+
 	class GarlicDestination;
 	/// Common outbound garlic session state shared by ElGamal and ratchet
 	/// paths. The owner pointer is non-owning; atomic publication does not
@@ -181,7 +209,10 @@ namespace garlic
 		GarlicRoutingSession (GarlicDestination * owner, bool attachLeaseSet);
 		GarlicRoutingSession ();
 		virtual ~GarlicRoutingSession ();
-		virtual std::shared_ptr<I2NPMessage> WrapSingleMessage (std::shared_ptr<const I2NPMessage> msg) = 0;
+		/// Wrap with one call's policy under the session lock.
+		/// Failure returns null. Never retain the policy for retries.
+		virtual std::shared_ptr<I2NPMessage> WrapSingleMessage (
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) = 0;
 		virtual bool CleanupUnconfirmedTags ()
 		{
 			return false;
@@ -351,16 +382,18 @@ namespace garlic
 		ElGamalAESSession (const uint8_t * sessionKey, const SessionTag & sessionTag); // one time encryption
 		~ElGamalAESSession () { };
 
-		std::shared_ptr<I2NPMessage> WrapSingleMessage (std::shared_ptr<const I2NPMessage> msg);
+		std::shared_ptr<I2NPMessage> WrapSingleMessage (
+			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
 
 		bool MessageConfirmed (uint32_t msgID);
 		bool CleanupExpiredTags (); // returns true if something left
 		bool CleanupUnconfirmedTags (); // returns true if something has been deleted
 
 	private:
-		size_t CreateAESBlock (uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg);
+		size_t CreateAESBlock (uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
+			GarlicDeliveryOptions options);
 		size_t CreateGarlicPayload (uint8_t * payload, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
-			std::unique_ptr<UnconfirmedTags> newTags);
+			std::unique_ptr<UnconfirmedTags> newTags, bool bundleLeaseSet);
 		size_t CreateGarlicClove (
 			uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg, bool isDestination);
 		size_t CreateDeliveryStatusClove (uint8_t * buf, size_t capacity, uint32_t msgID);
@@ -368,7 +401,7 @@ namespace garlic
 		void TagsConfirmed (uint32_t msgID);
 		void TagsConfirmedImpl (uint32_t msgID, void (*checkpoint) ());
 		friend struct RatchetTagPublicationTestAccess;
-		std::unique_ptr<UnconfirmedTags> GenerateSessionTags ();
+		std::unique_ptr<UnconfirmedTags> GenerateSessionTags (int count);
 
 	private:
 		std::shared_ptr<const i2p::data::RoutingDestination> m_Destination;

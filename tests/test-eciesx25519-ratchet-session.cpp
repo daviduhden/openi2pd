@@ -74,7 +74,12 @@ public:
 	}
 	CryptoKeyType GetRatchetsHighestCryptoType () const override { return m_Type; }
 
-	std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () override { return nullptr; }
+	size_t leaseQueries = 0;
+	std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSet () override
+	{
+		++leaseQueries;
+		return nullptr;
+	}
 	std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () const override { return nullptr; }
 
 protected:
@@ -371,11 +376,18 @@ void InteropLoop (CryptoKeyType type, const char * label)
 
 	alice.destination->ClearReceived ();
 	const std::vector<uint8_t> again { 9, 8, 7, 6 };
-	auto aliceMessage = alice.session->WrapSingleMessage (MakeDataMessage (again, 0x33330003));
+	alice.session->SetLeaseSetUpdated ();
+	const auto queries = alice.destination->leaseQueries;
+	auto aliceMessage = alice.session->WrapSingleMessage (MakeDataMessage (again, 0x33330003), { 160, 192, false });
 	assert (aliceMessage);
+	assert (alice.session->IsLeaseSetUpdated () && alice.destination->leaseQueries == queries);
 	bob.destination->ProcessGarlicMessage (aliceMessage);
 	assert (bob.destination->Received ().size () == 1);
 	assert (bob.destination->Received ().back ().payload == again);
+	auto normal = alice.session->WrapSingleMessage (MakeDataMessage (again, 0x33330004));
+	assert (normal && alice.destination->leaseQueries == queries + 1);
+	bob.destination->ProcessGarlicMessage (normal);
+	assert (bob.destination->Received ().size () == 2);
 
 	// Duplicate New Session ephemeral key is rejected before any new
 	// session

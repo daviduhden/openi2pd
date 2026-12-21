@@ -436,17 +436,37 @@ void TestLookupSnapshot (const i2p::data::PrivateKeys & keys)
 void TestSendDeadline ()
 {
 	using namespace std::chrono;
-	using i2p::client::I2CPSendDeadline;
-	using Clock = I2CPSendDeadline::Clock;
+	using i2p::client::I2CPSendPolicy;
+	using Clock = I2CPSendPolicy::Clock;
 	const auto start = Clock::time_point {} + seconds (1);
-	const auto deadline = I2CPSendDeadline::FromEpoch (1500, 1000, start);
+	const auto deadline = I2CPSendPolicy::FromEpoch (1500, 1000, start);
 	assert (!deadline.Expired (start + milliseconds (499)));
 	assert (deadline.Expired (start + milliseconds (500)));
-	assert (I2CPSendDeadline::FromEpoch (1000, 1000, start).Expired (start));
-	assert (I2CPSendDeadline::FromEpoch (999, 1000, start).Expired (start));
-	assert (!I2CPSendDeadline::FromEpoch (0, 1000, start).Expired (Clock::time_point::max ()));
-	const auto distant = I2CPSendDeadline::FromEpoch (0xffffffffffffULL, 1000, start);
+	assert (I2CPSendPolicy::FromEpoch (1000, 1000, start).Expired (start));
+	assert (I2CPSendPolicy::FromEpoch (999, 1000, start).Expired (start));
+	assert (!I2CPSendPolicy::FromEpoch (0, 1000, start).Expired (Clock::time_point::max ()));
+	const auto distant = I2CPSendPolicy::FromEpoch (0xffffffffffffULL, 1000, start);
 	assert (distant.limit > start && distant.limit < Clock::time_point::max ());
+
+	const auto suppressed = I2CPSendPolicy::FromEpoch (0, 1000, start, 0x01ff);
+	assert (!suppressed.Expired (Clock::time_point::max ()));
+	assert (!suppressed.delivery.bundleLeaseSet);
+	assert (suppressed.delivery.TagCount (32) == 160);
+	assert (suppressed.delivery.TagCount (0) == 0);
+	assert (suppressed.delivery.NeedsTags (32, 191));
+	assert (!suppressed.delivery.NeedsTags (32, 192));
+	assert (!suppressed.delivery.NeedsTags (0, 0));
+	assert (deadline.delivery.bundleLeaseSet && deadline.delivery.TagCount (32) == 32);
+	assert (deadline.delivery.NeedsTags (32, 21) && !deadline.delivery.NeedsTags (32, 22));
+	const auto reserved = I2CPSendPolicy::Decode (0xfe00);
+	assert (reserved.bundleLeaseSet && !reserved.tags && !reserved.threshold);
+	const auto countOnly = I2CPSendPolicy::Decode (0x000a);
+	assert (countOnly.TagCount (32) == 51 && !countOnly.NeedsTags (32, 22));
+	const auto minimumOnly = I2CPSendPolicy::Decode (0x00d0);
+	assert (minimumOnly.TagCount (32) == 32 && !minimumOnly.NeedsTags (32, 117));
+	auto oversized = countOnly;
+	oversized.tags = 65535;
+	assert (oversized.TagCount (32) == 200);
 }
 
 void TestHostReplyEncoding (const i2p::data::IdentityEx & identity)
@@ -517,7 +537,7 @@ void TestSendMessageSeams (const i2p::data::IdentityEx & identity)
 		Append32 (buf, 0xdeadbeef);
 		if (expires)
 		{
-			Append16 (buf, 0); // flags
+			Append16 (buf, 0x01a5);
 			buf.push_back ((uint8_t)((expiration >> 40) & 0xff));
 			buf.push_back ((uint8_t)((expiration >> 32) & 0xff));
 			buf.push_back ((uint8_t)((expiration >> 24) & 0xff));
@@ -551,6 +571,8 @@ void TestSendMessageSeams (const i2p::data::IdentityEx & identity)
 		I2CPSendMessageRequest request;
 		assert (ParseI2CPSendMessage (buf.data (), buf.size (), true, request));
 		assert (request.expiration == 5000);
+		const auto options = I2CPSendPolicy::Decode (request.flags);
+		assert (options.tags == 12 && options.threshold == 57 && !options.bundleLeaseSet);
 		assert (CheckI2CPSendMessage (request, 0x0102, true, 4000) == I2CPSendMessageCheck::Ok);
 		// Java uses "expiration <= now".
 		assert (CheckI2CPSendMessage (request, 0x0102, true, 5000) == I2CPSendMessageCheck::Expired);
