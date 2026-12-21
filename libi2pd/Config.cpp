@@ -204,7 +204,10 @@ namespace config
 			value<std::string> ()->default_value ("0"), "HTTP proxy min latency for tunnels") ("httpproxy.latency.max",
 			value<std::string> ()->default_value ("0"), "HTTP proxy max latency for tunnels") ("httpproxy.outproxy",
 			value<std::string> ()->default_value (""), "HTTP proxy upstream out proxy url") ("httpproxy.outproxyaffinity",
-			value<bool> ()->default_value (false), "Keep bounded in-memory outproxy affinity per host and port") ("httpproxy.addresshelper",
+			value<bool> ()->default_value (false), "Keep bounded in-memory outproxy affinity per host and port") (
+			"httpproxy.httpoutproxy", value<std::string> (), "HTTP outproxy list. Empty disables HTTP exits") (
+			"httpproxy.connectoutproxy", value<std::string> (), "CONNECT outproxy list. Empty disables CONNECT exits") (
+			"httpproxy.addresshelper",
 			value<bool> ()->default_value (true), "Enable or disable addresshelper") ("httpproxy.senduseragent",
 			value<bool> ()->default_value (false), "Pass through user's User-Agent if enabled. Disabled by default") (
 			"httpproxy.auth.enabled", value<bool> ()->default_value (false),
@@ -601,6 +604,12 @@ namespace config
 			{
 				const auto found = options.find (secret);
 				if (found != options.end () && !found->second.defaulted ()) return true;
+			}
+			for (const char * key : { "httpproxy.outproxy", "httpproxy.httpoutproxy", "httpproxy.connectoutproxy" })
+			{
+				const auto found = options.find (key);
+				if (found != options.end () && !found->second.defaulted () &&
+					found->second.as<std::string> ().find ('@') != std::string::npos) return true;
 			}
 			return false;
 		}

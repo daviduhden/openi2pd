@@ -31,6 +31,7 @@
 #include <memory>
 #include <optional>
 #include <set>
+#include <stdexcept>
 #include <utility>
 #include <boost/asio.hpp>
 #include <boost/algorithm/string.hpp>
@@ -1251,7 +1252,6 @@ namespace proxy
 		void SendProxyAuthRequired (bool stale = false);
 
 		void ForwardToUpstreamProxy ();
-		void HandleUpstreamHTTPProxyConnect (const boost::system::error_code & ec);
 		void HandleUpstreamSocksProxyConnect (const boost::system::error_code & ec);
 		void HTTPConnect (std::string_view host, uint16_t port);
 		void HandleHTTPConnectStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream);
@@ -2102,7 +2102,7 @@ namespace proxy
 		{
 			if (auto owner = GetOwner ())
 			{
-				m_Routes = std::static_pointer_cast<HTTPProxy> (owner)->Routes ();
+				m_Routes = std::static_pointer_cast<HTTPProxy> (owner)->Routes (useConnect);
 				m_Ticket = m_Routes->Select (dest_host, dest_port, m_ProxyURL);
 			}
 			if (m_Ticket)
@@ -2151,7 +2151,7 @@ namespace proxy
 	// Forward one sanitized request to the configured outproxy. Two shapes
 	// are supported: an I2P outproxy (a destination reached through a
 	// stream, with an optional locally added Proxy-Authorization) and a
-	// configured upstream HTTP/SOCKS proxy. The outproxy credential is
+	// configured upstream SOCKS proxy. The outproxy credential is
 	// used only to build that header; it is never logged and never
 	// forwarded as part of a URI. A non-I2P upstream is used only because
 	// the operator configured it as an outproxy; an ordinary request
@@ -2180,7 +2180,7 @@ namespace proxy
 		{
 			/* handle upstream http proxy */
 			if (!m_ProxyURL.port) m_ProxyURL.port = 80;
-			if (m_ProxyURL.is_i2p ())
+			if (i2p::client::IsI2PHost (m_ProxyURL.host))
 			{
 				m_ClientRequest.uri = origURI;
 				auto auth = i2p::http::CreateBasicAuthorizationString (m_ProxyURL.user, m_ProxyURL.pass);
@@ -2204,22 +2204,9 @@ namespace proxy
 				}
 			}
 			else
-			{
-				auto self = shared_from_this ();
-				ArmUpstreamDeadline ("resolve");
-				m_proxy_resolver.async_resolve (m_ProxyURL.host, std::to_string (m_ProxyURL.port),
-					std::bind (&HTTPReqHandler::HandleUpstreamProxyResolved, self, std::placeholders::_1,
-						std::placeholders::_2,
-						[self] (boost::asio::ip::tcp::endpoint ep)
-						{
-							if (!self->m_proxysock) return;
-							self->m_proxysock->async_connect (ep,
-								std::bind (
-									&HTTPReqHandler::HandleUpstreamHTTPProxyConnect, self, std::placeholders::_1));
-						}));
-			}
+				GenericProxyError (tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
 		}
-		else if (m_ProxyURL.schema == "socks")
+		else if (m_ProxyURL.schema == "socks" && !i2p::client::IsI2PHost (m_ProxyURL.host))
 		{
 			/* handle upstream socks proxy */
 			if (!m_ProxyURL.port) m_ProxyURL.port = 9050; // default to tor default if not specified
@@ -2514,21 +2501,6 @@ namespace proxy
 						self->HandoverToUpstreamProxy ();
 				});
 		}
-	}
-
-	void HTTPReqHandler::HandleUpstreamHTTPProxyConnect (const boost::system::error_code & ec)
-	{
-		if (m_UpstreamAbandoned) return;
-		CancelUpstreamDeadline ();
-		if (!ec)
-		{
-			LogPrint (eLogDebug, "HTTPProxy: Connected to http upstream");
-			GenericProxyError (
-				tr ("Cannot connect"), tr ("HTTP out proxy not implemented"), HTTP_PROXY_STATUS_BAD_GATEWAY);
-		}
-		else
-			GenericProxyError (
-				tr ("Cannot connect to upstream HTTP proxy"), ec.message (), HTTP_PROXY_STATUS_BAD_GATEWAY);
 	}
 
 	/* will be called after some data received from client */
@@ -2943,11 +2915,12 @@ namespace proxy
 
 	HTTPProxy::HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 		const std::string & outproxy, bool addresshelper, bool senduseragent,
-		std::shared_ptr<i2p::client::ClientDestination> localDestination, bool affinity)
+		std::shared_ptr<i2p::client::ClientDestination> localDestination, bool affinity,
+		const std::optional<std::string> & http, const std::optional<std::string> & connect)
 		: TCPIPAcceptor (
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
-		, m_Routes (std::make_shared<OutproxyPool> (outproxy, affinity))
+		, m_Routes (outproxy, affinity, http, connect)
 		, m_Addresshelper (addresshelper)
 		, m_SendUserAgent (senduseragent)
 	{
@@ -3058,11 +3031,60 @@ namespace proxy
 				"rejected");
 	}
 
-	OutproxyPool::OutproxyPool (const std::string & urls, bool affinity)
+	OutproxyGroups::OutproxyGroups (const std::string & common, bool affinity,
+		const std::optional<std::string> & http, const std::optional<std::string> & connect)
+	{
+		// Inherit only on omission, never after failed selection.
+		const auto fallback = http && connect ? nullptr : std::make_shared<OutproxyPool> (common, affinity);
+		m_HTTP = http ? std::make_shared<OutproxyPool> (*http, affinity, true) : fallback;
+		m_Connect = connect ? std::make_shared<OutproxyPool> (*connect, affinity, true) : fallback;
+	}
+
+	namespace
+	{
+		bool SupportedOutproxy (std::string_view url)
+		{
+			if (url.empty () || url.size () > 2048) return false;
+			for (unsigned char ch : url)
+				if (ch <= 0x20 || ch == 0x7f) return false;
+			const bool socks = url.starts_with ("socks://");
+			if (socks) url.remove_prefix (8);
+			else if (url.starts_with ("http://")) url.remove_prefix (7);
+			if (url.ends_with ('/')) url.remove_suffix (1);
+			if (url.find_first_of ("/?#") != url.npos) return false;
+			if (const auto at = url.find ('@'); at != url.npos)
+			{
+				if (socks || !at || url.front () == ':') return false;
+				url.remove_prefix (at + 1);
+			}
+			std::string host;
+			uint16_t port = 0;
+			ProxyTargetError error;
+			if (!ParseAuthority (url, false, host, port, error) ||
+				host.front () == '.' || host.find ("..") != host.npos) return false;
+			if (host.find (':') != host.npos)
+			{
+				boost::system::error_code ec;
+				(void)boost::asio::ip::make_address_v6 (host, ec);
+				if (ec) return false;
+			}
+			return socks != i2p::client::IsI2PHost (host);
+		}
+	}
+
+	OutproxyPool::OutproxyPool (const std::string & urls, bool affinity, bool strict)
 		: m_Affinity (affinity)
 	{
-		boost::split (m_Urls, urls, boost::is_any_of (","), boost::token_compress_on);
+		if (urls.empty ()) return;
+		if (strict && (urls.size () > 65536 || std::count (urls.begin (), urls.end (), ',') >= 64))
+			throw std::invalid_argument ("Outproxy group exceeds limits");
+		boost::split (m_Urls, urls, boost::is_any_of (","), boost::token_compress_off);
 		for (auto & url : m_Urls) boost::trim (url);
+		if (strict && !std::all_of (m_Urls.begin (), m_Urls.end (), SupportedOutproxy))
+		{
+			for (auto & url : m_Urls) CleanseString (url);
+			throw std::invalid_argument ("Unsupported outproxy group");
+		}
 		std::erase (m_Urls, std::string {});
 		m_Health.resize (m_Urls.size ());
 	}

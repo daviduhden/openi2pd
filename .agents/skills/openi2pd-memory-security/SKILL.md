@@ -633,6 +633,11 @@ so asynchronous lookups complete even when registration is refused.
   its original pool and serial. A failed connect can influence a
   future request only. Exercise late results, POST, LRU pressure
   and cooldown in `test-http-proxy-limits`.
+  HTTP and CONNECT inherit the common pool only if their list
+  was omitted. An explicit empty list or cooldown exhaustion must
+  never select another group. Keep I2P names, including .i2p.alt,
+  out of the system resolver. Check URL userinfo refusal in both
+  the informational and ordinary command-line paths.
 - SAM UDP port, protocol and delivery overrides commit together. An omitted
   operand inherits its default, but an invalid or repeated operand
   rejects the whole datagram before destination resolution. Exercise

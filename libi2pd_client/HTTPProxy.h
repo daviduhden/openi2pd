@@ -660,7 +660,7 @@ namespace proxy
 		static constexpr size_t Capacity = 128;
 		static constexpr auto Lifetime = std::chrono::minutes (10);
 		static constexpr auto Cooldown = std::chrono::seconds (30);
-		OutproxyPool (const std::string & urls, bool affinity);
+		OutproxyPool (const std::string & urls, bool affinity, bool strict = false);
 		~OutproxyPool ();
 		/// Select once after authorization and target validation.
 		/// Return no ticket if no route is currently available.
@@ -693,6 +693,18 @@ namespace proxy
 		std::list<Binding> m_Cache;
 	};
 
+	/// An omitted group inherits the legacy pool. An explicit
+	/// empty group disables external forwarding for that method.
+	struct OutproxyGroups
+	{
+		OutproxyGroups (const std::string & common, bool affinity,
+			const std::optional<std::string> & http, const std::optional<std::string> & connect);
+		std::shared_ptr<OutproxyPool> For (bool connect) const { return connect ? m_Connect : m_HTTP; }
+
+	private:
+		std::shared_ptr<OutproxyPool> m_HTTP, m_Connect;
+	};
+
 	/// HTTP forward proxy listener. Each accepted handler receives the
 	/// local authentication configuration and selects an I2P destination
 	/// or configured outproxy; the base acceptor owns the handler
@@ -702,14 +714,15 @@ namespace proxy
 	public:
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port, const std::string & outproxy,
 			bool addresshelper, bool senduseragent, std::shared_ptr<i2p::client::ClientDestination> localDestination,
-			bool affinity = false);
+			bool affinity = false, const std::optional<std::string> & http = {},
+			const std::optional<std::string> & connect = {});
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr)
 			: HTTPProxy (name, address, port, "", true, false, localDestination) { };
 		~HTTPProxy () { };
 
 		/// Retain this listener's routing policy for one request.
-		std::shared_ptr<OutproxyPool> Routes () const { return m_Routes; }
+		std::shared_ptr<OutproxyPool> Routes (bool connect) const { return m_Routes.For (connect); }
 		/// Restrict this listener before publication.
 		void SetConnectOnly () { m_ConnectOnly = true; m_Addresshelper = false; }
 		/// Enable bounded reuse of the browser socket before Start.
@@ -751,7 +764,7 @@ namespace proxy
 
 	private:
 		std::string m_Name;
-		std::shared_ptr<OutproxyPool> m_Routes;
+		const OutproxyGroups m_Routes;
 		bool m_Addresshelper, m_SendUserAgent;
 		bool m_ConnectOnly = false, m_BrowserReuse = false;
 		std::atomic<uint64_t> m_ReuseCount { 0 };

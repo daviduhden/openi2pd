@@ -156,6 +156,13 @@ int main (int argc, char * argv[])
 	}
 
 	// Defaults materialize in the real parser, but are not CLI operands.
+	for (const auto * option : { "--httpproxy.outproxy", "--httpproxy.httpoutproxy", "--httpproxy.connectoutproxy" })
+	{
+		assert (Classify ({ "i2pd", "--help", option, "http://example.i2p" }) == CmdlineOutcome::Help);
+		assert (Classify ({ "i2pd", "--help", option, "http://sentinel@example.i2p" }) == CmdlineOutcome::Proceed);
+		assert (Classify ({ "i2pd", "--version", option, "http://sentinel@example.i2p" }) == CmdlineOutcome::Proceed);
+		assert (diagnostics.messages.empty ());
+	}
 	i2p::config::Init ();
 	Arguments ordinary ({ "i2pd", "--ipv6" });
 	i2p::config::ParseCmdline (ordinary.Count (), ordinary.Data ());

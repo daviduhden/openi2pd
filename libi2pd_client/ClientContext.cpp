@@ -2026,9 +2026,15 @@ namespace client
 							std::string outproxy = section.second.get ("outproxy", "");
 							bool addresshelper = section.second.get ("addresshelper", true);
 							bool senduseragent = section.second.get ("senduseragent", false);
+							auto group = [&section] (const char * nameKey) -> std::optional<std::string>
+							{
+								if (auto value = section.second.get_optional<std::string> (nameKey)) return *value;
+								return std::nullopt;
+							};
 							auto tun = std::make_shared<i2p::proxy::HTTPProxy> (
 								name, address, port, outproxy, addresshelper, senduseragent, localDestination,
-								section.second.get<bool> ("outproxyaffinity", false));
+								section.second.get<bool> ("outproxyaffinity", false),
+								group ("httpoutproxy"), group ("connectoutproxy"));
 							if (connectOnly) tun->SetConnectOnly ();
 							else if (section.second.get<bool> ("browserreuse", false)) tun->EnableBrowserReuse ();
 							if (section.second.get<bool> ("auth.enabled", false))
@@ -2508,8 +2514,15 @@ namespace client
 			try
 			{
 				// Publish after start so readers cannot see a partial proxy.
+				auto group = [] (const char * key) -> std::optional<std::string>
+				{
+					std::string value;
+					if (i2p::config::GetOption (key, value)) return value;
+					return std::nullopt;
+				};
 				auto proxy = std::make_shared<i2p::proxy::HTTPProxy> ("HTTP Proxy", httpProxyAddr, httpProxyPort,
-					httpOutProxyURL, httpAddresshelper, httpSendUserAgent, localDestination, affinity);
+					httpOutProxyURL, httpAddresshelper, httpSendUserAgent, localDestination, affinity,
+					group ("httpproxy.httpoutproxy"), group ("httpproxy.connectoutproxy"));
 				uint64_t closeIdleTime;
 				i2p::config::GetOption ("httpproxy.i2cp.closeIdleTime", closeIdleTime);
 				if (closeIdleTime)

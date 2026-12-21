@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cstddef>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -426,6 +427,35 @@ void TestOutproxyAffinity ()
 	assert (bounded.Select ("1", 80, route, now) && route.host == "first.i2p");
 }
 
+void TestOutproxyGroups ()
+{
+	using namespace i2p::proxy;
+	const auto get = ClassifyRequestTarget ("GET", "http://one.example/", "");
+	const auto tls = ClassifyRequestTarget ("CONNECT", "one.example:443", "");
+	assert (get.IsValid () && tls.IsValid ());
+	OutproxyGroups legacy ("a.i2p,b.i2p", false, {}, {});
+	assert (legacy.For (false) == legacy.For (true) && legacy.For (true)->Count () == 2);
+	OutproxyGroups split ("common.i2p", true, "http://web.i2p:8080", "socks://[::1]:9050");
+	i2p::http::URL route;
+	assert (split.For (get.useConnect)->Select (get.host, get.port, route));
+	assert (route.host == "web.i2p" && route.port == 8080);
+	const auto ticket = split.For (tls.useConnect)->Select (tls.host, tls.port, route);
+	assert (ticket && route.host == "::1" && route.port == 9050);
+	split.For (true)->Report (*ticket, false);
+	assert (!split.For (true)->Select (tls.host, tls.port, route));
+	assert (split.For (false)->Select (get.host, get.port, route) && route.host == "web.i2p");
+	OutproxyGroups disabled ("common.i2p", false, {}, "");
+	assert (disabled.For (false)->Count () == 1 && disabled.For (true)->Count () == 0);
+	for (const auto * bad : { "ftp://example.i2p", "http://example.org", "socks://example.I2P",
+		"socks://example.i2p.alt", "a.i2p,,b.i2p", "a.i2p:0", "b.i2p?query", "socks://[::1]x:9050" })
+	{
+		bool rejected = false;
+		try { (void)OutproxyGroups ("a.i2p", false, bad, {}); }
+		catch (const std::invalid_argument &) { rejected = true; }
+		assert (rejected);
+	}
+}
+
 void TestOutproxyURLRedaction ()
 {
 	using i2p::proxy::RedactURLUserInfo;
@@ -488,6 +518,7 @@ int main ()
 	TestHtmlEscaping ();
 	TestOutproxyURLRedaction ();
 	TestOutproxyAffinity ();
+	TestOutproxyGroups ();
 	TestNullStreamHandlerAccounting ();
 	return 0;
 }
