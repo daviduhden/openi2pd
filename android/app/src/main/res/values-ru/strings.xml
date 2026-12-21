@@ -45,6 +45,7 @@ Defines native Android application resources.
     <string name="plan_warn">Меньше переходов может снизить анонимность. Нулевая скорость означает отсутствие лимита.</string>
     <string name="plan_fail">Настройки заблокированы или недоступны</string>
     <string name="plan_speed">Подобрать лимиты по скорости линии</string>
+    <string name="plan_previous">Проверить предыдущие настройки</string>
     <string name="plan_save">Сохранить до следующего запуска</string>
     <string name="plan_down">Приём КиБ/с</string>
     <string name="plan_up">Передача КиБ/с</string>

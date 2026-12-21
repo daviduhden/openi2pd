@@ -510,6 +510,17 @@ int main ()
 	using i2p::util::NetworkPlan;
 	const auto plan = NetworkPlan::Parse ("0/128/64/256/2/3/3/4");
 	assert (plan && NetworkPlan::Parse (plan->Encode ()) == plan);
+	using i2p::util::NetworkPlanHistory;
+	auto scheduled = *plan;
+	scheduled.revision = 1;
+	scheduled.values[1] = 128;
+	const NetworkPlanHistory history { scheduled, plan };
+	assert (NetworkPlanHistory::Parse (history.Encode ()) == history);
+	const auto legacy = NetworkPlanHistory::Parse (scheduled.Encode ());
+	assert (legacy && !legacy->previous && legacy->pending == scheduled);
+	assert (!NetworkPlanHistory::Parse (scheduled.Encode () + "|" + scheduled.Encode ()));
+	assert (!NetworkPlanHistory::Parse (history.Encode () + "|"));
+	assert (!NetworkPlanHistory::Parse (plan->Encode ()));
 	assert (!NetworkPlan::Parse ("0/128/64/256/0/3/3/4"));
 	assert (!NetworkPlan::Parse ("0/128/64/256/8/3/3/4"));
 	assert (!NetworkPlan::Parse ("0/128/64/256/2/3/3/4/1"));

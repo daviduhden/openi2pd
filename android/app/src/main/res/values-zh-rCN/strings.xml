@@ -45,6 +45,7 @@ Defines native Android application resources.
     <string name="plan_warn">减少跳数可能降低隐私保护。速率为零表示不限速。</string>
     <string name="plan_fail">设置已锁定或不可用</string>
     <string name="plan_speed">根据线路速度建议限速</string>
+    <string name="plan_previous">查看之前的设置</string>
     <string name="plan_save">保存并在下次启动时生效</string>
     <string name="plan_down">下载 KiB/s</string>
     <string name="plan_up">上传 KiB/s</string>

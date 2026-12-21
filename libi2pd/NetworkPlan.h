@@ -65,5 +65,33 @@ namespace i2p::util
 			return declaredKiB > high[0] || !declaredKiB ? 0 : declaredKiB - declaredKiB / 5;
 		}
 	};
+	/// The previous revision is data for review, never a write token.
+	struct NetworkPlanHistory
+	{
+		NetworkPlan pending;
+		std::optional<NetworkPlan> previous;
+		bool operator== (const NetworkPlanHistory &) const = default;
+
+		std::string Encode () const
+		{
+			return previous ? pending.Encode () + "|" + previous->Encode () : pending.Encode ();
+		}
+
+		/// Single records are the original on-disk representation.
+		static std::optional<NetworkPlanHistory> Parse (std::string_view text)
+		{
+			if (text.size () > 128) return {};
+			const auto split = text.find ('|');
+			const auto plan = NetworkPlan::Parse (text.substr (0, split));
+			if (!plan || !plan->revision) return {};
+			NetworkPlanHistory result { *plan, {} };
+			if (split != text.npos)
+			{
+				result.previous = NetworkPlan::Parse (text.substr (split + 1));
+				if (!result.previous || result.previous->revision != plan->revision - 1) return {};
+			}
+			return result;
+		}
+	};
 }
 #endif

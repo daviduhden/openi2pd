@@ -1062,3 +1062,21 @@ The commands PRIVATE-BIND and PRIVATE-REMOVE require a current private
 revision. The private file is used by configured tunnel clients only.
 Public queries and exports exclude these records. Restart an existing
 tunnel to pick up a changed binding.
+
+## Review the previous network plan
+
+In Status press w and replace the first field with R to review the last
+saved values. Android offers Review previous settings in the editor.
+Confirm the comparison before saving. The change applies on the next
+startup. NETWORK-POLICY reports policy.previous when available. Write
+the seven selected values with the current pending revision. A stale
+write fails even if the previous values still match.
+
+The local network-plan-v1 leaf accepts the original single plan. On
+save it stores pending and previous records separated by one ASCII
+vertical bar, in one atomic replacement within the existing 128-byte
+limit. Revisions must be consecutive. The first save retains the
+original defaults at revision zero. Before downgrading, stop the router
+and retain only the first record without the separator or a newline.
+Explicit configuration still locks the group. Active means loaded at
+startup, not that reachability has been confirmed.

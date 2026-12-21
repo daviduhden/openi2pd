@@ -13,6 +13,13 @@ public class NetworkPlanTest {
         String data = "policy.active=0/0/0/128/1/1/1/1\npolicy.pending=4/0/0/128/7/8/16/16\npolicy.locked=0\n";
         var snapshot = NetworkPlan.snapshot(data);
         assertNotNull(snapshot);
+        assertNull(snapshot.rollback());
+        String prior = "policy.previous=3/32/0/128/1/1/1/1\n";
+        var restored = NetworkPlan.snapshot(data + prior);
+        assertNotNull(restored);
+        assertEquals("ADMIN NETWORK-POLICY 4/32/0/128/1/1/1/1", restored.rollback().command());
+        assertNull(NetworkPlan.snapshot(data + prior + prior));
+        assertNull(NetworkPlan.snapshot(data + prior.replace("=3/", "=2/")));
         var pending = snapshot.pending();
         assertEquals("ADMIN NETWORK-POLICY 4/80/1/128/7/8/16/16",
                 pending.edit(Arrays.asList("100", "1"), true).command());

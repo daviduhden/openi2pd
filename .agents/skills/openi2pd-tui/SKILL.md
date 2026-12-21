@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Network rollback copies only the previous values. The expected
+revision always comes from the current pending plan. Exercise
+legacy records and stale previews after two consecutive saves.
+
 When extending temporary log windows, compare the numeric component
 range in the parser, daemon, logger, snapshot loop and Android
 allowlist. Only operand-free events may bypass the global threshold.

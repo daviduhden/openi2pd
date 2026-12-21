@@ -1946,6 +1946,7 @@ private:
 	size_t m_ReportOffset = 0;
 	uint64_t m_ListCursor = 0;
 	i2p::util::NetworkPlan m_ActivePlan, m_StoredPlan, m_DraftPlan;
+	std::optional<i2p::util::NetworkPlan> m_PreviousPlan;
 	size_t m_PlanIndex = 0;
 	bool m_Guide = false;
 	std::string m_PlanPreview;
@@ -3364,6 +3365,11 @@ void App::EditPlan ()
 	m_PlanPreview += " | ";
 	m_PlanPreview += i2p::i18n::tr ("Fewer hops can reduce privacy. Zero rate means unlimited.");
 	const auto field = m_PlanIndex;
+	if (!field && !m_Guide && m_PreviousPlan)
+	{
+		m_PlanPreview += " | R ";
+		m_PlanPreview += i2p::i18n::tr ("Review previous settings");
+	}
 	if (field >= (m_Guide ? 2u : labels.size ()))
 	{
 		BeginPrompt (PromptKind::ConfirmPlan, std::string (i2p::i18n::tr ("Save for next start")) + "? [y/N] ");
@@ -4200,6 +4206,13 @@ void App::CommitPrompt ()
 	if (kind == PromptKind::PlanField)
 	{
 		const auto i = m_PlanIndex;
+		if (!i && !m_Guide && m_PreviousPlan && input == "R")
+		{
+			m_DraftPlan.values = m_PreviousPlan->values;
+			m_PlanIndex = m_DraftPlan.values.size ();
+			EditPlan ();
+			return;
+		}
 		uint32_t value = 0;
 		auto result = std::from_chars (input.data (), input.data () + input.size (), value);
 		if (result.ec != std::errc {} || result.ptr != input.data () + input.size ()
@@ -8644,6 +8657,9 @@ void App::HandleKey (int key)
 				SetStatus ("Settings locked or unavailable", true);
 				return;
 			}
+			m_PreviousPlan = i2p::util::NetworkPlan::Parse (MapValue (fields, "policy.previous"));
+			if (m_PreviousPlan && (!next->revision || m_PreviousPlan->revision != next->revision - 1))
+				m_PreviousPlan.reset ();
 			m_ActivePlan = *active;
 			m_StoredPlan = m_DraftPlan = *next;
 			m_PlanIndex = 0;

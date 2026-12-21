@@ -154,6 +154,16 @@ public class NetworkFragment extends Fragment {
             if (source == editor && getView() == owner) editPlan(owner, snapshot, true);
         });
         var dialog = builder.create();
+        if (!guided && snapshot.previous() != null) {
+            var restore = UiFactory.button(requireContext());
+            restore.setText(R.string.plan_previous);
+            column.content().addView(restore);
+            restore.setOnClickListener(v -> {
+                if (editor != dialog || !dialog.isShowing() || getView() != owner) return;
+                dialog.dismiss();
+                reviewPlan(owner, snapshot, snapshot.rollback());
+            });
+        }
         editor = dialog;
         dialog.show();
         dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {

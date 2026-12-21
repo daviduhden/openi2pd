@@ -749,6 +749,7 @@ namespace i18n
 			{ "Fewer hops can reduce privacy. Zero rate means unlimited.", "减少跳数可能降低隐私保护。速率为零表示不限速。" },
 			{ "Settings locked or unavailable", "设置已锁定或不可用" },
 			{ "Suggest rates from line speeds", "根据线路速度建议限速" },
+			{ "Review previous settings", "查看之前的设置" },
 			{ "Save for next start", "保存并在下次启动时生效" },
 			{ "Download KiB/s", "下载 KiB/s" },
 			{ "Upload KiB/s", "上传 KiB/s" },

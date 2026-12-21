@@ -45,6 +45,7 @@ Defines native Android application resources.
     <string name="plan_warn">Menos saltos pueden reducir la privacidad. Velocidad cero significa sin límite.</string>
     <string name="plan_fail">Ajustes bloqueados o no disponibles</string>
     <string name="plan_speed">Sugerir límites según la conexión</string>
+    <string name="plan_previous">Revisar ajustes anteriores</string>
     <string name="plan_save">Guardar para el próximo inicio</string>
     <string name="plan_down">Descarga KiB/s</string>
     <string name="plan_up">Subida KiB/s</string>

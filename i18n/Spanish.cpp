@@ -788,6 +788,7 @@ namespace i18n
 			{ "Fewer hops can reduce privacy. Zero rate means unlimited.", "Menos saltos pueden reducir la privacidad. Velocidad cero significa sin límite." },
 			{ "Settings locked or unavailable", "Ajustes bloqueados o no disponibles" },
 			{ "Suggest rates from line speeds", "Sugerir límites según la conexión" },
+			{ "Review previous settings", "Revisar ajustes anteriores" },
 			{ "Save for next start", "Guardar para el próximo inicio" },
 			{ "Download KiB/s", "Descarga KiB/s" },
 			{ "Upload KiB/s", "Subida KiB/s" },
