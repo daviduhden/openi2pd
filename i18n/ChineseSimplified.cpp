@@ -32,6 +32,7 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Worker log drops", "日志进程发送丢失数" },
 			{ "RouterInfo signer", "RouterInfo 签名" },
 			{ "Last signature verified", "上次签名验证通过" },
 			{ "Signing unavailable", "签名不可用" },

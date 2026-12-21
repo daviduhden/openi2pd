@@ -194,6 +194,10 @@ disk persistence. Failed submissions count as drops, with no replay or
 direct fallback. MSVC and MSYS2 validation of service accounts, LPAC
 startup, denial outside the file, restart and stop remains pending.
 
+The Windows TUI reports failed submissions in `log.worker.dropped`
+across worker generations. The independent `log.dropped` counter tracks
+queue overflow. Neither measures records lost after successful IPC.
+
 ## Networking and storage separation
 
 The AppContainer capability set is the boundary:

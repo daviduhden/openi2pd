@@ -125,6 +125,7 @@ namespace log
 		std::deque<LogRecord> m_Recent;
 		uint64_t m_RecentSequence;
 		std::atomic<uint64_t> m_QueuedDropped { 0 };
+		std::atomic<uint64_t> m_WorkerDropped { 0 };
 
 		// Guards destination, stream, path, color and sink replacement.
 		// Formatting and flushing copy the stream under the lock and perform
@@ -280,6 +281,10 @@ namespace log
 			 */
 		std::vector<LogRecord> GetRecent (uint64_t after, size_t max) const;
 		uint64_t GetDroppedCount () const { return m_QueuedDropped.load (std::memory_order_relaxed); };
+		/// Count failed IPC submissions separately from queue overflow.
+		void RecordWorkerDrop () noexcept { m_WorkerDropped.fetch_add (1, std::memory_order_relaxed); }
+		/// Process lifetime total, retained across worker replacements.
+		uint64_t GetWorkerDrops () const noexcept { return m_WorkerDropped.load (std::memory_order_relaxed); }
 		/// Best-effort aggregate queue metrics without log operands.
 		auto GetQueueHealth () const { return m_Queue.Health (); }
 	};

@@ -102,6 +102,11 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+Distinguish logger queue overflow from failed Windows IPC submissions.
+`log.worker.dropped` counts the latter across supervisor replacements.
+A successful send is not a disk acknowledgement. Keep the two counters
+independent in `test-log-lifecycle` and never replay an ambiguous send.
+
 - For each PageHeap parent image, check the standalone arming marker in
   its own CDB log after installing the exception filters. The echoed
   command is prefixed by the debugger prompt and does not witness execution.

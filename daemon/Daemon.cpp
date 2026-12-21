@@ -1618,7 +1618,10 @@ namespace util
 			// The logger's bounded consumer queue serializes deliveries.
 			// An ambiguous send is dropped, never retried or redirected.
 			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
-				{ sink->WriteLog (static_cast<uint8_t> (level), timestamp, text); });
+				{
+					if (!sink->WriteLog (static_cast<uint8_t> (level), timestamp, text))
+						i2p::log::Logger ().RecordWorkerDrop ();
+				});
 		}
 #endif
 		i2p::log::Logger ().Start ();

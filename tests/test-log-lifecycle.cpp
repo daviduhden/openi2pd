@@ -364,6 +364,10 @@ int main ()
 		assert (log.GetDroppedCount () == 0);
 		for (int i = 0; i < 5; ++i) Append (log, "dropped-" + std::to_string (i));
 		assert (log.GetDroppedCount () == 5);
+		assert (log.GetWorkerDrops () == 0);
+		log.RecordWorkerDrop ();
+		assert (log.GetWorkerDrops () == 1);
+		assert (log.GetDroppedCount () == 5);
 	}
 
 	// Reopen() is called from the signal-handling thread while the writer

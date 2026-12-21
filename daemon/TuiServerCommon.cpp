@@ -271,6 +271,9 @@ namespace tui
 			AppendField (payload, "log.level", static_cast<int> (i2p::log::Logger ().GetLogLevel ()));
 			AppendField (payload, "log.file", std::string (i2p::log::Logger ().FileStatus ()));
 			AppendField (payload, "log.dropped", i2p::log::Logger ().GetDroppedCount ());
+#if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+			AppendField (payload, "log.worker.dropped", i2p::log::Logger ().GetWorkerDrops ());
+#endif
 
 			AppendField (payload, "network.v4", i2p::context.SupportsV4 ());
 			AppendField (payload, "network.v6", i2p::context.SupportsV6 ());

@@ -5051,6 +5051,7 @@ void App::DrawStatus (int top, int height, int width)
 	show ("Reseeding", Field ("netdb.reseeding") == "1" ? i2p::i18n::tr ("active") : i2p::i18n::tr ("idle"));
 	show ("Daemon log level", LogLevelText (m_DaemonLogLevel));
 	show ("Log queue drops", Field ("log.dropped") + " / " + Field ("log.file"));
+	if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
 	show ("Max bandwidth", HumanBytes (ToLong (Field ("router.bandwidth_limit")) * 1024) + "/s");
 	show ("Local time", Timestamp (static_cast<long> (std::time (nullptr))));
 	if (scroll == 0 && !m_RatePeriod) DrawRateHistory (row, top, height, width);

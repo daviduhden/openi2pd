@@ -38,6 +38,7 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Worker log drops", "Потери при отправке журналов" },
 			{ "RouterInfo signer", "Подпись RouterInfo" },
 			{ "Last signature verified", "Последняя подпись проверена" },
 			{ "Signing unavailable", "Подпись недоступна" },
