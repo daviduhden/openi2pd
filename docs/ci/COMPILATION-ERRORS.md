@@ -2763,3 +2763,14 @@ control block and stored pointer in one shared ticket predicate.
 Apply the same contract to listener certificates and ticket reuse.
 Exercise null, changed state, expired, aliased and replaced owners
 in test-udp-ack-lifecycle. No warning flags were changed.
+
+## CE-4951-01 - implicit ElGamal overrides
+
+At 49515aaa167063b25b7980e02e93ecc800e5280f Clang stopped on
+`Garlic.h:388` with `-Werror,-Winconsistent-missing-override`.
+The same class caused lines 390 and 425. See CW-4951-01 and
+44e85f9cb. Affected runs and jobs include Linux OpenSSL 3
+50798699327/156780980522, Linux OpenSSL 4 50798188996/156779034184,
+OpenBSD 50800630720/156789183244 and Windows MSYS2
+50798688670/156780500014. The Linux floor and crypto lanes allowed
+the warning. Keep their runtime results separate.

@@ -92,7 +92,10 @@ namespace data
 		, m_NumAttempts (0)
 	{
 		if (i2p::context.IsFloodfill ())
-			m_ExcludedPeers.insert (i2p::context.GetIdentHash ()); // exclude self if floodfill
+		{
+			if (auto local = i2p::context.GetIdentity ())
+				m_ExcludedPeers.insert (local->GetIdentHash ());
+		}
 	}
 
 	RequestedDestination::~RequestedDestination ()
@@ -103,13 +106,16 @@ namespace data
 	std::shared_ptr<I2NPMessage> RequestedDestination::CreateRequestMessage (
 		std::shared_ptr<const RouterInfo> router, std::shared_ptr<const i2p::tunnel::InboundTunnel> replyTunnel)
 	{
+		const auto local = i2p::context.GetIdentity ();
+		if (!local || (router && !router->GetIdentity ())) return nullptr;
 		std::shared_ptr<I2NPMessage> msg;
 		if (replyTunnel)
 			msg = i2p::CreateRouterInfoDatabaseLookupMsg (m_Destination, replyTunnel->GetNextIdentHash (),
 				replyTunnel->GetNextTunnelID (), m_IsExploratory, &m_ExcludedPeers);
 		else
 			msg = i2p::CreateRouterInfoDatabaseLookupMsg (
-				m_Destination, i2p::context.GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
+				m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
+		if (!msg) return nullptr;
 		if (router)
 		{
 			m_ExcludedPeers.insert (router->GetIdentHash ());
@@ -129,8 +135,12 @@ namespace data
 		// Type.EXPL for a real exploration regardless of whether the lookup
 		// is sent directly or through tunnels (I2NP flags bits 3-2: 11 =
 		// exploration, 10 = RouterInfo).
+		const auto local = i2p::context.GetIdentity ();
+		const auto published = i2p::context.GetRouterInfo ().GetIdentity ();
+		if (!local || !published || local->GetIdentHash () != published->GetIdentHash ()) return nullptr;
 		auto msg = i2p::CreateRouterInfoDatabaseLookupMsg (
-			m_Destination, i2p::context.GetRouterInfo ().GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
+			m_Destination, local->GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
+		if (!msg) return nullptr;
 		m_ExcludedPeers.insert (floodfill);
 		m_RequestedPeers.insert (floodfill);
 		m_LastPeer = floodfill;
@@ -615,6 +625,11 @@ namespace data
 				" from unexpected sender ", reply.from.ToBase64 ());
 			return;
 		}
+		// The local RouterInfo can exist before the destination
+		// keys. Without the latter we cannot filter self-referrals.
+		// Reject before spending the sender's one reply.
+		const auto local = i2p::context.GetIdentity ();
+		if (!local) return;
 		// One queried peer gets one answer per request. Replayed or duplicate
 		// replies must not consume the remaining retry slots.
 		if (!dest->MarkReplyFromPeer (reply.from))
@@ -651,7 +666,7 @@ namespace data
 			++m_DiscoveryEpoch;
 			m_DiscoveredRoutersTimer.cancel ();
 		}
-		const auto & ourIdent = i2p::context.GetIdentHash ();
+		const auto & ourIdent = local->GetIdentHash ();
 		std::unordered_set<IdentHash> seenPeers;
 		seenPeers.reserve (num);
 		for (size_t i = 0; i < num; i++)
@@ -785,9 +800,9 @@ namespace data
 					msgs.push_back (i2p::tunnel::TunnelMessageBlock {
 						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0, std::move (lookup) });
 				}
-				else
-					i2p::transport::transports.SendMessage (
-						floodfill->GetIdentHash (), dest->CreateRequestMessage (floodfill->GetIdentHash ()));
+				else if (auto lookup = dest->CreateRequestMessage (floodfill->GetIdentHash ()))
+					i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), std::move (lookup));
+				else FinishMiss (dest, false);
 			}
 			else
 			{

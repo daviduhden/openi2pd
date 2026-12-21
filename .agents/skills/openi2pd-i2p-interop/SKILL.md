@@ -186,6 +186,11 @@ signatures, stale timestamps, wrong tunnels and revoked attempts in
   RI discovery and prevent recursion or new direct connections from
   hints. Review `IterativeSearchJob.newPeerToTry` against both
   `test-netdb-dsrm-correlation` and `test-netdb-router-admission`.
+  Wire-only DSRM fixtures can serialize from the local RouterInfo,
+  but referral processing also needs the LocalDestination identity.
+  Assert both before reading either hash. Withdraw the latter between
+  enqueue and dispatch and verify that rejection spends neither a
+  reply nor an attempt. Restore it and reuse the same sender.
 
 - Check I2NP framing at the consumer of a complete wire header.
   Java 2.14.1 uses the ordinary reader for tunnel build messages,

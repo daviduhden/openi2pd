@@ -3408,3 +3408,10 @@ an explicit ListQuery owner and window. Android 50729304841 job
 errors and eleven warnings (CW-D272-01). JVM XML recorded 221 tests
 and job 156539284922 recorded 66 API 29 tests. Neither set reported
 skips, failures or errors. This run predates the metric.6 addition.
+
+## RT-4951-01 - DSRM
+
+See TF-4951-01 for the exact Linux runs and the null local identity
+access identified statically. Reject requests before advancing attempts
+and reject uncorrelatable replies before charging the sender. Distinguish
+the fixture setup from production calls during incomplete initialization.

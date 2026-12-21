@@ -2416,3 +2416,14 @@ Android 50732314092 at 10968cb9 passed 223 JVM tests in job
 156553204529. The log names the previously failing case, the gap
 and zero case, and the complete row and trailer case as passed.
 The 66 API 29 cases in 156553204241 also passed without skips.
+
+## TF-4951-01 - DSRM correlation
+
+At 49515aaa167063b25b7980e02e93ecc800e5280f the Linux floor jobs
+50798178220/156771851244 and 156771851424 and Linux GCC OpenSSL
+3 and 4 jobs 50798699327/156780981237 and 50798188996/156779033788
+reported a segmentation fault in test-netdb-dsrm-correlation.
+The plain CTest logs have no stack. The fixture initialized the RI
+but called context.GetIdentHash() with no destination keys. The
+fixture change in abfaa8ce1 supplies both. The follow-up exercises
+key withdrawal and subsequent acceptance from the original sender.

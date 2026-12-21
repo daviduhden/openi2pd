@@ -34,8 +34,17 @@ struct RouterPublicationTestAccess
 	{
 		// DSRM creation reads the local RI. Correlation checks
 		// the router context's separate LocalDestination keys.
+		assert (keys.GetPublic ());
 		context.m_Keys = keys;
 		context.GetRouterInfo ().SetRouterIdentity (context.m_Keys.GetPublic ());
+		assert (context.GetIdentity () && context.GetRouterInfo ().GetIdentity ());
+		assert (context.GetIdentHash () == context.GetRouterInfo ().GetIdentHash ());
+	}
+
+	static void WithdrawKeys ()
+	{
+		context.m_Keys = data::PrivateKeys {};
+		assert (!context.GetIdentity () && context.GetRouterInfo ().GetIdentity ());
 	}
 };
 }
@@ -135,6 +144,17 @@ struct NetDbRequestTestAccess
 		assert (request->CreateRequestMessage (first));
 		assert (request->CreateRequestMessage (second));
 		request->m_DiscoveryBudget = 0;
+		// A populated RouterInfo does not imply a usable
+		// LocalDestination. Neither a queued answer nor a new
+		// lookup may spend correlation state without local keys.
+		const auto keys = context.GetPrivateKeys ();
+		post (first, { hint });
+		RouterPublicationTestAccess::WithdrawKeys ();
+		assert (!request->CreateRequestMessage (hint));
+		assert (!request->CreateRequestMessage (context.GetSharedRouterInfo (), nullptr));
+		assert (io.poll () == 1 && request->IsActive () && request->GetNumAttempts () == 2);
+		assert (!request->IsRequestedPeer (hint) && request->m_RepliedPeers.empty () && request->m_Referrals.empty ());
+		RouterPublicationTestAccess::Initialize (keys);
 		post (hint, { first });
 		post (first, { key, first, second, context.GetIdentHash (), hint, hint });
 		post (first, { key });
