@@ -19,6 +19,14 @@ class Dashboard
 public:
 	static constexpr std::string_view Defaults = "RBPTLC";
 
+	/// Reserve a scrollable row even on a six-line terminal.
+	/// Any unpinned alert rows lead the scrollable status list.
+	static constexpr int PinnedAlerts (int rows, int available, bool restart)
+	{
+		const int budget = available - (restart ? 2 : 1);
+		return budget <= 0 ? 0 : (rows < budget ? rows : budget);
+	}
+
 	/// Replace the visible group order. An omitted ID is hidden.
 	/// Zero restores defaults. Invalid input preserves the old order.
 	bool Set (std::string_view ids)

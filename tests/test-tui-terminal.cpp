@@ -348,6 +348,10 @@ static void TestPromptLimit ()
 int main ()
 {
 	i2p::tui::Dashboard layout;
+	static_assert (i2p::tui::Dashboard::PinnedAlerts (4, 2, true) == 0);
+	static_assert (i2p::tui::Dashboard::PinnedAlerts (4, 2, false) == 1);
+	static_assert (i2p::tui::Dashboard::PinnedAlerts (4, 6, true) == 4);
+	static_assert (i2p::tui::Dashboard::PinnedAlerts (2, 20, false) == 2);
 	assert (layout.Set ("TPR") && layout.Order () == "TPR");
 	for (const auto invalid : { "", "RBPTLCR", "PP", "X", "0T", "U", "TP R" })
 		assert (!layout.Set (invalid) && layout.Order () == "TPR");

@@ -70,6 +70,8 @@ Defines native Android application resources.
 
                     <TextView
                         android:id="@+id/text_warning"
+                        android:accessibilityLiveRegion="polite"
+                        android:screenReaderFocusable="true"
                         android:layout_width="match_parent"
                         android:layout_height="wrap_content"
                         android:layout_marginTop="@dimen/margin_tiny"
@@ -112,6 +114,7 @@ Defines native Android application resources.
 
                 <TextView
                     android:id="@+id/status_detail"
+                    android:screenReaderFocusable="true"
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
                     android:layout_marginTop="@dimen/margin_tiny"

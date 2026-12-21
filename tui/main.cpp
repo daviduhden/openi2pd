@@ -6096,8 +6096,13 @@ void App::DrawStatus (int top, int height, int width)
 	if (ToU64 (Field ("progress.stalled"))) alert ("Unresponsive services");
 	if (ToU64 (Field ("queue.stalled"))) alert ("Queue stalled");
 	if (ToU64 (Field ("memory.pressure"))) alert ("Memory pressure");
-	if (!alarm.empty ()) PutLine (row++, alarm, width, m_Theme.Attributes (ThemeRole::Error));
-	if (row < top + height && i2p::util::SupervisedRestart::ValidGeneration (Field ("restart.generation")))
+	const auto alerts = alarm.empty () ? std::vector<std::string> {} : WrapUtf8 (alarm, width);
+	const bool restart = i2p::util::SupervisedRestart::ValidGeneration (Field ("restart.generation"));
+	const auto pinned = static_cast<size_t> (i2p::tui::Dashboard::PinnedAlerts (
+		static_cast<int> (alerts.size ()), height, restart));
+	for (size_t i = 0; i < pinned; ++i)
+		PutLine (row++, alerts[i], width, m_Theme.Attributes (ThemeRole::Error));
+	if (row < top + height && restart)
 		PutLine (row++, Field ("restart.pending") == "1"
 			? i2p::i18n::tr ("Restart pending | c cancel")
 			: i2p::i18n::tr ("Restart | x after drain | X now"), width);
@@ -6118,6 +6123,7 @@ void App::DrawStatus (int top, int height, int width)
 		lines.emplace_back (label, value);
 	};
 
+	for (size_t i = pinned; i < alerts.size (); ++i) show ({}, alerts[i]);
 	if (signer == "1" || signer == "2")
 	{
 		show ("RouterInfo signer", signer == "1" ? i2p::i18n::tr ("Last signature verified")
@@ -6204,6 +6210,11 @@ void App::DrawStatus (int top, int height, int width)
 	for (size_t i = static_cast<size_t> (m_Scroll); i < lines.size () && row < top + height; ++i)
 	{
 		const auto & [label, value] = lines[i];
+		if (label.empty ())
+		{
+			PutLine (row++, value, width, m_Theme.Attributes (ThemeRole::Error));
+			continue;
+		}
 		terminal::Move (row++, 1);
 		terminal::SetAttribute (m_Theme.Attributes (ThemeRole::Primary));
 		terminal::Put (FitUtf8 (i2p::i18n::tr (label), labelWidth), labelWidth);
