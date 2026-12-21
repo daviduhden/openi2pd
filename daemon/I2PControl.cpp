@@ -417,9 +417,9 @@ namespace client
 			{
 				m_Service.run ();
 			}
-			catch (std::exception & ex)
+			catch (std::exception &)
 			{
-				LogPrint (eLogError, "I2PControl: Runtime exception: ", ex.what ());
+				LogPrint (eLogError, "I2PControl: Runtime exception");
 			}
 		}
 	}
@@ -613,9 +613,9 @@ namespace client
 						ProcessRequest (socket, request, false, deadline, connection);
 					});
 			}
-			catch (std::exception & ex)
+			catch (std::exception &)
 			{
-				LogPrint (eLogError, "I2PControl: Exception while reading request: ", ex.what ());
+				LogPrint (eLogError, "I2PControl: Exception while reading request");
 			}
 		}
 	}
@@ -671,9 +671,9 @@ namespace client
 					ProcessRequest (socket, request, true, deadline, connection);
 				});
 		}
-		catch (const std::exception & ex)
+		catch (const std::exception &)
 		{
-			LogPrint (eLogError, "I2PControl: Invalid HTTP request: ", ex.what ());
+			LogPrint (eLogError, "I2PControl: Invalid HTTP request");
 		}
 	}
 
@@ -744,7 +744,7 @@ namespace client
 			auto it = m_MethodHandlers.find (*method);
 			if (it == m_MethodHandlers.end ())
 			{
-				LogPrint (eLogWarning, "I2PControl: Unknown method ", *method);
+				LogPrint (eLogWarning, "I2PControl: Unknown method");
 				responseStarted = true;
 				auto errorResponse = makeError (I2P_CONTROL_ERROR_METHOD_NOT_FOUND, "Method not found");
 				SendResponse (socket, errorResponse, isHtml, deadline, connection);
@@ -760,7 +760,7 @@ namespace client
 				{
 				case TokenCheck::Valid: break;
 				case TokenCheck::Missing:
-					LogPrint (eLogWarning, "I2PControl: No authentication token presented for method ", *method);
+					LogPrint (eLogWarning, "I2PControl: No authentication token presented");
 					responseStarted = true;
 					{
 						auto errorResponse
@@ -769,7 +769,7 @@ namespace client
 					}
 					return;
 				case TokenCheck::Unknown:
-					LogPrint (eLogWarning, "I2PControl: Unknown authentication token for method ", *method);
+					LogPrint (eLogWarning, "I2PControl: Unknown authentication token");
 					responseStarted = true;
 					{
 						auto errorResponse
@@ -778,7 +778,7 @@ namespace client
 					}
 					return;
 				case TokenCheck::Expired:
-					LogPrint (eLogWarning, "I2PControl: Expired authentication token for method ", *method);
+					LogPrint (eLogWarning, "I2PControl: Expired authentication token");
 					responseStarted = true;
 					{
 						auto errorResponse
@@ -799,24 +799,24 @@ namespace client
 		{
 			if (responseStarted)
 			{
-				LogPrint (eLogError, "I2PControl: Response failure: ", ex.what ());
+				LogPrint (eLogError, "I2PControl: Response failure");
 				return;
 			}
-			LogPrint (eLogError, "I2PControl: Request failed: ", ex.what ());
+			LogPrint (eLogError, "I2PControl: Request failed");
 			std::ostringstream response;
 			response << "{\"id\":" << (idText.empty () ? "null" : idText) << ",\"error\":{\"code\":" << ex.GetCode ()
 					 << ",\"message\":" << json::Quote (ex.what ()) << "},\"jsonrpc\":\"2.0\"}\n";
 			SendResponse (socket, response, isHtml, deadline, connection);
 		}
-		catch (std::exception & ex)
+		catch (std::exception &)
 		{
 			if (responseStarted)
 			{
 				// Do not send a second JSON-RPC body after a write failure.
-				LogPrint (eLogError, "I2PControl: Response failure: ", ex.what ());
+				LogPrint (eLogError, "I2PControl: Response failure");
 				return;
 			}
-			LogPrint (eLogError, "I2PControl: Exception when handle request: ", ex.what ());
+			LogPrint (eLogError, "I2PControl: Request processing failed");
 			std::ostringstream response;
 			response << "{\"id\":null,\"error\":";
 			response << "{\"code\":-32700,\"message\":\"Malformed request\"},";
@@ -965,7 +965,7 @@ namespace client
 		bool first = true;
 		for (auto & it : params)
 		{
-			LogPrint (eLogDebug, "I2PControl: I2PControl request: ", it.first);
+			LogPrint (eLogDebug, "I2PControl: I2PControl request");
 			auto it1 = m_I2PControlHandlers.find (it.first);
 			if (it1 != m_I2PControlHandlers.end ())
 			{
@@ -975,7 +975,7 @@ namespace client
 				InsertParam (results, it.first, "");
 			}
 			else
-				LogPrint (eLogError, "I2PControl: I2PControl unknown request: ", it.first);
+				LogPrint (eLogError, "I2PControl: I2PControl unknown request");
 		}
 	}
 
@@ -999,7 +999,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
-			LogPrint (eLogDebug, "I2PControl: RouterManager request: ", it->first);
+			LogPrint (eLogDebug, "I2PControl: RouterManager request");
 			auto it1 = m_RouterManagerHandlers.find (it->first);
 			if (it1 != m_RouterManagerHandlers.end ())
 			{
@@ -1010,7 +1010,7 @@ namespace client
 				(this->*(it1->second)) (results);
 			}
 			else
-				LogPrint (eLogError, "I2PControl: RouterManager unknown request: ", it->first);
+				LogPrint (eLogError, "I2PControl: RouterManager unknown request");
 		}
 	}
 

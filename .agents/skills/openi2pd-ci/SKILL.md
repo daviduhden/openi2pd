@@ -257,6 +257,11 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+The control-log-privacy-static test covers both JSON-RPC dispatch
+units. When changing field iteration, adjust the rejected operand
+examples alongside the scanner. Inspect parse exceptions separately
+from error codes sent back over the authorized connection.
+
 Reconcile each CTest skip by case name with the unprivileged Linux
 and OpenBSD results. Check the privileged drop separately. A Windows
 POSIX-only skip has no Windows counterpart. For Android, check both

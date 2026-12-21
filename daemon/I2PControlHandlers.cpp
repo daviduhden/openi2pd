@@ -177,7 +177,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
-			LogPrint (eLogDebug, "I2PControl: RouterInfo request: ", it->first);
+			LogPrint (eLogDebug, "I2PControl: RouterInfo request");
 			auto it1 = m_RouterInfoHandlers.find (it->first);
 			if (it1 != m_RouterInfoHandlers.end ())
 			{
@@ -188,7 +188,7 @@ namespace client
 				(this->*(it1->second)) (results);
 			}
 			else
-				LogPrint (eLogError, "I2PControl: RouterInfo unknown request ", it->first);
+				LogPrint (eLogError, "I2PControl: RouterInfo unknown request");
 		}
 	}
 
@@ -355,7 +355,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
-			LogPrint (eLogDebug, "I2PControl: NetworkSetting request: ", it->first);
+			LogPrint (eLogDebug, "I2PControl: NetworkSetting request");
 			auto it1 = m_NetworkSettingHandlers.find (it->first);
 			if (it1 != m_NetworkSettingHandlers.end ())
 			{
@@ -366,7 +366,7 @@ namespace client
 				(this->*(it1->second)) (it->second.data (), results);
 			}
 			else
-				LogPrint (eLogError, "I2PControl: NetworkSetting unknown request: ", it->first);
+				LogPrint (eLogError, "I2PControl: NetworkSetting unknown request");
 		}
 	}
 
@@ -420,7 +420,7 @@ namespace client
 		bool first = true;
 		for (auto it = params.begin (); it != params.end (); it++)
 		{
-			LogPrint (eLogDebug, "I2PControl: ClientServicesInfo request: ", it->first);
+			LogPrint (eLogDebug, "I2PControl: ClientServicesInfo request");
 			auto it1 = m_ClientServicesInfoHandlers.find (it->first);
 			if (it1 != m_ClientServicesInfoHandlers.end ())
 			{
@@ -431,7 +431,7 @@ namespace client
 				(this->*(it1->second)) (results);
 			}
 			else
-				LogPrint (eLogError, "I2PControl: ClientServicesInfo unknown request ", it->first);
+				LogPrint (eLogError, "I2PControl: ClientServicesInfo unknown request");
 		}
 	}
 

@@ -563,6 +563,12 @@ add_test(NAME addressbook-rearm-lifetime-static
 set_tests_properties(addressbook-rearm-lifetime-static PROPERTIES
   LABELS "static;security;memory" TIMEOUT 30)
 
+add_test(NAME control-log-privacy-static
+  COMMAND "${CMAKE_COMMAND}" "-DPROJECT_ROOT=${PROJECT_ROOT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-control-log-privacy.cmake")
+set_tests_properties(control-log-privacy-static PROPERTIES
+  LABELS "ci;static;security" TIMEOUT 30)
+
 add_test(NAME control-security-static
   COMMAND "${CMAKE_COMMAND}"
     "-DPROJECT_ROOT=${PROJECT_ROOT}"
