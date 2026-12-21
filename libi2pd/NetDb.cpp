@@ -322,10 +322,29 @@ namespace data
 			static_cast<size_t> (GetNumRouters ()), i2p::context.IsFloodfill () };
 	}
 
+	bool NetDb::HasUsableFloodfills (const RouterInfoUsePolicy & policy, size_t required) const
+	{
+		const auto local = i2p::context.GetRouterInfo ().GetRouterIdentity ();
+		IdentHash start;
+		start.Fill (0);
+		std::lock_guard lock (m_FloodfillsMutex);
+		if (!required || m_Floodfills.GetSize () < required) return false;
+		// Traverse the live index without copying the RI table.
+		// Stop at the threshold. Neither load nor create profiles.
+		return m_Floodfills.FindClosest (start, [&] (const auto & peer)
+		{
+			return peer && peer->IsFloodfill () && (!local || peer->GetIdentHash () != local->GetIdentHash ())
+				&& policy.CanSelect (*peer)
+				&& IsProfileReachable (*peer) && !IsOperatorBlockedRouter (peer->GetIdentHash ())
+				&& !IsRuntimeRouterBanned (peer->GetIdentHash ()) && --required == 0;
+		}) != nullptr;
+	}
+
 	RouterAgeStatus NetDb::GetRouterAgeStatus () const
 	{
 		const auto policy = GetRouterUsePolicy ();
 		RouterAgeStatus result;
+		if (auto requests = GetRequests ()) result.refreshSkipped = requests->GetSkippedRefreshes ();
 		result.rejectedCapacity = m_RejectedStoreCap.load (std::memory_order_relaxed);
 		result.rejectedPressure = m_RejectedPressure.load (std::memory_order_relaxed);
 		result.rejectedRandom = m_RejectedRandom.load (std::memory_order_relaxed);

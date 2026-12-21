@@ -162,6 +162,7 @@ namespace data
 		size_t sampled = 0, expired = 0, refreshDue = 0;
 		uint64_t oldestMs = 0;
 		uint64_t rejectedCapacity = 0, rejectedPressure = 0, rejectedRandom = 0;
+		uint64_t refreshSkipped = 0;
 	};
 
 	/* function for visiting a leaseset stored in a floodfill */
@@ -628,6 +629,7 @@ namespace data
 		// workers.
 		friend struct NetDbLifecycleTestAccess;
 		friend class NetDbRequests;
+		bool HasUsableFloodfills (const RouterInfoUsePolicy & policy, size_t required) const;
 		friend class Reseeder;
 		i2p::util::MemoryPoolMt<RouterInfo::Buffer> m_RouterInfoBuffersPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Address> m_RouterInfoAddressesPool;

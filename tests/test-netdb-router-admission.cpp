@@ -63,6 +63,10 @@ struct NetDbLifecycleTestAccess
 		std::lock_guard lock (database.m_FloodfillsMutex);
 		database.m_Floodfills.Insert (router);
 	}
+	static bool Enough (const NetDb & database, const RouterInfoUsePolicy & policy, size_t required)
+	{
+		return database.HasUsableFloodfills (policy, required);
+	}
 	static auto WithReferral (const NetDb & database, const IdentHash & key,
 		const std::unordered_set<IdentHash> & tried, const IdentHash & hint)
 	{
@@ -431,6 +435,11 @@ void TestSelectionDoesNotLoadProfiles ()
 	assert (Access::WithReferral (database, target, tried, sibling->GetIdentHash ()) == independent);
 	auto other = addPeer ("1.1.1.1");
 	other->SetFloodfill ();
+	auto use = database.GetRouterUsePolicy ();
+	assert (Access::Enough (database, use, 3));
+	assert (!Access::Enough (database, use, 4));
+	use.nowMs += 28 * 3600000ULL;
+	assert (!Access::Enough (database, use, 1));
 	auto nearest = database.GetClosestFloodfill (target, tried);
 	assert (nearest == independent || nearest == other);
 	auto alternative = nearest == independent ? other : independent;

@@ -189,6 +189,8 @@ namespace data
 		m_RequestedDestinations.clear ();
 		m_DiscoveredRouterHashes.clear ();
 		m_RefreshQueue.clear ();
+		m_SkippedRefreshes.store (0, std::memory_order_relaxed);
+		m_Refreshed = false;
 		m_NextRefreshMs = 0;
 		m_RequestedDestinationsPool.CleanUpMt ();
 	}
@@ -473,15 +475,22 @@ namespace data
 	void NetDbRequests::RefreshOneRouter ()
 	{
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
-		if (netdb.IsBootstrapping () || now < m_NextRefreshMs || i2p::context.IsHidden () || netdb.PauseDiscovery ()
-			|| !i2p::transport::transports.IsOnline ()
+		if (netdb.IsBootstrapping () || now < m_NextRefreshMs || netdb.PauseDiscovery ()
 			|| m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS / 2)
 			return;
+		const auto policy = netdb.GetRouterUsePolicy ();
+		if (!RefreshDue (now, i2p::transport::transports.IsOnline (), i2p::context.IsHidden (), [&]
+		{
+			// Java uses 3 * LOW_FFS (1500). The ordinary native
+			// table caps unsolicited admissions at 1000, so cap
+			// the target at half the applicable admission limit.
+			const auto limit = policy.floodfill ? NETDB_MAX_ROUTER_INFOS_FLOODFILL : NETDB_MAX_ROUTER_INFOS;
+			return netdb.HasUsableFloodfills (policy, std::min<size_t> (1500, limit / 2));
+		})) return;
 		// RefreshRoutersJob cadence. Use the existing service timer,
 		// with at most one tunneled request per interval. Never turn
 		// a rejected peer-selection candidate into a direct lookup.
 		m_NextRefreshMs = now + 2500 + m_Rng () % 1024;
-		const auto policy = netdb.GetRouterUsePolicy ();
 		if (m_RefreshQueue.empty ())
 		{
 			const auto snapshot = netdb.GetRouterInfosSnapshot (NETDB_MAX_ROUTER_INFOS_FLOODFILL);
@@ -491,6 +500,7 @@ namespace data
 				if (router.get () != &i2p::context.GetRouterInfo () && policy.NeedsRefresh (*router))
 					(router->IsFloodfill () ? floodfills : m_RefreshQueue).push_back (router->GetIdentHash ());
 			m_RefreshQueue.insert (m_RefreshQueue.end (), floodfills.begin (), floodfills.end ());
+			m_Refreshed = true;
 		}
 		for (size_t i = 0; i < 32 && !m_RefreshQueue.empty (); ++i)
 		{
@@ -502,7 +512,7 @@ namespace data
 			RequestDestination (key, nullptr, false);
 			break;
 		}
-		if (m_RefreshQueue.empty ()) m_NextRefreshMs = now + 37 * 60 * 1000;
+		if (m_RefreshQueue.empty ()) m_NextRefreshMs = now + RefreshDelayMs;
 	}
 
 	void NetDbRequests::PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)

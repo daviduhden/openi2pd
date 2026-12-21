@@ -136,6 +136,8 @@ namespace data
 		/// Close admission, join before timer cancellation and drain
 		/// rejected work before releasing the request pool.
 		void Stop ();
+		/// Whole optional refresh passes skipped in this run.
+		uint64_t GetSkippedRefreshes () const { return m_SkippedRefreshes.load (std::memory_order_relaxed); }
 
 		/// Notify a successful store. Null or mismatched results
 		/// have no authority over the current lookup attempt.
@@ -163,6 +165,17 @@ namespace data
 		void Explore (int numDestinations);
 		void ManageRequests ();
 		void RefreshOneRouter ();
+		// Test sufficiency only at a new pass. Hidden or offline
+		// intervals must not consume the initial refresh.
+		template<typename Predicate>
+		bool RefreshDue (uint64_t now, bool online, bool hidden, Predicate sufficient)
+		{
+			if (!online || hidden || now < m_NextRefreshMs) return false;
+			if (!m_RefreshQueue.empty () || !m_Refreshed || !sufficient ()) return true;
+			m_SkippedRefreshes.fetch_add (1, std::memory_order_relaxed);
+			m_NextRefreshMs = now + RefreshDelayMs;
+			return false;
+		}
 		// timer
 		void ScheduleManageRequests ();
 		void HandleManageRequestsTimer (const boost::system::error_code & ecode);
@@ -185,6 +198,9 @@ namespace data
 		// Service-thread cursor. Keep hashes only, so replacement
 		// never refreshes a superseded RouterInfo snapshot.
 		std::vector<IdentHash> m_RefreshQueue;
+		static constexpr uint64_t RefreshDelayMs = 37 * 60 * 1000;
+		std::atomic<uint64_t> m_SkippedRefreshes { 0 };
+		bool m_Refreshed = false;
 		uint64_t m_NextRefreshMs = 0;
 		boost::asio::steady_timer m_ManageRequestsTimer, m_ExploratoryTimer, m_CleanupTimer, m_DiscoveredRoutersTimer;
 		std::mt19937 m_Rng;

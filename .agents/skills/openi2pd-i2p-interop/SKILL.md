@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Compare `RefreshRoutersJob` at pass boundaries. Keep the first
+  eligible refresh after restart, then check the live floodfill
+  index before copying the router map. Count only selectable,
+  unbanned nonlocal floodfills without loading profiles. Bound
+  Java's 1500 target by half the native admission cap. A skipped
+  pass does not suppress directed requests or interrupt a cursor.
+
 - Compare NTCP2 idle sweeps with Java `EventPumper.run` separately
   from handshake and frame deadlines. Use the identity map after
   replacement, require sustained occupancy and keep jitter stable

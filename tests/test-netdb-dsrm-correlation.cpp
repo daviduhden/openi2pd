@@ -29,6 +29,30 @@ namespace i2p::data
 {
 struct NetDbRequestTestAccess
 {
+	static void CheckRefresh ()
+	{
+		NetDbRequests service;
+		service.m_Accepting.store (true);
+		int probes = 0;
+		auto enough = [&] { ++probes; return true; };
+		assert (!service.RefreshDue (10, false, false, enough));
+		assert (!service.RefreshDue (10, true, true, enough));
+		assert (service.RefreshDue (10, true, false, enough));
+		service.m_Refreshed = true;
+		service.m_RefreshQueue.emplace_back ();
+		assert (service.RefreshDue (10, true, false, enough));
+		assert (!probes);
+		service.m_RefreshQueue.clear ();
+		assert (!service.RefreshDue (10, true, false, enough));
+		const auto next = 10 + NetDbRequests::RefreshDelayMs;
+		assert (!service.RefreshDue (next - 1, true, false, enough));
+		assert (probes == 1 && service.GetSkippedRefreshes () == 1);
+		assert (service.RefreshDue (next, true, false, [] { return false; }));
+		service.Stop ();
+		assert (service.RefreshDue (10, true, false, enough));
+		assert (probes == 1 && !service.GetSkippedRefreshes ());
+	}
+
 	static void CheckReferrals (const IdentHash & key, const IdentHash & first, const IdentHash & second,
 		const IdentHash & hint)
 	{
@@ -296,6 +320,7 @@ void TestExcludedAndRequestedPeersAreSeparate ()
 int main ()
 {
 	InitializeLocalIdentity ();
+	i2p::data::NetDbRequestTestAccess::CheckRefresh ();
 	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
