@@ -414,10 +414,36 @@ namespace client
 		void SetPrivateKeys (const i2p::data::PrivateKeys & keys);
 		void UpdateOfflineSignature (const i2p::data::PrivateKeys & keys);
 
-		// ref counter
-		int Acquire () { return ++m_RefCounter; };
-		int Release () { return --m_RefCounter; };
-		int GetRefCounter () const { return m_RefCounter; };
+		/// Sharing immediately restores full demand. The leaf mutex
+		/// serializes a second service with any idle transition.
+		int Acquire ()
+		{
+			std::lock_guard lock (m_ServiceRefsMutex);
+			if (auto pool = GetTunnelPool ()) pool->SetDemand (i2p::tunnel::PoolDemand::Active);
+			return ++m_RefCounter;
+		}
+		int Release ()
+		{
+			std::lock_guard lock (m_ServiceRefsMutex);
+			if (auto pool = GetTunnelPool ()) pool->SetDemand (i2p::tunnel::PoolDemand::Active);
+			return --m_RefCounter;
+		}
+		int GetRefCounter () const
+		{
+			std::lock_guard lock (m_ServiceRefsMutex);
+			return m_RefCounter;
+		}
+
+		/// A caller holding one service reference may change its
+		/// exclusive build demand. A shared destination stays active.
+		bool SetExclusiveDemand (i2p::tunnel::PoolDemand demand)
+		{
+			std::lock_guard lock (m_ServiceRefsMutex);
+			auto pool = GetTunnelPool ();
+			if (!pool || m_RefCounter != 1) return false;
+			pool->SetDemand (demand);
+			return true;
+		}
 
 		// Java ACKTimer: send an empty ratchet response if the application
 		// has not sent anything after an NS, forward NEXT_KEY or ACK request.
@@ -532,6 +558,7 @@ namespace client
 		std::shared_ptr<i2p::stream::StreamingDestination> m_LastStreamingDestination;
 		uint16_t m_LastPort; // for server tunnels
 		std::shared_ptr<i2p::datagram::DatagramDestination> m_DatagramDestination;
+		mutable std::mutex m_ServiceRefsMutex;
 		int m_RefCounter; // how many clients(tunnels) use this destination
 		uint64_t m_LastPublishedTimestamp;
 

@@ -51,11 +51,41 @@
 #include "TorrentsControl.h"
 #include "TorrentsDHT.h"
 #include "TorrentsState.h"
+#include "TunnelPool.h"
 
 namespace i2p
 {
 namespace torrents
 {
+	/// Service-thread hysteresis. An active but peerless seed may
+	/// reduce its target. Only a separate no-work window can suspend.
+	class TorrentIdlePolicy
+	{
+	public:
+		using Demand = i2p::tunnel::PoolDemand;
+		Demand Observe (uint64_t now, bool eligible, bool busy, bool running)
+		{
+			if (!eligible || busy)
+			{
+				m_Idle.reset ();
+				m_Empty.reset ();
+				return Demand::Active;
+			}
+			if (!m_Idle || now < *m_Idle) m_Idle = now;
+			if (running)
+				m_Empty.reset ();
+			else
+			{
+				if (!m_Empty || now < *m_Empty) m_Empty = now;
+				if (now - *m_Empty >= 20 * 63) return Demand::Suspended;
+			}
+			return now - *m_Idle >= 4 * 63 ? Demand::Reduced : Demand::Active;
+		}
+
+	private:
+		std::optional<uint64_t> m_Idle, m_Empty;
+	};
+
 	// Administrative registration before service startup. A selected but
 	// unavailable backend must return an erroring capability, never
 	// nullptr/native fallback.
@@ -348,7 +378,8 @@ namespace torrents
 	public:
 		TorrentsTunnel (std::string_view name, std::shared_ptr<i2p::client::ClientDestination> localDestination,
 			std::string_view torrentsDir, std::string_view trackers = "", bool dht = true,
-			std::string_view dhtFileName = "", bool isolatedStorage = false, TransferLimits limits = { });
+			std::string_view dhtFileName = "", bool isolatedStorage = false, TransferLimits limits = { },
+			bool dedicatedTransient = false);
 		~TorrentsTunnel () override;
 
 		/// Start the tunnel service: load persisted DHT state, begin
@@ -682,6 +713,11 @@ namespace torrents
 		std::set<Torrent::InfoHash> m_RemovingTorrents;
 		boost::asio::steady_timer m_TrackerRequestsCheckTimer, m_KeepAliveCheckTimer, m_ReconnectCheckTimer,
 			m_TorrentsStatusUpdateTimer, m_TransferTimer;
+		void UpdatePoolDemand (uint64_t now);
+		bool WakePool ();
+		TorrentIdlePolicy m_IdlePolicy;
+		uint64_t m_IdleRevision = NextPageRevision ();
+		bool m_IdleCapable = false, m_IdleEnabled = false, m_Waking = false;
 		TransferLimits m_TransferLimits;
 		TransferBudget m_DownloadBudget, m_UploadBudget;
 		TransferOrder m_DownloadOrder, m_UploadOrder, m_SlotOrder;
@@ -740,6 +776,7 @@ namespace torrents
 			uint64_t generation = 0;
 			uint64_t commentRevision = 0;
 			TorrentHistory history;
+			bool announceOnWake = false;
 			uint64_t historySavedAt = 0;
 			std::string error;
 		};

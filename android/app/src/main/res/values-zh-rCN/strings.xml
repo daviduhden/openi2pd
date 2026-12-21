@@ -395,6 +395,13 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_idle">空闲隧道策略</string>
+    <string name="torrent_idle_active">完整隧道目标</string>
+    <string name="torrent_idle_reduced">每个方向一条隧道</string>
+    <string name="torrent_idle_suspended">已暂停建立隧道</string>
+    <string name="torrent_idle_on">空闲时减少隧道并在全部传输停止后暂停建立隧道？</string>
+    <string name="torrent_idle_off">恢复完整的隧道数量？</string>
+    <string name="torrent_idle_unavailable">需要未启用 DHT 的独立临时目标</string>
     <string name="torrent_policy">下载顺序和历史记录</string>
     <string name="torrent_policy_session">本次会话上传字节数 %1$s</string>
     <string name="torrent_history_stats">累计上传字节数 %1$s · 活动（Unix 小时数）%2$s</string>

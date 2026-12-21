@@ -393,6 +393,13 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_idle">Túneles inactivos</string>
+    <string name="torrent_idle_active">Objetivo completo de túneles</string>
+    <string name="torrent_idle_reduced">Un túnel por sentido</string>
+    <string name="torrent_idle_suspended">Construcción de túneles suspendida</string>
+    <string name="torrent_idle_on">¿Reducir túneles inactivos y suspender la construcción al parar todas las transferencias?</string>
+    <string name="torrent_idle_off">¿Restablecer el número de túneles?</string>
+    <string name="torrent_idle_unavailable">Se necesita un destino efímero exclusivo sin DHT</string>
     <string name="torrent_policy">Orden de descarga e historial</string>
     <string name="torrent_policy_session">Bytes subidos en esta sesión %1$s</string>
     <string name="torrent_history_stats">Bytes subidos acumulados %1$s · Actividad (hora Unix) %2$s</string>

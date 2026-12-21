@@ -111,6 +111,7 @@ namespace torrents
 		RemoveAll,
 		StartAll,
 		SetLimits,
+		SetIdle,
 		SetPolicy,
 		StopAll,
 		ReannounceAll,
@@ -226,6 +227,9 @@ namespace torrents
 		int paused;
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
+		uint64_t idleRevision = 0;
+		bool idleEnabled = false, idleAvailable = false;
+		std::string demand = "active";
 	};
 
 	struct TorrentCreationInfo

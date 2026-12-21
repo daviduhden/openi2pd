@@ -230,6 +230,7 @@ namespace tui
 		TorrentAddFile,
 		TorrentSession,
 		TorrentLimits,
+		TorrentIdle,
 		TorrentPage,
 		TorrentPolicy,
 		TorrentFileSet,
@@ -807,6 +808,18 @@ namespace tui
 				request.pageRevision = *revision;
 				request.argument = std::to_string (*index) + " " + std::to_string (*priority);
 			}
+		}
+		else if (command == "TORRENT-IDLE")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto action = detail::NextToken (rest);
+			if (!tunnel || !revision || !*revision || (action != "on" && action != "off"))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid idle policy" });
+			request.type = RequestType::TorrentIdle;
+			request.tunnelIndex = *tunnel;
+			request.pageRevision = *revision;
+			request.argument = action;
 		}
 		else if (command == "TORRENT-LIMITS")
 		{

@@ -1081,6 +1081,10 @@ namespace tui
 			AppendField (payload, "session.uploadKiB", snapshot->session.uploadKiB);
 			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
 			AppendField (payload, "session.activeUploadSlots", snapshot->session.activeUploadSlots);
+			AppendField (payload, "session.idleRevision", snapshot->session.idleRevision);
+			AppendField (payload, "session.idleEnabled", snapshot->session.idleEnabled);
+			AppendField (payload, "session.idleAvailable", snapshot->session.idleAvailable);
+			AppendField (payload, "session.demand", snapshot->session.demand);
 			AppendField (payload, "creation.job", snapshot->creation.job);
 			AppendField (payload, "creation.pending", snapshot->creation.pending);
 			AppendField (payload, "creation.success", snapshot->creation.success);
@@ -1458,10 +1462,13 @@ namespace tui
 				// files flag is the same exact token as TORRENT-REMOVE.
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::RemoveAll, 0, request->deleteFiles, { } }));
+			case RequestType::TorrentIdle:
 			case RequestType::TorrentPolicy:
 			{
 				i2p::torrents::TorrentCommand command {
-					i2p::torrents::TorrentCommandKind::SetPolicy, request->torrentId, false, request->argument };
+					request->type == RequestType::TorrentIdle ? i2p::torrents::TorrentCommandKind::SetIdle
+															: i2p::torrents::TorrentCommandKind::SetPolicy,
+					request->torrentId, false, request->argument };
 				command.policyRevision = request->pageRevision;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}

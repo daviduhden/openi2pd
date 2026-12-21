@@ -123,7 +123,8 @@ namespace torrents
 
 	TorrentsTunnel::TorrentsTunnel (std::string_view name,
 		std::shared_ptr<i2p::client::ClientDestination> localDestination, std::string_view torrentsDir,
-		std::string_view trackers, bool dht, std::string_view dhtFileName, bool isolatedStorage, TransferLimits limits)
+		std::string_view trackers, bool dht, std::string_view dhtFileName, bool isolatedStorage, TransferLimits limits,
+		bool dedicatedTransient)
 		: i2p::client::I2PService (localDestination)
 		, m_Name (name)
 		, m_TorrentsDir (torrentsDir)
@@ -136,6 +137,7 @@ namespace torrents
 		, m_DownloadBudget (limits.downloadKiB)
 		, m_UploadBudget (limits.uploadKiB)
 	{
+		m_IdleCapable = dedicatedTransient && !dht;
 		m_UseIsolatedStorage = isolatedStorage;
 		if (!trackers.empty ())
 		{
@@ -366,6 +368,8 @@ namespace torrents
 			m_Creation.pending = false;
 			m_Creation.message = "creation cancelled by shutdown";
 		}
+		WakePool ();
+		m_IdleEnabled = false;
 		if (m_DHT) m_DHT->Stop ();
 		auto localDestination = GetLocalDestination ();
 		if (localDestination)
@@ -1598,6 +1602,22 @@ namespace torrents
 		snapshot.session.uploadKiB = m_TransferLimits.uploadKiB;
 		snapshot.session.uploadSlots = m_TransferLimits.uploadSlots;
 		snapshot.session.activeUploadSlots = m_ActiveUploadSlots;
+		snapshot.session.idleRevision = m_IdleRevision;
+		snapshot.session.idleEnabled = m_IdleEnabled;
+		if (const auto destination = GetLocalDestination (); destination && m_IdleCapable)
+		{
+			snapshot.session.idleAvailable = destination->GetRefCounter () == 1;
+			if (auto pool = destination->GetTunnelPool ())
+			{
+				using Demand = TorrentIdlePolicy::Demand;
+				switch (pool->GetDemand ())
+				{
+				case Demand::Active: break;
+				case Demand::Reduced: snapshot.session.demand = "reduced"; break;
+				case Demand::Suspended: snapshot.session.demand = "suspended"; break;
+				}
+			}
+		}
 		snapshot.creation = m_Creation;
 		if (m_CreationProgress)
 		{
@@ -1948,6 +1968,19 @@ namespace torrents
 		case TorrentCommandKind::RemoveAll:
 			RemoveAllTorrents (command.deleteFiles);
 			return { true, command.deleteFiles ? "remove all with files queued" : "remove all queued", 0 };
+		case TorrentCommandKind::SetIdle:
+		{
+			auto destination = GetLocalDestination ();
+			if (!destination || command.policyRevision != m_IdleRevision
+				|| (command.argument != "on" && command.argument != "off"))
+				return { false, "invalid idle policy", 0 };
+			if (command.argument == "on" && (!m_IdleCapable || destination->GetRefCounter () != 1))
+				return { false, "idle policy unavailable", 0 };
+			WakePool ();
+			m_IdleEnabled = command.argument == "on";
+			m_IdleRevision = NextPageRevision ();
+			return { true, { }, 0 };
+		}
 		case TorrentCommandKind::SetLimits:
 		{
 			if (command.downloadKiB > TransferLimits::MaxKiB || command.uploadKiB > TransferLimits::MaxKiB
@@ -2497,6 +2530,7 @@ namespace torrents
 		if (state == m_AdminState.end () || !state->second.initialDiscoveryPending) return false;
 		// Consume before invoking either backend so reentrant completion
 		// cannot announce this insertion twice. Private swarms use trackers.
+		if ((m_IdleEnabled || m_Waking) && !WakePool ()) return false;
 		state->second.initialDiscoveryPending = false;
 		if (trackers) trackers ();
 		if (CanDiscoverTorrent (torrent) && !torrent->IsPrivate () && dht) dht ();
@@ -3172,6 +3206,7 @@ namespace torrents
 				stream->Close ();
 				return;
 			}
+			self->WakePool ();
 			auto connection = std::make_shared<PeerConnection> (self, stream);
 			self->AddHandler (connection);
 			connection->ReceiveHandshake ();
@@ -3245,6 +3280,15 @@ namespace torrents
 		if (m_StartupRecoveryPending.load ()) return;
 		if (!torrent || !torrent->HasPeerID () || (torrent->IsStopped () && event != eTrackerAnnounceEventStopped))
 			return;
+		const bool ready = WakePool ();
+		if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ())
+		{
+			if (event == eTrackerAnnounceEventStarted)
+				state->second.announceOnWake = !ready;
+			else if (event == eTrackerAnnounceEventStopped)
+				state->second.announceOnWake = false;
+		}
+		if (!ready) return;
 		for (size_t i = 0; i < m_Trackers.size (); i++) RequestTracker (i, torrent, event);
 	}
 
@@ -3278,6 +3322,7 @@ namespace torrents
 	{
 		if (!torrent || !torrent->HasPeerID () || !IsTorrentTracker (trackerID, *torrent)) return false;
 		if (event != eTrackerAnnounceEventStopped && !CanDiscoverTorrent (torrent)) return false;
+		if (!WakePool ()) return false;
 		i2p::http::URL reqURL = std::get<0> (m_Trackers[trackerID]);
 		if (!IsI2PTrackerURL (reqURL))
 		{
@@ -3689,7 +3734,7 @@ namespace torrents
 			LogPrint (eLogInfo, "TorrentsTunnel: Can't connect to self");
 			return;
 		}
-		DispatchPeerDial (std::move (torrent), peer, origin);
+		if (WakePool ()) DispatchPeerDial (std::move (torrent), peer, origin);
 	}
 
 	void TorrentsTunnel::RetireUnsubmittedDial (const PeerDialReservation & reservation)
@@ -4123,6 +4168,45 @@ namespace torrents
 		pump (m_UploadBudget, m_UploadOrder, true);
 	}
 
+	bool TorrentsTunnel::WakePool ()
+	{
+		if (!m_IdleEnabled && !m_Waking) return true;
+		using Demand = TorrentIdlePolicy::Demand;
+		auto destination = GetLocalDestination ();
+		auto pool = destination ? destination->GetTunnelPool () : nullptr;
+		if (!pool) return false;
+		m_IdlePolicy = { };
+		m_Waking = m_Waking || pool->GetDemand () == Demand::Suspended;
+		destination->SetExclusiveDemand (Demand::Active);
+		// Expired paths are rebuilt by the normal tunnel manager.
+		// Keep initial discovery pending until both directions exist.
+		if (m_Waking && (!pool->HasInboundTunnels () || !pool->HasOutboundTunnels ())) return false;
+		m_Waking = false;
+		return true;
+	}
+
+	void TorrentsTunnel::UpdatePoolDemand (uint64_t now)
+	{
+		if (!m_IdleEnabled || m_Stopping) return;
+		auto destination = GetLocalDestination ();
+		if (!destination) return;
+		auto streams = destination->GetStreamingDestination ();
+		const bool busy = m_StartupRecoveryPending || m_Creation.pending || !m_PendingDials.empty ()
+			|| m_TrackerRequests.Size () || !m_DatragramTrackerTransactions.empty () || GetNumHandlers ()
+			|| !streams || streams->GetNumStreams ();
+		const bool running = std::ranges::any_of (GetTorrents (),
+			[] (const auto & torrent) { return !torrent->IsStopped (); });
+		const auto pool = destination->GetTunnelPool ();
+		if (!pool) return;
+		if (busy || (running && (m_Waking || pool->GetDemand () == TorrentIdlePolicy::Demand::Suspended)))
+		{
+			WakePool ();
+			return;
+		}
+		const auto demand = m_IdlePolicy.Observe (now, m_IdleCapable && !m_DHT, false, running);
+		if (!destination->SetExclusiveDemand (demand)) m_IdlePolicy = { };
+	}
+
 	void TorrentsTunnel::ScheduleStatusUpdate ()
 	{
 		m_TorrentsStatusUpdateTimer.cancel ();
@@ -4137,6 +4221,7 @@ namespace torrents
 		{
 			auto ts = i2p::util::GetMonotonicSeconds ();
 			ExpireDials (ts);
+			UpdatePoolDemand (ts);
 			for (auto torrent : GetTorrents ())
 			{
 				torrent->ExpirePeerCandidates (ts);
@@ -4147,6 +4232,9 @@ namespace torrents
 				// while a pass is already chained.
 				if (!m_Stopping && torrent->IsLocalVerificationRequested ()) ScheduleLocalVerification (torrent);
 				DiscoverAddedTorrent (torrent);
+				if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ()
+					&& state->second.announceOnWake && CanDiscoverTorrent (torrent))
+					RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
 				if (ts > torrent->GetNextUpdateStatusTime ())
 				{
 					if (!torrent->IsStopped () && (torrent->IsActive () || !torrent->IsComplete ()))

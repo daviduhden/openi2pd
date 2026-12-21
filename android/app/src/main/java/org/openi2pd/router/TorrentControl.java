@@ -114,6 +114,37 @@ final class TorrentControl {
         return java.util.Collections.unmodifiableMap(result);
     }
 
+    /** A session-scoped toggle with a closed set of demand labels. */
+    record IdlePolicy(long revision, boolean available, boolean enabled, int stateLabel) {
+        private static boolean flag(Map<String, String> fields, String key) {
+            return switch (fields.getOrDefault("session." + key, "")) {
+                case "0" -> false;
+                case "1" -> true;
+                default -> throw new IllegalArgumentException("Invalid idle flag");
+            };
+        }
+
+        static IdlePolicy read(Map<String, String> fields) {
+            long revision = Long.parseLong(fields.getOrDefault("session.idleRevision", "0"));
+            if (revision <= 0)
+                throw new IllegalArgumentException("Invalid idle revision");
+            int state = switch (fields.getOrDefault("session.demand", "")) {
+                case "active" -> R.string.torrent_idle_active;
+                case "reduced" -> R.string.torrent_idle_reduced;
+                case "suspended" -> R.string.torrent_idle_suspended;
+                default -> throw new IllegalArgumentException("Invalid idle state");
+            };
+            return new IdlePolicy(revision, flag(fields, "idleAvailable"),
+                    flag(fields, "idleEnabled"), state);
+        }
+
+        String toggle(int tunnel) {
+            if (tunnel < 0 || (!enabled && !available))
+                throw new UserMessageException(R.string.torrent_idle_unavailable);
+            return "TORRENT-IDLE " + tunnel + " " + revision + (enabled ? " off" : " on");
+        }
+    }
+
     /** A validated session snapshot, including the current grant count. */
     record SessionLimits(int down, int up, int slots, int active) {
         static SessionLimits read(Map<String, String> fields) {

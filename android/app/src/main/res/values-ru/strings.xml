@@ -396,6 +396,13 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
+    <string name="torrent_idle">Туннели при простое</string>
+    <string name="torrent_idle_active">Полное количество туннелей</string>
+    <string name="torrent_idle_reduced">По одному туннелю в каждом направлении</string>
+    <string name="torrent_idle_suspended">Создание туннелей приостановлено</string>
+    <string name="torrent_idle_on">Сокращать туннели при простое и приостанавливать создание после остановки всех передач?</string>
+    <string name="torrent_idle_off">Восстановить количество туннелей?</string>
+    <string name="torrent_idle_unavailable">Требуется отдельный временный адрес без DHT</string>
     <string name="torrent_policy">Порядок загрузки и история</string>
     <string name="torrent_policy_session">Отдано за сеанс (байт) %1$s</string>
     <string name="torrent_history_stats">Всего отдано (байт) %1$s · Активность (час Unix) %2$s</string>

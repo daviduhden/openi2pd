@@ -217,7 +217,41 @@ struct TorrentAdmissionTestAccess
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 		auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
-		TorrentsTunnel tunnel ("admission-test", owner, "/unused-authority", "", false);
+		TorrentsTunnel tunnel ("admission-test", owner, "/unused-authority", "", false, "", false, { }, true);
+		using Demand = TorrentIdlePolicy::Demand;
+		static_assert (i2p::tunnel::PoolBuildTarget (Demand::Reduced, 3) == 1);
+		static_assert (i2p::tunnel::PoolBuildTarget (Demand::Active, 3) == 3);
+		static_assert (i2p::tunnel::PoolBuildTarget (Demand::Suspended, 3) == 0);
+		TorrentIdlePolicy policy;
+		assert (policy.Observe (0, true, false, true) == Demand::Active);
+		assert (policy.Observe (251, true, false, true) == Demand::Active);
+		assert (policy.Observe (252, true, false, true) == Demand::Reduced);
+		// A running seed without peers still needs an inbound path.
+		assert (policy.Observe (5000, true, false, true) == Demand::Reduced);
+		assert (policy.Observe (5001, true, false, false) == Demand::Reduced);
+		assert (policy.Observe (6260, true, false, false) == Demand::Reduced);
+		assert (policy.Observe (6261, true, false, false) == Demand::Suspended);
+		assert (policy.Observe (6262, true, true, false) == Demand::Active);
+		assert (policy.Observe (7000, false, false, false) == Demand::Active);
+		assert (policy.Observe (9000, false, false, false) == Demand::Active);
+
+		TorrentCommand toggle { TorrentCommandKind::SetIdle, 0, false, "on" };
+		toggle.policyRevision = tunnel.m_IdleRevision;
+		owner->Acquire ();
+		assert (!tunnel.ExecuteControlCommandOnService (toggle).success);
+		owner->Release ();
+		assert (tunnel.ExecuteControlCommandOnService (toggle).success);
+		assert (!tunnel.ExecuteControlCommandOnService (toggle).success);
+		auto pool = owner->GetTunnelPool ();
+		assert (pool && owner->SetExclusiveDemand (Demand::Suspended));
+		owner->Acquire ();
+		assert (pool->GetDemand () == Demand::Active && !owner->SetExclusiveDemand (Demand::Reduced));
+		owner->Release ();
+		assert (owner->SetExclusiveDemand (Demand::Suspended));
+		assert (!tunnel.WakePool () && pool->GetDemand () == Demand::Active);
+		toggle.policyRevision = tunnel.m_IdleRevision;
+		toggle.argument = "off";
+		assert (tunnel.ExecuteControlCommandOnService (toggle).success);
 		assert (tunnel.AddTracker ("http://first.i2p/announce", false) == 0);
 		observed = 0;
 		tunnel.m_TrackerAppendCheckpointForTesting = &Fail;

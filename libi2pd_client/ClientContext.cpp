@@ -1807,7 +1807,7 @@ namespace client
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
 						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),
-						*limits);
+						*limits, keys == "transient");
 					bool inserted = false;
 					{
 						std::lock_guard<std::mutex> l (m_TorrentsTunnelsMutex);

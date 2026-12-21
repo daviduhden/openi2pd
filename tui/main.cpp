@@ -144,6 +144,7 @@ enum class PromptKind
 	CreateTorrentAdvanced,
 	TorrentLimits,
 	TorrentPolicy,
+	TorrentIdle,
 	AddTracker,
 	RemoveTracker,
 	FilePriority,
@@ -331,6 +332,9 @@ struct TorrentTunnelRow
 struct TorrentSessionInfo
 {
 	int downloadKiB = 0, uploadKiB = 0, uploadSlots = 0, activeUploadSlots = 0;
+	uint64_t idleRevision = 0;
+	bool idleEnabled = false, idleAvailable = false;
+	std::string demand;
 	uint64_t downloaded = 0;
 	uint64_t uploaded = 0;
 	int active = 0;
@@ -2598,6 +2602,14 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.uploadKiB = ToInt (MapValue (fields, "session.uploadKiB"));
 	m_TorrentSession.uploadSlots = ToInt (MapValue (fields, "session.uploadSlots"));
 	m_TorrentSession.activeUploadSlots = ToInt (MapValue (fields, "session.activeUploadSlots"));
+	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
+	m_TorrentSession.idleEnabled = MapValue (fields, "session.idleEnabled") == "1";
+	m_TorrentSession.idleAvailable = MapValue (fields, "session.idleAvailable") == "1";
+	const auto demand = MapValue (fields, "session.demand");
+	m_TorrentSession.demand = !m_TorrentSession.idleEnabled ? i2p::i18n::tr ("disabled")
+		: demand == "active" ? i2p::i18n::tr ("active")
+		: demand == "reduced" ? i2p::i18n::tr ("reduced")
+		: demand == "suspended" ? i2p::i18n::tr ("suspended") : i2p::i18n::tr ("not reported");
 	m_TorrentSession.creationJob = ToU64 (MapValue (fields, "creation.job"));
 	m_TorrentSession.creationBytesDone = ToU64 (MapValue (fields, "creation.bytesDone"));
 	m_TorrentSession.creationTotalBytes = ToU64 (MapValue (fields, "creation.totalBytes"));
@@ -3601,6 +3613,19 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::TorrentIdle)
+	{
+		const auto tunnel = m_PendingTorrentTunnel;
+		m_PendingTorrentTunnel = -1;
+		if (!IsAffirmative (Trim (input))) return;
+		if (!RequireTorrentTunnel () || tunnel != m_TorrentTunnel || tunnelName != m_TorrentTunnelName)
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		SendTorrentCommand ("TORRENT-IDLE " + std::to_string (tunnel) + " " + m_PendingPolicy);
+		return;
+	}
 	if (kind == PromptKind::TorrentLimits)
 	{
 		const int tunnel = m_PendingTorrentTunnel;
@@ -4264,6 +4289,8 @@ void App::DrawTorrentContext (int width)
 		if (m_TorrentSession.uploadSlots > 0)
 			line += " | " + std::string (i2p::i18n::tr ("L slots")) + " "
 				+ std::to_string (m_TorrentSession.activeUploadSlots) + "/" + std::to_string (m_TorrentSession.uploadSlots);
+		if (m_TorrentSessionLoaded)
+			line += " | " + std::string (i2p::i18n::tr ("B Idle policy")) + " " + m_TorrentSession.demand;
 		line += " | DHT ";
 		if (!m_TorrentDhtLoaded)
 			line += i2p::i18n::tr ("loading");
@@ -5192,6 +5219,7 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 		{
 			add ("Down / up (KiB/s, 0 unlimited)",
 				std::to_string (m_TorrentSession.downloadKiB) + " / " + std::to_string (m_TorrentSession.uploadKiB));
+			add ("B Idle policy", m_TorrentSession.demand);
 			add ("Upload slots in use",
 				std::to_string (m_TorrentSession.activeUploadSlots) + " / " + std::to_string (m_TorrentSession.uploadSlots));
 		}
@@ -5597,6 +5625,23 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Torrents)
 	{
+		if (key == 'B')
+		{
+			if (!RequireTorrentTunnel ()) return;
+			if (!m_TorrentSessionLoaded || !m_TorrentSession.idleRevision
+				|| (!m_TorrentSession.idleAvailable && !m_TorrentSession.idleEnabled))
+			{
+				SetStatus ("Idle policy requires a dedicated transient destination without DHT", true);
+				return;
+			}
+			m_PendingTorrentTunnel = m_TorrentTunnel;
+			m_PendingPolicy = std::to_string (m_TorrentSession.idleRevision)
+				+ (m_TorrentSession.idleEnabled ? " off" : " on");
+			BeginPrompt (PromptKind::TorrentIdle, m_TorrentSession.idleEnabled
+				? i2p::i18n::tr ("Restore full tunnel count? [y/N] ")
+				: i2p::i18n::tr ("Reduce idle tunnels and suspend when stopped? [y/N] "));
+			return;
+		}
 		if (key == 'L')
 		{
 			if (!RequireTorrentTunnel ()) return;

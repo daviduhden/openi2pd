@@ -196,6 +196,24 @@ public final class TorrentsFragment extends Fragment {
         });
         button(content, R.string.torrent_creation_status,
                 ignored -> request("TORRENT-SESSION " + tunnel, this::showCreation));
+        button(content, R.string.torrent_idle, ignored -> {
+            var owner = dialogBuilder();
+            if (owner.ready())
+                request("TORRENT-SESSION " + tunnel, fields -> {
+                    if (!owner.ready())
+                        return;
+                    var policy = TorrentControl.IdlePolicy.read(fields);
+                    String command = policy.toggle(tunnel);
+                    owner.setTitle(R.string.torrent_idle)
+                            .setMessage(getString(policy.stateLabel()) + "\n"
+                                    + getString(policy.enabled() ? R.string.torrent_idle_off
+                                                                 : R.string.torrent_idle_on))
+                            .setPositiveButton(android.R.string.ok,
+                                    (dialog, button) -> request(command, result -> refresh()))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .show();
+                });
+        });
         button(content, R.string.torrent_limits, ignored -> {
             var owner = dialogBuilder();
             if (owner.ready())

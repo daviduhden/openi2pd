@@ -406,6 +406,13 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_idle">Idle tunnel policy</string>
+    <string name="torrent_idle_active">Full tunnel target</string>
+    <string name="torrent_idle_reduced">One tunnel per direction</string>
+    <string name="torrent_idle_suspended">Tunnel building suspended</string>
+    <string name="torrent_idle_on">Reduce idle tunnels and suspend building when all transfers are stopped?</string>
+    <string name="torrent_idle_off">Restore full tunnel count?</string>
+    <string name="torrent_idle_unavailable">A dedicated transient destination without DHT is required</string>
     <string name="torrent_policy">Download order and history</string>
     <string name="torrent_policy_session">Uploaded this session (bytes) %1$s</string>
     <string name="torrent_history_stats">Saved upload count (bytes) %1$s · Activity (Unix hour) %2$s</string>

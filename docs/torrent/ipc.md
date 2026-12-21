@@ -77,6 +77,7 @@ TORRENT-SESSION <tunnel-index>
 TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
 TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
+TORRENT-IDLE <tunnel-index> <idle-revision> <on|off>
 TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
 TORRENT-DHT <tunnel-index>
 ```
@@ -113,6 +114,24 @@ compatibility. `magnet` and `path` are the bounded rest of the request line
 (maximum 2048 bytes), not shell fragments. `tunnel-index` refers to a sorted snapshot of
 configured torrents tunnels; IDs are per tunnel. All IDs/indexes must resolve;
 unknown values return an error rather than creating state.
+
+## Idle tunnel management
+
+The TUI B command and Android Idle tunnel policy dialog read
+`session.idleRevision`, `session.idleAvailable`, `session.idleEnabled`
+and `session.demand`. A stale revision cannot toggle another session.
+This session-only opt-in is available for an exclusive `keys=transient`
+destination with DHT disabled. Sharing immediately restores full demand.
+
+The `active` target follows the configured quantities. After 252 idle
+seconds the `reduced` target is one tunnel each way. A peerless running
+seed still counts as work. Only after 1,260 idle seconds without running
+transfers may `suspended` stop new builds. Previously admitted builds may
+finish and tunnels expire normally. New work restores demand before
+discovery. Actual path availability depends on the network and pool
+backoff. Tunnel length, identity and stored configuration stay unchanged.
+Enabling the policy may reveal changes in activity to observers of the
+destination. Leave it disabled where this matters.
 
 ## Per-torrent transfer settings
 

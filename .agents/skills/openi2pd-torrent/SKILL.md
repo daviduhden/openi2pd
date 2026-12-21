@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+Check idle demand at both periodic build and pre-expiry recreation.
+A second service reference must restore the full target under the same
+lock as a demand change. Exercise the peerless seed, DHT exclusion,
+sharing and resume with no paths in `test-torrents-admission`. Never
+stop the destination executor to suspend a torrent pool.
+
 Trace sequential ordering through shared-file priority, peer availability,
 the 32-piece window and the endgame fallback. Check local v2 settings
 against the v1 downgrade path. Only payload events update opted-in

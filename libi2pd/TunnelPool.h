@@ -220,6 +220,16 @@ namespace tunnel
 		bool m_HasOwner = false;
 	};
 
+	/// Temporary build target for a dedicated client. The configured
+	/// quantities, hop lengths and existing tunnels remain untouched.
+	enum class PoolDemand : uint8_t { Active, Reduced, Suspended };
+
+	constexpr int PoolBuildTarget (PoolDemand demand, int configured)
+	{
+		if (demand == PoolDemand::Suspended) return 0;
+		return demand == PoolDemand::Reduced ? std::min (1, configured) : configured;
+	}
+
 	class TunnelPool : public std::enable_shared_from_this<TunnelPool> // per local destination
 	{
 		typedef std::function<std::shared_ptr<const i2p::data::RouterInfo> (
@@ -261,6 +271,11 @@ namespace tunnel
 		bool IsActive () const { return m_IsActive.load (std::memory_order_relaxed); };
 		void SetActive (bool isActive) { m_IsActive.store (isActive, std::memory_order_relaxed); };
 		void DetachTunnels ();
+
+		/// Publish the next build target under destination ownership.
+		/// Previously admitted builds may still complete.
+		void SetDemand (PoolDemand demand) { m_Demand.store (demand); }
+		PoolDemand GetDemand () const { return m_Demand.load (); }
 
 		int GetNumInboundTunnels () const { return m_NumInboundTunnels.load (std::memory_order_relaxed); };
 		int GetNumOutboundTunnels () const { return m_NumOutboundTunnels.load (std::memory_order_relaxed); };
@@ -388,6 +403,7 @@ namespace tunnel
 		mutable std::mutex m_TestsMutex;
 		std::map<uint32_t, TunnelTest> m_Tests;
 		std::atomic<bool> m_IsActive;
+		std::atomic<PoolDemand> m_Demand { PoolDemand::Active };
 		bool m_IsHighBandwidth;
 		uint64_t m_NextManageTime; // in seconds
 		// Consecutive failed builds and the earliest next build round. Jitter

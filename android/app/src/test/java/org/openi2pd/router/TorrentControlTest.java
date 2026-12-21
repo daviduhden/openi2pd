@@ -54,6 +54,21 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void idlePolicyRequiresExclusiveOwnerOrDeactivation() {
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "session.idleRevision", "33", "session.idleAvailable", "0",
+                "session.demand", "active", "session.idleEnabled", "0"));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.IdlePolicy.read(fields).toggle(0));
+        fields.put("session.idleAvailable", "1");
+        assertEquals("TORRENT-IDLE 0 33 on", TorrentControl.IdlePolicy.read(fields).toggle(0));
+        fields.put("session.idleEnabled", "1");
+        fields.put("session.idleAvailable", "0");
+        assertEquals("TORRENT-IDLE 0 33 off", TorrentControl.IdlePolicy.read(fields).toggle(0));
+        fields.put("session.demand", "unknown");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.IdlePolicy.read(fields));
+    }
+
+    @Test
     public void sessionLimitsRequireBoundedDecimalFields() {
         var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",

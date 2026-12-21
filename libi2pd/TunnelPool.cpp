@@ -558,7 +558,7 @@ namespace tunnel
 		}
 		const int pendingOutbound = static_cast<int> (tunnels.GetNumPendingTunnels (this, false));
 		num = ComputeBuildRequestCount (
-			m_NumOutboundTunnels.load (std::memory_order_relaxed), num, pendingOutbound, failures);
+			PoolBuildTarget (GetDemand (), GetNumOutboundTunnels ()), num, pendingOutbound, failures);
 		if (num > 0)
 		{
 			// CreateOutboundTunnel() must run without any pool mutex: it can
@@ -575,7 +575,7 @@ namespace tunnel
 		}
 		const int pendingInbound = static_cast<int> (tunnels.GetNumPendingTunnels (this, true));
 		num = ComputeBuildRequestCount (
-			m_NumInboundTunnels.load (std::memory_order_relaxed), num, pendingInbound, failures);
+			PoolBuildTarget (GetDemand (), GetNumInboundTunnels ()), num, pendingInbound, failures);
 		bool createdInbound = false;
 		if (num > 0)
 		{
@@ -1238,6 +1238,9 @@ namespace tunnel
 
 	void TunnelPool::RecreateInboundTunnel (std::shared_ptr<InboundTunnel> tunnel)
 	{
+		// Avoid replacing every expiring path after a reduction.
+		// The normal build round will refill the reduced target.
+		if (GetDemand () != PoolDemand::Active) return;
 		if (IsExploratory () || tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel)) // create a fresh path
 		{
 			CreateInboundTunnel (i2p::util::GetSecondsSinceEpoch ());
@@ -1319,6 +1322,9 @@ namespace tunnel
 
 	void TunnelPool::RecreateOutboundTunnel (std::shared_ptr<OutboundTunnel> tunnel)
 	{
+		// Avoid replacing every expiring path after a reduction.
+		// The normal build round will refill the reduced target.
+		if (GetDemand () != PoolDemand::Active) return;
 		if (IsExploratory () || tunnel->IsSlow () || !CanReuseTunnelPeers (*tunnel)) // create a fresh path
 		{
 			CreateOutboundTunnel (i2p::util::GetSecondsSinceEpoch ());
