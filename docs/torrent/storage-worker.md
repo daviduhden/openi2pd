@@ -76,6 +76,8 @@ reply with a bounded detail string; success uses the operation-specific reply.
 | Metadata begin/chunk/commit/abort | At most 8 MiB with sequential <=16 KiB chunks and fsync/atomic replace/parent sync. Root `.torrent`/`.resume` or `.openi2pd-state/<40-lowercase-hex>.state`. Magnet records and `.openi2pd-state/catalog-v1` have a 16 KiB ceiling. |
 | Supplemental catalog | Fixed leaf `.openi2pd-state/catalog-v1`. The first line is `v1`, then one canonical endpoint per LF-terminated line. No migration from older settings. Missing or unreadable records grant no extra trackers. Older routers ignore this leaf. |
 | InboxNext | A byte selects visit (1) or close (0). The fixed `.openi2pd-state/inbox` cursor visits at most 32 entries. A visit returns one read-only numeric handle and size for a nonhidden, singly linked, owner-controlled regular `.torrent` of 1 byte to 8 MiB. Zero handle and length mean no candidate. Payload registration, promotion and deletion reject the state subtree. |
+| Scratch | Empty request. Return one writable anonymous handle, up to 256 MiB, under the delegated root. At most one handle per worker. Reads, writes and release use existing operations. No name or descriptor crosses IPC. |
+| Capacity | Empty request. Return available space in whole MiB as a big-endian unsigned 64-bit value. An unavailable estimate is unknown. A successful check cannot reserve disk blocks or guarantee later writes. |
 | Metadata remove | Same narrow administrative namespace, missing files are idempotent success. |
 | Ping / Shutdown | Empty payload only. Ping proves liveness; Shutdown is the bounded stop request. `MetadataAbort` is the explicit cancellation verb for an in-progress metadata transaction. |
 

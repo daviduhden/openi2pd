@@ -135,6 +135,11 @@ branding validators or a build.
   than rewriting history without cause.
 
 ## Known issues and decisions
+Separate per-proposal implementation evidence from the results of
+overlapping CI runs. A shared workflow name and branch do not identify
+the revision. Check the SHA and reruns of privilege-dependent tests
+before counting a platform as covered.
+
 
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 Keep the unreleased CHANGELOG.md section separate from historical

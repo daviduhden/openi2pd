@@ -9697,3 +9697,26 @@ does not establish interoperability or complete a partial proposal.
 
 All items outside these rows retain their approval state until a later
 entry records work. Pending CI tests apply independently to each SHA.
+
+### Additional December 21 implementation coverage
+
+Pending CI compilation and Pending CI tests unless the exact published
+revision is recorded below. File inventories are in each commit.
+
+| PROP | Commit | Code and prepared regression | Outstanding |
+|---|---|---|---|
+| 804 | a6413f27a | Check optional queue health in transit replay test | Verify fault injection in CI |
+| 1002 | e8e6e8c29 | BEP 47 web padding and admission test | Mixed web seed integration |
+| 904 | 3d3e8fedf | Signed LS2 mappings and blinding-info regression | Profile editor and peer round trip |
+| 1003 | 94cab707f, 86c130cc2 | Process piece credits and anonymous scratch handles, scheduler and worker tests | SAF and Windows use bounded memory. Check disk pressure and attribution of mismatches |
+| 813 | d3c9326ea | Bounded DSRM referrals and lookup generation, DSRM and admission tests | Live rollover. No wire nonce exists for identical late replies |
+| 909 | c7c61c37c | HTTP tunnel POST and PUT policy, tunnel-targets test | Administrative limits editor, pipelined traffic |
+| 903 | 67de9161a | I2CP send policy through Garlic and ratchet, session and I2CP tests | Counters are internal. Verify Java delivery hints |
+| 916, 917 | 2c41f65db, 227850c0c | SAM UDP framing and Datagram policy, framing, stream lifecycle and dispatch tests | Queue expiry on access, no per-message timer. Check Java clients |
+| 815 | 3ea15f2b2 | Queue age, predicate wake and pressure, netDb and tunnel queue tests | Does not measure work after dequeue |
+| 401, 402 | a10c476ba, e5841cff8 | Interval latency, queue age, TUI and Android, GetRate, prestart-send, status parser and JSON tests | Fixed memory windows. Check aggregate precision against peers |
+| 1004 | 83acc3422 | Payload space preflight, worker and priorities tests | No SAF quota. Concurrent reservations and volume boundaries can change estimates |
+| 604 | 8ed318dd8 | Retirement and restart recovery, tunnel-targets fault cases | Active listener and worker interruption |
+| 1005 | 1f2cd24f4 | Metadata costs and request limits, torrent requests test | Expose counters across control clients |
+| 1006 | 399b6025f | Adaptive peer cap and reservation tests | Limits editor and sustained churn |
+| 003 | 980dda025 | NTCP2 idle pressure and UI metrics, handshake bounds test | Measure actual connection churn |

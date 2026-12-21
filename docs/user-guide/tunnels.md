@@ -666,6 +666,7 @@ i2p.streaming.maxWindowSize   | Max window size for streams (default: 512)
 i2p.streaming.maxResends      | Max number of retransmissions before failure.(default: 10)
 i2p.streaming.dontSign        | Legacy suppression of selected signatures. CLOSE is always signed. Keep the default (false) for interoperability.
 i2cp.leaseSetType             | Type of LeaseSet to be sent. 1, 3 or 5. (default: 3)
+i2cp.leaseSetOption.0         | Optional published service record as key=value. Number consecutively from .0 through .9, at most 255 bytes per pair and 2048 encoded bytes total. Only standard or encrypted LS2 destinations may carry these records. Never include secrets. Services sharing a destination must agree.
 i2cp.leaseSetEncType          | Comma separated encryption types to be used in LeaseSet type 3 or 5. (default: 0,4)
 i2cp.leaseSetPrivKey          | Decryption key for encrypted LeaseSet in base64. PSK or private DH
 i2cp.leaseSetAuthType         | Authentication type for encrypted LeaseSet. 0 - no authentication(default), 1 - DH, 2 - PSK
