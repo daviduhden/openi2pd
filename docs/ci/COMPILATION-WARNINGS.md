@@ -1526,3 +1526,12 @@ BuildServices at daemon/TuiServerCommon.cpp:609-616. Both stem from
 resizing and returning a string by value. No runtime overwrite was
 observed. Bound the view before allocation in both TUI and JNI.
 The TUI regression covers separators and split UTF-8. Pending CI.
+
+## External Java interoperability diagnostics on ad573228
+
+[Linux job 156447586636](https://github.com/daviduhden/openi2pd/actions/runs/50698197577/job/156447586636)
+emitted javac dep-ann warnings at MLKEMPrivateKeyParameters.java:122
+and MLKEMGenerator.java:34 inside the upstream Bouncy Castle sources.
+JDK 25 also warned about System.loadLibrary in the upstream CPUID
+class. The native peer adapter emitted no observed compiler warning.
+Keep the reference unchanged. Recheck upstream on the next pin.

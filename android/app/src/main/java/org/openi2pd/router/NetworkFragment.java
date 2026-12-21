@@ -137,8 +137,16 @@ public class NetworkFragment extends Fragment {
                     textIpv4, UiFormat.addressList(context, snapshot.addresses(), false));
             UiFormat.setTextIfChanged(
                     textIpv6, UiFormat.addressList(context, snapshot.addresses(), true));
-            UiFormat.setTextIfChanged(textNtcp2, UiFormat.transport(context, snapshot, true));
-            UiFormat.setTextIfChanged(textSsu2, UiFormat.transport(context, snapshot, false));
+            String codes = snapshot.hybrid();
+            String tcp = UiFormat.transport(context, snapshot, true);
+            String udp = UiFormat.transport(context, snapshot, false);
+            if (!codes.isEmpty()) {
+                tcp += "\nIPv4 " + codes.substring(0, 3) + " · IPv6 " + codes.substring(3, 6);
+                udp += "\nIPv4 " + codes.substring(6, 9) + " · IPv6 " + codes.substring(9)
+                        + "\n" + getString(R.string.hybrid_codes) + "\n" + getString(R.string.hybrid_marks);
+            }
+            UiFormat.setTextIfChanged(textNtcp2, tcp);
+            UiFormat.setTextIfChanged(textSsu2, udp);
         } else {
             UiFormat.setTextIfChanged(textIpv4, getString(R.string.value_unknown));
             UiFormat.setTextIfChanged(textIpv6, getString(R.string.value_unknown));

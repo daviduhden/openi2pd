@@ -1262,3 +1262,20 @@ P-256, P-384 and P-521 keys. The reader verifies the precomputed
 digest against the fixed-width pair converted to DER. The native
 fixture signs the entire original message. A Java producer and
 provider matrix still need independent validation.
+
+## Hybrid diagnostics and differential evidence
+
+Status J and Android Network show one position per ML-KEM size in
+512, 768, 1024 order for each IP family. C means compiled out, P means
+provider unavailable, D means disabled by requested version, A means
+no address, M means SSU2 MTU, + means advertised, a period means
+omitted and a dash means inapplicable. These local diagnostics use
+the last signed local RouterInfo. They never select a transport.
+
+[Linux interoperability job 156447586636](https://github.com/daviduhden/openi2pd/actions/runs/50698197577/job/156447586636)
+on ad5732284d193fe3af62e5d47d6195a8cf01b942 passed interop-reference
+and interop-hybrid. Artifact 17395494889 contains both CTest verdicts.
+The log contains 22 successful bidirectional split authentications
+using the pinned Java 2.14.1 source. This covers the Noise adapter,
+including both initiator choices. Socket framing, retransmission,
+migration and end-to-end ratchet replies require separate evidence.

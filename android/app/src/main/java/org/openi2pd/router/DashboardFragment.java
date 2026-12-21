@@ -213,6 +213,13 @@ public class DashboardFragment extends Fragment {
                 if ((snapshot.stalled() & (1 << i)) != 0) warning.append(' ').append(queues[i]);
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
+        if (UiFormat.hasLiveMetrics(snapshot) && snapshot.unresponsive() != 0) {
+            String[] services = {"NTCP2/SSU2", "SAM", "I2CP", "netDb", "Tunnel", "Build", "Log"};
+            StringBuilder warning = new StringBuilder(getString(R.string.progress_stalled));
+            for (int i = 0; i < services.length; ++i)
+                if ((snapshot.unresponsive() & (1 << i)) != 0) warning.append(' ').append(services[i]);
+            detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
+        }
         statusDetail.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
         if (!detail.isEmpty())
             UiFormat.setTextIfChanged(statusDetail, detail);

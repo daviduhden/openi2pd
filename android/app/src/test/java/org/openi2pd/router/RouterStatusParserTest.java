@@ -37,6 +37,9 @@ public class RouterStatusParserTest {
         assertEquals("1/10/4", status.metrics().get(0));
         assertEquals("-", status.metrics().get(5));
         assertEquals(0, parse("queue.stalled=16").stalled());
+        assertEquals("", parse("hybrid=unknown").hybrid());
+        assertEquals("CPCDDD+M-+.-", parse("hybrid=CPCDDD+M-+.-").hybrid());
+        assertEquals(0, parse("progress.stalled=128").unresponsive());
     }
 
     @Test

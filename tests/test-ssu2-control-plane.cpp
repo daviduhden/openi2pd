@@ -11,6 +11,7 @@
  */
 
 #include <algorithm>
+#include "daemon/HybridStatus.h"
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -493,6 +494,11 @@ void TestPeerTestEndpointValidation ()
 
 int main ()
 {
+	using i2p::util::HybridStatus;
+	static_assert (HybridStatus (4, true, true, 4, true, false, 1318, true, 16) == '+');
+	static_assert (HybridStatus (4, true, true, 4, true, true, 1318, true, 0) == 'M');
+	static_assert (HybridStatus (4, true, false, 4, true, false, 1500, true, 0) == 'P');
+	static_assert (HybridStatus (3, true, true, 2, false, false, 0, true, 0) == 'D');
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	assert (keys.GetPublic ());

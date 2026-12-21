@@ -22,6 +22,12 @@
 #include "Tunnel.h"
 #include "TunnelPool.h"
 #include "ProgressMonitor.h"
+#include "HybridStatus.h"
+#include "Config.h"
+#include "RouterContext.h"
+#include "PostQuantum.h"
+#include <cstring>
+#include <mutex>
 
 namespace i2p::util
 {
@@ -31,6 +37,51 @@ namespace i2p::util
 		static constexpr std::array names { "netDb", "tunnels", "build", "log" };
 		std::array<std::optional<QueueHealth>, 4> queues;
 		std::array<std::string, 6> counters;
+		std::string hybrid;
+
+		/// Cache only the local signed public record. Provider availability
+		/// comes from the same once-only probes used for publication.
+		static std::string HybridSummary ()
+		{
+			using RI = i2p::data::RouterInfo;
+			static std::mutex mutex;
+			static std::shared_ptr<RI::Buffer> previous;
+			static std::string summary;
+			const auto buffer = i2p::context.CopyRouterInfoBuffer ();
+			if (!buffer || !buffer->GetBufferLen ()) return {};
+			std::lock_guard lock (mutex);
+			if (previous && previous->GetBufferLen () == buffer->GetBufferLen ()
+				&& !std::memcmp (buffer->data (), previous->data (), buffer->GetBufferLen ())) return summary;
+			const RI info (buffer->data (), buffer->GetBufferLen ());
+			if (info.IsUnreachable () || !info.GetAddresses ()) return {};
+			int tcp = 2, udp = 2;
+			i2p::config::GetOption ("ntcp2.version", tcp);
+			i2p::config::GetOption ("ssu2.version", udp);
+			std::string result;
+			const std::array addresses { info.GetNTCP2V4Address (), info.GetNTCP2V6Address (),
+				info.GetSSU2V4Address (), info.GetSSU2V6Address () };
+			for (size_t i = 0; i < addresses.size (); ++i)
+			{
+				const auto & a = addresses[i];
+				const int mtu = a && a->ssu ? a->ssu->mtu : 0;
+				unsigned advertised = 0;
+				if (a && i >= 2) advertised = a->pqVersions;
+				else if (a && a->v >= 3 && a->v <= 5) advertised = 1U << a->v;
+				for (int v = 3; v <= 5; ++v)
+				{
+#if OPENSSL_PQ
+					const bool available = i2p::crypto::CanPublishPQ (v);
+#else
+					const bool available = false;
+#endif
+					result += HybridStatus (v, OPENSSL_PQ != 0, available, i >= 2 ? udp : tcp,
+						i >= 2, i % 2 != 0, mtu, static_cast<bool> (a), advertised);
+				}
+			}
+			summary = result;
+			previous = buffer;
+			return result;
+		}
 
 		/// Scalar groups use a fixed number of decimal fields.
 		template <typename... Values> static std::string Row (Values... values)
@@ -47,6 +98,7 @@ namespace i2p::util
 			const auto & tunnels = i2p::tunnel::tunnels;
 			const auto & db = i2p::data::netdb;
 			OperationalMetrics data {};
+			data.hybrid = HybridSummary ();
 			data.queues = { db.GetQueueHealth (), tunnels.GetQueueHealth (),
 				tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
 			if (auto server = i2p::transport::transports.GetNTCP2Server ())
@@ -86,6 +138,7 @@ namespace i2p::util
 					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
 			}
 			sink ("queue.stalled", std::to_string (stalled));
+			sink ("hybrid", hybrid);
 			const unsigned flags = progressFlags.load (std::memory_order_acquire);
 			sink ("progress.late", std::to_string (flags & 127U));
 			sink ("progress.stalled", std::to_string ((flags >> 8) & 127U));

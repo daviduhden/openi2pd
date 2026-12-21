@@ -4338,6 +4338,23 @@ void App::DrawStatus (int top, int height, int width)
 		{
 			if (line++ >= std::min (scroll, 15) && row < top + height) PutLine (row++, text, width);
 		};
+		const auto unresponsive = ToU64 (Field ("progress.stalled"));
+		if (unresponsive)
+		{
+			std::string warning (i2p::i18n::tr ("Unresponsive services"));
+			constexpr std::array services { "NTCP2/SSU2", "SAM", "I2CP", "netDb", "Tunnel", "Build", "Log" };
+			for (size_t i = 0; i < services.size (); ++i)
+				if (unresponsive & (1U << i)) warning += " " + std::string (services[i]);
+			put (warning);
+		}
+		const auto & hybrid = Field ("hybrid");
+		if (hybrid.size () == 12 && hybrid.find_first_not_of ("CPDAM+.-") == std::string::npos)
+		{
+			put (std::string (i2p::i18n::tr ("ML-KEM 512/768/1024 · C build, P provider, D disabled")));
+			put (std::string (i2p::i18n::tr ("A no address, M MTU, + advertised, . omitted, - N/A")));
+			put (" NTCP2 IPv4 " + hybrid.substr (0, 3) + " IPv6 " + hybrid.substr (3, 3));
+			put (" SSU2  IPv4 " + hybrid.substr (6, 3) + " IPv6 " + hybrid.substr (9));
+		}
 		for (size_t i = 0; i < names.size (); ++i)
 		{
 			if (!i || indices[i] != indices[i - 1])

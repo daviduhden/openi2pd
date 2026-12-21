@@ -93,6 +93,11 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- Hybrid diagnostics consume only the signed local RouterInfo snapshot.
+  NTCP2 records the strongest parsed version and SSU2 retains the
+  preference mask. Keep IPv4 and IPv6 MTU thresholds distinct and
+  avoid invoking a fresh provider operation on each display refresh.
+
 - For SU3 ECDSA check the exact named curve and half-width
   (32/48/66 bytes). Verify the existing digest once. Remove temporary
   deny lists between successive configuration passes in fixtures.
