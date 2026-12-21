@@ -211,9 +211,8 @@ jobs:
           mkdir -p static-out
           test -w static-out
           cp build-output/i2pd static-bin/i2pd-static-x86_64/i2pd
-          version=$(sed -n 's/^#define I2PD_VERSION_MAJOR \([0-9]*\)$/\1/p' libi2pd/version.h)
-          version="${version}.$(sed -n 's/^#define I2PD_VERSION_MINOR \([0-9]*\)$/\1/p' libi2pd/version.h)"
-          version="${version}.$(sed -n 's/^#define I2PD_VERSION_MICRO \([0-9]*\)$/\1/p' libi2pd/version.h)"
+          cmake -P .github/actions/stage-candidate/version.cmake
+          version=$(cat product-version.txt)
           docker pull "$STATIC_DEBIAN_IMAGE"
           debian_image=$(docker image inspect --format '{{.Id}}' "$STATIC_DEBIAN_IMAGE")
           docker image inspect --format 'debian_image_id={{.Id}} debian_repo_digests={{json .RepoDigests}}' \
@@ -230,6 +229,12 @@ jobs:
               > build-provenance.txt
             cat ../static-build-image.txt ../static-package-image.txt >> build-provenance.txt
           )
+      - name: Record linux-amd64-musl-deb candidate provenance
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          tree: static-out
+          platform: linux-amd64-musl-deb
       - name: Upload static package evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -454,6 +459,16 @@ jobs:
               test "$found" = true
             done
           fi
+      - name: Select regular Debian packages
+        run: |
+          mkdir debian-stage
+          cp package-output/*.deb debian-stage/
+      - name: Record linux-amd64-deb candidate provenance
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          tree: debian-stage
+          platform: linux-amd64-deb
       - name: Upload Debian package evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
