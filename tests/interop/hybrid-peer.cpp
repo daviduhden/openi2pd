@@ -9,6 +9,7 @@
  */
 
 #include <array>
+#include <cstddef>
 #include <cstdio>
 #include <cstring>
 #include <span>
@@ -47,7 +48,7 @@ template <size_t Size> struct Secret
 };
 
 // The Java endpoint drives the canonical pattern. Exercise the
-// native state and provider independently of socket obfuscation.
+// native state and provider without creating network sockets.
 void Exchange ()
 {
 	std::array<uint8_t, 4> spec {};
@@ -136,11 +137,17 @@ void Exchange ()
 	{
 		const bool send = alice == (direction == 0);
 		const auto * key = split.bytes + 32 * direction;
+		Secret<64> ssu;
+		std::array<uint8_t, 32> intro {};
 		std::vector<size_t> sizes {3, 16, 1024, ik ? 4U : 12U};
 		if (family == 1)
 		{
 			i2p::transport::SSU2PathMtu path;
-			sizes = {3};
+			// SSU2 uses two 12-byte samples including the 16-byte tag.
+			sizes = {8};
+			Require (HKDF (key, nullptr, 0, "HKDFSSU2DataKeys", ssu.bytes));
+			key = ssu.bytes;
+			intro.fill (static_cast<uint8_t> (1 + direction));
 			const auto version = static_cast<uint8_t> (3 + rank);
 			// Compare actual Java payload delivery at each native
 			// plateau, not identical timing or congestion algorithms.
@@ -174,7 +181,7 @@ void Exchange ()
 		{
 			// Noise uses four zero bytes and a little-endian counter.
 			uint8_t nonce[12] {};
-			nonce[4] = static_cast<uint8_t> (sequence);
+			i2p::transport::CreateNonce (sequence, nonce);
 			std::vector<uint8_t> expected (sizes[sequence]);
 			const bool close = sequence + 1 == sizes.size ();
 			expected[0] = close ? (family == 1 ? 6 : 4) : 254;
@@ -188,18 +195,51 @@ void Exchange ()
 			header[11] = static_cast<uint8_t> (sequence);
 			header[12] = i2p::transport::eSSU2Data;
 			const size_t adSize = family == 1 ? header.size () : 0;
-			if (adSize)
-			{
-				auto incoming = header;
-				Transfer (send, incoming);
-				Require (incoming == header);
-			}
+			auto encoded = header;
 			std::vector<uint8_t> wire (plain.size () + 16);
 			if (send)
 				Require (AEADChaCha20Poly1305 (plain.data (), plain.size (), header.data (), adSize,
 					key, nonce, wire.data (), wire.size (), true));
-			Transfer (send, wire);
-			if (!send)
+			if (!send && adSize) Transfer (false, encoded);
+			if (!send) Transfer (false, wire);
+			if (adSize)
+			{
+				Require (wire.size () >= 24);
+				const auto * tail = wire.data () + wire.size ();
+				const std::array masks {
+					i2p::transport::CreateHeaderMask (intro.data (), tail - 24),
+					i2p::transport::CreateHeaderMask (ssu.bytes + 32, tail - 12) };
+				Require (masks[0] && masks[1]);
+				auto transform = [&masks] (std::array<uint8_t, 16> value)
+				{
+					const auto bytes = std::as_bytes (std::span (masks));
+					for (size_t i = 0; i < value.size (); ++i)
+						value[i] ^= std::to_integer<uint8_t> (bytes[i]);
+					return value;
+				};
+				if (send)
+				{
+					encoded = transform (header);
+					Transfer (true, encoded);
+				}
+				else
+				{
+					for (auto offset : {0U, 15U})
+					{
+						auto modified = encoded;
+						modified[offset] ^= 1;
+						const auto trial = transform (modified);
+						Require (trial != header);
+						Require (!AEADChaCha20Poly1305 (wire.data (), plain.size (), trial.data (), adSize,
+							key, nonce, plain.data (), plain.size (), false));
+					}
+					const auto recovered = transform (encoded);
+					Require (recovered == header);
+					header = recovered;
+				}
+			}
+			if (send) Transfer (true, wire);
+			else
 			{
 				auto damaged = wire;
 				damaged.back () ^= 1;

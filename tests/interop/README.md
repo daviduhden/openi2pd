@@ -452,3 +452,11 @@ still need Java-generated vectors and dynamic runs. Their fixtures are listed as
 
 Until those steps are done, every dynamic result is **not executed** and no
 compatibility claim is validated by this directory.
+
+The hybrid SSU2 data fixture applies HKDFSSU2DataKeys per direction
+after the Noise split. Keep at least eight plaintext bytes for two
+12-byte protection samples including the tag. Java SSU2Header and the
+native mask implementation exchange the protected 16-byte header.
+Both receivers reject changes to either half and the tag before accepting
+the original at the same sequence. Pipes exclude UDP delivery and
+handshake header protection.

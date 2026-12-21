@@ -94,11 +94,12 @@ public final class HybridExchange {
                     state.mixHash(padding, 0, length);
                 }
             }
-            var pair = state.split();
-            try {
+            var ssu = family == 1 ? new SSU2Record() : null;
+            var pair = ssu != null ? ssu.split(state.getChainingKey(), alice) : state.split();
+            try (ssu) {
                 for (int direction = 0; direction < 2; ++direction) {
                     int[] sizes = family == 1 ? new int[] {
-                            3, 1408, 1344, rank == 1 ? 1258 : 1200, 1300,
+                            8, 1408, 1344, rank == 1 ? 1258 : 1200, 1300,
                             1440, 1376, rank == 1 ? 1258 : 1220, 1300, 12}
                             : new int[] {3, 16, 1024, ik ? 4 : 12};
                     for (int sequence = 0; sequence < sizes.length; ++sequence) {
@@ -117,14 +118,32 @@ public final class HybridExchange {
                             plain = canonical;
                             require(pair.getSender().encryptWithAd(ad, 0, ad.length, plain, 0, wire, 0,
                                     plain.length) == wire.length);
-                            output.write(ad);
+                            if (ssu != null) output.write(ssu.header(direction, ad, wire, true));
                             output.write(wire);
                             output.flush();
                         } else {
                             byte[] header = new byte[ad.length];
                             input.readFully(header);
-                            require(Arrays.equals(ad, header));
                             input.readFully(wire);
+                            if (ssu != null) {
+                                require(!Arrays.equals(ad, header));
+                                for (int offset : new int[] {0, 15}) {
+                                    byte[] bad = header.clone();
+                                    bad[offset] ^= 1;
+                                    byte[] trial = ssu.header(direction, bad, wire, false);
+                                    require(!Arrays.equals(ad, trial));
+                                    try {
+                                        pair.getReceiver().decryptWithAd(trial, 0, trial.length,
+                                                wire, 0, plain, 0, wire.length);
+                                        throw new AssertionError("Accepted modified SSU2 header");
+                                    } catch (javax.crypto.BadPaddingException expected) {
+                                        // Retry at the same nonce.
+                                    }
+                                }
+                                byte[] recovered = ssu.header(direction, header, wire, false);
+                                require(Arrays.equals(ad, recovered));
+                                ad = recovered;
+                            }
                             // The pinned receiver advances only on success.
                             var damaged = wire.clone();
                             damaged[damaged.length - 1] ^= 1;
