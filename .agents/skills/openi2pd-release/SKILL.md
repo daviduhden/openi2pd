@@ -128,7 +128,10 @@ test, dispatch workflows, or modify tracked files.
   `expected_commit` to sign that exact artifact without rebuilding. The
   build job is skipped, BUILDINFO version/platform/commit/run are
   checked against those inputs, and protected-environment approval
-  remains mandatory. Never create a branch or move the published tag.
+  remains mandatory. Pass `github.token` explicitly to
+  `actions/download-artifact`; without it the action ignores `run-id`
+  and searches only the current run. Never create a branch or move the
+  published tag.
 - Some platform combinations have no maintained release build (for example
   Linux arm64 or OpenBSD arm64); document that limitation rather than
   inventing artifacts. A platform is claimed only after its artifact was

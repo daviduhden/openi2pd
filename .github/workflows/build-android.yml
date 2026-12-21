@@ -554,6 +554,7 @@ jobs:
         with:
           artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}
           run-id: ${{ inputs.unsigned_run_id || github.run_id }}
+          github-token: ${{ github.token }}
           merge-multiple: true
           path: signing-input
       - name: Inspect and align production APK

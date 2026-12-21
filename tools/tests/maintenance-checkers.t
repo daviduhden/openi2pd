@@ -478,6 +478,21 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         'diagnostic identifies the signer permission contract'
     );
     write_file( $android, $android_source );
+    my $missing_token = $android_source;
+    ok(
+        $missing_token =~
+          s/^[ ]{10}github-token: \$\{\{ github\.token \}\}\n//mx,
+        'fixture removes the explicit artifact-download token'
+    );
+    write_file( $android, $missing_token );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires the cross-run download token' );
+    like(
+        $out,
+        qr/signing[ ]boundary[ ]lacks[ ]github-token:/x,
+        'diagnostic identifies the artifact-download token contract'
+    );
+    write_file( $android, $android_source );
     # Mutate one occurrence at a time. Both jobs build x86_64, and
     # neither signer check may borrow its sibling's assertion.
     for my $guard (

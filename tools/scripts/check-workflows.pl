@@ -958,6 +958,7 @@ sub android_signing_errors {
         q{inputs.expected_commit},
 q{artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}},
         q{run-id: ${{ inputs.unsigned_run_id || github.run_id }}},
+        q{github-token: ${{ github.token }}},
         q{Signer #1 certificate SHA-256 digest: $EXPECTED_CERT},
         q{grep -Fxq 'version=4.0.0' signing-input/BUILDINFO},
         q{grep -Fxq 'platform=android-arm64-unsigned' signing-input/BUILDINFO},

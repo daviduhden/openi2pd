@@ -46,7 +46,9 @@ with `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
 signer downloads that artifact ID from that run, verifies its BUILDINFO
 against the inputs and still requires protected-environment approval.
 The signer has only `actions: read` permission for the selected artifact
-and never checks out repository code. The recovery path never replaces
+and passes `github.token` explicitly because
+`actions/download-artifact` otherwise scopes downloads to the current run;
+it never checks out repository code. The recovery path never replaces
 the immutable tag commit with a new build.
 
 The unsigned production artifact is retained for seven days and carries
