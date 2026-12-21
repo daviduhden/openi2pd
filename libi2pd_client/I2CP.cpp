@@ -1217,10 +1217,24 @@ namespace client
 
 	void I2CPSession::Start ()
 	{
+		m_HandshakeDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (I2CP_HANDSHAKE_TIMEOUT);
 		if (m_Socket)
 		{
 			m_Socket->set_option (boost::asio::socket_base::receive_buffer_size (I2CP_MAX_MESSAGE_LENGTH));
 			m_Socket->set_option (boost::asio::socket_base::send_buffer_size (I2CP_MAX_MESSAGE_LENGTH));
+			if (m_Owner.m_TLS)
+			{
+				if (!m_Owner.m_TLS->ValidNow ()) return Terminate ();
+				ArmReadTimeout (I2CP_HANDSHAKE_TIMEOUT);
+				m_Wire.Handshake (*m_Socket, *m_Owner.m_TLS,
+					[s = shared_from_this (), socket = m_Socket] (const boost::system::error_code & ec)
+					{
+						if (s->m_Terminated.load () || s->IsOwnerStopping ()) return;
+						if (ec || !socket->is_open ()) return s->Terminate ();
+						s->ReadProtocolByte ();
+					});
+				return;
+			}
 		}
 		ReadProtocolByte ();
 	}
@@ -1236,13 +1250,16 @@ namespace client
 		// releases remove its error_code overload. Each arm replaces the
 		// previous deadline, including when no wait is currently pending.
 		m_ReadTimer.cancel ();
-		m_ReadTimer.expires_after (std::chrono::seconds (seconds));
+		if (m_HandshakeComplete) m_ReadTimer.expires_after (std::chrono::seconds (seconds));
+		else m_ReadTimer.expires_at (m_HandshakeDeadline);
 		m_ReadTimer.async_wait (
-			[s = shared_from_this ()] (const boost::system::error_code & ecode) { s->HandleReadTimeout (ecode); });
+			[s = shared_from_this (), generation = ++m_ReadGeneration] (const boost::system::error_code & ecode)
+			{ if (generation == s->m_ReadGeneration) s->HandleReadTimeout (ecode); });
 	}
 
 	void I2CPSession::CancelReadTimeout ()
 	{
+		++m_ReadGeneration;
 		try
 		{
 			m_ReadTimer.cancel ();
@@ -1285,7 +1302,7 @@ namespace client
 			// and sends nothing must not hold the slot.
 			ArmReadTimeout (I2CP_HANDSHAKE_TIMEOUT);
 			auto s = shared_from_this ();
-			socket->async_read_some (boost::asio::buffer (m_Header, 1),
+			m_Wire.ReadSome (*socket, boost::asio::buffer (m_Header, 1),
 				[s, socket] (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 				{
 					if (s->m_Terminated.load () || s->IsOwnerStopping ()) return;
@@ -1323,7 +1340,7 @@ namespace client
 		// the handler keeps the socket alive: Terminate resets m_Socket,
 		// while a pending read holds a reference to the socket object until
 		// it completes
-		socket->async_read_some (boost::asio::buffer (m_Header + m_HeaderReceived, I2CP_HEADER_SIZE - m_HeaderReceived),
+		m_Wire.ReadSome (*socket, boost::asio::buffer (m_Header + m_HeaderReceived, I2CP_HEADER_SIZE - m_HeaderReceived),
 			[s = shared_from_this (), socket] (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 			{
 				if (s->m_Terminated.load () || s->IsOwnerStopping ()) return;
@@ -1379,7 +1396,7 @@ namespace client
 		// synchronous available()/read() fast path is gone so no read blocks
 		// the service thread.
 		ArmReadTimeout (I2CP_BODY_TIMEOUT);
-		boost::asio::async_read (*socket, boost::asio::buffer (m_Payload, m_PayloadLen), boost::asio::transfer_all (),
+		m_Wire.Read (*socket, boost::asio::buffer (m_Payload, m_PayloadLen),
 			[s = shared_from_this (), socket] (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 			{ s->HandleReceivedPayload (ecode, bytes_transferred); });
 	}
@@ -1566,6 +1583,7 @@ namespace client
 		// timer handler holds a reference to this session and would otherwise
 		// keep it alive for up to the full timeout.
 		CancelReadTimeout ();
+		m_Wire.CancelWrite ();
 		m_Incoming.clear ();
 		m_BlindingStore.reset ();
 		if (m_Sessions)
@@ -1698,9 +1716,14 @@ namespace client
 			m_IsSending = false;
 			return;
 		}
-		boost::asio::async_write (*socket, boost::asio::buffer (m_SendBuffer, len), boost::asio::transfer_all (),
+		m_Wire.ArmWrite (*socket, [weak = weak_from_this ()]
+			{ if (auto s = weak.lock ()) s->TerminateInOwnerThread (); });
+		m_Wire.Write (*socket, boost::asio::buffer (m_SendBuffer, len),
 			[s = shared_from_this (), socket] (const boost::system::error_code & ecode, std::size_t bytes_transferred)
-			{ s->HandleI2CPMessageSent (ecode, bytes_transferred); });
+			{
+				s->m_Wire.CancelWrite ();
+				s->HandleI2CPMessageSent (ecode, bytes_transferred);
+			});
 	}
 
 	void I2CPSession::HandleI2CPMessageSent (const boost::system::error_code & ecode, std::size_t)
@@ -2880,23 +2903,25 @@ namespace client
 	}
 
 	static boost::asio::ip::tcp::endpoint I2CPListener (const std::string & address, uint16_t port,
-		const std::shared_ptr<LocalClientAuth> & auth)
+		const std::shared_ptr<LocalClientAuth> & auth, const std::shared_ptr<LocalClientTLS> & tls)
 	{
 		const auto ip = boost::asio::ip::make_address (address);
-		if (auth && (!ip.is_loopback () || auth->GetService () != LocalClientAuth::Service::I2CP))
-			throw std::invalid_argument ("I2CP authentication requires loopback and an I2CP policy");
+		if ((!ip.is_loopback () && (!auth || !tls)) || (auth && auth->GetService () != LocalClientAuth::Service::I2CP)
+			|| (tls && tls->GetService () != LocalClientAuth::Service::I2CP))
+			throw std::invalid_argument ("External I2CP requires I2CP authentication and TLS");
 		return { ip, port };
 	}
 
 	I2CPServer::I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread,
-		std::shared_ptr<LocalClientAuth> auth, bool strict)
+		std::shared_ptr<LocalClientAuth> auth, bool strict, std::shared_ptr<LocalClientTLS> tls)
 		: m_Service (std::make_shared<boost::asio::io_context> ())
 		, m_Lifetime (std::make_shared<I2CPServerLifetime> ())
 		, m_IsSingleThread (isSingleThread)
 		, m_Auth (std::move (auth))
 		, m_StrictAuth (strict)
+		, m_TLS (std::move (tls))
 		, m_AdmissionPolicy (ReadI2CPAdmissionPolicy ())
-		, m_Acceptor (*m_Service, I2CPListener (interface, port, m_Auth))
+		, m_Acceptor (*m_Service, I2CPListener (interface, port, m_Auth, m_TLS))
 		, m_Endpoint (m_Acceptor.local_endpoint ())
 	{
 		m_Lifetime->owner = this;

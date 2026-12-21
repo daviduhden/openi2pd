@@ -48,43 +48,85 @@ namespace i2p
 {
 namespace client
 {
-	std::shared_ptr<LocalClientAuth> LocalClientAuth::Load (Service service)
+	template <typename Consumer>
+	static auto ReadListenerFile (const char * name, size_t limit, Consumer consume)
 	{
-		const auto path = i2p::fs::DataDirPath (service == Service::SAM ? "sam.auth" : "i2cp.auth");
-		std::array<char, MaxBytes + 1> records {};
+		const auto path = i2p::fs::DataDirPath (name);
+		std::vector<char> records (limit + 1);
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (records.data (), records.size ()); });
+		auto invalid = [] { throw std::runtime_error ("Invalid local listener file"); };
 		size_t used = 0;
 #ifdef _WIN32
 		const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ,
 			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-		if (file == INVALID_HANDLE_VALUE) Invalid ();
+		if (file == INVALID_HANDLE_VALUE) invalid ();
 		auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
 		BY_HANDLE_FILE_INFORMATION info {};
 		if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
-			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow > MaxBytes)
-			Invalid ();
+			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > limit)
+			invalid ();
 		DWORD count = 0;
 		if (!ReadFile (file, records.data (), static_cast<DWORD> (records.size ()), &count, nullptr)
-			|| count != info.nFileSizeLow) Invalid ();
+			|| count != info.nFileSizeLow) invalid ();
 		used = count;
 #else
 		const int file = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-		if (file < 0) Invalid ();
+		if (file < 0) invalid ();
 		auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });
 		struct stat info {};
 		if (fstat (file, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
 			|| (info.st_uid != geteuid () && info.st_uid != 0) || (info.st_mode & 0077)
-			|| info.st_size <= 0 || info.st_size > static_cast<off_t> (MaxBytes)) Invalid ();
+			|| info.st_size <= 0 || info.st_size > static_cast<off_t> (limit)) invalid ();
 		while (used < records.size ())
 		{
 			const auto count = read (file, records.data () + used, records.size () - used);
-			if (count < 0) Invalid ();
+			if (count < 0) invalid ();
 			if (!count) break;
 			used += static_cast<size_t> (count);
 		}
-		if (used != static_cast<size_t> (info.st_size)) Invalid ();
+		if (used != static_cast<size_t> (info.st_size)) invalid ();
 #endif
-		return std::make_shared<LocalClientAuth> (service, std::string_view (records.data (), used));
+		return consume (std::string_view (records.data (), used));
+	}
+
+	std::shared_ptr<LocalClientAuth> LocalClientAuth::Load (Service service)
+	{
+		return ReadListenerFile (service == Service::SAM ? "sam.auth" : "i2cp.auth", MaxBytes,
+			[service] (std::string_view records) { return std::make_shared<LocalClientAuth> (service, records); });
+	}
+
+	std::shared_ptr<LocalClientTLS> LocalClientTLS::Load (Service service)
+	{
+		return ReadListenerFile (service == Service::SAM ? "sam.crt" : "i2cp.crt", 65536,
+			[service] (std::string_view chain)
+			{
+				return ReadListenerFile (service == Service::SAM ? "sam.key" : "i2cp.key", 16384,
+					[service, chain] (std::string_view key)
+					{ return std::make_shared<LocalClientTLS> (service, chain, key); });
+			});
+	}
+
+	LocalClientTLS::LocalClientTLS (Service service, std::string_view chain, std::string_view key)
+		: m_Service (service)
+	{
+		using Context = boost::asio::ssl::context;
+		auto * ctx = m_Context.native_handle ();
+		if (SSL_CTX_set_min_proto_version (ctx, TLS1_2_VERSION) != 1)
+			throw std::runtime_error ("Cannot require listener TLS 1.2");
+		m_Context.set_password_callback ([] (std::size_t, Context::password_purpose) { return std::string {}; });
+		boost::system::error_code ec;
+		m_Context.use_certificate_chain (boost::asio::buffer (chain.data (), chain.size ()), ec);
+		if (!ec) m_Context.use_private_key (boost::asio::buffer (key.data (), key.size ()), Context::pem, ec);
+		if (ec || SSL_CTX_check_private_key (ctx) != 1 || !ValidNow ())
+			throw std::runtime_error ("Invalid listener TLS certificate or key");
+	}
+
+	bool LocalClientTLS::ValidNow ()
+	{
+		const auto * cert = SSL_CTX_get0_certificate (m_Context.native_handle ());
+		return cert && X509_cmp_current_time (X509_get0_notBefore (cert)) < 0
+			&& X509_cmp_current_time (X509_get0_notAfter (cert)) > 0;
 	}
 
 	SAMSocket::SAMSocket (SAMBridge & owner)
@@ -125,6 +167,7 @@ namespace client
 		ResetAllDatagramReceivers ();
 		CancelControlDeadline ();
 		ReleaseControlConnection ();
+		m_Wire.CancelWrite ();
 
 		if (m_Stream)
 		{
@@ -191,6 +234,19 @@ namespace client
 
 	void SAMSocket::ReceiveHandshake ()
 	{
+		m_HandshakeDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (SAM_CONTROL_HELLO_TIMEOUT);
+		if (m_Owner.m_TLS)
+		{
+			if (!m_Owner.m_TLS->ValidNow ()) return Terminate ("Invalid TLS certificate");
+			ArmControlDeadline (SAM_CONTROL_HELLO_TIMEOUT, "TLS timeout");
+			m_Wire.Handshake (m_Socket, *m_Owner.m_TLS, [s = shared_from_this ()] (const boost::system::error_code & ec)
+				{
+					if (s->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated) return;
+					if (ec || s->m_Owner.m_Stopping.load ()) return s->Terminate ("TLS failed");
+					s->Receive ();
+				});
+			return;
+		}
 		// The HELLO line is framed from the same bounded control input as the
 		// commands that may be pipelined behind it in the same read.
 		Receive ();
@@ -200,9 +256,11 @@ namespace client
 	{
 		if (!m_Socket.is_open ()) return;
 		m_ControlDeadlineReason = reason;
-		m_ControlDeadline.expires_after (std::chrono::seconds (seconds));
-		m_ControlDeadline.async_wait (
-			std::bind (&SAMSocket::HandleControlDeadline, shared_from_this (), std::placeholders::_1));
+		if (!m_IsHandshakeDone) m_ControlDeadline.expires_at (m_HandshakeDeadline);
+		else m_ControlDeadline.expires_after (std::chrono::seconds (seconds));
+		m_ControlDeadline.async_wait ([s = shared_from_this (), generation = ++m_DeadlineGeneration]
+			(const boost::system::error_code & ec)
+			{ if (generation == s->m_DeadlineGeneration) s->HandleControlDeadline (ec); });
 	}
 
 	void SAMSocket::CancelControlDeadline ()
@@ -211,6 +269,7 @@ namespace client
 		// on the aborted error code, so a closed/reused timer cannot fire.
 		// Use non-deprecated cancel() across the supported Boost range;
 		// newer versions remove the timer's error-code overload.
+		++m_DeadlineGeneration;
 		m_ControlDeadline.cancel ();
 	}
 
@@ -698,6 +757,7 @@ namespace client
 	void SAMSocket::HandleMessage (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
 		m_IsReading = false;
+		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated || m_Owner.m_Stopping.load ()) return;
 		if (ecode)
 		{
 			LogPrint (eLogError, "SAM: Read error: ", ecode.message ());
@@ -848,7 +908,7 @@ namespace client
 		if ((type == SAMSessionType::eSAMSessionTypeDatagram || type == SAMSessionType::eSAMSessionTypeRaw)
 			&& params.Contains (SAM_PARAM_PORT))
 		{
-			if (m_Owner.RequiresAuthentication ())
+			if (m_Owner.RequiresAuthentication () || m_Owner.RequiresTLS ())
 			{
 				SendSessionI2PError ("UDP forwarding disabled");
 				return;
@@ -1305,7 +1365,7 @@ namespace client
 
 	void SAMSocket::ProcessStreamForward (std::string_view buf)
 	{
-		if (m_Owner.RequiresAuthentication ())
+		if (m_Owner.RequiresAuthentication () || m_Owner.RequiresTLS ())
 		{
 			SendStreamI2PError ("Use authenticated STREAM ACCEPT");
 			return;
@@ -1663,7 +1723,7 @@ namespace client
 			if ((type == SAMSessionType::eSAMSessionTypeDatagram || type == SAMSessionType::eSAMSessionTypeRaw)
 				&& params.Contains (SAM_PARAM_PORT))
 			{
-				if (m_Owner.RequiresAuthentication ())
+				if (m_Owner.RequiresAuthentication () || m_Owner.RequiresTLS ())
 				{
 					SendSubsessionError (id, "UDP forwarding disabled");
 					return;
@@ -1920,6 +1980,7 @@ namespace client
 
 	void SAMSocket::Receive ()
 	{
+		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated || m_Owner.m_Stopping.load ()) return;
 		if (m_SocketType == SAMSocketType::eSAMSocketTypeStream)
 		{
 			// A stream socket carries payload, not commands: the control
@@ -1935,7 +1996,7 @@ namespace client
 					bufSize = SAM_STREAM_MAX_SEND_BUFFER_SIZE - unsentSize;
 			}
 			m_IsReceiving = true;
-			m_Socket.async_read_some (boost::asio::buffer (m_Buffer, bufSize),
+			m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_Buffer, bufSize),
 				std::bind (
 					&SAMSocket::HandleReceived, shared_from_this (), std::placeholders::_1, std::placeholders::_2));
 		}
@@ -1965,7 +2026,7 @@ namespace client
 				CancelControlDeadline ();
 			m_IsReading = true;
 			m_ControlReadOffset = m_InputSize;
-			m_Socket.async_read_some (boost::asio::buffer (m_InputBuffer + m_ControlReadOffset, capacity),
+			m_Wire.ReadSome (m_Socket, boost::asio::buffer (m_InputBuffer + m_ControlReadOffset, capacity),
 				std::bind (
 					&SAMSocket::HandleMessage, shared_from_this (), std::placeholders::_1, std::placeholders::_2));
 		}
@@ -2048,6 +2109,7 @@ namespace client
 	{
 		if (!buff || !len) return;
 		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated) return;
+		if (m_WriteQueue.size () >= 128) return Terminate ("SAM: write queue full");
 		m_WriteQueue.push_back (OutputBuffer { std::move (buff), len, std::move (onSent) });
 		if (!m_IsWriting) StartNextI2PWrite ();
 	}
@@ -2062,11 +2124,13 @@ namespace client
 		}
 		OutputBuffer buffer = m_WriteQueue.front ();
 		m_IsWriting = true;
-		boost::asio::async_write (m_Socket, boost::asio::buffer (buffer.data.get (), buffer.length),
-			boost::asio::transfer_all (),
+		m_Wire.ArmWrite (m_Socket, [weak = weak_from_this ()]
+			{ if (auto s = weak.lock ()) s->Terminate ("SAM: write timeout"); });
+		m_Wire.Write (m_Socket, boost::asio::buffer (buffer.data.get (), buffer.length),
 			[s = shared_from_this (), buffer] (const boost::system::error_code & ec, std::size_t bytes_transferred)
 			{
 				(void)buffer; // keep the bytes alive until the completion handler runs
+				s->m_Wire.CancelWrite ();
 				s->HandleI2PWriteCompleted (ec, bytes_transferred);
 			});
 	}
@@ -2745,20 +2809,22 @@ namespace client
 	}
 
 	static boost::asio::ip::tcp::endpoint SAMListener (const std::string & address, uint16_t port,
-		const std::shared_ptr<LocalClientAuth> & auth)
+		const std::shared_ptr<LocalClientAuth> & auth, const std::shared_ptr<LocalClientTLS> & tls)
 	{
 		const auto ip = boost::asio::ip::make_address (address);
-		if (auth && (!ip.is_loopback () || auth->GetService () != LocalClientAuth::Service::SAM))
-			throw std::invalid_argument ("SAM authentication requires a loopback listener and SAM policy");
+		if ((!ip.is_loopback () && (!auth || !tls)) || (auth && auth->GetService () != LocalClientAuth::Service::SAM)
+			|| (tls && tls->GetService () != LocalClientAuth::Service::SAM))
+			throw std::invalid_argument ("External SAM requires SAM authentication and TLS");
 		return { ip, port };
 	}
 
 	SAMBridge::SAMBridge (const std::string & address, uint16_t portTCP, uint16_t portUDP, bool singleThread,
-		std::shared_ptr<LocalClientAuth> auth)
+		std::shared_ptr<LocalClientAuth> auth, std::shared_ptr<LocalClientTLS> tls)
 		: RunnableService ("SAM")
 		, m_Auth (std::move (auth))
+		, m_TLS (std::move (tls))
 		, m_IsSingleThread (singleThread)
-		, m_Acceptor (GetIOService (), SAMListener (address, portTCP, m_Auth))
+		, m_Acceptor (GetIOService (), SAMListener (address, portTCP, m_Auth, m_TLS))
 		, m_DatagramEndpoint (
 			  boost::asio::ip::make_address (address), (!portUDP) ? (portTCP ? (uint16_t)(portTCP - 1) : 0) : portUDP)
 		, m_DatagramSocket (GetIOService ())
@@ -2775,7 +2841,7 @@ namespace client
 			{ "RedDSA_SHA512_Ed25519", i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519 },
 		}
 	{
-		if (!m_Auth)
+		if (!m_Auth && !m_TLS)
 		{
 			m_DatagramSocket.open (m_DatagramEndpoint.protocol ());
 			m_DatagramSocket.bind (m_DatagramEndpoint);
@@ -2789,6 +2855,7 @@ namespace client
 
 	void SAMBridge::Start ()
 	{
+		if (m_Stopping.load ()) throw std::logic_error ("Stopped SAM bridge cannot restart");
 		boost::asio::post (GetIOService (),
 			[this] ()
 			{
@@ -2796,17 +2863,26 @@ namespace client
 				m_ServiceThreadID = std::this_thread::get_id ();
 			});
 		Accept ();
-		if (!m_Auth) ReceiveDatagram ();
+		if (!m_Auth && !m_TLS) ReceiveDatagram ();
 		StartIOService ();
 	}
 
 	void SAMBridge::CloseSessions ()
 	{
+		boost::system::error_code ec;
+		m_Acceptor.close (ec);
+		m_DatagramSocket.close (ec);
+		decltype (m_OpenSockets) sockets;
+		{
+			std::lock_guard lock (m_OpenSocketsMutex);
+			sockets.swap (m_OpenSockets);
+		}
 		decltype (m_Sessions) sessions;
 		{
 			std::unique_lock<std::mutex> l (m_SessionsMutex);
 			m_Sessions.swap (sessions);
 		}
+		for (const auto & socket : sockets) socket->TerminateClose ();
 		for (auto & it : sessions)
 		{
 			// Close() alone never releases the Acquire() taken by CreateSession;
@@ -2819,14 +2895,7 @@ namespace client
 
 	void SAMBridge::Stop ()
 	{
-		try
-		{
-			m_Acceptor.cancel ();
-		}
-		catch (const std::exception & ex)
-		{
-			LogPrint (eLogError, "SAM: Runtime exception: ", ex.what ());
-		}
+		m_Stopping.store (true);
 
 		// Sockets and sessions are owned by the SAM service. Close them
 		// there, then join from this thread. A bridge that never started has
@@ -2844,6 +2913,7 @@ namespace client
 			if (future.wait_for (std::chrono::seconds (STOP_DESTINATIONS_TIMEOUT)) != std::future_status::ready)
 			{
 				LogPrint (eLogError, "SAM: Service didn't close sessions in time");
+				StopIOService ();
 				CloseSessions ();
 			}
 		}
@@ -2855,6 +2925,7 @@ namespace client
 
 	void SAMBridge::Accept ()
 	{
+		if (m_Stopping.load ()) return;
 		auto newSocket = std::make_shared<SAMSocket> (*this);
 		m_Acceptor.async_accept (
 			newSocket->GetSocket (), std::bind (&SAMBridge::HandleAccept, this, std::placeholders::_1, newSocket));
@@ -2884,6 +2955,7 @@ namespace client
 
 	void SAMBridge::HandleAccept (const boost::system::error_code & ecode, std::shared_ptr<SAMSocket> socket)
 	{
+		if (m_Stopping.load ()) return;
 		if (!ecode)
 		{
 			boost::system::error_code ec;
@@ -2905,8 +2977,16 @@ namespace client
 				{
 					socket->MarkControlConnectionCounted (m_ControlConnections);
 					LogPrint (eLogDebug, "SAM: New connection from ", ep);
-					AddSocket (socket);
-					socket->ReceiveHandshake ();
+					try
+					{
+						AddSocket (socket);
+						socket->ReceiveHandshake ();
+					}
+					catch (const std::exception &)
+					{
+						socket->TerminateClose ();
+						LogPrint (eLogError, "SAM: Connection initialization failed");
+					}
 				}
 			}
 			else
@@ -3071,7 +3151,7 @@ namespace client
 	void SAMBridge::SendTo (
 		const std::vector<boost::asio::const_buffer> & bufs, const boost::asio::ip::udp::endpoint & ep)
 	{
-		if (m_Auth) return;
+		if (m_Auth || m_TLS) return;
 		size_t total = 0;
 		for (const auto & buf : bufs) total += buf.size ();
 		if (!total) return;
@@ -3100,7 +3180,7 @@ namespace client
 
 	void SAMBridge::StartNextDatagramSend ()
 	{
-		if (m_IsSendingDatagram || m_DatagramSendQueue.empty ()) return;
+		if (m_Stopping.load () || m_IsSendingDatagram || m_DatagramSendQueue.empty ()) return;
 		m_IsSendingDatagram = true;
 		auto data = m_DatagramSendQueue.front ().data;
 		auto ep = m_DatagramSendQueue.front ().endpoint;
@@ -3126,6 +3206,7 @@ namespace client
 
 	void SAMBridge::ReceiveDatagram ()
 	{
+		if (m_Stopping.load ()) return;
 		m_DatagramSocket.async_receive_from (
 			boost::asio::buffer (m_DatagramReceiveBuffer, i2p::datagram::MAX_DATAGRAM_SIZE), m_SenderEndpoint,
 			std::bind (&SAMBridge::HandleReceivedDatagram, this, std::placeholders::_1, std::placeholders::_2));

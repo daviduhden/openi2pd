@@ -24,6 +24,10 @@
 
 #include <boost/asio.hpp>
 #include <openssl/sha.h>
+#include <openssl/pem.h>
+#include <openssl/rsa.h>
+#include <openssl/x509v3.h>
+#include "I2CP.h"
 
 #include "SAM.h"
 #include "ClientContext.h"
@@ -59,6 +63,120 @@ std::string Verifier (const std::string & prefix, const std::string & token)
 		record += hex[ch & 15];
 	}
 	return record + "\n";
+}
+
+void TestListenerTLS ()
+{
+	using namespace boost::asio;
+	using Service = LocalClientAuth::Service;
+	auto rejected = [] (auto create)
+	{
+		try { create (); }
+		catch (const std::invalid_argument &) { return true; }
+		return false;
+	};
+	assert (rejected ([] { SAMBridge bridge ("0.0.0.0", 0, 0, true); }));
+	assert (rejected ([] { I2CPServer server ("0.0.0.0", 0, true); }));
+
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> generator (
+		EVP_PKEY_CTX_new_id (EVP_PKEY_RSA, nullptr), EVP_PKEY_CTX_free);
+	assert (generator && EVP_PKEY_keygen_init (generator.get ()) > 0);
+	assert (EVP_PKEY_CTX_set_rsa_keygen_bits (generator.get (), 2048) > 0);
+	EVP_PKEY * raw = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &raw) > 0);
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (raw, EVP_PKEY_free);
+	std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
+	assert (cert && X509_set_version (cert.get (), 2) == 1);
+	assert (ASN1_INTEGER_set (X509_get_serialNumber (cert.get ()), 1) == 1);
+	assert (X509_gmtime_adj (X509_getm_notBefore (cert.get ()), -3600));
+	assert (X509_gmtime_adj (X509_getm_notAfter (cert.get ()), 3600));
+	assert (X509_set_pubkey (cert.get (), key.get ()) == 1);
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
+	const unsigned char cn[] = "backend.example";
+	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, cn, -1, -1, 0) == 1);
+	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
+	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
+	char sans[] = "DNS:backend.example,IP:127.0.0.1,IP:::1";
+	std::unique_ptr<X509_EXTENSION, decltype (&X509_EXTENSION_free)> ext (
+		X509V3_EXT_nconf_nid (nullptr, nullptr, NID_subject_alt_name, sans), X509_EXTENSION_free);
+	assert (ext && X509_add_ext (cert.get (), ext.get (), -1) == 1);
+	assert (X509_sign (cert.get (), key.get (), EVP_sha256 ()) > 0);
+	std::unique_ptr<BIO, decltype (&BIO_free)> chain (BIO_new (BIO_s_mem ()), BIO_free);
+	std::unique_ptr<BIO, decltype (&BIO_free)> secret (BIO_new (BIO_s_mem ()), BIO_free);
+	assert (chain && PEM_write_bio_X509 (chain.get (), cert.get ()) == 1);
+	assert (secret && PEM_write_bio_PrivateKey (secret.get (), key.get (), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+	auto pem = [] (BIO * bio)
+	{
+		char * data = nullptr;
+		const auto length = BIO_get_mem_data (bio, &data);
+		assert (length > 0);
+		return std::string_view (data, static_cast<size_t> (length));
+	};
+	auto identity = [&] (Service service)
+	{
+		return std::make_shared<LocalClientTLS> (service, pem (chain.get ()), pem (secret.get ()));
+	};
+	bool invalid = false;
+	try { LocalClientTLS bad (Service::SAM, pem (chain.get ()), "invalid"); }
+	catch (const std::runtime_error &) { invalid = true; }
+	assert (invalid);
+
+	auto samTLS = identity (Service::SAM);
+	assert (rejected ([&] { SAMBridge bridge ("0.0.0.0", 0, 0, true, nullptr, samTLS); }));
+	assert (rejected ([&] { I2CPServer server ("127.0.0.1", 0, true, nullptr, true, samTLS); }));
+	SAMBridge bridge ("127.0.0.1", 0, 0, true, nullptr, samTLS);
+	I2CPServer server ("127.0.0.1", 0, true, nullptr, true, identity (Service::I2CP));
+	assert (server.RequiresTLS () && server.IsCertificateCurrent ());
+	assert (bridge.RequiresTLS () && bridge.IsCertificateCurrent ());
+	auto sam = bridge.GetEndpoint ();
+	bridge.Start ();
+	server.Start ();
+	ssl::context trust (ssl::context::tls_client);
+	trust.set_verify_mode (ssl::verify_peer);
+	assert (X509_STORE_add_cert (SSL_CTX_get_cert_store (trust.native_handle ()), cert.get ()) == 1);
+	auto exchange = [&] (ip::tcp::endpoint ep, std::string_view request, size_t expected)
+	{
+		io_context io;
+		ssl::stream<ip::tcp::socket> client (io, trust);
+		client.next_layer ().connect (ep);
+		std::string reply (expected, '\0');
+		bool received = false;
+		client.async_handshake (ssl::stream_base::client, [&] (auto ec)
+		{
+			assert (!ec);
+			async_write (client, buffer (request.data (), request.size ()), [&] (auto sent, size_t)
+			{
+				assert (!sent);
+				async_read (client, buffer (reply), [&] (auto readError, size_t size)
+				{
+					assert (!readError && size == expected);
+					received = true;
+				});
+			});
+		});
+		io.run_for (std::chrono::seconds (10));
+		assert (received);
+		return reply;
+	};
+	constexpr std::string_view ok = "HELLO REPLY RESULT=OK";
+	assert (exchange (sam, "HELLO VERSION\n", ok.size ()) == ok);
+	const std::array<char, 6> getDate { I2CP_PROTOCOL_BYTE, 0, 0, 0, 0, I2CP_GET_DATE_MESSAGE };
+	assert (exchange (server.GetEndpoint (), { getDate.data (), getDate.size () }, 5)[4] == I2CP_SET_DATE_MESSAGE);
+	server.Stop ();
+	auto idle = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (bridge.GetControlConnectionCount () && std::chrono::steady_clock::now () < idle)
+		std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	assert (!bridge.GetControlConnectionCount ());
+	io_context io;
+	ip::tcp::socket partial (io);
+	partial.connect (sam);
+	write (partial, buffer ("\x16", 1));
+	auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (!bridge.GetControlConnectionCount () && std::chrono::steady_clock::now () < deadline)
+		std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	assert (bridge.GetControlConnectionCount ());
+	bridge.Stop ();
+	assert (!bridge.GetControlConnectionCount ());
 }
 
 void TestSAMAuth ()
@@ -126,6 +244,7 @@ int main ()
 	i2p::config::Init ();
 	if (!i2p::crypto::InitCrypto (false)) return 1;
 	auto cryptoCleanup = i2p::modern::ScopeExit ([] { i2p::crypto::TerminateCrypto (); });
+	TestListenerTLS ();
 	TestSAMAuth ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer

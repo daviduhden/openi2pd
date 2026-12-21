@@ -33,6 +33,7 @@
 #include "Streaming.h"
 #include "CryptoKey.h"
 #include "LocalClientAuth.h"
+#include "LocalClientTLS.h"
 
 namespace i2p
 {
@@ -558,6 +559,7 @@ namespace client
 		std::shared_ptr<I2CPServerLifetime> m_OwnerAuthority;
 		I2CPServer & m_Owner;
 		std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
+		LocalClientStream m_Wire;
 		uint8_t m_Header[I2CP_HEADER_SIZE], m_Payload[I2CP_MAX_MESSAGE_LENGTH];
 		size_t m_PayloadLen;
 
@@ -609,6 +611,8 @@ namespace client
 		// The first fully handled message ends the handshake; afterwards an
 		// idle connection is legal and header waits are not timed out.
 		bool m_HandshakeComplete = false;
+		std::chrono::steady_clock::time_point m_HandshakeDeadline {};
+		uint64_t m_ReadGeneration = 0;
 		boost::asio::steady_timer m_ReadTimer;
 		// Set when a terminal reply must reach the client before the socket
 		// closes (DESTROY SESSION). Only the service thread sets it.
@@ -634,7 +638,10 @@ namespace client
 	{
 	public:
 		I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread,
-			std::shared_ptr<LocalClientAuth> auth = nullptr, bool strict = true);
+			std::shared_ptr<LocalClientAuth> auth = nullptr, bool strict = true,
+			std::shared_ptr<LocalClientTLS> tls = nullptr);
+		bool RequiresTLS () const { return static_cast<bool> (m_TLS); }
+		bool IsCertificateCurrent () const { return m_TLS && m_TLS->ValidNow (); }
 		bool RequiresAuthentication () const { return static_cast<bool> (m_Auth); }
 		bool IsAuthenticationStrict () const { return m_Auth && m_StrictAuth; }
 		uint64_t GetAuthenticationFailures () const { return m_Auth ? m_Auth->Failures () : 0; }
@@ -694,6 +701,7 @@ namespace client
 		bool m_IsSingleThread;
 		const std::shared_ptr<LocalClientAuth> m_Auth;
 		const bool m_StrictAuth;
+		const std::shared_ptr<LocalClientTLS> m_TLS;
 		I2CPMessageHandler m_MessagesHandlers[256];
 		mutable std::mutex m_SessionsMutex;
 		std::map<uint16_t, std::shared_ptr<I2CPSession>> m_Sessions;

@@ -344,6 +344,13 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- Review SAM and I2CP TLS from endpoint selection to the last write.
+  A non-loopback bind requires both service-matched TLS and tokens.
+  Keep TLS off the UDP/forwarding paths by disabling those paths.
+  The TCP slot is charged before the handshake. Carry one absolute
+  deadline into HELLO or the first I2CP frame and invalidate stale
+  timer callbacks. Include a stalled TLS handshake during shutdown
+  and check both protocols through `test-sam-stream-lifecycle`.
 - Gate I2CP before dispatch. Strict mode accepts only GetDate first.
   Compatible CREATE authenticates the token before expensive work but
   publishes the principal only after verifying the original signed

@@ -222,7 +222,8 @@ sam.address                            | The address to listen on (SAM bridge)
 sam.port                               | Port of SAM bridge. Usually 7656. SAM is off if not specified
 sam.portudp                            | PortUDP of SAM bridge. Usually 7655.
 sam.singlethread                       | If false every SAM session runs in own thread. (default: true)
-sam.auth                               | Require a per-application token on loopback TCP. Defaults to false.
+sam.auth                               | Require a per-application token on TCP. Defaults to false.
+sam.tls                                | Require TLS on the SAM listener. Defaults to false.
 
 With `sam.auth=true`, each socket must send `USER` and `PASSWORD` in
 `HELLO VERSION`. Use the account name and its 64 lowercase hexadecimal
@@ -260,6 +261,27 @@ After 16 failed verifications in a one-minute window the listener
 refuses further attempts until that window ends. This shared limit
 also affects legitimate applications.
 
+#### Listener TLS
+
+Keep SAM and I2CP bound to loopback by default. **Migration:** an
+existing non-loopback listener (including a wildcard bind) must move
+to loopback or enable both `auth` and `tls` in its service section
+before upgrading. Use firewall rules to restrict access. TLS starts
+immediately on TCP, requires TLS 1.2 or newer and never falls back to
+plaintext. With either option enabled, SAM disables UDP and STREAM
+FORWARD. Use STREAM ACCEPT and TCP-framed datagrams instead.
+
+Install a dedicated PEM certificate chain (leaf first, up to 64 KiB)
+and matching unencrypted PEM key (up to 16 KiB) in the private router
+data directory. Use `sam.crt` and `sam.key` for SAM, `i2cp.crt` and
+`i2cp.key` for I2CP. Use distinct keys unrelated to I2P identities.
+Use regular files with no links, owned by the daemon with mode 0600
+or an equivalent private Windows ACL. Restart to rotate credentials.
+The daemon checks the leaf validity period at startup and when
+accepting new connections. Clients must verify the server's trust
+chain and configured host or IP. Use the independent application
+tokens above for client authentication.
+
 ### BOB interface
 
 Option                                 | Description
@@ -274,7 +296,8 @@ bob.allowgetkeys                       | Allow the BOB `getkeys` command to retu
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 i2cp.enabled                           | If I2CP is enabled. (default: false; enable explicitly)
-i2cp.auth                              | Require application tokens from `i2cp.auth` on loopback TCP. Defaults to false.
+i2cp.auth                              | Require application tokens from `i2cp.auth` on TCP. Defaults to false.
+i2cp.tls                               | Require [listener TLS](#listener-tls). Defaults to false.
 i2cp.authstrict                        | Authenticate with GetDate before CREATE. Defaults to true.
 i2cp.address                           | The address to listen on or an abstract address for Android LocalSocket
 i2cp.port                              | Port of I2CP server. Usually 7654. Ignored for Andorid

@@ -83,11 +83,14 @@ namespace client
 			i2p::config::GetOption ("sam.singlethread", singleThread);
 			bool requireAuth = false;
 			i2p::config::GetOption ("sam.auth", requireAuth);
+			bool requireTLS = false;
+			i2p::config::GetOption ("sam.tls", requireTLS);
 			LogPrint (eLogInfo, "Clients: Starting SAM bridge at ", samAddr, ":", samPortTCP);
 			try
 			{
 				auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::SAM) : nullptr;
-				m_SamBridge = std::make_unique<SAMBridge> (samAddr, samPortTCP, samPortUDP, singleThread, policy);
+				auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::SAM) : nullptr;
+				m_SamBridge = std::make_unique<SAMBridge> (samAddr, samPortTCP, samPortUDP, singleThread, policy, tls);
 				m_SamBridge->Start ();
 			}
 			catch (std::exception & e)
@@ -133,12 +136,15 @@ namespace client
 			i2p::config::GetOption ("i2cp.singlethread", singleThread);
 			bool requireAuth = false, strict = true;
 			i2p::config::GetOption ("i2cp.auth", requireAuth);
+			bool requireTLS = false;
+			i2p::config::GetOption ("i2cp.tls", requireTLS);
 			i2p::config::GetOption ("i2cp.authstrict", strict);
 			LogPrint (eLogInfo, "Clients: Starting I2CP at ", i2cpAddr, ":", i2cpPort);
 			try
 			{
 				auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::I2CP) : nullptr;
-				m_I2CPServer = std::make_unique<I2CPServer> (i2cpAddr, i2cpPort, singleThread, policy, strict);
+				auto tls = requireTLS ? LocalClientTLS::Load (LocalClientTLS::Service::I2CP) : nullptr;
+				m_I2CPServer = std::make_unique<I2CPServer> (i2cpAddr, i2cpPort, singleThread, policy, strict, tls);
 				m_I2CPServer->Start ();
 			}
 			catch (std::exception & e)

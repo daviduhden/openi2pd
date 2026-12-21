@@ -19,6 +19,7 @@
 
 #include <inttypes.h>
 #include <charconv>
+#include <chrono>
 #include <concepts>
 #include <string>
 #include <string_view>
@@ -44,6 +45,7 @@
 #include "Destination.h"
 #include "Expected.h"
 #include "LocalClientAuth.h"
+#include "LocalClientTLS.h"
 
 namespace i2p
 {
@@ -862,11 +864,14 @@ namespace client
 		SAMBridge & m_Owner;
 		std::atomic<LocalClientAuth::Principal> m_Principal { 0 };
 		Socket_t m_Socket;
+		LocalClientStream m_Wire;
 		boost::asio::steady_timer m_Timer;
 		// Separate timer for the HELLO/inter-command deadline: m_Timer is
 		// used by the connect poll, the readiness check and the stream
 		// lifecycle, and must not be overwritten by a control deadline.
 		boost::asio::steady_timer m_ControlDeadline;
+		uint64_t m_DeadlineGeneration = 0;
+		std::chrono::steady_clock::time_point m_HandshakeDeadline {};
 		const char * m_ControlDeadlineReason = nullptr;
 		// Scratch buffer for replies and for the STREAM CONNECT pre-connect
 		// payload (m_BufferOffset bytes).
@@ -1167,8 +1172,10 @@ namespace client
 	{
 	public:
 		SAMBridge (const std::string & address, uint16_t portTCP, uint16_t portUDP, bool singleThread,
-			std::shared_ptr<LocalClientAuth> auth = nullptr);
+			std::shared_ptr<LocalClientAuth> auth = nullptr, std::shared_ptr<LocalClientTLS> tls = nullptr);
 		bool RequiresAuthentication () const { return static_cast<bool> (m_Auth); }
+		bool RequiresTLS () const { return static_cast<bool> (m_TLS); }
+		bool IsCertificateCurrent () const { return m_TLS && m_TLS->ValidNow (); }
 		uint64_t GetAuthenticationFailures () const { return m_Auth ? m_Auth->Failures () : 0; }
 		auto GetEndpoint () const { return m_Acceptor.local_endpoint (); }
 		~SAMBridge ();
@@ -1247,6 +1254,8 @@ namespace client
 	private:
 		friend class SAMSocket;
 		const std::shared_ptr<LocalClientAuth> m_Auth;
+		const std::shared_ptr<LocalClientTLS> m_TLS;
+		std::atomic<bool> m_Stopping { false };
 		bool m_IsSingleThread;
 		boost::asio::ip::tcp::acceptor m_Acceptor;
 		boost::asio::ip::udp::endpoint m_DatagramEndpoint, m_SenderEndpoint;
