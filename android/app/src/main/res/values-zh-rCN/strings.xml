@@ -395,6 +395,10 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_page_range">%1$d–%2$d，共 %3$d</string>
+    <string name="torrent_previous_page">上一页</string>
+    <string name="torrent_next_page">下一页</string>
+    <string name="torrent_page_stale">文件列表已更改，未修改优先级。</string>
     <string name="torrent_limits">会话限制</string>
     <string name="torrent_limits_down">下载（KiB/s）</string>
     <string name="torrent_limits_up">上传（KiB/s）</string>

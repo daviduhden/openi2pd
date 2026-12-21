@@ -126,6 +126,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- `TorrentControl.Page` validates the page bounds, continuation and
+  every absolute index. A file dialog retains that page and the
+  selected ID and hash. Do not fetch a fresh revision to retry an
+  edit after `page.stale`, since the index may have changed owner.
+
 - Keep `getTunnelServices` on the desktop protocol's `ServiceField`
   helper. Review JNI and TUI together when changing the 256-byte cap,
   UTF-8 clipping or pipe-delimited service row grammar.

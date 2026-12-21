@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Page ranges refer to the current window and whole collection.
+  Keep the three positional integers in Android's range and use the
+  whole collection size for plural selection. TUI page help must
+  distinguish list punctuation from detail brackets.
+
 - Rate prompts describe zero as unlimited only for the two KiB/s
   operands. Keep upload slots positive in every locale. Android formats
   occupancy with two positional integers while command operands always

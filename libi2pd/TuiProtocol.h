@@ -230,6 +230,8 @@ namespace tui
 		TorrentAddFile,
 		TorrentSession,
 		TorrentLimits,
+		TorrentPage,
+		TorrentFileSet,
 		TorrentDht,
 		TorrentTunnels
 	};
@@ -240,6 +242,8 @@ namespace tui
 		uint64_t after = 0; // LOGS: last sequence seen by the client
 		uint32_t limit = 0; // LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK/TORRENTS: record count
 		uint32_t tunnelIndex = 0; // TORRENT-*: index into the sorted tunnel snapshot
+		uint32_t pageOffset = 0;
+		uint64_t pageRevision = 0;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
 		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
@@ -754,6 +758,42 @@ namespace tui
 		else if (command == "TORRENT-TUNNELS")
 		{
 			request.type = RequestType::TorrentTunnels;
+		}
+		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto id = detail::ParseUnsigned (detail::NextToken (rest));
+			if (!tunnel || !id || *id > 2147483647)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page target" });
+			request.tunnelIndex = *tunnel;
+			request.torrentId = static_cast<int> (*id);
+			if (command == "TORRENT-PAGE")
+			{
+				const auto section = detail::NextToken (rest);
+				const auto offset = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto limit = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				if ((section != "list" && section != "files" && section != "peers" && section != "trackers")
+					|| (section == "list") != (*id == 0) || !offset || *offset > 2147483647
+					|| !limit || !*limit || *limit > 16 || !revision || (*offset && !*revision))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page" });
+				request.type = RequestType::TorrentPage;
+				request.argument = section;
+				request.pageOffset = static_cast<uint32_t> (*offset);
+				request.limit = static_cast<uint32_t> (*limit);
+				request.pageRevision = *revision;
+			}
+			else
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto index = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto priority = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!*id || !revision || !*revision || !index || *index >= 10000 || !priority || *priority > 2)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid file priority" });
+				request.type = RequestType::TorrentFileSet;
+				request.pageRevision = *revision;
+				request.argument = std::to_string (*index) + " " + std::to_string (*priority);
+			}
 		}
 		else if (command == "TORRENT-LIMITS")
 		{

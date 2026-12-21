@@ -406,6 +406,10 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_page_range">%1$d–%2$d of %3$d</string>
+    <string name="torrent_previous_page">Previous page</string>
+    <string name="torrent_next_page">Next page</string>
+    <string name="torrent_page_stale">The file list changed. No priority was changed.</string>
     <string name="torrent_limits">Session limits</string>
     <string name="torrent_limits_down">Download (KiB/s)</string>
     <string name="torrent_limits_up">Upload (KiB/s)</string>

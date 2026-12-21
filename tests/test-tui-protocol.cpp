@@ -58,6 +58,15 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-V1 0 0 private 101 payload"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CREATE-CANCEL 0 trailing"));
 	auto rates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS 2 0 1048576 200");
+	auto page = ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 files 992 16 841");
+	assert (page && page->type == RequestType::TorrentPage && page->pageRevision == 841
+		&& page->pageOffset == 992 && page->argument == "files");
+	auto edit = ParseRequest ("I2PDTUI/1 TORRENT-FILE-SET 2 7 841 1000 2");
+	assert (edit && edit->type == RequestType::TorrentFileSet && edit->argument == "1000 2");
+	for (const auto * invalid : { "PAGE 0 0 files 0 16 0", "PAGE 0 2 list 0 16 0", "PAGE 0 1 bogus 0 1 1",
+			 "PAGE 0 1 peers 5 1 0", "PAGE 0 1 trackers 0 17 1", "FILE-SET 0 2 0 1 2",
+			 "FILE-SET 0 2 7 10000 0", "FILE-SET 0 2 7 1 3", "FILE-SET 0 2 7 1 1 extra" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-") + invalid));
 	assert (rates && rates->type == RequestType::TorrentLimits && rates->tunnelIndex == 2);
 	assert (!rates->downloadKiB && rates->uploadKiB == 1048576 && rates->uploadSlots == 200);
 	for (const auto * bad : { "0 1 1", "0 1 -1 1", "0 +1 0 2", "0 0 0 0", "0 0 0 201",

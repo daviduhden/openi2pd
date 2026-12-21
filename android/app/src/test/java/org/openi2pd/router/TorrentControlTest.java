@@ -19,6 +19,23 @@ import org.junit.Test;
 
 public class TorrentControlTest {
     @Test
+    public void filePageUsesAbsoluteIndexAndCapturedRevision() {
+        var files = TorrentControl.Section.FILES;
+        assertEquals("TORRENT-PAGE 1 7 files 1000 16 42", files.query(1, "7", 1000, 42));
+        var fields = new java.util.HashMap<>(java.util.Map.of("page.total", "1001", "page.offset",
+                "1000", "page.count", "1", "page.next", "0", "page.revision", "42",
+                "file.0.index", "1000"));
+        var page = TorrentControl.Page.read(files, fields);
+        assertEquals("TORRENT-FILE-SET 1 7 42 1000 2", page.setPriority(1, "7", 0, 2));
+        assertThrows(IllegalArgumentException.class, () -> page.setPriority(1, "7", 1, 1));
+        assertThrows(IllegalArgumentException.class, () -> files.query(1, "7", 1000, 0));
+        fields.put("file.0.index", "0");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.Page.read(files, fields));
+        fields.put("page.offset", "2147483647");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.Page.read(files, fields));
+    }
+
+    @Test
     public void sessionLimitsRequireBoundedDecimalFields() {
         var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",

@@ -1028,6 +1028,43 @@ const std::string & MapValue (const std::map<std::string, std::string> & fields,
 	return it == fields.end () ? empty : it->second;
 }
 
+/// One service-owned page. Rendered sorting and filtering are local
+/// to it. Only the daemon can advance the absolute index.
+struct TorrentPageCursor
+{
+	uint64_t offset = 0, count = 0, total = 0, revision = 0, next = 0;
+
+	void Read (const std::map<std::string, std::string> & fields)
+	{
+		offset = ToU64 (MapValue (fields, "page.offset"));
+		count = ToU64 (MapValue (fields, "page.count"));
+		total = ToU64 (MapValue (fields, "page.total"));
+		revision = ToU64 (MapValue (fields, "page.revision"));
+		next = ToU64 (MapValue (fields, "page.next"));
+	}
+
+	bool Move (bool forward)
+	{
+		if (!revision || !(forward ? next : offset)) return false;
+		offset = forward ? next : (offset > 16 ? offset - 16 : 0);
+		next = 0;
+		count = 0;
+		return true;
+	}
+
+	std::string Request (int tunnel, int id, std::string_view section) const
+	{
+		return "TORRENT-PAGE " + std::to_string (tunnel) + " " + std::to_string (id) + " "
+			+ std::string (section) + " " + std::to_string (offset) + " 16 " + std::to_string (revision);
+	}
+
+	std::string Range () const
+	{
+		return std::to_string (offset + (count ? 1 : 0)) + "-" + std::to_string (offset + count) + "/"
+			+ std::to_string (total);
+	}
+};
+
 bool SplitIndexedKey (std::string_view key, std::string_view prefix, long & index, std::string_view & field)
 {
 	if (!key.starts_with (prefix)) return false;
@@ -1191,10 +1228,12 @@ TorrentDetail BuildTorrentDetail (const std::map<std::string, std::string> & fie
 			{
 				if (files.size () >= 500) continue;
 				it = files.emplace (index, TorrentFileRow { }).first;
+				it->second.index = index;
 			}
 			auto & file = it->second;
-			file.index = index;
-			if (field == "name")
+			if (field == "index")
+				file.index = ToInt (value);
+			else if (field == "name")
 				file.name = BoundUtf8 (value, 2048);
 			else if (field == "length")
 				file.length = ToU64 (value);
@@ -1725,6 +1764,8 @@ private:
 	TorrentDetail m_TorrentDetail;
 	TorrentDetailTab m_TorrentDetailTab = TorrentDetailTab::General;
 	int m_TorrentDetailScroll = 0;
+	TorrentPageCursor m_ListPage, m_DetailPage;
+	uint64_t m_PendingFileRevision = 0;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
 	// but emits at most 16 per response, so the comments tab pages
 	// explicitly.
@@ -2018,8 +2059,7 @@ void App::RefreshTorrents (std::chrono::steady_clock::time_point now)
 	if (now >= m_NextTorrentList)
 	{
 		m_NextTorrentList = now + 2s;
-		std::string command = "TORRENTS " + std::to_string (m_TorrentTunnel) + " "
-			+ std::to_string (i2p::tui::MAX_TORRENT_RECORDS_PER_REQUEST);
+		const auto command = m_ListPage.Request (m_TorrentTunnel, 0, "list");
 		if (Request (command, payload)) ParseTorrents (payload);
 		return;
 	}
@@ -2043,6 +2083,13 @@ void App::RefreshTorrents (std::chrono::steady_clock::time_point now)
 		int id = selected ? selected->id : m_TorrentDetail.info.id;
 		if (id < 0) return;
 		m_NextTorrentDetail = now + 2s;
+		if (m_TorrentDetailTab != TorrentDetailTab::General && m_TorrentDetailTab != TorrentDetailTab::Comments)
+		{
+			const auto section = m_TorrentDetailTab == TorrentDetailTab::Files ? "files"
+				: m_TorrentDetailTab == TorrentDetailTab::Peers ? "peers" : "trackers";
+			if (Request (m_DetailPage.Request (m_TorrentTunnel, id, section), payload)) ParseTorrentDetail (payload);
+			return;
+		}
 		std::string command = "TORRENT-DETAIL " + std::to_string (m_TorrentTunnel) + " " + std::to_string (id);
 		// The daemon emits at most one bounded comment page per response, so
 		// the request carries the page explicitly. Offset 0 with the default
@@ -2488,6 +2535,13 @@ void App::ParseTorrents (const std::string & payload)
 	if (preferred < 0 && m_TorrentDetails) preferred = m_TorrentDetail.info.id;
 
 	auto fields = ParseFieldMap (payload);
+	m_ListPage.Read (fields);
+	if (MapValue (fields, "page.stale") == "1")
+	{
+		LeaveTorrentDetails ();
+		preferred = -1;
+		SetStatus ("Collection changed, showing first page", false);
+	}
 	m_Torrents = BuildTorrentRows (fields);
 	m_TorrentsLoaded = true;
 	RebuildTorrentView (preferred);
@@ -2557,7 +2611,23 @@ void App::ParseTorrentDetail (const std::string & payload)
 	int fallbackId = CurrentSelectedId ();
 	if (fallbackId < 0) fallbackId = m_TorrentDetail.info.id;
 	const int previousId = m_TorrentDetail.info.id;
-	m_TorrentDetail = BuildTorrentDetail (ParseFieldMap (payload), fallbackId);
+	const auto response = ParseFieldMap (payload);
+	const auto * selected = SelectedTorrent ();
+	if (!selected || selected->id != ToInt (MapValue (response, "detail.id"))
+		|| selected->hash != MapValue (response, "detail.hash"))
+	{
+		LeaveTorrentDetails ();
+		m_NextTorrentList = std::chrono::steady_clock::now ();
+		SetStatus ("selected torrent is no longer present", true);
+		return;
+	}
+	m_DetailPage.Read (response);
+	if (MapValue (response, "page.stale") == "1")
+	{
+		m_TorrentDetailScroll = 0;
+		SetStatus ("Collection changed, showing first page", false);
+	}
+	m_TorrentDetail = BuildTorrentDetail (response, fallbackId);
 	m_TorrentDetailScroll = std::max (0, m_TorrentDetailScroll);
 	if (m_TorrentDetail.info.id != previousId) m_TorrentCommentOffset = 0;
 
@@ -2596,6 +2666,12 @@ bool App::ParseCommandResult (const std::string & payload)
 	// untranslated; the caller maps them to localized status text.
 	m_LastAdminOutcome = ToLowerAscii (MapValue (fields, "outcome"));
 	bool error = result == "error";
+	if (error && MapValue (fields, "page.stale") == "1")
+	{
+		m_DetailPage = { };
+		SetStatus ("File list changed, edit cancelled", true);
+		return false;
+	}
 	if (message.empty ())
 		message = error ? i2p::i18n::tr ("daemon rejected the command") : i2p::i18n::tr ("command accepted");
 	SetStatus (message, error);
@@ -2847,6 +2923,8 @@ void App::ScheduleTorrentRefresh (bool includeTunnels)
 
 void App::ResetTorrentAuxState ()
 {
+	m_ListPage = m_DetailPage = { };
+	m_PendingFileRevision = 0;
 	// Session and DHT counters belong to one tunnel (and one daemon
 	// instance). Never keep showing the previous values while the new
 	// snapshot is pending or if it fails.
@@ -3001,6 +3079,7 @@ void App::EnterTorrentDetails ()
 	m_TorrentDetail.info = *torrent;
 	m_TorrentDetail.loaded = false;
 	m_TorrentDetailTab = TorrentDetailTab::General;
+	m_DetailPage = { };
 	m_TorrentDetailScroll = 0;
 	m_TorrentCommentOffset = 0;
 	m_NextTorrentDetail = std::chrono::steady_clock::now ();
@@ -3600,7 +3679,12 @@ void App::CommitPrompt ()
 			auto split = value.find (' ');
 			valid = valid && split != std::string::npos && digits (value.substr (0, split))
 				&& split + 2 == value.size () && value.back () >= '0' && value.back () <= '2';
-			command = "TORRENT-FILE-PRIORITY ";
+			const auto index = ToU64 (value.substr (0, split), 10000);
+			valid = valid && m_PendingFileRevision && m_PendingFileRevision == m_DetailPage.revision
+				&& index >= m_DetailPage.offset && index - m_DetailPage.offset < m_DetailPage.count;
+			command = "TORRENT-FILE-SET ";
+			value = std::to_string (m_PendingFileRevision) + " " + value;
+			m_PendingFileRevision = 0;
 		}
 		else if (kind == PromptKind::CommentsToggle)
 		{
@@ -4130,6 +4214,7 @@ void App::DrawTorrentContext (int width)
 	else
 	{
 		auto tunnel = ActiveTunnel ();
+		if (!m_TorrentDetails && m_ListPage.total > 16) line += ", / . " + m_ListPage.Range () + " | ";
 		size_t position = 0;
 		for (size_t i = 0; i < m_TorrentTunnels.size (); ++i)
 			if (m_TorrentTunnels[i].index == m_TorrentTunnel) position = i;
@@ -4748,6 +4833,7 @@ void App::DrawHelp (int top, int height, int width)
 		"  N                       advanced creation: pieceBytes public|private trackerCount tier:URL... source",
 		"                          pieceBytes 0=auto; tracker tiers contiguous 0..99",
 		"  K                       cancel creation for the selected torrent session",
+		"  , / .                   previous / next torrent page (sort and filter per page)",
 		"  L                       edit session rates and upload slots until restart",
 		"  t / T                   add / remove tracker URL for selected torrent",
 		"  p                       pause or resume the selected torrent",
@@ -5247,6 +5333,7 @@ void App::DrawTorrentDetails (int top, int height, int width)
 	}
 	tabs += " " + std::string (i2p::i18n::tr ("(Left/Right, Tab)"));
 	if (m_TorrentDetailTab == TorrentDetailTab::Comments) tabs += " " + std::string (i2p::i18n::tr ("[ / ] page"));
+	else if (m_DetailPage.revision) tabs = "  [ / ] " + m_DetailPage.Range () + " " + tabs;
 	PutLine (row++, tabs, width);
 
 	std::vector<std::string> lines;
@@ -5471,7 +5558,15 @@ void App::HandleKey (int key)
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = torrent->hash;
 				if (key == 'f')
+				{
+					if (m_TorrentDetailTab != TorrentDetailTab::Files || !m_DetailPage.count)
+					{
+						SetStatus ("Open a file page first", true);
+						return;
+					}
+					m_PendingFileRevision = m_DetailPage.revision;
 					BeginPrompt (PromptKind::FilePriority, "file index and priority (0 skip, 1 normal, 2 high): ");
+				}
 				else if (key == 'c')
 					BeginPrompt (PromptKind::CommentsToggle, "comments ON or OFF: ");
 				else if (key == 'C')
@@ -5491,6 +5586,8 @@ void App::HandleKey (int key)
 			{
 				int tab = static_cast<int> (m_TorrentDetailTab);
 				m_TorrentDetailTab = static_cast<TorrentDetailTab> ((tab + 4) % 5);
+				m_DetailPage = { };
+				m_NextTorrentDetail = std::chrono::steady_clock::now ();
 				m_TorrentDetailScroll = 0;
 				m_Dirty = true;
 				return;
@@ -5500,6 +5597,8 @@ void App::HandleKey (int key)
 			{
 				int tab = static_cast<int> (m_TorrentDetailTab);
 				m_TorrentDetailTab = static_cast<TorrentDetailTab> ((tab + 1) % 5);
+				m_DetailPage = { };
+				m_NextTorrentDetail = std::chrono::steady_clock::now ();
 				m_TorrentDetailScroll = 0;
 				m_Dirty = true;
 				return;
@@ -5507,11 +5606,13 @@ void App::HandleKey (int key)
 			case '[':
 			case ']':
 			{
-				// Comment paging is only meaningful on the comments tab; on the
-				// other tabs the keys do nothing so they can never be mistaken
-				// for the torrent table's tunnel cycling.
-				if (m_TorrentDetailTab != TorrentDetailTab::Comments) return;
-				PageTorrentComments (key == ']' ? 1 : -1);
+				if (m_TorrentDetailTab == TorrentDetailTab::Comments)
+					PageTorrentComments (key == ']' ? 1 : -1);
+				else if (m_DetailPage.Move (key == ']'))
+				{
+					m_TorrentDetailScroll = 0;
+					m_NextTorrentDetail = std::chrono::steady_clock::now ();
+				}
 				return;
 			}
 			case terminal::KEY_UP:
@@ -5591,6 +5692,14 @@ void App::HandleKey (int key)
 				return;
 			case '[': CycleTorrentTunnel (-1); return;
 			case ']': CycleTorrentTunnel (1); return;
+			case ',':
+			case '.':
+				if (m_ListPage.Move (key == '.'))
+				{
+					m_TorrentSelection = m_TorrentScroll = 0;
+					m_NextTorrentList = std::chrono::steady_clock::now ();
+				}
+				return;
 			case 'a': BeginPrompt (PromptKind::AddMagnet, "add magnet URI: "); return;
 			case 'A': BeginPrompt (PromptKind::AddFile, "add .torrent path: "); return;
 			case 'n':

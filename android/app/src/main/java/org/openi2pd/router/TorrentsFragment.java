@@ -360,6 +360,12 @@ public final class TorrentsFragment extends Fragment {
                 status.setText("");
                 done.accept(fields);
             } catch (IllegalArgumentException error) {
+                if (error instanceof TorrentControl.UserMessageException rejected
+                        && rejected.messageRes() == R.string.torrent_page_stale) {
+                    refresh();
+                    status.setText(R.string.torrent_page_stale);
+                    return;
+                }
                 status.setText(getString(R.string.torrent_error, errorText(error)));
             }
         });
@@ -528,16 +534,33 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void refresh() {
-        request("TORRENTS " + tunnel + " 200", fields -> {
+        transfers(0, 0);
+    }
+
+    private String pageTitle(TorrentControl.Page page) {
+        return getString(R.string.torrent_page_range, page.count() == 0 ? 0 : page.offset() + 1,
+                page.offset() + page.count(), page.total());
+    }
+
+    private void transfers(int offset, long revision) {
+        request(TorrentControl.Section.LIST.query(tunnel, "0", offset, revision), fields -> {
+            var page = TorrentControl.Page.read(TorrentControl.Section.LIST, fields);
+            int count = number(fields, "torrent.count", 16);
+            if (count != page.count())
+                throw new IllegalArgumentException("Invalid list count");
             rows.removeAllViews();
-            int count = number(fields, "torrent.count", 200);
             currentTunnelName = safeTunnelName(fields.getOrDefault("torrent.tunnel.name", ""));
             setBulkEnabled(count > 0 && !busy);
             status.setText(currentTunnelName.isEmpty()
                             ? getResources().getQuantityString(
-                                      R.plurals.torrent_count, count, count)
+                                      R.plurals.torrent_count, page.total(), page.total())
                             : getResources().getQuantityString(R.plurals.torrent_session_count,
-                                      count, currentTunnelName, count));
+                                      page.total(), currentTunnelName, page.total()));
+            if (page.total() > 16)
+                status.append(" · " + pageTitle(page));
+            if (page.offset() > 0)
+                button(rows, R.string.torrent_previous_page, ignored
+                        -> transfers(Math.max(0, page.offset() - 16), page.revision()));
             for (int i = 0; i < count; ++i) {
                 TorrentRow row = TorrentRow.from(fields, "torrent." + i + ".");
                 String badge = getString(R.string.torrent_private_badge);
@@ -551,6 +574,9 @@ public final class TorrentsFragment extends Fragment {
                 button.setOnClickListener(view -> actions(row));
                 rows.addView(button);
             }
+            if (page.next() > 0)
+                button(rows, R.string.torrent_next_page,
+                        ignored -> transfers(page.next(), page.revision()));
         });
     }
 
@@ -565,7 +591,8 @@ public final class TorrentsFragment extends Fragment {
                 getString(R.string.torrent_comments), getString(R.string.torrent_priorities),
                 getString(R.string.torrent_recheck), getString(R.string.torrent_payload_action),
                 getString(R.string.torrent_meta), getString(R.string.torrent_remove_files),
-                getString(R.string.action_start), getString(R.string.action_stop)};
+                getString(R.string.action_start), getString(R.string.action_stop),
+                getString(R.string.torrent_peers)};
         dialogBuilder()
                 .setTitle(selection.name())
                 .setItems(labels,
@@ -600,9 +627,7 @@ public final class TorrentsFragment extends Fragment {
                                                                     refresh();
                                                                 }))
                                         .show();
-                            case 5 ->
-                                request("TORRENT-DETAIL " + tunnel + " " + id,
-                                        fields -> trackers(id, fields));
+                            case 5 -> detailPage(id, hash, TorrentControl.Section.TRACKERS, 0, 0);
                             case 6 -> {
                                 try {
                                     request(TorrentControl.commentPage(
@@ -614,9 +639,7 @@ public final class TorrentsFragment extends Fragment {
                                                 R.string.torrent_error, errorText(error)));
                                 }
                             }
-                            case 7 ->
-                                request("TORRENT-DETAIL " + tunnel + " " + id,
-                                        fields -> priorities(id, fields));
+                            case 7 -> detailPage(id, hash, TorrentControl.Section.FILES, 0, 0);
                             case 8 -> {
                                 try {
                                     request(TorrentControl.recheck(tunnel, id),
@@ -663,6 +686,7 @@ public final class TorrentsFragment extends Fragment {
                             // above remain the state toggle.
                             case 12 -> single(id, TorrentControl.Action.START);
                             case 13 -> single(id, TorrentControl.Action.STOP);
+                            case 14 -> detailPage(id, hash, TorrentControl.Section.PEERS, 0, 0);
                             default -> {
                             }
                             }
@@ -787,20 +811,70 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
-    private void trackers(String id, Map<String, String> fields) {
-        if ("1".equals(fields.get("detail.private"))) {
-            status.setText(R.string.torrent_private_trackers_fixed);
-            return;
-        }
+    private void detailPage(String id, String hash, TorrentControl.Section section, int offset,
+            long revision) {
+        var owner = dialogBuilder();
+        request(section.query(tunnel, id, offset, revision), fields -> {
+            if (!owner.ready())
+                return;
+            if (!id.equals(fields.get("detail.id")) || hash.isEmpty()
+                    || !hash.equalsIgnoreCase(fields.get("detail.hash"))) {
+                refresh();
+                return;
+            }
+            var page = TorrentControl.Page.read(section, fields);
+            if (page.offset() > 0)
+                owner.setNeutralButton(R.string.torrent_previous_page, (dialog, button)
+                        -> detailPage(id, hash, section, Math.max(0, page.offset() - 16),
+                                page.revision()));
+            if (page.next() > 0)
+                owner.setPositiveButton(R.string.torrent_next_page, (dialog, button)
+                        -> detailPage(id, hash, section, page.next(), page.revision()));
+            owner.setNegativeButton(R.string.action_cancel, null);
+            switch (section) {
+            case FILES -> priorities(id, fields, page, owner);
+            case TRACKERS -> trackers(id, fields, page, owner);
+            case PEERS -> {
+                StringBuilder peers = new StringBuilder();
+                for (int i = 0; i < page.count(); ++i) {
+                    String prefix = "peer." + i + ".";
+                    peers.append(fields.getOrDefault(prefix + "ident", ""))
+                            .append('\n')
+                            .append(fields.getOrDefault(prefix + "client", ""))
+                            .append(" · ")
+                            .append(UiText.peerProgress(requireContext(),
+                                    fields.getOrDefault(prefix + "progress", "0")))
+                            .append('\n');
+                }
+                owner.setTitle(getString(R.string.torrent_peers) + " · " + pageTitle(page))
+                        .setMessage(peers).show();
+            }
+            case LIST -> throw new IllegalArgumentException("Expected a torrent section");
+            }
+        });
+    }
+
+    private void trackers(String id, Map<String, String> fields, TorrentControl.Page page,
+            OwnedDialogBuilder owner) {
+        boolean fixed = "1".equals(fields.get("detail.private"));
         java.util.List<String> addresses = new java.util.ArrayList<>();
-        for (int i = 0; i < 100 && fields.containsKey("tracker." + i + ".announce"); ++i) {
+        for (int i = 0; i < page.count(); ++i) {
             addresses.add(fields.get("tracker." + i + ".announce"));
         }
-        dialogBuilder()
-                .setTitle(R.string.torrent_trackers)
+        if (!fixed)
+            addresses.add(getString(R.string.torrent_tracker_add));
+        owner.setTitle(getString(R.string.torrent_trackers) + " · " + pageTitle(page))
                 .setItems(addresses.toArray(new String[0]),
-                        (dialog, which)
-                                -> dialogBuilder()
+                        (dialog, which) -> {
+                            if (fixed) {
+                                status.setText(R.string.torrent_private_trackers_fixed);
+                                return;
+                            }
+                            if (which == page.count()) {
+                                editTracker(id, null);
+                                return;
+                            }
+                            dialogBuilder()
                                         .setMessage(addresses.get(which))
                                         .setPositiveButton(R.string.torrent_tracker_edit,
                                                 (choice, button)
@@ -819,10 +893,8 @@ public final class TorrentsFragment extends Fragment {
                                                     }
                                                 })
                                         .setNeutralButton(R.string.action_cancel, null)
-                                        .show())
-                .setPositiveButton(
-                        R.string.torrent_tracker_add, (dialog, which) -> editTracker(id, null))
-                .setNegativeButton(R.string.action_cancel, null)
+                                        .show();
+                        })
                 .show();
     }
 
@@ -1169,14 +1241,18 @@ public final class TorrentsFragment extends Fragment {
                 .show();
     }
 
-    private void priorities(String id, Map<String, String> fields) {
+    private void priorities(String id, Map<String, String> fields, TorrentControl.Page page,
+            OwnedDialogBuilder owner) {
         java.util.List<String> files = new java.util.ArrayList<>();
-        for (int i = 0; i < 1000 && fields.containsKey("file." + i + ".name"); ++i) {
-            String priority = fields.getOrDefault("file." + i + ".priority", "1");
-            files.add(fields.get("file." + i + ".name") + " · " + priorityName(priority));
+        for (int i = 0; i < page.count(); ++i) {
+            String prefix = "file." + i + ".";
+            files.add("[" + (page.offset() + i) + "] " + fields.get(prefix + "name") + " · "
+                    + priorityName(fields.get(prefix + "priority")) + "\n"
+                    + getString(R.string.torrent_file_progress,
+                            UiText.counter(requireContext(), fields.getOrDefault(prefix + "completed", "0")),
+                            UiText.counter(requireContext(), fields.getOrDefault(prefix + "length", "0"))));
         }
-        dialogBuilder()
-                .setTitle(R.string.torrent_priorities)
+        owner.setTitle(getString(R.string.torrent_priorities) + " · " + pageTitle(page))
                 .setItems(files.toArray(new String[0]),
                         (dialog, index) -> {
                             String[] options = {getString(R.string.torrent_priority_skip),
@@ -1188,8 +1264,7 @@ public final class TorrentsFragment extends Fragment {
                                     .setSingleChoiceItems(options, selected,
                                             (choice, priority) -> {
                                                 choice.dismiss();
-                                                request("TORRENT-FILE-PRIORITY " + tunnel + " " + id
-                                                                + " " + index + " " + priority,
+                                                request(page.setPriority(tunnel, id, index, priority),
                                                         result -> refresh());
                                             })
                                     .setNegativeButton(R.string.action_cancel, null)

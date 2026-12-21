@@ -842,12 +842,25 @@ namespace tui
 			return i2p::client::context.GetTorrentsTunnelsSnapshot ();
 		}
 
-		i2p::expected<i2p::torrents::TorrentsSnapshot, std::string> GetTunnelSnapshot (const TorrentsTunnelPtr & tunnel)
+		using i2p::torrents::ControlPage;
+		using i2p::torrents::PageSection;
+		i2p::expected<i2p::torrents::TorrentsSnapshot, std::string> GetTunnelSnapshot (
+			const TorrentsTunnelPtr & tunnel, ControlPage page = { PageSection::Session })
 		{
 			if (!tunnel) return i2p::unexpected ("torrent tunnel not found");
-			auto snapshot = tunnel->GetControlSnapshot (i2p::torrents::CONTROL_DEFAULT_TIMEOUT);
+			auto snapshot = tunnel->GetControlSnapshot (i2p::torrents::CONTROL_DEFAULT_TIMEOUT, page);
 			if (!snapshot) return i2p::unexpected ("torrent snapshot timed out");
 			return std::move (*snapshot);
+		}
+
+		void AppendPage (std::string & payload, const i2p::torrents::ControlSlice & page)
+		{
+			AppendField (payload, "page.total", page.total);
+			AppendField (payload, "page.offset", page.offset);
+			AppendField (payload, "page.count", page.count);
+			AppendField (payload, "page.revision", page.revision);
+			AppendField (payload, "page.stale", page.stale);
+			AppendField (payload, "page.next", page.offset + page.count < page.total ? page.offset + page.count : 0);
 		}
 
 		void AppendTorrentSummary (
@@ -883,7 +896,7 @@ namespace tui
 		}
 
 		void AppendTorrentDetail (std::string & payload, const i2p::torrents::TorrentInfo & torrent,
-			uint32_t commentOffset, uint32_t commentLimit)
+			uint32_t commentOffset, uint32_t commentLimit, size_t offset)
 		{
 			AppendTorrentSummary (payload, "detail", torrent);
 			AppendField (payload, "detail.swarmSeed", torrent.swarmSeed);
@@ -934,6 +947,7 @@ namespace tui
 			{
 				if (count++ >= MAX_TORRENT_FILE_RECORDS_PER_REQUEST) break;
 				auto prefix = "file." + std::to_string (count - 1);
+				AppendField (payload, prefix + ".index", offset + count - 1);
 				AppendField (payload, prefix + ".name", file.name);
 				AppendField (payload, prefix + ".length", file.length);
 				AppendField (payload, prefix + ".completed", file.completed);
@@ -944,6 +958,7 @@ namespace tui
 			{
 				if (count++ >= MAX_TORRENT_PEER_RECORDS_PER_REQUEST) break;
 				auto prefix = "peer." + std::to_string (count - 1);
+				AppendField (payload, prefix + ".index", offset + count - 1);
 				AppendField (payload, prefix + ".ident", peer.ident);
 				AppendField (payload, prefix + ".client", peer.client);
 				AppendField (payload, prefix + ".flags", peer.flags);
@@ -956,6 +971,7 @@ namespace tui
 			{
 				if (count++ >= MAX_TORRENT_TRACKER_RECORDS_PER_REQUEST) break;
 				auto prefix = "tracker." + std::to_string (count - 1);
+				AppendField (payload, prefix + ".index", offset + count - 1);
 				AppendField (payload, prefix + ".announce", tracker.announce);
 				AppendField (payload, prefix + ".tier", tracker.tier);
 				AppendField (payload, prefix + ".peers", tracker.peers);
@@ -983,37 +999,50 @@ namespace tui
 			return payload;
 		}
 
-		i2p::expected<std::string, std::string> BuildTorrentList (uint32_t tunnelIndex, uint32_t limit)
+		i2p::expected<std::string, std::string> BuildTorrentList (uint32_t tunnelIndex, ControlPage page)
 		{
 			auto tunnels = GetSortedTorrentsTunnels ();
 			if (tunnelIndex >= tunnels.size ()) return i2p::unexpected ("torrent tunnel not found");
-			auto snapshot = GetTunnelSnapshot (tunnels[tunnelIndex]);
+			auto snapshot = GetTunnelSnapshot (tunnels[tunnelIndex], page);
 			if (!snapshot) return i2p::unexpected (snapshot.error ());
 
 			std::string payload;
 			AppendField (payload, "torrent.tunnel.index", tunnelIndex);
 			AppendField (payload, "torrent.tunnel.name", snapshot->tunnelName);
-			size_t count = std::min<size_t> (limit, snapshot->torrents.size ());
-			count = std::min<size_t> (count, MAX_TORRENT_RECORDS_PER_REQUEST);
-			for (size_t i = 0; i < count; i++)
-				AppendTorrentSummary (payload, "torrent." + std::to_string (i), snapshot->torrents[i]);
+			size_t count = 0;
+			for (const auto & torrent : snapshot->torrents)
+			{
+				std::string row;
+				const auto prefix = "torrent." + std::to_string (count);
+				AppendField (row, prefix + ".index", snapshot->page.offset + count);
+				AppendTorrentSummary (row, prefix, torrent);
+				if (payload.size () + row.size () > MAX_RESPONSE_PAYLOAD - 512) break;
+				payload += row;
+				++count;
+			}
+			if (!count && !snapshot->torrents.empty ()) return i2p::unexpected ("torrent row too large");
+			snapshot->page.count = count;
+			AppendPage (payload, snapshot->page);
 			AppendField (payload, "torrent.count", count);
 			return payload;
 		}
 
 		i2p::expected<std::string, std::string> BuildTorrentDetail (
-			uint32_t tunnelIndex, int torrentId, uint32_t commentOffset, uint32_t commentLimit)
+			uint32_t tunnelIndex, int torrentId, uint32_t commentOffset, uint32_t commentLimit,
+			ControlPage page = { PageSection::Detail })
 		{
 			auto tunnels = GetSortedTorrentsTunnels ();
 			if (tunnelIndex >= tunnels.size ()) return i2p::unexpected ("torrent tunnel not found");
-			auto snapshot = GetTunnelSnapshot (tunnels[tunnelIndex]);
+			page.torrentId = torrentId;
+			auto snapshot = GetTunnelSnapshot (tunnels[tunnelIndex], page);
 			if (!snapshot) return i2p::unexpected (snapshot.error ());
 
 			auto it = std::find_if (snapshot->torrents.begin (), snapshot->torrents.end (),
 				[torrentId] (const auto & torrent) { return torrent.id == torrentId; });
 			if (it == snapshot->torrents.end ()) return i2p::unexpected ("torrent not found");
 			std::string payload;
-			AppendTorrentDetail (payload, *it, commentOffset, commentLimit);
+			if (page.section != PageSection::Detail) AppendPage (payload, snapshot->page);
+			AppendTorrentDetail (payload, *it, commentOffset, commentLimit, snapshot->page.offset);
 			return payload;
 		}
 
@@ -1073,6 +1102,7 @@ namespace tui
 			AppendField (payload, "result", result.success ? "ok" : "error");
 			AppendField (payload, "message", result.message);
 			AppendField (payload, "id", result.id);
+			if (result.stalePage) AppendField (payload, "page.stale", true);
 			AppendField (payload, "tunnel", tunnelIndex);
 			return payload;
 		}
@@ -1365,7 +1395,19 @@ namespace tui
 			case RequestType::Quit: return { MakeResponse (ResponseStatus::Ok, { }), true };
 #ifndef NO_TORRENTS
 			case RequestType::TorrentTunnels: return makeOk (BuildTorrentTunnelList ());
-			case RequestType::Torrents: return makeQuery (BuildTorrentList (request->tunnelIndex, request->limit));
+			case RequestType::Torrents:
+				return makeQuery (BuildTorrentList (request->tunnelIndex, { PageSection::List, 0, 0, request->limit }));
+			case RequestType::TorrentPage:
+			{
+				ControlPage page { PageSection::List, request->torrentId, request->pageOffset, request->limit,
+					request->pageRevision };
+				if (request->argument == "list") return makeQuery (BuildTorrentList (request->tunnelIndex, page));
+				if (request->argument == "files") page.section = PageSection::Files;
+				else if (request->argument == "peers") page.section = PageSection::Peers;
+				else page.section = PageSection::Trackers;
+				return makeQuery (BuildTorrentDetail (
+					request->tunnelIndex, request->torrentId, 0, request->commentLimit, page));
+			}
 			case RequestType::TorrentDetail:
 				return makeQuery (BuildTorrentDetail (
 					request->tunnelIndex, request->torrentId, request->commentOffset, request->commentLimit));
@@ -1435,6 +1477,13 @@ namespace tui
 							? i2p::torrents::TorrentCommandKind::CommentHide
 							: i2p::torrents::TorrentCommandKind::CommentUnhide,
 						request->torrentId, false, request->argument }));
+			case RequestType::TorrentFileSet:
+			{
+				i2p::torrents::TorrentCommand command {
+					i2p::torrents::TorrentCommandKind::FilePriority, request->torrentId, false, request->argument };
+				command.fileRevision = request->pageRevision;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentFilePriority:
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::FilePriority, request->torrentId, false, request->argument }));

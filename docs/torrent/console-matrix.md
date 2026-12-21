@@ -26,6 +26,7 @@ it.
 | Ratio/ETA | JS `formatETA` | rates/left | Native calculation | Implemented / validation pending |
 | Errors | `errorString` | `GetErrorStr` | Table + details/footer | Implemented / validation pending |
 | Session stats | JS `session-stats` | tunnel counters | Details/session | Implemented / validation pending |
+| Collection pages | File priority by storage index | Service-selected transfer, file, peer and tracker windows | TUI and Android previous/next, revision-checked file edit | [IPC page contract](ipc.md#collection-pages), pending CI and device tests |
 | DHT stats | JS `dht-stats` | DHT getters | Details/DHT | Implemented / validation pending |
 | Add `.torrent` | File input, base64 to RPC | `AddTorrent` | Path submitted to daemon; daemon reads bounded file | Implemented / validation pending |
 | Add magnet | Prompt, RPC | `AddMagnet` | Native dialog/line input | Implemented / validation pending |

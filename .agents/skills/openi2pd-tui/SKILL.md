@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- In `TORRENT-PAGE`, the row key is local to the reply. Display the
+  absolute `.index` and pin the file revision when opening the prompt.
+  A sorted position or a revision from a later poll cannot authorize
+  an edit. Reset cursors at tunnel and detail transitions.
+
 - Both desktop and JNI service rows use `ServiceField`. Clip the
   borrowed view before constructing a string. GCC 15 LTO reported
   overflow for the former resize-and-move path. Inspect 256-byte

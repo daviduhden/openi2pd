@@ -396,6 +396,10 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
+    <string name="torrent_page_range">%1$d–%2$d из %3$d</string>
+    <string name="torrent_previous_page">Предыдущая страница</string>
+    <string name="torrent_next_page">Следующая страница</string>
+    <string name="torrent_page_stale">Список файлов изменился. Приоритеты сохранены без изменений.</string>
     <string name="torrent_limits">Лимиты сеанса</string>
     <string name="torrent_limits_down">Приём (КиБ/с)</string>
     <string name="torrent_limits_up">Отдача (КиБ/с)</string>

@@ -18,6 +18,7 @@
 #ifndef NO_TORRENTS
 
 #include <array>
+#include <atomic>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -40,6 +41,46 @@ namespace torrents
 	inline constexpr size_t MAX_CONTROL_FILES = 1000;
 	inline constexpr size_t MAX_CONTROL_PEERS = 200;
 	inline constexpr size_t MAX_CONTROL_TRACKERS = 100;
+	inline constexpr size_t MAX_CONTROL_PAGE = 16;
+
+	/// Process-local structural identity, never a security token.
+	/// Zero starts a new read. No peer identifier is serialized here.
+	inline uint64_t NextPageRevision ()
+	{
+		static std::atomic<uint64_t> next { 1 };
+		return next.fetch_add (1, std::memory_order_relaxed);
+	}
+
+	enum class PageSection { List, Files, Peers, Trackers, Detail, Session };
+
+	struct ControlPage
+	{
+		PageSection section = PageSection::List;
+		int torrentId = 0;
+		size_t offset = 0, limit = MAX_CONTROL_TORRENTS;
+		uint64_t revision = 0;
+	};
+
+	/// A stale read returns the first page of the new collection.
+	/// The caller must discard previous rows before displaying it.
+	struct ControlSlice
+	{
+		size_t total = 0, offset = 0, count = 0;
+		uint64_t revision = 0;
+		bool stale = false;
+
+		static ControlSlice Read (const ControlPage & page, size_t total, uint64_t revision)
+		{
+			const bool stale = (page.revision && page.revision != revision) || (page.offset && !page.revision)
+				|| (page.offset && page.offset >= total);
+			const size_t offset = stale ? 0 : page.offset;
+			const size_t cap = page.section == PageSection::List ? MAX_CONTROL_TORRENTS : MAX_CONTROL_PAGE;
+			const size_t limit = page.limit && page.limit <= cap ? page.limit : cap;
+			return { total, offset, total - offset < limit ? total - offset : limit, revision, stale };
+		}
+
+		bool Includes (size_t index) const { return index >= offset && index - offset < count; }
+	};
 	inline constexpr size_t MAX_CONTROL_FILE_BYTES = 32 * 1024 * 1024;
 	inline constexpr size_t MAX_CONTROL_ARGUMENT = 2048;
 	// One TORRENT-DETAIL response emits at most this many comment records.
@@ -210,6 +251,7 @@ namespace torrents
 	/// torrent is mutated or removed.
 	struct TorrentsSnapshot
 	{
+		ControlSlice page;
 		std::string tunnelName;
 		std::vector<TorrentInfo> torrents;
 		TorrentSessionInfo session;
@@ -275,6 +317,7 @@ namespace torrents
 		}
 
 		TorrentCommandKind kind;
+		uint64_t fileRevision = 0;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		int torrentId = 0;
 		bool deleteFiles = false;
@@ -292,6 +335,7 @@ namespace torrents
 		bool success;
 		std::string message;
 		int id;
+		bool stalePage = false;
 	};
 
 	// True only for a well-formed I2P host name ending in ".i2p". The

@@ -42,6 +42,7 @@
 #include <mutex>
 #include "util.h"
 #include "TorrentsComments.h"
+#include "TorrentsControl.h"
 #include "TorrentPayloadStorage.h"
 #include "Streaming.h"
 #include "I2PService.h"
@@ -1100,6 +1101,12 @@ namespace torrents
 	/// infohash stays reserved until cleanup ends.
 	class Torrent final
 	{
+		friend class TorrentsTunnel;
+		uint64_t m_FileRevision = NextPageRevision ();
+		uint64_t m_TrackerRevision = NextPageRevision ();
+		uint64_t m_PeerRevision = NextPageRevision ();
+		std::vector<uint64_t> m_PeerOrder;
+		size_t m_PageFileCount = 0;
 		using TrackerStats = std::tuple<std::unordered_set<i2p::data::IdentHash>, int, uint64_t, int, int, uint64_t,
 			std::string, int, int>;
 		// (peers, interval, next tracker request time in monotonic
@@ -1821,6 +1828,7 @@ namespace torrents
 	private:
 		friend class Torrent;
 		friend class TorrentsTunnel;
+		const uint64_t m_ControlInstance = NextPageRevision ();
 		/// Owner-only slot grant/revocation. Choke precedes queued/Fast
 		/// rejections; submitted wire frames may finish.
 		void SetUploadAllowed (bool allowed);

@@ -393,6 +393,10 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_page_range">%1$d–%2$d de %3$d</string>
+    <string name="torrent_previous_page">Página anterior</string>
+    <string name="torrent_next_page">Página siguiente</string>
+    <string name="torrent_page_stale">La lista de archivos cambió. No se modificó ninguna prioridad.</string>
     <string name="torrent_limits">Límites de sesión</string>
     <string name="torrent_limits_down">Descarga (KiB/s)</string>
     <string name="torrent_limits_up">Subida (KiB/s)</string>

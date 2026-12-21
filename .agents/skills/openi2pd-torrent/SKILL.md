@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Select each control window from the owner collection before copying
+  any detail rows. Keep list, file, peer and tracker revisions separate.
+  Exercise 201 transfers and 1001 files in `test-torrents-admission`
+  with pending persistence, so the edit reaches the final file and a
+  stale retry cannot mutate its priority.
+
 - For live `TORRENT-LIMITS` edits, preserve credit at the prior rate
   before shrinking the bucket. Exercise the unlimited transition with
   demand already pending. Track the service generation separately from

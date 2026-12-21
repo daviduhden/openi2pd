@@ -8,9 +8,11 @@
  */
 #include <cassert>
 #include <cstring>
+#include <filesystem>
 #include <initializer_list>
 #include <memory>
 #include <new>
+#include <string>
 #include <vector>
 #include <boost/asio/io_context.hpp>
 #include "Destination.h"
@@ -137,6 +139,51 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_Torrents.clear ();
 	}
 
+	static void Pages (TorrentsTunnel & tunnel)
+	{
+		for (unsigned i = 1; i <= 201; ++i)
+			assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (i))).second);
+		auto first = tunnel.BuildControlSnapshot ({ PageSection::List, 0, 0, 16 });
+		assert (first && first->page.total == 201 && first->torrents.size () == 16);
+		const ControlPage last { PageSection::List, 0, 200, 16, first->page.revision };
+		auto page = tunnel.BuildControlSnapshot (last);
+		assert (page && page->torrents.size () == 1 && page->torrents.front ().id == 201);
+		assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (202))).second);
+		page = tunnel.BuildControlSnapshot (last);
+		assert (page && page->page.stale && !page->page.offset && page->page.total == 202);
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_Torrents.clear ();
+
+		std::vector<std::pair<std::filesystem::path, size_t>> files;
+		for (unsigned i = 0; i <= 1000; ++i) files.emplace_back ("data-" + std::to_string (i), 1);
+		const auto torrent = Torrent::CreateV1 ("page", files, MIN_PIECE_LENGTH, { Hash (1) });
+		assert (torrent && torrent->IsValid ());
+		// Isolate snapshot and edit handling from disk admission.
+		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
+		tunnel.m_TorrentsByID.emplace (1, torrent);
+		auto & state = tunnel.m_AdminState[torrent->GetInfoHash ()];
+		state.loaded = state.pending = true;
+		first = tunnel.BuildControlSnapshot ({ PageSection::Files, 1, 0, 16 });
+		assert (first && first->page.total == 1001);
+		const ControlPage tail { PageSection::Files, 1, 992, 16, first->page.revision };
+		page = tunnel.BuildControlSnapshot (tail);
+		assert (page && page->page.count == 9 && page->torrents.size () == 1);
+		assert (page->torrents.front ().files.size () == 9 && page->page.Includes (1000));
+		TorrentCommand change { TorrentCommandKind::FilePriority, 1, false, "1000 2" };
+		change.fileRevision = page->page.revision;
+		assert (tunnel.ExecuteControlCommandOnService (change).success);
+		assert (torrent->GetFilePriority (1000) == 2 && state.dirty);
+		for (size_t i = 0; i < 1000; ++i) assert (torrent->GetFilePriority (i) == 1);
+		change.argument = "1000 0";
+		assert (tunnel.ExecuteControlCommandOnService (change).stalePage);
+		assert (torrent->GetFilePriority (1000) == 2);
+		page = tunnel.BuildControlSnapshot (tail);
+		assert (page && page->page.stale && !page->page.offset);
+		tunnel.m_AdminState.clear ();
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_Torrents.clear ();
+	}
+
 	static void Trackers ()
 	{
 		// A null destination invokes the global factory and starts workers.
@@ -200,6 +247,7 @@ struct TorrentAdmissionTestAccess
 		tunnel.ReleaseTrackerRequest (incumbentKey, incumbentAuthority);
 		Memberships (tunnel);
 		TorrentIndexes (tunnel);
+		Pages (tunnel);
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();

@@ -103,6 +103,8 @@ final class TorrentControl {
             }
         }
         if ("error".equals(result.get("result"))) {
+            if ("1".equals(result.get("page.stale")))
+                throw new UserMessageException(R.string.torrent_page_stale);
             String message = result.get("message");
             if (message == null || message.isEmpty()) {
                 throw new UserMessageException(R.string.torrent_operation_failed_generic);
@@ -135,6 +137,58 @@ final class TorrentControl {
                 throw new UserMessageException(R.string.torrent_limits_invalid);
             return "TORRENT-LIMITS " + tunnel + " " + number(download, 0, 1048576) + " "
                     + number(upload, 0, 1048576) + " " + number(slots, 1, 200);
+        }
+    }
+
+    enum Section {
+        LIST("list", "torrent"), FILES("files", "file"), PEERS("peers", "peer"),
+        TRACKERS("trackers", "tracker");
+
+        final String token;
+        final String row;
+        Section(String token, String row) {
+            this.token = token;
+            this.row = row;
+        }
+
+        String query(int tunnel, String id, int offset, long revision) {
+            if (tunnel < 0 || offset < 0 || revision < 0 || (offset > 0 && revision == 0))
+                throw new IllegalArgumentException("Invalid page target");
+            if (this != LIST)
+                selection(tunnel, id);
+            else if (!"0".equals(id))
+                throw new IllegalArgumentException("Invalid list target");
+            return "TORRENT-PAGE " + tunnel + " " + id + " " + token + " " + offset + " 16 "
+                    + revision;
+        }
+    }
+
+    /** One validated window. Row keys are local to the reply. */
+    record Page(Section section, int total, int offset, int count, int next, long revision) {
+        static Page read(Section section, Map<String, String> fields) {
+            int total = Integer.parseInt(fields.get("page.total"));
+            int offset = Integer.parseInt(fields.get("page.offset"));
+            int count = Integer.parseInt(fields.get("page.count"));
+            int next = Integer.parseInt(fields.get("page.next"));
+            long revision = Long.parseLong(fields.getOrDefault("page.revision", "0"));
+            if (total < 0 || offset < 0 || offset > total || count < 0 || count > 16
+                    || (count == 0 && total > 0) || count > total - offset || revision <= 0
+                    || next != (offset + count < total ? offset + count : 0))
+                throw new IllegalArgumentException("Invalid page range");
+            for (int i = 0; i < count; ++i) {
+                if (!Integer.toString(offset + i).equals(fields.get(section.row + "." + i + ".index")))
+                    throw new IllegalArgumentException("Invalid page index");
+            }
+            return new Page(section, total, offset, count, next, revision);
+        }
+
+        String setPriority(int tunnel, String id, int row, int priority) {
+            selection(tunnel, id);
+            if (section != Section.FILES || row < 0 || row >= count || offset + row >= 10000
+                    || priority < 0 || priority > 2 || revision <= 0)
+                throw new IllegalArgumentException("Invalid priority target");
+            return "TORRENT-FILE-SET " + tunnel + " " + id + " " + revision + " "
+                    + (offset + row) + " " + priority;
         }
     }
 

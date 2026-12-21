@@ -370,7 +370,8 @@ namespace torrents
 		/// @pre Call from another thread: this method posts to the service
 		///      and waits.
 		/// @return nullopt if posting, execution or the bounded wait fails.
-		std::optional<TorrentsSnapshot> GetControlSnapshot (std::chrono::milliseconds timeout);
+		std::optional<TorrentsSnapshot> GetControlSnapshot (
+			std::chrono::milliseconds timeout, ControlPage page = { });
 		/// Post an administrative command to the tunnel service and wait at
 		/// most
 		/// @a timeout for its result. The posted closure owns the tunnel and
@@ -466,7 +467,7 @@ namespace torrents
 		void ScheduleTransfers (bool limited);
 		void RunTransfers ();
 		void StopOnService ();
-		std::optional<TorrentsSnapshot> BuildControlSnapshot () const;
+		std::optional<TorrentsSnapshot> BuildControlSnapshot (ControlPage page) const;
 		TorrentCommandResult ExecuteControlCommandOnService (const TorrentCommand & command);
 		TorrentCommandResult QueueTorrentCreation (const TorrentCommand & command);
 		void LoadTorrentAdminState (const std::shared_ptr<Torrent> & torrent);
@@ -588,7 +589,7 @@ namespace torrents
 		// and tier list. Retained slots keep their index, so torrent-side
 		// tracker statistics stay bound to the same URL; dropped slots are
 		// released.
-		void RegisterTorrentTrackers (const Torrent & torrent);
+		void RegisterTorrentTrackers (Torrent & torrent);
 
 		// Admit one HTTP announce. Returns false when the same (torrent,
 		// slot) already has a request in flight or the tunnel cap is reached.
@@ -674,6 +675,7 @@ namespace torrents
 		std::map<Torrent::InfoHash, std::vector<size_t>> m_TrackerMemberships;
 		std::map<Torrent::InfoHash, std::shared_ptr<Torrent>> m_Torrents;
 		std::map<int, std::weak_ptr<Torrent>> m_TorrentsByID;
+		uint64_t m_ListRevision = NextPageRevision (); // m_TorrentsMutex
 		mutable std::mutex m_TorrentsMutex;
 		// Protected by m_TorrentsMutex; re-add is rejected until serialized
 		// cleanup succeeds. Failures retain the reservation until restart.

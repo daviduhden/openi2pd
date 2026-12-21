@@ -391,6 +391,7 @@ namespace torrents
 			std::lock_guard<std::mutex> l (m_TorrentsMutex);
 			m_Torrents.clear ();
 			m_TorrentsByID.clear ();
+			m_ListRevision = NextPageRevision ();
 			m_AdminState.clear ();
 		}
 		// The stop announces above were admitted as fresh requests; retire
@@ -685,9 +686,14 @@ namespace torrents
 	{
 		if (path.empty ()) return "";
 		auto relative = path.lexically_relative (m_TorrentsDir);
-		if (!relative.empty () && !relative.is_absolute () && relative != "." && *relative.begin () != "..")
-			return relative.generic_string ();
-		return path.filename ().string ();
+		const bool safe = !relative.empty () && !relative.is_absolute () && relative != "." && *relative.begin () != "..";
+		auto label = safe ? relative.generic_string () : path.filename ().string ();
+		// Keep the leaf visible and preserve UTF-8 scalar boundaries.
+		// Only the absolute index and revision authorize an edit.
+		if (label.size () <= 2048) return label;
+		auto start = label.size () - 2045;
+		while (start < label.size () && (static_cast<unsigned char> (label[start]) & 0xc0) == 0x80) ++start;
+		return "..." + label.substr (start);
 	}
 
 	bool TorrentsTunnel::SaveTorrentFile (std::shared_ptr<Torrent> torrent, const std::string & content)
@@ -1528,7 +1534,8 @@ namespace torrents
 		return torrents;
 	}
 
-	std::optional<TorrentsSnapshot> TorrentsTunnel::GetControlSnapshot (std::chrono::milliseconds timeout)
+	std::optional<TorrentsSnapshot> TorrentsTunnel::GetControlSnapshot (
+		std::chrono::milliseconds timeout, ControlPage page)
 	{
 		std::shared_ptr<TorrentsTunnel> self;
 		try
@@ -1545,11 +1552,14 @@ namespace torrents
 		try
 		{
 			boost::asio::post (GetService (),
-				[self, promise] ()
+				[self, promise, page, generation = m_TransferGeneration.load ()] ()
 				{
 					try
 					{
-						promise->set_value (self->BuildControlSnapshot ());
+						if (self->m_Stopping || generation != self->m_TransferGeneration.load ())
+							promise->set_value (std::nullopt);
+						else
+							promise->set_value (self->BuildControlSnapshot (page));
 					}
 					catch (...)
 					{
@@ -1573,7 +1583,7 @@ namespace torrents
 		}
 	}
 
-	std::optional<TorrentsSnapshot> TorrentsTunnel::BuildControlSnapshot () const
+	std::optional<TorrentsSnapshot> TorrentsTunnel::BuildControlSnapshot (ControlPage page) const
 	{
 		TorrentsSnapshot snapshot { };
 		snapshot.tunnelName = m_Name;
@@ -1603,16 +1613,37 @@ namespace torrents
 			snapshot.dht.numFailedPeers = ClampToInt (m_DHT->GetNumFailedPeers ());
 		}
 
-		auto ids = GetTorrentIDs ();
-		std::sort (ids.begin (), ids.end ());
+		// Select under the same lock as insertion and ID reuse.
+		// Retain only the requested owners for expensive rendering.
+		std::vector<std::pair<int, std::shared_ptr<Torrent>>> selected;
+		{
+			std::lock_guard lock (m_TorrentsMutex);
+			if (page.section == PageSection::List || page.section == PageSection::Session)
+			{
+				snapshot.page = ControlSlice::Read (page, m_TorrentsByID.size (), m_ListRevision);
+				size_t index = 0;
+				for (const auto & [id, weak] : m_TorrentsByID)
+				{
+					const auto torrent = weak.lock ();
+					if (!torrent) return std::nullopt;
+					snapshot.session.downloaded += torrent->GetDownloaded ();
+					snapshot.session.uploaded += torrent->GetUploaded ();
+					if (torrent->IsStopped ()) ++snapshot.session.paused;
+					else ++snapshot.session.active;
+					if (page.section == PageSection::List && snapshot.page.Includes (index))
+						selected.emplace_back (id, torrent);
+					++index;
+				}
+			}
+			else if (auto it = m_TorrentsByID.find (page.torrentId); it != m_TorrentsByID.end ())
+				selected.emplace_back (page.torrentId, it->second.lock ());
+		}
 		auto nowMonotonic = i2p::util::GetMonotonicMilliseconds ();
 		auto nowEpoch = i2p::util::GetMillisecondsSinceEpoch ();
 
-		for (int id : ids)
+		for (const auto & [id, torrent] : selected)
 		{
-			if (snapshot.torrents.size () >= MAX_CONTROL_TORRENTS) break;
-			auto torrent = FindTorrentByID (id);
-			if (!torrent) continue;
+			if (!torrent || torrent->IsRemoved ()) return std::nullopt;
 
 			TorrentInfo info { };
 			info.id = id;
@@ -1637,7 +1668,8 @@ namespace torrents
 			info.uploaded = torrent->GetUploaded ();
 			info.downRate = torrent->GetDownloadRate ();
 			info.upRate = torrent->GetUploadRate ();
-			info.peers = ClampToInt (torrent->GetConnections ().size ());
+			const auto connections = torrent->GetConnections ();
+			info.peers = ClampToInt (connections.size ());
 			info.maxPeers = ClampToInt (MAX_PEERS_PER_TORRENT);
 			info.percent = wanted ? std::min (100.0, 100.0 * static_cast<double> (have) / static_cast<double> (wanted))
 								  : (torrent->IsComplete () ? 100.0 : 0.0);
@@ -1645,14 +1677,21 @@ namespace torrents
 				info.etaSeconds = (left + info.downRate - 1) / info.downRate;
 
 			int seeders = 0, leechers = 0;
+			size_t trackerTotal = 0;
 			for (size_t trackerID = 0; trackerID < m_Trackers.size (); trackerID++)
 			{
 				if (!IsTorrentTracker (trackerID, *torrent)) continue;
+				++trackerTotal;
 				seeders = std::max (seeders, torrent->GetNumSeeders (trackerID));
 				leechers = std::max (leechers, torrent->GetNumLeechers (trackerID));
 			}
 			info.seeders = seeders;
 			info.leechers = leechers;
+			if (page.section == PageSection::List)
+			{
+				snapshot.torrents.push_back (std::move (info));
+				continue;
+			}
 			info.commentsEnabled = torrent->GetCommentStore ().IsEnabled ();
 			info.comments = torrent->GetCommentStore ().Snapshot ();
 			std::sort (info.comments.begin (), info.comments.end (),
@@ -1678,78 +1717,108 @@ namespace torrents
 			if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ())
 				info.commentPersistenceError = state->second.error;
 
-			auto filesCompleted = torrent->GetFilesCompleted ();
-			size_t fileIndex = 0;
-			for (const auto & file : torrent->GetFiles ())
+			const bool detail = page.section == PageSection::Detail;
+			const auto fileTotal = torrent->GetFiles ().size ();
+			if (torrent->m_PageFileCount != fileTotal)
 			{
-				if (info.files.size () >= MAX_CONTROL_FILES) break;
-				TorrentFileInfo fileInfo { };
-				fileInfo.name = GetDisplayFilePath (file->GetFullFilePath ());
-				fileInfo.length = file->GetFileLength ();
-				fileInfo.completed = fileIndex < filesCompleted.size () ? filesCompleted[fileIndex] : 0;
-				fileInfo.priority = torrent->GetFilePriority (fileIndex);
-				info.files.push_back (std::move (fileInfo));
-				fileIndex++;
+				torrent->m_FileRevision = NextPageRevision ();
+				torrent->m_PageFileCount = fileTotal;
 			}
-
-			for (const auto & connection : torrent->GetConnections ())
+			const auto files = ControlSlice::Read (page, fileTotal, torrent->m_FileRevision);
+			if (page.section == PageSection::Files) snapshot.page = files;
+			if (detail || page.section == PageSection::Files)
 			{
-				if (info.peerDetails.size () >= MAX_CONTROL_PEERS) break;
-				if (!connection || !connection->IsEstablished ()) continue;
-
-				TorrentPeerInfo peer { };
-				auto ident = connection->GetRemoteIdentHash ();
-				if (ident) peer.ident = ident->ToBase64 ();
-				peer.client = connection->GetRemoteName ().empty () ? PeerClientName (connection->GetRemotePeerID ())
-																	: std::string (connection->GetRemoteName ());
-				peer.flags = PeerFlags (*connection);
-				const auto & bitfield = connection->GetRemoteBitfield ();
-				peer.progress = bitfield.size ()
-					? static_cast<double> (bitfield.count ()) / static_cast<double> (bitfield.size ())
-					: 0.0;
-				peer.downRate = connection->GetDownloadRate ();
-				peer.upRate = connection->GetUploadRate ();
-				info.peerDetails.push_back (std::move (peer));
-			}
-
-			for (size_t trackerID = 0; trackerID < m_Trackers.size (); trackerID++)
-			{
-				if (info.trackers.size () >= MAX_CONTROL_TRACKERS) break;
-				if (!IsTorrentTracker (trackerID, *torrent)) continue;
-
-				TorrentTrackerInfo tracker { };
-				tracker.announce = GetTrackerAnnounce (trackerID);
-				const auto normalized = [] (std::string_view value) { return i2p::http::URL (value).to_string (); };
-				int tierIndex = 0;
-				for (const auto & tier : torrent->GetTrackerTiers ())
+				const auto filesCompleted = torrent->GetFilesCompleted ();
+				size_t fileIndex = 0;
+				for (const auto & file : torrent->GetFiles ())
 				{
-					for (const auto & announce : tier)
-						if (normalized (announce) == normalized (tracker.announce))
-						{
-							tracker.tier = tierIndex;
-							break;
-						}
-					if (tracker.tier >= 0) break;
-					++tierIndex;
+					if (info.files.size () >= files.count) break;
+					if (!files.Includes (fileIndex))
+					{
+						++fileIndex;
+						continue;
+					}
+					TorrentFileInfo fileInfo { };
+					fileInfo.name = GetDisplayFilePath (file->GetFullFilePath ());
+					fileInfo.length = file->GetFileLength ();
+					fileInfo.completed = fileIndex < filesCompleted.size () ? filesCompleted[fileIndex] : 0;
+					fileInfo.priority = torrent->GetFilePriority (fileIndex);
+					info.files.push_back (std::move (fileInfo));
+					fileIndex++;
 				}
-				tracker.peers = torrent->GetNumPeers (trackerID);
-				tracker.seeders = torrent->GetNumSeeders (trackerID);
-				tracker.leechers = torrent->GetNumLeechers (trackerID);
-				auto error = torrent->GetTrackerError (trackerID);
-				tracker.lastResult = error.empty () ? "Success" : error;
-				tracker.lastAnnounce = torrent->GetLastTrackerUpdateTime (trackerID);
-				auto nextRequestTime = torrent->GetNextTrackerRequestTime (trackerID);
-				tracker.nextAnnounce
-					= (nextRequestTime > nowMonotonic ? nowEpoch + (nextRequestTime - nowMonotonic) : nowEpoch) / 1000;
-				info.trackers.push_back (std::move (tracker));
 			}
 
-			snapshot.session.downloaded += info.downloaded;
-			snapshot.session.uploaded += info.uploaded;
-			if (torrent->IsStopped ())
-				snapshot.session.paused++;
-			else
-				snapshot.session.active++;
+			if (detail || page.section == PageSection::Peers)
+			{
+				std::vector<uint64_t> order;
+				for (const auto & connection : connections)
+					if (connection && connection->IsEstablished ()) order.push_back (connection->m_ControlInstance);
+				if (order != torrent->m_PeerOrder)
+				{
+					torrent->m_PeerOrder = std::move (order);
+					torrent->m_PeerRevision = NextPageRevision ();
+				}
+				const auto peers = ControlSlice::Read (page, torrent->m_PeerOrder.size (), torrent->m_PeerRevision);
+				if (!detail) snapshot.page = peers;
+				size_t peerIndex = 0;
+				for (const auto & connection : connections)
+				{
+					if (!connection || !connection->IsEstablished ()) continue;
+					if (!peers.Includes (peerIndex++)) continue;
+
+					TorrentPeerInfo peer { };
+					auto ident = connection->GetRemoteIdentHash ();
+					if (ident) peer.ident = ident->ToBase64 ();
+					peer.client = connection->GetRemoteName ().empty () ? PeerClientName (connection->GetRemotePeerID ())
+																		: std::string (connection->GetRemoteName ());
+					peer.flags = PeerFlags (*connection);
+					const auto & bitfield = connection->GetRemoteBitfield ();
+					peer.progress = bitfield.size ()
+						? static_cast<double> (bitfield.count ()) / static_cast<double> (bitfield.size ())
+						: 0.0;
+					peer.downRate = connection->GetDownloadRate ();
+					peer.upRate = connection->GetUploadRate ();
+					info.peerDetails.push_back (std::move (peer));
+				}
+			}
+
+			if (detail || page.section == PageSection::Trackers)
+			{
+				const auto trackers = ControlSlice::Read (page, trackerTotal, torrent->m_TrackerRevision);
+				if (!detail) snapshot.page = trackers;
+				size_t trackerIndex = 0;
+				for (size_t trackerID = 0; trackerID < m_Trackers.size (); trackerID++)
+				{
+					if (!IsTorrentTracker (trackerID, *torrent)) continue;
+					if (!trackers.Includes (trackerIndex++)) continue;
+
+					TorrentTrackerInfo tracker { };
+					tracker.announce = GetTrackerAnnounce (trackerID);
+					const auto normalized = [] (std::string_view value) { return i2p::http::URL (value).to_string (); };
+					int tierIndex = 0;
+					for (const auto & tier : torrent->GetTrackerTiers ())
+					{
+						for (const auto & announce : tier)
+							if (normalized (announce) == normalized (tracker.announce))
+							{
+								tracker.tier = tierIndex;
+								break;
+							}
+						if (tracker.tier >= 0) break;
+						++tierIndex;
+					}
+					tracker.peers = torrent->GetNumPeers (trackerID);
+					tracker.seeders = torrent->GetNumSeeders (trackerID);
+					tracker.leechers = torrent->GetNumLeechers (trackerID);
+					auto error = torrent->GetTrackerError (trackerID);
+					tracker.lastResult = error.empty () ? "Success" : error;
+					tracker.lastAnnounce = torrent->GetLastTrackerUpdateTime (trackerID);
+					auto nextRequestTime = torrent->GetNextTrackerRequestTime (trackerID);
+					tracker.nextAnnounce
+						= (nextRequestTime > nowMonotonic ? nowEpoch + (nextRequestTime - nowMonotonic) : nowEpoch) / 1000;
+					info.trackers.push_back (std::move (tracker));
+				}
+			}
 
 			snapshot.torrents.push_back (std::move (info));
 		}
@@ -1944,6 +2013,9 @@ namespace torrents
 			}
 			else if (command.kind == TorrentCommandKind::FilePriority)
 			{
+				if (command.fileRevision && (command.fileRevision != torrent->m_FileRevision
+						|| torrent->m_PageFileCount != torrent->GetFiles ().size ()))
+					return { false, "stale file page", command.torrentId, true };
 				auto argument = std::string_view (command.argument);
 				auto split = argument.find (' ');
 				uint64_t index = 0, priority = 0;
@@ -2524,6 +2596,8 @@ namespace torrents
 			}
 			if (m_RegistryCheckpointForTesting) m_RegistryCheckpointForTesting (RegistryCheckpoint::TorrentID);
 			m_TorrentsByID.emplace (id, torrent);
+			m_ListRevision = NextPageRevision ();
+			torrent->m_FileRevision = NextPageRevision ();
 			admittedID = id;
 			if (torrent->IsValid ()) LoadTorrentAdminState (torrent);
 			// Reference the announce URL and every tier once, keyed by this
@@ -2559,6 +2633,7 @@ namespace torrents
 			if (it == m_TorrentsByID.end ()) return false;
 			torrent = it->second.lock ();
 			m_TorrentsByID.erase (it);
+			m_ListRevision = NextPageRevision ();
 			if (!torrent) return false;
 			// No IO lock or wait here: revoke new jobs immediately. Any IO
 			// already running finishes before the serialized disk deletion.
@@ -2585,6 +2660,7 @@ namespace torrents
 			}
 			m_Torrents.clear ();
 			m_TorrentsByID.clear ();
+			m_ListRevision = NextPageRevision ();
 		}
 		auto self = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		boost::asio::post (GetService (),
@@ -4350,7 +4426,7 @@ namespace torrents
 		return true;
 	}
 
-	void TorrentsTunnel::RegisterTorrentTrackers (const Torrent & torrent)
+	void TorrentsTunnel::RegisterTorrentTrackers (Torrent & torrent)
 	{
 		const auto infoHash = torrent.GetInfoHash ();
 		// Reserve rollback bookkeeping before acquiring any slot. A failed
@@ -4396,6 +4472,7 @@ namespace torrents
 			m_TrackerMemberships.emplace (infoHash, std::move (replacement));
 			rollback.dismiss ();
 		}
+		torrent.m_TrackerRevision = NextPageRevision ();
 	}
 
 	void TorrentsTunnel::ReleaseTorrentTrackers (const Torrent::InfoHash & infoHash)

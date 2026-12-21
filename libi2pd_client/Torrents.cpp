@@ -3634,6 +3634,7 @@ namespace torrents
 	{
 		if (index >= m_FilePriorities.size () || priority > 2) return false;
 		m_FilePriorities[index] = priority;
+		m_FileRevision = NextPageRevision ();
 		RebuildPiecePriorities ();
 		if (m_IsComplete.load (std::memory_order_acquire) && !IsSelectedComplete ())
 			m_IsComplete.store (false, std::memory_order_release);
@@ -3647,6 +3648,7 @@ namespace torrents
 			|| std::any_of (priorities.begin (), priorities.end (), [] (uint8_t priority) { return priority > 2; }))
 			return false;
 		m_FilePriorities = priorities;
+		m_FileRevision = NextPageRevision ();
 		RebuildPiecePriorities ();
 		if (m_IsComplete.load (std::memory_order_acquire) && !IsSelectedComplete ())
 			m_IsComplete.store (false, std::memory_order_release);
