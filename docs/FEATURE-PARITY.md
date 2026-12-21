@@ -224,7 +224,7 @@ this scheduling change establishes no new Java-peer parity evidence.
 | SSU2 flood request flag | `PeerState2.gotRI`, `NTCP2Payload` | `SSU2Session.cpp` RouterInfo handling | Implemented, not validated | A newly accepted/replaced RouterInfo with the request-flood bit is forwarded only by a floodfill and only within the per-key FloodThrottler budget; stale replays are not re-flooded. Amplification and malformed-block tests remain. | SSU2 RouterInfo tests pending | P1 |
 | PQ transport variants | `UDPTransport.addSSU2Options`, ML-KEM classes | `PostQuantum.*`, `SSU2*.cpp` | Implemented, not validated | Runtime provider probing now gates publication and key creation instead of a compile-time constant. Cross-provider and Java PQ session vectors are absent. | `test-crypto-x25519-noise-elligator-mlkem-audit`; Java PQ test pending | P0 |
 | RouterInfo parsing and validation | `data/router/RouterInfo.java`, `RouterAddress.java` | `libi2pd/RouterInfo.*` | Compatible, implementation different | Strict bounded parser; 4 KiB Java ceiling aligned. Fuzz and large-RI fixture execution pending. | `test-protocol-bounds`; fuzz pending | P0 |
-| NetDb store/lookup/floodfill | `networkdb/kademlia/*`, `database/DatabaseStoreMessage.java` | `libi2pd/NetDb.*`, `KadDHT.*` | Partial | Replacement, freshness, DLM/DSRM, clove origin, admission caps and persistence were hardened. Direct-transport garlic lookup is answered while tunnel-delivered lookup is dropped; token-bearing DatabaseStore keeps its token for direct/direct-garlic and is stored without ack for tunnel garlic. Non-floodfills no longer re-flood transport RIs; inbound queues and new-RI maps are capped; cached RouterInfos use durable atomic, filename-bound persistence. Java go-away RouterInfo, pdrop admission, per-use stale-RI refresh, and the `router.floodfillParticipant=auto` policy remain absent; local `floodfill` is an explicit boolean. | `test-tunnel-dsm-policy`; go-away/pdrop/refresh/floodfill-policy vectors pending | P0 |
+| NetDb store/lookup/floodfill | `networkdb/kademlia/*`, `database/DatabaseStoreMessage.java` | `libi2pd/NetDb.*`, `KadDHT.*` | Partial | Replacement, freshness, DLM/DSRM, clove origin, admission caps and persistence were hardened. Direct-transport garlic lookup is answered while tunnel-delivered lookup is dropped; token-bearing DatabaseStore keeps its token for direct/direct-garlic and is stored without ack for tunnel garlic. Non-floodfills no longer re-flood transport RIs; inbound queues and new-RI maps are capped; cached RouterInfos use durable atomic, filename-bound persistence. Opt-in `floodfillauto` health promotion exists and is distinct from Java's tri-state `router.floodfillParticipant` default. Java go-away RouterInfo, pdrop admission, client-side LeaseSet receipt flags, per-use stale-RI refresh, and full `auto` policy differ; deterministic local caps remain. | `test-tunnel-dsm-policy`; go-away/pdrop/refresh/floodfill-policy vectors pending | P0 |
 | Reseeding and SU3 | `util/SU3File.java`, `networkdb/reseed/*` | `Reseed.cpp`, `Config.cpp` | Implemented, not validated | `reseed.verify` now defaults to true; RSA 2048/3072/4096 and Ed25519/RedDSA SU3 verification paths were added with fail-closed unsupported handling. A real signed bundle and Java cross-vector are pending. | `test-su3-bounds`; signed-bundle test pending | P0 |
 | LeaseSet, LS2, EncryptedLeaseSet, MetaLeaseSet | `core/.../LeaseSet.java`, `LeaseSet2.java` | `libi2pd/LeaseSet.*`, `Blinding.cpp` | Partial | Parsing, expiry, encrypted store key and Meta precedence exist; MetaLeaseSet now rejects non-canonical header expiry and revocations (Java would fail the signature), and an older encrypted-LS reply cannot roll back the client cache. Secret-blinded authorization, client-side Meta resolution and a Java-generated encrypted-LS corpus remain absent. | LeaseSet tests; Java vector pending | P0 |
 | Tunnels and tunnel builds | `router/.../tunnel/*` | `libi2pd/Tunnel*`, `TransitTunnel.*` | Compatible, implementation different | Short/long build and transit paths exist. No live tunnel-build interoperability run has been recorded. | Tunnel tests; live build pending | P1 |
@@ -254,7 +254,7 @@ this scheduling change establishes no new Java-peer parity evidence.
 | Client and server tunnels | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/*` | `libi2pd_client/ClientContext.*`, `I2PTunnel.*` | Partial | Native client/server tunnel configuration exists; TUI/admin coverage is still narrower than Java's web editing. | TUI reload/admin tests; live tunnel test pending | P1 |
 | HTTP proxy | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/HTTPProxy.java` | `libi2pd_client/HTTPProxy.*` | Compatible, implementation different | Native proxy; header lifetime/compaction fixes were retained. No browser-embedded console. | HTTP tests; live proxy pending | P2 |
 | SOCKS proxy | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/SOCKS*.java` | `libi2pd_client/SOCKS.*` | Compatible, implementation different | Native implementation. Authentication/edge cases need live differential tests. | SOCKS tests pending | P2 |
-| Address book, .i2p and b32/b33 | `apps/addressbook/java/src/net/i2p/addressbook/*`; [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) | `libi2pd_client/AddressBook.*` | Partial | Native TUI and Android support bounded entry and subscription-source administration. Case handling, tombstones and origin-scoped feed deletion exist, but the feed parser handles only `action=delete` and does not verify the required `sig`/`oldsig`; signed add/change/subdomain commands and Java host-entry signature semantics are absent. Preserve origin checks until spec-compliant cryptographic verification and migration tests exist. | `test-addressbook-case`, `test-addressbook-admin`; signed Proposal 112 corpus pending | P0 |
+| Address book, .i2p and b32/b33 | `apps/addressbook/java/src/net/i2p/addressbook/*`; [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) | `libi2pd_client/AddressBook.*` | Partial | Native TUI and Android support bounded entry and subscription-source administration. Signed Proposal 112 parsing/verification (`sig`/`oldsig`, date/expiry and action transitions) and an explicit local review queue are implemented statically; ordinary props-bearing host entries and exact Java mixed-case/whitespace canonicalization parity remain under audit. Preserve origin/tombstone checks and review authority; dynamic signed-feed vectors remain pending. | `test-addressbook-actions`, `test-addressbook-persistence`, `test-addressbook-case`; signed Proposal 112 corpus pending | P0 |
 | Naming and destination lookup | `client/NamingService.java`, `LookupDestJob.java` | `AddressBook.*`, `Destination.*` | Partial | Local and remote lookup paths exist; secret-blinded and some HostReply option combinations remain fail-closed. | AddressBook/Destination tests | P1 |
 | I2PControl and local APIs | `apps/i2pcontrol/java/net/i2p/i2pcontrol/*` | `daemon/I2PControl*`, TUI IPC | Partial | Native JSON-RPC/control compatibility is retained, but not every Java console action has a TUI/Android equivalent. Generic config writes are deliberately excluded. | Control tests; parity matrix below | P2 |
 
@@ -366,15 +366,15 @@ increment; they remain `PARITY-014` in `TODO.md`.
 
 | Area | Candidate | Current status | Priority |
 |---|---|---|---|
-| Router/netDb | Per-requester DatabaseLookup and per-key flood throttles, direct exploratory/ANY rejection from floodfills, bounded stale-RouterInfo refresh | Partially implemented / static: the floodfill 14 / non-floodfill 3 budget, non-floodfill EXPL+ANY drop, transport-RI flood admission and 54/75-minute freshness predicates are implemented; per-use expiry on selection, probabilistic store admission and go-away RI remain | P1 |
+| Router/netDb | Per-requester DatabaseLookup and per-key flood throttles, direct exploratory/ANY rejection from floodfills, bounded stale-RouterInfo refresh | Partially implemented / static: the floodfill 14 / non-floodfill 3 budget, non-floodfill EXPL+ANY drop, transport-RI flood admission and 54/75-minute freshness predicates are implemented; per-use expiry on selection, probabilistic store admission, non-floodfill local lookup/go-away RI, LeaseSet receipt flags, bounded cache maintenance and startup load caps remain | P1 |
 | Router/reseed | Proposal 147 `?netid=` on SU3 URLs and multi-source/minimum-RouterInfo acceptance | Implemented / static for `netid` plus the two-server/100-RI threshold; no dynamic validation | P2 |
-| Router/security | Read-only startup IP/CIDR and router-hash blocklist with bounded parser and existing transport/netDb enforcement points | Implemented / static: `blocklist.txt` parser, atomic snapshot, SSU2/NTCP2 admission, netDb store/selection and `IsRouterBanned`; in-memory runtime bans; no GeoIP/country blocking and no reload watcher | P1 |
-| Client tunnels | Server-tunnel `filterDefinition` parser, thresholds, file lists, recorders and reset rejection; openi2pd currently has only an inline whitelist | Missing | P1 |
-| Streaming | Minute/hour/day and total incoming limits, destination-hash counting after signature validation, `limitAction` drop/reset/HTTP/custom | Partially implemented / static: per-peer and total minute/hour/day windows (`StreamingConnectionThrottle`); `limitAction` reset/HTTP/custom still pending | P1 |
+| Router/security | Read-only startup IP/CIDR and router-hash blocklist with bounded parser and existing transport/netDb enforcement points | Implemented / static: `blocklist.txt` parser, atomic snapshot, transactional admin reload, SSU2/NTCP2 admission, netDb store/selection and `IsRouterBanned`; bounded in-memory runtime bans; offline regional table; hostnames skipped; no live GeoIP/country feed | P1 |
+| Client tunnels | Server-tunnel `filterDefinition` parser, thresholds, file lists, recorders and reset rejection | Implemented / static in §17 (parser/evaluator, admission predicate, drop/reset) | P1 |
+| Streaming | Minute/hour/day and total incoming limits, destination-hash counting after signature validation, `limitAction` drop/reset/HTTP/custom | Partially implemented / static: per-peer and total minute/hour/day windows (`StreamingConnectionThrottle`); `limitAction` HTTP/custom still pending | P1 |
 | SAM | `LISTEN_PROTOCOL`, protocol+port RAW/DATAGRAM receiver dispatch, per-subsession datagram version, duplicate rejection and receiver reset on `SESSION REMOVE` | Implemented / static: protocol-aware RAW dispatch, `(STYLE,protocol,port)` duplicate keying and reset; the per-subsession datagram version and the 2.14.0 per-style listen protocol are corrected in §16, and the Java differential remains pending | P1 |
-| Proxies | Local HTTP 407 Basic/Digest and SOCKS5 username/password authentication with constant-time checks and no credential forwarding | Implemented / static for Basic and SOCKS5 RFC 1929; HTTP Digest remains pending reference verification | P1 |
+| Proxies | Local HTTP 407 Basic/Digest and SOCKS5 username/password authentication with constant-time checks and no credential forwarding | Implemented / static for Basic, RFC 7616 MD5/SHA-256 Digest and SOCKS5 RFC 1929; live differential pending | P1 |
 | Administration | Read-only peer profile diagnostics and client/server tunnel inventory; per-tunnel runtime start/stop; Android live router controls | Partial: subscription-source editing, router ban/unban, per-tunnel start/stop and live Android transit/bandwidth/share controls are implemented statically; profile diagnostics remain narrower | P2 |
-| I2PSnark | Selected-file promotion, uploader-slot allocation and per-session/per-torrent bandwidth limits | Partial: selection/promotion and tracker `left`/`completed` and announce scheduling match Java statically; uploader slots and session rate limits remain | P0/P1 |
+| I2PSnark | Selected-file promotion, uploader-slot allocation and per-session/per-torrent bandwidth limits | Partial: selection/promotion, tracker `left`/`completed`, announce scheduling, bounded eight-slot rotation, session budgets and outgoing CANCEL are implemented statically; layered bandwidth and Java differential remain | P0/P1 |
 
 The Java console's JSP/HTML/JavaScript, console authentication, plugins,
 update downloads, generic configuration writer, keyring/family certificate
@@ -456,7 +456,7 @@ implementation evidence, not dynamic equivalence. Every row remains
 | Address book | Subscription merge never re-points an already-known name; bounded conflict accounting | `Daemon.java` merge path | Implemented / static | `SEC-028` |
 | Address book | Subscription source list/add/remove with validation and atomic `subscriptions.txt` rewrite | `SubscriptionsBean.java` (functional equivalent) | Implemented / static (typed TUI and Android controls) | `PARITY-018` |
 | I2PSnark | Whole-torrent tracker `left`, `event=completed` only after every piece is verified, 15-minute advertised interval floor, 30-minute failure cap | `TrackerClient.java` | Implemented / static | `SNARK-011` |
-| I2PSnark | Session up/down rate limits, uploader slots/rotation, durable magnets, peer blame/CANCEL | `BandwidthManager.java`, `PeerCoordinator.java`, `MagnetState.java` | Partial: durable magnets and bounded eight-slot rotation implemented statically; layered bandwidth, advanced ranking and CANCEL sending remain pending | `SNARK-011` / `SNARK-012` / `CONT-017` / `CONT-040` |
+| I2PSnark | Session up/down rate limits, uploader slots/rotation, durable magnets, peer blame/CANCEL | `BandwidthManager.java`, `PeerCoordinator.java`, `MagnetState.java` | Partial: durable magnets, bounded eight-slot rotation and outgoing CANCEL/Fast rejection are implemented statically; layered bandwidth, advanced ranking and full Java differential remain pending | `SNARK-011` / `SNARK-012` / `CONT-017` / `CONT-040` |
 | Administration | Bounded `BLOCKLIST`, `ADDRESSBOOK-SUBSCRIPTIONS` reads and typed `NETDB-BAN`/`NETDB-UNBAN`/`ADDRESS-SUB-ADD`/`ADDRESS-SUB-REMOVE` writes on the daemon-owned queue | Router console functional equivalent | Implemented / static (TUI and Android typed JNI); the full `BLOCKLIST` listing remains TUI-only | `PARITY-018` |
 
 Deliberate decisions recorded by this increment:
@@ -1023,3 +1023,47 @@ and filesystem authority in the core. PROP-417 has two append-only
 slots on POSIX. PROP-1103 is a limited optional mail client and
 requires trusted local tunnels. Preserve the individual limits in
 the ledger when planning an upgrade or changing defaults.
+
+## Native audit continuation (2026-12-21)
+
+A read-only re-audit compared openi2pd at `6f9f20369` (including the
+later managed-idle work in `e739a084`) with I2P Java `i2p-2.14.1`
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`) and the post-tag master
+tip `a17a449bd1fbea25a41afcc1402e5839556e21ef` (classified separately).
+The post-tag changes are not part of the 2.14.1 stable target. The
+following proposals were approved from that audit. All statuses below
+are source-level until the manual CI jobs run on the published
+revision.
+
+| ID | Operation | Priority | Initial | Integrate after | Status |
+|---|---|---|---|---|---|
+| PROP-1201 | Apply managed client/proxy idle thresholds through profiles | P1 | Absent | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1202 | Confine Linux log-worker filesystem reads | P0 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1203 | Bound the netDb LeaseSet cache by role | P1 | Absent | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1204 | Bound netDb maintenance latency and run offline maintenance | P1 | Partial | 1203 | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1205 | Accept legacy BEP 27 string private markers | P1 | Different | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1206 | Align torrent metadata resource limits with Java | P1 | Different | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1207 | Validate Alice signatures on Bob SSU2 PeerTest msg 1 | P1 | Different | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1208 | Enforce forced-firewalled SSU2 network status | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1209 | Validate UPnP addresses and own only our mappings | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1210 | Parse ordinary address-book properties and canonicalize signed entries | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1211 | Publish read-only clock/NTP diagnostics in TUI and Android | P2 | Absent | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1212 | Honor SAM STREAM direction and unknown-command replies | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1213 | Complete I2CP bandwidth-limit and conditional date replies | P2 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1214 | Reject nonzero-seq SYNs and bound compressed Streaming input | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1215 | Synchronize Windows supervisor lifecycle and channel access | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1216 | Fail closed on LeaseSet2 client-auth HKDF errors | P0 | Different | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1217 | Round-trip probe Ed25519 and key ECIES sessions by type | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1218 | Reject expired or not-yet-valid reseed trust certificates | P1 | Partial | — | Implemented / static; Pending CI compilation; Pending CI tests |
+| PROP-1219 | Reconcile security, parity and dormant design documentation | P1 | Partial | — | Implemented / static; Pending CI documentation checks |
+| PROP-1220 | Localize Android payload-storage status tokens | P1 | Missing | — | Implemented / static; Pending CI compilation; Pending CI tests |
+
+The audit also recorded candidates left outside this implementation
+increment: non-floodfill DatabaseLookup replies and go-away RouterInfo,
+LeaseSet receipt/client-subDB separation, reverse blind-data cache and
+client-side MetaLeaseSet resolution, secret-blinded b33/I2CP support,
+RSA signing/key generation, Sybil analysis, client-side destination
+negative cache, layered torrent bandwidth policy, creation metadata
+options, the Android first-run wizard, and broader Android/TUI
+diagnostic pages. They remain implementation or policy decisions rather
+than validated features; no completion is claimed for them here.

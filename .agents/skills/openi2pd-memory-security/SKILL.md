@@ -1254,3 +1254,11 @@ before asserting that the remaining callbacks received a failure.
 For route-specific HTTP header substitution, verify cardinality
 case-insensitively first. HTTPReq::UpdateHeader changes only the
 first occurrence. Check the outer CONNECT separately from tunnel data.
+
+The netDb LeaseSet cache is bounded by role (floodfill 1250,
+non-floodfill 750) and evicts expired entries before the oldest remote
+entry; local destinations live in `LeaseSetDestination`, not this map.
+Keep the order index and map under `m_LeaseSetsMutex` only, and run
+`ManageLeaseSets()` offline as well. Bound each NetDb worker pass to 64
+messages / 20 ms while retaining the FIFO remainder; maintenance must
+still run after every bounded batch.

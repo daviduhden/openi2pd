@@ -135,9 +135,11 @@ The [storage worker](storage-worker.md) is a real exec-ed process connected to
 payload reads/writes when `isolatedstorage=true` is configured. This opt-in
 path requires an unprivileged identity and a private, owned root; requested
 backend failure stops that torrent service and never falls back to direct
-payload IO. Allocation is delegated to the worker in isolated mode. Metadata/promotion and
-router persistence remain in the parent. Network/session/verifier workers and the Windows backend are still
-required before global capability separation can be claimed.
+payload IO. Allocation, promotion, exact removal, metainfo/resume/settings
+replacement and fixed DHT/router files are delegated to the storage worker
+when configured. The parent still owns network/session work, most client
+state and global privilege separation; the Windows backend and full
+network/router/verifier split remain pending.
 
 [Local state version 1](local-state.md) documents pause, priorities and comment
 persistence. Desktop priority/comment operations and advanced creation are now

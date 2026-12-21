@@ -977,6 +977,17 @@ A typed null completion and an allocation exception are separate paths.
 - Do not adopt upstream connection replacement until `RemoveConnection` is
   identity-keyed, and do not port the intrusive receive queue without
   releasing the pooled source packet.
+- Accept `info.private` as integer `0`/`1` or byte string `"0"`/`"1"`;
+  malformed, empty, oversized or other values fail closed. Do not silently
+  turn an ambiguous marker into a public swarm just to match Java's
+  non-1-as-public behavior. Preserve the original info bytes and infohash
+  across rewrites.
+- The Java-aligned metadata constants are 64 MiB `MAX_PIECE_LENGTH`, 65536
+  `MAX_NUM_TORRENT_PIECES` and 4 TiB `MAX_TORRENT_LENGTH`; `TorrentScratchLimit`
+  binds to the piece limit. The eager per-block status budget
+  (`MAX_TORRENT_BLOCKS`) remains a stricter native memory ceiling, so
+  metadata above roughly 64 GiB is still rejected fail-closed. Update the
+  static assertions, fuzzer bounds and storage-worker tests together.
 
 ## Do not
 

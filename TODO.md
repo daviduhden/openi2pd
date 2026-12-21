@@ -43,6 +43,31 @@ Android Lint completed at d2720725. See TF-AF9D-01 for the separate
 failure delivering partial status across Binder.
 Track optional torrent v2 persistence separately from v1 migration.
 
+## Native audit continuation (2026-12-21)
+
+A read-only comparison with Java 2.14.1 (`a1c317c7`) and the post-tag
+master tip (`a17a449b`, separately classified) approved
+PROP-1201..PROP-1220 in the
+[native audit register](docs/FEATURE-PARITY.md#native-audit-continuation-2026-12-21).
+The rows track implementation, CI compilation and CI tests separately.
+PROP-1201, PROP-1202, PROP-1203, PROP-1204, PROP-1205, PROP-1206,
+PROP-1207, PROP-1208, PROP-1209, PROP-1210, PROP-1211, PROP-1212,
+PROP-1213, PROP-1214, PROP-1215, PROP-1216, PROP-1217, PROP-1218,
+PROP-1219 and PROP-1220 are Implemented / static; Pending CI compilation;
+Pending CI tests. Do not describe them as compiled, tested or validated
+until the manual CI jobs pass on the published revision. Exact commit
+mapping and prepared regressions are listed in
+[PROGRESS](PROGRESS.md#native-audit-continuation-2026-12-21).
+
+Deferred audit candidates remain outside that register and require
+separate approval or design: non-floodfill DatabaseLookup local
+replies/go-away RouterInfo, LeaseSet receipt/client-subDB separation,
+reverse blind-data cache and client MetaLeaseSet resolution,
+secret-blinded b33/I2CP authorization, RSA signing/key generation,
+Sybil analysis, client destination negative cache, full layered torrent
+bandwidth policy, creation metadata options, the Android first-run
+wizard and broader Android/TUI diagnostic pages.
+
 ## Configuration wizard (2026-12-20)
 
 Run the tools regression transcripts for the 4096-byte answer boundary.

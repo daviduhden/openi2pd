@@ -611,3 +611,23 @@ Trace the return type of both signing branches. PrivateKeys::SignVerified
 returns SigningResult with an explicit boolean conversion. In a boolean
 adapter use has_value() and retain verification. A successful contextual
 conversion in a condition does not imply a valid return conversion.
+
+Reseed trust certificates must pass `X509TimeWindow` at snapshot load
+and again at SU3 verification; window-invalid anchors can remain in
+`TrustInventory` diagnostics but must never enter `m_SigningKeys`.
+Operator files are retained, and expired CRLs fail the whole snapshot
+closed. CRL signature verification is deliberately not implemented and
+must stay documented; do not turn observation into authorization.
+
+Client-auth encrypted LeaseSet HKDF failures return the `AUTH_DATA_FAILED`
+sentinel, never `0` ("no auth"), and temporary key material is cleansed
+on every failure path. Keep the test-only single-shot failure seam
+consumed atomically and never enable it in production.
+
+Ed25519 capability probing is a real raw keygen/import/sign/verify round
+trip that rejects a tampered signature; a name/context lookup alone is
+not availability. ECIES ratchet sessions are keyed by
+`RatchetSessionKey{CryptoKeyType, 32-byte public key}`, not by key bytes
+alone; validate the session's recorded type/key before registration or
+reuse, and remove by exact session object for delayed termination so a
+successor is never disturbed.

@@ -600,6 +600,15 @@ the direct file as a fallback.
   `Send` therefore permits `Error` in either direction. A supervisor
   configuration failure is handle-neutral only if it validates the delegated
   root before creating a profile/token/job.
+- The Linux log worker profile now enforces read confinement through
+  `readablePaths` (`READ_FILE` for files, `READ_FILE|READ_DIR` for
+  directories) and fails closed when Landlock is unavailable. Allow only the
+  concrete log file and optional regular `/etc/localtime`; never grant the
+  parent directory, `EXECUTE`, or general data/config reads.
+- `WindowsWorkerSupervisor::Channel()` is removed: callers use
+  `ChannelSnapshot()` and serialized `SendUntil`/`ReceiveUntil`/`CloseChannel`.
+  `Start()` is one-shot under `m_LifecycleMutex`; snapshot accessors avoid
+  returning references into state reset by `Stop()`/`ReleaseWorker()`.
 
 ## Do not
 

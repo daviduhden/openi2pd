@@ -1474,3 +1474,55 @@ signature custody. Neither changes the advertised transport version.
 For PROP-510 require a matching terminal count before accepting any
 worker output and validate the signed router records again in the
 core. Verify Windows LPAC and Android isolated-service startup separately.
+
+## December 21 native audit continuation
+
+The [native audit register](FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
+tracks PROP-1201..PROP-1220 against Java 2.14.1
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Post-tag master
+`a17a449bd1fbea25a41afcc1402e5839556e21ef` remains a development
+reference; its changes are not stable interoperability requirements.
+All items below are source-level until the manual CI matrix runs on the
+published revision.
+
+Wire and trust boundaries covered by this increment:
+
+- SSU2 Bob PeerTest msg 1 must authenticate Alice's signed transcript
+  before selecting Charlie or forwarding; forced `ssu2.firewalled4/6`
+  must keep the corresponding family status firewalled even after a
+  successful peer test.
+- SAM `STREAM` accepts `DIRECTION=CREATE|RECEIVE|BOTH`, maps publication
+  and connect acceptance to the requested direction, and answers an
+  unknown two-word control command with a bounded sanitized STATUS error
+  instead of silently dropping the connection.
+- I2CP `GetBandwidthLimits` returns the seven bounded fields Java clients
+  read, and `GetDate` sends the version field only when the request
+  carried one.
+- Streaming rejects initial/existing SYNs with nonzero sequence numbers
+  and bounds compressed input before inflation; existing handshake,
+  window, duplicate and close-state rules remain unchanged.
+- Address-book signed entries use canonical name/destination form for
+  signature verification; ordinary props-bearing host entries use the
+  bounded Java-compatible parser while signed actions retain explicit
+  local review and tombstones.
+- Legacy BEP 27 `info.private` byte strings are accepted in the same
+  0/1 domain as integers while malformed or ambiguous values fail closed.
+- LeaseSet2 client-auth HKDF failures return the failure sentinel rather
+  than the no-auth result; ECIES ratchet sessions are indexed by
+  encryption type plus key; Ed25519 capability probing uses a real
+  round trip; reseed trust certificates require a current validity window.
+- Managed client/proxy profiles carry bounded idle thresholds and report
+  effective pool demand (`active`, `reduced`, `suspended`) without
+  exposing activity timestamps or keys.
+- Linux log-worker read confinement and the typed native netDb cache
+  limits are local resource/trust boundaries; they do not change I2P
+  wire messages or persisted RouterInfo/LeaseSet formats.
+
+Unimplemented audit candidates remain explicitly separate: non-floodfill
+DatabaseLookup local replies and stale-floodfill go-away RouterInfo,
+LeaseSet receipt/client-subDB separation, reverse blind-data cache and
+client MetaLeaseSet resolution, secret-blinded b33/I2CP authorization,
+RSA signing/key generation, Sybil analysis, client destination negative
+cache, full layered torrent bandwidth policy, creation metadata options
+and Android/TUI diagnostic expansions. They are not claimed as
+interoperable or complete by this fixture, documentation or CI note.

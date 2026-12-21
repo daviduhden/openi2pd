@@ -208,8 +208,9 @@ sanitizer validation remain pending manual CI.
 
 The serving limits are 32 queued/load/send requests per peer and six active
 sends/loads. Process-wide tickets reserve at most 1200 physical jobs and
-256 MiB of conservative full-piece scratch, including canceled work from
-removed peers. A maximum legal piece still fits when capacity is free.
+64 MiB of conservative full-piece scratch, including canceled work from
+removed peers. A maximum legal piece (64 MiB, matching Java I2PSnark's
+`MAX_PIECE_SIZE`) still fits when capacity is free.
 Capacity refusal uses the legacy peer retry timeout or negotiated Fast reject,
 not an immediate retry loop. These bounds cover temporary serving work;
 verified caches retained after ticket destruction use existing eviction policy.

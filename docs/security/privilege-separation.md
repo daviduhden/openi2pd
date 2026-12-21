@@ -47,8 +47,12 @@ The first production-shaped separation is **logging**:
   `exec`, `error`, `unix`, a pathname read/write promise or an unvalidated
   descriptor. Workers apply their own policy after `execve`; failure is fatal.
 - On Linux the log worker applies the full `LinuxSandbox` role policy:
-  no-new-privs, capability/bounding-set drop, Landlock write restriction,
+  no-new-privs, capability/bounding-set drop, Landlock write restriction to the
+  configured log file and read restriction to that file plus optional
+  `/etc/localtime` (router keys, configuration and data paths are denied),
   AF_INET/AF_INET6-deny seccomp filter and optional empty network namespace.
+  The filesystem domain is installed before any log record is accepted and
+  fails closed if Landlock is unavailable.
   The supervisor only applies `ApplyLinuxSupervisorSandbox` (no-new-privs and
   capability/bounding-set drop). Landlock, seccomp and network namespaces are
   inherited across `fork`+`exec` and can only become stricter, so installing
@@ -64,7 +68,9 @@ The first production-shaped separation is **logging**:
   SID/session checks, restricted-token/Job Object helpers and mitigation
   attributes. The worker is spawned suspended with no inherited handles and
   reconnects by pipe name. AppContainer/LPAC is probed but requested policies
-  fail closed. No worker backend is wired into the Windows daemon yet.
+  fail closed. `WindowsWorkerSupervisor` has serialized lifecycle/channel
+  snapshots and restart bounds, but no worker backend is wired into the
+  Windows daemon yet.
 
 ## Target architecture
 
@@ -102,8 +108,8 @@ The target invariants are:
 | TUI server thread | No | No | No | Local IPC | In daemon process |
 | Router storage worker | No | Four fixed router files | No | Typed fixed-name requests | **Implemented / static; optional `privsep.routerstorage`** |
 | Torrent storage worker | No | Delegated payload/state root | No | Typed payload/metadata requests | **Implemented / static; opt-in `isolatedstorage`** |
-| Network worker | Direct UDP | None | No | Bounded datagram batches | **Partially implemented / static** on Linux with `privsep.network`. NTCP2 and other sockets remain in the core. |
-| Crypto worker | — | — | — | — | **Policy builder only; core still owns keys** |
+| Network worker | Direct UDP/TCP relay | None | No | Bounded datagram batches/stream relays | **Partially implemented / static** on Linux with `privsep.network`/`privsep.ntcp2`. Other sockets and transports remain in the core. |
+| Crypto worker | — | — | Signing/verification worker | Typed RouterInfo/control/signature transcripts | **Optional Linux roles implemented statically (`privsep.routersigner`, `privsep.reseedverifier`); core still owns most keys** |
 | Supervisor | No | No | No | Worker exit status/channel state | **Separate process for the log worker; storage broker separate on OpenBSD** |
 
 This is an **intermediate** stage, not the target architecture. The monolithic

@@ -1011,6 +1011,18 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - For a protected boot broadcast, invoke the receiver callback with an
   intercepted service start and a positive restore control. This verifies
   receiver policy on device without claiming Android framework delivery.
+- Payload-storage diagnostics cross Binder as closed tokens from
+  `TorrentSafStorage` (`unavailable`, `private`, `revoked`, `read-only`,
+  `cancelling`, `broker-unavailable`, `reconnecting`, `connected`), never as
+  English provider text. Map them to localized resources at the fragment
+  boundary; unknown/empty tokens render `value_unknown`. Add new tokens to
+  all four catalogs and cover them in `TorrentSafStorageTest` and
+  `LocaleResourceTest`.
+- Clock diagnostics arrive as five appended fixed metric rows after the
+  24 legacy rows (`RouterSnapshot.METRIC_ROWS` is 29). Pad 23/24-row legacy
+  snapshots to 29 with `-`, treat invalid rows as unknown rather than
+  synchronized, and keep offsets/ages within their bounds. No clock field
+  grants routing or trust authority.
 
 ## Tracking
 

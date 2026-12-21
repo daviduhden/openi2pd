@@ -32,6 +32,9 @@ OpenBSD remains a first-class platform. `pledge`/`unveil` are not disabled by
 the TUI integration, and the TUI/syslog paths are added to unveil with the
 minimum permissions required. The supervisor/log pair is spawned before the
 runtime sandbox and applies its own policy after `execve`; workers refuse to
-run as root. See the validation checklist for what still has to be proven on a
-real host; storage/network/crypto/admin backends and full core confinement are
-not yet implemented.
+run as root. Linux has opt-in network, storage, signer and reseed-verifier
+roles; OpenBSD has pre-created log/storage reservations; Windows and Android
+boundaries exist statically but still need platform evidence. See the
+validation checklist for what still has to be proven on a real host; global
+core confinement and the full network/router/verifier split are not yet
+implemented, and Android/OpenBSD/Windows dynamic evidence remains pending.

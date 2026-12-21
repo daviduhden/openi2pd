@@ -9890,3 +9890,41 @@ the localized format string.
 | 909 | 2c2906d2a | Surface per-listener HTTP denials through the terminal and Android. Updated row decoders | Verify counts against live request load |
 | 1007 | b3ecfae9d | Complete two-link POSIX promotions on restart before rechecking. Test delegated and direct storage against unrelated links | Requires a stable exclusive root. Failure after unlink can leave durability unknown |
 | 915 | ecde1d48f | Review and change internal and exit User-Agent modes with expiring listener authority. Native, command and Android tests | Changes last for the listener lifetime. Legacy pass-through cannot be enabled by IPC |
+
+## Native audit continuation (2026-12-21)
+
+The read-only comparison against Java 2.14.1
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`) and post-tag master
+(`a17a449bd1fbea25a41afcc1402e5839556e21ef`, classified separately)
+approved PROP-1201..PROP-1220. All entries below are
+Implemented / static; Pending CI compilation; Pending CI tests (or
+Pending CI documentation checks for PROP-1219). No current-revision
+dynamic, device, Java-peer or producer evidence exists yet.
+
+| Proposal | Scope | Commits | Prepared regressions | Validation |
+|---|---|---|---|---|
+| PROP-1201 | Managed v4 client/proxy idle thresholds, demand reporting, TUI/Android editors | `e739a0840` | `test-i2ptunnel-targets`, `test-tui-protocol`, `test-i2p-service-readiness`, `RuntimeAdminPolicyTest` | Pending CI |
+| PROP-1202 | Linux log worker read confinement via Landlock allowlists | `f3b4be8a2` | `test-privsep-linux-sandbox` | Pending CI |
+| PROP-1203 | Role-bounded netDb LeaseSet cache and cleanup | `e4452ec13` | `test-netdb-store-lookup-hardening` | Pending CI |
+| PROP-1204 | Bounded netDb worker batches and offline maintenance | `e4452ec13` | `test-netdb-stop-admission` | Pending CI |
+| PROP-1205 | Legacy BEP 27 string private marker | `a2fd7d209` | `test-torrent-bencode`, `test-torrents-security`, `test-torrents-pex` | Pending CI |
+| PROP-1206 | Java-aligned torrent metadata limits and scratch bound | `a2fd7d209` | `test-torrent-bencode`, `test-torrents-creator`, `test-torrent-storage-worker`, fuzzer assertions | Pending CI |
+| PROP-1207 | SSU2 Bob PeerTest msg 1 signature validation | `d4ffcef5c` | `test-ssu2-peertest-policy` | Pending CI |
+| PROP-1208 | RouterContext forced-firewalled publication/status | `d4ffcef5c` | `test-routercontext-update-race` | Pending CI |
+| PROP-1209 | UPnP public-address validation, owned mappings, 725 refusal, rediscovery | `9263b8b1d` | `test-upnp-mapping`; shared reserved-range bound fix | Pending CI |
+| PROP-1210 | Canonical address-book signed entries and ordinary properties | `86cd629b1` | `test-addressbook-actions`, `test-addressbook-persistence` | Pending CI |
+| PROP-1211 | Bounded clock diagnostics in STATE, TUI and Android | `db0e69b52` | `test-timestamp-offset`, `test-tui-protocol`, `test-tui-terminal`, `RouterStatusParserTest` | Pending CI |
+| PROP-1212 | SAM STREAM direction and sanitized unknown-command replies | `c712bcd11` | `test-sam-control-framing`, `test-sam-subsessions`, `test-sam-stream-lifecycle` | Pending CI |
+| PROP-1213 | I2CP bandwidth/date reply parity | `9c12b50d8` | `test-i2cp-session-lifecycle` | Pending CI |
+| PROP-1214 | Streaming nonzero-SYN rejection and compressed input bound | `9c12b50d8` | `test-streaming-destination-packets` | Pending CI |
+| PROP-1215 | Windows supervisor lifecycle locking and channel snapshots | `31d8ca228` | `test-privsep-windows-supervisor`, `ReseedVerifier` caller migration | Pending CI |
+| PROP-1216 | LeaseSet2 client-auth HKDF failure sentinel | `e4452ec13` | `test-leaseset-encrypted-freshness` | Pending CI |
+| PROP-1217 | Ed25519 round-trip probe and typed ECIES session map | `e6af421d3` | `test-openssl-capabilities`, `test-eciesx25519-ratchet-session` | Pending CI |
+| PROP-1218 | Reseed trust-anchor validity window and diagnostics | `d7cc606d0` | `test-su3-bounds` | Pending CI |
+| PROP-1219 | Security/torrent/parity documentation and skill reconciliation | pending docs commit | compile-free documentation and agent-knowledge checks | Pending CI documentation checks |
+| PROP-1220 | Android payload-storage closed status tokens and localization | `de019f3c9` | `TorrentSafStorageTest`, `LocaleResourceTest` | Pending CI |
+
+The [audit register](docs/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
+also records deferred candidates that are not part of this implementation
+increment. Manual workflow results will be recorded in
+[docs/ci/parity-december.md](docs/ci/parity-december.md) after dispatch.

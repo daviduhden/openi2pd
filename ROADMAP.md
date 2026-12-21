@@ -47,6 +47,22 @@ The first group introduces verified signing for PROP-509 and session
 budgets for PROP-202/203. Validate publication failure and grant
 retirement before delegating signing or persisting live scheduler changes.
 
+## Native audit continuation (2026-12-21)
+
+PROP-1201..PROP-1220 were approved from a read-only re-audit against
+I2P Java 2.14.1 and the post-tag master tip. The
+[register](docs/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)
+records scope, status and separation of local static implementation
+from CI compilation/tests and device evidence. The trust and
+resource-safety items (Linux log read confinement, LeaseSet cache and
+HKDF failure propagation, SSU2 PeerTest validation, UPnP address and
+ownership safety, reseed certificate validity), protocol/profile
+corrections and native UI diagnostics/localization are implemented
+statically. Validate the published revision through the manual Linux,
+OpenSSL 3.x/4.x, OpenBSD, Windows, Android, sanitizer/fuzzer, packaging,
+security and agent-knowledge lanes before advancing any status. Deferred
+candidates remain unapproved; do not claim them as parity work.
+
 ## Configuration wizard (2026-12-20)
 
 Keep interactive input limits consistent across line endings and EOF.

@@ -528,3 +528,10 @@ The optional --watch-progress observer uses only PROGRESS over
 the existing authenticated local endpoint. Exercise frozen sequence,
 observer suspension, unavailable sampler and a live service stall
 separately. Never trigger a restart from missing or delayed samples.
+
+Clock diagnostics are read-only STATE fields
+(`clock.synchronized`, `clock.applied_ms`, `clock.target_ms`,
+`clock.consensus`, `clock.consensus_age_s`) bounded to the ProtocolClock
+offset range and 96 h consensus age. Unknown/malformed values must not
+imply synchronized, and these fields never authorize routing, trust or
+floodfill decisions. Do not expose NTP server names or credentials.

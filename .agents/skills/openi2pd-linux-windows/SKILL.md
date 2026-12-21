@@ -448,6 +448,15 @@ worker exit; retain both without removing containment to change results.
   test both directions. `WindowsWorkerSupervisor::Start` must validate a
   delegated write root before creating an AppContainer, otherwise a
   fail-closed test leaves one-time profile/runtime handles.
+- Linux log confinement is a read and write boundary: the Log profile sets
+  `restrictFilesystemReads=true`, and `LogWorker` allows only the configured
+  log file (file rule, not its parent) plus an existing regular
+  `/etc/localtime`. Landlock headers/ABI absence fails closed even when
+  `requireLandlock=false`; never restore the old read-open fallback.
+- `WindowsWorkerSupervisor` no longer returns a raw channel pointer. Use
+  `ChannelSnapshot()`, serialized `SendUntil`/`ReceiveUntil`/`CloseChannel`
+  and snapshot accessors; `Start()` is single-use and serialized by
+  `m_LifecycleMutex` with `Stop()`. Retired channels must not be touched.
 
 ## Do not
 

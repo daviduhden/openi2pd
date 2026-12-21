@@ -818,6 +818,43 @@ a new advertised network capability.
   process's socket and requires a same-UID peer. NTP needs three agreeing
   servers for a large jump; UPnP uses a 3 h renewable lease and refuses a
   same-host IGD.
+- SAM `STREAM DIRECTION=CREATE|RECEIVE|BOTH` is a closed enum: CREATE
+  suppresses LeaseSet publication and refuses accept/forward, RECEIVE
+  refuses connect (`INVALID_DIRECTION`), and shared destinations never
+  change publication policy. Unknown two-word SAM commands answer a
+  sanitized `<DOMAIN> STATUS RESULT=I2P_ERROR` and keep the connection;
+  only a bounded ASCII domain token may be echoed, never operands.
+- Address-book signed entries verify over Java's trimmed/lower-case
+  `name=dest` preimage with sorted properties; ordinary `#!k=v` entries
+  merge without trusting properties and malformed/oversized property
+  text is rejected fail-closed. The explicit local review queue remains
+  mandatory instead of Java's automatic apply.
+- Client-auth LeaseSet2 auth derivation must return the
+  `AUTH_DATA_FAILED` sentinel on HKDF failure; `0` means no auth only.
+  NetDb serves at most 1250 (floodfill) / 750 remote LeaseSets and keeps
+  maintenance running offline in bounded 64-message/20 ms batches.
+- I2CP `GetBandwidthLimits` uses the 16-word layout: client in/out
+  (configured or router * 2/3), router in/burst, router out/burst, a
+  one-second burst window, then zero reserved fields. `GetDate` echoes the
+  router version only when the request carried a version string, and
+  validates optional login options.
+- Streaming drops any SYN with a nonzero sequence number before
+  admission/state mutation, and rejects input above
+  `MAX_COMPRESSED_PACKET_SIZE` (3072 + 23) before allocating or
+  inflating a packet.
+- SSU2 Bob-side PeerTest msg 1 validates Alice's `PeerTestValidate`
+  transcript against the authenticated session identity and local Bob hash
+  before Charlie selection or state allocation; missing identity returns
+  `BobReasonUnspecified`, invalid fields/signature return
+  `BobSignatureFailure`. `ssu2.firewalled4/6` forced status is applied by
+  `RouterContext` at startup and cannot be cleared by a successful peer
+  test; unpublished forced families keep their B cap but no direct endpoint.
+- UPnP publishes an IGD external address only after public-routability
+  validation (private, CGNAT, link-local, NAT64 and mapped forms refused);
+  foreign mappings are never deleted, only owned mappings are renewed or
+  closed, permanent-only lease error 725 is refused, and rediscovery is
+  cooldown-bounded. The shared reserved table's 198.18.0.0/15 bound is
+  `198.19.255.255`.
 
 ## Do not
 
