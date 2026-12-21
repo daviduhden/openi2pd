@@ -12,6 +12,7 @@
  *
  */
 
+#include "version.h"
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -430,7 +431,7 @@ int main ()
 		v4->date = date;
 
 		local.SetProperty ("netId", std::to_string (i2p::context.GetNetID ()));
-		local.SetProperty ("router.version", "2.50.0");
+		local.SetProperty ("router.version", I2P_VERSION);
 		local.SetProperty ("caps", "L");
 		local.CreateBuffer (keys);
 		auto buffer = local.GetSharedBuffer ();
@@ -438,6 +439,8 @@ int main ()
 
 		RouterInfo parsed (buffer->data (), buffer->GetBufferLen ());
 		assert (!parsed.IsUnreachable ());
+		assert (parsed.GetVersion () == I2P_VERSION_NUMBER);
+		assert (!parsed.HasForeignNetId ());
 		assert (parsed.GetNTCP2V4Address () != nullptr);
 		assert (parsed.GetNTCP2V6Address () != nullptr);
 		assert (parsed.GetNTCP2V4Address ()->date == date);

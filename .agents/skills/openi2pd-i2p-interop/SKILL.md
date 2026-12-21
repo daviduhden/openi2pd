@@ -99,6 +99,11 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+Compare the product triple with the signed router.version property
+independently. Exercise fresh and cached descriptors using the protocol
+constant. A new marketing version or Java reference does not authorize
+a new advertised network capability.
+
 - Inspect both Linux interop matrix jobs and their distinct
   `interop-openssl-3-verdicts` and `interop-openssl-4-verdicts`.
   Check the selected formula, CMake major assertion and named JUnit
