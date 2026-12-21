@@ -19,6 +19,8 @@
 #include "Log.h"
 
 #include <cstdint>
+#include <atomic>
+#include <chrono>
 #include <string>
 #include <string_view>
 
@@ -70,6 +72,19 @@ namespace transport
 	{
 		return !mappingClient.empty () && !ourAddress.empty () && mappingClient == ourAddress && !mappingPort.empty ()
 			&& mappingPort == ourPort;
+	}
+
+	/// Process-wide observation from the single daemon mapper.
+	/// 0 unavailable, 1 idle, 2 probing, 3 not mapped, 4 mapped.
+#ifdef USE_UPNP
+	inline std::atomic<uint64_t> mappingObservation { 1 };
+#else
+	inline std::atomic<uint64_t> mappingObservation { 0 };
+#endif
+	inline uint64_t MappingSeconds ()
+	{
+		return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::seconds> (
+			std::chrono::steady_clock::now ().time_since_epoch ()).count ());
 	}
 
 	struct UPnPStatus

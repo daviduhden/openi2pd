@@ -30,6 +30,7 @@
 #include "Config.h"
 #include "RouterContext.h"
 #include "RouterEvents.h"
+#include "UPnP.h"
 #include "PostQuantum.h"
 #include <cstring>
 #include <mutex>
@@ -43,6 +44,7 @@ namespace i2p::util
 		std::array<std::optional<QueueHealth>, 4> queues;
 		std::array<std::string, 6> counters;
 		std::string hybrid;
+		std::array<unsigned, 2> mtu {};
 
 		/// Sample public prefixes and exploratory hops only. Discard
 		/// keys on return. A contended or over-budget pass is unknown.
@@ -104,17 +106,22 @@ namespace i2p::util
 
 		/// Cache only the local signed public record. Provider availability
 		/// comes from the same once-only probes used for publication.
-		static std::string HybridSummary ()
+		static std::string HybridSummary (std::array<unsigned, 2> & output)
 		{
 			using RI = i2p::data::RouterInfo;
 			static std::mutex mutex;
 			static std::shared_ptr<RI::Buffer> previous;
 			static std::string summary;
+			static std::array<unsigned, 2> cachedMtu {};
 			const auto buffer = i2p::context.CopyRouterInfoBuffer ();
 			if (!buffer || !buffer->GetBufferLen ()) return {};
 			std::lock_guard lock (mutex);
 			if (previous && previous->GetBufferLen () == buffer->GetBufferLen ()
-				&& !std::memcmp (buffer->data (), previous->data (), buffer->GetBufferLen ())) return summary;
+				&& !std::memcmp (buffer->data (), previous->data (), buffer->GetBufferLen ()))
+			{
+				output = cachedMtu;
+				return summary;
+			}
 			const RI info (buffer->data (), buffer->GetBufferLen ());
 			if (info.IsUnreachable () || !info.GetAddresses ()) return {};
 			int tcp = 2, udp = 2;
@@ -127,6 +134,7 @@ namespace i2p::util
 			{
 				const auto & a = addresses[i];
 				const int mtu = a && a->ssu ? a->ssu->mtu : 0;
+				if (i >= 2) output[i - 2] = static_cast<unsigned> (mtu);
 				unsigned advertised = 0;
 				if (a && i >= 2) advertised = a->pqVersions;
 				else if (a && a->v >= 3 && a->v <= 5) advertised = 1U << a->v;
@@ -142,6 +150,7 @@ namespace i2p::util
 				}
 			}
 			summary = result;
+			cachedMtu = output;
 			previous = buffer;
 			return result;
 		}
@@ -161,7 +170,7 @@ namespace i2p::util
 			const auto & tunnels = i2p::tunnel::tunnels;
 			const auto & db = i2p::data::netdb;
 			OperationalMetrics data {};
-			data.hybrid = HybridSummary ();
+			data.hybrid = HybridSummary (data.mtu);
 			data.queues = { db.GetQueueHealth (), tunnels.GetQueueHealth (),
 				tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
 			if (auto server = i2p::transport::transports.GetNTCP2Server ())
@@ -206,6 +215,16 @@ namespace i2p::util
 			const auto * server = i2p::transport::transports.GetSSU2Server ();
 			const bool bound = delegated && server && (server->GetPort (true) || server->GetPort (false));
 			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
+			const auto observation = i2p::transport::mappingObservation.load ();
+			const auto stamp = observation >> 3;
+			const auto age = stamp ? i2p::transport::MappingSeconds () - stamp : 0;
+			const auto & transports = i2p::transport::transports;
+			bool configured = false;
+			i2p::config::GetOption ("upnp.enabled", configured);
+			sink ("reachability", Row (configured, observation & 7U, age,
+				i2p::context.GetStatus (), i2p::context.GetError (), i2p::context.GetTesting (),
+				transports.PeerTestAge (true), mtu[0], i2p::context.GetStatusV6 (), i2p::context.GetErrorV6 (),
+				i2p::context.GetTestingV6 (), transports.PeerTestAge (false), mtu[1]));
 			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
 			const auto events = Events ().Read ();

@@ -630,4 +630,8 @@ Defines native Android application resources.
     <string name="diversity_notice">有限样本显示节点多样性可能较低。</string>
     <string name="router_events">路由器事件</string>
     <string name="event_clear">清空事件视图</string>
+    <string name="peer_test_v4">测试可达性 IPv4</string>
+    <string name="peer_test_v6">测试可达性 IPv6</string>
+    <string name="peer_scheduled">已安排节点测试</string>
+    <string name="peer_unavailable">测试不可用或请求过于频繁</string>
 </resources>

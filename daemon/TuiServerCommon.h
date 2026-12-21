@@ -61,7 +61,8 @@ namespace tui
 		NetDbBan,
 		NetDbUnban,
 		AddressSubAdd,
-		AddressSubRemove
+		AddressSubRemove,
+		PeerTest
 	};
 
 	/*

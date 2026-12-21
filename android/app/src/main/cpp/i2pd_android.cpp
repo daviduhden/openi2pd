@@ -1575,7 +1575,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (
 		"");
 }
 
-/// Only address review requests may reach the local dispatcher.
+/// Only address review and family-specific peer tests are admitted.
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 	JNIEnv * env, jclass, jstring input) noexcept
 {
@@ -1590,6 +1590,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 		using Type = i2p::tui::RequestType;
 		switch (parsed->type)
 		{
+		case Type::AdminPeerTest:
 		case Type::AddressPending:
 		case Type::AddressChoices:
 		case Type::AdminAddressReview:

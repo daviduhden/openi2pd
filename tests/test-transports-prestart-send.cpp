@@ -254,6 +254,8 @@ int main ()
 	CheckCorrectionBudget ();
 	CheckSendGuards ();
 	CheckPeerTestRunGeneration ();
+	assert (!i2p::transport::transports.RequestPeerTest (true));
+	assert (!i2p::transport::transports.RequestPeerTest (false));
 	CheckTrustedRouterSnapshot ();
 	return 0;
 }

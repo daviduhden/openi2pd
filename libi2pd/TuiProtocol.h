@@ -180,6 +180,7 @@ namespace tui
 		AdminLogReopen,
 		AdminLogLevel,
 		AdminReseed,
+		AdminPeerTest,
 		AdminShutdown,
 		AdminReloadTunnels,
 		AdminBandwidth,
@@ -682,6 +683,14 @@ namespace tui
 				request.adminValue = *index;
 				request.argument = std::string (level);
 				request.type = RequestType::AdminLogLevel;
+			}
+			else if (action == "PEERTEST")
+			{
+				const auto family = detail::NextToken (rest);
+				if (family != "4" && family != "6")
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "expected IP family" });
+				request.adminValue = family == "4" ? 4 : 6;
+				request.type = RequestType::AdminPeerTest;
 			}
 			else if (action == "RESEED")
 			{

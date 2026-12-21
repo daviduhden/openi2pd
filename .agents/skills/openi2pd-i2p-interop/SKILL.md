@@ -548,3 +548,8 @@ Verify the pinned named reference tag directly. Resolve historical Java
 citations from committed blobs with Git replacement objects disabled.
 Checkout cleanliness is a separate gate and does not identify the source
 bytes used for provenance. The metadata check is not a peer test.
+
+Check operator peer testing at admission, transport dispatch and each
+staggered send. Offline transitions must suppress pending probes.
+Distinguish the last IGD operation from per-family router status,
+advertised MTU and the last attempted test. None proves a live mapping.

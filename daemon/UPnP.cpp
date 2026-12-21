@@ -48,6 +48,7 @@ namespace transport
 		std::lock_guard<std::mutex> lock (m_StatusMutex);
 		m_Status.mapped = mapped;
 		m_Status.lastError = error;
+		mappingObservation.store ((MappingSeconds () << 3) | (mapped ? 4U : 3U));
 	}
 
 	UPnPStatus UPnP::GetStatus () const
@@ -77,6 +78,7 @@ namespace transport
 			{
 				std::lock_guard<std::mutex> lock (m_StatusMutex);
 				m_Status.enabled = false;
+				mappingObservation.store (1);
 				m_Status.mapped = false;
 			}
 		}
@@ -89,6 +91,7 @@ namespace transport
 		{
 			std::lock_guard<std::mutex> lock (m_StatusMutex);
 			m_Status.enabled = true;
+			mappingObservation.store (2);
 			m_Status.mapped = false;
 			m_Status.lastError = 0;
 		}

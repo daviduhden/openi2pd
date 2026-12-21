@@ -90,8 +90,33 @@ public class NetworkFragment extends Fragment {
         view.findViewById(R.id.button_refresh_network)
                 .setOnClickListener(ignored -> viewModel.refresh());
 
+        view.findViewById(R.id.peer_test_v4).setOnClickListener(button -> requestTest(view, button, 4));
+        view.findViewById(R.id.peer_test_v6).setOnClickListener(button -> requestTest(view, button, 6));
         render(null);
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
+    }
+
+    private void requestTest(View owner, View button, int family) {
+        button.setEnabled(false);
+        viewModel.addressReview("ADMIN PEERTEST " + family, reply -> {
+            if (!isAdded() || getView() != owner) return;
+            button.setEnabled(true);
+            android.widget.Toast.makeText(requireContext(), reply != null && reply.contains("result=ok\n")
+                    ? R.string.peer_scheduled : R.string.peer_unavailable,
+                    android.widget.Toast.LENGTH_SHORT).show();
+            viewModel.refresh();
+        });
+    }
+
+    private static String diagnostic(String[] fields, int index) {
+        long age = 0;
+        try {
+            age = Long.parseLong(fields[index + 3]);
+        } catch (NumberFormatException ignored) {
+            // Unknown observation.
+        }
+        return " E" + fields[index + 1] + " PeerTest " + fields[index + 2] + " "
+                + (age > 0 ? (age - 1) + "s" : "-") + " MTU " + fields[index + 4];
     }
 
     /*
@@ -144,6 +169,12 @@ public class NetworkFragment extends Fragment {
                 tcp += "\nIPv4 " + codes.substring(0, 3) + " · IPv6 " + codes.substring(3, 6);
                 udp += "\nIPv4 " + codes.substring(6, 9) + " · IPv6 " + codes.substring(9)
                         + "\n" + getString(R.string.hybrid_codes) + "\n" + getString(R.string.hybrid_marks);
+            }
+            String[] net = snapshot.reachability().split("/", 14);
+            if (net.length == 13) {
+                udp += "\nUPnP " + net[0] + "/" + net[1] + " " + net[2] + "s"
+                        + "\nIPv4 " + net[3] + diagnostic(net, 3)
+                        + "\nIPv6 " + net[8] + diagnostic(net, 8);
             }
             if (snapshot.concentrationWarning()) {
                 tcp += "\n" + getString(R.string.diversity_notice);

@@ -647,4 +647,8 @@ Defines native Android application resources.
     <string name="diversity_notice">Limited sample suggests reduced peer diversity.</string>
     <string name="router_events">Router events</string>
     <string name="event_clear">Clear event view</string>
+    <string name="peer_test_v4">Test reachability IPv4</string>
+    <string name="peer_test_v6">Test reachability IPv6</string>
+    <string name="peer_scheduled">Peer test scheduled</string>
+    <string name="peer_unavailable">Test unavailable or too recent</string>
 </resources>

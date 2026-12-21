@@ -343,6 +343,12 @@ namespace util
 				SetAdminResultMessage (
 					result, command.enabled ? "transit tunnels enabled" : "transit tunnels disabled");
 				break;
+			case AdminCommandKind::PeerTest:
+				if (command.value != 4 && command.value != 6) result.code = AdminResultCode::Invalid;
+				else if (!i2p::transport::transports.RequestPeerTest (command.value == 4))
+					result.code = AdminResultCode::Unavailable;
+				SetAdminResultMessage (result, result.code == AdminResultCode::Ok ? "scheduled" : "unavailable");
+				break;
 			case AdminCommandKind::Online:
 				i2p::transport::transports.SetOnline (command.enabled);
 				result.enabled = i2p::transport::transports.IsOnline ();

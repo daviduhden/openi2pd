@@ -4670,6 +4670,18 @@ void App::DrawStatus (int top, int height, int width)
 			put (warning);
 		}
 		put (" SSU2 IPC " + Field ("network.udp"));
+		const auto net = Split (Field ("reachability"), '/');
+		if (net.size () == 13)
+		{
+			put (" UPnP " + std::string (net[0]) + "/" + std::string (net[1]) + " " + std::string (net[2]) + "s");
+			for (size_t i : { 3U, 8U })
+			{
+				const auto age = ToU64 (net[i + 3]);
+				put (std::string (i == 3 ? " p IPv4 " : " P IPv6 ") + Field (i == 3 ? "network.status4" : "network.status6")
+					+ " E" + std::string (net[i + 1]) + " PeerTest " + std::string (net[i + 2]) + " "
+					+ (age ? std::to_string (age - 1) + "s" : "-") + " MTU " + std::string (net[i + 4]));
+			}
+		}
 		put (std::string (i2p::i18n::tr ("Peak share in tenths (0 unknown)")) + " "
 			+ std::string (i2p::i18n::tr ("Family / IPv4 / IPv6 / hops")) + " " + Field ("diversity"));
 		const auto & hybrid = Field ("hybrid");
@@ -6636,6 +6648,8 @@ void App::HandleKey (int key)
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
 		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 4; return;
+		case 'p': SendAdminCommand ("ADMIN PEERTEST 4"); return;
+		case 'P': SendAdminCommand ("ADMIN PEERTEST 6"); return;
 		case 'J': m_ShowQueues = !m_ShowQueues; m_Scroll = 0; return;
 		case 's': BeginShutdownPrompt (false); return;
 		case 'S': BeginShutdownPrompt (true); return;

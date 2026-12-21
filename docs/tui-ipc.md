@@ -746,3 +746,21 @@ overwritten count. Use sequence for order even if the clock steps.
 START and STOP mean lifecycle requests. ONLINE is transport intent.
 IPv4 and IPv6 values follow RouterStatus in RouterContext.h. A process
 exit discards all events and resets both counters.
+
+## Reachability
+
+Use p (IPv4) or P (IPv6) on Status or the corresponding Android Network
+button to submit `ADMIN PEERTEST 4` or `ADMIN PEERTEST 6`. Success means
+queued. A busy family, restricted route, offline state, disabled or
+proxied SSU2 or the 120 second family cooldown can prevent scheduling.
+The transport drops requests delayed over ten seconds and suppresses
+staggered sends while offline.
+
+Status J and Android display UPnP configured / last observation and
+seconds since observation. Codes are 0 unavailable, 1 idle, 2 probing,
+3 no confirmed mapping and 4 mapping observed. This is the last operation
+across ports and protocols. It cannot certify continued reachability.
+Then for each family the reachability field includes RouterStatus,
+RouterError, testing flag, seconds since last test start plus one
+(zero means unknown), and local advertised SSU2 MTU or zero. The views
+subtract one from nonzero ages. A test start does not imply a reply.

@@ -1435,6 +1435,8 @@ namespace tui
 			case RequestType::AdminLogLevel:
 				return runAdmin (
 					"loglevel", { AdminCommandKind::LogLevel, static_cast<int32_t> (request->adminValue), false });
+			case RequestType::AdminPeerTest:
+				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, false });
 			case RequestType::AdminReloadTunnels:
 				return runAdmin ("reload-tunnels", { AdminCommandKind::ReloadTunnels, 0, false });

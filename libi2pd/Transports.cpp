@@ -319,6 +319,8 @@ namespace transport
 		// instance can run again (the io_context below is restarted, not
 		// rebuilt, so its queued handlers survive Stop()).
 		m_RunGeneration.fetch_add (1, std::memory_order_acq_rel);
+		for (auto & slot : m_TestRequest) slot.store (0);
+		for (auto & slot : m_LastTest) slot.store (0);
 		std::string ntcp2proxy;
 		i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
 		int ntcp2version = 2, ssu2version = 2;
@@ -1010,8 +1012,52 @@ namespace transport
 			LogPrint (eLogWarning, "Transports: Can't detect external IP. SSU or SSU2 is not available");
 	}
 
+	static uint64_t TestClock ()
+	{
+		const auto ticks = std::chrono::steady_clock::now ().time_since_epoch ();
+		return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::seconds> (ticks).count ()) + 1;
+	}
+
+	uint64_t Transports::PeerTestAge (bool v4) const
+	{
+		const auto last = m_LastTest[v4 ? 0 : 1].load ();
+		return last ? TestClock () - last + 1 : 0;
+	}
+
+	bool Transports::RequestPeerTest (bool v4)
+	{
+		if (!IsRunning () || !IsOnline () || !IsBoundSSU2 () || !m_Service || !m_SSU2Server
+			|| m_SSU2Server->UsesProxy () || RoutesRestricted () || i2p::context.IsLimitedConnectivity ()
+			|| (v4 ? !i2p::context.SupportsV4 () || i2p::context.GetTesting ()
+				: !i2p::context.SupportsV6 () || i2p::context.GetTestingV6 ())) return false;
+		const auto generation = m_RunGeneration.load ();
+		const std::weak_ptr<void> lifetime = m_LifetimeToken;
+		auto & slot = m_TestRequest[v4 ? 0 : 1];
+		auto last = slot.load ();
+		const auto now = TestClock ();
+		if ((last && (now <= last || now - last < 120)) || !slot.compare_exchange_strong (last, now)) return false;
+		try
+		{
+			boost::asio::post (*m_Service, [this, lifetime, generation, now, v4]
+			{
+				if (lifetime.expired () || !IsRunning () || generation != m_RunGeneration.load ()
+					|| !IsOnline () || TestClock () - now > 10
+					|| (v4 ? i2p::context.GetTesting () : i2p::context.GetTestingV6 ())) return;
+				PeerTest (v4, !v4);
+			});
+		}
+		catch (...)
+		{
+			auto ticket = now;
+			slot.compare_exchange_strong (ticket, last);
+			return false;
+		}
+		return true;
+	}
+
 	void Transports::PeerTest (bool ipv4, bool ipv6)
 	{
+		if (!IsOnline ()) return;
 		if (RoutesRestricted () || i2p::context.IsLimitedConnectivity () || !m_SSU2Server || m_SSU2Server->UsesProxy ())
 			return;
 		// The stagger timers below are bound to the transports io_context,
@@ -1040,6 +1086,7 @@ namespace transport
 					if (!i2p::context.GetTesting ())
 					{
 						i2p::context.SetTesting (true);
+						m_LastTest[0].store (TestClock ());
 						// send first peer test immediately
 						m_SSU2Server->StartPeerTest (router, true);
 					}
@@ -1060,7 +1107,7 @@ namespace transport
 											m_RunGeneration.load (std::memory_order_acquire),
 											m_IsRunning.load (std::memory_order_acquire), m_SSU2Server != nullptr))
 										return;
-									m_SSU2Server->StartPeerTest (router, true);
+									if (IsOnline ()) m_SSU2Server->StartPeerTest (router, true);
 								});
 						}
 					}
@@ -1087,6 +1134,7 @@ namespace transport
 					if (!i2p::context.GetTestingV6 ())
 					{
 						i2p::context.SetTestingV6 (true);
+						m_LastTest[1].store (TestClock ());
 						// send first peer test immediately
 						m_SSU2Server->StartPeerTest (router, false);
 					}
@@ -1107,7 +1155,7 @@ namespace transport
 											m_RunGeneration.load (std::memory_order_acquire),
 											m_IsRunning.load (std::memory_order_acquire), m_SSU2Server != nullptr))
 										return;
-									m_SSU2Server->StartPeerTest (router, false);
+									if (IsOnline ()) m_SSU2Server->StartPeerTest (router, false);
 								});
 						}
 					}

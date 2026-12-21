@@ -160,6 +160,10 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers ff 200 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases ff 0 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers all 8200 1"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 4"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 6"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 5"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 4 6"));
 	auto netdbRouters = ParseRequest ("I2PDTUI/1 NETDB-ROUTERS");
 	assert (netdbRouters.has_value ());
 	assert (netdbRouters->type == RequestType::NetDbRouters);
