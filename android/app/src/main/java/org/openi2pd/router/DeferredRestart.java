@@ -23,6 +23,57 @@ import java.util.function.Supplier;
  * launching and completion run outside that monitor.
  */
 final class DeferredRestart {
+    /**
+     * Service-side authority across both the queued stop and native
+     * startup. A launch notification alone cannot retire a restart.
+     * Each object belongs to one request and is never reused.
+     */
+    static final class Generation {
+        private Object active;
+        private boolean launched;
+
+        synchronized Object begin() {
+            if (active != null) return null;
+            launched = false;
+            active = new Object();
+            return active;
+        }
+
+        synchronized boolean busy() {
+            return active != null;
+        }
+
+        synchronized boolean current(Object ticket) {
+            return ticket != null && ticket == active;
+        }
+
+        // Only the short wrapper reservation may run under this lock.
+        synchronized void admit(Object ticket, Runnable reserve) {
+            if (current(ticket)) reserve.run();
+        }
+
+        synchronized boolean launched(Object ticket) {
+            if (!current(ticket)) return false;
+            launched = true;
+            return true;
+        }
+
+        synchronized Object awaitingReadiness() {
+            return launched ? active : null;
+        }
+
+        synchronized boolean retire(Object ticket) {
+            if (!current(ticket)) return false;
+            cancel();
+            return true;
+        }
+
+        synchronized void cancel() {
+            active = null;
+            launched = false;
+        }
+    }
+
     private final Object monitor;
     private final BooleanSupplier ready;
     private final Supplier<BooleanSupplier> admit;

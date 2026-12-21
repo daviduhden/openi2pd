@@ -48,7 +48,6 @@ import java.util.concurrent.Executor;
 import java.util.concurrent.ExecutorService;
 import java.util.concurrent.RejectedExecutionException;
 import java.util.concurrent.atomic.AtomicBoolean;
-import java.util.concurrent.atomic.AtomicLong;
 import java.util.function.UnaryOperator;
 
 /**
@@ -182,8 +181,7 @@ public class RouterService extends Service {
     private final AtomicBoolean reseedInFlight = new AtomicBoolean(false);
     private volatile Runnable cancelTorrentImport;
     private volatile Runnable cancelLeaseImport;
-    private final AtomicBoolean restartInProgress = new AtomicBoolean(false);
-    private final AtomicLong restartRequestGeneration = new AtomicLong();
+    private final DeferredRestart.Generation restart = new DeferredRestart.Generation();
     private final RouterControlEndpoint binder = new RouterControlEndpoint(this);
 
     private final ExecutorService safWorker = TorrentSafTaskExecutor.create();
@@ -365,7 +363,7 @@ public class RouterService extends Service {
             if (newState == DaemonWrapper.State.stopped) {
                 mainHandler.removeCallbacks(gracefulStopExpired);
                 pendingDrainResumeMillis = -1L;
-                if (!restartInProgress.get()) {
+                if (!restart.busy()) {
                     releaseMulticastLock();
                 }
             } else if (newState == DaemonWrapper.State.startFailed) {
@@ -389,7 +387,14 @@ public class RouterService extends Service {
                 // router immediately.
                 enqueueControl(() -> beginGracefulShutdownOnWorker(resume));
             }
-            if (newState == DaemonWrapper.State.stopped && !destroyed && !restartInProgress.get()) {
+            Object ready = restart.awaitingReadiness();
+            if (ready != null && newState != DaemonWrapper.State.starting) {
+                mainHandler.post(() -> {
+                    if (!destroyed && ServiceOwnerEpoch.isCurrent(ownerEpoch))
+                        finishRestart(ready, true);
+                });
+            }
+            if (newState == DaemonWrapper.State.stopped && !destroyed && !restart.busy()) {
                 // Stop, graceful-stop expiration and a failed restart
                 // all converge here. An explicit restart keeps the
                 // intent set until the new start completes, so
@@ -591,7 +596,6 @@ public class RouterService extends Service {
             // Persist intent before the worker starts the two-phase
             // restart, so a process death cannot leave a non-sticky
             // half-restarted service behind.
-            beginRunRequest();
             enqueueRestart();
         }
         case RouterCommand.GracefulStop ignored -> {
@@ -921,28 +925,30 @@ public class RouterService extends Service {
                 Log.w(TAG, "unable to start foreground notification");
                 return;
             }
-            beginRunRequest();
             enqueueRestart();
         });
     }
 
     /*
-     * Stop and start the daemon as one explicit user action. The run
-     * intent is persisted by the caller before this reaches the worker,
-     * and the stopped transition is ignored while restartInProgress is
-     * set, so stopIfIdle() cannot stop the service between the two
-     * phases.
+     * Reserve once on the main thread before updating RouterRunState.
+     * A duplicate does not advance the durable run generation or stop
+     * a successor that is still starting.
      */
     private void enqueueRestart() {
-        final long requestGeneration = restartRequestGeneration.incrementAndGet();
-        restartInProgress.set(true);
-        enqueueControl(() -> performRestart(requestGeneration));
+        Object requestGeneration = restart.begin();
+        if (requestGeneration == null) return;
+        beginRunRequest();
+        if (!enqueueControl(() -> performRestart(requestGeneration)))
+            finishRestart(requestGeneration, false);
     }
 
-    private void performRestart(long requestGeneration) {
+    private void performRestart(Object requestGeneration) {
         final long requestOwnerEpoch = ownerEpoch;
-        if (requestGeneration != restartRequestGeneration.get() || !readShouldRun())
+        if (!restart.current(requestGeneration)) return;
+        if (!readShouldRun()) {
+            restart.retire(requestGeneration);
             return;
+        }
         acquireMulticastLock();
         mainHandler.removeCallbacks(gracefulStopExpired);
         pendingDrainResumeMillis = -1L;
@@ -954,8 +960,7 @@ public class RouterService extends Service {
         try {
             daemon.restartDaemon(
                     worker, admission -> ServiceOwnerEpoch.runIfCurrent(requestOwnerEpoch, () -> {
-                        if (!destroyed && requestGeneration == restartRequestGeneration.get())
-                            admission.run();
+                        if (!destroyed) restart.admit(requestGeneration, admission);
                     }), completion);
         } catch (RuntimeException e) {
             Log.e(TAG, "unable to restart the router", e);
@@ -963,12 +968,15 @@ public class RouterService extends Service {
         }
     }
 
-    private void finishRestart(long requestGeneration, boolean restarted) {
-        if (requestGeneration != restartRequestGeneration.get())
-            return;
-        restartInProgress.set(false);
-        if (!restarted) {
-            if (daemon.getState() == DaemonWrapper.State.stopped) {
+    private void finishRestart(Object requestGeneration, boolean launched) {
+        // Publish the waiter before sampling the state. If native start
+        // raced ahead, the sample observes its terminal outcome.
+        if (launched && !restart.launched(requestGeneration)) return;
+        DaemonWrapper.State state = daemon.getState();
+        if (launched && state == DaemonWrapper.State.starting) return;
+        if (!restart.retire(requestGeneration)) return;
+        if (!launched || !state.isStartedOkay()) {
+            if (state == DaemonWrapper.State.stopped || state == DaemonWrapper.State.startFailed) {
                 releaseMulticastLock();
                 persistStopped();
             }
@@ -1016,6 +1024,9 @@ public class RouterService extends Service {
      * deadline.
      */
     private void beginGracefulStopRequest() {
+        // A stop supersedes even a queued restart that has not yet
+        // admitted its native successor.
+        restart.cancel();
         // No router is running: stay sticky only until the native call
         // decides to stop (or starts a drain). A failed call ends in
         // the stopped transition, which persists Stopped again.
@@ -2476,10 +2487,10 @@ public class RouterService extends Service {
         }
     }
 
-    private void enqueueControl(Runnable command) {
+    private boolean enqueueControl(Runnable command) {
         Executor executor = worker;
         if (executor == null || destroyed || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) {
-            return;
+            return false;
         }
         try {
             executor.execute(() -> {
@@ -2494,8 +2505,10 @@ public class RouterService extends Service {
                     mainHandler.post(this::onControlFinished);
                 }
             });
+            return true;
         } catch (RejectedExecutionException e) {
             Log.w(TAG, "router command rejected after shutdown", e);
+            return false;
         }
     }
 
@@ -2648,8 +2661,7 @@ public class RouterService extends Service {
     private void persistStopped() {
         // Fence a restart already queued behind another control task,
         // before the asynchronous native stop itself reaches the FIFO.
-        restartRequestGeneration.incrementAndGet();
-        restartInProgress.set(false);
+        restart.cancel();
         updateRunState(RouterRunState::stop);
     }
 

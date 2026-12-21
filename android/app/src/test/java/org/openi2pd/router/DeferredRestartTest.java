@@ -56,6 +56,27 @@ public final class DeferredRestartTest {
     }
 
     @Test
+    public void oneIntentSurvivesLaunchUntilNativeReadiness() {
+        var gate = new DeferredRestart.Generation();
+        Object first = gate.begin();
+        assertTrue(gate.current(first));
+        assertEquals(null, gate.begin());
+        assertEquals(null, gate.awaitingReadiness());
+        assertTrue(gate.launched(first));
+        assertEquals(first, gate.awaitingReadiness());
+        assertEquals(null, gate.begin());
+        gate.cancel();
+        Object next = gate.begin();
+        gate.admit(first, () -> { throw new AssertionError(); });
+        assertFalse(gate.launched(first));
+        assertFalse(gate.retire(first));
+        assertTrue(gate.current(next));
+        assertTrue(gate.retire(next));
+        assertFalse(gate.retire(next));
+        assertFalse(gate.busy());
+    }
+
+    @Test
     public void busyStartDefersOneContinuationUntilCleanupFinishes() {
         Fixture fixture = new Fixture();
         fixture.request();
