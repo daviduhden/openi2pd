@@ -16,6 +16,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <memory>
 
@@ -31,6 +32,18 @@ namespace tunnel
 	struct TunnelPoolTestAccess
 	{
 		static void RunCreateTunnels (TunnelPool & pool, uint64_t ts) { pool.CreateTunnels (ts); }
+	};
+
+	struct TunnelBuildTestAccess
+	{
+		static auto Order () { return tunnels.GetBuildOrder (); }
+		static void ExpireOutbound ()
+		{
+			// Single-thread fixture. Use the actual pending table
+			// with a clock beyond every outstanding deadline.
+			tunnels.ManagePendingTunnels (
+				std::chrono::steady_clock::now () + std::chrono::seconds (TUNNEL_CREATION_TIMEOUT + 1));
+		}
 	};
 }
 }
@@ -213,6 +226,47 @@ void TestPoolAccounting ()
 
 	pending->SetState (eTunnelStateFailed);
 	tunnels.DeleteTunnelPool (pool);
+	tunnels.Stop ();
+}
+
+void TestSharedBuildWindow ()
+{
+	assert (TunnelBuildStatus::Limit (0, 0, 0) == 2);
+	assert (TunnelBuildStatus::Limit (60, 2000, 301) == 10);
+	assert (TunnelBuildStatus::Limit (600, 2001, 300) == 13);
+	assert (TunnelBuildStatus::Limit (600, 2001, 301) == 0);
+	std::vector<std::shared_ptr<TunnelPool>> pools;
+	for (int i = 0; i < 16; ++i) pools.push_back (tunnels.CreateTunnelPool (1, 1, 1, 1, 0, 0, false));
+	auto config = [] ()
+	{
+		return std::make_shared<TunnelConfig> (
+			std::vector<std::shared_ptr<const IdentityEx>> { MakePeer () }, 1, IdentHash { });
+	};
+	// No configured bandwidth: one client slot and one reserved
+	// for exploration. Borrowing a reply path must not charge it.
+	assert (tunnels.GetBuildStatus ().limit == 2);
+	for (const auto & pool : pools)
+	{
+		auto order = TunnelBuildTestAccess::Order ();
+		assert (!order.empty () && order.front () == pool);
+		auto active = tunnels.CreateOutboundTunnel (config (), nullptr, pool);
+		assert (active && active->GetTunnelPool () == pool);
+		assert (!tunnels.CreateOutboundTunnel (config (), pool));
+		assert (tunnels.CanStartBuild (nullptr));
+		assert (tunnels.CreateOutboundTunnel (config (), nullptr));
+		const auto full = tunnels.GetBuildStatus ();
+		assert (full.pending == 2 && full.exploratory == 1 && full.deferred > 0);
+		assert (!tunnels.CanStartBuild (nullptr));
+		assert (tunnels.CreateOutboundTunnel (nullptr, pool)->IsEstablished ());
+		assert (tunnels.GetBuildStatus ().pending == 2);
+		TunnelBuildTestAccess::ExpireOutbound ();
+		assert (tunnels.GetBuildStatus ().pending == 0);
+	}
+	for (const auto & pool : pools) tunnels.DeleteTunnelPool (pool);
+	assert (TunnelBuildTestAccess::Order ().empty ());
+	assert (!tunnels.CreateOutboundTunnel (config (), pools.front ()));
+	tunnels.Stop ();
+	assert (tunnels.GetBuildStatus ().deferred == 0);
 }
 }
 
@@ -229,5 +283,6 @@ int main ()
 	TestTestTimeout ();
 	TestInboundActivitySkip ();
 	TestPoolAccounting ();
+	TestSharedBuildWindow ();
 	return 0;
 }

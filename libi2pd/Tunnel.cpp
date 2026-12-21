@@ -30,6 +30,7 @@
 #include "Profiling.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
+#include <type_traits>
 #include "util.h"
 #include "ECIESX25519AEADRatchetSession.h"
 
@@ -68,6 +69,12 @@ namespace tunnel
 	}
 
 	void Tunnel::Build (uint32_t replyMsgID, std::shared_ptr<OutboundTunnel> outboundTunnel)
+	{
+		BuildForReplyPool (replyMsgID, outboundTunnel, GetTunnelPool ());
+	}
+
+	void Tunnel::BuildForReplyPool (uint32_t replyMsgID, const std::shared_ptr<OutboundTunnel> & outboundTunnel,
+		const std::shared_ptr<TunnelPool> & replyPool)
 	{
 		const int numHops = m_Config ? m_Config->GetNumHops () : 0;
 		const auto plan = PlanTunnelBuildRecords (numHops, m_Config && numHops > 0 && m_Config->IsInbound ());
@@ -196,8 +203,7 @@ namespace tunnel
 			{
 				// add garlic key/tag for reply
 				auto [key, tag] = m_Config->GetLastHop ()->GetGarlicKey ();
-				auto pool = GetTunnelPool ();
-				auto destination = pool ? pool->GetLocalDestination () : nullptr;
+				auto destination = replyPool ? replyPool->GetLocalDestination () : nullptr;
 				if (destination)
 					destination->SubmitECIESx25519Key (key, tag);
 				else
@@ -585,6 +591,18 @@ namespace tunnel
 
 	Tunnels tunnels;
 
+	size_t TunnelBuildStatus::Limit (uint64_t outboundKiB, uint64_t lag, uint32_t uptime)
+	{
+		if (lag > 2000 && uptime > 300) return 0;
+		return static_cast<size_t> (std::clamp<uint64_t> (outboundKiB / 6, 2, 13));
+	}
+
+	bool TunnelBuildStatus::Allows (bool exploration) const
+	{
+		if (pending >= limit || exploratory > pending) return false;
+		return (exploration ? exploratory : pending - exploratory) < limit - 1;
+	}
+
 	Tunnels::Tunnels ()
 		: m_IsRunning (false)
 		, m_Thread (nullptr)
@@ -661,7 +679,8 @@ namespace tunnel
 		uint32_t replyMsgID, const std::map<uint32_t, std::shared_ptr<TTunnel>> & pendingTunnels)
 	{
 		auto it = pendingTunnels.find (replyMsgID);
-		if (it != pendingTunnels.end () && it->second->GetState () == eTunnelStatePending)
+		if (it != pendingTunnels.end () && it->second->GetState () == eTunnelStatePending
+			&& std::chrono::steady_clock::now () < it->second->m_BuildDeadline)
 		{
 			it->second->SetState (eTunnelStateBuildReplyReceived);
 			return it->second;
@@ -817,6 +836,8 @@ namespace tunnel
 			std::lock_guard<std::mutex> l (m_PendingTunnelsMutex);
 			m_PendingInboundTunnels.clear ();
 			m_PendingOutboundTunnels.clear ();
+			m_LastClientBuild.reset ();
+			m_BuildLagMs = m_BuildDeferrals = 0;
 		}
 	}
 
@@ -835,6 +856,7 @@ namespace tunnel
 		std::this_thread::sleep_for (std::chrono::seconds (1)); // wait for other parts are ready
 
 		uint64_t lastTs = 0, lastPoolsTs = 0, lastMemoryPoolTs = 0;
+		auto nextWake = std::chrono::steady_clock::now () + std::chrono::seconds (1);
 		std::list<std::shared_ptr<I2NPMessage>> msgs;
 		while (m_IsRunning.load (std::memory_order_relaxed))
 		{
@@ -912,6 +934,18 @@ namespace tunnel
 					}
 				}
 
+				// Exclude the queue's normal one-second idle wait.
+				// Expire reservations even while disconnected.
+				const auto now = std::chrono::steady_clock::now ();
+				{
+					std::lock_guard lock (m_PendingTunnelsMutex);
+					m_BuildLagMs = now > nextWake
+						? static_cast<uint64_t> (
+							  std::chrono::duration_cast<std::chrono::milliseconds> (now - nextWake).count ())
+						: 0;
+				}
+				nextWake = now + std::chrono::seconds (1);
+				ManagePendingTunnels (now);
 				if (i2p::transport::transports.IsOnline ())
 				{
 					uint64_t ts = i2p::util::GetSecondsSinceEpoch ();
@@ -1056,7 +1090,6 @@ namespace tunnel
 
 	void Tunnels::ManageTunnels (uint64_t ts)
 	{
-		ManagePendingTunnels (ts);
 		std::vector<std::shared_ptr<Tunnel>> tunnelsToRecreate;
 		ManageInboundTunnels (ts, tunnelsToRecreate);
 		ManageOutboundTunnels (ts, tunnelsToRecreate);
@@ -1064,18 +1097,23 @@ namespace tunnel
 		if (!tunnelsToRecreate.empty ())
 		{
 			if (tunnelsToRecreate.size () > 1) Shuffle (tunnelsToRecreate.begin (), tunnelsToRecreate.end ());
-			for (auto & it : tunnelsToRecreate) it->Recreate ();
+			for (auto & it : tunnelsToRecreate)
+			{
+				const auto pool = it->GetTunnelPool ();
+				if (pool && pool->IsActive () && (!it->GetNumHops () || CanStartBuild (pool.get ()))) it->Recreate ();
+			}
 		}
 	}
 
-	void Tunnels::ManagePendingTunnels (uint64_t ts)
+	void Tunnels::ManagePendingTunnels (std::chrono::steady_clock::time_point now)
 	{
 		std::lock_guard<std::mutex> l (m_PendingTunnelsMutex);
-		ManagePendingTunnels (m_PendingInboundTunnels, ts);
-		ManagePendingTunnels (m_PendingOutboundTunnels, ts);
+		ManagePendingTunnels (m_PendingInboundTunnels, now);
+		ManagePendingTunnels (m_PendingOutboundTunnels, now);
 	}
 
-	template <class PendingTunnels> void Tunnels::ManagePendingTunnels (PendingTunnels & pendingTunnels, uint64_t ts)
+	template <class PendingTunnels>
+	void Tunnels::ManagePendingTunnels (PendingTunnels & pendingTunnels, std::chrono::steady_clock::time_point now)
 	{
 		// check pending tunnel. delete failed or timeout
 		for (auto it = pendingTunnels.begin (); it != pendingTunnels.end ();)
@@ -1085,8 +1123,7 @@ namespace tunnel
 			switch (tunnel->GetState ())
 			{
 			case eTunnelStatePending:
-				if (ts > tunnel->GetCreationTime () + TUNNEL_CREATION_TIMEOUT
-					|| ts + TUNNEL_CREATION_TIMEOUT < tunnel->GetCreationTime ())
+				if (now >= tunnel->m_BuildDeadline)
 				{
 					LogPrint (eLogDebug, "Tunnel: Pending build request ", it->first, " timeout, deleted");
 					// update stats
@@ -1121,8 +1158,15 @@ namespace tunnel
 				if (pool) pool->TunnelBuildFailed ();
 				break;
 			case eTunnelStateBuildReplyReceived:
-				// intermediate state, will be either established of build failed
-				++it;
+				// A thrown reply handler cannot hold a slot forever.
+				if (now < tunnel->m_BuildDeadline)
+					++it;
+				else
+				{
+					it = pendingTunnels.erase (it);
+					FailedTunnelCreation ();
+					if (pool) pool->TunnelBuildFailed ();
+				}
 				break;
 			default:
 				// success
@@ -1293,7 +1337,7 @@ namespace tunnel
 		}
 	}
 
-	void Tunnels::ManageTunnelPools (uint64_t ts)
+	std::vector<std::shared_ptr<TunnelPool>> Tunnels::GetBuildOrder ()
 	{
 		// Snapshot the pool list so a slow pool cannot block
 		// CreateTunnelPool() or DeleteTunnelPool() from a destination thread.
@@ -1302,7 +1346,24 @@ namespace tunnel
 			std::lock_guard<std::mutex> l (m_PoolsMutex);
 			pools.assign (m_Pools.begin (), m_Pools.end ());
 		}
-		for (auto & pool : pools)
+		// Start after the last client that actually obtained a
+		// slot. Full rounds cannot advance the cursor past waiters.
+		std::shared_ptr<TunnelPool> last;
+		{
+			std::lock_guard lock (m_PendingTunnelsMutex);
+			last = m_LastClientBuild.lock ();
+		}
+		if (last)
+		{
+			auto cursor = std::ranges::find (pools, last);
+			if (cursor != pools.end ()) std::rotate (pools.begin (), cursor + 1, pools.end ());
+		}
+		return pools;
+	}
+
+	void Tunnels::ManageTunnelPools (uint64_t ts)
+	{
+		for (auto & pool : GetBuildOrder ())
 		{
 			if (pool && pool->IsActive ()) pool->ManageTunnels (ts);
 		}
@@ -1348,22 +1409,22 @@ namespace tunnel
 
 	template <class TTunnel>
 	std::shared_ptr<TTunnel> Tunnels::CreateTunnel (std::shared_ptr<TunnelConfig> config,
-		std::shared_ptr<TunnelPool> pool, std::shared_ptr<OutboundTunnel> outboundTunnel)
+		std::shared_ptr<TunnelPool> pool, std::shared_ptr<OutboundTunnel> outboundTunnel,
+		std::shared_ptr<TunnelPool> owner)
 	{
 		auto newTunnel = std::make_shared<TTunnel> (config);
-		newTunnel->SetTunnelPool (pool);
+		newTunnel->SetTunnelPool (owner ? owner : pool);
 		uint32_t replyMsgID;
 		i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (&replyMsgID), sizeof (replyMsgID) });
-		AddPendingTunnel (replyMsgID, newTunnel);
+		if (!AddPendingTunnel (replyMsgID, newTunnel)) return nullptr;
 		try
 		{
-			newTunnel->Build (replyMsgID, outboundTunnel);
+			newTunnel->BuildForReplyPool (replyMsgID, outboundTunnel, pool);
 		}
 		catch (...)
 		{
 			// Publication must precede send so a synchronous reply can match.
-			// Retire only this attempt if framing/provider work aborts; a
-			// colliding replacement owns its own correlation entry.
+			// Retire only this attempt if framing/provider work aborts.
 			std::shared_ptr<Tunnel> retired;
 			{
 				std::lock_guard<std::mutex> lock (m_PendingTunnelsMutex);
@@ -1398,24 +1459,74 @@ namespace tunnel
 	}
 
 	std::shared_ptr<OutboundTunnel> Tunnels::CreateOutboundTunnel (
-		std::shared_ptr<TunnelConfig> config, std::shared_ptr<TunnelPool> pool)
+		std::shared_ptr<TunnelConfig> config, std::shared_ptr<TunnelPool> replyPool, std::shared_ptr<TunnelPool> owner)
 	{
 		if (config)
-			return CreateTunnel<OutboundTunnel> (config, pool);
+			return CreateTunnel<OutboundTunnel> (config, replyPool, nullptr, owner);
 		else
-			return CreateZeroHopsOutboundTunnel (pool);
+			return CreateZeroHopsOutboundTunnel (owner ? owner : replyPool);
 	}
 
-	void Tunnels::AddPendingTunnel (uint32_t replyMsgID, std::shared_ptr<InboundTunnel> tunnel)
+	TunnelBuildStatus Tunnels::GetBuildStatusLocked (const TunnelPool * exploratory) const
 	{
-		std::lock_guard<std::mutex> l (m_PendingTunnelsMutex);
-		m_PendingInboundTunnels[replyMsgID] = tunnel;
+		TunnelBuildStatus status;
+		status.lagMs = m_BuildLagMs;
+		status.deferred = m_BuildDeferrals;
+		status.limit
+			= TunnelBuildStatus::Limit (i2p::context.GetBandwidthLimit (), status.lagMs, i2p::context.GetUptime ());
+		auto count = [&] (const auto & pending)
+		{
+			for (const auto & entry : pending)
+			{
+				const auto pool = entry.second->GetTunnelPool ();
+				if (!pool || pool.get () == exploratory) ++status.exploratory;
+				++status.pending;
+			}
+		};
+		count (m_PendingInboundTunnels);
+		count (m_PendingOutboundTunnels);
+		return status;
 	}
 
-	void Tunnels::AddPendingTunnel (uint32_t replyMsgID, std::shared_ptr<OutboundTunnel> tunnel)
+	TunnelBuildStatus Tunnels::GetBuildStatus () const
 	{
-		std::lock_guard<std::mutex> l (m_PendingTunnelsMutex);
-		m_PendingOutboundTunnels[replyMsgID] = tunnel;
+		const auto exploratory = GetExploratoryPool ();
+		std::lock_guard lock (m_PendingTunnelsMutex);
+		return GetBuildStatusLocked (exploratory.get ());
+	}
+
+	bool Tunnels::CanStartBuild (const TunnelPool * pool)
+	{
+		const auto exploratory = GetExploratoryPool ();
+		std::lock_guard lock (m_PendingTunnelsMutex);
+		if (pool && !pool->IsActive ()) return false;
+		if (GetBuildStatusLocked (exploratory.get ()).Allows (!pool || pool == exploratory.get ())) return true;
+		++m_BuildDeferrals;
+		return false;
+	}
+
+	template <class TTunnel>
+	bool Tunnels::AddPendingTunnel (uint32_t replyMsgID, const std::shared_ptr<TTunnel> & tunnel)
+	{
+		const auto pool = tunnel->GetTunnelPool ();
+		const auto exploratory = GetExploratoryPool ();
+		const bool exploration = !pool || pool == exploratory;
+		std::lock_guard lock (m_PendingTunnelsMutex);
+		if (pool && !pool->IsActive ()) return false;
+		// Each map node owns one reservation. A collision never
+		// overwrites another build, even across directions.
+		if (!GetBuildStatusLocked (exploratory.get ()).Allows (exploration)
+			|| m_PendingInboundTunnels.contains (replyMsgID) || m_PendingOutboundTunnels.contains (replyMsgID))
+		{
+			++m_BuildDeferrals;
+			return false;
+		}
+		if constexpr (std::is_same_v<TTunnel, InboundTunnel>)
+			m_PendingInboundTunnels.emplace (replyMsgID, tunnel);
+		else
+			m_PendingOutboundTunnels.emplace (replyMsgID, tunnel);
+		if (!exploration) m_LastClientBuild = pool;
+		return true;
 	}
 
 	void Tunnels::AddOutboundTunnel (std::shared_ptr<OutboundTunnel> newTunnel)

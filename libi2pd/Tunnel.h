@@ -16,6 +16,7 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <chrono>
 #include <algorithm>
 #include <map>
 #include <unordered_map>
@@ -54,6 +55,22 @@ namespace tunnel
 	const int TUNNEL_MANAGE_INTERVAL = 15; // in seconds
 	const int TUNNEL_POOLS_MANAGE_INTERVAL = 5; // in seconds
 	const int TUNNEL_MEMORY_POOL_MANAGE_INTERVAL = 120; // in seconds
+
+	/// Aggregate build capacity across both directions. Limits
+	/// control admission, so a decrease never cancels live work.
+	struct TunnelBuildStatus
+	{
+		size_t pending = 0;
+		size_t exploratory = 0;
+		size_t limit = 0;
+		uint64_t lagMs = 0;
+		uint64_t deferred = 0;
+
+		/// Java BuildExecutor bandwidth and scheduler lag bounds.
+		static size_t Limit (uint64_t outboundKiB, uint64_t lag, uint32_t uptime);
+		/// Keep one slot for exploration and one for clients.
+		bool Allows (bool exploration) const;
+	};
 
 	const size_t I2NP_TUNNEL_MESSAGE_SIZE
 		= TUNNEL_DATA_MSG_SIZE + I2NP_HEADER_SIZE + 34; // reserved for alignment and NTCP 16 + 6 + 12
@@ -200,6 +217,13 @@ namespace tunnel
 		void VisitTunnelHops (TunnelHopVisitor v);
 
 	private:
+		friend class Tunnels;
+		void BuildForReplyPool (uint32_t replyMsgID, const std::shared_ptr<OutboundTunnel> & outboundTunnel,
+			const std::shared_ptr<TunnelPool> & replyPool);
+		// Fixed when the tunnel is first constructed. Only
+		// nonlocal builds enter the pending registry.
+		const std::chrono::steady_clock::time_point m_BuildDeadline
+			= std::chrono::steady_clock::now () + std::chrono::seconds (TUNNEL_CREATION_TIMEOUT);
 		std::shared_ptr<TunnelConfig> m_Config;
 		std::vector<TunnelHop> m_Hops;
 		// Portable atomic shared_ptr storage with a libc++ fallback.
@@ -360,17 +384,25 @@ namespace tunnel
 		int GetTransitTunnelsExpirationTimeout ();
 		void AddOutboundTunnel (std::shared_ptr<OutboundTunnel> newTunnel);
 		void AddInboundTunnel (std::shared_ptr<InboundTunnel> newTunnel);
+		/// Network builds may return null on saturation or collision.
+		/// A null configuration always selects the local zero-hop path.
 		std::shared_ptr<InboundTunnel> CreateInboundTunnel (std::shared_ptr<TunnelConfig> config,
 			std::shared_ptr<TunnelPool> pool, std::shared_ptr<OutboundTunnel> outboundTunnel);
-		std::shared_ptr<OutboundTunnel> CreateOutboundTunnel (
-			std::shared_ptr<TunnelConfig> config, std::shared_ptr<TunnelPool> pool);
+		/// The reply pool receives the garlic tag. An explicit owner
+		/// receives the capacity charge and completed tunnel when
+		/// borrowing a reply path. Admission refusal returns null.
+		std::shared_ptr<OutboundTunnel> CreateOutboundTunnel (std::shared_ptr<TunnelConfig> config,
+			std::shared_ptr<TunnelPool> replyPool, std::shared_ptr<TunnelPool> owner = nullptr);
 		// Returns false for a null message or when the service is stopped.
 		// The list overload consumes its input on both accepted and rejected
 		// posts.
 		bool PostTunnelData (std::shared_ptr<I2NPMessage> msg);
 		bool PostTunnelData (std::list<std::shared_ptr<I2NPMessage>> & msgs);
-		void AddPendingTunnel (uint32_t replyMsgID, std::shared_ptr<InboundTunnel> tunnel);
-		void AddPendingTunnel (uint32_t replyMsgID, std::shared_ptr<OutboundTunnel> tunnel);
+		/// Return a consistent, identity-free pending registry snapshot.
+		TunnelBuildStatus GetBuildStatus () const;
+		/// Cheap preflight before peer selection. Only publication
+		/// under the registry mutex reserves a build slot.
+		bool CanStartBuild (const TunnelPool * pool);
 		std::shared_ptr<TunnelPool> CreateTunnelPool (int numInboundHops, int numOuboundHops, int numInboundTunnels,
 			int numOutboundTunnels, int inboundVariance, int outboundVariance, bool isHighBandwidth);
 		void DeleteTunnelPool (std::shared_ptr<TunnelPool> pool);
@@ -416,9 +448,10 @@ namespace tunnel
 		}
 
 	private:
+		friend struct TunnelBuildTestAccess;
 		template <class TTunnel>
 		std::shared_ptr<TTunnel> CreateTunnel (std::shared_ptr<TunnelConfig> config, std::shared_ptr<TunnelPool> pool,
-			std::shared_ptr<OutboundTunnel> outboundTunnel = nullptr);
+			std::shared_ptr<OutboundTunnel> outboundTunnel = nullptr, std::shared_ptr<TunnelPool> owner = nullptr);
 
 		template <class TTunnel>
 		std::shared_ptr<TTunnel> GetPendingTunnel (
@@ -436,9 +469,13 @@ namespace tunnel
 		void ManageTunnels (uint64_t ts);
 		void ManageOutboundTunnels (uint64_t ts, std::vector<std::shared_ptr<Tunnel>> & toRecreate);
 		void ManageInboundTunnels (uint64_t ts, std::vector<std::shared_ptr<Tunnel>> & toRecreate);
-		void ManagePendingTunnels (uint64_t ts);
-		template <class PendingTunnels> void ManagePendingTunnels (PendingTunnels & pendingTunnels, uint64_t ts);
+		TunnelBuildStatus GetBuildStatusLocked (const TunnelPool * exploratory) const;
+		template <class TTunnel> bool AddPendingTunnel (uint32_t replyMsgID, const std::shared_ptr<TTunnel> & tunnel);
+		void ManagePendingTunnels (std::chrono::steady_clock::time_point now);
+		template <class PendingTunnels>
+		void ManagePendingTunnels (PendingTunnels & pendingTunnels, std::chrono::steady_clock::time_point now);
 		void ManageTunnelPools (uint64_t ts);
+		std::vector<std::shared_ptr<TunnelPool>> GetBuildOrder ();
 
 		std::shared_ptr<ZeroHopsInboundTunnel> CreateZeroHopsInboundTunnel (std::shared_ptr<TunnelPool> pool);
 		std::shared_ptr<ZeroHopsOutboundTunnel> CreateZeroHopsOutboundTunnel (std::shared_ptr<TunnelPool> pool);
@@ -483,6 +520,8 @@ namespace tunnel
 		std::map<uint32_t, std::shared_ptr<InboundTunnel>> m_PendingInboundTunnels; // by replyMsgID
 		std::map<uint32_t, std::shared_ptr<OutboundTunnel>> m_PendingOutboundTunnels; // by replyMsgID
 		mutable std::mutex m_PendingTunnelsMutex;
+		std::weak_ptr<TunnelPool> m_LastClientBuild;
+		uint64_t m_BuildLagMs = 0, m_BuildDeferrals = 0;
 		std::list<std::shared_ptr<InboundTunnel>> m_InboundTunnels;
 		std::list<std::shared_ptr<OutboundTunnel>> m_OutboundTunnels;
 		mutable std::mutex m_TunnelsMutex;

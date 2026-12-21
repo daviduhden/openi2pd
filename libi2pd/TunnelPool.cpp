@@ -1200,6 +1200,7 @@ namespace tunnel
 
 	void TunnelPool::CreateInboundTunnel (uint64_t ts)
 	{
+		if (GetNumInboundHops () > 0 && !tunnels.CanStartBuild (this)) return;
 		LogPrint (eLogDebug, "Tunnels: Creating destination inbound tunnel...");
 		Path path;
 		if (SelectPeers (path, true))
@@ -1228,7 +1229,7 @@ namespace tunnel
 				config = std::make_shared<TunnelConfig> (path.peers, path.farEndTransports);
 			}
 			auto tunnel = tunnels.CreateInboundTunnel (config, shared_from_this (), outboundTunnel);
-			if (tunnel->IsEstablished ()) // zero hops
+			if (tunnel && tunnel->IsEstablished ()) // zero hops
 				TunnelCreated (tunnel);
 		}
 		else
@@ -1256,6 +1257,7 @@ namespace tunnel
 		if (peers.empty () || config)
 		{
 			auto newTunnel = tunnels.CreateInboundTunnel (config, shared_from_this (), outboundTunnel);
+			if (!newTunnel) return;
 			if (newTunnel->IsEstablished ()) // zero hops
 				TunnelCreated (newTunnel);
 			else
@@ -1265,6 +1267,7 @@ namespace tunnel
 
 	void TunnelPool::CreateOutboundTunnel (uint64_t ts)
 	{
+		if (GetNumOutboundHops () > 0 && !tunnels.CanStartBuild (this)) return;
 		LogPrint (eLogDebug, "Tunnels: Creating destination outbound tunnel...");
 		Path path;
 		if (SelectPeers (path, false))
@@ -1308,15 +1311,7 @@ namespace tunnel
 			auto config = std::make_shared<TunnelConfig> (path.peers, inboundTunnel->GetNextTunnelID (),
 				inboundTunnel->GetNextIdentHash (), path.farEndTransports);
 
-			std::shared_ptr<OutboundTunnel> tunnel;
-			// TODO: implement it better
-			tunnel = tunnels.CreateOutboundTunnel (config, inboundTunnel->GetTunnelPool ());
-			if (tunnel)
-			{
-				tunnel->SetTunnelPool (shared_from_this ());
-				if (tunnel->IsEstablished ()) // zero hops
-					TunnelCreated (tunnel);
-			}
+			tunnels.CreateOutboundTunnel (config, inboundTunnel->GetTunnelPool (), shared_from_this ());
 		}
 		else
 			LogPrint (eLogError, "Tunnels: Can't create outbound tunnel, no peers available");
@@ -1357,13 +1352,7 @@ namespace tunnel
 			}
 			auto config = std::make_shared<TunnelConfig> (peers, inboundTunnel->GetNextTunnelID (),
 				inboundTunnel->GetNextIdentHash (), tunnel->GetFarEndTransports ());
-			auto newTunnel = tunnels.CreateOutboundTunnel (config, inboundTunnel->GetTunnelPool ());
-			if (newTunnel)
-			{
-				newTunnel->SetTunnelPool (shared_from_this ());
-				if (newTunnel->IsEstablished ()) // zero hops
-					TunnelCreated (newTunnel);
-			}
+			tunnels.CreateOutboundTunnel (config, inboundTunnel->GetTunnelPool (), shared_from_this ());
 		}
 		else
 			LogPrint (eLogDebug, "Tunnels: Can't re-create outbound tunnel, no inbound tunnels found");

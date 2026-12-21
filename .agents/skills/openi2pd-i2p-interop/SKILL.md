@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Count nonzero-hop builds through the two pending maps under one
+  lock. Keep the owner receiving the capacity charge separate from
+  the borrowed reply pool receiving the garlic tag. Rotate after
+  actual admission and retain the monotonic expiry when offline.
+  Exercise both reserved slots, zero-hop bypass and removed pools
+  with `test-tunnelpool-build-backoff`.
+
 - For tunnel diversity, use a single bounded set per candidate path.
   Include the trusted or connected first hop and recheck the complete
   custom path, since matched destinations can append a gateway. Cover
