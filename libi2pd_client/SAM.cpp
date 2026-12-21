@@ -35,6 +35,7 @@
 #include <unistd.h>
 #endif
 #include "FS.h"
+#include "PrivateLeaf.h"
 #include "Modern.h"
 #include "Base.h"
 #include "Identity.h"
@@ -49,60 +50,18 @@ namespace i2p
 {
 namespace client
 {
-	template <typename Consumer>
-	static auto ReadListenerFile (const char * name, size_t limit, Consumer consume)
-	{
-		const auto path = i2p::fs::DataDirPath (name);
-		std::vector<char> records (limit + 1);
-		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (records.data (), records.size ()); });
-		auto invalid = [] { throw std::runtime_error ("Invalid local listener file"); };
-		size_t used = 0;
-#ifdef _WIN32
-		const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ,
-			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
-		if (file == INVALID_HANDLE_VALUE) invalid ();
-		auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
-		BY_HANDLE_FILE_INFORMATION info {};
-		if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
-			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
-			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > limit)
-			invalid ();
-		DWORD count = 0;
-		if (!ReadFile (file, records.data (), static_cast<DWORD> (records.size ()), &count, nullptr)
-			|| count != info.nFileSizeLow) invalid ();
-		used = count;
-#else
-		const int file = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
-		if (file < 0) invalid ();
-		auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });
-		struct stat info {};
-		if (fstat (file, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
-			|| (info.st_uid != geteuid () && info.st_uid != 0) || (info.st_mode & 0077)
-			|| info.st_size <= 0 || info.st_size > static_cast<off_t> (limit)) invalid ();
-		while (used < records.size ())
-		{
-			const auto count = read (file, records.data () + used, records.size () - used);
-			if (count < 0) invalid ();
-			if (!count) break;
-			used += static_cast<size_t> (count);
-		}
-		if (used != static_cast<size_t> (info.st_size)) invalid ();
-#endif
-		return consume (std::string_view (records.data (), used));
-	}
-
 	std::shared_ptr<LocalClientAuth> LocalClientAuth::Load (Service service)
 	{
-		return ReadListenerFile (service == Service::SAM ? "sam.auth" : "i2cp.auth", MaxBytes,
+		return ReadPrivateLeaf (service == Service::SAM ? "sam.auth" : "i2cp.auth", MaxBytes,
 			[service] (std::string_view records) { return std::make_shared<LocalClientAuth> (service, records); });
 	}
 
 	std::shared_ptr<LocalClientTLS> LocalClientTLS::Load (Service service)
 	{
-		return ReadListenerFile (service == Service::SAM ? "sam.crt" : "i2cp.crt", 65536,
+		return ReadPrivateLeaf (service == Service::SAM ? "sam.crt" : "i2cp.crt", 65536,
 			[service] (std::string_view chain)
 			{
-				return ReadListenerFile (service == Service::SAM ? "sam.key" : "i2cp.key", 16384,
+				return ReadPrivateLeaf (service == Service::SAM ? "sam.key" : "i2cp.key", 16384,
 					[service, chain] (std::string_view key)
 					{ return std::make_shared<LocalClientTLS> (service, chain, key); });
 			});

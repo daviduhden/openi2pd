@@ -28,6 +28,7 @@
 #include "ClientContext.h"
 #include "Config.h"
 #include "Random.h"
+#include "FS.h"
 #include "Destination.h"
 #include "I2PTunnel.h"
 #include "Identity.h"
@@ -467,5 +468,43 @@ int main ()
 		assert (!tunnel->IsRunning ());
 	}
 
+	// A persisted revision must reject stale edits even after
+	// reload. The profile format never names a filesystem path.
+	{
+		using i2p::client::ManagedTunnel;
+		constexpr auto draft = "v1|new|0|chat|client|12000|80|example.i2p|1|0";
+		assert (ManagedTunnel::Parse (draft));
+		assert (!ManagedTunnel::Parse ("v1|new|0|../chat|client|12000|80|example.i2p|1|0"));
+		assert (!ManagedTunnel::Parse ("v1|new|0|chat|client|12000|80|127.0.0.1|1|0"));
+		assert (!ManagedTunnel::Parse ("v1|new|0|chat|client|12000|80|example.i2p|1|0\n"));
+		assert (!ManagedTunnel::Parse ("v1|new|0|chat|client|12000|80|example.i2p|1|0|x"));
+		assert (!ManagedTunnel::Parse ("v1|new|0|chat|server|12000|80|-|0|0"));
+		assert (!ManagedTunnel::Parse ("v1|new|0|chat|server|22|80|-|1|0"));
+		const auto root = std::filesystem::temp_directory_path ()
+			/ ("openi2pd-profiles-" + std::to_string (i2p::crypto::RandomUInt32 ()));
+		assert (std::filesystem::create_directory (root));
+		i2p::fs::DetectDataDir (root.string ());
+		i2p::client::ClientContext client;
+		client.LoadManagedProfiles ();
+		assert (!client.SaveManagedProfile ("v1|new|0|web|server|12000|80|-|1|0"));
+		assert (client.SaveManagedProfile (draft));
+		assert (!client.SaveManagedProfile (draft));
+		const auto records = client.ManagedProfiles ();
+		assert (records.size () == 1);
+		auto profile = ManagedTunnel::Parse (records.front ());
+		assert (profile && profile->revision == 1 && ManagedTunnel::ValidId (profile->id));
+		profile->port = 13000;
+		assert (client.SaveManagedProfile (profile->Encode ()));
+		assert (!client.SaveManagedProfile (profile->Encode ()));
+		i2p::client::ClientContext restored;
+		restored.LoadManagedProfiles ();
+		assert (restored.ManagedProfiles () == client.ManagedProfiles ());
+		assert (!restored.SaveManagedProfile (profile->Encode ()));
+		const auto leaf = "managed-" + profile->id;
+		assert (std::filesystem::exists (root / (leaf + ".identity")));
+		assert (std::filesystem::remove (root / (leaf + ".identity")));
+		assert (std::filesystem::remove (root / (leaf + ".profile")));
+		assert (std::filesystem::remove (root));
+	}
 	return 0;
 }

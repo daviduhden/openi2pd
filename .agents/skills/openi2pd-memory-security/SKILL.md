@@ -157,6 +157,13 @@ reject a different ticket, phase, offset or row count before offering
 confirmation. A queued write is not a failed write and must not be
 retried by a late Binder callback.
 
+For managed profiles, trace the immutable ID, name, revision, type
+and dedicated key choice through save, restart and reload. Test a
+stale edit and refusal of an unlisted loopback backend. ReadPrivateLeaf
+takes fixed or validated leaf names only. A missing identity must not
+enter the legacy create-on-miss key path. An ambiguous profile write
+disables editing until the daemon can re-read the committed revision.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

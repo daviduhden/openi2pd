@@ -19,6 +19,41 @@ Overview
 
 This file uses the .ini file format. It consists of multiple sections each with a unique name.
 
+Managed services
+----------------
+
+The daemon owns up to 128 profiles under its private data directory.
+External INI sections stay read-only. Save writes a profile and cancels
+any outstanding preview. Review a new reload to apply it or restart the
+daemon. A successful save alone does not confirm that a port can bind.
+
+Profiles support `client`, `ircclient`, `server` and `http`. Each uses
+IPv4 loopback on a local port from 1024 through 65535. Specify a lower-case
+I2P name or canonical b32 address for clients. Servers always use a
+dedicated persistent identity. To authorize a local backend for publication
+create `managed-server-ports` in the data directory with one decimal port
+per line, LF separators and private permissions (0600 on POSIX). Only
+list services intended for public access. Never authorize a control
+listener. Stop the service before withdrawing its port authorization.
+
+Each `managed-<id>.profile` contains one canonical version 1 record without
+a trailing newline. The fields are separated by a vertical bar.
+
+```text
+v1|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad
+```
+
+The daemon assigns 32 lowercase hex digits and increments the revision
+after each save. The name uses 1–64 ASCII letters, digits, underscores
+or hyphens. Server destinations use `-`. Both switches use `0` or `1`.
+The name, type and identity choice are immutable. Dedicated profiles
+use the native private key format in `managed-<id>.identity`. These files
+must stay private. Back up profiles and identities together. Never edit
+or copy them while running. The daemon requires exclusive directory
+ownership. If a save fails during replacement, restart and inspect the
+persisted revision before retrying. An interrupted creation may leave an
+unreferenced identity. It is never reclaimed automatically.
+
 Address-book identity changes
 -----------------------------
 

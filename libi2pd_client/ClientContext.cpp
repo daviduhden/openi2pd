@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <openssl/evp.h>
 #include "Modern.h"
+#include "PrivateLeaf.h"
 #include "Random.h"
 #include <iostream>
 #include <sstream>
@@ -72,6 +73,7 @@ namespace client
 		ReadSocksProxy ();
 
 		// I2P tunnels
+		LoadManagedProfiles ();
 		ReadTunnels ();
 
 		// SAM
@@ -236,6 +238,8 @@ namespace client
 		{
 			std::lock_guard lock (m_ReportMutex);
 			m_Report = {};
+			m_Managed.clear ();
+			m_ManagedReady = false;
 		}
 
 		if (m_SamBridge)
@@ -724,6 +728,14 @@ namespace client
 	bool ClientContext::LoadPrivateKeys (i2p::data::PrivateKeys & keys, std::string_view filename,
 		i2p::data::SigningKeyType sigType, i2p::data::CryptoKeyType cryptoType)
 	{
+		if (i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelIdentity, filename))
+		{
+			const std::string leaf (filename);
+			return ReadPrivateLeaf (leaf.c_str (), 4096, [&] (std::string_view bytes)
+			{
+				return keys.FromBuffer (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ()) == bytes.size ();
+			});
+		}
 		if (UsesTransientTunnelKeys (filename))
 		{
 			keys = i2p::data::PrivateKeys::CreateRandomKeys (sigType, cryptoType, true);
@@ -1099,6 +1111,188 @@ namespace client
 		return w;
 	}
 
+	namespace
+	{
+		std::string ProfileLeaf (const ManagedTunnel & profile)
+		{
+			return "managed-" + profile.id + ".profile";
+		}
+
+		std::string IdentityLeaf (const ManagedTunnel & profile)
+		{
+			return "managed-" + profile.id + ".identity";
+		}
+
+		bool AllowedBackend (const ManagedTunnel & profile)
+		{
+			if (std::holds_alternative<ManagedTunnel::Client> (profile.route)) return true;
+			// A browser or local control client cannot publish an
+			// arbitrary loopback service through the router.
+			return ReadPrivateLeaf ("managed-server-ports", 1024, [&] (std::string_view ports)
+			{
+				const auto selected = std::to_string (profile.port);
+				bool allowed = false;
+				while (!ports.empty ())
+				{
+					const auto end = ports.find ('\n');
+					const auto line = ports.substr (0, end);
+					if (line.empty () || line.size () > 5 || line.find_first_not_of ("0123456789") != line.npos)
+						return false;
+					if (line == selected) allowed = true;
+					if (end == ports.npos) break;
+					ports.remove_prefix (end + 1);
+				}
+				return allowed;
+			});
+		}
+
+		bool CreateManagedIdentity (const ManagedTunnel & profile)
+		{
+			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			std::array<uint8_t, 4096> bytes {};
+			auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+			const auto len = keys.GetFullLen ();
+			if (!len || len > bytes.size () || keys.ToBuffer (bytes.data (), bytes.size ()) != len) return false;
+			return i2p::data::WriteArtifact (i2p::data::StorageArtifact::TunnelIdentity,
+				IdentityLeaf (profile), { bytes.data (), len });
+		}
+
+		bool StoreManaged (const ManagedTunnel & profile, std::string_view data)
+		{
+			return i2p::data::WriteArtifact (i2p::data::StorageArtifact::TunnelProfile, ProfileLeaf (profile),
+				{ reinterpret_cast<const uint8_t *> (data.data ()), data.size () });
+		}
+
+		bool MatchesManagedFile (const ManagedTunnel & profile)
+		{
+			return ReadPrivateLeaf (ProfileLeaf (profile).c_str (), 1024,
+				[&] (std::string_view bytes) { return bytes == profile.Encode (); });
+		}
+	}
+
+	std::vector<std::string> ClientContext::ManagedProfiles () const
+	{
+		std::lock_guard lock (m_ReportMutex);
+		std::vector<std::string> result;
+		for (const auto & item : m_Managed) result.push_back (item.second.Encode ());
+		return result;
+	}
+
+	void ClientContext::LoadManagedProfiles ()
+	{
+		if (m_ManagedReady) return;
+		// Read only at startup. Manual edits invalidate subsequent
+		// writes until the operator restarts the daemon.
+		std::map<std::string, ManagedTunnel> profiles;
+		try
+		{
+			for (const auto & entry : std::filesystem::directory_iterator (i2p::fs::GetDataDir ()))
+			{
+				const auto file = entry.path ().filename ().string ();
+				if (!i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelProfile, file)) continue;
+				auto profile = ReadPrivateLeaf (file.c_str (), 1024, ManagedTunnel::Parse);
+				if (!profile || !profile->revision || ProfileLeaf (*profile) != file ||
+					profiles.size () >= 128 || !profiles.emplace (profile->name, *profile).second)
+					throw std::runtime_error ("Invalid managed tunnel profile");
+			}
+			std::lock_guard lock (m_ReportMutex);
+			m_Managed.swap (profiles);
+			m_ManagedReady = true;
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "Clients: Cannot load managed profiles, editing disabled");
+		}
+	}
+
+	bool ClientContext::SaveManagedProfile (std::string_view draft)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (!m_ManagedReady) return false;
+		try
+		{
+			auto profile = ManagedTunnel::Parse (draft);
+			if (!profile || !AllowedBackend (*profile)) return false;
+			auto prior = m_Managed.find (profile->name);
+			const bool create = profile->revision == 0;
+			if (create)
+			{
+				if (prior != m_Managed.end () || m_Managed.size () >= 128 ||
+					m_ServiceNames.Contains (profile->name) || m_ActiveSections.contains (profile->name)) return false;
+				std::array<uint8_t, 16> random {};
+				i2p::crypto::FillRandomBytes (random);
+				constexpr std::string_view hex = "0123456789abcdef";
+				profile->id.clear ();
+				for (const auto byte : random)
+				{
+					profile->id.push_back (hex[byte >> 4]);
+					profile->id.push_back (hex[byte & 15]);
+				}
+				for (const auto & leaf : { ProfileLeaf (*profile), IdentityLeaf (*profile) })
+					if (std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf)).type () !=
+						std::filesystem::file_type::not_found) return false;
+			}
+			else
+			{
+				if (prior == m_Managed.end () || prior->second.id != profile->id ||
+					prior->second.revision != profile->revision || prior->second.kind != profile->kind ||
+					prior->second.dedicated != profile->dedicated ||
+					profile->revision == std::numeric_limits<int32_t>::max () ||
+					!MatchesManagedFile (prior->second)) return false;
+			}
+			if (std::holds_alternative<ManagedTunnel::Client> (profile->route))
+				for (const auto & [name, other] : m_Managed)
+					if (name != profile->name && other.port == profile->port &&
+						std::holds_alternative<ManagedTunnel::Client> (other.route)) return false;
+			++profile->revision;
+			auto next = m_Managed;
+			next.insert_or_assign (profile->name, *profile);
+			// A failed second commit leaves an unreferenced private
+			// identity. Never retry by overwriting a retained one.
+			if (create && profile->dedicated && !CreateManagedIdentity (*profile)) return false;
+			// A failed acknowledgement may follow a committed
+			// rename. Refuse further editing until the next scan.
+			m_ManagedReady = false;
+			if (!StoreManaged (*profile, profile->Encode ())) return false;
+			m_ManagedReady = true;
+			std::lock_guard lock (m_ReportMutex);
+			m_Managed.swap (next);
+			m_Report = {};
+			m_PreviewSections.clear ();
+			return true;
+		}
+		catch (const std::exception &) { return false; }
+	}
+
+	boost::property_tree::ptree ClientContext::ManagedSections () const
+	{
+		boost::property_tree::ptree sections;
+		for (const auto & [name, profile] : m_Managed)
+		{
+			if (!AllowedBackend (profile) || !MatchesManagedFile (profile))
+				throw std::runtime_error ("Managed profile policy changed");
+			boost::property_tree::ptree fields;
+			fields.put ("type", profile.kind);
+			fields.put ("port", profile.port);
+			fields.put ("address", "127.0.0.1");
+			fields.put ("keys", profile.dedicated ? IdentityLeaf (profile) : "transient");
+			fields.put ("startOnLoad", profile.start ? "true" : "false");
+			if (auto client = std::get_if<ManagedTunnel::Client> (&profile.route))
+			{
+				fields.put ("destination", client->destination);
+				fields.put ("destinationport", profile.remote);
+			}
+			else
+			{
+				fields.put ("host", "127.0.0.1");
+				fields.put ("inport", profile.remote);
+			}
+			sections.push_back ({ name, fields });
+		}
+		return sections;
+	}
+
 	// Validate the full reload input before touching any service.
 	bool ClientContext::ReadTunnels (bool reload, bool preview, int32_t expected)
 	{
@@ -1172,6 +1366,8 @@ namespace client
 						if (filter && (filter->empty () || !FilterDefinition::Parse (*filter, error))) return false;
 					}
 				}
+				snapshot.push_back (ManagedSections ());
+				sources.emplace_back ("managed");
 			}
 			catch (const std::exception &) { return false; }
 			Sections desired;
@@ -1232,6 +1428,16 @@ namespace client
 		{
 			m_ServiceNames.Clear ();
 			for (const auto & path : sources) ReadTunnels (path, numClientTunnels, numServerTunnels);
+			try
+			{
+				auto managed = ManagedSections ();
+				ApplyTunnelSections ("managed", managed, numClientTunnels, numServerTunnels);
+			}
+			catch (const std::exception &)
+			{
+				LogPrint (eLogError, "Clients: Managed tunnel startup refused");
+				return false;
+			}
 		}
 		LogPrint (eLogInfo, "Clients: ", numClientTunnels, " I2P client tunnels created");
 		LogPrint (eLogInfo, "Clients: ", numServerTunnels, " I2P server tunnels created");

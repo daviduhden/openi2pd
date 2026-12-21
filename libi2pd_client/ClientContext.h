@@ -31,6 +31,7 @@
 #include <boost/asio.hpp>
 #include <boost/property_tree/ptree_fwd.hpp>
 #include "Destination.h"
+#include "ManagedTunnel.h"
 #include "I2PService.h"
 #include "I2PTunnel.h"
 #include "UDPTunnel.h"
@@ -242,6 +243,16 @@ namespace client
 		int32_t PreviewTunnelReload ();
 		/// Copy only the reviewed service names and outcomes.
 		TunnelReloadReport GetTunnelReloadReport () const;
+		/// Load managed profiles once after data directory
+		/// initialization and before starting any services.
+		/// An unsafe file disables editing until restart.
+		void LoadManagedProfiles ();
+		/// Return canonical profile records without any key bytes.
+		/// The caller owns the snapshot. At most 128 are live.
+		std::vector<std::string> ManagedProfiles () const;
+		/// Persist a versioned draft without restarting services.
+		/// False also covers ambiguous storage acknowledgments.
+		bool SaveManagedProfile (std::string_view draft);
 
 		std::shared_ptr<ClientDestination> GetSharedLocalDestination () const
 		{
@@ -323,6 +334,7 @@ namespace client
 		void SetLanguage (const std::shared_ptr<const i2p::i18n::Locale> language) { m_Language = language; };
 
 	private:
+		boost::property_tree::ptree ManagedSections () const;
 		bool ReadTunnels (bool reload = false, bool preview = false, int32_t expected = 0);
 		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
 			int & numClientTunnels, int & numServerTunnels);
@@ -387,6 +399,8 @@ namespace client
 			m_ServerForwards; // <destination,port> -> udp tunnel
 
 		TunnelServiceNameRegistry m_ServiceNames;
+		std::map<std::string, ManagedTunnel> m_Managed;
+		bool m_ManagedReady = false;
 		// The daemon owner alone touches stamps. They cover
 		// credential-bearing fields and never cross IPC or logs.
 		using SectionStamp = std::array<unsigned char, 32>;
