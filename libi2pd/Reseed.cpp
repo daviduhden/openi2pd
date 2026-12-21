@@ -911,6 +911,17 @@ namespace data
 				const EVP_MD * digestAlgorithm = GetSU3Digest (signatureType);
 				const bool eddsa = IsSU3EdDSAType (signatureType);
 				auto key = it->second.key.get ();
+				// Recheck the anchor window at use so a long-lived
+				// trust snapshot cannot outlive a certificate valid
+				// at load.
+				if (!key
+					|| (it->second.certificate
+						&& !i2p::crypto::X509TimeWindow (X509_get0_notBefore (it->second.certificate.get ()),
+							X509_get0_notAfter (it->second.certificate.get ()))))
+				{
+					LogPrint (eLogWarning, "Reseed: SU3 signing certificate is not valid now");
+					return failure ("signature");
+				}
 				for (const auto & list : m_Revocations)
 					if (!i2p::crypto::X509TimeWindow (
 							X509_CRL_get0_lastUpdate (list.get ()), X509_CRL_get0_nextUpdate (list.get ())))
@@ -1322,8 +1333,13 @@ namespace data
 		if (!key) return;
 		const int family = EVP_PKEY_base_id (key.get ());
 		if (family != EVP_PKEY_ED25519 && family != EVP_PKEY_RSA && family != EVP_PKEY_EC) return;
+		// Record snapshot-time validity for inventory diagnostics
+		// and later filtering; ProcessSU3Stream checks the live window
+		// again.
+		const bool timeValid = i2p::crypto::X509TimeWindow (
+			X509_get0_notBefore (cert.get ()), X509_get0_notAfter (cert.get ()));
 		// A conflict retires the subject for the entire snapshot.
-		auto [pos, inserted] = keys.try_emplace (name, Anchor { cert, key });
+		auto [pos, inserted] = keys.try_emplace (name, Anchor { cert, key, timeValid });
 		if (!inserted && pos->second.certificate && X509_cmp (pos->second.certificate.get (), cert.get ()) != 0)
 			pos->second = {};
 	}
@@ -1372,7 +1388,10 @@ namespace data
 					LoadCertificate (pem, loaded);
 					continue;
 				}
-				// Operator-provisioned CRLs can only remove trust.
+				// Operator-provisioned CRLs can only remove trust. The
+				// validity window and issuer/serial match are enforced
+				// here, but CRL signatures are not verified; malformed,
+				// unreadable or out-of-window CRLs fail closed below.
 				std::unique_ptr<BIO, decltype (&BIO_free)> bio (
 					BIO_new_mem_buf (pem.data (), static_cast<int> (pem.size ())), BIO_free);
 				if (!bio) return false;
@@ -1402,9 +1421,24 @@ namespace data
 			}
 			return false;
 		});
+		// Observe every CRL-filtered certificate, including anchors
+		// outside their validity window, so TrustInventory can warn
+		// about them. Observation is never authorization; only current
+		// anchors below become usable signing keys.
 		for (const auto & item : loaded)
 			m_Trust.Add (TrustEntry::Observe (item.second.certificate.get ()));
 		m_Trust.rejected -= loaded.size ();
+		const auto observed = loaded.size ();
+		std::erase_if (loaded, [] (const auto & pair)
+		{
+			const auto cert = pair.second.certificate.get ();
+			if (!cert || !pair.second.timeValid) return true;
+			return !i2p::crypto::X509TimeWindow (
+				X509_get0_notBefore (cert), X509_get0_notAfter (cert));
+		});
+		if (observed > loaded.size ())
+			LogPrint (eLogWarning, "Reseed: ", observed - loaded.size (),
+				" signing certificates outside validity window");
 		m_Trust.complete = true;
 		m_SigningKeys.swap (loaded);
 		LogPrint (eLogInfo, "Reseed: ", m_SigningKeys.size (), " signing identities loaded");

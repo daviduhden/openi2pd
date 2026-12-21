@@ -204,6 +204,15 @@ namespace data
 		/// Call on the owning reseeder thread before imports; concurrent
 		/// reload and verification are unsupported. Unknown signers fail
 		/// verification instead of importing unverified data.
+		///
+		/// Certificates outside their notBefore/notAfter window are
+		/// observed in `TrustInventory` for diagnostics but are never
+		/// installed as signing anchors; verification rechecks the
+		/// validity window at use. CRLs are operator-provisioned
+		/// trust-removal inputs: validity window and issuer/serial
+		/// match are enforced, but CRL signatures are not verified. A
+		/// malformed, unreadable or out-of-window CRL denies the whole
+		/// snapshot instead of being ignored.
 		/// @return number of distinct usable signer identities loaded.
 		size_t LoadCertificates ();
 		/// Borrow until reload on the owning thread.
@@ -221,6 +230,8 @@ namespace data
 		{
 			std::shared_ptr<X509> certificate;
 			std::shared_ptr<EVP_PKEY> key;
+			// Snapshot-time validity; ProcessSU3Stream checks again.
+			bool timeValid { true };
 		};
 		using SigningKeys = std::map<std::string, Anchor>;
 		std::vector<std::shared_ptr<X509_CRL>> m_Revocations;

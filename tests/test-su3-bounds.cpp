@@ -10,14 +10,17 @@
  *
  */
 
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
+#include <ctime>
 #include <filesystem>
 #include <fstream>
 #include <memory>
 #include <stdexcept>
 #include <string>
+#include <thread>
 #include <vector>
 #include <openssl/evp.h>
 #include <openssl/ec.h>
@@ -108,6 +111,94 @@ void AppendBe64 (std::vector<uint8_t> & out, uint64_t value)
 std::vector<uint8_t> HeaderPrefix ()
 {
 	return { 'I', '2', 'P', 's', 'u', '3' };
+}
+
+struct TrustFixtureCertificate
+{
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key { nullptr, EVP_PKEY_free };
+	std::unique_ptr<X509, decltype (&X509_free)> cert { nullptr, X509_free };
+};
+
+TrustFixtureCertificate CreateTrustFixtureCertificate (const std::vector<std::string> & commonNames,
+	bool withOrganization, long notBeforeOffset, long notAfterOffset, long serial = 1)
+{
+	TrustFixtureCertificate result;
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> generator (
+		EVP_PKEY_CTX_new_id (EVP_PKEY_ED25519, nullptr), EVP_PKEY_CTX_free);
+	assert (generator && EVP_PKEY_keygen_init (generator.get ()) == 1);
+	EVP_PKEY * raw = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &raw) == 1);
+	result.key.reset (raw);
+	result.cert.reset (X509_new ());
+	assert (result.key && result.cert);
+	assert (X509_set_pubkey (result.cert.get (), result.key.get ()) == 1);
+	assert (ASN1_INTEGER_set (X509_get_serialNumber (result.cert.get ()), serial) == 1);
+	assert (X509_gmtime_adj (X509_getm_notBefore (result.cert.get ()), notBeforeOffset));
+	assert (X509_gmtime_adj (X509_getm_notAfter (result.cert.get ()), notAfterOffset));
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
+	assert (name);
+	for (const auto & cn : commonNames)
+		assert (X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC,
+					reinterpret_cast<const unsigned char *> (cn.c_str ()), -1, -1, 0)
+			== 1);
+	if (withOrganization)
+		assert (X509_NAME_add_entry_by_txt (name.get (), "O", MBSTRING_ASC,
+					reinterpret_cast<const unsigned char *> ("fixture"), -1, -1, 0)
+			== 1);
+	assert (X509_set_subject_name (result.cert.get (), name.get ()) == 1);
+	assert (X509_set_issuer_name (result.cert.get (), name.get ()) == 1);
+	assert (X509_sign (result.cert.get (), result.key.get (), nullptr) > 0);
+	return result;
+}
+
+void WritePemCertificate (const std::filesystem::path & path, X509 * cert)
+{
+	std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.string ().c_str (), "w"), BIO_free);
+	assert (file && PEM_write_bio_X509 (file.get (), cert) == 1);
+}
+
+void WritePemCrl (const std::filesystem::path & path, X509_CRL * list)
+{
+	std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.string ().c_str (), "w"), BIO_free);
+	assert (file && PEM_write_bio_X509_CRL (file.get (), list) == 1);
+}
+
+std::vector<uint8_t> BuildSignedTestBundle (EVP_PKEY * key, const std::string & signer)
+{
+	constexpr char publication[] = "1700000000";
+	constexpr uint8_t content[] = { 'P', 'K', 3, 4 };
+	auto bytes = HeaderPrefix ();
+	AppendBe16 (bytes, 0);
+	AppendBe16 (bytes, 7); // Ed25519
+	AppendBe16 (bytes, 64);
+	AppendBe16 (bytes, 16); // version length
+	AppendBe16 (bytes, static_cast<uint16_t> (signer.size ()));
+	AppendBe64 (bytes, sizeof (content));
+	AppendBe16 (bytes, 0);
+	AppendBe16 (bytes, 3);
+	bytes.resize (40, 0);
+	bytes.insert (bytes.end (), publication, publication + sizeof (publication) - 1);
+	bytes.resize (56, 0);
+	bytes.insert (bytes.end (), signer.begin (), signer.end ());
+	bytes.insert (bytes.end (), content, content + sizeof (content));
+	std::array<uint8_t, 64> digest { };
+	unsigned int digestLength = 0;
+	assert (EVP_Digest (bytes.data (), bytes.size (), digest.data (), &digestLength, EVP_sha512 (), nullptr)
+		== 1);
+	assert (digestLength == digest.size ());
+	std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (EVP_MD_CTX_new (), EVP_MD_CTX_free);
+	assert (ctx && EVP_DigestSignInit (ctx.get (), nullptr, nullptr, nullptr, key) == 1);
+	std::array<uint8_t, 64> signature { };
+	size_t signatureLength = signature.size ();
+	assert (EVP_DigestSign (ctx.get (), signature.data (), &signatureLength, digest.data (), digestLength) == 1);
+	assert (signatureLength == signature.size ());
+	bytes.insert (bytes.end (), signature.begin (), signature.end ());
+	return bytes;
+}
+
+std::string BundleDocument (const std::vector<uint8_t> & bytes)
+{
+	return std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 }
 
 // Generate an ephemeral signer. Only its public certificate and
@@ -343,6 +434,28 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	assert (reader.ReadSU3File (invalid.c_str ()).error == "signature");
 	assert (reader.ReadSU3File (changed.c_str ()).error == "signature");
 	assert (reader.ReadSU3File (trailing.c_str ()).error == "protocol");
+	// A CRL whose issuer does not match must not revoke the anchor.
+	{
+		std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> other (X509_NAME_new (), X509_NAME_free);
+		constexpr unsigned char otherIssuer[] = "other-authority";
+		assert (other
+			&& X509_NAME_add_entry_by_txt (other.get (), "CN", MBSTRING_ASC, otherIssuer, -1, -1, 0) == 1);
+		std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> wrong (X509_CRL_new (), X509_CRL_free);
+		assert (wrong && X509_CRL_set_issuer_name (wrong.get (), other.get ()) == 1);
+		assert (X509_CRL_set1_lastUpdate (wrong.get (), X509_getm_notBefore (cert.get ())) == 1);
+		assert (X509_CRL_set1_nextUpdate (wrong.get (), X509_getm_notAfter (cert.get ())) == 1);
+		auto otherEntry = X509_REVOKED_new ();
+		assert (otherEntry
+			&& X509_REVOKED_set_serialNumber (otherEntry, X509_get_serialNumber (cert.get ())) == 1);
+		assert (X509_REVOKED_set_revocationDate (otherEntry, X509_getm_notBefore (cert.get ())) == 1);
+		assert (X509_CRL_add0_revoked (wrong.get (), otherEntry) == 1);
+		assert (X509_CRL_sign (wrong.get (), key.get (), md) > 0);
+		const auto path = (root / "reseed" / "other-issuer.crl").string ();
+		std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.c_str (), "w"), BIO_free);
+		assert (file && PEM_write_bio_X509_CRL (file.get (), wrong.get ()) == 1);
+	}
+	assert (reader.LoadCertificates () == 1);
+	assert (std::filesystem::remove (root / "reseed" / "other-issuer.crl"));
 	std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> list (X509_CRL_new (), X509_CRL_free);
 	assert (list && X509_CRL_set_issuer_name (list.get (), name.get ()) == 1);
 	assert (X509_CRL_set1_lastUpdate (list.get (), X509_getm_notBefore (cert.get ())) == 1);
@@ -358,9 +471,169 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 		assert (file && PEM_write_bio_X509_CRL (file.get (), list.get ()) == 1);
 	}
 	assert (reader.LoadCertificates () == 0);
+	const auto denied = reader.GetTrustInventory ();
+	assert (denied.complete && denied.revoked == 1 && denied.loaded == 0);
+	assert (denied.rejected == 1 && denied.entries.empty ());
 	assert (reader.ReadSU3File (valid.c_str ()).error == "signature");
 	assert (std::filesystem::remove (root / "reseed" / "deny.crl"));
 }
+}
+
+void TestTrustValidityPolicy (const std::filesystem::path & directory)
+{
+	using i2p::data::ReseedSource;
+	const auto previous = i2p::fs::GetCertsDir ();
+	auto restore = i2p::modern::ScopeExit ([&] { i2p::fs::SetCertsDir (previous); });
+	const auto base = directory / "trust-policy";
+	const auto selectTrust = [&] (const std::string & name)
+	{
+		const auto root = base / name;
+		std::error_code error;
+		std::filesystem::remove_all (root, error);
+		const auto signers = root / "reseed";
+		std::filesystem::create_directories (signers, error);
+		assert (!error);
+		i2p::fs::SetCertsDir (root.string ());
+		return signers;
+	};
+	const auto clock = [] { return uint64_t { 1700000000000ULL }; };
+
+	// A current anchor with a comfortable validity window loads and
+	// verifies; the signature reaches the intentionally truncated ZIP.
+	{
+		const auto signers = selectTrust ("valid");
+		auto fixture = CreateTrustFixtureCertificate ({ "fixture" }, false, -60, 90L * 24 * 3600);
+		const auto path = signers / "fixture.crt";
+		WritePemCertificate (path, fixture.cert.get ());
+		const auto document = BundleDocument (BuildSignedTestBundle (fixture.key.get (), "fixture"));
+		i2p::data::Reseeder reseeder;
+		reseeder.SetClockForTesting (clock);
+		assert (reseeder.LoadCertificates () == 1);
+		const auto inventory = reseeder.GetTrustInventory ();
+		assert (inventory.complete && inventory.loaded == 1 && inventory.rejected == 0);
+		assert (inventory.revoked == 0 && inventory.warnings == 0);
+		assert (inventory.entries.size () == 1 && inventory.entries.front ().current);
+		assert (inventory.entries.front ().fingerprint.size () == 64);
+		assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "protocol");
+	}
+
+	// Expired and not-yet-valid anchors are still observed by the
+	// trust inventory but never authorize a bundle.
+	const auto checkOutsideWindow = [&] (const std::string & name, long beginOffset, long endOffset)
+	{
+		const auto signers = selectTrust (name);
+		auto fixture = CreateTrustFixtureCertificate ({ "fixture" }, false, beginOffset, endOffset);
+		const auto path = signers / "fixture.crt";
+		WritePemCertificate (path, fixture.cert.get ());
+		const auto document = BundleDocument (BuildSignedTestBundle (fixture.key.get (), "fixture"));
+		i2p::data::Reseeder reseeder;
+		reseeder.SetClockForTesting (clock);
+		assert (reseeder.LoadCertificates () == 0);
+		const auto inventory = reseeder.GetTrustInventory ();
+		assert (inventory.complete && inventory.loaded == 1 && inventory.rejected == 0);
+		assert (inventory.revoked == 0 && inventory.warnings == 1);
+		assert (inventory.entries.size () == 1 && !inventory.entries.front ().current);
+		assert (inventory.entries.front ().fingerprint.size () == 64);
+		assert (std::filesystem::exists (path));
+		assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "signature");
+	};
+	checkOutsideWindow ("expired", -7200, -3600);
+	checkOutsideWindow ("not-yet-valid", 3600, 7200);
+
+	// An anchor loaded while valid must stop verifying once it expires.
+	{
+		const auto signers = selectTrust ("expiring");
+		bool exercised = false;
+		for (int attempt = 0; attempt < 3 && !exercised; ++attempt)
+		{
+			auto fixture = CreateTrustFixtureCertificate ({ "fixture" }, false, -60, 1);
+			const auto path = signers / "fixture.crt";
+			WritePemCertificate (path, fixture.cert.get ());
+			const auto document = BundleDocument (BuildSignedTestBundle (fixture.key.get (), "fixture"));
+			i2p::data::Reseeder reseeder;
+			reseeder.SetClockForTesting (clock);
+			if (reseeder.LoadCertificates () != 1) continue;
+			const auto * start = X509_get0_notBefore (fixture.cert.get ());
+			const auto * end = X509_get0_notAfter (fixture.cert.get ());
+			const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (4);
+			while (i2p::crypto::X509TimeWindow (start, end)
+				&& std::chrono::steady_clock::now () < deadline)
+				std::this_thread::sleep_for (std::chrono::milliseconds (10));
+			assert (!i2p::crypto::X509TimeWindow (start, end));
+			const auto inventory = reseeder.GetTrustInventory ();
+			assert (inventory.complete && inventory.loaded == 1);
+			assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "signature");
+			exercised = true;
+		}
+		assert (exercised);
+	}
+
+	// Malformed subjects and conflicting CN anchors are rejected
+	// without deleting operator files.
+	{
+		const auto signers = selectTrust ("malformed-cn");
+		auto noCn = CreateTrustFixtureCertificate ({}, true, -60, 3600);
+		WritePemCertificate (signers / "no-cn.crt", noCn.cert.get ());
+		auto duplicateCn = CreateTrustFixtureCertificate ({ "first", "second" }, false, -60, 3600);
+		WritePemCertificate (signers / "duplicate-cn.crt", duplicateCn.cert.get ());
+		i2p::data::Reseeder reseeder;
+		reseeder.SetClockForTesting (clock);
+		assert (reseeder.LoadCertificates () == 0);
+		const auto inventory = reseeder.GetTrustInventory ();
+		assert (inventory.complete && inventory.loaded == 0 && inventory.rejected == 2);
+		assert (inventory.entries.empty ());
+		assert (std::filesystem::exists (signers / "no-cn.crt"));
+		assert (std::filesystem::exists (signers / "duplicate-cn.crt"));
+	}
+	{
+		const auto signers = selectTrust ("conflicting-cn");
+		auto first = CreateTrustFixtureCertificate ({ "conflict" }, false, -60, 3600, 1);
+		auto second = CreateTrustFixtureCertificate ({ "conflict" }, false, -60, 3600, 2);
+		const auto firstPath = signers / "first.crt";
+		const auto secondPath = signers / "second.crt";
+		WritePemCertificate (firstPath, first.cert.get ());
+		WritePemCertificate (secondPath, second.cert.get ());
+		i2p::data::Reseeder reseeder;
+		reseeder.SetClockForTesting (clock);
+		assert (reseeder.LoadCertificates () == 0);
+		const auto inventory = reseeder.GetTrustInventory ();
+		assert (inventory.complete && inventory.loaded == 0 && inventory.rejected == 2);
+		assert (inventory.revoked == 0 && inventory.entries.empty ());
+		assert (std::filesystem::exists (firstPath));
+		assert (std::filesystem::exists (secondPath));
+		assert (std::filesystem::remove (secondPath));
+		assert (reseeder.LoadCertificates () == 1);
+		assert (reseeder.GetTrustInventory ().loaded == 1);
+	}
+
+	// An out-of-window CRL fails the snapshot closed and leaves both
+	// operator files in place.
+	{
+		const auto signers = selectTrust ("expired-crl");
+		auto fixture = CreateTrustFixtureCertificate ({ "fixture" }, false, -60, 3600);
+		WritePemCertificate (signers / "fixture.crt", fixture.cert.get ());
+		std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> list (X509_CRL_new (), X509_CRL_free);
+		assert (list
+			&& X509_CRL_set_issuer_name (list.get (), X509_get_subject_name (fixture.cert.get ())) == 1);
+		const auto now = std::time (nullptr);
+		std::unique_ptr<ASN1_TIME, decltype (&ASN1_TIME_free)> last (
+			ASN1_TIME_set (nullptr, now - 7200), ASN1_TIME_free);
+		std::unique_ptr<ASN1_TIME, decltype (&ASN1_TIME_free)> next (
+			ASN1_TIME_set (nullptr, now - 3600), ASN1_TIME_free);
+		assert (last && next && X509_CRL_set1_lastUpdate (list.get (), last.get ()) == 1);
+		assert (X509_CRL_set1_nextUpdate (list.get (), next.get ()) == 1);
+		assert (X509_CRL_sign (list.get (), fixture.key.get (), nullptr) > 0);
+		WritePemCrl (signers / "expired.crl", list.get ());
+		const auto document = BundleDocument (BuildSignedTestBundle (fixture.key.get (), "fixture"));
+		i2p::data::Reseeder reseeder;
+		reseeder.SetClockForTesting (clock);
+		assert (reseeder.LoadCertificates () == 0);
+		const auto inventory = reseeder.GetTrustInventory ();
+		assert (!inventory.complete && inventory.loaded == 0);
+		assert (std::filesystem::exists (signers / "fixture.crt"));
+		assert (std::filesystem::exists (signers / "expired.crl"));
+		assert (reseeder.ImportLocal (ReseedSource::Document, document, {}).error == "signature");
+	}
 }
 
 static void CheckTimeWindow ()
@@ -405,6 +678,7 @@ int main ()
 	std::filesystem::create_directories (directory, error);
 	assert (!error);
 	TestCertificateReload (directory);
+	TestTrustValidityPolicy (directory);
 
 	std::vector<std::string> cases;
 
