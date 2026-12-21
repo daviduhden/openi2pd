@@ -497,8 +497,13 @@ A typed null completion and an allocation exception are separate paths.
   private scratch before replacing the cache under its mutex and epoch
   checks. Partial/canceled reads must never leave trusted shared bytes. Warm
   the existing cache only after full success to avoid a full-piece reread for
-  every wire block. The upload scratch reservation is not a bound on all
-  retained piece-cache memory; existing cache eviction remains relevant.
+  every wire block when CachePieceCredit permits retention. Exercise
+  exhaustion separately from upload scratch. A verified block still
+  serves when cache admission fails. DownloadPieceCredit reserves full
+  geometry on the first request, follows detached bytes across writes
+  and survives cancellation until actual retirement. Invalidate partial
+  block maps with their bytes on inactivity or pause. Never hash an
+  incomplete buffer allocated for overwrite.
 - Local verification uses weak tunnel ownership at every queued disk/service
   boundary. Compute selected completion on the service thread after disk
   persistence, never by reading mutable priorities on the disk worker. A

@@ -1641,6 +1641,8 @@ namespace torrents
 		memcpy (m_Hash, other.m_Hash, SHA_DIGEST_LENGTH);
 		std::lock_guard<std::mutex> l (other.m_Mutex);
 		m_BlockEpoch = other.m_BlockEpoch;
+		m_DownloadCredit = std::move (other.m_DownloadCredit);
+		m_CacheCredit = std::move (other.m_CacheCredit);
 		m_Data = std::move (other.m_Data);
 		m_Blocks = std::move (other.m_Blocks);
 		m_IsSending = other.m_IsSending;
@@ -1675,6 +1677,7 @@ namespace torrents
 	void Piece::Complete (bool pendingVerification)
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		DeleteDataBufferLocked ();
 		m_Blocks.reset ();
 		m_IsRequested = false;
 		m_IsSaving = pendingVerification;
@@ -1691,7 +1694,7 @@ namespace torrents
 	bool Piece::VerifyHash ()
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
-		if (!m_Data)
+		if (m_Blocks || !m_Data)
 		{
 			m_IsVerified = false;
 			return false;
@@ -1900,6 +1903,7 @@ namespace torrents
 		if ((*m_Blocks)[blockIndex] >= BlockStatus::Requested)
 		{
 			shared = (*m_Blocks)[blockIndex] > BlockStatus::Requested;
+			if (!m_DownloadCredit.Reserve (m_Size)) return false;
 			if (!m_Data) NewDataBufferLocked ();
 			memcpy (m_Data.get () + offset, block, len);
 			m_IsVerified = false; // the bytes changed since any earlier hash check
@@ -1926,11 +1930,13 @@ namespace torrents
 	bool Piece::WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch)
 	try
 	{
+		DownloadPieceCredit credit;
 		std::unique_ptr<uint8_t[]> bytes;
 		{
 			std::lock_guard lock (m_Mutex);
 			if (!m_IsVerified || !m_Data || m_Blocks || !m_IsSaving || m_IsVerificationPending || epoch != m_BlockEpoch)
 				return false;
+			credit = std::move (m_DownloadCredit);
 			bytes = std::move (m_Data);
 		}
 		// Hold only the buffer across provider calls. No copy of
@@ -1945,7 +1951,7 @@ namespace torrents
 		std::lock_guard lock (m_Mutex);
 		if (epoch != m_BlockEpoch || !m_IsSaving || !m_IsVerified || m_Blocks || m_IsVerificationPending)
 			return false;
-		m_Data = std::move (bytes);
+		if (m_CacheCredit.Reserve (m_Size)) m_Data = std::move (bytes);
 		m_IsSaving = false;
 		return true;
 	}
@@ -2009,7 +2015,7 @@ namespace torrents
 			out.assign (scratch.get () + offset, scratch.get () + offset + len);
 			// Warm the existing verified cache only after the complete read
 			// and hash succeed, avoiding one full-piece read per wire block.
-			m_Data = std::move (scratch);
+			if (m_CacheCredit.Reserve (m_Size)) m_Data = std::move (scratch);
 			m_IsVerified = true;
 			m_LastActivityTimestamp = i2p::util::GetMonotonicSeconds ();
 		}
@@ -2024,12 +2030,15 @@ namespace torrents
 
 	void Piece::NewDataBufferLocked ()
 	{
-		m_Data = std::make_unique<uint8_t[]> (m_Size);
+		// Each byte is written before the piece can be hashed.
+		m_Data = std::make_unique_for_overwrite<uint8_t[]> (m_Size);
 	}
 
 	void Piece::DeleteDataBufferLocked ()
 	{
 		m_Data.reset ();
+		m_DownloadCredit.Release ();
+		m_CacheCredit.Release ();
 	}
 
 	std::optional<uint64_t> Piece::GetUploadEpoch (size_t offset, size_t length) const
@@ -2058,6 +2067,7 @@ namespace torrents
 			{
 				if (it == BlockStatus::Missing)
 				{
+					if (!m_DownloadCredit.Reserve (m_Size)) return { };
 					it = BlockStatus::Requested;
 					auto offset = ind * REQUEST_BLOCK_SIZE;
 					m_LastActivityTimestamp = i2p::util::GetMonotonicSeconds ();
@@ -2100,11 +2110,11 @@ namespace torrents
 	void Piece::ClearAllRequests ()
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		if (!m_Blocks) return;
 		++m_BlockEpoch;
 		m_IsRequested = false;
-		if (!m_Blocks) return;
-		for (auto & it : *m_Blocks)
-			if (it >= BlockStatus::Requested) it = BlockStatus::Missing;
+		std::fill (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Missing);
+		DeleteDataBufferLocked ();
 	}
 
 	void Piece::ReleaseBlock (size_t offset, uint64_t epoch)
@@ -2123,6 +2133,7 @@ namespace torrents
 		(*m_Blocks)[block] = BlockStatus::Missing;
 		m_IsRequested = std::any_of (
 			m_Blocks->begin (), m_Blocks->end (), [] (BlockStatus item) { return item >= BlockStatus::Requested; });
+		if (!m_IsRequested && !m_Data) m_DownloadCredit.Release ();
 	}
 
 	uint64_t Piece::GetBlockEpoch () const
@@ -2152,7 +2163,7 @@ namespace torrents
 
 	void Piece::ReleaseDataLocked ()
 	{
-		if (!m_Data || m_IsSaving || m_IsVerificationPending) return;
+		if (m_Blocks || !m_Data || m_IsSaving || m_IsVerificationPending) return;
 		DeleteDataBufferLocked ();
 		// Verification is a property of the bytes that were written to disk,
 		// not of the in-memory cache. Keep the flag so a piece evicted while
@@ -2174,8 +2185,8 @@ namespace torrents
 		{
 			++m_BlockEpoch;
 			m_IsRequested = false;
-			for (auto & it : *m_Blocks)
-				if (it >= BlockStatus::Requested) it = BlockStatus::Missing;
+			std::fill (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Missing);
+			DeleteDataBufferLocked ();
 		}
 		else
 		{
@@ -4055,10 +4066,8 @@ namespace torrents
 			if (m_IsStopped
 				|| (ts > it.GetLastActivityTimestamp () + PIECE_INACTIVITY_TIMEOUT)) // piece was inactive recently
 			{
-				// Evicting a complete piece must not forget that it is
-				// complete; an incomplete piece only loses its outstanding
-				// requests. Reset() is reserved for actual corruption and
-				// makes even a complete piece downloadable again.
+				// Evict inactive partial bytes and their block map
+				// together. Keep completed verification records.
 				if (pieceComplete)
 					it.ReleaseData ();
 				else
@@ -4427,6 +4436,11 @@ namespace torrents
 		{
 			ClearPeerCandidates ();
 			m_MetadataDownload.Reset ();
+			for (auto & piece : m_Pieces)
+			{
+				piece.ClearAllRequests ();
+				piece.ReleaseData ();
+			}
 		}
 		RefreshUploadSlots ();
 	}

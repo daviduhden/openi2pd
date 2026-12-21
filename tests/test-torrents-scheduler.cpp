@@ -88,6 +88,32 @@ public:
 	bool Close (uint64_t, std::string &) override { return true; }
 };
 
+void TestPieceCredit ()
+{
+	const auto hash = HashBytes ("x", 1);
+	Piece large (MAX_PIECE_LENGTH, hash.data ());
+	Piece other (2 * REQUEST_BLOCK_SIZE, hash.data ());
+	const auto lease = large.AcquireBlockRequest ();
+	assert (lease && DownloadPieceCredit::Used () == MAX_PIECE_LENGTH && !large.HasData ());
+	assert (!other.AcquireBlockRequest ());
+	Piece moved (std::move (large));
+	assert (!other.AcquireBlockRequest ());
+	moved.ReleaseBlock (lease->offset, lease->epoch);
+	assert (DownloadPieceCredit::Used () == 0);
+	const auto next = other.AcquireBlockRequest ();
+	assert (next && DownloadPieceCredit::Used () == other.GetSize ());
+	std::vector<uint8_t> block (next->length);
+	assert (other.BlockReceived (block.data (), block.size (), next->offset));
+	assert (!other.VerifyHash () && !moved.AcquireBlockRequest ());
+	other.ReleaseData ();
+	assert (other.HasData () && other.HasBlock (0));
+	other.ClearAllRequests ();
+	assert (!other.HasData () && !other.HasBlock (0));
+	assert (moved.AcquireBlockRequest ());
+	moved.Reset ();
+	assert (DownloadPieceCredit::Used () == 0);
+}
+
 void TestUploadLoadQuota ()
 {
 	{
@@ -190,7 +216,13 @@ void TestUploadScratchPublication ()
 	assert (!read (fragments) && !piece.HasData () && !piece.IsVerified ());
 	storage->onRead = { };
 	cancelled.store (false);
+	{
+		CachePieceCredit full;
+		assert (full.Reserve (MAX_PIECE_LENGTH / 4));
+		assert (read (fragments) && !piece.HasData () && piece.IsVerified ());
+	}
 	assert (read (fragments) && piece.HasData () && piece.IsVerified ());
+	assert (CachePieceCredit::Used () == piece.GetSize ());
 	assert (block == std::vector<uint8_t> (4096, 'u'));
 	const auto cachedReads = storage->reads;
 	assert (read (fragments) && storage->reads == cachedReads); // No per-block rehash/IO.
@@ -235,9 +267,14 @@ void TestVerifiedWrite ()
 	assert (!piece.WriteVerifiedPayload (full, second));
 	assert (storage->writes == 2 && !piece.IsVerified () && !piece.HasData ());
 	const auto third = prepare ();
-	storage->onWrite = [&] { piece.MarkCorrupt (); };
+	storage->onWrite = [&]
+	{
+		piece.MarkCorrupt ();
+		assert (DownloadPieceCredit::Used () == storage->bytes.size ());
+	};
 	assert (!piece.WriteVerifiedPayload (full, third));
 	assert (storage->writes == 3 && !piece.IsComplete () && !piece.HasData ());
+	assert (DownloadPieceCredit::Used () == 0);
 	const auto last = prepare ();
 	storage->onWrite = { };
 	assert (piece.WriteVerifiedPayload (full, last));
@@ -529,6 +566,7 @@ void TestUploadSlotPolicy ()
 
 int main ()
 {
+	TestPieceCredit ();
 	TestUploadLoadQuota ();
 	TestUploadScratchPublication ();
 	TestVerifiedWrite ();

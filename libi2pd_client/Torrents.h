@@ -647,6 +647,59 @@ namespace torrents
 		Advertise
 	};
 
+	/// Process-wide piece credit. A download reserves its entire
+	/// geometry before its first request, so later blocks cannot
+	/// deadlock against other partial pieces. Verified cache has a
+	/// separate, smaller allowance and cannot starve downloads.
+	template<size_t Limit> class PieceCredit final
+	{
+	public:
+		PieceCredit () = default;
+		PieceCredit (const PieceCredit &) = delete;
+		PieceCredit & operator= (const PieceCredit &) = delete;
+		~PieceCredit () { Release (); }
+		PieceCredit (PieceCredit && other) noexcept : m_Size (std::exchange (other.m_Size, 0)) { }
+		PieceCredit & operator= (PieceCredit && other) noexcept
+		{
+			if (this != &other)
+			{
+				Release ();
+				m_Size = std::exchange (other.m_Size, 0);
+			}
+			return *this;
+		}
+
+		/// The caller serializes access to this token. Independent
+		/// tokens use one atomic tally across all sessions.
+		[[nodiscard]] bool Reserve (size_t size) noexcept
+		{
+			if (!size || size > Limit) return false;
+			if (m_Size) return m_Size == size;
+			auto used = Used ();
+			while (used <= Limit - size)
+				if (s_Used.compare_exchange_weak (used, used + size, std::memory_order_relaxed))
+				{
+					m_Size = size;
+					return true;
+				}
+			return false;
+		}
+
+		/// Release after the backing bytes have retired.
+		void Release () noexcept
+		{
+			if (m_Size) s_Used.fetch_sub (std::exchange (m_Size, 0), std::memory_order_relaxed);
+		}
+		static size_t Used () noexcept { return s_Used.load (std::memory_order_relaxed); }
+
+	private:
+		static inline constinit std::atomic<size_t> s_Used { 0 };
+		size_t m_Size = 0;
+	};
+
+	using DownloadPieceCredit = PieceCredit<MAX_PIECE_LENGTH>;
+	using CachePieceCredit = PieceCredit<MAX_PIECE_LENGTH / 4>;
+
 	class PeerConnection;
 	/// One piece's block map, buffer and SHA-1 verification state. The
 	/// mutex serializes access by the service and disk threads; the buffer
@@ -770,6 +823,8 @@ namespace torrents
 		bool ShareBlockRequest (size_t offset, size_t length, uint64_t epoch);
 		/// Compatibility view for immediate block-state consumers.
 		std::pair<size_t, size_t> GetNextBlockToRequest ();
+		/// Discard partial bytes and revoke outstanding requests.
+		/// Complete pieces and their pending disk jobs survive.
 		void ClearAllRequests ();
 		// Release exactly one wire ledger entry. A shared block
 		// becomes missing only when its final live holder leaves.
@@ -800,6 +855,8 @@ namespace torrents
 		mutable std::mutex m_Mutex;
 		size_t m_Size;
 		uint64_t m_BlockEpoch = 0;
+		DownloadPieceCredit m_DownloadCredit;
+		CachePieceCredit m_CacheCredit;
 		std::unique_ptr<uint8_t[]> m_Data;
 		uint8_t m_Hash[SHA_DIGEST_LENGTH];
 		std::unique_ptr<std::vector<BlockStatus>> m_Blocks;
