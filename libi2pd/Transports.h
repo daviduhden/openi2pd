@@ -584,10 +584,11 @@ namespace transport
 		/// eligible peer.
 		/// @param isHighBandwidth require a high-bandwidth peer
 		/// @param peerOrdering optional first-hop policy, may be null
+		/// @param client compare two eligible draws for client paths
 		/// @return RouterInfo resolved from netDb, or null when nothing
 		///         qualified
 		std::shared_ptr<const i2p::data::RouterInfo> GetRandomPeer (
-			bool isHighBandwidth, i2p::data::PeerOrdering * peerOrdering = nullptr) const;
+			bool isHighBandwidth, i2p::data::PeerOrdering * peerOrdering = nullptr, bool client = false) const;
 
 		/* get a trusted first hop for restricted routes */
 		std::shared_ptr<const i2p::data::RouterInfo> GetRestrictedPeer ();
@@ -645,7 +646,7 @@ namespace transport
 
 		template <typename Filter>
 		std::shared_ptr<const i2p::data::RouterInfo> GetRandomPeer (
-			Filter filter, i2p::data::PeerOrdering * peerOrdering) const;
+			Filter filter, i2p::data::PeerOrdering * peerOrdering, bool client) const;
 		void HandlePeerConnected (
 			const std::shared_ptr<TransportSession> & session, const boost::asio::ip::address & network);
 		void HandlePeerDisconnected (const std::shared_ptr<TransportSession> & session);

@@ -1745,7 +1745,7 @@ namespace transport
 
 	template <typename Filter>
 	std::shared_ptr<const i2p::data::RouterInfo> Transports::GetRandomPeer (
-		Filter filter, i2p::data::PeerOrdering * peerOrdering) const
+		Filter filter, i2p::data::PeerOrdering * peerOrdering, bool client) const
 	{
 		// m_Peers has no stable order. Selection starts at a random index,
 		// then checks adjacent entries and finally both tails. This keeps the
@@ -1766,7 +1766,7 @@ namespace transport
 			peers.assign (m_Peers.begin (), m_Peers.end ());
 
 			auto ts = i2p::util::GetSecondsSinceEpoch ();
-			size_t inds[3];
+			size_t inds[5];
 			i2p::crypto::FillRandomBytes ({ reinterpret_cast<uint8_t *> (inds), sizeof (inds) });
 			inds[0] %= count;
 			auto & [ident, peer] = peers[inds[0]];
@@ -1776,8 +1776,27 @@ namespace transport
 				bool eligibleForFirstHop = peerOrdering ? peerOrdering->IsFirstHop (ident) : true;
 				if (eligibleForFirstHop && filter (peer))
 				{
-					foundIdent = ident;
-					peer->lastSelectionTime = ts;
+					auto selected = inds[0];
+					const auto other = inds[3] % count;
+					if (other != selected && TunnelPerformance::Compare (client, static_cast<uint32_t> (inds[4])))
+					{
+						const auto & [candidate, alternate] = peers[other];
+						if (!alternate->isDone && ts > alternate->lastSelectionTime + PEER_SELECTION_MIN_INTERVAL
+							&& (!peerOrdering || peerOrdering->IsFirstHop (candidate)) && filter (alternate))
+						{
+							// Only resident state is read under the
+							// peer lock. Charge the winner alone.
+							const auto now = i2p::util::GetMonotonicSeconds ();
+							auto tier = [now] (const auto & id)
+							{
+								const auto profile = GetRouterProfileIfExists (id);
+								return profile ? profile->Performance (now) : TunnelPerformance::Tier::Unknown;
+							};
+							if (tier (candidate) > tier (ident)) selected = other;
+						}
+					}
+					foundIdent = peers[selected].first;
+					peers[selected].second->lastSelectionTime = ts;
 					found = true;
 				}
 			}
@@ -1863,8 +1882,9 @@ namespace transport
 	}
 
 	std::shared_ptr<const i2p::data::RouterInfo> Transports::GetRandomPeer (
-		bool isHighBandwidth, i2p::data::PeerOrdering * peerOrdering) const
+		bool isHighBandwidth, i2p::data::PeerOrdering * peerOrdering, bool client) const
 	{
+		const bool limited = i2p::context.IsLimitedConnectivity ();
 		return GetRandomPeer (
 			[isHighBandwidth, this] (std::shared_ptr<const Peer> peer) -> bool
 			{
@@ -1884,7 +1904,7 @@ namespace transport
 				}
 				return true;
 			},
-			i2p::context.IsLimitedConnectivity () ? nullptr : peerOrdering);
+			limited ? nullptr : peerOrdering, client && !limited);
 	}
 
 	void Transports::RestrictRoutesToFamilies (const std::vector<std::string_view> & families)

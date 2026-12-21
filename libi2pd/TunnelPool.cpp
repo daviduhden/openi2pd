@@ -20,6 +20,7 @@
 #include <openssl/crypto.h>
 #include "Tunnel.h"
 #include "NetDb.hpp"
+#include "Profiling.h"
 #include "Timestamp.h"
 #include "util.h"
 #include "Garlic.h"
@@ -719,11 +720,16 @@ namespace tunnel
 		{
 			std::unique_lock<std::mutex> l (m_InboundTunnelsMutex);
 			for (auto & it : m_InboundTunnels)
-				// Recent traffic is proof of life; testing again would only add
-				// load to a working tunnel and delay its teardown on failure.
-				if (it->IsEstablished () && !ShouldSkipTunnelTest (nowMs, it->GetLastReceiveTimeMs ()))
-					inboundTunnels.push_back (it);
+				if (it->IsEstablished ()) inboundTunnels.push_back (it);
 		}
+		// Record traffic before skipping tests of active paths.
+		// Profile locks stay outside both tunnel list locks.
+		const auto sampledAt = i2p::util::GetMonotonicSeconds ();
+		for (const auto & inbound : inboundTunnels) inbound->SampleThroughput (sampledAt);
+		std::erase_if (inboundTunnels, [nowMs] (const auto & inbound)
+		{
+			return ShouldSkipTunnelTest (nowMs, inbound->GetLastReceiveTimeMs ());
+		});
 		if (inboundTunnels.empty ()) return;
 		{
 			std::lock_guard<std::mutex> l (m_RngMutex);
@@ -868,6 +874,8 @@ namespace tunnel
 
 	bool TunnelPool::ProcessTunnelTest (uint32_t msgID, uint64_t timestamp)
 	{
+		const auto now = i2p::util::GetMonotonicMicroseconds ();
+		if (timestamp > now || now - timestamp > TUNNEL_POOL_TEST_TIMEOUT_MAX * 1000U) return false;
 		TunnelTest test;
 		bool found = false;
 		{
@@ -882,13 +890,25 @@ namespace tunnel
 		}
 		if (found)
 		{
-			int dlt = static_cast<int> ((uint64_t)i2p::util::GetMonotonicMicroseconds () - (int64_t)timestamp);
+			const auto dlt = static_cast<int> (now - timestamp);
 			LogPrint (eLogDebug, "Tunnels: Test of ", msgID, " successful. ", dlt, " microseconds");
-			if (dlt < 0) dlt = 0; // should not happen
-			else i2p::transport::transports.ObserveTunnelTest (static_cast<uint64_t> (dlt));
+			i2p::transport::transports.ObserveTunnelTest (static_cast<uint64_t> (dlt));
 			int numHops = 0;
 			if (test.outbound) numHops += test.outbound->GetNumHops ();
 			if (test.inbound) numHops += test.inbound->GetNumHops ();
+			if (numHops && dlt)
+			{
+				const auto delay = static_cast<uint32_t> (std::max (1, dlt / numHops / 1000));
+				const auto sampledAt = i2p::util::GetMonotonicSeconds ();
+				auto observe = [delay, sampledAt] (const auto & peer)
+				{
+					if (!peer) return;
+					if (auto profile = i2p::data::GetRouterProfileIfExists (peer->GetIdentHash ()))
+						profile->ObserveTunnel (delay, 0, sampledAt);
+				};
+				if (test.outbound) test.outbound->VisitTunnelHops (observe);
+				if (test.inbound) test.inbound->VisitTunnelHops (observe);
+			}
 			// The round trip covers both paths, so each tunnel is charged only
 			// its share of the measured time (hops of that tunnel over the total
 			// hops). A zero-hop tunnel has no share, hence the dlt/2 fallback,
@@ -941,7 +961,10 @@ namespace tunnel
 		const auto local = i2p::context.GetRouterInfo ().GetIdentity ();
 		const bool first
 			= local && prevHop && prevHop->GetIdentity () && prevHop->GetIdentHash () == local->GetIdentHash ();
-		std::shared_ptr<const i2p::data::RouterInfo> hop;
+		const bool compare = tryClient && i2p::data::TunnelPerformance::Compare (true, tunnels.GetRng ());
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		std::shared_ptr<const i2p::data::RouterInfo> preferred, hop;
+		auto tier = i2p::data::TunnelPerformance::Tier::Unknown;
 		for (int i = 0; i < TUNNEL_POOL_MAX_HOP_SELECTION_ATTEMPTS; i++)
 		{
 			hop = tryClient
@@ -952,17 +975,25 @@ namespace tunnel
 				: i2p::data::netdb.GetRandomRouter (prevHop, reverse, endpoint, false);
 			if (hop)
 			{
-				if ((!hop->HasProfile () || !hop->GetProfile ()->IsBad ())
-					&& (!first || !i2p::transport::transports.IsTooManyConnectionsFromSubnet (hop)))
-					break;
-				hop.reset ();
+				const auto profile = hop->GetProfileIfExists ();
+				if ((profile && profile->IsBad ())
+					|| (first && i2p::transport::transports.IsTooManyConnectionsFromSubnet (hop))) continue;
+				if (!compare || !tryClient) return hop;
+				const auto candidate = profile ? profile->Performance (now) : i2p::data::TunnelPerformance::Tier::Unknown;
+				// Compare at most two random candidates. Ties
+				// retain the first draw. Admission and path
+				// diversity remain mandatory after selection.
+				if (preferred) return candidate > tier ? hop : preferred;
+				preferred = hop;
+				tier = candidate;
 			}
+			else if (preferred) break;
 			else if (tryClient)
 				tryClient = false;
 			else
 				return nullptr;
 		}
-		return hop;
+		return preferred;
 	}
 
 	bool TunnelPool::StandardSelectPeers (Path & path, int numHops, bool inbound, SelectHopFunc nextHop)
@@ -970,6 +1001,7 @@ namespace tunnel
 		if (!path.peers.empty () || numHops <= 0 || numHops > (inbound ? MAX_INBOUND_HOPS : MAX_NUM_RECORDS))
 			return false;
 		TunnelPathDiversity diversity (m_DiversityRejections);
+		const bool clientTunnel = !IsExploratory ();
 		int start = 0;
 		auto prevHop = i2p::context.GetRouterInfoSnapshot ();
 		if (!prevHop || !prevHop->GetIdentity ()) return false;
@@ -996,9 +1028,12 @@ namespace tunnel
 		{
 			auto r
 				= i2p::transport::transports.GetRandomPeer (m_IsHighBandwidth && !i2p::context.IsLimitedConnectivity (),
-					inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering);
+					inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering, clientTunnel);
+			const auto profile = r ? r->GetProfileIfExists () : nullptr;
 			if (r && r->IsECIES () && i2p::data::netdb.GetRouterUsePolicy ().CanSelect (*r)
-				&& (!r->HasProfile () || !r->GetProfile ()->IsBad ())
+				&& !i2p::data::IsOperatorBlockedRouter (r->GetIdentHash ())
+				&& !i2p::data::IsRuntimeRouterBanned (r->GetIdentHash ())
+				&& (!profile || !profile->IsBad ())
 				&& (numHops > 1 || (r->IsV4 () && (!inbound || r->IsPublished (true)))) && diversity.Admit (r))
 			{
 				prevHop = r;
@@ -1007,7 +1042,6 @@ namespace tunnel
 			}
 		}
 
-		const bool clientTunnel = !IsExploratory ();
 		for (int i = start; i < numHops; i++)
 		{
 			const auto role = GetTunnelPeerRole (i, numHops, inbound);
@@ -1032,7 +1066,7 @@ namespace tunnel
 			{
 				LogPrint (eLogInfo, "Tunnels: Can't select next hop for a tunnel. Trying already connected");
 				hop = i2p::transport::transports.GetRandomPeer (
-					false, inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering);
+					false, inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering, clientTunnel);
 				// Compare against the hop this peer would actually connect to,
 				// not against our own RouterInfo, which is only a stand-in at
 				// the start of a path.

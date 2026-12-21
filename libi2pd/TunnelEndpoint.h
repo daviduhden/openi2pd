@@ -68,6 +68,9 @@ namespace tunnel
 			, m_CurrentMsgID (0) { };
 		~TunnelEndpoint () = default;
 		size_t GetNumReceivedBytes () const { return m_NumReceivedBytes; };
+		/// Drain the count of checksum-checked cells for one
+		/// sampling interval. Does not reset byte statistics.
+		uint32_t TakeCheckedCells () { return m_CheckedCells.exchange (0, std::memory_order_relaxed); }
 		/*
 		 * arrival time of the last tunnel data message in milliseconds, 0 if
 		 * none
@@ -127,6 +130,7 @@ namespace tunnel
 		std::unordered_map<uint64_t, Fragment> m_OutOfSequenceFragments; // (msgID << 32 | fragment#) -> fragment
 		bool m_IsInbound;
 		size_t m_NumReceivedBytes;
+		std::atomic<uint32_t> m_CheckedCells { 0 };
 		std::atomic<uint64_t> m_LastReceiveTime; // milliseconds since epoch
 		TunnelMessageBlockEx m_CurrentMessage;
 		uint32_t m_CurrentMsgID;

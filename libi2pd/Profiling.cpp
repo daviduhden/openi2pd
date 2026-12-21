@@ -308,9 +308,57 @@ namespace data
 		}
 	}
 
+	void TunnelPerformance::Signal::Add (uint32_t sample, uint64_t now)
+	{
+		if (count && now < last) return;
+		if (!Fresh (now)) count = 0;
+		mean = count ? (3 * mean + sample + 2) / 4 : sample;
+		count = std::min (count + 1U, 8U);
+		last = now;
+	}
+
+	void TunnelPerformance::Build (bool accepted, uint64_t now)
+	{
+		m_Build.Add (accepted ? 100 : 0, now);
+	}
+
+	void TunnelPerformance::Path (uint32_t latencyMs, uint32_t cellsPerSecond, uint64_t now)
+	{
+		if (latencyMs) m_Latency.Add (std::min (latencyMs, 15000U), now);
+		if (cellsPerSecond) m_Rate.Add (std::min (cellsPerSecond, 4096U), now);
+	}
+
+	TunnelPerformance::Tier TunnelPerformance::Snapshot (uint64_t now) const
+	{
+		if (now / Epoch == m_Epoch) return m_Tier;
+		m_Epoch = now / Epoch;
+		// A path observation cannot by itself promote a router.
+		// Idle tunnels carry no negative throughput evidence.
+		if (!m_Build.Fresh (now) || m_Build.count < 2) return m_Tier = Tier::Unknown;
+		const bool timed = m_Latency.Fresh (now) && m_Latency.count >= 2;
+		if (m_Build.mean < 50 || (timed && m_Latency.mean > 500)) return m_Tier = Tier::Slow;
+		if (m_Build.mean < 75) return m_Tier = Tier::Unknown;
+		if (m_Rate.Fresh (now) && m_Rate.count >= 2 && m_Rate.mean >= 32 && (!timed || m_Latency.mean <= 250))
+			return m_Tier = Tier::Fast;
+		return m_Tier = Tier::Reliable;
+	}
+
+	void RouterProfile::ObserveTunnel (uint32_t latencyMs, uint32_t cellsPerSecond, uint64_t now)
+	{
+		std::lock_guard lock (m_Mutex);
+		m_Performance.Path (latencyMs, cellsPerSecond, now);
+	}
+
+	TunnelPerformance::Tier RouterProfile::Performance (uint64_t now) const
+	{
+		std::lock_guard lock (m_Mutex);
+		return m_Performance.Snapshot (now);
+	}
+
 	void RouterProfile::TunnelBuildResponse (uint8_t ret)
 	{
 		std::lock_guard lock (m_Mutex);
+		m_Performance.Build (!ret, i2p::util::GetMonotonicSeconds ());
 		UpdateTime ();
 		if (ret > 0)
 		{

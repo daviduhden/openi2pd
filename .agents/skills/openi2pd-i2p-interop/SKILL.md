@@ -99,6 +99,16 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+For client tunnel preferences, compare at most two random candidates
+using resident profiles. Keep a quarter of draws unranked and leave
+exploratory pools unrestricted by tiers. Evaluate admission, peer
+ordering, bans and path diversity independently. Sample inbound
+checksum-checked cells before skipping tests of busy tunnels. Offered
+outbound bytes do not prove delivery. Rate and latency are shared
+path observations, never per-hop proof or persistent profile data.
+Exercise epoch freeze and expiry in `test-tunnelpool-reuse-policy`
+and bad checksums in `test-tunnel-endpoint-fragments`.
+
 For transport bids, enforce route and address policy before scoring.
 Use the first queued message even when the initial send precedes the
 delayed queue. Quote bounded usage snapshots, never iterate another

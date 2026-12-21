@@ -431,6 +431,24 @@ namespace tunnel
 		m_Endpoint.HandleDecryptedTunnelDataMsg (msg);
 	}
 
+	void InboundTunnel::SampleThroughput (uint64_t now)
+	{
+		if (!GetNumHops ()) return;
+		const auto previous = m_LastSample.exchange (now, std::memory_order_relaxed);
+		const auto cells = m_Endpoint.TakeCheckedCells ();
+		if (!previous || now <= previous || now - previous > 60 || now - previous < 5) return;
+		const auto rate = static_cast<uint32_t> (cells / (now - previous));
+		if (!rate) return;
+		// Inbound delivery is a shared lower bound. Outbound
+		// offered traffic cannot prove remote delivery.
+		VisitTunnelHops ([rate, now] (auto peer)
+		{
+			if (peer)
+				if (auto profile = i2p::data::GetRouterProfileIfExists (peer->GetIdentHash ()))
+					profile->ObserveTunnel (0, rate, now);
+		});
+	}
+
 	bool InboundTunnel::Recreate ()
 	{
 		if (!IsRecreated ())

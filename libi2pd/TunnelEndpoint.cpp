@@ -243,6 +243,7 @@ namespace tunnel
 
 				fragment += size;
 			}
+			m_CheckedCells.fetch_add (1, std::memory_order_relaxed);
 		}
 	}
 

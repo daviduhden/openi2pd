@@ -15,6 +15,7 @@
 #ifndef PROFILING_H__
 #define PROFILING_H__
 
+#include <cstdint>
 #include <memory>
 #include <future>
 #include <functional>
@@ -56,6 +57,36 @@ namespace data
 	const int PEER_PROFILE_APPLY_POSTPONED_TIMEOUT = 2100; // in milliseconds
 	const int PEER_PROFILE_APPLY_POSTPONED_TIMEOUT_VARIANCE = 500; // in milliseconds
 
+	/// Local, nonpersistent observations. The owning profile
+	/// serializes all access. Times are monotonic seconds.
+	class TunnelPerformance
+	{
+	public:
+		enum class Tier : uint8_t { Slow, Unknown, Reliable, Fast };
+		static constexpr uint64_t Epoch = 60, Lifetime = 20 * Epoch;
+
+		/// Reserve one in four client draws for ordinary selection.
+		/// Exploratory pools always retain their original draw.
+		static constexpr bool Compare (bool client, uint32_t draw) { return client && (draw & 3U) != 0; }
+		void Build (bool accepted, uint64_t now);
+		void Path (uint32_t latencyMs, uint32_t cellsPerSecond, uint64_t now);
+		/// Freeze the classification on first access each minute.
+		/// Readers receive a value independent of later updates.
+		Tier Snapshot (uint64_t now) const;
+
+	private:
+		struct Signal
+		{
+			void Add (uint32_t sample, uint64_t now);
+			bool Fresh (uint64_t now) const { return count && now >= last && now - last < Lifetime; }
+			uint64_t last = 0;
+			uint32_t mean = 0, count = 0;
+		};
+		Signal m_Build, m_Latency, m_Rate;
+		mutable uint64_t m_Epoch = UINT64_MAX;
+		mutable Tier m_Tier = Tier::Unknown;
+	};
+
 	/// Mutable per-peer observations used in tunnel selection and
 	/// reachability. State is protected by m_Mutex; persistence takes
 	/// m_IoMutex first and snapshots state briefly, so disk I/O does not
@@ -84,6 +115,10 @@ namespace data
 
 		void TunnelBuildResponse (uint8_t ret);
 		void TunnelNonReplied (int tunnelLength);
+		/// Path-wide hints only. Zero denotes an absent measurement.
+		/// Samples never dirty the persistent profile.
+		void ObserveTunnel (uint32_t latencyMs, uint32_t cellsPerSecond, uint64_t now);
+		TunnelPerformance::Tier Performance (uint64_t now) const;
 
 		void Unreachable (bool unreachable);
 		void Connected ();
@@ -119,6 +154,7 @@ namespace data
 	private:
 		mutable std::mutex m_Mutex;
 		mutable std::mutex m_IoMutex;
+		TunnelPerformance m_Performance;
 		bool m_IsUpdated;
 		uint64_t m_LastDeclineTime, m_LastUnreachableTime, m_LastUpdateTime, m_LastAccessTime,
 			m_LastPersistTime; // in seconds

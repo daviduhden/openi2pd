@@ -328,6 +328,8 @@ void TestEndpointPoolCellIsAccepted ()
 	assert (craft.HasRoomForTerminal ());
 	endpoint.HandleDecryptedTunnelDataMsg (craft.Finish ());
 	assert (endpoint.GetNumReceivedBytes () == TUNNEL_DATA_MSG_SIZE);
+	assert (endpoint.TakeCheckedCells () == 1);
+	assert (!endpoint.TakeCheckedCells ());
 	// The crafted first fragment is a fragmented router-delivery message:
 	// it stays incomplete until a follow-on arrives, so the table holds it.
 	assert (endpoint.GetNumIncompleteMessages () == 1);
@@ -378,6 +380,7 @@ void TestCellWithoutIvSuffixIsRejected ()
 	acceptedPayload[25] = 0;
 	endpoint.HandleDecryptedTunnelDataMsg (accepted);
 	assert (endpoint.GetNumReceivedBytes () == TUNNEL_DATA_MSG_SIZE);
+	assert (!endpoint.TakeCheckedCells ());
 	assert (endpoint.GetNumIncompleteMessages () == 0);
 	assert (endpoint.GetNumOutOfSequenceFragments () == 0);
 }

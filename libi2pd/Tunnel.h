@@ -339,6 +339,9 @@ namespace tunnel
 		virtual size_t GetNumReceivedBytes () const { return m_Endpoint.GetNumReceivedBytes (); };
 		/* last tunnel data message arrival in milliseconds, 0 if none yet */
 		uint64_t GetLastReceiveTimeMs () const { return m_Endpoint.GetLastReceiveTimeMs (); };
+		/// Called by pool management outside its list locks.
+		/// Ignore idle and discontinuous sampling intervals.
+		void SampleThroughput (uint64_t monotonicSeconds);
 		bool IsInbound () const override { return true; }
 		bool Recreate () override;
 
@@ -353,6 +356,7 @@ namespace tunnel
 
 	private:
 		TunnelEndpoint m_Endpoint;
+		std::atomic<uint64_t> m_LastSample { 0 };
 	};
 
 	/// Inbound shortcut for the local (zero-hop) case: no peer decrypts

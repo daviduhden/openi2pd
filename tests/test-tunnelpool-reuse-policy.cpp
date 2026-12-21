@@ -25,6 +25,7 @@
 #include "Blocklist.h"
 #include "Identity.h"
 #include "I2PEndian.h"
+#include "Profiling.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
 #include "Transports.h"
@@ -135,6 +136,54 @@ std::shared_ptr<RouterInfo> MakeRouter (const PrivateKeys & keys, const std::str
 PrivateKeys MakeEciesKeys ()
 {
 	return PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+}
+
+void TestPerformance ()
+{
+	using Tier = TunnelPerformance::Tier;
+	constexpr uint64_t epoch = TunnelPerformance::Epoch;
+	TunnelPerformance measured, unused, slow;
+	assert (unused.Snapshot (0) == Tier::Unknown);
+	measured.Build (true, 0);
+	measured.Path (100, 64, 0);
+	assert (measured.Snapshot (0) == Tier::Unknown);
+	measured.Build (true, 1);
+	measured.Path (100, 64, 1);
+	assert (measured.Snapshot (1) == Tier::Unknown);
+	assert (measured.Snapshot (epoch) == Tier::Fast);
+	for (uint64_t i = 1; i <= 8; ++i) measured.Path (0, 1, epoch + i);
+	assert (measured.Snapshot (epoch + 9) == Tier::Fast);
+	assert (measured.Snapshot (2 * epoch) == Tier::Reliable);
+	slow.Build (true, 1);
+	for (uint64_t i = 2; i < 6; ++i) slow.Build (false, i);
+	assert (slow.Snapshot (epoch) == Tier::Slow);
+	assert (slow.Snapshot (epoch) < unused.Snapshot (epoch));
+	measured.Path (1500, 0, 2 * epoch);
+	measured.Path (1500, 0, 2 * epoch + 1);
+	assert (measured.Snapshot (3 * epoch) == Tier::Slow);
+	const auto expired = TunnelPerformance::Lifetime + 3 * epoch;
+	assert (measured.Snapshot (expired) == Tier::Unknown);
+	measured.Build (true, expired);
+	assert (measured.Snapshot (expired + epoch) == Tier::Unknown);
+
+	// Even a strictly faster challenger must leave the
+	// ordinary draw intact for a quarter of the input space.
+	unsigned compared = 0;
+	for (uint32_t draw = 0; draw < 256; ++draw)
+	{
+		assert (!TunnelPerformance::Compare (false, draw));
+		if (TunnelPerformance::Compare (true, draw)) ++compared;
+	}
+	assert (compared == 192);
+	RouterProfile profile;
+	profile.TunnelBuildResponse (0);
+	profile.TunnelBuildResponse (0);
+	profile.SetUpdated (false);
+	const auto now = i2p::util::GetMonotonicSeconds ();
+	profile.ObserveTunnel (50, 64, now);
+	profile.ObserveTunnel (50, 64, now);
+	assert (profile.Performance (now) == Tier::Fast);
+	assert (!profile.IsUpdated ());
 }
 
 void TestAdmissionPredicate ()
@@ -295,6 +344,7 @@ void TestNoReuseOfFailedPath ()
 
 int main ()
 {
+	TestPerformance ();
 	TestAdmissionPredicate ();
 	TestRoleAssignment ();
 	TestPathDiversity ();
