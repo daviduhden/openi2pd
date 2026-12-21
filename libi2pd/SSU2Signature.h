@@ -64,7 +64,12 @@ public:
 			|| !std::memcmp (payload.data (), payload.data () + 32, 32))) return {};
 		const auto fields = payload.subspan (hashes);
 		const auto size = fields[fixed - 1];
-		if (fields.size () != fixed + size || fields[test ? 0 : fixed - 2] != 2
+		// Charlie preserves Alice's version from PeerTest message 2.
+		// Match IsSSU2OutOfSessionVersionAccepted for this copy only.
+		const auto version = fields[test ? 0 : fixed - 2];
+		const bool validVersion = kind == Purpose::CharlieTest
+			? version >= 2 && version <= 4 : version == 2;
+		if (fields.size () != fixed + size || !validVersion
 			|| (request && !bufbe32toh (fields.data () + 4))
 			|| (reject ? size != 0 : (size != 6 && size != 18))) return {};
 		if (size && (!bufbe16toh (fields.data () + fixed) || !nonzero (fields.subspan (fixed + 2))))

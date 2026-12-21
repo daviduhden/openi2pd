@@ -153,6 +153,10 @@ Do not treat the saved name or the cached RouterInfo as an authorization.
   and recheck session identity and endpoint when the reply arrives.
   Include accepted and rejected roles in test-ssu2-control-plane and a
   false signer with valid local keys in test-routercontext-update-race.
+  Compare CharlieTest with IsSSU2OutOfSessionVersionAccepted. Charlie
+  signs Alice's original PeerTest fields, including version 2, 3 or 4.
+  Rewriting the version invalidates her transcript. Keep locally
+  generated AliceTest and relay signatures restricted to version 2.
 
 OpenSSL 4.1 uses ASN1_STRING_get_length and ASN1_STRING_set1_string.
 Review fixture writers alongside library readers and retain the

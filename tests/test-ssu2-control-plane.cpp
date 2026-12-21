@@ -89,8 +89,16 @@ struct SSU2CloseTestAccess
 				assert (!std::memcmp (input->Body ().data (), domain, 16));
 				assert (!std::memcmp (input->Payload ().data (), payload.data (), payload.size ()));
 				assert (!Input::Decode (kind, payload, local, now - 121));
-				version = 3;
-				assert (!Input::Decode (kind, payload, local, now));
+				for (uint8_t candidate : std::array<uint8_t, 4> { 1, 3, 4, 5 })
+				{
+					version = candidate;
+					const auto forwarded = Input::Decode (kind, payload, local, now);
+					const bool accepted = kind == Kind::CharlieTest
+						&& IsSSU2OutOfSessionVersionAccepted (candidate);
+					assert (forwarded.has_value () == accepted);
+					if (forwarded)
+						assert (!std::memcmp (forwarded->Payload ().data (), payload.data (), payload.size ()));
+				}
 				version = 2;
 				if (request)
 				{
