@@ -668,6 +668,13 @@ Defines native Android application resources.
     <string name="profile_name">Новое или существующее имя (A–Z, a–z, 0–9, _, -)</string>
     <string name="profile_sessions">Лимит сеансов</string>
     <string name="profile_aux">Второй локальный порт</string>
+    <string name="profile_total_posts">Общий лимит POST/PUT</string>
+    <string name="profile_peer_posts">Лимит POST/PUT для узла</string>
+    <string name="profile_window">Интервал (секунды)</string>
+    <string name="profile_ban">Блокировка узла (секунды)</string>
+    <string name="profile_total_ban">Общая блокировка (секунды)</string>
+    <string name="profile_records">Публичные записи LS2 (ключ=значение,ключ=значение или -)</string>
+    <string name="profile_visibility">Записи будут общедоступны. Не вводите секретные данные. После изменения записей существующего адресата перезапустите маршрутизатор.</string>
     <string name="profile_tls">TLS (off, listener, system)</string>
     <string name="profile_policy">Сеансы / переходы / количество / второй порт / TLS</string>
     <string name="profile_local">Локальный порт (1024–65535)</string>

@@ -31,6 +31,16 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void publishedProfileBindsServiceRecordsAndPostLimits() {
+        String record = "v3|new|0|web|http|8080|80|-|1|0|64|3|3|5|5|0|off|6|1|60|1200|0|port=80,tls=off";
+        assertEquals(record, RuntimeAdminPolicy.managed(record, true).encode());
+        for (String bad : new String[]{"token=a", "a=1,a=2", "i2cp.a=1", "a=x|0", "a=x,"})
+            assertNull(RuntimeAdminPolicy.managed(record.replace("port=80,tls=off", bad), true));
+        assertNull(RuntimeAdminPolicy.managed(record.replace("|60|", "|0|"), true));
+        assertNull(RuntimeAdminPolicy.managed(record.replace("|http|", "|irc|"), true));
+    }
+
+    @Test
     public void confirmedPagesPreserveResultsAndFenceUncertainDelivery() {
         var entries = new java.util.ArrayList<RuntimeAdminPolicy.Entry>();
         for (int i = 0; i < 33; ++i) {

@@ -665,6 +665,13 @@ Defines native Android application resources.
     <string name="profile_name">Nombre nuevo o existente (A–Z, a–z, 0–9, _, -)</string>
     <string name="profile_sessions">Límite de sesiones</string>
     <string name="profile_aux">Segundo puerto local</string>
+    <string name="profile_total_posts">Límite POST/PUT global</string>
+    <string name="profile_peer_posts">Límite POST/PUT por par</string>
+    <string name="profile_window">Intervalo (segundos)</string>
+    <string name="profile_ban">Bloqueo por par (segundos)</string>
+    <string name="profile_total_ban">Bloqueo global (segundos)</string>
+    <string name="profile_records">Registros públicos LS2 (clave=valor,clave=valor o -)</string>
+    <string name="profile_visibility">Estos registros serán públicos. Nunca introduzcas secretos. Reinicia el router si cambias los registros de un destino existente.</string>
     <string name="profile_tls">TLS (off, listener, system)</string>
     <string name="profile_policy">Sesiones / saltos / cantidades / segundo puerto / TLS</string>
     <string name="profile_local">Puerto local (1024–65535)</string>

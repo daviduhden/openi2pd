@@ -1360,15 +1360,21 @@ public final class RuntimeAdminFragment extends Fragment {
         start.setText(R.string.profile_start);
         start.setChecked(item.start());
         content.addView(start);
-        String[] policy = item.policy().isEmpty()
+        String[] base = item.policy().isEmpty()
                 ? new String[]{stream ? "1" : "64", "3", "3", "5", "5", "0", "off"}
                 : item.policy().split("\\|");
+        boolean publish = server && !stream;
+        String[] policy = publish && base.length == 7
+                ? (String.join("|", base) + "|6|0|60|1200|0|-").split("\\|") : base;
         int[] hints = {R.string.profile_sessions, R.string.am_pool_hops_in, R.string.am_pool_hops_out,
-                R.string.am_pool_qty_in, R.string.am_pool_qty_out, R.string.profile_aux, R.string.profile_tls};
+                R.string.am_pool_qty_in, R.string.am_pool_qty_out, R.string.profile_aux, R.string.profile_tls,
+                R.string.profile_total_posts, R.string.profile_peer_posts, R.string.profile_window,
+                R.string.profile_ban, R.string.profile_total_ban, R.string.profile_records};
         var extra = new TextInputEditText[hints.length];
         for (int i = 0; i < hints.length; i++) {
-            if (i == 5 && !auxiliary || i == 6 && (proxy || stream)) continue;
-            extra[i] = profileField(content, hints[i], policy[i], i == 6 ? 8 : 5, i != 6);
+            if (i >= policy.length || i == 5 && !auxiliary || i == 6 && (proxy || stream)
+                    || i >= 7 && i < 12 && !item.kind().startsWith("http")) continue;
+            extra[i] = profileField(content, hints[i], policy[i], i == 12 ? 640 : i == 6 ? 8 : 5, i != 6 && i != 12);
         }
         var builder = new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(item.name() + " · " + item.kind()).setView(column.scroll())
@@ -1401,6 +1407,7 @@ public final class RuntimeAdminFragment extends Fragment {
                 + "\n" + getString(R.string.profile_start) + " · "
                 + getString(item.start() ? R.string.value_yes : R.string.value_no)
                 + (item.policy().isEmpty() ? "" : "\n" + getString(R.string.profile_policy) + "\n" + item.policy())
+                + (!retire && item.encode().startsWith("v3|") ? "\n" + getString(R.string.profile_visibility) : "")
                 + "\n\n" + getString(retire ? R.string.profile_retain : item.kind().matches("server|http|irc|httpbidirserver|streamr.*")
                         ? R.string.profile_publish : R.string.profile_client);
         showDialog(token, new MaterialAlertDialogBuilder(requireContext())

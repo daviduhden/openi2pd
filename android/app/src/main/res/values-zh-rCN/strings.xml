@@ -667,6 +667,13 @@ Defines native Android application resources.
     <string name="profile_name">新名称或现有名称 (A–Z, a–z, 0–9, _, -)</string>
     <string name="profile_sessions">会话上限</string>
     <string name="profile_aux">第二个本地端口</string>
+    <string name="profile_total_posts">POST/PUT 总限制</string>
+    <string name="profile_peer_posts">每个节点的 POST/PUT 限制</string>
+    <string name="profile_window">时间窗口（秒）</string>
+    <string name="profile_ban">节点封禁（秒）</string>
+    <string name="profile_total_ban">全局封禁（秒）</string>
+    <string name="profile_records">公开的 LS2 记录（键=值,键=值 或 -）</string>
+    <string name="profile_visibility">这些记录会公开。请勿输入机密信息。更改现有目标的记录后，请重启路由器。</string>
     <string name="profile_tls">TLS (off, listener, system)</string>
     <string name="profile_policy">会话 / 跳数 / 数量 / 第二个端口 / TLS</string>
     <string name="profile_local">本地端口 (1024–65535)</string>

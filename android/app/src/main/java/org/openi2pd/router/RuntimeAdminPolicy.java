@@ -57,7 +57,7 @@ final class RuntimeAdminPolicy {
     record Managed(String id, int revision, String name, String kind, String local,
             String remote, String destination, boolean dedicated, boolean start, String policy) {
         String encode() {
-            return (policy.isEmpty() ? "v1|" : "v2|") + id + "|" + revision + "|" + name + "|" + kind + "|" + local
+            return (policy.isEmpty() ? "v1|" : policy.split("\\|", -1).length == 13 ? "v3|" : "v2|") + id + "|" + revision + "|" + name + "|" + kind + "|" + local
                     + "|" + remote + "|" + destination + (dedicated ? "|1" : "|0")
                     + (start ? "|1" : "|0") + (policy.isEmpty() ? "" : "|" + policy);
         }
@@ -65,9 +65,11 @@ final class RuntimeAdminPolicy {
 
     /** Native parsing also enforces address and backend authorization. */
     static Managed managed(String raw, boolean allowNew) {
-        if (raw == null || raw.length() > 256) return null;
+        if (raw == null || raw.length() > 1024) return null;
         String[] f = raw.split("\\|", -1);
-        boolean v2 = f.length == 17 && "v2".equals(f[0]);
+        boolean v3 = f.length == 23 && "v3".equals(f[0]);
+        if (v3 ? !validServerPolicy(f) : raw.length() > 256) return null;
+        boolean v2 = v3 || f.length == 17 && "v2".equals(f[0]);
         if (!(v2 || (f.length == 10 && "v1".equals(f[0]))) || !f[2].matches("[0-9]{1,10}")
                 || !f[3].matches("[A-Za-z0-9_-]{1,64}")
                 || !f[5].matches("[1-9][0-9]{0,4}") || !f[6].matches("0|[1-9][0-9]{0,4}")
@@ -116,8 +118,35 @@ final class RuntimeAdminPolicy {
         }
         var item = new Managed(f[1], (int) revision, f[3], f[4], f[5], f[6], f[7],
                 f[8].equals("1"), f[9].equals("1"),
-                v2 ? String.join("|", java.util.Arrays.copyOfRange(f, 10, 17)) : "");
+                v2 ? String.join("|", java.util.Arrays.copyOfRange(f, 10, f.length)) : "");
         return item.encode().equals(raw) ? item : null;
+    }
+
+    private static boolean validServerPolicy(String[] f) {
+        if (!f[4].matches("server|http|irc|httpbidirserver") || !"1".equals(f[8])) return false;
+        String[] defaults = {"6", "0", "60", "1200", "0"};
+        for (int i = 0; i < defaults.length; ++i) {
+            String value = f[17 + i];
+            if (!value.matches("0|[1-9][0-9]{0,4}") || Integer.parseInt(value) > (i < 2 ? 65535 : 86400)
+                    || i == 2 && value.equals("0")
+                    || !f[4].startsWith("http") && !value.equals(defaults[i])) return false;
+        }
+        if ("-".equals(f[22])) return true;
+        if (f[22].length() > 640) return false;
+        var keys = new java.util.HashSet<String>();
+        String[] records = f[22].split(",", -1);
+        if (records.length > 10) return false;
+        for (String pair : records) {
+            if (pair.length() > 255 || !pair.matches("[A-Za-z0-9_.-]+=[A-Za-z0-9_.:-]+")) return false;
+            String key = pair.substring(0, pair.indexOf('='));
+            String lower = key.toLowerCase(java.util.Locale.ROOT);
+            if (!keys.add(key) || lower.startsWith("i2cp.") || lower.startsWith("sam.")
+                    || lower.contains("password") || lower.contains("token")
+                    || lower.contains("secret") || lower.contains("privatekey")
+                    || lower.contains("passphrase") || lower.contains("credential")
+                    || lower.contains("apikey")) return false;
+        }
+        return true;
     }
 
     private RuntimeAdminPolicy() {
