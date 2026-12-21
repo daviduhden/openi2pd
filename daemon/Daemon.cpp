@@ -1706,6 +1706,8 @@ namespace util
 		i2p::config::GetOption ("lang", language);
 		i2p::i18n::SetLanguage (language);
 
+		// No asynchronous writer may cross the daemon fork.
+		if (!i2p::context.DrainPersistence ()) return false;
 		initTransaction.Commit ();
 		return true;
 	}
@@ -1841,6 +1843,7 @@ namespace util
 			/* shut down netdb right away */
 			i2p::transport::transports.Stop ();
 			i2p::data::netdb.Stop ();
+			if (!i2p::context.DrainPersistence ()) LogPrint (eLogError, "Daemon: Router persistence failed");
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			if (d->privsepLog)
 			{
@@ -2064,6 +2067,7 @@ namespace util
 		i2p::transport::transports.Stop ();
 		LogPrint (eLogInfo, "Daemon: Stopping NetDB");
 		i2p::data::netdb.Stop ();
+		const bool persisted = i2p::context.DrainPersistence ();
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		// Revoke artifact authority before the worker that owns it is stopped
 		// and before the data directory is torn down. A write that arrives
@@ -2089,8 +2093,7 @@ namespace util
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		d->windowsLog.reset ();
 #endif
-
-		return true;
+		return persisted;
 	}
 
 	static void ShowUptime (std::stringstream & s, int seconds)

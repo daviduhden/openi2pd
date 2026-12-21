@@ -53,7 +53,7 @@ i2p::util::RouterEvents & i2p::util::Events ()
 
 namespace i2p
 {
-namespace
+struct RouterContext::Persistence
 {
 	/*
 	 * One retained fixed-file write after a failed isolated persistence
@@ -63,10 +63,7 @@ namespace
 	 * the material is (re)generated, so a dropped write would silently
 	 * leave the process running with key material that is not durable.
 	 * Exactly one serialized record is retained; the next save tick
-	 * retries it and a successful write wipes the copy. The slot is
-	 * process-wide because the network process owns one router context; a
-	 * second context in the same process (tests) is sequential and only
-	 * ever sees an empty slot.
+	 * retries it and a successful write wipes the copy.
 	 *
 	 * This is deliberately not a general write queue: it never grows,
 	 * never retries in a loop and never falls back to a local filesystem
@@ -75,6 +72,11 @@ namespace
 	class PendingFixedWrite
 	{
 	public:
+		~PendingFixedWrite ()
+		{
+			if (!m_Bytes.empty ()) OPENSSL_cleanse (m_Bytes.data (), m_Bytes.size ());
+		}
+
 		bool Store (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes)
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
@@ -91,7 +93,7 @@ namespace
 			std::lock_guard<std::mutex> lock (m_Mutex);
 			if (!m_Pending.load (std::memory_order_relaxed)) return true;
 			if (!i2p::data::WriteRouterPersistentFile (m_File, m_Bytes)) return false;
-			std::fill (m_Bytes.begin (), m_Bytes.end (), 0);
+			if (!m_Bytes.empty ()) OPENSSL_cleanse (m_Bytes.data (), m_Bytes.size ());
 			m_Bytes.clear ();
 			m_Pending.store (false, std::memory_order_release);
 			return true;
@@ -105,7 +107,7 @@ namespace
 		void Discard ()
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
-			std::fill (m_Bytes.begin (), m_Bytes.end (), 0);
+			if (!m_Bytes.empty ()) OPENSSL_cleanse (m_Bytes.data (), m_Bytes.size ());
 			m_Bytes.clear ();
 			m_Pending.store (false, std::memory_order_release);
 		}
@@ -117,10 +119,28 @@ namespace
 		std::vector<uint8_t> m_Bytes;
 	};
 
-	PendingFixedWrite & RetainedFixedWrite ()
+	PendingFixedWrite fixed;
+	std::mutex mutex;
+	std::shared_ptr<const i2p::data::RouterInfo::Buffer> latest;
+
+	// Exactly one consumer. Keep the candidate published until
+	// storage confirms success, even when the writer throws.
+	bool Flush ()
 	{
-		static PendingFixedWrite slot;
-		return slot;
+		if (!fixed.Flush ()) return false;
+		for (;;)
+		{
+			decltype (latest) candidate;
+			{
+				std::lock_guard lock (mutex);
+				candidate = latest;
+			}
+			if (!candidate) return true;
+			if (!i2p::data::WriteRouterPersistentFile (i2p::data::RouterPersistentFile::RouterInfo,
+					{ candidate->data (), candidate->GetBufferLen () })) return false;
+			std::lock_guard lock (mutex);
+			if (latest == candidate) latest.reset ();
+		}
 	}
 
 	/*
@@ -131,13 +151,13 @@ namespace
 	bool WriteRetainedFixedFile (i2p::data::RouterPersistentFile file, std::span<const uint8_t> bytes)
 	{
 		if (i2p::data::WriteRouterPersistentFile (file, bytes)) return true;
-		RetainedFixedWrite ().Store (file, bytes);
+		fixed.Store (file, bytes);
 		// The isolated writer may simply have been restarting with a bumped
 		// generation, so one immediate retry is meaningful. A second failure
 		// is left to the next save tick instead of spinning here.
-		return RetainedFixedWrite ().Flush ();
+		return fixed.Flush ();
 	}
-}
+};
 RouterContext context;
 
 namespace
@@ -168,6 +188,7 @@ RouterContext::RouterContext ()
 	, m_TestingV6 (false)
 	, m_NetID (I2PD_NET_ID)
 	, m_IsHiddenMode (false)
+	, m_Persistence (std::make_shared<Persistence> ())
 {
 	// Router/session teardown must precede shared profile destruction.
 	i2p::data::PrepareProfilesRuntime ();
@@ -176,19 +197,27 @@ RouterContext::RouterContext ()
 RouterContext::~RouterContext ()
 {
 	Stop ();
-	// Wait for the asynchronous router.info writer outside all RouterInfo
-	// locks. A discarded std::async future would block during static
-	// destruction without a defined order relative to the logger.
-	if (m_SavingRouterInfo.valid ())
+	// Destruction cannot assume a storage backend is still installed.
+	JoinPersistence ();
+}
+
+void RouterContext::JoinPersistence () noexcept
+{
+	if (!m_SavingRouterInfo.valid ()) return;
+	try { m_SavingRouterInfo.get (); }
+	catch (...) { LogPrint (eLogError, "Router: asynchronous persistence failed"); }
+}
+
+bool RouterContext::DrainPersistence () noexcept
+{
+	JoinPersistence ();
+	try
 	{
-		try
-		{
-			m_SavingRouterInfo.get ();
-		}
-		catch (const std::exception & ex)
-		{
-			LogPrint (eLogError, "Router: router.info save failed: ", ex.what ());
-		}
+		return m_Persistence->Flush ();
+	}
+	catch (...)
+	{
+		return false;
 	}
 }
 
@@ -213,41 +242,26 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 		CreateNewRouter ();
 	m_Decryptor = m_Keys.CreateDecryptor (nullptr);
 	m_TunnelDecryptor = m_Keys.CreateDecryptor (nullptr);
-	UpdateRouterInfo ();
-	if (m_RouterSigner && GetSignerState () != SignerState::Ready)
-		throw std::runtime_error ("Router: delegated startup signature failed");
+	if (!m_Decryptor || !m_TunnelDecryptor) throw std::runtime_error ("Router: key initialization failed");
+	{
+		std::lock_guard lock (m_RouterInfoMutex);
+		if (!UpdateRouterInfoLocked ())
+			throw std::runtime_error ("Router: startup signature failed");
+	}
 	i2p::crypto::InitNoiseNState (m_InitialNoiseState, GetIdentity ()->GetEncryptionPublicKey ());
 	m_ECIESSession = std::make_shared<i2p::garlic::RouterIncomingRatchetSession> (m_InitialNoiseState);
 }
 
 void RouterContext::ResetAfterFailedInit ()
 {
-	// Init() may have submitted an asynchronous router.info write before a
-	// later phase failed. Join it before Daemon rollback changes or stops
-	// the persistence writer and its storage authority.
-	if (m_SavingRouterInfo.valid ())
+	// Wait for admitted I/O without starting another transaction.
+	// Retire all pending snapshots before replacing the backend.
+	JoinPersistence ();
 	{
-		try
-		{
-			m_SavingRouterInfo.get ();
-		}
-		catch (const std::exception & ex)
-		{
-			LogPrint (eLogError, "Router: failed-init router.info save failed: ", ex.what ());
-		}
-		catch (...)
-		{
-			LogPrint (eLogError, "Router: failed-init router.info save failed with an unknown exception");
-		}
+		std::lock_guard lock (m_Persistence->mutex);
+		m_Persistence->latest.reset ();
 	}
-	{
-		std::lock_guard<std::mutex> l (m_SaveBufferMutex);
-		m_SaveBuffer.reset ();
-	}
-	m_IsSaving.clear ();
-	// A rolled-back initialization must not retry identity or transport
-	// key material from the failed attempt on a later tick.
-	RetainedFixedWrite ().Discard ();
+	m_Persistence->fixed.Discard ();
 	Stop ();
 	if (m_RouterSigner) m_Keys = i2p::data::PrivateKeys { };
 	m_ECIESSession.reset ();
@@ -526,82 +540,43 @@ bool RouterContext::SignRouterInfo (i2p::data::LocalRouterInfo & info)
 	return success;
 }
 
-void RouterContext::UpdateRouterInfoLocked ()
+bool RouterContext::UpdateRouterInfoLocked ()
 {
-	if (SignRouterInfo (m_RouterInfo)) SaveSignedRouterInfoLocked ();
+	if (!SignRouterInfo (m_RouterInfo)) return false;
+	SaveSignedRouterInfoLocked ();
+	return true;
 }
 
 void RouterContext::SaveSignedRouterInfoLocked ()
 {
-	auto buffer = m_RouterInfo.CopyBuffer ();
+	// LocalRouterInfo installs a fresh signed buffer. Own a separate
+	// immutable copy without borrowing the netDb buffer pool.
+	auto signedBuffer = m_RouterInfo.GetSharedBuffer ();
+	if (!signedBuffer) throw std::runtime_error ("Router: missing signed RouterInfo");
+	auto copy = std::make_shared<i2p::data::RouterInfo::Buffer> (*signedBuffer);
 	{
-		// Empty the save slot and hand the latest snapshot to the writer. The
-		// lock order is m_RouterInfoMutex -> m_SaveBufferMutex; the save
-		// worker never takes m_RouterInfoMutex, so this cannot deadlock.
-		std::lock_guard<std::mutex> l (m_SaveBufferMutex);
-		m_SaveBuffer = buffer;
+		std::lock_guard lock (m_Persistence->mutex);
+		m_Persistence->latest = std::move (copy);
 	}
-	bool isSaving = m_IsSaving.test_and_set ();
-	if (!isSaving) // try to save only if not being saved
+	// The future is the only writer admission flag. A snapshot
+	// posted between worker exit and readiness remains available
+	// for the next update or the lifecycle owner's final drain.
+	if (!m_SavingRouterInfo.valid ()
+		|| m_SavingRouterInfo.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
 	{
-		// Never wait for disk I/O while m_RouterInfoMutex is held. A worker
-		// that has already cleared m_IsSaving but whose future is not marked
-		// ready yet leaves the newest buffer in m_SaveBuffer; the next update
-		// (or management pass) will start a writer for it.
-		const bool previousReady = !m_SavingRouterInfo.valid ()
-			|| m_SavingRouterInfo.wait_for (std::chrono::seconds (0)) == std::future_status::ready;
-		if (previousReady)
+		JoinPersistence ();
+		try
 		{
-			if (m_SavingRouterInfo.valid ())
+			m_SavingRouterInfo = std::async (std::launch::async, [state = m_Persistence]
 			{
-				try
-				{
-					m_SavingRouterInfo.get ();
-				}
-				catch (const std::exception & ex)
-				{
-					LogPrint (eLogError, "Router: router.info save failed: ", ex.what ());
-				}
-			}
-			m_SavingRouterInfo = std::async (std::launch::async,
-				[this] ()
-				{
-					while (true)
-					{
-						// A retained fixed-file write (router.keys/ntcp2.keys/
-						// ssu2.keys) is retried on the same tick, outside every
-						// context lock. Failure keeps it pending for a later
-						// tick; it never becomes a local write.
-						(void)RetainedFixedWrite ().Flush ();
-						std::shared_ptr<i2p::data::RouterInfo::Buffer> buffer;
-						{
-							std::lock_guard<std::mutex> l (m_SaveBufferMutex);
-							buffer = m_SaveBuffer;
-							m_SaveBuffer = nullptr;
-						}
-						if (!buffer) break;
-						if (i2p::data::WriteRouterPersistentFile (i2p::data::RouterPersistentFile::RouterInfo,
-								std::span<const uint8_t> (buffer->data (), buffer->GetBufferLen ())))
-							continue;
-						{
-							// The newest snapshot must survive a failed write:
-							// dropping it would silently persist an older
-							// address/port set that the next start would use.
-							// Exactly one buffer is retained (a newer update
-							// supersedes it) and this writer stops instead of
-							// spinning; the next update tick retries.
-							std::lock_guard<std::mutex> l (m_SaveBufferMutex);
-							if (!m_SaveBuffer) m_SaveBuffer = std::move (buffer);
-						}
-						LogPrint (eLogError,
-							"Router: isolated router.info persistence failed; retaining the newest snapshot for retry");
-						break;
-					}
-					m_IsSaving.clear ();
-				});
+				if (!state->Flush ())
+					LogPrint (eLogError, "Router: persistence rejected, latest snapshot retained");
+			});
 		}
-		else
-			m_IsSaving.clear (); // no writer was started; retry on the next update
+		catch (...)
+		{
+			LogPrint (eLogError, "Router: writer launch failed, latest snapshot retained");
+		}
 	}
 	m_LastUpdateTime.store (i2p::util::GetSecondsSinceEpoch (), std::memory_order_relaxed);
 }
@@ -640,7 +615,7 @@ void RouterContext::NewNTCP2Keys ()
 	memcpy (keys->staticPublicKey, staticKeys->GetPublicKey (), 32);
 	i2p::crypto::FillRandomBytes (std::span { keys->iv, 16 });
 	// save
-	if (!WriteRetainedFixedFile (i2p::data::RouterPersistentFile::NTCP2Keys,
+	if (!m_Persistence->WriteRetainedFixedFile (i2p::data::RouterPersistentFile::NTCP2Keys,
 			std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (keys.get ()), sizeof (NTCP2PrivateKeys))))
 		throw std::runtime_error ("Router: NTCP2 key persistence failed");
 	m_NTCP2StaticKeys = std::move (staticKeys);
@@ -664,7 +639,7 @@ void RouterContext::NewSSU2Keys ()
 	memcpy (keys->staticPublicKey, staticKeys->GetPublicKey (), 32);
 	i2p::crypto::FillRandomBytes (std::span { keys->intro, 32 });
 	// save
-	if (!WriteRetainedFixedFile (i2p::data::RouterPersistentFile::SSU2Keys,
+	if (!m_Persistence->WriteRetainedFixedFile (i2p::data::RouterPersistentFile::SSU2Keys,
 			std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (keys.get ()), sizeof (SSU2PrivateKeys))))
 		throw std::runtime_error ("Router: SSU2 key persistence failed");
 	m_SSU2StaticKeys = std::move (staticKeys);
@@ -1832,8 +1807,8 @@ void RouterContext::SaveKeys ()
 		if (!buffer.empty ()) OPENSSL_cleanse (buffer.data (), buffer.size ());
 		throw std::runtime_error ("Router: invalid local key export");
 	}
-	const bool saved = WriteRetainedFixedFile (i2p::data::RouterPersistentFile::RouterKeys, buffer);
-	OPENSSL_cleanse (buffer.data (), buffer.size ());
+	auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (buffer.data (), buffer.size ()); });
+	const bool saved = m_Persistence->WriteRetainedFixedFile (i2p::data::RouterPersistentFile::RouterKeys, buffer);
 	if (!saved) throw std::runtime_error ("Router: identity key persistence failed");
 }
 

@@ -123,6 +123,11 @@ public:
 	 * effects.
 	 */
 	void ResetAfterFailedInit ();
+	/// Join the writer and retry the newest pending snapshot once.
+	/// Call with producers quiescent and storage still installed,
+	/// before fork or shutdown. Hold no router locks. False leaves
+	/// failed work pending and must be reported by the caller.
+	[[nodiscard]] bool DrainPersistence () noexcept;
 	void Start ();
 	void Stop ();
 
@@ -276,7 +281,9 @@ private:
 	// Keeping the rebuild and the cap update lock-free prevents
 	// self-deadlock when a public mutator has to perform several related
 	// changes atomically.
-	void UpdateRouterInfoLocked ();
+	// Requires m_RouterInfoMutex. Success admits a signed snapshot
+	// for persistence. Startup must also check the final drain.
+	bool UpdateRouterInfoLocked ();
 	void SaveSignedRouterInfoLocked ();
 	void SetFloodfillPropertiesLocked (bool enabled);
 	void UpdateCapsLocked (uint8_t caps);
@@ -363,10 +370,12 @@ private:
 	// reachable through it, including the signed-buffer rebuild. Helpers
 	// suffixed "Locked" require it to be held by the caller.
 	mutable std::mutex m_RouterInfoMutex;
-	std::shared_ptr<i2p::data::RouterInfo::Buffer> m_SaveBuffer;
-	std::mutex m_SaveBufferMutex; // guards m_SaveBuffer
-	std::future<void> m_SavingRouterInfo; // asynchronous router.info writer
-	std::atomic_flag m_IsSaving = ATOMIC_FLAG_INIT;
+	friend struct RouterPersistenceTestAccess;
+	struct Persistence;
+	void JoinPersistence () noexcept;
+	std::shared_ptr<Persistence> m_Persistence;
+	// Serialized by m_RouterInfoMutex or lifecycle quiescence.
+	std::future<void> m_SavingRouterInfo;
 };
 
 extern RouterContext context;

@@ -93,6 +93,11 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+Require the result of the current RouterInfo signature at startup
+for local and delegated keys. A previous successful signature cannot
+authorize a new snapshot. Test rejection before writer admission and
+check storage completion independently.
+
 Local family publication requires a freshly loaded, unique current
 self-signed P-256 certificate, exact subject and issuer and a matching
 installed key. Unknown remote families are tolerated by VerifyFamily,

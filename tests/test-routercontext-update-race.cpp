@@ -5,20 +5,116 @@
  * openi2pd: test routercontext update race.
  *
  * Overlaps SetFamily/UpdateTimestamp with property reads and RouterInfo
- * snapshots to exercise RouterContext locking; the test has no router
- * identity, so signing and file persistence remain uncovered. Intended
- * for TSan.
+ * snapshots to exercise RouterContext locking under TSan. A separate
+ * signed fixture controls persistence failure and lifecycle drains.
  *
  */
 
 #include <atomic>
+#include <cassert>
+#include <chrono>
+#include <future>
+#include <mutex>
+#include <span>
+#include <stdexcept>
+#include <vector>
+#include "PersistentStorage.h"
+#include "version.h"
 #include <cstdint>
 #include <string>
 #include <thread>
 #include "RouterContext.h"
 
+namespace i2p
+{
+struct RouterPersistenceTestAccess
+{
+	using Bytes = std::vector<uint8_t>;
+
+	static Bytes Publish (RouterContext & router, const std::string & tag)
+	{
+		std::lock_guard lock (router.m_RouterInfoMutex);
+		auto & info = router.m_RouterInfo;
+		info.SetProperty ("test", tag);
+		assert (router.UpdateRouterInfoLocked ());
+		auto buffer = info.GetSharedBuffer ();
+		assert (buffer && buffer->GetBufferLen ());
+		return Bytes (buffer->data (), buffer->data () + buffer->GetBufferLen ());
+	}
+
+	static void CheckDrain ()
+	{
+		using File = data::RouterPersistentFile;
+		using namespace std::chrono_literals;
+		RouterContext router;
+		{
+			std::lock_guard lock (router.m_RouterInfoMutex);
+			assert (!router.UpdateRouterInfoLocked ());
+			assert (!router.m_SavingRouterInfo.valid ());
+		}
+		router.m_Keys = data::PrivateKeys::CreateRandomKeys (
+			data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		auto & info = router.m_RouterInfo;
+		info.SetRouterIdentity (router.m_Keys.GetPublic ());
+		info.SetProperty ("netId", "2");
+		info.SetProperty ("router.version", I2P_VERSION);
+		info.SetProperty ("caps", "L");
+
+		std::promise<void> blocked, release;
+		auto ready = blocked.get_future ();
+		auto resume = release.get_future ();
+		std::vector<Bytes> attempts;
+		data::InstallRouterPersistenceWriter ([&] (File file, std::span<const uint8_t> bytes)
+		{
+			assert (file == File::RouterInfo);
+			attempts.emplace_back (bytes.begin (), bytes.end ());
+			if (attempts.size () == 1)
+			{
+				blocked.set_value ();
+				assert (resume.wait_for (15s) == std::future_status::ready);
+				return false;
+			}
+			// A drain may not hold the router lock during storage.
+			assert (router.GetFamily ().empty ());
+			return true;
+		});
+		const auto first = Publish (router, "first");
+		assert (ready.wait_for (10s) == std::future_status::ready);
+		const auto latest = Publish (router, "latest");
+		assert (latest != first);
+		release.set_value ();
+		assert (router.DrainPersistence ());
+		assert (attempts.size () == 2 && attempts.front () == first && attempts.back () == latest);
+		assert (router.DrainPersistence () && attempts.size () == 2);
+
+		// Exception, refusal and explicit recovery all observe the
+		// same pending bytes. No rejected write falls back to disk.
+		attempts.clear ();
+		data::InstallRouterPersistenceWriter ([&] (File file, std::span<const uint8_t> bytes)
+		{
+			assert (file == File::RouterInfo);
+			attempts.emplace_back (bytes.begin (), bytes.end ());
+			if (attempts.size () <= 2) throw std::runtime_error ("injected writer failure");
+			return attempts.size () == 4;
+		});
+		const auto pending = Publish (router, "retry");
+		assert (!router.DrainPersistence () && attempts.size () == 2);
+		assert (!router.DrainPersistence () && attempts.size () == 3);
+		assert (router.DrainPersistence () && attempts.size () == 4);
+		for (const auto & bytes : attempts) assert (bytes == pending);
+
+		const auto rejected = Publish (router, "rollback");
+		router.ResetAfterFailedInit ();
+		assert (attempts.size () == 5 && attempts.back () == rejected);
+		assert (router.DrainPersistence () && attempts.size () == 5);
+		data::InstallRouterPersistenceWriter ({});
+	}
+};
+}
+
 int main ()
 {
+	i2p::RouterPersistenceTestAccess::CheckDrain ();
 	i2p::RouterContext router;
 	std::atomic<bool> start (false), failed (false);
 	constexpr int NUM_ITERATIONS = 256;

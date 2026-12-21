@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- RouterInfo persistence owns a signed snapshot independent of the
+  netDb pool. Check producer quiescence before `DrainPersistence()`
+  and keep the writer installed until it returns, including before
+  fork. A ready future means worker completion, not durable storage.
+  Preserve the latest snapshot on refusal or exception and retire only
+  the matching write. Failed initialization joins and discards instead
+  of retrying. Exercise both paths in `test-routercontext-update-race`.
+
 - A pooled netDb request may outlive its message but must never
   outlive its pool. Lock weak drop references only on the request
   executor, after submission admission. Compare the active map entry
