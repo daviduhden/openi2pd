@@ -542,3 +542,9 @@ Treat the boolean result as authorization to consume a derived buffer.
 Reset a reusable provider HKDF context between requests and use a fresh
 legacy context so mode and info cannot carry over. Reject geometry before
 any output write or cleanup that relies on the rejected length.
+
+For administrative encrypted LeaseSet authorization, test both local
+identity and blinded remote label, the current daily store hash and
+the inner authorization mode. Keep session keys authoritative. Check
+revocation against reimport under a fresh ticket, and keep secret input
+out of the administrative text protocol and presentation snapshots.

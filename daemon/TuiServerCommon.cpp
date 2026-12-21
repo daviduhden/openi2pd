@@ -41,6 +41,7 @@
 #include "I2PTunnel.h"
 #include "Log.h"
 #include "NetDb.hpp"
+#include "LeaseAccess.h"
 #include "RouterContext.h"
 #include "RouterInfo.h"
 #include "Timestamp.h"
@@ -1539,6 +1540,28 @@ namespace tui
 						+ row.previousName + "|" + std::to_string (row.affected) + "|" + std::to_string (row.expires));
 				}
 				return makeOk (rows);
+			}
+			case RequestType::AccessList:
+			{
+				std::string rows;
+				size_t index = 0;
+				for (const auto & label : i2p::data::GetLeaseAccess ().List ())
+				{
+					const auto prefix = "key." + std::to_string (index++);
+					AppendField (rows, prefix + ".alias", label.alias);
+					AppendField (rows, prefix + ".ticket", label.ticket);
+					AppendField (rows, prefix + ".expires", std::to_string (label.expires));
+					AppendField (rows, prefix + ".type", std::string (label.flag == 1 ? "DH" : "PSK"));
+				}
+				AppendField (rows, "count", std::to_string (index));
+				return makeOk (rows);
+			}
+			case RequestType::AdminAccess:
+			{
+				AdminCommand command { AdminCommandKind::LeaseAccess, 0, request->enabled };
+				if (request->argument.size () >= sizeof (command.name)) return makeOk ("result=error\n");
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				return runAdmin ("lease-access", command);
 			}
 			case RequestType::Trust:
 			{

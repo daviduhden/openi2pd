@@ -35,6 +35,7 @@ namespace tui
 	enum class AdminCommandKind : uint8_t
 	{
 		Reseed = 0,
+		LeaseAccess,
 		ShutdownGraceful,
 		ShutdownImmediate,
 		ShutdownCancel,

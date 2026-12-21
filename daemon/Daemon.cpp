@@ -63,6 +63,8 @@
 #include "Tunnel.h"
 #include "HTTP.h"
 #include "NetDb.hpp"
+#include "LeaseAccess.h"
+#include "PrivateInput.h"
 #include "Blocklist.h"
 #include "Garlic.h"
 #include "Streaming.h"
@@ -196,6 +198,27 @@ namespace util
 			result.code = AdminResultCode::Ok;
 			switch (command.kind)
 			{
+			case AdminCommandKind::LeaseAccess:
+			{
+				auto & ring = i2p::data::GetLeaseAccess ();
+				bool applied = false;
+				if (!command.enabled)
+					applied = ring.Revoke (BoundedAdminText (command.name, sizeof (command.name)));
+#if !defined(_WIN32) && !defined(__ANDROID__)
+				else
+				{
+					try
+					{
+						applied = i2p::fs::ReadPrivateLeaf ("lease-access", 512,
+							[&ring] (std::string_view input) { return ring.Import (input); });
+					}
+					catch (const std::exception &) { applied = false; }
+				}
+#endif
+				if (!applied) result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, applied ? "applied" : "refused");
+				break;
+			}
 			case AdminCommandKind::Reseed:
 			{
 				// Never blocks the administrative thread. RequestReseed() starts
@@ -1983,6 +2006,7 @@ namespace util
 
 		LogPrint (eLogInfo, "Daemon: Stopping Client");
 		i2p::client::context.Stop ();
+		i2p::data::GetLeaseAccess ().Clear ();
 		LogPrint (eLogInfo, "Daemon: Stopping Router context");
 		i2p::context.Stop ();
 		LogPrint (eLogInfo, "Daemon: Stopping Tunnels");

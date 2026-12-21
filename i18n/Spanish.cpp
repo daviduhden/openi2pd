@@ -32,6 +32,11 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "K back | [ ] select | I import | X revoke", "K volver | [ ] elegir | I importar | X revocar" },
+			{ "Expires (Unix time)", "Caduca (tiempo Unix)" },
+			{ "K encrypted destinations", "K destinos cifrados" },
+			{ "Import private lease-access for this run? [y/N] ", "¿Importar lease-access privado para esta sesión? [s/N] " },
+			{ "Revoke access for %s? [y/N] ", "¿Revocar el acceso de %s? [s/N] " },
 			{ "Family | J change", "Familia | J cambiar" },
 			{ "Installed family (- to leave): ", "Familia instalada (- para salir): " },
 			{ "Invalid or unchanged family", "Familia inválida o sin cambios" },

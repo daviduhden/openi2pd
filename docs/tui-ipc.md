@@ -874,3 +874,27 @@ observation. It does not authenticate a signer. ADMIN ADDRESS-CAS takes
 the reviewed nonzero revision, name and public destination. The book
 checks the snapshot and existence under its mutation lock. Legacy
 ADDRESS-REPLACE remains explicitly unconditional.
+
+### Encrypted destination authorizations
+
+Open NetDb, press t and then K. Use I to import, brackets to select,
+and X to confirm revocation of the displayed entry. ACCESS-LIST returns
+only alias, type, Unix expiry and a random revocation ticket. ADMIN
+ACCESS-REVOKE takes that ticket. ADMIN ACCESS-IMPORT takes no operands.
+
+On POSIX, provision a private regular file named `lease-access` in the
+data directory. Use mode 0600, one link, and the daemon or root as owner.
+Its first line contains six space-separated fields, in order, followed
+by one LF and exactly 32 binary key bytes. The entire file must fit in
+512 bytes. The fields are `v1`, a unique nonsecret alias (1–24 ASCII
+letters, digits, underscore or hyphen), the local destination hash in
+lowercase base32, the remote client-auth b33 label without suffix,
+`dh` or `psk`, and the Unix expiration second. Do not put keys in
+commands. Secure or remove the input after use. Windows file import
+is unavailable pending owner and ACL validation.
+
+Up to 16 grants live in memory. An explicit request or session key
+takes precedence. Each new use checks today's store hash. Expiration
+and revocation prevent new admissions. Active decryptions and cached
+results may survive revocation. Shutdown clears the ring. Restart
+does not read the file automatically.

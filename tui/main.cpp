@@ -176,6 +176,8 @@ enum class PromptKind
 	FamilyName,
 	ConfirmFamily,
 	ConfirmLocalReseed,
+	ConfirmAccessImport,
+	ConfirmAccessRevoke,
 	ManagedName,
 	RetireName,
 	ConfirmRetire,
@@ -1786,6 +1788,9 @@ private:
 	std::map<std::string, std::string> m_NetDb;
 	std::string m_PreviousFamily, m_PendingFamily;
 	bool m_ShowTrust = false;
+	bool m_ShowAccess = false;
+	size_t m_AccessIndex = 0;
+	std::string m_AccessTicket;
 	size_t m_TrustOffset = 0;
 	std::map<std::string, std::string> m_Trust;
 	NetDbView m_NetDbView = NetDbView::Routers;
@@ -2073,9 +2078,10 @@ void App::Refresh ()
 			if (Request ("NETDB", payload)) ParseNetDb (payload);
 			if (m_ShowTrust)
 			{
-				if (Request ("TRUST " + std::to_string (m_TrustOffset), payload))
+				if (Request (m_ShowAccess ? "ACCESS-LIST" : "TRUST " + std::to_string (m_TrustOffset), payload))
 				{
 					m_Trust = ParseFieldMap (payload);
+					if (m_AccessIndex >= ToU64 (MapValue (m_Trust, "count"))) m_AccessIndex = 0;
 					if (m_TrustOffset >= ToU64 (MapValue (m_Trust, "total"))) m_TrustOffset = 0;
 				}
 			}
@@ -3831,6 +3837,17 @@ void App::CommitPrompt ()
 		else m_Scroll = 0;
 		return;
 	}
+	if (kind == PromptKind::ConfirmAccessImport || kind == PromptKind::ConfirmAccessRevoke)
+	{
+		if (IsAffirmative (ToLowerAscii (Trim (input))))
+		{
+			if (kind == PromptKind::ConfirmAccessImport) SendAdminCommand ("ADMIN ACCESS-IMPORT");
+			else if (i2p::tui::TunnelTicket (m_AccessTicket)) SendAdminCommand ("ADMIN ACCESS-REVOKE " + m_AccessTicket);
+			m_Trust.clear ();
+		}
+		m_AccessTicket.clear ();
+		return;
+	}
 	if (kind == PromptKind::ConfirmReseed || kind == PromptKind::ConfirmLocalReseed)
 	{
 		auto answer = ToLowerAscii (Trim (input));
@@ -5384,7 +5401,22 @@ void App::DrawNetDb (int top, int height, int width)
 		{
 			if (row < top + height) PutLine (row++, "  " + text, width);
 		};
+		if (m_ShowAccess)
+		{
+			line (std::string (i2p::i18n::tr ("K back | [ ] select | I import | X revoke")));
+			const auto count = ToU64 (field ("count"));
+			if (m_AccessIndex < count)
+			{
+				const auto prefix = "key." + std::to_string (m_AccessIndex);
+				line (std::to_string (m_AccessIndex + 1) + "/" + std::to_string (count)
+					+ "  " + field (prefix + ".alias") + "  " + field (prefix + ".type"));
+				show ("Expires (Unix time)", field (prefix + ".expires"));
+			}
+			else line ("0");
+			return;
+		}
 		line (std::string (i2p::i18n::tr ("Trust at load time | t back | [ ] page")));
+		line (std::string (i2p::i18n::tr ("K encrypted destinations")));
 		const auto membership = field ("membership");
 		if (membership == "-" || i2p::data::IsLocalFamilyName (membership))
 			show ("Family | J change", membership);
@@ -7082,6 +7114,7 @@ void App::HandleKey (int key)
 	if (m_Tab == Tab::NetDb && (key == 't' || key == 'T'))
 	{
 		m_ShowTrust = !m_ShowTrust;
+		m_ShowAccess = false;
 		m_TrustOffset = 0;
 		m_Trust.clear ();
 		m_NextNetDbList = std::chrono::steady_clock::now ();
@@ -7089,6 +7122,29 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::NetDb && m_ShowTrust)
 	{
+		if (key == 'K')
+		{
+			m_ShowAccess = !m_ShowAccess;
+			m_Trust.clear ();
+			m_AccessIndex = 0;
+			return;
+		}
+		if (m_ShowAccess)
+		{
+			if (key == '[' && m_AccessIndex) --m_AccessIndex;
+			if (key == ']' && m_AccessIndex + 1 < ToU64 (MapValue (m_Trust, "count"))) ++m_AccessIndex;
+			if (key == 'I') BeginPrompt (PromptKind::ConfirmAccessImport, "Import private lease-access for this run? [y/N] ");
+			if (key == 'X')
+			{
+				const auto prefix = "key." + std::to_string (m_AccessIndex);
+				m_AccessTicket = MapValue (m_Trust, prefix + ".ticket");
+				if (i2p::tui::TunnelTicket (m_AccessTicket))
+					BeginPrompt (PromptKind::ConfirmAccessRevoke, i2p::i18n::tr (
+						"Revoke access for %s? [y/N] ", MapValue (m_Trust, prefix + ".alias").c_str ()));
+			}
+			m_Dirty = true;
+			return;
+		}
 		switch (key)
 		{
 		case '[':

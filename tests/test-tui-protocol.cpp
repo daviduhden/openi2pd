@@ -171,6 +171,11 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3/1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/0/3"));
 	const auto join = ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET - example");
+	assert (ParseRequest ("I2PDTUI/1 ACCESS-LIST"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN ACCESS-IMPORT"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN ACCESS-IMPORT extra"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN ACCESS-REVOKE name"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN ACCESS-REVOKE 0123456789abcdef0123456789abcdef"));
 	assert (join && join->type == RequestType::AdminSetFamily && join->argument == "-" && join->argument2 == "example");
 	assert (ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET example -"));
 	for (const char * invalid : { "- -", "same same", "a", "a b c", "a ../key", "- Upper", "- a..b",

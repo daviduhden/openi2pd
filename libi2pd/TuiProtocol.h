@@ -185,6 +185,8 @@ namespace tui
 		AdminLogWindow,
 		LogWindows,
 		AdminReseed,
+		AccessList,
+		AdminAccess,
 		AdminSetFamily,
 		AdminPeerTest,
 		NetworkPolicy,
@@ -704,6 +706,7 @@ namespace tui
 			if (trailing) return i2p::unexpected (*trailing);
 			request.type = RequestType::Config;
 		}
+		else if (command == "ACCESS-LIST") request.type = RequestType::AccessList;
 		else if (command == "TRUST")
 		{
 			request.type = RequestType::Trust;
@@ -862,6 +865,17 @@ namespace tui
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "expected IP family" });
 				request.adminValue = family == "4" ? 4 : 6;
 				request.type = RequestType::AdminPeerTest;
+			}
+			else if (action == "ACCESS-IMPORT" || action == "ACCESS-REVOKE")
+			{
+				request.type = RequestType::AdminAccess;
+				request.enabled = action == "ACCESS-IMPORT";
+				if (!request.enabled)
+				{
+					request.argument = detail::NextToken (rest);
+					if (!TunnelTicket (request.argument))
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid ticket" });
+				}
 			}
 			else if (action == "RESEED" || action == "RESEED-LOCAL")
 			{

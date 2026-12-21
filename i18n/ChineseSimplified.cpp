@@ -32,6 +32,11 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "K back | [ ] select | I import | X revoke", "K 返回 | [ ] 选择 | I 导入 | X 撤销" },
+			{ "Expires (Unix time)", "到期时间 (Unix)" },
+			{ "K encrypted destinations", "K 加密目标" },
+			{ "Import private lease-access for this run? [y/N] ", "为本次运行导入私有 lease-access？[y/N] " },
+			{ "Revoke access for %s? [y/N] ", "撤销 %s 的访问权限？[y/N] " },
 			{ "Family | J change", "路由器家族 | J 更改" },
 			{ "Installed family (- to leave): ", "已安装的家族（- 退出）： " },
 			{ "Invalid or unchanged family", "家族无效或未更改" },
