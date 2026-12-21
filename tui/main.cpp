@@ -4990,6 +4990,13 @@ void App::DrawStatus (int top, int height, int width)
 	};
 
 	show ("Router identity", Field ("router.hash"));
+	const auto & signer = Field ("router.signer");
+	if (signer == "1" || signer == "2")
+	{
+		show ("RouterInfo signer", signer == "1" ? i2p::i18n::tr ("Last signature verified")
+												: i2p::i18n::tr ("Signing unavailable"));
+		show ("Signature refusals", Field ("router.signer.rejects"));
+	}
 	show ("Version / net ID",
 		Field ("router.version") + " / " + Field ("router.netid") + " (" + std::string (i2p::i18n::tr ("protocol"))
 			+ " " + Field ("protocol") + ")");

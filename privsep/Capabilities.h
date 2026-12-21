@@ -226,7 +226,7 @@ inline constexpr std::array<RoleCapabilityRow, 10> ROLE_CAPABILITY_MATRIX {
 	RoleCapabilityRow { ProcessRole::Network, false, NETWORK_CAPABILITIES,
 		"Transport worker: external sockets only, no durable write." },
 	RoleCapabilityRow {
-		ProcessRole::Crypto, false, CRYPTO_CAPABILITIES, "Key/crypto worker: no network, no durable write, no exec." }
+		ProcessRole::Crypto, false, CRYPTO_CAPABILITIES, "RouterInfo signer after key provision and descriptor close. No network, writes or exec." }
 };
 
 inline constexpr size_t ROLE_CAPABILITY_ROW_COUNT = ROLE_CAPABILITY_MATRIX.size ();

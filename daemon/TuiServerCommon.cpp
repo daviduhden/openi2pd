@@ -282,6 +282,8 @@ namespace tui
 			AppendField (payload, "network.error6", ErrorName (i2p::context.GetErrorV6 ()));
 
 			const auto & transports = i2p::transport::transports;
+			AppendField (payload, "router.signer", static_cast<unsigned> (i2p::context.GetSignerState ()));
+			AppendField (payload, "router.signer.rejects", i2p::context.GetSignerRejections ());
 			AppendField (payload, "transport.ntcp2", transports.IsBoundNTCP2 ());
 			AppendField (payload, "transport.ssu2", transports.IsBoundSSU2 ());
 			AppendField (payload, "transport.online", transports.IsOnline ());

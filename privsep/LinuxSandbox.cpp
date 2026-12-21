@@ -543,6 +543,10 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 		profile.restrictFilesystemReads = true;
 		break;
 	case WorkerClass::Crypto:
+		// The signer receives one read-only descriptor. Its process
+		// never needs to open a key or a provider by name.
+		profile.restrictFilesystemReads = true;
+		[[fallthrough]];
 	case WorkerClass::Admin:
 	case WorkerClass::Supervisor:
 		profile.allowNetwork = false;

@@ -490,6 +490,25 @@ namespace data
 		}
 	}
 
+	bool RouterInfo::ValidSigningBody (
+		std::shared_ptr<const IdentityEx> identity, std::span<const uint8_t> body, uint64_t now)
+	{
+		constexpr size_t prefix = DEFAULT_IDENTITY_SIZE + 4;
+		if (!identity || identity->GetSigningKeyType () != SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+			|| identity->GetCryptoKeyType () != CRYPTO_KEY_TYPE_ECIES_X25519_AEAD
+			|| body.size () < prefix + 9 || body.size () > MAX_RI_BUFFER_SIZE - 64)
+			return false;
+		std::array<uint8_t, prefix> expected { };
+		if (identity->ToBuffer (expected.data (), expected.size ()) != prefix
+			|| std::memcmp (body.data (), expected.data (), prefix))
+			return false;
+		RouterInfo candidate;
+		candidate.m_RouterIdentity = std::move (identity);
+		if (!candidate.ReadFromBuffer (body.data () + prefix, body.size () - prefix)) return false;
+		const auto published = candidate.GetTimestamp ();
+		return (published > now ? published - now : now - published) <= 120000;
+	}
+
 	/*
 	 * @brief Parse the signed body of a RouterInfo (no identity, no
 	 *        signature).
@@ -1943,7 +1962,7 @@ namespace data
 	 * before a byte is written. Verify the scratch signature before
 	 * replacing any part of the published descriptor.
 	 */
-	bool LocalRouterInfo::CreateBuffer (const PrivateKeys & privateKeys)
+	bool LocalRouterInfo::CreateBuffer (const PrivateKeys & privateKeys, RouterInfoSigner * signer)
 	{
 		auto publicKeys = privateKeys.GetPublic ();
 		if (!publicKeys) return false;
@@ -1989,8 +2008,14 @@ namespace data
 			// signature must leave the previously published descriptor
 			// untouched rather than a body without a usable signature.
 			std::array<uint8_t, MAX_RI_SIGNATURE_SIZE> signature { };
-			if (privateKeys.SignVerified (
-					{ reinterpret_cast<const uint8_t *> (body.data ()), len }, { signature.data (), signatureLen }))
+			const std::span input (reinterpret_cast<const uint8_t *> (body.data ()), len);
+			const std::span output (signature.data (), signatureLen);
+			// A worker reply is untrusted until verified against our
+			// primary public key and the original immutable bytes.
+			const bool signedOK = signer
+				? signer->Sign (input, output) && publicKeys->Verify (input.data (), len, output.data ())
+				: static_cast<bool> (privateKeys.SignVerified (input, output));
+			if (signedOK)
 			{
 				UpdateBuffer ((const uint8_t *)body.data (), len);
 				auto buffer = GetSharedBuffer ();

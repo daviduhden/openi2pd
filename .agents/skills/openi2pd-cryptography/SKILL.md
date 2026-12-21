@@ -93,6 +93,16 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- For `privsep.routersigner`, preserve the Ed25519/X25519 file split.
+  The core reads the 391-byte identity and X25519 secret. The Linux
+  worker reads that identity and the final Ed25519 seed, closes the
+  provisioning descriptor before acknowledging and validates each
+  unsigned RouterInfo against its pinned identity before signing.
+  Keep independent verification in LocalRouterInfo and refuse a
+  configuration needing other signing purposes. A common bootstrap
+  descriptor and data root still imply filesystem access to both
+  secrets. Exercise test-router-storage with real worker execution.
+
 OpenSSL 4.1 uses ASN1_STRING_get_length and ASN1_STRING_set1_string.
 Review fixture writers alongside library readers and retain the
 LibreSSL and pre-4.1 branch without suppressing deprecations.

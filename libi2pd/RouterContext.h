@@ -111,7 +111,9 @@ private:
 public:
 	RouterContext ();
 	~RouterContext ();
-	void Init ();
+	/// Install an optional one-run signer before any router key load.
+	/// Startup fails if provisioning or the initial signature fails.
+	void Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer = { });
 	/* Release transient pre-start state after failed Daemon::init.
 	 * Caller serializes lifecycle access; persisted identity and transport
 	 * keys are retained. This does not undo filesystem/configuration side
@@ -121,6 +123,11 @@ public:
 	void Start ();
 	void Stop ();
 
+	/// Last observed signing mode. Ready reports a verified result,
+	/// not a liveness probe. No identity data is exposed.
+	enum class SignerState : uint8_t { Local, Ready, Unavailable };
+	SignerState GetSignerState () const { return m_SignerState.load (); }
+	uint64_t GetSignerRejections () const { return m_SignerRejections.load (); }
 	const i2p::data::PrivateKeys & GetPrivateKeys () const { return m_Keys; };
 	// Returns the live RouterInfo by reference. Mutators take
 	// m_RouterInfoMutex, but this accessor cannot hold it for the caller:
@@ -257,6 +264,7 @@ protected:
 private:
 	void CreateNewRouter ();
 	void NewRouterInfo ();
+	bool SignRouterInfo (i2p::data::LocalRouterInfo & info);
 	void UpdateRouterInfo ();
 	// Helpers below require m_RouterInfoMutex to be held by the caller.
 	// Keeping the rebuild and the cap update lock-free prevents
@@ -304,6 +312,9 @@ private:
 private:
 	i2p::data::LocalRouterInfo m_RouterInfo;
 	i2p::data::PrivateKeys m_Keys;
+	std::shared_ptr<i2p::data::RouterInfoSigner> m_RouterSigner;
+	std::atomic<SignerState> m_SignerState { SignerState::Local };
+	std::atomic<uint64_t> m_SignerRejections { 0 };
 	std::shared_ptr<i2p::crypto::CryptoKeyDecryptor> m_Decryptor, m_TunnelDecryptor;
 	std::shared_ptr<i2p::garlic::RouterIncomingRatchetSession> m_ECIESSession;
 	// Snapshotted concurrently by TUI/IPC. These are independent scalars,

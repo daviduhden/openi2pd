@@ -76,7 +76,8 @@ enum class WorkerRole : uint8_t
 	TorrentStorageSupervisor = 7,
 	DataStorage = 8,
 	DataStorageInherited = 9,
-	Network = 10
+	Network = 10,
+	RouterSigner = 11
 };
 
 const char * WorkerRoleName (WorkerRole role);

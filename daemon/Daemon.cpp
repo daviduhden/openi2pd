@@ -85,6 +85,7 @@
 #include "privsep/RouterStorage.h"
 #include "privsep/DataStorage.h"
 #include "privsep/Network.h"
+#include "privsep/RouterSigner.h"
 #include "privsep/Credentials.h"
 #include "PersistentStorage.h"
 #endif
@@ -953,9 +954,10 @@ namespace util
 			bool routerStorage = false;
 			bool artifacts = false;
 			bool network = false;
+			bool signer = false;
 			bool isolatedTorrentStorage = false;
 
-			bool Any () const { return enabled || routerStorage || artifacts || network || isolatedTorrentStorage; }
+			bool Any () const { return enabled || routerStorage || artifacts || network || signer || isolatedTorrentStorage; }
 		};
 
 		PrivsepFeatures ReadPrivsepFeatures ()
@@ -965,6 +967,7 @@ namespace util
 			i2p::config::GetOption ("privsep.routerstorage", features.routerStorage);
 			i2p::config::GetOption ("privsep.artifacts", features.artifacts);
 			i2p::config::GetOption ("privsep.network", features.network);
+			i2p::config::GetOption ("privsep.routersigner", features.signer);
 			features.isolatedTorrentStorage = InstalledTunnelsRequestIsolatedStorage ();
 			return features;
 		}
@@ -1386,7 +1389,29 @@ namespace util
 		}
 #endif
 
-		initTransaction.Run (DaemonInitPhase::RouterContext, [] { i2p::context.Init (); });
+		std::shared_ptr<i2p::data::RouterInfoSigner> routerSigner;
+		bool delegateSigning = false;
+		i2p::config::GetOption ("privsep.routersigner", delegateSigning);
+		if (delegateSigning)
+		{
+#if defined(__linux__) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
+			bool useSSU2 = true;
+			std::string configuredFamily;
+			i2p::config::GetOption ("ssu2.enabled", useSSU2);
+			i2p::config::GetOption ("family", configuredFamily);
+			if (isDaemon || useSSU2 || !configuredFamily.empty () || netID != I2PD_NET_ID)
+			{
+				LogPrint (eLogCritical, "Router signer requires foreground, SSU2 off, no family and the default network");
+				return false;
+			}
+			routerSigner = i2p::privsep::MakeRouterSigner (i2p::fs::DataDirPath (i2p::ROUTER_KEYS));
+#else
+			LogPrint (eLogCritical, "Router signer unavailable on this platform");
+			return false;
+#endif
+		}
+		initTransaction.Run (DaemonInitPhase::RouterContext,
+			[&routerSigner] { i2p::context.Init (std::move (routerSigner)); });
 
 		i2p::transport::InitTransports ();
 

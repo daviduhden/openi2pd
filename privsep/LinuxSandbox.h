@@ -70,7 +70,7 @@ struct LinuxSandboxProfile
  * profile, and the profile never implies that the role already runs in
  * its own process.
  * Log, Storage and direct SSU2 Network have worker implementations.
- * Crypto and Admin describe intended boundaries, and
+ * Crypto serves RouterInfo signing. Admin is a policy only, and
  * Supervisor is applied only through `ApplyLinuxSupervisorSandbox`,
  * which deliberately installs no Landlock/seccomp/namespace domain.
  */

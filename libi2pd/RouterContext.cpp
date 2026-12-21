@@ -193,16 +193,30 @@ RouterContext::~RouterContext ()
 	}
 }
 
-void RouterContext::Init ()
+void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 {
 	// Randomness comes from the CSPRNG-backed helpers; no process-global
 	// seed.
 	m_StartupTime.store (i2p::util::GetMonotonicSeconds (), std::memory_order_relaxed);
 
-	if (!Load ()) CreateNewRouter ();
+	bool requireSigner = false;
+	i2p::config::GetOption ("privsep.routersigner", requireSigner);
+	if (requireSigner && !signer) throw std::runtime_error ("Router: required signing worker unavailable");
+	m_RouterSigner = std::move (signer);
+	m_SignerRejections.store (0);
+	m_SignerState.store (m_RouterSigner ? SignerState::Unavailable : SignerState::Local);
+	if (m_RouterSigner)
+	{
+		if (!m_RouterSigner->Load (m_Keys) || !Load ())
+			throw std::runtime_error ("Router: delegated signing setup failed");
+	}
+	else if (!Load ())
+		CreateNewRouter ();
 	m_Decryptor = m_Keys.CreateDecryptor (nullptr);
 	m_TunnelDecryptor = m_Keys.CreateDecryptor (nullptr);
 	UpdateRouterInfo ();
+	if (m_RouterSigner && GetSignerState () != SignerState::Ready)
+		throw std::runtime_error ("Router: delegated startup signature failed");
 	i2p::crypto::InitNoiseNState (m_InitialNoiseState, GetIdentity ()->GetEncryptionPublicKey ());
 	m_ECIESSession = std::make_shared<i2p::garlic::RouterIncomingRatchetSession> (m_InitialNoiseState);
 }
@@ -236,6 +250,7 @@ void RouterContext::ResetAfterFailedInit ()
 	// key material from the failed attempt on a later tick.
 	RetainedFixedWrite ().Discard ();
 	Stop ();
+	if (m_RouterSigner) m_Keys = i2p::data::PrivateKeys { };
 	m_ECIESSession.reset ();
 	m_Decryptor.reset ();
 	m_TunnelDecryptor.reset ();
@@ -266,6 +281,14 @@ void RouterContext::Start ()
 void RouterContext::Stop ()
 {
 	std::lock_guard<std::mutex> lifecycle (m_ServiceLifecycleMutex);
+	auto retireSigner = i2p::modern::ScopeExit ([this] () noexcept
+		{
+			if (m_RouterSigner)
+			{
+				m_RouterSigner->Stop ();
+				m_SignerState.store (SignerState::Unavailable);
+			}
+		});
 	auto service = m_Service.Exchange (std::shared_ptr<RouterService> { });
 	if (!service)
 	{
@@ -471,7 +494,7 @@ void RouterContext::NewRouterInfo ()
 	routerInfo.UpdateCaps (caps); // caps + L
 	routerInfo.SetProperty ("netId", std::to_string (m_NetID.load (std::memory_order_relaxed)));
 	routerInfo.SetProperty ("router.version", I2P_VERSION);
-	if (!routerInfo.CreateBuffer (m_Keys)) throw std::runtime_error ("Unable to sign initial RouterInfo");
+	if (!SignRouterInfo (routerInfo)) throw std::runtime_error ("Unable to sign initial RouterInfo");
 	{
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 		m_RouterInfo.SetRouterIdentity (GetIdentity ());
@@ -491,9 +514,20 @@ uint16_t RouterContext::SelectRandomPort () const
 	return port;
 }
 
+bool RouterContext::SignRouterInfo (i2p::data::LocalRouterInfo & info)
+{
+	const bool success = info.CreateBuffer (m_Keys, m_RouterSigner.get ());
+	if (m_RouterSigner)
+	{
+		m_SignerState.store (success ? SignerState::Ready : SignerState::Unavailable);
+		if (!success) m_SignerRejections.fetch_add (1);
+	}
+	return success;
+}
+
 void RouterContext::UpdateRouterInfoLocked ()
 {
-	if (m_RouterInfo.CreateBuffer (m_Keys)) SaveSignedRouterInfoLocked ();
+	if (SignRouterInfo (m_RouterInfo)) SaveSignedRouterInfoLocked ();
 }
 
 void RouterContext::SaveSignedRouterInfoLocked ()
@@ -1040,7 +1074,7 @@ void RouterContext::SetFloodfill (bool floodfill)
 	try
 	{
 		SetFloodfillPropertiesLocked (floodfill);
-		if (!m_RouterInfo.CreateBuffer (m_Keys)) throw std::runtime_error ("Unable to sign floodfill transition");
+		if (!SignRouterInfo (m_RouterInfo)) throw std::runtime_error ("Unable to sign floodfill transition");
 	}
 	catch (...)
 	{
@@ -1636,6 +1670,7 @@ void RouterContext::UpdateTimestamp (uint64_t ts)
 
 bool RouterContext::Load ()
 {
+	if (!m_RouterSigner)
 	{
 		std::ifstream fk (i2p::fs::DataDirPath (ROUTER_KEYS), std::ifstream::in | std::ifstream::binary);
 		if (!fk.is_open ()) return false;
@@ -1727,7 +1762,9 @@ bool RouterContext::Load ()
 	}
 	// read RouterInfo
 	i2p::data::RouterInfo routerInfo (i2p::fs::DataDirPath (ROUTER_INFO));
-	if (!routerInfo.IsUnreachable ()) // router.info looks good
+	// Rebuild the first delegated descriptor with current transport
+	// settings. Never import an earlier SSU2 advertisement.
+	if (!m_RouterSigner && !routerInfo.IsUnreachable ())
 	{
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 		m_RouterInfo.SetRouterIdentity (oldIdentity ? oldIdentity : GetIdentity ());
@@ -1739,7 +1776,7 @@ bool RouterContext::Load ()
 	}
 	else
 	{
-		LogPrint (eLogError, ROUTER_INFO, " is malformed. Creating new");
+		if (!m_RouterSigner) LogPrint (eLogError, ROUTER_INFO, " is malformed. Creating new");
 		NewRouterInfo ();
 	}
 
@@ -1781,7 +1818,11 @@ void RouterContext::SaveKeys ()
 	// Preserve the exact existing key serialization; only IO authority
 	// changes.
 	std::vector<uint8_t> buffer (m_Keys.GetFullLen ());
-	m_Keys.ToBuffer (buffer.data (), buffer.size ());
+	if (m_RouterSigner || buffer.empty () || m_Keys.ToBuffer (buffer.data (), buffer.size ()) != buffer.size ())
+	{
+		if (!buffer.empty ()) OPENSSL_cleanse (buffer.data (), buffer.size ());
+		throw std::runtime_error ("Router: invalid local key export");
+	}
 	const bool saved = WriteRetainedFixedFile (i2p::data::RouterPersistentFile::RouterKeys, buffer);
 	OPENSSL_cleanse (buffer.data (), buffer.size ());
 	if (!saved) throw std::runtime_error ("Router: identity key persistence failed");

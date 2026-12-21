@@ -18,6 +18,7 @@
 #define ROUTER_INFO_H__
 
 #include <inttypes.h>
+#include <span>
 #include <string>
 #include <string_view>
 #include <tuple>
@@ -323,6 +324,11 @@ namespace data
 		void SetRouterIdentity (std::shared_ptr<const IdentityEx> identity);
 		std::string GetIdentHashBase64 () const { return GetIdentHash ().ToBase64 (); };
 		uint64_t GetTimestamp () const { return m_Timestamp.load (); };
+		/// Check one unsigned RouterInfo against its provisioned
+		/// Ed25519 identity, netId and the worker's wall clock.
+		/// Never install the parsed temporary in the router database.
+		static bool ValidSigningBody (std::shared_ptr<const IdentityEx> identity,
+			std::span<const uint8_t> body, uint64_t now);
 		int GetVersion () const { return m_Version.load (); };
 		virtual void SetProperty (std::string_view /* key */, std::string_view /* value */) { };
 		virtual void ClearProperties () { };
@@ -588,6 +594,19 @@ namespace data
 		static std::string GetTransportName (SupportedTransports tr);
 	};
 
+	/// Purpose-limited router signing authority. It is installed
+	/// before router startup and revoked once during shutdown.
+	/// Calls are serialized by the router. No private signing bytes
+	/// are retained by a successful Load or returned by Sign.
+	class RouterInfoSigner
+	{
+	public:
+		virtual ~RouterInfoSigner () = default;
+		virtual bool Load (PrivateKeys & encryptionOnly) = 0;
+		virtual bool Sign (std::span<const uint8_t> body, std::span<uint8_t> signature) noexcept = 0;
+		virtual void Stop () noexcept = 0;
+	};
+
 	class LocalRouterInfo : public RouterInfo
 	{
 	public:
@@ -598,7 +617,7 @@ namespace data
 		/// timestamp without producing a signed body. Only a descriptor that
 		/// fits MAX_RI_BUFFER_SIZE after the identity and signature is kept.
 		/// @return True only after installing the signed descriptor.
-		bool CreateBuffer (const PrivateKeys & privateKeys);
+		bool CreateBuffer (const PrivateKeys & privateKeys, RouterInfoSigner * signer = nullptr);
 		void UpdateCaps (uint8_t caps);
 		bool UpdateCongestion (Congestion c); // returns true if updated
 

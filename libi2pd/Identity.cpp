@@ -970,6 +970,22 @@ namespace data
 		return ret;
 	}
 
+	bool PrivateKeys::LoadRouterEncryptionPrefix (std::span<const uint8_t> prefix)
+	{
+		constexpr size_t identityBytes = DEFAULT_IDENTITY_SIZE + 4;
+		if (m_Public || m_Signer || !m_SigningPrivateKey.empty () || prefix.size () != identityBytes + 32)
+			return false;
+		auto pub = std::make_shared<IdentityEx> ();
+		if (pub->FromBuffer (prefix.data (), identityBytes) != identityBytes
+			|| pub->GetSigningKeyType () != SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519
+			|| pub->GetCryptoKeyType () != CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+			return false;
+		i2p::crypto::X25519Keys validated (prefix.data () + identityBytes, pub->GetEncryptionPublicKey ());
+		if (!validated.GetPrivateKey (m_PrivateKey)) return false;
+		m_Public = std::move (pub);
+		return true;
+	}
+
 	size_t PrivateKeys::ToBuffer (uint8_t * buf, size_t len) const
 	{
 		if (!m_Public || !buf) return 0;

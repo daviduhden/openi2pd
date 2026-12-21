@@ -411,6 +411,7 @@ bool WorkerRoleTakesInheritedRoot (WorkerRole role)
 	case WorkerRole::RouterStorage:
 	case WorkerRole::DataStorage:
 	case WorkerRole::Network:
+	case WorkerRole::RouterSigner:
 	case WorkerRole::TorrentStorage: return false;
 	}
 	return false;
@@ -426,6 +427,7 @@ namespace
 		switch (role)
 		{
 		case WorkerRole::Log:
+		case WorkerRole::RouterSigner:
 		case WorkerRole::RouterStorage:
 		case WorkerRole::RouterStorageInherited:
 		case WorkerRole::DataStorage:
@@ -451,6 +453,7 @@ const char * WorkerRoleName (WorkerRole role)
 	case WorkerRole::DataStorage: return "data-storage";
 	case WorkerRole::DataStorageInherited: return "data-storage-inherited";
 	case WorkerRole::Network: return "network";
+	case WorkerRole::RouterSigner: return "router-signer";
 	}
 	return nullptr;
 }
@@ -459,10 +462,10 @@ std::optional<WorkerRole> WorkerRoleFromName (std::string_view name)
 {
 	// A fixed table keeps the argv spelling and the hello identity in one
 	// place: adding a role without a wire id is impossible here.
-	static constexpr std::array<WorkerRole, 10> roles { WorkerRole::Log, WorkerRole::Supervisor,
+	static constexpr std::array<WorkerRole, 11> roles { WorkerRole::Log, WorkerRole::Supervisor,
 		WorkerRole::RouterStorage, WorkerRole::RouterStorageInherited, WorkerRole::TorrentStorage,
 		WorkerRole::TorrentStorageInherited, WorkerRole::TorrentStorageSupervisor, WorkerRole::DataStorage,
-		WorkerRole::DataStorageInherited, WorkerRole::Network };
+		WorkerRole::DataStorageInherited, WorkerRole::Network, WorkerRole::RouterSigner };
 	for (auto role : roles)
 		if (name == WorkerRoleName (role)) return role;
 	return std::nullopt;

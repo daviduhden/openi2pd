@@ -234,6 +234,11 @@ namespace data
 		std::shared_ptr<const IdentityEx> GetPublic () const { return m_Public; };
 		const uint8_t * GetPrivateKey () const { return m_PrivateKey; };
 		const uint8_t * GetSigningPrivateKey () const { return m_SigningPrivateKey.data (); };
+		/// Initialize an empty router key holder from the public
+		/// identity and X25519 private scalar only. Validate the pair.
+		/// This holder cannot sign or export a complete key file.
+		/// Called before publication under exclusive ownership.
+		bool LoadRouterEncryptionPrefix (std::span<const uint8_t> prefix);
 		size_t GetSignatureLen () const; // might not match identity
 		bool IsOfflineSignature () const { return m_TransientSignatureLen > 0; };
 		uint8_t * GetPadding ();

@@ -148,10 +148,13 @@ enum class MessageType : uint16_t
 	// Child-local append handle, volume serial and file index.
 	ConfigureWindowsLog = 25,
 	// Fixed router file, read-only mapping and writable staging file.
-	WindowsRouterWrite = 26
+	WindowsRouterWrite = 26,
+	ConfigureRouterSigner = 27,
+	SignRouterInfo = 28,
+	RouterSignature = 29
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::WindowsRouterWrite);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::RouterSignature);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -214,6 +217,7 @@ enum class EndpointRole : uint8_t
 	/* The request-issuing side (router core or a supervisor client). */
 	Core,
 	Network,
+	RouterSigner,
 	Count
 };
 
@@ -247,7 +251,8 @@ constexpr uint16_t RoleBit (EndpointRole role)
 
 constexpr uint16_t kAllWorkersMask = RoleBit (EndpointRole::Supervisor) | RoleBit (EndpointRole::Log)
 	| RoleBit (EndpointRole::RouterStorage) | RoleBit (EndpointRole::TorrentStorage)
-	| RoleBit (EndpointRole::StorageBroker) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network);
+	| RoleBit (EndpointRole::StorageBroker) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network)
+	| RoleBit (EndpointRole::RouterSigner);
 /// Every endpoint, including the requesting side. Only the typed
 /// `Error` refusal is addressed this broadly.
 constexpr uint16_t kAnyReceiverMask = kAllWorkersMask | RoleBit (EndpointRole::Core);
@@ -259,7 +264,8 @@ constexpr uint16_t kAnyReceiverMask = kAllWorkersMask | RoleBit (EndpointRole::C
  * forge the answer to a request it never received.
  */
 constexpr uint16_t kPureWorkerMask = RoleBit (EndpointRole::Log) | RoleBit (EndpointRole::RouterStorage)
-	| RoleBit (EndpointRole::TorrentStorage) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network);
+	| RoleBit (EndpointRole::TorrentStorage) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network)
+	| RoleBit (EndpointRole::RouterSigner);
 
 /*
  * One row of the protocol registry. It is the single authority for
@@ -351,6 +357,14 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::ConfigureWindowsLog, 6, MessageDirection::Request, RoleBit (EndpointRole::Log), 20,
 		DescriptorPolicy::None },
 	{ MessageType::WindowsRouterWrite, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterStorage), 31,
+		DescriptorPolicy::None },
+	// Provision one read-only descriptor before admitting any body.
+	// Requests carry a generation and one unsigned RouterInfo.
+	{ MessageType::ConfigureRouterSigner, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 36,
+		DescriptorPolicy::RequiredFile },
+	{ MessageType::SignRouterInfo, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 4036,
+		DescriptorPolicy::None },
+	{ MessageType::RouterSignature, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 68,
 		DescriptorPolicy::None },
 };
 

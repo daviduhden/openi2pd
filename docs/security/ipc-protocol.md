@@ -132,6 +132,9 @@ not compile.
 | `ConfigureDataStorage`, `DataStorageRequest`, `DataStorageReply` | core → data worker | canonical artifact name + bounded bytes; see `docs/security/process-capabilities.md` |
 | `ConfigureTorrentStorageSupervised` | core → torrent-storage supervisor | typed supervised-storage setup; see `docs/torrent/storage-worker.md` |
 | `WorkerHello` | worker → supervisor/server (v5) | `u8 role`, `u8 nonce-len`, nonce (32 bytes on Windows); spawn proof |
+| `ConfigureRouterSigner` | core → router signer (v6) | Generation (u32), identity hash (32 bytes), one read-only regular file descriptor |
+| `SignRouterInfo` | core → router signer (v6) | Generation (u32) and unsigned descriptor including identity, up to 4032 bytes |
+| `RouterSignature` | router signer → core (v6) | Generation (u32), followed by 64 signature bytes only for a signing request |
 | `ConfigureNetwork` | core → network (v6) | Up to two UDP bindings, 47 bytes |
 | `NetworkExchange` | core → network (v6) | Up to eight datagrams, 12177 bytes |
 | `WindowsRouterWrite` | core → Windows storage (v6) | 31 bytes. File ID (u8), length (u16), staging handle (u64), volume (u32), file index (u64), read-only mapping handle (u64), all big-endian. Reply uses `RouterStorageReply`. |
@@ -145,7 +148,7 @@ upper bound, while frames such as `ConfigureLog`, `LogRecord`, data-storage and
 router/torrent storage requests have smaller declared ceilings. A frame above
 its type ceiling is `TooLarge` even when it fits the 64 KiB transport bound.
 Descriptor policy per type: `None` for every control/log/storage-request frame;
-`RequiredFile` for `ConfigureLogFd`; `OptionalDirectory` for the three configure
+`RequiredFile` for `ConfigureLogFd` and `ConfigureRouterSigner`, `OptionalDirectory` for the three configure
 frames that may carry a delegated root; `OptionalSocket` for
 `TorrentStorageSupervisorReply` (the broker acknowledges without a descriptor,
 the supervisor hands one accepted worker socket to the core, which still
@@ -177,13 +180,43 @@ worker decoded the frame, applied its policy, attached the sink and is live,
 not merely that a datagram was queued. A failed handshake closes the channel
 and fails startup; it never falls back to a local log file.
 
-The production protocol carries logging plus the opt-in router-storage and
-torrent payload/state operations. There is no network worker protocol and no
-generic file-write API: storage requests are fixed-name or bounded relative-path
-operations under a delegated root. Descriptor passing is operation-specific
-(`ConfigureLogFd`, the Linux torrent root, and the OpenBSD inherited root fd).
-The OpenBSD/Linux network and crypto role policies remain preparation, not a
-claim that those backends are migrated.
+Storage requests are fixed-name or bounded relative-path operations under
+a delegated root. File and socket authority is operation-specific.
+
+## RouterInfo signer
+
+Linux `privsep.routersigner=true` requires an existing service-owned
+`router.keys` of exactly 455 bytes (Ed25519 and X25519), with one link
+and no group or other permissions. Set `ssu2.enabled=false` explicitly
+and use the default network with no router family. Incompatible
+configurations fail startup. There is no generated replacement key,
+automatic downgrade or signing fallback. The operating system must
+support Landlock and seccomp. Use a trusted, exclusively managed data
+directory. This initial mode is unavailable on Android and other systems.
+
+Use foreground supervision. A subsequent daemonization fork would
+separate the child worker from its original process owner.
+The core preopens a no-follow read-only descriptor, reads only the
+identity and X25519 prefix and validates the public pair. Role 11
+(`router-signer`) loads the provider before confinement. It disables
+dumping, denies socket creation, filesystem reads by path, execution
+and persistent writes. It checks the same descriptor and identity
+hash, reads the signing seed by offset and validates the pair. Both
+sides release the descriptor at setup. Both have temporary authority
+over the combined file. The core retains data-directory access and
+the encryption key. This separation limits resident signing material,
+while access to the on-disk seed still needs independent enforcement.
+
+One generation owns one worker. A five-second startup exchange is
+followed by single-flight signing with a one-second IPC deadline and
+strictly increasing request IDs. The worker admits at most 64 requests
+per minute, parses the unsigned descriptor, checks the exact identity,
+network and a two-minute timestamp window, then verifies its output.
+The core independently verifies the signature over the original bytes
+before publication. Failure preserves the last signed buffer. A bad
+request or a lost reply ends signing for this run. The TUI reports
+the last observed result and rejection count. This is not a continuous
+liveness check. SSU2 control signatures need separate typed policies.
 
 ## Direct UDP worker
 
