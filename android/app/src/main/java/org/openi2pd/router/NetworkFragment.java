@@ -134,7 +134,7 @@ public class NetworkFragment extends Fragment {
             var field = new TextInputEditText(box.getContext());
             field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
             field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(7)});
-            if (!guided) field.setText(Integer.toString(snapshot.pending().values().get(i)));
+            if (!guided) field.setText(UiFormat.numericInput(snapshot.pending().values().get(i)));
             box.addView(field);
             fields.add(field);
             column.content().addView(box);

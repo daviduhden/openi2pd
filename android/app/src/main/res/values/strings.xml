@@ -475,7 +475,7 @@ Defines native Android application resources.
     <string name="torrent_web_unavailable">No I2P web seed available</string>
     <string name="torrent_fetch">Fetch I2P metainfo</string>
     <string name="torrent_fetch_hint">http://host.i2p/file.torrent</string>
-    <string name="torrent_fetch_preview">Import from %1$s?\n%2$s\nMetainfo %3$d bytes · Payload %4$d bytes</string>
+    <string name="torrent_fetch_preview">Import from %1$s?\n%2$s\nMetainfo %3$s · Payload %4$s</string>
     <string name="torrent_fetch_reading">Fetching metainfo from %1$s</string>
     <string name="torrent_fetch_failed">Metainfo import failed</string>
     <string name="torrent_fetch_invalid">Invalid I2P resource</string>
@@ -553,7 +553,6 @@ Defines native Android application resources.
     <string name="address_book_replace_confirm">%1$s already exists. Replace its destination?</string>
     <string name="address_book_replace_hint">Replace an existing name</string>
     <string name="address_book_exists">That name already exists. Enable replacement to overwrite it.</string>
-    <string name="address_book_replaced">Address destination replaced.</string>
     <string name="address_book_subscriptions">Subscription sources</string>
     <string name="address_book_subscriptions_empty">No subscription sources configured.</string>
     <string name="address_book_subscription_add">Add subscription source</string>
@@ -770,6 +769,7 @@ Defines native Android application resources.
     <string name="about_membership_none">No router family</string>
     <string name="about_membership_verified">Family verified at publication · %1$s</string>
     <string name="about_reseed">Reseed certificates</string>
+    <string name="about_trust_summary">%1$s\n%2$s\n%3$s</string>
     <string name="about_trust_failed">load failed</string>
     <string name="about_trust_unloaded">not loaded</string>
     <string name="about_trust_label">Trust at load time</string>

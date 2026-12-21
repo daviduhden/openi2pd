@@ -20,12 +20,31 @@ import static org.junit.Assert.assertTrue;
 import org.junit.Test;
 
 import java.util.Collections;
+import java.util.Locale;
 
 /*
  * Pure-JVM tests for the state/format helpers. These methods do not
  * touch Android resources, so no emulator or Robolectric is required.
  */
 public class UiFormatTest {
+    @Test
+    public void numericEditorsRoundTripWithNonAsciiDisplayDigits() {
+        var format = Locale.Category.FORMAT;
+        var original = Locale.getDefault(format);
+        try {
+            Locale.setDefault(format, Locale.forLanguageTag("ar-EG-u-nu-arab"));
+            assertNotEquals("1048576", String.format(Locale.getDefault(format), "%d", 1048576));
+            var plan = NetworkPlan.parse("5/0/1048576/65536/7/8/16/16");
+            var inputs = plan.values().stream().map(UiFormat::numericInput).toList();
+            assertEquals(plan, plan.edit(inputs, false));
+            assertEquals("TORRENT-LIMITS 1 0 1048576 200",
+                    TorrentControl.SessionLimits.command(1, UiFormat.numericInput(0),
+                            UiFormat.numericInput(1048576), UiFormat.numericInput(200)));
+        } finally {
+            Locale.setDefault(format, original);
+        }
+    }
+
     private static RouterSnapshot snapshot(DaemonWrapper.State state, boolean online) {
         return new RouterSnapshot(state, state != null && state.isStartedOkay(), online, "", 0, "",
                 0L, 0, 0, 0, 0, 0, false, false, false, 0L, 0L, 0L, 0L, 0L, 0L, 0L,

@@ -1302,7 +1302,8 @@ public final class TorrentsFragment extends Fragment {
                 boolean ready = "ready".equals(fetch.phase());
                 owner.setMessage(ready
                                 ? getString(R.string.torrent_fetch_preview, fetch.host(), fetch.hash(),
-                                        fetch.bytes(), fetch.payload())
+                                        UiFormat.exactBytes(requireContext(), fetch.bytes()),
+                                        UiFormat.exactBytes(requireContext(), fetch.payload()))
                                 : getString(R.string.torrent_fetch_reading, fetch.host()))
                         .setNegativeButton(R.string.action_cancel, (dialog, button) ->
                                 request(fetch.finish(tunnel, false), result -> refresh()))
@@ -1574,7 +1575,7 @@ public final class TorrentsFragment extends Fragment {
         input.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         // Retain one excess digit for rejection of oversized pastes.
         input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(8)});
-        input.setText(Integer.toString(value));
+        input.setText(UiFormat.numericInput(value));
         layout.addView(input);
         form.addView(layout);
         return input;

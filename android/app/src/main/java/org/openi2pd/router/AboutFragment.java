@@ -81,8 +81,9 @@ public class AboutFragment extends Fragment {
                 String label = member == null ? getString(R.string.value_unknown)
                         : member.equals("-") ? getString(R.string.about_membership_none)
                         : getString(R.string.about_membership_verified, member);
-                trust.setText(label + "\n" + trustLine(R.string.about_family, raw, "family") + "\n"
-                        + trustLine(R.string.about_reseed, raw, "reseed"));
+                trust.setText(getString(R.string.about_trust_summary, label,
+                        trustLine(R.string.about_family, raw, "family"),
+                        trustLine(R.string.about_reseed, raw, "reseed")));
             });
         });
 

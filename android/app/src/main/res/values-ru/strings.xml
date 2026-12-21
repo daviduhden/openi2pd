@@ -465,7 +465,7 @@ Defines native Android application resources.
     <string name="torrent_web_unavailable">Нет доступных веб-сидов в I2P</string>
     <string name="torrent_fetch">Получить метаданные через I2P</string>
     <string name="torrent_fetch_hint">http://host.i2p/file.torrent</string>
-    <string name="torrent_fetch_preview">Импортировать с %1$s?\n%2$s\nМетаданные %3$d байт · Содержимое %4$d байт</string>
+    <string name="torrent_fetch_preview">Импортировать с %1$s?\n%2$s\nМетаданные %3$s · Содержимое %4$s</string>
     <string name="torrent_fetch_reading">Получение метаданных с %1$s</string>
     <string name="torrent_fetch_failed">Ошибка импорта метаданных</string>
     <string name="torrent_fetch_invalid">Недопустимый ресурс I2P</string>
@@ -543,7 +543,6 @@ Defines native Android application resources.
     <string name="address_book_replace_confirm">%1$s уже существует. Заменить его адрес назначения?</string>
     <string name="address_book_replace_hint">Заменять существующее имя</string>
     <string name="address_book_exists">Это имя уже существует. Включите замену, чтобы перезаписать его.</string>
-    <string name="address_book_replaced">Адрес назначения заменён.</string>
     <string name="address_book_subscriptions">Источники подписки</string>
     <string name="address_book_subscriptions_empty">Источники подписки не настроены.</string>
     <string name="address_book_subscription_add">Добавить источник подписки</string>
@@ -765,6 +764,7 @@ Defines native Android application resources.
     <string name="about_membership_none">Маршрутизатор вне семейства</string>
     <string name="about_membership_verified">Семейство проверено при публикации · %1$s</string>
     <string name="about_reseed">Сертификаты пересева</string>
+    <string name="about_trust_summary">%1$s\n%2$s\n%3$s</string>
     <string name="about_trust_failed">ошибка загрузки</string>
     <string name="about_trust_unloaded">не загружено</string>
     <string name="about_trust_label">Доверие при загрузке</string>

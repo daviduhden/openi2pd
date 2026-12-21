@@ -464,7 +464,7 @@ Defines native Android application resources.
     <string name="torrent_web_unavailable">没有可用的 I2P 网络种子</string>
     <string name="torrent_fetch">通过 I2P 获取元数据</string>
     <string name="torrent_fetch_hint">http://host.i2p/file.torrent</string>
-    <string name="torrent_fetch_preview">从 %1$s 导入？\n%2$s\n元数据 %3$d 字节 · 内容 %4$d 字节</string>
+    <string name="torrent_fetch_preview">从 %1$s 导入？\n%2$s\n元数据 %3$s · 内容 %4$s</string>
     <string name="torrent_fetch_reading">正在从 %1$s 获取元数据</string>
     <string name="torrent_fetch_failed">元数据导入失败</string>
     <string name="torrent_fetch_invalid">I2P 资源无效</string>
@@ -542,7 +542,6 @@ Defines native Android application resources.
     <string name="address_book_replace_confirm">%1$s 已存在。要替换它的目标地址吗？</string>
     <string name="address_book_replace_hint">替换已有的名称</string>
     <string name="address_book_exists">该名称已存在。开启替换以覆盖它。</string>
-    <string name="address_book_replaced">地址目标已替换。</string>
     <string name="address_book_subscriptions">订阅源</string>
     <string name="address_book_subscriptions_empty">未配置订阅源。</string>
     <string name="address_book_subscription_add">添加订阅源</string>
@@ -753,6 +752,7 @@ Defines native Android application resources.
     <string name="about_membership_none">未加入路由器家族</string>
     <string name="about_membership_verified">发布时已验证家族 · %1$s</string>
     <string name="about_reseed">重新播种证书</string>
+    <string name="about_trust_summary">%1$s\n%2$s\n%3$s</string>
     <string name="about_trust_failed">加载失败</string>
     <string name="about_trust_unloaded">尚未加载</string>
     <string name="about_trust_label">加载时的信任状态</string>

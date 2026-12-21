@@ -128,6 +128,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Keep display counts separate from editable values. Network policy and
+  torrent limits accept ASCII decimal operands, so prefill them through
+  `UiFormat.numericInput` and check both parsers under a locale with
+  non-ASCII digits. For an exact import preview use `exactBytes` with
+  the localized byte symbol. Scaling or narrowing the payload can hide
+  the number of bytes an operator is asked to accept.
+
 - For repeated AndroidX Fragment `RecursiveMethodVisitor` frames with
   rising CPU in Lint, trace callback cycles from view lifecycle methods.
   The visitor revisits a method along each distinct call path. Keep

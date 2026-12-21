@@ -462,7 +462,7 @@ Defines native Android application resources.
     <string name="torrent_web_unavailable">No hay fuentes HTTP disponibles en I2P</string>
     <string name="torrent_fetch">Obtener metadatos por I2P</string>
     <string name="torrent_fetch_hint">http://sitio.i2p/archivo.torrent</string>
-    <string name="torrent_fetch_preview">¿Importar desde %1$s?\n%2$s\nMetadatos %3$d bytes · Contenido %4$d bytes</string>
+    <string name="torrent_fetch_preview">¿Importar desde %1$s?\n%2$s\nMetadatos %3$s · Contenido %4$s</string>
     <string name="torrent_fetch_reading">Obteniendo metadatos de %1$s</string>
     <string name="torrent_fetch_failed">Error al importar metadatos</string>
     <string name="torrent_fetch_invalid">Recurso I2P no válido</string>
@@ -540,7 +540,6 @@ Defines native Android application resources.
     <string name="address_book_replace_confirm">%1$s ya existe. ¿Reemplazar su destino?</string>
     <string name="address_book_replace_hint">Reemplazar un nombre existente</string>
     <string name="address_book_exists">Ese nombre ya existe. Activa el reemplazo para sobrescribirlo.</string>
-    <string name="address_book_replaced">Destino de la dirección reemplazado.</string>
     <string name="address_book_subscriptions">Orígenes de suscripción</string>
     <string name="address_book_subscriptions_empty">No hay orígenes de suscripción configurados.</string>
     <string name="address_book_subscription_add">Añadir origen de suscripción</string>
@@ -761,6 +760,7 @@ Defines native Android application resources.
     <string name="about_membership_none">Sin familia de routers</string>
     <string name="about_membership_verified">Familia verificada al publicar · %1$s</string>
     <string name="about_reseed">Certificados de reseed</string>
+    <string name="about_trust_summary">%1$s\n%2$s\n%3$s</string>
     <string name="about_trust_failed">fallo de carga</string>
     <string name="about_trust_unloaded">sin cargar</string>
     <string name="about_trust_label">Confianza al cargar</string>

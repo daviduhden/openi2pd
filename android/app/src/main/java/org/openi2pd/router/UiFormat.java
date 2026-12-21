@@ -338,6 +338,18 @@ public final class UiFormat {
         return NumberFormat.getIntegerInstance(locale(context)).format(Math.max(0L, value));
     }
 
+    /** Preserve every byte in a preview, with the localized unit. */
+    @NonNull
+    static String exactBytes(@NonNull Context context, long value) {
+        return context.getString(R.string.size_b, count(context, value));
+    }
+
+    /** Prefill ASCII-only numeric editors without digit grouping. */
+    @NonNull
+    static String numericInput(int value) {
+        return String.format(Locale.ROOT, "%d", value);
+    }
+
     @NonNull
     public static String rate(@NonNull Context context, long bytesPerSecond) {
         long value = Math.max(0L, bytesPerSecond);
