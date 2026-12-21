@@ -977,3 +977,8 @@ and cancellation before admitting the next owner.
 Keep the torrent startup and limits dialog revisions separate. Bind a
 nested startup dialog to a fresh owner while retaining the approved
 session snapshot. Check the persisted/error flags after queued writes.
+
+- Locate policy reload dispatch by the complete tunnelAdmin JNI
+  signature. The identical running-state guard on getReseedStatus
+  belongs to a read-only entry with no action or revision operands.
+  Check all three reload verbs inside the owning method body.

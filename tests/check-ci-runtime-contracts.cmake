@@ -1531,3 +1531,11 @@ require_runtime_source("tests/test-torrents-admission.cpp"
   "RegistryPoint::TrackerTimer, RegistryPoint::TrackerWait")
 require_runtime_source("tests/test-torrents-admission.cpp"
   "RegistryPoint::TrackerParameters, RegistryPoint::TrackerDispatch")
+
+# A guard in a different JNI entry cannot authorize these operands.
+foreach(reload IN ITEMS "sam-reload" "block-reload" "http-reload")
+  require_runtime_region("android/app/src/main/cpp/i2pd_android.cpp"
+    "JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin ("
+    "JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel ("
+    "verb.view () == \"${reload}\"")
+endforeach()

@@ -3415,3 +3415,9 @@ See TF-4951-01 for the exact Linux runs and the null local identity
 access identified statically. Reject requests before advancing attempts
 and reject uncorrelatable replies before charging the sender. Distinguish
 the fixture setup from production calls during incomplete initialization.
+
+Run 50799198524 job 156784878489 on the RT-4951-01 SHA confirms
+the null IdentityEx call with UBSan at Identity.h:364:68 from
+CheckReferrals:52:46 and main:299:2. One of 286 tests failed.
+The stack establishes the fixture failure independently of the
+production guard added in cc3d94697.

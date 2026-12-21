@@ -1291,15 +1291,6 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JN
 		{
 			i2p::android::NativeCallGuard call;
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
-			if (!revision && input.view () == "0")
-			{
-				if (verb.view () == "sam-reload")
-					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::SamAccountsReload, {}, {}, false));
-				if (verb.view () == "block-reload")
-					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::BlocklistReload, {}, {}, false));
-				if (verb.view () == "http-reload")
-					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, {}, {}, false));
-			}
 			const auto state = i2p::data::netdb.GetReseedState ();
 			std::string out (ReseedPhaseToken (state.phase));
 			out.push_back ('|');
@@ -1378,6 +1369,15 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 				return NewStringChecked (env, "");
 			i2p::android::NativeCallGuard call;
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
+			if (!revision && input.view () == "0")
+			{
+				if (verb.view () == "sam-reload")
+					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::SamAccountsReload, {}, {}, false));
+				if (verb.view () == "block-reload")
+					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::BlocklistReload, {}, {}, false));
+				if (verb.view () == "http-reload")
+					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, {}, {}, false));
+			}
 			if (verb.view () == "certificate" && !revision && TunnelTicket (input.view ()))
 				return NewStringChecked (env, TunnelCertificate (input.view ()));
 			if (verb.view () == "batch" && !revision)

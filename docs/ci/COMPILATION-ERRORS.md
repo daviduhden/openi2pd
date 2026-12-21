@@ -2774,3 +2774,12 @@ The same class caused lines 390 and 425. See CW-4951-01 and
 OpenBSD 50800630720/156789183244 and Windows MSYS2
 50798688670/156780500014. The Linux floor and crypto lanes allowed
 the warning. Keep their runtime results separate.
+
+## CE-0D05-01 - misplaced Android reload dispatch
+
+Android 50806566166 job 156794297430 at
+0d0595e9690a64accab68735f093cd2bcfe0fd36 reported undeclared
+`revision` at i2pd_android.cpp:1294. Eight errors follow from a
+single policy block inserted at the running guard on getReseedStatus.
+Move it to the guarded tunnelAdmin handler after operand validation.
+Pin all three verbs between the exact JNI function signatures.
