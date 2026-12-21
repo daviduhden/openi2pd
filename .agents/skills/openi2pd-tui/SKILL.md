@@ -105,6 +105,12 @@ the console.
   under the same tunnel and check the final terminal dimensions
   before emitting the canonical magnet request.
 
+- Hosts transfers bind every chunk and the reviewed commit to one
+  admitted connection. Mint the owner after peer authentication and
+  never parse it from a TUI operand. Reconnect invalidates access
+  even with the correct ticket. Upload 448-byte hex chunks, read
+  4096-byte snapshot pages sequentially and route only the reviewed
+  commit to the daemon queue. Test wrong owners and stale offsets.
 - Address review includes the primary even without alternatives.
   Only alternatives authorize select/drop. Keep alias pagination
   anchored to the last displayed name and original book revision.

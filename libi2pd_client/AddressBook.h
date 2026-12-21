@@ -422,6 +422,11 @@ namespace client
 		/// Empty ticket rejects the entire file. Accept at most
 		/// 256 KiB, 2048 lines and 512 ordinary public records.
 		HostsReview PreviewHosts (std::string_view owner, std::string_view text);
+		/// Reserve one bounded upload. Accept sequential 448-byte
+		/// parts (short final part allowed). The final part returns
+		/// a distinct ticket, required for explicit confirmation.
+		HostsReview BeginHosts (std::string_view owner, size_t size);
+		HostsReview AppendHosts (std::string_view owner, std::string_view ticket, size_t offset, std::string_view part);
 		/// One attempt within 120 seconds. Stale revisions, storage
 		/// failures or wrong owners cannot publish a partial index.
 		bool CommitHosts (std::string_view owner, std::string_view ticket);
@@ -627,6 +632,11 @@ namespace client
 		bool PrivateRevisionLocked (uint64_t revision);
 		bool PublicFallbackLocked (std::string_view name) const;
 		uint64_t m_SearchRevision = 0; // invalidated by mutations under the book lock
+		struct HostsUpload
+		{
+			std::vector<char> input;
+			~HostsUpload ();
+		};
 		struct HostsPlan
 		{
 			std::string owner;
@@ -634,6 +644,7 @@ namespace client
 			std::chrono::steady_clock::time_point deadline;
 			std::map<std::string, std::shared_ptr<const i2p::data::IdentityEx>, std::less<>> additions;
 			std::string snapshot; // zero revision selects export
+			std::unique_ptr<HostsUpload> upload;
 			size_t offset = 0;
 		};
 		std::mutex m_ExportMutex;
@@ -642,6 +653,7 @@ namespace client
 		void ExpirePlansLocked ();
 		bool AdmitPlanLocked (std::string_view owner);
 		HostsReview PublishPlanLocked (HostsPlan && plan, HostsReview review);
+		HostsReview PreviewHostsLocked (std::string_view owner, std::string_view text);
 		bool EnsureRevisionLocked (uint64_t revision);
 		std::optional<AddressBookStorage::NoteKey> NoteBindingLocked (
 			std::string_view name, std::string_view label) const;

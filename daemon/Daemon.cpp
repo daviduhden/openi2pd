@@ -619,6 +619,7 @@ namespace util
 				}
 				break;
 			}
+			case AdminCommandKind::HostsCommit:
 			case AdminCommandKind::AddressReview:
 			case AdminCommandKind::PrivateBinding:
 			case AdminCommandKind::AddressNote:
@@ -632,6 +633,11 @@ namespace util
 				const char * success = "address updated";
 				switch (command.kind)
 				{
+				case AdminCommandKind::HostsCommit:
+					outcome = book.CommitHosts (BoundedAdminText (command.destination, sizeof (command.destination)),
+						BoundedAdminText (command.name, sizeof (command.name)))
+						? i2p::client::AddressBookMutationResult::Ok : i2p::client::AddressBookMutationResult::Unavailable;
+					break;
 				case AdminCommandKind::AddressReview:
 					outcome = book.ResolveHostAction (BoundedAdminText (command.name, sizeof (command.name)), command.enabled);
 					break;

@@ -34,6 +34,7 @@
 #include "Blocklist.h"
 #include "Profiling.h"
 #include "AddressFormat.h"
+#include "Random.h"
 #include "ClientContext.h"
 #include "Config.h"
 #include "Expected.h"
@@ -170,7 +171,8 @@ namespace tui
 					slot.state = QueueSlotState::Running;
 					command = slot.command;
 					// Reusable slots must not retain private note text.
-					if (command.kind == AdminCommandKind::AddressNote || command.kind == AdminCommandKind::PrivateBinding)
+					if (command.kind == AdminCommandKind::AddressNote || command.kind == AdminCommandKind::PrivateBinding
+						|| command.kind == AdminCommandKind::HostsCommit)
 						slot.command = AdminCommand {};
 					executor = queue->executor;
 				}
@@ -1563,7 +1565,7 @@ namespace tui
 
 	namespace
 	{
-		DispatchResult DispatchUnchecked (std::string_view line)
+		DispatchResult DispatchUnchecked (std::string_view line, std::string_view owner)
 		{
 			auto request = ParseRequest (line);
 			if (!request) return { MakeErrorResponse (request.error ().code, request.error ().message), false };
@@ -1627,6 +1629,53 @@ namespace tui
 				return makeOk (TunnelReportPage (static_cast<int32_t> (request->adminValue),
 					static_cast<size_t> (request->after)));
 			case RequestType::Services: return makeOk (BuildServices (request->limit));
+			case RequestType::HostsBegin:
+			case RequestType::HostsPart:
+			case RequestType::HostsExport:
+			case RequestType::HostsRead:
+			case RequestType::HostsCancel:
+			case RequestType::AdminHostsApply:
+			{
+				auto refuse = [] () -> DispatchResult
+				{
+					return { MakeErrorResponse (ErrorCode::BadArgument, "transfer unavailable"), false };
+				};
+				if (owner.empty () || owner.size () > 64 || owner.find ('\0') != owner.npos) return refuse ();
+				auto & book = i2p::client::context.GetAddressBook ();
+				if (request->type == RequestType::AdminHostsApply)
+				{
+					AdminCommand command {};
+					command.kind = AdminCommandKind::HostsCommit;
+					request->argument.copy (command.name, sizeof (command.name) - 1);
+					owner.copy (command.destination, sizeof (command.destination) - 1);
+					return runAdmin ("hosts-apply", command);
+				}
+				if (request->type == RequestType::HostsCancel)
+					return book.CancelHosts (owner, request->argument) ? makeOk ("result=ok\n") : refuse ();
+				if (request->type == RequestType::HostsRead)
+				{
+					auto page = book.ReadExport (owner, request->argument, request->pageOffset);
+					return page ? makeOk (std::move (*page)) : refuse ();
+				}
+				i2p::client::AddressBook::HostsReview review;
+				if (request->type == RequestType::HostsBegin)
+					review = book.BeginHosts (owner, request->pageOffset);
+				else if (request->type == RequestType::HostsPart)
+					review = book.AppendHosts (owner, request->argument, request->pageOffset, request->argument2);
+				else
+					review = book.PreviewExport (owner, request->argument, static_cast<char> (request->adminValue),
+						request->argument2 == "all");
+				if (review.ticket.empty ()) return refuse ();
+				std::string rows;
+				AppendField (rows, "ticket", review.ticket);
+				AppendField (rows, "bytes", review.bytes);
+				AppendField (rows, "records", review.records);
+				AppendField (rows, "duplicates", review.duplicates);
+				AppendField (rows, "conflicts", review.conflicts);
+				AppendField (rows, "blocked", review.blocked);
+				AppendField (rows, "missing", review.missing);
+				return makeOk (std::move (rows));
+			}
 			case RequestType::AddressPending:
 			{
 				std::string rows;
@@ -2150,14 +2199,28 @@ namespace tui
 		}
 	}
 
-	DispatchResult Dispatch (std::string_view line)
+	std::string NewHostsOwner ()
+	{
+		std::array<uint8_t, 16> random {};
+		i2p::crypto::FillRandomBytes (random);
+		constexpr std::string_view hex = "0123456789abcdef";
+		std::string owner = "ipc-";
+		for (auto byte : random)
+		{
+			owner += hex[byte >> 4];
+			owner += hex[byte & 15];
+		}
+		return owner;
+	}
+
+	DispatchResult Dispatch (std::string_view line, std::string_view owner)
 	{
 		// Snapshot collection runs on the IPC thread and must never unwind
 		// into std::thread: an allocation or engine failure while serving a
 		// local request would terminate the whole router.
 		try
 		{
-			return DispatchUnchecked (line);
+			return DispatchUnchecked (line, owner);
 		}
 		catch (const std::exception &)
 		{

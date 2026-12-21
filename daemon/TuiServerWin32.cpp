@@ -651,6 +651,9 @@ namespace tui
 		// exceptions; this guard covers buffering and response framing.
 		try
 		{
+			// A pipe instance serves successive authorized clients.
+			// The HANDLE alone cannot identify a live connection.
+			const auto owner = NewHostsOwner ();
 			const auto connectionDeadline = std::chrono::steady_clock::now () + PIPE_MAX_CONNECTION_DURATION;
 			size_t requests = 0;
 			std::string pending;
@@ -718,7 +721,7 @@ namespace tui
 					}
 					std::string_view line (pending.data (), newline);
 					if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
-					auto response = Dispatch (line);
+					auto response = Dispatch (line, owner);
 					if (!SendAll (pipe, ioEvent, response.response, connectionDeadline))
 					{
 						closeConnection = true;

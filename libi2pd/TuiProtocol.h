@@ -227,6 +227,7 @@ namespace tui
 		AddressBook,
 		AddressBookBlocked,
 		Trust,
+		HostsBegin, HostsPart, HostsExport, HostsRead, HostsCancel, AdminHostsApply,
 		AddressPending,
 		AddressChoices,
 		AddressFind,
@@ -652,6 +653,28 @@ namespace tui
 			&& value.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == value.npos;
 	}
 
+	/// Lowercase hex preserves document line endings on one IPC line.
+	inline std::string EncodeHostsPart (std::string_view bytes)
+	{
+		if (bytes.empty () || bytes.size () > 448) return {};
+		constexpr std::string_view digits = "0123456789abcdef";
+		std::string result;
+		result.reserve (2 * bytes.size ());
+		for (char value : bytes)
+		{
+			const auto byte = static_cast<unsigned char> (value);
+			result += digits[byte >> 4];
+			result += digits[byte & 15];
+		}
+		return result;
+	}
+
+	/// Ticket syntax only. Authorization requires the live channel.
+	inline bool HostsTicket (std::string_view id)
+	{
+		return id.size () == 32 && id.find_first_not_of ("0123456789abcdef") == id.npos;
+	}
+
 	/// Preserve spaces across the local line codec. Empty means delete.
 	inline std::string EncodeAddressNote (std::string_view text)
 	{
@@ -863,6 +886,58 @@ namespace tui
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid trust offset" });
 				request.pageOffset = static_cast<uint32_t> (*offset);
 				request.limit = 6;
+			}
+		}
+		else if (command == "HOSTS-BEGIN")
+		{
+			const auto size = detail::ParseUnsigned (detail::NextToken (rest));
+			if (!size || !*size || *size > 262144)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid import size" });
+			request.type = RequestType::HostsBegin;
+			request.pageOffset = static_cast<uint32_t> (*size);
+		}
+		else if (command == "HOSTS-EXPORT")
+		{
+			const auto source = detail::NextToken (rest);
+			const auto mode = detail::NextToken (rest);
+			const auto prefix = detail::NextToken (rest);
+			if ((source != "a" && source != "u" && source != "f") || (mode != "all" && mode != "primary")
+				|| prefix.empty () || prefix.size () > 255 || (prefix != "*" &&
+				prefix.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789._-") != prefix.npos))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid export filter" });
+			request.type = RequestType::HostsExport;
+			if (prefix != "*") request.argument = prefix;
+			request.adminValue = static_cast<uint32_t> (source.front ());
+			request.argument2 = mode;
+		}
+		else if (command == "HOSTS-READ" || command == "HOSTS-PART" || command == "HOSTS-CANCEL")
+		{
+			request.argument = detail::NextToken (rest);
+			if (!HostsTicket (request.argument))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer" });
+			request.type = RequestType::HostsCancel;
+			if (command != "HOSTS-CANCEL")
+			{
+				const bool read = command == "HOSTS-READ";
+				const auto offset = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!offset || *offset >= (read ? 1048576u : 262144u) || *offset % (read ? 4096u : 448u))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer offset" });
+				request.pageOffset = static_cast<uint32_t> (*offset);
+				request.type = read ? RequestType::HostsRead : RequestType::HostsPart;
+				if (!read)
+				{
+					const auto data = detail::NextToken (rest);
+					if (data.empty () || data.size () > 896 || data.size () % 2)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer size" });
+					constexpr std::string_view digits = "0123456789abcdef";
+					for (size_t i = 0; i < data.size (); i += 2)
+					{
+						const auto high = digits.find (data[i]), low = digits.find (data[i + 1]);
+						if (high == digits.npos || low == digits.npos || (!high && !low))
+							return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer bytes" });
+						request.argument2 += static_cast<char> (16 * high + low);
+					}
+				}
 			}
 		}
 		else if (command == "ADDRESS-PENDING")
@@ -1137,6 +1212,13 @@ namespace tui
 				if (trailing) return i2p::unexpected (*trailing);
 				request.argument = std::string (name);
 				request.type = action == "TUNNEL-START" ? RequestType::AdminTunnelStart : RequestType::AdminTunnelStop;
+			}
+			else if (action == "HOSTS-APPLY")
+			{
+				request.argument = detail::NextToken (rest);
+				if (!HostsTicket (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer" });
+				request.type = RequestType::AdminHostsApply;
 			}
 			else if (action == "ADDRESS-APPROVE" || action == "ADDRESS-REJECT")
 			{

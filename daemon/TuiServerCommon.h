@@ -58,6 +58,7 @@ namespace tui
 		AddressRemove,
 		AddressBlock,
 		AddressUnblock,
+		HostsCommit,
 		AddressReview,
 		AddressChoice,
 		AddressNote,
@@ -239,6 +240,10 @@ namespace tui
 		bool closeConnection = false;
 	};
 
+	/// Per-connection authority minted by the trusted transport
+	/// after admission. Never take this value from a wire field.
+	std::string NewHostsOwner ();
+
 	/*
 	 * Validate and execute one newline-free request line.
 	 *
@@ -251,7 +256,8 @@ namespace tui
 	 * send loop in catch(...): a bad_alloc in transport state must close
 	 * one client, not unwind through std::thread and terminate the router.
 	 */
-	DispatchResult Dispatch (std::string_view line);
+	/// Omitting the owner disables reviewed file transfers.
+	DispatchResult Dispatch (std::string_view line, std::string_view owner = {});
 	// Embedded administration only: caller must establish the same local
 	// application authority as Dispatch. Bytes are metainfo, never a path.
 	DispatchResult ImportTorrent (uint32_t tunnelIndex, std::span<const uint8_t> content);

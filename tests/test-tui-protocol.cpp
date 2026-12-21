@@ -707,6 +707,25 @@ static void TestAdminCommands ()
 	assert (addressAdd->argument == "site.i2p" && addressAdd->argument2 == "AAAA");
 	{
 		const std::string ticket (32, 'f'), firstHash (52, 'a'), secondHash (52, 'b');
+		assert (ParseRequest ("I2PDTUI/1 HOSTS-BEGIN 262144"));
+		assert (!ParseRequest ("I2PDTUI/1 HOSTS-BEGIN 0"));
+		assert (!ParseRequest ("I2PDTUI/1 HOSTS-BEGIN 262145"));
+		const auto part = "I2PDTUI/1 HOSTS-PART " + ticket;
+		auto uploaded = ParseRequest (part + " 448 " + EncodeHostsPart ("#\r\n"));
+		assert (uploaded && uploaded->argument2 == "#\r\n" && uploaded->pageOffset == 448);
+		assert (!ParseRequest (part + " 1 61"));
+		assert (!ParseRequest (part + " 0 00"));
+		assert (!ParseRequest (part + " 0 az"));
+		assert (!ParseRequest (part + " 0 " + std::string (898, 'a')));
+		assert (ParseRequest ("I2PDTUI/1 HOSTS-EXPORT f all *"));
+		assert (!ParseRequest ("I2PDTUI/1 HOSTS-EXPORT p primary *"));
+		assert (!ParseRequest ("I2PDTUI/1 HOSTS-EXPORT a all ../hosts.txt"));
+		assert (ParseRequest ("I2PDTUI/1 HOSTS-READ " + ticket + " 4096"));
+		assert (!ParseRequest ("I2PDTUI/1 HOSTS-READ " + ticket + " 1048576"));
+		assert (ParseRequest ("I2PDTUI/1 HOSTS-CANCEL " + ticket));
+		assert (ParseRequest ("I2PDTUI/1 ADMIN HOSTS-APPLY " + ticket));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN HOSTS-APPLY " + ticket + " other"));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN HOSTS-APPLY x"));
 		assert (ParseRequest ("I2PDTUI/1 ADDRESS-PENDING"));
 		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-PENDING extra"));
 		assert (ParseRequest ("I2PDTUI/1 ADDRESS-CHOICES test.i2p"));

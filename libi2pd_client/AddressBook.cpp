@@ -38,6 +38,7 @@
 
 #include <string.h>
 #include <inttypes.h>
+#include <cstring>
 #include <algorithm>
 #include <iterator>
 #include <array>
@@ -2201,8 +2202,57 @@ namespace client
 
 	AddressBook::HostsReview AddressBook::PreviewHosts (std::string_view owner, std::string_view text)
 	{
-		if (text.empty () || text.size () > 256 * 1024 || text.find ('\0') != text.npos) return {};
 		std::lock_guard lock (m_AddressBookMutex);
+		return PreviewHostsLocked (owner, text);
+	}
+
+	AddressBook::HostsUpload::~HostsUpload ()
+	{
+		if (!input.empty ()) OPENSSL_cleanse (input.data (), input.size ());
+	}
+
+	AddressBook::HostsReview AddressBook::BeginHosts (std::string_view owner, size_t size)
+	{
+		if (!size || size > 256 * 1024) return {};
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!AdmitPlanLocked (owner)) return {};
+		HostsPlan plan;
+		plan.owner = owner;
+		plan.upload = std::make_unique<HostsUpload> ();
+		plan.upload->input.resize (size);
+		return PublishPlanLocked (std::move (plan), {});
+	}
+
+	AddressBook::HostsReview AddressBook::AppendHosts (
+		std::string_view owner, std::string_view ticket, size_t offset, std::string_view part)
+	{
+		if (owner.empty () || owner.size () > 64 || ticket.size () != 32 || part.empty () || part.size () > 448)
+			return {};
+		std::lock_guard lock (m_AddressBookMutex);
+		ExpirePlansLocked ();
+		auto found = m_HostsPlans.find (ticket);
+		if (found == m_HostsPlans.end () || found->second.owner != owner || !found->second.upload ||
+			found->second.offset != offset) return {};
+		auto & plan = found->second;
+		auto & input = plan.upload->input;
+		if (part.size () != std::min<size_t> (448, input.size () - offset)) return {};
+		std::memcpy (input.data () + offset, part.data (), part.size ());
+		plan.offset += part.size ();
+		if (plan.offset < input.size ())
+		{
+			HostsReview progress;
+			progress.ticket = ticket;
+			progress.bytes = plan.offset;
+			return progress;
+		}
+		auto node = m_HostsPlans.extract (found);
+		const auto & bytes = node.mapped ().upload->input;
+		return PreviewHostsLocked (owner, { bytes.data (), bytes.size () });
+	}
+
+	AddressBook::HostsReview AddressBook::PreviewHostsLocked (std::string_view owner, std::string_view text)
+	{
+		if (text.empty () || text.size () > 256 * 1024 || text.find ('\0') != text.npos) return {};
 		if (!AdmitPlanLocked (owner) || !EnsureRevisionLocked (0)) return {};
 		HostsPlan plan;
 		plan.owner = owner;
@@ -2349,7 +2399,7 @@ namespace client
 		std::lock_guard lock (m_AddressBookMutex);
 		ExpirePlansLocked ();
 		auto found = m_HostsPlans.find (ticket);
-		if (found == m_HostsPlans.end () || found->second.owner != owner || found->second.revision ||
+		if (found == m_HostsPlans.end () || found->second.owner != owner || found->second.upload || found->second.revision ||
 			found->second.offset != offset) return {};
 		auto & plan = found->second;
 		auto result = plan.snapshot.substr (offset, 4096);

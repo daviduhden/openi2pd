@@ -341,6 +341,7 @@ namespace tui
 				return;
 			}
 
+			const auto owner = NewHostsOwner ();
 			timeval receiveTimeout { 5, 0 };
 			timeval sendTimeout { 5, 0 };
 			setsockopt (clientFd, SOL_SOCKET, SO_RCVTIMEO, &receiveTimeout, sizeof (receiveTimeout));
@@ -406,7 +407,7 @@ namespace tui
 					}
 					std::string_view line (pending.data (), newline);
 					if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
-					auto result = Dispatch (line);
+					auto result = Dispatch (line, owner);
 					if (!SendAll (clientFd, result.response, connectionDeadline, token)) return;
 					pending.erase (0, newline + 1);
 					if (result.closeConnection) return;
