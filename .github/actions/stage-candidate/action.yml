@@ -1,0 +1,55 @@
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+
+---
+name: Stage candidate
+description: Bind a staged platform tree to its product version and exact revision
+inputs:
+  tree:
+    required: true
+    description: Relative staging directory
+  platform:
+    required: true
+    description: OS, architecture and build variant
+runs:
+  using: composite
+  steps:
+    - id: bundle
+      shell: bash
+      env:
+        TREE: ${{ inputs.tree }}
+        PLATFORM: ${{ inputs.platform }}
+      run: |
+        set -euo pipefail
+        test "$GITHUB_REF" = refs/heads/main
+        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        [[ "$PLATFORM" =~ ^[a-z0-9-]+$ ]]
+        [[ "$TREE" =~ ^[a-z0-9-]+$ ]]
+        test -d "$TREE" && test ! -L "$TREE"
+        test -n "$(find "$TREE" -type f -size +0c -print -quit)"
+        cmake -P .github/actions/stage-candidate/version.cmake
+        version=$(cat product-version.txt)
+        name="openi2pd-$version-$PLATFORM-$GITHUB_SHA"
+        epoch=$(git show -s --format=%ct HEAD)
+        mkdir "candidate-$PLATFORM"
+        cp LICENSE NOTICE "candidate-$PLATFORM/"
+        cp tools/LICENSE "candidate-$PLATFORM/LICENSE.i2pd-tools"
+        printf '%s\n' "version=$version" "commit=$GITHUB_SHA" "platform=$PLATFORM" \
+          "source_date_epoch=$epoch" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" > "candidate-$PLATFORM/BUILDINFO"
+        if [[ "$RUNNER_OS" == Linux ]]; then
+          tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
+            -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$name.tar.gz"
+        else
+          tar -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$name.tar.gz"
+        fi
+        cd "candidate-$PLATFORM"
+        tar -tzf "$name.tar.gz" >/dev/null
+        sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$name.tar.gz" > SHA256SUMS
+        sha256sum -c SHA256SUMS
+        echo "name=$name" >> "$GITHUB_OUTPUT"
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+      with:
+        name: ${{ steps.bundle.outputs.name }}
+        path: candidate-${{ inputs.platform }}/
+        if-no-files-found: error
+        retention-days: 14
