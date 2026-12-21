@@ -130,6 +130,13 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Trace command spellings through the parser when updating
+  docs/torrent/ipc.md. Both file selection forms share TorrentFileSet,
+  and temporary and durable limits share TorrentLimits. Check the
+  revision source and result fields for each form. Tracker rows use
+  zero-based tiers but tracker edits use one-based tiers with zero
+  reserved for keeping or appending.
+
 - TORRENT-FILES-SET stages a complete priority vector before
   one revision change, shared-piece recomputation, capacity
   check and coalesced state write. Resolve a folder anchor by

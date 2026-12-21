@@ -58,6 +58,7 @@ TORRENT-META-COMMENT <tunnel-index> <torrent-id> <text>
 TORRENT-META-CREATED-BY <tunnel-index> <torrent-id> <text>
 TORRENT-TRACKER-ADD <tunnel-index> <torrent-id> <url>
 TORRENT-TRACKER-REMOVE <tunnel-index> <torrent-id> <url>
+TORRENT-TRACKER-EDIT <tunnel-index> <torrent-id> <revision> <slot> <tier> <action> [url]
 TORRENT-CREATE <tunnel-index> <name>
 TORRENT-CREATE-V1 <tunnel-index> <pieceBytes> public|private <trackerCount> <tier:URL...> <source>
 TORRENT-CREATE-CANCEL <tunnel-index>
@@ -76,6 +77,8 @@ TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
 TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
+TORRENT-FILES-SET <tunnel-index> <torrent-id> <revision> files <index:priority> [index:priority ...]
+TORRENT-FILES-SET <tunnel-index> <torrent-id> <revision> folder <index:priority>
 TORRENT-BATCH <tunnel-index> <list-revision> <start|stop> <id> [<id> ...]
 TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
 TORRENT-INBOX <tunnel-index> <revision> <on|off>
@@ -88,6 +91,8 @@ TORRENT-FETCH <tunnel-index> <job> <http://host.i2p/path>
 TORRENT-FETCH-CONFIRM <tunnel-index> <job>
 TORRENT-FETCH-CANCEL <tunnel-index> <job>
 TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
+TORRENT-LIMITS-SAVE <tunnel-index> <limits-revision> <downloadKiB> <uploadKiB> <uploadSlots>
+TORRENT-STARTUP <tunnel-index> <startup-revision> <pause|minutes>
 TORRENT-DHT <tunnel-index>
 ```
 
@@ -96,9 +101,30 @@ TORRENT-DHT <tunnel-index>
 active grants at the last scheduling pass. `TORRENT-LIMITS` replaces
 both rates and the grant cap together for this session. Use unsigned
 decimal rates of 0 to 1048576 KiB/s (0 means unlimited) and 1 to 200
-slots. No torrent ID, path or persistent configuration is accepted.
-The TUI uses **L** on the torrent tab. Android uses **Session limits**.
-Daemon restart restores the configured values. See the
+slots. Use `TORRENT-LIMITS-SAVE` with `session.limitsRevision` to keep
+the adjustment across restarts. A finite configured rate caps even
+an unlimited request. An explicit `uploadslots` caps the grant count.
+The default of 20 slots alone imposes no extra cap. The TUI uses **L**
+on the torrent tab. Android uses **Session limits**.
+
+Read `session.limitsPending` and `session.limitsError` after submission.
+The old values remain in effect until the write succeeds. A completed
+write attempt changes the revision, including on failure. The fields
+`session.limitsConfigured` and `session.limitsPersisted` identify the
+origin. Both are zero for a temporary adjustment. A set
+`session.limitsClamped` indicates a reduction by configuration. Saving
+persists the effective values. An unreadable record restores the
+configuration and sets the error flag.
+
+Use `session.startupRevision` with `TORRENT-STARTUP`. Supply `pause`
+or a delay of 0 through 1440 minutes measured from session startup.
+The policy holds recovered transfers that were previously running.
+An explicit pause survives release of the hold. Monitor
+`session.startup`, `session.startupRemaining` (seconds),
+`session.startupPending` and `session.startupError`. An absent record
+keeps immediate recovery. An unreadable policy holds recovered jobs.
+
+See the
 [payload admission rules](snark-compatibility.md#session-transfer-limits-prop-202-and-prop-203).
 
 `TORRENT-REMOVE-ALL` removes every torrent of the selected session; the only
@@ -295,6 +321,18 @@ Android replaces a window on Previous/Next. Both displays retain the
 file leaf when shortening a relative label longer than 2048 bytes.
 No absolute filesystem path or durable peer token is issued.
 
+Use `TORRENT-FILES-SET` for one atomic selection change. The `files`
+form accepts 1 to 128 distinct absolute indexes and priorities across
+pages of one file revision. The `folder` form accepts one file index
+and applies the priority to its parent folder and all descendants.
+Selecting a top-level file in folder mode affects the whole torrent.
+Only original metainfo path components define membership. Priority 0
+skips a file, 1 selects normal and 2 selects high. Shared pieces take
+the highest overlapping priority. A successful response confirms the
+selection in memory. Refresh the page revision and check
+`detail.settingsPending` and `detail.settingsError` for the separate
+settings write.
+
 ## Response fields
 
 - Tunnel list: `torrent.tunnels` (count) and
@@ -304,7 +342,7 @@ No absolute filesystem path or durable peer token is issued.
   percent/eta`. `wanted` is the selected-file size; `percent` compares
   selected verified bytes with `wanted`; `private` disables DHT/PEX/comments.
 - Details: `detail.*`, `file.<n>.*`, `peer.<n>.*`,
-  `tracker.<n>.announce/tier/peers/seeders/leechers/lastResult/lastAnnounce/
+  `tracker.<n>.announce/slot/primary/tier/peers/seeders/leechers/lastResult/lastAnnounce/
   nextAnnounce` (`tier=-1` is a common tunnel endpoint).
 - Comments: `comments.enabled/total/count/ratingCount/average/
   persistenceError/truncated` and `comment.<n>.id/owner/text/rating/time/
@@ -365,6 +403,25 @@ preserve comment, created-by, creation date, url-list, encoding and unknown
 top-level extension keys within a bounded retention budget; exceeding it fails
 the rewrite instead of dropping data.
 
+The TUI and Android use `TORRENT-TRACKER-EDIT` for a paused public
+transfer with loaded settings and no recovery hold. Supply the current
+`detail.trackerRevision` and a one-based `.slot` from its tracker rows.
+Slot 0 adds a new URL. Omit the URL to keep the endpoint in an existing
+slot. An `.announce` display label omits the path and query and cannot
+reconstruct a tracker URL. The command tier is one-based, whereas
+the reply tier starts at zero. Tier 0 keeps the current tier or appends
+a new tier on addition. Action 0 edits without selecting a new primary,
+1 selects the edited endpoint as primary, and 2 removes an existing
+endpoint with tier 0 and no URL. Removing the primary selects the first
+remaining endpoint if present.
+
+One edit can be pending per tunnel. Check `detail.trackerPending` and
+match `detail.lastTrackerEdit` to the submitted revision before reading
+`detail.trackerError`. A successful storage result publishes the new
+membership. A failed result preserves the old membership in memory.
+Either result advances the revision. Refresh before retrying an edit
+whose outcome is unknown.
+
 ### Force recheck
 
 `TORRENT-RECHECK <tunnel> <id>` requests a full local re-hash through the
@@ -372,6 +429,13 @@ queued torrent control path. The torrent must be paused and have complete
 metadata; a running torrent is rejected instead of reading a moving data set.
 The operation does not publish availability for a piece until the storage
 service has verified it.
+
+Poll `TORRENT-DETAIL` and correlate `detail.checkJob` while
+`detail.checkActive` is set. Compare `detail.checkDone` with
+`detail.checkTotal` to detect an interrupted pass. The checked
+piece count includes both digest mismatches (`detail.checkInvalid`)
+and operation failures (`detail.checkErrors`). Progress alone cannot
+establish piece availability.
 
 ### Metainfo editing
 

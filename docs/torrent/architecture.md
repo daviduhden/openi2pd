@@ -116,13 +116,18 @@ private Binder control and bounded JNI dispatch in the router process.
 Network/storage/verification workers and negative capability tests
 are still required before claiming operating-system privilege separation.
 
-Tracker edits require paused torrents with complete metadata. The TUI uses
-`TORRENT-TRACKER-ADD` / `TORRENT-TRACKER-REMOVE tunnel id URL`. Metadata is
-serialized on the service thread and queued as immutable bytes to storage.
-Explicit tracker lists, including an empty list, survive persistence without
-changing the info dictionary. Registry slots remain bounded and are not
-reclaimed until restart; repeated edits may exhaust that quota. Tier grouping
-is preserved, but BEP 12 failover/shuffling is not yet implemented.
+Tracker edits require paused public torrents with complete metadata and
+loaded settings. The TUI and Android use the revision-bound
+[`TORRENT-TRACKER-EDIT` command](ipc.md#paused-torrent-tracker-administration).
+The service prepares a candidate membership, reserves its registry slots
+and queues immutable metainfo bytes for storage. The existing membership
+remains active until storage confirms replacement. An edit can therefore
+reach the registry limit even if its final membership would fit. Released
+non-common slots are reusable once their last reference is gone. Slot
+numbers of surviving trackers remain stable. Explicit tracker lists,
+including an empty list, survive persistence without changing the original
+info bytes. Editing tiers and the primary URL does not change the announce
+scheduler.
 
 ## Current process and native UI increment
 
