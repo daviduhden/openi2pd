@@ -627,6 +627,12 @@ so asynchronous lookups complete even when registration is refused.
   its update pending for the next eligible send. Check consecutive
   sends against the same ratchet in `test-eciesx25519-ratchet-session`.
   Count unsupported hints by category without retaining flags.
+- Select HTTP outproxies after authentication and target checks.
+  Keep affinity per listener and normalized host/port, expire on
+  access and never persist or log the cache. Bind each result to
+  its original pool and serial. A failed connect can influence a
+  future request only. Exercise late results, POST, LRU pressure
+  and cooldown in `test-http-proxy-limits`.
 - SAM UDP port, protocol and delivery overrides commit together. An omitted
   operand inherits its default, but an invalid or repeated operand
   rejects the whole datagram before destination resolution. Exercise

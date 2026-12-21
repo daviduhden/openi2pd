@@ -1289,7 +1289,16 @@ namespace proxy
 		 * Set once an upstream phase expired: late callbacks must not reply.
 		 */
 		bool m_UpstreamAbandoned = false;
-		std::string m_OutproxyUrl, m_Response;
+		uint64_t m_UpstreamGeneration = 0;
+		std::string m_Response;
+		std::shared_ptr<OutproxyPool> m_Routes;
+		std::optional<OutproxyPool::Ticket> m_Ticket;
+		std::atomic<bool> m_RouteReported { false };
+		void ReportRoute (bool success)
+		{
+			if (m_Ticket && !m_RouteReported.exchange (true))
+				m_Routes->Report (*m_Ticket, success);
+		}
 		bool m_Addresshelper, m_SendUserAgent;
 		const bool m_ConnectOnly, m_BrowserReuse;
 		std::optional<BrowserSequence> m_Sequence;
@@ -1322,7 +1331,6 @@ namespace proxy
 			, m_HeaderTimer (parent->GetService ())
 			, m_UpstreamTimer (parent->GetService ())
 			, m_AuthTimer (parent->GetService ())
-			, m_OutproxyUrl (std::static_pointer_cast<HTTPProxy> (parent)->GetOutproxyURL ())
 			, m_Addresshelper (std::static_pointer_cast<HTTPProxy> (parent)->GetHelperSupport ())
 			, m_SendUserAgent (std::static_pointer_cast<HTTPProxy> (parent)->GetSendUserAgent ())
 			, m_ConnectOnly (std::static_pointer_cast<HTTPProxy> (parent)->IsConnectOnly ())
@@ -1340,6 +1348,8 @@ namespace proxy
 		// last reference is gone; closing the sockets is still required.
 		~HTTPReqHandler ()
 		{
+			CleanseString (m_ProxyURL.user);
+			CleanseString (m_ProxyURL.pass);
 			CleanseString (m_ConnectData);
 			m_HeaderTimer.cancel ();
 			m_UpstreamTimer.cancel ();
@@ -1433,6 +1443,8 @@ namespace proxy
 
 	void HTTPReqHandler::GenericProxyError (std::string_view title, std::string_view description, int code)
 	{
+		if (code == HTTP_PROXY_STATUS_BAD_GATEWAY || code == HTTP_PROXY_STATUS_GATEWAY_TIMEOUT)
+			ReportRoute (false);
 		// Both arguments are plain text: every untrusted value must already
 		// be escaped by the caller, and the escaping happens here as well so
 		// a future call site cannot interpolate markup.
@@ -2088,23 +2100,20 @@ namespace proxy
 		}
 		else
 		{
-			if (m_OutproxyUrl.size ())
+			if (auto owner = GetOwner ())
 			{
-				// A configured URL can carry credentials in userinfo or query
-				// data. Log the operation without formatting its operand.
+				m_Routes = std::static_pointer_cast<HTTPProxy> (owner)->Routes ();
+				m_Ticket = m_Routes->Select (dest_host, dest_port, m_ProxyURL);
+			}
+			if (m_Ticket)
+			{
 				LogPrint (eLogDebug, "HTTPProxy: Using configured outproxy");
-				if (m_ProxyURL.parse (m_OutproxyUrl))
-					ForwardToUpstreamProxy ();
-				else
-					GenericProxyError (
-						tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
+				ForwardToUpstreamProxy ();
 			}
 			else
 			{
-				LogPrint (eLogWarning, "HTTPProxy: Outproxy failure for ", dest_host, ": no outproxy enabled");
-				std::stringstream ss;
-				ss << tr ("Host %s is not inside I2P network, but outproxy is not enabled", dest_host.c_str ());
-				GenericProxyError (tr ("Outproxy failure"), ss.str (), HTTP_PROXY_STATUS_BAD_GATEWAY);
+				LogPrint (eLogWarning, "HTTPProxy: No available outproxy");
+				GenericProxyError (tr ("Outproxy failure"), tr ("Bad outproxy settings"), HTTP_PROXY_STATUS_BAD_GATEWAY);
 			}
 			return true;
 		}
@@ -2153,7 +2162,6 @@ namespace proxy
 
 		/* build http request */
 		m_ClientRequestURL = m_RequestURL;
-		LogPrint (eLogDebug, "HTTPProxy: ", m_ClientRequestURL.host);
 		m_ClientRequestURL.schema = "";
 		m_ClientRequestURL.host = "";
 		std::string origURI = m_ClientRequest.uri; // TODO: what do we need to change uri for?
@@ -2241,19 +2249,21 @@ namespace proxy
 		// URL, a credential, a query string or any client input.
 		m_UpstreamPhase.assign (phase);
 		auto weak = weak_from_this ();
+		const auto generation = ++m_UpstreamGeneration;
 		m_UpstreamTimer.expires_after (std::chrono::seconds (HTTP_PROXY_UPSTREAM_TIMEOUT));
 		m_UpstreamTimer.async_wait (
-			[weak] (const boost::system::error_code & ecode)
+			[weak, generation] (const boost::system::error_code & ecode)
 			{
 				if (ecode) return;
 				auto self = weak.lock ();
-				if (!self) return;
+				if (!self || generation != self->m_UpstreamGeneration) return;
 				self->HandleUpstreamDeadline ();
 			});
 	}
 
 	void HTTPReqHandler::CancelUpstreamDeadline ()
 	{
+		++m_UpstreamGeneration;
 		m_UpstreamTimer.cancel ();
 	}
 
@@ -2459,6 +2469,7 @@ namespace proxy
 
 	void HTTPReqHandler::SocksProxySuccess ()
 	{
+		ReportRoute (true);
 		// Capture a strong reference instead of binding [&]: the asynchronous
 		// write may complete after this stack frame is gone.
 		auto self = shared_from_this ();
@@ -2847,6 +2858,12 @@ namespace proxy
 	// closes its sockets instead of writing.
 	void HTTPReqHandler::HandleStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream)
 	{
+		if (m_UpstreamAbandoned)
+		{
+			if (stream) stream->AsyncClose ();
+			return;
+		}
+		ReportRoute (stream != nullptr);
 		// Any upstream phase (an I2P outproxy stream included) ends here.
 		CancelUpstreamDeadline ();
 		if (!stream)
@@ -2926,20 +2943,14 @@ namespace proxy
 
 	HTTPProxy::HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 		const std::string & outproxy, bool addresshelper, bool senduseragent,
-		std::shared_ptr<i2p::client::ClientDestination> localDestination)
+		std::shared_ptr<i2p::client::ClientDestination> localDestination, bool affinity)
 		: TCPIPAcceptor (
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
-		, m_NextOutproxy (0)
+		, m_Routes (std::make_shared<OutproxyPool> (outproxy, affinity))
 		, m_Addresshelper (addresshelper)
 		, m_SendUserAgent (senduseragent)
 	{
-		// outproxy is a comma separated list, the same way a client tunnel
-		// takes several destinations
-		boost::split (m_OutproxyUrls, outproxy, boost::is_any_of (","), boost::token_compress_on);
-		for (auto & it : m_OutproxyUrls) boost::trim (it);
-		m_OutproxyUrls.erase (std::remove (m_OutproxyUrls.begin (), m_OutproxyUrls.end (), ""), m_OutproxyUrls.end ());
-
 		// Local HTTP proxy authentication. Keys (see libi2pd/Config.cpp):
 		//   httpproxy.auth.enabled     - require credentials on this listener
 		//   httpproxy.auth.type        - `basic` (default) or `digest`
@@ -3047,12 +3058,74 @@ namespace proxy
 				"rejected");
 	}
 
-	std::string HTTPProxy::GetOutproxyURL ()
+	OutproxyPool::OutproxyPool (const std::string & urls, bool affinity)
+		: m_Affinity (affinity)
 	{
-		if (m_OutproxyUrls.empty ()) return "";
-		auto url = m_OutproxyUrls[m_NextOutproxy];
-		m_NextOutproxy = (m_NextOutproxy + 1) % m_OutproxyUrls.size ();
-		return url;
+		boost::split (m_Urls, urls, boost::is_any_of (","), boost::token_compress_on);
+		for (auto & url : m_Urls) boost::trim (url);
+		std::erase (m_Urls, std::string {});
+		m_Health.resize (m_Urls.size ());
+	}
+
+	OutproxyPool::~OutproxyPool ()
+	{
+		for (auto & url : m_Urls) CleanseString (url);
+	}
+
+	std::optional<OutproxyPool::Ticket> OutproxyPool::Select (
+		std::string_view host, uint16_t port, i2p::http::URL & route, Clock::time_point now)
+	{
+		if (m_Urls.empty ()) return std::nullopt;
+		std::lock_guard lock (m_Mutex);
+		if (m_Serial == UINT64_MAX) return std::nullopt;
+		auto issue = [&] (size_t index) -> std::optional<Ticket>
+		{
+			route = {};
+			if (!route.parse (m_Urls[index])) return std::nullopt;
+			return Ticket { index, ++m_Serial };
+		};
+		const bool remember = m_Affinity && m_Urls.size () > 1 && !host.empty () && host.size () <= 255;
+		std::string key;
+		if (remember)
+		{
+			key = host;
+			if (key.back () == '.') key.pop_back ();
+			for (auto & ch : key)
+				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch + 'a' - 'A');
+			m_Cache.remove_if ([now] (const Binding & item) { return item.expiry <= now; });
+			for (auto it = m_Cache.begin (); it != m_Cache.end (); ++it)
+				if (it->host == key && it->port == port)
+				{
+					m_Cache.splice (m_Cache.begin (), m_Cache, it);
+					return issue (it->index);
+				}
+		}
+		for (size_t i = 0; i < m_Urls.size (); ++i)
+		{
+			const auto index = m_Next;
+			m_Next = (m_Next + 1) % m_Urls.size ();
+			if (m_Health[index].retry > now) continue;
+			auto ticket = issue (index);
+			if (ticket && remember)
+			{
+				if (m_Cache.size () == Capacity) m_Cache.pop_back ();
+				m_Cache.push_front ({ std::move (key), port, index, now + Lifetime });
+			}
+			return ticket;
+		}
+		return std::nullopt;
+	}
+
+	void OutproxyPool::Report (Ticket ticket, bool success, Clock::time_point now)
+	{
+		if (!m_Affinity || ticket.index >= m_Urls.size ()) return;
+		std::lock_guard lock (m_Mutex);
+		auto & health = m_Health[ticket.index];
+		if (ticket.serial <= health.last || ticket.serial > m_Serial) return;
+		health.last = ticket.serial;
+		health.retry = success ? Clock::time_point::min () : now + Cooldown;
+		if (!success)
+			m_Cache.remove_if ([ticket] (const Binding & item) { return item.index == ticket.index; });
 	}
 
 	std::shared_ptr<i2p::client::I2PServiceHandler> HTTPProxy::CreateHandler (

@@ -385,6 +385,47 @@ void TestHtmlEscaping ()
 }
 
 /* A configured outproxy URL never appears in a page or a log line. */
+void TestOutproxyAffinity ()
+{
+	using i2p::proxy::OutproxyPool;
+	const auto now = OutproxyPool::Clock::time_point {};
+	const std::string routes = "http://first.i2p, second.i2p:4444";
+	i2p::http::URL route;
+	OutproxyPool rotation (routes, false);
+	const auto post = i2p::proxy::ClassifyRequestTarget ("POST", "http://one.example/path", "");
+	assert (post.IsValid ());
+	auto ticket = rotation.Select (post.host, post.port, route, now);
+	assert (ticket && route.host == "first.i2p");
+	rotation.Report (*ticket, false, now);
+	assert (rotation.Select (post.host, post.port, route, now) && route.host == "second.i2p");
+	assert (rotation.Select (post.host, post.port, route, now) && route.host == "first.i2p");
+
+	OutproxyPool pool (routes, true);
+	const auto older = pool.Select (post.host, post.port, route, now);
+	const auto newer = pool.Select ("ONE.EXAMPLE.", 80, route, now);
+	assert (older && newer && newer->index == older->index && newer->serial > older->serial);
+	assert (pool.Select ("two.example", 80, route, now) && route.host == "second.i2p");
+	pool.Report (*newer, false, now);
+	pool.Report (*older, true, now);
+	assert (route.host == "second.i2p"); // no replay on failure
+	const auto next = pool.Select ("one.example", 80, route, now);
+	assert (next && route.host == "second.i2p");
+	pool.Report (*next, false, now);
+	assert (!pool.Select ("one.example", 80, route, now));
+	assert (pool.Select ("one.example", 80, route, now + OutproxyPool::Cooldown));
+
+	OutproxyPool expiry (routes, true);
+	assert (expiry.Select ("one.example", 80, route, now) && route.host == "first.i2p");
+	assert (expiry.Select ("one.example", 80, route, now + OutproxyPool::Lifetime) && route.host == "second.i2p");
+	OutproxyPool bounded (routes, true);
+	for (size_t i = 0; i < OutproxyPool::Capacity; ++i)
+		assert (bounded.Select (std::to_string (i), 80, route, now));
+	assert (bounded.Select ("0", 80, route, now) && route.host == "first.i2p");
+	assert (bounded.Select ("new", 80, route, now));
+	assert (bounded.Select ("new", 443, route, now));
+	assert (bounded.Select ("1", 80, route, now) && route.host == "first.i2p");
+}
+
 void TestOutproxyURLRedaction ()
 {
 	using i2p::proxy::RedactURLUserInfo;
@@ -446,6 +487,7 @@ int main ()
 	TestHopByHopStripMatrix ();
 	TestHtmlEscaping ();
 	TestOutproxyURLRedaction ();
+	TestOutproxyAffinity ();
 	TestNullStreamHandlerAccounting ();
 	return 0;
 }

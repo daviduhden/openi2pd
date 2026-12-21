@@ -17,6 +17,9 @@
 #define HTTP_PROXY_H__
 
 #include <cstddef>
+#include <chrono>
+#include <list>
+#include <optional>
 #include <cstdint>
 #include <map>
 #include <memory>
@@ -643,6 +646,53 @@ namespace proxy
 		}
 	};
 
+	/// Per-listener routing state. No host or URL leaves this pool
+	/// in a result ticket. All mutable state shares one mutex.
+	class OutproxyPool
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		struct Ticket
+		{
+			size_t index;
+			uint64_t serial;
+		};
+		static constexpr size_t Capacity = 128;
+		static constexpr auto Lifetime = std::chrono::minutes (10);
+		static constexpr auto Cooldown = std::chrono::seconds (30);
+		OutproxyPool (const std::string & urls, bool affinity);
+		~OutproxyPool ();
+		/// Select once after authorization and target validation.
+		/// Return no ticket if no route is currently available.
+		std::optional<Ticket> Select (std::string_view host, uint16_t port, i2p::http::URL & route,
+			Clock::time_point now = Clock::now ());
+		/// Report connection establishment once to the issuing
+		/// pool. Older completions cannot reverse newer results.
+		void Report (Ticket ticket, bool success, Clock::time_point now = Clock::now ());
+		size_t Count () const noexcept { return m_Urls.size (); }
+
+	private:
+		struct Health
+		{
+			uint64_t last = 0;
+			Clock::time_point retry = Clock::time_point::min ();
+		};
+		struct Binding
+		{
+			std::string host;
+			uint16_t port;
+			size_t index;
+			Clock::time_point expiry;
+		};
+		const bool m_Affinity;
+		std::vector<std::string> m_Urls;
+		std::mutex m_Mutex;
+		size_t m_Next = 0;
+		uint64_t m_Serial = 0;
+		std::vector<Health> m_Health;
+		std::list<Binding> m_Cache;
+	};
+
 	/// HTTP forward proxy listener. Each accepted handler receives the
 	/// local authentication configuration and selects an I2P destination
 	/// or configured outproxy; the base acceptor owns the handler
@@ -651,14 +701,15 @@ namespace proxy
 	{
 	public:
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port, const std::string & outproxy,
-			bool addresshelper, bool senduseragent, std::shared_ptr<i2p::client::ClientDestination> localDestination);
+			bool addresshelper, bool senduseragent, std::shared_ptr<i2p::client::ClientDestination> localDestination,
+			bool affinity = false);
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr)
 			: HTTPProxy (name, address, port, "", true, false, localDestination) { };
 		~HTTPProxy () { };
 
-		// picks the next outproxy, so several of them are used in turn
-		std::string GetOutproxyURL ();
+		/// Retain this listener's routing policy for one request.
+		std::shared_ptr<OutproxyPool> Routes () const { return m_Routes; }
 		/// Restrict this listener before publication.
 		void SetConnectOnly () { m_ConnectOnly = true; m_Addresshelper = false; }
 		/// Enable bounded reuse of the browser socket before Start.
@@ -700,8 +751,7 @@ namespace proxy
 
 	private:
 		std::string m_Name;
-		std::vector<std::string> m_OutproxyUrls;
-		size_t m_NextOutproxy;
+		std::shared_ptr<OutproxyPool> m_Routes;
 		bool m_Addresshelper, m_SendUserAgent;
 		bool m_ConnectOnly = false, m_BrowserReuse = false;
 		std::atomic<uint64_t> m_ReuseCount { 0 };

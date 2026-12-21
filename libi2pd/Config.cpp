@@ -203,7 +203,8 @@ namespace config
 			"HTTP proxy outbound tunnels length variance") ("httpproxy.latency.min",
 			value<std::string> ()->default_value ("0"), "HTTP proxy min latency for tunnels") ("httpproxy.latency.max",
 			value<std::string> ()->default_value ("0"), "HTTP proxy max latency for tunnels") ("httpproxy.outproxy",
-			value<std::string> ()->default_value (""), "HTTP proxy upstream out proxy url") ("httpproxy.addresshelper",
+			value<std::string> ()->default_value (""), "HTTP proxy upstream out proxy url") ("httpproxy.outproxyaffinity",
+			value<bool> ()->default_value (false), "Keep bounded in-memory outproxy affinity per host and port") ("httpproxy.addresshelper",
 			value<bool> ()->default_value (true), "Enable or disable addresshelper") ("httpproxy.senduseragent",
 			value<bool> ()->default_value (false), "Pass through user's User-Agent if enabled. Disabled by default") (
 			"httpproxy.auth.enabled", value<bool> ()->default_value (false),
