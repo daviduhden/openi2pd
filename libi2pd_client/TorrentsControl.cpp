@@ -56,9 +56,7 @@ namespace torrents
 
 	std::optional<TorrentMagnet> ParseTorrentMagnet (std::string_view uri)
 	{
-		if (uri.size () > MAX_CONTROL_ARGUMENT || !uri.starts_with ("magnet:?")
-			|| uri.find ('#') != std::string_view::npos)
-			return std::nullopt;
+		if (uri.size () > MAX_CONTROL_ARGUMENT || uri.find ('#') != std::string_view::npos) return std::nullopt;
 		const auto hex = [] (char c) -> int
 		{
 			if (c >= '0' && c <= '9') return c - '0';
@@ -87,6 +85,50 @@ namespace torrents
 		};
 		TorrentMagnet result;
 		bool found = false;
+		const auto parseHash = [&hex, &found, &result] (std::string_view hash)
+		{
+			std::array<uint8_t, 20> parsed { };
+			if (hash.size () == 40)
+			{
+				for (size_t i = 0; i < parsed.size (); ++i)
+				{
+					if (hex (hash[2 * i]) < 0 || hex (hash[2 * i + 1]) < 0) return false;
+					parsed[i] = static_cast<uint8_t> ((hex (hash[2 * i]) << 4) | hex (hash[2 * i + 1]));
+				}
+			}
+			else if (hash.size () == 32)
+			{
+				uint32_t bits = 0;
+				unsigned count = 0;
+				size_t offset = 0;
+				for (char c : hash)
+				{
+					if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
+					int n = c >= 'A' && c <= 'Z' ? c - 'A' : c >= '2' && c <= '7' ? c - '2' + 26 : -1;
+					if (n < 0) return false;
+					bits = (bits << 5) | static_cast<uint32_t> (n);
+					count += 5;
+					if (count >= 8)
+					{
+						count -= 8;
+						parsed[offset++] = static_cast<uint8_t> (bits >> count);
+					}
+				}
+			}
+			else
+				return false;
+			if (found && parsed != result.infoHash) return false;
+			result.infoHash = parsed;
+			found = true;
+			return true;
+		};
+		// A bare v1 topic has no query grammar. Accept only the
+		// original ASCII digits, without decoding or trimming.
+		if (!uri.starts_with ("magnet:?"))
+		{
+			if (!parseHash (uri)) return std::nullopt;
+			return result;
+		}
 		uri.remove_prefix (8);
 		while (!uri.empty ())
 		{
@@ -102,39 +144,7 @@ namespace torrents
 			{
 				std::string_view hash (*value);
 				hash.remove_prefix (9);
-				std::array<uint8_t, 20> parsed { };
-				if (hash.size () == 40)
-				{
-					for (size_t i = 0; i < parsed.size (); ++i)
-					{
-						if (hex (hash[2 * i]) < 0 || hex (hash[2 * i + 1]) < 0) return std::nullopt;
-						parsed[i] = static_cast<uint8_t> ((hex (hash[2 * i]) << 4) | hex (hash[2 * i + 1]));
-					}
-				}
-				else if (hash.size () == 32)
-				{
-					uint32_t bits = 0;
-					unsigned count = 0;
-					size_t offset = 0;
-					for (char c : hash)
-					{
-						if (c >= 'a' && c <= 'z') c -= 'a' - 'A';
-						int n = c >= 'A' && c <= 'Z' ? c - 'A' : c >= '2' && c <= '7' ? c - '2' + 26 : -1;
-						if (n < 0) return std::nullopt;
-						bits = (bits << 5) | n;
-						count += 5;
-						if (count >= 8)
-						{
-							count -= 8;
-							parsed[offset++] = static_cast<uint8_t> (bits >> count);
-						}
-					}
-				}
-				else
-					return std::nullopt;
-				if (found && parsed != result.infoHash) return std::nullopt;
-				result.infoHash = parsed;
-				found = true;
+				if (!parseHash (hash)) return std::nullopt;
 			}
 			else if (*key == "dn")
 				result.name = std::move (*value);

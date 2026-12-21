@@ -1431,6 +1431,8 @@ void TestMagnetRecovery ()
 	assert (restored && !restored->IsValid () && restored->IsStopped ());
 	auto [duplicate, id] = tunnel->AddMagnet ("magnet:?xt=urn:btih:" + hash + "&tr=http%3A%2F%2Fsecond.i2p%2Fa");
 	assert (duplicate == restored && id > 0 && restored->IsStopped ());
+	auto [bare, bareId] = tunnel->AddMagnet (hash);
+	assert (bare == restored && bareId == id && restored->IsStopped ());
 	pump ();
 	std::ifstream saved (path, std::ios::binary);
 	const std::string bytes ((std::istreambuf_iterator<char> (saved)), { });

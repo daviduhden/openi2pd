@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Keep bare import on the same BTIH decoder as magnet xt values.
+  Bare input has no percent decoding, trimming or URL operands.
+  Test a nonzero Base32 vector against its hex form and re-add a
+  paused magnet by hash to check owner, hints and pause retention.
+  This import shortcut never grants permission to export a magnet.
+
 - ProtocolBackoff keys only the Streaming remote identity in
   the incoming session. Charge complete invalid handshakes or
   malformed fixed-width BEP 3/6 messages. Exclude unknown

@@ -494,9 +494,10 @@ namespace torrents
 		std::vector<std::string> trackers;
 	};
 
-	// Bounded BEP 9 v1 magnet parser. Conflicting exact topics, malformed
-	// escapes and unsupported v2-only magnets fail. Tracker hints are
-	// I2P-only.
+	/// Parse a bounded BEP 9 magnet or exactly 40 hexadecimal or
+	/// 32 Base32 ASCII digits. Returns owned values or nullopt for
+	/// malformed, conflicting or v2-only topics. Tracker hints are
+	/// I2P-only. Bare inputs never carry hints or display names.
 	std::optional<TorrentMagnet> ParseTorrentMagnet (std::string_view uri);
 
 	class Torrent;

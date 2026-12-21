@@ -11,6 +11,7 @@
  */
 
 #include <cassert>
+#include <initializer_list>
 #include <string>
 #include "TorrentsControl.h"
 #ifndef NO_TORRENTS
@@ -27,6 +28,26 @@ int main ()
 	assert (parsed->trackers[1] == "http://a.i2p/b");
 	auto base32 = ParseTorrentMagnet ("magnet:?xt=urn%3Abtih%3A" + std::string (32, 'A'));
 	assert (base32 && base32->infoHash == parsed->infoHash);
+	const std::string hash = "000102030405060708090a0b0c0d0e0f10111213";
+	const auto canonical = ParseTorrentMagnet ("magnet:?xt=urn:btih:" + hash);
+	assert (canonical);
+	for (const auto raw : { hash.c_str (), "000102030405060708090A0B0C0D0E0F10111213",
+			 "AAAQEAYEAUDAOCAJBIFQYDIOB4IBCEQT", "aaaqeayeaudaocajbifqydiob4ibceqt" })
+	{
+		auto bare = ParseTorrentMagnet (raw);
+		assert (bare && bare->infoHash == canonical->infoHash && bare->trackers.empty () && bare->name.empty ());
+		assert (!ParseTorrentMagnet (std::string (raw).substr (1)));
+		assert (!ParseTorrentMagnet (std::string (raw) + "0"));
+		assert (!ParseTorrentMagnet (std::string (raw) + "&dn=not-a-topic"));
+		assert (!ParseTorrentMagnet (" " + std::string (raw)));
+		assert (!ParseTorrentMagnet (std::string (raw) + '\0'));
+	}
+	assert (!ParseTorrentMagnet (std::string (32, '0')));
+	assert (!ParseTorrentMagnet (std::string (40, 'g')));
+	assert (!ParseTorrentMagnet (std::string (31, 'A') + "%41"));
+	assert (!ParseTorrentMagnet (std::string (31, 'A') + '\xF0'));
+	assert (!ParseTorrentMagnet (std::string (32, 'A') + "&dn=test"));
+	assert (!ParseTorrentMagnet (std::string (52, 'a') + ".b32.i2p"));
 	assert (ParseTorrentMagnet (topic + "&xt=urn:btih:" + std::string (32, 'a')));
 	assert (!ParseTorrentMagnet (topic + "&xt=urn:btih:" + std::string (40, '1')));
 	assert (!ParseTorrentMagnet (topic + "&xt=urn:btih:bad"));
