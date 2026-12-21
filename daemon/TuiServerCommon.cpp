@@ -69,6 +69,11 @@ namespace tui
 	// accept a value the book then rejects (or vice versa).
 	static_assert (i2p::tui::MAX_SUBSCRIPTION_URL_LENGTH == i2p::client::MAX_SUBSCRIPTION_URL_LENGTH,
 		"TUI and address-book subscription URL bounds must match");
+	static_assert (i2p::util::ClockDiagnostics::MaxOffsetMs == i2p::tui::CLOCK_MAX_OFFSET_MS,
+		"TUI and clock offset bounds must match");
+	static_assert (i2p::util::ClockDiagnostics::MaxConsensusAgeSeconds
+			== i2p::tui::CLOCK_MAX_CONSENSUS_AGE_SECONDS,
+		"TUI and clock consensus bounds must match");
 #ifndef NO_TORRENTS
 	// The comment page size is declared once by the protocol and once by
 	// the snapshot helper; a page larger than the wire bound would

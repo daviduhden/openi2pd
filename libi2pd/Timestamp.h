@@ -77,6 +77,25 @@ namespace util
 		bool m_Sealed = false;
 	};
 
+	/// Bounded presentation snapshot derived from ClockStatus.
+	/// Unknown or unsynchronized state has synchronized=false and zero
+	/// offsets. Offsets clamp to the ProtocolClock range and the
+	/// monotonic consensus age saturates at MaxConsensusAgeSeconds.
+	/// Never carries NTP servers, addresses or credentials.
+	struct ClockDiagnostics
+	{
+		static constexpr int64_t MaxOffsetMs = ProtocolClock::MaxSeconds * 1000;
+		static constexpr uint64_t MaxConsensusAgeSeconds = 96 * 3600;
+		bool synchronized = false;
+		int64_t appliedMs = 0, targetMs = 0;
+		bool consensus = false;
+		uint64_t consensusAgeSeconds = 0;
+	};
+
+	/// Convert a status sample to bounded display diagnostics.
+	/// A future or absent consensus timestamp is unknown.
+	ClockDiagnostics SnapshotClockDiagnostics (const ClockStatus & status, uint64_t nowMs);
+
 	/// Thread-safe, process-wide cutoff before opening transports.
 	void SealInitialClock ();
 	/// Bounded diagnostic snapshot. Does not expose NTP servers.

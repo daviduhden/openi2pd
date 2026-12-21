@@ -213,6 +213,12 @@ Defines native Android application resources.
     <string name="network_ssu2">SSU2</string>
     <string name="network_transport_format">%1$s: %2$s</string>
     <string name="network_service_format">%1$s: %2$s</string>
+    <string name="network_clock_unknown">Diagnóstico de reloj no disponible</string>
+    <string name="network_clock_synchronized">Reloj sincronizado</string>
+    <string name="network_clock_unsynchronized">Reloj no sincronizado</string>
+    <string name="network_clock_offset">Desfase de reloj aplicado %1$s / objetivo %2$s ms</string>
+    <string name="network_clock_consensus">Antigüedad del consenso de reloj %1$s s</string>
+    <string name="network_clock_consensus_unknown">Antigüedad del consenso de reloj desconocida</string>
     <string name="address_format">%1$s %2$s:%3$d (%4$s)</string>
 
     <!-- Túneles -->
@@ -454,6 +460,14 @@ Defines native Android application resources.
     <string name="torrent_storage_permission_required">Se requiere permiso persistente de lectura y escritura de documentos</string>
     <string name="torrent_storage_detached">Permiso de almacenamiento liberado.</string>
     <string name="torrent_storage_detach_failed">No se pudo liberar el permiso de almacenamiento; la próxima selección volverá a intentarlo.</string>
+    <string name="torrent_storage_status_unavailable">Puente de almacenamiento no disponible</string>
+    <string name="torrent_storage_status_private">Almacenamiento privado nativo</string>
+    <string name="torrent_storage_status_revoked">Permiso del documento revocado. Vuelve a seleccionar el directorio.</string>
+    <string name="torrent_storage_status_read_only">El almacenamiento SAF es de solo lectura; los datos existentes pueden sembrarse, pero las descargas requieren escritura.</string>
+    <string name="torrent_storage_status_cancelling">Cancelación del proveedor de almacenamiento pendiente; esperando a que termine el intermediario</string>
+    <string name="torrent_storage_status_broker_unavailable">Intermediario de almacenamiento no disponible; vuelve a seleccionar el directorio o reinicia la aplicación.</string>
+    <string name="torrent_storage_status_reconnecting">Reconectando el intermediario de almacenamiento. Las piezas fallidas se verificarán antes de reutilizarse.</string>
+    <string name="torrent_storage_status_connected">Almacenamiento SAF conectado; se requiere un proveedor con acceso aleatorio</string>
     <string name="torrent_exported">Torrent exportado</string>
     <string name="torrent_export_failed">Error al exportar</string>
     <string name="torrent_create_private_file">Archivo en almacenamiento privado</string>

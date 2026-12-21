@@ -138,6 +138,22 @@ namespace util
 		return SubmitOffset (ProtocolClock::Reference::Applied, seconds);
 	}
 
+	ClockDiagnostics SnapshotClockDiagnostics (const ClockStatus & status, uint64_t nowMs)
+	{
+		ClockDiagnostics result;
+		if (!status.synchronized) return result;
+		result.synchronized = true;
+		result.appliedMs = std::clamp (status.appliedMs, -ClockDiagnostics::MaxOffsetMs, ClockDiagnostics::MaxOffsetMs);
+		result.targetMs = std::clamp (status.targetMs, -ClockDiagnostics::MaxOffsetMs, ClockDiagnostics::MaxOffsetMs);
+		if (status.consensusMs && nowMs >= *status.consensusMs)
+		{
+			result.consensus = true;
+			result.consensusAgeSeconds
+				= std::min<uint64_t> ((nowMs - *status.consensusMs) / 1000, ClockDiagnostics::MaxConsensusAgeSeconds);
+		}
+		return result;
+	}
+
 	ClockStatus GetClockStatus ()
 	{
 		std::lock_guard lock (g_ClockMutex);

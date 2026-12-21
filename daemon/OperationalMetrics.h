@@ -28,6 +28,7 @@
 #include "MemoryPressure.h"
 #include "HybridStatus.h"
 #include "DiversitySample.h"
+#include "Timestamp.h"
 #include <chrono>
 #include <algorithm>
 #include "Config.h"
@@ -47,6 +48,7 @@ namespace i2p::util
 		std::array<std::optional<QueueHealth>, 4> queues;
 		std::array<std::string, 11> counters;
 		std::string hybrid;
+		ClockDiagnostics clock {};
 		std::array<unsigned, 2> mtu {};
 
 		/// Sample public prefixes and exploratory hops only. Discard
@@ -171,6 +173,7 @@ namespace i2p::util
 			const auto & db = i2p::data::netdb;
 			OperationalMetrics data {};
 			data.hybrid = HybridSummary (data.mtu);
+			data.clock = SnapshotClockDiagnostics (GetClockStatus (), GetMonotonicMilliseconds ());
 			data.queues = { db.GetQueueHealth (), tunnels.GetQueueHealth (),
 				tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
 			if (auto server = i2p::transport::transports.GetNTCP2Server ())
@@ -286,6 +289,11 @@ namespace i2p::util
 				static_cast<unsigned> (evidence.Explain (false, v6))));
 			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
+			sink ("clock.synchronized", clock.synchronized ? "1" : "0");
+			sink ("clock.applied_ms", std::to_string (clock.appliedMs));
+			sink ("clock.target_ms", std::to_string (clock.targetMs));
+			sink ("clock.consensus", clock.consensus ? "1" : "0");
+			sink ("clock.consensus_age_s", std::to_string (clock.consensusAgeSeconds));
 			const auto events = Events ().Read ();
 			sink ("events", events.Encode ());
 			sink ("events.cursor", std::to_string (events.cursor));

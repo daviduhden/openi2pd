@@ -2275,6 +2275,128 @@ namespace tui
 		return std::nullopt;
 	}
 
+	inline constexpr int64_t CLOCK_MAX_OFFSET_SECONDS = 3 * 24 * 3600;
+	inline constexpr int64_t CLOCK_MAX_OFFSET_MS = CLOCK_MAX_OFFSET_SECONDS * 1000;
+	inline constexpr uint32_t CLOCK_MAX_CONSENSUS_AGE_SECONDS = 96 * 3600;
+
+	/// Bounded read-only clock diagnostics from the STATE payload.
+	/// Unknown or malformed fields leave known=false and are never
+	/// treated as synchronized. Values are display input only; they do
+	/// not authorize routing, trust or floodfill decisions.
+	struct ClockReport
+	{
+		bool known = false;
+		bool synchronized = false;
+		int64_t appliedMs = 0, targetMs = 0;
+		bool consensus = false;
+		uint32_t consensusAgeSeconds = 0;
+
+		/// Parse a decimal signed value with overflow clamping.
+		static std::optional<int64_t> ParseSignedClamped (std::string_view text, int64_t maximum)
+		{
+			if (text.empty () || text.size () > 32) return std::nullopt;
+			bool negative = false;
+			if (text.front () == '-')
+			{
+				negative = true;
+				text.remove_prefix (1);
+			}
+			if (text.empty ()) return std::nullopt;
+			for (char ch : text)
+				if (ch < '0' || ch > '9') return std::nullopt;
+			int64_t result = 0;
+			for (char ch : text)
+			{
+				const int digit = ch - '0';
+				if (result > (maximum - digit) / 10)
+				{
+					result = maximum;
+					break;
+				}
+				result = result * 10 + digit;
+			}
+			return negative ? -result : result;
+		}
+
+		/// Parse an unsigned decimal value with overflow clamping.
+		static std::optional<uint32_t> ParseUnsignedClamped (std::string_view text, uint32_t maximum)
+		{
+			if (text.empty () || text.size () > 32) return std::nullopt;
+			for (char ch : text)
+				if (ch < '0' || ch > '9') return std::nullopt;
+			uint64_t result = 0;
+			for (char ch : text)
+			{
+				const uint32_t digit = static_cast<uint32_t> (ch - '0');
+				if (result > (static_cast<uint64_t> (maximum) - digit) / 10)
+				{
+					result = maximum;
+					break;
+				}
+				result = result * 10 + digit;
+			}
+			return static_cast<uint32_t> (result);
+		}
+
+		static ClockReport Parse (std::string_view synchronizedValue, std::string_view appliedMsValue,
+			std::string_view targetMsValue, std::string_view consensusValue,
+			std::string_view consensusAgeSecondsValue)
+		{
+			ClockReport report;
+			const auto synchronized = ParseBooleanField (synchronizedValue);
+			if (!synchronized) return report;
+			report.known = true;
+			if (!*synchronized) return report;
+			const auto applied = ParseSignedClamped (appliedMsValue, CLOCK_MAX_OFFSET_MS);
+			const auto target = ParseSignedClamped (targetMsValue, CLOCK_MAX_OFFSET_MS);
+			if (!applied || !target) return ClockReport { };
+			report.synchronized = true;
+			report.appliedMs = *applied;
+			report.targetMs = *target;
+			const auto consensus = ParseBooleanField (consensusValue);
+			if (consensus && *consensus)
+			{
+				if (const auto age = ParseUnsignedClamped (
+						consensusAgeSecondsValue, CLOCK_MAX_CONSENSUS_AGE_SECONDS))
+				{
+					report.consensus = true;
+					report.consensusAgeSeconds = *age;
+				}
+			}
+			return report;
+		}
+
+		/// Extract the typed clock fields from a STATE payload. Unknown
+		/// fields are ignored and the last duplicate wins, matching the
+		/// response-map reader.
+		static ClockReport ParsePayload (std::string_view payload)
+		{
+			std::string_view synchronized, applied, target, consensus, age;
+			size_t count = 0;
+			while (!payload.empty () && count++ < 8192)
+			{
+				const auto newline = payload.find ('\n');
+				const auto line
+					= newline == std::string_view::npos ? payload : payload.substr (0, newline);
+				if (newline == std::string_view::npos)
+					payload = { };
+				else
+					payload.remove_prefix (newline + 1);
+				if (line.empty ()) continue;
+				const auto equals = line.find ('=');
+				if (equals == std::string_view::npos || !equals || equals > MAX_FIELD_NAME) continue;
+				const auto name = line.substr (0, equals);
+				const auto value = line.substr (equals + 1);
+				if (name == "clock.synchronized") synchronized = value;
+				else if (name == "clock.applied_ms") applied = value;
+				else if (name == "clock.target_ms") target = value;
+				else if (name == "clock.consensus") consensus = value;
+				else if (name == "clock.consensus_age_s") age = value;
+			}
+			return Parse (synchronized, applied, target, consensus, age);
+		}
+	};
+
 	// Serialise one frame. The payload is not re-checked against
 	// MAX_RESPONSE_PAYLOAD here: the daemon verifies the bound while
 	// building the payload and substitutes a ResponseTooLarge error frame,

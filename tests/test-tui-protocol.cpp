@@ -585,6 +585,84 @@ static void TestFraming ()
 	assert (UnescapeValue ("\\q") == "\\q");
 }
 
+static void TestClockDiagnostics ()
+{
+	// Missing or malformed fields leave the clock unknown, never
+	// synchronized.
+	auto report = ClockReport::Parse ("", "", "", "", "");
+	assert (!report.known && !report.synchronized && !report.consensus);
+	assert (report.appliedMs == 0 && report.targetMs == 0 && report.consensusAgeSeconds == 0);
+	report = ClockReport::Parse ("2", "0", "0", "0", "0");
+	assert (!report.known && !report.synchronized);
+	report = ClockReport::Parse ("1", "bad", "0", "0", "0");
+	assert (!report.known && !report.synchronized);
+	report = ClockReport::Parse ("1", "", "0", "0", "0");
+	assert (!report.known);
+
+	// A valid unsynchronized report ignores offset values.
+	report = ClockReport::Parse ("0", "1000", "-2000", "1", "5");
+	assert (report.known && !report.synchronized && !report.consensus);
+	assert (report.appliedMs == 0 && report.targetMs == 0 && report.consensusAgeSeconds == 0);
+
+	// Synchronized negative/positive offsets and consensus age.
+	report = ClockReport::Parse ("1", "-1500", "2500", "1", "60");
+	assert (report.known && report.synchronized && report.consensus);
+	assert (report.appliedMs == -1500 && report.targetMs == 2500);
+	assert (report.consensusAgeSeconds == 60);
+	report = ClockReport::Parse ("1", "0", "0", "0", "999");
+	assert (report.known && report.synchronized && !report.consensus);
+	assert (report.consensusAgeSeconds == 0);
+	report = ClockReport::Parse ("1", "0", "0", "1", "bad");
+	assert (report.known && report.synchronized && !report.consensus);
+	report = ClockReport::Parse ("1", "0", "0", "1", "-5");
+	assert (report.known && report.synchronized && !report.consensus);
+
+	// Overflowing decimals clamp to the documented bounds; malformed
+	// digits and excessive lengths are rejected.
+	report = ClockReport::Parse (
+		"1", "-259200001", "259200001", "0", "0");
+	assert (report.known && report.synchronized);
+	assert (report.appliedMs == -CLOCK_MAX_OFFSET_MS);
+	assert (report.targetMs == CLOCK_MAX_OFFSET_MS);
+	report = ClockReport::Parse ("1",
+		"999999999999999999999999999999", "-999999999999999999999999999999", "1",
+		"999999999999999999999999999999");
+	assert (report.known && report.synchronized && report.consensus);
+	assert (report.appliedMs == CLOCK_MAX_OFFSET_MS);
+	assert (report.targetMs == -CLOCK_MAX_OFFSET_MS);
+	assert (report.consensusAgeSeconds == CLOCK_MAX_CONSENSUS_AGE_SECONDS);
+	const std::string tooLongValue (33, '9');
+	report = ClockReport::Parse ("1", std::string_view (tooLongValue), "0", "0", "0");
+	assert (!report.known);
+	report = ClockReport::Parse ("1", "1-2", "0", "0", "0");
+	assert (!report.known);
+
+	// Payload scanning bounds field names, ignores unrelated lines and
+	// keeps the last duplicate value.
+	std::string payload;
+	AppendField (payload, "protocol", 1);
+	AppendField (payload, "clock.synchronized", "1");
+	AppendField (payload, "clock.applied_ms", "-250");
+	AppendField (payload, "clock.target_ms", "750");
+	AppendField (payload, "clock.consensus", "1");
+	AppendField (payload, "clock.consensus_age_s", "45");
+	report = ClockReport::ParsePayload (payload);
+	assert (report.known && report.synchronized && report.consensus);
+	assert (report.appliedMs == -250 && report.targetMs == 750 && report.consensusAgeSeconds == 45);
+
+	payload += "malformed line\n=empty\n";
+	payload += "clock.synchronized=0\n";
+	report = ClockReport::ParsePayload (payload);
+	assert (report.known && !report.synchronized && !report.consensus);
+	std::string overlong (MAX_FIELD_NAME + 1, 'n');
+	overlong += "=clock.synchronized=1\n";
+	assert (!ClockReport::ParsePayload (overlong).known);
+	// More than 8192 lines: the scanner stops before later fields.
+	std::string flood (8193 * 2, '\n');
+	flood += "clock.synchronized=1\nclock.applied_ms=0\nclock.target_ms=0";
+	assert (!ClockReport::ParsePayload (flood).known);
+}
+
 static void TestFields ()
 {
 	std::string payload;
@@ -1398,6 +1476,7 @@ int main ()
 	run ("comment-page-bounds", &TestCommentPageBounds);
 	run ("response-header", &TestResponseHeader);
 	run ("framing", &TestFraming);
+	run ("clock-diagnostics", &TestClockDiagnostics);
 	run ("fields", &TestFields);
 	std::fputs ("[tui-protocol] complete\n", stderr);
 	std::fflush (stderr);

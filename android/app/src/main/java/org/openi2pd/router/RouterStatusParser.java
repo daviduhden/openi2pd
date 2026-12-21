@@ -110,7 +110,7 @@ final class RouterStatusParser {
         appendAddresses(values.get("ipv6"), addresses);
 
         List<String> metrics = new ArrayList<>(RouterSnapshot.METRIC_ROWS);
-        for (int i = 0; i < RouterSnapshot.METRIC_ROWS; ++i) {
+        for (int i = 0; i < RouterSnapshot.BASE_METRIC_ROWS; ++i) {
             String row = values.get(switch (i) {
                 case 15, 16 -> "latency." + (i - 15);
                 case 17 -> "ssu2.closed";
@@ -125,6 +125,7 @@ final class RouterStatusParser {
                     : i >= 19 ? "[0-9]{1,20}(/[0-9]{1,20}){7}" : "[0-9/]+";
             metrics.add(row != null && row.length() <= 168 && row.matches(pattern) ? row : "-");
         }
+        appendClockRows(values, metrics);
         return new RouterSnapshot(safeState, started, online, status, statusCode, routerError,
                 uptime, peers, routers, inbound, outbound, transit, reseeding, ntcp2, ssu2, inRate,
                 outRate, inRate15, outRate15, totalIn, totalOut, totalTransit, addresses,
@@ -216,6 +217,85 @@ final class RouterStatusParser {
             entries.add(new LogEntry(sequence, timestamp, normalizeLevel(parts[2]), text));
         }
         return entries;
+    }
+
+    /*
+     * Normalize the read-only clock diagnostic fields into five fixed
+     * metric rows. Invalid or absent fields stay "-" so RouterSnapshot
+     * reports an unknown clock rather than a synchronized default.
+     */
+    private static void appendClockRows(Map<String, String> values, List<String> metrics) {
+        String syncRaw = values.get("clock.synchronized");
+        if ("0".equals(syncRaw)) {
+            metrics.add("0");
+            metrics.add("-");
+            metrics.add("-");
+            metrics.add("-");
+            metrics.add("-");
+            return;
+        }
+        if ("1".equals(syncRaw)) {
+            Long applied = parseClockOffset(values.get("clock.applied_ms"));
+            Long target = parseClockOffset(values.get("clock.target_ms"));
+            if (applied != null && target != null) {
+                boolean consensus = false;
+                long age = 0L;
+                if ("1".equals(values.get("clock.consensus"))) {
+                    Long parsedAge = parseClockAge(values.get("clock.consensus_age_s"));
+                    if (parsedAge != null) {
+                        consensus = true;
+                        age = parsedAge;
+                    }
+                }
+                metrics.add("1");
+                metrics.add(Long.toString(applied));
+                metrics.add(Long.toString(target));
+                metrics.add(consensus ? "1" : "0");
+                metrics.add(consensus ? Long.toString(age) : "-");
+                return;
+            }
+        }
+        metrics.add("-");
+        metrics.add("-");
+        metrics.add("-");
+        metrics.add("-");
+        metrics.add("-");
+    }
+
+    private static Long parseClockOffset(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.isEmpty() || "-".equals(value) || "-0".equals(value)) return null;
+        boolean negative = value.charAt(0) == '-';
+        int start = negative ? 1 : 0;
+        int digits = value.length() - start;
+        if (digits <= 0 || digits > 32) return null;
+        long bound = RouterSnapshot.CLOCK_MAX_OFFSET_MS;
+        long parsed = 0L;
+        for (int i = start; i < value.length(); ++i) {
+            char ch = value.charAt(i);
+            if (ch < '0' || ch > '9') return null;
+            int digit = ch - '0';
+            if (parsed > (bound - digit) / 10) parsed = bound;
+            else parsed = parsed * 10 + digit;
+        }
+        return negative ? -parsed : parsed;
+    }
+
+    private static Long parseClockAge(String raw) {
+        if (raw == null) return null;
+        String value = raw.trim();
+        if (value.isEmpty() || value.length() > 32) return null;
+        long bound = RouterSnapshot.CLOCK_MAX_CONSENSUS_AGE_SECONDS;
+        long parsed = 0L;
+        for (int i = 0; i < value.length(); ++i) {
+            char ch = value.charAt(i);
+            if (ch < '0' || ch > '9') return null;
+            int digit = ch - '0';
+            if (parsed > (bound - digit) / 10) parsed = bound;
+            else parsed = parsed * 10 + digit;
+        }
+        return parsed;
     }
 
     private static Map<String, String> parseFields(String raw) {

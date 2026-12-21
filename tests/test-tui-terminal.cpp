@@ -21,6 +21,7 @@
 #include "Terminal.h"
 #include "TerminalText.h"
 #include "Theme.h"
+#include "TuiProtocol.h"
 
 using namespace i2p::tui::terminal;
 
@@ -346,6 +347,33 @@ static void TestPromptLimit ()
 	assert (buffer.Overflowed () && buffer.View ().empty ());
 }
 
+static void TestStatusClockDetail ()
+{
+	std::string payload;
+	i2p::tui::AppendField (payload, "clock.synchronized", "1");
+	i2p::tui::AppendField (payload, "clock.applied_ms", "-1250");
+	i2p::tui::AppendField (payload, "clock.target_ms", "750");
+	i2p::tui::AppendField (payload, "clock.consensus", "1");
+	i2p::tui::AppendField (payload, "clock.consensus_age_s", "90");
+	auto report = i2p::tui::ClockReport::ParsePayload (payload);
+	assert (report.known && report.synchronized && report.consensus);
+	assert (report.appliedMs == -1250 && report.targetMs == 750);
+	assert (report.consensusAgeSeconds == 90);
+	// Unknown and unsynchronized snapshots never render as synchronized.
+	report = i2p::tui::ClockReport::ParsePayload ("");
+	assert (!report.known && !report.synchronized && !report.consensus);
+	report = i2p::tui::ClockReport::ParsePayload ("clock.synchronized=0\n");
+	assert (report.known && !report.synchronized && !report.consensus);
+	report = i2p::tui::ClockReport::ParsePayload (
+		"clock.synchronized=1\nclock.applied_ms=bad\nclock.target_ms=0\n");
+	assert (!report.known && !report.synchronized);
+	// Detail labels use display columns, not byte counts.
+	const std::string label = "Clock offset applied / target (ms)";
+	assert (text::FitLength (label, 26) == 26);
+	// The clock detail payload itself must stay a bounded frame field.
+	assert (payload.size () < i2p::tui::MAX_RESPONSE_PAYLOAD);
+}
+
 int main ()
 {
 	i2p::tui::Dashboard layout;
@@ -386,5 +414,6 @@ int main ()
 	TestColumnBudget ();
 	TestUtf8Backspace ();
 	TestPromptLimit ();
+	TestStatusClockDetail ();
 	return 0;
 }

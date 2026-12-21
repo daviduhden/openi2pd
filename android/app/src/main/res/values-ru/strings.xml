@@ -213,6 +213,12 @@ Defines native Android application resources.
     <string name="network_ssu2">SSU2</string>
     <string name="network_transport_format">%1$s: %2$s</string>
     <string name="network_service_format">%1$s: %2$s</string>
+    <string name="network_clock_unknown">Диагностика часов недоступна</string>
+    <string name="network_clock_synchronized">Часы синхронизированы</string>
+    <string name="network_clock_unsynchronized">Часы не синхронизированы</string>
+    <string name="network_clock_offset">Смещение часов применённое %1$s / целевое %2$s мс</string>
+    <string name="network_clock_consensus">Возраст согласования часов %1$s с</string>
+    <string name="network_clock_consensus_unknown">Возраст согласования часов неизвестен</string>
     <string name="address_format">%1$s %2$s:%3$d (%4$s)</string>
 
     <!-- Tunnels -->
@@ -455,6 +461,14 @@ Defines native Android application resources.
     <string name="torrent_storage_permission_required">Требуется постоянное разрешение на чтение и запись документов</string>
     <string name="torrent_storage_detached">Разрешение на хранилище освобождено.</string>
     <string name="torrent_storage_detach_failed">Не удалось освободить разрешение на хранилище; следующая попытка произойдёт при следующем выборе.</string>
+    <string name="torrent_storage_status_unavailable">Мост хранилища недоступен</string>
+    <string name="torrent_storage_status_private">Собственное частное хранилище</string>
+    <string name="torrent_storage_status_revoked">Разрешение на документ отозвано. Выберите каталог снова.</string>
+    <string name="torrent_storage_status_read_only">Хранилище SAF доступно только для чтения; существующие данные можно раздавать, но для загрузки нужна запись.</string>
+    <string name="torrent_storage_status_cancelling">Ожидается отмена поставщика хранилища; ожидание завершения посредника</string>
+    <string name="torrent_storage_status_broker_unavailable">Посредник хранилища недоступен; выберите каталог снова или перезапустите приложение.</string>
+    <string name="torrent_storage_status_reconnecting">Переподключение посредника хранилища. Неудачные части будут проверены перед повторным использованием.</string>
+    <string name="torrent_storage_status_connected">Хранилище SAF подключено; требуется поставщик с произвольным доступом</string>
     <string name="torrent_exported">Торрент экспортирован</string>
     <string name="torrent_export_failed">Не удалось экспортировать</string>
     <string name="torrent_create_private_file">Файл в приватном хранилище</string>

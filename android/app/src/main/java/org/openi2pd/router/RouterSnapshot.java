@@ -48,8 +48,104 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String errorText, String startResult, List<String> ratePages, List<String> metrics, int stalled,
         String hybrid, int unresponsive, int memoryPressure, boolean concentrationWarning,
         String events, String reachability) {
+    /** Legacy fixed diagnostics before the clock rows were appended. */
+    static final int BASE_METRIC_ROWS = 24;
+
     /** Fixed-size local diagnostics, in RouterStatusParser order. */
-    static final int METRIC_ROWS = 24;
+    static final int METRIC_ROWS = BASE_METRIC_ROWS + 5;
+
+    /** Three-day offset bound shared with ProtocolClock. */
+    static final long CLOCK_MAX_OFFSET_MS = 259_200_000L;
+
+    /** Four-day consensus age saturation bound. */
+    static final long CLOCK_MAX_CONSENSUS_AGE_SECONDS = 345_600L;
+
+    /**
+     * Bounded read-only clock diagnostics decoded from fixed metric rows.
+     * Unknown or malformed rows never report a synchronized clock. These
+     * values are presentation-only; routing authority is not derived from
+     * them.
+     */
+    public record ClockInfo(boolean valid, boolean synchronizedClock, long appliedMs,
+            long targetMs, boolean consensus, long consensusAgeSeconds) {
+        static final ClockInfo UNKNOWN = new ClockInfo(false, false, 0L, 0L, false, 0L);
+
+        public ClockInfo {
+            if (!valid) {
+                synchronizedClock = false;
+                consensus = false;
+            }
+            if (!synchronizedClock) {
+                appliedMs = 0L;
+                targetMs = 0L;
+                consensus = false;
+            }
+            appliedMs = Math.max(-CLOCK_MAX_OFFSET_MS, Math.min(CLOCK_MAX_OFFSET_MS, appliedMs));
+            targetMs = Math.max(-CLOCK_MAX_OFFSET_MS, Math.min(CLOCK_MAX_OFFSET_MS, targetMs));
+            if (!consensus) consensusAgeSeconds = 0L;
+            else {
+                consensusAgeSeconds = Math.max(0L,
+                        Math.min(CLOCK_MAX_CONSENSUS_AGE_SECONDS, consensusAgeSeconds));
+            }
+        }
+    }
+
+    /** Parse a bounded signed offset row or return null. */
+    private static Long clockOffset(String value) {
+        if (value == null || !value.matches("-?(0|[1-9][0-9]{0,9})") || "-0".equals(value)) {
+            return null;
+        }
+        try {
+            long parsed = Long.parseLong(value);
+            if (parsed < -CLOCK_MAX_OFFSET_MS || parsed > CLOCK_MAX_OFFSET_MS) return null;
+            return parsed;
+        } catch (NumberFormatException unavailable) {
+            return null;
+        }
+    }
+
+    /** Parse a bounded unsigned consensus age row or return null. */
+    private static Long clockAge(String value) {
+        if (value == null || !value.matches("0|[1-9][0-9]{0,8}")) return null;
+        try {
+            long parsed = Long.parseLong(value);
+            return parsed <= CLOCK_MAX_CONSENSUS_AGE_SECONDS ? parsed : null;
+        } catch (NumberFormatException unavailable) {
+            return null;
+        }
+    }
+
+    /**
+     * Read the clock diagnostic rows. Missing, legacy or malformed rows
+     * degrade to {@link ClockInfo#UNKNOWN}; a valid synchronized report
+     * carries clamped offsets and an optional consensus age.
+     */
+    public ClockInfo clock() {
+        if (metrics.size() != METRIC_ROWS) return ClockInfo.UNKNOWN;
+        String state = metrics.get(BASE_METRIC_ROWS);
+        String applied = metrics.get(BASE_METRIC_ROWS + 1);
+        String target = metrics.get(BASE_METRIC_ROWS + 2);
+        String consensus = metrics.get(BASE_METRIC_ROWS + 3);
+        String age = metrics.get(BASE_METRIC_ROWS + 4);
+        if ("0".equals(state)) {
+            if (!"-".equals(applied) || !"-".equals(target) || !"-".equals(consensus)
+                    || !"-".equals(age)) return ClockInfo.UNKNOWN;
+            return new ClockInfo(true, false, 0L, 0L, false, 0L);
+        }
+        if (!"1".equals(state)) return ClockInfo.UNKNOWN;
+        Long appliedMs = clockOffset(applied);
+        Long targetMs = clockOffset(target);
+        if (appliedMs == null || targetMs == null) return ClockInfo.UNKNOWN;
+        if ("1".equals(consensus)) {
+            Long ageSeconds = clockAge(age);
+            if (ageSeconds == null) return ClockInfo.UNKNOWN;
+            return new ClockInfo(true, true, appliedMs, targetMs, true, ageSeconds);
+        }
+        if ("0".equals(consensus) && "-".equals(age)) {
+            return new ClockInfo(true, true, appliedMs, targetMs, false, 0L);
+        }
+        return ClockInfo.UNKNOWN;
+    }
 
     /** Zero marks an absent, retired or unreadable sampler. */
     long progressSequence() {
@@ -161,10 +257,12 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     }
 
     public RouterSnapshot {
-        // Older same-app senders have no progress receipt.
-        if (metrics != null && metrics.size() == METRIC_ROWS - 1) {
-            metrics = new ArrayList<>(metrics);
-            metrics.add("-");
+        // Older same-app senders have no progress receipt or clock rows.
+        if (metrics != null && (metrics.size() == BASE_METRIC_ROWS - 1
+                || metrics.size() == BASE_METRIC_ROWS)) {
+            var padded = new ArrayList<>(metrics);
+            while (padded.size() < METRIC_ROWS) padded.add("-");
+            metrics = padded;
         }
         metrics = rows(metrics, METRIC_ROWS, 168, "-");
         if (stalled < 0 || stalled > 15) stalled = 0;

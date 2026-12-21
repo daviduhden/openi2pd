@@ -6433,6 +6433,20 @@ void App::DrawStatus (int top, int height, int width)
 			+ std::string (Field ("network.testing4") == "1" ? i2p::i18n::tr ("testing") : i2p::i18n::tr ("ok"))
 			+ ", v6 "
 			+ std::string (Field ("network.testing6") == "1" ? i2p::i18n::tr ("testing") : i2p::i18n::tr ("ok")));
+	const auto clock = i2p::tui::ClockReport::Parse (Field ("clock.synchronized"),
+		Field ("clock.applied_ms"), Field ("clock.target_ms"), Field ("clock.consensus"),
+		Field ("clock.consensus_age_s"));
+	const bool clockSynced = clock.known && clock.synchronized;
+	show ("Clock synchronization",
+		!clock.known ? std::string (i2p::i18n::tr ("Unknown"))
+			: clock.synchronized ? std::string (i2p::i18n::tr ("Synchronized"))
+								 : std::string (i2p::i18n::tr ("Not synchronized")));
+	show ("Clock offset applied / target (ms)",
+		clockSynced ? std::to_string (clock.appliedMs) + " / " + std::to_string (clock.targetMs)
+					: std::string (i2p::i18n::tr ("Unknown")));
+	show ("Clock consensus age (s)",
+		clockSynced && clock.consensus ? std::to_string (clock.consensusAgeSeconds)
+									   : std::string (i2p::i18n::tr ("Unknown")));
 	show ("NTCP2 / SSU2",
 		std::string (Field ("transport.ntcp2") == "1" ? "NTCP2" : "-") + " / "
 			+ (Field ("transport.ssu2") == "1" ? "SSU2" : "-"));

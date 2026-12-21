@@ -213,6 +213,12 @@ Defines native Android application resources.
     <string name="network_ssu2">SSU2</string>
     <string name="network_transport_format">%1$s：%2$s</string>
     <string name="network_service_format">%1$s：%2$s</string>
+    <string name="network_clock_unknown">时钟诊断不可用</string>
+    <string name="network_clock_synchronized">时钟已同步</string>
+    <string name="network_clock_unsynchronized">时钟未同步</string>
+    <string name="network_clock_offset">时钟偏移 已应用 %1$s / 目标 %2$s 毫秒</string>
+    <string name="network_clock_consensus">时钟共识时长 %1$s 秒</string>
+    <string name="network_clock_consensus_unknown">时钟共识时长未知</string>
     <string name="address_format">%1$s %2$s:%3$d（%4$s）</string>
 
     <!-- Tunnels -->
@@ -460,6 +466,14 @@ Defines native Android application resources.
     <string name="torrent_storage_permission_required">需要持久的文档读写权限</string>
     <string name="torrent_storage_detached">存储授权已释放。</string>
     <string name="torrent_storage_detach_failed">无法释放存储授权；下次选择时会重试。</string>
+    <string name="torrent_storage_status_unavailable">存储桥接不可用</string>
+    <string name="torrent_storage_status_private">本机私有存储</string>
+    <string name="torrent_storage_status_revoked">文档权限已被撤销。请重新选择目录。</string>
+    <string name="torrent_storage_status_read_only">SAF 存储为只读；现有数据可以用于做种，但下载需要写权限。</string>
+    <string name="torrent_storage_status_cancelling">正在等待存储提供程序取消；等待代理终止</string>
+    <string name="torrent_storage_status_broker_unavailable">存储代理不可用；请重新选择目录或重启应用。</string>
+    <string name="torrent_storage_status_reconnecting">正在重新连接存储代理。失败的分片将在复用前校验。</string>
+    <string name="torrent_storage_status_connected">SAF 存储已连接；需要支持随机访问的提供程序</string>
     <string name="torrent_exported">种子已导出</string>
     <string name="torrent_export_failed">导出失败</string>
     <string name="torrent_create_private_file">私有存储中的文件</string>

@@ -556,6 +556,17 @@ are validated before dispatch and trailing tokens are rejected.
   transport, service and persistence switches. No secrets or paths.
 - Recent log records with sequence, timestamp, level and sanitized text, plus
   the current daemon log threshold.
+- Bounded, read-only clock diagnostics from `GetClockStatus()`:
+  `clock.synchronized` (`1` when an accepted system/peer consensus or an
+  explicit relative adjustment established an offset, `0` for the unknown
+  initial state), `clock.applied_ms` and `clock.target_ms` (signed decimal
+  offsets clamped to `-259200000..259200000`, zero when unsynchronized),
+  `clock.consensus` (`1` only when a monotonic consensus timestamp exists
+  and is not in the future) and `clock.consensus_age_s` (saturated unsigned
+  age in seconds, `0..345600`, zero when `clock.consensus` is `0`). The
+  fields never contain NTP server names, addresses, credentials or keys,
+  and they never authorize routing, trust, floodfill or tunnel decisions.
+  Missing or malformed fields are treated as unknown/unsynchronized.
 
 Not exposed: private keys, NTCP2/SSU2 static keys, ratchet session state,
 introducer tags, destination private keys, or any data that the TUI does not
@@ -633,7 +644,10 @@ from the editable cards.
   degraded and stopped. Boolean fields use 1 for true. An absent
   listener has no row. TLS validity applies only when TLS is enabled.
 - Status: Up/Down/PgUp/PgDn scroll the fixed fields; Home/End jump to the
-  first/last field. `t` opens a typed confirmation and toggles transit acceptance;
+  first/last field. Clock synchronization, applied/target offset and
+  consensus age are read-only status rows; an unknown or malformed
+  snapshot is shown as unknown/not synchronized. `t` opens a typed
+  confirmation and toggles transit acceptance;
   `e` confirms a NetDb reseed, `H` reloads tunnels, `s`/`S` begin graceful or
   immediate shutdown, `c` cancels a pending graceful drain, and `b`/`%` set the
   bandwidth class/share ratio. The view includes a 60-sample bandwidth history,

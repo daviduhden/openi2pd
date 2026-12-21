@@ -258,6 +258,42 @@ public class RouterStatusParserTest {
     }
 
     @Test
+    public void parsesBoundedClockDiagnostics() throws java.io.IOException {
+        RouterSnapshot snapshot = parse(String.join("\n",
+                "clock.synchronized=1", "clock.applied_ms=-1500", "clock.target_ms=2500",
+                "clock.consensus=1", "clock.consensus_age_s=60"));
+        assertEquals(new RouterSnapshot.ClockInfo(true, true, -1500L, 2500L, true, 60L),
+                snapshot.clock());
+        assertEquals(RouterSnapshot.ClockInfo.UNKNOWN, parse("").clock());
+        assertEquals(RouterSnapshot.ClockInfo.UNKNOWN,
+                parse("clock.synchronized=1\nclock.applied_ms=bad\nclock.target_ms=0\n").clock());
+        assertEquals(RouterSnapshot.ClockInfo.UNKNOWN,
+                parse("clock.synchronized=true\nclock.applied_ms=0\nclock.target_ms=0\n").clock());
+        assertEquals(new RouterSnapshot.ClockInfo(true, false, 0L, 0L, false, 0L),
+                parse("clock.synchronized=0\nclock.applied_ms=99\nclock.target_ms=-99\n").clock());
+        assertEquals(new RouterSnapshot.ClockInfo(true, true, 0L, 0L, false, 0L),
+                parse("clock.synchronized=1\nclock.applied_ms=0\nclock.target_ms=0\nclock.consensus=1\nclock.consensus_age_s=bad").clock());
+        assertEquals(new RouterSnapshot.ClockInfo(true, true, -259200000L, 259200000L, true, 345600L),
+                parse("clock.synchronized=1\nclock.applied_ms=-999999999999999999999999\n"
+                        + "clock.target_ms=999999999999999999999999\n"
+                        + "clock.consensus=1\nclock.consensus_age_s=999999999999999999999999").clock());
+
+        var decoded = RouterControlCodec.snapshot(
+                RouterControlCodec.snapshot(parse("clock.synchronized=1\nclock.applied_ms=-5\n"
+                        + "clock.target_ms=7\nclock.consensus=1\nclock.consensus_age_s=9")));
+        assertEquals(new RouterSnapshot.ClockInfo(true, true, -5L, 7L, true, 9L),
+                decoded.clock());
+        assertEquals(RouterSnapshot.METRIC_ROWS, decoded.metrics().size());
+        assertEquals(RouterSnapshot.ClockInfo.UNKNOWN, parse("").clock());
+        assertEquals(RouterSnapshot.METRIC_ROWS, parse("").metrics().size());
+        assertEquals(new RouterSnapshot.ClockInfo(true, true, -259200000L, 259200000L, true, 345600L),
+                new RouterSnapshot.ClockInfo(true, true, Long.MIN_VALUE, Long.MAX_VALUE, true,
+                        Long.MAX_VALUE));
+        assertEquals(new RouterSnapshot.ClockInfo(false, false, 0L, 0L, false, 0L),
+                new RouterSnapshot.ClockInfo(false, true, 5L, -5L, true, 9L));
+    }
+
+    @Test
     public void addressesAreBoundedAndUnbracketed() {
         StringBuilder ipv4 = new StringBuilder();
         for (int i = 0; i < 64; i++) {

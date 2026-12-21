@@ -25,6 +25,63 @@
 
 namespace
 {
+void CheckClockSnapshot ()
+{
+	using namespace i2p::util;
+	constexpr int64_t maxOffset = static_cast<int64_t> (ProtocolClock::MaxSeconds) * 1000;
+	assert (ClockDiagnostics::MaxOffsetMs == maxOffset);
+	assert (ClockDiagnostics::MaxConsensusAgeSeconds == 96 * 3600);
+
+	ClockStatus status;
+	auto snapshot = SnapshotClockDiagnostics (status, 0);
+	assert (!snapshot.synchronized && !snapshot.consensus);
+	assert (snapshot.appliedMs == 0 && snapshot.targetMs == 0 && snapshot.consensusAgeSeconds == 0);
+	snapshot = SnapshotClockDiagnostics (status, 60000);
+	assert (!snapshot.synchronized && !snapshot.consensus && snapshot.consensusAgeSeconds == 0);
+
+	// A non-synchronized state stays unknown even if fields are nonzero.
+	status.appliedMs = 5000;
+	status.targetMs = -5000;
+	status.consensusMs = 10;
+	snapshot = SnapshotClockDiagnostics (status, 70000);
+	assert (!snapshot.synchronized && !snapshot.consensus);
+	assert (snapshot.appliedMs == 0 && snapshot.targetMs == 0 && snapshot.consensusAgeSeconds == 0);
+
+	// Synchronized negative/positive offsets and monotonic age.
+	status = { };
+	status.synchronized = true;
+	status.appliedMs = -1500;
+	status.targetMs = 2500;
+	status.consensusMs = 1000;
+	snapshot = SnapshotClockDiagnostics (status, 61000);
+	assert (snapshot.synchronized && snapshot.consensus);
+	assert (snapshot.appliedMs == -1500 && snapshot.targetMs == 2500);
+	assert (snapshot.consensusAgeSeconds == 60);
+	// A consensus timestamp in the future is not a valid age.
+	snapshot = SnapshotClockDiagnostics (status, 500);
+	assert (snapshot.synchronized && !snapshot.consensus && snapshot.consensusAgeSeconds == 0);
+	// Mixed applied/target values without consensus still report offsets.
+	status.consensusMs.reset ();
+	snapshot = SnapshotClockDiagnostics (status, 61000);
+	assert (snapshot.synchronized && !snapshot.consensus && snapshot.consensusAgeSeconds == 0);
+	assert (snapshot.appliedMs == -1500 && snapshot.targetMs == 2500);
+
+	// Extreme values clamp; the age saturates at its documented bound.
+	status.appliedMs = std::numeric_limits<int64_t>::min ();
+	status.targetMs = std::numeric_limits<int64_t>::max ();
+	status.consensusMs = 0;
+	snapshot = SnapshotClockDiagnostics (status, std::numeric_limits<uint64_t>::max ());
+	assert (snapshot.synchronized && snapshot.consensus);
+	assert (snapshot.appliedMs == -maxOffset && snapshot.targetMs == maxOffset);
+	assert (snapshot.consensusAgeSeconds == ClockDiagnostics::MaxConsensusAgeSeconds);
+	status.appliedMs = std::numeric_limits<int64_t>::max ();
+	status.targetMs = std::numeric_limits<int64_t>::min ();
+	status.consensusMs = 100;
+	snapshot = SnapshotClockDiagnostics (status, 100);
+	assert (snapshot.appliedMs == maxOffset && snapshot.targetMs == -maxOffset);
+	assert (snapshot.consensus && snapshot.consensusAgeSeconds == 0);
+}
+
 void CheckSlew ()
 {
 	using namespace i2p::util;
@@ -89,6 +146,7 @@ int main ()
 {
 	using namespace i2p::util;
 
+	CheckClockSnapshot ();
 	CheckSlew ();
 	const uint64_t before = GetSecondsSinceEpoch ();
 	const uint64_t beforeMs = GetMillisecondsSinceEpoch ();

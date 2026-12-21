@@ -219,6 +219,12 @@ Defines native Android application resources.
     <string name="network_ssu2">SSU2</string>
     <string name="network_transport_format">%1$s: %2$s</string>
     <string name="network_service_format">%1$s: %2$s</string>
+    <string name="network_clock_unknown">Clock diagnostics unavailable</string>
+    <string name="network_clock_synchronized">Clock synchronized</string>
+    <string name="network_clock_unsynchronized">Clock not synchronized</string>
+    <string name="network_clock_offset">Clock offset applied %1$s / target %2$s ms</string>
+    <string name="network_clock_consensus">Clock consensus age %1$s s</string>
+    <string name="network_clock_consensus_unknown">Clock consensus age unknown</string>
     <string name="address_format">%1$s %2$s:%3$d (%4$s)</string>
 
     <!-- Tunnels -->
@@ -469,6 +475,14 @@ Defines native Android application resources.
     <string name="torrent_storage_permission_required">Persistent read/write document permission is required</string>
     <string name="torrent_storage_detached">Storage grant released.</string>
     <string name="torrent_storage_detach_failed">The storage grant could not be released; the next selection will retry.</string>
+    <string name="torrent_storage_status_unavailable">Storage bridge unavailable</string>
+    <string name="torrent_storage_status_private">Native private storage</string>
+    <string name="torrent_storage_status_revoked">Document permission revoked. Select the directory again.</string>
+    <string name="torrent_storage_status_read_only">SAF storage is read-only; existing data can seed but downloads need write access.</string>
+    <string name="torrent_storage_status_cancelling">Storage provider cancellation pending; waiting for broker termination</string>
+    <string name="torrent_storage_status_broker_unavailable">Storage broker unavailable; reselect the directory or restart the app.</string>
+    <string name="torrent_storage_status_reconnecting">Storage broker reconnecting. Failed pieces will be verified before reuse.</string>
+    <string name="torrent_storage_status_connected">SAF storage connected; random-access provider required</string>
     <string name="torrent_exported">Torrent exported</string>
     <string name="torrent_export_failed">Export failed</string>
     <string name="torrent_create_private_file">File in private storage</string>

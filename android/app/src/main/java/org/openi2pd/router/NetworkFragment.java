@@ -254,7 +254,10 @@ public class NetworkFragment extends Fragment {
                 hasData && snapshot.addresses() != null && !snapshot.addresses().isEmpty();
 
         if (hasData) {
-            UiFormat.setTextIfChanged(networkState, UiFormat.connectivity(context, snapshot));
+            String state = UiFormat.connectivity(context, snapshot);
+            String clock = clockSummary(context, snapshot);
+            if (!clock.isEmpty()) state += "\n" + clock;
+            UiFormat.setTextIfChanged(networkState, state);
         } else {
             UiFormat.setTextIfChanged(networkState,
                     snapshot == null
@@ -324,6 +327,20 @@ public class NetworkFragment extends Fragment {
         setService(
                 statusI2cp, R.string.services_i2cp, serviceData ? services.i2cp() : null, context,
                 serviceData ? snapshot.listener(false) : null);
+    }
+
+    private String clockSummary(@NonNull Context context, @Nullable RouterSnapshot snapshot) {
+        RouterSnapshot.ClockInfo clock = snapshot == null
+                ? RouterSnapshot.ClockInfo.UNKNOWN : snapshot.clock();
+        if (!clock.valid()) return getString(R.string.network_clock_unknown);
+        if (!clock.synchronizedClock()) return getString(R.string.network_clock_unsynchronized);
+        String offset = getString(R.string.network_clock_offset,
+                Long.toString(clock.appliedMs()), Long.toString(clock.targetMs()));
+        String consensus = clock.consensus()
+                ? getString(R.string.network_clock_consensus,
+                        UiFormat.count(context, clock.consensusAgeSeconds()))
+                : getString(R.string.network_clock_consensus_unknown);
+        return getString(R.string.network_clock_synchronized) + "\n" + offset + "\n" + consensus;
     }
 
     private void setService(@NonNull TextView view, int labelRes, @Nullable Boolean running,
