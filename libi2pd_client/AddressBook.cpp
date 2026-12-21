@@ -1472,6 +1472,7 @@ namespace client
 		{
 			std::lock_guard<std::mutex> l (m_AddressBookMutex);
 			m_SearchRevision = 0;
+			m_Aliases.reset ();
 			m_AddressSources.clear ();
 			m_PendingActions.clear ();
 			m_ReviewedActions.clear ();
@@ -1658,6 +1659,82 @@ namespace client
 		if (m_Storage) m_Storage->AddAddress (address);
 	}
 
+	bool AddressBook::EnsureRevisionLocked (uint64_t revision)
+	{
+		if (revision && revision != m_SearchRevision) return false;
+		if (!m_SearchRevision)
+		{
+			m_Aliases.reset ();
+			uint64_t fresh = 0;
+			if (RAND_bytes (reinterpret_cast<unsigned char *> (&fresh), sizeof (fresh)) != 1 || !fresh) return false;
+			m_SearchRevision = fresh;
+		}
+		return true;
+	}
+
+	AddressBook::Page AddressBook::ReverseLookup (
+		std::string_view label, char source, uint64_t revision, std::string_view after)
+	{
+		if ((source != 'a' && source != 'f' && source != 'u') || label.size () != 52 || after.size () > 255
+			|| (!revision && !after.empty ())) return {};
+		const Address target (label);
+		if (!target.IsIdentHash () || target.ToBase32 () != label) return {};
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!m_Storage || !EnsureRevisionLocked (revision)) return {};
+		if (!m_Aliases)
+		{
+			// Materialize once per queried revision. Names are
+			// owned once, even with seven alternate destinations.
+			constexpr size_t maxBindings = (32 * 1024 * 1024) / 52;
+			if (m_Addresses.size () > maxBindings) return {};
+			auto next = std::make_unique<AliasIndex> ();
+			next->names.reserve (m_Addresses.size ());
+			next->bindings.reserve (m_Addresses.size ());
+			for (const auto & [name, address] : m_Addresses)
+			{
+				if (!address || !address->IsIdentHash ()) continue;
+				if (address->alternatives.size () >= maxBindings - next->bindings.size ()) return {};
+				const auto ordinal = next->names.size ();
+				next->names.emplace_back (name, m_AddressSources.contains (name));
+				next->bindings.emplace_back (address->identHash, ordinal);
+				for (const auto & alternative : address->alternatives)
+					next->bindings.emplace_back (alternative, ordinal);
+			}
+			auto & rows = next->bindings;
+			std::sort (rows.begin (), rows.end ());
+			rows.erase (std::unique (rows.begin (), rows.end ()), rows.end ());
+			m_Aliases = std::move (next);
+		}
+		const auto & names = m_Aliases->names;
+		const auto & rows = m_Aliases->bindings;
+		auto pos = std::lower_bound (rows.begin (), rows.end (), std::pair { target.identHash, size_t { 0 } });
+		auto matches = [source] (bool feed) { return source == 'a' || (source == 'f') == feed; };
+		if (!after.empty ())
+		{
+			auto name = std::lower_bound (names.begin (), names.end (), after,
+				[] (const auto & entry, auto value) { return entry.first < value; });
+			if (name == names.end () || name->first != after || !matches (name->second)) return {};
+			const auto cursor = std::pair { target.identHash, static_cast<size_t> (name - names.begin ()) };
+			pos = std::lower_bound (pos, rows.end (), cursor);
+			if (pos == rows.end () || *pos != cursor) return {};
+			++pos;
+		}
+		Page page;
+		page.revision = m_SearchRevision;
+		for (; pos != rows.end () && pos->first == target.identHash; ++pos)
+		{
+			const auto & [name, feed] = names[pos->second];
+			if (!matches (feed)) continue;
+			if (page.entries.size () == 10)
+			{
+				page.next = page.entries.back ().first.name;
+				break;
+			}
+			page.entries.emplace_back (AddressBookEntry { name, std::string (label), false }, feed);
+		}
+		return page;
+	}
+
 	AddressBook::Page AddressBook::Search (
 		std::string_view prefix, char source, uint64_t revision, std::string_view after)
 	{
@@ -1666,13 +1743,7 @@ namespace client
 		const auto key = NormalizeHostName (prefix);
 		if (!after.empty () && !after.starts_with (key)) return {};
 		std::lock_guard lock (m_AddressBookMutex);
-		if (revision && revision != m_SearchRevision) return {};
-		if (!m_SearchRevision)
-		{
-			uint64_t fresh = 0;
-			if (RAND_bytes (reinterpret_cast<unsigned char *> (&fresh), sizeof (fresh)) != 1 || !fresh) return {};
-			m_SearchRevision = fresh;
-		}
+		if (!EnsureRevisionLocked (revision)) return {};
 		Page page;
 		page.revision = m_SearchRevision;
 		auto it = after.empty () ? m_Addresses.lower_bound (key) : m_Addresses.upper_bound (after);

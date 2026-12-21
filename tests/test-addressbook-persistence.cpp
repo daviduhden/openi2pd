@@ -315,8 +315,11 @@ int main ()
 		assert (rows.size () == 2 && rows[0].destination == b32 && rows[1].destination == choice);
 		assert (book.GetDestinations ("multi.i2p", 1, 1).size () == 1);
 		assert (book.GetDestinations ("multi.i2p", 2, 1).empty ());
+		const auto aliases = book.ReverseLookup (choice, 'a', 0, {});
+		assert (aliases.entries.size () == 1 && aliases.entries.front ().first.name == "multi.i2p");
 		const auto previous = book.FindAddress ("multi.i2p");
 		assert (book.SelectPrimary ("multi.i2p", b32, choice) == Result::Ok);
+		assert (!book.ReverseLookup (choice, 'a', aliases.revision, {}).revision);
 		assert (previous && previous->ToBase32 () == b32);
 		assert (book.RemoveAlternative ("multi.i2p", b32, choice) == Result::Exists);
 		book.Stop ();
@@ -325,7 +328,12 @@ int main ()
 		i2p::client::AddressBook book;
 		book.Start ();
 		assert (book.FindAddress ("multi.i2p")->ToBase32 () == choice);
+		const auto aliases = book.ReverseLookup (b32, 'a', 0, {});
+		assert (aliases.revision && !aliases.entries.empty ());
 		assert (book.RemoveAlternative ("multi.i2p", choice, b32) == Result::Ok);
+		assert (!book.ReverseLookup (b32, 'a', aliases.revision, {}).revision);
+		for (const auto & entry : book.ReverseLookup (b32, 'a', 0, {}).entries)
+			assert (entry.first.name != "multi.i2p");
 		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 1);
 		assert (fs::exists (identityPath));
 		book.Stop ();

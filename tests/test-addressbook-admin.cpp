@@ -101,6 +101,21 @@ void TestSearchPages ()
 	auto second = book.Search ("pre", 'u', first.revision, first.next);
 	assert (second.entries.size () == 2 && second.next.empty ());
 	assert (first.next < second.entries.front ().first.name);
+	const auto label = key.GetPublic ()->GetIdentHash ().ToBase32 ();
+	auto aliases = book.ReverseLookup (label, 'a', first.revision, {});
+	assert (aliases.entries.size () == 10 && aliases.next == first.next);
+	auto tail = book.ReverseLookup (label, 'a', aliases.revision, aliases.next);
+	assert (tail.entries.size () == 2 && tail.next.empty ());
+	assert (tail.entries.front ().first.name > aliases.next);
+	assert (book.ReverseLookup (label, 'f', aliases.revision, {}).entries.empty ());
+	assert (!book.ReverseLookup (label, 'f', aliases.revision, aliases.next).revision);
+	assert (!book.ReverseLookup (label, 'a', aliases.revision, "unknown.i2p").revision);
+	assert (!book.ReverseLookup (label + ".b32.i2p", 'a', 0, {}).revision);
+	assert (book.RemoveAddress (aliases.next) == i2p::client::AddressBookMutationResult::Ok);
+	assert (!book.ReverseLookup (label, 'a', aliases.revision, aliases.next).revision);
+	auto fresh = book.ReverseLookup (label, 'u', 0, {});
+	assert (fresh.entries.size () == 10 && fresh.next != aliases.next);
+	assert (book.ReverseLookup (label, 'u', fresh.revision, fresh.next).entries.size () == 1);
 }
 
 void TestAddReplaceRemove ()
@@ -138,6 +153,8 @@ void TestAddReplaceRemove ()
 	assert (book.AddAddress ("site.i2p", Base64 (keyB), true) == Result::Ok);
 	assert (fake->saveCount == 2);
 	assert (!book.Search ("", 'a', page.revision, {}).revision);
+	assert (book.ReverseLookup (hashA.ToBase32 (), 'a', 0, {}).entries.empty ());
+	assert (book.ReverseLookup (hashB.ToBase32 (), 'a', 0, {}).entries.size () == 1);
 	assert (book.AddAddressChecked ("site.i2p", Base64 (keyA), true, page.revision)
 		== i2p::client::AddressAddResult::Unavailable);
 	assert (book.FindAddress ("site.i2p")->identHash == hashB);

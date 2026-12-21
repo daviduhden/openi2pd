@@ -384,6 +384,11 @@ namespace client
 		/// Prefix search never starts a resolver. The flag records
 		/// subscription provenance, not proof of authorship.
 		Page Search (std::string_view prefix, char source, uint64_t revision, std::string_view after);
+		/// Query a canonical bare hash in this book only. Include
+		/// inactive bindings once. Use Search's source codes and
+		/// pass the previous revision and next name to continue.
+		/// Revision zero on return rejects the cursor or the input.
+		Page ReverseLookup (std::string_view label, char source, uint64_t revision, std::string_view after);
 		std::vector<AddressBookEntry> GetEntries (size_t limit);
 		/// Absolute position zero is the sole active destination.
 		/// Entries are owned snapshots, up to eight per name.
@@ -551,6 +556,13 @@ namespace client
 		std::mutex m_AddressBookMutex;
 		AddressBookStorage::Addresses m_Addresses;
 		uint64_t m_SearchRevision = 0; // invalidated by mutations under the book lock
+		bool EnsureRevisionLocked (uint64_t revision);
+		struct AliasIndex
+		{
+			std::vector<std::pair<std::string, bool>> names;
+			std::vector<std::pair<i2p::data::IdentHash, size_t>> bindings;
+		};
+		std::unique_ptr<AliasIndex> m_Aliases;
 		std::vector<std::string> m_DeletedHosts;
 		// Origin of entries that a subscription supplied; see the file
 		// comment.

@@ -107,6 +107,13 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Address-book reverse lookup is a local-only secondary index.
+  Keep its name ordinals owned by the index and discard them
+  when establishing the next search revision. Verify cursor
+  membership for the exact hash and source before advancing.
+  Recheck both inactive destinations and subscription source
+  changes whenever an address-book mutation path changes.
+
 - SAM account reload is a local, single-flight operation. Keep
   the owner gate until the SAM thread detaches revoked sessions
   and sockets, including pending STREAM ACCEPTs. Queue success
