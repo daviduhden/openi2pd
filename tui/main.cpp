@@ -5550,7 +5550,7 @@ void App::DrawServices (int top, int height, int width)
 		for (const auto & line : WrapUtf8 (SanitizeText (item.name), width))
 			if (row < top + height) PutLine (row++, line, width);
 		PutLine (row++, item.kind + "  " + item.endpoint + "  " +
-			i2p::i18n::tr (item.running ? "running" : "stopped"), width);
+			std::string (i2p::i18n::tr (item.running ? "running" : "stopped")), width);
 		if (!m_GroupResults.empty ())
 		{
 			const auto code = m_GroupResults.at (m_GroupPosition);
@@ -5590,11 +5590,11 @@ void App::DrawServices (int top, int height, int width)
 		return;
 	}
 	const std::string hint = m_ServiceGroup.empty ()
-		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + i2p::i18n::tr ("b mark")
-		: std::to_string (m_ServiceGroup.size ()) + "  " + i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart");
+		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark"))
+		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
-		+ std::to_string (m_ServiceTotal) + "  " + i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark");
+		+ std::to_string (m_ServiceTotal) + "  " + std::string (i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark"));
 	if (!m_Connected) title += " [stale]";
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	if (m_TunnelServices.empty ())

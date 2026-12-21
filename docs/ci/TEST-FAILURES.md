@@ -2291,3 +2291,10 @@ in this test is the sealed UDP round trip. This narrows the review
 without proving which child failed. See RT-A732-01. The parent now
 reports the named probe, wait word, signal or exit code and UDP phase.
 Keep this open until the exact manual sanitizer lane is repeated.
+
+### TF-C358-01 — service shortcut translations
+
+Validation 50709797575, job 156477618775, c3583936. The catalog guard
+at tests/check-i18n.cmake line 102 rejected four direct additions of a
+translation view in DrawServices. Materialize each operand as an owning
+string and retain the whole-file guard. Pending manual CI.

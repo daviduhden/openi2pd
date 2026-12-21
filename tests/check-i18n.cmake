@@ -99,6 +99,9 @@ assert_present("${tui_text}" "i2p::i18n::tr" "TUI translation boundary")
 # tr() returns std::string_view; C++23 has no operator+(std::string,
 # string_view). Every concatenated translation must be materialised as
 # std::string first.
+if(tui_text MATCHES "[+][ \t\r\n]*i2p::i18n::tr")
+  message(FATAL_ERROR "Materialize translated views across line breaks too")
+endif()
 assert_absent("${tui_text}" "+ i2p::i18n::tr (" "TUI translation concatenation must materialise std::string")
 assert_present("${tui_client_text}" "--lang" "TUI language option")
 assert_present("${gradle_text}" "localeFilters += [\"en\", \"es\", \"ru\", \"zh-rCN\"]"
