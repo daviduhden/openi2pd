@@ -172,6 +172,43 @@ struct StreamingRegistrationTestAccess
 			return destination->m_FinalExchanges.at (29);
 		};
 		destination->m_Started = true;
+		unsigned matched = 0, canceled = 0;
+		auto probe = [&] (uint32_t id, size_t length)
+		{
+			auto state = std::make_shared<StreamingDestination::PendingProbe> (destination->GetOwner ()->GetService ());
+			state->reply.size = length;
+			state->start = std::chrono::steady_clock::now ();
+			state->timer.expires_after (60s);
+			state->handler = [&, length] (std::optional<StreamingDestination::ProbeReply> result)
+			{
+				if (!result) ++canceled;
+				else
+				{
+					assert (result->size == length);
+					++matched;
+				}
+			};
+			assert (destination->m_Probes.emplace (id, state).second);
+			return state;
+		};
+		auto emptyProbe = probe (71, 0);
+		auto fullProbe = probe (72, 32);
+		destination->MatchProbe (73, nullptr, {});
+		destination->MatchProbe (72, nullptr, {});
+		assert (!matched && !canceled);
+		destination->MatchProbe (72, nullptr, fullProbe->reply.echo);
+		destination->MatchProbe (72, nullptr, fullProbe->reply.echo);
+		destination->MatchProbe (71, nullptr, {});
+		assert (matched == 2 && !canceled);
+		auto replacement = probe (71, 0);
+		destination->FinishProbe (71, emptyProbe->token, false);
+		assert (!canceled);
+		destination->CancelProbe (replacement->token);
+		assert (canceled == 1);
+		probe (74, 0)->timer.expires_after (0s);
+		destination->MatchProbe (74, nullptr, {});
+		assert (canceled == 2);
+		probe (75, 0);
 		auto first = retain ();
 		assert (first->retries == 3 && first->peerFinal == 9);
 		destination->TickFinal (first, first->deadline - 10s);
@@ -224,6 +261,7 @@ struct StreamingRegistrationTestAccess
 		assert (destination->ExpiredCloses () == 1);
 		auto stopped = retain ();
 		destination->StopForTesting ();
+		assert (canceled == 3 && destination->m_Probes.empty ());
 		destination->TickFinal (stopped, stopped->deadline);
 		assert (destination->m_FinalExchanges.empty () && destination->ExpiredCloses () == 1);
 	}

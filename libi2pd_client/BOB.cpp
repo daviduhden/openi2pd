@@ -21,6 +21,7 @@
 #include "Config.h"
 #include "util.h"
 #include "BOB.h"
+#include "Random.h"
 
 #ifndef _WIN32
 #include <sys/socket.h>
@@ -1136,92 +1137,67 @@ namespace client
 				SendReplyError ("No local destination");
 				return;
 			}
-			if (addr->IsIdentHash ())
+			auto streaming = localDestination->GetStreamingDestination ();
+			if (!streaming)
 			{
-				// we might have leaseset already
-				auto leaseSet = localDestination->FindLeaseSet (addr->identHash);
-				if (leaseSet)
-				{
-					boost::asio::post (localDestination->GetService (),
-						[weak = std::weak_ptr<BOBCommandSession> (shared_from_this ()), leaseSet]
-						{
-							if (auto session = weak.lock ()) session->SendPing (leaseSet);
-						});
-					return;
-				}
+				SendReplyError ("No streaming destination");
+				return;
 			}
-			// request LeaseSet
-			// Keep the pending request from retaining its owning destination
-			// through this command session.
-			std::weak_ptr<BOBCommandSession> weak = shared_from_this ();
-			auto requestCallback = [weak] (std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
+			// The command executor retains the session until its
+			// deadline. Lookup and probe keep only weak authority.
+			using Timer = boost::asio::steady_timer;
+			auto timer = std::make_shared<Timer> (m_Owner.GetService ());
+			const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (BOB_PING_TIMEOUT);
+			timer->expires_at (deadline);
+			timer->async_wait ([self = shared_from_this (), timer] (const boost::system::error_code & ec)
 			{
-				if (auto session = weak.lock ()) session->SendPing (std::move (leaseSet));
+				if (!ec && self->m_IsOpen && timer->expiry () <= std::chrono::steady_clock::now ())
+					self->SendReplyError ("timeout");
+			});
+			using Destination = i2p::stream::StreamingDestination;
+			std::weak_ptr<Destination> weakStreaming = streaming;
+			std::weak_ptr<BOBCommandSession> weakSession = shared_from_this ();
+			auto complete = [weakSession, weakTimer = std::weak_ptr<Timer> (timer), deadline,
+				executor = timer->get_executor ()]
+				(std::optional<Destination::ProbeReply> result)
+			{
+				if (!weakTimer.expired ())
+					boost::asio::post (executor, [weakSession, weakTimer, result, deadline]
+					{
+						auto session = weakSession.lock ();
+						auto alarm = weakTimer.lock ();
+						if (!session || !session->m_IsOpen || !alarm || std::chrono::steady_clock::now () >= deadline
+							|| !alarm->cancel ()) return;
+						if (!result) session->SendReplyError ("ping failed");
+						else session->SendReplyOK ({ "pong: time=", std::to_string (result->elapsed.count ()), " ms" });
+					});
+			};
+			auto requestCallback = [weakStreaming, deadline, complete] (std::shared_ptr<const i2p::data::LeaseSet> ls)
+			{
+				auto destination = weakStreaming.lock ();
+				const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (
+					deadline - std::chrono::steady_clock::now ());
+				if (remaining.count () <= 0) return;
+				try
+				{
+					std::array<uint8_t, 16> challenge {};
+					i2p::crypto::FillRandomBytes (challenge);
+					if (destination && ls && destination->Probe (ls, challenge, remaining, complete)) return;
+				}
+				catch (...) { /* Refuse without exposing diagnostic data. */ }
+				complete (std::nullopt);
 			};
 			if (addr->IsIdentHash ())
-				localDestination->RequestDestination (addr->identHash, requestCallback);
+			{
+				if (auto lease = localDestination->FindLeaseSet (addr->identHash))
+					boost::asio::post (localDestination->GetService (), [requestCallback, lease] { requestCallback (lease); });
+				else localDestination->RequestDestination (addr->identHash, requestCallback);
+			}
 			else
 				localDestination->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, requestCallback);
 		}
 		else
 			SendReplyError ("empty ping address");
-	}
-
-	void BOBCommandSession::SendPing (std::shared_ptr<const i2p::data::LeaseSet> ls)
-	{
-		if (!ls)
-		{
-			SendReplyError ("LeaseSet Not found");
-			return;
-		}
-		auto localDestination = (m_CurrentDestination && m_CurrentDestination->IsRunning ())
-			? m_CurrentDestination->GetLocalDestination ()
-			: i2p::client::context.GetSharedLocalDestination ();
-		if (!localDestination)
-		{
-			SendReplyError ("No local destination");
-			return;
-		}
-		auto streamingDestination = localDestination->GetStreamingDestination ();
-		if (!streamingDestination)
-		{
-			SendReplyError ("No streaming destination");
-			return;
-		}
-		auto timer = std::make_shared<boost::asio::steady_timer> (localDestination->GetService ());
-		timer->expires_after (std::chrono::milliseconds (BOB_PING_TIMEOUT));
-		std::weak_ptr<i2p::stream::StreamingDestination> weakStreaming = streamingDestination;
-		std::weak_ptr<BOBCommandSession> weakSession = shared_from_this ();
-		timer->async_wait (
-			[weakStreaming, weakSession] (const boost::system::error_code & ecode)
-			{
-				if (ecode != boost::asio::error::operation_aborted)
-				{
-					LogPrint (eLogDebug, "BOB: Pong not received after ", BOB_PING_TIMEOUT, " millliseconds");
-					if (auto streaming = weakStreaming.lock ()) streaming->ResetPongHandler ();
-					if (auto session = weakSession.lock ()) session->SendReplyError ("timeout");
-				}
-			});
-		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		streamingDestination->SetPongHandler (
-			[weakStreaming, weakSession, timer, ts] (const i2p::data::IdentHash * from)
-			{
-				auto streaming = weakStreaming.lock ();
-				if (!streaming) return;
-				int t = static_cast<int> (i2p::util::GetMillisecondsSinceEpoch () - ts);
-				if (t < 0) t = 0;
-				streaming->ResetPongHandler ();
-				timer->cancel ();
-				if (auto session = weakSession.lock ())
-				{
-					if (from)
-						session->SendReplyOK (
-							{ "pong ", "from ", from->ToBase32 (), ".b32.i2p: time=", std::to_string (t), " ms" });
-					else
-						session->SendReplyOK ({ "pong: time=", std::to_string (t), " ms" });
-				}
-			});
-		streamingDestination->SendPing (ls);
 	}
 
 	void BOBCommandSession::ClearCommandHandler (const char *, size_t)

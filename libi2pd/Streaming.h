@@ -426,7 +426,7 @@ namespace stream
 		void AsyncSend (const uint8_t * buf, size_t len, SendHandler && handler);
 		void AsyncSend (std::span<const uint8_t> buf, SendHandler && handler);
 		void Send (std::shared_ptr<i2p::stream::SendBuffer> && buf);
-		void SendPing ();
+		bool SendPing (std::span<const uint8_t> echo = {});
 		// Resume a send after an asynchronous LeaseSet lookup completed.
 		void ResumeSend () { SendBuffer (); }
 
@@ -623,6 +623,24 @@ namespace stream
 	public:
 		typedef std::function<void (std::shared_ptr<Stream>)> Acceptor;
 		typedef std::function<void (const i2p::data::IdentHash *)> PongHandler;
+		struct ProbeReply
+		{
+			std::array<uint8_t, 32> echo {};
+			size_t size = 0;
+			std::chrono::milliseconds elapsed {};
+		};
+		using ProbeHandler = std::function<void (std::optional<ProbeReply>)>;
+
+		/// Destination executor only. Copy up to 32 diagnostic bytes.
+		/// On admission return a cancellation capability. Complete
+		/// once with an unauthenticated echo or null on timeout,
+		/// cancellation or stop. Refusal has no callback.
+		struct ProbeToken {};
+		using ProbeHandle = std::shared_ptr<const ProbeToken>;
+		ProbeHandle Probe (std::shared_ptr<const i2p::data::LeaseSet> remote,
+			std::span<const uint8_t> echo, std::chrono::milliseconds timeout, ProbeHandler handler);
+		/// Retire only the matching admission on this executor.
+		void CancelProbe (const ProbeHandle & handle);
 		// Access-filter seam: consulted for a first SYN before the stream is
 		// created, so a denied peer never receives a SYNACK and never reaches
 		// an acceptor. `toPort` is the local streaming port.
@@ -833,6 +851,19 @@ namespace stream
 		std::unordered_map<uint32_t, std::shared_ptr<Stream>> m_IncomingStreams; // receiveStreamID->stream
 		std::shared_ptr<Stream> m_LastStream;
 		std::unordered_map<uint32_t, std::shared_ptr<FinalExchange>> m_FinalExchanges;
+		struct PendingProbe
+		{
+			explicit PendingProbe (boost::asio::io_context & service) : timer (service) {}
+			ProbeHandle token = std::make_shared<ProbeToken> ();
+			boost::asio::steady_timer timer;
+			std::chrono::steady_clock::time_point start;
+			ProbeReply reply;
+			i2p::data::IdentHash peer;
+			ProbeHandler handler;
+		};
+		std::unordered_map<uint32_t, std::shared_ptr<PendingProbe>> m_Probes;
+		void MatchProbe (uint32_t id, const i2p::data::IdentHash * peer, std::span<const uint8_t> echo);
+		void FinishProbe (uint32_t id, const ProbeHandle & token, bool matched);
 		std::atomic<size_t> m_ExpiredCloses { 0 };
 		uint16_t m_LastFromPort = 0, m_LastToPort = 0;
 		// Guards the acceptor registrations, the pong handler and the pending

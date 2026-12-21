@@ -1742,7 +1742,7 @@ namespace stream
 		LogPrint (eLogDebug, "Streaming: Quick Ack sent. ", (int)numNacks, " NACKs");
 	}
 
-	void Stream::SendPing ()
+	bool Stream::SendPing (std::span<const uint8_t> echo)
 	{
 		Packet p;
 		uint8_t * packet = p.GetBuffer ();
@@ -1761,11 +1761,14 @@ namespace stream
 		size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
 		uint8_t * optionsSize = packet + size; // set options size later
 		size += 2; // options size
-		if (!PayloadRoom (size, identityLen, isOfflineSignature ? keys.GetOfflineSignature ().size () : 0,
-				m_DontSign ? 0 : keys.GetSignatureLen ())
+		const auto room = PayloadRoom (size, identityLen, isOfflineSignature ? keys.GetOfflineSignature ().size () : 0,
+				m_DontSign ? 0 : keys.GetSignatureLen ());
+		if (!room || echo.size () > *room || echo.size () > 32
 			|| m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen) != identityLen)
-			return;
+			return false;
 		size += identityLen; // from
+		uint8_t * signature = nullptr;
+		size_t signatureLen = 0;
 		if (m_DontSign)
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
 		else
@@ -1777,18 +1780,19 @@ namespace stream
 				memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 				size += offlineSignature.size (); // offline signature
 			}
-			size_t signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
-			uint8_t * signature = packet + size; // set it later
+			signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
+			signature = packet + size; // set it later
 			memset (signature, 0, signatureLen); // zeroes for now
 			size += signatureLen; // signature
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
-			if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
-					{ packet, size }, { signature, signatureLen }))
-				return;
 		}
+		if (!echo.empty ()) memcpy (packet + size, echo.data (), echo.size ());
+		size += echo.size ();
+		if (signature && !keys.SignVerified ({ packet, size }, { signature, signatureLen })) return false;
 		p.len = size;
 		SendPackets ({ &p });
 		LogPrint (eLogDebug, "Streaming: Ping of ", p.len, " bytes sent");
+		return true;
 	}
 
 	void Stream::Close ()
@@ -3240,6 +3244,11 @@ namespace stream
 		m_Started.store (false);
 		ResetAcceptor ();
 		ResetPongHandler ();
+		while (!m_Probes.empty ())
+		{
+			const auto & item = *m_Probes.begin ();
+			FinishProbe (item.first, item.second->token, false);
+		}
 		m_PendingIncomingTimer.cancel ();
 		m_ConnectionCleanupTimer.cancel ();
 		ClearRecentlyClosed ();
@@ -3377,8 +3386,20 @@ namespace stream
 		{
 			if (packet->IsEcho ())
 			{
-				// pong
-				LogPrint (eLogInfo, "Streaming: Pong received rSID=", packet->GetReceiveStreamID ());
+				const auto id = packet->GetReceiveStreamID ();
+				if (m_Probes.contains (id))
+				{
+					if (m_LastFromPort != 0 || m_LastToPort != m_LocalPort)
+					{
+						DeletePacket (pending.release ());
+						return;
+					}
+					const auto * data = packet->GetPayload ();
+					MatchProbe (id, packet->from ? packet->from->GetDestinationPtr () : nullptr,
+						{ data, static_cast<size_t> (packet->buf + packet->len - data) });
+					DeletePacket (pending.release ());
+					return;
+				}
 				std::shared_ptr<const PongHandler> pongHandler;
 				{
 					std::lock_guard<std::mutex> l (m_AcceptorMutex);
@@ -3528,6 +3549,80 @@ namespace stream
 		auto s = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, port);
 		RegisterStream (s, std::nullopt);
 		return s;
+	}
+
+	StreamingDestination::ProbeHandle StreamingDestination::Probe (
+		std::shared_ptr<const i2p::data::LeaseSet> remote, std::span<const uint8_t> echo,
+		std::chrono::milliseconds timeout, ProbeHandler handler)
+	{
+		if (!m_Started.load () || !remote || !remote->GetIdentity () || !handler || echo.size () > 32
+			|| timeout.count () <= 0 || timeout > std::chrono::minutes (1) || m_Probes.size () >= 64)
+			return {};
+		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this (), remote, 0);
+		const auto id = stream->GetRecvStreamID ();
+		if (!id || m_Probes.contains (id)) return {};
+		auto state = std::make_shared<PendingProbe> (m_Owner->GetService ());
+		state->handler = std::move (handler);
+		state->peer = remote->GetIdentHash ();
+		state->reply.size = echo.size ();
+		std::copy (echo.begin (), echo.end (), state->reply.echo.begin ());
+		state->start = std::chrono::steady_clock::now ();
+		state->timer.expires_at (state->start + timeout);
+		m_Probes.emplace (id, state);
+		try
+		{
+			state->timer.async_wait ([weak = weak_from_this (), id, token = state->token]
+				(const boost::system::error_code & ec)
+			{
+				if (!ec)
+					if (auto owner = weak.lock ()) owner->FinishProbe (id, token, false);
+			});
+			if (stream->SendPing (echo)) return state->token;
+		}
+		catch (...)
+		{
+			m_Probes.erase (id);
+			throw;
+		}
+		m_Probes.erase (id);
+		return {};
+	}
+
+	void StreamingDestination::CancelProbe (const ProbeHandle & handle)
+	{
+		for (const auto & [id, state] : m_Probes)
+			if (state->token == handle)
+			{
+				FinishProbe (id, handle, false);
+				return;
+			}
+	}
+
+	void StreamingDestination::MatchProbe (uint32_t id, const i2p::data::IdentHash * peer,
+		std::span<const uint8_t> echo)
+	{
+		auto it = m_Probes.find (id);
+		if (it == m_Probes.end ()) return;
+		auto state = it->second;
+		if ((peer && *peer != state->peer) || echo.size () != state->reply.size
+			|| !std::equal (echo.begin (), echo.end (), state->reply.echo.begin ())) return;
+		FinishProbe (id, state->token, true);
+	}
+
+	void StreamingDestination::FinishProbe (uint32_t id, const ProbeHandle & token, bool matched)
+	{
+		auto it = m_Probes.find (id);
+		if (it == m_Probes.end () || it->second->token != token) return;
+		auto state = std::move (it->second);
+		m_Probes.erase (it);
+		const auto now = std::chrono::steady_clock::now ();
+		state->reply.elapsed = std::chrono::duration_cast<std::chrono::milliseconds> (now - state->start);
+		try
+		{
+			if (matched && m_Started.load () && now < state->timer.expiry ()) state->handler (state->reply);
+			else state->handler (std::nullopt);
+		}
+		catch (...) { LogPrint (eLogError, "Streaming: Probe callback failed"); }
 	}
 
 	void StreamingDestination::SendPing (

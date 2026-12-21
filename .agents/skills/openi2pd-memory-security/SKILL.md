@@ -1164,3 +1164,8 @@ For deadline fault fixtures, check the finite expiry against the same
 clock input used by production selection and against the disabled-deadline
 sentinel. A rearm-failure test must witness which callbacks were selected
 before asserting that the remaining callbacks received a failure.
+
+- A Streaming echo is unauthenticated. Match its bounded data, ports,
+  optional ratchet identity and random ID. Retire only the exact
+  admission on timer expiry, and retain a BOB command on its own
+  executor while a weak lookup and echo share the command deadline.
