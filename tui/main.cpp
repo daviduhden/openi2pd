@@ -8035,7 +8035,7 @@ void App::HandleKey (int key)
 			if (!Request ("TUNNEL-OFFLINE " + item->ticket, reply)) return;
 			const auto state = MapValue (ParseFieldMap (reply), "offline");
 			auto warning = OfflineWarning (state);
-			if (state == "valid") SetStatus ("Offline signature valid");
+			if (state == "valid") SetStatus ("Offline signature valid", false);
 			else if (!warning.empty ()) SetStatus (warning, true);
 			else SetStatus ("Profile unavailable or invalid", true);
 			return;

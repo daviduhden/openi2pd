@@ -2803,3 +2803,12 @@ Windows MSYS2 Clang64 50806559514/156796093726 at
 with -Wunused-private-field. Match declaration, transfer and close to
 the Linux/OpenBSD direct open guard. Retain the independent worker
 handle. Require strict Windows and POSIX builds for validation.
+
+## CE-1937-01 — Missing terminal status severity
+
+At `193727aec74545662d3f61cc184ffb2317bab8e0`, Linux run 50812512245
+(jobs 156813971137 and 156813971356, GCC 13 and Clang 17) and Debian
+50812541493/156814078528 stopped at tui/main.cpp:8018. Both overloads
+require a severity. The valid offline signature branch omitted it.
+Use false on success and reject one-argument literal calls in the
+i18n contract. Downstream tests did not execute in those jobs.

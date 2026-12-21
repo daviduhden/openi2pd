@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Both SetStatus overloads require an explicit error flag. Check
+positive results alongside rejection messages when adding new
+translated statuses. The catalog scan alone cannot verify arity.
+
 - Bare torrent hashes require the untrimmed ASCII grammar in
   IsBareInfoHash. Confirm the whole hash and discovery notice
   under the same tunnel and check the final terminal dimensions
