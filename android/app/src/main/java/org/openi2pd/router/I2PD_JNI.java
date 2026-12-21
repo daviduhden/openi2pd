@@ -458,4 +458,7 @@ public final class I2PD_JNI {
      * Raw bounded torrent metadata from a user-selected SAF document.
      */
     static native String importTorrent(int tunnel, byte[] metadata);
+
+    /** Broker only. Signed payload size, negative for private, zero on failure. */
+    static native long previewInbox(byte[] metadata);
 }

@@ -2070,6 +2070,25 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importTorrent (
 		"I2PDTUI/1 ERR 6 14\ncontrol failed");
 }
 
+// The broker parses bytes without attaching the torrent to any
+// service, creating files, or publishing identities.
+JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv * env, jclass, jbyteArray metadata)
+{
+	return JniScalarCall<jlong> (env, [&] () -> jlong
+	{
+		if (!metadata || !i2p::android::HasProcessRole (i2p::android::ProcessRole::StorageBroker)) return 0;
+		const auto size = env->GetArrayLength (metadata);
+		if (size <= 0 || size > 8 * 1024 * 1024) return 0;
+		std::string content (static_cast<size_t> (size), '\0');
+		env->GetByteArrayRegion (metadata, 0, size, reinterpret_cast<jbyte *> (content.data ()));
+		if (env->ExceptionCheck ()) return 0;
+		i2p::torrents::Torrent torrent { std::string_view (content) };
+		if (!torrent.IsValid () || torrent.GetError () || !torrent.HasPeerID ()) return 0;
+		const auto length = static_cast<jlong> (torrent.GetLength ());
+		return torrent.IsPrivate () ? -length : length;
+	}, 0);
+}
+
 JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv * env, jclass)
 {
 	return JniScalarCall<jboolean> (

@@ -18,7 +18,7 @@ enum RouterControlOp {
     UNBLOCK(24, 1), REMOVE(25, 1), ADD(26, 2, 1), SUBSCRIPTIONS(27, 0),
     SUBSCRIBE(28, 1, 1), TORRENT(30, 1), CREATE(31, 1, 3),
     CANCEL_CREATE(32, 0), EXPORT(33, 2), IMPORT(34, 1), TREE(35, 3),
-    DETACH(36, 2), STORAGE(37, 2);
+    DETACH(36, 2), STORAGE(37, 2), INBOX(38, 2);
 
     static final int VERSION = 1;
     static final int SNAPSHOT = 1, LOGS = 2, TEXT = 3, FAILURE = 4;
@@ -45,7 +45,7 @@ enum RouterControlOp {
             if (op.code != code) continue;
             if (args == null || (flags & ~op.mask) != 0
                     || (op == CREATE ? args.length < 1 || args.length > 33 : args.length != op.count)
-                    || (op != CREATE && op != IMPORT && op != SHARE && op != TUNNEL_ADMIN && number != 0))
+                    || (op != CREATE && op != IMPORT && op != INBOX && op != SHARE && op != TUNNEL_ADMIN && number != 0))
                 return null;
             int remaining = 30 * 1024;
             for (String arg : args) {
@@ -53,6 +53,9 @@ enum RouterControlOp {
                         || (remaining -= arg.length()) < 0)
                     return null;
             }
+            if (op == INBOX && (number < 0 || !args[0].matches("[0-9a-f]{32}")
+                    || !(args[1].equals("close") || args[1].matches("[0-7]")
+                            || args[1].matches("content://[^\\p{Cc}\\p{Cf} ]+")))) return null;
             if (op == LEASE_IMPORT && (!args[0].startsWith("content://")
                     || args[0].length() <= 10 || args[0].matches("(?s).*[\\p{Cc}\\p{Cf}].*")))
                 return null;
@@ -113,7 +116,7 @@ enum RouterControlOp {
     long deadlineMillis() {
         return switch (this) {
             case CREATE -> 31 * 60_000L;
-            case IMPORT, EXPORT, TREE, DETACH, STORAGE -> 120_000L;
+            case IMPORT, EXPORT, TREE, DETACH, STORAGE, INBOX -> 120_000L;
             default -> 30_000L;
         };
     }

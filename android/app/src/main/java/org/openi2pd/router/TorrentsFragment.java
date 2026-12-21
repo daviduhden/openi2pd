@@ -83,6 +83,23 @@ public final class TorrentsFragment extends Fragment {
         R.string.torrent_sort_peers, R.string.torrent_sort_size, R.string.torrent_sort_ratio
     };
     private int importTunnel;
+    private record InboxSelection(UiDialogEpoch.Token view, int tunnel, String name, String id) {}
+    private InboxSelection inbox;
+    private MaterialButton inboxStop;
+    private boolean scanning;
+    private final ActivityResultLauncher<Intent> inboxTree =
+            registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
+                var selected = inbox;
+                if (!currentInbox(selected)) return;
+                Intent data = result.getData();
+                if (result.getResultCode() != android.app.Activity.RESULT_OK || data == null || data.getData() == null
+                        || (data.getFlags() & Intent.FLAG_GRANT_READ_URI_PERMISSION) == 0
+                        || !android.provider.DocumentsContract.isTreeUri(data.getData())) {
+                    closeInbox();
+                    return;
+                }
+                readInbox(selected, data.getData().toString(), new java.util.ArrayList<>());
+            });
     private String storageTunnel = "", storageHash = "", currentTunnelName = "";
     private final ActivityResultLauncher<android.net.Uri> selectPayloadTree =
             registerForActivityResult(new ActivityResultContracts.OpenDocumentTree(), uri -> {
@@ -192,6 +209,25 @@ public final class TorrentsFragment extends Fragment {
             openTorrent.launch(
                     new String[] {"application/x-bittorrent", "application/octet-stream"});
         });
+        button(content, R.string.torrent_inbox_scan, ignored -> {
+            if (!ready()) return;
+            if (currentTunnelName.isEmpty()) {
+                discover();
+                return;
+            }
+            closeInbox();
+            inbox = new InboxSelection(dialogs.token(), tunnel, currentTunnelName,
+                    java.util.UUID.randomUUID().toString().replace("-", ""));
+            try {
+                inboxTree.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
+                        .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
+            } catch (RuntimeException unavailable) {
+                closeInbox();
+                status.setText(R.string.torrent_import_failed);
+            }
+        });
+        inboxStop = button(content, R.string.torrent_inbox_stop, ignored -> closeInbox());
+        inboxStop.setVisibility(View.GONE);
         button(content, R.string.torrent_dht,
                 ignored -> request("TORRENT-DHT " + tunnel, this::showFields));
         button(content, R.string.torrent_create, ignored -> {
@@ -317,6 +353,8 @@ public final class TorrentsFragment extends Fragment {
     @Override
     public void onDestroyView() {
         dialogs.retireView();
+        closeInbox();
+        inboxStop = null;
         marked.clear();
         listFilter = "";
         listRevision = 0;
@@ -556,6 +594,7 @@ public final class TorrentsFragment extends Fragment {
 
     private void selectSession(int index) {
         if (index != tunnel) {
+            closeInbox();
             marked.clear();
             listRevision = listCursor = 0;
             listFilter = "";
@@ -609,6 +648,88 @@ public final class TorrentsFragment extends Fragment {
     private String pageTitle(TorrentControl.Page page) {
         return getString(R.string.torrent_page_range, page.count() == 0 ? 0 : page.offset() + 1,
                 page.offset() + page.count(), page.total());
+    }
+
+    private boolean currentInbox(InboxSelection selected) {
+        return selected != null && selected == inbox && selected.tunnel() == tunnel
+                && selected.name().equals(currentTunnelName) && dialogs.isCurrent(selected.view())
+                && status != null && isAdded();
+    }
+
+    private void closeInbox() {
+        var selected = inbox;
+        inbox = null;
+        if (selected == null) return;
+        if (scanning) busy = false;
+        scanning = false;
+        inboxStop.setVisibility(View.GONE);
+        status.setText("");
+        model.torrentInbox(selected.tunnel(), selected.id(), "close", ignored -> {});
+    }
+
+    private void readInbox(InboxSelection selected, String action, java.util.ArrayList<String> labels) {
+        if (!currentInbox(selected) || !ready()) return;
+        scanning = busy = true;
+        status.setText(R.string.torrent_loading);
+        inboxStop.setVisibility(View.VISIBLE);
+        model.torrentInbox(tunnel, selected.id(), action, response -> {
+            if (!currentInbox(selected)) return;
+            scanning = busy = false;
+            status.setText("");
+            try {
+                if (action.startsWith("content://")) {
+                    String[] entries = response.split("\n", -1);
+                    if (entries.length > 9 || !entries[0].equals("ready")) throw new IllegalArgumentException();
+                    for (int i = 1; i < entries.length; ++i) {
+                        var item = TorrentDocumentReader.preview(entries[i]);
+                        String scope = getString(item.payload() < 0 ? R.string.torrent_private_summary_yes
+                                                                   : R.string.torrent_private_summary_no);
+                        labels.add(item.label() + "\n" + scope + " · "
+                                + UiFormat.bytes(requireContext(), Math.abs(item.payload())));
+                    }
+                } else {
+                    TorrentControl.fields(response);
+                    labels.set(Integer.parseInt(action), "");
+                }
+                showInbox(selected, labels);
+            } catch (IllegalArgumentException failure) {
+                closeInbox();
+                status.setText(R.string.torrent_import_failed);
+            }
+        });
+    }
+
+    private void showInbox(InboxSelection selected, java.util.ArrayList<String> labels) {
+        if (!currentInbox(selected)) return;
+        var choices = new java.util.ArrayList<String>();
+        var indices = new java.util.ArrayList<Integer>();
+        for (int i = 0; i < labels.size(); ++i) {
+            if (labels.get(i).isEmpty()) continue;
+            choices.add(labels.get(i));
+            indices.add(i);
+        }
+        if (choices.isEmpty()) {
+            closeInbox();
+            if (labels.isEmpty()) status.setText(R.string.torrent_inbox_empty);
+            else refresh();
+            return;
+        }
+        dialogBuilder().setTitle(R.string.torrent_inbox_review)
+                .setItems(choices.toArray(new String[0]), (dialog, choice) -> {
+                    if (!currentInbox(selected)) return;
+                    dialogBuilder().setTitle(R.string.torrent_import)
+                            .setMessage(choices.get(choice))
+                            .setPositiveButton(R.string.torrent_import, (window, button) ->
+                                    readInbox(selected, Integer.toString(indices.get(choice)), labels))
+                            .setNegativeButton(R.string.action_cancel, (window, button) -> showInbox(selected, labels))
+                            .setOnCancelListener(window -> {
+                                if (currentInbox(selected)) closeInbox();
+                            }).show();
+                })
+                .setNegativeButton(R.string.torrent_inbox_stop, (window, button) -> closeInbox())
+                .setOnCancelListener(window -> {
+                    if (currentInbox(selected)) closeInbox();
+                }).show();
     }
 
     private void showCatalog(TorrentControl.Catalog catalog) {

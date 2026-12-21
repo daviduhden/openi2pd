@@ -1,6 +1,6 @@
 // See the LICENSE file at the top of the project tree for copyright and
 // license details. openi2pd: bounded, app-private SAF payload
-// capabilities (protocol v3).
+// capabilities (protocol v4).
 //
 // Authorization model
 // -------------------
@@ -36,7 +36,7 @@ package org.openi2pd.router;
 import org.openi2pd.router.ITorrentSafControl;
 
 interface ITorrentSafStorage {
-    const int API_VERSION = 3;
+    const int API_VERSION = 4;
 
     // Returns the stable, CSPRNG-generated broker process identity.
     long handshake();
@@ -138,4 +138,17 @@ interface ITorrentSafStorage {
     // Authenticates the calling process synchronously, then issues its
     // asynchronous control capability for this broker generation.
     ITorrentSafControl openControl(long generation);
+
+    // One temporary read-only tree scan. Returns a token followed by
+    // at most eight size, privacy and display-name rows. No URI,
+    // digest or descriptor leaves the broker. Null indicates failure.
+    String[] scanInbox(String tree, long operation);
+
+    // Offset zero consumes one approval and rechecks the document.
+    // Later reads are contiguous 16 KiB slices of that exact snapshot.
+    // The final slice may be shorter. Null indicates failure.
+    byte[] readInbox(long token, int index, int offset, long operation);
+
+    // Revoke only the caller's current inbox. No provider IO.
+    void closeInbox(long token);
 }

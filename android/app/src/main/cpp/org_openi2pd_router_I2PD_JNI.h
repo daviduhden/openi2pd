@@ -122,6 +122,7 @@ extern "C"
 		JNIEnv *, jclass, jbyteArray, jobjectArray, jlongArray, jint, jbyteArray, jobjectArray, jboolean);
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importTorrent (JNIEnv *, jclass, jint, jbyteArray);
+	JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv *, jclass, jbyteArray);
 
 #ifdef __cplusplus
 }

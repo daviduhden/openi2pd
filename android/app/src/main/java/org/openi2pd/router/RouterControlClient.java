@@ -382,6 +382,10 @@ final class RouterControlClient {
                 0, 0, request);
     }
 
+    void torrentInbox(int tunnel, String selection, String action, Consumer<String> result) {
+        send(RouterControlOp.INBOX, result, "", tunnel, 0, selection, action);
+    }
+
     void importTorrent(int tunnel, Uri document, Consumer<String> result) {
         send(RouterControlOp.IMPORT, result, RouterControlOp.STOPPED,
                 tunnel, 0, document == null ? null : document.toString());

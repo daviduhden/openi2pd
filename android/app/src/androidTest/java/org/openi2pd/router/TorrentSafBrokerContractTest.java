@@ -226,6 +226,10 @@ public final class TorrentSafBrokerContractTest {
         assertEquals(0L, broker.prepareExport(NO_GRANT, 8 * 1024 * 1024 + 1, next()));
         assertEquals(0L,
                 broker.authorizeTree("content://org.openi2pd.router.test.saf/tree/null", next()));
+        assertNull(broker.scanInbox(NO_GRANT, next()));
+        assertNull(broker.readInbox(UNKNOWN, 0, 0, next()));
+        assertNull(broker.readInbox(UNKNOWN, 8, 0, next()));
+        broker.closeInbox(UNKNOWN);
         assertFalse(broker.finishExport(UNKNOWN, true, next()));
         assertFalse(broker.finishExport(UNKNOWN, false, next()));
         assertNull(broker.read(UNKNOWN, 0, 16, next()));

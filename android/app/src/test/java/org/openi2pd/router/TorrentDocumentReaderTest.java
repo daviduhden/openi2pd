@@ -26,6 +26,42 @@ import org.junit.Test;
 
 public class TorrentDocumentReaderTest {
     @Test
+    public void inboxNeverImportsAChangedDocumentAndChargesDuplicates() throws Exception {
+        var budget = new TorrentDocumentReader.ScanBudget();
+        byte[] data = {7, 8, 9};
+        var digest = budget.charge(data);
+        assertTrue(TorrentDocumentReader.ScanBudget.same(digest, data));
+        assertTrue(budget.charge(data) == null);
+        assertEquals(TorrentControl.MAX_IMPORT_BYTES - 6, budget.remaining());
+        data[1] = 9;
+        assertFalse(TorrentDocumentReader.ScanBudget.same(digest, data));
+        budget.charge(new byte[budget.remaining()]);
+        assertEquals(0, budget.remaining());
+        assertThrows(IllegalArgumentException.class, () -> budget.charge(data));
+    }
+
+    @Test
+    public void inboxPreviewRefusesProviderPathsAndControlCharacters() {
+        var row = TorrentDocumentReader.preview("128 -4096 example name.torrent");
+        assertEquals(-4096L, row.payload());
+        assertEquals("example name.torrent", row.label());
+        for (String invalid : new String[] {"1 2 ../file.torrent", "1 2 \u202eabc.torrent",
+                "4 0 test.torrent", "8388609 9 test.torrent", "1 2 name?key=abc.torrent",
+                "1 2 content://p.torrent", "1 2 name.torrent\n", "1 2 .torrent"})
+            assertThrows(IllegalArgumentException.class, () -> TorrentDocumentReader.preview(invalid));
+    }
+
+    @Test
+    public void inboxControlRejectsStaleShapes() {
+        int code = RouterControlOp.INBOX.code;
+        String ticket = "a".repeat(32);
+        for (String action : new String[] {"0", "7", "close", "content://provider/tree/test"})
+            assertEquals(RouterControlOp.INBOX, RouterControlOp.decode(code, 1, 0, new String[] {ticket, action}));
+        for (String action : new String[] {"8", "00", "-1", "file:///test", "content://bad\nrequest"})
+            assertTrue(RouterControlOp.decode(code, 1, 0, new String[] {ticket, action}) == null);
+        assertTrue(RouterControlOp.decode(code, 1, 0, new String[] {"", "0"}) == null);
+    }
+    @Test
     public void acceptsBinaryMetadataAtTheExactLimit() throws Exception {
         byte[] content = {0, -1, 'd', 'e'};
         assertArrayEquals(content,

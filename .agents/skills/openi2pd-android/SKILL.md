@@ -699,7 +699,14 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   pure `BootUpReceiver.mayResume(action, autostartEnabled, runIntentRequested)`
   seam; `BootResumePolicyTest` (JVM) pins the matrix and
   `RouterServiceLifecycleTest` adds a device-side negative broadcast case.
-- SAF AIDL v3: `handshake` generation and caller-bound `openControl`
+- SAF AIDL v4 appends `scanInbox`, `readInbox` and `closeInbox`.
+  Preserve the selected tree as temporary read-only authority. Audit
+  scan cancellation separately from revocation after a preview. Neither
+  a stale session nor a new broker can resume an earlier token. Require
+  the storage role for native metainfo preview and keep admission to
+  `importTorrent` on the router side after complete chunk assembly.
+  Exercise changed same-length documents and closures during a scan.
+- Keep the SAF `handshake` generation and caller-bound `openControl`
   endpoint, one-shot owner-bound `prepareExport` →
   `openExport(token)`, `retire(generation)`, `(uid,pid)` ownership on every
   handle/root/operation/token, owner-scoped cancel/close/revoke, typed admission

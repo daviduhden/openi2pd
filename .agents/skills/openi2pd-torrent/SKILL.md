@@ -918,6 +918,13 @@ A typed null completion and an allocation exception are separate paths.
   1..16) and reports offset/count/total/visible/hidden/local/truncated; the
   default is the newest 16. Hidden text is retained and shown to the admin UI.
 
+- Android inbox preview is independent of the desktop inbox switch.
+  The broker reads at most eight previews under one 8 MiB scan budget.
+  Charge duplicate or malformed documents before discarding them.
+  The selector binds a session, row and broker generation. Never feed
+  the native import until approval, a fresh matching content digest
+  and exact contiguous chunk assembly. Review `TorrentDocumentReaderTest`
+  and the AIDL version in `TorrentSafProtocolTest` together.
 - SAF documents are probed at startup (`TorrentFile::ProbePayload`) and only
   exact-size present files are marked present; pieces fully backed by them are
   verified and pieces spanning missing/revoked documents stay downloadable.

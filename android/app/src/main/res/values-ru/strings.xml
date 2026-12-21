@@ -900,5 +900,9 @@ Defines native Android application resources.
     <string name="torrent_catalog_common">Общий для открытых торрентов</string>
     <string name="torrent_catalog_manual">Выбор вручную</string>
     <string name="torrent_catalog_empty">Нет трекеров для выбранного режима приватности</string>
+    <string name="torrent_inbox_scan">Просмотреть торренты в папке</string>
+    <string name="torrent_inbox_stop">Остановить и закрыть проверку</string>
+    <string name="torrent_inbox_empty">Подходящие файлы торрентов не найдены</string>
+    <string name="torrent_inbox_review">Выберите торрент для импорта (показано до 8)</string>
     <string name="torrent_magnet_none">На этой странице нет подходящих трекеров</string>
 </resources>

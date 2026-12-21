@@ -314,6 +314,15 @@ public final class RouterRepository implements RouterService.Listener {
         local.importTorrent(tunnel, document, callback);
     }
 
+    void torrentInbox(int tunnel, String selection, String action, java.util.function.Consumer<String> result) {
+        RouterControlClient local = service;
+        if (closed || local == null) {
+            mainHandler.post(() -> result.accept(""));
+            return;
+        }
+        local.torrentInbox(tunnel, selection, action, result);
+    }
+
     /*
      * Persist a selected SAF payload tree on the service's SAF worker.
      */

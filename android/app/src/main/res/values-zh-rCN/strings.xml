@@ -888,5 +888,9 @@ Defines native Android application resources.
     <string name="torrent_catalog_common">公开种子共用</string>
     <string name="torrent_catalog_manual">手动选择</string>
     <string name="torrent_catalog_empty">没有符合此隐私设置的跟踪器</string>
+    <string name="torrent_inbox_scan">查看文件夹中的种子</string>
+    <string name="torrent_inbox_stop">停止并关闭此次扫描</string>
+    <string name="torrent_inbox_empty">未找到可用的种子文件</string>
+    <string name="torrent_inbox_review">选择要导入的种子（最多显示 8 个）</string>
     <string name="torrent_magnet_none">此页没有符合条件的 Tracker</string>
 </resources>

@@ -2,7 +2,7 @@
  * See the LICENSE file at the top of the project tree for copyright and
  * license details.
  *
- * openi2pd: capability-based SAF payload broker (protocol v3).
+ * openi2pd: capability-based SAF payload broker (protocol v4).
  *
  * Owns document descriptors in a separate process and never exports raw
  * FDs. Authorization is the application UID plus the exact (uid, pid)
@@ -493,7 +493,187 @@ public class TorrentSafStorageService extends Service {
         return claims.admit(root, stat);
     }
 
+    // Only the broker retains provider IDs and content digests.
+    // The control endpoint is part of the authority even after a
+    // same-process rebind. Provider work remains under ioLock.
+    private record InboxItem(String id, String label, int size, long payload, byte[] digest) {}
+
+    private static final class Inbox {
+        final long token;
+        final Control control;
+        final Uri tree;
+        final long expires = SystemClock.elapsedRealtime() + 120_000L;
+        final ArrayList<InboxItem> items = new ArrayList<>();
+        final boolean[] consumed = new boolean[8];
+        byte[] approved;
+        int nextOffset, selected;
+        volatile ScheduledFuture<?> expiry;
+
+        Inbox(long token, Control control, Uri tree) {
+            this.token = token;
+            this.control = control;
+            this.tree = tree;
+        }
+    }
+
+    private final java.util.concurrent.atomic.AtomicReference<Inbox> inbox =
+            new java.util.concurrent.atomic.AtomicReference<>();
+
+    private void retireInbox(Inbox current) {
+        if (current != null && inbox.compareAndSet(current, null) && current.expiry != null)
+            current.expiry.cancel(false);
+    }
+
+    private boolean ownsInbox(Inbox current, Operation op) {
+        synchronized (operationLock) {
+            return current != null && current == inbox.get() && current.control == op.control
+                    && activeControl == op.control && !identity.retired() && !op.signal.isCanceled()
+                    && SystemClock.elapsedRealtime() < current.expires;
+        }
+    }
+
+    private byte[] inboxDocument(Inbox current, String id, int maximum, Operation op) throws IOException {
+        if (!ownsInbox(current, op) || !documentGrant(current.tree, false)) throw new IOException();
+        Uri uri = DocumentsContract.buildDocumentUriUsingTree(current.tree, id);
+        if (uri.toString().length() > MAX_TEXT || !documentGrant(uri, false)) throw new IOException();
+        var fd = getContentResolver().openFileDescriptor(uri, "r", op.signal);
+        if (fd == null) throw new IOException();
+        try (var stream = new ParcelFileDescriptor.AutoCloseInputStream(fd)) {
+            return TorrentDocumentReader.read(stream, maximum, () -> !ownsInbox(current, op));
+        }
+    }
+
+    private boolean enumerateInbox(Inbox current, Operation op) throws Exception {
+        String root = DocumentsContract.getTreeDocumentId(current.tree);
+        Uri children = DocumentsContract.buildChildDocumentsUriUsingTree(current.tree, root);
+        String[] columns = {DocumentsContract.Document.COLUMN_DOCUMENT_ID,
+                DocumentsContract.Document.COLUMN_DISPLAY_NAME, DocumentsContract.Document.COLUMN_MIME_TYPE,
+                DocumentsContract.Document.COLUMN_SIZE};
+        var seen = new java.util.HashSet<String>();
+        var budget = new TorrentDocumentReader.ScanBudget();
+        int offset = 0;
+        for (int page = 0; page < 8 && offset < 64 && current.items.size() < 8 && budget.remaining() > 0; ++page) {
+            if (!ownsInbox(current, op)) return false;
+            var options = new android.os.Bundle();
+            options.putInt(android.content.ContentResolver.QUERY_ARG_OFFSET, offset);
+            options.putInt(android.content.ContentResolver.QUERY_ARG_LIMIT, 64 - offset);
+            int before = seen.size();
+            try (Cursor rows = getContentResolver().query(children, columns, options, op.signal)) {
+                if (rows == null) return false;
+                int idColumn = rows.getColumnIndexOrThrow(columns[0]);
+                int nameColumn = rows.getColumnIndexOrThrow(columns[1]);
+                int mimeColumn = rows.getColumnIndexOrThrow(columns[2]);
+                int sizeColumn = rows.getColumnIndex(columns[3]);
+                while (offset < 64 && current.items.size() < 8 && budget.remaining() > 0 && rows.moveToNext()) {
+                    if (!ownsInbox(current, op)) return false;
+                    ++offset;
+                    String id = rows.getString(idColumn);
+                    String label = rows.getString(nameColumn);
+                    if (id == null || id.isEmpty() || id.length() > 1024 || id.equals(root) || !seen.add(id)
+                            || DocumentsContract.Document.MIME_TYPE_DIR.equals(rows.getString(mimeColumn))
+                            || !TorrentDocumentReader.inboxLabel(label)
+                            || (sizeColumn >= 0 && !rows.isNull(sizeColumn)
+                                    && rows.getLong(sizeColumn) > budget.remaining()))
+                        continue;
+                    byte[] data = inboxDocument(current, id, budget.remaining(), op);
+                    byte[] digest = budget.charge(data);
+                    if (digest == null) continue;
+                    long payload = I2PD_JNI.previewInbox(data);
+                    if (payload != 0)
+                        current.items.add(new InboxItem(id, label, data.length, payload, digest));
+                }
+            }
+            // Providers may ignore paging. Never reread their rows.
+            if (before == seen.size()) break;
+        }
+        return documentGrant(current.tree, false) && ownsInbox(current, op);
+    }
+
     private final ITorrentSafStorage.Stub binder = new ITorrentSafStorage.Stub() {
+        @Override
+        public String[] scanInbox(String tree, long operation) {
+            Operation op = begin(operation, caller());
+            if (op == null) return null;
+            Inbox current = null;
+            boolean published = false;
+            try {
+                synchronized (ioLock) {
+                    if (!armWatchdog(op) || op.control == null || tree == null || tree.length() > MAX_TEXT)
+                        return null;
+                    Uri uri = Uri.parse(tree);
+                    if (!"content".equals(uri.getScheme()) || !DocumentsContract.isTreeUri(uri)
+                            || !documentGrant(uri, false)) return null;
+                    Inbox old = inbox.get();
+                    synchronized (operationLock) {
+                        if (activeControl != op.control || op.signal.isCanceled()) return null;
+                    }
+                    retireInbox(old);
+                    current = new Inbox(id(), op.control, uri);
+                    inbox.set(current);
+                    if (!enumerateInbox(current, op)) return null;
+                    String[] result = new String[current.items.size() + 1];
+                    result[0] = Long.toString(current.token);
+                    for (int i = 0; i < current.items.size(); ++i) {
+                        var item = current.items.get(i);
+                        result[i + 1] = item.size() + " " + item.payload() + " " + item.label();
+                    }
+                    final Inbox expiring = current;
+                    current.expiry = watchdog.schedule(() -> retireInbox(expiring), 120, TimeUnit.SECONDS);
+                    published = true;
+                    return result;
+                }
+            } catch (Exception failure) {
+                return null;
+            } finally {
+                if (!published) retireInbox(current);
+                end(op);
+            }
+        }
+
+        @Override
+        public byte[] readInbox(long token, int index, int offset, long operation) {
+            Operation op = begin(operation, caller());
+            if (op == null) return null;
+            try {
+                synchronized (ioLock) {
+                    Inbox current = inbox.get();
+                    if (!armWatchdog(op) || !ownsInbox(current, op) || current.token != token
+                            || index < 0 || index >= current.items.size() || offset < 0)
+                        return null;
+                    if (offset == 0) {
+                        if (current.consumed[index]) return null;
+                        current.consumed[index] = true;
+                        current.approved = null;
+                        var item = current.items.get(index);
+                        byte[] bytes = inboxDocument(current, item.id(), item.size(), op);
+                        if (bytes.length != item.size()
+                                || !TorrentDocumentReader.ScanBudget.same(item.digest(), bytes)) return null;
+                        current.selected = index;
+                        current.nextOffset = 0;
+                        current.approved = bytes;
+                    }
+                    if (current.selected != index || current.nextOffset != offset || current.approved == null
+                            || !documentGrant(current.tree, false) || !ownsInbox(current, op)) return null;
+                    int end = Math.min(offset + TorrentSafPolicy.MAX_TRANSFER, current.approved.length);
+                    byte[] part = java.util.Arrays.copyOfRange(current.approved, offset, end);
+                    current.nextOffset = end;
+                    if (end == current.approved.length) current.approved = null;
+                    return part;
+                }
+            } catch (Exception failure) {
+                return null;
+            } finally {
+                end(op);
+            }
+        }
+
+        @Override
+        public void closeInbox(long token) {
+            Caller owner = caller();
+            Inbox current = inbox.get();
+            if (current != null && token == current.token && current.control.owner.equals(owner))
+                retireInbox(current);
+        }
         @Override
         public long handshake() {
             caller();

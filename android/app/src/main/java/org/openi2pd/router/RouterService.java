@@ -2187,6 +2187,47 @@ public class RouterService extends Service {
         importDocument(tunnel, document, false, revoked, callback);
     }
 
+    // One SAF job shares import admission. No temporary tree grant
+    // becomes a durable payload capability.
+    void readInbox(TorrentSafStorage.Inbox owner, String action,
+            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
+        if (destroyed || revoked.getAsBoolean() || !torrentInFlight.compareAndSet(false, true)) {
+            callback.accept("");
+            return;
+        }
+        long epoch = ownerEpoch;
+        long deadline = android.os.SystemClock.elapsedRealtime() + 30_000L;
+        java.util.function.BooleanSupplier stale = () -> destroyed || !ServiceOwnerEpoch.isCurrent(epoch)
+                || revoked.getAsBoolean() || android.os.SystemClock.elapsedRealtime() >= deadline;
+        Runnable cancel = owner::close;
+        cancelTorrentImport = cancel;
+        try {
+            if (!mainHandler.postDelayed(cancel, 30_000L)) throw new RejectedExecutionException();
+            safWorker.execute(() -> {
+                String output = "";
+                try {
+                    if (!stale.getAsBoolean())
+                        output = action.startsWith("content://") ? owner.scan(action, stale)
+                                : owner.approve(Integer.parseInt(action), stale);
+                } catch (RuntimeException | LinkageError failure) {
+                    // Provider diagnostics may contain document identifiers.
+                } finally {
+                    mainHandler.removeCallbacks(cancel);
+                    cancelTorrentImport = null;
+                    torrentInFlight.set(false);
+                }
+                String result = stale.getAsBoolean() ? "" : output;
+                TorrentSafCallbackPublisher.post(epoch, command -> mainHandler.post(command),
+                        () -> callback.accept(result));
+            });
+        } catch (RejectedExecutionException failed) {
+            mainHandler.removeCallbacks(cancel);
+            cancelTorrentImport = null;
+            torrentInFlight.set(false);
+            callback.accept("");
+        }
+    }
+
     void leaseAccess(String ticket, java.util.function.BooleanSupplier revoked,
             java.util.function.Consumer<String> callback) {
         var local = daemon;

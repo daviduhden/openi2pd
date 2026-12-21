@@ -1471,7 +1471,7 @@ if(android_detach_call EQUAL -1)
   message(FATAL_ERROR "The daemon stop path does not detach SAF payloads")
 endif()
 
-# Android SAF broker protocol v3 and the durable router run intent.
+# Android SAF broker protocol v4 and the durable router run intent.
 # These are compile-free guards for contracts whose real compilation
 # happens in the manual Android job; they catch an accidental
 # protocol/state downgrade in the Linux static lane first.
@@ -1490,14 +1490,17 @@ file(READ "${PROJECT_ROOT}/android/app/src/main/java/org/openi2pd/router/Address
 file(READ "${PROJECT_ROOT}/android/app/src/main/AndroidManifest.xml" android_manifest)
 
 foreach(required IN ITEMS
-    "const int API_VERSION = 3;"
+    "const int API_VERSION = 4;"
+    "String[] scanInbox(String tree, long operation);"
+    "byte[] readInbox(long token, int index, int offset, long operation);"
+    "void closeInbox(long token);"
     "long handshake();"
     "ITorrentSafControl openControl(long generation);"
     "long prepareExport(String uri, long length, long operation);"
     "long openExport(long token, long operation);")
   string(FIND "${android_saf_aidl}" "${required}" android_saf_contract)
   if(android_saf_contract EQUAL -1)
-    message(FATAL_ERROR "SAF AIDL v3 contract is missing: ${required}")
+    message(FATAL_ERROR "SAF AIDL v4 contract is missing: ${required}")
   endif()
 endforeach()
 foreach(required IN ITEMS "oneway interface ITorrentSafControl"

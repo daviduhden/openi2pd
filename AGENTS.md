@@ -2185,7 +2185,11 @@ work can still publish later (`ANDROID-035`). Some persisted transitions read
 outside the write lock, so stale-state protection remains open (`ANDROID-033`).
 The boot/package-replace receiver starts only from the persisted intent.
 
-The SAF AIDL is version 3: `handshake()` returns a CSPRNG generation;
+The SAF AIDL is version 4. Inbox review binds each one-shot selection
+to the broker generation and live control endpoint. Keep provider
+identifiers, child URIs and integrity digests in the broker. Re-read
+and compare before releasing the approved document in bounded chunks.
+`handshake()` returns a CSPRNG generation;
 `openControl(generation)` issues a revocable endpoint in a synchronous
 transaction. Capture the calling owner and endpoint at operation admission.
 Oneway cancel checks the current endpoint, UID and exact operation ownership.

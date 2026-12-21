@@ -1154,6 +1154,120 @@ final class TorrentSafStorage {
             return null;
         return new Session(remote, generation, nextOperation++);
     }
+    /** One read-only scan owned by a router control session. Only
+     * the SAF worker reads or imports bytes. Closing cancels the
+     * admitted operation and cannot undo a submitted native import. */
+    static final class Inbox {
+        final String selection;
+        final int tunnel;
+        private final int[] sizes = new int[8];
+        private volatile boolean closed;
+        private volatile Session active;
+        private volatile long token;
+        private long binding;
+        private String revision;
+
+        Inbox(String selection, int tunnel) {
+            this.selection = selection;
+            this.tunnel = tunnel;
+        }
+
+        private String sessionRevision() {
+            String request = "I2PDTUI/1 TORRENT-SESSION " + tunnel;
+            var fields = TorrentControl.fields(I2PD_JNI.torrentCommand(
+                    request.getBytes(java.nio.charset.StandardCharsets.UTF_8)));
+            String value = fields.getOrDefault("session.startupRevision", "");
+            if (!value.matches("[1-9][0-9]{0,18}")) throw new IllegalArgumentException();
+            return value;
+        }
+
+        private <T> T transaction(Operation<T> action, java.util.function.BooleanSupplier stale) {
+            return call(session -> {
+                active = session;
+                try {
+                    if (closed || stale.getAsBoolean() || (binding != 0 && binding != session.generation))
+                        return null;
+                    binding = session.generation;
+                    T value = action.run(session);
+                    return closed || stale.getAsBoolean() ? null : value;
+                } finally {
+                    active = null;
+                }
+            }, null);
+        }
+
+        String scan(String tree, java.util.function.BooleanSupplier stale) {
+            revision = sessionRevision();
+            String[] rows = transaction(session -> {
+                var response = session.remote.scanInbox(tree, session.operation);
+                if (response == null || response.length < 1 || response.length > 9) return null;
+                token = Long.parseLong(response[0]);
+                if (closed && token > 0) session.remote.closeInbox(token);
+                return response;
+            }, stale);
+            if (rows == null || token <= 0) return "";
+            int remaining = TorrentControl.MAX_IMPORT_BYTES;
+            var text = new StringBuilder("ready");
+            for (int i = 1; i < rows.length; i++) {
+                var row = TorrentDocumentReader.preview(rows[i]);
+                if (row.size() > remaining) return "";
+                remaining -= row.size();
+                sizes[i - 1] = row.size();
+                text.append('\n').append(rows[i]);
+            }
+            return text.toString();
+        }
+
+        String approve(int index, java.util.function.BooleanSupplier stale) {
+            if (closed || token <= 0 || index < 0 || index >= sizes.length || sizes[index] <= 0) return "";
+            byte[] data = new byte[sizes[index]];
+            sizes[index] = 0;
+            for (int offset = 0; offset < data.length;) {
+                final int start = offset;
+                byte[] part = transaction(session -> session.remote.readInbox(token, index, start,
+                        session.operation), stale);
+                if (part == null || part.length != Math.min(data.length - offset, TorrentSafPolicy.MAX_TRANSFER))
+                    return "";
+                System.arraycopy(part, 0, data, offset, part.length);
+                offset += part.length;
+            }
+            if (closed || stale.getAsBoolean() || !revision.equals(sessionRevision())) return "";
+            // This check commits admission against close and rebind.
+            // Neither lock may be held across the native import.
+            synchronized (lock) {
+                if (binding != generation || remote == null || closed || stale.getAsBoolean()) return "";
+            }
+            return I2PD_JNI.importTorrent(tunnel, data);
+        }
+
+        void close() {
+            synchronized (lock) {
+                if (closed) return;
+                closed = true;
+            }
+            Session operation = active;
+            if (operation != null) cancelOperation(operation);
+            final long ticket = token;
+            if (ticket <= 0) return;
+            try {
+                calls.execute(() -> {
+                    ITorrentSafStorage selected;
+                    synchronized (lock) {
+                        if (binding != generation || remote == null) return;
+                        selected = remote;
+                    }
+                    try {
+                        selected.closeInbox(ticket);
+                    } catch (android.os.RemoteException | RuntimeException ignored) {
+                        // Broker death or expiry also drops the ticket.
+                    }
+                });
+            } catch (java.util.concurrent.RejectedExecutionException busy) {
+                // Local authority is gone. The broker bounds retention.
+            }
+        }
+    }
+
     private static <T> T call(Operation<T> action, T fallback) {
         return run(action, fallback).value();
     }

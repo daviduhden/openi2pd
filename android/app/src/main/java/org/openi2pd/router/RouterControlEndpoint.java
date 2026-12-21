@@ -142,6 +142,7 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         long watch, creation, ticket;
         byte[] metadata;
         Runnable cancel;
+        TorrentSafStorage.Inbox inbox;
 
         Session(long id, int pid, IRouterObserver observer) {
             this.id = id;
@@ -174,6 +175,7 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         void retire() {
             unlink();
             service.unregisterListener(this);
+            if (inbox != null) inbox.close();
             if (cancel != null) cancel.run();
             cancel = null;
             metadata = null;
@@ -381,6 +383,22 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                         ok.accept(false);
                     else
                         service.exportTorrent(document(args[0]), metadata, () -> !active(request), ok);
+                }
+                case INBOX -> {
+                    if (args[1].startsWith("content://")) {
+                        if (inbox != null) inbox.close();
+                        inbox = new TorrentSafStorage.Inbox(args[0], number);
+                    }
+                    var owner = inbox;
+                    if (owner == null || !owner.selection.equals(args[0]) || owner.tunnel != number) {
+                        result.accept("");
+                    } else if (args[1].equals("close")) {
+                        inbox = null;
+                        owner.close();
+                        result.accept("");
+                    } else {
+                        service.readInbox(owner, args[1], () -> !active(request), result);
+                    }
                 }
                 case IMPORT -> service.importTorrent(number, document(args[0]),
                         () -> !active(request), result);

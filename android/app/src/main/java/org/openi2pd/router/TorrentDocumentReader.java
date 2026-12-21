@@ -27,6 +27,56 @@ final class TorrentDocumentReader {
     private TorrentDocumentReader() {
     }
 
+    record Preview(int size, long payload, String label) {}
+
+    /** One broker scan. Invalid and duplicate inputs spend bytes too. */
+    static final class ScanBudget {
+        private int remaining = TorrentControl.MAX_IMPORT_BYTES;
+        private final java.util.ArrayList<byte[]> seen = new java.util.ArrayList<>();
+
+        int remaining() {
+            return remaining;
+        }
+
+        byte[] charge(byte[] content) throws java.security.NoSuchAlgorithmException {
+            if (content.length == 0 || content.length > remaining || seen.size() >= 64)
+                throw new IllegalArgumentException();
+            remaining -= content.length;
+            byte[] fingerprint = java.security.MessageDigest.getInstance("SHA-256").digest(content);
+            for (byte[] previous : seen)
+                if (java.security.MessageDigest.isEqual(previous, fingerprint)) return null;
+            seen.add(fingerprint);
+            return fingerprint;
+        }
+
+        static boolean same(byte[] original, byte[] content) throws java.security.NoSuchAlgorithmException {
+            return java.security.MessageDigest.isEqual(original,
+                    java.security.MessageDigest.getInstance("SHA-256").digest(content));
+        }
+    }
+
+    static Preview preview(String row) {
+        if (row == null || row.length() > 176) throw new IllegalArgumentException();
+        String[] parts = row.split(" ", 3);
+        if (parts.length != 3 || !inboxLabel(parts[2])) throw new IllegalArgumentException();
+        int size = Integer.parseInt(parts[0]);
+        long payload = Long.parseLong(parts[1]);
+        if (size < 1 || size > TorrentControl.MAX_IMPORT_BYTES || payload == 0
+                || payload > (256L << 40) || payload < -(256L << 40)) throw new IllegalArgumentException();
+        return new Preview(size, payload, parts[2]);
+    }
+
+    /** Display names are labels only. Refuse paths and direction overrides. */
+    static boolean inboxLabel(String label) {
+        return label != null && label.length() > 8 && label.length() <= 128
+                && label.endsWith(".torrent") && label.indexOf('/') < 0 && label.indexOf('\\') < 0
+                && !label.startsWith(".") && label.chars().noneMatch(c -> ":#?@=".indexOf(c) >= 0)
+                && label.codePoints().noneMatch(c -> Character.isISOControl(c)
+                        || Character.getType(c) == Character.FORMAT
+                        || Character.getType(c) == Character.SURROGATE
+                        || c == 0x2028 || c == 0x2029);
+    }
+
     static byte[] read(InputStream input) throws IOException {
         return read(input, TorrentControl.MAX_IMPORT_BYTES);
     }

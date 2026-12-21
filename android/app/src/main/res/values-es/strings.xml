@@ -896,5 +896,9 @@ Defines native Android application resources.
     <string name="torrent_catalog_common">Común para torrents públicos</string>
     <string name="torrent_catalog_manual">Selección manual</string>
     <string name="torrent_catalog_empty">Ningún tracker coincide con esta privacidad</string>
+    <string name="torrent_inbox_scan">Revisar torrents de una carpeta</string>
+    <string name="torrent_inbox_stop">Detener y cerrar esta exploración</string>
+    <string name="torrent_inbox_empty">No se encontraron documentos torrent utilizables</string>
+    <string name="torrent_inbox_review">Elige un torrent para importar (hasta 8 visibles)</string>
     <string name="torrent_magnet_none">No hay trackers aptos en esta página</string>
 </resources>

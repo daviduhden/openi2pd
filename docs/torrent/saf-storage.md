@@ -112,7 +112,7 @@ AIDL IO includes operation tokens. `cancel` is scoped to one operation and does
 not kill the broker; `retire` remains the explicit process-fence operation.
 Tokens register before acquiring the IO lock, with at most eight active
 operations. Provider queries and descriptor opens use CancellationSignal.
-The AIDL is version 3. `handshake()` returns a CSPRNG broker generation.
+The AIDL is version 4. `handshake()` returns a CSPRNG broker generation.
 The synchronous `openControl(generation)` call records the calling process
 and returns a separate endpoint for oneway `cancel` and `retire`.
 Only the latest endpoint is active. Cancellation matches the exact
@@ -202,6 +202,39 @@ truncated back to zero. Unsupported random access fails explicitly. A broker
 death or timeout during the final commit is ambiguous and may leave a partial
 document; it is never automatically replayed. The UI exposes connection,
 cancellation and revoked-permission status.
+
+### Read-only torrent inbox
+
+Use **Review torrents in a folder** to choose a tree for one explicit
+scan. This request is independent of payload selection and never calls
+`takePersistableUriPermission`. The app requests read access and the
+broker opens documents only in read mode. Closing the review revokes
+the inbox capability, including when leaving the view. Android handles
+the lifetime of the transient system grant. The app does not revoke a
+separate persisted payload grant to the same tree.
+
+The broker scans direct children only, at most eight queries, 64 rows,
+eight valid previews and 8 MiB of input including rejected and duplicate
+content. A provider that ignores offsets cannot cause a repeated scan
+of a seen ID. The broker reads one extra byte to detect overflow.
+It discards duplicate content and declines path-like display names.
+The native preview parser requires the storage role and returns only
+the payload length and privacy flag. No tracker or peer is contacted.
+The document name, payload size and privacy are displayed locally.
+The provider controls the label, which grants no path authority.
+
+Only one review is active in a broker. It expires after two minutes.
+The broker retains IDs and SHA-256 digests under a caller-bound token.
+An approval consumes one row, reads the exact document again, compares
+its length and digest and transfers the matching snapshot in consecutive
+16 KiB Binder chunks. The service checks its binding and the selected
+tunnel startup revision before admitting the ordinary native import.
+Changes, cancellation, stale replies and broker replacement require a
+fresh selection. Closing cannot roll back an already admitted import.
+The local scan or approval deadline is 30 seconds. Each broker transaction
+retains its own five-second client timeout and normal provider watchdog.
+Blocking, revoked, paged, duplicate and replaced-document scenarios
+still require manual device coverage.
 
 ### Temporary document grant cleanup
 

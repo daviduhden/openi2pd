@@ -104,6 +104,10 @@ public class RouterViewModel extends AndroidViewModel {
         return importingTorrent;
     }
 
+    void torrentInbox(int tunnel, String selection, String action, java.util.function.Consumer<String> result) {
+        repository.torrentInbox(tunnel, selection, action, result);
+    }
+
     public void clearTorrentImportResult() {
         torrentImportResult.setValue(null);
     }
