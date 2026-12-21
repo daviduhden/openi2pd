@@ -298,6 +298,8 @@ namespace tui
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			AppendField (payload, "storage.fixed.delegated", static_cast<bool> (i2p::data::GetRouterPersistenceReader ()));
 #endif
+			AppendField (payload, "storage.fixed.writer", static_cast<unsigned> (i2p::data::HasRouterPersistenceWriter ()));
+			AppendField (payload, "storage.artifact.writer", static_cast<unsigned> (i2p::data::IsArtifactStorageInstalled ()));
 			AppendField (payload, "log.worker.slot", i2p::log::Logger ().WorkerSlot ());
 			AppendField (payload, "log.worker.dropped", i2p::log::Logger ().GetWorkerDrops ());
 			AppendField (payload, "log.worker.confirmed", i2p::log::Logger ().WorkerConfirmed ());

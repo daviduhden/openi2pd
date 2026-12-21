@@ -52,6 +52,8 @@ namespace i18n
 			{ "Invalid or unchanged family", "Familia inválida o sin cambios" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "Vínculo público para esta sesión: %s -> %s. ¿Confirmar? [s/N] " },
 			{ "Log confirmed / unknown", "Logs confirmados / inciertos" },
+			{ "Storage callbacks (fixed / artifacts)", "Escritores (fijos / artefactos)" },
+			{ "Last confirmed log slot", "Último registro confirmado (archivo)" },
 			{ "Worker log drops", "Registros perdidos al enviar al proceso" },
 			{ "Router files (4)", "Archivos del router (4)" },
 			{ "Worker reads and writes", "El proceso auxiliar lee y escribe" },

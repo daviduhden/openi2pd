@@ -52,6 +52,8 @@ namespace i18n
 			{ "Invalid or unchanged family", "家族无效或未更改" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "本次运行公开关联：%s -> %s。确认？[y/N] " },
 			{ "Log confirmed / unknown", "已确认 / 未确认日志" },
+			{ "Storage callbacks (fixed / artifacts)", "写入回调（固定 / 数据）" },
+			{ "Last confirmed log slot", "最近确认的日志槽位" },
 			{ "Worker log drops", "日志进程发送丢失数" },
 			{ "Router files (4)", "路由器文件 (4)" },
 			{ "Worker reads and writes", "由工作进程读写" },

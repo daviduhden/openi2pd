@@ -58,6 +58,8 @@ namespace i18n
 			{ "Invalid or unchanged family", "Семейство неверно или не изменилось" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "Публичная связь на этот сеанс: %s -> %s. Подтвердить? [д/Н] " },
 			{ "Log confirmed / unknown", "Журнал принят / неизвестно" },
+			{ "Storage callbacks (fixed / artifacts)", "Обработчики (файлы / артефакты)" },
+			{ "Last confirmed log slot", "Последний подтверждённый слот журнала" },
 			{ "Worker log drops", "Потери при отправке журналов" },
 			{ "Router files (4)", "Файлы маршрутизатора (4)" },
 			{ "Worker reads and writes", "Чтение и запись в рабочем процессе" },

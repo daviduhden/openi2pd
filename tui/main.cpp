@@ -6337,6 +6337,10 @@ void App::DrawStatus (int top, int height, int width)
 			if (!Field ("storage.fixed.delegated").empty ())
 				show ("Router files (4)", std::string (Field ("storage.fixed.delegated") == "1"
 					? i2p::i18n::tr ("Worker reads and writes") : i2p::i18n::tr ("Daemon reads and writes")));
+			if (!Field ("storage.fixed.writer").empty ())
+				show ("Storage callbacks (fixed / artifacts)", Field ("storage.fixed.writer") + " / " + Field ("storage.artifact.writer"));
+			if (Field ("log.worker.slot") == "1" || Field ("log.worker.slot") == "2")
+				show ("Last confirmed log slot", Field ("log.worker.slot"));
 			if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
 			if (!Field ("log.worker.confirmed").empty ())
 				show ("Log confirmed / unknown", Field ("log.worker.confirmed") + " / " + Field ("log.worker.unknown"));
