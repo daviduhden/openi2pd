@@ -6,7 +6,7 @@ openi2pd local torrent administration state.
 
 Specifies the native-only versioned state and bounded persistence boundary.
 -->
-# Local administration state versions 1 and 2
+# Local administration state versions 1 to 3
 
 ## Unresolved magnet recovery version 1
 
@@ -73,11 +73,11 @@ atomic replacement and parent sync. A parent-sync failure reports uncertain
 durability even if the replacement already exists; no truncate fallback is used.
 
 Version 1 has exactly four fields. Version 2 has those four and the
-four additional fields in the second table.
+four additional fields in the second table. Version 3 adds two dates.
 
 | Key | Type and interpretation |
 |---|---|
-| `version` | Integer `1` or `2`. |
+| `version` | Integer `1`, `2` or `3`. |
 | `stopped` | Integer `0` or `1`, the explicit administrative pause state. |
 | `priorities` | Byte string with one byte per metainfo file: `0` skip, `1` normal, `2` high. An empty value is encoded as `0:`. |
 | `comments` | Nested comment-state dictionary described below. |
@@ -88,6 +88,23 @@ four additional fields in the second table.
 | `history` | Integer 0 or 1. Opt in to local payload history. |
 | `uploaded` | Canonical decimal unsigned 64-bit byte count in a byte string. |
 | `activityHour` | Nonnegative integer hours since the Unix epoch, clamped to the current hour on load. Zero means unavailable. |
+
+| Additional v3 key | Type and interpretation |
+|---|---|
+| `addedHour` | Hour of registration of full metadata, excluding unresolved magnet hints. |
+| `completedHour` | Hour of observed completion of the whole torrent following a payload download. |
+
+Dates are integer UTC hours since the Unix epoch. Zero means unknown.
+Readers discard future dates and leave earlier versions undated. A v3
+record requires history consent. The writer emits v3 only with at least
+one date. Enabling history after admission does not infer a past date.
+The session default applies at full metadata registration, before
+the first settings save. Restored settings have precedence. The default
+resets to off at restart. It does not revoke consent for existing records.
+Rechecking an existing seed cannot create a date. Partial selections
+and pending writes cannot establish completion. Loss of a piece clears
+completion even if repaired before the next snapshot. Clear or disable
+history and wait for a successful settings save before a v2 downgrade.
 
 Both options default to off for v1. A successful save upgrades a record
 when either is on. Before downgrading, disable both and wait for a successful
@@ -101,8 +118,8 @@ start independently. Neither peers nor a timeline are recorded. Activity
 changes alone trigger saves at status checks at least 60 seconds apart.
 Shutdown and explicit changes can also flush the snapshot. A crash or
 failed save can lose increments or leave a previous record on disk.
-Clearing history resets both values and retains consent. Disabling resets
-both and revokes consent. Replacement cannot erase backups or guarantee
+Clearing history resets all counters and dates and retains consent.
+Disabling also revokes consent. Replacement cannot erase backups or guarantee
 physical erasure.
 
 The maximum file size is 256 KiB. The decoder builds a candidate and replaces
@@ -116,7 +133,7 @@ The nested comment-state dictionary contains a `version` number,
 `enabled` as an integer exchange grant, and a `comments` list. Version 1
 implies the original view with both texts and ratings. Version 2 adds
 the integer `view` (0 neither, 1 texts, 2 ratings, 3 both). Readers
-accept either nested version under either outer version. Writers use
+accept either nested version under any outer version. Writers use
 nested version 1 for both and version 2 for a narrower view. Older
 readers reject nested version 2 and the surrounding settings. Before
 downgrading, restore both views and wait for a successful settings

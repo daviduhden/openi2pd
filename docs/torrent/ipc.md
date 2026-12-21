@@ -94,7 +94,7 @@ TORRENT-FETCH-CONFIRM <tunnel-index> <job>
 TORRENT-FETCH-CANCEL <tunnel-index> <job>
 TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
 TORRENT-LIMITS-SAVE <tunnel-index> <limits-revision> <downloadKiB> <uploadKiB> <uploadSlots>
-TORRENT-STARTUP <tunnel-index> <startup-revision> <pause|minutes>
+TORRENT-STARTUP <tunnel-index> <startup-revision> <pause|minutes|history-on|history-off>
 TORRENT-DHT <tunnel-index>
 ```
 
@@ -118,7 +118,13 @@ origin. Both are zero for a temporary adjustment. A set
 persists the effective values. An unreadable record restores the
 configuration and sets the error flag.
 
-Use `session.startupRevision` with `TORRENT-STARTUP`. Supply `pause`
+Use `session.startupRevision` with `TORRENT-STARTUP`. The separate
+`history-on` and `history-off` actions change `session.historyDefault`
+for future registrations of full metadata until restart. This permits
+local upload totals and hours of admission, activity and completion.
+Existing transfers retain individual consent until explicitly revoked.
+Use L and `start history-on` or `start history-off` in the TUI, or the
+startup dialog on Android. For startup scheduling, supply `pause`
 or a delay of 0 through 1440 minutes measured from session startup.
 The policy holds recovered transfers that were previously running.
 An explicit pause survives release of the hold. Monitor
@@ -247,7 +253,8 @@ Other actions include `sequence-on`,
 `sequence-off`, `history-on`, `history-off` and `history-clear`. A successful
 edit changes the revision. A stale revision requires a fresh read and user
 confirmation. Inspect `detail.inOrder`, `detail.historyEnabled`,
-`detail.uploadedHistory` and `detail.activityHour`. Acknowledgement covers
+`detail.uploadedHistory`, `detail.activityHour`, `detail.addedHour` and
+`detail.completedHour`. Zero means unknown for dates. Acknowledgement covers
 the in-memory edit. Check `detail.settingsPending` and `detail.settingsError`
 for write status. See [local storage and downgrade](local-state.md).
 

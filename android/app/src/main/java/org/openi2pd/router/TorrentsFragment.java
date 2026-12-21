@@ -1283,7 +1283,10 @@ public final class TorrentsFragment extends Fragment {
             String summary = getString(R.string.torrent_policy_session, policy.session());
             if (policy.history())
                 summary += "\n" + getString(R.string.torrent_history_stats, policy.uploaded(),
-                        policy.hour().equals("0") ? "-" : policy.hour());
+                        policy.hour().equals("0") ? "-" : policy.hour())
+                        + "\n" + getString(R.string.torrent_history_dates,
+                                policy.added().equals("0") ? "-" : policy.added(),
+                                policy.completed().equals("0") ? "-" : policy.completed());
             if (policy.failed() || policy.pending())
                 summary += "\n" + getString(policy.failed() ? R.string.torrent_policy_error
                                                           : R.string.torrent_policy_pending);
@@ -1904,7 +1907,20 @@ public final class TorrentsFragment extends Fragment {
         String status = fields.getOrDefault("session.startupRemaining", "0") + " s";
         if ("1".equals(fields.get("session.startupPending"))) status += " […]";
         else if ("1".equals(fields.get("session.startupError"))) status += " [!]";
+        boolean history = "1".equals(fields.get("session.historyDefault"));
         var dialog = owner.setTitle(R.string.torrent_startup).setMessage(status).setView(form)
+                .setNeutralButton(history ? R.string.torrent_default_history_off : R.string.torrent_default_history_on,
+                        (ignored, which) -> {
+                            if (!owner.ready() || revision <= 0) return;
+                            dialogBuilder().setTitle(R.string.torrent_startup)
+                                    .setMessage(history ? R.string.torrent_default_history_stop
+                                                        : R.string.torrent_default_history_consent)
+                                    .setNegativeButton(R.string.action_cancel, null)
+                                    .setPositiveButton(android.R.string.ok, (confirm, action) ->
+                                            request(TorrentControl.SessionLimits.startup(tunnel, revision,
+                                                    history ? "history-off" : "history-on"), result -> refresh()))
+                                    .show();
+                        })
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(android.R.string.ok, null).create();
         dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)

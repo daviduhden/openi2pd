@@ -331,7 +331,7 @@ struct TorrentRow
 	bool checkActive = false;
 	uint64_t trackerRevision = 0;
 	bool trackerPending = false, trackerError = false, trackerEdited = false;
-	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0;
+	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0, addedHour = 0, completedHour = 0;
 	bool inOrder = false, historyEnabled = false, settingsPending = false, settingsError = false;
 	bool webActive = false, webEnabled = false;
 	std::string webHost;
@@ -399,6 +399,7 @@ struct TorrentSessionInfo
 	bool catalogError = false;
 	uint64_t idleRevision = 0;
 	uint64_t startupRevision = 0, limitsRevision = 0;
+	bool historyDefault = false;
 	uint64_t protocolRejected = 0, protocolWindowSeconds = 0;
 	std::string startup, persistence;
 	uint64_t fetchJob = 0, fetchBytes = 0, fetchPayload = 0;
@@ -1212,6 +1213,10 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.uploadedHistory = ToU64 (value);
 	else if (field == "activityHour")
 		row.activityHour = ToU64 (value);
+	else if (field == "addedHour")
+		row.addedHour = ToU64 (value);
+	else if (field == "completedHour")
+		row.completedHour = ToU64 (value);
 	else if (field == "webHost")
 		row.webHost = SanitizeText (value);
 	else if (field == "webEnabled")
@@ -2859,6 +2864,7 @@ void App::ParseTorrentSession (const std::string & payload)
 		m_TorrentSession.catalog.push_back (SanitizeText (MapValue (fields, "catalog." + std::to_string (i))));
 	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
 	m_TorrentSession.startupRevision = ToU64 (MapValue (fields, "session.startupRevision"));
+	m_TorrentSession.historyDefault = MapValue (fields, "session.historyDefault") == "1";
 	m_TorrentSession.limitsRevision = ToU64 (MapValue (fields, "session.limitsRevision"));
 	m_TorrentSession.startup = MapValue (fields, "session.startup") + " / "
 		+ MapValue (fields, "session.startupRemaining") + " s";
@@ -6749,8 +6755,10 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 		}
 		if (info.historyEnabled)
 		{
-			add ("Y Clear uploads", HumanBytes (info.uploadedHistory));
+			add ("Y Clear history", HumanBytes (info.uploadedHistory));
 			add ("Activity (Unix hour)", info.activityHour ? std::to_string (info.activityHour) : "-");
+			add ("Added (Unix hour)", info.addedHour ? std::to_string (info.addedHour) : "-");
+			add ("Completed (Unix hour)", info.completedHour ? std::to_string (info.completedHour) : "-");
 		}
 		if (info.settingsError) add ("Settings", i2p::i18n::tr ("Save failed"));
 		else if (info.settingsPending) add ("Settings", i2p::i18n::tr ("Save pending"));
@@ -6801,6 +6809,7 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 			}
 			add ("B Idle policy", m_TorrentSession.demand);
 			add (i2p::i18n::tr ("Startup (min)"), m_TorrentSession.startup);
+			add ("L History for new metadata", m_TorrentSession.historyDefault ? "history-on" : "history-off");
 			add ("L Saved policy", m_TorrentSession.persistence);
 			add ("Upload slots in use",
 				std::to_string (m_TorrentSession.activeUploadSlots) + " / " + std::to_string (m_TorrentSession.uploadSlots));
@@ -7366,7 +7375,7 @@ void App::HandleKey (int key)
 			m_PendingTorrentTunnel = m_TorrentTunnel;
 			m_PromptStartup = m_TorrentSession.startupRevision;
 			m_PromptLimits = m_TorrentSession.limitsRevision;
-			BeginPrompt (PromptKind::TorrentLimits, "[save] down up slots | start 0-1440/pause: ",
+			BeginPrompt (PromptKind::TorrentLimits, "[save] down up slots | start 0-1440/pause/history-on/history-off: ",
 				std::to_string (m_TorrentSession.downloadKiB) + " " + std::to_string (m_TorrentSession.uploadKiB)
 					+ " " + std::to_string (m_TorrentSession.uploadSlots));
 			return;
@@ -7483,7 +7492,7 @@ void App::HandleKey (int key)
 						? i2p::i18n::tr ("Toggle sequential download? [y/N] ")
 						: key == 'Y' ? i2p::i18n::tr ("Clear local transfer history? [y/N] ")
 						: info.historyEnabled ? i2p::i18n::tr ("Disable and erase history? [y/N] ")
-						: i2p::i18n::tr ("Save uploaded bytes and activity hour locally? [y/N] "));
+						: i2p::i18n::tr ("Save uploaded bytes and activity and completion hours locally? [y/N] "));
 					return;
 				}
 				if (key == 'f')

@@ -310,7 +310,7 @@ namespace torrents
 		std::string webHost;
 		uint32_t webSlot = 0, webTotal = 0;
 		std::vector<TorrentWebSeedInfo> webSources { };
-		uint64_t uploadedHistory = 0, activityHour = 0;
+		uint64_t uploadedHistory = 0, activityHour = 0, addedHour = 0, completedHour = 0;
 		uint64_t metadataUploaded = 0, metadataRejected = 0;
 		bool recoveryHeld = false;
 		TorrentVerification verification;
@@ -340,6 +340,7 @@ namespace torrents
 		bool limitsConfigured = true;
 		TorrentStartupPolicy startup;
 		uint64_t startupRevision = 0, startupRemainingSeconds = 0;
+		bool historyDefault = false;
 		bool startupPending = false, startupError = false;
 		uint64_t inboxRevision = 0;
 		bool inboxEnabled = false, inboxError = false, inboxFull = false;

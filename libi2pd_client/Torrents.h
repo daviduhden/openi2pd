@@ -1267,6 +1267,10 @@ namespace torrents
 		size_t m_WebSelection = 0;
 		uint64_t m_WebLastTurn = 0;
 		TorrentHistory m_History;
+		bool m_HistoryDownloaded = false;
+		std::atomic<bool> m_HistoryInvalidated { false };
+		// Service only. Observe actual loss even across a rapid repair.
+		void RefreshHistory ();
 		// Service-thread retirement precedes registry slot reuse.
 		void ForgetTracker (size_t trackerID) noexcept;
 		uint64_t m_TrackerRevision = NextPageRevision ();
@@ -1524,6 +1528,7 @@ namespace torrents
 		{
 			if (index >= m_Pieces.size () || !m_Pieces[index].MarkCorrupt (epoch)) return false;
 			++m_SwarmEpoch;
+			m_HistoryInvalidated.store (true, std::memory_order_release);
 			m_IsComplete.store (false, std::memory_order_release);
 			return true;
 		}

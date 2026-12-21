@@ -1625,7 +1625,8 @@ namespace tui
 			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto action = detail::NextToken (rest);
 			const auto minutes = detail::ParseUnsigned (action);
-			if (!tunnel || !revision || !*revision || (action != "pause" && (!minutes || *minutes > 1440)))
+			if (!tunnel || !revision || !*revision || (action != "pause" && action != "history-on"
+				&& action != "history-off" && (!minutes || *minutes > 1440)))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid startup policy" });
 			request.type = RequestType::TorrentStartup;
 			request.tunnelIndex = *tunnel;

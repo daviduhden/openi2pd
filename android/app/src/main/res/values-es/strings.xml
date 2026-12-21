@@ -498,7 +498,7 @@ Defines native Android application resources.
     <string name="torrent_policy_pending">Guardado pendiente</string>
     <string name="torrent_order_on">Descargar piezas en orden</string>
     <string name="torrent_order_off">Priorizar las piezas escasas</string>
-    <string name="torrent_history_on">Guardar localmente los bytes subidos y la hora de actividad</string>
+    <string name="torrent_history_on">Guardar aquí los bytes subidos y las horas de actividad y fin</string>
     <string name="torrent_history_off">Desactivar y borrar el historial</string>
     <string name="torrent_history_clear">Borrar historial local de transferencias</string>
     <string name="torrent_page_range">%1$d–%2$d de %3$d</string>
@@ -848,5 +848,10 @@ Defines native Android application resources.
     <string name="torrent_magnet_preview">Vista previa del enlace</string>
     <string name="torrent_magnet_too_long">El enlace supera los 2048 bytes. Elige menos trackers.</string>
     <string name="torrent_magnet_confirm">Elige solo trackers que sepas que son públicos. El enlace incluirá sus direcciones y el tamaño del torrent.</string>
+    <string name="torrent_history_dates">Alta y fin (horas Unix) %1$s / %2$s</string>
+    <string name="torrent_default_history_on">Activar historial para nuevas altas</string>
+    <string name="torrent_default_history_off">Desactivar historial para nuevas altas</string>
+    <string name="torrent_default_history_consent">Para los metadatos añadidos en esta sesión, guardar localmente los bytes subidos y las horas de alta, actividad y fin. Cada torrent conserva el permiso hasta que lo desactives.</string>
+    <string name="torrent_default_history_stop">¿Desactivar el historial para futuras altas? Los torrents actuales conservan sus ajustes.</string>
     <string name="torrent_magnet_none">No hay trackers aptos en esta página</string>
 </resources>

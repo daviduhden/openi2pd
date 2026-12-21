@@ -89,6 +89,9 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 0 0 8 20"));
 	assert (startup && startup->type == RequestType::TorrentStartup && startup->argument == "pause");
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 1440"));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 history-on"));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 history-off"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 history-clear"));
 	for (const auto invalid : { "2 0 pause", "2 841 1441", "2 841 pause 5", "2 841 -1" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-STARTUP ") + invalid));
 	assert (idle && idle->type == RequestType::TorrentIdle && idle->pageRevision == 841 && idle->argument == "on");

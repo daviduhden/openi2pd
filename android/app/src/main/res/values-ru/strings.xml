@@ -501,7 +501,7 @@ Defines native Android application resources.
     <string name="torrent_policy_pending">Ожидает сохранения</string>
     <string name="torrent_order_on">Загружать части по порядку</string>
     <string name="torrent_order_off">Приоритет редких частей</string>
-    <string name="torrent_history_on">Сохранять локально объём отдачи и час активности</string>
+    <string name="torrent_history_on">Сохранять локально объём отдачи и часы активности и завершения</string>
     <string name="torrent_history_off">Отключить и удалить историю</string>
     <string name="torrent_history_clear">Очистить локальную историю передач</string>
     <string name="torrent_page_range">%1$d–%2$d из %3$d</string>
@@ -852,5 +852,10 @@ Defines native Android application resources.
     <string name="torrent_magnet_preview">Просмотр ссылки</string>
     <string name="torrent_magnet_too_long">Ссылка превышает 2048 байт. Выберите меньше трекеров.</string>
     <string name="torrent_magnet_confirm">Выбирайте только заведомо публичные трекеры. Ссылка будет содержать их адреса и размер торрента.</string>
+    <string name="torrent_history_dates">Добавлен / завершён (часы Unix) %1$s / %2$s</string>
+    <string name="torrent_default_history_on">Включить историю новых торрентов</string>
+    <string name="torrent_default_history_off">Отключить историю новых торрентов</string>
+    <string name="torrent_default_history_consent">Для добавленных в этом сеансе метаданных сохранять локально объём отдачи и часы добавления, активности и завершения. Согласие на каждый торрент сохраняется до отключения.</string>
+    <string name="torrent_default_history_stop">Отключить историю новых торрентов? Настройки текущих торрентов сохранятся.</string>
     <string name="torrent_magnet_none">На этой странице нет подходящих трекеров</string>
 </resources>

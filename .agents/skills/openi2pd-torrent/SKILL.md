@@ -312,9 +312,14 @@ from tracker construction fault injection. Witness tracker membership,
 peer ID and wake readiness before expecting an allocation checkpoint.
 
 Trace sequential ordering through shared-file priority, peer availability,
-the 32-piece window and the endgame fallback. Check local v2 settings
-against the v1 downgrade path. Only payload events update opted-in
-history. Never replay a session total into the persisted counter.
+the 32-piece window and the endgame fallback. Exercise the local v3
+settings downgrade through history clear, disable and sequence off.
+Admission time belongs to full metadata under the volatile session
+default. Do not backfill v1/v2 dates or infer completion on recheck.
+Only a payload download followed by whole-swarm verified completion
+may set that hour. Witness pending writes, invalidate and repair,
+and clear while already seeding. Never replay a session total into
+the persisted counter.
 
 - Select each control window from the owner collection before copying
   any detail rows. Keep list, file, peer and tracker revisions separate.

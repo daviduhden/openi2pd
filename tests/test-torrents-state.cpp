@@ -168,6 +168,22 @@ int main ()
 			assert (!DecodeTorrentLocalState (invalid, 7203, restored, error));
 			assert (EncodeTorrentLocalState (restored, error) == v2);
 		}
+		assert (!restored.history.addedHour && !restored.history.completedHour);
+		settings.history.addedHour = 1;
+		settings.history.completedHour = 2;
+		const auto dated = EncodeTorrentLocalState (settings, error);
+		assert (DecodeTorrentLocalState (dated, 7203, restored, error));
+		assert (restored.history == settings.history && EncodeTorrentLocalState (restored, error) == dated);
+		auto onlyDates = settings;
+		onlyDates.history.uploaded = onlyDates.history.activityHour = 0;
+		auto invalidDates = EncodeTorrentLocalState (onlyDates, error);
+		const auto consent = invalidDates.find ("7:historyi1e");
+		assert (consent != std::string::npos);
+		invalidDates[consent + 10] = '0';
+		assert (!DecodeTorrentLocalState (invalidDates, 7203, restored, error));
+		assert (restored.history == settings.history);
+		assert (DecodeTorrentLocalState (dated, 3600, restored, error));
+		assert (restored.history.addedHour == 1 && !restored.history.completedHour);
 		assert (DecodeTorrentLocalState (v2, 3600, restored, error));
 		assert (restored.history.activityHour == 1);
 		restored.history.enabled = false;

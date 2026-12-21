@@ -56,6 +56,8 @@ struct TorrentHistory
 	bool enabled = false;
 	uint64_t uploaded = 0;
 	uint64_t activityHour = 0;
+	// Unknown dates remain zero across opt-in and migration.
+	uint64_t addedHour = 0, completedHour = 0;
 
 	void Record (uint64_t uploadBytes, uint64_t epochSeconds);
 	bool operator== (const TorrentHistory &) const = default;

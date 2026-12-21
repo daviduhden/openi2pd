@@ -1039,6 +1039,8 @@ namespace tui
 			}
 			AppendField (payload, "detail.uploadedHistory", torrent.uploadedHistory);
 			AppendField (payload, "detail.activityHour", torrent.activityHour);
+			AppendField (payload, "detail.addedHour", torrent.addedHour);
+			AppendField (payload, "detail.completedHour", torrent.completedHour);
 			AppendField (payload, "detail.settingsPending", torrent.settingsPending);
 			AppendField (payload, "detail.settingsError", !torrent.commentPersistenceError.empty ());
 			AppendField (payload, "detail.comment", torrent.metaComment);
@@ -1230,6 +1232,7 @@ namespace tui
 			AppendField (payload, "session.limitsConfigured", session.limitsConfigured);
 			AppendField (payload, "session.limitsClamped", session.limitsClamped);
 			AppendField (payload, "session.startupRevision", session.startupRevision);
+			AppendField (payload, "session.historyDefault", session.historyDefault);
 			AppendField (payload, "session.startup", session.startup.pause
 				? std::string ("pause") : std::to_string (session.startup.minutes));
 			AppendField (payload, "session.startupRemaining", session.startupRemainingSeconds);
@@ -2090,7 +2093,9 @@ namespace tui
 				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetStartup };
 				command.policyRevision = request->pageRevision;
 				command.startup.pause = request->argument == "pause";
-				if (!command.startup.pause)
+				if (request->argument == "history-on" || request->argument == "history-off")
+					command.argument = request->argument;
+				else if (!command.startup.pause)
 					command.startup.minutes = static_cast<uint16_t> (*detail::ParseUnsigned (request->argument));
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}

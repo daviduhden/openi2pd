@@ -221,6 +221,7 @@ namespace torrents
 		m_Stopping.store (false, std::memory_order_release);
 		StartPeerDials ();
 		m_StartupAt = i2p::util::GetMonotonicSeconds ();
+		m_HistoryDefault = false;
 		m_StartupWrite.reset ();
 		m_LimitsWrite.reset ();
 		m_RecoveryOutstanding = false;
@@ -1313,6 +1314,13 @@ namespace torrents
 		// Keep admission closed until disk inspection and the
 		// persisted pause/privacy policy are both complete.
 		torrent->m_CapacityPending = true;
+		// This is admission of full metainfo. Recovered state takes
+		// precedence and no date is inferred from a magnet hint.
+		if (!m_ApplyingRecovery && m_HistoryDefault)
+		{
+			torrent->m_History.enabled = true;
+			torrent->m_History.addedHour = i2p::util::GetSecondsSinceEpoch () / 3600;
+		}
 		torrent->SetStopped (true);
 		const auto relative = std::filesystem::path (".openi2pd-state") / (ToHexString (hash) + ".state");
 		boost::asio::post (GetDiskIOService (),
@@ -1364,6 +1372,7 @@ namespace torrents
 									torrent->GetCommentStore ().IsEnabled () && !torrent->IsPrivate ());
 							}
 						}
+						if (!valid) torrent->m_History = { };
 						status.error = valid
 							? std::string { }
 							: (error.empty () ? "invalid torrent settings; explicit resume required" : error);
@@ -1390,6 +1399,7 @@ namespace torrents
 		TorrentLocalState state;
 		state.stopped = torrent->IsStopped () && !torrent->m_RecoveryHeld;
 		state.inOrder = torrent->m_InOrder;
+		torrent->RefreshHistory ();
 		state.history = torrent->m_History;
 		state.comments = torrent->GetCommentStore ();
 		state.priorities = torrent->GetFilePriorities ();
@@ -2230,6 +2240,7 @@ namespace torrents
 		snapshot.session.limitsPersisted = m_LimitsPersisted;
 		snapshot.session.limitsClamped = m_LimitsClamped;
 		snapshot.session.startup = m_StartupPolicy;
+		snapshot.session.historyDefault = m_HistoryDefault;
 		snapshot.session.startupRevision = m_StartupRecoveryPending ? 0 : m_StartupRevision;
 		snapshot.session.startupPending = static_cast<bool> (m_StartupWrite);
 		snapshot.session.startupError = m_StartupError;
@@ -2314,7 +2325,10 @@ namespace torrents
 				info.webTotal = static_cast<uint32_t> (torrent->m_WebSources.size ());
 			}
 			info.uploadedHistory = torrent->m_History.uploaded;
+			torrent->RefreshHistory ();
 			info.activityHour = torrent->m_History.activityHour;
+			info.addedHour = torrent->m_History.addedHour;
+			info.completedHour = torrent->m_History.completedHour;
 			info.downloaded = torrent->GetDownloaded ();
 			info.uploaded = torrent->GetUploaded ();
 			info.metadataUploaded = torrent->m_MetadataUploaded;
@@ -2678,6 +2692,16 @@ namespace torrents
 			if (m_StartupRecoveryPending || m_StartupWrite || !m_StartupRevision
 				|| command.policyRevision != m_StartupRevision)
 				return { false, "stale startup policy", 0, true };
+			if (!command.argument.empty ())
+			{
+				if (command.argument != "history-on" && command.argument != "history-off")
+					return { false, "invalid history default", 0 };
+				const auto next = NextPageRevision ();
+				if (!next) return { false, "history default unavailable", 0 };
+				m_HistoryDefault = command.argument == "history-on";
+				m_StartupRevision = next;
+				return { true, { }, 0 };
+			}
 			m_StartupWrite = SaveSessionFile (SessionFile::Startup, command.startup.Encode ());
 			if (!m_StartupWrite) return { false, "invalid startup policy or unavailable session", 0 };
 			m_ProposedStartup = command.startup;
@@ -2851,7 +2875,10 @@ namespace torrents
 				else if (action == "history-on")
 					torrent->m_History.enabled = true;
 				else if (action == "history-off" || action == "history-clear")
+				{
 					torrent->m_History = TorrentHistory { action == "history-clear" && torrent->m_History.enabled };
+					torrent->m_HistoryDownloaded = false;
+				}
 				else
 					return { false, "invalid transfer policy", command.torrentId };
 				torrent->m_PolicyRevision = NextPageRevision ();
@@ -5403,9 +5430,12 @@ namespace torrents
 							for (auto it : torrent->GetFiles ())
 								if (ts > it->GetLastAccessTime () + TORRENT_FILE_INACTIVITY_TIMEOUT) it->Close ();
 						});
+					torrent->RefreshHistory ();
 					auto state = m_AdminState.find (torrent->GetInfoHash ());
 					if (state != m_AdminState.end () && state->second.loaded
 						&& (state->second.dirty
+							|| (!state->second.pending
+								&& state->second.history.completedHour != torrent->m_History.completedHour)
 							|| state->second.commentRevision != torrent->GetCommentStore ().Revision ()
 							|| (!state->second.pending && state->second.history != torrent->m_History
 								&& ts >= state->second.historySavedAt && ts - state->second.historySavedAt >= 60)))

@@ -884,6 +884,7 @@ namespace torrents
 		std::shared_ptr<std::atomic<int>> m_StartupWrite;
 		uint64_t m_StartupRevision = NextPageRevision (), m_StartupAt = 0;
 		bool m_ApplyingRecovery = false, m_StartupError = false, m_RecoveryOutstanding = false;
+		bool m_HistoryDefault = false;
 		void RestoreIntent (Torrent & torrent, bool stopped, bool restoring);
 		void PumpRecovery (uint64_t now);
 		std::map<Torrent::InfoHash, bool> m_MagnetRecoveryPause; // service domain

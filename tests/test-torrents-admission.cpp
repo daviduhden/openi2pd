@@ -739,7 +739,10 @@ struct TorrentAdmissionTestAccess
 		files[0].first = "dir/a";
 		files[1].first = "directory/a";
 		files[1000].first = "dir/sub/b";
-		const auto torrent = Torrent::CreateV1 ("page", files, MIN_PIECE_LENGTH, { Hash (1) });
+		const std::vector<uint8_t> payload (files.size (), 7);
+		Torrent::InfoHash digest { };
+		assert (SHA1 (payload.data (), payload.size (), digest.data ()));
+		const auto torrent = Torrent::CreateV1 ("page", files, MIN_PIECE_LENGTH, { digest });
 		assert (torrent && torrent->IsValid ());
 		// Isolate snapshot and edit handling from disk admission.
 		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
@@ -752,17 +755,42 @@ struct TorrentAdmissionTestAccess
 			assert (snapshot && snapshot->torrents.size () == 1);
 			return snapshot->torrents.front ();
 		};
+		TorrentCommand defaults { TorrentCommandKind::SetStartup, 0, false, "history-on" };
+		defaults.policyRevision = tunnel.m_StartupRevision;
+		assert (tunnel.ExecuteControlCommandOnService (defaults).success);
+		assert (tunnel.ExecuteControlCommandOnService (defaults).stalePage);
+		assert (tunnel.m_HistoryDefault && !detail ().historyEnabled);
+		defaults.policyRevision = tunnel.m_StartupRevision;
+		defaults.argument = "history-off";
+		assert (tunnel.ExecuteControlCommandOnService (defaults).success && !tunnel.m_HistoryDefault);
 		TorrentCommand setting { TorrentCommandKind::SetPolicy, 1, false, "history-on" };
 		torrent->AddUploaded (7);
 		setting.policyRevision = detail ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (setting).success);
 		torrent->AddUploaded (3);
 		assert (detail ().uploadedHistory == 3 && detail ().uploaded == 10);
+		assert (!detail ().addedHour && !detail ().completedHour);
+		auto & piece = torrent->GetPiece (0);
+		const auto finish = [&]
+		{
+			const auto [offset, length] = piece.GetNextBlockToRequest ();
+			assert (!offset && length == payload.size ());
+			assert (piece.BlockReceived (payload.data (), length, offset) && piece.VerifyHash ());
+			piece.SetIsSaving (true);
+			torrent->AddDownloaded (length);
+			assert (!detail ().completedHour);
+			piece.SetIsSaving (false);
+			assert (detail ().completedHour);
+		};
+		finish ();
+		assert (torrent->InvalidatePiece (0) && !detail ().completedHour);
+		finish ();
 		setting.argument = "history-clear";
 		assert (tunnel.ExecuteControlCommandOnService (setting).stalePage && detail ().uploadedHistory == 3);
 		setting.policyRevision = detail ().policyRevision;
 		assert (tunnel.ExecuteControlCommandOnService (setting).success);
-		assert (detail ().historyEnabled && !detail ().uploadedHistory);
+		assert (detail ().historyEnabled && !detail ().uploadedHistory && !detail ().completedHour);
+		assert (torrent->InvalidatePiece (0));
 		torrent->AddUploaded (4);
 		setting.argument = "history-off";
 		setting.policyRevision = detail ().policyRevision;

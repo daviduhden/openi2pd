@@ -500,7 +500,7 @@ Defines native Android application resources.
     <string name="torrent_policy_pending">待保存</string>
     <string name="torrent_order_on">按顺序下载分块</string>
     <string name="torrent_order_off">优先下载稀有分块</string>
-    <string name="torrent_history_on">在本地保存上传字节数和活动时间（按小时）</string>
+    <string name="torrent_history_on">在本地保存上传字节数和活动、完成时间（按小时）</string>
     <string name="torrent_history_off">停用并清除历史记录</string>
     <string name="torrent_history_clear">清除本地传输历史记录</string>
     <string name="torrent_page_range">%1$d–%2$d，共 %3$d</string>
@@ -840,5 +840,10 @@ Defines native Android application resources.
     <string name="torrent_magnet_preview">预览链接</string>
     <string name="torrent_magnet_too_long">链接超过 2048 字节。请选择更少的 Tracker。</string>
     <string name="torrent_magnet_confirm">请只选择确定为公开的 Tracker。链接将包含其地址和种子内容大小。</string>
+    <string name="torrent_history_dates">添加 / 完成（Unix 小时）%1$s / %2$s</string>
+    <string name="torrent_default_history_on">为新种子启用历史</string>
+    <string name="torrent_default_history_off">停用新种子的历史</string>
+    <string name="torrent_default_history_consent">为本次会话中添加的元数据在本地保存上传字节数以及添加、活动和完成的小时。每个种子的授权持续有效，直到停用。</string>
+    <string name="torrent_default_history_stop">停用后续添加的种子的历史？现有种子的设置将保留。</string>
     <string name="torrent_magnet_none">此页没有符合条件的 Tracker</string>
 </resources>

@@ -511,7 +511,7 @@ Defines native Android application resources.
     <string name="torrent_policy_pending">Save pending</string>
     <string name="torrent_order_on">Download pieces in order</string>
     <string name="torrent_order_off">Prioritize rare pieces</string>
-    <string name="torrent_history_on">Save uploaded bytes and activity hour locally</string>
+    <string name="torrent_history_on">Save uploaded bytes and hours of activity and completion locally</string>
     <string name="torrent_history_off">Disable and erase history</string>
     <string name="torrent_history_clear">Clear local transfer history</string>
     <string name="torrent_page_range">%1$d–%2$d of %3$d</string>
@@ -857,5 +857,10 @@ Defines native Android application resources.
     <string name="torrent_magnet_preview">Preview link</string>
     <string name="torrent_magnet_too_long">The link exceeds 2048 bytes. Select fewer trackers.</string>
     <string name="torrent_magnet_confirm">Select only trackers you know are public. The link will include their addresses and the torrent size.</string>
+    <string name="torrent_history_dates">Added / completed (Unix hours) %1$s / %2$s</string>
+    <string name="torrent_default_history_on">Enable history for new torrents</string>
+    <string name="torrent_default_history_off">Stop history for new torrents</string>
+    <string name="torrent_default_history_consent">For metadata added this session, save uploaded bytes and hours of addition, activity and completion locally. Consent stays on each torrent until disabled.</string>
+    <string name="torrent_default_history_stop">Turn off history for future additions? Existing torrents keep their settings.</string>
     <string name="torrent_magnet_none">No eligible trackers on this page</string>
 </resources>

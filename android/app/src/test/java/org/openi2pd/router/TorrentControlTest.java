@@ -226,7 +226,11 @@ public class TorrentControlTest {
                 "detail.policyRevision", "11", "detail.inOrder", "0", "detail.historyEnabled", "1",
                 "detail.uploadedHistory", "18446744073709551615", "detail.activityHour", "1",
                 "detail.uploaded", "42", "detail.settingsPending", "0", "detail.settingsError", "0"));
+        fields.put("detail.addedHour", "1");
+        fields.put("detail.completedHour", "2");
         var policy = TorrentControl.TransferPolicy.read(fields);
+        assertEquals("1", policy.added());
+        assertEquals("2", policy.completed());
         assertEquals("18446744073709551615", policy.uploaded());
         assertEquals("TORRENT-POLICY 0 7 11 sequence-on", policy.command(0, "7", 0));
         assertEquals("TORRENT-POLICY 0 7 11 history-off", policy.command(0, "7", 1));
@@ -319,6 +323,8 @@ public class TorrentControlTest {
                 "session.uploadSlots", "200", "session.activeUploadSlots", "2"));
         assertEquals(2, snapshot.active());
         assertEquals("TORRENT-STARTUP 1 77 pause", TorrentControl.SessionLimits.startup(1, 77, "pause"));
+        assertEquals("TORRENT-STARTUP 1 77 history-on", TorrentControl.SessionLimits.startup(1, 77, "history-on"));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.SessionLimits.startup(1, 77, "history"));
         assertEquals("TORRENT-LIMITS-SAVE 1 42 3 4 5", TorrentControl.SessionLimits.save(1, 42, "3", "4", "5"));
         assertEquals("TORRENT-LIMITS 1 0 1048576 200",
                 TorrentControl.SessionLimits.command(1, "0", "1048576", "200"));

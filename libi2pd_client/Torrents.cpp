@@ -4166,10 +4166,30 @@ namespace torrents
 		if (add && m_History.enabled) m_History.Record (add, i2p::util::GetSecondsSinceEpoch ());
 	}
 
+	void Torrent::RefreshHistory ()
+	{
+		if (!m_History.enabled) return;
+		if (m_HistoryInvalidated.exchange (false)) m_History.completedHour = 0;
+		if ((!m_History.completedHour && !m_HistoryDownloaded) || m_CapacityPending
+			|| IsLocalVerificationRequested () || m_LocalVerificationActive.load ()) return;
+		if (!AreAllPiecesVerified ())
+			m_History.completedHour = 0;
+		else if (m_HistoryDownloaded && GetError () == eTorrentErrorNoError)
+		{
+			if (!m_History.completedHour)
+				m_History.completedHour = i2p::util::GetSecondsSinceEpoch () / 3600;
+			m_HistoryDownloaded = false;
+		}
+	}
+
 	void Torrent::AddDownloaded (size_t add)
 	{
 		m_Downloaded += add;
-		if (add && m_History.enabled) m_History.Record (0, i2p::util::GetSecondsSinceEpoch ());
+		if (add && m_History.enabled)
+		{
+			m_HistoryDownloaded = true;
+			m_History.Record (0, i2p::util::GetSecondsSinceEpoch ());
+		}
 	}
 
 	std::optional<RequestedBlockLease> Torrent::SelectNextBlockToRequest (

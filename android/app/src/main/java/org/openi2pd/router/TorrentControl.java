@@ -263,8 +263,11 @@ final class TorrentControl {
         static String startup(int tunnel, long revision, String value) {
             if (tunnel < 0 || revision <= 0)
                 throw new UserMessageException(R.string.torrent_limits_invalid);
-            return "TORRENT-STARTUP " + tunnel + " " + revision + " "
-                    + ("pause".equals(value) ? "pause" : Integer.toString(number(value, 0, 1440)));
+            String policy = switch (value) {
+                case "pause", "history-on", "history-off" -> value;
+                default -> Integer.toString(number(value, 0, 1440));
+            };
+            return "TORRENT-STARTUP " + tunnel + " " + revision + " " + policy;
         }
 
         static String save(int tunnel, long revision, String down, String up, String slots) {
@@ -350,7 +353,7 @@ final class TorrentControl {
 
     /** Local settings edits are bound to one observed transfer revision. */
     record TransferPolicy(long revision, boolean sequential, boolean history, String session,
-            String uploaded, String hour, boolean pending, boolean failed) {
+            String uploaded, String hour, String added, String completed, boolean pending, boolean failed) {
         private static boolean flag(Map<String, String> fields, String key) {
             return switch (fields.getOrDefault("detail." + key, "")) {
                 case "0" -> false;
@@ -374,6 +377,7 @@ final class TorrentControl {
             return new TransferPolicy(revision, flag(fields, "inOrder"),
                     flag(fields, "historyEnabled"), counter(fields, "uploaded"),
                     counter(fields, "uploadedHistory"), counter(fields, "activityHour"),
+                    counter(fields, "addedHour"), counter(fields, "completedHour"),
                     flag(fields, "settingsPending"), flag(fields, "settingsError"));
         }
 

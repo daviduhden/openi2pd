@@ -209,19 +209,33 @@ std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::strin
 	if (state.inOrder || state.history.enabled)
 	{
 		const auto & history = state.history;
-		if (history.enabled && history.activityHour > std::numeric_limits<uint64_t>::max () / 3600)
+		const bool dated = history.enabled && (history.addedHour || history.completedHour);
+		if (history.enabled && std::max ({ history.activityHour, history.addedHour, history.completedHour })
+			> std::numeric_limits<uint64_t>::max () / 3600)
 		{
 			error = "invalid history clock";
 			return { };
 		}
 		// Uploaded may exceed signed bencode integer capacity.
-		encoded = CreateDictionary ({
-			{ "activityHour", CreateInteger (static_cast<int64_t> (history.enabled ? history.activityHour : 0)) },
-			{ "comments", comments }, { "history", CreateInteger (history.enabled) },
-			{ "inOrder", CreateInteger (state.inOrder) }, { "priorities", encodedPriorities },
-			{ "stopped", CreateInteger (state.stopped) },
-			{ "uploaded", CreateByteString (std::to_string (history.enabled ? history.uploaded : 0)) },
-			{ "version", CreateInteger (2) } });
+		const auto activity = CreateInteger (static_cast<int64_t> (history.enabled ? history.activityHour : 0));
+		const auto added = CreateInteger (static_cast<int64_t> (dated ? history.addedHour : 0));
+		const auto completed = CreateInteger (static_cast<int64_t> (dated ? history.completedHour : 0));
+		const auto enabled = CreateInteger (history.enabled);
+		const auto order = CreateInteger (state.inOrder);
+		const auto stopped = CreateInteger (state.stopped);
+		const auto uploaded = CreateByteString (std::to_string (history.enabled ? history.uploaded : 0));
+		const auto version = CreateInteger (dated ? 3 : 2);
+		std::vector<std::pair<std::string_view, std::string_view>> fields { { "activityHour", activity },
+			{ "comments", comments }, { "history", enabled },
+			{ "inOrder", order }, { "priorities", encodedPriorities }, { "stopped", stopped },
+			{ "uploaded", uploaded }, { "version", version } };
+		if (dated)
+		{
+			fields.emplace_back ("addedHour", added);
+			fields.emplace_back ("completedHour", completed);
+			std::sort (fields.begin (), fields.end ());
+		}
+		encoded = CreateDictionary (fields);
 	}
 	else
 		encoded = CreateDictionary ({ { "comments", comments }, { "priorities", encodedPriorities },
@@ -250,7 +264,8 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 		return fail ("invalid local torrent state dictionary");
 	int64_t version = 0, stopped = -1;
 	if (!IntegerField (fields, "version", version)
-		|| !((version == 1 && fields.size () == 4) || (version == 2 && fields.size () == 8)))
+		|| !((version == 1 && fields.size () == 4) || (version == 2 && fields.size () == 8)
+			|| (version == 3 && fields.size () == 10)))
 		return fail ("unsupported local torrent state version");
 	if (!IntegerField (fields, "stopped", stopped) || (stopped != 0 && stopped != 1))
 		return fail ("invalid local torrent stopped flag");
@@ -258,7 +273,7 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 	if (!length || length != fields.at ("priorities").size () || priorities.size () > MAX_NUM_TORRENT_FILES)
 		return fail ("invalid local torrent priority count");
 	TorrentLocalState candidate;
-	if (version == 2)
+	if (version >= 2)
 	{
 		int64_t order = 0, history = 0, hour = 0;
 		if (!IntegerField (fields, "inOrder", order) || order < 0 || order > 1
@@ -276,6 +291,18 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 		candidate.inOrder = order == 1;
 		candidate.history.enabled = history == 1;
 		candidate.history.activityHour = std::min (static_cast<uint64_t> (hour), now / 3600);
+		if (version == 3)
+		{
+			int64_t added = 0, completed = 0;
+			if (!history || !IntegerField (fields, "addedHour", added) || added < 0
+				|| !IntegerField (fields, "completedHour", completed) || completed < 0)
+				return fail ("invalid transfer dates");
+			// A clock correction cannot reconstruct the real hour.
+			if (static_cast<uint64_t> (added) <= now / 3600)
+				candidate.history.addedHour = static_cast<uint64_t> (added);
+			if (static_cast<uint64_t> (completed) <= now / 3600)
+				candidate.history.completedHour = static_cast<uint64_t> (completed);
+		}
 	}
 	candidate.stopped = stopped == 1;
 	candidate.priorities.reserve (priorities.size ());
