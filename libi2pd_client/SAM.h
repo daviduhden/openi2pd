@@ -357,6 +357,7 @@ namespace client
 	{
 		i2p::util::Mapping values;
 		bool duplicate = false;
+		bool malformedQuote = false;
 	};
 
 	// Parses a SAM parameter list. Keys are normalized to upper case,
@@ -399,6 +400,7 @@ namespace client
 				// remainder as a bounded value.
 				++pos;
 				bool escaped = false;
+				bool closed = false;
 				while (pos < buf.size ())
 				{
 					const char ch = buf[pos++];
@@ -410,11 +412,15 @@ namespace client
 					else if (ch == '\\')
 						escaped = true;
 					else if (ch == '"')
+					{
+						closed = true;
 						break;
+					}
 					else
 						value.push_back (ch);
 				}
 				if (escaped) value.push_back ('\\');
+				if (!closed || (pos < buf.size () && !isSeparator (buf[pos]))) result.malformedQuote = true;
 			}
 			else
 			{
@@ -947,6 +953,12 @@ namespace client
 	};
 
 	bool ParseSAMDatagramHeader (std::string_view line, SAMDatagramHeader & header);
+
+	/// Apply UDP overrides atomically to the caller's defaults.
+	/// Invalid or repeated fields leave all three unchanged. Only
+	/// RAW may override the protocol selected by the session.
+	bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
+		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol);
 
 	// Byte offset the former single-buffer parser preserved between reads
 	// for a DATAGRAM SEND/RAW SEND frame. The socket now keeps an explicit

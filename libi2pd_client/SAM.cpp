@@ -337,6 +337,24 @@ namespace client
 		return true;
 	}
 
+	bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
+		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol)
+	{
+		if (options.empty ()) return true;
+		const auto parsed = ParseSAMParams (options);
+		auto from = fromPort;
+		auto to = toPort;
+		auto proto = protocol;
+		if (parsed.duplicate || parsed.malformedQuote ||
+			!ParseSAMPort (parsed.values, SAM_PARAM_FROM_PORT, from) ||
+			!ParseSAMPort (parsed.values, SAM_PARAM_TO_PORT, to) ||
+			!ParseSAMProtocol (parsed.values, SAM_PARAM_PROTOCOL, proto)) return false;
+		fromPort = from;
+		toPort = to;
+		if (raw) protocol = proto;
+		return true;
+	}
+
 	void SAMSocket::ConsumeInput (size_t len)
 	{
 		if (len >= m_InputSize)
@@ -1939,8 +1957,7 @@ namespace client
 	{
 		// Shared grammar: ParseSAMParams() also reports duplicate keys and
 		// treats a bare token as true, which SAMSocket::GetCommandParams()
-		// consumes. This static form stays available to the UDP first-line
-		// options and to tests.
+		// consumes. Admission needs the full result, not this view.
 		return ParseSAMParams (buf).values;
 	}
 
@@ -3279,36 +3296,9 @@ namespace client
 						// Per-datagram options override the session defaults.
 						uint16_t fromPort = session->FromPort, toPort = session->ToPort;
 						uint8_t protocol = session->Protocol;
-						if (!header.options.empty ())
-						{
-							auto params = SAMSocket::ExtractParams (header.options);
-							uint16_t value = 0;
-							if (params.Contains (SAM_PARAM_FROM_PORT))
-							{
-								if (ParseSAMNumber (params[SAM_PARAM_FROM_PORT], value))
-									fromPort = value;
-								else
-									LogPrint (eLogWarning, "SAM: Invalid datagram FROM_PORT, using session default");
-							}
-							if (params.Contains (SAM_PARAM_TO_PORT))
-							{
-								if (ParseSAMNumber (params[SAM_PARAM_TO_PORT], value))
-									toPort = value;
-								else
-									LogPrint (eLogWarning, "SAM: Invalid datagram TO_PORT, using session default");
-							}
-							if (session->Type == SAMSessionType::eSAMSessionTypeRaw
-								&& params.Contains (SAM_PARAM_PROTOCOL))
-							{
-								uint8_t proto = 0;
-								if (ParseSAMNumber (params[SAM_PARAM_PROTOCOL], proto))
-									protocol = proto;
-								else
-									LogPrint (eLogWarning, "SAM: Invalid datagram PROTOCOL, using session default");
-							}
-							LogPrint (eLogInfo, "SAM: Datagram params are FROM_PORT=", fromPort, " TO_PORT=", toPort,
-								" PROTOCOL=", (unsigned)protocol);
-						}
+						const bool raw = session->Type == SAMSessionType::eSAMSessionTypeRaw;
+						if (!ResolveSAMDatagramOptions (header.options, raw, fromPort, toPort, protocol))
+							return ReceiveDatagram ();
 						session->SendDatagram (
 							header.destination, (const uint8_t *)eol, payloadLen, fromPort, toPort, protocol);
 					}

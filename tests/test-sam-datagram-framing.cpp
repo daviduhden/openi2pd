@@ -12,6 +12,8 @@
  */
 
 #include <cassert>
+#include <cstdint>
+#include <initializer_list>
 #include <string_view>
 
 #include "SAM.h"
@@ -37,6 +39,25 @@ int main ()
 	assert (header.sessionID == "nick");
 	assert (header.destination == "dest");
 	assert (header.options == "FROM_PORT=1234 TO_PORT=5678 PROTOCOL=18");
+	uint16_t from = 1, to = 2;
+	uint8_t protocol = 3;
+	assert (ResolveSAMDatagramOptions (header.options, true, from, to, protocol));
+	assert (from == 1234 && to == 5678 && protocol == 18);
+	// Any malformed override rejects the entire datagram, even if a
+	// preceding field was valid or a duplicate used another case.
+	for (const auto * bad : { "FROM_PORT=-1", "FROM_PORT=65536", "TO_PORT=", "FROM_PORT=1 TO_PORT=65536",
+		"FROM_PORT=1 TO_PORT=2 PROTOCOL=256", "PROTOCOL=18x", "TO_PORT", "FROM_PORT=1 from_port=2",
+		"PROTOCOL=1 protocol=1", "TO_PORT=\"4", "TO_PORT=\"4\"x" })
+	{
+		assert (!ResolveSAMDatagramOptions (bad, true, from, to, protocol));
+		assert (!ResolveSAMDatagramOptions (bad, false, from, to, protocol));
+		assert (from == 1234 && to == 5678 && protocol == 18);
+	}
+	assert (ResolveSAMDatagramOptions ("TO_PORT=0 PROTOCOL=33", false, from, to, protocol));
+	assert (from == 1234 && !to && protocol == 18);
+	assert (ResolveSAMDatagramOptions ("FROM_PORT=65535 PROTOCOL=0", true, from, to, protocol));
+	assert (ResolveSAMDatagramOptions ("", true, from, to, protocol));
+	assert (from == 65535 && !to && !protocol);
 
 	// Any 3.x version is accepted on the first line.
 	assert (ParseSAMDatagramHeader ("3.0 nick dest", header));
