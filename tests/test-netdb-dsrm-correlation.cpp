@@ -14,12 +14,93 @@
 #include <cassert>
 #include <cstdint>
 #include <cstring>
+#include <memory>
 
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
 #include "NetDbRequests.h"
 #include "RouterContext.h"
+
+namespace i2p::data
+{
+struct NetDbRequestTestAccess
+{
+	static void CheckDrops (const IdentHash & key, const IdentHash & first, const IdentHash & second)
+	{
+		// Drive the real executor manually. Hold the old entry across
+		// replacement to distinguish identity checks from expiration.
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		auto & io = service->GetIOService ();
+		auto request = service->CreateRequest (key, false, true);
+		auto msg = request->CreateRequestMessage (first);
+		msg->onDrop = service->MakeDrop (request);
+		msg->Drop ();
+		assert (request->CreateRequestMessage (second));
+		assert (io.poll () == 1 && request->IsActive () && request->GetNumAttempts () == 2);
+
+		auto stale = service->MakeDrop (request);
+		stale ();
+		service->m_RequestedDestinations.erase (key);
+		unsigned failures = 0;
+		auto replacement = service->CreateRequest (key, false, true, [&] (auto router)
+		{
+			assert (!router);
+			++failures;
+		});
+		service->RequestComplete (key, nullptr); // rejected store
+		assert (io.poll () == 1 && request->IsActive () && replacement->IsActive ());
+		service->CreateRequest (key, false, true, [] (auto) { throw 1; });
+		unsigned afterException = 0;
+		service->CreateRequest (key, false, true, [&] (auto) { ++afterException; });
+		request.reset ();
+
+		// Exhaustion is terminal even when duplicate drops were
+		// already queued. No real network peer is required.
+		for (int i = 0; i < MAX_NUM_REQUEST_ATTEMPTS; ++i) assert (replacement->CreateRequestMessage (first));
+		auto current = service->MakeDrop (replacement);
+		current ();
+		current ();
+		assert (io.poll () == 2 && failures == 1 && afterException == 1 && !replacement->IsActive ());
+		replacement.reset ();
+
+		unsigned refused = 0;
+		auto live = service->CreateRequest (first, false, true, [&] (auto result)
+		{
+			assert (!result);
+			++refused;
+		});
+		assert (live->CreateRequestMessage (second));
+		auto late = service->MakeDrop (live);
+		std::weak_ptr<RequestedDestination> old = live;
+		live.reset ();
+		late ();
+		service->PostRequestDestination (second, [&] (auto result)
+		{
+			assert (!result);
+			++refused;
+		}, true);
+		service->m_DiscoveredRouterHashes.push_back (first);
+		service->ScheduleDiscoveredRoutersRequest ();
+		service->Stop ();
+		assert (refused == 2 && old.expired () && service->m_DiscoveredRouterHashes.empty ());
+		io.restart ();
+		service->m_Accepting.store (true);
+		late ();
+		assert (!io.poll () && refused == 2);
+		std::weak_ptr<NetDbRequests> owner = service;
+		auto last = service->CreateRequest (key, false, true);
+		assert (last->CreateRequestMessage (first));
+		auto undelivered = service->MakeDrop (last);
+		last.reset ();
+		undelivered ();
+		service.reset ();
+		assert (owner.expired ());
+		undelivered ();
+	}
+};
+}
 
 // Static checks for RequestedDestination lookup/response correlation:
 // exploratory lookup type on the direct path, exclusion growth,
@@ -163,6 +244,7 @@ void TestExcludedAndRequestedPeersAreSeparate ()
 int main ()
 {
 	InitializeLocalIdentity ();
+	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
 	TestResponseSenderTracking ();
 	TestSenderOutsideRequestedSet ();

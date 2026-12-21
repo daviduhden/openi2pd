@@ -250,7 +250,7 @@ namespace transport
 		}
 		if (!m_Service)
 		{
-			m_Service = std::make_unique<boost::asio::io_context> ();
+			m_Service = std::make_shared<boost::asio::io_context> ();
 			m_Work = std::make_unique<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> (
 				m_Service->get_executor ());
 			m_PeerCleanupTimer = std::make_unique<boost::asio::steady_timer> (*m_Service);
@@ -813,7 +813,7 @@ namespace transport
 		{
 			LogPrint (eLogInfo, "Transports: RouterInfo for ", ident.ToBase64 (), " not found, requested");
 			i2p::data::netdb.RequestDestination (
-				ident, std::bind (&Transports::RequestComplete, this, std::placeholders::_1, ident));
+				ident, MakeLookupCompletion (ident, peer));
 		}
 		return true;
 	}
@@ -924,35 +924,52 @@ namespace transport
 		}
 	}
 
-	void Transports::RequestComplete (
-		std::shared_ptr<const i2p::data::RouterInfo> r, const i2p::data::IdentHash & ident)
+	Transports::LookupCompletion Transports::MakeLookupCompletion (
+		const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer)
 	{
-		boost::asio::post (*m_Service, std::bind (&Transports::HandleRequestComplete, this, r, ident));
+		std::weak_ptr<boost::asio::io_context> executor = m_Service;
+		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
+		std::weak_ptr<Peer> pending = peer;
+		return [executor, target, pending, ident, attempt = ++peer->lookupAttempt]
+			(std::shared_ptr<i2p::data::RouterInfo> router)
+		{
+			// NetDb may finish after Stop or destruction. Pin only
+			// the executor here. The run and its sessions can only
+			// be borrowed on the joined transport thread.
+			if (target.expired () || pending.expired ()) return;
+			if (auto io = executor.lock ())
+				boost::asio::post (*io, [target, pending, ident, attempt, router = std::move (router)]
+				{
+					auto run = target.lock ();
+					if (!run || !run->get ().IsRunning ()) return;
+					if (auto waiting = pending.lock ())
+						run->get ().HandleRequestComplete (router, ident, waiting, attempt);
+				});
+		};
 	}
 
-	void Transports::HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r, i2p::data::IdentHash ident)
+	void Transports::HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r,
+		const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer, uint64_t attempt)
 	{
-		std::shared_ptr<Peer> peer;
 		{
-			std::lock_guard<std::mutex> l (m_PeersMutex);
+			std::lock_guard lock (m_PeersMutex);
 			auto it = m_Peers.find (ident);
-			if (it != m_Peers.end ())
-			{
-				if (r)
-					peer = it->second;
-				else
-					m_Peers.erase (it);
-			}
+			if (it == m_Peers.end () || it->second != peer || attempt != peer->lookupAttempt
+				|| peer->isDone || peer->router || peer->IsConnected ()) return;
+			if (r && (!r->GetIdentity () || r->GetIdentHash () != ident)) return;
+			if (!r) m_Peers.erase (it);
 		}
-
-		if (peer && !peer->router && r)
+		if (r)
 		{
 			LogPrint (eLogDebug, "Transports: RouterInfo for ", ident.ToBase64 (), " found, trying to connect");
 			peer->SetRouter (r);
-			if (!peer->IsConnected ()) ConnectToPeer (ident, peer);
+			ConnectToPeer (ident, peer);
 		}
-		else if (!r)
+		else
+		{
 			LogPrint (eLogInfo, "Transports: RouterInfo not found, failed to send messages");
+			peer->Done ();
+		}
 	}
 
 	void Transports::DetectExternalIP ()
@@ -1316,6 +1333,7 @@ namespace transport
 			{
 				std::lock_guard<std::mutex> l (m_PeersMutex);
 				peer->numAttempts = 0;
+				++peer->lookupAttempt; // the connection supersedes any lookup
 				peer->router = nullptr; // we don't need RouterInfo after successive connect
 				peer->sessions.push_back (session);
 				try

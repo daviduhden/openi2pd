@@ -16,6 +16,8 @@
 #define NETDB_REQUESTS_H__
 
 #include <inttypes.h>
+#include <atomic>
+#include <mutex>
 #include <memory>
 #include <random>
 #include <functional>
@@ -116,15 +118,27 @@ namespace data
 		NetDbRequests ();
 		~NetDbRequests ();
 
+		/// The shared service's lifecycle owner serializes Start and
+		/// Stop outside the request thread and completion callbacks.
 		void Start ();
+		/// Close admission, join before timer cancellation and drain
+		/// rejected work before releasing the request pool.
 		void Stop ();
 
+		/// Notify a successful store. Null or mismatched results
+		/// have no authority over the current lookup attempt.
 		void RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r);
 		void PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg);
 		void PostRequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
 
 	private:
+		friend struct NetDbRequestTestAccess;
+		// Posts receive null if retirement wins before dispatch.
+		void Submit (std::function<void (NetDbRequests *)> task);
+		using TimerHandler = void (NetDbRequests::*) (const boost::system::error_code &);
+		void Wait (boost::asio::steady_timer & timer, TimerHandler handler);
+		std::function<void ()> MakeDrop (const std::shared_ptr<RequestedDestination> & request);
 		std::shared_ptr<RequestedDestination> CreateRequest (const IdentHash & destination, bool isExploratory,
 			bool direct = false, RequestedDestination::RequestComplete requestComplete = nullptr);
 		std::shared_ptr<RequestedDestination> FindRequest (const IdentHash & ident) const;
@@ -148,6 +162,9 @@ namespace data
 		void HandleDiscoveredRoutersTimer (const boost::system::error_code & ecode);
 
 	private:
+		std::mutex m_SubmissionMutex;
+		std::atomic<bool> m_Accepting { false };
+		uint64_t m_DiscoveryEpoch = 0;
 		i2p::util::MemoryPoolMt<RequestedDestination> m_RequestedDestinationsPool;
 		std::unordered_map<IdentHash, std::shared_ptr<RequestedDestination>> m_RequestedDestinations;
 		std::list<IdentHash> m_DiscoveredRouterHashes;

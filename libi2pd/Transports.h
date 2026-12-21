@@ -254,6 +254,7 @@ namespace transport
 	struct Peer
 	{
 		std::atomic<int> numAttempts;
+		uint64_t lookupAttempt = 0; // transports executor only
 		std::shared_ptr<const i2p::data::RouterInfo> router;
 		std::list<std::shared_ptr<TransportSession>> sessions;
 		uint64_t creationTime, nextRouterInfoUpdateTime, lastSelectionTime;
@@ -563,8 +564,11 @@ namespace transport
 
 	private:
 		void Run ();
-		void RequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r, const i2p::data::IdentHash & ident);
-		void HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r, i2p::data::IdentHash ident);
+		friend struct PeerLookupTestAccess;
+		using LookupCompletion = std::function<void (std::shared_ptr<i2p::data::RouterInfo>)>;
+		LookupCompletion MakeLookupCompletion (const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer);
+		void HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r,
+			const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer, uint64_t attempt);
 		std::shared_ptr<TransportSession> PostMessages (
 			const i2p::data::IdentHash & ident, std::list<std::shared_ptr<i2p::I2NPMessage>> & msgs);
 		bool ConnectToPeer (const i2p::data::IdentHash & ident, std::shared_ptr<Peer> peer);
@@ -604,7 +608,7 @@ namespace transport
 		std::atomic<bool> m_HasNTCP2 { false };
 		bool m_IsNAT, m_CheckReserved;
 		std::unique_ptr<std::thread> m_Thread;
-		std::unique_ptr<boost::asio::io_context> m_Service;
+		std::shared_ptr<boost::asio::io_context> m_Service;
 		std::unique_ptr<boost::asio::executor_work_guard<boost::asio::io_context::executor_type>> m_Work;
 		std::unique_ptr<boost::asio::steady_timer> m_PeerCleanupTimer, m_PeerTestTimer, m_UpdateBandwidthTimer;
 

@@ -9,7 +9,7 @@
  * - A component may try to send before Transports::Start() created its
  *   io_context. The online flag defaults to true, so the guard must test
  *   the service itself; otherwise boost::asio::post dereferences a null
- *   unique_ptr and the process crashes. Both send entry points must report
+ *   executor and the process crashes. Both send entry points must report
  *   an invalid future and drop the message, exactly like the offline path.
  * - A staggered peer-test timer survives Stop()/Start() because the
  *   transports io_context is restarted, not rebuilt. Its handler must be
@@ -36,6 +36,60 @@
 
 namespace i2p::transport
 {
+struct PeerLookupTestAccess
+{
+	static void Check ()
+	{
+		Transports::LookupCompletion late;
+		{
+			Transports manager;
+			manager.m_Service = std::make_shared<boost::asio::io_context> ();
+			auto & io = *manager.m_Service;
+			auto guard = boost::asio::make_work_guard (io);
+			manager.m_IsRunning.store (true);
+			manager.m_PeerEvents = std::make_shared<Transports::PeerEventTarget> (manager);
+			i2p::data::IdentHash ident;
+			ident.Fill (0);
+			auto first = std::make_shared<Peer> (nullptr, 1);
+			auto second = std::make_shared<Peer> (nullptr, 2);
+			manager.m_Peers[ident] = first;
+			auto replaced = manager.MakeLookupCompletion (ident, first);
+			replaced (nullptr);
+			manager.m_Peers[ident] = second;
+			auto stale = manager.MakeLookupCompletion (ident, second);
+			assert (io.poll () == 1 && manager.m_Peers.at (ident) == second);
+			stale (nullptr);
+			auto previousRun = manager.MakeLookupCompletion (ident, second);
+			assert (io.poll () == 1 && manager.m_Peers.at (ident) == second);
+
+			// Even an already queued result loses authority at stop.
+			previousRun (nullptr);
+			manager.Stop ();
+			io.restart ();
+			manager.m_IsRunning.store (true);
+			manager.m_PeerEvents = std::make_shared<Transports::PeerEventTarget> (manager);
+			manager.m_Peers[ident] = second;
+			assert (io.poll () == 1 && manager.m_Peers.at (ident) == second);
+			auto current = manager.MakeLookupCompletion (ident, second);
+			NTCP2Server server;
+			second->sessions.push_back (std::make_shared<NTCP2Session> (server));
+			current (nullptr);
+			assert (io.poll () == 1 && manager.m_Peers.at (ident) == second);
+			second->sessions.clear ();
+			auto failed = manager.MakeLookupCompletion (ident, second);
+			unsigned drops = 0;
+			auto delayed = i2p::NewI2NPMessage ();
+			delayed->onDrop = [&] { assert (!manager.GetNumPeers ()); ++drops; };
+			second->delayedMessages.push_back (delayed);
+			failed (nullptr);
+			failed (nullptr);
+			assert (io.poll () == 2 && drops == 1 && second->isDone);
+			late = manager.MakeLookupCompletion (ident, first);
+		}
+		late (nullptr);
+	}
+};
+
 struct EphemeralSupplierTestAccess
 {
 	static void Check ()
@@ -303,6 +357,7 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	i2p::transport::PeerLookupTestAccess::Check ();
 	i2p::transport::EphemeralSupplierTestAccess::Check ();
 	CheckTransportBudget ();
 	using History = i2p::transport::TrafficHistory;

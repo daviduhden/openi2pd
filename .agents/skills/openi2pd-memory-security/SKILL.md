@@ -107,6 +107,16 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- A pooled netDb request may outlive its message but must never
+  outlive its pool. Lock weak drop references only on the request
+  executor, after submission admission. Compare the active map entry
+  and attempt, and ignore uncorrelated store refusals. Close admission
+  and join before cancelling and draining all four timers.
+  At the transport consumer, pin only the executor from other threads.
+  Verify run, peer and attempt on dispatch before retiring delayed
+  messages outside the peer lock. Cover both ends in
+  `test-netdb-dsrm-correlation` and `test-transports-prestart-send`.
+
 - For inbound short tunnel builds, require a garlic envelope whenever
   the carrier endpoint differs from the intended gateway. Exercise
   wrapper refusal and the same-endpoint exception independently.

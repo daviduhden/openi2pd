@@ -7,8 +7,8 @@
  * Implements requested-destination lookups: request coalescing,
  * tunneled and direct DatabaseLookup dispatch, excluded-peer tracking,
  * retries and timeouts, search-reply processing and exploratory
- * sampling. Requests and callbacks are confined to the service's asio
- * thread, with bounded pending pools and periodic cleanup.
+ * sampling. Requests run on the service executor. Shutdown refuses
+ * queued submissions after joining the worker.
  *
  */
 
@@ -97,11 +97,16 @@ namespace data
 
 	void RequestedDestination::InvokeRequestComplete (std::shared_ptr<RouterInfo> r)
 	{
-		if (!m_RequestComplete.empty ())
+		// Detach before invoking external code. A throwing observer
+		// must not cause another observer to miss its only completion
+		// or cause the destructor to deliver an already sent result.
+		decltype (m_RequestComplete) callbacks;
+		callbacks.swap (m_RequestComplete);
+		for (auto & callback : callbacks)
 		{
-			for (auto it : m_RequestComplete)
-				if (it != nullptr) it (r);
-			m_RequestComplete.clear ();
+			if (!callback) continue;
+			try { callback (r); }
+			catch (...) { LogPrint (eLogError, "NetDbReq: Completion callback failed"); }
 		}
 	}
 
@@ -140,35 +145,83 @@ namespace data
 
 	void NetDbRequests::Start ()
 	{
-		if (!IsRunning ())
+		if (IsRunning ()) return;
+		m_Accepting.store (true);
+		try
 		{
-			StartIOService ();
 			ScheduleManageRequests ();
 			ScheduleCleanup ();
 			if (!i2p::context.IsHidden ()) ScheduleExploratory (EXPLORATORY_REQUEST_INTERVAL);
+			StartIOService ();
+		}
+		catch (...)
+		{
+			Stop ();
+			throw;
 		}
 	}
 
 	void NetDbRequests::Stop ()
 	{
-		if (IsRunning ())
 		{
-			m_ManageRequestsTimer.cancel ();
-			m_ExploratoryTimer.cancel ();
-			m_CleanupTimer.cancel ();
-			StopIOService ();
-
-			m_RequestedDestinations.clear ();
-			m_RefreshQueue.clear ();
-			m_NextRefreshMs = 0;
-			m_RequestedDestinationsPool.CleanUpMt ();
+			std::lock_guard lock (m_SubmissionMutex);
+			if (!m_Accepting.exchange (false)) return;
 		}
+		// Join before touching any timer. An admitted callback may
+		// still be rearming it while the stop request is in flight.
+		StopIOService ();
+		m_ManageRequestsTimer.cancel ();
+		m_ExploratoryTimer.cancel ();
+		m_CleanupTimer.cancel ();
+		m_DiscoveredRoutersTimer.cancel ();
+		// No more posts can enter this executor. Consume the closed
+		// handlers so retained callbacks do not survive a restart.
+		auto & io = GetIOService ();
+		if (io.stopped ()) io.restart ();
+		io.poll ();
+		io.stop ();
+		// Do not run client callbacks in the pool's locked deleter.
+		for (auto & entry : m_RequestedDestinations) entry.second->Fail ();
+		m_RequestedDestinations.clear ();
+		m_DiscoveredRouterHashes.clear ();
+		m_RefreshQueue.clear ();
+		m_NextRefreshMs = 0;
+		m_RequestedDestinationsPool.CleanUpMt ();
+	}
+
+	void NetDbRequests::Submit (std::function<void (NetDbRequests *)> task)
+	{
+		{
+			std::lock_guard lock (m_SubmissionMutex);
+			if (m_Accepting.load ())
+			{
+				boost::asio::post (GetIOService (), [weak = weak_from_this (), task = std::move (task)]
+				{
+					auto service = weak.lock ();
+					task (service && service->m_Accepting.load () ? service.get () : nullptr);
+				});
+				return;
+			}
+		}
+		task (nullptr);
+	}
+
+	void NetDbRequests::Wait (boost::asio::steady_timer & timer, TimerHandler handler)
+	{
+		timer.async_wait ([weak = weak_from_this (), handler, epoch = m_DiscoveryEpoch]
+			(const boost::system::error_code & error)
+		{
+			auto service = weak.lock ();
+			if (!service || !service->m_Accepting.load () || error) return;
+			if (handler == &NetDbRequests::HandleDiscoveredRoutersTimer && epoch != service->m_DiscoveryEpoch) return;
+			(service.get ()->*handler) (error);
+		});
 	}
 
 	void NetDbRequests::ScheduleCleanup ()
 	{
 		m_CleanupTimer.expires_after (std::chrono::seconds (REQUESTED_DESTINATIONS_POOL_CLEANUP_INTERVAL));
-		m_CleanupTimer.async_wait (std::bind (&NetDbRequests::HandleCleanupTimer, this, std::placeholders::_1));
+		Wait (m_CleanupTimer, &NetDbRequests::HandleCleanupTimer);
 	}
 
 	void NetDbRequests::HandleCleanupTimer (const boost::system::error_code & ecode)
@@ -207,36 +260,37 @@ namespace data
 		}
 		// request RouterInfo directly
 		auto dest = m_RequestedDestinationsPool.AcquireSharedMt (destination, isExploratory, direct);
-		if (requestComplete) dest->AddRequestComplete (requestComplete);
-		m_RequestedDestinations.emplace (destination, dest);
+		auto [position, inserted] = m_RequestedDestinations.emplace (destination, dest);
+		if (!inserted) return nullptr;
+		try
+		{
+			if (requestComplete) dest->AddRequestComplete (requestComplete);
+		}
+		catch (...)
+		{
+			m_RequestedDestinations.erase (position);
+			throw;
+		}
 		return dest;
 	}
 
 	void NetDbRequests::RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r)
 	{
-		boost::asio::post (GetIOService (),
-			[weak = weak_from_this (), ident, success = bool (r)] ()
-			{
-				auto self = weak.lock ();
-				if (!self || !self->IsRunning ()) return;
-				std::shared_ptr<RequestedDestination> request;
-				auto it = self->m_RequestedDestinations.find (ident);
-				if (it != self->m_RequestedDestinations.end ())
-				{
-					// A store may have lost a race to a newer
-					// generation. A stale replay must not consume
-					// a pending refresh.
-					auto current = success ? netdb.FindRouter (ident) : nullptr;
-					if (success && !current) return;
-					request = it->second;
-					if (request->IsExploratory ()) self->m_RequestedDestinations.erase (it);
-					// otherwise cache for a while
-					if (current)
-						request->Success (current);
-					else
-						request->Fail ();
-				}
-			});
+		// A rejected store carries no attempt identifier. It cannot
+		// terminate a lookup. Local failures retire the exact request
+		// at the caller, while a valid store can satisfy any waiter.
+		if (!r || !r->GetIdentity () || r->GetIdentHash () != ident) return;
+		Submit ([ident] (NetDbRequests * self)
+		{
+			if (!self) return;
+			auto request = self->FindRequest (ident);
+			if (!request || !request->IsActive ()) return;
+			// A replacement or expiry can win before dispatch.
+			auto current = netdb.FindRouter (ident);
+			if (!current) return;
+			if (request->IsExploratory ()) self->m_RequestedDestinations.erase (ident);
+			request->Success (current);
+		});
 	}
 
 	std::shared_ptr<RequestedDestination> NetDbRequests::FindRequest (const IdentHash & ident) const
@@ -287,6 +341,26 @@ namespace data
 		}
 	}
 
+	std::function<void ()> NetDbRequests::MakeDrop (const std::shared_ptr<RequestedDestination> & request)
+	{
+		// Capture only after construction has assigned this attempt.
+		// The pooled destination must never be pinned on a transport
+		// thread or retained by an undelivered executor callback.
+		const std::weak_ptr<RequestedDestination> pending = request;
+		return [weak = weak_from_this (), pending, attempt = request->GetNumAttempts ()]
+		{
+			if (auto service = weak.lock (); service && !pending.expired ())
+				service->Submit ([pending, attempt] (NetDbRequests * self)
+				{
+					if (!self) return;
+					auto dest = pending.lock ();
+					if (!dest || !dest->IsActive () || dest->GetNumAttempts () != attempt
+						|| self->FindRequest (dest->GetDestination ()) != dest) return;
+					if (!self->SendNextRequest (dest)) dest->Fail ();
+				});
+		};
+	}
+
 	bool NetDbRequests::SendNextRequest (std::shared_ptr<RequestedDestination> dest)
 	{
 		if (!dest || !dest->IsActive ()) return false;
@@ -301,25 +375,14 @@ namespace data
 				if (direct && !nextFloodfill->IsReachableFrom (i2p::context.GetRouterInfo ())
 					&& !i2p::transport::transports.IsConnected (nextFloodfill->GetIdentHash ()))
 					direct = false; // floodfill can't be reached directly
-				auto s = shared_from_this ();
-				// I2NPMessage::Drop() may run on a transport or tunnel thread.
-				// Do not read RequestedDestination state there; re-check on the
-				// NetDbRequests strand so all request state stays single-threaded.
-				auto onDrop = [s, dest] ()
-				{
-					boost::asio::post (s->GetIOService (),
-						[s, dest] ()
-						{
-							if (dest->IsActive ()) s->SendNextRequest (dest);
-						});
-				};
 				if (direct)
 				{
 					if (CheckLogLevel (eLogDebug))
 						LogPrint (eLogDebug, "NetDbReq: Try ", dest->GetDestination ().ToBase64 (), " at ", count,
 							" floodfill ", nextFloodfill->GetIdentHash ().ToBase64 (), " directly");
 					auto msg = dest->CreateRequestMessage (nextFloodfill->GetIdentHash ());
-					msg->onDrop = onDrop;
+					if (!msg) return false;
+					msg->onDrop = MakeDrop (dest);
 					i2p::transport::transports.SendMessage (nextFloodfill->GetIdentHash (), msg);
 				}
 				else
@@ -336,10 +399,12 @@ namespace data
 									count, " floodfill ", nextFloodfill->GetIdentHash ().ToBase64 (),
 									" through tunnels");
 							auto msg = dest->CreateRequestMessage (nextFloodfill, inbound);
-							msg->onDrop = onDrop;
-							outbound->SendTunnelDataMsgTo (nextFloodfill->GetIdentHash (), 0,
-								i2p::garlic::WrapECIESX25519MessageForRouter (
-									msg, nextFloodfill->GetIdentity ()->GetEncryptionPublicKey ()));
+							if (!msg) return false;
+							msg = i2p::garlic::WrapECIESX25519MessageForRouter (
+								std::move (msg), nextFloodfill->GetIdentity ()->GetEncryptionPublicKey ());
+							if (!msg) return false;
+							msg->onDrop = MakeDrop (dest);
+							outbound->SendTunnelDataMsgTo (nextFloodfill->GetIdentHash (), 0, msg);
 						}
 						else
 						{
@@ -376,11 +441,7 @@ namespace data
 	{
 		m_ManageRequestsTimer.expires_after (
 			std::chrono::milliseconds (MANAGE_REQUESTS_INTERVAL + m_Rng () % MANAGE_REQUESTS_INTERVAL_VARIANCE));
-		m_ManageRequestsTimer.async_wait (
-			[weak = weak_from_this ()] (const boost::system::error_code & ec)
-			{
-				if (auto self = weak.lock ()) self->HandleManageRequestsTimer (ec);
-			});
+		Wait (m_ManageRequestsTimer, &NetDbRequests::HandleManageRequestsTimer);
 	}
 
 	void NetDbRequests::HandleManageRequestsTimer (const boost::system::error_code & ecode)
@@ -433,7 +494,10 @@ namespace data
 
 	void NetDbRequests::PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)
 	{
-		boost::asio::post (GetIOService (), [this, msg] () { HandleDatabaseSearchReplyMsg (msg); });
+		Submit ([msg = std::move (msg)] (NetDbRequests * self)
+		{
+			if (self) self->HandleDatabaseSearchReplyMsg (msg);
+		});
 	}
 
 	void NetDbRequests::HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)
@@ -483,11 +547,15 @@ namespace data
 			&& (!reply.peers.empty () || dest->GetNumAttempts () < 3)) // before 3-rd attempt might be just bad luck
 		{
 			// try to send next requests
-			if (!SendNextRequest (dest)) RequestComplete (reply.key, nullptr);
+			if (!SendNextRequest (dest)) dest->Fail ();
 		}
 		else
-			// no more requests for destination possible. delete it
-			RequestComplete (reply.key, nullptr);
+		{
+			// Resolve this request on the owning executor. A deferred
+			// failure by hash alone could consume a later lookup.
+			if (isExploratory) m_RequestedDestinations.erase (reply.key);
+			dest->Fail ();
+		}
 
 		// try responses
 		// I2NP recommends at most 16 returned hashes; follow that receiver
@@ -501,6 +569,7 @@ namespace data
 			// request outstanding routers
 			for (auto it : m_DiscoveredRouterHashes) RequestRouter (it);
 			m_DiscoveredRouterHashes.clear ();
+			++m_DiscoveryEpoch;
 			m_DiscoveredRoutersTimer.cancel ();
 		}
 		const auto & ourIdent = i2p::context.GetIdentHash ();
@@ -545,8 +614,15 @@ namespace data
 	void NetDbRequests::PostRequestDestination (
 		const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct)
 	{
-		boost::asio::post (GetIOService (), [this, destination, requestComplete, direct] ()
-			{ RequestDestination (destination, requestComplete, direct); });
+		Submit ([destination, requestComplete, direct] (NetDbRequests * self)
+		{
+			if (self) self->RequestDestination (destination, requestComplete, direct);
+			else if (requestComplete)
+			{
+				try { requestComplete (nullptr); }
+				catch (...) { LogPrint (eLogError, "NetDbReq: Refusal callback failed"); }
+			}
+		});
 	}
 
 	void NetDbRequests::RequestDestination (
@@ -555,7 +631,7 @@ namespace data
 		auto dest = CreateRequest (destination, false, direct, requestComplete); // non-exploratory
 		if (dest)
 		{
-			if (!SendNextRequest (dest)) RequestComplete (destination, nullptr);
+			if (!SendNextRequest (dest)) dest->Fail ();
 		}
 		else
 			LogPrint (
@@ -568,7 +644,7 @@ namespace data
 		auto exploratoryPool = i2p::tunnel::tunnels.GetExploratoryPool ();
 		auto outbound = exploratoryPool ? exploratoryPool->GetNextOutboundTunnel () : nullptr;
 		auto inbound = exploratoryPool ? exploratoryPool->GetNextInboundTunnel () : nullptr;
-		bool throughTunnels = outbound && inbound;
+		const bool throughTunnels = outbound && inbound;
 
 		uint8_t randomHash[32];
 		std::vector<i2p::tunnel::TunnelMessageBlock> msgs;
@@ -580,37 +656,45 @@ namespace data
 			if (!dest)
 			{
 				LogPrint (eLogWarning, "NetDbReq: Exploratory destination is requested already");
-				return;
+				break; // still flush the preceding batch
 			}
 			auto floodfill = netdb.GetClosestFloodfill (randomHash, dest->GetExcludedPeers ());
 			if (floodfill)
 			{
-				if (i2p::transport::transports.IsConnected (floodfill->GetIdentHash ())) throughTunnels = false;
-				if (throughTunnels)
+				if (throughTunnels && !i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()))
 				{
+					// Queue the local RouterInfo and its lookup together.
+					// A failed store must not publish a null tunnel block.
+					auto store = CreateDatabaseStoreMsg ();
+					auto lookup = store ? dest->CreateRequestMessage (floodfill, inbound) : nullptr;
+					if (!lookup)
+					{
+						m_RequestedDestinations.erase (dest->GetDestination ());
+						dest->Fail ();
+						continue;
+					}
 					msgs.push_back (i2p::tunnel::TunnelMessageBlock {
-						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0,
-						CreateDatabaseStoreMsg () // tell floodfill about us
-					});
+						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0, std::move (store) });
 					msgs.push_back (i2p::tunnel::TunnelMessageBlock {
-						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0,
-						dest->CreateRequestMessage (floodfill, inbound) // explore
-					});
+						i2p::tunnel::eDeliveryTypeRouter, floodfill->GetIdentHash (), 0, std::move (lookup) });
 				}
 				else
 					i2p::transport::transports.SendMessage (
 						floodfill->GetIdentHash (), dest->CreateRequestMessage (floodfill->GetIdentHash ()));
 			}
 			else
-				RequestComplete (randomHash, nullptr);
+			{
+				m_RequestedDestinations.erase (dest->GetDestination ());
+				dest->Fail ();
+			}
 		}
-		if (throughTunnels && msgs.size () > 0) outbound->SendTunnelDataMsgs (msgs);
+		if (!msgs.empty ()) outbound->SendTunnelDataMsgs (msgs);
 	}
 
 	void NetDbRequests::ScheduleExploratory (uint64_t interval)
 	{
 		m_ExploratoryTimer.expires_after (std::chrono::seconds (interval));
-		m_ExploratoryTimer.async_wait (std::bind (&NetDbRequests::HandleExploratoryTimer, this, std::placeholders::_1));
+		Wait (m_ExploratoryTimer, &NetDbRequests::HandleExploratoryTimer);
 	}
 
 	void NetDbRequests::HandleExploratoryTimer (const boost::system::error_code & ecode)
@@ -644,8 +728,8 @@ namespace data
 	{
 		m_DiscoveredRoutersTimer.expires_after (
 			std::chrono::milliseconds (DISCOVERED_REQUEST_INTERVAL + m_Rng () % DISCOVERED_REQUEST_INTERVAL_VARIANCE));
-		m_DiscoveredRoutersTimer.async_wait (
-			std::bind (&NetDbRequests::HandleDiscoveredRoutersTimer, this, std::placeholders::_1));
+		++m_DiscoveryEpoch;
+		Wait (m_DiscoveredRoutersTimer, &NetDbRequests::HandleDiscoveredRoutersTimer);
 	}
 
 	void NetDbRequests::HandleDiscoveredRoutersTimer (const boost::system::error_code & ecode)
