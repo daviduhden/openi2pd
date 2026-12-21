@@ -102,6 +102,11 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+Use `libi2pd/PrivateInput.h` for preinstalled private leaves under
+trusted data-directory ancestors. Validate the name before calling
+`i2p::fs::ReadPrivateLeaf` and consume the view synchronously. Its Windows
+leaf check does not attest ancestor ACLs. The client header is an alias.
+
 For a child under the UDP seccomp seal, stderr writes can fail. The
 parent must retain the named probe, wait status, signal and shared
 operation number. Keep filter construction and cleanup free of heap

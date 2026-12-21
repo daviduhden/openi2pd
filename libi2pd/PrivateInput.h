@@ -1,0 +1,71 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ *
+ * openi2pd: descriptor-bound local service input.
+ */
+#ifndef I2PD_PRIVATE_INPUT_H
+#define I2PD_PRIVATE_INPUT_H
+#include <filesystem>
+#include <stdexcept>
+#include <vector>
+#include <string_view>
+#include <openssl/crypto.h>
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
+#include "FS.h"
+#include "Modern.h"
+
+namespace i2p::fs
+{
+	/// Call only for a trusted fixed leaf or a validated managed
+	/// name under trusted ancestors. The view expires on return.
+	/// Throws on unsafe POSIX modes, links, short or missing files.
+	template <typename Consumer>
+	auto ReadPrivateLeaf (const char * name, size_t limit, Consumer consume)
+	{
+		const auto path = i2p::fs::DataDirPath (name);
+		std::vector<char> records (limit + 1);
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (records.data (), records.size ()); });
+		auto invalid = [] { throw std::runtime_error ("Invalid local service file"); };
+		size_t used = 0;
+#ifdef _WIN32
+		const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ,
+			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (file == INVALID_HANDLE_VALUE) invalid ();
+		auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
+		BY_HANDLE_FILE_INFORMATION info {};
+		if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
+			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow || info.nFileSizeLow > limit)
+			invalid ();
+		DWORD count = 0;
+		if (!ReadFile (file, records.data (), static_cast<DWORD> (records.size ()), &count, nullptr)
+			|| count != info.nFileSizeLow) invalid ();
+		used = count;
+#else
+		const int file = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK);
+		if (file < 0) invalid ();
+		auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });
+		struct stat info {};
+		if (fstat (file, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
+			|| (info.st_uid != geteuid () && info.st_uid != 0) || (info.st_mode & 0077)
+			|| info.st_size <= 0 || info.st_size > static_cast<off_t> (limit)) invalid ();
+		while (used < records.size ())
+		{
+			const auto count = read (file, records.data () + used, records.size () - used);
+			if (count < 0) invalid ();
+			if (!count) break;
+			used += static_cast<size_t> (count);
+		}
+		if (used != static_cast<size_t> (info.st_size)) invalid ();
+#endif
+		return consume (std::string_view (records.data (), used));
+	}
+}
+#endif
