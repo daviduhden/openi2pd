@@ -3301,6 +3301,21 @@ namespace torrents
 		m_TrackerIDs[trackerID] = id;
 	}
 
+	void Torrent::ForgetTracker (size_t trackerID) noexcept
+	{
+		// A BEP 3 tracker ID belongs to one announce endpoint.
+		// Never echo it or reuse its peer set after a slot change.
+		m_TrackerIDs.erase (trackerID);
+		if (trackerID >= m_TrackerStats.size ()) return;
+		auto & [peers, interval, next, seeders, leechers, updated, error, minimum, backoff]
+			= m_TrackerStats[trackerID];
+		peers.clear ();
+		interval = minimum = MIN_TRACKER_REQUESTS_INTERVAL;
+		next = updated = 0;
+		seeders = leechers = backoff = 0;
+		error.clear ();
+	}
+
 	void Torrent::SetMinInterval (size_t trackerID, int interval)
 	{
 		CheckTrackerStatsSize (trackerID);

@@ -206,6 +206,8 @@ namespace torrents
 		std::vector<TrackerRequestKey> ReleaseTorrent (const Torrent::InfoHash & infoHash)
 		{
 			std::vector<TrackerRequestKey> released;
+			// No allocation after the first slot owner is detached.
+			released.reserve (m_Entries.size ());
 			for (auto it = m_Entries.lower_bound (TrackerRequestKey { infoHash, 0 });
 				it != m_Entries.end () && it->first.infoHash == infoHash; it = m_Entries.erase (it))
 				released.push_back (it->first);
@@ -247,14 +249,10 @@ namespace torrents
 	// Registry slot state, parallel to the announce URL table.
 	// Torrent-side tracker statistics are index-keyed, so a slot keeps its
 	// index for the lifetime of the tunnel process. A slot is reusable
-	// only when no torrent references it and it was not configured as a
-	// common tracker.
-	//
-	// Reuse does not reset Torrent::TrackerStats for that index: the next
-	// response overwrites them, so a snapshot taken in between can still
-	// show the previous announce's last result for the new URL. Clearing
-	// them would need a per-slot reset on the Torrent side, which this
-	// registry deliberately does not reach into.
+	// only after the catalog, memberships and pending requests have
+	// all released it. Common slots are permanent. A membership edit
+	// retires the old endpoint's stats and opaque tracker ID before
+	// releasing its reference.
 	struct TrackerSlotState
 	{
 		uint32_t references = 0;
@@ -605,12 +603,14 @@ namespace torrents
 		// getters read the same slot table from another thread. Validates an
 		// announce URL and resolves it to its slot. `create` may admit the
 		// URL into the lowest free slot (or append) without changing any
-		// reference count; returned indices are stable for the process.
+		// reference count. Hold a reference across asynchronous use.
 		std::optional<size_t> ResolveTrackerSlot (std::string_view announce, bool isCommon, bool create);
 		// Resolve against the supplied tables with the registry lock held.
 		std::optional<size_t> ResolveTrackerSlotLocked (std::string_view announce, bool isCommon, bool create,
 			std::vector<TrackerInfo> & trackers, TrackerSlots & slots);
 		void AcquireTrackerSlot (size_t trackerID);
+		// Each in-flight request holds one additional live slot.
+		bool PinTrackerSlot (size_t trackerID);
 		// Decrements one membership. A non-common slot whose count reaches
 		// zero becomes free (its announce is cleared) and may be reused
 		// later.
@@ -763,10 +763,23 @@ namespace torrents
 		std::shared_ptr<TorrentStorageWorker> m_StorageWorker;
 		std::shared_ptr<TorrentStorageWorker> m_DHTStorageWorker;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_RawDatagramReceiver;
-		std::unordered_map<uint32_t, std::tuple<size_t, uint16_t, std::weak_ptr<Torrent>, uint64_t>>
-			m_DatragramTrackerTransactions;
-		// transactionID->(trackerID, from_port, torrent, timestamp monotonic
-		// milliseconds) Per-request state of an HTTP announce that is still
+		struct DatagramTrackerRequest
+		{
+			size_t trackerID;
+			uint16_t fromPort;
+			std::weak_ptr<Torrent> torrent;
+			uint64_t started;
+			bool connect;
+		};
+		// Keep the transaction type even after the owner expires.
+		// Every entry pins its tracker until response or retirement.
+		using DatagramRequests = std::unordered_map<uint32_t, DatagramTrackerRequest>;
+		DatagramRequests m_DatagramTrackerTransactions;
+		bool AdmitDatagramRequest (uint32_t id, size_t trackerID, uint16_t fromPort,
+			const std::shared_ptr<Torrent> & torrent);
+		DatagramRequests::iterator RetireDatagramRequest (DatagramRequests::iterator it);
+		void ExpireDatagramRequests (uint64_t now);
+		// Per-request state of an HTTP announce that is still
 		// airborne. The deadline timer is owned here; the stream is weak
 		// because the tunnel service thread owns it until the write/read
 		// completes.

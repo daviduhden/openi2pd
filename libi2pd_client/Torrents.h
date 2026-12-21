@@ -1137,6 +1137,8 @@ namespace torrents
 		uint64_t m_WebRetry = 0, m_WebLastTurn = 0;
 		std::string m_WebURL;
 		TorrentHistory m_History;
+		// Service-thread retirement precedes registry slot reuse.
+		void ForgetTracker (size_t trackerID) noexcept;
 		uint64_t m_TrackerRevision = NextPageRevision ();
 		uint64_t m_PeerRevision = NextPageRevision ();
 		std::vector<uint64_t> m_PeerOrder;

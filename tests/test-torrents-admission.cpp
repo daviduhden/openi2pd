@@ -327,10 +327,17 @@ struct TorrentAdmissionTestAccess
 		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce?token=redacted\n"));
 		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\nhttp://test.i2p/announce\n"));
 		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.example/announce\n"));
+		const auto baseline = References (tunnel);
 		std::string full = "v1\n";
 		for (int i = 0; i < 17; ++i)
 			full += "http://tracker" + std::to_string (i) + ".i2p/announce\n";
 		assert (!tunnel.ReserveCatalog (full));
+		CheckReferences (tunnel, baseline);
+		const auto sixteen = full.substr (0, full.find ("http://tracker16."));
+		auto capacity = tunnel.ReserveCatalog (sixteen);
+		assert (capacity && capacity->size () == 16);
+		tunnel.PublishCatalog (std::move (*capacity), false);
+		CheckReferences (tunnel, baseline);
 		auto candidate = tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\n");
 		assert (candidate && candidate->size () == 1);
 		const auto slot = candidate->front ();
@@ -339,14 +346,109 @@ struct TorrentAdmissionTestAccess
 		tunnel.RegisterTorrentTrackers (*next, true);
 		assert (tunnel.IsTorrentTracker (slot, *next));
 		assert (tunnel.m_TrackerSlots[slot].references == 2);
-		tunnel.PublishCatalog ({ }, false);
-		assert (tunnel.m_CatalogError && tunnel.m_Catalog.size () == 1);
+		const Torrent::TrackerTiers tiers { { "http://first.i2p/announce" } };
+		for (bool privateTorrent : { false, true })
+		{
+			auto separate = Torrent::CreateV1 ("other", { { "", 1 } }, MIN_PIECE_LENGTH,
+				{ Hash (3) }, tiers, privateTorrent);
+			assert (separate && separate->IsPrivate () == privateTorrent && separate->HasExplicitTrackers ());
+			tunnel.RegisterTorrentTrackers (*separate, true);
+			assert (tunnel.IsTorrentTracker (0, *separate) && !tunnel.IsTorrentTracker (slot, *separate));
+			tunnel.ReleaseTorrentTrackers (separate->GetInfoHash ());
+		}
+		auto magnet = std::make_shared<Torrent> (Hash (4));
+		tunnel.RegisterTorrentTrackers (*magnet, true);
+		assert (!tunnel.IsTorrentTracker (slot, *magnet));
+		tunnel.ReleaseTorrentTrackers (magnet->GetInfoHash ());
+
+		// Model a rejected worker completion after reservations.
+		const auto live = References (tunnel);
+		const auto revision = tunnel.m_CatalogRevision;
+		auto rejected = tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\nudp://pending.i2p/announce\n");
+		assert (rejected && rejected->size () == 2);
+		tunnel.m_ReservedCatalog = std::move (*rejected);
+		tunnel.m_CatalogWrite = std::make_shared<std::atomic<int>> (0);
+		TorrentCommand reset { TorrentCommandKind::SetCatalog, 0, false, "reset" };
+		reset.policyRevision = revision;
+		assert (tunnel.EditCatalog (reset).stalePage);
+		tunnel.RunTransfers ();
+		assert (tunnel.m_CatalogWrite && tunnel.m_Catalog.size () == 1);
+		tunnel.m_CatalogWrite->store (-1);
+		tunnel.RunTransfers ();
+		assert (!tunnel.m_CatalogWrite && tunnel.m_CatalogError && tunnel.m_Catalog.size () == 1);
+		assert (tunnel.m_Catalog.front () == slot && tunnel.m_CatalogRevision != revision);
+		assert (tunnel.EditCatalog (reset).stalePage);
+		CheckReferences (tunnel, live);
 		tunnel.PublishCatalog ({ }, true);
 		assert (tunnel.m_Catalog.empty () && tunnel.IsTorrentTracker (slot, *next));
 		assert (tunnel.m_TrackerSlots[slot].references == 1);
+		const TrackerRequestKey key { next->GetInfoHash (), slot };
+		assert (tunnel.AcquireTrackerRequest (key, next));
+		const auto authority = tunnel.m_TrackerRequests.Authority (key);
+		assert (!tunnel.AcquireTrackerRequest (key, next));
+		assert (tunnel.m_TrackerSlots[slot].references == 2);
+		next->SetTrackerID (slot, "opaque");
+		next->ReportTrackerFailure (slot, "retired");
+		assert (!next->GetTrackerID (slot).empty () && next->GetNextTrackerRequestTime (slot));
+		assert (next->SetTrackerTiers (tiers));
+		next->SetAnnounce (tiers.front ().front ());
+		tunnel.RegisterTorrentTrackers (*next);
+		assert (next->GetTrackerID (slot).empty () && !next->GetNextTrackerRequestTime (slot));
+		assert (next->GetTrackerError (slot).empty ());
+		assert (tunnel.m_TrackerSlots[slot].references == 1);
+		auto other = tunnel.ReserveCatalog ("v1\nhttp://different.i2p/announce\n");
+		assert (other && other->front () != slot);
+		tunnel.PublishCatalog (std::move (*other), false);
+		tunnel.HandleTrackerRequestTimeout (key, authority);
+		assert (tunnel.GetTrackerAnnounce (slot).empty () && next->GetTrackerError (slot).empty ());
 		tunnel.ReleaseTorrentTrackers (next->GetInfoHash ());
 		tunnel.ReleaseTorrentTrackers (previous->GetInfoHash ());
-		assert (tunnel.GetTrackerAnnounce (slot).empty ());
+		CheckReferences (tunnel, baseline);
+
+		auto udp = tunnel.ReserveCatalog ("v1\nudp://shared.i2p/announce\n");
+		assert (udp && udp->front () == slot);
+		tunnel.PublishCatalog (std::move (*udp), true);
+		assert (tunnel.AdmitDatagramRequest (1, slot, 6000, nullptr));
+		assert (!tunnel.AdmitDatagramRequest (1, slot, 6000, nullptr));
+		tunnel.PublishCatalog ({ }, true);
+		assert (tunnel.m_TrackerSlots[slot].references == 1);
+		const uint8_t response[16] { 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0, 1 };
+		tunnel.HandleAnnounceResponse (response, sizeof (response), 6969, 6000);
+		tunnel.HandleConnectResponse (response, sizeof (response), 6969, 6001);
+		assert (tunnel.m_DatagramTrackerTransactions.contains (1));
+		tunnel.HandleConnectResponse (response, sizeof (response), 6969, 6000);
+		assert (tunnel.m_DatagramTrackerTransactions.empty () && tunnel.GetTrackerAnnounce (slot).empty ());
+		assert (!std::get<2> (tunnel.m_Trackers[slot]));
+
+		auto again = tunnel.ReserveCatalog ("v1\nudp://other.i2p/announce\n");
+		assert (again && again->front () == slot);
+		tunnel.PublishCatalog (std::move (*again), true);
+		tunnel.ReleaseTrackerRequest (key, authority);
+		assert (tunnel.m_TrackerSlots[slot].references == 1);
+		assert (tunnel.AdmitDatagramRequest (2, slot, 6000, next));
+		assert (tunnel.AdmitDatagramRequest (3, slot, 6000, nullptr));
+		tunnel.CancelTrackerRequests (next->GetInfoHash ());
+		assert (tunnel.m_DatagramTrackerTransactions.size () == 1);
+		const auto started = tunnel.m_DatagramTrackerTransactions.at (3).started;
+		tunnel.ExpireDatagramRequests (started + DATAGRAM_TRACKER_TRANSACTION_TIMEOUT);
+		assert (tunnel.m_DatagramTrackerTransactions.empty () && tunnel.m_TrackerSlots[slot].references == 1);
+		auto active = make (5);
+		assert (active);
+		tunnel.RegisterTorrentTrackers (*active, true);
+		active->SetStopped (false);
+		assert (tunnel.IsTorrentTracker (slot, *active) && !active->IsStopped ());
+		assert (tunnel.AdmitDatagramRequest (4, slot, 6000, active));
+		const uint8_t rejectedReply[] { 0, 0, 0, 4, 'o', 'p', 'a', 'q', 'u', 'e' };
+		tunnel.HandleErrorResponse (rejectedReply, sizeof (rejectedReply), 6969, 6000);
+		assert (active->GetTrackerError (slot) == "datagram tracker error");
+		tunnel.ReleaseTorrentTrackers (active->GetInfoHash ());
+		for (uint32_t id = 1; id <= MAX_NUM_TRACKERS; ++id)
+			assert (tunnel.AdmitDatagramRequest (id, slot, 6000, nullptr));
+		assert (!tunnel.AdmitDatagramRequest (9999, slot, 6000, nullptr));
+		assert (tunnel.m_TrackerSlots[slot].references == MAX_NUM_TRACKERS + 1);
+		tunnel.CancelAllTrackerRequests ();
+		tunnel.PublishCatalog ({ }, true);
+		CheckReferences (tunnel, baseline);
 	}
 
 	static void Revisions ()

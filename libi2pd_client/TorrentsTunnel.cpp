@@ -417,6 +417,8 @@ namespace torrents
 			// clearing it under the same registry mutex prevents a torn URL
 			// read.
 			std::lock_guard<std::mutex> trackerLock (m_TrackerRegistryMutex);
+			for (const auto & membership : m_TrackerMemberships)
+				for (const auto slot : membership.second) ReleaseTrackerSlotReference (m_TrackerSlots, slot);
 			m_TrackerMemberships.clear ();
 			m_Catalog.clear ();
 			m_CatalogRevision = NextPageRevision ();
@@ -3675,7 +3677,7 @@ namespace torrents
 				// keep a dialed stream open. A live request still requires a live
 				// slot and matching membership, except for an event=stopped
 				// announce: it was authorized when the request was created and must
-				// reach the tracker even when removal released the slot meanwhile.
+				// reach it even after removal retires membership.
 				const bool stoppedEvent = event == eTrackerAnnounceEventStopped;
 				const bool authorized = stoppedEvent
 					|| (IsTrackerSlotLive (self->m_TrackerSlots, key.trackerID)
@@ -3707,6 +3709,15 @@ namespace torrents
 	{
 		std::lock_guard<std::mutex> lock (m_TrackerRegistryMutex);
 		AcquireTrackerSlotReference (m_TrackerSlots, trackerID);
+	}
+
+	bool TorrentsTunnel::PinTrackerSlot (size_t trackerID)
+	{
+		std::lock_guard lock (m_TrackerRegistryMutex);
+		if (!IsTrackerSlotLive (m_TrackerSlots, trackerID)
+			|| m_TrackerSlots[trackerID].references == std::numeric_limits<uint32_t>::max ()) return false;
+		AcquireTrackerSlotReference (m_TrackerSlots, trackerID);
+		return true;
 	}
 
 	bool TorrentsTunnel::ReleaseTrackerSlot (size_t trackerID)
@@ -3827,7 +3838,8 @@ namespace torrents
 		{
 			ReleaseTrackerRequest (key, authority);
 			LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", trackerID, " request failed: ", ecode.message ());
-			if (wasInFlight && !torrent->IsStopped ()) torrent->ReportTrackerFailure (trackerID, "request failed");
+			if (!torrent->IsStopped () && IsTorrentTracker (trackerID, *torrent))
+				torrent->ReportTrackerFailure (trackerID, "request failed");
 			httpStream->GetStream ()->AsyncClose ();
 		}
 		else
@@ -3859,7 +3871,7 @@ namespace torrents
 					{
 						LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", trackerID,
 							" response rejected: ", ecode.message ());
-						if (wasInFlight && !torrent->IsStopped ())
+						if (!torrent->IsStopped () && self->IsTorrentTracker (trackerID, *torrent))
 							torrent->ReportTrackerFailure (trackerID, "response rejected");
 						return;
 					}
@@ -3884,9 +3896,12 @@ namespace torrents
 
 	bool TorrentsTunnel::AcquireTrackerRequest (const TrackerRequestKey & key, const std::shared_ptr<Torrent> & torrent)
 	{
+		if (!PinTrackerSlot (key.trackerID)) return false;
+		auto unpin = i2p::modern::ScopeExit ([&] { ReleaseTrackerSlot (key.trackerID); });
 		const auto admission = m_TrackerRequests.TryAcquire (
 			key, TrackerRequestState { nullptr, { }, torrent, i2p::util::GetMonotonicMilliseconds () });
 		if (admission != TrackerInflightRegistry<TrackerRequestState>::Admission::Accepted) return false;
+		unpin.dismiss ();
 		const auto authority = m_TrackerRequests.Authority (key);
 		auto rollback = i2p::modern::ScopeExit ([&] { ReleaseTrackerRequest (key, authority); });
 		ScheduleTrackerRequestDeadline (key, authority);
@@ -3898,7 +3913,7 @@ namespace torrents
 	{
 		// Cancellation may race an already successful timer completion.
 		// Authority also rejects that completion after key reuse.
-		m_TrackerRequests.Release (key, authority);
+		if (m_TrackerRequests.Release (key, authority)) ReleaseTrackerSlot (key.trackerID);
 	}
 
 	void TorrentsTunnel::CancelTrackerRequests (const Torrent::InfoHash & infoHash)
@@ -3914,6 +3929,15 @@ namespace torrents
 				if (auto stream = state.stream.lock ()) streams.push_back (std::move (stream));
 			});
 		const auto released = m_TrackerRequests.ReleaseTorrent (infoHash);
+		for (const auto & key : released) ReleaseTrackerSlot (key.trackerID);
+		for (auto it = m_DatagramTrackerTransactions.begin (); it != m_DatagramTrackerTransactions.end ();)
+		{
+			// A connection handshake can serve other torrents.
+			auto owner = it->second.torrent.lock ();
+			if (!it->second.connect && (!owner || owner->GetInfoHash () == infoHash))
+				it = RetireDatagramRequest (it);
+			else ++it;
+		}
 		for (const auto & stream : streams) stream->AsyncClose ();
 		if (!released.empty ())
 			LogPrint (eLogDebug, "TorrentsTunnel: Cancelled ", released.size (), " in-flight tracker request(s)");
@@ -3927,7 +3951,9 @@ namespace torrents
 			{
 				if (auto stream = state.stream.lock ()) streams.push_back (std::move (stream));
 			});
-		m_TrackerRequests.ReleaseAll ();
+		for (const auto & key : m_TrackerRequests.ReleaseAll ()) ReleaseTrackerSlot (key.trackerID);
+		while (!m_DatagramTrackerTransactions.empty ())
+			RetireDatagramRequest (m_DatagramTrackerTransactions.begin ());
 		for (const auto & stream : streams) stream->AsyncClose ();
 	}
 
@@ -3961,10 +3987,11 @@ namespace torrents
 		[[maybe_unused]] auto keepAlive = state->deadline;
 		auto torrent = state->torrent.lock ();
 		auto stream = state->stream.lock ();
-		m_TrackerRequests.Release (key, authority);
+		ReleaseTrackerRequest (key, authority);
 		LogPrint (eLogWarning, "TorrentsTunnel: Tracker ", key.trackerID, " announce timed out after ",
 			TRACKER_RESPONSE_TIMEOUT, " seconds");
-		if (torrent && !torrent->IsStopped ()) torrent->ReportTrackerFailure (key.trackerID, "No response");
+		if (torrent && !torrent->IsStopped () && IsTorrentTracker (key.trackerID, *torrent))
+			torrent->ReportTrackerFailure (key.trackerID, "No response");
 		if (stream) stream->AsyncClose ();
 	}
 
@@ -4153,8 +4180,14 @@ namespace torrents
 	void TorrentsTunnel::ScheduleTrackerRequestsCheck ()
 	{
 		m_TrackerRequestsCheckTimer.expires_after (std::chrono::milliseconds (TRACKER_REQUESTS_CHECK_TIMEOUT));
+		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		m_TrackerRequestsCheckTimer.async_wait (
-			std::bind (&TorrentsTunnel::HandleTrackerRequestsCheckTimer, this, std::placeholders::_1));
+			[owner, generation = m_TransferGeneration.load ()] (const boost::system::error_code & ec)
+			{
+				auto self = owner.lock ();
+				if (ec || !self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
+				self->HandleTrackerRequestsCheckTimer (ec);
+			});
 	}
 
 	void TorrentsTunnel::HandleTrackerRequestsCheckTimer (const boost::system::error_code & ecode)
@@ -4162,18 +4195,7 @@ namespace torrents
 		if (ecode != boost::asio::error::operation_aborted)
 		{
 			auto ts = i2p::util::GetMonotonicMilliseconds ();
-			if (!m_DatragramTrackerTransactions.empty ())
-			{
-				// cleanup  expired transactions
-				auto it = m_DatragramTrackerTransactions.begin ();
-				while (it != m_DatragramTrackerTransactions.end ())
-				{
-					if (ts > std::get<3> (it->second) + DATAGRAM_TRACKER_TRANSACTION_TIMEOUT)
-						it = m_DatragramTrackerTransactions.erase (it);
-					else
-						it++;
-				}
-			}
+			ExpireDatagramRequests (ts);
 			// Take a snapshot: RPC removal commands mutate the session map from
 			// their own thread. Iterating m_Torrents directly can invalidate the
 			// iterator and dereference a freed torrent.
@@ -4187,11 +4209,10 @@ namespace torrents
 				{
 					for (size_t i = 0; i < m_Trackers.size (); i++)
 					{
-						// A released, non-common slot keeps its index but must not be
-						// polled, retried or announced to.
-						if (!IsTrackerSlotLive (m_TrackerSlots, i)) continue;
-						if (!torrent->GetNextTrackerRequestTime (i) && // first time
-							IsTorrentTracker (i, *torrent))
+						// Pending catalog writes and requests may keep
+						// a slot live without granting swarm membership.
+						if (!IsTorrentTracker (i, *torrent)) continue;
+						if (!torrent->GetNextTrackerRequestTime (i))
 						{
 							auto initialInterval
 								= GetLocalDestination ()->GetRng () () % TRACKER_INITIAL_REQUEST_INTERVAL_VARIANCE;
@@ -4201,8 +4222,8 @@ namespace torrents
 						}
 						if (ts >= torrent->GetNextTrackerRequestTime (i))
 						{
-							if (i2p::util::GetSecondsSinceEpoch ()
-									> torrent->GetLastTrackerUpdateTime (i) + 2 * torrent->GetInterval (i) / 1000
+							const auto last = torrent->GetLastTrackerUpdateTime (i);
+							if (last && nowEpoch > last + 2 * torrent->GetInterval (i) / 1000
 								&& torrent->GetTrackerError (i).empty ())
 								torrent->ReportTrackerFailure (i, "No response");
 							if (RequestTracker (i, torrent, eTrackerAnnounceEventNone))
@@ -4595,7 +4616,7 @@ namespace torrents
 		auto streams = destination->GetStreamingDestination ();
 		const bool busy = m_StartupRecoveryPending || m_Creation.pending || m_FetchReader || m_WebBlock
 			|| !m_PendingDials.empty ()
-			|| m_TrackerRequests.Size () || !m_DatragramTrackerTransactions.empty () || GetNumHandlers ()
+			|| m_TrackerRequests.Size () || !m_DatagramTrackerTransactions.empty () || GetNumHandlers ()
 			|| !streams || streams->GetNumStreams ();
 		const bool running = std::ranges::any_of (GetTorrents (),
 			[] (const auto & torrent) { return !torrent->IsStopped (); });
@@ -4698,10 +4719,11 @@ namespace torrents
 		std::vector<uint8_t> copy (buf, buf + len);
 		std::weak_ptr<i2p::client::I2PService> weakSelf = weak_from_this ();
 		boost::asio::post (GetService (),
-			[weakSelf, protocol, fromPort, toPort, payload = std::move (copy)] () mutable
+			[weakSelf, generation = m_TransferGeneration.load (), protocol, fromPort, toPort,
+				payload = std::move (copy)] () mutable
 			{
 				auto self = std::static_pointer_cast<TorrentsTunnel> (weakSelf.lock ());
-				if (!self || self->m_Stopping.load (std::memory_order_acquire)) return;
+				if (!self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
 				self->HandleRecvFromI2PRawOnService (protocol, fromPort, toPort, payload.data (), payload.size ());
 			});
 	}
@@ -4726,24 +4748,59 @@ namespace torrents
 		}
 	}
 
+	bool TorrentsTunnel::AdmitDatagramRequest (uint32_t id, size_t trackerID, uint16_t fromPort,
+		const std::shared_ptr<Torrent> & torrent)
+	{
+		if (!id || m_DatagramTrackerTransactions.size () >= MAX_NUM_TRACKERS || !PinTrackerSlot (trackerID))
+			return false;
+		auto rollback = i2p::modern::ScopeExit ([&] { ReleaseTrackerSlot (trackerID); });
+		if (!m_DatagramTrackerTransactions.emplace (id, DatagramTrackerRequest { trackerID, fromPort,
+				torrent, i2p::util::GetMonotonicMilliseconds (), !torrent }).second)
+			return false;
+		rollback.dismiss ();
+		return true;
+	}
+
+	TorrentsTunnel::DatagramRequests::iterator TorrentsTunnel::RetireDatagramRequest (DatagramRequests::iterator it)
+	{
+		if (it == m_DatagramTrackerTransactions.end ()) return it;
+		const auto trackerID = it->second.trackerID;
+		auto next = m_DatagramTrackerTransactions.erase (it);
+		ReleaseTrackerSlot (trackerID);
+		return next;
+	}
+
+	void TorrentsTunnel::ExpireDatagramRequests (uint64_t now)
+	{
+		for (auto it = m_DatagramTrackerTransactions.begin (); it != m_DatagramTrackerTransactions.end ();)
+		{
+			if (now >= it->second.started && now - it->second.started >= DATAGRAM_TRACKER_TRANSACTION_TIMEOUT)
+				it = RetireDatagramRequest (it);
+			else ++it;
+		}
+	}
+
 	void TorrentsTunnel::HandleErrorResponse (const uint8_t * buf, size_t len, uint16_t /*fromPort*/, uint16_t toPort)
 	{
+		if (len < 4) return;
 		uint32_t transactionID = bufbe32toh (buf);
 		LogPrint (eLogDebug, "TorrentsTunnel: Datagram tracker action error response ", transactionID);
-		auto it = m_DatragramTrackerTransactions.find (transactionID);
-		if (it == m_DatragramTrackerTransactions.end ())
+		auto it = m_DatagramTrackerTransactions.find (transactionID);
+		if (it == m_DatagramTrackerTransactions.end ())
 		{
 			LogPrint (eLogInfo, "TorrentsTunnel: Datagram tracker transaction ", transactionID, " not found");
 			return;
 		}
-		std::string_view error ((const char *)(buf + 4), len - 4);
-		auto [trackerID, storedPort, torrent, ts] = it->second;
-		if (toPort != storedPort) return;
+		if (toPort != it->second.fromPort) return;
+		const auto trackerID = it->second.trackerID;
+		auto torrent = it->second.torrent;
+		RetireDatagramRequest (it);
 		// A remote error can contain credentials or other opaque payload.
 		ComponentEvent (DiagnosticComponent::Torrent, eLogInfo, "TorrentsTunnel: Datagram tracker error response");
 		// Retain the announce owner once; expiry cannot grant lifetime.
-		if (auto current = torrent.lock ()) current->ReportTrackerFailure (trackerID, error.substr (0, 512));
-		m_DatragramTrackerTransactions.erase (it);
+		if (auto current = torrent.lock ())
+			if (!current->IsStopped () && IsTorrentTracker (trackerID, *current))
+				current->ReportTrackerFailure (trackerID, "datagram tracker error");
 	}
 
 	void TorrentsTunnel::ConnectToDatagramTracker (size_t trackerID, std::string_view dest, uint16_t port)
@@ -4763,7 +4820,7 @@ namespace torrents
 				for (int attempt = 0; attempt < 8; ++attempt)
 				{
 					transactionID = localDestination->GetRng () ();
-					if (!m_DatragramTrackerTransactions.contains (transactionID)) break;
+					if (!m_DatagramTrackerTransactions.contains (transactionID)) break;
 					transactionID = 0;
 				}
 				if (!transactionID)
@@ -4777,12 +4834,13 @@ namespace torrents
 				auto session = dgramDest->GetSession (address->identHash);
 				if (session)
 				{
-					m_DatragramTrackerTransactions.emplace (transactionID,
-						std::make_tuple (trackerID, fromPort, std::shared_ptr<Torrent> (nullptr),
-							i2p::util::GetMonotonicMilliseconds ()));
-					session->SetVersion (i2p::datagram::eDatagramV2); // send datagram2
-					dgramDest->SendDatagram (session, connectRequest, 16, fromPort, port);
+					if (!AdmitDatagramRequest (transactionID, trackerID, fromPort, nullptr)) return;
+					auto rollback = i2p::modern::ScopeExit ([&]
+						{ RetireDatagramRequest (m_DatagramTrackerTransactions.find (transactionID)); });
+					dgramDest->SendDatagram (session, connectRequest, 16, fromPort, port, nullptr,
+						i2p::datagram::eDatagramV2);
 					dgramDest->FlushSendQueue (session);
+					rollback.dismiss ();
 				}
 				else
 					LogPrint (eLogInfo, "TorrentsTunnel: Can't obtain datagram session to ", dest);
@@ -4803,8 +4861,8 @@ namespace torrents
 		}
 		uint32_t transactionID = bufbe32toh (buf);
 		LogPrint (eLogDebug, "TorrentsTunnel: Datagram tracker action connect response ", transactionID);
-		auto it = m_DatragramTrackerTransactions.find (transactionID);
-		if (it == m_DatragramTrackerTransactions.end ())
+		auto it = m_DatagramTrackerTransactions.find (transactionID);
+		if (it == m_DatagramTrackerTransactions.end ())
 		{
 			LogPrint (eLogInfo, "TorrentsTunnel: Datagram tracker transaction ", transactionID, " not found");
 			return;
@@ -4817,19 +4875,17 @@ namespace torrents
 			LogPrint (
 				eLogDebug, "TorrentsTunnel: Datagram tracker connection lifetime set to ", lifetime / 1000, " seconds");
 		}
-		auto [trackerID, storedPort, torrent, ts] = it->second;
-		if (toPort != storedPort) return;
-		// The slot may have been released and reused for another announce URL
-		// while the connect transaction was outstanding; never write a
-		// connection id into a slot that no longer belongs to that tracker.
+		if (toPort != it->second.fromPort || !it->second.connect) return;
+		const auto trackerID = it->second.trackerID;
+		// The connect transaction still pins its original endpoint.
 		if (trackerID < m_Trackers.size () && IsTrackerSlotLive (m_TrackerSlots, trackerID))
 		{
 			auto & [announce, common, connID, connExpiration, connFromPort] = m_Trackers[trackerID];
 			connID = connectionID;
 			connExpiration = i2p::util::GetMonotonicMilliseconds () + lifetime;
-			connFromPort = storedPort;
+			connFromPort = toPort;
 		}
-		m_DatragramTrackerTransactions.erase (it);
+		RetireDatagramRequest (it);
 	}
 
 	void TorrentsTunnel::SendAnnounceToDatagramTracker (size_t trackerID, uint64_t connectionID,
@@ -4852,7 +4908,7 @@ namespace torrents
 				for (int attempt = 0; attempt < 8; ++attempt)
 				{
 					transactionID = localDestination->GetRng () ();
-					if (!m_DatragramTrackerTransactions.contains (transactionID)) break;
+					if (!m_DatagramTrackerTransactions.contains (transactionID)) break;
 					transactionID = 0;
 				}
 				if (!transactionID)
@@ -4883,11 +4939,13 @@ namespace torrents
 				auto session = dgramDest->GetSession (address->identHash);
 				if (session)
 				{
-					m_DatragramTrackerTransactions.emplace (transactionID,
-						std::make_tuple (trackerID, fromPort, torrent, i2p::util::GetMonotonicMilliseconds ()));
-					session->SetVersion (i2p::datagram::eDatagramV3); // send datagram3
-					dgramDest->SendDatagram (session, announce, 98, fromPort, port);
+					if (!AdmitDatagramRequest (transactionID, trackerID, fromPort, torrent)) return;
+					auto rollback = i2p::modern::ScopeExit ([&]
+						{ RetireDatagramRequest (m_DatagramTrackerTransactions.find (transactionID)); });
+					dgramDest->SendDatagram (session, announce, 98, fromPort, port, nullptr,
+						i2p::datagram::eDatagramV3);
 					dgramDest->FlushSendQueue (session);
+					rollback.dismiss ();
 				}
 				else
 					ComponentEvent (DiagnosticComponent::Torrent, eLogInfo, "TorrentsTunnel: Can't obtain datagram session");
@@ -4907,22 +4965,23 @@ namespace torrents
 		}
 		uint32_t transactionID = bufbe32toh (buf);
 		LogPrint (eLogDebug, "TorrentsTunnel: Datagram tracker action announce response ", transactionID);
-		auto it = m_DatragramTrackerTransactions.find (transactionID);
-		if (it == m_DatragramTrackerTransactions.end ())
+		auto it = m_DatagramTrackerTransactions.find (transactionID);
+		if (it == m_DatagramTrackerTransactions.end ())
 		{
 			LogPrint (eLogInfo, "TorrentsTunnel: Datagram tracker transaction ", transactionID, " not found");
 			return;
 		}
-		auto [trackerID, storedPort, torrent, ts] = it->second;
-		if (toPort != storedPort) return;
-		if (auto active = torrent.lock (); active && !active->IsStopped () && IsTorrentTracker (trackerID, *active))
+		if (toPort != it->second.fromPort || it->second.connect) return;
+		const auto trackerID = it->second.trackerID;
+		auto active = it->second.torrent.lock ();
+		RetireDatagramRequest (it);
+		if (active && !active->IsStopped () && IsTorrentTracker (trackerID, *active))
 		{
 			uint32_t interval = bufbe32toh (buf + 4);
 			uint32_t leechers = bufbe32toh (buf + 8);
 			uint32_t seeders = bufbe32toh (buf + 12);
 			active->HandleDatagramTrackerResponse (trackerID, interval, buf + 16, len - 16, seeders, leechers);
 		}
-		m_DatragramTrackerTransactions.erase (it);
 	}
 
 	int TorrentsTunnel::AddTracker (std::string_view announce, bool isCommon)
@@ -5285,7 +5344,11 @@ namespace torrents
 			// Swap cannot allocate; replacement now owns the retired counts.
 			previous->second.swap (replacement);
 			rollback.dismiss ();
-			for (auto trackerID : replacement) ReleaseTrackerSlot (trackerID);
+			for (auto trackerID : replacement)
+			{
+				if (!wanted.contains (trackerID)) torrent.ForgetTracker (trackerID);
+				ReleaseTrackerSlot (trackerID);
+			}
 			if (previous->second.empty ()) m_TrackerMemberships.erase (previous);
 		}
 		else if (!replacement.empty ())

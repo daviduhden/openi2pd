@@ -627,6 +627,14 @@ A typed null completion and an allocation exception are separate paths.
   single-flight per `(torrent, slot)` (cap 16) with one 8 s write/read deadline,
   and registry slots are reference-counted/reused without renumbering. BEP 15
   stays outside the HTTP registry. BEP 12 ordered tiers remain open.
+  Give each pending HTTP or datagram operation its own slot reference
+  before publication. Test membership edits and catalog reset with a
+  pending request, then duplicate admission, cancellation and timeout.
+  Retire removed tracker IDs, peer lists and backoff before slot reuse.
+  The BEP 15 transaction map caps at MAX_NUM_TRACKERS and distinguishes
+  connect from announce even after an owner expires. Check local port
+  and action before retirement. Select datagram framing per send and
+  keep raw tracker errors out of diagnostics and snapshots.
 - A private-swarm discovery purges DHT peers, rendezvous state, tokens and
   outstanding queries; a bounded private-hash set refuses later inbound
   get_peers/announce_peer. `TORRENT-REMOVE-ALL` is the session-wide verb and
