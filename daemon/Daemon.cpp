@@ -1553,6 +1553,11 @@ namespace util
 			std::cerr << "Daemon: Data directory lock unavailable" << std::endl;
 			return false;
 		}
+		if (!i2p::data::LoadRegionPolicy ())
+		{
+			LogPrint (eLogCritical, "Daemon: Invalid offline region policy");
+			return false;
+		}
 		if (!NetworkPlanStore::Instance ().Load ())
 		{
 			LogPrint (eLogCritical, "Daemon: Invalid network policy");

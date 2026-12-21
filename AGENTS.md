@@ -3531,3 +3531,17 @@ destination pool preview and apply paths separate. A page offset counts
 rows that have a pool, and a displayed ordinal never authorizes a write.
 The volatile default for torrent history applies at metadata admission,
 not when a pending magnet first appears.
+
+## Offline policy and private artifact reviews
+
+A regional exclusion table is separate from the reloadable operator
+blocklist. Inspect startup digest verification, both endpoint checks and
+the multi-address netDb filter. Never authorize a network query to fill
+a gap in operator-provided data. Check overlapping networks even for
+codes outside the selected set.
+
+For storage extensions, review the direct fixture switch and worker
+registries together. A missing delegated RouterInfo must remain absent
+until reconstruction. The default RouterInfo constructor is protected.
+Do not infer liveness from an unclaimed OpenBSD storage slot or a
+successful write to an IPC channel.

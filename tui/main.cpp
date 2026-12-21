@@ -6669,6 +6669,7 @@ void App::DrawNetDb (int top, int height, int width)
 		show ("Blocklist IPv4/CIDR", value ("blocklist.ipv4") + " " + ntr ("range", "ranges", v4Ranges));
 		show ("Blocklist IPv6", value ("blocklist.ipv6") + " " + ntr ("address", "addresses", v6Addresses));
 		show ("Blocklist router hashes", value ("blocklist.hashes"));
+		if (!value ("blocklist.regions").empty ()) show ("Regional prefixes", value ("blocklist.regions"));
 		show ("Banned routers",
 			value ("blocklist.runtime")
 				+ (value ("blocklist.loaded") == "1"

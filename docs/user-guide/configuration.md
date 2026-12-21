@@ -419,6 +419,24 @@ reseed.followredirect                  | Follow redirects when reseeding from UR
 
 ### Operator blocklist
 
+The optional offline region filter is independent of the plain blocklist.
+Place a licensed, verified table in `regions.txt` under the data directory
+before startup. Preserve the supplier's attribution. Use one uppercase
+two-letter code, one space and one numeric network per LF-terminated row,
+for example `XY 192.0.2.0/24`. Use disjoint IPv4 or IPv6 networks with no
+host bits. The limits are 16 MiB and 262144 rows.
+
+Set `blocklist.regions` to comma-separated codes and
+`blocklist.regionsha256` to the lowercase SHA-256 of the entire file,
+obtained from a trusted source. Both empty disables this filter. A
+missing selected code, malformed table or digest mismatch blocks startup.
+The operator controls data freshness by replacing the file and digest
+together before restart. The TUI and Android report the loaded prefix
+count. No queries are sent or stored. Unknown addresses are unaffected.
+Inaccurate data can exclude unrelated peers and reduce path diversity.
+This filter applies to the router's operator address checks, not to
+unrelated applications or general network traffic.
+
 The router loads the blocklist before netDb reads cached RouterInfos.
 An explicit `ADMIN BLOCKLIST-RELOAD` reads only the path fixed at startup.
 There is no file watcher. The Java-compatible text format accepts

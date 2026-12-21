@@ -8,8 +8,8 @@
  * Java-compatible blocklist file grammar, an immutable snapshot
  * published through an atomic shared pointer for concurrent reader
  * queries, and a small in-memory runtime-ban set. Deliberately no
- * reload watcher, no country/GeoIP blocking and no persisted runtime
- * bans; see Blocklist.cpp for the documented omissions.
+ * reload watcher or persisted runtime bans. A separate pinned
+ * prefix table supports optional offline regional exclusions.
  *
  */
 
@@ -205,6 +205,26 @@ namespace data
 	 * path.
 	 */
 	bool IsOperatorBlockedAddress (const boost::asio::ip::address & address);
+
+	/// Parse a bounded offline policy. Reject overlapping networks,
+	/// including overlaps between selected and ignored regions.
+	class RegionPolicy
+	{
+	public:
+		static std::shared_ptr<const RegionPolicy> Parse (std::string_view table, std::string_view codes);
+		bool Excludes (const boost::asio::ip::address & address) const;
+		size_t Count () const { return m_V4.size () + m_V6.size (); }
+
+	private:
+		using Key = std::array<uint8_t, 16>;
+		struct Range { Key first, last; bool excluded; };
+		std::vector<Range> m_V4, m_V6;
+	};
+
+	/// Startup only. An absent configuration disables the policy.
+	/// A requested policy must match its operator-supplied digest.
+	bool LoadRegionPolicy ();
+	std::shared_ptr<const RegionPolicy> GetRegionPolicy ();
 	bool IsOperatorBlockedRouter (const IdentHash & hash);
 
 	/* In-memory only, bounded, never persisted. */

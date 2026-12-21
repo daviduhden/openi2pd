@@ -745,6 +745,7 @@ namespace i18n
 			{ "Blocklist IPv4/CIDR", "Список блокировки IPv4/CIDR" },
 			{ "Blocklist IPv6", "Список блокировки IPv6" },
 			{ "Blocklist router hashes", "Хеши роутеров в блоклисте" },
+			{ "Regional prefixes", "Региональные префиксы" },
 			{ "Comment", "Комментарий" },
 			{ "Created by", "Создатель" },
 			{ "Creation progress", "Прогресс создания" },

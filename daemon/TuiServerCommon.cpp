@@ -492,6 +492,7 @@ namespace tui
 			AppendField (payload, "router.family", i2p::context.GetFamily ());
 			const auto blocklist = i2p::data::GetOperatorBlocklistStats ();
 			AppendField (payload, "blocklist.loaded", blocklist.loaded);
+			if (auto policy = i2p::data::GetRegionPolicy ()) AppendField (payload, "blocklist.regions", policy->Count ());
 			AppendField (payload, "blocklist.ipv4", blocklist.ipv4Ranges);
 			AppendField (payload, "blocklist.ipv6", blocklist.ipv6Addresses);
 			AppendField (payload, "blocklist.hashes", blocklist.routerHashes);
@@ -808,6 +809,7 @@ namespace tui
 			std::string payload;
 			const auto stats = i2p::data::GetOperatorBlocklistStats ();
 			AppendField (payload, "blocklist.loaded", stats.loaded);
+			if (auto policy = i2p::data::GetRegionPolicy ()) AppendField (payload, "blocklist.regions", policy->Count ());
 			AppendField (payload, "blocklist.ipv4", stats.ipv4Ranges);
 			AppendField (payload, "blocklist.ipv6", stats.ipv6Addresses);
 			AppendField (payload, "blocklist.hashes", stats.routerHashes);
@@ -1898,6 +1900,7 @@ namespace tui
 				append ("family", i2p::data::netdb.GetFamilies ().GetTrustInventory ());
 				const auto member = i2p::context.GetFamily ();
 				AppendField (rows, "membership", member.empty () ? std::string ("-") : member);
+				if (auto policy = i2p::data::GetRegionPolicy ()) AppendField (rows, "regions", policy->Count ());
 				const auto saved = i2p::context.SavedFamily ();
 				if (!saved.empty ()) AppendField (rows, "savedMembership", saved);
 				append ("reseed", i2p::data::netdb.GetReseedTrust ());

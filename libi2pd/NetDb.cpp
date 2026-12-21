@@ -184,11 +184,11 @@ namespace data
 		{
 			if (IsRuntimeRouterBanned (router.GetIdentHash ())) return true;
 			const auto rules = GetOperatorBlocklistSnapshot ();
-			if (!rules) return false;
-			if (rules->ContainsRouter (router.GetIdentHash ())) return true;
+			const auto regions = GetRegionPolicy ();
+			if (rules && rules->ContainsRouter (router.GetIdentHash ())) return true;
 			// Only remote cache entries have immutable endpoints.
 			if (&router == &context.GetRouterInfo ()) return false;
-			if (!rules->GetNumIPv4Ranges () && !rules->GetNumIPv6Addresses ()) return false;
+			if (!regions && (!rules || (!rules->GetNumIPv4Ranges () && !rules->GetNumIPv6Addresses ()))) return false;
 			// Only published endpoints count: an internal/firewalled address
 			// entry with no host must not keep an otherwise blocked router
 			// alive.
@@ -200,7 +200,8 @@ namespace data
 			{
 				if (!address || address->host.is_unspecified ()) continue;
 				anyAddress = true;
-				if (!rules->IsAddressBlocked (address->host)) return false;
+				if ((!regions || !regions->Excludes (address->host))
+					&& (!rules || !rules->IsAddressBlocked (address->host))) return false;
 			}
 			return anyAddress;
 		}

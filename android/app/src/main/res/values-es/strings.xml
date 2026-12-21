@@ -874,6 +874,7 @@ Defines native Android application resources.
     <string name="about_family">Certificados de familias</string>
     <string name="about_membership_none">Sin familia de routers</string>
     <string name="about_family_next">Familia al reiniciar · %1$s</string>
+    <string name="about_regions">Prefijos regionales</string>
     <string name="about_family_name">Familia instalada o - para salir</string>
     <string name="about_family_confirm">¿Guardar %1$s → %2$s para futuros inicios? Unirse vincula públicamente este router con la familia. Salir no borra los anuncios anteriores.</string>
     <string name="about_family_invalid">Familia no válida o sin cambios</string>

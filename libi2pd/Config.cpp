@@ -437,6 +437,9 @@ namespace config
 			"reseed.followredirect", value<bool> ()->default_value (false), "Follow redirects when reseeding");
 
 		options_description blocklist ("Blocklist options");
+		blocklist.add_options () ("blocklist.regions", value<std::string> ()->default_value (""),
+			"Offline region exclusion codes (comma-separated, uppercase)") ("blocklist.regionsha256",
+			value<std::string> ()->default_value (""), "Expected lowercase SHA-256 of local regions.txt");
 		blocklist.add_options () ("blocklist.enable", value<bool> ()->default_value (true),
 			"Enable the operator blocklist at startup and allow explicit reload (default: enabled)") ("blocklist.file",
 			value<std::string> ()->default_value (""),

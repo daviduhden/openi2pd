@@ -26,6 +26,7 @@
 #include <system_error>
 
 #include <boost/system/error_code.hpp>
+#include <openssl/evp.h>
 
 #include "AtomicSharedPtr.h"
 #include "Blocklist.h"
@@ -55,6 +56,7 @@ namespace data
 		std::filesystem::path g_Source;
 		bool g_Detail = false;
 		i2p::util::AtomicSharedPtr<const OperatorBlocklistSnapshot> g_Snapshot;
+		i2p::util::AtomicSharedPtr<const RegionPolicy> g_Regions;
 
 		// Runtime bans are a small administrative escape hatch, not a second
 		// blocklist file. The count lets the profile hot path avoid the mutex
@@ -412,10 +414,10 @@ namespace data
 		// The configured directory hierarchy is administrator-owned.
 		// OpenBSD may unveil just the file. Do not require directory
 		// access or follow a replaced leaf.
-		bool ReadSource (std::string & contents)
+		bool ReadSource (const std::filesystem::path & source, std::string & contents)
 		{
 #ifdef _WIN32
-			const auto file = CreateFileW (g_Source.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
+			const auto file = CreateFileW (source.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
 				OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
 			if (file == INVALID_HANDLE_VALUE) return false;
 			auto closeFile = modern::ScopeExit ([file] { CloseHandle (file); });
@@ -428,7 +430,7 @@ namespace data
 			DWORD used = 0;
 			return ReadFile (file, contents.data (), info.nFileSizeLow, &used, nullptr) && used == info.nFileSizeLow;
 #else
-			const int file = ::open (g_Source.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+			const int file = ::open (source.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
 			if (file < 0) return false;
 			auto closeFile = modern::ScopeExit ([file] { ::close (file); });
 			struct stat before {}, after {};
@@ -458,7 +460,7 @@ namespace data
 		bool PublishSource (bool reload)
 		{
 			std::string contents;
-			if (!ReadSource (contents) || contents.find ('\0') != std::string::npos) return false;
+			if (!ReadSource (g_Source, contents) || contents.find ('\0') != std::string::npos) return false;
 			// A truncated final address can still parse as a valid
 			// shorter address. Require terminated records for reload.
 			if (reload && (contents.empty () || contents.back () != '\n')) return false;
@@ -483,6 +485,128 @@ namespace data
 			g_Snapshot.Store (std::move (snapshot));
 			return true;
 		}
+	}
+
+	std::shared_ptr<const RegionPolicy> RegionPolicy::Parse (std::string_view table, std::string_view codes)
+	{
+		const auto valid = [] (std::string_view code)
+		{
+			return code.size () == 2 && code.find_first_not_of ("ABCDEFGHIJKLMNOPQRSTUVWXYZ") == code.npos;
+		};
+		if (codes.empty () || codes.size () > 767 || codes.back () == ',' || table.empty ()
+			|| table.size () > OPERATOR_BLOCKLIST_MAX_FILE_SIZE || table.back () != '\n'
+			|| table.find_first_of ("\r%") != table.npos || table.find ('\0') != table.npos) return {};
+		std::unordered_set<std::string_view> excluded;
+		while (!codes.empty ())
+		{
+			const auto comma = codes.find (',');
+			const auto code = codes.substr (0, comma);
+			if (!valid (code) || !excluded.insert (code).second) return {};
+			if (comma == codes.npos) break;
+			codes.remove_prefix (comma + 1);
+		}
+		auto result = std::make_shared<RegionPolicy> ();
+		auto unmatched = excluded;
+		while (!table.empty ())
+		{
+			const auto line = table.substr (0, table.find ('\n'));
+			table.remove_prefix (line.size () + 1);
+			if (line.size () > 64 || line.size () < 7 || line[2] != ' ' || !valid (line.substr (0, 2))
+				|| result->Count () >= 262144) return {};
+			const auto slash = line.find ('/');
+			if (slash == line.npos || slash <= 3) return {};
+			const auto prefix = line.substr (slash + 1);
+			unsigned bits = 0;
+			const auto end = prefix.data () + prefix.size ();
+			auto parsed = std::from_chars (prefix.data (), end, bits);
+			if (parsed.ec != std::errc {} || parsed.ptr != end || !bits) return {};
+			boost::system::error_code ec;
+			const auto address = boost::asio::ip::make_address (std::string (line.substr (3, slash - 3)), ec);
+			if (ec) return {};
+			const unsigned width = address.is_v4 () ? 32 : 128;
+			if (bits > width) return {};
+			Range range {};
+			if (address.is_v4 ())
+			{
+				const auto bytes = address.to_v4 ().to_bytes ();
+				std::copy (bytes.begin (), bytes.end (), range.first.begin ());
+			}
+			else range.first = address.to_v6 ().to_bytes ();
+			range.last = range.first;
+			for (auto bit = bits; bit < width; ++bit)
+			{
+				const auto mask = static_cast<uint8_t> (128U >> (bit % 8));
+				if (range.first[bit / 8] & mask) return {};
+				range.last[bit / 8] |= mask;
+			}
+			const auto code = line.substr (0, 2);
+			range.excluded = excluded.contains (code);
+			unmatched.erase (code);
+			(address.is_v4 () ? result->m_V4 : result->m_V6).push_back (range);
+		}
+		if (!unmatched.empty ()) return {};
+		for (auto * ranges : { &result->m_V4, &result->m_V6 })
+		{
+			std::sort (ranges->begin (), ranges->end (),
+				[] (const Range & a, const Range & b) { return a.first < b.first; });
+			for (size_t i = 1; i < ranges->size (); ++i)
+				if ((*ranges)[i].first <= (*ranges)[i - 1].last) return {};
+			std::erase_if (*ranges, [] (const Range & range) { return !range.excluded; });
+		}
+		return result;
+	}
+
+	bool RegionPolicy::Excludes (const boost::asio::ip::address & address) const
+	{
+		Key key {};
+		bool v4 = address.is_v4 ();
+		if (v4)
+		{
+			const auto bytes = address.to_v4 ().to_bytes ();
+			std::copy (bytes.begin (), bytes.end (), key.begin ());
+		}
+		else
+		{
+			key = address.to_v6 ().to_bytes ();
+			if (IsIpv4Mapped (key))
+			{
+				std::copy (key.begin () + 12, key.end (), key.begin ());
+				std::fill (key.begin () + 4, key.end (), 0);
+				v4 = true;
+			}
+		}
+		const auto & ranges = v4 ? m_V4 : m_V6;
+		const auto it = std::lower_bound (ranges.begin (), ranges.end (), key,
+			[] (const Range & range, const Key & value) { return range.last < value; });
+		return it != ranges.end () && it->first <= key;
+	}
+
+	std::shared_ptr<const RegionPolicy> GetRegionPolicy () { return g_Regions.Load (); }
+
+	bool LoadRegionPolicy ()
+	{
+		std::string codes, digest;
+		i2p::config::GetOption ("blocklist.regions", codes);
+		i2p::config::GetOption ("blocklist.regionsha256", digest);
+		if (codes.empty () && digest.empty ())
+		{
+			g_Regions.Store (nullptr);
+			return true;
+		}
+		std::string table;
+		if (codes.empty () || digest.size () != 64 || !ReadSource (i2p::fs::DataDirPath ("regions.txt"), table))
+			return false;
+		std::array<unsigned char, 32> hash {};
+		unsigned size = 0;
+		if (EVP_Digest (table.data (), table.size (), hash.data (), &size, EVP_sha256 (), nullptr) != 1
+			|| size != hash.size ()) return false;
+		constexpr std::string_view hex = "0123456789abcdef";
+		for (size_t i = 0; i < hash.size (); ++i)
+			if (digest[2 * i] != hex[hash[i] >> 4] || digest[2 * i + 1] != hex[hash[i] & 15]) return false;
+		auto policy = RegionPolicy::Parse (table, codes);
+		if (!policy) return false;
+		g_Regions.Store (std::move (policy));
+		return true;
 	}
 
 	bool LoadOperatorBlocklist ()
@@ -550,6 +674,7 @@ namespace data
 
 	bool IsOperatorBlockedAddress (const boost::asio::ip::address & address)
 	{
+		if (auto policy = GetRegionPolicy (); policy && policy->Excludes (address)) return true;
 		auto snapshot = g_Snapshot.Load ();
 		return snapshot && snapshot->IsAddressBlocked (address);
 	}

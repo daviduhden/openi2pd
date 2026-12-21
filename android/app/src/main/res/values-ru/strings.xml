@@ -878,6 +878,7 @@ Defines native Android application resources.
     <string name="about_family">Сертификаты семейств</string>
     <string name="about_membership_none">Маршрутизатор вне семейства</string>
     <string name="about_family_next">Семейство при запуске · %1$s</string>
+    <string name="about_regions">Региональные префиксы</string>
     <string name="about_family_name">Установленное семейство или - для выхода</string>
     <string name="about_family_confirm">Сохранить %1$s → %2$s для следующих запусков? Вступление публично связывает маршрутизатор с семейством. Выход не стирает прежние объявления.</string>
     <string name="about_family_invalid">Неверное или прежнее имя семейства</string>

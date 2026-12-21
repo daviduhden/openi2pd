@@ -883,6 +883,7 @@ Defines native Android application resources.
     <string name="about_family">Family certificates</string>
     <string name="about_membership_none">No router family</string>
     <string name="about_family_next">Family at next start · %1$s</string>
+    <string name="about_regions">Regional prefixes</string>
     <string name="about_family_name">Installed family name or - to leave</string>
     <string name="about_family_confirm">Save %1$s → %2$s for future starts? Joining publicly links this router to the family. Leaving cannot erase past announcements.</string>
     <string name="about_family_invalid">Invalid or unchanged family</string>

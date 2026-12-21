@@ -101,6 +101,8 @@ public class AboutFragment extends Fragment {
                 trust.setText(getString(R.string.about_trust_summary, label,
                         trustLine(R.string.about_family, raw, "family"),
                         trustLine(R.string.about_reseed, raw, "reseed")));
+                int regions = TrustSummary.regionCount(raw);
+                if (regions > 0) trust.append("\n" + getString(R.string.about_regions) + " " + regions);
             });
         });
 

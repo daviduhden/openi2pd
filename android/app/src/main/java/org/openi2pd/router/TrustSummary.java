@@ -15,6 +15,17 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
         return label(raw, "membership=");
     }
 
+    static int regionCount(String raw) {
+        if (raw == null || raw.length() > 1024) return 0;
+        int count = 0;
+        for (String line : raw.split("\n", 24)) {
+            if (!line.startsWith("regions=")) continue;
+            if (count != 0 || !line.matches("regions=[1-9][0-9]{0,5}")) return 0;
+            count = Integer.parseInt(line.substring(8));
+        }
+        return count <= 262144 ? count : 0;
+    }
+
     static String savedMembership(String raw) {
         return label(raw, "savedMembership=");
     }

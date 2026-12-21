@@ -249,6 +249,20 @@ void TestHashCap ()
 
 int main ()
 {
+	const auto regions = RegionPolicy::Parse ("XY 198.51.100.0/24\nAB 192.0.2.0/24\nXY 2001:db8::/32\n", "XY");
+	assert (regions && regions->Count () == 2);
+	for (const auto * host : { "198.51.100.0", "198.51.100.255", "::ffff:198.51.100.1", "2001:db8::3" })
+		assert (regions->Excludes (boost::asio::ip::make_address (host)));
+	for (const auto * host : { "192.0.2.4", "198.51.101.0", "2001:db9::1" })
+		assert (!regions->Excludes (boost::asio::ip::make_address (host)));
+	assert (!RegionPolicy::Parse ("XY 192.0.2.0/24\nAB 192.0.2.0/25\n", "XY"));
+	assert (!RegionPolicy::Parse ("XY 192.0.2.1/24\n", "XY"));
+	assert (!RegionPolicy::Parse ("XY 192.0.2.0/24\n", "ZZ"));
+	assert (!RegionPolicy::Parse ("XY 192.0.2.0/24", "XY"));
+	assert (!RegionPolicy::Parse ("XY example.org/24\n", "XY"));
+	assert (!RegionPolicy::Parse ("XY 2001:db8::%en0/32\n", "XY"));
+	assert (!RegionPolicy::Parse ("", "XY"));
+	assert (!GetRegionPolicy ());
 	TestCommentsAndEmpty ();
 	TestIpv4 ();
 	TestIpv4Rejections ();

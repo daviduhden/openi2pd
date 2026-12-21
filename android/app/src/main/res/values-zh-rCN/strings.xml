@@ -866,6 +866,7 @@ Defines native Android application resources.
     <string name="about_family">家族证书</string>
     <string name="about_membership_none">未加入路由器家族</string>
     <string name="about_family_next">下次启动的家族 · %1$s</string>
+    <string name="about_regions">地区前缀</string>
     <string name="about_family_name">已安装的家族名称，输入 - 退出</string>
     <string name="about_family_confirm">保存 %1$s → %2$s 并在以后启动时应用吗？加入家族会公开此路由器与该家族的关系。退出无法删除过去的公告。</string>
     <string name="about_family_invalid">家族名称无效或未更改</string>

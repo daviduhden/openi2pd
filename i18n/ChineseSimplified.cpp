@@ -709,6 +709,7 @@ namespace i18n
 			{ "Blocklist IPv4/CIDR", "阻止列表 IPv4/CIDR" },
 			{ "Blocklist IPv6", "阻止列表 IPv6" },
 			{ "Blocklist router hashes", "阻止列表路由器哈希" },
+			{ "Regional prefixes", "地区前缀" },
 			{ "Comment", "评论" },
 			{ "Created by", "创建者" },
 			{ "Creation progress", "创建进度" },
