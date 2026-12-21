@@ -21,6 +21,14 @@
 
 namespace i2p::torrents
 {
+struct TorrentPeerIDTestAccess
+{
+	static void Fail (Torrent & torrent)
+	{
+		torrent.InitPeerID ([] (unsigned char *, int) { return 0; });
+	}
+};
+
 struct TorrentAdmissionTestAccess
 {
 	using TokenPoint = DHTTokenStore::AdmissionCheckpoint;
@@ -278,6 +286,11 @@ struct TorrentAdmissionTestAccess
 		batch.selected = { 1, 1 };
 		assert (!tunnel.ExecuteControlCommandOnService (batch).success);
 		batch.selected = { 1, 201 };
+		TorrentPeerIDTestAccess::Fail (*tunnel.FindTorrentByID (201));
+		result = tunnel.ExecuteControlCommandOnService (batch);
+		assert (result.success && result.failed.size () == 1 && result.failed.front () == 201);
+		assert (!tunnel.FindTorrentByID (1)->IsStopped () && tunnel.FindTorrentByID (201)->IsStopped ());
+		tunnel.FindTorrentByID (1)->SetStopped (true);
 		tunnel.m_StartupRecoveryPending.store (recovery);
 		tunnel.m_AdminState.clear ();
 		assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (202))).second);

@@ -2049,6 +2049,11 @@ namespace torrents
 					else
 					{
 						torrent->SetStopped (false);
+						if (torrent->IsStopped ())
+						{
+							result.failed.push_back (id);
+							continue;
+						}
 						RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
 					}
 					SaveTorrentAdminState (torrent);
