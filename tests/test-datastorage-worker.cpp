@@ -101,14 +101,15 @@ int main (int argc, char ** argv)
 	assert (std::filesystem::is_directory (root / "peerProfiles"));
 	assert (client.Generation () == 1);
 	ExercisePrivateInputs (client, root);
+	for (const bool personal : { false, true })
 	{
-		constexpr auto selector = "addressbook/notes-v1.txt";
-		const auto header = i2p::data::ADDRESS_NOTES_HEADER;
+		const auto selector = personal ? "addressbook/private-v1.txt" : "addressbook/notes-v1.txt";
+		const auto header = personal ? i2p::data::PRIVATE_BOOK_HEADER : i2p::data::ADDRESS_NOTES_HEADER;
 		std::array<char, 128> record {};
 		assert (client.ReadPrivate (selector, record) == header.size ());
 		assert (std::string_view (record.data (), header.size ()) == header);
 		const auto payload = Bytes (17, record.size ());
-		assert (client.Write (StorageArtifact::AddressBookState, "notes-v1.txt", payload));
+		assert (client.Write (StorageArtifact::AddressBookState, personal ? "private-v1.txt" : "notes-v1.txt", payload));
 		assert (client.ReadPrivate (selector, record) == payload.size ());
 		assert (std::string_view (record.data (), record.size ()) ==
 			std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));

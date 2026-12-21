@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- `GetTunnelAddress` is reserved for configured tunnel targets. Never
+  route proxy operands, SAM, I2CP, subscriptions or resolver answers
+  through the private overlay. Test the same name in both layers and a
+  damaged private file before trusting public fallback. The full private
+  identities live only in `addressbook/private-v1.txt` (selector 18).
+  Check cursor invalidation on either layer before allowing a shadow
+  or revealing an underlying public destination.
+
 - Treat an offline renewal as an admission owned by the configured
   service, even when two services share a destination. Read only the
   registered private leaf outside the lifecycle mutex. Check the same

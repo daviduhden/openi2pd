@@ -228,6 +228,9 @@ void TestNameFormats ()
 	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 0));
 	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 65536));
 	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "notes-v1.txt", 65537));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "private-v1.txt", 0));
+	assert (ValidArtifactSize (StorageArtifact::AddressBookState, "private-v1.txt", 65536));
+	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "private-v1.txt", 65537));
 	assert (!ValidArtifactSize (StorageArtifact::AddressBookState, "deleted.txt", 65537));
 
 	const std::string_view router = StorageArtifactName (StorageArtifact::RouterInfoCache);

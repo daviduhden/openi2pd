@@ -792,6 +792,8 @@ namespace client
 		void CleanUpCache () override;
 
 		bool Init () override;
+		std::optional<Personal> LoadPrivate () override;
+		bool SavePrivate (const Personal & entries) override;
 		int Load (Addresses & addresses) override;
 		int LoadLocal (Addresses & addresses) override;
 		int Save (const Addresses & addresses) override;
@@ -1019,6 +1021,93 @@ namespace client
 		if (filename == indexPath) m_LastIndex.swap (bytes);
 		addresses.swap (candidate);
 		return static_cast<int> (addresses.size ());
+	}
+
+	namespace
+	{
+		// Reviewed records cannot carry a second identity, private
+		// key suffix or subscription command after a valid prefix.
+		std::shared_ptr<const i2p::data::IdentityEx> ReviewedIdentity (std::string_view text)
+		{
+			if (!IsValidDestinationLength (text)) return {};
+			auto identity = std::make_shared<i2p::data::IdentityEx> ();
+			if (!identity->FromBase64 (text) || identity->GetFullLen () < MIN_IDENTITY_LENGTH ||
+				identity->GetFullLen () > MAX_IDENTITY_LENGTH || identity->ToBase64 () != text) return {};
+			return identity;
+		}
+
+		bool ReviewedName (std::string_view name)
+		{
+			return name.size () <= 67 && IsValidHostName (name) && !IsBlindedHostName (name);
+		}
+	}
+
+	std::optional<AddressBookStorage::Personal> AddressBookFilesystemStorage::LoadPrivate ()
+	{
+		constexpr auto leaf = "addressbook/private-v1.txt";
+		constexpr auto header = i2p::data::PRIVATE_BOOK_HEADER;
+		Personal entries;
+		if (!DelegatedStorage ())
+		{
+			std::error_code ec;
+			const auto directory = i2p::fs::DataDirPath ("addressbook");
+			if (!fs_lib::is_directory (fs_lib::symlink_status (directory, ec)) || ec) return {};
+			const auto status = fs_lib::symlink_status (i2p::fs::DataDirPath (leaf), ec);
+			if (status.type () == fs_lib::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory))
+				return entries;
+			if (ec || !fs_lib::is_regular_file (status)) return {};
+		}
+		try
+		{
+			if (!i2p::fs::ReadPrivateLeaf (leaf, i2p::data::PRIVATE_BOOK_LIMIT, [&] (std::string_view bytes)
+			{
+				if (!bytes.starts_with (header)) return false;
+				if (bytes == header) return true;
+				const auto end = bytes.rfind ("\n#end ");
+				if (end == bytes.npos || end + 1 <= header.size () ||
+					IndexFooter (bytes.substr (0, end + 1)) != bytes.substr (end + 1)) return false;
+				bytes = bytes.substr (header.size (), end + 1 - header.size ());
+				while (!bytes.empty ())
+				{
+					const auto length = bytes.find ('\n');
+					if (length == bytes.npos) return false;
+					const auto line = bytes.substr (0, length);
+					bytes.remove_prefix (length + 1);
+					const auto split = line.find ('=');
+					const auto name = line.substr (0, split);
+					if (split == line.npos || !ReviewedName (name) || NormalizeHostName (name) != name) return false;
+					auto identity = ReviewedIdentity (line.substr (split + 1));
+					if (!identity || !entries.emplace (std::string (name), std::move (identity)).second) return false;
+				}
+				return true;
+			})) return {};
+			return entries;
+		}
+		catch (const std::exception &) { return {}; }
+	}
+
+	bool AddressBookFilesystemStorage::SavePrivate (const Personal & entries)
+	{
+		if (!m_IsPersist) return false;
+		std::string bytes;
+		bytes.reserve (i2p::data::PRIVATE_BOOK_LIMIT);
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		bytes.append (i2p::data::PRIVATE_BOOK_HEADER);
+		for (const auto & [name, identity] : entries)
+		{
+			if (!identity || !ReviewedName (name)) return false;
+			const auto text = identity->ToBase64 ();
+			if (!IsValidDestinationLength (text) ||
+				bytes.size () + name.size () + text.size () + 2 > i2p::data::PRIVATE_BOOK_LIMIT) return false;
+			bytes.append (name).append ("=").append (text).push_back ('\n');
+		}
+		if (!entries.empty ())
+		{
+			const auto footer = IndexFooter (bytes);
+			if (footer.empty () || bytes.size () + footer.size () > i2p::data::PRIVATE_BOOK_LIMIT) return false;
+			bytes.append (footer);
+		}
+		return WriteBook (StorageArtifact::AddressBookState, "private-v1.txt", bytes);
 	}
 
 	void AddressBookFilesystemStorage::LoadNotes (const Addresses & addresses, bool hasIndex)
@@ -1518,6 +1607,12 @@ namespace client
 			}
 			if (!m_Storage) m_Storage = std::make_unique<AddressBookFilesystemStorage> ();
 			m_Storage->Init ();
+			{
+				std::lock_guard lock (m_AddressBookMutex);
+				m_Private = m_Storage->LoadPrivate ();
+				m_PrivateRevision = 0;
+				if (!m_Private) LogPrint (eLogWarning, "Addressbook: Private bindings unavailable");
+			}
 			LoadDeletedHosts ();
 			LoadHosts (); /* try storage, then hosts.txt, then download */
 			if (!m_Storage) return;
@@ -1598,6 +1693,8 @@ namespace client
 			// startup. Otherwise a clean shutdown would make an empty
 			// addresses.csv authoritative and permanently mask hosts.txt.
 			if (m_IsLoaded && m_Storage) m_Storage->Save (m_Addresses);
+			m_Private.reset ();
+			m_PrivateRevision = 0;
 			m_Storage.reset ();
 		}
 		m_DefaultSubscription = nullptr;
@@ -1695,6 +1792,24 @@ namespace client
 		i2p::data::IdentityEx dest;
 		if (!dest.FromBase64 (address)) return nullptr;
 		return std::make_shared<const Address> (dest.GetIdentHash ());
+	}
+
+	std::shared_ptr<const Address> AddressBook::GetTunnelAddress (std::string_view address)
+	{
+		auto name = NormalizeHostName (address);
+		if (name.ends_with (".i2p.alt")) name.resize (name.size () - 4);
+		if (m_IsEnabled && ReviewedName (name))
+		{
+			std::lock_guard lock (m_AddressBookMutex);
+			// A damaged layer could be shadowing the public name.
+			if (!m_Private) return {};
+			auto found = m_Private->find (name);
+			if (found == m_Private->end () && name.starts_with ("www.") && !m_Addresses.contains (name))
+				found = m_Private->find (std::string_view (name).substr (4));
+			if (found != m_Private->end ())
+				return std::make_shared<const Address> (found->second->GetIdentHash ());
+		}
+		return GetAddress (address);
 	}
 
 	std::shared_ptr<const Address> AddressBook::FindAddress (std::string_view address)
@@ -1968,6 +2083,81 @@ namespace client
 		return page;
 	}
 
+	bool AddressBook::PublicFallbackLocked (std::string_view name) const
+	{
+		return m_Addresses.contains (name) || (name.starts_with ("www.") &&
+			!m_Private->contains (name.substr (4)) && m_Addresses.contains (name.substr (4)));
+	}
+
+	bool AddressBook::PrivateRevisionLocked (uint64_t revision)
+	{
+		if (!m_Storage || !m_Private || !EnsureRevisionLocked (0)) return false;
+		if (revision) return revision == m_PrivateRevision && m_PrivatePublicRevision == m_SearchRevision;
+		if (!m_PrivateRevision || m_PrivatePublicRevision != m_SearchRevision)
+		{
+			uint64_t fresh = 0;
+			if (RAND_bytes (reinterpret_cast<unsigned char *> (&fresh), sizeof (fresh)) != 1 || !fresh) return false;
+			m_PrivateRevision = fresh;
+			m_PrivatePublicRevision = m_SearchRevision;
+		}
+		return true;
+	}
+
+	AddressBook::Page AddressBook::SearchPrivate (std::string_view prefix, uint64_t revision, std::string_view after)
+	{
+		if (prefix.size () > 67 || after.size () > 67 || (!revision && !after.empty ())) return {};
+		const auto key = NormalizeHostName (prefix);
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!PrivateRevisionLocked (revision) || (!after.empty () &&
+			(!after.starts_with (key) || !m_Private->contains (after)))) return {};
+		Page page;
+		page.revision = m_PrivateRevision;
+		auto it = after.empty () ? m_Private->lower_bound (key) : m_Private->upper_bound (after);
+		for (; it != m_Private->end () && it->first.starts_with (key); ++it)
+		{
+			if (page.entries.size () == 10)
+			{
+				page.next = std::prev (it)->first;
+				break;
+			}
+			page.entries.emplace_back (AddressBookEntry { it->first, it->second->GetIdentHash ().ToBase32 (), false },
+				PublicFallbackLocked (it->first));
+		}
+		return page;
+	}
+
+	bool AddressBook::PutPrivate (std::string_view name, std::string_view destination, uint64_t revision, bool allowShadow)
+	{
+		if (!revision || !ReviewedName (name)) return false;
+		auto identity = ReviewedIdentity (destination);
+		if (!identity) return false;
+		const auto key = NormalizeHostName (name);
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!PrivateRevisionLocked (revision) || m_Private->contains (key) || IsDeletedHostLocked (key)
+			|| (PublicFallbackLocked (key) && !allowShadow)) return false;
+		auto next = *m_Private;
+		next.emplace (key, std::move (identity));
+		if (!m_Storage->SavePrivate (next)) return false;
+		m_Private->swap (next);
+		m_PrivateRevision = 0;
+		return true;
+	}
+
+	bool AddressBook::RemovePrivate (std::string_view name, uint64_t revision, bool revealPublic)
+	{
+		if (!revision || !ReviewedName (name)) return false;
+		const auto key = NormalizeHostName (name);
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!PrivateRevisionLocked (revision) || !m_Private->contains (key)
+			|| (PublicFallbackLocked (key) && !revealPublic)) return false;
+		auto next = *m_Private;
+		next.erase (key);
+		if (!m_Storage->SavePrivate (next)) return false;
+		m_Private->swap (next);
+		m_PrivateRevision = 0;
+		return true;
+	}
+
 	std::vector<AddressBookEntry> AddressBook::GetEntries (size_t limit)
 	{
 		if (!limit) limit = 200;
@@ -2080,6 +2270,7 @@ namespace client
 			return AddressBookMutationResult::Unavailable;
 		}
 		LogPrint (eLogInfo, "Addressbook: Blocked ", key);
+		m_SearchRevision = 0;
 		return AddressBookMutationResult::Ok;
 	}
 
@@ -2100,6 +2291,7 @@ namespace client
 			return AddressBookMutationResult::Unavailable;
 		}
 		LogPrint (eLogInfo, "Addressbook: Unblocked ", key);
+		m_SearchRevision = 0;
 		return AddressBookMutationResult::Ok;
 	}
 

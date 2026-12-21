@@ -2110,7 +2110,7 @@ namespace client
 					if (!producer)
 					{
 						const auto target = section.second.get<std::string> ("destination");
-						const auto resolved = m_AddressBook.GetAddress (target);
+						const auto resolved = m_AddressBook.GetTunnelAddress (target);
 						if (!resolved || !resolved->IsIdentHash ())
 							throw std::invalid_argument ("Streamr requires an unblinded I2P destination");
 						remote = resolved->identHash;

@@ -515,12 +515,12 @@ namespace
 				root = shard.value;
 				leaf = layout.file.c_str ();
 			}
-			else if (selector == "addressbook/notes-v1.txt")
+			else if (selector == "addressbook/notes-v1.txt" || selector == "addressbook/private-v1.txt")
 			{
 				directory.value = OpenChildDirectory (root, "addressbook", false);
 				if (directory.value < 0) return false;
 				root = directory.value;
-				leaf = "notes-v1.txt";
+				leaf = selector == "addressbook/notes-v1.txt" ? "notes-v1.txt" : "private-v1.txt";
 			}
 			else if (selector.starts_with ("family/"))
 			{
@@ -535,9 +535,11 @@ namespace
 			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
 			// Only absence at this validated leaf means an empty
 			// initial book. A failed parent walk is never absence.
-			if (file.value < 0 && errno == ENOENT && selector == "addressbook/notes-v1.txt")
+			if (file.value < 0 && errno == ENOENT &&
+				(selector == "addressbook/notes-v1.txt" || selector == "addressbook/private-v1.txt"))
 			{
-				const auto header = i2p::data::ADDRESS_NOTES_HEADER;
+				const auto header = selector == "addressbook/notes-v1.txt" ?
+					i2p::data::ADDRESS_NOTES_HEADER : i2p::data::PRIVATE_BOOK_HEADER;
 				bytes.assign (header.begin (), header.end ());
 				return true;
 			}

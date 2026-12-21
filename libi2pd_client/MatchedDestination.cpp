@@ -35,7 +35,7 @@ namespace client
 
 	void MatchedTunnelDestination::ResolveCurrentLeaseSet ()
 	{
-		auto addr = i2p::client::context.GetAddressBook ().GetAddress (m_RemoteName);
+		auto addr = i2p::client::context.GetAddressBook ().GetTunnelAddress (m_RemoteName);
 		if (addr && addr->IsIdentHash ())
 		{
 			i2p::data::IdentHash ident = addr->identHash;
@@ -60,7 +60,7 @@ namespace client
 			}
 		}
 		else
-			LogPrint (eLogWarning, "Destination: Failed to resolve ", m_RemoteName);
+			LogPrint (eLogWarning, "Destination: Failed to resolve matched tunnel target");
 	}
 
 	void MatchedTunnelDestination::ScheduleResolveRetry ()
@@ -80,7 +80,7 @@ namespace client
 	{
 		if (ls)
 		{
-			LogPrint (eLogDebug, "Destination: Resolved remote lease set for ", m_RemoteName);
+			LogPrint (eLogDebug, "Destination: Resolved matched tunnel LeaseSet");
 			std::lock_guard<std::mutex> lock (m_RemoteMutex);
 			m_RemoteLeaseSet = ls;
 		}

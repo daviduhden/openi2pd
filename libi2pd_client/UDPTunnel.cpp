@@ -1427,31 +1427,31 @@ namespace client
 	void I2PUDPClientTunnel::TryResolving ()
 	{
 		i2p::util::SetThreadName ("UDP Resolver");
-		LogPrint (eLogInfo, "UDP Tunnel: Trying to resolve ", m_RemoteDest);
+		LogPrint (eLogInfo, "UDP Tunnel: Resolving configured target");
 
 		std::shared_ptr<const Address> remoteAddr;
-		while (!m_cancel_resolve.load () && !(remoteAddr = context.GetAddressBook ().GetAddress (m_RemoteDest)))
+		while (!m_cancel_resolve.load () && !(remoteAddr = context.GetAddressBook ().GetTunnelAddress (m_RemoteDest)))
 		{
-			LogPrint (eLogWarning, "UDP Tunnel: Failed to lookup ", m_RemoteDest);
+			LogPrint (eLogWarning, "UDP Tunnel: Failed to resolve configured target");
 			std::unique_lock lock (m_ResolveMutex);
 			m_ResolveWake.wait_for (lock, std::chrono::seconds (1), [this] { return m_cancel_resolve.load (); });
 		}
 		if (m_cancel_resolve.load ())
 		{
-			LogPrint (eLogError, "UDP Tunnel: Lookup of ", m_RemoteDest, " was cancelled");
+			LogPrint (eLogError, "UDP Tunnel: Lookup canceled");
 			return;
 		}
 		if (!remoteAddr)
 		{
-			LogPrint (eLogError, "UDP Tunnel: ", m_RemoteDest, " not found");
+			LogPrint (eLogError, "UDP Tunnel: Target not found");
 			return;
 		}
 		if (!remoteAddr->IsIdentHash ()) // TODO: handle B33
 		{
-			LogPrint (eLogError, "UDP Tunnel: ", m_RemoteDest, " resolved to invalid address type");
+			LogPrint (eLogError, "UDP Tunnel: Invalid target type");
 			return;
 		}
-		LogPrint (eLogInfo, "UDP Tunnel: Resolved ", m_RemoteDest, " to ", remoteAddr->identHash.ToBase32 ());
+		LogPrint (eLogInfo, "UDP Tunnel: Target resolved");
 		SetIdentity (remoteAddr->identHash);
 	}
 

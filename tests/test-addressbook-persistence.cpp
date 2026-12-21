@@ -399,6 +399,55 @@ int main ()
 		book.Stop ();
 	}
 
+	// A public alias and a private name can coexist. Only a
+	// configured tunnel sees the private binding.
+	const auto personal = storageRoot / "private-v1.txt";
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto first = book.SearchPrivate ("", 0, {});
+		assert (first.revision && first.entries.empty ());
+		assert (!book.PutPrivate ("single.i2p", destination, first.revision, false));
+		assert (book.PutPrivate ("single.i2p", destination, first.revision, true));
+		assert (!book.PutPrivate ("private.i2p", destination, first.revision, false));
+		assert (book.GetAddress ("single.i2p")->ToBase32 () == choice);
+		assert (book.GetTunnelAddress ("SINGLE.i2p.alt")->ToBase32 () == b32);
+		assert (!book.GetAddress ("private.i2p"));
+		const auto next = book.SearchPrivate ("", 0, {});
+		assert (next.entries.size () == 1 && next.entries.front ().second);
+		assert (book.PutPrivate ("private.i2p", destination, next.revision, false));
+		assert (!book.FindAddress ("private.i2p"));
+		assert (book.GetTunnelAddress ("private.i2p")->ToBase32 () == b32);
+		book.Stop ();
+		assert (ReadFile (indexPath).find ("private.i2p") == std::string::npos);
+		assert (ReadFile (hostsDump).find ("private.i2p") == std::string::npos);
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.GetTunnelAddress ("www.private.i2p")->ToBase32 () == b32);
+		assert (book.GetTunnelAddress ("single.i2p")->ToBase32 () == b32);
+		const auto page = book.SearchPrivate ("single", 0, {});
+		assert (!book.RemovePrivate ("single.i2p", page.revision, false));
+		assert (book.AddAddress ("private.i2p", Base64 (alternate), false) == Result::Ok);
+		assert (!book.RemovePrivate ("single.i2p", page.revision, true));
+		assert (book.GetTunnelAddress ("private.i2p")->ToBase32 () == b32);
+		assert (book.RemovePrivate ("single.i2p", book.SearchPrivate ("", 0, {}).revision, true));
+		assert (book.GetTunnelAddress ("single.i2p")->ToBase32 () == choice);
+		book.Stop ();
+	}
+	const auto damagedPersonal = ReadFile (personal) + "incomplete";
+	WriteFile (personal, damagedPersonal);
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (!book.SearchPrivate ("", 0, {}).revision);
+		assert (!book.GetTunnelAddress ("private.i2p"));
+		assert (book.GetAddress ("private.i2p")->ToBase32 () == choice);
+		book.Stop ();
+		assert (ReadFile (personal) == damagedPersonal);
+	}
+
 	// Malformed metadata is never interpreted as an empty store.
 	const auto broken = ReadFile (notes) + "incomplete";
 	WriteFile (notes, broken);

@@ -1069,7 +1069,6 @@ namespace client
 		m_KeepAliveInterval = keepAliveInterval;
 	}
 
-	/* TODO: Consider a cached IdentHash lookup in AddressBook. */
 	std::shared_ptr<const Address> I2PClientTunnel::GetAddress ()
 	{
 		std::lock_guard lock (m_AddressMutex);
@@ -1079,12 +1078,9 @@ namespace client
 		{
 			auto i = m_NextAddress;
 			m_NextAddress = (m_NextAddress + 1) % m_Destinations.size ();
-			if (!m_Addresses[i])
-			{
-				m_Addresses[i] = i2p::client::context.GetAddressBook ().GetAddress (m_Destinations[i]);
-				if (!m_Addresses[i])
-					LogPrint (eLogWarning, "I2PTunnel: Remote destination ", m_Destinations[i], " not found");
-			}
+			// A private binding can change between connections.
+			m_Addresses[i] = i2p::client::context.GetAddressBook ().GetTunnelAddress (m_Destinations[i]);
+			if (!m_Addresses[i]) LogPrint (eLogWarning, "I2PTunnel: Remote destination not found");
 			if (m_Addresses[i]) return m_Addresses[i];
 		}
 		return nullptr;
@@ -1138,8 +1134,10 @@ namespace client
 				return;
 			}
 			// ping every resolved destination, otherwise the spare ones go cold
-			for (const auto & address : m_Addresses)
+			for (size_t i = 0; i < m_Addresses.size (); ++i)
 			{
+				auto & address = m_Addresses[i];
+				if (address) address = i2p::client::context.GetAddressBook ().GetTunnelAddress (m_Destinations[i]);
 				if (!address || !address->IsValid ()) continue;
 				if (address->IsIdentHash ())
 					GetLocalDestination ()->SendPing (address->identHash);

@@ -256,6 +256,10 @@ namespace client
 	{
 	public:
 		typedef std::map<std::string, std::shared_ptr<Address>, std::less<>> Addresses;
+		/// This layer owns full identities outside public storage.
+		using Personal = std::map<std::string, std::shared_ptr<const i2p::data::IdentityEx>, std::less<>>;
+		virtual std::optional<Personal> LoadPrivate () { return Personal {}; }
+		virtual bool SavePrivate (const Personal &) { return false; }
 
 		virtual ~AddressBookStorage () { };
 		virtual std::shared_ptr<const i2p::data::IdentityEx> GetAddress (const i2p::data::IdentHash & ident) = 0;
@@ -352,6 +356,10 @@ namespace client
 		/// a short, bounded time; a b33 label is never cached and never
 		/// resolved through the local `www.` alias.
 		std::shared_ptr<const Address> GetAddress (std::string_view address);
+		/// Only for operator-configured targets. The private layer
+		/// takes precedence over ordinary host names. Proxies, SAM,
+		/// I2CP, subscriptions and resolver replies use GetAddress.
+		std::shared_ptr<const Address> GetTunnelAddress (std::string_view address);
 		std::shared_ptr<const i2p::data::IdentityEx> GetFullAddress (const std::string & address);
 		/// Local-only lookup under the normalised (lower-case) key. It never
 		/// sends a query, so it is the right call for a caller that must not
@@ -390,6 +398,15 @@ namespace client
 		/// Prefix search never starts a resolver. The flag records
 		/// subscription provenance, not proof of authorship.
 		Page Search (std::string_view prefix, char source, uint64_t revision, std::string_view after);
+		/// Administrative scope only. The flag means that deleting
+		/// this name would reveal an existing public binding. Zero
+		/// starts a search. A zero result revision rejects a page.
+		Page SearchPrivate (std::string_view prefix, uint64_t revision, std::string_view after);
+		/// Add only, requiring a fresh private page. A conflict with
+		/// public scope needs explicit consent. No tombstone changes.
+		bool PutPrivate (std::string_view name, std::string_view destination, uint64_t revision, bool allowShadow);
+		/// Refuse unreviewed changes and implicit public fallback.
+		bool RemovePrivate (std::string_view name, uint64_t revision, bool revealPublic);
 		/// Query a canonical bare hash in this book only. Include
 		/// inactive bindings once. Use Search's source codes and
 		/// pass the previous revision and next name to continue.
@@ -576,6 +593,10 @@ namespace client
 		std::map<std::string, uint64_t, std::less<>> m_ReviewedActions;
 		std::mutex m_AddressBookMutex;
 		AddressBookStorage::Addresses m_Addresses;
+		std::optional<AddressBookStorage::Personal> m_Private { std::in_place };
+		uint64_t m_PrivateRevision = 0, m_PrivatePublicRevision = 0;
+		bool PrivateRevisionLocked (uint64_t revision);
+		bool PublicFallbackLocked (std::string_view name) const;
 		uint64_t m_SearchRevision = 0; // invalidated by mutations under the book lock
 		bool EnsureRevisionLocked (uint64_t revision);
 		std::optional<AddressBookStorage::NoteKey> NoteBindingLocked (
