@@ -175,6 +175,15 @@ namespace data
 			return true;
 		}
 
+		bool IsLeaseSetExpiredOrInvalid (const LeaseSet & leaseSet, uint64_t now)
+		{
+			if (!leaseSet.IsValid ()) return true;
+			const auto expiration = leaseSet.GetExpirationTime ();
+			// Keep the historical LEASE_ENDDATE_THRESHOLD margin without
+			// unsigned underflow when an entry reports a tiny expiry.
+			return expiration <= LEASE_ENDDATE_THRESHOLD || now > expiration - LEASE_ENDDATE_THRESHOLD;
+		}
+
 		// Operator blocklist enforcement for a stored RouterInfo. A matching
 		// router hash is a hard block. An address block applies only when the
 		// router has at least one published address and every published
@@ -639,6 +648,8 @@ namespace data
 		{
 			std::lock_guard<std::mutex> l (m_LeaseSetsMutex);
 			m_LeaseSets.clear ();
+			m_LeaseSetOrder.clear ();
+			m_LeaseSetOrderIndex.clear ();
 		}
 		{
 			// Keep this separate from ClearRouterInfos(): the exploratory path
@@ -760,7 +771,8 @@ namespace data
 	{
 		i2p::util::SetThreadName ("NetDB");
 
-		uint64_t lastManage = 0, nextFloodfillCheck = 0, nextTrim = 0, nextDowntimeCheck = 0;
+		uint64_t lastManage = 0, lastLeaseSetManage = 0, nextFloodfillCheck = 0, nextTrim = 0,
+				 nextDowntimeCheck = 0;
 		uint64_t lastProfilesCleanup = i2p::util::GetMonotonicMilliseconds (),
 				 lastObsoleteProfilesCleanup = lastProfilesCleanup, lastApplyingProfileUpdates = lastProfilesCleanup;
 		int16_t profilesCleanupVariance = 0, obsoleteProfilesCleanVariance = 0, applyingProfileUpdatesVariance = 0;
@@ -770,15 +782,24 @@ namespace data
 		{
 			try
 			{
-				const auto queueReady = m_Queue.WaitForData (std::chrono::seconds (1), m_IsRunning);
-				if (!m_IsRunning.load (std::memory_order_relaxed)) break;
-				if (queueReady)
+				// Pull a new snapshot only after the retained batch is fully
+				// consumed. Keeping the remainder preserves FIFO order across
+				// bounded passes; new arrivals stay behind it in m_Queue.
+				if (msgs.empty ())
 				{
-					m_Queue.GetWholeQueue (msgs);
-					while (!msgs.empty () && m_IsRunning.load (std::memory_order_relaxed))
+					const auto queueReady = m_Queue.WaitForData (std::chrono::seconds (1), m_IsRunning);
+					if (!m_IsRunning.load (std::memory_order_relaxed)) break;
+					if (queueReady) m_Queue.GetWholeQueue (msgs);
+				}
+				if (!msgs.empty ())
+				{
+					NetDbMessageBatch batch;
+					while (!msgs.empty () && m_IsRunning.load (std::memory_order_relaxed)
+						&& batch.CanContinue ())
 					{
 						auto msg = msgs.front ();
 						msgs.pop_front ();
+						batch.Record ();
 						if (!msg) continue;
 						LogPrint (eLogDebug, "NetDb: Got request with type ", (int)msg->GetTypeID ());
 						switch (msg->GetTypeID ())
@@ -815,19 +836,23 @@ namespace data
 					nextFloodfillCheck = seconds + 60;
 					MonitorFloodfill (seconds);
 				}
-				if (!i2p::transport::transports.IsOnline () || !i2p::transport::transports.IsRunning ())
-					continue; // don't manage netdb when offline or transports are not running
 
+				// Transport-independent maintenance runs even while the
+				// transports are offline or stopped.
 				uint64_t mts = i2p::util::GetMonotonicMilliseconds ();
-				if (mts
-					>= lastManage + m_NetDbPersistInterval) // manage routers and leasesets every persist.netdbinterval
+				const bool networkReady
+					= i2p::transport::transports.IsOnline () && i2p::transport::transports.IsRunning ();
+				if (networkReady && mts >= lastManage + m_NetDbPersistInterval)
 				{
-					if (lastManage)
-					{
-						ManageRouterInfos ();
-						ManageLeaseSets ();
-					}
+					if (lastManage) ManageRouterInfos ();
 					lastManage = mts;
+				}
+				if (mts >= lastLeaseSetManage + m_NetDbPersistInterval)
+				{
+					// LeaseSet expiry and capacity cleanup are local and run
+					// offline as well.
+					if (lastLeaseSetManage) ManageLeaseSets ();
+					lastLeaseSetManage = mts;
 				}
 
 				if (mts >= lastProfilesCleanup
@@ -1166,6 +1191,108 @@ namespace data
 		return stored;
 	}
 
+	size_t NetDb::GetLeaseSetCacheLimitLocked () const
+	{
+		if (m_LeaseSetCapOverride) return m_LeaseSetCapOverride;
+		return LeaseSetCacheLimit (i2p::context.IsFloodfill ());
+	}
+
+	void NetDb::EraseLeaseSetOrderLocked (const IdentHash & ident)
+	{
+		auto index = m_LeaseSetOrderIndex.find (ident);
+		if (index == m_LeaseSetOrderIndex.end ()) return;
+		m_LeaseSetOrder.erase (index->second);
+		m_LeaseSetOrderIndex.erase (index);
+	}
+
+	void NetDb::RemoveLeaseSetLocked (const IdentHash & ident)
+	{
+		EraseLeaseSetOrderLocked (ident);
+		m_LeaseSets.erase (ident);
+	}
+
+	void NetDb::PurgeExpiredLeaseSetsLocked (uint64_t now, const IdentHash * protectedKey)
+	{
+		for (auto it = m_LeaseSets.begin (); it != m_LeaseSets.end ();)
+		{
+			if ((!protectedKey || it->first != *protectedKey)
+				&& (!it->second || IsLeaseSetExpiredOrInvalid (*it->second, now)))
+			{
+				EraseLeaseSetOrderLocked (it->first);
+				it = m_LeaseSets.erase (it);
+				m_LeaseSetExpired.fetch_add (1, std::memory_order_relaxed);
+			}
+			else
+				++it;
+		}
+	}
+
+	void NetDb::TrimLeaseSetsToCapLocked (size_t limit, const IdentHash * protectedKey)
+	{
+		// The map stores remote DatabaseStore entries only; local
+		// LeaseSets belong to LeaseSetDestination. The just-installed key
+		// is protected so a replacement is never its own victim.
+		while (m_LeaseSets.size () > limit)
+		{
+			const IdentHash * victim = nullptr;
+			for (auto it = m_LeaseSetOrder.begin (); it != m_LeaseSetOrder.end (); ++it)
+			{
+				const auto & key = std::get<2> (*it);
+				if (protectedKey && key == *protectedKey) continue;
+				victim = &key;
+				break;
+			}
+			if (!victim) return;
+			// Copy the key before removing the iterator from the index.
+			const IdentHash ident = *victim;
+			RemoveLeaseSetLocked (ident);
+			m_LeaseSetEvictions.fetch_add (1, std::memory_order_relaxed);
+		}
+	}
+
+	bool NetDb::InstallLeaseSetLocked (
+		const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, uint64_t now)
+	{
+		if (!leaseSet) return false;
+		const auto limit = GetLeaseSetCacheLimitLocked ();
+		if (!limit) return false;
+		auto it = m_LeaseSets.find (ident);
+		if (it == m_LeaseSets.end ())
+		{
+			if (m_LeaseSets.size () >= limit)
+			{
+				// First reclaim invalid or expired entries, then retire the
+				// oldest remote entries until the new key fits.
+				PurgeExpiredLeaseSetsLocked (now);
+				if (m_LeaseSets.size () >= limit)
+					TrimLeaseSetsToCapLocked (limit - 1, &ident);
+			}
+			if (m_LeaseSets.size () >= limit) return false;
+			it = m_LeaseSets.emplace (ident, leaseSet).first;
+		}
+		else
+		{
+			// Replacement keeps the same map slot; never evict the key just
+			// replaced to make room for itself.
+			EraseLeaseSetOrderLocked (ident);
+			it->second = std::move (leaseSet);
+		}
+		if (m_LeaseSets.size () > limit)
+		{
+			// The role may have changed to a smaller cap since the last
+			// insertion. Keep the current key and trim the rest.
+			PurgeExpiredLeaseSetsLocked (now, &ident);
+			TrimLeaseSetsToCapLocked (limit, &ident);
+		}
+		const auto sequence = ++m_LeaseSetNextSequence;
+		const auto expiration = it->second->GetExpirationTime ();
+		auto [order, inserted] = m_LeaseSetOrder.emplace (
+			LeaseSetOrderKey { expiration, sequence, ident });
+		(void)inserted;
+		m_LeaseSetOrderIndex[ident] = order;
+		return true;
+	}
+
 	bool NetDb::AddLeaseSet (const IdentHash & ident, const uint8_t * buf, int len)
 	{
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed))
@@ -1196,8 +1323,8 @@ namespace data
 			if (CheckLogLevel (eLogDebug)) LogPrint (eLogDebug, "NetDb: LeaseSet is older: ", ident.ToBase32 ());
 			return false;
 		}
+		if (!InstallLeaseSetLocked (ident, leaseSet, now)) return false;
 		if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: LeaseSet added: ", ident.ToBase32 ());
-		m_LeaseSets[ident] = leaseSet;
 		return true;
 	}
 
@@ -1216,6 +1343,7 @@ namespace data
 			return false;
 		}
 		auto leaseSet = std::make_shared<LeaseSet2> (storeType, buf, len, false); // we don't need leases in netdb
+		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		if (leaseSet->IsValid ())
 		{
 			// Standard LS2 is indexed by the destination hash; encrypted LS2 by
@@ -1233,7 +1361,6 @@ namespace data
 				// earliest = published, latest = expires. Without this an
 				// expired/replayed encrypted LS2 with a fresh published timestamp
 				// or a far-future expiry could remain stored.
-				auto now = i2p::util::GetMillisecondsSinceEpoch ();
 				auto published = leaseSet->GetPublishedTimestamp () * 1000LL;
 				auto expires = leaseSet->GetExpirationTime ();
 				if (published + LEASESET2_META_MAX_PUBLISHED_AGE <= now || expires <= now - LEASESET2_CLOCK_FUDGE
@@ -1258,8 +1385,8 @@ namespace data
 				if (leaseSet->IsPublic () && !leaseSet->IsExpired ())
 				{
 					// TODO: implement actual update
+					if (!InstallLeaseSetLocked (ident, leaseSet, now)) return false;
 					if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: LeaseSet2 updated: ", ident.ToBase32 ());
-					m_LeaseSets[ident] = leaseSet;
 					return true;
 				}
 				else
@@ -1866,6 +1993,19 @@ namespace data
 			if (rows.size () == max) break;
 		}
 		return rows;
+	}
+
+	LeaseSetCacheStatus NetDb::GetLeaseSetCacheStatus () const
+	{
+		LeaseSetCacheStatus status;
+		{
+			std::lock_guard lock (m_LeaseSetsMutex);
+			status.depth = m_LeaseSets.size ();
+			status.capacity = GetLeaseSetCacheLimitLocked ();
+		}
+		status.evictions = m_LeaseSetEvictions.load (std::memory_order_relaxed);
+		status.expired = m_LeaseSetExpired.load (std::memory_order_relaxed);
+		return status;
 	}
 
 	void NetDb::VisitLeaseSets (LeaseSetVisitor v)
@@ -3148,16 +3288,23 @@ namespace data
 	void NetDb::ManageLeaseSets ()
 	{
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
-		for (auto it = m_LeaseSets.begin (); it != m_LeaseSets.end ();)
 		{
-			if (!it->second->IsValid () || ts > it->second->GetExpirationTime () - LEASE_ENDDATE_THRESHOLD)
+			std::lock_guard<std::mutex> lock (m_LeaseSetsMutex);
+			for (auto it = m_LeaseSets.begin (); it != m_LeaseSets.end ();)
 			{
-				LogPrint (eLogInfo, "NetDb: LeaseSet ", it->first.ToBase64 (), " expired or invalid");
-				it = m_LeaseSets.erase (it);
+				if (!it->second || IsLeaseSetExpiredOrInvalid (*it->second, ts))
+				{
+					if (it->second)
+						LogPrint (eLogInfo, "NetDb: LeaseSet ", it->first.ToBase64 (), " expired or invalid");
+					EraseLeaseSetOrderLocked (it->first);
+					it = m_LeaseSets.erase (it);
+					m_LeaseSetExpired.fetch_add (1, std::memory_order_relaxed);
+				}
+				else
+					++it;
 			}
-			else
-				++it;
+			// Also enforce a smaller cap after a floodfill role change.
+			TrimLeaseSetsToCapLocked (GetLeaseSetCacheLimitLocked (), nullptr);
 		}
 		m_LeasesPool.CleanUpMt ();
 	}

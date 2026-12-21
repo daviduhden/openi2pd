@@ -38,7 +38,9 @@
 #include <vector>
 #include <functional>
 #include <list>
+#include <set>
 #include <span>
+#include <tuple>
 
 #include "Base.h"
 #include "Gzip.h"
@@ -102,6 +104,17 @@ namespace data
 	constexpr std::chrono::milliseconds NETDB_DISCOVERY_LAG { 100 };
 	const size_t NETDB_MAX_ROUTER_INFOS = 1000;
 	const size_t NETDB_MAX_ROUTER_INFOS_FLOODFILL = 4000;
+	// Java ExpireLeasesJob limits. A floodfill keeps a larger remote
+	// LeaseSet cache than an ordinary router. Capacity is enforced on
+	// insertion after purging expired entries and evicting the oldest.
+	const size_t NETDB_MAX_LEASESETS_FLOODFILL = 1250;
+	const size_t NETDB_MAX_LEASESETS = 750;
+
+	constexpr size_t LeaseSetCacheLimit (bool floodfill) noexcept
+	{
+		return floodfill ? NETDB_MAX_LEASESETS_FLOODFILL : NETDB_MAX_LEASESETS;
+	}
+
 	// Java validate() applies its short-freshness predicates only after an
 	// hour of uptime, when the local clock and peer view can be trusted.
 	const uint32_t NETDB_JAVA_UP_LONG_ENOUGH = 60 * 60; // in seconds
@@ -241,6 +254,44 @@ namespace data
 		size_t lookupHistory = 0;
 		uint64_t lookupSuppressed = 0;
 		uint64_t pressureEvictions = 0;
+	};
+
+	/// Aggregate LeaseSet cache counters for bounded admission. No keys
+	/// or destinations are exposed.
+	struct LeaseSetCacheStatus
+	{
+		size_t depth = 0;
+		size_t capacity = 0;
+		uint64_t evictions = 0;
+		uint64_t expired = 0;
+	};
+
+	/// Bound one netDb worker message batch so continuous traffic cannot
+	/// starve maintenance. The caller keeps unprocessed messages in its
+	/// own FIFO and resumes them on the next pass. A pass always admits
+	/// at least one message so progress is guaranteed even after a long
+	/// interval between passes.
+	class NetDbMessageBatch
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr size_t MAX_MESSAGES = 64;
+		static constexpr std::chrono::milliseconds MAX_DURATION { 20 };
+
+		explicit NetDbMessageBatch (Clock::time_point start = Clock::now ()) noexcept
+			: m_Start (start)
+		{
+		}
+		bool CanContinue (Clock::time_point now = Clock::now ()) const noexcept
+		{
+			return m_Count < MAX_MESSAGES && (m_Count == 0 || now - m_Start < MAX_DURATION);
+		}
+		void Record () noexcept { ++m_Count; }
+		size_t Count () const noexcept { return m_Count; }
+
+	private:
+		Clock::time_point m_Start;
+		size_t m_Count = 0;
 	};
 
 	/* function for visiting a leaseset stored in a floodfill */
@@ -601,6 +652,9 @@ namespace data
 		/// under the table lock. Times use UTC seconds, zero for LS1.
 		/// No identity, destination or object escapes to the caller.
 		std::vector<std::pair<uint8_t, uint32_t>> GetLeaseMetadata (size_t max) const;
+		/// Aggregate LeaseSet cache depth, role-aware capacity and
+		/// eviction/expiry counters. No destination identities escape.
+		LeaseSetCacheStatus GetLeaseSetCacheStatus () const;
 
 		/// Snapshot membership under the container lock, then invoke v
 		/// unlocked.
@@ -676,6 +730,15 @@ namespace data
 		void Flood (const IdentHash & ident, std::shared_ptr<I2NPMessage> floodMsg, bool andNextDay = false);
 		void ManageRouterInfos ();
 		void ManageLeaseSets ();
+		// LeaseSet cache helpers. All require m_LeaseSetsMutex; none
+		// acquires another lock.
+		using LeaseSetOrderKey = std::tuple<uint64_t, uint64_t, IdentHash>;
+		size_t GetLeaseSetCacheLimitLocked () const;
+		void EraseLeaseSetOrderLocked (const IdentHash & ident);
+		void RemoveLeaseSetLocked (const IdentHash & ident);
+		void PurgeExpiredLeaseSetsLocked (uint64_t now, const IdentHash * protectedKey = nullptr);
+		void TrimLeaseSetsToCapLocked (size_t limit, const IdentHash * protectedKey);
+		bool InstallLeaseSetLocked (const IdentHash & ident, std::shared_ptr<LeaseSet> leaseSet, uint64_t now);
 
 		void ReseedFromFloodfill (const RouterInfo & ri, int numRouters = 40, int numFloodfills = 20);
 
@@ -736,6 +799,15 @@ namespace data
 
 		mutable std::mutex m_LeaseSetsMutex;
 		std::unordered_map<IdentHash, std::shared_ptr<LeaseSet>> m_LeaseSets;
+		// Expiry-ordered index for bounded eviction and its key lookup.
+		// Both are guarded by m_LeaseSetsMutex.
+		std::set<LeaseSetOrderKey> m_LeaseSetOrder;
+		std::unordered_map<IdentHash, std::set<LeaseSetOrderKey>::iterator> m_LeaseSetOrderIndex;
+		uint64_t m_LeaseSetNextSequence = 0;
+		// Test-only cap override; zero selects the role-aware Java limit.
+		size_t m_LeaseSetCapOverride = 0;
+		std::atomic<uint64_t> m_LeaseSetEvictions { 0 };
+		std::atomic<uint64_t> m_LeaseSetExpired { 0 };
 		mutable std::mutex m_RouterInfosMutex;
 		std::unordered_map<IdentHash, std::shared_ptr<RouterInfo>> m_RouterInfos;
 		mutable std::mutex m_FloodfillsMutex;

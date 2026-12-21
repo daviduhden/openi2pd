@@ -8,6 +8,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -36,8 +37,44 @@ struct NetDbLifecycleTestAccess
 };
 }
 
+namespace
+{
+void TestMessageBatchBound ()
+{
+	using Batch = i2p::data::NetDbMessageBatch;
+	static_assert (Batch::MAX_MESSAGES == 64, "netDb batch must stay bounded");
+	static_assert (Batch::MAX_DURATION == std::chrono::milliseconds (20), "netDb pass must stay bounded");
+	const auto start = Batch::Clock::now ();
+
+	// Even after a long delay, a pass admits at least one message.
+	Batch count (start);
+	assert (count.Count () == 0);
+	assert (count.CanContinue (start + std::chrono::milliseconds (100)));
+	for (size_t i = 0; i < Batch::MAX_MESSAGES; ++i)
+	{
+		assert (count.CanContinue (start));
+		count.Record ();
+	}
+	assert (count.Count () == Batch::MAX_MESSAGES);
+	assert (!count.CanContinue (start));
+
+	// The elapsed budget stops a pass before the message ceiling.
+	Batch timed (start);
+	timed.Record ();
+	assert (timed.CanContinue (start + std::chrono::milliseconds (19)));
+	assert (!timed.CanContinue (start + std::chrono::milliseconds (20)));
+	assert (!timed.CanContinue (start + std::chrono::milliseconds (21)));
+
+	// A new pass starts fresh after maintenance.
+	Batch next (start + std::chrono::milliseconds (20));
+	assert (next.Count () == 0);
+	assert (next.CanContinue (start + std::chrono::milliseconds (20)));
+}
+}
+
 int main ()
 {
+	TestMessageBatchBound ();
 	// The fixture opens admission with a paused worker: real Post/Stop
 	// code is exercised without starting storage, router context,
 	// transports or reseed.

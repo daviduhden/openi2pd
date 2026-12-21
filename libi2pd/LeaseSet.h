@@ -279,13 +279,19 @@ namespace data
 		///                   the publisher requested no per-client auth.
 		/// @return Length of the auth data without its leading flag;
 		///         0 means the publisher requested no per-client auth.
-		///         Malformed auth data, a missing secret or a failed
-		///         agreement returns the size_t failure sentinel, so callers
-		///         must treat any value other than a plausible length as a
-		///         rejected LeaseSet rather than as "no auth".
+		///         Malformed auth data, a missing secret, a failed
+		///         agreement or a failed HKDF derivation returns the
+		///         size_t failure sentinel, so callers must treat any value
+		///         other than a plausible length as a rejected LeaseSet
+		///         rather than as "no auth".
 		size_t ExtractClientAuthData (const uint8_t * buf, size_t len, const uint8_t * secret,
 			const uint8_t * subcredential, uint8_t * authCookie)
 			const; // subcredential is subcredential + timestamp, return length of autData without flag
+		friend struct LeaseSet2TestAccess;
+		/// Test-only single-shot failure injection for the client-auth
+		/// HKDF branch. Production code never enables it.
+		static void SetClientAuthHKDFFailureForTesting (bool fail) noexcept;
+		static bool TakeClientAuthHKDFFailureForTesting () noexcept;
 
 	private:
 		// One wire key section, kept in the order the publisher advertised

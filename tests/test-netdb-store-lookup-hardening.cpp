@@ -33,6 +33,21 @@
 // DatabaseLookup reply-key rules. No network, filesystem, netDb thread
 // or request manager is started.
 
+namespace i2p::data
+{
+// Friend declared by NetDb; the cache tests use only deterministic
+// cap and maintenance helpers.
+struct NetDbLifecycleTestAccess
+{
+	static void SetLeaseSetCap (NetDb & database, size_t cap)
+	{
+		std::lock_guard lock (database.m_LeaseSetsMutex);
+		database.m_LeaseSetCapOverride = cap;
+	}
+	static void ManageLeaseSets (NetDb & database) { database.ManageLeaseSets (); }
+};
+}
+
 namespace
 {
 using namespace i2p::data;
@@ -43,6 +58,8 @@ static_assert (NETDB_MIN_ALLOWED_VERSION == MAKE_VERSION_NUMBER (0, 9, 57),
 	"NETDB_MIN_ALLOWED_VERSION must remain the Debian 12 compatibility floor");
 static_assert (NETDB_MIN_HIGHBANDWIDTH_VERSION == MAKE_VERSION_NUMBER (0, 9, 62),
 	"NETDB_MIN_HIGHBANDWIDTH_VERSION must remain 0.9.62");
+static_assert (LeaseSetCacheLimit (true) == 1250, "floodfill LeaseSet cap must match Java");
+static_assert (LeaseSetCacheLimit (false) == 750, "ordinary LeaseSet cap must match Java");
 
 void AppendBe16 (std::vector<uint8_t> & out, uint16_t value)
 {
@@ -371,6 +388,140 @@ void TestLeaseSetCrossTypeFreshness ()
 	assert (db.FindLeaseSet (ident) == storedLs1Again);
 }
 
+void TestLeaseSetCacheCapacity ()
+{
+	NetDb db;
+	auto status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 0);
+	assert (status.capacity == LeaseSetCacheLimit (i2p::context.IsFloodfill ()));
+}
+
+void TestLeaseSetCacheEviction ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto keysA = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysB = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysC = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysD = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identA = keysA.GetPublic ()->GetIdentHash ();
+	const auto identB = keysB.GetPublic ()->GetIdentHash ();
+	const auto identC = keysC.GetPublic ()->GetIdentHash ();
+	const auto identD = keysD.GetPublic ()->GetIdentHash ();
+
+	NetDb db;
+	Access::SetLeaseSetCap (db, 2);
+	auto a = BuildLeaseSet1 (keysA, { now + 5 * 60 * 1000 });
+	auto b = BuildLeaseSet1 (keysB, { now + 6 * 60 * 1000 });
+	auto c = BuildLeaseSet1 (keysC, { now + 7 * 60 * 1000 });
+	assert (db.AddLeaseSet (identA, a.data (), a.size ()));
+	assert (db.AddLeaseSet (identB, b.data (), b.size ()));
+	assert (db.GetLeaseSetCacheStatus ().depth == 2);
+	assert (db.AddLeaseSet (identC, c.data (), c.size ()));
+	// Purge finds nothing; the oldest expiry (A) is evicted.
+	auto status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 2 && status.capacity == 2 && status.evictions == 1);
+	assert (!db.FindLeaseSet (identA));
+	auto storedB = db.FindLeaseSet (identB);
+	auto storedC = db.FindLeaseSet (identC);
+	assert (storedB && storedC);
+
+	// A replay rejected as not newer neither evicts nor refreshes order.
+	auto replayB = BuildLeaseSet1 (keysB, { now + 6 * 60 * 1000 });
+	assert (!db.AddLeaseSet (identB, replayB.data (), replayB.size ()));
+	assert (db.FindLeaseSet (identB) == storedB);
+	assert (db.FindLeaseSet (identC) == storedC);
+	assert (db.GetLeaseSetCacheStatus ().evictions == 1);
+
+	// Replacing an entry at cap does not evict the key just replaced.
+	auto newerB = BuildLeaseSet1 (keysB, { now + 9 * 60 * 1000 });
+	assert (db.AddLeaseSet (identB, newerB.data (), newerB.size ()));
+	auto replacedB = db.FindLeaseSet (identB);
+	assert (replacedB && replacedB != storedB);
+	assert (db.FindLeaseSet (identC) == storedC);
+	assert (db.GetLeaseSetCacheStatus ().evictions == 1);
+
+	// The next insertion evicts the oldest remaining entry (C), not the
+	// just-replaced B.
+	auto d = BuildLeaseSet1 (keysD, { now + 8 * 60 * 1000 });
+	assert (db.AddLeaseSet (identD, d.data (), d.size ()));
+	assert (!db.FindLeaseSet (identC));
+	assert (db.FindLeaseSet (identB) == replacedB);
+	assert (db.FindLeaseSet (identD));
+	assert (db.GetLeaseSetCacheStatus ().evictions == 2);
+}
+
+void TestLeaseSet2CacheAdmission ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	const auto nowSec = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
+	auto keysA = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysB = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identA = keysA.GetPublic ()->GetIdentHash ();
+	const auto identB = keysB.GetPublic ()->GetIdentHash ();
+	NetDb db;
+	Access::SetLeaseSetCap (db, 1);
+	auto a = BuildLeaseSet2 (keysA, nowSec - 60, nowSec + 300);
+	auto b = BuildLeaseSet2 (keysB, nowSec - 60, nowSec + 300);
+	assert (db.AddLeaseSet2 (identA, a.data () + 1, a.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
+	assert (db.AddLeaseSet2 (identB, b.data () + 1, b.size () - 1, NETDB_STORE_TYPE_STANDARD_LEASESET2));
+	auto status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 1 && status.capacity == 1 && status.evictions == 1);
+	assert (!db.FindLeaseSet (identA));
+	assert (db.FindLeaseSet (identB));
+}
+
+void TestLeaseSetCachePurgeAndOfflineCleanup ()
+{
+	using Access = i2p::data::NetDbLifecycleTestAccess;
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	auto keysA = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysB = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	auto keysC = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identA = keysA.GetPublic ()->GetIdentHash ();
+	const auto identB = keysB.GetPublic ()->GetIdentHash ();
+	const auto identC = keysC.GetPublic ()->GetIdentHash ();
+
+	NetDb db;
+	Access::SetLeaseSetCap (db, 2);
+	auto a = BuildLeaseSet1 (keysA, { now + 5 * 60 * 1000 });
+	auto b = BuildLeaseSet1 (keysB, { now + 6 * 60 * 1000 });
+	auto c = BuildLeaseSet1 (keysC, { now + 7 * 60 * 1000 });
+	assert (db.AddLeaseSet (identA, a.data (), a.size ()));
+	assert (db.AddLeaseSet (identB, b.data (), b.size ()));
+	auto storedA = db.FindLeaseSet (identA);
+	assert (storedA);
+	storedA->ExpireLease ();
+
+	// Insertion at cap purges the expired entry first, so no live entry is
+	// evicted and the eviction counter stays unchanged.
+	assert (db.AddLeaseSet (identC, c.data (), c.size ()));
+	auto status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 2 && status.evictions == 0 && status.expired == 1);
+	assert (!db.FindLeaseSet (identA));
+	assert (db.FindLeaseSet (identB));
+	assert (db.FindLeaseSet (identC));
+
+	// Maintenance runs without starting transports or a netDb worker,
+	// removes expired entries and enforces a lowered capacity.
+	auto storedB = db.FindLeaseSet (identB);
+	assert (storedB);
+	storedB->ExpireLease ();
+	Access::SetLeaseSetCap (db, 1);
+	Access::ManageLeaseSets (db);
+	status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 1 && status.capacity == 1);
+	assert (status.expired == 2 && status.evictions == 0);
+	assert (!db.FindLeaseSet (identB));
+	assert (db.FindLeaseSet (identC));
+	auto storedC = db.FindLeaseSet (identC);
+	assert (storedC);
+	storedC->ExpireLease ();
+	Access::ManageLeaseSets (db);
+	status = db.GetLeaseSetCacheStatus ();
+	assert (status.depth == 0 && status.expired == 3);
+}
+
 void TestDatabaseLookupReplyKeyParser ()
 {
 	DatabaseLookupReplyKey parsed;
@@ -446,6 +597,10 @@ int main ()
 	TestLeaseSet1StoreAndReplacement ();
 	TestLeaseSet2ReplacementAndReplay ();
 	TestLeaseSetCrossTypeFreshness ();
+	TestLeaseSetCacheCapacity ();
+	TestLeaseSetCacheEviction ();
+	TestLeaseSet2CacheAdmission ();
+	TestLeaseSetCachePurgeAndOfflineCleanup ();
 	TestDatabaseLookupReplyKeyParser ();
 	return 0;
 }

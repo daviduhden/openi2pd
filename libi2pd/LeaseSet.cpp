@@ -15,6 +15,7 @@
 
 #include <string.h>
 #include <algorithm>
+#include <atomic>
 #include <stdexcept>
 #include <string>
 #include "I2PEndian.h"
@@ -68,6 +69,10 @@ namespace data
 			default: return i2p::crypto::GetCryptoPublicKeyLen (keyType);
 			}
 		}
+
+		// Test-only single-shot switch consumed by the client-auth HKDF
+		// branches. It is never set outside a regression.
+		std::atomic<bool> g_ClientAuthHKDFFailure { false };
 
 		// Mapping::FromBuffer() tolerates a malformed or duplicate entry and
 		// returns the declared size anyway. Java's
@@ -1124,6 +1129,16 @@ namespace data
 		}
 	}
 
+	void LeaseSet2::SetClientAuthHKDFFailureForTesting (bool fail) noexcept
+	{
+		g_ClientAuthHKDFFailure.store (fail, std::memory_order_relaxed);
+	}
+
+	bool LeaseSet2::TakeClientAuthHKDFFailureForTesting () noexcept
+	{
+		return g_ClientAuthHKDFFailure.exchange (false, std::memory_order_relaxed);
+	}
+
 	// helper for ExtractClientAuthData
 	static inline bool GetAuthCookie (
 		const uint8_t * authClients, int numClients, const uint8_t * okm, uint8_t * authCookie)
@@ -1146,7 +1161,7 @@ namespace data
 	 * @brief Decode per-client authorization data and derive the auth
 	 *        cookie.
 	 * @return bytes consumed, 0 when the message declares no client auth,
-	 *         or size_t(-1) on any validation failure.
+	 *         or size_t(-1) on any validation or derivation failure.
 	 *
 	 * The secret never leaves this function: it is used as the DH private
 	 * key or hashed into the PSK input and is never logged. Both
@@ -1213,7 +1228,9 @@ namespace data
 			memcpy (authInput + 64, subcredential, 36);
 			uint8_t okm[64]; // 52 actual data
 			auto cleanseOKM = i2p::modern::ScopeExit ([&okm] () { OPENSSL_cleanse (okm, sizeof (okm)); });
-			if (!i2p::crypto::HKDF (ephemeralPublicKey, authInput, 100, "ELS2_XCA", okm)) return 0;
+			if (TakeClientAuthHKDFFailureForTesting ()
+				|| !i2p::crypto::HKDF (ephemeralPublicKey, authInput, 100, "ELS2_XCA", okm))
+				return AUTH_DATA_FAILED;
 			if (!GetAuthCookie (authClients, numClients, okm, authCookie))
 			{
 				LogPrint (eLogError, "LeaseSet2: Client cookie DH not found");
@@ -1255,7 +1272,9 @@ namespace data
 			memcpy (authInput + 32, subcredential, 36);
 			uint8_t okm[64]; // 52 actual data
 			auto cleanseOKM = i2p::modern::ScopeExit ([&okm] () { OPENSSL_cleanse (okm, sizeof (okm)); });
-			if (!i2p::crypto::HKDF (authSalt, authInput, 68, "ELS2PSKA", okm)) return 0;
+			if (TakeClientAuthHKDFFailureForTesting ()
+				|| !i2p::crypto::HKDF (authSalt, authInput, 68, "ELS2PSKA", okm))
+				return AUTH_DATA_FAILED;
 			if (!GetAuthCookie (authClients, numClients, okm, authCookie))
 			{
 				LogPrint (eLogError, "LeaseSet2: Client cookie PSK not found");

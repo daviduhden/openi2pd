@@ -12,6 +12,7 @@
  *
  */
 
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstring>
@@ -31,6 +32,22 @@
 // test pins the two contracts that branch depends on: the outer
 // timestamp is not replaced by the inner header, and the cache accepts
 // only a strictly newer candidate.
+
+namespace i2p::data
+{
+struct LeaseSet2TestAccess
+{
+	static size_t ExtractClientAuthData (const LeaseSet2 & leaseSet, const uint8_t * buf, size_t len,
+		const uint8_t * secret, const uint8_t * subcredential, uint8_t * authCookie)
+	{
+		return leaseSet.ExtractClientAuthData (buf, len, secret, subcredential, authCookie);
+	}
+	static void FailNextClientAuthHKDF (bool fail) noexcept
+	{
+		LeaseSet2::SetClientAuthHKDFFailureForTesting (fail);
+	}
+};
+}
 
 namespace
 {
@@ -337,6 +354,95 @@ void TestOlderReplyDoesNotReplaceNewer ()
 	assert (cached->GetPublishedTimestamp () == now - 30);
 }
 
+void TestClientAuthHKDFFailureReturnsSentinel ()
+{
+	using Access = i2p::data::LeaseSet2TestAccess;
+	constexpr size_t AUTH_DATA_FAILED = static_cast<size_t> (-1);
+	LeaseSet2 leaseSet (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2);
+
+	uint8_t subcredential[36];
+	for (size_t i = 0; i < sizeof (subcredential); ++i)
+		subcredential[i] = static_cast<uint8_t> (0x21 + i);
+	uint8_t cookie[32];
+	for (size_t i = 0; i < sizeof (cookie); ++i) cookie[i] = static_cast<uint8_t> (0x40 + i);
+
+	i2p::crypto::X25519Keys client, ephemeral;
+	assert (client.GenerateKeys () && ephemeral.GenerateKeys ());
+	uint8_t clientPrivate[32];
+	assert (client.GetPrivateKey (clientPrivate));
+
+	// DH branch: a valid auth block returns its consumed length, then a
+	// forced HKDF failure must return the failure sentinel rather than the
+	// "no auth" zero result.
+	{
+		uint8_t authInput[100];
+		assert (client.Agree (ephemeral.GetPublicKey (), authInput));
+		memcpy (authInput + 32, client.GetPublicKey (), 32);
+		memcpy (authInput + 64, subcredential, 36);
+		uint8_t okm[64];
+		assert (i2p::crypto::HKDF (ephemeral.GetPublicKey (), authInput, 100, "ELS2_XCA", okm));
+		std::vector<uint8_t> data;
+		data.push_back (0x01); // bit 0 set, scheme 0 (DH)
+		data.insert (data.end (), ephemeral.GetPublicKey (), ephemeral.GetPublicKey () + 32);
+		AppendBe16 (data, 1);
+		data.insert (data.end (), okm + 44, okm + 52); // client ID
+		uint8_t clientCookie[32];
+		i2p::crypto::ChaCha20 (cookie, sizeof (cookie), okm, okm + 32, clientCookie);
+		data.insert (data.end (), clientCookie, clientCookie + 32);
+		uint8_t derived[32] { };
+		assert (Access::ExtractClientAuthData (
+					leaseSet, data.data (), data.size (), clientPrivate, subcredential, derived)
+			== data.size () - 1);
+		assert (!memcmp (derived, cookie, sizeof (cookie)));
+		memset (derived, 0, sizeof (derived));
+		Access::FailNextClientAuthHKDF (true);
+		assert (Access::ExtractClientAuthData (
+					leaseSet, data.data (), data.size (), clientPrivate, subcredential, derived)
+			== AUTH_DATA_FAILED);
+		const std::array<uint8_t, 32> zeroCookie { };
+		assert (!memcmp (derived, zeroCookie.data (), sizeof (derived)));
+		assert (Access::ExtractClientAuthData (
+					leaseSet, data.data (), data.size (), clientPrivate, subcredential, derived)
+			== data.size () - 1);
+	}
+
+	// PSK branch applies the same failure contract.
+	{
+		uint8_t psk[32], authSalt[32];
+		for (size_t i = 0; i < sizeof (psk); ++i)
+		{
+			psk[i] = static_cast<uint8_t> (0x60 + i);
+			authSalt[i] = static_cast<uint8_t> (0x80 + i);
+		}
+		uint8_t authInput[68];
+		memcpy (authInput, psk, sizeof (psk));
+		memcpy (authInput + 32, subcredential, 36);
+		uint8_t okm[64];
+		assert (i2p::crypto::HKDF (authSalt, authInput, 68, "ELS2PSKA", okm));
+		std::vector<uint8_t> data;
+		data.push_back (0x03); // bit 0 set, scheme 2 (PSK)
+		data.insert (data.end (), authSalt, authSalt + 32);
+		AppendBe16 (data, 1);
+		data.insert (data.end (), okm + 44, okm + 52); // client ID
+		uint8_t clientCookie[32];
+		i2p::crypto::ChaCha20 (cookie, sizeof (cookie), okm, okm + 32, clientCookie);
+		data.insert (data.end (), clientCookie, clientCookie + 32);
+		uint8_t derived[32] { };
+		assert (Access::ExtractClientAuthData (
+					leaseSet, data.data (), data.size (), psk, subcredential, derived)
+			== data.size () - 1);
+		assert (!memcmp (derived, cookie, sizeof (cookie)));
+		memset (derived, 0, sizeof (derived));
+		Access::FailNextClientAuthHKDF (true);
+		assert (Access::ExtractClientAuthData (
+					leaseSet, data.data (), data.size (), psk, subcredential, derived)
+			== AUTH_DATA_FAILED);
+		assert (Access::ExtractClientAuthData (
+					leaseSet, data.data (), data.size (), psk, subcredential, derived)
+			== data.size () - 1);
+	}
+}
+
 void TestDecryptedLeaseSetKeepsOuterLayout ()
 {
 	auto keys = PrivateKeys::CreateRandomKeys (
@@ -374,6 +480,7 @@ int main ()
 {
 	TestOuterTimestampSurvivesBothParses ();
 	TestOlderReplyDoesNotReplaceNewer ();
+	TestClientAuthHKDFFailureReturnsSentinel ();
 	TestDecryptedLeaseSetKeepsOuterLayout ();
 	return 0;
 }
