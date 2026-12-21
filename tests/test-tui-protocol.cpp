@@ -725,6 +725,25 @@ static void TestAdminCommands ()
 	}
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE ../key"));
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE 0123456789abcdef0123456789abcdef"));
+	{
+		const std::string prefix = "I2PDTUI/1 ADMIN HTTP-GZIP ";
+		const std::string id (32, 'f');
+		assert (ParseRequest (prefix + "main"));
+		assert (ParseRequest (prefix + id));
+		assert (ParseRequest (prefix + "on:" + id));
+		assert (ParseRequest (prefix + "off:" + id));
+		assert (!ParseRequest (prefix + "on:main"));
+		assert (!ParseRequest (prefix + "off:" + id + " extra"));
+		assert (!ParseRequest (prefix + "toggle:" + id));
+		const auto report = id + "|1|18446744073709551615|0";
+		const auto parsed = HTTPGzipReport::Parse (report);
+		assert (parsed && parsed->ticket == id && parsed->enabled && parsed->encoded == "0");
+		assert (HTTPGzipReport::Parse (id + "|0|0|0"));
+		assert (!HTTPGzipReport::Parse (id + "|0|0|18446744073709551616"));
+		assert (!HTTPGzipReport::Parse (id + "|0|01|0"));
+		assert (!HTTPGzipReport::Parse (report + "|0"));
+		assert (!HTTPGzipReport::Parse (id + "|2|0|0"));
+	}
 	for (auto mode : { "PREVIEW", "APPLY" })
 	{
 		const auto verb = std::string ("I2PDTUI/1 ADMIN TUNNEL-TLS-") + mode + " ";

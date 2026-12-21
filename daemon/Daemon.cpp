@@ -548,6 +548,25 @@ namespace util
 				else SetAdminResultMessage (result, ticket.c_str ());
 				break;
 			}
+			case AdminCommandKind::HTTPGzip:
+			{
+				auto target = BoundedAdminText (command.name, sizeof (command.name));
+				if (!i2p::tui::HTTPCompressionOperand (target))
+				{
+					result.code = AdminResultCode::Invalid;
+					break;
+				}
+				std::optional<bool> edit;
+				if (const auto split = target.find (':'); split != target.npos)
+				{
+					edit = target.starts_with ("on:");
+					target = target.substr (split + 1);
+				}
+				const auto state = i2p::client::context.HTTPCompressionState (target, edit);
+				if (state.empty ()) result.code = AdminResultCode::Failed;
+				else SetAdminResultMessage (result, state.c_str ());
+				break;
+			}
 			case AdminCommandKind::PreviewListenerTLS:
 			case AdminCommandKind::ApplyListenerTLS:
 			{

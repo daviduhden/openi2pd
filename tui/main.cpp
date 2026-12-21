@@ -230,6 +230,7 @@ enum class PromptKind
 	NetDbUnban,
 	ConfirmTunnelStart,
 	PoolValues,
+	ConfirmHTTPGzip,
 	ConfirmListenerTLS,
 	ConfirmPool,
 	ConfirmTunnelStop
@@ -1919,6 +1920,7 @@ private:
 	std::string m_GroupAction;
 	i2p::tui::ServiceReview m_Review;
 	std::string m_ServiceDetail, m_ServiceHeading;
+	std::string m_GzipApply;
 	std::string m_TLSService, m_TLSName, m_TLSApply;
 	size_t m_GroupPosition = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
@@ -4236,6 +4238,27 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::ConfirmHTTPGzip)
+	{
+		auto edit = std::exchange (m_GzipApply, std::string {});
+		m_ServiceHeading.clear ();
+		m_ServiceDetail.clear ();
+		if (!IsAffirmative (Trim (input))) return;
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
+		if (!i2p::tui::HTTPCompressionOperand (edit) || edit.find (':') == edit.npos) return;
+		std::string payload;
+		m_NextRefresh = std::chrono::steady_clock::now ();
+		if (!Request ("ADMIN HTTP-GZIP " + edit, payload))
+			return SetStatus ("Outcome unknown", true);
+		const auto result = MapValue (ParseFieldMap (payload), "gzip.result");
+		if (result == "ok") SetStatus ("Applied", false);
+		else if (result == "accepted") SetStatus ("Pending", false);
+		else if (result == "failed") SetStatus ("Failed", true);
+		else SetStatus ("Outcome unknown", true);
+		return;
+	}
 	if (kind == PromptKind::ConfirmListenerTLS)
 	{
 		auto ticket = std::exchange (m_TLSApply, std::string {});
@@ -5665,6 +5688,12 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	if (m_Prompt == PromptKind::ConfirmHTTPGzip)
+	{
+		m_GzipApply.clear ();
+		m_ServiceDetail.clear ();
+		m_ServiceHeading.clear ();
+	}
 	if (m_Prompt == PromptKind::ConfirmListenerTLS)
 	{
 		m_TLSApply.clear ();
@@ -6928,6 +6957,7 @@ void App::DrawServices (int top, int height, int width)
 	const std::string hint = m_ServiceGroup.empty ()
 		? std::string (i2p::i18n::tr ("P pools")) + "  " +
 			std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
+			+ "  " + std::string (i2p::i18n::tr ("g HTTP gzip, G main proxy"))
 			+ "  " + std::string (i2p::i18n::tr ("o check offline signature"))
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
@@ -8658,6 +8688,33 @@ void App::HandleKey (int key)
 	}
 	if (m_Tab == Tab::Services)
 	{
+		if (key == 'g' || key == 'G')
+		{
+			int height = 0, width = 0;
+			terminal::Dimensions (height, width);
+			if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
+			const auto * item = key == 'g' ? SelectedTunnelService () : nullptr;
+			if (key == 'g' && !item) return;
+			const std::string target = item ? item->ticket : "main";
+			const std::string heading = item ? SanitizeText (item->name) :
+				std::string (i2p::i18n::tr ("Main HTTP proxy"));
+			std::string payload;
+			if (!Request ("ADMIN HTTP-GZIP " + target, payload)) return;
+			const auto result = MapValue (ParseFieldMap (payload), "gzip.result");
+			if (result == "accepted") return SetStatus ("Pending", false);
+			const auto state = i2p::tui::HTTPGzipReport::Parse (result);
+			if (!state || (target != "main" && state->ticket != target))
+				return SetStatus ("Profile unavailable or invalid", true);
+			m_GzipApply = state->enabled ? "off:" : "on:";
+			m_GzipApply += state->ticket;
+			m_ServiceHeading = heading;
+			m_ServiceDetail = std::string (i2p::i18n::tr ("Plain / gzip bytes")) + "  " +
+				std::string (state->plain) + " / " + std::string (state->encoded) + "  " +
+				std::string (i2p::i18n::tr ("Compression can reveal content size. New requests only."));
+			if (state->enabled) BeginPrompt (PromptKind::ConfirmHTTPGzip, "Disable HTTP gzip? [y/N] ");
+			else BeginPrompt (PromptKind::ConfirmHTTPGzip, "Enable HTTP gzip? [y/N] ");
+			return;
+		}
 		if (key == 'P') return ReadPools (0);
 		if ((key == '[' && m_ServiceOffset > 0) || (key == ']' && m_ServiceOffset + 16 < m_ServiceTotal))
 		{

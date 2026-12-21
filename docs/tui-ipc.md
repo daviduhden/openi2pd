@@ -133,6 +133,7 @@ I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-LIST <offset>
 I2PDTUI/1 TUNNEL-CERT <ticket>
+I2PDTUI/1 ADMIN HTTP-GZIP main|<ticket>|on:<ticket>|off:<ticket>
 I2PDTUI/1 ADMIN TUNNEL-TLS-PREVIEW <ticket>
 I2PDTUI/1 ADMIN TUNNEL-TLS-APPLY <review>
 I2PDTUI/1 ADMIN TUNNEL-SET start|stop <ticket>
@@ -333,6 +334,19 @@ is stale. Execution reports each result without group rollback.
 A ticket is 32 lowercase hexadecimal characters and changes on replacement
 or admitted action. A stale selection requires a new review. The previous
 name-based commands remain available to legacy clients for TCP and Streamr.
+
+In Services press `g` for the selected HTTP server or HTTP proxy, or
+`G` for the built-in HTTP proxy. Android offers both in runtime
+administration. Read `ADMIN HTTP-GZIP main` or use the service ticket.
+The `gzip.result` report is `ticket|enabled|plain|encoded`, with a
+0/1 flag and two unsigned decimal byte counters for transformed bodies.
+Counters are sampled independently. The report includes no URL or peer.
+Confirm with `on:<ticket>` or `off:<ticket>`. The alias `main` cannot
+change a setting. Successful changes consume the ticket and affect new
+negotiations in memory. Compression can reveal content size. Leave it
+disabled for sensitive data. Authenticated proxies and CONNECT-only
+listeners do not offer this control. Refresh after `ok`, `failed`,
+`accepted` or a missing reply before deciding whether to retry.
 
 On a `tlsclient` or `tlsircclient` row, press `c` to inspect the local TLS
 certificate. Escape closes the detail view. Android exposes the same

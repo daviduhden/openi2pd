@@ -76,6 +76,7 @@ enum RouterControlOp {
                     case "pool-apply" -> number == 0 && args[1].matches("[a-f0-9]{32}");
                     case "list" -> number == 0 && args[1].matches("[0-9]{1,5}")
                             && Integer.parseInt(args[1]) <= 65535;
+                    case "http-gzip" -> number == 0 && args[1].matches("main|((on|off):)?[0-9a-f]{32}");
                     case "start", "stop", "certificate", "tls-preview", "tls-apply" ->
                             number == 0 && args[1].matches("[a-f0-9]{32}");
                     case "profile" -> number == 0 && args[1].matches("[A-Za-z0-9_-]{1,64}");

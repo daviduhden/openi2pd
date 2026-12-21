@@ -128,6 +128,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Check HTTP compression reviews through both Binder and JNI. The
+  built-in proxy alias `main` is read-only. Submit the returned ticket
+  for a change and require an exact ticket match on a tunnel row. Keep
+  uint64 byte counters as canonical decimal strings through display.
+  Test the upper boundary, overflow and refused alias writes in
+  `RuntimeAdminPolicyTest`.
+
 - Check lambda parameters against the enclosing dispatch locals in
   RouterControlEndpoint. The shared Boolean callback named `ok`
   emits numeric flags. Document export uses dedicated text outcomes

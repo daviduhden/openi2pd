@@ -208,6 +208,7 @@ namespace tui
 		PoolList,
 		AdminPoolPreview,
 		AdminPoolApply,
+		AdminHTTPGzip,
 		AdminListenerTLSPreview,
 		AdminListenerTLSApply,
 		TunnelCertificate,
@@ -382,6 +383,40 @@ namespace tui
 	{
 		return text.size () == 32 && text.find_first_not_of ("0123456789abcdef") == text.npos;
 	}
+
+	/// The built-in proxy alias only authorizes a fresh review.
+	inline bool HTTPCompressionOperand (std::string_view text)
+	{
+		if (text == "main") return true;
+		if (text.starts_with ("on:")) text.remove_prefix (3);
+		else if (text.starts_with ("off:")) text.remove_prefix (4);
+		return TunnelTicket (text);
+	}
+
+	/// Views borrow the original response through display only.
+	struct HTTPGzipReport
+	{
+		std::string_view ticket, plain, encoded;
+		bool enabled;
+		static std::optional<HTTPGzipReport> Parse (std::string_view text)
+		{
+			if (text.size () < 38 || text.size () > 76 || !TunnelTicket (text.substr (0, 32))
+				|| text[32] != '|' || text[34] != '|' || (text[33] != '0' && text[33] != '1')) return {};
+			const auto split = text.find ('|', 35);
+			if (split == text.npos) return {};
+			const auto plainBytes = text.substr (35, split - 35), encodedBytes = text.substr (split + 1);
+			auto counter = [] (std::string_view value)
+			{
+				if (value.empty () || (value.size () > 1 && value.front () == '0')) return false;
+				uint64_t bytes {};
+				const auto end = value.data () + value.size ();
+				const auto [ptr, error] = std::from_chars (value.data (), end, bytes);
+				return error == std::errc {} && ptr == end;
+			};
+			if (!counter (plainBytes) || !counter (encodedBytes)) return {};
+			return HTTPGzipReport { text.substr (0, 32), plainBytes, encodedBytes, text[33] == '1' };
+		}
+	};
 
 	/// Parse a view ticket and six comma-separated values. Mirror
 	/// the core limits here without linking the TUI to router code.
@@ -1292,6 +1327,13 @@ namespace tui
 				if (apply ? !TunnelTicket (request.argument) : !PoolEdit::Parse (request.argument))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid pool edit" });
 				request.type = apply ? RequestType::AdminPoolApply : RequestType::AdminPoolPreview;
+			}
+			else if (action == "HTTP-GZIP")
+			{
+				request.argument = detail::NextToken (rest);
+				if (!HTTPCompressionOperand (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid compression target" });
+				request.type = RequestType::AdminHTTPGzip;
 			}
 			else if (action == "TUNNEL-TLS-PREVIEW" || action == "TUNNEL-TLS-APPLY")
 			{

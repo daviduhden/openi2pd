@@ -139,6 +139,25 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void gzipEditsRequireServiceAuthorityAndBoundedCounters() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String ticket = "ab".repeat(16);
+        String[] edits = {"main", ticket, "on:" + ticket, "off:" + ticket};
+        for (String edit : edits) {
+            String[] args = {"http-gzip", edit};
+            assertEquals(op, RouterControlOp.decode(op.code, 0, 0, args));
+            assertNull(RouterControlOp.decode(op.code, 0, 1, args));
+        }
+        for (String edit : new String[] {"on:main", "off:", ticket + " ", "toggle:" + ticket})
+            assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {"http-gzip", edit}));
+        String max = "18446744073709551615";
+        assertEquals(new RuntimeAdminPolicy.GzipReport(ticket, true, max, max),
+                RuntimeAdminPolicy.gzipReport(ticket + "|1|" + max + "|" + max));
+        for (String suffix : new String[] {"|0|0|18446744073709551616", "|0|01|0", "|2|0|0", "|1|1|2|"})
+            assertNull(RuntimeAdminPolicy.gzipReport(ticket + suffix));
+    }
+
+    @Test
     public void listenerReviewBindsOnlyTheTicketToTheApplyRequest() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String ticket = "ab".repeat(16);

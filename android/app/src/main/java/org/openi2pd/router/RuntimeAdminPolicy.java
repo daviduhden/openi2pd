@@ -490,6 +490,22 @@ final class RuntimeAdminPolicy {
     /** Public leaf data only. No subject, file or private key. */
     record Certificate(String validity, String digest) {}
 
+    /** Keep unsigned byte counts exact on API 29. */
+    record GzipReport(String ticket, boolean enabled, String plain, String encoded) {}
+
+    static GzipReport gzipReport(String data) {
+        if (data == null || data.length() < 38 || data.length() > 76) return null;
+        String[] parts = data.split("[|]", -1);
+        if (parts.length != 4 || !parts[0].matches("[0-9a-f]{32}") || !parts[1].matches("[01]"))
+            return null;
+        for (int i = 2; i < 4; ++i) {
+            if (!parts[i].matches("0|[1-9][0-9]{0,19}")
+                    || (parts[i].length() == 20 && parts[i].compareTo("18446744073709551615") > 0))
+                return null;
+        }
+        return new GzipReport(parts[0], parts[1].equals("1"), parts[2], parts[3]);
+    }
+
     /** Keep the one-use ticket out of the displayed digest. */
     record ListenerReview(String ticket, String digest) {}
 

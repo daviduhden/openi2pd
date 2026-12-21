@@ -182,6 +182,10 @@ public final class RuntimeAdminFragment extends Fragment {
         manage.setText(R.string.profile_manage);
         manage.setOnClickListener(ignored -> lookupProfile(dialogs.token()));
         content.addView(manage);
+        var gzip = UiFactory.button(requireContext());
+        gzip.setText(R.string.service_gzip_main);
+        gzip.setOnClickListener(v -> showGzip(dialogs.token(), "main", getString(R.string.service_gzip_main)));
+        content.addView(gzip);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -488,6 +492,12 @@ public final class RuntimeAdminFragment extends Fragment {
                 share.setOnClickListener(v -> showAddress(dialogs.token(), service));
                 row.addView(share);
             }
+            if (service.kind().matches("httpproxy|http|httpbidirserver")) {
+                var gzip = UiFactory.button(requireContext());
+                gzip.setText(R.string.service_gzip);
+                gzip.setOnClickListener(v -> showGzip(dialogs.token(), service.ticket(), service.name()));
+                row.addView(gzip);
+            }
             boolean backend = service.kind().matches("server|http|httpbidirserver|irc");
             if (backend || service.kind().equals("tlsclient") || service.kind().equals("tlsircclient")) {
                 var inspect = UiFactory.button(requireContext());
@@ -629,6 +639,38 @@ public final class RuntimeAdminFragment extends Fragment {
                         previewListenerTLS(token, service));
             }
             showDialog(token, inspection);
+        });
+    }
+
+    private void showGzip(UiDialogEpoch.Token token, String target, String title) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("http-gzip", target, 0, response -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var state = RuntimeAdminPolicy.gzipReport(response);
+            if (state == null || (!target.equals("main") && !target.equals(state.ticket()))) {
+                status.setText("accepted".equals(response)
+                        ? R.string.runtime_admin_control_queued : R.string.tunnel_reload_unavailable);
+                return;
+            }
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(title)
+                    .setMessage(getString(R.string.service_gzip_bytes, state.plain(), state.encoded()))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(state.enabled() ? R.string.service_gzip_disable : R.string.service_gzip_enable,
+                            (dialog, which) -> {
+                                if (!maySubmitDialog(token)) return;
+                                busy = true;
+                                String edit = (state.enabled() ? "off:" : "on:") + state.ticket();
+                                model.tunnelAdmin("http-gzip", edit, 0, result -> {
+                                    if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                                    busy = false;
+                                    status.setText(result == null || result.isEmpty()
+                                            ? R.string.service_unknown : controlOutcomeLabel(result));
+                                    readPage(serviceOffset);
+                                });
+                            }));
         });
     }
 

@@ -1457,6 +1457,22 @@ namespace tui
 		return TunnelTicket (ticket) ? ticket : std::string {};
 	}
 
+	std::string SubmitHTTPGzip (std::string_view input)
+	{
+		AdminCommand command {};
+		if (!HTTPCompressionOperand (input) || input.size () >= sizeof (command.name)) return {};
+		command.kind = AdminCommandKind::HTTPGzip;
+		std::copy (input.begin (), input.end (), command.name);
+		auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
+		if (result.code == AdminResultCode::Accepted) return "accepted";
+		if (result.code != AdminResultCode::Ok) return "failed";
+		if (result.messageLength >= sizeof (result.message)) return {};
+		std::string review (result.message, result.messageLength);
+		if (input.find (':') != input.npos) return review == "ok" ? review : std::string {};
+		const auto state = HTTPGzipReport::Parse (review);
+		return state && (input == "main" || input == state->ticket) ? review : std::string {};
+	}
+
 	std::string SubmitListenerTLS (bool apply, std::string_view ticket)
 	{
 		if (!TunnelTicket (ticket)) return {};
@@ -1995,6 +2011,12 @@ namespace tui
 				std::string payload;
 				AppendField (payload, "pool.result", SubmitPoolEdit (
 					request->type == RequestType::AdminPoolApply, request->argument));
+				return makeOk (payload);
+			}
+			case RequestType::AdminHTTPGzip:
+			{
+				std::string payload;
+				AppendField (payload, "gzip.result", SubmitHTTPGzip (request->argument));
 				return makeOk (payload);
 			}
 			case RequestType::AdminListenerTLSApply:

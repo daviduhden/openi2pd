@@ -43,6 +43,7 @@ namespace tui
 		Restart,
 		ReloadTunnels,
 		SetTunnel,
+		HTTPGzip,
 		PreviewListenerTLS,
 		ApplyListenerTLS,
 		BatchTunnels,
@@ -217,6 +218,10 @@ namespace tui
 	/// Return the requested live leaf validity and SHA-256 digest.
 	/// A stale ticket or unavailable certificate returns empty.
 	std::string TunnelCertificate (std::string_view ticket);
+
+	/// Queue a compression review or change. Return a report,
+	/// "ok", "accepted", "failed" or empty on invalid input/output.
+	std::string SubmitHTTPGzip (std::string_view input);
 
 	/// Queue a listener preview or apply. Return the preview
 	/// token and leaf digest, "ok", "accepted", "failed" or empty.
