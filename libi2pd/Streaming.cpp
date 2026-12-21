@@ -291,7 +291,7 @@ namespace stream
 		, m_NumPacketsToSend (0)
 		, m_JitterAccum (0)
 		, m_JitterDiv (1)
-		, m_MTU (STREAMING_MTU)
+		, m_MTU (std::min (STREAMING_MTU, local->GetOwner ()->GetStreamingMessageSize ()))
 	{
 		i2p::crypto::FillRandomBytes (
 			std::span { reinterpret_cast<uint8_t *> (&m_RecvStreamID), sizeof (m_RecvStreamID) });
@@ -375,7 +375,7 @@ namespace stream
 		, m_NumPacketsToSend (0)
 		, m_JitterAccum (0)
 		, m_JitterDiv (1)
-		, m_MTU (STREAMING_MTU)
+		, m_MTU (std::min (STREAMING_MTU, local->GetOwner ()->GetStreamingMessageSize ()))
 	{
 		i2p::crypto::FillRandomBytes (
 			std::span { reinterpret_cast<uint8_t *> (&m_RecvStreamID), sizeof (m_RecvStreamID) });
@@ -441,6 +441,13 @@ namespace stream
 		if (!ValidatePacket (packet))
 		{
 			LogPrint (eLogWarning, "Streaming: Malformed packet of ", packet ? packet->len : 0, " bytes, dropped");
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
+		// Inbound data must fit the ceiling we actually advertised.
+		// Do not consume its ACK or publish its options on failure.
+		if (m_AnnouncedMTU && static_cast<size_t> (packet->buf + packet->len - packet->GetPayload ()) > m_AnnouncedMTU)
+		{
 			m_LocalDestination.DeletePacket (pending.release ());
 			return;
 		}
@@ -854,7 +861,8 @@ namespace stream
 			// incoming initial SYN too: the SYNACK and any initial payload must
 			// respect the peer's advertised receive size.
 			const size_t peerMtu = std::max<size_t> (maxPacketSize, STREAMING_MIN_MTU);
-			if (peerMtu < m_MTU) m_MTU = peerMtu;
+			m_PeerMTU = std::min (m_PeerMTU, peerMtu);
+			m_MTU = std::min (m_MTU, m_PeerMTU);
 			LogPrint (eLogDebug, "Streaming: Max packet size ", maxPacketSize, ", MTU ", m_MTU);
 		}
 
@@ -1459,9 +1467,9 @@ namespace stream
 				{
 					m_RoutingSession
 						= m_LocalDestination.GetOwner ()->GetRoutingSession (m_RemoteLeaseSet, true, !m_IsIncoming);
-					m_MTU = (m_RoutingSession && m_RoutingSession->IsRatchets ()) ? STREAMING_MTU_RATCHETS
-																				  : STREAMING_MTU;
 				}
+				m_MTU = StreamingPayloadLimit (m_RoutingSession && m_RoutingSession->IsRatchets (),
+					m_LocalDestination.GetOwner ()->GetStreamingMessageSize (), m_PeerMTU);
 				uint16_t flags
 					= PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_FROM_INCLUDED | PACKET_FLAG_MAX_PACKET_SIZE_INCLUDED;
 				if (isNoAck) flags |= PACKET_FLAG_NO_ACK;
@@ -1478,7 +1486,14 @@ namespace stream
 				size_t signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
 				uint8_t * optionsSize = packet + size; // set options size later
 				size += 2; // options size
-				m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen);
+				const auto & keys = m_LocalDestination.GetOwner ()->GetPrivateKeys ();
+				const auto room = PayloadRoom (size + 2, identityLen,
+					isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, m_DontSign ? 0 : signatureLen);
+				if (!room || *room < STREAMING_MIN_MTU ||
+					m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen) != identityLen)
+					return Terminate ();
+				m_MTU = std::min (m_MTU, *room);
+				m_AnnouncedMTU = m_MTU;
 				size += identityLen; // from
 				htobe16buf (packet + size, static_cast<uint16_t> (m_MTU));
 				size += 2; // max packet size
@@ -1530,7 +1545,7 @@ namespace stream
 					htobuf16 (packet + size, 0); // no options
 				}
 				size += 2; // options size
-				size += m_SendBuffer.Get (packet + size, m_MTU); // payload
+				size += m_SendBuffer.Get (packet + size, std::min (m_MTU, MAX_PACKET_SIZE - size)); // payload
 			}
 			p->len = size;
 			p->sendTime = ts;
@@ -1738,14 +1753,18 @@ namespace stream
 		size += 14; // all zeroes
 		uint16_t flags = PACKET_FLAG_ECHO | PACKET_FLAG_NO_ACK | PACKET_FLAG_FROM_INCLUDED;
 		if (!m_DontSign) flags |= PACKET_FLAG_SIGNATURE_INCLUDED;
-		bool isOfflineSignature = m_LocalDestination.GetOwner ()->GetPrivateKeys ().IsOfflineSignature ();
+		const auto & keys = m_LocalDestination.GetOwner ()->GetPrivateKeys ();
+		bool isOfflineSignature = !m_DontSign && keys.IsOfflineSignature ();
 		if (isOfflineSignature) flags |= PACKET_FLAG_OFFLINE_SIGNATURE;
 		htobe16buf (packet + size, flags);
 		size += 2; // flags
 		size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
 		uint8_t * optionsSize = packet + size; // set options size later
 		size += 2; // options size
-		m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen);
+		if (!PayloadRoom (size, identityLen, isOfflineSignature ? keys.GetOfflineSignature ().size () : 0,
+				m_DontSign ? 0 : keys.GetSignatureLen ())
+			|| m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen) != identityLen)
+			return;
 		size += identityLen; // from
 		if (m_DontSign)
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
@@ -1839,9 +1858,7 @@ namespace stream
 		const auto delegationSize = offline ? delegation.size () : 0;
 		constexpr size_t header = 22;
 		if (!m_SendStreamID || !m_RemoteIdentity || !m_SequenceNumber || !signatureSize
-			|| identitySize > MAX_PACKET_SIZE - header
-			|| delegationSize > MAX_PACKET_SIZE - header - identitySize
-			|| signatureSize > MAX_PACKET_SIZE - header - identitySize - delegationSize)
+			|| !PayloadRoom (header, identitySize, delegationSize, signatureSize))
 			return {};
 
 		auto fin = std::make_unique<Packet> ();
@@ -1903,10 +1920,13 @@ namespace stream
 		{
 			uint8_t * optionsSize = packet + size; // set options size later
 			size += 2; // options size
+			const auto & keys = m_LocalDestination.GetOwner ()->GetPrivateKeys ();
+			if (!PayloadRoom (size, isOfflineSignature ? keys.GetPublic ()->GetFullLen () : 0,
+				isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, keys.GetSignatureLen ())) return nullptr;
 			if (isOfflineSignature)
 			{
 				size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
-				m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen);
+				if (keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen) return nullptr;
 				size += identityLen; // from
 				const auto & offlineSignature
 					= m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetOfflineSignature ();
@@ -4021,8 +4041,8 @@ namespace stream
 		std::unique_ptr<Packet> pending (NewPacket ());
 		auto * uncompressed = pending.get ();
 		uncompressed->offset = 0;
-		uncompressed->len = m_Inflator.Inflate (buf, len, uncompressed->buf, MAX_PACKET_SIZE);
-		if (uncompressed->len)
+		if (m_Inflator.InflateChecked (buf, len, uncompressed->buf, MAX_PACKET_SIZE, uncompressed->len)
+			&& uncompressed->len)
 		{
 			uncompressed->from = from;
 			HandleNextPacket (pending.release ());

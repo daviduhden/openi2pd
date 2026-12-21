@@ -17,6 +17,8 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <charconv>
+#include <algorithm>
 #include <condition_variable>
 #include <cstring>
 #include <string>
@@ -71,6 +73,41 @@ namespace stream
 	const size_t STREAMING_MTU_RATCHETS = 1812;
 	const size_t STREAMING_MIN_MTU = 512; // Java ConnectionOptions.MIN_MESSAGE_SIZE
 	const size_t MAX_PACKET_SIZE = 3072;
+
+	/// Exact payload room in one uncompressed wire packet.
+	/// Prefix includes all fixed fields, NACKs and scalar options.
+	/// An impossible layout differs from zero remaining bytes.
+	constexpr std::optional<size_t> PayloadRoom (
+		size_t prefix, size_t identity, size_t delegation, size_t signature) noexcept
+	{
+		size_t remaining = MAX_PACKET_SIZE;
+		for (auto size : { prefix, identity, delegation, signature })
+		{
+			if (size > remaining) return std::nullopt;
+			remaining -= size;
+		}
+		return remaining;
+	}
+
+	/// Validate a native destination's optional payload ceiling.
+	inline std::optional<size_t> ParseStreamingMessageSize (std::string_view text) noexcept
+	{
+		if (text.empty () || text.size () > 4) return std::nullopt;
+		size_t bytes = 0;
+		const auto end = text.data () + text.size ();
+		const auto result = std::from_chars (text.data (), end, bytes);
+		if (result.ec != std::errc {} || result.ptr != end || bytes < STREAMING_MIN_MTU
+			|| bytes > STREAMING_MTU_RATCHETS) return std::nullopt;
+		return bytes;
+	}
+
+	/// The local profile and peer limits are independent of
+	/// the route. Switching to ratchets cannot raise either.
+	constexpr size_t StreamingPayloadLimit (bool ratchet, size_t profile, size_t peer) noexcept
+	{
+		return std::min ({ ratchet ? STREAMING_MTU_RATCHETS : STREAMING_MTU,
+			profile, std::max (peer, STREAMING_MIN_MTU) });
+	}
 
 	const size_t COMPRESSION_THRESHOLD_SIZE = 66;
 	const int MAX_NUM_RESEND_ATTEMPTS = 10;
@@ -348,6 +385,8 @@ namespace stream
 		uint32_t GetRecvStreamID () const { return m_RecvStreamID; };
 		std::shared_ptr<const i2p::data::LeaseSet> GetRemoteLeaseSet () const { return m_RemoteLeaseSet; };
 		std::shared_ptr<const i2p::data::IdentityEx> GetRemoteIdentity () const { return m_RemoteIdentity; };
+		/// Payload limit on the destination executor.
+		size_t GetPayloadLimit () const { return m_MTU; }
 		bool IsOpen () const { return m_Status == eStreamStatusOpen; };
 		bool IsEstablished () const { return m_SendStreamID; };
 		bool IsIncoming () const { return m_IsIncoming; };
@@ -548,6 +587,8 @@ namespace stream
 		uint64_t m_JitterAccum;
 		int m_JitterDiv;
 		size_t m_MTU;
+		size_t m_PeerMTU = STREAMING_MTU_RATCHETS;
+		size_t m_AnnouncedMTU = 0;
 	};
 
 	/// Streaming endpoint for one local port: accepts incoming SYNs,

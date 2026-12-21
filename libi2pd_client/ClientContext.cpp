@@ -354,6 +354,16 @@ namespace client
 			return lower;
 		}
 
+		// A reused destination must already honor an explicit limit.
+		void CheckStreamingProfile (const i2p::util::Mapping & options,
+			const std::shared_ptr<ClientDestination> & destination)
+		{
+			if (!options.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE)) return;
+			const auto ceiling = i2p::stream::ParseStreamingMessageSize (options[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
+			if (!destination || !ceiling || *ceiling != destination->GetStreamingMessageSize ())
+				throw std::invalid_argument ("Streaming payload profile conflicts with existing destination");
+		}
+
 		// Bounded decimal port parser for the dotted tunnel option keys.
 		bool ParseLocalPort (std::string_view text, uint16_t & port)
 		{
@@ -954,6 +964,13 @@ namespace client
 			I2CP_PARAM_STREAMING_DONT_SIGN, GetI2CPOption (section, I2CP_PARAM_STREAMING_DONT_SIGN, DEFAULT_DONT_SIGN));
 		options.Insert (I2CP_PARAM_STREAMING_PROFILE,
 			GetI2CPOption (section, I2CP_PARAM_STREAMING_PROFILE, DEFAULT_STREAMING_PROFILE));
+		if (section.second.count (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE))
+		{
+			const auto text = GetI2CPStringOption (section, I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE, "");
+			if (!i2p::stream::ParseStreamingMessageSize (text))
+				throw std::invalid_argument ("Invalid Streaming payload ceiling");
+			options.Insert (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE, text);
+		}
 		options.Insert (I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE,
 			GetI2CPOption (section, I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE, i2p::stream::MAX_WINDOW_SIZE));
 		options.Insert (
@@ -1327,6 +1344,7 @@ namespace client
 								{
 									// Reconfigure the running destination in place; no restart
 									// is needed.
+									CheckStreamingProfile (options, localDestination);
 									localDestination->Reconfigure (options);
 									destinations.Remember (keys, localDestination);
 								}
@@ -1334,6 +1352,7 @@ namespace client
 						}
 					}
 
+					CheckStreamingProfile (options, localDestination);
 					if (type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 					{
 						// udp client
@@ -1628,6 +1647,7 @@ namespace client
 								localDestination->SetPublic (true);
 						}
 					}
+					CheckStreamingProfile (options, localDestination);
 					if (type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER)
 					{
 						// udp server tunnel

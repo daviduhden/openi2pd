@@ -152,6 +152,7 @@ namespace client
 	const char I2CP_PARAM_STREAMING_MAX_TOTAL_CONNS_PER_DAY[] = "i2p.streaming.maxTotalConnsPerDay";
 	const int DEFAULT_MAX_TOTAL_CONNS_PER_DAY = 0;
 	const char I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE[] = "i2p.streaming.maxWindowSize";
+	const char I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE[] = "i2p.streaming.maxMessageSize";
 	const char I2CP_PARAM_STREAMING_MAX_RESENDS[] = "i2p.streaming.maxResends";
 	const char I2CP_PARAM_STREAMING_DONT_SIGN[] = "i2p.streaming.dontSign";
 	const int DEFAULT_DONT_SIGN = false;
@@ -495,6 +496,8 @@ namespace client
 		bool IsStreamingAnswerPings () const { return m_IsStreamingAnswerPings; }
 		bool IsStreamingDontSign () const { return m_IsStreamingDontSign; }
 		int GetStreamingMaxWindowSize () const { return m_StreamingMaxWindowSize; }
+		/// Immutable ceiling for all ports on this destination.
+		size_t GetStreamingMessageSize () const { return m_StreamingMessageSize; }
 		int GetStreamingMaxResends () const { return m_StreamingMaxResends; }
 
 		// datagram
@@ -544,6 +547,7 @@ namespace client
 			m_StreamingMaxConnsPerMinute, m_StreamingMaxConnsPerHour, m_StreamingMaxConnsPerDay,
 			m_StreamingMaxTotalConnsPerMinute, m_StreamingMaxTotalConnsPerHour, m_StreamingMaxTotalConnsPerDay,
 			m_StreamingMaxWindowSize, m_StreamingMaxResends;
+		size_t m_StreamingMessageSize = i2p::stream::STREAMING_MTU_RATCHETS;
 		std::shared_ptr<i2p::stream::StreamingConnectionThrottle> m_StreamingConnectionThrottle;
 		bool m_IsStreamingAnswerPings, m_IsStreamingDontSign;
 		// SAM creates and removes per-port streaming destinations from its

@@ -6,7 +6,9 @@
  * Sanitizers also check that failed admission and abandoned control
  * handlers release their packets without a borrowing pool deleter.
  */
+#include <array>
 #include <cassert>
+#include <limits>
 #include <cstddef>
 #include <cstring>
 #include <initializer_list>
@@ -74,6 +76,49 @@ struct StreamPacketOwnershipTestAccess
 		assert (stream.m_SavedPackets.empty ());
 		assert (stream.m_ReceiveQueue.size () == 1);
 	}
+	static void CheckMTU (Stream & stream, StreamingDestination & destination)
+	{
+		Packet limit;
+		limit.len = 24;
+		std::memset (limit.buf, 0, limit.len);
+		htobe16buf (limit.buf + 18, PACKET_FLAG_MAX_PACKET_SIZE_INCLUDED);
+		htobe16buf (limit.buf + 20, 2);
+		htobe16buf (limit.buf + 22, 511);
+		assert (stream.ProcessOptions (limit.GetFlags (), &limit));
+		assert (stream.GetPayloadLimit () == 512);
+		htobe16buf (limit.buf + 22, 1812);
+		assert (stream.ProcessOptions (limit.GetFlags (), &limit));
+		assert (stream.GetPayloadLimit () == 512);
+
+		stream.m_AnnouncedMTU = 512;
+		stream.m_LastReceivedSequenceNumber = 0;
+		stream.SetStreamIDsForTesting (31, 29);
+		for (size_t size : { 513u, 512u })
+		{
+			auto packet = destination.NewPacket ();
+			packet->len = 22 + size;
+			std::memset (packet->buf, 0, packet->len);
+			htobe32buf (packet->buf, 29);
+			htobe32buf (packet->buf + 4, 31);
+			htobe32buf (packet->buf + 8, 1);
+			htobe16buf (packet->buf + 18, PACKET_FLAG_NO_ACK);
+			stream.HandleNextPacket (packet);
+			assert (stream.m_ReceiveQueue.size () == (size == 512 ? 1u : 0u));
+		}
+
+		std::array<uint8_t, MAX_PACKET_SIZE + 1> raw {};
+		std::array<uint8_t, MAX_PACKET_SIZE + 24> wire {};
+		Packet scratch;
+		for (uint16_t size : { uint16_t (MAX_PACKET_SIZE), uint16_t (MAX_PACKET_SIZE + 1) })
+		{
+			const auto len = i2p::data::GzipNoCompression (raw.data (), size, wire.data (), wire.size ());
+			assert (len == size + 23u);
+			assert (destination.m_Inflator.InflateChecked (wire.data (), len, scratch.buf,
+				sizeof (scratch.buf), scratch.len) == (size == MAX_PACKET_SIZE));
+			assert (scratch.len == (size == MAX_PACKET_SIZE ? MAX_PACKET_SIZE : 0));
+		}
+	}
+
 	static void QueueControl (Stream & stream)
 	{
 		stream.m_DontSign = true;
@@ -94,6 +139,24 @@ int main ()
 	auto owner = std::make_shared<i2p::client::ClientDestination> (*service, keys, false);
 	auto destination = std::make_shared<StreamingDestination> (owner);
 	using Access = StreamPacketOwnershipTestAccess;
+	static_assert (StreamingPayloadLimit (true, 1812, 512) == 512);
+	static_assert (StreamingPayloadLimit (false, 1812, 1812) == 1730);
+	static_assert (StreamingPayloadLimit (true, 1812, 1812) == 1812);
+	static_assert (PayloadRoom (56, 391, 102, 64) == MAX_PACKET_SIZE - 613);
+	static_assert (PayloadRoom (56, 391, MAX_PACKET_SIZE - 511, 64) == 0);
+	static_assert (!PayloadRoom (56, 391, MAX_PACKET_SIZE - 510, 64));
+	static_assert (!PayloadRoom (56, 391, std::numeric_limits<size_t>::max (), 64));
+	assert (ParseStreamingMessageSize ("512") == 512);
+	assert (ParseStreamingMessageSize ("1812") == 1812);
+	for (auto bad : { "", "-1", "511", "1813", "512x", "32768" }) assert (!ParseStreamingMessageSize (bad));
+	{
+		auto checked = std::make_shared<Stream> (*service, destination);
+		Access::CheckMTU (*checked, *destination);
+		i2p::util::Mapping options;
+		options.Insert (i2p::client::I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE, "738");
+		auto custom = std::make_shared<i2p::client::ClientDestination> (*service, keys, false, &options);
+		assert (custom->GetStreamingMessageSize () == 738);
+	}
 	for (auto point : { Access::Point::SaveNode, Access::Point::ReceiveNode, Access::Point::ReceivePublished })
 	{
 		auto stream = std::make_shared<Stream> (*service, destination);

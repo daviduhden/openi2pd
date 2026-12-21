@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <cassert>
 #include <string>
+#include <stdexcept>
 #include <set>
 #include <span>
 #include <vector>
@@ -1452,6 +1453,12 @@ namespace client
 		, m_LastPublishedTimestamp (0)
 		, m_ReadyChecker (service)
 	{
+		if (params && params->Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE))
+		{
+			auto limit = i2p::stream::ParseStreamingMessageSize ((*params)[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
+			if (!limit) throw std::invalid_argument ("Invalid Streaming payload ceiling");
+			m_StreamingMessageSize = *limit;
+		}
 		if (keys.IsOfflineSignature () && GetLeaseSetType () == i2p::data::NETDB_STORE_TYPE_LEASESET)
 			SetLeaseSetType (
 				i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2); // offline keys can be published with LS2 only

@@ -774,6 +774,12 @@ namespace client
 			}
 		}
 
+		if (m_Options.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE)
+			&& !i2p::stream::ParseStreamingMessageSize (m_Options[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]))
+		{
+			SendReplyError ("Invalid Streaming payload ceiling");
+			return;
+		}
 		if (!m_CurrentDestination)
 		{
 			m_CurrentDestination = std::make_shared<BOBDestination> (

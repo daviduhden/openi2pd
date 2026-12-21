@@ -116,6 +116,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For Streaming size reviews, keep the full 3072-byte frame distinct
+from the negotiated payload. Budget NACK bytes, identity, max-size
+option, offline delegation and signature before serializing a SYN.
+Recheck peer caps after route selection and use checked inflation:
+the legacy stored-block reader can return a truncated prefix.
+
 For Streaming close, separate the live stream and the retained FIN.
 The final table reserves the local ID and owns only control bytes,
 peer verification material and a weak lease. Match both IDs, ports

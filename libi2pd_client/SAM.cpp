@@ -3016,7 +3016,9 @@ namespace client
 		std::string_view id, SAMSessionType type, std::string_view destination, const i2p::util::Mapping & params,
 		LocalClientAuth::Principal principal)
 	{
-		if (RequiresAuthentication () != (principal != 0))
+		const auto profile = params.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE);
+		const auto ceiling = i2p::stream::ParseStreamingMessageSize (params[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
+		if ((profile && !ceiling) || RequiresAuthentication () != (principal != 0))
 			return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 		if (m_Auth)
 		{
@@ -3031,7 +3033,8 @@ namespace client
 			localDestination = i2p::client::context.FindLocalDestination (keys.GetPublic ()->GetIdentHash ());
 			// A second application cannot inherit a live destination's
 			// handlers, even when presenting the same key material.
-			if (localDestination && m_Auth) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+			if (localDestination && (m_Auth || (ceiling && localDestination->GetStreamingMessageSize () != *ceiling)))
+				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			if (localDestination && localDestination->GetRefCounter () <= 0)
 			{
 				LogPrint (eLogError, "SAM: Orphaned destination ", keys.GetPublic ()->GetIdentHash ().ToBase32 (),

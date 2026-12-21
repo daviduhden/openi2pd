@@ -536,6 +536,7 @@ crypto.tagsToSend             | Number of ElGamal/AES tags to send. 40 by defaul
 crypto.ratchet.inboundTags    | Max number of generated inbound tags for tagset (default: 800, capped at 320 like Java's Elastic Session window)
 explicitPeers                 | List of comma-separated b64 addresses of peers to use (default: unset)
 trustedRouters                | List of comma-separated b64 addresses of routers to choose from for first hop (default: unset)
+i2p.streaming.maxMessageSize | Payload ceiling in bytes on a native Streaming destination. Optional decimal 512..1812. The effective limit also respects the peer, route (1730 or 1812) and space left after SYN options and signatures in a 3072-byte frame. Set on creation. A live shared destination must already match.
 i2p.streaming.initialAckDelay | Milliseconds to wait before sending Ack. (default: 200)
 i2p.streaming.answerPings     | Enable sending pongs. 1 or true, 0 or false (default: 1)
 i2p.streaming.maxOutboundSpeed| Max outbound speed of stream in bytes/sec. (default: 1730000000)
@@ -550,7 +551,7 @@ i2p.streaming.maxTotalConnsPerHour   | Max number of incoming connections per ho
 i2p.streaming.maxTotalConnsPerDay    | Max number of incoming connections per day across all ratchet keys (default: 0 - unlimited)
 i2p.streaming.maxWindowSize   | Max window size for streams (default: 512)
 i2p.streaming.maxResends      | Max number of retransmissions before failure.(default: 10)
-i2p.streaming.dontSign        | Don't include signature when required. Enable only if other side doesn't verify signatures (default: false)
+i2p.streaming.dontSign        | Legacy suppression of selected signatures. CLOSE is always signed. Keep the default (false) for interoperability.
 i2cp.leaseSetType             | Type of LeaseSet to be sent. 1, 3 or 5. (default: 3)
 i2cp.leaseSetEncType          | Comma separated encryption types to be used in LeaseSet type 3 or 5. (default: 0,4)
 i2cp.leaseSetPrivKey          | Decryption key for encrypted LeaseSet in base64. PSK or private DH
