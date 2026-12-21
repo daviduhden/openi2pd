@@ -1565,3 +1565,12 @@ Artifact 17402290257 confirms the dashboard text from c68b8ca4 put
 two sentences on one source line. Split them in man/i2pd-tui.1 and
 guard prose in all 19 manual pages in build-system-static. Leave
 the mandoc warning threshold and roff control lines intact.
+
+### CW-7769-02 — TLS ticket warning in successful jobs
+
+The same ClientContext.cpp:713 diagnostic as CE-7769-01 appeared
+with GCC 13 in 50713828373 job 156490220419 and GCC 15 in
+50713842096 jobs 156490375342, 156490375420 and 156490375542.
+All four jobs succeeded on 7769da7a. Compare them to 5949ae4b
+or a descendant before claiming a clean build. The DEP-8
+force-yes warning comes from the packaging toolchain.

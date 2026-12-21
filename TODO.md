@@ -19,11 +19,14 @@ Keep implementation and CI evidence separate. Start with the P0 delivery,
 DHT, signing, hybrid transcript, TLS and SU3 contracts. Follow the
 dependency column for the remaining items. Status at approval is Pending.
 
-Pending CI compilation and Pending CI tests for the first implementation
-group in [PROGRESS](PROGRESS.md#2026-12-21-first-implementation-and-ci-corrections).
-PROP-302 has passing bidirectional adapter evidence on ad573228.
-Retain end-to-end sessions, migration and ratchet reply cases. The
-OpenBSD SAM shutdown correction in 109f422c needs its own validation.
+All 92 items have an implementation increment in [PROGRESS](PROGRESS.md).
+Status remains Partially implemented / static for overall acceptance.
+The PROP-302 adapter passed on 7769da7a with four records per direction.
+Retain end-to-end sessions, migration and ratchet reply cases.
+OpenBSD d44cfd57 passed test-sam-stream-lifecycle after 109f422c.
+Keep worker isolation, device coverage and system integration separate
+from individual component tests. Track CE-7769-01, CW-7769-01 and
+RT-A732-01 on their correction revisions.
 Track optional torrent v2 persistence separately from v1 migration.
 
 ## Configuration wizard (2026-12-20)

@@ -9481,3 +9481,20 @@ Commit links identify affected files and exact diffs.
 | PROP-408 | [293e8aa2](https://github.com/daviduhden/openi2pd/commit/293e8aa2) | Bounded age and type sampling with unknown LS1 time | netdb-store-lookup-hardening | Concurrent refresh |
 | PROP-006 | [3bb2d796](https://github.com/daviduhden/openi2pd/commit/3bb2d796) | Pace handshake reads and writes on the socket executor | transports-prestart-send, ntcp2-initial-deadline | Proxy envelopes, rejection drain and live throughput |
 | PROP-408 | [a0efab9b](https://github.com/daviduhden/openi2pd/commit/a0efab9b) | Android aggregate-only review and separate truncation flags | RouterControlCodecTest, UiContractTest | Live Binder and rotation |
+
+## Directory filters, delegated input and cross-page actions
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-503 | [d2dcb193](https://github.com/daviduhden/openi2pd/commit/d2dcb193) | Require post-seal signal stack denial and explicit child exit | privsep-linux-sandbox | RT-A732-01 revalidation |
+| PROP-419 | [40f54257](https://github.com/daviduhden/openi2pd/commit/40f54257) | Repair dashboard mdoc sentence layout | build-system-static, windows-manual | CW-7769-01 revalidation |
+| PROP-205 | [2d89f823](https://github.com/daviduhden/openi2pd/commit/2d89f823) | Validate cursor progression and Windows UTF-8 suffix | tui-protocol, torrents-admission | Live refresh and directory churn |
+| PROP-212 | [2d89f823](https://github.com/daviduhden/openi2pd/commit/2d89f823) | Selection-specific outcomes and automatic page walk | tui-protocol, torrents-admission | Forced disconnect and terminal layout |
+| PROP-601 | [5949ae4b](https://github.com/daviduhden/openi2pd/commit/5949ae4b) | Check live status before ticket correlation | udp-ack-lifecycle | CE-7769-01 revalidation |
+| PROP-212 | [506542d5](https://github.com/daviduhden/openi2pd/commit/506542d5) | Frozen numeric Android selection and cancelable search | TorrentControlTest | Device |
+| PROP-408 | [52dec36f](https://github.com/daviduhden/openi2pd/commit/52dec36f) | Directory filter cycle and final row access | tui-protocol | Churn over 8192 entries |
+| PROP-504 | [72fbd0a1](https://github.com/daviduhden/openi2pd/commit/72fbd0a1) | Delegate 13 classes of private reads in one bounded snapshot | artifact-storage, datastorage-worker, router-storage, privsep-authorization | Early network plan, cache reads and direct filesystem authority |
+| PROP-212 | [f1fbc1f7](https://github.com/daviduhden/openi2pd/commit/f1fbc1f7) | Make revision origin process-specific and prevent reuse | torrents-admission | Cross-process collision remains probabilistic |

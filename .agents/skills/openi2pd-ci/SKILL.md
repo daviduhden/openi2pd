@@ -257,6 +257,11 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+- For GCC diagnostics emitted from atomic_base.h, retain the first
+  project caller in the inlining chain. Check the floor toolchain,
+  container image, static musl and Debian logs for the same caller
+  even when only a strict compiler job failed.
+
 - The Linux interop job must validate the external Java commit before
   compiling the ephemeral test endpoint. Keep annotation processing
   off and class output outside the checkout. The CTest deadline owns
