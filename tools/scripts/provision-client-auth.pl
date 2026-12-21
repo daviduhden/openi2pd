@@ -45,6 +45,32 @@ sub random_token {
     return unpack 'H*', $bytes;
 }
 
+# The caller retains the locked descriptor through replacement.
+sub read_sam_policy {
+    my ($in) = @_;
+    my @info = stat $in;
+    die "Unsafe SAM policy\n" if !@info || !-f $in || $info[3] != 1
+        || $info[4] != $> || ($info[2] & oct q{077}) || !$info[7] || $info[7] > 8192;
+    my $used = read $in, my $records, 8193;
+    die "Incomplete SAM policy\n" if !defined $used || $used != $info[7];
+    return ($records, $info[0], $info[1]);
+}
+
+sub without_sam_account {
+    my ($records, $name, $action) = @_;
+    my %users;
+    my $next = q{};
+    while (length $records) {
+        my ($line, $user) = $records =~ /\A(sam:([a-zA-Z0-9_-]{1,32}):[a-f0-9]{64}\n)/xms;
+        die "Invalid SAM policy\n" if !defined $line || $users{$user}++ || keys %users > 64;
+        substr $records, 0, length $line, q{};
+        $next .= $line if $user ne $name;
+    }
+    die "Unknown SAM account\n" if !$users{$name};
+    die "Cannot revoke final account\n" if $action eq 'revoke' && !length $next;
+    return $next;
+}
+
 # Run inside a trusted, private data directory. Publish a fresh
 # token before swapping sam.auth. A failed operation may leave
 # a private staging directory for explicit operator cleanup.
@@ -57,21 +83,8 @@ sub change_sam {
     sysopen my $in, 'sam.auth', O_RDONLY | O_NONBLOCK | Fcntl::O_NOFOLLOW()
         or die "Cannot open SAM policy\n";
     flock $in, LOCK_EX | LOCK_NB or die "SAM policy busy\n";
-    my @info = stat $in;
-    die "Unsafe SAM policy\n" if !@info || !-f $in || $info[3] != 1
-        || $info[4] != $> || ($info[2] & oct q{077}) || !$info[7] || $info[7] > 8192;
-    my $used = read $in, my $records, 8193;
-    die "Incomplete SAM policy\n" if !defined $used || $used != $info[7];
-    my %users;
-    my $next = q{};
-    while (length $records) {
-        my ($line, $user) = $records =~ /\A(sam:([a-zA-Z0-9_-]{1,32}):[a-f0-9]{64}\n)/xms;
-        die "Invalid SAM policy\n" if !defined $line || $users{$user}++ || keys %users > 64;
-        substr $records, 0, length $line, q{};
-        $next .= $line if $user ne $name;
-    }
-    die "Unknown SAM account\n" if !$users{$name};
-    die "Cannot revoke final account\n" if $action eq 'revoke' && !length $next;
+    my ($records, $device, $inode) = read_sam_policy($in);
+    my $next = without_sam_account($records, $name, $action);
     my $stage = 'sam-rotation';
     mkdir $stage, 0700 or die "Use a fresh rotation directory\n";
     if ($action eq 'rotate') {
@@ -82,8 +95,8 @@ sub change_sam {
     }
     write_private("$stage/policy.new", $next);
     my @current = lstat 'sam.auth';
-    die "SAM policy changed\n" if !@current || $current[0] != $info[0]
-        || $current[1] != $info[1] || $current[3] != 1;
+    die "SAM policy changed\n" if !@current || $current[0] != $device
+        || $current[1] != $inode || $current[3] != 1;
     rename "$stage/policy.new", 'sam.auth' or die "Cannot replace SAM policy\n";
     close $in or die "SAM policy close failed\n";
     return;

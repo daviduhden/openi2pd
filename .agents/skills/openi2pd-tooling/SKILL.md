@@ -592,3 +592,8 @@ Check shortcut commands that return before the ordinary option loop
 against the same CryptoGuard failure contract. Use a dedicated helper
 after input validation so provider failure stays distinguishable from
 a path or format failure and never prints an operand.
+
+For SAM account changes, keep the locked descriptor in the replacement
+routine through the final identity check and rename. Test duplicate
+rejection with an available staging directory so a collision cannot
+accidentally satisfy the negative case.

@@ -2427,3 +2427,11 @@ The plain CTest logs have no stack. The fixture initialized the RI
 but called context.GetIdentHash() with no destination keys. The
 fixture change in abfaa8ce1 supplies both. The follow-up exercises
 key withdrawal and subsequent acceptance from the original sender.
+
+## TF-0D05 - Independent source and tooling gates
+
+At 0d0595e9690a64accab68735f093cd2bcfe0fd36, Validation run
+50806547888 job 156805932846 passed Test::More, then Perl::Critic
+reported complexity 29 in change_sam (provision-client-auth.pl:51).
+Separate descriptor validation and record filtering from locked
+replacement. Retain the staging refusal and duplicate-account tests.
