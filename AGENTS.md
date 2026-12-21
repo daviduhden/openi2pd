@@ -895,10 +895,8 @@ above describe the previous increment.
 
 OpenBSD storage startup formerly used a pre-pledge root-authorized broker. It
 is now disabled because replacing a worker required the forbidden `exec`
-promise; isolated torrent storage fails closed. Never send a directory FD after
-pledge: sendfd/recvfd prohibit it. Core requires recvfd only for supervised
-storage; no policy grants exec or error. Any future broker must pre-create its
-workers and use typed IPC, not fork/exec.
+promise. See the later reservation policy for isolated torrent storage.
+Never send a directory FD after pledge. No policy grants exec or error.
 
 Pending writes are withheld from HAVE/bitfield/serving/promotion; failed writes
 invalidate the piece. Isolated native allocation is delegated. Parent router/DHT persistence and network/core/verifier split remain pending;
@@ -1263,9 +1261,8 @@ bounded exponential backoff/cap/stable reset, and the logger queue is bounded
 with a dropped-record counter.
 
 The OpenBSD on-demand torrent-storage broker is disabled because its worker
-creation required `exec` after the broker sandbox. A replacement design must
-pre-create a bounded worker pool before pledge and hand over a validated root
-as inherited fd4 through typed IPC; until then isolated storage fails closed.
+creation required `exec` after the broker sandbox. The bounded worker pool
+uses validated roots as inherited fd4 and typed, descriptor-free IPC.
 Router storage treats worker-level rejection separately from transport failure.
 Worker channels must be descriptor 3, so they cannot alias inherited root
 descriptor 4. Prepared regressions cover supervisor bootstrap delegation, queue
@@ -2003,9 +2000,11 @@ record its base revision and preserve earlier local changes in the patch.
 The log supervisor is a `stdio proc` process. It owns one active and one
 reserve log worker that are created and configured before the supervisor
 pledges; on failure it promotes the already-configured reserve and never
-spawns or executes. The on-demand torrent-storage broker is disabled because
-it required fork/exec after its own sandbox; isolated torrent storage fails
-closed on OpenBSD until an exec-free worker-provisioning protocol exists.
+spawns or executes. The on-demand torrent-storage broker remains disabled.
+Preconfigure detached workers for the explicit `privsep.torrentroots` list
+before the one-way creation barrier. After pledge, claim each channel at
+most once by canonical root and device/inode. A failed claim never spawns
+a replacement. See `docs/torrent/storage-worker.md` for reservation scope.
 
 The core's first and runtime promise sets come from one table. The first set
 adds `unveil` and is installed after every worker exists; it includes `recvfd`

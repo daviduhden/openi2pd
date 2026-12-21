@@ -271,7 +271,7 @@ require_runtime_source("tests/test-privsep-worker-identity.cpp"
 require_runtime_source("tests/test-privsep-credentials.cpp"
   "SkipCapability (\"worker credentials require a non-root runner\")")
 require_runtime_source("tests/test-torrent-storage-openbsd.cpp"
-  "exec-free OpenBSD storage supervisor provisioning is not implemented")
+  "assert (i2p::privsep::AvailableTorrentStorageSlots () == 0);")
 function(require_runtime_order path begin end)
   file(READ "${PROJECT_ROOT}/${path}" source)
   string(FIND "${source}" "${begin}" first)
@@ -480,6 +480,18 @@ require_runtime_source("tests/test-deadline-mutex.cpp"
   "TestMutualExclusion ();")
 require_runtime_source("libi2pd_client/I2PService.cpp"
   "try\n\t\t\t{\n\t\t\t\tprevious->timer.cancel ();\n\t\t\t}")
+require_runtime_order("daemon/UnixDaemon.cpp"
+  "bool DaemonUnix::start ()" "bool DaemonUnix::stop ()"
+  "PrepareTorrentStorageSupervisor (root.string (), error)" "ForbidProcessCreation ();"
+  "pledge (startupPromises.c_str ()")
+require_runtime_order("privsep/Supervisor.cpp"
+  "bool PrepareTorrentStorageSupervisor (" "SpawnSupervisedTorrentStorage (int rootFd"
+  "IsProcessCreationForbidden ()" "SpawnDetachedWorkerWithRoot (\"torrent-storage-inherited\", directory.fd)"
+  "MessageType::ConfigureTorrentStorageSupervised" "MessageType::TorrentStorageReply" "storageSlots.push_back")
+require_runtime_order("privsep/Supervisor.cpp"
+  "SpawnSupervisedTorrentStorage (int rootFd" "auto & reply = *selected;"
+  "!IsProcessCreationForbidden ()" "requested.st_dev != slot.device"
+  "requested.st_ino != slot.inode" "std::move (slot.channel)" "MessageType::Ping" "MessageType::Pong")
 require_runtime_order("privsep/Supervisor.cpp"
   "SpawnSupervisedTorrentStorage (int rootFd" "auto & reply = *selected;"
   "const auto deadline =" "lock.try_lock_until (deadline)"

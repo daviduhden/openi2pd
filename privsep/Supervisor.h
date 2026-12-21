@@ -57,14 +57,21 @@ int RunSupervisor (int fd);
 void ForbidProcessCreation ();
 bool IsProcessCreationForbidden ();
 
-// Prepared by the daemon before runtime pledge. The immutable root
-// bounds all later worker delegation; this supervisor never has
-// persistent-write access.
+#if defined(__OpenBSD__)
+inline constexpr size_t MAX_PREPARED_TORRENT_WORKERS = 8;
+/// Close unused channels during abort or after all tunnels stop.
+void ClearPreparedTorrentStorage ();
+/// Return unclaimed slots. Liveness is verified at adoption time.
+size_t AvailableTorrentStorageSlots ();
+#endif
+/// Before the creation barrier, provision one detached OpenBSD
+/// worker for an existing, canonical directory. No process is
+/// published until it acknowledges the storage sandbox.
 bool PrepareTorrentStorageSupervisor (const std::string & root, std::string & error);
-// The broker's immutable data root is installed before spawn and
-// inherited as fd 4. For each worker, only the relative path and fstat
-// identity travel over IPC; the caller's rootFd stays local. OpenBSD
-// sendfd/recvfd explicitly exclude directory descriptors.
+/// After the barrier, match the borrowed root descriptor and
+/// canonical path to a single reservation. Return its live channel
+/// by move. No directory descriptor crosses IPC. Failure after
+/// selection consumes the reservation.
 i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, std::string_view rootPath);
 int RunTorrentStorageSupervisor (int fd);
 

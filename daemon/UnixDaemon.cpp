@@ -64,6 +64,9 @@
 // worker identity are still part of the core's own sandbox contract.
 #include "../privsep/OpenBSDSandbox.h"
 #include "../privsep/Supervisor.h"
+#if !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
+#include "../privsep/TorrentStorage.h"
+#endif
 #endif
 
 namespace
@@ -477,6 +480,9 @@ namespace util
 			// here. Log::~Log() deletes a joinable std::thread, which would
 			// call std::terminate() during exit.
 			i2p::log::Logger ().Stop ();
+#if defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
+			i2p::privsep::ClearPreparedTorrentStorage ();
+#endif
 			StopPrivsepWorkers ();
 			if (pidFile.IsValid ())
 			{
@@ -628,16 +634,6 @@ namespace util
 		// Each worker installs its role policy after exec. The core
 		// closes the spawn path before applying its first pledge below.
 		if (!PreparePrivsepWorkers ()) return abortStart ();
-#if !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
-		// The on-demand torrent-storage broker is disabled: it forked and
-		// exec'ed a worker after its own sandbox, which requires the
-		// forbidden pledge(2) "exec" promise. Isolated torrent storage
-		// therefore fails closed until an exec-free worker-provisioning
-		// protocol exists. Do not start a broker that would need exec.
-		WarnBeforeLogger ("storage supervisor: isolated torrent storage is unavailable on OpenBSD "
-						  "(on-demand worker creation requires the forbidden exec promise); "
-						  "tunnels with isolatedstorage=true will fail closed");
-#endif
 		// Resolve/read sandbox policy before the first unveil hides it.
 		bool useUnveil, usePledge;
 		i2p::config::GetOption ("openbsd.unveil_enabled", useUnveil);
@@ -690,6 +686,45 @@ namespace util
 			}
 			return true;
 		};
+#if !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
+		std::string torrentRoots;
+		i2p::config::GetOption ("privsep.torrentroots", torrentRoots);
+		if (!torrentRoots.empty ())
+		{
+			if (!privsepEnabled || !usePledge || !useUnveil)
+			{
+				fail ("Daemon: storage reservations require privsep, pledge and unveil");
+				return abortStart ();
+			}
+			std::error_code ec;
+			const auto base = std::filesystem::canonical (i2p::fs::GetDataDir (), ec) / "torrents";
+			if (ec || base == "/torrents")
+			{
+				fail ("Daemon: invalid storage base");
+				return abortStart ();
+			}
+			std::string_view remaining (torrentRoots);
+			for (;;)
+			{
+				const auto end = remaining.find (',');
+				const auto relative = remaining.substr (0, end);
+				if (relative != "." && !i2p::privsep::SafeStoragePath (relative))
+				{
+					fail ("Daemon: invalid torrent storage reservation");
+					return abortStart ();
+				}
+				const auto root = relative == "." ? base : base / std::string (relative);
+				std::string error;
+				if (!i2p::privsep::PrepareTorrentStorageSupervisor (root.string (), error))
+				{
+					fail ("Daemon: torrent storage reservation failed: " + error);
+					return abortStart ();
+				}
+				if (end == std::string_view::npos) break;
+				remaining.remove_prefix (end + 1);
+			}
+		}
+#endif
 		if (usePledge)
 		{
 			std::string policy;
@@ -927,6 +962,9 @@ namespace util
 		// identity check also prevents removing an unrelated file that
 		// replaced the pidfile path during the daemon's lifetime.
 		bool stopped = Daemon_Singleton::stop ();
+#if defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP) && !defined(NO_TORRENTS)
+		i2p::privsep::ClearPreparedTorrentStorage ();
+#endif
 		RemovePidFile (pidFH, pidfile);
 		if (pidFH >= 0)
 		{

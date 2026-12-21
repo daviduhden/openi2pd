@@ -25,33 +25,31 @@ These guarantees still require the prepared negative CI tests.
 
 ## OpenBSD supervised startup
 
-The daemon prepares a dedicated storage supervisor before runtime pledge. Its
-trusted bootstrap specifies the canonical datadir and executable; the supervisor
-opens the data root itself and installs an executable-only unveil before its
-pledge policy.
-No execpromises mechanism or inherited sandbox assumption is used. The core
-needs only the additional `recvfd` promise for a returned UNIX socket, retaining
-its existing runtime restrictions on process creation.
+Enable `privsep.enabled`, pledge and unveil. Provision existing directories
+below the canonical data directory's `torrents` folder, owned by the worker
+UID without group or world write access. Configure `privsep.torrentroots`
+as up to eight comma-separated relative directory names. Each occurrence
+reserves one worker. Use canonical absolute paths for torrent tunnels.
+A missing or invalid requested reservation fails daemon startup.
 
-A launch request carries a validated relative directory and expected device/inode
-identity. The supervisor forks/execs a worker with the channel at fd3 and the
-immutable broker root at fd4. The worker walks the relative path with
-`openat/O_NOFOLLOW` **before** applying its policy, verifies ownership and the
-expected device/inode, checks that the configured absolute path still resolves
-to that capability, then replaces fd4 with the delegated subdirectory and
-applies its storage-only pledge/unveil. Only after that ACK does the supervisor
-return the socket channel to the daemon. The broker itself does not call
-`openat()` after pledge and does not need `rpath`.
+For example, `privsep.torrentroots=media,media,.` provides one worker
+for `torrents/media`, one explicit replacement and one for the entire
+`torrents` directory. DHT persistence requests that last directory on
+each start. A parent directory grants access to its subtree. Use only
+disjoint sibling roots with DHT disabled for separate payload domains.
+The empty default grants no torrent workers.
 
-The supervisor has no Internet or persistent-write authority. It enforces a
-replenished one-minute launch window (32 launches); live workers belong to the
-core/channel lifetime after handoff. It disowns a worker after handing its
-channel to the core, so a broker exit cannot SIGTERM/SIGKILL an in-flight
-`fsync`; worker replacement is an explicit
-Start after Stop/failure, without replaying writes. Broker failure requires a
-daemon restart. Roots outside the initially authorized datadir are rejected;
-malformed or unauthorized requests terminate the broker and its children. The
-existing imsg adapter remains separate; this path uses typed UNIX seqpacket IPC.
+Before the first pledge, the daemon creates each detached worker with its
+individual directory at fd4 and authenticates a descriptor-free setup
+reply after worker confinement. After the creation barrier a tunnel can
+consume only a channel matching its path, device and inode. It checks
+liveness once under the same deadline. A lost channel cannot return to
+the pool. Unused channels close at shutdown. Exhaustion blocks isolated
+startup until the daemon restarts. No write is replayed automatically.
+
+This uses typed UNIX seqpacket IPC. There is no post-pledge broker,
+directory transfer, process creation or additional pledge promise.
+The separate imsg adapter's record ceiling is unchanged.
 
 ## Typed operations
 

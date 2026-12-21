@@ -160,9 +160,10 @@ namespace config
 			value<bool> ()->default_value (false), "Delegate fixed router state writes to a storage worker") (
 			"privsep.network", value<bool> ()->default_value (false),
 			"Delegate direct SSU2 datagrams to a Linux worker (default: disabled)") (
+			"privsep.torrentroots", value<std::string> ()->default_value (""),
+			"OpenBSD: comma-separated worker reservations relative to the data directory's torrents folder") (
 			"privsep.artifacts", value<bool> ()->default_value (false),
-			"With privsep.enabled, delegate netDb cache, peer profile and destination key writes to the data-storage "
-			"worker") ("privsep.user", value<std::string> ()->default_value (""),
+			"With privsep.enabled, delegate router artifacts, tag files and fixed address-book state") ("privsep.user", value<std::string> ()->default_value (""),
 			"Unprivileged account every privilege-separated worker runs as; resolved before the sandbox is installed "
 			"(default: keep the daemon identity)") ("privsep.group", value<std::string> ()->default_value (""),
 			"Group for privilege-separated workers; requires privsep.user (default: the account's primary group)");

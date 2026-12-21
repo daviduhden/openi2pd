@@ -223,9 +223,13 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 		return false;
 	}
 #if defined(__OpenBSD__)
-	// No fork/exec in the pledged core. The pre-started supervisor
-	// validates the directory capability and configures the child before
-	// handing over its IPC.
+	// A slot is tied to one canonical path and directory identity.
+	// Refuse aliases before consuming a one-shot reservation.
+	if (root.lexically_normal () != absolute)
+	{
+		error = "storage requires a canonical reserved root";
+		return false;
+	}
 	auto channel = SpawnSupervisedTorrentStorage (rootFd.fd, absolute.string ());
 	if (!channel)
 	{
@@ -233,6 +237,7 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 		return false;
 	}
 	m_Impl->process = ChildProcess::AdoptChannel (std::move (*channel));
+	m_Impl->next = 2; // setup and liveness requests
 	m_Impl->process.ChannelFd ().SetEnforcementPolicy (EnforcementPolicy::Endpoint);
 	m_Impl->ready = true;
 	return true;

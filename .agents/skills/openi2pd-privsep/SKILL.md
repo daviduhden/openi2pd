@@ -172,8 +172,7 @@ the direct file as a fallback.
 
 - Capability fixtures emit a fixed non-secret reason through
   tests/capability-skip.h before return code 77. Distinguish root runners,
-  missing account data, absent kernel controls and unimplemented exec-free
-  provisioning. A reason improves evidence; it does not validate skipped
+  missing account data and absent kernel controls. A reason improves evidence; it does not validate skipped
   worker handshake, resource transfer or shutdown paths.
 
 - POSIX ChildStopBudget partitions one entry deadline across advisory send,
@@ -434,8 +433,10 @@ the direct file as a fallback.
   `stdio proc` only: one active and one reserve log worker are created and
   configured before the policy, and the reserve is promoted without exec. The
   on-demand storage broker is disabled because it needed fork/exec after its
-  own sandbox; isolated torrent storage fails closed pending an exec-free
-  provisioning protocol. Keep `OPENBSD_PLEDGE_EXECPROMISES = nullptr`; the
+  own sandbox. Torrent reservations are detached pre-pledge channels
+  consumed by canonical path and descriptor identity. No waitable child,
+  returned directory descriptor or post-pledge launcher is needed.
+  Keep `OPENBSD_PLEDGE_EXECPROMISES = nullptr`; the
   first set adds `unveil` and must be a superset of runtime. No execpromises,
   no inherited unveil assumption.
 

@@ -870,7 +870,9 @@ ahead of instrumentation, and grant access to the hosted job's runner user.
 
 For OpenBSD credential coverage, preserve the root CTest run and use a
 private throwaway account and test directory for the focused non-root
-run. Require both JUnit entries and reject whole-test skips. The test can
+run. Require JUnit entries for worker identity, credentials and pre-pledge
+torrent storage. Check both the staged binary loop and result loop whenever
+this inventory changes. Reject whole-test skips. The credentials test can
 still omit its supplementary-group-sensitive subsection; inspect that
 diagnostic before claiming coverage. Keep the standalone XML artifact.
 

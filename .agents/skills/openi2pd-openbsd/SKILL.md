@@ -82,8 +82,11 @@ limitation; do not substitute local execution. Ask for:
   supervisor reaping/signalling.
 - The supervisor creates one active and one reserve log worker before its
   `stdio proc` pledge and promotes the reserve without executing. The
-  on-demand storage broker is disabled because it required exec; isolated
-  torrent storage fails closed pending a pre-created pool design.
+  on-demand storage broker stays disabled. Reserve one detached storage
+  process for each configured root occurrence before the creation gate.
+  Verify worker-owned fd4, matching canonical path and directory identity,
+  a successful sandbox ACK before publication, and a fresh Ping/Pong when
+  the channel is taken. A claim consumes the slot even if liveness fails.
 - Never send a directory descriptor with `SCM_RIGHTS` after `pledge`;
   `sendfd`/`recvfd` prohibit it. Return only the UNIX socket.
 - Add `recvfd` only where required for the returned socket; do not add
@@ -172,8 +175,9 @@ limitation; do not substitute local execution. Ask for:
 - No policy may name `exec` or `error`. The supervisor pledges `stdio proc`;
   its active and reserve log workers are created and configured before the
   policy and the reserve is promoted without spawning. The on-demand storage
-  broker is disabled: it needed fork/exec after its own sandbox, so isolated
-  torrent storage fails closed until an exec-free provisioning design exists.
+  broker is disabled. A missing or exhausted reservation fails closed.
+  Exercise replacement, inode mismatch and exhaustion in the manual
+  workflow's unprivileged account. The root suite skips this worker case.
   `OPENBSD_PLEDGE_EXECPROMISES` remains `nullptr`; never pass execpromises and
   never assume pledge/unveil survive `execve`.
 - The first pledge is installed after every worker exists and adds `unveil`;

@@ -7,8 +7,8 @@
  * Implements the privilege-separated supervisor: verifies the control
  * peer's UID, applies its platform sandbox and starts or restarts a log
  * worker while forwarding decoded records. It also implements the
- * pre-pledge OpenBSD torrent-storage broker that inherits the data root
- * as fd4 and delegates bounded storage workers. The log path is never
+ * pre-pledge OpenBSD torrent-storage pool whose workers inherit
+ * their individual roots at fd4. The log path is never
  * opened here; shutdown or a malformed frame exits fail-closed.
  *
  */
@@ -135,23 +135,92 @@ namespace
 namespace
 {
 	DeadlineMutex storageSupervisorMutex;
+#if defined(__OpenBSD__)
+	struct StorageSlot
+	{
+		std::string path;
+		dev_t device;
+		ino_t inode;
+		Channel channel;
+	};
+	std::vector<StorageSlot> storageSlots;
+#else
 	std::unique_ptr<Channel> storageSupervisor;
 	uint32_t storageSupervisorRequest = 0;
 	std::filesystem::path storageSupervisorRoot;
+#endif
 }
 
 bool PrepareTorrentStorageSupervisor (const std::string & root, std::string & error)
 {
 #if defined(__OpenBSD__)
-	// The on-demand broker forked/exec'ed a storage worker after its own
-	// sandbox, which requires the forbidden pledge(2) "exec" promise.
-	// There is no statically demonstrated exec-free provisioning protocol
-	// yet, so isolated torrent storage fails closed instead of receiving a
-	// broader privilege. The core warns and continues without it.
-	(void)root;
-	error = "isolated torrent storage is unavailable on OpenBSD: "
-			"on-demand worker creation requires the forbidden exec promise";
-	return false;
+	std::lock_guard lock (storageSupervisorMutex);
+	error.clear ();
+	if (IsProcessCreationForbidden () || storageSlots.size () >= MAX_PREPARED_TORRENT_WORKERS)
+	{
+		error = "storage provisioning closed or capacity exhausted";
+		return false;
+	}
+	std::error_code ec;
+	const auto absolute = std::filesystem::canonical (root, ec);
+	if (ec || absolute == "/" || absolute.native () != root || root.size () > MAX_PATH_SIZE
+		|| root.find ('\0') != std::string::npos)
+	{
+		error = "storage root must be canonical";
+		return false;
+	}
+	struct Directory
+	{
+		int fd;
+		~Directory () { if (fd >= 0) ::close (fd); }
+	} directory { ::open ("/", O_RDONLY | O_DIRECTORY | O_CLOEXEC) };
+	// Never traverse a symlink introduced between canonicalization
+	// and opening the delegated directory.
+	for (const auto & part : absolute.relative_path ())
+	{
+		const int next = directory.fd < 0 ? -1
+			: ::openat (directory.fd, part.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (next < 0)
+		{
+			error = "cannot open delegated storage directory";
+			return false;
+		}
+		::close (directory.fd);
+		directory.fd = next;
+	}
+	struct stat status { };
+	if (directory.fd < 0 || ::fstat (directory.fd, &status) || !S_ISDIR (status.st_mode)
+		|| !WorkerUid () || status.st_uid != WorkerUid () || (status.st_mode & 0022))
+	{
+		error = "unsafe storage root";
+		return false;
+	}
+	PayloadWriter setup;
+	if (!setup.WritePath (root) || !setup.WriteStringBounded (".", MAX_PATH_SIZE))
+	{
+		error = "invalid storage setup";
+		return false;
+	}
+	setup.WriteU64BE (static_cast<uint64_t> (status.st_dev));
+	setup.WriteU64BE (static_cast<uint64_t> (status.st_ino));
+	auto worker = SpawnDetachedWorkerWithRoot ("torrent-storage-inherited", directory.fd);
+	if (!worker)
+	{
+		error = worker.error ();
+		return false;
+	}
+	worker->SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	error = "storage worker setup failed";
+	if (!worker->SendUntil ({ MessageType::ConfigureTorrentStorageSupervised, 1, setup.Data () }, deadline))
+		return false;
+	const auto reply = worker->ReceiveUntil (deadline);
+	if (!reply || !*reply || (**reply).type != MessageType::TorrentStorageReply || (**reply).requestId != 1
+		|| (**reply).payload != std::string (1, '\0') || std::chrono::steady_clock::now () >= deadline)
+		return false;
+	storageSlots.push_back ({ root, status.st_dev, status.st_ino, std::move (*worker) });
+	error.clear ();
+	return true;
 #else
 	std::lock_guard lock (storageSupervisorMutex);
 	error.clear ();
@@ -254,6 +323,30 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
 	std::unique_lock lock (storageSupervisorMutex, std::defer_lock);
 	if (!lock.try_lock_until (deadline)) return i2p::unexpected (std::string ("storage supervisor busy"));
+#if defined(__OpenBSD__)
+	struct stat requested { };
+	if (!IsProcessCreationForbidden () || rootFd < 0 || ::fstat (rootFd, &requested)
+		|| !S_ISDIR (requested.st_mode) || requested.st_uid != WorkerUid () || (requested.st_mode & 0022))
+		return i2p::unexpected (std::string ("invalid storage delegation"));
+	for (auto & slot : storageSlots)
+	{
+		if (!slot.channel.IsOpen () || slot.path != rootPath || requested.st_dev != slot.device
+			|| requested.st_ino != slot.inode)
+			continue;
+		// Taking the channel irrevocably consumes this reservation.
+		// Each worker has already acknowledged its own sandbox.
+		auto channel = std::move (slot.channel);
+		lock.unlock ();
+		if (!channel.SendUntil ({ MessageType::Ping, 2, { } }, deadline))
+			return i2p::unexpected (std::string ("reserved storage worker disconnected"));
+		const auto pong = channel.ReceiveUntil (deadline);
+		if (!pong || !*pong || (**pong).type != MessageType::Pong || (**pong).requestId != 2
+			|| !(**pong).payload.empty () || std::chrono::steady_clock::now () >= deadline)
+			return i2p::unexpected (std::string ("reserved storage worker unavailable"));
+		return channel;
+	}
+	return i2p::unexpected (std::string ("no reserved worker for this storage root"));
+#else
 	if (!storageSupervisor || storageSupervisorRequest == UINT32_MAX)
 		return i2p::unexpected (std::string ("storage supervisor unavailable"));
 	const auto id = ++storageSupervisorRequest;
@@ -343,13 +436,29 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 	auto adopted = Channel::AdoptValidated (reply.fd, WorkerUid ());
 	if (!adopted) return i2p::unexpected (adopted.error ());
 	return std::move (*adopted);
+#endif
 }
+
+#if defined(__OpenBSD__)
+void ClearPreparedTorrentStorage ()
+{
+	std::lock_guard lock (storageSupervisorMutex);
+	storageSlots.clear ();
+}
+
+size_t AvailableTorrentStorageSlots ()
+{
+	std::lock_guard lock (storageSupervisorMutex);
+	return static_cast<size_t> (std::count_if (storageSlots.begin (), storageSlots.end (),
+		[] (const StorageSlot & slot) { return slot.channel.IsOpen (); }));
+}
+#endif
 
 int RunTorrentStorageSupervisor (int fd)
 {
 #if !defined(__OpenBSD__)
 	(void)fd;
-	return 1; // This broker is used only by the pre-pledge OpenBSD path.
+	return 1; // No runtime broker on any supported platform.
 #else
 	// Disabled: the broker needed fork/exec after its own sandbox. The
 	// retained implementation below is a design reference for a future

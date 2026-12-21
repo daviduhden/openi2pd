@@ -218,10 +218,11 @@ Run each case from a fresh configuration copy and record `lastcomm` flags
   frame, buffered back-to-back frames, rejected unknown type and descriptor
   ownership on a failed oversized compose.
 - With `isolatedstorage=true`, run `test-torrent-storage-openbsd`. It must
-  delegate a nested subdirectory through the pre-pledge broker, reject a
-  symlinked/replaced delegated path without killing the broker, and allow a
-  later legitimate delegation. Verify the broker has no `rpath`/`wpath` in its
-  runtime pledge and that an existing worker survives broker exit.
+  preconfigure detached storage workers before pledge and adopt them
+  afterwards by matching the path and directory identity. Verify refusal
+  after root replacement, symlink rejection, one-shot replacement, data
+  durability and explicit failure after reserve depletion. The manual
+  workflow includes this case in the non-root JUnit file.
 - Start `i2pd` as root with `privsep.enabled = true`: the worker entrypoint must
   refuse to run with euid 0 and startup must fail. The packaged service must be
   run as `_i2pd`; do not add a root fallback.
@@ -343,7 +344,8 @@ CI error rather than weakening the version/type checks.
 ## 10. Not covered by this checklist
 
 - Storage backends exist, but the OpenBSD on-demand torrent broker is
-  disabled pending safe pre-created worker provisioning. Network and crypto
+  disabled. Check the [pre-created pool](../torrent/storage-worker.md)
+  separately from the retired broker. Network and crypto
   policy profiles do not establish a running process boundary; the router
   still combines external networking and persistent storage authority.
 - The log worker can run while the parent sandbox is enabled, but the core
@@ -369,7 +371,7 @@ collection of third-party ports. No external ports tree was modified.
 |---|---|---|---|
 | openi2pd core | Startup could grant `exec`; `error` was a known token, with no generated grant found | All children precede first pledge; startup/runtime builders reject both; null execpromises | Startup unwind, reseed, shutdown and long-running workload |
 | Log supervisor | `exec` supported replacement; no generated `error` found | `stdio proc`; one active and one reserve child, both configured before pledge; no replacement exec | Reserve promotion, child reaping and bounded log loss after exhaustion |
-| Torrent storage broker | `stdio proc exec sendfd`; no generated `error` found | Role refused; isolated torrent storage unavailable rather than granting execution | Safe pre-created provisioning remains Pending; no broker completeness claim |
+| Torrent storage broker | `stdio proc exec sendfd`; no generated `error` found | Broker role refused, pre-created storage workers use inherited roots | Worker provisioning pending manual CI |
 | Storage/log workers | Neither generated promise found | Typed IPC and role-specific storage/log descriptors; install their own policy after startup exec | Descriptor authority, filesystem confinement and negative capability tests |
 | Network/crypto/admin profiles | Neither generated promise found | Policy definitions only; no complete isolated network/router architecture | Actual worker implementation and capability tests |
 | Linux, Windows, Android | No pledge API in these ports | Existing platform confinement is separate; no pledge promise added | Platform-specific CI/device checks, not OpenBSD evidence |
