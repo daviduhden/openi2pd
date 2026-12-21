@@ -379,6 +379,9 @@ namespace torrents
 		// A batch may apply only a subset. IDs never include
 		// a replacement instance from another list revision.
 		std::vector<int> failed { };
+		// Closed static tokens, one per ID in ascending order.
+		// Acceptance never promises a durable write.
+		std::vector<std::pair<int, std::string_view>> outcomes { };
 	};
 
 	// True only for a well-formed I2P host name ending in ".i2p". The

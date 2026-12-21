@@ -731,7 +731,9 @@ namespace torrents
 		if (path.empty ()) return "";
 		auto relative = path.lexically_relative (m_TorrentsDir);
 		const bool safe = !relative.empty () && !relative.is_absolute () && relative != "." && *relative.begin () != "..";
-		auto label = safe ? relative.generic_string () : path.filename ().string ();
+		// The Windows narrow encoding need not be UTF-8.
+		const auto utf8 = (safe ? relative : path.filename ()).generic_u8string ();
+		std::string label (reinterpret_cast<const char *> (utf8.data ()), utf8.size ());
 		// Keep the leaf visible and preserve UTF-8 scalar boundaries.
 		// Only the absolute index and revision authorize an edit.
 		if (label.size () <= 2048) return label;
@@ -2078,37 +2080,52 @@ namespace torrents
 			}
 			TorrentCommandResult result { true, { }, 0 };
 			result.failed.reserve (selected.size ());
+			result.outcomes.reserve (selected.size ());
 			for (const auto & [id, torrent] : selected)
 			{
-				if (!torrent || m_Stopping || torrent->IsRemoved () || FindTorrentByID (id) != torrent
-					|| (torrent->IsValid () && (!m_AdminState.contains (torrent->GetInfoHash ())
-						|| !m_AdminState.at (torrent->GetInfoHash ()).loaded)))
+				const auto fail = [&result, id] (std::string_view reason)
 				{
 					result.failed.push_back (id);
+					result.outcomes.emplace_back (id, reason);
+				};
+				if (!torrent || torrent->IsRemoved () || FindTorrentByID (id) != torrent)
+				{
+					fail ("missing");
+					continue;
+				}
+				if (m_Stopping || (torrent->IsValid () && (!m_AdminState.contains (torrent->GetInfoHash ())
+					|| !m_AdminState.at (torrent->GetInfoHash ()).loaded)))
+				{
+					fail ("busy");
 					continue;
 				}
 				try
 				{
 					const bool stop = command.argument == "stop";
-					if (torrent->IsStopped () == stop) continue;
+					if (torrent->IsStopped () == stop)
+					{
+						result.outcomes.emplace_back (id, "unchanged");
+						continue;
+					}
 					if (stop) StopTorrent (torrent);
 					else
 					{
 						torrent->SetStopped (false);
 						if (torrent->IsStopped ())
 						{
-							result.failed.push_back (id);
+							fail ("blocked");
 							continue;
 						}
 						RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
 					}
 					SaveTorrentAdminState (torrent);
+					result.outcomes.emplace_back (id, "accepted");
 				}
 				catch (const std::exception &)
 				{
 					// Side effects may already have occurred. Never
 					// replay after reporting an uncertain outcome.
-					result.failed.push_back (id);
+					fail ("unknown");
 				}
 			}
 			return result;

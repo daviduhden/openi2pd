@@ -1090,8 +1090,9 @@ struct TorrentPageCursor
 
 	bool Move (bool forward)
 	{
-		if (!revision || !(forward ? next : offset)) return false;
-		offset = forward ? next : (offset > 16 ? offset - 16 : 0);
+		const auto target = i2p::tui::NextTorrentPage (forward, revision, offset, count, total, next);
+		if (!target) return false;
+		offset = *target;
 		next = 0;
 		count = 0;
 		return true;
@@ -1856,6 +1857,9 @@ private:
 	std::string m_TorrentFilter;
 	std::set<int> m_Marked;
 	std::string m_PendingBatch;
+	std::vector<std::pair<int, std::string>> m_BatchReport;
+	size_t m_ReportOffset = 0;
+	int m_SearchDirection = 0;
 	i2p::util::NetworkPlan m_ActivePlan, m_StoredPlan, m_DraftPlan;
 	size_t m_PlanIndex = 0;
 	bool m_Guide = false;
@@ -2701,7 +2705,12 @@ void App::ParseTorrents (const std::string & payload)
 	auto fields = ParseFieldMap (payload);
 	const auto previousRevision = m_ListPage.revision;
 	m_ListPage.Read (fields);
-	if (previousRevision != m_ListPage.revision) m_Marked.clear ();
+	if (previousRevision != m_ListPage.revision)
+	{
+		m_Marked.clear ();
+		m_PendingBatch.clear ();
+		if (previousRevision) m_SearchDirection = 0;
+	}
 	if (MapValue (fields, "page.stale") == "1")
 	{
 		LeaveTorrentDetails ();
@@ -2711,6 +2720,18 @@ void App::ParseTorrents (const std::string & payload)
 	m_Torrents = BuildTorrentRows (fields);
 	m_TorrentsLoaded = true;
 	RebuildTorrentView (preferred);
+
+	// Continue local search one page per refresh. Never send text
+	// to the daemon or act on a row from a previous page.
+	if (m_SearchDirection)
+	{
+		if (m_TorrentView.empty () && !m_TorrentFilter.empty () && m_ListPage.Move (m_SearchDirection > 0))
+		{
+			m_Torrents.clear ();
+			m_NextTorrentList = std::chrono::steady_clock::now () + 100ms;
+		}
+		else m_SearchDirection = 0;
+	}
 
 	if (m_TorrentDetails)
 	{
@@ -3361,14 +3382,20 @@ void App::SendTorrentCommand (std::string_view command)
 	if (!Request (command, payload)) return;
 	if (ParseCommandResult (payload) && command.starts_with ("TORRENT-BATCH "))
 	{
-		const auto failed = MapValue (ParseFieldMap (payload), "batch.failed");
-		for (auto it = m_Marked.begin (); it != m_Marked.end ();)
+		const auto fields = ParseFieldMap (payload);
+		m_ReportOffset = 0;
+		m_BatchReport = i2p::tui::ParseTorrentOutcomes (MapValue (fields, "batch.outcomes"),
+			ToU64 (MapValue (fields, "batch.revision")), m_ListPage.revision, m_Marked);
+		if (m_BatchReport.empty ())
 		{
-			if ((" " + failed + " ").find (" " + std::to_string (*it) + " ") == std::string::npos)
-				it = m_Marked.erase (it);
-			else ++it;
+			// Old or partial response. Retain every mark.
+			std::string ids;
+			for (const auto id : m_Marked) ids += std::to_string (id) + " ";
+			SetStatus (std::string (i2p::i18n::tr ("Unconfirmed IDs: ")) + ids, true);
 		}
-		if (!failed.empty ()) SetStatus (std::string (i2p::i18n::tr ("Unconfirmed IDs: ")) + failed, true);
+		for (const auto & [id, status] : m_BatchReport)
+			if (status == "accepted" || status == "unchanged") m_Marked.erase (id);
+		m_Dirty = true;
 	}
 	ScheduleTorrentRefresh (false);
 }
@@ -3388,6 +3415,8 @@ void App::ResetTorrentAuxState ()
 	m_ListPage = m_DetailPage = { };
 	m_Marked.clear ();
 	m_PendingBatch.clear ();
+	m_BatchReport.clear ();
+	m_SearchDirection = 0;
 	m_PendingFileRevision = 0;
 	// Session and DHT counters belong to one tunnel (and one daemon
 	// instance). Never keep showing the previous values while the new
@@ -3449,17 +3478,11 @@ void App::SetStatus (std::string message, bool error)
 
 void App::RebuildTorrentView (int preferredId)
 {
-	auto filter = ToLowerAscii (m_TorrentFilter);
 	m_TorrentView.clear ();
 	for (size_t i = 0; i < m_Torrents.size (); ++i)
 	{
 		const auto & torrent = m_Torrents[i];
-		if (!filter.empty ())
-		{
-			auto name = ToLowerAscii (torrent.name);
-			auto hash = ToLowerAscii (torrent.hash);
-			if (name.find (filter) == std::string::npos && hash.find (filter) == std::string::npos) continue;
-		}
+		if (!i2p::tui::TorrentMatchesFilter (m_TorrentFilter, torrent.name, torrent.hash)) continue;
 		m_TorrentView.push_back (i);
 	}
 
@@ -3799,8 +3822,16 @@ void App::CommitPrompt ()
 	{
 		m_Marked.clear ();
 		m_TorrentFilter = BoundUtf8 (Trim (input), 256);
-		int preferred = CurrentSelectedId ();
-		RebuildTorrentView (preferred);
+		m_SearchDirection = m_TorrentFilter.empty () ? 0 : 1;
+		if (m_SearchDirection)
+		{
+			m_ListPage.offset = m_ListPage.next = m_ListPage.count = 0;
+			m_Torrents.clear ();
+			m_TorrentsLoaded = false;
+			m_TorrentView.clear ();
+			m_NextTorrentList = std::chrono::steady_clock::now ();
+		}
+		else RebuildTorrentView (CurrentSelectedId ());
 		m_TorrentScroll = 0;
 		SetStatus (m_TorrentFilter.empty () ? std::string (i2p::i18n::tr ("filter cleared"))
 											: std::string (i2p::i18n::tr ("filter: ")) + m_TorrentFilter,
@@ -4787,6 +4818,11 @@ void App::RemoveSelected (bool files)
 void App::RemoveAllTorrents (bool files)
 {
 	if (!RequireTorrentTunnel ()) return;
+	if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+	{
+		SetStatus ("Clear the filter and selection before a session action", true);
+		return;
+	}
 	if (m_Torrents.empty ())
 	{
 		SetStatus ("no torrent to remove", true);
@@ -6032,6 +6068,26 @@ void App::DrawTorrents (int top, int height, int width)
 		return;
 	}
 
+	if (!m_BatchReport.empty ())
+	{
+		PutLine (top, std::string (i2p::i18n::tr ("Selection results | Up/Down | Enter to close")),
+			width, m_Theme.Attributes (ThemeRole::Primary));
+		int row = top + 1;
+		for (size_t i = m_ReportOffset; i < m_BatchReport.size () && row < top + height; ++i)
+		{
+			const auto & [id, status] = m_BatchReport[i];
+			const auto label = status == "accepted" ? i2p::i18n::tr ("Change accepted")
+				: status == "unchanged" ? i2p::i18n::tr ("Already in requested state")
+				: status == "missing" ? i2p::i18n::tr ("Transfer no longer present")
+				: status == "busy" ? i2p::i18n::tr ("Session not ready")
+				: status == "blocked" ? i2p::i18n::tr ("Could not resume transfer")
+				: i2p::i18n::tr ("Outcome unknown, check before retrying");
+			const auto role = status == "accepted" || status == "unchanged" ? ThemeRole::Primary : ThemeRole::Warning;
+			PutLine (row++, std::to_string (id) + "  " + std::string (label), width, m_Theme.Attributes (role));
+		}
+		return;
+	}
+
 	auto layout = ComputeTorrentLayout (width);
 	auto column
 		= [] (std::string_view text, int columns, bool right = false) { return FitUtf8 (text, columns, right); };
@@ -6053,7 +6109,7 @@ void App::DrawTorrents (int top, int height, int width)
 		PutLine (top + 1, "  " + std::string (i2p::i18n::tr ("loading torrent snapshot...")), width);
 		return;
 	}
-	if (m_Torrents.empty ())
+	if (m_Torrents.empty () && !m_SearchDirection)
 	{
 		PutLine (top + 1, "  " + std::string (i2p::i18n::tr ("no torrents in this tunnel")), width);
 		PutLine (top + 2, "  " + std::string (i2p::i18n::tr ("press a to add a magnet, A to add a .torrent by path")),
@@ -6062,7 +6118,9 @@ void App::DrawTorrents (int top, int height, int width)
 	}
 	if (m_TorrentView.empty ())
 	{
-		PutLine (top + 1, "  " + std::string (i2p::i18n::tr ("no torrent matches the current filter")), width);
+		const auto message = m_SearchDirection ? i2p::i18n::tr ("Searching pages, c clears the filter")
+			: i2p::i18n::tr ("no torrent matches the current filter");
+		PutLine (top + 1, "  " + std::string (message), width);
 		PutLine (top + 2, "  " + std::string (i2p::i18n::tr ("press / to change the filter or c to clear it")), width);
 		return;
 	}
@@ -6659,6 +6717,14 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Torrents)
 	{
+		if (!m_BatchReport.empty ())
+		{
+			if (key == terminal::KEY_UP && m_ReportOffset) --m_ReportOffset;
+			if (key == terminal::KEY_DOWN && m_ReportOffset + 1 < m_BatchReport.size ()) ++m_ReportOffset;
+			if (key == 27 || key == terminal::KEY_ENTER || key == '\r' || key == '\n') m_BatchReport.clear ();
+			m_Dirty = true;
+			return;
+		}
 		if (key == 'w' || key == 'W')
 		{
 			const auto & session = m_TorrentSession;
@@ -6969,6 +7035,7 @@ void App::HandleKey (int key)
 			case 'c':
 			case 'C':
 				m_Marked.clear ();
+				m_SearchDirection = 0;
 				m_TorrentFilter.clear ();
 				RebuildTorrentView (CurrentSelectedId ());
 				m_TorrentScroll = 0;
@@ -6980,6 +7047,10 @@ void App::HandleKey (int key)
 			case '.':
 				if (m_ListPage.Move (key == '.'))
 				{
+					m_SearchDirection = m_TorrentFilter.empty () ? 0 : (key == '.' ? 1 : -1);
+					m_Torrents.clear ();
+					m_TorrentsLoaded = false;
+					m_TorrentView.clear ();
 					m_TorrentSelection = m_TorrentScroll = 0;
 					m_NextTorrentList = std::chrono::steady_clock::now ();
 				}
@@ -7090,7 +7161,9 @@ void App::HandleKey (int key)
 					SendTorrentCommand ("TORRENT-STOP-ALL " + std::to_string (m_TorrentTunnel));
 				return;
 			case 18: // Ctrl-R
-				if (RequireTorrentTunnel ())
+				if (!m_TorrentFilter.empty () || !m_Marked.empty ())
+					SetStatus ("Clear the filter and selection before a session action", true);
+				else if (RequireTorrentTunnel ())
 					SendTorrentCommand ("TORRENT-REANNOUNCE-ALL " + std::to_string (m_TorrentTunnel));
 				return;
 			default: break;

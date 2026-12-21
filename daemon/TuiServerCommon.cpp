@@ -1230,6 +1230,18 @@ namespace tui
 			AppendField (payload, "message", result.message);
 			AppendField (payload, "id", result.id);
 			if (result.stalePage) AppendField (payload, "page.stale", true);
+			if (!result.outcomes.empty ())
+			{
+				std::string outcomes;
+				for (const auto & [id, status] : result.outcomes)
+				{
+					if (!outcomes.empty ()) outcomes.push_back (' ');
+					outcomes += std::to_string (id) + ":";
+					outcomes += status;
+				}
+				AppendField (payload, "batch.revision", command.listRevision);
+				AppendField (payload, "batch.outcomes", outcomes);
+			}
 			if (!result.failed.empty ())
 			{
 				std::string ids;

@@ -100,6 +100,13 @@ the console.
 
 ## Known issues and decisions
 
+Torrent search advances one page per refresh. Never act on the old
+page after moving its cursor. Keep the term local and check empty-page
+continuations in both directions. Correlate the full sorted ID set
+and list revision before dropping successful marks. Exercise malformed,
+duplicate and incomplete reports and prevent session-wide operations
+while marks or a filter remain.
+
 Keep the `Dashboard.h` ID table aligned with Status rendering and the
 editor legend. Check both `TuiClient` parsers, `test-tui-terminal`, a narrow
 window and the transition from graph to scrolled text. Alert rendering

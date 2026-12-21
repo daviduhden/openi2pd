@@ -34,12 +34,26 @@ the model is:
 | `d` | remove torrent |
 | `D` | remove torrent and local data (explicit confirmation) |
 | `x` / `z` | start all / stop all |
-| `/` | search/filter by name or info hash |
+| `/` | search by name or info hash from the first page |
+| `,` / `.` | previous / next page, skipping pages without matches |
+| `m` / `M` | toggle the selected row / clear all marks |
+| `+` / `-` | confirm start / stop for up to 16 marked transfers |
 | `s` / `S` | cycle sort column / reverse direction |
 | `Esc` | close details/dialog |
 | `q` | quit TUI (router keeps running) |
 
 ## Torrent table
+
+Search matches ASCII letters without regard to case. Other UTF-8 bytes
+match exactly. The client requests one page per refresh and keeps the
+term local. Press `c` to clear the filter and selection. Changing the list
+revision also invalidates the selection. Whole-session start, stop,
+reannounce and removal are unavailable while filtering or marking rows.
+
+A selected start or stop displays a result for each ID. Scroll with
+Up and Down, then press Enter to close. Unconfirmed IDs stay marked
+until you clear them or the selection becomes stale. Check the current
+state before retrying an uncertain change.
 
 The table shows name, state, total size, progress, downloaded/uploaded,
 download/upload rate, peers (seeders/leechers), ratio/ETA and the relevant

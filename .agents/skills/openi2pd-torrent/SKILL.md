@@ -680,6 +680,10 @@ A typed null completion and an allocation exception are separate paths.
   a batch. Keep the 16-ID limit independent of page size, reject duplicate
   numeric IDs and test stale selections spanning multiple pages. Report
   uncertain outcomes per ID and never replay after a partial failure.
+  Keep batch.failed for existing clients. Reserve both result vectors
+  before the first change, correlate batch.outcomes with batch.revision
+  and exercise highest-ID reuse with equal list sizes. A stale selection
+  must leave both the replacement and every unchanged owner untouched.
   Re-read IsStopped after a resume because missing peer identity blocks
   the transition even with valid metadata.
 - Comments stay disabled by default and private torrents never exchange them.

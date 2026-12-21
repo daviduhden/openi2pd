@@ -350,6 +350,13 @@ struct TorrentAdmissionTestAccess
 
 	static void Pages (TorrentsTunnel & tunnel)
 	{
+		// Start the retained suffix inside a multibyte scalar.
+		auto displayPath = tunnel.GetTorrentsDir ();
+		const std::u8string segment (u8"\u4e2d\u6587\u4e2d\u6587");
+		for (unsigned i = 0; i < 180; ++i) displayPath /= segment;
+		const auto label = tunnel.GetDisplayFilePath (displayPath / "leaf1");
+		assert (label.size () == 2046 && label.starts_with ("...") && label.ends_with ("/leaf1"));
+		assert ((static_cast<unsigned char> (label[3]) & 0xc0) != 0x80);
 		for (unsigned i = 1; i <= 201; ++i)
 			assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (i))).second);
 		auto first = tunnel.BuildControlSnapshot ({ PageSection::List, 0, 0, 16 });
@@ -370,6 +377,13 @@ struct TorrentAdmissionTestAccess
 		}
 		auto result = tunnel.ExecuteControlCommandOnService (batch);
 		assert (result.success && result.failed.size () == 1 && result.failed.front () == 202);
+		assert (result.outcomes.size () == 3 && result.outcomes[0].first == 1
+			&& result.outcomes[0].second == "accepted" && result.outcomes[1].first == 201
+			&& result.outcomes[1].second == "accepted" && result.outcomes[2].first == 202
+			&& result.outcomes[2].second == "missing");
+		result = tunnel.ExecuteControlCommandOnService (batch);
+		assert (result.outcomes.size () == 3 && result.outcomes[0].second == "unchanged"
+			&& result.outcomes[1].second == "unchanged" && result.outcomes[2].second == "missing");
 		assert (tunnel.FindTorrentByID (1)->IsStopped () && tunnel.FindTorrentByID (201)->IsStopped ());
 		assert (!tunnel.FindTorrentByID (2)->IsStopped ());
 		batch.argument = "start";
@@ -379,6 +393,8 @@ struct TorrentAdmissionTestAccess
 		TorrentPeerIDTestAccess::Fail (*tunnel.FindTorrentByID (201));
 		result = tunnel.ExecuteControlCommandOnService (batch);
 		assert (result.success && result.failed.size () == 1 && result.failed.front () == 201);
+		assert (result.outcomes.size () == 2 && result.outcomes[0].second == "accepted"
+			&& result.outcomes[1].second == "blocked");
 		assert (!tunnel.FindTorrentByID (1)->IsStopped () && tunnel.FindTorrentByID (201)->IsStopped ());
 		tunnel.FindTorrentByID (1)->SetStopped (true);
 		tunnel.m_StartupRecoveryPending.store (recovery);
@@ -388,6 +404,21 @@ struct TorrentAdmissionTestAccess
 		assert (tunnel.FindTorrentByID (1)->IsStopped ());
 		page = tunnel.BuildControlSnapshot (last);
 		assert (page && page->page.stale && !page->page.offset && page->page.total == 202);
+		// Reuse the highest ID with a different owner. Only the
+		// insertion advances the revision in this disk-free fixture.
+		const auto previous = tunnel.FindTorrentByID (202);
+		assert (previous);
+		batch.listRevision = page->page.revision;
+		batch.selected = { 1, 202 };
+		tunnel.m_TorrentsByID.erase (202);
+		tunnel.m_Torrents.erase (previous->GetInfoHash ());
+		tunnel.ReleaseTorrentTrackers (previous->GetInfoHash ());
+		const auto replacement = std::make_shared<Torrent> (Hash (203));
+		assert (tunnel.InsertTorrent (replacement).second && tunnel.FindTorrentByID (202) == replacement);
+		replacement->SetStopped (true);
+		result = tunnel.ExecuteControlCommandOnService (batch);
+		assert (!result.success && result.stalePage && result.outcomes.empty ());
+		assert (replacement->IsStopped () && tunnel.FindTorrentByID (1)->IsStopped ());
 		tunnel.m_TorrentsByID.clear ();
 		tunnel.m_Torrents.clear ();
 

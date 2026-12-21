@@ -256,10 +256,17 @@ cannot send to a supplemental tracker before valid public metadata arrives.
 Use `TORRENT-BATCH` with 1 to 16 distinct IDs across pages of one list
 revision. A stale selection rejects the entire request. An accepted
 request reports any unconfirmed IDs in `batch.failed` separated by spaces.
-One item may have changed state before its error. Refresh before deciding
-whether to retry. Acceptance does not confirm durable writes.
+It also echoes `batch.revision` and returns `batch.outcomes` as one
+space-separated `id:status` per selected ID in ascending order. The
+closed statuses are `accepted`, `unchanged`, `missing`, `busy`, `blocked`
+(resume refused) and `unknown` (an exception after admission). Only the
+first two confirm the requested state. Correlate every ID and the
+revision before clearing marks. An older daemon may omit the detailed
+report. Refresh before deciding whether to retry because a change
+may have taken effect before an error. Acceptance does not confirm
+durable writes.
 
-Filter and sort the current page locally. Mark transfers explicitly with
+Filtering and sorting run locally. Mark transfers explicitly with
 TUI `m` (clear with `M`) or Android checkboxes, then confirm the count
 with `+` or `-` or the Start selected and Stop selected buttons. Changing
 the filter or list revision clears marks. Search terms are never sent

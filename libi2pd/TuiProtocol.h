@@ -25,6 +25,7 @@
 #include "SupervisedRestart.h"
 #include <limits>
 #include <optional>
+#include <set>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -541,6 +542,57 @@ namespace tui
 			if (value.empty () || value.size () > maximum) return false;
 			return std::all_of (value.begin (), value.end (), [] (unsigned char ch) { return ch > 32 && ch != 127; });
 		}
+	}
+
+	/// Match display data locally. Never encode a search in a request.
+	/// ASCII folds for both fields. UTF-8 bytes otherwise match exactly.
+	inline bool TorrentMatchesFilter (std::string_view filter, std::string_view name, std::string_view hash)
+	{
+		auto fold = [] (char ch) { return ch >= 'A' && ch <= 'Z' ? ch - 'A' + 'a' : ch; };
+		auto matches = [&] (std::string_view field)
+		{
+			return std::search (field.begin (), field.end (), filter.begin (), filter.end (),
+				[&] (char a, char b) { return fold (a) == fold (b); }) != field.end ();
+		};
+		return filter.empty () || matches (name) || matches (hash);
+	}
+
+	/// Bound a page walk to the current revision and reject
+	/// non-progressing or inconsistent continuation offsets.
+	inline std::optional<uint64_t> NextTorrentPage (bool forward, uint64_t revision, uint64_t offset,
+		uint64_t count, uint64_t total, uint64_t next)
+	{
+		if (!revision || !count || count > 16 || offset >= total || count > total - offset) return {};
+		if (!forward)
+		{
+			if (!offset) return {};
+			return offset > 16 ? offset - 16 : 0;
+		}
+		if (next != offset + count || next >= total) return {};
+		return next;
+	}
+
+	/// Reject partial, stale or foreign results before changing marks.
+	/// Return owned tokens in ascending ID order or an empty vector
+	/// when the result cannot be correlated with the full selection.
+	inline std::vector<std::pair<int, std::string>> ParseTorrentOutcomes (
+		std::string_view input, uint64_t revision, uint64_t expectedRevision, const std::set<int> & selected)
+	{
+		if (!revision || revision != expectedRevision || selected.empty () || selected.size () > 16) return {};
+		std::vector<std::pair<int, std::string>> result;
+		for (const int id : selected)
+		{
+			const auto item = detail::NextToken (input);
+			const auto colon = item.find (':');
+			if (id <= 0 || colon == std::string_view::npos || item.substr (0, colon) != std::to_string (id))
+				return {};
+			const auto status = item.substr (colon + 1);
+			if (status != "accepted" && status != "unchanged" && status != "missing"
+				&& status != "busy" && status != "blocked" && status != "unknown") return {};
+			result.emplace_back (id, status);
+		}
+		if (!input.empty ()) return {};
+		return result;
 	}
 
 	/*

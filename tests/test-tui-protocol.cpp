@@ -79,12 +79,33 @@ static void TestRequests ()
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 remove 0"));
 	for (auto bad : { "0 reset", "98 reset 1", "98 remove 16", "98 add http://test.i2p/announce?a=b" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-CATALOG 2 ") + bad));
+	assert (TorrentMatchesFilter ("", "", ""));
+	assert (TorrentMatchesFilter ("eX", "Example", ""));
+	assert (TorrentMatchesFilter ("1F", "", "a1fc"));
+	assert (TorrentMatchesFilter ("中文", "a中文b", ""));
+	assert (!TorrentMatchesFilter ("other", "Example", "a1fc"));
+	assert (NextTorrentPage (true, 123, 0, 16, 33, 16) == 16);
+	assert (NextTorrentPage (true, 123, 16, 16, 33, 32) == 32);
+	assert (!NextTorrentPage (true, 123, 32, 1, 33, 0));
+	assert (NextTorrentPage (false, 123, 16, 16, 33, 32) == 0);
+	assert (!NextTorrentPage (true, 123, 16, 16, 33, 16));
+	assert (!NextTorrentPage (true, 123, 0, 16, 33, 17));
+	assert (!NextTorrentPage (true, 0, 0, 16, 33, 16));
 	auto batch = ParseRequest ("I2PDTUI/1 TORRENT-BATCH 0 123 start 1 17");
 	assert (batch && batch->type == RequestType::TorrentBatch && batch->pageRevision == 123
 		&& batch->selected.size () == 2 && batch->selected.back () == 17);
 	for (auto bad : { "0 start 1", "3 stop", "4 remove 1", "4 stop 0", "4 stop 3 03",
 			 "4 stop 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-BATCH 0 ") + bad));
+	const auto outcomes = ParseTorrentOutcomes ("1:accepted 17:busy", 123, 123, { 1, 17 });
+	assert (outcomes.size () == 2 && outcomes[0].first == 1 && outcomes[0].second == "accepted"
+		&& outcomes[1].first == 17 && outcomes[1].second == "busy");
+	assert (ParseTorrentOutcomes ("1:unknown 17:missing", 123, 123, { 1, 17 }).size () == 2);
+	assert (ParseTorrentOutcomes ("1:unchanged 17:blocked", 123, 123, { 1, 17 }).size () == 2);
+	assert (ParseTorrentOutcomes ("1:accepted 17:busy", 124, 123, { 1, 17 }).empty ());
+	for (auto bad : { "", "1:accepted", "1:accepted 1:accepted", "1:busy 17:busy 18:unknown",
+			 "1:unknown 17:other", "1:busy 18:blocked", "17:accepted 1:busy", "01:accepted 17:busy" })
+		assert (ParseTorrentOutcomes (bad, 123, 123, { 1, 17 }).empty ());
 	auto vote = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 rating 12 0");
 	assert (vote && vote->pageRevision == 841 && vote->argument == "rating 12 0");
 	for (auto bad : { "0 1", "3 6", "5 -1", "2 4 5", "1", "9223372036854775807 1" })

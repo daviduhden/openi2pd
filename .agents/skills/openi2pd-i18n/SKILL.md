@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+For torrent batch reports, map each validated outcome token to its
+own translated message. Keep the numeric ID separate. Distinguish an
+unchanged state from a blocked resume or an uncertain change, even
+in narrow terminal layouts.
+
 Keep sequence and history action tokens internal. Translate history
 consent, clearing and revocation as distinct actions and preserve the
 affirmative keys in localized confirmation prompts.
