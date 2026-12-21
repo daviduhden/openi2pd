@@ -552,7 +552,7 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         if (id == R.id.action_torrents) {
-            openDetail(new TorrentsFragment(), TAG_TORRENTS, R.string.torrent_title);
+            openTransfers();
             return true;
         }
         if (id == R.id.action_address_book) {
@@ -590,6 +590,12 @@ public class MainActivity extends AppCompatActivity {
             return true;
         }
         return super.onOptionsItemSelected(item);
+    }
+
+    /** Navigate without passing a service ticket to the torrent engine. */
+    void openTransfers() {
+        if (!getSupportFragmentManager().isStateSaved())
+            openDetail(new TorrentsFragment(), TAG_TORRENTS, R.string.torrent_title);
     }
 
     /*

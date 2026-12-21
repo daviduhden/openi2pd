@@ -30,6 +30,20 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void pagedTicketsRejectPartialOrTransferAuthority() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String ticket = "0123456789abcdef0123456789abcdef";
+        String row = "tunnel.service=app|udpclient|1|127.0.0.1:8080||" + ticket + "|1\n";
+        String raw = "offset=16\ntotal=17\n" + row;
+        assertTrue(RuntimeAdminPolicy.inventory(raw, 16).services().get(0).controllable());
+        assertTrue(RuntimeAdminPolicy.inventory(raw, 0) == null);
+        assertTrue(RuntimeAdminPolicy.inventory(raw.replace("17", "18"), 16) == null);
+        assertTrue(RuntimeAdminPolicy.inventory(raw.replace("udpclient", "torrents"), 16) == null);
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"start", ticket}));
+        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"start", "app"}) == null);
+    }
+
+    @Test
     public void profileCreationAndRetirementUseDifferentAuthority() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String create = "v1|new|0|test|client|8080|80|example.i2p|0|0";

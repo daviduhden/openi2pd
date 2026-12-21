@@ -27,8 +27,6 @@ import androidx.annotation.Nullable;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
-import java.util.List;
-
 import com.google.android.material.button.MaterialButton;
 import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
@@ -59,6 +57,7 @@ public final class RuntimeAdminFragment extends Fragment {
     private TextView reseedStatus;
     private LinearLayout rows;
     private boolean busy;
+    private int serviceOffset, pageGeneration;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
     /*
      * View generation. Command and read callbacks run after their JNI
@@ -221,12 +220,7 @@ public final class RuntimeAdminFragment extends Fragment {
             return;
         }
         int expected = generation;
-        model.readTunnelServices(response -> {
-            if (expected != generation || rows == null || status == null || !isAdded()) {
-                return;
-            }
-            renderTunnels(response);
-        });
+        readPage(serviceOffset);
         model.readReseedStatus(response -> {
             if (expected != generation || reseedStatus == null || !isAdded()) {
                 return;
@@ -235,11 +229,35 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
-    private void renderTunnels(String response) {
-        rows.removeAllViews();
-        List<RuntimeAdminPolicy.TunnelService> services =
-                RuntimeAdminPolicy.parseTunnelServices(response);
-        for (RuntimeAdminPolicy.TunnelService service : services) {
+    private void readPage(int offset) {
+        int expected = generation;
+        int request = ++pageGeneration;
+        model.tunnelAdmin("list", Integer.toString(offset), 0, response -> {
+            if (request != pageGeneration || expected != generation || rows == null
+                    || status == null || !isAdded()) return;
+            rows.removeAllViews();
+            var page = RuntimeAdminPolicy.inventory(response, offset);
+            if (page == null) {
+                status.setText(R.string.tunnel_reload_unavailable);
+                return;
+            }
+            if (offset > 0 && offset >= page.total()) {
+                readPage(0);
+                return;
+            }
+            serviceOffset = offset;
+            renderTunnels(page);
+        });
+    }
+
+    private void renderTunnels(RuntimeAdminPolicy.Inventory page) {
+        if (serviceOffset > 0) {
+            var previous = UiFactory.button(requireContext());
+            previous.setText(R.string.torrent_previous_page);
+            previous.setOnClickListener(v -> readPage(serviceOffset - 16));
+            rows.addView(previous);
+        }
+        for (var service : page.services()) {
             LinearLayout row = new LinearLayout(requireContext());
             row.setOrientation(LinearLayout.VERTICAL);
             TextView label = new TextView(requireContext());
@@ -247,27 +265,45 @@ public final class RuntimeAdminFragment extends Fragment {
                     getString(R.string.runtime_admin_tunnel_row, service.name(), service.kind(),
                             getString(service.running() ? R.string.runtime_admin_state_running
                                                         : R.string.runtime_admin_state_stopped)));
+            if (!service.local().isEmpty()) label.append("\n" + service.local());
+            if (!service.address().isEmpty()) label.append("\n" + service.address() + ".b32.i2p");
             row.addView(label);
+            if (service.kind().equals("torrents")) {
+                var open = UiFactory.button(requireContext());
+                open.setText(R.string.torrent_title);
+                open.setOnClickListener(v -> {
+                    if (getActivity() instanceof MainActivity main) main.openTransfers();
+                });
+                row.addView(open);
+                rows.addView(row);
+                continue;
+            }
             LinearLayout actions = new LinearLayout(requireContext());
             actions.setOrientation(LinearLayout.HORIZONTAL);
             MaterialButton start = UiFactory.button(requireContext());
             start.setText(R.string.runtime_admin_tunnel_start);
             start.setContentDescription(
                     getString(R.string.runtime_admin_tunnel_start_named, service.name()));
-            start.setEnabled(!service.running());
-            start.setOnClickListener(ignored -> confirmTunnel(service.name(), true));
+            start.setEnabled(service.controllable() && !service.running());
+            start.setOnClickListener(ignored -> confirmTunnel(service, true));
             actions.addView(start);
             MaterialButton stop = UiFactory.button(requireContext());
             stop.setText(R.string.runtime_admin_tunnel_stop);
             stop.setContentDescription(
                     getString(R.string.runtime_admin_tunnel_stop_named, service.name()));
-            stop.setEnabled(service.running());
-            stop.setOnClickListener(ignored -> confirmTunnel(service.name(), false));
+            stop.setEnabled(service.controllable() && service.running());
+            stop.setOnClickListener(ignored -> confirmTunnel(service, false));
             actions.addView(stop);
             row.addView(actions);
             rows.addView(row);
         }
-        if (services.isEmpty()) {
+        if (serviceOffset + 16 < page.total()) {
+            var next = UiFactory.button(requireContext());
+            next.setText(R.string.torrent_next_page);
+            next.setOnClickListener(v -> readPage(serviceOffset + 16));
+            rows.addView(next);
+        }
+        if (page.services().isEmpty()) {
             TextView empty = new TextView(requireContext());
             empty.setText(R.string.runtime_admin_tunnels_empty);
             rows.addView(empty);
@@ -490,9 +526,10 @@ public final class RuntimeAdminFragment extends Fragment {
         };
     }
 
-    private void confirmTunnel(String name, boolean start) {
+    private void confirmTunnel(RuntimeAdminPolicy.Entry service, boolean start) {
+        String name = service.name();
         var dialogToken = dialogs.token();
-        if (!maySubmitDialog(dialogToken) || !RuntimeAdminPolicy.isValidTunnelName(name)) {
+        if (!maySubmitDialog(dialogToken) || !service.controllable()) {
             return;
         }
         int message = start ? R.string.runtime_admin_tunnel_start_confirm
@@ -508,7 +545,7 @@ public final class RuntimeAdminFragment extends Fragment {
                                         return;
                                     busy = true;
                                     int expected = generation;
-                                    model.tunnelCommand(name, start, outcome -> {
+                                    model.tunnelAdmin(start ? "start" : "stop", service.ticket(), 0, outcome -> {
                                         if (expected != generation || status == null
                                                 || !isAdded()) {
                                             return;
@@ -528,6 +565,7 @@ public final class RuntimeAdminFragment extends Fragment {
             case "already-running" -> R.string.runtime_admin_tunnel_running;
             case "already-stopped" -> R.string.runtime_admin_tunnel_already_stopped;
             case "unknown" -> R.string.runtime_admin_tunnel_unknown;
+            case "accepted" -> R.string.runtime_admin_control_queued;
             case "unavailable" -> R.string.value_unknown;
             default -> R.string.runtime_admin_tunnel_failed;
         };

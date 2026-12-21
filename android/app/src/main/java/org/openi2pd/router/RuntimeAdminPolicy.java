@@ -287,6 +287,36 @@ final class RuntimeAdminPolicy {
         return services;
     }
 
+    record Entry(String name, String kind, boolean running, String local,
+            String address, String ticket, boolean controllable) {}
+    record Inventory(int total, List<Entry> services) {}
+
+    /** A truncated page never authorizes a partial selection. */
+    static Inventory inventory(String raw, int offset) {
+        if (raw == null || raw.length() > 8192 || !raw.endsWith("\n")) return null;
+        String[] data = raw.split("\n", -1);
+        if (data.length < 3 || !data[0].equals("offset=" + offset)
+                || !data[1].matches("total=[0-9]{1,5}")) return null;
+        int total = Integer.parseInt(data[1].substring(6));
+        if (total > 65536 || offset < 0 || offset > 65535
+                || data.length != 3 + Math.max(0, Math.min(16, total - offset))) return null;
+        List<Entry> rows = new ArrayList<>();
+        var tickets = new java.util.HashSet<String>();
+        for (int i = 2; i < data.length - 1; ++i) {
+            if (!data[i].startsWith("tunnel.service=")) return null;
+            String[] f = data[i].substring(15).replace("\\\\", "\\").split("\\|", -1);
+            if (f.length != 7 || f[0].isEmpty() || f[0].length() > MAX_TUNNEL_NAME
+                    || data[i].matches("(?s).*[\\p{Cc}\\p{Cf}].*")
+                    || !f[1].matches("[a-z]{1,24}") || !f[2].matches("[01]")
+                    || f[3].length() > 128 || (!f[4].isEmpty() && !f[4].matches("[a-z2-7]{52}"))
+                    || !f[5].matches("[0-9a-f]{32}") || !tickets.add(f[5])
+                    || !f[6].matches("[01]") || (f[1].equals("torrents") && f[6].equals("1")))
+                return null;
+            rows.add(new Entry(f[0], f[1], f[2].equals("1"), f[3], f[4], f[5], f[6].equals("1")));
+        }
+        return new Inventory(total, Collections.unmodifiableList(rows));
+    }
+
     record Change(String token, String name) {}
     record ReloadPage(int ticket, boolean preview, int offset, int total, List<Change> rows) {}
 

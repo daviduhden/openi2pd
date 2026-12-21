@@ -187,6 +187,11 @@ Pin exact action and ticket grammar and confirm from the captured row.
 Torrents only navigate to transfer controls. Client targets are absent
 from the paged inventory, including configuration-supplied values.
 
+Android inventory reads require both view and page authority before
+updating rows. Keep UI navigation independent from the ticket action.
+A late read must never authorize transferring a displayed name to an
+operation on an unseen replacement, even across a Binder reconnect.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only
