@@ -25,6 +25,7 @@
 #include <functional>
 #include <span>
 #include <mutex>
+#include <thread>
 #include <memory>
 #include <algorithm>
 #include <string>
@@ -146,6 +147,8 @@ namespace client
 		size_t subscribers = 0;
 		std::string ticket;
 		bool controllable = false;
+		/// Expiry only, computed from the listed service's signer.
+		std::string offline = "online";
 	};
 
 	// Stable administrative service name: the configured `name=` value
@@ -333,6 +336,14 @@ namespace client
 		/// Inspect an existing server instance without probing it.
 		/// Stale tickets return an empty result.
 		std::string BackendTLSStatus (std::string_view ticket);
+		/// Return online (no delegation), valid, soon (30 days),
+		/// urgent (11 minutes) or expired for a current ticket.
+		/// A requested refresh is coalesced and never waits for I/O.
+		/// The result describes the current signer before refresh.
+		/// Empty rejects stale tickets and unavailable refreshes.
+		std::string OfflineStatus (std::string_view ticket, bool refresh = false);
+		/// Compare UTC seconds without unsigned deadline wraparound.
+		static std::string_view OfflineState (uint32_t expiry, uint64_t now) noexcept;
 		/// Serialize a reviewed action with reload and consume the
 		/// ticket on admission. False also covers stale tickets.
 		bool SetTunnelState (std::string_view ticket, bool start);
@@ -464,7 +475,13 @@ namespace client
 		int32_t m_NextPreview = 0;
 		// SIGHUP and direct JNI calls can overlap the admin queue.
 		// Always take lifecycle before registry and report locks.
-		std::mutex m_TunnelLifecycle;
+		struct OfflineRegistry;
+		std::shared_ptr<OfflineRegistry> m_Offline;
+		std::mutex & m_TunnelLifecycle;
+		std::jthread m_OfflineReader;
+		void StopOfflineReader ();
+		template <typename Service>
+		void WatchOffline (const std::string & name, const std::string & leaf, const std::shared_ptr<Service> & service);
 		mutable std::mutex m_ReportMutex;
 		TunnelReloadReport m_Report;
 		bool m_Reloading = false;

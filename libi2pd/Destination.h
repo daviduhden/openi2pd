@@ -315,7 +315,9 @@ namespace client
 		bool HandleCloveI2NPMessage (I2NPMessageType typeID, const uint8_t * payload, size_t len, uint32_t msgID,
 			i2p::garlic::ECIESX25519AEADRatchetSession * from) override;
 
-		void SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet);
+		/// Publish the record and its signing deadline together.
+		/// UTC seconds, zero for records without a local deadline.
+		void SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet, uint32_t signedUntil = 0);
 		int GetLeaseSetType () const { return m_LeaseSetType; };
 		void SetLeaseSetType (int leaseSetType) { m_LeaseSetType = leaseSetType; };
 		int GetAuthType () const { return m_AuthType; };
@@ -328,6 +330,7 @@ namespace client
 		void UpdateLeaseSet ();
 
 	private:
+		friend class ClientDestination;
 		std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt () const;
 		// Run identity fences posts from tunnel threads. Each wait
 		// has a separate identity, even within the same run.
@@ -383,6 +386,7 @@ namespace client
 		std::shared_ptr<i2p::tunnel::TunnelPool> m_Pool;
 		mutable std::mutex m_LeaseSetMutex;
 		std::shared_ptr<const i2p::data::LocalLeaseSet> m_LeaseSet;
+		uint32_t m_SignedUntil = 0; // same mutex as the signed record
 		std::atomic<bool> m_IsPublic;
 		// Producers only snapshot these identities. The publication
 		// lock serializes timer changes, handoff and Stop. Never hold
@@ -457,7 +461,10 @@ namespace client
 		void Stop () override;
 		void StopInternal (); // called by Stop() on the executor or when the service is stopped
 
-		const i2p::data::PrivateKeys & GetPrivateKeys () const { return m_Keys; };
+		/// Pin one generation across sizing, framing and signing.
+		std::shared_ptr<const i2p::data::PrivateKeys> GetPrivateKeysSnapshot () const { return m_Keys.Load (); }
+		/// Export an independent copy for callers requiring a key value.
+		i2p::data::PrivateKeys GetPrivateKeys () const { return *GetPrivateKeysSnapshot (); }
 		/// Shared tunnel consumers must agree on the published records
 		/// before adopting this destination. Immutable after construction.
 		bool MatchesServiceRecords (const i2p::util::Mapping & params) const
@@ -465,7 +472,9 @@ namespace client
 			return m_ServiceRecords == i2p::data::LeaseSetServiceRecords (&params);
 		}
 		void SetPrivateKeys (const i2p::data::PrivateKeys & keys);
-		void UpdateOfflineSignature (const i2p::data::PrivateKeys & keys);
+		/// Install only a verified, newer delegation for this run.
+		/// Failure leaves the previous snapshot unchanged.
+		bool UpdateOfflineSignature (const i2p::data::PrivateKeys & keys);
 
 		/// Sharing immediately restores full demand. The leaf mutex
 		/// serializes a second service with any idle transition.
@@ -569,7 +578,7 @@ namespace client
 		// implements LocalDestination
 		bool Decrypt (
 			const uint8_t * encrypted, uint8_t * data, i2p::data::CryptoKeyType preferredCrypto) const override;
-		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Keys.GetPublic (); };
+		std::shared_ptr<const i2p::data::IdentityEx> GetIdentity () const override { return m_Keys.Load ()->GetPublic (); }
 		bool SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const override;
 		const uint8_t * GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const override;
 
@@ -596,7 +605,7 @@ namespace client
 		std::shared_ptr<i2p::stream::Stream> CreateStreamSync (const Dest & dest, uint16_t port);
 
 	private:
-		i2p::data::PrivateKeys m_Keys;
+		i2p::util::AtomicSharedPtr<const i2p::data::PrivateKeys> m_Keys;
 		const i2p::data::LeaseSetServiceRecords m_ServiceRecords;
 		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>>
 			m_EncryptionKeys; // last is most preferable

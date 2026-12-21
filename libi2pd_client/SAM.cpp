@@ -1165,7 +1165,7 @@ namespace client
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
 		if (session)
 		{
-			std::string priv = session->GetLocalDestination ()->GetPrivateKeys ().ToBase64 ();
+			std::string priv = session->GetLocalDestination ()->GetPrivateKeysSnapshot ()->ToBase64 ();
 			const int formatted
 				= std::snprintf (m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_SESSION_CREATE_REPLY_OK, priv.c_str ());
 			const size_t l2
@@ -2813,9 +2813,11 @@ namespace client
 			return std::min (SAM_RAW_SEND_MAX_SIZE, i2p::datagram::MAX_DATAGRAM_SIZE);
 		if (Type != SAMSessionType::eSAMSessionTypeDatagram) return 0;
 		const auto local = GetLocalDestination ();
-		if (!local || !local->GetIdentity ()) return 0;
+		if (!local) return 0;
+		const auto signing = local->GetPrivateKeysSnapshot ();
+		if (!signing->GetPublic ()) return 0;
 		const auto limit = i2p::datagram::DatagramPayloadLimit (
-			DatagramVersion, local->GetPrivateKeys (), local->GetIdentity ()->GetFullLen ());
+			DatagramVersion, *signing, signing->GetPublic ()->GetFullLen ());
 		return std::min (SAM_DATAGRAM_SEND_MAX_SIZE, limit.value_or (0));
 	}
 

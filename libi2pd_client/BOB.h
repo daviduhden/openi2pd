@@ -294,7 +294,11 @@ namespace client
 		uint16_t GetOutPort () const { return m_OutPort; }
 		bool GetQuiet () const { return m_Quiet; }
 		bool IsRunning () const { return m_IsRunning; }
-		const i2p::data::PrivateKeys & GetKeys () const { return m_LocalDestination->GetPrivateKeys (); };
+		/// Pin the signer through the session's key copy.
+		std::shared_ptr<const i2p::data::PrivateKeys> GetKeys () const
+		{
+			return m_LocalDestination->GetPrivateKeysSnapshot ();
+		}
 		std::shared_ptr<ClientDestination> GetLocalDestination () const { return m_LocalDestination; };
 
 	private:

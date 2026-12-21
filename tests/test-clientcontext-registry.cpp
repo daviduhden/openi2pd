@@ -14,6 +14,10 @@
 #include <barrier>
 #include <cassert>
 #include <chrono>
+#include <future>
+#include <span>
+#include <string>
+#include <openssl/crypto.h>
 #include <memory>
 #include <thread>
 #include <vector>
@@ -23,6 +27,102 @@
 #include "ClientContext.h"
 #include "Destination.h"
 #include "Identity.h"
+#include "Modern.h"
+#include "PersistentStorage.h"
+#include "Timestamp.h"
+
+namespace i2p::client
+{
+struct TunnelInventoryTestAccess
+{
+	static void CheckOffline ()
+	{
+		using namespace std::chrono_literals;
+		using i2p::data::PrivateKeys;
+		constexpr auto type = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
+		constexpr auto encryption = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+		const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+		assert (ClientContext::OfflineState (0, now) == "online");
+		assert (ClientContext::OfflineState (now + 2592001, now) == "valid");
+		assert (ClientContext::OfflineState (now + 2592000, now) == "soon");
+		assert (ClientContext::OfflineState (now + 660, now) == "urgent");
+		assert (ClientContext::OfflineState (now, now) == "expired");
+		assert (ClientContext::OfflineState (now, UINT64_MAX) == "expired");
+		const auto root = PrivateKeys::CreateRandomKeys (type, encryption, true);
+		const auto initial = root.CreateOfflineKeys (type, now + 3600);
+		const auto replacement = root.CreateOfflineKeys (type, now + 7200);
+		const auto later = root.CreateOfflineKeys (type, now + 10800);
+		assert (initial.IsOfflineSignature () && replacement.IsOfflineSignature () && later.IsOfflineSignature ());
+		assert (!initial.RenewOffline (replacement, now + 7200));
+		boost::asio::io_context io;
+		io.stop (); // Successful queued rebuilds can outlive Stop.
+		auto local = std::make_shared<ClientDestination> (io, initial, false);
+		local->Start ();
+		const auto prior = local->GetPrivateKeysSnapshot ();
+		const auto other = PrivateKeys::CreateRandomKeys (type, encryption, true).CreateOfflineKeys (type, now + 7200);
+		assert (other.IsOfflineSignature () && !local->UpdateOfflineSignature (other));
+		assert (!local->UpdateOfflineSignature (root));
+		assert (!local->UpdateOfflineSignature (root.CreateOfflineKeys (type, now + 3600)));
+		std::vector<uint8_t> bytes (replacement.GetFullLen ());
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		assert (replacement.ToBuffer (bytes.data (), bytes.size ()) == bytes.size ());
+		bytes.back () ^= 1;
+		PrivateKeys corrupt;
+		assert (corrupt.FromBuffer (bytes.data (), bytes.size ()) == bytes.size ());
+		assert (!local->UpdateOfflineSignature (corrupt));
+		assert (local->GetPrivateKeysSnapshot () == prior);
+
+		ClientContext registry;
+		auto tunnel = std::make_shared<I2PServerTunnel> ("site", "127.0.0.1", 8080, local, 1, false);
+		registry.m_ServerTunnels[{ local->GetIdentHash (), 1 }] = tunnel;
+		tunnel->Start ();
+		const auto row = registry.TunnelInventory ().at (0);
+		assert (row.offline == "soon" && registry.OfflineStatus (row.ticket) == "soon");
+		const std::string leaf = "managed-" + std::string (32, 'a') + ".identity";
+		std::promise<void> entered, resume;
+		auto barrier = resume.get_future ();
+		std::atomic<unsigned> reads { 0 };
+		i2p::data::InstallArtifactStorage ({}, {}, [&] (std::string_view name, std::span<char> output) -> size_t
+		{
+			assert (name == leaf && output.size () == 4096);
+			const auto read = ++reads;
+			if (read == 2)
+			{
+				entered.set_value ();
+				assert (barrier.wait_for (10s) == std::future_status::ready);
+			}
+			const auto & selected = read == 1 ? replacement : later;
+			return selected.ToBuffer (reinterpret_cast<uint8_t *> (output.data ()), output.size ());
+		});
+		auto install = [&]
+		{
+			std::lock_guard gate (registry.m_TunnelLifecycle);
+			registry.WatchOffline ("site", leaf, tunnel);
+		};
+		install ();
+		const auto deadline = std::chrono::steady_clock::now () + 10s;
+		while (local->GetPrivateKeysSnapshot () == prior && std::chrono::steady_clock::now () < deadline)
+			std::this_thread::yield ();
+		const auto active = local->GetPrivateKeysSnapshot ();
+		assert (active->OfflineExpiration () == now + 7200);
+		assert (active->GetPublic () == prior->GetPublic () && prior->OfflineExpiration () == now + 3600);
+		assert (!local->UpdateOfflineSignature (initial));
+		install ();
+		assert (entered.get_future ().wait_for (10s) == std::future_status::ready);
+		assert (registry.SetTunnelState (row.ticket, false));
+		assert (registry.OfflineStatus (row.ticket, true).empty ());
+		resume.set_value ();
+		registry.StopOfflineReader ();
+		i2p::data::ClearArtifactStorage ();
+		assert (reads.load () == 2 && local->GetPrivateKeysSnapshot () == active);
+		local->Stop ();
+		assert (!local->UpdateOfflineSignature (later));
+		io.restart ();
+		io.poll ();
+		assert (local->GetPrivateKeysSnapshot () == active);
+	}
+};
+}
 
 namespace
 {
@@ -39,6 +139,7 @@ bool Contains (const std::vector<std::pair<i2p::data::IdentHash, std::shared_ptr
 
 int main ()
 {
+	i2p::client::TunnelInventoryTestAccess::CheckOffline ();
 	boost::asio::io_context service;
 	auto work = boost::asio::make_work_guard (service);
 	std::thread serviceThread ([&service] { service.run (); });

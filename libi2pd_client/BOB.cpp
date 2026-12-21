@@ -885,7 +885,7 @@ namespace client
 			m_CurrentDestination = m_Owner.FindDestination (operand);
 			if (m_CurrentDestination)
 			{
-				m_Keys = m_CurrentDestination->GetKeys ();
+				m_Keys = *m_CurrentDestination->GetKeys ();
 				m_IsActive = m_CurrentDestination->IsRunning ();
 				if (!m_IsActive)
 				{

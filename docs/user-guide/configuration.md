@@ -210,6 +210,9 @@ httpproxy.auth.type                   | Proxy authentication scheme: `basic` (de
 httpproxy.auth.realm                  | Authentication realm sent to clients (default: openi2pd)
 httpproxy.auth.failuredelay           | Milliseconds to delay a failed authentication attempt (default: 0)
 httpproxy.i2cp.leaseSetType            | Type of LeaseSet to be sent. 1, 3 or 5. (default: 3)
+httpproxy.i2cp.reduceIdleTime          | Idle milliseconds before targeting one tunnel per direction on an exclusive destination. Zero disables reduction. The minimum positive timeout is 30000.
+httpproxy.i2cp.closeIdleTime           | Idle milliseconds before suspending tunnel builds. Zero disables suspension. The minimum positive timeout is 30000. Reduction is skipped if suspension comes first or at the same time.
+httpproxy.i2cp.newDestOnResume         | Renew the destination only on activity after full suspension. Default false. Reduced demand and offline signing always retain the identity.
 httpproxy.i2cp.leaseSetEncType         | Comma separated encryption types to be used in LeaseSet type 3 or 5
 httpproxy.i2p.streaming.profile        | HTTP Proxy bandwidth usage profile. 1 - bulk(high), 2 - interactive(low). (default: 1)
 httpproxy.i2p.streaming.maxWindowSize  | Max window size for streams (default: 512)
@@ -241,6 +244,9 @@ socksproxy.auth.enabled                | Require local RFC 1929 username/passwor
 socksproxy.auth.username               | Accepted SOCKS username, 1..255 bytes. Never logged or forwarded.
 socksproxy.auth.password               | Accepted SOCKS password, 1..255 bytes. Never logged or forwarded.
 socksproxy.i2cp.leaseSetType           | Type of LeaseSet to be sent. 1, 3 or 5. (default: 3)
+socksproxy.i2cp.reduceIdleTime         | Idle milliseconds before targeting one tunnel per direction. Disabled by default. As for HTTP, shared destinations stay active.
+socksproxy.i2cp.closeIdleTime          | Idle milliseconds before suspension, with the same minimum and ordering as HTTP. Disabled by default.
+socksproxy.i2cp.newDestOnResume        | Renew the destination after suspension unless it uses offline signing. Default false. The same three i2cp options also apply to individual TCP client tunnel sections without the proxy prefix.
 socksproxy.i2cp.leaseSetEncType        | Comma separated encryption types to be used in LeaseSet type 3 or 5
 socksproxy.i2p.streaming.profile       | SOCKS Proxy bandwidth usage profile. 1 - bulk(high), 2 - interactive(low). (default: 1)
 socksproxy.i2p.streaming.maxWindowSize | Max window size for streams (default: 512)

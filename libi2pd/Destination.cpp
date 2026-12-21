@@ -381,14 +381,16 @@ namespace client
 	std::shared_ptr<const i2p::data::LocalLeaseSet> LeaseSetDestination::GetLeaseSetMt () const
 	{
 		std::lock_guard<std::mutex> l (m_LeaseSetMutex);
+		if (m_SignedUntil && m_SignedUntil <= i2p::util::GetSecondsSinceEpoch ()) return {};
 		return m_LeaseSet;
 	}
 
-	void LeaseSetDestination::SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet)
+	void LeaseSetDestination::SetLeaseSet (std::shared_ptr<const i2p::data::LocalLeaseSet> newLeaseSet, uint32_t signedUntil)
 	{
 		{
 			std::lock_guard<std::mutex> l (m_LeaseSetMutex);
 			m_LeaseSet = newLeaseSet;
+			m_SignedUntil = signedUntil;
 		}
 		i2p::garlic::GarlicDestination::SetLeaseSetUpdated ();
 		if (auto run = m_PublicationRun.Load (); run && m_IsPublic)
@@ -1023,6 +1025,12 @@ namespace client
 			[this, &floodfill] (auto store) { return WrapMessageForRouter (floodfill, std::move (store)); },
 			std::chrono::milliseconds (publishConfirmationTimeout));
 		if (!msg) return;
+		if (leaseSet != GetLeaseSetMt ())
+		{
+			m_Publication.Store (nullptr);
+			m_PublishTimer.cancel ();
+			return;
+		}
 		outbound->SendTunnelDataMsgTo (floodfill->GetIdentHash (), 0, msg);
 		m_LastSubmissionTime = ts;
 	}
@@ -1448,7 +1456,7 @@ namespace client
 	ClientDestination::ClientDestination (boost::asio::io_context & service, const i2p::data::PrivateKeys & keys,
 		bool isPublic, const i2p::util::Mapping * params)
 		: LeaseSetDestination (service, isPublic, params)
-		, m_Keys (keys)
+		, m_Keys (std::make_shared<i2p::data::PrivateKeys> (keys))
 		, m_ServiceRecords (params)
 		, m_PreferredCryptoType (0)
 		, m_StreamingAckDelay (DEFAULT_INITIAL_ACK_DELAY)
@@ -1730,7 +1738,7 @@ namespace client
 		CleanUp (); // delete sessions and tags
 		auto pool = GetTunnelPool ();
 		if (pool) pool->DetachTunnels ();
-		m_Keys = keys;
+		m_Keys.Store (std::make_shared<i2p::data::PrivateKeys> (keys));
 		if (m_DatagramDestination) m_DatagramDestination->RefreshIdentity ();
 		// update static keys
 		for (auto it : m_EncryptionKeys)
@@ -1751,31 +1759,44 @@ namespace client
 		if (streaming) streaming->Start ();
 	}
 
-	void ClientDestination::UpdateOfflineSignature (const i2p::data::PrivateKeys & keys)
+	bool ClientDestination::UpdateOfflineSignature (const i2p::data::PrivateKeys & keys)
 	{
-		// Adopt a newer offline transient of the same identity in place, on
-		// the destination's service so it stays single-threaded with LeaseSet
-		// and stream signing. Only the transient is refreshed, the identity
-		// is unchanged.
-		if (!keys.IsOfflineSignature ()) return;
+		auto run = m_PublicationRun.Load ();
+		if (!run || !keys.IsOfflineSignature ()) return false;
+		auto current = GetPrivateKeysSnapshot ();
+		auto successor = current->RenewOffline (keys, i2p::util::GetSecondsSinceEpoch ());
+		if (!successor) return false;
+		if (IsEncryptedLeaseSet ())
+		{
+			// A valid inner signature cannot authorize the blinded
+			// outer layer. Prove today's signer before replacing it.
+			char date[9];
+			i2p::util::GetDateString (i2p::util::GetSecondsSinceEpoch (), date);
+			i2p::data::OfflinePrivateKeys daily (*successor, date);
+			if (!daily.IsOfflineSignature ()) return false;
+			std::vector<uint8_t> proof (daily.GetSignatureLen ());
+			if (!daily.SignVerified (daily.GetOfflineSignature (), proof)) return false;
+		}
 		std::weak_ptr<ClientDestination> weak = GetSharedFromThis ();
-		boost::asio::post (GetService (),
-			[weak, keys] ()
+		std::weak_ptr<const i2p::data::PrivateKeys> authority = successor;
+		// Arm the rebuild before publication. Its callback waits for
+		// commit under this same gate. A failed enqueue, stopped run
+		// or stale read cannot replace the last usable signer.
+		std::lock_guard lock (m_PublishMutex);
+		if (m_PublicationRun.Load () != run || successor->OfflineExpiration () <= i2p::util::GetSecondsSinceEpoch ())
+			return false;
+		boost::asio::post (GetService (), [weak, run, authority]
+		{
+			auto self = weak.lock ();
+			if (!self) return;
 			{
-				auto s = weak.lock ();
-				if (!s) return;
-				if (!s->m_Keys.IsOfflineSignature ()) return;
-				if (keys.GetPublic ()->GetIdentHash () != s->GetIdentHash ()) return;
-				const auto & next = keys.GetOfflineSignature ();
-				const auto & cur = s->m_Keys.GetOfflineSignature ();
-				if (next == cur) return; // same transient
-				if (bufbe32toh (next.data ()) < bufbe32toh (cur.data ())) return; // do not shorten validity
-				LogPrint (eLogInfo, "Destination: Refreshing offline signature for ", s->GetIdentHash ().ToBase32 (),
-					", transient expires ", bufbe32toh (next.data ()));
-				s->m_Keys.UpdateOfflineSignature (keys);
-				if (s->m_DatagramDestination) s->m_DatagramDestination->RefreshIdentity ();
-				s->UpdateLeaseSet ();
-			});
+				std::lock_guard gate (self->m_PublishMutex);
+				if (run != self->m_PublicationRun.Load () || authority.lock () != self->GetPrivateKeysSnapshot ())
+					return;
+			}
+			self->UpdateLeaseSet ();
+		});
+		return m_Keys.CompareExchangeStrong (current, std::move (successor));
 	}
 
 	void ClientDestination::HandleDataMessage (
@@ -2144,6 +2165,9 @@ namespace client
 
 	void ClientDestination::CreateNewLeaseSet (const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> & tunnels)
 	{
+		const auto signing = GetPrivateKeysSnapshot ();
+		auto signedUntil = signing->OfflineExpiration ();
+		if (signing->IsOfflineSignature () && signedUntil <= i2p::util::GetSecondsSinceEpoch ()) return;
 		// One immutable LeaseSet object per call: the previous one stays
 		// readable through GetLeaseSetMt() until SetLeaseSet() swaps the
 		// pointer, so no reader ever observes a half-built or unsigned
@@ -2164,7 +2188,7 @@ namespace client
 				// signature write would run past the buffer and no peer could
 				// verify the record either; refuse the LS1 instead of
 				// publishing an invalid one.
-				if (m_Keys.GetSignatureLen () != GetIdentity ()->GetSignatureLen () || m_Keys.IsOfflineSignature ())
+				if (signing->GetSignatureLen () != GetIdentity ()->GetSignatureLen () || signing->IsOfflineSignature ())
 				{
 					LogPrint (eLogError,
 						"Destination: The LS1 signature length does not match the identity; refusing to publish it");
@@ -2180,7 +2204,7 @@ namespace client
 				const size_t leaseSetBufferLen = leaseSet->LocalLeaseSet::GetBufferLen ();
 				const size_t signatureLen = leaseSet->GetSignatureLen ();
 				if (!leaseSetBuffer || leaseSetBufferLen < signatureLen
-					|| !m_Keys.SignVerified ({ leaseSetBuffer, leaseSetBufferLen - signatureLen },
+					|| !signing->SignVerified ({ leaseSetBuffer, leaseSetBufferLen - signatureLen },
 						{ leaseSetBuffer + leaseSetBufferLen - signatureLen, signatureLen }))
 				{
 					LogPrint (eLogError, "Destination: LS1 signing failed");
@@ -2231,9 +2255,21 @@ namespace client
 			}
 			bool isPublishedEncrypted = GetLeaseSetType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
 			auto ls2 = std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
-				m_Keys, keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted, m_ServiceRecords);
+				*signing, keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted, m_ServiceRecords);
 			if (isPublishedEncrypted) // encrypt if type 5
-				ls2 = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (ls2, m_Keys, GetAuthType (), m_AuthKeys);
+			{
+				if (signedUntil)
+				{
+					char date[9];
+					i2p::util::GetDateString (i2p::util::GetSecondsSinceEpoch (), date);
+					i2p::data::OfflinePrivateKeys daily (*signing, date);
+					const auto & authorization = daily.GetOfflineSignature ();
+					if (!daily.IsOfflineSignature () || authorization.size () < 4) return;
+					signedUntil = std::min (signedUntil, bufbe32toh (authorization.data ()));
+					if (signedUntil <= i2p::util::GetSecondsSinceEpoch ()) return;
+				}
+				ls2 = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (ls2, *signing, GetAuthType (), m_AuthKeys);
+			}
 			if (!ls2->GetBuffer ())
 			{
 				LogPrint (eLogError, "Destinations: Couldn't serialize local LeaseSet2");
@@ -2247,7 +2283,8 @@ namespace client
 			LogPrint (eLogError, "Destinations: Couldn't create local LeaseSet");
 			return;
 		}
-		SetLeaseSet (leaseSet);
+		if (signedUntil && leaseSet->GetExpirationTime () >= static_cast<uint64_t> (signedUntil) * 1000) return;
+		if (signing == GetPrivateKeysSnapshot ()) SetLeaseSet (leaseSet, signedUntil);
 	}
 
 	void ClientDestination::CleanupDestination ()

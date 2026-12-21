@@ -217,7 +217,9 @@ namespace datagram
 				std::lock_guard<std::mutex> l (m_FromMutex);
 				from = m_From;
 			}
-			const auto limit = DatagramPayloadLimit (framing, m_Owner->GetPrivateKeys (), from.size (), optionsBuf.size ());
+			const auto signing = m_Owner->GetPrivateKeysSnapshot ();
+			const auto & keys = *signing;
+			const auto limit = DatagramPayloadLimit (framing, keys, from.size (), optionsBuf.size ());
 			if (!limit || len > *limit) return;
 			std::shared_ptr<I2NPMessage> msg;
 			switch (framing)
@@ -228,13 +230,13 @@ namespace datagram
 				if (!optionsBuf.empty ())
 				{
 					flags[1] |= DATAGRAM3_FLAG_OPTIONS;
-					msg = CreateDataMessage ({ { m_Owner->GetIdentity ()->GetIdentHash (), 32 }, { flags, 2 },
+					msg = CreateDataMessage ({ { keys.GetPublic ()->GetIdentHash (), 32 }, { flags, 2 },
 												 { optionsBuf.data (), optionsBuf.size () }, { payload, len } },
 						fromPort, toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3, false); // datagram3
 				}
 				else
 					msg = CreateDataMessage (
-						{ { m_Owner->GetIdentity ()->GetIdentHash (), 32 }, { flags, 2 }, { payload, len } }, fromPort,
+						{ { keys.GetPublic ()->GetIdentHash (), 32 }, { flags, 2 }, { payload, len } }, fromPort,
 						toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3, false); // datagram3
 				break;
 			}
@@ -242,12 +244,12 @@ namespace datagram
 			{
 				// Java I2PDatagramMaker rejects offline destinations: Datagram1 has
 				// no offline signature section (I2PDatagramMaker.java:49-52).
-				if (m_Owner->GetPrivateKeys ().IsOfflineSignature ())
+				if (keys.IsOfflineSignature ())
 				{
 					LogPrint (eLogError, "Datagram: datagram1 doesn't support offline signature");
 					break;
 				}
-				std::vector<uint8_t> signature (m_Owner->GetPrivateKeys ().GetSignatureLen ());
+				std::vector<uint8_t> signature (keys.GetSignatureLen ());
 				if (signature.empty ())
 				{
 					LogPrint (eLogError, "Datagram: no usable signing key for datagram1");
@@ -255,12 +257,12 @@ namespace datagram
 				}
 				std::span<const uint8_t> message (payload, len);
 				uint8_t hash[32];
-				if (m_Owner->GetIdentity ()->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1)
+				if (keys.GetPublic ()->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1)
 				{
 					if (!SHA256 (payload, len, hash)) break;
 					message = hash;
 				}
-				if (!m_Owner->GetPrivateKeys ().SignVerified (message, signature))
+				if (!keys.SignVerified (message, signature))
 				{
 					if (g_SignatureFailures.Record ())
 						LogPrint (eLogError, "Datagram: datagram1 signing failed, message dropped (",
@@ -278,7 +280,6 @@ namespace datagram
 				// section || payload || signature. The signature covers toHash ||
 				// flags || options || offline section || payload; the toHash is not
 				// transmitted.
-				const auto & keys = m_Owner->GetPrivateKeys ();
 				bool isOfflineSignature = keys.IsOfflineSignature ();
 				uint8_t flags[2]
 					= { 0x00, (uint8_t)(0x02 | (isOfflineSignature ? DATAGRAM2_FLAG_OFFLINE_SIGNATURE : 0)) };
@@ -287,7 +288,7 @@ namespace datagram
 				if (isOfflineSignature)
 				{
 					offlineSignature = keys.GetOfflineSignature ();
-					if (!IsCompleteOfflineSection (offlineSignature, m_Owner->GetIdentity ()->GetSignatureLen ()))
+					if (!IsCompleteOfflineSection (offlineSignature, keys.GetPublic ()->GetSignatureLen ()))
 					{
 						LogPrint (eLogError, "Datagram: malformed offline signature section");
 						break;

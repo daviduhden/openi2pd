@@ -93,6 +93,16 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+Pin a single `GetPrivateKeysSnapshot()` from packet sizing through
+serialization and signing. A newer offline delegation must keep the
+destination and decryption key, verify the authorization and prove the
+transient private key by signing and verifying a local challenge. An
+encrypted LeaseSet also needs the current blinded daily signer. Preserve
+the public object for borrowed identity references. Bind expiry to the
+actual signed LeaseSet so a new signer cannot extend an older record.
+Check both the stale reader and pending rebuild after Stop in
+`test-clientcontext-registry`.
+
 HybridExchange checks a damaged copy before accepting each original
 record. On a reference upgrade verify ChaChaPolyCipherState advances
 its receive nonce only after authentication. This test adapter behavior

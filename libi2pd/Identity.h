@@ -285,7 +285,12 @@ namespace data
 		PrivateKeys CreateOfflineKeys (SigningKeyType type, uint32_t expires) const;
 		const std::vector<uint8_t> & GetOfflineSignature () const { return m_OfflineSignature; };
 		const B33OfflineKeys & GetB33OfflineKeys () const { return m_B33OfflineKeys; };
-		void UpdateOfflineSignature (const PrivateKeys & other); // refresh transient material, keep identity
+		/// Unix expiration in seconds, or zero without a delegation.
+		uint32_t OfflineExpiration () const noexcept;
+		/// Build a verified successor without changing this key set.
+		/// Preserve the public object and long-term decryption key.
+		/// Return null on incompatible, stale or unusable material.
+		std::shared_ptr<const PrivateKeys> RenewOffline (const PrivateKeys & other, uint64_t now) const;
 
 	private:
 		void CreateSigner () const;

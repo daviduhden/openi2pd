@@ -149,8 +149,10 @@ namespace client
 		if (!m_Running.load () || !m_LocalDestination->IsIdling ()) return;
 		if (m_CloseIdleTime && m_NewDestOnResume && m_LocalDestination->GetRefCounter () == 1)
 		{
-			auto ident = m_LocalDestination->GetPrivateKeys ().GetPublic ();
-			if (ident)
+			const auto signing = m_LocalDestination->GetPrivateKeysSnapshot ();
+			auto ident = signing->GetPublic ();
+			// A temporary identity cannot replace an offline grant.
+			if (ident && !signing->IsOfflineSignature ())
 			{
 				// Keep builds suspended across fallible key generation.
 				auto replacement = i2p::data::PrivateKeys::CreateRandomKeys (

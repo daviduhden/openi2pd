@@ -23,6 +23,9 @@
 #include <iostream>
 #include <sstream>
 #include <utility>
+#include <condition_variable>
+#include <chrono>
+#include "Timestamp.h"
 #include <boost/property_tree/ptree.hpp>
 #include <boost/property_tree/ini_parser.hpp>
 #include "Config.h"
@@ -44,13 +47,177 @@ namespace client
 {
 	ClientContext context;
 
+	std::string_view ClientContext::OfflineState (uint32_t expiry, uint64_t now) noexcept
+	{
+		if (!expiry) return "online";
+		if (expiry <= now) return "expired";
+		if (expiry - now <= 11 * 60) return "urgent";
+		if (expiry - now <= 30 * 24 * 60 * 60) return "soon";
+		return "valid";
+	}
+
+	// The reader owns only its queue and the admission gate. A read
+	// cannot retain a service, create keys or choose another source.
+	struct ClientContext::OfflineRegistry
+	{
+		using Clock = std::chrono::steady_clock;
+		struct Entry
+		{
+			std::string leaf;
+			std::weak_ptr<void> owner;
+			std::weak_ptr<ClientDestination> destination;
+			std::function<bool ()> running;
+			Clock::time_point next {}, earliest {};
+			std::string_view previous;
+			bool failed = false;
+			bool revoked = false;
+		};
+		std::mutex lifecycle;
+		std::condition_variable wake;
+		std::map<std::string, std::shared_ptr<Entry>> entries;
+		bool stopping = false;
+
+		// Invalidate even a stop/start of the same owner. Only
+		// the single reader may clear revocation on a new read.
+		void Invalidate (const std::string & name)
+		{
+			const auto found = entries.find (name);
+			if (found == entries.end ()) return;
+			found->second->revoked = true;
+			found->second->next = found->second->earliest;
+			wake.notify_one ();
+		}
+
+		void Run ()
+		{
+			std::unique_lock gate (lifecycle);
+			while (!stopping)
+			{
+				auto selected = std::min_element (entries.begin (), entries.end (), [] (const auto & a, const auto & b)
+				{
+					return a.second->next < b.second->next;
+				});
+				const auto now = Clock::now ();
+				if (selected == entries.end () || selected->second->next > now)
+				{
+					const auto deadline = selected == entries.end () ? now + std::chrono::minutes (5) : selected->second->next;
+					wake.wait_until (gate, deadline);
+					continue;
+				}
+				const auto entry = selected->second;
+				entry->earliest = now + std::chrono::seconds (15);
+				entry->next = now + std::chrono::minutes (5);
+				if (!entry->running ()) continue;
+				entry->revoked = false;
+				gate.unlock ();
+				i2p::data::PrivateKeys candidate;
+				bool parsed = false;
+				try
+				{
+					if (!entry->leaf.empty ())
+					{
+						const auto spec = i2p::data::ClassifyPrivateInput (entry->leaf);
+						parsed = ReadPrivateLeaf (entry->leaf.c_str (), spec.kind ? spec.limit : 65536,
+							[&] (std::string_view bytes)
+							{
+								return candidate.FromBuffer (reinterpret_cast<const uint8_t *> (bytes.data ()),
+									bytes.size ()) == bytes.size () && candidate.IsOfflineSignature ();
+							});
+					}
+				}
+				catch (const std::exception &) {}
+				gate.lock ();
+				// A replacement may reuse both name and identity.
+				// Only the same admission can finish this read.
+				if (stopping || entry->revoked || std::none_of (entries.begin (), entries.end (),
+					[&] (const auto & item) { return item.second == entry; }) || !entry->running ()) continue;
+				auto destination = entry->destination.lock ();
+				if (!destination) continue;
+				bool accepted = false;
+				try
+				{
+					const auto active = destination->GetPrivateKeysSnapshot ();
+					accepted = parsed && (candidate.GetOfflineSignature () == active->GetOfflineSignature ()
+						|| destination->UpdateOfflineSignature (candidate));
+				}
+				catch (const std::exception &) {}
+				if (!accepted && !entry->failed)
+					LogPrint (eLogWarning, "Clients: Offline renewal unavailable, retaining current authorization");
+				entry->failed = !accepted;
+				const auto expiry = destination->GetPrivateKeysSnapshot ()->OfflineExpiration ();
+				const auto state = OfflineState (expiry, i2p::util::GetSecondsSinceEpoch ());
+				if (state != entry->previous && state != "valid" && state != "online")
+					LogPrint (eLogWarning, "Clients: Offline tunnel signature status ", state);
+				entry->previous = state;
+			}
+		}
+	};
+
+	template <typename Service>
+	void ClientContext::WatchOffline (const std::string & name, const std::string & leaf,
+		const std::shared_ptr<Service> & service)
+	{
+		// Called on successful installation under m_TunnelLifecycle.
+		m_Offline->entries.erase (name);
+		auto destination = service->GetLocalDestination ();
+		if (!destination || !destination->GetPrivateKeysSnapshot ()->IsOfflineSignature ()) return;
+		try
+		{
+			if (m_Offline->entries.size () >= 1024) throw std::length_error ("Offline watch capacity");
+			auto entry = std::make_shared<OfflineRegistry::Entry> ();
+			// Legacy paths outside the fixed private root remain
+			// startup-only. Never borrow another artifact selector.
+			const auto spec = i2p::data::ClassifyPrivateInput (leaf);
+			const bool delegated = i2p::data::AreArtifactWritesDelegated () || i2p::data::IsArtifactStorageInstalled ();
+			if ((i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelIdentity, leaf)
+				|| (!spec.kind && !delegated)) && !leaf.empty () && leaf.size () <= 255 && leaf != "." && leaf != ".."
+				&& leaf.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == leaf.npos)
+				entry->leaf = leaf;
+			entry->owner = service;
+			entry->destination = destination;
+			entry->running = [weak = std::weak_ptr<Service> (service)]
+			{
+				auto owner = weak.lock ();
+				return owner && owner->IsRunning ();
+			};
+			if (!m_OfflineReader.joinable ())
+			{
+				m_Offline->stopping = false;
+				m_OfflineReader = std::jthread ([registry = m_Offline] { registry->Run (); });
+			}
+			m_Offline->entries.emplace (name, std::move (entry));
+			m_Offline->wake.notify_one ();
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogWarning, "Clients: Offline tunnel monitor unavailable");
+		}
+	}
+
+	template void ClientContext::WatchOffline<I2PServerTunnel> (const std::string &, const std::string &,
+		const std::shared_ptr<I2PServerTunnel> &);
+
+	void ClientContext::StopOfflineReader ()
+	{
+		{
+			std::lock_guard gate (m_TunnelLifecycle);
+			m_Offline->stopping = true;
+			m_Offline->entries.clear ();
+		}
+		m_Offline->wake.notify_one ();
+		if (m_OfflineReader.joinable ()) m_OfflineReader.join ();
+	}
+
 	ClientContext::ClientContext ()
 		: m_SharedLocalDestination (nullptr)
+		, m_Offline (std::make_shared<OfflineRegistry> ())
+		, m_TunnelLifecycle (m_Offline->lifecycle)
 	{
 	}
 
 	ClientContext::~ClientContext ()
 	{
+		StopOfflineReader ();
 		// Preserve the historical destruction order (SAM, BOB, I2CP). Stop()
 		// already resets these; the explicit resets keep the destructor
 		// correct when the context is torn down without a preceding Stop().
@@ -67,15 +234,14 @@ namespace client
 		// addressbook
 		m_AddressBook.Start ();
 
-		// HTTP proxy
-		ReadHttpProxy ();
-
-		// SOCKS proxy
-		ReadSocksProxy ();
-
-		// I2P tunnels
+		// Serialize initial registration with the offline reader.
 		LoadManagedProfiles ();
-		ReadTunnels ();
+		{
+			std::lock_guard gate (m_TunnelLifecycle);
+			ReadHttpProxy ();
+			ReadSocksProxy ();
+			ReadTunnels ();
+		}
 
 		// SAM
 		bool sam;
@@ -200,6 +366,7 @@ namespace client
 	// already gone.
 	void ClientContext::Stop ()
 	{
+		StopOfflineReader ();
 		auto httpProxy = DetachHttpProxy ();
 		if (httpProxy)
 		{
@@ -518,8 +685,15 @@ namespace client
 	std::vector<ClientContext::ServiceAdapter> ClientContext::CollectServices (bool extended) const
 	{
 		std::vector<ServiceAdapter> services;
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		auto expiry = [now] (TunnelServiceInfo & info, const auto & service)
+		{
+			if (auto local = service->GetLocalDestination ())
+				info.offline = OfflineState (local->GetPrivateKeysSnapshot ()->OfflineExpiration (), now);
+		};
 		auto append = [&] <class T> (TunnelServiceInfo info, std::shared_ptr<T> service)
 		{
+			expiry (info, service);
 			// A wildcard UDP receiver must never evict a sibling.
 			if constexpr (std::is_base_of_v<I2PService, T>)
 				info.controllable = true;
@@ -625,6 +799,7 @@ namespace client
 				info.kind = I2P_TUNNELS_SECTION_TYPE_TORRENTS;
 				info.name = torrent->GetName ();
 				info.running = torrent->IsRunning ();
+				expiry (info, torrent);
 				services.push_back ({ std::move (info), torrent, {} });
 			}
 #endif
@@ -723,6 +898,29 @@ namespace client
 		return {};
 	}
 
+	std::string ClientContext::OfflineStatus (std::string_view ticket, bool refresh)
+	{
+		std::lock_guard gate (m_TunnelLifecycle);
+		if (!ManagedTunnel::ValidId (ticket)) return {};
+		for (const auto & service : CollectServices (true))
+		{
+			const auto found = m_ServiceTickets.find (service.info.name);
+			if (found == m_ServiceTickets.end () || found->second.token != ticket
+				|| !found->second.Matches (service.owner, service.info.running)) continue;
+			if (!refresh) return service.info.offline;
+			const auto item = m_Offline->entries.find (service.info.name);
+			if (item == m_Offline->entries.end ()) return {};
+			const auto & entry = item->second;
+			if (entry->owner.owner_before (service.owner) || service.owner.owner_before (entry->owner)
+				|| entry->owner.lock () != service.owner || !service.info.running || entry->leaf.empty ()
+				|| entry->destination.expired ()) return {};
+			entry->next = entry->earliest;
+			m_Offline->wake.notify_one ();
+			return service.info.offline;
+		}
+		return {};
+	}
+
 	bool ClientContext::SetTunnelState (std::string_view ticket, bool start)
 	{
 		return ApplyTunnelBatch ({ &ticket, 1 }, start ? TunnelAction::Start : TunnelAction::Stop) == "a";
@@ -751,6 +949,7 @@ namespace client
 			// Consume before touching sockets. Failed starts may
 			// leave a stopped owner requiring a new review.
 			m_ServiceTickets.erase (found->info.name);
+			m_Offline->Invalidate (found->info.name);
 			result[i] = 'f';
 			try
 			{
@@ -799,6 +998,7 @@ namespace client
 		// twice.
 		if (service->IsRunning ()) return true;
 		m_ServiceTickets.erase (std::string (name));
+		m_Offline->Invalidate (std::string (name));
 		try
 		{
 			service->Start ();
@@ -851,6 +1051,7 @@ namespace client
 		}
 		if (!service->IsRunning ()) return true; // idempotent
 		m_ServiceTickets.erase (std::string (name));
+		m_Offline->Invalidate (std::string (name));
 		// An administrative stop closes the live connections it owns, but it
 		// only detaches this tunnel's acceptor (never another tunnel's).
 		try
@@ -935,8 +1136,7 @@ namespace client
 		if (UsesTransientTunnelKeys (filename))
 		{
 			keys = i2p::data::PrivateKeys::CreateRandomKeys (sigType, cryptoType, true);
-			LogPrint (eLogInfo, "Clients: New transient keys address ",
-				m_AddressBook.ToAddress (keys.GetPublic ()->GetIdentHash ()), " created");
+			LogPrint (eLogInfo, "Clients: New transient keys created");
 			return true;
 		}
 
@@ -950,26 +1150,26 @@ namespace client
 			constexpr std::streamoff MAX_KEYS_FILE_SIZE = 64 * 1024;
 			if (end <= 0 || static_cast<std::streamoff> (end) > MAX_KEYS_FILE_SIZE)
 			{
-				LogPrint (eLogCritical, "Clients: Invalid keyfile size ", filename);
+				LogPrint (eLogCritical, "Clients: Invalid keyfile size");
 				return false;
 			}
 			const size_t len = static_cast<size_t> (end);
 			s.seekg (0, std::ios::beg);
 			std::vector<uint8_t> buf (len);
+			auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (buf.data (), buf.size ()); });
 			s.read ((char *)buf.data (), static_cast<std::streamsize> (len));
 			if (!s || static_cast<size_t> (s.gcount ()) != len)
 			{
-				LogPrint (eLogCritical, "Clients: Truncated keyfile ", filename);
+				LogPrint (eLogCritical, "Clients: Truncated keyfile");
 				return false;
 			}
-			if (!keys.FromBuffer (buf.data (), len))
+			if (keys.FromBuffer (buf.data (), len) != len)
 			{
-				LogPrint (eLogCritical, "Clients: Failed to load keyfile ", filename);
+				LogPrint (eLogCritical, "Clients: Failed to load keyfile");
 				success = false;
 			}
 			else
-				LogPrint (eLogInfo, "Clients: Local address ",
-					m_AddressBook.ToAddress (keys.GetPublic ()->GetIdentHash ()), " loaded");
+				LogPrint (eLogInfo, "Clients: Local keys loaded");
 		}
 		else
 		{
@@ -980,21 +1180,20 @@ namespace client
 				LogPrint (eLogCritical, "Clients: Delegated storage requires provisioned tunnel keys");
 				return false;
 			}
-			LogPrint (eLogInfo, "Clients: Can't open file ", fullPath, " Creating new one with signature type ",
-				sigType, " crypto type ", cryptoType);
+			LogPrint (eLogInfo, "Clients: Creating new local keys");
 			keys = i2p::data::PrivateKeys::CreateRandomKeys (sigType, cryptoType, true);
 			size_t len = keys.GetFullLen ();
 			std::vector<uint8_t> buf (len);
+			auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (buf.data (), buf.size ()); });
 			len = keys.ToBuffer (buf.data (), len);
-			if (!i2p::fs::AtomicWritePrivate (
+			if (!len || len != buf.size () || !i2p::fs::AtomicWritePrivate (
 					fullPath, std::string_view (reinterpret_cast<const char *> (buf.data ()), len)))
 			{
-				LogPrint (eLogCritical, "Clients: Unable to persist private keys file ", filename);
+				LogPrint (eLogCritical, "Clients: Unable to persist private keys file");
 				return false;
 			}
 
-			LogPrint (eLogInfo, "Clients: New private keys file ", fullPath, " for ",
-				m_AddressBook.ToAddress (keys.GetPublic ()->GetIdentHash ()), " created");
+			LogPrint (eLogInfo, "Clients: New private keys file created");
 		}
 		return success;
 	}
@@ -1058,8 +1257,8 @@ namespace client
 			auto [it, added] = m_Destinations.emplace (localDestination->GetIdentHash (), localDestination);
 			if (!added) localDestination = it->second;
 		}
-		if (keys && keys->IsOfflineSignature ()) localDestination->UpdateOfflineSignature (*keys);
 		localDestination->Start ();
+		if (keys && keys->IsOfflineSignature ()) localDestination->UpdateOfflineSignature (*keys);
 		return localDestination;
 	}
 
@@ -1519,6 +1718,7 @@ namespace client
 				drain (m_ServerTunnels);
 				m_ManagedOwners.erase (owner);
 				m_ActiveSections.erase (name);
+				m_Offline->entries.erase (name);
 				m_TunnelTypes.erase (name);
 			}
 			if (!m_ActiveSections.contains (name)) m_ServiceNames.Forget (name);
@@ -1880,7 +2080,11 @@ namespace client
 				}
 				auto publish = i2p::modern::ScopeExit ([&]
 				{
-					if (outcome != TunnelChange::Keep) m_ServiceTickets.erase (name);
+					if (outcome != TunnelChange::Keep)
+					{
+						m_ServiceTickets.erase (name);
+						m_Offline->Invalidate (name);
+					}
 					if (outcome == TunnelChange::Applied) current->second = digest;
 					else if (fresh)
 					{
@@ -1932,6 +2136,7 @@ namespace client
 					if (previous && previous->GetLocalDestination () == local) continue;
 					auto stream = std::make_shared<StreamrTunnel> (local, name, endpoint, source, servicePort, remote);
 					outcome = InstallTunnel (m_StreamrTunnels, m_ForwardsMutex, name, stream, enable);
+					if (outcome == TunnelChange::Applied) WatchOffline (name, keys, stream);
 					if (!m_Reloading && outcome != TunnelChange::Applied)
 						throw std::runtime_error ("Failed to register configured tunnel");
 					if (enable && outcome == TunnelChange::Applied)
@@ -2036,6 +2241,7 @@ namespace client
 
 						outcome = InstallTunnel (m_ClientForwards, m_ForwardsMutex,
 							end, clientTunnel, enable);
+						if (outcome == TunnelChange::Applied) WatchOffline (name, keys, clientTunnel);
 						if (!m_Reloading && outcome != TunnelChange::Applied)
 							throw std::runtime_error ("Failed to register configured tunnel");
 						if (enable && outcome == TunnelChange::Applied) ++numClientTunnels;
@@ -2132,6 +2338,7 @@ namespace client
 
 						outcome = InstallTunnel (m_ClientTunnels, m_ProxyMutex,
 							clientEndpoint, clientTunnel, enable);
+						if (outcome == TunnelChange::Applied) WatchOffline (name, keys, clientTunnel);
 						if (!m_Reloading && outcome != TunnelChange::Applied)
 							throw std::runtime_error ("Failed to register configured tunnel");
 						if (enable && outcome == TunnelChange::Applied) ++numClientTunnels;
@@ -2234,6 +2441,7 @@ namespace client
 						}
 						outcome = InstallTunnel (m_ServerForwards, m_ForwardsMutex,
 							{ localDestination->GetIdentHash (), inPort }, serverTunnel, enable);
+						if (outcome == TunnelChange::Applied) WatchOffline (name, keys, serverTunnel);
 						if (!m_Reloading && outcome != TunnelChange::Applied)
 							throw std::runtime_error ("Failed to register configured tunnel");
 						if (enable && outcome == TunnelChange::Applied) ++numServerTunnels;
@@ -2384,6 +2592,7 @@ namespace client
 					}
 					outcome = InstallTunnel (m_ServerTunnels, m_ProxyMutex,
 						{ localDestination->GetIdentHash (), inPort }, serverTunnel, enable);
+					if (outcome == TunnelChange::Applied) WatchOffline (name, keys, serverTunnel);
 					if (!m_Reloading && outcome != TunnelChange::Applied)
 						throw std::runtime_error ("Failed to register configured tunnel");
 					if (enable && outcome == TunnelChange::Applied) ++numServerTunnels;
@@ -2494,6 +2703,7 @@ namespace client
 							}
 						}
 						outcome = TunnelChange::Applied;
+						WatchOffline (name, keys, torrentsTunnel);
 					}
 					else
 						LogPrint (
@@ -2581,6 +2791,8 @@ namespace client
 					proxy->SetNewDestOnResume (newDestOnResume);
 				}
 				proxy->Start ();
+				// A control prefix cannot alias a configured service.
+				WatchOffline ("\001http", httpProxyKeys, proxy);
 				std::lock_guard<std::mutex> l (m_ProxyMutex);
 				m_HttpProxy = proxy;
 			}
@@ -2659,6 +2871,7 @@ namespace client
 					proxy->SetNewDestOnResume (newDestOnResume);
 				}
 				proxy->Start ();
+				WatchOffline ("\001socks", socksProxyKeys, proxy);
 				std::lock_guard<std::mutex> l (m_ProxyMutex);
 				m_SocksProxy = proxy;
 			}
@@ -2689,6 +2902,7 @@ namespace client
 				const auto * name = item.second->GetName ();
 				item.second->Stop ();
 				m_ActiveSections.erase (name);
+				m_Offline->entries.erase (name);
 				m_TunnelTypes.erase (name);
 				std::lock_guard lock (m_ReportMutex);
 				m_Report.entries.at (name) = TunnelChange::Applied;

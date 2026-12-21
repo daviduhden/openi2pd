@@ -1476,24 +1476,25 @@ namespace stream
 				uint16_t flags
 					= PACKET_FLAG_SYNCHRONIZE | PACKET_FLAG_FROM_INCLUDED | PACKET_FLAG_MAX_PACKET_SIZE_INCLUDED;
 				if (isNoAck) flags |= PACKET_FLAG_NO_ACK;
+				const auto signing = m_LocalDestination.GetOwner ()->GetPrivateKeysSnapshot ();
+				const auto & keys = *signing;
 				bool isOfflineSignature = false;
 				if (!m_DontSign)
 				{
 					flags |= PACKET_FLAG_SIGNATURE_INCLUDED;
-					isOfflineSignature = m_LocalDestination.GetOwner ()->GetPrivateKeys ().IsOfflineSignature ();
+					isOfflineSignature = keys.IsOfflineSignature ();
 					if (isOfflineSignature) flags |= PACKET_FLAG_OFFLINE_SIGNATURE;
 				}
 				htobe16buf (packet + size, flags);
 				size += 2; // flags
-				size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
-				size_t signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
+				size_t identityLen = keys.GetPublic ()->GetFullLen ();
+				size_t signatureLen = keys.GetSignatureLen ();
 				uint8_t * optionsSize = packet + size; // set options size later
 				size += 2; // options size
-				const auto & keys = m_LocalDestination.GetOwner ()->GetPrivateKeys ();
 				const auto room = PayloadRoom (size + 2, identityLen,
 					isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, m_DontSign ? 0 : signatureLen);
 				if (!room || *room < STREAMING_MIN_MTU ||
-					m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen) != identityLen)
+					keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen)
 					return Terminate ();
 				m_MTU = std::min (m_MTU, *room);
 				m_AnnouncedMTU = m_MTU;
@@ -1511,7 +1512,7 @@ namespace stream
 					if (isOfflineSignature)
 					{
 						const auto & offlineSignature
-							= m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetOfflineSignature ();
+							= keys.GetOfflineSignature ();
 						memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 						size += offlineSignature.size (); // offline signature
 					}
@@ -1521,7 +1522,7 @@ namespace stream
 					htobe16buf (
 						optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
 					size += m_SendBuffer.Get (packet + size, m_MTU); // payload
-					if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
+					if (!keys.SignVerified (
 							{ packet, size }, { signature, signatureLen }))
 					{
 						Terminate (true);
@@ -1756,18 +1757,19 @@ namespace stream
 		size += 14; // all zeroes
 		uint16_t flags = PACKET_FLAG_ECHO | PACKET_FLAG_NO_ACK | PACKET_FLAG_FROM_INCLUDED;
 		if (!m_DontSign) flags |= PACKET_FLAG_SIGNATURE_INCLUDED;
-		const auto & keys = m_LocalDestination.GetOwner ()->GetPrivateKeys ();
+		const auto signing = m_LocalDestination.GetOwner ()->GetPrivateKeysSnapshot ();
+		const auto & keys = *signing;
 		bool isOfflineSignature = !m_DontSign && keys.IsOfflineSignature ();
 		if (isOfflineSignature) flags |= PACKET_FLAG_OFFLINE_SIGNATURE;
 		htobe16buf (packet + size, flags);
 		size += 2; // flags
-		size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
+		size_t identityLen = keys.GetPublic ()->GetFullLen ();
 		uint8_t * optionsSize = packet + size; // set options size later
 		size += 2; // options size
 		const auto room = PayloadRoom (size, identityLen, isOfflineSignature ? keys.GetOfflineSignature ().size () : 0,
 				m_DontSign ? 0 : keys.GetSignatureLen ());
 		if (!room || echo.size () > *room || echo.size () > 32
-			|| m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen) != identityLen)
+			|| keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen)
 			return false;
 		size += identityLen; // from
 		uint8_t * signature = nullptr;
@@ -1779,11 +1781,11 @@ namespace stream
 			if (isOfflineSignature)
 			{
 				const auto & offlineSignature
-					= m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetOfflineSignature ();
+					= keys.GetOfflineSignature ();
 				memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 				size += offlineSignature.size (); // offline signature
 			}
-			signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
+			signatureLen = keys.GetSignatureLen ();
 			signature = packet + size; // set it later
 			memset (signature, 0, signatureLen); // zeroes for now
 			size += signatureLen; // signature
@@ -1857,10 +1859,11 @@ namespace stream
 		// the original signed sequence and carry no application
 		// data. Do not copy a received packet's borrowed session.
 		auto owner = m_LocalDestination.GetOwner ();
-		const auto & keys = owner->GetPrivateKeys ();
+		const auto signing = owner->GetPrivateKeysSnapshot ();
+		const auto & keys = *signing;
 		const auto & delegation = keys.GetOfflineSignature ();
 		const auto offline = keys.IsOfflineSignature ();
-		const auto identitySize = offline ? owner->GetIdentity ()->GetFullLen () : 0;
+		const auto identitySize = offline ? keys.GetPublic ()->GetFullLen () : 0;
 		const auto signatureSize = keys.GetSignatureLen ();
 		const auto delegationSize = offline ? delegation.size () : 0;
 		constexpr size_t header = 22;
@@ -1880,7 +1883,7 @@ namespace stream
 		if (offline)
 		{
 			flags |= PACKET_FLAG_OFFLINE_SIGNATURE | PACKET_FLAG_FROM_INCLUDED;
-			if (owner->GetIdentity ()->ToBuffer (bytes + header, identitySize) != identitySize) return {};
+			if (keys.GetPublic ()->ToBuffer (bytes + header, identitySize) != identitySize) return {};
 			memcpy (bytes + header + identitySize, delegation.data (), delegationSize);
 		}
 		htobe16buf (bytes + 18, flags);
@@ -1908,12 +1911,14 @@ namespace stream
 		size++; // NACK count
 		packet[size] = 0;
 		size++; // resend delay
+		const auto signing = m_LocalDestination.GetOwner ()->GetPrivateKeysSnapshot ();
+		const auto & keys = *signing;
 		bool isOfflineSignature = false;
 		uint16_t flags = PACKET_FLAG_RESET;
 		if (!m_DontSign)
 		{
 			flags |= PACKET_FLAG_SIGNATURE_INCLUDED;
-			isOfflineSignature = m_LocalDestination.GetOwner ()->GetPrivateKeys ().IsOfflineSignature ();
+			isOfflineSignature = keys.IsOfflineSignature ();
 			if (isOfflineSignature) flags |= PACKET_FLAG_OFFLINE_SIGNATURE | PACKET_FLAG_FROM_INCLUDED;
 		}
 		htobe16buf (packet + size, flags);
@@ -1927,25 +1932,24 @@ namespace stream
 		{
 			uint8_t * optionsSize = packet + size; // set options size later
 			size += 2; // options size
-			const auto & keys = m_LocalDestination.GetOwner ()->GetPrivateKeys ();
 			if (!PayloadRoom (size, isOfflineSignature ? keys.GetPublic ()->GetFullLen () : 0,
 				isOfflineSignature ? keys.GetOfflineSignature ().size () : 0, keys.GetSignatureLen ())) return nullptr;
 			if (isOfflineSignature)
 			{
-				size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
+				size_t identityLen = keys.GetPublic ()->GetFullLen ();
 				if (keys.GetPublic ()->ToBuffer (packet + size, identityLen) != identityLen) return nullptr;
 				size += identityLen; // from
 				const auto & offlineSignature
-					= m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetOfflineSignature ();
+					= keys.GetOfflineSignature ();
 				memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
 				size += offlineSignature.size (); // offline signature
 			}
-			size_t signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
+			size_t signatureLen = keys.GetSignatureLen ();
 			uint8_t * signature = packet + size;
 			memset (signature, 0, signatureLen);
 			size += signatureLen;
 			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize));
-			if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
+			if (!keys.SignVerified (
 					{ packet, size }, { signature, signatureLen }))
 				return nullptr;
 		}
@@ -3034,8 +3038,9 @@ namespace stream
 			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n"
 			: "HTTP/1.1 429 Too Many Requests\r\n"
 			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n";
-		const auto & keys = m_Owner->GetPrivateKeys ();
-		const auto identity = m_Owner->GetIdentity ();
+		const auto signing = m_Owner->GetPrivateKeysSnapshot ();
+		const auto & keys = *signing;
+		const auto identity = keys.GetPublic ();
 		const auto identityLen = identity->GetFullLen ();
 		const auto signatureLen = keys.GetSignatureLen ();
 		const auto & offline = keys.GetOfflineSignature ();

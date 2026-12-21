@@ -107,6 +107,16 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Treat an offline renewal as an admission owned by the configured
+  service, even when two services share a destination. Read only the
+  registered private leaf outside the lifecycle mutex. Check the same
+  entry and revocation flag again under that mutex before activating
+  a successor. Stop/start of the same object must revoke in-flight
+  reads. Never call a load-or-create path during a refresh. Exercise
+  this with the blocked delegated read in `test-clientcontext-registry`.
+  Expiry in inventory comes from the actual service's signer even when
+  a legacy path cannot be monitored.
+
 - Address notes belong to an exact local (name, identity hash)
   binding. Promotion retains both notes. Removing an alternative
   must prune only that binding after committing the index. Retry

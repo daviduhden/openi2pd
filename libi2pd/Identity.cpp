@@ -917,7 +917,7 @@ namespace data
 			const uint8_t * offlineInfo = buf + ret;
 			uint32_t expires = bufbe32toh (buf + ret);
 			ret += 4; // expires timestamp
-			if (expires < i2p::util::GetSecondsSinceEpoch ())
+			if (expires <= i2p::util::GetSecondsSinceEpoch ())
 			{
 				LogPrint (eLogError, "Identity: Offline signature expired");
 				return 0;
@@ -1044,7 +1044,7 @@ namespace data
 		std::span<const uint8_t> authorization, std::span<const uint8_t> message, std::span<uint8_t> signature)
 	{
 		if (authorization.size () < OFFLINE_SIGNATURE_HEADER_LENGTH
-			|| bufbe32toh (authorization.data ()) < i2p::util::GetSecondsSinceEpoch ())
+			|| bufbe32toh (authorization.data ()) <= i2p::util::GetSecondsSinceEpoch ())
 			return i2p::unexpected (i2p::crypto::SigningError::Unavailable);
 		std::unique_ptr<i2p::crypto::Verifier> verifier (
 			IdentityEx::CreateVerifier (bufbe16toh (authorization.data () + 4)));
@@ -1081,20 +1081,36 @@ namespace data
 		return false;
 	}
 
-	void PrivateKeys::UpdateOfflineSignature (const PrivateKeys & other)
+	uint32_t PrivateKeys::OfflineExpiration () const noexcept
 	{
-		if (!m_Public || !other.m_Public || !other.IsOfflineSignature ()
-			|| m_Public->GetIdentHash () != other.m_Public->GetIdentHash ())
-			return;
-		// same identity (m_Public): refresh only the transient material and
-		// the signer
-		m_SigningPrivateKey = other.m_SigningPrivateKey;
-		m_OfflineSignature = other.m_OfflineSignature;
-		m_TransientSignatureLen = other.m_TransientSignatureLen;
-		m_TransientSigningPrivateKeyLen = other.m_TransientSigningPrivateKeyLen;
-		m_B33OfflineKeys = other.m_B33OfflineKeys;
-		m_Signer = nullptr;
-		CreateSigner ();
+		return IsOfflineSignature () && m_OfflineSignature.size () >= OFFLINE_SIGNATURE_HEADER_LENGTH
+			? bufbe32toh (m_OfflineSignature.data ()) : 0;
+	}
+
+	std::shared_ptr<const PrivateKeys> PrivateKeys::RenewOffline (const PrivateKeys & other, uint64_t now) const
+	{
+		const auto expires = other.OfflineExpiration ();
+		if (!m_Public || !other.m_Public || !OfflineExpiration () || expires <= now
+			|| expires <= OfflineExpiration () || m_Public->GetIdentHash () != other.m_Public->GetIdentHash ())
+			return {};
+		const auto & block = other.m_OfflineSignature;
+		const auto type = bufbe16toh (block.data () + 4);
+		const auto length = GetPrivateKeyLen ();
+		if ((type >= SIGNING_KEY_TYPE_RSA_SHA256_2048 && type <= SIGNING_KEY_TYPE_RSA_SHA512_4096)
+			|| !length || length > sizeof (m_PrivateKey) || length != other.GetPrivateKeyLen ()
+			|| CRYPTO_memcmp (m_PrivateKey, other.m_PrivateKey, length) != 0) return {};
+		const auto signature = m_Public->GetSignatureLen ();
+		if (!signature || signature >= block.size () || block.size () - signature <= OFFLINE_SIGNATURE_HEADER_LENGTH
+			|| !m_Public->Verify (block.data (), block.size () - signature, block.data () + block.size () - signature))
+			return {};
+		auto candidate = std::make_shared<PrivateKeys> (other);
+		candidate->m_Public = m_Public;
+		std::memcpy (candidate->m_PrivateKey, m_PrivateKey, sizeof (m_PrivateKey));
+		// A valid authorization does not prove that the private
+		// transient in the file corresponds to its delegated key.
+		std::vector<uint8_t> proof (candidate->GetSignatureLen ());
+		if (!candidate->SignVerified (block, proof)) return {};
+		return candidate;
 	}
 
 	void PrivateKeys::CreateSigner () const
