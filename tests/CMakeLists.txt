@@ -803,8 +803,9 @@ endif()
 # citations to a newer release merely by changing its reference pin.
 set(I2PD_INTEROP_REFERENCE "" CACHE PATH "Read-only I2P Java 2.14.1 comparison checkout")
 option(I2PD_INTEROP_HYBRID "Run the manual Linux Java Noise exchange" OFF)
+option(I2PD_INTEROP_IDENTITY "Compare signed public destinations against Java" OFF)
 option(I2PD_INTEROP_SU3 "Verify Java ECDSA SU3 reseed fixtures on Linux" OFF)
-if(I2PD_INTEROP_HYBRID OR I2PD_INTEROP_SU3)
+if(I2PD_INTEROP_HYBRID OR I2PD_INTEROP_SU3 OR I2PD_INTEROP_IDENTITY)
   if(NOT I2PD_INTEROP_REFERENCE OR NOT CMAKE_SYSTEM_NAME STREQUAL "Linux")
     message(FATAL_ERROR "Java exchanges require Linux and the external Java reference")
   endif()
@@ -828,6 +829,24 @@ if(I2PD_INTEROP_HYBRID)
       -cp "${peer_classes}" HybridExchange "$<TARGET_FILE:hybrid-peer>")
   set_tests_properties(interop-hybrid PROPERTIES LABELS "interop;security" TIMEOUT 120
     DEPENDS interop-reference)
+endif()
+if(I2PD_INTEROP_IDENTITY)
+  set(identity_classes "${CMAKE_CURRENT_BINARY_DIR}/identity-classes")
+  add_custom_target(identity-java
+    COMMAND "${CMAKE_COMMAND}" -E make_directory "${identity_classes}"
+    COMMAND "${Java_JAVAC_EXECUTABLE}" -proc:none -encoding UTF-8
+      -sourcepath "${I2PD_INTEROP_REFERENCE}/core/java/src" -d "${identity_classes}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/interop/IdentityExchange.java"
+    VERBATIM)
+  add_executable(identity-peer interop/identity-peer.cpp)
+  target_compile_features(identity-peer PRIVATE cxx_std_23)
+  target_link_libraries(identity-peer PRIVATE libi2pd libi2pdlang i2pd_warnings)
+  add_dependencies(identity-peer identity-java)
+  add_test(NAME interop-identity
+    COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${identity_classes}"
+      IdentityExchange "$<TARGET_FILE:identity-peer>")
+  set_tests_properties(interop-identity PROPERTIES
+    LABELS "interop;security" TIMEOUT 120 DEPENDS interop-reference)
 endif()
 if(I2PD_INTEROP_SU3)
   set(su3_classes "${CMAKE_CURRENT_BINARY_DIR}/su3-classes")

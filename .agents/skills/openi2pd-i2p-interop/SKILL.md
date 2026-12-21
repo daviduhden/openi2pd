@@ -99,6 +99,12 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For typed encryption keys compare Destination.readBytes(InputStream)
+  and writeBytes(OutputStream) separately from the array writer.
+  Require a matching stream and signature even if the pinned array
+  copy reports a source extent mismatch. Revisit the precise location
+  on reference upgrades. Never adapt the native layout to an exception.
+
 - For SU3 ECDSA, follow the current Java checkout's `SU3File.write`
   and `verifyAndMigrate` with a fresh reader for each file. Exercise
   P-256, P-384 and P-521 in separate ephemeral trust roots. Compare

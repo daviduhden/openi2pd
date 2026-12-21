@@ -150,6 +150,19 @@ CI job. The `interop` CI job clones the current 2.14.1 target and historical
 Neither path publishes, downloads into the repository, or contacts a live I2P
 peer.
 
+## Signed destination exchange
+
+The Linux interop job enables `I2PD_INTEROP_IDENTITY`. An ephemeral
+native producer emits only two signed public frames to a pipe. Java
+reads 391 bytes for Ed25519 and 395 for P-521, checks a sentinel,
+reserializes each stream and verifies the signature. A changed padding
+byte or a signed extent covering the sentinel must fail verification.
+The separate array overload attempts to copy 256 bytes from a typed
+32-byte public key at Destination.java line 123 in Java 2.14.1.
+Only that exact array exception is classified as a producer divergence.
+A returned array must match in full. Keep the stream assertions mandatory
+and the native truncation and expired offline tests independent.
+
 ## Java 2.14.1 ECDSA SU3 exchange
 
 The manual Linux `interop` job enables `I2PD_INTEROP_SU3`. It compiles
