@@ -12,13 +12,16 @@ Documents project documentation.
 
 ## First stable release on main
 
-Stabilize identity recovery, asynchronous ownership, storage, IPC and
-native interfaces before expanding optional parity. REL-400 tracks the
-[4.0.0 evidence gates](docs/release/4.0.0-readiness.md). REL-401 requires
-one exact main revision for every platform. Repeat the matrix on that
-revision before using the December 21 corrections for distribution.
-Follow the
-[release procedure](RELEASE.md) for immutable annotated tags and signing.
+The first stable release, openi2pd 4.0.0, was published on December 21,
+2026. The immutable annotated signed tag `v4.0.0` points to validated
+`main` commit `993377e84384c33cde1e343edfdc34dce2fcc51b`, and the
+[GitHub Release](https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0)
+carries 23 verified assets and aggregate `SHA256SUMS`. The
+[4.0.0 readiness register](docs/release/4.0.0-readiness.md) records the
+complete manual matrix, post-tag Android signer recovery and retained
+scope limits. Future stable releases require one exact validated main
+revision across every maintained platform and a new immutable tag; follow
+the [release procedure](RELEASE.md). No version branches are maintained.
 
 ## Java 2.14.1 program (2026-12-21)
 

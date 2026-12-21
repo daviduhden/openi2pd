@@ -122,7 +122,11 @@ stays in the configured signing custody.
 See the [Android Developer Console guide](https://developer.android.com/developer-verification/guides/android-developer-console)
 and the [APK alignment reference](https://developer.android.com/tools/zipalign).
 
-The first signed CI run and Console registration are pending.
+The first signed CI run passed on December 21, 2026 in run
+[50875465763](https://github.com/daviduhden/openi2pd/actions/runs/50875465763);
+it signed unsigned artifact `17469507360` from run `50868011069` for commit
+`993377e84384c33cde1e343edfdc34dce2fcc51b`. Android Developer Console
+registration remains pending.
 
 The release artifact also contains build-provenance.json. Compare its
 revision, repository and run identifiers with the selected workflow run.

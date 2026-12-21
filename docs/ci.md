@@ -315,12 +315,14 @@ uncommitted tree. Logs were downloaded for the completed jobs.
 
 ## Pending
 
-- Validate the selected 4.0.0 candidate commit across the complete manual
-  matrix, including Android API 29 emulator tests and signed-release
-  artifact verification where authorized.
+- Repeat the complete manual matrix, including Android API 29 emulator
+  tests and signed-release artifact verification where authorized, for
+  each future stable candidate. The 4.0.0 candidate matrix and signed APK
+  recovery are recorded in the
+  [4.0.0 readiness register](release/4.0.0-readiness.md).
 - Keep unresolved platform/product limitations in the
-  [4.0.0 readiness register](release/4.0.0-readiness.md) until matching
-  candidate evidence exists.
+  [4.0.0 readiness register](release/4.0.0-readiness.md) and feature
+  register while they remain outside tested scope.
 - Keep the action SHAs updated deliberately; do not switch back to mutable
   tags.
 

@@ -224,3 +224,59 @@ Revision `120b432f6d3fbf5b35296cc3ea97335c63d782af` (release preparation):
 - Linux OpenSSL 3/4 [50841658326](https://github.com/daviduhden/openi2pd/actions/runs/50841658326)/[50841664895](https://github.com/daviduhden/openi2pd/actions/runs/50841664895) and OpenBSD [50841670877](https://github.com/daviduhden/openi2pd/actions/runs/50841670877) failed the maintenance-checker fixture TF-120B-01 before toolchain setup.
 - Validation [50841689426](https://github.com/daviduhden/openi2pd/actions/runs/50841689426) failed Agent Skills at TF-120B-02 (`check-control-security.cmake` JNI attachment count) and Perl quality at TF-120B-01; its remaining jobs were cancelled with the other in-progress workflows on this revision.
 - Android [50841683722](https://github.com/daviduhden/openi2pd/actions/runs/50841683722) had passed the API 29 UI job before cancellation; Release preparation source had passed; Linux interoperability/components had passed before cancellation. No cancelled job supplies final matrix evidence; corrected candidate `5bda875de114dbf88ae28013bbd8bef0e45150f2` requires a fresh complete run.
+
+## Final 4.0.0 candidate and publication
+
+Revision `993377e84384c33cde1e343edfdc34dce2fcc51b` is the validated
+release commit. Every manual workflow dispatched on that revision passed:
+
+| Workflow | Run | Result and scope |
+|---|---|---|
+| Agent Knowledge Validation | [50860467103](https://github.com/daviduhden/openi2pd/actions/runs/50860467103) | success; knowledge contract passed |
+| Linux | [50860472205](https://github.com/daviduhden/openi2pd/actions/runs/50860472205) | success; GCC 13/Clang 17 floor, components/consumer and Java interoperability both providers. Eight root capability skips passed the separate unprivileged eight-case follow-up |
+| Linux OpenSSL 3.x | [50860477886](https://github.com/daviduhden/openi2pd/actions/runs/50860477886) | success; GCC and Clang full suites |
+| Linux OpenSSL 4.x | [50860483251](https://github.com/daviduhden/openi2pd/actions/runs/50860483251) | success; GCC and Clang full suites |
+| OpenBSD | [50860488255](https://github.com/daviduhden/openi2pd/actions/runs/50860488255) | success; OpenBSD 8.0/Clang/LibreSSL, four root capability skips passed separate unprivileged credential checks, POSIX Make and staged install/port checks |
+| Windows | [50860493416](https://github.com/daviduhden/openi2pd/actions/runs/50860493416) | success; MSYS2/Clang64 full graph and tests, MSVC selected tests/install and CHM; POSIX control socket skipped |
+| Android | [50860498805](https://github.com/daviduhden/openi2pd/actions/runs/50860498805) | success; arm64/x86_64 builds, JVM tests, Lint, Javadoc/JNI and API 29 emulator UI; production signer skipped as expected |
+| Validation | [50860503916](https://github.com/daviduhden/openi2pd/actions/runs/50860503916) | success; source docs, skills static, Perl quality, ASan+UBSan, UBSan, TSan and bounded fuzz smoke |
+| Packaging and service validation | [50860509179](https://github.com/daviduhden/openi2pd/actions/runs/50860509179) | success; services, Debian, lintian/autopkgtest, remove/purge, static musl and container |
+| Release preparation | [50860514581](https://github.com/daviduhden/openi2pd/actions/runs/50860514581) | success; reproducible source archive and 30-minute recovery soak |
+| Security | [50860519661](https://github.com/daviduhden/openi2pd/actions/runs/50860519661) | success; dependency review and SPDX SBOM |
+| Instrumented OpenSSL TSan diagnostic | [50860524669](https://github.com/daviduhden/openi2pd/actions/runs/50860524669) | success; provider concurrency |
+
+Successful-run logs contained no project compiler warnings or errors.
+The root skips and follow-up checks, Windows POSIX control-socket skip,
+and external Java/MSYS2/native-access/Node Buffer notices remain recorded
+in the readiness register. The source tar commit ID matched the tagged
+commit.
+
+### Android signing after the tag
+
+The unsigned production artifact was built from the tagged commit in
+Android run [50868011069](https://github.com/daviduhden/openi2pd/actions/runs/50868011069)
+(artifact `android-production-unsigned`, ID `17469507360`). The attached
+signer failed on a stale Build Tools 37 `aapt2` badge label. Because the
+published tag is immutable, workflow-only fixes landed on `main` after
+tagging and reused that exact verified unsigned artifact:
+
+| Workflow commit | Run | Outcome |
+|---|---|---|
+| `993377e84384c33cde1e343edfdc34dce2fcc51b` | [50868011069](https://github.com/daviduhden/openi2pd/actions/runs/50868011069) | Unsigned build passed; signer failed because `aapt2` reports `minSdkVersion:'29'` |
+| `28b5c5ca3` | [50874990042](https://github.com/daviduhden/openi2pd/actions/runs/50874990042) | Failed: cross-run artifact download required explicit `github.token` |
+| `6b1a9d320` | [50875193365](https://github.com/daviduhden/openi2pd/actions/runs/50875193365) | Download/signing passed; verification failed on Build Tools 37 `apksigner` label `V3.0 Signer: certificate SHA-256 digest:` |
+| `7a858af5d` | [50875465763](https://github.com/daviduhden/openi2pd/actions/runs/50875465763) | Success: signed artifact `openi2pd-android-release` ID `17470101399`, provenance revision `993377e84384c33cde1e343edfdc34dce2fcc51b`, unsigned run `50868011069`, unsigned artifact ID `17469507360` |
+
+The signed APK (SHA-256
+`3e4c4e26c8c164626960238646ba1a8615e0a78883a84bab889a0be179db26f9`,
+certificate SHA-256
+`7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`)
+passed v2/v3 verification, package/version/API/ABI checks and is not
+debuggable. The release was published at
+<https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0> with 23
+assets; the tag remains `v4.0.0` (tag object
+`fb72c5f3b4cbf0961fc3acc3f9b7ad767230045b`) on commit
+`993377e84384c33cde1e343edfdc34dce2fcc51b`. No branch was created. The
+post-tag workflow-only commits and this tracking documentation were
+checked with compile-free workflow/knowledge checks; no full platform
+matrix is claimed for them.

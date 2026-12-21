@@ -9928,3 +9928,51 @@ The [audit register](docs/FEATURE-PARITY.md#native-audit-continuation-2026-12-21
 also records deferred candidates that are not part of this implementation
 increment. Manual workflow results will be recorded in
 [docs/ci/parity-december.md](docs/ci/parity-december.md) after dispatch.
+
+## 2026-12-21 — openi2pd 4.0.0 stable release publication
+
+REL-400 and REL-401 are Validated by CI. The immutable annotated signed
+tag `v4.0.0` (tag object
+`fb72c5f3b4cbf0961fc3acc3f9b7ad767230045b`) points to validated `main`
+commit `993377e84384c33cde1e343edfdc34dce2fcc51b`. The
+[GitHub Release](https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0)
+was published as a normal latest stable release (not draft or prerelease)
+on December 21, 2026 at 19:02:10 UTC with 23 assets and aggregate
+`SHA256SUMS`. No version branch was created; remote `main` advanced only
+through normal fast-forward post-tag commits.
+
+- Validated by CI — the twelve manual workflows on `993377e84` passed:
+  Agent Knowledge Validation 50860467103, Linux 50860472205, Linux
+  OpenSSL 3.x 50860477886, Linux OpenSSL 4.x 50860483251, OpenBSD
+  50860488255, Windows 50860493416, Android 50860498805, Validation
+  50860503916, Packaging 50860509179, Release preparation 50860514581,
+  Security 50860519661 and Instrumented OpenSSL TSan 50860524669.
+  Successful-run warnings and skips were reviewed; the Linux and OpenBSD
+  root-capability skips passed separate unprivileged follow-up checks.
+- Validated by CI — source archive Git commit ID matched the tag target;
+  all 22 payload assets matched local SHA-256 verification and remote
+  release digests, including the signed Android APK, legal notices,
+  platform BUILDINFO/provenance, packages and SPDX SBOM.
+- Validated by CI — signed Android production APK was produced from
+  verified unsigned artifact `17469507360` from run 50868011069 by signer
+  run 50875465763 (`openi2pd-android-release` ID 17470101399). Post-tag
+  workflow fixes `28b5c5ca3`, `6b1a9d320` and `7a858af5d` corrected
+  Build Tools 37 output matching and cross-run artifact download without
+  moving tag `v4.0.0`; intermediate failed runs 50874990042 and 50875193365
+  published nothing. Signed APK SHA-256
+  `3e4c4e26c8c164626960238646ba1a8615e0a78883a84bab889a0be179db26f9`,
+  certificate SHA-256
+  `7d601c2bdf73a438589234156e85aad24d431e27d030488419f6289e2c30332e`,
+  package `dev.uhden.i2pd`, versionName `4.0.0`, versionCode `4000003`,
+  ABI `arm64-v8a`; provenance revision is `993377e84`.
+- Implemented / static; Pending CI documentation checks — this
+  post-publication readiness/tracking update. Compile-free workflow and
+  agent-knowledge checks passed locally; no full platform matrix was
+  dispatched for the post-tag workflow-only commits. The tag remains
+  fixed at `993377e84384c33cde1e343edfdc34dce2fcc51b`.
+- Remaining limitations remain recorded in
+  [the readiness register](docs/release/4.0.0-readiness.md) and
+  [release notes](RELEASE.md): live multi-day/NAT/floodfill and complete
+  Java interoperability are not certified; optional process separation is
+  narrow; Android Developer Console registration is still pending; and
+  reproducible native binaries across all toolchains are not claimed.

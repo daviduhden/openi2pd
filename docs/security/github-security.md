@@ -94,7 +94,7 @@ coverage is not claimed.
 | Repository rulesets | Active ruleset `Protect main from deletion and force pushes` blocks branch deletion and non-fast-forward updates on `refs/heads/main` | Keep normal pushes available for the sole maintainer. |
 | Branch protection on `main` | No classic branch protection; covered by the active repository ruleset | No additional required checks because CI is manual-only. |
 | Release environment | `android-openi2pd-release` has required reviewer `daviduhden`, branch policy, admin bypass allowed | Keep signing secrets only in this environment. |
-| Release tags/assets | None published | No attestation or SBOM release gate yet. |
+| Release tags/assets | `v4.0.0` published December 21, 2026 with 23 assets, signed Android APK and SPDX SBOM | No Artifact Attestation or independent SBOM signature is published; the signed tag and APK certificate are verified separately. |
 
 ## Security advisories and private reporting
 
@@ -280,16 +280,18 @@ follow-up is listed after them.
    gh workflow run "Security" --ref main \
      -f base_ref=main -f head_ref=<reviewed-branch-or-sha>
    ```
-3. **Run the normal manual validation workflows on the published revision.**
+3. **Run the normal manual validation workflows on each future published
+   revision.** The 4.0.0 candidate matrix completed on
+   `993377e84384c33cde1e343edfdc34dce2fcc51b`.
 4. **Enable optional secret scanning features through the UI** only if the
    plan later offers them; do not add exclusions that hide credentials.
 5. **Custom patterns:** none configured; the provider patterns cover standard
    credentials, while a project-specific PEM/key regex would flag the
    documented synthetic family key example and test fixtures and needs a
    narrower validated design first.
-6. **Release supply chain:** add Artifact Attestations and release SBOM
-   signing only with explicit authorization when a real release pipeline
-   exists.
+6. **Release supply chain:** the 4.0.0 release is published without Artifact
+   Attestations or independent SBOM signing; add those only with explicit
+   authorization for a future release.
 
 ## Validation status
 

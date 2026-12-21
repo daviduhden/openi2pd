@@ -2526,4 +2526,35 @@ full suite showed 99%, four failures of 286):
   is a parser-state fix, not a marker relaxation.
 
 The Linux floor jobs also failed the same four; all other tests passed.
-Fresh CI is required for the corrected candidate.
+
+The corrected marker/parser sequence (`161bf0f7e`, `496e6511a`,
+`993377e84`) and the other fixture corrections passed the complete
+manual matrix on `993377e84384c33cde1e343edfdc34dce2fcc51b`; see the
+final-candidate table in [the run ledger](parity-december.md).
+
+### TF-9933-01 — Android production signer Build Tools 37 labels
+
+The Android run with `sign_release=true` on
+`993377e84384c33cde1e343edfdc34dce2fcc51b`
+([50868011069](https://github.com/daviduhden/openi2pd/actions/runs/50868011069))
+built and verified the unsigned production APK, but signer job
+`157026446807` failed at API-floor inspection: Build Tools 37.0.0
+`aapt2 dump badging` reports `minSdkVersion:'29'`, not the older
+`sdkVersion:'29'`. After tagging, workflow-only commit `28b5c5ca3` fixed
+that check and added guarded reuse of the exact verified unsigned
+artifact. Its first recovery run
+[50874990042](https://github.com/daviduhden/openi2pd/actions/runs/50874990042)
+failed before download because `actions/download-artifact` requires an
+explicit `github.token` when `run-id` targets another run; committed in
+`6b1a9d320`. Run
+[50875193365](https://github.com/daviduhden/openi2pd/actions/runs/50875193365)
+downloaded, aligned and signed correctly, then failed certificate
+verification because Build Tools 37 `apksigner` prints `V3.0 Signer:
+certificate SHA-256 digest:` rather than `Signer #1 certificate SHA-256
+digest:`. Commit `7a858af5d` matched the current label and regex-rejected
+debug DNs. Run
+[50875465763](https://github.com/daviduhden/openi2pd/actions/runs/50875465763)
+succeeded, signed unsigned artifact `17469507360` from run `50868011069`,
+and produced signed artifact `openi2pd-android-release` ID `17470101399`
+with provenance revision `993377e84384c33cde1e343edfdc34dce2fcc51b`.
+No failed signer run published an asset.

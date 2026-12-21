@@ -12,13 +12,17 @@ Documents project documentation.
 
 ## First stable release
 
-- REL-400 — In progress. Prioritize [4.0.0 blockers](docs/release/4.0.0-readiness.md)
-  over optional parity. Manual checks cover multiple main revisions.
-  Pending CI tests for a single candidate and outstanding device,
-  upgrade, isolation and signing evidence.
-- REL-401 — Blocked. Select a published main SHA under separate authority,
-  close P0 and P1 with matching logs and verify upgrades and signatures.
-  No tag or distribution is authorized during preparation.
+- REL-400 — Validated by CI. The complete manual matrix passed on
+  `993377e84384c33cde1e343edfdc34dce2fcc51b`; see the
+  [4.0.0 readiness register](docs/release/4.0.0-readiness.md) for exact
+  runs, signing recovery and retained scope limitations.
+- REL-401 — Validated by CI. Signed annotated tag `v4.0.0` (tag object
+  `fb72c5f3b4cbf0961fc3acc3f9b7ad767230045b`) points to that exact main
+  commit. The GitHub Release
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0> was
+  published as normal latest stable on December 21, 2026 with 23 verified
+  assets and aggregate `SHA256SUMS`; no version branch was created.
+  Future fixes use new immutable `vX.Y.Z` tags.
 
 ## Approved parity work (2026-12-21)
 

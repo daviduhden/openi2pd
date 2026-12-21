@@ -112,9 +112,14 @@ test, dispatch workflows, or modify tracked files.
 
 ## Known issues and decisions
 
-- The first stable release is openi2pd 4.0.0; the router reports I2P
-  0.9.70 on network 2 and Android uses `versionName 4.0.0` with
-  `versionCode 4000000` plus per-ABI offsets.
+- openi2pd 4.0.0 is published at
+  <https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0> with 23
+  assets; immutable signed tag `v4.0.0` points to
+  `993377e84384c33cde1e343edfdc34dce2fcc51b`. Post-tag workflow-only
+  fixes on `main` corrected the Android signer without moving that tag.
+  The router reports I2P 0.9.70 on network 2 and Android uses
+  `versionName 4.0.0` with `versionCode 4000000` plus per-ABI offsets.
+  Future corrections require a new immutable version tag.
 - The manual `Release preparation` workflow reproduces the source archive
   and runs a bounded recovery soak; it does not publish or create a tag.
 - Android production signing is opt-in through the protected

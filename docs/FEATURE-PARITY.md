@@ -12,11 +12,13 @@ Documents project documentation.
 
 ## 4.0.0 stabilization
 
-No parity status advances on a version bump. Recheck tunnel failure paths,
-router publication and lookup retries, SAM delivery, I2PSnark verification
-and storage completion, Android SAF cancellation and TUI input rejection.
-The [candidate gates](release/4.0.0-readiness.md) require end-to-end
-evidence before expanding support claims.
+No parity status advances on a version bump. openi2pd 4.0.0 was published
+on December 21, 2026; parity rows remain separate from product release
+status. Recheck tunnel failure paths, router publication and lookup
+retries, SAM delivery, I2PSnark verification and storage completion,
+Android SAF cancellation and TUI input rejection. The
+[readiness register](release/4.0.0-readiness.md) records the validated
+candidate and retained evidence gaps before expanding support claims.
 
 ## Approved Java 2.14.1 proposals
 
