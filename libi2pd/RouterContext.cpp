@@ -568,7 +568,7 @@ bool RouterContext::SignSSU2 (const i2p::data::SSU2SignatureInput & input, std::
 	if (!i2p::data::SSU2SignatureInput::Decode (input.Kind (), input.Payload (),
 			{ local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ())) return false;
 	const auto body = input.Body ();
-	if (!m_RouterSigner) return m_Keys.SignVerified (body, signature);
+	if (!m_RouterSigner) return m_Keys.SignVerified (body, signature).has_value ();
 	const bool verified = m_RouterSigner->SignSSU2 (input, signature)
 		&& identity->Verify (body.data (), body.size (), signature.data ());
 	if (!verified)

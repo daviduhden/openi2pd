@@ -606,3 +606,8 @@ Trust diagnostics recompute validity on a detached inventory using
 the copied public ASN.1 windows. Verify both forward expiration and
 backward clock adjustment without reloading keys. The sorted display
 cannot authorize a signer or replace live verification.
+
+Trace the return type of both signing branches. PrivateKeys::SignVerified
+returns SigningResult with an explicit boolean conversion. In a boolean
+adapter use has_value() and retain verification. A successful contextual
+conversion in a condition does not imply a valid return conversion.

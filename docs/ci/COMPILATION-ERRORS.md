@@ -2840,3 +2840,17 @@ integer resource. Java compilation and 249 JVM tests had passed.
 No other direct switch expression was found in format arguments.
 a807e59e2 supplies an integer method and checks all six periods.
 Keep the resource numeric in every locale. Revalidation pending.
+
+### CE-DC4C-01 — SSU2 control signature result
+
+Revision dc4cd4e22be1b722c7b05ae57acd999fcbd12a89 failed at
+RouterContext.cpp:571. SignVerified returns SigningResult. Its explicit
+conversion is not available in a bool return. GCC 13
+50829669315/156873335153, Clang install and Java jobs 156873334413
+and 156873334882, Android 50829674161/156873353078 and 156873353619,
+recovery 50829712145/156873474067, Debian 50829698887/156873439767
+and Clang OpenSSL 3 50829680633/156873407136 report the same error.
+Identity returns the typed result and TransportSession uses contextual
+conversion. Use has_value() at the local adapter and check rejection
+of a changed signature before signing again. The test target is
+test-routercontext-update-race. All downstream steps need fresh evidence.

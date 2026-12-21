@@ -64,6 +64,9 @@ struct RouterPersistenceTestAccess
 		std::array<uint8_t, 64> signature {};
 		assert (input && router.SignSSU2 (*input, signature));
 		assert (router.GetIdentity ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
+		signature.front () ^= 1;
+		assert (!router.GetIdentity ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
+		assert (router.SignSSU2 (*input, signature));
 		assert (!router.SignSSU2 (*input, std::span (signature).first (63)));
 		struct Broken final : data::RouterInfoSigner
 		{
