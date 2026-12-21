@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Pass severity explicitly on all SetStatus paths, including informational
+messages. PutLine consumes translated views synchronously and never
+retains a borrowed catalog reference.
+
 Bind address review to an immutable preview for the lifetime of the
 prompt. Recheck terminal capacity before consuming an approval. A
 truncated status bar cannot serve as the confirmation preview.

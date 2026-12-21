@@ -2713,3 +2713,13 @@ on 4.1. The test mutation also needs the new string setter according to
 the [4.1.1 header](https://github.com/openssl/openssl/blob/openssl-4.1.1/include/openssl/asn1.h.in).
 This latter use was a static finding. Keep the existing APIs for older
 versions and LibreSSL. Pending manual CI.
+
+### CE-8AB6-02 — TUI status severity and rendered labels
+
+[50703082871](https://github.com/daviduhden/openi2pd/actions/runs/50703082871)
+on 8ab66682cf49ce97fdd715ec4ed60d9f2e6e276e, Debian job 156456744081.
+tui/main.cpp lines 2938 and 5842 omit severity for empty address
+review and ongoing metainfo retrieval. Lines 4942 and 5786 pass
+translation views to PutLine. Mark the two statuses informational,
+borrow rendered labels synchronously, and guard both cases in the i18n
+contract. Four passing jobs did not prove Debian compilation.

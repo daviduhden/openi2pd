@@ -229,3 +229,9 @@ else()
 endif()
 
 message(STATUS "i18n-static: OK")
+
+assert_present("${tui_text}" "App::PutLine (int row, std::string_view text,"
+  "synchronous rendering accepts catalog views")
+if(tui_text MATCHES [=[SetStatus \("[^"]*"\);]=])
+  message(FATAL_ERROR "Every literal status needs an explicit severity")
+endif()

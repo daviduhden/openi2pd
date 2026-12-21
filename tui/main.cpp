@@ -1731,7 +1731,7 @@ private:
 	void BuildDetailPeers (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const;
 	void BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const;
 	void BuildDetailComments (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const;
-	void PutLine (int row, const std::string & text, int width, int attributes = 0);
+	void PutLine (int row, std::string_view text, int width, int attributes = 0);
 
 	void HandleKey (int key);
 
@@ -2940,7 +2940,7 @@ void App::ReviewAddresses (std::string name)
 			}
 		}
 	}
-	if (m_Reviews.empty ()) SetStatus ("No changes or alternatives");
+	if (m_Reviews.empty ()) SetStatus ("No changes or alternatives", false);
 	else PromptReview ();
 }
 
@@ -4355,7 +4355,7 @@ void App::CycleTorrentTunnel (int delta)
 /// @param width Whole-line column budget; wide glyphs count as two.
 /// @param attributes Theme attributes; 0 keeps the current attribute.
 /// @post Single-line attributes return to normal before returning.
-void App::PutLine (int row, const std::string & text, int width, int attributes)
+void App::PutLine (int row, std::string_view text, int width, int attributes)
 {
 	terminal::Move (row, 0);
 	terminal::ClearToEol ();
@@ -5874,7 +5874,7 @@ void App::HandleKey (int key)
 					HumanBytes (session.fetchPayload).c_str ());
 				BeginPrompt (PromptKind::TorrentFetchConfirm, "Import? [y/N] ");
 			}
-			else if (session.fetchPhase == "reading") SetStatus ("Fetching metainfo, W cancels");
+			else if (session.fetchPhase == "reading") SetStatus ("Fetching metainfo, W cancels", false);
 			else
 				BeginPrompt (PromptKind::TorrentFetch, "I2P metainfo URL (http://host.i2p/file): ");
 			return;
