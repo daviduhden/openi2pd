@@ -4466,6 +4466,31 @@ namespace transport
 		}
 	}
 
+	SSU2PeerTestCode VerifySSU2PeerTestMsg1 (uint8_t messageType,
+		const std::shared_ptr<const i2p::data::IdentityEx> & alice, const i2p::data::IdentHash & bob,
+		std::span<const uint8_t> signedData, uint64_t now)
+	{
+		if (messageType != 1) return eSSU2PeerTestCodeBobSignatureFailure;
+		if (!alice) return eSSU2PeerTestCodeBobReasonUnspecified;
+		if (!signedData.data () || signedData.size () < 10) return eSSU2PeerTestCodeBobSignatureFailure;
+		const size_t asz = signedData[9];
+		if (asz != 6 && asz != 18) return eSSU2PeerTestCodeBobSignatureFailure;
+		const size_t fieldsLen = 10 + asz;
+		const size_t sigLen = alice->GetSignatureLen ();
+		if (sigLen == 0 || signedData.size () != fieldsLen + sigLen)
+			return eSSU2PeerTestCodeBobSignatureFailure;
+		std::array<uint8_t, 32 + 10 + 18> payload {};
+		memcpy (payload.data (), bob.data (), bob.len);
+		memcpy (payload.data () + 32, signedData.data (), fieldsLen);
+		const auto & aliceHash = alice->GetIdentHash ();
+		const auto input = i2p::data::SSU2SignatureInput::Decode (i2p::data::SSU2SignatureInput::Purpose::AliceTest,
+			{ payload.data (), 32 + fieldsLen }, { aliceHash.data (), aliceHash.len }, now);
+		if (!input) return eSSU2PeerTestCodeBobSignatureFailure;
+		if (!alice->Verify (input->Body ().data (), input->Body ().size (), signedData.data () + fieldsLen))
+			return eSSU2PeerTestCodeBobSignatureFailure;
+		return eSSU2PeerTestCodeAccept;
+	}
+
 	void SSU2Session::HandlePeerTest (const uint8_t * buf, size_t len)
 	{
 		// msgs 1-4. Layout: msg, code, flag [, 32-byte hash for 2/4],
@@ -4581,6 +4606,23 @@ namespace transport
 		{
 		case 1: // Bob from Alice
 		{
+			// Verify Alice's signed transcript before selecting a Charlie or
+			// allocating Bob-side test state. Use the authenticated session
+			// identity so no netDb or disk lookup is needed here.
+			const auto localIdentity = i2p::context.GetIdentity ();
+			const i2p::data::IdentHash bobHash
+				= localIdentity ? localIdentity->GetIdentHash () : i2p::data::IdentHash {};
+			const auto verification = VerifySSU2PeerTestMsg1 (
+				msg, remoteIdentity, bobHash, { buf + offset, len - offset }, i2p::util::GetSecondsSinceEpoch ());
+			if (verification != eSSU2PeerTestCodeAccept)
+			{
+				if (verification == eSSU2PeerTestCodeBobSignatureFailure)
+					LogPrint (eLogWarning, "SSU2: Peer test 1 signature verification failed");
+				else
+					LogPrint (eLogWarning, "SSU2: Peer test 1 rejected without Alice identity");
+				sendPeerTest4Error (verification);
+				return;
+			}
 			auto session = m_Server.GetRandomPeerTestSession (
 				static_cast<i2p::data::RouterInfo::CompatibleTransports> (
 					(asz == 6) ? i2p::data::RouterInfo::eSSU2V4 : i2p::data::RouterInfo::eSSU2V6),
@@ -4598,9 +4640,11 @@ namespace transport
 				else
 				{
 					auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
-					// Alice's RouterInfo
+					// Alice's RouterInfo is optional for forwarding. Use only
+					// an already resident buffer: no disk I/O on the SSU2
+					// service thread.
 					auto r = i2p::data::netdb.FindRouter (GetRemoteIdentity ()->GetIdentHash ());
-					if (r && (r->IsUnreachable () || !i2p::data::netdb.PopulateRouterInfoBuffer (r))) r = nullptr;
+					if (r && !r->GetSharedBuffer ()) r = nullptr;
 					size_t riMaxLen = (len + 32 < m_MaxPayloadSize) ? m_MaxPayloadSize - len - 32 : 0;
 					packet->payloadSize = r ? CreateRouterInfoBlock (packet->payload, riMaxLen, r) : 0;
 					if (!packet->payloadSize && r) session->SendFragmentedMessage (CreateDatabaseStoreMsg (r));

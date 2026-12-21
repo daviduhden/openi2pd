@@ -195,6 +195,8 @@ RouterContext::RouterContext ()
 	, m_ShareRatio (100)
 	, m_Status (eRouterStatusUnknown)
 	, m_StatusV6 (eRouterStatusUnknown)
+	, m_ForcedFirewalled4 (false)
+	, m_ForcedFirewalled6 (false)
 	, m_Error (eRouterErrorNone)
 	, m_ErrorV6 (eRouterErrorNone)
 	, m_Testing (false)
@@ -241,6 +243,23 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	m_StartupTime.store (i2p::util::GetMonotonicSeconds (), std::memory_order_relaxed);
 	m_PreviousPublicationMs.store (0);
 
+	// Read the forced-firewalled policy before the initial RouterInfo is
+	// built so its addresses and publication never appear reachable for
+	// the selected family. Hidden mode keeps its existing behaviour.
+	bool forced4 = false, forced6 = false;
+	i2p::config::GetOption ("ssu2.firewalled4", forced4);
+	i2p::config::GetOption ("ssu2.firewalled6", forced6);
+	bool trust = false, hidden = false;
+	i2p::config::GetOption ("trust.enabled", trust);
+	if (trust) i2p::config::GetOption ("trust.hidden", hidden);
+	if (hidden)
+	{
+		forced4 = false;
+		forced6 = false;
+	}
+	m_ForcedFirewalled4.store (forced4, std::memory_order_relaxed);
+	m_ForcedFirewalled6.store (forced6, std::memory_order_relaxed);
+
 	bool requireSigner = false;
 	i2p::config::GetOption ("privsep.routersigner", requireSigner);
 	if (requireSigner && !signer) throw std::runtime_error ("Router: required signing worker unavailable");
@@ -262,6 +281,7 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	}
 	else if (!Load ())
 		CreateNewRouter ();
+	ApplyForcedFirewalled ();
 	m_Decryptor = m_Keys.CreateDecryptor (nullptr);
 	m_TunnelDecryptor = m_Keys.CreateDecryptor (nullptr);
 	if (!m_Decryptor || !m_TunnelDecryptor) throw std::runtime_error ("Router: key initialization failed");
@@ -439,7 +459,7 @@ void RouterContext::NewRouterInfo ()
 			uint16_t ntcp2Port;
 			i2p::config::GetOption ("ntcp2.port", ntcp2Port);
 			if (!ntcp2Port) ntcp2Port = port;
-			if (ntcp2Published && ntcp2Port)
+			if (ntcp2Published && ntcp2Port && !m_ForcedFirewalled4.load (std::memory_order_relaxed))
 			{
 				boost::asio::ip::address addr;
 				if (!host.empty ()) addr = boost::asio::ip::make_address (host);
@@ -459,7 +479,7 @@ void RouterContext::NewRouterInfo ()
 			uint16_t ssu2Port;
 			i2p::config::GetOption ("ssu2.port", ssu2Port);
 			if (!ssu2Port) ssu2Port = port;
-			if (ssu2Published && ssu2Port)
+			if (ssu2Published && ssu2Port && !m_ForcedFirewalled4.load (std::memory_order_relaxed))
 			{
 				boost::asio::ip::address addr;
 				if (!host.empty ()) addr = boost::asio::ip::make_address (host);
@@ -489,7 +509,7 @@ void RouterContext::NewRouterInfo ()
 				uint16_t ntcp2Port;
 				i2p::config::GetOption ("ntcp2.port", ntcp2Port);
 				if (!ntcp2Port) ntcp2Port = port;
-				if (ntcp2Published && ntcp2Port)
+				if (ntcp2Published && ntcp2Port && !m_ForcedFirewalled6.load (std::memory_order_relaxed))
 				{
 					std::string ntcp2Host;
 					if (!i2p::config::IsDefault ("ntcp2.addressv6"))
@@ -513,7 +533,7 @@ void RouterContext::NewRouterInfo ()
 				uint16_t ssu2Port;
 				i2p::config::GetOption ("ssu2.port", ssu2Port);
 				if (!ssu2Port) ssu2Port = port;
-				if (ssu2Published && ssu2Port)
+				if (ssu2Published && ssu2Port && !m_ForcedFirewalled6.load (std::memory_order_relaxed))
 				{
 					boost::asio::ip::address addr;
 					if (!host.empty ()) addr = boost::asio::ip::make_address (host);
@@ -709,8 +729,51 @@ void RouterContext::SetTestingV6 (bool testing)
 		m_ErrorV6.store (eRouterErrorNone, std::memory_order_relaxed);
 }
 
+void RouterContext::SetForcedFirewalled (bool v4, bool v6)
+{
+	m_ForcedFirewalled4.store (v4, std::memory_order_relaxed);
+	m_ForcedFirewalled6.store (v6, std::memory_order_relaxed);
+	ApplyForcedFirewalled ();
+}
+
+void RouterContext::ApplyForcedFirewalled ()
+{
+	if (!GetIdentity () || IsHidden ()) return;
+	const bool forced4 = m_ForcedFirewalled4.load (std::memory_order_relaxed);
+	const bool forced6 = m_ForcedFirewalled6.load (std::memory_order_relaxed);
+	if (!forced4 && !forced6) return;
+	if (forced4 && SupportsV4 ())
+	{
+		const auto status = GetStatus ();
+		if (status != eRouterStatusProxy && status != eRouterStatusStan && status != eRouterStatusMesh)
+			SetStatus (eRouterStatusFirewalled);
+	}
+	if (forced6 && SupportsV6 ())
+	{
+		const auto status = GetStatusV6 ();
+		if (status != eRouterStatusProxy && status != eRouterStatusStan && status != eRouterStatusMesh)
+			SetStatusV6 (eRouterStatusFirewalled);
+	}
+}
+
+RouterStatus RouterContext::EffectiveStatus (bool v4, RouterStatus requested, RouterStatus previous) const
+{
+	const bool forced = v4 ? m_ForcedFirewalled4.load (std::memory_order_relaxed)
+						   : m_ForcedFirewalled6.load (std::memory_order_relaxed);
+	if (!forced || IsHidden ()) return requested;
+	if (requested != eRouterStatusOK && requested != eRouterStatusUnknown) return requested;
+	switch (previous)
+	{
+	case eRouterStatusProxy:
+	case eRouterStatusStan:
+	case eRouterStatusMesh: return previous;
+	default: return eRouterStatusFirewalled;
+	}
+}
+
 void RouterContext::SetStatus (RouterStatus status)
 {
+	status = EffectiveStatus (true, status, m_Status.load (std::memory_order_relaxed));
 	SetTesting (false);
 	auto previous = m_Status.exchange (status, std::memory_order_relaxed);
 	if (previous != status)
@@ -747,6 +810,7 @@ void RouterContext::SetStatus (RouterStatus status)
 
 void RouterContext::SetStatusV6 (RouterStatus status)
 {
+	status = EffectiveStatus (false, status, m_StatusV6.load (std::memory_order_relaxed));
 	SetTestingV6 (false);
 	auto previous = m_StatusV6.exchange (status, std::memory_order_relaxed);
 	if (previous != status)
@@ -765,6 +829,54 @@ void RouterContext::SetStatusV6 (RouterStatus status)
 		default:;
 		}
 	}
+}
+
+void RouterContext::UpdateReachabilityCapsLocked ()
+{
+	const bool v4Supported = m_RouterInfo.IsV4 ();
+	const bool v6Supported = m_RouterInfo.IsV6 ();
+	const bool forced4 = m_ForcedFirewalled4.load (std::memory_order_relaxed);
+	const bool forced6 = m_ForcedFirewalled6.load (std::memory_order_relaxed);
+	const auto status4 = m_Status.load (std::memory_order_relaxed);
+	const auto status6 = m_StatusV6.load (std::memory_order_relaxed);
+	const auto reachable = [&] (bool v4)
+	{
+		if (v4 ? forced4 : forced6) return false;
+		const auto status = v4 ? status4 : status6;
+		return status == eRouterStatusOK || status == eRouterStatusMesh;
+	};
+	const auto blocked = [&] (bool v4)
+	{
+		if (v4 ? forced4 : forced6) return true;
+		const auto status = v4 ? status4 : status6;
+		return status == eRouterStatusFirewalled || status == eRouterStatusProxy || status == eRouterStatusStan;
+	};
+	const bool anySupported = v4Supported || v6Supported;
+	const bool anyReachable = (v4Supported && reachable (true)) || (v6Supported && reachable (false));
+	const bool allBlocked
+		= anySupported && (!v4Supported || blocked (true)) && (!v6Supported || blocked (false));
+	uint8_t caps = m_RouterInfo.GetCaps ();
+	if (anyReachable)
+	{
+		caps &= ~i2p::data::RouterInfo::eUnreachable;
+		caps |= i2p::data::RouterInfo::eReachable;
+		if (m_IsFloodfill.load (std::memory_order_relaxed)) caps |= i2p::data::RouterInfo::eFloodfill;
+	}
+	else if (allBlocked)
+	{
+		caps &= ~i2p::data::RouterInfo::eReachable;
+		caps |= i2p::data::RouterInfo::eUnreachable;
+		caps &= ~i2p::data::RouterInfo::eFloodfill;
+	}
+	else
+	{
+		// One family is still undecided or reachable while the other is
+		// explicitly unavailable. Do not set the router-wide U flag and
+		// hide the unaffected family's published address.
+		caps &= ~i2p::data::RouterInfo::eReachable;
+		caps &= ~i2p::data::RouterInfo::eUnreachable;
+	}
+	if (caps != m_RouterInfo.GetCaps ()) UpdateCapsLocked (caps);
 }
 
 void RouterContext::UpdatePort (int port)
@@ -800,22 +912,24 @@ bool RouterContext::PublishNTCP2AddressLocked (int port, bool publish, bool v4, 
 	if (!m_NTCP2Keys) return false;
 	auto addresses = m_RouterInfo.GetAddresses ();
 	if (!addresses) return false;
+	const bool publishV4 = publish && !m_ForcedFirewalled4.load (std::memory_order_relaxed);
+	const bool publishV6 = publish && !m_ForcedFirewalled6.load (std::memory_order_relaxed);
 	bool updated = false;
 	if (v4)
 	{
 		auto addr = (*addresses)[i2p::data::RouterInfo::eNTCP2V4Idx];
-		if (addr && (addr->port != port || addr->published != publish || addr->v != version))
+		if (addr && (addr->port != port || addr->published != publishV4 || addr->v != version))
 		{
-			PublishNTCP2Address (addr, port, publish, version);
+			PublishNTCP2Address (addr, port, publishV4, version);
 			updated = true;
 		}
 	}
 	if (v6)
 	{
 		auto addr = (*addresses)[i2p::data::RouterInfo::eNTCP2V6Idx];
-		if (addr && (addr->port != port || addr->published != publish || addr->v != version))
+		if (addr && (addr->port != port || addr->published != publishV6 || addr->v != version))
 		{
-			PublishNTCP2Address (addr, port, publish, version);
+			PublishNTCP2Address (addr, port, publishV6, version);
 			updated = true;
 		}
 	}
@@ -872,34 +986,35 @@ void RouterContext::PublishSSU2Address (int port, bool publish, bool v4, bool v6
 		if (!newPort) newPort = SelectRandomPort ();
 	}
 	bool updated = false;
-	const bool wantIntroducer = publish && !m_IsFloodfill.load (std::memory_order_relaxed);
 	for (auto & address : *addresses)
 	{
-		if (address && address->IsSSU2 ()
-			&& (!address->port || address->port != port || address->published != publish
-				|| address->v != version
-				// A loaded RouterInfo may already have the right port/published/
-				// version but lack the current B/C caps (older builds did not
-				// publish B on non-published addresses). Refresh them too.
-				|| (publish && (!address->IsPeerTesting () || address->IsIntroducer () != wantIntroducer))
-				|| (!publish && address->ssu && address->ssu->HasIntroducers ()))
-			&& ((v4 && address->IsV4 ()) || (v6 && address->IsV6 ())))
+		if (!address || !address->IsSSU2 ()) continue;
+		if (!((v4 && address->IsV4 ()) || (v6 && address->IsV6 ()))) continue;
+		const bool forced = (address->IsV4 () && m_ForcedFirewalled4.load (std::memory_order_relaxed))
+			|| (address->IsV6 () && m_ForcedFirewalled6.load (std::memory_order_relaxed));
+		const bool effectivePublish = publish && !forced;
+		// Keep the B cap when publishing was requested even if an override
+		// removes the direct endpoint, matching a discovered Firewalled state.
+		const bool wantTesting = publish;
+		const bool wantIntroducer = effectivePublish && !m_IsFloodfill.load (std::memory_order_relaxed);
+		if (!address->port || address->port != port || address->published != effectivePublish
+			|| address->v != version
+			// A loaded RouterInfo may already have the right port/published/
+			// version but lack the current B/C caps (older builds did not
+			// publish B on non-published addresses). Refresh them too.
+			|| address->IsPeerTesting () != wantTesting || address->IsIntroducer () != wantIntroducer
+			|| (!effectivePublish && address->ssu && address->ssu->HasIntroducers ()))
 		{
 			if (port)
 				address->port = port;
 			else if (!address->port)
 				address->port = newPort;
-			address->published = publish;
+			address->published = effectivePublish;
 			address->v = version;
-			if (publish)
+			UpdateSSU2AddressCapsTesting (address, wantTesting);
+			UpdateSSU2AddressCapsIntroducer (address, wantIntroducer);
+			if (!effectivePublish)
 			{
-				UpdateSSU2AddressCapsTesting (address, true);
-				UpdateSSU2AddressCapsIntroducer (address, !m_IsFloodfill.load (std::memory_order_relaxed));
-			}
-			else
-			{
-				UpdateSSU2AddressCapsTesting (address, false);
-				UpdateSSU2AddressCapsIntroducer (address, false);
 				// Unpublishing must also drop introducers. Otherwise
 				// IsReachableSSU() would still report the address as reachable
 				// through stale introducers even though no host/port is
@@ -1363,15 +1478,6 @@ bool RouterContext::IsUnreachable () const
 void RouterContext::SetUnreachable (bool v4, bool v6)
 {
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	if (v4 || (v6 && !m_RouterInfo.IsV4 ()))
-	{
-		// set caps
-		uint8_t caps = m_RouterInfo.GetCaps ();
-		caps &= ~i2p::data::RouterInfo::eReachable;
-		caps |= i2p::data::RouterInfo::eUnreachable;
-		if (v6 || !m_RouterInfo.IsV6 ()) caps &= ~i2p::data::RouterInfo::eFloodfill; // can't be floodfill
-		UpdateCapsLocked (caps);
-	}
 	uint16_t port = 0;
 	// delete previous introducers
 	auto addresses = m_RouterInfo.GetAddresses ();
@@ -1405,21 +1511,22 @@ void RouterContext::SetUnreachable (bool v4, bool v6)
 	}
 	// update
 	m_RouterInfo.UpdateSupportedTransports ();
+	UpdateReachabilityCapsLocked ();
 	UpdateRouterInfoLocked ();
 }
 
 void RouterContext::SetReachable (bool v4, bool v6)
 {
+	const bool allowV4 = v4 && !m_ForcedFirewalled4.load (std::memory_order_relaxed);
+	const bool allowV6 = v6 && !m_ForcedFirewalled6.load (std::memory_order_relaxed);
+	if (!allowV4 && !allowV6) return;
 	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	if (v4 || (v6 && !m_RouterInfo.IsV4 ()))
-	{
-		// update caps
-		uint8_t caps = m_RouterInfo.GetCaps ();
-		caps &= ~i2p::data::RouterInfo::eUnreachable;
-		caps |= i2p::data::RouterInfo::eReachable;
-		if (m_IsFloodfill.load (std::memory_order_relaxed)) caps |= i2p::data::RouterInfo::eFloodfill;
-		UpdateCapsLocked (caps);
-	}
+	// update caps
+	uint8_t caps = m_RouterInfo.GetCaps ();
+	caps &= ~i2p::data::RouterInfo::eUnreachable;
+	caps |= i2p::data::RouterInfo::eReachable;
+	if (m_IsFloodfill.load (std::memory_order_relaxed)) caps |= i2p::data::RouterInfo::eFloodfill;
+	UpdateCapsLocked (caps);
 	uint16_t port = 0;
 	// delete previous introducers
 	bool isSSU2Published;
@@ -1428,7 +1535,8 @@ void RouterContext::SetReachable (bool v4, bool v6)
 	if (addresses)
 	{
 		for (auto & addr : *addresses)
-			if (addr && addr->ssu && isSSU2Published && ((v4 && addr->IsV4 ()) || (v6 && addr->IsV6 ())))
+			if (addr && addr->ssu && isSSU2Published
+				&& ((allowV4 && addr->IsV4 ()) || (allowV6 && addr->IsV6 ())))
 			{
 				addr->published = true;
 				UpdateSSU2AddressCapsIntroducer (addr, !m_IsFloodfill.load (std::memory_order_relaxed));
@@ -1458,7 +1566,7 @@ void RouterContext::SetReachable (bool v4, bool v6)
 			if (ntcp2version == 3) ntcp2version = 2; // ML-KEM-512 is unavailable
 #endif
 #endif
-			PublishNTCP2AddressLocked (ntcp2Port, true, v4, v6, false, ntcp2version);
+			PublishNTCP2AddressLocked (ntcp2Port, true, allowV4, allowV6, false, ntcp2version);
 		}
 	}
 	// update
@@ -1509,7 +1617,7 @@ void RouterContext::SetSupportsV6 (bool supportsV6)
 				bool added = false;
 				bool ntcp2Published;
 				i2p::config::GetOption ("ntcp2.published", ntcp2Published);
-				if (ntcp2Published)
+				if (ntcp2Published && !m_ForcedFirewalled6.load (std::memory_order_relaxed))
 				{
 					std::string ntcp2Host;
 					if (!i2p::config::IsDefault ("ntcp2.addressv6"))
@@ -1547,7 +1655,7 @@ void RouterContext::SetSupportsV6 (bool supportsV6)
 				bool added = false;
 				bool ssu2Published;
 				i2p::config::GetOption ("ssu2.published", ssu2Published);
-				if (ssu2Published && ssu2Port)
+				if (ssu2Published && ssu2Port && !m_ForcedFirewalled6.load (std::memory_order_relaxed))
 				{
 					std::string host;
 					i2p::config::GetOption ("host", host);
@@ -1618,7 +1726,7 @@ void RouterContext::SetSupportsV4 (bool supportsV4)
 				bool added = false;
 				bool ntcp2Published;
 				i2p::config::GetOption ("ntcp2.published", ntcp2Published);
-				if (ntcp2Published && ntcp2Port)
+				if (ntcp2Published && ntcp2Port && !m_ForcedFirewalled4.load (std::memory_order_relaxed))
 				{
 					std::string host;
 					i2p::config::GetOption ("host", host);
@@ -1655,7 +1763,7 @@ void RouterContext::SetSupportsV4 (bool supportsV4)
 				i2p::config::GetOption ("ssu2.published", ssu2Published);
 				std::string host;
 				i2p::config::GetOption ("host", host);
-				if (ssu2Published && ssu2Port)
+				if (ssu2Published && ssu2Port && !m_ForcedFirewalled4.load (std::memory_order_relaxed))
 				{
 					if (!host.empty ())
 					{

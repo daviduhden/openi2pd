@@ -14,13 +14,93 @@
  *
  */
 
+#include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
+#include <cstring>
+#include <memory>
+#include <vector>
 
 #include <boost/asio/ip/address.hpp>
 
+#include "I2PEndian.h"
+#include "Identity.h"
+#include "RouterContext.h"
+#include "SSU2.h"
 #include "SSU2OutOfSession.h"
 #include "SSU2Session.h"
+
+namespace i2p
+{
+struct RouterPersistenceTestAccess
+{
+	static void InstallIdentity (const data::PrivateKeys & keys) { context.m_Keys = keys; }
+};
+
+namespace transport
+{
+struct SSU2PeerTestTestAccess
+{
+	struct Capture final : DatagramTransport
+	{
+		bool Start (std::span<const DatagramAddress>, Receiver, Sent) override { return false; }
+		bool Send (const DatagramAddress &, Bytes packet) override
+		{
+			last.assign (packet.begin (), packet.end ());
+			++sent;
+			return true;
+		}
+		uint16_t Port (bool) const noexcept override { return 12345; }
+		void Stop () override {}
+		std::vector<uint8_t> last;
+		unsigned sent = 0;
+	};
+
+	static std::shared_ptr<SSU2Session> MakeEstablished (SSU2Server & server,
+		const std::shared_ptr<const data::IdentityEx> & identity, const boost::asio::ip::udp::endpoint & ep,
+		uint64_t connId)
+	{
+		auto session = std::make_shared<SSU2Session> (server);
+		auto address = std::make_shared<data::RouterInfo::Address> ();
+		address->transportStyle = data::RouterInfo::eTransportSSU2;
+		address->caps = static_cast<uint8_t> (data::RouterInfo::AddressCaps::eSSUTesting
+			| (ep.address ().is_v4 () ? data::RouterInfo::AddressCaps::eV4 : data::RouterInfo::AddressCaps::eV6));
+		address->port = ep.port ();
+		address->i.Fill (7);
+		address->s.Fill (8);
+		session->SetAddress (address);
+		session->SetRemoteEndpoint (ep);
+		session->SetRemoteIdentity (identity);
+		session->SetSourceConnID (connId);
+		session->SetDestConnID (connId ^ 0x55AA);
+		std::fill (session->m_KeyDataSend, session->m_KeyDataSend + sizeof (session->m_KeyDataSend), 0x33);
+		std::fill (session->m_KeyDataReceive, session->m_KeyDataReceive + sizeof (session->m_KeyDataReceive), 0x44);
+		session->SetState (eSSU2SessionStateEstablished);
+		session->m_RemoteVersion = MAKE_VERSION_NUMBER (0, 9, 62);
+		session->m_RemotePeerTestTransports = ep.address ().is_v4 () ? data::RouterInfo::eSSU2V4
+																	 : data::RouterInfo::eSSU2V6;
+		return session;
+	}
+
+	static void HandlePeerTest (SSU2Session & session, const std::vector<uint8_t> & block)
+	{
+		session.HandlePeerTest (block.data (), block.size ());
+	}
+	static size_t PeerTestCount (SSU2Server & server) { return server.m_PeerTests.size (); }
+	static bool HasPeerTest (SSU2Server & server, uint32_t nonce) { return server.m_PeerTests.contains (nonce); }
+	static uint32_t SendPacketCount (SSU2Session & session) { return session.m_SendPacketNum; }
+	static size_t SentPacketCount (SSU2Session & session) { return session.m_SentPackets.size (); }
+	static uint8_t FirstSentPeerTestByte (SSU2Session & session, size_t offset)
+	{
+		if (session.m_SentPackets.empty ()) return 0xFF;
+		const auto & payload = session.m_SentPackets.begin ()->second->payload;
+		if (payload[0] != eSSU2BlkPeerTest) return 0xFE;
+		return payload[offset];
+	}
+};
+} // namespace transport
+} // namespace i2p
 
 namespace
 {
@@ -168,6 +248,189 @@ void TestOutOfSessionVersion ()
 	assert (!IsSSU2OutOfSessionVersionAccepted (5));
 	assert (!IsSSU2OutOfSessionVersionAccepted (255));
 }
+
+std::vector<uint8_t> MakePeerTest1Fields (uint32_t nonce, uint64_t timestamp, uint8_t asz = 6)
+{
+	std::vector<uint8_t> fields (10 + asz);
+	fields[0] = 2;
+	htobe32buf (fields.data () + 1, nonce);
+	htobe32buf (fields.data () + 5, static_cast<uint32_t> (timestamp));
+	fields[9] = asz;
+	htobe16buf (fields.data () + 10, 12345);
+	if (asz == 6)
+	{
+		fields[12] = 8;
+		fields[13] = 8;
+		fields[14] = 8;
+		fields[15] = 8;
+	}
+	else
+	{
+		fields[12] = 0x20;
+		fields[13] = 0x01;
+		fields[14] = 0x0d;
+		fields[15] = 0xb8;
+		fields[27] = 1;
+	}
+	return fields;
+}
+
+std::vector<uint8_t> SignPeerTest1 (const i2p::data::PrivateKeys & keys,
+	const std::array<uint8_t, 16> & prologue, const i2p::data::IdentHash & bob,
+	const std::vector<uint8_t> & fields)
+{
+	const auto identity = keys.GetPublic ();
+	assert (identity);
+	std::vector<uint8_t> body (prologue.begin (), prologue.end ());
+	body.insert (body.end (), bob.data (), bob.data () + bob.len);
+	body.insert (body.end (), fields.begin (), fields.end ());
+	std::vector<uint8_t> signature (identity->GetSignatureLen ());
+	assert (keys.Sign (body.data (), static_cast<int> (body.size ()), signature.data ()));
+	std::vector<uint8_t> signedData = fields;
+	signedData.insert (signedData.end (), signature.begin (), signature.end ());
+	return signedData;
+}
+
+std::vector<uint8_t> MakePeerTest1Block (const std::vector<uint8_t> & signedData)
+{
+	std::vector<uint8_t> block { 1, 0, 0 };
+	block.insert (block.end (), signedData.begin (), signedData.end ());
+	return block;
+}
+
+void TestPeerTestMsg1Verification ()
+{
+	const auto aliceKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto alice = aliceKeys.GetPublic ();
+	assert (alice);
+	i2p::data::IdentHash bob;
+	bob.Fill (0x42);
+	i2p::data::IdentHash otherBob;
+	otherBob.Fill (0x43);
+	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
+	const auto fields = MakePeerTest1Fields (0x12345678, now);
+	std::array<uint8_t, 16> prologue {};
+	memcpy (prologue.data (), "PeerTestValidate", prologue.size ());
+	const auto valid = SignPeerTest1 (aliceKeys, prologue, bob, fields);
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, valid, now) == eSSU2PeerTestCodeAccept);
+
+	// Only message 1 may use this signed transcript.
+	assert (VerifySSU2PeerTestMsg1 (2, alice, bob, valid, now) == eSSU2PeerTestCodeBobSignatureFailure);
+	// A missing Alice identity is reported separately, matching Java's
+	// missing local RI rejection.
+	assert (VerifySSU2PeerTestMsg1 (1, nullptr, bob, valid, now) == eSSU2PeerTestCodeBobReasonUnspecified);
+
+	auto invalidSignature = valid;
+	invalidSignature.back () ^= 1;
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, invalidSignature, now)
+		== eSSU2PeerTestCodeBobSignatureFailure);
+
+	auto wrongPrologue = prologue;
+	wrongPrologue[0] = 'X';
+	const auto wrongPrologueData = SignPeerTest1 (aliceKeys, wrongPrologue, bob, fields);
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, wrongPrologueData, now)
+		== eSSU2PeerTestCodeBobSignatureFailure);
+
+	const auto wrongBobData = SignPeerTest1 (aliceKeys, prologue, otherBob, fields);
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, wrongBobData, now)
+		== eSSU2PeerTestCodeBobSignatureFailure);
+	assert (VerifySSU2PeerTestMsg1 (1, alice, otherBob, wrongBobData, now) == eSSU2PeerTestCodeAccept);
+
+	auto truncated = valid;
+	truncated.pop_back ();
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, truncated, now) == eSSU2PeerTestCodeBobSignatureFailure);
+	truncated.resize (9);
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, truncated, now) == eSSU2PeerTestCodeBobSignatureFailure);
+
+	const auto staleFields = MakePeerTest1Fields (0x12345678, now - 121);
+	const auto stale = SignPeerTest1 (aliceKeys, prologue, bob, staleFields);
+	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, stale, now) == eSSU2PeerTestCodeBobSignatureFailure);
+}
+
+void TestPeerTestMsg1HandlerOrdering ()
+{
+	const auto bobKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	i2p::RouterPersistenceTestAccess::InstallIdentity (bobKeys);
+	const auto bobHash = bobKeys.GetPublic ()->GetIdentHash ();
+	const auto aliceKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto charlieKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const boost::asio::ip::udp::endpoint aliceEndpoint (boost::asio::ip::make_address ("8.8.8.8"), 12345);
+	const boost::asio::ip::udp::endpoint charlieEndpoint (boost::asio::ip::make_address ("9.9.9.9"), 12345);
+	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
+	const uint32_t nonce = 0x10203040;
+	const auto fields = MakePeerTest1Fields (nonce, now);
+	std::array<uint8_t, 16> prologue {};
+	memcpy (prologue.data (), "PeerTestValidate", prologue.size ());
+
+	auto checkRejected = [&] (const std::vector<uint8_t> & signedData, uint8_t expectedCode)
+	{
+		SSU2Server server;
+		server.SetNetworkTransport (std::make_shared<SSU2PeerTestTestAccess::Capture> ());
+		auto charlie = SSU2PeerTestTestAccess::MakeEstablished (server, charlieKeys.GetPublic (), charlieEndpoint, 1001);
+		assert (server.AddSession (charlie));
+		auto alice = SSU2PeerTestTestAccess::MakeEstablished (server, aliceKeys.GetPublic (), aliceEndpoint, 2001);
+		SSU2PeerTestTestAccess::HandlePeerTest (*alice, MakePeerTest1Block (signedData));
+		// Rejection must happen before Charlie selection or forwarding.
+		assert (SSU2PeerTestTestAccess::PeerTestCount (server) == 0);
+		assert (SSU2PeerTestTestAccess::SendPacketCount (*charlie) == 0);
+		assert (SSU2PeerTestTestAccess::SentPacketCount (*charlie) == 0);
+		assert (SSU2PeerTestTestAccess::SentPacketCount (*alice) == 1);
+		assert (SSU2PeerTestTestAccess::FirstSentPeerTestByte (*alice, 3) == 4);
+		assert (SSU2PeerTestTestAccess::FirstSentPeerTestByte (*alice, 4) == expectedCode);
+	};
+
+	const auto valid = SignPeerTest1 (aliceKeys, prologue, bobHash, fields);
+	auto invalidSignature = valid;
+	invalidSignature.back () ^= 1;
+	checkRejected (invalidSignature, eSSU2PeerTestCodeBobSignatureFailure);
+
+	auto wrongPrologue = prologue;
+	wrongPrologue[0] = 'X';
+	checkRejected (SignPeerTest1 (aliceKeys, wrongPrologue, bobHash, fields), eSSU2PeerTestCodeBobSignatureFailure);
+
+	i2p::data::IdentHash otherBob;
+	otherBob.Fill (0x55);
+	checkRejected (SignPeerTest1 (aliceKeys, prologue, otherBob, fields), eSSU2PeerTestCodeBobSignatureFailure);
+
+	auto truncated = valid;
+	truncated.pop_back ();
+	checkRejected (truncated, eSSU2PeerTestCodeBobSignatureFailure);
+
+	// Missing authenticated identity rejects before any state or forward.
+	{
+		SSU2Server server;
+		server.SetNetworkTransport (std::make_shared<SSU2PeerTestTestAccess::Capture> ());
+		auto charlie = SSU2PeerTestTestAccess::MakeEstablished (server, charlieKeys.GetPublic (), charlieEndpoint, 1001);
+		assert (server.AddSession (charlie));
+		auto alice = SSU2PeerTestTestAccess::MakeEstablished (server, nullptr, aliceEndpoint, 2001);
+		SSU2PeerTestTestAccess::HandlePeerTest (*alice, MakePeerTest1Block (valid));
+		assert (SSU2PeerTestTestAccess::PeerTestCount (server) == 0);
+		assert (SSU2PeerTestTestAccess::SendPacketCount (*charlie) == 0);
+		assert (SSU2PeerTestTestAccess::SentPacketCount (*charlie) == 0);
+		assert (SSU2PeerTestTestAccess::SentPacketCount (*alice) == 0);
+	}
+
+	// A valid signature selects Charlie, records Bob-side state and
+	// forwards message 2.
+	{
+		SSU2Server server;
+		server.SetNetworkTransport (std::make_shared<SSU2PeerTestTestAccess::Capture> ());
+		auto charlie = SSU2PeerTestTestAccess::MakeEstablished (server, charlieKeys.GetPublic (), charlieEndpoint, 1001);
+		assert (server.AddSession (charlie));
+		auto alice = SSU2PeerTestTestAccess::MakeEstablished (server, aliceKeys.GetPublic (), aliceEndpoint, 2001);
+		SSU2PeerTestTestAccess::HandlePeerTest (*alice, MakePeerTest1Block (valid));
+		assert (SSU2PeerTestTestAccess::PeerTestCount (server) == 1);
+		assert (SSU2PeerTestTestAccess::HasPeerTest (server, nonce));
+		assert (SSU2PeerTestTestAccess::SentPacketCount (*alice) == 0);
+		assert (SSU2PeerTestTestAccess::SentPacketCount (*charlie) == 1);
+		assert (SSU2PeerTestTestAccess::FirstSentPeerTestByte (*charlie, 3) == 2);
+		assert (SSU2PeerTestTestAccess::FirstSentPeerTestByte (*charlie, 4) == eSSU2PeerTestCodeAccept);
+	}
+}
 } // namespace
 
 int main ()
@@ -180,5 +443,7 @@ int main ()
 	TestRelayTagMinting ();
 	TestAckZeroPredicate ();
 	TestOutOfSessionVersion ();
+	TestPeerTestMsg1Verification ();
+	TestPeerTestMsg1HandlerOrdering ();
 	return 0;
 }

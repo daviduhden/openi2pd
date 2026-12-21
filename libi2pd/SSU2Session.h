@@ -695,6 +695,19 @@ namespace transport
 		eSSU2PeerTestCodeUnspecified = 128
 	};
 
+	/// Verify Alice's signed PeerTest message 1 before Bob selects Charlie.
+	///
+	/// The transcript is the fixed "PeerTestValidate" domain, Bob's
+	/// router hash and Alice's signed fields. @a signedData starts at
+	/// the version byte after the PeerTest block header and includes
+	/// Alice's signature; @a now is the router's epoch second. A missing
+	/// Alice identity is BobReasonUnspecified; a wrong message number,
+	/// prologue, Bob hash, version, length or signature is
+	/// BobSignatureFailure.
+	SSU2PeerTestCode VerifySSU2PeerTestMsg1 (uint8_t messageType,
+		const std::shared_ptr<const i2p::data::IdentityEx> & alice, const i2p::data::IdentHash & bob,
+		std::span<const uint8_t> signedData, uint64_t now);
+
 	enum SSU2RelayResponseCode
 	{
 		eSSU2RelayResponseCodeAccept = 0,
@@ -1009,6 +1022,7 @@ namespace transport
 	{
 		friend class SSU2Server; // service-thread shutdown/expiry calls Terminate()
 		friend struct SSU2CloseTestAccess;
+		friend struct SSU2PeerTestTestAccess;
 	protected:
 		/// First 16 bytes of an SSU2 long header, in wire order. `connID` is
 		/// the destination connection ID, `packetNum`/`type` follow, then

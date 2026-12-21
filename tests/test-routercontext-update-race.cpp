@@ -191,6 +191,165 @@ struct RouterPersistenceTestAccess
 		assert (router.DrainPersistence () && attempts.size () == 5);
 		data::InstallRouterPersistenceWriter ({});
 	}
+
+	static void CheckForcedFirewalled ()
+	{
+		data::InstallRouterPersistenceWriter (
+			[] (data::RouterPersistentFile, std::span<const uint8_t>) { return true; });
+		const auto prepare = [] (RouterContext & router)
+		{
+			router.m_Keys = data::PrivateKeys::CreateRandomKeys (
+				data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+			auto & info = router.m_RouterInfo;
+			info.SetRouterIdentity (router.m_Keys.GetPublic ());
+			info.SetProperty ("netId", std::to_string (router.GetNetID ()));
+			info.SetProperty ("router.version", I2P_VERSION);
+			info.SetProperty ("caps", "L");
+			const uint8_t staticKey[32] = { 0x11 };
+			const uint8_t introKey[32] = { 0x22 };
+			info.AddSSU2Address (
+				staticKey, introKey, boost::asio::ip::make_address ("8.8.4.4"), 12345);
+			info.AddSSU2Address (
+				staticKey, introKey, boost::asio::ip::make_address ("2001:db8::1"), 12345);
+			info.UpdateSupportedTransports ();
+			std::lock_guard lock (router.m_RouterInfoMutex);
+			assert (router.UpdateRouterInfoLocked ());
+			assert (info.IsPublished (true));
+			assert (info.IsPublished (false));
+		};
+
+		// Forced IPv4 firewalled at startup: IPv4 status and publication
+		// change, IPv6 status and publication stay untouched.
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetForcedFirewalled (true, false);
+			assert (router.IsForcedFirewalled (true));
+			assert (!router.IsForcedFirewalled (false));
+			assert (router.GetStatus () == eRouterStatusFirewalled);
+			assert (router.GetStatusV6 () == eRouterStatusUnknown);
+			auto & info = router.GetRouterInfo ();
+			auto v4 = info.GetSSU2V4Address ();
+			auto v6 = info.GetSSU2V6Address ();
+			assert (v4 && !v4->published);
+			assert (v6 && v6->published);
+			assert (!info.IsPublished (true));
+			assert (info.IsPublished (false));
+			assert (!(info.GetCaps () & data::RouterInfo::eUnreachable));
+
+			// A successful peer test may not restore OK or republish IPv4.
+			router.SetStatus (eRouterStatusOK);
+			router.SetStatus (eRouterStatusUnknown);
+			assert (router.GetStatus () == eRouterStatusFirewalled);
+			assert (!info.GetSSU2V4Address ()->published);
+			router.SetStatusV6 (eRouterStatusOK);
+			assert (router.GetStatusV6 () == eRouterStatusOK);
+			assert (router.GetStatus () == eRouterStatusFirewalled);
+			assert (!info.GetSSU2V4Address ()->published);
+			assert (info.GetSSU2V6Address ()->published);
+			assert (info.GetCaps () & data::RouterInfo::eReachable);
+			assert (!(info.GetCaps () & data::RouterInfo::eUnreachable));
+			const auto snapshot = router.GetRouterInfoSnapshot ();
+			assert (snapshot);
+			assert (!snapshot->IsPublished (true));
+			assert (snapshot->IsPublished (false));
+			assert (router.DrainPersistence ());
+		}
+
+		// Forced IPv6 only mirrors the same isolation in the other direction.
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetForcedFirewalled (false, true);
+			assert (router.GetStatus () == eRouterStatusUnknown);
+			assert (router.GetStatusV6 () == eRouterStatusFirewalled);
+			auto & info = router.GetRouterInfo ();
+			assert (info.GetSSU2V4Address ()->published);
+			assert (!info.GetSSU2V6Address ()->published);
+			assert (info.IsPublished (true));
+			assert (!info.IsPublished (false));
+			router.SetStatus (eRouterStatusOK);
+			assert (router.GetStatus () == eRouterStatusOK);
+			assert (router.GetStatusV6 () == eRouterStatusFirewalled);
+			assert (!info.GetSSU2V6Address ()->published);
+			assert (info.GetCaps () & data::RouterInfo::eReachable);
+			assert (router.DrainPersistence ());
+		}
+
+		// Both families forced: the router-wide unreachable flag and
+		// unpublished state remain even after successful test attempts.
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetForcedFirewalled (true, true);
+			assert (router.GetStatus () == eRouterStatusFirewalled);
+			assert (router.GetStatusV6 () == eRouterStatusFirewalled);
+			auto & info = router.GetRouterInfo ();
+			assert (!info.GetSSU2V4Address ()->published);
+			assert (!info.GetSSU2V6Address ()->published);
+			assert (info.GetCaps () & data::RouterInfo::eUnreachable);
+			assert (!info.IsPublished (true));
+			assert (!info.IsPublished (false));
+			router.SetStatus (eRouterStatusOK);
+			router.SetStatusV6 (eRouterStatusOK);
+			assert (router.GetStatus () == eRouterStatusFirewalled);
+			assert (router.GetStatusV6 () == eRouterStatusFirewalled);
+			assert (info.GetCaps () & data::RouterInfo::eUnreachable);
+			assert (router.DrainPersistence ());
+		}
+
+		// Option off/disabled behavior leaves status and publication normal.
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetForcedFirewalled (false, false);
+			assert (router.GetStatus () == eRouterStatusUnknown);
+			assert (router.GetStatusV6 () == eRouterStatusUnknown);
+			router.SetStatus (eRouterStatusOK);
+			router.SetStatusV6 (eRouterStatusOK);
+			assert (router.GetStatus () == eRouterStatusOK);
+			assert (router.GetStatusV6 () == eRouterStatusOK);
+			auto & info = router.GetRouterInfo ();
+			assert (info.GetSSU2V4Address ()->published);
+			assert (info.GetSSU2V6Address ()->published);
+			assert (info.GetCaps () & data::RouterInfo::eReachable);
+			assert (!(info.GetCaps () & data::RouterInfo::eUnreachable));
+			const auto snapshot = router.GetRouterInfoSnapshot ();
+			assert (snapshot && snapshot->IsPublished (true) && snapshot->IsPublished (false));
+			assert (router.DrainPersistence ());
+		}
+
+		// Hidden mode and Proxy/Stan statuses preserve their publication
+		// and are not overwritten by the forced override.
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetHidden (true);
+			router.SetForcedFirewalled (true, true);
+			assert (router.GetStatus () == eRouterStatusUnknown);
+			assert (router.GetStatusV6 () == eRouterStatusUnknown);
+			assert (router.GetRouterInfo ().GetSSU2V4Address ()->published);
+			assert (router.GetRouterInfo ().GetSSU2V6Address ()->published);
+			assert (router.DrainPersistence ());
+		}
+		{
+			RouterContext router;
+			prepare (router);
+			router.SetStatus (eRouterStatusProxy);
+			router.SetStatusV6 (eRouterStatusProxy);
+			router.SetForcedFirewalled (true, true);
+			assert (router.GetStatus () == eRouterStatusProxy);
+			assert (router.GetStatusV6 () == eRouterStatusProxy);
+			router.SetStatus (eRouterStatusOK);
+			router.SetStatusV6 (eRouterStatusOK);
+			assert (router.GetStatus () == eRouterStatusProxy);
+			assert (router.GetStatusV6 () == eRouterStatusProxy);
+			assert (router.GetRouterInfo ().GetSSU2V4Address ()->published);
+			assert (router.GetRouterInfo ().GetSSU2V6Address ()->published);
+			assert (router.DrainPersistence ());
+		}
+		data::InstallRouterPersistenceWriter ({});
+	}
 };
 }
 
@@ -199,6 +358,7 @@ int main ()
 	i2p::RouterPersistenceTestAccess::CheckControlSignature ();
 	i2p::RouterPersistenceTestAccess::CheckReads ();
 	i2p::RouterPersistenceTestAccess::CheckDrain ();
+	i2p::RouterPersistenceTestAccess::CheckForcedFirewalled ();
 	i2p::RouterContext router;
 	std::atomic<bool> start (false), failed (false);
 	constexpr int NUM_ITERATIONS = 256;

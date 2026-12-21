@@ -147,7 +147,7 @@ namespace transport
 		}
 		bool IsSupported (const boost::asio::ip::address & addr) const;
 		uint16_t GetPort (bool v4) const;
-		bool IsForcedFirewalled (bool v4) const { return v4 ? m_IsForcedFirewalled4 : m_IsForcedFirewalled6; }
+		bool IsForcedFirewalled (bool v4) const;
 		bool IsConnectedRecently (const boost::asio::ip::udp::endpoint & ep, bool max = true);
 		void AddConnectedRecently (const boost::asio::ip::udp::endpoint & ep, uint64_t ts);
 		std::mt19937 & GetRng () { return m_Rng; }
@@ -394,6 +394,7 @@ namespace transport
 		void CancelProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
 		friend class SSU2Session;
 		friend struct SSU2CloseTestAccess;
+		friend struct SSU2PeerTestTestAccess;
 		// SSU2 service only. No session, message or pool ownership.
 		// After handoff only this entry can use the next nonce.
 		struct Closing
@@ -484,7 +485,6 @@ namespace transport
 		i2p::crypto::AEADChaCha20Poly1305Encryptor m_Encryptor;
 		i2p::crypto::AEADChaCha20Poly1305Decryptor m_Decryptor;
 		i2p::crypto::ChaCha20Context m_ChaCha20;
-		bool m_IsForcedFirewalled4, m_IsForcedFirewalled6;
 		int m_Version;
 
 		// proxy

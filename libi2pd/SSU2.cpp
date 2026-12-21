@@ -48,8 +48,6 @@ namespace transport
 		, m_IsSyncClockFromPeers (true)
 		, m_PendingTimeOffset (0)
 		, m_Rng (i2p::util::GetRngSeed ())
-		, m_IsForcedFirewalled4 (false)
-		, m_IsForcedFirewalled6 (false)
 		, m_Version (2)
 		, m_IsThroughProxy (false)
 		, m_ProxyAuthority (std::make_shared<ProxyAuthority> ())
@@ -169,7 +167,6 @@ namespace transport
 						if (address->IsV4 ())
 						{
 							found = true;
-							i2p::config::GetOption ("ssu2.firewalled4", m_IsForcedFirewalled4);
 							ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Opening IPv4 socket at Start");
 							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV4, static_cast<uint16_t> (port));
 							if (m_Network)
@@ -187,7 +184,6 @@ namespace transport
 						if (address->IsV6 ())
 						{
 							found = true;
-							i2p::config::GetOption ("ssu2.firewalled6", m_IsForcedFirewalled6);
 							ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Opening IPv6 socket at Start");
 							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV6, static_cast<uint16_t> (port));
 							if (m_Network)
@@ -238,6 +234,11 @@ namespace transport
 			ScheduleCleanup ();
 			ScheduleResend (false);
 		}
+	}
+
+	bool SSU2Server::IsForcedFirewalled (bool v4) const
+	{
+		return i2p::context.IsForcedFirewalled (v4);
 	}
 
 	bool SSU2Server::QueueSignature (i2p::data::SSU2SignatureInput input,

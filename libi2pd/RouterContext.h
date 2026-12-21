@@ -218,6 +218,17 @@ public:
 	void SetStatusV6 (RouterStatus status);
 	RouterError GetErrorV6 () const { return m_ErrorV6.load (std::memory_order_relaxed); };
 	void SetErrorV6 (RouterError error) { m_ErrorV6.store (error, std::memory_order_relaxed); };
+	/// Startup-only forced-firewalled policy from ssu2.firewalled4/6.
+	/// Applies Firewalled and unpublished addresses to each selected
+	/// family without changing the other family, and keeps later
+	/// PeerTest success from restoring OK. Hidden and Proxy/Stan/Mesh
+	/// statuses are preserved.
+	void SetForcedFirewalled (bool v4, bool v6);
+	bool IsForcedFirewalled (bool v4) const
+	{
+		return v4 ? m_ForcedFirewalled4.load (std::memory_order_relaxed)
+				  : m_ForcedFirewalled6.load (std::memory_order_relaxed);
+	}
 	int GetNetID () const { return m_NetID.load (std::memory_order_relaxed); };
 	void SetNetID (int netID) { m_NetID.store (netID, std::memory_order_relaxed); };
 	bool DecryptTunnelBuildRecord (
@@ -325,6 +336,10 @@ private:
 	void SaveSignedRouterInfoLocked ();
 	void SetFloodfillPropertiesLocked (bool enabled);
 	void UpdateCapsLocked (uint8_t caps);
+	void ApplyForcedFirewalled ();
+	// Caller must hold m_RouterInfoMutex.
+	void UpdateReachabilityCapsLocked ();
+	RouterStatus EffectiveStatus (bool v4, RouterStatus requested, RouterStatus previous) const;
 	// Caller must hold m_RouterInfoMutex. Returns true if an address
 	// changed.
 	bool PublishNTCP2AddressLocked (int port, bool publish, bool v4, bool v6, bool ygg, int version);
@@ -403,6 +418,7 @@ private:
 	std::atomic<uint64_t> m_BandwidthLimit; // allowed bandwidth
 	std::atomic<int> m_ShareRatio;
 	std::atomic<RouterStatus> m_Status, m_StatusV6;
+	std::atomic<bool> m_ForcedFirewalled4, m_ForcedFirewalled6;
 	std::atomic<RouterError> m_Error, m_ErrorV6;
 	std::atomic<bool> m_Testing, m_TestingV6;
 	std::atomic<int> m_NetID;
