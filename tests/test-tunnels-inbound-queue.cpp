@@ -11,6 +11,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -28,8 +29,35 @@ std::shared_ptr<i2p::I2NPMessage> MakeMessage ()
 	return msg;
 }
 
+struct QueueClock : std::chrono::steady_clock
+{
+	inline static time_point current {};
+	static time_point now () noexcept { return current; }
+};
+
 void TestQueueBound ()
 {
+	i2p::util::Queue<std::shared_ptr<int>, 2, QueueClock> queue;
+	assert (!queue.Health ().value ().stalled ());
+	auto item = std::make_shared<int> (1);
+	assert (queue.PutIfBelow (item, 3));
+	QueueClock::current += std::chrono::seconds (9);
+	assert (queue.PutIfBelow (item, 3));
+	assert (!queue.PutIfBelow (item, 3));
+	assert (!queue.Health ().value ().stalled ());
+	QueueClock::current += std::chrono::seconds (1);
+	assert (queue.Peek () == item && queue.Health ().value ().stalled ());
+	assert (queue.Get () == item);
+	const auto current = queue.Health ().value ();
+	assert (current.oldest.count () == 1000 && current.lastWait.count () == 10000);
+	assert (current.peak == 2 && current.rejected == 1 && current.completed == 1);
+	assert (!current.stalled ());
+	assert (queue.PutIfBelow (item, 2));
+	std::list<std::shared_ptr<int>> batch;
+	queue.GetWholeQueue (batch);
+	assert (batch.size () == 2 && queue.Health ().value ().completed == 3);
+	QueueClock::current += std::chrono::hours (2);
+	assert (!queue.Health ().value ().stalled ());
 	using namespace i2p::tunnel;
 	assert (TUNNEL_MESSAGE_QUEUE_MAX_SIZE > 0);
 	assert (IsTunnelQueueAdmissionAllowed (0));

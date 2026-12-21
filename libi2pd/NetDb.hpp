@@ -465,6 +465,8 @@ namespace data
 		// Counts for administrative interfaces. The containers are
 		// mutated by several NetDb threads, so every read takes the
 		// corresponding mutex instead of racing with insert/erase.
+		/// Best-effort inbound metrics without lookup or store operands.
+		auto GetQueueHealth () const { return m_Queue.Health (); }
 		int GetNumRouters () const
 		{
 			std::lock_guard<std::mutex> l (m_RouterInfosMutex);
@@ -623,7 +625,7 @@ namespace data
 		// insertion path, including reseed and DatabaseStore handlers.
 		std::atomic<bool> m_AcceptUpdates;
 		std::unique_ptr<std::thread> m_Thread;
-		i2p::util::Queue<std::shared_ptr<const I2NPMessage>> m_Queue; // of I2NPDatabaseStoreMsg
+		i2p::util::Queue<std::shared_ptr<const I2NPMessage>, NETDB_MAX_QUEUED_MESSAGES> m_Queue;
 		// Admission and enqueue share one lock; Stop closes before
 		// joining/draining.
 		std::mutex m_QueueAdmissionMutex;

@@ -387,9 +387,7 @@ namespace tunnel
 	{
 		if (msg && m_IsRunning.load (std::memory_order_relaxed))
 		{
-			if (m_TunnelBuildMsgQueue.GetSize () < TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE)
-				m_TunnelBuildMsgQueue.Put (msg);
-			else
+			if (!m_TunnelBuildMsgQueue.PutIfBelow (msg, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE))
 				m_TunnelBuildMsgQueue.WakeUp (); // tell TBM thread to process queue
 		}
 	}

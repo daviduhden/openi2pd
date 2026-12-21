@@ -529,7 +529,7 @@ namespace tunnel
 		mutable std::mutex m_PoolsMutex;
 		std::list<std::shared_ptr<TunnelPool>> m_Pools;
 		mutable i2p::util::AtomicSharedPtr<TunnelPool> m_ExploratoryPool;
-		i2p::util::Queue<std::shared_ptr<I2NPMessage>> m_Queue;
+		i2p::util::Queue<std::shared_ptr<I2NPMessage>, TUNNEL_MESSAGE_QUEUE_MAX_SIZE> m_Queue;
 		std::atomic<uint64_t> m_NumDroppedTunnelMessages;
 		std::atomic<uint32_t> m_MaxNumTransitTunnels;
 		// count of tunnels for total TCSR algorithm
@@ -560,7 +560,11 @@ namespace tunnel
 		size_t CountOutboundTunnels () const;
 
 		size_t GetQueueSize () const { return m_Queue.GetSize (); };
+		/// Best-effort inbound metrics without message contents.
+		auto GetQueueHealth () const { return m_Queue.Health (); }
 		size_t GetTBMQueueSize () const { return m_TransitTunnels.GetTunnelBuildMsgQueueSize (); };
+		/// Transit worker queue, distinct from tunnel data delivery.
+		auto GetBuildQueueHealth () const { return m_TransitTunnels.GetBuildQueueHealth (); }
 		int GetTunnelCreationSuccessRate () const
 		{
 			return static_cast<int> (std::lround (m_TunnelCreationSuccessRate.load (std::memory_order_relaxed) * 100));

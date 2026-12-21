@@ -16,6 +16,10 @@
 #define QUEUE_H__
 
 #include <list>
+#include <array>
+#include <cstdint>
+#include <limits>
+#include <optional>
 #include <mutex>
 #include <thread>
 #include <chrono>
@@ -27,14 +31,25 @@ namespace i2p
 {
 namespace util
 {
+	/// Process-local aggregate counters. An empty queue has no age.
+	struct QueueHealth
+	{
+		size_t depth = 0, peak = 0, limit = 0;
+		uint64_t rejected = 0, completed = 0;
+		std::chrono::milliseconds oldest {}, lastWait {}, sinceProgress {};
+		bool stalled () const { return depth && oldest >= std::chrono::seconds (10)
+			&& sinceProgress >= std::chrono::seconds (10); }
+	};
+
 	/// Mutex-protected FIFO for nullable, copyable elements. Waiting is
 	/// notification-based rather than a queue-nonempty predicate;
 	/// consumers must recheck both their stop condition and the queue
 	/// after wakeup.
-	template <typename Element> class Queue
+	template <typename Element, size_t Capacity = 0, typename Clock = std::chrono::steady_clock> class Queue
 	{
 	public:
-		void Put (Element e)
+		/// Unbounded insertion is unavailable for instrumented queues.
+		void Put (Element e) requires (Capacity == 0)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
 			m_Queue.push_back (std::move (e));
@@ -52,13 +67,25 @@ namespace util
 		bool PutIfBelow (Element e, size_t limit)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
-			if (m_Queue.size () >= limit) return false;
+			if constexpr (Capacity > 0)
+				if (limit > Capacity) limit = Capacity;
+			if (m_Queue.size () >= limit)
+			{
+				if constexpr (Capacity > 0) Increment (m_Health.rejected);
+				return false;
+			}
 			m_Queue.push_back (std::move (e));
+			if constexpr (Capacity > 0)
+			{
+				const auto count = m_Queue.size ();
+				m_Times[(m_Head + count - 1) % Capacity] = Clock::now ();
+				if (count > m_Health.peak) m_Health.peak = count;
+			}
 			m_NonEmpty.notify_one ();
 			return true;
 		}
 
-		void Put (std::list<Element> & list)
+		void Put (std::list<Element> & list) requires (Capacity == 0)
 		{
 			if (!list.empty ())
 			{
@@ -126,6 +153,23 @@ namespace util
 			return m_Queue.size ();
 		}
 
+		/// Never wait for the producer. Absence means contention.
+		std::optional<QueueHealth> Health () const requires (Capacity > 0)
+		{
+			std::unique_lock lock (m_QueueMutex, std::try_to_lock);
+			if (!lock) return std::nullopt;
+			auto result = m_Health;
+			result.limit = Capacity;
+			result.depth = m_Queue.size ();
+			if (result.depth)
+			{
+				const auto now = Clock::now ();
+				result.oldest = Millis (now - m_Times[m_Head]);
+				result.sinceProgress = m_Last ? Millis (now - *m_Last) : result.oldest;
+			}
+			return result;
+		}
+
 		void WakeUp () { m_NonEmpty.notify_all (); };
 
 		Element Get ()
@@ -151,6 +195,7 @@ namespace util
 			}
 			{
 				std::unique_lock<std::mutex> l (m_QueueMutex);
+				if constexpr (Capacity > 0) RecordDrain (m_Queue.size ());
 				m_Queue.swap (queue);
 			}
 		}
@@ -161,13 +206,41 @@ namespace util
 			if (!m_Queue.empty ())
 			{
 				auto el = m_Queue.front ();
-				if (!peek) m_Queue.pop_front ();
+				if (!peek)
+				{
+					if constexpr (Capacity > 0) RecordDrain (1);
+					m_Queue.pop_front ();
+				}
 				return el;
 			}
 			return nullptr;
 		}
 
 	private:
+		static auto Millis (typename Clock::duration elapsed)
+		{
+			return std::chrono::duration_cast<std::chrono::milliseconds> (elapsed);
+		}
+
+		static void Increment (uint64_t & value, uint64_t count = 1)
+		{
+			constexpr auto maximum = (std::numeric_limits<uint64_t>::max) ();
+			value = maximum - value < count ? maximum : value + count;
+		}
+
+		void RecordDrain (size_t count) requires (Capacity > 0)
+		{
+			if (!count) return;
+			m_Last = Clock::now ();
+			m_Health.lastWait = Millis (*m_Last - m_Times[m_Head]);
+			Increment (m_Health.completed, count);
+			m_Head = (m_Head + count) % Capacity;
+		}
+
+		QueueHealth m_Health;
+		std::array<typename Clock::time_point, Capacity> m_Times {};
+		std::optional<typename Clock::time_point> m_Last;
+		size_t m_Head = 0;
 		std::list<Element> m_Queue;
 		mutable std::mutex m_QueueMutex;
 		std::condition_variable m_NonEmpty;

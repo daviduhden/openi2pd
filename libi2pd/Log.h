@@ -102,7 +102,7 @@ namespace log
 		std::string m_Logfile;
 		std::time_t m_LastTimestamp;
 		char m_LastDateTime[64];
-		i2p::util::Queue<std::shared_ptr<LogMsg>> m_Queue;
+		i2p::util::Queue<std::shared_ptr<LogMsg>, LOG_QUEUE_MAX_RECORDS> m_Queue;
 		bool m_HasColors;
 		std::string m_TimeFormat;
 		std::atomic<bool> m_IsRunning;
@@ -259,6 +259,8 @@ namespace log
 			 */
 		std::vector<LogRecord> GetRecent (uint64_t after, size_t max) const;
 		uint64_t GetDroppedCount () const { return m_QueuedDropped.load (std::memory_order_relaxed); };
+		/// Best-effort aggregate queue metrics without log operands.
+		auto GetQueueHealth () const { return m_Queue.Health (); }
 	};
 
 	/*

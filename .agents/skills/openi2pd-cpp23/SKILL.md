@@ -117,6 +117,11 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+- Fixed telemetry queues stamp admitted entries only. Retire one
+  timestamp per dequeue or the whole batch on swap. A peek or an
+  empty drain is not consumer progress. An unavailable snapshot is
+  distinct from an idle executor.
+
 - Traffic history uses cumulative byte deltas over actual monotonic
   time. Snapshot fixed pages before formatting. Test a stalled timer,
   counter reset, full ring and retained reader across restart.

@@ -262,7 +262,7 @@ namespace tunnel
 		std::unique_ptr<std::thread> m_Thread;
 		mutable std::mutex m_TransitTunnelsMutex;
 		std::list<std::shared_ptr<TransitTunnel>> m_TransitTunnels;
-		i2p::util::Queue<std::shared_ptr<I2NPMessage>> m_TunnelBuildMsgQueue;
+		i2p::util::Queue<std::shared_ptr<I2NPMessage>, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE> m_TunnelBuildMsgQueue;
 		// The manager thread is the only producer, so no lock is needed.
 		TransitBuildReplayFilter m_BuildReplayFilter;
 		std::mt19937 m_Rng;
@@ -276,6 +276,8 @@ namespace tunnel
 			return std::vector<std::shared_ptr<TransitTunnel>> (m_TransitTunnels.begin (), m_TransitTunnels.end ());
 		}
 		size_t GetTunnelBuildMsgQueueSize () const { return m_TunnelBuildMsgQueue.GetSize (); };
+		/// Best-effort transit admission and queue wait statistics.
+		auto GetBuildQueueHealth () const { return m_TunnelBuildMsgQueue.Health (); }
 	};
 }
 }
