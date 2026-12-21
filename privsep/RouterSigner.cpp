@@ -19,6 +19,7 @@
 #include <chrono>
 #include <cstring>
 #include <mutex>
+#include <optional>
 #include <utility>
 #include <fcntl.h>
 #include <sys/prctl.h>
@@ -63,7 +64,7 @@ namespace
 	class SignerClient final : public i2p::data::RouterInfoSigner
 	{
 	public:
-		explicit SignerClient (std::string path): m_Path (std::move (path)) { }
+		SignerClient (std::string path, bool allowSSU2): m_Path (std::move (path)), m_AllowSSU2 (allowSSU2) { }
 		~SignerClient () override { Stop (); }
 
 		bool Load (i2p::data::PrivateKeys & encryptionOnly) override
@@ -90,7 +91,8 @@ namespace
 			PayloadWriter payload;
 			payload.WriteU32 (m_Generation);
 			payload.WriteBytes ({ hash.data (), hash.len });
-			m_Ready = Exchange (MessageType::ConfigureRouterSigner, payload.Data (), file, { });
+			const auto setup = m_AllowSSU2 ? MessageType::ConfigureRouterSignerSSU2 : MessageType::ConfigureRouterSigner;
+			m_Ready = Exchange (setup, payload.Data (), file, { });
 			return m_Ready;
 		}
 
@@ -113,6 +115,26 @@ namespace
 			return false;
 		}
 
+		bool SignSSU2 (const i2p::data::SSU2SignatureInput & input, std::span<uint8_t> signature) noexcept override
+		{
+			std::lock_guard lock (m_Mutex);
+			if (!m_Ready || !m_AllowSSU2 || signature.size () != 64) return false;
+			try
+			{
+				PayloadWriter payload;
+				payload.WriteU32 (m_Generation);
+				payload.WriteU8 (static_cast<uint8_t> (input.Kind ()));
+				payload.WriteBytes (input.Payload ());
+				bool refused = false;
+				if (Exchange (MessageType::SignSSU2, payload.Data (), -1, signature, &refused)) return true;
+				if (refused) return false;
+			}
+			catch (...) { }
+			m_Ready = false;
+			m_Child.ChannelFd ().Close ();
+			return false;
+		}
+
 		void Stop () noexcept override
 		{
 			std::lock_guard lock (m_Mutex);
@@ -124,7 +146,8 @@ namespace
 		}
 
 	private:
-		bool Exchange (MessageType type, const std::string & data, int file, std::span<uint8_t> output)
+		bool Exchange (MessageType type, const std::string & data, int file, std::span<uint8_t> output,
+			bool * refused = nullptr)
 		{
 			if (m_Request == UINT32_MAX) return false;
 			auto & channel = m_Child.ChannelFd ();
@@ -136,23 +159,30 @@ namespace
 				return false;
 			PayloadReader reader ((**reply).payload);
 			auto generation = reader.ReadU32 ();
+			if (!generation || *generation != m_Generation) return false;
+			if (refused && reader.Done ())
+			{
+				*refused = true;
+				return false;
+			}
 			auto signature = reader.ReadRaw (output.size ());
-			if (!generation || *generation != m_Generation || !signature || !reader.Done ()) return false;
+			if (!signature || !reader.Done ()) return false;
 			if (!output.empty ()) std::memcpy (output.data (), signature->data (), output.size ());
 			return true;
 		}
 
 		std::mutex m_Mutex;
 		std::string m_Path;
+		const bool m_AllowSSU2;
 		ChildProcess m_Child;
 		uint32_t m_Generation = 0, m_Request = 0;
 		bool m_Retired = false, m_Ready = false;
 	};
 }
 
-std::shared_ptr<i2p::data::RouterInfoSigner> MakeRouterSigner (std::string keyFile)
+std::shared_ptr<i2p::data::RouterInfoSigner> MakeRouterSigner (std::string keyFile, bool allowSSU2)
 {
-	return std::make_shared<SignerClient> (std::move (keyFile));
+	return std::make_shared<SignerClient> (std::move (keyFile), allowSSU2);
 }
 
 int RunRouterSigner (int fd)
@@ -170,6 +200,7 @@ int RunRouterSigner (int fd)
 	std::unique_ptr<i2p::crypto::EDDSA25519Signer> signer;
 	i2p::crypto::EDDSA25519Verifier verifier;
 	uint32_t generation = 0;
+	bool allowSSU2 = false;
 	{
 		auto first = channel.ReceiveWithFd (5000);
 		if (!first || !*first) return 1;
@@ -177,7 +208,9 @@ int RunRouterSigner (int fd)
 		if (file < 0) return 1;
 		auto closeFile = i2p::modern::ScopeExit ([file] () noexcept { ::close (file); });
 		const auto & setup = (**first).message;
-		if (setup.type != MessageType::ConfigureRouterSigner || setup.requestId != 1 || !ValidFile (file)) return 1;
+		allowSSU2 = setup.type == MessageType::ConfigureRouterSignerSSU2;
+		if ((!allowSSU2 && setup.type != MessageType::ConfigureRouterSigner) || setup.requestId != 1 || !ValidFile (file))
+			return 1;
 		PayloadReader reader (setup.payload);
 		auto epoch = reader.ReadU32 ();
 		auto expected = reader.ReadRaw (32);
@@ -212,7 +245,8 @@ int RunRouterSigner (int fd)
 		const auto & message = **next;
 		if (!AllowsOperation (EndpointRole::RouterSigner, message.type)) return 1;
 		if (message.type == MessageType::Shutdown) return 0;
-		if (message.type != MessageType::SignRouterInfo || last == UINT32_MAX || message.requestId != last + 1)
+		const bool control = allowSSU2 && message.type == MessageType::SignSSU2;
+		if ((!control && message.type != MessageType::SignRouterInfo) || last == UINT32_MAX || message.requestId != last + 1)
 			return 1;
 		++last;
 		const auto now = Clock::now ();
@@ -221,14 +255,39 @@ int RunRouterSigner (int fd)
 			window = now;
 			attempts = 0;
 		}
-		if (++attempts > 64) return 1;
 		PayloadReader reader (message.payload);
 		auto epoch = reader.ReadU32 ();
-		auto data = reader.ReadRaw (reader.Remaining ());
-		if (!epoch || *epoch != generation || !data) return 1;
-		const std::span body (reinterpret_cast<const uint8_t *> (data->data ()), data->size ());
-		if (!i2p::data::RouterInfo::ValidSigningBody (identity, body, i2p::util::GetMillisecondsSinceEpoch ()))
-			return 1;
+		if (!epoch || *epoch != generation) return 1;
+		using Input = i2p::data::SSU2SignatureInput;
+		std::optional<Input> input;
+		std::span<const uint8_t> body;
+		if (control)
+		{
+			const auto purpose = reader.ReadU8 ();
+			const auto fields = reader.ReadRaw (reader.Remaining ());
+			if (!purpose || !fields) return 1;
+			const auto & local = identity->GetIdentHash ();
+			input = Input::Decode (static_cast<Input::Purpose> (*purpose),
+				{ reinterpret_cast<const uint8_t *> (fields->data ()), fields->size () },
+				{ local.data (), local.len }, i2p::util::GetSecondsSinceEpoch ());
+			// Reserve half the shared budget for RouterInfo. A stale
+			// peer test must not retire the router's signing worker.
+			if (!input || attempts >= 32)
+			{
+				if (!channel.Send ({ MessageType::RouterSignature, last, ack.Data () }, 1000)) return 1;
+				continue;
+			}
+			body = input->Body ();
+		}
+		else
+		{
+			auto data = reader.ReadRaw (reader.Remaining ());
+			if (!data) return 1;
+			body = { reinterpret_cast<const uint8_t *> (data->data ()), data->size () };
+			if (!i2p::data::RouterInfo::ValidSigningBody (identity, body, i2p::util::GetMillisecondsSinceEpoch ()))
+				return 1;
+		}
+		if (++attempts > 64) return 1;
 		std::array<uint8_t, 64> signature { };
 		if (!signer->SignVerified (body, signature, verifier)) return 1;
 		PayloadWriter reply;

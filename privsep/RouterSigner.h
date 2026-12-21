@@ -16,7 +16,7 @@ namespace i2p::privsep
 {
 /// Own one authenticated worker for one pre-provisioned router.keys.
 /// Load before transport startup. Stop retires this object permanently.
-std::shared_ptr<i2p::data::RouterInfoSigner> MakeRouterSigner (std::string keyFile);
+std::shared_ptr<i2p::data::RouterInfoSigner> MakeRouterSigner (std::string keyFile, bool allowSSU2 = false);
 
 /// Adopt descriptor 3 after validating the worker hello. No local
 /// key path, generic signing operation or worker restart is supported.

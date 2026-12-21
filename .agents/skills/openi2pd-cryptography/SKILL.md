@@ -140,8 +140,12 @@ Do not treat the saved name or the cached RouterInfo as an authorization.
   worker reads that identity and the final Ed25519 seed, closes the
   provisioning descriptor before acknowledging and validates each
   unsigned RouterInfo against its pinned identity before signing.
-  Keep independent verification in LocalRouterInfo and refuse a
-  configuration needing other signing purposes. A common bootstrap
+  Keep independent verification in LocalRouterInfo. Provision SSU2
+  explicitly with ConfigureRouterSignerSSU2. Reconstruct the fixed
+  prologue on both sides from SSU2SignatureInput::Purpose. Check
+  Bob's local identity for his refusals and require distinct remote
+  identities for the other roles. Never delegate a caller-supplied
+  domain, token or generic signing request. A common bootstrap
   descriptor and data root still imply filesystem access to both
   secrets. Exercise test-router-storage with real worker execution.
 

@@ -18,6 +18,7 @@
 #include "../privsep/RunWorker.h"
 #include "../privsep/LinuxSandbox.h"
 #include "FS.h"
+#include "Timestamp.h"
 #include <array>
 #include <cassert>
 #include <fstream>
@@ -177,6 +178,40 @@ int main (int argc, char ** argv)
 		assert (!signer->Load (encryption));
 		std::array<uint8_t, 64> signature { };
 		assert (!encryption.SignVerified (signature, signature));
+		using Control = SSU2SignatureInput;
+		using Purpose = Control::Purpose;
+		const auto & local = encryption.GetPublic ()->GetIdentHash ();
+		const std::span<const uint8_t> self (local.data (), local.len);
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		std::array<uint8_t, 48> test { 1 };
+		test[32] = 2;
+		htobe32buf (test.data () + 37, static_cast<uint32_t> (now));
+		test[41] = 6;
+		htobe16buf (test.data () + 42, 12345);
+		test[44] = 9;
+		test[47] = 1;
+		const auto input = Control::Decode (Purpose::AliceTest, test, self, now);
+		assert (input && input->Body ().size () == 64);
+		assert (!signer->SignSSU2 (*input, signature));
+		assert (!Control::Decode (Purpose::CharlieTest, test, self, now));
+		assert (!Control::Decode (Purpose::AliceTest, test, self, now + 121));
+		assert (!Control::Decode (Purpose::AliceTest, test, std::span (test).first (32), now));
+		assert (!Control::Decode (Purpose::AliceTest, std::span (test).first (47), self, now));
+		PrivateKeys delegatedKeys;
+		auto control = i2p::privsep::MakeRouterSigner (keyPath, true);
+		assert (control->Load (delegatedKeys));
+		std::array<uint8_t, 42> reject { 1 };
+		htobe32buf (reject.data () + 36, static_cast<uint32_t> (now));
+		reject[40] = 2;
+		// The client-side local identity is deliberately wrong.
+		// The worker must check its own pinned identity.
+		const auto wrong = Control::Decode (Purpose::BobReject, reject, std::span (reject).first (32), now);
+		assert (wrong && !control->SignSSU2 (*wrong, signature));
+		assert (control->SignSSU2 (*input, signature));
+		assert (encryption.GetPublic ()->Verify (input->Body ().data (), input->Body ().size (), signature.data ()));
+		assert (!encryption.GetPublic ()->Verify (test.data (), test.size (), signature.data ()));
+		control->Stop ();
+		assert (!control->SignSSU2 (*input, signature));
 		LocalRouterInfo ri;
 		ri.SetRouterIdentity (encryption.GetPublic ());
 		ri.SetProperty ("netId", "2");

@@ -108,7 +108,7 @@ int main ()
 	for (uint16_t type = static_cast<uint16_t> (MessageType::ConfigureTorrentStorageSupervised);
 		type <= static_cast<uint16_t> (MessageType::DataStorageReply); ++type)
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, type, 1, 0)).has_value ());
-	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::WindowsRouterRead));
+	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::SignSSU2));
 	{
 		auto check = [] (MessageType type, size_t limit)
 		{
@@ -119,6 +119,8 @@ int main ()
 		check (MessageType::ReadPrivateInput, 62);
 		check (MessageType::PrivateInputReply, 8258);
 		check (MessageType::WindowsRouterRead, 31);
+		check (MessageType::ConfigureRouterSignerSSU2, 36);
+		check (MessageType::SignSSU2, 101);
 		const auto base = "managed-" + std::string (32, '9');
 		const auto hash = std::string (43, 'A') + '=';
 		const std::array<std::string, 20> valid { "lease-access", "managed-server-ports",

@@ -159,10 +159,12 @@ enum class MessageType : uint16_t
 	ReseedReply = 34,
 	ReadPrivateInput = 35,
 	PrivateInputReply = 36,
-	WindowsRouterRead = 37
+	WindowsRouterRead = 37,
+	ConfigureRouterSignerSSU2 = 38,
+	SignSSU2 = 39
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::WindowsRouterRead);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::SignSSU2);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -393,6 +395,11 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::PrivateInputReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 8258,
 		DescriptorPolicy::None },
 	{ MessageType::WindowsRouterRead, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterStorage), 31,
+		DescriptorPolicy::None },
+	{ MessageType::ConfigureRouterSignerSSU2, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 36,
+		DescriptorPolicy::RequiredFile },
+	// Generation, purpose, up to two hashes, up to 32 field bytes.
+	{ MessageType::SignSSU2, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 101,
 		DescriptorPolicy::None },
 };
 

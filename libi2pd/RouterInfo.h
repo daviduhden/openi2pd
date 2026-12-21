@@ -33,6 +33,7 @@
 #include <boost/asio.hpp>
 #include "AtomicSharedPtr.h"
 #include "Identity.h"
+#include "SSU2Signature.h"
 #include "Profiling.h"
 #include "Family.h"
 
@@ -613,7 +614,7 @@ namespace data
 
 	/// Purpose-limited router signing authority. It is installed
 	/// before router startup and revoked once during shutdown.
-	/// Calls are serialized by the router. No private signing bytes
+	/// Implementations serialize requests. No private signing bytes
 	/// are retained by a successful Load or returned by Sign.
 	class RouterInfoSigner
 	{
@@ -621,6 +622,8 @@ namespace data
 		virtual ~RouterInfoSigner () = default;
 		virtual bool Load (PrivateKeys & encryptionOnly) = 0;
 		virtual bool Sign (std::span<const uint8_t> body, std::span<uint8_t> signature) noexcept = 0;
+		/// Optional, explicitly provisioned SSU2 control capability.
+		virtual bool SignSSU2 (const SSU2SignatureInput &, std::span<uint8_t>) noexcept { return false; }
 		virtual void Stop () noexcept = 0;
 	};
 

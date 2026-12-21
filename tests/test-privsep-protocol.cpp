@@ -141,7 +141,13 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 37);
+	assert (MAX_MESSAGE_TYPE == 39);
+	assert (AllowsOperation (EndpointRole::RouterSigner, MessageType::SignSSU2));
+	assert (!AllowsOperation (EndpointRole::Network, MessageType::SignSSU2));
+	assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::ConfigureRouterSignerSSU2));
+	assert (!DescriptorPresenceAllowed (MessageType::ConfigureRouterSignerSSU2, false));
+	assert (DescriptorPresenceAllowed (MessageType::ConfigureRouterSignerSSU2, true));
+	assert (!DescriptorPresenceAllowed (MessageType::SignSSU2, true));
 	assert (!DescriptorPresenceAllowed (MessageType::ReseedBegin, true));
 	assert (!Encode ({ MessageType::ReseedChunk, 1, std::string (8201, 'x') }));
 	assert (Encode ({ MessageType::ReseedChunk, 1, std::string (8200, 'x') }));
