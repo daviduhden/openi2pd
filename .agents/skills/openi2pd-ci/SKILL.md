@@ -257,6 +257,12 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+Reconcile each CTest skip by case name with the unprivileged Linux
+and OpenBSD results. Check the privileged drop separately. A Windows
+POSIX-only skip has no Windows counterpart. For Android, check both
+Lint reports and count unit and emulator XML results separately.
+Record each rerun at its own SHA when a pending dispatch is superseded.
+
 The manual validation workflow runs check-control-security.cmake in
 skills-static as well as native CTest. Inspect its first failing include.
 A stale source check can mask later contracts even when native tests

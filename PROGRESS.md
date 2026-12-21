@@ -9649,3 +9649,17 @@ commit, push, signing operation or distribution occurred.
 - Pending CI compilation and Pending CI tests — every working-tree
   change. No local build, project test or dynamic validation was run.
   The compile-free knowledge review covers procedure and references.
+
+## REL-400 manual validation follow-up (2026-12-21)
+
+- CI failure on 25b1d6809. The upload source contract expected an
+  inline check after that logic moved into a helper. The Perl quality
+  job reported findings in both the recovery driver and workflow guard.
+- Validated by CI within the [recorded scopes](docs/release/4.0.0-readiness.md).
+  Recovery passed on 293014692. The pending validation run 50773488285
+  was superseded. On e667790c6 the platform runs passed the revised
+  contract, while validation still failed Perl::Critic. The forwarding
+  checks in 1586825b1 and ABI root checks in 0d886ddb7 passed together
+  on 0d886ddb7, including the emulator and all seven validation jobs.
+- REL-401 remains Blocked. These results cover different commits.
+  APK signing stayed disabled. No stable tag or release was created.

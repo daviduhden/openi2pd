@@ -13,8 +13,9 @@ Documents project documentation.
 ## First stable release
 
 - REL-400 — In progress. Prioritize [4.0.0 blockers](docs/release/4.0.0-readiness.md)
-  over optional parity. Version alignment and candidate packaging are
-  Implemented / static. Pending CI compilation and Pending CI tests.
+  over optional parity. Manual checks cover multiple main revisions.
+  Pending CI tests for a single candidate and outstanding device,
+  upgrade, isolation and signing evidence.
 - REL-401 — Blocked. Select a published main SHA under separate authority,
   close P0 and P1 with matching logs and verify upgrades and signatures.
   No tag or distribution is authorized during preparation.
