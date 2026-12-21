@@ -55,7 +55,8 @@ struct TransitAdmissionTestAccess
 		extra->SetTypeID (eI2NPVariableTunnelBuild);
 		extra->buildSender = identity;
 		manager.PostTransitTunnelBuildMsg (std::move (extra));
-		assert (manager.GetBuildQueueHealth ().rejected == 1);
+		const auto health = manager.GetBuildQueueHealth ();
+		assert (health && health->rejected == 1);
 		manager.Stop ();
 		assert (!manager.GetTunnelBuildMsgQueueSize ());
 		manager.m_IsRunning.store (true);
