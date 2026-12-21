@@ -473,7 +473,7 @@ namespace data
 	void NetDbRequests::RefreshOneRouter ()
 	{
 		const auto now = i2p::util::GetMonotonicMilliseconds ();
-		if (netdb.IsBootstrapping () || now < m_NextRefreshMs || i2p::context.IsHidden ()
+		if (netdb.IsBootstrapping () || now < m_NextRefreshMs || i2p::context.IsHidden () || netdb.PauseDiscovery ()
 			|| !i2p::transport::transports.IsOnline ()
 			|| m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS / 2)
 			return;
@@ -607,7 +607,7 @@ namespace data
 				// Discover unknown RIs through tunnels only. Independent
 				// bounded requests cannot recursively spawn more lookups
 				// or retain a pointer to a completed parent operation.
-				if (dest->m_DiscoveryBudget && !netdb.FindRouter (router) && !FindRequest (router)
+				if (dest->m_DiscoveryBudget && !netdb.PauseDiscovery () && !netdb.FindRouter (router) && !FindRequest (router)
 					&& dest->GetNumAttempts () < MAX_NUM_REQUEST_ATTEMPTS)
 				{
 					auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
@@ -636,6 +636,7 @@ namespace data
 
 	void NetDbRequests::RequestRouter (const IdentHash & router)
 	{
+		if (netdb.PauseDiscovery ()) return;
 		auto r = netdb.FindRouter (router);
 		if (!r || i2p::util::GetMillisecondsSinceEpoch () > r->GetTimestamp () + 3600 * 1000LL)
 		{
@@ -746,7 +747,8 @@ namespace data
 				: EXPLORATORY_REQUEST_INTERVAL + m_Rng () % EXPLORATORY_REQUEST_INTERVAL_VARIANCE;
 			if (numRouters && !netdb.IsBootstrapping ())
 			{
-				if (i2p::transport::transports.IsOnline () && i2p::transport::transports.IsRunning ())
+				if (!netdb.PauseDiscovery () && i2p::transport::transports.IsOnline ()
+					&& i2p::transport::transports.IsRunning ())
 				{
 					// explore only if online
 					numRouters = 800 / numRouters;

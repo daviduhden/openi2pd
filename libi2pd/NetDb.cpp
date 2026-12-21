@@ -505,7 +505,7 @@ namespace data
 		// containers it reads. The old order stopped requests and cleared
 		// m_RouterInfos while Run() could still be using them.
 		const bool wasRunning = m_IsRunning.exchange (false, std::memory_order_relaxed);
-		m_Queue.WakeUp ();
+		m_Queue.WakeForStop ();
 		if (m_Thread)
 		{
 			if (m_Thread->joinable ()) m_Thread->join ();
@@ -515,6 +515,7 @@ namespace data
 		// more. Drop them so a later Start() does not process stale stores.
 		std::list<std::shared_ptr<const I2NPMessage>> stale;
 		m_Queue.GetWholeQueue (stale);
+		m_Queue.ResetPressure ();
 		{
 			std::lock_guard<std::mutex> throttle (m_ThrottleMutex);
 			m_LookupThrottle.clear ();
@@ -648,7 +649,7 @@ namespace data
 		{
 			try
 			{
-				const auto queueReady = m_Queue.Wait (1, 0); // 1 sec
+				const auto queueReady = m_Queue.WaitForData (std::chrono::seconds (1), m_IsRunning);
 				if (!m_IsRunning.load (std::memory_order_relaxed)) break;
 				if (queueReady)
 				{
@@ -2662,20 +2663,24 @@ namespace data
 
 	void NetDb::PostI2NPMsg (std::shared_ptr<const I2NPMessage> msg)
 	{
-		if (!msg) return;
+		if (!msg || msg->GetLength () < I2NP_HEADER_SIZE) return;
 		std::lock_guard<std::mutex> admission (m_QueueAdmissionMutex);
 		if (!m_AcceptMessages) return;
 		// Bounded admission: a burst of DatabaseStore/DatabaseLookup messages
 		// must not grow the netDb backlog without limit. The worker drains
 		// the queue in one swap, so the cap only needs to cover one
 		// processing sweep.
-		if (!m_Queue.PutIfBelow (msg, NETDB_MAX_QUEUED_MESSAGES))
+		// DSRMs have their own executor. Preserve store admission
+		// under lookup pressure, including replies to local queries.
+		const bool lookup = msg->GetTypeID () == eI2NPDatabaseLookup;
+		if (!m_Queue.PutIfBelow (msg, lookup ? NETDB_LOOKUP_QUEUE_LIMIT : NETDB_MAX_QUEUED_MESSAGES,
+				lookup ? NETDB_DISCOVERY_LAG : std::chrono::milliseconds::zero ()))
 		{
 			// Count every rejection; log the first and every 256th so a message
 			// flood cannot amplify into a log flood.
 			const auto dropped = m_DroppedQueueMessages.fetch_add (1, std::memory_order_relaxed) + 1;
 			if (dropped == 1 || !(dropped % 256))
-				LogPrint (eLogWarning, "NetDb: Message queue is full, dropping type ", (int)msg->GetTypeID (), " (",
+				LogPrint (eLogWarning, "NetDb: Queue admission refused type ", (int)msg->GetTypeID (), " (",
 					dropped, " dropped)");
 		}
 	}

@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Check live Java lag gates in `BuildHandler` and `StartExplorersJob`.
+  The old `RouterThrottleImpl` checks are commented out or deprecated.
+  Native admission uses each FIFO's oldest timestamp, with a recovery
+  hold. Keep the DatabaseStore reserve and local build replies outside
+  optional admission. Pair predicate waits with a synchronized stop
+  notification. Test both a prequeued item and a stopped queue with
+  work still present. Drive pressure and recovery with a fake clock.
+
 - Treat a DSRM peer list as hints for one router lookup. Check the
   registration visible at ingress, the queried sender and its first
   response independently. A late reply can improve the shortlist but

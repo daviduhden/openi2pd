@@ -17,6 +17,7 @@
 
 #include <list>
 #include <array>
+#include <atomic>
 #include <cstdint>
 #include <limits>
 #include <optional>
@@ -37,14 +38,14 @@ namespace util
 		size_t depth = 0, peak = 0, limit = 0;
 		uint64_t rejected = 0, completed = 0, polls = 0;
 		std::chrono::milliseconds oldest {}, lastWait {}, sinceProgress {};
+		uint64_t pressureRejected = 0;
 		bool stalled () const { return depth && oldest >= std::chrono::seconds (10)
 			&& sinceProgress >= std::chrono::seconds (10); }
 	};
 
-	/// Mutex-protected FIFO for nullable, copyable elements. Waiting is
-	/// notification-based rather than a queue-nonempty predicate;
-	/// consumers must recheck both their stop condition and the queue
-	/// after wakeup.
+	/// Mutex-protected FIFO for nullable, copyable elements. Legacy
+	/// Wait calls listen for notifications only. WaitForData also
+	/// observes queued elements and the owner's running state.
 	template <typename Element, size_t Capacity = 0, typename Clock = std::chrono::steady_clock> class Queue
 	{
 	public:
@@ -64,11 +65,19 @@ namespace util
 		 * supplied by the caller has already been moved from even when
 		 * admission fails.
 		 */
-		bool PutIfBelow (Element e, size_t limit)
+		bool PutIfBelow (Element e, size_t limit, std::chrono::milliseconds ageLimit = {})
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
 			if constexpr (Capacity > 0)
+			{
 				if (limit > Capacity) limit = Capacity;
+				if (ageLimit.count () > 0 && UnderPressureLocked (ageLimit))
+				{
+					Increment (m_Health.pressureRejected);
+					Increment (m_Health.rejected);
+					return false;
+				}
+			}
 			if (m_Queue.size () >= limit)
 			{
 				if constexpr (Capacity > 0) Increment (m_Health.rejected);
@@ -140,6 +149,40 @@ namespace util
 			if constexpr (Capacity > 0) Increment (m_Health.polls);
 			return m_NonEmpty.wait_for (l, std::chrono::seconds (sec) + std::chrono::milliseconds (usec))
 				!= std::cv_status::timeout;
+		}
+
+		/// Wait for existing or arriving work until timeout or stop.
+		/// The owner keeps running alive and calls WakeForStop after
+		/// clearing it. A stopped queue retains its work for teardown.
+		bool WaitForData (std::chrono::milliseconds timeout, const std::atomic<bool> & running)
+		{
+			std::unique_lock lock (m_QueueMutex);
+			if constexpr (Capacity > 0) Increment (m_Health.polls);
+			m_NonEmpty.wait_for (lock, timeout, [&] { return !running.load () || !m_Queue.empty (); });
+			return running.load () && !m_Queue.empty ();
+		}
+
+		/// Pair the external stop transition with the wait predicate.
+		/// A notification between the predicate and sleep cannot vanish.
+		void WakeForStop ()
+		{
+			std::lock_guard lock (m_QueueMutex);
+			m_NonEmpty.notify_all ();
+		}
+
+		/// Use one age threshold per queue. Critical work can bypass
+		/// the admission pause by omitting the PutIfBelow age limit.
+		bool UnderPressure (std::chrono::milliseconds limit) requires (Capacity > 0)
+		{
+			std::lock_guard lock (m_QueueMutex);
+			return UnderPressureLocked (limit);
+		}
+
+		/// Clear the previous run's hold after closing and draining.
+		void ResetPressure () requires (Capacity > 0)
+		{
+			std::lock_guard lock (m_QueueMutex);
+			m_ResumeAfter.reset ();
 		}
 
 		bool IsEmpty ()
@@ -218,6 +261,19 @@ namespace util
 		}
 
 	private:
+		bool UnderPressureLocked (std::chrono::milliseconds limit) requires (Capacity > 0)
+		{
+			const auto now = Clock::now ();
+			const auto age = m_Queue.empty () ? std::chrono::milliseconds::zero () : Millis (now - m_Times[m_Head]);
+			// A stalled head represents sustained delay. Hold for one
+			// second and wait for half the threshold before reopening.
+			if (age > limit)
+				m_ResumeAfter = now + std::chrono::seconds (1);
+			else if (m_ResumeAfter && now >= *m_ResumeAfter && age <= limit / 2)
+				m_ResumeAfter.reset ();
+			return m_ResumeAfter.has_value ();
+		}
+
 		static auto Millis (typename Clock::duration elapsed)
 		{
 			return std::chrono::duration_cast<std::chrono::milliseconds> (elapsed);
@@ -241,6 +297,7 @@ namespace util
 		QueueHealth m_Health;
 		std::array<typename Clock::time_point, Capacity> m_Times {};
 		std::optional<typename Clock::time_point> m_Last;
+		std::optional<typename Clock::time_point> m_ResumeAfter;
 		size_t m_Head = 0;
 		std::list<Element> m_Queue;
 		mutable std::mutex m_QueueMutex;

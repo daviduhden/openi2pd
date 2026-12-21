@@ -16,6 +16,7 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <chrono>
 #include <deque>
 #include <list>
 #include <map>
@@ -144,6 +145,7 @@ namespace tunnel
 
 	const int TRANSIT_TUNNELS_QUEUE_WAIT_INTERVAL = 10; // in seconds
 	const int TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE = 100;
+	constexpr std::chrono::milliseconds TRANSIT_BUILD_QUEUE_LAG { 350 };
 
 	/// Per-window pre-decryption budget. The transit owner serializes
 	/// calls. An unknown sender never consumes an identified peer's slot.

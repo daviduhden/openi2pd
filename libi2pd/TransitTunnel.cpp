@@ -414,7 +414,7 @@ namespace tunnel
 			m_IsRunning.store (false, std::memory_order_relaxed);
 			m_RequestBudget.Clear ();
 		}
-		m_TunnelBuildMsgQueue.WakeUp ();
+		m_TunnelBuildMsgQueue.WakeForStop ();
 		if (m_Thread)
 		{
 			if (m_Thread->joinable ()) m_Thread->join ();
@@ -425,6 +425,7 @@ namespace tunnel
 		// Any queued build messages belong to the stopped instance.
 		std::list<std::shared_ptr<I2NPMessage>> stale;
 		m_TunnelBuildMsgQueue.GetWholeQueue (stale);
+		m_TunnelBuildMsgQueue.ResetPressure ();
 		// Replay state is per instance too: a restart must not inherit a
 		// window that would silently drop legitimate first requests.
 		m_BuildReplayFilter.Clear ();
@@ -439,10 +440,11 @@ namespace tunnel
 		{
 			try
 			{
-				if (m_TunnelBuildMsgQueue.Wait (TRANSIT_TUNNELS_QUEUE_WAIT_INTERVAL, 0))
+				if (m_TunnelBuildMsgQueue.WaitForData (
+						std::chrono::seconds (TRANSIT_TUNNELS_QUEUE_WAIT_INTERVAL), m_IsRunning))
 				{
 					m_TunnelBuildMsgQueue.GetWholeQueue (msgs);
-					while (!msgs.empty ())
+					while (!msgs.empty () && m_IsRunning.load (std::memory_order_relaxed))
 					{
 						auto msg = msgs.front ();
 						msgs.pop_front ();
@@ -483,7 +485,7 @@ namespace tunnel
 			// Charge the authenticated neighbor before queueing work.
 			if (!m_RequestBudget.Admit (msg->GetBuildSender (), m_TransitTunnels.size (),
 					i2p::util::GetMonotonicMilliseconds ())) return;
-			if (!m_TunnelBuildMsgQueue.PutIfBelow (msg, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE))
+			if (!m_TunnelBuildMsgQueue.PutIfBelow (msg, TRANSIT_TUNNELS_BUILD_MSG_QUEUE_MAX_SIZE, TRANSIT_BUILD_QUEUE_LAG))
 				m_TunnelBuildMsgQueue.WakeUp (); // tell TBM thread to process queue
 		}
 	}

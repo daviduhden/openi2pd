@@ -10,6 +10,7 @@
  *
  */
 
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -17,6 +18,7 @@
 #include <memory>
 
 #include "I2NPProtocol.h"
+#include "Queue.h"
 #include "Tunnel.h"
 #include "TunnelBase.h"
 
@@ -69,6 +71,44 @@ void TestQueueBound ()
 	assert (tunnels.GetTunnelMessageQueueLimit () == TUNNEL_MESSAGE_QUEUE_MAX_SIZE);
 }
 
+void TestQueueDelay ()
+{
+	using namespace std::chrono_literals;
+	i2p::util::Queue<std::shared_ptr<int>, 4, QueueClock> queue;
+	std::atomic<bool> running { true };
+	auto item = std::make_shared<int> (1);
+	assert (!queue.WaitForData (0ms, running));
+	assert (queue.PutIfBelow (item, 4, 350ms));
+	// The notification already occurred before entering the wait.
+	assert (queue.WaitForData (0ms, running));
+	QueueClock::current += 350ms;
+	assert (!queue.UnderPressure (350ms));
+	QueueClock::current += 1ms;
+	assert (!queue.PutIfBelow (item, 4, 350ms));
+	assert (queue.PutIfBelow (item, 4)); // critical traffic
+	auto health = queue.Health ();
+	assert (health && health->pressureRejected == 1 && health->rejected == 1 && health->depth == 2);
+	assert (queue.Get () && queue.Get ());
+	QueueClock::current += 999ms;
+	assert (queue.UnderPressure (350ms));
+	QueueClock::current += 1ms;
+	assert (!queue.UnderPressure (350ms));
+	assert (queue.PutIfBelow (item, 4, 350ms));
+	QueueClock::current += 351ms;
+	assert (queue.UnderPressure (350ms));
+	assert (queue.Get ());
+	QueueClock::current += 800ms;
+	assert (queue.PutIfBelow (item, 4));
+	QueueClock::current += 200ms;
+	assert (queue.UnderPressure (350ms)); // above the recovery threshold
+	running.store (false);
+	queue.WakeForStop ();
+	assert (!queue.WaitForData (0ms, running) && queue.GetSize () == 1);
+	assert (queue.Get ());
+	queue.ResetPressure ();
+	assert (!queue.UnderPressure (350ms));
+}
+
 void TestStoppedServiceRejectsWithoutCounting ()
 {
 	using namespace i2p::tunnel;
@@ -90,6 +130,7 @@ void TestStoppedServiceRejectsWithoutCounting ()
 int main ()
 {
 	TestQueueBound ();
+	TestQueueDelay ();
 	TestStoppedServiceRejectsWithoutCounting ();
 	return 0;
 }

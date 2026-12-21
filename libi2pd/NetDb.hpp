@@ -21,6 +21,7 @@
 #include <inttypes.h>
 #include <array>
 #include <atomic>
+#include <chrono>
 #include <unordered_set>
 #include <unordered_map>
 #include <string>
@@ -94,6 +95,9 @@ namespace data
 	// existing key is always allowed, and the reseed insert path bypasses
 	// the store cap).
 	const size_t NETDB_MAX_QUEUED_MESSAGES = 1024;
+	// DatabaseLookup cannot consume the tail reserved for stores.
+	constexpr size_t NETDB_LOOKUP_QUEUE_LIMIT = NETDB_MAX_QUEUED_MESSAGES - 64;
+	constexpr std::chrono::milliseconds NETDB_DISCOVERY_LAG { 100 };
 	const size_t NETDB_MAX_ROUTER_INFOS = 1000;
 	const size_t NETDB_MAX_ROUTER_INFOS_FLOODFILL = 4000;
 	// Java validate() applies its short-freshness predicates only after an
@@ -425,9 +429,9 @@ namespace data
 		void ExcludeReachableTransports (const IdentHash & ident, RouterInfo::CompatibleTransports transports);
 
 		/// Submit a message to the bounded worker queue. Null messages,
-		/// requests after admission closes, and messages over the queue cap
-		/// are dropped. The shared pointer keeps an admitted message alive
-		/// until it is handled.
+		/// requests after admission closes, excess or delayed lookups
+		/// and messages over the cap are dropped. The shared pointer
+		/// keeps an admitted message alive until it is handled.
 		void PostI2NPMsg (std::shared_ptr<const I2NPMessage> msg);
 		void PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg); // to NetdbReq thread
 
@@ -605,6 +609,7 @@ namespace data
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
+		bool PauseDiscovery () { return m_Queue.UnderPressure (NETDB_DISCOVERY_LAG); }
 		// Prefer a verified referral among a small set of the closest
 		// eligible peers. The borrowed hashes provide no authority.
 		std::shared_ptr<const RouterInfo> SelectFloodfill (const IdentHash & destination,

@@ -44,6 +44,7 @@ int main ()
 	using Access = i2p::data::NetDbLifecycleTestAccess;
 	i2p::data::NetDb database;
 	auto message = i2p::NewI2NPMessage ();
+	message->FillI2NPMessageHeader (i2p::eI2NPDatabaseStore, 1);
 	database.PostI2NPMsg (message);
 	assert (message.use_count () == 1);
 
@@ -56,6 +57,23 @@ int main ()
 	assert (Access::LookupThrottled (database, hash));
 	for (int i = 0; i < 3; ++i) assert (!Access::FloodThrottled (database, hash));
 	assert (Access::FloodThrottled (database, hash));
+
+	{
+		Access::OpenAdmission (database);
+		auto lookup = i2p::NewI2NPShortMessage ();
+		lookup->FillI2NPMessageHeader (i2p::eI2NPDatabaseLookup, 2);
+		database.PostI2NPMsg (lookup);
+		assert (Access::QueueSize (database) == 1);
+		// Fill with stores to avoid timing assumptions about the
+		// worker delay policy, then probe the reserved tail.
+		for (size_t i = 1; i < i2p::data::NETDB_LOOKUP_QUEUE_LIMIT; ++i) database.PostI2NPMsg (message);
+		database.PostI2NPMsg (lookup);
+		assert (Access::QueueSize (database) == i2p::data::NETDB_LOOKUP_QUEUE_LIMIT);
+		database.PostI2NPMsg (message);
+		assert (Access::QueueSize (database) == i2p::data::NETDB_LOOKUP_QUEUE_LIMIT + 1);
+		database.Stop ();
+		assert (lookup.use_count () == 1 && message.use_count () == 1);
+	}
 
 	// Bounded admission: a burst larger than the cap is partially rejected
 	// and Stop() drains whatever was accepted. No worker is started.
