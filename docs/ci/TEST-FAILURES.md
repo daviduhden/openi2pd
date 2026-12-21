@@ -2435,3 +2435,8 @@ At 0d0595e9690a64accab68735f093cd2bcfe0fd36, Validation run
 reported complexity 29 in change_sam (provision-client-auth.pl:51).
 Separate descriptor validation and record filtering from locked
 replacement. Retain the staging refusal and duplicate-account tests.
+
+Job 156805932725 in the same run failed check-control-security.cmake
+at line 1710. Its SSU2 check still required comparing milliseconds
+to seconds with the old inequality. Verify FreshReconnect's units
+and the ordered consumer inside SendSessionCreated instead.

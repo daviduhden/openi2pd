@@ -1700,9 +1700,33 @@ foreach(token_method IN ITEMS GetIncomingToken NewIncomingToken)
     message(FATAL_ERROR "SSU2 token RNG failure must precede cache insertion: ${token_method}")
   endif()
 endforeach()
+# SessionCreated uses milliseconds. Only a nonzero token whose
+# second-based expiry exceeds the safety margin may reach the wire.
+string(FIND "${ssu2_session_header}"
+  "return nowMs / 1000 + SSU2_TOKEN_EXPIRATION_THRESHOLD < expires;" reconnect_expiry)
+string(FIND "${ssu2_session}" "bool SSU2Session::SendSessionCreated (" reconnect_begin)
+string(FIND "${ssu2_session}" "bool SSU2Session::ProcessSessionCreated (" reconnect_end)
+if(reconnect_expiry EQUAL -1 OR reconnect_begin EQUAL -1 OR reconnect_end LESS reconnect_begin)
+  message(FATAL_ERROR "Missing SSU2 reconnect expiry check or SessionCreated boundary")
+endif()
+math(EXPR reconnect_length "${reconnect_end} - ${reconnect_begin}")
+string(SUBSTRING "${ssu2_session}" ${reconnect_begin} ${reconnect_length} reconnect_source)
+set(reconnect_previous -1)
+foreach(required IN ITEMS
+    "auto ts = i2p::util::GetMillisecondsSinceEpoch ()"
+    "m_Server.NewIncomingToken (m_RemoteEndpoint)"
+    "if (token.first && SSU2Capacity::FreshReconnect (ts, token.second))"
+    "payload[payloadSize] = eSSU2BlkNewToken"
+    "htobe32buf (payload + payloadSize + 3, token.second - SSU2_TOKEN_EXPIRATION_THRESHOLD)"
+    "memcpy (payload + payloadSize + 7, &token.first, 8)")
+  string(FIND "${reconnect_source}" "${required}" reconnect_position)
+  if(reconnect_position LESS_EQUAL reconnect_previous)
+    message(FATAL_ERROR "Missing or out-of-order SSU2 reconnect guard: ${required}")
+  endif()
+  set(reconnect_previous ${reconnect_position})
+endforeach()
 foreach(required IN ITEMS
     "if (!token || token != m_Server.GetIncomingToken (m_RemoteEndpoint))"
-    "if (token.first && ts + SSU2_TOKEN_EXPIRATION_THRESHOLD > token.second)"
     "if (!token) return;"
     "if (code == eSSU2RelayResponseCodeAccept && !incomingToken) return;")
   string(FIND "${ssu2_session}" "${required}" token_consumer_guard)

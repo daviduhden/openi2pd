@@ -993,3 +993,7 @@ For concurrent manual batches, budget API calls across all watchers.
 Check the quota reset on the failed Actions response. After an API
 interruption recover the original run IDs and job logs before
 classifying any watch exit as a job failure.
+
+For a missing source expression after a time-unit change, inspect
+the helper and its consumer independently. Require ordering within
+the specific sender from clock capture to guarded serialization.
