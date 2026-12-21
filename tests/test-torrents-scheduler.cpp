@@ -19,6 +19,7 @@
  * reviewed only.
  */
 
+#include <atomic>
 #include <cassert>
 #include <array>
 #include <chrono>
@@ -59,9 +60,9 @@ class MemoryPayload final : public TorrentPayloadStorage
 {
 public:
 	std::string bytes;
-	size_t reads = 0;
+	size_t reads = 0, writes = 0;
 	bool shortRead = false, throwRead = false;
-	std::function<void ()> onRead;
+	std::function<void ()> onRead, onWrite;
 	bool UsesFinalNames () const override { return true; }
 	uint64_t Open (const std::filesystem::path &, uint64_t length, bool, std::string &) override
 	{
@@ -77,7 +78,13 @@ public:
 		if (onRead) onRead ();
 		return !shortRead;
 	}
-	bool Write (uint64_t, uint64_t, std::span<const uint8_t>, std::string &) override { return false; }
+	bool Write (uint64_t handle, uint64_t offset, std::span<const uint8_t> in, std::string &) override
+	{
+		++writes;
+		if (onWrite) onWrite ();
+		return handle == 1 && offset <= bytes.size () && in.size () <= bytes.size () - offset
+			&& std::equal (in.begin (), in.end (), bytes.begin () + static_cast<size_t> (offset));
+	}
 	bool Close (uint64_t, std::string &) override { return true; }
 };
 
@@ -194,6 +201,131 @@ void TestUploadScratchPublication ()
 	piece.ReleaseData ();
 	storage->onRead = [&] { piece.MarkPendingVerification (); };
 	assert (!read (fragments) && !piece.HasData () && !piece.IsVerified ());
+}
+
+void TestVerifiedWrite ()
+{
+	auto storage = std::make_shared<MemoryPayload> ();
+	storage->bytes.assign (2048, 'w');
+	const auto hash = HashBytes (storage->bytes.data (), storage->bytes.size ());
+	Piece piece (storage->bytes.size (), hash.data ());
+	auto file = std::make_shared<TorrentFile> ("/virtual/output", storage->bytes.size ());
+	file->SetPayloadStorage (storage, "/virtual");
+	const std::vector<PieceFileFragment> full { { file, 0, 0, 1024 }, { file, 1024, 1024, 1024 } };
+	auto prepare = [&]
+	{
+		piece.MarkCorrupt ();
+		const auto [offset, length] = piece.GetNextBlockToRequest ();
+		assert (!offset && length == storage->bytes.size ());
+		assert (piece.BlockReceived (reinterpret_cast<const uint8_t *> (storage->bytes.data ()), length, offset));
+		piece.SetIsSaving (true);
+		assert (piece.VerifyHash ());
+		return piece.GetBlockEpoch ();
+	};
+	const auto first = prepare ();
+	assert (!piece.WriteVerifiedPayload (std::span<const PieceFileFragment> (full).first (1), first));
+	assert (!storage->writes && !piece.IsVerified ());
+	const auto second = prepare ();
+	assert (!piece.WriteVerifiedPayload (full, first) && piece.HasData ());
+	storage->onWrite = [&]
+	{
+		assert (piece.IsSaving () && !piece.IsVerified () && !piece.HasData ());
+		if (storage->writes == 2) throw std::runtime_error ("injected write failure");
+	};
+	assert (!piece.WriteVerifiedPayload (full, second));
+	assert (storage->writes == 2 && !piece.IsVerified () && !piece.HasData ());
+	const auto third = prepare ();
+	storage->onWrite = [&] { piece.MarkCorrupt (); };
+	assert (!piece.WriteVerifiedPayload (full, third));
+	assert (storage->writes == 3 && !piece.IsComplete () && !piece.HasData ());
+	const auto last = prepare ();
+	storage->onWrite = { };
+	assert (piece.WriteVerifiedPayload (full, last));
+	assert (storage->writes == 5 && piece.IsVerified () && piece.HasData () && !piece.IsSaving ());
+	assert (!piece.MarkCorrupt (third));
+	assert (piece.IsVerified () && piece.GetBlockEpoch () == last);
+	piece.MarkPendingVerification ();
+	piece.FinishLocalVerification (last);
+	assert (piece.IsVerificationPending ());
+	assert (piece.MarkCorrupt (piece.GetBlockEpoch ()));
+	assert (!piece.IsVerificationPending () && !piece.IsComplete ());
+}
+
+void TestPendingPayload ()
+{
+	auto storage = std::make_shared<MemoryPayload> ();
+	storage->bytes.assign (2 * REQUEST_BLOCK_SIZE + 17, 'v');
+	storage->bytes.back () = 'z';
+	const auto hash = HashBytes (storage->bytes.data (), storage->bytes.size ());
+	Piece piece (storage->bytes.size (), hash.data ());
+	auto file = std::make_shared<TorrentFile> ("/virtual/recheck", storage->bytes.size ());
+	file->SetPayloadStorage (storage, "/virtual");
+	const std::vector<PieceFileFragment> full { { file, 0, 0, storage->bytes.size () } };
+	const std::vector<PieceFileFragment> gap { { file, 0, 0, 1 }, { file, 2, 2, storage->bytes.size () - 2 } };
+	const std::vector<PieceFileFragment> overflow { { file, 1, 0, storage->bytes.size () } };
+	std::atomic<bool> stopping { false };
+	piece.MarkPendingVerification ();
+	const auto epoch = piece.GetBlockEpoch ();
+	assert (!piece.VerifyPendingPayload (gap, epoch, stopping));
+	assert (!piece.VerifyPendingPayload (overflow, epoch, stopping));
+	assert (!piece.VerifyPendingPayload ({ }, epoch, stopping));
+	assert (!storage->reads);
+	storage->throwRead = true;
+	assert (!piece.VerifyPendingPayload (full, epoch, stopping));
+	storage->throwRead = false;
+	storage->shortRead = true;
+	assert (!piece.VerifyPendingPayload (full, epoch, stopping));
+	storage->shortRead = false;
+	const auto before = storage->reads;
+	storage->onRead = [&]
+	{
+		// Reentrant inspection would deadlock under the piece lock.
+		assert (piece.IsVerificationPending () && !piece.IsVerified ());
+		stopping.store (true);
+	};
+	assert (!piece.VerifyPendingPayload (full, epoch, stopping));
+	assert (storage->reads == before + 1);
+	stopping.store (false);
+	storage->onRead = [&] { piece.MarkPendingVerification (); };
+	assert (!piece.VerifyPendingPayload (full, epoch, stopping));
+	assert (storage->reads == before + 2 && !piece.HasData ());
+	storage->onRead = { };
+	assert (!piece.VerifyPendingPayload (full, epoch, stopping));
+	assert (storage->reads == before + 2);
+	const auto next = piece.GetBlockEpoch ();
+	assert (piece.VerifyPendingPayload (full, next, stopping));
+	assert (!piece.HasData () && !piece.IsVerified ());
+	piece.FinishLocalVerification ();
+	assert (piece.IsVerified () && !piece.HasData ());
+}
+
+void TestFileLayout ()
+{
+	// Empty files at either end and on a piece boundary carry
+	// no storage authority. Only the middle piece spans files.
+	const std::string bytes (2 * MIN_PIECE_LENGTH + 1, 'f');
+	const auto hash = HashBytes (bytes.data (), MIN_PIECE_LENGTH);
+	auto torrent = Torrent::CreateV1 ("layout", { { "empty1", 0 }, { "first", MIN_PIECE_LENGTH },
+		{ "empty2", 0 }, { "second", 1 }, { "empty3", 0 }, { "third", MIN_PIECE_LENGTH }, { "empty4", 0 } },
+		MIN_PIECE_LENGTH, { hash, hash, HashBytes (bytes.data (), 1) });
+	assert (torrent && torrent->GetNumPieces () == 3);
+	const auto & files = torrent->GetFiles ();
+	assert (files.size () == 7);
+	assert (torrent->GetPieceFileFragments (-1).empty () && torrent->GetPieceFileFragments (3).empty ());
+	const auto first = torrent->GetPieceFileFragments (0);
+	assert (first.size () == 1 && first[0].file == files[1] && first[0].fragmentSize == MIN_PIECE_LENGTH);
+	const auto middle = torrent->GetPieceFileFragments (1);
+	assert (middle.size () == 2 && middle[0].file == files[3] && middle[1].file == files[5]);
+	assert (middle[0].fragmentSize == 1 && !middle[0].fileOffset && !middle[0].fragmentOffset);
+	assert (middle[1].fragmentSize == MIN_PIECE_LENGTH - 1 && !middle[1].fileOffset && middle[1].fragmentOffset == 1);
+	const auto tail = torrent->GetPieceFileFragments (2);
+	assert (tail.size () == 1 && tail[0].file == files[5]);
+	assert (tail[0].fragmentSize == 1 && tail[0].fileOffset == MIN_PIECE_LENGTH - 1 && !tail[0].fragmentOffset);
+	assert (torrent->RequestLocalVerificationForExistingFiles ({ false, true, false, false, false, true }) == 2);
+	assert (torrent->GetPiece (0).IsVerificationPending () && torrent->GetPiece (2).IsVerificationPending ());
+	assert (!torrent->GetPiece (1).IsVerificationPending ());
+	assert (torrent->RequestLocalVerificationForExistingFiles ({ false, true, false, true }) == 0);
+	assert (torrent->RequestLocalVerificationForExistingFiles ({ false, true, false, true, false, true }) == 1);
 }
 
 void TestSessionBudgets ()
@@ -399,6 +531,9 @@ int main ()
 {
 	TestUploadLoadQuota ();
 	TestUploadScratchPublication ();
+	TestVerifiedWrite ();
+	TestPendingPayload ();
+	TestFileLayout ();
 	TestUploadSlotPolicy ();
 	TestSessionBudgets ();
 	TestSessionTurns ();

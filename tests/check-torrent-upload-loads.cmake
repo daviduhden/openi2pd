@@ -41,7 +41,7 @@ foreach(required IN ITEMS
     "piece.ReadVerifiedBlock ("
     "m_UploadLoads.Release (ticket)"
     "GetBlockEpoch () == ticket->epoch"
-    "torrent->InvalidatePiece (index)"
+    "torrent->InvalidatePiece (index, ticket->epoch)"
     "m_UploadDispatchFailed.store (true, std::memory_order_release)")
   string(FIND "${upload}" "${required}" found)
   if(found LESS 0)
@@ -58,7 +58,7 @@ endforeach()
 # Only service completion may invalidate shared torrent state. The disk
 # stage verifies private scratch and posts the result back to the owner.
 string(FIND "${upload}" "boost::asio::post (tunnel->GetService ()," completion)
-string(FIND "${upload}" "torrent->InvalidatePiece (index)" invalidation)
+string(FIND "${upload}" "torrent->InvalidatePiece (index, ticket->epoch)" invalidation)
 if(completion LESS 0 OR invalidation LESS completion)
   message(FATAL_ERROR "Upload failure must be applied on the service thread")
 endif()

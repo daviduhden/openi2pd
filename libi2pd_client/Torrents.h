@@ -601,7 +601,8 @@ namespace torrents
 		// The handle and storage capability must never be closed or reopened
 		// concurrently.
 		void OpenLocked (bool create);
-		void CloseLocked ();
+		bool ReleasePayloadLocked (uint64_t handle) noexcept;
+		void CloseLocked () noexcept;
 
 		mutable std::mutex m_Mutex;
 		std::filesystem::path m_FullFilePath;
@@ -696,13 +697,19 @@ namespace torrents
 		// is not the same as a pending write (m_IsSaving).
 		void MarkPendingVerification ();
 		bool IsVerificationPending () const;
-		void FinishLocalVerification ();
+		/// Hash a complete disk layout in bounded chunks without the
+		/// piece lock during provider calls. Borrow all arguments
+		/// until return. Reject stale epochs, shutdown, short reads
+		/// and digest failures. Success remains hidden until the
+		/// service thread finishes the same pending verification.
+		bool VerifyPendingPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
+			const std::atomic<bool> & stopping);
+		/// Ignore a completion that belongs to a retired piece.
+		void FinishLocalVerification (std::optional<uint64_t> epoch = std::nullopt);
 		void SetIsSaving (bool saving);
 		bool IsSaving () const;
 		void SetIsSending (bool isSending);
-		void SetIsLoading (bool loading);
 		bool IsSending () const;
-		bool IsLoading () const;
 		uint64_t GetLastActivityTimestamp () const;
 		bool IsRequested () const;
 		size_t GetNumPeers () const;
@@ -721,10 +728,11 @@ namespace torrents
 		/// requires cancellation of sibling wire tuples.
 		bool BlockReceived (const uint8_t * block, size_t len, size_t offset,
 			std::optional<uint64_t> expectedEpoch, bool & shared);
-		/// Write one verified fragment to its file. Refuses to write a piece
-		/// that is not verified or a fragment outside the piece.
-		bool Dump (PieceFileFragment && fragment);
-		bool Load (PieceFileFragment && fragment);
+		/// Move the complete, verified buffer into a single disk job.
+		/// Borrow fragments for the call. A matching successful write
+		/// clears saving. On failure the owner must invalidate only
+		/// this epoch. Earlier file fragments may have reached disk.
+		bool WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch);
 		bool HasData () const;
 		// Copies a validated block under the piece lock. The caller never
 		// retains a pointer into a buffer that another thread can free.
@@ -765,7 +773,8 @@ namespace torrents
 		// Rebuilds the block map as Missing, drops the data buffer and clears
 		// the verified flag, so a complete-but-corrupt piece becomes
 		// downloadable again.
-		void MarkCorrupt ();
+		/// Match and retire under the same lock. Stale work returns false.
+		bool MarkCorrupt (std::optional<uint64_t> epoch = std::nullopt);
 		void InvalidateAllBlocks () { MarkCorrupt (); }
 		// Drops the data buffer while preserving the complete/verified state.
 		// Used to evict idle pieces without forgetting that they are
@@ -774,6 +783,7 @@ namespace torrents
 		void Reset ();
 
 	private:
+		bool CoversPayload (std::span<const PieceFileFragment> fragments) const;
 		bool IsAvailableLocked (int block) const;
 		size_t GetNumBlocks (size_t len) const;
 		void NewDataBufferLocked ();
@@ -788,7 +798,7 @@ namespace torrents
 		std::unique_ptr<uint8_t[]> m_Data;
 		uint8_t m_Hash[SHA_DIGEST_LENGTH];
 		std::unique_ptr<std::vector<BlockStatus>> m_Blocks;
-		bool m_IsSending, m_IsLoading, m_IsRequested, m_IsVerified;
+		bool m_IsSending, m_IsRequested, m_IsVerified;
 		bool m_IsSaving = false;
 		bool m_IsVerificationPending = false;
 		uint64_t m_LastActivityTimestamp; // monotonic seconds
@@ -1292,8 +1302,9 @@ namespace torrents
 		}
 		const std::filesystem::path & GetFullPath () const { return m_FullPath; }
 		void SetFullPath (const std::filesystem::path & fullPath) { m_FullPath = fullPath; }
-		const std::list<std::shared_ptr<TorrentFile>> & GetFiles () const { return m_Files; }
-		std::list<std::shared_ptr<TorrentFile>> & GetFiles () { return m_Files; }
+		/// Borrow the immutable file order after metadata admission.
+		/// File handles retain their own synchronization and ownership.
+		const std::vector<std::shared_ptr<TorrentFile>> & GetFiles () const { return m_Files; }
 		size_t GetLength () const { return m_Length; }
 		size_t GetPieceLength () const { return m_PieceLength; }
 		// Service-thread policy only; metadata, payload and resume bitfields
@@ -1352,12 +1363,13 @@ namespace torrents
 		std::string GetHexStringInfoHash () const; // in url format
 		size_t GetNumPieces () const { return m_Pieces.size (); }
 		Piece & GetPiece (int index) { return m_Pieces[index]; }
-		void InvalidatePiece (size_t index)
+		/// Retire the selected generation before revoking completion.
+		bool InvalidatePiece (size_t index, std::optional<uint64_t> epoch = std::nullopt)
 		{
-			if (index >= m_Pieces.size ()) return;
-			m_Pieces[index].MarkCorrupt ();
+			if (index >= m_Pieces.size () || !m_Pieces[index].MarkCorrupt (epoch)) return false;
 			++m_SwarmEpoch;
 			m_IsComplete.store (false, std::memory_order_release);
+			return true;
 		}
 		// A peer-supplied block is acceptable only while the torrent is
 		// running and only when it is a non-empty, in-range slice of the
@@ -1448,6 +1460,8 @@ namespace torrents
 		/// The caller must release the returned epoch if publication fails.
 		std::optional<RequestedBlockLease> SelectNextBlockToRequest (
 			std::shared_ptr<PeerConnection> conn, bool skipRequested = true);
+		/// Return an owning, gap-free mapping for this piece or an
+		/// empty result for an invalid index or incomplete layout.
 		std::vector<PieceFileFragment> GetPieceFileFragments (int index) const;
 		// Verified-and-flushed bytes per file. A complete-but-unverified or
 		// currently-saving piece contributes nothing, so a file never reports
@@ -1549,7 +1563,7 @@ namespace torrents
 		int GetNextPieceToVerify ();
 		// Service thread: clears the pending flag; a mismatch has already
 		// been invalidated by the caller.
-		void FinishPieceVerification (size_t index);
+		void FinishPieceVerification (size_t index, std::optional<uint64_t> epoch = std::nullopt);
 
 		uint64_t GetNextTrackerRequestTime (size_t trackerID) const;
 		void SetNextTrackerRequestTime (size_t trackerID, uint64_t ts);
@@ -1714,7 +1728,10 @@ namespace torrents
 		std::map<size_t, std::string> m_TrackerIDs; // bounded opaque tracker ids
 		std::atomic<bool> m_IsComplete;
 		bool m_IsStopped, m_IsSingleFile;
-		std::list<std::shared_ptr<TorrentFile>> m_Files;
+		std::vector<std::shared_ptr<TorrentFile>> m_Files;
+		// Exclusive payload offsets in metadata order. Equal ends
+		// preserve empty files without inventing payload fragments.
+		std::vector<size_t> m_FileEnds;
 		size_t m_Uploaded, m_Downloaded;
 		uint64_t m_NextUpdateStatusTime, m_NextReconnectTime, m_NextDHTUpdateTime,
 			m_LastDHTAnnounceTime; // in monotonic seconds

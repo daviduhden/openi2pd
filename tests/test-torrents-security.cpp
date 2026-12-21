@@ -11,6 +11,7 @@
  *
  */
 
+#include <atomic>
 #include <cassert>
 #include <chrono>
 #include <cstdint>
@@ -692,13 +693,20 @@ void TestTorrentFileIO ()
 	// A complete piece whose backing file cannot be loaded must be rebuilt
 	// as Missing rather than silently remaining complete.
 	{
-		uint8_t zeroHash[SHA_DIGEST_LENGTH] = { };
-		Piece missingPiece (16, zeroHash);
-		missingPiece.Complete ();
-		assert (missingPiece.IsComplete ());
-		auto missing = std::make_shared<TorrentFile> (dir.path / "missing.bin", 16);
-		PieceFileFragment fragment (missing, 0, 0, 16);
-		assert (!missingPiece.Load (std::move (fragment)));
+		uint8_t hash[SHA_DIGEST_LENGTH] { };
+		assert (SHA1 (written, sizeof (written), hash));
+		Piece missingPiece (sizeof (written), hash);
+		missingPiece.MarkPendingVerification ();
+		const std::atomic<bool> stopping { false };
+		const auto epoch = missingPiece.GetBlockEpoch ();
+		const std::vector<PieceFileFragment> valid { { complete, 0, 0, sizeof (written) } };
+		assert (missingPiece.VerifyPendingPayload (valid, epoch, stopping));
+		missingPiece.FinishLocalVerification ();
+		assert (missingPiece.IsComplete () && missingPiece.IsVerified ());
+		missingPiece.MarkPendingVerification ();
+		auto missing = std::make_shared<TorrentFile> (dir.path / "missing.bin", sizeof (written));
+		const std::vector<PieceFileFragment> absent { { missing, 0, 0, sizeof (written) } };
+		assert (!missingPiece.VerifyPendingPayload (absent, missingPiece.GetBlockEpoch (), stopping));
 		missingPiece.MarkCorrupt ();
 		assert (!missingPiece.IsComplete ());
 		assert (!missingPiece.HasBlock (0));

@@ -130,6 +130,29 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+Piece retirement must compare the expected block epoch and mutate the
+piece under one lock. Keep stale-write and stale-recheck controls in
+test-torrents-scheduler and the epoch operand in the upload source guard.
+
+- Keep the admitted file order and cumulative exclusive ends immutable
+  together. Empty files may share an end offset. Use upper_bound to locate
+  a single piece and walk the two partitions once for full verification
+  admission or progress. Never rescan all files per piece. Check a short
+  last piece and a missing document on either side of a shared boundary.
+- Local rechecks stream into the digest in 16 KiB chunks. A provider call
+  must not hold the piece mutex or populate the upload cache. Verify the
+  pending epoch both during the read and before service publication.
+  Exercise provider reentry, exceptions, short reads and cancellation in
+  test-torrents-scheduler and real fragment hashing in
+  test-torrents-verify-parity.
+- Save the whole verified layout under one block epoch. Move the buffer
+  into the disk job before calling a provider. Return it to the cache
+  only after the final fragment succeeds under that same epoch. A failed
+  post or partial write must retire the matching saving state. Never
+  replay an uncertain handle close from a later destructor. Exercise
+  exception paths and read-only handle upgrades in
+  test-torrent-payload-storage.
+
 DHT rendezvous state borrows a weak torrent owner and a verification
 epoch. Advance `SwarmEpoch` on payload invalidation, resume claims or a
 recheck. Never rescan pieces for an incoming `noseed` filter. Check the

@@ -18,6 +18,7 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cctype>
 #include <cstdint>
@@ -221,16 +222,8 @@ size_t RunLocalVerification (Torrent & torrent)
 		if (index < 0) break;
 		auto & piece = torrent.GetPiece (index);
 		assert (piece.IsVerificationPending ());
-		bool loaded = true;
-		for (auto & fragment : torrent.GetPieceFileFragments (index))
-		{
-			if (!piece.Load (std::move (fragment)))
-			{
-				loaded = false;
-				break;
-			}
-		}
-		if (!loaded || !piece.VerifyHash ())
+		const std::atomic<bool> stopping { false };
+		if (!piece.VerifyPendingPayload (torrent.GetPieceFileFragments (index), piece.GetBlockEpoch (), stopping))
 		{
 			++failed;
 			torrent.InvalidatePiece (static_cast<size_t> (index));

@@ -8,8 +8,12 @@
  */
 #include "Torrents.h"
 #include <algorithm>
+#include <array>
+#include <atomic>
 #include <cassert>
 #include <map>
+#include <stdexcept>
+#include <vector>
 #ifndef NO_TORRENTS
 using namespace i2p::torrents;
 class MemoryStorage final : public TorrentPayloadStorage
@@ -24,10 +28,12 @@ public:
 	std::map<uint64_t, Handle> handles;
 	uint64_t next = 1;
 	size_t calls = 0, opens = 0;
-	bool failRead = false, failWrite = false;
+	bool failRead = false, failWrite = false, throwOpen = false, throwClose = false;
+	size_t closes = 0;
 	uint64_t Open (const std::filesystem::path & relative, uint64_t length, bool create, std::string &) override
 	{
 		++opens;
+		if (throwOpen) throw std::runtime_error ("injected provider failure");
 		assert (IsSafeRelativePath (relative));
 		auto name = relative.generic_string ();
 		if (!files.contains (name))
@@ -60,7 +66,13 @@ public:
 		std::copy (bytes.begin (), bytes.end (), f.begin () + offset);
 		return true;
 	}
-	bool Close (uint64_t handle, std::string &) override { return handles.erase (handle) == 1; }
+	bool Close (uint64_t handle, std::string &) override
+	{
+		++closes;
+		const bool removed = handles.erase (handle) == 1;
+		if (throwClose) throw std::runtime_error ("close outcome unknown");
+		return removed;
+	}
 };
 int main ()
 {
@@ -82,9 +94,12 @@ int main ()
 	std::array<uint8_t, SHA_DIGEST_LENGTH> digest { };
 	SHA1 (piece.data (), piece.size (), digest.data ());
 	Piece verified (piece.size (), digest.data ());
-	assert (verified.Load ({ first, 0, 0, 20000 }));
-	assert (verified.Load ({ second, 0, 20000, piece.size () - 20000 }));
-	assert (verified.VerifyHash ());
+	const std::vector<PieceFileFragment> layout { { first, 0, 0, 20000 }, { second, 0, 20000, piece.size () - 20000 } };
+	const std::atomic<bool> stopping { false };
+	std::vector<uint8_t> block;
+	verified.Complete ();
+	assert (verified.ReadVerifiedBlock (layout, 0, 16, verified.GetBlockEpoch (), stopping, block));
+	assert (block.size () == 16 && std::equal (block.begin (), block.end (), piece.begin ()));
 	verified.SetIsSaving (true);
 	assert (verified.IsSaving () && !verified.IsVerified ());
 	assert (!verified.HasBlock (0));
@@ -99,10 +114,12 @@ int main ()
 	auto & restored = metadata->GetPiece (0);
 	restored.Complete (true);
 	assert (restored.IsSaving ());
-	assert (restored.Load ({ first, 0, 0, 20000 }));
-	assert (restored.Load ({ second, 0, 20000, piece.size () - 20000 }));
-	assert (restored.VerifyHash () && !metadata->AreAllPiecesVerified ());
+	assert (!metadata->AreAllPiecesVerified ());
 	restored.SetIsSaving (false);
+	restored.MarkPendingVerification ();
+	assert (restored.VerifyPendingPayload (layout, restored.GetBlockEpoch (), stopping));
+	assert (!metadata->AreAllPiecesVerified ());
+	restored.FinishLocalVerification ();
 	assert (metadata->AreAllPiecesVerified ());
 	restored.SetIsSaving (true);
 	assert (!metadata->AreAllPiecesVerified ());
@@ -113,15 +130,24 @@ int main ()
 	metadata->InvalidatePiece (0);
 	assert (!metadata->IsComplete () && !metadata->GetPiece (0).IsComplete ());
 	backend->failWrite = true;
-	assert (!verified.Dump ({ second, 0, 20000, piece.size () - 20000 }));
+	verified.SetIsSaving (true);
+	assert (!verified.WriteVerifiedPayload (layout, verified.GetBlockEpoch ()));
+	assert (!verified.IsVerified () && !first->IsOpen ());
+	verified.MarkCorrupt ();
 	backend->failWrite = false;
-	assert (verified.Dump ({ second, 0, 20000, piece.size () - 20000 }));
+	verified.Complete ();
+	assert (verified.ReadVerifiedBlock (layout, 0, 16, verified.GetBlockEpoch (), stopping, block));
+	verified.SetIsSaving (true);
+	assert (verified.WriteVerifiedPayload (layout, verified.GetBlockEpoch ()));
+	assert (verified.IsVerified ());
 	backend->failRead = true;
 	auto before = backend->opens;
-	assert (!verified.Load ({ first, 0, 0, 20000 }));
-	assert (!verified.IsVerified ());
+	verified.MarkPendingVerification ();
+	assert (!verified.VerifyPendingPayload (layout, verified.GetBlockEpoch (), stopping));
+	assert (!verified.IsVerified () && !first->IsOpen ());
 	backend->failRead = false;
-	assert (verified.Load ({ first, 0, 0, 20000 }));
+	assert (verified.VerifyPendingPayload (layout, verified.GetBlockEpoch (), stopping));
+	verified.FinishLocalVerification ();
 	assert (backend->opens > before); // A failed capability is reopened on retry.
 	assert (!first->Save (19999, piece.data (), 2));
 	assert (!first->Load (SIZE_MAX, piece.data (), 1));
@@ -162,6 +188,27 @@ int main ()
 	first->Close ();
 	second->Close ();
 	assert (backend->handles.empty ());
+	backend->throwOpen = true;
+	assert (!first->ProbePayload ());
+	assert (!first->Save (0, piece.data (), 16));
+	assert (!first->IsOpen ());
+	backend->throwOpen = false;
+	backend->throwClose = true;
+	const auto beforeClose = backend->closes;
+	{
+		TorrentFile probe (root / "first", 20000);
+		probe.SetPayloadStorage (backend, root);
+		probe.SetIsPart (false);
+		assert (!probe.ProbePayload ());
+		probe.Open (false);
+		assert (probe.IsOpen ());
+		assert (!probe.Save (0, piece.data (), 16));
+		assert (!probe.IsOpen ());
+		probe.Open (false);
+		assert (probe.IsOpen ());
+	}
+	// Probe, failed upgrade and destruction each release once.
+	assert (backend->closes == beforeClose + 3 && backend->handles.empty ());
 }
 
 #else

@@ -31,6 +31,7 @@
 #include <limits>
 #include <set>
 #include <utility>
+#include <openssl/evp.h>
 #include <openssl/rand.h>
 #include <boost/algorithm/string.hpp>
 #include <boost/algorithm/hex.hpp>
@@ -1394,6 +1395,7 @@ namespace torrents
 		if (!len) return true;
 		if (m_PayloadStorage)
 		{
+			auto retire = i2p::modern::ScopeExit ([&] { CloseLocked (); });
 			std::string error;
 			for (size_t done = 0; done < len;)
 			{
@@ -1401,11 +1403,11 @@ namespace torrents
 				if (!m_PayloadStorage->Write (m_StorageHandle, offset + done, { buf + done, chunk }, error))
 				{
 					LogPrint (eLogError, "Torrents: Payload storage write failed: ", error);
-					CloseLocked (); // Retry must reacquire authority after provider/IPC recovery.
 					return false;
 				}
 				done += chunk;
 			}
+			retire.dismiss ();
 			return true;
 		}
 		if (!WriteAt (m_File, offset, buf, len))
@@ -1432,6 +1434,7 @@ namespace torrents
 		// initialised data to the piece hash check.
 		if (m_PayloadStorage)
 		{
+			auto retire = i2p::modern::ScopeExit ([&] { CloseLocked (); });
 			std::string error;
 			for (size_t done = 0; done < len;)
 			{
@@ -1439,11 +1442,11 @@ namespace torrents
 				if (!m_PayloadStorage->Read (m_StorageHandle, offset + done, { buf + done, chunk }, error))
 				{
 					LogPrint (eLogError, "Torrents: Payload storage read failed: ", error);
-					CloseLocked ();
 					return false;
 				}
 				done += chunk;
 			}
+			retire.dismiss ();
 			return true;
 		}
 		if (!ReadAt (m_File, offset, buf, len))
@@ -1489,12 +1492,20 @@ namespace torrents
 			std::string error;
 			if (m_StorageHandle)
 			{
-				m_PayloadStorage->Close (m_StorageHandle, error);
-				m_StorageHandle = 0;
+				m_StorageWritable = false;
+				if (!ReleasePayloadLocked (std::exchange (m_StorageHandle, 0))) return;
 			}
 			auto relative = filePath.lexically_relative (m_StorageRootDir);
 			if (m_StorageRootDir.empty () || !IsSafeRelativePath (relative)) return;
-			m_StorageHandle = m_PayloadStorage->Open (relative, m_FileLength, create, error);
+			try
+			{
+				m_StorageHandle = m_PayloadStorage->Open (relative, m_FileLength, create, error);
+			}
+			catch (...)
+			{
+				// The provider still owns this path on failure.
+				return;
+			}
 			m_StorageWritable = create && m_StorageHandle;
 			if (!m_StorageHandle) LogPrint (eLogError, "Torrents: Isolated file registration failed: ", error);
 			return; // Never fall back to direct filesystem IO after worker failure.
@@ -1544,15 +1555,22 @@ namespace torrents
 		CloseLocked ();
 	}
 
-	void TorrentFile::CloseLocked ()
+	bool TorrentFile::ReleasePayloadLocked (uint64_t handle) noexcept
+	try
 	{
-		if (m_StorageHandle && m_PayloadStorage)
-		{
-			std::string error;
-			(void)m_PayloadStorage->Close (m_StorageHandle, error);
-			m_StorageHandle = 0;
-			m_StorageWritable = false;
-		}
+		std::string error;
+		return m_PayloadStorage && m_PayloadStorage->Close (handle, error);
+	}
+	catch (...)
+	{
+		// An uncertain close must never be replayed by a destructor.
+		return false;
+	}
+
+	void TorrentFile::CloseLocked () noexcept
+	{
+		m_StorageWritable = false;
+		if (m_StorageHandle) (void)ReleasePayloadLocked (std::exchange (m_StorageHandle, 0));
 		CloseFile (m_File);
 		m_File = -1;
 		m_FileWritable = false;
@@ -1571,10 +1589,15 @@ namespace torrents
 		auto relative = m_FullFilePath.lexically_relative (m_StorageRootDir);
 		if (relative.empty () || !IsSafeRelativePath (relative)) return false;
 		std::string error;
-		const auto handle = m_PayloadStorage->Open (relative, m_FileLength, false, error);
-		if (!handle) return false;
-		(void)m_PayloadStorage->Close (handle, error);
-		return true;
+		try
+		{
+			const auto handle = m_PayloadStorage->Open (relative, m_FileLength, false, error);
+			return handle && ReleasePayloadLocked (handle);
+		}
+		catch (...)
+		{
+			return false;
+		}
 	}
 
 	bool TorrentFile::UpdateFullPath (const std::filesystem::path & rootDir)
@@ -1595,7 +1618,6 @@ namespace torrents
 		: m_Size (size)
 		, m_Data (nullptr)
 		, m_IsSending (false)
-		, m_IsLoading (false)
 		, m_IsRequested (false)
 		, m_IsVerified (false)
 		, m_IsVerificationPending (false)
@@ -1610,7 +1632,6 @@ namespace torrents
 		: m_Size (other.m_Size)
 		, m_Data (nullptr)
 		, m_IsSending (false)
-		, m_IsLoading (false)
 		, m_IsRequested (false)
 		, m_IsVerified (false)
 		, m_IsVerificationPending (false)
@@ -1623,7 +1644,6 @@ namespace torrents
 		m_Data = std::move (other.m_Data);
 		m_Blocks = std::move (other.m_Blocks);
 		m_IsSending = other.m_IsSending;
-		m_IsLoading = other.m_IsLoading;
 		m_IsRequested = other.m_IsRequested;
 		m_IsVerified = other.m_IsVerified;
 		m_IsSaving = other.m_IsSaving;
@@ -1631,7 +1651,6 @@ namespace torrents
 		m_LastActivityTimestamp = other.m_LastActivityTimestamp;
 		m_NumPeers = other.m_NumPeers;
 		other.m_IsSending = false;
-		other.m_IsLoading = false;
 		other.m_IsRequested = false;
 		other.m_IsVerified = false;
 		other.m_IsSaving = false;
@@ -1691,7 +1710,9 @@ namespace torrents
 	bool Piece::IncludeInBitfield (BitfieldUse use) const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
-		return !m_Blocks && !m_IsSaving && !m_IsVerificationPending && (use == BitfieldUse::Resume || m_IsVerified);
+		const bool pending = m_IsSaving || m_IsVerificationPending;
+		if (use == BitfieldUse::Resume) return !m_Blocks && !pending;
+		return IsPieceProgressComplete (!m_Blocks, m_IsVerified, pending);
 	}
 
 	void Piece::MarkPendingVerification ()
@@ -1703,6 +1724,9 @@ namespace torrents
 		m_IsSaving = false;
 		m_IsVerified = false;
 		m_IsVerificationPending = true;
+		// The disk pass never refreshes this cache. Drop any
+		// previous bytes before they could be served as verified.
+		DeleteDataBufferLocked ();
 	}
 
 	bool Piece::IsVerificationPending () const
@@ -1711,9 +1735,69 @@ namespace torrents
 		return m_IsVerificationPending;
 	}
 
-	void Piece::FinishLocalVerification ()
+	bool Piece::CoversPayload (std::span<const PieceFileFragment> fragments) const
+	{
+		size_t covered = 0;
+		for (const auto & fragment : fragments)
+		{
+			if (!fragment.file || !fragment.fragmentSize || fragment.fragmentOffset != covered
+				|| fragment.fragmentSize > m_Size - covered || fragment.fileOffset > fragment.file->GetFileLength ()
+				|| fragment.fragmentSize > fragment.file->GetFileLength () - fragment.fileOffset)
+				return false;
+			covered += fragment.fragmentSize;
+		}
+		return covered && covered == m_Size;
+	}
+
+	bool Piece::VerifyPendingPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
+		const std::atomic<bool> & stopping)
+	try
+	{
+		auto current = [&]
+		{
+			// Caller holds m_Mutex. Storage and hashing run unlocked.
+			return m_IsVerificationPending && !m_Blocks && !m_IsSaving && epoch == m_BlockEpoch
+				&& !stopping.load (std::memory_order_acquire);
+		};
+		{
+			std::lock_guard lock (m_Mutex);
+			if (!current () || !m_Size) return false;
+		}
+		if (!CoversPayload (fragments)) return false;
+
+		std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> digest (EVP_MD_CTX_new (), EVP_MD_CTX_free);
+		if (!digest || EVP_DigestInit_ex (digest.get (), EVP_sha1 (), nullptr) != 1) return false;
+		std::array<uint8_t, REQUEST_BLOCK_SIZE> buffer;
+		for (const auto & fragment : fragments)
+		{
+			for (size_t read = 0; read < fragment.fragmentSize;)
+			{
+				const size_t chunk = std::min (buffer.size (), fragment.fragmentSize - read);
+				if (stopping.load (std::memory_order_acquire) || GetBlockEpoch () != epoch
+					|| !fragment.file->Load (fragment.fileOffset + read, buffer.data (), chunk)
+					|| EVP_DigestUpdate (digest.get (), buffer.data (), chunk) != 1)
+					return false;
+				read += chunk;
+			}
+		}
+		std::array<uint8_t, SHA_DIGEST_LENGTH> hash { };
+		unsigned int length = 0;
+		if (EVP_DigestFinal_ex (digest.get (), hash.data (), &length) != 1 || length != hash.size ()) return false;
+		std::lock_guard lock (m_Mutex);
+		if (!current ()) return false;
+		m_IsVerified = !memcmp (hash.data (), m_Hash, hash.size ());
+		return m_IsVerified;
+	}
+	catch (...)
+	{
+		// Treat a provider exception like any other failed read.
+		return false;
+	}
+
+	void Piece::FinishLocalVerification (std::optional<uint64_t> epoch)
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		if (epoch && *epoch != m_BlockEpoch) return;
 		m_IsVerificationPending = false;
 	}
 
@@ -1745,22 +1829,10 @@ namespace torrents
 		if (isSending) m_LastActivityTimestamp = i2p::util::GetMonotonicSeconds ();
 	}
 
-	void Piece::SetIsLoading (bool loading)
-	{
-		std::lock_guard<std::mutex> l (m_Mutex);
-		m_IsLoading = loading;
-	}
-
 	bool Piece::IsSending () const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
 		return m_IsSending;
-	}
-
-	bool Piece::IsLoading () const
-	{
-		std::lock_guard<std::mutex> l (m_Mutex);
-		return m_IsLoading;
 	}
 
 	uint64_t Piece::GetLastActivityTimestamp () const
@@ -1851,47 +1923,36 @@ namespace torrents
 		return false;
 	}
 
-	bool Piece::Dump (PieceFileFragment && fragment)
+	bool Piece::WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch)
+	try
 	{
-		std::lock_guard<std::mutex> l (m_Mutex);
-		if (!m_IsVerified || !m_Data || !fragment.file || fragment.fragmentOffset > m_Size
-			|| fragment.fragmentSize > m_Size - fragment.fragmentOffset)
+		std::unique_ptr<uint8_t[]> bytes;
 		{
-			LogPrint (eLogError, "Torrents: Refusing an unverified or invalid piece write");
-			return false;
+			std::lock_guard lock (m_Mutex);
+			if (!m_IsVerified || !m_Data || m_Blocks || !m_IsSaving || m_IsVerificationPending || epoch != m_BlockEpoch)
+				return false;
+			bytes = std::move (m_Data);
 		}
-		m_IsSending = true;
-		const bool success
-			= fragment.file->Save (fragment.fileOffset, m_Data.get () + fragment.fragmentOffset, fragment.fragmentSize);
-		m_IsSending = false;
-		if (success && fragment.fragmentSize)
-			LogPrint (eLogDebug, "Torrents: Saved bytes ", fragment.fileOffset, " - ",
-				fragment.fileOffset + fragment.fragmentSize - 1, " to ", fragment.file->GetFullFilePath ());
-		return success;
+		// Hold only the buffer across provider calls. No copy of
+		// a potentially large piece and no lock blocking status.
+		if (!CoversPayload (fragments)) return false;
+		for (const auto & fragment : fragments)
+		{
+			if (GetBlockEpoch () != epoch || !fragment.file->Save (fragment.fileOffset,
+					bytes.get () + fragment.fragmentOffset, fragment.fragmentSize))
+				return false;
+		}
+		std::lock_guard lock (m_Mutex);
+		if (epoch != m_BlockEpoch || !m_IsSaving || !m_IsVerified || m_Blocks || m_IsVerificationPending)
+			return false;
+		m_Data = std::move (bytes);
+		m_IsSaving = false;
+		return true;
 	}
-
-	bool Piece::Load (PieceFileFragment && fragment)
+	catch (...)
 	{
-		std::lock_guard<std::mutex> l (m_Mutex);
-		if (fragment.fragmentOffset > m_Size || fragment.fragmentSize > m_Size - fragment.fragmentOffset) return false;
-		if (!m_Data) m_Data = std::make_unique<uint8_t[]> (m_Size);
-		bool success
-			= fragment.file->Load (fragment.fileOffset, m_Data.get () + fragment.fragmentOffset, fragment.fragmentSize);
-		if (success)
-		{
-			LogPrint (eLogDebug, "Torrents: Loaded bytes ", fragment.fileOffset, " - ",
-				fragment.fileOffset + fragment.fragmentSize - 1, " from ", fragment.file->GetFullFilePath ());
-			return true;
-		}
-		else
-		{
-			LogPrint (eLogError, "Torrents: Failed to load bytes ", fragment.fileOffset, " - ",
-				fragment.fileOffset + fragment.fragmentSize - 1, " from ", fragment.file->GetFullFilePath ());
-			// Keep the (partial) buffer for the caller to inspect, but the
-			// piece is no longer verified. The caller must MarkCorrupt().
-			m_IsVerified = false;
-			return false;
-		}
+		// The owner treats an exception like a partial write.
+		return false;
 	}
 
 	bool Piece::HasData () const
@@ -1928,17 +1989,7 @@ namespace torrents
 				return false;
 			std::copy_n (m_Hash, expected.size (), expected.begin ());
 		}
-		// Validate full, contiguous coverage before allocating or exposing
-		// bytes to a provider. Partial scratch never enters m_Data.
-		size_t covered = 0;
-		for (const auto & fragment : fragments)
-		{
-			if (!fragment.file || !fragment.fragmentSize || fragment.fragmentOffset != covered
-				|| fragment.fragmentSize > m_Size - covered)
-				return false;
-			covered += fragment.fragmentSize;
-		}
-		if (covered != m_Size) return false;
+		if (!CoversPayload (fragments)) return false;
 		if (CopyBlock (offset, len, out)) return true;
 		auto scratch = std::make_unique<uint8_t[]> (m_Size);
 		for (const auto & fragment : fragments)
@@ -2091,10 +2142,12 @@ namespace torrents
 		m_IsVerificationPending = false;
 	}
 
-	void Piece::MarkCorrupt ()
+	bool Piece::MarkCorrupt (std::optional<uint64_t> epoch)
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		if (epoch && *epoch != m_BlockEpoch) return false;
 		MarkCorruptLocked ();
+		return true;
 	}
 
 	void Piece::ReleaseDataLocked ()
@@ -2641,6 +2694,16 @@ namespace torrents
 			m_Files.emplace_back (std::make_shared<TorrentFile> (m_Name, m_Length));
 		if (m_Error == eTorrentErrorNoError)
 		{
+			// ParseFiles has checked every addition against size_t.
+			// Build once before any disk job can borrow the layout.
+			m_FileEnds.clear ();
+			m_FileEnds.reserve (m_Files.size ());
+			size_t end = 0;
+			for (const auto & file : m_Files)
+			{
+				end += file->GetFileLength ();
+				m_FileEnds.push_back (end);
+			}
 			m_FilePriorities.assign (m_Files.size (), 1);
 			RebuildPiecePriorities ();
 		}
@@ -3525,60 +3588,33 @@ namespace torrents
 
 	bool Torrent::IsFileComplete (size_t index) const
 	{
-		if (index >= m_Files.size () || !m_PieceLength) return false;
-		size_t offset = 0, current = 0;
-		for (const auto & file : m_Files)
-		{
-			const auto length = file->GetFileLength ();
-			if (current++ != index)
-			{
-				offset += length;
-				continue;
-			}
-			if (!length) return true;
-			const auto first = offset / m_PieceLength;
-			const auto last = (offset + length - 1) / m_PieceLength;
-			for (size_t piece = first; piece <= last && piece < m_Pieces.size (); ++piece)
-			{
-				const auto & candidate = m_Pieces[piece];
-				if (!IsPieceProgressComplete (candidate.IsComplete (), candidate.IsVerified (), candidate.IsSaving ()))
-					return false;
-			}
-			return last < m_Pieces.size ();
-		}
-		return false;
+		if (index >= m_FileEnds.size () || !m_PieceLength) return false;
+		const size_t start = index ? m_FileEnds[index - 1] : 0;
+		const size_t end = m_FileEnds[index];
+		if (start == end) return true;
+		const size_t last = (end - 1) / m_PieceLength;
+		if (last >= m_Pieces.size ()) return false;
+		for (size_t piece = start / m_PieceLength; piece <= last; ++piece)
+			if (!m_Pieces[piece].IncludeInBitfield (BitfieldUse::Advertise)) return false;
+		return true;
 	}
 
 	bool Torrent::InvalidateFilePieces (size_t index)
 	{
-		if (!m_PieceLength || index >= m_Files.size ()) return false;
-		size_t offset = 0, current = 0;
-		for (const auto & file : m_Files)
+		if (index >= m_FileEnds.size () || !m_PieceLength) return false;
+		const size_t start = index ? m_FileEnds[index - 1] : 0;
+		const size_t end = m_FileEnds[index];
+		if (start == end) return false;
+		const size_t last = (end - 1) / m_PieceLength;
+		bool invalidated = false;
+		for (size_t piece = start / m_PieceLength; piece <= last && piece < m_Pieces.size (); ++piece)
 		{
-			const auto length = file->GetFileLength ();
-			if (current++ != index)
-			{
-				offset += length;
-				continue;
-			}
-			if (!length) return false; // a zero-length file has no payload
-			const auto first = offset / m_PieceLength;
-			const auto last = (offset + length - 1) / m_PieceLength;
-			bool invalidated = false;
-			for (size_t piece = first; piece <= last && piece < m_Pieces.size (); ++piece)
-			{
-				// Never invalidate a piece whose write is still in flight: that
-				// writer verifies and publishes it, and a concurrent
-				// MarkCorrupt() would discard a valid pending write.
-				if (m_Pieces[piece].IsSaving ()) continue;
-				// MarkCorrupt() makes even a verified piece downloadable
-				// again; Reset() would keep the complete flag.
-				InvalidatePiece (piece);
-				invalidated = true;
-			}
-			return invalidated;
+			// The pending writer owns publication or invalidation.
+			if (m_Pieces[piece].IsSaving ()) continue;
+			InvalidatePiece (piece);
+			invalidated = true;
 		}
-		return false;
+		return invalidated;
 	}
 
 	uint32_t Torrent::ChargePieceFailure (const i2p::data::IdentHash & peer)
@@ -3639,28 +3675,24 @@ namespace torrents
 
 	size_t Torrent::RequestLocalVerificationForExistingFiles (const std::vector<bool> & presentFiles)
 	{
-		size_t marked = 0;
+		if (m_FileEnds.empty () || m_FileEnds.back () != m_Length) return 0;
+		// Traverse the two sorted partitions once. Avoid a fragment
+		// allocation and a full file search for each piece on the
+		// service thread. An empty document never covers a byte.
+		size_t marked = 0, file = 0, position = 0;
 		for (size_t index = 0; index < m_Pieces.size (); ++index)
 		{
 			auto & piece = m_Pieces[index];
-			if (piece.IsSaving ()) continue;
+			const size_t end = position + piece.GetSize ();
 			bool backedByExistingFiles = true;
-			for (const auto & fragment : GetPieceFileFragments (static_cast<int> (index)))
+			while (position < end)
 			{
-				auto file = std::find (m_Files.begin (), m_Files.end (), fragment.file);
-				if (file == m_Files.end ())
-				{
-					backedByExistingFiles = false;
-					break;
-				}
-				const auto fileIndex = static_cast<size_t> (std::distance (m_Files.begin (), file));
-				if (fileIndex >= presentFiles.size () || !presentFiles[fileIndex])
-				{
-					backedByExistingFiles = false;
-					break;
-				}
+				while (file < m_FileEnds.size () && m_FileEnds[file] <= position) ++file;
+				if (file == m_FileEnds.size ()) return marked;
+				if (file >= presentFiles.size () || !presentFiles[file]) backedByExistingFiles = false;
+				position = std::min (end, m_FileEnds[file]);
 			}
-			if (!backedByExistingFiles) continue;
+			if (!backedByExistingFiles || piece.IsSaving ()) continue;
 			if (!marked) ++m_SwarmEpoch;
 			piece.MarkPendingVerification ();
 			++marked;
@@ -3700,10 +3732,10 @@ namespace torrents
 		return -1;
 	}
 
-	void Torrent::FinishPieceVerification (size_t index)
+	void Torrent::FinishPieceVerification (size_t index, std::optional<uint64_t> epoch)
 	{
 		if (index >= m_Pieces.size ()) return;
-		m_Pieces[index].FinishLocalVerification ();
+		m_Pieces[index].FinishLocalVerification (epoch);
 	}
 
 	int Torrent::GetFilePriority (size_t index) const
@@ -4125,96 +4157,46 @@ namespace torrents
 
 	std::vector<PieceFileFragment> Torrent::GetPieceFileFragments (int index) const
 	{
-		if (index < 0 || index >= (int)m_Pieces.size ()) return { };
-
-		std::vector<PieceFileFragment> ret;
-		// first file and offset for start of piece
-		size_t offset = index * m_PieceLength;
-		auto it = m_Files.begin ();
-		while (it != m_Files.end ())
+		if (index < 0 || static_cast<size_t> (index) >= m_Pieces.size ()) return { };
+		const size_t begin = static_cast<size_t> (index) * m_PieceLength;
+		const size_t size = m_Pieces[index].GetSize ();
+		if (begin > m_Length || size > m_Length - begin) return { };
+		const size_t end = begin + size;
+		// Equal ends include zero-length files and the previous
+		// file when the requested piece starts on a boundary.
+		auto it = std::upper_bound (m_FileEnds.begin (), m_FileEnds.end (), begin);
+		std::vector<PieceFileFragment> fragments;
+		size_t position = begin;
+		for (; position < end && it != m_FileEnds.end (); ++it)
 		{
-			if (offset < (*it)->GetFileLength ()) break;
-			offset -= (*it)->GetFileLength ();
-			it++;
+			if (*it == position) continue;
+			const size_t file = static_cast<size_t> (it - m_FileEnds.begin ());
+			const size_t start = file ? m_FileEnds[file - 1] : 0;
+			const size_t next = std::min (end, *it);
+			fragments.emplace_back (m_Files[file], position - start, position - begin, next - position);
+			position = next;
 		}
-		if (it != m_Files.end ())
-		{
-			// split piece by files
-			size_t size = m_Pieces[index].GetSize (), fragmentOffset = 0;
-			while (size > 0)
-			{
-				auto file = *it;
-				// Empty files carry no bytes. Skipping them avoids opening a
-				// non-existent SAF document for a zero-length fragment; POSIX
-				// semantics are unchanged because no read/write occurs.
-				if (!file->GetFileLength ())
-				{
-					++it;
-					if (it == m_Files.end ()) break;
-					continue;
-				}
-				// Staging is a per-file property set by InitTorrentFiles or by
-				// TorrentFile::Complete(). Deriving it from torrent completion
-				// made a recheck of a promoted torrent read missing .part files.
-				if (offset + size <= file->GetFileLength ())
-				{
-					// last fragment
-					ret.emplace_back (file, offset, fragmentOffset, size);
-					size = 0;
-				}
-				else
-				{
-					size_t l = file->GetFileLength () - offset;
-					ret.emplace_back (file, offset, fragmentOffset, l);
-					size -= l;
-					fragmentOffset += l;
-					offset = 0;
-					it++;
-					if (it == m_Files.end ()) break;
-				}
-			}
-			if (size > 0) LogPrint (eLogError, "Torrents: Piece ", index, " is beyond files");
-		}
-		return ret;
+		if (position != end) return { };
+		return fragments;
 	}
 
 	std::vector<size_t> Torrent::GetFilesCompleted () const
 	{
-		std::vector<size_t> completed;
-		if (!m_Files.empty ())
+		std::vector<size_t> completed (m_Files.size (), 0);
+		size_t file = 0, position = 0;
+		for (const auto & piece : m_Pieces)
 		{
-			// A piece is progress only when it is present, hashed and flushed.
-			// Counting a complete-but-unverified or still-saving piece made the
-			// file (and therefore the UI percentage) report 100% while HAVE and
-			// serving still withheld it.
-			const auto isCounted = [] (const Piece & piece)
-			{ return IsPieceProgressComplete (piece.IsComplete (), piece.IsVerified (), piece.IsSaving ()); };
-			auto filesIT = m_Files.begin ();
-			size_t currentSize = 0, currentCompletedSize = 0;
-			for (const auto & piece : m_Pieces)
+			// Count the actual final piece length. Adding the nominal
+			// length can wrap near the size_t ceiling on ILP32.
+			const size_t end = position + piece.GetSize ();
+			const bool counted = piece.IncludeInBitfield (BitfieldUse::Advertise);
+			while (position < end)
 			{
-				const bool counted = isCounted (piece);
-				if (currentSize + m_PieceLength < (*filesIT)->GetFileLength ())
-				{
-					currentSize += m_PieceLength;
-					if (counted) currentCompletedSize += m_PieceLength;
-				}
-				else
-				{
-					size_t leftoverSize = (*filesIT)->GetFileLength () - currentSize;
-					if (counted) currentCompletedSize += leftoverSize;
-					completed.push_back (currentCompletedSize);
-					currentSize = m_PieceLength - leftoverSize;
-					filesIT++;
-					while (filesIT != m_Files.end () && (*filesIT)->GetFileLength () <= currentSize)
-					{
-						completed.push_back (counted ? (*filesIT)->GetFileLength () : 0);
-						currentSize -= (*filesIT)->GetFileLength ();
-						filesIT++;
-					}
-					currentCompletedSize = counted ? currentSize : 0;
-					if (filesIT == m_Files.end ()) break;
-				}
+				while (file < m_FileEnds.size () && m_FileEnds[file] <= position) ++file;
+				if (file == m_FileEnds.size ()) return completed;
+				const size_t next = std::min (end, m_FileEnds[file]);
+				if (counted) completed[file] += next - position;
+				position = next;
 			}
 		}
 		return completed;
@@ -5288,68 +5270,56 @@ namespace torrents
 	void PeerConnection::SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel,
 		const std::shared_ptr<Torrent> & owner, uint32_t index)
 	{
-		// A removed torrent may still be kept alive by a
-		// PeerConnection. Only the session map is
-		// authoritative: never append payload or rewrite the
-		// .resume file for a torrent that is no longer
-		// registered (or was replaced at the same infohash).
-		boost::asio::post (tunnel->GetDiskIOService (),
-			[index, torrent = std::weak_ptr<Torrent> (owner), tunnel,
-				infoHash = owner->GetInfoHash ()] () mutable
-			{
-				auto current = torrent.lock ();
-				if (!current || current->IsRemoved () || tunnel->FindTorrent (infoHash) != current)
-					return;
-				auto fragments = current->GetPieceFileFragments (index);
-				Piece & piece = current->GetPiece (index);
-				bool saved = !fragments.empty ();
-				for (auto & it : fragments)
-					if (!piece.Dump (std::move (it)))
-					{
-						saved = false;
-						break;
-					}
-				if (!saved)
+		const auto epoch = owner->GetPiece (index).GetBlockEpoch ();
+		const std::weak_ptr<TorrentsTunnel> weakTunnel = tunnel;
+		try
+		{
+			boost::asio::post (tunnel->GetDiskIOService (),
+				[index, epoch, torrent = std::weak_ptr<Torrent> (owner), weakTunnel, infoHash = owner->GetInfoHash ()]
 				{
-					// Withhold the piece as before, but also
-					// surface the storage failure: the UI and
-					// the announce path must not keep telling
-					// the swarm that this torrent is complete
-					// and being seeded while payload cannot be
-					// written. The piece is Missing again, so
-					// normal scheduling re-requests it later
-					// (no unbounded retry loop here); a later
-					// successful write clears the error again.
-					current->SetError (eTorrentErrorFilesystem);
-					current->InvalidatePiece (index);
-					LogPrint (
-						eLogError, "Torrents: Piece storage failed; piece remains unavailable");
-					return;
-				}
-				piece.SetIsSaving (false);
-				// A verified write proves the storage
-				// backend works again; clear a transient
-				// preparation failure so the torrent is not
-				// permanently marked and silenced.
-				if (current->GetError () == eTorrentErrorFilesystem)
-					current->SetError (eTorrentErrorNoError);
-				// Routine progress: throttled so a fast swarm
-				// cannot force one atomic replace and fsync per
-				// verified piece. Stop, removal, completion and
-				// the final shutdown snapshot still save
-				// immediately.
-				current->UpdateTorrentResumeFile ();
-				boost::asio::post (tunnel->GetService (),
-					[torrent, tunnel, infoHash, index] ()
+					auto session = weakTunnel.lock ();
+					auto current = torrent.lock ();
+					if (!session || !current || current->IsRemoved () || session->FindTorrent (infoHash) != current)
+						return;
+					Piece & piece = current->GetPiece (index);
+					bool saved = false;
+					try
 					{
-						auto current = torrent.lock ();
-						if (!current || current->IsStopped ()
-							|| tunnel->FindTorrent (infoHash) != current)
-							return;
-						for (auto & connection : current->GetConnections ())
-							connection->SendHaveMsg (index);
-					});
-			});
+						saved = piece.WriteVerifiedPayload (current->GetPieceFileFragments (index), epoch);
+					}
+					catch (...)
+					{
+						// Fragment allocation failed before dispatch.
+					}
+					if (piece.GetBlockEpoch () != epoch || current->IsRemoved ()) return;
+					if (!saved)
+					{
+						if (!current->InvalidatePiece (index, epoch)) return;
+						current->SetError (eTorrentErrorFilesystem);
+						LogPrint (eLogError, "Torrents: Piece storage failed; piece remains unavailable");
+						return;
+					}
+					if (current->GetError () == eTorrentErrorFilesystem)
+						current->SetError (eTorrentErrorNoError);
+					current->UpdateTorrentResumeFile ();
+					boost::asio::post (session->GetService (),
+						[torrent, weakTunnel, infoHash, index, epoch] ()
+						{
+							auto live = weakTunnel.lock ();
+							auto item = torrent.lock ();
+							if (!live || !item || item->IsStopped () || item->IsRemoved ()
+								|| live->FindTorrent (infoHash) != item || item->GetPiece (index).GetBlockEpoch () != epoch)
+								return;
+							for (auto & connection : item->GetConnections ())
+								connection->SendHaveMsg (index);
+						});
+				});
+		}
+		catch (...)
+		{
+			// A rejected post left no disk job to clear saving.
+			owner->InvalidatePiece (index, epoch);
+		}
 	}
 
 	void PeerConnection::HandlePieceMsg (const uint8_t * buf, size_t len)
@@ -5700,7 +5670,7 @@ namespace torrents
 									{
 										const bool current
 											= torrent->GetPiece (index).GetBlockEpoch () == ticket->epoch;
-										if (!loaded && current) torrent->InvalidatePiece (index);
+										if (!loaded && current) torrent->InvalidatePiece (index, ticket->epoch);
 										if (current && loaded && !peer->m_IsRemoteChoked)
 											peer->SendPieceMsg (index, offset, block.data (), block.size ());
 										else if (peer->m_IsFast)
@@ -5738,11 +5708,7 @@ namespace torrents
 		bool ret = true;
 		auto [index, offset, len] = requestedBlock;
 		Piece & piece = m_Torrent->GetPiece (index);
-		if (piece.IsLoading ())
-		{
-			LogPrint (eLogDebug, "Torrents: Piece ", index, " is still loading");
-			return false;
-		}
+
 		piece.SetIsSending (true);
 		// Buffer allocation and stream submission may throw. The cache
 		// must remain evictable after either failure.

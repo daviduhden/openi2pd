@@ -1504,56 +1504,41 @@ namespace torrents
 				});
 			return;
 		}
-		// Exactly one piece per storage job: the pass is bounded in memory
-		// (one piece buffer) and the service thread stays responsive between
-		// pieces, so tracker/control/peer work is never blocked by a recheck.
+		// One disk job per piece. Only the running job retains the
+		// tunnel. A failed post releases the pass for a later tick.
+		auto release = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (); });
 		boost::asio::post (GetDiskIOService (),
 			[weakSelf, torrent, hash = infoHash, index] ()
 			{
+				auto retire = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (); });
 				auto self = weakSelf.lock ();
 				if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)
-				{
-					// EndLocalVerification only clears an atomic activity flag;
-					// pending-piece/cursor state remains service-owned. Removal
-					// is terminal, and a restarted tunnel has another instance.
-					torrent->EndLocalVerification ();
 					return;
-				}
 				Piece & piece = torrent->GetPiece (index);
-				piece.SetIsLoading (true);
-				bool loaded = true;
-				for (auto & fragment : torrent->GetPieceFileFragments (index))
-				{
-					if (!piece.Load (std::move (fragment)))
-					{
-						loaded = false;
-						break;
-					}
-				}
-				const bool verified = loaded && piece.VerifyHash ();
-				piece.SetIsLoading (false);
-				if (!verified)
-					LogPrint (
-						eLogWarning, "TorrentsTunnel: Local piece ", index, " failed verification; marking it corrupt");
+				const auto epoch = piece.GetBlockEpoch ();
+				const auto verified = std::pair { epoch,
+					piece.VerifyPendingPayload (torrent->GetPieceFileFragments (index), epoch, self->m_Stopping) };
 				boost::asio::post (self->GetService (),
 					[weakSelf, torrent, hash, index, verified] ()
 					{
+						auto finish = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (); });
 						auto self = weakSelf.lock ();
 						if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)
-						{
-							torrent->EndLocalVerification ();
 							return;
-						}
-						if (verified)
+						const auto & pending = torrent->GetPiece (index);
+						if (pending.GetBlockEpoch () == verified.first && pending.IsVerificationPending ())
 						{
-							torrent->FinishPieceVerification (static_cast<size_t> (index));
-							torrent->GetPiece (index).ReleaseData ();
+							if (verified.second)
+								torrent->FinishPieceVerification (static_cast<size_t> (index), verified.first);
+							else
+								torrent->InvalidatePiece (static_cast<size_t> (index), verified.first);
 						}
-						else
-							torrent->InvalidatePiece (static_cast<size_t> (index));
+						finish.dismiss ();
 						self->VerifyNextLocalPiece (torrent);
 					});
+				retire.dismiss ();
 			});
+		release.dismiss ();
 	}
 
 	std::shared_ptr<Torrent> TorrentsTunnel::FindTorrent (const Torrent::InfoHash & infoHash) const
