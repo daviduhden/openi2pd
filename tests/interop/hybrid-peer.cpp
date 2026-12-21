@@ -136,15 +136,39 @@ void Exchange ()
 	{
 		const bool send = alice == (direction == 0);
 		const auto * key = split.bytes + 32 * direction;
-		std::array<size_t, 4> sizes {3, 16, 1024, ik ? 4U : 12U};
+		std::vector<size_t> sizes {3, 16, 1024, ik ? 4U : 12U};
 		if (family == 1)
 		{
 			i2p::transport::SSU2PathMtu path;
+			sizes = {3};
+			const auto version = static_cast<uint8_t> (3 + rank);
+			// Compare actual Java payload delivery at each native
+			// plateau, not identical timing or congestion algorithms.
 			for (bool ipv6 : {true, false})
 			{
-				path.Reset (1500, ipv6, static_cast<uint8_t> (3 + rank), 0, false);
-				sizes[ipv6 ? 1 : 2] = path.Current ();
+				path.Reset (1500, ipv6, version, 0, false);
+				const auto ceiling = path.Current ();
+				for (int n = 0; n < 8; ++n) path.Timeout (128, ceiling);
+				Require (path.Current () == ceiling);
+				sizes.push_back (path.Current ());
+				path.Ack (1, 128);
+				for (int n = 0; n < 3; ++n) path.Timeout (ceiling, ceiling);
+				Require (path.Current () < ceiling);
+				sizes.push_back (path.Current ());
+				path.Reset (1300, ipv6, version, 128, true);
+				const auto floor = path.Current ();
+				for (uint32_t n = 0; n < 128; ++n) path.Ack (n, floor);
+				Require (path.Current () == floor);
+				sizes.push_back (floor);
+				for (uint32_t n = 128; n < 256; ++n)
+				{
+					path.Ack (n, path.Current ());
+					Require (path.Current () <= 1300);
+				}
+				Require (path.Current () == 1300);
+				sizes.push_back (path.Current ());
 			}
+			sizes.push_back (12);
 		}
 		for (size_t sequence = 0; sequence < sizes.size (); ++sequence)
 		{
@@ -152,11 +176,11 @@ void Exchange ()
 			uint8_t nonce[12] {};
 			nonce[4] = static_cast<uint8_t> (sequence);
 			std::vector<uint8_t> expected (sizes[sequence]);
-			const bool close = sequence == 3;
+			const bool close = sequence + 1 == sizes.size ();
 			expected[0] = close ? (family == 1 ? 6 : 4) : 254;
 			expected[1] = static_cast<uint8_t> ((expected.size () - 3) >> 8);
 			expected[2] = static_cast<uint8_t> (expected.size () - 3);
-			if (close && !ik) expected[10] = 3;
+			if (close && !ik) expected[10] = static_cast<uint8_t> (sequence);
 			std::vector<uint8_t> plain (expected.size ());
 			if (send) plain = expected;
 			std::array<uint8_t, 16> header {};

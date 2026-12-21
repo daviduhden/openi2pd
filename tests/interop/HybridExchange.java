@@ -97,7 +97,9 @@ public final class HybridExchange {
             var pair = state.split();
             try {
                 for (int direction = 0; direction < 2; ++direction) {
-                    int[] sizes = family == 1 ? new int[] {3, 1408, 1440, 12}
+                    int[] sizes = family == 1 ? new int[] {
+                            3, 1408, 1344, rank == 1 ? 1258 : 1200, 1300,
+                            1440, 1376, rank == 1 ? 1258 : 1220, 1300, 12}
                             : new int[] {3, 16, 1024, ik ? 4 : 12};
                     for (int sequence = 0; sequence < sizes.length; ++sequence) {
                         var plain = new byte[sizes[sequence]];

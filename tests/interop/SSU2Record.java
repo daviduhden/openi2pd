@@ -17,7 +17,7 @@ public final class SSU2Record {
     public static byte[] encode(int length, boolean close) {
         byte[] record = new byte[length];
         SSU2Payload.Block block = close
-                ? new SSU2Payload.TerminationBlock(0, 3L)
+                ? new SSU2Payload.TerminationBlock(0, 9L)
                 : new SSU2Payload.PaddingBlock(length - 3);
         if (block.write(record, 0) != length) throw new AssertionError();
         return record;
@@ -30,7 +30,7 @@ public final class SSU2Record {
         var callback = (SSU2Payload.PayloadCallback) Proxy.newProxyInstance(
                 type.getClassLoader(), new Class<?>[] {type}, (proxy, method, args) -> {
                     if (method.getName().equals("gotTermination")) {
-                        if (terminated[0] || !args[0].equals(0) || !args[1].equals(3L))
+                        if (terminated[0] || !args[0].equals(0) || !args[1].equals(9L))
                             throw new AssertionError();
                         terminated[0] = true;
                     } else if (!method.getName().equals("gotPadding")) {
