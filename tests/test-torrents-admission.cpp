@@ -200,7 +200,7 @@ struct TorrentAdmissionTestAccess
 	{
 		auto source = TorrentHttpResource::Parse ("http://test.i2p/files");
 		assert (source);
-		const auto seed = [] (bool privateTorrent)
+		const auto seed = [] (bool privateTorrent, bool malformed = false)
 		{
 			Torrent::InfoHash digest { };
 			assert (SHA1 (reinterpret_cast<const unsigned char *> ("xyabc"), 5, digest.data ()));
@@ -215,11 +215,14 @@ struct TorrentAdmissionTestAccess
 				CreateByteString ("http://test.i2p/files?token=x"), CreateByteString ("http://next.i2p:81/private") };
 			for (int n = 0; n < 34; ++n)
 				urls.push_back (CreateByteString ("http://backup" + std::to_string (n) + ".i2p/x"));
+			if (malformed) urls.push_back ("i1e");
 			bytes += "8:url-list" + CreateList (urls) + "e";
 			return std::make_shared<Torrent> (std::string_view (bytes));
 		};
 		const auto privateTorrent = seed (true);
 		assert (privateTorrent->IsPrivate () && privateTorrent->GetWebSeed ().empty ());
+		const auto malformedSeed = seed (false, true);
+		assert (malformedSeed->IsValid () && malformedSeed->GetWebSeed ().empty ());
 		const auto torrent = seed (false);
 		assert (torrent->GetWebSeed () == "http://test.i2p/files");
 		const RequestedBlockLease lease { 0, 0, 5, 0 };
