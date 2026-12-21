@@ -90,6 +90,7 @@ namespace i2p::torrents
 	{
 		TorrentHttpResource source;
 		TorrentHttpRange range;
+		bool padding = false;
 	};
 
 	/// Split exactly one block across metainfo files. Bound request
@@ -115,8 +116,8 @@ namespace i2p::torrents
 				continue;
 			}
 			if (parts.size () >= 16) return { };
-			auto target = source;
-			if (!torrent.IsSingleFile ())
+			auto target = file->IsPadding () ? TorrentHttpResource { } : source;
+			if (!file->IsPadding () && !torrent.IsSingleFile ())
 				for (const auto & component : file->GetMetainfoPath ())
 				{
 					const auto bytes = component.u8string ();
@@ -126,7 +127,7 @@ namespace i2p::torrents
 				}
 			if (target.path.size () > 2048) return { };
 			const auto count = std::min (left, length - offset);
-			parts.push_back ({ std::move (target), { offset, count, length } });
+			parts.push_back ({ std::move (target), { offset, count, length }, file->IsPadding () });
 			left -= count;
 			if (!left) return parts;
 			offset = 0;

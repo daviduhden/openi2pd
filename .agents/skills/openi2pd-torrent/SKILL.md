@@ -189,6 +189,11 @@ metadata discloses a private hash. Exercise actual nonempty tables in
 `test-torrents-dht-protocol` and transitions in
 `test-torrents-priorities`.
 
+BEP 47 padding comes only from the file's byte-string attr containing
+p. Synthesize zeros under the original lease without network credit or
+HTTP lookup. Check the mixed block's full SHA-1 even if every byte is
+padding. Do not infer this authority from a filename or file length.
+
 For BEP 19, follow one leased block across file ranges in
 `PlanTorrentWebBlock` and `FinishWebPart`. Verify authority after building
 the origin-form path, exact 206 intervals and the shared verified write

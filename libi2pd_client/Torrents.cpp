@@ -2907,11 +2907,19 @@ namespace torrents
 			{
 				std::filesystem::path filePath;
 				size_t fileLength = 0;
-				bool hasPath = false, hasLength = false;
+				bool hasPath = false, hasLength = false, hasAttr = false, padding = false;
 				auto len = ParseDictionary (file,
-					[this, &filePath, &fileLength, &hasPath, &hasLength] (
+					[this, &filePath, &fileLength, &hasPath, &hasLength, &hasAttr, &padding] (
 						std::string_view key, std::string_view value) -> size_t
 					{
+						if (key == "attr")
+						{
+							const auto [attributes, consumed] = ExtractByteString (value);
+							if (hasAttr || !consumed) m_Error = eTorrentErrorMalformedMetaInfo;
+							hasAttr = true;
+							padding = attributes.find ('p') != std::string_view::npos;
+							return consumed;
+						}
 						if (key == "path")
 						{
 							hasPath = true;
@@ -3032,7 +3040,7 @@ namespace torrents
 					directoryPaths.insert (prefix);
 				}
 				totalLength += fileLength;
-				m_Files.emplace_back (std::make_shared<TorrentFile> (filePath, fileLength));
+				m_Files.emplace_back (std::make_shared<TorrentFile> (filePath, fileLength, padding));
 				return len;
 			});
 		if (!len)

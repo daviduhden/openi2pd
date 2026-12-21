@@ -489,9 +489,10 @@ namespace torrents
 	class TorrentFile
 	{
 	public:
-		TorrentFile (const std::filesystem::path & fullFilePath, size_t fileLength)
+		TorrentFile (const std::filesystem::path & fullFilePath, size_t fileLength, bool padding = false)
 			: m_FullFilePath (fullFilePath)
 			, m_MetainfoPath (fullFilePath)
+			, m_Padding (padding)
 			, m_FileLength (fileLength)
 			, m_IsPart (true)
 			, m_File (-1)
@@ -585,6 +586,9 @@ namespace torrents
 		}
 		size_t GetFileLength () const { return m_FileLength; }
 		const std::filesystem::path & GetMetainfoPath () const { return m_MetainfoPath; }
+		/// BEP 47 attr=p permits local zeros in the HTTP block plan.
+		/// This flag alone never proves that a piece is valid.
+		bool IsPadding () const { return m_Padding; }
 		uint64_t GetLastAccessTime () const { return m_LastAccessTime.load (std::memory_order_relaxed); }
 		void SetIsPart (bool isPart)
 		{
@@ -607,6 +611,7 @@ namespace torrents
 		mutable std::mutex m_Mutex;
 		std::filesystem::path m_FullFilePath;
 		const std::filesystem::path m_MetainfoPath;
+		const bool m_Padding;
 		std::filesystem::path m_RootDir;
 		size_t m_FileLength;
 		bool m_IsPart;

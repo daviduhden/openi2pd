@@ -220,6 +220,15 @@ struct TorrentAdmissionTestAccess
 		auto parts = PlanTorrentWebBlock (*torrent, *source, lease);
 		assert (parts.size () == 2 && parts[0].range.Interval () == "0-1" && parts[1].range.Interval () == "0-2");
 		assert (parts[0].source.path == "/files/root/a%20b" && parts[1].source.path == "/files/root/sub/c");
+		assert (!parts[0].padding && !parts[1].padding);
+		auto metadata = torrent->CreateTorrentFileContent ();
+		auto second = metadata.find ("d6:lengthi3e");
+		assert (second != std::string::npos);
+		metadata.insert (second + 1, "4:attr1:p");
+		Torrent padded { std::string_view (metadata) };
+		auto mixed = PlanTorrentWebBlock (padded, *source, lease);
+		assert (mixed.size () == 2 && !mixed.front ().padding && mixed.back ().padding);
+		assert (mixed.back ().source.path.empty () && mixed.back ().range.length == 3);
 		const auto valid = [] (const std::string & range)
 		{
 			TorrentHttpReader::Parser parser;
@@ -276,6 +285,21 @@ struct TorrentAdmissionTestAccess
 		tunnel.FinishWebPart ("abc");
 		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && job->next == 1);
 		assert (job->bytes == "xy" && torrent->GetDownloaded () == before);
+		// Inject the mixed plan into the live lease. The fixture
+		// hash deliberately disagrees with the synthesized bytes.
+		const auto retry = piece.AcquireBlockRequest ();
+		assert (retry);
+		job->lease.epoch = retry->epoch;
+		job->next = 0;
+		job->parts = mixed;
+		job->networkBytes = 2;
+		job->bytes.clear ();
+		job->deadline = TorrentHttpReader::Clock::now () + TorrentHttpReader::Timeout;
+		tunnel.m_WebBlock = job;
+		tunnel.FinishWebPart ("xy");
+		assert (job->bytes == std::string ("xy\0\0\0", 5) && !job->reader);
+		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && !piece.IsVerified ());
+		assert (torrent->GetDownloaded () == before + 2);
 		toggle.argument = "web-off";
 		assert (tunnel.ExecuteControlCommandOnService (toggle).stalePage);
 		snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });

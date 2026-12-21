@@ -4657,7 +4657,9 @@ namespace torrents
 					torrent->m_WebRetry = now + 300;
 					return;
 				}
-				if (!m_DownloadBudget.Charge (block->length)) return;
+				for (const auto & part : job->parts)
+					if (!part.padding) job->networkBytes += part.range.length;
+				if (job->networkBytes && !m_DownloadBudget.Charge (job->networkBytes)) return;
 				m_WebBlock = job;
 				release.dismiss ();
 				torrent->m_WebActive = true;
@@ -4672,10 +4674,13 @@ namespace torrents
 		auto job = m_WebBlock;
 		try
 		{
+			auto & part = job->parts[job->next];
+			// A plan has at most 16 parts and one block of bytes.
+			// Keep local padding on the normal epoch and hash path.
+			if (part.padding) return FinishWebPart (std::string (part.range.length, '\0'));
 			auto reader = std::make_shared<TorrentHttpReader> (GetService ());
 			job->reader = reader;
 			std::weak_ptr<TorrentsTunnel> weak = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
-			auto & part = job->parts[job->next];
 			reader->Start (*this, part.source,
 				[weak, operation = std::weak_ptr<TorrentHttpReader> (reader)] (std::string bytes)
 				{
@@ -4709,7 +4714,7 @@ namespace torrents
 		m_WebBlock.reset ();
 		torrent->m_WebActive = false;
 		if (shared) torrent->CancelSiblingRequests (nullptr, lease);
-		torrent->AddDownloaded (lease.length);
+		torrent->AddDownloaded (job->networkBytes);
 		if (!piece.IsComplete () || piece.IsSaving ()) return;
 		piece.SetIsSaving (true);
 		auto rollback = i2p::modern::ScopeExit ([&] { torrent->InvalidatePiece (lease.index); });

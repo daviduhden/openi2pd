@@ -855,6 +855,7 @@ namespace torrents
 				TorrentHttpReader::Clock::now () + TorrentHttpReader::Timeout;
 			std::vector<TorrentWebPart> parts;
 			size_t next = 0;
+			size_t networkBytes = 0;
 			std::string bytes;
 			std::shared_ptr<TorrentHttpReader> reader;
 		};
