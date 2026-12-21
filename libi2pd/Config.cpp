@@ -424,7 +424,7 @@ namespace config
 
 		options_description blocklist ("Blocklist options");
 		blocklist.add_options () ("blocklist.enable", value<bool> ()->default_value (true),
-			"Enable the operator blocklist read once at startup (default: enabled)") ("blocklist.file",
+			"Enable the operator blocklist at startup and allow explicit reload (default: enabled)") ("blocklist.file",
 			value<std::string> ()->default_value (""),
 			"Operator blocklist file, relative to the data directory (default: blocklist.txt)") ("blocklist.detail",
 			value<bool> ()->default_value (false), "Retain a bounded diagnostic sample of rejected blocklist reasons");

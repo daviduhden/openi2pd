@@ -5,23 +5,28 @@
  * openi2pd: blocklist enforcement regression.
  *
  * Exercises immutable snapshot matching for IPv4/IPv6/router hashes,
- * the bounded runtime-ban set and its IsRouterBanned() integration. The
- * global one-shot file load is intentionally not invoked: the static
- * contract in NetDb.cpp and Profiling.cpp covers the startup wiring,
- * while these checks stay free of configuration, sockets and filesystem
- * fixtures.
+ * the bounded runtime-ban set, its IsRouterBanned() integration and
+ * transactional replacement of the startup list.
  *
  */
 
 #include <cassert>
+#include <atomic>
+#include <chrono>
 #include <cstdint>
+#include <filesystem>
+#include <future>
 #include <memory>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include <boost/asio/ip/address.hpp>
+#include <boost/program_options/variables_map.hpp>
 
 #include "Blocklist.h"
+#include "Config.h"
+#include "FS.h"
 #include "Profiling.h"
 
 using namespace i2p::data;
@@ -155,6 +160,93 @@ void TestUnloadedStats ()
 	assert (stats.ipv6Addresses == 0);
 	assert (stats.routerHashes == 0);
 }
+
+void TestReload ()
+{
+	namespace fs = std::filesystem;
+	const auto dir = fs::temp_directory_path () /
+		("openi2pd-reload-" + std::to_string (std::chrono::steady_clock::now ().time_since_epoch ().count ()));
+	assert (fs::create_directory (dir));
+	const auto list = dir / "operators.txt";
+	const auto alternative = dir / "elsewhere.txt";
+	auto configure = [] (const fs::path & file)
+	{
+		i2p::config::m_Options.insert_or_assign ("blocklist.file",
+			boost::program_options::variable_value (file.string (), false));
+	};
+	configure (list);
+	assert (!ReloadOperatorBlocklist ());
+	assert (!LoadOperatorBlocklist ());
+	assert (GetOperatorBlocklistStats ().enabled);
+	const auto banned = MakeHash (5);
+	const auto first = banned.ToBase64 () + "\n10.0.0.1\n";
+	const std::string second = "192.0.2.1\n192.0.2.3\n";
+	assert (i2p::fs::AtomicWrite (alternative.string (), second));
+	configure (alternative);
+	auto replace = [&] (const std::string & text)
+	{
+		assert (i2p::fs::AtomicWrite (list.string (), text));
+		return ReloadOperatorBlocklist ();
+	};
+	assert (replace (first));
+	assert (IsRouterBanned (banned));
+	auto snapshot = GetOperatorBlocklistSnapshot ();
+	assert (snapshot && snapshot->ContainsRouter (banned));
+	assert (!replace (""));
+	assert (!replace ("# ignored\n"));
+	assert (!replace ("example.com\n"));
+	assert (!replace ("192.0.2.1"));
+	assert (!replace (second + "192.0.2.999\n"));
+	assert (!replace (second + std::string (1, '\0') + "\n"));
+	assert (!replace (second + std::string (OPERATOR_BLOCKLIST_MAX_LINE_LENGTH + 1, '#') + "\n"));
+	fs::resize_file (list, OPERATOR_BLOCKLIST_MAX_FILE_SIZE + 1);
+	assert (!ReloadOperatorBlocklist ());
+	assert (fs::remove (list));
+	assert (!ReloadOperatorBlocklist ());
+#ifndef _WIN32
+	fs::create_symlink (alternative, list);
+	assert (!ReloadOperatorBlocklist ());
+	assert (fs::remove (list));
+	fs::create_hard_link (alternative, list);
+	assert (!ReloadOperatorBlocklist ());
+	assert (fs::remove (list));
+#endif
+	assert (GetOperatorBlocklistSnapshot () == snapshot);
+	std::promise<void> retained;
+	auto ready = retained.get_future ();
+	std::atomic<bool> done { false };
+	std::jthread reader ([&]
+	{
+		const auto old = GetOperatorBlocklistSnapshot ();
+		assert (old == snapshot);
+		retained.set_value ();
+		while (!done.load ())
+		{
+			const auto stats = GetOperatorBlocklistStats ();
+			assert (stats.loaded && stats.enabled);
+			assert ((stats.ipv4Ranges == 1 && stats.routerHashes == 1) ||
+				(stats.ipv4Ranges == 2 && !stats.routerHashes));
+			std::this_thread::yield ();
+		}
+		assert (old->ContainsRouter (banned));
+	});
+	assert (ready.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+	assert (replace (second));
+	done.store (true);
+	reader.join ();
+	assert (!IsRouterBanned (banned));
+	assert (GetOperatorBlocklistStats ().ipv4Ranges == 2);
+	StopOperatorBlocklist ();
+	assert (!GetOperatorBlocklistStats ().enabled);
+	assert (!replace (first));
+	i2p::config::m_Options.insert_or_assign ("blocklist.enable",
+		boost::program_options::variable_value (false, false));
+	assert (LoadOperatorBlocklist ());
+	assert (!ReloadOperatorBlocklist ());
+	assert (!GetOperatorBlocklistSnapshot ());
+	StopOperatorBlocklist ();
+	fs::remove_all (dir);
+}
 } // namespace
 
 int main ()
@@ -166,5 +258,6 @@ int main ()
 	TestRuntimeBans ();
 	TestRuntimeBanCap ();
 	TestUnloadedStats ();
+	TestReload ();
 	return 0;
 }

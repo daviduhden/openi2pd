@@ -6,7 +6,7 @@
  *
  * Declares the operator blocklist: a bounded parser for the
  * Java-compatible blocklist file grammar, an immutable snapshot
- * published through an atomic shared pointer for lock-free reader
+ * published through an atomic shared pointer for concurrent reader
  * queries, and a small in-memory runtime-ban set. Deliberately no
  * reload watcher, no country/GeoIP blocking and no persisted runtime
  * bans; see Blocklist.cpp for the documented omissions.
@@ -181,18 +181,24 @@ namespace data
 		size_t ipv6Addresses = 0;
 		size_t routerHashes = 0;
 		bool loaded = false;
+		bool enabled = false;
 	};
 
 	/*
-	 * One-shot startup load. Reads blocklist.enable/blocklist.file/
+	 * Once per run, read blocklist.enable/blocklist.file/
 	 * blocklist.detail from the configuration, resolves a relative path
 	 * against the data directory and publishes one immutable snapshot.
 	 * Idempotent: later calls return the first result without touching
-	 * disk. The caller must not be an io_context thread (this is the only
-	 * file IO in the subsystem and happens before NetDb loads
-	 * RouterInfos/reseeds).
+	 * disk. Call before netDb loads the router cache.
 	 */
 	bool LoadOperatorBlocklist ();
+	/// Reread only the startup path on an administrative thread.
+	/// On failure retain the last complete snapshot.
+	bool ReloadOperatorBlocklist ();
+	/// Drain a current reload and refuse new ones until startup.
+	void StopOperatorBlocklist ();
+	/// Hold one immutable version across all addresses of a peer.
+	std::shared_ptr<const OperatorBlocklistSnapshot> GetOperatorBlocklistSnapshot ();
 
 	/*
 	 * Query the published snapshot. Cheap and non-blocking on the hot

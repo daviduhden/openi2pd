@@ -512,7 +512,12 @@ a new advertised network capability.
 - Blocklist grammar is the Java text format with documented divergences:
   hostnames are skipped (no DNS), only the `;` IPv6 form is accepted because
   the last `:` separates the reason, and IPv6 ranges/CIDR plus GeoIP countries
-  are unsupported. The file is read once before netDb loads cached RouterInfos.
+  are unsupported. Freeze the path before netDb reads cached RouterInfos.
+  Reload under the same authority, validate a complete nonempty replacement
+  and hold one snapshot for the hash and all addresses of a cached router.
+  Preserve the last snapshot on rejection and revoke reload at Stop.
+  Exercise parallel readers and the final-component link checks in
+  `test-blocklist-enforce` without resolving names or logging operands.
 - NetDb lookup budget: 14 replies per 120 s reply tunnel when floodfill, 3
   otherwise; a non-floodfill drops EXPL and ANY before the throttle is charged.
 - Tracker accounting matches Java `TrackerClient`: `left` is the whole-torrent

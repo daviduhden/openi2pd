@@ -407,19 +407,30 @@ reseed.followredirect                  | Follow redirects when reseeding from UR
 
 ### Operator blocklist
 
-The blocklist is read once at startup, before netDb loads cached RouterInfos,
-and is never watched or reloaded. It accepts the Java-compatible text format:
+The router loads the blocklist before netDb reads cached RouterInfos.
+An explicit `ADMIN BLOCKLIST-RELOAD` reads only the path fixed at startup.
+There is no file watcher. The Java-compatible text format accepts
 one IPv4 address, IPv4 range (`a.b.c.d-a.b.c.d2`), IPv4 CIDR (mask 3..32),
 an IPv6 literal written with `;` instead of `:`, or a 44-character base64
 router hash per line. `#` in column 1 starts a comment and an optional
 `reason:` prefix before the last `:` is kept only for diagnostics. Hostnames
 are skipped without DNS resolution and IPv6 ranges are not supported.
 
+Use a trusted directory and replace the file atomically. The final component
+must be a regular file with one link. Relative paths cannot traverse a parent
+directory. OpenBSD requires the original read permission under unveil.
+The loader accepts up to 16 MiB and lines up to 1024 bytes. At startup,
+malformed lines are skipped. A reload requires a final newline, at least
+one effective rule and no malformed or over-capacity entries. A failed
+reload keeps the previous snapshot. Disable the list at startup to clear
+all rules. New admissions use the new rules, existing connections remain
+open, and a skipped cache file is reconsidered on the next startup.
+
 Option                                 | Description
 -------------------------------------- | --------------------------------------
-blocklist.enable                       | Read the operator blocklist at startup. (default: true)
+blocklist.enable                       | Read the operator blocklist at startup and allow explicit reload. (default: true)
 blocklist.file                         | Blocklist path, relative to the data directory unless absolute. (default: blocklist.txt)
-blocklist.detail                       | Retain a bounded diagnostic sample of rejected lines. (default: false)
+blocklist.detail                       | Sample rejected lines in memory during parsing. Log only aggregate counts. (default: false)
 
 Runtime router bans added from the TUI (`ADMIN NETDB-BAN`) are held in memory
 only and are cleared when the daemon restarts.

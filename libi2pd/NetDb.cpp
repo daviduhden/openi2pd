@@ -42,6 +42,7 @@
 #include "util.h"
 #include "IdentMetrics.h"
 #include "Blocklist.h"
+#include "Modern.h"
 #include "PersistentStorage.h"
 #include "Profiling.h"
 #include "NetDb.hpp"
@@ -181,8 +182,13 @@ namespace data
 		// selectable through its unblocked paths.
 		bool IsBlockedRouterInfo (const RouterInfo & router)
 		{
-			if (IsOperatorBlockedRouter (router.GetIdentHash ()) || IsRuntimeRouterBanned (router.GetIdentHash ()))
-				return true;
+			if (IsRuntimeRouterBanned (router.GetIdentHash ())) return true;
+			const auto rules = GetOperatorBlocklistSnapshot ();
+			if (!rules) return false;
+			if (rules->ContainsRouter (router.GetIdentHash ())) return true;
+			// Only remote cache entries have immutable endpoints.
+			if (&router == &context.GetRouterInfo ()) return false;
+			if (!rules->GetNumIPv4Ranges () && !rules->GetNumIPv6Addresses ()) return false;
 			// Only published endpoints count: an internal/firewalled address
 			// entry with no host must not keep an otherwise blocked router
 			// alive.
@@ -194,7 +200,7 @@ namespace data
 			{
 				if (!address || address->host.is_unspecified ()) continue;
 				anyAddress = true;
-				if (!IsOperatorBlockedAddress (address->host)) return false;
+				if (!rules->IsAddressBlocked (address->host)) return false;
 			}
 			return anyAddress;
 		}
@@ -335,8 +341,7 @@ namespace data
 		{
 			return peer && peer->IsFloodfill () && (!local || peer->GetIdentHash () != local->GetIdentHash ())
 				&& policy.CanSelect (*peer)
-				&& IsProfileReachable (*peer) && !IsOperatorBlockedRouter (peer->GetIdentHash ())
-				&& !IsRuntimeRouterBanned (peer->GetIdentHash ()) && --required == 0;
+				&& IsProfileReachable (*peer) && !IsBlockedRouterInfo (*peer) && --required == 0;
 		}) != nullptr;
 	}
 
@@ -432,10 +437,12 @@ namespace data
 		InitProfilesStorage ();
 		m_Families.LoadCertificates ();
 		// Java Router.runRouter() reads the operator blocklist before netDb
-		// startup. This one-shot read happens on the Start() caller (the
-		// daemon startup thread, never an io_context thread) and is not
-		// repeated, so a reader can never observe a partially built table.
-		LoadOperatorBlocklist ();
+		// startup. The process owner also controls explicit reloads.
+		auto revokeOnFailure = modern::ScopeExit ([this]
+		{
+			if (this == &netdb) StopOperatorBlocklist ();
+		});
+		if (this == &netdb) LoadOperatorBlocklist ();
 		Load ();
 
 		// Loading is complete; reseed and the request thread may now insert.
@@ -518,11 +525,13 @@ namespace data
 			std::lock_guard<std::mutex> admission (m_QueueAdmissionMutex);
 			m_AcceptMessages = true;
 		}
+		revokeOnFailure.dismiss ();
 	}
 
 	void NetDb::Stop ()
 	{
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
+		if (this == &netdb && m_IsRunning.load ()) StopOperatorBlocklist ();
 		{
 			std::lock_guard<std::mutex> admission (m_QueueAdmissionMutex);
 			m_AcceptMessages = false;
@@ -913,7 +922,7 @@ namespace data
 		if (!router || !m_AcceptUpdates.load (std::memory_order_relaxed)) return false;
 		if (!GetRouterUsePolicy ().IsCurrent (*router)) return false;
 		auto ident = router->GetIdentHash ();
-		if (IsOperatorBlockedRouter (ident) || IsBlockedRouterInfo (*router))
+		if (IsBlockedRouterInfo (*router))
 		{
 			LogPrint (eLogInfo, "NetDb: Not flooding blocklisted RouterInfo ", ident.ToBase64 ());
 			return false;
@@ -1270,7 +1279,7 @@ namespace data
 	{
 		auto router = FindStoredRouter (ident);
 		if (!router || router.get () == &i2p::context.GetRouterInfo ()) return router;
-		return GetRouterUsePolicy ().IsCurrent (*router) ? router : nullptr;
+		return GetRouterUsePolicy ().IsCurrent (*router) && !IsBlockedRouterInfo (*router) ? router : nullptr;
 	}
 
 	std::shared_ptr<RouterInfo> NetDb::FindStoredRouter (const IdentHash & ident) const
@@ -1722,8 +1731,7 @@ namespace data
 		}
 		if (IsBlockedRouterInfo (*r))
 		{
-			// Keep the file: the blocklist is startup-only, so removing it would
-			// make unblocking require a reseed instead of a restart.
+			// Keep the file for a later startup after unblocking.
 			LogPrint (eLogInfo, "NetDb: Skipping blocklisted RouterInfo ", r->GetIdentHash ().ToBase64 ());
 			return true;
 		}
@@ -2841,8 +2849,7 @@ namespace data
 		auto acceptable = [&filter, &policy] (const std::shared_ptr<RouterInfo> & router)
 		{
 			return router && router.get () != &i2p::context.GetRouterInfo () && policy.CanSelect (*router)
-				&& !IsOperatorBlockedRouter (router->GetIdentHash ())
-				&& !IsRuntimeRouterBanned (router->GetIdentHash ()) && filter (router);
+				&& !IsBlockedRouterInfo (*router) && filter (router);
 		};
 		inds[0] %= count;
 		auto it = m_RouterInfos.begin ();
@@ -2954,7 +2961,7 @@ namespace data
 			[&] (const std::shared_ptr<RouterInfo> & r) -> bool
 			{
 				if (!r || !policy.CanSelect (*r) || !IsProfileReachable (*r) || excluded.count (r->GetIdentHash ())
-					|| IsOperatorBlockedRouter (r->GetIdentHash ()) || IsRuntimeRouterBanned (r->GetIdentHash ()))
+					|| IsBlockedRouterInfo (*r))
 					return false;
 				if (std::ranges::any_of (prior, [&] (const auto & peer) { return r->IsSameSubnet (*peer); }))
 				{
@@ -2985,7 +2992,7 @@ namespace data
 				[&excluded, &policy] (const std::shared_ptr<RouterInfo> & r) -> bool
 				{
 					return r && policy.CanSelect (*r) && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
-						&& !IsOperatorBlockedRouter (r->GetIdentHash ()) && !IsRuntimeRouterBanned (r->GetIdentHash ());
+						&& !IsBlockedRouterInfo (*r);
 				});
 		}
 		if (v.empty ()) return res;
@@ -3029,8 +3036,7 @@ namespace data
 				eligible.reserve (m_RouterInfos.size ());
 				for (const auto & it : m_RouterInfos)
 					if (it.second && !it.second->IsDeclaredFloodfill () && !it.second->IsUnreachable ()
-						&& !IsOperatorBlockedRouter (it.second->GetIdentHash ())
-						&& !IsRuntimeRouterBanned (it.second->GetIdentHash ())
+						&& !IsBlockedRouterInfo (*it.second)
 						&& (!checkIsReal || IsProfileRealOrUnknown (*it.second)))
 						eligible.push_back (it.second);
 			}

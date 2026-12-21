@@ -4,18 +4,12 @@
  *
  * openi2pd: Blocklist.
  *
- * Implements the one-shot operator blocklist load, the Java-compatible
+ * Implements explicit operator blocklist reload, the Java-compatible
  * bounded line parser, immutable snapshot queries and the bounded
  * in-memory runtime-ban set.
  *
- * Deliberate omissions (do not add silently): - no reload watcher: an
- * operator must restart the router to change the list, so a reader can
- * never observe a half-built table; - no country/GeoIP blocking and no
- * blocklist.tor/country feeds; - no hostname resolution: Java resolves
- * hostnames while reading, but this implementation skips them so
- * startup never depends on DNS and a resolver failure cannot silently
- * unblock an entry; - no persisted runtime bans and no automatic
- * banlist write-back.
+ * No reload watcher, country feeds or persisted runtime bans.
+ * Skip hostnames so startup and reload never depend on DNS.
  *
  */
 
@@ -24,7 +18,7 @@
 #include <charconv>
 #include <cctype>
 #include <filesystem>
-#include <fstream>
+#include <cerrno>
 #include <iterator>
 #include <mutex>
 #include <string>
@@ -38,6 +32,14 @@
 #include "Config.h"
 #include "FS.h"
 #include "Log.h"
+#include "Modern.h"
+#ifdef _WIN32
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 
 namespace i2p
 {
@@ -48,8 +50,10 @@ namespace data
 		constexpr std::string_view DEFAULT_BLOCKLIST_FILE = "blocklist.txt";
 
 		std::mutex g_LoadMutex;
-		bool g_LoadAttempted = false;
-		std::atomic<bool> g_Loaded { false };
+		bool g_LoadAttempted = false, g_Disabled = false;
+		std::atomic<bool> g_Enabled { false };
+		std::filesystem::path g_Source;
+		bool g_Detail = false;
 		i2p::util::AtomicSharedPtr<const OperatorBlocklistSnapshot> g_Snapshot;
 
 		// Runtime bans are a small administrative escape hatch, not a second
@@ -403,94 +407,145 @@ namespace data
 		return snapshot;
 	}
 
-	bool LoadOperatorBlocklist ()
+	namespace
 	{
-		std::lock_guard<std::mutex> lock (g_LoadMutex);
-		if (g_LoadAttempted) return g_Loaded.load (std::memory_order_acquire);
-		g_LoadAttempted = true;
-
-		if (!GetBooleanOption ("blocklist.enable", true))
+		// The configured directory hierarchy is administrator-owned.
+		// OpenBSD may unveil just the file. Do not require directory
+		// access or follow a replaced leaf.
+		bool ReadSource (std::string & contents)
 		{
-			g_Snapshot.Store (std::make_shared<const OperatorBlocklistSnapshot> ());
-			LogPrint (eLogInfo, "Blocklist: Disabled by configuration");
+#ifdef _WIN32
+			const auto file = CreateFileW (g_Source.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
+				OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (file == INVALID_HANDLE_VALUE) return false;
+			auto closeFile = modern::ScopeExit ([file] { CloseHandle (file); });
+			BY_HANDLE_FILE_INFORMATION info {};
+			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info) ||
+				(info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)) ||
+				info.nNumberOfLinks != 1 || info.nFileSizeHigh ||
+				!IsOperatorBlocklistFileSizeAllowed (info.nFileSizeLow)) return false;
+			contents.resize (info.nFileSizeLow);
+			DWORD used = 0;
+			return ReadFile (file, contents.data (), info.nFileSizeLow, &used, nullptr) && used == info.nFileSizeLow;
+#else
+			const int file = ::open (g_Source.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY);
+			if (file < 0) return false;
+			auto closeFile = modern::ScopeExit ([file] { ::close (file); });
+			struct stat before {}, after {};
+			if (fstat (file, &before) || !S_ISREG (before.st_mode) || before.st_nlink != 1 ||
+				before.st_size < 0 || !IsOperatorBlocklistFileSizeAllowed (static_cast<uint64_t> (before.st_size)))
+				return false;
+			contents.resize (static_cast<size_t> (before.st_size));
+			for (size_t used = 0; used < contents.size ();)
+			{
+				const auto count = ::read (file, contents.data () + used, contents.size () - used);
+				if (count < 0 && errno == EINTR) continue;
+				if (count <= 0) return false;
+				used += static_cast<size_t> (count);
+			}
+			if (fstat (file, &after) || after.st_nlink != 1 || after.st_size != before.st_size ||
+				after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime) return false;
+#ifdef __APPLE__
+			return after.st_mtimespec.tv_nsec == before.st_mtimespec.tv_nsec &&
+				after.st_ctimespec.tv_nsec == before.st_ctimespec.tv_nsec;
+#else
+			return after.st_mtim.tv_nsec == before.st_mtim.tv_nsec &&
+				after.st_ctim.tv_nsec == before.st_ctim.tv_nsec;
+#endif
+#endif
+		}
+
+		bool PublishSource (bool reload)
+		{
+			std::string contents;
+			if (!ReadSource (contents) || contents.find ('\0') != std::string::npos) return false;
+			// A truncated final address can still parse as a valid
+			// shorter address. Require terminated records for reload.
+			if (reload && (contents.empty () || contents.back () != '\n')) return false;
+			OperatorBlocklistBuilder builder (g_Detail);
+			size_t offset = 0;
+			while (offset < contents.size ())
+			{
+				auto end = contents.find ('\n', offset);
+				if (end == std::string::npos) end = contents.size ();
+				if (!builder.AddLine (std::string_view (contents).substr (offset, end - offset)) && reload)
+					return false;
+				offset = end + 1;
+			}
+			auto snapshot = builder.Build ();
+			if (reload && !snapshot->GetNumIPv4Ranges () && !snapshot->GetNumIPv6Addresses () &&
+				!snapshot->GetNumRouterHashes ()) return false;
+			if (builder.GetSkippedHostnames () || builder.GetRejectedLines () || builder.GetRangeCapHits () ||
+				builder.GetHashCapHits () || builder.GetAddressCapHits ())
+				LogPrint (eLogWarning, "Blocklist: Skipped hostnames ", builder.GetSkippedHostnames (),
+					", rejected lines ", builder.GetRejectedLines (), ", over capacity ",
+					builder.GetRangeCapHits () + builder.GetHashCapHits () + builder.GetAddressCapHits ());
+			g_Snapshot.Store (std::move (snapshot));
 			return true;
 		}
+	}
+
+	bool LoadOperatorBlocklist ()
+	{
+		std::lock_guard lock (g_LoadMutex);
+		if (g_LoadAttempted) return g_Disabled || static_cast<bool> (g_Snapshot.Load ());
+		g_LoadAttempted = true;
+		g_Snapshot.Store (nullptr);
+		g_Disabled = !GetBooleanOption ("blocklist.enable", true);
+		if (g_Disabled) return true;
 
 		std::string configured;
 		i2p::config::GetOption ("blocklist.file", configured);
-		const bool configuredByOperator = !configured.empty ();
-		if (!configuredByOperator) configured = std::string (DEFAULT_BLOCKLIST_FILE);
+		const bool custom = !configured.empty ();
+		if (!custom) configured = DEFAULT_BLOCKLIST_FILE;
+		if (configured.size () > 4096 || configured.find ('\0') != std::string::npos) return false;
 		std::filesystem::path path (configured);
-		if (path.is_relative ()) path = std::filesystem::path (i2p::fs::GetDataDir ()) / path;
-
-		const bool retainReasons = GetBooleanOption ("blocklist.detail", false);
-
-		std::ifstream stream (path, std::ios::binary);
-		if (!stream)
+		if (path.is_relative ())
 		{
-			// A missing default file is the normal state (no operator list is
-			// shipped). Only an explicitly configured path that cannot be read
-			// is worth a warning.
-			LogPrint (configuredByOperator ? eLogWarning : eLogInfo, "Blocklist: File not found or unreadable ",
-				path.string ());
-			g_Snapshot.Store (std::make_shared<const OperatorBlocklistSnapshot> ());
+			if (path.has_root_path ()) return false;
+			for (const auto & component : path)
+				if (component == "..") return false;
+			path = std::filesystem::path (i2p::fs::GetDataDir ()) / path;
+		}
+		std::error_code ec;
+		path = std::filesystem::absolute (path, ec);
+		if (ec || !path.has_filename () || path.native ().size () > 4096) return false;
+#ifdef _WIN32
+		if (path.relative_path ().native ().find (L':') != std::wstring::npos) return false;
+#endif
+		g_Source = std::move (path);
+		g_Detail = GetBooleanOption ("blocklist.detail", false);
+		g_Enabled.store (true);
+		if (PublishSource (false)) return true;
+		LogPrint (custom ? eLogWarning : eLogInfo, "Blocklist: Startup list unavailable");
+		return false;
+	}
+
+	bool ReloadOperatorBlocklist ()
+	{
+		std::lock_guard lock (g_LoadMutex);
+		if (!g_Enabled.load ()) return false;
+		try
+		{
+			return PublishSource (true);
+		}
+		catch (...)
+		{
 			return false;
 		}
-		stream.seekg (0, std::ios::end);
-		const auto fileSize = stream.tellg ();
-		if (fileSize < 0 || !IsOperatorBlocklistFileSizeAllowed (static_cast<uint64_t> (fileSize)))
-		{
-			LogPrint (eLogError, "Blocklist: File is not a bounded regular file ", path.string ());
-			g_Snapshot.Store (std::make_shared<const OperatorBlocklistSnapshot> ());
-			return false;
-		}
-		std::string contents (static_cast<size_t> (fileSize), '\0');
-		stream.seekg (0, std::ios::beg);
-		stream.read (contents.data (), static_cast<std::streamsize> (contents.size ()));
-		if (!stream || stream.gcount () != static_cast<std::streamsize> (contents.size ()))
-		{
-			LogPrint (eLogError, "Blocklist: Short read from ", path.string ());
-			g_Snapshot.Store (std::make_shared<const OperatorBlocklistSnapshot> ());
-			return false;
-		}
-		if (contents.find ('\0') != std::string::npos)
-		{
-			LogPrint (eLogError, "Blocklist: File contains a NUL byte ", path.string ());
-			g_Snapshot.Store (std::make_shared<const OperatorBlocklistSnapshot> ());
-			return false;
-		}
+	}
 
-		OperatorBlocklistBuilder builder (retainReasons);
-		size_t offset = 0;
-		while (offset <= contents.size ())
-		{
-			auto end = contents.find ('\n', offset);
-			if (end == std::string::npos) end = contents.size ();
-			builder.AddLine (std::string_view (contents).substr (offset, end - offset));
-			if (end == contents.size ()) break;
-			offset = end + 1;
-		}
+	void StopOperatorBlocklist ()
+	{
+		std::lock_guard lock (g_LoadMutex);
+		g_Enabled.store (false);
+		g_LoadAttempted = false;
+		g_Source.clear ();
+	}
 
-		auto snapshot = builder.Build ();
-		LogPrint (eLogInfo, "Blocklist: ", snapshot->GetNumIPv4Ranges (), " IPv4 ranges, ",
-			snapshot->GetNumIPv6Addresses (), " IPv6 addresses, ", snapshot->GetNumRouterHashes (),
-			" router hashes loaded from ", path.string ());
-		if (builder.GetSkippedHostnames ())
-			LogPrint (eLogWarning, "Blocklist: Skipped ", builder.GetSkippedHostnames (),
-				" hostname entries; DNS resolution is not performed");
-		if (builder.GetRejectedLines ())
-			LogPrint (eLogWarning, "Blocklist: Rejected ", builder.GetRejectedLines (), " malformed lines");
-		if (builder.GetRangeCapHits () || builder.GetHashCapHits () || builder.GetAddressCapHits ())
-			LogPrint (eLogWarning, "Blocklist: Entry caps reached; further entries were ignored (",
-				builder.GetRangeCapHits (), " ranges, ", builder.GetAddressCapHits (), " addresses, ",
-				builder.GetHashCapHits (), " hashes)");
-		if (retainReasons)
-			for (size_t i = 0; i < builder.GetDiagnosticReasonCount (); ++i)
-				LogPrint (eLogDebug, "Blocklist: Skipped entry: ", builder.GetDiagnosticReason (i));
-
-		g_Snapshot.Store (std::move (snapshot));
-		g_Loaded.store (true, std::memory_order_release);
-		return true;
+	std::shared_ptr<const OperatorBlocklistSnapshot> GetOperatorBlocklistSnapshot ()
+	{
+		return g_Snapshot.Load ();
 	}
 
 	bool IsOperatorBlockedAddress (const boost::asio::ip::address & address)
@@ -557,8 +612,9 @@ namespace data
 	OperatorBlocklistStats GetOperatorBlocklistStats ()
 	{
 		OperatorBlocklistStats stats;
-		stats.loaded = g_Loaded.load (std::memory_order_acquire);
+		stats.enabled = g_Enabled.load ();
 		auto snapshot = g_Snapshot.Load ();
+		stats.loaded = static_cast<bool> (snapshot);
 		if (snapshot)
 		{
 			stats.ipv4Ranges = snapshot->GetNumIPv4Ranges ();
