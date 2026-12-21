@@ -2896,7 +2896,7 @@ namespace client
 			std::unique_lock<std::mutex> l (m_SessionsMutex);
 			m_Sessions.swap (sessions);
 		}
-		for (const auto & socket : sockets) socket->TerminateClose ();
+		for (const auto & socket : sockets) socket->Terminate (nullptr);
 		for (auto & it : sessions)
 		{
 			// Close() alone never releases the Acquire() taken by CreateSession;
@@ -2998,7 +2998,7 @@ namespace client
 					}
 					catch (const std::exception &)
 					{
-						socket->TerminateClose ();
+						socket->Terminate (nullptr);
 						LogPrint (eLogError, "SAM: Connection initialization failed");
 					}
 				}

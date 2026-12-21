@@ -177,6 +177,14 @@ void TestListenerTLS ()
 	assert (bridge.GetControlConnectionCount ());
 	bridge.Stop ();
 	assert (!bridge.GetControlConnectionCount ());
+	std::array<char, 1> trailing {};
+	bool closed = false;
+	partial.async_read_some (buffer (trailing), [&] (const boost::system::error_code & ec, size_t count)
+	{
+		closed = !count && (ec == error::eof || ec == error::connection_reset || ec == error::connection_aborted);
+	});
+	io.run_for (std::chrono::seconds (5));
+	assert (closed);
 }
 
 void TestSAMAuth ()

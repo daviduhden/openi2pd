@@ -696,3 +696,10 @@ now forwards that input to both configurations and retains build-make.log
 on either exit. A mutation removes only the Make argument to verify the
 guard. Windows MSVC, MSYS2 and the Linux OpenSSL composite each pass
 the input at their respective configure boundary. Pending CI tests.
+
+## Socket shutdown visibility
+
+For an accepted socket and a pending handshake, compare the caller's
+class with the class declaring the close helper. A call through another
+instance inside the socket class can be valid while the same call in
+its listener cannot compile. Check both late admission and Stop.

@@ -2645,3 +2645,14 @@ The adjacent SU3 case explicitly extends by 64 bytes before mutation.
 Compilation stopped before this regression ran. Pending CI compilation.
 The [OpenSSL 4.1.1 sibling](https://github.com/daviduhden/openi2pd/actions/runs/50696161377/job/156434313086)
 reported the same GCC 16.2.0 diagnostic on this revision.
+
+## CE-8633-01 SAM listener shutdown
+
+[OpenBSD 8.0, Clang 22.1.6](https://github.com/daviduhden/openi2pd/actions/runs/50699044007/job/156443429814)
+on 8633b15da7483a93669f86e0a10635247497e553 stopped in SAM.cpp at
+2885 and 2987. The listener invoked the private socket convenience
+method TerminateClose for shutdown and rejected admission. Both sites
+now use the public Terminate(nullptr) operation wrapped by that helper.
+Internal SAMSocket callers can retain the private helper. The partial
+TLS handshake regression also checks for socket closure at the client.
+Compilation and execution pending on the correction.
