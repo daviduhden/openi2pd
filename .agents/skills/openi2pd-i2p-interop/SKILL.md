@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Selection counters represent predicate evaluations, including
+  retries. Preserve short-circuit order, the exact random draws and
+  the distinction between absent profiles and actual rejections.
+  Inspecting counters must not invoke IsBad, load profiles, record
+  router hashes or refresh cache residency. Exercise an absent
+  profile before and after a runtime ban in the reuse fixture.
+
 - For reachability, separate the age of an attempted PeerTest
   from the completed observation. Require msg 7 from the Charlie
   learned via signed msg 4. Invalidate results on offline/online

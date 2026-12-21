@@ -35,6 +35,25 @@ namespace i2p
 {
 namespace tunnel
 {
+	namespace
+	{
+		using Decisions = i2p::data::SelectionDecisions;
+		using TunnelExclusion = Decisions::Tunnel;
+
+		bool RejectHop (TunnelExclusion reason)
+		{
+			Decisions::Record (reason);
+			return false;
+		}
+
+		bool ProfileAllowsHop (const std::shared_ptr<i2p::data::RouterProfile> & profile)
+		{
+			if (profile) return !profile->IsBad ();
+			Decisions::Record (Decisions::Profile::Missing);
+			return true;
+		}
+	}
+
 	bool TunnelPathDiversity::Admit (const std::shared_ptr<const i2p::data::RouterInfo> & candidate)
 	{
 		if (!candidate || !candidate->GetIdentity () || m_Count >= m_Hops.size ()) return false;
@@ -50,7 +69,7 @@ namespace tunnel
 		{
 			m_Rejected.fetch_add (1, std::memory_order_relaxed);
 			LogPrint (eLogDebug, "Tunnels: Path diversity conflict");
-			return false;
+			return RejectHop (TunnelExclusion::Diversity);
 		}
 		m_Hops[m_Count++] = candidate;
 		return true;
@@ -146,37 +165,32 @@ namespace tunnel
 		TunnelPeerRole role, bool inbound, bool clientTunnel)
 	{
 		const auto & hash = router.GetIdentHash ();
-		if (router.IsHidden ()) return false;
-		if (!router.IsECIES ()) return false;
+		if (router.IsHidden () || !router.IsECIES ()) return RejectHop (TunnelExclusion::Identity);
 		// Operator blocklist and in-memory runtime bans: a reused identity
 		// must not bypass an entry that arrived after the tunnel was built.
-		if (i2p::data::IsOperatorBlockedRouter (hash) || i2p::data::IsRuntimeRouterBanned (hash)) return false;
-		if (!i2p::data::netdb.GetRouterUsePolicy ().CanSelect (router)) return false;
-		// Never create or load a profile from the selection path. The
-		// bad-peer rule matches SelectNextHop(); profile-level unreachability
-		// is a short lived transport signal and is deliberately left to the
-		// connection layer so a transient outage does not empty every
-		// candidate set.
-		if (auto profile = router.GetProfileIfExists ())
-		{
-			if (profile->IsBad ()) return false;
-		}
+		if (i2p::data::IsOperatorBlockedRouter (hash)) return RejectHop (TunnelExclusion::Blocked);
+		if (i2p::data::IsRuntimeRouterBanned (hash)) return RejectHop (TunnelExclusion::Banned);
+		if (!i2p::data::netdb.GetRouterUsePolicy ().CanSelect (router)) return RejectHop (TunnelExclusion::Policy);
+		// IsBad records the actual decision, including random draws.
+		// Never create a profile to explain an absent observation.
+		if (!ProfileAllowsHop (router.GetProfileIfExists ())) return false;
 		// General version floor identical to NetDb random selection; a
 		// high-bandwidth peer is exempt, exactly as in
 		// NetDb::ManageRouterInfos.
-		if (router.GetVersion () < i2p::data::NETDB_MIN_ALLOWED_VERSION && !router.IsHighBandwidth ()) return false;
-		if (router.IsHighCongestion (clientTunnel)) return false;
+		if (router.GetVersion () < i2p::data::NETDB_MIN_ALLOWED_VERSION && !router.IsHighBandwidth ())
+			return RejectHop (TunnelExclusion::Version);
+		if (router.IsHighCongestion (clientTunnel)) return RejectHop (TunnelExclusion::Congestion);
 		switch (role)
 		{
 		case TunnelPeerRole::Endpoint:
 			// The endpoint of an outbound tunnel must be reachable by IPv4,
 			// matching the NetDb endpoint filter.
-			if (!router.IsV4 ()) return false;
+			if (!router.IsV4 ()) return RejectHop (TunnelExclusion::Incompatible);
 			break;
 		case TunnelPeerRole::Gateway:
 			// An inbound gateway is reached directly and must publish an IPv4
 			// transport, matching the first-hop rule of StandardSelectPeers.
-			if (inbound && !(router.IsV4 () && router.IsPublished (true))) return false;
+			if (inbound && !(router.IsV4 () && router.IsPublished (true))) return RejectHop (TunnelExclusion::Incompatible);
 			break;
 		default: break;
 		}
@@ -185,14 +199,15 @@ namespace tunnel
 			// The local RouterInfo exists before its identity does, so never
 			// dereference a missing identity while comparing peers.
 			auto compatibleIdentity = compatibleWith->GetIdentity ();
-			if (compatibleIdentity && router.GetIdentHash () == compatibleIdentity->GetIdentHash ()) return false;
-			if (router.IsNAT2NATOnly (*compatibleWith)) return false;
+			if (compatibleIdentity && router.GetIdentHash () == compatibleIdentity->GetIdentHash ())
+				return RejectHop (TunnelExclusion::Diversity);
+			if (router.IsNAT2NATOnly (*compatibleWith)) return RejectHop (TunnelExclusion::Incompatible);
 			if (inbound ? (!compatibleWith->IsReachableFrom (router) || !router.GetCompatibleTransports (true))
 						: !router.IsReachableFrom (*compatibleWith))
-				return false;
+				return RejectHop (TunnelExclusion::Incompatible);
 			if (i2p::transport::transports.RequiresTunnelDiversity ()
 				&& (router.IsSameFamily (*compatibleWith) || router.IsSameSubnet (*compatibleWith)))
-				return false;
+				return RejectHop (TunnelExclusion::Diversity);
 		}
 		return true;
 	}
@@ -976,8 +991,12 @@ namespace tunnel
 			if (hop)
 			{
 				const auto profile = hop->GetProfileIfExists ();
-				if ((profile && profile->IsBad ())
-					|| (first && i2p::transport::transports.IsTooManyConnectionsFromSubnet (hop))) continue;
+				if (!ProfileAllowsHop (profile)) continue;
+				if (first && i2p::transport::transports.IsTooManyConnectionsFromSubnet (hop))
+				{
+					Decisions::Record (Decisions::Transport::Subnet);
+					continue;
+				}
 				if (!compare || !tryClient) return hop;
 				const auto candidate = profile ? profile->Performance (now) : i2p::data::TunnelPerformance::Tier::Unknown;
 				// Compare at most two random candidates. Ties
@@ -1030,11 +1049,19 @@ namespace tunnel
 				= i2p::transport::transports.GetRandomPeer (m_IsHighBandwidth && !i2p::context.IsLimitedConnectivity (),
 					inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering, clientTunnel);
 			const auto profile = r ? r->GetProfileIfExists () : nullptr;
-			if (r && r->IsECIES () && i2p::data::netdb.GetRouterUsePolicy ().CanSelect (*r)
-				&& !i2p::data::IsOperatorBlockedRouter (r->GetIdentHash ())
-				&& !i2p::data::IsRuntimeRouterBanned (r->GetIdentHash ())
-				&& (!profile || !profile->IsBad ())
-				&& (numHops > 1 || (r->IsV4 () && (!inbound || r->IsPublished (true)))) && diversity.Admit (r))
+			auto eligible = [&]
+			{
+				if (!r) return false;
+				if (!r->IsECIES ()) return RejectHop (TunnelExclusion::Identity);
+				if (!i2p::data::netdb.GetRouterUsePolicy ().CanSelect (*r)) return RejectHop (TunnelExclusion::Policy);
+				if (i2p::data::IsOperatorBlockedRouter (r->GetIdentHash ())) return RejectHop (TunnelExclusion::Blocked);
+				if (i2p::data::IsRuntimeRouterBanned (r->GetIdentHash ())) return RejectHop (TunnelExclusion::Banned);
+				if (!ProfileAllowsHop (profile)) return false;
+				if (numHops <= 1 && (!r->IsV4 () || (inbound && !r->IsPublished (true))))
+					return RejectHop (TunnelExclusion::Incompatible);
+				return diversity.Admit (r);
+			};
+			if (eligible ())
 			{
 				prevHop = r;
 				path.Add (r);

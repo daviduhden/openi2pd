@@ -1903,20 +1903,23 @@ namespace transport
 		return GetRandomPeer (
 			[isHighBandwidth, this] (std::shared_ptr<const Peer> peer) -> bool
 			{
-				// check if connected and high bandwidth if required
-				if (!peer->IsConnected () || !peer->isEligible || (isHighBandwidth && !peer->isHighBandwidth))
-					return false;
+				using Reason = SelectionDecisions::Transport;
+				auto reject = [] (Reason reason) { SelectionDecisions::Record (reason); return false; };
+				if (!peer->IsConnected ()) return reject (Reason::Disconnected);
+				if (!peer->isEligible) return reject (Reason::Ineligible);
+				if (isHighBandwidth && !peer->isHighBandwidth) return reject (Reason::Bandwidth);
 				auto session = peer->sessions.front ();
-				// check if session not overloaded, slow or bandwidth exceeded
-				if (session->GetSendQueueSize () > PEER_ROUTER_INFO_OVERLOAD_QUEUE_SIZE || session->IsSlow ()
-					|| session->IsBandwidthExceeded (peer->isHighBandwidth))
-					return false;
+				if (session->GetSendQueueSize () > PEER_ROUTER_INFO_OVERLOAD_QUEUE_SIZE) return reject (Reason::Queue);
+				if (session->IsSlow ()) return reject (Reason::Slow);
+				if (session->IsBandwidthExceeded (peer->isHighBandwidth)) return reject (Reason::Quota);
 				if (IsCheckReserved ())
 				{
 					// check if max num connections from subnet is not exceeded
 					std::lock_guard<std::mutex> l (m_ConnectedNetworksMutex);
-					if (m_ConnectedNetworks.Count (session) > MAX_NUM_CONNECTIONS_FROM_SUBNET_FOR_PEER) return false;
+					if (m_ConnectedNetworks.Count (session) > MAX_NUM_CONNECTIONS_FROM_SUBNET_FOR_PEER)
+						return reject (Reason::Subnet);
 				}
+				SelectionDecisions::Record (Reason::Accepted);
 				return true;
 			},
 			limited ? nullptr : peerOrdering, client && !limited);

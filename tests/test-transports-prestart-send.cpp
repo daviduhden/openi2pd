@@ -35,6 +35,7 @@
 #include "Transports.h"
 #include "NetDb.hpp"
 #include "RouterContext.h"
+#include "Profiling.h"
 
 namespace i2p::util
 {
@@ -83,6 +84,9 @@ struct PeerLookupTestAccess
 			auto first = std::make_shared<Peer> (nullptr, 1);
 			auto second = std::make_shared<Peer> (nullptr, 2);
 			manager.m_Peers[ident] = first;
+			const auto disconnected = data::SelectionDecisions::Read ()[2][0];
+			assert (!manager.GetRandomPeer (false));
+			assert (data::SelectionDecisions::Read ()[2][0] > disconnected);
 			auto replaced = manager.MakeLookupCompletion (ident, first);
 			replaced (nullptr);
 			manager.m_Peers[ident] = second;

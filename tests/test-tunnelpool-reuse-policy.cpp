@@ -195,13 +195,22 @@ void TestAdmissionPredicate ()
 	assert (router->GetCompatibleTransports (false) != 0);
 	// An unknown local router (no identity in the test context) skips the
 	// peer-to-peer reachability checks instead of guessing them.
+	const auto before = SelectionDecisions::Read ();
+	assert (!InspectProfile (router->GetIdentHash ()).resident);
+	assert (SelectionDecisions::Read () == before);
 	assert (IsRouterUsableForTunnel (*router, nullptr, TunnelPeerRole::Middle, true, false));
 	assert (IsRouterUsableForTunnel (*router, nullptr, TunnelPeerRole::Endpoint, false, false));
 	assert (IsRouterUsableForTunnel (*router, nullptr, TunnelPeerRole::Gateway, true, false));
+	const auto admitted = SelectionDecisions::Read ();
+	assert (admitted[0][0] == before[0][0] + 3);
 
 	// Runtime bans apply to a reused identity that arrived before the ban.
 	assert (AddRuntimeRouterBan (router->GetIdentHash ()));
 	assert (!IsRouterUsableForTunnel (*router, nullptr, TunnelPeerRole::Middle, true, false));
+	const auto banned = SelectionDecisions::Read ();
+	assert (banned[1][2] == admitted[1][2] + 1 && banned[0] == admitted[0]);
+	assert (!InspectProfile (router->GetIdentHash ()).resident);
+	assert (SelectionDecisions::Read () == banned);
 	assert (RemoveRuntimeRouterBan (router->GetIdentHash ()));
 	assert (IsRouterUsableForTunnel (*router, nullptr, TunnelPeerRole::Middle, true, false));
 
@@ -223,6 +232,11 @@ void TestAdmissionPredicate ()
 	auto elgamal = MakeRouter (elgamalKeys);
 	assert (!elgamal->IsECIES ());
 	assert (!IsRouterUsableForTunnel (*elgamal, nullptr, TunnelPeerRole::Middle, true, false));
+	assert (SelectionDecisions::Read ()[1][0] == banned[1][0] + 1);
+	RouterProfile duplicate;
+	duplicate.Duplicated ();
+	assert (duplicate.IsBad ());
+	assert (SelectionDecisions::Read ()[0][2] == banned[0][2] + 1);
 
 	// A peer that is not IPv4 cannot be an endpoint.
 	auto dualKeys = MakeEciesKeys ();

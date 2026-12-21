@@ -24,6 +24,7 @@
 #include "Tunnel.h"
 #include "TunnelPool.h"
 #include "ProgressMonitor.h"
+#include "Profiling.h"
 #include "MemoryPressure.h"
 #include "HybridStatus.h"
 #include "DiversitySample.h"
@@ -232,6 +233,12 @@ namespace i2p::util
 					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
 			}
 			sink ("queue.stalled", std::to_string (stalled));
+			const auto decisions = i2p::data::SelectionDecisions::Read ();
+			for (size_t i = 0; i < decisions.size (); ++i)
+			{
+				const auto & d = decisions[i];
+				sink ("selection." + std::to_string (i), Row (d[0], d[1], d[2], d[3], d[4], d[5], d[6], d[7]));
+			}
 			auto latency = [] (const OperationLatency::Snapshot & value)
 			{
 				return Row (value.wait.count, value.wait.p50, value.wait.p95,

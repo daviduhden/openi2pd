@@ -16,6 +16,8 @@
 #define PROFILING_H__
 
 #include <cstdint>
+#include <array>
+#include <atomic>
 #include <memory>
 #include <future>
 #include <functional>
@@ -28,6 +30,38 @@ namespace i2p
 {
 namespace data
 {
+	/// Process-wide counters at actual selection predicates.
+	/// A candidate can be considered repeatedly by different
+	/// stages. Rows do not represent unique routers or paths.
+	class SelectionDecisions
+	{
+	public:
+		enum class Profile { Missing, Unreachable, Duplicate, Declined, Unproven, Ratio, Timeout, Accepted };
+		enum class Tunnel { Identity, Blocked, Banned, Policy, Version, Congestion, Incompatible, Diversity };
+		enum class Transport { Disconnected, Ineligible, Bandwidth, Queue, Slow, Quota, Subnet, Accepted };
+		using Rows = std::array<std::array<uint64_t, 8>, 3>;
+
+		static void Record (Profile reason) noexcept { Add (0, static_cast<size_t> (reason)); }
+		static void Record (Tunnel reason) noexcept { Add (1, static_cast<size_t> (reason)); }
+		static void Record (Transport reason) noexcept { Add (2, static_cast<size_t> (reason)); }
+		/// Independent samples without profile lookup or mutation.
+		static Rows Read () noexcept
+		{
+			Rows rows {};
+			for (size_t i = 0; i < rows.size (); ++i)
+				for (size_t j = 0; j < rows[i].size (); ++j)
+					rows[i][j] = s_Rows[i][j].load (std::memory_order_relaxed);
+			return rows;
+		}
+
+	private:
+		static void Add (size_t row, size_t index) noexcept
+		{
+			if (index < s_Rows[row].size ()) s_Rows[row][index].fetch_add (1, std::memory_order_relaxed);
+		}
+		inline static std::array<std::array<std::atomic<uint64_t>, 8>, 3> s_Rows {};
+	};
+
 	// sections
 	const char PEER_PROFILE_SECTION_PARTICIPATION[] = "participation";
 	const char PEER_PROFILE_SECTION_USAGE[] = "usage";

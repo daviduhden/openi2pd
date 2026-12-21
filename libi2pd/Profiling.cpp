@@ -451,12 +451,15 @@ namespace data
 		const auto successRate = i2p::tunnel::tunnels.GetPreciseTunnelCreationSuccessRate ();
 		std::lock_guard lock (m_Mutex);
 		const auto ts = i2p::util::GetSecondsSinceEpoch ();
-		if (IsUnreachableLocked (ts) || m_IsDuplicated) return true;
-		if (IsDeclinedRecentlyLocked (ts)) return true;
+		using Reason = SelectionDecisions::Profile;
+		auto reject = [] (Reason reason) { SelectionDecisions::Record (reason); return true; };
+		if (IsUnreachableLocked (ts)) return reject (Reason::Unreachable);
+		if (m_IsDuplicated) return reject (Reason::Duplicate);
+		if (IsDeclinedRecentlyLocked (ts)) return reject (Reason::Declined);
 		bool checkIsKnown = successRate < (randomValues[0] % 100);
 		if (checkIsKnown)
 		{
-			if (!m_NumTunnelsAgreed && !m_NumTunnelsDeclined) return true;
+			if (!m_NumTunnelsAgreed && !m_NumTunnelsDeclined) return reject (Reason::Unproven);
 		}
 		bool isBad = false;
 		auto total = m_NumTunnelsAgreed + m_NumTunnelsDeclined;
@@ -468,6 +471,7 @@ namespace data
 			m_NumTimesRejected++;
 		else
 			m_NumTimesTaken++;
+		SelectionDecisions::Record (isBad ? (total ? Reason::Ratio : Reason::Timeout) : Reason::Accepted);
 		return isBad;
 	}
 
