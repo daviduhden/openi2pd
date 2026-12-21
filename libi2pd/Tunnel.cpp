@@ -71,11 +71,11 @@ namespace tunnel
 
 	void Tunnel::Build (uint32_t replyMsgID, std::shared_ptr<OutboundTunnel> outboundTunnel)
 	{
-		BuildForReplyPool (replyMsgID, outboundTunnel, GetTunnelPool ());
+		BuildForReplyPool (replyMsgID, outboundTunnel, GetTunnelPool (), i2p::garlic::WrapECIESX25519MessageForRouter);
 	}
 
 	void Tunnel::BuildForReplyPool (uint32_t replyMsgID, const std::shared_ptr<OutboundTunnel> & outboundTunnel,
-		const std::shared_ptr<TunnelPool> & replyPool)
+		const std::shared_ptr<TunnelPool> & replyPool, RouterEnvelope wrap)
 	{
 		const int numHops = m_Config ? m_Config->GetNumHops () : 0;
 		const auto plan = PlanTunnelBuildRecords (numHops, m_Config && numHops > 0 && m_Config->IsInbound ());
@@ -87,20 +87,21 @@ namespace tunnel
 			SetState (eTunnelStateBuildFailed);
 			return; // no message is composed and nothing is sent
 		}
-		bool completed = false;
+		bool completed = false, phony = plan.insertPhonyRecord;
 		auto abortBuild = i2p::modern::ScopeExit (
 			[&]
 			{
 				if (completed) return;
 				// Provider exceptions must not retain a phony hop or leave the
 				// pending tunnel looking like an outstanding usable build.
-				if (plan.insertPhonyRecord) m_Config->DeletePhonyHop ();
-				m_NumBuildRecords.store (0, std::memory_order_relaxed);
-				SetState (eTunnelStateBuildFailed);
+				if (phony) m_Config->DeletePhonyHop ();
+				if (ClaimPendingBuild (eTunnelStateBuildFailed))
+					m_NumBuildRecords.store (0, std::memory_order_relaxed);
 			});
 		if (plan.insertPhonyRecord) m_Config->CreatePhonyHop ();
 		const int numRecords = plan.numRecords;
 		auto msg = numRecords <= STANDARD_NUM_RECORDS ? NewI2NPShortMessage () : NewI2NPMessage ();
+		if (!msg) return;
 		*msg->GetPayload () = static_cast<uint8_t> (numRecords);
 		msg->len += numRecords * SHORT_TUNNEL_BUILD_RECORD_SIZE + 1;
 		// shuffle records
@@ -124,9 +125,6 @@ namespace tunnel
 				// authority, but a corrupted hop chain must never index the
 				// record map out of range.
 				LogPrint (eLogError, "Tunnel: Hop ", i, " exceeds the ", numRecords, " build records");
-				if (plan.insertPhonyRecord) m_Config->DeletePhonyHop ();
-				m_NumBuildRecords.store (0, std::memory_order_relaxed);
-				SetState (eTunnelStateBuildFailed);
 				return;
 			}
 			hop->recordIndex = recordIndicies[i];
@@ -137,9 +135,6 @@ namespace tunnel
 				// be replaced by random bytes and sent to the next hop.
 				LogPrint (eLogWarning, "Tunnel: Cannot create build request record ", hop->recordIndex);
 				memset (records, 0, numRecords * SHORT_TUNNEL_BUILD_RECORD_SIZE);
-				if (plan.insertPhonyRecord) m_Config->DeletePhonyHop ();
-				m_NumBuildRecords.store (0, std::memory_order_relaxed);
-				SetState (eTunnelStateBuildFailed);
 				return; // no message is sent
 			}
 			hop = hop->next;
@@ -172,29 +167,33 @@ namespace tunnel
 			hop = hop->prev;
 		}
 		// delete phony hop after encryption
-		if (plan.insertPhonyRecord) m_Config->DeletePhonyHop ();
-
-		// The reply must carry exactly the records this request advertised.
-		m_NumBuildRecords.store (numRecords, std::memory_order_relaxed);
+		if (phony)
+		{
+			m_Config->DeletePhonyHop ();
+			phony = false;
+		}
 
 		msg->FillI2NPMessageHeader (eI2NPShortTunnelBuild);
 		auto s = shared_from_this ();
 		msg->onDrop = [s] ()
 		{
-			LogPrint (eLogInfo, "I2NP: Tunnel ", s->GetTunnelID (), " request was not sent");
-			s->SetState (i2p::tunnel::eTunnelStateBuildFailed);
+			if (s->ClaimPendingBuild (eTunnelStateBuildFailed))
+				LogPrint (eLogInfo, "I2NP: Tunnel ", s->GetTunnelID (), " request was not sent");
 		};
 
 		// send message
 		if (outboundTunnel)
 		{
 			auto ident = m_Config->GetFirstHop () ? m_Config->GetFirstHop ()->ident : nullptr;
-			if (ident
-				&& ident->GetIdentHash () != outboundTunnel->GetEndpointIdentHash ()) // don't encrypt if IBGW = OBEP
+			if (!ident) return;
+			if (ident->GetIdentHash () != outboundTunnel->GetEndpointIdentHash ())
 			{
-				auto msg1 = i2p::garlic::WrapECIESX25519MessageForRouter (msg, ident->GetEncryptionPublicKey ());
-				if (msg1) msg = msg1;
+				// A different endpoint may see only the garlic envelope.
+				// A failed wrapper cannot authorize the original STBM.
+				msg = wrap (std::move (msg), ident->GetEncryptionPublicKey ());
+				if (!msg) return;
 			}
+			m_NumBuildRecords.store (numRecords, std::memory_order_release);
 			outboundTunnel->SendTunnelDataMsgTo (GetNextIdentHash (), 0, msg);
 		}
 		else
@@ -210,6 +209,7 @@ namespace tunnel
 				else
 					i2p::context.SubmitECIESx25519Key (key, tag);
 			}
+			m_NumBuildRecords.store (numRecords, std::memory_order_release);
 			i2p::transport::transports.SendMessage (GetNextIdentHash (), msg);
 		}
 		completed = true;
@@ -680,12 +680,10 @@ namespace tunnel
 		uint32_t replyMsgID, const std::map<uint32_t, std::shared_ptr<TTunnel>> & pendingTunnels)
 	{
 		auto it = pendingTunnels.find (replyMsgID);
-		if (it != pendingTunnels.end () && it->second->GetState () == eTunnelStatePending
-			&& std::chrono::steady_clock::now () < it->second->m_BuildDeadline)
-		{
-			it->second->SetState (eTunnelStateBuildReplyReceived);
+		if (it != pendingTunnels.end () && std::chrono::steady_clock::now () < it->second->m_BuildDeadline
+			&& it->second->m_NumBuildRecords.load (std::memory_order_acquire) > 0
+			&& it->second->ClaimPendingBuild (eTunnelStateBuildReplyReceived))
 			return it->second;
-		}
 		return nullptr;
 	}
 
@@ -1431,7 +1429,7 @@ namespace tunnel
 		if (!AddPendingTunnel (replyMsgID, newTunnel)) return nullptr;
 		try
 		{
-			newTunnel->BuildForReplyPool (replyMsgID, outboundTunnel, pool);
+			newTunnel->BuildForReplyPool (replyMsgID, outboundTunnel, pool, i2p::garlic::WrapECIESX25519MessageForRouter);
 		}
 		catch (...)
 		{

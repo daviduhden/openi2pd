@@ -26,6 +26,24 @@
 #include "Tunnel.h"
 #include "TunnelConfig.h"
 
+namespace i2p::tunnel
+{
+struct TunnelBuildEnvelopeTestAccess
+{
+	static void RefuseEnvelope (Tunnel & tunnel, const std::shared_ptr<OutboundTunnel> & carrier)
+	{
+		tunnel.BuildForReplyPool (42, carrier, nullptr,
+			[] (std::shared_ptr<I2NPMessage> message, const uint8_t * key) -> std::shared_ptr<I2NPMessage>
+			{
+				assert (key && message && message->GetTypeID () == eI2NPShortTunnelBuild);
+				return nullptr;
+			});
+	}
+
+	static bool ClaimReply (Tunnel & tunnel) { return tunnel.ClaimPendingBuild (eTunnelStateBuildReplyReceived); }
+};
+}
+
 namespace
 {
 using i2p::SHORT_TUNNEL_BUILD_RECORD_SIZE;
@@ -93,6 +111,57 @@ void TestOversizedBuildFailsClosed ()
 	assert (tunnel->GetState () == eTunnelStateBuildFailed);
 	assert (tunnel->GetNumBuildRecords () == 0);
 	assert (!tunnel->IsEstablished ());
+}
+
+struct RecordingCarrier final : OutboundTunnel
+{
+	using OutboundTunnel::OutboundTunnel;
+	std::shared_ptr<i2p::I2NPMessage> sent;
+
+	void SendTunnelDataMsgs (const std::vector<TunnelMessageBlock> & blocks) override
+	{
+		assert (blocks.size () == 1 && blocks.front ().data && !sent);
+		sent = blocks.front ().data;
+	}
+};
+
+void TestBuildEnvelopeAndDrop ()
+{
+	// A full record table needs no phony local identity. Exercise
+	// the inbound build without starting the router or transports.
+	const auto peers = MakePeers (MAX_NUM_RECORDS);
+	auto makeBuild = [&] { return std::make_shared<InboundTunnel> (std::make_shared<TunnelConfig> (peers)); };
+	auto makeCarrier = [] (const auto & endpoint)
+	{
+		std::vector<std::shared_ptr<const IdentityEx>> route { endpoint };
+		return std::make_shared<RecordingCarrier> (std::make_shared<TunnelConfig> (route, 1, IdentHash {}));
+	};
+	auto other = makeCarrier (MakePeer ());
+	auto rejected = makeBuild ();
+	TunnelBuildEnvelopeTestAccess::RefuseEnvelope (*rejected, other);
+	assert (!other->sent && rejected->GetState () == eTunnelStateBuildFailed && !rejected->GetNumBuildRecords ());
+	assert (!TunnelBuildEnvelopeTestAccess::ClaimReply (*rejected));
+
+	auto wrapped = makeBuild ();
+	wrapped->Build (43, other);
+	assert (other->sent && other->sent->GetTypeID () == i2p::eI2NPGarlic && other->sent->onDrop);
+	assert (wrapped->GetNumBuildRecords () == MAX_NUM_RECORDS);
+	assert (TunnelBuildEnvelopeTestAccess::ClaimReply (*wrapped));
+	assert (!TunnelBuildEnvelopeTestAccess::ClaimReply (*wrapped));
+	auto late = other->sent->onDrop;
+	other->sent->Drop ();
+	assert (wrapped->GetState () == eTunnelStateBuildReplyReceived);
+	wrapped->SetState (eTunnelStateEstablished);
+	late ();
+	assert (wrapped->GetState () == eTunnelStateEstablished);
+
+	auto same = makeCarrier (peers.front ());
+	auto direct = makeBuild ();
+	TunnelBuildEnvelopeTestAccess::RefuseEnvelope (*direct, same);
+	assert (same->sent && same->sent->GetTypeID () == i2p::eI2NPShortTunnelBuild);
+	same->sent->Drop ();
+	assert (direct->GetState () == eTunnelStateBuildFailed);
+	assert (!TunnelBuildEnvelopeTestAccess::ClaimReply (*direct));
 }
 
 void TestValidBuildStoresRecordCount ()
@@ -178,6 +247,7 @@ int main ()
 	i2p::transport::transports.SetOnline (false);
 	TestRecordPlan ();
 	TestOversizedBuildFailsClosed ();
+	TestBuildEnvelopeAndDrop ();
 	TestValidBuildStoresRecordCount ();
 	TestRecordWriterBounds ();
 	TestTooManyRecordsRejected ();

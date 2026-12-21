@@ -218,8 +218,17 @@ namespace tunnel
 
 	private:
 		friend class Tunnels;
+		friend struct TunnelBuildEnvelopeTestAccess;
+		using RouterEnvelope = std::shared_ptr<I2NPMessage> (*) (std::shared_ptr<I2NPMessage>, const uint8_t *);
+		// Delivery failure and reply processing compete for one build.
+		// A late drop cannot demote a claimed or established tunnel.
+		bool ClaimPendingBuild (TunnelState state) noexcept
+		{
+			auto expected = eTunnelStatePending;
+			return m_State.compare_exchange_strong (expected, state);
+		}
 		void BuildForReplyPool (uint32_t replyMsgID, const std::shared_ptr<OutboundTunnel> & outboundTunnel,
-			const std::shared_ptr<TunnelPool> & replyPool);
+			const std::shared_ptr<TunnelPool> & replyPool, RouterEnvelope wrap);
 		// Fixed when the tunnel is first constructed. Only
 		// nonlocal builds enter the pending registry.
 		const std::chrono::steady_clock::time_point m_BuildDeadline

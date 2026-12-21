@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+
+- For inbound short tunnel builds, require a garlic envelope whenever
+  the carrier endpoint differs from the intended gateway. Exercise
+  wrapper refusal and the same-endpoint exception independently.
+  Publish the reply record count only at handoff. Reply admission and
+  a delayed drop compete for the same pending state. Test both orders
+  with the real outbound callback in `test-tunnel-build-records`.
+
 - `RouterMemoryPressure()` in the core owns a run-scoped emergency
   latch. Reset it before workers start. Only the monitor samples queue
   occupancy and applies recovery hysteresis. Unknown samples never
