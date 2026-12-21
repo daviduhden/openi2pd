@@ -91,6 +91,7 @@ public final class AddressBookFragment extends Fragment {
         status.setAccessibilityLiveRegion(View.ACCESSIBILITY_LIVE_REGION_POLITE);
         content.addView(status);
         button(content, R.string.address_book_refresh, ignored -> refresh());
+        button(content, R.string.book_search, ignored -> searchDialog());
         button(content, R.string.address_book_add, ignored -> addDialog());
         button(content, R.string.address_book_block, ignored -> blockDialog());
         button(content, R.string.address_book_blocked_list, ignored -> blockedDialog());
@@ -254,7 +255,7 @@ public final class AddressBookFragment extends Fragment {
      * <p>The name and destination are trimmed and checked against the
      * native bounds before any request is queued; an invalid pair is
      * reported locally and never reaches the daemon. {@code replace} is
-     * the explicit operator overwrite: a plain add never re-points an
+     * a request to review an overwrite. A plain add never re-points an
      * existing name, and an {@code Exists} outcome is answered with a
      * separate confirmation rather than a silent second write. Outcome
      * tokens are matched against {@link RuntimeAdminPolicy}; nothing is
@@ -273,20 +274,19 @@ public final class AddressBookFragment extends Fragment {
         busy = true;
         status.setText(R.string.address_book_saving);
         int expected = generation;
-        model.addAddressChecked(cleanName, cleanDestination, replace, outcome -> {
+        model.addAddressChecked(cleanName, cleanDestination, false, outcome -> {
             if (expected != generation || status == null || !isAdded())
                 return;
             busy = false;
             if (RuntimeAdminPolicy.isOk(outcome)) {
-                status.setText(
-                        replace ? R.string.address_book_replaced : R.string.address_book_added);
+                status.setText(R.string.address_book_added);
                 refresh();
             } else if (RuntimeAdminPolicy.isExists(outcome)) {
                 // The daemon reports the existing name instead of
                 // silently overwriting it; offer the explicit
                 // replacement.
                 status.setText(R.string.address_book_exists);
-                confirmReplace(cleanName, cleanDestination);
+                if (replace) confirmReplace(cleanName, cleanDestination);
             } else if ("invalid".equals(outcome)) {
                 status.setText(R.string.address_book_invalid);
             } else {
@@ -296,17 +296,88 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void confirmReplace(String name, String destination) {
+        int owner = generation;
+        busy = true;
+        model.addressReview("ADDRESS-FIND a " + name + " 0 *", raw -> {
+            if (owner != generation || status == null || !isAdded()) return;
+            busy = false;
+            String[] lines = raw == null ? new String[0] : raw.split("\n");
+            if (lines.length < 3 || !lines[0].matches("revision=[1-9][0-9]{0,19}")
+                    || !lines[2].regionMatches(true, 0, "entry=" + name + "|", 0, 7 + name.length())) {
+                status.setText(R.string.address_book_failed);
+                return;
+            }
+            confirmRevision(name, destination, lines[0].substring(9), lines[2].substring(6));
+        });
+    }
+
+    private void confirmRevision(String name, String destination, String revision, String current) {
         var dialogToken = dialogs.token();
         if (!maySubmitDialog(dialogToken))
             return;
         showDialog(dialogToken,
                 new MaterialAlertDialogBuilder(requireContext())
-                        .setMessage(getString(R.string.address_book_replace_confirm, name))
+                        .setMessage(getString(R.string.address_book_replace_confirm, name) + "\n" + current)
                         .setNegativeButton(R.string.action_cancel, null)
                         .setPositiveButton(R.string.address_book_replace_hint, (dialog, which) -> {
                             if (maySubmitDialog(dialogToken))
-                                submitAdd(name, destination, true);
+                                submitDecision(dialogToken, "ADMIN ADDRESS-CAS " + revision + " " + name + " " + destination);
                         }));
+    }
+
+    private void searchDialog() {
+        if (busy) return;
+        var token = dialogs.token();
+        var box = new TextInputLayout(requireContext());
+        box.setHint(R.string.book_query);
+        var input = new com.google.android.material.textfield.TextInputEditText(box.getContext());
+        input.setSaveEnabled(false);
+        input.setText("a *");
+        box.addView(input);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.book_search).setView(box)
+                .setPositiveButton(R.string.book_search, (d, w) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String query = String.valueOf(input.getText());
+                    if (query.matches("[afu] ([A-Za-z0-9_.-]{1,255}|[*])")) search(query, "0 *");
+                    else status.setText(R.string.address_book_invalid);
+                }).setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void search(String query, String cursor) {
+        int owner = generation;
+        busy = true;
+        model.addressReview("ADDRESS-FIND " + query + " " + cursor, raw -> {
+            if (generation != owner || status == null || !isAdded()) return;
+            busy = false;
+            String[] lines = raw == null ? new String[0] : raw.split("\n");
+            if (lines.length < 2 || lines.length > 12 || !lines[0].matches("revision=[1-9][0-9]{0,19}")
+                    || !lines[1].matches("next=[A-Za-z0-9_.-]{0,255}")) {
+                status.setText(R.string.address_book_failed);
+                return;
+            }
+            var token = dialogs.token();
+            var results = new MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.book_query)
+                    .setNegativeButton(R.string.action_cancel, null);
+            if (lines.length == 2) results.setMessage(R.string.book_no_choices);
+            else {
+                String[] labels = new String[lines.length - 2];
+                for (int i = 0; i < labels.length; ++i) {
+                    if (!lines[i + 2].startsWith("entry=")) return;
+                    labels[i] = lines[i + 2].substring(6);
+                }
+                results.setItems(labels, (d, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    int end = labels[which].indexOf('|');
+                    if (end > 0) review(labels[which].substring(0, end));
+                });
+            }
+            if (lines[1].length() > 5)
+                results.setPositiveButton(R.string.book_more, (d, w) -> {
+                    if (maySubmitDialog(token)) search(query, lines[0].substring(9) + " " + lines[1].substring(5));
+                });
+            showDialog(token, results);
+        });
     }
 
     private void addSubscriptionDialog() {

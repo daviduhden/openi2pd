@@ -77,11 +77,13 @@ enum RouterControlOp {
 
     /** Mirror only the UI vocabulary. JNI validates field semantics. */
     private static boolean review(String line) {
-        return line.length() <= 512 && switch (line) {
+        return line.length() <= 1024 && switch (line) {
             case "ADDRESS-PENDING", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
                     "NETWORK-POLICY", "TRUST", "LOG-WINDOWS" -> true;
             default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
                     || line.matches("ADMIN LOG-WINDOW [0-4] [3-5] (0|300)")
+                    || line.matches("ADDRESS-FIND [afu] ([A-Za-z0-9_.-]{1,255}|[*]) [0-9]{1,20} ([A-Za-z0-9_.-]{1,255}|[*])")
+                    || line.matches("ADMIN ADDRESS-CAS [1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=\\-]{516,616}")
                     || line.matches("ADDRESS-CHOICES [A-Za-z0-9_.-]{1,255}")
                     || line.matches("ADMIN ADDRESS-(APPROVE|REJECT) [0-9a-f]{32}")
                     || line.matches("ADMIN ADDRESS-(SELECT|DROP) [A-Za-z0-9_.-]{1,255}"

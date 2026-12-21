@@ -10,6 +10,9 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="book_search">Поиск имён</string>
+    <string name="book_query">a все, f подписка, u неизвестно + префикс</string>
+    <string name="book_more">Следующая страница</string>
     <string name="log_window">Временная диагностика</string>
     <string name="log_window_detail">Только фиксированные события. Уровень / осталось секунд</string>
     <string name="log_window_reset">Вернуть общий уровень</string>

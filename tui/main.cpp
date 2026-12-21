@@ -188,6 +188,8 @@ enum class PromptKind
 	AddressReview,
 	AddressChoices,
 	AddressAdd,
+	BookPrefix,
+	BookNext,
 	AddressReplace,
 	AddressRemove,
 	AddressBlock,
@@ -1881,6 +1883,8 @@ private:
 	// by the confirmation prompt so the destination never has to be
 	// retyped.
 	std::string m_PendingAddressName;
+	std::string m_BookSearch, m_BookNext;
+	uint64_t m_ReplaceRevision = 0;
 	std::string m_PendingAddressDestination;
 	std::string m_PendingServiceTicket;
 	std::array<std::string, 10> m_Profile {};
@@ -3240,6 +3244,14 @@ void App::PromptReview ()
 void App::AskAddressReplace (std::string name, std::string destination)
 {
 	if (name.empty () || destination.empty ()) return;
+	std::string page;
+	if (!Request ("ADDRESS-FIND a " + name + " 0 *", page)) return;
+	m_ReplaceRevision = ToU64 (MapValue (ParseFieldMap (page), "revision"));
+	if (!m_ReplaceRevision)
+	{
+		SetStatus ("Search expired", true);
+		return;
+	}
 	m_PendingAddressName = std::move (name);
 	m_PendingAddressDestination = std::move (destination);
 	BeginPrompt (PromptKind::AddressReplace,
@@ -3931,6 +3943,45 @@ void App::CommitPrompt ()
 		m_ReviewPreview.clear ();
 		return;
 	}
+	if (kind == PromptKind::BookPrefix || kind == PromptKind::BookNext)
+	{
+		if (kind == PromptKind::BookPrefix)
+		{
+			if (input.find_first_of ("\r\n\t") != input.npos || std::count (input.begin (), input.end (), ' ') != 1)
+			{
+				SetStatus ("Search expired", true);
+				return;
+			}
+			m_BookSearch = "ADDRESS-FIND " + input + " ";
+			m_BookNext = "0 *";
+		}
+		else if (!input.empty () || m_BookNext.empty ())
+		{
+			m_ReviewPreview.clear ();
+			m_BookSearch.clear ();
+			m_BookNext.clear ();
+			return;
+		}
+		std::string page;
+		if (!Request (m_BookSearch + m_BookNext, page)) return;
+		const auto fields = ParseFieldMap (page);
+		const auto revision = MapValue (fields, "revision");
+		const auto after = MapValue (fields, "next");
+		if (!ToU64 (revision))
+		{
+			SetStatus ("Search expired", true);
+			return;
+		}
+		m_BookNext = after.empty () ? "" : revision + " " + after;
+		m_ReviewPreview.clear ();
+		for (auto line : Split (page, '\n'))
+			if (line.starts_with ("entry="))
+				m_ReviewPreview += SanitizeText (i2p::tui::UnescapeValue (line.substr (6))) + "  ";
+		if (m_ReviewPreview.empty ()) m_ReviewPreview = i2p::i18n::tr ("No matches on this page");
+		BeginPrompt (PromptKind::BookNext, m_BookNext.empty () ? i2p::i18n::tr ("Enter to close")
+			: i2p::i18n::tr ("Enter for next page"));
+		return;
+	}
 	if (kind == PromptKind::AddressAdd)
 	{
 		auto value = Trim (input);
@@ -3987,7 +4038,8 @@ void App::CommitPrompt ()
 			SetStatus (std::string (i2p::i18n::tr ("no address replacement pending")), true);
 			return;
 		}
-		const std::string command = "ADMIN ADDRESS-REPLACE " + m_PendingAddressName + " " + m_PendingAddressDestination;
+		const std::string command = "ADMIN ADDRESS-CAS " + std::to_string (m_ReplaceRevision)
+			+ " " + m_PendingAddressName + " " + m_PendingAddressDestination;
 		if (SendAdminCommand (command)) SetStatus (std::string (i2p::i18n::tr ("address replaced")), false);
 		return;
 	}
@@ -4559,6 +4611,8 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	m_BookSearch.clear ();
+	m_BookNext.clear ();
 	m_Prompt = PromptKind::None;
 	m_PendingTunnelName.clear ();
 	m_Reviews.clear ();
@@ -4839,7 +4893,7 @@ void App::DrawFooter (int height, int width)
 		line += i2p::i18n::tr (
 			" | / filter c clear l level L daemon level O reopen log | q quit, Tab/0-9 switch, ? help");
 	else if (m_Tab == Tab::Destinations)
-		line += std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
+		line += std::string (i2p::i18n::tr (" | / search")) + std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
 			" | a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help"));
 	else
 		line += i2p::i18n::tr (" | q quit, Tab/0-9 switch, r refresh, ? help");
@@ -5444,7 +5498,7 @@ void App::DrawConfig (int top, int height, int width)
 
 void App::DrawDestinations (int top, int height, int width)
 {
-	if (m_Prompt == PromptKind::AddressReview)
+	if (m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext)
 	{
 		const auto lines = WrapUtf8 (m_ReviewPreview, width);
 		if (static_cast<int> (lines.size ()) > height) PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
@@ -7037,6 +7091,11 @@ void App::HandleKey (int key)
 		return;
 	}
 
+	if (m_Tab == Tab::Destinations && key == '/')
+	{
+		BeginPrompt (PromptKind::BookPrefix, "a all, f feed, u unknown + prefix: ", "a *");
+		return;
+	}
 	if (m_Tab == Tab::Destinations && (key == 'p' || key == 'j'))
 	{
 		if (key == 'p') ReviewAddresses ({ });

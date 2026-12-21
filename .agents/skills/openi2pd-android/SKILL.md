@@ -867,3 +867,8 @@ For the startup policy, preserve the revision through review and
 compare both values and the incremented pending revision on readback.
 A queued admin result alone cannot confirm a durable replacement.
 Keep line speed inputs distinct from existing transport ceilings.
+
+Android address replacement first requests an add without overwrite.
+After an existing-name reply, fetch and display the current name and
+public label and submit the revision with ADDRESS-CAS. The JNI review
+allowlist must refuse unversioned replacement.

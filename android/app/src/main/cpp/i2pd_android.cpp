@@ -1665,15 +1665,19 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 {
 	return JniStringCall (env, [&] () -> jstring
 	{
-		if (!JavaStringWithin (env, input, 512)) return NewStringChecked (env, "");
+		if (!JavaStringWithin (env, input, 1024)) return NewStringChecked (env, "");
 		ScopedUtfChars request (env, input);
-		if (!request || request.view ().size () > 512) return NewStringChecked (env, "");
+		if (!request || request.view ().size () > 1024) return NewStringChecked (env, "");
 		const auto line = std::string ("I2PDTUI/1 ").append (request.view ());
 		auto parsed = i2p::tui::ParseRequest (line);
 		if (!parsed) return NewStringChecked (env, "");
 		using Type = i2p::tui::RequestType;
 		switch (parsed->type)
 		{
+		case Type::AdminAddressReplace:
+			if (!parsed->pageRevision) return NewStringChecked (env, "");
+			break;
+		case Type::AddressFind:
 		case Type::LogWindows:
 		case Type::AdminLogWindow:
 		case Type::NetworkPolicy:
