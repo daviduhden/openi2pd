@@ -2872,7 +2872,14 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.catalog.clear ();
 	const auto entries = std::min<uint64_t> (16, ToU64 (MapValue (fields, "catalog.count")));
 	for (size_t i = 0; i < entries; ++i)
-		m_TorrentSession.catalog.push_back (SanitizeText (MapValue (fields, "catalog." + std::to_string (i))));
+	{
+		const auto prefix = "catalog." + std::to_string (i);
+		m_TorrentSession.catalog.push_back ("@" + MapValue (fields, prefix + ".id") + ":"
+			+ std::to_string (m_TorrentSession.catalogRevision) + " "
+			+ SanitizeText (MapValue (fields, prefix + ".scope")) + " "
+			+ SanitizeText (MapValue (fields, prefix + ".label")) + " "
+			+ SanitizeText (MapValue (fields, prefix)));
+	}
 	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
 	m_TorrentSession.startupRevision = ToU64 (MapValue (fields, "session.startupRevision"));
 	m_TorrentSession.historyDefault = MapValue (fields, "session.historyDefault") == "1";
@@ -4855,7 +4862,19 @@ void App::CommitPrompt ()
 			m_FetchPreview = std::string (i2p::i18n::tr ("New public transfers without trackers only")) + " "
 				+ SanitizeText (input);
 		}
-		else return;
+		else
+		{
+			const auto edit = m_PendingPolicy + " put " + input;
+			if (!i2p::tui::ParseRequest ("I2PDTUI/1 TORRENT-CATALOG " + std::to_string (m_TorrentTunnel)
+				+ " " + edit))
+			{
+				SetStatus ("Catalog error", true);
+				return;
+			}
+			m_PendingPolicy = edit;
+			m_FetchPreview = std::string (i2p::i18n::tr ("Use 0 for new, ID to edit. Scopes: manual, common (public), private."))
+				+ " " + SanitizeText (input);
+		}
 		BeginPrompt (PromptKind::ConfirmCatalog, "Confirm? [y/N] ");
 		return;
 	}
@@ -7567,7 +7586,7 @@ void App::HandleKey (int key)
 			}
 			m_PendingTorrentTunnel = m_TorrentTunnel;
 			m_PendingPolicy = std::to_string (session.catalogRevision);
-			m_FetchPreview = i2p::i18n::tr ("New public transfers without trackers only");
+			m_FetchPreview = i2p::i18n::tr ("Use 0 for new, ID to edit. Scopes: manual, common (public), private.");
 			if (session.catalogError) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Catalog error"));
 			if (session.catalog.empty ()) m_FetchPreview += " | 0/16";
 			else
@@ -7576,7 +7595,7 @@ void App::HandleKey (int key)
 				m_FetchPreview += " | " + std::to_string (m_CatalogIndex + 1) + "/"
 					+ std::to_string (session.catalog.size ()) + " " + session.catalog[m_CatalogIndex];
 			}
-			BeginPrompt (PromptKind::TorrentCatalog, "URL / - remove / * reset / Esc k next: ");
+			BeginPrompt (PromptKind::TorrentCatalog, "ID scope name URL / - remove / * reset / Esc k next: ");
 			return;
 		}
 		if (key == 'B')
@@ -7886,7 +7905,7 @@ void App::HandleKey (int key)
 					BeginPrompt (PromptKind::CreateTorrent, "create from file/directory name in torrent root: ");
 				else
 					BeginPrompt (PromptKind::CreateTorrentAdvanced,
-						"create: pieceBytes public|private trackerCount tier:URL... source: ", "0 public 0 ");
+						"create: pieceBytes public|private trackerCount tier:URL|@ID:revision... source: ", "0 public 0 ");
 				return;
 			case 't':
 			case 'T':

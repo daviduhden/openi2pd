@@ -667,7 +667,9 @@ namespace torrents
 		void RegisterTorrentTrackers (Torrent & torrent, bool initial = false);
 		// The catalog owns one reference per slot. Each admitted
 		// torrent pins its own copy until its membership is released.
-		using Catalog = std::vector<size_t>;
+		using Catalog = std::vector<TrackerCatalogEntry>;
+		// Resolve a revision-bound selection or check a literal URL.
+		bool ResolveCatalogTracker (std::string & endpoint, bool privateTorrent) const;
 		std::optional<Catalog> ReserveCatalog (std::string_view input);
 		void PublishCatalog (Catalog slots, bool saved);
 		TorrentCommandResult EditCatalog (const TorrentCommand & command);

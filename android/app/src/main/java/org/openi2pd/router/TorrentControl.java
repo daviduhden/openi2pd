@@ -172,8 +172,37 @@ final class TorrentControl {
         }
     }
 
-    /** Extra defaults affect future trackerless public transfers only. */
-    record Catalog(long revision, java.util.List<String> entries, boolean pending, boolean failed) {
+    /** A local label never grants permission to use a private tracker. */
+    record CatalogEntry(int id, String scope, String label, String endpoint) {
+        CatalogEntry {
+            if (id < 0 || id > 16 || label == null || label.isEmpty()
+                    || label.getBytes(java.nio.charset.StandardCharsets.UTF_8).length > 48
+                    || label.codePoints().anyMatch(c -> c <= 32 || (c >= 127 && c <= 160)
+                            || (c >= 0x2000 && c <= 0x207f) || c == 0xfeff || c == 0x61c
+                            || "@?#=:/\\".indexOf(c) >= 0)
+                    || !("manual".equals(scope) || "private".equals(scope) || "common".equals(scope)))
+                throw new UserMessageException(R.string.torrent_catalog_error);
+            Catalog.validate(endpoint);
+        }
+
+        boolean allows(boolean restricted) {
+            return "manual".equals(scope) || "private".equals(scope) == restricted;
+        }
+
+        private static int port(java.net.URI uri) {
+            return uri.getPort() > 0 ? uri.getPort() : "http".equalsIgnoreCase(uri.getScheme()) ? 80 : 6969;
+        }
+
+        boolean matches(String tracker) {
+            var a = java.net.URI.create(endpoint);
+            var b = java.net.URI.create(tracker);
+            return a.getScheme().equalsIgnoreCase(b.getScheme()) && a.getHost().equalsIgnoreCase(b.getHost())
+                    && port(a) == port(b) && a.getRawPath().equals(b.getRawPath());
+        }
+    }
+
+    /** Only common entries are defaults for future public transfers. */
+    record Catalog(long revision, java.util.List<CatalogEntry> entries, boolean pending, boolean failed) {
         private static void validate(String endpoint) {
             validateTracker(endpoint);
             if (endpoint.length() > 384 || !(endpoint.startsWith("http://")
@@ -190,14 +219,39 @@ final class TorrentControl {
             int count = Integer.parseInt(fields.getOrDefault("catalog.count", "-1"));
             if (revision <= 0 || count < 0 || count > 16)
                 throw new UserMessageException(R.string.torrent_catalog_pending);
-            var entries = new java.util.ArrayList<String>();
+            var entries = new java.util.ArrayList<CatalogEntry>();
             for (int i = 0; i < count; ++i) {
-                String endpoint = fields.get("catalog." + i);
-                validate(endpoint);
-                entries.add(endpoint);
+                String key = "catalog." + i;
+                int id = Integer.parseInt(fields.getOrDefault(key + ".id", "0"));
+                var entry = new CatalogEntry(id, fields.get(key + ".scope"), fields.get(key + ".label"),
+                        fields.get(key));
+                if (id == 0 || entries.stream().anyMatch(old -> old.id() == id || old.label().equals(entry.label())))
+                    throw new UserMessageException(R.string.torrent_catalog_error);
+                entries.add(entry);
             }
             return new Catalog(revision, java.util.Collections.unmodifiableList(entries),
                     !"0".equals(fields.get("catalog.pending")), "1".equals(fields.get("catalog.error")));
+        }
+
+        String put(int tunnel, CatalogEntry entry) {
+            if (tunnel < 0 || pending || (entry.id() == 0 && entries.size() >= 16)
+                    || (entry.id() != 0 && entries.stream().noneMatch(old -> old.id() == entry.id()))
+                    || entries.stream().anyMatch(old -> old.id() != entry.id()
+                            && (old.label().equals(entry.label()) || old.matches(entry.endpoint()))))
+                throw new UserMessageException(R.string.torrent_catalog_error);
+            return "TORRENT-CATALOG " + tunnel + " " + revision + " put " + entry.id() + " "
+                    + entry.scope() + " " + entry.label() + " " + entry.endpoint();
+        }
+
+        void checkSelection(String[] trackers, boolean restricted, long selectedRevision) {
+            if (pending || selectedRevision != revision)
+                throw new UserMessageException(R.string.torrent_page_stale);
+            for (String tracker : trackers) {
+                creationTracker(tracker);
+                for (var entry : entries)
+                    if (entry.matches(tracker) && !entry.allows(restricted))
+                        throw new UserMessageException(R.string.torrent_catalog_error);
+            }
         }
 
         String edit(int tunnel, int index, String endpoint) {

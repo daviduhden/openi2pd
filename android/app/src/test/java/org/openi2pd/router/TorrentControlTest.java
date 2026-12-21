@@ -142,7 +142,16 @@ public class TorrentControlTest {
     @Test
     public void catalogKeepsRevisionAndRejectsCredentialFields() {
         var catalog = TorrentControl.Catalog.read(java.util.Map.of("catalog.revision", "27",
-                "catalog.pending", "0", "catalog.count", "1", "catalog.0", "http://test.i2p/announce"));
+                "catalog.pending", "0", "catalog.count", "1", "catalog.0", "http://test.i2p/announce",
+                "catalog.0.id", "7", "catalog.0.label", "Test", "catalog.0.scope", "private"));
+        assertEquals("TORRENT-CATALOG 0 27 put 7 manual Test http://test.i2p/announce",
+                catalog.put(0, new TorrentControl.CatalogEntry(7, "manual", "Test", "http://test.i2p/announce")));
+        var addresses = new String[] {"http://TEST.i2p:80/announce"};
+        catalog.checkSelection(addresses, true, 27);
+        assertThrows(IllegalArgumentException.class, () -> catalog.checkSelection(addresses, false, 27));
+        assertThrows(IllegalArgumentException.class, () -> catalog.checkSelection(addresses, true, 28));
+        assertThrows(IllegalArgumentException.class, () -> catalog.put(0,
+                new TorrentControl.CatalogEntry(0, "common", "Test", "http://other.i2p/announce")));
         assertEquals("TORRENT-CATALOG 0 27 remove 0", catalog.edit(0, 0, ""));
         assertThrows(IllegalArgumentException.class, () -> catalog.edit(0, 1, ""));
         assertThrows(IllegalArgumentException.class,

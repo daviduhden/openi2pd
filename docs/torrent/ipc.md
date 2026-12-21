@@ -86,6 +86,7 @@ TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
 TORRENT-INBOX <tunnel-index> <revision> <on|off>
 TORRENT-INBOX <tunnel-index> <revision> <approve|drop> <zero-based-index>
 TORRENT-CATALOG <tunnel-index> <revision> add <endpoint>
+TORRENT-CATALOG <tunnel-index> <revision> put <id> <scope> <label> <endpoint>
 TORRENT-CATALOG <tunnel-index> <revision> remove <zero-based-index>
 TORRENT-CATALOG <tunnel-index> <revision> reset
 TORRENT-IDLE <tunnel-index> <idle-revision> <on|off>
@@ -287,8 +288,9 @@ survive restart. After a later opt-in, a dropped source may reappear.
 Open the supplemental catalog with TUI `k` (Esc, then `k` cycles through
 entries) or Android Supplemental trackers. `TORRENT-SESSION` returns
 `catalog.revision`, `catalog.pending`, `catalog.error`, `catalog.count` and
-zero-based `catalog.N` entries. Use a fresh nonzero revision for each add,
-remove or reset. An accepted edit reserves stable registry slots. Reopen
+zero-based `catalog.N` endpoint entries with `.id`, `.scope` and `.label`.
+Use a fresh nonzero revision for each add, put, remove or reset. An accepted
+edit reserves stable registry slots. Reopen
 the catalog to check the disk result before adding transfers. Failed writes
 leave the runtime list unchanged. A lost commit reply cannot prove rollback
 on disk.
@@ -296,8 +298,22 @@ on disk.
 These supplemental defaults are separate from configured and RPC defaults.
 Reset clears only the supplement. Use up to 16 canonical HTTP or UDP I2P
 URLs with path `/` or `/announce`, no credentials, query or fragment,
-and at most 384 bytes each. New public transfers without explicit trackers
-inherit the current list. Existing transfers retain their old memberships
+and at most 384 bytes each. In `put`, ID 0 requests a new entry. IDs 1–16
+identify an existing row across edits until removal. The TUI accepts
+`ID scope label URL`, for example `0 manual Library http://test.i2p/announce`.
+A bare URL (`add`) keeps the old public default behavior. Labels are
+unique case-sensitive UTF-8 words of at most 48 bytes.
+
+Only `common` entries are defaults for new public transfers without
+explicit trackers. Use `manual` for explicit selection and `private`
+for private creation only. In advanced creation replace a tracker URL
+with the displayed `@ID:revision`, for example `0:@4:123` for tier zero.
+Changed revisions invalidate selections. Android SAF creation filters
+the catalog by privacy and checks the revision again before submitting
+the export. Standalone SAF export without a selected tunnel has no
+session catalog. These scopes govern catalog selection and editing.
+They cannot classify an unrelated URL or authenticate an imported
+torrent's publisher. Existing transfers retain their old memberships
 until removed or explicitly edited. Startup recovery deliberately does not
 grant supplemental endpoints to recovered transfers. An unresolved magnet
 cannot send to a supplemental tracker before valid public metadata arrives.

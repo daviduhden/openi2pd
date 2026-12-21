@@ -325,6 +325,13 @@ namespace torrents
 		bool privateTorrent = false;
 	};
 
+	/// ID survives catalog edits. Slot is an internal registry lease.
+	struct TrackerCatalogEntry
+	{
+		size_t id = 0, slot = 0;
+		std::string scope, label, endpoint;
+	};
+
 	struct TorrentSessionInfo
 	{
 		uint64_t downloaded;
@@ -346,7 +353,7 @@ namespace torrents
 		bool inboxEnabled = false, inboxError = false, inboxFull = false;
 		std::vector<InboxPreview> inbox { };
 		uint64_t catalogRevision = 0;
-		std::vector<std::string> catalog { };
+		std::vector<TrackerCatalogEntry> catalog { };
 		bool catalogPending = false, catalogError = false;
 		uint64_t idleRevision = 0;
 		bool idleEnabled = false, idleAvailable = false;

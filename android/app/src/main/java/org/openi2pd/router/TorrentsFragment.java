@@ -621,43 +621,89 @@ public final class TorrentsFragment extends Fragment {
         actions[0] = getString(R.string.torrent_tracker_add);
         actions[1] = getString(R.string.torrent_catalog_reset);
         for (int i = 0; i < entries.size(); ++i)
-            actions[i + 2] = getString(R.string.torrent_tracker_remove) + " " + entries.get(i);
+            actions[i + 2] = catalogDescription(entries.get(i));
         dialogBuilder().setTitle(catalog.failed() ? R.string.torrent_catalog_error
                                                  : R.string.torrent_catalog)
                 .setItems(actions, (dialog, choice) -> {
-                    if (choice > 0) {
-                        confirmCatalog(catalog, choice == 1 ? -2 : choice - 2, actions[choice]);
+                    if (choice == 1) {
+                        confirmCatalog(catalog.edit(tunnel, -2, ""), actions[choice]);
                         return;
                     }
-                    var input = new TextInputEditText(requireContext());
-                    input.setHint(R.string.torrent_tracker_hint);
-                    input.setSaveEnabled(false);
-                    input.setFilters(new android.text.InputFilter[] {
-                            new android.text.InputFilter.LengthFilter(384)});
-                    dialogBuilder().setTitle(R.string.torrent_tracker_add)
-                            .setView(input)
-                            .setNegativeButton(R.string.action_cancel, null)
-                            .setPositiveButton(android.R.string.ok, (form, button) ->
-                                    confirmCatalog(catalog, -1,
-                                            input.getText() == null ? "" : input.getText().toString()))
-                            .show();
+                    editCatalog(catalog, choice - 2);
                 })
                 .setNegativeButton(R.string.action_cancel, null)
                 .show();
     }
 
-    private void confirmCatalog(TorrentControl.Catalog catalog, int index, String label) {
-        try {
-            String command = catalog.edit(tunnel, index, label);
-            dialogBuilder().setTitle(R.string.torrent_catalog)
-                    .setMessage(getString(R.string.torrent_catalog_scope) + "\n" + label)
-                    .setNegativeButton(R.string.action_cancel, null)
-                    .setPositiveButton(android.R.string.ok, (confirmation, button) ->
-                            request(command, result -> status.setText(R.string.torrent_catalog_pending)))
-                    .show();
-        } catch (IllegalArgumentException error) {
-            status.setText(R.string.torrent_catalog_error);
+    private String catalogScope(String scope) {
+        return getString(switch (scope) {
+            case "manual" -> R.string.torrent_catalog_manual;
+            case "private" -> R.string.torrent_catalog_private;
+            default -> R.string.torrent_catalog_common;
+        });
+    }
+
+    private String catalogDescription(TorrentControl.CatalogEntry entry) {
+        return entry.label() + " · " + catalogScope(entry.scope()) + "\n" + entry.endpoint();
+    }
+
+    private void editCatalog(TorrentControl.Catalog catalog, int index) {
+        var existing = index < 0 ? null : catalog.entries().get(index);
+        var form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        var name = new TextInputEditText(requireContext());
+        name.setHint(R.string.torrent_catalog_name);
+        name.setSaveEnabled(false);
+        name.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(49)});
+        var address = new TextInputEditText(requireContext());
+        address.setHint(R.string.torrent_tracker_hint);
+        address.setSaveEnabled(false);
+        address.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(385)});
+        form.addView(name);
+        form.addView(address);
+        String[] scopes = {"manual", "common", "private"};
+        String[] selected = {existing == null ? "manual" : existing.scope()};
+        var owner = dialogBuilder();
+        var scope = UiFactory.button(requireContext());
+        scope.setText(catalogScope(selected[0]));
+        scope.setOnClickListener(v -> {
+            if (!owner.ready()) return;
+            String[] labels = {catalogScope("manual"), catalogScope("common"), catalogScope("private")};
+            dialogBuilder().setTitle(R.string.torrent_catalog).setItems(labels, (ignored, choice) -> {
+                if (!owner.ready()) return;
+                selected[0] = scopes[choice];
+                scope.setText(labels[choice]);
+            }).show();
+        });
+        form.addView(scope);
+        if (existing != null) {
+            name.setText(existing.label());
+            address.setText(existing.endpoint());
+            owner.setNeutralButton(R.string.torrent_tracker_remove, (ignored, button) ->
+                    confirmCatalog(catalog.edit(tunnel, index, ""),
+                            getString(R.string.torrent_tracker_remove) + " " + catalogDescription(existing)));
         }
+        owner.setTitle(existing == null ? R.string.torrent_tracker_add : R.string.torrent_tracker_edit)
+                .setView(form)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(android.R.string.ok, (ignored, button) -> {
+                    try {
+                        var entry = new TorrentControl.CatalogEntry(existing == null ? 0 : existing.id(),
+                                selected[0], String.valueOf(name.getText()), String.valueOf(address.getText()));
+                        confirmCatalog(catalog.put(tunnel, entry), catalogDescription(entry));
+                    } catch (IllegalArgumentException error) {
+                        status.setText(R.string.torrent_catalog_error);
+                    }
+                }).show();
+    }
+
+    private void confirmCatalog(String command, String label) {
+        dialogBuilder().setTitle(R.string.torrent_catalog)
+                .setMessage(getString(R.string.torrent_catalog_scope) + "\n" + label)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(android.R.string.ok, (confirmation, button) ->
+                        request(command, result -> status.setText(R.string.torrent_catalog_pending)))
+                .show();
     }
 
     private void chooseOrder() {
@@ -1725,7 +1771,44 @@ public final class TorrentsFragment extends Fragment {
         var privacy = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         privacy.setText(R.string.torrent_private_hint);
         options.addView(privacy);
-        var size = new com.google.android.material.button.MaterialButton(requireContext());
+        long[] selectionRevision = {0};
+        if (!currentTunnelName.isEmpty()) {
+            button(options, R.string.torrent_catalog, ignored -> {
+                if (!dialogOwner.ready()) return;
+                request("TORRENT-SESSION " + tunnel, fields -> {
+                    if (!dialogOwner.ready()) return;
+                    var catalog = TorrentControl.Catalog.read(fields);
+                    if (catalog.pending() || (selectionRevision[0] != 0
+                            && catalog.revision() != selectionRevision[0])) {
+                        trackersLayout.setError(getString(R.string.torrent_page_stale));
+                        return;
+                    }
+                    var choices = new java.util.ArrayList<TorrentControl.CatalogEntry>();
+                    for (var entry : catalog.entries())
+                        if (entry.allows(privacy.isChecked())) choices.add(entry);
+                    if (choices.isEmpty()) {
+                        trackersLayout.setError(getString(R.string.torrent_catalog_empty));
+                        return;
+                    }
+                    String[] labels = new String[choices.size()];
+                    for (int i = 0; i < labels.length; ++i) labels[i] = catalogDescription(choices.get(i));
+                    dialogBuilder().setTitle(R.string.torrent_catalog)
+                            .setItems(labels, (window, choice) -> {
+                                if (!dialogOwner.ready()) return;
+                                String current = String.valueOf(trackers.getText()).trim();
+                                String updated = (current.isEmpty() ? "" : current + "\n") + choices.get(choice).endpoint();
+                                if (updated.length() > 8192) {
+                                    trackersLayout.setError(getString(R.string.torrent_catalog_error));
+                                    return;
+                                }
+                                trackersLayout.setError(null);
+                                trackers.setText(updated);
+                                selectionRevision[0] = catalog.revision();
+                            }).show();
+                });
+            });
+        }
+        var size = UiFactory.button(requireContext());
         int[] pieceLength = {1024 * 1024};
         size.setText(getString(R.string.torrent_piece_size_value, 1024));
         size.setOnClickListener(view -> {
@@ -1770,9 +1853,27 @@ public final class TorrentsFragment extends Fragment {
                                     // without one.
                                     TorrentControl.creationTracker(addresses[i]);
                                 }
-                                model.createSafTorrent(source, tree, pieceLength[0], addresses,
-                                        privacy.isChecked());
-                                dialog.dismiss();
+                                boolean restricted = privacy.isChecked();
+                                if (currentTunnelName.isEmpty() || addresses.length == 0) {
+                                    model.createSafTorrent(source, tree, pieceLength[0], addresses, restricted);
+                                    dialog.dismiss();
+                                    return;
+                                }
+                                int length = pieceLength[0];
+                                request("TORRENT-SESSION " + tunnel, fields -> {
+                                    if (!dialogOwner.ready() || restricted != privacy.isChecked()
+                                            || length != pieceLength[0]
+                                            || !value.equals(String.valueOf(trackers.getText()).trim())) return;
+                                    try {
+                                        var catalog = TorrentControl.Catalog.read(fields);
+                                        catalog.checkSelection(addresses, restricted,
+                                                selectionRevision[0] == 0 ? catalog.revision() : selectionRevision[0]);
+                                        model.createSafTorrent(source, tree, length, addresses, restricted);
+                                        dialog.dismiss();
+                                    } catch (IllegalArgumentException rejection) {
+                                        trackersLayout.setError(errorText(rejection));
+                                    }
+                                });
                             } catch (IllegalArgumentException error) {
                                 trackersLayout.setError(errorText(error));
                             }

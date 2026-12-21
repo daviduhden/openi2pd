@@ -871,5 +871,10 @@ Defines native Android application resources.
     <string name="torrent_default_history_off">Stop history for new torrents</string>
     <string name="torrent_default_history_consent">For metadata added this session, save uploaded bytes and hours of addition, activity and completion locally. Consent stays on each torrent until disabled.</string>
     <string name="torrent_default_history_stop">Turn off history for future additions? Existing torrents keep their settings.</string>
+    <string name="torrent_catalog_name">Name (one word, up to 48 UTF-8 bytes)</string>
+    <string name="torrent_catalog_private">Private creation only</string>
+    <string name="torrent_catalog_common">Common for public torrents</string>
+    <string name="torrent_catalog_manual">Manual selection</string>
+    <string name="torrent_catalog_empty">No trackers match this privacy setting</string>
     <string name="torrent_magnet_none">No eligible trackers on this page</string>
 </resources>

@@ -423,6 +423,42 @@ struct TorrentAdmissionTestAccess
 		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\nhttp://test.i2p/announce\n"));
 		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.example/announce\n"));
 		const auto baseline = References (tunnel);
+		const std::string first = "v2\n4 private Archive http://archive.i2p/announce\n";
+		assert (!tunnel.ReserveCatalog (first + "5 manual Archive http://manual.i2p/\n"));
+		assert (!tunnel.ReserveCatalog (first + "4 manual Manual http://manual.i2p/\n"));
+		assert (!tunnel.ReserveCatalog (first + "5 common Test http://ARCHIVE.i2p:80/announce\n"));
+		assert (!tunnel.ReserveCatalog (first + "5 private Test http://manual.i2p/passkey/announce\n"));
+		assert (!tunnel.ReserveCatalog (first + "5 auto Test http://manual.i2p/\n"));
+		CheckReferences (tunnel, baseline);
+		auto named = tunnel.ReserveCatalog (first + "5 manual Test http://manual.i2p/\n"
+			"6 common Public http://public.i2p/\n");
+		assert (named && named->size () == 3);
+		const auto restricted = named->front ().slot;
+		const auto manual = named->at (1).slot;
+		const auto implicit = named->at (2).slot;
+		tunnel.PublishCatalog (std::move (*named), true);
+		const auto selector = "@4:" + std::to_string (tunnel.m_CatalogRevision);
+		auto url = selector;
+		assert (!tunnel.ResolveCatalogTracker (url, false));
+		assert (url == "http://archive.i2p/announce" && tunnel.ResolveCatalogTracker (url, true));
+		url = "http://public.i2p/";
+		assert (!tunnel.ResolveCatalogTracker (url, true));
+		url = "http://manual.i2p/";
+		assert (tunnel.ResolveCatalogTracker (url, false) && tunnel.ResolveCatalogTracker (url, true));
+		auto admitted = make (9);
+		assert (admitted);
+		tunnel.RegisterTorrentTrackers (*admitted, true);
+		assert (!tunnel.IsTorrentTracker (restricted, *admitted) && !tunnel.IsTorrentTracker (manual, *admitted));
+		assert (tunnel.IsTorrentTracker (implicit, *admitted));
+		auto changed = tunnel.ReserveCatalog ("v2\n6 private Public http://public.i2p/\n");
+		assert (changed);
+		tunnel.PublishCatalog (std::move (*changed), true);
+		url = selector;
+		assert (!tunnel.ResolveCatalogTracker (url, true));
+		assert (tunnel.IsTorrentTracker (implicit, *admitted));
+		tunnel.ReleaseTorrentTrackers (admitted->GetInfoHash ());
+		tunnel.PublishCatalog ({ }, true);
+		CheckReferences (tunnel, baseline);
 		std::string full = "v1\n";
 		for (int i = 0; i < 17; ++i)
 			full += "http://tracker" + std::to_string (i) + ".i2p/announce\n";
@@ -435,7 +471,8 @@ struct TorrentAdmissionTestAccess
 		CheckReferences (tunnel, baseline);
 		auto candidate = tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\n");
 		assert (candidate && candidate->size () == 1);
-		const auto slot = candidate->front ();
+		assert (candidate->front ().scope == "common" && candidate->front ().id == 1);
+		const auto slot = candidate->front ().slot;
 		tunnel.PublishCatalog (std::move (*candidate), true);
 		assert (!tunnel.IsTorrentTracker (slot, *previous));
 		tunnel.RegisterTorrentTrackers (*next, true);
@@ -471,7 +508,7 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_CatalogWrite->store (-1);
 		tunnel.RunTransfers ();
 		assert (!tunnel.m_CatalogWrite && tunnel.m_CatalogError && tunnel.m_Catalog.size () == 1);
-		assert (tunnel.m_Catalog.front () == slot && tunnel.m_CatalogRevision != revision);
+		assert (tunnel.m_Catalog.front ().slot == slot && tunnel.m_CatalogRevision != revision);
 		assert (tunnel.EditCatalog (reset).stalePage);
 		CheckReferences (tunnel, live);
 		tunnel.PublishCatalog ({ }, true);
@@ -492,7 +529,7 @@ struct TorrentAdmissionTestAccess
 		assert (next->GetTrackerError (slot).empty ());
 		assert (tunnel.m_TrackerSlots[slot].references == 1);
 		auto other = tunnel.ReserveCatalog ("v1\nhttp://different.i2p/announce\n");
-		assert (other && other->front () != slot);
+		assert (other && other->front ().slot != slot);
 		tunnel.PublishCatalog (std::move (*other), false);
 		tunnel.HandleTrackerRequestTimeout (key, authority);
 		assert (tunnel.GetTrackerAnnounce (slot).empty () && next->GetTrackerError (slot).empty ());
@@ -501,7 +538,7 @@ struct TorrentAdmissionTestAccess
 		CheckReferences (tunnel, baseline);
 
 		auto udp = tunnel.ReserveCatalog ("v1\nudp://shared.i2p/announce\n");
-		assert (udp && udp->front () == slot);
+		assert (udp && udp->front ().slot == slot);
 		tunnel.PublishCatalog (std::move (*udp), true);
 		assert (tunnel.AdmitDatagramRequest (1, slot, 6000, nullptr));
 		assert (!tunnel.AdmitDatagramRequest (1, slot, 6000, nullptr));
@@ -516,7 +553,7 @@ struct TorrentAdmissionTestAccess
 		assert (!std::get<2> (tunnel.m_Trackers[slot]));
 
 		auto again = tunnel.ReserveCatalog ("v1\nudp://other.i2p/announce\n");
-		assert (again && again->front () == slot);
+		assert (again && again->front ().slot == slot);
 		tunnel.PublishCatalog (std::move (*again), true);
 		tunnel.ReleaseTrackerRequest (key, authority);
 		assert (tunnel.m_TrackerSlots[slot].references == 1);

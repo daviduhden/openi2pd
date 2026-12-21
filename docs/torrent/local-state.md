@@ -8,6 +8,23 @@ Specifies the native-only versioned state and bounded persistence boundary.
 -->
 # Local administration state versions 1 to 3
 
+## Supplemental tracker catalog
+
+The authorized 16 KiB leaf `.openi2pd-state/catalog-v1` has an internal
+version line. V1 contains `v1` followed by up to 16 endpoint lines.
+A reader assigns IDs from 1 in file order, labels `tracker-ID` and
+the original `common` scope. The next edit saves `v2` followed by
+`ID scope label endpoint` lines with one ASCII space between fields.
+Every line including the last ends in LF. IDs, labels and URLs must
+be unique. Conflicting scopes for case or default-port aliases fail
+closed. See [catalog operations](ipc.md#collection-pages) for limits.
+
+A v1-only reader rejects v2, so it cannot silently turn a private
+tracker into a public default. Before downgrade keep a separate
+private backup and re-enter only intended public defaults on the old
+version. Downgrading discards the scope controls. Never strip the
+label and scope columns to turn a v2 record into a v1 list.
+
 ## Unresolved magnet recovery version 1
 
 The separate `.openi2pd-state/<40-lowercase-hex-infohash>.magnet` record

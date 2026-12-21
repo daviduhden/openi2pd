@@ -1596,13 +1596,25 @@ namespace tui
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog index" });
 				request.argument = "remove " + std::to_string (*index);
 			}
-			else if (action == "add")
+			else if (action == "add" || action == "put")
 			{
+				request.argument = "add ";
+				if (action == "put")
+				{
+					const auto id = detail::ParseUnsigned (detail::NextToken (rest));
+					const auto scope = detail::NextToken (rest);
+					const auto label = detail::NextToken (rest);
+					if (!id || *id > 16 || label.empty () || label.size () > 48
+						|| label.find_first_of ("@?#=:/\\") != std::string_view::npos
+						|| (scope != "manual" && scope != "common" && scope != "private"))
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog entry" });
+					request.argument = "put " + std::to_string (*id) + " ";
+					request.argument.append (scope).append (" ").append (label).push_back (' ');
+				}
 				const auto url = detail::NextToken (rest);
 				if (url.empty () || url.size () > 384 || url.find_first_of ("@?#") != std::string_view::npos
 					|| (!url.starts_with ("http://") && !url.starts_with ("udp://")))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog endpoint" });
-				request.argument = "add ";
 				request.argument.append (url);
 			}
 			else return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog action" });

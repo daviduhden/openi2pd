@@ -854,5 +854,10 @@ Defines native Android application resources.
     <string name="torrent_default_history_off">停用新种子的历史</string>
     <string name="torrent_default_history_consent">为本次会话中添加的元数据在本地保存上传字节数以及添加、活动和完成的小时。每个种子的授权持续有效，直到停用。</string>
     <string name="torrent_default_history_stop">停用后续添加的种子的历史？现有种子的设置将保留。</string>
+    <string name="torrent_catalog_name">名称（无空格，最多 48 字节 UTF-8）</string>
+    <string name="torrent_catalog_private">仅创建私有种子</string>
+    <string name="torrent_catalog_common">公开种子共用</string>
+    <string name="torrent_catalog_manual">手动选择</string>
+    <string name="torrent_catalog_empty">没有符合此隐私设置的跟踪器</string>
     <string name="torrent_magnet_none">此页没有符合条件的 Tracker</string>
 </resources>

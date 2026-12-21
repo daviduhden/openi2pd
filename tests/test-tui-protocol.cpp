@@ -103,6 +103,10 @@ static void TestRequests ()
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-INBOX 2 ") + bad));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 add http://test.i2p/announce"));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 remove 0"));
+	auto named = ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 put 0 private Test http://test.i2p/announce");
+	assert (named && named->argument == "put 0 private Test http://test.i2p/announce");
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 put 17 manual N http://test.i2p/announce"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 put 1 none N http://test.i2p/announce"));
 	for (auto bad : { "0 reset", "98 reset 1", "98 remove 16", "98 add http://test.i2p/announce?a=b" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-CATALOG 2 ") + bad));
 	assert (TorrentMatchesFilter ("", "", ""));

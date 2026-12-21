@@ -870,6 +870,12 @@ A typed null completion and an allocation exception are separate paths.
   to its defaults. Catalog reset must not free a live swarm slot. Restore
   the catalog after startup admissions to avoid broadening old audiences.
   Keep configured defaults and explicit torrent lists separate.
+  The authorized catalog-v1 leaf also accepts v2 content. Bind each
+  creation selector to stable row ID plus the displayed revision.
+  Legacy rows are common. A manual or private entry owns a registry
+  reference but never counts as an implicit default. Exercise alias
+  matching, persisted IDs, scope changes, SAF privacy switches and
+  stale creation selections alongside registry rollback.
 - Treat page revisions, transfer settings, inbox and fetch job IDs as
   opaque equality values. Their shared sequence starts at a checked
   random origin and can cross the positive Java long boundary immediately.

@@ -1257,7 +1257,14 @@ namespace tui
 			AppendField (payload, "catalog.error", snapshot->session.catalogError);
 			AppendField (payload, "catalog.count", snapshot->session.catalog.size ());
 			for (size_t i = 0; i < snapshot->session.catalog.size (); ++i)
-				AppendField (payload, "catalog." + std::to_string (i), snapshot->session.catalog[i]);
+			{
+				const auto prefix = "catalog." + std::to_string (i);
+				const auto & entry = snapshot->session.catalog[i];
+				AppendField (payload, prefix, entry.endpoint);
+				AppendField (payload, prefix + ".label", entry.label);
+				AppendField (payload, prefix + ".scope", entry.scope);
+				AppendField (payload, prefix + ".id", entry.id);
+			}
 			AppendField (payload, "session.idleRevision", snapshot->session.idleRevision);
 			AppendField (payload, "session.idleEnabled", snapshot->session.idleEnabled);
 			AppendField (payload, "session.idleAvailable", snapshot->session.idleAvailable);

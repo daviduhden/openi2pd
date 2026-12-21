@@ -866,5 +866,10 @@ Defines native Android application resources.
     <string name="torrent_default_history_off">Отключить историю новых торрентов</string>
     <string name="torrent_default_history_consent">Для добавленных в этом сеансе метаданных сохранять локально объём отдачи и часы добавления, активности и завершения. Согласие на каждый торрент сохраняется до отключения.</string>
     <string name="torrent_default_history_stop">Отключить историю новых торрентов? Настройки текущих торрентов сохранятся.</string>
+    <string name="torrent_catalog_name">Имя (одно слово, до 48 байт UTF-8)</string>
+    <string name="torrent_catalog_private">Только создание закрытых торрентов</string>
+    <string name="torrent_catalog_common">Общий для открытых торрентов</string>
+    <string name="torrent_catalog_manual">Выбор вручную</string>
+    <string name="torrent_catalog_empty">Нет трекеров для выбранного режима приватности</string>
     <string name="torrent_magnet_none">На этой странице нет подходящих трекеров</string>
 </resources>

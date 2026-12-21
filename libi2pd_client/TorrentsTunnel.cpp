@@ -19,6 +19,7 @@
 #include <fstream>
 #include <utility>
 #include <future>
+#include <functional>
 #include <algorithm>
 #include <cctype>
 #include <charconv>
@@ -2178,7 +2179,9 @@ namespace torrents
 			{
 				if (!slot || slot > m_Trackers.size () || !IsTorrentTracker (slot - 1, *torrent))
 					return snapshot;
-				urls.push_back (GetTrackerAnnounce (slot - 1));
+				auto endpoint = GetTrackerAnnounce (slot - 1);
+				if (!ResolveCatalogTracker (endpoint, false)) return snapshot;
+				urls.push_back (std::move (endpoint));
 			}
 			TorrentInfo info { };
 			info.magnet = BuildTorrentMagnet (*torrent, urls, &snapshot.magnetTooLong);
@@ -2203,7 +2206,7 @@ namespace torrents
 		snapshot.session.catalogRevision = m_StartupRecoveryPending ? 0 : m_CatalogRevision;
 		snapshot.session.catalogPending = static_cast<bool> (m_CatalogWrite);
 		snapshot.session.catalogError = m_CatalogError;
-		for (auto slot : m_Catalog) snapshot.session.catalog.push_back (GetTrackerAnnounce (slot));
+		snapshot.session.catalog = m_Catalog;
 		snapshot.session.idleRevision = m_IdleRevision;
 		snapshot.session.idleEnabled = m_IdleEnabled;
 		if (const auto destination = GetLocalDestination (); destination && m_IdleCapable)
@@ -3105,9 +3108,11 @@ namespace torrents
 			return { false, "piece length must be zero or a supported power of two", 0 };
 		size_t trackers = 0;
 		if (command.createTrackers.size () > MAX_NUM_TRACKERS) return { false, "too many tracker tiers", 0 };
-		for (const auto & tier : command.createTrackers)
-			for (const auto & tracker : tier)
-				if (++trackers > MAX_NUM_TRACKERS || tracker.empty () || tracker.size () > MAX_TRACKER_ANNOUNCE_LENGTH
+		auto creationTrackers = command.createTrackers;
+		for (auto & tier : creationTrackers)
+			for (auto & tracker : tier)
+				if (++trackers > MAX_NUM_TRACKERS || !ResolveCatalogTracker (tracker, command.createPrivate)
+					|| tracker.empty () || tracker.size () > MAX_TRACKER_ANNOUNCE_LENGTH
 					|| std::any_of (
 						tracker.begin (), tracker.end (), [] (unsigned char c) { return c <= 32 || c == 127; })
 					|| !IsI2PTrackerURL (i2p::http::URL (tracker)))
@@ -3120,7 +3125,7 @@ namespace torrents
 		TorrentCreateOptions options;
 		options.pieceLength = command.createPieceLength;
 		options.privateTorrent = command.createPrivate;
-		options.trackers = command.createTrackers;
+		options.trackers = std::move (creationTrackers);
 		auto progress = std::make_shared<CreationProgress> ();
 		m_CreationProgress = progress;
 		options.cancelled = [self, progress] { return self->m_Stopping.load () || progress->cancelled.load (); };
@@ -5996,6 +6001,8 @@ namespace torrents
 			endpoint = url.to_string ();
 		}
 		if ((add || !indexed) && endpoint.empty ()) return { false, "tracker URL required", id };
+		if (!remove && !endpoint.empty () && !ResolveCatalogTracker (endpoint, false))
+			return { false, "restricted tracker", id };
 		auto edit = std::make_shared<TrackerEdit> ();
 		edit->owner = torrent;
 		edit->tiers = torrent->GetTrackerTiers ();
@@ -6118,32 +6125,124 @@ namespace torrents
 		for (auto slot : edit->slots) ReleaseTrackerSlot (slot);
 	}
 
+	namespace
+	{
+		bool SameCatalogEndpoint (const i2p::http::URL & a, const i2p::http::URL & b)
+		{
+			const auto port = [] (const auto & url)
+			{ return url.port ? url.port : (url.schema == "http" ? 80 : DATAGRAM_TRACKER_DEFAULT_PORT); };
+			const auto fold = [] (char c) { return c >= 'A' && c <= 'Z' ? c + 32 : static_cast<int> (c); };
+			return a.schema == b.schema && a.path == b.path && port (a) == port (b)
+				&& std::ranges::equal (a.host, b.host, std::ranges::equal_to { }, fold, fold);
+		}
+
+		bool CatalogNumber (std::string_view input, uint64_t & number)
+		{
+			if (input.empty () || (input.size () > 1 && input.front () == '0')) return false;
+			const auto end = input.data () + input.size ();
+			const auto parsed = std::from_chars (input.data (), end, number);
+			return parsed.ec == std::errc { } && parsed.ptr == end;
+		}
+
+		std::string_view CatalogToken (std::string_view & line)
+		{
+			const auto end = line.find (' ');
+			if (end == std::string_view::npos) return { };
+			const auto token = line.substr (0, end);
+			line.remove_prefix (end + 1);
+			return token;
+		}
+	}
+
+	bool TorrentsTunnel::ResolveCatalogTracker (std::string & endpoint, bool privateTorrent) const
+	{
+		if (endpoint.empty () || m_StartupRecoveryPending || m_CatalogWrite) return false;
+		if (endpoint.front () == '@')
+		{
+			const std::string_view token (endpoint);
+			const auto colon = token.find (':');
+			uint64_t id = 0, revision = 0;
+			if (colon == std::string_view::npos || !CatalogNumber (token.substr (1, colon - 1), id)
+				|| !CatalogNumber (token.substr (colon + 1), revision) || !revision || revision != m_CatalogRevision)
+				return false;
+			const auto found = std::ranges::find (m_Catalog, id, &TrackerCatalogEntry::id);
+			if (found == m_Catalog.end ()) return false;
+			endpoint = found->endpoint;
+		}
+		const i2p::http::URL url (endpoint);
+		if (!IsI2PTrackerURL (url)) return false;
+		// Exact endpoint policy also applies to manually typed URLs.
+		// An unrelated path on the same host is a different tracker.
+		for (const auto & entry : m_Catalog)
+			if (SameCatalogEndpoint (url, i2p::http::URL (entry.endpoint)))
+				return entry.scope == "manual" || (entry.scope == "private") == privateTorrent;
+		if (privateTorrent)
+		{
+			std::lock_guard lock (m_TrackerRegistryMutex);
+			for (size_t i = 0; i < m_TrackerSlots.size (); ++i)
+				if (m_TrackerSlots[i].isCommon && SameCatalogEndpoint (url, std::get<0> (m_Trackers[i])))
+					return false;
+		}
+		return true;
+	}
+
 	std::optional<TorrentsTunnel::Catalog> TorrentsTunnel::ReserveCatalog (std::string_view input)
 	{
-		if (input.size () > 16384 || !input.starts_with ("v1\n")) return std::nullopt;
+		const bool legacy = input.starts_with ("v1\n");
+		if (input.size () > 16384 || (!legacy && !input.starts_with ("v2\n"))) return std::nullopt;
 		input.remove_prefix (3);
 		Catalog slots;
 		slots.reserve (16);
 		auto rollback = i2p::modern::ScopeExit ([&]
 			{
-				for (auto slot : slots) ReleaseTrackerSlot (slot);
+				for (const auto & entry : slots) ReleaseTrackerSlot (entry.slot);
 			});
 		while (!input.empty ())
 		{
 			const auto end = input.find ('\n');
-			if (slots.size () == 16 || end == 0 || end > 384) return std::nullopt;
-			const auto endpoint = input.substr (0, end);
+			if (slots.size () == 16 || end == 0 || end > 448) return std::nullopt;
+			auto endpoint = input.substr (0, end);
 			input.remove_prefix (end + 1);
-			// A shared default must never carry a private passkey.
+			uint64_t id = slots.size () + 1;
+			if (!legacy && (!CatalogNumber (CatalogToken (endpoint), id) || !id || id > 16))
+				return std::nullopt;
+			const auto scope = legacy ? std::string_view ("common") : CatalogToken (endpoint);
+			const auto label = legacy ? "tracker-" + std::to_string (id) : std::string (CatalogToken (endpoint));
+			if ((scope != "manual" && scope != "common" && scope != "private")
+				|| label.empty () || !IsValidTorrentMetaText (label, 48)
+				|| label.find_first_of ("@?#=:\t\r\n/\\") != std::string::npos
+				|| endpoint.empty () || endpoint.size () > 384) return std::nullopt;
+			// Reject C1 and Unicode direction/line controls before
+			// a label can become part of a confirmation.
+			for (size_t i = 0; i < label.size (); ++i)
+			{
+				const auto tail = std::string_view (label).substr (i);
+				if ((tail.size () >= 2 && tail.starts_with ("\xC2") && static_cast<unsigned char> (tail[1]) <= 0xA0)
+					|| tail.starts_with ("\xE2\x80") || tail.starts_with ("\xE2\x81")
+					|| tail.starts_with ("\xEF\xBB\xBF") || tail.starts_with ("\xD8\x9C")) return std::nullopt;
+			}
 			i2p::http::URL url;
 			if (!url.parse (endpoint) || !IsI2PTrackerURL (url) || url.hasquery || !url.frag.empty ()
 				|| (url.path != "/announce" && url.path != "/") || url.to_string () != endpoint)
 				return std::nullopt;
+			for (const auto & entry : slots)
+				if (entry.id == id || entry.label == label
+					|| entry.endpoint == endpoint
+					|| (entry.scope != scope && SameCatalogEndpoint (url, i2p::http::URL (entry.endpoint))))
+					return std::nullopt;
+			if (scope != "common")
+			{
+				std::lock_guard lock (m_TrackerRegistryMutex);
+				for (size_t i = 0; i < m_TrackerSlots.size (); ++i)
+					if (m_TrackerSlots[i].isCommon && SameCatalogEndpoint (url, std::get<0> (m_Trackers[i])))
+						return std::nullopt;
+			}
+			TrackerCatalogEntry entry { static_cast<size_t> (id), 0, std::string (scope), label, std::string (endpoint) };
 			auto slot = ResolveTrackerSlot (endpoint, false, true);
-			if (!slot || m_TrackerSlots[*slot].isCommon || std::ranges::find (slots, *slot) != slots.end ())
-				return std::nullopt;
+			if (!slot || m_TrackerSlots[*slot].isCommon) return std::nullopt;
+			entry.slot = *slot;
 			AcquireTrackerSlot (*slot);
-			slots.push_back (*slot);
+			slots.push_back (std::move (entry));
 		}
 		rollback.dismiss ();
 		return slots;
@@ -6152,32 +6251,55 @@ namespace torrents
 	void TorrentsTunnel::PublishCatalog (Catalog slots, bool saved)
 	{
 		if (saved) m_Catalog.swap (slots);
-		for (auto slot : slots) ReleaseTrackerSlot (slot);
+		for (const auto & entry : slots) ReleaseTrackerSlot (entry.slot);
 		m_CatalogError = !saved;
 		m_CatalogRevision = NextPageRevision ();
 	}
 
 	TorrentCommandResult TorrentsTunnel::EditCatalog (const TorrentCommand & command)
 	{
-		if (m_StartupRecoveryPending || m_CatalogWrite || command.policyRevision != m_CatalogRevision)
+		if (m_StartupRecoveryPending || m_CatalogWrite || !m_CatalogRevision || command.policyRevision != m_CatalogRevision)
 			return { false, "refresh tracker catalog", 0, true };
-		const auto action = std::string_view (command.argument);
-		size_t remove = m_Catalog.size ();
+		auto action = std::string_view (command.argument);
+		if (action.size () > 460 || action.find_first_of ("\r\n") != std::string_view::npos)
+			return { false, "invalid catalog action", 0 };
+		uint64_t remove = m_Catalog.size (), replace = 0;
+		std::string row;
 		if (action.starts_with ("remove "))
 		{
-			const auto value = action.substr (7);
-			const auto parsed = std::from_chars (value.data (), value.data () + value.size (), remove);
-			if (parsed.ec != std::errc { } || parsed.ptr != value.data () + value.size () || remove >= m_Catalog.size ())
+			if (!CatalogNumber (action.substr (7), remove) || remove >= m_Catalog.size ())
 				return { false, "invalid catalog index", 0 };
 		}
-		else if (action != "reset" && (!action.starts_with ("add ") || action.size () <= 4
-				|| action.size () > 388 || action.find_first_of ("\r\n") != std::string_view::npos))
-			return { false, "invalid catalog action", 0 };
-		std::string content = "v1\n";
-		if (action != "reset")
+		else if (action.starts_with ("put ") || action.starts_with ("add "))
+		{
+			const bool named = action.starts_with ("put ");
+			action.remove_prefix (4);
+			if (named && (!CatalogNumber (CatalogToken (action), replace) || replace > 16))
+				return { false, "invalid catalog ID", 0 };
+			auto id = replace;
+			if (!id)
+			{
+				for (id = 1; id <= 16 && std::ranges::find (m_Catalog, id, &TrackerCatalogEntry::id)
+					!= m_Catalog.end (); ++id) { }
+			}
+			else if (std::ranges::find (m_Catalog, id, &TrackerCatalogEntry::id) == m_Catalog.end ())
+				return { false, "unknown catalog ID", 0 };
+			row = std::to_string (id) + " ";
+			if (!named) row += "common tracker-" + std::to_string (id) + " ";
+			row.append (action).push_back ('\n');
+		}
+		else if (action != "reset") return { false, "invalid catalog action", 0 };
+		std::string content = "v2\n";
+		if (!row.empty () || action != "reset")
 			for (size_t i = 0; i < m_Catalog.size (); ++i)
-				if (i != remove) content.append (GetTrackerAnnounce (m_Catalog[i])).push_back ('\n');
-		if (action.starts_with ("add ")) content.append (action.substr (4)).push_back ('\n');
+			{
+				const auto & entry = m_Catalog[i];
+				if (i == remove) continue;
+				if (entry.id == replace) content += row;
+				else content += std::to_string (entry.id) + " " + entry.scope + " " + entry.label + " "
+					+ entry.endpoint + "\n";
+			}
+		if (!replace) content += row;
 		auto self = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
 		if (!self) return { false, "session unavailable", 0 };
 		auto outcome = std::make_shared<std::atomic<int>> (0);
@@ -6185,7 +6307,7 @@ namespace torrents
 		if (!slots) return { false, "invalid or full tracker catalog", 0 };
 		auto rollback = i2p::modern::ScopeExit ([&]
 			{
-				for (auto slot : *slots) ReleaseTrackerSlot (slot);
+				for (const auto & entry : *slots) ReleaseTrackerSlot (entry.slot);
 			});
 		boost::asio::post (GetDiskIOService (),
 			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
@@ -6245,7 +6367,8 @@ namespace torrents
 			// catalog. RPC updates cannot expand an existing swarm.
 			std::lock_guard lock (m_TrackerRegistryMutex);
 			for (size_t slot = 0; slot < m_TrackerSlots.size (); ++slot)
-				if (m_TrackerSlots[slot].isCommon || std::ranges::find (m_Catalog, slot) != m_Catalog.end ())
+				if (m_TrackerSlots[slot].isCommon || std::ranges::any_of (m_Catalog, [slot] (const auto & entry)
+					{ return entry.scope == "common" && entry.slot == slot; }))
 				{
 					wanted.insert (slot);
 					AcquireTrackerSlotReference (m_TrackerSlots, slot);
