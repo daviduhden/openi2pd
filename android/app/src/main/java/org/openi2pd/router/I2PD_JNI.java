@@ -67,6 +67,9 @@ public final class I2PD_JNI {
      */
     static final String PROCESS_ROLE_CONFLICT = "process-role-conflict";
 
+    /** Read or resolve a bounded address review on the service worker. */
+    static native String addressReview(String request);
+
     /**
      * Result token returned when a stop request aborted an in-progress
      * start. {@link DaemonWrapper} maps it to the stopped state.

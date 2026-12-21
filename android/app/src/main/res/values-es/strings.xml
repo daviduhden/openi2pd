@@ -622,4 +622,12 @@ Defines native Android application resources.
     <string name="memory_elevated">Presión de memoria elevada</string>
     <string name="memory_critical">Presión de memoria crítica</string>
     <string name="memory_emergency">Deteniendo el router por falta de memoria</string>
+    <string name="book_review">Revisar cambios firmados</string>
+    <string name="book_choices">Destinos alternativos</string>
+    <string name="book_no_choices">Sin cambios ni alternativas para mostrar</string>
+    <string name="book_approve">Aprobar</string>
+    <string name="book_promote">Hacer principal</string>
+    <string name="book_reject">Rechazar</string>
+    <string name="book_drop">Quitar alternativa</string>
+    <string name="book_queued">Solicitud en cola. Actualiza antes de reintentar.</string>
 </resources>

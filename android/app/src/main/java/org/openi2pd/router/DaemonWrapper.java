@@ -648,6 +648,20 @@ public class DaemonWrapper {
         }
     }
 
+    /** Forward a native address review without retaining its operands. */
+    public String addressReview(String request) {
+        synchronized (lock) {
+            if (!state.isStartedOkay())
+                return "";
+        }
+        try {
+            return I2PD_JNI.addressReview(request);
+        } catch (RuntimeException | LinkageError e) {
+            Log.e(TAG, "address review unavailable");
+            return "";
+        }
+    }
+
     /* Remove one name; false when absent or invalid. */
     public boolean removeAddress(String name) {
         synchronized (lock) {

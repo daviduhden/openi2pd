@@ -1575,6 +1575,36 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (
 		"");
 }
 
+/// Only address review requests may reach the local dispatcher.
+JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
+	JNIEnv * env, jclass, jstring input) noexcept
+{
+	return JniStringCall (env, [&] () -> jstring
+	{
+		if (!JavaStringWithin (env, input, 512)) return NewStringChecked (env, "");
+		ScopedUtfChars request (env, input);
+		if (!request || request.view ().size () > 512) return NewStringChecked (env, "");
+		const auto line = std::string ("I2PDTUI/1 ").append (request.view ());
+		auto parsed = i2p::tui::ParseRequest (line);
+		if (!parsed) return NewStringChecked (env, "");
+		using Type = i2p::tui::RequestType;
+		switch (parsed->type)
+		{
+		case Type::AddressPending:
+		case Type::AddressChoices:
+		case Type::AdminAddressReview:
+		case Type::AdminAddressChoice: break;
+		default: return NewStringChecked (env, "");
+		}
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return NewStringChecked (env, "");
+		const auto result = i2p::tui::Dispatch (line).response;
+		const auto start = result.find ('\n');
+		if (start == result.npos || !result.starts_with ("I2PDTUI/1 OK ")) return NewStringChecked (env, "");
+		return NewStringChecked (env, std::string_view (result).substr (start + 1));
+	}, "");
+}
+
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getAddressBook (JNIEnv * env, jclass)
 {
 	return JniStringCall (

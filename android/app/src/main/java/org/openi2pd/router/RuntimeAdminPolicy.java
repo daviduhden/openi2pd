@@ -56,6 +56,43 @@ final class RuntimeAdminPolicy {
         // Static helpers.
     }
 
+    /** Immutable confirmation operands from one address snapshot. */
+    record AddressDecision(String description, String accept, String decline) {}
+
+    static List<AddressDecision> decisions(String name, String raw) {
+        List<AddressDecision> items = new ArrayList<>();
+        if (raw == null || raw.length() > 32768 || name == null) return items;
+        String primary = null;
+        for (String line : raw.split("\n", 34)) {
+            if (line.isEmpty()) continue;
+            if (name.isEmpty() && line.startsWith("change=")) {
+                String[] row = line.substring(7).split("\\|", -1);
+                if (row.length != 6 || !row[0].matches("[0-9a-f]{32}")
+                        || !row[1].matches("add|update|adddest|addname|addsubdomain|changedest|changename|remove|removeall")
+                        || !row[2].matches("[A-Za-z0-9_.-]{0,255}")
+                        || !row[3].matches("[A-Za-z0-9_.-]{0,255}")
+                        || !row[4].matches("[0-9]{1,10}") || !row[5].matches("[0-9]{1,20}")
+                        || items.size() >= 32) return Collections.emptyList();
+                String description = row[1] + " " + row[2]
+                        + (row[3].isEmpty() ? "" : " ← " + row[3]) + " (#" + row[4] + ")";
+                items.add(new AddressDecision(description, "ADMIN ADDRESS-APPROVE " + row[0],
+                        "ADMIN ADDRESS-REJECT " + row[0]));
+            } else if (name.matches("[A-Za-z0-9_.-]{1,255}") && line.startsWith("choice=")) {
+                String label = line.substring(7);
+                if (!label.matches("[a-z2-7]{52}") || label.equals(primary) || items.size() >= 7)
+                    return Collections.emptyList();
+                if (primary == null) {
+                    primary = label;
+                    continue;
+                }
+                String pair = name + " " + primary + " " + label;
+                items.add(new AddressDecision(name + "\n" + primary + "\n→ " + label,
+                        "ADMIN ADDRESS-SELECT " + pair, "ADMIN ADDRESS-DROP " + pair));
+            } else return Collections.emptyList();
+        }
+        return items;
+    }
+
     /*
      * A tunnel service name is one printable, whitespace-free token.
      * The native parser rejects a space outright, so the UI must not

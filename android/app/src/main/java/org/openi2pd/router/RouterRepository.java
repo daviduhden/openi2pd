@@ -188,6 +188,16 @@ public final class RouterRepository implements RouterService.Listener {
         local.readAddressBook(callback);
     }
 
+    /** Forward a native address review without retaining its operands. */
+    public void addressReview(String request, java.util.function.Consumer<String> callback) {
+        RouterService local = service;
+        if (closed || local == null) {
+            mainHandler.post(() -> callback.accept(""));
+            return;
+        }
+        local.addressReview(request, callback);
+    }
+
     public void readBlockedAddresses(java.util.function.Consumer<String> callback) {
         RouterService local = service;
         if (closed || local == null) {

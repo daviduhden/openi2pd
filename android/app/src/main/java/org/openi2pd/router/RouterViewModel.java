@@ -75,6 +75,11 @@ public class RouterViewModel extends AndroidViewModel {
         repository.readAddressBook(callback);
     }
 
+    /** Forward a native address review without retaining its operands. */
+    public void addressReview(String request, java.util.function.Consumer<String> callback) {
+        repository.addressReview(request, callback);
+    }
+
     public void readBlockedAddresses(java.util.function.Consumer<String> callback) {
         repository.readBlockedAddresses(callback);
     }

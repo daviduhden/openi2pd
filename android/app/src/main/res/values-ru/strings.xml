@@ -626,4 +626,12 @@ Defines native Android application resources.
     <string name="memory_elevated">Высокая нагрузка на память</string>
     <string name="memory_critical">Критическая нагрузка на память</string>
     <string name="memory_emergency">Остановка из-за нехватки памяти</string>
+    <string name="book_review">Проверить подписанные изменения</string>
+    <string name="book_choices">Другие назначения</string>
+    <string name="book_no_choices">Нет изменений или альтернатив</string>
+    <string name="book_approve">Одобрить</string>
+    <string name="book_promote">Сделать основным</string>
+    <string name="book_reject">Отклонить</string>
+    <string name="book_drop">Удалить вариант</string>
+    <string name="book_queued">Запрос в очереди. Обновите список перед повтором.</string>
 </resources>

@@ -631,4 +631,12 @@ Defines native Android application resources.
     <string name="memory_elevated">High memory pressure</string>
     <string name="memory_critical">Critical memory pressure</string>
     <string name="memory_emergency">Stopping due to insufficient memory</string>
+    <string name="book_review">Review signed changes</string>
+    <string name="book_choices">Alternative destinations</string>
+    <string name="book_no_choices">No changes or alternatives to display</string>
+    <string name="book_approve">Approve</string>
+    <string name="book_promote">Make primary</string>
+    <string name="book_reject">Reject</string>
+    <string name="book_drop">Remove alternative</string>
+    <string name="book_queued">Request queued. Refresh before retrying.</string>
 </resources>

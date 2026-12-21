@@ -126,6 +126,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+The JNI address review bridge only accepts the four review request
+types. Keep the primary and chosen label together in the confirmation
+record. A queued result requires refresh before another submission.
+
 OperationalMetrics publishes literal and indexed keys. JNI must consume
 both as synchronous string views. Check both ABI builds when changing
 the metric sink, since Java parser tests never instantiate the C++ adapter.

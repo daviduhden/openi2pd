@@ -94,6 +94,7 @@ public final class AddressBookFragment extends Fragment {
         button(content, R.string.address_book_add, ignored -> addDialog());
         button(content, R.string.address_book_block, ignored -> blockDialog());
         button(content, R.string.address_book_blocked_list, ignored -> blockedDialog());
+        button(content, R.string.book_review, ignored -> review(""));
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -179,6 +180,7 @@ public final class AddressBookFragment extends Fragment {
                 }
                 row.setOnClickListener(ignored -> removeDialog(name));
                 rows.addView(row);
+                if (!blinded) button(rows, R.string.book_choices, ignored -> review(name));
                 if (++count >= 200)
                     break;
             }
@@ -450,6 +452,51 @@ public final class AddressBookFragment extends Fragment {
                                         });
                                     })
                             .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    private void review(String name) {
+        if (busy || status == null || (!name.isEmpty() && !name.matches("[A-Za-z0-9_.-]{1,255}"))) return;
+        int expected = generation;
+        busy = true;
+        model.addressReview(name.isEmpty() ? "ADDRESS-PENDING" : "ADDRESS-CHOICES " + name, raw -> {
+            if (generation != expected || !isAdded() || status == null) return;
+            busy = false;
+            var items = RuntimeAdminPolicy.decisions(name, raw);
+            if (items.isEmpty()) {
+                status.setText(R.string.book_no_choices);
+                return;
+            }
+            String[] labels = new String[items.size()];
+            for (int i = 0; i < items.size(); ++i) labels[i] = items.get(i).description();
+            var token = dialogs.token();
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(name.isEmpty() ? R.string.book_review : R.string.book_choices)
+                    .setItems(labels, (dialog, index) -> {
+                        if (!maySubmitDialog(token)) return;
+                        var item = items.get(index);
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setMessage(item.description())
+                                .setPositiveButton(name.isEmpty() ? R.string.book_approve : R.string.book_promote,
+                                        (d, w) -> submitDecision(token, item.accept()))
+                                .setNeutralButton(name.isEmpty() ? R.string.book_reject : R.string.book_drop,
+                                        (d, w) -> submitDecision(token, item.decline()))
+                                .setNegativeButton(R.string.action_cancel, null));
+                    })
+                    .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    private void submitDecision(UiDialogEpoch.Token token, String request) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        int expected = generation;
+        model.addressReview(request, result -> {
+            if (generation != expected || !isAdded() || status == null) return;
+            busy = false;
+            if (result.contains("\nresult=ok\n")) refresh();
+            else status.setText(result.contains("\nresult=accepted\n")
+                    ? R.string.book_queued : R.string.address_book_failed);
         });
     }
 

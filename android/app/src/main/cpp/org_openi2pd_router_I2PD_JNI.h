@@ -96,6 +96,7 @@ extern "C"
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (JNIEnv *, jclass, jlong, jint);
 
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (JNIEnv *, jclass, jstring) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getAddressBook (JNIEnv *, jclass);
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addAddressWithResult (
 		JNIEnv *, jclass, jstring, jstring, jboolean);

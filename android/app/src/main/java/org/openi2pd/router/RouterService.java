@@ -1938,6 +1938,28 @@ public class RouterService extends Service {
         }
     }
 
+    /** Forward a native address review without retaining its operands. */
+    public void addressReview(String request, java.util.function.Consumer<String> callback) {
+        Executor executor = worker;
+        try {
+            if (destroyed || executor == null)
+                throw new RejectedExecutionException();
+            executor.execute(() -> {
+                String result = "";
+                try {
+                    DaemonWrapper local = daemon;
+                    result = local == null ? "" : local.addressReview(request);
+                } catch (RuntimeException | LinkageError error) {
+                    result = "";
+                }
+                String response = result;
+                mainHandler.post(() -> callback.accept(response));
+            });
+        } catch (RejectedExecutionException error) {
+            mainHandler.post(() -> callback.accept(""));
+        }
+    }
+
     /* Read deleted-host patterns on the control worker. */
     public void readBlockedAddresses(java.util.function.Consumer<String> callback) {
         Executor executor = worker;

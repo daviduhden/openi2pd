@@ -30,6 +30,21 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void reviewBindsPrimaryAndRejectsMalformedSelections() {
+        String primary = "a".repeat(52);
+        String next = "b".repeat(52);
+        String rows = "choice=" + primary + "\nchoice=" + next;
+        var choices = RuntimeAdminPolicy.decisions("site.i2p", rows);
+        assertEquals(1, choices.size());
+        assertEquals("ADMIN ADDRESS-SELECT site.i2p " + primary + " " + next, choices.get(0).accept());
+        assertTrue(RuntimeAdminPolicy.decisions("site.i2p", "choice=bad\n" + rows).isEmpty());
+        String id = "a".repeat(32);
+        var signed = RuntimeAdminPolicy.decisions("", "change=" + id + "|remove|site.i2p||1|1000");
+        assertEquals("ADMIN ADDRESS-REJECT " + id, signed.get(0).decline());
+        assertTrue(RuntimeAdminPolicy.decisions("", "change=invalid|add|site.i2p||1|0").isEmpty());
+    }
+
+    @Test
     public void tunnelNameBoundMatchesTheNativeVerb() {
         assertTrue(RuntimeAdminPolicy.isValidTunnelName("web"));
         assertTrue(RuntimeAdminPolicy.isValidTunnelName(repeat('a', 64)));
