@@ -84,6 +84,20 @@ int main ()
 		return std::string { };
 	};
 
+	{
+		NetDb local;
+		local.SetReseedTestHooks (hooks);
+		assert (!local.RequestLocalReseed (ReseedSource::Document, {}));
+		assert (!local.RequestLocalReseed (ReseedSource::Inbox, "other"));
+		assert (local.RequestLocalReseed (ReseedSource::Document, "bad"));
+		assert (WaitFor ([&] { return !local.IsReseeding (); }, std::chrono::seconds (2)));
+		const auto state = local.GetReseedState ();
+		assert (state.source == ReseedSource::Document && state.phase == ReseedPhase::Failed);
+		assert (!state.imported && state.lastError == "protocol" && !fetchCount.load ());
+		local.Stop ();
+		assert (!local.RequestLocalReseed (ReseedSource::Document, "bad"));
+	}
+
 	NetDb database;
 	database.SetReseedTestHooks (hooks);
 
@@ -101,6 +115,7 @@ int main ()
 	}
 	assert (database.IsReseeding ());
 	assert (!database.RequestReseed ());
+	assert (!database.RequestLocalReseed (ReseedSource::Inbox, {}));
 	{
 		const auto state = database.GetReseedState ();
 		assert (state.phase == ReseedPhase::Running);

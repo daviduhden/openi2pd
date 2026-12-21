@@ -69,6 +69,11 @@ namespace data
 	// or a credential.
 	constexpr size_t RESEED_MAX_ERROR_LENGTH = 128;
 
+	constexpr size_t MAX_LOCAL_RESEED_BYTES = 8 * 1024 * 1024;
+
+	/// Manual imports never select a URL, a ZIP or a caller path.
+	enum class ReseedSource : uint8_t { Configured, Inbox, Document };
+
 	enum class ReseedPhase : uint8_t
 	{
 		Idle,
@@ -83,6 +88,8 @@ namespace data
 		ReseedPhase phase { ReseedPhase::Idle };
 		bool enabled { true };
 		uint32_t attempts { 0 };
+		ReseedSource source = ReseedSource::Configured;
+		int imported = 0, skippedStale = 0;
 		uint32_t succeeded { 0 };
 		uint64_t lastAttemptMs { 0 };
 		uint64_t lastSuccessMs { 0 };
@@ -155,6 +162,11 @@ namespace data
 		int ProcessSU3File (const char * filename);
 		int ProcessZIPFile (const char * filename);
 		ReseedResult ReadSU3File (const char * filename);
+
+		/// Import one bounded snapshot on the owning reseed thread.
+		/// Inbox reads the fixed data-directory leaf. Document consumes
+		/// a caller-owned copy. Both require a fresh signed SU3.
+		ReseedResult ImportLocal (ReseedSource source, std::string bytes, const std::stop_token & token);
 		ReseedResult ReadZIPFile (const char * filename);
 
 		/// Load the SU3 signing certificates into the in-process trust store.
@@ -187,7 +199,8 @@ namespace data
 		static void LoadCertificate (const std::string & filename, SigningKeys & keys);
 
 		ReseedResult ProcessSU3Stream (std::istream & s, const std::stop_token & token, bool requireFresh = false);
-		ReseedResult ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token);
+		ReseedResult ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token,
+			bool authenticated = false);
 
 		bool FindZipDataDescriptor (std::istream & s);
 

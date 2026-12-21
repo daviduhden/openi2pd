@@ -1251,6 +1251,15 @@ namespace data
 		return StartReseedLocked ();
 	}
 
+	bool NetDb::RequestLocalReseed (ReseedSource source, std::string document)
+	{
+		if (source != ReseedSource::Document && source != ReseedSource::Inbox) return false;
+		if ((source == ReseedSource::Inbox) != document.empty () || document.size () > MAX_LOCAL_RESEED_BYTES)
+			return false;
+		std::lock_guard lock (m_ReseedMutex);
+		return !IsBootstrapping () && StartReseedLocked (source, std::move (document));
+	}
+
 	TrustInventory NetDb::GetReseedTrust () const
 	{
 		std::lock_guard lock (m_ReseedStateMutex);
@@ -1278,7 +1287,7 @@ namespace data
 		m_ReseedHooks = hooks;
 	}
 
-	bool NetDb::StartReseedLocked ()
+	bool NetDb::StartReseedLocked (ReseedSource source, std::string document)
 	{
 		if (!IsReseedEnabled ())
 		{
@@ -1311,6 +1320,8 @@ namespace data
 				std::lock_guard<std::mutex> state (m_ReseedStateMutex);
 				m_ReseedState.phase = ReseedPhase::Running;
 				m_ReseedTrust = {};
+				m_ReseedState.source = source;
+				m_ReseedState.imported = m_ReseedState.skippedStale = 0;
 				m_ReseedState.enabled = true;
 				++m_ReseedState.attempts;
 				m_ReseedState.lastAttemptMs = i2p::util::GetMillisecondsSinceEpoch ();
@@ -1319,7 +1330,10 @@ namespace data
 			m_IsReseeding.store (true, std::memory_order_relaxed);
 			auto * reseeder = m_Reseeder.get ();
 			m_ReseedThread = std::make_unique<std::jthread> (
-				[this, reseeder] (std::stop_token token) { RunReseedJob (reseeder, std::move (token)); });
+				[this, reseeder, source, document = std::move (document)] (std::stop_token token) mutable
+				{
+					RunReseedJob (reseeder, std::move (token), source, std::move (document));
+				});
 		}
 		catch (...)
 		{
@@ -1334,7 +1348,7 @@ namespace data
 		return true;
 	}
 
-	void NetDb::RunReseedJob (Reseeder * reseeder, std::stop_token token)
+	void NetDb::RunReseedJob (Reseeder * reseeder, std::stop_token token, ReseedSource source, std::string document)
 	{
 		i2p::util::SetThreadName ("Reseed");
 		ReseedResult result;
@@ -1347,7 +1361,8 @@ namespace data
 					std::lock_guard lock (m_ReseedStateMutex);
 					m_ReseedTrust = reseeder->GetTrustInventory ();
 				}
-				result = reseeder->Bootstrap (token);
+				result = source == ReseedSource::Configured ? reseeder->Bootstrap (token)
+					: reseeder->ImportLocal (source, std::move (document), token);
 			}
 			catch (const std::exception &)
 			{
@@ -1369,6 +1384,8 @@ namespace data
 	{
 		{
 			std::lock_guard<std::mutex> lock (m_ReseedStateMutex);
+			m_ReseedState.imported = result.imported;
+			m_ReseedState.skippedStale = result.skippedStale;
 			// `enabled` was published by StartReseedLocked(); this completion
 			// path deliberately avoids a configuration read so it also runs
 			// while the process is tearing down.

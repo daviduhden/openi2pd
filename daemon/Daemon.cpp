@@ -198,7 +198,8 @@ namespace util
 				// the owned, cancellable NetDb job and returns immediately, so
 				// a slow mirror cannot stall the local-IPC thread or delay
 				// shutdown (NetDb::Stop() cancels and joins the job).
-				if (i2p::data::netdb.RequestReseed ())
+				if (command.enabled ? i2p::data::netdb.RequestLocalReseed (i2p::data::ReseedSource::Inbox)
+									: i2p::data::netdb.RequestReseed ())
 				{
 					result.outcome = AdminOutcome::Started;
 					result.value = 1;

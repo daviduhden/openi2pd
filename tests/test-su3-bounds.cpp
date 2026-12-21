@@ -161,7 +161,9 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	AppendBe16 (bytes, 0);
 	AppendBe16 (bytes, 3);
 	bytes.resize (40, 0);
-	bytes.resize (56, '0');
+	constexpr char publication[] = "1700000000";
+	bytes.insert (bytes.end (), publication, publication + 10);
+	bytes.resize (56, 0);
 	bytes.insert (bytes.end (), signer, signer + 7);
 	bytes.insert (bytes.end (), { 'P', 'K', 3, 4 });
 	unsigned char digest[64] { };
@@ -194,8 +196,25 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	i2p::data::Reseeder reader;
 	assert (reader.LoadCertificates () == 1);
 	const auto valid = WriteCase (directory, "signed.su3", bytes);
+	using i2p::data::ReseedSource;
+	const auto document = [&] { return std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()); };
+	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
+	// A valid signature reaches the intentionally truncated ZIP.
+	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "protocol");
+	assert (reader.ImportLocal (ReseedSource::Configured, document (), {}).error == "bounds");
+	assert (reader.ImportLocal (ReseedSource::Document, std::string (i2p::data::MAX_LOCAL_RESEED_BYTES + 1, 'x'),
+		{}).error == "bounds");
+	std::stop_source cancellation;
+	cancellation.request_stop ();
+	assert (reader.ImportLocal (ReseedSource::Document, document (), cancellation.get_token ()).cancelled);
+	reader.SetClockForTesting ([] { return uint64_t { 1703000000000ULL }; });
+	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "stale bundle");
+	reader.SetClockForTesting ([] { return uint64_t { 1699999699000ULL }; });
+	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "stale bundle");
+	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
 	bytes.at (offset) ^= 1;
 	const auto invalid = WriteCase (directory, "bad-signature.su3", bytes);
+	assert (reader.ImportLocal (ReseedSource::Document, document (), {}).error == "signature");
 	bytes.at (offset) ^= 1;
 	bytes.at (offset - 1) ^= 1;
 	const auto changed = WriteCase (directory, "changed-content.su3", bytes);

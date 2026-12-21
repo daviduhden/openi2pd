@@ -315,6 +315,8 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 }
                 case REFRESH -> { service.refresh(); result.accept(""); }
                 case CLEAR_LOGS -> { service.clearLogs(); result.accept(""); }
+                case LOCAL_RESEED -> service.importReseed(document(args[0]),
+                        () -> !active(request), result);
                 case RESEED -> service.requestReseed(result);
                 case TRANSIT -> service.setTransit(enabled, result);
                 case BANDWIDTH -> service.setBandwidth(args[0], result);

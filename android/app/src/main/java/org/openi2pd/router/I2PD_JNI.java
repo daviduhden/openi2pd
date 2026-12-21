@@ -296,6 +296,9 @@ public final class I2PD_JNI {
      */
     public static native String requestReseed();
 
+    /** Submit one bounded provider snapshot for SU3 verification. */
+    static native String importReseed(byte[] data);
+
     /* Apply transit acceptance through the typed admin queue. */
     static native String setTransit(boolean enabled);
 
@@ -307,7 +310,8 @@ public final class I2PD_JNI {
 
     /*
      * Bounded, non-secret reseed status with ordered phase, enabled,
-     * attempts, succeeded, lastAttemptMs, lastSuccessMs and lastError.
+     * attempts, succeeded, lastAttemptMs, lastSuccessMs, lastError
+     * and optional local SU3 imported and stale counts.
      * An empty string means the router is not running.
      */
     public static native String getReseedStatus();

@@ -461,7 +461,11 @@ static void TestFields ()
 static void TestAdminCommands ()
 {
 	auto reseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED");
-	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed);
+	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed && !reseed->enabled);
+	auto localReseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL");
+	assert (localReseed && localReseed->type == RequestType::AdminReseed && localReseed->enabled);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL /tmp/other"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL https://example.invalid"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RESEED now").has_value ());
 
 	auto graceful = ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL");

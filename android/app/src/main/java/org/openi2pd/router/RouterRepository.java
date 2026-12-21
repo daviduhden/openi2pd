@@ -394,6 +394,15 @@ public final class RouterRepository implements RouterService.Listener {
      * as {@code unavailable} rather than an intent fallback because the
      * result is part of the contract.
      */
+    public void importReseed(android.net.Uri source, java.util.function.Consumer<String> callback) {
+        RouterControlClient local = service;
+        if (closed || local == null) {
+            mainHandler.post(() -> callback.accept("unavailable"));
+            return;
+        }
+        local.importReseed(source, callback);
+    }
+
     public void requestReseed(java.util.function.Consumer<String> callback) {
         RouterControlClient local = service;
         if (closed || local == null) {

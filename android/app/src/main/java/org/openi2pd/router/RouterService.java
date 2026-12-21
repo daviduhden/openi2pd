@@ -2167,6 +2167,18 @@ public class RouterService extends Service {
      */
     public void importTorrent(
             int tunnel, android.net.Uri document, java.util.function.Consumer<String> callback) {
+        importDocument(tunnel, document, false, () -> false, callback);
+    }
+
+    /** The caller supplies session revocation, never a storage path. */
+    void importReseed(android.net.Uri source, java.util.function.BooleanSupplier revoked,
+            java.util.function.Consumer<String> callback) {
+        importDocument(0, source, true, revoked, token -> callback.accept(
+                token.startsWith("I2PDTUI/") ? "failed" : token));
+    }
+
+    private void importDocument(int tunnel, android.net.Uri document, boolean reseed,
+            java.util.function.BooleanSupplier revoked, java.util.function.Consumer<String> callback) {
         final long requestOwnerEpoch = ownerEpoch;
         if (destroyed || tunnel < 0 || document == null || !"content".equals(document.getScheme())
                 || !torrentInFlight.compareAndSet(false, true)) {
@@ -2213,10 +2225,13 @@ public class RouterService extends Service {
                         }
                         byte[] metadata;
                         try (java.io.InputStream input = opened.createInputStream()) {
-                            metadata = TorrentDocumentReader.read(input, cancellation::isCanceled);
+                            metadata = TorrentDocumentReader.read(input,
+                                    () -> cancellation.isCanceled() || revoked.getAsBoolean());
                         }
                         cancellation.throwIfCanceled();
-                        response = I2PD_JNI.importTorrent(tunnel, metadata);
+                        if (destroyed || revoked.getAsBoolean()) throw new java.io.IOException();
+                        response = reseed ? I2PD_JNI.importReseed(metadata)
+                                : I2PD_JNI.importTorrent(tunnel, metadata);
                     }
                 } catch (Throwable error) {
                     // Provider exception text may contain document

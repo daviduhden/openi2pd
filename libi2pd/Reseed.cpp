@@ -16,6 +16,13 @@
 #include <array>
 #include <string.h>
 #include <chrono>
+#include <charconv>
+#include <algorithm>
+#ifndef _WIN32
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
@@ -51,6 +58,10 @@
 #endif
 #include "I2PEndian.h"
 #include "Reseed.h"
+#include "Modern.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "FS.h"
 #include "Log.h"
 #include "Identity.h"
@@ -515,6 +526,76 @@ namespace data
 		return ReadZIPFile (filename).imported;
 	}
 
+	// The operator owns the data directory. Open one fixed leaf,
+	// verify the opened object, and retain no file across imports.
+	static bool ReadReseedInbox (std::string & bytes, const std::stop_token & token)
+	{
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (20);
+		const auto path = std::filesystem::path (i2p::fs::GetDataDir ()) / "i2preseed.su3";
+#ifdef _WIN32
+		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
+			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (handle == INVALID_HANDLE_VALUE) return false;
+		auto closeFile = i2p::modern::ScopeExit ([handle] { CloseHandle (handle); });
+		BY_HANDLE_FILE_INFORMATION info {};
+		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
+			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
+			|| info.nFileSizeLow > MAX_LOCAL_RESEED_BYTES) return false;
+		bytes.resize (info.nFileSizeLow);
+#else
+		const int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
+		if (fd < 0) return false;
+		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
+		struct stat info {};
+		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
+			|| info.st_size <= 0 || static_cast<uint64_t> (info.st_size) > MAX_LOCAL_RESEED_BYTES) return false;
+		bytes.resize (static_cast<size_t> (info.st_size));
+#endif
+		for (size_t pos = 0; pos < bytes.size ();)
+		{
+			if (token.stop_requested () || std::chrono::steady_clock::now () >= deadline) return false;
+			const auto size = (std::min<size_t>) (16384, bytes.size () - pos);
+#ifdef _WIN32
+			DWORD count = 0;
+			if (!ReadFile (handle, bytes.data () + pos, static_cast<DWORD> (size), &count, nullptr) || !count)
+				return false;
+#else
+			const auto count = read (fd, bytes.data () + pos, size);
+			if (count <= 0) return false;
+#endif
+			pos += static_cast<size_t> (count);
+		}
+		return std::chrono::steady_clock::now () < deadline;
+	}
+
+	ReseedResult Reseeder::ImportLocal (ReseedSource source, std::string bytes, const std::stop_token & token)
+	{
+		ReseedResult result;
+		if (token.stop_requested ())
+		{
+			result.cancelled = true;
+			result.error = "cancelled";
+			return result;
+		}
+		if (source == ReseedSource::Inbox && bytes.empty ())
+		{
+			if (!ReadReseedInbox (bytes, token))
+			{
+				result.cancelled = token.stop_requested ();
+				result.error = result.cancelled ? "cancelled" : "file";
+				return result;
+			}
+		}
+		else if (source != ReseedSource::Document || bytes.empty () || bytes.size () > MAX_LOCAL_RESEED_BYTES)
+		{
+			result.error = "bounds";
+			return result;
+		}
+		std::istringstream input (std::move (bytes));
+		return ProcessSU3Stream (input, token, true);
+	}
+
 	ReseedResult Reseeder::ReadSU3File (const char * filename)
 	{
 		ReseedResult result;
@@ -775,14 +856,18 @@ namespace data
 			// MAX_FILE_AGE (30 days). A local file named by reseed.file is read
 			// with requireFresh=false because the operator supplied it
 			// deliberately and its age is that operator's decision.
-			char * end = nullptr;
-			const unsigned long long epoch = std::strtoull (version.data (), &end, 10);
-			const auto now = NowMilliseconds ();
-			constexpr uint64_t MAX_FILE_AGE = 30ULL * 24 * 60 * 60 * 1000;
-			if (end == version.data () || *end || epoch < 1400000000ULL
-				|| static_cast<uint64_t> (epoch) * 1000ULL + MAX_FILE_AGE < now)
+			const auto * first = version.data ();
+			const auto * last = first + versionLength;
+			const auto * padding = std::find (first, last, '\0');
+			uint64_t epoch = 0;
+			const auto [tail, error] = std::from_chars (first, padding, epoch);
+			const auto now = NowMilliseconds () / 1000;
+			constexpr uint64_t MAX_FILE_AGE = 30ULL * 24 * 60 * 60;
+			if (error != std::errc {} || tail != padding
+				|| !std::all_of (padding, last, [] (char byte) { return !byte; })
+				|| epoch < 1400000000ULL || epoch > now + 300 || (epoch < now && now - epoch > MAX_FILE_AGE))
 			{
-				LogPrint (eLogError, "Reseed: Stale or invalid SU3 version ", version.data ());
+				LogPrint (eLogError, "Reseed: Stale or invalid SU3 version");
 				return failure ("stale bundle");
 			}
 		}
@@ -884,15 +969,19 @@ namespace data
 		// ZIP seeks, header reads and descriptor scans must all see
 		// EOF at the end of the signed content, before the signature.
 		std::istringstream archive (std::move (authenticated));
-		return ProcessZIPStream (archive, contentLength, token);
+		return ProcessZIPStream (archive, contentLength, token, true);
 	}
 
 	const uint32_t ZIP_HEADER_SIGNATURE = 0x04034B50;
 	const uint32_t ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE = 0x02014B50;
 	const uint16_t ZIP_BIT_FLAG_DATA_DESCRIPTOR = 0x0008;
-	ReseedResult Reseeder::ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token)
+	ReseedResult Reseeder::ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token,
+		bool authenticated)
 	{
 		ReseedResult result;
+		// Hold bounded candidate records until extraction has succeeded.
+		// NetDb independently verifies each identity and signature.
+		std::vector<std::vector<uint8_t>> candidates;
 		size_t processedEntries = 0;
 		uint64_t totalUncompressed = 0;
 		// Entries that passed the archive/CRC checks and were offered to the
@@ -922,7 +1011,7 @@ namespace data
 				return;
 			}
 			++considered;
-			if (TargetNetDb ().ImportReseedRouter (data, static_cast<int> (size))) ++result.imported;
+			if (size <= MAX_RI_BUFFER_SIZE) candidates.emplace_back (data, data + size);
 		};
 
 		auto contentPosition = s.tellg ();
@@ -937,18 +1026,13 @@ namespace data
 				result.cancelled = true;
 				return stopWith ("cancelled");
 			}
-			if (processedEntries >= MAX_RESEED_ENTRIES)
-			{
-				LogPrint (eLogWarning, "Reseed: Archive entry limit reached");
-				break;
-			}
-			++processedEntries;
 			uint32_t signature = 0;
 			s.read ((char *)&signature, sizeof (signature));
-			if (s.gcount () != static_cast<std::streamsize> (sizeof (signature))) break;
+			if (s.gcount () != static_cast<std::streamsize> (sizeof (signature))) return stopWith ("protocol");
 			signature = le32toh (signature);
 			if (signature == ZIP_HEADER_SIGNATURE)
 			{
+				if (++processedEntries > MAX_RESEED_ENTRIES) return stopWith ("bounds");
 				// next local file
 				s.seekg (2, std::ios::cur); // version
 				uint16_t bitFlag = 0;
@@ -1016,13 +1100,16 @@ namespace data
 					s.read ((char *)&uncompressedSize, 4);
 					uncompressedSize = le32toh (uncompressedSize);
 
+					if (!s || pos < 0 || s.tellg () - pos != std::streamoff (compressedSize + 12))
+						return stopWith ("protocol");
 					// now we know compressed and uncompressed size
 					s.seekg (pos, std::ios::beg); // back to compressed data
 				}
 
-				LogPrint (eLogDebug, "Reseed: Processing file ", localFileName, " ", compressedSize, " bytes");
+				if (compressionMethod != 0 && compressionMethod != 8) return stopWith ("protocol");
 				if (!compressedSize)
 				{
+					if (authenticated) return stopWith ("protocol");
 					LogPrint (eLogWarning, "Reseed: Unexpected size 0. Skipped");
 					continue;
 				}
@@ -1046,16 +1133,17 @@ namespace data
 					LogPrint (eLogError, "Reseed: Truncated zip file data");
 					return stopWith ("protocol");
 				}
-				if (compressionMethod) // we assume Deflate
+				if (bitFlag & ZIP_BIT_FLAG_DATA_DESCRIPTOR) compressed.resize (compressed.size () - 4);
+				if (compressionMethod == 8)
 				{
 					// Allocate before touching zlib state so an allocation
 					// failure cannot leave an initialised stream behind.
 					std::vector<uint8_t> uncompressed (uncompressedSize);
 					z_stream inflator;
 					memset (&inflator, 0, sizeof (inflator));
-					inflateInit2 (&inflator, -MAX_WBITS); // no zlib header
+					if (inflateInit2 (&inflator, -MAX_WBITS) != Z_OK) return stopWith ("deflate");
 					inflator.next_in = compressed.data ();
-					inflator.avail_in = compressedSize;
+					inflator.avail_in = static_cast<uInt> (compressed.size ());
 					inflator.next_out = uncompressed.data ();
 					inflator.avail_out = uncompressedSize;
 					int err;
@@ -1067,7 +1155,7 @@ namespace data
 					// Release the zlib state before CRC/netDb work so a later
 					// exception cannot leak it.
 					inflateEnd (&inflator);
-					if (err == Z_STREAM_END)
+					if (err == Z_STREAM_END && produced == uncompressedSize && !inflator.avail_in)
 					{
 						uncompressed.resize (produced);
 						// produced is bounded by MAX_RESEED_FILE_SIZE.
@@ -1085,19 +1173,41 @@ namespace data
 						SetReseedReason (result.error, "deflate");
 					}
 				}
-				else // no compression
+				else
+				{
+					if (authenticated && (uncompressedSize != compressed.size ()
+							|| crc32 (0, compressed.data (), static_cast<uInt> (compressed.size ())) != crc_32))
+						return stopWith ("crc");
 					addRouterInfo (compressed.data (), compressed.size ());
+				}
 				if (bitFlag & ZIP_BIT_FLAG_DATA_DESCRIPTOR)
 					s.seekg (12, std::ios::cur); // skip data descriptor section if presented (12 = 16 - 4)
 			}
 			else
 			{
 				if (signature != ZIP_CENTRAL_DIRECTORY_HEADER_SIGNATURE)
-					LogPrint (eLogWarning, "Reseed: Missing zip central directory header");
+					return stopWith ("protocol");
 				break; // no more files
 			}
-			size_t end = s.tellg ();
-			if (end - contentPos >= contentLength) break; // we are beyond contentLength
+			const auto end = s.tellg ();
+			if (end < 0 || static_cast<size_t> (end) - contentPos > contentLength)
+				return stopWith ("protocol");
+			if (static_cast<size_t> (end) - contentPos == contentLength)
+			{
+				if (authenticated) return stopWith ("protocol");
+				break;
+			}
+		}
+		if (!result.error.empty ()) return result;
+		for (const auto & candidate : candidates)
+		{
+			if (token.stop_requested ())
+			{
+				result.cancelled = true;
+				return stopWith ("cancelled");
+			}
+			if (TargetNetDb ().ImportReseedRouter (candidate.data (), static_cast<int> (candidate.size ())))
+				++result.imported;
 		}
 		// A downloaded bundle can add or skip RouterInfos, but it never
 		// deletes a cached peer: an ordinary slow or partially stale mirror
@@ -1120,7 +1230,7 @@ namespace data
 		while (s.good ()) // a broken stream never reaches eof, see ProcessZIPStream
 		{
 			uint8_t nextByte;
-			s.read ((char *)&nextByte, 1);
+			if (!s.read ((char *)&nextByte, 1)) return false;
 			if (nextByte == ZIP_DATA_DESCRIPTOR_SIGNATURE[nextInd])
 			{
 				nextInd++;

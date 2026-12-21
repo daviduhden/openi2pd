@@ -688,4 +688,7 @@ Defines native Android application resources.
     <string name="about_trust_unloaded">not loaded</string>
     <string name="about_trust_label">Trust at load time</string>
     <string name="about_trust_counts">Loaded %1$d · rejected %2$d · revoked %3$d · date or digest alerts %4$d</string>
+    <string name="local_su3">Import signed SU3</string>
+    <string name="local_su3_confirm">Verify this document and import recent routers? Only signed SU3 bundles up to 8 MiB are accepted.</string>
+    <string name="local_su3_counts">Local SU3 · imported %1$d · stale %2$d</string>
 </resources>

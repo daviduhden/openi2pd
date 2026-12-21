@@ -120,6 +120,12 @@ peer or add a hidden external checkout. The reference is for reading only.
   and deadlines on steady time. In `test-timestamp-offset`, vary wall
   and steady ticks independently and include suspend and rollover.
 
+- Exercise local reseed through `RequestLocalReseed` separately from
+  configured file bootstrap. A malformed document never invokes the fetch
+  hook. Keep a correctly signed but truncated ZIP control alongside stale
+  and bad-signature cases in `test-su3-bounds`. In
+  `test-reseed-outdated-bundle`, a valid record followed by truncation
+  must leave the entire candidate batch unpublished.
 - Bootstrap and administrative reseed share one joinable worker.
   `GetBootstrapPhase` controls initial tunnel construction, exploration
   and refresh only. A degraded attempt permits discovery. Never let

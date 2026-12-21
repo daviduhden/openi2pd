@@ -679,4 +679,7 @@ Defines native Android application resources.
     <string name="about_trust_unloaded">sin cargar</string>
     <string name="about_trust_label">Confianza al cargar</string>
     <string name="about_trust_counts">Cargados %1$d · rechazados %2$d · revocados %3$d · alertas de vigencia o huella %4$d</string>
+    <string name="local_su3">Importar SU3 firmado</string>
+    <string name="local_su3_confirm">¿Verificar el documento e importar routers recientes? Solo se aceptan archivos SU3 firmados de hasta 8 MiB.</string>
+    <string name="local_su3_counts">SU3 local · importados %1$d · obsoletos %2$d</string>
 </resources>

@@ -1099,6 +1099,30 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIE
 		"failed");
 }
 
+// The SAF worker submits a bounded byte snapshot. No URI or path
+// crosses JNI. NetDb owns the same single-flight reseed job as TUI.
+JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (
+	JNIEnv * env, jclass, jbyteArray data) noexcept
+{
+	return JniStringCall (env, [&] () -> jstring
+	{
+		const auto length = data ? env->GetArrayLength (data) : 0;
+		if (env->ExceptionCheck ()) return nullptr;
+		if (length <= 0 || static_cast<size_t> (length) > i2p::data::MAX_LOCAL_RESEED_BYTES)
+			return NewStringChecked (env, "failed");
+		std::string bytes (static_cast<size_t> (length), '\0');
+		env->GetByteArrayRegion (data, 0, length, reinterpret_cast<jbyte *> (bytes.data ()));
+		if (env->ExceptionCheck ()) return nullptr;
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return NewStringChecked (env, "unavailable");
+		auto & netdb = i2p::data::netdb;
+		if (netdb.RequestLocalReseed (i2p::data::ReseedSource::Document, std::move (bytes)))
+			return NewStringChecked (env, "started");
+		return NewStringChecked (env, netdb.IsReseeding () ? "already-running"
+			: i2p::data::IsReseedEnabled () ? "busy" : "disabled");
+	}, "failed");
+}
+
 /* Change transit acceptance through the daemon-owned typed queue. */
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setTransit (JNIEnv * env, jclass, jboolean enabled)
 {
@@ -1154,7 +1178,8 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setShareRatio (JNIE
 
 /*
 	 * Bounded, non-secret reseed status record. Fields are phase, enabled,
-	 * attempts, succeeded, lastAttemptMs, lastSuccessMs and lastError,
+	 * attempts, succeeded, lastAttemptMs, lastSuccessMs, lastError
+	 * and optional local SU3 imported/skipped counters,
 	 * separated by `|`.
 	 * The record never waits for the job and never carries a URL or
 	 * credential.
@@ -1185,6 +1210,9 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JN
 				if (ch == '|' || ch == '\n' || ch == '\r' || static_cast<unsigned char> (ch) < 0x20 || ch == 0x7f)
 					ch = ' ';
 			out.append (lastError);
+			if (state.source != i2p::data::ReseedSource::Configured)
+				out.append ("|").append (std::to_string (state.imported))
+					.append ("|").append (std::to_string (state.skippedStale));
 			return NewStringChecked (env, out);
 		},
 		"");

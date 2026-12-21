@@ -758,8 +758,9 @@ namespace tui
 				request.adminValue = family == "4" ? 4 : 6;
 				request.type = RequestType::AdminPeerTest;
 			}
-			else if (action == "RESEED")
+			else if (action == "RESEED" || action == "RESEED-LOCAL")
 			{
+				request.enabled = action == "RESEED-LOCAL";
 				request.type = RequestType::AdminReseed;
 			}
 			else if (action == "SHUTDOWN")

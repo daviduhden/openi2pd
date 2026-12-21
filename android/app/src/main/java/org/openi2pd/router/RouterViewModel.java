@@ -234,6 +234,10 @@ public class RouterViewModel extends AndroidViewModel {
      * Request a bounded, non-blocking NetDb reseed; the callback runs
      * on the main thread.
      */
+    public void importReseed(android.net.Uri source, java.util.function.Consumer<String> callback) {
+        repository.importReseed(source, callback);
+    }
+
     public void requestReseed(java.util.function.Consumer<String> callback) {
         repository.requestReseed(callback);
     }

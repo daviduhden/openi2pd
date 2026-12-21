@@ -68,6 +68,33 @@ public final class RuntimeAdminFragment extends Fragment {
      * a recreated screen.
      */
     private int generation;
+    private int importGeneration = -1;
+    private final androidx.activity.result.ActivityResultLauncher<String[]> signedBundle =
+            registerForActivityResult(
+                    new androidx.activity.result.contract.ActivityResultContracts.OpenDocument(),
+                    source -> {
+                        int expected = importGeneration;
+                        importGeneration = -1;
+                        if (source == null || !isAdded() || status == null || generation != expected)
+                            return;
+                        var token = dialogs.token();
+                        if (!maySubmitDialog(token)) return;
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setTitle(R.string.local_su3)
+                                .setMessage(R.string.local_su3_confirm)
+                                .setNegativeButton(R.string.action_cancel, null)
+                                .setPositiveButton(R.string.local_su3, (dialog, which) -> {
+                                    if (!maySubmitDialog(token)) return;
+                                    busy = true;
+                                    model.importReseed(source, outcome -> {
+                                        if (!isAdded() || generation != expected || status == null)
+                                            return;
+                                        busy = false;
+                                        status.setText(reseedOutcomeLabel(outcome));
+                                        refresh();
+                                    });
+                                }));
+                    });
 
     @Nullable
     @Override
@@ -110,6 +137,19 @@ public final class RuntimeAdminFragment extends Fragment {
         reseed.setText(R.string.runtime_admin_reseed_now);
         reseed.setOnClickListener(ignored -> confirmReseed());
         content.addView(reseed);
+        MaterialButton local = UiFactory.button(requireContext());
+        local.setText(R.string.local_su3);
+        local.setOnClickListener(ignored -> {
+            if (busy || importGeneration == generation) return;
+            importGeneration = generation;
+            try {
+                signedBundle.launch(new String[]{"*/*"});
+            } catch (RuntimeException unavailable) {
+                importGeneration = -1;
+                status.setText(R.string.runtime_admin_control_failed);
+            }
+        });
+        content.addView(local);
 
         content.addView(sectionTitle(R.string.runtime_admin_controls_title));
         TextView controlsHint = new TextView(requireContext());
@@ -301,6 +341,9 @@ public final class RuntimeAdminFragment extends Fragment {
             text.append('\n').append(
                     getString(R.string.runtime_admin_reseed_error, status.lastError()));
         }
+        if (!status.imported().isEmpty())
+            text.append('\n').append(getString(R.string.local_su3_counts,
+                    boundedInt(status.imported()), boundedInt(status.skipped())));
         reseedStatus.setText(text.toString());
     }
 

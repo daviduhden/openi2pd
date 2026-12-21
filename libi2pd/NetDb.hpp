@@ -455,6 +455,9 @@ namespace data
 		// a job is already running; the caller is never blocked. The owned
 		// job is cancelled and joined by Stop().
 		bool RequestReseed ();
+		/// Submit one manual SU3 source. Admission uses the same
+		/// single-flight worker and shutdown fence as network reseed.
+		bool RequestLocalReseed (ReseedSource source, std::string document = {});
 		// Bounded, non-secret administrative view. Never waits for the job.
 		ReseedState GetReseedState () const;
 		/// Copy the last reseed job's public anchor inventory.
@@ -572,8 +575,8 @@ namespace data
 
 		// Reseed internals. StartReseedLocked() requires m_ReseedMutex and
 		// returns false when reseed is disabled or already running.
-		bool StartReseedLocked ();
-		void RunReseedJob (Reseeder * reseeder, std::stop_token token);
+		bool StartReseedLocked (ReseedSource source = ReseedSource::Configured, std::string document = {});
+		void RunReseedJob (Reseeder * reseeder, std::stop_token token, ReseedSource source, std::string document);
 		void PublishReseedCompletion (const ReseedResult & result, bool cancelled);
 		void CancelReseedJob ();
 		enum class RouterSource

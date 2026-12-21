@@ -171,6 +171,7 @@ enum class PromptKind
 	ConfirmTransit,
 	ConfirmOnline,
 	ConfirmReseed,
+	ConfirmLocalReseed,
 	ManagedName,
 	RetireName,
 	ConfirmRetire,
@@ -3760,7 +3761,7 @@ void App::CommitPrompt ()
 		return;
 	}
 
-	if (kind == PromptKind::ConfirmReseed)
+	if (kind == PromptKind::ConfirmReseed || kind == PromptKind::ConfirmLocalReseed)
 	{
 		auto answer = ToLowerAscii (Trim (input));
 		if (!IsAffirmative (answer))
@@ -3768,7 +3769,8 @@ void App::CommitPrompt ()
 			SetStatus (std::string (i2p::i18n::tr ("reseed cancelled")), false);
 			return;
 		}
-		const bool accepted = SendAdminCommand ("ADMIN RESEED");
+		const bool accepted = SendAdminCommand (
+			kind == PromptKind::ConfirmLocalReseed ? "ADMIN RESEED-LOCAL" : "ADMIN RESEED");
 		// The daemon starts the job and returns immediately; the typed
 		// outcome distinguishes a new request from an already running or
 		// disabled one.
@@ -4810,7 +4812,8 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::Connections)
 		line += i2p::i18n::tr (" | t transit | q quit, Tab/0-9 switch, r refresh, ? help");
 	else if (m_Tab == Tab::NetDb)
-		line += std::string (i2p::i18n::tr (" | t certificates")) + std::string (i2p::i18n::tr (
+		line += std::string (i2p::i18n::tr (" | t certificates"))
+			+ std::string (i2p::i18n::tr (" i local SU3")) + std::string (i2p::i18n::tr (
 			" | n routers/leasesets b/u ban/unban e reseed | q quit, Tab/0-9 switch, r refresh, ? help"));
 	else if (m_Tab == Tab::Logs)
 		line += i2p::i18n::tr (
@@ -5250,6 +5253,9 @@ void App::DrawNetDb (int top, int height, int width)
 	show ("Reseeding",
 		value ("netdb.reseeding") == "1" ? std::string (i2p::i18n::tr ("active"))
 										 : std::string (i2p::i18n::tr ("idle")));
+	if (value ("netdb.reseed.local") == "1")
+		show ("Local SU3", value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
+			+ " " + std::string (i2p::i18n::tr ("imported / stale")));
 	const auto phase = value ("netdb.reseed.phase");
 	show ("Reseed phase", phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase);
 	show ("Reseed enabled",
@@ -6950,6 +6956,11 @@ void App::HandleKey (int key)
 		}
 	}
 
+	if (m_Tab == Tab::NetDb && (key == 'i' || key == 'I'))
+	{
+		BeginPrompt (PromptKind::ConfirmLocalReseed, "Import signed i2preseed.su3 from the data directory? [y/N] ");
+		return;
+	}
 	if (m_Tab == Tab::NetDb && (key == 'e' || key == 'E'))
 	{
 		BeginReseedPrompt ();

@@ -112,6 +112,7 @@ namespace tui
 		// LogLevel: zero-based index into the fixed level table.
 		int32_t value = 0;
 		// Transit: requested acceptance state.
+		// Reseed: true selects the fixed signed SU3 inbox only.
 		// AddressAdd: true re-points an existing name (ADDRESS-REPLACE);
 		// false reports `exists` instead of overwriting.
 		bool enabled = false;

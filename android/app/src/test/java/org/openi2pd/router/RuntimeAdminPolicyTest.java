@@ -206,6 +206,11 @@ public class RuntimeAdminPolicyTest {
         assertEquals("1700000000000", status.lastAttemptMs());
         assertEquals("1699999999000", status.lastSuccessMs());
         assertEquals("no server", status.lastError());
+        assertEquals("", status.imported());
+        var local = RuntimeAdminPolicy.parseReseedStatus("succeeded|1|1|1|1|2||17|2");
+        assertEquals("17", local.imported());
+        assertEquals("2", local.skipped());
+        assertFalse(RuntimeAdminPolicy.parseReseedStatus("failed|1|1|0|1|0|file|bad|2").isKnown());
 
         assertFalse(RuntimeAdminPolicy.parseReseedStatus("").isKnown());
         assertFalse(RuntimeAdminPolicy.parseReseedStatus(null).isKnown());

@@ -302,8 +302,9 @@ final class RuntimeAdminPolicy {
      * remember to check.
      */
     record ReseedStatus(String phase, String enabled, String attempts, String succeeded,
-            String lastAttemptMs, String lastSuccessMs, String lastError) {
-        static final ReseedStatus UNKNOWN = new ReseedStatus("", "", "", "", "", "", "");
+            String lastAttemptMs, String lastSuccessMs, String lastError,
+            String imported, String skipped) {
+        static final ReseedStatus UNKNOWN = new ReseedStatus("", "", "", "", "", "", "", "", "");
 
         boolean isKnown() {
             return !phase.isEmpty();
@@ -312,7 +313,7 @@ final class RuntimeAdminPolicy {
 
     /**
      * Decode the ordered fields phase, enabled, attempts, succeeded,
-     * lastAttemptMs, lastSuccessMs and lastError.
+     * lastAttemptMs, lastSuccessMs, lastError and optional local counts.
      * An empty or malformed record yields {@link ReseedStatus#UNKNOWN}
      * so the UI shows the unknown state instead of invented counters.
      */
@@ -321,12 +322,14 @@ final class RuntimeAdminPolicy {
             return ReseedStatus.UNKNOWN;
         }
         String[] fields = raw.split("\\|", -1);
-        if (fields.length != 7) {
+        boolean local = fields.length == 9;
+        if (local ? !fields[7].matches("[0-9]{1,3}") || !fields[8].matches("[0-9]{1,3}")
+                  : fields.length != 7) {
             return ReseedStatus.UNKNOWN;
         }
         return new ReseedStatus(bound(fields[0], 16), bound(fields[1], 1), bound(fields[2], 9),
                 bound(fields[3], 9), bound(fields[4], 16), bound(fields[5], 16),
-                bound(fields[6], 128));
+                bound(fields[6], 128), local ? fields[7] : "", local ? fields[8] : "");
     }
 
     /*

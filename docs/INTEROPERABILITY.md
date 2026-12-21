@@ -1280,6 +1280,28 @@ digest against the fixed-width pair converted to DER. The native
 fixture signs the entire original message. A Java producer and
 provider matrix still need independent validation.
 
+### Signed local bootstrap (PROP-414)
+
+Place a single regular `i2preseed.su3` in the operator-controlled router
+data directory. NetDb **i** asks for confirmation before submitting
+`ADMIN RESEED-LOCAL`. There is no path or URL operand. The read checks the
+opened leaf, rejects links and bounds the file at 8 MiB. Cancellation and
+the 20-second budget are checked between reads. A blocked filesystem call
+can outlive that budget. Android Runtime Administration uses Open Document
+for a temporary content grant and reads in the service, outside Binder.
+No URI, filename or signer identifier is returned in job status.
+
+The existing single-flight lifecycle and disable flags also govern local
+jobs. The importer requires SU3 authentication and decimal publication
+seconds no more than 30 days old or five minutes ahead. Extraction stages
+bounded records before netDb admission. Cancellation during admission
+can leave previously admitted valid peers in place. Local jobs never
+download from a mirror, accept unsigned ZIP or remove cached routers.
+The existing startup file configuration is separate from this action.
+A request acknowledgement means queued. Consult the final job phase and
+imported and stale counts for the outcome. Provider cancellation, live
+signed bundles and platform sandbox behavior remain pending manual CI.
+
 ## Hybrid diagnostics and differential evidence
 
 Status J and Android Network show one position per ML-KEM size in

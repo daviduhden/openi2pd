@@ -274,6 +274,11 @@ final class RouterControlClient {
         send(RouterControlOp.CANCEL_CREATE, ignored -> {}, "");
     }
 
+    void importReseed(Uri source, Consumer<String> result) {
+        send(RouterControlOp.LOCAL_RESEED, result, "unavailable",
+                0, 0, source == null ? null : source.toString());
+    }
+
     void requestReseed(Consumer<String> result) {
         send(RouterControlOp.RESEED, result, "unavailable");
     }

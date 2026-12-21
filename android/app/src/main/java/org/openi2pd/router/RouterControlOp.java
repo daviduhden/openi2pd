@@ -10,6 +10,7 @@ package org.openi2pd.router;
 /** Versioned command grammar shared by both Binder endpoints. */
 enum RouterControlOp {
     WATCH(1, 0), UNWATCH(2, 0), REFRESH(3, 0), CLEAR_LOGS(4, 0),
+    LOCAL_RESEED(9, 1),
     RESEED(10, 0), TRANSIT(11, 0, 1), BANDWIDTH(12, 1), SHARE(13, 0),
     RESEED_STATUS(14, 0), SERVICES(15, 0), TUNNEL(16, 1, 1),
     BAN(17, 1, 1), LOG_LEVEL(18, 1), TUNNEL_ADMIN(19, 2),

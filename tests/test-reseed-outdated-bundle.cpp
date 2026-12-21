@@ -223,6 +223,13 @@ int main ()
 	reseeder.SetNetDbForTesting (&database);
 	reseeder.SetClockForTesting ([now] { return now; });
 
+	// A valid first record cannot escape a malformed second entry.
+	auto truncated = BuildZip ({ fresh, staleA });
+	truncated.resize (truncated.size () - 5);
+	const auto badPath = WriteFile (directory, "truncated.zip", truncated);
+	const auto bad = reseeder.ReadZIPFile (badPath.c_str ());
+	assert (bad.error == "protocol" && !bad.imported && database.GetNumRouters () == 2);
+
 	const auto mixedPath = WriteFile (directory, "mixed.zip", BuildZip ({ staleA, staleB, fresh }));
 	const auto mixed = reseeder.ReadZIPFile (mixedPath.c_str ());
 
