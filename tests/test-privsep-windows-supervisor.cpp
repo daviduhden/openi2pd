@@ -904,6 +904,11 @@ int main (int argc, char ** argv)
 	}
 
 	TestRestartLadder ();
+	assert (WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, {} }, 3));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 2, {} }, 2));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, {} }, 4));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Pong, 3, "extra" }, 3));
+	assert (!WindowsWorkerSupervisor::ConfirmsLog ({ MessageType::Ping, 3, {} }, 3));
 	TestStablePeriodResetsLadder ();
 	TestFailureClassification ();
 	TestBudgets ();

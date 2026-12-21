@@ -119,6 +119,7 @@ enum class WindowsWorkerFailureKind : uint8_t
 	Accept,
 	/* A failed fixed-file transaction invalidates both capabilities. */
 	Storage,
+	LogDelivery,
 	/* The authenticated worker left. The only restartable kind. */
 	Exit,
 	/* The restart ladder is exhausted for this supervisor. */
@@ -148,6 +149,7 @@ constexpr std::string_view WindowsWorkerFailureReason (WindowsWorkerFailureKind 
 	case WindowsWorkerFailureKind::Assign: return "worker job assignment failed";
 	case WindowsWorkerFailureKind::Accept: return "worker authentication failed";
 	case WindowsWorkerFailureKind::Storage: return "storage transaction failed";
+	case WindowsWorkerFailureKind::LogDelivery: return "log write unconfirmed";
 	case WindowsWorkerFailureKind::Exit: return "worker exited";
 	case WindowsWorkerFailureKind::Budget: return "restart budget exhausted";
 	}
@@ -398,10 +400,18 @@ public:
 	/// Consume the input before returning, without replay or fallback.
 	bool WriteRouterFile (uint8_t id, std::span<const uint8_t> bytes) noexcept;
 
-	/// Poll the worker on the serialized logger consumer and submit
-	/// one record under a short deadline. Failed submissions count as
-	/// drops. Success acknowledges pipe delivery only.
-	bool WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept;
+	enum class Delivery { Rejected, Unconfirmed, Confirmed };
+
+	/// Each batch contains one record. The same worker must process
+	/// its ordered barrier before the absolute deadline. An uncertain
+	/// record must never be resubmitted.
+	Delivery WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept;
+
+	static bool ConfirmsLog (const Message & reply, uint32_t barrier) noexcept
+	{
+		return barrier > 2 && reply.type == MessageType::Pong &&
+			reply.requestId == barrier && reply.payload.empty ();
+	}
 	uint64_t LogDrops () const noexcept { return m_LogDrops.load (std::memory_order_relaxed); }
 
 	i2p::expected<void, std::string> Send (const Message & message);
@@ -469,6 +479,7 @@ private:
 	std::unique_ptr<WindowsWorkerProcess> m_Worker;
 	std::unique_ptr<WindowsChannel> m_Channel;
 	std::atomic<uint64_t> m_LogDrops { 0 };
+	uint32_t m_LogBarrier = 2;
 	WindowsHandle m_LogFile;
 	std::optional<WindowsRouterStorage> m_RouterFiles;
 	uint32_t m_NextRouterRequest = 0;

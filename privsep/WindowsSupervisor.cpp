@@ -553,8 +553,9 @@ bool WindowsWorkerSupervisor::WriteRouterFile (uint8_t id, std::span<const uint8
 	return false;
 }
 
-bool WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept
+WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept
 {
+	auto result = Delivery::Rejected;
 	try
 	{
 		if (m_Config.role == WindowsWorkerRole::Log && level <= 5 && PumpOnce (0))
@@ -563,8 +564,26 @@ bool WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::s
 				SanitizeLogText (RedactLogSecrets (text.substr (0, MAX_TEXT_SIZE))));
 			std::lock_guard lock (m_LifecycleMutex);
 			if (!StopRequested () && IsRunning () && m_Channel && m_Channel->IsOpen ()
-				&& m_Channel->Send ({ MessageType::LogRecord, 0, std::move (payload) }, 100))
-				return true;
+				&& m_LogBarrier != UINT32_MAX)
+			{
+				const auto deadline = Clock::now () + std::chrono::milliseconds (100);
+				const auto barrier = ++m_LogBarrier;
+				auto revoke = i2p::modern::ScopeExit (
+					[this] () noexcept { m_StopRequested.store (true, std::memory_order_release); });
+				result = Delivery::Unconfirmed;
+				if (m_Channel->SendUntil ({ MessageType::LogRecord, 0, std::move (payload) }, deadline)
+					&& m_Channel->SendUntil ({ MessageType::Ping, barrier, {} }, deadline))
+				{
+					auto reply = m_Channel->ReceiveUntil (deadline);
+					if (reply && *reply && ConfirmsLog (**reply, barrier) && Clock::now () < deadline)
+					{
+						revoke.dismiss ();
+						return Delivery::Confirmed;
+					}
+				}
+				(void)FailTerminal (WindowsWorkerFailureKind::LogDelivery, m_Policy.Generation (),
+					"log write unconfirmed");
+			}
 		}
 	}
 	catch (...)
@@ -573,8 +592,8 @@ bool WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::s
 		// replacement before another record can use its channel.
 		try { (void)Stop (); } catch (...) { }
 	}
-	m_LogDrops.fetch_add (1, std::memory_order_relaxed);
-	return false;
+	if (result == Delivery::Rejected) m_LogDrops.fetch_add (1, std::memory_order_relaxed);
+	return result;
 }
 
 i2p::expected<void, std::string> WindowsWorkerSupervisor::Send (const Message & message)

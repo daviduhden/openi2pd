@@ -316,3 +316,17 @@ define child following and shell restrictions. The
 [initial breakpoint](https://learn.microsoft.com/en-us/windows-hardware/drivers/debugger/initial-breakpoint)
 occurs before DLL initialization; debugger instrumentation and breakpoint
 handling must be recorded when interpreting startup evidence.
+
+## Windows log confirmation
+
+A batch contains one redacted record. The supervisor serializes its
+submission and Ping on the authenticated channel. The worker processes
+them in order and exits if the append fails. The empty matching Pong
+must arrive within the same 100 ms I/O deadline. The parent opens the
+file with [write-through](https://learn.microsoft.com/en-us/windows/win32/api/fileapi/nf-fileapi-createfilew)
+and delegates append access only, plus attribute read and synchronization.
+A confirmation witnesses OS write completion. Hardware caches can
+still lose data after power failure. This trades throughput for a
+bounded unconfirmed set. A missing acknowledgment retires the channel
+without replay. TUI counters separate rejected, confirmed and unknown
+outcomes. The deadline excludes worker restart and Job cleanup.

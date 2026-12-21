@@ -774,7 +774,8 @@ static i2p::expected<WindowsHandle, std::string> OpenPrivateFile (const std::wst
 	SECURITY_ATTRIBUTES security { sizeof (SECURITY_ATTRIBUTES), descriptor, FALSE };
 	const DWORD access = stage ? GENERIC_WRITE | DELETE : FILE_APPEND_DATA;
 	WindowsHandle file (CreateFileW (path.c_str (), access | FILE_READ_ATTRIBUTES | READ_CONTROL | SYNCHRONIZE,
-		stage ? 0 : FILE_SHARE_READ, &security, stage ? CREATE_NEW : OPEN_ALWAYS, FILE_FLAG_OPEN_REPARSE_POINT, nullptr));
+		stage ? 0 : FILE_SHARE_READ, &security, stage ? CREATE_NEW : OPEN_ALWAYS,
+		FILE_FLAG_OPEN_REPARSE_POINT | (stage ? 0u : FILE_FLAG_WRITE_THROUGH), nullptr));
 	if (!file.IsValid () || !IsPrivateFile (file.Native (), sid))
 		return i2p::unexpected ("unsafe or unavailable private file");
 	return file;

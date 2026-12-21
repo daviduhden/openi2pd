@@ -1922,8 +1922,10 @@ namespace util
 			// An ambiguous send is dropped, never retried or redirected.
 			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
 				{
-					if (!sink->WriteLog (static_cast<uint8_t> (level), timestamp, text))
-						i2p::log::Logger ().RecordWorkerDrop ();
+					using Delivery = i2p::privsep::WindowsWorkerSupervisor::Delivery;
+					const auto delivery = sink->WriteLog (static_cast<uint8_t> (level), timestamp, text);
+					if (delivery == Delivery::Rejected) i2p::log::Logger ().RecordWorkerDrop ();
+					else i2p::log::Logger ().RecordWorkerDelivery (delivery == Delivery::Confirmed);
 				});
 		}
 #endif

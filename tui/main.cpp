@@ -6165,6 +6165,8 @@ void App::DrawStatus (int top, int height, int width)
 			show ("Daemon log level", LogLevelText (m_DaemonLogLevel));
 			show ("Log queue drops", Field ("log.dropped") + " / " + Field ("log.file"));
 			if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
+			if (!Field ("log.worker.confirmed").empty ())
+				show ("Log confirmed / unknown", Field ("log.worker.confirmed") + " / " + Field ("log.worker.unknown"));
 			break;
 		case 'C':
 			show ("Local time", Timestamp (static_cast<long> (std::time (nullptr))));

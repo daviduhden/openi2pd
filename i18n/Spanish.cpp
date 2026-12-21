@@ -49,6 +49,7 @@ namespace i18n
 			{ "Installed family (- to leave): ", "Familia instalada (- para salir): " },
 			{ "Invalid or unchanged family", "Familia inválida o sin cambios" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "Vínculo público para esta sesión: %s -> %s. ¿Confirmar? [s/N] " },
+			{ "Log confirmed / unknown", "Logs confirmados / inciertos" },
 			{ "Worker log drops", "Registros perdidos al enviar al proceso" },
 			{ "RouterInfo signer", "Firma de RouterInfo" },
 			{ "Last signature verified", "Última firma verificada" },

@@ -102,6 +102,12 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+The Windows log worker uses an append-only write-through handle.
+Keep the ordered record, Ping and matching empty Pong on one pipe
+under one deadline. IDs 1 and 2 belong to setup. A late reply
+cannot confirm delivery on another channel. Classify ambiguity
+separately from rejection and never replay an unconfirmed record.
+
 For Clang64 unused private fields, inspect the platform guard on
 acquisition as well as transfer and destruction. In `PieceScratch`,
 direct descriptor ownership is confined to Linux and OpenBSD. Keep
