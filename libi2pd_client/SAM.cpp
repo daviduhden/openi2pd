@@ -370,6 +370,21 @@ namespace client
 		return true;
 	}
 
+	bool ParseSAMUDPFrame (std::string_view packet, SAMDatagramHeader & header, std::string_view & payload)
+	{
+		header = {};
+		payload = {};
+		if (packet.size () > SAM_UDP_PACKET_LIMIT) return false;
+		const auto lf = packet.substr (0, SAM_UDP_HEADER_LIMIT).find ('\n');
+		if (lf == packet.npos || packet.size () - lf - 1 > SAM_RAW_SEND_MAX_SIZE) return false;
+		const auto line = packet.substr (0, lf);
+		SAMDatagramHeader parsed;
+		if (line.find ('\0') != line.npos || !ParseSAMDatagramHeader (line, parsed)) return false;
+		header = parsed;
+		payload = packet.substr (lf + 1);
+		return true;
+	}
+
 	bool ResolveSAMDatagramOptions (std::string_view options, bool raw,
 		uint16_t & fromPort, uint16_t & toPort, uint8_t & protocol)
 	{
@@ -3348,50 +3363,39 @@ namespace client
 
 	void SAMBridge::HandleReceivedDatagram (const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
-		// One sentinel byte detects silent UDP truncation.
-		if (ecode == boost::asio::error::message_size || bytes_transferred > i2p::datagram::MAX_DATAGRAM_SIZE)
-			return ReceiveDatagram ();
-		if (!ecode)
+		// Treat an OS truncation error and a successful read into
+		// the sentinel byte alike. Never parse a partial UDP frame.
+		if (!ecode && bytes_transferred <= SAM_UDP_PACKET_LIMIT)
 		{
-			m_DatagramReceiveBuffer[bytes_transferred] = 0;
-			char * eol = strchr ((char *)m_DatagramReceiveBuffer, '\n');
-			if (eol)
+			SAMDatagramHeader header;
+			std::string_view payload;
+			const auto packet = std::string_view (reinterpret_cast<const char *> (m_DatagramReceiveBuffer),
+				bytes_transferred);
+			if (ParseSAMUDPFrame (packet, header, payload))
 			{
-				*eol = 0;
-				eol++;
-				size_t payloadLen = bytes_transferred - ((uint8_t *)eol - m_DatagramReceiveBuffer);
-				LogPrint (eLogDebug, "SAM: Datagram received size=", payloadLen);
-				SAMDatagramHeader header;
-				if (ParseSAMDatagramHeader ({ (const char *)m_DatagramReceiveBuffer,
-												(size_t)((char *)eol - 1 - (char *)m_DatagramReceiveBuffer) },
-						header))
+				auto session = FindSession (header.sessionID);
+				if (session)
 				{
-					auto session = FindSession (header.sessionID);
-					if (session)
-					{
-						// Per-datagram options override the session defaults.
-						uint16_t fromPort = session->FromPort, toPort = session->ToPort;
-						uint8_t protocol = session->Protocol;
-						const bool raw = session->Type == SAMSessionType::eSAMSessionTypeRaw;
-						if (!ResolveSAMDatagramOptions (header.options, raw, fromPort, toPort, protocol))
-							return ReceiveDatagram ();
-						session->SendDatagram (
-							header.destination, (const uint8_t *)eol, payloadLen, fromPort, toPort, protocol);
-					}
-					else
-						LogPrint (eLogError, "SAM: Datagram session not found");
+					uint16_t fromPort = session->FromPort, toPort = session->ToPort;
+					uint8_t protocol = session->Protocol;
+					const bool raw = session->Type == SAMSessionType::eSAMSessionTypeRaw;
+					if (ResolveSAMDatagramOptions (header.options, raw, fromPort, toPort, protocol))
+						session->SendDatagram (header.destination, reinterpret_cast<const uint8_t *> (payload.data ()),
+							payload.size (), fromPort, toPort, protocol);
 				}
 				else
-					LogPrint (eLogError, "SAM: Invalid datagram");
+					LogPrint (eLogError, "SAM: Datagram session not found");
 			}
 			else
 				LogPrint (eLogError, "SAM: Invalid datagram");
-			ReceiveDatagram ();
 		}
+		OPENSSL_cleanse (m_DatagramReceiveBuffer, ecode ? sizeof (m_DatagramReceiveBuffer) :
+			std::min (bytes_transferred, sizeof (m_DatagramReceiveBuffer)));
+		if (!ecode || ecode == boost::asio::error::message_size)
+			ReceiveDatagram ();
 		else
 			LogPrint (eLogError, "SAM: Datagram receive error: ", ecode.message ());
 	}
-
 	bool SAMBridge::ResolveSignatureType (std::string_view name, i2p::data::SigningKeyType & type) const
 	{
 		auto res = std::from_chars (name.data (), name.data () + name.size (), type);

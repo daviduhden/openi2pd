@@ -14,6 +14,7 @@
 #include <cassert>
 #include <cstdint>
 #include <initializer_list>
+#include <string>
 #include <string_view>
 
 #include "SAM.h"
@@ -24,6 +25,26 @@ int main ()
 	using namespace i2p::client;
 
 	SAMDatagramHeader header;
+	std::string_view payload;
+	const std::string prefix = "3.3 nick dest";
+	std::string packet = prefix + "\n" + std::string (32768, '\0');
+	assert (ParseSAMUDPFrame (packet, header, payload));
+	assert (header.destination == "dest" && payload.size () == SAM_RAW_SEND_MAX_SIZE);
+	packet += 'x';
+	assert (!ParseSAMUDPFrame (packet, header, payload));
+	assert (header.destination.empty () && payload.empty ());
+	packet = prefix + std::string (1023 - prefix.size (), ' ') + "\n" + std::string (32768, 'x');
+	assert (packet.size () == SAM_UDP_PACKET_LIMIT && ParseSAMUDPFrame (packet, header, payload));
+	packet.insert (prefix.size (), 1, ' ');
+	assert (!ParseSAMUDPFrame (packet, header, payload)); // silent truncation
+	packet = prefix + std::string (2047 - prefix.size (), ' ') + "\n" + std::string (31744, 'x');
+	assert (ParseSAMUDPFrame (packet, header, payload));
+	assert (payload.size () == SAM_DATAGRAM_SEND_MAX_SIZE);
+	packet.pop_back ();
+	packet.insert (prefix.size (), 1, ' ');
+	assert (!ParseSAMUDPFrame (packet, header, payload));
+	assert (!ParseSAMUDPFrame (prefix, header, payload));
+	assert (!ParseSAMUDPFrame (prefix + '\0' + "\n", header, payload));
 	assert (ParseSAMDatagramHeader (
 		"3.2 session123 "
 		"AAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAAA",

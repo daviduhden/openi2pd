@@ -179,6 +179,10 @@ namespace client
 	// SAMv1Handler.checkDatagramSize()/checkSize().
 	constexpr size_t SAM_DATAGRAM_SEND_MAX_SIZE = 31744;
 	constexpr size_t SAM_RAW_SEND_MAX_SIZE = 32768;
+	// SAMv3DatagramServer reserves 1024 bytes above RAW and
+	// limits the opening line separately for smaller payloads.
+	constexpr size_t SAM_UDP_PACKET_LIMIT = SAM_RAW_SEND_MAX_SIZE + 1024;
+	constexpr size_t SAM_UDP_HEADER_LIMIT = 2048; // including LF
 
 	constexpr int MAKE_SAM_VERSION_NUMBER (int major, int minor)
 	{
@@ -991,6 +995,11 @@ namespace client
 
 	bool ParseSAMDatagramHeader (std::string_view line, SAMDatagramHeader & header);
 
+	/// Split one complete UDP packet into borrowed views. Clear
+	/// both outputs on rejection. The active session must still
+	/// enforce its format-specific payload limit before dispatch.
+	bool ParseSAMUDPFrame (std::string_view packet, SAMDatagramHeader & header, std::string_view & payload);
+
 	/// Apply UDP overrides atomically to the caller's defaults.
 	/// Invalid or repeated fields leave all three unchanged. Only
 	/// RAW may override the protocol selected by the session.
@@ -1325,7 +1334,7 @@ namespace client
 		std::shared_ptr<std::atomic<std::size_t>> m_ControlConnections = std::make_shared<std::atomic<std::size_t>> (0);
 		mutable std::mutex m_OpenSocketsMutex;
 		std::list<std::shared_ptr<SAMSocket>> m_OpenSockets;
-		uint8_t m_DatagramReceiveBuffer[i2p::datagram::MAX_DATAGRAM_SIZE + 1];
+		uint8_t m_DatagramReceiveBuffer[SAM_UDP_PACKET_LIMIT + 1]; // truncation sentinel
 
 		struct DatagramSender;
 		std::shared_ptr<DatagramSender> m_DatagramSender;
