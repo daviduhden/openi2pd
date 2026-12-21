@@ -10,6 +10,15 @@ Documents project documentation.
 
 # Master TODO
 
+## First stable release
+
+- REL-400 — In progress. Prioritize [4.0.0 blockers](docs/release/4.0.0-readiness.md)
+  over optional parity. Version alignment and candidate packaging are
+  Implemented / static. Pending CI compilation and Pending CI tests.
+- REL-401 — Blocked. Select a published main SHA under separate authority,
+  close P0 and P1 with matching logs and verify upgrades and signatures.
+  No tag or distribution is authorized during preparation.
+
 ## Approved parity work (2026-12-21)
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,

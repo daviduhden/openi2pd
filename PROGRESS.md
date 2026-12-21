@@ -9618,3 +9618,34 @@ or signing job was requested.
   was selected. See CW-D272-01. The Android changes after af9d5de0
   do not alter native sources. Cross-UID, hardware, real peer and
   long-running checks remain separate evidence requirements.
+
+## 2026-12-21 — First stable release preparation
+
+REL-400 is In progress on main. REL-401 remains Blocked. The product
+triple is 4.0.0. Network ID 2, I2P protocol 0.9.70, IPC and stored formats
+are unchanged. See [release readiness](docs/release/4.0.0-readiness.md)
+for priorities, exact history and evidence. No release branch, tag,
+commit, push, signing operation or distribution occurred.
+
+- Implemented / static — reserve the data directory before key creation,
+  validate keys and startup signatures, drain RouterInfo writes before
+  fork and storage shutdown, check PID ownership and order signal handling.
+  Cover missing, inconsistent, truncated and linked keys in the isolated
+  recovery driver. Require real cross-UID rejection in root socket tests.
+- Implemented / static — harden tunnel wrapping, lookup and publication
+  correlation, ephemeral key ownership, ratchet updates, SAM admission,
+  TUI input and socket setup, Android SAF operation identity and torrent
+  verification and completion. Multi-file rollback and integration under
+  storage pressure require separate evidence.
+- Implemented / static — align native and distribution metadata, require
+  per-ABI Android checks, preserve Windows operator configuration,
+  inventory runtime DLLs and stage platform artifacts with checksums.
+  Add the manual source reproducibility and headless recovery workflow.
+- Historical evidence — all ten new dispatches on
+  1974183afe69cd7aa3df1f258951f5c89dcca3ac succeeded. Review per-job
+  skips and warnings in the linked register. The Linux floor workflow
+  now requires the eight previously skipped cases without privileges.
+  The signing job remained disabled.
+- Pending CI compilation and Pending CI tests — every working-tree
+  change. No local build, project test or dynamic validation was run.
+  The compile-free knowledge review covers procedure and references.

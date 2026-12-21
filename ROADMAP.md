@@ -10,6 +10,14 @@ Documents project documentation.
 
 # Roadmap
 
+## First stable release on main
+
+Stabilize identity recovery, asynchronous ownership, storage, IPC and
+native interfaces before expanding optional parity. REL-400 tracks the
+[4.0.0 evidence gates](docs/release/4.0.0-readiness.md). REL-401 requires
+one exact main revision for every platform. Follow the
+[release procedure](RELEASE.md) for immutable annotated tags and signing.
+
 ## Java 2.14.1 program (2026-12-21)
 
 PROP-001..014, PROP-101..111, PROP-113..119, PROP-201..214,
