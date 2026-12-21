@@ -8,8 +8,8 @@
  * of an existing key and a reseed insert are still allowed), the
  * transport flood admission (only a floodfill forwards a requested
  * flood), and that router selection never creates or loads a peer
- * profile while holding a container lock. Deterministic, no sockets,
- * threads or sleeps.
+ * profile while holding a container lock. Concurrent stores must keep
+ * the newest signed descriptor regardless of completion order.
  *
  */
 
@@ -19,6 +19,7 @@
 #include <cstring>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <unordered_set>
 #include <vector>
 
@@ -51,6 +52,11 @@ struct NetDbLifecycleTestAccess
 			htobe32buf (hash, seed++);
 			database.m_RouterInfos.emplace (hash, nullptr);
 		}
+	}
+	static void InsertStored (NetDb & database, const std::shared_ptr<RouterInfo> & router)
+	{
+		std::lock_guard lock (database.m_RouterInfosMutex);
+		database.m_RouterInfos[router->GetIdentHash ()] = router;
 	}
 	static void InsertFloodfill (NetDb & database, const std::shared_ptr<RouterInfo> & router)
 	{
@@ -94,15 +100,28 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 	out.push_back (';');
 }
 
-// Minimal signed RouterInfo: no addresses (storable inside the
-// 54-minute grace), a valid netId and router.version, and the requested
-// caps. The RouterInfo parser requires exactly this shape.
-std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, uint64_t published, const char * caps)
+// A storage-only descriptor or a selectable SSU2 peer.
+std::vector<uint8_t> BuildRouterInfo (
+	const PrivateKeys & keys, uint64_t published, const char * caps, bool withAddress = false)
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, published);
-	body.push_back (0); // zero addresses
-	body.push_back (0); // zero peer hashes
+	body.push_back (withAddress ? 1 : 0);
+	if (withAddress)
+	{
+		body.push_back (8); // cost
+		AppendBe64 (body, 0); // date
+		body.insert (body.end (), { 4, 'S', 'S', 'U', '2' });
+		std::string options;
+		AppendParam (options, "host", "8.8.8.8");
+		AppendParam (options, "i", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x22).data (), 32));
+		AppendParam (options, "port", "12345");
+		AppendParam (options, "s", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x11).data (), 32));
+		AppendParam (options, "v", "2");
+		AppendBe16 (body, static_cast<uint16_t> (options.size ()));
+		body.insert (body.end (), options.begin (), options.end ());
+	}
+	body.push_back (0); // peers
 
 	std::string properties;
 	AppendParam (properties, "caps", caps);
@@ -202,6 +221,67 @@ void TestTransportFloodAdmission ()
 	assert (RemoveRuntimeRouterBan (ident));
 }
 
+void TestRouterFreshness ()
+{
+	const auto keys
+		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto ident = keys.GetPublic ()->GetIdentHash ();
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	constexpr uint64_t minute = 60000;
+	const auto published = now - 28 * 60 * minute;
+	auto bytes = BuildRouterInfo (keys, published, "O", true);
+	auto peer = std::make_shared<RouterInfo> (bytes.data (), bytes.size ());
+	auto empty = BuildRouterInfo (keys, published, "O");
+	RouterInfo noAddress (empty.data (), empty.size ());
+	RouterInfoUsePolicy policy { published, 0, 100, false };
+	assert (policy.IsCurrent (noAddress) && !policy.CanSelect (noAddress));
+	assert (policy.CanSelect (*peer));
+	policy.nowMs = published - 2 * minute;
+	assert (!policy.IsCurrent (*peer));
+	++policy.nowMs;
+	assert (policy.IsCurrent (*peer));
+	policy.nowMs = published + 54 * minute;
+	assert (!policy.IsCurrent (noAddress) && policy.CanSelect (*peer));
+	policy.nowMs = published + 27 * 60 * minute;
+	assert (!policy.IsCurrent (*peer));
+	--policy.nowMs;
+	assert (policy.IsCurrent (*peer));
+	policy.uptime = NETDB_JAVA_UP_LONG_ENOUGH;
+	policy.nowMs = published + 75 * minute;
+	assert (!policy.IsCurrent (*peer));
+	--policy.nowMs;
+	assert (policy.CanSelect (*peer));
+	policy.floodfill = true;
+	policy.nowMs = published + 45 * minute;
+	assert (policy.NeedsRefresh (*peer) && policy.CanSelect (*peer));
+	--policy.nowMs;
+	assert (!policy.NeedsRefresh (*peer));
+	policy.nowMs = published + 60 * minute;
+	assert (!policy.CanSelect (*peer));
+
+	NetDb database;
+	NetDbLifecycleTestAccess::InsertStored (database, peer);
+	assert (database.GetNumRouters () == 1 && !database.FindRouter (ident));
+	assert (!database.GetRandomRouter ());
+	const auto status = database.GetRouterAgeStatus ();
+	assert (status.sampled == 1 && status.expired == 1 && status.refreshDue == 1);
+	auto current = BuildRouterInfo (keys, now, "O", true);
+	assert (database.AddRouterInfo (ident, current.data (), current.size ()));
+	auto replacement = database.FindRouter (ident);
+	assert (replacement && replacement != peer && replacement->GetTimestamp () == now);
+	assert (!database.GetRouterAgeStatus ().expired);
+
+	auto middle = BuildRouterInfo (keys, now + 1, "O", true);
+	auto newest = BuildRouterInfo (keys, now + 2, "O", true);
+	{
+		std::jthread concurrent ([&] { database.AddRouterInfo (ident, middle.data (), middle.size ()); });
+		database.AddRouterInfo (ident, newest.data (), newest.size ());
+	}
+	auto latest = database.FindRouter (ident);
+	assert (latest && latest->GetTimestamp () == now + 2);
+	assert (replacement->GetTimestamp () == now);
+}
+
 void TestSelectionDoesNotLoadProfiles ()
 {
 	auto keys
@@ -210,10 +290,10 @@ void TestSelectionDoesNotLoadProfiles ()
 	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 
 	NetDb database;
-	auto buffer = BuildRouterInfo (keys, now - 60 * 1000, "O");
+	auto buffer = BuildRouterInfo (keys, now - 60 * 1000, "O", true);
 	assert (database.AddRouterInfo (ident, buffer.data (), buffer.size ()));
 	auto stored = database.FindRouter (ident);
-	assert (stored);
+	assert (stored && stored->HasValidAddresses ());
 	assert (!stored->HasProfile ());
 	i2p::data::NetDbLifecycleTestAccess::InsertFloodfill (database, stored);
 	assert (database.GetNumFloodfills () == 1);
@@ -262,6 +342,7 @@ int main ()
 {
 	TestRouterInfoStoreCap ();
 	TestTransportFloodAdmission ();
+	TestRouterFreshness ();
 	TestSelectionDoesNotLoadProfiles ();
 	return 0;
 }

@@ -29,6 +29,7 @@
 #include "RouterInfo.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
+#include "Timestamp.h"
 
 namespace i2p
 {
@@ -84,7 +85,7 @@ std::vector<uint8_t> BuildRouterInfo (
 	const PrivateKeys & keys, const std::string & version, const std::string & caps, bool withAddress)
 {
 	std::vector<uint8_t> body;
-	AppendBe64 (body, 1700000000000ULL);
+	AppendBe64 (body, i2p::util::GetMillisecondsSinceEpoch ());
 	body.push_back (withAddress ? 1 : 0);
 	if (withAddress)
 	{

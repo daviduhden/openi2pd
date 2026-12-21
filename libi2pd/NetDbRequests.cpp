@@ -13,6 +13,7 @@
  */
 
 #include "Log.h"
+#include "Profiling.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
 #include "NetDb.hpp"
@@ -157,6 +158,8 @@ namespace data
 			StopIOService ();
 
 			m_RequestedDestinations.clear ();
+			m_RefreshQueue.clear ();
+			m_NextRefreshMs = 0;
 			m_RequestedDestinationsPool.CleanUpMt ();
 		}
 	}
@@ -211,20 +214,24 @@ namespace data
 	void NetDbRequests::RequestComplete (const IdentHash & ident, std::shared_ptr<RouterInfo> r)
 	{
 		boost::asio::post (GetIOService (),
-			[this, ident, r] ()
+			[weak = weak_from_this (), ident, success = bool (r)] ()
 			{
+				auto self = weak.lock ();
+				if (!self || !self->IsRunning ()) return;
 				std::shared_ptr<RequestedDestination> request;
-				auto it = m_RequestedDestinations.find (ident);
-				if (it != m_RequestedDestinations.end ())
+				auto it = self->m_RequestedDestinations.find (ident);
+				if (it != self->m_RequestedDestinations.end ())
 				{
+					// A store may have lost a race to a newer
+					// generation. A stale replay must not consume
+					// a pending refresh.
+					auto current = success ? netdb.FindRouter (ident) : nullptr;
+					if (success && !current) return;
 					request = it->second;
-					if (request->IsExploratory ()) m_RequestedDestinations.erase (it);
+					if (request->IsExploratory ()) self->m_RequestedDestinations.erase (it);
 					// otherwise cache for a while
-				}
-				if (request)
-				{
-					if (r)
-						request->Success (r);
+					if (current)
+						request->Success (current);
 					else
 						request->Fail ();
 				}
@@ -369,17 +376,57 @@ namespace data
 		m_ManageRequestsTimer.expires_after (
 			std::chrono::milliseconds (MANAGE_REQUESTS_INTERVAL + m_Rng () % MANAGE_REQUESTS_INTERVAL_VARIANCE));
 		m_ManageRequestsTimer.async_wait (
-			std::bind (&NetDbRequests::HandleManageRequestsTimer, this, std::placeholders::_1));
+			[weak = weak_from_this ()] (const boost::system::error_code & ec)
+			{
+				if (auto self = weak.lock ()) self->HandleManageRequestsTimer (ec);
+			});
 	}
 
 	void NetDbRequests::HandleManageRequestsTimer (const boost::system::error_code & ecode)
 	{
-		if (ecode != boost::asio::error::operation_aborted)
+		if (!ecode && IsRunning ())
 		{
-			if (i2p::tunnel::tunnels.GetExploratoryPool ()) // expolratory pool is ready?
-				ManageRequests ();
 			ScheduleManageRequests ();
+			if (auto pool = i2p::tunnel::tunnels.GetExploratoryPool ())
+			{
+				ManageRequests ();
+				if (pool->HasInboundTunnels () && pool->HasOutboundTunnels ()) RefreshOneRouter ();
+			}
 		}
+	}
+
+	void NetDbRequests::RefreshOneRouter ()
+	{
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		if (now < m_NextRefreshMs || i2p::context.IsHidden () || !i2p::transport::transports.IsOnline ()
+			|| m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS / 2)
+			return;
+		// RefreshRoutersJob cadence. Use the existing service timer,
+		// with at most one tunneled request per interval. Never turn
+		// a rejected peer-selection candidate into a direct lookup.
+		m_NextRefreshMs = now + 2500 + m_Rng () % 1024;
+		const auto policy = netdb.GetRouterUsePolicy ();
+		if (m_RefreshQueue.empty ())
+		{
+			const auto snapshot = netdb.GetRouterInfosSnapshot (NETDB_MAX_ROUTER_INFOS_FLOODFILL);
+			// Pop from the back so floodfills are examined first.
+			std::vector<IdentHash> floodfills;
+			for (const auto & router : snapshot)
+				if (router.get () != &i2p::context.GetRouterInfo () && policy.NeedsRefresh (*router))
+					(router->IsFloodfill () ? floodfills : m_RefreshQueue).push_back (router->GetIdentHash ());
+			m_RefreshQueue.insert (m_RefreshQueue.end (), floodfills.begin (), floodfills.end ());
+		}
+		for (size_t i = 0; i < 32 && !m_RefreshQueue.empty (); ++i)
+		{
+			const auto key = m_RefreshQueue.back ();
+			m_RefreshQueue.pop_back ();
+			if (FindRequest (key) || IsRouterBanned (key)) continue;
+			const auto router = netdb.FindStoredRouter (key);
+			if (!router || !policy.NeedsRefresh (*router)) continue;
+			RequestDestination (key, nullptr, false);
+			break;
+		}
+		if (m_RefreshQueue.empty ()) m_NextRefreshMs = now + 37 * 60 * 1000;
 	}
 
 	void NetDbRequests::PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)

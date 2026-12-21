@@ -99,6 +99,32 @@ namespace data
 	// hour of uptime, when the local clock and peer view can be trusted.
 	const uint32_t NETDB_JAVA_UP_LONG_ENOUGH = 60 * 60; // in seconds
 
+	/// One clock and population sample for a selection pass. These
+	/// checks neither fetch profiles nor mutate the retained entries.
+	struct RouterInfoUsePolicy
+	{
+		uint64_t nowMs;
+		uint32_t uptime;
+		size_t population;
+		bool floodfill;
+		/// Validate age, including the no-address storage grace.
+		bool IsCurrent (const RouterInfo & router) const;
+		/// A grace-period entry still needs a usable transport.
+		bool CanSelect (const RouterInfo & router) const;
+		/// Refresh near expiry or after two hours at the latest.
+		bool NeedsRefresh (const RouterInfo & router) const;
+
+	private:
+		uint64_t LifetimeMs (const RouterInfo & router) const;
+	};
+
+	/// Bounded, identity-free sample for administrative clients.
+	struct RouterAgeStatus
+	{
+		size_t sampled = 0, expired = 0, refreshDue = 0;
+		uint64_t oldestMs = 0;
+	};
+
 	/* function for visiting a leaseset stored in a floodfill */
 	typedef std::function<void (const IdentHash, std::shared_ptr<LeaseSet>)> LeaseSetVisitor;
 
@@ -282,11 +308,17 @@ namespace data
 		bool AddLeaseSet2 (const IdentHash & ident, const uint8_t * buf, int len, uint8_t storeType);
 		/// Look up a router by identity hash.
 		/// @return A snapshot under shared ownership, or null when
-		///         absent. The object may be replaced by a later
+		///         absent or expired. Fresh entries without addresses
+		///         are available for identity checks, not selection.
+		///         The object may be replaced by a later
 		///         AddRouterInfo, so callers must keep the pointer for as
 		///         long as they use it and must not treat it as a stable view
 		///         of the map.
 		std::shared_ptr<RouterInfo> FindRouter (const IdentHash & ident) const;
+		/// Capture without holding any netDb map mutex.
+		RouterInfoUsePolicy GetRouterUsePolicy () const;
+		/// Inspect at most the ordinary floodfill store cap.
+		RouterAgeStatus GetRouterAgeStatus () const;
 		/// Look up a destination's LeaseSet.
 		/// @return A shared pointer to the currently cached object,
 		///         or null. A later store normally installs a freshly
@@ -487,6 +519,7 @@ namespace data
 			const IdentHash & ident, const uint8_t * buf, int len, bool & updated);
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
+		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
 
 		void HandleDatabaseStoreMsg (std::shared_ptr<const I2NPMessage> msg);
 		void HandleDatabaseLookupMsg (std::shared_ptr<const I2NPMessage> msg);
@@ -499,6 +532,7 @@ namespace data
 		// Test fixture opens queue admission without starting storage/network
 		// workers.
 		friend struct NetDbLifecycleTestAccess;
+		friend class NetDbRequests;
 		i2p::util::MemoryPoolMt<RouterInfo::Buffer> m_RouterInfoBuffersPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Address> m_RouterInfoAddressesPool;
 		i2p::util::MemoryPoolMt<RouterInfo::Addresses> m_RouterInfoAddressVectorsPool;

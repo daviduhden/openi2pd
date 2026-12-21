@@ -22,6 +22,7 @@
 #include <unordered_set>
 #include <unordered_map>
 #include <list>
+#include <vector>
 #include "Identity.h"
 #include "RouterInfo.h"
 #include "util.h"
@@ -135,6 +136,7 @@ namespace data
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
 		void Explore (int numDestinations);
 		void ManageRequests ();
+		void RefreshOneRouter ();
 		// timer
 		void ScheduleManageRequests ();
 		void HandleManageRequestsTimer (const boost::system::error_code & ecode);
@@ -149,6 +151,10 @@ namespace data
 		i2p::util::MemoryPoolMt<RequestedDestination> m_RequestedDestinationsPool;
 		std::unordered_map<IdentHash, std::shared_ptr<RequestedDestination>> m_RequestedDestinations;
 		std::list<IdentHash> m_DiscoveredRouterHashes;
+		// Service-thread cursor. Keep hashes only, so replacement
+		// never refreshes a superseded RouterInfo snapshot.
+		std::vector<IdentHash> m_RefreshQueue;
+		uint64_t m_NextRefreshMs = 0;
 		boost::asio::steady_timer m_ManageRequestsTimer, m_ExploratoryTimer, m_CleanupTimer, m_DiscoveredRoutersTimer;
 		std::mt19937 m_Rng;
 	};

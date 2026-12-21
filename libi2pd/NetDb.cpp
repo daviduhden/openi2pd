@@ -272,6 +272,69 @@ namespace data
 		return !IsOperatorBlockedRouter (ident) && !IsRuntimeRouterBanned (ident);
 	}
 
+	uint64_t RouterInfoUsePolicy::LifetimeMs (const RouterInfo & router) const
+	{
+		if (!router.HasValidAddresses () || (router.GetCaps () & RouterInfo::eUnreachable)
+			|| router.HasSSUIntroducers ())
+			return JAVA_ROUTER_INFO_EXPIRATION_INTRODUCED;
+		constexpr uint64_t maximum = NETDB_MAX_EXPIRATION_TIMEOUT * 1000ULL;
+		constexpr uint64_t minimum = NETDB_FLOODFILL_EXPIRATION_TIMEOUT * 1000ULL;
+		uint64_t lifetime = maximum;
+		if (uptime >= NETDB_JAVA_UP_LONG_ENOUGH)
+		{
+			// Java 2.14.1 validate(): retain a small bootstrap set.
+			// The separate persistence sweep owns disk retirement.
+			if (population >= 40)
+				lifetime = floodfill || population > 5000
+					? minimum
+					: std::min (maximum, minimum + (maximum - minimum) * NETDB_MIN_ROUTERS / (population + 1));
+			if (!router.HasNTCP2Address ()) lifetime = std::min (lifetime, JAVA_ROUTER_INFO_EXPIRATION_SHORT);
+		}
+		return lifetime;
+	}
+
+	bool RouterInfoUsePolicy::IsCurrent (const RouterInfo & router) const
+	{
+		const auto published = router.GetTimestamp ();
+		if (!published) return false;
+		if (published > nowMs) return published - nowMs < NETDB_EXPIRATION_TIMEOUT_THRESHOLD * 1000ULL;
+		const auto age = nowMs - published;
+		return age < JAVA_ROUTER_INFO_EXPIRATION_INTRODUCED || age < LifetimeMs (router);
+	}
+
+	bool RouterInfoUsePolicy::CanSelect (const RouterInfo & router) const
+	{
+		return !router.IsUnreachable () && router.HasValidAddresses () && IsCurrent (router);
+	}
+
+	bool RouterInfoUsePolicy::NeedsRefresh (const RouterInfo & router) const
+	{
+		const auto published = router.GetTimestamp ();
+		if (!published || published > nowMs || !router.HasValidAddresses ()) return false;
+		return nowMs - published >= std::min<uint64_t> (2 * 3600000, LifetimeMs (router) * 3 / 4);
+	}
+
+	RouterInfoUsePolicy NetDb::GetRouterUsePolicy () const
+	{
+		return { i2p::util::GetMillisecondsSinceEpoch (), i2p::context.GetUptime (),
+			static_cast<size_t> (GetNumRouters ()), i2p::context.IsFloodfill () };
+	}
+
+	RouterAgeStatus NetDb::GetRouterAgeStatus () const
+	{
+		const auto policy = GetRouterUsePolicy ();
+		RouterAgeStatus result;
+		for (const auto & router : GetRouterInfosSnapshot (NETDB_MAX_ROUTER_INFOS_FLOODFILL))
+		{
+			++result.sampled;
+			const auto time = router->GetTimestamp ();
+			if (time < policy.nowMs) result.oldestMs = std::max (result.oldestMs, policy.nowMs - time);
+			if (!policy.IsCurrent (*router)) ++result.expired;
+			if (policy.NeedsRefresh (*router)) ++result.refreshDue;
+		}
+		return result;
+	}
+
 	NetDb::NetDb ()
 		: m_IsRunning (false)
 		, m_AcceptUpdates (true)
@@ -638,6 +701,7 @@ namespace data
 	bool NetDb::FloodRouterInfo (std::shared_ptr<const RouterInfo> router)
 	{
 		if (!router || !m_AcceptUpdates.load (std::memory_order_relaxed)) return false;
+		if (!GetRouterUsePolicy ().IsCurrent (*router)) return false;
 		auto ident = router->GetIdentHash ();
 		if (IsOperatorBlockedRouter (ident) || IsBlockedRouterInfo (*router))
 		{
@@ -721,7 +785,7 @@ namespace data
 		}
 
 		auto now = i2p::util::GetMillisecondsSinceEpoch ();
-		auto r = FindRouter (ident);
+		auto r = FindStoredRouter (ident);
 		if (r && !r->IsNewer (buf, len))
 		{
 			r->CancelBufferToDelete (); // since an update received
@@ -803,6 +867,31 @@ namespace data
 				else // another thread stored the same or a newer RI first
 					stored->CancelBufferToDelete ();
 			}
+			// Publish both indexes in map-before-DHT order so a
+			// concurrent replacement cannot retain an older peer.
+			if (updated && (wasFloodfill || stored->IsFloodfill ()))
+			{
+				// Rebuild floodfill membership from the new RI. In particular,
+				// a router that still declares 'f' but is no longer eligible
+				// must be removed instead of staying selectable forever.
+				std::lock_guard<std::mutex> floodLock (m_FloodfillsMutex);
+				m_Floodfills.Remove (ident);
+				if (stored->IsFloodfill ())
+				{
+					if (stored->IsEligibleFloodfill ())
+					{
+						// Do not create or load a profile while holding
+						// m_FloodfillsMutex: an absent profile is simply not real.
+						auto profile = stored->GetProfileIfExists ();
+						if (m_Floodfills.GetSize () < NETDB_NUM_FLOODFILLS_THRESHOLD || (profile && profile->IsReal ()))
+							m_Floodfills.Insert (stored);
+						else
+							stored->ResetFloodfill ();
+					}
+					else
+						stored->ResetFloodfill (); // declared floodfill but not eligible
+				}
+			}
 		}
 
 		if (overCapacity)
@@ -821,30 +910,6 @@ namespace data
 		if (updated)
 		{
 			if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: RouterInfo updated: ", ident.ToBase64 ());
-			bool isFloodfill = stored->IsFloodfill ();
-			if (wasFloodfill || isFloodfill)
-			{
-				// Rebuild floodfill membership from the new RI. In particular,
-				// a router that still declares 'f' but is no longer eligible
-				// must be removed instead of staying selectable forever.
-				std::lock_guard<std::mutex> l (m_FloodfillsMutex);
-				if (wasFloodfill) m_Floodfills.Remove (ident);
-				if (isFloodfill)
-				{
-					if (stored->IsEligibleFloodfill ())
-					{
-						// Do not create or load a profile while holding
-						// m_FloodfillsMutex: an absent profile is simply not real.
-						auto profile = stored->GetProfileIfExists ();
-						if (m_Floodfills.GetSize () < NETDB_NUM_FLOODFILLS_THRESHOLD || (profile && profile->IsReal ()))
-							m_Floodfills.Insert (stored);
-						else
-							stored->ResetFloodfill ();
-					}
-					else
-						stored->ResetFloodfill (); // declared floodfill but not eligible
-				}
-			}
 		}
 		// take care about requested destination
 		auto requests = GetRequests ();
@@ -964,6 +1029,13 @@ namespace data
 
 	std::shared_ptr<RouterInfo> NetDb::FindRouter (const IdentHash & ident) const
 	{
+		auto router = FindStoredRouter (ident);
+		if (!router || router.get () == &i2p::context.GetRouterInfo ()) return router;
+		return GetRouterUsePolicy ().IsCurrent (*router) ? router : nullptr;
+	}
+
+	std::shared_ptr<RouterInfo> NetDb::FindStoredRouter (const IdentHash & ident) const
+	{
 		std::lock_guard<std::mutex> l (m_RouterInfosMutex);
 		auto it = m_RouterInfos.find (ident);
 		if (it != m_RouterInfos.end ())
@@ -986,13 +1058,13 @@ namespace data
 	{
 		if (!m_PersistProfiles) return nullptr;
 
-		auto router = FindRouter (ident);
+		auto router = FindStoredRouter (ident);
 		return router ? router->GetProfile () : nullptr;
 	}
 
 	void NetDb::SetUnreachable (const IdentHash & ident, bool unreachable)
 	{
-		auto r = FindRouter (ident);
+		auto r = FindStoredRouter (ident);
 		if (r)
 		{
 			r->SetUnreachable (unreachable);
@@ -1003,7 +1075,9 @@ namespace data
 				if (!unreachable && r->IsDeclaredFloodfill () && !r->IsFloodfill () && r->IsEligibleFloodfill ()
 					&& profile->IsReal ())
 				{
-					// enable previously disabled floodfill
+					std::lock_guard mapLock (m_RouterInfosMutex);
+					auto current = m_RouterInfos.find (ident);
+					if (current == m_RouterInfos.end () || current->second != r) return;
 					r->SetFloodfill ();
 					std::lock_guard<std::mutex> l (m_FloodfillsMutex);
 					m_Floodfills.Insert (r);
@@ -1015,7 +1089,7 @@ namespace data
 	void NetDb::ExcludeReachableTransports (
 		const IdentHash & ident, RouterInfo::CompatibleTransports compatibleTransports)
 	{
-		auto r = FindRouter (ident);
+		auto r = FindStoredRouter (ident);
 		if (r)
 		{
 			std::lock_guard<std::mutex> l (m_RouterInfosMutex);
@@ -1429,6 +1503,8 @@ namespace data
 			}
 			std::lock_guard<std::mutex> lock (m_RouterInfosMutex);
 			if (m_RouterInfos.empty ()) break;
+			const RouterInfoUsePolicy policy { i2p::util::GetMillisecondsSinceEpoch (), i2p::context.GetUptime (),
+				m_RouterInfos.size (), i2p::context.IsFloodfill () };
 			uint32_t idx = randomValue % m_RouterInfos.size ();
 			uint32_t i = 0;
 			for (const auto & it : m_RouterInfos)
@@ -1436,7 +1512,7 @@ namespace data
 				if (i >= idx) // are we at the random start point?
 				{
 					// yes, check if we want this one
-					if (filter (it.second))
+					if (it.second && policy.CanSelect (*it.second) && filter (it.second))
 					{
 						// we have a match
 						--n;
@@ -2343,16 +2419,19 @@ namespace data
 		// Apply the operator blocklist centrally so every random-selection
 		// caller (including peer test, introducers and family selection)
 		// skips a blocked router regardless of its own filter.
-		auto acceptable = [&filter] (const std::shared_ptr<RouterInfo> & router)
+		const RouterInfoUsePolicy policy { i2p::util::GetMillisecondsSinceEpoch (), i2p::context.GetUptime (), count,
+			i2p::context.IsFloodfill () };
+		auto acceptable = [&filter, &policy] (const std::shared_ptr<RouterInfo> & router)
 		{
-			return !IsOperatorBlockedRouter (router->GetIdentHash ())
+			return router && router.get () != &i2p::context.GetRouterInfo () && policy.CanSelect (*router)
+				&& !IsOperatorBlockedRouter (router->GetIdentHash ())
 				&& !IsRuntimeRouterBanned (router->GetIdentHash ()) && filter (router);
 		};
 		inds[0] %= count;
 		auto it = m_RouterInfos.begin ();
 		std::advance (it, inds[0]);
 		// try random router
-		if (it != m_RouterInfos.end () && !it->second->IsUnreachable () && acceptable (it->second)) return it->second;
+		if (it != m_RouterInfos.end () && acceptable (it->second)) return it->second;
 		// try some routers around
 		auto it1 = m_RouterInfos.begin ();
 		if (inds[0])
@@ -2375,21 +2454,21 @@ namespace data
 		it = it1;
 		while (it != it2 && it != m_RouterInfos.end ())
 		{
-			if (!it->second->IsUnreachable () && acceptable (it->second)) return it->second;
+			if (acceptable (it->second)) return it->second;
 			it++;
 		}
 		// still not found, try from the beginning
 		it = m_RouterInfos.begin ();
 		while (it != it1 && it != m_RouterInfos.end ())
 		{
-			if (!it->second->IsUnreachable () && acceptable (it->second)) return it->second;
+			if (acceptable (it->second)) return it->second;
 			it++;
 		}
 		// still not found, try to the beginning
 		it = it2;
 		while (it != m_RouterInfos.end ())
 		{
-			if (!it->second->IsUnreachable () && acceptable (it->second)) return it->second;
+			if (acceptable (it->second)) return it->second;
 			it++;
 		}
 		return nullptr; // seems we have too few routers
@@ -2426,11 +2505,12 @@ namespace data
 		const IdentHash & destination, const std::unordered_set<IdentHash> & excluded, bool nextDay) const
 	{
 		IdentHash destKey = CreateRoutingKey (destination, nextDay);
+		const auto policy = GetRouterUsePolicy ();
 		std::lock_guard<std::mutex> l (m_FloodfillsMutex);
 		return m_Floodfills.FindClosest (destKey,
-			[&excluded] (const std::shared_ptr<RouterInfo> & r) -> bool
+			[&excluded, &policy] (const std::shared_ptr<RouterInfo> & r) -> bool
 			{
-				return r && !r->IsUnreachable () && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
+				return r && policy.CanSelect (*r) && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
 					&& !IsOperatorBlockedRouter (r->GetIdentHash ()) && !IsRuntimeRouterBanned (r->GetIdentHash ());
 			});
 	}
@@ -2441,12 +2521,13 @@ namespace data
 		std::vector<IdentHash> res;
 		IdentHash destKey = CreateRoutingKey (destination);
 		std::vector<std::shared_ptr<RouterInfo>> v;
+		const auto policy = GetRouterUsePolicy ();
 		{
 			std::lock_guard<std::mutex> l (m_FloodfillsMutex);
 			v = m_Floodfills.FindClosest (destKey, num,
-				[&excluded] (const std::shared_ptr<RouterInfo> & r) -> bool
+				[&excluded, &policy] (const std::shared_ptr<RouterInfo> & r) -> bool
 				{
-					return r && !r->IsUnreachable () && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
+					return r && policy.CanSelect (*r) && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
 						&& !IsOperatorBlockedRouter (r->GetIdentHash ()) && !IsRuntimeRouterBanned (r->GetIdentHash ());
 				});
 		}
@@ -2490,7 +2571,7 @@ namespace data
 				std::lock_guard<std::mutex> l (m_RouterInfosMutex);
 				eligible.reserve (m_RouterInfos.size ());
 				for (const auto & it : m_RouterInfos)
-					if (!it.second->IsDeclaredFloodfill () && !it.second->IsUnreachable ()
+					if (it.second && !it.second->IsDeclaredFloodfill () && !it.second->IsUnreachable ()
 						&& !IsOperatorBlockedRouter (it.second->GetIdentHash ())
 						&& !IsRuntimeRouterBanned (it.second->GetIdentHash ())
 						&& (!checkIsReal || IsProfileRealOrUnknown (*it.second)))
@@ -2510,9 +2591,18 @@ namespace data
 		// sort by distance
 		IdentHash destKey = CreateRoutingKey (destination);
 		std::map<XORMetric, std::shared_ptr<const RouterInfo>> sorted;
-		for (const auto & it : m_ExploratorySelection)
-			if (!it->IsUnreachable () && !excluded.count (it->GetIdentHash ()))
-				sorted.emplace (destKey ^ it->GetIdentHash (), it);
+		const auto policy = GetRouterUsePolicy ();
+		{
+			std::lock_guard lock (m_RouterInfosMutex);
+			for (const auto & it : m_ExploratorySelection)
+			{
+				const auto & key = it->GetIdentHash ();
+				const auto found = m_RouterInfos.find (key);
+				if (found != m_RouterInfos.end () && found->second == it && !excluded.count (key)
+					&& policy.CanSelect (*it) && !IsRuntimeRouterBanned (key))
+					sorted.emplace (destKey ^ key, it);
+			}
+		}
 		// return first num closest routers
 		for (const auto & it : sorted)
 		{

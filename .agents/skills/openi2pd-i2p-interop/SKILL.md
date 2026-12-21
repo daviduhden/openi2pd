@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Keep RouterInfo storage separate from use. `RouterInfoUsePolicy`
+  checks freshness at selection and reply time, while replacement
+  compares against the stored generation even after expiry. Publish
+  map and floodfill changes in map-before-DHT order. Refresh jobs
+  recheck bounded snapshot keys on the request service and require
+  exploratory tunnels. Extend `test-netdb-router-admission` with both
+  a signed transport and a storage-only control for age changes.
+
 - Count nonzero-hop builds through the two pending maps under one
   lock. Keep the owner receiving the capacity charge separate from
   the borrowed reply pool receiving the garlic tag. Rotate after

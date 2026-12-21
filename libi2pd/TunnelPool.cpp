@@ -150,9 +150,7 @@ namespace tunnel
 		// Operator blocklist and in-memory runtime bans: a reused identity
 		// must not bypass an entry that arrived after the tunnel was built.
 		if (i2p::data::IsOperatorBlockedRouter (hash) || i2p::data::IsRuntimeRouterBanned (hash)) return false;
-		if (router.IsUnreachable ()) return false;
-		// A descriptor with no usable transport can never carry a tunnel hop.
-		if (!router.HasValidAddresses ()) return false;
+		if (!i2p::data::netdb.GetRouterUsePolicy ().CanSelect (router)) return false;
 		// Never create or load a profile from the selection path. The
 		// bad-peer rule matches SelectNextHop(); profile-level unreachability
 		// is a short lived transport signal and is deliberately left to the
@@ -984,7 +982,8 @@ namespace tunnel
 			/* if routes are restricted or trusted prepend trusted first hop */
 			auto hop
 				= hasTrustedRouters ? SelectTrustedRouter (inbound) : i2p::transport::transports.GetRestrictedPeer ();
-			if (!diversity.Admit (hop)) return false;
+			if (!hop || !i2p::data::netdb.GetRouterUsePolicy ().CanSelect (*hop) || !diversity.Admit (hop))
+				return false;
 			path.Add (hop);
 			prevHop = hop;
 			start++;
@@ -997,7 +996,8 @@ namespace tunnel
 			auto r
 				= i2p::transport::transports.GetRandomPeer (m_IsHighBandwidth && !i2p::context.IsLimitedConnectivity (),
 					inbound ? &m_InboundPeerOrdering : &m_OutboundPeerOrdering);
-			if (r && r->IsECIES () && (!r->HasProfile () || !r->GetProfile ()->IsBad ())
+			if (r && r->IsECIES () && i2p::data::netdb.GetRouterUsePolicy ().CanSelect (*r)
+				&& (!r->HasProfile () || !r->GetProfile ()->IsBad ())
 				&& (numHops > 1 || (r->IsV4 () && (!inbound || r->IsPublished (true)))) && diversity.Admit (r))
 			{
 				prevHop = r;
