@@ -620,6 +620,7 @@ namespace util
 				break;
 			}
 			case AdminCommandKind::AddressReview:
+			case AdminCommandKind::AddressNote:
 			case AdminCommandKind::AddressChoice:
 			case AdminCommandKind::AddressRemove:
 			case AdminCommandKind::AddressBlock:
@@ -633,6 +634,14 @@ namespace util
 				case AdminCommandKind::AddressReview:
 					outcome = book.ResolveHostAction (BoundedAdminText (command.name, sizeof (command.name)), command.enabled);
 					break;
+				case AdminCommandKind::AddressNote:
+				{
+					const auto data = BoundedAdminText (command.destination, sizeof (command.destination));
+					const auto name = BoundedAdminText (command.name, sizeof (command.name));
+					outcome = data.size () < 52 ? i2p::client::AddressBookMutationResult::InvalidDestination
+						: book.SetNote (name, data.substr (0, 52), command.addressRevision, data.substr (52));
+					break;
+				}
 				case AdminCommandKind::AddressChoice:
 				{
 					const auto pair = BoundedAdminText (command.destination, sizeof (command.destination));

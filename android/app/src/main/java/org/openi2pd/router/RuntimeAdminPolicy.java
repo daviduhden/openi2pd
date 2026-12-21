@@ -14,6 +14,7 @@
 
 package org.openi2pd.router;
 
+import java.nio.charset.StandardCharsets;
 import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
@@ -91,7 +92,49 @@ final class RuntimeAdminPolicy {
     }
 
     /** Immutable confirmation operands from one address snapshot. */
-    record AddressDecision(String description, String accept, String decline) {}
+    record AddressDecision(String description, String accept, String decline, String label) {}
+
+    /** Keep private text out of diagnostic record rendering. */
+    record AddressNote(String revision, String text) {
+        @Override public String toString() { return "AddressNote"; }
+    }
+
+    /** Encode one line without trimming or replacing partial scalars. */
+    static String noteToken(String value) {
+        if (value == null || value.length() > 255) return null;
+        if (value.isEmpty()) return "*";
+        for (int i = 0; i < value.length(); ++i) {
+            char c = value.charAt(i);
+            if (Character.isISOControl(c) || (c >= 0x2028 && c <= 0x202e)
+                    || (c >= 0x2066 && c <= 0x2069) || c == 0x200e || c == 0x200f || c == 0x061c)
+                return null;
+        }
+        byte[] bytes = value.getBytes(StandardCharsets.UTF_8);
+        if (bytes.length > 255 || !value.equals(new String(bytes, StandardCharsets.UTF_8))) return null;
+        StringBuilder token = new StringBuilder(2 * bytes.length);
+        for (byte b : bytes) {
+            token.append(Character.forDigit((b & 255) >> 4, 16));
+            token.append(Character.forDigit(b & 15, 16));
+        }
+        return token.toString();
+    }
+
+    /** Accept only an exact, canonical detail response. */
+    static AddressNote addressNote(String raw) {
+        if (raw == null || raw.length() > 560) return null;
+        String[] parts = raw.split("\n", -1);
+        if (parts.length != 3 || !parts[2].isEmpty() || !parts[0].matches("revision=[1-9][0-9]{0,19}")
+                || !parts[1].startsWith("note=")) return null;
+        String token = parts[1].substring(5);
+        String revision = parts[0].substring(9);
+        if (token.equals("*")) return new AddressNote(revision, "");
+        if (token.length() > 510 || token.length() % 2 != 0 || !token.matches("[0-9a-f]+")) return null;
+        byte[] bytes = new byte[token.length() / 2];
+        for (int i = 0; i < bytes.length; ++i)
+            bytes[i] = (byte) Integer.parseInt(token.substring(i * 2, i * 2 + 2), 16);
+        String text = new String(bytes, StandardCharsets.UTF_8);
+        return token.equals(noteToken(text)) ? new AddressNote(revision, text) : null;
+    }
 
     static List<AddressDecision> decisions(String name, String raw) {
         List<AddressDecision> items = new ArrayList<>();
@@ -110,18 +153,20 @@ final class RuntimeAdminPolicy {
                 String description = row[1] + " " + row[2]
                         + (row[3].isEmpty() ? "" : " ← " + row[3]) + " (#" + row[4] + ")";
                 items.add(new AddressDecision(description, "ADMIN ADDRESS-APPROVE " + row[0],
-                        "ADMIN ADDRESS-REJECT " + row[0]));
+                        "ADMIN ADDRESS-REJECT " + row[0], ""));
             } else if (name.matches("[A-Za-z0-9_.-]{1,255}") && line.startsWith("choice=")) {
                 String label = line.substring(7);
-                if (!label.matches("[a-z2-7]{52}") || label.equals(primary) || items.size() >= 7)
+                if (!label.matches("[a-z2-7]{51}[aq]") || items.size() >= 8)
                     return Collections.emptyList();
+                for (var item : items) if (label.equals(item.label())) return Collections.emptyList();
                 if (primary == null) {
                     primary = label;
+                    items.add(new AddressDecision(name + "\n" + label, "", "", label));
                     continue;
                 }
                 String pair = name + " " + primary + " " + label;
                 items.add(new AddressDecision(name + "\n" + primary + "\n→ " + label,
-                        "ADMIN ADDRESS-SELECT " + pair, "ADMIN ADDRESS-DROP " + pair));
+                        "ADMIN ADDRESS-SELECT " + pair, "ADMIN ADDRESS-DROP " + pair, label));
             } else return Collections.emptyList();
         }
         return items;

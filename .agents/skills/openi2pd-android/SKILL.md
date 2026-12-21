@@ -128,6 +128,14 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- For address details preserve the selected hash through the
+  REVIEW allowlist, JNI dispatcher and note dialog. Treat the
+  unsigned revision as a decimal string. Keep the dialog secure,
+  disable state saving, autofill, content capture and personalized
+  learning, and reject malformed UTF-8 by round trip. Check both
+  RuntimeAdminPolicyTest and RouterControlCodecTest when changing
+  the private detail format.
+
 - Keep absolute file marks through page changes of the same
   revision. Clear them on a new selection session. Confirm the
   scope before applying to a parent folder, sending one index

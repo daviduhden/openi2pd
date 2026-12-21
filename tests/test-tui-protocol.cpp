@@ -674,6 +674,26 @@ static void TestAdminCommands ()
 		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-PENDING extra"));
 		assert (ParseRequest ("I2PDTUI/1 ADDRESS-CHOICES test.i2p"));
 		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CHOICES"));
+		const auto aliases = ParseRequest ("I2PDTUI/1 ADDRESS-ALIASES f " + firstHash + " 3 test.i2p");
+		assert (aliases && aliases->type == RequestType::AddressAliases && aliases->pageRevision == 3);
+		assert (aliases->argument == firstHash && aliases->argument2 == "test.i2p" && aliases->adminValue == 'f');
+		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-ALIASES a * 0 *"));
+		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-ALIASES a " + firstHash + " 0 test.i2p"));
+		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-ALIASES a " + secondHash + " 0 *"));
+		const auto binding = "test.i2p " + firstHash;
+		assert (ParseRequest ("I2PDTUI/1 ADDRESS-NOTE " + binding));
+		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-NOTE " + binding + " extra"));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-NOTE 0 " + binding + " *"));
+		const auto edit = "I2PDTUI/1 ADMIN ADDRESS-NOTE 11 " + binding + " ";
+		const auto clear = ParseRequest (edit + "*");
+		assert (clear && clear->argument2 == firstHash && clear->pageRevision == 11);
+		const auto noteText = std::string (" \xc3\xb1 ") + std::string (251, 'x');
+		const auto saved = ParseRequest (edit + EncodeAddressNote (noteText));
+		assert (saved && saved->type == RequestType::AdminAddressNote && saved->argument2 == firstHash + noteText);
+		assert (EncodeAddressNote (noteText + "x").empty ());
+		assert (!ParseRequest (edit + std::string (512, '2')));
+		for (const auto * invalid : { "", "0a", "00", "1", "GG", "20 20" })
+			assert (!ParseRequest (edit + invalid));
 		assert (ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-APPROVE " + ticket));
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-APPROVE " + ticket + " extra"));
 		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-REJECT " + ticket + "f"));

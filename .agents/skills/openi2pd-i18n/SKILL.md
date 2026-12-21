@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- In address review preserve the `a` (aliases) and `n` (note)
+  actions for both primary and alternate bindings. Keep the
+  empty-to-delete warning in each locale. Notes are user text,
+  with a UTF-8 byte limit independent of language or display width.
+
 - Keep the +, * and d file selection operands in every catalog.
   Distinguish the parent subtree action from the marked-file
   count and preserve the unsigned index before the priority.

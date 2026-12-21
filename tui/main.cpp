@@ -198,6 +198,7 @@ enum class PromptKind
 	ConfirmPlan,
 	Share,
 	AddressReview,
+	AddressNote,
 	AddressChoices,
 	AddressAdd,
 	BookPrefix,
@@ -1729,7 +1730,8 @@ private:
 	void EditPlan ();
 	void BeginSharePrompt ();
 	void BeginTunnelServicePrompt (bool start);
-	struct AddressReviewItem { std::string description, accept, decline; };
+	struct AddressReviewItem { std::string description, accept, decline, name, label; };
+	std::string m_NoteCommand;
 	std::vector<AddressReviewItem> m_Reviews;
 	size_t m_ReviewIndex = 0;
 	std::string m_ReviewPreview;
@@ -3325,22 +3327,26 @@ void App::ReviewAddresses (std::string name)
 			std::string description = SanitizeText (parts[1]) + " " + SanitizeText (parts[2]);
 			if (!parts[3].empty ()) description += " <- " + SanitizeText (parts[3]);
 			description += " (#" + SanitizeText (parts[4]) + ")";
-			m_Reviews.push_back ({ description, "ADMIN ADDRESS-APPROVE " + id, "ADMIN ADDRESS-REJECT " + id });
+			m_Reviews.push_back ({ description, "ADMIN ADDRESS-APPROVE " + id, "ADMIN ADDRESS-REJECT " + id, {}, {} });
 		}
 		else if (!pending && line.starts_with ("choice="))
 		{
 			const auto label = i2p::tui::UnescapeValue (line.substr (7));
-			if (label.size () != 52 || label.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") != label.npos)
+			if (!i2p::tui::AddressLabel (label))
 			{
 				m_Reviews.clear ();
 				break;
 			}
-			if (primary.empty ()) primary = label;
+			if (primary.empty ())
+			{
+				primary = label;
+				m_Reviews.push_back ({ name + " " + primary, {}, {}, name, label });
+			}
 			else
 			{
 				const auto operands = name + " " + primary + " " + label;
 				m_Reviews.push_back ({ name + " " + primary + " -> " + label,
-					"ADMIN ADDRESS-SELECT " + operands, "ADMIN ADDRESS-DROP " + operands });
+					"ADMIN ADDRESS-SELECT " + operands, "ADMIN ADDRESS-DROP " + operands, name, label });
 			}
 		}
 	}
@@ -3355,8 +3361,9 @@ void App::PromptReview ()
 	m_ReviewPreview = std::to_string (m_ReviewIndex + 1) + "/" + std::to_string (m_Reviews.size ())
 		+ " " + item.description + "   " + std::string (pending
 			? i2p::i18n::tr ("+ approve, - reject, Enter next")
-			: i2p::i18n::tr ("+ select, - remove alternative, Enter next"));
-	BeginPrompt (PromptKind::AddressReview, "+/- ");
+			: item.accept.empty () ? i2p::i18n::tr ("Primary: a aliases, n note, Enter next")
+			: i2p::i18n::tr ("+ select, - remove alternative, a aliases, n note, Enter next"));
+	BeginPrompt (PromptKind::AddressReview, pending ? "+/- " : item.accept.empty () ? "a/n " : "+/-/a/n ");
 }
 
 void App::AskAddressReplace (std::string name, std::string destination)
@@ -4141,6 +4148,15 @@ void App::CommitPrompt ()
 		else ReviewAddresses (name);
 		return;
 	}
+	if (kind == PromptKind::AddressNote)
+	{
+		const auto token = i2p::tui::EncodeAddressNote (input);
+		auto command = std::exchange (m_NoteCommand, std::string {});
+		m_ReviewPreview.clear ();
+		if (token.empty () || command.empty ()) SetStatus ("Invalid note (maximum 255 UTF-8 bytes)", true);
+		else SendAdminCommand (command + token);
+		return;
+	}
 	if (kind == PromptKind::AddressReview && m_ReviewIndex < m_Reviews.size ())
 	{
 		if (input.empty ())
@@ -4153,7 +4169,35 @@ void App::CommitPrompt ()
 		terminal::Dimensions (height, width);
 		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
 			SetStatus ("Terminal too small", true);
-		else if (input == "+" || input == "-")
+		else if (!m_Reviews[m_ReviewIndex].label.empty () && (input == "a" || input == "n"))
+		{
+			const auto item = m_Reviews[m_ReviewIndex];
+			m_Reviews.clear ();
+			m_ReviewPreview.clear ();
+			if (input == "n")
+			{
+				const auto binding = item.name + " " + item.label;
+				std::string raw;
+				if (!Request ("ADDRESS-NOTE " + binding, raw)) return;
+				const auto fields = ParseFieldMap (raw);
+				const auto revision = ToU64 (MapValue (fields, "revision"));
+				auto note = i2p::tui::DecodeAddressNote (MapValue (fields, "note"));
+				if (!revision || !note || !terminal::text::IsValidUtf8 (*note))
+				{
+					SetStatus ("Search expired", true);
+					return;
+				}
+				m_NoteCommand = "ADMIN ADDRESS-NOTE " + std::to_string (revision) + " " + binding + " ";
+				m_ReviewPreview = binding;
+				BeginPrompt (PromptKind::AddressNote, i2p::i18n::tr ("Note (empty deletes): "), *note);
+				return;
+			}
+			m_BookSearch = "ADDRESS-ALIASES a " + item.label + " ";
+			m_BookNext = "0 *";
+			kind = PromptKind::BookNext;
+			input.clear ();
+		}
+		else if ((input == "+" || input == "-") && !m_Reviews[m_ReviewIndex].accept.empty ())
 		{
 			const auto item = m_Reviews[m_ReviewIndex];
 			SendAdminCommand (input == "+" ? item.accept : item.decline);
@@ -4161,7 +4205,7 @@ void App::CommitPrompt ()
 		else SetStatus ("cancelled", false);
 		m_Reviews.clear ();
 		m_ReviewPreview.clear ();
-		return;
+		if (kind != PromptKind::BookNext) return;
 	}
 	if (kind == PromptKind::BookPrefix || kind == PromptKind::BookNext)
 	{
@@ -4194,9 +4238,31 @@ void App::CommitPrompt ()
 		}
 		m_BookNext = after.empty () ? "" : revision + " " + after;
 		m_ReviewPreview.clear ();
+		const bool aliases = m_BookSearch.starts_with ("ADDRESS-ALIASES ");
+		int screenHeight = 0, screenWidth = 0;
+		terminal::Dimensions (screenHeight, screenWidth);
+		std::string lastAlias;
 		for (auto line : Split (page, '\n'))
 			if (line.starts_with ("entry="))
-				m_ReviewPreview += SanitizeText (i2p::tui::UnescapeValue (line.substr (6))) + "  ";
+			{
+				auto row = SanitizeText (i2p::tui::UnescapeValue (line.substr (6)));
+				if (aliases)
+				{
+					// The same hash is repeated on each row. Resume
+					// after the last visible name on small screens.
+					const auto split = row.find ('|');
+					if (!split || split == row.npos) continue;
+					row.resize (split);
+					if (!lastAlias.empty () && static_cast<int> (WrapUtf8 (m_ReviewPreview + row, screenWidth).size ())
+						> screenHeight - 5)
+					{
+						m_BookNext = revision + " " + lastAlias;
+						break;
+					}
+					lastAlias = row;
+				}
+				m_ReviewPreview += row + "  ";
+			}
 		if (m_ReviewPreview.empty ()) m_ReviewPreview = i2p::i18n::tr ("No matches on this page");
 		BeginPrompt (PromptKind::BookNext, m_BookNext.empty () ? i2p::i18n::tr ("Enter to close")
 			: i2p::i18n::tr ("Enter for next page"));
@@ -4901,6 +4967,7 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	m_NoteCommand.clear ();
 	m_BookSearch.clear ();
 	m_BookNext.clear ();
 	m_Prompt = PromptKind::None;
@@ -5877,9 +5944,11 @@ void App::DrawConfig (int top, int height, int width)
 
 void App::DrawDestinations (int top, int height, int width)
 {
-	if (m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext)
+	if (m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext || m_Prompt == PromptKind::AddressNote)
 	{
-		const auto lines = WrapUtf8 (m_ReviewPreview, width);
+		auto preview = m_ReviewPreview;
+		if (m_Prompt == PromptKind::AddressNote) preview += "   " + SanitizeText (m_InputBuffer.View ());
+		const auto lines = WrapUtf8 (preview, width);
 		if (static_cast<int> (lines.size ()) > height) PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
 		else for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
 		return;

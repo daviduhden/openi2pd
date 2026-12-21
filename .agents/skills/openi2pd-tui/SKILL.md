@@ -100,6 +100,13 @@ the console.
 
 ## Known issues and decisions
 
+- Address review includes the primary even without alternatives.
+  Only alternatives authorize select/drop. Keep alias pagination
+  anchored to the last displayed name and original book revision.
+  Fetch private text only for the selected name and canonical hash.
+  A note update echoes the detail revision and encodes empty text
+  as `*`. Reject malformed and oversized operands before submission.
+
 - File marks are absolute indices with one file-page revision.
   Clear them on revision change or reopening detail. Revalidate
   the page at confirmation. Keep folder selection distinct from

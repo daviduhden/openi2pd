@@ -191,16 +191,40 @@ public class RuntimeAdminPolicyTest {
     @Test
     public void reviewBindsPrimaryAndRejectsMalformedSelections() {
         String primary = "a".repeat(52);
-        String next = "b".repeat(52);
+        String next = "b".repeat(51) + "q";
         String rows = "choice=" + primary + "\nchoice=" + next;
         var choices = RuntimeAdminPolicy.decisions("site.i2p", rows);
-        assertEquals(1, choices.size());
-        assertEquals("ADMIN ADDRESS-SELECT site.i2p " + primary + " " + next, choices.get(0).accept());
+        assertEquals(2, choices.size());
+        assertEquals(primary, choices.get(0).label());
+        assertTrue(choices.get(0).accept().isEmpty());
+        assertEquals(next, choices.get(1).label());
+        assertEquals("ADMIN ADDRESS-SELECT site.i2p " + primary + " " + next, choices.get(1).accept());
+        assertTrue(RuntimeAdminPolicy.decisions("site.i2p", rows + "\nchoice=" + next).isEmpty());
         assertTrue(RuntimeAdminPolicy.decisions("site.i2p", "choice=bad\n" + rows).isEmpty());
         String id = "a".repeat(32);
         var signed = RuntimeAdminPolicy.decisions("", "change=" + id + "|remove|site.i2p||1|1000");
         assertEquals("ADMIN ADDRESS-REJECT " + id, signed.get(0).decline());
         assertTrue(RuntimeAdminPolicy.decisions("", "change=invalid|add|site.i2p||1|0").isEmpty());
+    }
+
+    @Test
+    public void privateNoteIsBoundedCanonicalAndAbsentFromDiagnostics() {
+        String text = " 注 " + "x".repeat(250);
+        String encoded = RuntimeAdminPolicy.noteToken(text);
+        assertEquals(510, encoded.length());
+        String raw = "revision=34\nnote=" + encoded + "\n";
+        var note = RuntimeAdminPolicy.addressNote(raw);
+        assertEquals(text, note.text());
+        assertEquals("34", note.revision());
+        assertFalse(note.toString().contains(text));
+        assertEquals("", RuntimeAdminPolicy.addressNote("revision=1\nnote=*\n").text());
+        assertEquals("*", RuntimeAdminPolicy.noteToken(""));
+        assertEquals(null, RuntimeAdminPolicy.noteToken(text + "x"));
+        assertEquals(null, RuntimeAdminPolicy.noteToken("\ud800"));
+        assertEquals(null, RuntimeAdminPolicy.addressNote(raw + "note=*\n"));
+        assertEquals(null, RuntimeAdminPolicy.addressNote("revision=0\nnote=*\n"));
+        for (String invalid : List.of("00", "0a", "C1", "f", "ff", "e280ae", "c280", "20".repeat(256)))
+            assertEquals(null, RuntimeAdminPolicy.addressNote("revision=1\nnote=" + invalid + "\n"));
     }
 
     @Test

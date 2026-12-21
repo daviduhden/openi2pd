@@ -169,6 +169,8 @@ namespace tui
 					// runs exactly once and its result is dropped at completion.
 					slot.state = QueueSlotState::Running;
 					command = slot.command;
+					// Reusable slots must not retain private note text.
+					if (command.kind == AdminCommandKind::AddressNote) slot.command = AdminCommand {};
 					executor = queue->executor;
 				}
 
@@ -1653,10 +1655,23 @@ namespace tui
 				AppendField (rows, "count", emitted);
 				return makeOk (rows);
 			}
+			case RequestType::AddressNote:
+			{
+				const auto note = i2p::client::context.GetAddressBook ().GetNote (request->argument, request->argument2, 0);
+				if (!note) return { MakeErrorResponse (ErrorCode::BadArgument, "address detail unavailable"), false };
+				std::string rows;
+				AppendField (rows, "revision", note->revision);
+				AppendField (rows, "note", EncodeAddressNote (note->text));
+				return makeOk (rows);
+			}
+			case RequestType::AddressAliases:
 			case RequestType::AddressFind:
 			{
-				const auto page = i2p::client::context.GetAddressBook ().Search (request->argument,
-					static_cast<char> (request->adminValue), request->pageRevision, request->argument2);
+				auto & book = i2p::client::context.GetAddressBook ();
+				const auto source = static_cast<char> (request->adminValue);
+				const auto page = request->type == RequestType::AddressAliases
+					? book.ReverseLookup (request->argument, source, request->pageRevision, request->argument2)
+					: book.Search (request->argument, source, request->pageRevision, request->argument2);
 				std::string rows;
 				AppendField (rows, "revision", page.revision);
 				AppendField (rows, "next", page.next);
@@ -1780,6 +1795,7 @@ namespace tui
 				return runAdmin (start ? "tunnel-start" : "tunnel-stop", command);
 			}
 			case RequestType::AdminAddressReview:
+			case RequestType::AdminAddressNote:
 			case RequestType::AdminAddressChoice:
 			case RequestType::AdminAddressAdd:
 			case RequestType::AdminAddressReplace:
@@ -1794,6 +1810,15 @@ namespace tui
 					command.kind = AdminCommandKind::AddressReview;
 					command.enabled = request->argument2 == "ADDRESS-APPROVE";
 					action = command.enabled ? "address-approve" : "address-reject";
+				}
+				else if (request->type == RequestType::AdminAddressNote)
+				{
+					if (request->argument2.size () < 52 ||
+						!i2p::client::AddressBook::ValidNote (std::string_view (request->argument2).substr (52)))
+						return { MakeErrorResponse (ErrorCode::BadArgument, "invalid address note"), false };
+					command.kind = AdminCommandKind::AddressNote;
+					command.addressRevision = request->pageRevision;
+					action = "address-note";
 				}
 				else if (request->type == RequestType::AdminAddressChoice)
 				{

@@ -761,7 +761,10 @@ Defines native Android application resources.
     <string name="memory_critical">内存压力严重</string>
     <string name="memory_emergency">内存不足，正在停止路由器</string>
     <string name="book_review">审阅已签名的更改</string>
-    <string name="book_choices">备选目标</string>
+    <string name="book_choices">目标及详情</string>
+    <string name="book_aliases">本地别名</string>
+    <string name="book_note">私人备注</string>
+    <string name="book_note_hint">UTF-8 最多 255 字节。留空并保存即可删除。</string>
     <string name="book_no_choices">没有可显示的更改或备选项</string>
     <string name="book_approve">批准</string>
     <string name="book_promote">设为首选</string>

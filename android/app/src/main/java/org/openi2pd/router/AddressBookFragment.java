@@ -339,7 +339,7 @@ public final class AddressBookFragment extends Fragment {
                 .setPositiveButton(R.string.book_search, (d, w) -> {
                     if (!maySubmitDialog(token)) return;
                     String query = String.valueOf(input.getText());
-                    if (query.matches("[afu] ([A-Za-z0-9_.-]{1,255}|[*])")) search(query, "0 *");
+                    if (query.matches("[afu] ([A-Za-z0-9_.-]{1,255}|[*])")) search("ADDRESS-FIND " + query, "0 *");
                     else status.setText(R.string.address_book_invalid);
                 }).setNegativeButton(R.string.action_cancel, null));
     }
@@ -347,7 +347,7 @@ public final class AddressBookFragment extends Fragment {
     private void search(String query, String cursor) {
         int owner = generation;
         busy = true;
-        model.addressReview("ADDRESS-FIND " + query + " " + cursor, raw -> {
+        model.addressReview(query + " " + cursor, raw -> {
             if (generation != owner || status == null || !isAdded()) return;
             busy = false;
             String[] lines = raw == null ? new String[0] : raw.split("\n");
@@ -546,15 +546,75 @@ public final class AddressBookFragment extends Fragment {
                     .setItems(labels, (dialog, index) -> {
                         if (!maySubmitDialog(token)) return;
                         var item = items.get(index);
+                        if (!item.label().isEmpty()) {
+                            bindingActions(token, name, item);
+                            return;
+                        }
                         showDialog(token, new MaterialAlertDialogBuilder(requireContext())
                                 .setMessage(item.description())
-                                .setPositiveButton(name.isEmpty() ? R.string.book_approve : R.string.book_promote,
+                                .setPositiveButton(R.string.book_approve,
                                         (d, w) -> submitDecision(token, item.accept()))
-                                .setNeutralButton(name.isEmpty() ? R.string.book_reject : R.string.book_drop,
+                                .setNeutralButton(R.string.book_reject,
                                         (d, w) -> submitDecision(token, item.decline()))
                                 .setNegativeButton(R.string.action_cancel, null));
                     })
                     .setNegativeButton(R.string.action_cancel, null));
+        });
+    }
+
+    private void bindingActions(UiDialogEpoch.Token token, String name, RuntimeAdminPolicy.AddressDecision item) {
+        String[] actions = item.accept().isEmpty()
+                ? new String[]{getString(R.string.book_aliases), getString(R.string.book_note)}
+                : new String[]{getString(R.string.book_aliases), getString(R.string.book_note),
+                        getString(R.string.book_promote), getString(R.string.book_drop)};
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(item.description())
+                .setItems(actions, (d, index) -> {
+                    if (!maySubmitDialog(token)) return;
+                    if (index == 0) search("ADDRESS-ALIASES a " + item.label(), "0 *");
+                    else if (index == 1) editNote(token, name + " " + item.label());
+                    else if (!item.accept().isEmpty()) {
+                        String command = index == 2 ? item.accept() : item.decline();
+                        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                .setMessage(item.description())
+                                .setPositiveButton(actions[index], (choice, w) -> submitDecision(token, command))
+                                .setNegativeButton(R.string.action_cancel, null));
+                    }
+                }).setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void editNote(UiDialogEpoch.Token token, String binding) {
+        int owner = generation;
+        busy = true;
+        model.addressReview("ADDRESS-NOTE " + binding, raw -> {
+            if (generation != owner || status == null || !isAdded()) return;
+            busy = false;
+            if (!maySubmitDialog(token)) return;
+            var note = RuntimeAdminPolicy.addressNote(raw);
+            if (note == null) {
+                status.setText(R.string.address_book_failed);
+                return;
+            }
+            var box = new TextInputLayout(requireContext());
+            box.setHint(R.string.book_note);
+            var input = new TextInputEditText(box.getContext());
+            input.setSaveEnabled(false);
+            input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+            input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+            input.setText(note.text());
+            box.addView(input);
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(binding).setMessage(R.string.book_note_hint).setView(box)
+                    .setPositiveButton(R.string.address_book_save, (d, w) -> {
+                        if (!maySubmitDialog(token)) return;
+                        var value = input.getText();
+                        String encoded = RuntimeAdminPolicy.noteToken(value == null ? null : value.toString());
+                        if (encoded == null) status.setText(R.string.address_book_invalid);
+                        else submitDecision(token, "ADMIN ADDRESS-NOTE " + note.revision() + " " + binding + " " + encoded);
+                    }).setNegativeButton(R.string.action_cancel, null), true);
         });
     }
 
@@ -602,9 +662,18 @@ public final class AddressBookFragment extends Fragment {
 
     /* Show one dialog owned by the captured view, never its successor. */
     private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder) {
+        showDialog(token, builder, false);
+    }
+
+    private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
         if (!maySubmitDialog(token))
             return;
         var dialog = builder.create();
+        if (privateDetail) {
+            var window = dialog.getWindow();
+            if (window == null) return;
+            window.addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        }
         var registration = dialogs.replace(token, dialog::dismiss);
         if (registration == null)
             return;

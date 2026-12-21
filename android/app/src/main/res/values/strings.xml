@@ -778,7 +778,10 @@ Defines native Android application resources.
     <string name="memory_critical">Critical memory pressure</string>
     <string name="memory_emergency">Stopping due to insufficient memory</string>
     <string name="book_review">Review signed changes</string>
-    <string name="book_choices">Alternative destinations</string>
+    <string name="book_choices">Destinations and details</string>
+    <string name="book_aliases">Local aliases</string>
+    <string name="book_note">Private note</string>
+    <string name="book_note_hint">Up to 255 UTF-8 bytes. Save an empty note to delete it.</string>
     <string name="book_no_choices">No changes or alternatives to display</string>
     <string name="book_approve">Approve</string>
     <string name="book_promote">Make primary</string>

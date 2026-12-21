@@ -90,6 +90,10 @@ enum RouterControlOp {
                     || line.matches("ADDRESS-FIND [afu] ([A-Za-z0-9_.-]{1,255}|[*]) [0-9]{1,20} ([A-Za-z0-9_.-]{1,255}|[*])")
                     || line.matches("ADMIN ADDRESS-CAS [1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=\\-]{516,616}")
                     || line.matches("ADDRESS-CHOICES [A-Za-z0-9_.-]{1,255}")
+                    || line.matches("ADDRESS-ALIASES [afu] [a-z2-7]{51}[aq] (0 [*]|[1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,255})")
+                    || line.matches("ADDRESS-NOTE [A-Za-z0-9_.-]{1,255} [a-z2-7]{51}[aq]")
+                    || line.matches("ADMIN ADDRESS-NOTE [1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,255}"
+                            + " [a-z2-7]{51}[aq] ([*]|(?:[0-9a-f]{2}){1,255})")
                     || line.matches("ADMIN ADDRESS-(APPROVE|REJECT) [0-9a-f]{32}")
                     || line.matches("ADMIN ADDRESS-(SELECT|DROP) [A-Za-z0-9_.-]{1,255}"
                             + " [a-z2-7]{52} [a-z2-7]{52}");

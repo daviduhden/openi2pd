@@ -102,7 +102,10 @@ public final class RouterControlCodecTest {
     @Test
     public void networkReviewIsClosedAndVersioned() {
         int review = RouterControlOp.REVIEW.code;
+        String binding = "site.i2p " + "a".repeat(52);
         for (String line : List.of("NETWORK-POLICY", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
+                "ADDRESS-ALIASES a " + "a".repeat(52) + " 0 *", "ADDRESS-NOTE " + binding,
+                "ADMIN ADDRESS-NOTE 1 " + binding + " *", "ADMIN ADDRESS-NOTE 2 " + binding + " " + "20".repeat(255),
                 "LOG-WINDOWS", "ADMIN LOG-WINDOW 4 5 300", "ADDRESS-FIND f * 0 *",
                 "ADMIN ADDRESS-CAS 1 site.i2p " + "A".repeat(516),
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2", "ADDRESS-PENDING",
@@ -111,6 +114,9 @@ public final class RouterControlCodecTest {
                     RouterControlOp.decode(review, 0, 0, new String[]{line}));
         }
         for (String line : List.of("ADMIN PEERTEST 5", "NETWORK-POLICY\n", "ADMIN STOP",
+                "ADDRESS-ALIASES a * 0 *", "ADDRESS-NOTE site.i2p " + "b".repeat(52),
+                "ADMIN ADDRESS-NOTE 0 " + binding + " *", "ADMIN ADDRESS-NOTE 1 " + binding + " f",
+                "ADMIN ADDRESS-NOTE 1 " + binding + " " + "20".repeat(256),
                 "ADMIN ADDRESS-CAS 0 site.i2p " + "A".repeat(516), "ADMIN LOG-WINDOW 4 5 901",
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2",
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2/2",

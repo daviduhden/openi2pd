@@ -773,7 +773,10 @@ Defines native Android application resources.
     <string name="memory_critical">Критическая нагрузка на память</string>
     <string name="memory_emergency">Остановка из-за нехватки памяти</string>
     <string name="book_review">Проверить подписанные изменения</string>
-    <string name="book_choices">Другие назначения</string>
+    <string name="book_choices">Назначения и сведения</string>
+    <string name="book_aliases">Локальные псевдонимы</string>
+    <string name="book_note">Личная заметка</string>
+    <string name="book_note_hint">До 255 байт в UTF-8. Чтобы удалить заметку, сохраните её пустой.</string>
     <string name="book_no_choices">Нет изменений или альтернатив</string>
     <string name="book_approve">Одобрить</string>
     <string name="book_promote">Сделать основным</string>

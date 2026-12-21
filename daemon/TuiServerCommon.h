@@ -60,6 +60,7 @@ namespace tui
 		AddressUnblock,
 		AddressReview,
 		AddressChoice,
+		AddressNote,
 		// One configured client or server tunnel, addressed by its unique
 		// service name. Both are idempotent; the executor reports whether the
 		// tunnel changed state.
@@ -132,6 +133,7 @@ namespace tui
 		// store the service name in `name`. The queue copies this struct and
 		// never allocates for a submission.
 		char name[256] = { };
+		// AddressNote carries a 52-byte label followed by UTF-8.
 		char destination[1025] = { };
 		uint64_t addressRevision = 0;
 	};

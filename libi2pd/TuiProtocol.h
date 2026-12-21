@@ -229,6 +229,9 @@ namespace tui
 		AddressPending,
 		AddressChoices,
 		AddressFind,
+		AddressAliases,
+		AddressNote,
+		AdminAddressNote,
 		AdminAddressReview,
 		AdminAddressChoice,
 		AddressBookSubscriptions,
@@ -627,6 +630,48 @@ namespace tui
 		return *item;
 	}
 
+	/// Match a canonical 256-bit lowercase Base32 label.
+	inline bool AddressLabel (std::string_view value) noexcept
+	{
+		return value.size () == 52 && (value.back () == 'a' || value.back () == 'q')
+			&& value.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == value.npos;
+	}
+
+	/// Preserve spaces across the local line codec. Empty means delete.
+	inline std::string EncodeAddressNote (std::string_view text)
+	{
+		if (text.empty ()) return "*";
+		if (text.size () > 255) return {};
+		constexpr std::string_view digits = "0123456789abcdef";
+		std::string token;
+		token.reserve (2 * text.size ());
+		for (char value : text)
+		{
+			const auto byte = static_cast<unsigned char> (value);
+			token += digits[byte >> 4];
+			token += digits[byte & 15];
+		}
+		return token;
+	}
+
+	/// Decode framing only. The address book enforces UTF-8 policy.
+	inline std::optional<std::string> DecodeAddressNote (std::string_view token)
+	{
+		if (token == "*") return std::string {};
+		if (token.empty () || token.size () > 510 || token.size () % 2) return std::nullopt;
+		constexpr std::string_view digits = "0123456789abcdef";
+		std::string text;
+		for (size_t i = 0; i < token.size (); i += 2)
+		{
+			const auto high = digits.find (token[i]), low = digits.find (token[i + 1]);
+			if (high == digits.npos || low == digits.npos) return std::nullopt;
+			const auto byte = high * 16 + low;
+			if (byte < 32 || byte == 127) return std::nullopt;
+			text += static_cast<char> (byte);
+		}
+		return text;
+	}
+
 	/*
 	 * Parse one request line (without the trailing newline).
 	 */
@@ -807,7 +852,17 @@ namespace tui
 		}
 		else if (command == "ADDRESS-PENDING")
 			request.type = RequestType::AddressPending;
-		else if (command == "ADDRESS-FIND")
+		else if (command == "ADDRESS-NOTE")
+		{
+			const auto name = detail::NextToken (rest);
+			const auto label = detail::NextToken (rest);
+			if (!detail::IsSafeAdminText (name, MAX_ADDRESS_NAME_LENGTH) || !AddressLabel (label))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid note binding" });
+			request.type = RequestType::AddressNote;
+			request.argument = name;
+			request.argument2 = label;
+		}
+		else if (command == "ADDRESS-FIND" || command == "ADDRESS-ALIASES")
 		{
 			const auto source = detail::NextToken (rest);
 			const auto prefix = detail::NextToken (rest);
@@ -821,7 +876,10 @@ namespace tui
 			if ((source != "a" && source != "f" && source != "u") || !valid (prefix) ||
 				!revision || !valid (after) || (!*revision && after != "*"))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address search" });
-			request.type = RequestType::AddressFind;
+			const bool aliases = command == "ADDRESS-ALIASES";
+			if (aliases && !AddressLabel (prefix))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address hash" });
+			request.type = aliases ? RequestType::AddressAliases : RequestType::AddressFind;
 			request.adminValue = static_cast<uint32_t> (source.front ());
 			request.pageRevision = *revision;
 			if (prefix != "*") request.argument = prefix;
@@ -1072,6 +1130,21 @@ namespace tui
 				request.type = RequestType::AdminAddressReview;
 				request.argument = id;
 				request.argument2 = action;
+			}
+			else if (action == "ADDRESS-NOTE")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto name = detail::NextToken (rest);
+				const auto label = detail::NextToken (rest);
+				const auto text = DecodeAddressNote (detail::NextToken (rest));
+				if (!revision || !*revision || !detail::IsSafeAdminText (name, MAX_ADDRESS_NAME_LENGTH)
+					|| !AddressLabel (label) || !text)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address note" });
+				request.type = RequestType::AdminAddressNote;
+				request.pageRevision = *revision;
+				request.argument = name;
+				request.argument2 = label;
+				request.argument2.append (*text);
 			}
 			else if (action == "ADDRESS-SELECT" || action == "ADDRESS-DROP")
 			{
