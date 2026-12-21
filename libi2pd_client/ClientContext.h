@@ -160,6 +160,8 @@ namespace client
 		bool controllable = false;
 		/// Expiry only, computed from the listed service's signer.
 		std::string offline = "online";
+		/// Aggregate HTTP POST and PUT throttles. No peer labels.
+		uint32_t postDenied = 0;
 	};
 
 	// Stable administrative service name: the configured `name=` value

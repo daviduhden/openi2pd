@@ -440,7 +440,9 @@ int main ()
 		b.Fill (2);
 		constexpr auto allow = I2PServerTunnelRequestDecision::eAllow;
 		constexpr auto deny = I2PServerTunnelRequestDecision::eTooManyRequests;
+		assert (policy.PostDenied () == 0);
 		assert (policy.Check (BasicPost, 0) == deny);
+		assert (policy.PostDenied () == 1);
 		assert (policy.Check (BasicPost, 0, &a) == allow);
 		assert (policy.Check ("PUT / HTTP/1.1\r\n\r\n", 1, &a) == deny);
 		assert (policy.Check (BasicPost, 2, &b) == allow);
@@ -449,6 +451,7 @@ int main ()
 		assert (policy.Check (BasicGet, 60, &a) == allow);
 		assert (policy.Check (BasicPost, 60, &b) == allow);
 		assert (policy.Check (BasicPost, 121, &a) == allow);
+		assert (policy.PostDenied () == 4);
 	}
 
 	// --- limitAction mapping

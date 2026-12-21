@@ -292,6 +292,16 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.inventory(raw, 16).services().get(0).controllable());
         String urgent = raw.replace("|1\n", "|1|urgent\n");
         assertEquals("urgent", RuntimeAdminPolicy.inventory(urgent, 16).services().get(0).offline());
+        assertEquals(-1L, RuntimeAdminPolicy.inventory(raw, 16).services().get(0).postDenied());
+        String http = urgent.replace("udpclient", "http").replace("urgent", "urgent|4294967295");
+        var entry = RuntimeAdminPolicy.inventory(http, 16).services().get(0);
+        assertEquals(4294967295L, entry.postDenied());
+        assertEquals("urgent", entry.offline());
+        String paired = http.replace("|http|", "|httpbidirserver|").replace("urgent|4294967295", "online|0");
+        assertEquals(0L, RuntimeAdminPolicy.inventory(paired, 16).services().get(0).postDenied());
+        for (String invalid : new String[] {"", "-1", "01", "4294967296", "0|2"})
+            assertTrue(RuntimeAdminPolicy.inventory(http.replace("4294967295", invalid), 16) == null);
+        assertTrue(RuntimeAdminPolicy.inventory(http.replace("|http|", "|server|"), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(urgent.replace("urgent", "other"), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(raw, 0) == null);
         assertTrue(RuntimeAdminPolicy.inventory(raw.replace("17", "18"), 16) == null);

@@ -280,6 +280,7 @@ std::string OfflineWarning (std::string_view status)
 
 struct TunnelServiceRow
 {
+	std::optional<uint32_t> postDenied;
 	std::string warning;
 	std::string ticket;
 	bool controllable = false;
@@ -2683,10 +2684,18 @@ void App::ParseServices (const std::string & payload)
 		{
 			auto value = i2p::tui::UnescapeValue (line.substr (15));
 			auto parts = Split (value, '|');
-			if ((parts.size () != 7 && parts.size () != 8) || !i2p::tui::TunnelTicket (parts[5])) continue;
+			if (parts.size () < 7 || parts.size () > 9 || !i2p::tui::TunnelTicket (parts[5])) continue;
 			TunnelServiceRow row;
 			row.ticket = std::string (parts[5]);
-			if (parts.size () == 8) row.warning = OfflineWarning (parts[7]);
+			if (parts.size () >= 8) row.warning = OfflineWarning (parts[7]);
+			if (parts.size () == 9)
+			{
+				if (parts[7] != "online" && parts[7] != "valid" && row.warning.empty ()) continue;
+				const auto count = i2p::tui::detail::ParseUnsigned (parts[8]);
+				if ((parts[1] != "http" && parts[1] != "httpbidirserver") || !count || *count > UINT32_MAX ||
+					std::to_string (*count) != parts[8]) continue;
+				row.postDenied = static_cast<uint32_t> (*count);
+			}
 			row.controllable = parts[6] == "1";
 			row.name = std::string (parts[0]);
 			row.kind = std::string (parts[1]);
@@ -7033,7 +7042,10 @@ void App::DrawServices (int top, int height, int width)
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
-		+ std::to_string (m_ServiceTotal) + "  " + std::string (i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark"));
+		+ std::to_string (m_ServiceTotal);
+	if (const auto * current = SelectedTunnelService (); m_Connected && current && current->postDenied)
+		title += "  " + std::string (i2p::i18n::tr ("POST/PUT blocked")) + " " + std::to_string (*current->postDenied);
+	title += "  " + std::string (i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark"));
 	if (!m_Connected) title += " [stale]";
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	if (m_TunnelServices.empty ())

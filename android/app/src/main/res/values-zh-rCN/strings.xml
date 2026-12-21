@@ -673,6 +673,7 @@ Defines native Android application resources.
     <string name="profile_aux">第二个本地端口</string>
     <string name="profile_total_posts">POST/PUT 总限制</string>
     <string name="profile_peer_posts">每个节点的 POST/PUT 限制</string>
+    <string name="service_post_denied">已拦截的 POST/PUT %1$d</string>
     <string name="profile_window">时间窗口（秒）</string>
     <string name="profile_ban">节点封禁（秒）</string>
     <string name="profile_total_ban">全局封禁（秒）</string>

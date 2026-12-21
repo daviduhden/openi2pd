@@ -559,6 +559,14 @@ namespace client
 		bool SetRejectUserAgents (std::string_view list, std::string & error);
 		void SetPostLimit (int perWindow);
 
+		/// Saturating 429 count for this policy's lifetime.
+		/// No per-origin state leaves the policy lock.
+		uint32_t PostDenied () const
+		{
+			std::lock_guard lock (m_Mutex);
+			return m_PostDenied;
+		}
+
 		int GetPostLimit () const
 		{
 			std::lock_guard<std::mutex> lock (m_Mutex);
@@ -609,7 +617,7 @@ namespace client
 		uint64_t m_Window = I2P_SERVER_TUNNEL_POST_WINDOW, m_PeerBan = 0, m_TotalBan = 0;
 		uint64_t m_PostWindowStart = 0, m_BlockedUntil = 0;
 		bool m_WindowActive = false;
-		uint32_t m_PostCount = 0;
+		uint32_t m_PostCount = 0, m_PostDenied = 0;
 	};
 
 	class I2PServerTunnelHTTP : public I2PServerTunnel

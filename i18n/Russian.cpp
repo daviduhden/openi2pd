@@ -63,6 +63,7 @@ namespace i18n
 			{ "Worker log drops", "Потери при отправке журналов" },
 			{ "POST/PUT limit for all peers", "Общий лимит POST/PUT" },
 			{ "POST/PUT limit per peer", "Лимит POST/PUT для узла" },
+			{ "POST/PUT blocked", "Заблокировано POST/PUT" },
 			{ "Window (seconds)", "Интервал (секунды)" },
 			{ "Peer ban (seconds)", "Блокировка узла (секунды)" },
 			{ "Global ban (seconds)", "Общая блокировка (секунды)" },

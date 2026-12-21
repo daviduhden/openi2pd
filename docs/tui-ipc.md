@@ -327,7 +327,17 @@ Services uses `TUNNEL-LIST` with offsets 0 through 65535, displaying
 has `offset`, `total`, auxiliary services and `tunnel.service` rows.
 The seven fields are name, kind, running flag, local endpoint, public
 server address label, generation ticket and control flag, separated
-by pipes. A star marks a read-only service. For I2PSnark press Enter
+by pipes. An optional eighth field carries signer state. HTTP and
+bidirectional HTTP servers send nine fields. The eighth is `online`
+for an ordinary signer or `valid`, `soon`, `urgent` or `expired` for an
+offline signer. The ninth is the cumulative number of POST/PUT
+throttle decisions (HTTP 429), a decimal uint32 saturating at its
+maximum. The TUI title shows the selected HTTP server’s count and
+Android displays it in each HTTP service row. The count resets with
+the policy instance. No origin,
+request or URL is included. A shorter legacy row has no count.
+
+A star marks a read-only service. For I2PSnark press Enter
 to open transfer controls. Shared UDP control requires the entire
 group of up to 16 servers on distinct nonzero ports. A partial set
 is stale. Execution reports each result without group rollback.

@@ -553,10 +553,10 @@ final class RuntimeAdminPolicy {
     }
 
     record Entry(String name, String kind, boolean running, String local,
-            String address, String ticket, boolean controllable, String offline) {
+            String address, String ticket, boolean controllable, String offline, long postDenied) {
         Entry(String name, String kind, boolean running, String local,
                 String address, String ticket, boolean controllable) {
-            this(name, kind, running, local, address, ticket, controllable, "");
+            this(name, kind, running, local, address, ticket, controllable, "", -1);
         }
     }
     /** Only our server hash can be shared as a public address. */
@@ -690,8 +690,11 @@ final class RuntimeAdminPolicy {
         for (int i = 2; i < data.length - 1; ++i) {
             if (!data[i].startsWith("tunnel.service=")) return null;
             String[] f = data[i].substring(15).replace("\\\\", "\\").split("\\|", -1);
-            if ((f.length != 7 && f.length != 8)
+            if (f.length < 7 || f.length > 9
                     || (f.length == 8 && !f[7].matches("valid|soon|urgent|expired"))
+                    || (f.length == 9 && (!f[1].matches("http|httpbidirserver")
+                            || !f[7].matches("online|valid|soon|urgent|expired")
+                            || !f[8].matches("0|[1-9][0-9]{0,9}") || Long.parseLong(f[8]) > 4294967295L))
                     || f[0].isEmpty() || f[0].length() > MAX_TUNNEL_NAME
                     || data[i].matches("(?s).*[\\p{Cc}\\p{Cf}].*")
                     || !f[1].matches("[a-z]{1,24}") || !f[2].matches("[01]")
@@ -700,7 +703,7 @@ final class RuntimeAdminPolicy {
                     || !f[6].matches("[01]") || (f[1].equals("torrents") && f[6].equals("1")))
                 return null;
             rows.add(new Entry(f[0], f[1], f[2].equals("1"), f[3], f[4], f[5], f[6].equals("1"),
-                    f.length == 8 ? f[7] : ""));
+                    f.length >= 8 ? f[7] : "", f.length == 9 ? Long.parseLong(f[8]) : -1));
         }
         return new Inventory(total, Collections.unmodifiableList(rows));
     }

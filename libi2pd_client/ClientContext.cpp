@@ -754,7 +754,10 @@ namespace client
 			if (auto localDestination = tunnel->GetLocalDestination ())
 				info.destination = localDestination->GetIdentHash ().ToBase32 ();
 			if (auto http = dynamic_cast<I2PServerTunnelHTTP *> (tunnel.get ()))
+			{
 				info.kind = http->ProxyPort () ? I2P_TUNNELS_SECTION_TYPE_BIDIR : I2P_TUNNELS_SECTION_TYPE_HTTP;
+				if (extended) info.postDenied = http->GetPolicy ().PostDenied ();
+			}
 			else if (dynamic_cast<I2PServerTunnelIRC *> (tunnel.get ()))
 				info.kind = "irc";
 			else

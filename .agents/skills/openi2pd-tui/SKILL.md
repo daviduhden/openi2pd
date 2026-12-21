@@ -100,6 +100,13 @@ the console.
 
 ## Known issues and decisions
 
+For a `TUNNEL-LIST` change, review both `ParseServices` and Android
+`RuntimeAdminPolicy.inventory`. An HTTP server's ninth field carries
+a saturating 429 count, even when zero. Preserve the eighth field
+for signer warnings and accept legacy rows without a counter.
+Count denials in the shared HTTP policy before releasing its lock.
+Keep origin identities out of service rows.
+
 - Review `mail/main.cpp` separately from the service screens. The
   optional Unix `i2pd-mail` process only opens two numeric loopback
   tunnel endpoints. Keep credentials out of daemon commands, argv,

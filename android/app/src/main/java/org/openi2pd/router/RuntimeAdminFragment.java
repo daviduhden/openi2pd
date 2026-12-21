@@ -479,6 +479,8 @@ public final class RuntimeAdminFragment extends Fragment {
                 default -> 0;
             };
             if (warning != 0) label.append("\n" + getString(warning));
+            if (service.postDenied() >= 0)
+                label.append("\n" + getString(R.string.service_post_denied, service.postDenied()));
             if (!service.local().isEmpty()) label.append("\n" + service.local());
             row.addView(label);
             String address = RuntimeAdminPolicy.publicAddress(service);

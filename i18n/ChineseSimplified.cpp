@@ -57,6 +57,7 @@ namespace i18n
 			{ "Worker log drops", "日志进程发送丢失数" },
 			{ "POST/PUT limit for all peers", "POST/PUT 总限制" },
 			{ "POST/PUT limit per peer", "每个节点的 POST/PUT 限制" },
+			{ "POST/PUT blocked", "已拦截的 POST/PUT" },
 			{ "Window (seconds)", "时间窗口（秒）" },
 			{ "Peer ban (seconds)", "节点封禁（秒）" },
 			{ "Global ban (seconds)", "全局封禁（秒）" },

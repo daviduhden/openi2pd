@@ -57,6 +57,7 @@ namespace i18n
 			{ "Worker log drops", "Registros perdidos al enviar al proceso" },
 			{ "POST/PUT limit for all peers", "Límite POST/PUT global" },
 			{ "POST/PUT limit per peer", "Límite POST/PUT por par" },
+			{ "POST/PUT blocked", "POST/PUT bloqueados" },
 			{ "Window (seconds)", "Intervalo (segundos)" },
 			{ "Peer ban (seconds)", "Bloqueo por par (segundos)" },
 			{ "Global ban (seconds)", "Bloqueo global (segundos)" },

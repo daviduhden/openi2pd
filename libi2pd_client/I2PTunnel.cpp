@@ -2203,8 +2203,12 @@ namespace client
 		}
 		if (isPost && (m_PostLimit || m_PerPeer))
 		{
-			constexpr auto deny = I2PServerTunnelRequestDecision::eTooManyRequests;
-			if (nowSeconds < m_BlockedUntil || nowSeconds < m_PostWindowStart) return deny;
+			const auto deny = [this]
+			{
+				if (m_PostDenied != UINT32_MAX) ++m_PostDenied;
+				return I2PServerTunnelRequestDecision::eTooManyRequests;
+			};
+			if (nowSeconds < m_BlockedUntil || nowSeconds < m_PostWindowStart) return deny ();
 			if (!m_WindowActive || nowSeconds - m_PostWindowStart >= m_Window)
 			{
 				m_WindowActive = true;
@@ -2218,20 +2222,20 @@ namespace client
 			{
 				if (!m_BlockedUntil || m_BlockedUntil <= m_PostWindowStart)
 					m_BlockedUntil = nowSeconds + m_TotalBan;
-				return deny;
+				return deny ();
 			}
 			if (m_PerPeer)
 			{
 				// Only the authenticated stream can supply this key.
 				// Never let an origin evict another peer's active ban.
-				if (!origin || (m_Origins.size () >= 4096 && !m_Origins.contains (*origin))) return deny;
+				if (!origin || (m_Origins.size () >= 4096 && !m_Origins.contains (*origin))) return deny ();
 				auto & peer = m_Origins[*origin];
-				if (peer.blockedUntil > nowSeconds) return deny;
+				if (peer.blockedUntil > nowSeconds) return deny ();
 				if (peer.count >= m_PerPeer)
 				{
 					if (!peer.blockedUntil || peer.blockedUntil <= m_PostWindowStart)
 						peer.blockedUntil = nowSeconds + m_PeerBan;
-					return deny;
+					return deny ();
 				}
 				++peer.count;
 			}

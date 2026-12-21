@@ -671,6 +671,7 @@ Defines native Android application resources.
     <string name="profile_aux">Segundo puerto local</string>
     <string name="profile_total_posts">Límite POST/PUT global</string>
     <string name="profile_peer_posts">Límite POST/PUT por par</string>
+    <string name="service_post_denied">POST/PUT bloqueados %1$d</string>
     <string name="profile_window">Intervalo (segundos)</string>
     <string name="profile_ban">Bloqueo por par (segundos)</string>
     <string name="profile_total_ban">Bloqueo global (segundos)</string>

@@ -1544,9 +1544,16 @@ namespace tui
 			if (server && row.destination.size () == 52 &&
 				row.destination.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == std::string::npos)
 				destination = row.destination;
+			std::string suffix;
+			if (row.kind == "http" || row.kind == "httpbidirserver")
+			{
+				suffix = row.offline.empty () ? "|online" : "|" + row.offline;
+				suffix += "|" + std::to_string (row.postDenied);
+			}
+			else if (!row.offline.empty () && row.offline != "online") suffix = "|" + row.offline;
 			AppendField (payload, "tunnel.service", label + "|" + row.kind + (row.running ? "|1|" : "|0|")
 				+ ServiceField (row.localEndpoint) + "|" + destination + "|" + row.ticket + (control ? "|1" : "|0")
-				+ (row.offline.empty () || row.offline == "online" ? "" : "|" + row.offline));
+				+ suffix);
 		}
 		return payload;
 	}
