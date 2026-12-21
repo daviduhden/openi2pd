@@ -1256,3 +1256,9 @@ fetch, chain discovery or independent authentication of CRL signatures.
 Absent lists add no denials. An unreadable, premature or expired list
 blocks the snapshot. Reload after replacing lists. Existing certificate
 validity policy is unchanged. No IPC caller can supply a trust file.
+
+PROP-702 accepts SU3 types 1, 2 and 3 only with the corresponding
+P-256, P-384 and P-521 keys. The reader verifies the precomputed
+digest against the fixed-width pair converted to DER. The native
+fixture signs the entire original message. A Java producer and
+provider matrix still need independent validation.

@@ -93,6 +93,9 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- For SU3 ECDSA check the exact named curve and half-width
+  (32/48/66 bytes). Verify the existing digest once. Remove temporary
+  deny lists between successive configuration passes in fixtures.
 - Match the full SU3 signer to one subject CN. Check a distinct
   issuer, conflicting subjects, and the issuer plus serial on local
   deny lists. Keep RSA verification in raw PKCS#1 mode for Java.

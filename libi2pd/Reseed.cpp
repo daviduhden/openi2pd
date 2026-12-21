@@ -7,7 +7,7 @@
  * Implements network bootstrap from SU3-signed ZIP bundles, either
  * local files or HTTPS/Yggdrasil reseed servers with optional HTTP or
  * SOCKS proxies and redirects. SU3 headers, content and ZIP entries are
- * length-bounded, RSA and Ed25519 SU3 signatures are checked against
+ * length-bounded, RSA, ECDSA and Ed25519 signatures are checked against
  * loaded certificates (verification defaults to enabled), and accepted
  * RouterInfos are imported with duplicate and expiry filtering.
  *
@@ -42,6 +42,7 @@
 #include <openssl/x509.h>
 #include <openssl/pem.h>
 #include <openssl/rsa.h>
+#include <openssl/ec.h>
 #include <zlib.h>
 
 #include "Crypto.h"
@@ -592,14 +593,61 @@ namespace data
 		{
 			switch (type)
 			{
+			case SIGNING_KEY_TYPE_ECDSA_SHA256_P256:
 			case SIGNING_KEY_TYPE_RSA_SHA256_2048: return EVP_sha256 ();
+			case SIGNING_KEY_TYPE_ECDSA_SHA384_P384:
 			case SIGNING_KEY_TYPE_RSA_SHA384_3072: return EVP_sha384 ();
+			case SIGNING_KEY_TYPE_ECDSA_SHA512_P521:
 			case SIGNING_KEY_TYPE_RSA_SHA512_4096:
 			case SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519:
 			case SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519ph:
 			case SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519: return EVP_sha512 ();
 			default: return nullptr;
 			}
+		}
+
+		int SU3Curve (SigningKeyType type)
+		{
+			switch (type)
+			{
+			case SIGNING_KEY_TYPE_ECDSA_SHA256_P256: return NID_X9_62_prime256v1;
+			case SIGNING_KEY_TYPE_ECDSA_SHA384_P384: return NID_secp384r1;
+			case SIGNING_KEY_TYPE_ECDSA_SHA512_P521: return NID_secp521r1;
+			default: return NID_undef;
+			}
+		}
+
+		// Java signs the precomputed digest. Convert fixed-width r||s
+		// to DER without rehashing or accepting a different curve.
+		bool VerifySU3EC (EVP_PKEY * key, int curve, const EVP_MD * md,
+			const uint8_t * signature, int width, const uint8_t * digest, unsigned int length)
+		{
+			if (EVP_PKEY_base_id (key) != EVP_PKEY_EC) return false;
+#ifdef LIBRESSL_VERSION_NUMBER
+			const auto ec = EVP_PKEY_get0_EC_KEY (key);
+			const auto group = ec ? EC_KEY_get0_group (ec) : nullptr;
+			if (!group || EC_GROUP_get_curve_name (group) != curve) return false;
+#else
+			char group[80] {};
+			if (EVP_PKEY_get_group_name (key, group, sizeof (group), nullptr) != 1
+				|| OBJ_txt2nid (group) != curve) return false;
+#endif
+			std::unique_ptr<ECDSA_SIG, decltype (&ECDSA_SIG_free)> pair (ECDSA_SIG_new (), ECDSA_SIG_free);
+			std::unique_ptr<BIGNUM, decltype (&BN_free)> r (BN_bin2bn (signature, width, nullptr), BN_free);
+			std::unique_ptr<BIGNUM, decltype (&BN_free)> s (BN_bin2bn (signature + width, width, nullptr), BN_free);
+			if (!pair || !r || !s || ECDSA_SIG_set0 (pair.get (), r.get (), s.get ()) != 1) return false;
+			r.release ();
+			s.release ();
+			const int size = i2d_ECDSA_SIG (pair.get (), nullptr);
+			if (size <= 0) return false;
+			std::vector<uint8_t> der (static_cast<size_t> (size));
+			auto out = der.data ();
+			if (i2d_ECDSA_SIG (pair.get (), &out) != size) return false;
+			std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
+				EVP_PKEY_CTX_new (key, nullptr), EVP_PKEY_CTX_free);
+			return ctx && EVP_PKEY_verify_init (ctx.get ()) == 1
+				&& EVP_PKEY_CTX_set_signature_md (ctx.get (), md) > 0
+				&& EVP_PKEY_verify (ctx.get (), der.data (), der.size (), digest, length) == 1;
 		}
 
 		bool IsSU3EdDSAType (SigningKeyType type)
@@ -760,7 +808,8 @@ namespace data
 					|| (IsSU3RSAType (signatureType) && (EVP_PKEY_base_id (key) != EVP_PKEY_RSA
 						|| EVP_PKEY_bits (key) != static_cast<int> (signatureLength) * 8)))
 					return failure ("signature");
-				if (!digestAlgorithm || (!eddsa && !IsSU3RSAType (signatureType)))
+				const auto curve = SU3Curve (signatureType);
+				if (!digestAlgorithm || (!eddsa && curve == NID_undef && !IsSU3RSAType (signatureType)))
 					// Fail closed for signer types this build cannot check.
 					LogPrint (eLogWarning, "Reseed: Signature type ", signatureType, " is not supported");
 				else
@@ -792,7 +841,10 @@ namespace data
 						return failure ("signature");
 					}
 
-					if (eddsa)
+					if (curve != NID_undef)
+						verified = VerifySU3EC (key, curve, digestAlgorithm, signature.data (),
+							signatureLength / 2, digest.data (), digestLength);
+					else if (eddsa)
 					{
 						std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (
 							EVP_MD_CTX_new (), EVP_MD_CTX_free);
@@ -1096,7 +1148,7 @@ namespace data
 		std::shared_ptr<EVP_PKEY> key (X509_get_pubkey (cert.get ()), EVP_PKEY_free);
 		if (!key) return;
 		const int family = EVP_PKEY_base_id (key.get ());
-		if (family != EVP_PKEY_ED25519 && family != EVP_PKEY_RSA) return;
+		if (family != EVP_PKEY_ED25519 && family != EVP_PKEY_RSA && family != EVP_PKEY_EC) return;
 		// A conflict retires the subject for the entire snapshot.
 		auto [pos, inserted] = keys.try_emplace (name, Anchor { cert, key });
 		if (!inserted && pos->second.certificate && X509_cmp (pos->second.certificate.get (), cert.get ()) != 0)
