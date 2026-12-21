@@ -458,6 +458,12 @@ namespace client
 		void StopInternal (); // called by Stop() on the executor or when the service is stopped
 
 		const i2p::data::PrivateKeys & GetPrivateKeys () const { return m_Keys; };
+		/// Shared tunnel consumers must agree on the published records
+		/// before adopting this destination. Immutable after construction.
+		bool MatchesServiceRecords (const i2p::util::Mapping & params) const
+		{
+			return m_ServiceRecords == i2p::data::LeaseSetServiceRecords (&params);
+		}
 		void SetPrivateKeys (const i2p::data::PrivateKeys & keys);
 		void UpdateOfflineSignature (const i2p::data::PrivateKeys & keys);
 
@@ -585,6 +591,7 @@ namespace client
 
 	private:
 		i2p::data::PrivateKeys m_Keys;
+		const i2p::data::LeaseSetServiceRecords m_ServiceRecords;
 		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>>
 			m_EncryptionKeys; // last is most preferable
 		i2p::data::CryptoKeyType m_PreferredCryptoType;

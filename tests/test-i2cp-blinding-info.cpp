@@ -19,6 +19,7 @@
 #include <cstring>
 #include <memory>
 #include <limits>
+#include <stdexcept>
 #include <string>
 #include <utility>
 #include <vector>
@@ -333,6 +334,66 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 	assert (GetI2CPBlindingInfoCount () == 64); // a read must not evict
 	ClearI2CPBlindingInfos ();
 	assert (GetI2CPBlindingInfoCount () == 0);
+}
+
+void TestServiceRecords (const i2p::data::PrivateKeys & keys)
+{
+	using namespace i2p::data;
+	using i2p::util::Mapping;
+	Mapping params { { "i2cp.leaseSetPrivKey", "ignored" } };
+	assert (LeaseSetServiceRecords (&params).Encoded () == std::vector<uint8_t> (2, 0));
+	assert (params.Insert ("i2cp.leaseSetOption.0", "b=v=1"));
+	assert (params.Insert ("i2cp.leaseSetOption.1", "a=x"));
+	const LeaseSetServiceRecords records (&params);
+	const std::vector<uint8_t> expected { 0, 14, 1, 'a', '=', 1, 'x', ';', 1, 'b', '=', 3, 'v', '=', '1', ';' };
+	assert (records.Encoded () == expected);
+	auto rejects = [] (const Mapping & input)
+	{
+		try { (void)LeaseSetServiceRecords (&input); }
+		catch (const std::invalid_argument &) { return true; }
+		return false;
+	};
+	assert (rejects ({ { "i2cp.leaseSetOption.1", "gap=value" } }));
+	assert (rejects ({ { "i2cp.leaseSetOption.0", "password=value" } }));
+	assert (rejects ({ { "i2cp.leaseSetOption.0", "a=\n" } }));
+	assert (params.Insert ("i2cp.leaseSetOption.2", "a=y"));
+	assert (rejects (params));
+	Mapping ten, oversized;
+	for (int index = 0; index < 10; ++index)
+	{
+		const auto option = "i2cp.leaseSetOption." + std::to_string (index);
+		const auto pair = std::to_string (index) + "=";
+		assert (ten.Insert (option, pair + "x"));
+		assert (oversized.Insert (option, pair + std::string (210, 'x')));
+	}
+	assert (LeaseSetServiceRecords (&ten).Encoded ().size () == 62);
+	assert (rejects (oversized));
+	assert (ten.Insert ("i2cp.leaseSetOption.10", "extra=x"));
+	assert (rejects (ten));
+
+	auto key = std::make_shared<i2p::crypto::LocalEncryptionKey> (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	key->pub.assign (32, 0x44);
+	LocalLeaseSet2::EncryptionKeys sections { key };
+	std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels;
+	const auto now = i2p::util::GetSecondsSinceEpoch ();
+	const auto offset = keys.GetPublic ()->GetFullLen () + 8;
+	LocalLeaseSet2 empty (NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, true, now);
+	assert (empty.GetBuffer () && !empty.GetBuffer ()[offset] && !empty.GetBuffer ()[offset + 1]);
+	for (const bool encrypted : { false, true })
+	{
+		auto local = std::make_shared<LocalLeaseSet2> (
+			NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, true, now, encrypted, records);
+		assert (local->GetBuffer () && local->GetBufferLen () == empty.GetBufferLen () + expected.size () - 2);
+		assert (std::equal (expected.begin (), expected.end (), local->GetBuffer () + offset));
+		const auto len = local->GetBufferLen () + 1 - keys.GetSignatureLen ();
+		const auto start = local->GetBuffer () - 1;
+		assert (keys.GetPublic ()->Verify (start, len, start + len));
+		if (encrypted)
+		{
+			LocalEncryptedLeaseSet2 outer (local, keys);
+			assert (outer.GetBuffer () && outer.GetInnerLeaseSet () == local);
+		}
+	}
 }
 
 void TestLookupSnapshot (const i2p::data::PrivateKeys & keys)
@@ -662,6 +723,7 @@ int main ()
 	TestOtherEndpoints (identity);
 	TestRegistry (identity);
 	TestLookupSnapshot (keys);
+	TestServiceRecords (keys);
 	TestSendDeadline ();
 	TestHostReplyEncoding (identity);
 	TestSendMessageSeams (identity);

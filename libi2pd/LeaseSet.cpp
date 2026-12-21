@@ -15,6 +15,8 @@
 
 #include <string.h>
 #include <algorithm>
+#include <stdexcept>
+#include <string>
 #include "I2PEndian.h"
 #include "Crypto.h"
 #include "PostQuantum.h"
@@ -1511,9 +1513,48 @@ namespace data
 		return ident.Verify (ptr, leases - ptr, leases);
 	}
 
+	LeaseSetServiceRecords::LeaseSetServiceRecords (const i2p::util::Mapping * params)
+	{
+		if (!params) return;
+		i2p::util::Mapping records;
+		size_t index = 0;
+		// Mapping iteration sorts the single-digit suffixes. Reject
+		// gaps, duplicate public keys and an eleventh record.
+		for (const auto & [option, pair] : params->GetOptions ())
+		{
+			if (!option.starts_with (Prefix)) continue;
+			const auto split = pair.find ('=');
+			if (index >= 10 || option.size () != Prefix.size () + 1 ||
+				option.back () != static_cast<char> ('0' + index) ||
+				!split || split == pair.npos || pair.size () > 255)
+				throw std::invalid_argument ("Invalid LeaseSet service record");
+			++index;
+			const auto key = std::string_view (pair).substr (0, split);
+			const auto value = std::string_view (pair).substr (split + 1);
+			std::string lower;
+			for (unsigned char c : key)
+			{
+				if (c <= 0x20 || c >= 0x7f || c == '"' || c == '\\')
+					throw std::invalid_argument ("Invalid LeaseSet service key");
+				lower.push_back (static_cast<char> (c >= 'A' && c <= 'Z' ? c + 32 : c));
+			}
+			for (unsigned char c : value)
+				if (c < 0x20 || c == 0x7f) throw std::invalid_argument ("Invalid LeaseSet service value");
+			if (lower.starts_with ("i2cp.") || lower.starts_with ("sam.") || lower.find ("password") != lower.npos ||
+				lower.find ("secret") != lower.npos || lower.find ("token") != lower.npos ||
+				lower.find ("privatekey") != lower.npos || !records.Insert (key, value))
+				throw std::invalid_argument ("Reserved or duplicate LeaseSet service key");
+		}
+		if (!index) return;
+		const auto size = records.EncodedSize ();
+		if (!size || *size > 2048) throw std::invalid_argument ("LeaseSet service records exceed budget");
+		m_Encoded.resize (*size);
+		if (records.ToBufferExact (m_Encoded) != size) throw std::invalid_argument ("Invalid LeaseSet service records");
+	}
+
 	LocalLeaseSet2::LocalLeaseSet2 (uint8_t storeType, const i2p::data::PrivateKeys & keys,
 		const EncryptionKeys & encryptionKeys, const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> & tunnels,
-		bool isPublic, uint64_t publishedTimestamp, bool isPublishedEncrypted)
+		bool isPublic, uint64_t publishedTimestamp, bool isPublishedEncrypted, const LeaseSetServiceRecords & records)
 		: LocalLeaseSet (keys.GetPublic (), nullptr, 0)
 	{
 		auto identity = keys.GetPublic ();
@@ -1559,7 +1600,7 @@ namespace data
 		for (const auto & section : keySections) keySectionsLen += 2 /*key type*/ + 2 /*key len*/ + section.len /*key*/;
 		auto numKeys = keySections.size ();
 		m_BufferLen = identity->GetFullLen ()
-			+ 4 /*published*/ + 2 /*expires*/ + 2 /*flag*/ + 2 /*properties len*/ + 1 /*num keys*/ + keySectionsLen
+			+ 4 /*published*/ + 2 /*expires*/ + 2 /*flag*/ + records.Encoded ().size () + 1 /*num keys*/ + keySectionsLen
 			+ 1 /*num leases*/ + num * LEASE2_SIZE + keys.GetSignatureLen ();
 		uint16_t flags = 0;
 		if (keys.IsOfflineSignature ())
@@ -1577,6 +1618,11 @@ namespace data
 		else if (!isPublic)
 			flags |= LEASESET2_FLAG_UNPUBLISHED_LEASESET;
 
+		if (m_BufferLen > MAX_LS_BUFFER_SIZE)
+		{
+			m_BufferLen = 0;
+			return;
+		}
 		m_Buffer = std::make_unique<uint8_t[]> (m_BufferLen + 1);
 		m_Buffer[0] = storeType;
 		// LS2 header
@@ -1594,8 +1640,8 @@ namespace data
 			memcpy (m_Buffer.get () + offset, offlineSignature.data (), offlineSignature.size ());
 			offset += offlineSignature.size ();
 		}
-		htobe16buf (m_Buffer.get () + offset, 0);
-		offset += 2; // properties len
+		memcpy (m_Buffer.get () + offset, records.Encoded ().data (), records.Encoded ().size ());
+		offset += records.Encoded ().size ();
 		// keys
 		m_Buffer[offset] = (uint8_t)numKeys;
 		offset++; // 1 key

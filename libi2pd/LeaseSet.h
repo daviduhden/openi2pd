@@ -23,6 +23,7 @@
 #include <map>
 #include <memory>
 #include <functional>
+#include <string_view>
 #include "Identity.h"
 #include "Timestamp.h"
 #include "I2PEndian.h"
@@ -399,6 +400,24 @@ namespace data
 		size_t m_BufferLen;
 	};
 
+	/// Canonical proposal 167 properties for one local destination.
+	/// Only consecutive explicit i2cp.leaseSetOption.0 through .9
+	/// entries participate. Invalid input throws before publication.
+	class LeaseSetServiceRecords
+	{
+	public:
+		static constexpr std::string_view Prefix = "i2cp.leaseSetOption.";
+		LeaseSetServiceRecords () = default;
+		explicit LeaseSetServiceRecords (const i2p::util::Mapping * params);
+		/// The returned mapping borrows this object's lifetime.
+		const std::vector<uint8_t> & Encoded () const noexcept { return m_Encoded; }
+		bool Empty () const noexcept { return m_Encoded.size () == 2; }
+		bool operator== (const LeaseSetServiceRecords &) const = default;
+
+	private:
+		std::vector<uint8_t> m_Encoded { 0, 0 };
+	};
+
 	class LocalLeaseSet2 : public LocalLeaseSet
 	{
 	public:
@@ -406,7 +425,8 @@ namespace data
 
 		LocalLeaseSet2 (uint8_t storeType, const i2p::data::PrivateKeys & keys, const EncryptionKeys & encryptionKeys,
 			const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> & tunnels, bool isPublic,
-			uint64_t publishedTimestamp, bool isPublishedEncrypted = false);
+			uint64_t publishedTimestamp, bool isPublishedEncrypted = false,
+			const LeaseSetServiceRecords & records = {});
 
 		LocalLeaseSet2 (uint8_t storeType, std::shared_ptr<const IdentityEx> identity, const uint8_t * buf,
 			size_t len); // from I2CP

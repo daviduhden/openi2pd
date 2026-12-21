@@ -1449,6 +1449,7 @@ namespace client
 		bool isPublic, const i2p::util::Mapping * params)
 		: LeaseSetDestination (service, isPublic, params)
 		, m_Keys (keys)
+		, m_ServiceRecords (params)
 		, m_PreferredCryptoType (0)
 		, m_StreamingAckDelay (DEFAULT_INITIAL_ACK_DELAY)
 		, m_StreamingOutboundSpeed (DEFAULT_MAX_OUTBOUND_SPEED)
@@ -1470,6 +1471,9 @@ namespace client
 		, m_LastPublishedTimestamp (0)
 		, m_ReadyChecker (service)
 	{
+		if (!m_ServiceRecords.Empty () && GetLeaseSetType () != i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2 &&
+			GetLeaseSetType () != i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+			throw std::invalid_argument ("Service records require a standard or encrypted LeaseSet2");
 		if (params && params->Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE))
 		{
 			auto limit = i2p::stream::ParseStreamingMessageSize ((*params)[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
@@ -2226,7 +2230,7 @@ namespace client
 			}
 			bool isPublishedEncrypted = GetLeaseSetType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
 			auto ls2 = std::make_shared<i2p::data::LocalLeaseSet2> (i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2,
-				m_Keys, keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted);
+				m_Keys, keySections, tunnels, IsPublic (), publishedTimestamp, isPublishedEncrypted, m_ServiceRecords);
 			if (isPublishedEncrypted) // encrypt if type 5
 				ls2 = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (ls2, m_Keys, GetAuthType (), m_AuthKeys);
 			if (!ls2->GetBuffer ())

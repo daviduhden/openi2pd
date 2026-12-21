@@ -428,10 +428,12 @@ namespace client
 			return lower;
 		}
 
-		// A reused destination must already honor an explicit limit.
+		// A reused destination must keep one publication policy.
 		void CheckStreamingProfile (const i2p::util::Mapping & options,
 			const std::shared_ptr<ClientDestination> & destination)
 		{
+			if (destination && !destination->MatchesServiceRecords (options))
+				throw std::invalid_argument ("LeaseSet service records conflict with existing destination");
 			if (!options.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE)) return;
 			const auto ceiling = i2p::stream::ParseStreamingMessageSize (options[I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE]);
 			if (!destination || !ceiling || *ceiling != destination->GetStreamingMessageSize ())
@@ -1224,6 +1226,7 @@ namespace client
 			GetI2CPOption (section, I2CP_PARAM_STREAMING_MAX_WINDOW_SIZE, i2p::stream::MAX_WINDOW_SIZE));
 		options.Insert (
 			I2CP_PARAM_LEASESET_TYPE, GetI2CPOption (section, I2CP_PARAM_LEASESET_TYPE, DEFAULT_LEASESET_TYPE));
+		ReadI2CPOptionsGroup (section, std::string (i2p::data::LeaseSetServiceRecords::Prefix), options);
 		options.Insert (I2CP_PARAM_STREAMING_MAX_RESENDS,
 			GetI2CPOption (section, I2CP_PARAM_STREAMING_MAX_RESENDS, i2p::stream::MAX_NUM_RESEND_ATTEMPTS));
 #if OPENSSL_PQ
@@ -1755,8 +1758,10 @@ namespace client
 		int & numClientTunnels, int & numServerTunnels, bool managed)
 	{
 		TunnelDestinationCache<ClientDestination> destinations;
-		auto publishIdentity = [this] (const std::shared_ptr<ClientDestination> & destination)
+		auto publishIdentity = [this] (const std::shared_ptr<ClientDestination> & destination,
+			const i2p::util::Mapping & options)
 		{
+			CheckStreamingProfile (options, destination);
 			if (!m_Reloading) destination->SetPublic (true);
 			else if (!destination->IsPublic ()) throw std::invalid_argument ("Private identity");
 		};
@@ -1863,6 +1868,7 @@ namespace client
 					if (local && (!previous || previous->GetLocalDestination () != local))
 						throw std::invalid_argument ("Streamr requires an exclusive identity");
 					if (!local) local = CreateNewLocalDestination (identity, true, &options);
+					CheckStreamingProfile (options, local);
 					// Never relax exclusive registration for a live
 					// persistent Streamr destination during replacement.
 					if (previous && previous->GetLocalDestination () == local) continue;
@@ -2121,7 +2127,7 @@ namespace client
 						localDestination = destinations.Find (keys);
 						if (localDestination)
 						{
-							publishIdentity (localDestination);
+							publishIdentity (localDestination, options);
 						}
 						else
 						{
@@ -2133,7 +2139,7 @@ namespace client
 								localDestination = CreateNewLocalDestination (k, true, &options);
 								destinations.Remember (keys, localDestination);
 							}
-							else publishIdentity (localDestination);
+							else publishIdentity (localDestination, options);
 						}
 					}
 					CheckStreamingProfile (options, localDestination);
@@ -2350,7 +2356,7 @@ namespace client
 					localDestination = destinations.Find (keys);
 					if (localDestination)
 					{
-						publishIdentity (localDestination);
+						publishIdentity (localDestination, options);
 					}
 					else
 					{
@@ -2362,7 +2368,7 @@ namespace client
 							localDestination = CreateNewLocalDestination (k, true, &options);
 							destinations.Remember (keys, localDestination);
 						}
-						else publishIdentity (localDestination);
+						else publishIdentity (localDestination, options);
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
 						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),

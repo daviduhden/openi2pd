@@ -564,6 +564,11 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- For local LS2 publication, encode only explicit contiguous
+  `i2cp.leaseSetOption.0` through `.9` pairs. Size the signed inner
+  record from its exact canonical mapping before encryption. Compare
+  that mapping before publishing a reused destination, including when
+  the incoming profile omitted all records.
 - SAM naming service records come only from the verified LeaseSet on an
   explicit option request. A cached identity alone cannot satisfy that
   lookup. Escape complete values before appending, reject oversized
