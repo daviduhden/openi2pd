@@ -2920,9 +2920,33 @@ namespace torrents
 				}
 				else if (key == "private")
 				{
-					auto [value, l] = ExtractInteger (buf);
-					if (!l || (value != 0 && value != 1)) m_Error = eTorrentErrorMalformedMetaInfo;
-					m_IsPrivate = value == 1;
+					// BEP 27 does not fix the marker type. Java 2.14.1
+					// accepts a bencode integer or byte string and treats
+					// "1" (numeric or string) as private, anything else as
+					// public. Accept only integer 0/1 and byte string
+					// "0"/"1"; malformed, oversized or wrong-type values
+					// fail closed instead of becoming public.
+					bool isPrivate = false;
+					size_t l = 0;
+					if (!buf.empty () && buf[0] == 'i')
+					{
+						auto [value, consumed] = ExtractInteger (buf);
+						l = consumed;
+						if (!l || (value != 0 && value != 1))
+							m_Error = eTorrentErrorMalformedMetaInfo;
+						else
+							isPrivate = value == 1;
+					}
+					else
+					{
+						auto [value, consumed] = ExtractByteString (buf);
+						l = consumed;
+						if (!l || (value != "0" && value != "1"))
+							m_Error = eTorrentErrorMalformedMetaInfo;
+						else
+							isPrivate = value == "1";
+					}
+					m_IsPrivate = isPrivate;
 					return l;
 				}
 				else if (key == "piece length")

@@ -116,18 +116,26 @@ namespace torrents
 	}
 
 	constexpr size_t MIN_PIECE_LENGTH = 16 * 1024; // 16K
-	constexpr size_t MAX_PIECE_LENGTH = 256 * 1024 * 1024; // 256M
-	constexpr size_t MAX_NUM_TORRENT_PIECES = 1024 * 1024; // 1M
+	// Match Java I2PSnark Storage.MAX_PIECE_SIZE and MAX_PIECES so
+	// metadata accepted there is not rejected for a wider native bound,
+	// and metadata beyond the Java limits fails closed here too.
+	constexpr size_t MAX_PIECE_LENGTH = 64 * 1024 * 1024; // 64M
+	constexpr size_t MAX_NUM_TORRENT_PIECES = 64 * 1024; // 64K
 	// Bound the eager per-piece std::vector&lt;BlockStatus&gt; allocation.
-	// This is independent of the nominal piece count: 1M pieces of 256 MiB
-	// would otherwise request ~64 GiB of status arrays before any data
-	// arrives.
+	// This is independent of the nominal piece count: 65536 pieces of
+	// 64 MiB would otherwise request 256 MiB of status entries before
+	// any data arrives. The 16 KiB block granularity also limits parsed
+	// payloads to roughly 64 GiB regardless of piece length.
 	constexpr size_t MAX_TORRENT_BLOCKS = 4 * 1024 * 1024;
-	// Keep the arithmetic in 64 bits. On ILP32 the product below is 2^48
-	// and previously wrapped to zero because both operands are size_t.
+	// Match Java I2PSnark Storage.MAX_TOTAL_SIZE = MAX_PIECE_SIZE *
+	// MAX_PIECES. Keep the arithmetic in 64 bits. On ILP32 the product
+	// below is 2^42 and previously wrapped to zero because both
+	// operands are size_t.
 	constexpr uint64_t MAX_TORRENT_LENGTH
-		= static_cast<uint64_t> (MAX_PIECE_LENGTH) * static_cast<uint64_t> (MAX_NUM_TORRENT_PIECES); // 256T
-	static_assert (MAX_TORRENT_LENGTH == (uint64_t { 256 } << 40), "MAX_TORRENT_LENGTH must stay at 256 TiB");
+		= static_cast<uint64_t> (MAX_PIECE_LENGTH) * static_cast<uint64_t> (MAX_NUM_TORRENT_PIECES); // 4T
+	static_assert (MAX_PIECE_LENGTH == 64ULL * 1024 * 1024, "MAX_PIECE_LENGTH must match Java I2PSnark");
+	static_assert (MAX_NUM_TORRENT_PIECES == 64ULL * 1024, "MAX_NUM_TORRENT_PIECES must match Java I2PSnark");
+	static_assert (MAX_TORRENT_LENGTH == (uint64_t { 4 } << 40), "MAX_TORRENT_LENGTH must stay at 4 TiB");
 	static_assert (MAX_TORRENT_LENGTH > 0, "MAX_TORRENT_LENGTH must not overflow");
 	static_assert (sizeof (MAX_TORRENT_LENGTH) == sizeof (uint64_t), "limit must be a 64-bit constant");
 	constexpr size_t MAX_NUM_TORRENT_FILES = 10000;

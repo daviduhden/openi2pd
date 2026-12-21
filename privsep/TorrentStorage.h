@@ -134,7 +134,10 @@ enum class StorageOperation : uint8_t
 	RecoverPromotion
 };
 
-inline constexpr uint64_t TorrentScratchLimit = 256ULL * 1024 * 1024;
+// One anonymous scratch slot for the largest accepted piece; keep in
+// step with i2p::torrents::MAX_PIECE_LENGTH (Java I2PSnark's 64 MiB
+// MAX_PIECE_SIZE). A static assertion in Torrents.cpp binds them.
+inline constexpr uint64_t TorrentScratchLimit = 64ULL * 1024 * 1024;
 #if defined(__linux__) || defined(__OpenBSD__)
 /// Caller owns the descriptor. No bytes are stored until the
 /// backing inode is anonymous under the trusted directory.

@@ -28,10 +28,14 @@
 
 using namespace i2p::torrents;
 
-// 256 TiB does not fit in a 32-bit size_t. The constant and every
-// length
-// comparison must therefore be performed in 64 bits.
-static_assert (MAX_TORRENT_LENGTH == (uint64_t { 256 } << 40), "limit must stay at 256 TiB");
+// 4 TiB does not fit in a 32-bit size_t. The constant and every length
+// comparison must therefore be performed in 64 bits. The piece and
+// piece-count bounds match Java I2PSnark Storage.java.
+static_assert (MAX_PIECE_LENGTH == 64ULL * 1024 * 1024, "limit must match Java I2PSnark");
+static_assert (MAX_NUM_TORRENT_PIECES == 64ULL * 1024, "limit must match Java I2PSnark");
+static_assert (MAX_TORRENT_LENGTH == (uint64_t { 4 } << 40), "limit must stay at 4 TiB");
+static_assert (static_cast<uint64_t> (MAX_PIECE_LENGTH) * MAX_NUM_TORRENT_PIECES == MAX_TORRENT_LENGTH,
+	"total limit must match Java I2PSnark");
 static_assert (MAX_TORRENT_LENGTH > std::numeric_limits<uint32_t>::max (), "limit must exceed 32-bit size_t");
 
 static std::string Bytes (std::string_view value)
@@ -172,9 +176,11 @@ static void TestKnownFieldTypes ()
 			{ "private", field == "private" ? encoded : Int (0) },
 			{ "meta version", field == "meta version" ? encoded : Int (2) } });
 	};
-	for (const std::string key : { "length", "piece length", "private", "meta version" })
+	for (const std::string key : { "length", "piece length", "meta version" })
 		ExpectMalformed (MakeTorrentFile (infoWith (key, Bytes ("0"))));
 	for (const std::string key : { "name", "pieces" }) ExpectMalformed (MakeTorrentFile (infoWith (key, Int (1))));
+	ExpectMalformed (MakeTorrentFile (infoWith ("private", List ({ }))));
+	ExpectMalformed (MakeTorrentFile (infoWith ("private", Dict ({ }))));
 
 	// A malformed per-file length must not become a zero-length file.
 	// Its valid sibling makes the overall piece count otherwise correct.
@@ -200,6 +206,66 @@ static void TestKnownFieldTypes ()
 	ExpectMalformed (MakeTorrentFile (validInfo, boundedAnnounce + "a"));
 	Torrent unknownField (Dict ({ { "info", validInfo }, { "x", Int (1) } }));
 	assert (unknownField.GetError () == eTorrentErrorNoError);
+}
+
+static std::string InfoWithPrivate (const std::string & encoded)
+{
+	return Dict ({ { "length", Int (16384) }, { "name", Bytes ("file.bin") }, { "piece length", Int (16384) },
+		{ "pieces", Bytes (Pieces (1)) }, { "private", encoded } });
+}
+
+static void TestPrivateMarker ()
+{
+	// BEP 27 legacy byte-string markers match Java I2PSnark 2.14.1
+	// alongside the integer form. Keep the original info bytes and
+	// infohash across parse and rewrite, and expose the marker to the
+	// private-swarm policy.
+	const std::vector<std::pair<std::string, bool>> valid { { Int (1), true }, { Int (0), false },
+		{ Bytes ("1"), true }, { Bytes ("0"), false } };
+	for (const auto & [encoded, expectedPrivate] : valid)
+	{
+		const auto info = InfoWithPrivate (encoded);
+		Torrent torrent (MakeTorrentFile (info));
+		assert (torrent.GetError () == eTorrentErrorNoError);
+		assert (torrent.IsPrivate () == expectedPrivate);
+		assert (torrent.GetLength () == 16384 && torrent.GetNumPieces () == 1);
+		const std::vector<uint8_t> expectedInfo (info.begin (), info.end ());
+		assert (torrent.GetInfo () == expectedInfo);
+		Torrent::InfoHash expectedHash;
+		assert (SHA1 (reinterpret_cast<const uint8_t *> (info.data ()), info.size (), expectedHash.data ()));
+		assert (torrent.GetInfoHash () == expectedHash);
+		const auto preview = Torrent::PreviewMetainfo (MakeTorrentFile (info));
+		assert (preview && preview->length == 16384 && preview->isPrivate == expectedPrivate);
+		auto rewritten = torrent.CreateTorrentFileContent ();
+		assert (!rewritten.empty ());
+		Torrent reparsed (rewritten);
+		assert (reparsed.GetError () == eTorrentErrorNoError);
+		assert (reparsed.IsPrivate () == expectedPrivate);
+		assert (reparsed.GetInfo () == expectedInfo);
+		assert (reparsed.GetInfoHash () == expectedHash);
+		Torrent::InfoHash peer { };
+		peer.fill (1);
+		assert (torrent.AddPeerCandidate (peer, ePeerConnectionOriginPEX, 1000) == !expectedPrivate);
+		const auto magnet = BuildTorrentMagnet (torrent);
+		assert (expectedPrivate ? magnet.empty () : !magnet.empty ());
+	}
+
+	// Java treats every non-1 value as public. Reject malformed,
+	// oversized and wrong-type markers fail-closed instead.
+	const std::vector<std::string> malformed { Int (-1), Int (2), Int (100), Bytes (""), Bytes ("2"),
+		Bytes ("01"), Bytes ("true"), Bytes (" 1"), Bytes ("10"), Bytes (std::string (4096, '1')), List ({ }),
+		Dict ({ }), "i01e", "i1", "l1:1e", "1x" };
+	for (const auto & encoded : malformed)
+	{
+		Torrent torrent (MakeTorrentFile (InfoWithPrivate (encoded)));
+		assert (torrent.GetError () != eTorrentErrorNoError);
+		assert (!torrent.IsPrivate ());
+	}
+
+	// Duplicate private markers remain rejected by bencode validation.
+	auto duplicate = InfoWithPrivate (Bytes ("1"));
+	duplicate.insert (duplicate.size () - 1, Bytes ("private") + Int (1));
+	ExpectMalformed (MakeTorrentFile (duplicate));
 }
 
 static void TestValidMultiFile ()
@@ -259,11 +325,52 @@ static void TestDepthAndBounds ()
 	ExpectMalformed (MakeTorrentFile (Dict ({ { "length", Int (16384) }, { "name", Bytes ("file.bin") },
 		{ "piece length", Int (16384) }, { "pieces", Bytes (std::string (SHA_DIGEST_LENGTH + 1, 'A')) } })));
 
-	// A valid length that would require more than MAX_NUM_TORRENT_PIECES
-	// is rejected.
-	ExpectMalformed (MakeTorrentFile (SingleFileInfo (MAX_TORRENT_LENGTH, MIN_PIECE_LENGTH, 1)));
-	// The check happens in 64 bits: the limit itself is rejected, and the
-	// value one past it must never wrap back into an accepted length.
+	// Java I2PSnark resource bounds: the maximum piece length and piece
+	// count are accepted, and one step above either is rejected.
+	{
+		const auto maxPiece = MakeTorrentFile (SingleFileInfo (MAX_PIECE_LENGTH, MAX_PIECE_LENGTH, 1));
+		Torrent accepted (maxPiece);
+		assert (accepted.GetError () == eTorrentErrorNoError);
+		assert (accepted.GetPieceLength () == MAX_PIECE_LENGTH);
+		assert (accepted.GetNumPieces () == 1);
+		ExpectMalformed (MakeTorrentFile (SingleFileInfo (MAX_PIECE_LENGTH + 1, MAX_PIECE_LENGTH + 1, 1)));
+		ExpectMalformed (MakeTorrentFile (SingleFileInfo (MAX_PIECE_LENGTH * 2, MAX_PIECE_LENGTH * 2, 1)));
+	}
+	// 65536 minimum-size pieces are accepted by the preview parser
+	// without allocating the piece table; one more piece is rejected.
+	{
+		const uint64_t maxPiecesLength = static_cast<uint64_t> (MAX_NUM_TORRENT_PIECES) * MIN_PIECE_LENGTH;
+		const auto accepted = Torrent::PreviewMetainfo (
+			MakeTorrentFile (SingleFileInfo (maxPiecesLength, MIN_PIECE_LENGTH, MAX_NUM_TORRENT_PIECES)));
+		assert (accepted && accepted->length == maxPiecesLength && !accepted->isPrivate);
+		const auto rejected = Torrent::PreviewMetainfo (MakeTorrentFile (
+			SingleFileInfo (maxPiecesLength + MIN_PIECE_LENGTH, MIN_PIECE_LENGTH, MAX_NUM_TORRENT_PIECES + 1)));
+		assert (!rejected);
+	}
+
+	// The native eager block-status budget caps 64 MiB pieces at 1024
+	// pieces (64 GiB) even within the nominal Java limits. The length
+	// is representable only on 64-bit size_t hosts.
+	if (sizeof (size_t) > sizeof (uint32_t))
+	{
+		const size_t blocksPerPiece = (MAX_PIECE_LENGTH + REQUEST_BLOCK_SIZE - 1) / REQUEST_BLOCK_SIZE;
+		const size_t maxPieces = MAX_TORRENT_BLOCKS / blocksPerPiece;
+		const uint64_t budgetLength = static_cast<uint64_t> (maxPieces) * MAX_PIECE_LENGTH;
+		const auto accepted = Torrent::PreviewMetainfo (
+			MakeTorrentFile (SingleFileInfo (budgetLength, MAX_PIECE_LENGTH, maxPieces)));
+		assert (accepted && accepted->length == budgetLength);
+		const auto rejected = Torrent::PreviewMetainfo (MakeTorrentFile (
+			SingleFileInfo (budgetLength + MAX_PIECE_LENGTH, MAX_PIECE_LENGTH, maxPieces + 1)));
+		assert (!rejected);
+	}
+
+	// A nominal 4 TiB payload requires 64 MiB pieces x 65536 pieces,
+	// which exceeds MAX_TORRENT_BLOCKS (1024 pieces at 4096 blocks per
+	// piece); the parser rejects it fail-closed instead of allocating.
+	ExpectMalformed (MakeTorrentFile (SingleFileInfo (MAX_TORRENT_LENGTH, MAX_PIECE_LENGTH, 1)));
+	// The length check happens in 64 bits: one past the limit must never
+	// wrap back into an accepted length.
+	ExpectMalformed (MakeTorrentFile (SingleFileInfo (MAX_TORRENT_LENGTH + 1, MAX_PIECE_LENGTH, 1)));
 	ExpectMalformed (MakeTorrentFile (SingleFileInfo (MAX_TORRENT_LENGTH + 1, MIN_PIECE_LENGTH, 1)));
 	// 4 GiB is the first length that does not fit in an ILP32 size_t. It
 	// is rejected either by the size_t check (32-bit) or by the
@@ -434,6 +541,7 @@ int main ()
 {
 	TestDictionaryValuesRequired ();
 	TestKnownFieldTypes ();
+	TestPrivateMarker ();
 	TestValidSingleFile ();
 	TestValidMultiFile ();
 	TestTruncatedAndMalformed ();

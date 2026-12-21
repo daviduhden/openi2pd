@@ -40,8 +40,14 @@ int main ()
 	}
 	assert (SelectTorrentPieceLength (1) == 256 * 1024);
 	assert (SelectTorrentPieceLength (uint64_t { 1 } << 30) == 512 * 1024);
+	assert (SelectTorrentPieceLength (uint64_t { 64 } << 30) == 32 * 1024 * 1024);
 	assert (SelectTorrentPieceLength (100, MIN_PIECE_LENGTH) == MIN_PIECE_LENGTH);
+	assert (SelectTorrentPieceLength (100, MAX_PIECE_LENGTH) == MAX_PIECE_LENGTH);
 	assert (!SelectTorrentPieceLength (100, MIN_PIECE_LENGTH + 1));
+	assert (!SelectTorrentPieceLength (100, MAX_PIECE_LENGTH + 1));
+	assert (!SelectTorrentPieceLength (100, MAX_PIECE_LENGTH * 2));
+	assert (!SelectTorrentPieceLength (MAX_TORRENT_LENGTH));
+	assert (!SelectTorrentPieceLength (MAX_TORRENT_LENGTH + 1));
 	assert (!SelectTorrentPieceLength (0));
 
 	TorrentCreateOptions options;
@@ -91,6 +97,14 @@ int main ()
 
 	auto single = CreateTorrentFromPath (root, "payload/a", options, error);
 	assert (single && single->IsSingleFile () && single->GetName () == "a");
+	options.pieceLength = MAX_PIECE_LENGTH;
+	auto maxPiece = CreateTorrentFromPath (root, "payload", options, error);
+	assert (maxPiece && maxPiece->GetPieceLength () == MAX_PIECE_LENGTH && maxPiece->GetNumPieces () == 1);
+	options.pieceLength = MAX_PIECE_LENGTH + 1;
+	assert (!CreateTorrentFromPath (root, "payload", options, error));
+	options.pieceLength = MAX_PIECE_LENGTH * 2;
+	assert (!CreateTorrentFromPath (root, "payload", options, error));
+	options.pieceLength = MIN_PIECE_LENGTH;
 	assert (!CreateTorrentFromPath (root, "../escape", options, error));
 	assert (!CreateTorrentFromPath (root, root / "payload", options, error));
 	assert (!CreateTorrentFromPath (root, "payload/empty", options, error));

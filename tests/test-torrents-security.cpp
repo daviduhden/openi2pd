@@ -242,8 +242,11 @@ struct TorrentDiscoveryTestAccess
 }
 
 // The size constant must be computed in 64 bits even on ILP32, where
-// the product would otherwise wrap to zero.
-static_assert (MAX_TORRENT_LENGTH == (uint64_t { 256 } << 40), "limit must stay at 256 TiB");
+// the product would otherwise wrap to zero. The piece and piece-count
+// bounds match Java I2PSnark Storage.java.
+static_assert (MAX_PIECE_LENGTH == 64ULL * 1024 * 1024, "limit must match Java I2PSnark");
+static_assert (MAX_NUM_TORRENT_PIECES == 64ULL * 1024, "limit must match Java I2PSnark");
+static_assert (MAX_TORRENT_LENGTH == (uint64_t { 4 } << 40), "limit must stay at 4 TiB");
 static_assert (MAX_TORRENT_LENGTH > std::numeric_limits<uint32_t>::max (), "limit must exceed 32-bit size_t");
 
 namespace
@@ -1314,23 +1317,28 @@ void TestInitialDiscoveryAuthority ()
 	publicTorrent.MarkRemoved ();
 	assert (BuildTorrentMagnet (publicTorrent).empty ());
 	// Private metadata may contact its configured tracker, never DHT.
-	const auto privateInfo
-		= Dict ({ { "length", "i16384e" }, { "name", Bytes ("private.bin") }, { "piece length", "i16384e" },
-			{ "pieces", Bytes (std::string (SHA_DIGEST_LENGTH, 'A')) }, { "private", "i1e" } });
-	torrent = std::make_shared<Torrent> (Dict ({ { "info", privateInfo } }));
-	assert (torrent->IsValid () && torrent->IsPrivate ());
-	const auto privatePreview = Torrent::PreviewMetainfo (Dict ({ { "info", privateInfo } }));
-	assert (privatePreview && privatePreview->isPrivate && privatePreview->length == 16384);
-	assert (BuildTorrentMagnet (*torrent).empty ());
-	Torrent unresolved (torrent->GetInfoHash ());
-	unresolved.SetName ("display only");
-	assert (BuildTorrentMagnet (unresolved).empty ());
-	assert (unresolved.ParseInfo (privateInfo) == privateInfo.size ());
-	assert (unresolved.IsValid () && unresolved.IsPrivate ());
-	assert (BuildTorrentMagnet (unresolved).empty ());
-	TorrentDiscoveryTestAccess::Prepare (*tunnel, torrent, true);
-	assert (discover ());
-	assert (trackers == 2 && dht == 1);
+	// BEP 27 integer and legacy string markers share that policy.
+	int expectedTrackers = trackers;
+	for (const std::string & marker : { std::string ("i1e"), std::string ("1:1") })
+	{
+		const auto privateInfo
+			= Dict ({ { "length", "i16384e" }, { "name", Bytes ("private.bin") }, { "piece length", "i16384e" },
+				{ "pieces", Bytes (std::string (SHA_DIGEST_LENGTH, 'A')) }, { "private", marker } });
+		torrent = std::make_shared<Torrent> (Dict ({ { "info", privateInfo } }));
+		assert (torrent->IsValid () && torrent->IsPrivate ());
+		const auto privatePreview = Torrent::PreviewMetainfo (Dict ({ { "info", privateInfo } }));
+		assert (privatePreview && privatePreview->isPrivate && privatePreview->length == 16384);
+		assert (BuildTorrentMagnet (*torrent).empty ());
+		Torrent unresolved (torrent->GetInfoHash ());
+		unresolved.SetName ("display only");
+		assert (BuildTorrentMagnet (unresolved).empty ());
+		assert (unresolved.ParseInfo (privateInfo) == privateInfo.size ());
+		assert (unresolved.IsValid () && unresolved.IsPrivate ());
+		assert (BuildTorrentMagnet (unresolved).empty ());
+		TorrentDiscoveryTestAccess::Prepare (*tunnel, torrent, true);
+		assert (discover ());
+		assert (trackers == ++expectedTrackers && dht == 1);
+	}
 
 	// Retirement during tracker dispatch must suppress the DHT action.
 	torrent = std::make_shared<Torrent> (MakeSingleFileTorrent ());
@@ -1343,7 +1351,7 @@ void TestInitialDiscoveryAuthority ()
 			torrent->MarkRemoved ();
 		},
 		[&] { ++dht; }));
-	assert (trackers == 3 && dht == 1);
+	assert (trackers == expectedTrackers + 1 && dht == 1);
 	assert (!discover ());
 	TorrentDiscoveryTestAccess::Finish (*tunnel);
 }

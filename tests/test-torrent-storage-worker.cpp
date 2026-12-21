@@ -38,6 +38,9 @@ int main (int argc, char ** argv)
 	if (argc == 4 && std::string_view (argv[1]) == "--privsep-worker")
 		return i2p::privsep::RunWorker (argv[2], argv[3]);
 	using namespace i2p::privsep;
+#ifndef NO_TORRENTS
+	static_assert (TorrentScratchLimit == i2p::torrents::MAX_PIECE_LENGTH, "scratch slot must fit one maximum piece");
+#endif
 	assert (SafeStoragePath ("payload/files/part.bin"));
 	for (auto path : { "", "/etc/passwd", "../outside", "a/../outside", "a//b", "a/./b", "a/", "a\\b", "C:escape" })
 		assert (!SafeStoragePath (path));

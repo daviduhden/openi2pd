@@ -250,7 +250,8 @@ void TestCandidateTable ()
 	}
 	// Metadata acquired later (magnet/BEP9) can turn a public torrent into
 	// a private one; candidates learned from public gossip are purged
-	// then.
+	// then for both the integer and BEP 27 legacy string markers.
+	for (const auto & marker : { CreateInteger (1), CreateByteString ("1") })
 	{
 		Torrent::InfoHash infoHash { }; // magnet: no metainfo yet
 		Torrent torrent (infoHash);
@@ -265,7 +266,7 @@ void TestCandidateTable ()
 			{ "pieces",
 				CreateByteString (
 					std::string_view (reinterpret_cast<const char *> (pieceHash.data ()), pieceHash.size ())) },
-			{ "private", CreateInteger (1) } });
+			{ "private", marker } });
 		assert (torrent.ParseInfo (info) == info.size ());
 		assert (torrent.IsPrivate () && torrent.IsValid () && torrent.GetNumPeerCandidates () == 0);
 		assert (!torrent.AddPeerCandidate (MakeHash (10), ePeerConnectionOriginPEX, 1000));
