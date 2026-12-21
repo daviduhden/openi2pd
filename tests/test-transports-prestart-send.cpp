@@ -180,6 +180,33 @@ void CheckSendGuards ()
 	assert (!transports.SendMessage (peer, message).valid ());
 }
 
+void CheckPeerTestSelections ()
+{
+	i2p::transport::PeerTestSelections selections;
+	for (const bool v4 : { true, false })
+	{
+		const auto other = selections.Exhausted (!v4);
+		assert (selections.Exhausted (v4) == 0);
+		for (unsigned round = 1; round <= 2; ++round)
+		{
+			unsigned calls = 0;
+			assert (!selections.Run (v4, [&] { ++calls; return false; }));
+			assert (calls == 5 && selections.Exhausted (v4) == round);
+		}
+		// An eligible first or last candidate preserves all attempts
+		// and neither round can be counted as exhausted.
+		for (const unsigned winner : { 1u, 5u })
+		{
+			unsigned calls = 0;
+			assert (selections.Run (v4, [&] { return ++calls == winner; }));
+			assert (calls == 5 && selections.Exhausted (v4) == 2);
+		}
+		assert (selections.Exhausted (!v4) == other);
+	}
+	selections.Reset ();
+	assert (!selections.Exhausted (true) && !selections.Exhausted (false));
+}
+
 void CheckPeerTestRunGeneration ()
 {
 	using i2p::transport::IsPeerTestRunCurrent;
@@ -267,8 +294,12 @@ int main ()
 	CheckCorrectionBudget ();
 	CheckSendGuards ();
 	CheckPeerTestRunGeneration ();
+	CheckPeerTestSelections ();
 	assert (!i2p::transport::transports.RequestPeerTest (true));
 	assert (!i2p::transport::transports.RequestPeerTest (false));
+	i2p::transport::transports.PeerTest ();
+	assert (!i2p::transport::transports.PeerTestExhausted (true));
+	assert (!i2p::transport::transports.PeerTestExhausted (false));
 	CheckTrustedRouterSnapshot ();
 	return 0;
 }

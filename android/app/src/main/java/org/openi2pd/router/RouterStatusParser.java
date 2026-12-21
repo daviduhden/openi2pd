@@ -109,8 +109,8 @@ final class RouterStatusParser {
         appendAddresses(values.get("ipv4"), addresses);
         appendAddresses(values.get("ipv6"), addresses);
 
-        List<String> metrics = new ArrayList<>(10);
-        for (int i = 0; i < 10; ++i) {
+        List<String> metrics = new ArrayList<>(RouterSnapshot.METRIC_ROWS);
+        for (int i = 0; i < RouterSnapshot.METRIC_ROWS; ++i) {
             String row = values.get(i < 4 ? "queue." + i : "metric." + (i - 4));
             metrics.add(row != null && row.length() <= 168 && row.matches("[0-9/]+") ? row : "-");
         }

@@ -190,12 +190,12 @@ public class StatisticsFragment extends Fragment {
         }
         netDbUptime = observed;
         StringBuilder rows = new StringBuilder();
-        if (hasData && snapshot.metrics().size() == 10) {
+        if (hasData && snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS) {
             String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb",
-                    "SAM", "I2CP", "SAM"};
+                    "SAM", "I2CP", "SAM", "SSU2"};
             int[] labels = {R.string.router_metric_1, 0, 0, 0, R.string.router_metric_2,
                     R.string.router_metric_3, R.string.router_metric_4, R.string.router_metric_5,
-                    0, R.string.router_metric_6};
+                    0, R.string.router_metric_6, R.string.router_metric_7};
             for (int i = 0; i < names.length; ++i) {
                 if (labels[i] != 0) rows.append(getString(labels[i])).append('\n');
                 rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');

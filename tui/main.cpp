@@ -5111,15 +5111,17 @@ void App::DrawStatus (int top, int height, int width)
 			"Bootstrap phase / auto floodfill",
 			"Auth / TLS / valid certificate / auth failures",
 			"Datagram / RAW (B) / rejected options",
+			"Peer test rounds without candidates (IPv4 / IPv6)",
 		};
 		constexpr std::array names { "netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel",
-			"netDb", "SAM", "I2CP", "SAM" };
-		constexpr std::array indices { 1, 1, 1, 1, 2, 3, 4, 5, 5, 6 };
+			"netDb", "SAM", "I2CP", "SAM", "SSU2" };
+		constexpr std::array indices { 1, 1, 1, 1, 2, 3, 4, 5, 5, 6, 7 };
+		static_assert (indices.size () == names.size ());
 		const auto stalled = ToU64 (Field ("queue.stalled"));
 		int line = 0;
 		auto put = [&] (const std::string & text)
 		{
-			if (line++ >= std::min (scroll, 15) && row < top + height) PutLine (row++, text, width);
+			if (line++ >= std::min (scroll, 18) && row < top + height) PutLine (row++, text, width);
 		};
 		if (ToU64 (Field ("memory.pressure")))
 			put (std::string (i2p::i18n::tr ("Memory pressure")) + " " + Field ("memory.pressure") + "/3");

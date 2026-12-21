@@ -222,6 +222,7 @@ namespace i18n
 			{ "Bootstrap phase / auto floodfill", "Fase de arranque / floodfill automático" },
 			{ "Auth / TLS / valid certificate / auth failures", "Autenticación / TLS / certificado válido / fallos de autenticación" },
 			{ "Datagram / RAW (B) / rejected options", "Datagram / RAW (B) / opciones rechazadas" },
+			{ "Peer test rounds without candidates (IPv4 / IPv6)", "Rondas de prueba sin candidatos (IPv4 / IPv6)" },
 			{ "ML-KEM 512/768/1024 · C build, P provider, D disabled", "ML-KEM 512/768/1024 · C compilación, P proveedor, D desactivado" },
 			{ "A no address, M MTU, + advertised, . omitted, - N/A", "A sin dirección, M MTU, + anunciado, . omitido, - no aplicable" },
 			{ "+/- ", "+/- " },

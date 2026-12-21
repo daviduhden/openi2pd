@@ -42,7 +42,7 @@ namespace i2p::util
 	{
 		static constexpr std::array names { "netDb", "tunnels", "build", "log" };
 		std::array<std::optional<QueueHealth>, 4> queues;
-		std::array<std::string, 6> counters;
+		std::array<std::string, 7> counters;
 		std::string hybrid;
 		std::array<unsigned, 2> mtu {};
 
@@ -193,6 +193,8 @@ namespace i2p::util
 			data.counters[4] = access (i2p::client::context.GetI2CPServer ());
 			data.counters[5] = Row (i2p::client::SAM_DATAGRAM_SEND_MAX_SIZE,
 				i2p::client::SAM_RAW_SEND_MAX_SIZE, i2p::datagram::GetDatagramOptionRejections ());
+			const auto & transports = i2p::transport::transports;
+			data.counters[6] = Row (transports.PeerTestExhausted (true), transports.PeerTestExhausted (false));
 			return data;
 		}
 

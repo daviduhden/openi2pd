@@ -31,6 +31,15 @@ public class RouterStatusParserTest {
     }
 
     @Test
+    public void exhaustedPeerTestRoundsSurviveBinderEncoding() throws java.io.IOException {
+        String counts = "0/18446744073709551615";
+        var snapshot = parse("metric.6=" + counts);
+        var decoded = RouterControlCodec.snapshot(RouterControlCodec.snapshot(snapshot));
+        assertEquals(counts, decoded.metrics().get(10));
+        assertEquals("-", parse("").metrics().get(10));
+    }
+
+    @Test
     public void limitsOperationalSnapshot() {
         RouterSnapshot status = parse("queue.stalled=5\nqueue.0=1/10/4\nmetric.1=untrusted");
         assertEquals(5, status.stalled());

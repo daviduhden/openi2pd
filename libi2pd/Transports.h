@@ -342,6 +342,40 @@ namespace transport
 		return isRunning && hasSSU2Server && scheduledGeneration == currentGeneration;
 	}
 
+	/// Per-run counts of completed SSU2 selection rounds that found
+	/// no eligible router. No peer identities or prefixes are kept.
+	class PeerTestSelections
+	{
+	public:
+		/// Call the borrowed selector synchronously for all five
+		/// attempts. A single eligible peer saves the whole round.
+		/// A thrown exception leaves the round incomplete.
+		template<typename Attempt>
+		bool Run (bool v4, Attempt && attempt)
+		{
+			bool eligible = false;
+			for (int i = 0; i < 5; ++i)
+				if (attempt ()) eligible = true;
+			if (!eligible) m_Exhausted[v4 ? 0 : 1].fetch_add (1, std::memory_order_relaxed);
+			return eligible;
+		}
+
+		/// May be sampled concurrently with either family's selection.
+		uint64_t Exhausted (bool v4) const noexcept
+		{
+			return m_Exhausted[v4 ? 0 : 1].load (std::memory_order_relaxed);
+		}
+
+		/// Reset before admitting selections for the next run.
+		void Reset () noexcept
+		{
+			for (auto & slot : m_Exhausted) slot.store (0, std::memory_order_relaxed);
+		}
+
+	private:
+		std::atomic<uint64_t> m_Exhausted[2] {};
+	};
+
 	const int IP_BAN_TIME = 1800; // in seconds
 	const int IP_BAN_TIME_VARIANCE = 540; // in seconds
 	const int BAN_LIST_CLEANUP_INTERVAL = 66; // in seconds
@@ -510,6 +544,9 @@ namespace transport
 		/// generation is admitted. True means scheduled, not reachable.
 		bool RequestPeerTest (bool v4);
 		uint64_t PeerTestAge (bool v4) const;
+		/// Atomic count of empty selection rounds since Start().
+		/// Select IPv4 with true and IPv6 with false.
+		uint64_t PeerTestExhausted (bool v4) const noexcept { return m_PeerTestSelections.Exhausted (v4); }
 		void PeerTest (bool ipv4 = true, bool ipv6 = true);
 
 		void SetCheckReserved (bool check) { m_CheckReserved = check; };
@@ -553,6 +590,7 @@ namespace transport
 		// restarted, not rebuilt) cannot act on the new instance's servers.
 		std::atomic<uint64_t> m_RunGeneration { 0 };
 		std::atomic<uint64_t> m_TestRequest[2] {}, m_LastTest[2] {};
+		PeerTestSelections m_PeerTestSelections;
 		// Lifetime authority for deferred handlers. A stopped io_context
 		// can still hold a completion that runs after Stop(), and the
 		// generation check alone does not prove the owner still exists.

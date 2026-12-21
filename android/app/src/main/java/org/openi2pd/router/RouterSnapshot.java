@@ -48,6 +48,9 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String errorText, String startResult, List<String> ratePages, List<String> metrics, int stalled,
         String hybrid, int unresponsive, int memoryPressure, boolean concentrationWarning,
         String events, String reachability) {
+    /** Four queue rows followed by seven aggregate counters. */
+    static final int METRIC_ROWS = 11;
+
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
         String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
@@ -90,7 +93,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
 
     /** Return no policy when a row is missing, contradictory or outside the native width. */
     Listener listener(boolean sam) {
-        if (metrics.size() != 10) return null;
+        if (metrics.size() != METRIC_ROWS) return null;
         String row = metrics.get(sam ? 7 : 8);
         if (row == null || !row.matches("[01]/[01]/[01]/(0|[1-9][0-9]{0,19})")) return null;
         String failures = row.substring(6);
@@ -105,7 +108,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     }
 
     public RouterSnapshot {
-        metrics = metrics == null || metrics.size() != 10 ? Collections.emptyList()
+        metrics = metrics == null || metrics.size() != METRIC_ROWS ? Collections.emptyList()
                 : Collections.unmodifiableList(new ArrayList<>(metrics));
         if (stalled < 0 || stalled > 15) stalled = 0;
         if (unresponsive < 0 || unresponsive > 127) unresponsive = 0;

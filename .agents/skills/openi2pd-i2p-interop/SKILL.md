@@ -231,6 +231,10 @@ peer or add a hidden external checkout. The reference is for reading only.
   local address outside session registry locks. Check both selection
   and delayed transmission after an address change. Keep unknown-host
   controls in `test-ssu2-control-plane`.
+  Count one exhausted round per family only if all five selections
+  miss. Keep skipped requests and delayed send outcomes separate.
+  Exercise early and late winners and reset on transport restart in
+  `test-transports-prestart-send`.
 
 - Charge a subnet to the admitted transport session owner. A failed
   NTCP2 candidate and a late SSU2 migration must not change another

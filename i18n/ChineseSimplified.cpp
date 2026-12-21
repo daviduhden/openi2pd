@@ -217,6 +217,7 @@ namespace i18n
 			{ "Bootstrap phase / auto floodfill", "启动阶段 / 自动 floodfill" },
 			{ "Auth / TLS / valid certificate / auth failures", "认证 / TLS / 有效证书 / 认证失败" },
 			{ "Datagram / RAW (B) / rejected options", "Datagram / RAW（字节）/ 被拒选项" },
+			{ "Peer test rounds without candidates (IPv4 / IPv6)", "无候选节点的测试轮数（IPv4 / IPv6）" },
 			{ "ML-KEM 512/768/1024 · C build, P provider, D disabled", "ML-KEM 512/768/1024 · C 构建，P 提供程序，D 已禁用" },
 			{ "A no address, M MTU, + advertised, . omitted, - N/A", "A 无地址，M MTU，+ 已发布，. 已省略，- 不适用" },
 			{ "+/- ", "+/- " },

@@ -87,7 +87,7 @@ final class RouterControlCodec {
                 addresses(in), new ServiceStates(in.readBoolean(), in.readBoolean(),
                         in.readBoolean(), in.readBoolean(), in.readBoolean()),
                 in.readLong(), in.readUTF(), in.readUTF(),
-                strings(in, 3), strings(in, 10), in.readInt(), in.readUTF(),
+                strings(in, 3), strings(in, RouterSnapshot.METRIC_ROWS), in.readInt(), in.readUTF(),
                 in.readInt(), in.readInt(), in.readBoolean(), in.readUTF(),
                 in.readUTF());
         if (in.available() != 0) throw new IOException();

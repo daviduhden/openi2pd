@@ -735,6 +735,7 @@ Defines native Android application resources.
     <string name="listener_validity">Certificado dentro del plazo de validez %1$s</string>
     <string name="router_metric_5">Autenticación / TLS / certificado válido / fallos de autenticación</string>
     <string name="router_metric_6">Datagram / RAW (B) / opciones rechazadas</string>
+    <string name="router_metric_7">Rondas de prueba sin candidatos (IPv4 / IPv6)</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C compilación, P proveedor, D desactivado</string>
     <string name="hybrid_marks">A sin dirección, M MTU, + anunciado, . omitido, - no aplicable</string>
     <string name="progress_stalled">Servicios sin respuesta</string>

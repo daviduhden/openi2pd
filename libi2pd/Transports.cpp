@@ -321,6 +321,7 @@ namespace transport
 		m_RunGeneration.fetch_add (1, std::memory_order_acq_rel);
 		for (auto & slot : m_TestRequest) slot.store (0);
 		for (auto & slot : m_LastTest) slot.store (0);
+		m_PeerTestSelections.Reset ();
 		std::string ntcp2proxy;
 		i2p::config::GetOption ("ntcp2.proxy", ntcp2proxy);
 		int ntcp2version = 2, ssu2version = 2;
@@ -1073,16 +1074,14 @@ namespace transport
 			std::unordered_set<i2p::data::IdentHash> excluded;
 			excluded.insert (i2p::context.GetIdentHash ()); // don't pick own router
 			int testDelay = 0;
-			bool eligible = false;
-			for (int i = 0; i < 5; i++)
+			const bool eligible = m_PeerTestSelections.Run (true, [&]
 			{
 				auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (true, excluded); // v4
 				if (router)
 				{
 					excluded.insert (router->GetIdentHash ());
 					const auto address = router->GetSSU2V4Address ();
-					if (!address || IsSSU2TestAddressTooClose (address->host)) continue;
-					eligible = true;
+					if (!address || IsSSU2TestAddressTooClose (address->host)) return false;
 					if (!i2p::context.GetTesting ())
 					{
 						i2p::context.SetTesting (true);
@@ -1111,8 +1110,10 @@ namespace transport
 								});
 						}
 					}
+					return true;
 				}
-			}
+				return false;
+			});
 			if (!eligible) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv4");
 		}
 		if (ipv6 && i2p::context.SupportsV6 ())
@@ -1121,16 +1122,14 @@ namespace transport
 			std::unordered_set<i2p::data::IdentHash> excluded;
 			excluded.insert (i2p::context.GetIdentHash ()); // don't pick own router
 			int testDelay = 0;
-			bool eligible = false;
-			for (int i = 0; i < 5; i++)
+			const bool eligible = m_PeerTestSelections.Run (false, [&]
 			{
 				auto router = i2p::data::netdb.GetRandomSSU2PeerTestRouter (false, excluded); // v6
 				if (router)
 				{
 					excluded.insert (router->GetIdentHash ());
 					const auto address = router->GetSSU2V6Address ();
-					if (!address || IsSSU2TestAddressTooClose (address->host)) continue;
-					eligible = true;
+					if (!address || IsSSU2TestAddressTooClose (address->host)) return false;
 					if (!i2p::context.GetTestingV6 ())
 					{
 						i2p::context.SetTestingV6 (true);
@@ -1159,8 +1158,10 @@ namespace transport
 								});
 						}
 					}
+					return true;
 				}
-			}
+				return false;
+			});
 			if (!eligible) LogPrint (eLogWarning, "Transports: Can't find routers for peer test IPv6");
 		}
 	}

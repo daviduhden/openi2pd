@@ -864,6 +864,12 @@ proxied SSU2 or the 120 second family cooldown can prevent scheduling.
 The transport drops requests delayed over ten seconds and suppresses
 staggered sends while offline.
 
+Status J and Android Statistics report `metric.6` as IPv4/IPv6 counts
+of SSU2 peer test rounds that exhausted the selection budget without
+an eligible candidate. Counters restart with the transport. Each round
+counts once. Rejected commands and failed exchanges do not count.
+The row contains no addresses or peer identifiers.
+
 Status J and Android display UPnP configured / last observation and
 seconds since observation. Codes are 0 unavailable, 1 idle, 2 probing,
 3 no confirmed mapping and 4 mapping observed. This is the last operation
