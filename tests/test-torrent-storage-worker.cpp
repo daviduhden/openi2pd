@@ -11,7 +11,11 @@
 #include "../libi2pd_client/Torrents.h"
 #include "../privsep/TorrentStorage.h"
 #include "../privsep/RunWorker.h"
+#include <algorithm>
 #include <array>
+#include <functional>
+#include <utility>
+#include <vector>
 #include <cassert>
 #include <filesystem>
 #include <string>
@@ -104,6 +108,12 @@ int main (int argc, char ** argv)
 	auto reader = worker.Register ("nested/piece.bin", 8, error);
 	assert (reader);
 	std::array<uint8_t, 4> sent { 1, 2, 3, 4 }, received { };
+	const auto scratch = worker.OpenScratch (error);
+	assert (scratch && !worker.OpenScratch (error));
+	assert (worker.Write (scratch, TorrentScratchLimit - sent.size (), sent, error));
+	assert (!worker.Write (scratch, TorrentScratchLimit - 1, sent, error));
+	assert (worker.Read (scratch, TorrentScratchLimit - sent.size (), received, error) && sent == received);
+	assert (worker.Release (scratch, error) && !worker.Read (scratch, 0, received, error));
 	assert (!worker.Write (reader, 2, sent, error));
 	assert (worker.Write (handle, 2, sent, error));
 	assert (worker.Read (reader, 2, received, error) && sent == received);
@@ -119,6 +129,46 @@ int main (int argc, char ** argv)
 		assert (file.Load (2, received.data (), received.size ()) && received == sent);
 		assert (file.Save (0, sent.data (), sent.size ()));
 		assert (file.Load (0, received.data (), received.size ()) && received == sent);
+		using namespace i2p::torrents;
+		std::function<void ()> held;
+		auto slot = PieceScratch::Open (root, backend, [&held] (std::function<void ()> job)
+		{
+			assert (!held);
+			held = std::move (job);
+			return true;
+		});
+		assert (slot);
+		std::vector<uint8_t> data (PieceScratch::Threshold + 1, 0x66);
+		std::array<uint8_t, SHA_DIGEST_LENGTH> hash;
+		assert (SHA1 (data.data (), data.size (), hash.data ()));
+		Piece large (data.size (), hash.data ()), blocked (data.size (), hash.data ());
+		large.SetScratch (slot);
+		blocked.SetScratch (slot);
+		const auto first = large.AcquireBlockRequest ();
+		assert (first && !blocked.AcquireBlockRequest ());
+		assert (large.BlockReceived (data.data (), first->length, 0));
+		large.Reset ();
+		auto stale = std::exchange (held, nullptr);
+		assert (blocked.AcquireBlockRequest ());
+		stale ();
+		blocked.ClearAllRequests ();
+		auto output = std::make_shared<TorrentFile> (root / "nested/large", data.size ());
+		output->SetRootDir (root);
+		output->SetStorageWorker (backend, root);
+		const std::vector<PieceFileFragment> layout { { output, 0, 0, data.size () } };
+		while (auto lease = large.AcquireBlockRequest ())
+		{
+			assert (large.BlockReceived (data.data () + lease->offset, lease->length, lease->offset));
+			assert (!large.HasData () && held);
+			std::exchange (held, nullptr) ();
+		}
+		assert (large.IsComplete () && large.NeedsDiskHash () && !large.IsVerified ());
+		assert (!large.IncludeInBitfield (BitfieldUse::Resume));
+		large.SetIsSaving (true);
+		assert (large.WriteVerifiedPayload (layout, large.GetBlockEpoch ()));
+		assert (large.IsVerified () && !large.HasData () && blocked.AcquireBlockRequest ());
+		assert (output->Load (data.size () - received.size (), received.data (), received.size ()));
+		assert (std::equal (received.begin (), received.end (), data.begin ()));
 	}
 #endif
 

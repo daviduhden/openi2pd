@@ -268,6 +268,28 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 	return false;
 #endif
 }
+uint32_t TorrentStorageWorker::OpenScratch (std::string & error)
+{
+	std::lock_guard lock (m_Impl->mutex);
+	error.clear ();
+#ifdef I2PD_HAS_TORRENT_STORAGE_WORKER
+	using namespace i2p::privsep;
+	const Impl::ExceptionRetirement retireOnException { *m_Impl };
+	if (!m_Impl->ready) return 0;
+	PayloadWriter request;
+	request.WriteU8 (static_cast<uint8_t> (StorageOperation::Scratch));
+	std::string reply;
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return 0;
+	PayloadReader reader (reply);
+	auto id = reader.ReadU32 ();
+	if (id && *id && reader.Done ()) return *id;
+	error = "invalid scratch handle";
+#else
+	error = "isolated torrent storage unavailable";
+#endif
+	return 0;
+}
+
 uint32_t TorrentStorageWorker::Register (
 	const std::filesystem::path & relative, uint64_t length, std::string & error, bool create)
 {

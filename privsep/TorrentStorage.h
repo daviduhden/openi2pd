@@ -27,6 +27,13 @@
 #include <cstddef>
 #include <cstdint>
 #include <string_view>
+#if defined(__linux__) || defined(__OpenBSD__)
+#include <fcntl.h>
+#include <unistd.h>
+#ifdef __OpenBSD__
+#include <cstdlib>
+#endif
+#endif
 namespace i2p::privsep
 {
 /*
@@ -118,8 +125,33 @@ enum class StorageOperation : uint8_t
 	 */
 	AuthorizeDHTMetadata,
 	// One byte: visit (1) or close (0) the fixed inbox cursor.
-	InboxNext
+	InboxNext,
+	// No path. One ephemeral handle per delegated worker.
+	Scratch
 };
+
+inline constexpr uint64_t TorrentScratchLimit = 256ULL * 1024 * 1024;
+#if defined(__linux__) || defined(__OpenBSD__)
+/// Caller owns the descriptor. No bytes are stored until the
+/// backing inode is anonymous under the trusted directory.
+inline int OpenTorrentScratch (int root)
+{
+#if defined(__OpenBSD__)
+	char path[] = ".piece-XXXXXXXXXXXXXXXX";
+	for (size_t i = 7; i < sizeof (path) - 1; ++i)
+		path[i] = "0123456789abcdef"[arc4random_uniform (16)];
+	int fd = ::openat (root, path, O_RDWR | O_CLOEXEC | O_CREAT | O_EXCL | O_NOFOLLOW, 0600);
+	if (fd < 0 || !::unlinkat (root, path, 0)) return fd;
+	::close (fd);
+	return -1;
+#elif defined(O_TMPFILE)
+	return ::openat (root, ".", O_RDWR | O_CLOEXEC | O_TMPFILE | O_EXCL, 0600);
+#else
+	(void)root;
+	return -1;
+#endif
+}
+#endif
 /*
  * Check root-relative path syntax without accessing the filesystem.
  * Reject absolute paths, empty/dot components, trailing separators,

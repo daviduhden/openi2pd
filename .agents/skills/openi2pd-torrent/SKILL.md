@@ -504,6 +504,14 @@ A typed null completion and an allocation exception are separate paths.
   and survives cancellation until actual retirement. Invalidate partial
   block maps with their bytes on inactivity or pause. Never hash an
   incomplete buffer allocated for overwrite.
+- For pieces above 8 MiB, trace the scratch claim from first lease
+  through the serialized disk queue. One slot per tunnel, 4 MiB of
+  process-wide queued bytes, weak per-claim authority and exact written
+  byte counts protect reuse. Require the complete digest before copying
+  and again before publication. SAF, Windows and unsupported filesystems
+  keep the bounded memory path. A worker refusal never authorizes an
+  alternate filesystem. Treat disk hash mismatch separately from IO
+  failure. Exercise an abandoned queued write and another claimant.
 - Local verification uses weak tunnel ownership at every queued disk/service
   boundary. Compute selected completion on the service thread after disk
   persistence, never by reading mutable priorities on the disk worker. A

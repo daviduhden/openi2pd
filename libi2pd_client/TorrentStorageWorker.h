@@ -37,6 +37,10 @@ public:
 	/// an exception closes it and retires partial startup authority before
 	/// propagating. Rejecting an already running worker preserves it.
 	bool Start (const std::filesystem::path & root, std::string & error);
+	/// Allocate the single unnamed scratch handle under the
+	/// delegated root. Return zero on refusal. Release via
+	/// Release() or worker shutdown. Never name it as a payload.
+	uint32_t OpenScratch (std::string & error);
 	/// Register a root-relative file with an expected length. Read
 	/// registrations do not create or resize files; @a create delegates
 	/// write authority. Returns a nonzero worker-local handle, or 0 on

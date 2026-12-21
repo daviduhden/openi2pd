@@ -472,6 +472,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 	TorrentInboxCursor inbox;
 	std::set<std::string, std::less<>> authorizedDHT;
 	std::map<uint32_t, File> files;
+	uint32_t scratch = 0;
 	uint32_t next = 0;
 	uint32_t lastRequest = 0;
 	struct Cleanup
@@ -585,6 +586,26 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 					success = true;
 				}
 			}
+		}
+		else if (operation && *operation == static_cast<uint8_t> (StorageOperation::Scratch))
+		{
+#if defined(__linux__) || defined(__OpenBSD__)
+			if (reader.Done () && !scratch && files.size () < TorrentStorageHandles
+				&& next != std::numeric_limits<uint32_t>::max ())
+			{
+				Fd opened { OpenTorrentScratch (root.fd) };
+				if (opened.fd >= 0)
+				{
+					scratch = ++next;
+					files.emplace (scratch, File { opened.fd, TorrentScratchLimit, true });
+					opened.fd = -1;
+					PayloadWriter writer;
+					writer.WriteU32 (scratch);
+					result = writer.Data ();
+					success = true;
+				}
+			}
+#endif
 		}
 		else if (operation && *operation == static_cast<uint8_t> (StorageOperation::AuthorizeDHTMetadata))
 		{
@@ -714,6 +735,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 			{
 				if (*operation == static_cast<uint8_t> (StorageOperation::Release) && reader.Done ())
 				{
+					if (found->first == scratch) scratch = 0;
 					::close (found->second.fd);
 					files.erase (found);
 					success = true;

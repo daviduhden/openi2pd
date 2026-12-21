@@ -56,6 +56,9 @@
 #include "Timestamp.h"
 #include "TorrentsTunnel.h"
 #include "Torrents.h"
+#if defined(__linux__) || defined(__OpenBSD__)
+#include "../privsep/TorrentStorage.h"
+#endif
 
 namespace i2p
 {
@@ -1614,6 +1617,112 @@ namespace torrents
 		return true;
 	}
 
+	std::shared_ptr<PieceScratch> PieceScratch::Open (const std::filesystem::path & root,
+		std::shared_ptr<TorrentStorageWorker> worker, Dispatch dispatch)
+	{
+		auto slot = std::shared_ptr<PieceScratch> (new PieceScratch);
+		slot->m_Dispatch = std::move (dispatch);
+		slot->m_Worker = std::move (worker);
+		if (slot->m_Worker)
+		{
+			std::string error;
+			slot->m_Handle = slot->m_Worker->OpenScratch (error);
+			if (!slot->m_Handle) return { };
+			return slot;
+		}
+#if defined(__linux__) || defined(__OpenBSD__)
+		static_assert (MAX_PIECE_LENGTH == i2p::privsep::TorrentScratchLimit);
+		const auto fd = ::open (root.c_str (), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+		if (fd < 0) return { };
+		slot->m_Fd = i2p::privsep::OpenTorrentScratch (fd);
+		::close (fd);
+		if (slot->m_Fd >= 0) return slot;
+#else
+		(void)root;
+#endif
+		return { };
+	}
+
+	PieceScratch::~PieceScratch ()
+	{
+		// Worker handles are tunnel-scoped. Worker shutdown
+		// retires the slot without IPC from a destructor.
+#ifndef _WIN32
+		if (m_Fd >= 0) ::close (m_Fd);
+#endif
+	}
+
+	std::shared_ptr<PieceScratch::Claim> PieceScratch::Acquire ()
+	{
+		std::lock_guard lock (m_Mutex);
+		if (!m_Active.expired ()) return { };
+		auto claim = std::make_shared<Claim> ();
+		m_Active = claim;
+		return claim;
+	}
+
+	bool PieceScratch::Transfer (size_t offset, std::span<uint8_t> bytes, bool write)
+	{
+		if (offset > MAX_PIECE_LENGTH || bytes.size () > MAX_PIECE_LENGTH - offset
+			|| bytes.empty () || bytes.size () > REQUEST_BLOCK_SIZE) return false;
+		if (m_Worker)
+		{
+			std::string error;
+			return write ? m_Worker->Write (m_Handle, offset, bytes, error)
+						 : m_Worker->Read (m_Handle, offset, bytes, error);
+		}
+#ifndef _WIN32
+		const auto position = static_cast<off_t> (offset);
+		const auto result = write ? ::pwrite (m_Fd, bytes.data (), bytes.size (), position)
+								  : ::pread (m_Fd, bytes.data (), bytes.size (), position);
+		return result >= 0 && static_cast<size_t> (result) == bytes.size ();
+#else
+		return false;
+#endif
+	}
+
+	bool PieceScratch::Queue (const std::shared_ptr<Claim> & claim, size_t offset,
+		std::span<const uint8_t> block)
+	try
+	{
+		struct Pending
+		{
+			PieceCredit<4 * 1024 * 1024> credit;
+			std::vector<uint8_t> bytes;
+		};
+		auto pending = std::make_shared<Pending> ();
+		if (!pending->credit.Reserve (block.size ())) return false;
+		pending->bytes.assign (block.begin (), block.end ());
+		return m_Dispatch ([weak = weak_from_this (), ticket = std::weak_ptr<Claim> (claim), pending, offset]
+		{
+			auto active = ticket.lock ();
+			auto slot = weak.lock ();
+			if (!active || !slot || active->failed) return;
+			try
+			{
+				if (slot->Transfer (offset, pending->bytes, true))
+					active->written += pending->bytes.size ();
+				else
+					active->failed = true;
+			}
+			catch (...) { active->failed = true; }
+		});
+	}
+	catch (...) { return false; }
+
+	void Piece::SetScratch (const std::shared_ptr<PieceScratch> & scratch)
+	{
+		std::lock_guard lock (m_Mutex);
+		if (m_Size > PieceScratch::Threshold && !m_IsRequested && !m_Data && !m_Claim && m_Blocks)
+			m_Scratch = scratch;
+	}
+
+	bool Piece::NeedsDiskHash () const
+	{
+		std::lock_guard lock (m_Mutex);
+		return m_Claim && !m_Blocks;
+	}
+
 	Piece::Piece (size_t size, const uint8_t * hash)
 		: m_Size (size)
 		, m_Data (nullptr)
@@ -1641,6 +1750,8 @@ namespace torrents
 		memcpy (m_Hash, other.m_Hash, SHA_DIGEST_LENGTH);
 		std::lock_guard<std::mutex> l (other.m_Mutex);
 		m_BlockEpoch = other.m_BlockEpoch;
+		m_Scratch = std::move (other.m_Scratch);
+		m_Claim = std::move (other.m_Claim);
 		m_DownloadCredit = std::move (other.m_DownloadCredit);
 		m_CacheCredit = std::move (other.m_CacheCredit);
 		m_Data = std::move (other.m_Data);
@@ -1713,7 +1824,7 @@ namespace torrents
 	bool Piece::IncludeInBitfield (BitfieldUse use) const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
-		const bool pending = m_IsSaving || m_IsVerificationPending;
+		const bool pending = m_IsSaving || m_IsVerificationPending || m_Claim;
 		if (use == BitfieldUse::Resume) return !m_Blocks && !pending;
 		return IsPieceProgressComplete (!m_Blocks, m_IsVerified, pending);
 	}
@@ -1904,8 +2015,15 @@ namespace torrents
 		{
 			shared = (*m_Blocks)[blockIndex] > BlockStatus::Requested;
 			if (!m_DownloadCredit.Reserve (m_Size)) return false;
-			if (!m_Data) NewDataBufferLocked ();
-			memcpy (m_Data.get () + offset, block, len);
+			if (m_Claim)
+			{
+				if (!m_Scratch->Queue (m_Claim, offset, { block, len })) return false;
+			}
+			else
+			{
+				if (!m_Data) NewDataBufferLocked ();
+				memcpy (m_Data.get () + offset, block, len);
+			}
 			m_IsVerified = false; // the bytes changed since any earlier hash check
 			m_LastActivityTimestamp = i2p::util::GetMonotonicSeconds ();
 			(*m_Blocks)[blockIndex] = BlockStatus::Available;
@@ -1927,17 +2045,62 @@ namespace torrents
 		return false;
 	}
 
-	bool Piece::WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch)
+	bool Piece::WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
+		bool * hashMismatch)
 	try
 	{
+		if (hashMismatch) *hashMismatch = false;
 		DownloadPieceCredit credit;
 		std::unique_ptr<uint8_t[]> bytes;
+		std::shared_ptr<PieceScratch::Claim> claim;
+		std::shared_ptr<PieceScratch> scratch;
 		{
 			std::lock_guard lock (m_Mutex);
-			if (!m_IsVerified || !m_Data || m_Blocks || !m_IsSaving || m_IsVerificationPending || epoch != m_BlockEpoch)
-				return false;
+			if (m_Blocks || !m_IsSaving || m_IsVerificationPending || epoch != m_BlockEpoch) return false;
+			if (!m_Claim && (!m_IsVerified || !m_Data)) return false;
 			credit = std::move (m_DownloadCredit);
 			bytes = std::move (m_Data);
+			claim = std::move (m_Claim);
+			scratch = m_Scratch;
+		}
+		if (claim)
+		{
+			if (claim->failed || claim->written != m_Size || !CoversPayload (fragments)) return false;
+			// Authenticate before touching any payload, then
+			// hash the bytes actually copied before publication.
+			std::array<uint8_t, REQUEST_BLOCK_SIZE> buffer;
+			for (bool copy : { false, true })
+			{
+				std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> digest (
+					EVP_MD_CTX_new (), EVP_MD_CTX_free);
+				if (!digest || EVP_DigestInit_ex (digest.get (), EVP_sha1 (), nullptr) != 1) return false;
+				for (const auto & fragment : fragments)
+					for (size_t read = 0; read < fragment.fragmentSize;)
+					{
+						const auto count = std::min (buffer.size (), fragment.fragmentSize - read);
+						if (GetBlockEpoch () != epoch || !scratch->Transfer (fragment.fragmentOffset + read,
+								std::span<uint8_t> (buffer).first (count), false)
+							|| EVP_DigestUpdate (digest.get (), buffer.data (), count) != 1)
+							return false;
+						if (copy && !fragment.file->Save (fragment.fileOffset + read, buffer.data (), count))
+							return false;
+						read += count;
+					}
+				std::array<uint8_t, SHA_DIGEST_LENGTH> hash;
+				unsigned int length = 0;
+				if (EVP_DigestFinal_ex (digest.get (), hash.data (), &length) != 1 || length != hash.size ())
+					return false;
+				if (memcmp (hash.data (), m_Hash, hash.size ()))
+				{
+					if (hashMismatch) *hashMismatch = !copy;
+					return false;
+				}
+			}
+			std::lock_guard lock (m_Mutex);
+			if (epoch != m_BlockEpoch || !m_IsSaving || m_Blocks || m_IsVerificationPending) return false;
+			m_IsVerified = true;
+			m_IsSaving = false;
+			return true;
 		}
 		// Hold only the buffer across provider calls. No copy of
 		// a potentially large piece and no lock blocking status.
@@ -2037,6 +2200,7 @@ namespace torrents
 	void Piece::DeleteDataBufferLocked ()
 	{
 		m_Data.reset ();
+		m_Claim.reset ();
 		m_DownloadCredit.Release ();
 		m_CacheCredit.Release ();
 	}
@@ -2067,6 +2231,12 @@ namespace torrents
 			{
 				if (it == BlockStatus::Missing)
 				{
+					if (m_Scratch && !m_Claim)
+					{
+						auto claim = m_Scratch->Acquire ();
+						if (!claim || !m_DownloadCredit.Reserve (m_Size)) return { };
+						m_Claim = std::move (claim);
+					}
 					if (!m_DownloadCredit.Reserve (m_Size)) return { };
 					it = BlockStatus::Requested;
 					auto offset = ind * REQUEST_BLOCK_SIZE;
@@ -2133,7 +2303,9 @@ namespace torrents
 		(*m_Blocks)[block] = BlockStatus::Missing;
 		m_IsRequested = std::any_of (
 			m_Blocks->begin (), m_Blocks->end (), [] (BlockStatus item) { return item >= BlockStatus::Requested; });
-		if (!m_IsRequested && !m_Data) m_DownloadCredit.Release ();
+		if (!m_IsRequested && !m_Data && (!m_Claim
+				|| std::find (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Available) == m_Blocks->end ()))
+			DeleteDataBufferLocked ();
 	}
 
 	uint64_t Piece::GetBlockEpoch () const
@@ -5312,10 +5484,10 @@ namespace torrents
 					if (!session || !current || current->IsRemoved () || session->FindTorrent (infoHash) != current)
 						return;
 					Piece & piece = current->GetPiece (index);
-					bool saved = false;
+					bool saved = false, mismatch = false;
 					try
 					{
-						saved = piece.WriteVerifiedPayload (current->GetPieceFileFragments (index), epoch);
+						saved = piece.WriteVerifiedPayload (current->GetPieceFileFragments (index), epoch, &mismatch);
 					}
 					catch (...)
 					{
@@ -5325,6 +5497,11 @@ namespace torrents
 					if (!saved)
 					{
 						if (!current->InvalidatePiece (index, epoch)) return;
+						if (mismatch)
+						{
+							LogPrint (eLogWarning, "Torrents: Staged piece hash mismatch");
+							return;
+						}
 						current->SetError (eTorrentErrorFilesystem);
 						LogPrint (eLogError, "Torrents: Piece storage failed; piece remains unavailable");
 						return;
@@ -5399,7 +5576,7 @@ namespace torrents
 				if (applied && piece.IsComplete () && !piece.IsSaving ())
 				{
 					piece.SetIsSaving (true);
-					if (piece.VerifyHash ())
+					if (piece.NeedsDiskHash () || piece.VerifyHash ())
 					{
 						if (auto tunnel = GetTorrentsTunnel ()) SaveVerifiedPiece (tunnel, m_Torrent, index);
 						else

@@ -105,6 +105,12 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Torrent scratch uses a single anonymous inode under the delegated
+  root. Exercise second-open rejection, the upper byte boundary, stale
+  handles and ordinary payload operations on the same worker. A scratch
+  handle never grants a path or promotion operation. Kernel support for
+  unnamed temporary files is filesystem dependent on Linux.
+
 A root CI run of test-i2pcontrol-socket must create the first socket
 pair before dropping credentials in a child. Compare its refusal with
 admission of a fresh pair after the drop. Same-UID tests alone cannot

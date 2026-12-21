@@ -305,6 +305,7 @@ namespace torrents
 			// do own live threads; their metadata state is discarded with the
 			// released tunnel.
 			m_DiskIOService.Stop ();
+			m_PieceScratch.reset ();
 			if (m_DHTStorageWorker) m_DHTStorageWorker->Stop ();
 			if (m_StorageWorker) m_StorageWorker->Stop ();
 			i2p::client::I2PService::ClearHandlers ();
@@ -435,6 +436,7 @@ namespace torrents
 			}
 		}
 		m_DiskIOService.Stop ();
+		m_PieceScratch.reset ();
 		{
 			std::lock_guard lock (m_TorrentsMutex);
 			// Failed or pending removals keep their names quarantined.
@@ -924,6 +926,28 @@ namespace torrents
 		}
 		auto payload = factory ? factory (m_Name, ToHexString (torrent->GetInfoHash ())) : nullptr;
 		const bool documentStorage = payload && payload->UsesFinalNames ();
+		// SAF grants do not authorize a separate scratch file.
+		// Unsupported backends retain bounded memory admission.
+		if (!payload && torrent->GetPieceLength () > PieceScratch::Threshold)
+		{
+			if (!m_PieceScratch)
+				m_PieceScratch = PieceScratch::Open (m_TorrentsDir, m_StorageWorker,
+					[owner, generation = m_TransferGeneration.load ()] (std::function<void ()> job)
+					{
+						auto session = owner.lock ();
+						if (!session || session->m_Stopping.load ()
+							|| session->m_TransferGeneration.load () != generation) return false;
+						boost::asio::post (session->GetDiskIOService (), [owner, generation, job = std::move (job)]
+						{
+							auto live = owner.lock ();
+							if (live && live->m_TransferGeneration.load () == generation) job ();
+						});
+						return true;
+					});
+			if (m_PieceScratch)
+				for (size_t i = 0; i < torrent->GetNumPieces (); ++i)
+					torrent->GetPiece (static_cast<int> (i)).SetScratch (m_PieceScratch);
+		}
 		if (m_StorageWorker)
 		{
 			auto relativeResume = torrent->GetFullPath ().lexically_relative (m_TorrentsDir);
@@ -4718,7 +4742,7 @@ namespace torrents
 		if (!piece.IsComplete () || piece.IsSaving ()) return;
 		piece.SetIsSaving (true);
 		auto rollback = i2p::modern::ScopeExit ([&] { torrent->InvalidatePiece (lease.index); });
-		if (!piece.VerifyHash ())
+		if (!piece.NeedsDiskHash () && !piece.VerifyHash ())
 		{
 			torrent->m_WebRetry = i2p::util::GetMonotonicSeconds () + 300;
 			return;

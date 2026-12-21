@@ -700,6 +700,43 @@ namespace torrents
 	using DownloadPieceCredit = PieceCredit<MAX_PIECE_LENGTH>;
 	using CachePieceCredit = PieceCredit<MAX_PIECE_LENGTH / 4>;
 
+	/// One anonymous, non-publishable disk slot per tunnel. The
+	/// dispatcher must enqueue on the same serialized disk queue
+	/// as final verification or report failure. Each block keeps
+	/// its queue credit until the callback is destroyed.
+	class PieceScratch final : public std::enable_shared_from_this<PieceScratch>
+	{
+	public:
+		using Dispatch = std::function<bool (std::function<void ()>)>;
+		static constexpr size_t Threshold = 8 * 1024 * 1024;
+		/// Open on the disk queue. A delegated worker is the
+		/// sole authority when present. Null means no disk slot.
+		static std::shared_ptr<PieceScratch> Open (const std::filesystem::path & root,
+			std::shared_ptr<TorrentStorageWorker> worker, Dispatch dispatch);
+		PieceScratch (const PieceScratch &) = delete;
+		PieceScratch & operator= (const PieceScratch &) = delete;
+		~PieceScratch ();
+
+	private:
+		friend class Piece;
+		struct Claim
+		{
+			// Only the disk queue reads or writes these counters.
+			size_t written = 0;
+			bool failed = false;
+		};
+		PieceScratch () = default;
+		std::shared_ptr<Claim> Acquire ();
+		bool Queue (const std::shared_ptr<Claim> & claim, size_t offset, std::span<const uint8_t> block);
+		bool Transfer (size_t offset, std::span<uint8_t> bytes, bool write);
+		std::mutex m_Mutex;
+		std::weak_ptr<Claim> m_Active;
+		std::shared_ptr<TorrentStorageWorker> m_Worker;
+		Dispatch m_Dispatch;
+		int m_Fd = -1;
+		uint32_t m_Handle = 0;
+	};
+
 	class PeerConnection;
 	/// One piece's block map, buffer and SHA-1 verification state. The
 	/// mutex serializes access by the service and disk threads; the buffer
@@ -786,11 +823,18 @@ namespace torrents
 		/// requires cancellation of sibling wire tuples.
 		bool BlockReceived (const uint8_t * block, size_t len, size_t offset,
 			std::optional<uint64_t> expectedEpoch, bool & shared);
-		/// Move the complete, verified buffer into a single disk job.
+		/// Consume a verified buffer or hash a disk claim on the
+		/// serialized disk queue. A digest mismatch before payload
+		/// mutation sets the optional borrowed hashMismatch flag.
 		/// Borrow fragments for the call. A matching successful write
 		/// clears saving. On failure the owner must invalidate only
 		/// this epoch. Earlier file fragments may have reached disk.
-		bool WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch);
+		bool WriteVerifiedPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
+			bool * hashMismatch = nullptr);
+		/// Install only on idle, large pieces before download.
+		void SetScratch (const std::shared_ptr<PieceScratch> & scratch);
+		/// Staged pieces require hashing on the disk queue.
+		bool NeedsDiskHash () const;
 		bool HasData () const;
 		// Copies a validated block under the piece lock. The caller never
 		// retains a pointer into a buffer that another thread can free.
@@ -855,6 +899,8 @@ namespace torrents
 		mutable std::mutex m_Mutex;
 		size_t m_Size;
 		uint64_t m_BlockEpoch = 0;
+		std::shared_ptr<PieceScratch> m_Scratch;
+		std::shared_ptr<PieceScratch::Claim> m_Claim;
 		DownloadPieceCredit m_DownloadCredit;
 		CachePieceCredit m_CacheCredit;
 		std::unique_ptr<uint8_t[]> m_Data;

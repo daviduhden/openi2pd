@@ -772,6 +772,7 @@ namespace torrents
 		DiskIOService m_DiskIOService;
 		bool m_UseIsolatedStorage = false;
 		std::shared_ptr<TorrentStorageWorker> m_StorageWorker;
+		std::shared_ptr<PieceScratch> m_PieceScratch;
 		std::shared_ptr<TorrentStorageWorker> m_DHTStorageWorker;
 		i2p::datagram::DatagramDestination::ReceiverRegistration m_RawDatagramReceiver;
 		struct DatagramTrackerRequest
