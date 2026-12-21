@@ -91,8 +91,8 @@ four additional fields in the second table.
 
 Both options default to off for v1. A successful save upgrades a record
 when either is on. Before downgrading, disable both and wait for a successful
-save to restore v1. Older readers reject v2. Magnet hints and nested comment
-records keep their original schemas.
+save to restore v1. Older readers reject v2. Magnet hints keep their
+original schema. The nested comment format has an independent version.
 
 When history is off, both counters must be zero. Enabling starts with future
 payload events. The upload total saturates at the unsigned maximum and
@@ -112,8 +112,26 @@ until loading finishes. Missing state uses defaults; invalid or unreadable state
 keeps the torrent paused until explicit administration. Commands issued while
 state is loading must not silently replace unread settings.
 
-The nested comment-state dictionary contains `version=1`, `enabled` as an
-integer boolean, and a `comments` list. Each entry contains `id` (positive
+The nested comment-state dictionary contains a `version` number,
+`enabled` as an integer exchange grant, and a `comments` list. Version 1
+implies the original view with both texts and ratings. Version 2 adds
+the integer `view` (0 neither, 1 texts, 2 ratings, 3 both). Readers
+accept either nested version under either outer version. Writers use
+nested version 1 for both and version 2 for a narrower view. Older
+readers reject nested version 2 and the surrounding settings. Before
+downgrading, restore both views and wait for a successful settings
+write if exposing both again is acceptable. Keep the newer reader
+when the narrower presentation is required.
+
+Presentation is local to one torrent. A ratings-only view emits only
+the count and average of visible votes. A text-only view keeps hidden
+text for moderation, masks ratings and omits textless entries. A hidden
+view retains the original records for deduplication and future review.
+Exchange remains a single opt-in for both kinds of content regardless
+of view. Turning exchange off leaves retained local data available.
+Private transfers do not expose these entries or exchange them.
+
+Each entry contains `id` (positive
 local integer), `like` (0..5), `local` and `hidden` (integer booleans), `owner`
 and `text` (validated UTF-8), and `time` (nonnegative local epoch seconds, not
 a wire age). IDs are unique within the store. Size, Unicode and aggregate text
@@ -130,8 +148,7 @@ snapshot before disk-worker draining. Visibility/moderation does not authenticat
 an author: labels remain forgeable pseudonyms. Private torrents suppress
 comment exchange even if stored settings enabled it previously.
 
-This is the initial native schema, so no earlier native-state migration exists.
-Future incompatible versions must specify a migration or explicit rejection.
+Unsupported versions reject the complete record before applying any field.
 Full crash recovery, power-loss behavior, callback races and Java/native live
 interoperability remain manual CI obligations.
 

@@ -2185,8 +2185,16 @@ namespace torrents
 				snapshot.torrents.push_back (std::move (info));
 				continue;
 			}
-			info.commentsEnabled = torrent->GetCommentStore ().IsEnabled ();
-			info.comments = torrent->GetCommentStore ().Snapshot ();
+			if (!torrent->IsPrivate ())
+			{
+				const auto & store = torrent->GetCommentStore ();
+				info.commentsEnabled = store.IsEnabled ();
+				info.commentView = store.View ();
+				auto view = store.Present ();
+				info.comments = std::move (view.rows);
+				info.ratingCount = view.votes;
+				info.averageRating = view.average;
+			}
 			std::sort (info.comments.begin (), info.comments.end (),
 				[] (const i2p::torrents::TorrentComment & left, const i2p::torrents::TorrentComment & right)
 				{
@@ -2205,8 +2213,7 @@ namespace torrents
 					++info.commentVisibleCount;
 				if (comment.local) ++info.commentLocalCount;
 			}
-			info.ratingCount = torrent->GetCommentStore ().RatingCount ();
-			info.averageRating = torrent->GetCommentStore ().AverageRating ();
+
 			if (auto state = m_AdminState.find (torrent->GetInfoHash ()); state != m_AdminState.end ())
 			{
 				info.commentPersistenceError = state->second.error;
@@ -2627,6 +2634,13 @@ namespace torrents
 					if (!enable && m_WebBlock && m_WebBlock->torrent == torrent) CancelWebBlock (false);
 					torrent->m_PolicyRevision = NextPageRevision ();
 					return { true, { }, command.torrentId };
+				}
+				else if (action.starts_with ("comment-view "))
+				{
+					const auto mask = std::string_view (action).substr (13);
+					if (torrent->IsPrivate () || mask.size () != 1 || mask.front () < '0' || mask.front () > '3'
+						|| !torrent->GetCommentStore ().SetView (static_cast<uint8_t> (mask.front () - '0')))
+						return { false, "invalid comment view", command.torrentId };
 				}
 				else if (action.starts_with ("rating "))
 				{

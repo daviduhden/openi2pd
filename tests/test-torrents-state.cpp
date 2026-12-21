@@ -198,6 +198,25 @@ int main ()
 	assert (comments[0].time == comment.time && comments[0].owner == comment.owner && comments[0].rating == 5);
 	assert (EncodeTorrentLocalState (decoded, error) == encoded);
 
+	assert (decoded.comments.View () == TorrentCommentStore::Both);
+	for (uint8_t mask = 0; mask < 3; ++mask)
+	{
+		auto narrow = decoded;
+		assert (narrow.comments.SetView (mask));
+		narrow.inOrder = true;
+		TorrentLocalState ordered;
+		const auto v2view = EncodeTorrentLocalState (narrow, error);
+		assert (DecodeTorrentLocalState (v2view, now, ordered, error));
+		assert (ordered.inOrder && ordered.comments.View () == mask && ordered.stopped);
+		narrow.inOrder = false;
+		const auto saved = EncodeTorrentLocalState (narrow, error);
+		assert (!saved.empty () && saved != encoded);
+		assert (DecodeTorrentLocalState (saved, now, decoded, error));
+		assert (decoded.comments.View () == mask && decoded.comments.IsEnabled ());
+		assert (!decoded.comments.SetView (4) && decoded.comments.View () == mask);
+		assert (decoded.comments.SetView (TorrentCommentStore::Both));
+		assert (EncodeTorrentLocalState (decoded, error) == encoded);
+	}
 	const auto revision = decoded.comments.Revision ();
 	auto rejectWithoutChanges = [&] (std::string_view invalid)
 	{
@@ -228,6 +247,13 @@ int main ()
 	rejectWithoutChanges (Envelope (commentState, CreateByteString (std::string (1, static_cast<char> (255)))));
 	rejectWithoutChanges (Envelope (commentState, CreateByteString (std::string (MAX_NUM_TORRENT_FILES + 1, '\1'))));
 	rejectWithoutChanges (Envelope ("i0e", defaults));
+	for (const auto invalid : { "i-1e", "i4e", "i01e", "1:1" })
+		rejectWithoutChanges (Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" },
+			{ "version", "i2e" }, { "view", invalid } }), defaults));
+	rejectWithoutChanges (Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" },
+		{ "version", "i2e" } }), defaults));
+	rejectWithoutChanges (Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i0e" },
+		{ "version", "i1e" }, { "view", "i2e" } }), defaults));
 	rejectWithoutChanges (
 		Envelope (CreateDictionary ({ { "comments", "le" }, { "enabled", "i2e" }, { "version", "i1e" } }), defaults));
 	rejectWithoutChanges (

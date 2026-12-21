@@ -135,6 +135,25 @@ public:
 	}
 	uint64_t Revision () const { return m_Revision; }
 	bool IsEnabled () const { return m_Enabled; }
+	static constexpr uint8_t Text = 1, Ratings = 2, Both = Text | Ratings;
+	struct Presentation
+	{
+		std::vector<TorrentComment> rows;
+		size_t votes = 0;
+		double average = 0;
+	};
+	/// Service thread only. Local presentation does not change
+	/// the exchange grant or the revision observed by peers.
+	bool SetView (uint8_t mask)
+	{
+		if (mask > Both) return false;
+		m_View = mask;
+		return true;
+	}
+	uint8_t View () const { return m_View; }
+	/// Copy only the rows allowed for local administration.
+	/// Ratings alone return aggregates without names or IDs.
+	Presentation Present () const;
 	bool Add (TorrentComment comment);
 	/// Service thread only. Revise a visible local entry. Zero
 	/// withdraws its vote. Disabled and foreign entries fail closed.
@@ -164,10 +183,12 @@ private:
 	uint64_t m_Revision = 0;
 	uint64_t m_NextId = 1;
 	bool m_Enabled = false;
+	uint8_t m_View = Both;
 	size_t m_TextUnits = 0; // visible text only
 	std::vector<TorrentComment> m_Comments;
 };
-// Version 1 local state; distinct from the peer-wire age-based format.
+// Local state v1 means both views, v2 records a narrower view.
+// See docs/torrent/local-state.md for downgrade behavior.
 // Decode replaces the store only after full bounded validation: a
 // structural error, an unknown version or a duplicate local id rejects
 // the whole state, while a comment timestamp in the future (backwards

@@ -652,6 +652,43 @@ struct TorrentAdmissionTestAccess
 		setting.policyRevision = detail ().policyRevision;
 		setting.argument = "rating 1 6";
 		assert (!tunnel.ExecuteControlCommandOnService (setting).success);
+		for (const auto invalid : { "comment-view ", "comment-view 4", "comment-view 00", "comment-view -1" })
+		{
+			setting.argument = invalid;
+			assert (!tunnel.ExecuteControlCommandOnService (setting).success);
+		}
+		auto & store = torrent->GetCommentStore ();
+		assert (store.Add ({ "peer", "other", 5, 1 }));
+		assert (store.HideId (2));
+		const auto exchange = store.Revision ();
+		for (unsigned mask = 0; mask <= 3; ++mask)
+		{
+			setting.argument = "comment-view " + std::to_string (mask);
+			setting.policyRevision = detail ().policyRevision;
+			assert (tunnel.ExecuteControlCommandOnService (setting).success);
+			assert (tunnel.ExecuteControlCommandOnService (setting).stalePage);
+			const auto snapshot = detail ();
+			assert (snapshot.commentView == mask && snapshot.commentsEnabled);
+			assert (snapshot.ratingCount == ((mask & 2) ? 1u : 0u));
+			assert (snapshot.averageRating == ((mask & 2) ? 3 : 0));
+			if (mask & 1)
+			{
+				assert (snapshot.comments.size () == 2 && snapshot.commentHiddenCount == 1);
+				for (const auto & row : snapshot.comments)
+					assert (row.rating == ((mask & 2) ? (row.local ? 3 : 5) : 0));
+			}
+			else
+				assert (snapshot.comments.empty () && !snapshot.commentCount && !snapshot.commentLocalCount
+					&& !snapshot.commentHiddenCount && !snapshot.commentVisibleCount);
+			assert (store.Revision () == exchange && store.IsEnabled ());
+			assert (store.Visible ().size () == 1 && store.Visible ().front ().rating == 3);
+		}
+		assert (tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::CommentsEnable, 1, false, "OFF" }).success);
+		setting.argument = "comment-view 2";
+		setting.policyRevision = detail ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (setting).success);
+		assert (!detail ().commentsEnabled && detail ().averageRating == 3 && detail ().comments.empty ());
+		assert (store.Visible ().empty () && store.Snapshot ().size () == 2);
 		first = tunnel.BuildControlSnapshot ({ PageSection::Files, 1, 0, 16 });
 		assert (first && first->page.total == 1001);
 		const ControlPage tail { PageSection::Files, 1, 992, 16, first->page.revision };
@@ -845,6 +882,17 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_Torrents.emplace (hidden->GetInfoHash (), hidden);
 		tunnel.m_TorrentsByID.emplace (2, hidden);
 		tunnel.m_AdminState[hidden->GetInfoHash ()].loaded = true;
+		// Even a retained local record cannot expose a private row.
+		hidden->GetCommentStore ().SetEnabled (true);
+		assert (hidden->GetCommentStore ().Add ({ "hidden", "text", 4, 1 }));
+		hidden->GetCommentStore ().SetEnabled (false);
+		const auto restricted = tunnel.BuildControlSnapshot ({ PageSection::Detail, 2 });
+		assert (restricted && restricted->torrents.size () == 1);
+		const auto & row = restricted->torrents.front ();
+		assert (!row.commentsEnabled && !row.commentView && !row.ratingCount && row.comments.empty ());
+		TorrentCommand view { TorrentCommandKind::SetPolicy, 2, false, "comment-view 3" };
+		view.policyRevision = row.policyRevision;
+		assert (view.policyRevision && !tunnel.ExecuteControlCommandOnService (view).success);
 		edit.torrentId = 2;
 		assert (!tunnel.EditTracker (edit).success && !tunnel.m_TrackerEdit);
 		tunnel.ReleaseTorrentTrackers (hash);

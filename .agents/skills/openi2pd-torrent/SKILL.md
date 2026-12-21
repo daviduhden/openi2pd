@@ -130,6 +130,13 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Use TorrentCommentStore::Present for local control rows. Snapshot
+  retains private moderation state for storage, and Visible serves
+  enabled exchanges. Test all four presentation masks without
+  changing peer-facing revision or exchange consent. See
+  docs/torrent/local-state.md for nested v2 downgrade and test
+  compatibility under both outer settings versions.
+
 - Keep bare import on the same BTIH decoder as magnet xt values.
   Bare input has no percent decoding, trimming or URL operands.
   Test a nonzero Base32 vector against its hex form and re-add a

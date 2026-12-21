@@ -519,6 +519,29 @@ namespace
 	}
 }
 
+TorrentCommentStore::Presentation TorrentCommentStore::Present () const
+{
+	Presentation view;
+	if (m_View & Text)
+		for (const auto & comment : m_Comments)
+		{
+			if (!(m_View & Ratings) && comment.text.empty ()) continue;
+			view.rows.push_back (comment);
+			if (!(m_View & Ratings)) view.rows.back ().rating = 0;
+		}
+	if (m_View & Ratings)
+	{
+		size_t sum = 0;
+		ForEachRating (m_Comments, [&] (uint8_t rating)
+			{
+				sum += rating;
+				++view.votes;
+			});
+		if (view.votes) view.average = static_cast<double> (sum) / view.votes;
+	}
+	return view;
+}
+
 size_t TorrentCommentStore::RatingCount () const
 {
 	size_t count = 0;
@@ -550,6 +573,9 @@ std::string EncodeTorrentCommentState (const TorrentCommentStore & store)
 			{ "local", CreateInteger (comment.local) }, { "owner", CreateByteString (comment.owner) },
 			{ "text", CreateByteString (comment.text) }, { "time", CreateInteger (comment.time) } }));
 	}
+	if (store.View () != TorrentCommentStore::Both)
+		return CreateDictionary ({ { "comments", CreateList (entries) }, { "enabled", CreateInteger (store.IsEnabled ()) },
+			{ "version", CreateInteger (2) }, { "view", CreateInteger (store.View ()) } });
 	return CreateDictionary ({ { "comments", CreateList (entries) }, { "enabled", CreateInteger (store.IsEnabled ()) },
 		{ "version", CreateInteger (1) } });
 }
@@ -558,8 +584,11 @@ bool DecodeTorrentCommentState (std::string_view encoded, uint64_t now, TorrentC
 {
 	if (encoded.size () > 128 * 1024) return false;
 	auto [fields, size] = ExtractDictionary (encoded);
-	int64_t version = 0, enabled = -1;
-	if (!size || size != encoded.size () || !Integer (fields, "version", version) || version != 1
+	int64_t version = 0, enabled = -1, view = TorrentCommentStore::Both;
+	if (!size || size != encoded.size () || !Integer (fields, "version", version)
+		|| !((version == 1 && fields.size () == 3)
+			|| (version == 2 && fields.size () == 4 && Integer (fields, "view", view)
+				&& view >= 0 && view <= TorrentCommentStore::Both))
 		|| !Integer (fields, "enabled", enabled) || (enabled != 0 && enabled != 1) || !fields.count ("comments"))
 		return false;
 	std::vector<TorrentComment> comments;
@@ -612,7 +641,8 @@ bool DecodeTorrentCommentState (std::string_view encoded, uint64_t now, TorrentC
 			comments.push_back (std::move (comment));
 			return len;
 		});
-	return valid && consumed == list.size () && consumed && store.Restore (enabled, comments);
+	return valid && consumed == list.size () && consumed && store.Restore (enabled, comments)
+		&& store.SetView (static_cast<uint8_t> (view));
 }
 
 std::vector<TorrentComment> TorrentCommentStore::Visible () const

@@ -268,8 +268,9 @@ namespace torrents
 		std::optional<uint64_t> etaSeconds;
 		bool privateTorrent = false;
 		bool commentsEnabled = false;
+		uint8_t commentView = 0;
 		size_t commentCount = 0;
-		// Retained comment classification, counted over the whole snapshot
+		// Presented comment classification over the whole filtered
 		// vector (not only the page a client renders). An entry is hidden or
 		// visible, and independently local or peer-supplied.
 		size_t commentVisibleCount = 0;
