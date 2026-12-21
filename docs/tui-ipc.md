@@ -1036,3 +1036,17 @@ the current signer, before any asynchronous reread. Only a running
 service with a registered simple private leaf can request one.
 The reader coalesces requests with a 15-second floor and checks
 periodically every five minutes. Restart for other key paths.
+
+### Queue and path evidence
+
+The status detail view scrolls over the actual row count. The two
+latency rows report dispatch and RouterInfo persistence respectively.
+Each side (waiting and execution) has a sample count and upper bounds
+for p50 and p95 in milliseconds. Zero samples means unknown. A bound of
+60001 means over one minute. Current and five prior monotonic minutes
+are retained. These are local operations, not round trips.
+
+The SSU2 close row counts retained closures, replies, confirmations,
+refusals and expirations. These totals exclude peer identifiers.
+The optional connectivity row explains IPv4 and IPv6 independently.
+Missing evidence cannot establish a firewall or an accessible route.

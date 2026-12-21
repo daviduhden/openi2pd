@@ -111,7 +111,12 @@ final class RouterStatusParser {
 
         List<String> metrics = new ArrayList<>(RouterSnapshot.METRIC_ROWS);
         for (int i = 0; i < RouterSnapshot.METRIC_ROWS; ++i) {
-            String row = values.get(i < 4 ? "queue." + i : "metric." + (i - 4));
+            String row = values.get(switch (i) {
+                case 15, 16 -> "latency." + (i - 15);
+                case 17 -> "ssu2.closed";
+                case 18 -> "connectivity";
+                default -> i < 4 ? "queue." + i : "metric." + (i - 4);
+            });
             metrics.add(row != null && row.length() <= 168 && row.matches("[0-9/]+") ? row : "-");
         }
         return new RouterSnapshot(safeState, started, online, status, statusCode, routerError,

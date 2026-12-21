@@ -5415,7 +5415,7 @@ void App::DrawStatus (int top, int height, int width)
 	// The Status page has more rows than a 24-line terminal. Scroll over
 	// the fixed rows; the bandwidth history is only drawn on the first
 	// page so a scrolled view never hides a status field behind it.
-	const int scroll = std::clamp (m_Scroll, 0, 25);
+
 	if (m_ShowQueues && m_Prompt != PromptKind::Dashboard)
 	{
 		constexpr std::array titles {
@@ -5437,10 +5437,11 @@ void App::DrawStatus (int top, int height, int width)
 		constexpr std::array indices { 1, 1, 1, 1, 2, 3, 4, 5, 5, 6, 7, 8, 9, 10, 11 };
 		static_assert (indices.size () == names.size ());
 		const auto stalled = ToU64 (Field ("queue.stalled"));
-		int line = 0;
+		std::vector<std::string> lines;
+		lines.reserve (48);
 		auto put = [&] (const std::string & text)
 		{
-			if (line++ >= std::min (scroll, 26) && row < top + height) PutLine (row++, text, width);
+			lines.push_back (text);
 		};
 		if (ToU64 (Field ("memory.pressure")))
 			put (std::string (i2p::i18n::tr ("Memory pressure")) + " " + Field ("memory.pressure") + "/3");
@@ -5453,6 +5454,27 @@ void App::DrawStatus (int top, int height, int width)
 				if (unresponsive & (uint64_t { 1 } << i)) warning += " " + std::string (services[i]);
 			put (warning);
 		}
+		constexpr std::array reasons {
+			"Path · No recent evidence",
+			"Path · Family disabled",
+			"Path · Offline",
+			"Path · Restricted path",
+			"Path · SSU2 not bound",
+			"Path · Testing",
+			"Path · Reachable",
+			"Path · Firewalled",
+			"Path · Firewalled after mapping failure",
+			"Path · Firewalled despite mapping",
+			"Path · Clock skew",
+		};
+		const auto causes = Split (Field ("connectivity"), '/');
+		if (causes.size () == 2)
+			for (size_t i = 0; i < causes.size (); ++i)
+			{
+				const auto code = ToU64 (std::string (causes[i]));
+				put (std::string (i ? " IPv6 " : " IPv4 ") +
+					std::string (i2p::i18n::tr (reasons[code < reasons.size () ? code : 0])));
+			}
 		put (" SSU2 IPC " + Field ("network.udp"));
 		const auto net = Split (Field ("reachability"), '/');
 		if (net.size () == 13)
@@ -5485,8 +5507,15 @@ void App::DrawStatus (int top, int height, int width)
 			if (i < 4 && (stalled & (uint64_t { 1 } << i))) text += " " + std::string (i2p::i18n::tr (titles[0]));
 			put (text);
 		}
+		put (std::string (i2p::i18n::tr ("Dispatch · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.0"));
+		put (std::string (i2p::i18n::tr ("RouterInfo save · wait and run (count / p50 / p95 ms)")) + " " + Field ("latency.1"));
+		put (std::string (i2p::i18n::tr ("Late closes · kept / replies / confirmed / refused / expired")) + " " + Field ("ssu2.closed"));
+		m_Scroll = std::clamp (m_Scroll, 0, std::max (0, static_cast<int> (lines.size ()) - std::max (1, top + height - row)));
+		for (size_t i = static_cast<size_t> (m_Scroll); i < lines.size () && row < top + height; ++i)
+			PutLine (row++, lines[i], width);
 		return;
 	}
+	const int scroll = std::clamp (m_Scroll, 0, 25);
 	// Critical conditions never depend on the optional group list.
 	const auto & signer = Field ("router.signer");
 	std::string alarm;
@@ -8214,7 +8243,7 @@ void App::HandleKey (int key)
 			if (m_Scroll > 0) --m_Scroll;
 		}
 		else
-			++m_Scroll;
+			m_Scroll = std::min (m_Scroll, INT_MAX - 1) + 1;
 		m_Dirty = true;
 		return;
 	case terminal::KEY_DOWN:
@@ -8222,7 +8251,7 @@ void App::HandleKey (int key)
 			++m_HelpScroll;
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
 			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
-			++m_Scroll;
+			m_Scroll = std::min (m_Scroll, INT_MAX - 1) + 1;
 		else if (m_Scroll > 0)
 			--m_Scroll;
 		m_Dirty = true;
@@ -8234,7 +8263,7 @@ void App::HandleKey (int key)
 			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
 			m_Scroll = std::max (0, m_Scroll - 10);
 		else
-			m_Scroll += 10;
+			m_Scroll = std::min (m_Scroll, INT_MAX - 10) + 10;
 		m_Dirty = true;
 		return;
 	case terminal::KEY_NPAGE:
@@ -8242,7 +8271,7 @@ void App::HandleKey (int key)
 			m_HelpScroll += 10;
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
 			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
-			m_Scroll += 10;
+			m_Scroll = std::min (m_Scroll, INT_MAX - 10) + 10;
 		else if (m_Scroll > 10)
 			m_Scroll -= 10;
 		else

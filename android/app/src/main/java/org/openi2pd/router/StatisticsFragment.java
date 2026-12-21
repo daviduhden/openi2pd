@@ -192,11 +192,31 @@ public class StatisticsFragment extends Fragment {
         StringBuilder rows = new StringBuilder();
         if (hasData && snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS) {
             String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb",
-                    "SAM", "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel"};
+                    "SAM", "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel",
+                    "NTCP2/SSU2", "RouterInfo", "SSU2"};
             int[] labels = {R.string.router_metric_1, 0, 0, 0, R.string.router_metric_2,
                     R.string.router_metric_3, R.string.router_metric_4, R.string.router_metric_5,
                     0, R.string.router_metric_6, R.string.router_metric_7, R.string.router_metric_8,
-                    R.string.router_metric_9, R.string.router_metric_10, R.string.router_metric_11};
+                    R.string.router_metric_9, R.string.router_metric_10, R.string.router_metric_11,
+                    R.string.router_metric_12, R.string.router_metric_13, R.string.router_metric_14};
+            int[] reasons = {R.string.router_path_0,
+                    R.string.router_path_1,
+                    R.string.router_path_2,
+                    R.string.router_path_3,
+                    R.string.router_path_4,
+                    R.string.router_path_5,
+                    R.string.router_path_6,
+                    R.string.router_path_7,
+                    R.string.router_path_8,
+                    R.string.router_path_9,
+                    R.string.router_path_10};
+            String[] path = snapshot.metrics().get(18).split("/", -1);
+            if (path.length == 2) {
+                for (int i = 0; i < path.length; ++i) {
+                    int code = path[i].matches("[0-9]|10") ? Integer.parseInt(path[i]) : 0;
+                    rows.append(i == 0 ? "IPv4 " : "IPv6 ").append(getString(reasons[code])).append('\n');
+                }
+            }
             for (int i = 0; i < names.length; ++i) {
                 if (labels[i] != 0) rows.append(getString(labels[i])).append('\n');
                 rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');

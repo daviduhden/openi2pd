@@ -38,6 +38,11 @@ public class RouterStatusParserTest {
         assertEquals(counts, decoded.metrics().get(10));
         assertEquals(-1L, decoded.rates(0, 0)[0]);
         assertEquals("-", parse("").metrics().get(10));
+        var extra = parse("latency.0=1/2/3/4/5/6\nlatency.1=0/0/0/1/5/8\nssu2.closed=1/2/3/4/5\nconnectivity=10/1");
+        assertEquals("1/2/3/4/5/6", extra.metrics().get(15));
+        assertEquals("0/0/0/1/5/8", extra.metrics().get(16));
+        assertEquals("1/2/3/4/5", extra.metrics().get(17));
+        assertEquals("10/1", extra.metrics().get(18));
     }
 
     @Test

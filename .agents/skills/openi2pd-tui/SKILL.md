@@ -472,3 +472,7 @@ labels when extending an existing operational metric row.
 Keep the offline warning at the end of a ticketed service row.
 The manual check observes the current signer and schedules a reread.
 Never present admission as a successful renewal.
+
+Clamp the operational status page to the number of rows actually
+rendered, including optional diagnostics. Check End followed by Down
+and Page Down. A sentinel at INT_MAX cannot be incremented directly.
