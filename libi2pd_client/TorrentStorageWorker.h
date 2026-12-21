@@ -65,6 +65,9 @@ public:
 	/// Read bounded metadata into @a bytes, publishing it only on complete
 	/// success.
 	bool ReadMetadata (const std::filesystem::path & relative, std::vector<uint8_t> & bytes, std::string & error);
+	/// Serialized visit to the fixed inbox. Empty success means
+	/// no candidate. Pass false to close the worker cursor.
+	bool ReadInbox (bool visit, std::vector<uint8_t> & bytes, std::string & error);
 	/// Replace metadata in a bounded chunked transaction; failure does not
 	/// prove that a commit sent to the worker was rolled back.
 	bool ReplaceMetadata (const std::filesystem::path & relative, std::span<const uint8_t> bytes, std::string & error);
@@ -72,6 +75,9 @@ public:
 	void Stop ();
 
 private:
+	enum class Scan { None, Visit, Close };
+	bool ReadRegistered (const std::filesystem::path & relative, std::vector<uint8_t> & bytes,
+		std::string & error, Scan scan);
 	struct Impl;
 	std::unique_ptr<Impl> m_Impl;
 };

@@ -20,6 +20,7 @@
 #include <fcntl.h>
 #include <cerrno>
 #include <sys/syscall.h>
+#include <sys/stat.h>
 #include <sys/socket.h>
 #include <sys/wait.h>
 #include <unistd.h>
@@ -77,6 +78,22 @@ int main (int argc, char ** argv)
 				 std::string ("arbitrary.magnet") })
 			assert (!worker.ReplaceMetadata (invalid, record, error));
 		assert (worker.RemoveMetadata (name, error));
+		const auto inbox = root / ".openi2pd-state" / "inbox";
+		assert (::mkdir (inbox.c_str (), 0700) == 0);
+		const auto file = inbox / "one.torrent";
+		assert (i2p::torrents::WriteFileNoFollow (file, record.data (), record.size ()));
+		assert (worker.ReadInbox (true, restored, error));
+		assert (restored == std::vector<uint8_t> (record.begin (), record.end ()));
+		assert (worker.ReadInbox (false, restored, error) && restored.empty ());
+		const auto relative = file.lexically_relative (root);
+		assert (!worker.Register (relative, record.size (), error, true));
+		assert (!worker.Remove (relative, record.size (), error));
+		assert (!worker.Promote (relative, "copy", record.size (), error));
+		std::filesystem::create_hard_link (file, inbox / "two.torrent");
+		std::filesystem::create_symlink (file, inbox / "link.torrent");
+		assert (worker.ReadInbox (true, restored, error) && restored.empty ());
+		std::filesystem::rename (inbox, root / "withdrawn");
+		assert (!worker.ReadInbox (true, restored, error));
 	}
 	auto handle = worker.Register ("nested/piece.bin", 8, error, true);
 	assert (handle);

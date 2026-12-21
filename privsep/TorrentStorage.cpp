@@ -26,6 +26,7 @@
  * reply.
  */
 #include "TorrentStorage.h"
+#include "TorrentStorageInbox.h"
 #include "Channel.h"
 #include "Credentials.h"
 #include "LinuxSandbox.h"
@@ -116,9 +117,13 @@ namespace
 		return S_ISREG (status.st_mode) && status.st_uid == ::geteuid () && status.st_size >= 0
 			&& static_cast<uint64_t> (status.st_size) == length;
 	}
+	bool ReservedState (std::string_view path)
+	{
+		return path == ".openi2pd-state" || path.starts_with (".openi2pd-state/");
+	}
 	bool PromotePayload (int root, std::string_view source, std::string_view target, uint64_t length)
 	{
-		if (source == target) return false;
+		if (source == target || ReservedState (source) || ReservedState (target)) return false;
 		std::string from, to;
 		Fd sourceParent { OpenParent (root, source, from) };
 		int sourceError = errno;
@@ -155,6 +160,7 @@ namespace
 	}
 	bool RemovePayload (int root, std::string_view path, uint64_t length, bool directory)
 	{
+		if (ReservedState (path)) return false;
 		std::string leaf;
 		Fd parent { OpenParent (root, path, leaf) };
 		if (parent.fd < 0) return errno == ENOENT;
@@ -293,7 +299,7 @@ namespace
 	}
 	int OpenPayload (int root, std::string_view path, uint64_t length, bool create)
 	{
-		if (!SafeStoragePath (path)) return -1;
+		if (!SafeStoragePath (path) || ReservedState (path)) return -1;
 		Fd parent { ::dup (root) };
 		if (parent.fd < 0) return -1;
 		size_t start = 0;
@@ -476,6 +482,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 	if (!channel.Send ({ MessageType::TorrentStorageReply, config.message.requestId, std::string (1, '\0') }, 5000))
 		return 1;
 	PendingMetadata metadata;
+	TorrentInboxCursor inbox;
 	std::set<std::string, std::less<>> authorizedDHT;
 	std::map<uint32_t, File> files;
 	uint32_t next = 0;
@@ -604,6 +611,32 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 			{
 				authorizedDHT.emplace (*path);
 				success = true;
+			}
+		}
+		else if (operation && *operation == static_cast<uint8_t> (StorageOperation::InboxNext))
+		{
+			const auto visit = reader.ReadU8 ();
+			if (visit && *visit <= 1 && reader.Done ()
+				&& (!*visit || (files.size () < TorrentStorageHandles && next != std::numeric_limits<uint32_t>::max ())))
+			{
+				uint64_t length = 0;
+				if (!*visit) inbox.Reset ();
+				Fd opened { *visit ? inbox.Next (root.fd, length) : -1 };
+				if (opened.fd >= -1)
+				{
+					uint32_t id = 0;
+					if (opened.fd >= 0)
+					{
+						id = ++next;
+						files.emplace (id, File { opened.fd, length, false });
+						opened.fd = -1;
+					}
+					PayloadWriter writer;
+					writer.WriteU32 (id);
+					writer.WriteU64BE (length);
+					result = writer.Data ();
+					success = true;
+				}
 			}
 		}
 		else if (operation && *operation == static_cast<uint8_t> (StorageOperation::MetadataOpen))

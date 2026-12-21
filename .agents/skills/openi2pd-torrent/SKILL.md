@@ -643,6 +643,10 @@ A typed null completion and an allocation exception are separate paths.
 - Open: BEP 5 announce `port`/`implied_port` (Java reference check), BEP 12
   tiers, differential Java/native fixtures, live churn and peer bans.
 
+- InboxNext has no path operand. Validate both owned directories against
+  the retained cursor each visit. A candidate is read through the ordinary
+  bounded registration transaction. Keep the payload write, promotion and
+  removal interfaces out of the state subtree, including catalog and inbox.
 - Supplemental trackers are a fixed 16 KiB storage leaf. Reserve each
   slot before disk submission and publish only a successful result on
   the session thread. Each new trackerless swarm takes distinct references

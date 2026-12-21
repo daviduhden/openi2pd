@@ -116,7 +116,9 @@ enum class StorageOperation : uint8_t
 	 * configuration, never from a peer-supplied filename, and is capped
 	 * per worker.
 	 */
-	AuthorizeDHTMetadata
+	AuthorizeDHTMetadata,
+	// One byte: visit (1) or close (0) the fixed inbox cursor.
+	InboxNext
 };
 /*
  * Check root-relative path syntax without accessing the filesystem.

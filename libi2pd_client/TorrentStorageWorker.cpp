@@ -507,6 +507,16 @@ bool TorrentStorageWorker::AuthorizeDHTMetadata (const std::filesystem::path & r
 bool TorrentStorageWorker::ReadMetadata (
 	const std::filesystem::path & relative, std::vector<uint8_t> & bytes, std::string & error)
 {
+	return ReadRegistered (relative, bytes, error, Scan::None);
+}
+bool TorrentStorageWorker::ReadInbox (bool visit, std::vector<uint8_t> & bytes, std::string & error)
+{
+	return ReadRegistered ({ }, bytes, error, visit ? Scan::Visit : Scan::Close);
+}
+bool TorrentStorageWorker::ReadRegistered (
+	const std::filesystem::path & relative, std::vector<uint8_t> & bytes, std::string & error, Scan scan)
+{
+	(void)scan; // Also built on platforms without delegated storage.
 	std::lock_guard lock (m_Impl->mutex);
 	error.clear ();
 	bytes.clear ();
@@ -517,14 +527,16 @@ bool TorrentStorageWorker::ReadMetadata (
 	const Impl::ExceptionRetirement retireOnException { *m_Impl };
 	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (30);
 	const auto path = relative.generic_string ();
-	if (!m_Impl->ready || !SafeStoragePath (path))
+	if (!m_Impl->ready || (scan == Scan::None && !SafeStoragePath (path)))
 	{
 		error = "invalid metadata read";
 		return false;
 	}
 	PayloadWriter request;
-	request.WriteU8 (static_cast<uint8_t> (StorageOperation::MetadataOpen));
-	if (!request.WritePath (path))
+	request.WriteU8 (static_cast<uint8_t> (scan == Scan::None
+		? StorageOperation::MetadataOpen : StorageOperation::InboxNext));
+	if (scan != Scan::None) request.WriteU8 (scan == Scan::Visit ? 1 : 0);
+	else if (!request.WritePath (path))
 	{
 		error = "storage path exceeds the IPC bound";
 		return false;
@@ -535,7 +547,8 @@ bool TorrentStorageWorker::ReadMetadata (
 	PayloadReader reader (reply);
 	const auto handle = reader.ReadU32 ();
 	const auto size = reader.ReadU64BE ();
-	if (!handle || !*handle || !size || *size > 8 * 1024 * 1024 || !reader.Done ())
+	if (scan != Scan::None && handle && !*handle && size && !*size && reader.Done ()) return true;
+	if (scan == Scan::Close || !handle || !*handle || !size || *size > 8 * 1024 * 1024 || !reader.Done ())
 	{
 		m_Impl->ready = false;
 		m_Impl->process.Stop (100);
