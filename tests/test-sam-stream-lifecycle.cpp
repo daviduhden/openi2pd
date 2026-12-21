@@ -19,7 +19,9 @@
 #include <iostream>
 #include <memory>
 #include <string>
+#include <string_view>
 #include <thread>
+#include <utility>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -78,6 +80,79 @@ struct TestSession : SAMSession
 	std::shared_ptr<ClientDestination> GetLocalDestination () override { return nullptr; }
 	void StopLocalDestination () override { }
 };
+
+struct SamTestClient
+{
+	boost::asio::ip::tcp::socket socket;
+	std::string pending;
+
+	SamTestClient (boost::asio::io_context & io, boost::asio::ip::tcp::endpoint endpoint)
+		: socket (io)
+	{
+		socket.connect (endpoint);
+		socket.non_blocking (true);
+	}
+
+	void Write (std::string_view data)
+	{
+		socket.non_blocking (false);
+		boost::asio::write (socket, boost::asio::buffer (data.data (), data.size ()));
+		socket.non_blocking (true);
+	}
+
+	std::string ReadLine ()
+	{
+		auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+		for (;;)
+		{
+			const auto newline = pending.find ('\n');
+			if (newline != std::string::npos)
+			{
+				std::string line = pending.substr (0, newline + 1);
+				pending.erase (0, newline + 1);
+				return line;
+			}
+			assert (std::chrono::steady_clock::now () < deadline);
+			std::array<char, 512> bytes {};
+			boost::system::error_code ec;
+			const auto size = socket.read_some (boost::asio::buffer (bytes), ec);
+			if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
+			{
+				std::this_thread::sleep_for (std::chrono::milliseconds (5));
+				continue;
+			}
+			if (ec == boost::asio::error::eof || ec == boost::asio::error::connection_reset) break;
+			assert (!ec);
+			pending.append (bytes.data (), size);
+			assert (pending.size () < 8192);
+		}
+		const auto newline = pending.find ('\n');
+		assert (newline != std::string::npos);
+		std::string line = pending.substr (0, newline + 1);
+		pending.erase (0, newline + 1);
+		return line;
+	}
+
+	void Handshake ()
+	{
+		Write ("HELLO VERSION\n");
+		assert (ReadLine ().starts_with ("HELLO REPLY RESULT=OK"));
+	}
+};
+
+template <typename F>
+void RunOnSAMService (SAMBridge & bridge, F && fn)
+{
+	auto done = std::make_shared<std::promise<void>> ();
+	auto future = done->get_future ();
+	boost::asio::post (bridge.GetService (),
+		[done, fn = std::forward<F> (fn)] () mutable
+		{
+			fn ();
+			done->set_value ();
+		});
+	assert (future.wait_for (std::chrono::seconds (5)) == std::future_status::ready);
+}
 
 std::string Verifier (const std::string & prefix, const std::string & token)
 {
@@ -420,6 +495,262 @@ void TestSAMAuth ()
 	assert (!policy->Verify ("one", token));
 }
 
+void TestSAMUnknownCommands ()
+{
+	using namespace boost::asio;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	const auto endpoint = bridge.GetEndpoint ();
+	bridge.Start ();
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("bogus op DESTINATION=privatekeymaterial PASSWORD=hunter2\nPING\n");
+		const auto first = client.ReadLine ();
+		assert (first
+			== "BOGUS STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+		assert (first.find ("privatekeymaterial") == std::string::npos);
+		assert (first.find ("PASSWORD") == std::string::npos);
+		assert (first.find ("hunter2") == std::string::npos);
+		assert (client.ReadLine () == "PONG\n");
+	}
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("SESSION\nSESSION   \nPING\n");
+		assert (client.ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+			   "for help\"\n");
+		assert (client.ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+			   "for help\"\n");
+		assert (client.ReadLine () == "PONG\n");
+	}
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		std::string line = "evil";
+		line.push_back ('\x1b');
+		line += "word op SECRET=value\nPING\n";
+		client.Write (line);
+		const auto first = client.ReadLine ();
+		assert (first == "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+		assert (first.find ('\x1b') == std::string::npos);
+		assert (first.find ("SECRET") == std::string::npos);
+		assert (client.ReadLine () == "PONG\n");
+	}
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write (std::string (200, 'A') + " op SECRET=value\nPING\n");
+		const auto first = client.ReadLine ();
+		assert (first == "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+		assert (first.size () < 128);
+		assert (first.find ("AAAA") == std::string::npos);
+		assert (first.find ("SECRET") == std::string::npos);
+		assert (client.ReadLine () == "PONG\n");
+	}
+	bridge.Stop ();
+}
+
+void TestSAMStreamDirection ()
+{
+	using namespace boost::asio;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	const auto endpoint = bridge.GetEndpoint ();
+	bridge.Start ();
+
+	// Invalid DIRECTION is rejected before any destination is created.
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("SESSION CREATE STYLE=STREAM ID=bad-dir DESTINATION=TRANSIENT DIRECTION=SIDEWAYS\n");
+		const auto reply = client.ReadLine ();
+		assert (reply == "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Unknown DIRECTION parameter\"\n");
+		assert (reply.find ("SIDEWAYS") == std::string::npos);
+	}
+
+	auto makeKeys = []
+	{
+		return i2p::data::PrivateKeys::CreateRandomKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+			i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	};
+	auto createSession = [&] (const std::string & id, const std::string & destination, SAMStreamDirection direction)
+	{
+		std::shared_ptr<SAMSession> session;
+		RunOnSAMService (bridge,
+			[&bridge, &session, &id, &destination, direction] ()
+			{
+				i2p::util::Mapping params;
+				auto created = bridge.CreateSession (
+					id, SAMSessionType::eSAMSessionTypeStream, destination, params, 0, direction);
+				assert (created);
+				session = *created;
+			});
+		return session;
+	};
+	auto closeSession = [&] (const std::string & id, std::shared_ptr<SAMSession> session)
+	{
+		RunOnSAMService (bridge,
+			[&bridge, &id, session] ()
+			{
+				bridge.CloseSession (id);
+				auto dest = session ? session->GetLocalDestination () : nullptr;
+				if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+			});
+	};
+
+	// CREATE: connect is allowed, accept/forward are refused, and the
+	// destination is created with publishing disabled.
+	{
+		const auto keys = makeKeys ();
+		auto session = createSession ("create-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionCreate);
+		assert (session);
+		assert (session->Direction == SAMStreamDirection::eSAMStreamDirectionCreate);
+		const auto dest = session->GetLocalDestination ();
+		assert (dest && !dest->IsPublic ());
+		assert (!dest->IsAcceptingStreams ());
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM CONNECT ID=create-session DESTINATION=not-a-destination\n");
+			assert (client.ReadLine () == "STREAM STATUS RESULT=INVALID_KEY\n");
+		}
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM ACCEPT ID=create-session\n");
+			assert (client.ReadLine ()
+				== "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"Specified session is not receiving\"\n");
+		}
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM FORWARD ID=create-session PORT=1234\n");
+			assert (client.ReadLine ()
+				== "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"Specified session is not receiving\"\n");
+		}
+		closeSession ("create-session", session);
+	}
+
+	// RECEIVE: connect is refused with INVALID_DIRECTION, accept is
+	// allowed, and the destination remains publishable.
+	{
+		const auto keys = makeKeys ();
+		auto session = createSession ("receive-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionReceive);
+		assert (session);
+		assert (session->Direction == SAMStreamDirection::eSAMStreamDirectionReceive);
+		const auto dest = session->GetLocalDestination ();
+		assert (dest && dest->IsPublic ());
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM CONNECT ID=receive-session DESTINATION=not-a-destination\n");
+			assert (client.ReadLine () == "STREAM STATUS RESULT=INVALID_DIRECTION\n");
+		}
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM ACCEPT ID=receive-session\n");
+			assert (client.ReadLine () == "STREAM STATUS RESULT=OK\n");
+		}
+		closeSession ("receive-session", session);
+	}
+
+	// BOTH: both directions remain available and the destination stays
+	// public.
+	{
+		const auto keys = makeKeys ();
+		auto session = createSession ("both-session", keys.ToBase64 (), SAMStreamDirection::eSAMStreamDirectionBoth);
+		assert (session);
+		assert (session->Direction == SAMStreamDirection::eSAMStreamDirectionBoth);
+		const auto dest = session->GetLocalDestination ();
+		assert (dest && dest->IsPublic ());
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM CONNECT ID=both-session DESTINATION=not-a-destination\n");
+			assert (client.ReadLine () == "STREAM STATUS RESULT=INVALID_KEY\n");
+		}
+		{
+			io_context io;
+			SamTestClient client (io, endpoint);
+			client.Handshake ();
+			client.Write ("STREAM ACCEPT ID=both-session\n");
+			assert (client.ReadLine () == "STREAM STATUS RESULT=OK\n");
+		}
+		closeSession ("both-session", session);
+	}
+
+	// Shared destinations reject a conflicting direction without mutating
+	// the existing publish policy.
+	RunOnSAMService (bridge,
+		[&bridge] ()
+		{
+			i2p::util::Mapping params;
+			auto publicKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			auto publicFirst = bridge.CreateSession ("share-public", SAMSessionType::eSAMSessionTypeStream,
+				publicKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (publicFirst);
+			auto publicDest = (*publicFirst)->GetLocalDestination ();
+			assert (publicDest && publicDest->IsPublic ());
+			auto publicConflict = bridge.CreateSession ("share-public-create",
+				SAMSessionType::eSAMSessionTypeStream, publicKeys.ToBase64 (), params, 0,
+				SAMStreamDirection::eSAMStreamDirectionCreate);
+			assert (!publicConflict);
+			assert (publicConflict.error () == SAMSessionCreateError::DirectionConflict);
+			assert (publicDest->IsPublic ());
+			auto publicReceive = bridge.CreateSession ("share-public-receive",
+				SAMSessionType::eSAMSessionTypeStream, publicKeys.ToBase64 (), params, 0,
+				SAMStreamDirection::eSAMStreamDirectionReceive);
+			assert (publicReceive);
+			assert ((*publicReceive)->Direction == SAMStreamDirection::eSAMStreamDirectionReceive);
+			assert (publicDest->IsPublic ());
+			bridge.CloseSession ("share-public");
+			bridge.CloseSession ("share-public-receive");
+			assert (publicDest->GetRefCounter () == 0);
+			context.DeleteLocalDestination (publicDest);
+
+			auto createKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			auto createFirst = bridge.CreateSession ("share-create", SAMSessionType::eSAMSessionTypeStream,
+				createKeys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionCreate);
+			assert (createFirst);
+			auto createDest = (*createFirst)->GetLocalDestination ();
+			assert (createDest && !createDest->IsPublic ());
+			auto createConflict = bridge.CreateSession ("share-create-both",
+				SAMSessionType::eSAMSessionTypeStream, createKeys.ToBase64 (), params, 0,
+				SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (!createConflict);
+			assert (createConflict.error () == SAMSessionCreateError::DirectionConflict);
+			assert (!createDest->IsPublic ());
+			auto createSecond = bridge.CreateSession ("share-create-2",
+				SAMSessionType::eSAMSessionTypeStream, createKeys.ToBase64 (), params, 0,
+				SAMStreamDirection::eSAMStreamDirectionCreate);
+			assert (createSecond);
+			assert (!createDest->IsPublic ());
+			bridge.CloseSession ("share-create");
+			bridge.CloseSession ("share-create-2");
+			assert (createDest->GetRefCounter () == 0);
+			context.DeleteLocalDestination (createDest);
+		});
+
+	bridge.Stop ();
+}
+
 // Hold the executor idle so neither admission limit depends on
 // loopback speed. Stop must revoke even the unconsumed first wake.
 void TestDatagramAdmission ()
@@ -483,6 +814,8 @@ int main ()
 	TestListenerTLS ();
 	TestSAMAuth ();
 	TestSAMRotation ();
+	TestSAMUnknownCommands ();
+	TestSAMStreamDirection ();
 	TestDatagramAdmission ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer

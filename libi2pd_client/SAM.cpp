@@ -779,7 +779,11 @@ namespace client
 			// MakeSAMUnexpectedMessageLogLine): it may carry DESTINATION
 			// private keys or HELLO/AUTH credentials, so it is never logged.
 			LogPrint (eLogError, MakeSAMUnexpectedMessageLogLine (line));
-			Terminate ("SAM: unexpected message");
+			auto reply = MakeSAMUnknownCommandReply (line);
+			ConsumeInput (lineLength);
+			// Unknown domains and missing subcommands keep the control
+			// connection open, like Java SAMv3Handler.
+			SendMessageReply (reply, false);
 		}
 	}
 
@@ -948,6 +952,15 @@ namespace client
 			return;
 		}
 
+		// STREAM DIRECTION defaults to BOTH. The value is a closed enum;
+		// an invalid value is reported without echoing the operand.
+		SAMStreamDirection direction = SAMStreamDirection::eSAMStreamDirectionBoth;
+		if (type == SAMSessionType::eSAMSessionTypeStream && !ResolveSAMStreamDirection (params, direction))
+		{
+			SendSessionI2PError ("Unknown DIRECTION parameter");
+			return;
+		}
+
 		// SAM 3.2 session defaults. They apply to later SEND/CONNECT
 		// commands.
 		uint16_t fromPort = 0, toPort = 0;
@@ -1075,8 +1088,9 @@ namespace client
 		}
 
 		// create destination
-		auto created = m_Owner.CreateSession (
-			id, type, SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination, params, m_Principal.load ());
+		auto created = m_Owner.CreateSession (id, type,
+			SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination, params, m_Principal.load (),
+			direction);
 		if (created)
 		{
 			auto session = *created;
@@ -1130,10 +1144,15 @@ namespace client
 			}
 		}
 		else
-			SendMessageReply (created.error () == SAMSessionCreateError::DuplicateId
-					? SAM_SESSION_CREATE_DUPLICATED_ID
-					: SAM_SESSION_CREATE_DUPLICATED_DEST,
-				true);
+		{
+			const auto error = created.error ();
+			if (error == SAMSessionCreateError::DuplicateId)
+				SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_ID, true);
+			else if (error == SAMSessionCreateError::DirectionConflict)
+				SendSessionI2PError ("Session direction conflicts with existing destination");
+			else
+				SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_DEST, true);
+		}
 	}
 
 	void SAMSocket::HandleSessionReadinessCheckTimer (const boost::system::error_code & ecode)
@@ -1220,6 +1239,12 @@ namespace client
 				SendStreamI2PError ("Specified ID is not a STREAM session");
 				return;
 			}
+			if (!SAMStreamDirectionAllowsCreate (session->Direction))
+			{
+				LogPrint (eLogDebug, "SAM: Stream connect refused for receive-only session");
+				SendMessageReply (SAM_STREAM_STATUS_INVALID_DIRECTION, true);
+				return;
+			}
 			if (rem > 0) // handle follow on data
 			{
 				// payload points past the command's line terminator (LF or CRLF).
@@ -1287,6 +1312,12 @@ namespace client
 		if (!session) session = m_Owner.FindSession (m_ID, m_Principal.load ());
 		if (session)
 		{
+			if (!SAMStreamDirectionAllowsCreate (session->Direction))
+			{
+				LogPrint (eLogDebug, "SAM: Stream connect refused for receive-only session");
+				SendMessageReply (SAM_STREAM_STATUS_INVALID_DIRECTION, true);
+				return;
+			}
 			if (session->GetLocalDestination ()->SupportsEncryptionType (remote->GetEncryptionType ()))
 			{
 				m_SocketType = SAMSocketType::eSAMSocketTypeStream;
@@ -1401,6 +1432,12 @@ namespace client
 				SendStreamI2PError ("Specified ID is not a STREAM session");
 				return;
 			}
+			if (!SAMStreamDirectionAllowsReceive (session->Direction))
+			{
+				LogPrint (eLogDebug, "SAM: Stream accept refused for create-only session");
+				SendStreamI2PError ("Specified session is not receiving");
+				return;
+			}
 			// A STREAM FORWARD acceptor owns this session's listen port: a
 			// concurrent ACCEPT cannot be armed or queued behind it.
 			const uint16_t listenPort = session->ListenPort;
@@ -1481,6 +1518,12 @@ namespace client
 		if (session->Type != SAMSessionType::eSAMSessionTypeStream)
 		{
 			SendStreamI2PError ("Specified ID is not a STREAM session");
+			return;
+		}
+		if (!SAMStreamDirectionAllowsReceive (session->Direction))
+		{
+			LogPrint (eLogDebug, "SAM: Stream forward refused for create-only session");
+			SendStreamI2PError ("Specified session is not receiving");
 			return;
 		}
 		// Per-port forwarding: only the port-scoped streaming destination of
@@ -2343,6 +2386,7 @@ namespace client
 		const std::shared_ptr<SAMSession> & session, const std::shared_ptr<SAMSocket> & socket)
 	{
 		if (!session || !socket) return false;
+		if (!SAMStreamDirectionAllowsReceive (session->Direction)) return false;
 		auto localDest = session->GetLocalDestination ();
 		if (!localDest) return false;
 		const uint16_t listenPort = socket->m_ListenPort;
@@ -2384,7 +2428,20 @@ namespace client
 			stream->Close ();
 			stream.reset ();
 		}
-		if (stream)
+		if (!stream)
+		{
+			LogPrint (eLogWarning, "SAM: I2P acceptor has been reset");
+			return;
+		}
+		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
+		if (!session || !SAMStreamDirectionAllowsReceive (session->Direction))
+		{
+			LogPrint (eLogWarning, "SAM: Incoming stream refused for non-receiving session");
+			stream->Close ();
+			m_IsAccepting = false;
+			Terminate ("SAM: incoming stream refused");
+			return;
+		}
 		{
 			LogPrint (eLogDebug, "SAM: Incoming I2P connection for session ", m_ID);
 			m_SocketType = SAMSocketType::eSAMSocketTypeStream;
@@ -2392,8 +2449,6 @@ namespace client
 			m_IsAccepting = false;
 			m_Stream = stream;
 			context.GetAddressBook ().InsertFullAddress (stream->GetRemoteIdentity ());
-			auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
-			if (session)
 			{
 				// Re-arm the next pending ACCEPT of *this* listen port. Queued
 				// acceptors of other ports stay queued; a subsession's ACCEPT
@@ -2432,8 +2487,6 @@ namespace client
 			if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated) Receive ();
 			I2PReceive ();
 		}
-		else
-			LogPrint (eLogWarning, "SAM: I2P acceptor has been reset");
 	}
 
 	void SAMSocket::HandleI2PForward (std::shared_ptr<i2p::stream::Stream> stream, boost::asio::ip::tcp::endpoint ep)
@@ -2446,6 +2499,20 @@ namespace client
 	void SAMSocket::HandleI2PForwardOnService (
 		std::shared_ptr<i2p::stream::Stream> stream, boost::asio::ip::tcp::endpoint ep)
 	{
+		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
+		if (!stream || !session || !SAMStreamDirectionAllowsReceive (session->Direction))
+		{
+			if (stream)
+			{
+				LogPrint (eLogWarning, "SAM: Incoming forward refused for non-receiving session");
+				stream->Close ();
+				m_IsAccepting = false;
+				Terminate ("SAM: incoming forward refused");
+			}
+			else
+				LogPrint (eLogWarning, "SAM: I2P forward acceptor has been reset");
+			return;
+		}
 		if (stream)
 		{
 			LogPrint (eLogDebug, "SAM: Incoming forward I2P connection for session ", m_ID);
@@ -2934,6 +3001,7 @@ namespace client
 		, inProtocol (listenProtocol)
 	{
 		principal = master->principal;
+		Direction = master ? master->Direction : SAMStreamDirection::eSAMStreamDirectionBoth;
 		Delivery = master->Delivery;
 		// Everything that selects receivers or the port-scoped streaming
 		// destination reads the base ListenPort.
@@ -3320,8 +3388,34 @@ namespace client
 
 	SAMSessionCreateResult SAMBridge::CreateSession (
 		std::string_view id, SAMSessionType type, std::string_view destination, const i2p::util::Mapping & params,
-		LocalClientAuth::Principal principal)
+		LocalClientAuth::Principal principal, SAMStreamDirection direction)
 	{
+		const bool isStream = type == SAMSessionType::eSAMSessionTypeStream;
+		bool desiredPublic = true;
+		i2p::util::Mapping destinationParams;
+		const i2p::util::Mapping * destinationOptions = &params;
+		if (isStream)
+		{
+			if (direction == SAMStreamDirection::eSAMStreamDirectionCreate)
+			{
+				// Match Java's canReceive=false/i2cp.dontPublishLeaseSet=true
+				// before the destination is created or started.
+				desiredPublic = false;
+				for (const auto & [key, value] : params.GetOptions ())
+				{
+					if (key == I2CP_PARAM_DONT_PUBLISH_LEASESET) continue;
+					destinationParams.Insert (key, value);
+				}
+				destinationParams.Insert (I2CP_PARAM_DONT_PUBLISH_LEASESET, SAM_VALUE_TRUE);
+				destinationOptions = &destinationParams;
+			}
+			else
+			{
+				bool dontPublish = false;
+				if (params.Get (I2CP_PARAM_DONT_PUBLISH_LEASESET, dontPublish))
+					desiredPublic = !dontPublish;
+			}
+		}
 		const auto profile = params.Contains (I2CP_PARAM_STREAMING_MAX_MESSAGE_SIZE);
 		SAMDeliveryOptions defaults;
 		if (type != SAMSessionType::eSAMSessionTypeStream && !defaults.ApplyDefaults (params))
@@ -3345,6 +3439,28 @@ namespace client
 			// handlers, even when presenting the same key material.
 			if (localDestination && (m_Auth || (ceiling && localDestination->GetStreamingMessageSize () != *ceiling)))
 				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+			// Never mutate a shared destination's publish policy. CREATE
+			// and RECEIVE require an exact publish match; BOTH keeps the
+			// legacy pre-created destination behaviour unless another SAM
+			// session already uses the destination.
+			if (localDestination && isStream && localDestination->IsPublic () != desiredPublic)
+			{
+				bool conflict = direction != SAMStreamDirection::eSAMStreamDirectionBoth;
+				if (!conflict)
+				{
+					std::lock_guard lock (m_SessionsMutex);
+					for (const auto & entry : m_Sessions)
+					{
+						const auto & existingSession = entry.second;
+						if (existingSession && existingSession->GetLocalDestination () == localDestination)
+						{
+							conflict = true;
+							break;
+						}
+					}
+				}
+				if (conflict) return i2p::unexpected (SAMSessionCreateError::DirectionConflict);
+			}
 			if (localDestination && localDestination->GetRefCounter () <= 0)
 			{
 				LogPrint (eLogError, "SAM: Orphaned destination ", keys.GetPublic ()->GetIdentHash ().ToBase32 (),
@@ -3353,8 +3469,9 @@ namespace client
 			}
 			if (!localDestination)
 				localDestination = m_IsSingleThread
-					? i2p::client::context.CreateNewLocalDestination (GetIOService (), keys, true, &params)
-					: i2p::client::context.CreateNewLocalDestination (keys, true, &params);
+					? i2p::client::context.CreateNewLocalDestination (
+						  GetIOService (), keys, desiredPublic, destinationOptions)
+					: i2p::client::context.CreateNewLocalDestination (keys, desiredPublic, destinationOptions);
 		}
 		else // transient
 		{
@@ -3372,15 +3489,17 @@ namespace client
 				params.Get (SAM_PARAM_CRYPTO_TYPE, cryptoType);
 			}
 			localDestination = m_IsSingleThread
-				? i2p::client::context.CreateNewLocalDestination (
-					  GetIOService (), true, signatureType, cryptoType, &params)
-				: i2p::client::context.CreateNewLocalDestination (true, signatureType, cryptoType, &params);
+				? i2p::client::context.CreateNewLocalDestination (GetIOService (), desiredPublic, signatureType,
+					  cryptoType, destinationOptions)
+				: i2p::client::context.CreateNewLocalDestination (
+					  desiredPublic, signatureType, cryptoType, destinationOptions);
 		}
 		if (localDestination)
 		{
 			std::shared_ptr<SAMSession> session = (type == SAMSessionType::eSAMSessionTypeMaster)
 				? std::make_shared<SAMMasterSession> (*this, id, localDestination)
 				: std::make_shared<SAMSingleSession> (*this, id, type, localDestination);
+			session->Direction = direction;
 			session->principal = principal;
 			session->Delivery = defaults;
 			std::unique_lock<std::mutex> l (m_SessionsMutex);

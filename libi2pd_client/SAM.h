@@ -107,6 +107,12 @@ namespace client
 	// a second ACCEPT/FORWARD from a protocol error.
 	constexpr std::string_view SAM_STREAM_STATUS_TIMEOUT { "STREAM STATUS RESULT=TIMEOUT\n" };
 	constexpr std::string_view SAM_STREAM_STATUS_ALREADY_ACCEPTING { "STREAM STATUS RESULT=ALREADY_ACCEPTING\n" };
+	// Java SAMStreamSession rejects connect on a receive-only session with
+	// SAMInvalidDirectionException, reported as INVALID_DIRECTION.
+	constexpr std::string_view SAM_STREAM_STATUS_INVALID_DIRECTION { "STREAM STATUS RESULT=INVALID_DIRECTION\n" };
+	// Closed token grammar for the domain echoed in an unknown-command
+	// reply. Operands and control bytes are never echoed.
+	constexpr size_t SAM_MAX_DOMAIN_TOKEN_LENGTH = 32;
 	// Provisioning belongs to the operator. Even authenticated
 	// applications cannot change the listener policy with AUTH.
 	constexpr std::string_view SAM_AUTH_STATUS_I2P_ERROR {
@@ -135,6 +141,7 @@ namespace client
 	const char SAM_PARAM_MIN[] = "MIN";
 	const char SAM_PARAM_MAX[] = "MAX";
 	const char SAM_PARAM_STYLE[] = "STYLE";
+	const char SAM_PARAM_DIRECTION[] = "DIRECTION";
 	const char SAM_PARAM_ID[] = "ID";
 	const char SAM_PARAM_SILENT[] = "SILENT";
 	const char SAM_PARAM_DESTINATION[] = "DESTINATION";
@@ -161,6 +168,9 @@ namespace client
 	constexpr std::string_view SAM_VALUE_RAW { "RAW" };
 	constexpr std::string_view SAM_VALUE_MASTER { "MASTER" };
 	constexpr std::string_view SAM_VALUE_PRIMARY { "PRIMARY" };
+	constexpr std::string_view SAM_VALUE_BOTH { "BOTH" };
+	constexpr std::string_view SAM_VALUE_CREATE { "CREATE" };
+	constexpr std::string_view SAM_VALUE_RECEIVE { "RECEIVE" };
 
 	// SAM 3.3 LISTEN_PROTOCOL. A RAW subsession receives an exact I2CP
 	// payload protocol; 0 is the catch-all and 6 is reserved for
@@ -235,6 +245,33 @@ namespace client
 		return upper;
 	}
 
+	// Closed domain-token grammar for replies. A client-supplied domain is
+	// echoed only when it is a bounded ASCII identifier; otherwise a fixed
+	// placeholder is used so control bytes and operands never reach the
+	// reply line.
+	inline bool IsValidSAMDomainToken (std::string_view token)
+	{
+		if (token.empty () || token.size () > SAM_MAX_DOMAIN_TOKEN_LENGTH) return false;
+		auto isAlpha = [] (char ch)
+		{
+			return (ch >= 'A' && ch <= 'Z') || (ch >= 'a' && ch <= 'z');
+		};
+		if (!isAlpha (token.front ())) return false;
+		for (char ch : token)
+		{
+			if (isAlpha (ch) || (ch >= '0' && ch <= '9') || ch == '_' || ch == '-')
+				continue;
+			return false;
+		}
+		return true;
+	}
+
+	inline std::string SAMReplyDomainToken (std::string_view word)
+	{
+		if (IsValidSAMDomainToken (word)) return ToUpperSAMCommand (word);
+		return "SAM";
+	}
+
 	// Classifies the first token of a control line. `argument` receives
 	// the remainder after the first space; SAMv3Handler keeps the rest of
 	// a PING/PONG line verbatim instead of parsing key=value fields. AUTH
@@ -285,12 +322,37 @@ namespace client
 			reply.append (" STATUS RESULT=OK MESSAGE=bye\n");
 			break;
 		case SAMControlCommand::eSAMControlCommandUnknown:
-			reply = ToUpperSAMCommand (word);
+			reply = SAMReplyDomainToken (word);
 			reply.append (" STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, "
 						  "enter HELP for help\"\n");
 			break;
 		default: break;
 		}
+		return reply;
+	}
+
+	// Safe reply for an unmatched two-word command or a trailing-space
+	// missing subcommand. Only a validated domain token is echoed and the
+	// rest of the line (including secrets) is never copied.
+	inline std::string MakeSAMUnknownCommandReply (std::string_view line)
+	{
+		auto isSeparator = [] (char ch)
+		{
+			return ch == ' ' || ch == '\t' || ch == '\f';
+		};
+		size_t pos = 0;
+		while (pos < line.size () && isSeparator (line[pos])) ++pos;
+		const size_t start = pos;
+		while (pos < line.size () && !isSeparator (line[pos])) ++pos;
+		auto domain = line.substr (start, pos - start);
+		while (pos < line.size () && isSeparator (line[pos])) ++pos;
+		const bool hasSubcommand = pos < line.size ();
+		std::string reply = SAMReplyDomainToken (domain);
+		if (!hasSubcommand)
+			reply.append (" STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, "
+						  "enter HELP for help\"\n");
+		else
+			reply.append (" STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
 		return reply;
 	}
 
@@ -1048,6 +1110,55 @@ namespace client
 		eSAMSessionTypeMaster
 	};
 
+	// STREAM DIRECTION from SAMv1Handler/SAMStreamSession. CONNECT is
+	// allowed unless RECEIVE; incoming accepts/forwarding are allowed
+	// unless CREATE.
+	enum class SAMStreamDirection
+	{
+		eSAMStreamDirectionBoth,
+		eSAMStreamDirectionCreate,
+		eSAMStreamDirectionReceive
+	};
+
+	inline bool ParseSAMStreamDirection (std::string_view value, SAMStreamDirection & direction)
+	{
+		direction = SAMStreamDirection::eSAMStreamDirectionBoth;
+		if (value == SAM_VALUE_BOTH)
+		{
+			direction = SAMStreamDirection::eSAMStreamDirectionBoth;
+			return true;
+		}
+		if (value == SAM_VALUE_CREATE)
+		{
+			direction = SAMStreamDirection::eSAMStreamDirectionCreate;
+			return true;
+		}
+		if (value == SAM_VALUE_RECEIVE)
+		{
+			direction = SAMStreamDirection::eSAMStreamDirectionReceive;
+			return true;
+		}
+		return false;
+	}
+
+	inline bool ResolveSAMStreamDirection (
+		const i2p::util::Mapping & params, SAMStreamDirection & direction)
+	{
+		direction = SAMStreamDirection::eSAMStreamDirectionBoth;
+		if (!params.Contains (SAM_PARAM_DIRECTION)) return true;
+		return ParseSAMStreamDirection (params[SAM_PARAM_DIRECTION], direction);
+	}
+
+	inline bool SAMStreamDirectionAllowsCreate (SAMStreamDirection direction)
+	{
+		return direction != SAMStreamDirection::eSAMStreamDirectionReceive;
+	}
+
+	inline bool SAMStreamDirectionAllowsReceive (SAMStreamDirection direction)
+	{
+		return direction != SAMStreamDirection::eSAMStreamDirectionCreate;
+	}
+
 	// SAM 3.3 primary-subsession identity. Two subsessions collide when
 	// their STYLE, listen port and listen protocol are equal (Java 2.14.0
 	// PrimarySession). The protocol is the *effective* receive protocol:
@@ -1151,6 +1262,7 @@ namespace client
 		LocalClientAuth::Principal principal = 0;
 		std::string Name;
 		SAMSessionType Type;
+		SAMStreamDirection Direction = SAMStreamDirection::eSAMStreamDirectionBoth;
 		i2p::datagram::DatagramVersion DatagramVersion;
 
 		std::shared_ptr<boost::asio::ip::udp::endpoint> UDPEndpoint; // TODO: move
@@ -1251,7 +1363,8 @@ namespace client
 	enum class SAMSessionCreateError
 	{
 		InvalidDestination,
-		DuplicateId
+		DuplicateId,
+		DirectionConflict
 	};
 	using SAMSessionCreateResult = i2p::expected<std::shared_ptr<SAMSession>, SAMSessionCreateError>;
 
@@ -1294,6 +1407,7 @@ namespace client
 		///   identity created from SIGNATURE_TYPE/CRYPTO_TYPE
 		/// @param params other options, applied only to a new destination
 		/// @param principal verified listener identity, zero if disabled
+		/// @param direction STREAM publish/receive capability; BOTH by default
 		/// @return a newly registered session, or a typed failure for invalid
 		///   destination material/orphaned state or an occupied session ID.
 		///
@@ -1302,7 +1416,8 @@ namespace client
 		/// and the options mapping are never logged.
 		SAMSessionCreateResult CreateSession (std::string_view id, SAMSessionType type,
 			std::string_view destination, // empty string means transient
-			const i2p::util::Mapping & params, LocalClientAuth::Principal principal = 0);
+			const i2p::util::Mapping & params, LocalClientAuth::Principal principal = 0,
+			SAMStreamDirection direction = SAMStreamDirection::eSAMStreamDirectionBoth);
 		/// Insert a session under its ID and report whether the ID was free.
 		/// Used for SESSION ADD subsessions after the caller has checked the
 		/// (style, receive protocol, listen port) key; an already used ID

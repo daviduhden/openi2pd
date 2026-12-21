@@ -493,6 +493,66 @@ void TestControlReplies ()
 	assert (MakeSAMControlReply (Command::eSAMControlCommandAuth, "auth", "").find ("PASSWORD") == std::string::npos);
 }
 
+void TestUnknownCommandReplies ()
+{
+	// Domain token validation keeps arbitrary operands and control bytes
+	// out of replies.
+	assert (IsValidSAMDomainToken ("FOO"));
+	assert (IsValidSAMDomainToken ("dest_-1"));
+	assert (IsValidSAMDomainToken (std::string (SAM_MAX_DOMAIN_TOKEN_LENGTH, 'A')));
+	assert (!IsValidSAMDomainToken (""));
+	assert (!IsValidSAMDomainToken ("1ABC"));
+	assert (!IsValidSAMDomainToken (std::string (SAM_MAX_DOMAIN_TOKEN_LENGTH + 1, 'A')));
+	std::string controlled = "evil";
+	controlled.push_back ('\x1b');
+	controlled += "word";
+	assert (!IsValidSAMDomainToken (controlled));
+	assert (!IsValidSAMDomainToken ("A B"));
+	assert (!IsValidSAMDomainToken ("A=B"));
+
+	// Unknown domain with an opcode: Java SAMv3Handler replies with
+	// unsupported command and keeps the connection open.
+	const std::string unknown = MakeSAMUnknownCommandReply (
+		"bogus op DESTINATION=privatekeymaterial PASSWORD=hunter2");
+	assert (unknown == "BOGUS STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+	assert (unknown.find ("privatekeymaterial") == std::string::npos);
+	assert (unknown.find ("PASSWORD") == std::string::npos);
+	assert (unknown.find ("hunter2") == std::string::npos);
+
+	// Missing subcommand, including a line with trailing spaces.
+	assert (MakeSAMUnknownCommandReply ("SESSION")
+		== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+		   "for help\"\n");
+	assert (MakeSAMUnknownCommandReply ("SESSION   ")
+		== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+		   "for help\"\n");
+	assert (MakeSAMUnknownCommandReply ("stReam ")
+		== "STREAM STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+		   "for help\"\n");
+
+	// Invalid control bytes and oversized tokens use the sanitized
+	// placeholder and still produce a bounded line.
+	const std::string invalid = MakeSAMUnknownCommandReply (controlled + " op SECRET=value");
+	assert (invalid == "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+	assert (invalid.find ('\x1b') == std::string::npos);
+	assert (invalid.find ("SECRET") == std::string::npos);
+	const std::string oversized = std::string (128, 'A') + " op SECRET=value";
+	const std::string bounded = MakeSAMUnknownCommandReply (oversized);
+	assert (bounded == "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unsupported command, enter HELP for help\"\n");
+	assert (bounded.size () < 128);
+	assert (bounded.find ("AAAA") == std::string::npos);
+	assert (bounded.find ("SECRET") == std::string::npos);
+	assert (bounded.find ('\n') == bounded.size () - 1);
+
+	// One-word unknown commands keep their original message and now share
+	// the domain sanitization.
+	const auto oneWord = MakeSAMControlReply (SAMControlCommand::eSAMControlCommandUnknown, std::string ("bad\x1bword", 8),
+		"");
+	assert (oneWord == "SAM STATUS RESULT=I2P_ERROR MESSAGE=\"unknown command or missing subcommand, enter HELP "
+						"for help\"\n");
+	assert (oneWord.find ('\x1b') == std::string::npos);
+}
+
 void TestSessionProbe ()
 {
 	using Probe = SAMSessionProbe;
@@ -572,6 +632,7 @@ int main ()
 	TestSessionNameRule ();
 	TestControlGrammar ();
 	TestControlReplies ();
+	TestUnknownCommandReplies ();
 	TestSessionProbe ();
 	TestNamingOptions ();
 	TestSendCommandDetection ();

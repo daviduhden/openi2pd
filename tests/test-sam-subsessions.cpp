@@ -218,6 +218,40 @@ void TestSubsessionDuplicateKey ()
 		== MakeSAMSubsessionKey (SAMSessionType::eSAMSessionTypeStream, 0, 9000));
 }
 
+void TestStreamDirectionGrammar ()
+{
+	using Direction = SAMStreamDirection;
+	Direction direction = Direction::eSAMStreamDirectionReceive;
+
+	// Absent DIRECTION defaults to BOTH, like Java SAMv1Handler.
+	assert (ResolveSAMStreamDirection (MakeParams ({ }), direction));
+	assert (direction == Direction::eSAMStreamDirectionBoth);
+	assert (ResolveSAMStreamDirection (MakeParams ({ { SAM_PARAM_DIRECTION, "BOTH" } }), direction));
+	assert (direction == Direction::eSAMStreamDirectionBoth);
+	assert (ResolveSAMStreamDirection (MakeParams ({ { SAM_PARAM_DIRECTION, "CREATE" } }), direction));
+	assert (direction == Direction::eSAMStreamDirectionCreate);
+	assert (ResolveSAMStreamDirection (MakeParams ({ { SAM_PARAM_DIRECTION, "RECEIVE" } }), direction));
+	assert (direction == Direction::eSAMStreamDirectionReceive);
+
+	// Only the closed upper-case enum values are accepted.
+	for (const char * value : { "", "both", "create", "receive", "SEND", "BOTH ", "BOTH extra" })
+	{
+		direction = Direction::eSAMStreamDirectionBoth;
+		assert (!ResolveSAMStreamDirection (MakeParams ({ { SAM_PARAM_DIRECTION, value } }), direction));
+		assert (direction == Direction::eSAMStreamDirectionBoth);
+	}
+	direction = Direction::eSAMStreamDirectionReceive;
+	assert (!ParseSAMStreamDirection (std::string ("CREATE\x1b", 7), direction));
+
+	// CREATE may only initiate; RECEIVE may only accept; BOTH does both.
+	assert (SAMStreamDirectionAllowsCreate (Direction::eSAMStreamDirectionBoth));
+	assert (SAMStreamDirectionAllowsCreate (Direction::eSAMStreamDirectionCreate));
+	assert (!SAMStreamDirectionAllowsCreate (Direction::eSAMStreamDirectionReceive));
+	assert (SAMStreamDirectionAllowsReceive (Direction::eSAMStreamDirectionBoth));
+	assert (!SAMStreamDirectionAllowsReceive (Direction::eSAMStreamDirectionCreate));
+	assert (SAMStreamDirectionAllowsReceive (Direction::eSAMStreamDirectionReceive));
+}
+
 void TestSessionListenPort ()
 {
 	// SAM v3: LISTEN_PORT is the I2CP receive port and defaults to 0
@@ -350,6 +384,7 @@ int main ()
 	TestListenProtocolGrammar ();
 	TestStyleListenProtocol ();
 	TestSubsessionDuplicateKey ();
+	TestStreamDirectionGrammar ();
 	TestSessionListenPort ();
 	TestProtocolAwareRawDispatch ();
 	TestProtocolAwareReset ();
