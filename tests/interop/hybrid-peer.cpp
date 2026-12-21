@@ -17,6 +17,7 @@
 #include <vector>
 
 #include "NTCP2.h"
+#include "ECIESX25519AEADRatchetSession.h"
 #include "PostQuantum.h"
 #include "SSU2Session.h"
 
@@ -135,7 +136,7 @@ void Exchange ()
 	{
 		const bool send = alice == (direction == 0);
 		const auto * key = split.bytes + 32 * direction;
-		std::array<size_t, 4> sizes {1, 16, 1024, 1};
+		std::array<size_t, 4> sizes {3, 16, 1024, ik ? 4U : 12U};
 		if (family == 1)
 		{
 			i2p::transport::SSU2PathMtu path;
@@ -150,22 +151,40 @@ void Exchange ()
 			// Noise uses four zero bytes and a little-endian counter.
 			uint8_t nonce[12] {};
 			nonce[4] = static_cast<uint8_t> (sequence);
-			const auto marker = static_cast<uint8_t> (42 + direction * sizes.size () + sequence);
-			std::vector<uint8_t> plain (sizes[sequence], send ? marker : uint8_t {});
+			std::vector<uint8_t> expected (sizes[sequence]);
+			const bool close = sequence == 3;
+			expected[0] = close ? (family == 1 ? 6 : 4) : 254;
+			expected[1] = static_cast<uint8_t> ((expected.size () - 3) >> 8);
+			expected[2] = static_cast<uint8_t> (expected.size () - 3);
+			if (close && !ik) expected[10] = 3;
+			std::vector<uint8_t> plain (expected.size ());
+			if (send) plain = expected;
+			std::array<uint8_t, 16> header {};
+			header[7] = static_cast<uint8_t> (1 + direction);
+			header[11] = static_cast<uint8_t> (sequence);
+			header[12] = i2p::transport::eSSU2Data;
+			const size_t adSize = family == 1 ? header.size () : 0;
+			if (adSize)
+			{
+				auto incoming = header;
+				Transfer (send, incoming);
+				Require (incoming == header);
+			}
 			std::vector<uint8_t> wire (plain.size () + 16);
 			if (send)
-				Require (AEADChaCha20Poly1305 (plain.data (), plain.size (), nullptr, 0,
+				Require (AEADChaCha20Poly1305 (plain.data (), plain.size (), header.data (), adSize,
 					key, nonce, wire.data (), wire.size (), true));
 			Transfer (send, wire);
 			if (!send)
 			{
 				auto damaged = wire;
 				damaged.back () ^= 1;
-				Require (!AEADChaCha20Poly1305 (damaged.data (), plain.size (), nullptr, 0,
+				Require (!AEADChaCha20Poly1305 (damaged.data (), plain.size (), header.data (), adSize,
 					key, nonce, plain.data (), plain.size (), false));
-				Require (AEADChaCha20Poly1305 (wire.data (), plain.size (), nullptr, 0,
+				Require (AEADChaCha20Poly1305 (wire.data (), plain.size (), header.data (), adSize,
 					key, nonce, plain.data (), plain.size (), false));
-				for (auto value : plain) Require (value == marker);
+				Require (plain == expected);
+				if (ik) Require (i2p::garlic::ValidateRatchetPayload (plain.data (), plain.size ()));
 			}
 		}
 	}

@@ -835,6 +835,9 @@ if(I2PD_INTEROP_HYBRID)
     COMMAND "${CMAKE_COMMAND}" -E make_directory "${peer_classes}"
     COMMAND "${Java_JAVAC_EXECUTABLE}" -proc:none -encoding UTF-8
       -sourcepath "${java_paths}" -d "${peer_classes}" "${peer_source}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/interop/NTCP2Record.java"
+      "${CMAKE_CURRENT_SOURCE_DIR}/interop/SSU2Record.java"
+      "${CMAKE_CURRENT_SOURCE_DIR}/interop/RatchetRecord.java"
     VERBATIM)
   add_executable(hybrid-peer interop/hybrid-peer.cpp)
   target_compile_features(hybrid-peer PRIVATE cxx_std_23)
