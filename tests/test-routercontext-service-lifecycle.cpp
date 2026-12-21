@@ -58,7 +58,14 @@ struct RouterPublicationTestAccess
 		dropped ();
 		router.PostDeliveryStatusMessage (CreateDeliveryStatusMsg (73));
 		assert (!router.m_PublishAttempt);
+		assert (router.GetPublicationStats ().acknowledged == 1);
+		assert (!router.GetPublicationStats ().verified);
+		router.m_Verification = first;
+		router.m_VerifyPending.store (true);
 		router.Publish ();
+		assert (!router.GetPublicationStats ().pending);
+		router.VerifyPublication (first);
+		assert (!router.GetPublicationStats ().resent);
 		const auto second = router.m_PublishAttempt;
 		second->replyToken = 73;
 		assert (run->GetService ().poll () >= 1);
@@ -75,8 +82,11 @@ struct RouterPublicationTestAccess
 		assert (router.m_PublishAttempt == third);
 
 		auto retired = router.MakePublishDrop ();
+		router.m_Verification = second;
+		router.m_VerifyPending.store (true);
 		router.Stop ();
 		assert (!router.m_PublishAttempt);
+		assert (!router.GetPublicationStats ().pending);
 		auto next = install ();
 		const auto fourth = router.m_PublishAttempt;
 		retired ();

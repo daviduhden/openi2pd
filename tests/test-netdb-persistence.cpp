@@ -37,6 +37,67 @@
 #include "RouterContext.h"
 #include "RouterInfo.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
+
+namespace i2p
+{
+struct RouterPublicationTestAccess
+{
+	static void CheckReceipt (const std::shared_ptr<data::RouterInfo> & snapshot,
+		const std::shared_ptr<data::RouterInfo> & older,
+		const std::shared_ptr<data::RouterInfo> & newer)
+	{
+		RouterContext local;
+		RouterContext::PublishAttempt attempt { local };
+		attempt.snapshot = snapshot;
+		// No second floodfill is available in this empty netDb.
+		assert (!local.SendVerification (attempt, false));
+		assert (!local.m_Receipt.Load ());
+		auto receipt = std::make_shared<RouterContext::VerificationReceipt> ();
+		// Inert paths stand in for two different tunnel instances.
+		auto path = std::make_shared<tunnel::ZeroHopsInboundTunnel> ();
+		receipt->path = path;
+		receipt->snapshot = snapshot;
+		receipt->deadline = std::chrono::steady_clock::time_point::max ();
+		local.m_Receipt.Store (receipt);
+		auto reply = CreateDatabaseStoreMsg (snapshot, 0);
+		assert (reply);
+		local.ObservePublication (*reply);
+		assert (!receipt->observed.load ());
+		reply->from = std::make_shared<tunnel::ZeroHopsInboundTunnel> ();
+		local.ObservePublication (*reply);
+		assert (!receipt->observed.load ());
+		auto stale = CreateDatabaseStoreMsg (older, 0);
+		assert (stale);
+		stale->from = path;
+		local.ObservePublication (*stale);
+		assert (!receipt->observed.load ());
+		reply->from = path;
+		local.ObservePublication (*reply);
+		assert (receipt->observed.exchange (false));
+		reply = CreateDatabaseStoreMsg (newer, 0);
+		assert (reply);
+		reply->from = path;
+		local.ObservePublication (*reply);
+		assert (receipt->observed.exchange (false));
+		auto bytes = newer->GetSharedBuffer ();
+		assert (bytes && bytes->GetBufferLen ());
+		bytes->at (bytes->GetBufferLen () - 1) ^= 1;
+		auto forged = CreateDatabaseStoreMsg (newer, 0);
+		assert (forged);
+		forged->from = path;
+		local.ObservePublication (*forged);
+		assert (!receipt->observed.load ());
+		receipt->deadline = std::chrono::steady_clock::time_point::min ();
+		local.ObservePublication (*reply);
+		assert (!receipt->observed.load ());
+		receipt->deadline = std::chrono::steady_clock::time_point::max ();
+		local.RetireVerification ();
+		local.ObservePublication (*reply);
+		assert (!receipt->observed.load ());
+	}
+};
+}
 
 namespace i2p::data
 {
@@ -488,6 +549,15 @@ void TestArtifactRoutedPersistence ()
 
 int main ()
 {
+	const auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto signedInfo = [&] (uint64_t time)
+	{
+		const auto bytes = BuildRouterInfo (keys, time);
+		return std::make_shared<RouterInfo> (bytes.data (), bytes.size ());
+	};
+	RouterPublicationTestAccess::CheckReceipt (signedInfo (now - 1000), signedInfo (now - 2000), signedInfo (now));
 	TestShardIdentity ();
 	TestFileNameBinding ();
 	TestAtomicSaveReplacesWithoutLeftovers ();

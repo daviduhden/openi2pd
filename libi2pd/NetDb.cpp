@@ -2194,6 +2194,7 @@ namespace data
 		// we must send reply back before this check
 		if (ident == i2p::context.GetIdentHash ())
 		{
+			i2p::context.ObservePublication (*m);
 			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
 			return;
 		}

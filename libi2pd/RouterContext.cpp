@@ -31,6 +31,7 @@
 #include "Ed25519.h"
 #include "Timestamp.h"
 #include "I2NPProtocol.h"
+#include "Gzip.h"
 #include "Modern.h"
 #include "NetDb.hpp"
 #include "FS.h"
@@ -279,9 +280,14 @@ void RouterContext::Start ()
 	std::lock_guard<std::mutex> lifecycle (m_ServiceLifecycleMutex);
 	if (m_Service.Load ()) return;
 	auto service = std::make_shared<RouterService> ();
-	m_PublishTimer.reset (new boost::asio::steady_timer (service->GetService ()));
-	m_CongestionUpdateTimer.reset (new boost::asio::steady_timer (service->GetService ()));
-	m_CleanupTimer.reset (new boost::asio::steady_timer (service->GetService ()));
+	// Keep every timer inside its executor's lifetime on unwind.
+	auto makeTimer = [&] { return std::make_unique<boost::asio::steady_timer> (service->GetService ()); };
+	auto verify = makeTimer (), publish = makeTimer (), congestion = makeTimer (), cleanup = makeTimer ();
+	m_VerifiedStartup = false;
+	m_VerifyTimer = std::move (verify);
+	m_PublishTimer = std::move (publish);
+	m_CongestionUpdateTimer = std::move (congestion);
+	m_CleanupTimer = std::move (cleanup);
 	// Publish the service before scheduling so timer handlers that run
 	// once the worker starts observe a consistent object.
 	m_Service.Store (service);
@@ -306,6 +312,7 @@ void RouterContext::Stop ()
 	if (!service)
 	{
 		// A partially initialised context may still own timers.
+		m_VerifyTimer.reset ();
 		m_PublishTimer.reset ();
 		m_CongestionUpdateTimer.reset ();
 		m_CleanupTimer.reset ();
@@ -315,6 +322,8 @@ void RouterContext::Stop ()
 	// joins the router thread. Cancel the timers only afterwards, when no
 	// handler can be using them concurrently.
 	service->Stop ();
+	RetireVerification ();
+	m_VerifyTimer.reset ();
 	m_PublishAttempt.reset ();
 	m_PublishExcluded.clear ();
 	if (m_PublishTimer) m_PublishTimer->cancel ();
@@ -1946,10 +1955,18 @@ void RouterContext::PostDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg)
 	const auto token = bufbe32toh (msg->GetPayload () + DELIVERY_STATUS_MSGID_OFFSET);
 	if (token && m_PublishAttempt && m_PublishAttempt->replyToken == token)
 	{
-		LogPrint (eLogInfo, "Router: Publishing confirmed");
+		LogPrint (eLogInfo, "Router: Publication acknowledged");
+		++m_Acknowledged;
 		m_PublishExcluded.clear ();
-		m_PublishAttempt.reset ();
+		auto acknowledged = std::exchange (m_PublishAttempt, nullptr);
 		SchedulePublish ();
+		if (!m_VerifiedStartup && m_VerifyTimer && acknowledged->snapshot &&
+			GetUptime () < 90 * 60 && !IsHidden () && !IsLimitedConnectivity ())
+		{
+			m_Verification = std::move (acknowledged);
+			m_VerifyPending.store (true);
+			ScheduleVerification (std::chrono::milliseconds (18000 + i2p::crypto::RandomBelow (8001)));
+		}
 	}
 	else
 		i2p::garlic::GarlicDestination::ProcessDeliveryStatusMessage (msg);
@@ -2116,6 +2133,7 @@ void RouterContext::HandlePublishTimer (const boost::system::error_code & ecode)
 uint64_t RouterContext::Publish ()
 {
 	// Even an offline retry supersedes any previous confirmation.
+	RetireVerification ();
 	m_PublishAttempt = std::make_shared<PublishAttempt> (PublishAttempt { *this });
 	if (!i2p::transport::transports.IsOnline ()) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 	if (m_PublishExcluded.size () > ROUTER_INFO_MAX_PUBLISH_EXCLUDED_FLOODFILLS)
@@ -2132,6 +2150,11 @@ uint64_t RouterContext::Publish ()
 	{
 		// Zero omits the reply instructions from a DatabaseStore.
 		const uint32_t replyToken = 1U + i2p::crypto::RandomBelow (UINT32_MAX);
+		auto snapshot = GetRouterInfoSnapshot ();
+		if (!snapshot || snapshot->IsUnreachable () || !snapshot->GetRouterIdentity ())
+			return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
+		m_PublishAttempt->snapshot = snapshot;
+		m_PublishAttempt->recipient = floodfill->GetIdentHash ();
 		LogPrint (eLogInfo, "Router: Publishing our RouterInfo to ",
 			i2p::data::GetIdentHashAbbreviation (floodfill->GetIdentHash ()));
 		if (i2p::transport::transports.IsConnected (floodfill->GetIdentHash ()) || // already connected
@@ -2140,7 +2163,7 @@ uint64_t RouterContext::Publish ()
 				!i2p::transport::transports.RoutesRestricted ())) // and routes not restricted
 		{
 			// send directly
-			auto msg = CreateDatabaseStoreMsg (i2p::context.GetSharedRouterInfo (), replyToken);
+			auto msg = CreateDatabaseStoreMsg (snapshot, replyToken);
 			if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 			msg->onDrop = MakePublishDrop ();
 			i2p::transport::transports.SendMessage (floodfill->GetIdentHash (), msg);
@@ -2158,7 +2181,7 @@ uint64_t RouterContext::Publish ()
 			if (inbound && outbound)
 			{
 				// encrypt for floodfill
-				auto msg = CreateDatabaseStoreMsg (i2p::context.GetSharedRouterInfo (), replyToken, inbound);
+				auto msg = CreateDatabaseStoreMsg (snapshot, replyToken, inbound);
 				if (!msg) return ROUTER_INFO_INITIAL_PUBLISH_INTERVAL * 1000LL;
 				msg = i2p::garlic::WrapECIESX25519MessageForRouter (
 					std::move (msg), floodfill->GetIdentity ()->GetEncryptionPublicKey ());
@@ -2189,6 +2212,136 @@ uint64_t RouterContext::Publish ()
 		LogPrint (eLogWarning, "Router: Can't find floodfill to publish our RouterInfo");
 	}
 	return publishConfirmationTimeout;
+}
+
+RouterContext::PublicationStats RouterContext::GetPublicationStats () const
+{
+	return { m_Acknowledged.load (), m_Verified.load (), m_VerifyUnavailable.load (),
+		m_VerifyTimeouts.load (), m_VerifyResends.load (), m_VerifyPending.load () };
+}
+
+void RouterContext::RetireVerification ()
+{
+	m_Receipt.Store (nullptr);
+	m_Verification.reset ();
+	m_VerifyPending.store (false);
+}
+
+void RouterContext::ScheduleVerification (std::chrono::milliseconds delay)
+{
+	m_VerifyTimer->expires_after (delay);
+	std::weak_ptr<PublishAttempt> authority = m_Verification;
+	m_VerifyTimer->async_wait ([authority] (const boost::system::error_code & ec)
+	{
+		if (!ec)
+			if (auto attempt = authority.lock ())
+				attempt->owner.VerifyPublication (attempt);
+	});
+}
+
+void RouterContext::VerifyPublication (const std::shared_ptr<PublishAttempt> & attempt)
+{
+	if (m_Verification != attempt || !m_Service.Load ()) return;
+	// A rebuild can replace the signed bytes in the same millisecond.
+	const auto current = CopyRouterInfoBuffer ();
+	if (!current || !attempt->snapshot || current->GetBufferLen () != attempt->snapshot->GetBufferLen () ||
+		std::memcmp (current->data (), attempt->snapshot->GetBuffer (), current->GetBufferLen ()) ||
+		IsHidden () || IsLimitedConnectivity () || !transport::transports.IsOnline ())
+	{
+		RetireVerification ();
+		return;
+	}
+	if (const auto receipt = m_Receipt.Exchange (nullptr))
+	{
+		if (receipt->observed.load ())
+		{
+			++m_Verified;
+			m_VerifiedStartup = true;
+		}
+		else
+		{
+			++m_VerifyTimeouts;
+			// A single redundant copy, without arming another
+			// confirmation chain or disturbing the normal timer.
+			if (SendVerification (*attempt, true)) ++m_VerifyResends;
+		}
+	}
+	else if (SendVerification (*attempt, false)) return;
+	else ++m_VerifyUnavailable;
+	RetireVerification ();
+}
+
+bool RouterContext::SendVerification (PublishAttempt & attempt, bool resend)
+{
+	const auto & key = attempt.snapshot->GetIdentHash ();
+	std::unordered_set<data::IdentHash> excluded { key, attempt.recipient };
+	if (resend) excluded.insert (attempt.verifier);
+	const auto peer = data::netdb.GetClosestFloodfill (key, excluded);
+	const auto pool = tunnel::tunnels.GetExploratoryPool ();
+	if (!peer || !pool || excluded.contains (peer->GetIdentHash ())) return false;
+	auto outbound = pool->GetNextOutboundTunnel (nullptr, peer->GetCompatibleTransports (false));
+	if (!outbound || !outbound->GetNumHops ()) return false;
+	std::shared_ptr<I2NPMessage> message;
+	std::shared_ptr<VerificationReceipt> receipt;
+	if (resend)
+		message = CreateDatabaseStoreMsg (attempt.snapshot, 0);
+	else
+	{
+		auto inbound = pool->GetNextInboundTunnel (nullptr, peer->GetCompatibleTransports (true));
+		if (!inbound || !inbound->GetNumHops () || !inbound->GetNextTunnelID ()) return false;
+		message = CreateRouterInfoDatabaseLookupMsg (key, inbound->GetNextIdentHash (), inbound->GetNextTunnelID ());
+		attempt.verifier = peer->GetIdentHash ();
+		receipt = std::make_shared<VerificationReceipt> ();
+		receipt->path = inbound;
+		receipt->snapshot = attempt.snapshot;
+	}
+	if (!message) return false;
+	message = garlic::WrapECIESX25519MessageForRouter (
+		std::move (message), peer->GetIdentity ()->GetEncryptionPublicKey ());
+	if (!message) return false;
+	if (receipt)
+	{
+		constexpr auto wait = std::chrono::seconds (15);
+		receipt->deadline = std::chrono::steady_clock::now () + wait;
+		ScheduleVerification (wait);
+		m_Receipt.Store (std::move (receipt));
+	}
+	outbound->SendTunnelDataMsgTo (peer->GetIdentHash (), 0, message);
+	return true;
+}
+
+void RouterContext::ObservePublication (const I2NPMessage & message)
+{
+	// A DSM does not authenticate the responding floodfill. Bind
+	// evidence to the requested tunnel, signed identity and window.
+	// NetDb borrows no attempt, timer or router executor.
+	const auto receipt = m_Receipt.Load ();
+	if (!receipt || !message.from || message.fromClove || message.from != receipt->path.lock () ||
+		receipt->observed.load () || std::chrono::steady_clock::now () >= receipt->deadline) return;
+	const auto len = message.GetPayloadLength ();
+	const auto * buf = message.GetPayload ();
+	if (len < DATABASE_STORE_HEADER_SIZE + 2 ||
+		(buf[DATABASE_STORE_TYPE_OFFSET] & DATABASE_STORE_TYPE_MASK) ||
+		bufbe32toh (buf + DATABASE_STORE_REPLY_TOKEN_OFFSET) ||
+		data::IdentHash (buf + DATABASE_STORE_KEY_OFFSET) != receipt->snapshot->GetIdentHash ()) return;
+	const size_t size = bufbe16toh (buf + DATABASE_STORE_HEADER_SIZE);
+	if (!size || size > data::MAX_RI_BUFFER_SIZE || size != len - DATABASE_STORE_HEADER_SIZE - 2) return;
+	uint8_t raw[data::MAX_RI_BUFFER_SIZE];
+	data::GzipInflator inflator;
+	const auto bytes = inflator.Inflate (buf + DATABASE_STORE_HEADER_SIZE + 2, size, raw, sizeof (raw));
+	if (!bytes || bytes > sizeof (raw)) return;
+	const auto identitySize = receipt->snapshot->GetRouterIdentity ()->GetFullLen ();
+	if (bytes <= identitySize || std::memcmp (raw, receipt->snapshot->GetBuffer (), identitySize)) return;
+	const data::RouterInfo candidate (raw, bytes);
+	if (candidate.IsUnreachable () || !candidate.GetRouterIdentity () ||
+		candidate.GetIdentHash () != receipt->snapshot->GetIdentHash () ||
+		candidate.GetTimestamp () < receipt->snapshot->GetTimestamp () ||
+		candidate.GetTimestamp () > util::GetMillisecondsSinceEpoch () + 2 * 60 * 1000) return;
+	if (candidate.GetTimestamp () == receipt->snapshot->GetTimestamp () &&
+		(bytes != receipt->snapshot->GetBufferLen () ||
+			std::memcmp (raw, receipt->snapshot->GetBuffer (), bytes))) return;
+	if (std::chrono::steady_clock::now () < receipt->deadline)
+		receipt->observed.store (true);
 }
 
 std::function<void ()> RouterContext::MakePublishDrop () const

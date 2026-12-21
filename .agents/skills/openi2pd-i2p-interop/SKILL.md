@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+For initial RouterInfo publication, separate an acknowledged store
+from a signed reply seen on the requested exploratory inbound tunnel.
+The self-store exception only feeds the outstanding receipt and must
+never update netDb. A DatabaseStore cannot authenticate the answering
+floodfill. Exclude the receiver and self from verifier selection and
+exclude the verifier too on the single redundant store. Pin malformed
+signatures, stale timestamps, wrong tunnels and revoked attempts in
+`test-netdb-persistence` and `test-routercontext-service-lifecycle`.
+
 - Compare `NegativeLookupCache` with the router request executor,
   separately from destination LeaseSet lookups. Coalesce only active
   registrations. Count remote exhaustion once per search, never per

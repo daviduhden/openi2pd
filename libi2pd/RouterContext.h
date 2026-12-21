@@ -18,6 +18,7 @@
 
 #include <inttypes.h>
 #include <atomic>
+#include <chrono>
 #include <functional>
 #include <future>
 #include <string>
@@ -36,6 +37,7 @@
 
 namespace i2p
 {
+namespace tunnel { class InboundTunnel; }
 namespace garlic
 {
 	class RouterIncomingRatchetSession;
@@ -156,6 +158,16 @@ public:
 	// tools). The live GetRouterInfo()/GetSharedRouterInfo() accessors
 	// remain for hot paths that only compare identity hashes.
 	std::shared_ptr<const i2p::data::RouterInfo> GetRouterInfoSnapshot () const;
+	/// Observe a self-addressed store on the netDb thread. Only the
+	/// outstanding exploratory reply path may supply evidence.
+	void ObservePublication (const I2NPMessage & message);
+	struct PublicationStats
+	{
+		uint64_t acknowledged, verified, unavailable, timedOut, resent;
+		bool pending;
+	};
+	/// Independent, identity-free counters for this router instance.
+	PublicationStats GetPublicationStats () const;
 	/// Copy one local SSU2 address under the RouterInfo lock. Unknown
 	/// families return an unspecified address. Call without session
 	/// registry locks or an existing RouterInfo lock.
@@ -321,7 +333,21 @@ private:
 	{
 		RouterContext & owner;
 		uint32_t replyToken = 0;
+		std::shared_ptr<const data::RouterInfo> snapshot {};
+		data::IdentHash recipient {};
+		data::IdentHash verifier {};
 	};
+	struct VerificationReceipt
+	{
+		std::weak_ptr<tunnel::InboundTunnel> path;
+		std::shared_ptr<const data::RouterInfo> snapshot;
+		std::chrono::steady_clock::time_point deadline;
+		std::atomic<bool> observed { false };
+	};
+	void ScheduleVerification (std::chrono::milliseconds delay);
+	void VerifyPublication (const std::shared_ptr<PublishAttempt> & attempt);
+	bool SendVerification (PublishAttempt & attempt, bool resend);
+	void RetireVerification ();
 	std::function<void ()> MakePublishDrop () const;
 	static void RetryPublish (const std::weak_ptr<PublishAttempt> & attempt);
 	uint64_t Publish (); // return actual publish confirmation timeout in milliseconds
@@ -366,6 +392,13 @@ private:
 	std::unique_ptr<boost::asio::steady_timer> m_PublishTimer, m_CongestionUpdateTimer, m_CleanupTimer;
 	std::unordered_set<i2p::data::IdentHash> m_PublishExcluded;
 	std::shared_ptr<PublishAttempt> m_PublishAttempt;
+	std::shared_ptr<PublishAttempt> m_Verification;
+	std::unique_ptr<boost::asio::steady_timer> m_VerifyTimer;
+	i2p::util::AtomicSharedPtr<VerificationReceipt> m_Receipt;
+	std::atomic<uint64_t> m_Acknowledged { 0 }, m_Verified { 0 }, m_VerifyUnavailable { 0 },
+		m_VerifyTimeouts { 0 }, m_VerifyResends { 0 };
+	std::atomic<bool> m_VerifyPending { false };
+	bool m_VerifiedStartup = false;
 	std::atomic<bool> m_IsHiddenMode; // not publish
 	// Guards m_RouterInfo, its m_Properties map and every Address
 	// reachable through it, including the signed-buffer rebuild. Helpers
