@@ -595,7 +595,8 @@ namespace data
 		/// when serialization fails, so a failed rebuild never advances the
 		/// timestamp without producing a signed body. Only a descriptor that
 		/// fits MAX_RI_BUFFER_SIZE after the identity and signature is kept.
-		void CreateBuffer (const PrivateKeys & privateKeys);
+		/// @return True only after installing the signed descriptor.
+		bool CreateBuffer (const PrivateKeys & privateKeys);
 		void UpdateCaps (uint8_t caps);
 		bool UpdateCongestion (Congestion c); // returns true if updated
 

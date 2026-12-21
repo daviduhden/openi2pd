@@ -547,13 +547,13 @@ int main ()
 		local.SetProperty ("caps", "L");
 
 		// Nothing is installed by a refused signer.
-		local.CreateBuffer (reloaded);
+		assert (!local.CreateBuffer (reloaded));
 		assert (local.GetBufferLen () == 0);
 		assert (local.GetBuffer () == nullptr);
 
 		// The primary signer still produces a descriptor that a reader
 		// accepts, and a later refusal leaves it byte-identical.
-		local.CreateBuffer (keys);
+		assert (local.CreateBuffer (keys));
 		const size_t goodLen = local.GetBufferLen ();
 		assert (goodLen > 0);
 		const uint64_t goodTimestamp = local.GetTimestamp ();
@@ -564,7 +564,7 @@ int main ()
 			assert (!parsed.IsUnreachable ());
 			assert (parsed.GetIdentHash () == keys.GetPublic ()->GetIdentHash ());
 		}
-		local.CreateBuffer (reloaded);
+		assert (!local.CreateBuffer (reloaded));
 		assert (local.GetBufferLen () == goodLen);
 		assert (local.GetTimestamp () == goodTimestamp);
 	}

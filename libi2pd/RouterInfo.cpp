@@ -1943,10 +1943,10 @@ namespace data
 	 * before a byte is written. Verify the scratch signature before
 	 * replacing any part of the published descriptor.
 	 */
-	void LocalRouterInfo::CreateBuffer (const PrivateKeys & privateKeys)
+	bool LocalRouterInfo::CreateBuffer (const PrivateKeys & privateKeys)
 	{
 		auto publicKeys = privateKeys.GetPublic ();
-		if (!publicKeys) return;
+		if (!publicKeys) return false;
 		const auto signatureLen = publicKeys->GetSignatureLen ();
 		if (privateKeys.IsOfflineSignature () || privateKeys.GetSignatureLen () != signatureLen)
 		{
@@ -1955,7 +1955,7 @@ namespace data
 			// instead of writing a transient signature into a slot sized for
 			// the primary key.
 			LogPrint (eLogError, "RouterInfo: Offline signing keys cannot sign our RouterInfo");
-			return;
+			return false;
 		}
 		if (!signatureLen || signatureLen > MAX_RI_SIGNATURE_SIZE)
 		{
@@ -1963,7 +1963,7 @@ namespace data
 			// signature is RSA-4096). Refuse instead of sizing the scratch
 			// signature buffer below what Sign() writes.
 			LogPrint (eLogError, "RouterInfo: Unsupported signature length ", signatureLen);
-			return;
+			return false;
 		}
 		const uint64_t previousTimestamp = GetTimestamp ();
 		RefreshTimestamp ();
@@ -1974,7 +1974,7 @@ namespace data
 		{
 			LogPrint (eLogError, "RouterInfo: Can't serialize our identity");
 			SetTimestamp (previousTimestamp);
-			return;
+			return false;
 		}
 		s.write ((char *)ident, identLen);
 		WriteToStream (s);
@@ -2000,7 +2000,7 @@ namespace data
 					// above and the signature has exactly signatureLen bytes.
 					memcpy (buffer->data () + len, signature.data (), signatureLen);
 					SetBufferLen (len + signatureLen);
-					return;
+					return true;
 				}
 				LogPrint (eLogError, "RouterInfo: Can't allocate buffer for our RouterInfo");
 			}
@@ -2011,6 +2011,7 @@ namespace data
 			LogPrint (eLogError, "RouterInfo: Our RouterInfo is too long ", len + signatureLen);
 		// Do not leave m_Timestamp newer than the retained (old) buffer.
 		SetTimestamp (previousTimestamp);
+		return false;
 	}
 
 	void LocalRouterInfo::UpdateCaps (uint8_t caps)

@@ -130,6 +130,27 @@ namespace data
 		return static_cast<uint32_t> (1 + (count - start) * (peak - 1) / (cap - start));
 	}
 
+	/// Inputs to the opt-in floodfill monitor. Time is monotonic,
+	/// bandwidth is shared KiB/s and peers are established sessions.
+	struct FloodfillConditions
+	{
+		uint32_t uptime;
+		uint64_t sharedKiB;
+		size_t peers;
+		int floodfills;
+		bool reachable, lowLoad, accepting, hidden;
+
+		/// Loss of eligibility overrides the change cooldown.
+		/// Use separate entry and exit levels for the bounded DHT.
+		constexpr bool ShouldParticipate (bool active, uint64_t now, uint64_t changed) const noexcept
+		{
+			if (hidden || !accepting || !reachable || !lowLoad || uptime < 7200 || sharedKiB < 128 || peers < 12)
+				return false;
+			if (changed && (now < changed || now - changed < 21600)) return active;
+			return active ? floodfills <= 200 : floodfills < 100;
+		}
+	};
+
 	/// Bounded, identity-free sample for administrative clients.
 	struct RouterAgeStatus
 	{
@@ -339,6 +360,8 @@ namespace data
 		RouterInfoUsePolicy GetRouterUsePolicy () const;
 		/// Inspect at most the ordinary floodfill store cap.
 		RouterAgeStatus GetRouterAgeStatus () const;
+		/// The startup policy is independent of the effective role.
+		bool IsAutomaticFloodfill () const { return m_AutomaticFloodfill.load (std::memory_order_relaxed); }
 		/// Look up a destination's LeaseSet.
 		/// @return A shared pointer to the currently cached object,
 		///         or null. A later store normally installs a freshly
@@ -537,6 +560,7 @@ namespace data
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
 
+		void MonitorFloodfill (uint64_t now);
 		void HandleDatabaseStoreMsg (std::shared_ptr<const I2NPMessage> msg);
 		void HandleDatabaseLookupMsg (std::shared_ptr<const I2NPMessage> msg);
 		// Java LookupThrottler/FloodThrottler: bound lookup replies and
@@ -565,6 +589,9 @@ namespace data
 		DHTTable m_Floodfills;
 
 		std::atomic<bool> m_IsRunning;
+		std::atomic<bool> m_AutomaticFloodfill { false };
+		uint64_t m_LastFloodfillChange = 0;
+		bool m_SyncFloodfill = false;
 		// False between Stop() and the next Start(). Guards every public
 		// insertion path, including reseed and DatabaseStore handlers.
 		std::atomic<bool> m_AcceptUpdates;

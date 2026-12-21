@@ -195,6 +195,9 @@ public:
 	void SetUnreachable (bool v4, bool v6);
 	void SetReachable (bool v4, bool v6);
 	bool IsFloodfill () const { return m_IsFloodfill.load (std::memory_order_relaxed); };
+	/// Change the local role after signing the updated descriptor.
+	/// Throws on signing failure, preserving the previous role.
+	/// The caller coordinates netDb membership outside its locks.
 	void SetFloodfill (bool floodfill);
 	void SetFamily (const std::string & family);
 	std::string GetFamily () const;
@@ -260,6 +263,8 @@ private:
 	// self-deadlock when a public mutator has to perform several related
 	// changes atomically.
 	void UpdateRouterInfoLocked ();
+	void SaveSignedRouterInfoLocked ();
+	void SetFloodfillPropertiesLocked (bool enabled);
 	void UpdateCapsLocked (uint8_t caps);
 	// Caller must hold m_RouterInfoMutex. Returns true if an address
 	// changed.

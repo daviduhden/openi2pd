@@ -375,6 +375,12 @@ namespace data
 			m_Storage.SetPlace (i2p::fs::GetDataDir ());
 			m_Storage.Init (i2p::data::GetBase64SubstitutionTable ());
 		}
+		bool automatic = false, manual = false;
+		i2p::config::GetOption ("floodfillauto", automatic);
+		i2p::config::GetOption ("floodfill", manual);
+		m_AutomaticFloodfill.store (automatic && !manual, std::memory_order_relaxed);
+		m_LastFloodfillChange = 0;
+		m_SyncFloodfill = false;
 		bool adaptiveAdmission = false;
 		i2p::config::GetOption ("netdb.adaptiveadmission", adaptiveAdmission);
 		m_AdaptiveAdmission.store (adaptiveAdmission, std::memory_order_relaxed);
@@ -573,11 +579,51 @@ namespace data
 		}
 	}
 
+	void NetDb::MonitorFloodfill (uint64_t now)
+	{
+		// Stop holds this lock while joining the worker. Never wait
+		// for it here or allow a promotion after shutdown admission.
+		std::unique_lock lifecycle (m_LifecycleMutex, std::try_to_lock);
+		if (!lifecycle || !m_IsRunning.load (std::memory_order_relaxed) || !IsAutomaticFloodfill ()) return;
+		const auto & local = context.GetRouterInfo ();
+		const bool reachable = transports.IsRunning () && transports.IsOnline () && transports.IsBoundNTCP2 ()
+			&& transports.IsBoundSSU2 () && !transports.RoutesRestricted () && context.GetStatus () == eRouterStatusOK
+			&& local.IsEligibleFloodfill () && local.IsPublishedOn (RouterInfo::eNTCP2V4)
+			&& local.IsPublishedOn (RouterInfo::eSSU2V4);
+		const FloodfillConditions conditions { context.GetUptime (), context.GetTransitBandwidthLimit (),
+			transports.GetNumConnectedPeers (), GetNumFloodfills (), reachable,
+			local.GetCongestion () == RouterInfo::eLowCongestion, context.AcceptsTunnels (), context.IsHidden () };
+		const bool current = context.IsFloodfill ();
+		const bool desired = conditions.ShouldParticipate (current, now, m_LastFloodfillChange);
+		if (current != desired)
+		{
+			// Signing precedes publication of the effective role.
+			// Retry index synchronization if save scheduling throws.
+			m_SyncFloodfill = true;
+			context.SetFloodfill (desired);
+			m_LastFloodfillChange = now;
+		}
+		if (!m_SyncFloodfill) return;
+		{
+			std::lock_guard mapLock (m_RouterInfosMutex);
+			auto own = m_RouterInfos.find (context.GetIdentHash ());
+			if (own == m_RouterInfos.end () || own->second.get () != &local) return;
+			std::lock_guard floodLock (m_FloodfillsMutex);
+			m_Floodfills.Remove (own->first);
+			if (context.IsFloodfill ()) m_Floodfills.Insert (own->second);
+		}
+		m_SyncFloodfill = false;
+		// The ordinary publication timer retries dissemination.
+		if (!context.IsHidden () && !context.IsLimitedConnectivity () && transports.IsRunning ()
+			&& transports.IsOnline () && !transports.RoutesRestricted ())
+			FloodRouterInfo (context.GetRouterInfoSnapshot ());
+	}
+
 	void NetDb::Run ()
 	{
 		i2p::util::SetThreadName ("NetDB");
 
-		uint64_t lastManage = 0;
+		uint64_t lastManage = 0, nextFloodfillCheck = 0;
 		uint64_t lastProfilesCleanup = i2p::util::GetMonotonicMilliseconds (),
 				 lastObsoleteProfilesCleanup = lastProfilesCleanup, lastApplyingProfileUpdates = lastProfilesCleanup;
 		int16_t profilesCleanupVariance = 0, obsoleteProfilesCleanVariance = 0, applyingProfileUpdatesVariance = 0;
@@ -609,6 +655,12 @@ namespace data
 					}
 				}
 				if (!m_IsRunning.load (std::memory_order_relaxed)) break;
+				const auto seconds = i2p::util::GetMonotonicSeconds ();
+				if (IsAutomaticFloodfill () && seconds >= nextFloodfillCheck)
+				{
+					nextFloodfillCheck = seconds + 60;
+					MonitorFloodfill (seconds);
+				}
 				if (!i2p::transport::transports.IsOnline () || !i2p::transport::transports.IsRunning ())
 					continue; // don't manage netdb when offline or transports are not running
 

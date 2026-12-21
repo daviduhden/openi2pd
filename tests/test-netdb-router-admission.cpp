@@ -144,6 +144,36 @@ std::vector<uint8_t> BuildRouterInfo (
 	return buffer;
 }
 
+void TestAutomaticFloodfill ()
+{
+	FloodfillConditions inputs { 7200, 128, 12, 99, true, true, true, false };
+	assert (inputs.ShouldParticipate (false, 7200, 0));
+	inputs.floodfills = 100;
+	assert (!inputs.ShouldParticipate (false, 7200, 0));
+	assert (inputs.ShouldParticipate (true, 28800, 7200));
+	inputs.floodfills = 201;
+	assert (inputs.ShouldParticipate (true, 28799, 7200));
+	assert (!inputs.ShouldParticipate (true, 28800, 7200));
+	inputs.floodfills = 99;
+	assert (!inputs.ShouldParticipate (false, 28799, 7200));
+	for (auto gate : { &FloodfillConditions::reachable, &FloodfillConditions::lowLoad, &FloodfillConditions::accepting,
+			 &FloodfillConditions::hidden })
+	{
+		auto failed = inputs;
+		failed.*gate = !(failed.*gate);
+		assert (!failed.ShouldParticipate (true, 7201, 7200));
+		assert (!failed.ShouldParticipate (false, 7201, 0));
+	}
+	--inputs.peers;
+	assert (!inputs.ShouldParticipate (false, 7200, 0));
+	++inputs.peers;
+	--inputs.sharedKiB;
+	assert (!inputs.ShouldParticipate (false, 7200, 0));
+	++inputs.sharedKiB;
+	--inputs.uptime;
+	assert (!inputs.ShouldParticipate (false, 7200, 0));
+}
+
 void TestPublicationPressure ()
 {
 	constexpr auto cap = NETDB_MAX_ROUTER_INFOS;
@@ -368,6 +398,7 @@ void TestSelectionDoesNotLoadProfiles ()
 
 int main ()
 {
+	TestAutomaticFloodfill ();
 	TestPublicationPressure ();
 	TestRouterInfoStoreCap ();
 	TestTransportFloodAdmission ();

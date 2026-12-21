@@ -464,7 +464,7 @@ void RouterContext::NewRouterInfo ()
 	routerInfo.UpdateCaps (caps); // caps + L
 	routerInfo.SetProperty ("netId", std::to_string (m_NetID.load (std::memory_order_relaxed)));
 	routerInfo.SetProperty ("router.version", I2P_VERSION);
-	routerInfo.CreateBuffer (m_Keys);
+	if (!routerInfo.CreateBuffer (m_Keys)) throw std::runtime_error ("Unable to sign initial RouterInfo");
 	{
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 		m_RouterInfo.SetRouterIdentity (GetIdentity ());
@@ -486,7 +486,11 @@ uint16_t RouterContext::SelectRandomPort () const
 
 void RouterContext::UpdateRouterInfoLocked ()
 {
-	m_RouterInfo.CreateBuffer (m_Keys);
+	if (m_RouterInfo.CreateBuffer (m_Keys)) SaveSignedRouterInfoLocked ();
+}
+
+void RouterContext::SaveSignedRouterInfoLocked ()
+{
 	auto buffer = m_RouterInfo.CopyBuffer ();
 	{
 		// Empty the save slot and hand the latest snapshot to the writer. The
@@ -1021,36 +1025,50 @@ void RouterContext::ClearSSU2Introducers (bool v4)
 
 void RouterContext::SetFloodfill (bool floodfill)
 {
-	if (m_IsFloodfill.exchange (floodfill, std::memory_order_relaxed) != floodfill)
+	std::lock_guard lock (m_RouterInfoMutex);
+	const bool previous = IsFloodfill ();
+	if (previous == floodfill && m_RouterInfo.IsDeclaredFloodfill () == floodfill) return;
+	try
 	{
-		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-		auto addresses = m_RouterInfo.GetAddresses ();
-		if (floodfill)
+		SetFloodfillPropertiesLocked (floodfill);
+		if (!m_RouterInfo.CreateBuffer (m_Keys)) throw std::runtime_error ("Unable to sign floodfill transition");
+	}
+	catch (...)
+	{
+		SetFloodfillPropertiesLocked (previous);
+		throw;
+	}
+	m_IsFloodfill.store (floodfill, std::memory_order_release);
+	SaveSignedRouterInfoLocked ();
+}
+
+void RouterContext::SetFloodfillPropertiesLocked (bool floodfill)
+{
+	auto addresses = m_RouterInfo.GetAddresses ();
+	if (floodfill)
+	{
+		m_RouterInfo.UpdateFloodfillProperty (true);
+		if (addresses)
 		{
-			m_RouterInfo.UpdateFloodfillProperty (true);
-			if (addresses)
-			{
-				// disable introducer for all floodfill's SSU2 addresses
-				UpdateSSU2AddressCapsIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V4Idx], false);
-				UpdateSSU2AddressCapsIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V6Idx], false);
-			}
+			// disable introducer for all floodfill's SSU2 addresses
+			UpdateSSU2AddressCapsIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V4Idx], false);
+			UpdateSSU2AddressCapsIntroducer ((*addresses)[i2p::data::RouterInfo::eSSU2V6Idx], false);
 		}
-		else
+	}
+	else
+	{
+		m_RouterInfo.UpdateFloodfillProperty (false);
+		// we don't publish number of routers and leaseset for non-floodfill
+		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_LEASESETS);
+		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_ROUTERS);
+		if (addresses)
 		{
-			m_RouterInfo.UpdateFloodfillProperty (false);
-			// we don't publish number of routers and leaseset for non-floodfill
-			m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_LEASESETS);
-			m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_ROUTERS);
-			if (addresses)
-			{
-				// enable introducers for published non-floodfill's SSU2 addresses
-				auto addr = (*addresses)[i2p::data::RouterInfo::eSSU2V4Idx];
-				if (addr && addr->published) UpdateSSU2AddressCapsIntroducer (addr, true);
-				addr = (*addresses)[i2p::data::RouterInfo::eSSU2V6Idx];
-				if (addr && addr->published) UpdateSSU2AddressCapsIntroducer (addr, true);
-			}
+			// enable introducers for published non-floodfill's SSU2 addresses
+			auto addr = (*addresses)[i2p::data::RouterInfo::eSSU2V4Idx];
+			if (addr && addr->published) UpdateSSU2AddressCapsIntroducer (addr, true);
+			addr = (*addresses)[i2p::data::RouterInfo::eSSU2V6Idx];
+			if (addr && addr->published) UpdateSSU2AddressCapsIntroducer (addr, true);
 		}
-		UpdateRouterInfoLocked ();
 	}
 }
 
@@ -1593,6 +1611,7 @@ void RouterContext::UpdateStats ()
 		// otherwise a transport-thread address update can serialize a map
 		// while these properties are being inserted.
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
+		if (!IsFloodfill ()) return; // Demoted while waiting.
 		m_RouterInfo.SetProperty (
 			i2p::data::ROUTER_INFO_PROPERTY_LEASESETS, std::to_string (i2p::data::netdb.GetNumLeaseSets ()));
 		m_RouterInfo.SetProperty (

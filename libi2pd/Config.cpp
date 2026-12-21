@@ -121,7 +121,8 @@ namespace config
 			bool_switch ()->default_value (false),
 			"Router will not accept transit tunnels at startup (default: disabled)") ("floodfill",
 			bool_switch ()->default_value (false),
-			"Router will be floodfill (default: disabled)") ("netdb.adaptiveadmission",
+			"Router will be floodfill (default: disabled)") ("floodfillauto", bool_switch ()->default_value (false),
+			"Allow automatic public floodfill participation (default: disabled)") ("netdb.adaptiveadmission",
 			bool_switch ()->default_value (false), "Reduce unsolicited older RouterInfo stores under pressure") (
 			"netdb.correctfloodfill", bool_switch ()->default_value (false), "Correct stale floodfill status") (
 			"bandwidth", value<std::string> ()->default_value (""),

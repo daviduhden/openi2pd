@@ -82,7 +82,8 @@ nat                                    | If true, assume we are behind NAT (defa
 ipv4                                   | Enable communication through IPv4 (default: true)
 ipv6                                   | Enable communication through clearnet IPv6 (default: false)
 notransit                              | Router will not accept transit tunnels, disabling transit traffic completely. G router cap will be published (default: false)
-floodfill                              | Router will be floodfill (default: false)
+floodfill                              | Enable the floodfill role manually (default: false). Takes precedence over floodfillauto.
+floodfillauto                          | Allow automatic public floodfill participation (default: false). Requires two hours of uptime, published IPv4 on NTCP2 and SSU2, transit enabled with at least 128 KiB/s shared, 12 connected peers and low congestion. Promotion requires fewer than 100 known floodfills. A healthy router waits six hours between role changes and leaves above 200 known floodfills. Loss of eligibility can stop participation earlier. Hidden routers cannot join automatically.
 netdb.correctfloodfill                 | Opt in to sending a local non-floodfill RouterInfo to the original authenticated session after a direct RI lookup miss or accepted direct RI publication with an acknowledgement (default: false). One correction per peer per ten minutes, at most 64 total in that interval. Disabled in hidden mode.
 netdb.adaptiveadmission                | Opt in to probabilistic admission for unsolicited RouterInfo publications older than ten minutes above 75% occupancy (default: false). Keeps the hard cap. Updates, lookup replies and reseed bypass the probability check.
 bandwidth                              | Bandwidth limit: integer (kilobytes per second), letters: L (32), O (256), P (2048), X (unlimited), or integer with unit (b, kb, mb, gb), e.g., 100mb = 1000000 kb/s

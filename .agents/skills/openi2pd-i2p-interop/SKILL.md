@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- `floodfillauto` is separate consent and never overrides manual
+  participation. Keep the monitor on the netDb thread with nonblocking
+  lifecycle admission. Sign the role before changing the effective flag
+  and release the RouterInfo lock before updating map and DHT indexes.
+  Test cooldown separately from unsafe conditions, which override it.
+  The bounded native DHT uses 100/200 entry/exit thresholds. Java's
+  large-network thresholds would permanently favor promotion here.
+
 - Floodfill correction is opt-in. Never infer the requester from a
   reply hash alone. Only direct transport ingress can attach a weak
   session to the original message. Verify membership at admission and
