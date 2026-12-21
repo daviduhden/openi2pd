@@ -445,6 +445,7 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     for my $guard (
         [ '-DVCPKG_TARGET_TRIPLET=x64-android', 2, 'Android dependency boundary' ],
         [ '-Pi2pd.abis=arm64-v8a,x86_64', 4, 'Android dependency boundary' ],
+        [ q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"}, 5, 'Android dependency boundary' ],
         [ q{<<<"$listing" | sort -u)" = arm64-v8a}, 2, 'exact APK ABI check missing' ],
       )
     {

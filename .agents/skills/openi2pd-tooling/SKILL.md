@@ -122,6 +122,11 @@ a TUI client.
 
 ## Known issues and decisions
 
+In android_split_errors reject a wrong argument count before reading
+the first match. Test missing CMake forwarding in each Gradle invocation,
+including the emulator. Scan all Perl::Critic file diagnostics even when
+the first script accounts for most findings.
+
 For tests/daemon-recovery.pl keep startup, crash recovery and fixture
 mutation in separate phases. In END, localize the incoming child status
 before reaping so waitpid cannot replace the driver's failure. A failed

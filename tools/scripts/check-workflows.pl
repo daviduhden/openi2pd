@@ -996,7 +996,8 @@ sub android_split_errors {
     my $ui = $jobs->{'android-ui'} // q{};
     push @violations, 'build-android.yml: Android dependency boundary in emulator'
       if index( $ui, '-Pi2pd.abis=x86_64 ' ) < 0
-      || index( $ui, '-Pandroid.injected.build.abi=x86_64 ' ) < 0;
+      || index( $ui, '-Pandroid.injected.build.abi=x86_64 ' ) < 0
+      || index( $ui, q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"} ) < 0;
     push @violations, 'build-android.yml: Android dependency boundary narrowed by injection'
       if index( $main, '-Pandroid.injected.build.abi=' ) >= 0;
     my $assemble = 'Build and verify both Android ABI splits';
@@ -1007,8 +1008,8 @@ sub android_split_errors {
         $step =~ s/^[ \t]*\#[^\n]*$//mgx;
         my @selection = $step =~ /-Pi2pd[.]abis=([^\s\\]+)/gx;
         push @violations, "build-android.yml: Android dependency boundary in $name"
-          unless @selection == 1 && $selection[0] eq 'arm64-v8a,x86_64'
-          && index( $step, q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"} ) >= 0;
+          if @selection != 1 || $selection[0] ne 'arm64-v8a,x86_64'
+          || index( $step, q{-Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"} ) < 0;
     }
     my $apk = android_step_body( $main, $assemble ) // q{};
     for my $required (

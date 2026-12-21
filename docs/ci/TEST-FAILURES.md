@@ -5,6 +5,15 @@ and license details.
 
 # Test failure inventory
 
+## REL-400 Android argument checker
+
+The Perl gate also reported tools/scripts/check-workflows.pl line 1010
+in 50772232552 job 156677521150. It was the only remaining finding in
+[50775107983](https://github.com/daviduhden/openi2pd/actions/runs/50775107983/job/156692746525)
+on `e667790c651caa35114a494e2a2167bcf0194bf9`. Test::More passed.
+Use explicit rejection predicates for count, value and missing argument.
+Mutate each of the five forwarding sites independently.
+
 ## REL-400 upload source contract
 
 [Linux 50772255146](https://github.com/daviduhden/openi2pd/actions/runs/50772255146)
