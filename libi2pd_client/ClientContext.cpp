@@ -1336,6 +1336,7 @@ namespace client
 							auto tun = std::make_shared<i2p::proxy::HTTPProxy> (
 								name, address, port, outproxy, addresshelper, senduseragent, localDestination);
 							if (connectOnly) tun->SetConnectOnly ();
+							else if (section.second.get<bool> ("browserreuse", false)) tun->EnableBrowserReuse ();
 							if (section.second.get<bool> ("auth.enabled", false))
 								tun->SetBasicAuth (section.second.get<std::string> ("auth.username", ""),
 									section.second.get<std::string> ("auth.password", ""));
@@ -1412,7 +1413,9 @@ namespace client
 							const auto oldClient = std::dynamic_pointer_cast<I2PClientTunnel> (existing);
 							const auto oldSocks = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (existing);
 							const auto oldHTTP = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (existing);
-							if (connectOnly != (oldHTTP && oldHTTP->IsConnectOnly ())
+							const auto newHTTP = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (clientTunnel);
+							if ((oldHTTP && oldHTTP->BrowserReuse ()) != (newHTTP && newHTTP->BrowserReuse ())
+								|| connectOnly != (oldHTTP && oldHTTP->IsConnectOnly ())
 								|| ircClient != (oldClient && oldClient->FiltersIRC ())
 								|| socksIRC != (oldSocks && oldSocks->FiltersIRC ()))
 							{

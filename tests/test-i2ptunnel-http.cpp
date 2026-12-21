@@ -38,6 +38,24 @@ static void EverySplit (Parser::Mode mode, const std::string & message, const st
 
 int main ()
 {
+	const std::string first = "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 3\r\n\r\none";
+	const std::string expectedFirst = "HTTP/1.1 200 OK\r\nContent-Length: 3\r\nConnection: keep-alive\r\n\r\none";
+	EverySplit (Parser::Mode::SequentialResponse, first, expectedFirst);
+	Parser second (Parser::Mode::SequentialResponse);
+	assert (second.Feed ("HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n") == Result::Complete);
+	assert (second.ContentLength () == 0);
+	for (auto bad : {
+		"HTTP/1.1 200 OK\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\nextra",
+		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nContent-Length: 0\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nTransfer-Encoding: chunked\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length : 0\r\n\r\n",
+		"HTTP/1.1 200 OK\r\nContent-Length: 0\r\nConnection: Upgrade\r\n\r\n" })
+	{
+		Parser invalid (Parser::Mode::SequentialResponse);
+		assert (invalid.Feed (bad) == Result::Rejected);
+		assert (!invalid.ContentLength ());
+	}
 	const std::string body ("a\0b\r\n", 6);
 	EverySplit (Parser::Mode::ClientRequest, "GET / HTTP/1.1\r\nHost: peer\r\nConnection: Upgrade\r\n\r\n" + body,
 		"GET / HTTP/1.1\r\nHost: peer\r\nConnection: Upgrade\r\nProxy-Connection: close\r\n\r\n" + body);

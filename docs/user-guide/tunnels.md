@@ -72,6 +72,19 @@ connectclient | HTTP proxy restricted to CONNECT with an explicit destination po
 udpclient     | Forwards local UDP endpoint to remote I2P destination
 torrents      | BitTorrent over I2P tunnel with optional loopback JSON-RPC
 
+For a dedicated `httpproxy` tunnel, `browserreuse = true` enables an
+experimental browser connection profile. The default is off. Use it only
+for direct I2P HTTP/1.1 GETs to servers with status 200 and a single
+Content-Length. Other responses on this path, including chunked replies,
+close the connection. Each request is authenticated independently and
+opens a fresh I2P stream. Reuse requires the same host, port and resolved
+I2P identity. The browser socket carries at most eight requests and an
+8 MiB combined request-header and response budget. Header waits are
+limited to 30 seconds and the full response to 60 seconds. There is no
+pipelining. New connections retain the regular Upgrade and CONNECT paths.
+Browser reuse can correlate visits. Performance against representative
+sites still needs measurement.
+
 The `connectclient` profile accepts the same listener, authentication and
 outproxy settings as `httpproxy`. It disables address helpers and requires
 the exact CONNECT method with an explicit port. A supplied Host header

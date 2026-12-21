@@ -20,6 +20,7 @@
 #include <cstdint>
 #include <map>
 #include <memory>
+#include <atomic>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -616,6 +617,32 @@ namespace proxy
 	std::string HTTPProxyDigestChallengeResponse (
 		std::string_view realm, std::string_view nonce, std::string_view opaque, bool stale);
 
+	/// One browser socket can reuse only this exact direct I2P
+	/// authority. No queued request or stream belongs to the record.
+	struct BrowserSequence
+	{
+		std::string host;
+		uint16_t port = 0;
+		std::string destination;
+		size_t remaining = 8 * 1024 * 1024;
+		unsigned requests = 0;
+
+		/// Charge a GET header and pin its resolved identity once.
+		/// The handler serializes all access and rejects a mismatch.
+		bool Admit (const ProxyRequestTarget & target, std::string_view label, size_t bytes)
+		{
+			if (!target.IsValid () || target.useConnect || target.host.empty () || !target.port
+				|| label.empty () || remaining < bytes || requests >= 8) return false;
+			if (requests && (target.host != host || target.port != port || label != destination)) return false;
+			host = target.host;
+			port = target.port;
+			destination.assign (label);
+			remaining -= bytes;
+			++requests;
+			return true;
+		}
+	};
+
 	/// HTTP forward proxy listener. Each accepted handler receives the
 	/// local authentication configuration and selects an I2P destination
 	/// or configured outproxy; the base acceptor owns the handler
@@ -634,6 +661,12 @@ namespace proxy
 		std::string GetOutproxyURL ();
 		/// Restrict this listener before publication.
 		void SetConnectOnly () { m_ConnectOnly = true; m_Addresshelper = false; }
+		/// Enable bounded reuse of the browser socket before Start.
+		void EnableBrowserReuse () { m_BrowserReuse = true; }
+		bool BrowserReuse () const { return m_BrowserReuse && !m_ConnectOnly; }
+		/// Count subsequent requests admitted to a fresh I2P stream.
+		void RecordReuse () { m_ReuseCount.fetch_add (1, std::memory_order_relaxed); }
+		uint64_t ReuseCount () const { return m_ReuseCount.load (std::memory_order_relaxed); }
 		bool IsConnectOnly () const { return m_ConnectOnly; }
 		bool GetHelperSupport () const { return m_Addresshelper; }
 		bool GetSendUserAgent () const { return m_SendUserAgent; }
@@ -670,7 +703,8 @@ namespace proxy
 		std::vector<std::string> m_OutproxyUrls;
 		size_t m_NextOutproxy;
 		bool m_Addresshelper, m_SendUserAgent;
-		bool m_ConnectOnly = false;
+		bool m_ConnectOnly = false, m_BrowserReuse = false;
+		std::atomic<uint64_t> m_ReuseCount { 0 };
 		ProxyBasicAuth m_Auth;
 		ProxyAuthScheme m_AuthScheme = ProxyAuthScheme::None;
 		std::shared_ptr<ProxyDigestAuth> m_DigestAuth;

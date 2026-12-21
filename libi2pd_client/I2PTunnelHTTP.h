@@ -13,6 +13,8 @@
 #define I2PTUNNEL_HTTP_H__
 
 #include <array>
+#include <charconv>
+#include <optional>
 #include <cstddef>
 #include <string>
 #include <string_view>
@@ -98,7 +100,9 @@ public:
 		 * verbatim: the body must still be parsed exactly as the destination
 		 * produced it.
 		 */
-		ClientResponse
+		ClientResponse,
+		// Direct HTTP/1.1 GET responses with a private upstream.
+		SequentialResponse
 	};
 	enum class Result
 	{
@@ -132,6 +136,12 @@ public:
 			{
 				// The client historically counts the terminating empty line.
 				if (m_Mode == Mode::ClientRequest && m_Lines >= I2P_TUNNEL_MAX_NUM_HTTP_HEADERS) return Reject ();
+				if (m_Mode == Mode::SequentialResponse)
+				{
+					if (!m_Lines || !m_Length || input.size () - i - 1 > *m_Length) return Reject ();
+					m_Connection = true;
+					m_Output += "Connection: keep-alive\r\n";
+				}
 				if (m_Mode != Mode::ServerResponse && !m_Connection) m_Output += "Connection: close\r\n";
 				if (m_Mode == Mode::ClientRequest && !m_ProxyConnection) m_Output += "Proxy-Connection: close\r\n";
 				if (m_Mode == Mode::ServerRequest)
@@ -151,6 +161,7 @@ public:
 			// lookalike past the prefix filters. Reject leading SP/HTAB.
 			if (!m_Line.empty () && (m_Line.front () == ' ' || m_Line.front () == '\t')) return Reject ();
 			if (++m_Lines > I2P_TUNNEL_MAX_NUM_HTTP_HEADERS) return Reject ();
+			if (m_Mode == Mode::SequentialResponse && !CheckResponseLine ()) return Reject ();
 			TransformLine ();
 			m_Line.clear ();
 			if (m_Output.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE) return Reject ();
@@ -159,6 +170,11 @@ public:
 	}
 
 	const std::string & Output () const noexcept { return m_Output; }
+	/// Present only for a complete fixed-length sequential response.
+	std::optional<size_t> ContentLength () const noexcept
+	{
+		return m_Result == Result::Complete ? m_Length : std::nullopt;
+	}
 	Result State () const noexcept { return m_Result; }
 
 private:
@@ -171,6 +187,41 @@ private:
 		return true;
 	}
 
+	// Check framing before sanitization strips hop-by-hop fields.
+	bool CheckResponseLine ()
+	{
+		auto line = std::string_view (m_Line);
+		if (!line.ends_with ('\r')) return false;
+		line.remove_suffix (1);
+		for (unsigned char ch : line)
+			if (ch < 32 || ch == 127) return false;
+		if (m_Lines == 1) return line.starts_with ("HTTP/1.1 200 ");
+		const auto colon = line.find (':');
+		if (!colon || colon == line.npos || line.substr (0, colon).find_first_not_of (
+			"abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-") != line.npos) return false;
+		if (StartsWith (line, "Transfer-Encoding:") || StartsWith (line, "Upgrade:")
+			|| StartsWith (line, "Trailer:")) return false;
+		auto value = line.substr (colon + 1);
+		while (value.starts_with (' ')) value.remove_prefix (1);
+		while (value.ends_with (' ')) value.remove_suffix (1);
+		if (StartsWith (line, "Connection:"))
+		{
+			if (m_Connection || !((value.size () == 5 && StartsWith (value, "close"))
+				|| (value.size () == 10 && StartsWith (value, "keep-alive")))) return false;
+			m_Connection = true;
+		}
+		if (StartsWith (line, "Content-Length:"))
+		{
+			if (m_Length || value.empty ()) return false;
+			size_t length = 0;
+			const auto end = value.data () + value.size ();
+			const auto result = std::from_chars (value.data (), end, length);
+			if (result.ec != std::errc {} || result.ptr != end) return false;
+			m_Length = length;
+		}
+		return true;
+	}
+
 	void TransformLine ()
 	{
 		if (m_Mode == Mode::ServerResponse)
@@ -180,8 +231,9 @@ private:
 				std::array<std::string_view, 5> { "Server:", "Date:", "X-Runtime:", "X-Powered-By:", "Proxy" })
 				if (std::string_view (m_Line).starts_with (prefix)) return;
 		}
-		else if (m_Mode == Mode::ClientResponse)
+		else if (m_Mode == Mode::ClientResponse || m_Mode == Mode::SequentialResponse)
 		{
+			if (m_Mode == Mode::SequentialResponse && StartsWith (m_Line, "Connection:")) return;
 			// Hop-by-hop and proxy-only headers must not reach the local
 			// client. Transfer-Encoding stays untouched so the chunked or
 			// identity framing of the body is unchanged.
@@ -237,6 +289,7 @@ private:
 	Mode m_Mode;
 	Result m_Result = Result::Incomplete;
 	std::string m_Host, m_Identity, m_Line, m_Output;
+	std::optional<size_t> m_Length;
 	size_t m_Bytes = 0, m_Lines = 0;
 	bool m_Connection = false, m_ProxyConnection = false;
 };

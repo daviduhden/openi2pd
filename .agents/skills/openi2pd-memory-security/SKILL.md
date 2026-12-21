@@ -116,6 +116,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For browser reuse, keep each authenticated GET on its own I2P stream.
+Pin the resolved address used by CreateStream as well as the authority.
+Review fixed-length response framing before transforming headers. Only
+the final browser write can transfer the socket to a fresh request
+handler. A late read-ready event cannot revoke the next transaction.
+
 For CONNECT-only profiles, check the exact method and authority on the
 fully parsed request before helpers, resolution or upstream selection.
 Preserve coalesced tunnel bytes across the asynchronous 200 response.

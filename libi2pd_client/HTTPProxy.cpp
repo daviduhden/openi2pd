@@ -29,6 +29,7 @@
 #include <string_view>
 #include <atomic>
 #include <memory>
+#include <optional>
 #include <set>
 #include <utility>
 #include <boost/asio.hpp>
@@ -1215,6 +1216,8 @@ namespace proxy
 		return response;
 	}
 
+	// Java distinguishes browser and I2P persistence. This mode
+	// retains only the browser socket, with a fresh upstream per GET.
 	class HTTPReqHandler : public i2p::client::I2PServiceHandler, public std::enable_shared_from_this<HTTPReqHandler>
 	{
 	private:
@@ -1288,7 +1291,8 @@ namespace proxy
 		bool m_UpstreamAbandoned = false;
 		std::string m_OutproxyUrl, m_Response;
 		bool m_Addresshelper, m_SendUserAgent;
-		const bool m_ConnectOnly;
+		const bool m_ConnectOnly, m_BrowserReuse;
+		std::optional<BrowserSequence> m_Sequence;
 		std::string m_ConnectData;
 		// Snapshot of the owner's local credential at accept time. Later
 		// configuration changes apply to new connections only.
@@ -1309,7 +1313,8 @@ namespace proxy
 
 	public:
 		HTTPReqHandler (
-			std::shared_ptr<i2p::client::I2PService> parent, std::shared_ptr<boost::asio::ip::tcp::socket> sock)
+			std::shared_ptr<i2p::client::I2PService> parent, std::shared_ptr<boost::asio::ip::tcp::socket> sock,
+			std::optional<BrowserSequence> sequence = std::nullopt)
 			: I2PServiceHandler (parent)
 			, m_sock (sock)
 			, m_proxysock (std::make_shared<boost::asio::ip::tcp::socket> (parent->GetService ()))
@@ -1321,6 +1326,8 @@ namespace proxy
 			, m_Addresshelper (std::static_pointer_cast<HTTPProxy> (parent)->GetHelperSupport ())
 			, m_SendUserAgent (std::static_pointer_cast<HTTPProxy> (parent)->GetSendUserAgent ())
 			, m_ConnectOnly (std::static_pointer_cast<HTTPProxy> (parent)->IsConnectOnly ())
+			, m_BrowserReuse (std::static_pointer_cast<HTTPProxy> (parent)->BrowserReuse ())
+			, m_Sequence (std::move (sequence))
 			, m_Auth (std::static_pointer_cast<HTTPProxy> (parent)->GetBasicAuth ())
 			, m_AuthScheme (std::static_pointer_cast<HTTPProxy> (parent)->GetAuthScheme ())
 			, m_DigestAuth (std::static_pointer_cast<HTTPProxy> (parent)->GetDigestAuth ())
@@ -1874,6 +1881,12 @@ namespace proxy
 		}
 		LogPrint (eLogDebug, "HTTPProxy: ", m_ClientRequest.method, " for host ", requestTarget.host, ":",
 			requestTarget.port);
+		if (m_Sequence && (!m_BrowserReuse || requestTarget.host != m_Sequence->host
+			|| requestTarget.port != m_Sequence->port || m_ClientRequest.method != "GET"))
+		{
+			Terminate ();
+			return true;
+		}
 		m_Target = requestTarget;
 
 		m_RequestURL.parse (m_ClientRequest.uri);
@@ -1882,7 +1895,7 @@ namespace proxy
 		std::string jump;
 		if (ExtractAddressHelper (m_RequestURL, jump, m_Confirm))
 		{
-			if (!m_Addresshelper || !i2p::client::context.GetAddressBook ().IsEnabled ())
+			if (m_Sequence || !m_Addresshelper || !i2p::client::context.GetAddressBook ().IsEnabled ())
 			{
 				LogPrint (eLogWarning, "HTTPProxy: Addresshelper request rejected");
 				GenericProxyError (
@@ -1990,6 +2003,32 @@ namespace proxy
 		const std::string dest_host = requestTarget.host;
 		const uint16_t dest_port = requestTarget.port;
 		const bool useConnect = requestTarget.useConnect;
+		const auto connection = m_ClientRequest.GetHeader ("Connection");
+		const bool eligible = m_BrowserReuse && m_ClientRequest.method == "GET"
+			&& m_ClientRequest.version == "HTTP/1.1" && i2p::client::IsI2PHost (dest_host)
+			&& !m_ClientRequest.GetNumHeaders ("Upgrade") && !i2p::client::HasConnectionUpgradeToken (connection)
+			&& (connection.empty () || boost::iequals (connection, "keep-alive"));
+		if (m_Sequence && !eligible)
+		{
+			Terminate ();
+			return true;
+		}
+		if (eligible)
+		{
+			const auto host = m_ClientRequest.GetHeader ("Host");
+			const auto expected = dest_host + ":" + std::to_string (dest_port);
+			if (m_ClientRequest.GetNumHeaders ("Host") != 1
+				|| (!boost::iequals (host, expected) && !(dest_port == 80 && boost::iequals (host, dest_host)))
+				|| m_ClientRequest.GetNumHeaders ("Connection") > 1 || m_ClientRequest.GetNumHeaders ("Expect")
+				|| m_ClientRequest.GetNumHeaders ("Transfer-Encoding") || m_ClientRequest.GetNumHeaders ("Content-Length")
+				|| m_recv_buf.size () != static_cast<size_t> (m_req_len))
+			{
+				Terminate ();
+				return true;
+			}
+			if (!m_Sequence) m_Sequence.emplace ();
+		}
+		std::shared_ptr<const i2p::client::Address> bound;
 		if (!useConnect)
 		{
 			SanitizeHTTPRequest (m_ClientRequest);
@@ -2014,6 +2053,16 @@ namespace proxy
 			auto addr = i2p::client::context.GetAddressBook ().GetAddress (dest_host);
 			if (addr)
 			{
+				if (m_Sequence)
+				{
+					const auto label = addr->ToBase32 ();
+					if (!m_Sequence->Admit (requestTarget, label, m_recv_buf.size ()))
+					{
+						Terminate ();
+						return true;
+					}
+					bound = addr;
+				}
 				if (!i2p::client::HasSuffixIgnoreCase (dest_host, ".b32.i2p"))
 				{
 					auto b32Host = addr->ToBase32 ();
@@ -2082,9 +2131,11 @@ namespace proxy
 		auto owner = GetOwner ();
 		if (!owner) return true;
 		owner->UpdateLastActivityTime ();
-		owner->CreateStream (
-			std::bind (&HTTPReqHandler::HandleStreamRequestComplete, shared_from_this (), std::placeholders::_1),
-			dest_host, dest_port);
+		auto complete = std::bind (&HTTPReqHandler::HandleStreamRequestComplete, shared_from_this (), std::placeholders::_1);
+		if (bound)
+			owner->CreateStream (complete, bound, dest_port);
+		else
+			owner->CreateStream (complete, dest_host, dest_port);
 		return true;
 	}
 
@@ -2612,6 +2663,180 @@ namespace proxy
 		boost::asio::steady_timer m_ResponseTimer;
 	};
 
+	// Relay exactly one fixed-length response. Nothing from this
+	// upstream can become the response to a subsequent request.
+	class BrowserTransaction final : public i2p::client::I2PServiceHandler,
+		public std::enable_shared_from_this<BrowserTransaction>
+	{
+	public:
+		using Socket = boost::asio::ip::tcp::socket;
+		using Stream = i2p::stream::Stream;
+		using Header = i2p::client::I2PTunnelHTTPHeader;
+		BrowserTransaction (const std::shared_ptr<i2p::client::I2PService> & owner,
+			std::shared_ptr<Socket> socket, std::shared_ptr<Stream> stream, BrowserSequence sequence)
+			: I2PServiceHandler (owner), m_Socket (std::move (socket)), m_Stream (std::move (stream)),
+			  m_Sequence (std::move (sequence)), m_Deadline (owner->GetService ())
+		{
+		}
+
+		void Begin (std::string_view request)
+		{
+			std::lock_guard lock (m_Gate);
+			if (m_Retired) return;
+			m_Deadline.expires_after (std::chrono::seconds (HTTP_PROXY_RESPONSE_HEADER_TIMEOUT));
+			auto abort = [weak = weak_from_this ()] (const boost::system::error_code & ec)
+			{
+				if (!ec)
+					if (auto self = weak.lock ()) self->Terminate ();
+			};
+			m_Deadline.async_wait (abort);
+			// One outstanding request. No read-ahead or pending queue.
+			m_Socket->async_wait (Socket::wait_read, abort);
+			m_Stream->Send (reinterpret_cast<const uint8_t *> (request.data ()), request.size ());
+			ReadLocked ();
+		}
+
+		void Terminate () override
+		{
+			{
+				std::lock_guard lock (m_Gate);
+				if (m_Retired) return;
+				m_Retired = true;
+				boost::system::error_code ignored;
+				m_Socket->close (ignored);
+				m_Stream->AsyncClose ();
+			}
+			Done (shared_from_this ());
+		}
+
+	private:
+		void ReadLocked ()
+		{
+			// A stopped executor may retain the receive callback.
+			// Keep its buffer alive independently of the transaction.
+			m_Stream->AsyncReceive (boost::asio::buffer (*m_Buffer),
+				[weak = weak_from_this (), buffer = m_Buffer] (const boost::system::error_code & ec, size_t count)
+				{
+					if (auto self = weak.lock ())
+					{
+						if (ec || !count || count > buffer->size ()) return self->Terminate ();
+						self->Relay ({ buffer->data (), count });
+					}
+				}, HTTP_PROXY_RESPONSE_HEADER_TIMEOUT);
+		}
+
+		void Relay (std::string_view data)
+		{
+			std::unique_lock lock (m_Gate);
+			if (m_Retired) return;
+			bool valid = true;
+			if (!m_Length)
+			{
+				const auto state = m_Header.Feed (data);
+				if (state == Header::Result::Incomplete) return ReadLocked ();
+				m_Length = m_Header.ContentLength ();
+				if (m_Length && *m_Length <= m_Sequence.remaining)
+				{
+					data = m_Header.Output ();
+					const auto body = data.find ("\r\n\r\n") + 4;
+					valid = body <= m_Sequence.remaining - *m_Length && data.size () - body <= *m_Length;
+					if (valid)
+					{
+						m_Sequence.remaining -= body + *m_Length;
+						*m_Length -= data.size () - body;
+					}
+				}
+				else valid = false;
+			}
+			else if (data.size () <= *m_Length)
+				*m_Length -= data.size ();
+			else valid = false;
+			if (!valid)
+			{
+				lock.unlock ();
+				return Terminate ();
+			}
+			auto output = std::make_shared<std::string> (data);
+			if (m_HeaderSent == false && (!m_Sequence.remaining || m_Sequence.requests >= 8))
+			{
+				const auto end = output->find ("\r\n\r\n");
+				constexpr std::string_view directive = "Connection: keep-alive";
+				if (end == output->npos || end < directive.size ())
+				{
+					lock.unlock ();
+					return Terminate ();
+				}
+				output->replace (end - directive.size (), directive.size (), "Connection: close");
+			}
+			m_HeaderSent = true;
+			m_Socket->async_write_some (boost::asio::buffer (*output),
+				[weak = weak_from_this (), output] (const boost::system::error_code & ec, size_t written)
+				{
+					if (auto self = weak.lock ()) self->Written (output, ec, written);
+				});
+		}
+
+		void Written (const std::shared_ptr<std::string> & output, const boost::system::error_code & ec, size_t written)
+		{
+			std::unique_lock lock (m_Gate);
+			if (m_Retired) return;
+			if (ec || !written || written > output->size ())
+			{
+				lock.unlock ();
+				return Terminate ();
+			}
+			if (written < output->size ())
+			{
+				output->erase (0, written);
+				m_Socket->async_write_some (boost::asio::buffer (*output),
+					[weak = weak_from_this (), output] (const boost::system::error_code & error, size_t count)
+					{
+						if (auto self = weak.lock ()) self->Written (output, error, count);
+					});
+				return;
+			}
+			if (*m_Length) return ReadLocked ();
+			auto owner = GetOwner ();
+			if (!owner || !m_Sequence.remaining || m_Sequence.requests >= 8)
+			{
+				lock.unlock ();
+				return Terminate ();
+			}
+			boost::system::error_code error;
+			m_Socket->cancel (error);
+			if (error)
+			{
+				lock.unlock ();
+				return Terminate ();
+			}
+			auto next = std::make_shared<HTTPReqHandler> (owner, m_Socket, m_Sequence);
+			m_Retired = true;
+			m_Stream->AsyncClose ();
+			const bool accepted = owner->ReplaceHandler (shared_from_this (), next);
+			lock.unlock ();
+			if (accepted)
+				next->Handle ();
+			else
+			{
+				i2p::client::I2PServiceHandler * rejected = next.get ();
+				rejected->Terminate ();
+				Done (shared_from_this ());
+			}
+		}
+
+		// Stop and handoff share this admission gate. ClearHandlers
+		// releases the owner registry lock before calling Terminate.
+		std::mutex m_Gate;
+		bool m_Retired = false, m_HeaderSent = false;
+		std::shared_ptr<Socket> m_Socket;
+		std::shared_ptr<Stream> m_Stream;
+		BrowserSequence m_Sequence;
+		boost::asio::steady_timer m_Deadline;
+		Header m_Header { Header::Mode::SequentialResponse };
+		std::optional<size_t> m_Length;
+		std::shared_ptr<std::array<char, 16384>> m_Buffer = std::make_shared<std::array<char, 16384>> ();
+	};
+
 	// Completion of the destination stream request. This is the ownership
 	// handoff point: a successful completion moves the client socket into
 	// a new I2PTunnelConnection (registered with the owner) and clears
@@ -2669,8 +2894,29 @@ namespace proxy
 			Done (shared_from_this ());
 			return;
 		}
+		if (m_Sequence)
+		{
+			auto transaction = std::make_shared<BrowserTransaction> (owner, m_sock, stream, *m_Sequence);
+			m_sock.reset ();
+			if (!owner->ReplaceHandler (shared_from_this (), transaction))
+			{
+				transaction->Terminate ();
+				Done (shared_from_this ());
+				return;
+			}
+			if (m_Sequence->requests > 1) std::static_pointer_cast<HTTPProxy> (owner)->RecordReuse ();
+			transaction->Begin (m_send_buf);
+			return;
+		}
 		auto connection = std::make_shared<HTTPProxyClientConnection> (owner, m_sock, stream);
-		owner->AddHandler (connection);
+		if (!owner->ReplaceHandler (shared_from_this (), connection))
+		{
+			i2p::client::I2PServiceHandler * rejected = connection.get ();
+			rejected->Terminate ();
+			m_sock.reset ();
+			Done (shared_from_this ());
+			return;
+		}
 		connection->StartResponse (reinterpret_cast<const uint8_t *> (m_send_buf.data ()), m_send_buf.length ());
 		// Ownership of the client socket is handed to the tunnel connection.
 		// Do not close it from this handler's destructor.

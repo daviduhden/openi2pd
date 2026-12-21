@@ -236,6 +236,17 @@ void TestRequestTargetSchemes ()
 	assert (!ClassifyRequestTarget ("GET", "/x", "exa<mple.i2p").IsValid ());
 	assert (!ClassifyRequestTarget ("GET", "/x", "example.i2p:0").IsValid ());
 	assert (ProxyTargetErrorStatus (ProxyTargetError::Malformed) == 400);
+	i2p::proxy::BrowserSequence sequence;
+	assert (sequence.Admit (absolute, "first", 48));
+	assert (!sequence.Admit (defaults, "first", 48));
+	assert (!sequence.Admit (absolute, "other", 48));
+	const auto other = ClassifyRequestTarget ("GET", "http://other.i2p:8080/", {});
+	assert (!sequence.Admit (other, "first", 48));
+	assert (sequence.Admit (absolute, "first", 48));
+	assert (sequence.requests == 2);
+	assert (!sequence.Admit (absolute, "first", sequence.remaining + 1));
+	while (sequence.requests < 8) assert (sequence.Admit (absolute, "first", 48));
+	assert (!sequence.Admit (absolute, "first", 48));
 }
 
 /*
