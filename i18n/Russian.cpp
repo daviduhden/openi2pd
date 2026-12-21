@@ -52,6 +52,8 @@ namespace i18n
 			{ "Import private lease-access for this run? [y/N] ", "Импортировать закрытый lease-access на этот сеанс? [д/Н] " },
 			{ "Revoke access for %s? [y/N] ", "Отозвать доступ для %s? [д/Н] " },
 			{ "Family | J change", "Семейство | J изменить" },
+			{ "Next start | Y save", "При запуске | Y сохранить" },
+			{ "Public link after restart: %s -> %s. Save? [y/N] ", "Публичная связь после перезапуска: %s -> %s. Сохранить? [д/Н] " },
 			{ "Installed family (- to leave): ", "Установленное семейство (- для выхода): " },
 			{ "Invalid or unchanged family", "Семейство неверно или не изменилось" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "Публичная связь на этот сеанс: %s -> %s. Подтвердить? [д/Н] " },

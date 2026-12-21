@@ -12,15 +12,36 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
         int revoked, int warnings) {
     /** Return the verified-at-publication label, "-" or unknown. */
     static String membership(String raw) {
+        return label(raw, "membership=");
+    }
+
+    static String savedMembership(String raw) {
+        return label(raw, "savedMembership=");
+    }
+
+    static boolean validLabel(String name) {
+        if (name == null) return false;
+        if (name.equals("-")) return true;
+        return name.matches("[a-z0-9._-]{1,32}") && name.matches(".*[a-z0-9].*")
+                && !name.startsWith(".") && !name.endsWith(".") && !name.contains("..")
+                && !name.matches("(nul|con|aux|prn|com[0-9]|lpt[0-9])([.].*)?");
+    }
+
+    static boolean saveCommand(String line) {
+        if (!line.startsWith("ADMIN FAMILY-SAVE ")) return false;
+        String[] parts = line.split(" ", 5);
+        return parts.length == 4 && validLabel(parts[2]) && validLabel(parts[3])
+                && !parts[2].equals(parts[3]);
+    }
+
+    private static String label(String raw, String key) {
         if (raw == null || raw.length() > 1024) return null;
         String found = null;
         for (String line : raw.split("\n", 24)) {
-            if (!line.startsWith("membership=")) continue;
+            if (!line.startsWith(key)) continue;
             if (found != null) return null;
-            found = line.substring("membership=".length());
-            if (!found.equals("-") && (!found.matches("[a-z0-9._-]{1,32}")
-                    || !found.matches(".*[a-z0-9].*") || found.startsWith(".")
-                    || found.endsWith(".") || found.contains(".."))) return null;
+            found = line.substring(key.length());
+            if (!validLabel(found)) return null;
         }
         return found;
     }

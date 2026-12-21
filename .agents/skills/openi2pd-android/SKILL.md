@@ -128,6 +128,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Android About displays verified membership separately from the next
+  start reference. Admit only FAMILY-SAVE through REVIEW, never a live
+  membership mutation. Recheck the saved name after confirmation, and
+  retire prompts and callbacks on disconnect or view destruction.
+
 - Accept either three live rate pages or five including both
   optional archive intervals. Preserve missing slots through JNI,
   RouterStatusParser and RouterControlCodec. Expose all three rates

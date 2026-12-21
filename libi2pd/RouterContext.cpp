@@ -39,6 +39,7 @@
 #include "version.h"
 #include "Log.h"
 #include "Family.h"
+#include "PrivateInput.h"
 #include "ECIESX25519AEADRatchetSession.h"
 #include "Transports.h"
 #include "Tunnel.h"
@@ -1125,14 +1126,92 @@ std::string RouterContext::GetRouterInfoProperty (const std::string & key) const
 	return m_RouterInfo.GetProperty (key);
 }
 
-bool RouterContext::SetFamily (const std::string & family, std::optional<std::string_view> expected)
+std::string RouterContext::SavedFamily () const
+{
+	std::lock_guard lock (m_SavedFamilyMutex);
+	return m_SavedFamily;
+}
+
+bool RouterContext::RestoreFamily (const std::string & configured, bool explicitOption)
+{
+	std::lock_guard lock (m_SavedFamilyMutex);
+	m_SavedFamily.clear ();
+	if (explicitOption || !configured.empty () || m_RouterSigner) return SetFamily (configured);
+	constexpr auto leaf = i2p::data::FAMILY_REFERENCE_LEAF;
+	const bool delegated = i2p::data::RequiresArtifactStorage ();
+	std::error_code ec;
+	if (!delegated && std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf), ec).type ()
+		== std::filesystem::file_type::not_found)
+	{
+		m_SavedFamily = "-";
+		return SetFamily ({});
+	}
+	try
+	{
+		return i2p::fs::ReadPrivateLeaf (leaf, i2p::data::FAMILY_REFERENCE_MAX, [&] (std::string_view record)
+		{
+			if (delegated && record == i2p::data::FAMILY_REFERENCE_ABSENT)
+			{
+				m_SavedFamily = "-";
+				return SetFamily ({});
+			}
+			if (record.size () < 70 || !record.starts_with ("FAM1")) return false;
+			const auto delimiter = record.size () - 65;
+			const auto name = record.substr (4, delimiter - 4);
+			const auto pin = record.substr (delimiter + 1);
+			if (record[delimiter] != ':' || !i2p::data::IsLocalFamilyName (name)
+				|| pin.find_first_not_of ("0123456789abcdef") != pin.npos) return false;
+			// A stale enrollment remains removable after a key
+			// change. It cannot authorize a different certificate.
+			m_SavedFamily = name;
+			return SetFamily (m_SavedFamily, std::nullopt, pin);
+		});
+	}
+	catch (const std::runtime_error &) { return false; }
+}
+
+bool RouterContext::SaveFamily (std::string_view expected, std::string_view target)
+{
+	if (m_RouterSigner || expected.empty () || expected == target || SavedFamily () != expected
+		|| (target != "-" && !i2p::data::IsLocalFamilyName (target))) return false;
+	std::string next (target), record;
+	if (target != "-")
+	{
+		if (!m_Keys.GetPublic ()) return false;
+		std::string pin;
+		if (i2p::data::CreateFamilySignature (next, GetIdentHash (), {}, &pin).empty () || pin.size () != 64)
+			return false;
+		record = "FAM1" + next + ":" + pin;
+	}
+	{
+		std::lock_guard lock (m_SavedFamilyMutex);
+		if (m_SavedFamily != expected) return false;
+		// Invalidate admission before I/O. A lost reply leaves
+		// the result ambiguous until the next startup read.
+		m_SavedFamily.clear ();
+	}
+	constexpr auto leaf = i2p::data::FAMILY_REFERENCE_LEAF;
+	constexpr auto kind = i2p::data::StorageArtifact::FamilyReference;
+	if (target == "-")
+	{
+		if (!i2p::data::RemoveArtifact (kind, leaf)) return false;
+	}
+	else if (!i2p::data::WriteArtifact (kind, leaf,
+		{ reinterpret_cast<const uint8_t *> (record.data ()), record.size () })) return false;
+	std::lock_guard lock (m_SavedFamilyMutex);
+	m_SavedFamily.swap (next);
+	return true;
+}
+
+bool RouterContext::SetFamily (const std::string & family, std::optional<std::string_view> expected,
+	std::string_view pin)
 {
 	std::string signature;
 	i2p::data::FamilyID id = 0;
 	if (!family.empty ())
 	{
 		if (m_RouterSigner || !m_Keys.GetPublic () || !i2p::data::IsLocalFamilyName (family)) return false;
-		signature = i2p::data::CreateFamilySignature (family, GetIdentHash ());
+		signature = i2p::data::CreateFamilySignature (family, GetIdentHash (), pin);
 		if (signature.empty ()) return false;
 		id = i2p::data::netdb.GetFamilies ().GetFamilyID (family);
 	}

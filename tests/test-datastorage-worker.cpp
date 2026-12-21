@@ -180,6 +180,29 @@ int main (int argc, char ** argv)
 		assert (!client.ReadPrivate (name, archive));
 		assert (client.Remove (kind, name));
 	}
+	{
+		const auto kind = StorageArtifact::FamilyReference;
+		const auto name = "family-membership-v1";
+		const auto payload = Bytes (17, 101);
+		std::array<char, 101> record {};
+		assert (client.ReadPrivate (name, record) == 4 && std::string_view (record.data (), 4) == "FAM0");
+		assert (!client.Write (kind, "family/team.key", payload));
+		assert (!client.Write (kind, name, Bytes (17, 69)));
+		assert (!client.Write (kind, name, Bytes (17, 102)));
+		assert (client.Write (kind, name, payload));
+		assert (client.ReadPrivate (name, record) == record.size ());
+		assert (std::string_view (record.data (), record.size ()) ==
+			std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
+		assert (client.Remove (kind, name));
+		assert (!std::filesystem::exists (root / name));
+		{
+			std::ofstream out (root / name);
+			out << "FAM0";
+		}
+		assert (!::chmod ((root / name).c_str (), 0600));
+		assert (!client.ReadPrivate (name, record));
+		assert (client.Remove (kind, name));
+	}
 	// Managed identity leaves survive profile changes and removal.
 	{
 		const auto base = "managed-" + std::string (32, 'f');

@@ -1197,7 +1197,7 @@ namespace tui
 				request.argument = std::string (level);
 				request.type = RequestType::AdminLogLevel;
 			}
-			else if (action == "FAMILY-SET")
+			else if (action == "FAMILY-SET" || action == "FAMILY-SAVE")
 			{
 				const auto before = detail::NextToken (rest);
 				const auto after = detail::NextToken (rest);
@@ -1205,6 +1205,7 @@ namespace tui
 					|| (after != "-" && !i2p::data::IsLocalFamilyName (after)) || before == after)
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid membership" });
 				request.type = RequestType::AdminSetFamily;
+				request.enabled = action == "FAMILY-SAVE";
 				request.argument = before;
 				request.argument2 = after;
 			}

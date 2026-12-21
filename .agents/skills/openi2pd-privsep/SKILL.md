@@ -105,6 +105,11 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Family enrollment reads the reference with class 20, independently
+  of the family key selector. Write/remove kind 13 only touches the
+  fixed reference leaf. Reject short files that mimic absence. A lost
+  write acknowledgment blocks new edits until startup resolves state.
+
 - Traffic history uses separate write kind 12 and read class 19.
   Keep the exact private leaf and record size aligned with
   `TrafficHistory::Archive`. Exercise removal and distinguish the

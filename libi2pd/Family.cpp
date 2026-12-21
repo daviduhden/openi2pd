@@ -266,7 +266,29 @@ namespace data
 			&& it->second.trust.current && !it->second.trust.fingerprint.empty ();
 	}
 
-	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident)
+	std::string Families::MatchingAnchor (const std::string & family, EVP_PKEY * key) const
+	{
+		std::shared_lock lock (m_SigningKeysMutex);
+		auto it = m_SigningKeys.find (family);
+		if (!key || !m_Trust.complete || it == m_SigningKeys.end () || !it->second.localIssuer
+			|| !it->second.pkey) return {};
+		auto entry = it->second.trust;
+		entry.Refresh (std::time (nullptr));
+		if (!entry.current || entry.fingerprint.size () != 64) return {};
+#ifdef LIBRESSL_VERSION_NUMBER
+		const auto * ec = EVP_PKEY_get0_EC_KEY (key);
+		if (!ec || EVP_PKEY_cmp (key, it->second.pkey.get ()) != 1 || EC_KEY_check_key (ec) != 1) return {};
+#else
+		if (EVP_PKEY_eq (key, it->second.pkey.get ()) != 1) return {};
+		std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> check (
+			EVP_PKEY_CTX_new_from_pkey (nullptr, key, nullptr), EVP_PKEY_CTX_free);
+		if (!check || EVP_PKEY_pairwise_check (check.get ()) != 1) return {};
+#endif
+		return entry.fingerprint;
+	}
+
+	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident,
+		std::string_view pin, std::string * observed)
 	{
 		if (!IsLocalFamilyName (family)) return {};
 		// Publication must use the current on-disk anchors. The
@@ -295,6 +317,8 @@ namespace data
 			return { };
 		}
 
+		const auto anchor = installed.MatchingAnchor (family, pkey.get ());
+		if (anchor.empty () || (!pin.empty () && anchor != pin)) return {};
 		std::array<uint8_t, 100> buf { };
 		std::memcpy (buf.data (), family.data (), family.size ());
 		std::memcpy (buf.data () + family.size (), ident.data (), IdentHash::len);
@@ -320,6 +344,7 @@ namespace data
 			return { };
 		auto encoded = ByteStreamToBase64 (signature.data (), signature.size ());
 		if (!installed.VerifyFamily (family, ident, encoded)) return {};
+		if (observed) *observed = anchor;
 		return encoded;
 	}
 }

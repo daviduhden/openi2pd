@@ -1866,6 +1866,8 @@ namespace tui
 				append ("family", i2p::data::netdb.GetFamilies ().GetTrustInventory ());
 				const auto member = i2p::context.GetFamily ();
 				AppendField (rows, "membership", member.empty () ? std::string ("-") : member);
+				const auto saved = i2p::context.SavedFamily ();
+				if (!saved.empty ()) AppendField (rows, "savedMembership", saved);
 				append ("reseed", i2p::data::netdb.GetReseedTrust ());
 				AppendField (rows, "total", cursor);
 				AppendField (rows, "count", emitted);

@@ -130,6 +130,10 @@ installed key. Unknown remote families are tolerated by VerifyFamily,
 so that call alone cannot authorize membership. Stage both properties
 and atomically replace the complete signed RouterInfo. Keep the missing
 key, duplicate anchor, stale selection and leave cases in test-su3-bounds.
+For saved membership compare the installed private pair to the current
+certificate and require its pinned DER digest before the family signature.
+Reissuing a certificate with the same key must still block enrollment.
+Do not treat the saved name or the cached RouterInfo as an authorization.
 
 - For `privsep.routersigner`, preserve the Ed25519/X25519 file split.
   The core reads the 391-byte identity and X25519 secret. The Linux

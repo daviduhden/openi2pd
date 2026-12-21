@@ -60,8 +60,12 @@ enum class StorageArtifact : uint8_t
 	NetworkPlan,
 	TunnelProfile,
 	TunnelIdentity,
-	TrafficArchive
+	TrafficArchive,
+	FamilyReference
 };
+inline constexpr char FAMILY_REFERENCE_LEAF[] = "family-membership-v1";
+inline constexpr size_t FAMILY_REFERENCE_MAX = 4 + 32 + 1 + 64;
+inline constexpr std::string_view FAMILY_REFERENCE_ABSENT = "FAM0";
 inline constexpr char TRAFFIC_ARCHIVE_LEAF[] = "traffic-history-v1";
 inline constexpr size_t TRAFFIC_ARCHIVE_SIZE = 392;
 inline constexpr std::string_view TRAFFIC_ARCHIVE_ABSENT = "OIH0";
@@ -77,7 +81,7 @@ constexpr size_t STORED_TAG_BYTES = 68;
 /// New classes use an explicit extent, even for empty writes.
 constexpr bool UsesArtifactChunks (StorageArtifact kind)
 {
-	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::TrafficArchive;
+	return kind >= StorageArtifact::GarlicTags && kind <= StorageArtifact::FamilyReference;
 }
 
 /// Managed identities and profile tombstones survive retirement.
@@ -119,6 +123,7 @@ inline constexpr size_t ROUTER_CACHE_LIMIT = 4096;
 /// directory component is the fixed family directory.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
+	if (name == FAMILY_REFERENCE_LEAF) return { 20, FAMILY_REFERENCE_MAX };
 	if (name == TRAFFIC_ARCHIVE_LEAF) return { 19, TRAFFIC_ARCHIVE_SIZE };
 	if (name == "lease-access") return { 1, 512 };
 	if (name == "tunnel-filter.b32") return { 16, 16384 };
@@ -183,6 +188,8 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
 	case StorageArtifact::TunnelProfile: return IsManagedLeaf (kind, name) && size > 0 && size <= 1024;
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name) && size > 0 && size <= 4096;
+	case StorageArtifact::FamilyReference:
+		return name == FAMILY_REFERENCE_LEAF && size >= 70 && size <= FAMILY_REFERENCE_MAX;
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF && size == TRAFFIC_ARCHIVE_SIZE;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1" && size > 0 && size <= 128;
 	case StorageArtifact::Subscriptions: return size <= 64 * 1024;

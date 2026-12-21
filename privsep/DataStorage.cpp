@@ -307,6 +307,7 @@ namespace
 			return true;
 		case i2p::data::StorageArtifact::TunnelProfile:
 		case i2p::data::StorageArtifact::TunnelIdentity:
+		case i2p::data::StorageArtifact::FamilyReference:
 		case i2p::data::StorageArtifact::TrafficArchive:
 		case i2p::data::StorageArtifact::NetworkPlan:
 		case i2p::data::StorageArtifact::Subscriptions:
@@ -534,9 +535,11 @@ namespace
 				leaf += 7;
 			}
 			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
-			if (file.value < 0 && errno == ENOENT && selector == i2p::data::TRAFFIC_ARCHIVE_LEAF)
+			if (file.value < 0 && errno == ENOENT && (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
+				|| selector == i2p::data::FAMILY_REFERENCE_LEAF))
 			{
-				const auto absent = i2p::data::TRAFFIC_ARCHIVE_ABSENT;
+				const auto absent = selector == i2p::data::TRAFFIC_ARCHIVE_LEAF
+					? i2p::data::TRAFFIC_ARCHIVE_ABSENT : i2p::data::FAMILY_REFERENCE_ABSENT;
 				bytes.assign (absent.begin (), absent.end ());
 				return true;
 			}
@@ -555,6 +558,7 @@ namespace
 				|| st.st_nlink != 1 || ((cache || st.st_uid) && st.st_uid != ::geteuid ())
 				|| (st.st_mode & (cache ? 0022 : 0077))
 				|| (selector == i2p::data::TRAFFIC_ARCHIVE_LEAF && st.st_size != static_cast<off_t> (limit))
+				|| (selector == i2p::data::FAMILY_REFERENCE_LEAF && st.st_size < 70)
 				|| st.st_size <= 0 || st.st_size > static_cast<off_t> (limit))
 				return false;
 			bytes.resize (static_cast<size_t> (st.st_size));
@@ -702,6 +706,7 @@ bool IsKnownArtifactKind (uint8_t kind)
 	case i2p::data::StorageArtifact::AddressEtag:
 	case i2p::data::StorageArtifact::TunnelProfile:
 	case i2p::data::StorageArtifact::TunnelIdentity:
+	case i2p::data::StorageArtifact::FamilyReference:
 	case i2p::data::StorageArtifact::TrafficArchive:
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions:
@@ -723,6 +728,7 @@ const char * ArtifactDirectory (i2p::data::StorageArtifact kind)
 	case i2p::data::StorageArtifact::AddressEtag: return "addressbook";
 	case i2p::data::StorageArtifact::TunnelProfile:
 	case i2p::data::StorageArtifact::TunnelIdentity:
+	case i2p::data::StorageArtifact::FamilyReference:
 	case i2p::data::StorageArtifact::TrafficArchive:
 	case i2p::data::StorageArtifact::NetworkPlan:
 	case i2p::data::StorageArtifact::Subscriptions: return ".";
@@ -754,6 +760,7 @@ bool IsCanonicalArtifactName (i2p::data::StorageArtifact kind, std::string_view 
 	}
 	case i2p::data::StorageArtifact::TunnelProfile:
 	case i2p::data::StorageArtifact::TunnelIdentity: return i2p::data::IsManagedLeaf (kind, name);
+	case i2p::data::StorageArtifact::FamilyReference: return name == i2p::data::FAMILY_REFERENCE_LEAF;
 	case i2p::data::StorageArtifact::TrafficArchive: return name == i2p::data::TRAFFIC_ARCHIVE_LEAF;
 	case i2p::data::StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case i2p::data::StorageArtifact::Subscriptions: return name == "subscriptions.txt";

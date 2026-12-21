@@ -35,7 +35,7 @@ namespace
 	// a failing worker cannot turn a persistence pass into unbounded log
 	// output.
 	constexpr uint64_t ARTIFACT_LOG_INTERVAL_MS = 60 * 1000;
-	std::array<std::atomic<uint64_t>, 12> artifactLogNotBefore { };
+	std::array<std::atomic<uint64_t>, 13> artifactLogNotBefore { };
 
 	uint64_t SteadyMilliseconds ()
 	{
@@ -60,6 +60,7 @@ namespace
 		case StorageArtifact::TunnelProfile: return 9;
 		case StorageArtifact::TunnelIdentity: return 10;
 		case StorageArtifact::TrafficArchive: return 11;
+		case StorageArtifact::FamilyReference: return 12;
 		}
 		return 0;
 	}
@@ -76,6 +77,7 @@ namespace
 		case StorageArtifact::AddressEtag:
 		case StorageArtifact::TunnelProfile:
 		case StorageArtifact::TunnelIdentity:
+		case StorageArtifact::FamilyReference:
 		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions:
@@ -160,6 +162,7 @@ namespace
 		case StorageArtifact::AddressEtag: return i2p::fs::DataDirPath ("addressbook", "etags", encoded + ".txt");
 		case StorageArtifact::TunnelProfile:
 		case StorageArtifact::TunnelIdentity:
+		case StorageArtifact::FamilyReference:
 		case StorageArtifact::TrafficArchive:
 		case StorageArtifact::NetworkPlan:
 		case StorageArtifact::Subscriptions: return i2p::fs::DataDirPath (encoded);
@@ -190,7 +193,7 @@ namespace
 	bool DirectRemoveArtifact (StorageArtifact kind, std::string_view name)
 	{
 		const auto path = DirectArtifactPath (kind, name);
-		if (kind == StorageArtifact::TrafficArchive)
+		if (kind == StorageArtifact::TrafficArchive || kind == StorageArtifact::FamilyReference)
 		{
 			std::error_code ec;
 			const auto status = std::filesystem::symlink_status (path, ec);
@@ -245,6 +248,7 @@ const char * StorageArtifactName (StorageArtifact kind)
 	case StorageArtifact::TunnelProfile: return "tunnel-profile";
 	case StorageArtifact::TunnelIdentity: return "tunnel-identity";
 	case StorageArtifact::TrafficArchive: return "traffic-archive";
+	case StorageArtifact::FamilyReference: return "family-reference";
 	case StorageArtifact::NetworkPlan: return "network-plan";
 	case StorageArtifact::Subscriptions: return "subscriptions";
 	}
@@ -262,6 +266,7 @@ bool IsValidArtifactName (StorageArtifact kind, std::string_view name)
 	case StorageArtifact::AddressEtag: return name.size () == 52 && IsCanonicalIdentityHashBase32 (name);
 	case StorageArtifact::TunnelProfile:
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name);
+	case StorageArtifact::FamilyReference: return name == FAMILY_REFERENCE_LEAF;
 	case StorageArtifact::TrafficArchive: return name == TRAFFIC_ARCHIVE_LEAF;
 	case StorageArtifact::NetworkPlan: return name == "network-plan-v1";
 	case StorageArtifact::Subscriptions: return name == "subscriptions.txt";

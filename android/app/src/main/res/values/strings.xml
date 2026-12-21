@@ -871,6 +871,10 @@ Defines native Android application resources.
     <string name="peer_unavailable">Test unavailable or too recent</string>
     <string name="about_family">Family certificates</string>
     <string name="about_membership_none">No router family</string>
+    <string name="about_family_next">Family at next start · %1$s</string>
+    <string name="about_family_name">Installed family name or - to leave</string>
+    <string name="about_family_confirm">Save %1$s → %2$s for future starts? Joining publicly links this router to the family. Leaving cannot erase past announcements.</string>
+    <string name="about_family_invalid">Invalid or unchanged family</string>
     <string name="about_membership_verified">Family verified at publication · %1$s</string>
     <string name="about_reseed">Reseed certificates</string>
     <string name="about_trust_summary">%1$s\n%2$s\n%3$s</string>

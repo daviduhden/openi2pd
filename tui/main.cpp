@@ -1880,6 +1880,7 @@ private:
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
 	std::string m_PreviousFamily, m_PendingFamily;
+	bool m_SaveFamily = false;
 	std::string m_PendingReseed;
 	bool m_ShowTrust = false;
 	bool m_ShowAccess = false;
@@ -4282,16 +4283,22 @@ void App::CommitPrompt ()
 			return;
 		}
 		m_PendingFamily = input;
-		BeginPrompt (PromptKind::ConfirmFamily, i2p::i18n::tr (
-			"Public link for this run: %s -> %s. Confirm? [y/N] ",
-			m_PreviousFamily.c_str (), m_PendingFamily.c_str ()));
+		if (m_SaveFamily)
+			BeginPrompt (PromptKind::ConfirmFamily, i2p::i18n::tr (
+				"Public link after restart: %s -> %s. Save? [y/N] ",
+				m_PreviousFamily.c_str (), m_PendingFamily.c_str ()));
+		else
+			BeginPrompt (PromptKind::ConfirmFamily, i2p::i18n::tr (
+				"Public link for this run: %s -> %s. Confirm? [y/N] ",
+				m_PreviousFamily.c_str (), m_PendingFamily.c_str ()));
 		return;
 	}
 	if (kind == PromptKind::ConfirmFamily)
 	{
 		if (IsAffirmative (ToLowerAscii (Trim (input))))
 		{
-			SendAdminCommand ("ADMIN FAMILY-SET " + m_PreviousFamily + " " + m_PendingFamily);
+			SendAdminCommand ((m_SaveFamily ? "ADMIN FAMILY-SAVE " : "ADMIN FAMILY-SET ")
+				+ m_PreviousFamily + " " + m_PendingFamily);
 			m_Trust.clear ();
 		}
 		return;
@@ -6506,6 +6513,9 @@ void App::DrawNetDb (int top, int height, int width)
 		const auto membership = field ("membership");
 		if (membership == "-" || i2p::data::IsLocalFamilyName (membership))
 			show ("Family | J change", membership);
+		const auto saved = field ("savedMembership");
+		if (saved == "-" || i2p::data::IsLocalFamilyName (saved))
+			show ("Next start | Y save", saved);
 		line (std::string (i2p::i18n::tr ("Loaded / rejected / revoked / date or digest alerts")));
 		for (const std::string purpose : { "family", "reseed" })
 		{
@@ -8477,7 +8487,9 @@ void App::HandleKey (int key)
 			m_Trust.clear ();
 			return;
 		case 'J':
-			m_PreviousFamily = MapValue (m_Trust, "membership");
+		case 'Y':
+			m_SaveFamily = key == 'Y';
+			m_PreviousFamily = MapValue (m_Trust, m_SaveFamily ? "savedMembership" : "membership");
 			if (m_PreviousFamily == "-" || i2p::data::IsLocalFamilyName (m_PreviousFamily))
 				BeginPrompt (PromptKind::FamilyName, "Installed family (- to leave): ");
 			return;

@@ -525,6 +525,17 @@ Direct mode keeps the original filenames and contents.
 | 16 | `tunnel-filter.b32` | 16,384 |
 | 17, 18 | `addressbook/notes-v1.txt`, `addressbook/private-v1.txt` | 65,536 |
 | 19 | `traffic-history-v1` | 392 |
+| 20 | `family-membership-v1` | 101 |
+
+Family enrollment uses private read class 20 and artifact kind 13.
+The file contains ASCII `FAM1`, the local family name (1 to 32 bytes),
+a colon and the 64 lowercase hex characters of the SHA-256 digest of
+the installed DER certificate. No newline, private key or signature is
+stored. The data worker synthesizes `FAM0` only when the file is absent.
+A short existing file cannot impersonate absence. Removal deletes the
+reference and keeps the installed credentials. Older releases ignore
+this reference. Clear it before downgrading to avoid accidental reuse
+on upgrade. The configured `family` option has separate precedence.
 
 Traffic history uses artifact write/remove kind 12 and read class 19
 with one fixed private filename. The optional v1 record is exactly 392

@@ -200,11 +200,36 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 		i2p::RouterContext router;
 		router.Init ();
 		assert (!router.SetFamily ("other"));
+		assert (router.RestoreFamily ("", true) && router.SavedFamily ().empty ());
+		assert (!router.SaveFamily ("-", "team"));
+		assert (router.RestoreFamily ("", false) && router.SavedFamily () == "-");
+		assert (!router.SaveFamily ("stale", "team") && !router.SaveFamily ("-", "../key"));
+		assert (router.SaveFamily ("-", "team"));
+		assert (router.GetFamily ().empty () && router.SavedFamily () == "team");
+		assert (router.RestoreFamily ("", false) && router.GetFamily () == "team");
+		assert (router.SetFamily ("", "team"));
+		// Reissuing the same public key changes the pinned cert.
+		assert (ASN1_INTEGER_set (X509_get_serialNumber (localCert.get ()), 2) == 1);
+		assert (X509_sign (localCert.get (), key.get (), md) > 0);
+		{
+			std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (anchor.string ().c_str (), "w"), BIO_free);
+			assert (file && PEM_write_bio_X509 (file.get (), localCert.get ()) == 1);
+		}
+		assert (!router.RestoreFamily ("", false) && router.GetFamily ().empty ());
+		assert (router.GetRouterInfoProperty ("family.sig").empty ());
+		assert (!router.SaveFamily ("-", "team"));
+		assert (router.SaveFamily ("team", "-") && !std::filesystem::exists (home / "family-membership-v1"));
+		assert (router.RestoreFamily ("", false) && router.SavedFamily () == "-");
 		assert (router.SetFamily ("team", std::string_view {}));
 		assert (router.GetFamily () == "team");
 		i2p::data::Families loaded;
 		loaded.LoadCertificates ();
 		assert (loaded.CanPublish ("team"));
+		assert (loaded.MatchingAnchor ("team", key.get ()).size () == 64);
+		EVP_PKEY * otherRaw = nullptr;
+		assert (EVP_PKEY_keygen (generator.get (), &otherRaw) == 1);
+		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> otherKey (otherRaw, EVP_PKEY_free);
+		assert (loaded.MatchingAnchor ("team", otherKey.get ()).empty ());
 		assert (loaded.VerifyFamily ("team", router.GetIdentity ()->GetIdentHash (),
 			router.GetRouterInfoProperty ("family.sig")));
 		const auto previousBody = router.GetRouterInfo ().GetSharedBuffer ();

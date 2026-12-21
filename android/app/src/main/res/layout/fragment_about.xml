@@ -147,6 +147,14 @@ Defines native Android application resources.
                     android:layout_marginTop="@dimen/margin_small"
                     android:textAppearance="@style/TextAppearance.OpenI2Pd.Body" />
 
+                <com.google.android.material.button.MaterialButton
+                    android:id="@+id/button_family"
+                    style="@style/Widget.Material3.Button.OutlinedButton"
+                    android:layout_width="match_parent"
+                    android:layout_height="wrap_content"
+                    android:minHeight="@dimen/touch_target"
+                    android:visibility="gone" />
+
                 <TextView
                     android:accessibilityHeading="true"
                     android:layout_width="match_parent"

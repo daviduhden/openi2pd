@@ -52,6 +52,9 @@ namespace data
 		/// A fresh registry can authorize local publication only for
 		/// a unique current self-signed anchor with matching names.
 		bool CanPublish (const std::string & family) const;
+		/// Return the current unique certificate fingerprint for
+		/// a matching borrowed signing key. Empty means refusal.
+		std::string MatchingAnchor (const std::string & family, EVP_PKEY * key) const;
 
 	private:
 		void LoadCertificate (const std::string & filename);
@@ -64,7 +67,10 @@ namespace data
 
 	/// Read installed material and verify the resulting signature.
 	/// Returns an empty string on any failure. No private export.
-	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident);
+	/// A supplied pin must match before signing. On success
+	/// observed receives the public certificate fingerprint.
+	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident,
+		std::string_view pin = {}, std::string * observed = nullptr);
 }
 }
 

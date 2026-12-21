@@ -46,6 +46,8 @@ namespace i18n
 			{ "Import private lease-access for this run? [y/N] ", "为本次运行导入私有 lease-access？[y/N] " },
 			{ "Revoke access for %s? [y/N] ", "撤销 %s 的访问权限？[y/N] " },
 			{ "Family | J change", "路由器家族 | J 更改" },
+			{ "Next start | Y save", "下次启动 | Y 保存" },
+			{ "Public link after restart: %s -> %s. Save? [y/N] ", "重启后公开关联：%s -> %s。保存？[y/N] " },
 			{ "Installed family (- to leave): ", "已安装的家族（- 退出）： " },
 			{ "Invalid or unchanged family", "家族无效或未更改" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "本次运行公开关联：%s -> %s。确认？[y/N] " },

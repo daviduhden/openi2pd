@@ -121,6 +121,7 @@ I2PDTUI/1 ADMIN BANDWIDTH K|L|M|N|O|P|X
 I2PDTUI/1 ADMIN SHARE 0..100
 I2PDTUI/1 TRUST [offset]
 I2PDTUI/1 ADMIN FAMILY-SET <expected-name-or-dash> <new-name-or-dash>
+I2PDTUI/1 ADMIN FAMILY-SAVE <expected-saved-name-or-dash> <new-name-or-dash>
 I2PDTUI/1 ADMIN ADDRESS-ADD <name.i2p> <full-base64-destination>
 I2PDTUI/1 ADMIN ADDRESS-REPLACE <name.i2p> <full-base64-destination>
 I2PDTUI/1 ADMIN ADDRESS-REMOVE <name.i2p>
@@ -245,11 +246,24 @@ clears restart intent. A successful request acknowledges admission only.
 `TRUST` includes the `membership` label verified at publication or a
 single dash for no family. On the NetDb trust panel (`t`), press `J`
 to preview a change and confirm it. Joining creates a public link to
-other members. Leaving cannot erase past advertisements. Changes apply
-until restart, when the configured `family` is checked again. An
-unexpected current name, invalid installed material or delegated router
-signer prevents a change. The Android About screen only reads this
-label. Neither endpoint accepts key material, paths or certificate data.
+other members. Leaving cannot erase past advertisements. Changes made
+with `J` last only until restart.
+
+Use `Y` on that panel or **Family at next start** on Android About to
+review and confirm the separate `savedMembership` setting. A dash removes
+the reference. Saving or removing leaves this run unchanged. An explicit
+`family` setting or a delegated router signer hides this control and
+overrides any saved reference without deleting it. Removing that override
+allows the saved reference to take effect again.
+
+The daemon compares the expected saved name, validates the installed
+pair and saves the name and public certificate digest for later starts.
+It checks both again before signing at startup. A missing or changed
+pair leaves the router unaffiliated. Remove the stale reference before
+enrolling a replacement certificate with the same name. An unreadable
+reference or an ambiguous write disables edits for this run. Check the
+next startup result before retrying. Neither endpoint accepts key
+material, paths or certificate data.
 
 `CONFIG` is read-only in version 1. There is no `CONFIG-SET` command: it is
 rejected as an unknown command (error code 3), exactly like any other

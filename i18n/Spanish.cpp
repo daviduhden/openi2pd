@@ -46,6 +46,8 @@ namespace i18n
 			{ "Import private lease-access for this run? [y/N] ", "¿Importar lease-access privado para esta sesión? [s/N] " },
 			{ "Revoke access for %s? [y/N] ", "¿Revocar el acceso de %s? [s/N] " },
 			{ "Family | J change", "Familia | J cambiar" },
+			{ "Next start | Y save", "Reinicio | Y guardar" },
+			{ "Public link after restart: %s -> %s. Save? [y/N] ", "Vínculo público tras reiniciar: %s -> %s. ¿Guardar? [s/N] " },
 			{ "Installed family (- to leave): ", "Familia instalada (- para salir): " },
 			{ "Invalid or unchanged family", "Familia inválida o sin cambios" },
 			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "Vínculo público para esta sesión: %s -> %s. ¿Confirmar? [s/N] " },

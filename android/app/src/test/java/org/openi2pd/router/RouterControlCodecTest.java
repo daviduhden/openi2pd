@@ -100,6 +100,17 @@ public final class RouterControlCodecTest {
         assertNull(TrustSummary.membership("membership=../key"));
         assertNull(TrustSummary.membership("membership=a\nmembership=b"));
         assertNull(RouterControlOp.decode(op, 0, 0, new String[]{"ADMIN FAMILY-SET - team"}));
+        assertEquals("-", TrustSummary.savedMembership("membership=team\nsavedMembership=-"));
+        assertNull(TrustSummary.savedMembership("savedMembership=con.txt"));
+        assertNull(TrustSummary.savedMembership("savedMembership=a\nsavedMembership=b"));
+        assertEquals(RouterControlOp.REVIEW, RouterControlOp.decode(op, 0, 0,
+                new String[]{"ADMIN FAMILY-SAVE - team"}));
+        assertEquals(RouterControlOp.REVIEW, RouterControlOp.decode(op, 0, 0,
+                new String[]{"ADMIN FAMILY-SAVE team -"}));
+        for (String invalid : List.of("- -", "team team", "team ../key", "- team other",
+                "- example..test", "- com1.name", "- TEAM", "- " + "x".repeat(33))) {
+            assertNull(RouterControlOp.decode(op, 0, 0, new String[]{"ADMIN FAMILY-SAVE " + invalid}));
+        }
         assertNull(TrustSummary.parse(rows + "family.loaded=bad", "family"));
     }
 

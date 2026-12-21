@@ -292,10 +292,17 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN ACCESS-REVOKE name"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN ACCESS-REVOKE 0123456789abcdef0123456789abcdef"));
 	assert (join && join->type == RequestType::AdminSetFamily && join->argument == "-" && join->argument2 == "example");
+	assert (!join->enabled);
+	const auto savedFamily = ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SAVE - example");
+	assert (savedFamily && savedFamily->type == RequestType::AdminSetFamily && savedFamily->enabled);
+	assert (ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SAVE example -"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET example -"));
 	for (const char * invalid : { "- -", "same same", "a", "a b c", "a ../key", "- Upper", "- a..b",
 		"- com1", "- nul.test", "- 123456789012345678901234567890123" })
+	{
 		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN FAMILY-SET ") + invalid));
+		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN FAMILY-SAVE ") + invalid));
+	}
 	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 4"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 6"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 5"));

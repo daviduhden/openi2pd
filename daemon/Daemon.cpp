@@ -656,6 +656,10 @@ namespace util
 				if ((before != "-" && !i2p::data::IsLocalFamilyName (before))
 					|| (after != "-" && !i2p::data::IsLocalFamilyName (after)) || before == after)
 					result.code = AdminResultCode::Invalid;
+				else if (command.enabled)
+				{
+					if (!i2p::context.SaveFamily (before, after)) result.code = AdminResultCode::Failed;
+				}
 				else if (!i2p::context.SetFamily (after == "-" ? std::string {} : std::string (after),
 					before == "-" ? std::string_view {} : before))
 					result.code = AdminResultCode::Failed;
@@ -1917,10 +1921,11 @@ namespace util
 
 		std::string family;
 		i2p::config::GetOption ("family", family);
-		if (!i2p::context.SetFamily (family))
+		const bool explicitFamily = !i2p::config::IsDefault ("family");
+		if (!i2p::context.RestoreFamily (family, explicitFamily))
 		{
 			LogPrint (eLogError, "Daemon: Router family enrollment failed");
-			return false;
+			if (explicitFamily || !family.empty () || !i2p::context.GetFamily ().empty ()) return false;
 		}
 
 		bool trust;

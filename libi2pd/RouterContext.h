@@ -236,8 +236,19 @@ public:
 	/// Verify installed material before the descriptor lock. Commit
 	/// the signed snapshot only if the expected old name still
 	/// matches. Empty means leave. Persistence is asynchronous.
-	bool SetFamily (const std::string & family, std::optional<std::string_view> expected = std::nullopt);
+	bool SetFamily (const std::string & family, std::optional<std::string_view> expected = std::nullopt,
+		std::string_view pin = {});
 	std::string GetFamily () const;
+	/// During startup, honor explicit configuration first.
+	/// Otherwise revalidate the saved certificate and key.
+	/// Failure must leave a freshly initialized router unaffiliated.
+	bool RestoreFamily (const std::string & configured, bool explicitOption);
+	/// Serialized administrative operation. Save for next start
+	/// only. A dash means leave. Refuse a stale expected label.
+	bool SaveFamily (std::string_view expected, std::string_view target);
+	/// Return the next-start label, dash for none or empty
+	/// when managed changes are unavailable.
+	std::string SavedFamily () const;
 	// Read-only access to a property on the live RouterInfo under the same
 	// mutex used by its mutators. Prefer this over
 	// GetRouterInfo().GetProperty() when the caller is not the router
@@ -412,6 +423,8 @@ private:
 	// reachable through it, including the signed-buffer rebuild. Helpers
 	// suffixed "Locked" require it to be held by the caller.
 	mutable std::mutex m_RouterInfoMutex;
+	mutable std::mutex m_SavedFamilyMutex;
+	std::string m_SavedFamily;
 	friend struct RouterPersistenceTestAccess;
 	struct Persistence;
 	void JoinPersistence () noexcept;
