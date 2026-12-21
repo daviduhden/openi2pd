@@ -22,6 +22,7 @@
 #include <mutex>
 #include <thread>
 #include <string_view>
+#include <utility>
 #include <openssl/sha.h>
 #include <vector>
 
@@ -40,6 +41,39 @@ namespace i2p::client
 // a remote floodfill. Replies take the production DatabaseStore path.
 struct LeaseSetLookupTestAccess
 {
+	// Retain the lookup while its own timer publishes expiration.
+	// Call the late completions only after observing that frame.
+	static std::function<void ()> HoldExpired (I2CPDestination & destination, const data::IdentHash & identity)
+	{
+		auto message = std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
+		std::weak_ptr<I2NPMessage> payload = message;
+		auto completion = destination.MakeSendCompletion (std::move (message), identity, 8,
+			{ I2CPSendDeadline::Clock::now () });
+		return [completion = std::move (completion), payload, identity]
+		{
+			assert (payload.expired ());
+			completion.complete (nullptr);
+			completion.onMeta (identity);
+			completion.onNoTunnels ();
+		};
+	}
+
+	static void ExpireInQueue (I2CPDestination & destination, const data::IdentHash & identity)
+	{
+		// The executor is still in this handler. Expiry must win
+		// even before the ready timer gets its turn.
+		const I2CPSendDeadline expired { I2CPSendDeadline::Clock::now () };
+		auto late = destination.MakeSendCompletion (nullptr, identity, 9, expired);
+		late.complete (nullptr);
+		late.onNoTunnels ();
+		auto noNonce = destination.MakeSendCompletion (nullptr, identity, 0, expired);
+		noNonce.onMeta (identity);
+		auto ready = destination.MakeSendCompletion (nullptr, identity, 10,
+			{ I2CPSendDeadline::Clock::now () + std::chrono::minutes (1) });
+		ready.onMeta (identity);
+		ready.complete (nullptr);
+	}
+
 	static void Deliver (I2CPDestination & destination, const data::PrivateKeys & keys)
 	{
 		using namespace i2p::data;
@@ -355,6 +389,16 @@ void TestSendStatuses ()
 	status (5, 21);
 	status (6, 21);
 	status (7, 16);
+	const auto identity = local.GetPublic ()->GetIdentHash ();
+	auto late = LeaseSetLookupTestAccess::HoldExpired (*destination, identity);
+	status (8, eI2CPMessageStatusSendFailureExpired);
+	boost::asio::post (destination->GetService (), [destination, identity, late = std::move (late)]
+	{
+		late ();
+		LeaseSetLookupTestAccess::ExpireInQueue (*destination, identity);
+	});
+	status (9, eI2CPMessageStatusSendFailureExpired);
+	status (10, eI2CPMessageStatusMetaLeaseSet);
 	// An ordered response acts as a barrier for unexpected duplicates.
 	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
 	ReadFrame (socket, I2CP_SET_DATE_MESSAGE);

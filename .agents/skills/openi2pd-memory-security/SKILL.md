@@ -597,6 +597,21 @@ so asynchronous lookups complete even when registration is refused.
   private keys. Retired IDs stay unavailable on the same connection.
   Check stale callback refusal and primary teardown with outstanding
   children in both modes of `test-i2cp-session-lifecycle`.
+- Derive HostReply identity and options inside the consumer of the
+  retained LeaseSet. Moving that owner in one argument while reading
+  it in another makes success depend on argument evaluation order.
+  Compare cached and moved signed snapshots in `test-i2cp-blinding-info`.
+- Each I2CP send owns its monotonic budget, including cache fallback.
+  A shared LeaseSet lookup can serve callers with different deadlines.
+  Arbitrate timeout, Meta, missing tunnels and ordinary completion once
+  per caller, release the expired payload independently of the lookup,
+  and check again at the tunnel handoff. Exercise both timer-first and
+  completion-first order in `test-i2cp-session-lifecycle`.
+- SAM UDP port and protocol overrides commit together. An omitted
+  operand inherits its default, but an invalid or repeated operand
+  rejects the whole datagram before destination resolution. Exercise
+  the shared parser in `test-sam-datagram-framing` with a valid first
+  override followed by a malformed or duplicate field.
 - I2CP inbound transfers reserve both a record and the complete framed
   size before posting from a destination. The reservation follows the
   pending payload through notification and expires on the server timer.

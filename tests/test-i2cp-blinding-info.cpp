@@ -14,16 +14,19 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
 #include <limits>
 #include <string>
+#include <utility>
 #include <vector>
 
 #include "I2CP.h"
 #include "Blinding.h"
 #include "Identity.h"
+#include "Timestamp.h"
 
 namespace
 {
@@ -332,6 +335,59 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 	assert (GetI2CPBlindingInfoCount () == 0);
 }
 
+void TestLookupSnapshot (const i2p::data::PrivateKeys & keys)
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	const auto identity = keys.GetPublic ();
+	const auto now = static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch ());
+	const std::vector<uint8_t> options { 0, 6, 1, 'a', '=', 1, 'b', ';' };
+	std::vector<uint8_t> body { NETDB_STORE_TYPE_STANDARD_LEASESET2 };
+	AppendIdentity (body, *identity);
+	Append32 (body, now);
+	Append16 (body, 300);
+	Append16 (body, 0);
+	body.insert (body.end (), options.begin (), options.end ());
+	body.push_back (1);
+	Append16 (body, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	Append16 (body, 32);
+	const auto * key = identity->GetEncryptionPublicKey ();
+	body.insert (body.end (), key, key + 32);
+	body.push_back (1);
+	body.resize (body.size () + 32, 0x20);
+	Append32 (body, 42);
+	Append32 (body, now + 300);
+	std::vector<uint8_t> signature (keys.GetSignatureLen ());
+	assert (keys.Sign (body.data (), static_cast<int> (body.size ()), signature.data ()));
+	body.insert (body.end (), signature.begin (), signature.end ());
+	std::shared_ptr<LeaseSet> snapshot = std::make_shared<LeaseSet2> (body[0], body.data () + 1, body.size () - 1);
+	assert (snapshot->IsValid ());
+	const auto expected = BuildI2CPHostReplyPayload (7, 9, identity, options);
+	assert (BuildI2CPLookupReply (7, 9, snapshot, true, eI2CPHostReplySuccess) == expected);
+	assert (BuildI2CPLookupReply (7, 9, snapshot, false, eI2CPHostReplySuccess) ==
+		BuildI2CPHostReplyPayload (7, 9, identity));
+	assert (BuildI2CPLookupReply (7, 9, std::move (snapshot), true, eI2CPHostReplySuccess) == expected);
+	assert (!snapshot);
+	const auto failed = BuildI2CPLookupReply (7, 9, nullptr, true, eI2CPHostReplyDecryptionFailure);
+	assert (failed.size () == 7 && failed[6] == eI2CPHostReplyDecryptionFailure);
+}
+
+void TestSendDeadline ()
+{
+	using namespace std::chrono;
+	using i2p::client::I2CPSendDeadline;
+	using Clock = I2CPSendDeadline::Clock;
+	const auto start = Clock::time_point {} + seconds (1);
+	const auto deadline = I2CPSendDeadline::FromEpoch (1500, 1000, start);
+	assert (!deadline.Expired (start + milliseconds (499)));
+	assert (deadline.Expired (start + milliseconds (500)));
+	assert (I2CPSendDeadline::FromEpoch (1000, 1000, start).Expired (start));
+	assert (I2CPSendDeadline::FromEpoch (999, 1000, start).Expired (start));
+	assert (!I2CPSendDeadline::FromEpoch (0, 1000, start).Expired (Clock::time_point::max ()));
+	const auto distant = I2CPSendDeadline::FromEpoch (0xffffffffffffULL, 1000, start);
+	assert (distant.limit > start && distant.limit < Clock::time_point::max ());
+}
+
 void TestHostReplyEncoding (const i2p::data::IdentityEx & identity)
 {
 	using namespace i2p::client;
@@ -605,6 +661,8 @@ int main ()
 	TestDestinationEndpoints (identity);
 	TestOtherEndpoints (identity);
 	TestRegistry (identity);
+	TestLookupSnapshot (keys);
+	TestSendDeadline ();
 	TestHostReplyEncoding (identity);
 	TestSendMessageSeams (identity);
 	TestDataPayloadCapacity ();

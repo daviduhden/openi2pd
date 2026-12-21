@@ -169,6 +169,11 @@ namespace client
 		std::shared_ptr<const i2p::data::IdentityEx> identity, const std::vector<uint8_t> & options = { },
 		uint8_t result = eI2CPHostReplySuccess);
 
+	/// Encode a lookup from one retained, validated snapshot. A null
+	/// snapshot encodes a failure without options or identity.
+	std::vector<uint8_t> BuildI2CPLookupReply (uint32_t requestID, uint16_t sessionID,
+		std::shared_ptr<const i2p::data::LeaseSet> leaseSet, bool withOptions, uint8_t result);
+
 	/// Decoded SEND MESSAGE / SEND MESSAGE EXPIRES payload. Identity and
 	/// payload pointers borrow the input passed to ParseI2CPSendMessage
 	/// and cannot outlive it. Flags and expiration exist only in the
@@ -222,6 +227,32 @@ namespace client
 	};
 	I2CPSendMessageCheck CheckI2CPSendMessage (
 		const I2CPSendMessageRequest & request, uint16_t ownSessionID, bool hasDestination, uint64_t nowMilliseconds);
+
+	/// Bind an absolute wire expiry to one monotonic admission sample.
+	/// Zero disables expiry. Saturation keeps finite dates distinct
+	/// from the disabled sentinel even on nanosecond clocks.
+	struct I2CPSendDeadline
+	{
+		using Clock = std::chrono::steady_clock;
+		Clock::time_point limit = Clock::time_point::max ();
+
+		static I2CPSendDeadline FromEpoch (uint64_t expiration, uint64_t epoch, Clock::time_point admitted)
+		{
+			using std::chrono::milliseconds;
+			if (!expiration) return {};
+			if (expiration <= epoch) return { admitted };
+			const auto last = Clock::time_point::max () - Clock::duration (1);
+			const auto base = admitted > Clock::time_point {} ? admitted : Clock::time_point {};
+			const auto room = std::chrono::duration_cast<milliseconds> (last - base).count ();
+			if (expiration - epoch > static_cast<uint64_t> (room)) return { last };
+			return { admitted + milliseconds (static_cast<milliseconds::rep> (expiration - epoch)) };
+		}
+
+		bool Expired (Clock::time_point now = Clock::now ()) const noexcept
+		{
+			return limit != Clock::time_point::max () && now >= limit;
+		}
+	};
 
 	// BlindingInfo (message type 42) endpoint and client-auth values.
 	enum I2CPBlindingEndpointType : uint8_t
@@ -336,9 +367,11 @@ namespace client
 		/// Optional blinding material belongs to this connection.
 		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
 			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr,
-			std::vector<uint8_t> secret = { }); // called from I2CPSession
-		bool SendMsg (
-			const uint8_t * payload, size_t len, std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession);
+			std::vector<uint8_t> secret = { }, I2CPSendDeadline deadline = {});
+		/// Try the cached path synchronously. A failed attempt can
+		/// fall back to lookup only within the original time budget.
+		bool SendMsg (const uint8_t * payload, size_t len,
+			std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession, I2CPSendDeadline deadline);
 
 		// implements LocalDestination
 		bool Decrypt (
@@ -368,11 +401,12 @@ namespace client
 
 	private:
 		friend struct LeaseSetLookupTestAccess;
-		LookupCompletion MakeSendCompletion (
-			std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident, uint32_t nonce);
-		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote);
+		LookupCompletion MakeSendCompletion (std::shared_ptr<I2NPMessage> msg,
+			const i2p::data::IdentHash & ident, uint32_t nonce, I2CPSendDeadline deadline = {});
+		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg,
+			std::shared_ptr<const i2p::data::LeaseSet> remote, I2CPSendDeadline deadline);
 		bool SendMsg (std::shared_ptr<I2NPMessage> garlic, std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
-			std::shared_ptr<const i2p::data::Lease> remoteLease);
+			std::shared_ptr<const i2p::data::Lease> remoteLease, I2CPSendDeadline deadline = {});
 
 		void PostCreateNewLeaseSet (std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels);
 
@@ -553,8 +587,8 @@ namespace client
 		// Shared SEND MESSAGE / SEND MESSAGE EXPIRES path.
 		void SendMessageRequest (const uint8_t * buf, size_t len, bool withExpiration);
 		void SendHostReplyMessage (uint32_t requestID, uint16_t sessionID,
-			std::shared_ptr<const i2p::data::IdentityEx> identity, bool withOptions = false,
-			std::shared_ptr<const i2p::data::LeaseSet> leaseSet = nullptr, uint8_t result = eI2CPHostReplySuccess);
+			std::shared_ptr<const i2p::data::LeaseSet> leaseSet, bool withOptions = false,
+			uint8_t result = eI2CPHostReplySuccess);
 
 	private:
 		std::unique_lock<std::mutex> LockOwner () const;
