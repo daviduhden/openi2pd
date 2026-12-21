@@ -957,3 +957,20 @@ its own revision from TORRENT-SESSION. Check the subsequent snapshot
 after the queued reply. Both views mark pending writes with […],
 errors with [!], configured values with [cfg] and constrained limits
 with [cap]. The daemon retains the previous limits after write failure.
+
+## Proxy account administration
+
+Provision in a new private directory using the HTTP mode of
+`tools/scripts/provision-client-auth.pl` and install the resulting
+`http.auth` privately in the router data directory. Treat both the
+verifier file and individual token files as secrets. Use Digest
+SHA-256 for the shared account policy. Basic requires a trusted local
+connection. Replacing the list invalidates outstanding challenges.
+Established streams keep their admission.
+
+Press U on Status to confirm `ADMIN HTTP-ACCOUNTS-RELOAD`. The verb
+accepts no data or file name. Invalid replacements leave the old policy
+active. Metric 2 reports bootstrap phase, automatic floodfill, promotion
+health and the HTTP account count. Health codes 0 through 4 mean no
+sample, waiting for clock, skewed clock, waiting for transit and ready.
+The Android statistics screen reads the same row.

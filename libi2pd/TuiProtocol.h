@@ -188,6 +188,7 @@ namespace tui
 		AdminLogWindow,
 		LogWindows,
 		AdminReseed,
+		AdminHttpAccountsReload,
 		AccessList,
 		AdminAccess,
 		AdminSetFamily,
@@ -955,6 +956,8 @@ namespace tui
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid ticket" });
 				}
 			}
+			else if (action == "HTTP-ACCOUNTS-RELOAD")
+				request.type = RequestType::AdminHttpAccountsReload;
 			else if (action == "RESEED" || action == "RESEED-LOCAL")
 			{
 				request.enabled = action == "RESEED-LOCAL";

@@ -176,6 +176,7 @@ enum class PromptKind
 	FamilyName,
 	ConfirmFamily,
 	ConfirmLocalReseed,
+	ConfirmHttpReload,
 	ConfirmAccessImport,
 	ConfirmAccessRevoke,
 	ManagedName,
@@ -3941,6 +3942,11 @@ void App::CommitPrompt ()
 		m_AccessTicket.clear ();
 		return;
 	}
+	if (kind == PromptKind::ConfirmHttpReload)
+	{
+		if (IsAffirmative (ToLowerAscii (Trim (input)))) SendAdminCommand ("ADMIN HTTP-ACCOUNTS-RELOAD");
+		return;
+	}
 	if (kind == PromptKind::ConfirmReseed || kind == PromptKind::ConfirmLocalReseed)
 	{
 		auto answer = ToLowerAscii (Trim (input));
@@ -5153,7 +5159,7 @@ void App::DrawStatus (int top, int height, int width)
 			"Depth / limit / peak / rejected / age / wait / idle (ms) / drained",
 			"Sessions / limit / refused / idle min–max (s) / idle closes",
 			"Builds / limit / lag (ms) / deferred / diversity refusals",
-			"Bootstrap phase / auto floodfill",
+			"Bootstrap / auto floodfill / health / HTTP accounts (U)",
 			"Auth / TLS / valid certificate / auth failures",
 			"Datagram / RAW (B) / rejected options",
 			"Peer test rounds without candidates (IPv4 / IPv6)",
@@ -7677,6 +7683,9 @@ void App::HandleKey (int key)
 	{
 		switch (key)
 		{
+		case 'U':
+			BeginPrompt (PromptKind::ConfirmHttpReload, "Reload HTTP accounts? [y/N] ");
+			return;
 		case 'e':
 		case 'E': BeginReseedPrompt (); return;
 		case 'o':

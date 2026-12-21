@@ -194,6 +194,10 @@ httpproxy.outbound.length              | Outbound tunnels length if keys is set.
 httpproxy.outbound.quantity            | Outbound tunnels quantity if keys is set. (default: 5)
 httpproxy.outbound.lengthVariance      | Outbound tunnels length variance if keys is set. (default: 0)
 httpproxy.outproxy                     | HTTP proxy upstream outproxy URL (for example http://outproxy.example.i2p)
+httpproxy.outproxyaffinity | Opt in to host and port affinity for ten minutes, with up to 128 bindings in memory. Failed exits cool down for 30 seconds. Default false.
+httpproxy.httpoutproxy | Dedicated HTTP exit list. Omission inherits outproxy. An explicit empty list disables exits for HTTP.
+httpproxy.connectoutproxy | Dedicated CONNECT exit list with the same inheritance. Neither group retries through the other.
+httpproxy.auth.accounts | Load up to 64 HTTP accounts from private http.auth. Requires auth.enabled, realm openi2pd and no single-user settings. Incompatible with delegated artifacts. See [account administration](../tui-ipc.md#proxy-account-administration).
 httpproxy.addresshelper                | Enable or disable addresshelper. (default: true)
 httpproxy.senduseragent                | Pass through user's User-Agent if enabled. (default: false)
 httpproxy.auth.enabled                | Require local HTTP Basic authentication (407). Empty credentials fail closed. (default: false)

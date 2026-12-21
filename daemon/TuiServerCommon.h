@@ -73,7 +73,8 @@ namespace tui
 		AddressSubRemove,
 		SetFamily,
 		PeerTest,
-		NetworkPolicy
+		NetworkPolicy,
+		HttpAccountsReload
 	};
 
 	/*

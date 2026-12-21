@@ -18,6 +18,7 @@
 #include "NetDb.hpp"
 #include "NTCP2.h"
 #include "SAM.h"
+#include "HTTPProxy.h"
 #include "Transports.h"
 #include "Tunnel.h"
 #include "TunnelPool.h"
@@ -183,7 +184,8 @@ namespace i2p::util
 			const auto pool = tunnels.GetExploratoryPool ();
 			data.counters[1] = Row (builds.pending, builds.limit, builds.lagMs, builds.deferred,
 				pool ? pool->GetDiversityRejections () : 0);
-			data.counters[2] = Row (static_cast<unsigned> (db.GetBootstrapPhase ()), db.IsAutomaticFloodfill ());
+			data.counters[2] = Row (static_cast<unsigned> (db.GetBootstrapPhase ()), db.IsAutomaticFloodfill (),
+				static_cast<unsigned> (db.GetFloodfillHealth ()), i2p::proxy::HTTPProxy::AccountCount ());
 			auto access = [] (const auto * service)
 			{
 				if (!service) return std::string {};

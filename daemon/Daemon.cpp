@@ -99,6 +99,7 @@
 #include "PersistentStorage.h"
 #endif
 #include "ClientContext.h"
+#include "HTTPProxy.h"
 #include "Crypto.h"
 #include "UPnP.h"
 #include "Timestamp.h"
@@ -277,6 +278,13 @@ namespace util
 					catch (const std::exception &) { applied = false; }
 				}
 #endif
+				if (!applied) result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, applied ? "applied" : "refused");
+				break;
+			}
+			case AdminCommandKind::HttpAccountsReload:
+			{
+				const bool applied = i2p::proxy::HTTPProxy::ReloadAccounts ();
 				if (!applied) result.code = AdminResultCode::Failed;
 				SetAdminResultMessage (result, applied ? "applied" : "refused");
 				break;

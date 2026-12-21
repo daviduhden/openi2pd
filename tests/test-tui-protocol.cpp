@@ -531,6 +531,9 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 5 901"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 5 12 junk"));
 	auto reseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED");
+	auto accountReload = ParseRequest ("I2PDTUI/1 ADMIN HTTP-ACCOUNTS-RELOAD");
+	assert (accountReload && accountReload->type == RequestType::AdminHttpAccountsReload);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN HTTP-ACCOUNTS-RELOAD file"));
 	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed && !reseed->enabled);
 	auto localReseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL");
 	assert (localReseed && localReseed->type == RequestType::AdminReseed && localReseed->enabled);

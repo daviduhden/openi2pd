@@ -1718,6 +1718,8 @@ namespace tui
 			}
 			case RequestType::AdminPeerTest:
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
+			case RequestType::AdminHttpAccountsReload:
+				return runAdmin ("http-accounts-reload", { AdminCommandKind::HttpAccountsReload, 0, false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, request->enabled });
 			case RequestType::AdminTunnelBatch:
 			{

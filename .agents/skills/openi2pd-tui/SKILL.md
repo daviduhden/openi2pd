@@ -431,3 +431,7 @@ unknown and cannot serve as evidence of manual ownership or trust.
 For router events, filter by observed Unix time but advance clear
 cursors by sequence. Test backward clock steps, ring eviction and
 generation changes. Android must validate even filtered-out rows.
+
+For HTTP account refresh, keep the verb operand-free and the
+statistics field numeric. Check both the Android and terminal
+labels when extending an existing operational metric row.
