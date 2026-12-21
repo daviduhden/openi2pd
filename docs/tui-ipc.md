@@ -696,3 +696,10 @@ first. Use `ADMIN ADDRESS-SELECT name primary alternative` to promote an
 alternative or `ADMIN ADDRESS-DROP name primary alternative` to forget one.
 Both operands are 52-character base32 labels without a suffix. The daemon
 checks membership and the current primary before updating the index.
+
+In Destinations, press p to review signed changes or j to enter a name
+and inspect its alternative destinations. Enter cycles through the
+captured rows. Submit + to approve or promote, or - to reject or remove
+the displayed alternative. Escape cancels. A clipped preview cannot
+authorize an operation. Status J also shows memory pressure on a scale
+of 1 to 3 while elevated.

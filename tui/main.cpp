@@ -170,6 +170,8 @@ enum class PromptKind
 	ConfirmShutdownImmediate,
 	Bandwidth,
 	Share,
+	AddressReview,
+	AddressChoices,
 	AddressAdd,
 	AddressReplace,
 	AddressRemove,
@@ -1658,6 +1660,12 @@ private:
 	void BeginBandwidthPrompt ();
 	void BeginSharePrompt ();
 	void BeginTunnelServicePrompt (bool start);
+	struct AddressReviewItem { std::string description, accept, decline; };
+	std::vector<AddressReviewItem> m_Reviews;
+	size_t m_ReviewIndex = 0;
+	std::string m_ReviewPreview;
+	void ReviewAddresses (std::string name);
+	void PromptReview ();
 	void AskAddressReplace (std::string name, std::string destination);
 	const TunnelServiceRow * SelectedTunnelService () const;
 	void EnsureServiceSelectionVisible (int visible);
@@ -2888,6 +2896,59 @@ void App::BeginSharePrompt ()
 	BeginPrompt (PromptKind::Share, "share ratio percent 0-100: ");
 }
 
+void App::ReviewAddresses (std::string name)
+{
+	m_Reviews.clear ();
+	m_ReviewIndex = 0;
+	std::string payload, primary;
+	const bool pending = name.empty ();
+	if (!Request (pending ? "ADDRESS-PENDING" : "ADDRESS-CHOICES " + name, payload)) return;
+	for (auto line : Split (payload, '\n'))
+	{
+		if (m_Reviews.size () >= 32) break;
+		if (pending && line.starts_with ("change="))
+		{
+			const auto text = i2p::tui::UnescapeValue (line.substr (7));
+			const auto parts = Split (text, '|');
+			if (parts.size () != 6 || parts[0].size () != 32) continue;
+			const std::string id (parts[0]);
+			std::string description = SanitizeText (parts[1]) + " " + SanitizeText (parts[2]);
+			if (!parts[3].empty ()) description += " <- " + SanitizeText (parts[3]);
+			description += " (#" + SanitizeText (parts[4]) + ")";
+			m_Reviews.push_back ({ description, "ADMIN ADDRESS-APPROVE " + id, "ADMIN ADDRESS-REJECT " + id });
+		}
+		else if (!pending && line.starts_with ("choice="))
+		{
+			const auto label = i2p::tui::UnescapeValue (line.substr (7));
+			if (label.size () != 52 || label.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") != label.npos)
+			{
+				m_Reviews.clear ();
+				break;
+			}
+			if (primary.empty ()) primary = label;
+			else
+			{
+				const auto operands = name + " " + primary + " " + label;
+				m_Reviews.push_back ({ name + " " + primary + " -> " + label,
+					"ADMIN ADDRESS-SELECT " + operands, "ADMIN ADDRESS-DROP " + operands });
+			}
+		}
+	}
+	if (m_Reviews.empty ()) SetStatus ("No changes or alternatives");
+	else PromptReview ();
+}
+
+void App::PromptReview ()
+{
+	const auto & item = m_Reviews.at (m_ReviewIndex);
+	const bool pending = item.accept.starts_with ("ADMIN ADDRESS-APPROVE ");
+	m_ReviewPreview = std::to_string (m_ReviewIndex + 1) + "/" + std::to_string (m_Reviews.size ())
+		+ " " + item.description + "   " + std::string (pending
+			? i2p::i18n::tr ("+ approve, - reject, Enter next")
+			: i2p::i18n::tr ("+ select, - remove alternative, Enter next"));
+	BeginPrompt (PromptKind::AddressReview, "+/- ");
+}
+
 void App::AskAddressReplace (std::string name, std::string destination)
 {
 	if (name.empty () || destination.empty ()) return;
@@ -3480,6 +3541,36 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::AddressChoices)
+	{
+		const auto name = Trim (input);
+		if (name.empty () || name.size () > 255 || name.find_first_of (" \r\n\t") != name.npos)
+			SetStatus ("address name must not be empty or contain spaces", true);
+		else ReviewAddresses (name);
+		return;
+	}
+	if (kind == PromptKind::AddressReview && m_ReviewIndex < m_Reviews.size ())
+	{
+		if (input.empty ())
+		{
+			m_ReviewIndex = (m_ReviewIndex + 1) % m_Reviews.size ();
+			PromptReview ();
+			return;
+		}
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
+			SetStatus ("Terminal too small", true);
+		else if (input == "+" || input == "-")
+		{
+			const auto item = m_Reviews[m_ReviewIndex];
+			SendAdminCommand (input == "+" ? item.accept : item.decline);
+		}
+		else SetStatus ("cancelled", false);
+		m_Reviews.clear ();
+		m_ReviewPreview.clear ();
+		return;
+	}
 	if (kind == PromptKind::AddressAdd)
 	{
 		auto value = Trim (input);
@@ -4027,6 +4118,8 @@ void App::CancelPrompt ()
 {
 	m_Prompt = PromptKind::None;
 	m_PendingTunnelName.clear ();
+	m_Reviews.clear ();
+	m_ReviewPreview.clear ();
 	m_InputBuffer.clear ();
 	m_PendingTorrentId = -1;
 	m_PendingTorrentTunnel = -1;
@@ -4296,8 +4389,8 @@ void App::DrawFooter (int height, int width)
 		line += i2p::i18n::tr (
 			" | / filter c clear l level L daemon level O reopen log | q quit, Tab/0-9 switch, ? help");
 	else if (m_Tab == Tab::Destinations)
-		line += i2p::i18n::tr (
-			" | a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help");
+		line += std::string (i2p::i18n::tr (" | p pending j alternatives")) + std::string (i2p::i18n::tr (
+			" | a add d remove b/u block/unblock s/x subscriptions | q quit, Tab/0-9 switch, r refresh, ? help"));
 	else
 		line += i2p::i18n::tr (" | q quit, Tab/0-9 switch, r refresh, ? help");
 	PutLine (height - 1, line, width, m_Theme.Attributes (ThemeRole::StatusBar));
@@ -4392,6 +4485,8 @@ void App::DrawStatus (int top, int height, int width)
 		{
 			if (line++ >= std::min (scroll, 15) && row < top + height) PutLine (row++, text, width);
 		};
+		if (ToU64 (Field ("memory.pressure")))
+			put (std::string (i2p::i18n::tr ("Memory pressure")) + " " + Field ("memory.pressure") + "/3");
 		const auto unresponsive = ToU64 (Field ("progress.stalled"));
 		if (unresponsive)
 		{
@@ -4832,6 +4927,13 @@ void App::DrawConfig (int top, int height, int width)
 
 void App::DrawDestinations (int top, int height, int width)
 {
+	if (m_Prompt == PromptKind::AddressReview)
+	{
+		const auto lines = WrapUtf8 (m_ReviewPreview, width);
+		if (static_cast<int> (lines.size ()) > height) PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
+		else for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
+		return;
+	}
 	if (m_Destinations.empty ())
 	{
 		PutLine (top,
@@ -6153,6 +6255,12 @@ void App::HandleKey (int key)
 		return;
 	}
 
+	if (m_Tab == Tab::Destinations && (key == 'p' || key == 'j'))
+	{
+		if (key == 'p') ReviewAddresses ({ });
+		else BeginPrompt (PromptKind::AddressChoices, "Alternatives for name.i2p: ");
+		return;
+	}
 	if (m_Tab == Tab::Destinations && (key == 'a' || key == 'A'))
 	{
 		BeginPrompt (

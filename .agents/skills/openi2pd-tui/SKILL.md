@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Bind address review to an immutable preview for the lifetime of the
+prompt. Recheck terminal capacity before consuming an approval. A
+truncated status bar cannot serve as the confirmation preview.
+
 Unformatted translations return string views. Accept the view for the
 synchronous prompt call and copy it before the UI event loop resumes.
 Keep literal lookup separate to avoid translating rendered user data.
