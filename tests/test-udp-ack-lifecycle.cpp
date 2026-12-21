@@ -33,6 +33,35 @@ struct TunnelInventoryTestAccess
 		using boost::asio::ip::udp;
 		ClientContext registry;
 		const auto key = std::make_pair (destination->GetIdentHash (), 1);
+		{
+			ClientContext tls;
+			auto & current = tls.m_ServerTunnels[key];
+			assert (tls.BackendTLSStatus (std::string (32, '0')).empty ());
+			auto installServer = [&]
+			{
+				current = std::make_shared<I2PServerTunnel> ("site", "127.0.0.1", 8080, destination, 1, false);
+			};
+			installServer ();
+			const auto ticket = tls.TunnelInventory ().at (0).ticket;
+			assert (tls.BackendTLSStatus (ticket) == "backend|off|idle");
+			current->Start ();
+			assert (tls.BackendTLSStatus (ticket).empty ());
+			const auto live = tls.TunnelInventory ().at (0).ticket;
+			assert (live != ticket && tls.BackendTLSStatus (live) == "backend|off|idle");
+			current->Stop (true);
+			assert (tls.BackendTLSStatus (live).empty ());
+			const auto retired = tls.TunnelInventory ().at (0).ticket;
+			auto original = current;
+			installServer ();
+			assert (tls.BackendTLSStatus (retired).empty ());
+			const auto & stale = tls.m_ServiceTickets.at ("site");
+			assert (!stale.Matches (std::shared_ptr<I2PServerTunnel> (original, current.get ()), false));
+			assert (!stale.Matches (std::shared_ptr<I2PServerTunnel> (current, original.get ()), false));
+			original.reset ();
+			assert (stale.owner.expired () && tls.BackendTLSStatus (retired).empty ());
+			const auto replacement = tls.TunnelInventory ().at (0).ticket;
+			assert (replacement != retired && tls.BackendTLSStatus (replacement) == "backend|off|idle");
+		}
 		auto install = [&] (const char * name)
 		{
 			registry.m_ServerForwards[key] = std::make_shared<I2PUDPServerTunnel> (

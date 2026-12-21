@@ -665,8 +665,7 @@ namespace client
 			const auto old = m_ServiceTickets.find (info.name);
 			// A reload can reuse the label. Compare owners before
 			// reusing the opaque identifier for this generation.
-			if (old != m_ServiceTickets.end () && old->second.owner.lock () == service.owner &&
-				old->second.running == info.running)
+			if (old != m_ServiceTickets.end () && old->second.Matches (service.owner, info.running))
 				info.ticket = old->second.token;
 			else info.ticket = NewTunnelIdentifier ();
 			if (!tokens.emplace (info.ticket).second ||
@@ -693,8 +692,9 @@ namespace client
 		{
 			if (!service) continue;
 			auto found = m_ServiceTickets.find (service->GetName ());
-			if (found == m_ServiceTickets.end () || found->second.token != ticket ||
-				found->second.owner.lock () != service) continue;
+			if (found == m_ServiceTickets.end () || found->second.token != ticket) continue;
+			const bool active = service->IsRunning ();
+			if (!found->second.Matches (service, active)) continue;
 			auto tunnel = std::dynamic_pointer_cast<I2PClientTunnel> (service);
 			if (tunnel && tunnel->ListenerTLS ()) return tunnel->ListenerTLS ()->Certificate ();
 		}
@@ -709,8 +709,9 @@ namespace client
 		{
 			if (!tunnel) continue;
 			auto found = m_ServiceTickets.find (tunnel->GetName ());
-			if (found == m_ServiceTickets.end () || found->second.token != ticket ||
-				found->second.owner.lock () != tunnel || found->second.running != tunnel->IsRunning ()) continue;
+			if (found == m_ServiceTickets.end () || found->second.token != ticket) continue;
+			const bool active = tunnel->IsRunning ();
+			if (!found->second.Matches (tunnel, active)) continue;
 			auto status = tunnel->BackendTLS ();
 			return status ? status->Snapshot () : "backend|off|idle";
 		}

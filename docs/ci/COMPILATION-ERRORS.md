@@ -2749,3 +2749,17 @@ OpenSSL 3 run 50709794432 (156477455211 and 156477455498) and Validation
 C++23 cannot append string_view with binary string addition at
 tui/main.cpp:5550,5591,5592,5595. See TF-C358-01 and 10c07c0.
 The sanitizer jobs stopped before tests.
+
+### CE-7769-01 — Server ticket state read
+
+At 7769da7a, GCC 16.2.0 on Linux stopped in ClientContext.cpp:713
+under OpenSSL 3 (50713821864, job 156490711750) and OpenSSL 4
+(50713825033, job 156490487831). The inlined atomic load in
+I2PService.h:154 produced -Werror=stringop-overflow after comparing
+a temporary weak lock to the server snapshot. The snapshot already
+had a null guard. No runtime invalid access is established. Read
+running state directly on that checked owner, then compare state,
+control block and stored pointer in one shared ticket predicate.
+Apply the same contract to listener certificates and ticket reuse.
+Exercise null, changed state, expired, aliased and replaced owners
+in test-udp-ack-lifecycle. No warning flags were changed.

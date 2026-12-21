@@ -372,6 +372,18 @@ namespace client
 			std::weak_ptr<void> owner;
 			bool running = false;
 			std::string token;
+
+			// The registry snapshot owns the live object. Compare both
+			// control block and stored pointer to reject replacement
+			// owners as well as a different alias of the same owner.
+			template <typename T>
+			bool Matches (const std::shared_ptr<T> & instance, bool active) const noexcept
+			{
+				if (!instance || running != active || owner.owner_before (instance) ||
+					instance.owner_before (owner)) return false;
+				const auto expected = owner.lock ();
+				return expected && expected.get () == instance.get ();
+			}
 		};
 		std::map<std::string, ServiceTicket> m_ServiceTickets;
 		std::vector<ServiceAdapter> CollectServices (bool extended) const;

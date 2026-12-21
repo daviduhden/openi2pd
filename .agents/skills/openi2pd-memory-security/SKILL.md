@@ -296,6 +296,11 @@ BackendTLSObservation::Finish against the current SSL session. The
 atomic snapshot is shared across ports for display only and cannot
 authorize another connection. Keep TUNNEL-CERT tied to the live owner
 and restrict backend replies to trust profile and categorical result.
+Read IsRunning from a checked registry snapshot before comparing weak
+tickets. ServiceTicket::Matches checks both owner and stored pointer.
+Combining weak promotion and a later atomic read in one condition
+triggered GCC 16 stringop-overflow. Preserve the stale, expired and
+aliased ticket cases in test-udp-ack-lifecycle when refactoring.
 
 For readiness queues, publish wait authority after async registration
 succeeds. Reserve selection capacity before moving callbacks; if rearm
