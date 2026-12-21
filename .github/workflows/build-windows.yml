@@ -179,6 +179,7 @@ jobs:
   # MSYS2/Clang64 validates the full dependency set and the Win32 TUI
   # backend with the same toolchain used for the distribution helper.
   build:
+    needs: windows-manual
     name: Windows MSYS2 Clang64 build and tests
     runs-on: windows-2022
     timeout-minutes: 45
@@ -320,6 +321,31 @@ jobs:
           # blocks must fail with its own status inside the step budget
           # instead of cancelling the whole job at timeout-minutes.
           timeout 30 ./build-output/i2pd-tui.exe --version
+      - name: Stage Windows install tree
+        run: |  # zizmor: ignore[misfeature] use the MSYS2 toolchain that built the executables
+          cmake --install build-output --prefix "$(cygpath -m "$PWD/windows-stage")"
+          test -s windows-stage/bin/i2pd.exe
+          test -s windows-stage/bin/i2pd-tui.exe
+          sh build/windows-runtime.sh windows-stage/bin
+          bin="$PWD/windows-stage/bin"
+          system=$(cygpath -u -W)
+          (
+            cd "$(cygpath -u "$RUNNER_TEMP")"
+            export PATH="$system/System32:$system"
+            /usr/bin/timeout 30 "$bin/i2pd-tui.exe" --version
+            /usr/bin/timeout 30 "$bin/i2pd.exe" --version
+          )
+      - name: Include compiled offline help
+        uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333
+        with:
+          name: windows-manual
+          path: windows-stage/share/doc/i2pd
+      - name: Record windows-x86-64-clang-install candidate provenance
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          tree: windows-stage
+          platform: windows-x86-64-clang-install
       - name: Upload Windows MSYS2 evidence
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

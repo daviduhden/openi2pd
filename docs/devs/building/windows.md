@@ -72,6 +72,13 @@ downloaded by the installed product.
 
 ### TUI on Windows
 
+For a release check the staged TUI from a directory outside the
+toolchain, with only Windows directories on PATH. The manual Clang64 job
+runs both version probes after `build/windows-runtime.sh` has checked the
+import table, resolved runtime DLLs and retained package licenses.
+Exercise the installer separately. Modify a configuration file after
+installation and confirm it survives upgrade and removal.
+
 `I2PD_BUILD_TUI=ON` is the default. Windows does **not** use ncurses/PDCurses: the
 client uses the Win32 console/VT backend and a local named pipe to the router.
 Build `i2pd-tui` together with the router; it still does not link the router
