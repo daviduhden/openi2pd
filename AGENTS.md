@@ -3450,3 +3450,12 @@ authorization. Android policy writes cross a same-UID process boundary.
 Verify the scheduled revision separately from the active snapshot.
 IPC version 6 adds Windows file delegation. Review the MessageSpec
 registry before using historical v5 role or payload assumptions.
+
+## Native parity acceptance boundaries
+
+Trace optional operations from their actual owner to the final result.
+An authorized restart exit is not proof of successor readiness. A
+signed SU3 worker response still needs complete batch validation by the
+core. A listed LeaseSet credential is neither a fresh daily store key
+nor evidence of successful decryption. Keep these distinctions when
+recording platform-specific evidence in the parity register.

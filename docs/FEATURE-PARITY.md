@@ -85,17 +85,17 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-408 | Page local netDb queries | P2 | Partial | — | Partially implemented / static |
 | PROP-409 | Explain peer profile decisions | P2 | Partial | — | Partially implemented / static |
 | PROP-410 | Summarize peer concentration | P3 | Absent | — | Partially implemented / static |
-| PROP-411 | Manage encrypted destination credentials | P1 | Partial | 504 | Pending |
-| PROP-412 | Manage router family membership | P3 | Partial | 301, 405 | Pending |
+| PROP-411 | Manage encrypted destination credentials | P1 | Partial | 504 | Partially implemented / static |
+| PROP-412 | Manage router family membership | P3 | Partial | 301, 405 | Partially implemented / static |
 | PROP-413 | Inventory local trust anchors | P2 | Partial | — | Partially implemented / static |
-| PROP-414 | Import signed reseed bundles from local media | P2 | Partial | 013, 701, 703 | Pending |
-| PROP-415 | Export filtered bootstrap sets | P3 | Absent | — | Pending |
-| PROP-416 | Temporarily adjust component log levels | P2 | Partial | — | Pending |
+| PROP-414 | Import signed reseed bundles from local media | P2 | Partial | 013, 701, 703 | Partially implemented / static |
+| PROP-415 | Export filtered bootstrap sets | P3 | Absent | — | Partially implemented / static |
+| PROP-416 | Temporarily adjust component log levels | P2 | Partial | — | Partially implemented / static |
 | PROP-417 | Maintain logging at the file limit | P2 | Different | — | Partially implemented / static |
 | PROP-418 | Guide initial connectivity setup | P2 | Partial | 006, 405, 406 | Partially implemented / static |
-| PROP-419 | Customize accessible dashboards | P3 | Partial | — | Pending |
-| PROP-420 | Search address book entries by source | P2 | Partial | — | Pending |
-| PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Pending |
+| PROP-419 | Customize accessible dashboards | P3 | Partial | — | Partially implemented / static |
+| PROP-420 | Search address book entries by source | P2 | Partial | — | Partially implemented / static |
+| PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Partially implemented / static |
 | PROP-501 | Monitor router progress | P1 | Absent | 404 | Partially implemented / static |
 | PROP-502 | Respond to memory pressure | P1 | Partial | — | Partially implemented / static |
 | PROP-503 | Delegate transport I/O | P1 | Absent | — | Partially implemented / static |
@@ -104,16 +104,16 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-506 | Connect the Windows log worker | P1 | Partial | — | Partially implemented / static |
 | PROP-507 | Isolate storage on Windows | P1 | Partial | 504, 506 | Partially implemented / static |
 | PROP-508 | Separate Android presentation from the router process | P2 | Absent | — | Partially implemented / static |
-| PROP-509 | Delegate purpose-bound signing | P1 | Absent | 301, 504 | Pending |
-| PROP-510 | Isolate bootstrap bundle verification | P2 | Absent | 013, 701, 703 | Pending |
+| PROP-509 | Delegate purpose-bound signing | P1 | Absent | 301, 504 | Partially implemented / static |
+| PROP-510 | Isolate bootstrap bundle verification | P2 | Absent | 013, 701, 703 | Partially implemented / static |
 | PROP-601 | Authenticate upstream TLS for server tunnels | P0 | Different | — | Partially implemented / static |
 | PROP-602 | Create and edit persistent services | P1 | Absent | 603 | Partially implemented / static |
 | PROP-603 | Reload changed services with recovery | P1 | Partial | — | Partially implemented / static |
-| PROP-604 | Retire services without deleting identity | P1 | Absent | 602 | Pending |
-| PROP-605 | Extend inventory and control across service types | P2 | Partial | — | Pending |
-| PROP-606 | Group tunnel operations | P2 | Absent | 605 | Pending |
-| PROP-607 | Accept TLS on client tunnels | P2 | Absent | — | Pending |
-| PROP-608 | Render QR codes for public addresses | P3 | Absent | — | Pending |
+| PROP-604 | Retire services without deleting identity | P1 | Absent | 602 | Partially implemented / static |
+| PROP-605 | Extend inventory and control across service types | P2 | Partial | — | Partially implemented / static |
+| PROP-606 | Group tunnel operations | P2 | Absent | 605 | Partially implemented / static |
+| PROP-607 | Accept TLS on client tunnels | P2 | Absent | — | Partially implemented / static |
+| PROP-608 | Render QR codes for public addresses | P3 | Absent | — | Partially implemented / static |
 | PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Partially implemented / static |
 | PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Partially implemented / static |
 | PROP-703 | Require successful SU3 authentication | P0 | Different | — | Implemented / static |

@@ -879,3 +879,8 @@ Android address replacement first requests an add without overwrite.
 After an existing-name reply, fetch and display the current name and
 public label and submit the revision with ADDRESS-CAS. The JNI review
 allowlist must refuse unversioned replacement.
+
+For deferred restarts, track the request across worker admission,
+native launch and the terminal DaemonWrapper state. Publish the
+readiness waiter before sampling that state. Check duplicate intents
+and cancellation before admitting the next owner.

@@ -9418,3 +9418,49 @@ Commit links identify affected files and exact diffs.
 | PROP-602 | [851c01a](https://github.com/daviduhden/openi2pd/commit/851c01a) | Create persistent profiles and keep identities separate (d33a6f9, 0cb85655) | test-i2ptunnel-targets, test-tui-protocol | Mobile controls and lifecycle evidence |
 | PROP-413 | [c304010](https://github.com/daviduhden/openi2pd/commit/c304010) | Bounded public trust inventory and loader outcomes | test-su3-bounds, RouterControlCodecTest | Device and loader coverage |
 | PROP-507 | [fc0909b](https://github.com/daviduhden/openi2pd/commit/fc0909b) | Delegate four router file writes on Windows to a storage worker | test-privsep-windows-ipc | Reads, parent publication, torrent and artifact separation |
+
+## Service controls, private credentials, native dashboards and delegated operations
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-411 | [9c34a1ca](https://github.com/daviduhden/openi2pd/commit/9c34a1ca) | Volatile DH/PSK authorization per local destination and b33 peer (b97979e8), daily check and POSIX import | test-leaseset-encrypted-freshness, test-tui-protocol | Windows ACL import, Android and live peer |
+| PROP-412 | [7d0d20a6](https://github.com/daviduhden/openi2pd/commit/7d0d20a6) | Verify installed pair and change public membership for this run with expected-name check | test-su3-bounds, RouterControlCodecTest | Android read-only, no key export |
+| PROP-414 | [13825856](https://github.com/daviduhden/openi2pd/commit/13825856) | Signed SU3 inbox and Android SAF, bounded extraction | test-su3-bounds, test-reseed-lifecycle, test-reseed-outdated-bundle | Provider and cancellation evidence |
+| PROP-415 | [a0adb77d](https://github.com/daviduhden/openi2pd/commit/a0adb77d) | Explicit CLI disclosure consent and filtered unsigned ZIP creation, guard correction ed45c4d7 | test-reseed-outdated-bundle, tools-inventory-static | Geographic policy and native UI |
+| PROP-416 | [32416a25](https://github.com/daviduhden/openi2pd/commit/32416a25) | Temporary diagnostics on safe literal events only in five components | test-log-diagnostic-sink, test-tui-protocol | Remaining producers and device evidence |
+| PROP-419 | [c68b8ca4](https://github.com/daviduhden/openi2pd/commit/c68b8ca4) | Dashboard order and visibility in both interfaces with mandatory alerts | test-tui-terminal, DashboardLayoutTest, UiContractTest | TalkBack and narrow terminals |
+| PROP-420 | [9ab947b9](https://github.com/daviduhden/openi2pd/commit/9ab947b9) | Source and prefix queries with bounded scans and revision checks (65548c0a) | test-addressbook-admin, RouterControlCodecTest | Concurrent update and device evidence |
+| PROP-506 | [79a61b17](https://github.com/daviduhden/openi2pd/commit/79a61b17) | Report Windows submission drops separately | Logging and worker suites | Cross-platform pressure evidence |
+| PROP-509 | [9d003b8e](https://github.com/daviduhden/openi2pd/commit/9d003b8e) | Linux foreground RouterInfo signer with pre-provisioned material and independent verification | test-router-storage | Core filesystem access, SSU2, family and other platforms |
+| PROP-510 | [5cb6863e](https://github.com/daviduhden/openi2pd/commit/5cb6863e) | Opt-in signed SU3 extraction on Linux and OpenBSD with typed bounded chunks | test-router-storage, test-su3-bounds, test-privsep-linux-sandbox | Worker death and platform denials, Windows and Android unavailable |
+| PROP-604 | [0f8ee077](https://github.com/daviduhden/openi2pd/commit/0f8ee077) | Revision-bound service retirement retains identity, Android 2d034dfb | test-i2ptunnel-targets, RuntimeAdminPolicyTest | Recovery after interrupted retirement |
+| PROP-605 | [fb44df38](https://github.com/daviduhden/openi2pd/commit/fb44df38) | Paged service tickets for stream and UDP owners (ddde138b, c3637ad2) | test-udp-ack-lifecycle, RuntimeAdminPolicyTest | Shared UDP read-only, torrent operations separate |
+| PROP-606 | [9a8e2b56](https://github.com/daviduhden/openi2pd/commit/9a8e2b56) | Up to 16 confirmed service transitions with individual results (2fc5e37f, c3583936, 10c07c0f) | test-udp-ack-lifecycle, RuntimeAdminPolicyTest | Live mixed outcomes |
+| PROP-607 | [fd657114](https://github.com/daviduhden/openi2pd/commit/fd657114) | TLS client and IRC listeners (0a7c0695), public leaf inspection by ticket | test-sam-stream-lifecycle, test-tui-protocol, RuntimeAdminPolicyTest | Live TLS peers and rotation |
+| PROP-608 | [4bb8b8b3](https://github.com/daviduhden/openi2pd/commit/4bb8b8b3) | Local Android ZXing QR rendering and terminal address display for public servers | RuntimeAdminParityTest | Device decoding and terminal layout |
+
+## Supervisor restart and admission follow-up
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-421 | [b9780f43](https://github.com/daviduhden/openi2pd/commit/b9780f43) | Generation-bound systemd exit contract and Android readiness ownership (dad140c) | test-daemon-init-rollback, test-tui-protocol, DeferredRestartTest | Other service managers unavailable, real reboot and lifecycle evidence |
+| PROP-411 | [66d4a51](https://github.com/daviduhden/openi2pd/commit/66d4a51) | Read temporary Android document under service epoch and wipe both copies | RuntimeAdminPolicyTest | Blocking provider and real-device checks |
+| PROP-202 | [4d2474e](https://github.com/daviduhden/openi2pd/commit/4d2474e) | Arbitrate a web source even at peer capacity | test-torrents-scheduler | Sustained fairness |
+| PROP-210 | [4d2474e](https://github.com/daviduhden/openi2pd/commit/4d2474e) | Apply one deadline across all web ranges in a block | test-torrents-admission | Live I2P HTTP |
+
+OpenBSD [50707480232](https://github.com/daviduhden/openi2pd/actions/runs/50707480232)
+at e69db76a completed without failures. The 279-test selection skipped
+worker identity, credentials and torrent storage. Separate credential
+steps passed. Linux OpenSSL 4 [50708154157](https://github.com/daviduhden/openi2pd/actions/runs/50708154157)
+at a1792f36 ran 284 tests on each compiler without a failure. Neither
+revision covers the later signer or SU3 worker. Linux floor toolchains
+at 9d003b8e failed only tools-inventory-static (TF-9D00-01), with
+capability skips including test-router-storage. Windows at a7324a9a
+failed TF-1306-01 under MSVC and MSYS2. Keep the ASan sandbox finding
+open pending a run that executes that probe.
