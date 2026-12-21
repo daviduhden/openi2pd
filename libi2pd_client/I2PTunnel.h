@@ -278,7 +278,8 @@ namespace client
 		size_t m_NextAddress;
 		uint16_t m_DestinationPort;
 		uint32_t m_KeepAliveInterval;
-		std::unique_ptr<boost::asio::steady_timer> m_KeepAliveTimer;
+		std::mutex m_AddressMutex;
+		std::shared_ptr<boost::asio::steady_timer> m_KeepAliveTimer;
 	};
 
 	// Immutable, bounded `targetForPort.&lt;port&gt;=host:port` map. At

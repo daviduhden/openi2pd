@@ -143,6 +143,14 @@ the sink loopback-only, charge the full fanout before dispatch, and
 drain receiver registrations outside the gate shared with callbacks.
 Check stale completions against a fresh run on every restart.
 
+Review tunnel reload by administrative name and registration key.
+A preview ticket authorizes one matching configuration snapshot only.
+The internal section digest covers credentials and stays private. Trace
+candidate preparation, stop, startup and recovery independently. Registry
+locks must be released before stopping services. Keep a live unrelated
+listener in the conflict regression and check the old bound port after
+rollback. A restored TCP listener needs a new keepalive timer identity.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

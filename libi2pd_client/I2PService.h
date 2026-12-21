@@ -233,9 +233,6 @@ namespace client
 		std::atomic<bool> m_Running { false };
 
 		static constexpr size_t NEVER_TIMES_OUT = 0;
-
-	public:
-		bool isUpdated; // transient, used during reload only
 	};
 
 	/// Base for a service-owned handler. Kill() makes derived teardown

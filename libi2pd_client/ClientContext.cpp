@@ -13,6 +13,10 @@
  */
 
 #include <fstream>
+#include <limits>
+#include <type_traits>
+#include <openssl/evp.h>
+#include "Modern.h"
 #include <iostream>
 #include <sstream>
 #include <utility>
@@ -225,6 +229,13 @@ namespace client
 		// A later Start() rebuilds the inventory from the configuration
 		// files.
 		m_ServiceNames.Clear ();
+		m_ActiveSections.clear ();
+		m_PreviewSections.clear ();
+		m_TunnelTypes.clear ();
+		{
+			std::lock_guard lock (m_ReportMutex);
+			m_Report = {};
+		}
 
 		if (m_SamBridge)
 		{
@@ -319,6 +330,59 @@ namespace client
 
 	namespace
 	{
+		// Hash length-delimited fields. Do not retain a second
+		// plaintext copy of credentials between reloads.
+		std::array<unsigned char, 32> SectionDigest (const boost::property_tree::ptree & section)
+		{
+			std::array<unsigned char, 32> digest {};
+			std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> md (EVP_MD_CTX_new (), EVP_MD_CTX_free);
+			if (!md || EVP_DigestInit_ex (md.get (), EVP_sha256 (), nullptr) != 1)
+				throw std::runtime_error ("Unable to compare tunnel configuration");
+			for (const auto & item : section)
+			{
+				if (!item.second.empty ()) throw std::invalid_argument ("Nested tunnel field");
+				for (const auto field : { std::string_view (item.first), std::string_view (item.second.data ()) })
+				{
+					const size_t size = field.size ();
+					if (EVP_DigestUpdate (md.get (), &size, sizeof (size)) != 1
+						|| EVP_DigestUpdate (md.get (), field.data (), size) != 1)
+						throw std::runtime_error ("Unable to compare tunnel configuration");
+				}
+			}
+			unsigned int size = 0;
+			if (EVP_DigestFinal_ex (md.get (), digest.data (), &size) != 1 || size != digest.size ())
+				throw std::runtime_error ("Unable to compare tunnel configuration");
+			return digest;
+		}
+
+		// Only the daemon mutates these registries. A prepared
+		// map node makes publication allocation-free. Readers
+		// retain the last committed owner during the transition.
+		template <typename Map>
+		TunnelChange InstallTunnel (Map & registry, std::mutex & mutex, typename Map::key_type key,
+			typename Map::mapped_type service, bool enabled)
+		{
+			const std::string_view name = service->GetName ();
+			typename Map::mapped_type previous;
+			{
+				std::lock_guard lock (mutex);
+				auto target = registry.find (key);
+				if (target != registry.end () && target->second->GetName () != name) return TunnelChange::Failed;
+				for (const auto & entry : registry)
+					if (entry.second->GetName () == name) previous = entry.second;
+			}
+			Map prepared;
+			prepared.emplace (std::move (key), service);
+			const auto result = SwitchTunnel (previous.get (), *service, enabled);
+			if (result == TunnelChange::Applied)
+			{
+				std::lock_guard lock (mutex);
+				if (previous) std::erase_if (registry, [&] (const auto & item) { return item.second == previous; });
+				registry.insert (prepared.extract (prepared.begin ()));
+			}
+			return result;
+		}
+
 		std::string FormatTcpEndpoint (const boost::asio::ip::tcp::endpoint & endpoint)
 		{
 			// Portable across the Boost 1.74 floor and current Asio: the
@@ -612,46 +676,25 @@ namespace client
 		return true;
 	}
 
-	// Live reload protocol. The shared local destination is replaced first
-	// because the address book timers and every service hold it; then the
-	// two proxies are re-created. Server tunnels are handled in three
-	// passes: detach every acceptor (incoming streams wait in the
-	// streaming queue instead of being refused), reset the transient
-	// `isUpdated` flag, re-read the tunnel files (a tunnel that still
-	// exists re-installs its own acceptor and sets the flag again), and
-	// finally remove the tunnels that nobody re-read. Destinations whose
-	// reference count dropped to zero are collected and stopped last, so a
-	// tunnel removed in an earlier pass has already released its
-	// destination.
-	void ClientContext::ReloadConfig ()
+	TunnelReloadReport ClientContext::GetTunnelReloadReport () const
 	{
-		// TODO: handle config changes
-		/*std::string config; i2p::config::GetOption("conf", config);
-		i2p::config::ParseConfig(config);*/
+		std::lock_guard lock (m_ReportMutex);
+		return m_Report;
+	}
 
-		// change shared local destination
-		std::shared_ptr<ClientDestination> oldSharedLocalDestination;
-		{
-			std::lock_guard<std::mutex> l (m_DestinationsMutex);
-			oldSharedLocalDestination = m_SharedLocalDestination;
-			m_SharedLocalDestination = nullptr;
-		}
-		if (oldSharedLocalDestination) oldSharedLocalDestination->Release ();
-		CreateNewSharedLocalDestination ();
-		m_AddressBook.ResetTimers (); // its timers are left on a destination about to go
+	int32_t ClientContext::PreviewTunnelReload ()
+	{
+		if (!ReadTunnels (true, true)) return 0;
+		std::lock_guard lock (m_ReportMutex);
+		return m_Report.ticket;
+	}
 
-		// recreate HTTP proxy
-		auto httpProxy = DetachHttpProxy ();
-		if (httpProxy) httpProxy->Stop ();
-		ReadHttpProxy ();
-
-		// recreate SOCKS proxy
-		auto socksProxy = DetachSocksProxy ();
-		if (socksProxy) socksProxy->Stop ();
-		ReadSocksProxy ();
-
-		if (ReadTunnels (true)) VisitTunnels (true);
-		else LogPrint (eLogError, "Clients: Tunnel reload refused, previous tunnel policies retained");
+	bool ClientContext::ReloadConfig (int32_t expected)
+	{
+		// Process configuration is unchanged. Preserve both global
+		// proxies, the shared identity and address book timers.
+		const bool success = ReadTunnels (true, false, expected);
+		if (!success) LogPrint (eLogError, "Clients: One or more tunnel changes failed");
 
 		// delete unused destinations: collect under the lock, stop outside it
 		std::vector<std::shared_ptr<ClientDestination>> unusedDestinations;
@@ -670,6 +713,7 @@ namespace client
 			}
 		}
 		for (const auto & destination : unusedDestinations) destination->Stop ();
+		return success;
 	}
 
 	bool ClientContext::LoadPrivateKeys (i2p::data::PrivateKeys & keys, std::string_view filename,
@@ -1050,13 +1094,19 @@ namespace client
 		return w;
 	}
 
-	// Reads every tunnel section from the main tunnel file and from
-	// `tunnels.d/*.conf`, in that order. Each section must claim a unique
-	// Check administrative names before creating objects. Duplicates would
-	// make StartTunnel/StopTunnel ambiguous. Clearing the registry first
-	// releases names for sections removed from the configuration.
-	bool ClientContext::ReadTunnels (bool reload)
+	// Validate the full reload input before touching any service.
+	bool ClientContext::ReadTunnels (bool reload, bool preview, int32_t expected)
 	{
+		m_ApplyFailure = false;
+		m_Reloading = reload;
+		auto finish = i2p::modern::ScopeExit ([this] { m_Reloading = false; });
+		Sections reviewed;
+		{
+			std::lock_guard lock (m_ReportMutex);
+			if (expected && expected != m_Report.ticket) return false;
+			m_Report = {};
+			reviewed.swap (m_PreviewSections);
+		}
 		int numClientTunnels = 0, numServerTunnels = 0;
 		// Each section needs a unique administrative name; removed or renamed
 		// tunnels release their names on reload.
@@ -1119,17 +1169,51 @@ namespace client
 				}
 			}
 			catch (const std::exception &) { return false; }
-			std::vector<std::shared_ptr<I2PServerTunnel>> servers;
+			Sections desired;
+			TunnelReloadReport report;
+			try
 			{
-				std::lock_guard lock (m_ProxyMutex);
-				for (const auto & item : m_ServerTunnels)
-					if (item.second) servers.push_back (item.second);
+				for (const auto & file : snapshot)
+					for (const auto & section : file)
+					{
+						const auto type = section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE);
+						const auto name = MakeTunnelServiceName (
+							section.second.get<std::string> (I2P_TUNNEL_NAME, ""), section.first, type, "");
+						if (!IsValidTunnelServiceName (name) || desired.size () >= 1024) return false;
+						const auto stamp = SectionDigest (section.second);
+						if (!desired.emplace (name, stamp).second) return false;
+						const auto current = m_ActiveSections.find (name);
+						const auto action = current == m_ActiveSections.end () ? TunnelChange::Add
+							: current->second == stamp && !section.second.count ("sslca")
+								? TunnelChange::Keep : TunnelChange::Replace;
+						report.entries.emplace (name, action);
+					}
+				for (const auto & [name, stamp] : m_ActiveSections)
+					if (!desired.contains (name))
+					{
+						if (m_TunnelTypes.at (name) == I2P_TUNNELS_SECTION_TYPE_TORRENTS) return false;
+						report.entries.emplace (name, TunnelChange::Remove);
+					}
 			}
-			for (const auto & tunnel : servers) tunnel->DetachAcceptor ();
-			VisitTunnels (false);
+			catch (const std::exception &) { return false; }
+			if (expected && reviewed != desired) return false;
+			if (preview)
+			{
+				if (m_NextPreview == std::numeric_limits<int32_t>::max ()) return false;
+				report.ticket = ++m_NextPreview;
+				m_PreviewSections = std::move (desired);
+			}
+			{
+				std::lock_guard lock (m_ReportMutex);
+				m_Report = std::move (report);
+			}
+			if (preview) return true;
 			m_ServiceNames.Clear ();
 			for (size_t i = 0; i < sources.size (); ++i)
 				ApplyTunnelSections (sources[i], snapshot[i], numClientTunnels, numServerTunnels);
+			// A malformed rename must not retire the old service.
+			if (!m_ApplyFailure) RemoveAbsentTunnels ();
+			if (m_ApplyFailure) return false;
 		}
 		else
 		{
@@ -1213,26 +1297,65 @@ namespace client
 		int & numClientTunnels, int & numServerTunnels)
 	{
 		TunnelDestinationCache<ClientDestination> destinations;
+		auto publishIdentity = [this] (const std::shared_ptr<ClientDestination> & destination)
+		{
+			if (!m_Reloading) destination->SetPublic (true);
+			else if (!destination->IsPublic ()) throw std::invalid_argument ("Private identity");
+		};
 		for (auto & section : pt)
 		{
 			std::string name = section.first;
+			TunnelChange outcome = TunnelChange::Failed;
+			auto finish = i2p::modern::ScopeExit ([&]
+			{
+				if (outcome != TunnelChange::Keep && outcome != TunnelChange::Applied) m_ApplyFailure = true;
+				if (!m_Reloading) return;
+				std::lock_guard lock (m_ReportMutex);
+				auto found = m_Report.entries.find (name);
+				if (found != m_Report.entries.end ()) found->second = outcome;
+			});
 			try
 			{
 				std::string type = section.second.get<std::string> (I2P_TUNNELS_SECTION_TYPE);
-				const std::string configuredName = section.second.get<std::string> (I2P_TUNNEL_NAME, "");
-				bool enable = ShouldStartTunnelOnLoad (
-					section.second.get (I2P_TUNNEL_ENABLE, true), section.second.get (I2P_TUNNEL_START_ON_LOAD, true));
-				// Claim the administrative name once the endpoint is known. A
-				// duplicate is a configuration error, not a silent alias, so the
-				// typed StartTunnel/StopTunnel verbs stay unambiguous.
-				auto claimName = [&] (const std::string & endpoint) -> bool
+				const auto configuredName = section.second.get<std::string> (I2P_TUNNEL_NAME, "");
+				name = MakeTunnelServiceName (configuredName, section.first, type, "");
+				if (!m_ServiceNames.Register (name))
 				{
-					name = MakeTunnelServiceName (configuredName, section.first, type, endpoint);
-					if (m_ServiceNames.Register (name)) return true;
-					LogPrint (eLogError, "Clients: Duplicate tunnel service name ", name, " in section ", section.first,
-						"; the section is skipped");
-					return false;
-				};
+					LogPrint (eLogError, "Clients: Refusing duplicate or invalid service name");
+					continue;
+				}
+				const auto digest = SectionDigest (section.second);
+				auto current = m_ActiveSections.find (name);
+				if (current != m_ActiveSections.end ())
+				{
+					if (current->second == digest && !section.second.count ("sslca"))
+					{
+						outcome = TunnelChange::Keep;
+						continue;
+					}
+					// Never migrate a registration across incompatible
+					// registries or restart a transfer implicitly.
+					if (m_TunnelTypes.at (name) != type || type == I2P_TUNNELS_SECTION_TYPE_TORRENTS) continue;
+				}
+				if (m_Reloading && type == I2P_TUNNELS_SECTION_TYPE_TORRENTS) continue;
+				const bool enable = ShouldStartTunnelOnLoad (
+					section.second.get<bool> (I2P_TUNNEL_ENABLE, true), section.second.get<bool> (I2P_TUNNEL_START_ON_LOAD, true));
+				// Allocate the stamps before starting any replacement.
+				const bool fresh = current == m_ActiveSections.end ();
+				if (fresh)
+				{
+					m_TunnelTypes.emplace (name, type);
+					current = m_ActiveSections.emplace (name, digest).first;
+				}
+				auto publish = i2p::modern::ScopeExit ([&]
+				{
+					if (outcome == TunnelChange::Applied) current->second = digest;
+					else if (fresh)
+					{
+						m_TunnelTypes.erase (name);
+						m_ActiveSections.erase (current);
+					}
+				});
 				const bool producer = type == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER;
 				if (producer || type == I2P_TUNNELS_SECTION_TYPE_STREAMR_CLIENT)
 				{
@@ -1245,7 +1368,7 @@ namespace client
 					if (!endpoint.address ().is_loopback () || !port || (producer && (!source || source == port))
 						|| keys.empty () || keys == "shareddest" || (!producer && !UsesTransientTunnelKeys (keys)))
 						throw std::invalid_argument ("Invalid Streamr endpoint or identity policy");
-					if (!claimName (address + ":" + std::to_string (port))) continue;
+
 					std::optional<i2p::data::IdentHash> remote;
 					if (!producer)
 					{
@@ -1270,21 +1393,18 @@ namespace client
 					if (local && (!previous || previous->GetLocalDestination () != local))
 						throw std::invalid_argument ("Streamr requires an exclusive identity");
 					if (!local) local = CreateNewLocalDestination (identity, true, &options);
-					if (previous)
-					{
-						previous->Stop ();
-						std::lock_guard lock (m_ForwardsMutex);
-						m_StreamrTunnels.erase (name);
-					}
-					previous.reset ();
+					// Never relax exclusive registration for a live
+					// persistent Streamr destination during replacement.
+					if (previous && previous->GetLocalDestination () == local) continue;
 					auto stream = std::make_shared<StreamrTunnel> (local, name, endpoint, source, servicePort, remote);
-					if (enable) stream->Start ();
+					outcome = InstallTunnel (m_StreamrTunnels, m_ForwardsMutex, name, stream, enable);
+					if (!m_Reloading && outcome != TunnelChange::Applied)
+						throw std::runtime_error ("Failed to register configured tunnel");
+					if (enable && outcome == TunnelChange::Applied)
 					{
-						std::lock_guard lock (m_ForwardsMutex);
-						m_StreamrTunnels.emplace (name, stream);
+						if (producer) ++numServerTunnels;
+						else ++numClientTunnels;
 					}
-					if (producer) ++numServerTunnels;
-					else ++numClientTunnels;
 					continue;
 				}
 				const bool ircClient = type == I2P_TUNNELS_SECTION_TYPE_IRCCLIENT;
@@ -1304,7 +1424,7 @@ namespace client
 					std::string keys = section.second.get<std::string> (I2P_CLIENT_TUNNEL_KEYS, "transient");
 					std::string address = section.second.get<std::string> (I2P_CLIENT_TUNNEL_ADDRESS, "127.0.0.1");
 					uint16_t destinationPort = section.second.get<uint16_t> (I2P_CLIENT_TUNNEL_DESTINATION_PORT, 0);
-					if (!claimName (address + ":" + std::to_string (port))) continue;
+
 					i2p::data::SigningKeyType sigType = section.second.get (
 						I2P_CLIENT_TUNNEL_SIGNATURE_TYPE, i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
 					if (sigType > i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
@@ -1328,7 +1448,7 @@ namespace client
 						if (!localDestination)
 						{
 							i2p::data::PrivateKeys k;
-							if (LoadPrivateKeys (k, keys, sigType, cryptoType))
+							if (!LoadPrivateKeys (k, keys, sigType, cryptoType)) continue;
 							{
 								localDestination = FindLocalDestination (k.GetPublic ()->GetIdentHash ());
 								if (!localDestination)
@@ -1342,10 +1462,10 @@ namespace client
 								}
 								else
 								{
-									// Reconfigure the running destination in place; no restart
-									// is needed.
+									// A failed replacement must not change
+									// another service's shared destination.
 									CheckStreamingProfile (options, localDestination);
-									localDestination->Reconfigure (options);
+									if (!m_Reloading) localDestination->Reconfigure (options);
 									destinations.Remember (keys, localDestination);
 								}
 							}
@@ -1380,46 +1500,11 @@ namespace client
 							LogPrint (eLogInfo, "Clients: UDP Client tunnel keep alive interval set to ", keepAlive);
 						}
 
-						bool inserted = false;
-						std::shared_ptr<I2PUDPClientTunnel> existing;
-						{
-							std::lock_guard<std::mutex> lock (m_ForwardsMutex);
-							auto ins = m_ClientForwards.insert (std::make_pair (end, clientTunnel));
-							inserted = ins.second;
-							if (!inserted)
-							{
-								existing = ins.first->second;
-								if (existing) existing->isUpdated = true;
-							}
-						}
-						if (inserted)
-						{
-							if (enable)
-							{
-								clientTunnel->Start ();
-								numClientTunnels++;
-							}
-							else
-								LogPrint (
-									eLogInfo, "Clients: I2P UDP client tunnel ", name, " is disabled (enable=false)");
-						}
-						else if (existing)
-						{
-							// TODO: update
-							if (!enable)
-							{
-								LogPrint (eLogInfo, "Clients: I2P UDP client tunnel ", name,
-									" is disabled (enable=false); the running forward is left unchanged");
-							}
-							else if (existing->GetLocalDestination () != clientTunnel->GetLocalDestination ())
-							{
-								LogPrint (eLogInfo, "Clients: I2P UDP client tunnel destination updated");
-								existing->Stop ();
-								existing->SetLocalDestination (clientTunnel->GetLocalDestination ());
-								existing->Start ();
-							}
-							LogPrint (eLogError, "Clients: I2P Client forward for endpoint ", end, " already exists");
-						}
+						outcome = InstallTunnel (m_ClientForwards, m_ForwardsMutex,
+							end, clientTunnel, enable);
+						if (!m_Reloading && outcome != TunnelChange::Applied)
+							throw std::runtime_error ("Failed to register configured tunnel");
+						if (enable && outcome == TunnelChange::Applied) ++numClientTunnels;
 					}
 					else
 					{
@@ -1500,73 +1585,11 @@ namespace client
 								false));
 						}
 
-						bool inserted = false;
-						std::shared_ptr<I2PService> existing;
-						{
-							std::lock_guard<std::mutex> lock (m_ProxyMutex);
-							auto ins = m_ClientTunnels.insert (std::make_pair (clientEndpoint, clientTunnel));
-							inserted = ins.second;
-							if (!inserted)
-							{
-								existing = ins.first->second;
-								if (existing) existing->isUpdated = true;
-							}
-						}
-						if (inserted)
-						{
-							if (enable)
-							{
-								clientTunnel->Start ();
-								numClientTunnels++;
-							}
-							else
-								LogPrint (eLogInfo, "Clients: I2P client tunnel ", name, " is disabled (enable=false)");
-						}
-						else if (existing)
-						{
-							// A filter change needs a fresh listener. Never
-							// reactivate a generic bridge as a restricted one.
-							const auto oldClient = std::dynamic_pointer_cast<I2PClientTunnel> (existing);
-							const auto oldSocks = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (existing);
-							const auto oldHTTP = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (existing);
-							const auto newHTTP = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (clientTunnel);
-							if ((oldHTTP && oldHTTP->BrowserReuse ()) != (newHTTP && newHTTP->BrowserReuse ())
-								|| connectOnly != (oldHTTP && oldHTTP->IsConnectOnly ())
-								|| ircClient != (oldClient && oldClient->FiltersIRC ())
-								|| socksIRC != (oldSocks && oldSocks->FiltersIRC ()))
-							{
-								existing->Stop ();
-								{
-									std::lock_guard lock (m_ProxyMutex);
-									auto found = m_ClientTunnels.find (clientEndpoint);
-									if (found == m_ClientTunnels.end () || found->second != existing) continue;
-									found->second = clientTunnel;
-									clientTunnel->isUpdated = true;
-								}
-								if (enable) clientTunnel->Start ();
-								continue;
-							}
-							if (!enable && existing->IsRunning ())
-							{
-								LogPrint (eLogInfo, "Clients: stopping disabled I2P client tunnel ", name);
-								existing->Stop ();
-							}
-							else if (enable && !existing->IsRunning ())
-							{
-								LogPrint (eLogInfo, "Clients: starting newly enabled I2P client tunnel ", name);
-								existing->Start ();
-							}
-							if (existing->IsRunning ()
-								&& existing->GetLocalDestination () != clientTunnel->GetLocalDestination ())
-							{
-								LogPrint (eLogInfo, "Clients: I2P client tunnel destination updated");
-								existing->Stop ();
-								existing->SetLocalDestination (clientTunnel->GetLocalDestination ());
-								existing->Start ();
-							}
-							LogPrint (eLogInfo, "Clients: I2P client tunnel for endpoint ", clientEndpoint,
-								" already exists");
-						}
+						outcome = InstallTunnel (m_ClientTunnels, m_ProxyMutex,
+							clientEndpoint, clientTunnel, enable);
+						if (!m_Reloading && outcome != TunnelChange::Applied)
+							throw std::runtime_error ("Failed to register configured tunnel");
+						if (enable && outcome == TunnelChange::Applied) ++numClientTunnels;
 					}
 				}
 
@@ -1611,10 +1634,6 @@ namespace client
 						LogPrint (eLogError, "Clients: Invalid server tunnel TLS options");
 						continue;
 					}
-					// Claim the name before any destination is created, so a
-					// duplicated section does not allocate a second identity.
-					if (!claimName (host + ":" + std::to_string (port))) continue;
-
 					// I2CP
 					i2p::util::Mapping options;
 					ReadI2CPOptions (section, true, options);
@@ -1631,7 +1650,7 @@ namespace client
 						localDestination = destinations.Find (keys);
 						if (localDestination)
 						{
-							localDestination->SetPublic (true);
+							publishIdentity (localDestination);
 						}
 						else
 						{
@@ -1643,8 +1662,7 @@ namespace client
 								localDestination = CreateNewLocalDestination (k, true, &options);
 								destinations.Remember (keys, localDestination);
 							}
-							else
-								localDestination->SetPublic (true);
+							else publishIdentity (localDestination);
 						}
 					}
 					CheckStreamingProfile (options, localDestination);
@@ -1669,39 +1687,11 @@ namespace client
 							LogPrint (eLogInfo, "Clients: Disabling loopback address mapping");
 							serverTunnel->SetUniqueLocal (isUniqueLocal);
 						}
-						bool inserted = false;
-						std::shared_ptr<I2PUDPServerTunnel> existing;
-						{
-							std::lock_guard<std::mutex> lock (m_ForwardsMutex);
-							auto ins = m_ServerForwards.insert (std::make_pair (
-								std::make_pair (localDestination->GetIdentHash (), port), serverTunnel));
-							inserted = ins.second;
-							if (!inserted)
-							{
-								existing = ins.first->second;
-								if (existing) existing->isUpdated = true;
-							}
-						}
-						if (inserted)
-						{
-							if (enable)
-							{
-								serverTunnel->Start ();
-								LogPrint (eLogInfo, "Clients: I2P Server Forward created for UDP Endpoint ", host, ":",
-									port, " bound on ", address, " for ",
-									localDestination->GetIdentHash ().ToBase32 ());
-							}
-							else
-								LogPrint (
-									eLogInfo, "Clients: I2P server forward ", name, " is disabled (enable=false)");
-						}
-						else
-						{
-							LogPrint (eLogError, "Clients: I2P Server Forward for destination/port ",
-								m_AddressBook.ToAddress (localDestination->GetIdentHash ()), "/", port,
-								" already exists");
-						}
-
+						outcome = InstallTunnel (m_ServerForwards, m_ForwardsMutex,
+							{ localDestination->GetIdentHash (), inPort }, serverTunnel, enable);
+						if (!m_Reloading && outcome != TunnelChange::Applied)
+							throw std::runtime_error ("Failed to register configured tunnel");
+						if (enable && outcome == TunnelChange::Applied) ++numServerTunnels;
 						continue;
 					}
 
@@ -1759,7 +1749,7 @@ namespace client
 						}
 					}
 					// Never verify a default endpoint in place of a bad mapping.
-					if ((ssl || paired) && invalidTarget) continue;
+					if ((ssl || paired || m_Reloading) && invalidTarget) continue;
 					serverTunnel->SetTargets (targets);
 
 					std::string filterDefinition
@@ -1840,72 +1830,11 @@ namespace client
 						if (auto postMax = section.second.get_optional<int> (I2P_SERVER_TUNNEL_POST_MAX))
 							httpTunnel->SetPostLimit (*postMax);
 					}
-					bool inserted = false;
-					std::shared_ptr<I2PServerTunnel> existing;
-					{
-						std::lock_guard<std::mutex> lock (m_ProxyMutex);
-						auto ins = m_ServerTunnels.insert (
-							std::make_pair (std::make_pair (localDestination->GetIdentHash (), inPort), serverTunnel));
-						inserted = ins.second;
-						if (!inserted)
-						{
-							existing = ins.first->second;
-							// Reusing a plaintext service here would silently
-							// ignore TLS enabled by a reload. Replace the whole
-							// policy, including mappings and trust anchors.
-							auto previousHTTP = std::dynamic_pointer_cast<I2PServerTunnelHTTP> (existing);
-							if (existing && !existing->isUpdated && (paired || (previousHTTP && previousHTTP->ProxyPort ())
-								|| ssl || existing->GetSSLCtx ()
-								|| existing->HasAdmissionPolicy () || serverTunnel->HasAdmissionPolicy ()))
-							{
-								ins.first->second = serverTunnel;
-								inserted = true;
-							}
-							else if (existing)
-								existing->isUpdated = true;
-						}
-					}
-					if (inserted && existing) existing->Stop (true);
-					if (inserted)
-					{
-						if (enable)
-						{
-							serverTunnel->Start ();
-							numServerTunnels++;
-						}
-						else
-							LogPrint (eLogInfo, "Clients: I2P server tunnel ", name, " is disabled (enable=false)");
-					}
-					else if (existing)
-					{
-						// TODO: update
-						if (!enable && existing->IsRunning ())
-						{
-							LogPrint (eLogInfo, "Clients: stopping disabled I2P server tunnel ", name);
-							existing->Stop (true);
-						}
-						else if (enable && !existing->IsRunning ())
-						{
-							LogPrint (eLogInfo, "Clients: starting newly enabled I2P server tunnel ", name);
-							existing->Start ();
-						}
-						else if (existing->IsRunning ()
-							&& existing->GetLocalDestination () != serverTunnel->GetLocalDestination ())
-						{
-							LogPrint (eLogInfo, "Clients: I2P server tunnel destination updated");
-							existing->Stop ();
-							existing->SetLocalDestination (serverTunnel->GetLocalDestination ());
-							existing->Start ();
-						}
-						else if (existing->IsRunning ())
-							existing->Accept (); // still in the config, take the acceptor back
-						else
-							LogPrint (eLogInfo, "Clients: I2P server tunnel ", name,
-								" stays disabled; its previous acceptor was detached");
-						LogPrint (eLogInfo, "Clients: I2P server tunnel for destination/port ",
-							m_AddressBook.ToAddress (localDestination->GetIdentHash ()), "/", inPort,
-							" already exists");
-					}
+					outcome = InstallTunnel (m_ServerTunnels, m_ProxyMutex,
+						{ localDestination->GetIdentHash (), inPort }, serverTunnel, enable);
+					if (!m_Reloading && outcome != TunnelChange::Applied)
+						throw std::runtime_error ("Failed to register configured tunnel");
+					if (enable && outcome == TunnelChange::Applied) ++numServerTunnels;
 				}
 				else if (type == I2P_TUNNELS_SECTION_TYPE_TORRENTS)
 				{
@@ -1922,7 +1851,7 @@ namespace client
 						continue;
 					}
 					// optional params
-					if (!claimName (torrentsDir)) continue;
+
 					std::string keys = section.second.get<std::string> (TORRENTS_TUNNEL_KEYS, "transient");
 					std::string trackers = section.second.get<std::string> (TORRENTS_TUNNEL_TRACKERS, "");
 					i2p::data::SigningKeyType sigType = section.second.get (
@@ -1950,7 +1879,7 @@ namespace client
 					localDestination = destinations.Find (keys);
 					if (localDestination)
 					{
-						localDestination->SetPublic (true);
+						publishIdentity (localDestination);
 					}
 					else
 					{
@@ -1962,8 +1891,7 @@ namespace client
 							localDestination = CreateNewLocalDestination (k, true, &options);
 							destinations.Remember (keys, localDestination);
 						}
-						else
-							localDestination->SetPublic (true);
+						else publishIdentity (localDestination);
 					}
 					auto torrentsTunnel = std::make_shared<i2p::torrents::TorrentsTunnel> (name, localDestination,
 						torrentsDir, trackers, dht, dhtFileName, section.second.get<bool> ("isolatedstorage", false),
@@ -2012,10 +1940,11 @@ namespace client
 								if (server) server->AddTunnel (path, torrentsTunnel, auth, user, pass);
 							}
 						}
+						outcome = TunnelChange::Applied;
 					}
 					else
 						LogPrint (
-							eLogError, "Clients: Failed to create torrents tunnel ", name, ". Duplicate keys ", keys);
+							eLogError, "Clients: Refusing duplicate torrent identity");
 #else
 					LogPrint (eLogError, "Clients: Torrents tunnels are not supported. Compile without NO_TORRENTS");
 #endif
@@ -2023,10 +1952,10 @@ namespace client
 				else
 					LogPrint (eLogError, "Clients: Unknown section type = ", type, " of ", name, " in ", tunConf);
 			}
-			catch (std::exception & ex)
+			catch (const std::exception &)
 			{
-				LogPrint (eLogCritical, "Clients: Can't read tunnel ", name, " params: ", ex.what ());
-				ThrowFatal ("Unable to start tunnel ", name, ": ", ex.what ());
+				LogPrint (eLogCritical, "Clients: Tunnel configuration or activation failed");
+				if (!m_Reloading) ThrowFatal ("Unable to start configured tunnel");
 			}
 		}
 	}
@@ -2173,87 +2102,35 @@ namespace client
 		}
 	}
 
-	void ClientContext::VisitTunnels (bool clean)
+	void ClientContext::RemoveAbsentTunnels ()
 	{
-		// Collect the removed objects under the locks, exit the lock and only
-		// then stop/join them.
-		std::vector<std::shared_ptr<I2PService>> tcpTunnels;
-		std::vector<std::shared_ptr<I2PUDPClientTunnel>> clientForwards;
-		std::vector<std::shared_ptr<I2PUDPServerTunnel>> serverForwards;
+		auto retire = [&] (auto & registry, auto & mutex)
 		{
-			std::lock_guard<std::mutex> l (m_ProxyMutex);
-			for (auto it = m_ClientTunnels.begin (); it != m_ClientTunnels.end ();)
+			using Registry = std::remove_reference_t<decltype (registry)>;
+			Registry removed;
 			{
-				if (clean && (!it->second || !it->second->isUpdated))
+				std::lock_guard lock (mutex);
+				for (auto it = registry.begin (); it != registry.end ();)
 				{
-					if (it->second) tcpTunnels.push_back (it->second);
-					it = m_ClientTunnels.erase (it);
-				}
-				else
-				{
-					if (it->second) it->second->isUpdated = false;
-					it++;
+					if (m_ServiceNames.Contains (it->second->GetName ())) ++it;
+					else removed.insert (registry.extract (it++));
 				}
 			}
-			for (auto it = m_ServerTunnels.begin (); it != m_ServerTunnels.end ();)
+			for (auto & item : removed)
 			{
-				if (clean && (!it->second || !it->second->isUpdated))
-				{
-					if (it->second) tcpTunnels.push_back (it->second);
-					it = m_ServerTunnels.erase (it);
-				}
-				else
-				{
-					if (it->second) it->second->isUpdated = false;
-					it++;
-				}
+				const auto * name = item.second->GetName ();
+				item.second->Stop ();
+				m_ActiveSections.erase (name);
+				m_TunnelTypes.erase (name);
+				std::lock_guard lock (m_ReportMutex);
+				m_Report.entries.at (name) = TunnelChange::Applied;
 			}
-		}
-		{
-			std::lock_guard<std::mutex> l (m_ForwardsMutex);
-			for (auto it = m_StreamrTunnels.begin (); it != m_StreamrTunnels.end ();)
-			{
-				if (clean && !it->second->isUpdated)
-				{
-					tcpTunnels.push_back (it->second);
-					it = m_StreamrTunnels.erase (it);
-				}
-				else
-				{
-					it->second->isUpdated = false;
-					++it;
-				}
-			}
-			for (auto it = m_ClientForwards.begin (); it != m_ClientForwards.end ();)
-			{
-				if (clean && (!it->second || !it->second->isUpdated))
-				{
-					if (it->second) clientForwards.push_back (it->second);
-					it = m_ClientForwards.erase (it);
-				}
-				else
-				{
-					if (it->second) it->second->isUpdated = false;
-					it++;
-				}
-			}
-			for (auto it = m_ServerForwards.begin (); it != m_ServerForwards.end ();)
-			{
-				if (clean && (!it->second || !it->second->isUpdated))
-				{
-					if (it->second) serverForwards.push_back (it->second);
-					it = m_ServerForwards.erase (it);
-				}
-				else
-				{
-					if (it->second) it->second->isUpdated = false;
-					it++;
-				}
-			}
-		}
-		for (const auto & tunnel : tcpTunnels) tunnel->Stop ();
-		for (const auto & tunnel : clientForwards) tunnel->Stop ();
-		for (const auto & tunnel : serverForwards) tunnel->Stop ();
+		};
+		retire (m_ClientTunnels, m_ProxyMutex);
+		retire (m_ServerTunnels, m_ProxyMutex);
+		retire (m_StreamrTunnels, m_ForwardsMutex);
+		retire (m_ClientForwards, m_ForwardsMutex);
+		retire (m_ServerForwards, m_ForwardsMutex);
 	}
 
 #ifndef NO_TORRENTS

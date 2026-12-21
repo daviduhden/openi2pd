@@ -418,6 +418,8 @@ namespace client
 		/// Query on the service or while quiescent, outside timer actions.
 		boost::system::error_code GetPeriodicCancellationError () const;
 
+		/// Called by the serialized daemon lifecycle owner.
+		bool IsRunning () const { return m_IsStarted; }
 		const char * GetName () const { return m_Name.c_str (); }
 		std::vector<std::shared_ptr<DatagramSessionInfo>> GetSessions ();
 		std::shared_ptr<ClientDestination> GetLocalDestination () const { return m_LocalDest; }
@@ -467,9 +469,6 @@ namespace client
 		std::shared_ptr<UDPPeriodicAdmission> m_PeriodicAdmission = std::make_shared<UDPPeriodicAdmission> ();
 		std::unique_ptr<boost::asio::steady_timer> m_StatsTimer;
 		std::unique_ptr<boost::asio::steady_timer> m_CleanupTimer;
-
-	public:
-		bool isUpdated; // transient, used during reload only
 	};
 
 	/// Client-side datagram tunnel: one local UDP listener to a remote
@@ -506,6 +505,8 @@ namespace client
 		/// Query on the service or while quiescent, outside timer actions.
 		boost::system::error_code GetPeriodicCancellationError () const;
 
+		/// Called by the serialized daemon lifecycle owner.
+		bool IsRunning () const { return m_IsStarted; }
 		const char * GetName () const { return m_Name.c_str (); }
 		std::vector<std::shared_ptr<DatagramSessionInfo>> GetSessions ();
 
@@ -582,9 +583,6 @@ namespace client
 		std::unique_ptr<boost::asio::steady_timer> m_KeepAliveTimer;
 		std::shared_ptr<UDPPeriodicAdmission> m_PeriodicAdmission = std::make_shared<UDPPeriodicAdmission> ();
 		std::unique_ptr<boost::asio::steady_timer> m_StatsTimer;
-
-	public:
-		bool isUpdated; // transient, used during reload only
 	};
 
 }

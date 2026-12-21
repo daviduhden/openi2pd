@@ -16,6 +16,8 @@
 #define CLIENT_CONTEXT_H__
 
 #include <map>
+#include <array>
+#include <cstdint>
 #include <unordered_map>
 #include <vector>
 #include <set>
@@ -25,6 +27,7 @@
 #include <algorithm>
 #include <string>
 #include <string_view>
+#include <stdexcept>
 #include <boost/asio.hpp>
 #include <boost/property_tree/ptree_fwd.hpp>
 #include "Destination.h"
@@ -168,6 +171,53 @@ namespace client
 		std::set<std::string> m_Names;
 	};
 
+	enum class TunnelChange { Keep, Add, Replace, Remove, Applied, Failed, Restored, RecoveryFailed };
+	struct TunnelReloadReport
+	{
+		int32_t ticket = 0;
+		std::map<std::string, TunnelChange> entries;
+	};
+
+	/// The caller owns lifecycle serialization. Reserve publication
+	/// storage before calling. The old object remains registered on
+	/// failure so a failed rollback can be retried explicitly.
+	template <typename Service>
+	TunnelChange SwitchTunnel (Service * previous, Service & candidate, bool enable)
+	{
+		const bool restore = previous && previous->IsRunning ();
+		try
+		{
+			if (restore)
+			{
+				previous->Stop ();
+				if (previous->IsRunning ()) return TunnelChange::RecoveryFailed;
+			}
+			if (enable)
+			{
+				candidate.Start ();
+				if (!candidate.IsRunning ()) throw std::runtime_error ("Tunnel startup failed");
+			}
+			return TunnelChange::Applied;
+		}
+		catch (...)
+		{
+			try
+			{
+				candidate.Stop ();
+				if (candidate.IsRunning ()) return TunnelChange::RecoveryFailed;
+				if (!restore) return TunnelChange::Failed;
+				previous->Start ();
+				if (previous->IsRunning ()) return TunnelChange::Restored;
+			}
+			catch (...)
+			{
+				try { if (restore && previous->IsRunning ()) previous->Stop (); }
+				catch (...) { }
+			}
+			return TunnelChange::RecoveryFailed;
+		}
+	}
+
 	/// Owns the client destination registry and configured client
 	/// services. Registry snapshots retain shared objects after the lock
 	/// is released, but do not guarantee that those objects are still
@@ -182,26 +232,15 @@ namespace client
 		void Start ();
 		void Stop ();
 
-		/// Re-read the live client configuration. It replaces the shared
-		/// local destination, the HTTP/SOCKS proxies and the configured
-		/// tunnels, then drops destinations that no configured tunnel
-		/// references any more.
-		///
-		/// Server tunnel acceptors are detached before the tunnels are
-		/// re-read, so incoming streams queue while a tunnel that still
-		/// exists re-installs its own acceptor, and `isUpdated` (a transient
-		/// reload flag) decides which tunnels are removed afterwards. The
-		/// already loaded configuration object and the tunnel files are read
-		/// again, but the process-wide configuration is not reparsed.
-		///
-		/// @pre The caller is the single owner of the reload path (the
-		///      daemon administration thread); the path stops and joins
-		///      destination threads and must not run on a destination or TUI
-		///      handler thread.
-		/// @warning Any reference returned by the legacy accessors (or a raw
-		///   service pointer) is invalid once this returns. Use the snapshot
-		///   accessors instead.
-		void ReloadConfig ();
+		/// Apply changed tunnel sections on the sole daemon
+		/// administration thread. A nonzero preview must still
+		/// match the complete input. False includes partial changes.
+		bool ReloadConfig (int32_t expected = 0);
+		/// Parse without touching any service. The returned ticket
+		/// is single-use, with zero indicating a rejected snapshot.
+		int32_t PreviewTunnelReload ();
+		/// Copy only the reviewed service names and outcomes.
+		TunnelReloadReport GetTunnelReloadReport () const;
 
 		std::shared_ptr<ClientDestination> GetSharedLocalDestination () const
 		{
@@ -283,7 +322,7 @@ namespace client
 		void SetLanguage (const std::shared_ptr<const i2p::i18n::Locale> language) { m_Language = language; };
 
 	private:
-		bool ReadTunnels (bool reload = false);
+		bool ReadTunnels (bool reload = false, bool preview = false, int32_t expected = 0);
 		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
 			int & numClientTunnels, int & numServerTunnels);
 		void ReadTunnels (const std::string & tunConf, int & numClientTunnels, int & numServerTunnels);
@@ -310,7 +349,7 @@ namespace client
 		void ReadI2CPOptionsFromConfig (
 			const std::string & prefix, i2p::util::Mapping & options) const; // for HTTP and SOCKS proxy
 
-		void VisitTunnels (bool clean);
+		void RemoveAbsentTunnels ();
 
 		void CreateNewSharedLocalDestination ();
 		/// Publish and start the registry winner, serializing factory starts.
@@ -347,6 +386,17 @@ namespace client
 			m_ServerForwards; // <destination,port> -> udp tunnel
 
 		TunnelServiceNameRegistry m_ServiceNames;
+		// The daemon owner alone touches stamps. They cover
+		// credential-bearing fields and never cross IPC or logs.
+		using SectionStamp = std::array<unsigned char, 32>;
+		using Sections = std::map<std::string, SectionStamp>;
+		Sections m_ActiveSections, m_PreviewSections;
+		std::map<std::string, std::string> m_TunnelTypes;
+		int32_t m_NextPreview = 0;
+		mutable std::mutex m_ReportMutex;
+		TunnelReloadReport m_Report;
+		bool m_Reloading = false;
+		bool m_ApplyFailure = false;
 
 #ifndef NO_TORRENTS
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::torrents::TorrentsTunnel>>

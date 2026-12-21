@@ -36,7 +36,6 @@ namespace client
 		, m_CloseIdleTime (0)
 		, m_NewDestOnResume (false)
 		, m_LastActivityTime (0)
-		, isUpdated (true)
 	{
 		m_LocalDestination->Acquire ();
 	}

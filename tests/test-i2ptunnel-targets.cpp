@@ -317,6 +317,65 @@ int main ()
 		assert (tunnel->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
 	}
 
+	// Exercise all publication outcomes independently of the reactor.
+	{
+		using i2p::client::SwitchTunnel;
+		using i2p::client::TunnelChange;
+		struct Listener
+		{
+			bool running = false, fail = false;
+			bool IsRunning () const { return running; }
+			void Stop () { running = false; }
+			void Start ()
+			{
+				running = true;
+				if (fail) throw std::runtime_error ("listener unavailable");
+			}
+		};
+		Listener previous { true, false }, candidate { false, true };
+		assert (SwitchTunnel (&previous, candidate, true) == TunnelChange::Restored);
+		assert (previous.running && !candidate.running);
+		previous.fail = true;
+		assert (SwitchTunnel (&previous, candidate, true) == TunnelChange::RecoveryFailed);
+		assert (!previous.running && !candidate.running);
+		assert (SwitchTunnel (&previous, candidate, true) == TunnelChange::Failed);
+		assert (!previous.running && !candidate.running);
+		candidate.fail = false;
+		assert (SwitchTunnel (&previous, candidate, true) == TunnelChange::Applied);
+		assert (!previous.running && candidate.running);
+		assert (SwitchTunnel (&candidate, previous, false) == TunnelChange::Applied);
+		assert (!previous.running && !candidate.running);
+	}
+	// The conflicting proxy cannot claim the loopback socket.
+	// An unrelated running listener must survive both transitions.
+	{
+		using i2p::client::SwitchTunnel;
+		using i2p::client::TunnelChange;
+		struct Listener final : i2p::client::I2PClientTunnel
+		{
+			using I2PClientTunnel::I2PClientTunnel;
+			bool ReuseAddress () const override { return false; }
+		};
+		auto make = [&] (uint16_t port)
+		{
+			return std::make_shared<Listener> ("reload", "", "127.0.0.1", port, fixture.destination, 80);
+		};
+		auto previous = make (0);
+		previous->SetKeepAliveInterval (60);
+		previous->Start ();
+		const auto endpoint = previous->GetLocalEndpoint ();
+		auto blocker = make (0);
+		blocker->Start ();
+		auto candidate = make (blocker->GetLocalEndpoint ().port ());
+		assert (SwitchTunnel (previous.get (), *candidate, true) == TunnelChange::Restored);
+		assert (previous->GetLocalEndpoint () == endpoint);
+		assert (previous->IsRunning () && !candidate->IsRunning () && blocker->IsRunning ());
+		blocker->Stop ();
+		assert (SwitchTunnel (previous.get (), *candidate, true) == TunnelChange::Applied);
+		assert (!previous->IsRunning () && candidate->IsRunning ());
+		candidate->Stop ();
+	}
+
 	// --- administrative name helpers
 	// --------------------------------------
 	{

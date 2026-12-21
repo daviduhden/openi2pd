@@ -860,12 +860,18 @@ namespace client
 	{
 		TCPIPAcceptor::Start ();
 		GetAddress ();
-		if (m_KeepAliveInterval) ScheduleKeepAliveTimer ();
+		std::lock_guard lock (m_AddressMutex);
+		if (m_KeepAliveInterval)
+		{
+			m_KeepAliveTimer = std::make_shared<boost::asio::steady_timer> (GetLocalDestination ()->GetService ());
+			ScheduleKeepAliveTimer ();
+		}
 	}
 
 	void I2PClientTunnel::Stop ()
 	{
 		TCPIPAcceptor::Stop ();
+		std::lock_guard lock (m_AddressMutex);
 		for (auto & it : m_Addresses) it = nullptr;
 		if (m_KeepAliveTimer)
 		{
@@ -876,14 +882,14 @@ namespace client
 
 	void I2PClientTunnel::SetKeepAliveInterval (uint32_t keepAliveInterval)
 	{
+		std::lock_guard lock (m_AddressMutex);
 		m_KeepAliveInterval = keepAliveInterval;
-		if (m_KeepAliveInterval)
-			m_KeepAliveTimer.reset (new boost::asio::steady_timer (GetLocalDestination ()->GetService ()));
 	}
 
 	/* TODO: Consider a cached IdentHash lookup in AddressBook. */
 	std::shared_ptr<const Address> I2PClientTunnel::GetAddress ()
 	{
+		std::lock_guard lock (m_AddressMutex);
 		// round-robin over the destinations, skipping those we can't resolve,
 		// so one dead server doesn't block the tunnel
 		for (size_t tried = 0; tried < m_Destinations.size (); tried++)
@@ -920,12 +926,15 @@ namespace client
 			// completion holds a weak owner instead of raw `this`.
 			std::weak_ptr<I2PClientTunnel> weakSelf
 				= std::static_pointer_cast<I2PClientTunnel> (weak_from_this ().lock ());
+			std::weak_ptr<boost::asio::steady_timer> generation = m_KeepAliveTimer;
 			m_KeepAliveTimer->async_wait (
-				[weakSelf] (const boost::system::error_code & ecode)
+				[weakSelf, generation] (const boost::system::error_code & ecode)
 				{
 					auto self = weakSelf.lock ();
 					if (!self) return;
-					self->HandleKeepAliveTimer (ecode);
+					std::lock_guard lock (self->m_AddressMutex);
+					if (self->m_KeepAliveTimer && self->m_KeepAliveTimer == generation.lock ())
+						self->HandleKeepAliveTimer (ecode);
 				});
 		}
 	}

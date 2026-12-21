@@ -239,11 +239,25 @@ Up to 4,096 timed histories are retained per filter. When full, new
 timed peers are denied until space expires. The authenticated SYN
 is checked before updating the counter and again on admission.
 
-Reload stages at most 256 tunnel files and 4 MiB of INI input. Invalid
-INI or filter syntax retains the previous tunnel set. A successful
-reload replaces filtered services, closing their active streams and
-resetting interval history. This does not roll back changes to other
-services or guarantee recovery after a later startup failure.
+Reload stages up to 256 files, 4 MiB of INI input and 1,024 sections.
+A syntax error, invalid filter or duplicate administrative name keeps
+the current services. The daemon compares each named section in field
+order. Unchanged services keep their connections, counters and manual
+start/stop state. The global proxies and address book stay running.
+An explicit `sslca` forces replacement to pick up trust-file changes.
+
+Each changed service is prepared separately. Activation closes its old
+connections and resets interval history. On startup failure the daemon
+tries to restart the previous service and reports recovery failure if
+that listener could not return. Inspect the service state before retrying.
+A failure prevents pending removals. Other successful replacements stand.
+An accepted start does not confirm later DNS or network reachability.
+
+Restart the daemon for changes to torrent sections, service types,
+persistent Streamr producers, destination-wide options on reused keys
+or a key file replaced under an unchanged name. To rename a service on
+the same endpoint, remove it in a separate reload before adding the new
+name. Keep the key file to preserve its identity.
 
 With `limitAction=http`, an HTTP server tunnel may answer a signed
 connection attempt refused by the Streaming limits with a single
@@ -344,7 +358,8 @@ to a trusted, administrator-controlled certificate bundle readable
 under the service sandbox. An unavailable trust file prevents startup
 of that tunnel. A failed or timed-out TLS handshake closes the connection
 without sending application data or retrying over plaintext. Reloading
-a TLS tunnel replaces its connections, so plan for reconnects.
+a changed TLS section or an explicit trust bundle replaces its
+connections, so plan for reconnects.
 
 Server/IRC tunnels
 -------------------

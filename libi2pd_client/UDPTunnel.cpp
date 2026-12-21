@@ -883,7 +883,6 @@ namespace client
 		, m_LocalDest (localDestination)
 		, m_inPort (inPort)
 		, m_Gzip (gzip)
-		, isUpdated (true)
 	{
 		// without a reference the destination counts as unused and a config
 		// reload stops it, leaving the tunnel with a destination that
@@ -1099,7 +1098,6 @@ namespace client
 		, m_cancel_resolve (false)
 		, m_Gzip (gzip)
 		, m_DatagramVersion (datagramVersion)
-		, isUpdated (true)
 	{
 		if (m_LocalDest) m_LocalDest->Acquire ();
 	}

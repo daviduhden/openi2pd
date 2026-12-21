@@ -308,8 +308,13 @@ namespace util
 					SetAdminResultMessage (result, "graceful shutdown cancelled");
 				break;
 			case AdminCommandKind::ReloadTunnels:
-				i2p::client::context.ReloadConfig ();
-				SetAdminResultMessage (result, "tunnel configuration reloaded");
+				if (i2p::client::context.ReloadConfig ())
+					SetAdminResultMessage (result, "tunnel configuration reloaded");
+				else
+				{
+					result.code = AdminResultCode::Failed;
+					SetAdminResultMessage (result, "tunnel reload failed");
+				}
 				break;
 			case AdminCommandKind::Bandwidth:
 			{
