@@ -3102,3 +3102,19 @@ Implemented / static, Pending CI compilation and Pending CI tests.
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Pending. Track each incremental requirement independently from previously delivered behavior.
+
+### Follow-up integration checkpoints
+
+All 120 IDs have an implementation entry in [progress](PROGRESS.md).
+The entries describe code coverage, not acceptance. Keep the following
+boundaries open alongside the individual outstanding columns.
+
+- PROP-302 — Partially implemented / static. Exercise full socket
+  handshakes and peer ratchet routing separately from the CI adapters.
+- PROP-503, PROP-504, PROP-509, PROP-510 — Pending CI compilation and
+  Pending CI tests for the latest platform changes. Global removal of
+  direct network and write authority remains separate implementation work.
+- PROP-1007 — Pending CI tests. Verify file identity conflicts, provider
+  generation changes and preservation of unrelated files.
+- PROP-904, PROP-909, PROP-1005, PROP-1006 — Pending CI tests for
+  service profile and torrent policy editing on both native interfaces.

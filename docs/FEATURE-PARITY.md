@@ -1008,3 +1008,18 @@ for subsequent changes. References include related earlier proposals.
 | PROP-1102 | Long-term graphs | P2 | Partial | 401 | Pending |
 | PROP-1103 | Optional local mail client | P3 | Absent | — | Pending |
 | PROP-1104 | Disconnect banned peers | P1 | Partial | — | Pending |
+
+### Follow-up implementation evidence
+
+The table above freezes the state at approval. Each suffix in
+[progress](../PROGRESS.md#first-parity-batches) names a proposal from
+this register. Later rows extend earlier work on the same ID. The
+[run ledger](ci/parity-december.md) records independent checkouts.
+
+There are implementation changes for all 120 IDs. Full parity remains
+open. In particular, PROP-302 compares state and block codecs rather
+than complete live transports. PROP-503 and PROP-504 leave network
+and filesystem authority in the core. PROP-417 has two append-only
+slots on POSIX. PROP-1103 is a limited optional mail client and
+requires trusted local tunnels. Preserve the individual limits in
+the ledger when planning an upgrade or changing defaults.

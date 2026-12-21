@@ -2880,3 +2880,14 @@ tests; optional plan-gated features pending.
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Start with publication, deferred delivery and storage integrity. Review IPC changes before parallel UI integration.
+
+### Integration sequence after the December follow-up
+
+Use [the per-proposal ledger](PROGRESS.md) and
+[the manual dispatch record](docs/ci/parity-december.md) together.
+Validate signed publication, deferred delivery and storage ownership
+before enabling additional service profiles. Keep Linux TCP, UDP,
+signing, file delegation and isolated reseeding separately selectable.
+Review real provider availability, network coverage, recovery after
+worker loss and independent core denial before widening any defaults.
+Cross-peer and device acceptance remains separate from unit results.

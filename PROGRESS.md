@@ -9876,3 +9876,14 @@ The ninth batch used 31beac8ab. Android Lint failed there despite
 249 host and 67 device tests passing. Correction a807e59e2 requires
 a new Android run. The Java chart now passes a primitive integer to
 the localized format string.
+
+### Integration before the next manual dispatch
+
+| PROP | Commits | Changes and checks | Remaining acceptance boundary |
+|---|---|---|---|
+| 1007 | 155b81b1d | Native directory and leaf identities, no-replace promotion, exact removal, SAF provider and inode conflicts. Security, storage and cancellation fixtures | External writers and mount changes are outside the in-process reservation. Confirm across provider generations |
+| 904, 909 | 2cb357f3e, 9d2c51164, aa1e73e32 | Version 3 managed profiles in both native interfaces. Bounded public LS2 pairs and per-peer and global HTTP policy. Parser, tunnel and Android round trips | Existing destinations require restart for service record changes. Live publication and HTTP clients pending |
+| 417 | 9c65d3fca | Reject POSIX-only rotation in every Windows role, including supervisor | Windows rotation not offered |
+| 509 | 257863fa5 | Charlie signs the original peer test version. Test IPv4 and IPv6 versions 1 through 5 by purpose | Mixed-version live peers |
+| 1005, 1006 | c8175eef6 | Per-torrent BEP 9 activity, session totals and revision-bound peer ceiling. Parser, admission and Android tests | Totals cover retained torrents only. Test simultaneous edits under load |
+| 005 | c8cd8aeff | Exercise IPv4 and IPv6 plateaus in both Java SSU2 hybrid directions after mixed loss, selective loss, migration, late ACKs and recovery | Synthetic signals. Confirm live path migration on direct and delegated sockets |
