@@ -117,6 +117,11 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+For peer bans test both admission and retirement of established
+owners. Recheck the live ban on the transport executor, remove the
+peer under its registry mutex and invoke Done after unlocking. An
+accepted post alone cannot confirm transport shutdown.
+
 - For SAM datagram handoffs, move the receive reservation into the
   posted handler and compare the original session after dequeue.
   Keep the UDP send head charged until completion. Only the transition

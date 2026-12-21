@@ -29,6 +29,7 @@
 #include <utility>
 #include <array>
 
+#include "Blocklist.h"
 #include "Identity.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
@@ -84,6 +85,15 @@ struct PeerLookupTestAccess
 			failed (nullptr);
 			failed (nullptr);
 			assert (io.poll () == 2 && drops == 1 && second->isDone);
+			manager.m_Peers[ident] = first;
+			assert (i2p::data::AddRuntimeRouterBan (ident));
+			assert (manager.DisconnectBanned (ident));
+			assert (i2p::data::RemoveRuntimeRouterBan (ident));
+			assert (io.poll () == 1 && !first->isDone);
+			assert (i2p::data::AddRuntimeRouterBan (ident));
+			assert (manager.DisconnectBanned (ident));
+			assert (io.poll () == 1 && first->isDone && !manager.GetNumPeers ());
+			assert (i2p::data::RemoveRuntimeRouterBan (ident));
 			late = manager.MakeLookupCompletion (ident, first);
 		}
 		late (nullptr);

@@ -681,7 +681,13 @@ namespace util
 						SetAdminResultMessage (result, "router ban list is full");
 						break;
 					}
-					SetAdminResultMessage (result, "router banned until restart");
+					if (i2p::transport::transports.DisconnectBanned (hash))
+						SetAdminResultMessage (result, "router banned until restart");
+					else
+					{
+						result.code = AdminResultCode::Failed;
+						SetAdminResultMessage (result, "router banned, disconnect not scheduled");
+					}
 				}
 				else
 				{

@@ -646,6 +646,7 @@ namespace transport
 			return nullptr;
 		}
 		if (RoutesRestricted () && !IsRestrictedPeer (ident)) return nullptr;
+		if (i2p::data::IsRuntimeRouterBanned (ident)) return nullptr;
 		std::shared_ptr<Peer> peer;
 		{
 			std::lock_guard<std::mutex> l (m_PeersMutex);
@@ -1258,6 +1259,38 @@ namespace transport
 			});
 	}
 
+	bool Transports::DisconnectBanned (const i2p::data::IdentHash & ident)
+	{
+		std::lock_guard admission (m_PeersMutex);
+		if (!IsRunning () || !m_PeerEvents || !m_Service) return false;
+		std::weak_ptr<PeerEventTarget> target = m_PeerEvents;
+		try
+		{
+			boost::asio::post (*m_Service, [target, ident] ()
+			{
+				auto run = target.lock ();
+				if (!run || !run->get ().IsRunning ()) return;
+				auto & manager = run->get ();
+				std::shared_ptr<Peer> peer;
+				{
+					std::lock_guard lock (manager.m_PeersMutex);
+					if (!i2p::data::IsRuntimeRouterBanned (ident)) return;
+					auto it = manager.m_Peers.find (ident);
+					if (it == manager.m_Peers.end ()) return;
+					peer = std::move (it->second);
+					manager.m_Peers.erase (it);
+				}
+				// Drops can reenter the transport registry.
+				peer->Done ();
+			});
+			return true;
+		}
+		catch (const std::exception &)
+		{
+			return false;
+		}
+	}
+
 	void Transports::PeerConnected (std::weak_ptr<TransportSession> session)
 	{
 		auto source = session.lock ();
@@ -1281,6 +1314,11 @@ namespace transport
 		auto remoteIdentity = session->GetRemoteIdentity ();
 		if (!remoteIdentity) return;
 		auto ident = remoteIdentity->GetIdentHash ();
+		if (i2p::data::IsRuntimeRouterBanned (ident))
+		{
+			session->Done ();
+			return;
+		}
 		std::shared_ptr<Peer> peer;
 		{
 			std::lock_guard<std::mutex> l (m_PeersMutex);

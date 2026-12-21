@@ -485,6 +485,9 @@ namespace transport
 		/// retain the session across shutdown. May silently drop.
 		void CorrectFloodfill (const i2p::data::IdentHash & peer, std::weak_ptr<TransportSession> source);
 
+		/// Queue retirement on the current transport run. A true
+		/// result acknowledges scheduling only, not socket closure.
+		bool DisconnectBanned (const i2p::data::IdentHash & ident);
 		void PeerConnected (std::weak_ptr<TransportSession> session);
 		void PeerDisconnected (std::weak_ptr<TransportSession> session);
 		/// Post from the session's owning service after path validation.
