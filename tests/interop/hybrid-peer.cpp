@@ -18,6 +18,7 @@
 
 #include "NTCP2.h"
 #include "PostQuantum.h"
+#include "SSU2Session.h"
 
 namespace
 {
@@ -134,16 +135,35 @@ void Exchange ()
 	{
 		const bool send = alice == (direction == 0);
 		const auto * key = split.bytes + 32 * direction;
-		const uint8_t nonce[12] {};
-		std::array<uint8_t, 17> wire {};
-		const auto marker = static_cast<uint8_t> (42 + direction);
-		if (send)
-			Require (AEADChaCha20Poly1305 (&marker, 1, nullptr, 0, key, nonce, wire.data (), wire.size (), true));
-		Transfer (send, wire);
-		uint8_t plain = 0;
-		if (!send)
-			Require (AEADChaCha20Poly1305 (wire.data (), 1, nullptr, 0, key, nonce, &plain, 1, false)
-				&& plain == marker);
+		std::array<size_t, 4> sizes {1, 16, 1024, 1};
+		if (family == 1)
+		{
+			i2p::transport::SSU2PathMtu path;
+			for (bool ipv6 : {true, false})
+			{
+				path.Reset (1500, ipv6, static_cast<uint8_t> (3 + rank), 0, false);
+				sizes[ipv6 ? 1 : 2] = path.Current ();
+			}
+		}
+		for (size_t sequence = 0; sequence < sizes.size (); ++sequence)
+		{
+			// Noise uses four zero bytes and a little-endian counter.
+			uint8_t nonce[12] {};
+			nonce[4] = static_cast<uint8_t> (sequence);
+			const auto marker = static_cast<uint8_t> (42 + direction * sizes.size () + sequence);
+			std::vector<uint8_t> plain (sizes[sequence], send ? marker : uint8_t {});
+			std::vector<uint8_t> wire (plain.size () + 16);
+			if (send)
+				Require (AEADChaCha20Poly1305 (plain.data (), plain.size (), nullptr, 0,
+					key, nonce, wire.data (), wire.size (), true));
+			Transfer (send, wire);
+			if (!send)
+			{
+				Require (AEADChaCha20Poly1305 (wire.data (), plain.size (), nullptr, 0,
+					key, nonce, plain.data (), plain.size (), false));
+				for (auto value : plain) Require (value == marker);
+			}
+		}
 	}
 }
 #endif

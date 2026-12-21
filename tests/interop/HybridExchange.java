@@ -94,17 +94,23 @@ public final class HybridExchange {
             var pair = state.split();
             try {
                 for (int direction = 0; direction < 2; ++direction) {
-                    var plain = new byte[1];
-                    var wire = new byte[17];
-                    if (alice == (direction == 0)) {
-                        plain[0] = (byte) (42 + direction);
-                        require(pair.getSender().encryptWithAd(null, 0, 0, plain, 0, wire, 0, 1) == 17);
-                        output.write(wire);
-                        output.flush();
-                    } else {
-                        input.readFully(wire);
-                        require(pair.getReceiver().decryptWithAd(null, 0, 0, wire, 0, plain, 0, 17) == 1);
-                        require(plain[0] == 42 + direction);
+                    int[] sizes = family == 1 ? new int[] {1, 1408, 1440, 1} : new int[] {1, 16, 1024, 1};
+                    for (int sequence = 0; sequence < sizes.length; ++sequence) {
+                        var plain = new byte[sizes[sequence]];
+                        var wire = new byte[plain.length + 16];
+                        byte marker = (byte) (42 + direction * sizes.length + sequence);
+                        if (alice == (direction == 0)) {
+                            Arrays.fill(plain, marker);
+                            require(pair.getSender().encryptWithAd(null, 0, 0, plain, 0, wire, 0,
+                                    plain.length) == wire.length);
+                            output.write(wire);
+                            output.flush();
+                        } else {
+                            input.readFully(wire);
+                            require(pair.getReceiver().decryptWithAd(null, 0, 0, wire, 0, plain, 0,
+                                    wire.length) == plain.length);
+                            for (byte value : plain) require(value == marker);
+                        }
                     }
                 }
             } finally {

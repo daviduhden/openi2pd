@@ -1326,3 +1326,14 @@ update derived signers. SignVerified reports ProviderFailed separately
 from VerificationFailed. A successful provider call still requires
 verification with the authorized key before publication. Output length,
 key types and signature encoding on the wire remain unchanged.
+
+### PROP-302 consecutive records
+
+The extended harness requires four consecutive authenticated records in
+each direction after every split. SSU2 uses both native path ceilings
+(1408 bytes for IPv6 and 1440 for IPv4). The Java peer fixes the lengths
+independently. Other patterns cover 16 and 1024 bytes between two
+one-byte records. The repeated length carries a distinct marker to
+detect stale output. These are Noise records on pipes. Transport
+framing, packet loss, live negotiation and ratchet delivery require
+separate evidence. Earlier single-record results do not cover this change.
