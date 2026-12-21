@@ -2945,15 +2945,16 @@ namespace stream
 		return action;
 	}
 
-	void StreamingDestination::SetHTTPRejectionPredicate (HTTPRejectionPredicate allow)
+	void StreamingDestination::SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, bool unavailable)
 	{
 		auto policy = allow ? std::make_shared<const HTTPRejectionPredicate> (std::move (allow)) : nullptr;
 		std::lock_guard lock (m_AcceptorMutex);
 		m_HTTPRejection.swap (policy);
+		m_HTTPUnavailable = unavailable;
 	}
 
 	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejection (Stream & stream, Packet & syn,
-		uint16_t port, const HTTPRejectionPredicate & allow)
+		uint16_t port, const HTTPRejectionPredicate & allow, bool unavailable)
 	{
 		if (!allow || port == 443 || port == 22 || !ValidatePacket (&syn) || syn.offset ||
 			!syn.IsSYN () || syn.GetSeqn () || syn.GetSendStreamID () || !syn.GetReceiveStreamID ()) return nullptr;
@@ -2967,7 +2968,11 @@ namespace stream
 		if (!stream.ProcessOptions (flags, &syn, true) || !stream.m_RemoteIdentity
 			|| !allow (stream.m_RemoteIdentity->GetIdentHash (), port)) return nullptr;
 
-		constexpr std::string_view response = "HTTP/1.1 429 Too Many Requests\r\n"
+		if (!m_HTTPBudget.AdmitReply (stream.m_RemoteIdentity->GetIdentHash ())) return nullptr;
+		const std::string_view response = unavailable
+			? "HTTP/1.1 503 Service Unavailable\r\n"
+			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n"
+			: "HTTP/1.1 429 Too Many Requests\r\n"
 			"Connection: close\r\nCache-Control: no-store\r\nRetry-After: 60\r\nContent-Length: 0\r\n\r\n";
 		const auto & keys = m_Owner->GetPrivateKeys ();
 		const auto identity = m_Owner->GetIdentity ();
@@ -3000,10 +3005,10 @@ namespace stream
 	}
 
 	std::unique_ptr<Packet> StreamingDestination::BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
-		const HTTPRejectionPredicate & allow)
+		const HTTPRejectionPredicate & allow, bool unavailable)
 	{
 		auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
-		return BuildHTTPRejection (*stream, syn, port, allow);
+		return BuildHTTPRejection (*stream, syn, port, allow, unavailable);
 	}
 
 	void StreamingDestination::RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason, bool overload)
@@ -3011,16 +3016,18 @@ namespace stream
 		std::unique_ptr<Packet> pending (packet);
 		LogSynRejection (reason, receiveStreamID);
 		std::shared_ptr<const HTTPRejectionPredicate> policy;
+		bool unavailable;
 		{
 			std::lock_guard lock (m_AcceptorMutex);
 			policy = m_HTTPRejection;
+			unavailable = m_HTTPUnavailable;
 		}
 		if (policy)
 		{
 			if (!overload || !m_HTTPBudget.Charge (HTTPRejectionBudget::Clock::now ())) return;
 			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
 			stream->SetPorts (m_LastFromPort, m_LastToPort);
-			if (auto reply = BuildHTTPRejection (*stream, *packet, m_LastToPort, *policy))
+			if (auto reply = BuildHTTPRejection (*stream, *packet, m_LastToPort, *policy, unavailable))
 			{
 				RememberRecentlyClosed (receiveStreamID);
 				stream->SendPackets ({ reply.get () }, m_LastToPort);

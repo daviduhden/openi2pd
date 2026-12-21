@@ -55,9 +55,15 @@ void TestHTTPResponse (Fixture & fixture)
 	using namespace i2p::stream;
 	HTTPRejectionBudget budget;
 	const auto start = HTTPRejectionBudget::Clock::now ();
+	i2p::data::IdentHash first, other;
+	first.Fill (1);
+	other.Fill (2);
 	for (int i = 0; i < 8; ++i) assert (budget.Charge (start));
+	assert (budget.AdmitReply (first) && budget.AdmitReply (first));
+	assert (!budget.AdmitReply (first) && budget.AdmitReply (other));
 	assert (!budget.Charge (start + std::chrono::seconds (59)));
 	assert (budget.Charge (start + std::chrono::seconds (60)));
+	assert (budget.AdmitReply (first));
 
 	const auto & keys = fixture.owner->GetPrivateKeys ();
 	const auto id = keys.GetPublic ();
@@ -74,6 +80,9 @@ void TestHTTPResponse (Fixture & fixture)
 	assert (id->ToBuffer (syn.buf + 24, size) == size);
 	assert (keys.SignVerified ({ syn.buf, syn.len }, { syn.buf + 24 + size, signature }));
 	assert (ExtractSynPeerIdentity (&syn) == id->GetIdentHash ());
+	Packet second;
+	second.len = syn.len;
+	std::memcpy (second.buf, syn.buf, syn.len);
 	auto & destination = *fixture.defaultDestination;
 	auto allow = [] (const auto &, uint16_t) { return true; };
 	auto deny = [] (const auto &, uint16_t) { return false; };
@@ -105,6 +114,11 @@ void TestHTTPResponse (Fixture & fixture)
 	assert (charged == 1);
 	destination.ResetAdmissionPredicate ();
 	assert (!destination.BuildHTTPRejectionForTesting (syn, 80, allow));
+	auto unavailable = destination.BuildHTTPRejectionForTesting (second, 80, allow, true);
+	assert (unavailable);
+	const auto * body = unavailable->GetPayload ();
+	assert (std::string_view (reinterpret_cast<const char *> (body),
+		unavailable->len - static_cast<size_t> (body - unavailable->buf)).starts_with ("HTTP/1.1 503 "));
 	assert (!destination.GetNumStreams ());
 }
 } // namespace

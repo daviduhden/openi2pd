@@ -491,6 +491,7 @@ namespace client
 		TunnelAccessRejectAction m_AccessRejectAction;
 		bool m_LimitActionConfigured;
 		bool m_HTTPRejection = false;
+		bool m_HTTPUnavailable = false;
 		I2PServerTunnelTargetMap m_Targets;
 		mutable std::mutex m_TargetsMutex;
 		std::map<uint16_t, boost::asio::ip::tcp::endpoint> m_ResolvedTargets;

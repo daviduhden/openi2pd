@@ -16,6 +16,7 @@
 #define STREAMING_H__
 
 #include <inttypes.h>
+#include <array>
 #include <atomic>
 #include <charconv>
 #include <algorithm>
@@ -317,13 +318,28 @@ namespace stream
 			{
 				m_Next = now + std::chrono::minutes (1);
 				m_Remaining = 8;
+				m_Used = 0;
 			}
 			if (!m_Remaining) return false;
 			--m_Remaining;
 			return true;
 		}
 
+		/// Charge only an authenticated source, after the port
+		/// admission above. Keep no history across windows.
+		bool AdmitReply (const i2p::data::IdentHash & peer)
+		{
+			if (m_Used == m_Replies.size ()) return false;
+			unsigned count = 0;
+			for (size_t i = 0; i < m_Used; ++i)
+				if (m_Replies[i] == peer && ++count >= 2) return false;
+			m_Replies[m_Used++] = peer;
+			return true;
+		}
+
 	private:
+		std::array<i2p::data::IdentHash, 8> m_Replies {};
+		size_t m_Used = 0;
 		Clock::time_point m_Next = Clock::time_point::min ();
 		unsigned m_Remaining = 0;
 	};
@@ -677,7 +693,7 @@ namespace stream
 		/// validates peer and port after SYN authentication. Clearing
 		/// it disables HTTP for subsequent attempts.
 		using HTTPRejectionPredicate = std::function<bool (const i2p::data::IdentHash &, uint16_t)>;
-		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow);
+		void SetHTTPRejectionPredicate (HTTPRejectionPredicate allow, bool unavailable = false);
 		// Fallback action for a refused SYN. Java
 		// i2ptunnel's `limitAction` selects `drop` (silence) or `reset` (one
 		// signed RESET); the default keeps the historical RESET.
@@ -797,7 +813,7 @@ namespace stream
 		// only. The remaining modes are silence and signed RESET.
 		void RejectSyn (Packet * packet, uint32_t receiveStreamID, const char * reason, bool overload = true);
 		std::unique_ptr<Packet> BuildHTTPRejection (Stream & stream, Packet & syn, uint16_t port,
-			const HTTPRejectionPredicate & allow);
+			const HTTPRejectionPredicate & allow, bool unavailable);
 		// Copies the installed predicate out of the registration lock and
 		// invokes it. Returns eAllow when no predicate is installed.
 		StreamAdmission EvaluateAdmission (const i2p::data::IdentHash & peer) const;
@@ -833,6 +849,7 @@ namespace stream
 		bool m_AuthenticateAdmission = false;
 		std::shared_ptr<const HTTPRejectionPredicate> m_HTTPRejection;
 		HTTPRejectionBudget m_HTTPBudget;
+		bool m_HTTPUnavailable = false;
 		std::atomic<StreamAdmission> m_RejectionAction { StreamAdmission::eReset };
 		std::vector<AcceptorRegistration> m_ArmedAcceptors; // back() is the newest
 		std::shared_ptr<const PongHandler> m_PongHandler;
@@ -898,7 +915,7 @@ namespace stream
 		/// Borrow a SYN and return the signed one-shot response
 		/// without network delivery or stream registration.
 		std::unique_ptr<Packet> BuildHTTPRejectionForTesting (Packet & syn, uint16_t port,
-			const HTTPRejectionPredicate & allow);
+			const HTTPRejectionPredicate & allow, bool unavailable = false);
 		// Runs the installed admission predicate exactly as the SYN path
 		// does.
 		StreamAdmission EvaluateIncomingForTesting (Packet & syn) { return EvaluateIncoming (syn); }

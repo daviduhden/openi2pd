@@ -515,3 +515,8 @@ When marking an override in a previously unannotated derived
 class, audit all sibling methods against the base, including
 inline accessors. Clang can start diagnosing the entire class
 after the first explicit override.
+
+For Streaming overload replies, review the listener-wide admission
+before signature verification separately from the per-identity charge
+after authentication. Preserve fixed storage and the service-thread
+ownership of both counters when changing the response template.

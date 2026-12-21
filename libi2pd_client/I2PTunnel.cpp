@@ -1420,7 +1420,8 @@ namespace client
 
 	void I2PServerTunnel::SetLimitAction (std::string_view limitAction)
 	{
-		m_HTTPRejection = limitAction == "http" && SupportsHTTPRejection ();
+		m_HTTPUnavailable = limitAction == "http503" && SupportsHTTPRejection ();
+		m_HTTPRejection = m_HTTPUnavailable || (limitAction == "http" && SupportsHTTPRejection ());
 		if (limitAction.empty ())
 		{
 			// Filter denials are silent by default; streaming limits keep the
@@ -1636,7 +1637,7 @@ namespace client
 					if (!tunnel || !tunnel->IsRunning () || tunnel->m_Generation.load () != generation) return false;
 					if (filter) return filter->EvaluateNow (peer).allow;
 					return !tunnel->m_IsAccessList || tunnel->m_AccessList.count (peer) != 0;
-				});
+				}, m_HTTPUnavailable);
 		}
 		else
 			destination->SetHTTPRejectionPredicate ({});
