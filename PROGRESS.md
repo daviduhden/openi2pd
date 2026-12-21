@@ -9815,3 +9815,32 @@ See the approved register for the initial gaps.
 All rows above remain pending the manual jobs that include their commits.
 For exact paths use `git show --stat <commit>`. A passing older batch
 cannot validate a later integration. See [manual evidence](docs/ci/parity-december.md).
+
+### Eighth parity batch
+
+The approval register retains the original audit state. The following
+changes are Implemented / static for the operations described, with
+broader parity and execution evidence still open. Use `git show --stat`
+on each hash for exact paths. See [CI evidence](docs/ci/parity-december.md).
+
+| PROP suffix | Commit | Integration and checks | Remaining work |
+|---|---|---|---|
+| 410 | 75e09011a | Compare adjacent five-minute concentration averages with at least three observations. Optional Android notice | Sampling depends on observation frequency |
+| 405 | 1e5c166f4 | Preserve and review one prior startup plan in the existing bounded artifact. Plan and Android codec tests | Device restart and denied persistence |
+| 605 | e103ba8e6 | Require complete UDP groups and disjoint nonzero ports. Shared receiver tests | Group failure is not atomic rollback |
+| 408 | 057d4cdc1 | Revision-bound netDb type and capability filters with numeric Android results | Real directory churn |
+| 602 | fc7e9de59 | Managed v2 policy with listener, proxy and pool fields. Profile migration tests | Exercise actual listener migrations |
+| 1021 | c9cf83a0e, 74f5b89ed | SAF v4 bounded preview and single-use digest revalidation. Inspect eight items from at most 64 candidates | Provider revocation and changed documents on device |
+| 506 | 8a6f43800 | Ordered Windows log confirmation, separate unknown outcome. Pipe and log tests | No power-loss guarantee from write-through |
+| 508 | a73550573 | Rebind and clear stale Android observations. Lifecycle regressions | Process death on device |
+| 414 | fffd5652e | Cancel imports by request before irreversible store. Bootstrap and protocol regressions | Cancellation after commit is refused |
+| 606 | 9097534e7 | Up to 64 tunnel operations in groups of 16 with distinct outcomes | No replay for ambiguous results |
+| 419 | 046a44056 | Wrapped alerts and reserved scrolling space. Terminal layout assertions and TalkBack focus targets | Large fonts and live resize |
+| 607 | b45ea6851 | One-use TLS review and active listener swap. Handshake, old session, mismatch and control tests | Renew each listener separately |
+| 1102 | 621a79edb | Optional six-hour and daily aggregate rings. History, storage and Android parser tests | Long-running continuity and purge after restart |
+| 415 | a6964c16b | Filtered unsigned 50-peer ZIP and explicit SAF or terminal export. Selection and protocol tests. Android consent test landed in b45ea6851 | A failed export can leave a partial user file |
+
+The validation unit for this group is a6964c16b. The preceding
+b45ea6851 alone lacks the Android export verb required by one test.
+Corrections 54845bcaa and 809458610 address TF-2105-01 and the
+unconfigured HTTP listener failure respectively.

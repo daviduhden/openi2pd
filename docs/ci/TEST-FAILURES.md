@@ -2455,3 +2455,14 @@ Run 50815107024, GCC job 156822963558 on 21053c064, test 276
 rejected the retry countdown expression. The variadic overload returns
 an owned string, but the guard deliberately covers all translations.
 Append the separator and formatted result separately. Retain the guard.
+
+### TF-2105-02 — Embedded HTTP listener construction
+
+Linux 50815107024/156822963558 on 21053c064 aborted test 63.
+The proxy constructor rejected the empty User-Agent profile after
+GetOption cleared its output in the absence of a daemon configuration.
+The same pair of failures occurred in 50815121169 and 50815127238.
+809458610 restores defaults on a miss while keeping explicit invalid
+profiles invalid. The fixture checks both routes without initializing
+the global options. TF-2105-01 also occurs in the earlier revision
+193727aec at 50813339662/156836585182 (same countdown at line 3764).

@@ -3421,3 +3421,10 @@ the null IdentityEx call with UBSan at Identity.h:364:68 from
 CheckReferrals:52:46 and main:299:2. One of 286 tests failed.
 The stack establishes the fixture failure independently of the
 production guard added in cc3d94697.
+
+### RT-2105-01 — HTTP listener initialization
+
+See TF-2105-02 in TEST-FAILURES.md. Linux 50815107024/156822963558
+on 21053c064 terminated with std::invalid_argument before exercising
+the stop behavior. Treat this as a constructor default regression.
+Require an actual stop and both route checks on the corrected build.

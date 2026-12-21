@@ -104,3 +104,32 @@ complexity 29 for change_sam (8a0e73987). See CE-0D05-01 through 03.
 The passing 15 fuzz smoke tests do not establish sanitizer matrix
 coverage. Packaging repeated the external apt force-yes warning.
 JVM native access and MSYS2 environment notices remain external.
+
+## Batch 5
+
+Revision `e144e43a2d7869eeb8be366215cd1cf5a736fef9`
+
+| Workflow | Run | Conclusion | Exceptions by job |
+|---|---|---|---|
+| Agent Knowledge Validation | [50808741821](https://github.com/daviduhden/openi2pd/actions/runs/50808741821) | success | None |
+| Linux | [50808747209](https://github.com/daviduhden/openi2pd/actions/runs/50808747209) | failure | 156801134611 gcc-13 and system OpenSSL 3.0 failure, 156801134906 clang-17 and system OpenSSL 3.0 failure |
+| Windows | [50808753700](https://github.com/daviduhden/openi2pd/actions/runs/50808753700) | failure | 156811733548 Windows MSYS2 Clang64 build and tests failure |
+| Android | [50808759448](https://github.com/daviduhden/openi2pd/actions/runs/50808759448) | failure | 156801173087 Android arm64 and x86_64 builds and unit tests failure, 156809000781 Sign Android production APK skipped |
+| Linux OpenSSL 3.x | [50808765501](https://github.com/daviduhden/openi2pd/actions/runs/50808765501) | failure | 156802841280 Linux (clang, OpenSSL 3.x) failure, 156802841861 Linux (gcc, OpenSSL 3.x) failure |
+| Linux OpenSSL 4.x | [50808772367](https://github.com/daviduhden/openi2pd/actions/runs/50808772367) | failure | 156801738907 Linux (gcc, OpenSSL 4.x) failure, 156801739544 Linux (clang, OpenSSL 4.x) failure |
+| Packaging and service validation | [50808779343](https://github.com/daviduhden/openi2pd/actions/runs/50808779343) | success | None |
+| Instrumented OpenSSL TSan diagnostic | [50808785671](https://github.com/daviduhden/openi2pd/actions/runs/50808785671) | success | None |
+| Release preparation | [50808792922](https://github.com/daviduhden/openi2pd/actions/runs/50808792922) | success | None |
+| Security | [50808799537](https://github.com/daviduhden/openi2pd/actions/runs/50808799537) | success | None |
+| OpenBSD | [50808805906](https://github.com/daviduhden/openi2pd/actions/runs/50808805906) | failure | 156801331066 OpenBSD 8.0 build and tests failure |
+| Validation | [50810319803](https://github.com/daviduhden/openi2pd/actions/runs/50810319803) | failure | 156816611654 Sanitizers (asan-ubsan) failure, 156816611853 Sanitizers (ubsan) failure, 156816611859 Agent Skills static contract failure, 156816611929 Perl quality (Test::More and Perl::Critic) failure, 156816612008 Sanitizers (tsan) failure |
+
+The three sanitizer jobs and the native Linux, OpenBSD and MSYS2
+suites reached CTest. The shared failures were control-security-static
+and i18n-static. The sanitizer logs identify these contracts rather
+than a sanitizer finding. See 6e95ad85c and 35665a5e. The Perl
+complexity finding is addressed by 8a0e73987. Android lint on job
+156801173087 found an API floor error and four warnings, corrected in
+a5f74e2e8. MSVC skipped the local I2PControl socket test. OpenBSD
+reran the four capability tests. The runner Landlock ABI warning
+remains relevant to the effective restrictions.
