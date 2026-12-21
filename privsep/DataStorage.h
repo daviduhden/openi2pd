@@ -8,9 +8,8 @@
  * predicate and the restart backoff shared by the isolated storage
  * clients, plus the data-storage worker entry point and its
  * generation-fenced client. The worker handles a fixed layout of
- * runtime artifacts and has no network
- * capability; startup reads stay in the core, so this boundary covers
- * writes and removals only.
+ * runtime artifacts and a closed set of private input classes.
+ * It has no network capability. Other reads stay in the core.
  */
 #ifndef I2PD_PRIVSEP_DATA_STORAGE_H
 #define I2PD_PRIVSEP_DATA_STORAGE_H
@@ -141,14 +140,14 @@ bool IsCurrentDataStorageReply (
  *
  * Single-flight: one request at a time under a mutex, with monotonic
  * request ids and a 5 s per-request deadline. A send/receive failure
- * closes the channel and enters Restarting; the next Write/Remove past
- * the backoff deadline respawns the worker, reconfigures it and bumps
+ * closes the channel. On platforms that permit respawn, the next
+ * request after backoff starts a new worker, reconfigures it and bumps
  * the generation. An ambiguous in-flight write is never replayed: the
  * call that hit the failure returns false. Request-id exhaustion is a
  * local Busy refusal that leaves the channel usable.
  *
- * Concurrency: Start, Stop, Write and Remove serialize on that mutex,
- * so a second caller waits for the in-flight request instead of
+ * Start, Stop, ReadPrivate, Write and Remove serialize on the
+ * same mutex. A second caller waits for the in-flight request without
  * interleaving two frames on the channel. The diagnostic accessors read
  * atomics and may be called from any thread. The client owns its root
  * descriptor and child process; Stop (also run by the destructor)
@@ -177,8 +176,13 @@ public:
 		std::stop_token token = { });
 	bool Remove (i2p::data::StorageArtifact kind, std::string_view name, std::stop_token token = { });
 
+	/// Read a registered private input under one transaction deadline.
+	/// Returns the exact byte count, or zero with output scrubbed.
+	/// The caller owns output and must scrub it after use.
+	size_t ReadPrivate (std::string_view name, std::span<char> output);
+
 	/*
-	 * Typed outcome of the most recent Write/Remove (diagnostics and
+	 * Typed outcome of the most recent operation (diagnostics and
 	 * tests). */
 	DataStorageStatus LastStatus () const;
 	/*

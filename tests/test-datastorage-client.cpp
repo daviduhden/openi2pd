@@ -154,6 +154,11 @@ int main (int argc, char ** argv)
 	// Before the 250 ms backoff expires no replacement is spawned and the
 	// refusal is Busy, not a silent success.
 	now = firstFailure + std::chrono::milliseconds (100);
+	std::array<char, 512> privateBytes;
+	privateBytes.fill ('x');
+	assert (!client.ReadPrivate ("lease-access", privateBytes));
+	assert (std::ranges::all_of (privateBytes, [] (char byte) { return !byte; }));
+	assert (client.LastStatus () == DataStorageStatus::Busy);
 	assert (!client.Write (StorageArtifact::RouterInfoCache, name, Bytes (2, 16)));
 	assert (client.LastStatus () == DataStorageStatus::Busy);
 	assert (client.Generation () == 1);

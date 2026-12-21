@@ -95,7 +95,19 @@ policy; it has no network capability. Names are canonical (44-character I2P
 base64 identity hash, base32 or `<52-char b32>.<keyType>`), re-encoded and compared
 before use; separators, NUL, `..`, drive colons, symlinked/hardlinked or
 foreign-owned targets are rejected, and writes use fixed staging slots plus an
-atomic no-follow replace. Startup reads remain direct in this phase.
+atomic no-follow replace.
+
+On Linux and OpenBSD the artifact worker also serves the closed
+`ReadPrivateLeaf` inventory. It covers managed tunnel profiles and
+identities, server port mappings, SAM and I2CP authentication,
+service TLS material, local family keys and the LeaseSet access
+import. The worker opens one file per bounded snapshot and the
+client verifies every chunk against the request and its generation.
+The core receives the bytes needed by the consumer. This does not
+isolate signing authority. Early network-plan loading, cache reads
+and other direct file users remain outside this path. A selected
+delegated path cannot retry through the local filesystem.
+
 `PersistentStorage` never falls back to a local write after an installed
 writer fails, and an enabled-but-unavailable worker fails closed. Channels are
 generation-fenced; a client death/restart bumps the generation, stale replies

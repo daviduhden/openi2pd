@@ -10,8 +10,8 @@
  * atomic replacement as the fixed-file router storage: an
  * owner/mode/nlink checked target, a bounded fixed staging slot, fsync
  * of the file and its directory, and no pathname resolution through a
- * symlink. Reads stay in the core, so this process never becomes a read
- * oracle for the data directory.
+ * symlink. Private reads have a separate, closed class table and one
+ * bounded snapshot. General paths and router keys remain excluded.
  */
 
 #include "DataStorage.h"
@@ -75,6 +75,8 @@ bool StorageClientRestart::CanAttempt (std::chrono::steady_clock::time_point now
 #include <limits>
 #include <mutex>
 #include <optional>
+#include <openssl/crypto.h>
+#include "Modern.h"
 #include <sys/stat.h>
 #include <unistd.h>
 #include <utility>
@@ -468,6 +470,93 @@ namespace
 
 	constexpr size_t CHUNK_SIZE = 8192;
 
+	// Snapshot exactly one opened private file per transaction. Never
+	// reopen between chunks or keep the descriptor after reading.
+	struct PrivateSnapshot
+	{
+		using Clock = std::chrono::steady_clock;
+		Clock::time_point deadline = Clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
+		std::string name;
+		std::vector<char> bytes;
+		size_t offset = 0;
+		uint32_t last = 0;
+
+		~PrivateSnapshot ()
+		{
+			if (!bytes.empty ()) OPENSSL_cleanse (bytes.data (), bytes.size ());
+		}
+
+		bool Load (int root, std::string_view selector, size_t limit)
+		{
+			name = selector;
+			Fd directory;
+			const char * leaf = name.c_str ();
+			if (selector.starts_with ("family/"))
+			{
+				directory.value = ::openat (root, "family", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+				struct stat parent {};
+				if (directory.value < 0 || ::fstat (directory.value, &parent)
+					|| !S_ISDIR (parent.st_mode) || (parent.st_uid && parent.st_uid != ::geteuid ())
+					|| (parent.st_mode & 0022)) return false;
+				root = directory.value;
+				leaf += 7;
+			}
+			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
+			struct stat st {};
+			if (file.value < 0 || ::fstat (file.value, &st) || !S_ISREG (st.st_mode)
+				|| st.st_nlink != 1 || (st.st_uid && st.st_uid != ::geteuid ())
+				|| (st.st_mode & 0077) || st.st_size <= 0 || st.st_size > static_cast<off_t> (limit))
+				return false;
+			bytes.resize (static_cast<size_t> (st.st_size));
+			size_t used = 0;
+			while (used < bytes.size ())
+			{
+				const auto count = ::read (file.value, bytes.data () + used, bytes.size () - used);
+				if (count < 0 && errno == EINTR && Clock::now () < deadline) continue;
+				if (count <= 0 || Clock::now () >= deadline) return false;
+				used += static_cast<size_t> (count);
+			}
+			char extra = 0;
+			const auto tail = ::read (file.value, &extra, 1);
+			OPENSSL_cleanse (&extra, 1);
+			struct stat after {};
+			return tail == 0 && !::fstat (file.value, &after) && after.st_size == st.st_size
+				&& after.st_mode == st.st_mode && after.st_uid == st.st_uid && after.st_nlink == 1
+#ifdef __APPLE__
+				&& after.st_mtimespec.tv_sec == st.st_mtimespec.tv_sec
+				&& after.st_mtimespec.tv_nsec == st.st_mtimespec.tv_nsec
+				&& after.st_ctimespec.tv_sec == st.st_ctimespec.tv_sec
+				&& after.st_ctimespec.tv_nsec == st.st_ctimespec.tv_nsec;
+#else
+				&& after.st_mtim.tv_sec == st.st_mtim.tv_sec && after.st_mtim.tv_nsec == st.st_mtim.tv_nsec
+				&& after.st_ctim.tv_sec == st.st_ctim.tv_sec && after.st_ctim.tv_nsec == st.st_ctim.tv_nsec;
+#endif
+		}
+	};
+
+	bool SendPrivateChunk (Channel & channel, const Message & request,
+		std::optional<PrivateSnapshot> & snapshot, uint32_t offset)
+	{
+		const auto deadline = snapshot ? snapshot->deadline
+			: PrivateSnapshot::Clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
+		const auto total = snapshot ? snapshot->bytes.size () : 0;
+		const auto count = snapshot ? std::min (CHUNK_SIZE, total - offset) : 0;
+		PayloadWriter length;
+		length.WriteU32 (static_cast<uint32_t> (total));
+		Message reply { MessageType::PrivateInputReply, request.requestId, request.payload };
+		reply.payload.append (length.Data ());
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			{ OPENSSL_cleanse (reply.payload.data (), reply.payload.size ()); });
+		if (snapshot)
+		{
+			reply.payload.append (snapshot->bytes.data () + offset, count);
+			snapshot->last = request.requestId;
+			snapshot->offset += count;
+			if (snapshot->offset == total) snapshot.reset ();
+		}
+		return PrivateSnapshot::Clock::now () < deadline && channel.SendUntil (reply, deadline).has_value ();
+	}
+
 	// One bounded buffer per authenticated worker generation. A first
 	// chunk supersedes abandoned work. Only an exact final chunk may
 	// publish, and a missing acknowledgement never triggers replay.
@@ -776,10 +865,12 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	unsigned violations = 0;
 	std::optional<uint32_t> cancelledRequest;
 	std::optional<PendingArtifact> pending;
+	std::optional<PrivateSnapshot> snapshot;
 	while (true)
 	{
 		if (pending && PendingArtifact::Clock::now () >= pending->deadline) pending.reset ();
-		auto incoming = channel.ReceiveWithFd (pending ? 500 : 30000);
+		if (snapshot && PrivateSnapshot::Clock::now () >= snapshot->deadline) snapshot.reset ();
+		auto incoming = channel.ReceiveWithFd (pending || snapshot ? 500 : 30000);
 		if (!incoming) return 1;
 		if (!*incoming) continue;
 		auto & frame = **incoming;
@@ -836,6 +927,38 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			cancelledRequest = *cancelled;
 			continue;
 		}
+		if (request.type == MessageType::ReadPrivateInput)
+		{
+			pending.reset ();
+			PayloadReader fields (request.payload);
+			auto epoch = fields.ReadU32 ();
+			auto offset = fields.ReadU32 ();
+			auto kind = fields.ReadU8 ();
+			auto name = fields.ReadString ();
+			const auto spec = i2p::data::ClassifyPrivateInput (name ? *name : std::string_view {});
+			if (!epoch || *epoch != generation || !offset || !kind || !name || !fields.Done ()
+				|| !spec.kind || spec.kind != *kind || request.requestId <= lastRequest
+				|| (*offset && (!snapshot || snapshot->last + 1 != request.requestId
+					|| snapshot->offset != *offset || snapshot->name != *name
+					|| PrivateSnapshot::Clock::now () >= snapshot->deadline)))
+			{
+				snapshot.reset ();
+				if (!reject (ErrorCode::BadField, "invalid private read")) return 1;
+				continue;
+			}
+			lastRequest = request.requestId;
+			const bool cancelled = cancelledRequest && *cancelledRequest == lastRequest;
+			if (cancelled)
+			{
+				cancelledRequest.reset ();
+				snapshot.reset ();
+			}
+			else if (!*offset && !snapshot.emplace ().Load (root.value, *name, spec.limit))
+				snapshot.reset ();
+			if (!SendPrivateChunk (channel, request, snapshot, *offset)) return 1;
+			continue;
+		}
+		snapshot.reset ();
 		if (request.type != MessageType::DataStorageRequest || !request.requestId)
 		{
 			if (!reject (ErrorCode::BadField, "invalid data storage operation")) return 1;
@@ -1082,6 +1205,83 @@ struct DataStorageClient::Impl
 		return false;
 	}
 
+	size_t Read (std::string_view name, std::span<char> output)
+	{
+		std::lock_guard lock (mutex);
+		bool complete = false;
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			{ if (!complete && !output.empty ()) OPENSSL_cleanse (output.data (), output.size ()); });
+		lastStatus.store (DataStorageStatus::Rejected);
+		const auto spec = i2p::data::ClassifyPrivateInput (name);
+		if (!spec.kind || output.empty () || output.size () > spec.limit
+			|| state == State::Stopped || state == State::Failed) return 0;
+		lastStatus.store (DataStorageStatus::Busy);
+		if (!EnsureReady ()) return 0;
+		using Clock = std::chrono::steady_clock;
+		const auto deadline = Clock::now () + std::chrono::milliseconds (REQUEST_TIMEOUT_MS);
+		auto & channel = child.ChannelFd ();
+		size_t total = 0, offset = 0;
+		do
+		{
+			if (nextRequest == std::numeric_limits<uint32_t>::max () || Clock::now () >= deadline) return 0;
+			PayloadWriter payload;
+			payload.WriteU32 (generation);
+			payload.WriteU32 (static_cast<uint32_t> (offset));
+			payload.WriteU8 (spec.kind);
+			if (!payload.WriteStringBounded (name, 49)) return 0;
+			const auto id = ++nextRequest;
+			const Message request { MessageType::ReadPrivateInput, id, payload.Data () };
+			// A partial exchange leaves no authority to reuse the
+			// channel. Retire on exceptions and all ambiguous results.
+			bool correlated = false;
+			auto retire = i2p::modern::ScopeExit ([&] () noexcept
+				{ if (!correlated) MarkRestart ("private read unavailable", false); });
+			if (!channel.SendUntil (request, deadline)) return 0;
+			auto reply = channel.ReceiveUntil (deadline);
+			if (!reply || !*reply) return 0;
+			auto & message = **reply;
+			auto scrub = i2p::modern::ScopeExit ([&] () noexcept
+				{ OPENSSL_cleanse (message.payload.data (), message.payload.size ()); });
+			if (message.requestId != id || Clock::now () >= deadline) return 0;
+			if (message.type == MessageType::Error)
+			{
+				auto error = DecodeError (message.payload);
+				if (!error || std::get<0> (*error) != MessageType::ReadPrivateInput) return 0;
+				correlated = true;
+				lastStatus.store (DataStorageStatus::Rejected);
+				return 0;
+			}
+			const std::string_view bytes = message.payload;
+			if (message.type != MessageType::PrivateInputReply || !bytes.starts_with (request.payload)) return 0;
+			PayloadReader fields (bytes.substr (request.payload.size ()));
+			auto size = fields.ReadU32 ();
+			if (!size || *size > spec.limit) return 0;
+			if (!*size && fields.Done ())
+			{
+				correlated = true;
+				lastStatus.store (DataStorageStatus::Rejected);
+				return 0;
+			}
+			if (offset >= *size || (offset && total != *size)) return 0;
+			total = *size;
+			auto chunk = fields.ReadRaw (std::min (CHUNK_SIZE, total - offset));
+			if (!chunk || !fields.Done ()) return 0;
+			correlated = true;
+			if (total > output.size ())
+			{
+				lastStatus.store (DataStorageStatus::Rejected);
+				return 0;
+			}
+			std::memcpy (output.data () + offset, chunk->data (), chunk->size ());
+			offset += chunk->size ();
+		} while (offset < total);
+		if (Clock::now () >= deadline) return 0;
+		restart.NoteStable (Now ());
+		lastStatus.store (DataStorageStatus::Ok);
+		complete = true;
+		return total;
+	}
+
 	/*
 	 * Single-flight write or removal under the client's `mutex`.
 	 *
@@ -1307,6 +1507,11 @@ bool DataStorageClient::Start (const std::filesystem::path & root, std::string &
 	return true;
 }
 
+size_t DataStorageClient::ReadPrivate (std::string_view name, std::span<char> output)
+{
+	return m_Impl->Read (name, output);
+}
+
 bool DataStorageClient::Write (
 	i2p::data::StorageArtifact kind, std::string_view name, std::span<const uint8_t> bytes, std::stop_token token)
 {
@@ -1395,6 +1600,11 @@ bool DataStorageClient::Start (const std::filesystem::path &, std::string & erro
 {
 	error = "data storage is unavailable on this platform";
 	return false;
+}
+size_t DataStorageClient::ReadPrivate (std::string_view, std::span<char> output)
+{
+	std::fill (output.begin (), output.end (), '\0');
+	return 0;
 }
 bool DataStorageClient::Write (i2p::data::StorageArtifact, std::string_view, std::span<const uint8_t>, std::stop_token)
 {

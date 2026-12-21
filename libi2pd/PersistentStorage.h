@@ -10,6 +10,8 @@
 #include <cstddef>
 #include <cstdint>
 #include <functional>
+#include <optional>
+#include "FamilyName.h"
 #include <span>
 #include <string_view>
 namespace i2p::data
@@ -90,6 +92,41 @@ constexpr bool IsManagedLeaf (StorageArtifact kind, std::string_view name)
 	return name.substr (8, 32).find_first_not_of ("0123456789abcdef") == std::string_view::npos;
 }
 
+/// Independent of the write registry. A private input grants no
+/// creation, replacement or removal operation. IDs are IPC v6.
+struct PrivateInputSpec
+{
+	uint8_t kind;
+	size_t limit;
+};
+
+/// Closed selectors for the data worker. Only the family class
+/// has a subdirectory, opened separately from its validated leaf.
+constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
+{
+	if (name == "lease-access") return { 1, 512 };
+	if (name == "managed-server-ports") return { 2, 1024 };
+	if (IsManagedLeaf (StorageArtifact::TunnelProfile, name)) return { 3, 1024 };
+	if (IsManagedLeaf (StorageArtifact::TunnelIdentity, name)) return { 4, 4096 };
+	if (name == "sam.auth") return { 5, 8192 };
+	if (name == "i2cp.auth") return { 6, 8192 };
+	if (name == "sam.crt") return { 7, 65536 };
+	if (name == "i2cp.crt") return { 8, 65536 };
+	if (name == "tunnel.crt") return { 9, 65536 };
+	if (name == "sam.key") return { 10, 16384 };
+	if (name == "i2cp.key") return { 11, 16384 };
+	if (name == "tunnel.key") return { 12, 16384 };
+	if (name.starts_with ("family/") && name.ends_with (".key")
+		&& IsLocalFamilyName (name.substr (7, name.size () - 11))) return { 13, 16384 };
+	return { 0, 0 };
+}
+
+using PrivateInputReader = std::function<size_t (std::string_view name, std::span<char> output)>;
+
+/// Return nullopt only in direct mode. Zero refuses the operation.
+/// The caller owns and scrubs output, including after a failed read.
+std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char> output);
+
 /// Closed path inventory shared by both ends of the channel.
 constexpr bool IsAddressBookState (std::string_view name)
 {
@@ -149,6 +186,13 @@ constexpr bool IsCapabilitySetCompatible (CapabilityMask mask)
 	return (mask & CapabilityBit (ProcessCapability::Network)) == 0
 		|| (mask & CapabilityBit (ProcessCapability::ArtifactWrite)) == 0;
 }
+/// Startup must reject a requested boundary that cannot be installed.
+/// Platform support also requires a successful worker handshake.
+constexpr bool SupportsArtifactConfiguration (bool requested, bool enabled, bool platform) noexcept
+{
+	return !requested || (enabled && platform);
+}
+
 /*
  * true while the direct data-directory writer may still be used.
  * Enabling privsep.artifacts makes the installed writer the only write
@@ -166,15 +210,14 @@ constexpr bool IsDirectArtifactFallbackAllowed (bool artifactsDelegated)
 bool AreArtifactWritesDelegated ();
 /*
  * Replace the artifact backend. Install before the storage users start;
- * the caller keeps ownership of the worker lifecycle. Until an explicit
- * writer is installed the direct data-directory backend is the
- * effective writer, which is only used while privsep.artifacts is
- * disabled.
+ * the caller owns the worker lifecycle. A missing reader refuses
+ * private inputs once a writer or remover is installed. There is
+ * no direct fallback when privsep.artifacts is enabled.
  */
-void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover);
+void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader = {});
 /*
- * Drop an installed backend and return to the direct data-directory
- * one.
+ * Drop the installed backend. Direct access still requires
+ * privsep.artifacts to be disabled.
  */
 void ClearArtifactStorage ();
 /* true when an explicit (worker) backend is installed */

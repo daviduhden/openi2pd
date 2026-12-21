@@ -1,0 +1,112 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ *
+ * openi2pd: delegated private input regression.
+ */
+#ifndef I2PD_PRIVATE_INPUT_WORKER_FIXTURE_H
+#define I2PD_PRIVATE_INPUT_WORKER_FIXTURE_H
+
+#include <algorithm>
+#include <array>
+#include <cassert>
+#include <filesystem>
+#include <string>
+#include <string_view>
+#include <vector>
+#include <cstdint>
+#include <sys/stat.h>
+#include <unistd.h>
+#include "PrivateInput.h"
+#include "Identity.h"
+#include "LeaseAccess.h"
+#include "privsep/DataStorage.h"
+
+namespace
+{
+	void ExercisePrivateInputs (i2p::privsep::DataStorageClient & worker, const std::filesystem::path & directory)
+	{
+		namespace fs = std::filesystem;
+		const auto store = [&] (const char * name, std::string_view contents)
+		{
+			assert (i2p::fs::AtomicWritePrivate ((directory / name).string (), contents));
+		};
+		const auto refused = [&] (std::string_view name, size_t limit)
+		{
+			std::vector<char> bytes (limit, 'x');
+			assert (!worker.ReadPrivate (name, bytes));
+			assert (std::ranges::all_of (bytes, [] (char byte) { return !byte; }));
+		};
+		std::string chain (65536, 'c');
+		for (size_t i = 0; i < chain.size (); ++i) chain[i] = static_cast<char> (i % 127);
+		store ("sam.crt", chain);
+		store ("sam.key", "nested");
+		refused ("sam.crt", chain.size () - 1);
+		store ("i2cp.crt", chain + 'x');
+		refused ("i2cp.crt", chain.size ());
+		refused ("router.keys", 512);
+		const auto leaf = directory / "lease-access";
+		store ("lease-access", std::string (513, 'a'));
+		refused ("lease-access", 512);
+		store ("lease-access", std::string (512, 'a'));
+		assert (!::chmod (leaf.c_str (), 0644));
+		refused ("lease-access", 512);
+		assert (!::chmod (leaf.c_str (), 0600));
+		fs::create_hard_link (leaf, directory / "alias");
+		refused ("lease-access", 512);
+		assert (fs::remove (directory / "alias"));
+		std::array<char, 512> bytes {};
+		assert (worker.ReadPrivate ("lease-access", bytes) == bytes.size ());
+		assert (std::ranges::all_of (bytes, [] (char byte) { return byte == 'a'; }));
+		assert (fs::remove (leaf));
+		fs::create_symlink ("sam.key", leaf);
+		refused ("lease-access", 512);
+		assert (fs::remove (leaf));
+		assert (!::mkfifo (leaf.c_str (), 0600));
+		refused ("lease-access", 512);
+		assert (fs::remove (leaf));
+		fs::create_directory_symlink (".", directory / "family");
+		refused ("family/sam.key", 16384);
+		assert (fs::remove (directory / "family"));
+		assert (fs::create_directory (directory / "family"));
+		store ("family/sam.key", "member");
+		assert (worker.ReadPrivate ("family/sam.key", bytes) == 6);
+		assert (std::string_view (bytes.data (), 6) == "member");
+
+		const auto identity = "managed-" + std::string (32, '9') + ".identity";
+		const std::array<uint8_t, 4> record { 1, 0, 3, 5 };
+		assert (worker.Write (i2p::data::StorageArtifact::TunnelIdentity, identity, record));
+		assert (worker.ReadPrivate (identity, bytes) == record.size ());
+		assert (std::equal (record.begin (), record.end (), bytes.begin ()));
+
+		// Nested reads pin the lock boundary of the TLS callbacks.
+		i2p::data::InstallArtifactStorage ({}, {}, [&worker] (auto name, auto output)
+			{ return worker.ReadPrivate (name, output); });
+		const bool nested = i2p::fs::ReadPrivateLeaf ("sam.crt", 65536, [&] (std::string_view input)
+		{
+			assert (input == chain);
+			return i2p::fs::ReadPrivateLeaf ("sam.key", 16384, [&] (std::string_view key)
+				{ return key == "nested" && input == chain; });
+		});
+		assert (nested);
+
+		// Exercise the daemon's fixed-leaf import and ticket
+		// revocation. Importing grants no deletion of the file.
+		using namespace i2p::data;
+		auto keys = PrivateKeys::CreateRandomKeys (
+			SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		const BlindedPublicKey authorized (keys.GetPublic (), true);
+		const auto local = keys.GetPublic ()->GetIdentHash ();
+		store ("lease-access", "v1 sample " + local.ToBase32 () + " " + authorized.ToB33 () + " psk "
+			+ std::to_string (i2p::util::GetSecondsSinceEpoch () + 600) + "\n" + std::string (32, 'x'));
+		LeaseAccess ring;
+		assert (i2p::fs::ReadPrivateLeaf ("lease-access", 512,
+			[&ring] (std::string_view input) { return ring.Import (input); }));
+		const auto active = ring.Acquire (local, authorized, authorized.GetStoreHash ());
+		assert (active && ring.Revoke (active->label.ticket));
+		assert (!ring.Acquire (local, authorized, authorized.GetStoreHash ()));
+		assert (fs::exists (leaf));
+		i2p::data::ClearArtifactStorage ();
+	}
+}
+#endif

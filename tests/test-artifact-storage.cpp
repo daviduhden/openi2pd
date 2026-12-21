@@ -31,6 +31,7 @@
 #include "FS.h"
 #include "Identity.h"
 #include "PersistentStorage.h"
+#include "PrivateInput.h"
 #include "NetworkPlan.h"
 
 namespace
@@ -171,6 +172,11 @@ void TestCapabilityInvariant ()
 	// enabled.
 	static_assert (IsDirectArtifactFallbackAllowed (false));
 	static_assert (!IsDirectArtifactFallbackAllowed (true));
+	static_assert (SupportsArtifactConfiguration (false, false, false));
+	static_assert (SupportsArtifactConfiguration (false, true, false));
+	static_assert (!SupportsArtifactConfiguration (true, false, true));
+	static_assert (!SupportsArtifactConfiguration (true, true, false));
+	static_assert (SupportsArtifactConfiguration (true, true, true));
 	assert (!IsCapabilitySetCompatible (network | artifactWrite));
 }
 
@@ -310,6 +316,34 @@ void TestNoFallbackOnWriterFailure ()
 		assert (!fs::exists (directPath));
 		assert (fs::is_empty (directPath.parent_path ()));
 		assert (!RemoveArtifact (StorageArtifact::DestinationKeys, keyName));
+	}
+
+	// A readable direct file must not rescue a missing reader,
+	// a transport refusal or an invalid byte count.
+	assert (i2p::fs::AtomicWritePrivate ((root / "lease-access").string (), "fixture"));
+	const auto refused = []
+	{
+		bool consumed = false;
+		try
+		{
+			i2p::fs::ReadPrivateLeaf ("lease-access", 512, [&] (std::string_view) { consumed = true; });
+			assert (false);
+		}
+		catch (const std::runtime_error &) {}
+		assert (!consumed);
+	};
+	refused ();
+	for (const size_t count : { size_t { 0 }, size_t { 513 } })
+	{
+		bool called = false;
+		InstallArtifactStorage ({}, {}, [&] (std::string_view, std::span<char>)
+		{
+			called = true;
+			return count;
+		});
+		refused ();
+		assert (called);
+		ClearArtifactStorage ();
 	}
 
 	// Invalid names and sizes never reach a writer and never touch a path.

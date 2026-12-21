@@ -156,10 +156,12 @@ enum class MessageType : uint16_t
 	ReseedChunk = 31,
 	ReseedExtract = 32,
 	ReseedNext = 33,
-	ReseedReply = 34
+	ReseedReply = 34,
+	ReadPrivateInput = 35,
+	PrivateInputReply = 36
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::ReseedReply);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::PrivateInputReply);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -382,6 +384,12 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::ReseedNext, 6, MessageDirection::Request, RoleBit (EndpointRole::ReseedVerifier), 8,
 		DescriptorPolicy::None },
 	{ MessageType::ReseedReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 4106,
+		DescriptorPolicy::None },
+	// generation, offset, class and one bounded selector. The reply
+	// echoes all four and adds the total size plus a single chunk.
+	{ MessageType::ReadPrivateInput, 6, MessageDirection::Request, RoleBit (EndpointRole::DataStorage), 62,
+		DescriptorPolicy::None },
+	{ MessageType::PrivateInputReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 8258,
 		DescriptorPolicy::None },
 };
 

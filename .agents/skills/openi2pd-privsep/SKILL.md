@@ -357,8 +357,14 @@ the direct file as a fallback.
 - `privsep.artifacts` delegates the netDb RouterInfo cache, peer profiles and
   destination private keys to the data-storage worker with canonical names,
   staging slots and an atomic no-follow replace; the installed writer is the
-  only path and a failure must never fall back to a local write. Startup reads
-  remain direct. Review garlic tag retirement before publication, and
+  only path and a failure must never fall back to a local write.
+  Audit private reads against `ClassifyPrivateInput` independently
+  of write classes. Match every caller limit and leaf on both sides.
+  Require one open snapshot, consecutive requests, full selector echo
+  and exact extent before exposing any bytes. Exercise nested TLS reads
+  after releasing the channel lock and deny local fallback on transport
+  failure. Keep the bootstrap network plan outside this contract.
+  Review garlic tag retirement before publication, and
   preserve preprovisioned tunnel key reads without granting arbitrary
   creation. Trace identity, ETag, index, backup, tombstone, source and
   subscription changes through the same dispatcher. A hosts export

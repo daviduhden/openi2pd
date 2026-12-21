@@ -20,6 +20,7 @@
 #endif
 #include "FS.h"
 #include "Modern.h"
+#include "PersistentStorage.h"
 
 namespace i2p::fs
 {
@@ -29,10 +30,18 @@ namespace i2p::fs
 	template <typename Consumer>
 	auto ReadPrivateLeaf (const char * name, size_t limit, Consumer consume)
 	{
-		const auto path = i2p::fs::DataDirPath (name);
+		if (!name || !limit || limit > 65536) throw std::runtime_error ("Invalid local service input");
 		std::vector<char> records (limit + 1);
 		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (records.data (), records.size ()); });
 		auto invalid = [] { throw std::runtime_error ("Invalid local service file"); };
+		// Release all client locks before parsing. TLS consumers
+		// perform a second private read while using the chain.
+		if (auto count = i2p::data::ReadDelegatedInput (name, std::span<char> (records.data (), limit)))
+		{
+			if (!*count) invalid ();
+			return consume (std::string_view (records.data (), *count));
+		}
+		const auto path = i2p::fs::DataDirPath (name);
 		size_t used = 0;
 #ifdef _WIN32
 		const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ,

@@ -108,7 +108,33 @@ int main ()
 	for (uint16_t type = static_cast<uint16_t> (MessageType::ConfigureTorrentStorageSupervised);
 		type <= static_cast<uint16_t> (MessageType::DataStorageReply); ++type)
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, type, 1, 0)).has_value ());
-	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::ReseedReply));
+	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::PrivateInputReply));
+	{
+		auto check = [] (MessageType type, size_t limit)
+		{
+			assert (Encode ({ type, 1, std::string (limit, 'x') }));
+			assert (!Encode ({ type, 1, std::string (limit + 1, 'x') }));
+			assert (!Decode (Header (PROTOCOL_MAGIC, 5, static_cast<uint16_t> (type), 1, 0)));
+		};
+		check (MessageType::ReadPrivateInput, 62);
+		check (MessageType::PrivateInputReply, 8258);
+		const auto base = "managed-" + std::string (32, '9');
+		const std::array<std::string, 13> valid { "lease-access", "managed-server-ports",
+			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
+			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key" };
+		constexpr std::array<size_t, 13> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
+			65536, 65536, 16384, 16384, 16384, 16384 };
+		for (size_t i = 0; i < valid.size (); ++i)
+		{
+			const auto spec = i2p::data::ClassifyPrivateInput (valid[i]);
+			assert (spec.kind == i + 1 && spec.limit == limits[i]);
+		}
+		for (const auto * invalid : { "router.keys", "sam.auth/", "family/.key", "family/../a.key",
+			"family/UPPER.key", "family/../sam.key", "family/aux.key", "managed-9.identity",
+			"managed-FFFFFFFFFFFFFFFFFFFFFFFFFFFFFFFF.profile", "network-plan-v1", "/sam.auth" })
+			assert (!i2p::data::ClassifyPrivateInput (invalid).kind);
+		assert (!i2p::data::ClassifyPrivateInput (std::string_view ("sam.auth\0extra", 14)).kind);
+	}
 	assert (!Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, MAX_MESSAGE_TYPE + 1, 1, 0)).has_value ());
 
 	// The data-storage endpoint can neither log nor touch the fixed router

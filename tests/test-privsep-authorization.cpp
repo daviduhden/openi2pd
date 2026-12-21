@@ -126,6 +126,13 @@ void TestRoleDirections ()
 	assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::RouterStorageReply));
 	assert (!AllowsOperation (EndpointRole::TorrentStorage, MessageType::TorrentStorageReply));
 	assert (!AllowsOperation (EndpointRole::Core, MessageType::DataStorageRequest));
+	assert (AllowsOperation (EndpointRole::DataStorage, MessageType::ReadPrivateInput));
+	assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::ReadPrivateInput));
+	assert (!AllowsOperation (EndpointRole::Network, MessageType::ReadPrivateInput));
+	assert (AllowsOperation (EndpointRole::Core, MessageType::PrivateInputReply));
+	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::PrivateInputReply));
+	assert (!DescriptorPresenceAllowed (MessageType::PrivateInputReply, true));
+	assert (!DescriptorPresenceAllowed (MessageType::ReadPrivateInput, true));
 	// Send-side direction vocabulary comes from the same registry: a bound
 	// worker only writes replies and the requesting side only writes
 	// requests (plus the typed refusal), never the spawn proof.

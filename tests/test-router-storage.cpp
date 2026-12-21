@@ -24,6 +24,10 @@
 #include <sys/stat.h>
 #include <unistd.h>
 #include "privsep-test-executable.h"
+#ifdef __OpenBSD__
+#include <cstdlib>
+#include "private-input-worker-fixture.h"
+#endif
 
 #if (defined(__linux__) && !defined(__ANDROID__)) || defined(__OpenBSD__)
 namespace
@@ -127,6 +131,14 @@ int main (int argc, char ** argv)
 #if defined(__OpenBSD__)
 	if (::geteuid () == 0) return 77;
 	ExerciseVerifier ();
+	char folder[] = "/tmp/openi2pd-private-XXXXXX";
+	assert (::mkdtemp (folder));
+	i2p::privsep::DataStorageClient storage;
+	std::string storageError;
+	assert (storage.Start (folder, storageError));
+	ExercisePrivateInputs (storage, folder);
+	storage.Stop ();
+	std::filesystem::remove_all (folder);
 #endif
 #if defined(__linux__) && !defined(__ANDROID__)
 	if (::geteuid () == 0) return 77;

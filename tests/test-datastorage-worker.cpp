@@ -25,6 +25,7 @@
 
 #include "Base.h"
 #include "privsep/DataStorage.h"
+#include "private-input-worker-fixture.h"
 #include "privsep/LinuxSandbox.h"
 #include "privsep/RunWorker.h"
 
@@ -91,6 +92,7 @@ int main (int argc, char ** argv)
 	std::string error;
 	assert (client.Start (root, error));
 	assert (client.Generation () == 1);
+	ExercisePrivateInputs (client, root);
 
 	const auto infoName = Identity (1);
 	const auto profileName = Identity (2);

@@ -20,6 +20,8 @@
 #ifndef _WIN32
 
 #include <algorithm>
+#include <openssl/crypto.h>
+#include "Modern.h"
 #include <cerrno>
 #include <chrono>
 #include <cstring>
@@ -550,6 +552,11 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 			return i2p::unexpected (std::string ("recvmsg: ") + strerror (error));
 		}
 
+		// A record may carry private file bytes. Wipe the exact raw
+		// extent even if framing or credential validation fails.
+		auto wipeRecord = i2p::modern::ScopeExit ([&] () noexcept
+			{ OPENSSL_cleanse (frame.data (), std::min (frame.size (), static_cast<size_t> (received))); });
+
 		// Parse ancillary data before treating the record as accepted. A
 		// truncated or duplicated descriptor set is a protocol violation;
 		// close every descriptor the kernel delivered so it cannot leak.
@@ -727,6 +734,8 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 					::close (receivedFd);
 					receivedFd = -1;
 				}
+				if (message->type == MessageType::PrivateInputReply)
+					OPENSSL_cleanse (message->payload.data (), message->payload.size ());
 				if (!RejectFrame (*message, ErrorCode::BadField, descriptorFault, refusalDeadline ()))
 					return i2p::unexpected ("protocol: " + descriptorFault);
 				continue;

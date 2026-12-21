@@ -485,6 +485,12 @@ classes. Upgrade daemon and worker together. No on-disk conversion is required.
 | 6 | `deleted.txt` or `entry-sources.txt` | `addressbook/<name>` | 64 KiB or 1 MiB respectively |
 | 7 | base32 subscription hash | `addressbook/etags/<name>.txt` | 16 KiB |
 | 8 | `subscriptions.txt` | `subscriptions.txt` | 64 KiB |
+| 9 | `network-plan-v1` | `network-plan-v1` | 128 |
+| 10 | `managed-<id>.profile` | same name in data root | 1,024 |
+| 11 | `managed-<id>.identity` | same name in data root | 4,096 |
+
+The managed ID is 32 lowercase hexadecimal characters. Identity creation
+refuses replacement. Neither managed class grants deletion.
 
 An empty payload always requests removal. New writes carry two big-endian
 u32 fields for total length and byte offset followed by the next 8192 bytes
@@ -494,3 +500,68 @@ one five-second budget. A worker stages at most one replacement, binds
 it to the name, kind, total and consecutive request IDs, and publishes
 only the complete final chunk. Offset zero starts a new replacement.
 A failed or ambiguous operation is never replayed automatically.
+
+## Registered private inputs
+
+On Linux and OpenBSD, `privsep.artifacts` also routes `ReadPrivateLeaf`
+through the data worker. It requires `privsep.enabled` and worker support.
+Both options default to false. Unsupported combinations fail daemon
+initialization. V6 types 35 and 36 forbid attached descriptors.
+Upgrade both ends together. An older endpoint cannot serve these reads.
+Direct mode keeps the original filenames and contents.
+
+| Read class | Selector relative to the data root | Maximum bytes |
+|---|---|---|
+| 1 | `lease-access` | 512 |
+| 2 | `managed-server-ports` | 1,024 |
+| 3 | `managed-<id>.profile` | 1,024 |
+| 4 | `managed-<id>.identity` | 4,096 |
+| 5, 6 | `sam.auth`, `i2cp.auth` | 8,192 |
+| 7, 8, 9 | `sam.crt`, `i2cp.crt`, `tunnel.crt` | 65,536 |
+| 10, 11, 12 | `sam.key`, `i2cp.key`, `tunnel.key` | 16,384 |
+| 13 | `family/<local-family-name>.key` | 16,384 |
+
+Read class numbers are independent of write kinds. The worker checks
+the entire selector against the requested class. Only the family class
+can descend one directory, opened separately without following links.
+Provision a regular, nonempty, singly linked file readable by the worker,
+owned by its UID or root, with no group or other permissions. The family
+directory must have a trusted owner and deny group and other writes.
+Operator updates should use atomic replacement.
+
+* `ReadPrivateInput` (35) carries big-endian generation and byte offset
+  (u32), read class (u8) and a u32-length selector of at most 49 bytes.
+  The request payload ceiling is 62 bytes.
+* `PrivateInputReply` (36) echoes the request ID and complete payload,
+  then appends total size (u32) and 8,192 bytes or the exact remainder.
+  The reply payload ceiling is 8,258 bytes. Zero size without data
+  refuses the read.
+
+An initial offset of zero starts a fresh snapshot from one descriptor.
+The worker checks size, mode, owner, link count, timestamps and EOF.
+Each continuation requires the same selector, exact next offset and
+consecutive request ID. The client shares one five-second exchange
+deadline across chunks. A corrupt reply or transport failure retires
+the channel. A failure never delivers a partial view to the consumer,
+replays the operation or opens the file in the core. Callbacks run
+after unlocking so a TLS chain consumer can request its key. The
+worker and core clear their transaction buffers after use. The core
+still receives and parses the plaintext.
+
+### Persistence inventory and limits
+
+| Artifact | Delegation under this option | Remaining core activity |
+|---|---|---|
+| RouterInfo cache, profiles, destination keys | Write and removal through kinds 1–3 | Loading, discovery and parsing |
+| Garlic tags, address book, subscriptions | Typed updates through kinds 4–8 | Loading, parsing and lookup |
+| Network plan | Kind 9 publication | Bootstrap read before worker startup |
+| Managed tunnels | Creation and updates through kinds 10–11 and registered reads | Profile enumeration, parsing and activation |
+| Client credentials, service TLS, family signing | Registered reads of operator-provisioned data | Verification, key use and public trust anchors |
+| Lease access | Explicit import of the fixed input | Volatile key ring and revocation. Removing a ring entry leaves the operator file intact |
+| Operator-named tunnel keys | No arbitrary path operation | Provision existing files for direct reads |
+| Fixed router files, torrent state and logs | Separate options and workers | Their own bootstrap, recovery and platform limits apply |
+
+This inventory describes routing at the API boundary. It does not
+remove general filesystem access from the core. The Linux and OpenBSD
+fixtures exercise private inputs through an actual child. Execution
+and operating-system enforcement remain pending manual CI.

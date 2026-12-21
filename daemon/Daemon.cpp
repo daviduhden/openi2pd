@@ -1236,6 +1236,20 @@ namespace util
 		i2p::config::ParseConfig (config);
 		i2p::config::Finalize ();
 
+		bool privsepEnabled = false, privsepArtifacts = false;
+		i2p::config::GetOption ("privsep.enabled", privsepEnabled);
+		i2p::config::GetOption ("privsep.artifacts", privsepArtifacts);
+#if (defined(__linux__) || defined(__OpenBSD__)) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
+		constexpr bool artifactPlatform = true;
+#else
+		constexpr bool artifactPlatform = false;
+#endif
+		if (!i2p::data::SupportsArtifactConfiguration (privsepArtifacts, privsepEnabled, artifactPlatform))
+		{
+			std::cerr << "Daemon: privsep.artifacts requires privsep.enabled and data worker support" << std::endl;
+			return false;
+		}
+
 #ifdef __OpenBSD__
 		// A datadir in the configuration is not available during config
 		// lookup.
@@ -1305,14 +1319,8 @@ namespace util
 #endif
 
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-		bool privsepEnabled = false, privsepLogEnabled = false, privsepArtifacts = false;
-		i2p::config::GetOption ("privsep.enabled", privsepEnabled);
+		bool privsepLogEnabled = false;
 		i2p::config::GetOption ("privsep.log", privsepLogEnabled);
-		// `privsep.artifacts` is independent of the log worker: it moves the
-		// hash-named runtime artifacts (RouterInfo cache, peer profiles and
-		// destination keys) into the data-storage worker. Without it the core
-		// keeps writing those files exactly as before.
-		i2p::config::GetOption ("privsep.artifacts", privsepArtifacts);
 		d->privsepLog = privsepEnabled && privsepLogEnabled && !logstream;
 		d->privsepArtifacts = privsepEnabled && privsepArtifacts;
 #ifdef __OpenBSD__
@@ -1490,11 +1498,8 @@ namespace util
 					d->dataStorage = std::make_shared<i2p::privsep::DataStorageClient> ();
 					if (!d->dataStorage->Start (i2p::fs::GetDataDir (), error))
 					{
-						// A bounded, non-secret diagnostic: the message never
-						// contains an artifact name, path or key material. The
-						// router continues with artifact writes failing closed
-						// instead of silently reverting to core writes.
-						LogPrint (eLogError, "Daemon: Data storage worker unavailable: ", error);
+						// Refuse startup without exposing input names.
+						LogPrint (eLogError, "Daemon: Data storage worker unavailable");
 						d->dataStorage->Stop ();
 						d->dataStorage.reset ();
 						i2p::data::ClearArtifactStorage ();
@@ -1505,12 +1510,15 @@ namespace util
 														   std::span<const uint8_t> bytes)
 						{ return client->Write (kind, name, bytes); },
 						[client] (i2p::data::StorageArtifact kind, std::string_view name)
-						{ return client->Remove (kind, name); });
-					LogPrint (eLogInfo, "Daemon: Hash-named artifact writes are isolated");
+						{ return client->Remove (kind, name); },
+						[client] (std::string_view name, std::span<char> output)
+						{ return client->ReadPrivate (name, output); });
+					LogPrint (eLogInfo, "Daemon: Artifact writes and registered private reads are delegated");
 #else
 				LogPrint (eLogError, "Daemon: Data storage worker unavailable on this platform");
 #endif
 				});
+			if (!i2p::data::IsArtifactStorageInstalled ()) return false;
 		}
 #endif
 

@@ -1911,7 +1911,12 @@ NUL, `..`, drive colons, symlinked/hardlinked/foreign targets. Writes use fixed
 staging slots and an atomic no-follow replace (0600 for keys). The installed
 writer is the only write path: a writer failure must never fall back to a
 local filesystem write, and an enabled-but-unavailable worker must fail closed.
-Startup reads remain direct until the read path is split.
+For registered private inputs, the PROP-504 continuation delegates
+reads through v6 operations 35 and 36. Check ClassifyPrivateInput
+against every ReadPrivateLeaf consumer, including nested TLS reads.
+An installed writer without a reader cannot authorize direct reads.
+Distinguish these operations from the network plan read before worker
+startup and from the legacy cache and profile readers.
 
 Storage channels are generation-fenced. A client restart bumps the generation;
 replies from an older generation are dropped, a request-id collision or

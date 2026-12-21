@@ -29,6 +29,7 @@ namespace
 	std::mutex artifactMutex;
 	ArtifactWriter installedArtifactWriter;
 	ArtifactRemover installedArtifactRemover;
+	PrivateInputReader installedPrivateReader;
 
 	// Per-kind error throttling: at most one line per minute for a kind so
 	// a failing worker cannot turn a persistence pass into unbounded log
@@ -261,17 +262,37 @@ bool AreArtifactWritesDelegated ()
 	i2p::config::GetOption ("privsep.artifacts", delegated);
 	return delegated;
 }
-void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover)
+std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char> output)
+{
+	PrivateInputReader reader;
+	{
+		std::lock_guard lock (artifactMutex);
+		reader = installedPrivateReader;
+		if (!reader && (installedArtifactWriter || installedArtifactRemover)) return 0;
+	}
+	if (!reader)
+	{
+		if (AreArtifactWritesDelegated ()) return 0;
+		return std::nullopt;
+	}
+	const auto policy = ClassifyPrivateInput (name);
+	if (!policy.kind || output.empty () || output.size () > policy.limit) return 0;
+	const auto count = reader (name, output);
+	return count <= output.size () ? count : 0;
+}
+void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, PrivateInputReader reader)
 {
 	std::lock_guard lock (artifactMutex);
 	installedArtifactWriter = std::move (writer);
 	installedArtifactRemover = std::move (remover);
+	installedPrivateReader = std::move (reader);
 }
 void ClearArtifactStorage ()
 {
 	std::lock_guard lock (artifactMutex);
 	installedArtifactWriter = nullptr;
 	installedArtifactRemover = nullptr;
+	installedPrivateReader = nullptr;
 }
 bool IsArtifactStorageInstalled ()
 {
