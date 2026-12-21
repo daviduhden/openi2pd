@@ -365,6 +365,49 @@ final class RuntimeAdminPolicy {
         return services;
     }
 
+    /** Freeze one review. Keep shared UDP owners on the same page. */
+    static final class ServiceReview {
+        static final int LIMIT = 64;
+        private final List<Entry> entries;
+        private final StringBuilder results = new StringBuilder(LIMIT);
+
+        private static String key(Entry row) {
+            return "udpserver".equals(row.kind()) ? row.address() : "";
+        }
+
+        ServiceReview(List<Entry> selected) {
+            if (selected.isEmpty() || selected.size() > LIMIT) throw new IllegalArgumentException();
+            var copy = new ArrayList<>(selected);
+            copy.sort(java.util.Comparator.comparing(ServiceReview::key));
+            entries = Collections.unmodifiableList(copy);
+        }
+
+        List<Entry> entries() { return entries; }
+        String results() { return results.toString(); }
+
+        List<Entry> page() {
+            int first = results.length();
+            int end = Math.min(first + 16, entries.size());
+            if (end < entries.size() && !key(entries.get(end)).isEmpty()) {
+                while (end > first && key(entries.get(end - 1)).equals(key(entries.get(end)))) --end;
+            }
+            return entries.subList(first, end);
+        }
+
+        /** An uncertain delivery consumes the page and fences all successors. */
+        boolean record(int offset, String response) {
+            int count = page().size();
+            if (offset != results.length() || count == 0) return false;
+            if (response == null || response.length() != count || !response.matches("[asf]+")) {
+                for (int i = 0; i < count; ++i) results.append("accepted".equals(response) ? 'p' : 'u');
+                while (results.length() < entries.size()) results.append('n');
+                return false;
+            }
+            results.append(response);
+            return true;
+        }
+    }
+
     /** Enforce the native selection limit before crossing Binder. */
     static boolean validBatch(String input) {
         if (input == null || input.length() > 535) return false;

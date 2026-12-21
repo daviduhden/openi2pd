@@ -31,6 +31,36 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void confirmedPagesPreserveResultsAndFenceUncertainDelivery() {
+        var entries = new java.util.ArrayList<RuntimeAdminPolicy.Entry>();
+        for (int i = 0; i < 33; ++i) {
+            entries.add(new RuntimeAdminPolicy.Entry("item" + i, "client", true, "",
+                    "", Integer.toString(i), true));
+        }
+        var review = new RuntimeAdminPolicy.ServiceReview(entries.subList(0, 17));
+        assertEquals(16, review.page().size());
+        assertTrue(review.record(0, "asfasfasfasfasfa"));
+        assertFalse(review.record(0, "f"));
+        assertEquals(1, review.page().size());
+        assertTrue(review.record(16, "f"));
+        assertEquals("asfasfasfasfasfaf", review.results());
+
+        var partial = new RuntimeAdminPolicy.ServiceReview(entries);
+        assertTrue(partial.record(0, "asfasfasfasfasfa"));
+        assertFalse(partial.record(16, "a"));
+        assertEquals("asfasfasfasfasfa" + "u".repeat(16) + "n", partial.results());
+        assertTrue(partial.page().isEmpty());
+        assertFalse(partial.record(32, "a"));
+
+        entries.set(0, new RuntimeAdminPolicy.Entry("udp1", "udpserver", true, "", "group", "a", true));
+        entries.set(16, new RuntimeAdminPolicy.Entry("udp2", "udpserver", true, "", "group", "b", true));
+        var grouped = new RuntimeAdminPolicy.ServiceReview(entries.subList(0, 17));
+        assertEquals(15, grouped.page().size());
+        assertFalse(grouped.record(0, "accepted"));
+        assertEquals("p".repeat(15) + "nn", grouped.results());
+    }
+
+    @Test
     public void leaseAdmissionAndListRejectExtraFields() {
         var access = RouterControlOp.LEASE_ACCESS;
         var load = RouterControlOp.LEASE_IMPORT;

@@ -660,7 +660,12 @@ Defines native Android application resources.
     <string name="profile_publish">Starting publishes this local service on I2P. The local port requires prior authorization.</string>
     <string name="profile_client">Sharing an identity can link activity across services.</string>
     <string name="profile_saved">Saved. Preview and apply a reload to update running services.</string>
-    <string name="service_group">Manage selected services on this page</string>
+    <string name="service_keep">Keep selection</string>
+    <string name="service_unknown">Outcome unknown</string>
+    <string name="service_unsent">Not submitted</string>
+    <string name="service_limit">Selection limit: 64</string>
+    <string name="service_group">Manage selected services</string>
+    <string name="service_clear">Clear selection</string>
     <string name="service_restart">Restart active services</string>
     <string name="service_group_effect">Stopping or restarting closes live connections. Unchanged or replaced services will be skipped.</string>
     <string name="service_skipped">Skipped</string>

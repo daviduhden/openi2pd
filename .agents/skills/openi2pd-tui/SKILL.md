@@ -100,6 +100,14 @@ the console.
 
 ## Known issues and decisions
 
+- Service review is local to the current view. Keep the 64-row selection
+  separate from the 16-ticket request. Group UDP servers by public
+  destination before choosing page breaks, then confirm each page once.
+  A short, malformed or queued reply fences all remaining pages. Preserve
+  prior outcomes and distinguish unknown, pending and unsent entries.
+  Compare ServiceReview with RuntimeAdminPolicy.ServiceReview on Android.
+
+
 Network rollback copies only the previous values. The expected
 revision always comes from the current pending plan. Exercise
 legacy records and stale previews after two consecutive saves.

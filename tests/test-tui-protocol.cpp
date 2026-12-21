@@ -20,6 +20,7 @@
 #include <cstdio>
 #include <string>
 #include <string_view>
+#include <vector>
 
 #include "TuiProtocol.h"
 // The daemon-side header is self-contained and declares only enums plus
@@ -665,6 +666,35 @@ static void TestAdminCommands ()
 		for (auto bad : { "0,1,0,0,1,1", "3,3,-3,0,1,1", "3,8,0,1,1,1", "7,8,1,0,1,1",
 				"2,2,0,0,17,1", "2,2,0,0,1,1,", "2,2,0,0,1,01", "2,2,0,0,1", "2,2,0,-0,1,1" })
 			assert (!ParseRequest (preview + bad));
+	}
+	{
+		const auto key = [] (const std::string & row) -> std::string_view { return row; };
+		std::vector<std::string> rows (17);
+		ServiceReview review;
+		assert (review.End (rows, key) == 16);
+		assert (review.Record (17, 16, "asfasfasfasfasfa"));
+		assert (!review.Record (17, 16, "asfasfasfasfasfa"));
+		assert (review.End (rows, key) == 17);
+		assert (review.Record (17, 17, "f"));
+		assert (review.results == "asfasfasfasfasfaf");
+
+		rows.resize (33);
+		rows[15] = rows[16] = "shared";
+		ServiceReview interrupted;
+		assert (interrupted.End (rows, key) == 15);
+		assert (interrupted.Record (33, 15, "asfasfasfasfasf"));
+		assert (interrupted.End (rows, key) == 31);
+		assert (!interrupted.Record (33, 31, "a"));
+		assert (interrupted.results == "asfasfasfasfasf" + std::string (16, 'u') + "nn");
+		assert (interrupted.End (rows, key) == 33);
+		assert (!interrupted.Record (33, 33, "aa"));
+		ServiceReview pending;
+		assert (!pending.Record (33, 15, "accepted"));
+		assert (pending.results == std::string (15, 'p') + std::string (18, 'n'));
+		rows.resize (65);
+		ServiceReview invalid;
+		assert (invalid.End (rows, key) == 0);
+		assert (!invalid.Record (65, 16, "asfasfasfasfasfa"));
 	}
 	{
 		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-BATCH ";

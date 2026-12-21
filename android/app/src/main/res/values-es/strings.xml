@@ -642,7 +642,12 @@ Defines native Android application resources.
     <string name="profile_publish">Al iniciar se publica este servicio local en I2P. El puerto local requiere autorización previa.</string>
     <string name="profile_client">Compartir identidad permite relacionar la actividad de distintos servicios.</string>
     <string name="profile_saved">Guardado. Revisa y aplica la recarga para actualizar los servicios activos.</string>
-    <string name="service_group">Administrar servicios de esta página</string>
+    <string name="service_keep">Conservar selección</string>
+    <string name="service_unknown">Resultado desconocido</string>
+    <string name="service_unsent">Sin enviar</string>
+    <string name="service_limit">Límite de selección: 64</string>
+    <string name="service_group">Administrar servicios seleccionados</string>
+    <string name="service_clear">Borrar selección</string>
     <string name="service_restart">Reiniciar servicios activos</string>
     <string name="service_group_effect">Detener o reiniciar cierra las conexiones activas. Se omitirán los servicios sin cambios o sustituidos.</string>
     <string name="service_skipped">Omitido</string>

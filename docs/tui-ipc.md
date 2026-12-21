@@ -333,10 +333,15 @@ of `idle`, `setup`, `connect`, `timeout`, `handshake`, `trust`, `time`,
 `identity` or `verified`. This is a snapshot of the last attempt across
 all mapped ports. No network probe is sent.
 
-Mark up to 16 services with `b`, clear with `B`, then use `+`, `-` or
-`R` for `start`, `stop` or `restart`. Review the selected names in order
-with the arrow keys. Press `a` on the last row to apply or Esc to cancel.
-The admin queue serializes the set with reload. Restart only acts on
+Mark up to 64 services across pages with `b`, clear with `B`, then use
+`+`, `-` or `R` for `start`, `stop` or `restart`. Android can keep each
+page selection before navigation. Both clients group selected UDP servers
+by public destination and request confirmation for each page of up to
+16 tickets. Review the selected names with the arrow keys. Press `a` on
+the last row of each page to apply that page. Esc leaves unsent pages
+untouched. No page is replayed automatically. An uncertain reply halts
+the sequence and preserves earlier results. The admin queue serializes
+each page with reload. Restart only acts on
 active services. Inspect each result with the arrow keys. The `batch`
 response gives one character per reviewed ticket in order. An `a`
 indicates application, `s` a stale or ineligible entry, and `f` a

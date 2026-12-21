@@ -644,7 +644,12 @@ Defines native Android application resources.
     <string name="profile_publish">启动时会在 I2P 上发布此本地服务。需预先授权本地端口。</string>
     <string name="profile_client">共享身份可能使不同服务的活动相关联。</string>
     <string name="profile_saved">已保存。请预览并应用重新加载以更新运行中的服务。</string>
-    <string name="service_group">管理此页中选择的服务</string>
+    <string name="service_keep">保留选择</string>
+    <string name="service_unknown">结果未知</string>
+    <string name="service_unsent">未提交</string>
+    <string name="service_limit">选择上限：64</string>
+    <string name="service_group">管理所选服务</string>
+    <string name="service_clear">清除选择</string>
     <string name="service_restart">重启活动服务</string>
     <string name="service_group_effect">停止或重启会关闭现有连接。已处于目标状态或已替换的服务会跳过。</string>
     <string name="service_skipped">已跳过</string>

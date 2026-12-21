@@ -438,6 +438,42 @@ namespace tui
 		}
 	};
 
+	/// Local review state. Each IPC request still carries at most
+	/// 16 tickets. Sort by UDP group before choosing page breaks.
+	struct ServiceReview
+	{
+		static constexpr size_t Limit = 64;
+		std::string results;
+
+		/// Return the exclusive end of the next page, or the cursor
+		/// if an oversized group cannot be submitted as a unit.
+		template <typename Rows, typename Group>
+		size_t End (const Rows & rows, Group group) const
+		{
+			if (rows.size () > Limit || results.size () >= rows.size ()) return results.size ();
+			size_t end = std::min (rows.size (), results.size () + 16);
+			if (end < rows.size () && !group (rows[end]).empty ())
+				while (end > results.size () && group (rows[end - 1]) == group (rows[end])) --end;
+			return end;
+		}
+
+		/// Never replay an ambiguous page. Preserve earlier outcomes
+		/// and distinguish unknown entries from unsent successors.
+		bool Record (size_t total, size_t end, std::string_view reply)
+		{
+			if (total > Limit || end > total || end <= results.size () || end - results.size () > 16)
+				return false;
+			if (reply.size () != end - results.size () || reply.find_first_not_of ("asf") != reply.npos)
+			{
+				results.resize (end, reply == "accepted" ? 'p' : 'u');
+				results.resize (total, 'n');
+				return false;
+			}
+			results.append (reply);
+			return true;
+		}
+	};
+
 	/// Bounded profile lookup accepts a service label, never a path.
 	inline bool ManagedLabel (std::string_view name)
 	{

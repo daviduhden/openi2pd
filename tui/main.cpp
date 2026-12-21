@@ -285,6 +285,11 @@ struct TunnelServiceRow
 	bool running = false;
 };
 
+static std::string_view ServiceGroupKey (const TunnelServiceRow & row)
+{
+	return row.kind == "udpserver" ? std::string_view (row.destination) : std::string_view {};
+}
+
 struct NetDbLeaseSetRow
 {
 	std::string hash;
@@ -1906,7 +1911,8 @@ private:
 	std::string m_PoolDraft, m_PoolApply;
 	int m_ServiceSelection = 0, m_ServiceOffset = 0, m_ServiceTotal = 0;
 	std::vector<TunnelServiceRow> m_ServiceGroup;
-	std::string m_GroupAction, m_GroupResults;
+	std::string m_GroupAction;
+	i2p::tui::ServiceReview m_Review;
 	std::string m_ServiceDetail, m_ServiceHeading;
 	size_t m_GroupPosition = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
@@ -6722,13 +6728,19 @@ void App::DrawServices (int top, int height, int width)
 			if (row < top + height) PutLine (row++, line, width);
 		PutLine (row++, item.kind + "  " + item.endpoint + "  " +
 			std::string (i2p::i18n::tr (item.running ? "running" : "stopped")), width);
-		if (!m_GroupResults.empty ())
+		const size_t end = m_Review.End (m_ServiceGroup, ServiceGroupKey);
+		if (m_GroupPosition < m_Review.results.size ())
 		{
-			const auto code = m_GroupResults.at (m_GroupPosition);
+			const auto code = m_Review.results.at (m_GroupPosition);
 			PutLine (row++, code == 'a' ? i2p::i18n::tr ("Applied")
+				: code == 'p' ? i2p::i18n::tr ("Pending")
+				: code == 'n' ? i2p::i18n::tr ("Not submitted")
+				: code == 'u' ? i2p::i18n::tr ("Outcome unknown")
 				: code == 'f' ? i2p::i18n::tr ("Failed") : i2p::i18n::tr ("Skipped"), width);
 		}
-		PutLine (row, m_GroupResults.empty () && m_GroupPosition + 1 == m_ServiceGroup.size ()
+		else PutLine (row++, std::string (i2p::i18n::tr ("Review page")) + " "
+			+ std::to_string (m_Review.results.size () + 1) + "-" + std::to_string (end), width);
+		PutLine (row, m_GroupPosition >= m_Review.results.size () && m_GroupPosition + 1 == end
 			? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
 			: i2p::i18n::tr ("Up/Down browse, Esc close"), width);
 		return;
@@ -8441,38 +8453,34 @@ void App::HandleKey (int key)
 			SetStatus ("Terminal too small", true);
 			return;
 		}
+		const size_t first = m_Review.results.size ();
+		const size_t end = m_Review.End (m_ServiceGroup, ServiceGroupKey);
 		if (key == 27)
 		{
 			m_GroupAction.clear ();
 			m_ServiceGroup.clear ();
-			m_GroupResults.clear ();
+			m_Review.results.clear ();
 		}
-		else if (key == terminal::KEY_DOWN && m_GroupPosition + 1 < m_ServiceGroup.size ()) ++m_GroupPosition;
+		else if (key == terminal::KEY_DOWN && m_GroupPosition + 1 < end) ++m_GroupPosition;
 		else if (key == terminal::KEY_UP && m_GroupPosition) --m_GroupPosition;
-		else if (key == 'a' && m_GroupResults.empty () && m_GroupPosition + 1 == m_ServiceGroup.size ())
+		else if (key == 'a' && end > first && m_GroupPosition + 1 == end)
 		{
 			std::string command = "ADMIN TUNNEL-BATCH " + m_GroupAction + ":";
-			for (const auto & item : m_ServiceGroup)
+			for (size_t i = first; i < end; ++i)
 			{
-				if (command.back () != ':') command.push_back (',');
-				command += item.ticket;
+				if (i != first) command.push_back (',');
+				command += m_ServiceGroup[i].ticket;
 			}
 			std::string payload;
 			const bool delivered = Request (command, payload);
 			const auto result = MapValue (ParseFieldMap (payload), "batch");
 			m_NextRefresh = std::chrono::steady_clock::now ();
-			if (!delivered || result.size () != m_ServiceGroup.size () || result.find_first_not_of ("asf") != result.npos)
+			if (!m_Review.Record (m_ServiceGroup.size (), end, delivered ? result : std::string {}))
 			{
-				m_GroupAction.clear ();
-				m_ServiceGroup.clear ();
-				if (result == "accepted") SetStatus ("Batch pending. Refresh before retrying.", false);
+				if (delivered && result == "accepted") SetStatus ("Batch pending. Refresh before retrying.", false);
 				else SetStatus ("Batch unavailable. Refresh before retrying.", true);
 			}
-			else
-			{
-				m_GroupResults = result;
-				m_GroupPosition = 0;
-			}
+			m_GroupPosition = first;
 		}
 		return;
 	}
@@ -8624,10 +8632,10 @@ void App::HandleKey (int key)
 		{
 			const auto * item = SelectedTunnelService ();
 			if (!item || !item->controllable) return;
-			auto found = std::ranges::find (m_ServiceGroup, item->ticket, &TunnelServiceRow::ticket);
+			auto found = std::ranges::find (m_ServiceGroup, item->name, &TunnelServiceRow::name);
 			if (found != m_ServiceGroup.end ()) m_ServiceGroup.erase (found);
-			else if (m_ServiceGroup.size () < 16) m_ServiceGroup.push_back (*item);
-			else SetStatus ("Selection limit: 16", true);
+			else if (m_ServiceGroup.size () < i2p::tui::ServiceReview::Limit) m_ServiceGroup.push_back (*item);
+			else SetStatus ("Selection limit: 64", true);
 			m_Dirty = true;
 			return;
 		}
@@ -8636,6 +8644,12 @@ void App::HandleKey (int key)
 		case '-':
 		case 'R':
 			if (m_ServiceGroup.empty ()) return;
+			std::stable_sort (m_ServiceGroup.begin (), m_ServiceGroup.end (),
+				[] (const auto & a, const auto & b) { return ServiceGroupKey (a) < ServiceGroupKey (b); });
+			for (size_t i = 16; i < m_ServiceGroup.size (); ++i)
+				if (!ServiceGroupKey (m_ServiceGroup[i]).empty () &&
+					ServiceGroupKey (m_ServiceGroup[i]) == ServiceGroupKey (m_ServiceGroup[i - 16]))
+					return SetStatus ("Batch unavailable. Refresh before retrying.", true);
 			m_GroupAction = key == '+' ? "start" : key == '-' ? "stop" : "restart";
 			m_GroupPosition = 0;
 			m_Dirty = true;

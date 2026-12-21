@@ -645,7 +645,12 @@ Defines native Android application resources.
     <string name="profile_publish">При запуске локальная служба публикуется в I2P. Локальный порт нужно разрешить заранее.</string>
     <string name="profile_client">Общий идентификатор позволяет связать активность разных служб.</string>
     <string name="profile_saved">Сохранено. Проверьте и примените перезагрузку для обновления служб.</string>
-    <string name="service_group">Управление службами на странице</string>
+    <string name="service_keep">Сохранить выбор</string>
+    <string name="service_unknown">Результат неизвестен</string>
+    <string name="service_unsent">Не отправлено</string>
+    <string name="service_limit">Лимит выбора: 64</string>
+    <string name="service_group">Управление выбранными службами</string>
+    <string name="service_clear">Снять выделение</string>
     <string name="service_restart">Перезапустить активные службы</string>
     <string name="service_group_effect">Остановка и перезапуск закрывают подключения. Службы в требуемом состоянии и заменённые службы пропускаются.</string>
     <string name="service_skipped">Пропущено</string>
