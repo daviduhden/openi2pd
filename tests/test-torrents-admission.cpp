@@ -258,6 +258,37 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_AdminState.clear ();
 	}
 
+	static void Inbox (TorrentsTunnel & tunnel)
+	{
+		auto source = Torrent::CreateV1 ("inbox", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (8) });
+		assert (source && source->IsValid ());
+		const auto data = source->CreateTorrentFileContent ();
+		assert (!data.empty ());
+		const std::vector<uint8_t> bytes (data.begin (), data.end ());
+		tunnel.StageInbox (bytes);
+		assert (tunnel.m_Inbox.empty ());
+		tunnel.m_InboxEnabled = true;
+		auto partial = bytes;
+		partial.pop_back ();
+		tunnel.StageInbox (std::move (partial));
+		assert (tunnel.m_Inbox.empty ());
+		const auto stale = tunnel.m_InboxRevision;
+		tunnel.StageInbox (bytes);
+		tunnel.StageInbox (bytes);
+		assert (tunnel.m_Inbox.size () == 1 && !tunnel.FindTorrent (source->GetInfoHash ()));
+		assert (tunnel.m_Inbox.front ().hash == source->GetInfoHash ());
+		TorrentCommand command { TorrentCommandKind::SetInbox, 0, false, "approve 0" };
+		command.policyRevision = stale;
+		assert (tunnel.EditInbox (command).stalePage);
+		command.argument = "drop 0";
+		command.policyRevision = tunnel.m_InboxRevision;
+		assert (tunnel.EditInbox (command).success);
+		tunnel.StageInbox (bytes);
+		assert (tunnel.m_Inbox.empty () && tunnel.m_InboxSeen.size () == 1);
+		tunnel.m_InboxEnabled = false;
+		tunnel.m_InboxSeen.clear ();
+	}
+
 	static void Catalog (TorrentsTunnel & tunnel)
 	{
 		auto make = [] (unsigned tag)
@@ -501,6 +532,7 @@ struct TorrentAdmissionTestAccess
 		WebSeeds (tunnel);
 		Pages (tunnel);
 		Catalog (tunnel);
+		Inbox (tunnel);
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();

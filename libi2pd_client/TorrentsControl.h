@@ -112,6 +112,7 @@ namespace torrents
 		Batch,
 		StartAll,
 		SetLimits,
+		SetInbox,
 		SetCatalog,
 		SetIdle,
 		Fetch,
@@ -226,6 +227,13 @@ namespace torrents
 		uint64_t uploadedHistory = 0, activityHour = 0;
 	};
 
+	struct InboxPreview
+	{
+		std::string hash;
+		uint64_t length = 0;
+		bool privateTorrent = false;
+	};
+
 	struct TorrentSessionInfo
 	{
 		uint64_t downloaded;
@@ -234,6 +242,9 @@ namespace torrents
 		int paused;
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
+		uint64_t inboxRevision = 0;
+		bool inboxEnabled = false, inboxError = false, inboxFull = false;
+		std::vector<InboxPreview> inbox { };
 		uint64_t catalogRevision = 0;
 		std::vector<std::string> catalog { };
 		bool catalogPending = false, catalogError = false;

@@ -145,6 +145,8 @@ enum class PromptKind
 	CreateTorrentAdvanced,
 	TorrentLimits,
 	TorrentPolicy,
+	TorrentInbox,
+	ConfirmInbox,
 	TorrentCatalog,
 	ConfirmCatalog,
 	TorrentIdle,
@@ -343,6 +345,9 @@ struct TorrentTunnelRow
 struct TorrentSessionInfo
 {
 	int downloadKiB = 0, uploadKiB = 0, uploadSlots = 0, activeUploadSlots = 0;
+	uint64_t inboxRevision = 0;
+	std::vector<std::string> inbox;
+	bool inboxEnabled = false, inboxError = false, inboxFull = false;
 	uint64_t catalogRevision = 0;
 	std::vector<std::string> catalog;
 	bool catalogError = false;
@@ -1823,7 +1828,7 @@ private:
 	TorrentPageCursor m_ListPage, m_DetailPage;
 	uint64_t m_PendingFileRevision = 0;
 	std::string m_PendingPolicy, m_FetchPreview;
-	size_t m_CatalogIndex = 0;
+	size_t m_CatalogIndex = 0, m_InboxIndex = 0;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
 	// but emits at most 16 per response, so the comments tab pages
 	// explicitly.
@@ -2660,6 +2665,20 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.fetchHost = SanitizeText (MapValue (fields, "fetch.host"));
 	m_TorrentSession.fetchPhase = MapValue (fields, "fetch.phase");
 	m_TorrentSession.fetchHash = SanitizeText (MapValue (fields, "fetch.hash"));
+	m_TorrentSession.inboxRevision = ToU64 (MapValue (fields, "inbox.revision"));
+	m_TorrentSession.inboxEnabled = MapValue (fields, "inbox.enabled") == "1";
+	m_TorrentSession.inboxError = MapValue (fields, "inbox.error") == "1";
+	m_TorrentSession.inboxFull = MapValue (fields, "inbox.full") == "1";
+	m_TorrentSession.inbox.clear ();
+	const auto pending = std::min<uint64_t> (8, ToU64 (MapValue (fields, "inbox.count")));
+	for (size_t i = 0; i < pending; ++i)
+	{
+		auto prefix = "inbox." + std::to_string (i);
+		auto item = SanitizeText (MapValue (fields, prefix + ".hash"));
+		item += " " + HumanBytes (ToU64 (MapValue (fields, prefix + ".length")));
+		if (MapValue (fields, prefix + ".private") == "1") item += " " + std::string (i2p::i18n::tr ("Private"));
+		m_TorrentSession.inbox.push_back (std::move (item));
+	}
 	m_TorrentSession.catalogRevision = MapValue (fields, "catalog.pending") == "1"
 		? 0 : ToU64 (MapValue (fields, "catalog.revision"));
 	m_TorrentSession.catalogError = MapValue (fields, "catalog.error") == "1";
@@ -3808,6 +3827,45 @@ void App::CommitPrompt ()
 		else if (input.starts_with ("http://") && input.find_first_of (" \r\n\t") == std::string::npos)
 			SendTorrentCommand ("TORRENT-FETCH " + target + " " + input);
 		else SetStatus ("Invalid I2P resource", true);
+		return;
+	}
+	if (kind == PromptKind::TorrentInbox || kind == PromptKind::ConfirmInbox)
+	{
+		if (!RequireTorrentTunnel () || m_PendingTorrentTunnel != m_TorrentTunnel || tunnelName != m_TorrentTunnelName)
+			return;
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (static_cast<int> (WrapUtf8 (m_FetchPreview, width).size ()) > height - 4)
+		{
+			SetStatus ("Terminal too small", true);
+			return;
+		}
+		if (kind == PromptKind::ConfirmInbox)
+		{
+			if (IsAffirmative (Trim (input)))
+				SendTorrentCommand ("TORRENT-INBOX " + std::to_string (m_TorrentTunnel) + " " + m_PendingPolicy);
+			return;
+		}
+		if (std::to_string (m_TorrentSession.inboxRevision) != m_PendingPolicy)
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		if (input == "*")
+		{
+			m_PendingPolicy += m_TorrentSession.inboxEnabled ? " off" : " on";
+			m_FetchPreview = m_TorrentSession.inboxEnabled
+				? i2p::i18n::tr ("Stop scanning the inbox?") : i2p::i18n::tr ("Scan .openi2pd-state/inbox?");
+		}
+		else if (m_InboxIndex < m_TorrentSession.inbox.size () && (input == "+" || input == "-"))
+		{
+			m_PendingPolicy += (input == "+" ? " approve " : " drop ") + std::to_string (m_InboxIndex);
+			m_FetchPreview += " | ";
+			m_FetchPreview += input == "+" ? i2p::i18n::tr ("Import and allow network activity?")
+										   : i2p::i18n::tr ("Discard this preview?");
+		}
+		else return;
+		BeginPrompt (PromptKind::ConfirmInbox, "Confirm? [y/N] ");
 		return;
 	}
 	if (kind == PromptKind::TorrentCatalog || kind == PromptKind::ConfirmCatalog)
@@ -5887,7 +5945,8 @@ void App::Draw ()
 	case Tab::NetDb: DrawNetDb (top, contentHeight, width); break;
 	case Tab::Destinations: DrawDestinations (top, contentHeight, width); break;
 	case Tab::Torrents:
-		if (m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
+		if (m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
+			|| m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
 			|| m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
 				&& (m_PendingPolicy.ends_with (" web-on") || m_PendingPolicy.ends_with (" web-off"))))
 		{
@@ -5952,6 +6011,26 @@ void App::HandleKey (int key)
 			else if (session.fetchPhase == "reading") SetStatus ("Fetching metainfo, W cancels", false);
 			else
 				BeginPrompt (PromptKind::TorrentFetch, "I2P metainfo URL (http://host.i2p/file): ");
+			return;
+		}
+		if (key == 'u')
+		{
+			if (!RequireTorrentTunnel ()) return;
+			const auto & session = m_TorrentSession;
+			if (!m_TorrentSessionLoaded || !session.inboxRevision) return;
+			m_PendingTorrentTunnel = m_TorrentTunnel;
+			m_PendingPolicy = std::to_string (session.inboxRevision);
+			m_FetchPreview = session.inboxEnabled ? i2p::i18n::tr ("Inbox enabled") : i2p::i18n::tr ("Inbox disabled");
+			if (session.inboxError) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Inbox unavailable"));
+			if (session.inboxFull) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Inbox limit reached"));
+			if (session.inbox.empty ()) m_FetchPreview += " | 0/8";
+			else
+			{
+				m_InboxIndex = (m_InboxIndex + 1) % session.inbox.size ();
+				m_FetchPreview += " | " + std::to_string (m_InboxIndex + 1) + "/"
+					+ std::to_string (session.inbox.size ()) + " " + session.inbox[m_InboxIndex];
+			}
+			BeginPrompt (PromptKind::TorrentInbox, "* toggle / + import / - skip / Esc u next: ");
 			return;
 		}
 		if (key == 'k')

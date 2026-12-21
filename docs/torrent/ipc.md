@@ -78,6 +78,8 @@ TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <l
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
 TORRENT-BATCH <tunnel-index> <list-revision> <start|stop> <id> [<id> ...]
 TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
+TORRENT-INBOX <tunnel-index> <revision> <on|off>
+TORRENT-INBOX <tunnel-index> <revision> <approve|drop> <zero-based-index>
 TORRENT-CATALOG <tunnel-index> <revision> add <endpoint>
 TORRENT-CATALOG <tunnel-index> <revision> remove <zero-based-index>
 TORRENT-CATALOG <tunnel-index> <revision> reset
@@ -209,6 +211,26 @@ history while keeping it enabled. Android offers the same choices under
 Download order and history.
 
 ## Collection pages
+
+Create a private `.openi2pd-state/inbox` beneath the configured torrent
+root. Publish complete files by renaming to a nonhidden `.torrent` name.
+On POSIX both directories and each file must belong to the storage user
+with no group or other write access. Links, oversized files and nested
+directories are skipped. The scanner is disabled at startup. TUI `u`
+opens the queue. Type `*` to toggle scanning, Esc then `u` to cycle,
+`+` to approve the displayed hash or `-` to skip it. Confirm the
+action. Android keeps its explicit document picker.
+
+`TORRENT-SESSION` includes `inbox.revision`, `inbox.enabled`, `inbox.error`,
+`inbox.full`, `inbox.count` and `inbox.N.hash/length/private`. One visit
+per ten seconds examines up to 32 entries and reads at most one candidate
+of 8 MiB. The paused queue retains up to eight parsed candidates and
+16 MiB of metainfo. A 256-hash deduplication set lasts until shutdown.
+Approval admits the exact reviewed bytes through normal import and can
+activate the network. Until approval, no transfer or payload is created.
+Disabling scanning or removing a source preserves pending previews.
+Dropping a preview never deletes the source. Neither previews nor consent
+survive restart. After a later opt-in, a dropped source may reappear.
 
 Open the supplemental catalog with TUI `k` (Esc, then `k` cycles through
 entries) or Android Supplemental trackers. `TORRENT-SESSION` returns

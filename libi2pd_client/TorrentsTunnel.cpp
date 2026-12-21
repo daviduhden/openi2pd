@@ -38,6 +38,10 @@
 #include "Modern.h"
 #include "TorrentsTunnel.h"
 #include "TorrentsCreator.h"
+#include "../privsep/TorrentStorageInbox.h"
+#ifdef _WIN32
+#include <windows.h>
+#endif
 
 namespace i2p
 {
@@ -427,6 +431,12 @@ namespace torrents
 			}
 		}
 		m_DiskIOService.Stop ();
+		m_InboxEnabled = m_InboxError = m_InboxClose = false;
+		m_InboxCursor.reset ();
+		m_InboxJob.reset ();
+		m_Inbox.clear ();
+		m_InboxSeen.clear ();
+		m_InboxRevision = NextPageRevision ();
 		if (m_DHTStorageWorker) m_DHTStorageWorker->Stop ();
 		if (m_StorageWorker) m_StorageWorker->Stop ();
 		i2p::client::I2PService::ClearHandlers (); // close connections
@@ -1632,6 +1642,11 @@ namespace torrents
 		snapshot.session.uploadKiB = m_TransferLimits.uploadKiB;
 		snapshot.session.uploadSlots = m_TransferLimits.uploadSlots;
 		snapshot.session.activeUploadSlots = m_ActiveUploadSlots;
+		snapshot.session.inboxRevision = m_InboxRevision;
+		snapshot.session.inboxEnabled = m_InboxEnabled;
+		snapshot.session.inboxError = m_InboxError;
+		snapshot.session.inboxFull = InboxFull ();
+		for (const auto & item : m_Inbox) snapshot.session.inbox.push_back (item.preview);
 		snapshot.session.catalogRevision = m_StartupRecoveryPending ? 0 : m_CatalogRevision;
 		snapshot.session.catalogPending = static_cast<bool> (m_CatalogWrite);
 		snapshot.session.catalogError = m_CatalogError;
@@ -2040,6 +2055,7 @@ namespace torrents
 			RunTransfers ();
 			return { true, { }, 0 };
 		}
+		case TorrentCommandKind::SetInbox: return EditInbox (command);
 		case TorrentCommandKind::SetCatalog: return EditCatalog (command);
 		case TorrentCommandKind::Batch:
 		{
@@ -4291,6 +4307,7 @@ namespace torrents
 
 	void TorrentsTunnel::RunTransfers ()
 	{
+		PollInbox ();
 		if (m_CatalogWrite)
 		{
 			if (const auto outcome = m_CatalogWrite->load ())
@@ -4897,6 +4914,193 @@ namespace torrents
 		m_Trackers.swap (trackers);
 		m_TrackerSlots.swap (slots);
 		return true;
+	}
+
+	// Disk thread only. The queue retains one independent cursor.
+	struct TorrentsTunnel::InboxCursor
+	{
+#ifdef _WIN32
+		std::filesystem::directory_iterator entries;
+#else
+		i2p::privsep::TorrentInboxCursor entries;
+#endif
+		bool Read (const std::filesystem::path & root, std::vector<uint8_t> & bytes)
+		{
+#ifdef _WIN32
+			// Pin both ancestors without delete sharing while reading.
+			const auto directory = root / ".openi2pd-state" / "inbox";
+			HANDLE state = INVALID_HANDLE_VALUE, inbox = INVALID_HANDLE_VALUE;
+			auto close = i2p::modern::ScopeExit ([&]
+				{
+					if (inbox != INVALID_HANDLE_VALUE) CloseHandle (inbox);
+					if (state != INVALID_HANDLE_VALUE) CloseHandle (state);
+				});
+			auto pin = [] (const std::filesystem::path & path, HANDLE & handle)
+			{
+				handle = CreateFileW (path.c_str (), FILE_READ_ATTRIBUTES, FILE_SHARE_READ | FILE_SHARE_WRITE,
+					nullptr, OPEN_EXISTING, FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+				BY_HANDLE_FILE_INFORMATION info { };
+				return handle != INVALID_HANDLE_VALUE && GetFileInformationByHandle (handle, &info)
+					&& (info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+					&& !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
+			};
+			if (!pin (directory.parent_path (), state) || !pin (directory, inbox)) return false;
+			const std::filesystem::directory_iterator end;
+			if (entries == end) entries = std::filesystem::directory_iterator (directory);
+			for (unsigned i = 0; i < 32 && entries != end; ++i)
+			{
+				const auto path = entries->path ();
+				++entries;
+				if (path.extension () != ".torrent" || path.filename ().native ().starts_with (L'.')) continue;
+				const auto file = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr, OPEN_EXISTING,
+					FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+				if (file == INVALID_HANDLE_VALUE) continue;
+				auto release = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
+				BY_HANDLE_FILE_INFORMATION info { };
+				if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
+					|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
+					|| info.nFileSizeLow > MAX_PEER_METADATA_SIZE
+					|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+					continue;
+				bytes.resize (info.nFileSizeLow);
+				DWORD count = 0;
+				return ReadFile (file, bytes.data (), info.nFileSizeLow, &count, nullptr) && count == info.nFileSizeLow;
+			}
+			return true;
+#else
+			const int directory = ::open (root.c_str (), O_RDONLY | O_CLOEXEC | O_DIRECTORY | O_NOFOLLOW);
+			if (directory < 0) return false;
+			auto close = i2p::modern::ScopeExit ([directory] { ::close (directory); });
+			uint64_t length = 0;
+			const auto fd = entries.Next (directory, length);
+			if (fd < 0) return fd == -1;
+			auto release = i2p::modern::ScopeExit ([fd] { ::close (fd); });
+			if (!length || length > MAX_PEER_METADATA_SIZE) return false;
+			bytes.resize (static_cast<size_t> (length));
+			for (size_t offset = 0; offset < bytes.size ();)
+			{
+				const auto count = ::read (fd, bytes.data () + offset, bytes.size () - offset);
+				if (count <= 0) return false;
+				offset += static_cast<size_t> (count);
+			}
+			struct stat status { };
+			return !::fstat (fd, &status) && status.st_nlink == 1
+				&& static_cast<uint64_t> (status.st_size) == length;
+#endif
+		}
+	};
+
+	struct TorrentsTunnel::InboxJob
+	{
+		std::atomic<bool> done { false };
+		bool visit = false, ok = false;
+		std::vector<uint8_t> bytes;
+	};
+
+	bool TorrentsTunnel::InboxFull () const
+	{
+		if (m_Inbox.size () >= 8 || m_InboxSeen.size () >= 256) return true;
+		size_t used = 0;
+		for (const auto & item : m_Inbox) used += item.bytes.size ();
+		return used >= 16 * 1024 * 1024;
+	}
+
+	void TorrentsTunnel::StageInbox (std::vector<uint8_t> bytes)
+	{
+		if (!m_InboxEnabled || m_Stopping || InboxFull () || bytes.empty () || bytes.size () > MAX_PEER_METADATA_SIZE)
+			return;
+		size_t used = bytes.size ();
+		for (const auto & item : m_Inbox) used += item.bytes.size ();
+		if (used > 16 * 1024 * 1024) return;
+		const Torrent candidate (std::string_view (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()));
+		if (!candidate.IsValid () || candidate.GetError () != eTorrentErrorNoError
+			|| candidate.GetName () == ".openi2pd-state")
+			return;
+		const auto hash = candidate.GetInfoHash ();
+		if (m_InboxSeen.contains (hash) || FindTorrent (hash)) return;
+		InboxItem item { hash, { ToHexString (hash), candidate.GetLength (), candidate.IsPrivate () },
+			std::move (bytes) };
+		m_Inbox.reserve (8);
+		m_InboxSeen.insert (hash);
+		m_Inbox.push_back (std::move (item));
+		m_InboxRevision = NextPageRevision ();
+	}
+
+	void TorrentsTunnel::PollInbox ()
+	{
+		if (m_Stopping || m_StartupRecoveryPending) return;
+		try
+		{
+			if (m_InboxJob)
+			{
+				if (!m_InboxJob->done.load ()) return;
+				auto job = std::exchange (m_InboxJob, nullptr);
+				m_InboxError = !job->ok;
+				if (job->ok && job->visit && m_InboxEnabled && !m_InboxClose)
+					StageInbox (std::move (job->bytes));
+			}
+			const auto now = i2p::util::GetMonotonicSeconds ();
+			if (!m_InboxClose && (!m_InboxEnabled || InboxFull () || now < m_InboxNext)) return;
+			m_InboxNext = now + 10;
+			if (!m_InboxCursor) m_InboxCursor = std::make_shared<InboxCursor> ();
+			auto job = std::make_shared<InboxJob> ();
+			job->visit = !m_InboxClose;
+			// Keep the physical reservation until this job finishes.
+			// Neither the disk thread nor its result owns the tunnel.
+			boost::asio::post (GetDiskIOService (),
+				[job, root = m_TorrentsDir, worker = m_StorageWorker, cursor = m_InboxCursor]
+				{
+					try
+					{
+						std::string error;
+						job->ok = worker ? worker->ReadInbox (job->visit, job->bytes, error)
+							: !job->visit || cursor->Read (root, job->bytes);
+					}
+					catch (...) { job->ok = false; }
+					job->done.store (true);
+				});
+			if (m_InboxClose) m_InboxCursor.reset ();
+			m_InboxClose = false;
+			m_InboxJob = std::move (job);
+		}
+		catch (...) { m_InboxError = true; }
+	}
+
+	TorrentCommandResult TorrentsTunnel::EditInbox (const TorrentCommand & command)
+	{
+		if (command.policyRevision != m_InboxRevision) return { false, "refresh inbox", 0, true };
+		const auto action = std::string_view (command.argument);
+		if (action == "on" || action == "off")
+		{
+#ifdef __ANDROID__
+			return { false, "use the document picker", 0 };
+#else
+			m_InboxEnabled = action == "on";
+			if (!m_InboxEnabled) m_InboxClose = true;
+			m_InboxNext = 0;
+			m_InboxRevision = NextPageRevision ();
+			return { true, { }, 0 };
+#endif
+		}
+		const bool approve = action.starts_with ("approve ");
+		if (!approve && !action.starts_with ("drop ")) return { false, "invalid inbox command", 0 };
+		const auto value = action.substr (approve ? 8 : 5);
+		size_t index = 0;
+		const auto parsed = std::from_chars (value.data (), value.data () + value.size (), index);
+		if (parsed.ec != std::errc { } || parsed.ptr != value.data () + value.size () || index >= m_Inbox.size ())
+			return { false, "invalid inbox index", 0 };
+		const auto & item = m_Inbox[index];
+		int id = 0;
+		if (approve)
+		{
+			if (FindTorrent (item.hash)) return { false, "torrent already present", 0 };
+			id = AddTorrent (std::string_view (reinterpret_cast<const char *> (item.bytes.data ()),
+				item.bytes.size ())).second;
+			if (!id) return { false, "inbox admission failed", 0 };
+		}
+		m_Inbox.erase (m_Inbox.begin () + static_cast<std::ptrdiff_t> (index));
+		m_InboxRevision = NextPageRevision ();
+		return { true, { }, id };
 	}
 
 	std::optional<TorrentsTunnel::Catalog> TorrentsTunnel::ReserveCatalog (std::string_view input)

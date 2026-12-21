@@ -235,6 +235,7 @@ namespace tui
 		TorrentAddFile,
 		TorrentSession,
 		TorrentLimits,
+		TorrentInbox,
 		TorrentCatalog,
 		TorrentIdle,
 		TorrentFetch,
@@ -922,6 +923,27 @@ namespace tui
 			else
 				request.type = command == "TORRENT-FETCH-CANCEL" ? RequestType::TorrentFetchCancel
 																  : RequestType::TorrentFetchConfirm;
+		}
+		else if (command == "TORRENT-INBOX")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto action = detail::NextToken (rest);
+			if (!tunnel || !revision || !*revision)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid inbox" });
+			request.type = RequestType::TorrentInbox;
+			request.tunnelIndex = *tunnel;
+			request.pageRevision = *revision;
+			request.argument = action;
+			if (action == "approve" || action == "drop")
+			{
+				const auto index = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!index || *index >= 8)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid inbox index" });
+				request.argument.append (" ").append (std::to_string (*index));
+			}
+			else if (action != "on" && action != "off")
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid inbox action" });
 		}
 		else if (command == "TORRENT-CATALOG")
 		{

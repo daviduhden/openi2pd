@@ -634,6 +634,27 @@ namespace torrents
 		Catalog m_ReservedCatalog;
 		std::shared_ptr<std::atomic<int>> m_CatalogWrite;
 
+		// Paused previews retain the exact bytes that were parsed.
+		// No network or payload membership exists until approval.
+		struct InboxCursor;
+		struct InboxJob;
+		struct InboxItem
+		{
+			Torrent::InfoHash hash;
+			InboxPreview preview;
+			std::vector<uint8_t> bytes;
+		};
+		TorrentCommandResult EditInbox (const TorrentCommand & command);
+		void PollInbox ();
+		bool InboxFull () const;
+		void StageInbox (std::vector<uint8_t> bytes);
+		std::vector<InboxItem> m_Inbox;
+		std::set<Torrent::InfoHash> m_InboxSeen;
+		std::shared_ptr<InboxCursor> m_InboxCursor;
+		std::shared_ptr<InboxJob> m_InboxJob;
+		uint64_t m_InboxRevision = NextPageRevision (), m_InboxNext = 0;
+		bool m_InboxEnabled = false, m_InboxError = false, m_InboxClose = false;
+
 		// Admit one HTTP announce. Returns false when the same (torrent,
 		// slot) already has a request in flight or the tunnel cap is reached.
 		bool AcquireTrackerRequest (const TrackerRequestKey & key, const std::shared_ptr<Torrent> & torrent);

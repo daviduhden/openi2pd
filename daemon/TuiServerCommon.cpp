@@ -1138,6 +1138,19 @@ namespace tui
 			AppendField (payload, "session.uploadKiB", snapshot->session.uploadKiB);
 			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
 			AppendField (payload, "session.activeUploadSlots", snapshot->session.activeUploadSlots);
+			AppendField (payload, "inbox.revision", snapshot->session.inboxRevision);
+			AppendField (payload, "inbox.enabled", snapshot->session.inboxEnabled);
+			AppendField (payload, "inbox.error", snapshot->session.inboxError);
+			AppendField (payload, "inbox.full", snapshot->session.inboxFull);
+			AppendField (payload, "inbox.count", snapshot->session.inbox.size ());
+			for (size_t i = 0; i < snapshot->session.inbox.size (); ++i)
+			{
+				const auto prefix = "inbox." + std::to_string (i);
+				const auto & item = snapshot->session.inbox[i];
+				AppendField (payload, prefix + ".hash", item.hash);
+				AppendField (payload, prefix + ".length", item.length);
+				AppendField (payload, prefix + ".private", item.privateTorrent);
+			}
 			AppendField (payload, "catalog.revision", snapshot->session.catalogRevision);
 			AppendField (payload, "catalog.pending", snapshot->session.catalogPending);
 			AppendField (payload, "catalog.error", snapshot->session.catalogError);
@@ -1584,6 +1597,13 @@ namespace tui
 				const auto kind = request->type == RequestType::TorrentFetch ? Kind::Fetch
 					: request->type == RequestType::TorrentFetchCancel ? Kind::FetchCancel : Kind::FetchConfirm;
 				i2p::torrents::TorrentCommand command { kind, 0, false, request->argument };
+				command.policyRevision = request->pageRevision;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
+			case RequestType::TorrentInbox:
+			{
+				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetInbox, 0,
+					false, request->argument };
 				command.policyRevision = request->pageRevision;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}

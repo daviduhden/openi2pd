@@ -643,6 +643,10 @@ A typed null completion and an allocation exception are separate paths.
 - Open: BEP 5 announce `port`/`implied_port` (Java reference check), BEP 12
   tiers, differential Java/native fixtures, live churn and peer bans.
 
+- Keep pending inbox bytes outside the transfer table. Approval requires
+  a fresh queue revision and an explicit item index. A stop or toggle must
+  discard late scan results without releasing the physical reservation
+  before disk work finishes. A missing source never retracts a preview.
 - InboxNext has no path operand. Validate both owned directories against
   the retained cursor each visit. A candidate is read through the ordinary
   bounded registration transaction. Keep the payload write, promotion and
