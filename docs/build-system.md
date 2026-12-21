@@ -264,6 +264,13 @@ with the existing version definitions. Inno Setup installs and tracks the
 file under the application directory, and removes it and the Start menu
 shortcut during uninstall.
 
+Use a fresh packaging checkout. The helper reads product-version.txt
+from the manual build, refuses existing outputs and verifies the final
+SHA256SUMS. For authorized signing use SIGN with the existing Windows
+certificate store selector SIGNCERT. Never pass a password on the
+command line. Verify the resulting signer against the approved identity.
+Review runtime-licenses/PACKAGES in each architecture before distribution.
+
 For the rolling RPM spec supply the same full reviewed main SHA as the
 git_hash macro to both spectool and rpmbuild. The stable RPM and OpenBSD
 port require the future immutable version tag.

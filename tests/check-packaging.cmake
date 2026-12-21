@@ -651,6 +651,21 @@ assert_contains("${ctl}" "my $VERSION = '${_version}'" "CLI user agent")
 read_file("${PROJECT_ROOT}/Win32/Resource.rc2" resource)
 assert_contains("${resource}" "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
   "Windows product version must be independent of the wire version")
+read_file("${PROJECT_ROOT}/build/win_installer.iss" installer)
+assert_absent("${installer}" "filesandordirs; Name: {app}" "Preserve unrelated user files")
+
+file(STRINGS "${PROJECT_ROOT}/build/win_installer.iss" user_files REGEX "^Source: .*DestDir: [{]userappdata[}]")
+list(LENGTH user_files user_file_count)
+if(user_file_count LESS 5)
+  message(FATAL_ERROR "Missing Windows user configuration templates")
+endif()
+foreach(entry IN LISTS user_files)
+  assert_contains("${entry}" "onlyifdoesntexist uninsneveruninstall"
+    "Preserve operator configuration during installation and removal")
+endforeach()
+read_file("${PROJECT_ROOT}/build/build_mingw.cmd" helper)
+assert_absent("${helper}" "git describe" "A candidate has no release tag yet")
+assert_contains("${helper}" "verify /pa" "Verify Authenticode signatures")
 unset(_version)
 
 # The OpenBSD PLIST ships the certificate tree file by file. A new

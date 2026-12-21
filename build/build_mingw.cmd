@@ -41,7 +41,7 @@ if not defined WD (
 )
 set "xSH=%WD%bash -lc"
 
-set "BASE_FILES=README.txt contrib/i2pd.conf contrib/tunnels.conf contrib/certificates contrib/tunnels.d tools/LICENSE"
+set "BASE_FILES=LICENSE NOTICE README.md contrib/subscriptions.txt contrib/i2pd.conf contrib/tunnels.conf contrib/certificates contrib/tunnels.d tools/LICENSE"
 
 REM detecting number of processors
 set /a threads=%NUMBER_OF_PROCESSORS%
@@ -53,12 +53,12 @@ if not exist "build\CMakeLists.txt" (
   exit /b 1
 )
 
-REM deleting old log files
-del /S build_*.log >> nul 2>&1
-
-echo Cleaning the previous build directory...
-%xSH% "cmake -E remove_directory build-output" > build\build.log 2>&1
-if errorlevel 1 exit /b 1
+REM Never delete an existing build tree or reuse stale tools.
+if exist build-output (
+  echo Error: build-output must be absent in the packaging checkout. >&2
+  exit /b 1
+)
+type nul > build\build.log
 
 REM Build once for both architectures. Keep the verified CHM separate
 REM from the native directories that are removed after each ZIP.
@@ -80,48 +80,33 @@ if not exist "%manual%" (
   exit /b 1
 )
 
-REM set to variable current commit hash
-for /F "usebackq" %%a in (`%xSH% "git describe --tags"`) DO (
- set tag=%%a
+REM Use the configured header version even before the first tag.
+set "tag="
+set /p "tag="<build-output\manual-build\product-version.txt
+if not defined tag exit /b 1
+for %%F in ("build\setup_open-i2pd_v%tag%.exe" "build\i2pd_%tag%_win32_mingw.zip" "build\i2pd_%tag%_win64_mingw.zip" "build\SHA256SUMS") do (
+  if exist "%%~F" (
+    echo Error: refusing to replace an existing package or checksum. >&2
+    exit /b 1
+  )
 )
-
-REM set to variable latest released tag
-for /F "usebackq" %%b in (`%xSH% "git describe --abbrev=0"`) DO (
- set reltag=%%b
-)
-
-echo Preparing configuration files and README for packaging...
-
-%xSH% "echo To use configs and certificates, move all files and certificates folder from contrib directory here. > README.txt" >> nul
-
-REM Configuration files are distributed with native LF line endings.
-REM Modern Windows editors handle LF and the parser is line based, so do
-REM not rewrite tracked sources in place merely to normalise Notepad
-REM input.
-
-REM Prepare binary signing command if signing key and password provided
+REM Never pass a private key password to a child on its command line.
+set "xSIGNOPTS="
 if defined SIGN (
-  echo Signing enabled
-
-  for %%X in (signtool.exe) do (set xSIGNTOOL=%%~$PATH:X)
-  if not defined xSIGNTOOL (
-    if not defined SIGNTOOL (
-      echo Error: Can't find signtool. Please provide path to binary using SIGNTOOL variable.
-      exit /b 1
-    ) else (
-      set "xSIGNTOOL=%SIGNTOOL%"
-    )
-  )
-
-  if defined SIGNKEY (
-    set "xSIGNKEYOPTS=/f ^"%SIGNKEY%^""
-  )
-
   if defined SIGNPASS (
-    set "xSIGNPASSOPTS=/p ^"%SIGNPASS%^""
+    echo Use a pre-provisioned Windows certificate store instead of SIGNPASS. >&2
+    exit /b 1
   )
-
-  set "xSIGNOPTS=sign /tr http://timestamp.digicert.com /td sha256 /fd sha256 %xSIGNKEYOPTS% %xSIGNPASSOPTS%"
+  if not defined SIGNTOOL for %%X in (signtool.exe) do set "SIGNTOOL=%%~$PATH:X"
+  if not defined SIGNTOOL exit /b 1
+  if defined SIGNKEY (
+    set "xSIGNOPTS=/f "%SIGNKEY%""
+  ) else (
+    if not defined SIGNCERT exit /b 1
+    powershell -NoProfile -NonInteractive -Command "if ($env:SIGNCERT -notmatch '\A[0-9a-fA-F]{40}\z') { exit 1 }"
+    if errorlevel 1 exit /b 1
+    set "xSIGNOPTS=/sha1 %SIGNCERT%"
+  )
 )
 
 REM starting building
@@ -146,7 +131,7 @@ if not defined ISCC (
   echo Error: Inno Setup ISCC.exe not found. Set ISCC to its full path.
   exit /b 1
 )
-"%ISCC%" /dI2Pd_TextVer="%tag%" /dI2Pd_Ver="%reltag%.0" /dI2Pd_Manual="%manual%" build\win_installer.iss >> build\build.log 2>&1
+"%ISCC%" /dI2Pd_TextVer="%tag%" /dI2Pd_Ver="%tag%.0" /dI2Pd_Manual="%manual%" build\win_installer.iss >> build\build.log 2>&1
 if errorlevel 1 (
   echo Error: Inno Setup compilation failed. See build\build.log. >&2
   exit /b 1
@@ -154,13 +139,12 @@ if errorlevel 1 (
 
 REM Sign binary
 if defined xSIGNOPTS (
-  "%xSIGNTOOL%" %xSIGNOPTS% build\setup_open-i2pd_v%tag%.exe
+  call :SIGNFILE "build\setup_open-i2pd_v%tag%.exe"
+  if errorlevel 1 exit /b 1
 )
 
-del README.txt i2pd.exe i2pd-tui.exe i2pd_x32.exe i2pd_x64.exe i2pd-tui_x32.exe i2pd-tui_x64.exe >> nul
-rmdir /S /Q tools_x32 >> nul 2>&1
-rmdir /S /Q tools_x64 >> nul 2>&1
-
+%xSH% "cd build && sha256sum setup_open-i2pd_v%tag%.exe i2pd_%tag%_win32_mingw.zip i2pd_%tag%_win64_mingw.zip > SHA256SUMS && sha256sum -c SHA256SUMS"
+if errorlevel 1 exit /b 1
 popd
 echo Build complete...
 pause
@@ -175,11 +159,16 @@ if errorlevel 1 exit /b 1
 
 REM Sign binary
 if defined xSIGNOPTS (
-  "%xSIGNTOOL%" %xSIGNOPTS% build-output\native\i2pd.exe
+  for %%F in (build-output\native\i2pd.exe build-output\native\i2pd-tui.exe build-output\native\tools\*.exe) do (
+    call :SIGNFILE "%%F"
+    if errorlevel 1 exit /b 1
+  )
+  if errorlevel 1 exit /b 1
 )
 
 REM Copy binary for installer and create distribution archive
-%xSH% "cp build-output/native/i2pd.exe i2pd.exe && cp build-output/native/i2pd-tui.exe i2pd-tui.exe && mkdir -p tools_x%bitness% && cp build-output/native/tools/*.exe tools_x%bitness%/ && cp i2pd.exe i2pd_x%bitness%.exe && cp i2pd-tui.exe i2pd-tui_x%bitness%.exe && zip -r9 build-output/native/windows.zip i2pd.exe i2pd-tui.exe tools_x%bitness% %BASE_FILES% && zip -j9 build-output/native/windows.zip build-output/manual-build/windows-manual/openi2pd.chm && mv -f build-output/native/windows.zip build/i2pd_%tag%_win%bitness%_mingw.zip" >> build\build_win%bitness%_%tag%.log 2>&1
+set "stage=build-output/stage%bitness%"
+%xSH% "mkdir %stage% && mkdir %stage%/tools_x%bitness% && cp build-output/native/i2pd.exe build-output/native/i2pd-tui.exe build-output/manual-build/windows-manual/openi2pd.chm %stage%/ && cp build-output/native/tools/*.exe %stage%/tools_x%bitness%/ && cp -R --parents %BASE_FILES% %stage%/ && sh build/windows-runtime.sh %stage% && cd %stage% && zip -r9 ../windows%bitness%.zip . && mv ../windows%bitness%.zip ../../build/i2pd_%tag%_win%bitness%_mingw.zip" >> build\build_win%bitness%_%tag%.log 2>&1
 if errorlevel 1 (
   echo Error: Windows ZIP assembly failed. See build\build_win%bitness%_%tag%.log. >&2
   exit /b 1
@@ -187,4 +176,10 @@ if errorlevel 1 (
 
 REM Clean work directory
 %xSH% "cmake -E remove_directory build-output/native" >> build\build_win%bitness%_%tag%.log 2>&1
+exit /b %errorlevel%
+
+:SIGNFILE
+"%SIGNTOOL%" sign /tr https://timestamp.digicert.com /td sha256 /fd sha256 %xSIGNOPTS% "%~1"
+if errorlevel 1 exit /b 1
+"%SIGNTOOL%" verify /pa "%~1"
 exit /b %errorlevel%

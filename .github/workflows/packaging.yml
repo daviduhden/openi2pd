@@ -61,6 +61,7 @@ jobs:
       - name: Check maintenance shell scripts
         run: |
           shellcheck \
+            build/windows-runtime.sh \
             contrib/docker/entrypoint.sh \
             contrib/static/package.sh \
             contrib/upstream/sync.sh \

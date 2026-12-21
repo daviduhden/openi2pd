@@ -102,6 +102,12 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+For PID lock review, check descriptor ownership, link count and inode
+before modifying a prior file. Include a crash followed by restart in
+the isolated Linux recovery lane. For Windows, verify signed executables
+before archiving and preserve unrelated files on uninstall.
+
 For hash-named cache discovery, use `HashedStorage::MatchesPath`.
 Windows may enumerate `pB` for `pb` because both names address one
 directory. Allow that single ASCII shard-letter difference only for

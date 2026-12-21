@@ -106,6 +106,16 @@ Ask for exact paths and package names. Do not let them run `dpkg-buildpackage`,
 
 ## Known issues and decisions
 
+Review every Inno Setup userappdata entry in both directions. A
+non-overwriting installation still registers new files for deletion.
+Preserve operator edits through uninstall with uninsneveruninstall and
+check upgrade from an existing install with its prior uninstall log.
+
+Trace the transitive MSYS2 runtime closure for every executable directory
+with build/windows-runtime.sh. Copy notices with the binaries and repeat
+the loader check outside the checkout with only Windows on PATH. Inspect
+both MinGW architectures and the merged Inno Setup destination.
+
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 Compare the header triple with the leading Debian entry, RPM sources,
 OpenBSD GH_TAGNAME and Windows product resources. Exercise an upgrade
