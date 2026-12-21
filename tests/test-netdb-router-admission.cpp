@@ -106,7 +106,8 @@ void AppendParam (std::string & out, std::string_view key, std::string_view valu
 
 // A storage-only descriptor or a selectable SSU2 peer.
 std::vector<uint8_t> BuildRouterInfo (
-	const PrivateKeys & keys, uint64_t published, const char * caps, bool withAddress = false)
+	const PrivateKeys & keys, uint64_t published, const char * caps, bool withAddress = false,
+	std::string_view host = "8.8.8.8")
 {
 	std::vector<uint8_t> body;
 	AppendBe64 (body, published);
@@ -117,7 +118,7 @@ std::vector<uint8_t> BuildRouterInfo (
 		AppendBe64 (body, 0); // date
 		body.insert (body.end (), { 4, 'S', 'S', 'U', '2' });
 		std::string options;
-		AppendParam (options, "host", "8.8.8.8");
+		AppendParam (options, "host", host);
 		AppendParam (options, "i", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x22).data (), 32));
 		AppendParam (options, "port", "12345");
 		AppendParam (options, "s", ByteStreamToBase64 (std::vector<uint8_t> (32, 0x11).data (), 32));
@@ -399,6 +400,24 @@ void TestSelectionDoesNotLoadProfiles ()
 	assert (profileLoads.load () == 1);
 	assert (stored->HasProfile ());
 	SetRouterProfileLoadObserverForTesting (nullptr);
+	auto addPeer = [&] (std::string_view host)
+	{
+		auto pair = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		auto hash = pair.GetPublic ()->GetIdentHash ();
+		auto wire = BuildRouterInfo (pair, now, "O", true, host);
+		assert (database.AddRouterInfo (hash, wire.data (), wire.size ()));
+		auto peer = database.FindRouter (hash);
+		assert (peer);
+		NetDbLifecycleTestAccess::InsertFloodfill (database, peer);
+		return peer;
+	};
+	auto sibling = addPeer ("8.8.8.9");
+	std::unordered_set<IdentHash> tried { ident };
+	assert (database.GetClosestFloodfill (target, tried) == sibling);
+	auto independent = addPeer ("9.9.9.9");
+	assert (database.GetClosestFloodfill (target, tried) == independent);
+	tried.insert (independent->GetIdentHash ());
+	assert (database.GetClosestFloodfill (target, tried) == sibling);
 }
 }
 

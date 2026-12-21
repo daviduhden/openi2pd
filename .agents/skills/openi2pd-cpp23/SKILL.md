@@ -116,6 +116,10 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+Keep local floodfill replication and lookup selection separate from
+protocol neighbor replies. Snapshot earlier contacts before taking the
+DHT mutex. Preserve the nearest eligible fallback on sparse networks.
+
 Count SSU2 sessions before inserting into either index. A promoted
 session keeps its slot until the last owner releases it, including
 callbacks surviving server teardown. A capacity refusal must retire

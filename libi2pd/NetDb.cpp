@@ -2692,13 +2692,32 @@ namespace data
 	{
 		IdentHash destKey = CreateRoutingKey (destination, nextDay);
 		const auto policy = GetRouterUsePolicy ();
+		// Local lookup and replication exclusions are bounded here.
+		// Collect snapshots before the DHT lock to avoid nesting the
+		// router map lock. Never apply this to DSRM neighbor lists.
+		std::vector<std::shared_ptr<RouterInfo>> prior;
+		size_t inspected = 0;
+		for (const auto & id : excluded)
+		{
+			if (inspected++ == 32) break;
+			if (id == destination) continue;
+			auto peer = FindRouter (id);
+			if (peer && peer.get () != &i2p::context.GetRouterInfo ()) prior.push_back (std::move (peer));
+		}
 		std::lock_guard<std::mutex> l (m_FloodfillsMutex);
-		return m_Floodfills.FindClosest (destKey,
-			[&excluded, &policy] (const std::shared_ptr<RouterInfo> & r) -> bool
+		std::shared_ptr<RouterInfo> reserve;
+		auto selected = m_Floodfills.FindClosest (destKey,
+			[&] (const std::shared_ptr<RouterInfo> & r) -> bool
 			{
-				return r && policy.CanSelect (*r) && IsProfileReachable (*r) && !excluded.count (r->GetIdentHash ())
-					&& !IsOperatorBlockedRouter (r->GetIdentHash ()) && !IsRuntimeRouterBanned (r->GetIdentHash ());
+				if (!r || !policy.CanSelect (*r) || !IsProfileReachable (*r) || excluded.count (r->GetIdentHash ())
+					|| IsOperatorBlockedRouter (r->GetIdentHash ()) || IsRuntimeRouterBanned (r->GetIdentHash ()))
+					return false;
+				if (std::ranges::none_of (prior, [&] (const auto & peer) { return r->IsSameSubnet (*peer); }))
+					return true;
+				if (!reserve) reserve = r;
+				return false;
 			});
+		return selected ? selected : reserve;
 	}
 
 	std::vector<IdentHash> NetDb::GetClosestFloodfills (
