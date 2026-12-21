@@ -496,6 +496,8 @@ namespace transport
 
 	void SSU2Session::Established ()
 	{
+		m_PathMtu.Reset (m_MaxPayloadSize, m_RemoteEndpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, false);
+		m_MaxPayloadSize = m_PathMtu.Current ();
 		m_State = eSSU2SessionStateEstablished;
 		m_EphemeralKeys = nullptr;
 		m_NoiseState.reset (nullptr);
@@ -915,6 +917,7 @@ namespace transport
 		if (m_SentPackets.empty ()) return 0;
 		std::map<uint32_t, std::shared_ptr<SSU2SentPacket>> resentPackets;
 		bool congestion = false;
+		size_t smallest = SSU2_MAX_PACKET_SIZE, largest = 0;
 		for (auto it = m_SentPackets.begin (); it != m_SentPackets.end ();)
 		{
 			const size_t shift = std::min<size_t> (it->second->numResends, 6);
@@ -925,6 +928,12 @@ namespace transport
 				continue;
 			}
 			congestion = true;
+			if (!m_PathChallenge && !it->second->numResends && m_PathMtu.CurrentPath (it->first)
+				&& it->second->payloadSize <= m_PathMtu.Current ())
+			{
+				smallest = std::min (smallest, it->second->payloadSize);
+				largest = std::max (largest, it->second->payloadSize);
+			}
 			if (it->second->numResends >= SSU2_MAX_NUM_RESENDS)
 			{
 				LogPrint (eLogInfo, "SSU2: Dropping packet after ", it->second->numResends,
@@ -934,7 +943,7 @@ namespace transport
 			}
 			uint32_t packetNum = 0;
 			if (SendData (it->second->payload, it->second->payloadSize,
-					it->second->numResends > 1 ? SSU2_FLAG_IMMEDIATE_ACK_REQUESTED : 0, &packetNum))
+					it->second->numResends > 1 ? SSU2_FLAG_IMMEDIATE_ACK_REQUESTED : 0, &packetNum, it->second.get ()))
 			{
 				it->second->numResends++;
 				it->second->sendTime = ts;
@@ -950,8 +959,14 @@ namespace transport
 			m_WindowSize >>= 1; // /2
 			if (m_WindowSize < SSU2_MIN_WINDOW_SIZE) m_WindowSize = SSU2_MIN_WINDOW_SIZE;
 		}
+		if (largest)
+		{
+			m_PathMtu.Timeout (smallest, largest);
+			m_MaxPayloadSize = m_PathMtu.Current ();
+		}
+		const auto sent = resentPackets.size ();
 		m_SentPackets.merge (resentPackets);
-		return resentPackets.size ();
+		return sent;
 	}
 
 	void SSU2Session::ResendHandshakePacket ()
@@ -2653,9 +2668,15 @@ namespace transport
 		return false;
 	}
 
-	bool SSU2Session::SendData (const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum)
+	bool SSU2Session::SendData (
+		const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry)
 	{
-		if (!m_Address || len < 8 || len > m_MaxPayloadSize || len + 32 > SSU2_MAX_PACKET_SIZE)
+		// Previously assembled fragments retain their exact layout.
+		// A smaller probe budget only affects future packetization.
+		const auto limit = retry && retry->payload == buf && retry->payloadSize == len && m_PathMtu.Ceiling ()
+			? m_PathMtu.Ceiling ()
+			: m_MaxPayloadSize;
+		if (!m_Address || len < 8 || len > limit || len > SSU2_MAX_PACKET_SIZE - 32)
 		{
 			LogPrint (eLogWarning, "SSU2: Data message payload length ", (int)len, " is out of range");
 			return false;
@@ -3286,6 +3307,11 @@ namespace transport
 		int numPackets = 0;
 		while (it1 != m_SentPackets.end () && it1->first <= lastPacketNum)
 		{
+			if (!m_PathChallenge && !it1->second->numResends && m_PathMtu.CurrentPath (it1->first))
+			{
+				m_PathMtu.Ack (it1->first, it1->second->payloadSize);
+				m_MaxPayloadSize = m_PathMtu.Current ();
+			}
 			if (ts && !it1->second->numResends)
 			{
 				if (ts > it1->second->sendTime)
@@ -5479,8 +5505,12 @@ namespace transport
 		{
 			m_RemoteEndpoint = m_PathChallenge->endpoint;
 			transports.PeerMigrated (shared_from_this (), m_RemoteEndpoint.address ());
-			// Java resets the MTU to MIN_MTU on a successful migration.
-			AdjustMaxPayloadSize (SSU2_MIN_PACKET_SIZE);
+			// Start at the floor while retaining the new path
+			// ceiling. ACKs for the old path cannot raise it.
+			AdjustMaxPayloadSize ();
+			m_PathMtu.Reset (
+				m_MaxPayloadSize, m_RemoteEndpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, true);
+			m_MaxPayloadSize = m_PathMtu.Current ();
 			m_WindowSize = SSU2_MIN_WINDOW_SIZE;
 		}
 		else

@@ -770,6 +770,76 @@ namespace transport
 		void AddOutOfSequenceFragment (std::shared_ptr<Fragment> fragment);
 	};
 
+	/// Service-thread data-phase payload budget. The handshake
+	/// decides the version and path ceiling before sampling starts.
+	class SSU2PathMtu
+	{
+	public:
+		/// Reset all history at a validated path change. A negotiated
+		/// ceiling always wins, even below the usual hybrid floor.
+		void Reset (size_t ceiling, bool ipv6, uint8_t version, uint32_t firstPacket, bool migrated)
+		{
+			const auto overhead = (ipv6 ? IPV6_HEADER_SIZE : IPV4_HEADER_SIZE) + UDP_HEADER_SIZE + 32;
+			const size_t maximum = ipv6 ? SSU2_MAX_IPV6_MTU : SSU2_MAX_PACKET_SIZE;
+			m_Ceiling = std::min (ceiling, maximum - overhead);
+			m_Floor = SSU2_MIN_PACKET_SIZE - overhead;
+			if (version == 4) m_Floor = std::max (m_Floor, SSU2_MLKEM768_MIN_PAYLOAD_SIZE);
+			m_Floor = std::min (m_Floor, m_Ceiling);
+			m_Current = migrated ? m_Floor : m_Ceiling;
+			m_First = firstPacket;
+			m_Clean = m_Lost = 0;
+			m_Probe = 32;
+			m_SmallDelivered = false;
+		}
+
+		/// Sample only original deliveries from the current path.
+		void Ack (uint32_t number, size_t bytes)
+		{
+			if (!CurrentPath (number) || bytes > m_Current) return;
+			if (bytes + 64 < m_Current)
+			{
+				m_SmallDelivered = true;
+				return;
+			}
+			if (++m_Clean % 8 == 0) m_Lost = 0;
+			if (m_Clean < m_Probe) return;
+			m_Clean = 0;
+			if (m_Current == m_Ceiling) m_Probe = 32;
+			m_Current = std::min (m_Ceiling, m_Current + 64);
+		}
+
+		/// Count one loss signal per timeout sweep. Mixed-size
+		/// loss is congestion. Repeated large-only failure needs
+		/// stronger evidence without a smaller successful packet.
+		void Timeout (size_t smallest, size_t largest)
+		{
+			if (!m_Current || !largest) return;
+			m_Clean = 0;
+			if (smallest + 64 < m_Current)
+			{
+				m_Lost = 0;
+				m_SmallDelivered = false;
+				return;
+			}
+			if (++m_Lost < (m_SmallDelivered ? 3U : 5U)) return;
+			m_Current -= std::min<size_t> (64, m_Current - m_Floor);
+			m_Probe = std::min (256U, m_Probe * 2);
+			m_Lost = 0;
+			m_SmallDelivered = false;
+		}
+
+		/// Packet numbers do not wrap within an SSU2 session.
+		bool CurrentPath (uint32_t number) const { return m_Current && number >= m_First; }
+		size_t Current () const { return m_Current; }
+		size_t Ceiling () const { return m_Ceiling; }
+
+	private:
+		size_t m_Current = 0, m_Ceiling = 0, m_Floor = 0;
+		uint32_t m_First = 0;
+		unsigned m_Clean = 0, m_Lost = 0, m_Probe = 32;
+		bool m_SmallDelivered = false;
+	};
+
 	struct SSU2SentPacket
 	{
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
@@ -993,7 +1063,8 @@ namespace transport
 		// Returns false when the packet could not be built or sent. Packet
 		// number 0 is a valid data packet number, so it is never used as an
 		// error sentinel.
-		bool SendData (const uint8_t * buf, size_t len, uint8_t flags = 0, uint32_t * packetNum = nullptr);
+		bool SendData (const uint8_t * buf, size_t len, uint8_t flags = 0, uint32_t * packetNum = nullptr,
+			const SSU2SentPacket * retry = nullptr);
 		void SendQuickAck ();
 		void SendTermination ();
 		void SendPathResponse (const uint8_t * data, size_t len);
@@ -1090,6 +1161,7 @@ namespace transport
 		boost::asio::steady_timer m_ConnectTimer;
 		SSU2TerminationReason m_TerminationReason;
 		size_t m_MaxPayloadSize;
+		SSU2PathMtu m_PathMtu;
 		std::unique_ptr<SSU2PathChallengeState> m_PathChallenge;
 		std::unordered_map<uint32_t, uint32_t> m_ReceivedI2NPMsgIDs; // msgID -> timestamp in seconds
 		uint64_t m_LastResendTime, m_LastResendAttemptTime, m_NextRouterInfoResendTime; // in milliseconds

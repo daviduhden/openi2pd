@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- SSU2 data-phase MTU sampling uses original packets from the current
+  validated path only. Freeze sampling during a challenge. Reset the
+  packet-number boundary on migration, retain the previous controller
+  on failure and never re-split an outstanding fragment. A retry can
+  use the path ceiling only with its original payload and length.
+  Count retransmissions before merging their map back into the session.
+
 - Clock observations have different origins. NTP measures against
   system time, SSU2 measures against applied router time, and explicit
   deltas accumulate against the target. Seal initial steps before

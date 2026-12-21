@@ -269,6 +269,43 @@ void TestPQPublicationUsesPerFamilyMTU (const i2p::data::PrivateKeys & keys)
 	assert (pv4->IsPeerTesting () && pv6->IsPeerTesting ());
 }
 
+void TestPathMtu ()
+{
+	using namespace i2p::transport;
+	SSU2PathMtu path;
+	path.Reset (1440, false, 2, 1, false);
+	assert (path.Current () == 1440 && path.Ceiling () == 1440);
+	// A loss burst containing small packets points to congestion.
+	for (int i = 0; i < 10; ++i) path.Timeout (128, 1440);
+	assert (path.Current () == 1440);
+	path.Ack (1, 200);
+	for (int i = 0; i < 2; ++i) path.Timeout (1420, 1440);
+	assert (path.Current () == 1440);
+	path.Timeout (1440, 1440);
+	assert (path.Current () == 1376 && path.Ceiling () == 1440);
+	for (uint32_t n = 2; n < 65; ++n) path.Ack (n, 1376);
+	assert (path.Current () == 1376);
+	path.Ack (65, 1376);
+	assert (path.Current () == 1440);
+	for (int i = 0; i < 40; ++i) path.Timeout (path.Current (), path.Current ());
+	assert (path.Current () == 1220);
+
+	path.Reset (1440, true, 2, 100, true);
+	assert (path.Current () == 1200 && path.Ceiling () == 1408);
+	for (uint32_t n = 0; n < 100; ++n) path.Ack (n, 1200);
+	assert (path.Current () == 1200);
+	for (uint32_t n = 100; n < 132; ++n) path.Ack (n, 1200);
+	assert (path.Current () == 1264);
+	for (uint32_t n = 132; n < 300; ++n) path.Ack (n, path.Current ());
+	assert (path.Current () == 1408);
+	path.Reset (1300, false, 4, 300, true);
+	assert (path.Current () == SSU2_MLKEM768_MIN_PAYLOAD_SIZE);
+	for (uint32_t n = 300; n < 332; ++n) path.Ack (n, path.Current ());
+	assert (path.Current () == 1300);
+	path.Reset (1230, true, 4, 400, true);
+	assert (path.Current () == 1230 && path.Ceiling () == 1230);
+}
+
 void TestStatePayloadBlockMatrix ()
 {
 	using namespace i2p::transport;
@@ -463,6 +500,7 @@ int main ()
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();
 	TestPQPublicationUsesPerFamilyMTU (keys);
+	TestPathMtu ();
 	TestStatePayloadBlockMatrix ();
 	TestPayloadBlockValidator ();
 	TestOutOfSessionVersionAndRouterInfoFrag ();
