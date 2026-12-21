@@ -40,6 +40,8 @@ public class RouterStatusParserTest {
         assertEquals("", parse("hybrid=unknown").hybrid());
         assertEquals("CPCDDD+M-+.-", parse("hybrid=CPCDDD+M-+.-").hybrid());
         assertEquals(0, parse("progress.stalled=128").unresponsive());
+        assertEquals(2, parse("memory.pressure=2").memoryPressure());
+        assertEquals(0, parse("memory.pressure=4").memoryPressure());
     }
 
     @Test

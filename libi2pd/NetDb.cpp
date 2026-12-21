@@ -29,6 +29,7 @@
 #include "Crypto.h"
 #include "Log.h"
 #include "Timestamp.h"
+#include "MemoryPressure.h"
 #include "I2NPProtocol.h"
 #include "Tunnel.h"
 #include "Transports.h"
@@ -633,7 +634,7 @@ namespace data
 	{
 		i2p::util::SetThreadName ("NetDB");
 
-		uint64_t lastManage = 0, nextFloodfillCheck = 0;
+		uint64_t lastManage = 0, nextFloodfillCheck = 0, nextTrim = 0;
 		uint64_t lastProfilesCleanup = i2p::util::GetMonotonicMilliseconds (),
 				 lastObsoleteProfilesCleanup = lastProfilesCleanup, lastApplyingProfileUpdates = lastProfilesCleanup;
 		int16_t profilesCleanupVariance = 0, obsoleteProfilesCleanVariance = 0, applyingProfileUpdatesVariance = 0;
@@ -666,6 +667,16 @@ namespace data
 				}
 				if (!m_IsRunning.load (std::memory_order_relaxed)) break;
 				const auto seconds = i2p::util::GetMonotonicSeconds ();
+				if (seconds >= nextTrim && i2p::util::RouterMemoryPressure ().Current () >= i2p::util::MemoryPressure::Elevated)
+				{
+					// Only detach free cells, retaining all active owners.
+					m_RouterProfilesPool->CleanUpMt ();
+					m_RouterInfoBuffersPool.CleanUpMt ();
+					m_RouterInfoAddressesPool.CleanUpMt ();
+					m_RouterInfoAddressVectorsPool.CleanUpMt ();
+					m_IdentitiesPool.CleanUpMt ();
+					nextTrim = seconds + 10;
+				}
 				if (IsAutomaticFloodfill () && seconds >= nextFloodfillCheck)
 				{
 					nextFloodfillCheck = seconds + 60;
@@ -755,6 +766,11 @@ namespace data
 							= m_Rng () % i2p::data::PEER_PROFILE_APPLY_POSTPONED_TIMEOUT_VARIANCE;
 					}
 				}
+			}
+			catch (const std::bad_alloc &)
+			{
+				i2p::util::RouterMemoryPressure ().AllocationFailed ();
+				break;
 			}
 			catch (std::exception & ex)
 			{

@@ -126,6 +126,12 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Router memory samples run through the service control executor even
+  when no Activity is bound. Keep the process role, current service
+  owner and active run generation checks on the JNI hint and stop
+  result. An ActivityManager low-memory warning can request trimming,
+  but only an emergency in the native router requests shutdown.
+
 - Display only bounded decimal groups from the native operational
   snapshot. Discard unknown queue bits and never substitute raw
   diagnostics for an absent counter.

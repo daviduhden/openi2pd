@@ -17,6 +17,7 @@
 #include "Crypto.h"
 #include "Random.h"
 #include "Timestamp.h"
+#include "MemoryPressure.h"
 #include "RouterContext.h"
 #include "I2NPProtocol.h"
 #include "NetDb.hpp"
@@ -30,6 +31,15 @@
 #include "util.h"
 
 using namespace i2p::data;
+
+namespace i2p::util
+{
+	MemoryPressure & RouterMemoryPressure () noexcept
+	{
+		static MemoryPressure state;
+		return state;
+	}
+}
 
 namespace i2p
 {
@@ -551,6 +561,11 @@ namespace transport
 			try
 			{
 				m_Service->run ();
+			}
+			catch (const std::bad_alloc &)
+			{
+				i2p::util::RouterMemoryPressure ().AllocationFailed ();
+				break;
 			}
 			catch (std::exception & ex)
 			{

@@ -603,4 +603,7 @@ Defines native Android application resources.
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C compilación, P proveedor, D desactivado</string>
     <string name="hybrid_marks">A sin dirección, M MTU, + anunciado, . omitido, - no aplicable</string>
     <string name="progress_stalled">Servicios sin respuesta</string>
+    <string name="memory_elevated">Presión de memoria elevada</string>
+    <string name="memory_critical">Presión de memoria crítica</string>
+    <string name="memory_emergency">Deteniendo el router por falta de memoria</string>
 </resources>

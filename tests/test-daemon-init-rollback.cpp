@@ -9,6 +9,8 @@
  *
  */
 
+#include <atomic>
+#include <thread>
 #include <cassert>
 #include <chrono>
 #include <functional>
@@ -18,12 +20,50 @@
 
 #include "daemon/DaemonInit.h"
 #include "daemon/ProgressMonitor.h"
+#include "MemoryPressure.h"
 
 using i2p::util::DaemonInitPhase;
 using i2p::util::DaemonInitTransaction;
 
+static void CheckMemoryPressure ()
+{
+	using Pressure = i2p::util::MemoryPressure;
+	static_assert (Pressure::Occupancy (74, 100) == Pressure::Normal);
+	static_assert (Pressure::Occupancy (75, 100) == Pressure::Elevated);
+	static_assert (Pressure::Occupancy (90, 100) == Pressure::Critical);
+	Pressure state;
+	state.Warn ();
+	state.Observe (Pressure::Normal, false);
+	assert (state.Current () == Pressure::Critical);
+	for (int i = 0; i < 4; ++i) state.Observe (Pressure::Normal, true);
+	state.Observe (Pressure::Normal, false);
+	assert (state.Current () == Pressure::Critical);
+	for (int i = 0; i < 5; ++i) state.Observe (Pressure::Normal, true);
+	assert (state.Current () == Pressure::Elevated);
+	for (int i = 0; i < 5; ++i) state.Observe (Pressure::Normal, true);
+	assert (state.Current () == Pressure::Normal);
+
+	std::atomic<unsigned> winners { 0 };
+	auto fail = [&]
+	{
+		try { throw std::bad_alloc (); }
+		catch (const std::bad_alloc &)
+		{
+			if (state.AllocationFailed ()) ++winners;
+		}
+	};
+	{
+		std::jthread a (fail), b (fail);
+		for (int i = 0; i < 32; ++i) state.Observe (Pressure::Normal, true);
+	}
+	assert (state.Current () == Pressure::Emergency && winners == 1);
+	state.Reset ();
+	assert (state.Current () == Pressure::Normal);
+}
+
 int main ()
 {
+	CheckMemoryPressure ();
 	using Probe = i2p::util::ProgressProbe;
 	Probe observed;
 	std::vector<std::function<void ()>> pending;

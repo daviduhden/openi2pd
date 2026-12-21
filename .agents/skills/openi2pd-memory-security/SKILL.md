@@ -107,6 +107,15 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- `RouterMemoryPressure()` in the core owns a run-scoped emergency
+  latch. Reset it before workers start. Only the monitor samples queue
+  occupancy and applies recovery hysteresis. Unknown samples never
+  count as recovery. Trim free pool cells from the owner thread and
+  reduce optional netDb exploration without clearing replay or lookup
+  state. The outer netDb, transport and tunnel loops signal allocation
+  failure without logging. This is not a process-wide allocator hook.
+  Keep concurrent failures in `test-daemon-init-rollback`.
+
 For multi-destination names, trace immutable primary swaps through
 subscription merges, jump links, delayed resolver replies and file
 retirement. A secondary identity still owns a reference. Load the

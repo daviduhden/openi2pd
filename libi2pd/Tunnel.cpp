@@ -23,6 +23,7 @@
 #include "RouterContext.h"
 #include "Log.h"
 #include "Timestamp.h"
+#include "MemoryPressure.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
 #include "NetDb.hpp"
@@ -965,15 +966,22 @@ namespace tunnel
 						ManageTunnelPools (ts);
 						lastPoolsTs = ts;
 					}
-					if (ts - lastMemoryPoolTs >= TUNNEL_MEMORY_POOL_MANAGE_INTERVAL
+					if ((i2p::util::RouterMemoryPressure ().Current () >= i2p::util::MemoryPressure::Elevated
+							&& ts - lastMemoryPoolTs >= 10)
+						|| ts - lastMemoryPoolTs >= TUNNEL_MEMORY_POOL_MANAGE_INTERVAL
 						|| ts + TUNNEL_MEMORY_POOL_MANAGE_INTERVAL
-							< lastMemoryPoolTs) // manage memory pool every 2 minutes
+							< lastMemoryPoolTs)
 					{
 						m_I2NPTunnelEndpointMessagesMemoryPool.CleanUpMt ();
 						m_I2NPTunnelMessagesMemoryPool.CleanUpMt ();
 						lastMemoryPoolTs = ts;
 					}
 				}
+			}
+			catch (const std::bad_alloc &)
+			{
+				i2p::util::RouterMemoryPressure ().AllocationFailed ();
+				break;
 			}
 			catch (std::exception & ex)
 			{

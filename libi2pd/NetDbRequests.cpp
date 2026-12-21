@@ -20,6 +20,7 @@
 #include "ECIESX25519AEADRatchetSession.h"
 #include "RouterContext.h"
 #include "Timestamp.h"
+#include "MemoryPressure.h"
 #include "util.h"
 #include "NetDbRequests.h"
 #include "Random.h"
@@ -628,7 +629,9 @@ namespace data
 					numRouters = 800 / numRouters;
 					if (numRouters < 1) numRouters = 1;
 					if (numRouters > 9) numRouters = 9;
-					Explore (numRouters);
+					const auto pressure = i2p::util::RouterMemoryPressure ().Current ();
+					if (pressure < i2p::util::MemoryPressure::Critical)
+						Explore (pressure == i2p::util::MemoryPressure::Normal ? numRouters : 1);
 				}
 			}
 			else

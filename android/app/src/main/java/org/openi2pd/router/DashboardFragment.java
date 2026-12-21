@@ -220,6 +220,14 @@ public class DashboardFragment extends Fragment {
                 if ((snapshot.unresponsive() & (1 << i)) != 0) warning.append(' ').append(services[i]);
             detail = detail.isEmpty() ? warning.toString() : detail + "\n" + warning;
         }
+        if (UiFormat.hasLiveMetrics(snapshot) && snapshot.memoryPressure() > 0) {
+            String warning = getString(switch (snapshot.memoryPressure()) {
+                case 3 -> R.string.memory_emergency;
+                case 2 -> R.string.memory_critical;
+                default -> R.string.memory_elevated;
+            });
+            detail = detail.isEmpty() ? warning : detail + "\n" + warning;
+        }
         statusDetail.setVisibility(detail.isEmpty() ? View.GONE : View.VISIBLE);
         if (!detail.isEmpty())
             UiFormat.setTextIfChanged(statusDetail, detail);

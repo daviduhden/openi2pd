@@ -49,6 +49,7 @@
 #include "Log.h"
 #include "TuiProtocol.h"
 #include "OperationalMetrics.h"
+#include "MemoryPressure.h"
 #include "TuiServerCommon.h"
 #include "Torrents.h"
 #include "TorrentsControl.h"
@@ -970,6 +971,26 @@ extern "C" JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_processRole
 extern "C" JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestStopNative (JNIEnv *, jclass) noexcept
 {
 	i2p::android::RequestStartCancel ();
+}
+
+/// Publish a hint for the active router only. The service owner
+/// performs the normal shutdown sequence on an emergency.
+extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_memoryPressureNative (
+	JNIEnv *, jclass, jboolean low) noexcept
+{
+	if (!i2p::android::HasProcessRole (i2p::android::ProcessRole::Router)) return JNI_FALSE;
+	try
+	{
+		i2p::android::NativeCallGuard call;
+		if (!call.IsRunning ()) return JNI_FALSE;
+		auto & state = i2p::util::RouterMemoryPressure ();
+		if (low) state.Warn ();
+		return state.Current () == i2p::util::MemoryPressure::Emergency ? JNI_TRUE : JNI_FALSE;
+	}
+	catch (...)
+	{
+		return JNI_FALSE;
+	}
 }
 
 /*

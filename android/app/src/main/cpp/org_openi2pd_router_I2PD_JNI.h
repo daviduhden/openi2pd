@@ -38,6 +38,9 @@ extern "C"
 
 	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestStopNative (JNIEnv *, jclass) noexcept;
 
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_memoryPressureNative (
+		JNIEnv *, jclass, jboolean) noexcept;
+
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv *, jclass);
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startDaemon (JNIEnv *, jclass);

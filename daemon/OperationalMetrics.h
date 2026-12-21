@@ -22,6 +22,7 @@
 #include "Tunnel.h"
 #include "TunnelPool.h"
 #include "ProgressMonitor.h"
+#include "MemoryPressure.h"
 #include "HybridStatus.h"
 #include "Config.h"
 #include "RouterContext.h"
@@ -138,6 +139,7 @@ namespace i2p::util
 					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
 			}
 			sink ("queue.stalled", std::to_string (stalled));
+			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
 			const unsigned flags = progressFlags.load (std::memory_order_acquire);
 			sink ("progress.late", std::to_string (flags & 127U));

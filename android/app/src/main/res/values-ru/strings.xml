@@ -607,4 +607,7 @@ Defines native Android application resources.
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C сборка, P провайдер, D выключено</string>
     <string name="hybrid_marks">A нет адреса, M MTU, + объявлено, . пропущено, - неприменимо</string>
     <string name="progress_stalled">Нет ответа от служб</string>
+    <string name="memory_elevated">Высокая нагрузка на память</string>
+    <string name="memory_critical">Критическая нагрузка на память</string>
+    <string name="memory_emergency">Остановка из-за нехватки памяти</string>
 </resources>

@@ -178,6 +178,9 @@ public final class I2PD_JNI {
 
     private static native void requestStopNative();
 
+    /** Publish the platform low-memory hint and check the native stop signal. */
+    static native boolean memoryPressureNative(boolean low);
+
     public static native String getABICompiledWith();
 
     /**

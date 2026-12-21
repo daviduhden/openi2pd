@@ -120,7 +120,8 @@ final class RouterStatusParser {
                 services == null ? ServiceStates.NONE : services, graceRemainingMillis, errorText,
                 startResult, java.util.Arrays.asList(values.get("rates1"), values.get("rates2"),
                         values.get("rates3")), metrics, intValue(values.get("queue.stalled"), 0, false),
-                values.get("hybrid"), intValue(values.get("progress.stalled"), 0, false));
+                values.get("hybrid"), intValue(values.get("progress.stalled"), 0, false),
+                intValue(values.get("memory.pressure"), 0, false));
     }
 
     /*

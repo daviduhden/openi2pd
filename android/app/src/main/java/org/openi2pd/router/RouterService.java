@@ -18,6 +18,7 @@ package org.openi2pd.router;
 import static android.app.PendingIntent.FLAG_IMMUTABLE;
 import static android.app.PendingIntent.FLAG_UPDATE_CURRENT;
 
+import android.app.ActivityManager;
 import android.app.Application;
 import android.app.Notification;
 import android.app.NotificationChannel;
@@ -313,6 +314,42 @@ public class RouterService extends Service {
         });
     };
 
+    // Continue monitoring without a bound Activity. At most one sample
+    // is outstanding per run. A delayed result cannot stop a restart.
+    private volatile long memoryGeneration;
+    private volatile Runnable memoryTick;
+
+    private void sampleMemory(long generation) {
+        if (destroyed || !routerRunning || generation != memoryGeneration
+                || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) return;
+        enqueueControl(() -> {
+            if (generation != memoryGeneration || !routerRunning) return;
+            boolean low = false;
+            try {
+                ActivityManager manager = getSystemService(ActivityManager.class);
+                if (manager != null) {
+                    ActivityManager.MemoryInfo info = new ActivityManager.MemoryInfo();
+                    manager.getMemoryInfo(info);
+                    low = info.lowMemory;
+                }
+            } catch (RuntimeException ignored) {
+                // A missing platform hint must not hide a native failure.
+            }
+            boolean emergency = I2PD_JNI.memoryPressureNative(low);
+            mainHandler.post(() -> {
+                if (destroyed || generation != memoryGeneration || !routerRunning
+                        || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) return;
+                if (emergency) {
+                    stopRouter();
+                } else {
+                    Runnable tick = memoryTick;
+                    if (tick != null && generation == memoryGeneration)
+                        mainHandler.postDelayed(tick, 5_000L);
+                }
+            });
+        });
+    }
+
     private final DaemonWrapper.StateUpdateListener daemonStateListener =
             this::onDaemonStateChanged;
 
@@ -322,6 +359,12 @@ public class RouterService extends Service {
                 return;
             }
             routerRunning = newState.isStartedOkay();
+            long generation = ++memoryGeneration;
+            if (memoryTick != null) mainHandler.removeCallbacks(memoryTick);
+            if (routerRunning) {
+                memoryTick = () -> sampleMemory(generation);
+                mainHandler.post(memoryTick);
+            }
             if (newState == DaemonWrapper.State.stopped) {
                 mainHandler.removeCallbacks(gracefulStopExpired);
                 pendingDrainResumeMillis = -1L;
@@ -726,6 +769,7 @@ public class RouterService extends Service {
         if (cancelImport != null)
             cancelImport.run();
         safWorker.shutdownNow();
+        if (memoryTick != null) mainHandler.removeCallbacks(memoryTick);
         mainHandler.removeCallbacks(pollTick);
         mainHandler.removeCallbacks(gracefulStopExpired);
         pendingDrainResumeMillis = -1L;

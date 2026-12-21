@@ -46,7 +46,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         long outRate15, long totalReceived, long totalSent, long totalTransit,
         List<AddressInfo> addresses, ServiceStates services, long graceRemainingMillis,
         String errorText, String startResult, List<String> ratePages, List<String> metrics, int stalled,
-        String hybrid, int unresponsive) {
+        String hybrid, int unresponsive, int memoryPressure) {
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,
         String routerStatus, int routerStatusCode, String routerError, long uptimeSeconds,
@@ -59,7 +59,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 peers, routers, inboundTunnels, outboundTunnels, transitTunnels, reseeding, ntcp2, ssu2,
                 inRate, outRate, inRate15, outRate15, totalReceived, totalSent, totalTransit, addresses,
                 services, graceRemainingMillis, errorText, startResult, Collections.emptyList(),
-                Collections.emptyList(), 0, "", 0);
+                Collections.emptyList(), 0, "", 0, 0);
     }
 
     /** Return a fixed page with negative markers for absent samples. */
@@ -89,6 +89,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 : Collections.unmodifiableList(new ArrayList<>(metrics));
         if (stalled < 0 || stalled > 15) stalled = 0;
         if (unresponsive < 0 || unresponsive > 127) unresponsive = 0;
+        if (memoryPressure < 0 || memoryPressure > 3) memoryPressure = 0;
         if (hybrid == null || !hybrid.matches("[CPDAM+.-]{12}")) hybrid = "";
         ratePages = ratePages == null || ratePages.size() != 3 ? Collections.emptyList()
                 : Collections.unmodifiableList(new ArrayList<>(ratePages));

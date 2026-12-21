@@ -44,6 +44,7 @@
 #include "Daemon.h"
 #include "DaemonInit.h"
 #include "ProgressMonitor.h"
+#include "MemoryPressure.h"
 #include <boost/asio/post.hpp>
 
 #include "Config.h"
@@ -1412,6 +1413,7 @@ namespace util
 
 	bool Daemon_Singleton::start ()
 	{
+		RouterMemoryPressure ().Reset ();
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepLog)
 		{
@@ -1587,6 +1589,11 @@ namespace util
 			auto last = Clock::now ();
 			while (!stop.stop_requested ())
 			{
+				if (RouterMemoryPressure ().Current () == MemoryPressure::Emergency)
+				{
+					Daemon.RequestImmediateShutdown ();
+					break;
+				}
 				const auto now = Clock::now ();
 				unsigned flags = 0;
 				for (size_t i = 0; i < probes.size (); ++i)
@@ -1600,10 +1607,18 @@ namespace util
 				const auto & tunnels = i2p::tunnel::tunnels;
 				const std::array current { i2p::data::netdb.GetQueueHealth (), tunnels.GetQueueHealth (),
 					tunnels.GetBuildQueueHealth (), i2p::log::Logger ().GetQueueHealth () };
+				auto pressure = MemoryPressure::Normal;
+				bool complete = true;
 				for (size_t i = 0; i < current.size (); ++i)
 				{
 					const auto bit = 1U << (i + 3);
-					if (!current[i]) { flags |= bit << 16; continue; }
+					if (!current[i])
+					{
+						flags |= bit << 16;
+						complete = false;
+						continue;
+					}
+					pressure = std::max (pressure, MemoryPressure::Occupancy (current[i]->depth, current[i]->limit));
 					if (!previous[i] || current[i]->polls != previous[i]->polls
 						|| current[i]->completed != previous[i]->completed || now - last > std::chrono::seconds (6))
 						changed[i] = now;
@@ -1614,6 +1629,7 @@ namespace util
 					else if (age >= std::chrono::seconds (15)) flags |= bit;
 				}
 				last = now;
+				RouterMemoryPressure ().Observe (pressure, complete);
 				progressFlags.store (flags, std::memory_order_release);
 				for (int tick = 0; tick < 10 && !stop.stop_requested (); ++tick)
 					std::this_thread::sleep_for (std::chrono::milliseconds (200));
