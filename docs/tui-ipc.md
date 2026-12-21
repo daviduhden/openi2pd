@@ -941,3 +941,19 @@ count and Android history loss count indicate records overwritten
 since the last local clear, before filtering. The daemon keeps 32
 records in memory. A new start generation resets the local clear
 cursor. The generation is process-local.
+
+## Torrent session recovery and rate edits
+
+Use L in the torrent view. Enter download and upload KiB/s and upload
+slots, for example `256 64 4`, for temporary changes. Prefix with
+`save ` to persist. Enter `start pause` for paused recovery or
+`start 10` for a ten-minute delay. Zero minutes respects saved
+intent immediately. Individual start and stop actions override holds.
+Android offers the same choices in the limits dialog.
+
+The local verbs are `TORRENT-STARTUP tunnel revision pause|minutes`
+and `TORRENT-LIMITS-SAVE tunnel revision down up slots`. Each uses
+its own revision from TORRENT-SESSION. Check the subsequent snapshot
+after the queued reply. Both views mark pending writes with […],
+errors with [!], configured values with [cfg] and constrained limits
+with [cap]. The daemon retains the previous limits after write failure.

@@ -504,7 +504,13 @@ Defines native Android application resources.
     <string name="torrent_limits_down">Download (KiB/s)</string>
     <string name="torrent_limits_up">Upload (KiB/s)</string>
     <string name="torrent_limits_slots">Upload slots (1–200)</string>
-    <string name="torrent_limits_help">Upload slots in use: %1$d/%2$d. Zero means unlimited speed. Changes last until restart.</string>
+    <string name="torrent_limits_saved">Saved limits</string>
+    <string name="torrent_limits_runtime">Runtime limits</string>
+    <string name="torrent_startup">Startup (min)</string>
+    <string name="torrent_save_limits">Save limits for future starts</string>
+    <string name="torrent_startup_delay">Delay in minutes (0–1440)</string>
+    <string name="torrent_startup_paused">Restore paused</string>
+    <string name="torrent_limits_help">Upload slots in use %1$d/%2$d. Zero means unlimited speed.</string>
     <string name="torrent_limits_invalid">Enter rates from 0 to 1048576 KiB/s and 1 to 200 upload slots.</string>
     <string name="torrent_not_verified_all">Torrent data not fully verified</string>
     <string name="torrent_verification_unknown">Torrent verification status unknown</string>

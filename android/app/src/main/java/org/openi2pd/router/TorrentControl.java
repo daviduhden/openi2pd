@@ -218,6 +218,20 @@ final class TorrentControl {
 
     /** A validated session snapshot, including the current grant count. */
     record SessionLimits(int down, int up, int slots, int active) {
+        static String startup(int tunnel, long revision, String value) {
+            if (tunnel < 0 || revision <= 0)
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            return "TORRENT-STARTUP " + tunnel + " " + revision + " "
+                    + ("pause".equals(value) ? "pause" : Integer.toString(number(value, 0, 1440)));
+        }
+
+        static String save(int tunnel, long revision, String down, String up, String slots) {
+            if (revision <= 0 || tunnel < 0)
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            return "TORRENT-LIMITS-SAVE " + tunnel + " " + revision + " "
+                    + number(down, 0, 1048576) + " " + number(up, 0, 1048576) + " " + number(slots, 1, 200);
+        }
+
         static SessionLimits read(Map<String, String> fields) {
             int slots = number(fields.get("session.uploadSlots"), 1, 200);
             return new SessionLimits(number(fields.get("session.downloadKiB"), 0, 1048576),

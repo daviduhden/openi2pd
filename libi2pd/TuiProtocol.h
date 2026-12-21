@@ -262,6 +262,7 @@ namespace tui
 		TorrentAddFile,
 		TorrentSession,
 		TorrentLimits,
+		TorrentStartup,
 		TorrentInbox,
 		TorrentCatalog,
 		TorrentIdle,
@@ -1310,9 +1311,29 @@ namespace tui
 			request.pageRevision = *revision;
 			request.argument = action;
 		}
-		else if (command == "TORRENT-LIMITS")
+		else if (command == "TORRENT-STARTUP")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto action = detail::NextToken (rest);
+			const auto minutes = detail::ParseUnsigned (action);
+			if (!tunnel || !revision || !*revision || (action != "pause" && (!minutes || *minutes > 1440)))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid startup policy" });
+			request.type = RequestType::TorrentStartup;
+			request.tunnelIndex = *tunnel;
+			request.pageRevision = *revision;
+			request.argument = action;
+		}
+		else if (command == "TORRENT-LIMITS" || command == "TORRENT-LIMITS-SAVE")
 		{
 			const auto index = detail::ParseIndex (detail::NextToken (rest));
+			if (command == "TORRENT-LIMITS-SAVE")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!revision || !*revision)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid limits revision" });
+				request.pageRevision = *revision;
+			}
 			const auto download = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto upload = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto slots = detail::ParseUnsigned (detail::NextToken (rest));

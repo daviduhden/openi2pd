@@ -494,7 +494,13 @@ Defines native Android application resources.
     <string name="torrent_limits_down">Приём (КиБ/с)</string>
     <string name="torrent_limits_up">Отдача (КиБ/с)</string>
     <string name="torrent_limits_slots">Слоты отдачи (1–200)</string>
-    <string name="torrent_limits_help">Занятые слоты отдачи: %1$d/%2$d. Ноль снимает ограничение скорости. Изменения действуют до перезапуска.</string>
+    <string name="torrent_limits_saved">Сохранённые лимиты</string>
+    <string name="torrent_limits_runtime">Текущие лимиты</string>
+    <string name="torrent_startup">Запуск (мин)</string>
+    <string name="torrent_save_limits">Сохранить лимиты для последующих запусков</string>
+    <string name="torrent_startup_delay">Задержка в минутах (0–1440)</string>
+    <string name="torrent_startup_paused">Восстановить на паузе</string>
+    <string name="torrent_limits_help">Занятые слоты отдачи %1$d/%2$d. Ноль снимает ограничение скорости.</string>
     <string name="torrent_limits_invalid">Укажите скорости от 0 до 1048576 КиБ/с и число слотов отдачи от 1 до 200.</string>
     <string name="torrent_not_verified_all">Не все данные торрента проверены</string>
     <string name="torrent_verification_unknown">Статус проверки торрента неизвестен</string>

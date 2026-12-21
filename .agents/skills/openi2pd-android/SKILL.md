@@ -942,3 +942,7 @@ For deferred restarts, track the request across worker admission,
 native launch and the terminal DaemonWrapper state. Publish the
 readiness waiter before sampling that state. Check duplicate intents
 and cancellation before admitting the next owner.
+
+Keep the torrent startup and limits dialog revisions separate. Bind a
+nested startup dialog to a fresh owner while retaining the approved
+session snapshot. Check the persisted/error flags after queued writes.

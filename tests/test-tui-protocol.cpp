@@ -68,6 +68,14 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-FETCH-CONFIRM 0 9 extra"));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-FETCH 0 9 file:///test"));
 	auto idle = ParseRequest ("I2PDTUI/1 TORRENT-IDLE 2 841 on");
+	auto startup = ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 pause");
+	auto savedRates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 841 0 8 20");
+	assert (savedRates && savedRates->pageRevision == 841 && savedRates->uploadKiB == 8);
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 0 0 8 20"));
+	assert (startup && startup->type == RequestType::TorrentStartup && startup->argument == "pause");
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 1440"));
+	for (const auto invalid : { "2 0 pause", "2 841 1441", "2 841 pause 5", "2 841 -1" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-STARTUP ") + invalid));
 	assert (idle && idle->type == RequestType::TorrentIdle && idle->pageRevision == 841 && idle->argument == "on");
 	for (const auto invalid : { "0 0 on", "-1 2 off", "0 2 off extra", "0 1 disabled" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-IDLE ") + invalid));

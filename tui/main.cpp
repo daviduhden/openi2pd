@@ -369,6 +369,8 @@ struct TorrentSessionInfo
 	std::vector<std::string> catalog;
 	bool catalogError = false;
 	uint64_t idleRevision = 0;
+	uint64_t startupRevision = 0, limitsRevision = 0;
+	std::string startup, persistence;
 	uint64_t fetchJob = 0, fetchBytes = 0, fetchPayload = 0;
 	std::string fetchHost, fetchPhase, fetchHash;
 	bool idleEnabled = false, idleAvailable = false;
@@ -1874,6 +1876,7 @@ private:
 	TorrentPageCursor m_ListPage, m_DetailPage;
 	uint64_t m_PendingFileRevision = 0;
 	std::string m_PendingPolicy, m_FetchPreview;
+	uint64_t m_PromptStartup = 0, m_PromptLimits = 0;
 	size_t m_CatalogIndex = 0, m_InboxIndex = 0;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
 	// but emits at most 16 per response, so the comments tab pages
@@ -2791,6 +2794,21 @@ void App::ParseTorrentSession (const std::string & payload)
 	for (size_t i = 0; i < entries; ++i)
 		m_TorrentSession.catalog.push_back (SanitizeText (MapValue (fields, "catalog." + std::to_string (i))));
 	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
+	m_TorrentSession.startupRevision = ToU64 (MapValue (fields, "session.startupRevision"));
+	m_TorrentSession.limitsRevision = ToU64 (MapValue (fields, "session.limitsRevision"));
+	m_TorrentSession.startup = MapValue (fields, "session.startup") + " / "
+		+ MapValue (fields, "session.startupRemaining") + " s";
+	m_TorrentSession.persistence = MapValue (fields, "session.limitsPersisted") == "1"
+		? i2p::i18n::tr ("Saved limits") : i2p::i18n::tr ("Runtime limits");
+	if (MapValue (fields, "session.limitsClamped") == "1") m_TorrentSession.persistence += " [cap]";
+	if (MapValue (fields, "session.limitsConfigured") == "1") m_TorrentSession.persistence += " [cfg]";
+	for (const auto prefix : { std::string_view ("startup"), std::string_view ("limits") })
+	{
+		auto & display = prefix == "startup" ? m_TorrentSession.startup : m_TorrentSession.persistence;
+		const auto base = "session." + std::string (prefix);
+		if (MapValue (fields, base + "Pending") == "1") display += " […]";
+		else if (MapValue (fields, base + "Error") == "1") display += " [!]";
+	}
 	m_TorrentSession.idleEnabled = MapValue (fields, "session.idleEnabled") == "1";
 	m_TorrentSession.idleAvailable = MapValue (fields, "session.idleAvailable") == "1";
 	const auto demand = MapValue (fields, "session.demand");
@@ -4384,7 +4402,13 @@ void App::CommitPrompt ()
 			SetStatus ("Session changed, limits unchanged", true);
 			return;
 		}
-		const auto command = "TORRENT-LIMITS " + std::to_string (tunnel) + " " + Trim (input);
+		const auto value = Trim (input);
+		const auto id = std::to_string (tunnel) + " ";
+		const auto command = value.starts_with ("start ")
+			? "TORRENT-STARTUP " + id + std::to_string (m_PromptStartup) + " " + value.substr (6)
+			: value.starts_with ("save ")
+				? "TORRENT-LIMITS-SAVE " + id + std::to_string (m_PromptLimits) + " " + value.substr (5)
+				: "TORRENT-LIMITS " + id + value;
 		if (!i2p::tui::ParseRequest ("I2PDTUI/1 " + command))
 		{
 			SetStatus ("Enter two rates (0-1048576 KiB/s) and upload slots (1-200)", true);
@@ -6319,6 +6343,8 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 			add ("Down / up (KiB/s, 0 unlimited)",
 				std::to_string (m_TorrentSession.downloadKiB) + " / " + std::to_string (m_TorrentSession.uploadKiB));
 			add ("B Idle policy", m_TorrentSession.demand);
+			add (i2p::i18n::tr ("Startup (min)"), m_TorrentSession.startup);
+			add ("L", m_TorrentSession.persistence);
 			add ("Upload slots in use",
 				std::to_string (m_TorrentSession.activeUploadSlots) + " / " + std::to_string (m_TorrentSession.uploadSlots));
 		}
@@ -6845,7 +6871,9 @@ void App::HandleKey (int key)
 				return;
 			}
 			m_PendingTorrentTunnel = m_TorrentTunnel;
-			BeginPrompt (PromptKind::TorrentLimits, "Down up (KiB/s, 0 unlimited) slots: ",
+			m_PromptStartup = m_TorrentSession.startupRevision;
+			m_PromptLimits = m_TorrentSession.limitsRevision;
+			BeginPrompt (PromptKind::TorrentLimits, "[save] down up slots | start 0-1440/pause: ",
 				std::to_string (m_TorrentSession.downloadKiB) + " " + std::to_string (m_TorrentSession.uploadKiB)
 					+ " " + std::to_string (m_TorrentSession.uploadSlots));
 			return;

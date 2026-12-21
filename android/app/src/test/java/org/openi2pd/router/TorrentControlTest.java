@@ -213,6 +213,8 @@ public class TorrentControlTest {
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",
                 "session.uploadSlots", "200", "session.activeUploadSlots", "2"));
         assertEquals(2, snapshot.active());
+        assertEquals("TORRENT-STARTUP 1 77 pause", TorrentControl.SessionLimits.startup(1, 77, "pause"));
+        assertEquals("TORRENT-LIMITS-SAVE 1 42 3 4 5", TorrentControl.SessionLimits.save(1, 42, "3", "4", "5"));
         assertEquals("TORRENT-LIMITS 1 0 1048576 200",
                 TorrentControl.SessionLimits.command(1, "0", "1048576", "200"));
         for (String bad : new String[] {"", "-1", "2 4", "1048577", "٣", "12345678"})

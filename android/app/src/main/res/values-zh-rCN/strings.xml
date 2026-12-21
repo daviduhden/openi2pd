@@ -493,7 +493,13 @@ Defines native Android application resources.
     <string name="torrent_limits_down">下载（KiB/s）</string>
     <string name="torrent_limits_up">上传（KiB/s）</string>
     <string name="torrent_limits_slots">上传槽数（1–200）</string>
-    <string name="torrent_limits_help">正在使用的上传槽：%1$d/%2$d。零表示不限速。更改在重启前有效。</string>
+    <string name="torrent_limits_saved">已保存限制</string>
+    <string name="torrent_limits_runtime">当前限制</string>
+    <string name="torrent_startup">启动（分钟）</string>
+    <string name="torrent_save_limits">保存限制供下次启动使用</string>
+    <string name="torrent_startup_delay">延迟分钟数（0–1440）</string>
+    <string name="torrent_startup_paused">恢复时暂停</string>
+    <string name="torrent_limits_help">已用上传槽 %1$d/%2$d。零表示不限速。</string>
     <string name="torrent_limits_invalid">请输入 0 到 1048576 KiB/s 的速率和 1 到 200 个上传槽。</string>
     <string name="torrent_not_verified_all">种子数据尚未全部验证</string>
     <string name="torrent_verification_unknown">种子验证状态未知</string>

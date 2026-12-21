@@ -234,7 +234,7 @@ public final class TorrentsFragment extends Fragment {
             if (owner.ready())
                 request("TORRENT-SESSION " + tunnel, fields -> {
                     if (owner.ready())
-                        showLimits(owner, TorrentControl.SessionLimits.read(fields));
+                        showLimits(owner, TorrentControl.SessionLimits.read(fields), fields);
                 });
         });
         setBulkEnabled(false);
@@ -1586,7 +1586,7 @@ public final class TorrentsFragment extends Fragment {
         return input;
     }
 
-    private void showLimits(OwnedDialogBuilder owner, TorrentControl.SessionLimits limits) {
+    private void showLimits(OwnedDialogBuilder owner, TorrentControl.SessionLimits limits, Map<String, String> fields) {
         var scroll = new android.widget.ScrollView(requireContext());
         var form = new LinearLayout(requireContext());
         form.setOrientation(LinearLayout.VERTICAL);
@@ -1596,9 +1596,20 @@ public final class TorrentsFragment extends Fragment {
         var down = limitField(form, R.string.torrent_limits_down, limits.down());
         var up = limitField(form, R.string.torrent_limits_up, limits.up());
         var slots = limitField(form, R.string.torrent_limits_slots, limits.slots());
+        var save = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        save.setText(R.string.torrent_save_limits);
+        form.addView(save);
+        long revision = Long.parseLong(fields.getOrDefault("session.limitsRevision", "0"));
+        String state = getString("1".equals(fields.get("session.limitsPersisted"))
+                ? R.string.torrent_limits_saved : R.string.torrent_limits_runtime);
+        if ("1".equals(fields.get("session.limitsClamped"))) state += " [cap]";
+        if ("1".equals(fields.get("session.limitsConfigured"))) state += " [cfg]";
+        if ("1".equals(fields.get("session.limitsPending"))) state += " […]";
+        else if ("1".equals(fields.get("session.limitsError"))) state += " [!]";
         var dialog = owner.setTitle(R.string.torrent_limits)
                              .setMessage(getString(R.string.torrent_limits_help,
-                                     limits.active(), limits.slots()))
+                                     limits.active(), limits.slots()) + "\n" + state)
+                             .setNeutralButton(R.string.torrent_startup, (ignored, which) -> showStartup(fields))
                              .setView(scroll)
                              .setNegativeButton(R.string.action_cancel, null)
                              .setPositiveButton(android.R.string.ok, null)
@@ -1609,7 +1620,11 @@ public final class TorrentsFragment extends Fragment {
                             if (!owner.ready())
                                 return;
                             try {
-                                String command = TorrentControl.SessionLimits.command(tunnel,
+                                String command = save.isChecked()
+                                        ? TorrentControl.SessionLimits.save(tunnel, revision,
+                                                String.valueOf(down.getText()), String.valueOf(up.getText()),
+                                                String.valueOf(slots.getText()))
+                                        : TorrentControl.SessionLimits.command(tunnel,
                                         String.valueOf(down.getText()), String.valueOf(up.getText()),
                                         String.valueOf(slots.getText()));
                                 dialog.dismiss();
@@ -1618,6 +1633,44 @@ public final class TorrentsFragment extends Fragment {
                                 slots.setError(errorText(error));
                             }
                         }));
+        showDialog(owner, dialog);
+    }
+
+    private void showStartup(Map<String, String> fields) {
+        var owner = dialogBuilder();
+        if (!owner.ready()) return;
+        long revision = Long.parseLong(fields.getOrDefault("session.startupRevision", "0"));
+        var form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        int inset = getResources().getDimensionPixelSize(R.dimen.margin_medium);
+        form.setPadding(inset, inset, inset, 0);
+        String value = fields.getOrDefault("session.startup", "0");
+        var delay = limitField(form, R.string.torrent_startup_delay,
+                "pause".equals(value) ? 0 : Integer.parseInt(value));
+        var paused = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        paused.setText(R.string.torrent_startup_paused);
+        paused.setChecked("pause".equals(value));
+        delay.setEnabled(!paused.isChecked());
+        paused.setOnCheckedChangeListener((button, checked) -> delay.setEnabled(!checked));
+        form.addView(paused);
+        String status = fields.getOrDefault("session.startupRemaining", "0") + " s";
+        if ("1".equals(fields.get("session.startupPending"))) status += " […]";
+        else if ("1".equals(fields.get("session.startupError"))) status += " [!]";
+        var dialog = owner.setTitle(R.string.torrent_startup).setMessage(status).setView(form)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(android.R.string.ok, null).create();
+        dialog.setOnShowListener(ignored -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
+                .setOnClickListener(view -> {
+                    if (!owner.ready()) return;
+                    try {
+                        String command = TorrentControl.SessionLimits.startup(tunnel, revision,
+                                paused.isChecked() ? "pause" : String.valueOf(delay.getText()));
+                        dialog.dismiss();
+                        request(command, result -> refresh());
+                    } catch (IllegalArgumentException error) {
+                        delay.setError(errorText(error));
+                    }
+                }));
         showDialog(owner, dialog);
     }
 

@@ -1174,6 +1174,19 @@ namespace tui
 			AppendField (payload, "session.downloadKiB", snapshot->session.downloadKiB);
 			AppendField (payload, "session.uploadKiB", snapshot->session.uploadKiB);
 			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
+			const auto & session = snapshot->session;
+			AppendField (payload, "session.limitsRevision", session.limitsRevision);
+			AppendField (payload, "session.limitsPending", session.limitsPending);
+			AppendField (payload, "session.limitsError", session.limitsError);
+			AppendField (payload, "session.limitsPersisted", session.limitsPersisted);
+			AppendField (payload, "session.limitsConfigured", session.limitsConfigured);
+			AppendField (payload, "session.limitsClamped", session.limitsClamped);
+			AppendField (payload, "session.startupRevision", session.startupRevision);
+			AppendField (payload, "session.startup", session.startup.pause
+				? std::string ("pause") : std::to_string (session.startup.minutes));
+			AppendField (payload, "session.startupRemaining", session.startupRemainingSeconds);
+			AppendField (payload, "session.startupPending", session.startupPending);
+			AppendField (payload, "session.startupError", session.startupError);
 			AppendField (payload, "session.activeUploadSlots", snapshot->session.activeUploadSlots);
 			AppendField (payload, "inbox.revision", snapshot->session.inboxRevision);
 			AppendField (payload, "inbox.enabled", snapshot->session.inboxEnabled);
@@ -1923,9 +1936,20 @@ namespace tui
 				command.policyRevision = request->pageRevision;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}
+			case RequestType::TorrentStartup:
+			{
+				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetStartup };
+				command.policyRevision = request->pageRevision;
+				command.startup.pause = request->argument == "pause";
+				if (!command.startup.pause)
+					command.startup.minutes = static_cast<uint16_t> (*detail::ParseUnsigned (request->argument));
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentLimits:
 			{
 				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetLimits };
+				command.persistLimits = request->pageRevision != 0;
+				command.policyRevision = request->pageRevision;
 				command.downloadKiB = request->downloadKiB;
 				command.uploadKiB = request->uploadKiB;
 				command.uploadSlots = request->uploadSlots;
