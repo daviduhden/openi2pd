@@ -43,6 +43,17 @@
 
 using namespace i2p::torrents;
 
+namespace i2p::stream
+{
+struct StreamReceiveTestAccess
+{
+	static void SetIdentity (Stream & stream, std::shared_ptr<const i2p::data::IdentityEx> identity)
+	{
+		stream.m_RemoteIdentity = std::move (identity);
+	}
+};
+}
+
 namespace i2p::torrents
 {
 struct TorrentRecoveryTestAccess
@@ -56,6 +67,80 @@ struct TorrentRecoveryTestAccess
 
 struct TorrentInboundAcceptTestAccess
 {
+	static void CheckBackoff ()
+	{
+		TorrentsTunnel::ProtocolBackoff history;
+		i2p::data::IdentHash peer { }, other { };
+		other.Fill (99);
+		history.Record (peer, 0);
+		history.Record (peer, 1);
+		assert (!history.Reject (peer, 1));
+		history.Record (peer, 2);
+		assert (history.Reject (peer, 31));
+		assert (!history.Reject (peer, 32));
+		history.Record (peer, 32);
+		assert (history.Reject (peer, 91));
+		assert (!history.Reject (peer, 92));
+		assert (!history.Reject (other, 33));
+		for (size_t i = 1; i < history.faults.size (); ++i)
+		{
+			i2p::data::IdentHash next { };
+			next ()[0] = static_cast<uint8_t> (i);
+			history.Record (next, 100);
+		}
+		for (unsigned i = 0; i < 3; ++i) history.Record (other, 101);
+		assert (!history.Reject (other, 101));
+		history.Record (peer, 899);
+		assert (history.Reject (peer, 899));
+		assert (!history.Reject (peer, 900));
+		for (unsigned i = 0; i < 3; ++i) history.Record (other, 900);
+		assert (history.Reject (other, 900));
+		history.Expire (1800);
+		for (const auto & fault : history.faults) assert (!fault.strikes && fault.peer.IsZero ());
+	}
+
+	static void CheckFaults (const std::shared_ptr<TorrentsTunnel> & tunnel, auto makeStream, auto accept)
+	{
+		auto & history = tunnel->m_ProtocolBackoff;
+		const auto strikes = [&]
+		{
+			unsigned total = 0;
+			for (const auto & fault : history.faults) total += fault.strikes;
+			return total;
+		};
+		auto timeout = std::make_shared<PeerConnection> (tunnel, makeStream ());
+		timeout->HandleStreamReceive (boost::asio::error::timed_out, 0);
+		auto outgoing = std::make_shared<PeerConnection> (tunnel, makeStream (), std::shared_ptr<Torrent> { });
+		std::memset (outgoing->m_ReceiveBuffer, 0, HANDSHAKE_MSG_LENGTH);
+		outgoing->m_ReceiveBufferOffset = HANDSHAKE_MSG_LENGTH;
+		outgoing->HandleReceived ();
+		assert (!outgoing->GetStream ());
+		assert (!strikes ());
+		for (unsigned i = 0; i < 3; ++i)
+		{
+			auto peer = std::make_shared<PeerConnection> (tunnel, makeStream ());
+			std::memset (peer->m_ReceiveBuffer, 0, HANDSHAKE_MSG_LENGTH);
+			if (i == 2)
+			{
+				peer->m_IsEstablished = true;
+				peer->m_ReceiveBuffer[3] = 1;
+				peer->m_ReceiveBuffer[4] = eMessageTypeRequest;
+				peer->m_ReceiveBufferOffset = 5;
+			}
+			else
+			{
+				peer->m_ReceiveBufferOffset = HANDSHAKE_MSG_LENGTH - 1;
+				peer->HandleReceived ();
+				assert (strikes () == i);
+				++peer->m_ReceiveBufferOffset;
+			}
+			peer->HandleReceived ();
+			assert (!peer->GetStream () && strikes () == i + 1);
+		}
+		accept (makeStream ());
+		assert (history.rejected == 1 && !Handlers (*tunnel));
+	}
+
 	static auto Begin (TorrentsTunnel & tunnel)
 	{
 		// Exercise accept generations without starting disk workers.
@@ -1026,6 +1111,13 @@ void TestInboundAcceptAuthority ()
 	// Restart uses a distinct authority even though m_Stopping is false.
 	auto current = TorrentInboundAcceptTestAccess::Begin (*tunnel);
 	assertRejected (copied);
+	TorrentInboundAcceptTestAccess::CheckBackoff ();
+	TorrentInboundAcceptTestAccess::CheckFaults (tunnel, [&]
+	{
+		auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
+		i2p::stream::StreamReceiveTestAccess::SetIdentity (*stream, keys.GetPublic ());
+		return stream;
+	}, current);
 	auto live = std::make_shared<i2p::stream::Stream> (service, streaming);
 	current (live);
 	assert (TorrentInboundAcceptTestAccess::Handlers (*tunnel) == 1);

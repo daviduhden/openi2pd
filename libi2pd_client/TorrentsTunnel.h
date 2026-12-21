@@ -530,6 +530,25 @@ namespace torrents
 		std::string GetDisplayFilePath (const std::filesystem::path & path) const;
 
 		void Accept ();
+
+		// Service-only, per-run admission. Saturation ignores
+		// untracked senders without evicting active penalties.
+		struct ProtocolBackoff
+		{
+			static constexpr uint64_t Window = 900;
+			struct Fault
+			{
+				i2p::data::IdentHash peer;
+				uint64_t first = 0, last = 0;
+				unsigned strikes = 0;
+			};
+			std::array<Fault, 256> faults { };
+			uint64_t rejected = 0;
+			void Expire (uint64_t now);
+			void Record (const i2p::data::IdentHash & peer, uint64_t now);
+			bool Reject (const i2p::data::IdentHash & peer, uint64_t now);
+		};
+		ProtocolBackoff m_ProtocolBackoff;
 		// Each registration owns a distinct generation. Registration runs
 		// in the destination service domain after startup. Revocation shares
 		// the mutex held across handler publication and initial receive.

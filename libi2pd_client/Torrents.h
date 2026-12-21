@@ -2086,6 +2086,8 @@ namespace torrents
 		void HandleReceived ();
 		size_t HandleNextMsg (size_t offset);
 
+		friend struct TorrentInboundAcceptTestAccess;
+		void RejectMalformedPeer ();
 		size_t HandleHandshakeMsg ();
 		void SendHandshakeMsg ();
 

@@ -5288,6 +5288,18 @@ namespace torrents
 		}
 	}
 
+	void PeerConnection::RejectMalformedPeer ()
+	{
+		// Attribute only a complete invalid protocol header or
+		// fixed-width BEP 3/6 message. Transport errors, local
+		// buffer limits and mixed-piece failures never count.
+		if (m_Origin == ePeerConnectionOriginIncoming)
+			if (auto tunnel = GetTorrentsTunnel (); tunnel && !tunnel->m_Stopping)
+				if (auto peer = GetRemoteIdentHash ())
+					tunnel->m_ProtocolBackoff.Record (*peer, i2p::util::GetMonotonicSeconds ());
+		Terminate ();
+	}
+
 	size_t PeerConnection::HandleNextMsg (size_t offset)
 	{
 		if (offset >= m_ReceiveBufferOffset)
@@ -5326,6 +5338,31 @@ namespace torrents
 		offset += 4;
 		if (msgLen >= 1)
 		{
+			if (m_Origin == ePeerConnectionOriginIncoming)
+			{
+				uint32_t expected = 0;
+				switch (m_ReceiveBuffer[offset])
+				{
+				case eMessageTypeChoke:
+				case eMessageTypeUnchoke:
+				case eMessageTypeInterested:
+				case eMessageTypeNotInterested:
+				case eMessageTypeHaveAll:
+				case eMessageTypeHaveNone: expected = 1; break;
+				case eMessageTypeHave:
+				case eMessageTypeSuggestPiece:
+				case eMessageTypeAllowedFast: expected = 5; break;
+				case eMessageTypeRequest:
+				case eMessageTypeCancel:
+				case eMessageTypeRejectRequest: expected = 13; break;
+				default: break;
+				}
+				if (expected && expected != msgLen)
+				{
+					RejectMalformedPeer ();
+					return 0;
+				}
+			}
 			LogPrint (eLogDebug, "Torrents: Received msg type ", (int)m_ReceiveBuffer[offset], " len ", msgLen);
 			switch (m_ReceiveBuffer[offset])
 			{
@@ -5376,7 +5413,7 @@ namespace torrents
 			|| std::string_view ((const char *)(m_ReceiveBuffer + 1), 19) != "BitTorrent protocol")
 		{
 			LogPrint (eLogError, "Torrents: Unexpected handshake protocol string");
-			Terminate ();
+			RejectMalformedPeer ();
 			return 0;
 		}
 		if (GetTorrentsTunnel ())

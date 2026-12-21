@@ -311,6 +311,7 @@ namespace torrents
 		int paused;
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
+		uint64_t protocolRejected = 0, protocolWindowSeconds = 0;
 		uint64_t limitsRevision = 0;
 		/// Pending writes leave the active policy and origin intact.
 		bool limitsPending = false, limitsError = false, limitsPersisted = false, limitsClamped = false;

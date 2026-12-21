@@ -130,6 +130,14 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- ProtocolBackoff keys only the Streaming remote identity in
+  the incoming session. Charge complete invalid handshakes or
+  malformed fixed-width BEP 3/6 messages. Exclude unknown
+  extensions, incomplete reads, unknown torrents, local caps
+  and mixed-piece failures. Pin the fixed first-strike expiry
+  under saturation, refusal without extension, and handler
+  admission before allocation in test-torrents-security.
+
 - Trace command spellings through the parser when updating
   docs/torrent/ipc.md. Both file selection forms share TorrentFileSet,
   and temporary and durable limits share TorrentLimits. Check the

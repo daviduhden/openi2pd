@@ -307,6 +307,7 @@ namespace torrents
 			// (already released) destination, so only the owned worker and
 			// handlers can be torn down.
 			m_Stopping.store (true, std::memory_order_release);
+			m_ProtocolBackoff = { };
 			m_RawDatagramReceiver.Reset ();
 			// The destination (and its service) is already gone, so the DHT
 			// timers cannot be cancelled safely. Stop the worker processes that
@@ -404,6 +405,7 @@ namespace torrents
 		++m_TransferGeneration;
 		m_TransferTimer.cancel ();
 		m_ActiveUploadSlots = 0;
+		m_ProtocolBackoff = { };
 		PublishTrackerEdit (true);
 		CancelAllTrackerRequests ();
 		for (auto it : GetTorrents ())
@@ -2021,6 +2023,8 @@ namespace torrents
 		snapshot.session.downloadKiB = m_TransferLimits.downloadKiB;
 		snapshot.session.uploadKiB = m_TransferLimits.uploadKiB;
 		snapshot.session.uploadSlots = m_TransferLimits.uploadSlots;
+		snapshot.session.protocolRejected = m_ProtocolBackoff.rejected;
+		snapshot.session.protocolWindowSeconds = ProtocolBackoff::Window;
 		snapshot.session.activeUploadSlots = m_ActiveUploadSlots;
 		snapshot.session.inboxRevision = m_InboxRevision;
 		snapshot.session.inboxEnabled = m_InboxEnabled;
@@ -3803,6 +3807,43 @@ namespace torrents
 		}
 	}
 
+	void TorrentsTunnel::ProtocolBackoff::Expire (uint64_t now)
+	{
+		for (auto & fault : faults)
+			if (fault.strikes && now - fault.first >= Window) fault = { };
+	}
+
+	void TorrentsTunnel::ProtocolBackoff::Record (const i2p::data::IdentHash & peer, uint64_t now)
+	{
+		Expire (now);
+		Fault * freeSlot = nullptr;
+		for (auto & fault : faults)
+		{
+			if (!fault.strikes) freeSlot = &fault;
+			else if (fault.peer == peer)
+			{
+				fault.strikes = std::min (6u, fault.strikes + 1);
+				fault.last = now;
+				return;
+			}
+		}
+		if (freeSlot) *freeSlot = Fault { peer, now, now, 1 };
+	}
+
+	bool TorrentsTunnel::ProtocolBackoff::Reject (const i2p::data::IdentHash & peer, uint64_t now)
+	{
+		// Refusals never extend a block. Three distinct
+		// malformed connections trigger 30 s, then up to 240 s.
+		for (const auto & fault : faults)
+			if (fault.strikes >= 3 && fault.peer == peer && now - fault.first < Window
+				&& now - fault.last < (30u << (fault.strikes - 3)))
+			{
+				++rejected;
+				return true;
+			}
+		return false;
+	}
+
 	i2p::stream::StreamingDestination::Acceptor TorrentsTunnel::CreateInboundAcceptor ()
 	{
 		std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
@@ -3831,6 +3872,13 @@ namespace torrents
 			// admission serialized until the handler and its receive exist.
 			std::unique_lock<std::mutex> admission (generation->mutex);
 			if (!generation->active || self->m_Stopping)
+			{
+				admission.unlock ();
+				stream->Close ();
+				return;
+			}
+			if (auto remote = stream->GetRemoteIdentity ();
+				remote && self->m_ProtocolBackoff.Reject (remote->GetIdentHash (), i2p::util::GetMonotonicSeconds ()))
 			{
 				admission.unlock ();
 				stream->Close ();
@@ -4797,6 +4845,7 @@ namespace torrents
 			}
 		}
 		PublishTrackerEdit ();
+		m_ProtocolBackoff.Expire (i2p::util::GetMonotonicSeconds ());
 		PumpRecovery (i2p::util::GetMonotonicSeconds ());
 		PollInbox ();
 		if (m_CatalogWrite)
