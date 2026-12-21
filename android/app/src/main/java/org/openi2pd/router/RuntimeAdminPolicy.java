@@ -55,11 +55,11 @@ final class RuntimeAdminPolicy {
 
     /** ID and revision bind confirmation to a single saved profile. */
     record Managed(String id, int revision, String name, String kind, String local,
-            String remote, String destination, boolean dedicated, boolean start) {
+            String remote, String destination, boolean dedicated, boolean start, String policy) {
         String encode() {
-            return "v1|" + id + "|" + revision + "|" + name + "|" + kind + "|" + local
+            return (policy.isEmpty() ? "v1|" : "v2|") + id + "|" + revision + "|" + name + "|" + kind + "|" + local
                     + "|" + remote + "|" + destination + (dedicated ? "|1" : "|0")
-                    + (start ? "|1" : "|0");
+                    + (start ? "|1" : "|0") + (policy.isEmpty() ? "" : "|" + policy);
         }
     }
 
@@ -67,23 +67,56 @@ final class RuntimeAdminPolicy {
     static Managed managed(String raw, boolean allowNew) {
         if (raw == null || raw.length() > 256) return null;
         String[] f = raw.split("\\|", -1);
-        if (f.length != 10 || !f[2].matches("[0-9]{1,10}")
+        boolean v2 = f.length == 17 && "v2".equals(f[0]);
+        if (!(v2 || (f.length == 10 && "v1".equals(f[0]))) || !f[2].matches("[0-9]{1,10}")
                 || !f[3].matches("[A-Za-z0-9_-]{1,64}")
-                || !f[5].matches("[1-9][0-9]{0,4}") || !f[6].matches("[1-9][0-9]{0,4}")
+                || !f[5].matches("[1-9][0-9]{0,4}") || !f[6].matches("0|[1-9][0-9]{0,4}")
                 || Integer.parseInt(f[5]) < 1024 || Integer.parseInt(f[5]) > 65535
                 || Integer.parseInt(f[6]) > 65535) return null;
         long revision = Long.parseLong(f[2]);
         if (revision > Integer.MAX_VALUE || (revision == 0
                 ? !allowNew || !f[1].equals("new") : !f[1].matches("[a-f0-9]{32}"))) return null;
+        boolean proxy = switch (f[4]) {
+            case "socks", "socksirc", "connectclient", "httpproxy" -> true;
+            default -> false;
+        };
+        if (proxy != "0".equals(f[6])) return null;
         boolean route = switch (f[4]) {
+            case "irc", "httpbidirserver", "streamrserver" -> v2 && f[7].equals("-") && f[8].equals("1");
+            case "streamrclient" -> v2 && f[8].equals("0") && f[7].matches("[a-z0-9][a-z0-9.-]*\\.i2p")
+                    && !f[7].contains("..");
             case "server", "http" -> f[7].equals("-") && f[8].equals("1");
             case "client", "ircclient" -> f[7].matches("[a-z0-9][a-z0-9.-]*\\.i2p")
                     && !f[7].contains("..");
-            default -> false;
+            default -> v2 && proxy && f[7].equals("-");
         };
         if (!route) return null;
+        if (v2) {
+            boolean second = "streamrserver".equals(f[4]) || "httpbidirserver".equals(f[4]);
+            int sessions = switch (f[4]) {
+                case "streamrserver" -> 10;
+                case "streamrclient" -> 1;
+                default -> 1024;
+            };
+            int[] high = {sessions, 7, 8, 16, 16, 65535};
+            for (int i = 0; i < high.length; i++) {
+                String value = f[10 + i];
+                if (i == 5 && !second) {
+                    if (!value.equals("0")) return null;
+                } else if (!value.matches("[1-9][0-9]{0,4}") || Integer.parseInt(value) > high[i]
+                        || (i == 5 && (Integer.parseInt(value) < 1024 || value.equals(f[5])))) return null;
+            }
+            boolean tlsAllowed = switch (f[16]) {
+                case "off" -> true;
+                case "listener" -> f[4].equals("client") || f[4].equals("ircclient");
+                case "system" -> f[4].matches("server|http|irc|httpbidirserver");
+                default -> false;
+            };
+            if (!tlsAllowed) return null;
+        }
         var item = new Managed(f[1], (int) revision, f[3], f[4], f[5], f[6], f[7],
-                f[8].equals("1"), f[9].equals("1"));
+                f[8].equals("1"), f[9].equals("1"),
+                v2 ? String.join("|", java.util.Arrays.copyOfRange(f, 10, 17)) : "");
         return item.encode().equals(raw) ? item : null;
     }
 

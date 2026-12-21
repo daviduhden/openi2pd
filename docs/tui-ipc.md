@@ -311,7 +311,9 @@ has `offset`, `total`, auxiliary services and `tunnel.service` rows.
 The seven fields are name, kind, running flag, local endpoint, public
 server address label, generation ticket and control flag, separated
 by pipes. A star marks a read-only service. For I2PSnark press Enter
-to open transfer controls. UDP control requires a dedicated destination.
+to open transfer controls. Shared UDP control requires the entire
+group of up to 16 servers on distinct nonzero ports. A partial set
+is stale. Execution reports each result without group rollback.
 A ticket is 32 lowercase hexadecimal characters and changes on replacement
 or admitted action. A stale selection requires a new review. The previous
 name-based commands remain available to legacy clients for TCP and Streamr.

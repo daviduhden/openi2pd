@@ -76,7 +76,7 @@ namespace client
 		if (it != m_Peers.end ()) it->expires = expires;
 		else
 		{
-			if (m_Peers.size () >= 10) return false;
+			if (m_Peers.size () >= m_Limit) return false;
 			m_Peers.push_back ({ peer, port, expires });
 		}
 		return true;
@@ -102,7 +102,8 @@ namespace client
 		explicit Run (StreamrTunnel & owner)
 			: socket (owner.GetService ()), timer (owner.GetService ()), endpoint (owner.m_Endpoint),
 			  sourcePort (owner.m_SourcePort), servicePort (owner.m_ServicePort), remote (owner.m_Remote),
-			  datagrams (owner.GetLocalDestination ()->CreateDatagramDestination (false, i2p::datagram::eDatagramV1))
+			  datagrams (owner.GetLocalDestination ()->CreateDatagramDestination (false, i2p::datagram::eDatagramV1)),
+			  subscriptions (owner.SessionLimit ())
 		{
 		}
 

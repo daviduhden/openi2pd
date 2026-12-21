@@ -1737,12 +1737,10 @@ namespace client
 			if (stream) stream->AbortWithReset ();
 			return;
 		}
-		AddHandler (conn);
-		if (!IsRunning ())
+		if (!AdmitSession (conn) || !IsRunning ())
 		{
-			// Stop() ran between the admission check and the publication: the
-			// handler was registered after the stop snapshot, so this path owns
-			// closing it instead of leaving an unowned connection behind.
+			// A full listener or a concurrent stop leaves this
+			// path responsible for terminating the connection.
 			// Terminate() is reached through the public base declaration, the
 			// virtual dispatch still runs the connection teardown.
 			I2PServiceHandler * handler = conn.get ();
@@ -1796,6 +1794,7 @@ namespace client
 			GetLocalDestination ());
 		try
 		{
+			m_Proxy->SetSessionLimit (SessionLimit ());
 			m_Proxy->Start ();
 			I2PServerTunnel::Start ();
 			if (!HasInstalledAcceptor ()) throw std::runtime_error ("Paired server unavailable");

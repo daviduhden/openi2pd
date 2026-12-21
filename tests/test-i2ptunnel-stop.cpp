@@ -159,6 +159,20 @@ int main ()
 	assert (defaultDestination);
 	assert (!defaultDestination->IsAcceptorSet ());
 
+	{
+		auto limited = std::make_shared<I2PServerTunnel> ("limited", "127.0.0.1", 8080, fixture.destination);
+		limited->SetSessionLimit (1);
+		auto active = std::make_shared<CountingHandler> (limited);
+		auto incoming = std::make_shared<CountingHandler> (limited);
+		assert (!limited->AdmitSession (active));
+		limited->Start ();
+		assert (limited->AdmitSession (active) && !limited->AdmitSession (incoming));
+		assert (limited->ReplaceHandler (active, incoming));
+		assert (!limited->AdmitSession (active) && limited->GetNumHandlers () == 1);
+		limited->Stop ();
+		assert (!limited->AdmitSession (active) && limited->GetNumHandlers () == 0);
+	}
+
 	// Binding the local proxy must precede public acceptance.
 	{
 		using TCP = boost::asio::ip::tcp;

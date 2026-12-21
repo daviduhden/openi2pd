@@ -691,6 +691,8 @@ static void TestAdminCommands ()
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE MySite_1"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE ../site"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE site extra"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|socks|12000|0|-|0|1|64|3|3|5|5|0|off"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|client|12000|80|example.i2p|0|1"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|chat|client|12000|80|example.i2p|0|1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|../chat|client|12000|80|example.i2p|0|1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|chat|client|12000|80|example.i2p|0|1|x"));

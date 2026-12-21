@@ -635,6 +635,37 @@ int main ()
 		using i2p::client::ManagedTunnel;
 		constexpr auto draft = "v1|new|0|chat|client|12000|80|example.i2p|1|0";
 		assert (ManagedTunnel::Parse (draft));
+		const auto v2 = [] (std::string_view kind, std::string_view route)
+		{
+			return "v2|new|0|test|" + std::string (kind) + "|12000|" + std::string (route);
+		};
+		auto require = [&] (std::string_view kind, std::string_view route)
+		{
+			const auto text = v2 (kind, route);
+			auto parsed = ManagedTunnel::Parse (text);
+			assert (parsed && parsed->extended && parsed->Encode () == text);
+			return *parsed;
+		};
+		for (auto kind : { "socks", "socksirc", "httpproxy", "connectclient" })
+		{
+			auto proxy = require (kind, "0|-|0|0|1024|7|8|16|16|0|off");
+			assert (proxy.Listener () == 12000 && proxy.sessions == 1024);
+			assert (!ManagedTunnel::Parse (v2 (kind, "1|-|0|0|1|3|3|5|5|0|off")));
+			assert (!ManagedTunnel::Parse (v2 (kind, "0|-|0|0|1|3|3|5|5|0|listener")));
+		}
+		for (auto kind : { "client", "ircclient" })
+			assert (require (kind, "80|example.i2p|0|0|1|1|1|1|1|0|listener").Listener () == 12000);
+		for (auto kind : { "server", "http", "irc" })
+			assert (!require (kind, "80|-|1|1|10|3|3|5|5|0|system").Listener ());
+		assert (require ("httpbidirserver", "80|-|1|1|10|3|3|5|5|12001|system").Listener () == 12001);
+		assert (require ("streamrserver", "9|-|1|1|10|3|3|5|5|12001|off").auxiliary == 12001);
+		assert (require ("streamrclient", "9|radio.i2p|0|1|1|3|3|5|5|0|off").sessions == 1);
+		assert (!ManagedTunnel::Parse (v2 ("httpbidirserver", "80|-|1|1|10|3|3|5|5|12000|system")));
+		assert (!ManagedTunnel::Parse (v2 ("streamrserver", "9|-|1|1|11|3|3|5|5|12001|off")));
+		assert (!ManagedTunnel::Parse (v2 ("streamrclient", "9|radio.i2p|1|1|1|3|3|5|5|0|off")));
+		for (auto policy : { "0|3|3|5|5|0|off", "1025|3|3|5|5|0|off", "1|0|3|5|5|0|off",
+			"1|8|3|5|5|0|off", "1|3|9|5|5|0|off", "1|3|3|5|17|0|off", "1|3|3|5|5|0|../ca.pem" })
+			assert (!ManagedTunnel::Parse (v2 ("server", std::string ("80|-|1|1|") + policy)));
 		assert (!ManagedTunnel::Parse ("v1|new|0|../chat|client|12000|80|example.i2p|1|0"));
 		assert (!ManagedTunnel::Parse ("v1|new|0|chat|client|12000|80|127.0.0.1|1|0"));
 		assert (!ManagedTunnel::Parse ("v1|new|0|chat|client|12000|80|example.i2p|1|0\n"));
@@ -655,6 +686,9 @@ int main ()
 		auto profile = ManagedTunnel::Parse (records.front ());
 		assert (profile && profile->revision == 1 && ManagedTunnel::ValidId (profile->id));
 		profile->port = 13000;
+		profile->extended = true;
+		profile->sessions = 4;
+		profile->pool.inboundQuantity = 2;
 		assert (client.SaveManagedProfile (profile->Encode ()));
 		assert (!client.SaveManagedProfile (profile->Encode ()));
 		i2p::client::ClientContext restored;
@@ -664,6 +698,12 @@ int main ()
 		const auto leaf = "managed-" + profile->id;
 		assert (!restored.RetireManagedProfile (profile->Encode ()));
 		const auto reviewed = restored.ManagedProfiles ().front ();
+		auto downgrade = ManagedTunnel::Parse (reviewed);
+		assert (downgrade && downgrade->extended && downgrade->sessions == 4 && downgrade->pool.inboundQuantity == 2);
+		downgrade->extended = false;
+		assert (!restored.SaveManagedProfile (downgrade->Encode ()));
+		assert (!restored.SaveManagedProfile ("v2|new|0|local|socks|13000|0|-|0|0|2|3|3|5|5|0|off"));
+		assert (!restored.SaveManagedProfile ("v2|new|0|radio|streamrclient|14000|9|radio.i2p|0|1|1|3|3|5|5|0|off"));
 		// Interrupt the storage call on either side of the
 		// atomic replacement. Reopen the real directory in
 		// a fresh context, independent of the old inventory.

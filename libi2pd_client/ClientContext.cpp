@@ -1684,7 +1684,7 @@ namespace client
 
 		bool AllowedBackend (const ManagedTunnel & profile)
 		{
-			if (std::holds_alternative<ManagedTunnel::Client> (profile.route)) return true;
+			if (profile.Listener () && profile.kind != I2P_TUNNELS_SECTION_TYPE_BIDIR) return true;
 			// A browser or local control client cannot publish an
 			// arbitrary loopback service through the router.
 			return ReadPrivateLeaf ("managed-server-ports", 1024, [&] (std::string_view ports)
@@ -1793,14 +1793,24 @@ namespace client
 				if (prior == m_Managed.end () || prior->second.id != profile->id ||
 					prior->second.revision != profile->revision || prior->second.kind != profile->kind ||
 					prior->second.dedicated != profile->dedicated ||
+					(prior->second.extended && !profile->extended) ||
 					profile->revision == std::numeric_limits<int32_t>::max () ||
 					!MatchesManagedFile (prior->second)) return false;
 			}
-			if (std::holds_alternative<ManagedTunnel::Client> (profile->route))
-				for (const auto & [name, other] : m_Managed)
-					if (name != profile->name && other.port == profile->port &&
-						std::holds_alternative<ManagedTunnel::Client> (other.route)) return false;
+			for (const auto & [name, other] : m_Managed)
+			{
+				if (name == profile->name) continue;
+				// Do not publish a managed proxy through another
+				// managed listener, even if its port was authorized.
+				const auto listener = profile->Listener ();
+				const auto sibling = other.Listener ();
+				if ((listener && (listener == sibling || listener == other.port))
+					|| (sibling && sibling == profile->port)) return false;
+				if (profile->kind == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER &&
+					other.kind == profile->kind && other.port == profile->port) return false;
+			}
 			++profile->revision;
+			if (!ManagedTunnel::Parse (profile->Encode ())) return false;
 			auto next = m_Managed;
 			next.insert_or_assign (profile->name, *profile);
 			// A failed second commit leaves an unreferenced private
@@ -1862,11 +1872,11 @@ namespace client
 			if (owner != m_ManagedOwners.end ())
 			{
 				m_ServiceTickets.erase (name);
-				auto drain = [&] (auto & registry)
+				auto drain = [&] (auto & registry, std::mutex & mutex)
 				{
 					std::shared_ptr<I2PService> retired;
 					{
-						std::lock_guard lock (m_ProxyMutex);
+						std::lock_guard lock (mutex);
 						for (auto it = registry.begin (); it != registry.end (); ++it)
 							if (name == it->second->GetName ())
 							{
@@ -1877,8 +1887,9 @@ namespace client
 					}
 					if (retired) retired->Stop ();
 				};
-				drain (m_ClientTunnels);
-				drain (m_ServerTunnels);
+				drain (m_ClientTunnels, m_ProxyMutex);
+				drain (m_ServerTunnels, m_ProxyMutex);
+				drain (m_StreamrTunnels, m_ForwardsMutex);
 				m_ManagedOwners.erase (owner);
 				m_ActiveSections.erase (name);
 				m_Offline->entries.erase (name);
@@ -1909,10 +1920,30 @@ namespace client
 				fields.put ("destination", client->destination);
 				fields.put ("destinationport", profile.remote);
 			}
-			else
+			else if (std::holds_alternative<ManagedTunnel::Server> (profile.route))
 			{
 				fields.put ("host", "127.0.0.1");
 				fields.put ("inport", profile.remote);
+			}
+			if (profile.extended)
+			{
+				// I2CP dotted names are literal keys. The session
+				// count also participates in the preview digest.
+				using Path = boost::property_tree::ptree::path_type;
+				fields.put ("managedsessions", profile.sessions);
+				fields.put (Path (I2CP_PARAM_INBOUND_TUNNEL_LENGTH, '/'), profile.pool.inboundHops);
+				fields.put (Path (I2CP_PARAM_OUTBOUND_TUNNEL_LENGTH, '/'), profile.pool.outboundHops);
+				fields.put (Path (I2CP_PARAM_INBOUND_TUNNELS_QUANTITY, '/'), profile.pool.inboundQuantity);
+				fields.put (Path (I2CP_PARAM_OUTBOUND_TUNNELS_QUANTITY, '/'), profile.pool.outboundQuantity);
+				if (profile.tls == "listener") fields.put ("listentls", "true");
+				if (profile.tls == "system") fields.put ("ssl", "true");
+				if (profile.kind == I2P_TUNNELS_SECTION_TYPE_BIDIR)
+				{
+					fields.put ("proxyport", profile.auxiliary);
+					fields.put ("shareidentity", "true");
+				}
+				if (profile.kind == I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER)
+					fields.put ("sourceport", profile.auxiliary);
 			}
 			sections.push_back ({ name, fields });
 		}
@@ -2233,6 +2264,19 @@ namespace client
 				if (m_Reloading && type == I2P_TUNNELS_SECTION_TYPE_TORRENTS) continue;
 				const bool enable = ShouldStartTunnelOnLoad (
 					section.second.get<bool> (I2P_TUNNEL_ENABLE, true), section.second.get<bool> (I2P_TUNNEL_START_ON_LOAD, true));
+				auto configure = [&] (I2PService & service)
+				{
+					if (!managed) return;
+					const auto & profile = m_Managed.at (name);
+					if (!profile.extended) return;
+					const auto local = service.GetLocalDestination ();
+					const auto pool = local ? local->GetTunnelPool () : nullptr;
+					// Never silently change a reused identity's
+					// live pool during a fallible listener swap.
+					if (!pool || pool->Review (*local).shape != profile.pool)
+						throw std::invalid_argument ("Managed pool change requires restart");
+					service.SetSessionLimit (profile.sessions);
+				};
 				// Allocate the stamps before starting any replacement.
 				const bool fresh = current == m_ActiveSections.end ();
 				if (fresh)
@@ -2299,6 +2343,7 @@ namespace client
 					// persistent Streamr destination during replacement.
 					if (previous && previous->GetLocalDestination () == local) continue;
 					auto stream = std::make_shared<StreamrTunnel> (local, name, endpoint, source, servicePort, remote);
+					configure (*stream);
 					outcome = InstallTunnel (m_StreamrTunnels, m_ForwardsMutex, name, stream, enable);
 					if (outcome == TunnelChange::Applied) WatchOffline (name, keys, stream);
 					if (!m_Reloading && outcome != TunnelChange::Applied)
@@ -2500,6 +2545,7 @@ namespace client
 								false));
 						}
 
+						configure (*clientTunnel);
 						outcome = InstallTunnel (m_ClientTunnels, m_ProxyMutex,
 							clientEndpoint, clientTunnel, enable);
 						if (outcome == TunnelChange::Applied) WatchOffline (name, keys, clientTunnel);
@@ -2754,6 +2800,7 @@ namespace client
 							limit ("maxPosts", 0), limit ("postCheckTime", I2P_SERVER_TUNNEL_POST_WINDOW),
 							limit ("postBanTime", 1200), limit ("postTotalBanTime", 0));
 					}
+					configure (*serverTunnel);
 					outcome = InstallTunnel (m_ServerTunnels, m_ProxyMutex,
 						{ localDestination->GetIdentHash (), inPort }, serverTunnel, enable);
 					if (outcome == TunnelChange::Applied) WatchOffline (name, keys, serverTunnel);

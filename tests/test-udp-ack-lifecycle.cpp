@@ -565,6 +565,10 @@ static void TestStreamrSubscriptions ()
 	const Table::Clock::time_point now {};
 	i2p::data::IdentHash peer {};
 	const std::array<uint8_t, 1> subscribe { 0 }, remove { 1 }, invalid { 2 };
+	Table limited (1);
+	assert (limited.Apply (peer, 1, subscribe, now));
+	assert (!limited.Apply (peer, 2, subscribe, now));
+	assert (limited.Apply (peer, 2, subscribe, now + 61s));
 	assert (!table.Apply (peer, 1, {}, now));
 	assert (!table.Apply (peer, 1, invalid, now));
 	assert (!table.Apply (peer, 0, subscribe, now));

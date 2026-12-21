@@ -1129,11 +1129,13 @@ public final class RuntimeAdminFragment extends Fragment {
                         if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
                         busy = false;
                         if ("new".equals(response)) {
-                            String[] types = {"client", "ircclient", "server", "http"};
+                            String[] types = {"client", "ircclient", "server", "http", "socks", "socksirc",
+                                    "httpproxy", "connectclient", "irc", "httpbidirserver", "streamrclient", "streamrserver"};
                             showDialog(token, new MaterialAlertDialogBuilder(requireContext())
                                     .setTitle(name).setItems(types, (d, index) ->
                                             editProfile(token, new RuntimeAdminPolicy.Managed(
-                                                    "new", 0, name, types[index], "", "", "", true, false)))
+                                                    "new", 0, name, types[index], "", "", "",
+                                                    !types[index].equals("streamrclient"), false, "")))
                                     .setNegativeButton(R.string.action_cancel, null));
                             return;
                         }
@@ -1146,32 +1148,47 @@ public final class RuntimeAdminFragment extends Fragment {
 
     private void editProfile(UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item) {
         if (!maySubmitDialog(token)) return;
-        boolean server = item.kind().equals("server") || item.kind().equals("http");
+        boolean server = item.kind().matches("server|http|irc|httpbidirserver|streamrserver");
+        boolean proxy = item.kind().matches("socks|socksirc|httpproxy|connectclient");
+        boolean stream = item.kind().startsWith("streamr");
+        boolean auxiliary = item.kind().matches("httpbidirserver|streamrserver");
         var column = UiFactory.scrollingColumn(requireContext());
         var content = column.content();
         var local = profileField(content, R.string.profile_local, item.local(), 5, true);
-        var remote = profileField(content, R.string.profile_remote, item.remote(), 5, true);
-        var destination = server ? null : profileField(content, R.string.profile_destination,
+        var remote = proxy ? null : profileField(content, R.string.profile_remote, item.remote(), 5, true);
+        var destination = server || proxy ? null : profileField(content, R.string.profile_destination,
                 item.destination(), 255, false);
         var dedicated = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         dedicated.setText(R.string.profile_dedicated);
         dedicated.setChecked(item.dedicated());
-        dedicated.setEnabled(!server && item.revision() == 0);
+        dedicated.setEnabled(!server && !stream && item.revision() == 0);
         content.addView(dedicated);
         var start = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         start.setText(R.string.profile_start);
         start.setChecked(item.start());
         content.addView(start);
+        String[] policy = item.policy().isEmpty()
+                ? new String[]{stream ? "1" : "64", "3", "3", "5", "5", "0", "off"}
+                : item.policy().split("\\|");
+        int[] hints = {R.string.profile_sessions, R.string.am_pool_hops_in, R.string.am_pool_hops_out,
+                R.string.am_pool_qty_in, R.string.am_pool_qty_out, R.string.profile_aux, R.string.profile_tls};
+        var extra = new TextInputEditText[hints.length];
+        for (int i = 0; i < hints.length; i++) {
+            if (i == 5 && !auxiliary || i == 6 && (proxy || stream)) continue;
+            extra[i] = profileField(content, hints[i], policy[i], i == 6 ? 8 : 5, i != 6);
+        }
         var builder = new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(item.name() + " · " + item.kind()).setView(column.scroll())
                 .setNegativeButton(R.string.action_cancel, null)
                 .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
                     if (!maySubmitDialog(token)) return;
+                    for (int i = 0; i < hints.length; i++)
+                        if (extra[i] != null) policy[i] = String.valueOf(extra[i].getText());
                     var draft = new RuntimeAdminPolicy.Managed(item.id(), item.revision(),
                             item.name(), item.kind(), String.valueOf(local.getText()),
-                            String.valueOf(remote.getText()),
+                            remote == null ? "0" : String.valueOf(remote.getText()),
                             destination == null ? "-" : String.valueOf(destination.getText()),
-                            dedicated.isChecked(), start.isChecked());
+                            dedicated.isChecked(), start.isChecked(), String.join("|", policy));
                     if (RuntimeAdminPolicy.managed(draft.encode(), true) == null)
                         status.setText(R.string.runtime_admin_control_invalid);
                     else confirmProfile(token, draft, false);
@@ -1190,7 +1207,8 @@ public final class RuntimeAdminFragment extends Fragment {
                 + getString(item.dedicated() ? R.string.value_yes : R.string.value_no)
                 + "\n" + getString(R.string.profile_start) + " · "
                 + getString(item.start() ? R.string.value_yes : R.string.value_no)
-                + "\n\n" + getString(retire ? R.string.profile_retain : item.destination().equals("-")
+                + (item.policy().isEmpty() ? "" : "\n" + getString(R.string.profile_policy) + "\n" + item.policy())
+                + "\n\n" + getString(retire ? R.string.profile_retain : item.kind().matches("server|http|irc|httpbidirserver|streamr.*")
                         ? R.string.profile_publish : R.string.profile_client);
         showDialog(token, new MaterialAlertDialogBuilder(requireContext())
                 .setTitle(item.name()).setMessage(summary)

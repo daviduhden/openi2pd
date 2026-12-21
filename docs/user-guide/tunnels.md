@@ -34,7 +34,7 @@ External INI sections stay read-only. Save writes a profile and cancels
 any outstanding preview. Review a new reload to apply it or restart the
 daemon. A successful save alone does not confirm that a port can bind.
 
-Profiles support `client`, `ircclient`, `server` and `http`. Each uses
+Version 1 supports `client`, `ircclient`, `server` and `http`. Each uses
 IPv4 loopback on a local port from 1024 through 65535. Specify a lower-case
 I2P name or canonical b32 address for clients. Servers always use a
 dedicated persistent identity. To authorize a local backend for publication
@@ -43,12 +43,33 @@ per line, LF separators and private permissions (0600 on POSIX). Only
 list services intended for public access. Never authorize a control
 listener. Stop the service before withdrawing its port authorization.
 
-Each `managed-<id>.profile` contains one canonical version 1 record without
+Each `managed-<id>.profile` contains one canonical record without
 a trailing newline. The fields are separated by a vertical bar.
 
 ```text
 v1|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad
+v2|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad|sessions|inHops|outHops|inQty|outQty|auxPort|tls
 ```
+
+Editing and saving upgrades the reviewed profile to v2. Back up
+before upgrading. Older routers cannot load v2 and the current
+writer refuses a downgrade. Use 1–1024 sessions per TCP listener,
+1–7 inbound and 1–8 outbound hops, and 1–16 tunnels per direction.
+Changing an active identity's pool can require a cold start.
+
+The additional proxy types `socks`, `socksirc`, `httpproxy` and
+`connectclient` use I2P port zero and destination `-`. The new server
+types `irc` and `httpbidirserver` require a dedicated identity. The
+latter also exposes a proxy sharing that identity. Choose a distinct
+second loopback port for that proxy or the `streamrserver` source.
+Other types use zero for this field. Streamr requires port authorization
+in both directions. Use one session and transient identity for
+`streamrclient`, up to ten and dedicated identity for `streamrserver`.
+Restart to replace an active persistent Streamr server.
+
+TLS defaults to `off`. Only client and IRC client support `listener`.
+TCP server types support `system` for backend TLS. Verify certificate
+availability before applying the reload.
 
 The daemon assigns 32 lowercase hex digits and increments the revision
 after each save. The name uses 1–64 ASCII letters, digits, underscores

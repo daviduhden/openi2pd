@@ -629,6 +629,10 @@ Defines native Android application resources.
     <string name="tunnel_reload_skipped">Retirada omitida</string>
     <string name="profile_manage">Crear o editar túnel</string>
     <string name="profile_name">Nombre nuevo o existente (A–Z, a–z, 0–9, _, -)</string>
+    <string name="profile_sessions">Límite de sesiones</string>
+    <string name="profile_aux">Segundo puerto local</string>
+    <string name="profile_tls">TLS (off, listener, system)</string>
+    <string name="profile_policy">Sesiones / saltos / cantidades / segundo puerto / TLS</string>
     <string name="profile_local">Puerto local (1024–65535)</string>
     <string name="profile_remote">Puerto I2P (1–65535)</string>
     <string name="profile_destination">Destino (.i2p)</string>

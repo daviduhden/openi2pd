@@ -14,6 +14,7 @@
 #include <string_view>
 #include <variant>
 #include "AddressBook.h"
+#include "TunnelPool.h"
 
 namespace i2p::client
 {
@@ -23,20 +24,39 @@ namespace i2p::client
 	struct ManagedTunnel
 	{
 		struct Client { std::string destination; };
+		struct Proxy {};
 		struct Server {};
-		std::variant<Client, Server> route = Server {};
+		std::variant<Client, Proxy, Server> route = Server {};
 		std::string id, name, kind;
 		int32_t revision = 0;
 		uint16_t port = 0, remote = 0;
 		bool dedicated = false, start = false;
+		// Editing a v1 record does not implicitly opt it into v2.
+		bool extended = false;
+		uint16_t sessions = 1024, auxiliary = 0;
+		i2p::tunnel::PoolShape pool { 3, 3, 0, 0, 5, 5 };
+		std::string tls = "off";
+
+		/// The local TCP listener may be the paired proxy.
+		uint16_t Listener () const
+		{
+			if (kind == "httpbidirserver") return auxiliary;
+			if (kind == "streamrclient" || std::holds_alternative<Server> (route)) return 0;
+			return port;
+		}
 
 		/// Canonical non-secret control and storage representation.
 		std::string Encode () const
 		{
 			const auto * client = std::get_if<Client> (&route);
-			return "v1|" + id + "|" + std::to_string (revision) + "|" + name + "|" + kind + "|"
+			auto record = (extended ? "v2|" : "v1|") + id + "|" + std::to_string (revision) + "|" + name + "|" + kind + "|"
 				+ std::to_string (port) + "|" + std::to_string (remote) + "|"
 				+ (client ? client->destination : "-") + (dedicated ? "|1" : "|0") + (start ? "|1" : "|0");
+			if (extended)
+				record += "|" + std::to_string (sessions) + "|" + std::to_string (pool.inboundHops)
+					+ "|" + std::to_string (pool.outboundHops) + "|" + std::to_string (pool.inboundQuantity)
+					+ "|" + std::to_string (pool.outboundQuantity) + "|" + std::to_string (auxiliary) + "|" + tls;
+			return record;
 		}
 
 		/// Reject aliases and separators before constructing a path.
@@ -48,11 +68,13 @@ namespace i2p::client
 		/// No implicit defaults. Each field must round-trip exactly.
 		static std::optional<ManagedTunnel> Parse (std::string_view text)
 		{
-			if (text.size () > 256) return {};
-			std::array<std::string_view, 10> fields;
+			const bool v2 = text.starts_with ("v2|");
+			if (text.size () > 256 || (!v2 && !text.starts_with ("v1|"))) return {};
+			std::array<std::string_view, 17> fields {};
 			auto tail = text;
-			for (auto & field : fields)
+			for (size_t i = 0; i < (v2 ? 17u : 10u); ++i)
 			{
+				auto & field = fields[i];
 				auto sep = tail.find ('|');
 				field = tail.substr (0, sep);
 				if (field.empty ()) return {};
@@ -65,6 +87,7 @@ namespace i2p::client
 				return error == std::errc {} && ptr == end;
 			};
 			ManagedTunnel profile;
+			profile.extended = v2;
 			profile.id = fields[1];
 			profile.name = fields[3];
 			profile.kind = fields[4];
@@ -73,10 +96,33 @@ namespace i2p::client
 			if (!number (fields[2], profile.revision) || profile.revision < 0 ||
 				(profile.revision ? !ValidId (profile.id) : profile.id != "new") ||
 				!number (fields[5], profile.port) || profile.port < 1024 ||
-				!number (fields[6], profile.remote) || !profile.remote || profile.name.size () > 64 ||
+				!number (fields[6], profile.remote) || profile.name.size () > 64 ||
 				profile.name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
 					!= profile.name.npos) return {};
-			if (profile.kind == "client" || profile.kind == "ircclient")
+			const auto & type = profile.kind;
+			const bool tcpClient = type == "client" || type == "ircclient";
+			const bool tcpServer = type == "server" || type == "http" || (v2 && (type == "irc" || type == "httpbidirserver"));
+			const bool proxy = v2 && (type == "socks" || type == "socksirc" || type == "httpproxy" || type == "connectclient");
+			if (proxy != (profile.remote == 0)) return {};
+			if (v2)
+			{
+				profile.tls = fields[16];
+				auto & shape = profile.pool;
+				if (!number (fields[10], profile.sessions) || !profile.sessions || profile.sessions > 1024 ||
+					!number (fields[11], shape.inboundHops) || !number (fields[12], shape.outboundHops) ||
+					!number (fields[13], shape.inboundQuantity) || !number (fields[14], shape.outboundQuantity) ||
+					!shape.Valid () || !number (fields[15], profile.auxiliary)) return {};
+				if (type == "streamrserver" || type == "httpbidirserver")
+				{
+					if (profile.auxiliary < 1024 || profile.auxiliary == profile.port) return {};
+				}
+				else if (profile.auxiliary) return {};
+				if (profile.tls != "off" && !(tcpClient && profile.tls == "listener")
+					&& !(tcpServer && profile.tls == "system")) return {};
+				if ((type == "streamrserver" && profile.sessions > 10) ||
+					(type == "streamrclient" && (profile.dedicated || profile.sessions != 1))) return {};
+			}
+			if (tcpClient || (v2 && type == "streamrclient"))
 			{
 				const auto destination = fields[7];
 				if (destination.find_first_not_of ("abcdefghijklmnopqrstuvwxyz0123456789.-") != destination.npos)
@@ -90,7 +136,8 @@ namespace i2p::client
 				else if (!IsValidHostName (destination) || !destination.ends_with (".i2p")) return {};
 				profile.route = Client { std::string (destination) };
 			}
-			else if ((profile.kind != "server" && profile.kind != "http") || !profile.dedicated)
+			else if (proxy) profile.route = Proxy {};
+			else if ((!tcpServer && !(v2 && type == "streamrserver")) || !profile.dedicated)
 				return {};
 			if (profile.Encode () != text) return {};
 			return profile;

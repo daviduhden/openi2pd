@@ -49,6 +49,8 @@ namespace client
 	class StreamrSubscriptions
 	{
 	public:
+		/// A lower producer limit never raises the fanout ceiling.
+		explicit StreamrSubscriptions (size_t limit = 0) : m_Limit (limit && limit < 10 ? limit : 10) {}
 		using Clock = std::chrono::steady_clock;
 		struct Peer
 		{
@@ -67,6 +69,7 @@ namespace client
 
 	private:
 		std::vector<Peer> m_Peers;
+		size_t m_Limit;
 		Clock::time_point m_Window {};
 		size_t m_Bytes = 0, m_Copies = 0;
 	};

@@ -19,6 +19,7 @@
 #include <mutex>
 #include <unordered_set>
 #include <memory>
+#include <stdexcept>
 #include <functional>
 #include <vector>
 #include <string_view>
@@ -36,6 +37,7 @@ namespace client
 	constexpr int I2P_SERVICE_READINESS_CHECK_INTERVAL = 1; // in seconds
 	constexpr uint64_t I2P_SERVICE_MIN_CLOSE_IDLE_TIME = 30000; // in milliseconds
 	constexpr size_t MAX_SERVICE_READY_CALLBACKS = 1024;
+	constexpr size_t MAX_ACCEPTED_HANDLERS = 1024;
 
 	class I2PServiceHandler;
 	/// Shared owner for a client destination and its active service
@@ -51,6 +53,25 @@ namespace client
 		I2PService (std::shared_ptr<ClientDestination> localDestination = nullptr);
 		I2PService (i2p::data::SigningKeyType kt);
 		virtual ~I2PService ();
+
+		/// Configure an additional per-listener cap before Start.
+		/// Zero preserves the existing service admission policy.
+		void SetSessionLimit (size_t limit)
+		{
+			if (IsRunning () || limit > MAX_ACCEPTED_HANDLERS)
+				throw std::invalid_argument ("Invalid listener session limit");
+			m_SessionLimit = limit;
+		}
+		size_t SessionLimit () const { return m_SessionLimit; }
+
+		/// Charge new sessions under the publication lock. Existing
+		/// handler handoffs keep their original admission.
+		bool AdmitSession (const std::shared_ptr<I2PServiceHandler> & conn)
+		{
+			std::lock_guard lock (m_HandlersMutex);
+			return conn && IsRunning () && (!m_SessionLimit || m_Handlers.size () < m_SessionLimit)
+				&& m_Handlers.insert (conn).second;
+		}
 
 		inline void AddHandler (std::shared_ptr<I2PServiceHandler> conn)
 		{
@@ -227,6 +248,7 @@ namespace client
 	private:
 		std::shared_ptr<ClientDestination> m_LocalDestination;
 		std::unordered_set<std::shared_ptr<I2PServiceHandler>> m_Handlers;
+		size_t m_SessionLimit = 0;
 		mutable std::mutex m_HandlersMutex;
 		mutable std::mutex m_ReadinessMutex;
 		std::shared_ptr<ReadyGeneration> m_ReadyGeneration;
@@ -400,7 +422,6 @@ namespace client
 	// A local listener must not let an unauthenticated peer allocate
 	// handlers without bound. The cap is per listener and applies to every
 	// accepted socket, including those still in a proxy handshake.
-	constexpr size_t MAX_ACCEPTED_HANDLERS = 1024;
 
 	/// Listener that creates one service handler per accepted socket.
 	/// Serialize lifecycle calls. Admission takes the accept lock
@@ -492,10 +513,11 @@ namespace client
 						ecode == boost::asio::error::operation_aborted) return;
 					if (!ecode)
 					{
-						if (self->GetNumHandlers () >= MAX_ACCEPTED_HANDLERS)
+						if (self->GetNumHandlers () >= MAX_ACCEPTED_HANDLERS ||
+							(self->SessionLimit () && self->GetNumHandlers () >= self->SessionLimit ()))
 						{
 							LogPrint (eLogWarning, "ServiceAcceptor: ", self->GetName (),
-								" rejected a connection: ", MAX_ACCEPTED_HANDLERS, " handlers already active");
+								" rejected a connection at the active handler limit");
 							boost::system::error_code ignored;
 							newSocket->close (ignored);
 							self->Accept ();
@@ -503,11 +525,7 @@ namespace client
 						}
 						LogPrint (eLogDebug, "ServiceAcceptor: ", self->GetName (), " accepted");
 						auto handler = self->CreateHandler (newSocket);
-						if (handler)
-						{
-							self->AddHandler (handler);
-							handler->Handle ();
-						}
+						if (handler && self->AdmitSession (handler)) handler->Handle ();
 						else
 							newSocket->close ();
 						self->Accept ();

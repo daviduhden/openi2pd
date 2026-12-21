@@ -448,8 +448,10 @@ namespace tui
 	/// client owner also checks every typed field and the revision.
 	inline bool ManagedRecord (std::string_view text)
 	{
-		return text.starts_with ("v1|") && text.size () <= 256 && !text.ends_with ('|') &&
-			text.find ("||") == text.npos && std::count (text.begin (), text.end (), '|') == 9 &&
+		const auto separators = std::count (text.begin (), text.end (), '|');
+		return ((text.starts_with ("v1|") && separators == 9) ||
+			(text.starts_with ("v2|") && separators == 16)) && text.size () <= 256 && !text.ends_with ('|') &&
+			text.find ("||") == text.npos &&
 			text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|") == text.npos;
 	}
 

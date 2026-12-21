@@ -271,6 +271,15 @@ reject a different ticket, phase, offset or row count before offering
 confirmation. A queued write is not a failed write and must not be
 retried by a late Binder callback.
 
+Managed record v2 is an explicit upgrade. Check the fully assigned
+record again before saving and never accept a v1 downgrade. Validate
+per-kind ports, identity and TLS modes, including the dedicated
+bidirectional proxy. Apply TCP admission per listener and Streamr
+limits per producer. Preserve dotted I2CP pool keys as literal fields.
+Reject a mismatched live pool before detaching its listener. Both
+Streamr modes require operator port approval and retirement must
+remove the Streamr registration under the forwarding registry lock.
+
 For managed profiles, trace the immutable ID, name, revision, type
 and dedicated key choice through save, restart and reload. Test a
 stale edit and refusal of an unlisted loopback backend. ReadPrivateLeaf

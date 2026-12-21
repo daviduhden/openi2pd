@@ -14,6 +14,7 @@ package org.openi2pd.router;
 
 import static org.junit.Assert.assertEquals;
 import static org.junit.Assert.assertFalse;
+import static org.junit.Assert.assertNull;
 import static org.junit.Assert.assertTrue;
 
 import org.junit.Test;
@@ -175,6 +176,11 @@ public class RuntimeAdminPolicyTest {
     @Test
     public void profileCreationAndRetirementUseDifferentAuthority() {
         var op = RouterControlOp.TUNNEL_ADMIN;
+        String proxy = "v2|new|0|test|socks|8080|0|-|0|0|64|3|3|5|5|0|off";
+        assertEquals(proxy, RuntimeAdminPolicy.managed(proxy, true).encode());
+        assertNull(RuntimeAdminPolicy.managed(proxy.replace("off", "listener"), true));
+        assertNull(RuntimeAdminPolicy.managed(proxy.replace("|64|", "|1025|"), true));
+        assertNull(RuntimeAdminPolicy.managed(proxy.replace("|5|5|", "|0|5|"), true));
         String create = "v1|new|0|test|client|8080|80|example.i2p|0|0";
         String existing = create.replace("new|0", "0123456789abcdef0123456789abcdef|2");
         assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"save", create}));

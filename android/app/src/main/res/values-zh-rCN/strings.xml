@@ -631,6 +631,10 @@ Defines native Android application resources.
     <string name="tunnel_reload_skipped">已跳过移除</string>
     <string name="profile_manage">创建或编辑隧道</string>
     <string name="profile_name">新名称或现有名称 (A–Z, a–z, 0–9, _, -)</string>
+    <string name="profile_sessions">会话上限</string>
+    <string name="profile_aux">第二个本地端口</string>
+    <string name="profile_tls">TLS (off, listener, system)</string>
+    <string name="profile_policy">会话 / 跳数 / 数量 / 第二个端口 / TLS</string>
     <string name="profile_local">本地端口 (1024–65535)</string>
     <string name="profile_remote">I2P 端口 (1–65535)</string>
     <string name="profile_destination">目标 (.i2p)</string>
