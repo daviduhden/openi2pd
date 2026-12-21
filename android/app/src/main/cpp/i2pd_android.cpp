@@ -2077,15 +2077,19 @@ JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv 
 	return JniScalarCall<jlong> (env, [&] () -> jlong
 	{
 		if (!metadata || !i2p::android::HasProcessRole (i2p::android::ProcessRole::StorageBroker)) return 0;
+#ifndef NO_TORRENTS
 		const auto size = env->GetArrayLength (metadata);
 		if (size <= 0 || size > 8 * 1024 * 1024) return 0;
 		std::string content (static_cast<size_t> (size), '\0');
 		env->GetByteArrayRegion (metadata, 0, size, reinterpret_cast<jbyte *> (content.data ()));
 		if (env->ExceptionCheck ()) return 0;
-		i2p::torrents::Torrent torrent { std::string_view (content) };
-		if (!torrent.IsValid () || torrent.GetError () || !torrent.HasPeerID ()) return 0;
-		const auto length = static_cast<jlong> (torrent.GetLength ());
-		return torrent.IsPrivate () ? -length : length;
+		const auto preview = i2p::torrents::Torrent::PreviewMetainfo (content);
+		if (!preview) return 0;
+		const auto length = static_cast<jlong> (preview->length);
+		return preview->isPrivate ? -length : length;
+#else
+		return 0;
+#endif
 	}, 0);
 }
 

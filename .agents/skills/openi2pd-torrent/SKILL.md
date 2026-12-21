@@ -130,6 +130,11 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Keep SAF preview behind the storage role and `Torrent::PreviewMetainfo`.
+  Run the same files, names and piece geometry checks as an import, then
+  stop before peer ID generation, piece allocation or info hashing. Never
+  log a rejected provider path. A preview grants no import authority.
+
 - SelectOrdered takes sort keys once per query outside the
   registry lock and rechecks membership before slicing. Only
   the ordered IDs survive. Keep its cursor separate from the

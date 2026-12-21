@@ -1313,6 +1313,15 @@ namespace torrents
 			const std::vector<InfoHash> & pieceHashes, const TrackerTiers & trackers = { },
 			bool privateTorrent = false);
 
+		struct Preview
+		{
+			size_t length;
+			bool isPrivate;
+		};
+		/// Validate borrowed metainfo without allocating peer
+		/// identity, pieces, or hash state. No handles escape.
+		static std::optional<Preview> PreviewMetainfo (std::string_view buf);
+
 		Torrent (std::string_view buf);
 		Torrent (const InfoHash & infoHash);
 		/// Parse one `info` dictionary as a value prefix and derive the
@@ -1840,7 +1849,10 @@ namespace torrents
 
 	private:
 		friend struct TorrentPeerIDTestAccess;
-		Torrent ();
+		enum class Purpose { Transfer, PreviewOnly };
+		explicit Torrent (Purpose purpose = Purpose::Transfer);
+		Torrent (std::string_view buf, Purpose purpose);
+		bool m_PreviewOnly = false;
 		// The optional source is private for isolated provider-failure tests.
 		// Production initialization always selects RAND_bytes.
 		void InitPeerID (int (*source) (unsigned char *, int) = nullptr);

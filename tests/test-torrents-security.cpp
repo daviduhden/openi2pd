@@ -1252,6 +1252,11 @@ void TestInitialDiscoveryAuthority ()
 
 	// Both wire-facing controls use the same public-only builder.
 	Torrent publicTorrent (MakeSingleFileTorrent ());
+	const auto preview = Torrent::PreviewMetainfo (MakeSingleFileTorrent ());
+	assert (preview && preview->length == publicTorrent.GetLength () && !preview->isPrivate);
+	assert (!Torrent::PreviewMetainfo (MakeSingleFileTorrent () + "e"));
+	assert (!Torrent::PreviewMetainfo (MakeMultiFileTorrent ("demo", { ".." }, 32768, 2)));
+	assert (!Torrent::PreviewMetainfo (MakeMultiFileTorrent ("demo", { "file.bin" }, 32768, 1)));
 	const auto magnet = BuildTorrentMagnet (publicTorrent);
 	assert (magnet.starts_with ("magnet:?xt=urn:btih:") && magnet.find ("&tr=") == std::string::npos);
 	const auto parsed = ParseTorrentMagnet (magnet);
@@ -1264,6 +1269,8 @@ void TestInitialDiscoveryAuthority ()
 			{ "pieces", Bytes (std::string (SHA_DIGEST_LENGTH, 'A')) }, { "private", "i1e" } });
 	torrent = std::make_shared<Torrent> (Dict ({ { "info", privateInfo } }));
 	assert (torrent->IsValid () && torrent->IsPrivate ());
+	const auto privatePreview = Torrent::PreviewMetainfo (Dict ({ { "info", privateInfo } }));
+	assert (privatePreview && privatePreview->isPrivate && privatePreview->length == 16384);
 	assert (BuildTorrentMagnet (*torrent).empty ());
 	Torrent unresolved (torrent->GetInfoHash ());
 	unresolved.SetName ("display only");

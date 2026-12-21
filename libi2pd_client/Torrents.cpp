@@ -2508,7 +2508,7 @@ namespace torrents
 		return ++m_NextMetadataOwner;
 	}
 
-	Torrent::Torrent ()
+	Torrent::Torrent (Purpose purpose)
 		: m_AnnounceTrackerID (-1)
 		, m_Length (0)
 		, m_PieceLength (0)
@@ -2523,7 +2523,8 @@ namespace torrents
 		, m_LastDHTAnnounceTime (0)
 		, m_Error (eTorrentErrorNoError)
 	{
-		InitPeerID ();
+		m_PreviewOnly = purpose == Purpose::PreviewOnly;
+		if (!m_PreviewOnly) InitPeerID ();
 	}
 
 	void Torrent::InitPeerID (int (*source) (unsigned char *, int))
@@ -2553,8 +2554,21 @@ namespace torrents
 		m_HasPeerID = true;
 	}
 
+	std::optional<Torrent::Preview> Torrent::PreviewMetainfo (std::string_view buf)
+	{
+		if (buf.empty () || buf.size () > MAX_PEER_METADATA_SIZE) return {};
+		Torrent parsed (buf, Purpose::PreviewOnly);
+		if (parsed.m_Error || parsed.m_Name.empty () || !parsed.m_PieceLength || !parsed.m_Length) return {};
+		return Preview { parsed.m_Length, parsed.m_IsPrivate };
+	}
+
 	Torrent::Torrent (std::string_view buf)
-		: Torrent ()
+		: Torrent (buf, Purpose::Transfer)
+	{
+	}
+
+	Torrent::Torrent (std::string_view buf, Purpose purpose)
+		: Torrent (purpose)
 	{
 		auto len = ParseDictionary (buf,
 			[this] (std::string_view key, std::string_view buf) -> size_t
@@ -2647,6 +2661,7 @@ namespace torrents
 		// makes the parsed torrent and its info hash ambiguous to other
 		// implementations.
 		if (!len || len != buf.size ()) m_Error = eTorrentErrorMalformedMetaInfo;
+		if (m_PreviewOnly) return;
 		// A primary announce outside a non-empty announce-list is still part
 		// of the tracker policy. Preserve it in tier 0 so announce, display
 		// and removal all see the same endpoint; the info hash is unchanged.
@@ -2743,6 +2758,7 @@ namespace torrents
 			m_Error = eTorrentErrorMalformedMetaInfo;
 			return len;
 		}
+		if (m_PreviewOnly) return len;
 		m_Pieces.reserve (numPieces);
 		size_t totalLen = 0;
 		for (size_t i = 0; i < numPieces; i++)
@@ -2800,7 +2816,7 @@ namespace torrents
 						m_Name = AdjustName (name);
 						if (m_Name.empty () && !name.empty ())
 						{
-							LogPrint (eLogError, "Torrents: Unsafe name in torrent: ", name);
+							LogPrint (eLogError, "Torrents: Unsafe name in torrent");
 							m_Error = eTorrentErrorMalformedMetaInfo;
 						}
 					}
@@ -2889,6 +2905,7 @@ namespace torrents
 			LogPrint (eLogError, "Torrents: Missing or empty torrent name");
 			m_Error = eTorrentErrorMalformedMetaInfo;
 		}
+		if (m_PreviewOnly) return len;
 		if (m_Error == eTorrentErrorNoError && m_IsSingleFile && !m_Name.empty ()) // single file
 			m_Files.emplace_back (std::make_shared<TorrentFile> (m_Name, m_Length));
 		if (m_Error == eTorrentErrorNoError)
@@ -3145,7 +3162,7 @@ namespace torrents
 								auto name = AdjustName (it);
 								if (name.empty ())
 								{
-									LogPrint (eLogError, "Torrents: Unsafe path component in torrent: ", it);
+									LogPrint (eLogError, "Torrents: Unsafe path component in torrent");
 									filePath.clear ();
 									m_Error = eTorrentErrorMalformedMetaInfo;
 									return l;
@@ -3225,7 +3242,7 @@ namespace torrents
 				}
 				if (collision)
 				{
-					LogPrint (eLogError, "Torrents: Duplicate or colliding torrent path ", normalized);
+					LogPrint (eLogError, "Torrents: Duplicate or colliding torrent path");
 					m_Error = eTorrentErrorMalformedMetaInfo;
 					return len;
 				}
