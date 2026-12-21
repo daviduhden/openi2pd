@@ -49,13 +49,37 @@ a trailing newline. The fields are separated by a vertical bar.
 ```text
 v1|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad
 v2|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad|sessions|inHops|outHops|inQty|outQty|auxPort|tls
+v3|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad|sessions|inHops|outHops|inQty|outQty|auxPort|tls|maxTotalPosts|maxPosts|postCheckTime|postBanTime|postTotalBanTime|records
 ```
 
-Editing and saving upgrades the reviewed profile to v2. Back up
-before upgrading. Older routers cannot load v2 and the current
-writer refuses a downgrade. Use 1–1024 sessions per TCP listener,
+Existing v1 and v2 profiles remain readable. Saving an edit can upgrade
+the reviewed profile. Back up before upgrading. An older router cannot
+load an unknown version and the current writer refuses a downgrade.
+Use 1–1024 sessions per TCP listener,
 1–7 inbound and 1–8 outbound hops, and 1–16 tunnels per direction.
 Changing an active identity's pool can require a cold start.
+
+Version 3 is available to dedicated `server`, `irc`, `http` and
+`httpbidirserver` tunnels. For HTTP services set the aggregate and
+per-origin POST/PUT quotas to 0–65535. Zero disables the corresponding
+quota. Choose a 1–86400 second window and 0–86400 seconds for each hold.
+Other server types must keep the five default values
+`6|0|60|1200|0`. The counters stay local. The per-origin limit uses
+the authenticated I2P identity.
+
+**Service records are public.** Leave `records` at `-` to publish none.
+For example, `_http._tcp=80,service=web` sets `i2cp.leaseSetOption.0`
+and `i2cp.leaseSetOption.1` in order. Never enter private labels,
+credentials or local addresses. Each key and value must be nonempty.
+Use ASCII letters, digits, dot, underscore or hyphen. Values can also
+contain a colon. The editor accepts up to ten unique keys, 255 bytes per
+pair and 640 bytes including commas. Reserved and credential-like key
+names are rejected. The complete v3 record is limited to 1024 bytes.
+
+A live identity keeps its original signed publication policy.
+Restart the router after changing or clearing the records on an active
+destination. Reload alone cannot replace that policy. Older published
+LeaseSets can remain visible until expiry.
 
 The additional proxy types `socks`, `socksirc`, `httpproxy` and
 `connectclient` use I2P port zero and destination `-`. The new server

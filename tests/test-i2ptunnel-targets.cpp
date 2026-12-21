@@ -426,7 +426,15 @@ int main ()
 
 	{
 		I2PServerTunnelHTTPPolicy policy;
-		policy.SetPostPolicy (2, 1, 60, 120, 0);
+		auto parsed = i2p::client::ManagedTunnel::Parse (
+			"v3|new|0|web|http|12000|80|-|1|0|64|3|3|5|5|0|off|2|1|60|120|0|_http._tcp=80");
+		assert (parsed && parsed->publication);
+		const auto options = parsed->ServerOptions ();
+		assert (options["maxTotalPosts"] == "2" && options["maxPosts"] == "1");
+		assert (options["postCheckTime"] == "60" && options["postBanTime"] == "120" &&
+			options["postTotalBanTime"] == "0");
+		const auto & limits = *parsed->publication;
+		policy.SetPostPolicy (limits.total, limits.perOrigin, limits.window, limits.originBan, limits.totalBan);
 		i2p::data::IdentHash a, b;
 		a.Fill (1);
 		b.Fill (2);
@@ -635,6 +643,25 @@ int main ()
 		using i2p::client::ManagedTunnel;
 		constexpr auto draft = "v1|new|0|chat|client|12000|80|example.i2p|1|0";
 		assert (ManagedTunnel::Parse (draft));
+		const std::string web = "v3|new|0|web|http|12000|80|-|1|0|64|3|3|5|5|0|off|";
+		const auto ten = web + "65535|1|86400|0|86400|a=x,b=x,c=x,d=x,e=x,f=x,g=x,h=x,i=x,j=x";
+		auto publishedProfile = ManagedTunnel::Parse (ten);
+		assert (publishedProfile && publishedProfile->publication && publishedProfile->Encode () == ten);
+		auto mapped = publishedProfile->ServerOptions ();
+		assert (mapped["i2cp.leaseSetOption.0"] == "a=x" && mapped["i2cp.leaseSetOption.9"] == "j=x");
+		assert (i2p::data::LeaseSetServiceRecords (&mapped).Encoded ().size () == 62);
+		assert (!ManagedTunnel::Parse (ten + ",k=x"));
+		assert (ManagedTunnel::Parse (web + "0|0|1|0|0|-"));
+		assert (ManagedTunnel::Parse (
+			"v3|new|0|pair|httpbidirserver|12000|80|-|1|1|64|3|3|5|5|12001|system|6|1|60|1200|0|svc=foo:80"));
+		auto generic = ManagedTunnel::Parse (
+			"v3|new|0|svc|server|12000|80|-|1|1|64|3|3|5|5|0|off|6|0|60|1200|0|service=web");
+		assert (generic && !generic->ServerOptions ().Contains ("maxPosts"));
+		assert (!ManagedTunnel::Parse (
+			"v3|new|0|svc|server|12000|80|-|1|1|64|3|3|5|5|0|off|6|1|60|1200|0|service=web"));
+		for (auto bad : { "65536|0|60|0|0|-", "0|65536|60|0|0|-", "0|0|0|0|0|-", "0|0|86401|0|0|-",
+			"0|0|1|86401|0|-", "0|0|1|0|86401|-", "00|0|1|0|0|-", "6|1|60|0|0|k=x,k=y" })
+			assert (!ManagedTunnel::Parse (web + bad));
 		const auto v2 = [] (std::string_view kind, std::string_view route)
 		{
 			return "v2|new|0|test|" + std::string (kind) + "|12000|" + std::string (route);
@@ -793,6 +820,31 @@ int main ()
 		assert (std::filesystem::exists (root / (leaf + ".identity")));
 		assert (std::filesystem::remove (root / (leaf + ".identity")));
 		assert (std::filesystem::remove (root / (leaf + ".profile")));
+		// The reviewed v3 record survives restart. Neither a stale
+		// writer nor an older UI may remove its policy by omission.
+		const auto allowlist = root / "managed-server-ports";
+		assert (i2p::fs::AtomicWritePrivate (allowlist.string (), "12000\n"));
+		i2p::client::ClientContext author;
+		author.LoadManagedProfiles ();
+		assert (author.SaveManagedProfile (ten));
+		i2p::client::ClientContext reader;
+		reader.LoadManagedProfiles ();
+		const auto saved = reader.ManagedProfiles ();
+		assert (saved.size () == 1);
+		auto edited = ManagedTunnel::Parse (saved.front ());
+		assert (edited && edited->revision == 1 && edited->publication == publishedProfile->publication);
+		auto older = *edited;
+		older.publication.reset ();
+		assert (!reader.SaveManagedProfile (older.Encode ()));
+		edited->publication->records.clear ();
+		edited->publication->perOrigin = 4;
+		assert (reader.SaveManagedProfile (edited->Encode ()));
+		assert (!reader.SaveManagedProfile (saved.front ()));
+		assert (!reader.RetireManagedProfile (saved.front ()));
+		assert (reader.RetireManagedProfile (reader.ManagedProfiles ().front ()));
+		assert (std::filesystem::remove (root / ("managed-" + edited->id + ".profile")));
+		assert (std::filesystem::remove (root / ("managed-" + edited->id + ".identity")));
+		assert (std::filesystem::remove (allowlist));
 		assert (std::filesystem::remove (root));
 	}
 	return 0;

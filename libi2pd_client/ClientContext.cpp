@@ -1896,6 +1896,7 @@ namespace client
 					prior->second.revision != profile->revision || prior->second.kind != profile->kind ||
 					prior->second.dedicated != profile->dedicated ||
 					(prior->second.extended && !profile->extended) ||
+					(prior->second.publication && !profile->publication) ||
 					profile->revision == std::numeric_limits<int32_t>::max () ||
 					!MatchesManagedFile (prior->second)) return false;
 			}
@@ -2033,6 +2034,9 @@ namespace client
 				// count also participates in the preview digest.
 				using Path = boost::property_tree::ptree::path_type;
 				fields.put ("managedsessions", profile.sessions);
+				const auto options = profile.ServerOptions ();
+				for (const auto & [key, value] : options.GetOptions ())
+					fields.put (Path (key, '/'), value);
 				fields.put (Path (I2CP_PARAM_INBOUND_TUNNEL_LENGTH, '/'), profile.pool.inboundHops);
 				fields.put (Path (I2CP_PARAM_OUTBOUND_TUNNEL_LENGTH, '/'), profile.pool.outboundHops);
 				fields.put (Path (I2CP_PARAM_INBOUND_TUNNELS_QUANTITY, '/'), profile.pool.inboundQuantity);

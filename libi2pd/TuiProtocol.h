@@ -22,6 +22,7 @@
 #include "Expected.h"
 #include "NetworkPlan.h"
 #include "FamilyName.h"
+#include "ManagedServerPolicy.h"
 #include "SupervisedRestart.h"
 #include <limits>
 #include <optional>
@@ -526,6 +527,7 @@ namespace tui
 	/// client owner also checks every typed field and the revision.
 	inline bool ManagedRecord (std::string_view text)
 	{
+		if (text.starts_with ("v3|")) return i2p::client::ManagedServerPolicy::Parse (text).has_value ();
 		const auto separators = std::count (text.begin (), text.end (), '|');
 		return ((text.starts_with ("v1|") && separators == 9) ||
 			(text.starts_with ("v2|") && separators == 16)) && text.size () <= 256 && !text.ends_with ('|') &&

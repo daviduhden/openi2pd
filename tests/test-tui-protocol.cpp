@@ -769,6 +769,19 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE ../site"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE site extra"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|socks|12000|0|-|0|1|64|3|3|5|5|0|off"));
+	{
+		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-SAVE "
+			"v3|new|0|site|http|12000|80|-|1|1|4|3|3|5|5|0|off|6|1|60|1200|0|";
+		assert (ParseRequest (prefix + "_http._tcp=80,service=web:80"));
+		for (auto bad : { "a=", "=b", "a=x,", "a=x,a=y", "a=x,,b=y", "a=x|b", "a=b=c", "a=../b",
+			"sam.port=80", "I2CP.key=x", "Secret=x", "PassWord=x", "apiToken=x", "a=host:80@peer" })
+			assert (!ParseRequest (prefix + bad));
+		const auto full = "a=" + std::string (253, 'x') + ",b=" + std::string (253, 'y') +
+			",c=" + std::string (126, 'z');
+		assert (full.size () == 640 && ParseRequest (prefix + full));
+		assert (!ParseRequest (prefix + full + "x"));
+		assert (!ParseRequest (prefix + "a=" + std::string (254, 'x')));
+	}
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|client|12000|80|example.i2p|0|1"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|chat|client|12000|80|example.i2p|0|1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|../chat|client|12000|80|example.i2p|0|1"));

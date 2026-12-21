@@ -14,6 +14,9 @@
 #include <string_view>
 #include <variant>
 #include "AddressBook.h"
+#include "ManagedServerPolicy.h"
+#include "LeaseSet.h"
+#include "util.h"
 #include "TunnelPool.h"
 
 namespace i2p::client
@@ -36,6 +39,28 @@ namespace i2p::client
 		uint16_t sessions = 1024, auxiliary = 0;
 		i2p::tunnel::PoolShape pool { 3, 3, 0, 0, 5, 5 };
 		std::string tls = "off";
+		std::optional<ManagedServerPolicy> publication;
+
+		/// Expand a validated profile into literal section entries.
+		/// Only the daemon chooses I2CP option names and ordinals.
+		i2p::util::Mapping ServerOptions () const
+		{
+			i2p::util::Mapping options;
+			if (!publication) return options;
+			const auto & policy = *publication;
+			for (size_t i = 0; i < policy.records.size (); ++i)
+				options.Insert (std::string (i2p::data::LeaseSetServiceRecords::Prefix) + std::to_string (i),
+					policy.records[i]);
+			if (kind == "http" || kind == "httpbidirserver")
+			{
+				options.Insert ("maxTotalPosts", std::to_string (policy.total));
+				options.Insert ("maxPosts", std::to_string (policy.perOrigin));
+				options.Insert ("postCheckTime", std::to_string (policy.window));
+				options.Insert ("postBanTime", std::to_string (policy.originBan));
+				options.Insert ("postTotalBanTime", std::to_string (policy.totalBan));
+			}
+			return options;
+		}
 
 		/// The local TCP listener may be the paired proxy.
 		uint16_t Listener () const
@@ -49,13 +74,15 @@ namespace i2p::client
 		std::string Encode () const
 		{
 			const auto * client = std::get_if<Client> (&route);
-			auto record = (extended ? "v2|" : "v1|") + id + "|" + std::to_string (revision) + "|" + name + "|" + kind + "|"
+			auto record = (publication ? "v3|" : extended ? "v2|" : "v1|") + id + "|" + std::to_string (revision)
+				+ "|" + name + "|" + kind + "|"
 				+ std::to_string (port) + "|" + std::to_string (remote) + "|"
 				+ (client ? client->destination : "-") + (dedicated ? "|1" : "|0") + (start ? "|1" : "|0");
 			if (extended)
 				record += "|" + std::to_string (sessions) + "|" + std::to_string (pool.inboundHops)
 					+ "|" + std::to_string (pool.outboundHops) + "|" + std::to_string (pool.inboundQuantity)
 					+ "|" + std::to_string (pool.outboundQuantity) + "|" + std::to_string (auxiliary) + "|" + tls;
+			if (publication) record += publication->Encode ();
 			return record;
 		}
 
@@ -68,8 +95,15 @@ namespace i2p::client
 		/// No implicit defaults. Each field must round-trip exactly.
 		static std::optional<ManagedTunnel> Parse (std::string_view text)
 		{
-			const bool v2 = text.starts_with ("v2|");
-			if (text.size () > 256 || (!v2 && !text.starts_with ("v1|"))) return {};
+			ManagedTunnel profile;
+			const bool v3 = text.starts_with ("v3|");
+			if (v3)
+			{
+				profile.publication = ManagedServerPolicy::Parse (text);
+				if (!profile.publication) return {};
+			}
+			const bool v2 = v3 || text.starts_with ("v2|");
+			if ((!v3 && text.size () > 256) || (!v2 && !text.starts_with ("v1|"))) return {};
 			std::array<std::string_view, 17> fields {};
 			auto tail = text;
 			for (size_t i = 0; i < (v2 ? 17u : 10u); ++i)
@@ -86,7 +120,6 @@ namespace i2p::client
 				const auto [ptr, error] = std::from_chars (value.data (), end, out);
 				return error == std::errc {} && ptr == end;
 			};
-			ManagedTunnel profile;
 			profile.extended = v2;
 			profile.id = fields[1];
 			profile.name = fields[3];

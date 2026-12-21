@@ -274,6 +274,15 @@ signatures, stale timestamps, wrong tunnels and revoked attempts in
   caps. Check sends, receives, pending closes and AEAD drains in
   `test-ntcp2-handshake-bounds` before changing the pressure bands.
 
+- For managed v3 server profiles, keep the six-field suffix in
+  `libi2pd/ManagedServerPolicy.h` aligned with both editors. Trace
+  `ManagedTunnel::ServerOptions` into the literal dotted property
+  tree keys and the HTTP policy. Compare the LS2 mapping with
+  `RequestLeaseSetMessageHandler`. Exercise the ten-record boundary,
+  default non-HTTP quotas, v3 downgrade rejection and restart in
+  `test-i2ptunnel-targets`. A changed publication on a reused identity
+  must fail before service replacement.
+
 - For managed tunnel retirement, compare Java's confirmed deletion
   with the native `retired-v1` marker. Exercise both sides of atomic
   replacement in `test-i2ptunnel-targets`, with and without a working
