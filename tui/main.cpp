@@ -5955,6 +5955,14 @@ void App::DrawStatus (int top, int height, int width)
 		}
 		put (std::string (i2p::i18n::tr ("Peak share in tenths (0 unknown)")) + " "
 			+ std::string (i2p::i18n::tr ("Family / IPv4 / IPv6 / hops")) + " " + Field ("diversity"));
+		const auto trend = Split (Field ("diversity.trend"), '/');
+		if (trend.size () == 6)
+		{
+			put (std::string (i2p::i18n::tr ("Family / IPv4 / IPv6 · mean peak in tenths (0 unknown)")));
+			put (std::string (i2p::i18n::tr ("5 min · previous -> current")) + " " +
+				std::string (trend[0]) + "/" + std::string (trend[1]) + "/" + std::string (trend[2])
+				+ " -> " + std::string (trend[3]) + "/" + std::string (trend[4]) + "/" + std::string (trend[5]));
+		}
 		const auto & hybrid = Field ("hybrid");
 		if (hybrid.size () == 12 && hybrid.find_first_not_of ("CPDAM+.-") == std::string::npos)
 		{

@@ -51,18 +51,15 @@ namespace i2p::util
 
 		/// Sample public prefixes and exploratory hops only. Discard
 		/// keys on return. A contended or over-budget pass is unknown.
-		static std::array<unsigned, 4> Concentration ()
+		static DiversityWindows::Snapshot Concentration (uint64_t generation)
 		{
 			using Clock = std::chrono::steady_clock;
 			static std::mutex guard;
-			static Clock::time_point next;
-			static std::array<unsigned, 4> cached {};
+			static DiversityWindows windows;
 			std::unique_lock lock (guard, std::try_to_lock);
 			if (!lock) return {};
 			const auto now = Clock::now ();
-			if (now < next) return cached;
-			next = now + std::chrono::seconds (30);
-			cached = {};
+			if (!windows.Begin (generation, now)) return windows.Read ();
 			const auto deadline = now + std::chrono::milliseconds (25);
 			DiversitySample<int> families;
 			DiversitySample<std::array<unsigned char, 3>> v4;
@@ -103,8 +100,8 @@ namespace i2p::util
 				sample (pool->GetOutboundTunnelsList ());
 			}
 			if (Clock::now () >= deadline) return {};
-			cached = { families.Decile (), v4.Decile (), v6.Decile (), hops.Decile () };
-			return cached;
+			windows.Observe ({ families.Decile (), v4.Decile (), v6.Decile (), hops.Decile () });
+			return windows.Read ();
 		}
 
 		/// Cache only the local signed public record. Provider availability
@@ -291,7 +288,8 @@ namespace i2p::util
 			sink ("events.generation", std::to_string (events.generation));
 			sink ("events.lost", std::to_string (events.cursor > events.rows.size ()
 				? events.cursor - events.rows.size () : 0));
-			const auto shares = Concentration ();
+			const auto [shares, trend] = Concentration (events.generation);
+			sink ("diversity.trend", Row (trend[0], trend[1], trend[2], trend[3], trend[4], trend[5]));
 			sink ("diversity", Row (shares[0], shares[1], shares[2], shares[3]));
 			sink ("diversity.warning", std::ranges::max (shares) > 5 ? std::string ("1") : std::string ("0"));
 			const unsigned flags = progressFlags.load (std::memory_order_acquire);

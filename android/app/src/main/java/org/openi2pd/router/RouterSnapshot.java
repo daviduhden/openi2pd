@@ -48,8 +48,28 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String errorText, String startResult, List<String> ratePages, List<String> metrics, int stalled,
         String hybrid, int unresponsive, int memoryPressure, boolean concentrationWarning,
         String events, String reachability) {
-    /** Four queue rows followed by seven aggregate counters. */
-    static final int METRIC_ROWS = 22;
+    /** Fixed-size local diagnostics, in RouterStatusParser order. */
+    static final int METRIC_ROWS = 23;
+
+    /** Previous then current deciles for family, IPv4 and IPv6. */
+    String diversityTrend() {
+        if (metrics.size() != METRIC_ROWS) return "";
+        String row = metrics.get(22);
+        return row.matches("(10|[0-9])(/(10|[0-9])){5}") ? row : "";
+    }
+
+    /** Report an increase of two deciles into a majority share. */
+    boolean concentrationRising() {
+        String trend = diversityTrend();
+        if (trend.isEmpty()) return false;
+        String[] parts = trend.split("/");
+        for (int i = 0; i < 3; ++i) {
+            int previous = Integer.parseInt(parts[i]);
+            int current = Integer.parseInt(parts[i + 3]);
+            if (previous > 0 && current > 5 && current >= previous + 2) return true;
+        }
+        return false;
+    }
 
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,

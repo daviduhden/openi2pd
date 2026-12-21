@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+For diversity comparisons, keep the 20-observation floor per decile
+and require three distinct sampling slots per five-minute window.
+Repeat status reads must not manufacture evidence. Compare only adjacent
+windows of the same router run, retain no group keys, and keep warnings
+out of routing decisions. Zero denotes insufficient data even when the
+other two categories have a valid trend.
+
 - Runtime pool templates cover registered client destinations.
   Keep the view and apply tickets distinct, expire both and bind
   the reviewed shape to the registry owner, pool and generation.

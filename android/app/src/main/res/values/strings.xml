@@ -10,6 +10,10 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="trend_order">Family / IPv4 / IPv6 · mean peak in tenths (0 unknown)</string>
+    <string name="trend_windows">5 min · previous -> current</string>
+    <string name="am_trend_alert">Show a warning here if concentration rises</string>
+    <string name="am_trend_rising">Concentration rose by at least two tenths to over half the sample.</string>
     <string name="pool_title">Destination pools</string>
     <string name="pool_none">No destination pools</string>
     <string name="pool_readonly">Read only</string>

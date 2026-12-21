@@ -10,6 +10,10 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="trend_order">家族 / IPv4 / IPv6 · 平均峰值（十分位，0 表示未知）</string>
+    <string name="trend_windows">5 分钟 · 上期 -> 本期</string>
+    <string name="am_trend_alert">集中度上升时在此提示</string>
+    <string name="am_trend_rising">集中度上升至少两成，已超过样本的一半。</string>
     <string name="pool_title">目标隧道池</string>
     <string name="pool_none">无目标隧道池</string>
     <string name="pool_readonly">只读</string>

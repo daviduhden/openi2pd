@@ -64,6 +64,7 @@ public class NetworkFragment extends Fragment {
     private TextView statusBob;
     private TextView statusSam;
     private TextView statusI2cp;
+    private boolean trendAlert;
 
     @Nullable
     @Override
@@ -89,6 +90,12 @@ public class NetworkFragment extends Fragment {
         statusBob = view.findViewById(R.id.status_bob);
         statusSam = view.findViewById(R.id.status_sam);
         statusI2cp = view.findViewById(R.id.status_i2cp);
+        android.widget.CompoundButton alerts = view.findViewById(R.id.trend_alert);
+        alerts.setChecked(trendAlert);
+        alerts.setOnCheckedChangeListener((ignored, checked) -> {
+            trendAlert = checked;
+            render(viewModel.getSnapshot().getValue());
+        });
 
         view.findViewById(R.id.button_refresh_network)
                 .setOnClickListener(ignored -> viewModel.refresh());
@@ -274,6 +281,14 @@ public class NetworkFragment extends Fragment {
             }
             if (snapshot.concentrationWarning()) {
                 tcp += "\n" + getString(R.string.diversity_notice);
+            }
+            String trend = snapshot.diversityTrend();
+            if (!trend.isEmpty()) {
+                String[] parts = trend.split("/");
+                tcp += "\n" + getString(R.string.trend_order) + "\n" + getString(R.string.trend_windows)
+                        + "\n" + String.join("/", parts[0], parts[1], parts[2])
+                        + " → " + String.join("/", parts[3], parts[4], parts[5]);
+                if (trendAlert && snapshot.concentrationRising()) tcp += "\n" + getString(R.string.am_trend_rising);
             }
             UiFormat.setTextIfChanged(textNtcp2, tcp);
             UiFormat.setTextIfChanged(textSsu2, udp);

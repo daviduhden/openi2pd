@@ -240,6 +240,8 @@ namespace i18n
 			{ "Apply pool changes? [y/N] ", "应用隧道池更改？[y/N] " },
 			{ "Pool changes applied", "已应用隧道池更改" },
 			{ "Pool request pending. Refresh before retrying.", "隧道池请求待处理。请刷新后再试。" },
+			{ "Family / IPv4 / IPv6 · mean peak in tenths (0 unknown)", "家族 / IPv4 / IPv6 · 平均峰值（十分位，0 表示未知）" },
+			{ "5 min · previous -> current", "5 分钟 · 上期 -> 本期" },
 			{ "Dispatch · wait and run (count / p50 / p95 ms)", "调度 · 等待和执行（次数 / p50 / p95 毫秒）" },
 			{ "RouterInfo save · wait and run (count / p50 / p95 ms)", "保存 RouterInfo · 等待和执行（次数 / p50 / p95 毫秒）" },
 			{ "Late closes · kept / replies / confirmed / refused / expired", "延迟关闭 · 保留 / 回复 / 确认 / 拒绝 / 过期" },

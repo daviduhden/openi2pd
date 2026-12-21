@@ -47,6 +47,10 @@ public class RouterStatusParserTest {
         assertEquals("1/2/3/4/5/6/7/8", choices.metrics().get(19));
         assertEquals("-", choices.metrics().get(20));
         assertEquals("9/0/1/2/3/4/5/6", choices.metrics().get(21));
+        assertTrue(parse("diversity.trend=0/4/3/10/6/3").concentrationRising());
+        assertFalse(parse("diversity.trend=0/4/3/10/5/3").concentrationRising());
+        assertFalse(parse("diversity.trend=1/6/3/0/7/3").concentrationRising());
+        assertEquals("", parse("diversity.trend=1/2/3/11/1/2").diversityTrend());
     }
 
     @Test

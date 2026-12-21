@@ -245,6 +245,8 @@ namespace i18n
 			{ "Apply pool changes? [y/N] ", "¿Aplicar cambios al pool? [s/N] " },
 			{ "Pool changes applied", "Cambios del pool aplicados" },
 			{ "Pool request pending. Refresh before retrying.", "Solicitud pendiente. Actualiza antes de repetir." },
+			{ "Family / IPv4 / IPv6 · mean peak in tenths (0 unknown)", "Familia / IPv4 / IPv6 · media de máximos en décimas (0 sin datos)" },
+			{ "5 min · previous -> current", "5 min · anterior -> actual" },
 			{ "Dispatch · wait and run (count / p50 / p95 ms)", "Envío · espera y ejecución (total / p50 / p95 ms)" },
 			{ "RouterInfo save · wait and run (count / p50 / p95 ms)", "Guardar RouterInfo · espera y ejecución (total / p50 / p95 ms)" },
 			{ "Late closes · kept / replies / confirmed / refused / expired", "Cierres tardíos · retenidos / respuestas / confirmados / rechazados / caducados" },

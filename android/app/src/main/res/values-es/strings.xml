@@ -10,6 +10,10 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="trend_order">Familia / IPv4 / IPv6 · media de máximos en décimas (0 sin datos)</string>
+    <string name="trend_windows">5 min · anterior -> actual</string>
+    <string name="am_trend_alert">Mostrar un aviso aquí si aumenta la concentración</string>
+    <string name="am_trend_rising">La concentración subió al menos dos décimas y supera la mitad de la muestra.</string>
     <string name="pool_title">Pools de destinos</string>
     <string name="pool_none">Sin pools de destinos</string>
     <string name="pool_readonly">Solo lectura</string>

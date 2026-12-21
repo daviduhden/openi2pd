@@ -7,7 +7,9 @@
  * before the observer member is destroyed; no router or disk is started.
  */
 
+#include <array>
 #include <cassert>
+#include <chrono>
 #include <memory>
 
 #include "NetDb.hpp"
@@ -75,6 +77,29 @@ int main ()
 	assert (sparse.Decile () == 1 && dense.Decile () == 10);
 	for (unsigned i = 20; i < 4096; ++i) sparse.Observe (i < 1024 ? i : 0);
 	assert (sparse.Decile () == 1);
+	{
+		using Windows = i2p::util::DiversityWindows;
+		Windows windows;
+		const auto at = [] (int seconds) { return Windows::Clock::time_point {} + std::chrono::seconds (seconds); };
+		for (int i = 0; i < 3; ++i)
+		{
+			assert (windows.Begin (1, at (30 * i)));
+			windows.Observe ({ sparse.Decile (), i == 2 ? 0U : dense.Decile (), 3, 10 });
+			assert (!windows.Begin (1, at (30 * i + 29)));
+		}
+		assert (windows.Read ().trend[3] == 1 && windows.Read ().trend[4] == 0);
+		for (int i = 0; i < 3; ++i)
+		{
+			assert (windows.Begin (1, at (300 + 30 * i)));
+			windows.Observe ({ dense.Decile (), 8, 3, 1 });
+		}
+		assert ((windows.Read ().trend == std::array<unsigned, 6> { 1, 0, 3, 10, 8, 3 }));
+		assert (windows.Begin (1, at (900)));
+		assert ((windows.Read ().trend == std::array<unsigned, 6> {}));
+		windows.Observe ({ 10, 10, 10, 10 });
+		assert (windows.Begin (2, at (901)));
+		assert ((windows.Read ().current == Windows::Shares {}));
+	}
 	// External ownership keeps the recycler alive even after its NetDb
 	// has destroyed every member. Releasing the profile exercises the
 	// retained deleter, rather than only reading the still-live object.
