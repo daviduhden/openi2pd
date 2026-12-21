@@ -17,6 +17,7 @@
 #include <type_traits>
 #include <openssl/evp.h>
 #include "Modern.h"
+#include "Random.h"
 #include <iostream>
 #include <sstream>
 #include <utility>
@@ -571,6 +572,7 @@ namespace client
 
 	bool ClientContext::StartTunnel (std::string_view name, std::string & error)
 	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
 		error.clear ();
 		if (!IsValidTunnelServiceName (name))
 		{
@@ -623,6 +625,7 @@ namespace client
 
 	bool ClientContext::StopTunnel (std::string_view name, std::string & error)
 	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
 		error.clear ();
 		if (!IsValidTunnelServiceName (name))
 		{
@@ -684,6 +687,7 @@ namespace client
 
 	int32_t ClientContext::PreviewTunnelReload ()
 	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
 		if (!ReadTunnels (true, true)) return 0;
 		std::lock_guard lock (m_ReportMutex);
 		return m_Report.ticket;
@@ -691,6 +695,7 @@ namespace client
 
 	bool ClientContext::ReloadConfig (int32_t expected)
 	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
 		// Process configuration is unchanged. Preserve both global
 		// proxies, the shared identity and address book timers.
 		const bool success = ReadTunnels (true, false, expected);
@@ -1103,7 +1108,7 @@ namespace client
 		Sections reviewed;
 		{
 			std::lock_guard lock (m_ReportMutex);
-			if (expected && expected != m_Report.ticket) return false;
+			if (expected && (!m_Report.preview || expected != m_Report.ticket)) return false;
 			m_Report = {};
 			reviewed.swap (m_PreviewSections);
 		}
@@ -1200,7 +1205,10 @@ namespace client
 			if (preview)
 			{
 				if (m_NextPreview == std::numeric_limits<int32_t>::max ()) return false;
+				if (!m_NextPreview)
+					m_NextPreview = static_cast<int32_t> (i2p::crypto::RandomBelow (1U << 30));
 				report.ticket = ++m_NextPreview;
+				report.preview = true;
 				m_PreviewSections = std::move (desired);
 			}
 			{
@@ -1213,6 +1221,11 @@ namespace client
 				ApplyTunnelSections (sources[i], snapshot[i], numClientTunnels, numServerTunnels);
 			// A malformed rename must not retire the old service.
 			if (!m_ApplyFailure) RemoveAbsentTunnels ();
+			if (expected)
+			{
+				std::lock_guard lock (m_ReportMutex);
+				m_Report.ticket = expected;
+			}
 			if (m_ApplyFailure) return false;
 		}
 		else

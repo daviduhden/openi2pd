@@ -183,6 +183,9 @@ namespace tui
 		AdminPeerTest,
 		AdminShutdown,
 		AdminReloadTunnels,
+		AdminPreviewTunnels,
+		AdminApplyTunnels,
+		TunnelReport,
 		AdminBandwidth,
 		AdminShare,
 		AdminTunnelStart,
@@ -559,6 +562,17 @@ namespace tui
 		{
 			request.type = RequestType::Destinations;
 		}
+		else if (command == "TUNNEL-REPORT")
+		{
+			auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			auto offset = detail::ParseUnsigned (detail::NextToken (rest));
+			if (!revision || !*revision || *revision > std::numeric_limits<int32_t>::max () ||
+				!offset || *offset > 2048)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel report page" });
+			request.type = RequestType::TunnelReport;
+			request.adminValue = static_cast<uint32_t> (*revision);
+			request.after = *offset;
+		}
 		else if (command == "SERVICES")
 		{
 			request.type = RequestType::Services;
@@ -704,6 +718,15 @@ namespace tui
 						ErrorCode::BadArgument, "admin shutdown expects GRACEFUL, IMMEDIATE or CANCEL" });
 				request.shutdownMode = *mode;
 				request.type = RequestType::AdminShutdown;
+			}
+			else if (action == "TUNNEL-PREVIEW") request.type = RequestType::AdminPreviewTunnels;
+			else if (action == "TUNNEL-APPLY")
+			{
+				auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!revision || !*revision || *revision > std::numeric_limits<int32_t>::max ())
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel preview" });
+				request.adminValue = static_cast<uint32_t> (*revision);
+				request.type = RequestType::AdminApplyTunnels;
 			}
 			else if (action == "RELOAD")
 			{

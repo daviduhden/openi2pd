@@ -175,6 +175,7 @@ namespace client
 	struct TunnelReloadReport
 	{
 		int32_t ticket = 0;
+		bool preview = false;
 		std::map<std::string, TunnelChange> entries;
 	};
 
@@ -232,9 +233,9 @@ namespace client
 		void Start ();
 		void Stop ();
 
-		/// Apply changed tunnel sections on the sole daemon
-		/// administration thread. A nonzero preview must still
-		/// match the complete input. False includes partial changes.
+		/// Serialize changes with SIGHUP, JNI and service control.
+		/// A nonzero preview must still match the full input.
+		/// False includes partial changes.
 		bool ReloadConfig (int32_t expected = 0);
 		/// Parse without touching any service. The returned ticket
 		/// is single-use, with zero indicating a rejected snapshot.
@@ -393,6 +394,9 @@ namespace client
 		Sections m_ActiveSections, m_PreviewSections;
 		std::map<std::string, std::string> m_TunnelTypes;
 		int32_t m_NextPreview = 0;
+		// SIGHUP and direct JNI calls can overlap the admin queue.
+		// Always take lifecycle before registry and report locks.
+		std::mutex m_TunnelLifecycle;
 		mutable std::mutex m_ReportMutex;
 		TunnelReloadReport m_Report;
 		bool m_Reloading = false;

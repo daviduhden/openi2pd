@@ -466,6 +466,17 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN graceful").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN CANCEL now").has_value ());
 
+	auto preview = ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-PREVIEW");
+	assert (preview && preview->type == RequestType::AdminPreviewTunnels);
+	auto apply = ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-APPLY 2147483647");
+	assert (apply && apply->type == RequestType::AdminApplyTunnels && apply->adminValue == 2147483647);
+	auto report = ParseRequest ("I2PDTUI/1 TUNNEL-REPORT 37 16");
+	assert (report && report->type == RequestType::TunnelReport && report->adminValue == 37 && report->after == 16);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-PREVIEW file"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-APPLY 0"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-APPLY 2147483648"));
+	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-REPORT 1 2049"));
+	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-REPORT 1 0 file"));
 	auto reload = ParseRequest ("I2PDTUI/1 ADMIN RELOAD TUNNELS");
 	assert (reload.has_value () && reload->type == RequestType::AdminReloadTunnels);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN RELOAD").has_value ());

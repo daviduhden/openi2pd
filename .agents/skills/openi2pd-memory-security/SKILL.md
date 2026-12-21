@@ -150,6 +150,9 @@ candidate preparation, stop, startup and recovery independently. Registry
 locks must be released before stopping services. Keep a live unrelated
 listener in the conflict regression and check the old bound port after
 rollback. A restored TCP listener needs a new keepalive timer identity.
+Check SIGHUP, direct Android reloads and the admin queue together.
+Only preview reports authorize apply. Results reuse the ticket for
+read-only paging and must not authorize another change.
 
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.

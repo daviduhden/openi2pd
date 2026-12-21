@@ -307,6 +307,17 @@ namespace util
 				else
 					SetAdminResultMessage (result, "graceful shutdown cancelled");
 				break;
+			case AdminCommandKind::PreviewTunnels:
+				result.value = i2p::client::context.PreviewTunnelReload ();
+				if (result.value <= 0) result.code = AdminResultCode::Failed;
+				break;
+			case AdminCommandKind::ApplyTunnels:
+				if (command.value <= 0)
+					result.code = AdminResultCode::Invalid;
+				else if (!i2p::client::context.ReloadConfig (command.value))
+					result.code = AdminResultCode::Failed;
+				result.value = command.value;
+				break;
 			case AdminCommandKind::ReloadTunnels:
 				if (i2p::client::context.ReloadConfig ())
 					SetAdminResultMessage (result, "tunnel configuration reloaded");

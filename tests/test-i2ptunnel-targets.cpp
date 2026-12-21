@@ -14,6 +14,8 @@
 
 #include <cassert>
 #include <ctime>
+#include <filesystem>
+#include <fstream>
 #include <memory>
 #include <string>
 
@@ -24,6 +26,8 @@
 #include <openssl/x509v3.h>
 
 #include "ClientContext.h"
+#include "Config.h"
+#include "Random.h"
 #include "Destination.h"
 #include "I2PTunnel.h"
 #include "Identity.h"
@@ -317,6 +321,42 @@ int main ()
 		assert (tunnel->GetAccessRejectAction () == i2p::client::TunnelAccessRejectAction::eDrop);
 	}
 
+	// Bind apply to a single immutable preview. A newer preview,
+	// invalid syntax or changed input must never authorize the old one.
+	{
+		const auto root = std::filesystem::temp_directory_path ()
+			/ ("openi2pd-reload-" + std::to_string (i2p::crypto::RandomUInt32 ()));
+		assert (std::filesystem::create_directory (root));
+		const auto path = root / "tunnels.conf";
+		auto set = [] (const char * name, const std::string & value)
+		{
+			i2p::config::m_Options.insert_or_assign (name, boost::program_options::variable_value (value, false));
+		};
+		set ("tunconf", path.string ());
+		set ("tunnelsdir", (root / "unused").string ());
+		i2p::client::ClientContext client;
+		auto old = client.PreviewTunnelReload ();
+		assert (old > 0);
+		auto revision = client.PreviewTunnelReload ();
+		assert (revision > 0 && revision != old && !client.ReloadConfig (old));
+		assert (client.ReloadConfig (revision));
+		assert (!client.ReloadConfig (revision));
+		revision = client.PreviewTunnelReload ();
+		assert (revision > 0);
+		assert (std::ofstream (path) << "[sample]\ntype=client\nport=10000\ndestination=example.i2p\n");
+		assert (!client.ReloadConfig (revision));
+		assert (client.GetTunnelServices ().empty ());
+		assert (client.PreviewTunnelReload () > 0);
+		auto report = client.GetTunnelReloadReport ();
+		assert (report.preview && report.entries.at ("sample") == i2p::client::TunnelChange::Add);
+		assert (std::ofstream (path) << "[broken\n");
+		assert (!client.ReloadConfig (report.ticket));
+		assert (client.PreviewTunnelReload () == 0);
+		i2p::config::m_Options.erase ("tunconf");
+		i2p::config::m_Options.erase ("tunnelsdir");
+		assert (std::filesystem::remove (path));
+		assert (std::filesystem::remove (root));
+	}
 	// Exercise all publication outcomes independently of the reactor.
 	{
 		using i2p::client::SwitchTunnel;

@@ -1224,6 +1224,43 @@ namespace tui
 #endif
 	}
 
+	std::string TunnelReportPage (int32_t revision, size_t offset)
+	{
+		auto report = i2p::client::context.GetTunnelReloadReport ();
+		if (revision <= 0 || revision != report.ticket || offset > report.entries.size ()) return {};
+		auto token = [] (i2p::client::TunnelChange change) -> std::string_view
+		{
+			using i2p::client::TunnelChange;
+			switch (change)
+			{
+			case TunnelChange::Keep: return "keep";
+			case TunnelChange::Add: return "add";
+			case TunnelChange::Replace: return "replace";
+			case TunnelChange::Remove: return "remove";
+			case TunnelChange::Applied: return "applied";
+			case TunnelChange::Failed: return "failed";
+			case TunnelChange::Restored: return "restored";
+			case TunnelChange::RecoveryFailed: return "recovery-failed";
+			}
+			return "failed";
+		};
+		std::string payload;
+		AppendField (payload, "ticket", report.ticket);
+		AppendField (payload, "preview", report.preview);
+		AppendField (payload, "offset", offset);
+		AppendField (payload, "total", report.entries.size ());
+		size_t index = 0;
+		for (const auto & [name, change] : report.entries)
+		{
+			if (index >= offset + 16) break;
+			if (index++ < offset) continue;
+			const auto label = !report.preview && change == i2p::client::TunnelChange::Remove
+				? std::string_view ("skipped") : token (change);
+			AppendField (payload, "item", std::string (label) + "|" + ServiceField (name));
+		}
+		return payload;
+	}
+
 	bool StartAdminCommandQueue (AdminCommandExecutor executor)
 	{
 		if (!executor) return false;
@@ -1399,6 +1436,9 @@ namespace tui
 			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
+			case RequestType::TunnelReport:
+				return makeOk (TunnelReportPage (static_cast<int32_t> (request->adminValue),
+					static_cast<size_t> (request->after)));
 			case RequestType::Services: return makeOk (BuildServices (request->limit));
 			case RequestType::AddressPending:
 			{
@@ -1438,6 +1478,11 @@ namespace tui
 			case RequestType::AdminPeerTest:
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, false });
+			case RequestType::AdminPreviewTunnels:
+				return runAdmin ("tunnel-preview", { AdminCommandKind::PreviewTunnels, 0, false });
+			case RequestType::AdminApplyTunnels:
+				return runAdmin ("tunnel-apply",
+					{ AdminCommandKind::ApplyTunnels, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReloadTunnels:
 				return runAdmin ("reload-tunnels", { AdminCommandKind::ReloadTunnels, 0, false });
 			case RequestType::AdminBandwidth:

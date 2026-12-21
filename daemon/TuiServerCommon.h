@@ -39,6 +39,8 @@ namespace tui
 		ShutdownImmediate,
 		ShutdownCancel,
 		ReloadTunnels,
+		PreviewTunnels,
+		ApplyTunnels,
 		Bandwidth,
 		Share,
 		Transit,
@@ -167,6 +169,10 @@ namespace tui
 	 * result.
 	 */
 	using AdminCommandExecutor = void (*) (const AdminCommand &, AdminCommandResult &);
+
+	/// Copy up to 16 public service names and closed change tokens.
+	/// A stale revision yields an empty page without retrying.
+	std::string TunnelReportPage (int32_t revision, size_t offset);
 
 	inline constexpr size_t ADMIN_COMMAND_QUEUE_CAPACITY = 8;
 	inline constexpr auto ADMIN_COMMAND_TIMEOUT = std::chrono::milliseconds (2000);

@@ -1669,6 +1669,7 @@ private:
 	void CycleDaemonLogLevel ();
 	void BeginReseedPrompt ();
 	void BeginReloadTunnelsPrompt ();
+	void ReadTunnelReport (int position);
 	void BeginShutdownPrompt (bool immediate);
 	void BeginBandwidthPrompt ();
 	void BeginSharePrompt ();
@@ -1786,6 +1787,9 @@ private:
 	std::vector<ServiceRow> m_Services;
 	std::vector<TunnelServiceRow> m_TunnelServices;
 	int m_ServiceSelection = 0;
+	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
+	bool m_TunnelPreview = false;
+	std::vector<std::string> m_TunnelChanges;
 	int m_ServiceVisible = 10;
 	// Names present in the bounded address-book snapshot, used to decide
 	// between the add and replace prompts.
@@ -1979,6 +1983,7 @@ bool App::Request (std::string_view command, std::string & payload, bool reportR
 		}
 		m_Error = error.message;
 		m_Connected = false;
+		m_TunnelTicket = 0;
 		m_Client.Disconnect ();
 		m_NextConnect = std::chrono::steady_clock::now () + 2s;
 		m_Dirty = true;
@@ -2921,7 +2926,65 @@ void App::BeginReloadTunnelsPrompt ()
 		SetStatus ("daemon is not connected", true);
 		return;
 	}
-	BeginPrompt (PromptKind::ConfirmReloadTunnels, "Reload tunnel configuration? [y/N] ");
+	std::string payload;
+	if (!Request ("ADMIN TUNNEL-PREVIEW", payload)) return;
+	const auto fields = ParseFieldMap (payload);
+	m_TunnelTicket = ToInt (MapValue (fields, "value"));
+	if (MapValue (fields, "result") != "ok" || m_TunnelTicket <= 0)
+	{
+		m_TunnelTicket = 0;
+		SetStatus ("Tunnel preview unavailable", true);
+		return;
+	}
+	m_Tab = Tab::Services;
+	m_TunnelPreview = true;
+	ReadTunnelReport (0);
+}
+
+void App::ReadTunnelReport (int position)
+{
+	std::string payload;
+	m_TunnelChanges.clear ();
+	if (m_TunnelTicket <= 0 || !Request ("TUNNEL-REPORT " + std::to_string (m_TunnelTicket)
+			+ " " + std::to_string (position), payload))
+	{
+		m_TunnelTicket = 0;
+		return;
+	}
+	const auto fields = ParseFieldMap (payload);
+	auto label = [] (std::string_view token) -> std::string_view
+	{
+		if (token == "keep") return i2p::i18n::tr ("Unchanged tunnel");
+		if (token == "add") return i2p::i18n::tr ("Add tunnel");
+		if (token == "replace") return i2p::i18n::tr ("Replace tunnel");
+		if (token == "remove") return i2p::i18n::tr ("Remove tunnel");
+		if (token == "applied") return i2p::i18n::tr ("Change applied");
+		if (token == "failed") return i2p::i18n::tr ("Change failed");
+		if (token == "restored") return i2p::i18n::tr ("Service restored");
+		if (token == "recovery-failed") return i2p::i18n::tr ("Recovery failed");
+		if (token == "skipped") return i2p::i18n::tr ("Removal skipped");
+		return {};
+	};
+	m_TunnelPosition = position;
+	m_TunnelTotal = ToInt (MapValue (fields, "total"), -1);
+	for (auto line : Split (payload, '\n'))
+	{
+		if (!line.starts_with ("item=")) continue;
+		auto value = i2p::tui::UnescapeValue (line.substr (5));
+		auto parts = Split (value, '|');
+		if (parts.size () != 2 || parts[1].empty () || m_TunnelChanges.size () >= 16) break;
+		auto title = label (parts[0]);
+		if (title.empty ()) break;
+		m_TunnelChanges.push_back (std::string (title) + "  " + SanitizeText (parts[1]));
+	}
+	if (ToInt (MapValue (fields, "ticket")) != m_TunnelTicket ||
+		MapValue (fields, "preview") != (m_TunnelPreview ? "1" : "0") ||
+		ToInt (MapValue (fields, "offset"), -1) != position || m_TunnelTotal < position ||
+		m_TunnelTotal > 2048 || static_cast<int> (m_TunnelChanges.size ()) != std::min (16, m_TunnelTotal - position))
+	{
+		m_TunnelTicket = 0;
+		SetStatus ("Reload report unavailable", true);
+	}
 }
 
 void App::BeginShutdownPrompt (bool immediate)
@@ -3569,7 +3632,12 @@ void App::CommitPrompt ()
 			SetStatus ("tunnel reload cancelled", false);
 			return;
 		}
-		SendAdminCommand ("ADMIN RELOAD TUNNELS");
+		if (m_TunnelTicket > 0 && m_TunnelPreview)
+		{
+			m_TunnelPreview = false;
+			SendAdminCommand ("ADMIN TUNNEL-APPLY " + std::to_string (m_TunnelTicket));
+			if (m_TunnelTicket) ReadTunnelReport (0);
+		}
 		return;
 	}
 
@@ -5153,6 +5221,21 @@ void App::DrawDestinations (int top, int height, int width)
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
+	if (m_TunnelTicket > 0)
+	{
+		auto title = m_TunnelPreview ? i2p::i18n::tr ("Tunnel reload preview") : i2p::i18n::tr ("Tunnel reload results");
+		PutLine (row++, std::string (title) + "  " + std::to_string (m_TunnelTotal ? m_TunnelPosition + 1 : 0)
+			+ "/" + std::to_string (m_TunnelTotal), width, m_Theme.Attributes (ThemeRole::Primary));
+		for (const auto & change : m_TunnelChanges)
+		{
+			if (row >= top + height - 1) break;
+			PutLine (row++, "  " + change, width, m_Theme.Attributes (ThemeRole::Muted));
+		}
+		if (row < top + height)
+			PutLine (row, m_TunnelPreview ? i2p::i18n::tr ("Up/Down browse, a apply, Esc cancel")
+				: i2p::i18n::tr ("Up/Down browse, Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
+		return;
+	}
 	const std::string hint = std::string (i2p::i18n::tr ("Up/Down select, s start, x stop (both confirmed)"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_TunnelServices.size ());
@@ -6543,6 +6626,17 @@ void App::HandleKey (int key)
 		return;
 	}
 
+	if (m_Tab == Tab::Services && m_TunnelTicket > 0)
+	{
+		if (key == 27) m_TunnelTicket = 0;
+		else if (key == terminal::KEY_DOWN && m_TunnelPosition + 1 < m_TunnelTotal)
+			ReadTunnelReport (m_TunnelPosition + 1);
+		else if (key == terminal::KEY_UP && m_TunnelPosition > 0)
+			ReadTunnelReport (m_TunnelPosition - 1);
+		else if (key == 'a' && m_TunnelPreview)
+			BeginPrompt (PromptKind::ConfirmReloadTunnels, "Reload tunnel configuration? [y/N] ");
+		return;
+	}
 	if (m_Tab == Tab::Services)
 	{
 		// Per-tunnel selection and lifecycle. Both verbs are typed ADMIN
