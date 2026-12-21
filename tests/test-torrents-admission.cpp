@@ -431,7 +431,7 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_Torrents.clear ();
 	}
 
-	static void Trackers ()
+	static void Idle ()
 	{
 		// A null destination invokes the global factory and starts workers.
 		// Keep this registry fixture on an explicitly unstarted local owner.
@@ -439,7 +439,7 @@ struct TorrentAdmissionTestAccess
 		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 		auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
-		TorrentsTunnel tunnel ("admission-test", owner, "/unused-authority", "", false, "", false, { }, true);
+		TorrentsTunnel tunnel ("idle-test", owner, "/unused-authority", "", false, "", false, { }, true);
 		using Demand = TorrentIdlePolicy::Demand;
 		static_assert (i2p::tunnel::PoolBuildTarget (Demand::Reduced, 3) == 1);
 		static_assert (i2p::tunnel::PoolBuildTarget (Demand::Active, 3) == 3);
@@ -474,6 +474,27 @@ struct TorrentAdmissionTestAccess
 		toggle.policyRevision = tunnel.m_IdleRevision;
 		toggle.argument = "off";
 		assert (tunnel.ExecuteControlCommandOnService (toggle).success);
+		// Disabling the policy cannot manufacture a usable path.
+		// Even stopped announces must wait for the pending wake.
+		assert (tunnel.m_Waking && !tunnel.WakePool ());
+		assert (tunnel.AddTracker ("http://first.i2p/announce", false) == 0);
+		auto pending = std::make_shared<Torrent> (Hash (79));
+		pending->SetAnnounce ("http://first.i2p/announce");
+		assert (pending->HasPeerID () && tunnel.IsTorrentTracker (0, *pending));
+		assert (!tunnel.RequestTracker (0, pending, eTrackerAnnounceEventStopped));
+		assert (!tunnel.m_TrackerRequests.Size ());
+	}
+
+	static void Trackers ()
+	{
+		Idle ();
+		// Separate the no-path wake fixture from allocation faults.
+		// This owner never suspended and no live executor is required.
+		boost::asio::io_context service;
+		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+		auto owner = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+		TorrentsTunnel tunnel ("admission-test", owner, "/unused-authority", "", false, "", false, { }, true);
 		assert (tunnel.AddTracker ("http://first.i2p/announce", false) == 0);
 		observed = 0;
 		tunnel.m_TrackerAppendCheckpointForTesting = &Fail;
@@ -495,7 +516,8 @@ struct TorrentAdmissionTestAccess
 		// separate transactions. Neither may strand an admitted request.
 		auto tracked = std::make_shared<Torrent> (Hash (79));
 		tracked->SetAnnounce ("http://first.i2p/announce");
-		assert (tracked->HasPeerID ());
+		assert (tracked->HasPeerID () && tunnel.IsTorrentTracker (0, *tracked));
+		assert (!tunnel.m_Waking && tunnel.WakePool ());
 		const TrackerRequestKey incumbentKey { tracked->GetInfoHash (), 1 };
 		const TrackerRequestKey candidateKey { tracked->GetInfoHash (), 0 };
 		assert (tunnel.AcquireTrackerRequest (incumbentKey, tracked));

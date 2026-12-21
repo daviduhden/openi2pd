@@ -147,6 +147,10 @@ A second service reference must restore the full target under the same
 lock as a demand change. Exercise the peerless seed, DHT exclusion,
 sharing and resume with no paths in `test-torrents-admission`. Never
 stop the destination executor to suspend a torrent pool.
+A pathless suspended pool remains in the waking state after switching
+the idle policy off. Keep that negative control on a separate owner
+from tracker construction fault injection. Witness tracker membership,
+peer ID and wake readiness before expecting an allocation checkpoint.
 
 Trace sequential ordering through shared-file priority, peer availability,
 the 32-piece window and the endgame fallback. Check local v2 settings

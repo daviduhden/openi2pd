@@ -2262,3 +2262,14 @@ PROP-009 lookup policy separates retention from selection. Check
 stored owner equality and public lookup refusal before and after the
 imports, plus successful lookup for the fresh control. Both credential
 steps passed separately. Pending new manual execution.
+
+## TF-1306-01 Tracker request fault injection after idle suspension
+
+Linux 50704752767 on 1306c65b549b3cb00a2d26bf40df5d2d38ed7392,
+GCC 13 job 156461599040 and Clang 17 job 156461598710, and OpenBSD 8.0
+50704369815 on b4cff55896437666e9d27ec70593d3ac6b27c227 job
+156460402697 aborted at test-torrents-admission.cpp:67 in FailRegistry.
+Disabling idle policy does not supply inbound and outbound paths.
+WakePool still refuses tracker dispatch before fault injection.
+Retain that refusal as an independent control and exercise allocation
+rollback on a separate ready owner. Pending manual CI tests.
