@@ -471,14 +471,14 @@ namespace data
 	}
 
 	LeaseSet2::LeaseSet2 (const uint8_t * buf, size_t len, std::shared_ptr<const BlindedPublicKey> key,
-		std::shared_ptr<LocalDestination> dest, const uint8_t * secret, CryptoKeyType preferredCrypto)
+		std::shared_ptr<LocalDestination> dest, const uint8_t * secret, CryptoKeyType preferredCrypto, uint8_t expectedAuth)
 		: LeaseSet (true)
 		, m_StoreType (NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 		, m_EncryptionType (0)
 		, m_PreferredEncryptionType (preferredCrypto)
 	{
 		SetBuffer (buf, len);
-		ReadFromBufferEncrypted (GetBuffer (), GetBufferLen (), key, dest, secret);
+		ReadFromBufferEncrypted (GetBuffer (), GetBufferLen (), key, dest, secret, expectedAuth);
 	}
 
 	void LeaseSet2::Update (
@@ -892,7 +892,7 @@ namespace data
 	}
 
 	void LeaseSet2::ReadFromBufferEncrypted (const uint8_t * buf, size_t len,
-		std::shared_ptr<const BlindedPublicKey> key, std::shared_ptr<LocalDestination> dest, const uint8_t * secret)
+		std::shared_ptr<const BlindedPublicKey> key, std::shared_ptr<LocalDestination> dest, const uint8_t * secret, uint8_t expectedAuth)
 	{
 		// Reused objects (Update) must not keep the previous outer validity,
 		// leases, keys or flags while parsing a new encrypted buffer.
@@ -1038,6 +1038,7 @@ namespace data
 			size_t lenOuterPlaintext = lenOuterCiphertext - 32;
 			std::vector<uint8_t> outerPlainText (lenOuterPlaintext);
 			i2p::crypto::ChaCha20 (outerCiphertext + 32, lenOuterPlaintext, keys, keys + 32, outerPlainText.data ());
+			if (expectedAuth && (outerPlainText.empty () || (outerPlainText.front () & 15) != expectedAuth)) return;
 			// inner key
 			// innerInput = authCookie || subcredential || publishedTimestamp
 			// innerSalt = innerCiphertext[0:32]

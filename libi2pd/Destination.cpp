@@ -36,6 +36,13 @@
 #include "NetDb.hpp"
 #include "I2NPProtocol.h"
 #include "Destination.h"
+#include "LeaseAccess.h"
+
+i2p::data::LeaseAccess & i2p::data::GetLeaseAccess ()
+{
+	static LeaseAccess access;
+	return access;
+}
 
 namespace i2p
 {
@@ -721,12 +728,19 @@ namespace client
 					// I2CP BlindingInfo; fall back to the session-wide
 					// i2cp.leaseSetPrivKey when the request carried none.
 					const uint8_t * authSecret = nullptr;
+					std::shared_ptr<const i2p::data::LeaseAccess::Entry> access;
 					if (request->authSecret.size () == 32)
 						authSecret = request->authSecret.data ();
 					else if (m_LeaseSetPrivKey)
 						authSecret = (const uint8_t *)*m_LeaseSetPrivKey;
+					else
+					{
+						access = i2p::data::GetLeaseAccess ().Acquire (GetIdentHash (), *request->requestedBlindedKey, key);
+						if (access) authSecret = access->secret.data ();
+					}
 					auto ls2 = std::make_shared<i2p::data::LeaseSet2> (buf + offset, len - offset,
-						request->requestedBlindedKey, shared_from_this (), authSecret, GetPreferredCryptoType ());
+						request->requestedBlindedKey, shared_from_this (), authSecret, GetPreferredCryptoType (),
+						access ? access->label.flag : uint8_t { 0 });
 					if (ls2->IsValid () && !ls2->IsExpired ())
 					{
 						// Types 1/3 above reject a reply that is not newer than

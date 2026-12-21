@@ -39,6 +39,7 @@ namespace data
 		SigningKeyType GetSigType () const { return m_SigType; };
 		SigningKeyType GetBlindedSigType () const { return m_BlindedSigType; };
 		bool IsValid () const; // signature type must be blindable
+		bool RequiresClientAuth () const { return m_IsClientAuth; }
 
 		void GetSubcredential (const uint8_t * blinded, size_t len, uint8_t * subcredential) const; // 32 bytes
 		size_t GetBlindedKey (

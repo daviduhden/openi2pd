@@ -19,6 +19,7 @@
 #include <vector>
 
 #include "Blinding.h"
+#include "LeaseAccess.h"
 #include "Crypto.h"
 #include "I2PEndian.h"
 #include "Identity.h"
@@ -209,6 +210,30 @@ void TestOuterTimestampSurvivesBothParses ()
 	// authoritative.
 	auto blindedKey = std::make_shared<BlindedPublicKey> (keys.GetPublic ());
 	LeaseSet2 olderDecrypted (olderBuffer.data () + 1, olderBuffer.size () - 1, blindedKey, nullptr, nullptr);
+	LeaseAccess access;
+	const BlindedPublicKey authorized (keys.GetPublic (), true);
+	const auto local = keys.GetPublic ()->GetIdentHash ();
+	const auto dailyStore = authorized.GetStoreHash ();
+	const auto header = "v1 example " + local.ToBase32 () + " " + authorized.ToB33 () + " psk ";
+	const auto body = "\n" + std::string (32, 'x');
+	assert (!access.Import (header + "1" + body));
+	const auto record = header + std::to_string (now + 600) + body;
+	assert (access.Import (record));
+	assert (!access.Import (record));
+	assert (!access.Acquire (IdentHash {}, authorized, dailyStore));
+	assert (!access.Acquire (local, authorized, authorized.GetStoreHash ("20000101")));
+	assert (!access.Acquire (local, *blindedKey, dailyStore));
+	auto active = access.Acquire (local, authorized, dailyStore);
+	assert (active && active->label.flag == 3);
+	LeaseSet2 wrongMode (olderBuffer.data () + 1, olderBuffer.size () - 1, blindedKey, nullptr,
+		active->secret.data (), CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, active->label.flag);
+	assert (!wrongMode.IsValid ());
+	assert (access.Revoke (active->label.ticket));
+	assert (!access.Acquire (local, authorized, dailyStore));
+	assert (access.Import (record));
+	assert (!access.Revoke (active->label.ticket));
+	access.Clear ();
+	assert (access.List ().empty ());
 	LeaseSet2 newerDecrypted (newerBuffer.data () + 1, newerBuffer.size () - 1, blindedKey, nullptr, nullptr);
 	assert (olderDecrypted.IsValid ());
 	assert (newerDecrypted.IsValid ());
