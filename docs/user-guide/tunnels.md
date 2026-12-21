@@ -441,6 +441,14 @@ without sending application data or retrying over plaintext. Reloading
 a changed TLS section or an explicit trust bundle replaces its
 connections, so plan for reconnects.
 
+Select the server under Services and press `c` in the TUI, or choose
+**Backend TLS** in Android runtime administration. The display shows
+whether TLS is enabled, which trust store is used and the last connection
+result for this configuration. Name or IP mismatches, invalid dates and
+other chain errors are distinct. A port mapping shares this result with
+other mappings on the same server. Reading it does not initiate a connection
+or reveal a certificate, CA path or backend address.
+
 Server/IRC tunnels
 -------------------
 

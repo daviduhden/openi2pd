@@ -323,6 +323,19 @@ final class RuntimeAdminPolicy {
         return Collections.unmodifiableList(entries);
     }
 
+    record BackendTLS(String source, String result) {}
+
+    static BackendTLS backendTLS(String data) {
+        if (data == null || data.length() > 32) return null;
+        if ("backend|off|idle".equals(data)) return new BackendTLS("off", "idle");
+        String[] parts = data.split("\\|", -1);
+        if (parts.length != 3 || !parts[0].equals("backend")
+                || !parts[1].matches("system|private")
+                || !parts[2].matches("idle|setup|connect|timeout|handshake|trust|time|identity|verified"))
+            return null;
+        return new BackendTLS(parts[1], parts[2]);
+    }
+
     /** Public leaf data only. No subject, file or private key. */
     record Certificate(String validity, String digest) {}
 

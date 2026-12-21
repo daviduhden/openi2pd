@@ -334,6 +334,9 @@ namespace client
 		/// A stale ticket or non-TLS service returns an empty digest.
 		/// No certificate or private key bytes cross this boundary.
 		i2p::data::TrustEntry ListenerCertificate (std::string_view ticket);
+		/// Inspect an existing server instance without probing it.
+		/// Stale tickets return an empty result.
+		std::string BackendTLSStatus (std::string_view ticket);
 		/// Serialize a reviewed action with reload and consume the
 		/// ticket on admission. False also covers stale tickets.
 		bool SetTunnelState (std::string_view ticket, bool start);

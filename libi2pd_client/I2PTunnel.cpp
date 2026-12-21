@@ -298,8 +298,13 @@ namespace client
 		{
 			m_SSL = std::make_shared<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> (*m_Socket, *sslCtx);
 			const auto * server = dynamic_cast<const I2PServerTunnel *> (owner.get ());
-			if (!server || !stream || !server->ConfigureBackendTLS (m_SSL->native_handle (), stream->GetLocalPort ()))
+			m_BackendTLS = server ? server->BackendTLS () : nullptr;
+			if (!server || !m_BackendTLS || !stream ||
+				!server->ConfigureBackendTLS (m_SSL->native_handle (), stream->GetLocalPort ()))
+			{
+				if (m_BackendTLS) m_BackendTLS->Record (BackendTLSObservation::Result::Setup);
 				throw std::runtime_error ("Unable to bind tunnel TLS peer identity");
+			}
 		}
 	}
 
@@ -648,6 +653,7 @@ namespace client
 		if (m_Closed) return;
 		if (ecode)
 		{
+			if (m_BackendTLS) m_BackendTLS->Record (BackendTLSObservation::Result::Connect);
 			LogPrint (eLogError, "I2PTunnel: Connect error to ", m_RemoteEndpoint, " : ", ecode.message ());
 			Terminate ();
 		}
@@ -665,7 +671,10 @@ namespace client
 					{
 						if (error) return;
 						if (auto self = weak.lock (); self && self->m_HandshakePending.exchange (false))
+						{
+							self->m_BackendTLS->Record (BackendTLSObservation::Result::Timeout);
 							self->Terminate ();
+						}
 					});
 					m_SSL->async_handshake (boost::asio::ssl::stream_base::client,
 						[self = shared_from_this (), timer] (const boost::system::error_code & error)
@@ -677,6 +686,7 @@ namespace client
 				}
 				catch (...)
 				{
+					m_BackendTLS->Record (BackendTLSObservation::Result::Setup);
 					Terminate ();
 				}
 			}
@@ -688,7 +698,7 @@ namespace client
 	void I2PTunnelConnection::HandleHandshake (const boost::system::error_code & ecode)
 	{
 		if (!m_HandshakePending.exchange (false) || m_Closed) return;
-		if (ecode || SSL_get_verify_result (m_SSL->native_handle ()) != X509_V_OK)
+		if (!m_BackendTLS->Finish (m_SSL->native_handle (), !ecode))
 		{
 			LogPrint (eLogError, "I2PTunnel: Backend TLS handshake failed");
 			Terminate ();
@@ -1440,6 +1450,52 @@ namespace client
 			LogPrint (eLogError, "I2PTunnel: Can't set local address ", localAddress);
 	}
 
+	bool BackendTLSObservation::Finish (SSL * session, bool complete) noexcept
+	{
+		auto outcome = Result::Setup;
+		if (session && (SSL_get_verify_mode (session) & SSL_VERIFY_PEER))
+		{
+			switch (SSL_get_verify_result (session))
+			{
+			case X509_V_OK:
+				outcome = complete && SSL_is_init_finished (session) ? Result::Verified : Result::Handshake;
+				break;
+			case X509_V_ERR_HOSTNAME_MISMATCH:
+			case X509_V_ERR_IP_ADDRESS_MISMATCH:
+				outcome = Result::Identity;
+				break;
+			case X509_V_ERR_CERT_HAS_EXPIRED:
+			case X509_V_ERR_CERT_NOT_YET_VALID:
+				outcome = Result::Time;
+				break;
+			default:
+				outcome = Result::Trust;
+			}
+		}
+		Record (outcome);
+		// Concurrent handshakes share a display slot only. Never read
+		// another connection's outcome to authorize this stream.
+		return outcome == Result::Verified;
+	}
+
+	std::string BackendTLSObservation::Snapshot () const
+	{
+		std::string prefix = m_Custom ? "backend|private|" : "backend|system|";
+		switch (m_Result.load ())
+		{
+		case Result::Idle: return prefix + "idle";
+		case Result::Setup: return prefix + "setup";
+		case Result::Connect: return prefix + "connect";
+		case Result::Timeout: return prefix + "timeout";
+		case Result::Handshake: return prefix + "handshake";
+		case Result::Trust: return prefix + "trust";
+		case Result::Time: return prefix + "time";
+		case Result::Identity: return prefix + "identity";
+		case Result::Verified: return prefix + "verified";
+		}
+		return {};
+	}
+
 	void I2PServerTunnel::EnableBackendTLS (const std::string & caFile)
 	{
 		auto ctx = std::make_shared<boost::asio::ssl::context> (boost::asio::ssl::context::tls_client);
@@ -1454,6 +1510,7 @@ namespace client
 				throw std::runtime_error ("Tunnel CA file requires an absolute path");
 			ctx->load_verify_file (caFile);
 		}
+		m_BackendTLS = std::make_shared<BackendTLSObservation> (!caFile.empty ());
 		m_SSLCtx = std::move (ctx);
 	}
 

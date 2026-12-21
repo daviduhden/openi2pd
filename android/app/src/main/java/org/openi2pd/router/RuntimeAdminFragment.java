@@ -375,10 +375,11 @@ public final class RuntimeAdminFragment extends Fragment {
                 share.setOnClickListener(v -> showAddress(dialogs.token(), service));
                 row.addView(share);
             }
-            if (service.kind().equals("tlsclient") || service.kind().equals("tlsircclient")) {
+            boolean backend = service.kind().matches("server|http|httpbidirserver|irc");
+            if (backend || service.kind().equals("tlsclient") || service.kind().equals("tlsircclient")) {
                 var inspect = UiFactory.button(requireContext());
-                inspect.setText(R.string.service_certificate);
-                inspect.setOnClickListener(v -> showCertificate(dialogs.token(), service));
+                inspect.setText(backend ? R.string.backend_tls : R.string.service_certificate);
+                inspect.setOnClickListener(v -> showCertificate(dialogs.token(), service, backend));
                 row.addView(inspect);
             }
             if (service.kind().equals("torrents")) {
@@ -461,12 +462,41 @@ public final class RuntimeAdminFragment extends Fragment {
                 .setPositiveButton(android.R.string.ok, null));
     }
 
-    private void showCertificate(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
+    private void showCertificate(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service,
+            boolean backend) {
         if (!maySubmitDialog(token)) return;
         busy = true;
         model.tunnelAdmin("certificate", service.ticket(), 0, response -> {
             if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
             busy = false;
+            if (backend) {
+                var info = RuntimeAdminPolicy.backendTLS(response);
+                if (info == null) {
+                    status.setText(R.string.tunnel_reload_unavailable);
+                    return;
+                }
+                int label = switch (info.result()) {
+                    case "idle" -> R.string.backend_idle;
+                    case "setup" -> R.string.backend_setup;
+                    case "connect" -> R.string.backend_connect;
+                    case "timeout" -> R.string.backend_timeout;
+                    case "handshake" -> R.string.backend_handshake;
+                    case "trust" -> R.string.backend_trust;
+                    case "time" -> R.string.backend_time;
+                    case "identity" -> R.string.backend_identity;
+                    case "verified" -> R.string.backend_verified;
+                    default -> R.string.tunnel_reload_unavailable;
+                };
+                String body = info.source().equals("off") ? getString(R.string.backend_plain)
+                        : getString(info.source().equals("system") ? R.string.backend_system
+                                                                  : R.string.backend_private)
+                                + "\n" + getString(label);
+                showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                        .setTitle(service.name())
+                        .setMessage(body)
+                        .setPositiveButton(android.R.string.ok, null));
+                return;
+            }
             var details = RuntimeAdminPolicy.certificate(response);
             if (details == null) {
                 status.setText(R.string.tunnel_reload_unavailable);

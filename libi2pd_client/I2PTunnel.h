@@ -97,6 +97,24 @@ namespace client
 		mutable boost::asio::ssl::context m_Context { boost::asio::ssl::context::tls_server };
 	};
 
+	/// One last result per configured trust context. Connections own
+	/// the observation independently of the server and its successors.
+	class BackendTLSObservation final
+	{
+	public:
+		enum class Result { Idle, Setup, Connect, Timeout, Handshake, Trust, Time, Identity, Verified };
+		explicit BackendTLSObservation (bool custom): m_Custom (custom) {}
+		void Record (Result result) noexcept { m_Result.store (result); }
+		/// Gate application IO on both transport and verification.
+		[[nodiscard]] bool Finish (SSL * session, bool complete) noexcept;
+		/// Only the trust source and a closed result cross IPC.
+		std::string Snapshot () const;
+
+	private:
+		const bool m_Custom;
+		std::atomic<Result> m_Result { Result::Idle };
+	};
+
 	class TunnelTLSWire;
 
 	/// Bridges a local TCP socket and an I2P stream, optionally through
@@ -161,6 +179,7 @@ namespace client
 		std::shared_ptr<boost::asio::ip::tcp::socket> m_Socket;
 		std::shared_ptr<boost::asio::ssl::stream<boost::asio::ip::tcp::socket &>> m_SSL;
 		std::shared_ptr<TunnelTLSWire> m_Listener;
+		std::shared_ptr<BackendTLSObservation> m_BackendTLS;
 		std::unique_lock<std::recursive_mutex> ListenerGuard ();
 		std::atomic<bool> m_HandshakePending { false };
 		std::atomic<bool> m_Closed { false };
@@ -408,6 +427,7 @@ namespace client
 		/// Bind a fresh client SSL to the configured target for this
 		/// port. Caller owns the SSL and must discard it on failure.
 		[[nodiscard]] bool ConfigureBackendTLS (SSL * ssl, uint16_t localPort) const;
+		std::shared_ptr<BackendTLSObservation> BackendTLS () const { return m_BackendTLS; }
 		std::shared_ptr<boost::asio::ssl::context> GetSSLCtx () const { return m_SSLCtx; };
 
 		void SetLocalAddress (const std::string & localAddress);
@@ -478,6 +498,7 @@ namespace client
 		std::atomic<uint64_t> m_Generation;
 		std::unique_ptr<boost::asio::ip::address> m_LocalAddress;
 		std::shared_ptr<boost::asio::ssl::context> m_SSLCtx;
+		std::shared_ptr<BackendTLSObservation> m_BackendTLS;
 		// Guarded by m_ResolverMutex: Stop() runs on the caller's thread
 		// while the resolver completion runs on the destination's io_context.
 		mutable std::mutex m_ResolverMutex;

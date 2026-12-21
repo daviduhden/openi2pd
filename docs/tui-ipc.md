@@ -323,6 +323,14 @@ SHA-256 digest and a validity label only for that listener ticket.
 `soon` means expiration within 30 days, `current` means outside that
 warning period, and `invalid` means outside the validity window.
 
+For a TCP, HTTP, bidirectional HTTP or IRC server, `c` uses that same
+ticket-bound read to report `backend|off|idle` or
+`backend|<system or private>|<result>`. Here `system` denotes the default
+provider roots and `private` the configured CA bundle. The result is one
+of `idle`, `setup`, `connect`, `timeout`, `handshake`, `trust`, `time`,
+`identity` or `verified`. This is a snapshot of the last attempt across
+all mapped ports. No network probe is sent.
+
 Mark up to 16 services with `b`, clear with `B`, then use `+`, `-` or
 `R` for `start`, `stop` or `restart`. Review the selected names in order
 with the arrow keys. Press `a` on the last row to apply or Esc to cancel.

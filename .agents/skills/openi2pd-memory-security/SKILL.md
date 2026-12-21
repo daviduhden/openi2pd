@@ -289,7 +289,13 @@ that target, including per-port mappings. Keep HTTP header overrides out
 of SNI and certificate matching. Review reload from a plaintext handler
 and trust-store replacement separately. The in-memory handshake matrix
 in `tests/test-i2ptunnel-targets.cpp` exercises both IP and DNS identity
-checks. It cannot establish that the service sandbox admits a CA path.
+checks against a separately issued leaf and a temporary public root.
+The loopback probe witnesses application handoff before and after CA
+installation. Neither proves a sandbox admits a deployed CA path. Check
+BackendTLSObservation::Finish against the current SSL session. The
+atomic snapshot is shared across ports for display only and cannot
+authorize another connection. Keep TUNNEL-CERT tied to the live owner
+and restrict backend replies to trust profile and categorical result.
 
 For readiness queues, publish wait authority after async registration
 succeeds. Reserve selection capacity before moving callbacks; if rearm

@@ -83,6 +83,22 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void backendShowsOnlyTrustProfileAndClosedStatus() {
+        for (String token : new String[]{"idle", "setup", "connect", "timeout",
+                "handshake", "trust", "time", "identity", "verified"}) {
+            var status = RuntimeAdminPolicy.backendTLS("backend|private|" + token);
+            assertEquals("private", status.source());
+            assertEquals(token, status.result());
+        }
+        assertEquals("off", RuntimeAdminPolicy.backendTLS("backend|off|idle").source());
+        assertEquals("system", RuntimeAdminPolicy.backendTLS("backend|system|trust").source());
+        for (String bad : new String[]{"backend|off|verified", "backend|private|error",
+                "backend|/ca.pem|setup", "backend|system|identity|example", "backend|system|"})
+            assertTrue(RuntimeAdminPolicy.backendTLS(bad) == null);
+        assertTrue(RuntimeAdminPolicy.certificate("backend|system|verified") == null);
+    }
+
+    @Test
     public void certificateOnlyAdmitsPublicDigestAndValidity() {
         String digest = "0123456789abcdef".repeat(4);
         assertEquals(digest, RuntimeAdminPolicy.certificate("soon|" + digest).digest());

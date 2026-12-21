@@ -1275,7 +1275,7 @@ namespace tui
 	std::string TunnelCertificate (std::string_view ticket)
 	{
 		auto observed = i2p::client::context.ListenerCertificate (ticket);
-		if (observed.fingerprint.size () != 64) return {};
+		if (observed.fingerprint.size () != 64) return i2p::client::context.BackendTLSStatus (ticket);
 		return std::string (!observed.current ? "invalid|" : observed.expiresSoon ? "soon|" : "current|")
 			+ observed.fingerprint;
 	}

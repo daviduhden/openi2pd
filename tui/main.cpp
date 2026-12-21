@@ -7371,11 +7371,46 @@ void App::HandleKey (int key)
 		case 'c':
 		{
 			const auto * item = SelectedTunnelService ();
-			if (!item || (item->kind != "tlsclient" && item->kind != "tlsircclient")) return;
+			if (!item) return;
+			const bool backend = item->kind == "server" || item->kind == "http" ||
+				item->kind == "irc" || item->kind == "httpbidirserver";
+			if (!backend && item->kind != "tlsclient" && item->kind != "tlsircclient") return;
 			std::string reply;
 			if (!Request ("TUNNEL-CERT " + item->ticket, reply)) return;
 			const auto value = MapValue (ParseFieldMap (reply), "certificate");
 			const auto fields = Split (value, '|');
+			if (backend)
+			{
+				std::string detail;
+				if (value == "backend|off|idle")
+					detail = i2p::i18n::tr ("Backend TLS disabled");
+				else if (fields.size () == 3 && fields[0] == "backend" &&
+					(fields[1] == "private" || fields[1] == "system"))
+				{
+					std::string_view result;
+					if (fields[2] == "idle") result = i2p::i18n::tr ("No connection result yet");
+					else if (fields[2] == "setup") result = i2p::i18n::tr ("Cannot configure backend TLS");
+					else if (fields[2] == "connect") result = i2p::i18n::tr ("Backend TCP connection failed");
+					else if (fields[2] == "timeout") result = i2p::i18n::tr ("TLS handshake timed out");
+					else if (fields[2] == "handshake") result = i2p::i18n::tr ("TLS handshake failed");
+					else if (fields[2] == "trust") result = i2p::i18n::tr ("Certificate chain rejected");
+					else if (fields[2] == "time") result = i2p::i18n::tr ("Certificate outside validity period");
+					else if (fields[2] == "identity") result = i2p::i18n::tr ("Certificate name or IP mismatch");
+					else if (fields[2] == "verified") result = i2p::i18n::tr ("Last connection verified");
+					if (!result.empty ())
+					{
+						detail = fields[1] == "private" ? i2p::i18n::tr ("Configured CA bundle")
+							: i2p::i18n::tr ("Default trust store");
+						detail += " · ";
+						detail += result;
+					}
+				}
+				if (detail.empty ()) return SetStatus ("Profile unavailable or invalid", true);
+				m_ServiceHeading = std::string (i2p::i18n::tr ("Backend TLS")) + " · Esc";
+				m_ServiceDetail = std::move (detail);
+				m_Dirty = true;
+				return;
+			}
 			if (fields.size () != 2 || fields[1].size () != 64 ||
 				fields[1].find_first_not_of ("0123456789abcdef") != std::string_view::npos)
 			{

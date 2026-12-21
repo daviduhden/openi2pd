@@ -13,6 +13,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <ctime>
 #include <filesystem>
 #include <fstream>
@@ -21,6 +22,7 @@
 
 #include <boost/asio.hpp>
 #include <openssl/err.h>
+#include <openssl/pem.h>
 #include <openssl/rsa.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
@@ -69,6 +71,20 @@ struct Fixture
 const std::string BasicPost = "POST /upload HTTP/1.1\r\nHost: peer\r\nContent-Length: 0\r\n\r\n";
 const std::string BasicGet = "GET / HTTP/1.1\r\nHost: peer\r\n\r\n";
 
+// Witness the real application handoff, before any stream receive or
+// WEBIRC injection can occur. The production connection owns all
+// network and handshake callbacks.
+struct BackendProbe final: i2p::client::I2PTunnelConnection
+{
+	using I2PTunnelConnection::I2PTunnelConnection;
+	bool admitted = false;
+	void Established () override
+	{
+		admitted = true;
+		Terminate ();
+	}
+};
+
 // Generate a private, short-lived test identity in memory. Handshake
 // both endpoints over memory BIOs so a successful control also proves
 // that the failure cases reached certificate verification.
@@ -98,6 +114,34 @@ void CheckBackendTLS (Fixture & fixture)
 	EVP_PKEY * raw = nullptr;
 	assert (EVP_PKEY_keygen (generator.get (), &raw) > 0);
 	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (raw, EVP_PKEY_free);
+	// Issue a distinct leaf under a private CA. Only the public root
+	// reaches the temporary filesystem, through the real PEM loader.
+	EVP_PKEY * rawCA = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &rawCA) > 0);
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> caKey (rawCA, EVP_PKEY_free);
+	std::unique_ptr<X509, decltype (&X509_free)> ca (X509_new (), X509_free);
+	assert (ca && X509_set_version (ca.get (), 2) == 1);
+	assert (ASN1_INTEGER_set (X509_get_serialNumber (ca.get ()), 2) == 1);
+	assert (X509_gmtime_adj (X509_getm_notBefore (ca.get ()), -86400));
+	assert (X509_gmtime_adj (X509_getm_notAfter (ca.get ()), 86400));
+	assert (X509_set_pubkey (ca.get (), caKey.get ()) == 1);
+	const unsigned char issuer[] = "Private test CA";
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> subject (X509_NAME_new (), X509_NAME_free);
+	assert (subject && X509_NAME_add_entry_by_txt (subject.get (), "CN", MBSTRING_ASC, issuer, -1, -1, 0) == 1);
+	assert (X509_set_subject_name (ca.get (), subject.get ()) == 1);
+	assert (X509_set_issuer_name (ca.get (), subject.get ()) == 1);
+	char constraints[] = "critical,CA:TRUE";
+	char usage[] = "critical,keyCertSign,cRLSign";
+	auto extension = [&] (int nid, char * text)
+	{
+		std::unique_ptr<X509_EXTENSION, decltype (&X509_EXTENSION_free)> value (
+			X509V3_EXT_nconf_nid (nullptr, nullptr, nid, text), X509_EXTENSION_free);
+		assert (value && X509_add_ext (ca.get (), value.get (), -1) == 1);
+	};
+	extension (NID_basic_constraints, constraints);
+	extension (NID_key_usage, usage);
+	assert (X509_sign (ca.get (), caKey.get (), EVP_sha256 ()) > 0);
+
 	std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
 	assert (cert && X509_set_version (cert.get (), 2) == 1);
 	assert (ASN1_INTEGER_set (X509_get_serialNumber (cert.get ()), 1) == 1);
@@ -108,12 +152,12 @@ void CheckBackendTLS (Fixture & fixture)
 	const unsigned char cn[] = "backend.example";
 	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, cn, -1, -1, 0) == 1);
 	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
-	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
+	assert (X509_set_issuer_name (cert.get (), subject.get ()) == 1);
 	char sans[] = "DNS:backend.example,IP:127.0.0.1,IP:::1";
 	std::unique_ptr<X509_EXTENSION, decltype (&X509_EXTENSION_free)> ext (
 		X509V3_EXT_nconf_nid (nullptr, nullptr, NID_subject_alt_name, sans), X509_EXTENSION_free);
 	assert (ext && X509_add_ext (cert.get (), ext.get (), -1) == 1);
-	assert (X509_sign (cert.get (), key.get (), EVP_sha256 ()) > 0);
+	assert (X509_sign (cert.get (), caKey.get (), EVP_sha256 ()) > 0);
 	boost::asio::ssl::context server (boost::asio::ssl::context::tls_server);
 	assert (SSL_CTX_use_certificate (server.native_handle (), cert.get ()) == 1);
 	assert (SSL_CTX_use_PrivateKey (server.native_handle (), key.get ()) == 1);
@@ -139,10 +183,13 @@ void CheckBackendTLS (Fixture & fixture)
 			auto * to = step % 2 ? client.get () : peer.get ();
 			ERR_clear_error ();
 			int rc = SSL_do_handshake (from);
-			if (rc == 1 && from == client.get ()) return true;
+			if (rc == 1 && from == client.get ())
+				return tunnel->BackendTLS ()->Finish (from, true);
 			if (rc != 1 && SSL_get_error (from, rc) != SSL_ERROR_WANT_READ)
 			{
 				assert (from == client.get () && SSL_get_verify_result (from) != X509_V_OK);
+				assert (!tunnel->BackendTLS ()->Finish (from, false));
+				assert (SSL_pending (peer.get ()) == 0);
 				ERR_clear_error ();
 				return false;
 			}
@@ -156,14 +203,89 @@ void CheckBackendTLS (Fixture & fixture)
 		assert (false);
 		return false;
 	};
+	auto previous = tunnel->BackendTLS ();
+	assert (previous && previous->Snapshot () == "backend|system|idle");
+	assert (!previous->Finish (reserved.get (), true));
+	assert (previous->Snapshot () == "backend|system|setup");
+	Session incomplete (SSL_new (ctx), SSL_free);
+	assert (incomplete && tunnel->ConfigureBackendTLS (incomplete.get (), 80));
+	SSL_set_connect_state (incomplete.get ());
+	assert (!previous->Finish (incomplete.get (), false));
+	assert (previous->Snapshot () == "backend|system|handshake");
 	assert (!handshake (80));
-	assert (X509_STORE_add_cert (SSL_CTX_get_cert_store (ctx), cert.get ()) == 1);
+	assert (previous->Snapshot () == "backend|system|trust");
+	const auto root = std::filesystem::temp_directory_path ()
+		/ ("openi2pd-tls-" + std::to_string (i2p::crypto::RandomUInt32 ()));
+	assert (std::filesystem::create_directory (root));
+	const auto pem = (root / "ca.pem").string ();
+	auto invalid = [&] (const std::string & path)
+	{
+		try
+		{
+			tunnel->EnableBackendTLS (path);
+			assert (false);
+		}
+		catch (const std::exception &) { ERR_clear_error (); }
+		assert (tunnel->GetSSLCtx ()->native_handle () == ctx && tunnel->BackendTLS () == previous);
+	};
+	invalid ("relative.pem");
+	invalid (pem);
+	assert (i2p::fs::AtomicWrite (pem, "invalid\n"));
+	invalid (pem);
+	std::unique_ptr<BIO, decltype (&BIO_free)> bundle (BIO_new (BIO_s_mem ()), BIO_free);
+	assert (bundle && PEM_write_bio_X509 (bundle.get (), ca.get ()) == 1);
+	char * data = nullptr;
+	const auto length = BIO_get_mem_data (bundle.get (), &data);
+	assert (length > 0 && i2p::fs::AtomicWrite (pem, { data, static_cast<size_t> (length) }));
+	invalid (pem + std::string (1, '\0') + "suffix");
+	auto loopback = [&] (bool trusted)
+	{
+		using TCP = boost::asio::ip::tcp;
+		auto & io = fixture.service;
+		if (io.stopped ()) io.restart ();
+		TCP::acceptor listener (io, TCP::endpoint (boost::asio::ip::address_v4::loopback (), 0));
+		auto port = std::make_shared<i2p::stream::StreamingDestination> (fixture.destination);
+		auto stream = std::make_shared<i2p::stream::Stream> (io, port);
+		auto connection = std::make_shared<BackendProbe> (tunnel, stream, listener.local_endpoint (),
+			tunnel->GetSSLCtx ());
+		auto peer = std::make_shared<boost::asio::ssl::stream<TCP::socket>> (io, server);
+		auto done = std::make_shared<bool> (false);
+		listener.async_accept (peer->next_layer (), [peer, done] (const boost::system::error_code & ec)
+		{
+			assert (!ec);
+			peer->async_handshake (boost::asio::ssl::stream_base::server,
+				[peer, done] (const boost::system::error_code &)
+			{
+				assert (SSL_pending (peer->native_handle ()) == 0);
+				*done = true;
+			});
+		});
+		connection->Connect (false);
+		io.run_for (std::chrono::seconds (10));
+		assert (*done && connection->admitted == trusted);
+		assert (tunnel->BackendTLS ()->Snapshot () == (trusted
+			? "backend|private|verified" : "backend|system|trust"));
+		if (io.stopped ()) io.restart ();
+	};
+	loopback (false);
+	tunnel->EnableBackendTLS (pem);
+	ctx = tunnel->GetSSLCtx ()->native_handle ();
+	assert (std::filesystem::remove (pem));
+	assert (std::filesystem::remove (root));
+	auto status = tunnel->BackendTLS ();
+	assert (status && status != previous && status->Snapshot () == "backend|private|idle");
+	loopback (true);
 	assert (handshake (80));
+	assert (status->Snapshot () == "backend|private|verified");
 	assert (!handshake (81));
+	assert (status->Snapshot () == "backend|private|identity");
 	assert (!handshake (82));
+	assert (status->Snapshot () == "backend|private|identity");
 	assert (handshake (83));
 	assert (handshake (84));
 	assert (!handshake (80, true));
+	assert (status->Snapshot () == "backend|private|time");
+	assert (previous->Snapshot () == "backend|system|trust");
 }
 } // namespace
 

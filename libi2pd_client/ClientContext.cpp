@@ -701,6 +701,22 @@ namespace client
 		return {};
 	}
 
+	std::string ClientContext::BackendTLSStatus (std::string_view ticket)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (!ManagedTunnel::ValidId (ticket)) return {};
+		for (const auto & [endpoint, tunnel] : GetServerTunnelsSnapshot ())
+		{
+			if (!tunnel) continue;
+			auto found = m_ServiceTickets.find (tunnel->GetName ());
+			if (found == m_ServiceTickets.end () || found->second.token != ticket ||
+				found->second.owner.lock () != tunnel || found->second.running != tunnel->IsRunning ()) continue;
+			auto status = tunnel->BackendTLS ();
+			return status ? status->Snapshot () : "backend|off|idle";
+		}
+		return {};
+	}
+
 	bool ClientContext::SetTunnelState (std::string_view ticket, bool start)
 	{
 		return ApplyTunnelBatch ({ &ticket, 1 }, start ? TunnelAction::Start : TunnelAction::Stop) == "a";
