@@ -1544,3 +1544,15 @@ at c7168832f5ea32f941e74f392b13c0a3b87372e5, tui/main.cpp 4347 and
 before shifting. The producer uses unsigned flags throughout.
 C2664 at 5657 and 5734 is the separate CE-C716-02 prompt issue.
 The compiled manual passed. MSYS2 stopped earlier at CE-38B7-01.
+
+### CW-0A7C-01 — generated Debian pre-dependencies
+
+Packaging 50710583344, job 156479938653 at 0a7c0695. Lintian warned
+on postinst:135 and prerm:10. The uploaded i2pd_2.61.0-5_amd64.deb
+control archive contains both generated invoke-rc.d calls with
+--skip-systemd-native and no Pre-Depends field. Debhelper
+13.31ubuntu1 left the existing substitution empty. Preserve that
+substitution and require init-system-helpers explicitly. Inspect the
+built package field in CI. The same two warnings occurred in 50696179559,
+50698207867, 50699951021, 50704366865, 50706115406 and 50708157426.
+This is package metadata, separate from compiler diagnostics.

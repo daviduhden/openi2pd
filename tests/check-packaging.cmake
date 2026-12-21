@@ -159,8 +159,8 @@ assert_contains("${static_debian_control}" "Rules-Requires-Root: no"
 assert_absent("${static_debian_control}" "Rules-Requires-Root: binary-targets"
   "static package still uses the obsolete binary-targets value")
 
-assert_contains("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}"
-  "main package must keep the debhelper init Pre-Depends substitution")
+assert_contains("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}, init-system-helpers (>= 1.54~)"
+  "main package must keep generated pre-dependencies and require invoke-rc.d flag support")
 assert_absent("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}, adduser"
   "main package must not put adduser in Pre-Depends")
 assert_contains("${debian_control}" "\${perl:Depends}" "main package must use dh_perl substitution")

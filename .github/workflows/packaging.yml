@@ -296,6 +296,8 @@ jobs:
           set -o pipefail
           lintian --profile debian --fail-on error ../i2pd_*.changes \
             | tee ../lintian.log
+          dpkg-deb --field ../i2pd_*.deb Pre-Depends |
+            grep -E "(^|,)[[:space:]]*init-system-helpers([[:space:]]|,|$)"
       - name: Install packages and run DEP-8 smoke test
         run: |
           sudo env DEBIAN_FRONTEND=noninteractive apt-get install -y \

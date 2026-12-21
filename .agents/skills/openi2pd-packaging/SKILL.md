@@ -373,3 +373,7 @@ source revision. Run static build and packaging containers by their
 resolved image IDs and retain registry digests. A failure-time upload
 contains evidence, so check the workflow result before treating an
 artifact as a release candidate.
+
+Check invoke-rc.d flags against the generated Pre-Depends field in the
+same control archive. The debhelper substitution can be empty even
+when the generated maintainer scripts pass --skip-systemd-native.

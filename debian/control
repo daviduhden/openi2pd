@@ -33,7 +33,7 @@ Vcs-Browser: https://github.com/daviduhden/openi2pd
 
 Package: i2pd
 Architecture: any
-Pre-Depends: ${misc:Pre-Depends}
+Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)
 Depends: ${shlibs:Depends}, ${misc:Depends}, ${perl:Depends}, adduser
 Recommends: ca-certificates, logrotate, openssl
 Suggests: apparmor, i2pd-tui, libio-socket-ssl-perl
