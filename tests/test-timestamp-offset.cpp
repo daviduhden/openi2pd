@@ -11,6 +11,9 @@
  */
 
 #include <atomic>
+#include <cassert>
+#include <limits>
+#include <string_view>
 #include <chrono>
 #include <cstdint>
 #include <cstdlib>
@@ -20,10 +23,63 @@
 
 #include "Timestamp.h"
 
+namespace
+{
+void CheckSlew ()
+{
+	using namespace i2p::util;
+	using Source = ProtocolClock::Reference;
+	ProtocolClock clock;
+	constexpr uint64_t wall = 86400000 - 500;
+	assert (clock.Set (Source::System, 1, wall, 0));
+	auto initial = clock.Read (wall, 0);
+	assert (initial == wall + 1000 && initial / 60000 == 1440 && initial / 3600000 == 24);
+	char date[9] { };
+	GetDateString (initial / 1000, date);
+	assert (std::string_view (date) == "19700102");
+	assert (clock.Set (Source::System, 0, wall, 0));
+	assert (clock.Read (wall + 24, 24) == initial + 24);
+	assert (clock.Read (wall + 25, 25) == initial + 24);
+	assert (clock.Read (wall + 25, 50) == initial + 24);
+	assert (clock.Read (wall + 25000, 25000) == wall + 25000);
+	assert (clock.Status ().appliedMs == 0);
+	assert (clock.Set (Source::Applied, 2, wall + 25000, 25000));
+	assert (clock.Set (Source::Applied, 2, wall + 25000, 25000));
+	assert (clock.Status ().targetMs == 2000);
+	assert (clock.Read (wall + 1000000, 1000000) == wall + 1000000);
+	assert (clock.Read (wall + 1000025, 1000025) == wall + 1000026);
+	// A system jump does not create unearned progress.
+	assert (clock.Read (wall, 1000050) == wall + 1);
+	assert (clock.Read (wall + 50000, 1050050) == wall + 52000);
+
+	ProtocolClock live;
+	live.Seal ();
+	assert (!live.Set (Source::System, 601, wall, 0));
+	assert (live.Set (Source::System, -1, wall, 0));
+	assert (live.Read (wall, 0) == wall);
+	assert (!live.Set (Source::Target, std::numeric_limits<int64_t>::min (), wall, 0));
+	assert (!live.Set (Source::System, std::numeric_limits<int64_t>::max (), wall, 0));
+	assert (live.Status ().targetMs == -1000);
+	uint64_t last = wall;
+	for (uint64_t elapsed = 1; elapsed <= 25000; ++elapsed)
+	{
+		auto next = live.Read (wall + elapsed, elapsed);
+		assert (next >= last);
+		last = next;
+	}
+	assert (last == wall + 24000);
+	assert (live.Read (0, 25001) == 0);
+	NTPOffsetAgreement agreement;
+	assert (!agreement.Add (std::numeric_limits<int64_t>::min (), 0));
+	assert (agreement.GetSampleCount () == 0);
+}
+}
+
 int main ()
 {
 	using namespace i2p::util;
 
+	CheckSlew ();
 	const uint64_t before = GetSecondsSinceEpoch ();
 	const uint64_t beforeMs = GetMillisecondsSinceEpoch ();
 
@@ -79,5 +135,6 @@ int main ()
 		return 1;
 	}
 
+	assert (GetClockStatus ().targetMs == 0);
 	return failed.load (std::memory_order_relaxed) ? 1 : 0;
 }

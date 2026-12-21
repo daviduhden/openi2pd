@@ -17,6 +17,7 @@
 #include <inttypes.h>
 #include <string.h>
 #include <chrono>
+#include <limits>
 #include <future>
 #include <span>
 #include <utility>
@@ -36,30 +37,113 @@ namespace util
 {
 	static uint64_t GetLocalMillisecondsSinceEpoch ()
 	{
-		return std::chrono::duration_cast<std::chrono::milliseconds> (
+		const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (
 			std::chrono::system_clock::now ().time_since_epoch ())
-			.count ();
+							.count ();
+		return ms > 0 ? static_cast<uint64_t> (ms) : 0;
 	}
 
 	static uint64_t GetLocalSecondsSinceEpoch ()
 	{
-		return std::chrono::duration_cast<std::chrono::seconds> (std::chrono::system_clock::now ().time_since_epoch ())
-			.count ();
+		return GetLocalMillisecondsSinceEpoch () / 1000;
 	}
 
-	static uint32_t GetLocalMinutesSinceEpoch ()
+	// Terminal lock. Never call a logger, provider or service here.
+	static std::mutex g_ClockMutex;
+	static ProtocolClock g_Clock;
+	// Avoid serializing packet timestamps once the offset settles.
+	constexpr int64_t SLEWING = std::numeric_limits<int64_t>::min ();
+	static std::atomic<int64_t> g_StableOffset { 0 };
+
+	static void PublishOffsetLocked ()
 	{
-		return std::chrono::duration_cast<std::chrono::minutes> (std::chrono::system_clock::now ().time_since_epoch ())
-			.count ();
+		const auto state = g_Clock.Status ();
+		g_StableOffset.store (state.appliedMs == state.targetMs ? state.appliedMs : SLEWING, std::memory_order_release);
 	}
 
-	static uint32_t GetLocalHoursSinceEpoch ()
+	static uint64_t ShiftEpoch (uint64_t wall, int64_t correction)
 	{
-		return std::chrono::duration_cast<std::chrono::hours> (std::chrono::system_clock::now ().time_since_epoch ())
-			.count ();
+		if (correction < 0)
+		{
+			const auto adjustment = static_cast<uint64_t> (-correction);
+			return wall > adjustment ? wall - adjustment : 0;
+		}
+		const auto offset = static_cast<uint64_t> (correction);
+		const auto maximum = std::numeric_limits<uint64_t>::max ();
+		return wall > maximum - offset ? maximum : wall + offset;
 	}
 
-	static std::atomic<int64_t> g_TimeOffset { 0 }; // in seconds
+	uint64_t ProtocolClock::Read (uint64_t wall, uint64_t steady)
+	{
+		const auto gap = uint64_t { 150000 };
+		if (wall < m_LastWall || steady < m_LastSteady || wall - m_LastWall >= gap || steady - m_LastSteady >= gap
+			|| m_State.appliedMs == m_State.targetMs)
+		{
+			m_Wall = wall;
+			m_Steady = steady;
+		}
+		else
+		{
+			// A correction must not consume time twice or move the
+			// result backward when only the steady tick advanced.
+			const auto steps = std::min (std::min (wall - m_Wall, steady - m_Steady) / 25, wall - m_LastWall);
+			const auto delta = m_State.targetMs - m_State.appliedMs;
+			const auto limit = static_cast<int64_t> (steps);
+			m_State.appliedMs += std::clamp (delta, -limit, limit);
+			m_Wall += steps * 25;
+			m_Steady += steps * 25;
+		}
+		m_LastWall = wall;
+		m_LastSteady = steady;
+		return ShiftEpoch (wall, m_State.appliedMs);
+	}
+
+	bool ProtocolClock::Set (Reference reference, int64_t seconds, uint64_t wall, uint64_t steady)
+	{
+		constexpr int64_t maximum = MaxSeconds;
+		if (seconds < -maximum || seconds > maximum) return false;
+		Read (wall, steady);
+		const bool initial = reference == Reference::System && !m_Sealed && !m_State.synchronized;
+		const auto base = reference == Reference::System ? 0
+			: reference == Reference::Applied			 ? m_State.appliedMs
+														 : m_State.targetMs;
+		const auto target = base + seconds * 1000;
+		const auto delta = target - m_State.appliedMs;
+		if (target < -maximum * 1000 || target > maximum * 1000 || (!initial && (delta < -600000 || delta > 600000)))
+			return false;
+		if (initial) m_State.appliedMs = target;
+		m_State.targetMs = target;
+		m_State.synchronized = true;
+		return true;
+	}
+
+	static bool SubmitOffset (ProtocolClock::Reference reference, int64_t seconds)
+	{
+		std::lock_guard lock (g_ClockMutex);
+		const bool accepted
+			= g_Clock.Set (reference, seconds, GetLocalMillisecondsSinceEpoch (), GetMonotonicMilliseconds ());
+		PublishOffsetLocked ();
+		return accepted;
+	}
+
+	void SealInitialClock ()
+	{
+		std::lock_guard lock (g_ClockMutex);
+		g_Clock.Seal ();
+	}
+
+	bool ObservePeerOffset (int64_t seconds)
+	{
+		return SubmitOffset (ProtocolClock::Reference::Applied, seconds);
+	}
+
+	ClockStatus GetClockStatus ()
+	{
+		std::lock_guard lock (g_ClockMutex);
+		g_Clock.Read (GetLocalMillisecondsSinceEpoch (), GetMonotonicMilliseconds ());
+		PublishOffsetLocked ();
+		return g_Clock.Status ();
+	}
 
 	uint64_t MakeNTPTransmitTimestamp (uint64_t unixSeconds, uint32_t fraction)
 	{
@@ -118,6 +202,9 @@ namespace util
 
 	std::optional<int64_t> NTPOffsetAgreement::Add (int64_t offsetSeconds, uint64_t nowSeconds)
 	{
+		// Refuse impossible samples before signed sum and spread.
+		if (offsetSeconds < -ProtocolClock::MaxSeconds || offsetSeconds > ProtocolClock::MaxSeconds)
+			return std::nullopt;
 		if (offsetSeconds <= NTP_MAX_SINGLE_PACKET_OFFSET && offsetSeconds >= -NTP_MAX_SINGLE_PACKET_OFFSET)
 			return offsetSeconds;
 		// Drop expired samples: they cannot corroborate a current offset.
@@ -243,7 +330,7 @@ namespace util
 					}
 					const auto ourTs = GetLocalSecondsSinceEpoch ();
 					const int64_t offset = static_cast<int64_t> (serverSeconds) - static_cast<int64_t> (ourTs);
-					const auto agreed = agreement.Add (offset, ourTs);
+					const auto agreed = agreement.Add (offset, GetMonotonicSeconds ());
 					if (!agreed)
 					{
 						LogPrint (
@@ -252,9 +339,8 @@ namespace util
 					}
 					// The clock is never moved from a single unauthenticated
 					// packet when the difference is large.
-					g_TimeOffset.store (*agreed, std::memory_order_relaxed);
-					LogPrint (eLogInfo, "Timestamp: ", address, " time offset from system time is ",
-						g_TimeOffset.load (std::memory_order_relaxed), " seconds");
+					if (!SubmitOffset (ProtocolClock::Reference::System, *agreed)) return false;
+					LogPrint (eLogInfo, "Timestamp: Accepted NTP correction");
 					return true;
 				}
 			}
@@ -402,25 +488,32 @@ namespace util
 
 	uint64_t GetMillisecondsSinceEpoch ()
 	{
-		return GetLocalMillisecondsSinceEpoch () + g_TimeOffset.load (std::memory_order_relaxed) * 1000;
+		const auto correction = g_StableOffset.load (std::memory_order_acquire);
+		if (correction != SLEWING)
+		{
+			const auto wall = GetLocalMillisecondsSinceEpoch ();
+			if (correction == g_StableOffset.load (std::memory_order_acquire)) return ShiftEpoch (wall, correction);
+		}
+		std::lock_guard lock (g_ClockMutex);
+		const auto result = g_Clock.Read (GetLocalMillisecondsSinceEpoch (), GetMonotonicMilliseconds ());
+		PublishOffsetLocked ();
+		return result;
 	}
 
 	uint64_t GetSecondsSinceEpoch ()
 	{
-		return GetLocalSecondsSinceEpoch () + g_TimeOffset.load (std::memory_order_relaxed);
+		return GetMillisecondsSinceEpoch () / 1000;
 	}
 
 	uint32_t GetMinutesSinceEpoch ()
 	{
 		// Epoch minutes fit uint32_t until well beyond the protocol lifetime.
-		return static_cast<uint32_t> (
-			GetLocalMinutesSinceEpoch () + g_TimeOffset.load (std::memory_order_relaxed) / 60);
+		return static_cast<uint32_t> (GetMillisecondsSinceEpoch () / 60000);
 	}
 
 	uint32_t GetHoursSinceEpoch ()
 	{
-		return static_cast<uint32_t> (
-			GetLocalHoursSinceEpoch () + g_TimeOffset.load (std::memory_order_relaxed) / 3600);
+		return static_cast<uint32_t> (GetMillisecondsSinceEpoch () / 3600000);
 	}
 
 	uint64_t GetMonotonicMicroseconds ()
@@ -486,7 +579,7 @@ namespace util
 
 	void AdjustTimeOffset (int64_t offset)
 	{
-		g_TimeOffset.fetch_add (offset, std::memory_order_relaxed);
+		SubmitOffset (ProtocolClock::Reference::Target, offset);
 	}
 }
 }

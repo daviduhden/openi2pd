@@ -17,6 +17,7 @@
 #include <random>
 #include <cstring>
 #include "Log.h"
+#include "Timestamp.h"
 #include "RouterContext.h"
 #include "Transports.h"
 #include "NetDb.hpp"
@@ -364,8 +365,10 @@ namespace transport
 					if (std::abs (m_PendingTimeOffset - offset) < SSU2_CLOCK_SKEW)
 					{
 						offset = (m_PendingTimeOffset + offset) / 2; // average
-						LogPrint (eLogWarning, "SSU2: Clock adjusted by ", offset, " seconds");
-						i2p::util::AdjustTimeOffset (offset);
+						if (i2p::util::ObservePeerOffset (offset))
+							LogPrint (eLogWarning, "SSU2: Clock correction scheduled");
+						else
+							LogPrint (eLogWarning, "SSU2: Clock correction outside live limit");
 					}
 					else
 						LogPrint (eLogWarning, "SSU2: Time offsets are too different. Clock not adjusted");

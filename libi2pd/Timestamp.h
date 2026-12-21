@@ -31,6 +31,51 @@ namespace i2p
 {
 namespace util
 {
+	/// Router time only. Local deadlines always use steady time.
+	struct ClockStatus
+	{
+		int64_t appliedMs = 0, targetMs = 0;
+		bool synchronized = false;
+	};
+
+	/// Deterministic clock model. The caller serializes access and
+	/// supplies Unix and steady timestamps in milliseconds.
+	class ProtocolClock
+	{
+	public:
+		static constexpr int64_t MaxSeconds = 3 * 24 * 3600;
+		enum class Reference
+		{
+			System,
+			Applied,
+			Target
+		};
+		/// Allow one initial absolute NTP step before transport start.
+		/// Live corrections slew by at most 1 ms per 25 ms.
+		/// Refuse excessive offsets without replacing the target.
+		bool Set (Reference reference, int64_t seconds, uint64_t wall, uint64_t steady);
+		/// Permanently disable initial steps, including across restart.
+		void Seal () { m_Sealed = true; }
+		/// Apply elapsed progress. A system clock jump is external
+		/// to this correction and receives no extra slew credit.
+		uint64_t Read (uint64_t wall, uint64_t steady);
+		/// Last observed values without advancing either clock.
+		ClockStatus Status () const { return m_State; }
+
+	private:
+		ClockStatus m_State;
+		uint64_t m_Wall = 0, m_Steady = 0, m_LastWall = 0, m_LastSteady = 0;
+		bool m_Sealed = false;
+	};
+
+	/// Thread-safe, process-wide cutoff before opening transports.
+	void SealInitialClock ();
+	/// Bounded diagnostic snapshot. Does not expose NTP servers.
+	ClockStatus GetClockStatus ();
+	/// Submit an agreed peer delta measured against applied time.
+	/// Returns false when outside the live correction bounds.
+	bool ObservePeerOffset (int64_t seconds);
+
 	uint64_t GetMillisecondsSinceEpoch ();
 	uint64_t GetSecondsSinceEpoch ();
 	uint32_t GetMinutesSinceEpoch ();
@@ -44,13 +89,9 @@ namespace util
 	void GetNextDayDate (char * date); // returns next UTC day as YYYYMMDD string, 9 bytes
 	void GetDateString (
 		uint64_t timestamp, char * date); // timestamp is seconds since epoch, returns date as YYYYMMDD string, 9 bytes
-	/// Shift the router-wide clock offset in seconds. The offset is
-	/// applied by every GetSecondsSinceEpoch()/GetMillisecondsSinceEpoch()
-	/// caller, so it changes signed descriptor timestamps and lease expiry
-	/// for the whole process. Only the NTP sync path or an explicit
-	/// operator action may move it, and a large jump is applied only after
-	/// independent agreement.
-	void AdjustTimeOffset (int64_t offset); // in seconds from current
+	/// Add a relative adjustment to the target, in seconds.
+	/// Requests outside the live bounds are ignored.
+	void AdjustTimeOffset (int64_t offset);
 
 	/*
 	 * SNTP request/reply validation.

@@ -16,6 +16,7 @@
 #include "Log.h"
 #include "Crypto.h"
 #include "Random.h"
+#include "Timestamp.h"
 #include "RouterContext.h"
 #include "I2NPProtocol.h"
 #include "NetDb.hpp"
@@ -263,6 +264,7 @@ namespace transport
 		bool expected = false;
 		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel))
 			return; // Start/Stop are single lifecycle calls; never replace a live thread
+		i2p::util::SealInitialClock ();
 		if (m_Thread)
 		{
 			// A previous self-stop may have left a joinable worker. Join it

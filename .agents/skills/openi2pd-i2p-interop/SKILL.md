@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Clock observations have different origins. NTP measures against
+  system time, SSU2 measures against applied router time, and explicit
+  deltas accumulate against the target. Seal initial steps before
+  starting transports. Keep UTC boundaries on corrected milliseconds
+  and deadlines on steady time. In `test-timestamp-offset`, vary wall
+  and steady ticks independently and include suspend and rollover.
+
 - Bootstrap and administrative reseed share one joinable worker.
   `GetBootstrapPhase` controls initial tunnel construction, exploration
   and refresh only. A degraded attempt permits discovery. Never let
