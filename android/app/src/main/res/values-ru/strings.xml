@@ -396,6 +396,11 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
+    <string name="torrent_web">Веб-сид в I2P</string>
+    <string name="torrent_web_on">Разрешить %1$s видеть запросы файлов торрента?</string>
+    <string name="torrent_web_off">Отключить источник %1$s?</string>
+    <string name="torrent_web_active">Активный HTTP-запрос</string>
+    <string name="torrent_web_unavailable">Нет доступных веб-сидов в I2P</string>
     <string name="torrent_fetch">Получить метаданные через I2P</string>
     <string name="torrent_fetch_hint">http://host.i2p/file.torrent</string>
     <string name="torrent_fetch_preview">Импортировать с %1$s?\n%2$s\nМетаданные %3$d байт · Содержимое %4$d байт</string>

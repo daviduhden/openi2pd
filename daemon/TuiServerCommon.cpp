@@ -916,6 +916,9 @@ namespace tui
 			AppendField (payload, "detail.policyRevision", torrent.policyRevision);
 			AppendField (payload, "detail.inOrder", torrent.inOrder);
 			AppendField (payload, "detail.historyEnabled", torrent.historyEnabled);
+			AppendField (payload, "detail.webHost", torrent.webHost);
+			AppendField (payload, "detail.webActive", torrent.webActive);
+			AppendField (payload, "detail.webEnabled", torrent.webEnabled);
 			AppendField (payload, "detail.uploadedHistory", torrent.uploadedHistory);
 			AppendField (payload, "detail.activityHour", torrent.activityHour);
 			AppendField (payload, "detail.settingsPending", torrent.settingsPending);

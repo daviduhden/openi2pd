@@ -2422,6 +2422,27 @@ namespace torrents
 					m_TrackerTiers.front ().insert (m_TrackerTiers.front ().begin (), m_Announce);
 			}
 		}
+		// Choose one source for explicit per-instance consent. Never
+		// switch to a different authority after an HTTP failure.
+		if (!m_Error && !m_IsPrivate)
+			for (const auto & [key, raw] : m_TopLevelExtras)
+			{
+				if (key != "url-list") continue;
+				auto [single, length] = ExtractByteString (raw);
+				if (length == raw.size () && TorrentHttpResource::Parse (single)) m_WebURL = single;
+				else if (raw.starts_with ('l'))
+				{
+					const auto [sources, used] = ParseStringList (raw);
+					if (used == raw.size ())
+						for (auto url : sources)
+							if (TorrentHttpResource::Parse (url))
+							{
+								m_WebURL = url;
+								break;
+							}
+				}
+				break;
+			}
 	}
 
 	Torrent::Torrent (const InfoHash & infoHash)
@@ -3898,7 +3919,7 @@ namespace torrents
 		return { };
 	}
 
-	void Torrent::CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease)
+	void Torrent::CancelSiblingRequests (const PeerConnection * winner, const RequestedBlockLease & lease)
 	{
 		// BlockReceived consumed all holders atomically. Retire
 		// local entries before any fallible wire call. Keep Fast
@@ -3909,7 +3930,7 @@ namespace torrents
 		for (const auto & entry : m_Connections)
 		{
 			auto peer = entry.second.lock ();
-			if (!peer || peer.get () == &winner) continue;
+			if (!peer || peer.get () == winner) continue;
 			auto & ledger = peer->m_OutgoingRequests;
 			auto found = std::find_if (ledger.begin (), ledger.end (), [&lease] (const auto & request)
 				{
@@ -5241,6 +5262,73 @@ namespace torrents
 		WriteToStream (buf, HAVE_NONE_MSG_LENGTH);
 	}
 
+	void PeerConnection::SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel,
+		const std::shared_ptr<Torrent> & owner, uint32_t index)
+	{
+		// A removed torrent may still be kept alive by a
+		// PeerConnection. Only the session map is
+		// authoritative: never append payload or rewrite the
+		// .resume file for a torrent that is no longer
+		// registered (or was replaced at the same infohash).
+		boost::asio::post (tunnel->GetDiskIOService (),
+			[index, torrent = std::weak_ptr<Torrent> (owner), tunnel,
+				infoHash = owner->GetInfoHash ()] () mutable
+			{
+				auto current = torrent.lock ();
+				if (!current || current->IsRemoved () || tunnel->FindTorrent (infoHash) != current)
+					return;
+				auto fragments = current->GetPieceFileFragments (index);
+				Piece & piece = current->GetPiece (index);
+				bool saved = !fragments.empty ();
+				for (auto & it : fragments)
+					if (!piece.Dump (std::move (it)))
+					{
+						saved = false;
+						break;
+					}
+				if (!saved)
+				{
+					// Withhold the piece as before, but also
+					// surface the storage failure: the UI and
+					// the announce path must not keep telling
+					// the swarm that this torrent is complete
+					// and being seeded while payload cannot be
+					// written. The piece is Missing again, so
+					// normal scheduling re-requests it later
+					// (no unbounded retry loop here); a later
+					// successful write clears the error again.
+					current->SetError (eTorrentErrorFilesystem);
+					current->InvalidatePiece (index);
+					LogPrint (
+						eLogError, "Torrents: Piece storage failed; piece remains unavailable");
+					return;
+				}
+				piece.SetIsSaving (false);
+				// A verified write proves the storage
+				// backend works again; clear a transient
+				// preparation failure so the torrent is not
+				// permanently marked and silenced.
+				if (current->GetError () == eTorrentErrorFilesystem)
+					current->SetError (eTorrentErrorNoError);
+				// Routine progress: throttled so a fast swarm
+				// cannot force one atomic replace and fsync per
+				// verified piece. Stop, removal, completion and
+				// the final shutdown snapshot still save
+				// immediately.
+				current->UpdateTorrentResumeFile ();
+				boost::asio::post (tunnel->GetService (),
+					[torrent, tunnel, infoHash, index] ()
+					{
+						auto current = torrent.lock ();
+						if (!current || current->IsStopped ()
+							|| tunnel->FindTorrent (infoHash) != current)
+							return;
+						for (auto & connection : current->GetConnections ())
+							connection->SendHaveMsg (index);
+					});
+			});
+	}
+
 	void PeerConnection::HandlePieceMsg (const uint8_t * buf, size_t len)
 	{
 		if (!buf || len < 8 || !m_Torrent) return;
@@ -5290,69 +5378,7 @@ namespace torrents
 					piece.SetIsSaving (true);
 					if (piece.VerifyHash ())
 					{
-						// A removed torrent may still be kept alive by a
-						// PeerConnection. Only the session map is
-						// authoritative: never append payload or rewrite the
-						// .resume file for a torrent that is no longer
-						// registered (or was replaced at the same infohash).
-						if (auto tunnel = GetTorrentsTunnel ())
-							boost::asio::post (tunnel->GetDiskIOService (),
-								[index, torrent = std::weak_ptr<Torrent> (m_Torrent), tunnel,
-									infoHash = m_Torrent->GetInfoHash ()] () mutable
-								{
-									auto current = torrent.lock ();
-									if (!current || current->IsRemoved () || tunnel->FindTorrent (infoHash) != current)
-										return;
-									auto fragments = current->GetPieceFileFragments (index);
-									Piece & piece = current->GetPiece (index);
-									bool saved = !fragments.empty ();
-									for (auto & it : fragments)
-										if (!piece.Dump (std::move (it)))
-										{
-											saved = false;
-											break;
-										}
-									if (!saved)
-									{
-										// Withhold the piece as before, but also
-										// surface the storage failure: the UI and
-										// the announce path must not keep telling
-										// the swarm that this torrent is complete
-										// and being seeded while payload cannot be
-										// written. The piece is Missing again, so
-										// normal scheduling re-requests it later
-										// (no unbounded retry loop here); a later
-										// successful write clears the error again.
-										current->SetError (eTorrentErrorFilesystem);
-										current->InvalidatePiece (index);
-										LogPrint (
-											eLogError, "Torrents: Piece storage failed; piece remains unavailable");
-										return;
-									}
-									piece.SetIsSaving (false);
-									// A verified write proves the storage
-									// backend works again; clear a transient
-									// preparation failure so the torrent is not
-									// permanently marked and silenced.
-									if (current->GetError () == eTorrentErrorFilesystem)
-										current->SetError (eTorrentErrorNoError);
-									// Routine progress: throttled so a fast swarm
-									// cannot force one atomic replace and fsync per
-									// verified piece. Stop, removal, completion and
-									// the final shutdown snapshot still save
-									// immediately.
-									current->UpdateTorrentResumeFile ();
-									boost::asio::post (tunnel->GetService (),
-										[torrent, tunnel, infoHash, index] ()
-										{
-											auto current = torrent.lock ();
-											if (!current || current->IsStopped ()
-												|| tunnel->FindTorrent (infoHash) != current)
-												return;
-											for (auto & connection : current->GetConnections ())
-												connection->SendHaveMsg (index);
-										});
-								});
+						if (auto tunnel = GetTorrentsTunnel ()) SaveVerifiedPiece (tunnel, m_Torrent, index);
 						else
 							m_Torrent->InvalidatePiece (index);
 					}

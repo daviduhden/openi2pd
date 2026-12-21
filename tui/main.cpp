@@ -280,6 +280,8 @@ struct TorrentRow
 	std::optional<bool> swarmSeed;
 	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0;
 	bool inOrder = false, historyEnabled = false, settingsPending = false, settingsError = false;
+	bool webActive = false, webEnabled = false;
+	std::string webHost;
 	std::optional<uint64_t> eta;
 };
 
@@ -1130,6 +1132,12 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.uploadedHistory = ToU64 (value);
 	else if (field == "activityHour")
 		row.activityHour = ToU64 (value);
+	else if (field == "webHost")
+		row.webHost = SanitizeText (value);
+	else if (field == "webEnabled")
+		row.webEnabled = value == "1";
+	else if (field == "webActive")
+		row.webActive = value == "1";
 	else if (field == "inOrder")
 		row.inOrder = value == "1";
 	else if (field == "historyEnabled")
@@ -3757,6 +3765,16 @@ void App::CommitPrompt ()
 		{
 			if (!IsAffirmative (value)) return;
 			command = "TORRENT-POLICY ";
+			if (m_PendingPolicy.ends_with (" web-on"))
+			{
+				int height = 0, width = 0;
+				terminal::Dimensions (height, width);
+				if (static_cast<int> (WrapUtf8 (m_FetchPreview, width).size ()) > height - 4)
+				{
+					SetStatus ("Terminal too small", true);
+					return;
+				}
+			}
 			value = std::move (m_PendingPolicy);
 		}
 		else if (kind == PromptKind::FilePriority)
@@ -5236,6 +5254,12 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 	{
 		add ("I Sequential", i2p::i18n::tr (info.inOrder ? "yes" : "no"));
 		add ("J Save history", i2p::i18n::tr (info.historyEnabled ? "yes" : "no"));
+		if (!info.webHost.empty ())
+		{
+			add ("g I2P web seed", info.webHost);
+			add ("HTTP source", info.webActive ? i2p::i18n::tr ("active")
+				: info.webEnabled ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled"));
+		}
 		if (info.historyEnabled)
 		{
 			add ("Y Clear uploads", HumanBytes (info.uploadedHistory));
@@ -5642,7 +5666,8 @@ void App::Draw ()
 	case Tab::NetDb: DrawNetDb (top, contentHeight, width); break;
 	case Tab::Destinations: DrawDestinations (top, contentHeight, width); break;
 	case Tab::Torrents:
-		if (m_Prompt == PromptKind::TorrentFetchConfirm)
+		if (m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
+				&& (m_PendingPolicy.ends_with (" web-on") || m_PendingPolicy.ends_with (" web-off"))))
 		{
 			const auto lines = WrapUtf8 (m_FetchPreview, width);
 			if (static_cast<int> (lines.size ()) > contentHeight)
@@ -5754,6 +5779,7 @@ void App::HandleKey (int key)
 				// is Q (and works from the table). The footer documents this.
 				LeaveTorrentDetails ();
 				return;
+			case 'g':
 			case 'I':
 			case 'J':
 			case 'Y':
@@ -5784,13 +5810,27 @@ void App::HandleKey (int key)
 				m_PendingTorrentId = torrent->id;
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = torrent->hash;
-				if (key == 'I' || key == 'J' || key == 'Y')
+				if (key == 'I' || key == 'J' || key == 'Y' || key == 'g')
 				{
 					const auto & info = m_TorrentDetail.info;
 					if (!m_TorrentDetail.loaded || info.id != torrent->id || info.hash != torrent->hash
 						|| !info.policyRevision || (key == 'Y' && !info.historyEnabled))
 					{
 						SetStatus ("selected torrent changed; edit cancelled", true);
+						return;
+					}
+					if (key == 'g')
+					{
+						if (info.webHost.empty () || info.privateTorrent)
+						{
+							SetStatus ("No I2P web seed available", true);
+							return;
+						}
+						m_PendingPolicy = std::to_string (info.policyRevision)
+							+ (info.webEnabled ? " web-off" : " web-on");
+						m_FetchPreview = info.webEnabled ? i2p::i18n::tr ("Disable source %s?", info.webHost.c_str ())
+							: i2p::i18n::tr ("Allow %s to observe requests for torrent files?", info.webHost.c_str ());
+						BeginPrompt (PromptKind::TorrentPolicy, "Confirm? [y/N] ");
 						return;
 					}
 					const auto action = key == 'I' ? (info.inOrder ? "sequence-off" : "sequence-on")

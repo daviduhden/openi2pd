@@ -491,6 +491,7 @@ namespace torrents
 	public:
 		TorrentFile (const std::filesystem::path & fullFilePath, size_t fileLength)
 			: m_FullFilePath (fullFilePath)
+			, m_MetainfoPath (fullFilePath)
 			, m_FileLength (fileLength)
 			, m_IsPart (true)
 			, m_File (-1)
@@ -583,6 +584,7 @@ namespace torrents
 			return m_PayloadStorage->Remove (relative, m_FileLength, error);
 		}
 		size_t GetFileLength () const { return m_FileLength; }
+		const std::filesystem::path & GetMetainfoPath () const { return m_MetainfoPath; }
 		uint64_t GetLastAccessTime () const { return m_LastAccessTime.load (std::memory_order_relaxed); }
 		void SetIsPart (bool isPart)
 		{
@@ -603,6 +605,7 @@ namespace torrents
 
 		mutable std::mutex m_Mutex;
 		std::filesystem::path m_FullFilePath;
+		const std::filesystem::path m_MetainfoPath;
 		std::filesystem::path m_RootDir;
 		size_t m_FileLength;
 		bool m_IsPart;
@@ -1121,10 +1124,18 @@ namespace torrents
 		friend class PeerConnection;
 		friend struct PeerRequestLedgerTestAccess;
 		std::optional<RequestedBlockLease> SelectEndGameBlock (const PeerConnection & peer);
-		void CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease);
+		void CancelSiblingRequests (const PeerConnection * winner, const RequestedBlockLease & lease);
+		void CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease)
+		{
+			CancelSiblingRequests (&winner, lease);
+		}
 		uint64_t m_FileRevision = NextPageRevision ();
 		uint64_t m_PolicyRevision = NextPageRevision ();
 		bool m_InOrder = false;
+		bool m_WebEnabled = false;
+		std::atomic<bool> m_WebActive { false };
+		uint64_t m_WebRetry = 0;
+		std::string m_WebURL;
 		TorrentHistory m_History;
 		uint64_t m_TrackerRevision = NextPageRevision ();
 		uint64_t m_PeerRevision = NextPageRevision ();
@@ -1209,6 +1220,8 @@ namespace torrents
 		bool IsActive () const { return !m_Connections.empty (); }
 		TorrentStatus GetStatus () const;
 		bool IsSingleFile () const { return m_IsSingleFile; };
+		bool IsWebSeedActive () const { return m_WebActive.load (); }
+		std::string_view GetWebSeed () const { return m_IsPrivate ? std::string_view { } : std::string_view (m_WebURL); }
 
 		std::string_view GetAnnounce () const { return m_Announce; }
 		void SetAnnounce (std::string_view announce) { m_Announce = announce; }
@@ -1870,6 +1883,8 @@ namespace torrents
 
 		void HandleHaveMsg (const uint8_t * buf, size_t len);
 		void SendHaveMsg (uint32_t index);
+		static void SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel,
+			const std::shared_ptr<Torrent> & torrent, uint32_t index);
 		void HandleBitfieldMsg (const uint8_t * buf, size_t len);
 		void SendBitfieldMsg (const uint8_t * bitfield, size_t bitfieldLen);
 		void HandleHaveAllMsg ();

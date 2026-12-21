@@ -371,6 +371,10 @@ namespace torrents
 		WakePool ();
 		m_IdleEnabled = false;
 		ClearFetch ();
+		CancelWebBlock (false);
+		for (auto & weak : m_WebQueue)
+			if (auto torrent = weak.lock ()) torrent->m_WebEnabled = false;
+		m_WebQueue.clear ();
 		if (m_DHT) m_DHT->Stop ();
 		auto localDestination = GetLocalDestination ();
 		if (localDestination)
@@ -1695,6 +1699,13 @@ namespace torrents
 			info.swarmSeed = torrent->IsSwarmSeed ();
 			info.inOrder = torrent->m_InOrder;
 			info.historyEnabled = torrent->m_History.enabled;
+			if (const auto source = TorrentHttpResource::Parse (torrent->GetWebSeed ()))
+			{
+				info.webHost = source->host;
+				if (source->port != 80) info.webHost += ":" + std::to_string (source->port);
+				info.webEnabled = torrent->m_WebEnabled;
+				info.webActive = torrent->IsWebSeedActive ();
+			}
 			info.uploadedHistory = torrent->m_History.uploaded;
 			info.activityHour = torrent->m_History.activityHour;
 			info.downloaded = torrent->GetDownloaded ();
@@ -2048,6 +2059,26 @@ namespace torrents
 				const auto & action = command.argument;
 				if (action == "sequence-on" || action == "sequence-off")
 					torrent->m_InOrder = action == "sequence-on";
+				else if (action == "web-on" || action == "web-off")
+				{
+					const bool enable = action == "web-on";
+					if (enable && (torrent->IsPrivate () || torrent->GetWebSeed ().empty ()))
+						return { false, "no I2P web seed", command.torrentId };
+					std::erase_if (m_WebQueue, [&torrent, enable] (const auto & weak)
+						{
+							auto entry = weak.lock ();
+							return !entry || entry->IsRemoved () || (!enable && entry == torrent);
+						});
+					if (enable && !torrent->m_WebEnabled)
+					{
+						if (m_WebQueue.size () >= 16) return { false, "web seed queue full", command.torrentId };
+						m_WebQueue.emplace_back (torrent);
+					}
+					torrent->m_WebEnabled = enable;
+					if (!enable && m_WebBlock && m_WebBlock->torrent == torrent) CancelWebBlock (false);
+					torrent->m_PolicyRevision = NextPageRevision ();
+					return { true, { }, command.torrentId };
+				}
 				else if (action == "history-on")
 					torrent->m_History.enabled = true;
 				else if (action == "history-off" || action == "history-clear")
@@ -3039,6 +3070,7 @@ namespace torrents
 		if (!torrent) return;
 		const auto infoHash = torrent->GetInfoHash ();
 		torrent->SetStopped (true);
+		if (m_WebBlock && m_WebBlock->torrent == torrent) CancelWebBlock (false);
 		// A paused torrent keeps no announce in flight; the stopped announce
 		// below is admitted as a fresh, bounded request.
 		CancelTrackerRequests (infoHash);
@@ -4165,7 +4197,11 @@ namespace torrents
 		m_DownloadBudget.Refill (now);
 		m_UploadBudget.Refill (now);
 		m_ActiveUploadSlots = 0;
-		if (!count) return;
+		if (!count)
+		{
+			ScheduleWebBlock ();
+			return;
+		}
 
 		std::array<TransferOrder::Candidate, MAX_TOTAL_PEERS> candidates { };
 		const auto rows = std::span (candidates).first (count);
@@ -4246,6 +4282,125 @@ namespace torrents
 		};
 		pump (m_DownloadBudget, m_DownloadOrder, false);
 		pump (m_UploadBudget, m_UploadOrder, true);
+		ScheduleWebBlock ();
+	}
+
+	void TorrentsTunnel::CancelWebBlock (bool failed)
+	{
+		auto job = std::exchange (m_WebBlock, nullptr);
+		if (!job) return;
+		auto & torrent = *job->torrent;
+		torrent.m_WebActive = false;
+		if (failed) torrent.m_WebRetry = i2p::util::GetMonotonicSeconds () + 300;
+		const auto & lease = job->lease;
+		torrent.GetPiece (static_cast<int> (lease.index)).ReleaseBlock (lease.offset, lease.epoch);
+		if (job->reader) job->reader->Cancel ();
+	}
+
+	void TorrentsTunnel::ScheduleWebBlock ()
+	{
+		if (m_WebBlock || m_WebQueue.empty () || m_Stopping || !m_DownloadBudget.Ready ()) return;
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		if (now < m_WebNext) return;
+		m_WebNext = now + 1;
+		// Rotate consented sources. The regular peers have priority
+		// over this optional fallback for any remaining credit.
+		for (size_t n = 0; n < m_WebQueue.size (); ++n)
+		{
+			auto torrent = m_WebQueue.front ().lock ();
+			std::rotate (m_WebQueue.begin (), m_WebQueue.begin () + 1, m_WebQueue.end ());
+			if (!torrent || !torrent->m_WebEnabled || torrent->IsPrivate () || torrent->IsComplete ()
+				|| torrent->m_WebRetry > now || torrent->IsLocalVerificationRequested ()
+				|| !CanDiscoverTorrent (torrent)) continue;
+			auto source = TorrentHttpResource::Parse (torrent->GetWebSeed ());
+			if (!source || !WakePool ()) return;
+			for (uint8_t priority = 2; priority; --priority)
+			{
+				size_t visible = 0;
+				for (size_t index = 0; index < torrent->GetNumPieces (); ++index)
+				{
+					if (torrent->GetPiecePriority (index) != priority) continue;
+					auto & piece = torrent->GetPiece (static_cast<int> (index));
+					if (piece.IsComplete ()) continue;
+					if (torrent->m_InOrder && ++visible > 32) return;
+					auto block = piece.AcquireBlockRequest ();
+					if (!block) continue;
+					auto release = i2p::modern::ScopeExit ([&] { piece.ReleaseBlock (block->offset, block->epoch); });
+					auto job = std::make_shared<WebBlock> ();
+					job->torrent = torrent;
+					job->lease = { static_cast<uint32_t> (index), static_cast<uint32_t> (block->offset),
+						static_cast<uint32_t> (block->length), block->epoch };
+					job->parts = PlanTorrentWebBlock (*torrent, *source, job->lease);
+					if (job->parts.empty ())
+					{
+						torrent->m_WebRetry = now + 300;
+						return;
+					}
+					if (!m_DownloadBudget.Charge (block->length)) return;
+					m_WebBlock = job;
+					release.dismiss ();
+					torrent->m_WebActive = true;
+					ReadWebPart ();
+					return;
+				}
+			}
+			return;
+		}
+	}
+
+	void TorrentsTunnel::ReadWebPart ()
+	{
+		auto job = m_WebBlock;
+		try
+		{
+			auto reader = std::make_shared<TorrentHttpReader> (GetService ());
+			job->reader = reader;
+			std::weak_ptr<TorrentsTunnel> weak = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
+			auto & part = job->parts[job->next];
+			reader->Start (*this, part.source,
+				[weak, operation = std::weak_ptr<TorrentHttpReader> (reader)] (std::string bytes)
+				{
+					auto self = weak.lock ();
+					if (!self || self->m_Stopping || !self->m_WebBlock || self->m_WebBlock->reader != operation.lock ())
+						return;
+					try { self->FinishWebPart (std::move (bytes)); }
+					catch (...) { self->CancelWebBlock (true); }
+				}, part.range);
+		}
+		catch (...) { CancelWebBlock (true); }
+	}
+
+	void TorrentsTunnel::FinishWebPart (std::string bytes)
+	{
+		auto job = m_WebBlock;
+		auto torrent = job->torrent;
+		const auto & lease = job->lease;
+		if (bytes.size () != job->parts[job->next].range.length || !torrent->m_WebEnabled
+			|| torrent->IsPrivate () || !CanDiscoverTorrent (torrent) || !torrent->GetPiecePriority (lease.index)
+			|| !torrent->CanAcceptPieceBlock (lease.index, lease.offset, lease.length))
+			return CancelWebBlock (true);
+		job->bytes += bytes;
+		if (++job->next < job->parts.size ()) return ReadWebPart ();
+		auto & piece = torrent->GetPiece (static_cast<int> (lease.index));
+		bool shared = false;
+		if (job->bytes.size () != lease.length || !piece.BlockReceived (
+				reinterpret_cast<const uint8_t *> (job->bytes.data ()), lease.length, lease.offset, lease.epoch, shared))
+			return CancelWebBlock (true);
+		m_WebBlock.reset ();
+		torrent->m_WebActive = false;
+		if (shared) torrent->CancelSiblingRequests (nullptr, lease);
+		torrent->AddDownloaded (lease.length);
+		if (!piece.IsComplete () || piece.IsSaving ()) return;
+		piece.SetIsSaving (true);
+		auto rollback = i2p::modern::ScopeExit ([&] { torrent->InvalidatePiece (lease.index); });
+		if (!piece.VerifyHash ())
+		{
+			torrent->m_WebRetry = i2p::util::GetMonotonicSeconds () + 300;
+			return;
+		}
+		PeerConnection::SaveVerifiedPiece (std::static_pointer_cast<TorrentsTunnel> (shared_from_this ()),
+			torrent, lease.index);
+		rollback.dismiss ();
 	}
 
 	bool TorrentsTunnel::WakePool ()
@@ -4271,7 +4426,8 @@ namespace torrents
 		auto destination = GetLocalDestination ();
 		if (!destination) return;
 		auto streams = destination->GetStreamingDestination ();
-		const bool busy = m_StartupRecoveryPending || m_Creation.pending || m_FetchReader || !m_PendingDials.empty ()
+		const bool busy = m_StartupRecoveryPending || m_Creation.pending || m_FetchReader || m_WebBlock
+			|| !m_PendingDials.empty ()
 			|| m_TrackerRequests.Size () || !m_DatragramTrackerTransactions.empty () || GetNumHandlers ()
 			|| !streams || streams->GetNumStreams ();
 		const bool running = std::ranges::any_of (GetTorrents (),

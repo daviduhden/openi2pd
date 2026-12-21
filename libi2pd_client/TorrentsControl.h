@@ -219,6 +219,8 @@ namespace torrents
 		bool swarmSeed = false;
 		uint64_t policyRevision = 0;
 		bool inOrder = false, historyEnabled = false, settingsPending = false;
+		bool webEnabled = false, webActive = false;
+		std::string webHost;
 		uint64_t uploadedHistory = 0, activityHour = 0;
 	};
 

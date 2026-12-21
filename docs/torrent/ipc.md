@@ -161,6 +161,25 @@ backoff. Tunnel length, identity and stored configuration stay unchanged.
 Enabling the policy may reveal changes in activity to observers of the
 destination. Leave it disabled where this matters.
 
+## Optional BEP 19 source
+
+Torrent detail key g and Android I2P web seed show the first eligible I2P
+HTTP authority from `url-list`. Enabling it lets that source associate
+requests for file ranges with this I2P destination. A private torrent
+cannot enable this option. `TORRENT-POLICY` actions `web-on` and `web-off`
+use the same revision as other transfer edits. `detail.webHost`,
+`detail.webEnabled` and `detail.webActive` report the offered authority,
+session consent and an in-flight HTTP block. Consent is never persisted.
+
+The shared direct reader requires HTTP 206 with an exact `Content-Range`,
+file length and response length. Metainfo components are encoded separately
+from local paths. Up to 16 consenting torrents rotate through one fallback
+slot per session after peer budget allocation. One block may start per
+second. A block crossing more than 16 nonempty files stays peer-only.
+On failure the torrent waits five minutes before retrying HTTP. Partial
+blocks are discarded and the usual piece digest gates storage and serving.
+The source is never silently replaced by another URL.
+
 ## Per-torrent transfer settings
 
 Read `detail.policyRevision` from a detail snapshot. A nonzero value binds

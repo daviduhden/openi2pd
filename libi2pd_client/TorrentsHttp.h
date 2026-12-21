@@ -19,6 +19,7 @@
 #include <string>
 #include <string_view>
 #include <utility>
+#include <vector>
 #include <boost/asio.hpp>
 #include <boost/beast/http.hpp>
 #include "I2PService.h"
@@ -70,6 +71,69 @@ namespace i2p::torrents
 		}
 	};
 
+	/// BEP 19: file-relative inclusive ranges. Never derive a web
+	/// request from the local absolute path or a partial file name.
+	struct TorrentHttpRange
+	{
+		size_t offset, length, total;
+		bool Valid () const
+		{
+			return length && length <= REQUEST_BLOCK_SIZE && offset < total && length <= total - offset;
+		}
+		std::string Interval () const
+		{
+			return std::to_string (offset) + "-" + std::to_string (offset + length - 1);
+		}
+	};
+
+	struct TorrentWebPart
+	{
+		TorrentHttpResource source;
+		TorrentHttpRange range;
+	};
+
+	/// Split exactly one block across metainfo files. Bound request
+	/// amplification from torrents with many tiny files.
+	inline std::vector<TorrentWebPart> PlanTorrentWebBlock (
+		const Torrent & torrent, TorrentHttpResource source, const RequestedBlockLease & lease)
+	{
+		if (torrent.IsPrivate () || lease.index >= torrent.GetNumPieces () || !lease.length
+			|| lease.length > REQUEST_BLOCK_SIZE || lease.offset >= torrent.GetPieceLength ()
+			|| lease.length > torrent.GetPieceLength () - lease.offset) return { };
+		if (!torrent.IsSingleFile () && !source.path.ends_with ('/')) source.path += '/';
+		if (source.path.ends_with ('/')) source.path += PercentEncodeQueryValue (torrent.GetName ());
+		std::vector<TorrentWebPart> parts;
+		const size_t pieceStart = lease.index * torrent.GetPieceLength ();
+		if (pieceStart > torrent.GetLength () || lease.offset > torrent.GetLength () - pieceStart) return { };
+		size_t offset = pieceStart + lease.offset, left = lease.length;
+		for (const auto & file : torrent.GetFiles ())
+		{
+			const auto length = file->GetFileLength ();
+			if (offset >= length)
+			{
+				offset -= length;
+				continue;
+			}
+			if (parts.size () >= 16) return { };
+			auto target = source;
+			if (!torrent.IsSingleFile ())
+				for (const auto & component : file->GetMetainfoPath ())
+				{
+					const auto bytes = component.u8string ();
+					target.path += '/';
+					target.path += PercentEncodeQueryValue (
+						{ reinterpret_cast<const char *> (bytes.data ()), bytes.size () });
+				}
+			if (target.path.size () > 2048) return { };
+			const auto count = std::min (left, length - offset);
+			parts.push_back ({ std::move (target), { offset, count, length } });
+			left -= count;
+			if (!left) return parts;
+			offset = 0;
+		}
+		return { };
+	}
+
 	/// One service-owned, non-reusable transaction. The timer and
 	/// stream callbacks borrow a weak operation identity. Cancel
 	/// revokes delivery before closing an admitted stream. A late
@@ -82,30 +146,45 @@ namespace i2p::torrents
 		explicit TorrentHttpReader (boost::asio::io_context & service) : m_Timer (service) { }
 
 		/// Require exact HTTP framing. An EOF-delimited response has
-		/// no authenticated length and is never imported.
-		static bool Valid (const Parser & parser)
+		/// no declared length and is never imported.
+		static bool Valid (const Parser & parser, std::optional<TorrentHttpRange> range = { })
 		{
 			namespace http = boost::beast::http;
 			if (!parser.is_done ()) return false;
 			const auto & response = parser.get ();
-			return response.result () == http::status::ok && !response.body ().empty ()
-				&& response.body ().size () <= MAX_PEER_METADATA_SIZE
-				&& response.count (http::field::content_length) == 1
-				&& !response.count (http::field::content_encoding) && !response.count (http::field::transfer_encoding)
-				&& !response.count (http::field::content_range);
+			if (response.body ().empty () || response.body ().size () > MAX_PEER_METADATA_SIZE
+				|| response.count (http::field::content_length) != 1 || response.count (http::field::content_encoding)
+				|| response.count (http::field::transfer_encoding)) return false;
+			if (!range)
+				return response.result () == http::status::ok && !response.count (http::field::content_range);
+			if (!range->Valid () || response.result () != http::status::partial_content
+				|| response.body ().size () != range->length || response.count (http::field::content_range) != 1)
+				return false;
+			const auto text = response[http::field::content_range];
+			return std::string_view (text.data (), text.size ())
+				== "bytes " + range->Interval () + "/" + std::to_string (range->total);
 		}
 
 		/// Start once on the tunnel service. Empty bytes mean failure.
 		/// The caller owns a strong reference until delivery or cancel.
-		void Start (i2p::client::I2PService & service, const TorrentHttpResource & resource, Completion done)
+		void Start (i2p::client::I2PService & service, const TorrentHttpResource & resource, Completion done,
+			std::optional<TorrentHttpRange> range = { })
 		{
 			m_Complete = std::move (done);
+			// The range planner appends metainfo path components.
+			// Revalidate the final request across that boundary.
+			const auto checked = TorrentHttpResource::Parse ("http://" + resource.host + resource.path);
+			if (!resource.port || !checked || checked->host != resource.host || checked->path != resource.path)
+				return Finish ({ });
 			m_Parser.header_limit (16384);
-			m_Parser.body_limit (MAX_PEER_METADATA_SIZE);
+			if (range && !range->Valid ()) return Finish ({ });
+			m_Range = range;
+			m_Parser.body_limit (range ? range->length : MAX_PEER_METADATA_SIZE);
 			m_Parser.eager (true);
 			auto & request = m_Request;
 			request = "GET " + resource.path + " HTTP/1.1\r\nHost: " + resource.host;
 			if (resource.port != 80) request += ":" + std::to_string (resource.port);
+			if (range) request += "\r\nRange: bytes=" + range->Interval ();
 			request += "\r\nAccept-Encoding: identity\r\nConnection: close\r\n\r\n";
 			m_Timer.expires_after (std::chrono::seconds (60));
 			auto weak = weak_from_this ();
@@ -182,7 +261,7 @@ namespace i2p::torrents
 			if (m_Parser.is_header_done () && (!m_Parser.content_length () || m_Parser.chunked ()))
 				return Finish ({ });
 			if (!m_Parser.is_done ()) return Read ();
-			if (!m_Pending.empty () || !Valid (m_Parser) || Expired ()) return Finish ({ });
+			if (!m_Pending.empty () || !Valid (m_Parser, m_Range) || Expired ()) return Finish ({ });
 			Finish (std::move (m_Parser.get ().body ()));
 		}
 
@@ -190,6 +269,7 @@ namespace i2p::torrents
 		Completion m_Complete;
 		std::shared_ptr<i2p::stream::Stream> m_Stream;
 		Parser m_Parser;
+		std::optional<TorrentHttpRange> m_Range;
 		std::string m_Pending, m_Request;
 	};
 }

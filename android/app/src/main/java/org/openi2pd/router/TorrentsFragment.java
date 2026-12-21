@@ -611,7 +611,8 @@ public final class TorrentsFragment extends Fragment {
                 getString(R.string.torrent_recheck), getString(R.string.torrent_payload_action),
                 getString(R.string.torrent_meta), getString(R.string.torrent_remove_files),
                 getString(R.string.action_start), getString(R.string.action_stop),
-                getString(R.string.torrent_peers), getString(R.string.torrent_policy)};
+                getString(R.string.torrent_peers), getString(R.string.torrent_policy),
+                getString(R.string.torrent_web)};
         dialogBuilder()
                 .setTitle(selection.name())
                 .setItems(labels,
@@ -707,6 +708,7 @@ public final class TorrentsFragment extends Fragment {
                             case 13 -> single(id, TorrentControl.Action.STOP);
                             case 14 -> detailPage(id, hash, TorrentControl.Section.PEERS, 0, 0);
                             case 15 -> transferPolicy(id, hash, name);
+                            case 16 -> webSource(id, hash, name);
                             default -> {
                             }
                             }
@@ -829,6 +831,27 @@ public final class TorrentsFragment extends Fragment {
         } catch (IllegalArgumentException error) {
             status.setText(getString(R.string.torrent_meta_failed));
         }
+    }
+
+    private void webSource(String id, String hash, String name) {
+        var owner = dialogBuilder();
+        request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
+            if (!owner.ready())
+                return;
+            if (!id.equals(fields.get("detail.id")) || hash.isEmpty()
+                    || !hash.equalsIgnoreCase(fields.get("detail.hash")))
+                throw new TorrentControl.UserMessageException(R.string.torrent_page_stale);
+            var source = TorrentControl.WebSource.read(fields);
+            String prompt = getString(source.enabled() ? R.string.torrent_web_off : R.string.torrent_web_on,
+                    source.host());
+            owner.setTitle(name)
+                    .setMessage(source.active() ? getString(R.string.torrent_web_active) + "\n" + prompt
+                                                : prompt)
+                    .setPositiveButton(android.R.string.ok, (dialog, button) ->
+                            request(source.toggle(tunnel, id), ignored -> refresh()))
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .show();
+        });
     }
 
     private void transferPolicy(String id, String hash, String name) {

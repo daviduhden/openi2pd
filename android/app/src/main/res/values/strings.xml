@@ -406,6 +406,11 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_web">I2P web seed</string>
+    <string name="torrent_web_on">Allow %1$s to observe requests for torrent files?</string>
+    <string name="torrent_web_off">Disable source %1$s?</string>
+    <string name="torrent_web_active">HTTP request active</string>
+    <string name="torrent_web_unavailable">No I2P web seed available</string>
     <string name="torrent_fetch">Fetch I2P metainfo</string>
     <string name="torrent_fetch_hint">http://host.i2p/file.torrent</string>
     <string name="torrent_fetch_preview">Import from %1$s?\n%2$s\nMetainfo %3$d bytes · Payload %4$d bytes</string>

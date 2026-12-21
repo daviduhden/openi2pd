@@ -183,6 +183,73 @@ struct TorrentAdmissionTestAccess
 		tunnel.ClearFetch ();
 	}
 
+	static void WebSeeds (TorrentsTunnel & tunnel)
+	{
+		auto source = TorrentHttpResource::Parse ("http://test.i2p/files");
+		assert (source);
+		const auto seed = [] (bool privateTorrent)
+		{
+			const auto created = Torrent::CreateV1 ("root", { { "a b", 2 }, { "sub/c", 3 } },
+				MIN_PIECE_LENGTH, { Hash (1) }, { { "http://tracker.i2p/a" } }, privateTorrent);
+			assert (created);
+			auto bytes = created->CreateTorrentFileContent ();
+			assert (!bytes.empty () && bytes.back () == 'e');
+			bytes.pop_back ();
+			bytes += "8:url-list" + CreateList (
+				{ CreateByteString ("http://example.org/a"), CreateByteString ("http://test.i2p/files") }) + "e";
+			return std::make_shared<Torrent> (std::string_view (bytes));
+		};
+		const auto privateTorrent = seed (true);
+		assert (privateTorrent->IsPrivate () && privateTorrent->GetWebSeed ().empty ());
+		const auto torrent = seed (false);
+		assert (torrent->GetWebSeed () == "http://test.i2p/files");
+		const RequestedBlockLease lease { 0, 0, 5, 0 };
+		assert (PlanTorrentWebBlock (*privateTorrent, *source, lease).empty ());
+		auto parts = PlanTorrentWebBlock (*torrent, *source, lease);
+		assert (parts.size () == 2 && parts[0].range.Interval () == "0-1" && parts[1].range.Interval () == "0-2");
+		assert (parts[0].source.path == "/files/root/a%20b" && parts[1].source.path == "/files/root/sub/c");
+		const auto valid = [] (const std::string & range)
+		{
+			TorrentHttpReader::Parser parser;
+			parser.eager (true);
+			boost::system::error_code ec;
+			auto reply = "HTTP/1.1 206 Partial Content\r\nContent-Length: 2\r\nContent-Range: " + range + "\r\n\r\nxy";
+			const auto consumed = parser.put (boost::asio::buffer (reply), ec);
+			return !ec && consumed == reply.size () && TorrentHttpReader::Valid (parser, TorrentHttpRange { 1, 2, 4 });
+		};
+		assert (valid ("bytes 1-2/4") && !valid ("bytes 0-1/4") && !valid ("bytes 1-2/5"));
+		assert (!valid ("bytes 1-2/*") && !valid ("bytes 1-3/4"));
+		tunnel.m_Torrents.emplace (torrent->GetInfoHash (), torrent);
+		tunnel.m_TorrentsByID.emplace (1, torrent);
+		tunnel.m_AdminState[torrent->GetInfoHash ()].loaded = true;
+		TorrentCommand toggle { TorrentCommandKind::SetPolicy, 1, false, "web-on" };
+		auto snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (snapshot && !snapshot->torrents.front ().webEnabled);
+		toggle.policyRevision = snapshot->torrents.front ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (toggle).success);
+		torrent->SetStopped (false);
+		auto & piece = torrent->GetPiece (0);
+		const auto block = piece.AcquireBlockRequest ();
+		assert (block);
+		auto job = std::make_shared<TorrentsTunnel::WebBlock> ();
+		job->torrent = torrent;
+		job->parts = parts;
+		job->lease = lease;
+		job->lease.epoch = block->epoch;
+		tunnel.m_WebBlock = job;
+		tunnel.FinishWebPart ("x"); // short first part, no network
+		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && !piece.IsComplete ());
+		toggle.argument = "web-off";
+		assert (tunnel.ExecuteControlCommandOnService (toggle).stalePage);
+		snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (snapshot && snapshot->torrents.front ().webEnabled);
+		toggle.policyRevision = snapshot->torrents.front ().policyRevision;
+		assert (tunnel.ExecuteControlCommandOnService (toggle).success && tunnel.m_WebQueue.empty ());
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_Torrents.clear ();
+		tunnel.m_AdminState.clear ();
+	}
+
 	static void Pages (TorrentsTunnel & tunnel)
 	{
 		for (unsigned i = 1; i <= 201; ++i)
@@ -351,6 +418,7 @@ struct TorrentAdmissionTestAccess
 		Memberships (tunnel);
 		TorrentIndexes (tunnel);
 		Fetch (tunnel);
+		WebSeeds (tunnel);
 		Pages (tunnel);
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;

@@ -202,6 +202,25 @@ final class TorrentControl {
         }
     }
 
+    /** Consent binds to the displayed authority and torrent instance. */
+    record WebSource(long revision, String host, boolean enabled, boolean active) {
+        static WebSource read(Map<String, String> fields) {
+            String host = fields.getOrDefault("detail.webHost", "");
+            long revision = Long.parseLong(fields.getOrDefault("detail.policyRevision", "0"));
+            if (revision <= 0 || host.length() > 259 || !"0".equals(fields.get("detail.private"))
+                    || !host.matches("[A-Za-z0-9.-]+[.][iI]2[pP](:[0-9]{1,5})?"))
+                throw new UserMessageException(R.string.torrent_web_unavailable);
+            return new WebSource(revision, host, TransferPolicy.flag(fields, "webEnabled"),
+                    TransferPolicy.flag(fields, "webActive"));
+        }
+
+        String toggle(int tunnel, String id) {
+            selection(tunnel, id);
+            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision
+                    + (enabled ? " web-off" : " web-on");
+        }
+    }
+
     /** Local settings edits are bound to one observed transfer revision. */
     record TransferPolicy(long revision, boolean sequential, boolean history, String session,
             String uploaded, String hour, boolean pending, boolean failed) {

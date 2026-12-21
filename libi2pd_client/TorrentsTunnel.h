@@ -790,6 +790,23 @@ namespace torrents
 		};
 		std::shared_ptr<CreationProgress> m_CreationProgress;
 
+		// One HTTP block per session, including all file fragments.
+		struct WebBlock
+		{
+			std::shared_ptr<Torrent> torrent;
+			RequestedBlockLease lease;
+			std::vector<TorrentWebPart> parts;
+			size_t next = 0;
+			std::string bytes;
+			std::shared_ptr<TorrentHttpReader> reader;
+		};
+		void ScheduleWebBlock ();
+		void ReadWebPart ();
+		void FinishWebPart (std::string bytes);
+		void CancelWebBlock (bool failed);
+		std::shared_ptr<WebBlock> m_WebBlock;
+		std::vector<std::weak_ptr<Torrent>> m_WebQueue;
+		uint64_t m_WebNext = 0;
 		TorrentCommandResult FetchMetadata (const TorrentCommand & command);
 		void PreviewMetadata (uint64_t job, std::string bytes);
 		void ClearFetch ();

@@ -770,7 +770,7 @@ namespace torrents
 
 			{ "downloadDir", [] (std::shared_ptr<Torrent>) { return boost::json::value (""); } }, // TODO: torrentsdir
 			{ "webseedsSendingToUs",
-				[] (std::shared_ptr<Torrent>) { return boost::json::value (0); } }, // not webseeds in i2p yet
+				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->IsWebSeedActive () ? 1 : 0); } },
 			{ "peers", &JSONRPCHandler::GetPeers },
 			{ "peersConnected", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->GetConnections ().size ()); } },

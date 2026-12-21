@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+For BEP 19, follow one leased block across file ranges in
+`PlanTorrentWebBlock` and `FinishWebPart`. Verify authority after building
+the origin-form path, exact 206 intervals and the shared verified write
+through `PeerConnection::SaveVerifiedPiece`. File promotion must never
+change the remote path. Keep web consent ephemeral and instance-bound.
+
 For direct Streaming imports, inspect `TorrentsHttp.h` and
 `TorrentsTunnel::PreviewMetadata`. The timer spans resolution, send
 and receipt. Check issuer identity again before publishing the preview,

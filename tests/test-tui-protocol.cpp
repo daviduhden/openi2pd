@@ -71,6 +71,9 @@ static void TestRequests ()
 	assert (idle && idle->type == RequestType::TorrentIdle && idle->pageRevision == 841 && idle->argument == "on");
 	for (const auto invalid : { "0 0 on", "-1 2 off", "0 2 off extra", "0 1 disabled" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-IDLE ") + invalid));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-on"));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-off"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-on other.i2p"));
 	auto policy = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 sequence-on");
 	assert (policy && policy->type == RequestType::TorrentPolicy && policy->pageRevision == 841
 		&& policy->argument == "sequence-on");

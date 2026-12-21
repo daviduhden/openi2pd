@@ -83,6 +83,19 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void webSeedRejectsPrivateOrMissingOrigin() {
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "detail.policyRevision", "19", "detail.webHost", "site.i2p:8080",
+                "detail.private", "0", "detail.webActive", "0", "detail.webEnabled", "0"));
+        assertEquals("TORRENT-POLICY 1 4 19 web-on", TorrentControl.WebSource.read(fields).toggle(1, "4"));
+        fields.put("detail.private", "1");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.WebSource.read(fields));
+        fields.put("detail.private", "0");
+        fields.remove("detail.webHost");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.WebSource.read(fields));
+    }
+
+    @Test
     public void sessionLimitsRequireBoundedDecimalFields() {
         var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",

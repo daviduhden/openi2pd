@@ -818,7 +818,8 @@ namespace tui
 				const auto action = detail::NextToken (rest);
 				if (!*id || !revision || !*revision
 					|| (action != "sequence-on" && action != "sequence-off" && action != "history-on"
-						&& action != "history-off" && action != "history-clear"))
+						&& action != "history-off" && action != "history-clear"
+						&& action != "web-on" && action != "web-off"))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer policy" });
 				request.type = RequestType::TorrentPolicy;
 				request.argument = action;
