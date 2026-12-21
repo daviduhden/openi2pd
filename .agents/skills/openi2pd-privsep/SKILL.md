@@ -105,6 +105,9 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+Review direct file output in Log::Process and final flushing in Log::Stop
+independently. Both switch on eLogFile but only the writer owns a message.
+
 Direct file reopen must check the old stream identity after secure
 open, including when both paths match. Verify the first complete write
 separately. A delegated sink cannot acknowledge a local reopen or use

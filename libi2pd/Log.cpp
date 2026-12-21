@@ -548,16 +548,6 @@ namespace log
 		case eLogSyslog: closelog (); break;
 #endif
 		case eLogFile:
-			if (stream)
-			{
-				std::ostringstream line;
-				line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]
-					 << " - " << msg->text << '\n';
-				if (line) *stream << line.str () << std::flush;
-				std::lock_guard<std::mutex> lock (m_LogMutex);
-				if (m_LogStream == stream) m_FileStatus = line && *stream ? "writing" : "degraded";
-			}
-			break;
 		case eLogStream: FlushStream (); break;
 		default:
 			/* do nothing */
@@ -704,6 +694,16 @@ namespace log
 		case eLogSyslog: syslog (GetSyslogPrio (msg->level), "[%03u] %s", short_tid, msg->text.c_str ()); break;
 #endif
 		case eLogFile:
+			if (stream)
+			{
+				std::ostringstream line;
+				line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]
+					 << " - " << msg->text << '\n';
+				if (line) *stream << line.str () << std::flush;
+				std::lock_guard<std::mutex> lock (m_LogMutex);
+				if (m_LogStream == stream) m_FileStatus = line && *stream ? "writing" : "degraded";
+			}
+			break;
 		case eLogStream:
 			if (stream)
 				*stream << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]

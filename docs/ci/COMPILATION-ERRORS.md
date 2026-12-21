@@ -2677,3 +2677,14 @@ supply translated views. The owned string parameter required explicit
 construction. Accept a borrowed view for the call and copy into the UI
 member. Keep literal translation in its own overload. The static i18n
 contract checks both boundaries. Pending manual CI.
+
+### CE-FE37-01 — Direct file delivery in the wrong switch
+
+[50702309092](https://github.com/daviduhden/openi2pd/actions/runs/50702309092)
+on fe370b7e7739385e71f25db89194247658085254, Android NDK Clang jobs
+156453791452 and 156453791820. Log.cpp line 551 referenced the unavailable
+stream in Stop. Message and thread diagnostics followed. Both Stop and
+Process switch on the destination. Move the complete record and result
+publication to Process. Restore flush on stop. Check that specific function
+in the source contract and retain the file cap and rotation cases in
+test-log-lifecycle. Pending CI.

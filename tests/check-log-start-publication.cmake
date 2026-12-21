@@ -28,3 +28,17 @@ foreach(required IN ITEMS "m_LifecycleMutex" "m_StartMutex"
     message(FATAL_ERROR "Logger generation publication missing: ${required}")
   endif()
 endforeach()
+
+# The file branch occurs in both Stop and Process. A global search for
+# the formatted write cannot distinguish those two owners.
+string(FIND "${logger}" "void Log::Process (" process_start)
+string(FIND "${logger}" "void Log::FlushStream (" process_end)
+if(process_start LESS 0 OR process_end LESS_EQUAL process_start)
+  message(FATAL_ERROR "Logger record processing boundaries missing")
+endif()
+math(EXPR process_length "${process_end} - ${process_start}")
+string(SUBSTRING "${logger}" ${process_start} ${process_length} record_writer)
+string(FIND "${record_writer}" "m_FileStatus = line && *stream" file_result)
+if(file_result LESS 0)
+  message(FATAL_ERROR "File delivery must be recorded while processing the message")
+endif()
