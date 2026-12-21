@@ -43,6 +43,7 @@ final class RouterControlClient {
     private final Map<Long, Pending> pending = new HashMap<>();
     private final IRouterControl control;
     private final Runnable disconnected;
+    private final AtomicBoolean failed = new AtomicBoolean();
     private volatile long generation;
     private volatile boolean closed;
     private long next, watch;
@@ -82,6 +83,8 @@ final class RouterControlClient {
     }
 
     private void lost() {
+        // Fence the FIFO before posting teardown to the main thread.
+        if (!failed.compareAndSet(false, true)) return;
         main.post(() -> {
             if (!closed) disconnected.run();
         });
@@ -96,7 +99,7 @@ final class RouterControlClient {
                     return;
                 }
                 main.post(() -> {
-                    if (!closed) connected.run();
+                    if (!closed && !failed.get()) connected.run();
                 });
             } catch (RuntimeException | RemoteException ignored) {
                 lost();
@@ -145,13 +148,15 @@ final class RouterControlClient {
                 case RouterControlOp.SNAPSHOT -> {
                     var value = RouterControlCodec.snapshot(data);
                     main.post(() -> {
-                        if (watch == request && listener != null) listener.onRouterSnapshot(value);
+                        if (watch == request && listener != null && !failed.get())
+                            listener.onRouterSnapshot(value);
                     });
                 }
                 case RouterControlOp.LOGS -> {
                     var value = RouterControlCodec.logs(data);
                     main.post(() -> {
-                        if (watch == request && listener != null) listener.onRouterLogs(value);
+                        if (watch == request && listener != null && !failed.get())
+                            listener.onRouterLogs(value);
                     });
                 }
                 case RouterControlOp.TEXT -> {
@@ -214,7 +219,7 @@ final class RouterControlClient {
             try {
                 // An expired queued mutation has no authority to start.
                 // An already admitted call may still take effect.
-                if (!closed && !retired.get()
+                if (!closed && !failed.get() && !retired.get()
                         && !control.submit(generation, request, op.code, number, flags, args))
                     main.post(() -> complete(request, null));
             } catch (RuntimeException | RemoteException ignored) {

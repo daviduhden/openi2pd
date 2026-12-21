@@ -128,6 +128,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Every router bind attempt has its own ServiceConnection. On disconnect
+  clear both LiveData values and the retained log filter source. Android
+  may reconnect that same binding before its watchdog expires. A retired
+  connection must ignore late callbacks even during the next handshake.
+  Reattach WATCH only and fail pending commands once. Check injected
+  DeadObjectException separately from real remote process death.
+
 - Hosts document transfers keep picker authority in the view generation
   and derive the native owner from the admitted Binder session. Binder
   may select a temporary content URI but cannot supply a native owner

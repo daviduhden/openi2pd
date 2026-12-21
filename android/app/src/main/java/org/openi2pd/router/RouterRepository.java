@@ -63,71 +63,105 @@ public final class RouterRepository implements RouterService.Listener {
     private boolean listening;
     private RouterSnapshot lastSnapshot;
 
-    private final ServiceConnection connection = new ServiceConnection() {
+    private Binding connection;
+    private final Runnable stable = () -> retries = 0;
+
+    /** A retired registration cannot detach or open its successor. */
+    private final class Binding implements ServiceConnection {
+        final Runnable timeout = () -> {
+            if (connection == this && service == null) bindingFailed();
+        };
+
+        void arm() {
+            mainHandler.removeCallbacks(timeout);
+            mainHandler.postDelayed(timeout, 10_000L);
+        }
+
         @Override
         public void onServiceConnected(ComponentName name, IBinder binder) {
-            if (closed || (!binding && !bound)) return;
+            if (closed || connection != this || (!binding && !bound)) return;
             binding = false;
             bound = true;
             detachClient();
+            if (closed || connection != this) return;
+            arm();
             var client = new RouterControlClient(IRouterControl.Stub.asInterface(binder),
-                    RouterRepository.this::bindingFailed);
+                    () -> {
+                        if (connection == this) bindingFailed();
+                    });
             opening = client;
             client.open(() -> {
-                if (closed || opening != client) return;
+                if (closed || connection != this || opening != client) return;
+                mainHandler.removeCallbacks(timeout);
                 opening = null;
                 service = client;
-                retries = 0;
-                serviceConnected.setValue(true);
+                // A crash loop must exhaust the same bounded budget.
+                mainHandler.postDelayed(stable, 30_000L);
                 if (uiVisible && !listening) {
                     client.registerListener(RouterRepository.this);
                     listening = true;
                 }
+                serviceConnected.setValue(true);
             });
         }
 
         @Override
         public void onServiceDisconnected(ComponentName name) {
-            // The registration survives ordinary process death.
-            // Android reconnects it without another bindService call.
+            if (connection != this) return;
+            // Keep the registration while Android restarts the
+            // process, with a deadline if the callback never comes.
+            arm();
             detachClient();
         }
 
         @Override
         public void onBindingDied(ComponentName name) {
-            bindingFailed();
+            if (connection == this) bindingFailed();
         }
 
         @Override
         public void onNullBinding(ComponentName name) {
-            bindingFailed();
+            if (connection == this) bindingFailed();
         }
-    };
+    }
+
+    private void releaseBinding() {
+        Binding current = connection;
+        connection = null;
+        bound = false;
+        binding = false;
+        if (current == null) return;
+        mainHandler.removeCallbacks(current.timeout);
+        try {
+            appContext.unbindService(current);
+        } catch (RuntimeException ignored) {
+            Log.i(TAG, "binding already released");
+        }
+    }
 
     private void detachClient() {
+        mainHandler.removeCallbacks(stable);
         if (opening != null) opening.close();
         opening = null;
         if (service != null) service.close();
         service = null;
         listening = false;
         lastSnapshot = null;
+        allLogs = Collections.emptyList();
+        snapshot.setValue(null);
+        logs.setValue(allLogs);
         serviceConnected.setValue(false);
     }
 
     private void bindingFailed() {
         if (closed || retryPending) return;
-        detachClient();
-        if (bound || binding) {
-            try {
-                appContext.unbindService(connection);
-            } catch (RuntimeException ignored) {
-                Log.i(TAG, "binding already released");
-            }
-        }
-        bound = false;
-        binding = false;
-        if (retries >= 4) return;
         retryPending = true;
+        releaseBinding();
+        detachClient();
+        if (closed || retries >= 4) {
+            retryPending = false;
+            return;
+        }
         mainHandler.postDelayed(() -> {
             retryPending = false;
             ensureBound();
@@ -596,19 +630,8 @@ public final class RouterRepository implements RouterService.Listener {
                 return;
             }
             closed = true;
+            releaseBinding();
             detachClient();
-            if (bound || binding) {
-                try {
-                    appContext.unbindService(connection);
-                } catch (IllegalArgumentException e) {
-                    Log.i(TAG, "service was not registered when unbinding");
-                } catch (RuntimeException e) {
-                    Log.w(TAG, "unable to unbind router service", e);
-                }
-            }
-            bound = false;
-            binding = false;
-            serviceConnected.setValue(false);
         });
     }
 
@@ -617,29 +640,19 @@ public final class RouterRepository implements RouterService.Listener {
 
     @Override
     public void onRouterSnapshot(RouterSnapshot value) {
-        if (closed || value == null || value.equals(lastSnapshot)) {
-            return;
-        }
+        // RouterControlClient verifies the watch on the main thread.
+        // A later postValue could resurrect an expired generation.
+        if (Looper.myLooper() != Looper.getMainLooper() || closed || service == null
+                || value == null || value.equals(lastSnapshot)) return;
         lastSnapshot = value;
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            snapshot.setValue(value);
-        } else {
-            snapshot.postValue(value);
-        }
+        snapshot.setValue(value);
     }
 
     @Override
     public void onRouterLogs(List<LogEntry> value) {
-        if (closed) {
-            return;
-        }
-        List<LogEntry> safe = value == null ? Collections.emptyList() : value;
-        allLogs = safe;
-        if (Looper.myLooper() == Looper.getMainLooper()) {
-            logs.setValue(applyFilter(safe));
-        } else {
-            logs.postValue(applyFilter(safe));
-        }
+        if (Looper.myLooper() != Looper.getMainLooper() || closed || service == null) return;
+        allLogs = value == null ? Collections.emptyList() : value;
+        logs.setValue(applyFilter(allLogs));
     }
 
     // Internals
@@ -650,17 +663,16 @@ public final class RouterRepository implements RouterService.Listener {
             return;
         }
         binding = true;
+        Binding attempt = new Binding();
+        connection = attempt;
+        attempt.arm();
         try {
             Intent intent = new Intent(appContext, RouterService.class);
-            if (!appContext.bindService(intent, connection, Context.BIND_AUTO_CREATE)) {
-                binding = false;
-                Log.w(TAG, "bindService returned false");
-                serviceConnected.setValue(false);
-            }
+            if (!appContext.bindService(intent, attempt, Context.BIND_AUTO_CREATE)
+                    && connection == attempt) bindingFailed();
         } catch (RuntimeException e) {
-            binding = false;
             Log.e(TAG, "unable to bind router service", e);
-            serviceConnected.setValue(false);
+            if (connection == attempt) bindingFailed();
         }
     }
 

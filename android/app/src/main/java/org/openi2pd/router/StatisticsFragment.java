@@ -181,6 +181,10 @@ public class StatisticsFragment extends Fragment {
      * actually appended.</p>
      */
     private void render(@Nullable RouterSnapshot snapshot) {
+        if (snapshot == null) {
+            trafficChart.clear();
+            lastSampleUptime = -1L;
+        }
         boolean hasData = UiFormat.hasLiveMetrics(snapshot);
         long observed = hasData ? snapshot.uptimeSeconds() : -1;
         if (!hasData || netDbUptime < 0 || observed < netDbUptime) {

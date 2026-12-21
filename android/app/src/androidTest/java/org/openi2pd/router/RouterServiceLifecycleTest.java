@@ -156,6 +156,103 @@ public final class RouterServiceLifecycleTest {
         }
     }
 
+    /** Model death after submit, before the service acknowledges it. */
+    @Test
+    public void lostMutationIsNotReplayedOnReplacement() throws Exception {
+        var main = androidx.test.platform.app.InstrumentationRegistry.getInstrumentation();
+        var submissions = new AtomicLong();
+        var generations = new AtomicLong();
+        var callback = new CountDownLatch(1);
+        var connected = new CountDownLatch(1);
+        var replacement = new CountDownLatch(1);
+        var pending = new AtomicLong();
+        var control = new IRouterControl.Stub() {
+            @Override
+            public long open(int version, IRouterObserver observer) {
+                return generations.incrementAndGet();
+            }
+
+            @Override
+            public boolean submit(long session, long request, int op, int number, int flags,
+                    String[] args) throws android.os.RemoteException {
+                submissions.incrementAndGet();
+                if (op == RouterControlOp.CLEAR_LOGS.code) {
+                    throw new android.os.DeadObjectException();
+                }
+                return false;
+            }
+
+            @Override
+            public byte[] readPage(long session, long id, int offset) { return null; }
+
+            @Override
+            public void release(long session, long id) {}
+
+            @Override
+            public void close(long session) {}
+        };
+        var context = new ContextWrapper(ApplicationProvider.getApplicationContext()) {
+            android.content.ServiceConnection original;
+
+            @Override
+            public Context getApplicationContext() { return this; }
+
+            @Override
+            public boolean bindService(Intent intent, android.content.ServiceConnection connection,
+                    int flags) {
+                if (original == null) original = connection;
+                connection.onServiceConnected(intent.getComponent(), control);
+                return true;
+            }
+
+            @Override
+            public void unbindService(android.content.ServiceConnection connection) {}
+        };
+        var repository = new RouterRepository(context);
+        androidx.lifecycle.Observer<Boolean> listener = active -> {
+            if (!Boolean.TRUE.equals(active)) return;
+            if (generations.get() == 1) connected.countDown();
+            else replacement.countDown();
+        };
+        try {
+            main.runOnMainSync(() -> {
+                repository.getServiceConnected().observeForever(listener);
+                repository.bind();
+            });
+            assertTrue(connected.await(10, TimeUnit.SECONDS));
+            main.runOnMainSync(() -> {
+                repository.onRouterSnapshot(RouterSnapshot.empty(null, "", "", 0));
+                repository.onRouterLogs(java.util.Collections.singletonList(new LogEntry(1, 1, "info", "old")));
+                assertNotNull(repository.getSnapshot().getValue());
+                assertEquals(1, repository.getLogs().getValue().size());
+                repository.clearLogs();
+                repository.torrentCommand("TORRENT-STOP 0 1", response -> {
+                    pending.incrementAndGet();
+                    callback.countDown();
+                });
+            });
+            assertTrue(callback.await(10, TimeUnit.SECONDS));
+            assertTrue(replacement.await(10, TimeUnit.SECONDS));
+            main.runOnMainSync(() -> {
+                var name = new ComponentName(context, RouterService.class);
+                context.original.onServiceDisconnected(name);
+                context.original.onBindingDied(name);
+                context.original.onServiceConnected(name, control);
+                assertEquals(Boolean.TRUE, repository.getServiceConnected().getValue());
+                assertNull(repository.getSnapshot().getValue());
+                assertEquals(java.util.Collections.emptyList(), repository.getLogs().getValue());
+            });
+            assertEquals(2, generations.get());
+            assertEquals(1, submissions.get());
+            assertEquals(1, pending.get());
+        } finally {
+            main.runOnMainSync(() -> {
+                repository.getServiceConnected().removeObserver(listener);
+                repository.close();
+            });
+        }
+    }
+
     private static final class ReceiverContext extends ContextWrapper {
         private Intent request;
 
