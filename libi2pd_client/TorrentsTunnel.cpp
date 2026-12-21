@@ -219,6 +219,10 @@ namespace torrents
 		}
 		m_Stopping.store (false, std::memory_order_release);
 		StartPeerDials ();
+		m_StartupAt = i2p::util::GetMonotonicSeconds ();
+		m_StartupWrite.reset ();
+		m_RecoveryOutstanding = false;
+		m_StartupRevision = NextPageRevision ();
 		m_StartupRecoveryPending.store (true);
 		if (m_UseIsolatedStorage)
 		{
@@ -457,6 +461,110 @@ namespace torrents
 		i2p::client::I2PService::Stop ();
 	}
 
+	std::filesystem::path TorrentsTunnel::SessionPath (SessionFile file)
+	{
+		switch (file)
+		{
+		case SessionFile::Startup: return ".openi2pd-state/startup-v1";
+		}
+		return { };
+	}
+
+	std::optional<std::string> TorrentsTunnel::ReadSessionFile (SessionFile file)
+	{
+		const auto path = SessionPath (file);
+		if (path.empty () || !IsContainedPath (m_TorrentsDir / path, false)) return { };
+		std::error_code ec;
+		auto status = std::filesystem::symlink_status (m_TorrentsDir / path, ec);
+		if (ec == std::errc::no_such_file_or_directory || (!ec && !std::filesystem::exists (status)))
+			return std::string { };
+		if (ec || !std::filesystem::is_regular_file (status)) return { };
+		std::vector<uint8_t> bytes;
+		std::string error;
+		const bool ok = m_StorageWorker ? m_StorageWorker->ReadMetadata (path, bytes, error)
+			: ReadFileBoundedNoFollow (m_TorrentsDir, path, 4, bytes, error);
+		if (!ok || bytes.empty ()) return { };
+		return std::string (bytes.begin (), bytes.end ());
+	}
+
+	std::shared_ptr<std::atomic<int>> TorrentsTunnel::SaveSessionFile (SessionFile file, std::string content)
+	{
+		auto self = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+		if (!self || content.empty ()) return { };
+		auto outcome = std::make_shared<std::atomic<int>> (0);
+		boost::asio::post (GetDiskIOService (),
+			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
+				outcome, file, content = std::move (content)]
+			{
+				auto tunnel = owner.lock ();
+				if (!tunnel || tunnel->m_Stopping || generation != tunnel->m_TransferGeneration.load ()) return;
+				bool saved = false;
+				try
+				{
+					std::string error;
+					const auto path = SessionPath (file);
+					if (!path.empty ())
+						saved = tunnel->m_StorageWorker
+							? tunnel->m_StorageWorker->ReplaceMetadata (path,
+								  { reinterpret_cast<const uint8_t *> (content.data ()), content.size () }, error)
+							: CreateDirectoriesWithinRootNoFollow (tunnel->m_TorrentsDir, path.parent_path ())
+								&& WriteFileAtomicNoFollow (tunnel->m_TorrentsDir, path, content.data (),
+									content.size (), error);
+				}
+				catch (...) { saved = false; }
+				outcome->store (saved ? 1 : -1);
+			});
+		return outcome;
+	}
+
+	void TorrentsTunnel::RestoreIntent (Torrent & torrent, bool stopped, bool restoring)
+	{
+		torrent.m_RecoveryHeld = restoring && !stopped && (m_StartupPolicy.pause || m_StartupPolicy.minutes);
+		if (torrent.m_RecoveryHeld) m_RecoveryOutstanding = true;
+		torrent.SetStopped (stopped || torrent.m_RecoveryHeld);
+	}
+
+	void TorrentsTunnel::PumpRecovery (uint64_t now)
+	{
+		if (m_Stopping || m_StartupRecoveryPending) return;
+		if (m_StartupWrite)
+		{
+			const auto result = m_StartupWrite->load ();
+			if (!result) return;
+			m_StartupError = result < 0;
+			if (result > 0) m_StartupPolicy = m_ProposedStartup;
+			m_StartupRevision = NextPageRevision ();
+			m_StartupWrite.reset ();
+		}
+		if (!m_RecoveryOutstanding || m_StartupPolicy.pause || now < m_StartupAt
+			|| now - m_StartupAt < 60ULL * m_StartupPolicy.minutes)
+			return;
+		// The transfer timer already fences generation and
+		// shutdown. Start at most four restored owners per tick.
+		unsigned int started = 0;
+		m_RecoveryOutstanding = false;
+		for (const auto & [hash, status] : m_AdminState)
+		{
+			auto torrent = status.initialDiscoveryOwner.lock ();
+			if (!torrent || !torrent->m_RecoveryHeld || torrent->IsRemoved () || FindTorrent (hash) != torrent)
+				continue;
+			if (torrent->m_CapacityPending)
+			{
+				m_RecoveryOutstanding = true;
+				continue;
+			}
+			if (torrent->GetError () != eTorrentErrorNoError) continue;
+			torrent->m_RecoveryHeld = false;
+			torrent->SetStopped (false);
+			DiscoverAddedTorrent (torrent);
+			if (++started == 4)
+			{
+				m_RecoveryOutstanding = true;
+				break;
+			}
+		}
+	}
+
 	void TorrentsTunnel::LoadInitialTorrents ()
 	{
 		std::shared_ptr<TorrentsTunnel> self;
@@ -493,6 +601,7 @@ namespace torrents
 						// Pause policy must be scanned before resolved metainfo.
 						bool recoveryPolicyComplete = false;
 						const auto stateRoot = self->m_TorrentsDir / ".openi2pd-state";
+						const auto startup = self->ReadSessionFile (SessionFile::Startup);
 						std::vector<uint8_t> catalog;
 						{
 							std::string error;
@@ -592,11 +701,19 @@ namespace torrents
 						// service. Insertion and tracker scheduling stay there.
 						boost::asio::post (self->GetService (),
 							[self, generation, loaded = std::move (loaded), magnets = std::move (magnets),
-								catalog = std::move (catalog)] () mutable
+								catalog = std::move (catalog), startup] () mutable
 							{
 								if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
 								try
 								{
+									const auto policy = startup && startup->empty ()
+										? std::optional { TorrentStartupPolicy { } }
+										: TorrentStartupPolicy::Decode (startup.value_or (""));
+									self->m_StartupPolicy = policy.value_or (TorrentStartupPolicy { true, 0 });
+									self->m_StartupError = !policy;
+									self->m_ApplyingRecovery = true;
+									auto recoveryGuard = i2p::modern::ScopeExit (
+										[&] { self->m_ApplyingRecovery = false; });
 									std::vector<TorrentMagnetState> records;
 									for (const auto & [name, bytes] : magnets)
 									{
@@ -1179,7 +1296,7 @@ namespace torrents
 		torrent->SetStopped (true);
 		const auto relative = std::filesystem::path (".openi2pd-state") / (ToHexString (hash) + ".state");
 		boost::asio::post (GetDiskIOService (),
-			[self, torrent, relative, hash, fallbackStopped]
+			[self, torrent, relative, hash, fallbackStopped, restoring = m_ApplyingRecovery]
 			{
 				std::vector<uint8_t> bytes;
 				std::string error;
@@ -1193,7 +1310,7 @@ namespace torrents
 					if (bytes.empty () && error.empty ()) error = "empty torrent settings";
 				}
 				boost::asio::post (self->GetService (),
-					[self, torrent, hash, fallbackStopped, bytes = std::move (bytes),
+					[self, torrent, hash, fallbackStopped, restoring, bytes = std::move (bytes),
 						error = std::move (error)] () mutable
 					{
 						if (self->m_Stopping || self->FindTorrent (hash) != torrent) return;
@@ -1231,7 +1348,7 @@ namespace torrents
 							? std::string { }
 							: (error.empty () ? "invalid torrent settings; explicit resume required" : error);
 						status.commentRevision = torrent->GetCommentStore ().Revision ();
-						torrent->SetStopped (!valid || state.stopped);
+						self->RestoreIntent (*torrent, !valid || state.stopped, restoring);
 						if (valid) self->SaveTorrentAdminState (torrent);
 						if (status.initialDiscoveryPending)
 							self->DiscoverAddedTorrent (torrent);
@@ -1251,7 +1368,7 @@ namespace torrents
 		status.dirty = true;
 		if (!status.loaded || (status.pending && !final)) return;
 		TorrentLocalState state;
-		state.stopped = torrent->IsStopped ();
+		state.stopped = torrent->IsStopped () && !torrent->m_RecoveryHeld;
 		state.inOrder = torrent->m_InOrder;
 		state.history = torrent->m_History;
 		state.comments = torrent->GetCommentStore ();
@@ -1261,7 +1378,7 @@ namespace torrents
 		if (magnet)
 		{
 			TorrentMagnetState record { torrent->GetInfoHash (), std::string (torrent->GetName ()), { },
-				torrent->IsStopped () };
+				state.stopped };
 			for (const auto & tier : torrent->GetTrackerTiers ())
 				for (const auto & tracker : tier) record.trackers.push_back (tracker);
 			content = EncodeTorrentMagnetState (record, error);
@@ -1334,6 +1451,7 @@ namespace torrents
 
 	void TorrentsTunnel::ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent)
 	{
+		torrent->m_RecoveryHeld = false;
 		torrent->SetStopped (false);
 		if (torrent->IsStopped ()) return;
 		if (torrent->m_CapacityManaged)
@@ -1342,7 +1460,13 @@ namespace torrents
 			QueueCapacityCheck (torrent);
 		}
 		else if (torrent->GetError () == eTorrentErrorNoError)
-			RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+		{
+			const auto state = m_AdminState.find (torrent->GetInfoHash ());
+			if (state != m_AdminState.end () && state->second.initialDiscoveryPending)
+				DiscoverAddedTorrent (torrent);
+			else
+				RequestTorrentTrackers (torrent, eTrackerAnnounceEventStarted);
+		}
 	}
 
 	void TorrentsTunnel::QueueCapacityCheck (const std::shared_ptr<Torrent> & torrent)
@@ -1927,6 +2051,13 @@ namespace torrents
 		snapshot.dht.supported = SupportsDHT ();
 		snapshot.maxPeersPerTorrent = ClampToInt (PeerCeiling ());
 		snapshot.session.limitsRevision = m_LimitsRevision;
+		snapshot.session.startup = m_StartupPolicy;
+		snapshot.session.startupRevision = m_StartupRecoveryPending ? 0 : m_StartupRevision;
+		snapshot.session.startupPending = static_cast<bool> (m_StartupWrite);
+		snapshot.session.startupError = m_StartupError;
+		const auto deadline = m_StartupAt + 60ULL * m_StartupPolicy.minutes;
+		const auto sample = i2p::util::GetMonotonicSeconds ();
+		if (deadline > sample) snapshot.session.startupRemainingSeconds = deadline - sample;
 		snapshot.maxTotalPeers = ClampToInt (MAX_TOTAL_PEERS);
 		if (m_DHT)
 		{
@@ -2003,6 +2134,7 @@ namespace torrents
 			info.uploaded = torrent->GetUploaded ();
 			info.metadataUploaded = torrent->m_MetadataUploaded;
 			info.metadataRejected = torrent->m_MetadataRejected;
+			info.recoveryHeld = torrent->m_RecoveryHeld;
 			info.downRate = torrent->GetDownloadRate ();
 			info.upRate = torrent->GetUploadRate ();
 			const auto connections = torrent->GetConnections ();
@@ -2313,6 +2445,16 @@ namespace torrents
 		}
 		case TorrentCommandKind::SetInbox: return EditInbox (command);
 		case TorrentCommandKind::SetCatalog: return EditCatalog (command);
+		case TorrentCommandKind::SetStartup:
+		{
+			if (m_StartupRecoveryPending || m_StartupWrite || !m_StartupRevision
+				|| command.policyRevision != m_StartupRevision)
+				return { false, "stale startup policy", 0, true };
+			m_StartupWrite = SaveSessionFile (SessionFile::Startup, command.startup.Encode ());
+			if (!m_StartupWrite) return { false, "invalid startup policy or unavailable session", 0 };
+			m_ProposedStartup = command.startup;
+			return { true, "startup policy persistence queued", 0 };
+		}
 		case TorrentCommandKind::Batch:
 		{
 			if (command.selected.empty () || command.selected.size () > 16
@@ -2356,7 +2498,7 @@ namespace torrents
 				try
 				{
 					const bool stop = command.argument == "stop";
-					if (torrent->IsStopped () == stop)
+					if (torrent->IsStopped () == stop && !torrent->m_RecoveryHeld)
 					{
 						result.outcomes.emplace_back (id, "unchanged");
 						continue;
@@ -3093,7 +3235,7 @@ namespace torrents
 		if (!merged.trackers.empty ()) torrent->SetAnnounce (merged.trackers.front ());
 		torrent->SetName (merged.name);
 		if (torrent->GetName ().empty ()) torrent->SetName (ToHexString (state.infoHash));
-		torrent->SetStopped (merged.stopped);
+		if (!existing) RestoreIntent (*torrent, merged.stopped, restoring);
 		if (existing)
 		{
 			RegisterTorrentTrackers (*torrent);
@@ -3475,12 +3617,14 @@ namespace torrents
 	{
 		if (!torrent) return;
 		const auto infoHash = torrent->GetInfoHash ();
+		const bool wasRunning = !torrent->IsStopped ();
+		torrent->m_RecoveryHeld = false;
 		torrent->SetStopped (true);
 		if (m_WebBlock && m_WebBlock->torrent == torrent) CancelWebBlock (false);
 		// A paused torrent keeps no announce in flight; the stopped announce
 		// below is admitted as a fresh, bounded request.
 		CancelTrackerRequests (infoHash);
-		if (m_DHT)
+		if (m_DHT && wasRunning)
 		{
 			// A private swarm was never announced: drop every trace instead of
 			// performing a public self-unannounce for a hash we never published.
@@ -3502,8 +3646,8 @@ namespace torrents
 					for (const auto & file : torrent->GetFiles ()) file->Close ();
 					torrent->SaveTorrentResumeFile ();
 				});
-		// inform trackers that we stopped
-		RequestTorrentTrackers (torrent, eTrackerAnnounceEventStopped);
+		// Never disclose a held swarm during shutdown or removal.
+		if (wasRunning) RequestTorrentTrackers (torrent, eTrackerAnnounceEventStopped);
 		// close connections
 		auto connections = torrent->GetConnections ();
 		for (auto it : connections) it->Close ();
@@ -4653,6 +4797,7 @@ namespace torrents
 
 	void TorrentsTunnel::RunTransfers ()
 	{
+		PumpRecovery (i2p::util::GetMonotonicSeconds ());
 		PollInbox ();
 		if (m_CatalogWrite)
 		{

@@ -70,6 +70,13 @@ int main (int argc, char ** argv)
 		assert (restored == std::vector<uint8_t> (record.begin (), record.end ()));
 		const std::vector<uint8_t> oversized (16 * 1024 + 1, 'x');
 		assert (!worker.ReplaceMetadata (name, oversized, error));
+		const auto startup = ".openi2pd-state/startup-v1";
+		const std::array<uint8_t, 4> policy { 1, 0, 0, 2 };
+		assert (worker.ReplaceMetadata (startup, policy, error));
+		assert (!worker.ReplaceMetadata (startup, oversized, error));
+		assert (worker.ReadMetadata (startup, restored, error));
+		assert (std::equal (restored.begin (), restored.end (), policy.begin (), policy.end ()));
+		assert (worker.RemoveMetadata (startup, error));
 		const auto catalog = ".openi2pd-state/catalog-v1";
 		assert (worker.ReplaceMetadata (catalog, record, error));
 		assert (!worker.ReplaceMetadata (catalog, oversized, error));

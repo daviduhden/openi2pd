@@ -504,6 +504,13 @@ A typed null completion and an allocation exception are separate paths.
   and survives cancellation until actual retirement. Invalidate partial
   block maps with their bytes on inactivity or pause. Never hash an
   incomplete buffer allocated for overwrite.
+- Distinguish restored running intent from network permission.
+  startup-v1 is four bytes (version, pause, big-endian minutes).
+  Missing keeps immediate recovery. Invalid holds pending owners.
+  Carry the recovery origin through asynchronous admin reads and
+  check magnets too. The transfer tick admits four at most after
+  expiry. Pause must cancel release and stop must never announce
+  an owner that was still held. Save intent before shutdown.
 - Connection admission uses the effective PeerLimit, including
   pending dials in both directions. Check HTTP and datagram tracker
   numwant plus candidate drain against the same available slots.

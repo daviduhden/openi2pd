@@ -44,6 +44,24 @@ std::string CommentEntry (int64_t id, std::string_view owner, std::string_view t
 		{ "text", CreateByteString (text) }, { "time", CreateInteger (time) } });
 }
 
+void TestStartupPolicy ()
+{
+	using namespace i2p::torrents;
+	for (const auto policy : { TorrentStartupPolicy { }, TorrentStartupPolicy { true, 0 },
+			 TorrentStartupPolicy { false, 1440 } })
+	{
+		auto encoded = policy.Encode ();
+		assert (encoded.size () == 4 && TorrentStartupPolicy::Decode (encoded) == policy);
+		assert (!TorrentStartupPolicy::Decode (encoded + "x"));
+		encoded[0] = 2;
+		assert (!TorrentStartupPolicy::Decode (encoded));
+	}
+	assert ((TorrentStartupPolicy { true, 1 }.Encode ().empty ()));
+	assert ((TorrentStartupPolicy { false, 1441 }.Encode ().empty ()));
+	assert (!TorrentStartupPolicy::Decode (""));
+	assert (!TorrentStartupPolicy::Decode (std::string ("\1\1\0\1", 4)));
+}
+
 void TestMagnetState ()
 {
 	using namespace i2p::torrents;
@@ -97,6 +115,7 @@ void TestMagnetState ()
 int main ()
 {
 	using namespace i2p::torrents;
+	TestStartupPolicy ();
 	TestMagnetState ();
 	{
 		using namespace i2p::torrents;

@@ -32,6 +32,7 @@
 #include <vector>
 #include "Random.h"
 #include "TorrentsComments.h"
+#include "TorrentsState.h"
 
 namespace i2p
 {
@@ -185,7 +186,8 @@ namespace torrents
 		// Re-hashes local data with the storage service before publishing
 		// availability again. Exposed as TORRENT-RECHECK; the torrent must be
 		// paused so the verification pass has a stable data set.
-		Recheck
+		Recheck,
+		SetStartup
 	};
 
 	struct TorrentFileInfo
@@ -274,6 +276,7 @@ namespace torrents
 		std::string webHost;
 		uint64_t uploadedHistory = 0, activityHour = 0;
 		uint64_t metadataUploaded = 0, metadataRejected = 0;
+		bool recoveryHeld = false;
 	};
 
 	struct InboxPreview
@@ -292,6 +295,9 @@ namespace torrents
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
 		uint64_t limitsRevision = 0;
+		TorrentStartupPolicy startup;
+		uint64_t startupRevision = 0, startupRemainingSeconds = 0;
+		bool startupPending = false, startupError = false;
 		uint64_t inboxRevision = 0;
 		bool inboxEnabled = false, inboxError = false, inboxFull = false;
 		std::vector<InboxPreview> inbox { };
@@ -411,6 +417,7 @@ namespace torrents
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
 		// Zero preserves the existing cap for legacy rate edits.
 		uint32_t maxPeersPerTorrent = 0;
+		TorrentStartupPolicy startup;
 		int torrentId = 0;
 		bool deleteFiles = false;
 		std::string argument;

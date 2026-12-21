@@ -13,6 +13,7 @@
 #include <cstddef>
 #include <array>
 #include <cstdint>
+#include <optional>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -22,6 +23,19 @@ namespace i2p::torrents
 {
 inline constexpr size_t MAX_TORRENT_LOCAL_STATE_BYTES = 256 * 1024;
 inline constexpr size_t MAX_TORRENT_MAGNET_STATE_BYTES = 16 * 1024;
+/// Fixed startup-v1 leaf: version, pause flag, big-endian
+/// minutes. Missing files preserve historical immediate recovery.
+/// An unreadable or malformed file holds restored transfers.
+struct TorrentStartupPolicy
+{
+	bool pause = false;
+	uint16_t minutes = 0;
+	bool operator== (const TorrentStartupPolicy &) const = default;
+	/// Refuse delays over a day and ambiguous pause plus delay.
+	std::string Encode () const;
+	static std::optional<TorrentStartupPolicy> Decode (std::string_view data);
+};
+
 /// Native-only unresolved magnet v1. Hash names the record; display name
 /// and ordered I2P tracker hints are not payload paths or credentials.
 struct TorrentMagnetState

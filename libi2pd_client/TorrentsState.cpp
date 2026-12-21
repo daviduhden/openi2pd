@@ -20,6 +20,20 @@
 
 namespace i2p::torrents
 {
+std::string TorrentStartupPolicy::Encode () const
+{
+	if (minutes > 1440 || (pause && minutes)) return { };
+	return { char (1), static_cast<char> (pause), static_cast<char> (minutes >> 8), static_cast<char> (minutes) };
+}
+
+std::optional<TorrentStartupPolicy> TorrentStartupPolicy::Decode (std::string_view data)
+{
+	if (data.size () != 4 || data[0] != 1 || (data[1] != 0 && data[1] != 1)) return { };
+	const auto minutes = (static_cast<uint8_t> (data[2]) << 8) | static_cast<uint8_t> (data[3]);
+	if (minutes > 1440 || (data[1] && minutes)) return { };
+	return TorrentStartupPolicy { data[1] != 0, static_cast<uint16_t> (minutes) };
+}
+
 namespace
 {
 	bool ValidPriorities (const std::vector<uint8_t> & priorities)

@@ -1267,6 +1267,9 @@ namespace torrents
 		// recheck. Disk jobs only consume snapshots.
 		bool m_CapacityManaged = false, m_CapacityPending = false, m_CapacityAgain = false;
 		bool m_AnnounceAfterCapacity = false;
+		// Held items are stopped for networking while retaining
+		// their saved running intent until an explicit pause.
+		bool m_RecoveryHeld = false;
 		std::atomic<bool> m_SpaceDeficit { false };
 		std::atomic<size_t> m_PeerLimit { 6 };
 		using TrackerStats = std::tuple<std::unordered_set<i2p::data::IdentHash>, int, uint64_t, int, int, uint64_t,

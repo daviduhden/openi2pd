@@ -724,6 +724,55 @@ struct TorrentAdmissionTestAccess
 		assert (!tunnel.m_TrackerRequests.Size ());
 	}
 
+	static void Recovery (TorrentsTunnel & tunnel)
+	{
+		tunnel.m_StartupAt = 100;
+		tunnel.m_StartupPolicy = { false, 2 };
+		std::vector<std::shared_ptr<Torrent>> restored;
+		for (unsigned i = 1; i <= 7; ++i)
+		{
+			auto item = std::make_shared<Torrent> (Hash (i));
+			tunnel.RestoreIntent (*item, i == 7, true);
+			assert (item->IsStopped ());
+			restored.push_back (item);
+			tunnel.m_Torrents.emplace (item->GetInfoHash (), item);
+			tunnel.m_TorrentsByID.emplace (static_cast<int> (i), item);
+			auto & state = tunnel.m_AdminState[item->GetInfoHash ()];
+			state.loaded = true;
+			state.initialDiscoveryOwner = item;
+			state.initialDiscoveryPending = true;
+		}
+		auto held = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+		assert (held && held->torrents.front ().recoveryHeld);
+		tunnel.PumpRecovery (219);
+		for (const auto & item : restored) assert (item->IsStopped () && !tunnel.CanDiscoverTorrent (item));
+		tunnel.StopTorrent (restored.front ());
+		tunnel.m_Stopping = true;
+		tunnel.PumpRecovery (220);
+		tunnel.m_Stopping = false;
+		for (const auto & item : restored) assert (item->IsStopped ());
+		tunnel.PumpRecovery (220);
+		size_t running = 0;
+		for (const auto & item : restored) running += !item->IsStopped ();
+		assert (running == 4);
+		tunnel.m_ProposedStartup = { true, 0 };
+		tunnel.m_StartupWrite = std::make_shared<std::atomic<int>> (1);
+		tunnel.PumpRecovery (221);
+		assert (tunnel.m_StartupPolicy.pause);
+		tunnel.m_ProposedStartup = { };
+		tunnel.m_StartupWrite = std::make_shared<std::atomic<int>> (-1);
+		tunnel.PumpRecovery (222);
+		assert (tunnel.m_StartupPolicy.pause && tunnel.m_StartupError);
+		tunnel.m_StartupWrite = std::make_shared<std::atomic<int>> (1);
+		tunnel.PumpRecovery (223);
+		for (size_t i = 0; i < restored.size (); ++i)
+			assert (restored[i]->IsStopped () == (!i || i == 6));
+		assert (!tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::SetStartup }).success);
+		tunnel.m_Torrents.clear ();
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_AdminState.clear ();
+	}
+
 	static void Trackers ()
 	{
 		Idle ();
@@ -798,6 +847,7 @@ struct TorrentAdmissionTestAccess
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();
+		Recovery (*dialing);
 		auto torrent = std::make_shared<Torrent> (Hash (77));
 		i2p::data::IdentHash peer { };
 		assert (torrent->PeerLimit () == 6);

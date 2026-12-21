@@ -105,6 +105,9 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Keep startup-v1 in the fixed torrent state namespace. Apply
+  its four-byte ceiling to both metadata open and replacement,
+  independently of the caller's policy codec.
 - The torrent Capacity query has no operands. Obtain availability
   only from the pinned root descriptor, round to whole MiB and
   preserve unknown separately from zero. Never retry by pathname.

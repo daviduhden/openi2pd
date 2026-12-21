@@ -816,6 +816,16 @@ namespace torrents
 		std::unique_ptr<TorrentsDHT> m_DHT;
 		std::atomic<bool> m_Stopping { false };
 		std::atomic<bool> m_StartupRecoveryPending { false };
+		enum class SessionFile { Startup };
+		static std::filesystem::path SessionPath (SessionFile file);
+		std::optional<std::string> ReadSessionFile (SessionFile file);
+		std::shared_ptr<std::atomic<int>> SaveSessionFile (SessionFile file, std::string content);
+		TorrentStartupPolicy m_StartupPolicy, m_ProposedStartup;
+		std::shared_ptr<std::atomic<int>> m_StartupWrite;
+		uint64_t m_StartupRevision = NextPageRevision (), m_StartupAt = 0;
+		bool m_ApplyingRecovery = false, m_StartupError = false, m_RecoveryOutstanding = false;
+		void RestoreIntent (Torrent & torrent, bool stopped, bool restoring);
+		void PumpRecovery (uint64_t now);
 		std::map<Torrent::InfoHash, bool> m_MagnetRecoveryPause; // service domain
 		struct ResolvedPersistence
 		{
