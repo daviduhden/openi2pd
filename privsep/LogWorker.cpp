@@ -8,9 +8,10 @@
  * worker: the sink sends configuration (optionally with a pre-opened
  * descriptor) and records, while the worker applies its role sandbox,
  * redacts secrets, sanitises records and writes to one O_NOFOLLOW file
- * or syslog. Control characters are neutralised so a record cannot
- * forge extra physical log lines and the file sink stops appending at a
- * fixed byte budget.
+ * or syslog. On Linux the role sandbox also confines reads to that
+ * configured file and optional /etc/localtime. Control characters are
+ * neutralised so a record cannot forge extra physical log lines and
+ * the file sink stops appending at a fixed byte budget.
  */
 
 #include "LogWorker.h"
@@ -337,17 +338,42 @@ namespace
 	{
 #if defined(__linux__)
 		LinuxSandboxProfile profile = GetLinuxSandboxProfile (WorkerClass::Log);
+		// /etc/localtime is optional (localtime_r
+		// falls back when absent); every other read
+		// outside the log file is denied.
+		struct stat localtimeStatus { };
+		if (::stat ("/etc/localtime", &localtimeStatus) == 0)
+		{
+			if (!S_ISREG (localtimeStatus.st_mode))
+			{
+				std::cerr << "privsep log: /etc/localtime is not a regular file" << std::endl;
+				return false;
+			}
+			profile.readablePaths.push_back ("/etc/localtime");
+		}
+		else if (errno != ENOENT && errno != ENOTDIR)
+		{
+			std::cerr << "privsep log: cannot inspect /etc/localtime: " << strerror (errno) << std::endl;
+			return false;
+		}
 		if (!config.syslog && !config.path.empty () && config.path.front () == '/')
 		{
-			// The worker owns exactly one log file. The path was opened before
-			// this call (pre-opened or legacy mode), so Landlock can restrict
-			// writes to that file rather than to its whole parent directory.
+			// The worker owns exactly one log file.
+			// The path was opened before this call
+			// (pre-opened or legacy mode), so Landlock
+			// can restrict reads and writes to that
+			// file rather than its whole parent
+			// directory. The configured path is
+			// required: a missing or replaced file
+			// fails the sandbox closed.
 			profile.allowPersistentWrites = true;
 			profile.writablePaths = { config.path };
+			profile.readablePaths.push_back (config.path);
 		}
-		// A log worker does not need Landlock on old kernels when it only has
-		// a pre-opened descriptor or stdout; seccomp still denies AF_INET.
-		profile.requireLandlock = false;
+		// Read confinement is part of the log role
+		// policy; a kernel or build without usable
+		// Landlock must fail closed.
+		profile.requireLandlock = true;
 		auto applied = ApplyLinuxSandbox (profile);
 		if (!applied)
 		{
@@ -681,8 +707,9 @@ bool LogSink::IsShutdown () const
  * configuration frame is accepted (a duplicate is a bounded refusal
  * that keeps the original sink), a pre-opened file descriptor is
  * validated against the configured path before the mode is restricted,
- * and the storage/log sandbox is installed only after that descriptor
- * is known good. A malformed record, an unexpected descriptor or an
+ * and the storage/log sandbox (including read confinement) is installed
+ * only after that descriptor is known good and before any record is
+ * accepted. A malformed record, an unexpected descriptor or an
  * unconsumed descriptor exits non-zero so the parent's restart policy
  * sees a real failure; `Shutdown` flushes and exits 0. Records keep
  * being drained after the sink byte budget is reached, so a capped sink

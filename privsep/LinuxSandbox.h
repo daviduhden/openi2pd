@@ -6,8 +6,9 @@
  *
  * Declares the Linux worker policy classes and the Landlock, seccomp,
  * network-namespace, capability and cgroup-v2 helpers used to confine
- * workers. Profiles separate network, persistent-write, socket-creation
- * and namespace requirements; probing only reports kernel support.
+ * workers. Profiles separate network, persistent-write, read-path,
+ * socket-creation and namespace requirements; probing only reports
+ * kernel support.
  *
  */
 
@@ -43,7 +44,9 @@ struct LinuxSandboxProfile
 	bool allowPersistentWrites = false;
 	/*
 	 * Restrict regular-file/directory reads to delegated writable
-	 * roots. */
+	 * roots and readablePaths. When set, a missing Landlock build
+	 * header or unavailable kernel ABI fails closed even if
+	 * requireLandlock is false. */
 	bool restrictFilesystemReads = false;
 	/* Deny every new socket/socketpair, including AF_UNIX. */
 	bool denySocketCreation = false;
@@ -61,6 +64,14 @@ struct LinuxSandboxProfile
 	// means no persistent write access. The paths must be absolute and
 	// pre-resolved before the sandbox is applied.
 	std::vector<std::string> writablePaths;
+	// Read-only files/directories allowed when
+	// restrictFilesystemReads is enabled. Paths must be
+	// absolute and pre-resolved before the sandbox is
+	// applied; a missing required path fails the sandbox.
+	// Directories grant READ_FILE and READ_DIR; files
+	// grant READ_FILE only. Execute, write and refer
+	// rights are never granted.
+	std::vector<std::string> readablePaths;
 };
 
 /*
@@ -85,13 +96,16 @@ bool SealStreamWorker ();
 /*
  * Install the profile's Landlock domain and seccomp filter.
  *
- * `writablePaths` must be absolute and resolved before this call; an
- * empty list means the process may not write anywhere. A mechanism that
- * the profile marks as required (Landlock by default) fails closed when
- * the kernel cannot provide it, so a caller never silently continues
- * with fewer restrictions. This must run before the first untrusted
- * frame is parsed, and a delegated root the policy must include has to
- * be resolved first.
+ * `writablePaths` and `readablePaths` must be absolute and resolved
+ * before this call; an empty write list means the process may not write
+ * anywhere and an empty read list means it may only read paths already
+ * opened before confinement. Read confinement also fails closed when
+ * Landlock is unavailable. A mechanism that the profile marks as
+ * required (Landlock by default) fails closed when the kernel cannot
+ * provide it, so a caller never silently continues with fewer
+ * restrictions. This must run before the first untrusted frame is
+ * parsed, and a delegated root the policy must include has to be
+ * resolved first.
  * A profile that requests both external networking and persistent
  * writes is rejected: that is the process-level enforcement of the
  * role/capability invariant in privsep/Capabilities.h. The socket
@@ -128,8 +142,9 @@ i2p::expected<void, std::string> ClearCapabilitiesAfterCredentialDrop ();
  * must be in force before the first untrusted frame is parsed:
  * no-new-privs, an empty capability set and the role's
  * socket-creation/Internet seccomp filter. Landlock (which needs the
- * delegated root) is applied later. The same filter is installed at
- * most once per process.
+ * delegated writable/readable paths) is applied later and must take
+ * effect before any frame that can access a path is handled. The same
+ * filter is installed at most once per process.
  */
 i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfile & profile);
 /*

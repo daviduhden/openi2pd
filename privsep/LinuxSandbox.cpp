@@ -396,6 +396,8 @@ namespace
 
 	i2p::expected<void, std::string> ApplyLandlock (const LinuxSandboxProfile & profile)
 	{
+		if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
+			return i2p::unexpected ("readable paths require filesystem read restriction");
 #ifndef I2PD_LANDLOCK_HEADERS_AVAILABLE
 		(void)profile;
 		// Missing build headers must never turn a requested boundary into an
@@ -406,7 +408,10 @@ namespace
 		const long abi = LandlockCreateRuleset (nullptr, 0, LANDLOCK_CREATE_RULESET_VERSION);
 		if (abi < 0)
 		{
-			if (profile.requireLandlock)
+			// Read confinement has no fallback:
+			// unavailable Landlock ABI fails closed even
+			// for an optional profile.
+			if (profile.requireLandlock || profile.restrictFilesystemReads)
 				return i2p::unexpected (std::string ("landlock_create_ruleset(version): ") + strerror (errno));
 			return { };
 		}
@@ -420,59 +425,94 @@ namespace
 		const int rulesetFd = static_cast<int> (LandlockCreateRuleset (&ruleset, sizeof (ruleset), 0));
 		if (rulesetFd < 0) return i2p::unexpected (std::string ("landlock_create_ruleset: ") + strerror (errno));
 
+		int failureErrno = 0;
+		auto addPathRule = [&] (const std::string & path, uint64_t allowedFile, uint64_t allowedDirectory) -> bool
+		{
+			if (path.empty () || path.front () != '/' || path.find ('\0') != std::string::npos)
+			{
+				failureErrno = EINVAL;
+				return false;
+			}
+			// O_PATH resolves symlinks, and fstat
+			// classifies the target without opening it.
+			const int pathFd = open (path.c_str (), O_PATH | O_CLOEXEC);
+			if (pathFd < 0)
+			{
+				failureErrno = errno;
+				return false;
+			}
+			struct stat pathStat { };
+			if (fstat (pathFd, &pathStat) != 0)
+			{
+				failureErrno = errno;
+				close (pathFd);
+				return false;
+			}
+			struct landlock_path_beneath_attr beneath { };
+			if (S_ISREG (pathStat.st_mode))
+				beneath.allowed_access = allowedFile;
+			else if (S_ISDIR (pathStat.st_mode))
+				beneath.allowed_access = allowedDirectory;
+			else
+			{
+				failureErrno = EINVAL;
+				close (pathFd);
+				return false;
+			}
+			beneath.parent_fd = pathFd;
+			const int added
+				= static_cast<int> (LandlockAddRule (rulesetFd, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0));
+			if (added != 0) failureErrno = errno;
+			close (pathFd);
+			return added == 0;
+		};
+
 		bool ok = true;
 		if (profile.allowPersistentWrites)
 		{
 			for (const auto & path : profile.writablePaths)
 			{
-				if (path.empty () || path.front () != '/' || path.find ('\0') != std::string::npos)
+				// Never grant EXECUTE via a writable
+				// root. A regular file cannot carry
+				// directory-only rights such as
+				// make/remove/refer; grant file
+				// rights and truncation only.
+				uint64_t allowedFile = LANDLOCK_ACCESS_FS_WRITE_FILE;
+				if (profile.restrictFilesystemReads) allowedFile |= LANDLOCK_ACCESS_FS_READ_FILE;
+				if (abi >= 3) allowedFile |= LandlockFsTruncate;
+				const uint64_t allowedDirectory = ruleset.handled_access_fs & ~LANDLOCK_ACCESS_FS_EXECUTE;
+				if (!addPathRule (path, allowedFile, allowedDirectory))
 				{
 					ok = false;
-					errno = EINVAL;
 					break;
 				}
-				int pathFd = open (path.c_str (), O_PATH | O_CLOEXEC);
-				if (pathFd < 0)
-				{
-					ok = false;
-					break;
-				}
-				struct stat pathStat { };
-				if (fstat (pathFd, &pathStat) != 0)
-				{
-					ok = false;
-					close (pathFd);
-					break;
-				}
-				struct landlock_path_beneath_attr beneath { };
-				// Never grant EXECUTE through a writable root.
-				beneath.allowed_access = ruleset.handled_access_fs & ~LANDLOCK_ACCESS_FS_EXECUTE;
-				if (S_ISREG (pathStat.st_mode))
-				{
-					// Directory-only rights (make/remove/refer) are invalid for a
-					// regular file and make landlock_add_rule fail with EINVAL.
-					beneath.allowed_access = LANDLOCK_ACCESS_FS_WRITE_FILE;
-					if (profile.restrictFilesystemReads) beneath.allowed_access |= LANDLOCK_ACCESS_FS_READ_FILE;
-					if (abi >= 3) beneath.allowed_access |= LandlockFsTruncate;
-				}
-				beneath.parent_fd = pathFd;
-				if (LandlockAddRule (rulesetFd, LANDLOCK_RULE_PATH_BENEATH, &beneath, 0) != 0)
-				{
-					ok = false;
-					close (pathFd);
-					break;
-				}
-				close (pathFd);
 			}
 		}
-		if (ok && LandlockRestrictSelf (rulesetFd, 0) != 0) ok = false;
-		const int savedErrno = errno;
+		if (ok && profile.restrictFilesystemReads)
+		{
+			for (const auto & path : profile.readablePaths)
+			{
+				// Read-only rules never carry
+				// EXECUTE, write, truncate or refer;
+				// directories add READ_DIR.
+				const uint64_t allowedFile = LANDLOCK_ACCESS_FS_READ_FILE;
+				const uint64_t allowedDirectory = LANDLOCK_ACCESS_FS_READ_FILE | LANDLOCK_ACCESS_FS_READ_DIR;
+				if (!addPathRule (path, allowedFile, allowedDirectory))
+				{
+					ok = false;
+					break;
+				}
+			}
+		}
+		if (ok && LandlockRestrictSelf (rulesetFd, 0) != 0)
+		{
+			failureErrno = errno;
+			ok = false;
+		}
 		close (rulesetFd);
 		if (!ok)
-		{
-			errno = savedErrno;
-			return i2p::unexpected (std::string ("landlock restriction: ") + strerror (errno));
-		}
+			return i2p::unexpected (std::string ("landlock restriction: ")
+				+ strerror (failureErrno != 0 ? failureErrno : EINVAL));
 		return { };
 #endif
 	}
@@ -558,10 +598,15 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 	switch (workerClass)
 	{
 	case WorkerClass::Log:
-		// A file log is expected to use a pre-opened descriptor. Syslog
-		// still needs AF_UNIX, but AF_INET/AF_INET6 are never required.
+		// A log worker writes one configured file (or
+		// uses syslog or stdout) and reads only that file
+		// plus optional /etc/localtime; it must never
+		// read router keys, configuration or data paths.
+		// Syslog still needs AF_UNIX, but AF_INET and
+		// AF_INET6 are never required.
 		profile.allowNetwork = false;
 		profile.allowPersistentWrites = false;
+		profile.restrictFilesystemReads = true;
 		profile.denyInetSockets = true;
 		break;
 	case WorkerClass::Storage:
@@ -673,6 +718,8 @@ i2p::expected<void, std::string> ApplyLinuxIpcLockdown (const LinuxSandboxProfil
 		return i2p::unexpected ("a worker cannot have both network and persistent-write capabilities");
 	if (profile.denySocketCreation && profile.denyInetSockets)
 		return i2p::unexpected ("a worker cannot both deny all and deny only Internet sockets");
+	if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
+		return i2p::unexpected ("readable paths require filesystem read restriction");
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
 	if (auto caps = DropCapabilities (); !caps) return caps;
@@ -702,6 +749,8 @@ i2p::expected<void, std::string> ApplyLinuxSandbox (const LinuxSandboxProfile & 
 		return i2p::unexpected ("a worker cannot have both network and persistent-write capabilities");
 	if (profile.denySocketCreation && profile.denyInetSockets)
 		return i2p::unexpected ("a worker cannot both deny all and deny only Internet sockets");
+	if (!profile.readablePaths.empty () && !profile.restrictFilesystemReads)
+		return i2p::unexpected ("readable paths require filesystem read restriction");
 	if (prctl (PR_SET_NO_NEW_PRIVS, 1, 0, 0, 0) != 0)
 		return i2p::unexpected (std::string ("PR_SET_NO_NEW_PRIVS: ") + strerror (errno));
 	if (profile.isolateNetworkNamespace)

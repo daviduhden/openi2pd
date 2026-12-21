@@ -18,6 +18,9 @@
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
+#ifdef __linux__
+#include <dirent.h>
+#endif
 #include <fcntl.h>
 #include <linux/capability.h>
 #include <netinet/in.h>
@@ -186,6 +189,142 @@ int ExpectStorageDeniesOutsideRead ()
 		return 2;
 	}
 	return (errno == EACCES || errno == EPERM) ? 0 : 3;
+}
+
+int ExpectLogWorkerAllowsLogAndLocaltime (
+	const std::string & logFile, const std::string & deniedKey, bool checkLocaltime)
+{
+	const int fd = open (logFile.c_str (), O_WRONLY | O_APPEND | O_CLOEXEC);
+	if (fd < 0) return 2;
+	if (write (fd, "log", 3) != 3)
+	{
+		close (fd);
+		return 3;
+	}
+	if (close (fd) != 0) return 4;
+	const int readBack = open (logFile.c_str (), O_RDONLY | O_CLOEXEC);
+	if (readBack < 0) return 5;
+	char byte = 0;
+	if (read (readBack, &byte, 1) != 1)
+	{
+		close (readBack);
+		return 6;
+	}
+	close (readBack);
+	errno = 0;
+	const int denied = open (deniedKey.c_str (), O_RDONLY | O_CLOEXEC);
+	if (denied >= 0)
+	{
+		close (denied);
+		return 7;
+	}
+	if (errno != EACCES && errno != EPERM) return 8;
+	if (checkLocaltime)
+	{
+		const int zone = open ("/etc/localtime", O_RDONLY | O_CLOEXEC);
+		if (zone < 0) return 9;
+		char zoneByte = 0;
+		if (read (zone, &zoneByte, 1) != 1)
+		{
+			close (zone);
+			return 10;
+		}
+		close (zone);
+	}
+	return 0;
+}
+
+int ExpectLocaltimeOnlyAllowsRead (const std::string & deniedKey, bool checkLocaltime)
+{
+	errno = 0;
+	const int writeDenied = open (deniedKey.c_str (), O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC, 0600);
+	if (writeDenied >= 0)
+	{
+		close (writeDenied);
+		return 2;
+	}
+	if (errno != EACCES && errno != EPERM) return 3;
+	errno = 0;
+	const int readDenied = open (deniedKey.c_str (), O_RDONLY | O_CLOEXEC);
+	if (readDenied >= 0)
+	{
+		close (readDenied);
+		return 4;
+	}
+	if (errno != EACCES && errno != EPERM) return 5;
+	if (checkLocaltime)
+	{
+		const int zone = open ("/etc/localtime", O_RDONLY | O_CLOEXEC);
+		if (zone < 0) return 6;
+		close (zone);
+	}
+	return 0;
+}
+
+int ExpectReadableFileAllowsOnlyListed (const std::string & readable, const std::string & denied)
+{
+	const int fd = open (readable.c_str (), O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return 2;
+	char byte = 0;
+	if (read (fd, &byte, 1) != 1)
+	{
+		close (fd);
+		return 3;
+	}
+	close (fd);
+	errno = 0;
+	const int rejected = open (denied.c_str (), O_RDONLY | O_CLOEXEC);
+	if (rejected >= 0)
+	{
+		close (rejected);
+		return 4;
+	}
+	return (errno == EACCES || errno == EPERM) ? 0 : 5;
+}
+
+int ExpectReadableDirectoryAllowsListed (const std::string & directory, const std::string & entryName,
+	const std::string & inside, const std::string & denied)
+{
+	DIR * handle = opendir (directory.c_str ());
+	if (!handle) return 2;
+	bool listed = false;
+	while (struct dirent * entry = readdir (handle))
+	{
+		if (entryName == entry->d_name) listed = true;
+	}
+	closedir (handle);
+	if (!listed) return 3;
+	const int fd = open (inside.c_str (), O_RDONLY | O_CLOEXEC);
+	if (fd < 0) return 4;
+	char byte = 0;
+	if (read (fd, &byte, 1) != 1)
+	{
+		close (fd);
+		return 5;
+	}
+	close (fd);
+	errno = 0;
+	const int rejected = open (denied.c_str (), O_RDONLY | O_CLOEXEC);
+	if (rejected >= 0)
+	{
+		close (rejected);
+		return 6;
+	}
+	return (errno == EACCES || errno == EPERM) ? 0 : 7;
+}
+
+bool ApplySandboxFails (const LinuxSandboxProfile & profile)
+{
+	pid_t pid = fork ();
+	assert (pid >= 0);
+	if (pid == 0)
+	{
+		auto applied = ApplyLinuxSandbox (profile);
+		_exit (applied ? 0 : 1);
+	}
+	int status = 0;
+	assert (waitpid (pid, &status, 0) == pid);
+	return WIFEXITED (status) && WEXITSTATUS (status) == 1;
 }
 
 int ExpectWorkerPrivileges ()
@@ -381,8 +520,12 @@ int main ()
 
 	auto log = GetLinuxSandboxProfile (WorkerClass::Log);
 	assert (!log.allowNetwork);
+	assert (!log.allowPersistentWrites);
+	assert (log.restrictFilesystemReads);
 	assert (log.denyInetSockets);
 	assert (!log.denySocketCreation);
+	assert (log.writablePaths.empty ());
+	assert (log.readablePaths.empty ());
 
 	auto supervisor = GetLinuxSandboxProfile (WorkerClass::Supervisor);
 	assert (!supervisor.allowNetwork);
@@ -469,8 +612,72 @@ int main ()
 	}
 
 	LinuxSandboxProfile logProfile = log;
-	logProfile.requireLandlock = false;
 	RequireExitZero (RunChild (logProfile, &ExpectLogDeniesInetAllowsUnix), "log inet/unix");
+
+	{
+		const std::string logFile = std::string (created) + "/isolated-log.txt";
+		const std::string deniedKey = std::string (created) + "/router.keys";
+		const int logFd = open (logFile.c_str (), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+		assert (logFd >= 0);
+		close (logFd);
+		const int keyFd = open (deniedKey.c_str (), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+		assert (keyFd >= 0);
+		assert (write (keyFd, "secret", 6) == 6);
+		close (keyFd);
+
+		struct stat localtimeStatus { };
+		const bool hasLocaltime = stat ("/etc/localtime", &localtimeStatus) == 0;
+		LinuxSandboxProfile logWorkerProfile = log;
+		logWorkerProfile.allowPersistentWrites = true;
+		logWorkerProfile.writablePaths = { logFile };
+		logWorkerProfile.readablePaths = { logFile };
+		if (hasLocaltime) logWorkerProfile.readablePaths.push_back ("/etc/localtime");
+		RequireExitZero (RunChild (logWorkerProfile,
+			[&] { return ExpectLogWorkerAllowsLogAndLocaltime (logFile, deniedKey, hasLocaltime); }),
+			"log worker read/write");
+
+		LinuxSandboxProfile localtimeProfile = log;
+		if (hasLocaltime) localtimeProfile.readablePaths = { "/etc/localtime" };
+		RequireExitZero (RunChild (localtimeProfile,
+			[&] { return ExpectLocaltimeOnlyAllowsRead (deniedKey, hasLocaltime); }),
+			"log localtime only");
+
+		LinuxSandboxProfile readableFileProfile = log;
+		readableFileProfile.readablePaths = { logFile };
+		RequireExitZero (RunChild (readableFileProfile,
+			[&] { return ExpectReadableFileAllowsOnlyListed (logFile, deniedKey); }),
+			"readable file allowlist");
+
+		const std::string readableDirectory = std::string (created) + "/readable-dir";
+		assert (mkdir (readableDirectory.c_str (), 0700) == 0);
+		const std::string inside = readableDirectory + "/inside.txt";
+		const int insideFd = open (inside.c_str (), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC, 0600);
+		assert (insideFd >= 0);
+		assert (write (insideFd, "inside", 6) == 6);
+		close (insideFd);
+		LinuxSandboxProfile readableDirProfile = log;
+		readableDirProfile.readablePaths = { readableDirectory };
+		RequireExitZero (RunChild (readableDirProfile,
+			[&] {
+				return ExpectReadableDirectoryAllowsListed (
+					readableDirectory, "inside.txt", inside, deniedKey);
+			}),
+			"readable directory allowlist");
+
+		LinuxSandboxProfile missingReadProfile = log;
+		missingReadProfile.readablePaths = { std::string (created) + "/missing-read-path" };
+		assert (ApplySandboxFails (missingReadProfile));
+
+		LinuxSandboxProfile contradictoryReads = log;
+		contradictoryReads.restrictFilesystemReads = false;
+		contradictoryReads.readablePaths = { logFile };
+		assert (ApplySandboxFails (contradictoryReads));
+
+		unlink (inside.c_str ());
+		assert (rmdir (readableDirectory.c_str ()) == 0);
+		unlink (deniedKey.c_str ());
+		unlink (logFile.c_str ());
+	}
 
 	LinuxSandboxProfile supervisorProfile = supervisor;
 	supervisorProfile.requireLandlock = false;
