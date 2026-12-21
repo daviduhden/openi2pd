@@ -1242,3 +1242,17 @@ active-request interest until retirement. Focused peer-message controls are
 prepared, Pending CI tests. Upstream direct 2500 ms rate sampling is adapted
 through 4f357490; it is local scheduling behavior, not a wire-format change
 or evidence of live Java peer parity.
+
+## Local SU3 trust policy (PROP-701)
+
+The operator controls the reseed trust directory. Use one PEM certificate
+per regular .crt file and one optional PEM deny list per .crl file.
+The directory must remain trusted and stable during loading. At most 512
+entries and 256 KiB per trust file are admitted. A signer matches the
+complete subject common name. Conflicting certificates exclude that name.
+A local CRL denies by issuer and serial. As with the local anchors, its
+authority comes from installation by the operator. There is no remote
+fetch, chain discovery or independent authentication of CRL signatures.
+Absent lists add no denials. An unreadable, premature or expired list
+blocks the snapshot. Reload after replacing lists. Existing certificate
+validity policy is unchanged. No IPC caller can supply a trust file.

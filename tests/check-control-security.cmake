@@ -1896,11 +1896,12 @@ if(reseed_reload EQUAL -1)
 endif()
 string(SUBSTRING "${reseed_source}" ${reseed_reload} -1 reseed_reload_body)
 string(FIND "${reseed_reload_body}" "m_SigningKeys.clear ();" reseed_revoke)
-string(FIND "${reseed_reload_body}" "i2p::fs::ReadDir" reseed_read)
+string(FIND "${reseed_reload_body}" "std::filesystem::directory_iterator dir" reseed_read)
 if(reseed_revoke EQUAL -1 OR reseed_read EQUAL -1 OR reseed_revoke GREATER reseed_read)
   message(FATAL_ERROR "Revoke old reseed anchors before directory access")
 endif()
 foreach(required IN ITEMS "LoadCertificate (file, loaded);" "m_SigningKeys.swap (loaded);"
+    "X509_CRL_get0_by_serial" "X509_CRL_get0_nextUpdate" "m_Revocations.clear ();"
     "return m_SigningKeys.size ();")
   string(FIND "${reseed_reload_body}" "${required}" reseed_contract)
   if(reseed_contract EQUAL -1)

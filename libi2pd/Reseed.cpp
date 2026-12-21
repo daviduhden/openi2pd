@@ -19,7 +19,9 @@
 #include <condition_variable>
 #include <cstdint>
 #include <cstdlib>
+#include <cstring>
 #include <functional>
+#include <filesystem>
 #include <limits>
 #include <mutex>
 #include <random>
@@ -39,6 +41,7 @@
 #include <openssl/objects.h>
 #include <openssl/x509.h>
 #include <openssl/pem.h>
+#include <openssl/rsa.h>
 #include <zlib.h>
 
 #include "Crypto.h"
@@ -611,20 +614,6 @@ namespace data
 				|| type == SIGNING_KEY_TYPE_RSA_SHA512_4096;
 		}
 
-		// Check the complete PKCS#1 v1.5 type-1 encoding that Java's
-		// NONEwithRSA expects, not only the digest tail: 00 01 FF..FF 00
-		// hash.
-		bool IsValidSU3RSAEncoding (
-			const uint8_t * encoded, size_t encodedLen, const uint8_t * digest, size_t digestLen)
-		{
-			if (encodedLen < digestLen + 11) return false;
-			if (encoded[0] != 0x00 || encoded[1] != 0x01) return false;
-			const size_t separator = encodedLen - digestLen - 1;
-			for (size_t i = 2; i < separator; i++)
-				if (encoded[i] != 0xFF) return false;
-			if (encoded[separator] != 0x00) return false;
-			return memcmp (encoded + encodedLen - digestLen, digest, digestLen) == 0;
-		}
 	} // namespace
 
 	ReseedResult Reseeder::ProcessSU3Stream (std::istream & s, const std::stop_token & token, bool requireFresh)
@@ -758,11 +747,19 @@ namespace data
 		bool verified = false;
 		std::string authenticated;
 		{
-			auto it = m_SigningKeys.find (signerID.data ());
+			auto it = m_SigningKeys.find (std::string (signerID.data (), signerIDLength));
 			if (it != m_SigningKeys.end ())
 			{
 				const EVP_MD * digestAlgorithm = GetSU3Digest (signatureType);
 				const bool eddsa = IsSU3EdDSAType (signatureType);
+				auto key = it->second.key.get ();
+				for (const auto & list : m_Revocations)
+					if (X509_cmp_current_time (X509_CRL_get0_nextUpdate (list.get ())) <= 0)
+						return failure ("signature");
+				if ((eddsa && EVP_PKEY_base_id (key) != EVP_PKEY_ED25519)
+					|| (IsSU3RSAType (signatureType) && (EVP_PKEY_base_id (key) != EVP_PKEY_RSA
+						|| EVP_PKEY_bits (key) != static_cast<int> (signatureLength) * 8)))
+					return failure ("signature");
 				if (!digestAlgorithm || (!eddsa && !IsSU3RSAType (signatureType)))
 					// Fail closed for signer types this build cannot check.
 					LogPrint (eLogWarning, "Reseed: Signature type ", signatureType, " is not supported");
@@ -797,54 +794,22 @@ namespace data
 
 					if (eddsa)
 					{
-						// The Ed25519/RedDSA public key is stored right-aligned
-						// in the certificate slot.
-						i2p::crypto::EDDSA25519Verifier verifier;
-						verifier.SetPublicKey (
-							it->second.data () + it->second.len - i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH);
-						if (digestLength != 64 || signature.size () != i2p::crypto::EDDSA25519_SIGNATURE_LENGTH
-							|| !verifier.Verify (digest.data (), digestLength, signature.data ()))
-							LogPrint (eLogWarning, "Reseed: SU3 EdDSA signature verification failed");
-						else
-							verified = true;
+						std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (
+							EVP_MD_CTX_new (), EVP_MD_CTX_free);
+						verified = ctx && EVP_DigestVerifyInit (ctx.get (), nullptr, nullptr, nullptr, key) == 1
+							&& EVP_DigestVerify (ctx.get (), signature.data (), signature.size (),
+								digest.data (), digestLength) == 1;
 					}
 					else
 					{
-						// RSA raw PKCS#1 v1.5 over the digest, right-aligned.
-						// We can't use RSA_verify because SU3 signs the digest
-						// without a DigestInfo wrapper.
-						if (signatureLength < digestLength + 11)
-						{
-							LogPrint (eLogError, "Reseed: SU3 RSA signature is too short for its digest");
-							return failure ("signature");
-						}
-						BN_CTX * bnctx = BN_CTX_new ();
-						BIGNUM *sig = BN_new (), *n = BN_new ();
-						if (!bnctx || !sig || !n)
-						{
-							if (bnctx) BN_CTX_free (bnctx);
-							if (sig) BN_free (sig);
-							if (n) BN_free (n);
-							return failure ("signature");
-						}
-						BN_bin2bn (signature.data (), signatureLength, sig);
-						// A certificate slot is at most 512 bytes (Tag&lt;512&gt;).
-						BN_bin2bn (it->second.data (), static_cast<int> (it->second.len), n);
-						std::vector<uint8_t> enSigBuf (signatureLength);
-						if (!BN_is_odd (n) || BN_mod_exp (sig, sig, i2p::crypto::GetRSAE (), n, bnctx) != 1)
-							// A malformed or non-RSA certificate slot must fail
-							// closed instead of dividing by zero.
-							LogPrint (eLogWarning, "Reseed: SU3 RSA key or signature is invalid");
-						else if (!i2p::crypto::bn2buf (sig, enSigBuf.data (), signatureLength))
-							LogPrint (eLogWarning, "Reseed: SU3 signature does not fit the declared length");
-						else if (!IsValidSU3RSAEncoding (
-									 enSigBuf.data (), enSigBuf.size (), digest.data (), digestLength))
-							LogPrint (eLogWarning, "Reseed: SU3 signature verification failed");
-						else
-							verified = true;
-						BN_free (sig);
-						BN_free (n);
-						BN_CTX_free (bnctx);
+						// Java NONEwithRSA signs the digest without DigestInfo.
+						// Leave the EVP signature digest unset for raw PKCS#1.
+						std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> ctx (
+							EVP_PKEY_CTX_new (key, nullptr), EVP_PKEY_CTX_free);
+						verified = ctx && EVP_PKEY_verify_init (ctx.get ()) == 1
+							&& EVP_PKEY_CTX_set_rsa_padding (ctx.get (), RSA_PKCS1_PADDING) > 0
+							&& EVP_PKEY_verify (ctx.get (), signature.data (), signature.size (),
+								digest.data (), digestLength) == 1;
 					}
 					if (verified)
 					{
@@ -1117,118 +1082,72 @@ namespace data
 	void Reseeder::LoadCertificate (const std::string & filename, SigningKeys & keys)
 	{
 		using BioPtr = std::unique_ptr<BIO, decltype (&BIO_free)>;
-		using X509Ptr = std::unique_ptr<X509, decltype (&X509_free)>;
-		using PkeyPtr = std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)>;
-
-		BioPtr bio (BIO_new_file (filename.c_str (), "r"), BIO_free);
-		X509Ptr cert (bio ? PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr) : nullptr, X509_free);
-		if (!cert)
-		{
-			LogPrint (eLogCritical, "Reseed: Can't open certificate file ", filename);
-			return;
-		}
-
-		// Extract the issuer CN with the bounded X.509 accessor. The legacy
-		// X509_NAME_oneline() format truncates long or escaped names and is
-		// not a stable parser.
-		char name[256] = { };
-		const int cnLength = i2p::crypto::GetX509NameTextByNID (
-			X509_get_issuer_name (cert.get ()), NID_commonName, name, static_cast<int> (sizeof (name)));
-		char * cn = cnLength > 0 ? name : nullptr;
-
-		// Extract the signing key. RSA keeps the modulus only (e = 65537).
-		// Ed25519 certificates contribute their 32-byte public key.
-		PkeyPtr pubKey (X509_get_pubkey (cert.get ()), EVP_PKEY_free);
-		bool stored = false;
-#if I2PD_HAVE_EVP_PKEY_IS_A
-		const bool isEd25519 = pubKey && EVP_PKEY_is_a (pubKey.get (), "ED25519") == 1;
-#else
-		const bool isEd25519 = pubKey && EVP_PKEY_base_id (pubKey.get ()) == EVP_PKEY_ED25519;
-#endif
-		if (isEd25519)
-		{
-			PublicKey value { };
-			size_t keyLength = 0;
-			if (EVP_PKEY_get_raw_public_key (pubKey.get (), nullptr, &keyLength) == 1
-				&& keyLength == i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH
-				&& EVP_PKEY_get_raw_public_key (pubKey.get (), value () + (sizeof (value) - keyLength), &keyLength)
-					== 1)
-			{
-				if (cn)
-				{
-					keys[cn] = value;
-					stored = true;
-				}
-				else
-					LogPrint (eLogError, "Reseed: Can't find CN field in ", filename);
-			}
-			else
-				LogPrint (eLogError, "Reseed: Can't extract Ed25519 key from ", filename);
-		}
-		else
-		{
-#if I2PD_HAVE_EVP_PKEY_BN_PARAM && !defined(LIBRESSL_VERSION_NUMBER)
-			std::unique_ptr<BIGNUM, decltype (&BN_free)> n1 (nullptr, BN_free);
-			BIGNUM * rawN = nullptr;
-			if (pubKey && EVP_PKEY_get_bn_param (pubKey.get (), OSSL_PKEY_PARAM_RSA_N, &rawN) != 1)
-				LogPrint (eLogError, "Reseed: Can't extract the RSA modulus from ", filename);
-			n1.reset (rawN);
-			const BIGNUM * n = n1.get ();
-#else
-			const RSA * key = pubKey ? EVP_PKEY_get0_RSA (pubKey.get ()) : nullptr;
-			const BIGNUM *e = nullptr, *d = nullptr, *n = nullptr;
-			if (key) RSA_get0_key (key, &n, &e, &d);
-#endif
-			if (n)
-			{
-				PublicKey value { };
-				if (i2p::crypto::bn2buf (n, value, sizeof (value)))
-				{
-					if (cn)
-					{
-						keys[cn] = value;
-						stored = true;
-					}
-					else
-						LogPrint (eLogError, "Reseed: Can't find CN field in ", filename);
-				}
-				else
-					LogPrint (eLogError, "Reseed: RSA key is too large in ", filename);
-			}
-			else
-				LogPrint (eLogError, "Reseed: Can't extract RSA key from ", filename);
-		}
-		if (!stored && cn)
-			LogPrint (eLogError, "Reseed: Certificate ", filename, " did not provide a usable signing key");
+		BioPtr bio (BIO_new_file (filename.c_str (), "rb"), BIO_free);
+		if (!bio) return;
+		std::shared_ptr<X509> cert (PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr), X509_free);
+		if (!cert) return;
+		const auto subject = X509_get_subject_name (cert.get ());
+		char name[257] { };
+		const int len = i2p::crypto::GetX509NameTextByNID (
+			subject, NID_commonName, name, static_cast<int> (sizeof (name)));
+		if (len < 1 || len > 255 || std::memchr (name, 0, static_cast<size_t> (len))) return;
+		const int first = X509_NAME_get_index_by_NID (subject, NID_commonName, -1);
+		if (X509_NAME_get_index_by_NID (subject, NID_commonName, first) >= 0) return;
+		std::shared_ptr<EVP_PKEY> key (X509_get_pubkey (cert.get ()), EVP_PKEY_free);
+		if (!key) return;
+		const int family = EVP_PKEY_base_id (key.get ());
+		if (family != EVP_PKEY_ED25519 && family != EVP_PKEY_RSA) return;
+		// A conflict retires the subject for the entire snapshot.
+		auto [pos, inserted] = keys.try_emplace (name, Anchor { cert, key });
+		if (!inserted && pos->second.certificate && X509_cmp (pos->second.certificate.get (), cert.get ()) != 0)
+			pos->second = {};
 	}
 
 	size_t Reseeder::LoadCertificates ()
 	{
-		// Never retain removed anchors after an unreadable or failed reload.
-		// Verification is serialized by the reseeder owner, not this map.
 		m_SigningKeys.clear ();
+		m_Revocations.clear ();
 		SigningKeys loaded;
-		std::string certDir = i2p::fs::GetCertsDir () + i2p::fs::dirSep + "reseed";
-
-		std::vector<std::string> files;
-
-		if (!i2p::fs::ReadDir (certDir, files))
+		const auto root = std::filesystem::path (i2p::fs::GetCertsDir ()) / "reseed";
+		std::error_code ec;
+		std::filesystem::directory_iterator dir (root, ec), end;
+		size_t count = 0;
+		for (; !ec && dir != end; dir.increment (ec))
 		{
-			LogPrint (eLogWarning, "Reseed: Can't load reseed certificates from ", certDir);
-			return 0;
-		}
-
-		for (const std::string & file : files)
-		{
-			// file.size () - 4 underflows for a short name and compare()
-			// throws std::out_of_range, terminating the router during startup.
-			if (file.size () < 4 || file.compare (file.size () - 4, 4, ".crt") != 0)
+			if (++count > 512) return 0;
+			const auto file = dir->path ().string ();
+			if (!file.ends_with (".crt") && !file.ends_with (".crl")) continue;
+			if (!std::filesystem::is_regular_file (dir->symlink_status (ec)) || ec
+				|| dir->file_size (ec) > 256 * 1024 || ec) return 0;
+			if (file.ends_with (".crt"))
 			{
-				LogPrint (eLogWarning, "Reseed: Ignoring file ", file);
+				LoadCertificate (file, loaded);
 				continue;
 			}
-			LoadCertificate (file, loaded);
+			// Operator-provisioned CRLs can only remove trust.
+			std::unique_ptr<BIO, decltype (&BIO_free)> bio (BIO_new_file (file.c_str (), "rb"), BIO_free);
+			if (!bio) return 0;
+			std::shared_ptr<X509_CRL> list (
+				PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
+			if (!list || !X509_CRL_get0_nextUpdate (list.get ())
+				|| X509_cmp_current_time (X509_CRL_get0_lastUpdate (list.get ())) >= 0
+				|| X509_cmp_current_time (X509_CRL_get0_nextUpdate (list.get ())) <= 0) return 0;
+			m_Revocations.push_back (std::move (list));
 		}
+		if (ec) return 0;
+		std::erase_if (loaded, [this] (const auto & pair)
+		{
+			const auto cert = pair.second.certificate.get ();
+			if (!cert) return true;
+			for (const auto & list : m_Revocations)
+			{
+				X509_REVOKED * entry = nullptr;
+				if (X509_NAME_cmp (X509_CRL_get_issuer (list.get ()), X509_get_issuer_name (cert)) == 0
+					&& X509_CRL_get0_by_serial (list.get (), &entry, X509_get_serialNumber (cert)) != 0)
+					return true;
+			}
+			return false;
+		});
 		m_SigningKeys.swap (loaded);
 		LogPrint (eLogInfo, "Reseed: ", m_SigningKeys.size (), " signing identities loaded");
 		return m_SigningKeys.size ();

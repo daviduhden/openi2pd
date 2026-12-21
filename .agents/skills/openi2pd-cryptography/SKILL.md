@@ -93,6 +93,9 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- Match the full SU3 signer to one subject CN. Check a distinct
+  issuer, conflicting subjects, and the issuer plus serial on local
+  deny lists. Keep RSA verification in raw PKCS#1 mode for Java.
 - Feed ZIP parsing only the verified SU3 content. Seeking back in the
   envelope leaves signature bytes visible to truncated ZIP headers
   and descriptor scans. A valid signature over a four-byte local ZIP

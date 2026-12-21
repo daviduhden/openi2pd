@@ -45,6 +45,12 @@ void TestCertificateReload (const std::filesystem::path & directory)
 	}
 	i2p::data::Reseeder reseeder;
 	assert (reseeder.LoadCertificates () == 1); // malformed files do not count
+	{
+		std::ofstream invalid (signers / "revoked.crl");
+		invalid << "unreadable list";
+	}
+	assert (reseeder.LoadCertificates () == 0);
+	std::filesystem::remove (signers / "revoked.crl");
 	std::filesystem::copy_file (I2PD_TEST_RESEED_CERT, signers / "duplicate.crt");
 	assert (reseeder.LoadCertificates () == 1); // one signer, two public certificates
 	std::filesystem::remove (signers / "usable.crt");
@@ -110,6 +116,10 @@ void TestMandatorySignature (const std::filesystem::path & directory)
 	constexpr unsigned char signer[] = "fixture";
 	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, signer, -1, -1, 0) == 1);
 	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
+	// This fixture deliberately has a different issuer.
+	name.reset (X509_NAME_new ());
+	constexpr unsigned char issuer[] = "list-authority";
+	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, issuer, -1, -1, 0) == 1);
 	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
 	assert (X509_sign (cert.get (), key.get (), nullptr) > 0);
 	{
@@ -155,6 +165,22 @@ void TestMandatorySignature (const std::filesystem::path & directory)
 	assert (reader.ReadSU3File (invalid.c_str ()).error == "signature");
 	assert (reader.ReadSU3File (changed.c_str ()).error == "signature");
 	assert (reader.ReadSU3File (trailing.c_str ()).error == "protocol");
+	std::unique_ptr<X509_CRL, decltype (&X509_CRL_free)> list (X509_CRL_new (), X509_CRL_free);
+	assert (list && X509_CRL_set_issuer_name (list.get (), name.get ()) == 1);
+	assert (X509_CRL_set1_lastUpdate (list.get (), X509_getm_notBefore (cert.get ())) == 1);
+	assert (X509_CRL_set1_nextUpdate (list.get (), X509_getm_notAfter (cert.get ())) == 1);
+	auto entry = X509_REVOKED_new ();
+	assert (entry && X509_REVOKED_set_serialNumber (entry, X509_get_serialNumber (cert.get ())) == 1);
+	assert (X509_REVOKED_set_revocationDate (entry, X509_getm_notBefore (cert.get ())) == 1);
+	assert (X509_CRL_add0_revoked (list.get (), entry) == 1);
+	assert (X509_CRL_sign (list.get (), key.get (), nullptr) > 0);
+	{
+		const auto path = (root / "reseed" / "deny.crl").string ();
+		std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (path.c_str (), "w"), BIO_free);
+		assert (file && PEM_write_bio_X509_CRL (file.get (), list.get ()) == 1);
+	}
+	assert (reader.LoadCertificates () == 0);
+	assert (reader.ReadSU3File (valid.c_str ()).error == "signature");
 }
 }
 

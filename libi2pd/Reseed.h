@@ -22,6 +22,7 @@
 #include <functional>
 #include <iostream>
 #include <map>
+#include <memory>
 #include <stop_token>
 #include <string>
 #include <string_view>
@@ -156,8 +157,8 @@ namespace data
 		ReseedResult ReadZIPFile (const char * filename);
 
 		/// Load the SU3 signing certificates into the in-process trust store.
-		/// Only `*.crt` entries are read; unparsable files are logged and
-		/// skipped. Reload revokes the old store, including on directory
+		/// Skip unreadable certificates. A bad local CRL denies the
+		/// entire snapshot. Reload revokes old anchors on directory
 		/// failure, and publishes only usable signing keys from this pass.
 		/// Call on the owning reseeder thread before imports; concurrent
 		/// reload and verification are unsupported. Unknown signers fail
@@ -173,7 +174,13 @@ namespace data
 
 	private:
 		ReseedResult ReseedFromSU3Url (const std::string & url, bool isHttps, const std::stop_token & token);
-		using SigningKeys = std::map<std::string, PublicKey>;
+		struct Anchor
+		{
+			std::shared_ptr<X509> certificate;
+			std::shared_ptr<EVP_PKEY> key;
+		};
+		using SigningKeys = std::map<std::string, Anchor>;
+		std::vector<std::shared_ptr<X509_CRL>> m_Revocations;
 		static void LoadCertificate (const std::string & filename, SigningKeys & keys);
 
 		ReseedResult ProcessSU3Stream (std::istream & s, const std::stop_token & token, bool requireFresh = false);
