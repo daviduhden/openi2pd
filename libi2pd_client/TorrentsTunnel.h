@@ -503,7 +503,22 @@ namespace torrents
 		void ScheduleTransfers (bool limited);
 		void RunTransfers ();
 		void StopOnService ();
-		std::optional<TorrentsSnapshot> BuildControlSnapshot (ControlPage page) const;
+		std::optional<TorrentsSnapshot> BuildControlSnapshot (ControlPage page);
+		// Service-only. Retain the order of IDs, never the filter,
+		// names or transfer owners. Membership follows m_ListRevision.
+		struct OrderedList
+		{
+			uint64_t cursor = 0, revision = 0, created = 0;
+			bool descending = false;
+			std::string order;
+			std::vector<int> ids;
+		};
+		std::array<OrderedList, 4> m_OrderedLists { };
+		size_t m_NextList = 0;
+		uint64_t m_ListBudgetStart = 0;
+		unsigned m_ListQueries = 0;
+		bool SelectOrdered (const ControlPage & page, ControlSlice & slice,
+			std::vector<std::pair<int, std::shared_ptr<Torrent>>> & selected);
 		TorrentCommandResult ExecuteControlCommandOnService (const TorrentCommand & command);
 		TorrentCommandResult QueueTorrentCreation (const TorrentCommand & command);
 		void LoadTorrentAdminState (const std::shared_ptr<Torrent> & torrent);

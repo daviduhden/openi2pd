@@ -130,6 +130,13 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- SelectOrdered takes sort keys once per query outside the
+  registry lock and rechecks membership before slicing. Only
+  the ordered IDs survive. Keep its cursor separate from the
+  structural list revision used by batch edits. Test expiry
+  and live rate/ratio changes across three or more windows.
+  Expiry returns no rows and requires the original query.
+
 - The comment-view policy consumes one digit 0..3 with
   detail.policyRevision. Read comments.view independently of
   comments.enabled. A zero rating in a text-only snapshot is a

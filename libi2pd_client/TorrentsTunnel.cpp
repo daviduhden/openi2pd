@@ -308,6 +308,8 @@ namespace torrents
 			// handlers can be torn down.
 			m_Stopping.store (true, std::memory_order_release);
 			m_ProtocolBackoff = { };
+			m_OrderedLists = { };
+			m_ListQueries = 0;
 			m_RawDatagramReceiver.Reset ();
 			// The destination (and its service) is already gone, so the DHT
 			// timers cannot be cancelled safely. Stop the worker processes that
@@ -406,6 +408,8 @@ namespace torrents
 		m_TransferTimer.cancel ();
 		m_ActiveUploadSlots = 0;
 		m_ProtocolBackoff = { };
+		m_OrderedLists = { };
+		m_ListQueries = 0;
 		PublishTrackerEdit (true);
 		CancelAllTrackerRequests ();
 		for (auto it : GetTorrents ())
@@ -2016,7 +2020,137 @@ namespace torrents
 		}
 	}
 
-	std::optional<TorrentsSnapshot> TorrentsTunnel::BuildControlSnapshot (ControlPage page) const
+	bool TorrentsTunnel::SelectOrdered (const ControlPage & page, ControlSlice & slice,
+		std::vector<std::pair<int, std::shared_ptr<Torrent>>> & selected)
+	{
+		const auto & order = page.order;
+		if (page.section != PageSection::List || page.torrentId || page.limit == 0 || page.limit > 16
+			|| (order != "id" && order != "name" && order != "size" && order != "status" && order != "progress"
+				&& order != "ratio" && order != "down" && order != "up" && order != "peers")
+			|| page.filter.size () > 256 || std::ranges::any_of (page.filter,
+				[] (unsigned char c) { return c < 32 || c == 127; })) return false;
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		OrderedList * list = nullptr;
+		if (page.cursor)
+		{
+			if (!page.filter.empty () || !page.revision) return false;
+			for (auto & current : m_OrderedLists)
+				if (current.cursor == page.cursor && current.revision == page.revision
+					&& now - current.created < 120 && order == current.order && page.descending == current.descending)
+					list = &current;
+		}
+		else
+		{
+			if (page.offset || page.revision) return false;
+			if (!m_ListQueries || now - m_ListBudgetStart >= 60)
+			{
+				m_ListBudgetStart = now;
+				m_ListQueries = 0;
+			}
+			if (m_ListQueries >= 24) return false;
+			++m_ListQueries;
+			// Snapshot owners under the registry lock. Do not call
+			// into a transfer or sort while holding that lock.
+			OrderedList next;
+			std::vector<std::pair<int, std::shared_ptr<Torrent>>> owners;
+			{
+				std::lock_guard lock (m_TorrentsMutex);
+				if (m_TorrentsByID.size () > 8192) return false;
+				next.revision = m_ListRevision;
+				owners.reserve (m_TorrentsByID.size ());
+				for (const auto & [id, weak] : m_TorrentsByID)
+					owners.emplace_back (id, weak.lock ());
+			}
+			struct Key
+			{
+				int id = 0;
+				uint64_t value = 0;
+				double fraction = 0;
+				std::string text;
+			};
+			const auto lower = [] (std::string value)
+			{
+				for (auto & c : value)
+					if (c >= 'A' && c <= 'Z') c = static_cast<char> (c + ('a' - 'A'));
+				return value;
+			};
+			const auto filter = lower (page.filter);
+			std::vector<Key> keys;
+			keys.reserve (owners.size ());
+			size_t nameBudget = 8 * 1024 * 1024, progressBudget = 4 * 1024 * 1024;
+			for (const auto & [id, torrent] : owners)
+			{
+				if (!torrent || torrent->IsRemoved ()) return false;
+				Key key;
+				key.id = id;
+				if (order == "name" || !filter.empty ())
+				{
+					const auto name = torrent->GetName ();
+					if (name.size () > nameBudget) return false;
+					nameBudget -= name.size ();
+					auto folded = lower (std::string (name));
+					if (!filter.empty () && folded.find (filter) == std::string::npos
+						&& ToHexString (torrent->GetInfoHash ()).find (filter) == std::string::npos) continue;
+					if (order == "name") key.text = std::move (folded);
+				}
+				if (order == "id") key.value = static_cast<uint64_t> (id);
+				else if (order == "size") key.value = torrent->GetLength ();
+				else if (order == "status") key.text = TorrentStatusToken (torrent->GetStatus ());
+				else if (order == "down") key.value = torrent->GetDownloadRate ();
+				else if (order == "up") key.value = torrent->GetUploadRate ();
+				else if (order == "peers") key.value = torrent->GetConnections ().size ();
+				else if (order == "ratio")
+				{
+					const auto down = torrent->GetDownloaded ();
+					if (down) key.fraction = static_cast<double> (torrent->GetUploaded ()) / static_cast<double> (down);
+				}
+				else if (order == "progress")
+				{
+					const auto units = torrent->GetFiles ().size () + torrent->GetNumPieces ();
+					if (units > progressBudget) return false;
+					progressBudget -= units;
+					const auto wanted = torrent->GetSelectedWantedBytes ();
+					key.fraction = wanted ? std::min (1.0, static_cast<double> (torrent->GetSelectedVerifiedBytes ())
+						/ static_cast<double> (wanted)) : (torrent->IsComplete () ? 1.0 : 0.0);
+				}
+				keys.push_back (std::move (key));
+			}
+			std::ranges::sort (keys, [&page] (const Key & a, const Key & b)
+			{
+				const auto left = std::tie (a.text, a.value, a.fraction);
+				const auto right = std::tie (b.text, b.value, b.fraction);
+				if (left == right) return a.id < b.id;
+				return page.descending ? right < left : left < right;
+			});
+			next.ids.reserve (keys.size ());
+			for (const auto & key : keys) next.ids.push_back (key.id);
+			next.cursor = NextPageRevision ();
+			next.order = order;
+			next.descending = page.descending;
+			next.created = now;
+			list = &m_OrderedLists[m_NextList++ % m_OrderedLists.size ()];
+			*list = std::move (next);
+		}
+		// Expiry or ID reuse requires a fresh query. Never return
+		// an unfiltered first page as a stale filtered result.
+		std::lock_guard lock (m_TorrentsMutex);
+		if (!list || list->revision != m_ListRevision || (page.offset && page.offset >= list->ids.size ()))
+		{
+			slice.revision = m_ListRevision;
+			slice.stale = true;
+			return true;
+		}
+		slice = ControlSlice::Read (page, list->ids.size (), m_ListRevision);
+		slice.cursor = list->cursor;
+		for (size_t i = 0; i < slice.count; ++i)
+		{
+			const int id = list->ids[slice.offset + i];
+			selected.emplace_back (id, m_TorrentsByID.at (id).lock ());
+		}
+		return true;
+	}
+
+	std::optional<TorrentsSnapshot> TorrentsTunnel::BuildControlSnapshot (ControlPage page)
 	{
 		TorrentsSnapshot snapshot { };
 		snapshot.tunnelName = m_Name;
@@ -2090,6 +2224,11 @@ namespace torrents
 		// Select under the same lock as insertion and ID reuse.
 		// Retain only the requested owners for expensive rendering.
 		std::vector<std::pair<int, std::shared_ptr<Torrent>>> selected;
+		if (!page.order.empty () || page.cursor || !page.filter.empty ())
+		{
+			if (!SelectOrdered (page, snapshot.page, selected)) return std::nullopt;
+		}
+		else
 		{
 			std::lock_guard lock (m_TorrentsMutex);
 			if (page.section == PageSection::List || page.section == PageSection::Session)
@@ -4859,7 +4998,10 @@ namespace torrents
 			}
 		}
 		PublishTrackerEdit ();
-		m_ProtocolBackoff.Expire (i2p::util::GetMonotonicSeconds ());
+		const auto sweep = i2p::util::GetMonotonicSeconds ();
+		for (auto & list : m_OrderedLists)
+			if (list.cursor && sweep - list.created >= 120) list = { };
+		m_ProtocolBackoff.Expire (sweep);
 		PumpRecovery (i2p::util::GetMonotonicSeconds ());
 		PollInbox ();
 		if (m_CatalogWrite)

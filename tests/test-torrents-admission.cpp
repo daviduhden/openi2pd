@@ -545,6 +545,65 @@ struct TorrentAdmissionTestAccess
 		const ControlPage last { PageSection::List, 0, 200, 16, first->page.revision };
 		auto page = tunnel.BuildControlSnapshot (last);
 		assert (page && page->torrents.size () == 1 && page->torrents.front ().id == 201);
+		ControlPage ranked { PageSection::List, 0, 0, 16 };
+		ranked.order = "ratio";
+		ranked.descending = true;
+		ranked.filter = "tEsT ";
+		for (int id = 1; id <= 201; ++id)
+		{
+			auto entry = tunnel.FindTorrentByID (id);
+			entry->SetName (id % 2 ? "Test data" : "not selected");
+			entry->AddDownloaded (1);
+			entry->AddUploaded (static_cast<size_t> (id));
+		}
+		auto ordered = tunnel.BuildControlSnapshot (ranked);
+		assert (ordered && ordered->page.total == 101 && ordered->page.cursor);
+		ranked.revision = ordered->page.revision;
+		ranked.cursor = ordered->page.cursor;
+		ranked.filter.clear ();
+		// Changing the live ratio cannot reorder this cursor.
+		tunnel.FindTorrentByID (1)->AddUploaded (999);
+		int expectedID = 201;
+		do
+		{
+			assert (ordered && !ordered->page.stale && ordered->page.cursor == ranked.cursor);
+			assert (!ordered->torrents.empty () && ordered->page.offset == ranked.offset);
+			for (const auto & row : ordered->torrents)
+			{
+				assert (row.id == expectedID);
+				expectedID -= 2;
+			}
+			ranked.offset += ordered->page.count;
+			if (ranked.offset >= ordered->page.total) break;
+			ordered = tunnel.BuildControlSnapshot (ranked);
+		}
+		while (true);
+		assert (expectedID == -1);
+		ranked.offset = 16;
+		auto wrong = ranked;
+		wrong.descending = false;
+		ordered = tunnel.BuildControlSnapshot (wrong);
+		assert (ordered && ordered->page.stale);
+		wrong = ranked;
+		wrong.filter = "different";
+		assert (!tunnel.BuildControlSnapshot (wrong));
+		ControlPage fresh { PageSection::List, 0, 0, 16 };
+		fresh.order = "up";
+		fresh.descending = true;
+		ordered = tunnel.BuildControlSnapshot (fresh);
+		assert (ordered && ordered->page.total == 201);
+		for (int i = 0; i < 16; ++i) assert (ordered->torrents[i].id == i + 1);
+		fresh.filter = "missing target";
+		ordered = tunnel.BuildControlSnapshot (fresh);
+		assert (ordered && !ordered->page.total && ordered->torrents.empty () && ordered->page.cursor);
+		auto expired = fresh;
+		expired.filter.clear ();
+		expired.cursor = ordered->page.cursor;
+		expired.revision = ordered->page.revision;
+		for (auto & list : tunnel.m_OrderedLists)
+			if (list.cursor == expired.cursor) list.created -= 120;
+		ordered = tunnel.BuildControlSnapshot (expired);
+		assert (ordered && ordered->page.stale && !ordered->page.cursor);
 		TorrentCommand batch { TorrentCommandKind::Batch, 0, false, "stop" };
 		batch.listRevision = first->page.revision;
 		batch.selected = { 1, 201, 202 };
@@ -581,6 +640,8 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_StartupRecoveryPending.store (recovery);
 		tunnel.m_AdminState.clear ();
 		assert (tunnel.InsertTorrent (std::make_shared<Torrent> (Hash (202))).second);
+		ordered = tunnel.BuildControlSnapshot (ranked);
+		assert (ordered && ordered->page.stale && !ordered->page.cursor && ordered->torrents.empty ());
 		assert (tunnel.ExecuteControlCommandOnService (batch).stalePage);
 		assert (tunnel.FindTorrentByID (1)->IsStopped ());
 		page = tunnel.BuildControlSnapshot (last);

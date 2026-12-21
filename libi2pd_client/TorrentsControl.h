@@ -108,15 +108,22 @@ namespace torrents
 		int torrentId = 0;
 		size_t offset = 0, limit = MAX_CONTROL_TORRENTS;
 		uint64_t revision = 0;
+		// Ordered lists carry a separate short-lived cursor.
+		// Only the first request can supply a filter.
+		uint64_t cursor = 0;
+		std::string order { }, filter { };
+		bool descending = false;
 	};
 
-	/// A stale read returns the first page of the new collection.
+	/// A stale ordered list has no rows and requires a new query.
+	/// Other stale reads return the new collection's first page.
 	/// The caller must discard previous rows before displaying it.
 	struct ControlSlice
 	{
 		size_t total = 0, offset = 0, count = 0;
 		uint64_t revision = 0;
 		bool stale = false;
+		uint64_t cursor = 0;
 
 		static ControlSlice Read (const ControlPage & page, size_t total, uint64_t revision)
 		{
