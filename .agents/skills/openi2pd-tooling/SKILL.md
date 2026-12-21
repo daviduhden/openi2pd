@@ -122,6 +122,13 @@ a TUI client.
 
 ## Known issues and decisions
 
+- Keep `routerinfo --export-reseed` separate from address listing.
+  Listing disables reserved-range filtering to inspect documentation
+  fixtures. Export requires signed public records, self exclusion and
+  explicit consent. Preserve the existing-output refusal, minimum
+  sample and independent offline reader in `test-reseed-outdated-bundle`.
+  The ZIP writer in `tools/reseed.hpp` grants no SU3 signing authority.
+
 In provisioning tools, close the randomness source before writing a
 credential. Keep permission checks explicit with octal conversions.
 Multi-account tests must compare results without revealing operands in TAP.

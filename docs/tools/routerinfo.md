@@ -13,6 +13,34 @@ Documents project documentation.
 Print addresses from one or more RouterInfo files and, optionally, generate
 outbound firewall rules for the peers those addresses describe.
 
+## Offline bootstrap export
+
+```sh
+routerinfo --export-reseed --acknowledge-cache-disclosure DATADIR NEW.zip
+```
+
+Sharing a cache sample can link an operator to a set of peers. Run the
+command only in a trusted directory and send the output privately. It
+creates an **unsigned ZIP** containing individually signed RouterInfos.
+It cannot serve as a signed SU3 input to the local reseed action. There
+is no automatic import, daemon command or Android export action.
+
+Use an operator-owned data directory containing a verifiable `router.info`
+and `netDb/rX/routerInfo-HASH.dat` cache entries. Keep both source and
+output directories stable during the operation. The tool scans up to
+16,384 directory entries, randomizes candidates and selects 50–100 public
+records, each at most one hour old. It requires direct IPv4 publication,
+distinct hosts across records and known public endpoints, and excludes
+self, introduced, hidden, unreachable and invalid descriptors. It does
+not apply Java's geographic filter. No profile or private-key directory
+is read. Unlike listing mode, export rejects documentation addresses.
+
+The output must be a new `.zip` file. Publication uses a private temporary
+file and a no-replace hard link. Filesystems without hard links cannot
+export. An interrupted operation may leave a private `.reseed-*` staging
+file. Only the aggregate count is printed on success. A zero or undersized
+sample, an existing output or a write failure yields a nonzero exit.
+
 ## Syntax
 
 ```sh

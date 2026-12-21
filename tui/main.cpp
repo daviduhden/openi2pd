@@ -5303,7 +5303,9 @@ void App::DrawNetDb (int top, int height, int width)
 		m_Theme.Attributes (ThemeRole::Muted));
 
 	if (row >= top + height) return;
-	PutLine (row++, "", width);
+	PutLine (row++, i2p::i18n::tr ("routerinfo --export-reseed shares a cache sample in an unsigned ZIP"), width,
+		m_Theme.Attributes (ThemeRole::Muted));
+	if (row >= top + height) return;
 	const bool routers = m_NetDbView == NetDbView::Routers;
 	const size_t count = routers ? m_NetDbRouters.size () : m_NetDbLeaseSets.size ();
 	std::string title = routers ? "  " + std::string (i2p::i18n::tr ("Router directory ("))

@@ -11,7 +11,9 @@
  *
  */
 
+#include <array>
 #include <cassert>
+#include <iterator>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -28,6 +30,7 @@
 #include "RouterContext.h"
 #include "RouterInfo.h"
 #include "util.h"
+#include "../tools/reseed.hpp"
 
 namespace i2p::data
 {
@@ -255,6 +258,54 @@ int main ()
 	assert (database.GetNumRouters () == 3);
 	Access::AssertRetainedButExpired (database, cachedRouterA);
 	Access::AssertRetainedButExpired (database, cachedRouterB);
+
+	// Export fresh public records verbatim. No sockets are opened.
+	const auto output = directory / "sample.zip";
+	const auto makeRecord = [&] (const std::string & host, bool self, bool corrupt)
+	{
+		auto keys = CreateKeys ();
+		LocalRouterInfo record;
+		record.SetRouterIdentity (keys.GetPublic ());
+		record.SetProperty ("netId", std::to_string (i2p::context.GetNetID ()));
+		record.SetProperty ("router.version", "2.50.0");
+		record.SetProperty ("caps", "OR");
+		const std::array<uint8_t, 32> transportKey { 0x11 };
+		const std::array<uint8_t, 16> iv { 0x22 };
+		record.AddNTCP2Address (transportKey.data (), iv.data (), boost::asio::ip::make_address (host), 12345);
+		assert (record.CreateBuffer (keys));
+		const auto hash = keys.GetPublic ()->GetIdentHash ().ToBase64 ();
+		const auto shard = directory / "netDb" / (std::string ("r") + hash.front ());
+		std::filesystem::create_directories (shard);
+		std::vector<uint8_t> bytes (record.GetBuffer (), record.GetBuffer () + record.GetBufferLen ());
+		if (corrupt) bytes.back () ^= 1;
+		if (self) WriteFile (directory, "router.info", bytes);
+		WriteFile (shard, "routerInfo-" + hash + ".dat", bytes);
+		return hash;
+	};
+	const auto self = makeRecord ("8.112.0.200", true, false);
+	const auto reserved = makeRecord ("10.0.0.1", false, false);
+	const auto damaged = makeRecord ("8.112.0.201", false, true);
+	assert (!i2p::tools::reseed::Export (directory, output));
+	assert (!std::filesystem::exists (output));
+	std::vector<std::string> accepted;
+	for (size_t i = 1; i <= 50; ++i)
+		accepted.push_back (makeRecord ("8.112.0." + std::to_string (i), false, false));
+	assert (i2p::tools::reseed::Export (directory, output) == 50);
+	assert (!i2p::tools::reseed::Export (directory, output));
+	{
+		std::ifstream input (output, std::ios::binary);
+		const std::string archive ((std::istreambuf_iterator<char> (input)), std::istreambuf_iterator<char> ());
+		for (const auto & hash : { self, reserved, damaged }) assert (archive.find (hash) == std::string::npos);
+		for (const auto & hash : accepted)
+		{
+			const auto name = "routerInfo-" + hash + ".dat";
+			const auto localEntry = archive.find (name);
+			assert (localEntry != std::string::npos && archive.find (name, localEntry + 1) != std::string::npos);
+		}
+		assert (archive.size () >= 22 && archive.compare (archive.size () - 22, 4, "PK\005\006") == 0);
+	}
+	const auto exported = reseeder.ReadZIPFile (output.string ().c_str ());
+	assert (exported.imported == 50 && exported.error.empty ());
 
 	// The injected target was used; the process netDb was never populated.
 	assert (i2p::data::netdb.GetNumRouters () == 0);

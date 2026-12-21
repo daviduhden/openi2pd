@@ -87,6 +87,9 @@ imports:
   `android/tools/check-android-jni-symbols.pl` and
   `i18n/check-i18n-catalogs.pl` — compile-free Android resource/JNI and
   native-catalog contracts.
+- `tools/reseed.hpp` implements offline cache export for `routerinfo`.
+  The selection policy references Java 2.14.1 `ReseedBundler.createZip`.
+  `test-reseed-outdated-bundle` checks the native ZIP reader and exclusions.
 - `tools/tests/routerinfo-fixture.cpp` — generates the signed RouterInfo used
   by the manual tool tests; no keys or binary fixture are checked in.
 

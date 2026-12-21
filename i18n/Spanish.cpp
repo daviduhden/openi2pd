@@ -618,6 +618,7 @@ namespace i18n
 			{ "Reseed last error", "Último error de reseed" },
 			{ "Reseed phase", "Fase de reseed" },
 			{ "Local SU3", "SU3 local" },
+			{ "routerinfo --export-reseed shares a cache sample in an unsigned ZIP", "routerinfo --export-reseed comparte una muestra de caché en un ZIP sin firma" },
 			{ "imported / stale", "importados / obsoletos" },
 			{ " i local SU3", " i SU3 local" },
 			{ "Import signed i2preseed.su3 from the data directory? [y/N] ", "¿Importar el archivo firmado i2preseed.su3 del directorio de datos? [s/N] " },

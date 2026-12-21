@@ -9,7 +9,8 @@
  * nftables, Windows or pf. The listing reports published addresses as
  * they appear in the file; rule generation further requires a public
  * numeric endpoint. It deduplicates endpoints and only writes text; no
- * firewall is modified.
+ * firewall is modified. The separate offline export mode publishes
+ * a cache sample as an unsigned ZIP after explicit consent.
  *
  */
 
@@ -32,6 +33,7 @@
 #include "common/file.hpp"
 #include "common/crypto.hpp"
 #include "firewall.hpp"
+#include "reseed.hpp"
 
 namespace
 {
@@ -75,7 +77,9 @@ void Usage (const char * program, std::ostream & out)
 		   "  -h, --help             this help\n"
 		   "\n"
 		   "All backends can be generated on any platform. The tool only writes\n"
-		   "text and never executes or reloads a firewall.\n";
+		   "text and never executes or reloads a firewall.\n\n"
+		   "Offline export discloses part of your cache in an unsigned ZIP:\n"
+		   "  routerinfo --export-reseed --acknowledge-cache-disclosure DATADIR NEW.zip\n";
 }
 
 std::optional<Backend> ParseBackend (std::string_view name)
@@ -176,14 +180,17 @@ bool PrintRules (const std::string & hash,
 }
 }
 
-/// @brief Render RouterInfo addresses or outbound firewall rules.
+/// @brief Render RouterInfo data or explicitly export a cache sample.
+///
+/// The separate export command requires consent. It keeps public
+/// endpoint admission enabled and never emits a firewall rule.
 ///
 /// Two modes, chosen by `-f`/`--firewall=`: an address listing
 /// (default), or firewall text for iptables (legacy fragment or full
 /// command), nftables, Windows PowerShell or OpenBSD pf. Nothing is
-/// executed; the tool only writes text.
+/// executed in these text modes.
 ///
-/// The tool reports what an input file publishes, so it disables the
+/// Address listing reports what an input file publishes and disables
 /// transports reserved-range admission policy for its own process. That
 /// policy exists to stop the router dialing or storing endpoints outside
 /// public address space; leaving it enabled also hides the documentation
@@ -211,6 +218,30 @@ bool PrintRules (const std::string & hash,
 /// conflicting options or more than 4096 distinct endpoints.
 int main (int argc, char * argv[])
 {
+	if (argc > 1 && std::string_view (argv[1]) == "--export-reseed")
+	{
+		if (argc != 5 || std::string_view (argv[2]) != "--acknowledge-cache-disclosure")
+		{
+			Usage (argv[0], std::cerr);
+			return 1;
+		}
+		try
+		{
+			i2p::tools::CryptoGuard guard;
+			if (guard)
+			{
+				const auto count = i2p::tools::reseed::Export (argv[3], argv[4]);
+				if (count)
+				{
+					std::cout << "Unsigned ZIP exposes a cache sample of " << count << " records.\n";
+					return 0;
+				}
+			}
+		}
+		catch (...) { } // Avoid reporting paths or peer identities.
+		std::cerr << "routerinfo: export failed (check cache, sample size and new destination)\n";
+		return 1;
+	}
 	Options options;
 	static const option longOptions[]
 		= { { "help", no_argument, nullptr, 'h' }, { "firewall", required_argument, nullptr, 'F' },
