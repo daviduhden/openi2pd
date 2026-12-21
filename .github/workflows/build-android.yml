@@ -438,6 +438,33 @@ jobs:
           if-no-files-found: warn
           retention-days: 7
 
+      - name: Verify the unsigned APK product and ABI version
+        shell: bash
+        run: |
+          mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-arm64-v8a-release-unsigned.apk' -print0)
+          test "${#files[@]}" -eq 1
+          badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
+          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4000003' versionName='4.0.0'" <<<"$badging"
+          mkdir android-stage
+          cp "${files[0]}" android-stage/
+          mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-x86_64-release-unsigned.apk' -print0)
+          test "${#files[@]}" -eq 1
+          badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
+          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4000004' versionName='4.0.0'" <<<"$badging"
+          mkdir android-x64
+          cp "${files[0]}" android-x64/
+      - name: Record android-arm64-unsigned candidate provenance
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          tree: android-stage
+          platform: android-arm64-unsigned
+      - name: Record android-x86-64-unsigned candidate provenance
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          tree: android-x64
+          platform: android-x86-64-unsigned
       - name: Prepare production APK for signing
         if: ${{ inputs.sign_release && github.ref == 'refs/heads/main' }}
         shell: bash

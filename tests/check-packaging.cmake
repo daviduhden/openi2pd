@@ -628,6 +628,11 @@ list(GET version_numbers 2 micro)
 math(EXPR android_base "${major} * 1000000 + ${minor} * 10000 + ${micro} * 100")
 assert_contains("${android_product}" "versionCode ${android_base}" "Android version code")
 assert_contains("${android_product}" "def i2pdBaseVersionCode = ${android_base}" "Android split base")
+read_file("${PROJECT_ROOT}/.github/workflows/build-android.yml" android_workflow)
+foreach(offset IN ITEMS 3 4)
+  math(EXPR split_code "${android_base} + ${offset}")
+  assert_contains("${android_workflow}" "versionCode='${split_code}' versionName='${_version}'" "APK product and ABI check")
+endforeach()
 assert_contains("${rpm}" "Version:       ${_version}"
   "RPM spec version must match libi2pd/version.h")
 assert_contains("${rpm_git}" "Version:       ${_version}"
