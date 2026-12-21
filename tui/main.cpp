@@ -175,6 +175,8 @@ enum class PromptKind
 	ConfirmShutdownGraceful,
 	ConfirmShutdownImmediate,
 	Bandwidth,
+	PlanField,
+	ConfirmPlan,
 	Share,
 	AddressReview,
 	AddressChoices,
@@ -1672,6 +1674,7 @@ private:
 	void ReadTunnelReport (int position);
 	void BeginShutdownPrompt (bool immediate);
 	void BeginBandwidthPrompt ();
+	void EditPlan ();
 	void BeginSharePrompt ();
 	void BeginTunnelServicePrompt (bool start);
 	struct AddressReviewItem { std::string description, accept, decline; };
@@ -1825,6 +1828,10 @@ private:
 	std::string m_TorrentFilter;
 	std::set<int> m_Marked;
 	std::string m_PendingBatch;
+	i2p::util::NetworkPlan m_ActivePlan, m_StoredPlan, m_DraftPlan;
+	size_t m_PlanIndex = 0;
+	bool m_Guide = false;
+	std::string m_PlanPreview;
 	bool m_TorrentsLoaded = false;
 	TorrentSessionInfo m_TorrentSession;
 	bool m_TorrentSessionLoaded = false;
@@ -2998,6 +3005,39 @@ void App::ReadTunnelReport (int position)
 	}
 }
 
+void App::EditPlan ()
+{
+	const std::array<std::string_view, 7> labels {
+		i2p::i18n::tr ("Download KiB/s"),
+		i2p::i18n::tr ("Upload KiB/s"),
+		i2p::i18n::tr ("Burst KiB"),
+		i2p::i18n::tr ("Inbound hops"),
+		i2p::i18n::tr ("Outbound hops"),
+		i2p::i18n::tr ("Inbound tunnels"),
+		i2p::i18n::tr ("Outbound tunnels") };
+	m_PlanPreview = m_Guide ? i2p::i18n::tr ("Suggest rates from line speeds") : i2p::i18n::tr ("Network settings");
+	m_PlanPreview += " | ";
+	m_PlanPreview += i2p::i18n::tr ("Active");
+	m_PlanPreview += " / ";
+	m_PlanPreview += i2p::i18n::tr ("Next start");
+	m_PlanPreview += " / ";
+	m_PlanPreview += i2p::i18n::tr ("Review changes");
+	for (size_t i = 0; i < labels.size (); ++i)
+		m_PlanPreview += " | " + std::string (labels[i]) + " " + std::to_string (m_ActivePlan.values[i])
+			+ "/" + std::to_string (m_StoredPlan.values[i]) + "/" + std::to_string (m_DraftPlan.values[i]);
+	m_PlanPreview += " | ";
+	m_PlanPreview += i2p::i18n::tr ("Fewer hops can reduce privacy. Zero rate means unlimited.");
+	const auto field = m_PlanIndex;
+	if (field >= (m_Guide ? 2u : labels.size ()))
+	{
+		BeginPrompt (PromptKind::ConfirmPlan, std::string (i2p::i18n::tr ("Save for next start")) + "? [y/N] ");
+		return;
+	}
+	auto label = std::string (labels[field]) + " (" + std::to_string (m_Guide ? 1u : m_DraftPlan.low[field])
+		+ ".." + std::to_string (m_DraftPlan.high[field]) + ") ";
+	BeginPrompt (PromptKind::PlanField, label, m_Guide ? "" : std::to_string (m_DraftPlan.values[field]));
+}
+
 void App::BeginShutdownPrompt (bool immediate)
 {
 	if (!m_Connected)
@@ -3525,6 +3565,31 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::PlanField)
+	{
+		const auto i = m_PlanIndex;
+		uint32_t value = 0;
+		auto result = std::from_chars (input.data (), input.data () + input.size (), value);
+		if (result.ec != std::errc {} || result.ptr != input.data () + input.size ()
+			|| value < m_DraftPlan.low[i] || value > m_DraftPlan.high[i] || (m_Guide && !value))
+		{
+			EditPlan ();
+			return;
+		}
+		m_DraftPlan.values[i] = m_Guide ? m_DraftPlan.Recommend (value) : value;
+		++m_PlanIndex;
+		EditPlan ();
+		return;
+	}
+	if (kind == PromptKind::ConfirmPlan)
+	{
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_PlanPreview, width).size ()) > height - 4)
+			SetStatus ("Terminal too small", true);
+		else if (IsAffirmative (Trim (input))) SendAdminCommand ("ADMIN NETWORK-POLICY " + m_DraftPlan.Encode ());
+		return;
+	}
 	if (kind == PromptKind::ConfirmBatch)
 	{
 		auto command = std::move (m_PendingBatch);
@@ -4626,9 +4691,15 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::Services)
 		line += i2p::i18n::tr (" | v services, Up/Down scroll | q quit, Tab/0-9/v switch, r refresh, ? help");
 	else if (m_Tab == Tab::Status)
+	{
+		line += " | w ";
+		line += i2p::i18n::tr ("Network settings");
+		line += " W ";
+		line += i2p::i18n::tr ("Suggest rates from line speeds");
 		line += i2p::i18n::tr (
 			" | Up/Down scroll e reseed o online H reload s/S shutdown c cancel b bandwidth share percent "
 			"t transit | q quit, Tab/0-9 switch, r refresh, ? help");
+	}
 	else if (m_Tab == Tab::Connections)
 		line += i2p::i18n::tr (" | t transit | q quit, Tab/0-9 switch, r refresh, ? help");
 	else if (m_Tab == Tab::NetDb)
@@ -6102,7 +6173,17 @@ void App::Draw ()
 	const int contentHeight = height - 4;
 	switch (m_Tab)
 	{
-	case Tab::Status: DrawStatus (top, contentHeight, width); break;
+	case Tab::Status:
+		if (m_Prompt == PromptKind::ConfirmPlan || m_Prompt == PromptKind::PlanField)
+		{
+			const auto lines = WrapUtf8 (m_PlanPreview, width);
+			if (static_cast<int> (lines.size ()) > contentHeight)
+				PutLine (top, i2p::i18n::tr ("Terminal too small"), width);
+			else
+				for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
+		}
+		else DrawStatus (top, contentHeight, width);
+		break;
 	case Tab::Peers: DrawPeers (top, contentHeight, width); break;
 	case Tab::Connections: DrawConnections (top, contentHeight, width); break;
 	case Tab::Tunnels: DrawTunnels (top, contentHeight, width); break;
@@ -6811,6 +6892,26 @@ void App::HandleKey (int key)
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
 		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 4; return;
+		case 'w':
+		case 'W':
+		{
+			std::string reply;
+			if (!Request ("NETWORK-POLICY", reply)) return;
+			auto fields = ParseFieldMap (reply);
+			auto active = i2p::util::NetworkPlan::Parse (MapValue (fields, "policy.active"));
+			auto next = i2p::util::NetworkPlan::Parse (MapValue (fields, "policy.pending"));
+			if (!active || !next || MapValue (fields, "policy.locked") != "0")
+			{
+				SetStatus ("Settings locked or unavailable", true);
+				return;
+			}
+			m_ActivePlan = *active;
+			m_StoredPlan = m_DraftPlan = *next;
+			m_PlanIndex = 0;
+			m_Guide = key == 'W';
+			EditPlan ();
+			return;
+		}
 		case 'p': SendAdminCommand ("ADMIN PEERTEST 4"); return;
 		case 'P': SendAdminCommand ("ADMIN PEERTEST 6"); return;
 		case 'J': m_ShowQueues = !m_ShowQueues; m_Scroll = 0; return;

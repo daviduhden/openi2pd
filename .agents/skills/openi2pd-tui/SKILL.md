@@ -372,3 +372,8 @@ Review NETWORK-POLICY independently of CONFIG. A non-default startup
 option owns the whole group. Compare the pending revision against the
 loaded state and the fixed on-disk leaf, and never retry an uncertain
 save. Saving does not reset a live token bucket.
+
+For NETWORK-POLICY keep the pending revision with the draft during
+editing. Display active, scheduled and proposed values separately.
+Reject confirmation if the preview no longer fits after resize.
+A declared speed of zero cannot seed a guided recommendation.
