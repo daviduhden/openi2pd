@@ -58,6 +58,7 @@
 #include "RouterInfo.h"
 #include "RouterContext.h"
 #include "RouterEvents.h"
+#include "NetworkPlanStore.h"
 #include "PersistentStorage.h"
 #include "Tunnel.h"
 #include "HTTP.h"
@@ -367,6 +368,16 @@ namespace util
 				SetAdminResultMessage (
 					result, command.enabled ? "transit tunnels enabled" : "transit tunnels disabled");
 				break;
+			case AdminCommandKind::NetworkPolicy:
+			{
+				const auto plan = NetworkPlan::Parse (command.name);
+				if (!plan) result.code = AdminResultCode::Invalid;
+				else if (!NetworkPlanStore::Instance ().Save (*plan))
+					result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, result.code == AdminResultCode::Ok
+					? "saved for restart" : "not confirmed, check policy state");
+				break;
+			}
 			case AdminCommandKind::PeerTest:
 				if (command.value != 4 && command.value != 6) result.code = AdminResultCode::Invalid;
 				else if (!i2p::transport::transports.RequestPeerTest (command.value == 4))
@@ -1088,6 +1099,11 @@ namespace util
 		}
 #endif
 
+		if (!NetworkPlanStore::Instance ().Load ())
+		{
+			LogPrint (eLogCritical, "Daemon: Invalid network policy");
+			return false;
+		}
 		i2p::config::GetOption ("daemon", isDaemon);
 		bool foreground = false;
 		i2p::config::GetOption ("foreground", foreground);

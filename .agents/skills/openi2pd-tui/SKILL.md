@@ -367,3 +367,8 @@ operands to the lifecycle and reachability ring.
 
 For TUI metric masks match the left shift operand to the parsed
 field width before shifting. Check both queue and service warnings.
+
+Review NETWORK-POLICY independently of CONFIG. A non-default startup
+option owns the whole group. Compare the pending revision against the
+loaded state and the fixed on-disk leaf, and never retry an uncertain
+save. Saving does not reset a live token bucket.

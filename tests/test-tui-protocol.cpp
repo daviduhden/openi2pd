@@ -160,6 +160,10 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers ff 200 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases ff 0 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers all 8200 1"));
+	assert (ParseRequest ("I2PDTUI/1 NETWORK-POLICY"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3/1"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/0/3"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 4"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 6"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 5"));

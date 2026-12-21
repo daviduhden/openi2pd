@@ -50,6 +50,7 @@
 #include "UDPTunnel.h"
 #include "TuiProtocol.h"
 #include "OperationalMetrics.h"
+#include "NetworkPlanStore.h"
 #include "version.h"
 
 namespace i2p
@@ -1475,6 +1476,20 @@ namespace tui
 			case RequestType::AdminLogLevel:
 				return runAdmin (
 					"loglevel", { AdminCommandKind::LogLevel, static_cast<int32_t> (request->adminValue), false });
+			case RequestType::NetworkPolicy:
+			{
+				std::string rows;
+				i2p::util::NetworkPlanStore::Instance ().Publish (
+					[&] (auto key, const auto & value) { AppendField (rows, key, value); });
+				return makeOk (rows);
+			}
+			case RequestType::AdminNetworkPolicy:
+			{
+				AdminCommand command { AdminCommandKind::NetworkPolicy };
+				if (request->argument.size () >= sizeof (command.name)) return makeOk ("result=error\n");
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				return runAdmin ("network-policy", command);
+			}
 			case RequestType::AdminPeerTest:
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, false });

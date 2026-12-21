@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <algorithm>
 #include "Expected.h"
+#include "NetworkPlan.h"
 #include <limits>
 #include <optional>
 #include <string>
@@ -181,6 +182,8 @@ namespace tui
 		AdminLogLevel,
 		AdminReseed,
 		AdminPeerTest,
+		NetworkPolicy,
+		AdminNetworkPolicy,
 		AdminShutdown,
 		AdminReloadTunnels,
 		AdminPreviewTunnels,
@@ -601,6 +604,8 @@ namespace tui
 				request.limit = static_cast<uint32_t> (*limit);
 			}
 		}
+		else if (command == "NETWORK-POLICY")
+			request.type = RequestType::NetworkPolicy;
 		else if (command == "CONFIG")
 		{
 			// The snapshot has no selectable sections and no arguments.
@@ -697,6 +702,14 @@ namespace tui
 				request.adminValue = *index;
 				request.argument = std::string (level);
 				request.type = RequestType::AdminLogLevel;
+			}
+			else if (action == "NETWORK-POLICY")
+			{
+				const auto draft = detail::NextToken (rest);
+				if (!i2p::util::NetworkPlan::Parse (draft))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid network policy" });
+				request.argument = draft;
+				request.type = RequestType::AdminNetworkPolicy;
 			}
 			else if (action == "PEERTEST")
 			{
