@@ -320,6 +320,22 @@ namespace garlic
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 			return m_RemoteStaticKeyType;
 		}
+		/// Snapshot the remote static encryption type and 32-byte key.
+		/// The returned value is public key material only and is safe to
+		/// use as a session-map identity.
+		RatchetSessionKey GetRemoteStaticKeyIdentity () const
+		{
+			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+			return RatchetSessionKey (m_RemoteStaticKeyType, m_RemoteStaticKey);
+		}
+		/// True when this session records exactly the supplied remote
+		/// encryption type and static key. Callers validate the key
+		/// before registering or reusing a destination's advertised key.
+		bool MatchesRemoteStaticKey (const RatchetSessionKey & key) const
+		{
+			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+			return m_RemoteStaticKeyType == key.keyType && !memcmp (m_RemoteStaticKey, key.publicKey.data (), 32);
+		}
 		void SetRemoteStaticKey (i2p::data::CryptoKeyType keyType, const uint8_t * key)
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
@@ -441,6 +457,7 @@ namespace garlic
 
 		void GenerateMoreReceiveTags (std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int numTags);
 		friend struct RatchetKeyTransactionTestAccess;
+		friend struct RatchetSessionKeyTestAccess;
 		// Commit the next key ID only after acquisition succeeds.
 		void NewNextSendRatchet (std::shared_ptr<i2p::crypto::X25519Keys> (*acquire) ());
 

@@ -22,6 +22,7 @@
 
 #include <inttypes.h>
 #include <string.h>
+#include <array>
 #include <atomic>
 #include <unordered_map>
 #include <map>
@@ -81,6 +82,52 @@ namespace garlic
 	const int ECIESX25519_DEFAULT_INBOUND_TAGS = 320;
 
 	i2p::crypto::HKDFContext & GetThreadLocalHKDFContext ();
+
+	// Identity of one ECIES-X25519 ratchet session. Java's RatchetSKM
+	// keys sessions by PublicKey(type, data), not by the 32 bytes alone:
+	// a LeaseSet2 can advertise several key types with identical key
+	// bytes, and each type selects a different Noise handshake. This key
+	// holds public key material only.
+	struct RatchetSessionKey
+	{
+		i2p::data::CryptoKeyType keyType = 0;
+		std::array<uint8_t, 32> publicKey { };
+
+		RatchetSessionKey () noexcept = default;
+		RatchetSessionKey (i2p::data::CryptoKeyType type, const uint8_t * key) noexcept : keyType (type)
+		{
+			if (key) memcpy (publicKey.data (), key, publicKey.size ());
+		}
+
+		bool IsZero () const noexcept
+		{
+			uint8_t anyNonZero = 0;
+			for (auto byte : publicKey) anyNonZero |= byte;
+			return anyNonZero == 0;
+		}
+		bool operator== (const RatchetSessionKey & other) const noexcept
+		{
+			return keyType == other.keyType && publicKey == other.publicKey;
+		}
+	};
+
+	struct RatchetSessionKeyHash
+	{
+		size_t operator() (const RatchetSessionKey & key) const noexcept
+		{
+			// FNV-1a over the typed key; equality still checks both
+			// fields so a collision cannot merge distinct types.
+			size_t hash = 2166136261u;
+			hash ^= static_cast<size_t> (key.keyType);
+			hash *= 16777619u;
+			for (auto byte : key.publicKey)
+			{
+				hash ^= byte;
+				hash *= 16777619u;
+			}
+			return hash;
+		}
+	};
 
 	// A garlic payload announces its clove count in a single byte. Zero
 	// cloves is an empty payload Java treats as invalid, and an unbounded
@@ -516,8 +563,12 @@ namespace garlic
 		uint64_t AddECIESx25519SessionNextTag (ReceiveRatchetTagSetPtr tagset);
 		bool IsDuplicateNewSessionKey (const uint8_t * key) const;
 		void AddNewSessionKey (const uint8_t * key);
-		void AddECIESx25519Session (const uint8_t * staticKey, ECIESX25519AEADRatchetSessionPtr session);
-		void RemoveECIESx25519Session (const uint8_t * staticKey);
+		void AddECIESx25519Session (const RatchetSessionKey & key, ECIESX25519AEADRatchetSessionPtr session);
+		// Remove the session registered for `key`. The optional `session`
+		// argument requires the map entry to still be that exact object,
+		// so a delayed termination cannot remove a successor session.
+		void RemoveECIESx25519Session (const RatchetSessionKey & key);
+		void RemoveECIESx25519Session (const RatchetSessionKey & key, const ECIESX25519AEADRatchetSession * session);
 		void HandleECIESx25519GarlicClove (const uint8_t * buf, size_t len, ECIESX25519AEADRatchetSession * from);
 
 		virtual void ProcessGarlicMessage (std::shared_ptr<I2NPMessage> msg);
@@ -571,8 +622,8 @@ namespace garlic
 		int m_NumTags;
 		mutable std::mutex m_SessionsMutex;
 		std::unordered_map<i2p::data::IdentHash, ElGamalAESSessionPtr> m_Sessions;
-		std::unordered_map<i2p::data::Tag<32>, ECIESX25519AEADRatchetSessionPtr>
-			m_ECIESx25519Sessions; // static key -> session
+		std::unordered_map<RatchetSessionKey, ECIESX25519AEADRatchetSessionPtr, RatchetSessionKeyHash>
+			m_ECIESx25519Sessions; // (encryption type, static key) -> session
 		mutable std::mutex m_NewSessionKeysMutex;
 		// Java RatchetSKM uses a DecayingHashSet keyed by the New Session
 		// ephemeral key. Keep the same five-minute validity window, with a

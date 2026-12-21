@@ -515,6 +515,9 @@ namespace crypto
 		bool chacha20Poly1305;
 		bool hkdf;
 		bool sipHash;
+		// Ed25519 is required by destination signing and SU3 verification.
+		// The probe performs a raw key-generation/sign/verify round trip and
+		// rejects a modified signature, not only a provider name lookup.
 		bool ed25519;
 		// X25519 is required by NTCP2, SSU2, the ratchet and
 		// ElGamal transport key exchange, i.e. by every transport.

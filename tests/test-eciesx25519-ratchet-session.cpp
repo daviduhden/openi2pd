@@ -13,6 +13,7 @@
  */
 
 #include <algorithm>
+#include <array>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
@@ -28,6 +29,20 @@
 #include "Identity.h"
 #include "Timestamp.h"
 #include "TunnelPool.h"
+
+namespace i2p::garlic
+{
+struct RatchetSessionKeyTestAccess
+{
+	static void MakeActive (ECIESX25519AEADRatchetSession & session, uint64_t timestampSeconds)
+	{
+		std::lock_guard<std::recursive_mutex> l (session.m_StateMutex);
+		session.m_SessionCreatedTimestamp.store (timestampSeconds, std::memory_order_relaxed);
+		session.m_LastActivityTimestamp.store (timestampSeconds, std::memory_order_relaxed);
+		session.m_LastSentTimestamp.store (timestampSeconds * 1000, std::memory_order_relaxed);
+	}
+};
+}
 
 namespace
 {
@@ -47,6 +62,7 @@ class TestDestination : public i2p::garlic::GarlicDestination
 public:
 	explicit TestDestination (CryptoKeyType type)
 		: m_Type (type)
+		, m_SupportedTypes { type }
 	{
 		m_Keys.GenerateKeys ();
 		uint8_t signingKey[32] = { };
@@ -57,8 +73,17 @@ public:
 
 	const uint8_t * GetPublicKey () const { return m_Keys.GetPublicKey (); }
 	CryptoKeyType GetCryptoKeyType () const { return m_Type; }
+	void AddSupportedType (CryptoKeyType type)
+	{
+		if (std::find (m_SupportedTypes.begin (), m_SupportedTypes.end (), type) == m_SupportedTypes.end ())
+			m_SupportedTypes.push_back (type);
+	}
 	const std::vector<ReceivedClove> & Received () const { return m_Received; }
 	void ClearReceived () { m_Received.clear (); }
+	std::vector<i2p::garlic::ECIESX25519AEADRatchetSessionPtr> ECIESx25519Sessions () const
+	{
+		return GetECIESx25519SessionsListSync ();
+	}
 
 	bool Decrypt (const uint8_t * encrypted, uint8_t * data, CryptoKeyType /*preferredCrypto*/) const override
 	{
@@ -67,10 +92,13 @@ public:
 
 	std::shared_ptr<const IdentityEx> GetIdentity () const override { return m_Identity; }
 
-	bool SupportsEncryptionType (CryptoKeyType keyType) const override { return keyType == m_Type; }
+	bool SupportsEncryptionType (CryptoKeyType keyType) const override
+	{
+		return std::find (m_SupportedTypes.begin (), m_SupportedTypes.end (), keyType) != m_SupportedTypes.end ();
+	}
 	const uint8_t * GetEncryptionPublicKey (CryptoKeyType keyType) const override
 	{
-		return keyType == m_Type ? m_Keys.GetPublicKey () : nullptr;
+		return SupportsEncryptionType (keyType) ? m_Keys.GetPublicKey () : nullptr;
 	}
 	CryptoKeyType GetRatchetsHighestCryptoType () const override { return m_Type; }
 
@@ -94,6 +122,7 @@ protected:
 
 private:
 	CryptoKeyType m_Type;
+	std::vector<CryptoKeyType> m_SupportedTypes;
 	mutable i2p::crypto::X25519Keys m_Keys;
 	std::shared_ptr<const IdentityEx> m_Identity;
 	std::vector<ReceivedClove> m_Received;
@@ -618,6 +647,118 @@ void CheckInboundTagClamp ()
 	assert (destination->GetNumRatchetInboundTags () == 24);
 }
 
+void CheckTypedSessionKeyRoutingAndCleanup ()
+{
+	const CryptoKeyType x25519 = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	const CryptoKeyType hybrid = i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD;
+	std::array<uint8_t, 32> staticKey { };
+	staticKey.fill (0x7a);
+	const i2p::garlic::RatchetSessionKey key4 (x25519, staticKey.data ());
+	const i2p::garlic::RatchetSessionKey key6 (hybrid, staticKey.data ());
+	assert (!(key4 == key6));
+	assert (!key4.IsZero ());
+
+	// No PQ provider is needed here: these sessions are map entries only,
+	// so the second type exercises the PublicKey(EncType, bytes) identity
+	// without running an ML-KEM handshake.
+	TestDestination destination (x25519);
+	destination.AddSupportedType (hybrid);
+
+	auto expired4 = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	expired4->SetRemoteStaticKey (x25519, staticKey.data ());
+	destination.AddECIESx25519Session (key4, expired4);
+	auto active6 = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	active6->SetRemoteStaticKey (hybrid, staticKey.data ());
+	destination.AddECIESx25519Session (key6, active6);
+	assert (expired4->GetRemoteStaticKeyIdentity () == key4);
+	assert (active6->GetRemoteStaticKeyIdentity () == key6);
+	auto sessions = destination.ECIESx25519Sessions ();
+	assert (sessions.size () == 2);
+	assert (std::find (sessions.begin (), sessions.end (), expired4) != sessions.end ());
+	assert (std::find (sessions.begin (), sessions.end (), active6) != sessions.end ());
+
+	// Registration rejects a session whose recorded type/key differs
+	// from the map identity.
+	auto mismatch = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	mismatch->SetRemoteStaticKey (hybrid, staticKey.data ());
+	destination.AddECIESx25519Session (key4, mismatch);
+	sessions = destination.ECIESx25519Sessions ();
+	assert (sessions.size () == 2);
+	assert (std::find (sessions.begin (), sessions.end (), mismatch) == sessions.end ());
+	assert (!expired4->IsTerminated () && !mismatch->IsTerminated ());
+
+	const auto now = i2p::util::GetSecondsSinceEpoch ();
+	active6->SetDestination (destination.GetIdentity ()->GetIdentHash ());
+	i2p::garlic::RatchetSessionKeyTestAccess::MakeActive (*active6, now);
+	destination.CleanupExpiredTags ();
+	sessions = destination.ECIESx25519Sessions ();
+	assert (sessions.size () == 1 && sessions.front () == active6);
+	assert (expired4->IsTerminated () && !active6->IsTerminated ());
+
+	// Routing lookup uses the full typed key. Prepare an active
+	// X25519 session with the same bytes and confirm each destination
+	// returns its own session.
+	auto active4 = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	active4->SetRemoteStaticKey (x25519, staticKey.data ());
+	active4->SetDestination (destination.GetIdentity ()->GetIdentHash ());
+	i2p::garlic::RatchetSessionKeyTestAccess::MakeActive (*active4, now);
+	destination.AddECIESx25519Session (key4, active4);
+	auto routing4 = std::make_shared<TestRoutingDestination> (
+		destination.GetIdentity (), staticKey.data (), x25519);
+	auto routing6 = std::make_shared<TestRoutingDestination> (
+		destination.GetIdentity (), staticKey.data (), hybrid);
+	assert (destination.GetRoutingSession (routing4, true) == active4);
+	assert (destination.GetRoutingSession (routing6, true) == active6);
+}
+
+void CheckSessionReplacementAndStaleRemoval ()
+{
+	const CryptoKeyType x25519 = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	const CryptoKeyType hybrid = i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD;
+	std::array<uint8_t, 32> staticKey { };
+	staticKey.fill (0x6c);
+	const i2p::garlic::RatchetSessionKey key4 (x25519, staticKey.data ());
+	const i2p::garlic::RatchetSessionKey key6 (hybrid, staticKey.data ());
+
+	TestDestination destination (x25519);
+	destination.AddSupportedType (hybrid);
+	auto old4 = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	old4->SetRemoteStaticKey (x25519, staticKey.data ());
+	destination.AddECIESx25519Session (key4, old4);
+	auto sibling6 = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	sibling6->SetRemoteStaticKey (hybrid, staticKey.data ());
+	destination.AddECIESx25519Session (key6, sibling6);
+
+	// An aged session may be replaced for the same typed key; the
+	// replacement must not disturb the other type with equal bytes.
+	auto replacement4 = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	replacement4->SetRemoteStaticKey (x25519, staticKey.data ());
+	destination.AddECIESx25519Session (key4, replacement4);
+	assert (old4->IsTerminated ());
+	assert (!replacement4->IsTerminated () && !sibling6->IsTerminated ());
+	auto sessions = destination.ECIESx25519Sessions ();
+	assert (sessions.size () == 2);
+	assert (std::find (sessions.begin (), sessions.end (), replacement4) != sessions.end ());
+	assert (std::find (sessions.begin (), sessions.end (), sibling6) != sessions.end ());
+
+	// A delayed termination from the superseded session must not remove
+	// or terminate its successor.
+	destination.RemoveECIESx25519Session (key4, old4.get ());
+	sessions = destination.ECIESx25519Sessions ();
+	assert (sessions.size () == 2);
+	assert (!replacement4->IsTerminated () && !sibling6->IsTerminated ());
+	assert (std::find (sessions.begin (), sessions.end (), replacement4) != sessions.end ());
+
+	destination.RemoveECIESx25519Session (key4, replacement4.get ());
+	assert (replacement4->IsTerminated () && !sibling6->IsTerminated ());
+	destination.RemoveECIESx25519Session (key4);
+	sessions = destination.ECIESx25519Sessions ();
+	assert (sessions.size () == 1 && sessions.front () == sibling6);
+	destination.RemoveECIESx25519Session (key6);
+	assert (sibling6->IsTerminated ());
+	assert (destination.ECIESx25519Sessions ().empty ());
+}
+
 void TagsetExhaustion (CryptoKeyType type)
 {
 	Peer alice = MakePeer (type);
@@ -678,6 +819,8 @@ int main ()
 	CheckHandshakePayloadValidation ();
 	CheckRouterEnvelope ();
 	CheckInboundTagClamp ();
+	CheckTypedSessionKeyRoutingAndCleanup ();
+	CheckSessionReplacementAndStaleRemoval ();
 
 	InteropLoop (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, "ECIES-X25519");
 	TagsetExhaustion (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);

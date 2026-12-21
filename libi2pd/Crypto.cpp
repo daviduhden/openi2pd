@@ -1791,19 +1791,6 @@ namespace crypto
 #endif
 		}
 
-		[[maybe_unused]] bool FetchPkeyAlgorithm (const char * name)
-		{
-#ifndef LIBRESSL_VERSION_NUMBER
-			EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_from_name (nullptr, name, nullptr);
-			if (!ctx) return false;
-			EVP_PKEY_CTX_free (ctx);
-			return true;
-#else
-			(void)name;
-			return true; // LibreSSL uses its legacy Ed25519 implementation
-#endif
-		}
-
 		bool FetchHKDF ()
 		{
 #if I2PD_HAVE_EVP_KDF_FETCH
@@ -1851,6 +1838,115 @@ namespace crypto
 			// LibreSSL and for OpenSSL builds without this provider algorithm.
 			return true;
 #endif
+		}
+
+		/// @brief Probe Ed25519 with a real raw signing round trip.
+		/// @return true only after key generation, raw key export,
+		///         signing a fixed non-secret message and verifying
+		///         that signature succeed, and a modified signature is
+		///         rejected.
+		///
+		/// Destination signing and the SU3 trust path use raw Ed25519
+		/// through EVP_PKEY_new_raw_private_key()/public_key() and
+		/// EVP_DigestSign()/EVP_DigestVerify(). A provider that only
+		/// lets EVP_PKEY_CTX_new_from_name() succeed can still fail
+		/// key generation, raw import, signing or verification, so
+		/// those operations are exercised here. OpenSSL 3/4 is probed
+		/// through the provider name; LibreSSL has no
+		/// new_from_name() and uses its legacy identifier, matching
+		/// its key path. All probe key material is cleansed and any
+		/// failure returns false.
+		bool FetchEd25519 ()
+		{
+			using PkeyCtxOwner = std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)>;
+			using PkeyOwner = std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)>;
+			using MdCtxOwner = std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)>;
+#ifndef LIBRESSL_VERSION_NUMBER
+			PkeyCtxOwner ctx (EVP_PKEY_CTX_new_from_name (nullptr, "ED25519", nullptr), &EVP_PKEY_CTX_free);
+#else
+			PkeyCtxOwner ctx (EVP_PKEY_CTX_new_id (EVP_PKEY_ED25519, nullptr), &EVP_PKEY_CTX_free);
+#endif
+			if (!ctx) return false;
+			EVP_PKEY * generatedKey = nullptr;
+			const bool generated = EVP_PKEY_keygen_init (ctx.get ()) == 1
+				&& EVP_PKEY_keygen (ctx.get (), &generatedKey) == 1 && generatedKey;
+			PkeyOwner generatedOwner (generatedKey, &EVP_PKEY_free);
+			if (!generated) return false;
+
+			struct ProbeMaterial
+			{
+				uint8_t publicKey[EDDSA25519_PUBLIC_KEY_LENGTH] { };
+				uint8_t privateKey[EDDSA25519_PRIVATE_KEY_LENGTH] { };
+				uint8_t derivedPublicKey[EDDSA25519_PUBLIC_KEY_LENGTH] { };
+				uint8_t signature[EDDSA25519_SIGNATURE_LENGTH] { };
+				~ProbeMaterial ()
+				{
+					OPENSSL_cleanse (privateKey, sizeof (privateKey));
+					OPENSSL_cleanse (derivedPublicKey, sizeof (derivedPublicKey));
+					OPENSSL_cleanse (publicKey, sizeof (publicKey));
+					OPENSSL_cleanse (signature, sizeof (signature));
+				}
+			} material;
+
+			size_t publicKeyLen = sizeof (material.publicKey);
+			size_t privateKeyLen = sizeof (material.privateKey);
+			bool ok = EVP_PKEY_get_raw_public_key (generatedOwner.get (), material.publicKey, &publicKeyLen) == 1
+				&& publicKeyLen == sizeof (material.publicKey)
+				&& EVP_PKEY_get_raw_private_key (generatedOwner.get (), material.privateKey, &privateKeyLen) == 1
+				&& privateKeyLen == sizeof (material.privateKey);
+			if (ok)
+			{
+				uint8_t anyNonZero = 0;
+				for (auto byte : material.publicKey) anyNonZero |= byte;
+				ok = anyNonZero != 0;
+			}
+			if (!ok) return false;
+
+			// Native signing and verification import raw keys instead of
+			// using a generated EVP_PKEY directly, so probe that path too.
+			PkeyOwner signer (
+				EVP_PKEY_new_raw_private_key (EVP_PKEY_ED25519, nullptr, material.privateKey,
+					sizeof (material.privateKey)),
+				&EVP_PKEY_free);
+			PkeyOwner verifier (
+				EVP_PKEY_new_raw_public_key (EVP_PKEY_ED25519, nullptr, material.publicKey,
+					sizeof (material.publicKey)),
+				&EVP_PKEY_free);
+			if (!signer || !verifier) return false;
+			size_t derivedLen = sizeof (material.derivedPublicKey);
+			ok = EVP_PKEY_get_raw_public_key (signer.get (), material.derivedPublicKey, &derivedLen) == 1
+				&& derivedLen == sizeof (material.derivedPublicKey)
+				&& CRYPTO_memcmp (material.derivedPublicKey, material.publicKey, sizeof (material.publicKey)) == 0;
+			if (!ok) return false;
+
+			static constexpr uint8_t probeMessage[] = { 'o', 'p', 'e', 'n', 'i', '2', 'p', 'd', '-', 'e', 'd', '2',
+				'5', '5', '1', '9', '-', 'p', 'r', 'o', 'b', 'e' };
+			MdCtxOwner signCtx (EVP_MD_CTX_new (), &EVP_MD_CTX_free);
+			size_t signatureLen = sizeof (material.signature);
+			ok = signCtx && EVP_DigestSignInit (signCtx.get (), nullptr, nullptr, nullptr, signer.get ()) == 1
+				&& EVP_DigestSign (signCtx.get (), material.signature, &signatureLen, probeMessage,
+					   sizeof (probeMessage))
+					== 1
+				&& signatureLen == sizeof (material.signature);
+			if (!ok) return false;
+
+			MdCtxOwner verifyCtx (EVP_MD_CTX_new (), &EVP_MD_CTX_free);
+			ok = verifyCtx
+				&& EVP_DigestVerifyInit (verifyCtx.get (), nullptr, nullptr, nullptr, verifier.get ()) == 1
+				&& EVP_DigestVerify (verifyCtx.get (), material.signature, signatureLen, probeMessage,
+					   sizeof (probeMessage))
+					== 1;
+			if (!ok) return false;
+
+			// Rejecting a modified signature catches a provider or stub
+			// that reports verification success unconditionally.
+			material.signature[0] ^= 0x01;
+			MdCtxOwner rejectCtx (EVP_MD_CTX_new (), &EVP_MD_CTX_free);
+			return rejectCtx
+				&& EVP_DigestVerifyInit (rejectCtx.get (), nullptr, nullptr, nullptr, verifier.get ()) == 1
+				&& EVP_DigestVerify (rejectCtx.get (), material.signature, signatureLen, probeMessage,
+					   sizeof (probeMessage))
+					== 0;
 		}
 
 		/// @brief Probe X25519 with a real key-generation round trip.
@@ -1919,7 +2015,7 @@ namespace crypto
 #endif
 			capabilities.hkdf = FetchHKDF ();
 			capabilities.sipHash = FetchSipHash ();
-			capabilities.ed25519 = FetchPkeyAlgorithm ("ED25519");
+			capabilities.ed25519 = FetchEd25519 ();
 			capabilities.x25519 = FetchX25519 ();
 			return capabilities;
 		}
@@ -1944,11 +2040,13 @@ namespace crypto
 	 * A missing algorithm is a hard failure, not a degraded mode: the
 	 * caller must abort instead of running with a construction that cannot
 	 * be completed for some peers. Ed25519 is included because destination
-	 * identity signing and the SU3 reseed trust path both depend on it.
-	 * X25519 is included because every transport derives its handshake
-	 * keys from it. SipHash is only required when the build expects the
-	 * provider implementation; otherwise the project-owned SipHash is
-	 * used. The capability answer is cached by GetCryptoCapabilities().
+	 * identity signing and the SU3 reseed trust path both depend on it; its
+	 * probe performs a raw key-generation/sign/verify round trip rather
+	 * than a name lookup. X25519 is included because every transport
+	 * derives its handshake keys from it. SipHash is only required when the
+	 * build expects the provider implementation; otherwise the
+	 * project-owned SipHash is used. The capability answer is cached by
+	 * GetCryptoCapabilities().
 	 *
 	 * The table allocation is intentionally not thread-safe: it must be
 	 * called once from the startup thread before transports or client

@@ -635,7 +635,8 @@ namespace garlic
 			// NSR. Otherwise CanBeRestarted() is always true for a pending
 			// inbound session.
 			m_SessionCreatedTimestamp = i2p::util::GetSecondsSinceEpoch ();
-			owner->AddECIESx25519Session (m_RemoteStaticKey, shared_from_this ());
+			owner->AddECIESx25519Session (
+				RatchetSessionKey (m_RemoteStaticKeyType, m_RemoteStaticKey), shared_from_this ());
 		}
 		else
 		{
@@ -801,7 +802,9 @@ namespace garlic
 					break;
 				}
 				gotTermination = true;
-				if (GetOwner ()) GetOwner ()->RemoveECIESx25519Session (m_RemoteStaticKey);
+				if (GetOwner ())
+					GetOwner ()->RemoveECIESx25519Session (
+						RatchetSessionKey (m_RemoteStaticKeyType, m_RemoteStaticKey), this);
 				if (receiveTagset) receiveTagset->Expire ();
 				break;
 			case eECIESx25519BlkDateTime:
@@ -1600,7 +1603,8 @@ namespace garlic
 			// might come done in CleanupReceiveNSRKeys called from NSR tagset
 			// destructor
 			m_SessionCreatedTimestamp = i2p::util::GetSecondsSinceEpoch ();
-			owner->AddECIESx25519Session (m_RemoteStaticKey, shared_from_this ());
+			owner->AddECIESx25519Session (
+				RatchetSessionKey (m_RemoteStaticKeyType, m_RemoteStaticKey), shared_from_this ());
 		}
 		HandlePayload (buf, len - 16, nullptr, 0, RatchetPayloadMode::NewSessionReply);
 

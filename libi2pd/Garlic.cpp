@@ -724,7 +724,8 @@ namespace garlic
 		// thread could insert into it, and every map was destroyed under its
 		// mutex.
 		std::unordered_map<i2p::data::IdentHash, ElGamalAESSessionPtr> sessions;
-		std::unordered_map<i2p::data::Tag<32>, ECIESX25519AEADRatchetSessionPtr> ratchetSessions;
+		std::unordered_map<RatchetSessionKey, ECIESX25519AEADRatchetSessionPtr, RatchetSessionKeyHash>
+			ratchetSessions;
 		std::unordered_map<uint32_t, GarlicRoutingSessionPtr> deliveryStatusSessions;
 		std::unordered_map<SessionTag, std::shared_ptr<AESDecryption>, std::hash<i2p::data::Tag<32>>> tags;
 		std::unordered_map<uint64_t, ECIESX25519AEADRatchetIndexTagset> ratchetTags;
@@ -1284,21 +1285,29 @@ namespace garlic
 		std::shared_ptr<const i2p::data::RoutingDestination> destination, bool attachLeaseSet,
 		bool requestNewIfNotFound)
 	{
-		if (destination->GetEncryptionType () >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+		const auto cryptoType = destination->GetEncryptionType ();
+		if (cryptoType >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
 		{
-			if (SupportsEncryptionType (destination->GetEncryptionType ()))
+			if (SupportsEncryptionType (cryptoType))
 			{
 				ECIESX25519AEADRatchetSessionPtr session;
 				uint8_t staticKey[32] { };
 				if (!destination->Encrypt (nullptr, staticKey)) // we are supposed to get static key
 				{
 					LogPrint (eLogError, "Garlic: Destination has no ratchet static key for type ",
-						(int)destination->GetEncryptionType ());
+						(int)cryptoType);
+					return nullptr;
+				}
+				const RatchetSessionKey sessionKey (cryptoType, staticKey);
+				if (sessionKey.IsZero ())
+				{
+					LogPrint (eLogError, "Garlic: Destination has an empty ratchet static key for type ",
+						(int)cryptoType);
 					return nullptr;
 				}
 				{
 					std::unique_lock<std::mutex> l (m_SessionsMutex);
-					auto it = m_ECIESx25519Sessions.find (staticKey);
+					auto it = m_ECIESx25519Sessions.find (sessionKey);
 					if (it != m_ECIESx25519Sessions.end ())
 					{
 						session = it->second;
@@ -1320,17 +1329,24 @@ namespace garlic
 						}
 					}
 				}
+				if (session && !session->MatchesRemoteStaticKey (sessionKey))
+				{
+					LogPrint (eLogError, "Garlic: Session static key does not match its encryption type ",
+						(int)cryptoType);
+					session = nullptr;
+					requestNewIfNotFound = true;
+				}
 				if (!session && requestNewIfNotFound)
 				{
 					session = std::make_shared<ECIESX25519AEADRatchetSession> (this, true);
-					session->SetRemoteStaticKey (destination->GetEncryptionType (), staticKey);
+					session->SetRemoteStaticKey (cryptoType, staticKey);
 				}
 				if (session && destination->IsDestination ())
 					session->SetDestination (destination->GetIdentHash ()); // NS or NSR
 				return session;
 			}
 			else
-				LogPrint (eLogError, "Garlic: Non-supported encryption type ", destination->GetEncryptionType ());
+				LogPrint (eLogError, "Garlic: Non-supported encryption type ", (int)cryptoType);
 		}
 		else
 		{
@@ -1429,7 +1445,7 @@ namespace garlic
 		{
 			// Same rule as the ElGamal map: evaluate and terminate outside the
 			// map lock, then erase only the entry that is still the same object.
-			std::vector<std::pair<i2p::data::Tag<32>, ECIESX25519AEADRatchetSessionPtr>> sessions;
+			std::vector<std::pair<RatchetSessionKey, ECIESX25519AEADRatchetSessionPtr>> sessions;
 			{
 				std::unique_lock<std::mutex> l (m_SessionsMutex);
 				sessions.reserve (m_ECIESx25519Sessions.size ());
@@ -1833,21 +1849,29 @@ namespace garlic
 		return tag;
 	}
 
-	void GarlicDestination::AddECIESx25519Session (const uint8_t * staticKey, ECIESX25519AEADRatchetSessionPtr session)
+	void GarlicDestination::AddECIESx25519Session (
+		const RatchetSessionKey & key, ECIESX25519AEADRatchetSessionPtr session)
 	{
-		if (!staticKey || !session) return;
-		i2p::data::Tag<32> staticKeyTag (staticKey);
+		if (!session || key.IsZero ()) return;
+		// Validate before taking m_SessionsMutex: the session acquires its
+		// state lock before this map lock during self-registration and
+		// cleanup, so the reverse order would deadlock.
+		if (!session->MatchesRemoteStaticKey (key))
+		{
+			LogPrint (eLogError, "Garlic: ECIESx25519 session key does not match encryption type ", (int)key.keyType);
+			return;
+		}
 		std::unique_lock<std::mutex> l (m_SessionsMutex);
-		auto it = m_ECIESx25519Sessions.find (staticKeyTag);
+		auto it = m_ECIESx25519Sessions.find (key);
 		if (it != m_ECIESx25519Sessions.end ())
 		{
+			if (it->second == session) return;
 			if (it->second->IsExhausted ())
 			{
 				// The old session cannot send any more but may still receive
 				// delayed ES messages on its registered tags. Drop the map entry
 				// without terminating it; the tag map keeps it reachable until
 				// those tags expire.
-				if (it->second == session) return;
 				m_ECIESx25519Sessions.erase (it);
 			}
 			else if (it->second->CanBeRestarted (i2p::util::GetSecondsSinceEpoch ()))
@@ -1857,24 +1881,33 @@ namespace garlic
 			}
 			else
 			{
-				LogPrint (eLogInfo, "Garlic: ECIESx25519 session with static key ", staticKeyTag.ToBase64 (),
+				LogPrint (eLogInfo, "Garlic: ECIESx25519 session for encryption type ", (int)key.keyType,
 					" already exists");
 				return;
 			}
 		}
-		m_ECIESx25519Sessions.emplace (staticKeyTag, session);
+		m_ECIESx25519Sessions.emplace (key, session);
 	}
 
-	void GarlicDestination::RemoveECIESx25519Session (const uint8_t * staticKey)
+	void GarlicDestination::RemoveECIESx25519Session (const RatchetSessionKey & key)
 	{
-		if (!staticKey) return;
-		std::unique_lock<std::mutex> l (m_SessionsMutex);
-		auto it = m_ECIESx25519Sessions.find (i2p::data::Tag<32> (staticKey));
-		if (it != m_ECIESx25519Sessions.end ())
+		RemoveECIESx25519Session (key, nullptr);
+	}
+
+	void GarlicDestination::RemoveECIESx25519Session (
+		const RatchetSessionKey & key, const ECIESX25519AEADRatchetSession * session)
+	{
+		ECIESX25519AEADRatchetSessionPtr removed;
 		{
-			it->second->Terminate ();
-			m_ECIESx25519Sessions.erase (it);
+			std::unique_lock<std::mutex> l (m_SessionsMutex);
+			auto it = m_ECIESx25519Sessions.find (key);
+			if (it != m_ECIESx25519Sessions.end () && (!session || it->second.get () == session))
+			{
+				removed = std::move (it->second);
+				m_ECIESx25519Sessions.erase (it);
+			}
 		}
+		if (removed) removed->Terminate ();
 	}
 
 	bool GarlicDestination::AEADChaCha20Poly1305Encrypt (const uint8_t * msg, size_t msgLen, const uint8_t * ad,
