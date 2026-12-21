@@ -39,6 +39,21 @@ namespace i2p::client
 {
 struct SAMDatagramTestAccess
 {
+	static bool Replace (SAMBridge & bridge, std::string_view records)
+	{
+		LocalClientAuth candidate (LocalClientAuth::Service::SAM, records);
+		return bridge.ApplyAccounts (candidate);
+	}
+
+	static auto Register (SAMBridge & bridge, LocalClientAuth::Principal id, SAMSocketType type)
+	{
+		auto socket = std::make_shared<SAMSocket> (bridge);
+		socket->m_Principal.store (id);
+		socket->SetSocketType (type);
+		bridge.AddSocket (socket);
+		return socket;
+	}
+
 	static void Post (SAMSocket & socket)
 	{
 		const uint8_t payload = 1;
@@ -136,6 +151,14 @@ void TestListenerTLS ()
 	assert (invalid);
 
 	auto samTLS = identity (Service::SAM);
+	{
+		const std::string token (64, 'b');
+		auto policy = std::make_shared<LocalClientAuth> (Service::SAM, Verifier ("sam:one:", token));
+		SAMBridge secured ("127.0.0.1", 0, 0, true, policy, samTLS);
+		assert (SAMDatagramTestAccess::Replace (secured, Verifier ("sam:two:", token)));
+		assert (secured.RequiresTLS () && secured.RequiresAuthentication () && !policy->Verify ("one", token));
+		assert (policy->Verify ("two", token) > 1);
+	}
 	assert (rejected ([&] { SAMBridge bridge ("0.0.0.0", 0, 0, true, nullptr, samTLS); }));
 	assert (rejected ([&] { I2CPServer server ("127.0.0.1", 0, true, nullptr, true, samTLS); }));
 	SAMBridge bridge ("127.0.0.1", 0, 0, true, nullptr, samTLS);
@@ -258,6 +281,46 @@ void TestListenerTLS ()
 	assert (closed);
 }
 
+void TestSAMRotation ()
+{
+	using Access = SAMDatagramTestAccess;
+	using Type = SAMSocketType;
+	const std::string oldToken (64, 'a'), otherToken (64, 'b'), freshToken (64, 'c');
+	const auto first = Verifier ("sam:one:", oldToken);
+	const auto second = Verifier ("sam:two:", otherToken);
+	auto policy = std::make_shared<LocalClientAuth> (LocalClientAuth::Service::SAM, first + second);
+	SAMBridge bridge ("127.0.0.1", 0, 0, true, policy);
+	assert (!bridge.RequestAccountReload ());
+	auto session = std::make_shared<TestSession> (bridge);
+	session->principal = policy->Verify ("one", oldToken);
+	assert (bridge.AddSession (session));
+	auto accept = Access::Register (bridge, session->principal, Type::eSAMSocketTypeAcceptor);
+	auto stream = Access::Register (bridge, session->principal, Type::eSAMSocketTypeStream);
+	auto other = Access::Register (bridge, policy->Verify ("two", otherToken), Type::eSAMSocketTypeStream);
+	assert (Access::Replace (bridge, second + first));
+	assert (bridge.AccountRevision () == 1 && bridge.AccountCount () == 2);
+	assert (policy->Verify ("one", oldToken) == session->principal && policy->Verify ("two", otherToken) == 2);
+	bool refused = false;
+	try { Access::Replace (bridge, second + second); }
+	catch (const std::runtime_error &) { refused = true; }
+	assert (refused && bridge.AccountRevision () == 1);
+	assert (bridge.FindSession ("test", session->principal) == session);
+	assert (Access::Replace (bridge, second + Verifier ("sam:one:", freshToken)));
+	assert (accept->GetSocketType () == Type::eSAMSocketTypeTerminated);
+	assert (stream->GetSocketType () == Type::eSAMSocketTypeTerminated);
+	assert (other->GetSocketType () == Type::eSAMSocketTypeStream);
+	assert (!bridge.FindSession ("test", session->principal) && !bridge.AddSession (session));
+	assert (!policy->Verify ("one", oldToken));
+	const auto fresh = policy->Verify ("one", freshToken);
+	assert (fresh && fresh != session->principal);
+	assert (Access::Replace (bridge, second) && !policy->Active (fresh));
+	assert (Access::Replace (bridge, first + second));
+	assert (policy->Verify ("one", oldToken) != session->principal);
+	assert (policy->Verify ("two", otherToken) == 2);
+	bridge.Stop ();
+	assert (!bridge.RequestAccountReload ());
+}
+
 void TestSAMAuth ()
 {
 	const std::string token (64, 'b');
@@ -378,6 +441,7 @@ int main ()
 	auto cryptoCleanup = i2p::modern::ScopeExit ([] { i2p::crypto::TerminateCrypto (); });
 	TestListenerTLS ();
 	TestSAMAuth ();
+	TestSAMRotation ();
 	TestDatagramAdmission ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer

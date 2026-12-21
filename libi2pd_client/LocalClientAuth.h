@@ -15,6 +15,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <limits>
 #include <mutex>
 #include <stdexcept>
 #include <string>
@@ -25,13 +26,13 @@
 
 namespace i2p::client
 {
-	/// One immutable table per listener. Numeric principals are local
-	/// to that instance. Zero means no authenticated identity.
+	/// Numeric principals belong to one listener. Zero means no
+	/// authenticated identity. SAM may replace the whole table.
 	class LocalClientAuth final
 	{
 	public:
 		enum class Service { SAM, I2CP };
-		using Principal = uint16_t;
+		using Principal = uint64_t;
 		static constexpr size_t MaxUsers = 64;
 		static constexpr size_t MaxBytes = 8192;
 		static constexpr unsigned MaxFailures = 16;
@@ -46,6 +47,7 @@ namespace i2p::client
 			: m_Service (service)
 		{
 			if (records.empty () || records.size () > MaxBytes) Invalid ();
+			m_Users.reserve (MaxUsers);
 			while (!records.empty ())
 			{
 				auto end = records.find ('\n');
@@ -62,6 +64,7 @@ namespace i2p::client
 				for (const auto & user : m_Users)
 					if (user.name == name) Invalid ();
 				auto & user = m_Users.emplace_back ();
+				user.id = ++m_Last;
 				user.name.assign (name);
 				for (size_t i = 0; i < user.hash.size (); ++i)
 					user.hash[i] = static_cast<uint8_t> (16 * Hex (digest[2 * i]) + Hex (digest[2 * i + 1]));
@@ -102,7 +105,7 @@ namespace i2p::client
 					{
 						const auto & user = m_Users[i];
 						const bool match = CRYPTO_memcmp (user.hash.data (), hash.data (), hash.size ()) == 0;
-						if (match && user.name == name) result = static_cast<Principal> (i + 1);
+						if (match && user.name == name) result = user.id;
 					}
 				}
 				OPENSSL_cleanse (hash.data (), hash.size ());
@@ -117,8 +120,41 @@ namespace i2p::client
 
 		uint64_t Failures () const { return m_Failures.load (); }
 		Service GetService () const { return m_Service; }
+		size_t Count () const { std::lock_guard lock (m_Mutex); return m_Users.size (); }
+		bool Active (Principal id) const
+		{
+			std::lock_guard lock (m_Mutex);
+			for (const auto & user : m_Users)
+				if (user.id == id) return true;
+			return false;
+		}
 
 	private:
+		friend class SAMBridge;
+		// The bridge alone owns the candidate. A reintroduced
+		// verifier never revives a retired principal. Quotas
+		// and authentication failure counters survive the swap.
+		bool ReplaceSAM (LocalClientAuth & candidate)
+		{
+			std::lock_guard lock (m_Mutex);
+			if (m_Service != Service::SAM || candidate.m_Service != Service::SAM || this == &candidate
+				|| candidate.m_Users.empty ()) return false;
+			auto last = m_Last;
+			for (auto & user : candidate.m_Users)
+			{
+				user.id = 0;
+				for (const auto & old : m_Users)
+					if (old.name == user.name && !CRYPTO_memcmp (old.hash.data (), user.hash.data (), user.hash.size ()))
+						user.id = old.id;
+				if (user.id) continue;
+				if (last == (std::numeric_limits<Principal>::max) ()) return false;
+				user.id = ++last;
+			}
+			m_Last = last;
+			m_Users.swap (candidate.m_Users);
+			return true;
+		}
+
 		[[noreturn]] static void Invalid () { throw std::runtime_error ("Invalid local authentication policy"); }
 		std::string_view Domain () const { return m_Service == Service::SAM ? "sam:" : "i2cp:"; }
 		static bool ValidName (std::string_view value)
@@ -134,12 +170,15 @@ namespace i2p::client
 		static int Hex (char c) { return c <= '9' ? c - '0' : c - 'a' + 10; }
 		struct User
 		{
+			Principal id = 0;
 			std::string name;
 			std::array<unsigned char, 32> hash {};
+			~User () { OPENSSL_cleanse (hash.data (), hash.size ()); }
 		};
+		Principal m_Last = 0;
 		const Service m_Service;
 		std::vector<User> m_Users;
-		std::mutex m_Mutex;
+		mutable std::mutex m_Mutex;
 		std::chrono::steady_clock::time_point m_Reset {};
 		unsigned m_Attempts = 0;
 		std::atomic<uint64_t> m_Failures { 0 };

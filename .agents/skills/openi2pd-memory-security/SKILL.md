@@ -107,6 +107,15 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- SAM account reload is a local, single-flight operation. Keep
+  the owner gate until the SAM thread detaches revoked sessions
+  and sockets, including pending STREAM ACCEPTs. Queue success
+  is distinct from the revision advance. Never recycle a numeric
+  principal when a name or verifier returns after removal. Keep
+  the shared failure budget across swaps. The Perl rotator stages
+  a fresh token before replacing the locked private policy under
+  trusted ancestors. Archive that output before another change.
+
 - Select the SOCKS exit transport before resolver dispatch. The
   I2P path owns one accept-to-handoff deadline, including method
   selection, CONNECT and the local reply. A late read owns its

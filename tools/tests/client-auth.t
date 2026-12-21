@@ -69,5 +69,16 @@ chdir $pair or die "Cannot enter fresh directory\n";
 is(invoke('sam', 'one', 'two'), 0, 'independent credentials per account');
 ok(read_record('sam-clients/one.token') ne read_record('sam-clients/two.token'),
     'distinct random sources per request');
+chdir 'sam-clients' or die "Cannot enter private policy directory\n";
+my $old = read_record('one.token');
+is(invoke('rotate', 'one'), 0, 'local replacement');
+my $new = read_record('sam-rotation/one.token');
+ok($old ne $new, 'fresh token');
+ok(invoke('rotate', 'two') != 0, 'refuse staging reuse');
+rename 'sam-rotation', 'issued' or die "Cannot archive staging directory\n";
+is(invoke('revoke', 'two'), 0, 'remove one user');
+ok(read_record('sam.auth') eq 'sam:one:' . sha256_hex("sam:one:$new"), 'retain rotated account');
+ok(invoke('revoke', 'one') != 0, 'refuse empty policy');
+ok(invoke('revoke', 'absent') != 0, 'unknown user');
 chdir $previous or die "Cannot restore directory\n";
 done_testing();

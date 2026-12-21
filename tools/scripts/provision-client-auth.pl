@@ -10,7 +10,7 @@ use 5.016;
 use strict;
 use warnings;
 use Digest::SHA qw(sha256_hex);
-use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_RDONLY O_NONBLOCK LOCK_EX LOCK_NB);
 
 sub write_private {
     my ($path, $contents) = @_;
@@ -23,7 +23,7 @@ sub write_private {
 
 sub check_inputs {
     my ($service, @names) = @_;
-    die "Usage: provision-client-auth.pl sam|i2cp|http USER [USER ...]\n"
+    die "Usage: provision-client-auth.pl sam|i2cp|http USER [USER ...] or rotate|revoke USER\n"
         if !defined $service || $service !~ /\A(?:sam|i2cp|http)\z/xms || !@names || @names > 64;
     my %seen;
     for my $name (@names) {
@@ -45,8 +45,54 @@ sub random_token {
     return unpack 'H*', $bytes;
 }
 
+# Run inside a trusted, private data directory. Publish a fresh
+# token before swapping sam.auth. A failed operation may leave
+# a private staging directory for explicit operator cleanup.
+sub change_sam {
+    my ($action, @names) = @_;
+    check_inputs('sam', @names);
+    die "Expected one account\n" if @names != 1;
+    my $name = $names[0];
+    umask 0077;
+    sysopen my $in, 'sam.auth', O_RDONLY | O_NONBLOCK | Fcntl::O_NOFOLLOW()
+        or die "Cannot open SAM policy\n";
+    flock $in, LOCK_EX | LOCK_NB or die "SAM policy busy\n";
+    my @info = stat $in;
+    die "Unsafe SAM policy\n" if !@info || !-f $in || $info[3] != 1
+        || $info[4] != $> || ($info[2] & oct q{077}) || !$info[7] || $info[7] > 8192;
+    my $used = read $in, my $records, 8193;
+    die "Incomplete SAM policy\n" if !defined $used || $used != $info[7];
+    my %users;
+    my $next = q{};
+    while (length $records) {
+        my ($line, $user) = $records =~ /\A(sam:([a-zA-Z0-9_-]{1,32}):[a-f0-9]{64}\n)/xms;
+        die "Invalid SAM policy\n" if !defined $line || $users{$user}++ || keys %users > 64;
+        substr $records, 0, length $line, q{};
+        $next .= $line if $user ne $name;
+    }
+    die "Unknown SAM account\n" if !$users{$name};
+    die "Cannot revoke final account\n" if $action eq 'revoke' && !length $next;
+    my $stage = 'sam-rotation';
+    mkdir $stage, 0700 or die "Use a fresh rotation directory\n";
+    if ($action eq 'rotate') {
+        my $token = random_token();
+        my $prefix = "sam:$name:";
+        write_private("$stage/$name.token", "$token\n");
+        $next .= $prefix . sha256_hex($prefix . $token) . "\n";
+    }
+    write_private("$stage/policy.new", $next);
+    my @current = lstat 'sam.auth';
+    die "SAM policy changed\n" if !@current || $current[0] != $info[0]
+        || $current[1] != $info[1] || $current[3] != 1;
+    rename "$stage/policy.new", 'sam.auth' or die "Cannot replace SAM policy\n";
+    close $in or die "SAM policy close failed\n";
+    return;
+}
+
 sub provision {
     my ($service, @names) = @_;
+    return change_sam($service, @names)
+        if defined $service && ($service eq 'rotate' || $service eq 'revoke');
     check_inputs($service, @names);
     umask 0077;
     my $directory = "$service-clients";

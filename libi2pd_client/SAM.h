@@ -791,6 +791,7 @@ namespace client
 
 	private:
 		friend struct SAMDatagramTestAccess;
+		friend class SAMBridge;
 		void SetID (std::string_view id);
 
 	private:
@@ -1267,6 +1268,12 @@ namespace client
 		bool RequiresTLS () const { return static_cast<bool> (m_TLS); }
 		bool IsCertificateCurrent () const { return m_TLS && m_TLS->ValidNow (); }
 		uint64_t GetAuthenticationFailures () const { return m_Auth ? m_Auth->Failures () : 0; }
+		size_t AccountCount () const { return m_Auth ? m_Auth->Count () : 0; }
+		uint64_t AccountRevision () const { return m_Revision.load (); }
+		/// The caller retains bridge lifetime through this call.
+		/// True means a valid file was queued. Only a revision
+		/// advance confirms revocation on the SAM executor.
+		bool RequestAccountReload () const;
 		auto GetEndpoint () const { return m_Acceptor.local_endpoint (); }
 		~SAMBridge ();
 
@@ -1337,6 +1344,16 @@ namespace client
 
 	private:
 		friend class SAMSocket;
+		friend struct SAMDatagramTestAccess;
+		struct ReloadGate
+		{
+			std::mutex mutex;
+			SAMBridge * owner = nullptr;
+			bool pending = false;
+		};
+		bool ApplyAccounts (LocalClientAuth & candidate);
+		std::atomic<uint64_t> m_Revision { 0 };
+		const std::shared_ptr<ReloadGate> m_Reload = std::make_shared<ReloadGate> ();
 		const std::shared_ptr<LocalClientAuth> m_Auth;
 		const std::shared_ptr<LocalClientTLS> m_TLS;
 		const uint16_t m_PingInterval;

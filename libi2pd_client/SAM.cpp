@@ -3120,6 +3120,64 @@ namespace client
 		Accept ();
 		if (!m_Auth && !m_TLS) ReceiveDatagram ();
 		StartIOService ();
+		std::lock_guard lock (m_Reload->mutex);
+		if (!m_Stopping.load ()) m_Reload->owner = this;
+	}
+
+	bool SAMBridge::RequestAccountReload () const
+	{
+		std::unique_lock lock (m_Reload->mutex, std::try_to_lock);
+		if (!lock || !m_Auth || !m_Reload->owner || m_Reload->pending || m_Stopping.load ()) return false;
+		try
+		{
+			auto candidate = LocalClientAuth::Load (LocalClientAuth::Service::SAM);
+			boost::asio::post (m_Reload->owner->GetService (),
+				[gate = m_Reload, candidate = std::move (candidate)] {
+					// Stop retires this borrowed owner under the same
+					// gate. No callback invokes bridge lifecycle code.
+					std::lock_guard admission (gate->mutex);
+					gate->pending = false;
+					if (!gate->owner || gate->owner->m_Stopping.load ()) return;
+					if (!gate->owner->ApplyAccounts (*candidate))
+						LogPrint (eLogWarning, "SAM: Account replacement refused");
+				});
+			m_Reload->pending = true;
+			return true;
+		}
+		catch (...) { return false; }
+	}
+
+	bool SAMBridge::ApplyAccounts (LocalClientAuth & candidate)
+	{
+		if (!m_Auth || m_Stopping.load () || m_Revision.load () == UINT64_MAX) return false;
+		decltype (m_OpenSockets) sockets;
+		decltype (m_Sessions) sessions;
+		{
+			std::scoped_lock lock (m_SessionsMutex, m_OpenSocketsMutex);
+			if (!m_Auth->ReplaceSAM (candidate)) return false;
+			// Detach before invoking any callback. This prevents
+			// teardown from rearming another revoked acceptor.
+			for (auto it = m_OpenSockets.begin (); it != m_OpenSockets.end ();)
+			{
+				const auto principal = (*it)->m_Principal.load ();
+				if (principal && !m_Auth->Active (principal))
+					sockets.splice (sockets.end (), m_OpenSockets, it++);
+				else ++it;
+			}
+			for (auto it = m_Sessions.begin (); it != m_Sessions.end ();)
+			{
+				if (!m_Auth->Active (it->second->principal)) sessions.insert (m_Sessions.extract (it++));
+				else ++it;
+			}
+		}
+		for (const auto & socket : sockets) socket->Terminate (nullptr);
+		for (const auto & [id, session] : sessions)
+		{
+			session->StopLocalDestination ();
+			session->Close ();
+		}
+		++m_Revision;
+		return true;
 	}
 
 	void SAMBridge::CloseSessions ()
@@ -3152,6 +3210,10 @@ namespace client
 	void SAMBridge::Stop ()
 	{
 		m_Stopping.store (true);
+		{
+			std::lock_guard lock (m_Reload->mutex);
+			m_Reload->owner = nullptr;
+		}
 
 		// Sockets and sessions are owned by the SAM service. Close them
 		// there, then join from this thread. A bridge that never started has
@@ -3268,6 +3330,7 @@ namespace client
 		if (m_Auth)
 		{
 			std::lock_guard lock (m_SessionsMutex);
+			if (!m_Auth->Active (principal)) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			if (m_Sessions.contains (id)) return i2p::unexpected (SAMSessionCreateError::DuplicateId);
 		}
 		std::shared_ptr<ClientDestination> localDestination = nullptr;
@@ -3319,6 +3382,7 @@ namespace client
 			session->principal = principal;
 			session->Delivery = defaults;
 			std::unique_lock<std::mutex> l (m_SessionsMutex);
+			if (m_Auth && !m_Auth->Active (principal)) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			auto ret = m_Sessions.emplace (id, session);
 			if (!ret.second) return i2p::unexpected (SAMSessionCreateError::DuplicateId);
 			// Transfer one destination reference only after winning insertion.
@@ -3333,6 +3397,7 @@ namespace client
 	{
 		if (!session || RequiresAuthentication () != (session->principal != 0)) return false;
 		std::unique_lock<std::mutex> l (m_SessionsMutex);
+		if (m_Auth && !m_Auth->Active (session->principal)) return false;
 		auto ret = m_Sessions.emplace (session->Name, session);
 		return ret.second;
 	}
