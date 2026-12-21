@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <string>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -101,6 +102,44 @@ void Observe (Fixture & fixture)
 	// before the fixture is released.
 	fixture.session->SetSendObserverForTesting (
 		[&fixture] (const i2p::I2NPMessage & msg) { fixture.sent.push_back (Decode (msg)); });
+}
+
+void TestExactOptions ()
+{
+	using namespace i2p::datagram;
+	auto fixture = MakeFixture ();
+	Observe (fixture);
+	for (auto version : { eDatagramV2, eDatagramV3 })
+	{
+		const bool signedFrame = version == eDatagramV2;
+		const size_t header = (signedFrame ? fixture.keys.GetPublic ()->GetFullLen () : 32) + 2;
+		const auto capacity = signedFrame ? DATAGRAM2_OPTIONS_CAPACITY : DATAGRAM3_OPTIONS_CAPACITY;
+		i2p::util::Mapping options;
+		auto send = [&]
+		{
+			fixture.destination->SendDatagram (fixture.session, nullptr, 0, 1, 2, &options, version);
+		};
+		fixture.sent.clear ();
+		send ();
+		assert (fixture.sent.size () == 1 && fixture.sent.back ().valid);
+		assert (fixture.sent.back ().content.at (header - 1) == (signedFrame ? 2 : 3));
+		if (signedFrame) assert (options.Insert ("a", std::string (251, 'A')));
+		assert (options.Insert ("b", std::string (249, 'B')));
+		assert (options.EncodedSize () == capacity);
+		send ();
+		assert (fixture.sent.size () == 2 && fixture.sent.back ().valid);
+		const auto & content = fixture.sent.back ().content;
+		assert (content.at (header - 1) == (signedFrame ? 0x12 : 0x13));
+		auto offset = header;
+		i2p::util::Mapping decoded;
+		assert (ParseDatagramOptions (decoded, content.data (), content.size (), offset));
+		assert (offset == header + capacity && decoded.GetOptions () == options.GetOptions ());
+		auto rejected = GetDatagramOptionRejections ();
+		assert (options.Insert ("c", "extra"));
+		send ();
+		assert (fixture.sent.size () == 2 && GetDatagramOptionRejections () == rejected + 1);
+	}
+	fixture.session->SetSendObserverForTesting ({});
 }
 
 void TestPerSendVersion ()
@@ -262,6 +301,7 @@ void TestVersionHelpers ()
 
 int main ()
 {
+	TestExactOptions ();
 	TestPerSendVersion ();
 	TestEmptyAndMissingPayload ();
 	TestSessionVersionSwitch ();

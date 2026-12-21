@@ -316,6 +316,14 @@ namespace util
 		size_t FromBuffer (size_t size, const uint8_t * buf, size_t len); //without 2 bytes size
 		size_t ToBuffer (uint8_t * buf, size_t len) const;
 
+		/// Full wire length, including the two-byte prefix.
+		/// An unrepresentable field or body returns nullopt.
+		[[nodiscard]] std::optional<size_t> EncodedSize () const;
+		/// Encode every option or leave the output untouched.
+		/// The output must not alias this mapping's strings.
+		/// Keep the mapping immutable throughout the call.
+		[[nodiscard]] std::optional<size_t> ToBufferExact (std::span<uint8_t> output) const;
+
 		std::string_view operator[] (std::string_view param) const;
 		bool Insert (std::string_view param, std::string_view value);
 		bool Contains (std::string_view param) const;

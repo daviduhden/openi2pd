@@ -245,6 +245,30 @@ namespace util
 		return { (const char *)(buf + 1), l };
 	}
 
+	std::optional<size_t> Mapping::EncodedSize () const
+	{
+		size_t body = 0;
+		for (const auto & [name, value] : m_Options)
+		{
+			if (name.size () > 255 || value.size () > 255) return std::nullopt;
+			const auto bytes = name.size () + value.size () + 4;
+			if (bytes > 65535 - body) return std::nullopt;
+			body += bytes;
+		}
+		return body + 2;
+	}
+
+	std::optional<size_t> Mapping::ToBufferExact (std::span<uint8_t> output) const
+	{
+		const auto size = EncodedSize ();
+		if (!size || *size > output.size ()) return std::nullopt;
+		htobe16buf (output.data (), static_cast<uint16_t> (*size - 2));
+		size_t offset = 2;
+		for (const auto & [name, value] : m_Options)
+			offset += WriteOption (name, value, output.data () + offset, *size - offset);
+		return offset;
+	}
+
 	size_t Mapping::ToBuffer (uint8_t * buf, size_t len) const
 	{
 		size_t offset = 2;

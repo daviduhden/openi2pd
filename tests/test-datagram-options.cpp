@@ -10,7 +10,10 @@
  *
  */
 
+#include <array>
 #include <cassert>
+#include <string>
+#include <vector>
 #include <cstdint>
 #include <cstring>
 
@@ -22,6 +25,34 @@ int main ()
 	using namespace i2p::datagram;
 
 	i2p::util::Mapping options;
+	std::array<uint8_t, 8> output {};
+	assert (options.ToBufferExact (output) == 2);
+	assert (!output[0] && !output[1]);
+	i2p::util::Mapping pair { { "a", "b" } };
+	const std::array<uint8_t, 8> expected { 0, 6, 1, 'a', '=', 1, 'b', ';' };
+	assert (pair.ToBufferExact (output) == expected.size ());
+	assert (output == expected);
+	output.fill (0xcc);
+	const auto original = output;
+	assert (!pair.ToBufferExact (std::span (output).first (7)));
+	assert (!options.ToBufferExact (std::span (output).first (1)));
+	assert (output == original);
+	std::vector<uint8_t> large (65538, 0xcc);
+	for (bool key : { true, false })
+	{
+		const std::string longString (256, 'x');
+		i2p::util::Mapping over;
+		assert (over.Insert (key ? longString : "a", key ? "b" : longString));
+		assert (!over.ToBufferExact (large));
+		assert (large.front () == 0xcc);
+	}
+	i2p::util::Mapping full;
+	for (int i = 100; i < 355; ++i)
+		assert (full.Insert (std::to_string (i), std::string (250, 'v')));
+	assert (full.ToBufferExact (large) == 65537);
+	assert (large[0] == 255 && large[1] == 255 && large.back () == 0xcc);
+	assert (full.Insert ("z", ""));
+	assert (!full.EncodedSize ());
 
 	// Zero-length Mapping: two length bytes, no properties.
 	const uint8_t empty[] = { 0x00, 0x00, 0xff };

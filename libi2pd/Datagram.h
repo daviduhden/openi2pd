@@ -342,6 +342,11 @@ namespace datagram
 	// dropped here); it is tracked for the coordinator instead of being
 	// changed with the protocol-version work.
 	const size_t MAX_DATAGRAM_SIZE = 32768;
+	inline constexpr size_t DATAGRAM2_OPTIONS_CAPACITY = 512;
+	inline constexpr size_t DATAGRAM3_OPTIONS_CAPACITY = 256;
+
+	/// Process-wide count of rejected outbound option sets.
+	[[nodiscard]] uint64_t GetDatagramOptionRejections ();
 
 	// Parse the optional Datagram2/3 options block (16-bit length followed
 	// by a Mapping). A zero-length Mapping is valid. Exposed for

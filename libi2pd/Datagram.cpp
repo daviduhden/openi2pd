@@ -62,7 +62,10 @@ namespace datagram
 		// An unsupported framing request is a caller error; keep it
 		// observable without letting a misbehaving subsession flood the log.
 		i2p::I2NPDropCounter g_UnsupportedFraming;
+		i2p::I2NPDropCounter g_InvalidOptions;
 	}
+
+	uint64_t GetDatagramOptionRejections () { return g_InvalidOptions.GetCount (); }
 
 	// Datagram2/3 options are a Mapping prefixed by its 16-bit length. A
 	// zero-length Mapping is valid (Java reads the length, then only
@@ -159,6 +162,21 @@ namespace datagram
 						g_UnsupportedFraming.GetCount (), " such sends dropped)");
 				return;
 			}
+			// Datagram2/3 omit empty options. A nonempty map must
+			// fit in full before signing or building a message.
+			std::vector<uint8_t> optionsBuf;
+			if (framing != eDatagramV1 && options && !options->IsEmpty ())
+			{
+				optionsBuf.resize (framing == eDatagramV2 ? DATAGRAM2_OPTIONS_CAPACITY : DATAGRAM3_OPTIONS_CAPACITY);
+				const auto bytes = options->ToBufferExact (optionsBuf);
+				if (!bytes)
+				{
+					if (g_InvalidOptions.Record ())
+						LogPrint (eLogWarning, "Datagram: rejected options (", g_InvalidOptions.GetCount (), " drops)");
+					return;
+				}
+				optionsBuf.resize (*bytes);
+			}
 			std::vector<uint8_t> from;
 			{
 				std::lock_guard<std::mutex> l (m_FromMutex);
@@ -170,13 +188,11 @@ namespace datagram
 			case eDatagramV3:
 			{
 				uint8_t flags[] = { 0x00, 0x03 }; // datagram3, no options
-				if (options)
+				if (!optionsBuf.empty ())
 				{
-					uint8_t optionsBuf[256]; // TODO: evaluate actual size
-					size_t optionsLen = options->ToBuffer (optionsBuf, 256);
-					if (optionsLen) flags[1] |= DATAGRAM3_FLAG_OPTIONS;
+					flags[1] |= DATAGRAM3_FLAG_OPTIONS;
 					msg = CreateDataMessage ({ { m_Owner->GetIdentity ()->GetIdentHash (), 32 }, { flags, 2 },
-												 { optionsBuf, optionsLen }, { payload, len } },
+												 { optionsBuf.data (), optionsBuf.size () }, { payload, len } },
 						fromPort, toPort, i2p::client::PROTOCOL_TYPE_DATAGRAM3, false); // datagram3
 				}
 				else
@@ -229,19 +245,7 @@ namespace datagram
 				bool isOfflineSignature = keys.IsOfflineSignature ();
 				uint8_t flags[2]
 					= { 0x00, (uint8_t)(0x02 | (isOfflineSignature ? DATAGRAM2_FLAG_OFFLINE_SIGNATURE : 0)) };
-				std::vector<uint8_t> optionsBuf;
-				if (options)
-				{
-					optionsBuf.resize (512);
-					auto optionsLen = options->ToBuffer (optionsBuf.data (), optionsBuf.size ());
-					if (optionsLen > 2)
-					{
-						optionsBuf.resize (optionsLen);
-						flags[1] |= DATAGRAM2_FLAG_OPTIONS;
-					}
-					else
-						optionsBuf.clear ();
-				}
+				if (!optionsBuf.empty ()) flags[1] |= DATAGRAM2_FLAG_OPTIONS;
 				std::vector<uint8_t> offlineSignature;
 				if (isOfflineSignature)
 				{

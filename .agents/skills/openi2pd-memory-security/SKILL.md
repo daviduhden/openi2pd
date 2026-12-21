@@ -604,6 +604,12 @@ so asynchronous lookups complete even when registration is refused.
   deadlines, and no blocking `available()`/`read()` on the service thread. An
   idle established control connection is not closed (Java disables the socket
   timeout after HELLO).
+- Datagram2/3 must omit empty options. For nonempty maps, preflight
+  every 8-bit field and the complete 16-bit body before the first
+  write. Keep the 512/256-byte sender budgets inclusive of the prefix.
+  Use Mapping::ToBufferExact, never the prefix-only legacy encoder.
+  Check the observer sees both complete boundary frames and no extra
+  submission after rejection in `test-datagram-version-dispatch`.
 - Datagram receivers are keyed by `(protocol, port)`; a port-specific
   registration is never promoted to the destination wildcard, because that
   would deliver an unaddressed port to another subsession. Options are per call
