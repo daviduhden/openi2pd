@@ -355,3 +355,7 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 - [File headers](../../../docs/file-headers.md)
 - [Attribution audit](../../../docs/attribution-audit.md)
 - [Global policy](../../../AGENTS.md)
+
+When an audit reuses a proposal ID, compare the approved delta and
+acceptance criteria against the new source baseline. Preserve the earlier
+scope and results in their original register.

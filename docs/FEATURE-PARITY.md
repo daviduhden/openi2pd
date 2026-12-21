@@ -888,56 +888,56 @@ for subsequent changes. References include related earlier proposals.
 
 | ID | Scope | Priority | Initial | Related IDs | At approval |
 |---|---|---|---|---|---|
-| PROP-003 | Bound established NTCP2 sessions | P2 | Partial | — | Pending |
-| PROP-005 | Adapt SSU2 path MTU | P2 | Unverified | — | Pending |
-| PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Pending |
-| PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Pending |
-| PROP-008 | Coordinate builds across destinations | P2 | Partial | — | Pending |
-| PROP-009 | Revalidate RouterInfo at selection | P2 | Different | — | Pending |
-| PROP-010 | Adapt RouterInfo admission to load | P2 | Different | 009 | Pending |
-| PROP-012 | Offer voluntary automatic floodfill participation | P2 | Partial | — | Pending |
-| PROP-108 | Handle Streaming overload with bounded responses | P2 | Partial | — | Pending |
-| PROP-109 | Import time-based tunnel filters | P1 | Partial | — | Pending |
-| PROP-302 | Exchange hybrid transcripts in both directions | P0 | Partial | — | Pending |
-| PROP-304 | Explain effective cryptographic capabilities | P2 | Partial | — | Pending |
-| PROP-401 | Catalog statistics by interval | P1 | Partial | — | Pending |
-| PROP-402 | Expose bounded I2PControl GetRate | P2 | Partial | 401 | Pending |
-| PROP-403 | Record operational events | P2 | Partial | — | Pending |
-| PROP-404 | Report queue health and executor progress | P1 | Partial | — | Pending |
-| PROP-405 | Validate and persist typed configuration | P1 | Partial | — | Pending |
-| PROP-406 | Diagnose reachability by address family | P2 | Partial | — | Pending |
-| PROP-407 | Manage exploratory and client tunnel pools | P2 | Partial | 008, 405 | Pending |
-| PROP-408 | Page local netDb queries | P2 | Partial | — | Pending |
-| PROP-409 | Explain peer profile decisions | P2 | Partial | — | Pending |
-| PROP-410 | Summarize peer concentration | P3 | Partial | — | Pending |
-| PROP-411 | Manage encrypted destination credentials | P1 | Partial | 504 | Pending |
-| PROP-412 | Manage router family membership | P3 | Partial | 301, 405 | Pending |
-| PROP-413 | Inventory local trust anchors | P2 | Partial | — | Pending |
-| PROP-414 | Import signed reseed bundles from local media | P2 | Partial | 013, 701, 703 | Pending |
-| PROP-415 | Export filtered bootstrap sets | P3 | Partial | — | Pending |
-| PROP-416 | Temporarily adjust component log levels | P2 | Partial | — | Pending |
-| PROP-417 | Maintain logging at the file limit | P2 | Partial | — | Pending |
-| PROP-418 | Guide initial connectivity setup | P2 | Partial | 006, 405, 406 | Pending |
-| PROP-419 | Customize accessible dashboards | P3 | Unverified | — | Pending |
-| PROP-420 | Search address book entries by source | P2 | Partial | — | Pending |
-| PROP-421 | Coordinate restart with the supervisor | P2 | Partial | — | Pending |
-| PROP-501 | Monitor router progress | P1 | Partial | 404 | Pending |
-| PROP-502 | Respond to memory pressure | P1 | Partial | — | Pending |
-| PROP-503 | Delegate transport I/O | P1 | Partial | — | Pending |
-| PROP-504 | Complete delegated core persistence | P1 | Partial | — | Pending |
-| PROP-505 | Provision torrent storage on OpenBSD | P1 | Unverified | — | Pending |
-| PROP-506 | Connect the Windows log worker | P1 | Partial | — | Pending |
-| PROP-507 | Isolate storage on Windows | P1 | Partial | 504, 506 | Pending |
-| PROP-508 | Separate Android presentation from the router process | P2 | Unverified | — | Pending |
-| PROP-509 | Delegate purpose-bound signing | P1 | Partial | 301, 504 | Pending |
-| PROP-510 | Isolate bootstrap bundle verification | P2 | Partial | 013, 701, 703 | Pending |
-| PROP-602 | Create and edit persistent services | P1 | Partial | 603 | Pending |
-| PROP-603 | Reload changed services with recovery | P1 | Partial | — | Pending |
-| PROP-604 | Retire services without deleting identity | P1 | Unverified | 602 | Pending |
-| PROP-605 | Extend inventory and control across service types | P2 | Partial | — | Pending |
-| PROP-606 | Group tunnel operations | P2 | Partial | 605 | Pending |
-| PROP-607 | Accept TLS on client tunnels | P2 | Partial | — | Pending |
-| PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Pending |
+| PROP-003 | Adapt NTCP2 idle expiry to occupancy | P2 | Partial | — | Pending |
+| PROP-005 | Cross-check SSU2 MTU and migration | P2 | Unverified | — | Pending |
+| PROP-006 | Schedule SSU2 datagrams under bandwidth pressure | P1 | Partial | — | Pending |
+| PROP-007 | Decouple path diversity from reserved address filtering | P1 | Partial | — | Pending |
+| PROP-008 | Adapt concurrent builds to response times | P2 | Partial | — | Pending |
+| PROP-009 | Avoid redundant RouterInfo sweeps | P2 | Different | — | Pending |
+| PROP-010 | Scale RouterInfo expiry with excess occupancy | P2 | Different | 009 | Pending |
+| PROP-012 | Require health checks before floodfill promotion | P2 | Partial | — | Pending |
+| PROP-108 | Provide overload responses | P2 | Partial | — | Pending |
+| PROP-109 | Import filter rules | P1 | Partial | — | Pending |
+| PROP-302 | Verify complete hybrid exchanges | P0 | Partial | — | Pending |
+| PROP-304 | Explain effective capabilities | P2 | Partial | — | Pending |
+| PROP-401 | Measure interval series | P1 | Partial | — | Pending |
+| PROP-402 | Extend GetRate | P2 | Partial | 401 | Pending |
+| PROP-403 | Filter events | P2 | Partial | — | Pending |
+| PROP-404 | Observe queues and execution | P1 | Partial | — | Pending |
+| PROP-405 | Roll back configuration | P1 | Partial | — | Pending |
+| PROP-406 | Explain connectivity | P2 | Partial | — | Pending |
+| PROP-407 | Inspect per-destination pools | P2 | Partial | 008, 405 | Pending |
+| PROP-408 | Filter netDb views | P2 | Partial | — | Pending |
+| PROP-409 | Explain profile decisions | P2 | Partial | — | Pending |
+| PROP-410 | Measure temporary concentration | P3 | Partial | — | Pending |
+| PROP-411 | Manage LeaseSet credentials | P1 | Partial | 504 | Pending |
+| PROP-412 | Persist family membership | P3 | Partial | 301, 405 | Pending |
+| PROP-413 | Report trust expiry | P2 | Partial | — | Pending |
+| PROP-414 | Cancel imports | P2 | Partial | 013, 701, 703 | Pending |
+| PROP-415 | Export filtered bootstrap records | P3 | Partial | — | Pending |
+| PROP-416 | Diagnose individual components | P2 | Partial | — | Pending |
+| PROP-417 | Delegate log rotation | P2 | Partial | — | Pending |
+| PROP-418 | Guide connection setup | P2 | Partial | 006, 405, 406 | Pending |
+| PROP-419 | Adapt dashboard layout | P3 | Unverified | — | Pending |
+| PROP-420 | Search by origin | P2 | Partial | — | Pending |
+| PROP-421 | Confirm restart completion | P2 | Partial | — | Pending |
+| PROP-501 | Supervise independently | P1 | Partial | 404 | Pending |
+| PROP-502 | Monitor pressure and caches | P1 | Partial | — | Pending |
+| PROP-503 | Delegate TCP | P1 | Partial | — | Pending |
+| PROP-504 | Close direct write paths | P1 | Partial | — | Pending |
+| PROP-505 | Reserve OpenBSD workers | P1 | Unverified | — | Pending |
+| PROP-506 | Deliver Windows logs | P1 | Partial | — | Pending |
+| PROP-507 | Delegate Windows storage | P1 | Partial | 504, 506 | Pending |
+| PROP-508 | Reconnect Android clients | P2 | Unverified | — | Pending |
+| PROP-509 | Sign by purpose | P1 | Partial | 301, 504 | Pending |
+| PROP-510 | Verify SU3 in portable workers | P2 | Partial | 013, 701, 703 | Pending |
+| PROP-602 | Expand editable profiles | P1 | Partial | 603 | Pending |
+| PROP-603 | Recover after reload | P1 | Partial | — | Pending |
+| PROP-604 | Recover interrupted retirement | P1 | Unverified | 602 | Pending |
+| PROP-605 | Manage shared UDP | P2 | Partial | — | Pending |
+| PROP-606 | Handle large tunnel batches | P2 | Partial | 605 | Pending |
+| PROP-607 | Rotate listener TLS | P2 | Partial | — | Pending |
+| PROP-701 | Delegate trust reads | P1 | Partial | — | Pending |
 | PROP-801 | LeaseSet publication attempt identity | P0 | Partial | — | Pending |
 | PROP-802 | Fail closed on LeaseSet wrapping failure | P0 | Partial | 801 | Pending |
 | PROP-803 | Full I2NP header checksum | P1 | Partial | — | Pending |
