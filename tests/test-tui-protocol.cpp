@@ -472,6 +472,20 @@ static void TestAdminCommands ()
 	auto addressAdd = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-ADD site.i2p AAAA");
 	assert (addressAdd.has_value () && addressAdd->type == RequestType::AdminAddressAdd);
 	assert (addressAdd->argument == "site.i2p" && addressAdd->argument2 == "AAAA");
+	{
+		const std::string ticket (32, 'f'), firstHash (52, 'a'), secondHash (52, 'b');
+		assert (ParseRequest ("I2PDTUI/1 ADDRESS-PENDING"));
+		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-PENDING extra"));
+		assert (ParseRequest ("I2PDTUI/1 ADDRESS-CHOICES test.i2p"));
+		assert (!ParseRequest ("I2PDTUI/1 ADDRESS-CHOICES"));
+		assert (ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-APPROVE " + ticket));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-APPROVE " + ticket + " extra"));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-REJECT " + ticket + "f"));
+		const auto selectRequest = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-SELECT test.i2p " + firstHash + " " + secondHash);
+		assert (selectRequest && selectRequest->argument2 == "S" + firstHash + secondHash);
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-DROP test.i2p " + firstHash + " " + firstHash));
+		assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-SELECT test.i2p " + firstHash));
+	}
 	auto addressRemove = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-REMOVE site.i2p");
 	assert (addressRemove.has_value () && addressRemove->type == RequestType::AdminAddressRemove);
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-ADD site.i2p").has_value ());

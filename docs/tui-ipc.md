@@ -682,3 +682,17 @@ seconds (15 for queue consumers) is late and 30 seconds is stalled.
 A long observer pause resets the grace interval. A missed queue
 snapshot is unavailable. These local observations measure neither
 connectivity nor service quality. No automatic restart follows.
+
+## Address review and selection
+
+`ADDRESS-PENDING` returns up to 32 signed change summaries as
+`change=id|action|name|previousName|affected|expires` with epoch seconds.
+Use `ADMIN ADDRESS-APPROVE id` or `ADMIN ADDRESS-REJECT id` with the exact
+32 lowercase hex digits. Approval checks expiry and revalidates the
+affected entries under the book lock. Refresh after a conflict.
+
+`ADDRESS-CHOICES name` returns up to eight `choice` fields with the primary
+first. Use `ADMIN ADDRESS-SELECT name primary alternative` to promote an
+alternative or `ADMIN ADDRESS-DROP name primary alternative` to forget one.
+Both operands are 52-character base32 labels without a suffix. The daemon
+checks membership and the current primary before updating the index.

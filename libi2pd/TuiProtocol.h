@@ -197,6 +197,10 @@ namespace tui
 		AdminAddressSubRemove,
 		AddressBook,
 		AddressBookBlocked,
+		AddressPending,
+		AddressChoices,
+		AdminAddressReview,
+		AdminAddressChoice,
 		AddressBookSubscriptions,
 		Blocklist,
 		Ping,
@@ -569,6 +573,16 @@ namespace tui
 			if (trailing) return i2p::unexpected (*trailing);
 			request.type = RequestType::Config;
 		}
+		else if (command == "ADDRESS-PENDING")
+			request.type = RequestType::AddressPending;
+		else if (command == "ADDRESS-CHOICES")
+		{
+			const auto name = detail::NextToken (rest);
+			if (!detail::IsSafeAdminText (name, MAX_ADDRESS_NAME_LENGTH))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address name" });
+			request.type = RequestType::AddressChoices;
+			request.argument = name;
+		}
 		else if (command == "ADDRESSBOOK" || command == "ADDRESSBOOK-BLOCKED")
 		{
 			request.type = command == "ADDRESSBOOK" ? RequestType::AddressBook : RequestType::AddressBookBlocked;
@@ -695,6 +709,32 @@ namespace tui
 				if (trailing) return i2p::unexpected (*trailing);
 				request.argument = std::string (name);
 				request.type = action == "TUNNEL-START" ? RequestType::AdminTunnelStart : RequestType::AdminTunnelStop;
+			}
+			else if (action == "ADDRESS-APPROVE" || action == "ADDRESS-REJECT")
+			{
+				const auto id = detail::NextToken (rest);
+				if (id.size () != 32 || id.find_first_not_of ("0123456789abcdef") != id.npos)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid change id" });
+				request.type = RequestType::AdminAddressReview;
+				request.argument = id;
+				request.argument2 = action;
+			}
+			else if (action == "ADDRESS-SELECT" || action == "ADDRESS-DROP")
+			{
+				const auto name = detail::NextToken (rest);
+				const auto current = detail::NextToken (rest);
+				const auto choice = detail::NextToken (rest);
+				const auto valid = [] (std::string_view hash)
+				{
+					return hash.size () == 52 && hash.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == hash.npos;
+				};
+				if (!detail::IsSafeAdminText (name, MAX_ADDRESS_NAME_LENGTH)
+					|| !valid (current) || !valid (choice) || current == choice)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address choice" });
+				request.type = RequestType::AdminAddressChoice;
+				request.argument = name;
+				request.argument2 = action == "ADDRESS-SELECT" ? "S" : "D";
+				request.argument2.append (current).append (choice);
 			}
 			else if (action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-REMOVE"
 				|| action == "ADDRESS-BLOCK" || action == "ADDRESS-UNBLOCK")

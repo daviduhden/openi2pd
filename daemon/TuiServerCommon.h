@@ -49,6 +49,8 @@ namespace tui
 		AddressRemove,
 		AddressBlock,
 		AddressUnblock,
+		AddressReview,
+		AddressChoice,
 		// One configured client or server tunnel, addressed by its unique
 		// service name. Both are idempotent; the executor reports whether the
 		// tunnel changed state.

@@ -399,6 +399,8 @@ namespace util
 				}
 				break;
 			}
+			case AdminCommandKind::AddressReview:
+			case AdminCommandKind::AddressChoice:
 			case AdminCommandKind::AddressRemove:
 			case AdminCommandKind::AddressBlock:
 			case AdminCommandKind::AddressUnblock:
@@ -408,6 +410,20 @@ namespace util
 				const char * success = "address updated";
 				switch (command.kind)
 				{
+				case AdminCommandKind::AddressReview:
+					outcome = book.ResolveHostAction (BoundedAdminText (command.name, sizeof (command.name)), command.enabled);
+					break;
+				case AdminCommandKind::AddressChoice:
+				{
+					const auto pair = BoundedAdminText (command.destination, sizeof (command.destination));
+					const auto name = BoundedAdminText (command.name, sizeof (command.name));
+					if (pair.size () != 105 || pair.front () != (command.enabled ? 'S' : 'D'))
+						outcome = i2p::client::AddressBookMutationResult::InvalidDestination;
+					else
+						outcome = command.enabled ? book.SelectPrimary (name, pair.substr (1, 52), pair.substr (53))
+												  : book.RemoveAlternative (name, pair.substr (1, 52), pair.substr (53));
+					break;
+				}
 				case AdminCommandKind::AddressRemove:
 					outcome = book.RemoveAddress (command.name);
 					success = "address removed";

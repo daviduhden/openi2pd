@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Address review actions require the exact unexpired change ID. For
+selection, carry the displayed primary and alternative hashes together.
+Never authorize an action by a mutable list position.
+
 - Status J and Android consume OperationalMetrics. Keep queue order
   and bit positions synchronized. Missing rows mean unavailable.
   Stalled requires both age and lack of progress while nonempty.

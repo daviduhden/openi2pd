@@ -1315,6 +1315,27 @@ namespace tui
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (request->limit));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
 			case RequestType::Services: return makeOk (BuildServices (request->limit));
+			case RequestType::AddressPending:
+			{
+				std::string rows;
+				for (const auto & row : i2p::client::context.GetAddressBook ().GetPendingHostActions (32))
+				{
+					constexpr std::array actions { "add", "update", "adddest", "addname", "addsubdomain",
+						"changedest", "changename", "remove", "removeall" };
+					const auto index = static_cast<size_t> (row.action);
+					if (index >= actions.size ()) continue;
+					AppendField (rows, "change", row.id + "|" + actions[index] + "|" + row.name + "|"
+						+ row.previousName + "|" + std::to_string (row.affected) + "|" + std::to_string (row.expires));
+				}
+				return makeOk (rows);
+			}
+			case RequestType::AddressChoices:
+			{
+				std::string rows;
+				for (const auto & entry : i2p::client::context.GetAddressBook ().GetDestinations (request->argument, 0, 8))
+					AppendField (rows, "choice", entry.destination);
+				return makeOk (rows);
+			}
 			case RequestType::AddressBook: return makeOk (BuildAddressBook (request->limit));
 			case RequestType::AddressBookBlocked: return makeOk (BuildBlockedAddresses (request->limit));
 			case RequestType::AddressBookSubscriptions: return makeOk (BuildSubscriptions (request->limit));
@@ -1350,6 +1371,8 @@ namespace tui
 				std::snprintf (command.name, sizeof (command.name), "%s", request->argument.c_str ());
 				return runAdmin (start ? "tunnel-start" : "tunnel-stop", command);
 			}
+			case RequestType::AdminAddressReview:
+			case RequestType::AdminAddressChoice:
 			case RequestType::AdminAddressAdd:
 			case RequestType::AdminAddressReplace:
 			case RequestType::AdminAddressRemove:
@@ -1358,7 +1381,19 @@ namespace tui
 			{
 				AdminCommand command;
 				std::string_view action;
-				if (request->type == RequestType::AdminAddressAdd || request->type == RequestType::AdminAddressReplace)
+				if (request->type == RequestType::AdminAddressReview)
+				{
+					command.kind = AdminCommandKind::AddressReview;
+					command.enabled = request->argument2 == "ADDRESS-APPROVE";
+					action = command.enabled ? "address-approve" : "address-reject";
+				}
+				else if (request->type == RequestType::AdminAddressChoice)
+				{
+					command.kind = AdminCommandKind::AddressChoice;
+					command.enabled = request->argument2.starts_with ('S');
+					action = command.enabled ? "address-select" : "address-drop";
+				}
+				else if (request->type == RequestType::AdminAddressAdd || request->type == RequestType::AdminAddressReplace)
 				{
 					command.kind = AdminCommandKind::AddressAdd;
 					// ADDRESS-ADD never re-points an existing name; only the
