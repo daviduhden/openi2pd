@@ -5,6 +5,16 @@ and license details.
 
 # Regression patterns
 
+## REL-400 startup and recovery controls
+
+A PID lock acquired after initialization cannot protect first key creation.
+Check contention before identity generation and after startup separately.
+Verify that crash recovery preserves the original identity, each malformed
+fixture fails without changing unrelated files and the restored directory
+can start again. Distinguish a missing leaf from a failed read. Require
+the expected status and observable signal handling after the soak.
+These controls are prepared for manual CI and have no candidate result.
+
 ## Timer authority follows registration; failure still completes consumers
 
 RT-122 reserves selection storage before moving callbacks and publishes

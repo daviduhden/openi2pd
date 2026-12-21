@@ -136,6 +136,7 @@ my @scripts = (
     'tools/tests/i2pdctl.t',
     'tools/tests/validate-branding.t',
     'tools/tests/perl-portability.t',
+    'tests/daemon-recovery.pl',
     'tests/interop/check-vectors.pl',
     'android/tools/compact-vector-paths.pl',
     'android/tools/check-android-locales.pl',
@@ -164,10 +165,13 @@ my @discovered = map { repo_relative($_) }
     glob( File::Spec->catfile( $root, 'i18n',    '*.pl' ) )
   );
 
-# Standalone contracts live directly under tests as well as subsystem
-# directories. Discover this class independently of its CMake inventory.
+# Both contracts and standalone workflow drivers live under tests.
+# Discover them independently of the CMake syntax inventory.
 push @discovered, map { repo_relative($_) }
-  grep { -f $_ } glob( File::Spec->catfile( $root, 'tests', '*.t' ) );
+  grep { -f $_ } (
+    glob( File::Spec->catfile( $root, 'tests', '*.t' ) ),
+    glob( File::Spec->catfile( $root, 'tests', '*.pl' ) )
+  );
 push @discovered,
   map  { repo_relative($_) }
   grep { -f $_ } (
@@ -435,6 +439,7 @@ my @consumers = (
     '.github/workflows/packaging.yml',
     '.github/workflows/agent-maintenance.yml',
     '.github/workflows/security.yml',
+    '.github/workflows/release-preparation.yml',
     'debian/rules',
     'debian/control',
     'contrib/rpm/i2pd.spec',
@@ -503,7 +508,7 @@ shebang exists outside the generated and dependency trees;
 
 the maintained script inventory equals the scripts discovered under
 F<tools/scripts/>, F<tools/tests/>, F<tests/interop/>, F<android/tools/> and
-F<i18n/>, F<scripts/>, top-level F<tests/*.t> and
+F<i18n/>, F<scripts/>, top-level F<tests/*.t>, F<tests/*.pl> and
 F<tests/agent_knowledge_validator/>. Validator
 modules under F<scripts/lib/> are discovered recursively and checked for
 core dependencies and safe source patterns without a program shebang.

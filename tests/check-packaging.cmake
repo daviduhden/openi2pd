@@ -666,6 +666,11 @@ endforeach()
 read_file("${PROJECT_ROOT}/build/build_mingw.cmd" helper)
 assert_absent("${helper}" "git describe" "A candidate has no release tag yet")
 assert_contains("${helper}" "verify /pa" "Verify Authenticode signatures")
+read_file("${PROJECT_ROOT}/.github/workflows/release-preparation.yml" preparation)
+foreach(check IN ITEMS "git get-tar-commit-id" "cmp 1.tar.gz 2.tar.gz" "sha256sum -c SHA256SUMS"
+    "tests/daemon-recovery.pl" "refs/heads/main" "contents: read")
+  assert_contains("${preparation}" "${check}" "Candidate preparation contract")
+endforeach()
 unset(_version)
 
 # The OpenBSD PLIST ships the certificate tree file by file. A new

@@ -263,6 +263,13 @@ for each of the eight named cases after dropping privileges. CTest exit
 zero alone can include a skip. Keep binary and registration ownership
 unchanged when transferring the results directory.
 
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+For a main candidate, correlate each job with the full commit and run
+attempt. Review failed and successful logs before accepting the
+stage-candidate manifests. Run release-preparation.yml with long_soak
+enabled and never retain the private daemon directory from
+tests/daemon-recovery.pl.
+
 - When Android Lint stalls, inspect the arm64 JUnit XML separately.
   Compare both delayed samples in `android-lint-stacks.txt` for repeated
   analyzer frames and CPU progress. A missing sample, a zero VM count

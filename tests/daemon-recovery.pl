@@ -1,0 +1,381 @@
+#!/usr/bin/env perl
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# openi2pd: Linux foreground daemon recovery in a loopback-only netns.
+#
+
+=head1 NAME
+
+daemon-recovery.pl - exercise Linux router recovery after a crash
+
+=head1 SYNOPSIS
+
+    perl tests/daemon-recovery.pl /absolute/path/to/i2pd 60
+    perl tests/daemon-recovery.pl /absolute/path/to/i2pd 1800
+
+=head1 DESCRIPTION
+
+Run as an unprivileged user in a network namespace with only loopback
+up and core dumps disabled. Supply an absolute executable path and the
+hold duration in seconds. No standard input is required. The driver
+checks hard-link refusal, readiness, signals, log rotation, recovery
+after SIGKILL with the same keys, orderly shutdown and PID cleanup.
+After shutdown, each damaged key fixture must produce exit status 1
+within 30 seconds. The driver checks the bytes left on disk, restores
+the original file and finally starts the intact router again.
+
+The private temporary directory holds all daemon output and keys.
+Never archive it. An external kill of the driver can prevent cleanup.
+The driver reports success on stdout and failures on stderr without
+printing daemon output, paths or identity digests.
+
+=head1 DEPENDENCIES
+
+Perl 5.16 or later with core modules Digest::SHA, Fcntl, File::Temp,
+POSIX and Time::HiRes. Execution requires Linux with F</proc/net/dev>
+and a writable F</tmp>. Other platforms only check syntax.
+
+=head1 EXIT STATUS
+
+Zero on success. A rejected precondition, missed deadline, incorrect
+status or failed check produces a nonzero exit.
+
+=cut
+
+use strict;
+use warnings;
+use 5.016;
+use Digest::SHA qw(sha256);
+use Fcntl qw(O_RDONLY O_EXCL O_WRONLY O_CREAT LOCK_EX LOCK_NB);
+use File::Temp qw(tempdir);
+
+my ( $binary, $seconds ) = @ARGV;
+die "usage: daemon-recovery.pl /absolute/path/to/i2pd 60|1800\n"
+  unless @ARGV == 2 && $binary =~ m{ \A/ }x && -f $binary && -x _
+  && $seconds =~ / \A(?:60|1800)\z /x;
+die "Linux unprivileged user required\n" unless $^O eq 'linux' && $> != 0;
+# The syntax inventory also runs on Windows. Resolve Linux-only
+# clock and process primitives after the platform check.
+require POSIX;
+require Time::HiRes;
+open my $devices, '<', '/proc/net/dev' or die "cannot inspect network isolation\n";
+my @interfaces = grep { / : /x } <$devices>;
+close $devices or die "cannot close interface list\n";
+die "loopback-only network namespace required\n"
+  unless @interfaces == 1 && $interfaces[0] =~ / \A\s*lo: /x;
+
+umask 0077;
+my $root = tempdir( 'openi2pd-soak-XXXXXXXX', DIR => '/tmp', CLEANUP => 1 );
+my $data = "$root/data";
+mkdir $data, 0700 or die "cannot create data directory\n";
+my $pidfile = "$root/router.pid";
+my $child;
+my $interrupted = 0;
+my $parent = $$;
+my $log_limit = 16 * 1024 * 1024;
+local $SIG{INT} = sub { $interrupted = 1 };
+local $SIG{TERM} = $SIG{INT};
+local $SIG{HUP} = $SIG{INT};
+
+sub now {
+    return Time::HiRes::clock_gettime( Time::HiRes::CLOCK_MONOTONIC() );
+}
+
+# Only signal our unreaped direct child. The PID file is evidence,
+# never authority for a signal. Clear ownership before reporting exit.
+sub poll_exit {
+    my $found = waitpid( $child, POSIX::WNOHANG() );
+    my $status = $?;
+    return if !$found || ( $found < 0 && $!{EINTR} );
+    undef $child;
+    die "lost daemon child\n" if $found < 0;
+    return $status;
+}
+
+END {
+    if ( defined $child && $child > 0 && $$ == $parent ) {
+        my $status = $?;
+        kill 'KILL', $child;
+        my $limit = now() + 10;
+        while ( now() < $limit ) {
+            my $found = waitpid( $child, POSIX::WNOHANG() );
+            last if $found > 0 || ( $found < 0 && !$!{EINTR} );
+            Time::HiRes::sleep(0.05);
+        }
+        $? = $status;
+    }
+}
+
+sub launch {
+    my ($phase) = @_;
+    die "overlapping daemon child\n" if defined $child;
+    my $log = "$root/$phase.log";
+    my $directory = $phase eq 'unsafe' ? "$root/unsafe" : $data;
+    $child = fork();
+    die "cannot fork daemon\n" unless defined $child;
+    return $log if $child;
+
+    chdir $root or POSIX::_exit(126);
+    open STDIN, '<', '/dev/null' or POSIX::_exit(126);
+    open STDOUT, '>', '/dev/null' or POSIX::_exit(126);
+    open STDERR, '>', "$root/$phase.stderr" or POSIX::_exit(126);
+    my @args = (
+      '--foreground', '--unix.handle_sigtstp',
+      "--datadir=$directory", "--pidfile=$pidfile", '--log=file', "--logfile=$log",
+      '--loglevel=info', '--address4=127.0.0.1', '--notransit',
+      '--reseed.disable=true', '--nettime.enabled=false', '--upnp.enabled=false',
+      '--addressbook.enabled=false', '--tui.enabled=false', '--sam.enabled=false',
+      '--httpproxy.enabled=false', '--socksproxy.enabled=false'
+    );
+    # A failed exec must not run the parent directory cleanup.
+    return ( ( exec {$binary} $binary, @args ) || POSIX::_exit(127) );
+}
+
+sub read_private {
+    my ( $path, $limit ) = @_;
+    sysopen my $file, $path, O_RDONLY | Fcntl::O_NOFOLLOW() | Fcntl::O_NONBLOCK()
+      or die "cannot open private file\n";
+    die "unsafe private file\n" unless -f $file && -o _ && !( ( stat $file )[2] & 0077 );
+    my $bytes = q{};
+    while ( length $bytes <= $limit ) {
+        my $count = sysread $file, $bytes, 8192, length $bytes;
+        die "cannot read private file\n" unless defined $count;
+        last if !$count;
+    }
+    close $file or die "cannot close private file\n";
+    die "private file too large\n" if length $bytes > $limit;
+    return $bytes;
+}
+
+sub identity {
+    my $keys = read_private( "$data/router.keys", 64 * 1024 );
+    die "missing identity\n" unless length $keys;
+    return sha256($keys);
+}
+
+sub await_exit {
+    my ( $phase, $budget ) = @_;
+    my $limit = now() + ( $budget // 60 );
+    while ( now() < $limit ) {
+        die "recovery interrupted\n" if $interrupted;
+        my $status = poll_exit();
+        return $status if defined $status;
+        Time::HiRes::sleep(0.1);
+    }
+    die "$phase exit deadline exceeded\n";
+}
+
+sub signal_child {
+    my ($signal) = @_;
+    die "unexpected daemon exit before $signal\n" if defined poll_exit();
+    kill( $signal, $child ) == 1 or die "cannot deliver $signal\n";
+    return;
+}
+
+# Log writes are asynchronous. A rotation notice may land on either
+# descriptor. The next signal must appear in the replacement log.
+sub await_marker {
+    my ( $marker, @paths ) = @_;
+    my $limit = now() + 30;
+    while ( now() < $limit ) {
+        die "recovery interrupted\n" if $interrupted;
+        die "unexpected daemon exit before $marker\n" if defined poll_exit();
+        for my $path (@paths) {
+            next unless -f $path;
+            return if index( read_private( $path, $log_limit ), "Daemon: $marker" ) >= 0;
+        }
+        Time::HiRes::sleep(0.1);
+    }
+    die "deadline exceeded for $marker\n";
+}
+
+sub check_pid {
+    my ($expected) = @_;
+    die "wrong PID record\n" unless read_private( $pidfile, 32 ) eq "$expected\n";
+    return;
+}
+
+sub exercise_signals {
+    my ($log) = @_;
+    signal_child('HUP');
+    await_marker( 'Got SIGHUP,', $log );
+    rename $log, "$log.old" or die "cannot rotate daemon log\n";
+    signal_child('USR1');
+    await_marker( 'Got SIGUSR1,', "$log.old", $log );
+    for my $signal (qw(TSTP CONT)) {
+        signal_child($signal);
+        await_marker( "Got SIG$signal,", $log );
+    }
+    check_pid($child);
+    return;
+}
+
+sub soak {
+    my ($log) = @_;
+    my $limit = now() + $seconds;
+    while ( now() < $limit ) {
+        die "recovery interrupted\n" if $interrupted;
+        die "daemon exited during soak\n" if defined poll_exit();
+        check_pid($child);
+        my $length = -s $log;
+        die "unexpected log growth\n" unless defined $length && $length <= $log_limit;
+        sleep 1;
+    }
+    return;
+}
+
+# Keep the originals outside the daemon data directory during each
+# negative control. Even the link points to a separate disposable copy.
+sub write_fixture {
+    my ( $path, $bytes ) = @_;
+    sysopen my $file, $path, O_WRONLY | O_CREAT | O_EXCL | Fcntl::O_NOFOLLOW(), 0600
+      or die "cannot create private fixture\n";
+    my $count = syswrite $file, $bytes;
+    die "short fixture write\n" unless defined $count && $count == length $bytes;
+    close $file or die "cannot close private fixture\n";
+    return;
+}
+
+sub fingerprint {
+    my ($path) = @_;
+    my $bytes = read_private( $path, 64 * 1024 );
+    die "empty persistence fixture\n" unless length $bytes;
+    return sha256($bytes);
+}
+
+sub check_snapshot {
+    my ( $snapshot, $skip ) = @_;
+    for my $file ( keys %{$snapshot} ) {
+        next if defined $skip && $file eq $skip;
+        die "unexpected persistence change\n"
+          unless fingerprint("$data/$file") eq $snapshot->{$file};
+    }
+    return;
+}
+
+sub reject_key {
+    my ( $snapshot, $phase, $file, $damage ) = @_;
+    my $path = "$data/$file";
+    my $saved = "$root/$phase.original";
+    my $alias = "$root/$phase.target";
+    rename $path, $saved or die "cannot reserve original key\n";
+    my $bytes = read_private( $saved, 64 * 1024 );
+    if ( $damage eq 'link' ) {
+        write_fixture( $alias, $bytes );
+        symlink $alias, $path or die "cannot create key alias\n";
+    }
+    elsif ( $damage eq 'mismatch' ) {
+        # Flip a public-key byte without changing the transport layout.
+        substr( $bytes, 0, 1 ) = chr( ord( substr( $bytes, 0, 1 ) ) ^ 1 );
+        write_fixture( $path, $bytes );
+    }
+    elsif ( $damage eq 'short' || $damage eq 'extra' ) {
+        die "insufficient fixture bytes\n" if length $bytes < 2;
+        $bytes = $damage eq 'short' ? substr( $bytes, 0, -1 ) : $bytes . "\x00";
+        write_fixture( $path, $bytes );
+    }
+    elsif ( $damage ne 'missing' ) {
+        die "unknown key fixture\n";
+    }
+
+    # The missing-key case must retain an existing RouterInfo. Check
+    # every unaffected file before launch and after the child exits.
+    check_snapshot( $snapshot, $file );
+    launch($phase);
+    my $status = await_exit( $phase, 30 );
+    my $intact;
+    if ( $damage eq 'missing' ) {
+        $intact = !-e $path && !-l $path;
+    }
+    elsif ( $damage eq 'link' ) {
+        my $target = readlink $path;
+        $intact = defined $target && $target eq $alias
+          && fingerprint($alias) eq $snapshot->{$file};
+        unlink $alias or die "cannot remove disposable target\n";
+    }
+    else {
+        $intact = read_private( $path, 64 * 1024 ) eq $bytes;
+    }
+    # Rename replaces the link itself or the damaged regular file.
+    rename $saved, $path or die "cannot restore original key\n";
+    check_snapshot($snapshot);
+    die "$phase did not reject safely\n"
+      unless $status == ( 1 << 8 ) && $intact && !-e $pidfile && !-l $pidfile;
+    return;
+}
+
+# Distinguish the intended rejection from a bad CLI or startup error.
+my $guard = "$root/guard";
+sysopen my $seed, $guard, O_WRONLY | O_CREAT | O_EXCL, 0600 or die "cannot create guard\n";
+print {$seed} "untouched\n" or die "cannot seed guard\n";
+close $seed or die "cannot close guard\n";
+link $guard, $pidfile or die "cannot create PID hard link\n";
+mkdir "$root/unsafe", 0700 or die "cannot create PID fixture directory\n";
+launch('unsafe');
+die "wrong PID refusal\n" unless await_exit('unsafe') == ( 1 << 8 )
+  && index( read_private( "$root/unsafe.stderr", $log_limit ), 'i2pd: Unsafe pid file' ) >= 0
+  && read_private( $guard, 32 ) eq "untouched\n"
+  && ( stat $guard )[3] == 2 && ( stat $guard )[1] == ( stat $pidfile )[1];
+unlink $pidfile or die "cannot release PID hard link\n";
+
+die "first startup already has an identity\n" if -e "$data/router.keys";
+# The guard must exclude a second writer before key generation,
+# regardless of its choice of PID path.
+sysopen my $owner, "$data/i2pd.lock", O_WRONLY | O_CREAT | O_EXCL, 0600
+  or die "cannot create directory guard\n";
+flock $owner, LOCK_EX | LOCK_NB or die "cannot acquire directory guard\n";
+launch('occupied');
+die "directory contention did not block initialization\n"
+  unless await_exit( 'occupied', 30 ) == ( 1 << 8 )
+  && index( read_private( "$root/occupied.stderr", $log_limit ),
+    'Daemon: Data directory lock unavailable' ) >= 0
+  && !-e "$data/router.keys" && !-e $pidfile;
+close $owner or die "cannot release directory guard\n";
+my $first = launch('first');
+await_marker( 'Startup complete', $first );
+check_pid($child);
+sysopen my $contender, "$data/i2pd.lock", O_WRONLY | Fcntl::O_NOFOLLOW()
+  or die "cannot inspect directory guard\n";
+die "daemon lost directory ownership\n" if flock $contender, LOCK_EX | LOCK_NB;
+die "unexpected directory lock failure\n" unless $!{EWOULDBLOCK};
+close $contender or die "cannot close directory contender\n";
+my $original = identity();
+soak($first);
+# A process still present after the hold can have a wedged event loop.
+# Require fresh signal handling before simulating a crash.
+exercise_signals($first);
+my $stale = $child;
+signal_child('KILL');
+die "wrong crash status\n" unless await_exit('crash') == POSIX::SIGKILL();
+check_pid($stale);
+
+my $second = launch('recovery');
+await_marker( 'Startup complete', $second );
+check_pid($child);
+die "router identity changed on restart\n" unless identity() eq $original;
+exercise_signals($second);
+signal_child('TERM');
+die "unclean shutdown\n" unless await_exit('shutdown') == 0;
+die "PID file left behind\n" if -e $pidfile || -l $pidfile;
+die "router identity changed on shutdown\n" unless identity() eq $original;
+
+my %snapshot = map { $_ => fingerprint("$data/$_") }
+  qw(router.info router.keys ntcp2.keys ssu2.keys);
+for my $damage (qw(short extra missing link)) {
+    reject_key( \%snapshot, "router-$damage", 'router.keys', $damage );
+}
+for my $transport (qw(ntcp2 ssu2)) {
+    reject_key( \%snapshot, "$transport-short", "$transport.keys", 'short' );
+    reject_key( \%snapshot, "$transport-mismatch", "$transport.keys", 'mismatch' );
+}
+
+my $restored = launch('restored');
+await_marker( 'Startup complete', $restored );
+check_pid($child);
+check_snapshot( \%snapshot, 'router.info' );
+signal_child('TERM');
+die "restored shutdown failed\n" unless await_exit('restored') == 0;
+die "restored PID file left behind\n" if -e $pidfile || -l $pidfile;
+check_snapshot( \%snapshot, 'router.info' );
+print "daemon recovery passed ($seconds seconds)\n" or die "cannot report recovery\n";

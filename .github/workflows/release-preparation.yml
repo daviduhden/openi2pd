@@ -1,0 +1,87 @@
+# See the LICENSE file at the top of the project tree for copyright and
+# license details.
+
+---
+name: Release preparation
+on:
+  workflow_dispatch:
+    inputs:
+      long_soak:
+        description: Hold the isolated daemon for thirty minutes
+        type: boolean
+        default: true
+
+permissions:
+  contents: read
+
+jobs:
+  source:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Check release metadata and reproduce source archive
+        id: source
+        run: |
+          set -euo pipefail
+          test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+          cmake -P .github/actions/stage-candidate/version.cmake
+          version=$(cat product-version.txt)
+          prefix="openi2pd-$version"
+          name="$prefix-source-$GITHUB_SHA"
+          mkdir candidate
+          for copy in 1 2; do
+            git archive --format=tar --prefix="$prefix/" "$GITHUB_SHA" | gzip -n > "$copy.tar.gz"
+          done
+          cmp 1.tar.gz 2.tar.gz
+          gzip -dc 1.tar.gz > source.tar
+          test "$(git get-tar-commit-id < source.tar)" = "$GITHUB_SHA"
+          for file in LICENSE NOTICE tools/LICENSE docs/LICENSE libi2pd/version.h; do
+            tar -xOf source.tar "$prefix/$file" | cmp - "$file"
+          done
+          mv 1.tar.gz "candidate/$name.tar.gz"
+          cd candidate
+          printf 'version=%s\ncommit=%s\n' "$version" "$GITHUB_SHA" > BUILDINFO
+          sha256sum BUILDINFO "$name.tar.gz" > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          echo "name=$name" >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: ${{ steps.source.outputs.name }}
+          path: candidate/
+          if-no-files-found: error
+          retention-days: 14
+
+  recovery:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Build a headless debug daemon
+        run: |
+          sudo apt-get -o APT::Update::Error-Mode=any update
+          sudo apt-get install -y --no-install-recommends g++-13 cmake ninja-build perl pkgconf \
+            iproute2 libssl-dev libboost-program-options1.83-dev libboost-json1.83-dev \
+            libboost-url1.83-dev libboost-container1.83-dev libminiupnpc-dev zlib1g-dev
+          cmake -S build -B build-soak -G Ninja -DCMAKE_BUILD_TYPE=Debug \
+            -DCMAKE_CXX_COMPILER=g++-13 -DI2PD_BUILD_TUI=OFF -DBUILD_TESTING=OFF \
+            -DI2PD_BUILD_TOOLS=OFF -DI2PD_WARNINGS_AS_ERRORS=ON
+          cmake --build build-soak --target i2pd --parallel 2
+      - name: Exercise restart and signals in a loopback-only namespace
+        timeout-minutes: 48
+        env:
+          HOLD: ${{ inputs.long_soak && '1800' || '60' }}
+        run: |
+          set -euo pipefail
+          ulimit -c 0
+          sudo ip netns add recovery
+          trap 'sudo ip netns delete recovery' EXIT
+          sudo ip -n recovery link set lo up
+          sudo ip netns exec recovery runuser -u "$(id -un)" -- \
+            perl tests/daemon-recovery.pl "$PWD/build-soak/i2pd" "$HOLD"

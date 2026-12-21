@@ -35,6 +35,7 @@ so failed comparisons cannot print either operand.
 | `android/tools/check-android-jni-symbols.pl` | Java `native` ↔ header ↔ `Java_*` parity | Perl core modules; reads Android sources |
 | `i18n/check-i18n-catalogs.pl` | native catalog key/placeholder/plural contract | Perl core modules; reads `i18n/` |
 | `tools/tests/maintenance-checkers.t` | negative fixtures for link/nav/JNI checkers | Test::More/File::Temp/Open3; temporary trees only |
+| `tests/daemon-recovery.pl` | Release preparation and PID recovery | Linux loopback-only namespace and CI user, private disposable state |
 | `tests/interop/check-vectors.pl` | Static/differential fixture and provenance checks | Perl core modules; optional read-only Java checkout |
 
 No CPAN, Python, Node, network install or hidden download. No script may write
