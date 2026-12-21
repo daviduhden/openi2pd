@@ -46,6 +46,12 @@ Defines native Android application resources.
         android:supportsRtl="true"
         android:theme="@style/Theme.OpenI2Pd">
 
+        <!-- Fresh isolated UID per signed archive. No URI grants. -->
+        <service android:name=".Su3VerifierService"
+            android:isolatedProcess="true"
+            android:process=":su3_verifier"
+            android:exported="false" />
+
         <!-- Separate-process SAF payload broker. It is non-exported and
             shares the application UID, so the extra process is crash/IO
             containment, not an Android permission boundary. Every root,

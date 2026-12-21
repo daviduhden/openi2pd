@@ -87,6 +87,7 @@
 #include "TuiProtocol.h"
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 #include "privsep/WindowsSupervisor.h"
+#include "privsep/ReseedVerifier.h"
 #include "privsep/LogWorker.h"
 #endif
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
@@ -108,6 +109,10 @@
 #include "UPnP.h"
 #include "Timestamp.h"
 #include "I18N.h"
+
+#ifdef __ANDROID__
+namespace i2p::android { bool PrepareReseedVerifier (); }
+#endif
 
 namespace i2p
 {
@@ -297,6 +302,7 @@ namespace util
 		std::string privsepLogPath;
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		std::wstring windowsLogPath;
+		bool verifierPrepared = false;
 		std::shared_ptr<i2p::privsep::WindowsWorkerSupervisor> windowsLog, windowsStorage;
 #endif
 		std::unique_ptr<i2p::client::I2PControlService> m_I2PControlService;
@@ -1020,6 +1026,11 @@ namespace util
 		}
 		if (d->privsepLog) StopPrivsepLogWorker ();
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+		if (d->verifierPrepared)
+		{
+			i2p::data::netdb.SetReseedVerifier ({});
+			d->verifierPrepared = false;
+		}
 		if (d->windowsStorage)
 		{
 			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
@@ -2042,6 +2053,12 @@ namespace util
 			if (!PreparePrivsepWorkers ()) return false;
 #elif defined(__OpenBSD__) && !defined(I2PD_NO_PRIVSEP)
 			if (!d->verifierPrepared) return false;
+#elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+			auto owner = i2p::privsep::MakeReseedVerifier ();
+			if (!owner || !i2p::data::netdb.SetReseedVerifier (std::move (owner))) return false;
+			d->verifierPrepared = true;
+#elif defined(__ANDROID__)
+			if (!i2p::android::PrepareReseedVerifier ()) return false;
 #else
 			LogPrint (eLogCritical, "Reseed verifier unavailable on this platform");
 			return false;

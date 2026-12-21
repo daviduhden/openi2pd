@@ -165,7 +165,7 @@ namespace config
 			"Enable acknowledged two-file rollover for an isolated POSIX log") ("privsep.routerstorage",
 			value<bool> ()->default_value (false), "Delegate fixed router state writes to a storage worker") (
 			"privsep.reseedverifier", value<bool> ()->default_value (false),
-			"Require a confined signed reseed extractor on Linux or OpenBSD") (
+			"Require an isolated signed reseed extractor on Linux, OpenBSD, Windows or Android") (
 			"privsep.routersigner", value<bool> ()->default_value (false),
 			"Linux: delegate RouterInfo and enabled SSU2 control signing for pre-provisioned routers") (
 			"privsep.network", value<bool> ()->default_value (false),

@@ -921,6 +921,8 @@ Defines native Android application resources.
     <string name="am_reseed_cancel_confirm">¿Cancelar esta solicitud antes de importar?</string>
     <string name="reseed_no_job">No hay reseed que se pueda cancelar</string>
     <string name="local_su3_confirm">¿Verificar el documento e importar routers recientes? Solo se aceptan archivos SU3 firmados de hasta 8 MiB.</string>
+    <string name="su3_isolated">Verificador SU3 aislado</string>
+    <string name="su3_isolated_notice">Requiere reinicio. El router no arrancará si no hay aislamiento. Se rechazarán los ZIP sin firma.</string>
     <string name="local_su3_counts">SU3 local · importados %1$d · obsoletos %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\nLa búsqueda puede compartir este hash con trackers I2P y pares DHT antes de saber si el torrent es privado.</string>
     <string name="torrent_protocol_refusals">Conexiones entrantes rechazadas por errores de protocolo en esta sesión: %1$s. Ventana de infracciones: %2$d s.</string>

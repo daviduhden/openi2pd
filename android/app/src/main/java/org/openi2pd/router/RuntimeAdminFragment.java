@@ -899,6 +899,7 @@ public final class RuntimeAdminFragment extends Fragment {
         if (!status.imported().isEmpty())
             text.append('\n').append(getString(R.string.local_su3_counts,
                     boundedInt(status.imported()), boundedInt(status.skipped())));
+        if (status.isolated()) text.append('\n').append(getString(R.string.su3_isolated));
         reseedStatus.setText(text.toString());
     }
 

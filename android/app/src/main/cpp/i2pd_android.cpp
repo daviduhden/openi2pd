@@ -9,7 +9,7 @@
  * torrent commands. UTF-8 is converted to UTF-16 explicitly instead of
  * using NewStringUTF, pending JNI exceptions are cleared and turned
  * into fallbacks, and every returned string is bounded. Each process
- * claims exactly one role (router or SAF storage broker) before
+ * claims one role (router, isolated SU3 or SAF storage) before
  * reaching a router- or document-capable entry point, and a lock-free
  * cancel token lets a stop abort an in-progress start.
  *
@@ -32,6 +32,8 @@
 #include <cstring>
 #include <filesystem>
 #include <memory>
+#include <optional>
+#include <stop_token>
 #include <span>
 #include <set>
 #include <stdexcept>
@@ -41,6 +43,9 @@
 #include <utility>
 #include <vector>
 #include "DaemonAndroid.h"
+#include "Reseed.h"
+#include "RouterInfo.h"
+#include "Crypto.h"
 #include "Config.h"
 #include "RouterContext.h"
 #include "ClientContext.h"
@@ -931,6 +936,184 @@ std::string BuildRecentLogs (uint64_t after, size_t limit)
 void DetachSafPayloads () noexcept;
 }
 
+namespace
+{
+	std::atomic<bool> su3WorkerReady { false };
+
+	// Resolve the application class on the Java caller's thread.
+	// Only the VM and the class survive the start transition.
+	struct Su3Startup
+	{
+		inline static thread_local JNIEnv * current = nullptr;
+		explicit Su3Startup (JNIEnv * env) noexcept { current = env; }
+		~Su3Startup () { current = nullptr; }
+	};
+
+	jbyteArray Su3Bytes (JNIEnv * env, const void * data, size_t size)
+	{
+		if (!data || !size || size > i2p::data::MAX_SIGNED_RESEED_BYTES) return nullptr;
+		auto count = static_cast<jsize> (size);
+		ScopedLocalRef<jbyteArray> array (env, env->NewByteArray (count));
+		if (!array || env->ExceptionCheck ()) return nullptr;
+		env->SetByteArrayRegion (array.get (), 0, count, static_cast<const jbyte *> (data));
+		return env->ExceptionCheck () ? nullptr : array.release ();
+	}
+
+	bool Su3Input (JNIEnv * env, jbyteArray input, size_t limit, std::string & result)
+	{
+		if (!input) return false;
+		const auto size = env->GetArrayLength (input);
+		if (env->ExceptionCheck () || size <= 0 || static_cast<size_t> (size) > limit) return false;
+		result.resize (static_cast<size_t> (size));
+		env->GetByteArrayRegion (input, 0, size, reinterpret_cast<jbyte *> (result.data ()));
+		return !env->ExceptionCheck ();
+	}
+
+	class AndroidReseedVerifier final : public i2p::data::ReseedVerifier
+	{
+	public:
+		AndroidReseedVerifier (JavaVM * vm, jclass bridge, jmethodID method)
+			: m_VM (vm), m_Bridge (bridge), m_Method (method) {}
+
+		std::optional<i2p::data::ReseedBatch> Extract (std::string_view signer, std::span<const uint8_t> publicKey,
+			std::string_view signedBytes, std::span<const uint8_t> signature, bool fresh,
+			const std::stop_token & token) override
+		{
+			using namespace i2p::data;
+			if (token.stop_requested () || signer.empty () || signer.size () > 255 || publicKey.empty ()
+				|| publicKey.size () > 1024 || signedBytes.empty () || signedBytes.size () > MAX_LOCAL_RESEED_BYTES
+				|| signature.empty () || signature.size () > 512) return {};
+			JNIEnv * env = nullptr;
+			const auto status = m_VM->GetEnv (reinterpret_cast<void **> (&env), JNI_VERSION_1_6);
+			const bool detached = status == JNI_EDETACHED;
+			if (detached && m_VM->AttachCurrentThread (&env, nullptr) != JNI_OK) return {};
+			if ((!detached && status != JNI_OK) || !env) return {};
+			i2p::modern::ScopeExit release ([&] () noexcept
+			{
+				ClearJniException (env);
+				if (detached) m_VM->DetachCurrentThread ();
+			});
+			try
+			{
+				ScopedLocalRef<jbyteArray> id (env, Su3Bytes (env, signer.data (), signer.size ()));
+				if (!id) return {};
+				ScopedLocalRef<jbyteArray> key (env, Su3Bytes (env, publicKey.data (), publicKey.size ()));
+				if (!key) return {};
+				const auto length = static_cast<jsize> (signedBytes.size ());
+				const auto tail = static_cast<jsize> (signature.size ());
+				ScopedLocalRef<jbyteArray> archive (env, env->NewByteArray (length + tail));
+				if (!archive || env->ExceptionCheck ()) return {};
+				env->SetByteArrayRegion (archive.get (), 0, length, reinterpret_cast<const jbyte *> (signedBytes.data ()));
+				if (env->ExceptionCheck ()) return {};
+				env->SetByteArrayRegion (archive.get (), length, tail, reinterpret_cast<const jbyte *> (signature.data ()));
+				if (env->ExceptionCheck () || token.stop_requested ()) return {};
+				ScopedLocalRef<jobjectArray> result (env, static_cast<jobjectArray> (
+					env->CallStaticObjectMethod (m_Bridge, m_Method, id.get (), key.get (), archive.get (),
+						fresh ? JNI_TRUE : JNI_FALSE)));
+				if (env->ExceptionCheck () || !result || token.stop_requested ()) return {};
+				const auto count = env->GetArrayLength (result.get ());
+				if (env->ExceptionCheck () || count < 0 || static_cast<size_t> (count) > MAX_RESEED_ENTRIES) return {};
+				ReseedBatch records;
+				records.reserve (static_cast<size_t> (count));
+				for (jsize i = 0; i < count; ++i)
+				{
+					ScopedLocalRef<jbyteArray> record (env,
+						static_cast<jbyteArray> (env->GetObjectArrayElement (result.get (), i)));
+					if (env->ExceptionCheck () || !record || token.stop_requested ()) return {};
+					const auto size = env->GetArrayLength (record.get ());
+					if (env->ExceptionCheck () || size <= 0 || static_cast<size_t> (size) > MAX_RI_BUFFER_SIZE) return {};
+					auto & data = records.emplace_back (static_cast<size_t> (size));
+					env->GetByteArrayRegion (record.get (), 0, size, reinterpret_cast<jbyte *> (data.data ()));
+					if (env->ExceptionCheck ()) return {};
+				}
+				// Publish() retains the final cancellation point and
+				// netDb revalidates individual RouterInfos in core.
+				return records;
+			}
+			catch (...) { return {}; }
+		}
+
+	private:
+		JavaVM * m_VM;
+		jclass m_Bridge;
+		jmethodID m_Method;
+	};
+}
+
+namespace i2p::android
+{
+	// Called only by the serialized daemon startup. Retain one
+	// process-lifetime global class, never an Activity or Service.
+	bool PrepareReseedVerifier ()
+	{
+		auto * env = Su3Startup::current;
+		if (!env || !HasProcessRole (ProcessRole::Router)) return false;
+		modern::ScopeExit clear ([&] () noexcept { ClearJniException (env); });
+		JavaVM * vm = nullptr;
+		if (env->GetJavaVM (&vm) != JNI_OK || !vm) return false;
+		static jclass bridge = nullptr;
+		if (!bridge)
+		{
+			ScopedLocalRef<jclass> type (env, env->FindClass ("org/openi2pd/router/Su3Bridge"));
+			if (!type || env->ExceptionCheck ()) return false;
+			bridge = static_cast<jclass> (env->NewGlobalRef (type.get ()));
+			if (!bridge || env->ExceptionCheck ()) return false;
+		}
+		auto ready = env->GetStaticMethodID (bridge, "ready", "()Z");
+		if (!ready || env->ExceptionCheck ()) return false;
+		auto extract = env->GetStaticMethodID (bridge, "extract", "([B[B[BZ)[[B");
+		if (!extract || env->ExceptionCheck ()) return false;
+		const auto active = env->CallStaticBooleanMethod (bridge, ready);
+		if (env->ExceptionCheck () || !active || IsStartCancelRequested ()) return false;
+		return data::netdb.SetReseedVerifier (std::make_shared<AndroidReseedVerifier> (vm, bridge, extract));
+	}
+}
+
+extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_initializeSu3Verifier (
+	JNIEnv *, jclass) noexcept
+{
+	try
+	{
+		if (!i2p::android::ClaimProcessRole (i2p::android::ProcessRole::Su3Verifier)) return JNI_FALSE;
+		static const bool initialized = i2p::crypto::InitCrypto (false);
+		su3WorkerReady.store (initialized);
+		return initialized ? JNI_TRUE : JNI_FALSE;
+	}
+	catch (...) { return JNI_FALSE; }
+}
+
+extern "C" JNIEXPORT jobjectArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_extractSu3 (
+	JNIEnv * env, jclass, jbyteArray signer, jbyteArray key, jbyteArray archive, jboolean fresh) noexcept
+{
+	if (!su3WorkerReady.load ()
+		|| !i2p::android::HasProcessRole (i2p::android::ProcessRole::Su3Verifier)) return nullptr;
+	i2p::modern::ScopeExit clear ([&] () noexcept { ClearJniException (env); });
+	try
+	{
+		std::string name, der, bytes;
+		if (!Su3Input (env, signer, 255, name) || !Su3Input (env, key, 1024, der)
+			|| !Su3Input (env, archive, i2p::data::MAX_SIGNED_RESEED_BYTES, bytes)) return nullptr;
+		auto records = i2p::data::Reseeder::ExtractSigned (std::move (name), der, std::move (bytes), fresh == JNI_TRUE);
+		if (!records || records->size () > i2p::data::MAX_RESEED_ENTRIES) return nullptr;
+		ScopedLocalRef<jclass> type (env, env->FindClass ("[B"));
+		if (!type || env->ExceptionCheck ()) return nullptr;
+		ScopedLocalRef<jobjectArray> result (env,
+			env->NewObjectArray (static_cast<jsize> (records->size ()), type.get (), nullptr));
+		if (!result || env->ExceptionCheck ()) return nullptr;
+		jsize index = 0;
+		for (const auto & record : *records)
+		{
+			if (record.empty () || record.size () > i2p::data::MAX_RI_BUFFER_SIZE) return nullptr;
+			ScopedLocalRef<jbyteArray> item (env, Su3Bytes (env, record.data (), record.size ()));
+			if (!item || env->ExceptionCheck ()) return nullptr;
+			env->SetObjectArrayElement (result.get (), index++, item.get ());
+			if (env->ExceptionCheck ()) return nullptr;
+		}
+		return result.release ();
+	}
+	catch (...) { return nullptr; }
+}
+
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv * env, jclass)
 {
 #if defined(__arm__)
@@ -994,6 +1177,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startDaemon (JNIEnv
 			if (!i2p::android::HasProcessRole (i2p::android::ProcessRole::Router))
 				return NewStringChecked (env, i2p::android::PROCESS_ROLE_CONFLICT);
 			i2p::android::NativeCallGuard call;
+			Su3Startup startup (env);
 			return NewStringChecked (env, i2p::android::start ());
 		},
 		"Daemon start failed");
@@ -1020,7 +1204,7 @@ extern "C" JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_claimPr
 	}
 }
 
-/* Process role: 0 none, 1 router, 2 storage broker. */
+/* Process role: 0 none, 1 router, 2 storage, 3 SU3 verifier. */
 extern "C" JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_processRole (JNIEnv *, jclass) noexcept
 {
 	return static_cast<jint> (i2p::android::CurrentProcessRole ());
@@ -1315,7 +1499,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setShareRatio (JNIE
 /*
 	 * Bounded, non-secret reseed status record. Fields are phase, enabled,
 	 * attempts, succeeded, lastAttemptMs, lastSuccessMs, lastError
-	 * and optional local SU3 imported/skipped counters,
+	 * and optional local SU3 counts and isolation marker,
 	 * separated by `|`.
 	 * The record never waits for the job and never carries a URL or
 	 * credential.
@@ -1349,6 +1533,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JN
 			if (state.source != i2p::data::ReseedSource::Configured)
 				out.append ("|").append (std::to_string (state.imported))
 					.append ("|").append (std::to_string (state.skippedStale));
+			if (state.isolated) out.append ("|isolated");
 			return NewStringChecked (env, out);
 		},
 		"");

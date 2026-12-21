@@ -29,7 +29,8 @@ namespace android
 	 * opt-in SAF storage broker in different processes of the same UID, so
 	 * the role cannot be inferred from credentials, arguments or the
 	 * loaded library: every process claims exactly one role before it
-	 * reaches its first router- or document-capable entry point.
+	 * reaches its first router or document entry point. The SU3
+	 * worker uses a distinct isolated UID and an exclusive role.
 	 *
 	 * A claim is process memory only. It never appears on a command line,
 	 * in the environment, in a log record or in a persisted file, and it
@@ -39,7 +40,8 @@ namespace android
 	{
 		None = 0,
 		Router = 1,
-		StorageBroker = 2
+		StorageBroker = 2,
+		Su3Verifier = 3
 	};
 
 	/*
@@ -88,7 +90,8 @@ namespace android
 	 */
 	inline bool ClaimProcessRole (ProcessRole role) noexcept
 	{
-		if (role != ProcessRole::Router && role != ProcessRole::StorageBroker) return false;
+		if (role != ProcessRole::Router && role != ProcessRole::StorageBroker
+			&& role != ProcessRole::Su3Verifier) return false;
 		auto & slot = detail::ProcessRoleSlot ();
 		int expected = static_cast<int> (ProcessRole::None);
 		if (slot.compare_exchange_strong (

@@ -128,6 +128,17 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- With `privsep.reseedverifier`, exercise a real bind and role
+  handshake before daemon startup. The SU3 service alone uses an
+  isolated UID. Bind each archive separately. Verify operation,
+  generation, offset and count through the final FINISH reply, even
+  for an empty batch. Confirm a broken transaction cannot expose any
+  candidates or trigger core ZIP extraction. Recheck the envelope
+  with the pinned public key in the worker and keep final RouterInfo
+  admission in netDb. Use `Su3ProtocolTest` for torn transactions
+  and `Su3VerifierDeviceTest` for actual Binder/JNI extraction.
+  The latter never publishes the synthetic archive to netDb.
+
 - For numeric Android format arguments, give a switch expression
   an explicit integral target before the varargs call. A switch
   passed directly to `getString` can inherit `Object` and trigger

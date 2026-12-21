@@ -56,6 +56,9 @@ extern "C"
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIEnv *, jclass);
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importLease (JNIEnv *, jclass, jbyteArray, jint) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_initializeSu3Verifier (JNIEnv *, jclass) noexcept;
+	JNIEXPORT jobjectArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_extractSu3 (
+		JNIEnv *, jclass, jbyteArray, jbyteArray, jbyteArray, jboolean) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (JNIEnv *, jclass, jbyteArray) noexcept;
 	JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_exportReseed (JNIEnv *, jclass) noexcept;
 

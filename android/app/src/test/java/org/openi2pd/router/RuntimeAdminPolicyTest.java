@@ -551,6 +551,10 @@ public class RuntimeAdminPolicyTest {
         var local = RuntimeAdminPolicy.parseReseedStatus("succeeded|1|1|1|1|2||17|2");
         assertEquals("17", local.imported());
         assertEquals("2", local.skipped());
+        assertFalse(local.isolated());
+        assertTrue(RuntimeAdminPolicy.parseReseedStatus("running|1|0|0|1|0||isolated").isolated());
+        assertTrue(RuntimeAdminPolicy.parseReseedStatus("succeeded|1|1|1|1|2||17|2|isolated").isolated());
+        assertFalse(RuntimeAdminPolicy.parseReseedStatus("running|1|0|0|1|0||worker").isKnown());
         assertFalse(RuntimeAdminPolicy.parseReseedStatus("failed|1|1|0|1|0|file|bad|2").isKnown());
 
         assertFalse(RuntimeAdminPolicy.parseReseedStatus("").isKnown());

@@ -224,6 +224,7 @@ public class DaemonWrapper {
             appContext = context;
         }
 
+        Su3Bridge.configure(appContext);
         this.assetManager = assetManager != null ? assetManager : appContext.getAssets();
         this.connectivityManager = connectivityManager;
         this.networkStateExecutor =

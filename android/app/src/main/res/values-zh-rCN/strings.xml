@@ -913,6 +913,8 @@ Defines native Android application resources.
     <string name="am_reseed_cancel_confirm">导入之前取消此请求？</string>
     <string name="reseed_no_job">没有可取消的引导任务</string>
     <string name="local_su3_confirm">验证此文档并导入近期路由器？仅接受不超过 8 MiB 的已签名 SU3 文件。</string>
+    <string name="su3_isolated">隔离式 SU3 验证器</string>
+    <string name="su3_isolated_notice">需要重启。隔离不可用时路由器无法启动。拒绝导入未签名的 ZIP。</string>
     <string name="local_su3_counts">本地 SU3 · 已导入 %1$d · 已过期 %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\n在确定种子是否私有之前，发现过程可能会与 I2P 跟踪器和 DHT 节点分享此哈希。</string>
     <string name="torrent_protocol_refusals">本次会话因协议错误拒绝的传入连接数：%1$s。违规统计时段：%2$d 秒。</string>

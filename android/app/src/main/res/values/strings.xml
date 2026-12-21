@@ -930,6 +930,8 @@ Defines native Android application resources.
     <string name="am_reseed_cancel_confirm">Cancel this request before import?</string>
     <string name="reseed_no_job">No cancellable reseed</string>
     <string name="local_su3_confirm">Verify this document and import recent routers? Only signed SU3 bundles up to 8 MiB are accepted.</string>
+    <string name="su3_isolated">Isolated SU3 verifier</string>
+    <string name="su3_isolated_notice">Requires a restart. Startup fails if isolation is unavailable. Unsigned ZIP imports are refused.</string>
     <string name="local_su3_counts">Local SU3 · imported %1$d · stale %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\nDiscovery may share this hash with I2P trackers and DHT peers before privacy is known.</string>
     <string name="torrent_protocol_refusals">Incoming connections refused for protocol errors this session: %1$s. Fault window: %2$d s.</string>

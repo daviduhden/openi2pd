@@ -39,7 +39,8 @@ import android.util.Log;
  * claims {@link #PROCESS_ROLE_ROUTER} before any router-capable call
  * and the SAF storage broker claims {@link
  * #PROCESS_ROLE_STORAGE_BROKER} through {@link
- * #restrictSafStorageProcess()}. A conflicting claim never starts a
+ * #restrictSafStorageProcess()}. The isolated SU3 worker claims
+ * {@link #PROCESS_ROLE_SU3_VERIFIER} before parsing. A conflict never starts a
  * daemon. A stop request is published through {@link #requestStop()},
  * which takes no lock so it can abort a start that owns the native
  * guard.</p>
@@ -59,6 +60,11 @@ public final class I2PD_JNI {
     public static final int PROCESS_ROLE_NONE = 0;
     public static final int PROCESS_ROLE_ROUTER = 1;
     public static final int PROCESS_ROLE_STORAGE_BROKER = 2;
+    static final int PROCESS_ROLE_SU3_VERIFIER = 3;
+
+    /** Isolated verifier only. No router or document authority. */
+    static native boolean initializeSu3Verifier();
+    static native byte[][] extractSu3(byte[] signer, byte[] key, byte[] archive, boolean fresh);
 
     /*
      * Fixed, non-secret token carried by a role conflict. It contains
@@ -322,7 +328,7 @@ public final class I2PD_JNI {
     /*
      * Bounded, non-secret reseed status with ordered phase, enabled,
      * attempts, succeeded, lastAttemptMs, lastSuccessMs, lastError
-     * and optional local SU3 imported and stale counts.
+     * and optional local SU3 counts and isolation marker.
      * An empty string means the router is not running.
      */
     public static native String getReseedStatus();
