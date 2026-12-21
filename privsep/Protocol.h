@@ -161,10 +161,14 @@ enum class MessageType : uint16_t
 	PrivateInputReply = 36,
 	WindowsRouterRead = 37,
 	ConfigureRouterSignerSSU2 = 38,
-	SignSSU2 = 39
+	SignSSU2 = 39,
+	ConfigureStream = 40,
+	StreamExchange = 41,
+	StreamReply = 42,
+	StreamSession = 43
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::SignSSU2);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::StreamSession);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -401,6 +405,14 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	// Generation, purpose, up to two hashes, up to 32 field bytes.
 	{ MessageType::SignSSU2, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterSigner), 101,
 		DescriptorPolicy::None },
+	{ MessageType::ConfigureStream, 6, MessageDirection::Request, RoleBit (EndpointRole::Network), 47,
+		DescriptorPolicy::None },
+	{ MessageType::StreamExchange, 6, MessageDirection::Request, RoleBit (EndpointRole::Network), 35,
+		DescriptorPolicy::None },
+	{ MessageType::StreamReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 16,
+		DescriptorPolicy::None },
+	{ MessageType::StreamSession, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 43,
+		DescriptorPolicy::RequiredSocket },
 };
 
 constexpr const MessageSpec * FindMessageSpec (uint16_t type)
