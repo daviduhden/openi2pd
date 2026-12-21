@@ -3490,3 +3490,9 @@ recording platform-specific evidence in the parity register.
 The December 21 follow-up register reuses earlier proposal IDs for
 additional scope. Match evidence to both the ID and the behavior under
 review. A successful baseline test does not exercise a new fault path.
+
+For a parity register with reused IDs, match the approval section and
+baseline before updating progress. Tie each result to the commit tested.
+Check full I2NP header consumers by reader type. Reconstructed transport
+headers and opaque forwarding do not have the same checksum contract
+as local conversion of an opaque message.

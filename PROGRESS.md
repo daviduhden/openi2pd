@@ -9670,3 +9670,30 @@ commit, push, signing operation or distribution occurred.
 covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
 PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
 Pending at approval on 5d09feff0. The earlier CI runs predate this work.
+
+### First parity batches
+
+Initial scope and related work are in the December 21 register. Each
+revision identifies the complete changed-file list via `git show --stat`.
+The table records static implementation coverage. A passing build alone
+does not establish interoperability or complete a partial proposal.
+
+| PROP | Commit | Code and prepared regression | Outstanding |
+|---|---|---|---|
+| 1101 | dd0ecb178 | I2PControl input redaction and control-log privacy contract | Exercise runtime sinks |
+| 1001 | f9b39382f | Native magnet export, RPC, TUI and Android, torrents-security and TorrentRowTest | Live metadata transition |
+| 1104 | c9f668209 | Transports ban retirement and prestart-send test | Observe simultaneous session retirement and surface completion |
+| 302 | a266ad764 | HybridExchange and hybrid-peer reject modified ciphertext | Complete SSU2 frames and ratchet exchanges |
+| 801, 802 | e468a8371 | Destination publication attempt, retries and verification watchdog, destination-leaseset-session | Real floodfill acknowledgement and recovery |
+| 918 | 73bfd54a4 | SAM datagram validation and framing test | Network client matrix |
+| 901, 902 | 21abfaea9 | I2CP LS snapshot and send deadline, blinding-info and session-lifecycle | Live delayed lookup and terminal status |
+| 007 | e65041bf0 | TunnelPool and NetDb startup policy, tunnelpool-reuse-policy | Display policy and rejection classes |
+| 905, 906 | 738fc5201 | SAM option replies and session probes, sam-control-framing | Test connected clients and idle timers |
+| 807 | 475d91627 | SSU2 capacity and control-plane test | Shared IPv4/IPv6 budget, retained owners still count. Measure replacements, saturation and UI reporting |
+| 1007 | e27ab5114 | Torrent path reservations, SAF claims and native admission, security and provider tests | Lexical in-process paths cannot arbitrate external aliases. Verify backend file identity and provider behavior |
+| 812 | 486116b2b | NetDb local selection and router admission tests | Up to 32 exclusion entries, nearest fallback under scarcity. Measure churn and rollover |
+| 803 | e50f88ba0 | Full I2NP readers, dispatch policy test | Check mixed Java tunnel traffic |
+| 804, 805 | cd82b7124 | Transit neighbor budgets and build replay test | Calibrate under load. Participation uses active lifetime instead of periodic samples |
+
+All items outside these rows retain their approval state until a later
+entry records work. Pending CI tests apply independently to each SHA.
