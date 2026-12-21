@@ -5,7 +5,7 @@
  * openi2pd: I2PTunnelAccessFilter.
  *
  * Parses and evaluates the server-tunnel `filterDefinition` grammar
- * used by the Java i2ptunnel `access` elements: a `default=allow|deny`
+ * and an opt-in Java threshold subset. The native `default=allow|deny`
  * fallback plus an ordered list of `explicit`, `file` and `record`
  * rules whose first match decides. The definition is immutable; the
  * runtime object caches parsed `file` lists (reloaded when the file's
@@ -23,6 +23,7 @@
 #define I2PTUNNEL_ACCESS_FILTER_H__
 
 #include <array>
+#include <deque>
 #include <cstddef>
 #include <cstdint>
 #include <memory>
@@ -65,10 +66,18 @@ namespace client
 			std::array<int, 4> octets { -1, -1, -1, -1 };
 		};
 
+		struct Interval
+		{
+			// A zero duration selects an unconditional decision.
+			uint32_t attempts = 0;
+			uint32_t seconds = 0;
+		};
+
 		struct Element
 		{
 			ElementKind kind = ElementKind::eExplicit;
 			bool allow = true;
+			Interval interval;
 			// Explicit and file entries.
 			std::vector<i2p::data::IdentHash> destinations;
 			std::vector<AddressMask> masks;
@@ -98,11 +107,17 @@ namespace client
 		static std::shared_ptr<const FilterDefinition> AllowAll ();
 		static std::shared_ptr<const FilterDefinition> DenyAll ();
 
+		/// Imported definitions never delegate files or recorders.
+		bool IsJavaV1 () const { return m_JavaV1; }
+		Interval DefaultInterval () const { return m_DefaultInterval; }
 		bool IsDefaultAllow () const { return m_DefaultAllow; }
 		const std::vector<Element> & GetElements () const { return m_Elements; }
 		size_t GetNumElements () const { return m_Elements.size (); }
 
 	private:
+		static std::shared_ptr<const FilterDefinition> ParseJavaV1 (std::string_view text, std::string & error);
+		bool m_JavaV1 = false;
+		Interval m_DefaultInterval;
 		bool m_DefaultAllow = true;
 		std::vector<Element> m_Elements;
 	};
@@ -119,6 +134,11 @@ namespace client
 
 		explicit TunnelAccessFilter (std::shared_ptr<const FilterDefinition> definition);
 
+		/// Production clock. Interval decisions count even denied
+		/// attempts and include the exact lower time boundary.
+		Decision EvaluateNow (const i2p::data::IdentHash & peer);
+		/// Synthetic monotonic clock for boundary regressions.
+		Decision EvaluateMilliseconds (const i2p::data::IdentHash & peer, uint64_t now);
 		// First match wins. `record` elements count this connection, so one
 		// call per accepted SYN.
 		Decision Evaluate (const i2p::data::IdentHash & peer, uint64_t nowSeconds);
@@ -153,6 +173,12 @@ namespace client
 			size_t rejectedLines = 0;
 		};
 
+		struct History
+		{
+			std::deque<uint64_t> attempts;
+			uint64_t window = 0;
+		};
+
 		struct RecordEntry
 		{
 			uint32_t count = 0;
@@ -165,7 +191,9 @@ namespace client
 		FileCache & GetFileCacheLocked (const std::string & path, uint64_t nowSeconds) const;
 		uint32_t NextRecordCountLocked (const i2p::data::IdentHash & peer, uint64_t nowSeconds) const;
 		uint32_t PeekRecordCountLocked (const i2p::data::IdentHash & peer) const;
-		Decision EvaluateInternal (const i2p::data::IdentHash & peer, uint64_t nowSeconds, bool consumeRecord) const;
+		Decision EvaluateInternal (const i2p::data::IdentHash & peer, uint64_t now, bool consumeRecord) const;
+		bool WithinInterval (const i2p::data::IdentHash & peer, FilterDefinition::Interval interval,
+			uint64_t now, bool consume) const;
 
 	private:
 		std::shared_ptr<const FilterDefinition> m_Definition;
@@ -173,6 +201,8 @@ namespace client
 		mutable std::mutex m_Mutex;
 		mutable std::unordered_map<std::string, FileCache> m_Files;
 		mutable std::unordered_map<i2p::data::IdentHash, RecordEntry> m_Records;
+		mutable std::unordered_map<i2p::data::IdentHash, History> m_Histories;
+		mutable uint64_t m_LastPurge = 0;
 	};
 
 	// Parses one filter target (`*`, a base32/base64 destination or a

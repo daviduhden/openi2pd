@@ -4,7 +4,7 @@
  *
  * openi2pd: I2PTunnelAccessFilter.
  *
- * Implements the Java i2ptunnel `access` filter grammar: ordered
+ * Implements Java interval thresholds and the native ordered
  * `explicit`, `file` and `record` elements with first-match-wins
  * evaluation, an immutable definition, bounded file caching with
  * mtime/size reload and per-destination record counters. Invalid
@@ -15,6 +15,7 @@
 
 #include <algorithm>
 #include <chrono>
+#include <charconv>
 #include <cstdint>
 #include <filesystem>
 #include <fstream>
@@ -242,6 +243,72 @@ namespace client
 		return FilterDefinition::FromAccessList (destinations);
 	}
 
+	std::shared_ptr<const FilterDefinition> FilterDefinition::ParseJavaV1 (std::string_view text, std::string & error)
+	{
+		auto result = std::make_shared<FilterDefinition> ();
+		result->m_JavaV1 = true;
+		bool hasDefault = false;
+		auto number = [] (std::string_view token, uint32_t & out)
+		{
+			if (token.empty ()) return false;
+			const auto end = token.data () + token.size ();
+			const auto parsed = std::from_chars (token.data (), end, out);
+			return parsed.ec == std::errc {} && parsed.ptr == end;
+		};
+		error = "invalid java-v1 interval or destination";
+		while (!text.empty ())
+		{
+			auto split = text.find_first_of (";\n");
+			auto line = Trim (text.substr (0, split));
+			text.remove_prefix (split == text.npos ? text.size () : split + 1);
+			if (line.empty () || line.front () == '#') continue;
+			auto next = [&line]
+			{
+				auto token = line.substr (0, line.find_first_of (" \t"));
+				line = Trim (line.substr (token.size ()));
+				return token;
+			};
+			const auto threshold = next ();
+			const auto kind = next ();
+			Element entry;
+			if (EqualsIgnoreCase (threshold, "deny")) entry.allow = false;
+			else if (!EqualsIgnoreCase (threshold, "allow"))
+			{
+				auto slash = threshold.find ('/');
+				auto & limit = entry.interval;
+				if (slash == threshold.npos || !number (threshold.substr (0, slash), limit.attempts)
+					|| !number (threshold.substr (slash + 1), limit.seconds)
+					|| !limit.seconds || limit.seconds > 86400 || limit.attempts > 256) return nullptr;
+				entry.allow = limit.attempts > 1;
+			}
+			if (EqualsIgnoreCase (kind, "default"))
+			{
+				if (hasDefault || !line.empty ()) return nullptr;
+				result->m_DefaultAllow = entry.allow;
+				result->m_DefaultInterval = entry.interval;
+				hasDefault = true;
+			}
+			else if (EqualsIgnoreCase (kind, "explicit"))
+			{
+				if (result->m_Elements.size () >= MAX_ELEMENTS || line.size () != 60
+					|| !line.ends_with (".b32.i2p")) return nullptr;
+				i2p::data::IdentHash peer;
+				const auto label = line.substr (0, 52);
+				if (peer.FromBase32 (label) != peer.len || peer.ToBase32 () != label) return nullptr;
+				entry.destinations.push_back (peer);
+				result->m_Elements.push_back (std::move (entry));
+			}
+			else
+			{
+				error = "java-v1 accepts only default and explicit rules";
+				return nullptr;
+			}
+		}
+		if (!hasDefault && result->m_Elements.empty ()) return nullptr;
+		error.clear ();
+		return result;
+	}
+
 	std::shared_ptr<const FilterDefinition> FilterDefinition::Parse (std::string_view definition, std::string & error)
 	{
 		error.clear ();
@@ -250,6 +317,9 @@ namespace client
 			error = "definition too long";
 			return nullptr;
 		}
+
+		definition = Trim (definition);
+		if (definition.starts_with ("java-v1:")) return ParseJavaV1 (definition.substr (8), error);
 
 		auto parsed = std::make_shared<FilterDefinition> ();
 		std::vector<std::string_view> tokens;
@@ -398,19 +468,70 @@ namespace client
 	{
 	}
 
+	TunnelAccessFilter::Decision TunnelAccessFilter::EvaluateNow (const i2p::data::IdentHash & peer)
+	{
+		using namespace std::chrono;
+		const auto now = duration_cast<milliseconds> (steady_clock::now ().time_since_epoch ()).count ();
+		return EvaluateMilliseconds (peer, static_cast<uint64_t> (now));
+	}
+
+	TunnelAccessFilter::Decision TunnelAccessFilter::EvaluateMilliseconds (const i2p::data::IdentHash & peer,
+		uint64_t now)
+	{
+		return EvaluateInternal (peer, now, true);
+	}
+
+	// AccessCounter.isBreached counts the current attempt, including
+	// denied attempts. Only the most recent N stamps can affect the
+	// next decision because earlier stamps expire first.
+	bool TunnelAccessFilter::WithinInterval (const i2p::data::IdentHash & peer, FilterDefinition::Interval interval,
+		uint64_t now, bool consume) const
+	{
+		if (interval.attempts <= 1) return false;
+		const uint64_t window = interval.seconds * 1000ULL;
+		auto it = m_Histories.find (peer);
+		if (it == m_Histories.end ())
+		{
+			if (m_Histories.size () >= MAX_RECORDS && now >= m_LastPurge && now - m_LastPurge >= 1000)
+			{
+				m_LastPurge = now;
+				std::erase_if (m_Histories, [now] (const auto & item)
+					{
+						const auto & history = item.second;
+						return history.attempts.empty () || (now >= history.attempts.back ()
+							&& now - history.attempts.back () > history.window);
+					});
+			}
+			if (m_Histories.size () >= MAX_RECORDS) return false;
+			if (!consume) return true;
+			it = m_Histories.try_emplace (peer).first;
+			it->second.window = window;
+		}
+		auto & attempts = it->second.attempts;
+		if (!attempts.empty () && attempts.back () > now) return false;
+		while (!attempts.empty () && now - attempts.front () > window) attempts.pop_front ();
+		if (consume)
+		{
+			attempts.push_back (now);
+			if (attempts.size () > interval.attempts) attempts.pop_front ();
+		}
+		return attempts.size () < interval.attempts;
+	}
+
 	TunnelAccessFilter::Decision TunnelAccessFilter::Evaluate (const i2p::data::IdentHash & peer, uint64_t nowSeconds)
 	{
-		return EvaluateInternal (peer, nowSeconds, true);
+		return EvaluateInternal (peer, nowSeconds * 1000, true);
 	}
 
 	TunnelAccessFilter::Decision TunnelAccessFilter::Peek (const i2p::data::IdentHash & peer, uint64_t nowSeconds) const
 	{
-		return EvaluateInternal (peer, nowSeconds, false);
+		return EvaluateInternal (peer, nowSeconds * 1000, false);
 	}
 
 	TunnelAccessFilter::Decision TunnelAccessFilter::EvaluateInternal (
-		const i2p::data::IdentHash & peer, uint64_t nowSeconds, bool consumeRecord) const
+		const i2p::data::IdentHash & peer, uint64_t now, bool consumeRecord) const
 	{
+		const uint64_t nowSeconds = now / 1000;
 		std::lock_guard<std::mutex> lock (m_Mutex);
 		for (const auto & element : m_Definition->GetElements ())
 		{
@@ -438,8 +559,15 @@ namespace client
 				}
 				break;
 			}
-			if (matches) return Decision { element.allow, true };
+			if (matches)
+			{
+				if (element.interval.seconds)
+					return { WithinInterval (peer, element.interval, now, consumeRecord), true };
+				return { element.allow, true };
+			}
 		}
+		const auto interval = m_Definition->DefaultInterval ();
+		if (interval.seconds) return { WithinInterval (peer, interval, now, consumeRecord), false };
 		return Decision { m_Definition->IsDefaultAllow (), false };
 	}
 
@@ -550,12 +678,13 @@ namespace client
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
 		m_Records.clear ();
+		m_Histories.clear ();
 	}
 
 	size_t TunnelAccessFilter::GetNumRecords () const
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
-		return m_Records.size ();
+		return m_Records.size () + m_Histories.size ();
 	}
 
 	size_t TunnelAccessFilter::GetNumFileElements () const

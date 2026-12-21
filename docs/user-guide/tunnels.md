@@ -133,7 +133,7 @@ keys                | Keys for destination. When same for several tunnels, will 
 name                | Stable tunnel name used by the TUI/Android start/stop verbs. Defaults to the INI section name; duplicates are rejected at load.
 enable              | Start the tunnel when the router starts. (default: true)
 startOnLoad         | Alias for `enable`.
-filterDefinition    | Java-compatible access filter: `default=allow|deny;explicit allow|deny <b32|*.*.*.*|*>;file allow|deny <absolute-path>;record allow|deny <threshold>`. First match wins; a denied SYN is rejected before it reaches the acceptor. `record` counters are memory-only.
+filterDefinition    | Native access filter: `default=allow|deny;explicit allow|deny <b32|*.*.*.*|*>;file allow|deny <absolute-path>;record allow|deny <threshold>`. First match wins; a denied SYN is rejected before it reaches the acceptor. `record` counters are memory-only.
 limitAction         | Use `drop` for silence, `reset` for one signed RESET or `http` on HTTP server tunnels for an overload reply. Unknown or absent values select silence for filter denials and RESET for streaming limits.
 targetForPort.<port>| Route an accepted stream whose local port is `<port>` to a different target `host:port` (up to 16 mappings). Ports 443/22 without a mapping are reset, so an HTTP tunnel never forwards TLS to the plaintext target by mistake.
 spoofedHost.<port>  | `Host:` header override for that local port (falls back to `hostoverride`).
@@ -149,6 +149,27 @@ destination         | The I2P destination /hostname.
 datagramversion     | UDPClient tunnels only! Sets the I2P datagram protocol version (1-3). (default: 3)
 
 So, given the example above, if you connected to 127.0.0.1:6668 on localhost, i2pd would tunnel that connection to irc.ilita.i2p.
+
+For the Java interval subset, prefix the definition with `java-v1:`.
+For example, `filterDefinition=java-v1:15/5 default` denies the 15th
+attempt by one peer within five seconds, including the exact boundary.
+Denied attempts also count. Separate rules with semicolons. Use
+`allow`, `deny` or `N/S` followed by `default` or by `explicit` and
+one canonical lowercase destination hash ending in `.b32.i2p`. The
+first explicit match wins. A missing default permits other peers.
+
+The importer accepts up to 256 explicit rules, 0 to 256 attempts and
+1 to 86,400 seconds. Zero and one both deny every attempt. It refuses
+file references and recorders. No peer history is written to disk.
+Up to 4,096 timed histories are retained per filter. When full, new
+timed peers are denied until space expires. The authenticated SYN
+is checked before updating the counter and again on admission.
+
+Reload stages at most 256 tunnel files and 4 MiB of INI input. Invalid
+INI or filter syntax retains the previous tunnel set. A successful
+reload replaces filtered services, closing their active streams and
+resetting interval history. This does not roll back changes to other
+services or guarantee recovery after a later startup failure.
 
 With `limitAction=http`, an HTTP server tunnel may answer a signed
 connection attempt refused by the Streaming limits with a single

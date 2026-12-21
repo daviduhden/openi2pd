@@ -93,7 +93,17 @@ void TestHTTPResponse (Fixture & fixture)
 	std::vector<uint8_t> saved (field, field + signature);
 	std::memset (field, 0, signature);
 	assert (id->Verify (response->buf, response->len, saved.data ()));
+	unsigned charged = 0;
+	destination.SetAdmissionPredicate ([&charged] (const auto &, uint16_t)
+		{
+			++charged;
+			return StreamAdmission::eAllow;
+		}, true);
+	assert (destination.EvaluateIncomingForTesting (syn) == StreamAdmission::eAllow);
 	syn.buf[syn.len - 1] ^= 1;
+	assert (destination.EvaluateIncomingForTesting (syn) == StreamAdmission::eDrop);
+	assert (charged == 1);
+	destination.ResetAdmissionPredicate ();
 	assert (!destination.BuildHTTPRejectionForTesting (syn, 80, allow));
 	assert (!destination.GetNumStreams ());
 }

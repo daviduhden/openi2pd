@@ -322,6 +322,7 @@ namespace client
 		/// to overload replies. Filter denials remain separate.
 		void SetLimitAction (std::string_view limitAction);
 		bool UsesHTTPRejection () const { return m_HTTPRejection; }
+		bool HasAdmissionPolicy () const { return m_AccessFilter || m_LimitActionConfigured; }
 		// Wire action used for a refused SYN (`limitAction`). Filter denials
 		// default to a silent drop; `limitAction=reset` opts into a signed
 		// RESET.

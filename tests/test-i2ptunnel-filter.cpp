@@ -69,6 +69,39 @@ int main ()
 	const auto other = MakeIdentity (9, 9, 9);
 	const uint64_t now = 1000;
 
+	{
+		const auto target = allowed.ToBase32 () + ".b32.i2p";
+		std::string error;
+		auto definition = FilterDefinition::Parse ("java-v1:deny default;3/5 explicit " + target
+			+ ";allow explicit " + target, error);
+		assert (definition && definition->IsJavaV1 () && error.empty ());
+		TunnelAccessFilter filter (definition);
+		assert (!filter.EvaluateMilliseconds (other, 1000).allow);
+		assert (filter.EvaluateMilliseconds (allowed, 1000).allow);
+		assert (filter.EvaluateMilliseconds (allowed, 2000).allow);
+		assert (!filter.EvaluateMilliseconds (allowed, 6000).allow);
+		assert (!filter.EvaluateMilliseconds (allowed, 6001).allow);
+		assert (filter.EvaluateMilliseconds (allowed, 11001).allow);
+		assert (filter.GetNumRecords () == 1);
+		filter.ClearRecords ();
+		assert (filter.GetNumRecords () == 0);
+		for (auto bad : { "java-v1:", "java-v1:allow default;deny default", "java-v1:2/0 default",
+			"java-v1:257/3 default", "java-v1:2/86401 default", "java-v1:2/3 record /tmp/log",
+			"java-v1:deny file /tmp/list", "java-v1:allow explicit *", "java-v1:allow default extra" })
+		{
+			assert (!FilterDefinition::Parse (bad, error));
+			assert (!error.empty () && error.find ("/tmp") == error.npos);
+		}
+		assert (!filter.Evaluate (other, 12000).allow);
+		auto timed = FilterDefinition::Parse ("java-v1:2/3 default", error);
+		assert (timed);
+		TunnelAccessFilter fallback (timed);
+		assert (fallback.Evaluate (allowed, 10).allow);
+		assert (!fallback.Evaluate (allowed, 13).allow);
+		assert (fallback.Evaluate (other, 13).allow);
+		assert (fallback.Evaluate (allowed, 17).allow);
+	}
+
 	// default=allow / default=deny with no rules.
 	{
 		std::string error;

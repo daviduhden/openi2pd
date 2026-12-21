@@ -1227,7 +1227,7 @@ namespace client
 				{
 					auto tunnel = weak.lock ();
 					if (!tunnel || !tunnel->IsRunning () || tunnel->m_Generation.load () != generation) return false;
-					if (filter) return filter->Evaluate (peer, i2p::util::GetSecondsSinceEpoch ()).allow;
+					if (filter) return filter->EvaluateNow (peer).allow;
 					return !tunnel->m_IsAccessList || tunnel->m_AccessList.count (peer) != 0;
 				});
 		}
@@ -1243,9 +1243,9 @@ namespace client
 			{
 				// Only the outcome is visible to the log; the definition, the
 				// file entries and the peer identity stay out of it.
-				auto decision = filter->Evaluate (peer, i2p::util::GetSecondsSinceEpoch ());
+				auto decision = filter->EvaluateNow (peer);
 				return decision.allow ? i2p::stream::StreamAdmission::eAllow : filterAction;
-			});
+			}, filter->GetDefinition ()->IsJavaV1 ());
 	}
 
 	// Server-side admission of one accepted I2P stream. The filter

@@ -604,23 +604,8 @@ namespace client
 		if (socksProxy) socksProxy->Stop ();
 		ReadSocksProxy ();
 
-		// handle tunnels
-		// Detach acceptors first; configured tunnels reattach after reload.
-		// Incoming streams wait in the queue during that interval.
-		std::vector<std::shared_ptr<I2PServerTunnel>> serverTunnels;
-		{
-			std::lock_guard<std::mutex> l (m_ProxyMutex);
-			serverTunnels.reserve (m_ServerTunnels.size ());
-			for (const auto & it : m_ServerTunnels)
-				if (it.second) serverTunnels.push_back (it.second);
-		}
-		for (const auto & tunnel : serverTunnels) tunnel->DetachAcceptor ();
-		// reset isUpdated for each tunnel
-		VisitTunnels (false);
-		// reload tunnels
-		ReadTunnels ();
-		// delete not updated tunnels (not in config anymore)
-		VisitTunnels (true);
+		if (ReadTunnels (true)) VisitTunnels (true);
+		else LogPrint (eLogError, "Clients: Tunnel reload refused, previous tunnel policies retained");
 
 		// delete unused destinations: collect under the lock, stop outside it
 		std::vector<std::shared_ptr<ClientDestination>> unusedDestinations;
@@ -1010,12 +995,12 @@ namespace client
 	// Check administrative names before creating objects. Duplicates would
 	// make StartTunnel/StopTunnel ambiguous. Clearing the registry first
 	// releases names for sections removed from the configuration.
-	void ClientContext::ReadTunnels ()
+	bool ClientContext::ReadTunnels (bool reload)
 	{
 		int numClientTunnels = 0, numServerTunnels = 0;
 		// Each section needs a unique administrative name; removed or renamed
 		// tunnels release their names on reload.
-		m_ServiceNames.Clear ();
+		std::vector<std::string> sources;
 		std::string tunConf;
 		i2p::config::GetOption ("tunconf", tunConf);
 		if (tunConf.empty ()) tunConf = i2p::fs::DataDirPath ("tunnels.conf");
@@ -1023,7 +1008,7 @@ namespace client
 		if (i2p::fs::Exists (tunConf))
 		{
 			LogPrint (eLogDebug, "Clients: Tunnels config file: ", tunConf);
-			ReadTunnels (tunConf, numClientTunnels, numServerTunnels);
+			sources.push_back (tunConf);
 		}
 
 		std::string tunDir;
@@ -1039,13 +1024,61 @@ namespace client
 				{
 					if (!it.ends_with (".conf")) continue;
 					LogPrint (eLogDebug, "Clients: Tunnels extra config file: ", it);
-					ReadTunnels (it, numClientTunnels, numServerTunnels);
+					sources.push_back (it);
 				}
 			}
+			else if (reload) return false;
 		}
 
+		if (reload)
+		{
+			// Parse one bounded snapshot. Never detach a live filter and
+			// then discover a syntax error or read another file version.
+			if (sources.size () > 256) return false;
+			std::vector<boost::property_tree::ptree> snapshot (sources.size ());
+			size_t budget = 4 * 1024 * 1024;
+			try
+			{
+				for (size_t i = 0; i < sources.size (); ++i)
+				{
+					std::ifstream input (sources[i], std::ios::binary);
+					if (!input) return false;
+					std::string bytes (budget + 1, '\0');
+					input.read (bytes.data (), static_cast<std::streamsize> (bytes.size ()));
+					if (input.bad () || !input.eof ()) return false;
+					bytes.resize (static_cast<size_t> (input.gcount ()));
+					budget -= bytes.size ();
+					std::istringstream text (std::move (bytes));
+					boost::property_tree::read_ini (text, snapshot[i]);
+					for (const auto & section : snapshot[i])
+					{
+						const auto filter = section.second.get_optional<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION);
+						std::string error;
+						if (filter && (filter->empty () || !FilterDefinition::Parse (*filter, error))) return false;
+					}
+				}
+			}
+			catch (const std::exception &) { return false; }
+			std::vector<std::shared_ptr<I2PServerTunnel>> servers;
+			{
+				std::lock_guard lock (m_ProxyMutex);
+				for (const auto & item : m_ServerTunnels)
+					if (item.second) servers.push_back (item.second);
+			}
+			for (const auto & tunnel : servers) tunnel->DetachAcceptor ();
+			VisitTunnels (false);
+			m_ServiceNames.Clear ();
+			for (size_t i = 0; i < sources.size (); ++i)
+				ApplyTunnelSections (sources[i], snapshot[i], numClientTunnels, numServerTunnels);
+		}
+		else
+		{
+			m_ServiceNames.Clear ();
+			for (const auto & path : sources) ReadTunnels (path, numClientTunnels, numServerTunnels);
+		}
 		LogPrint (eLogInfo, "Clients: ", numClientTunnels, " I2P client tunnels created");
 		LogPrint (eLogInfo, "Clients: ", numServerTunnels, " I2P server tunnels created");
+		return true;
 	}
 
 	// Recover one section from a file rejected as a whole. read_ini throws
@@ -1113,6 +1146,12 @@ namespace client
 				eLogWarning, "Clients: ", tunConf, " read section by section, ", numSections, " section(s) accepted");
 		}
 
+		ApplyTunnelSections (tunConf, pt, numClientTunnels, numServerTunnels);
+	}
+
+	void ClientContext::ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
+		int & numClientTunnels, int & numServerTunnels)
+	{
 		TunnelDestinationCache<ClientDestination> destinations;
 		for (auto & section : pt)
 		{
@@ -1568,10 +1607,10 @@ namespace client
 					std::string filterDefinition
 						= section.second.get<std::string> (I2P_SERVER_TUNNEL_FILTER_DEFINITION, "");
 					std::string limitAction = section.second.get<std::string> (I2P_SERVER_TUNNEL_LIMIT_ACTION, "");
-					if (!filterDefinition.empty ())
+					if (section.second.count (I2P_SERVER_TUNNEL_FILTER_DEFINITION))
 					{
 						std::string error;
-						auto definition = FilterDefinition::Parse (filterDefinition, error);
+						auto definition = filterDefinition.empty () ? nullptr : FilterDefinition::Parse (filterDefinition, error);
 						if (!definition)
 						{
 							// An invalid definition must not fall back to an
@@ -1656,7 +1695,8 @@ namespace client
 							// Reusing a plaintext service here would silently
 							// ignore TLS enabled by a reload. Replace the whole
 							// policy, including mappings and trust anchors.
-							if (existing && !existing->isUpdated && (ssl || existing->GetSSLCtx ()))
+							if (existing && !existing->isUpdated && (ssl || existing->GetSSLCtx ()
+								|| existing->HasAdmissionPolicy () || serverTunnel->HasAdmissionPolicy ()))
 							{
 								ins.first->second = serverTunnel;
 								inserted = true;

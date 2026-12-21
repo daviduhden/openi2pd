@@ -625,7 +625,9 @@ namespace stream
 		// Installs or clears the SYN admission predicate. The predicate is
 		// copied out under the registration lock and invoked without any
 		// streaming lock held, so it may take its own (filter) lock safely.
-		void SetAdmissionPredicate (const AdmissionPredicate & predicate);
+		// Stateful interval filters require authentication before
+		// the peer's attempt history can change.
+		void SetAdmissionPredicate (const AdmissionPredicate & predicate, bool authenticate = false);
 		void ResetAdmissionPredicate ();
 		bool IsAdmissionPredicateSet () const;
 		/// Optional HTTP overload responder. The immutable callback
@@ -732,6 +734,7 @@ namespace stream
 		// Copies the installed predicate out of the registration lock and
 		// invokes it. Returns eAllow when no predicate is installed.
 		StreamAdmission EvaluateAdmission (const i2p::data::IdentHash & peer) const;
+		StreamAdmission EvaluateIncoming (Packet & syn);
 		void ScheduleConnectionCleanup ();
 		void HandleConnectionCleanup (const boost::system::error_code & ecode);
 
@@ -758,6 +761,7 @@ namespace stream
 		};
 		Acceptor m_Acceptor;
 		std::shared_ptr<const AdmissionPredicate> m_AdmissionPredicate;
+		bool m_AuthenticateAdmission = false;
 		std::shared_ptr<const HTTPRejectionPredicate> m_HTTPRejection;
 		HTTPRejectionBudget m_HTTPBudget;
 		std::atomic<StreamAdmission> m_RejectionAction { StreamAdmission::eReset };
@@ -826,6 +830,7 @@ namespace stream
 			const HTTPRejectionPredicate & allow);
 		// Runs the installed admission predicate exactly as the SYN path
 		// does.
+		StreamAdmission EvaluateIncomingForTesting (Packet & syn) { return EvaluateIncoming (syn); }
 		StreamAdmission EvaluateAdmissionForTesting (const i2p::data::IdentHash & peer) const
 		{
 			return EvaluateAdmission (peer);

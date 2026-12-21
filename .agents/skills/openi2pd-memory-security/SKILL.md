@@ -107,6 +107,13 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+For `java-v1:` tunnel filters, keep Java's Nth-attempt rejection,
+inclusive millisecond window and first explicit match. Verify a copy
+of each SYN before charging the announced identity. Saturation must
+deny new timed peers without evicting live histories. Parse and use
+the same INI snapshot on reload before detaching existing listeners.
+Keep native record counters distinct from Java persistent recorders.
+
 For HTTP streaming overload, inspect the detached SYN consumer before
 the normal accept path. Charge the per-port attempt budget before
 signature verification. Require a signed FROM, account for DELAY before

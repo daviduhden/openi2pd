@@ -2867,6 +2867,38 @@ namespace stream
 		return sent;
 	}
 
+	StreamAdmission StreamingDestination::EvaluateIncoming (Packet & syn)
+	{
+		std::shared_ptr<const AdmissionPredicate> predicate;
+		bool authenticate = false;
+		{
+			std::lock_guard lock (m_AcceptorMutex);
+			predicate = m_AdmissionPredicate;
+			authenticate = m_AuthenticateAdmission;
+		}
+		if (!predicate || !*predicate) return StreamAdmission::eAllow;
+		auto peer = ExtractSynPeerIdentity (&syn);
+		if (!peer) return StreamAdmission::eDrop;
+		if (authenticate)
+		{
+			// A forged FROM must never consume somebody else's quota.
+			// Verify a scratch copy before charging the history. The
+			// stream path independently authenticates its own packet.
+			if (!(syn.GetFlags () & PACKET_FLAG_FROM_INCLUDED) || !syn.GetReceiveStreamID ()
+				|| (syn.GetFlags () & (PACKET_FLAG_RESET | PACKET_FLAG_CLOSE))) return StreamAdmission::eDrop;
+			if (syn.GetNACKCount () == 8 && memcmp (syn.GetNACKs (), m_Owner->GetIdentHash (), 32))
+				return StreamAdmission::eDrop;
+			auto stream = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+			Packet scratch;
+			scratch.len = syn.len;
+			scratch.from = syn.from;
+			std::memcpy (scratch.buf, syn.buf, syn.len);
+			if (!stream->ProcessOptions (scratch.GetFlags (), &scratch, true) || !stream->m_RemoteIdentity
+				|| stream->m_RemoteIdentity->GetIdentHash () != *peer) return StreamAdmission::eDrop;
+		}
+		return (*predicate) (*peer, m_LocalPort);
+	}
+
 	StreamAdmission StreamingDestination::EvaluateAdmission (const i2p::data::IdentHash & peer) const
 	{
 		std::shared_ptr<const AdmissionPredicate> predicate;
@@ -3384,25 +3416,18 @@ namespace stream
 				// created, so a refused peer gets no SYNACK and never reaches
 				// an acceptor. A denial is silent (`drop`) or answered with one
 				// signed RESET (Java limitAction=reset).
-				if (IsAdmissionPredicateSet ())
+				switch (EvaluateIncoming (*packet))
 				{
-					auto peer = ExtractSynPeerIdentity (packet);
-					if (peer)
-					{
-						switch (EvaluateAdmission (*peer))
-						{
-						case StreamAdmission::eDrop:
-							LogSynRejection ("access filter drop", receiveStreamID);
-							DeletePacket (pending.release ());
-							return;
-						case StreamAdmission::eReset:
-							LogSynRejection ("access filter deny", receiveStreamID);
-							RememberRecentlyClosed (receiveStreamID);
-							RejectSynWithReset (pending.release (), receiveStreamID); // consumes the packet
-							return;
-						case StreamAdmission::eAllow: break;
-						}
-					}
+				case StreamAdmission::eDrop:
+					LogSynRejection ("access filter drop", receiveStreamID);
+					DeletePacket (pending.release ());
+					return;
+				case StreamAdmission::eReset:
+					LogSynRejection ("access filter deny", receiveStreamID);
+					RememberRecentlyClosed (receiveStreamID);
+					RejectSynWithReset (pending.release (), receiveStreamID);
+					return;
+				case StreamAdmission::eAllow: break;
 				}
 				auto incomingStream = CreateNewIncomingStream (receiveStreamID);
 				bool admitted = false;
@@ -3617,17 +3642,19 @@ namespace stream
 		return replaced;
 	}
 
-	void StreamingDestination::SetAdmissionPredicate (const AdmissionPredicate & predicate)
+	void StreamingDestination::SetAdmissionPredicate (const AdmissionPredicate & predicate, bool authenticate)
 	{
 		auto holder = predicate ? std::make_shared<const AdmissionPredicate> (predicate) : nullptr;
 		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
 		m_AdmissionPredicate = std::move (holder);
+		m_AuthenticateAdmission = authenticate;
 	}
 
 	void StreamingDestination::ResetAdmissionPredicate ()
 	{
 		std::lock_guard<std::mutex> lock (m_AcceptorMutex);
 		m_AdmissionPredicate = nullptr;
+		m_AuthenticateAdmission = false;
 	}
 
 	bool StreamingDestination::IsAdmissionPredicateSet () const

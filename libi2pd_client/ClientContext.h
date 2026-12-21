@@ -272,7 +272,9 @@ namespace client
 		void SetLanguage (const std::shared_ptr<const i2p::i18n::Locale> language) { m_Language = language; };
 
 	private:
-		void ReadTunnels ();
+		bool ReadTunnels (bool reload = false);
+		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
+			int & numClientTunnels, int & numServerTunnels);
 		void ReadTunnels (const std::string & tunConf, int & numClientTunnels, int & numServerTunnels);
 		int ReadTunnelsBySection (const std::string & tunConf, boost::property_tree::ptree & pt);
 		void AddSection (
