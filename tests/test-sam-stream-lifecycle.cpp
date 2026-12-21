@@ -11,6 +11,7 @@
  */
 
 #include <atomic>
+#include <array>
 #include <cassert>
 #include <chrono>
 #include <functional>
@@ -22,6 +23,7 @@
 #include <vector>
 
 #include <boost/asio.hpp>
+#include <openssl/sha.h>
 
 #include "SAM.h"
 #include "ClientContext.h"
@@ -44,6 +46,79 @@ struct TestSession : SAMSession
 	void StopLocalDestination () override { }
 };
 
+std::string Verifier (const std::string & prefix, const std::string & token)
+{
+	const auto text = prefix + token;
+	std::array<unsigned char, 32> hash {};
+	assert (SHA256 (reinterpret_cast<const unsigned char *> (text.data ()), text.size (), hash.data ()));
+	std::string record = prefix;
+	constexpr char hex[] = "0123456789abcdef";
+	for (auto ch : hash)
+	{
+		record += hex[ch >> 4];
+		record += hex[ch & 15];
+	}
+	return record + "\n";
+}
+
+void TestSAMAuth ()
+{
+	const std::string token (64, 'b');
+	auto first = Verifier ("sam:one:", token);
+	auto policy = std::make_shared<LocalClientAuth> (LocalClientAuth::Service::SAM,
+		first + Verifier ("sam:two:", std::string (64, 'c')));
+	assert (policy->Verify ("one", token) == 1 && !policy->Verify ("two", token));
+	assert (policy->Verify ("two", std::string (64, 'c')) == 2);
+	auto wrongDomain = LocalClientAuth (LocalClientAuth::Service::I2CP, "i2cp:" + first.substr (4));
+	assert (!wrongDomain.Verify ("one", token));
+	SAMBridge bridge ("127.0.0.1", 0, 0, true, policy);
+	auto session = std::make_shared<TestSession> (bridge);
+	assert (!bridge.AddSession (session));
+	session->principal = 1;
+	assert (bridge.AddSession (session));
+	assert (bridge.FindSession ("test", 1) == session && !bridge.FindSession ("test", 2));
+	bridge.CloseSession ("test", 2);
+	assert (bridge.FindSession ("test", 1) == session);
+	const auto endpoint = bridge.GetEndpoint ();
+	bridge.Start ();
+	auto handshake = [&] (const std::string & input, bool valid)
+	{
+		boost::asio::io_context ctx;
+		boost::asio::ip::tcp::socket socket (ctx);
+		socket.connect (endpoint);
+		boost::asio::write (socket, boost::asio::buffer (input));
+		socket.non_blocking (true);
+		std::string reply;
+		auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (3);
+		for (;;)
+		{
+			assert (std::chrono::steady_clock::now () < deadline);
+			std::array<char, 256> bytes {};
+			boost::system::error_code ec;
+			auto size = socket.read_some (boost::asio::buffer (bytes), ec);
+			if (ec == boost::asio::error::eof || ec == boost::asio::error::connection_reset) break;
+			if (ec == boost::asio::error::would_block || ec == boost::asio::error::try_again)
+			{
+				std::this_thread::sleep_for (std::chrono::milliseconds (5));
+				continue;
+			}
+			assert (!ec && reply.size () + size < 1024);
+			reply.append (bytes.data (), size);
+		}
+		assert (reply.starts_with ("HELLO REPLY RESULT=OK") == valid);
+		assert (reply.find ("HELLO REPLY RESULT=I2P_ERROR") != reply.npos);
+		assert (reply.find (token) == reply.npos && reply.find ("PONG") == reply.npos);
+	};
+	handshake ("HELLO VERSION\nPING\n", false);
+	handshake ("HELLO VERSION USER=one USER=one PASSWORD=" + token + "\nPING\n", false);
+	handshake ("HELLO VERSION USER=one PASSWORD=\"" + token + "\nPING\n", false);
+	handshake ("HELLO VERSION USER=one PASSWORD=" + token + "\nHELLO VERSION\nPING\n", true);
+	bridge.Stop ();
+	assert (bridge.GetAuthenticationFailures () == 4);
+	for (unsigned i = 0; i < LocalClientAuth::MaxFailures; ++i) assert (!policy->Verify ("one", {}));
+	assert (!policy->Verify ("one", token));
+}
+
 } // namespace
 
 int main ()
@@ -51,6 +126,7 @@ int main ()
 	i2p::config::Init ();
 	if (!i2p::crypto::InitCrypto (false)) return 1;
 	auto cryptoCleanup = i2p::modern::ScopeExit ([] { i2p::crypto::TerminateCrypto (); });
+	TestSAMAuth ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer
 	// must hold a 32 KiB datagram plus its header.
@@ -61,6 +137,7 @@ int main ()
 	// Sockets below only construct their (unbound) TCP objects; the bridge
 	// is not started until the loopback send test.
 	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	assert (!bridge.RequiresAuthentication ());
 	TestSession session (bridge);
 
 	std::vector<std::shared_ptr<SAMSocket>> sockets;

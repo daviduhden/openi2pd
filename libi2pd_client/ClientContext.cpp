@@ -81,10 +81,13 @@ namespace client
 			i2p::config::GetOption ("sam.portudp", samPortUDP);
 			bool singleThread;
 			i2p::config::GetOption ("sam.singlethread", singleThread);
-			LogPrint (eLogInfo, "Clients: Starting SAM bridge at ", samAddr, ":[", samPortTCP, "|", samPortUDP, "]");
+			bool requireAuth = false;
+			i2p::config::GetOption ("sam.auth", requireAuth);
+			LogPrint (eLogInfo, "Clients: Starting SAM bridge at ", samAddr, ":", samPortTCP);
 			try
 			{
-				m_SamBridge = std::make_unique<SAMBridge> (samAddr, samPortTCP, samPortUDP, singleThread);
+				auto policy = requireAuth ? LocalClientAuth::Load (LocalClientAuth::Service::SAM) : nullptr;
+				m_SamBridge = std::make_unique<SAMBridge> (samAddr, samPortTCP, samPortUDP, singleThread, policy);
 				m_SamBridge->Start ();
 			}
 			catch (std::exception & e)

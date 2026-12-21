@@ -130,6 +130,8 @@ my @scripts = (
     'tools/scripts/validate-branding.pl',
     'tools/scripts/check-workflows.pl',
     'tools/scripts/check-shell-policy.pl',
+    'tools/scripts/provision-client-auth.pl',
+    'tools/tests/client-auth.t',
     'tools/tests/cpp-comment-integrity.t',
     'tools/tests/i2pdctl.t',
     'tools/tests/validate-branding.t',
@@ -218,7 +220,7 @@ SKIP: {
 my %allowed_module = map { $_ => 1 } qw(
   strict warnings lib constant utf8
   Carp Config Cwd Digest::SHA Encode Errno File::Basename File::Copy File::Find File::Path File::Spec File::Temp
-  FindBin Getopt::Long HTTP::Tiny IO::Select IO::Socket::INET IPC::Open3
+  Fcntl FindBin Getopt::Long HTTP::Tiny IO::Select IO::Socket::INET IPC::Open3
   JSON::PP POSIX Symbol Test::More Time::HiRes
 );
 

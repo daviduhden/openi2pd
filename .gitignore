@@ -290,3 +290,10 @@ android/**/*.keystore
 *.secret
 .env
 .env.*
+
+# Local application authentication material
+sam-clients/
+i2cp-clients/
+sam.auth
+i2cp.auth
+*.token

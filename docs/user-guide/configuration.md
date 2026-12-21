@@ -221,6 +221,43 @@ sam.address                            | The address to listen on (SAM bridge)
 sam.port                               | Port of SAM bridge. Usually 7656. SAM is off if not specified
 sam.portudp                            | PortUDP of SAM bridge. Usually 7655.
 sam.singlethread                       | If false every SAM session runs in own thread. (default: true)
+sam.auth                               | Require a per-application token on loopback TCP. Defaults to false.
+
+With `sam.auth=true`, each socket must send `USER` and `PASSWORD` in
+`HELLO VERSION`. Use the account name and its 64 lowercase hexadecimal
+token characters, without the file's final newline. The bridge refuses
+UDP forwarding, UDP input and STREAM FORWARD. Use STREAM ACCEPT and
+TCP-framed datagrams. Session IDs remain unique across the bridge.
+The AUTH command cannot edit the policy. Authentication provides no
+transport encryption.
+
+#### Provision local application tokens
+
+In an empty, owner-only directory outside the checkout, run the source
+utility on POSIX. Replace the script path with its absolute path.
+
+```sh
+perl /path/to/openi2pd/tools/scripts/provision-client-auth.pl sam browser reader
+```
+
+The utility creates a fresh `sam-clients` directory. Deliver each
+`NAME.token` privately to that application only. Install only `sam.auth`
+as a regular file in the router data directory, owned by the daemon
+account with mode 0600. Keep the directory private. Windows operators
+can transfer the generated verifier file with a restrictive ACL.
+Use a fresh private directory and replace the verifier file atomically
+before restart to rotate or revoke access. A missing, malformed or
+empty policy prevents authenticated startup. No application password
+or token belongs in command arguments, configuration, logs or IPC.
+
+Each LF-terminated record contains the service, account and lowercase
+SHA-256 digest of `service:account:token`, separated by colons. Use
+only independently generated random 256-bit tokens. Human passwords
+are unsuitable. The listener accepts up to 64 accounts, with ASCII
+letters, digits, underscore and hyphen in names of 1 to 32 characters.
+After 16 failed verifications in a one-minute window the listener
+refuses further attempts until that window ends. This shared limit
+also affects legitimate applications.
 
 ### BOB interface
 

@@ -1,0 +1,66 @@
+#!/usr/bin/env perl
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# Exercise private application credential provisioning without
+# disclosing generated tokens or verifiers in TAP diagnostics.
+
+use 5.016;
+use strict;
+use warnings;
+use Cwd qw(getcwd);
+use Digest::SHA qw(sha256_hex);
+use File::Temp qw(tempdir tempfile);
+use IPC::Open3 qw(open3);
+use FindBin qw($Bin);
+use Test::More;
+
+plan skip_all => 'POSIX provisioning only' if $^O eq 'MSWin32';
+
+sub read_record {
+    my ($path) = @_;
+    open my $in, '<:raw', $path or die "Cannot open output\n";
+    my @info = stat $in;
+    is($info[2] & 0777, 0600, 'private mode');
+    my $line = <$in>;
+    ok(!defined scalar <$in>, 'single record');
+    close $in or die "Cannot close output\n";
+    chomp $line;
+    return $line;
+}
+
+my $script = "$Bin/../scripts/provision-client-auth.pl";
+
+sub invoke {
+    my ($capture, $path) = tempfile(UNLINK => 1);
+    my $sink = '>&' . fileno($capture);
+    my $pid = open3(my $input, $sink, $sink, $^X, $script, @_);
+    close $input or die "Cannot close input\n";
+    waitpid($pid, 0) == $pid or die "Cannot wait for helper\n";
+    my $status = $?;
+    seek $capture, 0, 0 or die "Cannot rewind output\n";
+    local $/ = undef;
+    my $text = <$capture> // q{};
+    close $capture or die "Cannot close capture\n";
+    ok($text !~ /[0-9a-f]{64}/xms, 'no credential material in output');
+    return $status;
+}
+
+my $previous = getcwd();
+my $root = tempdir(CLEANUP => 1);
+chdir $root or die "Cannot enter temporary directory\n";
+ok(invoke('sam', 'one', 'one') != 0, 'duplicate refused');
+ok(invoke('sam', '../bad') != 0, 'path refused');
+for my $service (qw(sam i2cp)) {
+    is(invoke($service, 'one'), 0, 'fresh provision');
+    my $dir = "$service-clients";
+    my $token = read_record("$dir/one.token");
+    ok($token =~ /\A[0-9a-f]{64}\z/xms, '256-bit token encoding');
+    my $record = read_record("$dir/$service.auth");
+    my $prefix = "$service:one:";
+    ok($record eq $prefix . sha256_hex($prefix . $token), 'scoped verifier');
+    ok(invoke($service, 'one') != 0, 'refuse overwrite');
+    ok(read_record("$dir/one.token") eq $token, 'original retained');
+}
+chdir $previous or die "Cannot restore directory\n";
+done_testing();

@@ -115,6 +115,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/validate-branding.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-workflows.pl"
       "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-shell-policy.pl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/scripts/provision-client-auth.pl"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp-comment-integrity.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/i2pdctl.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate-branding.t"
@@ -166,6 +168,9 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop-helpers.t")
     set_tests_properties(perl-interop-helpers PROPERTIES LABELS "perl;interop;static" TIMEOUT 120)
     if(UNIX)
+      add_test(NAME perl-client-auth
+        COMMAND "${PERL_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t")
+      set_tests_properties(perl-client-auth PROPERTIES LABELS "perl;tools;security" TIMEOUT 30)
       find_program(I2PD_POSIX_SHELL NAMES sh REQUIRED)
       foreach(shell_source IN ITEMS build/make-driver.sh debian/build-driver.sh
           contrib/static/debian/install-payload.sh contrib/openbsd/port/install-examples.sh)
@@ -268,6 +273,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/validate-branding.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-workflows.pl"
         "${CMAKE_CURRENT_SOURCE_DIR}/scripts/check-shell-policy.pl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/scripts/provision-client-auth.pl"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/client-auth.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/cpp-comment-integrity.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/i2pdctl.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate-branding.t"

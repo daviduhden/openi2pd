@@ -11,6 +11,13 @@ execution boundary is owned by [AGENTS.md](../../../../AGENTS.md).
 
 ## Script matrix
 
+The source-only `tools/scripts/provision-client-auth.pl` generates
+independent SAM and I2CP token sets in a private POSIX working directory.
+Keep account names separate from generated secrets. Verify restrictive
+modes, no overwrite and domain binding in `tools/tests/client-auth.t`
+(`perl-client-auth`). Use boolean assertions for secret-derived values
+so failed comparisons cannot print either operand.
+
 | Script | Purpose | Runtime rule |
 |---|---|---|
 | `scripts/validate-agent-knowledge.pl`, `scripts/lib/` | Shared AK001-AK006/AKX001 worktree/range/configuration/report contract | Core Perl and argument-list Git; reads only |

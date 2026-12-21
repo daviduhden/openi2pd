@@ -344,6 +344,13 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- Authenticated SAM accepts a principal only during HELLO. Keep the
+  receive buffer borrowed during verification and wipe consumed bytes
+  after compaction. Include the principal in session lookup, teardown,
+  acceptor rearming, subsession registration and deferred callbacks.
+  UDP has no authenticated socket binding. Leave it unopened, refuse
+  forwarding and require a fresh HELLO on each STREAM socket. Never
+  expose application tokens or verifier records through control IPC.
 - I2CP multiplexing uses one primary socket and a bounded child array.
   Route only session-prefixed bodies through that connection's slots.
   Never use the server-wide lookup to select a child from client input.

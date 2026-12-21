@@ -1,0 +1,63 @@
+#!/usr/bin/env perl
+# See the LICENSE file at the top of the project tree for copyright
+# and license details.
+#
+# Generate application tokens in a new private POSIX directory.
+# Arguments contain only the service name and public account names.
+# A verifier file is published last, after all client files close.
+
+use 5.016;
+use strict;
+use warnings;
+use Digest::SHA qw(sha256_hex);
+use Fcntl qw(O_WRONLY O_CREAT O_EXCL);
+
+sub write_private {
+    my ($path, $contents) = @_;
+    sysopen my $out, $path, O_WRONLY | O_CREAT | O_EXCL, 0600
+        or die "Cannot create private output\n";
+    print {$out} $contents or die "Cannot write private output\n";
+    close $out or die "Cannot close private output\n";
+    return;
+}
+
+sub check_inputs {
+    my ($service, @names) = @_;
+    die "Usage: provision-client-auth.pl sam|i2cp USER [USER ...]\n"
+        if !defined $service || $service !~ /\A(?:sam|i2cp)\z/xms || !@names || @names > 64;
+    my %seen;
+    for my $name (@names) {
+        die "Invalid account list\n"
+            if $name !~ /\A[a-zA-Z0-9_-]{1,32}\z/xms || $seen{$name}++;
+    }
+    die "POSIX provisioning required\n" if $^O eq 'MSWin32';
+    my @parent = stat q{.};
+    die "Use a private working directory\n"
+        if !@parent || $parent[4] != $> || ($parent[2] & 0077);
+    return;
+}
+
+sub provision {
+    my ($service, @names) = @_;
+    check_inputs($service, @names);
+    umask 0077;
+    my $directory = "$service-clients";
+    mkdir $directory, 0700 or die "Cannot create a fresh output directory\n";
+    chdir $directory or die "Cannot enter private output directory\n";
+    open my $rng, '<:raw', '/dev/urandom' or die "Random source unavailable\n";
+    my $records = q{};
+    for my $name (@names) {
+        my $length = read $rng, my $bytes, 32;
+        die "Random source failed\n" if !defined $length || $length != 32;
+        my $token = unpack 'H*', $bytes;
+        my $prefix = "$service:$name:";
+        write_private("$name.token", "$token\n");
+        $records .= $prefix . sha256_hex($prefix . $token) . "\n";
+    }
+    close $rng or die "Random source close failed\n";
+    write_private('policy.new', $records);
+    rename 'policy.new', "$service.auth" or die "Cannot publish policy\n";
+    return;
+}
+
+provision(@ARGV);

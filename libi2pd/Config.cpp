@@ -302,6 +302,7 @@ namespace config
 			"sam.address", value<std::string> ()->default_value ("127.0.0.1"), "SAM listen address") ("sam.port",
 			value<uint16_t> ()->default_value (7656),
 			"SAM listen TCP port") ("sam.portudp", value<uint16_t> ()->default_value (0), "SAM listen UDP port") (
+			"sam.auth", value<bool> ()->default_value (false), "Require loopback SAM tokens from sam.auth") (
 			"sam.singlethread", value<bool> ()->default_value (true), "Sessions run in the SAM bridge's thread");
 
 		options_description bob ("BOB options");

@@ -151,7 +151,7 @@ jobs:
       - name: Run Test::More suites
         shell: bash
         run: |
-          prove -v tools/tests/i2pdctl.t tools/tests/validate-branding.t \
+          prove -v tools/tests/i2pdctl.t tools/tests/validate-branding.t tools/tests/client-auth.t \
             tools/tests/perl-portability.t tools/tests/maintenance-checkers.t \
             tools/tests/make-drivers.t tools/tests/interop-helpers.t \
             tests/agent_knowledge_validator/test_validator.t \

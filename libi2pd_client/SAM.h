@@ -43,6 +43,7 @@
 #include "Datagram.h"
 #include "Destination.h"
 #include "Expected.h"
+#include "LocalClientAuth.h"
 
 namespace i2p
 {
@@ -99,9 +100,8 @@ namespace client
 	// a second ACCEPT/FORWARD from a protocol error.
 	constexpr std::string_view SAM_STREAM_STATUS_TIMEOUT { "STREAM STATUS RESULT=TIMEOUT\n" };
 	constexpr std::string_view SAM_STREAM_STATUS_ALREADY_ACCEPTING { "STREAM STATUS RESULT=ALREADY_ACCEPTING\n" };
-	// openi2pd has no SAM authenticator, so AUTH is refused without
-	// closing the control connection (SAMv3Handler keeps it for a failed
-	// AUTH).
+	// Provisioning belongs to the operator. Even authenticated
+	// applications cannot change the listener policy with AUTH.
 	constexpr std::string_view SAM_AUTH_STATUS_I2P_ERROR {
 		"AUTH STATUS RESULT=I2P_ERROR MESSAGE=\"AUTH is not supported\"\n"
 	};
@@ -736,7 +736,7 @@ namespace client
 
 		void Terminate (const char * reason);
 
-		bool IsSession (std::string_view id) const;
+		bool IsSession (std::string_view id, LocalClientAuth::Principal principal) const;
 
 		static i2p::util::Mapping ExtractParams (std::string_view buf);
 
@@ -860,6 +860,7 @@ namespace client
 
 	private:
 		SAMBridge & m_Owner;
+		std::atomic<LocalClientAuth::Principal> m_Principal { 0 };
 		Socket_t m_Socket;
 		boost::asio::steady_timer m_Timer;
 		// Separate timer for the HELLO/inter-command deadline: m_Timer is
@@ -1057,6 +1058,7 @@ namespace client
 	struct SAMSession
 	{
 		SAMBridge & m_Bridge;
+		LocalClientAuth::Principal principal = 0;
 		std::string Name;
 		SAMSessionType Type;
 		i2p::datagram::DatagramVersion DatagramVersion;
@@ -1164,7 +1166,11 @@ namespace client
 	class SAMBridge : private i2p::util::RunnableService
 	{
 	public:
-		SAMBridge (const std::string & address, uint16_t portTCP, uint16_t portUDP, bool singleThread);
+		SAMBridge (const std::string & address, uint16_t portTCP, uint16_t portUDP, bool singleThread,
+			std::shared_ptr<LocalClientAuth> auth = nullptr);
+		bool RequiresAuthentication () const { return static_cast<bool> (m_Auth); }
+		uint64_t GetAuthenticationFailures () const { return m_Auth ? m_Auth->Failures () : 0; }
+		auto GetEndpoint () const { return m_Acceptor.local_endpoint (); }
 		~SAMBridge ();
 
 		void Start ();
@@ -1183,6 +1189,7 @@ namespace client
 		/// @param destination base64 private keys, or empty for a transient
 		///   identity created from SIGNATURE_TYPE/CRYPTO_TYPE
 		/// @param params other options, applied only to a new destination
+		/// @param principal verified listener identity, zero if disabled
 		/// @return a newly registered session, or a typed failure for invalid
 		///   destination material/orphaned state or an occupied session ID.
 		///
@@ -1191,17 +1198,18 @@ namespace client
 		/// and the options mapping are never logged.
 		SAMSessionCreateResult CreateSession (std::string_view id, SAMSessionType type,
 			std::string_view destination, // empty string means transient
-			const i2p::util::Mapping & params);
+			const i2p::util::Mapping & params, LocalClientAuth::Principal principal = 0);
 		/// Insert a session under its ID and report whether the ID was free.
 		/// Used for SESSION ADD subsessions after the caller has checked the
 		/// (style, receive protocol, listen port) key; an already used ID
 		/// fails and the caller answers SESSION STATUS instead of sharing
 		/// state.
 		bool AddSession (std::shared_ptr<SAMSession> session);
-		void CloseSession (std::string_view id);
-		std::shared_ptr<SAMSession> FindSession (std::string_view id) const;
+		void CloseSession (std::string_view id, LocalClientAuth::Principal principal = 0);
+		std::shared_ptr<SAMSession> FindSession (std::string_view id, LocalClientAuth::Principal principal = 0) const;
 
-		std::list<std::shared_ptr<SAMSocket>> ListSockets (std::string_view id) const;
+		std::list<std::shared_ptr<SAMSocket>> ListSockets (
+			std::string_view id, LocalClientAuth::Principal principal = 0) const;
 
 		/* Send raw data to a remote endpoint from UDP. Buffers are
 		 * copied, so callers may release them. Sends are queued on
@@ -1237,6 +1245,8 @@ namespace client
 			std::shared_ptr<boost::asio::steady_timer> timer);
 
 	private:
+		friend class SAMSocket;
+		const std::shared_ptr<LocalClientAuth> m_Auth;
 		bool m_IsSingleThread;
 		boost::asio::ip::tcp::acceptor m_Acceptor;
 		boost::asio::ip::udp::endpoint m_DatagramEndpoint, m_SenderEndpoint;

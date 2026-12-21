@@ -35,3 +35,10 @@ router.keys
 router.info
 i2p
 netDb
+
+# Local application authentication material
+sam-clients/
+i2cp-clients/
+sam.auth
+i2cp.auth
+*.token
