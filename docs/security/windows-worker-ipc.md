@@ -158,7 +158,7 @@ successful probe covers initialization,
 not authenticated IPC, restart or shutdown. Debugger instrumentation can
 also change initialization behavior; record the exact image and settings.
 
-`WindowsIsolation.cpp` is the role authority. Storage, log, crypto and admin
+`WindowsIsolation.cpp` is the role authority. Storage, log, crypto, reseed verifier and admin
 use a low-privilege AppContainer (no `internetClient`); network uses a
 non-low-privilege AppContainer with `internetClient` and
 `privateNetworkClientServer`; the supervisor uses the restricted token because
@@ -173,6 +173,23 @@ delegated root, and uses `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` plus the
 LPAC all-applications opt-out for containers. A restricted token is never
 silently substituted for a role that requires a container. Profiles are durable
 and are not deleted automatically; cleanup is an operator action.
+
+## Signed reseed extraction
+
+With `privsep.reseedverifier=true`, the daemon starts the same executable
+in the dedicated `openi2pd.reseed-verifier` low-privilege AppContainer.
+Only the authenticated pipe carries [signed reseed batches](ipc-protocol.md#signed-reseed-verifier).
+The worker receives no network capability, write root, mirror URL or
+delegated file handle. It must complete its hello and crypto initialization
+before the core accepts its readiness reply. The worker rechecks the SU3
+signature and extracts in memory. The core retains trust selection and
+independently checks each candidate before admission.
+
+A lost pipe or malformed terminal acknowledgement retires the generation.
+Restart the daemon to restore verification. There is no replay or local
+extraction fallback. Windows pipe tests cover role restrictions and
+refused batches. Execution with the deployed provider and an actual
+low-privilege AppContainer remains pending manual CI.
 
 ## File logging
 
@@ -202,8 +219,8 @@ queue overflow. Neither measures records lost after successful IPC.
 
 The AppContainer capability set is the boundary:
 
-- storage/log/crypto/admin: no `internetClient`; storage/log receive
-  individual file handles after authentication. Crypto/admin have no write root.
+- storage/log/crypto/admin/reseed-verifier: no `internetClient`; storage/log receive
+  individual file handles after authentication. Crypto, admin and the verifier have no write root.
 - network: `internetClient` and `privateNetworkClientServer`, no delegated
   write root; it can still write inside its own AppContainer profile folder,
   which is a documented residual;

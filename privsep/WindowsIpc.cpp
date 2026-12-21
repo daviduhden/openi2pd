@@ -28,6 +28,7 @@
 // cycle is
 // resolved by the include guard.
 #include "WindowsIsolation.h"
+#include "ReseedVerifier.h"
 #include "LogWorker.h"
 #include "Modern.h"
 
@@ -243,6 +244,7 @@ namespace
 		case WindowsWorkerRole::Network: return L"network";
 		case WindowsWorkerRole::Crypto: return L"crypto";
 		case WindowsWorkerRole::Admin: return L"admin";
+		case WindowsWorkerRole::ReseedVerifier: return L"reseed-verifier";
 		}
 		return L"unknown";
 	}
@@ -256,7 +258,8 @@ namespace
 		case WindowsWorkerRole::Storage:
 		case WindowsWorkerRole::Network:
 		case WindowsWorkerRole::Crypto:
-		case WindowsWorkerRole::Admin: return true;
+		case WindowsWorkerRole::Admin:
+		case WindowsWorkerRole::ReseedVerifier: return true;
 		}
 		return false;
 	}
@@ -270,6 +273,7 @@ namespace
 			{ "network", WindowsWorkerRole::Network },
 			{ "crypto", WindowsWorkerRole::Crypto },
 			{ "admin", WindowsWorkerRole::Admin },
+			{ "reseed-verifier", WindowsWorkerRole::ReseedVerifier },
 		};
 		for (const auto & entry : roles)
 			if (entry.first == name) return entry.second;
@@ -1752,6 +1756,7 @@ bool WindowsAllowsOperation (WindowsWorkerRole role, MessageType type)
 	switch (role)
 	{
 	case WindowsWorkerRole::Supervisor: return AllowsOperation (EndpointRole::Supervisor, type);
+	case WindowsWorkerRole::ReseedVerifier: return AllowsOperation (EndpointRole::ReseedVerifier, type);
 	case WindowsWorkerRole::Log:
 		// ConfigureLogFd promises one descriptor. The Windows pipe transport
 		// has no descriptor channel, so accepting it would silently drop the
@@ -1815,6 +1820,7 @@ WindowsWorkerPolicy GetWindowsWorkerPolicy (WindowsWorkerRole role)
 		break;
 	case WindowsWorkerRole::Crypto:
 	case WindowsWorkerRole::Admin:
+	case WindowsWorkerRole::ReseedVerifier:
 		policy.allowNetwork = false;
 		policy.allowPersistentWrites = false;
 		policy.useJobObject = true;
@@ -2542,6 +2548,7 @@ int RunWindowsWorker (std::string_view roleArgument, std::string_view pipeName, 
 	// The handshake is consumed and accepted before the role applies: the
 	// registry lets only the core receive WorkerHello.
 	channel.SetRole (*role);
+	if (*role == WindowsWorkerRole::ReseedVerifier) return RunWindowsReseedVerifier (channel);
 	WindowsLogSink logFile;
 	uint32_t storageRequest = 0;
 	while (true)

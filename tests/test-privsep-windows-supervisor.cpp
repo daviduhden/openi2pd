@@ -468,7 +468,8 @@ void TestRoleIdentityPolicy ()
 	assert (!WindowsRoleNeedsWriteRoot (WindowsWorkerRole::Network));
 
 	for (const auto role : { WindowsWorkerRole::Supervisor, WindowsWorkerRole::Log, WindowsWorkerRole::Storage,
-			 WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin })
+			 WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin,
+			 WindowsWorkerRole::ReseedVerifier })
 	{
 		const auto name = WindowsWorkerSupervisorName (role);
 		assert (!name.empty ());

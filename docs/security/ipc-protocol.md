@@ -199,6 +199,8 @@ after daemonization and before netDb startup. On OpenBSD it starts before
 the process creation barrier, then pledges only `stdio`. The core retains
 `proc` to reap this child. On Linux the verifier uses the crypto role's
 socket-denying seccomp profile and Landlock with no delegated path.
+Windows uses the [capability-free verifier LPAC](windows-worker-ipc.md)
+and an authenticated message-mode pipe.
 No directory, file descriptor, private key, mirror URL or destination
 identifier is an input to the protocol.
 
@@ -216,7 +218,7 @@ against a malicious worker.
 | 30 `ReseedBegin` | Strictly increasing batch generation, total length, freshness bit, signer ID and one DER public key, up to 2,048 bytes |
 | 31 `ReseedChunk` | Generation, contiguous byte offset and up to 8,192 bytes |
 | 32 `ReseedExtract` | Generation after exact input completion, returns candidate count or a parser refusal |
-| 33 `ReseedNext` | Generation and next index, up to 400 records |
+| 33 `ReseedNext` | Generation and next index, up to 400 records, followed by one mandatory close at index=count |
 | 34 `ReseedReply` | Same request ID, generation and operation, with index and up to 4,096 bytes for one record |
 
 The worker accepts at most 8 MiB of signed data plus a 512-byte signature.
@@ -225,8 +227,12 @@ quota violations, cancellation in flight, channel loss or timeout retire
 the worker without local extraction or automatic replay. Restart the
 daemon to restore a lost worker. A fully correlated parse refusal permits
 a new generation. Unsigned ZIP import is disabled with this option.
-The TUI shows aggregate counts. Android and Windows reject requested
-isolation and retain their existing defaults when disabled.
+Every result, including zero candidates or parser refusal (count
+`UINT32_MAX`), needs an explicit close. The terminal reply contains
+only the count after the correlation fields. No candidate reaches the
+core admission path until this acknowledgement is complete. An older
+worker that omits it cannot be used with this client. Deploy the worker
+and core from the same executable. The TUI shows aggregate counts.
 
 The worker handshake, negative Linux profile checks, re-verification of
 a generated multi-frame fixture, and interrupted uploads require manual

@@ -746,6 +746,7 @@ if(WIN32)
   )
   list(APPEND PRIVSEP_SOURCES
     "${PROJECT_ROOT}/privsep/LogWorker.cpp"
+    "${PROJECT_ROOT}/privsep/ReseedVerifier.cpp"
     "${PROJECT_ROOT}/privsep/WindowsIpc.cpp"
     "${PROJECT_ROOT}/privsep/WindowsIsolation.cpp"
     "${PROJECT_ROOT}/privsep/WindowsSupervisor.cpp"

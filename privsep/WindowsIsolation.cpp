@@ -54,7 +54,9 @@ namespace i2p::privsep
 {
 namespace
 {
-	constexpr size_t WINDOWS_ROLE_COUNT = static_cast<size_t> (WindowsWorkerRole::Admin) + 1;
+	constexpr size_t WINDOWS_ROLE_COUNT = static_cast<size_t> (WindowsWorkerRole::ReseedVerifier) + 1;
+	static_assert (static_cast<uint8_t> (WindowsWorkerRole::ReseedVerifier)
+		== static_cast<uint8_t> (WindowsIsolationRole::ReseedVerifier));
 
 	// The Windows vocabulary is duplicated in the platform-free capability
 	// header so the mapping can be reviewed and tested everywhere. Pin the
@@ -90,6 +92,7 @@ namespace
 		case WindowsWorkerRole::Network: return L"network";
 		case WindowsWorkerRole::Crypto: return L"crypto";
 		case WindowsWorkerRole::Admin: return L"admin";
+		case WindowsWorkerRole::ReseedVerifier: return L"reseed-verifier";
 		}
 		return L"unknown";
 	}
@@ -281,7 +284,8 @@ namespace
 		MakeIsolation (true, false, true, true, false),
 		// Crypto: key operations over the local channel only.
 		MakeIsolation (true, true, false, false, false),
-		// Admin: control-plane requests only.
+		// Reseed and admin use distinct capability-free profiles.
+		MakeIsolation (true, true, false, false, false),
 		MakeIsolation (true, true, false, false, false)
 	};
 

@@ -307,6 +307,7 @@ constexpr std::string_view WindowsWorkerSupervisorName (WindowsWorkerRole role)
 	case WindowsWorkerRole::Network: return "windows-network";
 	case WindowsWorkerRole::Crypto: return "windows-crypto";
 	case WindowsWorkerRole::Admin: return "windows-admin";
+	case WindowsWorkerRole::ReseedVerifier: return "windows-reseed-verifier";
 	}
 	return "windows-worker";
 }

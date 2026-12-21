@@ -87,7 +87,8 @@ enum class WindowsWorkerRole : uint8_t
 	Storage,
 	Network,
 	Crypto,
-	Admin
+	Admin,
+	ReseedVerifier
 };
 
 /*

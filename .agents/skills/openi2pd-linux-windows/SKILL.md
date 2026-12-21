@@ -102,6 +102,15 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+For the Windows SU3 worker, keep `WindowsWorkerRole::ReseedVerifier`
+and its portable isolation mapping paired with the dedicated LPAC
+profile. Confirm the supervisor performs no concurrent pump during a
+batch. Trace `ReseedNext` through the final count acknowledgement in
+`privsep/ReseedVerifier.cpp`, including the empty and refused cases.
+The pipe test exercises a refusal and a bad close. It cannot establish
+that the crypto provider starts inside an LPAC. Require separate
+authenticated child-startup evidence with the installed provider.
+
 The Windows log worker uses an append-only write-through handle.
 Keep the ordered record, Ping and matching empty Pong on one pipe
 under one deadline. IDs 1 and 2 belong to setup. A late reply

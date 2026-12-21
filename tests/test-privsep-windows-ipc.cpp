@@ -49,6 +49,7 @@
 #include <vector>
 
 #include "privsep/WindowsIpc.h"
+#include "privsep/ReseedVerifier.h"
 
 using namespace i2p::privsep;
 
@@ -219,7 +220,8 @@ void WriteRawRecord (HANDLE pipe, const std::string & record)
 void TestPolicyAndRoles ()
 {
 	static constexpr WindowsWorkerRole kRoles[] = { WindowsWorkerRole::Supervisor, WindowsWorkerRole::Log,
-		WindowsWorkerRole::Storage, WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin };
+		WindowsWorkerRole::Storage, WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin,
+		WindowsWorkerRole::ReseedVerifier };
 
 	for (auto role : kRoles)
 	{
@@ -238,6 +240,10 @@ void TestPolicyAndRoles ()
 		// refusal is the one reply it must be able to read.
 		assert (WindowsAllowsOperation (role, MessageType::WindowsRouterRead)
 			== (role == WindowsWorkerRole::Storage));
+		for (auto type : { MessageType::ReseedBegin, MessageType::ReseedChunk,
+				 MessageType::ReseedExtract, MessageType::ReseedNext })
+			assert (WindowsAllowsOperation (role, type) == (role == WindowsWorkerRole::ReseedVerifier));
+		assert (!WindowsAllowsOperation (role, MessageType::ReseedReply));
 		assert (WindowsAllowsOperation (role, MessageType::Ping));
 		assert (WindowsAllowsOperation (role, MessageType::Shutdown));
 		assert (WindowsAllowsOperation (role, MessageType::Error));
@@ -905,6 +911,76 @@ void TestFrameBounds ()
 	client->Close ();
 }
 
+// Exercise the actual verifier service over a local pipe. The
+// malformed DER yields a parser refusal. Require an explicit close
+// before allowing another epoch and reject a mismatched close.
+void TestVerifierBatchClosure ()
+{
+	const auto name = MakeTestPipeName (L"su3-batch");
+	auto server = WindowsServer::Create (name);
+	assert (server);
+	int status = -1;
+	std::thread worker ([&]
+	{
+		auto pipe = WindowsChannel::ConnectBound (name, GetCurrentProcessId (), CurrentSessionId (), 5000);
+		assert (pipe);
+		pipe->SetRole (WindowsWorkerRole::Crypto);
+		assert (RunWindowsReseedVerifier (*pipe) == 1);
+		pipe->SetRole (WindowsWorkerRole::ReseedVerifier);
+		status = RunWindowsReseedVerifier (*pipe);
+	});
+	auto pipe = server->Accept (5000);
+	assert (pipe);
+	pipe->SetRole (WindowsWorkerRole::ReseedVerifier);
+	pipe->SetCoreRole ();
+	assert (RunWindowsReseedVerifier (*pipe) == 1);
+	assert (pipe->Send ({ MessageType::Ping, 1, {} }));
+	auto pong = pipe->Receive (10000);
+	assert (pong && *pong && (**pong).type == MessageType::Pong);
+	uint32_t request = 1;
+	for (uint32_t epoch : { 1U, 2U })
+	{
+		auto exchange = [&] (MessageType operation, PayloadWriter & fields, bool count)
+		{
+			assert (pipe->Send ({ operation, ++request, fields.Data () }));
+			auto reply = pipe->Receive (5000);
+			assert (reply && *reply && (**reply).type == MessageType::ReseedReply);
+			assert ((**reply).requestId == request);
+			PayloadWriter expected;
+			expected.WriteU32 (epoch);
+			expected.WriteU16 (static_cast<uint16_t> (operation));
+			if (count) expected.WriteU32 (UINT32_MAX);
+			assert ((**reply).payload == expected.Data ());
+		};
+		PayloadWriter begin;
+		begin.WriteU32 (epoch);
+		begin.WriteU32 (1);
+		begin.WriteU8 (0);
+		begin.WriteString ("fixture");
+		begin.WriteRaw ("x");
+		exchange (MessageType::ReseedBegin, begin, false);
+		PayloadWriter chunk;
+		chunk.WriteU32 (epoch);
+		chunk.WriteU32 (0);
+		chunk.WriteRaw ("x");
+		exchange (MessageType::ReseedChunk, chunk, false);
+		PayloadWriter extract;
+		extract.WriteU32 (epoch);
+		exchange (MessageType::ReseedExtract, extract, true);
+		PayloadWriter terminal;
+		terminal.WriteU32 (epoch);
+		terminal.WriteU32 (epoch == 1 ? UINT32_MAX : 0U);
+		if (epoch == 1) exchange (MessageType::ReseedNext, terminal, true);
+		else
+		{
+			assert (pipe->Send ({ MessageType::ReseedNext, ++request, terminal.Data () }));
+			assert (!pipe->Receive (5000));
+		}
+	}
+	worker.join ();
+	assert (status == 1);
+}
+
 void TestLegacyAcceptRoundTripAndTimeout ()
 {
 	const std::wstring name = MakeTestPipeName (L"legacy");
@@ -1214,6 +1290,7 @@ int main ()
 	TestLogFileDelegation ();
 	TestRouterFileDelegation ();
 	TestPolicyAndRoles ();
+	TestVerifierBatchClosure ();
 	TestNonceCodec ();
 	TestWorkerHelloCodec ();
 	TestPrivatePipeNameAndSquatting ();

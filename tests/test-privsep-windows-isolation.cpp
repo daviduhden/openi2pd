@@ -148,7 +148,8 @@ std::wstring MakeFixtureDirectory (const wchar_t * suffix)
 void TestRoleTableInvariant ()
 {
 	const WindowsWorkerRole roles[] { WindowsWorkerRole::Supervisor, WindowsWorkerRole::Log, WindowsWorkerRole::Storage,
-		WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin };
+		WindowsWorkerRole::Network, WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin,
+		WindowsWorkerRole::ReseedVerifier };
 	for (const auto role : roles)
 	{
 		const auto isolation = GetWindowsRoleIsolation (role);
@@ -195,7 +196,7 @@ void TestRoleTableInvariant ()
 	assert (!network.persistentWrites);
 
 	// Crypto and admin are control-plane only.
-	for (const auto role : { WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin })
+	for (const auto role : { WindowsWorkerRole::Crypto, WindowsWorkerRole::Admin, WindowsWorkerRole::ReseedVerifier })
 	{
 		const auto isolation = GetWindowsRoleIsolation (role);
 		assert (isolation.appContainer);
@@ -235,6 +236,7 @@ void TestCapabilityMapping ()
 	// The admin worker has no process capability row yet; the gap is
 	// explicit instead of being hidden by a default.
 	assert (!WindowsRoleToProcessRole (WindowsIsolationRole::Admin).has_value ());
+	assert (WindowsRoleToProcessRole (WindowsIsolationRole::ReseedVerifier) == ProcessRole::ReseedVerifier);
 }
 
 void TestAppContainerCreation ()

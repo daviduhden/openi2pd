@@ -5,22 +5,26 @@
  * openi2pd: one pre-provisioned SU3 verifier with bounded batch IPC.
  */
 
-#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__OpenBSD__)
+#if (defined(__linux__) && !defined(__ANDROID__)) || defined(__OpenBSD__) || defined(_WIN32)
 #include "ReseedVerifier.h"
+#ifdef _WIN32
+#include "WindowsSupervisor.h"
+#else
 #include "Credentials.h"
+#include "Worker.h"
+#include <unistd.h>
+#endif
 #include "Crypto.h"
 #include "Modern.h"
 #include "RouterInfo.h"
-#include "Worker.h"
 #include <algorithm>
 #include <chrono>
 #include <mutex>
 #include <utility>
-#include <unistd.h>
 #ifdef __linux__
 #include "LinuxSandbox.h"
 #include <sys/prctl.h>
-#else
+#elif defined(__OpenBSD__)
 #include "OpenBSDSandbox.h"
 #endif
 
@@ -38,10 +42,17 @@ namespace
 	class Client final : public data::ReseedVerifier
 	{
 	public:
-		explicit Client (ChildProcess child): m_Child (std::move (child)) { }
+#ifdef _WIN32
+		using Owner = std::unique_ptr<WindowsWorkerSupervisor>;
+		WindowsChannel & Connection () { return *m_Child->Channel (); }
+#else
+		using Owner = ChildProcess;
+		Channel & Connection () { return m_Child.ChannelFd (); }
+#endif
+		explicit Client (Owner child): m_Child (std::move (child)) { }
 		bool Ready ()
 		{
-			auto & channel = m_Child.ChannelFd ();
+			auto & channel = Connection ();
 			const auto deadline = Clock::now () + 5s;
 			if (!channel.SendUntil ({ MessageType::Ping, ++m_Request, {} }, deadline)) return false;
 			auto reply = channel.ReceiveUntil (deadline);
@@ -60,7 +71,7 @@ namespace
 				|| key.empty () || key.size () > 1024) return {};
 			const auto deadline = Clock::now () + Budget;
 			++m_Epoch;
-			auto & channel = m_Child.ChannelFd ();
+			auto & channel = Connection ();
 			bool complete = false;
 			auto retire = modern::ScopeExit ([&] () noexcept
 			{
@@ -70,7 +81,7 @@ namespace
 					channel.Close ();
 					// Close precedes reaping. Move assignment retires
 					// without another send or an allocation on unwind.
-					m_Child = ChildProcess {};
+					m_Child = Owner {};
 				}
 			});
 			auto exchange = [&] (MessageType type, const PayloadWriter & request) -> std::optional<std::string>
@@ -126,17 +137,12 @@ namespace
 			PayloadReader fields (*result);
 			auto count = fields.ReadU32 ();
 			if (!count || !fields.Done ()) return {};
-			// A correlated parser refusal consumed and cleared the
-			// whole batch. A subsequent mirror may use a new epoch.
-			if (*count == UINT32_MAX)
-			{
-				complete = true;
-				return {};
-			}
-			if (*count > data::MAX_RESEED_ENTRIES) return {};
+			const bool refused = *count == UINT32_MAX;
+			const uint32_t size = refused ? 0 : *count;
+			if (size > data::MAX_RESEED_ENTRIES) return {};
 			data::ReseedBatch records;
-			records.reserve (*count);
-			for (uint32_t index = 0; index < *count; ++index)
+			records.reserve (size);
+			for (uint32_t index = 0; index < size; ++index)
 			{
 				PayloadWriter next;
 				next.WriteU32 (m_Epoch);
@@ -149,13 +155,24 @@ namespace
 					|| record.Remaining () > data::MAX_RI_BUFFER_SIZE) return {};
 				records.emplace_back (reply->begin () + 4, reply->end ());
 			}
+			// Require a separate terminal acknowledgement, even for
+			// an empty result or a correlated parser refusal.
+			PayloadWriter close;
+			close.WriteU32 (m_Epoch);
+			close.WriteU32 (*count);
+			auto ack = exchange (MessageType::ReseedNext, close);
+			if (!ack) return {};
+			PayloadReader terminal (*ack);
+			auto closed = terminal.ReadU32 ();
+			if (!closed || *closed != *count || !terminal.Done () || token.stop_requested ()) return {};
 			complete = true;
+			if (refused) return {};
 			return records;
 		}
 
 	private:
 		std::mutex m_Mutex;
-		ChildProcess m_Child;
+		Owner m_Child;
 		uint32_t m_Epoch = 0, m_Request = 0;
 		bool m_Retired = false;
 	};
@@ -166,25 +183,49 @@ namespace i2p::privsep
 {
 std::shared_ptr<data::ReseedVerifier> MakeReseedVerifier ()
 {
+#ifdef _WIN32
+	WindowsWorkerSupervisorConfig config;
+	config.role = WindowsWorkerRole::ReseedVerifier;
+	config.executable.resize (32768);
+	const auto length = GetModuleFileNameW (nullptr, config.executable.data (),
+		static_cast<DWORD> (config.executable.size ()));
+	if (!length || length >= config.executable.size ()) return {};
+	config.executable.resize (length);
+	auto worker = std::make_unique<WindowsWorkerSupervisor> (
+		std::string (WindowsWorkerSupervisorName (config.role)), std::move (config));
+	if (!worker->Start () || !worker->Channel () || !worker->Channel ()->IsCoreSide ()
+		|| worker->Channel ()->Role () != WindowsWorkerRole::ReseedVerifier) return {};
+	// Only the owner may retire the authenticated generation. No
+	// concurrent supervisor pump can replace it during a batch.
+	auto client = std::make_shared<Client> (std::move (worker));
+#else
 	auto worker = SpawnWorker ("reseed-verifier", {});
 	if (!worker) return {};
 	auto client = std::make_shared<Client> (std::move (*worker));
+#endif
 	if (!client->Ready ()) return {};
 	return client;
 }
 
+#ifdef _WIN32
+int RunWindowsReseedVerifier (WindowsChannel & channel)
+{
+	if (!channel.IsOpen () || !channel.RoleSet () || channel.IsCoreSide ()
+		|| channel.Role () != WindowsWorkerRole::ReseedVerifier) return 1;
+#else
 int RunReseedVerifier (int fd)
 {
 	Channel channel = Channel::Adopt (fd);
 	channel.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
 	auto peer = channel.PeerUid ();
 	if (!peer || !IsAllowedParentUid (*peer) || !::geteuid ()) return 1;
+#endif
 	if (!crypto::InitCrypto (false)) return 1;
 	auto terminate = modern::ScopeExit ([] () noexcept { crypto::TerminateCrypto (); });
 #ifdef __linux__
 	if (::prctl (PR_SET_DUMPABLE, 0, 0, 0, 0)
 		|| !ApplyLinuxSandbox (GetLinuxSandboxProfile (WorkerClass::Crypto))) return 1;
-#else
+#elif defined(__OpenBSD__)
 	// Only the already connected endpoint is needed. No descriptor
 	// transfer, new socket, filesystem or process authority survives.
 	if (::pledge ("stdio", OPENBSD_PLEDGE_EXECPROMISES) == -1) return 1;
@@ -196,7 +237,8 @@ int RunReseedVerifier (int fd)
 	std::string signer, key, bundle;
 	bool fresh = false;
 	data::ReseedBatch records;
-	enum class Phase { Idle, Receiving, Sending };
+	uint32_t count = 0;
+	enum class Phase { Idle, Receiving, Sending, Closing };
 	Phase phase = Phase::Idle;
 	auto end = Clock::time_point::max ();
 	for (;;)
@@ -250,21 +292,29 @@ int RunReseedVerifier (int fd)
 			auto batch = data::Reseeder::ExtractSigned (std::move (signer), key, std::move (bundle), fresh);
 			key.clear ();
 			index = 0;
-			reply.WriteU32 (batch ? static_cast<uint32_t> (batch->size ()) : UINT32_MAX);
+			if (batch && batch->size () > data::MAX_RESEED_ENTRIES) return 1;
+			count = batch ? static_cast<uint32_t> (batch->size ()) : UINT32_MAX;
+			reply.WriteU32 (count);
 			if (batch) records = std::move (*batch);
-			phase = records.empty () ? Phase::Idle : Phase::Sending;
+			phase = records.empty () ? Phase::Closing : Phase::Sending;
 		}
 		else if (message.type == MessageType::ReseedNext)
 		{
 			auto position = fields.ReadU32 ();
-			if (phase != Phase::Sending || !position || *position != index || !fields.Done ()
-				|| index >= records.size ()) return 1;
-			reply.WriteU32 (index);
-			reply.WriteBytes (records[index]);
-			if (++index == records.size ())
+			if (!position || !fields.Done ()) return 1;
+			if (phase == Phase::Closing)
 			{
+				if (*position != count || index != records.size ()) return 1;
 				records.clear ();
+				reply.WriteU32 (count);
 				phase = Phase::Idle;
+			}
+			else
+			{
+				if (phase != Phase::Sending || *position != index || index >= records.size ()) return 1;
+				reply.WriteU32 (index);
+				reply.WriteBytes (records[index]);
+				if (++index == records.size ()) phase = Phase::Closing;
 			}
 		}
 		else return 1;

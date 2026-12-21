@@ -340,6 +340,7 @@ enum class WindowsIsolationRole : uint8_t
 	Network,
 	Crypto,
 	Admin,
+	ReseedVerifier,
 	Count
 };
 
@@ -355,6 +356,7 @@ constexpr const char * WindowsIsolationRoleName (WindowsIsolationRole role)
 	case WindowsIsolationRole::Network: return "network";
 	case WindowsIsolationRole::Crypto: return "crypto";
 	case WindowsIsolationRole::Admin: return "admin";
+	case WindowsIsolationRole::ReseedVerifier: return "reseed-verifier";
 	case WindowsIsolationRole::Count: break;
 	}
 	return "unknown";
@@ -378,6 +380,7 @@ constexpr std::optional<ProcessRole> WindowsRoleToProcessRole (WindowsIsolationR
 	case WindowsIsolationRole::Storage: return ProcessRole::RouterStorage;
 	case WindowsIsolationRole::Network: return ProcessRole::Network;
 	case WindowsIsolationRole::Crypto: return ProcessRole::Crypto;
+	case WindowsIsolationRole::ReseedVerifier: return ProcessRole::ReseedVerifier;
 	// The administration worker has no documented process row yet: it is
 	// control-plane only. Report that instead of inventing a capability
 	// set.
@@ -409,7 +412,9 @@ inline constexpr std::array<WindowsRoleMapping, WINDOWS_ISOLATION_ROLE_COUNT> WI
 		{ WindowsIsolationRole::Crypto, ProcessRole::Crypto, "No network, no durable write, no exec." },
 		{ WindowsIsolationRole::Admin, std::nullopt,
 			"Control-plane administration worker; no process capability row exists "
-			"yet, so it stays Ipc-only and is tracked as a mapping backlog item." } }
+			"yet, so it stays Ipc-only and is tracked as a mapping backlog item." },
+		{ WindowsIsolationRole::ReseedVerifier, ProcessRole::ReseedVerifier,
+			"Authenticated SU3 batches only. No signing, network, or write root." } }
 };
 
 /*

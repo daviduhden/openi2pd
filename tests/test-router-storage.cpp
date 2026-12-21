@@ -87,7 +87,9 @@ void ExerciseVerifier ()
 	std::stop_source cancelled;
 	cancelled.request_stop ();
 	assert (!verifier->Extract ("fixture", der, body, signature, false, cancelled.get_token ()));
-	assert (verifier->Extract ("fixture", der, body, signature, false, {}) == expected);
+	// A second successful epoch requires the preceding terminal ACK.
+	for (int i = 0; i < 2; ++i)
+		assert (verifier->Extract ("fixture", der, body, signature, false, {}) == expected);
 	verifier.reset ();
 
 	// Interrupt an acknowledged partial batch. An early extract
