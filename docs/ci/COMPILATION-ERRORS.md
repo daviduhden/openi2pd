@@ -2854,3 +2854,18 @@ Identity returns the typed result and TransportSession uses contextual
 conversion. Use has_value() at the local adapter and check rejection
 of a changed signature before signing again. The test target is
 test-routercontext-update-race. All downstream steps need fresh evidence.
+
+### CE-11E9-01 — Streaming fixture lost namespace brace
+
+Revision `11e900024874b2a4029cf4ea185997a159adab14` added the
+compressed-input and nonzero-SYN cases to
+`tests/test-streaming-destination-packets.cpp` without closing the
+`namespace i2p::stream` block before `main`. `9c12b50d8` removed the old
+namespace brace while inserting the helpers, leaving the translation unit
+one closing brace short. GCC 13 and Clang 17 in Linux run 50836734681
+(jobs 156897919737 and 156897920331), both OpenSSL 3/4 matrices
+50836741535/50836746644, OpenBSD 50836751562/156897979351 and Windows
+MSYS2 50836757307/156899434173 reported `expected '}' at end of input` at
+the file end. No later test or CTest target in those jobs compiled. The
+fixture now closes the namespace after `TestNonzeroSynSequence`; fresh
+manual CI is required before attributing later test results.

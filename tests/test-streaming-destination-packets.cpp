@@ -443,6 +443,7 @@ void TestNonzeroSynSequence ()
 	{
 	}
 }
+}
 
 int main ()
 {

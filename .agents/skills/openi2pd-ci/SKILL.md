@@ -279,12 +279,17 @@ for each of the eight named cases after dropping privileges. CTest exit
 zero alone can include a skip. Keep binary and registration ownership
 unchanged when transferring the results directory.
 
-Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main)
+and the [release procedure](../openi2pd-release/SKILL.md). Never create
+version branches (`release/*`, `stable/*`, `beta/*`, `4.0.0`, `v4.0.0` or
+git-flow equivalents); releases are immutable tags on validated `main`.
 For a main candidate, correlate each job with the full commit and run
 attempt. Review failed and successful logs before accepting the
 stage-candidate manifests. Run release-preparation.yml with long_soak
 enabled and never retain the private daemon directory from
-tests/daemon-recovery.pl.
+tests/daemon-recovery.pl. Publication stays separate from every build
+workflow and is performed manually by the coordinator after explicit
+authorization.
 
 - When Android Lint stalls, inspect the arm64 JUnit XML separately.
   Compare both delayed samples in `android-lint-stacks.txt` for repeated
@@ -771,6 +776,13 @@ and termination stack still do not identify the failing initializer.
   `mkdir -p docs/generated/source-api` first. The service-contract job runs
   bare `shellcheck -s sh`; a compatibility helper may need an explicit
   `SC2317`/`SC2329` disable with a reason.
+- When a large fixture insertion stops with `expected '}' at end of input`
+  at the final line across GCC, Clang and platform lanes, check balanced
+  namespace/block delimiters around the insertion before blaming platform
+  headers. In `tests/test-streaming-destination-packets.cpp` the
+  `namespace i2p::stream` closing brace was lost while adding helpers.
+  Restore the structure and require a fresh full build; the failed job
+  never compiled any later target (CE-11E9-01).
 
 
 - After fixing first errors, re-filter the same logs by warning class; a

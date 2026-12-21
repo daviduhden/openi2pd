@@ -1,3 +1,10 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: December 21 parity validation.
+-->
+
 # December 21 parity validation
 
 ## 21abfaea97ccb40fe7b1f6dc972780ccd80164da
@@ -189,3 +196,25 @@ the separate four-case and single-case reruns. Both Java interoperability
 jobs passed six exchanges. Android passed 238 JVM and 66 API 29 tests
 with clean lint. External installation, JDK and Java dependency warnings
 continued. These successes do not close either suite failure.
+
+## Later December 21 batches (partial and failed evidence)
+
+These batches are recorded separately from the completed batches above.
+They do not validate the selected final candidate until its own matrix is run.
+
+Revision `a6964c16b2ba6df26e145f7a608e8887055a5aeb`:
+- Android [50819346740](https://github.com/daviduhden/openi2pd/actions/runs/50819346740) failed compiling `RouterControlEndpoint.java`; corrected by `e5139e296`.
+- Linux [50819341276](https://github.com/daviduhden/openi2pd/actions/runs/50819341276) reached 286 tests with eight capability skips and passed the eight-case follow-up.
+- Linux OpenSSL 3/4 [50819350744](https://github.com/daviduhden/openi2pd/actions/runs/50819350744)/[50819356689](https://github.com/daviduhden/openi2pd/actions/runs/50819356689), OpenBSD [50819390191](https://github.com/daviduhden/openi2pd/actions/runs/50819390191) and Windows [50821032740](https://github.com/daviduhden/openi2pd/actions/runs/50821032740) failed on the same test switch; corrected by `3d881c301`.
+- Packaging [50819362095](https://github.com/daviduhden/openi2pd/actions/runs/50819362095), Release preparation [50819377367](https://github.com/daviduhden/openi2pd/actions/runs/50819377367), Security [50819383868](https://github.com/daviduhden/openi2pd/actions/runs/50819383868), crypto TSan [50819369730](https://github.com/daviduhden/openi2pd/actions/runs/50819369730) and Agent Knowledge [50819334437](https://github.com/daviduhden/openi2pd/actions/runs/50819334437) succeeded for that revision.
+
+Revision `31beac8abf5e1595c23cc52347db0ac220fafff7`:
+- Android [50823264941](https://github.com/daviduhden/openi2pd/actions/runs/50823264941) failed Lint format contract (CE-31BE-01) after 249 host and 67 device tests passed; correction `a807e59e2` requires a fresh Android run.
+- Linux [50823259196](https://github.com/daviduhden/openi2pd/actions/runs/50823259196), OpenSSL 3/4 [50823271351](https://github.com/daviduhden/openi2pd/actions/runs/50823271351)/[50823277967](https://github.com/daviduhden/openi2pd/actions/runs/50823277967), OpenBSD [50823309111](https://github.com/daviduhden/openi2pd/actions/runs/50823309111), Windows [50825861197](https://github.com/daviduhden/openi2pd/actions/runs/50825861197), Packaging [50823284290](https://github.com/daviduhden/openi2pd/actions/runs/50823284290), Release preparation [50823297009](https://github.com/daviduhden/openi2pd/actions/runs/50823297009), Security [50823303273](https://github.com/daviduhden/openi2pd/actions/runs/50823303273), crypto TSan [50823289931](https://github.com/daviduhden/openi2pd/actions/runs/50823289931) and Agent Knowledge [50823253129](https://github.com/daviduhden/openi2pd/actions/runs/50823253129) succeeded.
+
+Revision `dc4cd4e22be1b722c7b05ae57acd999fcbd12a89`:
+- Linux [50829669315](https://github.com/daviduhden/openi2pd/actions/runs/50829669315), Android [50829674161](https://github.com/daviduhden/openi2pd/actions/runs/50829674161), OpenBSD [50829725062](https://github.com/daviduhden/openi2pd/actions/runs/50829725062), Linux OpenSSL 3 [50829680633](https://github.com/daviduhden/openi2pd/actions/runs/50829680633), Debian [50829698887](https://github.com/daviduhden/openi2pd/actions/runs/50829698887) and Release preparation [50829712145](https://github.com/daviduhden/openi2pd/actions/runs/50829712145) failed at `RouterContext.cpp:571` (`SigningResult` conversion, CE-DC4C-01); corrected in the following revision. Security [50829718815](https://github.com/daviduhden/openi2pd/actions/runs/50829718815) succeeded.
+
+Revision `11e900024874b2a4029cf4ea185997a159adab14` (pre-release audit candidate):
+- Agent Knowledge Validation [50836728907](https://github.com/daviduhden/openi2pd/actions/runs/50836728907), Security [50836783819](https://github.com/daviduhden/openi2pd/actions/runs/50836783819), Instrumented OpenSSL TSan [50836791469](https://github.com/daviduhden/openi2pd/actions/runs/50836791469), Packaging [50836777516](https://github.com/daviduhden/openi2pd/actions/runs/50836777516) and Android [50836764636](https://github.com/daviduhden/openi2pd/actions/runs/50836764636) succeeded; the Android production signer and API 29 emulator jobs were not selected.
+- Linux [50836734681](https://github.com/daviduhden/openi2pd/actions/runs/50836734681), Linux OpenSSL 3 [50836741535](https://github.com/daviduhden/openi2pd/actions/runs/50836741535), Linux OpenSSL 4 [50836746644](https://github.com/daviduhden/openi2pd/actions/runs/50836746644), OpenBSD [50836751562](https://github.com/daviduhden/openi2pd/actions/runs/50836751562) and Windows MSYS2 in [50836757307](https://github.com/daviduhden/openi2pd/actions/runs/50836757307) stopped at CE-11E9-01 in `tests/test-streaming-destination-packets.cpp`; their CTest, sanitizer and packaging evidence was not reached. The Linux Java interoperability and install-components jobs passed independently. The fixture namespace closure is corrected for the release-preparation candidate; no result from this revision validates the corrected tree.
