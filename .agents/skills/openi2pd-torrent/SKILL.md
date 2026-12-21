@@ -504,6 +504,12 @@ A typed null completion and an allocation exception are separate paths.
   and survives cancellation until actual retirement. Invalidate partial
   block maps with their bytes on inactivity or pause. Never hash an
   incomplete buffer allocated for overwrite.
+- Connection admission uses the effective PeerLimit, including
+  pending dials in both directions. Check HTTP and datagram tracker
+  numwant plus candidate drain against the same available slots.
+  Preserve existing peers on reduction. A zero ceiling in a legacy
+  SetLimits command preserves policy, while edits need limitsRevision.
+  Session snapshots expose the ceiling and each torrent its limit.
 - For BEP 9, trace ReplyMetadata separately from payload uploads.
   Count connection attempts before bandwidth admission, cap rejection
   frames, and debit only the actual dictionary slice from the shared

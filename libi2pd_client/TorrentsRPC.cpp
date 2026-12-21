@@ -384,7 +384,7 @@ namespace torrents
 		response["incomplete-dir-enabled"] = false;
 		response["lpd-enabled"] = false;
 		response["peer-limit-global"] = MAX_TOTAL_PEERS;
-		response["peer-limit-per-torrent"] = MAX_PEERS_PER_TORRENT;
+		response["peer-limit-per-torrent"] = m_Tunnel->PeerCeiling ();
 		response["peer-port"] = 6881;
 		response["peer-port-random-on-start"] = false;
 		response["pex-enabled"] = true;
@@ -635,6 +635,7 @@ namespace torrents
 				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetDownloadRate ()); } },
 			{ "rateUpload",
 				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->GetUploadRate ()); } },
+			{ "peer-limit", [] (std::shared_ptr<Torrent> torrent) { return boost::json::value (torrent->PeerLimit ()); } },
 			{ "peersGettingFromUs", [] (std::shared_ptr<Torrent> torrent)
 				{ return boost::json::value (torrent->GetNumUploadingToPeers ()); } },
 			{ "peersSendingToUs", [] (std::shared_ptr<Torrent> torrent)

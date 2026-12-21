@@ -800,6 +800,42 @@ struct TorrentAdmissionTestAccess
 		dialing->StartPeerDials ();
 		auto torrent = std::make_shared<Torrent> (Hash (77));
 		i2p::data::IdentHash peer { };
+		assert (torrent->PeerLimit () == 6);
+		{
+			auto tiny = Torrent::CreateV1 ("tiny", { { "", 8 } }, MIN_PIECE_LENGTH, { Hash (1) });
+			assert (tiny && tiny->PeerLimit () == 4);
+			dialing->m_Torrents.emplace (tiny->GetInfoHash (), tiny);
+			dialing->m_TorrentsByID.emplace (1, tiny);
+			std::vector<i2p::client::StreamRequestComplete> reservations;
+			for (size_t i = 0; i < 4; ++i)
+			{
+				auto callback = dialing->CreatePeerDialCompletion (tiny, peer, ePeerConnectionOriginTracker);
+				assert (callback);
+				reservations.push_back (std::move (callback));
+			}
+			assert (!dialing->CanDial (*tiny) && !tiny->HasConnectionRoom (dialing->PendingFor (*tiny)));
+			assert (!dialing->CreatePeerDialCompletion (tiny, peer, ePeerConnectionOriginTracker));
+			TorrentCommand limits { TorrentCommandKind::SetLimits };
+			limits.uploadSlots = 20;
+			limits.maxPeersPerTorrent = 2;
+			assert (dialing->ExecuteControlCommandOnService (limits).stalePage);
+			limits.policyRevision = dialing->m_LimitsRevision;
+			assert (dialing->ExecuteControlCommandOnService (limits).success);
+			assert (tiny->PeerLimit () == 2 && dialing->PendingFor (*tiny) == 4);
+			assert (dialing->ExecuteControlCommandOnService (limits).stalePage);
+			reservations.front () (nullptr);
+			assert (!dialing->CanDial (*tiny) && dialing->PendingFor (*tiny) == 3);
+			auto snapshot = dialing->BuildControlSnapshot ({ PageSection::Detail, 1 });
+			assert (snapshot && snapshot->maxPeersPerTorrent == 2 && snapshot->torrents.front ().maxPeers == 2);
+			limits.policyRevision = snapshot->session.limitsRevision;
+			limits.maxPeersPerTorrent = MAX_PEERS_PER_TORRENT;
+			assert (dialing->ExecuteControlCommandOnService (limits).success);
+			assert (dialing->CanDial (*tiny) && dialing->PeerRoom (*tiny) == 1);
+			for (auto & callback : reservations) callback (nullptr);
+			assert (dialing->m_PendingDials.empty ());
+			dialing->m_TorrentsByID.clear ();
+			dialing->m_Torrents.clear ();
+		}
 		const auto firstID = dialing->m_NextDialID;
 		FailRegistry (*dialing, RegistryPoint::PeerDialCompletion, 0,
 			[&] { dialing->CreatePeerDialCompletion (torrent, peer, ePeerConnectionOriginTracker); });

@@ -291,6 +291,7 @@ namespace torrents
 		int paused;
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
+		uint64_t limitsRevision = 0;
 		uint64_t inboxRevision = 0;
 		bool inboxEnabled = false, inboxError = false, inboxFull = false;
 		std::vector<InboxPreview> inbox { };
@@ -408,6 +409,8 @@ namespace torrents
 		std::vector<int> selected { };
 		uint64_t policyRevision = 0;
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
+		// Zero preserves the existing cap for legacy rate edits.
+		uint32_t maxPeersPerTorrent = 0;
 		int torrentId = 0;
 		bool deleteFiles = false;
 		std::string argument;

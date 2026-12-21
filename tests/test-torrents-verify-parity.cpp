@@ -819,7 +819,18 @@ static void TestConnectionLimitRelations ()
 	assert (fixture.torrent->HasConnectionRoom ());
 	// With no connections there is nothing to rotate and nothing to add.
 	assert (!fixture.torrent->EvictIdleConnection ());
-	assert (!fixture.torrent->AddConnection (nullptr));
+	static_assert (Torrent::PeerLimitFor (0, 0, MAX_PEERS_PER_TORRENT) == 6);
+	static_assert (Torrent::PeerLimitFor (10, 0, 40) == 4);
+	static_assert (Torrent::PeerLimitFor (11, 0, 40) == 10);
+	static_assert (Torrent::PeerLimitFor (25, 0, 40) == 10);
+	static_assert (Torrent::PeerLimitFor (26, 0, 40) == 16);
+	static_assert (Torrent::PeerLimitFor (80, 0, 40) == 16);
+	static_assert (Torrent::PeerLimitFor (81, 0, 200) == MAX_PEERS_PER_TORRENT);
+	static_assert (Torrent::PeerLimitFor (81, 1, 40) == 6);
+	static_assert (Torrent::PeerLimitFor (81, 16, 40) == 12);
+	static_assert (Torrent::PeerLimitFor (81, 32, 40) == 40);
+	static_assert (Torrent::PeerLimitFor (81, 16, 8) == 8);
+	assert (!fixture.torrent->AddConnection (nullptr, 0));
 	assert (fixture.torrent->GetConnections ().empty ());
 
 	TorrentInfo info { };

@@ -24,6 +24,7 @@
 #include <memory>
 #include <functional>
 #include <vector>
+#include <algorithm>
 #include <array>
 #include <atomic>
 #include <list>
@@ -1267,6 +1268,7 @@ namespace torrents
 		bool m_CapacityManaged = false, m_CapacityPending = false, m_CapacityAgain = false;
 		bool m_AnnounceAfterCapacity = false;
 		std::atomic<bool> m_SpaceDeficit { false };
+		std::atomic<size_t> m_PeerLimit { 6 };
 		using TrackerStats = std::tuple<std::unordered_set<i2p::data::IdentHash>, int, uint64_t, int, int, uint64_t,
 			std::string, int, int>;
 		// (peers, interval, next tracker request time in monotonic
@@ -1607,7 +1609,9 @@ namespace torrents
 		void SetNextDHTUpdateTime (uint64_t nextDHTUpdateTime) { m_NextDHTUpdateTime = nextDHTUpdateTime; }
 		uint64_t GetLastDHTAnnounceTime () const { return m_LastDHTAnnounceTime; }
 		void SetLastDHTAnnounceTime (uint64_t lastDHTAnnounceTime) { m_LastDHTAnnounceTime = lastDHTAnnounceTime; }
-		bool AddConnection (std::shared_ptr<PeerConnection> conn);
+		/// Service thread. Include pending outbound reservations
+		/// when admitting either direction after authentication.
+		bool AddConnection (std::shared_ptr<PeerConnection> conn, size_t pending);
 		void RemoveConnection (std::shared_ptr<PeerConnection> conn);
 		std::list<std::shared_ptr<PeerConnection>> GetConnections ();
 		/// Service thread: apply the native fair upload policy, choking
@@ -1659,7 +1663,24 @@ namespace torrents
 		// Service-thread connection accounting. Outbound dials in progress
 		// are accounted for by the tunnel, which also enforces the global
 		// limit.
-		bool HasConnectionRoom () const { return m_Connections.size () < MAX_PEERS_PER_TORRENT; }
+		/// Java PeerCoordinator geometry. Keep the native hard cap,
+		/// using Java's reference slope below 32 KiB/s.
+		static constexpr size_t PeerLimitFor (size_t pieces, uint32_t downloadKiB, size_t ceiling)
+		{
+			auto limit = std::clamp<size_t> (ceiling, 1, MAX_PEERS_PER_TORRENT);
+			if (!pieces) return std::min<size_t> (limit, 6);
+			const size_t geometry = pieces <= 10 ? 4 : pieces <= 25 ? 10 : pieces <= 80 ? 16 : MAX_PEERS_PER_TORRENT;
+			limit = std::min (limit, geometry);
+			if (downloadKiB && downloadKiB < 32)
+				limit = std::min (limit, std::max<size_t> (6, 24 * downloadKiB / 32));
+			return limit;
+		}
+		size_t PeerLimit () const { return m_PeerLimit.load (); }
+		bool HasConnectionRoom (size_t pending = 0) const
+		{
+			const auto limit = PeerLimit ();
+			return pending < limit && m_Connections.size () < limit - pending;
+		}
 		// Closes one established, idle peer to make room for a new one. Peers
 		// that transfer data or are interested in either direction are never
 		// rotated; eviction uses the posted Close() path so handler lifetime

@@ -413,6 +413,9 @@ namespace torrents
 		TorrentCommandResult ExecuteControlCommand (const TorrentCommand & command, std::chrono::milliseconds timeout);
 
 		const std::filesystem::path & GetTorrentsDir () const { return m_TorrentsDir; }
+		/// Operator ceiling. Per-torrent snapshots carry the
+		/// effective peer limit including geometry and rate.
+		size_t PeerCeiling () const { return m_PeerCeiling.load (); }
 		// A released, non-common slot reports an empty announce so snapshots
 		// and RPC listings never expose a stale URL for a reusable index. The
 		// registry mutex is required because the RPC thread reads these slots
@@ -691,6 +694,9 @@ namespace torrents
 		// completed a handshake yet, so the global bound cannot be bypassed
 		// by opening streams without announcing a torrent.
 		size_t CountPeerHandlers ();
+		size_t PendingFor (const Torrent & torrent) const;
+		size_t PeerRoom (Torrent & torrent) const;
+		void ApplyPeerLimit (Torrent & torrent) const;
 		bool CanDial (Torrent & torrent);
 		void FinishDial (uint64_t dial);
 		void ExpireDials (uint64_t now);
@@ -765,6 +771,8 @@ namespace torrents
 		uint64_t m_IdleRevision = NextPageRevision ();
 		bool m_IdleCapable = false, m_IdleEnabled = false, m_Waking = false;
 		TransferLimits m_TransferLimits;
+		std::atomic<size_t> m_PeerCeiling { MAX_PEERS_PER_TORRENT };
+		uint64_t m_LimitsRevision = NextPageRevision ();
 		TransferBudget m_DownloadBudget, m_UploadBudget;
 		TransferOrder m_DownloadOrder, m_UploadOrder, m_SlotOrder;
 		uint64_t m_TransferTurn = 0;

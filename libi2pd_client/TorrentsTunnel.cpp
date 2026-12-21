@@ -1925,7 +1925,8 @@ namespace torrents
 				= std::min (m_CreationProgress->filesDone.load (), snapshot.creation.totalFiles);
 		}
 		snapshot.dht.supported = SupportsDHT ();
-		snapshot.maxPeersPerTorrent = ClampToInt (MAX_PEERS_PER_TORRENT);
+		snapshot.maxPeersPerTorrent = ClampToInt (PeerCeiling ());
+		snapshot.session.limitsRevision = m_LimitsRevision;
 		snapshot.maxTotalPeers = ClampToInt (MAX_TOTAL_PEERS);
 		if (m_DHT)
 		{
@@ -2006,7 +2007,7 @@ namespace torrents
 			info.upRate = torrent->GetUploadRate ();
 			const auto connections = torrent->GetConnections ();
 			info.peers = ClampToInt (connections.size ());
-			info.maxPeers = ClampToInt (MAX_PEERS_PER_TORRENT);
+			info.maxPeers = ClampToInt (torrent->PeerLimit ());
 			info.percent = wanted ? std::min (100.0, 100.0 * static_cast<double> (have) / static_cast<double> (wanted))
 								  : (torrent->IsComplete () ? 100.0 : 0.0);
 			if (!torrent->IsComplete () && left && info.downRate)
@@ -2291,6 +2292,11 @@ namespace torrents
 			if (command.downloadKiB > TransferLimits::MaxKiB || command.uploadKiB > TransferLimits::MaxKiB
 				|| !command.uploadSlots || command.uploadSlots > MAX_TOTAL_PEERS)
 				return { false, "invalid transfer limits", 0 };
+			if (command.maxPeersPerTorrent > MAX_PEERS_PER_TORRENT) return { false, "invalid peer limit", 0 };
+			if ((command.maxPeersPerTorrent || command.policyRevision)
+				&& (!m_LimitsRevision || command.policyRevision != m_LimitsRevision))
+				return { false, "stale transfer limits", 0, true };
+			const auto torrents = GetTorrents ();
 			const bool limited = command.downloadKiB || command.uploadKiB;
 			if (limited != (m_DownloadBudget.Limited () || m_UploadBudget.Limited ()))
 				ScheduleTransfers (limited);
@@ -2298,6 +2304,9 @@ namespace torrents
 			m_DownloadBudget.SetLimit (command.downloadKiB, now);
 			m_UploadBudget.SetLimit (command.uploadKiB, now);
 			m_TransferLimits = { command.downloadKiB, command.uploadKiB, command.uploadSlots };
+			if (command.maxPeersPerTorrent) m_PeerCeiling.store (command.maxPeersPerTorrent);
+			m_LimitsRevision = NextPageRevision ();
+			for (const auto & torrent : torrents) ApplyPeerLimit (*torrent);
 			// Drain old waiters even when both rates are now unlimited.
 			RunTransfers ();
 			return { true, { }, 0 };
@@ -3170,6 +3179,7 @@ namespace torrents
 			torrent->m_FileRevision = NextPageRevision ();
 			torrent->m_PolicyRevision = NextPageRevision ();
 			admittedID = id;
+			ApplyPeerLimit (*torrent);
 			if (torrent->IsValid ()) LoadTorrentAdminState (torrent);
 			// Reference the announce URL and every tier once, keyed by this
 			// torrent's membership so removal releases each slot exactly once.
@@ -3613,6 +3623,7 @@ namespace torrents
 		if (!torrent || torrent->IsRemoved () || torrent->IsStopped () || torrent->IsValid ()) return;
 		const auto admittedHash = torrent->GetInfoHash ();
 		torrent->ParseInfo (info);
+		ApplyPeerLimit (*torrent);
 		if (torrent->GetInfoHash () != admittedHash)
 		{
 			// A second digest failure cannot change the registry key.
@@ -3724,7 +3735,7 @@ namespace torrents
 				stream->Close ();
 				return;
 			}
-			if (self->CountPeerHandlers () >= MAX_TOTAL_PEERS)
+			if (self->CountPeerHandlers () + self->m_PendingDials.size () >= MAX_TOTAL_PEERS)
 			{
 				admission.unlock ();
 				LogPrint (
@@ -3771,14 +3782,32 @@ namespace torrents
 		return count;
 	}
 
+	void TorrentsTunnel::ApplyPeerLimit (Torrent & torrent) const
+	{
+		torrent.m_PeerLimit.store (Torrent::PeerLimitFor (
+			torrent.GetNumPieces (), m_TransferLimits.downloadKiB, PeerCeiling ()));
+	}
+
+	size_t TorrentsTunnel::PendingFor (const Torrent & torrent) const
+	{
+		size_t pending = 0;
+		for (const auto & [id, dial] : m_PendingDials)
+			if (dial.torrent.lock ().get () == &torrent) ++pending;
+		return pending;
+	}
+
+	size_t TorrentsTunnel::PeerRoom (Torrent & torrent) const
+	{
+		std::erase_if (torrent.m_Connections, [] (const auto & entry) { return entry.second.expired (); });
+		const auto used = torrent.m_Connections.size () + PendingFor (torrent);
+		const auto limit = torrent.PeerLimit ();
+		return used < limit ? limit - used : 0;
+	}
+
 	bool TorrentsTunnel::CanDial (Torrent & torrent)
 	{
-		size_t torrentDials = 0;
-		for (const auto & pending : m_PendingDials)
-			if (pending.second.torrent.lock ().get () == &torrent) torrentDials++;
-		if (torrentDials >= MAX_DIALS_PER_TORRENT) return false;
-		if (m_PendingDials.size () >= MAX_TOTAL_DIALS) return false;
-		if (torrent.GetConnections ().size () + torrentDials >= MAX_PEERS_PER_TORRENT) return false;
+		if (m_PendingDials.size () >= MAX_TOTAL_DIALS || PendingFor (torrent) >= MAX_DIALS_PER_TORRENT
+			|| !PeerRoom (torrent)) return false;
 		return CountPeerHandlers () + m_PendingDials.size () < MAX_TOTAL_PEERS;
 	}
 
@@ -3928,7 +3957,7 @@ namespace torrents
 		if (event == eTrackerAnnounceEventCompleted && !progress.completed) event = eTrackerAnnounceEventNone;
 		int numWant = 0;
 		if (!torrent->IsComplete () && (event == eTrackerAnnounceEventNone || event == eTrackerAnnounceEventStarted))
-			numWant = TRACKER_MAX_NUM_WANT;
+			numWant = std::min (TRACKER_MAX_NUM_WANT, ClampToInt (PeerRoom (*torrent)));
 		params.emplace ("numwant", std::to_string (numWant));
 		if (event != eTrackerAnnounceEventNone) params.emplace ("event", TrackerAnnounceEventStr[event]);
 		reqURL.create_query (params);
@@ -4452,7 +4481,7 @@ namespace torrents
 		// The table returns candidates whose per-origin TTL and retry backoff
 		// allow another attempt. ConnectToPeer re-checks the torrent/private
 		// state and the per-torrent dial budget.
-		for (const auto & peer : torrent->GetPeerCandidatesToConnect (now, MAX_TOTAL_DIALS))
+		for (const auto & peer : torrent->GetPeerCandidatesToConnect (now, std::min (PeerRoom (*torrent), MAX_TOTAL_DIALS)))
 			ConnectToPeer (torrent, peer, torrent->GetPeerCandidateOrigin (peer));
 	}
 
@@ -5217,7 +5246,7 @@ namespace torrents
 				int numWant = 0;
 				if (!torrent->IsComplete ()
 					&& (event == eTrackerAnnounceEventNone || event == eTrackerAnnounceEventStarted))
-					numWant = TRACKER_MAX_NUM_WANT;
+					numWant = std::min (TRACKER_MAX_NUM_WANT, ClampToInt (PeerRoom (*torrent)));
 				htobe32buf (announce + 92, numWant); // num_want
 				htobe16buf (announce + 96, fromPort); // from port
 				auto session = dgramDest->GetSession (address->identHash);

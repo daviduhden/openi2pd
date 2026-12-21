@@ -2739,6 +2739,7 @@ namespace torrents
 				l, (const uint8_t *)hashes.substr (i * SHA_DIGEST_LENGTH, SHA_DIGEST_LENGTH).data ());
 			totalLen += l;
 		}
+		m_PeerLimit.store (PeerLimitFor (m_Pieces.size (), 0, MAX_PEERS_PER_TORRENT));
 		return len;
 	}
 
@@ -4468,12 +4469,18 @@ namespace torrents
 		return eTorrentStatusDownloading;
 	}
 
-	bool Torrent::AddConnection (std::shared_ptr<PeerConnection> conn)
+	bool Torrent::AddConnection (std::shared_ptr<PeerConnection> conn, size_t pending)
 	{
 		if (!conn) return false;
 		auto remoteIdentHash = conn->GetRemoteIdentHash ();
 		if (!remoteIdentHash) return false;
-		if (!m_Connections.contains (*remoteIdentHash) && m_Connections.size () >= MAX_PEERS_PER_TORRENT)
+		std::erase_if (m_Connections, [] (const auto & entry) { return entry.second.expired (); });
+		if (m_Connections.contains (*remoteIdentHash)) return false;
+		const auto limit = PeerLimit ();
+		// A reduction leaves existing peers alone. New admissions
+		// wait until natural departures have restored headroom.
+		if (pending >= limit || m_Connections.size () > limit - pending) return false;
+		if (!HasConnectionRoom (pending))
 		{
 			// The per-torrent limit is a hard bound. An authenticated peer may
 			// rotate one idle connection, but a transferring or interested
@@ -4481,22 +4488,11 @@ namespace torrents
 			// no idle peer exists is simply refused.
 			if (!EvictIdleConnection ())
 			{
-				LogPrint (eLogDebug, "Torrents: Connection limit ", MAX_PEERS_PER_TORRENT, " reached for ", m_Name);
+				LogPrint (eLogDebug, "Torrents: Connection limit ", limit, " reached");
 				return false;
 			}
 		}
-		auto [it, inserted] = m_Connections.emplace (*remoteIdentHash, conn);
-		if (!inserted)
-		{
-			if (it->second.expired ())
-			{
-				m_Connections.erase (it); // delete not longer existing
-				return m_Connections.emplace (*remoteIdentHash, conn).second; // try again
-			}
-			else
-				return false;
-		}
-		return true;
+		return m_Connections.emplace (*remoteIdentHash, conn).second;
 	}
 
 	bool Torrent::EvictIdleConnection ()
@@ -5008,7 +5004,8 @@ namespace torrents
 
 	void PeerConnection::Connect ()
 	{
-		if (m_Torrent && m_Torrent->AddConnection (shared_from_this ()))
+		auto tunnel = GetTorrentsTunnel ();
+		if (m_Torrent && tunnel && m_Torrent->AddConnection (shared_from_this (), tunnel->PendingFor (*m_Torrent)))
 		{
 			SendHandshakeMsg ();
 			ScheduleHandshakeReceiveTimer ();
@@ -5331,7 +5328,8 @@ namespace torrents
 			else
 			{
 				// incoming
-				if (torrent->AddConnection (shared_from_this ()))
+				auto tunnel = GetTorrentsTunnel ();
+				if (tunnel && torrent->AddConnection (shared_from_this (), tunnel->PendingFor (*torrent)))
 					m_Torrent = torrent;
 				else
 				{
