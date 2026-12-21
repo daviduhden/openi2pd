@@ -16,6 +16,7 @@
 #define SSU2_SESSION_H__
 
 #include <memory>
+#include <optional>
 #include <functional>
 #include <atomic>
 #include <mutex>
@@ -1172,6 +1173,9 @@ namespace transport
 		std::vector<std::unique_ptr<HandshakePacket>> m_SessionConfirmedFragmentsOut;
 		std::map<uint8_t, std::vector<uint8_t>> m_SessionConfirmedFragments;
 		uint8_t m_SessionConfirmedNumFragments = 0;
+		// Only the first authenticated data packet may commit
+		// the peer's SessionCreated clock observation.
+		std::optional<int64_t> m_CreatedClockDelta;
 		Header m_SessionConfirmedHeader { };
 		bool m_IsVersionFallback = false;
 		bool m_IsFirstReceivePacket = true;

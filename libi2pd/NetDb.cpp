@@ -408,6 +408,11 @@ namespace data
 		i2p::config::GetOption ("floodfillauto", automatic);
 		i2p::config::GetOption ("floodfill", manual);
 		m_AutomaticFloodfill.store (automatic && !manual, std::memory_order_relaxed);
+		{
+			std::lock_guard lock (m_FloodfillHealthMutex);
+			m_FloodfillHealth = {};
+			m_HealthSignal.store (FloodfillHealth::Signal::NotSampled, std::memory_order_relaxed);
+		}
 		m_LastFloodfillChange = 0;
 		m_SyncFloodfill = false;
 		bool adaptiveAdmission = false;
@@ -525,6 +530,11 @@ namespace data
 		// containers it reads. The old order stopped requests and cleared
 		// m_RouterInfos while Run() could still be using them.
 		const bool wasRunning = m_IsRunning.exchange (false, std::memory_order_relaxed);
+		{
+			std::lock_guard lock (m_FloodfillHealthMutex);
+			m_FloodfillHealth = {};
+			m_HealthSignal.store (FloodfillHealth::Signal::NotSampled, std::memory_order_relaxed);
+		}
 		m_Queue.WakeForStop ();
 		if (m_Thread)
 		{
@@ -615,6 +625,61 @@ namespace data
 		}
 	}
 
+	void FloodfillHealth::Observe (const IdentHash & peer, int64_t delta, uint64_t now)
+	{
+		auto * slot = &m_Samples.front ();
+		for (auto & sample : m_Samples)
+		{
+			if (sample && sample->peer == peer)
+			{
+				slot = &sample;
+				break;
+			}
+			if (!sample || (*slot && sample->time < (*slot)->time)) slot = &sample;
+		}
+		*slot = Sample { peer, now, delta <= -10 ? -1 : (delta >= 10 ? 1 : 0) };
+	}
+
+	FloodfillHealth::Clock FloodfillHealth::CheckClock (const i2p::util::ClockStatus & clock, uint64_t nowMs)
+	{
+		const auto now = nowMs / 1000;
+		int votes = 0, close = 0;
+		for (auto & sample : m_Samples)
+		{
+			if (!sample) continue;
+			if (now < sample->time || now - sample->time >= 900)
+			{
+				sample.reset ();
+				continue;
+			}
+			votes += sample->band;
+			if (!sample->band) ++close;
+		}
+		// A correction still being applied must not make a
+		// skewed clock eligible. A lone peer has no veto.
+		if (clock.appliedMs <= -10000 || clock.appliedMs >= 10000 || clock.targetMs <= -10000
+			|| clock.targetMs >= 10000 || votes == 3 || votes == -3) return Clock::Skewed;
+		return close == 3 || clock.HasRecentConsensus (nowMs) ? Clock::Healthy : Clock::Unknown;
+	}
+
+	bool FloodfillHealth::CheckTransit (uint64_t total, uint64_t now)
+	{
+		if (!m_Total || total < *m_Total || (m_LastTransit && now < *m_LastTransit)) m_LastTransit.reset ();
+		else if (total > *m_Total) m_LastTransit = now;
+		m_Total = total;
+		return m_LastTransit && now - *m_LastTransit < 900;
+	}
+
+	void NetDb::ObserveFloodfillClock (const IdentHash & peer, int64_t delta)
+	{
+		if (!IsAutomaticFloodfill ()) return;
+		const auto local = context.GetIdentity ();
+		if (!local || peer == local->GetIdentHash ()) return;
+		std::lock_guard lock (m_FloodfillHealthMutex);
+		if (m_IsRunning.load (std::memory_order_relaxed))
+			m_FloodfillHealth.Observe (peer, delta, i2p::util::GetMonotonicSeconds ());
+	}
+
 	void NetDb::MonitorFloodfill (uint64_t now)
 	{
 		// Stop holds this lock while joining the worker. Never wait
@@ -626,9 +691,20 @@ namespace data
 			&& transports.IsBoundSSU2 () && !transports.RoutesRestricted () && context.GetStatus () == eRouterStatusOK
 			&& local.IsEligibleFloodfill () && local.IsPublishedOn (RouterInfo::eNTCP2V4)
 			&& local.IsPublishedOn (RouterInfo::eSSU2V4);
+		const auto clockStatus = i2p::util::GetClockStatus ();
+		const auto total = transports.GetTotalTransitTransmittedBytes ();
+		FloodfillHealth::Clock clockHealth;
+		bool recentTransit;
+		{
+			std::lock_guard lock (m_FloodfillHealthMutex);
+			clockHealth = m_FloodfillHealth.CheckClock (clockStatus, i2p::util::GetMonotonicMilliseconds ());
+			recentTransit = m_FloodfillHealth.CheckTransit (total, now);
+		}
 		const FloodfillConditions conditions { context.GetUptime (), context.GetTransitBandwidthLimit (),
 			transports.GetNumConnectedPeers (), GetNumFloodfills (), reachable,
-			local.GetCongestion () == RouterInfo::eLowCongestion, context.AcceptsTunnels (), context.IsHidden () };
+			local.GetCongestion () == RouterInfo::eLowCongestion, context.AcceptsTunnels (), context.IsHidden (),
+			clockHealth, recentTransit };
+		m_HealthSignal.store (conditions.Health (), std::memory_order_relaxed);
 		const bool current = context.IsFloodfill ();
 		const bool desired = conditions.ShouldParticipate (current, now, m_LastFloodfillChange);
 		if (current != desired)

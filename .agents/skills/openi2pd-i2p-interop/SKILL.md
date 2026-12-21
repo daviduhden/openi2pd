@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For automatic floodfill promotion, distinguish recent clock
+  evidence from a zero correction. Inspect both slew endpoints
+  and the age of accepted consensus. Only validated outbound
+  SSU2 SessionCreated timestamps confirmed by authenticated data
+  count as passive votes. Retry, repeated identities and local
+  adjustments cannot establish consensus. Sample transit counter
+  increases per run. Sparse demand alone must not demote a node.
+  Keep the signed RouterInfo transition and manual role separate.
+
 - Separate `ExpireRoutersJob` pressure retirement from admission
   and mandatory expiry. Recompute the excess after mandatory
   removals. Check both daily neighborhoods near rollover and

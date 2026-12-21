@@ -28,6 +28,7 @@
 #include <map>
 #include <thread>
 #include <mutex>
+#include <optional>
 #include <future>
 #include <condition_variable>
 #include <random>
@@ -54,6 +55,7 @@
 #include "util.h"
 #include "KadDHT.h"
 #include "IdentMetrics.h"
+#include "Timestamp.h"
 
 namespace i2p
 {
@@ -171,6 +173,27 @@ namespace data
 		}
 	};
 
+	/// Bounded local evidence for automatic promotion only.
+	/// Serialize all access. No sample changes router time.
+	class FloodfillHealth
+	{
+	public:
+		enum class Clock { Unknown, Healthy, Skewed };
+		enum class Signal : uint8_t { NotSampled, WaitingClock, Skewed, WaitingTransit, Ready };
+
+		/// One vote per authenticated identity for 15 minutes.
+		void Observe (const IdentHash & peer, int64_t delta, uint64_t now);
+		/// Check recent peer consensus and both slew endpoints.
+		Clock CheckClock (const i2p::util::ClockStatus & clock, uint64_t nowMs);
+		/// Only counter increases within this generation count.
+		bool CheckTransit (uint64_t total, uint64_t now);
+
+	private:
+		struct Sample { IdentHash peer; uint64_t time; int band; };
+		std::array<std::optional<Sample>, 3> m_Samples {};
+		std::optional<uint64_t> m_Total, m_LastTransit;
+	};
+
 	/// Inputs to the opt-in floodfill monitor. Time is monotonic,
 	/// bandwidth is shared KiB/s and peers are established sessions.
 	struct FloodfillConditions
@@ -180,12 +203,27 @@ namespace data
 		size_t peers;
 		int floodfills;
 		bool reachable, lowLoad, accepting, hidden;
+		FloodfillHealth::Clock clock;
+		bool recentTransit;
+
+		/// Additional promotion gates only. Missing traffic or
+		/// sparse clock observations do not revoke an active role.
+		constexpr FloodfillHealth::Signal Health () const noexcept
+		{
+			using Signal = FloodfillHealth::Signal;
+			if (clock == FloodfillHealth::Clock::Skewed) return Signal::Skewed;
+			if (clock == FloodfillHealth::Clock::Unknown) return Signal::WaitingClock;
+			return recentTransit ? Signal::Ready : Signal::WaitingTransit;
+		}
 
 		/// Loss of eligibility overrides the change cooldown.
 		/// Use separate entry and exit levels for the bounded DHT.
 		constexpr bool ShouldParticipate (bool active, uint64_t now, uint64_t changed) const noexcept
 		{
 			if (hidden || !accepting || !reachable || !lowLoad || uptime < 7200 || sharedKiB < 128 || peers < 12)
+				return false;
+			const auto health = Health ();
+			if (health == FloodfillHealth::Signal::Skewed || (!active && health != FloodfillHealth::Signal::Ready))
 				return false;
 			if (changed && (now < changed || now - changed < 21600)) return active;
 			return active ? floodfills <= 200 : floodfills < 100;
@@ -405,6 +443,11 @@ namespace data
 		RouterAgeStatus GetRouterAgeStatus () const;
 		/// The startup policy is independent of the effective role.
 		bool IsAutomaticFloodfill () const { return m_AutomaticFloodfill.load (std::memory_order_relaxed); }
+		/// Record a peer observation in memory only. Call after
+		/// validated outbound SSU2 establishment. Thread-safe.
+		void ObserveFloodfillClock (const IdentHash & peer, int64_t delta);
+		/// Last automatic clock and transit check. No peer data.
+		FloodfillHealth::Signal GetFloodfillHealth () const { return m_HealthSignal.load (std::memory_order_relaxed); }
 		/// Look up a destination's LeaseSet.
 		/// @return A shared pointer to the currently cached object,
 		///         or null. A later store normally installs a freshly
@@ -688,6 +731,9 @@ namespace data
 		std::atomic<bool> m_IsRunning;
 		std::atomic<bool> m_AutomaticFloodfill { false };
 		uint64_t m_LastFloodfillChange = 0;
+		std::mutex m_FloodfillHealthMutex;
+		FloodfillHealth m_FloodfillHealth;
+		std::atomic<FloodfillHealth::Signal> m_HealthSignal { FloodfillHealth::Signal::NotSampled };
 		bool m_SyncFloodfill = false;
 		// False between Stop() and the next Start(). Guards every public
 		// insertion path, including reseed and DatabaseStore handlers.

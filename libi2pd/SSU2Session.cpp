@@ -1666,6 +1666,11 @@ namespace transport
 			m_Server.RemovePendingOutgoingSession (m_RemoteEndpoint, shared_from_this ());
 			return failHandshake ();
 		}
+		// Only the mandatory first DateTime in a validated
+		// SessionCreated qualifies. Retry is not authenticated
+		// by the peer's static key.
+		m_CreatedClockDelta = static_cast<int64_t> (i2p::util::GetSecondsSinceEpoch ())
+			- static_cast<int64_t> (bufbe32toh (decryptedPayload.data () + 3));
 		return true;
 	}
 
@@ -2861,6 +2866,13 @@ namespace transport
 				LogPrint (eLogError, "SSU2: Invalid block in data phase, terminating");
 				RequestTermination (eSSU2TerminationReasonPayloadFormatError);
 			}
+			else if (m_CreatedClockDelta && IsEstablished () && !m_ReceivedTermination && IsOutgoing ()
+				&& from == m_RemoteEndpoint && m_Server.IsSyncClockFromPeers ())
+			{
+				if (auto peer = GetRemoteIdentity ())
+					i2p::data::netdb.ObserveFloodfillClock (peer->GetIdentHash (), *m_CreatedClockDelta);
+			}
+			m_CreatedClockDelta.reset ();
 		}
 	}
 

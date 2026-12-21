@@ -32,6 +32,9 @@ void CheckSlew ()
 	ProtocolClock clock;
 	constexpr uint64_t wall = 86400000 - 500;
 	assert (clock.Set (Source::System, 1, wall, 0));
+	assert (clock.Status ().HasRecentConsensus (0));
+	assert (clock.Status ().HasRecentConsensus (72 * 3600000ULL));
+	assert (!clock.Status ().HasRecentConsensus (96 * 3600000ULL));
 	auto initial = clock.Read (wall, 0);
 	assert (initial == wall + 1000 && initial / 60000 == 1440 && initial / 3600000 == 24);
 	char date[9] { };
@@ -55,11 +58,18 @@ void CheckSlew ()
 	ProtocolClock live;
 	live.Seal ();
 	assert (!live.Set (Source::System, 601, wall, 0));
+	assert (!live.Status ().HasRecentConsensus (0));
 	assert (live.Set (Source::System, -1, wall, 0));
 	assert (live.Read (wall, 0) == wall);
 	assert (!live.Set (Source::Target, std::numeric_limits<int64_t>::min (), wall, 0));
 	assert (!live.Set (Source::System, std::numeric_limits<int64_t>::max (), wall, 0));
 	assert (live.Status ().targetMs == -1000);
+	ProtocolClock relative;
+	assert (relative.Set (Source::Target, 0, wall, 0));
+	assert (!relative.Status ().HasRecentConsensus (0));
+	assert (relative.Set (Source::Applied, 0, wall, 1));
+	assert (!relative.Status ().HasRecentConsensus (0));
+	assert (relative.Status ().HasRecentConsensus (1));
 	uint64_t last = wall;
 	for (uint64_t elapsed = 1; elapsed <= 25000; ++elapsed)
 	{

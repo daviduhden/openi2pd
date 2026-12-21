@@ -114,6 +114,7 @@ namespace util
 		if (initial) m_State.appliedMs = target;
 		m_State.targetMs = target;
 		m_State.synchronized = true;
+		if (reference != Reference::Target) m_State.consensusMs = steady;
 		return true;
 	}
 

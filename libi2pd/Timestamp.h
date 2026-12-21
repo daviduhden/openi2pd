@@ -36,6 +36,15 @@ namespace util
 	{
 		int64_t appliedMs = 0, targetMs = 0;
 		bool synchronized = false;
+		/// Steady time of accepted system or peer consensus.
+		/// Relative operator adjustments cannot refresh this.
+		std::optional<uint64_t> consensusMs;
+
+		/// Cover the default 72-hour NTP polling interval.
+		constexpr bool HasRecentConsensus (uint64_t nowMs) const noexcept
+		{
+			return consensusMs && nowMs >= *consensusMs && nowMs - *consensusMs < 96 * 3600000ULL;
+		}
 	};
 
 	/// Deterministic clock model. The caller serializes access and
