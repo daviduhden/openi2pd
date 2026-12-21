@@ -2795,3 +2795,11 @@ Linux Clang 17 run 50806553712/156793731777 at
 owner at line 120 is a Stream. Its missing token is a cascading
 diagnostic. Name the probe successor separately and exercise
 duplicate cancellation without weakening the original stream case.
+
+## CE-0D05-03 - Scratch descriptor ownership
+
+Windows MSYS2 Clang64 50806559514/156796093726 at
+0d0595e9690a64accab68735f093cd2bcfe0fd36 stopped at Torrents.h:737
+with -Wunused-private-field. Match declaration, transfer and close to
+the Linux/OpenBSD direct open guard. Retain the independent worker
+handle. Require strict Windows and POSIX builds for validation.

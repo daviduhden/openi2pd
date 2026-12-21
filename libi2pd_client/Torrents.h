@@ -734,7 +734,9 @@ namespace torrents
 		std::weak_ptr<Claim> m_Active;
 		std::shared_ptr<TorrentStorageWorker> m_Worker;
 		Dispatch m_Dispatch;
+#if defined(__linux__) || defined(__OpenBSD__)
 		int m_Fd = -1;
+#endif
 		uint32_t m_Handle = 0;
 	};
 

@@ -1647,7 +1647,7 @@ namespace torrents
 	{
 		// Worker handles are tunnel-scoped. Worker shutdown
 		// retires the slot without IPC from a destructor.
-#ifndef _WIN32
+#if defined(__linux__) || defined(__OpenBSD__)
 		if (m_Fd >= 0) ::close (m_Fd);
 #endif
 	}
@@ -1671,7 +1671,7 @@ namespace torrents
 			return write ? m_Worker->Write (m_Handle, offset, bytes, error)
 						 : m_Worker->Read (m_Handle, offset, bytes, error);
 		}
-#ifndef _WIN32
+#if defined(__linux__) || defined(__OpenBSD__)
 		const auto position = static_cast<off_t> (offset);
 		const auto result = write ? ::pwrite (m_Fd, bytes.data (), bytes.size (), position)
 								  : ::pread (m_Fd, bytes.data (), bytes.size (), position);

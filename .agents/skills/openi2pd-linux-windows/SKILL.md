@@ -102,6 +102,12 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+For Clang64 unused private fields, inspect the platform guard on
+acquisition as well as transfer and destruction. In `PieceScratch`,
+direct descriptor ownership is confined to Linux and OpenBSD. Keep
+the worker handle independent of that guard so delegated requests
+remain available without a local file descriptor.
+
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 For PID lock review, check descriptor ownership, link count and inode
 before modifying a prior file. Include a crash followed by restart in
