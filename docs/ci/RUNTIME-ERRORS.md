@@ -3332,3 +3332,12 @@ sealing, 5 and 6 denial checks, 7 through 9 send, poll and receive, and
 10 close and exit. A marker identifies the attempted operation only.
 Do not infer a specific memory fault or seccomp violation without a
 matching stack or syscall trace.
+
+### RT-FB44-01 — unresolved ARM64 Gradle delay
+
+Run 50709333690, job 156476017074 at fb44df38 remained in the combined
+unit and lint step from 01:48:51 UTC through 02:10 UTC. No test result
+can be inferred from that duration or from the successful emulator job.
+The live log endpoint returned HTTP 404 before completion. Separate
+the two phases with their own deadlines and report JVM test boundaries.
+No hang, network issue or product failure is established by this sample.

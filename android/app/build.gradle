@@ -209,6 +209,17 @@ androidComponents {
     }
 }
 
+// A stalled test worker may never finish its JUnit report. Report
+// test boundaries in manual CI without forwarding application output.
+tasks.withType(org.gradle.api.tasks.testing.Test).configureEach {
+    if (System.getenv('GITHUB_ACTIONS') == 'true') {
+        testLogging {
+            events 'started', 'passed', 'skipped', 'failed'
+            showStandardStreams = false
+        }
+    }
+}
+
 // Keep javac's JNI header in the debug build outputs for CI to compare
 // against the checked-in declarations and C++ entry points.
 tasks.withType(JavaCompile).configureEach {

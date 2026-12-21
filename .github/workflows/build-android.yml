@@ -152,10 +152,20 @@ jobs:
             -DI2PD_OPENSSL_EXPECT=OpenSSL
           "$cmake" --build build-android --parallel 2 --target i2pd_jni
           file build-android/libi2pd.so | grep 'ARM aarch64'
-      - name: Android unit tests and Lint
+      - name: Android JVM unit tests
+        timeout-minutes: 20
         run: |
           cd android
-          ./gradlew :i2pd:testDebugUnitTest :i2pd:lintDebug --no-daemon --warning-mode all \
+          ./gradlew :i2pd:testDebugUnitTest --no-daemon --warning-mode all --console=plain \
+            -Pi2pd.ndkVersion="$NDK_VERSION" \
+            -Pi2pd.abis=arm64-v8a \
+            -Pandroid.injected.build.abi=arm64-v8a \
+            -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
+      - name: Android Lint
+        timeout-minutes: 20
+        run: |
+          cd android
+          ./gradlew :i2pd:lintDebug --no-daemon --warning-mode all --console=plain \
             -Pi2pd.ndkVersion="$NDK_VERSION" \
             -Pi2pd.abis=arm64-v8a \
             -Pandroid.injected.build.abi=arm64-v8a \

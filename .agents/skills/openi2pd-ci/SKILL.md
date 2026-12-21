@@ -941,3 +941,8 @@ When a translation-view error moves with an unrelated feature, match
 the overload and both operands at the failing SHA before assigning a
 new incident. A sanitizer configuration that stops building the TUI
 does not supply a runtime finding for the router.
+
+A single Gradle invocation covering host tests and lint cannot
+attribute an interrupted build to either phase. Keep independent
+deadlines and test boundary events without logging application streams.
+Inspect the specific ARM64 step separately from the emulator result.
