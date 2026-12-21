@@ -953,20 +953,34 @@ sub android_signing_errors {
         q{environment: android-openi2pd-release},
         q{github.ref == 'refs/heads/main'},
         q{needs: android},
-        q{permissions: {}},
-        q{artifact-ids: ${{ needs.android.outputs.unsigned-apk-id }}},
-        q{Signer #1 certificate SHA-256 digest: $EXPECTED_CERT}
+        q{inputs.unsigned_artifact_id},
+        q{inputs.unsigned_run_id},
+        q{inputs.expected_commit},
+q{artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}},
+        q{run-id: ${{ inputs.unsigned_run_id || github.run_id }}},
+        q{Signer #1 certificate SHA-256 digest: $EXPECTED_CERT},
+        q{grep -Fxq 'version=4.0.0' signing-input/BUILDINFO},
+        q{grep -Fxq 'platform=android-arm64-unsigned' signing-input/BUILDINFO},
+        q{grep -Fxq "commit=$EXPECTED_COMMIT" signing-input/BUILDINFO},
+        q{grep -Fxq "run=$UNSIGNED_RUN_ID" signing-input/BUILDINFO}
       )
     {
         push @violations, "build-android.yml: signing boundary lacks $marker"
           if index( $sign, $marker ) < 0;
     }
+    my ($permissions) =
+      $sign =~ /^(    permissions:\n(?:      [^\n]*\n)*)/m;
+    push @violations,
+      'build-android.yml: signer must have only actions: read permission'
+      if !defined($permissions)
+      || $permissions ne "    permissions:\n      actions: read\n";
     push @violations, 'build-android.yml: signer must not run repository code'
       if $sign =~ /actions\/checkout|gradlew|uses:\s*\.\//x;
     my $package_check =
 q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"};
     my $version_check =
 q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"};
+    my $api_floor = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
     for my $step ( 'Inspect and align production APK',
         'Verify production certificate and APK integrity' )
     {
@@ -977,6 +991,9 @@ q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionNam
         push @violations,
           "build-android.yml: exact APK version check missing in $step"
           if !defined($body) || index( $body, $version_check ) < 0;
+        push @violations,
+          "build-android.yml: exact APK API floor check missing in $step"
+          if !defined($body) || index( $body, $api_floor ) < 0;
         my $abi_check =
 q{test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a};
         push @violations,

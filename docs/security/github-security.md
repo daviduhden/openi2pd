@@ -218,8 +218,9 @@ action and does not require pull-request event triggers.
 - **Artifact attestations / SLSA:** useful when a real GitHub Release
   publication process is established. Do not add attestation steps to
   ordinary test builds or change the isolated signing job without explicit
-  authorization; it currently has `permissions: {}` and no repository
-  checkout. The Android release signing guide documents manual artifact
+  authorization; it currently has only `actions: read` for downloading the
+  explicitly selected unsigned artifact and no repository checkout or write
+  permission. The Android release signing guide documents manual artifact
   attachment and `build-provenance.json`.
 - **OIDC:** no cloud registry or deployment target is configured, so no
   additional OIDC trust is introduced.

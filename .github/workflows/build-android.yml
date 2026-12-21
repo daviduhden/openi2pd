@@ -23,6 +23,18 @@ on:
         description: 'Run the API 29 emulator UI/accessibility lane (x86_64)'
         type: boolean
         default: false
+      unsigned_run_id:
+        description: Existing run ID for signing an already verified unsigned APK
+        type: string
+        default: ''
+      unsigned_artifact_id:
+        description: Existing android-production-unsigned artifact ID to sign
+        type: string
+        default: ''
+      expected_commit:
+        description: Exact commit recorded in an existing unsigned APK BUILDINFO
+        type: string
+        default: ''
 
 permissions:
   contents: read
@@ -38,6 +50,7 @@ env:
 jobs:
   android:
     name: Android arm64 and x86_64 builds and unit tests
+    if: ${{ !(inputs.sign_release && inputs.unsigned_artifact_id != '') }}
     runs-on: ubuntu-latest
     timeout-minutes: 150
     outputs:
@@ -511,37 +524,59 @@ jobs:
 
   android-sign:
     name: Sign Android production APK
-    if: ${{ inputs.sign_release && github.ref == 'refs/heads/main' }}
+    if: ${{ !cancelled() && inputs.sign_release && github.ref == 'refs/heads/main' && ((inputs.unsigned_artifact_id == '' && needs.android.result == 'success') || (inputs.unsigned_artifact_id != '' && needs.android.result == 'skipped')) }}
     needs: android
     runs-on: ubuntu-latest
     timeout-minutes: 20
     environment: android-openi2pd-release
-    permissions: {}
+    permissions:
+      actions: read
     steps:
       - name: Require one build artifact ID
         shell: bash
         env:
           APK_ARTIFACT_ID: ${{ needs.android.outputs.unsigned-apk-id }}
-        run: '[[ "$APK_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]'
+          INPUT_ARTIFACT_ID: ${{ inputs.unsigned_artifact_id }}
+          INPUT_RUN_ID: ${{ inputs.unsigned_run_id }}
+          INPUT_EXPECTED_COMMIT: ${{ inputs.expected_commit }}
+        run: |
+          if [[ -n "$INPUT_ARTIFACT_ID" ]]; then
+            [[ "$INPUT_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+            [[ "$INPUT_RUN_ID" =~ ^[1-9][0-9]*$ ]]
+            [[ "$INPUT_EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          else
+            [[ -z "$INPUT_RUN_ID" ]]
+            [[ -z "$INPUT_EXPECTED_COMMIT" ]]
+            [[ "$APK_ARTIFACT_ID" =~ ^[1-9][0-9]*$ ]]
+          fi
       - name: Download the exact unsigned artifact from this run
         uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333  # v8.0.2
         with:
-          artifact-ids: ${{ needs.android.outputs.unsigned-apk-id }}
+          artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}
+          run-id: ${{ inputs.unsigned_run_id || github.run_id }}
           merge-multiple: true
           path: signing-input
       - name: Inspect and align production APK
         shell: bash
+        env:
+          EXPECTED_COMMIT: ${{ inputs.expected_commit || github.sha }}
+          UNSIGNED_RUN_ID: ${{ inputs.unsigned_run_id || github.run_id }}
         run: |
           command -v java keytool
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
           (cd signing-input && sha256sum -c SHA256SUMS)
+          [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
+          grep -Fxq 'version=4.0.0' signing-input/BUILDINFO
+          grep -Fxq 'platform=android-arm64-unsigned' signing-input/BUILDINFO
+          grep -Fxq "commit=$EXPECTED_COMMIT" signing-input/BUILDINFO
+          grep -Fxq "run=$UNSIGNED_RUN_ID" signing-input/BUILDINFO
           apk=signing-input/openi2pd-release-unsigned.apk
           unzip -tq "$apk"
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"
-          grep -Fxq "sdkVersion:'29'" <<<"$badging"
+          grep -Fxq "minSdkVersion:'29'" <<<"$badging"
           if grep -q '^application-debuggable' <<<"$badging"; then
             echo "Production APK is debuggable" >&2
             exit 1
@@ -589,7 +624,9 @@ jobs:
         shell: bash
         env:
           EXPECTED_CERT: ${{ vars.OPENI2PD_CERT_SHA256 }}
-          UNSIGNED_ARTIFACT_ID: ${{ needs.android.outputs.unsigned-apk-id }}
+          UNSIGNED_ARTIFACT_ID: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigned-apk-id }}
+          UNSIGNED_RUN_ID: ${{ inputs.unsigned_run_id || github.run_id }}
+          EXPECTED_COMMIT: ${{ inputs.expected_commit || github.sha }}
         run: |
           tools="$ANDROID_HOME/build-tools/37.0.0"
           apk=signed-android/openi2pd-release.apk
@@ -609,7 +646,7 @@ jobs:
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"
-          grep -Fxq "sdkVersion:'29'" <<<"$badging"
+          grep -Fxq "minSdkVersion:'29'" <<<"$badging"
           if grep -q '^application-debuggable' <<<"$badging"; then
             echo "Production APK is debuggable" >&2
             exit 1
@@ -635,14 +672,16 @@ jobs:
           sha256sum -c SHA256SUMS
           version_name=$(sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" <<<"$badging")
           version_code=$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" <<<"$badging")
-          jq -n --arg revision "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
+          jq -n --arg revision "$EXPECTED_COMMIT" --arg repository "$GITHUB_REPOSITORY" \
             --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
+            --arg unsigned_run_id "$UNSIGNED_RUN_ID" \
             --arg unsigned_artifact_id "$UNSIGNED_ARTIFACT_ID" \
             --arg sha256 "$apk_digest" --arg certificate_sha256 "$EXPECTED_CERT" \
             --arg package_id "dev.uhden.i2pd" --arg version_name "$version_name" \
             --arg version_code "$version_code" --arg abi "arm64-v8a" \
             '{schema: 1, revision: $revision, repository: $repository,
               run_id: $run_id, run_attempt: $run_attempt,
+              unsigned_run_id: $unsigned_run_id,
               unsigned_artifact_id: $unsigned_artifact_id, sha256: $sha256,
               certificate_sha256: $certificate_sha256, package_id: $package_id,
               version_name: $version_name, version_code: $version_code, abi: $abi}' > build-provenance.json

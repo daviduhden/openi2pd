@@ -28,22 +28,35 @@ The separate signer waits for approval in `android-openi2pd-release`.
 Review the exact commit and artifact source before approving. The
 environment permits the `main` branch and requires approval by the
 repository owner, who can approve their own dispatch. The signer
-downloads by artifact ID, verifies its SHA256SUMS, checks API 29,
-package identity, exact `versionCode` `4000003` and `versionName`
-`4.0.0`, aligns uncompressed native entries to 16 KiB and signs with APK
-schemes v2 and v3 after checking the keystore certificate. The build
-separately checks ELF LOAD alignment for the two JNI libraries. The
-signer verifies the expected certificate, rejects debuggable APKs or a
-debug signer, and checks that signature processing preserved package
-metadata and native library bytes.
+downloads by artifact ID, verifies its SHA256SUMS, checks BUILDINFO
+version, platform, commit and run, checks API 29, package identity,
+exact `versionCode` `4000003` and `versionName` `4.0.0`, aligns
+uncompressed native entries to 16 KiB and signs with APK schemes v2 and
+v3 after checking the keystore certificate. Build Tools 37.0.0 `aapt2`
+reports the floor as `minSdkVersion:'29'`. The build separately checks
+ELF LOAD alignment for the two JNI libraries. The signer verifies the
+expected certificate, rejects debuggable APKs or a debug signer, and
+checks that signature processing preserved package metadata and native
+library bytes.
+
+If a signer-only workflow defect is corrected after the verified
+unsigned artifact was produced, dispatch the fixed workflow on `main`
+with `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
+`expected_commit` set to that exact build. The build job is skipped; the
+signer downloads that artifact ID from that run, verifies its BUILDINFO
+against the inputs and still requires protected-environment approval.
+The signer has only `actions: read` permission for the selected artifact
+and never checks out repository code. The recovery path never replaces
+the immutable tag commit with a new build.
 
 The unsigned production artifact is retained for seven days and carries
 `BUILDINFO`, `LICENSE`, `LICENSE.i2pd-tools`, `NOTICE` and `SHA256SUMS`.
 The signed artifact copies those legal files, rewrites BUILDINFO to
 `platform=android-arm64-signed`, and publishes a five-file
-`SHA256SUMS`. `build-provenance.json` records revision, repository, run
-and attempt identifiers, the unsigned artifact ID, APK and certificate
-SHA-256 digests, `package_id`, `version_name`, `version_code` and `abi`.
+`SHA256SUMS`. `build-provenance.json` records revision, repository,
+signing run and attempt identifiers, the unsigned run and artifact IDs,
+APK and certificate SHA-256 digests, `package_id`, `version_name`,
+`version_code` and `abi`.
 
 Download `openi2pd-android-release` from the successful run and verify
 `SHA256SUMS` with `sha256sum -c SHA256SUMS`. Attach

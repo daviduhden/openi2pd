@@ -441,6 +441,43 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         );
     }
     write_file( $android, $android_source );
+    my $api_floor_check = q{grep -Fxq "minSdkVersion:'29'" <<<"$badging"};
+    my @api_floor_checks = $android_source =~ /\Q$api_floor_check\E/gx;
+    is( scalar @api_floor_checks, 2,
+        'signer guards both APKs at the API 29 floor' );
+    for my $mutated_check ( 1 .. 2 ) {
+        my $candidate = $android_source;
+        my $seen      = 0;
+        $candidate =~ s/\Q$api_floor_check\E/
+          ++$seen == $mutated_check
+          ? q{grep -Fxq "minSdkVersion:'24'" <<<"$badging"}
+          : $api_floor_check
+        /gex;
+        isnt( $candidate, $android_source, 'fixture lowers one API-floor match' );
+        write_file( $android, $candidate );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'workflow checker rejects API-floor drift' );
+        like(
+            $out,
+            qr/exact[ ]APK[ ]API[ ]floor[ ]check[ ]missing/x,
+            'diagnostic identifies the API-floor check'
+        );
+    }
+    write_file( $android, $android_source );
+    my $unsafe_permissions = $android_source;
+    $unsafe_permissions =~
+      s/    permissions:\n      actions: read\n/    permissions: {}\n/;
+    isnt( $unsafe_permissions, $android_source,
+        'fixture removes the signer actions read permission' );
+    write_file( $android, $unsafe_permissions );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker rejects an altered signer permission set' );
+    like(
+        $out,
+        qr/signer[ ]must[ ]have[ ]only[ ]actions:[ ]read[ ]permission/x,
+        'diagnostic identifies the signer permission contract'
+    );
+    write_file( $android, $android_source );
     # Mutate one occurrence at a time. Both jobs build x86_64, and
     # neither signer check may borrow its sibling's assertion.
     for my $guard (

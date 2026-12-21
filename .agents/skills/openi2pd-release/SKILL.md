@@ -119,7 +119,16 @@ test, dispatch workflows, or modify tracked files.
   and runs a bounded recovery soak; it does not publish or create a tag.
 - Android production signing is opt-in through the protected
   `android-openi2pd-release` environment and the existing arm64 signer.
-  Never generate replacement keys or publish unsigned/debug APKs.
+  Never generate replacement keys or publish unsigned/debug APKs. Build
+  Tools 37 `aapt2 dump badging` reports the floor as
+  `minSdkVersion:'29'`, not the older `sdkVersion:'29'`.
+- If a signer-only workflow defect is fixed after the verified unsigned
+  artifact exists, dispatch the fixed workflow on `main` with
+  `sign_release=true`, `unsigned_run_id`, `unsigned_artifact_id` and
+  `expected_commit` to sign that exact artifact without rebuilding. The
+  build job is skipped, BUILDINFO version/platform/commit/run are
+  checked against those inputs, and protected-environment approval
+  remains mandatory. Never create a branch or move the published tag.
 - Some platform combinations have no maintained release build (for example
   Linux arm64 or OpenBSD arm64); document that limitation rather than
   inventing artifacts. A platform is claimed only after its artifact was
