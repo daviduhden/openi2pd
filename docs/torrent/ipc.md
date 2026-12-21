@@ -76,7 +76,7 @@ TORRENT-ADD-MAGNET <tunnel-index> <magnet>
 TORRENT-MAGNET <tunnel-index> <id> <tracker-revision> <slot> [slot ...]
 TORRENT-ADD-FILE <tunnel-index> <path>
 TORRENT-SESSION <tunnel-index>
-TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <limit> <revision>
+TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers|web> <offset> <limit> <revision>
 TORRENT-PAGE <tunnel-index> 0 list <offset> <limit> <revision> <cursor> <order> <asc|desc> [filter]
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
 TORRENT-FILES-SET <tunnel-index> <torrent-id> <revision> files <index:priority> [index:priority ...]
@@ -197,13 +197,25 @@ destination. Leave it disabled where this matters.
 
 ## Optional BEP 19 source
 
-Torrent detail key g and Android I2P web seed show the first eligible I2P
-HTTP authority from `url-list`. Enabling it lets that source associate
-requests for file ranges with this I2P destination. A private torrent
-cannot enable this option. `TORRENT-POLICY` actions `web-on` and `web-off`
-use the same revision as other transfer edits. `detail.webHost`,
-`detail.webEnabled` and `detail.webActive` report the offered authority,
-session consent and an in-flight HTTP block. Consent is never persisted.
+Torrent detail key `g` and the Android I2P web seed selector show up to
+32 distinct eligible I2P HTTP sources from `url-list`, in metainfo order.
+In the TUI use `-` and `+` to page through sources, enter a visible
+number to select it or enter `0` to revoke consent. On Android select a
+source to enable it or tap the enabled source to disable it. Review
+the authority before confirming. That source can associate requests
+for file ranges with this I2P destination. A private torrent cannot
+enable this option.
+
+The `web` section of `TORRENT-PAGE` returns the transfer policy revision
+and `web.<n>.index/slot/host/retry`. The one-based slot belongs to that
+revision. Only the HTTP authority is displayed. The retry value is
+the remaining wait in seconds. Use `TORRENT-POLICY` with that revision
+and `web-select <slot>` to enable one source. Switching revokes the
+old request and releases its lease. The older `web-on` enables the
+current candidate, initially the first. Use `web-off` to revoke.
+`detail.webSlot`, `detail.webTotal`, `detail.webHost`, `detail.webEnabled`
+and `detail.webActive` report the candidate, count, authority, consent
+and in-flight HTTP state. Consent is never persisted.
 
 The shared direct reader requires HTTP 206 with an exact `Content-Range`,
 file length and response length. Metainfo components are encoded separately
@@ -213,7 +225,9 @@ even when all peer slots are full. A candidate waiting for credit keeps
 its place until selected or ineligible. One block may start per second.
 All file ranges for a block share a single 60-second deadline. A block
 crossing more than 16 nonempty files stays peer-only.
-On failure the torrent waits five minutes before retrying HTTP. Partial
+A failed source waits five minutes before retry. Another source can be
+selected explicitly during that interval. Switching back does not
+shorten the wait. Partial
 blocks are discarded and the usual piece digest gates storage and serving.
 The source is never silently replaced by another URL.
 

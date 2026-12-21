@@ -16,6 +16,7 @@
 #include <string>
 #include <vector>
 #include <boost/asio/io_context.hpp>
+#include <openssl/sha.h>
 #include "Destination.h"
 #include "TorrentsDHT.h"
 #include "TorrentsTunnel.h"
@@ -201,14 +202,20 @@ struct TorrentAdmissionTestAccess
 		assert (source);
 		const auto seed = [] (bool privateTorrent)
 		{
+			Torrent::InfoHash digest { };
+			assert (SHA1 (reinterpret_cast<const unsigned char *> ("xyabc"), 5, digest.data ()));
 			const auto created = Torrent::CreateV1 ("root", { { "a b", 2 }, { "sub/c", 3 } },
-				MIN_PIECE_LENGTH, { Hash (1) }, { { "http://tracker.i2p/a" } }, privateTorrent);
+				MIN_PIECE_LENGTH, { digest }, { { "http://tracker.i2p/a" } }, privateTorrent);
 			assert (created);
 			auto bytes = created->CreateTorrentFileContent ();
 			assert (!bytes.empty () && bytes.back () == 'e');
 			bytes.pop_back ();
-			bytes += "8:url-list" + CreateList (
-				{ CreateByteString ("http://example.org/a"), CreateByteString ("http://test.i2p/files") }) + "e";
+			std::vector<std::string> urls { CreateByteString ("http://example.org/a"),
+				CreateByteString ("http://test.i2p/files"), CreateByteString ("http://test.i2p/files"),
+				CreateByteString ("http://test.i2p/files?token=x"), CreateByteString ("http://next.i2p:81/private") };
+			for (int n = 0; n < 34; ++n)
+				urls.push_back (CreateByteString ("http://backup" + std::to_string (n) + ".i2p/x"));
+			bytes += "8:url-list" + CreateList (urls) + "e";
 			return std::make_shared<Torrent> (std::string_view (bytes));
 		};
 		const auto privateTorrent = seed (true);
@@ -269,7 +276,7 @@ struct TorrentAdmissionTestAccess
 		job->lease = lease;
 		job->lease.epoch = block->epoch;
 		tunnel.m_WebBlock = job;
-		tunnel.FinishWebPart ("x"); // short first part, no network
+		tunnel.FinishWebPart (job, "x"); // short first part, no network
 		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && !piece.IsComplete ());
 		assert (!tunnel.NextWebTorrent ()); // failure backoff
 		// A correct second range past the original deadline
@@ -282,7 +289,7 @@ struct TorrentAdmissionTestAccess
 		job->deadline = TorrentHttpReader::Clock::now ();
 		tunnel.m_WebBlock = job;
 		const auto before = torrent->GetDownloaded ();
-		tunnel.FinishWebPart ("abc");
+		tunnel.FinishWebPart (job, "abc");
 		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && job->next == 1);
 		assert (job->bytes == "xy" && torrent->GetDownloaded () == before);
 		// Inject the mixed plan into the live lease. The fixture
@@ -296,10 +303,68 @@ struct TorrentAdmissionTestAccess
 		job->bytes.clear ();
 		job->deadline = TorrentHttpReader::Clock::now () + TorrentHttpReader::Timeout;
 		tunnel.m_WebBlock = job;
-		tunnel.FinishWebPart ("xy");
+		tunnel.FinishWebPart (job, "xy");
 		assert (job->bytes == std::string ("xy\0\0\0", 5) && !job->reader);
 		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && !piece.IsVerified ());
 		assert (torrent->GetDownloaded () == before + 2);
+		auto web = tunnel.BuildControlSnapshot ({ PageSection::WebSeeds, 1, 0, 16 });
+		assert (web && web->page.total == 32 && web->page.count == 16 && web->page.revision);
+		const auto & catalog = web->torrents.front ().webSources;
+		assert (catalog.size () == 16 && catalog[0].host == "test.i2p" && catalog[0].retrySeconds > 0);
+		assert (catalog[1].host == "next.i2p:81" && catalog[1].slot == 2 && !catalog[1].retrySeconds);
+		const auto more = tunnel.BuildControlSnapshot ({ PageSection::WebSeeds, 1, 16, 16, web->page.revision });
+		assert (more && !more->page.stale && more->torrents.front ().webSources.back ().slot == 32);
+		TorrentCommand select { TorrentCommandKind::SetPolicy, 1, false, "web-select 2" };
+		select.policyRevision = web->page.revision;
+		for (auto bad : { "web-select 0", "web-select 33", "web-select http://next.i2p/", "web-select 2 3" })
+		{
+			select.argument = bad;
+			assert (!tunnel.ExecuteControlCommandOnService (select).success);
+		}
+		assert (!tunnel.NextWebTorrent () && torrent->GetWebSeed () == "http://test.i2p/files");
+		select.argument = "web-select 2";
+		assert (tunnel.ExecuteControlCommandOnService (select).success);
+		assert (tunnel.ExecuteControlCommandOnService (select).stalePage);
+		assert (tunnel.NextWebTorrent () == torrent && torrent->GetWebSeed () == "http://next.i2p:81/private");
+		auto install = [&]
+		{
+			auto active = std::make_shared<TorrentsTunnel::WebBlock> ();
+			active->torrent = torrent;
+			active->sourceIndex = 1;
+			auto request = piece.AcquireBlockRequest ();
+			assert (request);
+			active->lease = lease;
+			active->lease.epoch = request->epoch;
+			const auto resource = TorrentHttpResource::Parse (torrent->GetWebSeed ());
+			assert (resource);
+			active->parts = PlanTorrentWebBlock (*torrent, *resource, active->lease);
+			assert (active->parts.size () == 2 && active->parts[1].source.host == "next.i2p");
+			active->networkBytes = 5;
+			active->next = 1;
+			active->bytes = "xy";
+			tunnel.m_WebBlock = active;
+			return active;
+		};
+		const auto retired = install ();
+		auto switchTo = [&] (int slot)
+		{
+			auto current = tunnel.BuildControlSnapshot ({ PageSection::WebSeeds, 1 });
+			assert (current && current->torrents.size () == 1);
+			select.policyRevision = current->page.revision;
+			select.argument = "web-select " + std::to_string (slot);
+			assert (tunnel.ExecuteControlCommandOnService (select).success);
+		};
+		switchTo (1);
+		assert (!tunnel.m_WebBlock && piece.HasMissingBlock () && !tunnel.NextWebTorrent ());
+		switchTo (2);
+		const auto fresh = install ();
+		tunnel.FinishWebPart (retired, "abc");
+		assert (tunnel.m_WebBlock == fresh && fresh->bytes == "xy" && torrent->GetDownloaded () == before + 2);
+		tunnel.FinishWebPart (fresh, "abc");
+		assert (!tunnel.m_WebBlock && piece.IsSaving () && piece.VerifyHash ());
+		assert (torrent->GetDownloaded () == before + 7);
+		switchTo (3);
+		assert (piece.IsSaving () && piece.IsComplete ());
 		toggle.argument = "web-off";
 		assert (tunnel.ExecuteControlCommandOnService (toggle).stalePage);
 		snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
@@ -1122,7 +1187,6 @@ struct TorrentAdmissionTestAccess
 		Memberships (tunnel);
 		TorrentIndexes (tunnel);
 		Fetch (tunnel);
-		WebSeeds (tunnel);
 		Revisions ();
 		Pages (tunnel);
 		Catalog (tunnel);
@@ -1130,6 +1194,7 @@ struct TorrentAdmissionTestAccess
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();
+		WebSeeds (*dialing);
 		Recovery (*dialing);
 		TrackerEdits (*dialing);
 		auto torrent = std::make_shared<Torrent> (Hash (77));

@@ -1114,7 +1114,7 @@ public final class TorrentsFragment extends Fragment {
                             case 13 -> single(id, TorrentControl.Action.STOP);
                             case 14 -> detailPage(id, hash, TorrentControl.Section.PEERS, 0, 0);
                             case 15 -> transferPolicy(id, hash, name);
-                            case 16 -> webSource(id, hash, name);
+                            case 16 -> detailPage(id, hash, TorrentControl.Section.WEB, 0, 0);
                             default -> {
                             }
                             }
@@ -1239,25 +1239,36 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
-    private void webSource(String id, String hash, String name) {
-        var owner = dialogBuilder();
-        request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
-            if (!owner.ready())
-                return;
-            if (!id.equals(fields.get("detail.id")) || hash.isEmpty()
-                    || !hash.equalsIgnoreCase(fields.get("detail.hash")))
-                throw new TorrentControl.UserMessageException(R.string.torrent_page_stale);
-            var source = TorrentControl.WebSource.read(fields);
-            String prompt = getString(source.enabled() ? R.string.torrent_web_off : R.string.torrent_web_on,
-                    source.host());
-            owner.setTitle(name)
-                    .setMessage(source.active() ? getString(R.string.torrent_web_active) + "\n" + prompt
-                                                : prompt)
-                    .setPositiveButton(android.R.string.ok, (dialog, button) ->
-                            request(source.toggle(tunnel, id), ignored -> refresh()))
-                    .setNegativeButton(android.R.string.cancel, null)
-                    .show();
-        });
+    private void webSources(String id, Map<String, String> fields, TorrentControl.Page page,
+            OwnedDialogBuilder owner) {
+        if (page.count() == 0) {
+            status.setText(R.string.torrent_web_unavailable);
+            return;
+        }
+        var choices = new java.util.ArrayList<TorrentControl.WebChoice>();
+        var labels = new String[page.count()];
+        for (int i = 0; i < page.count(); ++i) {
+            var item = TorrentControl.WebChoice.read(page, fields, i);
+            choices.add(item);
+            String state = getString(item.active() ? R.string.torrent_web_active
+                    : item.enabled() ? R.string.value_enabled : R.string.value_disabled);
+            if (item.retrySeconds() > 0)
+                state += " · " + getString(R.string.torrent_web_retry,
+                        android.text.format.DateUtils.formatElapsedTime(item.retrySeconds()));
+            labels[i] = item.slot() + " · " + item.host() + " · " + state;
+        }
+        owner.setTitle(getString(R.string.torrent_web) + " · " + pageTitle(page))
+                .setItems(labels, (dialog, index) -> {
+                    var item = choices.get(index);
+                    var command = item.command(tunnel, id);
+                    dialogBuilder().setTitle(labels[index])
+                            .setMessage(getString(item.enabled() ? R.string.torrent_web_off : R.string.torrent_web_on,
+                                    item.host()))
+                            .setNegativeButton(android.R.string.cancel, null)
+                            .setPositiveButton(android.R.string.ok, (choice, button) ->
+                                    request(command, ignored -> refresh()))
+                            .show();
+                }).show();
     }
 
     private void transferPolicy(String id, String hash, String name) {
@@ -1323,6 +1334,7 @@ public final class TorrentsFragment extends Fragment {
             switch (section) {
             case FILES -> priorities(id, fields, page, owner);
             case TRACKERS -> trackers(id, fields, page, owner);
+            case WEB -> webSources(id, fields, page, owner);
             case PEERS -> {
                 StringBuilder peers = new StringBuilder();
                 for (int i = 0; i < page.count(); ++i) {

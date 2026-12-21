@@ -1350,11 +1350,19 @@ namespace tui
 				if (!*id || !revision || !*revision
 					|| (action != "sequence-on" && action != "sequence-off" && action != "history-on"
 						&& action != "history-off" && action != "history-clear"
-						&& action != "web-on" && action != "web-off" && action != "rating" && action != "comment-view"))
+						&& action != "web-on" && action != "web-off" && action != "web-select"
+						&& action != "rating" && action != "comment-view"))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer policy" });
 				request.type = RequestType::TorrentPolicy;
 				request.argument = action;
-				if (action == "comment-view")
+				if (action == "web-select")
+				{
+					const auto slot = detail::ParseUnsigned (detail::NextToken (rest));
+					if (!slot || !*slot || *slot > 32)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid web source" });
+					request.argument = "web-select " + std::to_string (*slot);
+				}
+				else if (action == "comment-view")
 				{
 					const auto mask = detail::NextToken (rest);
 					if (mask.size () != 1 || mask.front () < '0' || mask.front () > '3')
@@ -1378,7 +1386,8 @@ namespace tui
 				const auto offset = detail::ParseUnsigned (detail::NextToken (rest));
 				const auto limit = detail::ParseUnsigned (detail::NextToken (rest));
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
-				if ((section != "list" && section != "files" && section != "peers" && section != "trackers")
+				if ((section != "list" && section != "files" && section != "peers" && section != "trackers"
+						&& section != "web")
 					|| (section == "list") != (*id == 0) || !offset || *offset > 2147483647
 					|| !limit || !*limit || *limit > 16 || !revision || (*offset && !*revision))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page" });

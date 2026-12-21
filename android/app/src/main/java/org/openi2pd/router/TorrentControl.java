@@ -303,8 +303,7 @@ final class TorrentControl {
         static WebSource read(Map<String, String> fields) {
             String host = fields.getOrDefault("detail.webHost", "");
             long revision = Long.parseLong(fields.getOrDefault("detail.policyRevision", "0"));
-            if (revision <= 0 || host.length() > 259 || !"0".equals(fields.get("detail.private"))
-                    || !host.matches("[A-Za-z0-9.-]+[.][iI]2[pP](:[0-9]{1,5})?"))
+            if (revision <= 0 || !"0".equals(fields.get("detail.private")) || !validWebHost(host))
                 throw new UserMessageException(R.string.torrent_web_unavailable);
             return new WebSource(revision, host, TransferPolicy.flag(fields, "webEnabled"),
                     TransferPolicy.flag(fields, "webActive"));
@@ -315,6 +314,38 @@ final class TorrentControl {
             return "TORRENT-POLICY " + tunnel + " " + id + " " + revision
                     + (enabled ? " web-off" : " web-on");
         }
+    }
+
+    /** A redacted HTTP source from one revision of a public torrent. */
+    record WebChoice(long revision, int slot, String host, long retrySeconds, boolean enabled, boolean active) {
+        static WebChoice read(Page page, Map<String, String> fields, int index) {
+            WebSource current = WebSource.read(fields);
+            int selected = Integer.parseInt(fields.getOrDefault("detail.webSlot", "0"));
+            int total = Integer.parseInt(fields.getOrDefault("detail.webTotal", "0"));
+            String prefix = "web." + index + ".";
+            String host = fields.getOrDefault(prefix + "host", "");
+            int slot = Integer.parseInt(fields.getOrDefault(prefix + "slot", "0"));
+            long retry = Long.parseLong(fields.getOrDefault(prefix + "retry", "-1"));
+            if (page.section() != Section.WEB || current.revision() != page.revision()
+                    || selected <= 0 || selected > total || total != page.total() || total > 32
+                    || index < 0 || index >= page.count() || retry < 0 || slot != page.offset() + index + 1
+                    || !validWebHost(host) || (slot == selected && !current.host().equals(host)))
+                throw new UserMessageException(R.string.torrent_invalid_response);
+            return new WebChoice(page.revision(), slot, host, retry, slot == selected && current.enabled(),
+                    slot == selected && current.active());
+        }
+
+        String command(int tunnel, String id) {
+            selection(tunnel, id);
+            if (revision <= 0 || slot <= 0 || slot > 32)
+                throw new IllegalArgumentException("Invalid web source");
+            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision
+                    + (enabled ? " web-off" : " web-select " + slot);
+        }
+    }
+
+    private static boolean validWebHost(String host) {
+        return host.length() <= 259 && host.matches("[A-Za-z0-9.-]+[.][iI]2[pP](:[0-9]{1,5})?");
     }
 
     /** Local settings edits are bound to one observed transfer revision. */
@@ -377,7 +408,7 @@ final class TorrentControl {
 
     enum Section {
         LIST("list", "torrent"), FILES("files", "file"), PEERS("peers", "peer"),
-        TRACKERS("trackers", "tracker");
+        TRACKERS("trackers", "tracker"), WEB("web", "web");
 
         final String token;
         final String row;

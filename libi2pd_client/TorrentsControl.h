@@ -100,7 +100,7 @@ namespace torrents
 		return sequence.Next ();
 	}
 
-	enum class PageSection { List, Files, Peers, Trackers, Detail, Session };
+	enum class PageSection { List, Files, Peers, Trackers, Detail, Session, WebSeeds };
 
 	struct ControlPage
 	{
@@ -218,6 +218,15 @@ namespace torrents
 		uint64_t upRate;
 	};
 
+	/// Redacted BEP 19 authority. Slots start at one and belong
+	/// to the current torrent policy revision.
+	struct TorrentWebSeedInfo
+	{
+		uint32_t slot = 0;
+		std::string host;
+		uint64_t retrySeconds = 0;
+	};
+
 	struct TorrentTrackerInfo
 	{
 		std::string announce;
@@ -299,6 +308,8 @@ namespace torrents
 		bool inOrder = false, historyEnabled = false, settingsPending = false;
 		bool webEnabled = false, webActive = false;
 		std::string webHost;
+		uint32_t webSlot = 0, webTotal = 0;
+		std::vector<TorrentWebSeedInfo> webSources { };
 		uint64_t uploadedHistory = 0, activityHour = 0;
 		uint64_t metadataUploaded = 0, metadataRejected = 0;
 		bool recoveryHeld = false;

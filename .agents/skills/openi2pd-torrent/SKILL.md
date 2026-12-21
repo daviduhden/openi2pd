@@ -282,6 +282,13 @@ For BEP 19, follow one leased block across file ranges in
 the origin-form path, exact 206 intervals and the shared verified write
 through `PeerConnection::SaveVerifiedPiece`. File promotion must never
 change the remote path. Keep web consent ephemeral and instance-bound.
+For a source change, test an old completion after returning to the
+same slot. Both the exact reader and the block job must still match.
+Bind an asynchronous hash failure to the original source retry clock,
+never the later selection. The web page exports only one-based slots,
+HTTP authorities and waits under the policy revision. Check the first
+and last page, a private torrent, a non-string in url-list, and the
+absence of implicit failover after HTTP errors.
 For a cross-file request, pass the same absolute deadline to every
 reader and reject late delivery before advancing the lease. Verify
 `TransferOrder::Next` with a full peer table and one block of credit.

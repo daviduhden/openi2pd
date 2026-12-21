@@ -275,6 +275,31 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void webSourcesBindToPolicyAndPage() {
+        var section = TorrentControl.Section.WEB;
+        assertEquals("TORRENT-PAGE 1 4 web 16 16 19", section.query(1, "4", 16, 19));
+        var page = new TorrentControl.Page(section, 17, 16, 1, 0, 19);
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "detail.policyRevision", "19", "detail.webHost", "site.i2p:8080",
+                "detail.private", "0", "detail.webActive", "0", "detail.webEnabled", "1",
+                "detail.webSlot", "1", "detail.webTotal", "17", "web.0.slot", "17",
+                "web.0.host", "other.i2p", "web.0.retry", "15"));
+        var item = TorrentControl.WebChoice.read(page, fields, 0);
+        assertEquals(15, item.retrySeconds());
+        assertEquals("TORRENT-POLICY 1 4 19 web-select 17", item.command(1, "4"));
+        fields.put("detail.webSlot", "17");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.WebChoice.read(page, fields, 0));
+        fields.put("detail.webHost", "other.i2p");
+        assertEquals("TORRENT-POLICY 1 4 19 web-off",
+                TorrentControl.WebChoice.read(page, fields, 0).command(1, "4"));
+        fields.put("web.0.host", "other.i2p/path");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.WebChoice.read(page, fields, 0));
+        fields.put("web.0.host", "other.i2p");
+        fields.put("detail.policyRevision", "20");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.WebChoice.read(page, fields, 0));
+    }
+
+    @Test
     public void webSeedRejectsPrivateOrMissingOrigin() {
         var fields = new java.util.HashMap<>(java.util.Map.of(
                 "detail.policyRevision", "19", "detail.webHost", "site.i2p:8080",

@@ -1257,8 +1257,15 @@ namespace torrents
 		bool m_InOrder = false;
 		bool m_WebEnabled = false;
 		std::atomic<bool> m_WebActive { false };
-		uint64_t m_WebRetry = 0, m_WebLastTurn = 0;
-		std::string m_WebURL;
+		struct WebSeed
+		{
+			std::string url;
+			// A staged hash may fail after switching sources.
+			std::shared_ptr<std::atomic<uint64_t>> retry = std::make_shared<std::atomic<uint64_t>> (0);
+		};
+		std::vector<WebSeed> m_WebSources;
+		size_t m_WebSelection = 0;
+		uint64_t m_WebLastTurn = 0;
 		TorrentHistory m_History;
 		// Service-thread retirement precedes registry slot reuse.
 		void ForgetTracker (size_t trackerID) noexcept;
@@ -1361,7 +1368,14 @@ namespace torrents
 		TorrentStatus GetStatus () const;
 		bool IsSingleFile () const { return m_IsSingleFile; };
 		bool IsWebSeedActive () const { return m_WebActive.load (); }
-		std::string_view GetWebSeed () const { return m_IsPrivate ? std::string_view { } : std::string_view (m_WebURL); }
+		/// Service-thread view of the selected candidate, valid
+		/// during this torrent's lifetime. Selection alone does
+		/// not authorize a request. Never publish its path.
+		std::string_view GetWebSeed () const
+		{
+			if (m_IsPrivate || m_WebSelection >= m_WebSources.size ()) return { };
+			return m_WebSources[m_WebSelection].url;
+		}
 
 		std::string_view GetAnnounce () const { return m_Announce; }
 		void SetAnnounce (std::string_view announce) { m_Announce = announce; }
@@ -2096,7 +2110,8 @@ namespace torrents
 		void HandleHaveMsg (const uint8_t * buf, size_t len);
 		void SendHaveMsg (uint32_t index);
 		static void SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel,
-			const std::shared_ptr<Torrent> & torrent, uint32_t index);
+			const std::shared_ptr<Torrent> & torrent, uint32_t index,
+			std::shared_ptr<std::atomic<uint64_t>> sourceRetry = { });
 		void HandleBitfieldMsg (const uint8_t * buf, size_t len);
 		void SendBitfieldMsg (const uint8_t * bitfield, size_t bitfieldLen);
 		void HandleHaveAllMsg ();

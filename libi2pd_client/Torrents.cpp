@@ -2668,24 +2668,35 @@ namespace torrents
 					m_TrackerTiers.front ().insert (m_TrackerTiers.front ().begin (), m_Announce);
 			}
 		}
-		// Choose one source for explicit per-instance consent. Never
-		// switch to a different authority after an HTTP failure.
+		// Preserve metainfo order without materializing a list
+		// proportional to an untrusted url-list. A non-string
+		// element invalidates the entire optional extension.
 		if (!m_Error && !m_IsPrivate)
 			for (const auto & [key, raw] : m_TopLevelExtras)
 			{
 				if (key != "url-list") continue;
-				auto [single, length] = ExtractByteString (raw);
-				if (length == raw.size () && TorrentHttpResource::Parse (single)) m_WebURL = single;
-				else if (raw.starts_with ('l'))
+				const auto add = [&] (std::string_view url)
 				{
-					const auto [sources, used] = ParseStringList (raw);
-					if (used == raw.size ())
-						for (auto url : sources)
-							if (TorrentHttpResource::Parse (url))
-							{
-								m_WebURL = url;
-								break;
-							}
+					if (m_WebSources.size () < 32 && TorrentHttpResource::Parse (url)
+						&& std::ranges::find (m_WebSources, url, &WebSeed::url) == m_WebSources.end ())
+						m_WebSources.push_back ({ std::string (url) });
+				};
+				if (raw.starts_with ('l'))
+				{
+					bool valid = true;
+					const auto used = ParseList (raw, [&] (std::string_view entry)
+					{
+						const auto [url, length] = ExtractByteString (entry);
+						if (!length) valid = false;
+						else if (valid) add (url);
+						return length;
+					});
+					if (!valid || used != raw.size ()) m_WebSources.clear ();
+				}
+				else
+				{
+					const auto [single, length] = ExtractByteString (raw);
+					if (length == raw.size ()) add (single);
 				}
 				break;
 			}
@@ -5613,14 +5624,15 @@ namespace torrents
 	}
 
 	void PeerConnection::SaveVerifiedPiece (std::shared_ptr<TorrentsTunnel> tunnel,
-		const std::shared_ptr<Torrent> & owner, uint32_t index)
+		const std::shared_ptr<Torrent> & owner, uint32_t index, std::shared_ptr<std::atomic<uint64_t>> sourceRetry)
 	{
 		const auto epoch = owner->GetPiece (index).GetBlockEpoch ();
 		const std::weak_ptr<TorrentsTunnel> weakTunnel = tunnel;
 		try
 		{
 			boost::asio::post (tunnel->GetDiskIOService (),
-				[index, epoch, torrent = std::weak_ptr<Torrent> (owner), weakTunnel, infoHash = owner->GetInfoHash ()]
+				[index, epoch, torrent = std::weak_ptr<Torrent> (owner), weakTunnel, infoHash = owner->GetInfoHash (),
+					sourceRetry = std::move (sourceRetry)]
 				{
 					auto session = weakTunnel.lock ();
 					auto current = torrent.lock ();
@@ -5642,6 +5654,7 @@ namespace torrents
 						if (!current->InvalidatePiece (index, epoch)) return;
 						if (mismatch)
 						{
+							if (sourceRetry) sourceRetry->store (i2p::util::GetMonotonicSeconds () + 300);
 							LogPrint (eLogWarning, "Torrents: Staged piece hash mismatch");
 							return;
 						}

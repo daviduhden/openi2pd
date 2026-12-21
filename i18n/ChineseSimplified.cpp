@@ -489,6 +489,8 @@ namespace i18n
 			{ "Copy from terminal, Enter to close: ", "从终端复制，按 Enter 关闭： " },
 			{ "M Preview magnet with selected public trackers (+)", "M 预览包含所选公共 Tracker (+) 的磁力链接" },
 			{ "Confirmed public slots (+), separated by spaces: ", "输入已确认公开的编号 (+)，以空格分隔： " },
+			{ "Retry in %d s", "%d 秒后重试" },
+			{ "Source number (0 off, -/+ pages): ", "源编号（0 停用，-/+ 翻页）： " },
 			{ "no magnet supplied", "未提供磁力链接" },
 			{ "no peer information reported", "未报告节点信息" },
 			{ "no proxies or protocol servers configured", "未配置代理或协议服务器" },

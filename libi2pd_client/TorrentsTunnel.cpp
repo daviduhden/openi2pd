@@ -2310,6 +2310,8 @@ namespace torrents
 				if (source->port != 80) info.webHost += ":" + std::to_string (source->port);
 				info.webEnabled = torrent->m_WebEnabled;
 				info.webActive = torrent->IsWebSeedActive ();
+				info.webSlot = static_cast<uint32_t> (torrent->m_WebSelection + 1);
+				info.webTotal = static_cast<uint32_t> (torrent->m_WebSources.size ());
 			}
 			info.uploadedHistory = torrent->m_History.uploaded;
 			info.activityHour = torrent->m_History.activityHour;
@@ -2386,6 +2388,23 @@ namespace torrents
 			}
 
 			const bool detail = page.section == PageSection::Detail;
+			if (page.section == PageSection::WebSeeds)
+			{
+				snapshot.page = ControlSlice::Read (page, info.webTotal, info.policyRevision);
+				const auto seconds = i2p::util::GetMonotonicSeconds ();
+				for (size_t n = 0; n < snapshot.page.count; ++n)
+				{
+					const auto index = snapshot.page.offset + n;
+					const auto & item = torrent->m_WebSources[index];
+					const auto source = TorrentHttpResource::Parse (item.url);
+					if (!source) return std::nullopt;
+					auto host = source->host;
+					if (source->port != 80) host += ":" + std::to_string (source->port);
+					const auto retry = item.retry->load ();
+					info.webSources.push_back ({ static_cast<uint32_t> (index + 1), std::move (host),
+						retry > seconds ? retry - seconds : 0 });
+				}
+			}
 			const auto fileTotal = torrent->GetFiles ().size ();
 			if (torrent->m_PageFileCount != fileTotal)
 			{
@@ -2781,11 +2800,16 @@ namespace torrents
 				const auto & action = command.argument;
 				if (action == "sequence-on" || action == "sequence-off")
 					torrent->m_InOrder = action == "sequence-on";
-				else if (action == "web-on" || action == "web-off")
+				else if (action == "web-on" || action == "web-off" || action.starts_with ("web-select "))
 				{
-					const bool enable = action == "web-on";
-					if (enable && (torrent->IsPrivate () || torrent->GetWebSeed ().empty ()))
+					const bool enable = action != "web-off";
+					uint64_t slot = torrent->m_WebSelection + 1;
+					if (action.starts_with ("web-select ") && !number (std::string_view (action).substr (11), slot))
+						return { false, "invalid web source", command.torrentId };
+					if (enable && (torrent->IsPrivate () || torrent->IsRemoved () || !slot
+						|| slot > torrent->m_WebSources.size ()))
 						return { false, "no I2P web seed", command.torrentId };
+					const auto next = NextPageRevision ();
 					std::erase_if (m_WebQueue, [&torrent, enable] (const auto & weak)
 						{
 							auto entry = weak.lock ();
@@ -2796,9 +2820,13 @@ namespace torrents
 						if (m_WebQueue.size () >= 16) return { false, "web seed queue full", command.torrentId };
 						m_WebQueue.emplace_back (torrent);
 					}
+					// Retire the exact old reader and lease before
+					// granting authority to another source.
+					if ((!enable || slot != torrent->m_WebSelection + 1) && m_WebBlock
+						&& m_WebBlock->torrent == torrent) CancelWebBlock (false);
+					if (enable) torrent->m_WebSelection = static_cast<size_t> (slot - 1);
 					torrent->m_WebEnabled = enable;
-					if (!enable && m_WebBlock && m_WebBlock->torrent == torrent) CancelWebBlock (false);
-					torrent->m_PolicyRevision = NextPageRevision ();
+					torrent->m_PolicyRevision = next;
 					return { true, { }, command.torrentId };
 				}
 				else if (action.starts_with ("comment-view "))
@@ -5156,7 +5184,8 @@ namespace torrents
 		if (!job) return;
 		auto & torrent = *job->torrent;
 		torrent.m_WebActive = false;
-		if (failed) torrent.m_WebRetry = i2p::util::GetMonotonicSeconds () + 300;
+		if (failed && job->sourceIndex < torrent.m_WebSources.size ())
+			torrent.m_WebSources[job->sourceIndex].retry->store (i2p::util::GetMonotonicSeconds () + 300);
 		const auto & lease = job->lease;
 		torrent.GetPiece (static_cast<int> (lease.index)).ReleaseBlock (lease.offset, lease.epoch);
 		if (job->reader) job->reader->Cancel ();
@@ -5173,7 +5202,9 @@ namespace torrents
 		{
 			auto torrent = m_WebQueue.front ().lock ();
 			if (torrent && torrent->m_WebEnabled && !torrent->IsPrivate () && !torrent->IsComplete ()
-				&& torrent->m_WebRetry <= now && !torrent->IsLocalVerificationRequested ()
+				&& torrent->m_WebSelection < torrent->m_WebSources.size ()
+				&& torrent->m_WebSources[torrent->m_WebSelection].retry->load () <= now
+				&& !torrent->IsLocalVerificationRequested ()
 				&& CanDiscoverTorrent (torrent)) return torrent;
 			std::rotate (m_WebQueue.begin (), m_WebQueue.begin () + 1, m_WebQueue.end ());
 		}
@@ -5202,12 +5233,13 @@ namespace torrents
 				auto release = i2p::modern::ScopeExit ([&] { piece.ReleaseBlock (block->offset, block->epoch); });
 				auto job = std::make_shared<WebBlock> ();
 				job->torrent = torrent;
+				job->sourceIndex = torrent->m_WebSelection;
 				job->lease = { static_cast<uint32_t> (index), static_cast<uint32_t> (block->offset),
 					static_cast<uint32_t> (block->length), block->epoch };
 				job->parts = PlanTorrentWebBlock (*torrent, *source, job->lease);
 				if (job->parts.empty ())
 				{
-					torrent->m_WebRetry = now + 300;
+					torrent->m_WebSources[job->sourceIndex].retry->store (now + 300);
 					return;
 				}
 				for (const auto & part : job->parts)
@@ -5230,29 +5262,33 @@ namespace torrents
 			auto & part = job->parts[job->next];
 			// A plan has at most 16 parts and one block of bytes.
 			// Keep local padding on the normal epoch and hash path.
-			if (part.padding) return FinishWebPart (std::string (part.range.length, '\0'));
+			if (part.padding) return FinishWebPart (job, std::string (part.range.length, '\0'));
 			auto reader = std::make_shared<TorrentHttpReader> (GetService ());
 			job->reader = reader;
 			std::weak_ptr<TorrentsTunnel> weak = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 			reader->Start (*this, part.source,
-				[weak, operation = std::weak_ptr<TorrentHttpReader> (reader)] (std::string bytes)
+				[weak, pending = std::weak_ptr<WebBlock> (job),
+					operation = std::weak_ptr<TorrentHttpReader> (reader)] (std::string bytes)
 				{
 					auto self = weak.lock ();
-					if (!self || self->m_Stopping || !self->m_WebBlock || self->m_WebBlock->reader != operation.lock ())
-						return;
-					try { self->FinishWebPart (std::move (bytes)); }
-					catch (...) { self->CancelWebBlock (true); }
+					auto current = pending.lock ();
+					auto completed = operation.lock ();
+					if (!self || self->m_Stopping || !current || !completed
+						|| self->m_WebBlock != current || current->reader != completed) return;
+					try { self->FinishWebPart (current, std::move (bytes)); }
+					catch (...) { if (self->m_WebBlock == current) self->CancelWebBlock (true); }
 				}, part.range, job->deadline);
 		}
-		catch (...) { CancelWebBlock (true); }
+		catch (...) { if (m_WebBlock == job) CancelWebBlock (true); }
 	}
 
-	void TorrentsTunnel::FinishWebPart (std::string bytes)
+	void TorrentsTunnel::FinishWebPart (std::shared_ptr<WebBlock> job, std::string bytes)
 	{
-		auto job = m_WebBlock;
+		if (!job || job != m_WebBlock) return;
 		auto torrent = job->torrent;
 		const auto & lease = job->lease;
-		if (TorrentHttpReader::Clock::now () >= job->deadline
+		if (TorrentHttpReader::Clock::now () >= job->deadline || job->sourceIndex != torrent->m_WebSelection
+			|| job->sourceIndex >= torrent->m_WebSources.size () || job->next >= job->parts.size ()
 			|| bytes.size () != job->parts[job->next].range.length || !torrent->m_WebEnabled
 			|| torrent->IsPrivate () || !CanDiscoverTorrent (torrent) || !torrent->GetPiecePriority (lease.index)
 			|| !torrent->CanAcceptPieceBlock (lease.index, lease.offset, lease.length))
@@ -5273,11 +5309,11 @@ namespace torrents
 		auto rollback = i2p::modern::ScopeExit ([&] { torrent->InvalidatePiece (lease.index); });
 		if (!piece.NeedsDiskHash () && !piece.VerifyHash ())
 		{
-			torrent->m_WebRetry = i2p::util::GetMonotonicSeconds () + 300;
+			torrent->m_WebSources[job->sourceIndex].retry->store (i2p::util::GetMonotonicSeconds () + 300);
 			return;
 		}
 		PeerConnection::SaveVerifiedPiece (std::static_pointer_cast<TorrentsTunnel> (shared_from_this ()),
-			torrent, lease.index);
+			torrent, lease.index, torrent->m_WebSources[job->sourceIndex].retry);
 		rollback.dismiss ();
 	}
 

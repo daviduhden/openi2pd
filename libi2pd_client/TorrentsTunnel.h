@@ -932,6 +932,7 @@ namespace torrents
 		{
 			std::shared_ptr<Torrent> torrent;
 			RequestedBlockLease lease;
+			size_t sourceIndex = 0;
 			TorrentHttpReader::Clock::time_point deadline =
 				TorrentHttpReader::Clock::now () + TorrentHttpReader::Timeout;
 			std::vector<TorrentWebPart> parts;
@@ -943,7 +944,7 @@ namespace torrents
 		std::shared_ptr<Torrent> NextWebTorrent ();
 		void ScheduleWebBlock (const std::shared_ptr<Torrent> & torrent);
 		void ReadWebPart ();
-		void FinishWebPart (std::string bytes);
+		void FinishWebPart (std::shared_ptr<WebBlock> job, std::string bytes);
 		void CancelWebBlock (bool failed);
 		std::shared_ptr<WebBlock> m_WebBlock;
 		std::vector<std::weak_ptr<Torrent>> m_WebQueue;

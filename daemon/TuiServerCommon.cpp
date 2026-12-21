@@ -1023,6 +1023,17 @@ namespace tui
 			AppendField (payload, "detail.webHost", torrent.webHost);
 			AppendField (payload, "detail.webActive", torrent.webActive);
 			AppendField (payload, "detail.webEnabled", torrent.webEnabled);
+			AppendField (payload, "detail.webSlot", torrent.webSlot);
+			AppendField (payload, "detail.webTotal", torrent.webTotal);
+			for (size_t i = 0; i < torrent.webSources.size (); ++i)
+			{
+				const auto prefix = "web." + std::to_string (i);
+				const auto & source = torrent.webSources[i];
+				AppendField (payload, prefix + ".index", offset + i);
+				AppendField (payload, prefix + ".slot", source.slot);
+				AppendField (payload, prefix + ".host", source.host);
+				AppendField (payload, prefix + ".retry", source.retrySeconds);
+			}
 			AppendField (payload, "detail.uploadedHistory", torrent.uploadedHistory);
 			AppendField (payload, "detail.activityHour", torrent.activityHour);
 			AppendField (payload, "detail.settingsPending", torrent.settingsPending);
@@ -1944,6 +1955,7 @@ namespace tui
 				if (request->argument == "magnet") page.magnetSlots = request->magnetSlots;
 				if (request->argument == "files") page.section = PageSection::Files;
 				else if (request->argument == "peers") page.section = PageSection::Peers;
+				else if (request->argument == "web") page.section = PageSection::WebSeeds;
 				else page.section = PageSection::Trackers;
 				return makeQuery (BuildTorrentDetail (
 					request->tunnelIndex, request->torrentId, 0, request->commentLimit, page));

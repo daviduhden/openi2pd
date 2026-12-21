@@ -516,6 +516,8 @@ namespace i18n
 			{ "Copy from terminal, Enter to close: ", "Copia desde el terminal, Intro para cerrar: " },
 			{ "M Preview magnet with selected public trackers (+)", "M Vista previa del magnet con los trackers públicos elegidos (+)" },
 			{ "Confirmed public slots (+), separated by spaces: ", "Índices públicos confirmados (+) separados por espacios: " },
+			{ "Retry in %d s", "Reintento en %d s" },
+			{ "Source number (0 off, -/+ pages): ", "Número de fuente (0 desactivar, -/+ páginas): " },
 			{ "no magnet supplied", "no se indicó ningún magnet" },
 			{ "no peer information reported", "no se informó información de pares" },
 			{ "no proxies or protocol servers configured", "no hay proxies ni servidores de protocolo configurados" },

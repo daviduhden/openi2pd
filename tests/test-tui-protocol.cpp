@@ -143,6 +143,11 @@ static void TestRequests ()
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-POLICY 2 7 841 rating ") + bad));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-on"));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-off"));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-PAGE 2 7 web 16 16 841"));
+	const auto selectWeb = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-select 32");
+	assert (selectWeb && selectWeb->argument == "web-select 32" && selectWeb->pageRevision == 841);
+	for (auto bad : { "0", "33", "1 2", "http://host.i2p/" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-select ") + bad));
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 web-on other.i2p"));
 	auto policy = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 sequence-on");
 	assert (policy && policy->type == RequestType::TorrentPolicy && policy->pageRevision == 841

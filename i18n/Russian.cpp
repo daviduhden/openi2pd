@@ -517,6 +517,8 @@ namespace i18n
 			{ "Copy from terminal, Enter to close: ", "Скопируйте из терминала, Enter для закрытия: " },
 			{ "M Preview magnet with selected public trackers (+)", "M Просмотр magnet-ссылки с выбранными публичными трекерами (+)" },
 			{ "Confirmed public slots (+), separated by spaces: ", "Подтверждённые публичные номера (+) через пробел: " },
+			{ "Retry in %d s", "Повтор через %d с" },
+			{ "Source number (0 off, -/+ pages): ", "Номер источника (0 выкл., -/+ страницы): " },
 			{ "no magnet supplied", "magnet не указан" },
 			{ "no peer information reported", "информация о пирах не передана" },
 			{ "no proxies or protocol servers configured", "прокси или серверы протоколов не настроены" },

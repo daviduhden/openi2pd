@@ -151,6 +151,7 @@ enum class PromptKind
 	CreateTorrentAdvanced,
 	TorrentLimits,
 	TorrentPolicy,
+	WebPage,
 	TorrentInbox,
 	ConfirmInbox,
 	TorrentCatalog,
@@ -1937,6 +1938,9 @@ private:
 	std::set<long> m_MarkedFiles;
 	std::string m_FileBatch;
 	std::string m_PendingPolicy, m_FetchPreview, m_PendingInfoHash;
+	int m_WebOffset = 0, m_WebTotal = 0;
+	std::map<int, std::string> m_WebChoices;
+	void ShowWebPage (int offset);
 	uint64_t m_PromptStartup = 0, m_PromptLimits = 0;
 	size_t m_CatalogIndex = 0, m_InboxIndex = 0;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
@@ -3711,6 +3715,56 @@ bool App::TerminalTooSmall () const
 	return height < 6 || width < 40;
 }
 
+// Keep only redacted hosts from one revision and page.
+// The command carries a slot number, never an arbitrary URL.
+void App::ShowWebPage (int offset)
+{
+	const auto & info = m_TorrentDetail.info;
+	m_WebChoices.clear ();
+	if (offset < 0 || offset >= 32 || info.id != m_PendingTorrentId || info.hash != m_PendingTrackerHash
+		|| m_PendingPolicy != std::to_string (info.policyRevision))
+	{
+		SetStatus ("selected torrent changed; edit cancelled", true);
+		return;
+	}
+	std::string payload;
+	if (!Request ("TORRENT-PAGE " + std::to_string (m_TorrentTunnel) + " " + std::to_string (info.id)
+			+ " web " + std::to_string (offset) + " 3 " + m_PendingPolicy, payload)) return;
+	const auto fields = ParseFieldMap (payload);
+	const auto count = ToInt (MapValue (fields, "page.count"));
+	m_WebTotal = ToInt (MapValue (fields, "page.total"));
+	if (MapValue (fields, "page.stale") != "0" || MapValue (fields, "page.revision") != m_PendingPolicy
+		|| MapValue (fields, "detail.hash") != info.hash || ToInt (MapValue (fields, "detail.id")) != info.id
+		|| m_WebTotal <= offset || m_WebTotal > 32 || count != std::min (3, m_WebTotal - offset))
+	{
+		SetStatus ("selected torrent changed; edit cancelled", true);
+		return;
+	}
+	m_WebOffset = offset;
+	m_FetchPreview = std::to_string (offset + 1) + "-" + std::to_string (offset + count) + "/"
+		+ std::to_string (m_WebTotal);
+	for (int i = 0; i < count; ++i)
+	{
+		const auto prefix = "web." + std::to_string (i);
+		const auto slot = ToInt (MapValue (fields, prefix + ".slot"));
+		const auto & host = MapValue (fields, prefix + ".host");
+		if (slot != offset + i + 1 || host.empty () || host.size () > 259
+			|| host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:")
+				!= std::string::npos)
+		{
+			SetStatus ("No I2P web seed available", true);
+			return;
+		}
+		m_WebChoices.emplace (slot, host);
+		m_FetchPreview += " | " + std::to_string (slot) + " " + host;
+		if (info.webEnabled && slot == ToInt (MapValue (fields, "detail.webSlot")))
+			m_FetchPreview += " " + std::string (i2p::i18n::tr (info.webActive ? "active" : "enabled"));
+		const auto retry = ToInt (MapValue (fields, prefix + ".retry"));
+		if (retry > 0) m_FetchPreview += " " + i2p::i18n::tr ("Retry in %d s", retry);
+	}
+	BeginPrompt (PromptKind::WebPage, "Source number (0 off, -/+ pages): ");
+}
+
 /// @brief Enter modal input mode for one prompt kind.
 ///
 /// The prompt owns the keyboard until CommitPrompt or CancelPrompt
@@ -4632,6 +4686,37 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::WebPage)
+	{
+		const auto & info = m_TorrentDetail.info;
+		auto value = Trim (input);
+		if (tunnelName != m_TorrentTunnelName || m_PendingTorrentTunnel != m_TorrentTunnel
+			|| m_PendingTorrentId != info.id || m_PendingTrackerHash != info.hash
+			|| m_PendingPolicy != std::to_string (info.policyRevision))
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		if (value == "+" || value == "-")
+		{
+			const int target = m_WebOffset + (value == "+" ? 3 : -3);
+			ShowWebPage (target >= 0 && target < m_WebTotal ? target : m_WebOffset);
+			return;
+		}
+		const int slot = ToInt (value);
+		if (value != std::to_string (slot) || (slot ? !m_WebChoices.contains (slot) : !info.webEnabled))
+		{
+			SetStatus ("No I2P web seed available", true);
+			return;
+		}
+		m_PendingPolicy += slot ? " web-select " + std::to_string (slot) : " web-off";
+		m_FetchPreview = slot
+			? i2p::i18n::tr ("Allow %s to observe requests for torrent files?", m_WebChoices.at (slot).c_str ())
+			: i2p::i18n::tr ("Disable source %s?", info.webHost.c_str ());
+		BeginPrompt (PromptKind::TorrentPolicy, "Confirm? [y/N] ");
+		return;
+	}
+
 	if (kind == PromptKind::TorrentPolicy || kind == PromptKind::FilePriority
 		|| kind == PromptKind::CommentsToggle || kind == PromptKind::CommentAdd || kind == PromptKind::CommentRating
 		|| kind == PromptKind::CommentHide || kind == PromptKind::CommentUnhide
@@ -4665,7 +4750,7 @@ void App::CommitPrompt ()
 		{
 			if (!IsAffirmative (value)) return;
 			command = "TORRENT-POLICY ";
-			if (m_PendingPolicy.ends_with (" web-on"))
+			if (m_PendingPolicy.find (" web-select ") != std::string::npos || m_PendingPolicy.ends_with (" web-off"))
 			{
 				int height = 0, width = 0;
 				terminal::Dimensions (height, width);
@@ -7097,11 +7182,11 @@ void App::Draw ()
 				for (size_t offset = 0; offset < m_FetchPreview.size (); offset += columns)
 					PutLine (top + static_cast<int> (offset / columns), m_FetchPreview.substr (offset, columns), width);
 		}
-		else if (m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
+		else if (m_Prompt == PromptKind::WebPage || m_Prompt == PromptKind::TorrentInbox || m_Prompt == PromptKind::ConfirmInbox
 			|| m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
 			|| m_Prompt == PromptKind::ConfirmMagnet
 			|| m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
-				&& (m_PendingPolicy.ends_with (" web-on") || m_PendingPolicy.ends_with (" web-off"))))
+				&& (m_PendingPolicy.find (" web-select ") != std::string::npos || m_PendingPolicy.ends_with (" web-off"))))
 		{
 			const auto lines = WrapUtf8 (m_FetchPreview, width);
 			if (static_cast<int> (lines.size ()) > contentHeight)
@@ -7351,11 +7436,8 @@ void App::HandleKey (int key)
 							SetStatus ("No I2P web seed available", true);
 							return;
 						}
-						m_PendingPolicy = std::to_string (info.policyRevision)
-							+ (info.webEnabled ? " web-off" : " web-on");
-						m_FetchPreview = info.webEnabled ? i2p::i18n::tr ("Disable source %s?", info.webHost.c_str ())
-							: i2p::i18n::tr ("Allow %s to observe requests for torrent files?", info.webHost.c_str ());
-						BeginPrompt (PromptKind::TorrentPolicy, "Confirm? [y/N] ");
+						m_PendingPolicy = std::to_string (info.policyRevision);
+						ShowWebPage (0);
 						return;
 					}
 					const auto action = key == 'I' ? (info.inOrder ? "sequence-off" : "sequence-on")
