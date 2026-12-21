@@ -3341,3 +3341,12 @@ can be inferred from that duration or from the successful emulator job.
 The live log endpoint returned HTTP 404 before completion. Separate
 the two phases with their own deadlines and report JVM test boundaries.
 No hang, network issue or product failure is established by this sample.
+
+RT-A732-01 recurred on d44cfd57, run 50711895657, ASan and UBSan
+job 156484047657. The sealed UDP child reached phase 10 and exited
+by signal 11. The parent then failed WIFEXITED at
+tests/test-privsep-linux-sandbox.cpp:319. This rules out the filter
+installation as the immediate stop location. Close, byte comparison,
+return and child exit were still covered by one marker. The earlier
+fixed-array change alone did not resolve the failure. No sanitizer
+stack was available for that child.

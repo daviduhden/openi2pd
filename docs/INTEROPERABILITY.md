@@ -1337,3 +1337,9 @@ one-byte records. The repeated length carries a distinct marker to
 detect stale output. These are Noise records on pipes. Transport
 framing, packet loss, live negotiation and ratchet delivery require
 separate evidence. Earlier single-record results do not cover this change.
+
+At 7769da7a, [Linux job 156490220405](https://github.com/daviduhden/openi2pd/actions/runs/50713828373/job/156490220405)
+passed both interoperability tests with 22 completed handshakes and
+176 verified data records. Bouncy Castle annotations and the Java
+CPUID native-access warning remain external. This job predates the
+handshake scheduling changes in 3bb2d796.

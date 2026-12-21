@@ -9464,3 +9464,20 @@ at 9d003b8e failed only tools-inventory-static (TF-9D00-01), with
 capability skips including test-router-storage. Windows at a7324a9a
 failed TF-1306-01 under MSVC and MSYS2. Keep the ASan sandbox finding
 open pending a run that executes that probe.
+
+## Handshake, lookup, provider, directory and swarm follow-up
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-510 | [68cb150e](https://github.com/daviduhden/openi2pd/commit/68cb150e) | Require the SU3 verifier probe as a non-root user on OpenBSD | router-storage | Root execution skips this path |
+| PROP-301 | [fa907c08](https://github.com/daviduhden/openi2pd/commit/fa907c08) | Return provider failure from each raw signer before verification | signature-identity-hardening | Rebuild external ABI consumers and compare providers |
+| PROP-201 | [f7b92eed](https://github.com/daviduhden/openi2pd/commit/f7b92eed) | Revoke DHT seed claims and cancel stale discovery at private transition | torrents-priorities, torrents-dht-protocol, torrents-tracker-dispatch | Live rendezvous |
+| PROP-601 | [3cc876ff](https://github.com/daviduhden/openi2pd/commit/3cc876ff) | Verified target TLS outcomes and trust-chain coverage | i2ptunnel-targets, RuntimeAdminPolicyTest | External server lifecycle |
+| PROP-302 | [dfaea320](https://github.com/daviduhden/openi2pd/commit/dfaea320) | Four authenticated records per Noise split direction | interop-hybrid | Full transport framing and ratchet delivery |
+| PROP-001 | [7769da7a](https://github.com/daviduhden/openi2pd/commit/7769da7a) | Direct and encrypted MetaLeaseSet, session blinding scope and status by nonce | destination-leaseset-session, i2cp-session-lifecycle, i2cp-blinding-info, leaseset-encrypted-freshness | Live floodfill and Java client |
+| PROP-408 | [293e8aa2](https://github.com/daviduhden/openi2pd/commit/293e8aa2) | Bounded age and type sampling with unknown LS1 time | netdb-store-lookup-hardening | Concurrent refresh |
+| PROP-006 | [3bb2d796](https://github.com/daviduhden/openi2pd/commit/3bb2d796) | Pace handshake reads and writes on the socket executor | transports-prestart-send, ntcp2-initial-deadline | Proxy envelopes, rejection drain and live throughput |
+| PROP-408 | [a0efab9b](https://github.com/daviduhden/openi2pd/commit/a0efab9b) | Android aggregate-only review and separate truncation flags | RouterControlCodecTest, UiContractTest | Live Binder and rotation |
