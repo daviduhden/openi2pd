@@ -34,6 +34,20 @@ struct PeerRequestLedgerTestAccess
 		peer.m_WriteObserverForTesting = std::move (observer);
 	}
 	static void Have (PeerConnection & peer, uint32_t index) { peer.SendHaveMsg (index); }
+	static void Register (const std::shared_ptr<PeerConnection> & peer, uint8_t id, bool onlyFirst = false)
+	{
+		i2p::data::IdentHash identity;
+		identity.Fill (id);
+		assert (peer->m_Torrent->m_Connections.emplace (identity, peer).second);
+		peer->m_IsInterested = true;
+		peer->m_MaxNumRequests = 1;
+		if (onlyFirst) peer->m_RemoteBitfield.resize (1);
+	}
+	static uint32_t RequestedPiece (const PeerConnection & peer)
+	{
+		assert (!peer.m_OutgoingRequests.empty ());
+		return peer.m_OutgoingRequests.front ().index;
+	}
 	static void Queue (PeerConnection & peer, uint32_t index, uint32_t offset, uint32_t length, uint64_t now)
 	{
 		assert (std::in_range<int> (index) && index < peer.m_Torrent->GetNumPieces ());
@@ -181,6 +195,111 @@ struct Fixture
 		assert (bufbe32toh (frame.data () + 13) == blockLength);
 	}
 };
+
+using Access = PeerRequestLedgerTestAccess;
+
+std::shared_ptr<PeerConnection> Join (Fixture & fixture, uint8_t id, bool onlyFirst = false)
+{
+	auto peer = std::make_shared<PeerConnection> (nullptr, nullptr, fixture.torrent);
+	Access::Prepare (*peer, true, [] (std::span<const uint8_t>) { });
+	Access::Register (peer, id, onlyFirst);
+	return peer;
+}
+
+void TestEndGameWinner ()
+{
+	for (const bool fast : { false, true })
+	{
+		Fixture fixture (fast);
+		Access::Register (fixture.peerOwner, 1);
+		auto second = Join (fixture, 2);
+		auto third = Join (fixture, 3);
+		auto winner = Join (fixture, 4);
+		auto spare = Join (fixture, 5);
+		assert (Access::Refill (*second) && Access::Refill (*third) && Access::Refill (*winner));
+		assert (!Access::Refill (*spare)); // Four live holders.
+		Access::DeliverCancelled (*spare); // No matching wire request.
+		assert (!fixture.torrent->GetDownloaded ());
+		Access::Reject (*third, blockLength);
+		assert (!fixture.torrent->GetPiece (0).AcquireBlockRequest ());
+		assert (Access::Refill (*spare));
+
+		// Ownerless fixtures cannot save the piece. The single accepted
+		// block still updates counters and cancels all rival tuples.
+		Access::DeliverCancelled (*winner);
+		assert (winner->GetDownloaded () == blockLength && !Access::Count (*winner));
+		assert (Access::Cancelled (*spare) && Access::Cancelled (*second));
+		assert (Access::Cancelled (fixture.peer) == fast);
+		fixture.CheckCancel ();
+		Access::DeliverCancelled (fixture.peer);
+		Access::DeliverCancelled (*second);
+		Access::Reject (*spare, blockLength);
+		assert (!Access::Count (fixture.peer) && !Access::Count (*second) && !Access::Count (*spare));
+		assert (!fixture.peer.GetDownloaded () && fixture.torrent->GetDownloaded () == blockLength);
+	}
+}
+
+void TestEndGameRetirement ()
+{
+	Fixture fixture (true);
+	Access::Register (fixture.peerOwner, 1);
+	auto second = Join (fixture, 2);
+	bool failed = false;
+	try
+	{
+		Access::FailAdmission (*second, 0);
+	}
+	catch (const std::bad_alloc &)
+	{
+		failed = true;
+	}
+	assert (failed && !Access::Count (*second));
+	assert (!fixture.torrent->GetPiece (0).AcquireBlockRequest ());
+	assert (Access::Refill (*second));
+	auto & piece = fixture.torrent->GetPiece (0);
+	assert (Access::Expire (fixture.peer, deadline));
+	assert (!piece.AcquireBlockRequest ()); // Second holder survives.
+	piece.ClearAllRequests ();
+	const auto current = piece.AcquireBlockRequest ();
+	assert (current);
+	Access::DeliverCancelled (*second); // Active ledger, stale epoch.
+	Access::Reject (fixture.peer, blockLength);
+	assert (!fixture.torrent->GetDownloaded () && !piece.AcquireBlockRequest ());
+	piece.ReleaseBlock (0, current->epoch);
+	assert (piece.AcquireBlockRequest ());
+}
+
+void TestEndGameCancelFailure ()
+{
+	Fixture fixture (true);
+	Access::Register (fixture.peerOwner, 1);
+	auto winner = Join (fixture, 2);
+	auto fault = Join (fixture, 3);
+	Access::Prepare (*fault, true, [] (std::span<const uint8_t> frame)
+		{
+			if (frame.size () >= 5 && frame[4] == eMessageTypeCancel) throw std::bad_alloc ();
+		});
+	assert (Access::Refill (*fault) && Access::Refill (*winner));
+	Access::DeliverCancelled (*winner);
+	assert (Access::TimedOut (*fault) && Access::Cancelled (*fault));
+	assert (Access::Cancelled (fixture.peer));
+	fixture.CheckCancel ();
+	assert (fixture.torrent->GetDownloaded () == blockLength);
+}
+
+void TestEndGameThreshold ()
+{
+	Fixture large (false, MIN_PIECE_LENGTH * 9);
+	Access::Register (large.peerOwner, 1);
+	auto limited = Join (large, 2, true);
+	assert (!Access::Refill (*limited));
+	Fixture threshold (false, MIN_PIECE_LENGTH * 8);
+	Access::Register (threshold.peerOwner, 1);
+	auto tail = Join (threshold, 2, true);
+	assert (Access::Refill (*tail) && Access::RequestedPiece (*tail) == 0);
+	auto ordinary = Join (threshold, 3);
+	assert (Access::Refill (*ordinary) && Access::RequestedPiece (*ordinary) != 0);
+}
 
 void TestHaveAfterStorage ()
 {
@@ -375,6 +494,10 @@ int main ()
 	TestChokeAndExplicitRetirement ();
 	TestAdmissionFailureRetiresLeases ();
 	TestSelectionEpochSurvivesInvalidation ();
+	TestEndGameWinner ();
+	TestEndGameRetirement ();
+	TestEndGameCancelFailure ();
+	TestEndGameThreshold ();
 	return 0;
 }
 #else

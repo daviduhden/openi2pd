@@ -184,8 +184,19 @@ Cold reads validate exact full-piece fragment coverage and hash private scratch
 before returning a requested block. Only fully verified scratch can warm the
 existing piece cache under its epoch/mutex guards; failed or canceled reads
 leave earlier cache data intact. Warming avoids rereading a whole piece per
-wire block. Scratch reservations do not bound all cached pieces. Full peer
-upload-slot scheduling and download endgame remain separate work.
+wire block. Scratch reservations do not bound all cached pieces.
+
+Download endgame uses up to four live holders of a block when at most
+eight selected pieces remain. The service charges every redundant request
+to the admission budget. This can increase traffic and reveal correlated
+interest to peers already in the swarm. No new discovery, IPC authority
+or persisted peer data is involved. Application requires an exact live
+wire tuple and checks the piece epoch under its mutex. A valid winner
+retires rival requests before CANCEL submission. Ambiguous sibling
+writes disable further requests until the keep-alive sweep closes that
+connection. Legacy peers have no terminal cancellation reply. Reusing an
+identical tuple on such a connection cannot distinguish delayed bytes
+from a later response, so whole-piece verification remains essential.
 
 The implementation advertises no upload Allowed Fast set. A locally choked
 legacy request is ignored; a negotiated Fast request is rejected. Exact

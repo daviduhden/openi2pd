@@ -644,11 +644,16 @@ namespace torrents
 	/// pointers.
 	class Piece final
 	{
-		enum class BlockStatus
+		// Each connection owns at most one live wire tuple. Store the
+		// number of those leases inline, without a second owner map.
+		enum class BlockStatus : uint8_t
 		{
 			Missing,
 			Available,
-			Requested
+			Requested,
+			RequestedTwice,
+			RequestedThrice,
+			RequestedFourTimes
 		};
 
 	public:
@@ -706,7 +711,12 @@ namespace torrents
 		/// @return true only when this call newly applied the block. Only an
 		/// applied block may trigger completion, hashing, persistence, HAVE
 		/// publication or download accounting.
-		bool BlockReceived (const uint8_t * block, size_t len, size_t offset); // true only if newly applied
+		bool BlockReceived (const uint8_t * block, size_t len, size_t offset);
+		/// Peer-wire application checks the selected epoch under
+		/// the same mutex as the copy. A successful shared block
+		/// requires cancellation of sibling wire tuples.
+		bool BlockReceived (const uint8_t * block, size_t len, size_t offset,
+			std::optional<uint64_t> expectedEpoch, bool & shared);
 		/// Write one verified fragment to its file. Refuses to write a piece
 		/// that is not verified or a fragment outside the piece.
 		bool Dump (PieceFileFragment && fragment);
@@ -736,11 +746,16 @@ namespace torrents
 		/// Reserve a missing block and capture its epoch under one lock.
 		/// Deferred release must use this epoch, never a later snapshot.
 		std::optional<BlockRequestLease> AcquireBlockRequest ();
+		/// True if ordinary work remains in this piece.
+		bool HasMissingBlock () const;
+		/// Add a holder to a live block in the same epoch. The
+		/// service thread must exclude repeated peer tuples first.
+		bool ShareBlockRequest (size_t offset, size_t length, uint64_t epoch);
 		/// Compatibility view for immediate block-state consumers.
 		std::pair<size_t, size_t> GetNextBlockToRequest ();
 		void ClearAllRequests ();
-		// Releases one outstanding block owned by a connection. No-op if the
-		// block is already Available, complete or no longer Requested.
+		// Release exactly one wire ledger entry. A shared block
+		// becomes missing only when its final live holder leaves.
 		void ReleaseBlock (size_t offset, uint64_t epoch);
 		uint64_t GetBlockEpoch () const;
 		// Rebuilds the block map as Missing, drops the data buffer and clears
@@ -1102,6 +1117,10 @@ namespace torrents
 	class Torrent final
 	{
 		friend class TorrentsTunnel;
+		friend class PeerConnection;
+		friend struct PeerRequestLedgerTestAccess;
+		std::optional<RequestedBlockLease> SelectEndGameBlock (const PeerConnection & peer);
+		void CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease);
 		uint64_t m_FileRevision = NextPageRevision ();
 		uint64_t m_TrackerRevision = NextPageRevision ();
 		uint64_t m_PeerRevision = NextPageRevision ();

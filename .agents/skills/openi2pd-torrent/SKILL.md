@@ -200,7 +200,11 @@ A typed null completion and an allocation exception are separate paths.
   Fast cancellation retains bounded authority until Piece/Reject, preventing
   an old terminal response from retiring a reused tuple. Release local leases
   once, require exact Reject lengths, and keep Fast choke distinct from
-  legacy implicit rejection. Full endgame is a separate implementation.
+  legacy implicit rejection. For endgame, count one reservation per
+  live ledger entry. Every release path drops one holder. A successful
+  copy consumes all holders and retires siblings before sending CANCEL.
+  Check stale epochs inside the copy mutex. Exercise the eight-piece,
+  four-holder bounds and failing cancellation in `test-torrents-requests`.
   Piece::AcquireBlockRequest captures the epoch under its selection mutex;
   Torrent/PeerConnection propagate that lease through ledger insertion and
   batch staging; failure before wire submission must release every new lease.
@@ -586,7 +590,7 @@ A typed null completion and an allocation exception are separate paths.
   get_peers/announce_peer. `TORRENT-REMOVE-ALL` is the session-wide verb and
   `TORRENT-COMMENT-UNHIDE` must stay in both parser branches. Android's JNI
   allowlist must admit every verb its UI builds.
-- `SNARK-012` retains BEP 12, endgame, per-file recheck, typed results
+- `SNARK-012` retains BEP 12, per-file recheck, typed results
   and live scheduling evidence. Distinguish payload admission from
   measured network rates, metadata exchange and total router bandwidth.
 

@@ -1793,7 +1793,16 @@ namespace torrents
 
 	bool Piece::BlockReceived (const uint8_t * block, size_t len, size_t offset)
 	{
+		bool shared = false;
+		return BlockReceived (block, len, offset, std::nullopt, shared);
+	}
+
+	bool Piece::BlockReceived (const uint8_t * block, size_t len, size_t offset,
+		std::optional<uint64_t> expectedEpoch, bool & shared)
+	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		shared = false;
+		if (expectedEpoch && *expectedEpoch != m_BlockEpoch) return false;
 		// Check the subtraction form so a hostile offset cannot wrap the
 		// addition and pass a bounds check on 32-bit size_t.
 		if (!len || !block || !m_Blocks || offset > m_Size || len > m_Size - offset) return false;
@@ -1810,8 +1819,9 @@ namespace torrents
 		}
 		size_t blockIndex = offset / REQUEST_BLOCK_SIZE;
 		if (blockIndex >= m_Blocks->size ()) return false;
-		if ((*m_Blocks)[blockIndex] == BlockStatus::Requested)
+		if ((*m_Blocks)[blockIndex] >= BlockStatus::Requested)
 		{
+			shared = (*m_Blocks)[blockIndex] > BlockStatus::Requested;
 			if (!m_Data) NewDataBufferLocked ();
 			memcpy (m_Data.get () + offset, block, len);
 			m_IsVerified = false; // the bytes changed since any earlier hash check
@@ -2004,6 +2014,26 @@ namespace torrents
 		return { };
 	}
 
+	bool Piece::HasMissingBlock () const
+	{
+		std::lock_guard lock (m_Mutex);
+		return m_Blocks && std::find (m_Blocks->begin (), m_Blocks->end (), BlockStatus::Missing) != m_Blocks->end ();
+	}
+
+	bool Piece::ShareBlockRequest (size_t offset, size_t length, uint64_t epoch)
+	{
+		std::lock_guard lock (m_Mutex);
+		if (epoch != m_BlockEpoch || !m_Blocks || offset >= m_Size || offset % REQUEST_BLOCK_SIZE
+			|| length != std::min (REQUEST_BLOCK_SIZE, m_Size - offset))
+			return false;
+		const size_t index = offset / REQUEST_BLOCK_SIZE;
+		if (index >= m_Blocks->size ()) return false;
+		auto & status = (*m_Blocks)[index];
+		if (status < BlockStatus::Requested || status == BlockStatus::RequestedFourTimes) return false;
+		status = static_cast<BlockStatus> (static_cast<uint8_t> (status) + 1);
+		return true;
+	}
+
 	std::pair<size_t, size_t> Piece::GetNextBlockToRequest ()
 	{
 		const auto lease = AcquireBlockRequest ();
@@ -2017,7 +2047,7 @@ namespace torrents
 		m_IsRequested = false;
 		if (!m_Blocks) return;
 		for (auto & it : *m_Blocks)
-			if (it == BlockStatus::Requested) it = BlockStatus::Missing;
+			if (it >= BlockStatus::Requested) it = BlockStatus::Missing;
 	}
 
 	void Piece::ReleaseBlock (size_t offset, uint64_t epoch)
@@ -2025,10 +2055,17 @@ namespace torrents
 		std::lock_guard<std::mutex> l (m_Mutex);
 		if (epoch != m_BlockEpoch || !m_Blocks || offset >= m_Size) return;
 		const size_t block = offset / REQUEST_BLOCK_SIZE;
-		if (block >= m_Blocks->size () || (*m_Blocks)[block] != BlockStatus::Requested) return;
+		if (block >= m_Blocks->size () || offset % REQUEST_BLOCK_SIZE) return;
+		auto & status = (*m_Blocks)[block];
+		if (status < BlockStatus::Requested) return;
+		if (status > BlockStatus::Requested)
+		{
+			status = static_cast<BlockStatus> (static_cast<uint8_t> (status) - 1);
+			return;
+		}
 		(*m_Blocks)[block] = BlockStatus::Missing;
 		m_IsRequested = std::any_of (
-			m_Blocks->begin (), m_Blocks->end (), [] (BlockStatus status) { return status == BlockStatus::Requested; });
+			m_Blocks->begin (), m_Blocks->end (), [] (BlockStatus item) { return item >= BlockStatus::Requested; });
 	}
 
 	uint64_t Piece::GetBlockEpoch () const
@@ -2079,7 +2116,7 @@ namespace torrents
 			++m_BlockEpoch;
 			m_IsRequested = false;
 			for (auto & it : *m_Blocks)
-				if (it == BlockStatus::Requested) it = BlockStatus::Missing;
+				if (it >= BlockStatus::Requested) it = BlockStatus::Missing;
 		}
 		else
 		{
@@ -3741,8 +3778,8 @@ namespace torrents
 		{
 			uint8_t highest = 0;
 			for (size_t index = 0; index < m_Pieces.size (); ++index)
-				if (!m_Pieces[index].IsComplete () && conn->IsPieceAvailable (index)
-					&& (!skipRequested || !m_Pieces[index].IsRequested ()))
+				if (conn->IsPieceAvailable (index) && (!skipRequested || !m_Pieces[index].IsRequested ())
+					&& m_Pieces[index].HasMissingBlock ())
 					highest = std::max (highest, GetPiecePriority (index));
 			if (!highest) return { };
 			// Finish an active piece only while it has the highest eligible
@@ -3773,8 +3810,8 @@ namespace torrents
 			uint32_t ind = 0;
 			for (auto & it : m_Pieces)
 			{
-				if (!it.IsComplete () && GetPiecePriority (ind) == highest && conn->IsPieceAvailable (ind)
-					&& (!skipRequested || !it.IsRequested ()))
+				if (GetPiecePriority (ind) == highest && conn->IsPieceAvailable (ind)
+					&& (!skipRequested || !it.IsRequested ()) && it.HasMissingBlock ())
 					sortedByNumPeers.emplace (ind, it.GetNumPeers (), rng ());
 				ind++;
 			}
@@ -3787,6 +3824,91 @@ namespace torrents
 			}
 		}
 		return { };
+	}
+
+	std::optional<RequestedBlockLease> Torrent::SelectEndGameBlock (const PeerConnection & peer)
+	{
+		// Java PeerCoordinator.wantPiece bounds endgame to eight
+		// wanted pieces and four holders. Check all remaining work
+		// after ordinary selection, including lower priorities.
+		if (m_Connections.size () < 2 || std::none_of (m_Connections.begin (), m_Connections.end (),
+				[&peer] (const auto & entry) { return entry.second.lock ().get () == &peer; }))
+			return { };
+		size_t remaining = 0;
+		for (size_t i = 0; i < m_Pieces.size (); ++i)
+		{
+			if (!GetPiecePriority (i) || m_Pieces[i].IsComplete ()) continue;
+			if (++remaining > 8 || (peer.IsPieceAvailable (i) && m_Pieces[i].HasMissingBlock ())) return { };
+		}
+		if (!remaining) return { };
+		for (const auto & entry : m_Connections)
+		{
+			auto holder = entry.second.lock ();
+			if (!holder || holder.get () == &peer || !holder->IsEstablished () || holder->m_UploadClosing.load ())
+				continue;
+			for (const auto & request : holder->m_OutgoingRequests)
+			{
+				const auto index = request.index;
+				if (request.cancelled || index >= m_Pieces.size () || !GetPiecePriority (index)
+					|| !peer.IsPieceAvailable (index))
+					continue;
+				// Even a canceled Fast tuple blocks reuse on that peer.
+				if (std::any_of (peer.m_OutgoingRequests.begin (), peer.m_OutgoingRequests.end (),
+						[&request] (const auto & own)
+						{ return own.index == request.index && own.offset == request.offset; }))
+					continue;
+				if (m_Pieces[index].ShareBlockRequest (request.offset, request.length, request.epoch))
+					return RequestedBlockLease { index, request.offset, request.length, request.epoch };
+			}
+		}
+		return { };
+	}
+
+	void Torrent::CancelSiblingRequests (const PeerConnection & winner, const RequestedBlockLease & lease)
+	{
+		// BlockReceived consumed all holders atomically. Retire
+		// local entries before any fallible wire call. Keep Fast
+		// tombstones until the matching terminal response arrives.
+		std::array<std::shared_ptr<PeerConnection>, MAX_PEERS_PER_TORRENT> cancelled;
+		size_t count = 0;
+		const auto now = i2p::util::GetMonotonicSeconds ();
+		for (const auto & entry : m_Connections)
+		{
+			auto peer = entry.second.lock ();
+			if (!peer || peer.get () == &winner) continue;
+			auto & ledger = peer->m_OutgoingRequests;
+			auto found = std::find_if (ledger.begin (), ledger.end (), [&lease] (const auto & request)
+				{
+					return !request.cancelled && request.epoch == lease.epoch && request.index == lease.index
+						&& request.offset == lease.offset && request.length == lease.length;
+				});
+			if (found == ledger.end ()) continue;
+			if (peer->m_IsFast)
+			{
+				found->cancelled = true;
+				found->cancelledAt = now;
+			}
+			else
+			{
+				ledger.erase (found);
+				if (peer->m_NumRequests) --peer->m_NumRequests;
+			}
+			if (count < cancelled.size ()) cancelled[count++] = std::move (peer);
+			else peer->m_RequestRetirementTimedOut = true;
+		}
+		for (size_t i = 0; i < count; ++i)
+		{
+			try
+			{
+				cancelled[i]->SendCancelMsg (lease.index, lease.offset, lease.length);
+			}
+			catch (...)
+			{
+				// Isolate an ambiguous send from winner verification.
+				// The keep-alive sweep closes this connection.
+				cancelled[i]->m_RequestRetirementTimedOut = true;
+			}
+		}
 	}
 
 	RequestedBlock Torrent::GetNextBlockToRequest (std::shared_ptr<PeerConnection> conn, bool skipRequested)
@@ -5087,7 +5209,7 @@ namespace torrents
 
 	void PeerConnection::HandlePieceMsg (const uint8_t * buf, size_t len)
 	{
-		if (len < 8) return;
+		if (!buf || len < 8 || !m_Torrent) return;
 		uint32_t index = bufbe32toh (buf);
 		uint32_t offset = bufbe32toh (buf + 4);
 		len -= 8;
@@ -5107,6 +5229,11 @@ namespace torrents
 			RequestNextBlocks ();
 			return;
 		}
+		const auto active = std::find_if (m_OutgoingRequests.begin (), m_OutgoingRequests.end (),
+			[index, offset, len] (const OutgoingRequest & request)
+			{ return !request.cancelled && request.index == index && request.offset == offset && request.length == len; });
+		if (active == m_OutgoingRequests.end ()) return;
+		const RequestedBlockLease lease { index, offset, active->length, active->epoch };
 		if (len && index < m_Torrent->GetNumPieces ())
 		{
 			Piece & piece = m_Torrent->GetPiece (index);
@@ -5121,7 +5248,9 @@ namespace torrents
 			}
 			else
 			{
-				applied = piece.BlockReceived (buf + 8, len, offset);
+				bool shared = false;
+				applied = piece.BlockReceived (buf + 8, len, offset, lease.epoch, shared);
+				if (applied && shared) m_Torrent->CancelSiblingRequests (*this, lease);
 				if (applied && piece.IsComplete () && !piece.IsSaving ())
 				{
 					piece.SetIsSaving (true);
@@ -6257,6 +6386,7 @@ namespace torrents
 		// try to get block from requested by another connection piece
 		auto block1 = m_Torrent->SelectNextBlockToRequest (shared_from_this (), false);
 		if (block1) return block1;
+		if (auto shared = m_Torrent->SelectEndGameBlock (*this)) return shared;
 		if (m_LastRequestedPieceIndex >= 0)
 		{
 			m_LastRequestedPieceIndex = -1; // no request

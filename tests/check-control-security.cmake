@@ -164,7 +164,10 @@ endforeach()
 # (upstream replies unconditionally).
 foreach(required IN ITEMS
     "bool BlockReceived (const uint8_t * block, size_t len, size_t offset)"
-    "applied = piece.BlockReceived (buf + 8, len, offset)"
+    "if (active == m_OutgoingRequests.end ()) return;"
+    "if (expectedEpoch && *expectedEpoch != m_BlockEpoch) return false;"
+    "applied = piece.BlockReceived (buf + 8, len, offset, lease.epoch, shared)"
+    "if (applied && shared) m_Torrent->CancelSiblingRequests (*this, lease);"
     "eTorrentErrorFilesystem"
     "std::atomic<TorrentError> m_Error"
     "void TorrentComplete ();"
