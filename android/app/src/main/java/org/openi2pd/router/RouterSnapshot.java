@@ -86,6 +86,18 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
                 Collections.emptyList(), 0, "", 0, 0, false, "", "");
     }
 
+    /** The live chart has no fixed sample period. */
+    static int intervalSeconds(int period) {
+        return switch (period) {
+            case 1 -> 60;
+            case 2 -> 300;
+            case 3 -> 3600;
+            case 4 -> 21600;
+            case 5 -> 86400;
+            default -> 0;
+        };
+    }
+
     /** Return a fixed page with negative markers for absent samples. */
     long[] rates(int page, int column) {
         long[] result = new long[16];

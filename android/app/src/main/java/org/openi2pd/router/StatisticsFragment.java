@@ -269,14 +269,9 @@ public class StatisticsFragment extends Fragment {
                 downloadNow, getString(R.string.statistics_now_format, downloadCurrent));
         UiFormat.setTextIfChanged(
                 uploadNow, getString(R.string.statistics_now_format, uploadCurrent));
-        String interval = period == 0 ? getString(R.string.statistics_chart_window)
-                : getString(R.string.statistics_period, switch (period) {
-                    case 1 -> 60;
-                    case 2 -> 300;
-                    case 3 -> 3600;
-                    case 4 -> 21600;
-                    default -> 86400;
-                });
+        int seconds = RouterSnapshot.intervalSeconds(period);
+        String interval = seconds == 0 ? getString(R.string.statistics_chart_window)
+                : getString(R.string.statistics_period, seconds);
         UiFormat.setTextIfChanged(window, interval);
         if (hasData && period != 0) {
             long[] received = snapshot.rates(period - 1, 0);

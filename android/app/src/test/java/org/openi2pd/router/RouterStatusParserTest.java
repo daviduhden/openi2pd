@@ -31,6 +31,16 @@ public class RouterStatusParserTest {
     }
 
     @Test
+    public void chartPeriodUsesIntegerSecondsForAllLocales() {
+        int[] seconds = {0, 60, 300, 3600, 21600, 86400};
+        for (int i = 0; i < seconds.length; ++i) {
+            int value = RouterSnapshot.intervalSeconds(i);
+            assertEquals(seconds[i], value);
+            assertEquals(Integer.toString(value), String.format(java.util.Locale.ROOT, "%1$d", value));
+        }
+    }
+
+    @Test
     public void exhaustedPeerTestRoundsSurviveBinderEncoding() throws java.io.IOException {
         String counts = "0/18446744073709551615";
         var snapshot = parse("metric.6=" + counts);

@@ -128,6 +128,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- For numeric Android format arguments, give a switch expression
+  an explicit integral target before the varargs call. A switch
+  passed directly to `getString` can inherit `Object` and trigger
+  StringFormatMatches once per locale for a single call site.
+  Keep the integer resource and check the period mapping in
+  `RouterStatusParserTest`.
+
 - For Android mail, trace the exact running client ticket on both
   sides of numeric loopback connect. The inventory does not expose
   client destinations. Keep the explicit Postman trust notice, the
