@@ -158,6 +158,7 @@ enum class PromptKind
 	RemoveTracker,
 	EditTracker,
 	FilePriority,
+	ConfirmFiles,
 	CommentsToggle,
 	CommentAdd,
 	CommentRating,
@@ -1906,7 +1907,9 @@ private:
 	TorrentDetailTab m_TorrentDetailTab = TorrentDetailTab::General;
 	int m_TorrentDetailScroll = 0;
 	TorrentPageCursor m_ListPage, m_DetailPage;
-	uint64_t m_PendingFileRevision = 0;
+	uint64_t m_PendingFileRevision = 0, m_MarkedFileRevision = 0;
+	std::set<long> m_MarkedFiles;
+	std::string m_FileBatch;
 	std::string m_PendingPolicy, m_FetchPreview;
 	uint64_t m_PromptStartup = 0, m_PromptLimits = 0;
 	size_t m_CatalogIndex = 0, m_InboxIndex = 0;
@@ -2893,6 +2896,11 @@ void App::ParseTorrentDetail (const std::string & payload)
 		return;
 	}
 	m_DetailPage.Read (response);
+	if (m_TorrentDetailTab == TorrentDetailTab::Files && m_DetailPage.revision != m_MarkedFileRevision)
+	{
+		m_MarkedFiles.clear ();
+		m_MarkedFileRevision = m_DetailPage.revision;
+	}
 	if (MapValue (response, "page.stale") == "1")
 	{
 		m_TorrentDetailScroll = 0;
@@ -3610,6 +3618,8 @@ void App::EnterTorrentDetails ()
 		return;
 	}
 	if (!RequireTorrentTunnel ()) return;
+	m_MarkedFiles.clear ();
+	m_MarkedFileRevision = 0;
 	m_TorrentDetails = true;
 	m_TorrentDetail = TorrentDetail { };
 	m_TorrentDetail.info = *torrent;
@@ -3863,6 +3873,18 @@ void App::CommitPrompt ()
 	if (kind == PromptKind::RetireName || kind == PromptKind::ConfirmRetire ||
 		kind == PromptKind::ManagedName || kind == PromptKind::ManagedField || kind == PromptKind::ConfirmManaged)
 		return EditProfile (kind, input);
+	if (kind == PromptKind::ConfirmFiles)
+	{
+		const auto batch = std::move (m_FileBatch);
+		if (!IsAffirmative (Trim (input))) return;
+		if (batch.empty () || tunnelName != m_TorrentTunnelName || m_DetailPage.revision != m_PendingFileRevision)
+		{
+			SetStatus ("selected torrent changed; edit cancelled", true);
+			return;
+		}
+		SendTorrentCommand (batch);
+		return;
+	}
 	if (kind == PromptKind::ConfirmBatch)
 	{
 		auto command = std::move (m_PendingBatch);
@@ -4557,6 +4579,54 @@ void App::CommitPrompt ()
 		}
 		else if (kind == PromptKind::FilePriority)
 		{
+			valid = valid && m_PendingFileRevision && m_PendingFileRevision == m_DetailPage.revision
+				&& m_PendingFileRevision == m_MarkedFileRevision;
+			const auto visible = [&] (uint64_t index)
+			{
+				return index < 10000 && index >= m_DetailPage.offset && index - m_DetailPage.offset < m_DetailPage.count;
+			};
+			if (valid && value.starts_with ("+ "))
+			{
+				const auto index = ToU64 (value.substr (2), 10000);
+				if (!visible (index))
+					SetStatus ("Invalid file mark or selection full", true);
+				else if (!m_MarkedFiles.erase (static_cast<long> (index)))
+				{
+					if (m_MarkedFiles.size () < 128) m_MarkedFiles.insert (static_cast<long> (index));
+					else SetStatus ("Invalid file mark or selection full", true);
+				}
+				m_Dirty = true;
+				return;
+			}
+			const bool folder = value.starts_with ("d ");
+			if (valid && (folder || value.starts_with ("* ")))
+			{
+				std::string batch = "TORRENT-FILES-SET " + std::to_string (tunnel) + " " + std::to_string (id)
+					+ " " + std::to_string (m_PendingFileRevision);
+				const auto priority = value.back ();
+				const auto separator = value.rfind (' ');
+				const auto anchor = folder && separator > 2 ? ToU64 (value.substr (2, separator - 2), 10000) : 10000;
+				if (priority < '0' || priority > '2' || separator + 2 != value.size ()
+					|| (folder ? !visible (anchor) : (value.size () != 3 || m_MarkedFiles.empty ())))
+				{
+					SetStatus ("invalid edit; check the prompt format and size limits", true);
+					return;
+				}
+				if (folder)
+					batch += " folder " + std::to_string (anchor) + ":" + priority;
+				else
+				{
+					batch += " files";
+					for (auto selected : m_MarkedFiles) batch += " " + std::to_string (selected) + ":" + priority;
+				}
+				m_FileBatch = std::move (batch);
+				BeginPrompt (PromptKind::ConfirmFiles, folder
+					? i2p::i18n::tr ("Folder of file %u and all subfolders, priority %d? [y/N] ",
+						static_cast<unsigned> (anchor), priority - '0')
+					: i2p::i18n::tr ("Marked files %u, priority %d? [y/N] ",
+						static_cast<unsigned> (m_MarkedFiles.size ()), priority - '0'));
+				return;
+			}
 			auto split = value.find (' ');
 			valid = valid && split != std::string::npos && digits (value.substr (0, split))
 				&& split + 2 == value.size () && value.back () >= '0' && value.back () <= '2';
@@ -6450,6 +6520,8 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 void App::BuildDetailFiles (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const
 {
 	lines.push_back ("  " + std::string (i2p::i18n::tr ("f set file index and priority: 0 skip, 1 normal, 2 high")));
+	lines.push_back (std::string (i2p::i18n::tr ("+ index: mark | * priority: marked | d index priority: folder | "))
+		+ std::to_string (m_MarkedFiles.size ()) + "/128");
 	int nameColumns = std::max (8, width - 2 - 9 - 9 - 7);
 	lines.push_back ("  " + FitUtf8 (i2p::i18n::tr ("File"), nameColumns) + FitUtf8 (i2p::i18n::tr ("Size"), 9, true)
 		+ FitUtf8 (i2p::i18n::tr ("Done"), 9, true) + FitUtf8 (i2p::i18n::tr ("Prog"), 7, true));
@@ -6465,7 +6537,7 @@ void App::BuildDetailFiles (std::vector<std::string> & lines, const TorrentDetai
 		if (percent > 100.0) percent = 100.0;
 		char progress[32];
 		snprintf (progress, sizeof (progress), "%.1f%%", percent);
-		lines.push_back ("  "
+		lines.push_back ((m_MarkedFiles.contains (file.index) ? "* " : "  ")
 			+ FitUtf8 ("[" + std::to_string (file.index) + "] p" + std::to_string (file.priority) + " "
 					+ SanitizeText (file.name),
 				nameColumns)

@@ -2024,6 +2024,8 @@ namespace tui
 				i2p::torrents::TorrentCommand command {
 					i2p::torrents::TorrentCommandKind::FilePriority, request->torrentId, false, request->argument };
 				command.fileRevision = request->pageRevision;
+				command.filePriorities = request->filePriorities;
+				command.fileFolder = request->fileFolder;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}
 			case RequestType::TorrentFilePriority:

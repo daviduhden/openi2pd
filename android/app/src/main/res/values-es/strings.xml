@@ -329,6 +329,12 @@ Defines native Android application resources.
     <string name="pref_log_level_failed">El nivel de registro se guardó, pero el router en ejecución no lo aceptó. Reinicia el router para aplicarlo.</string>
 
     <string name="torrent_title">Torrents</string>
+    <string name="torrent_file_marked">Marcado</string>
+    <string name="torrent_file_mark">Marcar archivo</string>
+    <string name="torrent_file_unmark">Desmarcar archivo</string>
+    <string name="torrent_file_folder">Carpeta superior y todas las subcarpetas</string>
+    <string name="torrent_file_limit">Se ha alcanzado el límite de 128 archivos seleccionados</string>
+    <string name="torrent_files_apply">Cambiar prioridad de los archivos marcados (%1$d)</string>
     <string name="torrent_priorities">Archivos y prioridades</string>
     <string name="torrent_priority_skip">Omitir</string>
     <string name="torrent_priority_normal">Normal</string>

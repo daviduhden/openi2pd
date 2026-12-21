@@ -607,6 +607,9 @@ struct TorrentAdmissionTestAccess
 
 		std::vector<std::pair<std::filesystem::path, size_t>> files;
 		for (unsigned i = 0; i <= 1000; ++i) files.emplace_back ("data-" + std::to_string (i), 1);
+		files[0].first = "dir/a";
+		files[1].first = "directory/a";
+		files[1000].first = "dir/sub/b";
 		const auto torrent = Torrent::CreateV1 ("page", files, MIN_PIECE_LENGTH, { Hash (1) });
 		assert (torrent && torrent->IsValid ());
 		// Isolate snapshot and edit handling from disk admission.
@@ -665,6 +668,32 @@ struct TorrentAdmissionTestAccess
 		assert (torrent->GetFilePriority (1000) == 2);
 		page = tunnel.BuildControlSnapshot (tail);
 		assert (page && page->page.stale && !page->page.offset);
+		TorrentCommand filesCommand { TorrentCommandKind::FilePriority, 1 };
+		filesCommand.filePriorities = { { 1, 0 }, { 1000, 0 } };
+		assert (!tunnel.ExecuteControlCommandOnService (filesCommand).success);
+		filesCommand.fileRevision = page->page.revision;
+		const auto priorities = torrent->GetFilePriorities ();
+		for (auto bad : { 1u, 1001u })
+		{
+			filesCommand.filePriorities.back ().first = bad;
+			assert (!tunnel.ExecuteControlCommandOnService (filesCommand).success);
+			assert (torrent->GetFilePriorities () == priorities);
+		}
+		filesCommand.filePriorities.back ().first = 1000;
+		assert (tunnel.ExecuteControlCommandOnService (filesCommand).success);
+		assert (tunnel.ExecuteControlCommandOnService (filesCommand).stalePage);
+		assert (torrent->GetFilePriority (0) == 1 && torrent->GetFilePriority (1) == 0
+			&& torrent->GetFilePriority (1000) == 0 && torrent->GetPiecePriority (0) == 1);
+		page = tunnel.BuildControlSnapshot (tail);
+		assert (page && page->page.stale);
+		filesCommand.fileRevision = page->page.revision;
+		filesCommand.fileFolder = true;
+		assert (!tunnel.ExecuteControlCommandOnService (filesCommand).success);
+		filesCommand.filePriorities = { { 0, 2 } };
+		assert (tunnel.ExecuteControlCommandOnService (filesCommand).success);
+		assert (torrent->GetFilePriority (0) == 2 && torrent->GetFilePriority (1) == 0
+			&& torrent->GetFilePriority (1000) == 2 && torrent->GetPiecePriority (0) == 2);
+		for (size_t i = 2; i < 1000; ++i) assert (torrent->GetFilePriority (i) == 1);
 		tunnel.m_AdminState.clear ();
 		tunnel.m_TorrentsByID.clear ();
 		tunnel.m_Torrents.clear ();

@@ -344,6 +344,12 @@ Defines native Android application resources.
     <string name="pref_log_level_failed">The log level was saved, but the running router did not accept it. Restart the router to apply it.</string>
 
     <string name="torrent_title">Torrents</string>
+    <string name="torrent_file_marked">Marked</string>
+    <string name="torrent_file_mark">Mark file</string>
+    <string name="torrent_file_unmark">Unmark file</string>
+    <string name="torrent_file_folder">Parent folder and all subfolders</string>
+    <string name="torrent_file_limit">Selection limit of 128 files reached</string>
+    <string name="torrent_files_apply">Set priority for marked files (%1$d)</string>
     <string name="torrent_priorities">Files and priorities</string>
     <string name="torrent_priority_skip">Skip</string>
     <string name="torrent_priority_normal">Normal</string>

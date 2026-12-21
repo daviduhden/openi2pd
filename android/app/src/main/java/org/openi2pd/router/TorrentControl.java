@@ -523,6 +523,24 @@ final class TorrentControl {
             return -1;
         }
 
+        /** Absolute indices may span pages of this file revision. */
+        String priorities(int tunnel, String id, java.util.Set<Integer> indices,
+                int priority, boolean folder) {
+            selection(tunnel, id);
+            if (section != Section.FILES || revision <= 0 || priority < 0 || priority > 2
+                    || indices.isEmpty() || indices.size() > (folder ? 1 : 128))
+                throw new UserMessageException(R.string.torrent_invalid_response);
+            var command = new StringBuilder("TORRENT-FILES-SET ").append(tunnel).append(' ')
+                    .append(id).append(' ').append(revision).append(folder ? " folder" : " files");
+            for (int index : indices) {
+                if (index < 0 || index >= total || index >= 10000
+                        || (folder && (index < offset || index >= offset + count)))
+                    throw new UserMessageException(R.string.torrent_invalid_response);
+                command.append(' ').append(index).append(':').append(priority);
+            }
+            return command.toString();
+        }
+
         String setPriority(int tunnel, String id, int row, int priority) {
             selection(tunnel, id);
             if (section != Section.FILES || row < 0 || row >= count || offset + row >= 10000

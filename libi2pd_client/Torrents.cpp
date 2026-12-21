@@ -4010,8 +4010,34 @@ namespace torrents
 		return true;
 	}
 
+	bool Torrent::SetSelectedPriorities (std::span<const std::pair<uint32_t, uint32_t>> selection, bool folder)
+	{
+		if (selection.empty () || selection.size () > (folder ? 1u : 128u)
+			|| m_FilePriorities.size () != m_Files.size ()) return false;
+		auto pending = m_FilePriorities;
+		std::set<uint32_t> seen;
+		for (const auto & [index, priority] : selection)
+		{
+			if (index >= pending.size () || priority > 2 || !seen.insert (index).second) return false;
+			pending[index] = static_cast<uint8_t> (priority);
+			if (!folder) continue;
+			// Compare immutable path components. No filesystem
+			// access or display-label prefix matching is allowed.
+			const auto parent = m_Files[index]->GetMetainfoPath ().parent_path ();
+			for (size_t i = 0; i < m_Files.size (); ++i)
+			{
+				const auto & path = m_Files[i]->GetMetainfoPath ();
+				const auto match = std::mismatch (parent.begin (), parent.end (), path.begin (), path.end ());
+				if (match.first == parent.end () && match.second != path.end ())
+					pending[i] = static_cast<uint8_t> (priority);
+			}
+		}
+		return SetFilePriorities (pending);
+	}
+
 	bool Torrent::SetFilePriorities (const std::vector<uint8_t> & priorities)
 	{
+		// A capacity deficit alone must permit deselection.
 		if (m_Error != eTorrentErrorNoError || !IsValid () || priorities.size () != m_Files.size ()
 			|| std::any_of (priorities.begin (), priorities.end (), [] (uint8_t priority) { return priority > 2; }))
 			return false;
@@ -4020,7 +4046,8 @@ namespace torrents
 		RebuildPiecePriorities ();
 		if (m_IsComplete.load (std::memory_order_acquire) && !IsSelectedComplete ())
 			m_IsComplete.store (false, std::memory_order_release);
-		for (auto & connection : GetConnections ()) connection->RefreshFileSelection ();
+		if (!m_CapacityManaged)
+			for (auto & connection : GetConnections ()) connection->RefreshFileSelection ();
 		return true;
 	}
 

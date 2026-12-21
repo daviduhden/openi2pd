@@ -335,6 +335,12 @@ Defines native Android application resources.
     <string name="pref_log_level_failed">日志级别已保存，但正在运行的路由器未接受该设置。请重启路由器以应用。</string>
 
     <string name="torrent_title">种子任务</string>
+    <string name="torrent_file_marked">已标记</string>
+    <string name="torrent_file_mark">标记文件</string>
+    <string name="torrent_file_unmark">取消标记</string>
+    <string name="torrent_file_folder">父文件夹和所有子文件夹</string>
+    <string name="torrent_file_limit">已达到 128 个文件的选择上限</string>
+    <string name="torrent_files_apply">设置所选文件的优先级（%1$d）</string>
     <string name="torrent_priorities">文件与优先级</string>
     <string name="torrent_priority_skip">跳过</string>
     <string name="torrent_priority_normal">普通</string>

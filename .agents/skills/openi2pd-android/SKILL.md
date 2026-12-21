@@ -128,6 +128,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Keep absolute file marks through page changes of the same
+  revision. Clear them on a new selection session. Confirm the
+  scope before applying to a parent folder, sending one index
+  instead of the truncated display label.
+
 - Tracker edits bind one slot to the tracker page revision.
   Leave the URL input blank for primary or tier changes. The
   rendered label can hide an original path or query. Match

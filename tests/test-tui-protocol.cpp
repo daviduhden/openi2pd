@@ -134,6 +134,17 @@ static void TestRequests ()
 	for (auto bad : { "0 1 0 1", "1 0 0 1", "1 0 0 2", "1 1 1 2", "1 513 0 1", "1 1 0 3",
 				 "1 1 0 2 http://a.i2p/", "1 1 0 1 http://a.i2p/ extra" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 ") + bad));
+	auto fileGroup = ParseRequest ("I2PDTUI/1 TORRENT-FILES-SET 2 7 841 files 0:1 9999:2");
+	assert (fileGroup && fileGroup->type == RequestType::TorrentFileSet && fileGroup->pageRevision == 841
+		&& !fileGroup->fileFolder && fileGroup->filePriorities.size () == 2
+		&& fileGroup->filePriorities.back ().first == 9999);
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-FILES-SET 2 7 841 folder 10:0"));
+	for (auto bad : { "0 files 0:2", "1 files", "1 files 0:1 0:2", "1 files 10000:1", "1 files 2:3",
+			 "1 files 0:", "1 files 0", "1 folder 0:1 1:1", "1 folder ../a:0", "1 files 3:1 4:2x" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-FILES-SET 2 7 ") + bad));
+	std::string bulkFiles = "I2PDTUI/1 TORRENT-FILES-SET 2 7 841 files";
+	for (unsigned i = 0; i < 128; ++i) bulkFiles += " " + std::to_string (i) + ":2";
+	assert (ParseRequest (bulkFiles) && !ParseRequest (bulkFiles + " 128:0"));
 	auto edit = ParseRequest ("I2PDTUI/1 TORRENT-FILE-SET 2 7 841 1000 2");
 	assert (edit && edit->type == RequestType::TorrentFileSet && edit->argument == "1000 2");
 	for (const auto * invalid : { "PAGE 0 0 files 0 16 0", "PAGE 0 2 list 0 16 0", "PAGE 0 1 bogus 0 1 1",

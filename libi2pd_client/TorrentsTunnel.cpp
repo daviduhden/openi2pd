@@ -2671,14 +2671,23 @@ namespace torrents
 				if (command.fileRevision && (command.fileRevision != torrent->m_FileRevision
 						|| torrent->m_PageFileCount != torrent->GetFiles ().size ()))
 					return { false, "stale file page", command.torrentId, true };
-				auto argument = std::string_view (command.argument);
-				auto split = argument.find (' ');
-				uint64_t index = 0, priority = 0;
-				if (split == std::string_view::npos || !number (argument.substr (0, split), index)
-					|| !number (argument.substr (split + 1), priority) || priority > 2
-					|| index > std::numeric_limits<size_t>::max ()
-					|| !torrent->SetFilePriority (static_cast<size_t> (index), static_cast<uint8_t> (priority)))
-					return { false, "expected file index and priority 0, 1 or 2", command.torrentId };
+				if (!command.filePriorities.empty () || command.fileFolder)
+				{
+					if (!command.fileRevision || !command.argument.empty ()
+						|| !torrent->SetSelectedPriorities (command.filePriorities, command.fileFolder))
+						return { false, "invalid file batch", command.torrentId };
+				}
+				else
+				{
+					auto argument = std::string_view (command.argument);
+					auto split = argument.find (' ');
+					uint64_t index = 0, priority = 0;
+					if (split == std::string_view::npos || !number (argument.substr (0, split), index)
+						|| !number (argument.substr (split + 1), priority) || priority > 2
+						|| index > std::numeric_limits<size_t>::max ()
+						|| !torrent->SetFilePriority (static_cast<size_t> (index), static_cast<uint8_t> (priority)))
+						return { false, "expected file index and priority 0, 1 or 2", command.torrentId };
+				}
 				QueueCapacityCheck (torrent);
 			}
 			else

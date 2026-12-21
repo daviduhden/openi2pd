@@ -101,6 +101,10 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Keep the +, * and d file selection operands in every catalog.
+  Distinguish the parent subtree action from the marked-file
+  count and preserve the unsigned index before the priority.
+
 - Tracker labels hide paths and query strings before localization.
   Keep tracker slot, tier and action numerals unchanged in prompt
   translations. Zero means add for a slot and preserve for a tier.

@@ -431,6 +431,8 @@ namespace torrents
 
 		TorrentCommandKind kind;
 		uint64_t fileRevision = 0;
+		std::vector<std::pair<uint32_t, uint32_t>> filePriorities { };
+		bool fileFolder = false;
 		// Slot zero adds. Tier zero preserves position.
 		uint32_t trackerSlot = 0, trackerTier = 0;
 		bool trackerPrimary = false, trackerDelete = false;

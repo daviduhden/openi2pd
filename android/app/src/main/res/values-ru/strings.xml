@@ -330,6 +330,12 @@ Defines native Android application resources.
     <string name="pref_log_level_failed">Уровень журналирования сохранён, но работающий роутер его не принял. Перезапустите роутер для применения.</string>
 
     <string name="torrent_title">Торренты</string>
+    <string name="torrent_file_marked">Отмечено</string>
+    <string name="torrent_file_mark">Отметить файл</string>
+    <string name="torrent_file_unmark">Снять отметку</string>
+    <string name="torrent_file_folder">Родительская папка и все вложенные папки</string>
+    <string name="torrent_file_limit">Достигнут предел в 128 файлов</string>
+    <string name="torrent_files_apply">Приоритет отмеченных файлов (%1$d)</string>
     <string name="torrent_priorities">Файлы и приоритеты</string>
     <string name="torrent_priority_skip">Пропустить</string>
     <string name="torrent_priority_normal">Обычный</string>

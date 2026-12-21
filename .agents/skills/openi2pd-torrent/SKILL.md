@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- TORRENT-FILES-SET stages a complete priority vector before
+  one revision change, shared-piece recomputation, capacity
+  check and coalesced state write. Resolve a folder anchor by
+  immutable metainfo components so dir cannot also match
+  directory. Managed downloads refresh only after admission.
+
 - Tracker replacements reserve all candidate slots while preserving
   the active membership. Test capacity refusal with the old slot
   still pinned. No endpoint, primary or tier change is live before

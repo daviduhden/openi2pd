@@ -19,6 +19,21 @@ import org.junit.Test;
 
 public class TorrentControlTest {
     @Test
+    public void filePriorityBatchKeepsAbsoluteIndicesAndOneRevision() {
+        var page = new TorrentControl.Page(TorrentControl.Section.FILES, 1001, 992, 9, 0, 53);
+        var chosen = new java.util.TreeSet<>(java.util.List.of(0, 1000));
+        assertEquals("TORRENT-FILES-SET 2 7 53 files 0:2 1000:2",
+                page.priorities(2, "7", chosen, 2, false));
+        assertEquals("TORRENT-FILES-SET 2 7 53 folder 1000:0",
+                page.priorities(2, "7", java.util.Set.of(1000), 0, true));
+        assertThrows(IllegalArgumentException.class, () -> page.priorities(2, "7", chosen, 2, true));
+        assertThrows(IllegalArgumentException.class, () ->
+                page.priorities(2, "7", java.util.Set.of(0), 1, true));
+        chosen.add(1001);
+        assertThrows(IllegalArgumentException.class, () -> page.priorities(2, "7", chosen, 2, false));
+    }
+
+    @Test
     public void trackerChangesUseOneRevisionAndNeverEchoAStoredUrl() {
         assertEquals("TORRENT-TRACKER-EDIT 0 7 11 2 0 1",
                 TorrentControl.editTracker(0, "7", 11, 2, 0, true, false, ""));

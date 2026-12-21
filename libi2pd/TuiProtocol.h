@@ -285,6 +285,8 @@ namespace tui
 		uint32_t limit = 0; // LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK/TORRENTS: record count
 		uint32_t tunnelIndex = 0; // TORRENT-*: index into the sorted tunnel snapshot
 		uint32_t pageOffset = 0;
+		std::vector<std::pair<uint32_t, uint32_t>> filePriorities { };
+		bool fileFolder = false;
 		uint32_t trackerSlot = 0, trackerTier = 0;
 		bool trackerPrimary = false, trackerDelete = false;
 		uint64_t pageRevision = 0;
@@ -1178,7 +1180,7 @@ namespace tui
 			} while (!rest.empty ());
 		}
 		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET" || command == "TORRENT-POLICY"
-			|| command == "TORRENT-TRACKER-EDIT")
+			|| command == "TORRENT-TRACKER-EDIT" || command == "TORRENT-FILES-SET")
 		{
 			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
 			const auto id = detail::ParseUnsigned (detail::NextToken (rest));
@@ -1186,7 +1188,31 @@ namespace tui
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page target" });
 			request.tunnelIndex = *tunnel;
 			request.torrentId = static_cast<int> (*id);
-			if (command == "TORRENT-TRACKER-EDIT")
+			if (command == "TORRENT-FILES-SET")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto mode = detail::NextToken (rest);
+				if (!*id || !revision || !*revision || (mode != "files" && mode != "folder"))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid file batch" });
+				request.type = RequestType::TorrentFileSet;
+				request.pageRevision = *revision;
+				request.fileFolder = mode == "folder";
+				do
+				{
+					const auto item = detail::NextToken (rest);
+					const auto split = item.find (':');
+					const auto index = detail::ParseUnsigned (item.substr (0, split));
+					if (!index || *index >= 10000 || split == std::string_view::npos || split + 2 != item.size ()
+						|| item.back () < '0' || item.back () > '2'
+						|| request.filePriorities.size () >= (request.fileFolder ? 1u : 128u)
+						|| std::ranges::any_of (request.filePriorities,
+							[&] (const auto & entry) { return entry.first == *index; }))
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid file selection" });
+					request.filePriorities.emplace_back (static_cast<uint32_t> (*index),
+						static_cast<uint32_t> (item.back () - '0'));
+				} while (!rest.empty ());
+			}
+			else if (command == "TORRENT-TRACKER-EDIT")
 			{
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 				const auto slot = detail::ParseUnsigned (detail::NextToken (rest));

@@ -1450,6 +1450,10 @@ namespace torrents
 		/// invalid or receives a vector whose size or values do not match the
 		/// file set.
 		bool SetFilePriorities (const std::vector<uint8_t> & priorities);
+		/// Service thread only. Borrow up to 128 distinct index
+		/// and priority pairs or one parent folder anchor. Reject
+		/// invalid selections before publishing any change.
+		bool SetSelectedPriorities (std::span<const std::pair<uint32_t, uint32_t>> selection, bool folder);
 		uint8_t GetPiecePriority (size_t index) const;
 		size_t GetSelectedWantedBytes () const;
 		/// Service-thread snapshot of bytes touched per file,

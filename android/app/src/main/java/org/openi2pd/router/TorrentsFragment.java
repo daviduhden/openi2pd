@@ -67,6 +67,8 @@ public final class TorrentsFragment extends Fragment {
             .Map<androidx.appcompat.app.AlertDialog, OwnedDialogBuilder> dialogOwners =
             new java.util.IdentityHashMap<>();
     private final java.util.Set<String> marked = new java.util.LinkedHashSet<>();
+    private final java.util.Set<Integer> markedFiles = new java.util.TreeSet<>();
+    private long fileRevision;
     private long listRevision;
     private String listFilter = "";
     private boolean orderByName;
@@ -918,7 +920,10 @@ public final class TorrentsFragment extends Fragment {
                                                 R.string.torrent_error, errorText(error)));
                                 }
                             }
-                            case 7 -> detailPage(id, hash, TorrentControl.Section.FILES, 0, 0);
+                            case 7 -> {
+                                markedFiles.clear();
+                                detailPage(id, hash, TorrentControl.Section.FILES, 0, 0);
+                            }
                             case 8 -> {
                                 try {
                                     request(TorrentControl.recheck(tunnel, id),
@@ -1763,35 +1768,77 @@ public final class TorrentsFragment extends Fragment {
 
     private void priorities(String id, Map<String, String> fields, TorrentControl.Page page,
             OwnedDialogBuilder owner) {
+        if (fileRevision != page.revision()) {
+            markedFiles.clear();
+            fileRevision = page.revision();
+        }
         java.util.List<String> files = new java.util.ArrayList<>();
         for (int i = 0; i < page.count(); ++i) {
             String prefix = "file." + i + ".";
-            files.add("[" + (page.offset() + i) + "] " + fields.get(prefix + "name") + " · "
+            String marker = markedFiles.contains(page.offset() + i)
+                    ? getString(R.string.torrent_file_marked) + " · " : "";
+            files.add(marker + "[" + (page.offset() + i) + "] " + fields.get(prefix + "name") + " · "
                     + priorityName(fields.get(prefix + "priority")) + "\n"
                     + getString(R.string.torrent_file_progress,
                             UiText.counter(requireContext(), fields.getOrDefault(prefix + "completed", "0")),
                             UiText.counter(requireContext(), fields.getOrDefault(prefix + "length", "0"))));
         }
+        if (!markedFiles.isEmpty())
+            files.add(getString(R.string.torrent_files_apply, markedFiles.size()));
         owner.setTitle(getString(R.string.torrent_priorities) + " · " + pageTitle(page))
-                .setItems(files.toArray(new String[0]),
-                        (dialog, index) -> {
-                            String[] options = {getString(R.string.torrent_priority_skip),
-                                    getString(R.string.torrent_priority_normal),
-                                    getString(R.string.torrent_priority_high)};
-                            int selected = number(fields, "file." + index + ".priority", 2);
-                            dialogBuilder()
-                                    .setTitle(files.get(index))
-                                    .setSingleChoiceItems(options, selected,
-                                            (choice, priority) -> {
-                                                choice.dismiss();
-                                                request(page.setPriority(tunnel, id, index, priority),
-                                                        result -> refresh());
-                                            })
-                                    .setNegativeButton(R.string.action_cancel, null)
-                                    .show();
-                        })
-                .setNegativeButton(R.string.action_cancel, null)
-                .show();
+                .setItems(files.toArray(new String[0]), (dialog, index) -> {
+                    if (index == page.count()) {
+                        priorityBatch(id, page, new java.util.TreeSet<>(markedFiles), false);
+                        return;
+                    }
+                    int absolute = page.offset() + index;
+                    String[] options = {getString(R.string.torrent_priority_skip),
+                            getString(R.string.torrent_priority_normal),
+                            getString(R.string.torrent_priority_high),
+                            getString(markedFiles.contains(absolute)
+                                    ? R.string.torrent_file_unmark : R.string.torrent_file_mark),
+                            getString(R.string.torrent_file_folder)};
+                    dialogBuilder().setTitle(files.get(index))
+                            .setItems(options, (choice, action) -> {
+                                if (action < 3) {
+                                    request(page.setPriority(tunnel, id, index, action),
+                                            result -> refresh());
+                                } else if (action == 3) {
+                                    if (!markedFiles.remove(absolute)) {
+                                        if (markedFiles.size() >= 128) {
+                                            status.setText(R.string.torrent_file_limit);
+                                            return;
+                                        }
+                                        markedFiles.add(absolute);
+                                    }
+                                    detailPage(id, fields.get("detail.hash"), TorrentControl.Section.FILES,
+                                            page.offset(), page.revision());
+                                } else {
+                                    priorityBatch(id, page,
+                                            java.util.Collections.singleton(absolute), true);
+                                }
+                            })
+                            .setNegativeButton(R.string.action_cancel, null).show();
+                })
+                .setNegativeButton(R.string.action_cancel, null).show();
+    }
+
+    private void priorityBatch(String id, TorrentControl.Page page,
+            java.util.Set<Integer> indices, boolean folder) {
+        String[] options = {getString(R.string.torrent_priority_skip),
+                getString(R.string.torrent_priority_normal), getString(R.string.torrent_priority_high)};
+        String summary = folder ? getString(R.string.torrent_file_folder) + " " + indices
+                                : getString(R.string.torrent_files_apply, indices.size());
+        dialogBuilder().setTitle(summary).setItems(options, (choice, priority) -> {
+            String command = page.priorities(tunnel, id, indices, priority, folder);
+            dialogBuilder().setTitle(summary).setMessage(options[priority] + "\n" + indices)
+                    .setPositiveButton(android.R.string.ok, (confirm, action) ->
+                            request(command, result -> {
+                                markedFiles.clear();
+                                refresh();
+                            }))
+                    .setNegativeButton(R.string.action_cancel, null).show();
+        }).setNegativeButton(R.string.action_cancel, null).show();
     }
 
     private String priorityName(String priority) {

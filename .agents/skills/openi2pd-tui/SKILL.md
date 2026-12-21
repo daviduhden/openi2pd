@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- File marks are absolute indices with one file-page revision.
+  Clear them on revision change or reopening detail. Revalidate
+  the page at confirmation. Keep folder selection distinct from
+  marks and send only one absolute anchor for that operation.
+
 - In tracker detail the slot is one-based and unrelated to the
   page row number. Store the prompt-time tracker revision and
   validate the slot against the current detail page. The blank
