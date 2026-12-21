@@ -942,14 +942,13 @@ namespace client
 			auto dgram = m_LocalDest->CreateDatagramDestination (m_Gzip);
 			m_DatagramReceiver.Reset ();
 			m_RawReceiver.Reset ();
-			m_DatagramReceiver = dgram->SetReceiver (
+			const auto claimed = dgram->ClaimTunnelReceivers (
 				std::bind (&I2PUDPServerTunnel::HandleRecvFromI2P, this, std::placeholders::_1, std::placeholders::_2,
 					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5, std::placeholders::_6),
-				m_inPort);
-			m_RawReceiver = dgram->SetRawReceiver (
 				std::bind (&I2PUDPServerTunnel::HandleRecvFromI2PRaw, this, std::placeholders::_1,
-					std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5),
-				m_inPort);
+					std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5), m_inPort);
+			m_DatagramReceiver = claimed.first;
+			m_RawReceiver = claimed.second;
 			if (checkpoint) checkpoint ();
 			std::lock_guard admission (m_PeriodicAdmission->mutex);
 			m_StatsTimer.reset (new boost::asio::steady_timer (m_LocalDest->GetService ()));
@@ -1163,13 +1162,13 @@ namespace client
 			m_Destination = dgram;
 			m_DatagramReceiver.Reset ();
 			m_RawReceiver.Reset ();
-			m_DatagramReceiver = dgram->SetReceiver (
+			const auto claimed = dgram->ClaimTunnelReceivers (
 				std::bind (&I2PUDPClientTunnel::HandleRecvFromI2P, this, std::placeholders::_1, std::placeholders::_2,
-					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5, std::placeholders::_6));
-
-			m_RawReceiver = dgram->SetRawReceiver (
+					std::placeholders::_3, std::placeholders::_4, std::placeholders::_5, std::placeholders::_6),
 				std::bind (&I2PUDPClientTunnel::HandleRecvFromI2PRaw, this, std::placeholders::_1,
-					std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5));
+					std::placeholders::_2, std::placeholders::_3, std::placeholders::_4, std::placeholders::_5), 0);
+			m_DatagramReceiver = claimed.first;
+			m_RawReceiver = claimed.second;
 
 			m_LocalDest->Start ();
 

@@ -380,6 +380,9 @@ namespace client
 		/// Execute up to 16 distinct reviewed tickets in order. A
 		/// result byte is a (applied), s (stale or ineligible) or
 		/// f (failed). Invalid sets return empty without mutation.
+		/// Shared UDP destinations require all current members and
+		/// distinct nonzero ports. Admission is per group, execution
+		/// outcomes are per member. No group rollback is implied.
 		std::string ApplyTunnelBatch (std::span<const std::string_view> tickets, TunnelAction action);
 		// Start or stop one configured tunnel by its unique service name.
 		// Both are idempotent (starting a running tunnel succeeds without a
@@ -402,12 +405,21 @@ namespace client
 			TunnelServiceInfo info;
 			std::shared_ptr<void> owner;
 			std::function<bool (bool)> set;
+			std::shared_ptr<ClientDestination> udp {};
+			std::weak_ptr<void> generation {};
+			uint16_t port = 0;
+			size_t members = 0;
+			bool renew = false;
 		};
 		struct ServiceTicket
 		{
 			std::weak_ptr<void> owner;
 			bool running = false;
 			std::string token;
+			std::weak_ptr<ClientDestination> udp {};
+			std::weak_ptr<void> generation {};
+			size_t members = 0;
+			bool controllable = false;
 
 			// The registry snapshot owns the live object. Compare both
 			// control block and stored pointer to reject replacement

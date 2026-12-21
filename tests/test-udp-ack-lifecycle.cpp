@@ -141,6 +141,48 @@ struct TunnelInventoryTestAccess
 		assert (mixed.size () == 2 && mixed.front ().kind == "udpclient");
 		assert (!mixed.front ().controllable && !mixed.back ().controllable);
 		assert (!registry.SetTunnelState (mixed.front ().ticket, true));
+		registry.m_ClientForwards.clear ();
+		auto & firstOwner = registry.m_ServerForwards.at (key);
+		const auto single = registry.TunnelInventory ().at (0);
+		const auto peerKey = std::make_pair (destination->GetIdentHash (), 2);
+		auto secondOwner = std::make_shared<I2PUDPServerTunnel> ("z", destination,
+			address_v4::loopback (), udp::endpoint (address_v4::loopback (), 2), 2, false);
+		registry.m_ServerForwards[peerKey] = secondOwner;
+		const auto pair = registry.TunnelInventory ();
+		assert (pair.size () == 2 && pair[0].controllable && pair[1].controllable);
+		assert (single.ticket != pair[0].ticket && !registry.SetTunnelState (pair[0].ticket, true));
+		const std::array<std::string_view, 2> both { pair[0].ticket, pair[1].ticket };
+		assert (registry.ApplyTunnelBatch (both, Action::Start) == "aa");
+		const auto live = registry.TunnelInventory ();
+		const std::array<std::string_view, 2> outdated { live[0].ticket, live[1].ticket };
+		secondOwner->Stop ();
+		secondOwner->Start ();
+		assert (registry.ApplyTunnelBatch (outdated, Action::Stop) == "ss");
+		assert (firstOwner->IsRunning () && secondOwner->IsRunning ());
+		const auto refreshed = registry.TunnelInventory ();
+		const std::array<std::string_view, 2> current { refreshed[0].ticket, refreshed[1].ticket };
+		assert (registry.ApplyTunnelBatch (current, Action::Restart) == "aa");
+		const auto finalPair = registry.TunnelInventory ();
+		const std::array<std::string_view, 2> withdrawn { finalPair[0].ticket, finalPair[1].ticket };
+		{
+			std::lock_guard gate (registry.m_TunnelLifecycle);
+			registry.m_ServerForwards.erase (peerKey);
+		}
+		assert (registry.ApplyTunnelBatch (withdrawn, Action::Stop) == "ss");
+		assert (firstOwner->IsRunning () && secondOwner->IsRunning ());
+		secondOwner->Stop ();
+		secondOwner.reset ();
+		assert (!registry.SetTunnelState (withdrawn[0], false));
+		assert (registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, false));
+
+		// An unrelated raw slot blocks both acquisitions. Releasing
+		// the conflict must suffice for a clean subsequent start.
+		auto datagrams = destination->CreateDatagramDestination (false);
+		auto conflict = datagrams->SetRawReceiver ([] (auto...) {}, 1);
+		assert (!registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, true));
+		assert (conflict && conflict.Reset ());
+		assert (registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, true));
+		assert (registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, false));
 	}
 };
 

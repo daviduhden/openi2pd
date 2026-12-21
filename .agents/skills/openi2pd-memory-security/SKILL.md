@@ -292,9 +292,13 @@ do not select a different local service by prefix truncation.
 
 For the service inventory, bind a generation ticket to the observed
 owner and state, invalidate on mutation and test same-label replacement.
-UDP control requires exclusive destination use. Exercise restart with
-an undrained executor. Retire the old resolver, receiver slots and
-ACK waits before clearing the outbound identity and window.
+Shared UDP administration needs all current generation tickets, no
+other destination users and distinct nonzero receiver ports. Renew
+the whole group after replacement, restart or withdrawal. Claim raw
+and identity slots together without promoting a specific port into
+the fallback. Exercise restart with an undrained executor. Retire
+the old resolver, receiver slots and ACK waits before clearing the
+outbound identity and window.
 
 Keep the seven-field TUNNEL-LIST decoder separate from legacy SERVICES.
 Pin exact action and ticket grammar and confirm from the captured row.

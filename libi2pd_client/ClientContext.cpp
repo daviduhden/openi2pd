@@ -238,6 +238,7 @@ namespace client
 		LoadManagedProfiles ();
 		{
 			std::lock_guard gate (m_TunnelLifecycle);
+			m_Offline->stopping = false;
 			ReadHttpProxy ();
 			ReadSocksProxy ();
 			ReadTunnels ();
@@ -695,7 +696,7 @@ namespace client
 		auto append = [&] <class T> (TunnelServiceInfo info, std::shared_ptr<T> service)
 		{
 			expiry (info, service);
-			// A wildcard UDP receiver must never evict a sibling.
+			// TicketedServices also verifies shared receiver groups.
 			if constexpr (std::is_base_of_v<I2PService, T>)
 				info.controllable = true;
 			else
@@ -707,6 +708,13 @@ namespace client
 				else service->Stop ();
 				return service->IsRunning () == start;
 			} });
+			if constexpr (!std::is_base_of_v<I2PService, T>)
+			{
+				auto & member = services.back ();
+				member.udp = service->GetLocalDestination ();
+				member.generation = service->ReceiverGeneration ();
+				member.port = service->ReceiverPort ();
+			}
 		};
 		for (const auto & item : GetClientTunnelsSnapshot ())
 		{
@@ -937,7 +945,39 @@ namespace client
 
 	std::vector<ClientContext::ServiceAdapter> ClientContext::TicketedServices ()
 	{
+		if (m_Offline->stopping) return {};
 		auto services = CollectServices (true);
+		std::map<ClientDestination *, std::vector<ServiceAdapter *>> groups;
+		for (auto & service : services)
+			if (service.udp) groups[service.udp.get ()].push_back (&service);
+		for (const auto & [owner, members] : groups)
+		{
+			// Wildcards, a foreign user, or an unrepresentable
+			// batch keep the entire shared destination read-only.
+			bool safe = members.size () <= 16 && owner->GetRefCounter () == static_cast<int> (members.size ());
+			std::set<uint16_t> ports;
+			for (auto service : members)
+				if ((members.size () > 1 && !service->port) || !ports.insert (service->port).second)
+					safe = false;
+			// Invalidate every sibling when even one socket,
+			// member or external reference changed since review.
+			const bool renew = std::any_of (members.begin (), members.end (), [&] (const auto * service)
+			{
+				auto old = m_ServiceTickets.find (service->info.name);
+				if (old == m_ServiceTickets.end ()) return true;
+				const auto & ticket = old->second;
+				return !ticket.Matches (service->owner, service->info.running)
+					|| ticket.udp.lock () != service->udp || ticket.members != members.size ()
+					|| ticket.controllable != safe || ticket.generation.owner_before (service->generation)
+					|| service->generation.owner_before (ticket.generation);
+			});
+			for (auto service : members)
+			{
+				service->info.controllable = safe;
+				service->members = members.size ();
+				service->renew = renew;
+			}
+		}
 		decltype (m_ServiceTickets) current;
 		std::set<std::string> tokens;
 		for (auto & service : services)
@@ -946,11 +986,12 @@ namespace client
 			const auto old = m_ServiceTickets.find (info.name);
 			// A reload can reuse the label. Compare owners before
 			// reusing the opaque identifier for this generation.
-			if (old != m_ServiceTickets.end () && old->second.Matches (service.owner, info.running))
+			if (!service.renew && old != m_ServiceTickets.end () && old->second.Matches (service.owner, info.running))
 				info.ticket = old->second.token;
 			else info.ticket = NewTunnelIdentifier ();
 			if (!tokens.emplace (info.ticket).second ||
-				!current.emplace (info.name, ServiceTicket { service.owner, info.running, info.ticket }).second)
+				!current.emplace (info.name, ServiceTicket { service.owner, info.running, info.ticket,
+					service.udp, service.generation, service.members, info.controllable }).second)
 				throw std::logic_error ("Ambiguous service inventory");
 		}
 		m_ServiceTickets.swap (current);
@@ -1041,12 +1082,29 @@ namespace client
 		std::lock_guard lifecycle (m_TunnelLifecycle);
 		auto services = TicketedServices ();
 		std::string result (tickets.size (), 's');
+		// Freeze group admission before mutating the first socket.
+		// Reload and retirement use the same lifecycle barrier.
+		std::array<ServiceAdapter *, 16> admitted {};
 		for (size_t i = 0; i < tickets.size (); ++i)
 		{
 			auto found = std::find_if (services.begin (), services.end (),
 				[&] (const ServiceAdapter & item) { return item.info.ticket == tickets[i]; });
-			if (found == services.end () || !found->info.controllable || !found->set ||
-				found->info.running == (action == TunnelAction::Start)) continue;
+			if (found == services.end () || !found->info.controllable || !found->set) continue;
+			if (found->udp && found->members > 1)
+			{
+				const auto missing = std::any_of (services.begin (), services.end (), [&] (const auto & item)
+				{
+					return item.udp == found->udp &&
+						std::find (tickets.begin (), tickets.end (), item.info.ticket) == tickets.end ();
+				});
+				if (missing) continue;
+			}
+			if (found->info.running != (action == TunnelAction::Start)) admitted[i] = &*found;
+		}
+		for (size_t i = 0; i < tickets.size (); ++i)
+		{
+			auto found = admitted[i];
+			if (!found) continue;
 			// Consume before touching sockets. Failed starts may
 			// leave a stopped owner requiring a new review.
 			m_ServiceTickets.erase (found->info.name);

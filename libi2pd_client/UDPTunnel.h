@@ -423,6 +423,10 @@ namespace client
 		/// Called by the serialized daemon lifecycle owner.
 		bool IsRunning () const { return m_IsStarted; }
 		const char * GetName () const { return m_Name.c_str (); }
+		/// Snapshot under the daemon lifecycle lock. Each Start
+		/// reserves a fresh generation before opening any slot.
+		std::weak_ptr<void> ReceiverGeneration () const { return m_PeriodicAdmission; }
+		uint16_t ReceiverPort () const { return m_inPort; }
 		std::vector<std::shared_ptr<DatagramSessionInfo>> GetSessions ();
 		std::shared_ptr<ClientDestination> GetLocalDestination () const { return m_LocalDest; }
 
@@ -511,6 +515,11 @@ namespace client
 		bool IsRunning () const { return m_IsStarted; }
 		const char * GetName () const { return m_Name.c_str (); }
 		std::vector<std::shared_ptr<DatagramSessionInfo>> GetSessions ();
+
+		/// Snapshot under the daemon lifecycle lock. Each Start
+		/// reserves a fresh generation before opening any slot.
+		std::weak_ptr<void> ReceiverGeneration () const { return m_PeriodicAdmission; }
+		uint16_t ReceiverPort () const { return 0; }
 
 		bool IsLocalDestination (const i2p::data::IdentHash & destination) const
 		{

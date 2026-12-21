@@ -494,6 +494,13 @@ namespace datagram
 		// PORT_ANY).
 		ReceiverRegistration SetReceiver (const Receiver & receiver, uint16_t port = 0, uint8_t protocol = 0);
 
+		/// Atomically reserve both tunnel slots or throw without
+		/// evicting either owner. Only port zero grants fallback.
+		/// Reset both registrations outside callbacks before
+		/// releasing their target. Requires shared ownership.
+		std::pair<ReceiverRegistration, ReceiverRegistration> ClaimTunnelReceivers (
+			const Receiver & receiver, const RawReceiver & raw, uint16_t port);
+
 		// Sender-hash receiver with the same keying. DATAGRAM3 registers
 		// protocol 20.
 		ReceiverRegistration SetHashReceiver (const HashReceiver & receiver, uint16_t port = 0, uint8_t protocol = 0);

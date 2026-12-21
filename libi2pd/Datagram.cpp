@@ -656,6 +656,39 @@ namespace datagram
 		if (acknowledgeSession && session) session->Ack ();
 	}
 
+	std::pair<DatagramDestination::ReceiverRegistration, DatagramDestination::ReceiverRegistration>
+	DatagramDestination::ClaimTunnelReceivers (const Receiver & receiver, const RawReceiver & raw, uint16_t port)
+	{
+		auto owner = weak_from_this ();
+		if (owner.expired () || !receiver || !raw) throw std::logic_error ("Invalid UDP tunnel owner");
+		auto slot = std::make_shared<detail::ReceiverSlot<Receiver>> (receiver);
+		auto plain = std::make_shared<detail::ReceiverSlot<RawReceiver>> (raw);
+		const auto key = MakeReceiverKey (0, port);
+		{
+			std::scoped_lock lock (m_ReceiversMutex, m_RawReceiversMutex);
+			if (m_RawReceiversByProtocolPorts.contains (key)
+				|| (port ? m_ReceiversByProtocolPorts.contains (key) : (m_DefaultReceiver || m_DefaultRawReceiver)))
+				throw std::logic_error ("UDP tunnel receiver in use");
+			const auto inserted = m_RawReceiversByProtocolPorts.emplace (key, plain);
+			if (port)
+			{
+				try { m_ReceiversByProtocolPorts.emplace (key, slot); }
+				catch (...)
+				{
+					m_RawReceiversByProtocolPorts.erase (inserted.first);
+					throw;
+				}
+			}
+			else
+			{
+				m_DefaultReceiver = slot;
+				m_DefaultRawReceiver = plain;
+			}
+		}
+		return { ReceiverRegistration (owner, slot, port, ReceiverRegistration::Kind::Identity),
+			ReceiverRegistration (owner, plain, port, ReceiverRegistration::Kind::Raw) };
+	}
+
 	DatagramDestination::ReceiverRegistration DatagramDestination::SetReceiver (
 		const Receiver & receiver, uint16_t port, uint8_t protocol)
 	{
