@@ -11,7 +11,9 @@ Defines native Android application resources.
 
 <resources>
     <string name="book_search">Search names</string>
-    <string name="book_query">a all, f feed, u unknown + prefix</string>
+    <string name="book_query">p private, a all, f feed, u unknown + prefix</string>
+    <string name="private_binding">Private · + name destination or - name</string>
+    <string name="private_shadow">Allow hiding or revealing a public binding?</string>
     <string name="book_more">Next page</string>
     <string name="log_window">Timed diagnostics</string>
     <string name="log_window_detail">Fixed events only. Level / seconds left</string>

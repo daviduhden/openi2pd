@@ -3506,3 +3506,10 @@ For a transport policy comparison, identify the clock units and both
 events being timed. Compare required and optional token consumers
 separately. For admission counters, distinguish reservations from
 established sessions and queued reloads from installed revisions.
+
+## Private name resolution and reviewed changes
+
+Keep operator tunnel lookup separate from proxy, SAM, I2CP, feed and
+public export consumers. An unavailable private index must not silently
+select a public record. Test both directions of shadowing and invalidate
+reviewed operations when either the private or public revision changes.

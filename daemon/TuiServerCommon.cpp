@@ -170,7 +170,8 @@ namespace tui
 					slot.state = QueueSlotState::Running;
 					command = slot.command;
 					// Reusable slots must not retain private note text.
-					if (command.kind == AdminCommandKind::AddressNote) slot.command = AdminCommand {};
+					if (command.kind == AdminCommandKind::AddressNote || command.kind == AdminCommandKind::PrivateBinding)
+						slot.command = AdminCommand {};
 					executor = queue->executor;
 				}
 
@@ -1708,12 +1709,13 @@ namespace tui
 				const auto source = static_cast<char> (request->adminValue);
 				const auto page = request->type == RequestType::AddressAliases
 					? book.ReverseLookup (request->argument, source, request->pageRevision, request->argument2)
+					: source == 'p' ? book.SearchPrivate (request->argument, request->pageRevision, request->argument2)
 					: book.Search (request->argument, source, request->pageRevision, request->argument2);
 				std::string rows;
 				AppendField (rows, "revision", page.revision);
 				AppendField (rows, "next", page.next);
 				for (const auto & [entry, feed] : page.entries)
-					AppendField (rows, "entry", entry.name + "|" + entry.destination + (feed ? "|f" : "|u"));
+					AppendField (rows, "entry", entry.name + "|" + entry.destination + (source == 'p' ? (feed ? "|shadow" : "|p") : (feed ? "|f" : "|u")));
 				return makeOk (rows);
 			}
 			case RequestType::AddressChoices:
@@ -1832,6 +1834,7 @@ namespace tui
 				return runAdmin (start ? "tunnel-start" : "tunnel-stop", command);
 			}
 			case RequestType::AdminAddressReview:
+			case RequestType::AdminPrivateBinding:
 			case RequestType::AdminAddressNote:
 			case RequestType::AdminAddressChoice:
 			case RequestType::AdminAddressAdd:
@@ -1847,6 +1850,13 @@ namespace tui
 					command.kind = AdminCommandKind::AddressReview;
 					command.enabled = request->argument2 == "ADDRESS-APPROVE";
 					action = command.enabled ? "address-approve" : "address-reject";
+				}
+				else if (request->type == RequestType::AdminPrivateBinding)
+				{
+					command.kind = AdminCommandKind::PrivateBinding;
+					command.addressRevision = request->pageRevision;
+					command.enabled = request->adminValue != 0;
+					action = "private-binding";
 				}
 				else if (request->type == RequestType::AdminAddressNote)
 				{

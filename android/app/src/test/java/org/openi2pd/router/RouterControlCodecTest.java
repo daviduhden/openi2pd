@@ -106,7 +106,8 @@ public final class RouterControlCodecTest {
         for (String line : List.of("NETWORK-POLICY", "ADMIN PEERTEST 4", "ADMIN PEERTEST 6",
                 "ADDRESS-ALIASES a " + "a".repeat(52) + " 0 *", "ADDRESS-NOTE " + binding,
                 "ADMIN ADDRESS-NOTE 1 " + binding + " *", "ADMIN ADDRESS-NOTE 2 " + binding + " " + "20".repeat(255),
-                "LOG-WINDOWS", "ADMIN LOG-WINDOW 4 5 300", "ADDRESS-FIND f * 0 *",
+                "LOG-WINDOWS", "ADMIN LOG-WINDOW 4 5 300", "ADDRESS-FIND f * 0 *", "ADDRESS-FIND p * 0 *",
+                "ADMIN PRIVATE-REMOVE 1 strict site.i2p", "ADMIN PRIVATE-BIND 1 shadow site.i2p " + "A".repeat(516),
                 "ADMIN ADDRESS-CAS 1 site.i2p " + "A".repeat(516),
                 "ADMIN NETWORK-POLICY 1/100/100/200/3/3/2/2", "ADDRESS-PENDING",
                 "ADMIN ADDRESS-APPROVE " + "f".repeat(32))) {
@@ -115,6 +116,7 @@ public final class RouterControlCodecTest {
         }
         for (String line : List.of("ADMIN PEERTEST 5", "NETWORK-POLICY\n", "ADMIN STOP",
                 "ADDRESS-ALIASES a * 0 *", "ADDRESS-NOTE site.i2p " + "b".repeat(52),
+                "ADMIN PRIVATE-REMOVE 0 strict site.i2p", "ADMIN PRIVATE-BIND 1 shadow site.i2p",
                 "ADMIN ADDRESS-NOTE 0 " + binding + " *", "ADMIN ADDRESS-NOTE 1 " + binding + " f",
                 "ADMIN ADDRESS-NOTE 1 " + binding + " " + "20".repeat(256),
                 "ADMIN ADDRESS-CAS 0 site.i2p " + "A".repeat(516), "ADMIN LOG-WINDOW 4 5 901",

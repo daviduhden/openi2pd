@@ -210,6 +210,7 @@ enum class PromptKind
 	AddressAdd,
 	BookPrefix,
 	BookNext,
+	PrivateConfirm,
 	AddressReplace,
 	AddressRemove,
 	AddressBlock,
@@ -1753,7 +1754,7 @@ private:
 	void BeginSharePrompt ();
 	void BeginTunnelServicePrompt (bool start);
 	struct AddressReviewItem { std::string description, accept, decline, name, label; };
-	std::string m_NoteCommand;
+	std::string m_NoteCommand, m_PrivateRevision, m_PrivateChange;
 	std::vector<AddressReviewItem> m_Reviews;
 	size_t m_ReviewIndex = 0;
 	std::string m_ReviewPreview;
@@ -4257,6 +4258,16 @@ void App::CommitPrompt ()
 		m_ReviewPreview.clear ();
 		if (kind != PromptKind::BookNext) return;
 	}
+	if (kind == PromptKind::PrivateConfirm)
+	{
+		auto change = std::exchange (m_PrivateChange, std::string {});
+		m_ReviewPreview.clear ();
+		if (change.empty () || (input != "!" && !IsAffirmative (Trim (input)))) return;
+		const bool add = change.front () == '+';
+		SendAdminCommand (std::string (add ? "ADMIN PRIVATE-BIND " : "ADMIN PRIVATE-REMOVE ") +
+			m_PrivateRevision + (input == "!" ? " shadow " : " strict ") + change.substr (2));
+		return;
+	}
 	if (kind == PromptKind::BookPrefix || kind == PromptKind::BookNext)
 	{
 		if (kind == PromptKind::BookPrefix)
@@ -4268,6 +4279,16 @@ void App::CommitPrompt ()
 			}
 			m_BookSearch = "ADDRESS-FIND " + input + " ";
 			m_BookNext = "0 *";
+		}
+		else if (m_BookSearch.starts_with ("ADDRESS-FIND p ") && !m_PrivateRevision.empty () &&
+			(input.starts_with ("+ ") || input.starts_with ("- ")))
+		{
+			if (input.find_first_of ("\r\n\t") != input.npos || input.size () < 3) return;
+			m_PrivateChange = input;
+			m_ReviewPreview = input.substr (0, input.find (' ', 2)) + " · ! " +
+				std::string (i2p::i18n::tr ("Allow hiding or revealing a public binding?"));
+			BeginPrompt (PromptKind::PrivateConfirm, "[y/N] ");
+			return;
 		}
 		else if (!input.empty () || m_BookNext.empty ())
 		{
@@ -4314,7 +4335,9 @@ void App::CommitPrompt ()
 				m_ReviewPreview += row + "  ";
 			}
 		if (m_ReviewPreview.empty ()) m_ReviewPreview = i2p::i18n::tr ("No matches on this page");
-		BeginPrompt (PromptKind::BookNext, m_BookNext.empty () ? i2p::i18n::tr ("Enter to close")
+		m_PrivateRevision = m_BookSearch.starts_with ("ADDRESS-FIND p ") ? revision : "";
+		BeginPrompt (PromptKind::BookNext, !m_PrivateRevision.empty () ? i2p::i18n::tr ("Private · + name destination or - name")
+			: m_BookNext.empty () ? i2p::i18n::tr ("Enter to close")
 			: i2p::i18n::tr ("Enter for next page"));
 		return;
 	}
@@ -5123,6 +5146,8 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	m_PrivateChange.clear ();
+	m_PrivateRevision.clear ();
 	m_NoteCommand.clear ();
 	m_BookSearch.clear ();
 	m_BookNext.clear ();
@@ -6143,7 +6168,7 @@ void App::DrawConfig (int top, int height, int width)
 
 void App::DrawDestinations (int top, int height, int width)
 {
-	if (m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext || m_Prompt == PromptKind::AddressNote)
+	if (m_Prompt == PromptKind::PrivateConfirm || m_Prompt == PromptKind::AddressReview || m_Prompt == PromptKind::BookNext || m_Prompt == PromptKind::AddressNote)
 	{
 		auto preview = m_ReviewPreview;
 		if (m_Prompt == PromptKind::AddressNote) preview += "   " + SanitizeText (m_InputBuffer.View ());
@@ -8096,7 +8121,7 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Destinations && key == '/')
 	{
-		BeginPrompt (PromptKind::BookPrefix, "a all, f feed, u unknown + prefix: ", "a *");
+		BeginPrompt (PromptKind::BookPrefix, "p private, a all, f feed, u unknown + prefix: ", "a *");
 		return;
 	}
 	if (m_Tab == Tab::Destinations && (key == 'p' || key == 'j'))

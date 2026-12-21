@@ -11,7 +11,9 @@ Defines native Android application resources.
 
 <resources>
     <string name="book_search">搜索名称</string>
-    <string name="book_query">a 全部，f 订阅，u 未知 + 前缀</string>
+    <string name="book_query">p 私有, a 全部，f 订阅，u 未知 + 前缀</string>
+    <string name="private_binding">私有 · + 名称 目标 或 - 名称</string>
+    <string name="private_shadow">允许隐藏或显示公共绑定吗？</string>
     <string name="book_more">下一页</string>
     <string name="log_window">定时诊断</string>
     <string name="log_window_detail">仅固定事件。级别 / 剩余秒数</string>

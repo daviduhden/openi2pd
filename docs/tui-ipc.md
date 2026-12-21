@@ -1050,3 +1050,14 @@ The SSU2 close row counts retained closures, replies, confirmations,
 refusals and expirations. These totals exclude peer identifiers.
 The optional connectivity row explains IPv4 and IPv6 independently.
 Missing evidence cannot establish a firewall or an accessible route.
+
+### Private bindings
+
+Search with `p *` in the address search prompt. To add or remove a
+binding on that page enter `+ name destination` or `- name`. The usual
+affirmative confirms a strict change. Only `!` allows shadowing or
+revealing a public name. Android uses a separate checkbox.
+The commands PRIVATE-BIND and PRIVATE-REMOVE require a current private
+revision. The private file is used by configured tunnel clients only.
+Public queries and exports exclude these records. Restart an existing
+tunnel to pick up a changed binding.

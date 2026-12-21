@@ -339,7 +339,7 @@ public final class AddressBookFragment extends Fragment {
                 .setPositiveButton(R.string.book_search, (d, w) -> {
                     if (!maySubmitDialog(token)) return;
                     String query = String.valueOf(input.getText());
-                    if (query.matches("[afu] ([A-Za-z0-9_.-]{1,255}|[*])")) search("ADDRESS-FIND " + query, "0 *");
+                    if (query.matches("[afup] ([A-Za-z0-9_.-]{1,255}|[*])")) search("ADDRESS-FIND " + query, "0 *");
                     else status.setText(R.string.address_book_invalid);
                 }).setNegativeButton(R.string.action_cancel, null));
     }
@@ -357,6 +357,7 @@ public final class AddressBookFragment extends Fragment {
                 return;
             }
             var token = dialogs.token();
+            boolean personal = query.startsWith("ADDRESS-FIND p ");
             var results = new MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.book_query)
                     .setNegativeButton(R.string.action_cancel, null);
             if (lines.length == 2) results.setMessage(R.string.book_no_choices);
@@ -369,15 +370,56 @@ public final class AddressBookFragment extends Fragment {
                 results.setItems(labels, (d, which) -> {
                     if (!maySubmitDialog(token)) return;
                     int end = labels[which].indexOf('|');
-                    if (end > 0) review(labels[which].substring(0, end));
+                    if (end <= 0) return;
+                    String name = labels[which].substring(0, end);
+                    if (personal) privateBinding(lines[0].substring(9), "- " + name);
+                    else review(name);
                 });
             }
             if (lines[1].length() > 5)
                 results.setPositiveButton(R.string.book_more, (d, w) -> {
                     if (maySubmitDialog(token)) search(query, lines[0].substring(9) + " " + lines[1].substring(5));
                 });
-            showDialog(token, results);
+            if (personal) results.setNeutralButton(R.string.address_book_save, (d, w) -> {
+                if (maySubmitDialog(token)) privateBinding(lines[0].substring(9), "+ ");
+            });
+            showDialog(token, results, personal);
         });
+    }
+
+    private void privateBinding(String revision, String initial) {
+        var token = dialogs.token();
+        if (!maySubmitDialog(token)) return;
+        var box = new TextInputLayout(requireContext());
+        box.setHint(R.string.private_binding);
+        var field = new TextInputEditText(box.getContext());
+        field.setSingleLine(true);
+        field.setSaveEnabled(false);
+        field.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        field.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(686)});
+        field.setText(initial);
+        box.addView(field);
+        var shadow = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        shadow.setText(R.string.private_shadow);
+        var form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
+        form.addView(box);
+        form.addView(shadow);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.private_binding).setView(form)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.address_book_save, (dialog, button) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String line = String.valueOf(field.getText());
+                    boolean add = line.matches("[+] [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=-]{516,616}");
+                    if (!add && !line.matches("- [A-Za-z0-9_.-]{1,67}")) {
+                        status.setText(R.string.address_book_invalid);
+                        return;
+                    }
+                    submitDecision(token, (add ? "ADMIN PRIVATE-BIND " : "ADMIN PRIVATE-REMOVE ")
+                            + revision + (shadow.isChecked() ? " shadow " : " strict ") + line.substring(2));
+                }), true);
     }
 
     private void addSubscriptionDialog() {

@@ -1798,6 +1798,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 		case Type::AddressFind:
 		case Type::AddressAliases:
 		case Type::AddressNote:
+		case Type::AdminPrivateBinding:
 		case Type::AdminAddressNote:
 		case Type::LogWindows:
 		case Type::AdminLogWindow:

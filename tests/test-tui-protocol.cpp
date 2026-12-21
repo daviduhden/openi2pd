@@ -563,6 +563,13 @@ static void TestFields ()
 
 static void TestAdminCommands ()
 {
+	assert (ParseRequest ("I2PDTUI/1 ADDRESS-FIND p * 0 *"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-ALIASES p " + std::string (52, 'a') + " 0 *"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN PRIVATE-BIND 42 shadow site.i2p " + std::string (516, 'A')));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN PRIVATE-BIND 42 strict site.i2p"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN PRIVATE-REMOVE 0 strict site.i2p"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN PRIVATE-REMOVE 42 force site.i2p"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN PRIVATE-REMOVE 42 strict site.i2p"));
 	assert (ParseRequest ("I2PDTUI/1 ADDRESS-FIND a SITE 0 *"));
 	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-FIND a SITE 0 site.i2p"));
 	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-FIND x * 0 *"));

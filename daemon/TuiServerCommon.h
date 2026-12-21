@@ -61,6 +61,7 @@ namespace tui
 		AddressReview,
 		AddressChoice,
 		AddressNote,
+		PrivateBinding,
 		// One configured client or server tunnel, addressed by its unique
 		// service name. Both are idempotent; the executor reports whether the
 		// tunnel changed state.

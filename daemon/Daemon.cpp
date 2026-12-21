@@ -620,6 +620,7 @@ namespace util
 				break;
 			}
 			case AdminCommandKind::AddressReview:
+			case AdminCommandKind::PrivateBinding:
 			case AdminCommandKind::AddressNote:
 			case AdminCommandKind::AddressChoice:
 			case AdminCommandKind::AddressRemove:
@@ -634,6 +635,17 @@ namespace util
 				case AdminCommandKind::AddressReview:
 					outcome = book.ResolveHostAction (BoundedAdminText (command.name, sizeof (command.name)), command.enabled);
 					break;
+				case AdminCommandKind::PrivateBinding:
+				{
+					const auto name = BoundedAdminText (command.name, sizeof (command.name));
+					const auto value = BoundedAdminText (command.destination, sizeof (command.destination));
+					const bool changed = value.empty ()
+						? book.RemovePrivate (name, command.addressRevision, command.enabled)
+						: book.PutPrivate (name, value, command.addressRevision, command.enabled);
+					outcome = changed ? i2p::client::AddressBookMutationResult::Ok
+						: i2p::client::AddressBookMutationResult::Unavailable;
+					break;
+				}
 				case AdminCommandKind::AddressNote:
 				{
 					const auto data = BoundedAdminText (command.destination, sizeof (command.destination));

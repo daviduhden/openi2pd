@@ -87,7 +87,9 @@ enum RouterControlOp {
                     "NETWORK-POLICY", "TRUST", "LOG-WINDOWS" -> true;
             default -> line.matches("ADMIN NETWORK-POLICY [0-9]{1,20}(/[0-9]{1,20}){7}")
                     || line.matches("ADMIN LOG-WINDOW [0-4] [3-5] (0|300)")
-                    || line.matches("ADDRESS-FIND [afu] ([A-Za-z0-9_.-]{1,255}|[*]) [0-9]{1,20} ([A-Za-z0-9_.-]{1,255}|[*])")
+                    || line.matches("ADDRESS-FIND [afup] ([A-Za-z0-9_.-]{1,255}|[*]) [0-9]{1,20} ([A-Za-z0-9_.-]{1,255}|[*])")
+                    || line.matches("ADMIN PRIVATE-BIND [1-9][0-9]{0,19} (strict|shadow) [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=-]{516,616}")
+                    || line.matches("ADMIN PRIVATE-REMOVE [1-9][0-9]{0,19} (strict|shadow) [A-Za-z0-9_.-]{1,67}")
                     || line.matches("ADMIN ADDRESS-CAS [1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,67} [A-Za-z0-9~=\\-]{516,616}")
                     || line.matches("ADDRESS-CHOICES [A-Za-z0-9_.-]{1,255}")
                     || line.matches("ADDRESS-ALIASES [afu] [a-z2-7]{51}[aq] (0 [*]|[1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,255})")

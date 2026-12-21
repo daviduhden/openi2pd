@@ -233,6 +233,7 @@ namespace tui
 		AddressAliases,
 		AddressNote,
 		AdminAddressNote,
+		AdminPrivateBinding,
 		AdminAddressReview,
 		AdminAddressChoice,
 		AddressBookSubscriptions,
@@ -887,7 +888,8 @@ namespace tui
 				return label == "*" || (!label.empty () && label.size () <= 255 &&
 					label.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") == label.npos);
 			};
-			if ((source != "a" && source != "f" && source != "u") || !valid (prefix) ||
+			if ((source != "a" && source != "f" && source != "u" &&
+				!(source == "p" && command == "ADDRESS-FIND" && prefix.size () <= 67 && after.size () <= 67)) || !valid (prefix) ||
 				!revision || !valid (after) || (!*revision && after != "*"))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address search" });
 			const bool aliases = command == "ADDRESS-ALIASES";
@@ -1144,6 +1146,27 @@ namespace tui
 				request.type = RequestType::AdminAddressReview;
 				request.argument = id;
 				request.argument2 = action;
+			}
+			else if (action == "PRIVATE-BIND" || action == "PRIVATE-REMOVE")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto mode = detail::NextToken (rest);
+				const auto name = detail::NextToken (rest);
+				if (!revision || !*revision || (mode != "strict" && mode != "shadow") ||
+					!detail::IsSafeAdminText (name, MAX_ADDRESS_ADD_NAME_LENGTH))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid private binding" });
+				request.type = RequestType::AdminPrivateBinding;
+				request.pageRevision = *revision;
+				request.adminValue = mode == "shadow";
+				request.argument = name;
+				if (action == "PRIVATE-BIND")
+				{
+					const auto value = detail::NextToken (rest);
+					if (value.size () < 516 || value.size () > 616 ||
+						value.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-~=") != value.npos)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid private destination" });
+					request.argument2 = value;
+				}
 			}
 			else if (action == "ADDRESS-NOTE")
 			{
