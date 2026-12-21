@@ -816,6 +816,7 @@ namespace i18n
 			{ " | w Confirm import", " | w Подтвердить импорт" },
 			{ " | Import failed", " | Ошибка импорта" },
 			{ "w / W                   fetch or confirm I2P metainfo / cancel", "w / W                   получить или подтвердить метаданные I2P / отменить" },
+			{ "L Saved policy", "L Сохранённая политика" },
 			{ "B Idle policy", "B Простой" },
 			{ "suspended", "приостановлено" },
 			{ "reduced", "сокращено" },

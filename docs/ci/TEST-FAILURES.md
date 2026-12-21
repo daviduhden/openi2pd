@@ -2440,3 +2440,11 @@ Job 156805932725 in the same run failed check-control-security.cmake
 at line 1710. Its SSU2 check still required comparing milliseconds
 to seconds with the old inequality. Verify FreshReconnect's units
 and the ordered consumer inside SendSessionCreated instead.
+
+## TF-E144 - Catalog and control gates
+
+Linux 50808747209/156801134611 on
+e144e43a2d7869eeb8be366215cd1cf5a736fef9 passed the corrected DSRM
+case. The control gate still has TF-0D05 on this revision. The catalog
+gate reported a bare L label in the torrent session detail helper.
+Supply the shortcut with a translated policy label in all catalogs.

@@ -355,3 +355,7 @@ parsers against the existing maintenance fixtures.
 Keep interpolated printf-regex fragments noncapturing so directive, width,
 precision, modifier and conversion retain their capture indices. Keep the
 literal space flag inside the flag character class in extended mode.
+
+The torrent detail add helper translates its label. Pair a shortcut
+with a meaningful catalog label while keeping its session state token
+unchanged. A standalone key is insufficient context for translators.

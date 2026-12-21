@@ -780,6 +780,7 @@ namespace i18n
 			{ " | w Confirm import", " | w 确认导入" },
 			{ " | Import failed", " | 导入失败" },
 			{ "w / W                   fetch or confirm I2P metainfo / cancel", "w / W                   获取或确认 I2P 元数据 / 取消" },
+			{ "L Saved policy", "L 已保存的策略" },
 			{ "B Idle policy", "B 空闲策略" },
 			{ "suspended", "已暂停" },
 			{ "reduced", "已减少" },

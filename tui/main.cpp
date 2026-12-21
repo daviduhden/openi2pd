@@ -6790,7 +6790,7 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 			}
 			add ("B Idle policy", m_TorrentSession.demand);
 			add (i2p::i18n::tr ("Startup (min)"), m_TorrentSession.startup);
-			add ("L", m_TorrentSession.persistence);
+			add ("L Saved policy", m_TorrentSession.persistence);
 			add ("Upload slots in use",
 				std::to_string (m_TorrentSession.activeUploadSlots) + " / " + std::to_string (m_TorrentSession.uploadSlots));
 		}
