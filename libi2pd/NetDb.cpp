@@ -344,7 +344,12 @@ namespace data
 	{
 		const auto policy = GetRouterUsePolicy ();
 		RouterAgeStatus result;
-		if (auto requests = GetRequests ()) result.refreshSkipped = requests->GetSkippedRefreshes ();
+		if (auto requests = GetRequests ())
+		{
+			result.refreshSkipped = requests->GetSkippedRefreshes ();
+			result.lookupHistory = requests->GetMissHistory ().Size ();
+			result.lookupSuppressed = requests->GetMissHistory ().Hits ();
+		}
 		result.pressureEvictions = m_PressureEvictions.load (std::memory_order_relaxed);
 		result.rejectedCapacity = m_RejectedStoreCap.load (std::memory_order_relaxed);
 		result.rejectedPressure = m_RejectedPressure.load (std::memory_order_relaxed);

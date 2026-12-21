@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Compare `NegativeLookupCache` with the router request executor,
+  separately from destination LeaseSet lookups. Coalesce only active
+  registrations. Count remote exhaustion once per search, never per
+  attempt, local drop, failed dispatch or shutdown. Keep a fixed
+  steady-clock window even on hits. A validated current RI clears
+  the miss history even when no request is pending.
+
 - For automatic floodfill promotion, distinguish recent clock
   evidence from a zero correction. Inspect both slew endpoints
   and the age of accepted consensus. Only validated outbound

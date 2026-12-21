@@ -22,13 +22,76 @@
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
 #include "Identity.h"
+#include "NetDb.hpp"
 #include "NetDbRequests.h"
 #include "RouterContext.h"
 
+namespace i2p
+{
+struct RouterPublicationTestAccess
+{
+	static void Initialize (const data::PrivateKeys & keys)
+	{
+		// DSRM creation reads the local RI. Correlation checks
+		// the router context's separate LocalDestination keys.
+		context.m_Keys = keys;
+		context.GetRouterInfo ().SetRouterIdentity (context.m_Keys.GetPublic ());
+	}
+};
+}
+
 namespace i2p::data
 {
+struct NetDbLifecycleTestAccess
+{
+	static void PublishLocal (bool present)
+	{
+		std::lock_guard lock (netdb.m_RouterInfosMutex);
+		if (present) netdb.m_RouterInfos.emplace (context.GetIdentHash (), context.GetSharedRouterInfo ());
+		else netdb.m_RouterInfos.erase (context.GetIdentHash ());
+	}
+};
+
 struct NetDbRequestTestAccess
 {
+	static void CheckMisses (const IdentHash & key, const std::array<IdentHash, 3> & peers)
+	{
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		auto & io = service->GetIOService ();
+		unsigned failures = 0;
+		auto fail = [&] (auto router) { assert (!router); ++failures; };
+		for (unsigned attempt = 0; attempt < 4; ++attempt)
+		{
+			auto request = service->CreateRequest (key, false, true, fail);
+			assert (request);
+			for (const auto & peer : peers) assert (request->CreateRequestMessage (peer));
+			if (!attempt)
+			{
+				service->FinishMiss (request, false);
+				assert (!service->GetMissHistory ().Size ());
+				continue;
+			}
+			auto reply = CreateDatabaseSearchReply (key, {});
+			assert (reply && reply->GetPayloadLength () >= IdentHash::len);
+			std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
+				peers.back ().data (), IdentHash::len);
+			reply->UpdateChks ();
+			service->PostDatabaseSearchReplyMsg (std::move (reply));
+			assert (io.poll () == 1 && !request->IsActive () && !service->FindRequest (key));
+		}
+		assert (failures == 4 && service->GetMissHistory ().Size () == 1);
+		assert (!service->CreateRequest (key, false, false, fail));
+		assert (failures == 5 && service->GetMissHistory ().Hits () == 1);
+		NetDbLifecycleTestAccess::PublishLocal (true);
+		service->RequestComplete (key, context.GetSharedRouterInfo ());
+		assert (io.poll () == 1 && !service->GetMissHistory ().Size ());
+		NetDbLifecycleTestAccess::PublishLocal (false);
+		assert (service->CreateRequest (key, false, true, fail));
+		service->Stop ();
+		assert (failures == 6 && !service->GetMissHistory ().Size () && !service->GetMissHistory ().Hits ());
+	}
+
 	static void CheckRefresh ()
 	{
 		NetDbRequests service;
@@ -139,6 +202,7 @@ struct NetDbRequestTestAccess
 		current ();
 		current ();
 		assert (io.poll () == 2 && failures == 1 && afterException == 1 && !replacement->IsActive ());
+		assert (!service->GetMissHistory ().Size ());
 		replacement.reset ();
 
 		unsigned refused = 0;
@@ -211,7 +275,7 @@ void InitializeLocalIdentity ()
 {
 	auto keys = PrivateKeys::CreateRandomKeys (
 		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false);
-	context.GetRouterInfo ().SetRouterIdentity (keys.GetPublic ());
+	RouterPublicationTestAccess::Initialize (keys);
 }
 
 uint8_t LookupFlags (const std::shared_ptr<I2NPMessage> & msg)
@@ -245,6 +309,23 @@ void TestDirectExploratoryLookupType ()
 	RequestedDestination regular (MakeHash (0x1100), false, true);
 	auto ri = regular.CreateRequestMessage (MakeHash (0x1101));
 	assert (LookupFlags (ri) == DATABASE_LOOKUP_TYPE_ROUTERINFO_LOOKUP);
+}
+
+void TestMissBounds ()
+{
+	RouterMissHistory history;
+	const RouterMissHistory::Clock::time_point start {};
+	const auto key = MakeHash (0);
+	for (uint32_t i = 0; i <= RouterMissHistory::Capacity; ++i) history.Miss (MakeHash (i), start);
+	assert (history.Size () == RouterMissHistory::Capacity);
+	history.Miss (key, start);
+	assert (!history.Suppressed (key, start));
+	history.Miss (key, start);
+	const auto end = start + RouterMissHistory::Window;
+	assert (history.Suppressed (key, end - std::chrono::milliseconds (1)));
+	assert (!history.Suppressed (key, end));
+	history.Trim (end);
+	assert (!history.Size () && history.Hits () == 1);
 }
 
 void TestResponseSenderTracking ()
@@ -320,6 +401,9 @@ void TestExcludedAndRequestedPeersAreSeparate ()
 int main ()
 {
 	InitializeLocalIdentity ();
+	TestMissBounds ();
+	i2p::data::NetDbRequestTestAccess::CheckMisses (
+		i2p::context.GetIdentHash (), { MakeHash (62), MakeHash (63), MakeHash (64) });
 	i2p::data::NetDbRequestTestAccess::CheckRefresh ();
 	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));

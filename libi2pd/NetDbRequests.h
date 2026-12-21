@@ -47,7 +47,6 @@ namespace data
 	const uint64_t DISCOVERED_REQUEST_INTERVAL = 360; // in milliseconds
 	const uint64_t DISCOVERED_REQUEST_INTERVAL_VARIANCE = 540; // in milliseconds
 	const uint64_t MAX_EXPLORATORY_REQUEST_TIME = 30000; // in milliseconds
-	const uint64_t REQUEST_CACHE_TIME = MAX_REQUEST_TIME + 40000; // in milliseconds
 	const uint64_t REQUESTED_DESTINATIONS_POOL_CLEANUP_INTERVAL = 191; // in seconds
 	// Defensive bound on the request map. Java bounds each search to
 	// MAX_PEERS_QUERIED = 40 and follows at most 2 *
@@ -57,6 +56,32 @@ namespace data
 	// still allowing far more concurrent lookups than a healthy router
 	// needs.
 	const size_t MAX_NUM_PENDING_REQUESTS = 4096;
+
+	/// Per-run RI history owned by the request executor. The
+	/// first miss starts a fixed window. Hits never extend it.
+	class RouterMissHistory
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		static constexpr size_t Capacity = 1024;
+		static constexpr auto Window = std::chrono::minutes (2);
+		/// Best-effort bookkeeping. Allocation failure cannot
+		/// suppress the lookup's completion callback.
+		void Miss (const IdentHash & key, Clock::time_point now) noexcept;
+		bool Suppressed (const IdentHash & key, Clock::time_point now);
+		void Success (const IdentHash & key);
+		void Trim (Clock::time_point now);
+		void Clear ();
+		/// Concurrent readers see only aggregate statistics.
+		size_t Size () const { return m_Size.load (std::memory_order_relaxed); }
+		uint64_t Hits () const { return m_Hits.load (std::memory_order_relaxed); }
+
+	private:
+		struct Entry { Clock::time_point until; unsigned misses; };
+		std::unordered_map<IdentHash, Entry> m_Entries;
+		std::atomic<size_t> m_Size { 0 };
+		std::atomic<uint64_t> m_Hits { 0 };
+	};
 
 	class RequestedDestination
 	{
@@ -107,6 +132,7 @@ namespace data
 	private:
 		IdentHash m_Destination;
 		bool m_IsExploratory, m_IsDirect, m_IsActive, m_IsSentDirectly;
+		bool m_HadLocalDrop = false;
 		std::unordered_set<IdentHash> m_ExcludedPeers, m_RequestedPeers, m_RepliedPeers;
 		std::optional<IdentHash> m_LastPeer;
 		uint64_t m_Registration = 0;
@@ -138,6 +164,8 @@ namespace data
 		void Stop ();
 		/// Whole optional refresh passes skipped in this run.
 		uint64_t GetSkippedRefreshes () const { return m_SkippedRefreshes.load (std::memory_order_relaxed); }
+		/// Aggregate RI miss history. Do not expose keys.
+		const RouterMissHistory & GetMissHistory () const { return m_Misses; }
 
 		/// Notify a successful store. Null or mismatched results
 		/// have no authority over the current lookup attempt.
@@ -164,6 +192,7 @@ namespace data
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
 		void Explore (int numDestinations);
 		void ManageRequests ();
+		void FinishMiss (const std::shared_ptr<RequestedDestination> & request, bool remote);
 		void RefreshOneRouter ();
 		// Test sufficiency only at a new pass. Hidden or offline
 		// intervals must not consume the initial refresh.
@@ -194,6 +223,7 @@ namespace data
 		uint64_t m_DiscoveryEpoch = 0;
 		i2p::util::MemoryPoolMt<RequestedDestination> m_RequestedDestinationsPool;
 		std::unordered_map<IdentHash, std::shared_ptr<RequestedDestination>> m_RequestedDestinations;
+		RouterMissHistory m_Misses;
 		std::list<IdentHash> m_DiscoveredRouterHashes;
 		// Service-thread cursor. Keep hashes only, so replacement
 		// never refreshes a superseded RouterInfo snapshot.

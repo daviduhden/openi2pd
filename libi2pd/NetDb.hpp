@@ -237,6 +237,8 @@ namespace data
 		uint64_t oldestMs = 0;
 		uint64_t rejectedCapacity = 0, rejectedPressure = 0, rejectedRandom = 0;
 		uint64_t refreshSkipped = 0;
+		size_t lookupHistory = 0;
+		uint64_t lookupSuppressed = 0;
 		uint64_t pressureEvictions = 0;
 	};
 

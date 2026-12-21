@@ -13,6 +13,7 @@
  */
 
 #include <algorithm>
+#include <new>
 #include "Log.h"
 #include "Profiling.h"
 #include "I2NPProtocol.h"
@@ -30,13 +31,63 @@ namespace i2p
 {
 namespace data
 {
+	void RouterMissHistory::Miss (const IdentHash & key, Clock::time_point now) noexcept
+	{
+		try
+		{
+			auto it = m_Entries.find (key);
+			if (it == m_Entries.end ())
+			{
+				// Do not evict other keys or scan on attacker input.
+				if (m_Entries.size () >= Capacity) return;
+				m_Entries.emplace (key, Entry { now + Window, 1 });
+				m_Size.store (m_Entries.size (), std::memory_order_relaxed);
+			}
+			else if (now >= it->second.until) it->second = { now + Window, 1 };
+			else if (it->second.misses < 3) ++it->second.misses;
+		}
+		catch (const std::bad_alloc &) { }
+	}
+
+	bool RouterMissHistory::Suppressed (const IdentHash & key, Clock::time_point now)
+	{
+		auto it = m_Entries.find (key);
+		if (it == m_Entries.end ()) return false;
+		if (now >= it->second.until)
+		{
+			Success (key);
+			return false;
+		}
+		if (it->second.misses < 3) return false;
+		m_Hits.fetch_add (1, std::memory_order_relaxed);
+		return true;
+	}
+
+	void RouterMissHistory::Success (const IdentHash & key)
+	{
+		if (m_Entries.erase (key)) m_Size.store (m_Entries.size (), std::memory_order_relaxed);
+	}
+
+	void RouterMissHistory::Trim (Clock::time_point now)
+	{
+		std::erase_if (m_Entries, [now] (const auto & item) { return now >= item.second.until; });
+		m_Size.store (m_Entries.size (), std::memory_order_relaxed);
+	}
+
+	void RouterMissHistory::Clear ()
+	{
+		m_Entries.clear ();
+		m_Size.store (0, std::memory_order_relaxed);
+		m_Hits.store (0, std::memory_order_relaxed);
+	}
+
 	RequestedDestination::RequestedDestination (const IdentHash & destination, bool isExploratory, bool direct)
 		: m_Destination (destination)
 		, m_IsExploratory (isExploratory)
 		, m_IsDirect (direct)
 		, m_IsActive (true)
 		, m_IsSentDirectly (false)
-		, m_CreationTime (i2p::util::GetMillisecondsSinceEpoch ())
+		, m_CreationTime (i2p::util::GetMonotonicMilliseconds ())
 		, m_LastRequestTime (0)
 		, m_NumAttempts (0)
 	{
@@ -66,7 +117,7 @@ namespace data
 			m_LastPeer = router->GetIdentHash ();
 		}
 		else m_LastPeer.reset ();
-		m_LastRequestTime = i2p::util::GetMillisecondsSinceEpoch ();
+		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
 		m_NumAttempts++;
 		m_IsSentDirectly = false;
 		return msg;
@@ -84,7 +135,7 @@ namespace data
 		m_RequestedPeers.insert (floodfill);
 		m_LastPeer = floodfill;
 		m_NumAttempts++;
-		m_LastRequestTime = i2p::util::GetMillisecondsSinceEpoch ();
+		m_LastRequestTime = i2p::util::GetMonotonicMilliseconds ();
 		m_IsSentDirectly = true;
 		return msg;
 	}
@@ -187,6 +238,7 @@ namespace data
 		// Do not run client callbacks in the pool's locked deleter.
 		for (auto & entry : m_RequestedDestinations) entry.second->Fail ();
 		m_RequestedDestinations.clear ();
+		m_Misses.Clear ();
 		m_DiscoveredRouterHashes.clear ();
 		m_RefreshQueue.clear ();
 		m_SkippedRefreshes.store (0, std::memory_order_relaxed);
@@ -242,25 +294,27 @@ namespace data
 	std::shared_ptr<RequestedDestination> NetDbRequests::CreateRequest (const IdentHash & destination,
 		bool isExploratory, bool direct, RequestedDestination::RequestComplete requestComplete)
 	{
-		// Reuse a pending (or still cached) request before enforcing the cap:
-		// a duplicate must attach its callback to the existing request.
+		// Coalesce only active registrations. Completed lookups
+		// have no authority over a subsequent caller.
 		auto it = m_RequestedDestinations.find (destination);
 		if (it != m_RequestedDestinations.end ())
 		{
 			auto dest = it->second;
-			if (requestComplete)
+			if (dest->IsActive ())
 			{
-				if (dest->IsActive ())
-					dest->AddRequestComplete (requestComplete);
-				else
-					requestComplete (nullptr);
+				if (requestComplete) dest->AddRequestComplete (requestComplete);
+				return nullptr;
 			}
+			m_RequestedDestinations.erase (it);
+		}
+		if (!isExploratory && m_Misses.Suppressed (destination, RouterMissHistory::Clock::now ()))
+		{
+			if (requestComplete) requestComplete (nullptr);
 			return nullptr;
 		}
 		if (m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS || m_LastRegistration.load () == UINT64_MAX)
 		{
-			LogPrint (
-				eLogWarning, "NetDbReq: Too many pending requests, dropping lookup for ", destination.ToBase64 ());
+			LogPrint (eLogWarning, "NetDbReq: Too many pending requests");
 			if (requestComplete) requestComplete (nullptr);
 			return nullptr;
 		}
@@ -290,12 +344,13 @@ namespace data
 		Submit ([ident] (NetDbRequests * self)
 		{
 			if (!self) return;
-			auto request = self->FindRequest (ident);
-			if (!request || !request->IsActive ()) return;
 			// A replacement or expiry can win before dispatch.
 			auto current = netdb.FindRouter (ident);
 			if (!current) return;
-			if (request->IsExploratory ()) self->m_RequestedDestinations.erase (ident);
+			self->m_Misses.Success (ident);
+			auto request = self->FindRequest (ident);
+			if (!request || !request->IsActive ()) return;
+			self->m_RequestedDestinations.erase (ident);
 			request->Success (current);
 		});
 	}
@@ -307,45 +362,48 @@ namespace data
 		return nullptr;
 	}
 
+	void NetDbRequests::FinishMiss (const std::shared_ptr<RequestedDestination> & request, bool remote)
+	{
+		const auto & key = request->GetDestination ();
+		if (!request->IsActive () || FindRequest (key) != request) return;
+		m_RequestedDestinations.erase (key);
+		if (remote && !request->IsExploratory () && !request->m_HadLocalDrop
+			&& request->m_RequestedPeers.size () >= 3 && m_Accepting.load ())
+			m_Misses.Miss (key, RouterMissHistory::Clock::now ());
+		request->Fail ();
+	}
+
 	void NetDbRequests::ManageRequests ()
 	{
-		uint64_t ts = i2p::util::GetMillisecondsSinceEpoch ();
+		const auto now = RouterMissHistory::Clock::now ();
+		const auto ts = i2p::util::GetMonotonicMilliseconds ();
+		m_Misses.Trim (now);
 		for (auto it = m_RequestedDestinations.begin (); it != m_RequestedDestinations.end ();)
 		{
-			auto & dest = it->second;
-			if (dest->IsActive () || ts < dest->GetCreationTime () + REQUEST_CACHE_TIME)
+			auto dest = (it++)->second;
+			if (!dest->IsActive ())
 			{
-				if (!dest->IsExploratory ())
-				{
-					// regular request
-					bool done = false;
-					if (std::chrono::steady_clock::now () < dest->m_Deadline
-						&& ts < dest->GetCreationTime () + MAX_REQUEST_TIME)
-					{
-						if (ts > dest->GetLastRequestTime ()
-								+ (dest->IsSentDirectly () ? MIN_DIRECT_REQUEST_TIME : MIN_REQUEST_TIME))
-							// try next floodfill if no response after min interval
-							done = !SendNextRequest (dest);
-					}
-					else // request is expired
-						done = true;
-					if (done) dest->Fail ();
-					it++;
-				}
-				else
-				{
-					// exploratory
-					if (ts >= dest->GetCreationTime () + MAX_EXPLORATORY_REQUEST_TIME)
-					{
-						dest->Fail ();
-						it = m_RequestedDestinations.erase (it); // delete expired exploratory request right a way
-					}
-					else
-						it++;
-				}
+				m_RequestedDestinations.erase (dest->GetDestination ());
+				continue;
 			}
-			else
-				it = m_RequestedDestinations.erase (it);
+			if (dest->IsExploratory ())
+			{
+				if (ts >= dest->GetCreationTime () + MAX_EXPLORATORY_REQUEST_TIME)
+					FinishMiss (dest, false);
+				continue;
+			}
+			const bool expired = now >= dest->m_Deadline;
+			if (!expired && ts <= dest->GetLastRequestTime ()
+				+ (dest->IsSentDirectly () ? MIN_DIRECT_REQUEST_TIME : MIN_REQUEST_TIME)) continue;
+			const bool exhausted = dest->GetNumAttempts () >= MAX_NUM_REQUEST_ATTEMPTS;
+			if (expired || exhausted)
+			{
+				auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
+				const bool online = i2p::transport::transports.IsOnline () && i2p::transport::transports.IsRunning ();
+				FinishMiss (dest, online && (dest->IsSentDirectly ()
+					|| (pool && pool->HasInboundTunnels () && pool->HasOutboundTunnels ())));
+			}
+			else if (!SendNextRequest (dest)) FinishMiss (dest, false);
 		}
 	}
 
@@ -364,7 +422,8 @@ namespace data
 					auto dest = pending.lock ();
 					if (!dest || !dest->IsActive () || dest->GetNumAttempts () != attempt
 						|| self->FindRequest (dest->GetDestination ()) != dest) return;
-					if (!self->SendNextRequest (dest)) dest->Fail ();
+					dest->m_HadLocalDrop = true;
+					if (!self->SendNextRequest (dest)) self->FinishMiss (dest, false);
 				});
 		};
 	}
@@ -464,9 +523,9 @@ namespace data
 		if (!ecode && IsRunning ())
 		{
 			ScheduleManageRequests ();
+			ManageRequests ();
 			if (auto pool = i2p::tunnel::tunnels.GetExploratoryPool ())
 			{
-				ManageRequests ();
 				if (pool->HasInboundTunnels () && pool->HasOutboundTunnels ()) RefreshOneRouter ();
 			}
 		}
@@ -573,7 +632,7 @@ namespace data
 		}
 		else if (std::chrono::steady_clock::now () >= dest->m_Deadline)
 		{
-			dest->Fail ();
+			FinishMiss (dest, true);
 			return;
 		}
 
@@ -626,7 +685,7 @@ namespace data
 					if (auto discovery = CreateRequest (router, false, false))
 					{
 						discovery->m_DiscoveryBudget = 0;
-						if (!SendNextRequest (discovery)) discovery->Fail ();
+						if (!SendNextRequest (discovery)) FinishMiss (discovery, false);
 					}
 				}
 			}
@@ -640,8 +699,9 @@ namespace data
 		// the next attempt while another peer is still answering.
 		if (dest->m_LastPeer != reply.from) return;
 		if ((reply.peers.empty () && dest->m_Referrals.empty () && dest->GetNumAttempts () >= 3)
-			|| !SendNextRequest (dest))
-			dest->Fail ();
+			|| dest->GetNumAttempts () >= MAX_NUM_REQUEST_ATTEMPTS)
+			FinishMiss (dest, true);
+		else if (!SendNextRequest (dest)) FinishMiss (dest, false);
 	}
 
 	void NetDbRequests::RequestRouter (const IdentHash & router)
@@ -681,11 +741,8 @@ namespace data
 		auto dest = CreateRequest (destination, false, direct, requestComplete); // non-exploratory
 		if (dest)
 		{
-			if (!SendNextRequest (dest)) dest->Fail ();
+			if (!SendNextRequest (dest)) FinishMiss (dest, false);
 		}
-		else
-			LogPrint (
-				eLogWarning, "NetDbReq: Destination ", destination.ToBase64 (), " is requested already or cached");
 	}
 
 	void NetDbRequests::Explore (int numDestinations)
