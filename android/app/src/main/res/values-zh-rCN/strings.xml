@@ -552,6 +552,17 @@ Defines native Android application resources.
     <string name="tunnel_reload_restored">已恢复服务</string>
     <string name="tunnel_reload_recovery_failed">恢复失败</string>
     <string name="tunnel_reload_skipped">已跳过移除</string>
+    <string name="profile_manage">创建或编辑隧道</string>
+    <string name="profile_name">新名称或现有名称 (A–Z, a–z, 0–9, _, -)</string>
+    <string name="profile_local">本地端口 (1024–65535)</string>
+    <string name="profile_remote">I2P 端口 (1–65535)</string>
+    <string name="profile_destination">目标 (.i2p)</string>
+    <string name="profile_dedicated">独立身份</string>
+    <string name="profile_start">加载时启动</string>
+    <string name="profile_retain">移除此配置并停止服务？已存密钥会保留。</string>
+    <string name="profile_publish">启动时会在 I2P 上发布此本地服务。需预先授权本地端口。</string>
+    <string name="profile_client">共享身份可能使不同服务的活动相关联。</string>
+    <string name="profile_saved">已保存。请预览并应用重新加载以更新运行中的服务。</string>
     <string name="tunnel_reload_preview">隧道重新加载预览</string>
     <string name="tunnel_reload_results">隧道重新加载结果</string>
     <string name="tunnel_reload_unavailable">重新加载报告不可用</string>

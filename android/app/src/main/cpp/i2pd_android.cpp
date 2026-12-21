@@ -1270,6 +1270,11 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 				return NewStringChecked (env, "");
 			i2p::android::NativeCallGuard call;
 			if (!call.IsRunning ()) return NewStringChecked (env, "");
+			if (verb.view () == "profile" && revision == 0 && ManagedLabel (input.view ()))
+				return NewStringChecked (env, TunnelProfile (input.view ()));
+			if ((verb.view () == "save" || verb.view () == "retire") && !revision && ManagedRecord (input.view ()))
+				return NewStringChecked (env, SubmitAdminOutcome (verb.view () == "save" ?
+					AdminCommandKind::SaveTunnel : AdminCommandKind::RetireTunnel, {}, input.view (), false));
 			if (verb.view () == "report" && revision > 0)
 			{
 				auto offset = i2p::tui::detail::ParseUnsigned (input.view ());

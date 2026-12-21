@@ -30,6 +30,27 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void profileCreationAndRetirementUseDifferentAuthority() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String create = "v1|new|0|test|client|8080|80|example.i2p|0|0";
+        String existing = create.replace("new|0", "0123456789abcdef0123456789abcdef|2");
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"save", create}));
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {"retire", existing}));
+        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"retire", create}) == null);
+        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"profile", "../test"}) == null);
+        assertEquals(existing, RuntimeAdminPolicy.managed(existing, false).encode());
+        for (String invalid : new String[] {existing.replace("|2|", "|2147483648|"),
+                existing.replace("|2|", "|02|"), existing.replace("8080", "22"),
+                existing.replace("8080", "65536"), existing.replace("example.i2p", "../x.i2p"),
+                existing.replace("client", "server"), existing + "|"}) {
+            assertTrue(RuntimeAdminPolicy.managed(invalid, true) == null);
+        }
+        String server = "v1|new|0|web|http|8080|80|-|1|0";
+        assertTrue(RuntimeAdminPolicy.managed(server, true) != null);
+        assertTrue(RuntimeAdminPolicy.managed(server.replace("|1|", "|0|"), true) == null);
+    }
+
+    @Test
     public void reloadArgumentsAreClosedAcrossBinder() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         assertEquals(op, RouterControlOp.decode(op.code, 7, 0, new String[] {"apply", "0"}));

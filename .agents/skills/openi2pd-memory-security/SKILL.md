@@ -170,6 +170,12 @@ Retirement must also check the live registration's source and ID.
 Publish the profile tombstone before draining and exercise replay
 against a recreated service of the same name after restart.
 
+For Android tunnel forms, use the saved record for retirement even
+if the editor contains unsaved changes. Keep the revision inside the
+canonical record and reject create-only IDs at the retirement boundary.
+Retain one excess character on bounded numeric inputs so pasted values
+do not select a different local service by prefix truncation.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

@@ -22,6 +22,13 @@ This file uses the .ini file format. It consists of multiple sections each with 
 Managed services
 ----------------
 
+In Android runtime administration, choose **Create or edit tunnel**.
+Enter a new name to choose a type or an existing name to edit a profile.
+Review the identity and startup choices before saving. Removal applies to
+the saved revision and ignores any unsaved changes in the form. Server
+creation needs an authorized port in app-private storage. The UI cannot
+grant that permission.
+
 The daemon owns up to 128 profiles under its private data directory.
 External INI sections stay read-only. Save writes a profile and cancels
 any outstanding preview. Review a new reload to apply it or restart the

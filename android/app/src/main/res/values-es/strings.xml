@@ -550,6 +550,17 @@ Defines native Android application resources.
     <string name="tunnel_reload_restored">Servicio restaurado</string>
     <string name="tunnel_reload_recovery_failed">Falló la recuperación</string>
     <string name="tunnel_reload_skipped">Retirada omitida</string>
+    <string name="profile_manage">Crear o editar túnel</string>
+    <string name="profile_name">Nombre nuevo o existente (A–Z, a–z, 0–9, _, -)</string>
+    <string name="profile_local">Puerto local (1024–65535)</string>
+    <string name="profile_remote">Puerto I2P (1–65535)</string>
+    <string name="profile_destination">Destino (.i2p)</string>
+    <string name="profile_dedicated">Identidad exclusiva</string>
+    <string name="profile_start">Iniciar al cargar</string>
+    <string name="profile_retain">¿Retirar el perfil y detener su servicio? Se conservarán las claves guardadas.</string>
+    <string name="profile_publish">Al iniciar se publica este servicio local en I2P. El puerto local requiere autorización previa.</string>
+    <string name="profile_client">Compartir identidad permite relacionar la actividad de distintos servicios.</string>
+    <string name="profile_saved">Guardado. Revisa y aplica la recarga para actualizar los servicios activos.</string>
     <string name="tunnel_reload_preview">Vista previa de recarga</string>
     <string name="tunnel_reload_results">Resultados de recarga</string>
     <string name="tunnel_reload_unavailable">Informe de recarga no disponible</string>

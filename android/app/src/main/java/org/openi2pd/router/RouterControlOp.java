@@ -56,6 +56,9 @@ enum RouterControlOp {
             if (op == REVIEW && !review(args[0])) return null;
             if (op == TUNNEL_ADMIN) {
                 boolean valid = switch (args[0]) {
+                    case "profile" -> number == 0 && args[1].matches("[A-Za-z0-9_-]{1,64}");
+                    case "save", "retire" -> number == 0
+                            && RuntimeAdminPolicy.managed(args[1], args[0].equals("save")) != null;
                     case "preview" -> number == 0 && args[1].equals("0");
                     case "apply" -> number > 0 && args[1].equals("0");
                     case "report" -> number > 0 && args[1].matches("[0-9]{1,4}")

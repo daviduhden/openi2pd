@@ -126,6 +126,10 @@ public final class RuntimeAdminFragment extends Fragment {
         preview.setText(R.string.tunnel_reload_preview);
         preview.setOnClickListener(ignored -> reload(dialogs.token(), "preview", 0, true, 0));
         content.addView(preview);
+        MaterialButton manage = UiFactory.button(requireContext());
+        manage.setText(R.string.profile_manage);
+        manage.setOnClickListener(ignored -> lookupProfile(dialogs.token()));
+        content.addView(manage);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -575,6 +579,122 @@ public final class RuntimeAdminFragment extends Fragment {
                                     status.setText(R.string.runtime_admin_ban_failed);
                                 }
                                 refresh();
+                            });
+                        }));
+    }
+
+    private TextInputEditText profileField(LinearLayout content, int hint,
+            String value, int limit, boolean numeric) {
+        var layout = new TextInputLayout(requireContext());
+        layout.setHint(getString(hint));
+        var input = new TextInputEditText(layout.getContext());
+        input.setSingleLine();
+        input.setInputType(numeric ? android.text.InputType.TYPE_CLASS_NUMBER
+                : android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        // Keep one overflow character so validation rejects a
+        // pasted name or port instead of accepting its prefix.
+        input.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(limit + 1)});
+        input.setText(value);
+        layout.addView(input);
+        content.addView(layout);
+        return input;
+    }
+
+    private void lookupProfile(UiDialogEpoch.Token token) {
+        if (!maySubmitDialog(token)) return;
+        var column = UiFactory.scrollingColumn(requireContext());
+        var label = profileField(column.content(), R.string.profile_name, "", 64, false);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.profile_manage).setView(column.scroll())
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
+                    if (!maySubmitDialog(token)) return;
+                    String name = String.valueOf(label.getText());
+                    if (!name.matches("[A-Za-z0-9_-]{1,64}")) {
+                        status.setText(R.string.runtime_admin_control_invalid);
+                        return;
+                    }
+                    busy = true;
+                    model.tunnelAdmin("profile", name, 0, response -> {
+                        if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                        busy = false;
+                        if ("new".equals(response)) {
+                            String[] types = {"client", "ircclient", "server", "http"};
+                            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                                    .setTitle(name).setItems(types, (d, index) ->
+                                            editProfile(token, new RuntimeAdminPolicy.Managed(
+                                                    "new", 0, name, types[index], "", "", "", true, false)))
+                                    .setNegativeButton(R.string.action_cancel, null));
+                            return;
+                        }
+                        var profile = RuntimeAdminPolicy.managed(response, false);
+                        if (profile != null && name.equals(profile.name())) editProfile(token, profile);
+                        else status.setText(R.string.runtime_admin_control_failed);
+                    });
+                }));
+    }
+
+    private void editProfile(UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item) {
+        if (!maySubmitDialog(token)) return;
+        boolean server = item.kind().equals("server") || item.kind().equals("http");
+        var column = UiFactory.scrollingColumn(requireContext());
+        var content = column.content();
+        var local = profileField(content, R.string.profile_local, item.local(), 5, true);
+        var remote = profileField(content, R.string.profile_remote, item.remote(), 5, true);
+        var destination = server ? null : profileField(content, R.string.profile_destination,
+                item.destination(), 255, false);
+        var dedicated = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        dedicated.setText(R.string.profile_dedicated);
+        dedicated.setChecked(item.dedicated());
+        dedicated.setEnabled(!server && item.revision() == 0);
+        content.addView(dedicated);
+        var start = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        start.setText(R.string.profile_start);
+        start.setChecked(item.start());
+        content.addView(start);
+        var builder = new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(item.name() + " · " + item.kind()).setView(column.scroll())
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_continue, (dialog, selected) -> {
+                    if (!maySubmitDialog(token)) return;
+                    var draft = new RuntimeAdminPolicy.Managed(item.id(), item.revision(),
+                            item.name(), item.kind(), String.valueOf(local.getText()),
+                            String.valueOf(remote.getText()),
+                            destination == null ? "-" : String.valueOf(destination.getText()),
+                            dedicated.isChecked(), start.isChecked());
+                    if (RuntimeAdminPolicy.managed(draft.encode(), true) == null)
+                        status.setText(R.string.runtime_admin_control_invalid);
+                    else confirmProfile(token, draft, false);
+                });
+        if (item.revision() > 0) builder.setNeutralButton(R.string.tunnel_reload_remove,
+                (dialog, selected) -> confirmProfile(token, item, true));
+        showDialog(token, builder);
+    }
+
+    private void confirmProfile(UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item,
+            boolean retire) {
+        if (!maySubmitDialog(token)) return;
+        String summary = item.kind() + " · #" + item.revision()
+                + "\n127.0.0.1:" + item.local() + " ↔ " + item.destination() + ":" + item.remote()
+                + "\n" + getString(R.string.profile_dedicated) + " · "
+                + getString(item.dedicated() ? R.string.value_yes : R.string.value_no)
+                + "\n" + getString(R.string.profile_start) + " · "
+                + getString(item.start() ? R.string.value_yes : R.string.value_no)
+                + "\n\n" + getString(retire ? R.string.profile_retain : item.destination().equals("-")
+                        ? R.string.profile_publish : R.string.profile_client);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(item.name()).setMessage(summary)
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(retire ? R.string.tunnel_reload_remove : R.string.address_book_save,
+                        (dialog, selected) -> {
+                            if (!maySubmitDialog(token)) return;
+                            busy = true;
+                            model.tunnelAdmin(retire ? "retire" : "save", item.encode(), 0, result -> {
+                                if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                                busy = false;
+                                status.setText("ok".equals(result) && !retire
+                                        ? R.string.profile_saved : controlOutcomeLabel(result));
+                                if (retire) refresh();
                             });
                         }));
     }

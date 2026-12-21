@@ -553,6 +553,17 @@ Defines native Android application resources.
     <string name="tunnel_reload_restored">Служба восстановлена</string>
     <string name="tunnel_reload_recovery_failed">Ошибка восстановления</string>
     <string name="tunnel_reload_skipped">Удаление пропущено</string>
+    <string name="profile_manage">Создать или изменить туннель</string>
+    <string name="profile_name">Новое или существующее имя (A–Z, a–z, 0–9, _, -)</string>
+    <string name="profile_local">Локальный порт (1024–65535)</string>
+    <string name="profile_remote">Порт I2P (1–65535)</string>
+    <string name="profile_destination">Назначение (.i2p)</string>
+    <string name="profile_dedicated">Отдельный идентификатор</string>
+    <string name="profile_start">Запускать при загрузке</string>
+    <string name="profile_retain">Удалить профиль и остановить службу? Сохранённые ключи останутся.</string>
+    <string name="profile_publish">При запуске локальная служба публикуется в I2P. Локальный порт нужно разрешить заранее.</string>
+    <string name="profile_client">Общий идентификатор позволяет связать активность разных служб.</string>
+    <string name="profile_saved">Сохранено. Проверьте и примените перезагрузку для обновления служб.</string>
     <string name="tunnel_reload_preview">Предпросмотр перезагрузки туннелей</string>
     <string name="tunnel_reload_results">Результаты перезагрузки туннелей</string>
     <string name="tunnel_reload_unavailable">Отчёт о перезагрузке недоступен</string>

@@ -323,7 +323,7 @@ public final class I2PD_JNI {
      */
     public static native String getTunnelServices();
 
-    /** Return a public tunnel report page or an empty refusal. */
+    /** Return a tunnel page, managed profile or typed outcome. */
     static native String tunnelAdmin(String action, String argument, int revision);
 
     /*

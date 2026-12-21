@@ -568,6 +568,17 @@ Defines native Android application resources.
     <string name="tunnel_reload_restored">Service restored</string>
     <string name="tunnel_reload_recovery_failed">Recovery failed</string>
     <string name="tunnel_reload_skipped">Removal skipped</string>
+    <string name="profile_manage">Create or edit tunnel</string>
+    <string name="profile_name">New or existing name (A–Z, a–z, 0–9, _, -)</string>
+    <string name="profile_local">Local port (1024–65535)</string>
+    <string name="profile_remote">I2P port (1–65535)</string>
+    <string name="profile_destination">Destination (.i2p)</string>
+    <string name="profile_dedicated">Dedicated identity</string>
+    <string name="profile_start">Start when loaded</string>
+    <string name="profile_retain">Remove this profile and stop its service? Stored keys will be retained.</string>
+    <string name="profile_publish">Starting publishes this local service on I2P. The local port requires prior authorization.</string>
+    <string name="profile_client">Sharing an identity can link activity across services.</string>
+    <string name="profile_saved">Saved. Preview and apply a reload to update running services.</string>
     <string name="tunnel_reload_preview">Tunnel reload preview</string>
     <string name="tunnel_reload_results">Tunnel reload results</string>
     <string name="tunnel_reload_unavailable">Reload report unavailable</string>
