@@ -235,3 +235,7 @@ assert_present("${tui_text}" "App::PutLine (int row, std::string_view text,"
 if(tui_text MATCHES [=[SetStatus \("[^"]*"\);]=])
   message(FATAL_ERROR "Every literal status needs an explicit severity")
 endif()
+foreach(metric IN ITEMS unresponsive stalled)
+  assert_present("${tui_text}" "${metric} & (uint64_t { 1 } << i)"
+    "The TUI must form the metric mask at its parsed width")
+endforeach()

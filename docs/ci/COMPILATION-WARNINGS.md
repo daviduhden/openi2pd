@@ -1535,3 +1535,12 @@ and MLKEMGenerator.java:34 inside the upstream Bouncy Castle sources.
 JDK 25 also warned about System.loadLibrary in the upstream CPUID
 class. The native peer adapter emitted no observed compiler warning.
 Keep the reference unchanged. Recheck upstream on the next pin.
+
+### CW-C716-01 — TUI metric mask width
+
+[Windows MSVC 156458556643](https://github.com/daviduhden/openi2pd/actions/runs/50701411394/job/156458556643)
+at c7168832f5ea32f941e74f392b13c0a3b87372e5, tui/main.cpp 4347 and
+4364. C4334 caused C2220. Both ToU64 consumers need 64-bit masks
+before shifting. The producer uses unsigned flags throughout.
+C2664 at 5657 and 5734 is the separate CE-C716-02 prompt issue.
+The compiled manual passed. MSYS2 stopped earlier at CE-38B7-01.

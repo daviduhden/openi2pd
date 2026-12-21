@@ -4734,7 +4734,7 @@ void App::DrawStatus (int top, int height, int width)
 			std::string warning (i2p::i18n::tr ("Unresponsive services"));
 			constexpr std::array services { "NTCP2/SSU2", "SAM", "I2CP", "netDb", "Tunnel", "Build", "Log" };
 			for (size_t i = 0; i < services.size (); ++i)
-				if (unresponsive & (1U << i)) warning += " " + std::string (services[i]);
+				if (unresponsive & (uint64_t { 1 } << i)) warning += " " + std::string (services[i]);
 			put (warning);
 		}
 		put (" SSU2 IPC " + Field ("network.udp"));
@@ -4766,7 +4766,7 @@ void App::DrawStatus (int top, int height, int width)
 				put (" " + std::string (i2p::i18n::tr (titles[indices[i]])));
 			const auto & fields = Field (i < 4 ? "queue." + std::to_string (i) : "metric." + std::to_string (i - 4));
 			std::string text = "  " + std::string (names[i]) + "  " + (fields.empty () ? "-" : fields);
-			if (i < 4 && (stalled & (1U << i))) text += " " + std::string (i2p::i18n::tr (titles[0]));
+			if (i < 4 && (stalled & (uint64_t { 1 } << i))) text += " " + std::string (i2p::i18n::tr (titles[0]));
 			put (text);
 		}
 		return;

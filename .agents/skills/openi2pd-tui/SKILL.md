@@ -364,3 +364,6 @@ discard grouping keys and never interpret the advisory as a ban.
 Compare event sequence gaps with the ring capacity. Clear only the
 view cursor, preserve the ordinary log stream and never add free-form
 operands to the lifecycle and reachability ring.
+
+For TUI metric masks match the left shift operand to the parsed
+field width before shifting. Check both queue and service warnings.
