@@ -26,6 +26,7 @@
 #include <limits>
 #include <optional>
 #include <set>
+#include <span>
 #include <string>
 #include <string_view>
 #include <system_error>
@@ -595,6 +596,28 @@ namespace tui
 		return result;
 	}
 
+	/// Stable IPC tokens shared by the parser and keyboard navigation.
+	inline constexpr std::array<std::string_view, 9> RouterFilters {
+		"all", "ff", "v4", "v6", "reachable", "family", "fast", "legacy", "modern"
+	};
+	inline constexpr std::array<std::string_view, 7> LeaseFilters {
+		"all", "valid", "expired", "ls1", "ls2", "encrypted", "meta"
+	};
+
+	constexpr std::span<const std::string_view> DirectoryFilters (bool routers)
+	{
+		if (routers) return RouterFilters;
+		return LeaseFilters;
+	}
+
+	constexpr std::string_view NextDirectoryFilter (bool routers, std::string_view current)
+	{
+		const auto options = DirectoryFilters (routers);
+		auto item = std::find (options.begin (), options.end (), current);
+		if (item == options.end () || ++item == options.end ()) return options.front ();
+		return *item;
+	}
+
 	/*
 	 * Parse one request line (without the trailing newline).
 	 */
@@ -660,10 +683,10 @@ namespace tui
 			const auto offset = detail::ParseUnsigned (detail::NextToken (rest));
 			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 			const bool routers = directory == "routers";
+			const auto filters = DirectoryFilters (routers);
 			if ((!routers && directory != "leases") || !offset || !revision || *offset >= 8192
 				|| *offset % 200 || (*offset && !*revision)
-				|| (filter != "all" && !(routers ? (filter == "ff" || filter == "v4" || filter == "v6"
-						|| filter == "reachable") : (filter == "valid" || filter == "expired"))))
+				|| std::find (filters.begin (), filters.end (), filter) == filters.end ())
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid directory page" });
 			request.type = routers ? RequestType::NetDbRouters : RequestType::NetDbLeaseSets;
 			request.limit = MAX_NETDB_RECORDS_PER_REQUEST;

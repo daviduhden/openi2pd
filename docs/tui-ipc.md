@@ -809,9 +809,14 @@ of 1 to 3 while elevated.
 
 ## Local directory pages
 
-`NETDB-PAGE routers all 0 0` starts a local scan. Use `ff`, `v4`, `v6`
-or `reachable` for RouterInfo filters and `leases` with `all`, `valid`
-or `expired` for LeaseSets. The offset is a multiple of 200 below 8192.
+`NETDB-PAGE routers all 0 0` starts a local scan. Press **f** to cycle
+the current directory. Router filters include `ff`, `v4`, `v6`,
+`reachable`, `family` (verified membership), `fast` (high bandwidth),
+`legacy` and `modern` (below or at least the high-bandwidth version
+floor, currently 0.9.62). These filters do not change peer selection.
+The `leases` directory accepts `all`, `valid`, `expired`, `ls1`, `ls2`
+(standard only), `encrypted` and `meta`.
+The offset is a multiple of 200 below 8192.
 Use the previous nonzero page.revision on subsequent requests. A stale
 result clears the list and the TUI restarts from zero. The revision
 covers filtered membership and timestamps in the bounded sample.

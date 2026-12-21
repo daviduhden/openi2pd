@@ -5605,7 +5605,8 @@ void App::DrawNetDb (int top, int height, int width)
 		return;
 	}
 
-	const int visible = std::max (0, top + height - row);
+	// The next row is the column header in both views.
+	const int visible = std::max (1, top + height - row - 1);
 	const int maximum = std::max (0, static_cast<int> (count) - visible);
 	m_Scroll = std::clamp (m_Scroll, 0, maximum);
 	if (routers)
@@ -7282,11 +7283,8 @@ void App::HandleKey (int key)
 	{
 		if (key == 'f')
 		{
-			auto & filter = m_DirectoryFilter;
-			if (m_NetDbView == NetDbView::Routers)
-				filter = filter == "all" ? "ff" : filter == "ff" ? "v4" : filter == "v4" ? "v6"
-					: filter == "v6" ? "reachable" : "all";
-			else filter = filter == "all" ? "valid" : filter == "valid" ? "expired" : "all";
+			m_DirectoryFilter = i2p::tui::NextDirectoryFilter (
+				m_NetDbView == NetDbView::Routers, m_DirectoryFilter);
 			m_DirectoryOffset = 0;
 			m_DirectoryRevision = m_DirectoryTotal = 0;
 		}

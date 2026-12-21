@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- Keep netDb filter tokens in `DirectoryFilters`. Exercise the parser,
+  daemon predicate and keyboard cycle together. Both directory views
+  consume one header row before data. Reserve it when clamping scroll
+  or the last record on each page is unreachable.
+
 Torrent search advances one page per refresh. Never act on the old
 page after moving its cursor. Keep the term local and check empty-page
 continuations in both directions. Correlate the full sorted ID set

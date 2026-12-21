@@ -504,7 +504,12 @@ namespace tui
 				{ return std::pair { ri->GetIdentHash (), ri->GetTimestamp () }; },
 				[&] (const auto & ri) { return query.argument == "all" || (query.argument == "ff" && ri->IsFloodfill ())
 					|| (query.argument == "v4" && ri->IsV4 ()) || (query.argument == "v6" && ri->IsV6 ())
-					|| (query.argument == "reachable" && !ri->IsUnreachable ()); }, payload);
+					|| (query.argument == "reachable" && !ri->IsUnreachable ())
+					|| (query.argument == "family" && ri->VerifiedFamily () != 0)
+					|| (query.argument == "fast" && ri->IsHighBandwidth ())
+					|| (query.argument == "legacy" && ri->GetVersion () < i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION)
+					|| (query.argument == "modern" && ri->GetVersion () >= i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION);
+				}, payload);
 			AppendField (payload, "netdb.routers.listed", routers.size ());
 			for (const auto & router : routers)
 			{
@@ -547,7 +552,12 @@ namespace tui
 				{ return std::pair { entry.first, entry.second->GetExpirationTime () }; },
 				[&] (const auto & entry) { return query.argument == "all"
 					|| (query.argument == "valid" && entry.second->IsValid () && !entry.second->IsExpired ())
-					|| (query.argument == "expired" && entry.second->IsExpired ()); }, payload);
+					|| (query.argument == "expired" && entry.second->IsExpired ())
+					|| (query.argument == "ls1" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_LEASESET)
+					|| (query.argument == "ls2" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2)
+					|| (query.argument == "encrypted" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+					|| (query.argument == "meta" && entry.second->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2);
+				}, payload);
 			AppendField (payload, "netdb.leasesets.listed", leaseSets.size ());
 			for (const auto & [ident, leaseSet] : leaseSets)
 			{

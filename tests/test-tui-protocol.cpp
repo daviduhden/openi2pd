@@ -186,6 +186,22 @@ static void TestRequests ()
 	assert (pageQuery && pageQuery->pageRevision == 4294967297ULL && pageQuery->pageOffset == 200);
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers ff 200 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases ff 0 0"));
+	for (const bool routers : { true, false })
+	{
+		const auto options = DirectoryFilters (routers);
+		auto current = options.front ();
+		const std::string prefix = routers ? "I2PDTUI/1 NETDB-PAGE routers " : "I2PDTUI/1 NETDB-PAGE leases ";
+		for (auto option : options)
+		{
+			assert (option == current);
+			const auto parsed = ParseRequest (prefix + std::string (option) + " 8000 42");
+			assert (parsed && parsed->argument == option && parsed->limit == 200);
+			current = NextDirectoryFilter (routers, current);
+		}
+		assert (current == "all" && NextDirectoryFilter (routers, "unknown") == "all");
+	}
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers encrypted 0 0"));
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases family 0 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers all 8200 1"));
 	assert (ParseRequest ("I2PDTUI/1 NETWORK-POLICY"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3"));
