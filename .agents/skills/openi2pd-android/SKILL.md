@@ -138,6 +138,9 @@ run Gradle, install an APK or run a device test.
   admission in netDb. Use `Su3ProtocolTest` for torn transactions
   and `Su3VerifierDeviceTest` for actual Binder/JNI extraction.
   The latter never publishes the synthetic archive to netDb.
+  Native JNI attachment is limited to the paired `SafEnv` and
+  `AndroidReseedVerifier::Extract` scopes; neither destructor may attach,
+  and `check-control-security.cmake` pins both attach/detach pairs.
 
 - For numeric Android format arguments, give a switch expression
   an explicit integral target before the varargs call. A switch

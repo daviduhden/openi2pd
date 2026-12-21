@@ -965,6 +965,8 @@ sub android_signing_errors {
       if $sign =~ /actions\/checkout|gradlew|uses:\s*\.\//x;
     my $package_check =
 q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"};
+    my $version_check =
+q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"};
     for my $step ( 'Inspect and align production APK',
         'Verify production certificate and APK integrity' )
     {
@@ -972,6 +974,9 @@ q{grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badgi
         push @violations,
           "build-android.yml: exact APK package check missing in $step"
           if !defined($body) || index( $body, $package_check ) < 0;
+        push @violations,
+          "build-android.yml: exact APK version check missing in $step"
+          if !defined($body) || index( $body, $version_check ) < 0;
         my $abi_check =
 q{test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v8a};
         push @violations,

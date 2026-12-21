@@ -1465,9 +1465,26 @@ if(android_payload_dtor STREQUAL "")
 endif()
 string(REGEX MATCHALL "AttachCurrentThread" android_attach_calls "${android_jni}")
 list(LENGTH android_attach_calls android_attach_count)
-if(NOT android_attach_count EQUAL 1)
-  message(FATAL_ERROR "JNI thread attachment is duplicated outside the SAF call scope")
+if(NOT android_attach_count EQUAL 2)
+  message(FATAL_ERROR "JNI thread attachment must remain limited to the SAF and SU3 verifier call scopes")
 endif()
+string(REGEX MATCHALL "DetachCurrentThread" android_detach_calls "${android_jni}")
+list(LENGTH android_detach_calls android_detach_count)
+if(NOT android_detach_count EQUAL 2)
+  message(FATAL_ERROR "JNI thread detach must pair with the approved attachment scopes")
+endif()
+foreach(required IN ITEMS
+    "class AndroidReseedVerifier final : public i2p::data::ReseedVerifier"
+    "struct SafEnv"
+    "if (detached && m_VM->AttachCurrentThread (&env, nullptr) != JNI_OK) return {};"
+    "if (detached) m_VM->DetachCurrentThread ();"
+    "attached = vm->AttachCurrentThread (&env, nullptr) == JNI_OK;"
+    "if (attached) vm->DetachCurrentThread ();")
+  string(FIND "${android_jni}" "${required}" android_scope_position)
+  if(android_scope_position EQUAL -1)
+    message(FATAL_ERROR "Missing approved JNI attachment scope or pairing: ${required}")
+  endif()
+endforeach()
 string(FIND "${android_jni}" "DetachSafPayloads ();" android_detach_call)
 if(android_detach_call EQUAL -1)
   message(FATAL_ERROR "The daemon stop path does not detach SAF payloads")

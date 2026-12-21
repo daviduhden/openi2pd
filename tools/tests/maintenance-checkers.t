@@ -421,9 +421,10 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     write_file( $android, $android_source );
     my $package_guard  = q{name='dev[.]uhden[.]i2pd'};
     my @package_checks = $android_source =~ /\Q$package_guard\E/gx;
-    is( scalar @package_checks, 2, 'signer guards both APKs' );
+    is( scalar @package_checks, 4,
+        'signer guards both APKs with exact package and version checks' );
 
-    for my $mutated_check ( 1 .. 2 ) {
+    for my $mutated_check ( 1 .. 4 ) {
         my $candidate = $android_source;
         my $seen      = 0;
         $candidate =~ s/\Q$package_guard\E/
@@ -435,7 +436,7 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         is( $code, 1, 'workflow checker rejects wildcard package matching' );
         like(
             $out,
-            qr/exact[ ]APK[ ]package[ ]check[ ]missing/x,
+            qr/exact[ ]APK[ ](?:package|version)[ ]check[ ]missing/x,
             'diagnostic identifies the package check'
         );
     }

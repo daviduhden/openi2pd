@@ -2466,3 +2466,27 @@ The same pair of failures occurred in 50815121169 and 50815127238.
 profiles invalid. The fixture checks both routes without initializing
 the global options. TF-2105-01 also occurs in the earlier revision
 193727aec at 50813339662/156836585182 (same countdown at line 3764).
+
+### TF-120B-01 — Signer package/version guard fixture
+
+On `120b432f6d3fbf5b35296cc3ea97335c63d782af`, Linux OpenSSL 3/4
+runs 50841658326/50841664895 and OpenBSD 50841670877 failed before
+toolchain setup at `prove tools/tests/maintenance-checkers.t`:
+the signer package guard count was 4 instead of 2 after adding the
+exact `versionCode='4000003' versionName='4[.]0[.]0'` checks in both
+signing steps, and mutating the second guard did not fail
+`check-workflows.pl`. The Validation Perl quality job 50841689426
+failed the same suite. Require both exact guards in the checker and
+mutate all four guard occurrences in the fixture. Fresh CI is pending.
+
+### TF-120B-02 — Approved Android JNI attachment scopes
+
+Validation run 50841689426 job 156918592757 on
+`120b432f6d3fbf5b35296cc3ea97335c63d782af` failed
+`tests/check-control-security.cmake` because the isolated SU3
+verifier adds a second legitimate `AttachCurrentThread` scope beside
+`SafEnv`. `AndroidReseedVerifier::Extract` attaches only its own worker
+thread and detaches through `ScopeExit`; no destructor may attach.
+The contract now requires exactly two paired attach/detach calls at the
+two approved sites and records the rule in `openi2pd-android`. Fresh
+CI is pending.
