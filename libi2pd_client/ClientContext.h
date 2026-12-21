@@ -54,6 +54,7 @@ namespace client
 	const char I2P_TUNNELS_SECTION_TYPE_UDPSERVER[] = "udpserver";
 	const char I2P_TUNNELS_SECTION_TYPE_SOCKS[] = "socks";
 	const char I2P_TUNNELS_SECTION_TYPE_WEBSOCKS[] = "websocks";
+	const char I2P_TUNNELS_SECTION_TYPE_CONNECT[] = "connectclient";
 	const char I2P_TUNNELS_SECTION_TYPE_HTTPPROXY[] = "httpproxy";
 	const char I2P_TUNNELS_SECTION_TYPE_TORRENTS[] = "torrents";
 	const char I2P_CLIENT_TUNNEL_PORT[] = "port";

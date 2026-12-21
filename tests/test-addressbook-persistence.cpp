@@ -303,6 +303,8 @@ int main ()
 		assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
 		assert (book.FindAddress ("multi.i2p")->ToBase32 () == b32);
 		assert (book.RemoveAddress ("multi.i2p") == Result::Exists);
+		book.InsertAddress ("multi.i2p", Base64 (alternate), true);
+		assert (book.FindAddress ("multi.i2p")->ToBase32 () == b32);
 		book.Stop ();
 		assert (ReadFile (backup) == before);
 	}
@@ -344,6 +346,11 @@ int main ()
 		i2p::client::AddressBook book;
 		book.Start ();
 		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 2);
+		book.InsertAddress ("single.i2p", destination);
+		book.InsertAddress ("single.i2p", Base64 (alternate));
+		assert (book.FindAddress ("single.i2p")->ToBase32 () == b32);
+		book.InsertAddress ("single.i2p", Base64 (alternate), true);
+		assert (book.FindAddress ("single.i2p")->ToBase32 () == choice);
 		book.Stop ();
 	}
 

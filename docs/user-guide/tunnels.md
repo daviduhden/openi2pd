@@ -68,8 +68,16 @@ socks         | Custom Socks proxy service to use I2P with
 ircclient     | Filtered plaintext IRC client using a TCP tunnel destination
 socksirc      | Filtered plaintext IRC via SOCKS CONNECT to I2P host names
 httpproxy     | Custom HTTP proxy service to use I2P with
+connectclient | HTTP proxy restricted to CONNECT with an explicit destination port
 udpclient     | Forwards local UDP endpoint to remote I2P destination
 torrents      | BitTorrent over I2P tunnel with optional loopback JSON-RPC
+
+The `connectclient` profile accepts the same listener, authentication and
+outproxy settings as `httpproxy`. It disables address helpers and requires
+the exact CONNECT method with an explicit port. A supplied Host header
+must match the authority including the port. Requests with HTTP body
+framing, Expect or Upgrade are rejected. Keep the listener on loopback.
+The resulting byte stream is opaque and can carry protocols beyond TLS.
 
 For plaintext IRC use `type = ircclient` with the usual client fields or
 `type = socksirc` with SOCKS listener settings. Keep the listener on loopback.

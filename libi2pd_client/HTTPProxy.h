@@ -228,6 +228,7 @@ namespace proxy
 	 * @param method       request method, verbatim
 	 * @param target       request target, verbatim
 	 * @param host_header  the request `Host` value (empty when absent)
+	 * @param connectOnly require the exact CONNECT method
 	 *
 	 * Absolute form requires an `http` scheme; `CONNECT` accepts an
 	 * `authority-form` target (`[::1]:443` included) and requires a port.
@@ -237,7 +238,7 @@ namespace proxy
 	 * previous parser, with port 80.
 	 */
 	ProxyRequestTarget ClassifyRequestTarget (
-		std::string_view method, std::string_view target, std::string_view host_header);
+		std::string_view method, std::string_view target, std::string_view host_header, bool connectOnly = false);
 
 	/*
 	 * Status code for a classification failure: 403 for a scheme, else
@@ -631,6 +632,9 @@ namespace proxy
 
 		// picks the next outproxy, so several of them are used in turn
 		std::string GetOutproxyURL ();
+		/// Restrict this listener before publication.
+		void SetConnectOnly () { m_ConnectOnly = true; m_Addresshelper = false; }
+		bool IsConnectOnly () const { return m_ConnectOnly; }
 		bool GetHelperSupport () const { return m_Addresshelper; }
 		bool GetSendUserAgent () const { return m_SendUserAgent; }
 
@@ -666,6 +670,7 @@ namespace proxy
 		std::vector<std::string> m_OutproxyUrls;
 		size_t m_NextOutproxy;
 		bool m_Addresshelper, m_SendUserAgent;
+		bool m_ConnectOnly = false;
 		ProxyBasicAuth m_Auth;
 		ProxyAuthScheme m_AuthScheme = ProxyAuthScheme::None;
 		std::shared_ptr<ProxyDigestAuth> m_DigestAuth;

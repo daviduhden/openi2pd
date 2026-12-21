@@ -361,7 +361,9 @@ namespace client
 		/// Store a jump-link result. The destination value is an identity,
 		/// not a path or URL; an invalid length or a blocked (tombstoned)
 		/// name is refused, and the value is never logged.
-		void InsertAddress (const std::string & address, const std::string & jump); // for jump links
+		/// Jump links cannot replace names unless explicitly confirmed.
+		/// Multi-destination entries require native administration.
+		void InsertAddress (const std::string & address, const std::string & jump, bool confirmed = false);
 		void InsertFullAddress (std::shared_ptr<const i2p::data::IdentityEx> address);
 
 		/// True when the stored destination for @a address equals the one in

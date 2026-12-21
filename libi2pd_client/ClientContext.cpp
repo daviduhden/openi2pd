@@ -434,8 +434,8 @@ namespace client
 				info.target = JoinDestinations (tunnel->GetDestinations ());
 				info.destination = info.target;
 			}
-			else if (dynamic_cast<i2p::proxy::HTTPProxy *> (service.get ()))
-				info.kind = "httpproxy";
+			else if (auto * http = dynamic_cast<i2p::proxy::HTTPProxy *> (service.get ()))
+				info.kind = http->IsConnectOnly () ? "connectclient" : "httpproxy";
 			else if (auto * socks = dynamic_cast<i2p::proxy::SOCKSProxy *> (service.get ()))
 				info.kind = socks->FiltersIRC () ? "socksirc" : "socksproxy";
 			else
@@ -1175,8 +1175,9 @@ namespace client
 				};
 				const bool ircClient = type == I2P_TUNNELS_SECTION_TYPE_IRCCLIENT;
 				const bool socksIRC = type == I2P_TUNNELS_SECTION_TYPE_SOCKSIRC;
+				const bool connectOnly = type == I2P_TUNNELS_SECTION_TYPE_CONNECT;
 				if (ircClient || socksIRC || type == I2P_TUNNELS_SECTION_TYPE_CLIENT || type == I2P_TUNNELS_SECTION_TYPE_SOCKS
-					|| type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS || type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
+					|| connectOnly || type == I2P_TUNNELS_SECTION_TYPE_WEBSOCKS || type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY
 					|| type == I2P_TUNNELS_SECTION_TYPE_UDPCLIENT)
 				{
 					// mandatory params
@@ -1326,7 +1327,7 @@ namespace client
 							clientTunnel = tun;
 							clientEndpoint = tun->GetLocalEndpoint ();
 						}
-						else if (type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY)
+						else if (connectOnly || type == I2P_TUNNELS_SECTION_TYPE_HTTPPROXY)
 						{
 							// http proxy
 							std::string outproxy = section.second.get ("outproxy", "");
@@ -1334,6 +1335,7 @@ namespace client
 							bool senduseragent = section.second.get ("senduseragent", false);
 							auto tun = std::make_shared<i2p::proxy::HTTPProxy> (
 								name, address, port, outproxy, addresshelper, senduseragent, localDestination);
+							if (connectOnly) tun->SetConnectOnly ();
 							if (section.second.get<bool> ("auth.enabled", false))
 								tun->SetBasicAuth (section.second.get<std::string> ("auth.username", ""),
 									section.second.get<std::string> ("auth.password", ""));
@@ -1406,10 +1408,12 @@ namespace client
 						else if (existing)
 						{
 							// A filter change needs a fresh listener. Never
-							// reactivate a generic bridge as filtered IRC.
+							// reactivate a generic bridge as a restricted one.
 							const auto oldClient = std::dynamic_pointer_cast<I2PClientTunnel> (existing);
 							const auto oldSocks = std::dynamic_pointer_cast<i2p::proxy::SOCKSProxy> (existing);
-							if (ircClient != (oldClient && oldClient->FiltersIRC ())
+							const auto oldHTTP = std::dynamic_pointer_cast<i2p::proxy::HTTPProxy> (existing);
+							if (connectOnly != (oldHTTP && oldHTTP->IsConnectOnly ())
+								|| ircClient != (oldClient && oldClient->FiltersIRC ())
 								|| socksIRC != (oldSocks && oldSocks->FiltersIRC ()))
 							{
 								existing->Stop ();

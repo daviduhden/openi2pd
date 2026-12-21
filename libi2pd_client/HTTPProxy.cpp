@@ -530,10 +530,10 @@ namespace proxy
 	}
 
 	ProxyRequestTarget ClassifyRequestTarget (
-		std::string_view method, std::string_view target, std::string_view host_header)
+		std::string_view method, std::string_view target, std::string_view host_header, bool connectOnly)
 	{
 		ProxyRequestTarget result;
-		if (target.empty ())
+		if (target.empty () || (connectOnly && method != "CONNECT"))
 		{
 			result.error = ProxyTargetError::Malformed;
 			return result;
@@ -544,6 +544,8 @@ namespace proxy
 			result.useConnect = true;
 			result.scheme = "https";
 			if (!ParseAuthority (target, true, result.host, result.port, result.error)) return result;
+			if (connectOnly && !host_header.empty () && !boost::iequals (target, host_header))
+				result.error = ProxyTargetError::Malformed;
 			result.path.clear ();
 			return result;
 		}
@@ -1286,6 +1288,8 @@ namespace proxy
 		bool m_UpstreamAbandoned = false;
 		std::string m_OutproxyUrl, m_Response;
 		bool m_Addresshelper, m_SendUserAgent;
+		const bool m_ConnectOnly;
+		std::string m_ConnectData;
 		// Snapshot of the owner's local credential at accept time. Later
 		// configuration changes apply to new connections only.
 		ProxyBasicAuth m_Auth;
@@ -1316,6 +1320,7 @@ namespace proxy
 			, m_OutproxyUrl (std::static_pointer_cast<HTTPProxy> (parent)->GetOutproxyURL ())
 			, m_Addresshelper (std::static_pointer_cast<HTTPProxy> (parent)->GetHelperSupport ())
 			, m_SendUserAgent (std::static_pointer_cast<HTTPProxy> (parent)->GetSendUserAgent ())
+			, m_ConnectOnly (std::static_pointer_cast<HTTPProxy> (parent)->IsConnectOnly ())
 			, m_Auth (std::static_pointer_cast<HTTPProxy> (parent)->GetBasicAuth ())
 			, m_AuthScheme (std::static_pointer_cast<HTTPProxy> (parent)->GetAuthScheme ())
 			, m_DigestAuth (std::static_pointer_cast<HTTPProxy> (parent)->GetDigestAuth ())
@@ -1328,6 +1333,7 @@ namespace proxy
 		// last reference is gone; closing the sockets is still required.
 		~HTTPReqHandler ()
 		{
+			CleanseString (m_ConnectData);
 			m_HeaderTimer.cancel ();
 			m_UpstreamTimer.cancel ();
 			m_AuthTimer.cancel ();
@@ -1848,7 +1854,12 @@ namespace proxy
 		// request target may carry a query string, a session token or
 		// userinfo.
 		ProxyRequestTarget requestTarget
-			= ClassifyRequestTarget (m_ClientRequest.method, m_ClientRequest.uri, m_ClientRequest.GetHeader ("Host"));
+			= ClassifyRequestTarget (m_ClientRequest.method, m_ClientRequest.uri, m_ClientRequest.GetHeader ("Host"),
+				m_ConnectOnly);
+		if (m_ConnectOnly && (m_ClientRequest.GetNumHeaders ("Host") > 1
+			|| m_ClientRequest.GetNumHeaders ("Transfer-Encoding") || m_ClientRequest.GetNumHeaders ("Content-Length")
+			|| m_ClientRequest.GetNumHeaders ("Expect") || m_ClientRequest.GetNumHeaders ("Upgrade")))
+			requestTarget.error = ProxyTargetError::Malformed;
 		if (!requestTarget.IsValid ())
 		{
 			LogPrint (eLogWarning, "HTTPProxy: Rejected ", m_ClientRequest.method, " request (",
@@ -1941,7 +1952,14 @@ namespace proxy
 					return true; /* request processed */
 				}
 
-				i2p::client::context.GetAddressBook ().InsertAddress (m_RequestURL.host, jump);
+				auto & book = i2p::client::context.GetAddressBook ();
+				book.InsertAddress (m_RequestURL.host, jump, m_Confirm);
+				if (!book.RecordExists (m_RequestURL.host, jump))
+				{
+					GenericProxyError (tr ("Invalid request"), tr ("Addresshelper is not supported"),
+						HTTP_PROXY_STATUS_BAD_REQUEST);
+					return true;
+				}
 				LogPrint (eLogInfo, "HTTPProxy: Added address from addresshelper for ", m_RequestURL.host);
 				std::string full_url = EscapeHTML (m_RequestURL.to_string ());
 				std::stringstream ss;
@@ -2043,6 +2061,8 @@ namespace proxy
 		}
 		if (useConnect)
 		{
+			// A coalesced TLS ClientHello belongs to the tunnel.
+			m_ConnectData = m_recv_buf.substr (static_cast<size_t> (m_req_len));
 			HTTPConnect (dest_host, dest_port);
 			return true;
 		}
@@ -2339,17 +2359,38 @@ namespace proxy
 				m_ClientResponse.code = 200;
 				m_ClientResponse.status = "OK";
 				m_send_buf = m_ClientResponse.to_string ();
-				m_sock->send (boost::asio::buffer (m_send_buf));
-				auto owner = GetOwner ();
-				if (!owner)
+				m_UpstreamTimer.expires_after (std::chrono::seconds (HTTP_PROXY_UPSTREAM_TIMEOUT));
+				m_UpstreamTimer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ec)
 				{
-					stream->AsyncClose ();
-					Terminate ();
-					return;
-				}
-				auto connection = std::make_shared<i2p::client::I2PTunnelConnection> (owner, m_sock, stream);
-				owner->AddHandler (connection);
-				connection->I2PConnect ();
+					if (!ec)
+						if (auto self = weak.lock ()) self->Terminate ();
+				});
+				boost::asio::async_write (*m_sock, boost::asio::buffer (m_send_buf),
+					[self = shared_from_this (), stream] (const boost::system::error_code & ec, size_t)
+					{
+						self->CancelUpstreamDeadline ();
+						auto owner = self->GetOwner ();
+						if (ec || !owner || !self->m_sock || self->Kill ())
+						{
+							stream->AsyncClose ();
+							self->Terminate ();
+							return;
+						}
+						auto bridge = std::make_shared<i2p::client::I2PTunnelConnection> (owner, self->m_sock, stream);
+						self->m_sock.reset ();
+						if (!owner->ReplaceHandler (self, bridge))
+						{
+							i2p::client::I2PServiceHandler * handler = bridge.get ();
+							handler->Terminate ();
+							self->Done (self);
+							return;
+						}
+						const auto & data = self->m_ConnectData;
+						bridge->I2PConnect (data.empty () ? nullptr : reinterpret_cast<const uint8_t *> (data.data ()),
+							data.size ());
+						CleanseString (self->m_ConnectData);
+					});
+				return;
 			}
 			else
 				stream->AsyncClose ();

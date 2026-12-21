@@ -1570,13 +1570,14 @@ namespace client
 		return false;
 	}
 
-	void AddressBook::InsertAddress (const std::string & address, const std::string & jump)
+	void AddressBook::InsertAddress (const std::string & address, const std::string & jump, bool confirmed)
 	{
 		// Store under the normalised key; the jump link and the log keep the
 		// original spelling.
 		auto key = NormalizeHostName (address);
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
-		if (m_Addresses.contains (key)) return;
+		if (auto it = m_Addresses.find (key); it != m_Addresses.end ()
+			&& (!confirmed || !it->second || !it->second->alternatives.empty ())) return;
 		if (IsDeletedHostLocked (key))
 		{
 			LogPrint (eLogInfo, "Addressbook: Refusing blocked host ", address);

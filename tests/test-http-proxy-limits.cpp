@@ -247,6 +247,14 @@ void TestConnectAuthority ()
 	using i2p::proxy::ClassifyRequestTarget;
 	using i2p::proxy::ProxyTargetError;
 
+	assert (ClassifyRequestTarget ("CONNECT", "example.i2p:443", "EXAMPLE.i2p:443", true).IsValid ());
+	assert (!ClassifyRequestTarget ("GET", "http://example.i2p/", {}, true).IsValid ());
+	assert (!ClassifyRequestTarget ("connect", "example.i2p:443", {}, true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:0", {}, true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:65536", {}, true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:80", "example.i2p:81", true).IsValid ());
+	assert (!ClassifyRequestTarget ("CONNECT", "example.i2p:443/path", {}, true).IsValid ());
+
 	const auto v6 = ClassifyRequestTarget ("CONNECT", "[::1]:443", { });
 	assert (v6.IsValid ());
 	assert (v6.useConnect);

@@ -116,6 +116,12 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For CONNECT-only profiles, check the exact method and authority on the
+fully parsed request before helpers, resolution or upstream selection.
+Preserve coalesced tunnel bytes across the asynchronous 200 response.
+A failed or late response write cannot transfer a socket. Check ordinary
+address-helper confirmations separately for single and multi-entry names.
+
 For direct and SOCKS client handoffs, require the original handler
 registration under the ClearHandlers mutex before activating a bridge.
 Test replacement after stop and restart. Keep initial listener admission
