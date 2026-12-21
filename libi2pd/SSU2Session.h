@@ -890,6 +890,22 @@ namespace transport
 			m_State->limit = static_cast<size_t> (std::clamp (limit, 1, 8192));
 		}
 
+		/// Optional reconnect tokens must not promise the outbound
+		/// reserve or advertise an unstable address mapping.
+		bool OfferReconnect (bool symmetricNat) const
+		{
+			if (symmetricNat) return false;
+			std::lock_guard lock (m_State->mutex);
+			return m_State->used * 20 < m_State->limit * 19;
+		}
+
+		/// Wire expiry is in seconds. SessionCreated uses a
+		/// millisecond clock for the rest of the handshake.
+		static constexpr bool FreshReconnect (uint64_t nowMs, uint32_t expires)
+		{
+			return nowMs / 1000 + SSU2_TOKEN_EXPIRATION_THRESHOLD < expires;
+		}
+
 		/// Reserve once under the owning server's lock. Only outbound
 		/// sessions can acquire the last five percent of slots.
 		bool Admit (Slot & slot, bool outgoing)

@@ -497,8 +497,13 @@ int main ()
 	using i2p::transport::SSU2Capacity;
 	SSU2Capacity capacity;
 	capacity.Configure (20);
+	assert (capacity.OfferReconnect (false) && !capacity.OfferReconnect (true));
+	static_assert (SSU2Capacity::FreshReconnect (1000999, 1003));
+	static_assert (!SSU2Capacity::FreshReconnect (1001000, 1003));
+	static_assert (!SSU2Capacity::FreshReconnect (1001000, 999));
 	SSU2Capacity::Slot inbound[19], waiting;
 	for (auto & slot : inbound) assert (capacity.Admit (slot, false));
+	assert (!capacity.OfferReconnect (false));
 	assert (!capacity.Admit (waiting, false));
 	{
 		SSU2Capacity::Slot pending;

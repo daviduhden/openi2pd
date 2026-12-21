@@ -1497,6 +1497,7 @@ namespace transport
 		if (!m_EphemeralKeys || !m_EphemeralKeys->Agree (X, sharedSecret)) return false;
 		if (!m_NoiseState->MixKey (sharedSecret)) return false;
 		// payload
+		if (m_MaxPayloadSize < 48 + 7) return false;
 		size_t maxPayloadSize = m_MaxPayloadSize - 48;
 		size_t payloadSize = 0, offset = 0;
 #if OPENSSL_PQ
@@ -1504,6 +1505,7 @@ namespace transport
 		{
 			if (!m_PQKeys) return false;
 			size_t cipherTextLen = m_PQKeys->GetCTLen ();
+			if (maxPayloadSize < 23 || cipherTextLen > maxPayloadSize - 23) return false;
 			std::vector<uint8_t> kemCiphertext (cipherTextLen);
 			if (!m_PQKeys || !m_PQKeys->Encaps (kemCiphertext.data (), sharedSecret)) return false;
 			if (!m_NoiseState->Encrypt (kemCiphertext.data (), payload, cipherTextLen))
@@ -1524,13 +1526,15 @@ namespace transport
 		payloadSize += CreateAddressBlock (payload + payloadSize, maxPayloadSize - payloadSize, m_RemoteEndpoint);
 		if (m_RelayTag)
 		{
+			if (payloadSize > maxPayloadSize || maxPayloadSize - payloadSize < 7) return false;
 			payload[payloadSize] = eSSU2BlkRelayTag;
 			htobe16buf (payload + payloadSize + 1, 4);
 			htobe32buf (payload + payloadSize + 3, m_RelayTag);
 			payloadSize += 7;
 		}
-		auto token = m_Server.NewIncomingToken (m_RemoteEndpoint);
-		if (token.first && ts + SSU2_TOKEN_EXPIRATION_THRESHOLD > token.second) // not expired?
+		const auto token = payloadSize <= maxPayloadSize && maxPayloadSize - payloadSize >= 15
+			? m_Server.NewIncomingToken (m_RemoteEndpoint) : std::pair<uint64_t, uint32_t> {};
+		if (token.first && SSU2Capacity::FreshReconnect (ts, token.second))
 		{
 			payload[payloadSize] = eSSU2BlkNewToken;
 			htobe16buf (payload + payloadSize + 1, 12);

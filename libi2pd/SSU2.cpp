@@ -1827,6 +1827,10 @@ namespace transport
 
 	std::pair<uint64_t, uint32_t> SSU2Server::NewIncomingToken (const boost::asio::ip::udp::endpoint & ep)
 	{
+		const auto error = ep.address ().is_v4 () ? i2p::context.GetError () : i2p::context.GetErrorV6 ();
+		if (!m_Capacity.OfferReconnect (error == eRouterErrorSymmetricNAT)
+			|| (m_IncomingTokens.size () >= SSU2_MAX_INCOMING_TOKENS && !m_IncomingTokens.contains (ep)))
+			return {};
 		uint64_t token = 0;
 		if (RAND_bytes ((uint8_t *)&token, sizeof (token)) != 1)
 		{
@@ -1836,9 +1840,6 @@ namespace transport
 		if (!token) token = 1; // token can't be zero
 		uint32_t expires
 			= static_cast<uint32_t> (i2p::util::GetSecondsSinceEpoch () + SSU2_NEXT_TOKEN_EXPIRATION_TIMEOUT);
-		if (m_IncomingTokens.find (ep) == m_IncomingTokens.end ()
-			&& m_IncomingTokens.size () >= SSU2_MAX_INCOMING_TOKENS)
-			EvictIncomingToken (i2p::util::GetSecondsSinceEpoch ());
 		auto [it, inserted] = m_IncomingTokens.try_emplace (ep, token, expires);
 		if (!inserted) it->second = { token, expires }; // override
 		return it->second;

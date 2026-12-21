@@ -722,3 +722,8 @@ Check operator peer testing at admission, transport dispatch and each
 staggered send. Offline transitions must suppress pending probes.
 Distinguish the last IGD operation from per-family router status,
 advertised MTU and the last attempted test. None proves a live mapping.
+
+- Separate SessionCreated reconnect offers from Retry and relay token
+  admission. Compare the handshake clock in milliseconds with token
+  expiry in seconds only after conversion. Check remaining room after
+  the hybrid frame, address and optional relay tag before minting.
