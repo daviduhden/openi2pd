@@ -190,6 +190,7 @@ namespace tui
 		AdminShutdown,
 		AdminReloadTunnels,
 		TunnelInventory,
+		TunnelCertificate,
 		AdminTunnelSet,
 		AdminTunnelBatch,
 		AdminSaveTunnel,
@@ -626,6 +627,13 @@ namespace tui
 		else if (command == "DESTINATIONS")
 		{
 			request.type = RequestType::Destinations;
+		}
+		else if (command == "TUNNEL-CERT")
+		{
+			request.argument = detail::NextToken (rest);
+			if (!TunnelTicket (request.argument))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel ticket" });
+			request.type = RequestType::TunnelCertificate;
 		}
 		else if (command == "TUNNEL-LIST")
 		{

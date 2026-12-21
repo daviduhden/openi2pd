@@ -128,6 +128,7 @@ I2PDTUI/1 ADMIN ADDRESS-SUB-REMOVE <http(s)-subscription-url>
 I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-LIST <offset>
+I2PDTUI/1 TUNNEL-CERT <ticket>
 I2PDTUI/1 ADMIN TUNNEL-SET start|stop <ticket>
 I2PDTUI/1 ADMIN TUNNEL-BATCH <mode>:<ticket>[,<ticket>...]
 I2PDTUI/1 TUNNEL-PROFILE <name>
@@ -295,6 +296,13 @@ to open transfer controls. UDP control requires a dedicated destination.
 A ticket is 32 lowercase hexadecimal characters and changes on replacement
 or admitted action. A stale selection requires a new review. The previous
 name-based commands remain available to legacy clients for TCP and Streamr.
+
+On a `tlsclient` or `tlsircclient` row, press `c` to inspect the local TLS
+certificate. Escape closes the detail view. Android exposes the same
+action in runtime administration. `TUNNEL-CERT` returns the public leaf
+SHA-256 digest and a validity label only for that listener ticket.
+`soon` means expiration within 30 days, `current` means outside that
+warning period, and `invalid` means outside the validity window.
 
 Mark up to 16 services with `b`, clear with `B`, then use `+`, `-` or
 `R` for `start`, `stop` or `restart`. Review the selected names in order

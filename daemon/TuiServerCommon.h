@@ -186,6 +186,10 @@ namespace tui
 	/// endpoints expose their own public address.
 	std::string TunnelInventoryPage (size_t offset);
 
+	/// Return the requested live leaf validity and SHA-256 digest.
+	/// A stale ticket or unavailable certificate returns empty.
+	std::string TunnelCertificate (std::string_view ticket);
+
 	/// Return ordered outcome bytes, "accepted" for an unresolved
 	/// submission or empty on refusal. Never retry automatically.
 	std::string SubmitTunnelBatch (std::string_view input);

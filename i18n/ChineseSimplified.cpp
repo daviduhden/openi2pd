@@ -111,6 +111,7 @@ namespace i18n
 			{ "Batch unavailable. Refresh before retrying.", "批处理不可用。重试前请刷新。" },
 			{ "b mark", "b 标记" },
 			{ "b mark, B clear, + start, - stop, R restart", "b 标记，B 清除，+ 启动，- 停止，R 重启" },
+			{ "b mark, c TLS", "b 标记，c TLS" },
 			{ "Reload tunnel configuration? [y/N] ", "是否重新加载隧道配置？[y/N] " },
 			{ "Stop the daemon immediately? Type SHUTDOWN to confirm: ",
 				"是否立即停止守护进程？输入 SHUTDOWN 确认： " },

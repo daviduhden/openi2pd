@@ -117,6 +117,7 @@ namespace i18n
 			{ "Batch unavailable. Refresh before retrying.", "Группа недоступна. Обновите список перед повтором." },
 			{ "b mark", "b отметить" },
 			{ "b mark, B clear, + start, - stop, R restart", "b отметить, B очистить, + пуск, - стоп, R перезапуск" },
+			{ "b mark, c TLS", "b отметить, c TLS" },
 			{ "Reload tunnel configuration? [y/N] ", "Перезагрузить конфигурацию туннелей? [д/Н] " },
 			{ "Stop the daemon immediately? Type SHUTDOWN to confirm: ",
 				"Немедленно остановить демон? Введите SHUTDOWN для подтверждения: " },

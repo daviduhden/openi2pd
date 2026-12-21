@@ -30,6 +30,15 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void certificateOnlyAdmitsPublicDigestAndValidity() {
+        String digest = "0123456789abcdef".repeat(4);
+        assertEquals(digest, RuntimeAdminPolicy.certificate("soon|" + digest).digest());
+        assertTrue(RuntimeAdminPolicy.certificate("current|" + digest + "|private") == null);
+        assertTrue(RuntimeAdminPolicy.certificate("current|../tunnel.key") == null);
+        assertTrue(RuntimeAdminPolicy.certificate("invalid|short") == null);
+    }
+
+    @Test
     public void serviceBatchRejectsDuplicatesAndUnknownActions() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String id = "0123456789abcdef0123456789abcdef";

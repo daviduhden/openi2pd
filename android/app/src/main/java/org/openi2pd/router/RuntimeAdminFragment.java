@@ -276,6 +276,12 @@ public final class RuntimeAdminFragment extends Fragment {
             if (!service.local().isEmpty()) label.append("\n" + service.local());
             if (!service.address().isEmpty()) label.append("\n" + service.address() + ".b32.i2p");
             row.addView(label);
+            if (service.kind().equals("tlsclient") || service.kind().equals("tlsircclient")) {
+                var inspect = UiFactory.button(requireContext());
+                inspect.setText(R.string.service_certificate);
+                inspect.setOnClickListener(v -> showCertificate(dialogs.token(), service));
+                row.addView(inspect);
+            }
             if (service.kind().equals("torrents")) {
                 var open = UiFactory.button(requireContext());
                 open.setText(R.string.torrent_title);
@@ -316,6 +322,29 @@ public final class RuntimeAdminFragment extends Fragment {
             empty.setText(R.string.runtime_admin_tunnels_empty);
             rows.addView(empty);
         }
+    }
+
+    private void showCertificate(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("certificate", service.ticket(), 0, response -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var details = RuntimeAdminPolicy.certificate(response);
+            if (details == null) {
+                status.setText(R.string.tunnel_reload_unavailable);
+                return;
+            }
+            int label = switch (details.validity()) {
+                case "current" -> R.string.service_current;
+                case "soon" -> R.string.service_soon;
+                default -> R.string.service_expired;
+            };
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(service.name())
+                    .setMessage(getString(label) + "\nSHA-256\n" + details.digest())
+                    .setPositiveButton(android.R.string.ok, null));
+        });
     }
 
     private void chooseGroup(UiDialogEpoch.Token token,

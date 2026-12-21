@@ -112,6 +112,7 @@ namespace i18n
 			{ "Batch unavailable. Refresh before retrying.", "Lote no disponible. Actualiza antes de reintentar." },
 			{ "b mark", "b marcar" },
 			{ "b mark, B clear, + start, - stop, R restart", "b marcar, B limpiar, + iniciar, - detener, R reiniciar" },
+			{ "b mark, c TLS", "b marcar, c TLS" },
 			{ "Reload tunnel configuration? [y/N] ", "¿Recargar la configuración de túneles? [s/N] " },
 			{ "Stop the daemon immediately? Type SHUTDOWN to confirm: ",
 				"¿Detener el daemon inmediatamente? Escriba SHUTDOWN para confirmar: " },

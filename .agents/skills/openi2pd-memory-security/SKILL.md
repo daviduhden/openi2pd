@@ -215,6 +215,11 @@ transport mutex separately guards inner Asio socket initiations with
 close. Test partial handshakes, timeout and concurrent stop. Keep the
 fixed listener key pair separate from SAM, I2CP and backend trust.
 
+For TUNNEL-CERT, use the listener ticket and inspect only the live
+TLS context. Keep the public leaf digest out of recurring snapshots.
+Do not confuse that digest with the input stamp, which covers secret
+configuration and never crosses a UI boundary.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

@@ -1804,6 +1804,7 @@ private:
 	int m_ServiceSelection = 0, m_ServiceOffset = 0, m_ServiceTotal = 0;
 	std::vector<TunnelServiceRow> m_ServiceGroup;
 	std::string m_GroupAction, m_GroupResults;
+	std::string m_ServiceDetail, m_ServiceHeading;
 	size_t m_GroupPosition = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
 	bool m_TunnelPreview = false;
@@ -5539,6 +5540,13 @@ void App::DrawDestinations (int top, int height, int width)
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
+	if (!m_ServiceDetail.empty ())
+	{
+		PutLine (row++, m_ServiceHeading, width, m_Theme.Attributes (ThemeRole::Primary));
+		for (const auto & line : WrapUtf8 (m_ServiceDetail, width))
+			if (row < top + height) PutLine (row++, line, width);
+		return;
+	}
 	if (!m_GroupAction.empty ())
 	{
 		auto title = m_GroupAction == "start" ? i2p::i18n::tr ("Start selected services")
@@ -5590,7 +5598,7 @@ void App::DrawServices (int top, int height, int width)
 		return;
 	}
 	const std::string hint = m_ServiceGroup.empty ()
-		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark"))
+		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS"))
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
@@ -7041,6 +7049,16 @@ void App::HandleKey (int key)
 		return;
 	}
 
+	if (m_Tab == Tab::Services && !m_ServiceDetail.empty ())
+	{
+		if (key == 27)
+		{
+			m_ServiceDetail.clear ();
+			m_ServiceHeading.clear ();
+			m_Dirty = true;
+		}
+		return;
+	}
 	if (m_Tab == Tab::Services && !m_GroupAction.empty ())
 	{
 		m_Dirty = true;
@@ -7146,6 +7164,28 @@ void App::HandleKey (int key)
 			m_ServiceSelection = std::max (0, count - 1);
 			EnsureServiceSelectionVisible (page);
 			return;
+		case 'c':
+		{
+			const auto * item = SelectedTunnelService ();
+			if (!item || (item->kind != "tlsclient" && item->kind != "tlsircclient")) return;
+			std::string reply;
+			if (!Request ("TUNNEL-CERT " + item->ticket, reply)) return;
+			const auto value = MapValue (ParseFieldMap (reply), "certificate");
+			const auto fields = Split (value, '|');
+			if (fields.size () != 2 || fields[1].size () != 64 ||
+				fields[1].find_first_not_of ("0123456789abcdef") != std::string_view::npos)
+			{
+				SetStatus ("Profile unavailable or invalid", true);
+				return;
+			}
+			const auto state = fields[0] == "current" ? i2p::i18n::tr ("current")
+				: fields[0] == "soon" ? i2p::i18n::tr ("expires within 30 days")
+				: i2p::i18n::tr ("outside validity window");
+			m_ServiceHeading = "TLS SHA-256 · Esc · " + std::string (state);
+			m_ServiceDetail = fields[1];
+			m_Dirty = true;
+			return;
+		}
 		case 'b':
 		{
 			const auto * item = SelectedTunnelService ();

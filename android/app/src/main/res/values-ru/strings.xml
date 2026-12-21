@@ -574,6 +574,10 @@ Defines native Android application resources.
     <string name="service_restart">Перезапустить активные службы</string>
     <string name="service_group_effect">Остановка и перезапуск закрывают подключения. Службы в требуемом состоянии и заменённые службы пропускаются.</string>
     <string name="service_skipped">Пропущено</string>
+    <string name="service_certificate">Показать сертификат TLS</string>
+    <string name="service_current">Действителен</string>
+    <string name="service_soon">Срок истекает в течение 30 дней</string>
+    <string name="service_expired">Вне срока действия</string>
     <string name="tunnel_reload_preview">Предпросмотр перезагрузки туннелей</string>
     <string name="tunnel_reload_results">Результаты перезагрузки туннелей</string>
     <string name="tunnel_reload_unavailable">Отчёт о перезагрузке недоступен</string>

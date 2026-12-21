@@ -1264,6 +1264,14 @@ namespace tui
 		return outcomes;
 	}
 
+	std::string TunnelCertificate (std::string_view ticket)
+	{
+		auto observed = i2p::client::context.ListenerCertificate (ticket);
+		if (observed.fingerprint.size () != 64) return {};
+		return std::string (!observed.current ? "invalid|" : observed.expiresSoon ? "soon|" : "current|")
+			+ observed.fingerprint;
+	}
+
 	std::string TunnelInventoryPage (size_t offset)
 	{
 		const auto rows = i2p::client::context.TunnelInventory ();
@@ -1500,6 +1508,12 @@ namespace tui
 			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
+			case RequestType::TunnelCertificate:
+			{
+				std::string payload;
+				AppendField (payload, "certificate", TunnelCertificate (request->argument));
+				return makeOk (payload);
+			}
 			case RequestType::TunnelInventory:
 				return makeOk (TunnelInventoryPage (static_cast<size_t> (request->after)) + BuildServices (5, true));
 			case RequestType::TunnelProfile:

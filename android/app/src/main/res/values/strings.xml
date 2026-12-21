@@ -589,6 +589,10 @@ Defines native Android application resources.
     <string name="service_restart">Restart active services</string>
     <string name="service_group_effect">Stopping or restarting closes live connections. Unchanged or replaced services will be skipped.</string>
     <string name="service_skipped">Skipped</string>
+    <string name="service_certificate">Inspect TLS certificate</string>
+    <string name="service_current">Within validity period</string>
+    <string name="service_soon">Expires within 30 days</string>
+    <string name="service_expired">Outside validity period</string>
     <string name="tunnel_reload_preview">Tunnel reload preview</string>
     <string name="tunnel_reload_results">Tunnel reload results</string>
     <string name="tunnel_reload_unavailable">Reload report unavailable</string>

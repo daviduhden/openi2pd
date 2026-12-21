@@ -300,6 +300,16 @@ final class RuntimeAdminPolicy {
         return true;
     }
 
+    /** Public leaf data only. No subject, file or private key. */
+    record Certificate(String validity, String digest) {}
+
+    static Certificate certificate(String data) {
+        if (data == null || data.length() > 72
+                || !data.matches("(current|soon|invalid)\\|[0-9a-f]{64}")) return null;
+        int split = data.indexOf('|');
+        return new Certificate(data.substring(0, split), data.substring(split + 1));
+    }
+
     record Entry(String name, String kind, boolean running, String local,
             String address, String ticket, boolean controllable) {}
     record Inventory(int total, List<Entry> services) {}
