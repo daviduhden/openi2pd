@@ -365,7 +365,7 @@ namespace torrents
 			eReadWrite,
 			eReadWriteCreate,
 			eCreateExclusive,
-			eCreateOrTruncate
+			eOpenForReplacement
 		};
 
 		int OpenNoFollowAt (
@@ -395,11 +395,16 @@ namespace torrents
 			case FileAccess::eReadWrite: flags |= _O_RDWR; break;
 			case FileAccess::eReadWriteCreate: flags |= _O_RDWR | _O_CREAT; break;
 			case FileAccess::eCreateExclusive: flags |= _O_WRONLY | _O_CREAT | _O_EXCL; break;
-			case FileAccess::eCreateOrTruncate: flags |= _O_WRONLY | _O_CREAT | _O_TRUNC; break;
+			case FileAccess::eOpenForReplacement: flags |= _O_WRONLY | _O_CREAT; break;
 			default: return -1;
 			}
-			int fd = -1;
-			if (_wsopen_s (&fd, fullPath.c_str (), flags, _SH_DENYNO, _S_IREAD | _S_IWRITE) != 0) return -1;
+			const DWORD mode = access == FileAccess::eRead ? GENERIC_READ : GENERIC_READ | GENERIC_WRITE;
+			const DWORD creation = (flags & _O_EXCL) ? CREATE_NEW : (flags & _O_CREAT) ? OPEN_ALWAYS : OPEN_EXISTING;
+			HANDLE file = CreateFileW (fullPath.c_str (), mode, FILE_SHARE_READ | FILE_SHARE_WRITE, nullptr,
+				creation, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (file == INVALID_HANDLE_VALUE) return -1;
+			const int fd = _open_osfhandle (reinterpret_cast<intptr_t> (file), flags & ~(_O_CREAT | _O_EXCL));
+			if (fd < 0) CloseHandle (file);
 			return fd;
 #else
 			int directory
@@ -422,7 +427,7 @@ namespace torrents
 					case FileAccess::eReadWrite: flags |= O_RDWR; break;
 					case FileAccess::eReadWriteCreate: flags |= O_RDWR | O_CREAT; break;
 					case FileAccess::eCreateExclusive: flags |= O_WRONLY | O_CREAT | O_EXCL; break;
-					case FileAccess::eCreateOrTruncate: flags |= O_WRONLY | O_CREAT | O_TRUNC; break;
+					case FileAccess::eOpenForReplacement: flags |= O_WRONLY | O_CREAT; break;
 					default:
 						::close (directory);
 						errno = EINVAL;
@@ -560,10 +565,13 @@ namespace torrents
 		{
 #ifdef _WIN32
 			struct _stat64 status;
-			return _fstat64 (fd, &status) == 0 && (status.st_mode & _S_IFMT) == _S_IFREG;
+			BY_HANDLE_FILE_INFORMATION info {};
+			return _fstat64 (fd, &status) == 0 && (status.st_mode & _S_IFMT) == _S_IFREG
+				&& GetFileInformationByHandle (reinterpret_cast<HANDLE> (_get_osfhandle (fd)), &info)
+				&& info.nNumberOfLinks == 1 && !(info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT);
 #else
 			struct stat status;
-			return ::fstat (fd, &status) == 0 && S_ISREG (status.st_mode);
+			return ::fstat (fd, &status) == 0 && S_ISREG (status.st_mode) && status.st_nlink == 1;
 #endif
 		}
 	}
@@ -760,9 +768,9 @@ namespace torrents
 
 	bool WriteFileNoFollow (const std::filesystem::path & path, const void * data, size_t len)
 	{
-		int fd = OpenNoFollow (path, FileAccess::eCreateOrTruncate);
+		int fd = OpenNoFollow (path, FileAccess::eOpenForReplacement);
 		if (fd < 0) return false;
-		if (!IsRegularFileDescriptor (fd))
+		if (!IsRegularFileDescriptor (fd) || !TruncateFile (fd, 0))
 		{
 			CloseFile (fd);
 			return false;
@@ -775,9 +783,9 @@ namespace torrents
 	bool WriteFileNoFollow (
 		const std::filesystem::path & root, const std::filesystem::path & relativePath, const void * data, size_t len)
 	{
-		int fd = OpenNoFollowAt (root, relativePath, FileAccess::eCreateOrTruncate);
+		int fd = OpenNoFollowAt (root, relativePath, FileAccess::eOpenForReplacement);
 		if (fd < 0) return false;
-		if (!IsRegularFileDescriptor (fd))
+		if (!IsRegularFileDescriptor (fd) || !TruncateFile (fd, 0))
 		{
 			CloseFile (fd);
 			return false;
@@ -787,8 +795,8 @@ namespace torrents
 		return ok;
 	}
 
-	bool RemoveFileNoFollow (
-		const std::filesystem::path & root, const std::filesystem::path & relativePath, std::string & error)
+	bool RemoveFileNoFollow (const std::filesystem::path & root, const std::filesystem::path & relativePath,
+		std::string & error, std::optional<uint64_t> expectedLength)
 	{
 		error.clear ();
 		if (root.empty () || !IsSafeRelativePath (relativePath))
@@ -803,7 +811,20 @@ namespace torrents
 			error = "unsafe removal path";
 			return false;
 		}
-		if (DeleteFileW (target.c_str ())) return true;
+		HANDLE leaf = CreateFileW (target.c_str (), DELETE | FILE_READ_ATTRIBUTES, FILE_SHARE_READ,
+			nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+		if (leaf != INVALID_HANDLE_VALUE)
+		{
+			BY_HANDLE_FILE_INFORMATION info {};
+			FILE_DISPOSITION_INFO removal { TRUE };
+			const bool safe = GetFileInformationByHandle (leaf, &info) && info.nNumberOfLinks == 1
+				&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+				&& (!expectedLength || *expectedLength == ((uint64_t (info.nFileSizeHigh) << 32) | info.nFileSizeLow))
+				&& SetFileInformationByHandle (leaf, FileDispositionInfo, &removal, sizeof (removal));
+			CloseHandle (leaf);
+			if (!safe) error = "unsafe or unavailable removal target";
+			return safe;
+		}
 		auto code = GetLastError ();
 		if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return true;
 		error = "cannot remove file";
@@ -828,6 +849,23 @@ namespace torrents
 				return false;
 			}
 			directory = next;
+		}
+		struct stat status {};
+		if (::fstatat (directory, relativePath.filename ().c_str (), &status, AT_SYMLINK_NOFOLLOW))
+		{
+			const bool missing = errno == ENOENT;
+			::close (directory);
+			if (!missing) error = "cannot inspect removal target";
+			return missing;
+		}
+		// Metadata cleanup may unlink a symlink itself. A shared
+		// regular inode has no exclusive deletion authority.
+		if ((expectedLength || !S_ISLNK (status.st_mode)) && (!S_ISREG (status.st_mode) || status.st_nlink != 1
+			|| (expectedLength && (status.st_size < 0 || static_cast<uint64_t> (status.st_size) != *expectedLength))))
+		{
+			::close (directory);
+			error = "unsafe removal target";
+			return false;
 		}
 		int result = ::unlinkat (directory, relativePath.filename ().c_str (), 0);
 		int code = errno;
@@ -952,6 +990,62 @@ namespace torrents
 		CloseFile (directory);
 		if (!ok) return fail ("replacement completed but parent sync failed");
 		return true;
+#endif
+	}
+
+	bool PromoteFileNoFollow (const std::filesystem::path & root,
+		const std::filesystem::path & relative, uint64_t length)
+	{
+		if (!IsSafeRelativePath (relative)) return false;
+		auto part = relative;
+		part += ".part";
+		if (!IsPathWithinRoot (root, root / part, false) || !IsPathWithinRoot (root, root / relative, false))
+			return false;
+#ifdef _WIN32
+		const auto from = root / part, to = root / relative;
+		std::error_code ec;
+		const bool staged = std::filesystem::exists (from, ec);
+		if (ec) return false;
+		const int fd = OpenNoFollowAt (root, staged ? part : relative, FileAccess::eRead);
+		if (fd < 0) return false;
+		const auto bytes = _filelengthi64 (fd);
+		const bool valid = IsRegularFileDescriptor (fd) && bytes >= 0 && static_cast<uint64_t> (bytes) == length;
+		CloseFile (fd);
+		return valid && (!staged || MoveFileExW (from.c_str (), to.c_str (), MOVEFILE_WRITE_THROUGH));
+#else
+		int directory = ::open (root.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+		if (directory < 0) return false;
+		auto close = i2p::modern::ScopeExit ([&] { ::close (directory); });
+		for (const auto & component : relative.parent_path ())
+		{
+			const int child = ::openat (directory, component.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
+			if (child < 0) return false;
+			::close (directory);
+			directory = child;
+		}
+		const auto from = part.filename (), to = relative.filename ();
+		auto valid = [length] (const struct stat & info)
+		{
+			return S_ISREG (info.st_mode) && info.st_size >= 0 && static_cast<uint64_t> (info.st_size) == length;
+		};
+		struct stat source {}, target {}, current {};
+		const int fd = ::openat (directory, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
+		if (fd < 0)
+			return errno == ENOENT && !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW)
+				&& valid (target) && target.st_nlink == 1;
+		auto retire = i2p::modern::ScopeExit ([fd] { ::close (fd); });
+		if (::fstat (fd, &source) || !valid (source) || source.st_nlink < 1 || source.st_nlink > 2 || ::fsync (fd))
+			return false;
+		// A second link is legal only for an interrupted promotion
+		// to this exact sibling. Do not create a third name.
+		if (source.st_nlink == 1 && ::linkat (directory, from.c_str (), directory, to.c_str (), 0)) return false;
+		auto matches = [&source, valid] (const struct stat & info)
+		{
+			return valid (info) && info.st_nlink == 2 && info.st_dev == source.st_dev && info.st_ino == source.st_ino;
+		};
+		return !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW) && matches (target)
+			&& !::fstatat (directory, from.c_str (), &current, AT_SYMLINK_NOFOLLOW) && matches (current)
+			&& !::fsync (directory) && !::unlinkat (directory, from.c_str (), 0) && !::fsync (directory);
 #endif
 	}
 
@@ -1413,7 +1507,7 @@ namespace torrents
 			retire.dismiss ();
 			return true;
 		}
-		if (!WriteAt (m_File, offset, buf, len))
+		if (!IsRegularFileDescriptor (m_File) || !WriteAt (m_File, offset, buf, len))
 		{
 			LogPrint (eLogError, "Torrents: Failed to write ", len, " bytes at ", offset, " to ", m_FullFilePath);
 			return false;
@@ -1452,7 +1546,7 @@ namespace torrents
 			retire.dismiss ();
 			return true;
 		}
-		if (!ReadAt (m_File, offset, buf, len))
+		if (!IsRegularFileDescriptor (m_File) || !ReadAt (m_File, offset, buf, len))
 		{
 			LogPrint (eLogError, "Torrents: Failed to read ", len, " bytes at ", offset, " from ", m_FullFilePath);
 			return false;

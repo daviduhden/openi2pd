@@ -755,6 +755,8 @@ namespace torrents
 	private:
 		std::string m_Name;
 		std::filesystem::path m_TorrentsDir;
+		// Resolved at initialization for reservation comparisons only.
+		std::shared_ptr<const std::filesystem::path> m_ReservationRoot;
 		std::vector<TrackerInfo> m_Trackers;
 		// Slot state parallel to m_Trackers; both vectors always have the
 		// same size and index i in one describes index i in the other. The

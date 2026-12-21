@@ -723,6 +723,44 @@ void TestDHTPeerBounds ()
 	assert (!torrent.RemovePeer (local));
 }
 
+void TestExclusivePayloadNames ()
+{
+	TempDir dir { MakeTempDir () };
+	const auto leaf = dir.path / "payload";
+	const auto staged = dir.path / "payload.part";
+	std::string error;
+	assert (WriteFileNoFollow (staged, "test", 4));
+	assert (WriteFileNoFollow (leaf, "keep", 4));
+	assert (!PromoteFileNoFollow (dir.path, "payload", 4));
+	assert (std::filesystem::exists (staged));
+	std::vector<uint8_t> bytes;
+	assert (ReadFileBoundedNoFollow (leaf, 4, bytes, error));
+	assert (std::string (bytes.begin (), bytes.end ()) == "keep");
+	assert (!RemoveFileNoFollow (dir.path, "payload", error, 3));
+	assert (RemoveFileNoFollow (dir.path, "payload", error, 4));
+	assert (!PromoteFileNoFollow (dir.path, "payload", 3));
+	assert (PromoteFileNoFollow (dir.path, "payload", 4));
+	assert (PromoteFileNoFollow (dir.path, "payload", 4));
+	assert (!std::filesystem::exists (staged));
+	const auto alias = dir.path / "alias";
+	std::filesystem::create_hard_link (leaf, alias);
+	assert (!WriteFileNoFollow (alias, "x", 1));
+	assert (!WriteFileNoFollow (dir.path, "alias", "x", 1));
+	assert (!RemoveFileNoFollow (dir.path, "alias", error, 4));
+	assert (std::filesystem::file_size (leaf) == 4);
+	std::filesystem::remove (alias);
+	assert (ReadFileBoundedNoFollow (leaf, 4, bytes, error));
+	assert (std::string (bytes.begin (), bytes.end ()) == "test");
+#ifndef _WIN32
+	TorrentFile file (leaf, 4);
+	file.SetIsPart (false);
+	const uint8_t sample = 42;
+	assert (file.Save (0, &sample, 1));
+	std::filesystem::create_hard_link (leaf, alias);
+	assert (!file.Save (1, &sample, 1));
+#endif
+}
+
 void TestTorrentFileIO ()
 {
 	TempDir dir;
@@ -1608,6 +1646,14 @@ void TestRemovalQueueAndReadd ()
 	auto other = std::make_shared<TorrentsTunnel> ("other", destination, dir.path.string (), "", false);
 	assert (!other->AddTorrent (conflict).first);
 	assert (!other->AddMagnet ("magnet:?xt=urn:btih:" + ToHexString (torrent->GetInfoHash ())).first);
+#ifndef _WIN32
+	TempDir aliases { MakeTempDir () };
+	std::filesystem::create_directory_symlink (dir.path.parent_path (), aliases.path / "link");
+	const auto alternate = aliases.path / "link" / dir.path.filename ();
+	auto alias = std::make_shared<TorrentsTunnel> ("alias", destination, alternate.string (), "", false);
+	assert (!alias->AddTorrent (conflict).first);
+	assert (!alias->AddMagnet ("magnet:?xt=urn:btih:" + ToHexString (torrent->GetInfoHash ())).first);
+#endif
 	auto [magnet, pendingId] = tunnel->AddMagnet ("magnet:?xt=urn:btih:" + ToHexString (contender.GetInfoHash ()));
 	assert (magnet && pendingId > 0 && !magnet->IsValid ());
 	const auto & info = contender.GetInfo ();
@@ -1665,6 +1711,18 @@ void TestRemovalQueueAndReadd ()
 		});
 	pump ();
 	assert (!std::filesystem::exists (dir.path / state));
+	// Named cleanup leaves unrelated files in the reserved
+	// subtree untouched, even when removing the payload.
+	auto [owned, ownedId] = tunnel->AddTorrent (MakeMultiFileTorrent ("mixed", { "owned" }, 32768, 2));
+	assert (owned && ownedId > 0);
+	std::filesystem::create_directories (dir.path / "mixed");
+	assert (CreateFileWithSizeNoFollow (dir.path / "mixed" / "owned", 32768));
+	assert (WriteFileNoFollow (dir.path / "mixed" / "foreign", "keep", 4));
+	pump ();
+	assert (tunnel->RemoveTorrent (ownedId, true));
+	pump ();
+	assert (!std::filesystem::exists (dir.path / "mixed" / "owned"));
+	assert (std::filesystem::file_size (dir.path / "mixed" / "foreign") == 4);
 	auto [last, lastID] = tunnel->AddTorrent (content);
 	assert (last && lastID > 0);
 	assert (tunnel->RemoveTorrent (lastID, false));
@@ -1803,6 +1861,7 @@ int main ()
 	TestRoutingTableOwnership ();
 	TestDHTRequestBounds ();
 	TestDHTPeerBounds ();
+	TestExclusivePayloadNames ();
 	TestTorrentFileIO ();
 	TestUnsafeTorrentPaths ();
 	TestStrictBencodedStringList ();

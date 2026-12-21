@@ -206,6 +206,15 @@ int main (int argc, char ** argv)
 	std::filesystem::create_hard_link (outside, root / "hardlink");
 	assert (!worker.Register ("hardlink", 1, error, true));
 	std::filesystem::remove (outside);
+	// A hard link added after registration must revoke writes
+	// through the cached handle and must not gain a third name.
+	std::filesystem::create_hard_link (root / "nested/piece.bin", outside);
+	assert (!worker.Write (handle, 0, sent, error));
+	assert (!worker.Promote ("nested/piece.bin", "nested/final", 8, error));
+	assert (!std::filesystem::exists (root / "nested/final"));
+	assert (std::filesystem::hard_link_count (outside) == 2);
+	std::filesystem::remove (outside);
+	assert (worker.Write (handle, 0, sent, error));
 	assert (worker.Release (handle, error));
 	assert (!worker.Read (handle, 0, received, error));
 	worker.Stop ();

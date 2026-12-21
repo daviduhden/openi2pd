@@ -46,6 +46,7 @@
 #include <windows.h>
 #else
 #include <sys/stat.h>
+#include <unistd.h>
 #endif
 
 namespace i2p
@@ -56,6 +57,56 @@ namespace torrents
 	{
 		std::mutex payloadFactoryMutex;
 		TorrentPayloadStorageFactory payloadFactory;
+
+		// Different grants or mount paths may name the same root.
+		// Share a comparison key for its lifetime. This key is
+		// never used to open, create, or delete files.
+		std::shared_ptr<const std::filesystem::path> ReservationRoot (const std::filesystem::path & root)
+		{
+			using Path = std::filesystem::path;
+			using Identity = std::pair<uint64_t, uint64_t>;
+			std::error_code ec;
+			auto absolute = std::filesystem::absolute (root.empty () ? Path (".") : root, ec);
+			if (ec) return {};
+			auto canonical = std::filesystem::weakly_canonical (absolute, ec);
+			if (ec || canonical.empty ()) return {};
+			auto key = std::make_shared<const Path> (std::move (canonical));
+			Identity id;
+#ifdef _WIN32
+			HANDLE directory = CreateFileW (absolute.c_str (), FILE_READ_ATTRIBUTES,
+				FILE_SHARE_READ | FILE_SHARE_WRITE | FILE_SHARE_DELETE, nullptr, OPEN_EXISTING,
+				FILE_FLAG_BACKUP_SEMANTICS | FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (directory == INVALID_HANDLE_VALUE)
+			{
+				const auto code = GetLastError ();
+				if (code == ERROR_FILE_NOT_FOUND || code == ERROR_PATH_NOT_FOUND) return key;
+				return {};
+			}
+			BY_HANDLE_FILE_INFORMATION info {};
+			const bool ok = GetFileInformationByHandle (directory, &info) != 0;
+			CloseHandle (directory);
+			if (!ok || !(info.dwFileAttributes & FILE_ATTRIBUTE_DIRECTORY)
+				|| (info.dwFileAttributes & FILE_ATTRIBUTE_REPARSE_POINT)) return {};
+			id = { info.dwVolumeSerialNumber, (uint64_t (info.nFileIndexHigh) << 32) | info.nFileIndexLow };
+#else
+			struct stat info {};
+			if (::lstat (absolute.c_str (), &info))
+			{
+				if (errno == ENOENT) return key;
+				return {};
+			}
+			if (!S_ISDIR (info.st_mode)) return {};
+			id = { static_cast<uint64_t> (info.st_dev), static_cast<uint64_t> (info.st_ino) };
+#endif
+			static std::mutex mutex;
+			static std::map<Identity, std::weak_ptr<const Path>> keys;
+			std::lock_guard lock (mutex);
+			std::erase_if (keys, [] (const auto & item) { return item.second.expired (); });
+			auto & entry = keys[id];
+			if (auto active = entry.lock ()) return active;
+			entry = key;
+			return key;
+		}
 
 		std::string PeerFlags (const PeerConnection & peer)
 		{
@@ -137,6 +188,7 @@ namespace torrents
 		: i2p::client::I2PService (localDestination)
 		, m_Name (name)
 		, m_TorrentsDir (torrentsDir)
+		, m_ReservationRoot (ReservationRoot (m_TorrentsDir))
 		, m_TrackerRequestsCheckTimer (GetService ())
 		, m_KeepAliveCheckTimer (GetService ())
 		, m_ReconnectCheckTimer (GetService ())
@@ -947,7 +999,10 @@ namespace torrents
 		auto & claims = m_PathLeases.at (torrent->GetInfoHash ());
 		if (claims.payload || torrent->GetFullPath ().empty ()) return false;
 		auto lease = std::make_shared<PathLease> ();
-		if (!lease->Acquire (torrent->GetFullPath (), PathLease::Kind::Payload)) return false;
+		const auto relative = torrent->GetFullPath ().lexically_relative (m_TorrentsDir);
+		if (!m_ReservationRoot || !IsSafeRelativePath (relative)
+			|| !lease->Acquire (*m_ReservationRoot / relative, PathLease::Kind::Payload))
+			return false;
 		claims.payload = std::move (lease);
 		return true;
 	}
@@ -1214,29 +1269,22 @@ namespace torrents
 				}
 				if (invalid)
 				{
-					std::error_code ec;
 					if (m_StorageWorker)
 						(void)m_StorageWorker->RemoveMetadata (
 							resumeFilePath.lexically_relative (m_TorrentsDir), error);
 					else
-						std::filesystem::remove (resumeFilePath, ec);
+						(void)RemoveFileNoFollow (m_TorrentsDir, relativeResume, error);
 				}
 				else
 					resumeBitfield.emplace (std::move (bitfield));
 			}
 			else
 			{
-				std::error_code ec;
-				if (m_StorageWorker)
-				{
-					std::string error;
-					(void)m_StorageWorker->RemoveMetadata (resumeFilePath.lexically_relative (m_TorrentsDir), error);
-				}
-				else
-					std::filesystem::remove (resumeFilePath, ec);
-				if (ec)
-					LogPrint (
-						eLogWarning, "TorrentsTunnel: Can't remove resume file ", resumeFilePath, " : ", ec.message ());
+				std::string error;
+				const auto relativeResume = resumeFilePath.lexically_relative (m_TorrentsDir);
+				const bool removed = m_StorageWorker ? m_StorageWorker->RemoveMetadata (relativeResume, error)
+													  : RemoveFileNoFollow (m_TorrentsDir, relativeResume, error);
+				if (!removed) LogPrint (eLogWarning, "TorrentsTunnel: Resume removal failed: ", error);
 			}
 		}
 
@@ -1663,8 +1711,7 @@ namespace torrents
 		}
 		if (!IsContainedPath (filePath, false))
 		{
-			std::error_code ec;
-			std::filesystem::remove (filePath, ec);
+			// A replacement is not ours to unlink.
 			LogPrint (eLogError, "TorrentsTunnel: Refusing to use changed file path ", filePath);
 			return false;
 		}
@@ -1750,38 +1797,21 @@ namespace torrents
 						LogPrint (eLogError, "TorrentsTunnel: Refusing to rename through unsafe path ", partFilePath);
 						continue;
 					}
-					if (std::filesystem::exists (partFilePath))
-					{
-						it->Close (); // make sure file is closed before renaming
-						std::error_code ec;
-						std::filesystem::rename (partFilePath, it->GetFullFilePath (), ec);
-						if (!ec)
-							it->Complete ();
-						else
-						{
-							completed = false;
-							LogPrint (eLogError, "TorrentsTunnel: Can't rename ", partFilePath);
-						}
-					}
-					else if (self->IsContainedPath (it->GetFullFilePath (), false)
-						&& std::filesystem::exists (it->GetFullFilePath ()))
-					{
-						// The data was already under its final name (for example
-						// rechecked after a restart). Every piece was hashed from
-						// that file, so there is nothing to rename.
+					it->Close ();
+					if (PromoteFileNoFollow (self->m_TorrentsDir,
+							it->GetFullFilePath ().lexically_relative (self->m_TorrentsDir), it->GetFileLength ()))
 						it->Complete ();
-					}
 					else
 					{
-						// Neither the final name nor its .part payload exists,
-						// so the pieces this file claims cannot be backed by
+						// Missing, shared or competing names cannot prove
+						// that verified pieces are backed by the intended
 						// data on disk. Fail closed: report the storage error
 						// and make the covering pieces downloadable again
 						// instead of publishing the file (and the torrent) as
 						// complete with missing payload.
 						completed = false;
 						LogPrint (eLogError, "TorrentsTunnel: ", partFilePath,
-							" doesn't exist; withholding completion of ", it->GetFullFilePath ());
+							" unavailable; withholding completion of ", it->GetFullFilePath ());
 						torrent->SetError (eTorrentErrorFilesystem);
 						// Piece state belongs to the service thread; the disk
 						// worker only reports the failure.
@@ -3483,8 +3513,9 @@ namespace torrents
 			// A pending magnet owns only hash-bound recovery leaves.
 			// Its display name must never reserve or authorize a path.
 			if (locationFailure) *locationFailure = true;
+			if (!m_ReservationRoot) return { 0, false };
 			auto state = std::make_shared<PathLease> ();
-			const auto base = m_TorrentsDir / ".openi2pd-state" / ToHexString (torrent->GetInfoHash ());
+			const auto base = *m_ReservationRoot / ".openi2pd-state" / ToHexString (torrent->GetInfoHash ());
 			if (!state->Acquire (base, PathLease::Kind::State)) return { 0, false };
 			reserved = m_PathLeases.emplace (torrent->GetInfoHash (), PathClaims { std::move (state), { } }).second;
 			if (!reserved || (torrent->IsValid () && !ReservePayloadLocked (torrent))) return { 0, false };
@@ -3661,120 +3692,65 @@ namespace torrents
 					cleanupFailed = true;
 					return;
 				}
-				if (m_StorageWorker)
-				{
-					std::string error;
-					auto relative = fullPath.lexically_relative (m_TorrentsDir);
-					for (const auto & suffix : { ".torrent", ".resume" })
-					{
-						auto metadata = relative;
-						metadata += suffix;
-						if (!m_StorageWorker->RemoveMetadata (metadata, error))
-						{
-							cleanupFailed = true;
-							LogPrint (eLogError, "TorrentsTunnel: Isolated metadata removal failed: ", error);
-						}
-					}
-					if (deleteFiles)
-					{
-						std::vector<std::filesystem::path> directories;
-						for (const auto & file : torrent->GetFiles ())
-						{
-							if (file->HasFinalNameStorage ())
-							{
-								if (!file->RemovePayload (error))
-								{
-									cleanupFailed = true;
-									LogPrint (eLogError, "TorrentsTunnel: SAF deletion failed: ", error);
-								}
-								continue;
-							}
-							file->Close ();
-							auto name = file->GetFullFilePath ().lexically_relative (m_TorrentsDir);
-							for (const auto & suffix : { "", ".part" })
-							{
-								auto payload = name;
-								payload += suffix;
-								if (!m_StorageWorker->Remove (payload, file->GetFileLength (), error))
-								{
-									cleanupFailed = true;
-									LogPrint (eLogError, "TorrentsTunnel: Isolated payload removal failed: ", error);
-								}
-							}
-							for (auto parent = name.parent_path (); !parent.empty (); parent = parent.parent_path ())
-								directories.push_back (parent);
-						}
-						std::sort (directories.begin (), directories.end (),
-							[] (const auto & a, const auto & b) { return a.native ().size () > b.native ().size (); });
-						directories.erase (std::unique (directories.begin (), directories.end ()), directories.end ());
-						for (const auto & directory : directories)
-							(void)m_StorageWorker->RemoveEmptyDirectory (directory, error); // Only empty directories.
-					}
-					cleanupSucceeded = !cleanupFailed;
-					return; // No direct filesystem fallback after any worker error.
-				}
-				// Settings belong to the torrent registration, not its payload:
-				// remove them even when deleteFiles is false, in both backends.
-				std::string metadataError;
-				auto relative = fullPath.lexically_relative (m_TorrentsDir);
+				std::string error;
+				const auto relative = fullPath.lexically_relative (m_TorrentsDir);
 				for (const auto & suffix : { ".torrent", ".resume" })
 				{
 					auto metadata = relative;
 					metadata += suffix;
-					if (!RemoveFileNoFollow (m_TorrentsDir, metadata, metadataError))
-					{
-						cleanupFailed = true;
-						LogPrint (eLogError, "TorrentsTunnel: Metadata removal failed: ", metadataError);
-					}
+					const bool removed = m_StorageWorker ? m_StorageWorker->RemoveMetadata (metadata, error)
+														 : RemoveFileNoFollow (m_TorrentsDir, metadata, error);
+					if (!removed) cleanupFailed = true;
 				}
-				std::error_code ec;
-				const auto files = torrent->GetFiles ();
-				const bool documents = std::any_of (
-					files.begin (), files.end (), [] (const auto & file) { return file->HasFinalNameStorage (); });
-				if (deleteFiles && documents)
+				if (deleteFiles)
 				{
-					std::string error;
-					for (const auto & file : files)
-						if (!file->RemovePayload (error))
+					// A subtree lease excludes competing registrations.
+					// It grants no authority over unlisted files.
+					std::vector<std::filesystem::path> directories;
+					for (const auto & file : torrent->GetFiles ())
+					{
+						if (file->HasFinalNameStorage ())
+						{
+							if (!file->RemovePayload (error)) cleanupFailed = true;
+							continue;
+						}
+						file->Close ();
+						const auto name = file->GetFullFilePath ().lexically_relative (m_TorrentsDir);
+						if (!IsSafeRelativePath (name) || (torrent->IsSingleFile () ? name != relative
+								: !IsPathLexicallyWithinRoot (relative, name)))
 						{
 							cleanupFailed = true;
-							LogPrint (eLogError, "TorrentsTunnel: SAF deletion failed: ", error);
+							continue;
 						}
-				}
-				if (deleteFiles && !documents)
-				{
-					// remove_all removes a symlink entry itself and never
-					// descends through links, so a directory swapped in after
-					// the containment check cannot redirect the deletion.
-					if (!IsContainedPath (fullPath, true))
-					{
-						cleanupFailed = true;
-						LogPrint (eLogError, "TorrentsTunnel: Refusing changed payload path ", fullPath);
-					}
-					else if (std::filesystem::exists (fullPath))
-					{
-						std::filesystem::remove_all (fullPath, ec);
-						if (ec)
+						for (const auto & suffix : { "", ".part" })
 						{
-							cleanupFailed = true;
-							LogPrint (eLogError, "TorrentsTunnel: Can't delete ", fullPath);
+							auto payload = name;
+							payload += suffix;
+							const auto length = file->GetFileLength ();
+							const bool removed = m_StorageWorker ? m_StorageWorker->Remove (payload, length, error)
+								: RemoveFileNoFollow (m_TorrentsDir, payload, error, length);
+							if (!removed) cleanupFailed = true;
 						}
+						for (auto parent = name.parent_path (); !parent.empty (); parent = parent.parent_path ())
+							directories.push_back (parent);
 					}
-					auto partFilePath = fullPath;
-					partFilePath += ".part";
-					if (IsContainedPath (partFilePath, false) && std::filesystem::exists (partFilePath))
+					std::sort (directories.begin (), directories.end (),
+						[] (const auto & a, const auto & b) { return a.native ().size () > b.native ().size (); });
+					directories.erase (std::unique (directories.begin (), directories.end ()), directories.end ());
+					for (const auto & directory : directories)
 					{
-						std::filesystem::remove (partFilePath, ec);
-						if (ec)
+						if (m_StorageWorker)
+							(void)m_StorageWorker->RemoveEmptyDirectory (directory, error);
+						else
 						{
-							cleanupFailed = true;
-							LogPrint (eLogError, "TorrentsTunnel: Can't delete ", partFilePath);
+							const auto path = m_TorrentsDir / directory;
+							if (!IsContainedPath (path, true)) continue;
+#ifdef _WIN32
+							(void)RemoveDirectoryW (path.c_str ());
+#else
+							(void)::rmdir (path.c_str ());
+#endif
 						}
-					}
-					else if (!IsContainedPath (partFilePath, false))
-					{
-						cleanupFailed = true;
-						LogPrint (eLogError, "TorrentsTunnel: Refusing to delete ", partFilePath);
 					}
 				}
 				cleanupSucceeded = !cleanupFailed;

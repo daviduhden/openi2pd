@@ -148,7 +148,9 @@ namespace
 		// linkat has atomic no-replace semantics on both Linux and OpenBSD.
 		// An interrupted link/unlink transaction may be resumed only for this
 		// same inode.
-		if (::linkat (sourceParent.fd, from.c_str (), targetParent.fd, to.c_str (), 0) && errno != EEXIST) return false;
+		// Never create a third name for a foreign hard link.
+		if (original.st_nlink == 1 && ::linkat (sourceParent.fd, from.c_str (), targetParent.fd, to.c_str (), 0))
+			return false;
 		if (::fstatat (targetParent.fd, to.c_str (), &destination, AT_SYMLINK_NOFOLLOW)
 			|| !SameFile (original, destination) || !ValidPayload (destination, length) || destination.st_nlink != 2
 			|| ::fstatat (sourceParent.fd, from.c_str (), &current, AT_SYMLINK_NOFOLLOW)
@@ -765,7 +767,12 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 					// Data follows the fixed 17-byte request header; never allocate
 					// from unchecked lengths.
 					constexpr size_t header = 1 + 4 + 8 + 4;
-					if (offset && length && *length <= TorrentStorageBlock && *offset <= found->second.length
+					// Revalidate cached descriptors. Scratch is a deliberately
+					// unlinked file and never names a payload.
+					struct stat current {};
+					const bool exclusive = found->first == scratch || (!::fstat (found->second.fd, &current)
+						&& ValidPayload (current, found->second.length) && current.st_nlink == 1);
+					if (exclusive && offset && length && *length <= TorrentStorageBlock && *offset <= found->second.length
 						&& *length <= found->second.length - *offset
 						&& ((reading && reader.Done ())
 							|| (writing && found->second.writable && request.payload.size () == header + *length)))

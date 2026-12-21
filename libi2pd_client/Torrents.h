@@ -443,13 +443,11 @@ namespace torrents
 	// Bounded file helpers. Reads stop at maxBytes instead of trusting an
 	// on-disk size, reject symlink leaves/reparse points and non-regular
 	// files (FIFOs and devices cannot stall the disk service), and report
-	// truncated files as failure. Writes replace/create only a
-	// non-symlink, regular leaf. On Windows the reparse point check is
-	// performed before the CRT open (residual TOCTOU); POSIX uses
-	// O_NOFOLLOW on every component below the trusted root, so no such
-	// window exists there. Hard links are not distinguishable portably;
-	// the torrent root must already be trusted and not writable by other
-	// users.
+	// truncated files as failure. Require a single name before
+	// truncating a regular leaf. POSIX uses O_NOFOLLOW below the
+	// trusted root. Windows opens the leaf as a reparse point for
+	// inspection but still depends on stable parent paths. Keep the
+	// root inaccessible to external writers on both platforms.
 	bool ReadFileBoundedNoFollow (
 		const std::filesystem::path & path, size_t maxBytes, std::vector<uint8_t> & content, std::string & error);
 	bool WriteFileNoFollow (const std::filesystem::path & path, const void * data, size_t len);
@@ -460,11 +458,16 @@ namespace torrents
 	// truncate/retry.
 	bool WriteFileAtomicNoFollow (const std::filesystem::path & root, const std::filesystem::path & relativePath,
 		const void * data, size_t len, std::string & error);
-	// Missing files are success; POSIX anchors parents without following
-	// links. Windows retains the existing path-check/delete reparse-point
-	// race.
-	bool RemoveFileNoFollow (
-		const std::filesystem::path & root, const std::filesystem::path & relativePath, std::string & error);
+	/// Missing files are success. Payload deletion requires the
+	/// expected length and a single regular name. Metadata cleanup
+	/// can unlink a POSIX symlink itself. Windows checks the leaf
+	/// through its handle but still trusts stable parent directories.
+	bool RemoveFileNoFollow (const std::filesystem::path & root, const std::filesystem::path & relativePath,
+		std::string & error, std::optional<uint64_t> expectedLength = {});
+	/// Promote only the matching .part sibling without replacing
+	/// another destination. Accept a lone completed file on retry.
+	bool PromoteFileNoFollow (const std::filesystem::path & root,
+		const std::filesystem::path & relative, uint64_t length);
 	// Creates path exclusively (O_EXCL) and reserves exactly `size` bytes.
 	bool CreateFileWithSizeNoFollow (const std::filesystem::path & path, size_t size);
 	// Anchored variants: `relativePath` is traversed from `root` one

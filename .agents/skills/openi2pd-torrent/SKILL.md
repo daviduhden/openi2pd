@@ -219,11 +219,22 @@ Do not let them edit, build or run tests.
   serialized cleanup and quarantine failed removals. A rejected magnet
   must never acquire deletion authority. Check both file orders for a
   final name colliding with another file's unfinished sibling.
-- Android grants can share a tree. The broker binds regular document
-  device/inode pairs to a live root under its I/O lock through handle
-  eviction. Check admission before extension, export truncation and
-  relative deletion. These process-local reservations do not arbitrate
-  independent daemons, external writers or unstable provider identity.
+- Compare aliases of an existing storage root by filesystem identity
+  at tunnel construction. The shared canonical key is for admission
+  only. Keep the configured root for every I/O call. Before truncating,
+  promoting or writing through a cached descriptor, check that the
+  payload still has a single name. Only an interrupted promotion to
+  the exact same sibling can resume with two names. Test worker and
+  direct storage independently. Deletion iterates declared leaves and
+  removes only empty parent directories. Never remove an entire tree.
+- Android grants can share a tree. Under the broker I/O lock retain
+  three indexes through descriptor eviction. Reopening must match the
+  same root and relative name, provider authority and document ID, and
+  device and inode. Check both document and inode aliases before export
+  truncation, extension and deletion. Never delete an unexpected
+  provider result to undo a failed create. These reservations do not
+  arbitrate independent daemons, external writers, unmounted roots or
+  providers that change identity across broker generations.
 
 - Sharing requires public metainfo. Keep the snapshot and optional
   JSON RPC on the minimal `BuildTorrentMagnet` path.

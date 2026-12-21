@@ -266,28 +266,55 @@ public class TorrentSafStorageService extends Service {
     // Calls are serialized by ioLock, including export admission.
     static final class DocumentClaims {
         private record Identity(long device, long inode) {}
-        private static final int LIMIT = 65536;
-        private final Map<Identity, Long> owners = new HashMap<>();
+        private record Document(String authority, String id) {}
+        private record Target(long root, String relative) {}
+        private record Claim(Identity identity, Document document, Target target, int cost) {}
+        private static final int LIMIT = 65536, TEXT_LIMIT = 4 * 1024 * 1024;
+        private final Map<Identity, Claim> inodes = new HashMap<>();
+        private final Map<Document, Claim> documents = new HashMap<>();
+        private final Map<Target, Claim> names = new HashMap<>();
+        private int text;
 
-        boolean admit(long root, StructStat stat) {
-            if (root < 0 || !OsConstants.S_ISREG(stat.st_mode))
+        // A provider can expose one inode through different document
+        // IDs or rebind one document ID to a different inode. An exact
+        // reopen must match all three indexes, even within one tree.
+        boolean admit(long root, String relative, String authority, String id, StructStat stat) {
+            if (root < 0 || !OsConstants.S_ISREG(stat.st_mode)
+                    || authority == null || authority.isEmpty() || authority.length() > MAX_TEXT
+                    || id == null || id.isEmpty() || id.length() > MAX_TEXT
+                    || (root != 0 && !validPath(relative)))
                 return false;
             var identity = new Identity(stat.st_dev, stat.st_ino);
-            Long existing = owners.get(identity);
-            if (existing != null)
-                return existing == root;
-            // Single-document exports have no payload root. Their
-            // live descriptors are checked separately below.
+            var document = new Document(authority, id);
             if (root == 0)
-                return true;
-            if (owners.size() >= LIMIT)
+                return !inodes.containsKey(identity) && !documents.containsKey(document);
+            var target = new Target(root, relative);
+            Claim existing = names.get(target);
+            if (existing != null)
+                return existing == inodes.get(identity) && existing == documents.get(document);
+            int cost = authority.length() + id.length() + relative.length();
+            if (names.size() >= LIMIT || cost > TEXT_LIMIT - text
+                    || inodes.containsKey(identity) || documents.containsKey(document))
                 return false;
-            owners.put(identity, root);
+            var claim = new Claim(identity, document, target, cost);
+            names.put(target, claim);
+            inodes.put(identity, claim);
+            documents.put(document, claim);
+            text += cost;
             return true;
         }
 
         void release(long root) {
-            owners.values().removeIf(owner -> owner == root);
+            var entries = names.values().iterator();
+            while (entries.hasNext()) {
+                var claim = entries.next();
+                if (claim.target().root() != root)
+                    continue;
+                entries.remove();
+                inodes.remove(claim.identity());
+                documents.remove(claim.document());
+                text -= claim.cost();
+            }
         }
     }
 
@@ -485,12 +512,17 @@ public class TorrentSafStorageService extends Service {
         }
     }
 
-    private boolean admitDocument(long root, StructStat stat) throws android.system.ErrnoException {
+    private boolean admitDocument(long root, String relative, Uri uri, String id, StructStat stat)
+            throws android.system.ErrnoException {
+        if (stat.st_nlink != 1 || uri.getAuthority() == null)
+            return false;
         for (File open : files.values()) {
-            if (open.root == 0 && sameDocumentIdentity(stat, Os.fstat(open.fd.getFileDescriptor())))
+            if (open.root == 0 && ((uri.getAuthority().equals(open.uri.getAuthority())
+                                          && open.documentId.equals(id))
+                        || sameDocumentIdentity(stat, Os.fstat(open.fd.getFileDescriptor()))))
                 return false;
         }
-        return claims.admit(root, stat);
+        return claims.admit(root, relative, uri.getAuthority(), id, stat);
     }
 
     // Only the broker retains provider IDs and content digests.
@@ -749,7 +781,8 @@ public class TorrentSafStorageService extends Service {
                     ParcelFileDescriptor fd = null;
                     try {
                         fd = getContentResolver().openFileDescriptor(uri, "rw", current.signal);
-                        if (fd == null || !admitDocument(0, Os.fstat(fd.getFileDescriptor())))
+                        if (fd == null || !admitDocument(0, "", uri, grant.documentId(),
+                                                  Os.fstat(fd.getFileDescriptor())))
                             return 0;
                         current.signal.throwIfCanceled();
                         Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
@@ -892,7 +925,10 @@ public class TorrentSafStorageService extends Service {
                         // access. No unbounded staging fallback.
                         Os.lseek(fd.getFileDescriptor(), 0, OsConstants.SEEK_SET);
                         StructStat stat = Os.fstat(fd.getFileDescriptor());
-                        if (!admitDocument(rootId, stat))
+                        String documentId = currentDocumentId(doc, current.signal);
+                        if (!TorrentSafPolicy.documentIdentityMatches(
+                                    DocumentsContract.getDocumentId(doc), documentId)
+                                || !admitDocument(rootId, relative, doc, documentId, stat))
                             throw new IOException("Document unavailable for this root");
                         long actual = stat.st_size;
                         if (!create && actual != length)
@@ -910,7 +946,7 @@ public class TorrentSafStorageService extends Service {
                         long key = id();
                         files.put(key,
                                 new File(rootId, doc, fd, length, create,
-                                        currentDocumentId(doc, current.signal), owner));
+                                        documentId, owner));
                         fd = null;
                         return key;
                     } catch (Exception failure) {
@@ -1091,7 +1127,10 @@ public class TorrentSafStorageService extends Service {
                         if (opened == null)
                             return false;
                         StructStat first = Os.fstat(opened.getFileDescriptor());
-                        if (!admitDocument(rootId, first))
+                        String documentId = currentDocumentId(doc, current.signal);
+                        if (!TorrentSafPolicy.documentIdentityMatches(
+                                    DocumentsContract.getDocumentId(doc), documentId)
+                                || !admitDocument(rootId, relative, doc, documentId, first))
                             return false;
                         try (ParcelFileDescriptor fresh = getContentResolver().openFileDescriptor(
                                      doc, "r", current.signal)) {
@@ -1265,13 +1304,10 @@ public class TorrentSafStorageService extends Service {
                                 && directory
                                         == DocumentsContract.Document.MIME_TYPE_DIR.equals(
                                                 cursor.getString(1));
-                        if (!matches) {
-                            try {
-                                DocumentsContract.deleteDocument(getContentResolver(), child);
-                            } catch (Exception ignored) {
-                            }
+                        // A mismatched result may refer to another
+                        // owner's document. Never delete that result.
+                        if (!matches)
                             throw new IOException("Created document mismatch");
-                        }
                     }
                 }
             }
@@ -1316,6 +1352,7 @@ public class TorrentSafStorageService extends Service {
                 return documentGrant(file.uri, true)
                         && ((file.documentId == null || file.documentId.isEmpty())
                                 || documentIdentity(file, signal))
+                        && Os.fstat(file.fd.getFileDescriptor()).st_nlink == 1
                         && TorrentSafPolicy.exportSizeAllowed(
                                 file.length, Os.fstat(file.fd.getFileDescriptor()).st_size);
             } catch (Exception failure) {
@@ -1332,8 +1369,8 @@ public class TorrentSafStorageService extends Service {
         if (!granted)
             return false;
         try {
-            return documentIdentity(file, signal)
-                    && Os.fstat(file.fd.getFileDescriptor()).st_size == file.length;
+            StructStat stat = Os.fstat(file.fd.getFileDescriptor());
+            return documentIdentity(file, signal) && stat.st_nlink == 1 && stat.st_size == file.length;
         } catch (Exception failure) {
             return false;
         }

@@ -226,14 +226,22 @@ public final class TorrentSafProviderCancellationTest {
                             before, after, TorrentSafFixtureProvider.PART_ONE_SIZE));
             assertFalse(TorrentSafStorageService.sameDocumentIdentity(before, after));
             var claims = new TorrentSafStorageService.DocumentClaims();
-            assertTrue(claims.admit(1, before));
-            assertTrue(claims.admit(1, before));
-            assertFalse(claims.admit(2, before));
-            assertFalse(claims.admit(0, before));
-            assertTrue(claims.admit(2, after));
+            assertTrue(claims.admit(1, "a", "provider", "one", before));
+            assertTrue(claims.admit(1, "a", "provider", "one", before));
+            assertFalse(claims.admit(2, "a", "provider", "one", before));
+            assertFalse(claims.admit(0, "", "provider", "one", before));
+            // One root cannot alias two payloads, and an export
+            // cannot target a rebound ID or an alternate inode name.
+            assertFalse(claims.admit(1, "b", "provider", "one", before));
+            assertFalse(claims.admit(1, "b", "provider", "two", before));
+            assertFalse(claims.admit(1, "a", "provider", "two", after));
+            assertFalse(claims.admit(1, "a", "provider", "one", after));
+            assertFalse(claims.admit(0, "", "provider", "one", after));
+            assertFalse(claims.admit(0, "", "provider", "two", before));
+            assertTrue(claims.admit(2, "b", "provider", "two", after));
             claims.release(1);
-            assertTrue(claims.admit(2, before));
-            assertFalse(claims.admit(1, after));
+            assertTrue(claims.admit(2, "a", "provider", "one", before));
+            assertFalse(claims.admit(1, "b", "provider", "two", after));
             byte[] original = new byte[64], replaced = new byte[64];
             Os.pread(first.getFileDescriptor(), original, 0, original.length, 0);
             Os.pread(second.getFileDescriptor(), replaced, 0, replaced.length, 0);
