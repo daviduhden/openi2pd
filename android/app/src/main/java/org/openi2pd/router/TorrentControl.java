@@ -312,6 +312,43 @@ final class TorrentControl {
         }
     }
 
+    /** No metric group on older snapshots, otherwise require it whole. */
+    record PeerBudget(int ceiling, int minimum, int maximum, String sent, String rejected) {
+        static PeerBudget read(Map<String, String> fields, boolean session) {
+            String prefix = session ? "session." : "detail.";
+            String sent = fields.get(prefix + "metadataUploaded");
+            String rejected = fields.get(prefix + "metadataRejected");
+            String cap = fields.get(session ? "session.peerCeiling" : "detail.effectivePeers");
+            String min = session ? fields.get("session.minEffective") : cap;
+            String max = session ? fields.get("session.maxEffective") : cap;
+            if (sent == null && rejected == null && cap == null && min == null && max == null)
+                return null;
+            if (sent == null || !sent.matches("[0-9]{1,20}") || rejected == null
+                    || !rejected.matches("[0-9]{1,20}"))
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            Long.parseUnsignedLong(sent);
+            Long.parseUnsignedLong(rejected);
+            int ceiling = SessionLimits.number(cap, 1, 40);
+            int low = SessionLimits.number(min, 0, ceiling);
+            int high = SessionLimits.number(max, low, low == 0 ? 0 : ceiling);
+            return new PeerBudget(ceiling, low, high, sent, rejected);
+        }
+
+        String update(int tunnel, long revision, boolean persist, String down, String up, String slots, String peers) {
+            if (revision <= 0 || tunnel < 0)
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            int requested;
+            try {
+                requested = SessionLimits.number(peers, 1, 40);
+            } catch (UserMessageException invalid) {
+                throw new UserMessageException(R.string.torrent_limits_peers);
+            }
+            return (persist ? "TORRENT-LIMITS-SAVE " : "TORRENT-LIMITS-SET ") + tunnel + " " + revision + " "
+                    + SessionLimits.number(down, 0, 1048576) + " " + SessionLimits.number(up, 0, 1048576)
+                    + " " + SessionLimits.number(slots, 1, 200) + " " + requested;
+        }
+    }
+
     /** A validated session snapshot, including the current grant count. */
     record SessionLimits(int down, int up, int slots, int active) {
         static String startup(int tunnel, long revision, String value) {

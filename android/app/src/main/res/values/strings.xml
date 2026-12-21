@@ -580,6 +580,10 @@ Defines native Android application resources.
     <string name="torrent_limits">Session limits</string>
     <string name="torrent_limits_down">Download (KiB/s)</string>
     <string name="torrent_limits_up">Upload (KiB/s)</string>
+    <string name="torrent_limits_peers">Peer ceiling per torrent (1–40)</string>
+    <string name="torrent_metadata_totals">BEP 9 · Bytes sent %1$s · Rejections %2$s</string>
+    <string name="torrent_effective_limit">Effective peer limit %1$d</string>
+    <string name="torrent_effective_range">Effective peer limits %1$d–%2$d</string>
     <string name="torrent_limits_slots">Upload slots (1–200)</string>
     <string name="torrent_limits_saved">Saved limits</string>
     <string name="torrent_limits_runtime">Runtime limits</string>

@@ -326,6 +326,32 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void sessionPeerBudgetRequiresRevisionAndCompleteCounters() {
+        var fields = new java.util.HashMap<>(java.util.Map.of("session.peerCeiling", "40",
+                "session.minEffective", "4", "session.maxEffective", "16",
+                "session.metadataUploaded", "18446744073709551615", "session.metadataRejected", "2"));
+        var budget = TorrentControl.PeerBudget.read(fields, true);
+        assertEquals(4, budget.minimum());
+        assertEquals(16, budget.maximum());
+        assertEquals("18446744073709551615", budget.sent());
+        assertEquals("TORRENT-LIMITS-SET 1 4 0 1 2 40", budget.update(1, 4, false, "0", "1", "2", "40"));
+        assertEquals("TORRENT-LIMITS-SAVE 1 4 0 1 2 1", budget.update(1, 4, true, "0", "1", "2", "1"));
+        for (String invalid : new String[] {"0", "41", "2 4", "-1"})
+            assertThrows(IllegalArgumentException.class, () -> budget.update(1, 4, true, "0", "1", "2", invalid));
+        assertThrows(IllegalArgumentException.class, () -> budget.update(1, 0, false, "0", "1", "2", "1"));
+        fields.put("session.minEffective", "0");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.PeerBudget.read(fields, true));
+        fields.put("session.maxEffective", "0");
+        assertEquals(0, TorrentControl.PeerBudget.read(fields, true).maximum());
+        fields.remove("session.metadataRejected");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.PeerBudget.read(fields, true));
+        var detail = TorrentControl.PeerBudget.read(java.util.Map.of("detail.effectivePeers", "6",
+                "detail.metadataUploaded", "65536", "detail.metadataRejected", "3"), false);
+        assertEquals(6, detail.maximum());
+        assertEquals("3", detail.rejected());
+    }
+
+    @Test
     public void sessionLimitsRequireBoundedDecimalFields() {
         var snapshot = TorrentControl.SessionLimits.read(java.util.Map.of(
                 "session.downloadKiB", "0", "session.uploadKiB", "1048576",

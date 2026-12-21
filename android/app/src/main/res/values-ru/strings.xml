@@ -570,6 +570,10 @@ Defines native Android application resources.
     <string name="torrent_limits">Лимиты сеанса</string>
     <string name="torrent_limits_down">Приём (КиБ/с)</string>
     <string name="torrent_limits_up">Отдача (КиБ/с)</string>
+    <string name="torrent_limits_peers">Предел пиров на торрент (1–40)</string>
+    <string name="torrent_metadata_totals">BEP 9 · Отправлено байтов %1$s · Отказов %2$s</string>
+    <string name="torrent_effective_limit">Действующий лимит пиров %1$d</string>
+    <string name="torrent_effective_range">Действующие лимиты пиров %1$d–%2$d</string>
     <string name="torrent_limits_slots">Слоты отдачи (1–200)</string>
     <string name="torrent_limits_saved">Сохранённые лимиты</string>
     <string name="torrent_limits_runtime">Текущие лимиты</string>

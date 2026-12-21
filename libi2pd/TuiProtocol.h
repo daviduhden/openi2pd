@@ -315,6 +315,8 @@ namespace tui
 		bool listDescending = false;
 		std::vector<int> selected { };
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
+		uint32_t peerCeiling = 0;
+		bool persistLimits = false;
 		int torrentId = 0; // TORRENT-*: engine-assigned torrent id
 		// TORRENT-REMOVE/TORRENT-REMOVE-ALL: explicit exact "files" token
 		bool deleteFiles = false;
@@ -1849,10 +1851,11 @@ namespace tui
 			request.pageRevision = *revision;
 			request.argument = action;
 		}
-		else if (command == "TORRENT-LIMITS" || command == "TORRENT-LIMITS-SAVE")
+		else if (command == "TORRENT-LIMITS" || command == "TORRENT-LIMITS-SAVE" || command == "TORRENT-LIMITS-SET")
 		{
 			const auto index = detail::ParseIndex (detail::NextToken (rest));
-			if (command == "TORRENT-LIMITS-SAVE")
+			request.persistLimits = command == "TORRENT-LIMITS-SAVE";
+			if (command != "TORRENT-LIMITS")
 			{
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 				if (!revision || !*revision)
@@ -1870,6 +1873,14 @@ namespace tui
 			request.downloadKiB = static_cast<uint32_t> (*download);
 			request.uploadKiB = static_cast<uint32_t> (*upload);
 			request.uploadSlots = static_cast<uint32_t> (*slots);
+			// A ceiling update always requires a matching revision.
+			if (request.pageRevision && !rest.empty ())
+			{
+				const auto ceiling = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!ceiling || !*ceiling || *ceiling > 40)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid peer limit" });
+				request.peerCeiling = static_cast<uint32_t> (*ceiling);
+			}
 		}
 		else if (command == "TORRENTS")
 		{

@@ -94,7 +94,8 @@ TORRENT-FETCH <tunnel-index> <job> <http://host.i2p/path>
 TORRENT-FETCH-CONFIRM <tunnel-index> <job>
 TORRENT-FETCH-CANCEL <tunnel-index> <job>
 TORRENT-LIMITS <tunnel-index> <downloadKiB> <uploadKiB> <uploadSlots>
-TORRENT-LIMITS-SAVE <tunnel-index> <limits-revision> <downloadKiB> <uploadKiB> <uploadSlots>
+TORRENT-LIMITS-SET <tunnel-index> <limits-revision> <downloadKiB> <uploadKiB> <uploadSlots> [peerCeiling]
+TORRENT-LIMITS-SAVE <tunnel-index> <limits-revision> <downloadKiB> <uploadKiB> <uploadSlots> [peerCeiling]
 TORRENT-STARTUP <tunnel-index> <startup-revision> <pause|minutes|history-on|history-off>
 TORRENT-DHT <tunnel-index>
 ```
@@ -109,6 +110,21 @@ the adjustment across restarts. A finite configured rate caps even
 an unlimited request. An explicit `uploadslots` caps the grant count.
 The default of 20 slots alone imposes no extra cap. The TUI uses **L**
 on the torrent tab. Android uses **Session limits**.
+
+`TORRENT-LIMITS-SET` performs a temporary adjustment using the same
+revision check as the saved form. Both accept a final per-torrent
+peer ceiling from 1 through 40. Omission retains the current ceiling.
+`session.peerCeiling` is the policy value. The range
+`session.minEffective` through `session.maxEffective` spans all
+retained torrents, including paused ones. Both are zero when empty.
+`detail.effectivePeers` is the individual admission limit. Existing
+connections may exceed a reduced limit while they drain.
+
+`session.metadataUploaded` and `session.metadataRejected` sum BEP 9
+bytes sent and rejection replies over the same retained torrents.
+Removing a torrent removes its contribution. The corresponding
+`detail.metadataUploaded` and `detail.metadataRejected` describe one
+torrent. These counters exclude regular payload traffic.
 
 Read `session.limitsPending` and `session.limitsError` after submission.
 The old values remain in effect until the write succeeds. A completed

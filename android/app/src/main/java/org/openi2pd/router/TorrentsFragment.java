@@ -1817,6 +1817,9 @@ public final class TorrentsFragment extends Fragment {
                     .append('\n')
                     .append(UiText.diagnostic(
                             requireContext(), fields.getOrDefault("detail.error", "")));
+            var budget = TorrentControl.PeerBudget.read(fields, false);
+            if (budget != null)
+                text.append('\n').append(peerSummary(budget));
             text.append('\n').append(getString(R.string.torrent_files)).append('\n');
             for (int i = 0; i < 1000 && fields.containsKey("file." + i + ".name"); ++i) {
                 String prefix = "file." + i + ".";
@@ -2053,6 +2056,15 @@ public final class TorrentsFragment extends Fragment {
         return input;
     }
 
+    private String peerSummary(TorrentControl.PeerBudget budget) {
+        String totals = getString(R.string.torrent_metadata_totals, budget.sent(), budget.rejected());
+        if (budget.minimum() == 0)
+            return totals;
+        return totals + "\n" + (budget.minimum() == budget.maximum()
+                ? getString(R.string.torrent_effective_limit, budget.maximum())
+                : getString(R.string.torrent_effective_range, budget.minimum(), budget.maximum()));
+    }
+
     private void showLimits(OwnedDialogBuilder owner, TorrentControl.SessionLimits limits, Map<String, String> fields) {
         var scroll = new android.widget.ScrollView(requireContext());
         var form = new LinearLayout(requireContext());
@@ -2066,9 +2078,16 @@ public final class TorrentsFragment extends Fragment {
             notice.setText(getString(R.string.torrent_protocol_refusals, refusals.total(), refusals.seconds()));
             form.addView(notice);
         }
+        var budget = TorrentControl.PeerBudget.read(fields, true);
+        if (budget != null) {
+            TextView notice = new TextView(requireContext());
+            notice.setText(peerSummary(budget));
+            form.addView(notice);
+        }
         var down = limitField(form, R.string.torrent_limits_down, limits.down());
         var up = limitField(form, R.string.torrent_limits_up, limits.up());
         var slots = limitField(form, R.string.torrent_limits_slots, limits.slots());
+        var peers = budget == null ? null : limitField(form, R.string.torrent_limits_peers, budget.ceiling());
         var save = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
         save.setText(R.string.torrent_save_limits);
         form.addView(save);
@@ -2093,7 +2112,11 @@ public final class TorrentsFragment extends Fragment {
                             if (!owner.ready())
                                 return;
                             try {
-                                String command = save.isChecked()
+                                String command = peers != null
+                                        ? budget.update(tunnel, revision, save.isChecked(),
+                                                String.valueOf(down.getText()), String.valueOf(up.getText()),
+                                                String.valueOf(slots.getText()), String.valueOf(peers.getText()))
+                                        : save.isChecked()
                                         ? TorrentControl.SessionLimits.save(tunnel, revision,
                                                 String.valueOf(down.getText()), String.valueOf(up.getText()),
                                                 String.valueOf(slots.getText()))
@@ -2103,7 +2126,11 @@ public final class TorrentsFragment extends Fragment {
                                 dialog.dismiss();
                                 request(command, result -> refresh());
                             } catch (IllegalArgumentException error) {
-                                slots.setError(errorText(error));
+                                if (peers != null && error instanceof TorrentControl.UserMessageException message
+                                        && message.messageRes() == R.string.torrent_limits_peers)
+                                    peers.setError(errorText(error));
+                                else
+                                    slots.setError(errorText(error));
                             }
                         }));
         showDialog(owner, dialog);

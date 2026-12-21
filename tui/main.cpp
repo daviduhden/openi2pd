@@ -351,6 +351,8 @@ struct TorrentRow
 	uint64_t trackerRevision = 0;
 	bool trackerPending = false, trackerError = false, trackerEdited = false;
 	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0, addedHour = 0, completedHour = 0;
+	uint64_t metadataUploaded = 0, metadataRejected = 0;
+	int effectivePeers = 0;
 	bool inOrder = false, historyEnabled = false, settingsPending = false, settingsError = false;
 	bool webActive = false, webEnabled = false;
 	std::string webHost;
@@ -420,6 +422,8 @@ struct TorrentSessionInfo
 	uint64_t startupRevision = 0, limitsRevision = 0;
 	bool historyDefault = false;
 	uint64_t protocolRejected = 0, protocolWindowSeconds = 0;
+	uint64_t metadataUploaded = 0, metadataRejected = 0;
+	int peerCeiling = 0, minEffective = 0, maxEffective = 0;
 	std::string startup, persistence;
 	uint64_t fetchJob = 0, fetchBytes = 0, fetchPayload = 0;
 	std::string fetchHost, fetchPhase, fetchHash;
@@ -1226,6 +1230,12 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.checkErrors = ToU64 (value);
 	else if (field == "checkActive")
 		row.checkActive = value == "1";
+	else if (field == "metadataUploaded")
+		row.metadataUploaded = ToU64 (value);
+	else if (field == "metadataRejected")
+		row.metadataRejected = ToU64 (value);
+	else if (field == "effectivePeers")
+		row.effectivePeers = ToInt (value);
 	else if (field == "policyRevision")
 		row.policyRevision = ToU64 (value);
 	else if (field == "uploadedHistory")
@@ -2921,6 +2931,11 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.downloadKiB = ToInt (MapValue (fields, "session.downloadKiB"));
 	m_TorrentSession.uploadKiB = ToInt (MapValue (fields, "session.uploadKiB"));
 	m_TorrentSession.uploadSlots = ToInt (MapValue (fields, "session.uploadSlots"));
+	m_TorrentSession.peerCeiling = ToInt (MapValue (fields, "session.peerCeiling"));
+	m_TorrentSession.minEffective = ToInt (MapValue (fields, "session.minEffective"));
+	m_TorrentSession.maxEffective = ToInt (MapValue (fields, "session.maxEffective"));
+	m_TorrentSession.metadataUploaded = ToU64 (MapValue (fields, "session.metadataUploaded"));
+	m_TorrentSession.metadataRejected = ToU64 (MapValue (fields, "session.metadataRejected"));
 	m_TorrentSession.protocolRejected = ToU64 (MapValue (fields, "session.protocolRejected"));
 	m_TorrentSession.protocolWindowSeconds = ToU64 (MapValue (fields, "session.protocolWindowSeconds"));
 	m_TorrentSession.activeUploadSlots = ToInt (MapValue (fields, "session.activeUploadSlots"));
@@ -5230,10 +5245,12 @@ void App::CommitPrompt ()
 			? "TORRENT-STARTUP " + id + std::to_string (m_PromptStartup) + " " + value.substr (6)
 			: value.starts_with ("save ")
 				? "TORRENT-LIMITS-SAVE " + id + std::to_string (m_PromptLimits) + " " + value.substr (5)
-				: "TORRENT-LIMITS " + id + value;
+				: m_TorrentSession.peerCeiling
+					? "TORRENT-LIMITS-SET " + id + std::to_string (m_PromptLimits) + " " + value
+					: "TORRENT-LIMITS " + id + value;
 		if (!i2p::tui::ParseRequest ("I2PDTUI/1 " + command))
 		{
-			SetStatus ("Enter two rates (0-1048576 KiB/s) and upload slots (1-200)", true);
+			SetStatus ("Enter two rates (0-1048576 KiB/s), slots (1-200) and optional peer ceiling (1-40)", true);
 			return;
 		}
 		SendTorrentCommand (command);
@@ -7473,6 +7490,12 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 	snprintf (percent, sizeof (percent), "%.1f%%", info.percent);
 	add ("Size", HumanBytes (info.total));
 	add ("Selection progress", percent);
+	if (info.effectivePeers)
+	{
+		add ("Effective peer limit", std::to_string (info.effectivePeers));
+		add ("BEP 9 bytes sent / rejections",
+			std::to_string (info.metadataUploaded) + " / " + std::to_string (info.metadataRejected));
+	}
 	if (info.policyRevision)
 	{
 		add ("I Sequential", i2p::i18n::tr (info.inOrder ? "yes" : "no"));
@@ -7538,6 +7561,15 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 				add ("Fault window (s)", std::to_string (m_TorrentSession.protocolWindowSeconds));
 			}
 			add ("B Idle policy", m_TorrentSession.demand);
+			if (m_TorrentSession.peerCeiling)
+			{
+				add ("Peer ceiling per torrent", std::to_string (m_TorrentSession.peerCeiling));
+				if (m_TorrentSession.minEffective)
+					add ("Effective peer limits", std::to_string (m_TorrentSession.minEffective)
+						+ " - " + std::to_string (m_TorrentSession.maxEffective));
+				add ("BEP 9 bytes sent / rejections", std::to_string (m_TorrentSession.metadataUploaded)
+					+ " / " + std::to_string (m_TorrentSession.metadataRejected));
+			}
 			add (i2p::i18n::tr ("Startup (min)"), m_TorrentSession.startup);
 			add ("L History for new metadata", m_TorrentSession.historyDefault ? "history-on" : "history-off");
 			add ("L Saved policy", m_TorrentSession.persistence);
@@ -8128,9 +8160,10 @@ void App::HandleKey (int key)
 			m_PendingTorrentTunnel = m_TorrentTunnel;
 			m_PromptStartup = m_TorrentSession.startupRevision;
 			m_PromptLimits = m_TorrentSession.limitsRevision;
-			BeginPrompt (PromptKind::TorrentLimits, "[save] down up slots | start 0-1440/pause/history-on/history-off: ",
+			BeginPrompt (PromptKind::TorrentLimits, "[save] down up slots [peers] | start 0-1440/pause/history-on/history-off: ",
 				std::to_string (m_TorrentSession.downloadKiB) + " " + std::to_string (m_TorrentSession.uploadKiB)
-					+ " " + std::to_string (m_TorrentSession.uploadSlots));
+					+ " " + std::to_string (m_TorrentSession.uploadSlots)
+					+ (m_TorrentSession.peerCeiling ? " " + std::to_string (m_TorrentSession.peerCeiling) : ""));
 			return;
 		}
 		if (key == 'K')

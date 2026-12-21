@@ -341,6 +341,10 @@ namespace torrents
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
 		uint64_t protocolRejected = 0, protocolWindowSeconds = 0;
+		// Totals cover all retained torrents, independent of paging.
+		// Both effective bounds are zero for an empty session.
+		uint64_t metadataUploaded = 0, metadataRejected = 0;
+		int minEffective = 0, maxEffective = 0;
 		uint64_t limitsRevision = 0;
 		/// Pending writes leave the active policy and origin intact.
 		bool limitsPending = false, limitsError = false, limitsPersisted = false, limitsClamped = false;

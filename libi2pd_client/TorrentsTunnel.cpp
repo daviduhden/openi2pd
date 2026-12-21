@@ -2310,6 +2310,12 @@ namespace torrents
 					if (!torrent) return std::nullopt;
 					snapshot.session.downloaded += torrent->GetDownloaded ();
 					snapshot.session.uploaded += torrent->GetUploaded ();
+					snapshot.session.metadataUploaded += torrent->m_MetadataUploaded;
+					snapshot.session.metadataRejected += torrent->m_MetadataRejected;
+					const auto bound = ClampToInt (torrent->PeerLimit ());
+					if (!snapshot.session.minEffective || bound < snapshot.session.minEffective)
+						snapshot.session.minEffective = bound;
+					snapshot.session.maxEffective = std::max (snapshot.session.maxEffective, bound);
 					if (torrent->IsStopped ()) ++snapshot.session.paused;
 					else ++snapshot.session.active;
 					if (page.section == PageSection::List && snapshot.page.Includes (index))

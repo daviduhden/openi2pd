@@ -1073,8 +1073,11 @@ intent immediately. Individual start and stop actions override holds.
 Android offers the same choices in the limits dialog.
 
 The local verbs are `TORRENT-STARTUP tunnel revision pause|minutes`
-and `TORRENT-LIMITS-SAVE tunnel revision down up slots`. Each uses
-its own revision from TORRENT-SESSION. Check the subsequent snapshot
+and `TORRENT-LIMITS-SAVE tunnel revision down up slots [peers]`.
+Use `TORRENT-LIMITS-SET` with the same operands for temporary
+adjustments. The optional peer ceiling is 1 to 40 per torrent.
+Use the corresponding startup or limits revision from TORRENT-SESSION.
+Check the subsequent snapshot
 after the queued reply. Both views mark pending writes with […],
 errors with [!], configured values with [cfg] and constrained limits
 with [cap]. The daemon retains the previous limits after write failure.

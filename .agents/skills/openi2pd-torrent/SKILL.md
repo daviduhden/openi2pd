@@ -627,7 +627,13 @@ A typed null completion and an allocation exception are separate paths.
   numwant plus candidate drain against the same available slots.
   Preserve existing peers on reduction. A zero ceiling in a legacy
   SetLimits command preserves policy, while edits need limitsRevision.
-  Session snapshots expose the ceiling and each torrent its limit.
+  Keep the revision check independent of persistence. Both
+  TORRENT-LIMITS-SET and TORRENT-LIMITS-SAVE use limitsRevision,
+  but only SAVE may enqueue disk work. Exercise both via the shared
+  TorrentLimits parser used by JNI and the terminal. The session
+  page contains no torrent rows. Sum BEP 9 counts and effective
+  min/max over the registry before selecting rows, including paused
+  torrents. Zero/zero means empty and must hide the range.
 - For BEP 9, trace ReplyMetadata separately from payload uploads.
   Count connection attempts before bandwidth admission, cap rejection
   frames, and debit only the actual dictionary slice from the shared

@@ -1068,6 +1068,9 @@ namespace tui
 			AppendField (payload, "detail.checkInvalid", check.invalid);
 			AppendField (payload, "detail.checkErrors", check.errors);
 			AppendField (payload, "detail.policyRevision", torrent.policyRevision);
+			AppendField (payload, "detail.effectivePeers", torrent.maxPeers);
+			AppendField (payload, "detail.metadataUploaded", torrent.metadataUploaded);
+			AppendField (payload, "detail.metadataRejected", torrent.metadataRejected);
 			AppendField (payload, "detail.inOrder", torrent.inOrder);
 			AppendField (payload, "detail.historyEnabled", torrent.historyEnabled);
 			AppendField (payload, "detail.webHost", torrent.webHost);
@@ -1271,6 +1274,11 @@ namespace tui
 			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
 			const auto & session = snapshot->session;
 			AppendField (payload, "session.protocolRejected", session.protocolRejected);
+			AppendField (payload, "session.metadataUploaded", session.metadataUploaded);
+			AppendField (payload, "session.metadataRejected", session.metadataRejected);
+			AppendField (payload, "session.peerCeiling", snapshot->maxPeersPerTorrent);
+			AppendField (payload, "session.minEffective", session.minEffective);
+			AppendField (payload, "session.maxEffective", session.maxEffective);
 			AppendField (payload, "session.protocolWindowSeconds", session.protocolWindowSeconds);
 			AppendField (payload, "session.limitsRevision", session.limitsRevision);
 			AppendField (payload, "session.limitsPending", session.limitsPending);
@@ -2306,7 +2314,8 @@ namespace tui
 			case RequestType::TorrentLimits:
 			{
 				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetLimits };
-				command.persistLimits = request->pageRevision != 0;
+				command.persistLimits = request->persistLimits;
+				command.maxPeersPerTorrent = request->peerCeiling;
 				command.policyRevision = request->pageRevision;
 				command.downloadKiB = request->downloadKiB;
 				command.uploadKiB = request->uploadKiB;

@@ -25,6 +25,12 @@ namespace i2p::torrents
 {
 struct TorrentPeerIDTestAccess
 {
+	static void RecordMetadata (Torrent & torrent)
+	{
+		torrent.m_MetadataUploaded = 16385;
+		torrent.m_MetadataRejected = 3;
+	}
+
 	static void Fail (Torrent & torrent)
 	{
 		torrent.InitPeerID ([] (unsigned char *, int) { return 0; });
@@ -1292,8 +1298,15 @@ struct TorrentAdmissionTestAccess
 			assert (dialing->ExecuteControlCommandOnService (limits).stalePage);
 			reservations.front () (nullptr);
 			assert (!dialing->CanDial (*tiny) && dialing->PendingFor (*tiny) == 3);
+			TorrentPeerIDTestAccess::RecordMetadata (*tiny);
+			const auto totals = dialing->BuildControlSnapshot ({ PageSection::Session });
+			assert (totals && totals->torrents.empty () && totals->session.minEffective == 2
+				&& totals->session.maxEffective == 2 && totals->session.metadataUploaded == 16385
+				&& totals->session.metadataRejected == 3);
 			auto snapshot = dialing->BuildControlSnapshot ({ PageSection::Detail, 1 });
 			assert (snapshot && snapshot->maxPeersPerTorrent == 2 && snapshot->torrents.front ().maxPeers == 2);
+			assert (snapshot->torrents.front ().metadataUploaded == totals->session.metadataUploaded
+				&& snapshot->torrents.front ().metadataRejected == totals->session.metadataRejected);
 			limits.policyRevision = snapshot->session.limitsRevision;
 			limits.maxPeersPerTorrent = MAX_PEERS_PER_TORRENT;
 			assert (dialing->ExecuteControlCommandOnService (limits).success);

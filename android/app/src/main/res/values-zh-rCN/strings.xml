@@ -569,6 +569,10 @@ Defines native Android application resources.
     <string name="torrent_limits">会话限制</string>
     <string name="torrent_limits_down">下载（KiB/s）</string>
     <string name="torrent_limits_up">上传（KiB/s）</string>
+    <string name="torrent_limits_peers">每个种子的节点上限（1–40）</string>
+    <string name="torrent_metadata_totals">BEP 9 · 已发送字节数 %1$s · 拒绝次数 %2$s</string>
+    <string name="torrent_effective_limit">实际节点上限 %1$d</string>
+    <string name="torrent_effective_range">实际节点上限范围 %1$d–%2$d</string>
     <string name="torrent_limits_slots">上传槽数（1–200）</string>
     <string name="torrent_limits_saved">已保存限制</string>
     <string name="torrent_limits_runtime">当前限制</string>

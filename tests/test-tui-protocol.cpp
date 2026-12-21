@@ -88,6 +88,15 @@ static void TestRequests ()
 	auto savedRates = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 841 0 8 20");
 	assert (savedRates && savedRates->pageRevision == 841 && savedRates->uploadKiB == 8);
 	assert (!ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 0 0 8 20"));
+	assert (savedRates && savedRates->persistLimits && !savedRates->peerCeiling);
+	auto capped = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 841 0 8 20 40");
+	assert (capped && capped->persistLimits && capped->peerCeiling == 40 && capped->pageRevision == 841);
+	auto runtime = ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SET 2 841 0 8 20 1");
+	assert (runtime && !runtime->persistLimits && runtime->peerCeiling == 1 && runtime->pageRevision == 841);
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-LIMITS 2 0 8 20 40"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-LIMITS-SET 2 0 0 8 20 1"));
+	for (const auto * bad : { "0", "41", "-1", "3 4", "1x" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-LIMITS-SAVE 2 841 0 8 20 ") + bad));
 	assert (startup && startup->type == RequestType::TorrentStartup && startup->argument == "pause");
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 1440"));
 	assert (ParseRequest ("I2PDTUI/1 TORRENT-STARTUP 2 841 history-on"));
