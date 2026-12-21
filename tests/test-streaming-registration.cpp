@@ -5,6 +5,8 @@
  * Atomic stream registry admission and identity-bound retirement.
  */
 #include <cassert>
+#include <chrono>
+#include <cstring>
 #include <memory>
 #include <new>
 #include "Destination.h"
@@ -147,6 +149,83 @@ struct StreamingRegistrationTestAccess
 		assert (destination->m_PendingIncomingStreams.empty ());
 		assert (destination->m_Streams.at (22) == delivered);
 		destination->DeleteStream (delivered);
+
+		using namespace std::chrono_literals;
+		const auto retain = [&]
+		{
+			auto live = Make (destination, 29, 31);
+			live->SetPorts (81, 80);
+			live->m_MaxNumResendAttempts = 6;
+			live->m_RemoteIdentity = destination->GetOwner ()->GetIdentity ();
+			destination->RegisterStream (live, 31);
+			live->m_SequenceNumber = 7;
+			live->m_LastReceivedSequenceNumber = 8;
+			auto fin = live->CreateClosePacket ();
+			assert (fin && fin->GetSeqn () == 7 && fin->GetAckThrough () == 8);
+			assert (fin->GetFlags () == (PACKET_FLAG_CLOSE | PACKET_FLAG_SIGNATURE_INCLUDED));
+			assert (fin->GetPayload () == fin->buf + fin->len);
+			destination->RetainFinal (*live, std::move (fin), false);
+			std::weak_ptr<Stream> released = live;
+			destination->DeleteStream (live);
+			live.reset ();
+			assert (released.expired ());
+			return destination->m_FinalExchanges.at (29);
+		};
+		destination->m_Started = true;
+		auto first = retain ();
+		assert (first->retries == 3 && first->peerFinal == 9);
+		destination->TickFinal (first, first->deadline - 10s);
+		assert (first->retries == 2);
+		bool reserved = false;
+		try { destination->RegisterStream (Make (destination, 29, 33), 33); }
+		catch (const StreamingDestination::RegistrationError &) { reserved = true; }
+		assert (reserved);
+		Packet reply;
+		reply.len = 22;
+		std::memset (reply.buf, 0, reply.len);
+		htobe32buf (reply.buf, 29);
+		htobe32buf (reply.buf + 4, 31);
+		htobe32buf (reply.buf + 12, 7);
+		destination->HandleFinal (reply, 82, 80);
+		assert (!first->confirmed);
+		destination->HandleFinal (reply, 81, 80);
+		assert (first->confirmed);
+		destination->TickFinal (first, first->deadline);
+		assert (destination->m_FinalExchanges.empty () && destination->ExpiredCloses () == 0);
+
+		auto second = retain ();
+		destination->TickFinal (first, first->deadline);
+		assert (destination->m_FinalExchanges.at (29) == second);
+		const auto & keys = destination->GetOwner ()->GetPrivateKeys ();
+		const auto signReply = [&] (uint16_t flag)
+		{
+			const auto size = keys.GetSignatureLen ();
+			reply.len = 22 + size;
+			assert (reply.len <= sizeof (reply.buf));
+			std::memset (reply.buf + 22, 0, size);
+			htobe32buf (reply.buf + 8, 9);
+			htobe16buf (reply.buf + 18, flag | PACKET_FLAG_SIGNATURE_INCLUDED);
+			htobe16buf (reply.buf + 20, static_cast<uint16_t> (size));
+			assert (keys.SignVerified ({ reply.buf, reply.len }, { reply.buf + 22, size }));
+		};
+		signReply (PACKET_FLAG_CLOSE);
+		reply.buf[22] ^= 1;
+		destination->HandleFinal (reply, 81, 80);
+		assert (!second->confirmed);
+		signReply (PACKET_FLAG_CLOSE);
+		destination->HandleFinal (reply, 81, 80);
+		assert (second->confirmed);
+		signReply (PACKET_FLAG_RESET);
+		destination->HandleFinal (reply, 81, 80);
+		assert (destination->m_FinalExchanges.empty ());
+
+		auto lost = retain ();
+		destination->TickFinal (lost, lost->deadline);
+		assert (destination->ExpiredCloses () == 1);
+		auto stopped = retain ();
+		destination->StopForTesting ();
+		destination->TickFinal (stopped, stopped->deadline);
+		assert (destination->m_FinalExchanges.empty () && destination->ExpiredCloses () == 1);
 	}
 };
 }

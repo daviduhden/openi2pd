@@ -438,13 +438,15 @@ namespace stream
 
 		void SendBuffer ();
 		void SendQuickAck ();
-		void SendClose ();
+		void SendClose (bool peerClosed = false);
+		std::unique_ptr<Packet> CreateClosePacket ();
 		void SendReset ();
 		Packet * CreateResetPacket ();
 		// Consumes the packet even when preparation or transport throws.
 		// Undelivered control handlers own it independently of the pool.
 		bool SendPacket (std::unique_ptr<Packet> packet);
 		friend class StreamingDestination;
+		friend struct StreamingRegistrationTestAccess;
 		void SendPackets (const std::list<Packet *> & packets, std::optional<uint16_t> replyPort = std::nullopt);
 		void SendUpdatedLeaseSet ();
 
@@ -722,6 +724,30 @@ namespace stream
 		// authenticates, and leaves no stream behind. Returns true when a
 		// RESET was built.
 		bool RejectSynWithReset (Packet * packet, uint32_t receiveStreamID);
+		friend class Stream;
+		// Final exchanges outlive the stream, but never borrow
+		// its consumer, timers, payload buffers or transport.
+		// Only the destination executor mutates an exchange.
+		struct FinalExchange
+		{
+			using Clock = std::chrono::steady_clock;
+			explicit FinalExchange (boost::asio::io_context & service) : timer (service) {}
+			boost::asio::steady_timer timer;
+			Clock::time_point deadline, nextAck {};
+			std::unique_ptr<Packet> fin;
+			std::shared_ptr<const i2p::data::IdentityEx> peer;
+			std::shared_ptr<const i2p::crypto::Verifier> verifier;
+			std::weak_ptr<const i2p::data::LeaseSet> lease;
+			uint16_t localPort = 0, remotePort = 0;
+			uint32_t peerFinal = 0;
+			int retries = 0;
+			bool confirmed = false;
+		};
+		void RetainFinal (Stream & stream, std::unique_ptr<Packet> fin, bool peerClosed);
+		void ArmFinal (const std::shared_ptr<FinalExchange> & state);
+		void TickFinal (const std::shared_ptr<FinalExchange> & state, FinalExchange::Clock::time_point now);
+		void HandleFinal (Packet & packet, uint16_t from, uint16_t to);
+		std::shared_ptr<Stream> FinalSender (const FinalExchange & state);
 		bool IsRecentlyClosed (uint32_t receiveStreamID) const;
 		void RememberRecentlyClosed (uint32_t receiveStreamID);
 		void ClearRecentlyClosed ();
@@ -749,6 +775,8 @@ namespace stream
 		std::unordered_map<uint32_t, std::shared_ptr<Stream>> m_Streams; // sendStreamID->stream
 		std::unordered_map<uint32_t, std::shared_ptr<Stream>> m_IncomingStreams; // receiveStreamID->stream
 		std::shared_ptr<Stream> m_LastStream;
+		std::unordered_map<uint32_t, std::shared_ptr<FinalExchange>> m_FinalExchanges;
+		std::atomic<size_t> m_ExpiredCloses { 0 };
 		uint16_t m_LastFromPort = 0, m_LastToPort = 0;
 		// Guards the acceptor registrations, the pong handler and the pending
 		// incoming queue; all of them are published or cleared from threads
@@ -804,6 +832,8 @@ namespace stream
 		}
 		void RememberRecentlyClosedForTesting (uint32_t receiveStreamID) { RememberRecentlyClosed (receiveStreamID); }
 		size_t GetNumRecentlyClosedForTesting () const;
+		/// Count unanswered closes that reached their hard deadline.
+		size_t ExpiredCloses () const { return m_ExpiredCloses.load (); }
 		size_t GetNumRejectionResetsForTesting () const { return m_NumRejectionResets.load (); }
 		size_t GetNumPendingIncomingForTesting () const;
 		size_t GetNumArmedAcceptorsForTesting () const;

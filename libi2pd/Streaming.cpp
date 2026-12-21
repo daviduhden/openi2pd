@@ -464,6 +464,14 @@ namespace stream
 		if (!packet->IsNoAck () && !(packet->IsSYN () && !packet->GetSendStreamID ())) // ack received
 			ProcessAck (packet);
 
+		if (m_Status == eStreamStatusTerminated)
+		{
+			// The last data ACK may have triggered our own FIN.
+			if (packet->GetFlags () & (PACKET_FLAG_CLOSE | PACKET_FLAG_RESET))
+				m_LocalDestination.HandleFinal (*packet, m_LocalDestination.m_LastFromPort,
+					m_LocalDestination.m_LastToPort);
+			return;
+		}
 		int32_t receivedSeqn = packet->GetSeqn ();
 		if (!receivedSeqn && m_LastReceivedSequenceNumber >= 0)
 		{
@@ -696,9 +704,7 @@ namespace stream
 		}
 		else if (flags & PACKET_FLAG_CLOSE)
 		{
-			if (m_Status != eStreamStatusClosed) SendClose ();
-			m_Status = eStreamStatusClosed;
-			boost::asio::post (GetService (), std::bind (&Stream::Terminate, shared_from_this (), true));
+			SendClose (true);
 		}
 	}
 
@@ -1555,7 +1561,7 @@ namespace stream
 				m_RoutingSession->SetNumSentPackets (numSentPackets + numPackets);
 				m_RoutingSession->SetLastSendTime (ts);
 			}
-			if (m_Status == eStreamStatusClosing && m_SendBuffer.IsEmpty ()) SendClose ();
+			// Wait for ProcessAck to retire the final data batch.
 			if (isEmpty) ScheduleResend ();
 		}
 	}
@@ -1792,8 +1798,7 @@ namespace stream
 		case eStreamStatusClosing:
 			if (m_SentPackets.empty () && m_SendBuffer.IsEmpty ()) // nothing to send
 			{
-				m_Status = eStreamStatusClosed;
-				boost::asio::post (GetService (), std::bind (&Stream::SendClose, shared_from_this ()));
+				SendClose ();
 			}
 			break;
 		case eStreamStatusClosed:
@@ -1806,83 +1811,59 @@ namespace stream
 		};
 	}
 
-	void Stream::SendClose ()
+	void Stream::SendClose (bool peerClosed)
 	{
-		std::unique_ptr<Packet> pending (m_LocalDestination.NewPacket ());
-		auto * p = pending.get ();
-		uint8_t * packet = p->GetBuffer ();
-		size_t size = 0;
-		htobe32buf (packet + size, m_SendStreamID);
-		size += 4; // sendStreamID
-		htobe32buf (packet + size, m_RecvStreamID);
-		size += 4; // receiveStreamID
-		htobe32buf (packet + size, m_SequenceNumber++);
-		size += 4; // sequenceNum
-		htobe32buf (packet + size, m_LastReceivedSequenceNumber >= 0 ? m_LastReceivedSequenceNumber : 0);
-		size += 4; // ack Through
-		packet[size] = 0;
-		size++; // NACK count
-		packet[size] = 0;
-		size++; // resend delay
-		bool isOfflineSignature = false;
-		uint16_t flags = PACKET_FLAG_CLOSE;
-		if (!m_DontSign)
+		if (m_Status == eStreamStatusTerminated) return;
+		m_Status = eStreamStatusClosed;
+		auto fin = CreateClosePacket ();
+		if (!fin) return Terminate ();
+		SendPackets ({ fin.get () }, m_LocalPort);
+		if (m_Status != eStreamStatusTerminated)
 		{
-			flags |= PACKET_FLAG_SIGNATURE_INCLUDED;
-			isOfflineSignature = m_LocalDestination.GetOwner ()->GetPrivateKeys ().IsOfflineSignature ();
-			if (isOfflineSignature) flags |= PACKET_FLAG_OFFLINE_SIGNATURE | PACKET_FLAG_FROM_INCLUDED;
+			m_LocalDestination.RetainFinal (*this, std::move (fin), peerClosed);
+			Terminate ();
 		}
-		htobe16buf (packet + size, flags);
-		size += 2; // flags
-		if (m_DontSign)
-		{
-			memset (packet + size, 0, 2); // no options
-			size += 2; // options size
-		}
-		else
-		{
-			uint8_t * optionsSize = packet + size; // set options size later
-			size += 2; // options size
-			if (isOfflineSignature)
-			{
-				// Include FROM for offline-signature compatibility with Java-I2P.
-				size_t identityLen = m_LocalDestination.GetOwner ()->GetIdentity ()->GetFullLen ();
-				m_LocalDestination.GetOwner ()->GetIdentity ()->ToBuffer (packet + size, identityLen);
-				size += identityLen; // from
-				const auto & offlineSignature
-					= m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetOfflineSignature ();
-				memcpy (packet + size, offlineSignature.data (), offlineSignature.size ());
-				size += offlineSignature.size (); // offline signature
-			}
-			size_t signatureLen = m_LocalDestination.GetOwner ()->GetPrivateKeys ().GetSignatureLen ();
-			uint8_t * signature = packet + size; // set it later
-			memset (signature, 0, signatureLen); // zeroes for now
-			size += signatureLen; // signature
-			htobe16buf (optionsSize, static_cast<uint16_t> (packet + size - 2 - optionsSize)); // actual options size
-			if (!m_LocalDestination.GetOwner ()->GetPrivateKeys ().SignVerified (
-					{ packet, size }, { signature, signatureLen }))
-			{
-				Terminate (true);
-				return;
-			}
-		}
+	}
 
-		p->len = size;
-		// The FIN is sent once: it is not retransmitted and no TIME-WAIT
-		// state retains the closed connection. FIN/TIME-WAIT retention is
-		// tracked as an open divergence from I2P Java; do not add
-		// retransmission here without a specification reference.
-		boost::asio::post (m_Service,
-			[self = weak_from_this (), packet = std::move (pending)] () mutable
-			{
-				if (auto stream = self.lock ()) stream->SendPacket (std::move (packet));
-			});
-		if (m_RoutingSession)
+	std::unique_ptr<Packet> Stream::CreateClosePacket ()
+	{
+		// Streaming specification, flags 1 and 3. Retries reuse
+		// the original signed sequence and carry no application
+		// data. Do not copy a received packet's borrowed session.
+		auto owner = m_LocalDestination.GetOwner ();
+		const auto & keys = owner->GetPrivateKeys ();
+		const auto & delegation = keys.GetOfflineSignature ();
+		const auto offline = keys.IsOfflineSignature ();
+		const auto identitySize = offline ? owner->GetIdentity ()->GetFullLen () : 0;
+		const auto signatureSize = keys.GetSignatureLen ();
+		const auto delegationSize = offline ? delegation.size () : 0;
+		constexpr size_t header = 22;
+		if (!m_SendStreamID || !m_RemoteIdentity || !m_SequenceNumber || !signatureSize
+			|| identitySize > MAX_PACKET_SIZE - header
+			|| delegationSize > MAX_PACKET_SIZE - header - identitySize
+			|| signatureSize > MAX_PACKET_SIZE - header - identitySize - delegationSize)
+			return {};
+
+		auto fin = std::make_unique<Packet> ();
+		fin->len = header + identitySize + delegationSize + signatureSize;
+		auto * bytes = fin->buf;
+		memset (bytes, 0, fin->len);
+		htobe32buf (bytes, m_SendStreamID);
+		htobe32buf (bytes + 4, m_RecvStreamID);
+		htobe32buf (bytes + 8, m_SequenceNumber++);
+		htobe32buf (bytes + 12, m_LastReceivedSequenceNumber >= 0 ? m_LastReceivedSequenceNumber : 0);
+		uint16_t flags = PACKET_FLAG_CLOSE | PACKET_FLAG_SIGNATURE_INCLUDED;
+		if (offline)
 		{
-			int numSentPackets = m_RoutingSession->NumSentPackets ();
-			m_RoutingSession->SetNumSentPackets (numSentPackets + 1);
+			flags |= PACKET_FLAG_OFFLINE_SIGNATURE | PACKET_FLAG_FROM_INCLUDED;
+			if (owner->GetIdentity ()->ToBuffer (bytes + header, identitySize) != identitySize) return {};
+			memcpy (bytes + header + identitySize, delegation.data (), delegationSize);
 		}
-		LogPrint (eLogDebug, "Streaming: FIN sent, sSID=", m_SendStreamID);
+		htobe16buf (bytes + 18, flags);
+		htobe16buf (bytes + 20, static_cast<uint16_t> (fin->len - header));
+		if (!keys.SignVerified ({ bytes, fin->len }, { bytes + fin->len - signatureSize, signatureSize }))
+			return {};
+		return fin;
 	}
 
 	Packet * Stream::CreateResetPacket ()
@@ -2326,7 +2307,7 @@ namespace stream
 
 	void Stream::HandleResendTimer (const boost::system::error_code & ecode)
 	{
-		if (ecode != boost::asio::error::operation_aborted)
+		if (ecode != boost::asio::error::operation_aborted && m_Status != eStreamStatusTerminated)
 		{
 			m_IsSendTime = true;
 			if (m_RTO > INITIAL_RTO) m_RTO = INITIAL_RTO;
@@ -2341,6 +2322,7 @@ namespace stream
 
 	void Stream::ResendPacket ()
 	{
+		if (m_Status == eStreamStatusTerminated) return;
 		// Retransmission timer. Only packets older than the current RTO are
 		// collected, and one iteration sends at most m_NumPacketsToSend so a
 		// single tick cannot flush the whole send queue. A packet resent
@@ -3247,6 +3229,7 @@ namespace stream
 			std::lock_guard<std::mutex> l (m_StreamsMutex);
 			for (auto it : m_Streams) it.second->Terminate (false); // we delete here
 			m_Streams.clear ();
+			m_FinalExchanges.clear ();
 			m_IncomingStreams.clear ();
 			m_LastStream = nullptr;
 		}
@@ -3359,7 +3342,7 @@ namespace stream
 			}
 			else
 			{
-				LogPrint (eLogInfo, "Streaming: Unknown stream sSID=", sendStreamID);
+				HandleFinal (*packet, lastFromPort, lastToPort);
 				DeletePacket (pending.release ());
 			}
 		}
@@ -3538,11 +3521,150 @@ namespace stream
 		return s;
 	}
 
+	void StreamingDestination::RetainFinal (Stream & stream, std::unique_ptr<Packet> fin, bool peerClosed)
+	{
+		if (!m_Started.load () || !fin || !stream.m_RemoteIdentity) return;
+		try
+		{
+			auto state = std::make_shared<FinalExchange> (m_Owner->GetService ());
+			state->deadline = FinalExchange::Clock::now () + std::chrono::minutes (5);
+			state->peer = stream.m_RemoteIdentity;
+			state->lease = stream.m_RemoteLeaseSet;
+			state->verifier = stream.m_TransientVerifier;
+			state->remotePort = stream.m_Port;
+			state->localPort = stream.m_LocalPort;
+			state->retries = std::clamp (stream.m_MaxNumResendAttempts, 0, 3);
+			state->peerFinal = fin->GetAckThrough () + (peerClosed ? 0u : 1u);
+			state->fin = std::move (fin);
+
+			std::lock_guard lock (m_StreamsMutex);
+			const auto id = stream.GetRecvStreamID ();
+			const auto live = m_Streams.find (id);
+			if (live == m_Streams.end () || live->second.get () != &stream
+				|| m_FinalExchanges.size () >= MAX_RECENTLY_CLOSED_STREAMS) return;
+			ArmFinal (state);
+			m_FinalExchanges.emplace (id, std::move (state));
+		}
+		catch (...)
+		{
+			// A retention failure cannot strand the live stream.
+			LogPrint (eLogWarning, "Streaming: Unable to track final acknowledgment");
+		}
+	}
+
+	void StreamingDestination::ArmFinal (const std::shared_ptr<FinalExchange> & state)
+	{
+		auto next = state->deadline;
+		if (state->retries && !state->confirmed)
+			next = std::min (next, FinalExchange::Clock::now () + std::chrono::milliseconds (INITIAL_RTO));
+		state->timer.expires_at (next);
+		state->timer.async_wait ([weak = weak_from_this (), ticket = std::weak_ptr<FinalExchange> (state)]
+			(const boost::system::error_code & ec)
+		{
+			auto owner = weak.lock ();
+			auto current = ticket.lock ();
+			if (!ec && owner && current) owner->TickFinal (current, FinalExchange::Clock::now ());
+		});
+	}
+
+	std::shared_ptr<Stream> StreamingDestination::FinalSender (const FinalExchange & state)
+	{
+		// Borrow ordinary routing and option verification only for
+		// this dispatch. Cache hits may trigger normal refresh.
+		auto sender = std::make_shared<Stream> (m_Owner->GetService (), shared_from_this ());
+		sender->m_RemoteIdentity = state.peer;
+		sender->m_TransientVerifier = state.verifier;
+		sender->m_RemoteLeaseSet = state.lease.lock ();
+		if (!sender->m_RemoteLeaseSet || sender->m_RemoteLeaseSet->IsExpired ())
+			sender->m_RemoteLeaseSet = m_Owner->FindLeaseSet (state.peer->GetIdentHash ());
+		sender->m_SendStreamID = state.fin->GetSendStreamID ();
+		sender->m_RecvStreamID = state.fin->GetReceiveStreamID ();
+		sender->m_SequenceNumber = state.fin->GetSeqn () + 1;
+		sender->SetPorts (state.remotePort, state.localPort);
+		return sender;
+	}
+
+	void StreamingDestination::TickFinal (
+		const std::shared_ptr<FinalExchange> & state, FinalExchange::Clock::time_point now)
+	{
+		{
+			std::lock_guard lock (m_StreamsMutex);
+			auto found = m_FinalExchanges.find (state->fin->GetReceiveStreamID ());
+			if (found == m_FinalExchanges.end () || found->second != state) return;
+			if (now >= state->deadline || !m_Started.load ())
+			{
+				if (!state->confirmed && now >= state->deadline) ++m_ExpiredCloses;
+				m_FinalExchanges.erase (found);
+				return;
+			}
+			const bool retry = !state->confirmed && state->retries > 0;
+			if (retry) --state->retries;
+			try { ArmFinal (state); }
+			catch (...)
+			{
+				m_FinalExchanges.erase (found);
+				return;
+			}
+			if (!retry) return;
+		}
+		auto sender = FinalSender (*state);
+		if (sender->m_RemoteLeaseSet && !sender->m_RemoteLeaseSet->IsExpired ())
+			sender->SendPackets ({ state->fin.get () }, state->localPort);
+	}
+
+	void StreamingDestination::HandleFinal (Packet & packet, uint16_t from, uint16_t to)
+	{
+		std::shared_ptr<FinalExchange> state;
+		{
+			std::lock_guard lock (m_StreamsMutex);
+			auto found = m_FinalExchanges.find (packet.GetSendStreamID ());
+			if (found == m_FinalExchanges.end ()) return;
+			state = found->second;
+		}
+		auto now = FinalExchange::Clock::now ();
+		if (!m_Started.load () || now >= state->deadline || from != state->remotePort || to != state->localPort
+			|| packet.GetReceiveStreamID () != state->fin->GetSendStreamID () || packet.IsSYN () || packet.IsEcho ())
+			return;
+		const auto flags = packet.GetFlags ();
+		const bool reset = flags & PACKET_FLAG_RESET;
+		const bool close = flags & PACKET_FLAG_CLOSE;
+		if (reset && close) return;
+		if (close && (packet.GetSeqn () != state->peerFinal || now < state->nextAck)) return;
+		if (!close && !reset && state->confirmed) return;
+		if (!reset && !close && (packet.GetSeqn () || packet.GetPayload () != packet.buf + packet.len)) return;
+		auto sender = FinalSender (*state);
+		auto lease = sender->m_RemoteLeaseSet;
+		if (packet.from && (!lease || !lease->IsEncryptionKey (
+			packet.from->GetRemoteStaticKeyType (), packet.from->GetRemoteStaticKey ()))) return;
+		if (flags && !sender->ProcessOptions (flags, &packet, true)) return;
+		if (reset)
+		{
+			std::lock_guard lock (m_StreamsMutex);
+			auto found = m_FinalExchanges.find (packet.GetSendStreamID ());
+			if (found != m_FinalExchanges.end () && found->second == state) m_FinalExchanges.erase (found);
+			return;
+		}
+		if (!packet.IsNoAck () && packet.GetAckThrough () == state->fin->GetSeqn () && !packet.GetNACKCount ())
+			state->confirmed = true;
+		// Sequence zero is a plain ACK. Never acknowledge it.
+		// A simultaneous or repeated authenticated FIN gets an ACK
+		// for its exact sequence without opening a new stream.
+		if (!close || !lease || lease->IsExpired ()) return;
+		state->nextAck = now + std::chrono::seconds (1);
+		Packet ack;
+		ack.len = 22;
+		memset (ack.buf, 0, ack.len);
+		memcpy (ack.buf, state->fin->buf, 8);
+		htobe32buf (ack.buf + 12, state->peerFinal);
+		sender->SendPackets ({ &ack }, state->localPort);
+	}
+
 	void StreamingDestination::RegisterStream (
 		const std::shared_ptr<Stream> & stream, std::optional<uint32_t> incomingID)
 	{
 		std::lock_guard<std::mutex> lock (m_StreamsMutex);
-		if (!stream->GetRecvStreamID () || (incomingID && !*incomingID)) throw RegistrationError { };
+		if (!stream->GetRecvStreamID () || (incomingID && !*incomingID)
+			|| m_FinalExchanges.contains (stream->GetRecvStreamID ())) throw RegistrationError { };
 		auto [position, inserted] = m_Streams.emplace (stream->GetRecvStreamID (), stream);
 		if (!inserted) throw RegistrationError { };
 		try

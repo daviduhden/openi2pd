@@ -116,6 +116,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For Streaming close, separate the live stream and the retained FIN.
+The final table reserves the local ID and owns only control bytes,
+peer verification material and a weak lease. Match both IDs, ports
+and exact sequence. Check timer tickets after key reuse and stop.
+Do not reset the five-minute deadline on duplicate FIN or ACK.
+See the [Streaming specification](https://i2p.net/en/docs/specs/streaming/)
+for packet sequencing, zero-sequence ACKs and required CLOSE signatures.
+
 For a paired HTTP server, check consent before creating an identity,
 reject proxy ports reflected by default or mapped backends, bind on
 loopback before installing the public acceptor and retire both roles.
