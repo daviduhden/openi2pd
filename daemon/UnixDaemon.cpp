@@ -998,6 +998,7 @@ namespace util
 		pidFH = pidFile.Release ();
 		ready.Ready ();
 		LogPrint (eLogInfo, "Daemon: Startup complete");
+		RestartPolicy ().PublishReady ();
 		return true;
 	}
 

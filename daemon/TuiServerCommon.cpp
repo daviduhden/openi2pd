@@ -269,6 +269,8 @@ namespace tui
 			AppendField (payload, "router.accepts_tunnels", i2p::context.AcceptsTunnels ());
 			AppendField (payload, "router.uptime", i2p::context.GetUptime ());
 			const auto restart = i2p::util::RestartPolicy ().Get ();
+			if (restart == i2p::util::SupervisedRestart::State::Starting)
+				AppendField (payload, "restart.starting", true);
 			if (restart == i2p::util::SupervisedRestart::State::Ready
 				|| restart == i2p::util::SupervisedRestart::State::Pending)
 			{

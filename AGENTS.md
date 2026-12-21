@@ -3496,3 +3496,8 @@ baseline before updating progress. Tie each result to the commit tested.
 Check full I2NP header consumers by reader type. Reconstructed transport
 headers and opaque forwarding do not have the same checksum contract
 as local conversion of an opaque message.
+
+For a supervised restart, check the successor's published generation
+after PID lock transfer and service startup. A starting successor
+must withhold its generation and cannot accept restart requests.
+Test stop during startup before interpreting the TUI result.

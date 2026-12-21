@@ -21,7 +21,7 @@ namespace i2p::util
 	{
 	public:
 		static constexpr int ExitStatus = 75;
-		enum class State { Disabled, Ready, Pending, Drained, Stopped };
+		enum class State { Disabled, Starting, Ready, Pending, Drained, Stopped };
 
 		static bool ValidGeneration (std::string_view text)
 		{
@@ -44,7 +44,15 @@ namespace i2p::util
 		void Enable (uint64_t generation)
 		{
 			m_Generation = std::to_string (generation);
-			m_State.store (State::Ready);
+			m_State.store (State::Starting);
+		}
+
+		/// Publish the generation only after service startup and PID
+		/// lock transfer. A concurrent stop cannot be undone.
+		void PublishReady () noexcept
+		{
+			State starting = State::Starting;
+			m_State.compare_exchange_strong (starting, State::Ready);
 		}
 
 		State Get () const noexcept { return m_State.load (); }

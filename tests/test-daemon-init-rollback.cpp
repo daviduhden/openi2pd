@@ -75,6 +75,8 @@ static void CheckRestart ()
 	assert (!disabled.Arm ("1"));
 	Restart active;
 	active.Enable (0);
+	assert (!active.Arm ("0"));
+	active.PublishReady ();
 	assert (!active.Arm ("1"));
 	assert (active.Arm ("0"));
 	assert (!active.Arm ("0"));
@@ -87,6 +89,7 @@ static void CheckRestart ()
 	assert (!active.Consume (true));
 	Restart next;
 	next.Enable (1);
+	next.PublishReady ();
 	assert (!next.Arm ("0"));
 	assert (next.Arm ("1"));
 	next.Drained ();
@@ -94,10 +97,18 @@ static void CheckRestart ()
 	assert (!next.Consume (true));
 	Restart failed;
 	failed.Enable (2);
+	failed.PublishReady ();
 	assert (failed.Arm ("2"));
 	failed.Drained ();
 	assert (!failed.Consume (false));
 	assert (!failed.Consume (true));
+	Restart interrupted;
+	interrupted.Enable (3);
+	interrupted.Stop ();
+	interrupted.PublishReady ();
+	assert (interrupted.Get () == Restart::State::Stopped);
+	assert (!interrupted.Arm ("3"));
+	assert (!interrupted.Consume (true));
 }
 
 int main ()

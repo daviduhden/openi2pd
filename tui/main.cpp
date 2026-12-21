@@ -2078,7 +2078,7 @@ void App::Refresh ()
 					m_AwaitingRestart.clear ();
 					SetStatus ("Connected to a new router generation", false);
 				}
-				else if (Field ("restart.pending") != "1")
+				else if (Field ("restart.pending") != "1" && Field ("restart.starting") != "1")
 				{
 					m_AwaitingRestart.clear ();
 					SetStatus ("Restart not confirmed", true);
