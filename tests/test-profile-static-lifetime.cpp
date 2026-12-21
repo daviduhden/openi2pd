@@ -13,6 +13,7 @@
 #include "NetDb.hpp"
 #include "Profiling.h"
 #include "DiversitySample.h"
+#include "RouterEvents.h"
 
 namespace
 {
@@ -53,6 +54,15 @@ ExitProfileOwner owner;
 
 int main ()
 {
+	i2p::util::RouterEvents ring;
+	using Kind = i2p::util::RouterEvents::Kind;
+	ring.Record (Kind::Start, 0, 1);
+	for (int i = 0; i < 32; ++i) ring.Record (Kind::IPv6, 1, 2);
+	ring.Record (Kind::Stop, 1, 0);
+	ring.Record (Kind::Start, 0, 1);
+	const auto events = ring.Read ();
+	assert (events.cursor == 35 && events.generation == 2);
+	assert (events.Encode ().starts_with ("4/1/") && events.Encode ().ends_with ("/START/0/1"));
 	i2p::util::DiversitySample<unsigned> sparse, dense;
 	for (unsigned i = 0; i < 19; ++i)
 	{

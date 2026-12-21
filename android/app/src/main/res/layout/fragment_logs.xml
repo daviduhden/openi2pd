@@ -66,6 +66,13 @@ Defines native Android application resources.
                 android:text="@string/logs_filter_all" />
 
             <com.google.android.material.chip.Chip
+                android:id="@+id/filter_events"
+                style="@style/Widget.OpenI2Pd.FilterChip"
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:text="@string/router_events" />
+
+            <com.google.android.material.chip.Chip
                 android:id="@+id/filter_error"
                 style="@style/Widget.OpenI2Pd.FilterChip"
                 android:layout_width="wrap_content"

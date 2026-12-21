@@ -1791,6 +1791,8 @@ private:
 	// between the add and replace prompts.
 	std::set<std::string> m_AddressBookNames;
 	std::deque<LogRow> m_Logs;
+	bool m_ShowEvents = false;
+	uint64_t m_EventFloor = 0;
 	std::string m_LogFilter;
 	uint64_t m_LastLogSequence = 0;
 	uint64_t m_LastUptime = 0;
@@ -2210,6 +2212,7 @@ void App::ParseState (const std::string & payload)
 		if (m_LastUptime != 0 && uptime < m_LastUptime)
 		{
 			m_Logs.clear ();
+			m_EventFloor = 0;
 			m_LastLogSequence = 0;
 		}
 		m_LastUptime = uptime;
@@ -5206,6 +5209,27 @@ void App::DrawServices (int top, int height, int width)
 
 void App::DrawLogs (int top, int height, int width)
 {
+	if (m_ShowEvents)
+	{
+		const auto cursor = ToU64 (Field ("events.cursor"));
+		if (cursor < m_EventFloor) m_EventFloor = 0;
+		std::vector<std::string> lines;
+		const auto filter = ToLowerAscii (m_LogFilter);
+		for (const auto entry : Split (Field ("events"), ','))
+		{
+			if (ToU64 (entry.substr (0, entry.find ('/'))) <= m_EventFloor) continue;
+			auto line = SanitizeText (entry);
+			if (filter.empty () || ToLowerAscii (line).find (filter) != std::string::npos)
+				lines.push_back (std::move (line));
+		}
+		PutLine (top, std::string (i2p::i18n::tr ("Router events")) + " #" + std::to_string (cursor)
+			+ " (-" + Field ("events.lost") + ")  e / x", width);
+		const int maximum = std::max (0, static_cast<int> (lines.size ()) - height + 1);
+		m_Scroll = std::clamp (m_Scroll, 0, maximum);
+		for (int i = 0; i + 1 < height && i + m_Scroll < static_cast<int> (lines.size ()); ++i)
+			PutLine (top + 1 + i, lines[lines.size () - 1 - static_cast<size_t> (i + m_Scroll)], width);
+		return;
+	}
 	std::vector<const LogRow *> visible;
 	const auto filter = ToLowerAscii (m_LogFilter);
 	for (const auto & record : m_Logs)
@@ -6440,6 +6464,14 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Logs)
 	{
+		if (key == 'e' || (m_ShowEvents && key == 'x'))
+		{
+			if (key == 'e') m_ShowEvents = !m_ShowEvents;
+			else m_EventFloor = ToU64 (Field ("events.cursor"));
+			m_Scroll = 0;
+			m_Dirty = true;
+			return;
+		}
 		if (key == '/')
 		{
 			BeginPrompt (PromptKind::LogFilter, "filter log text: ", m_LogFilter);

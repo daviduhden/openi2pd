@@ -733,3 +733,16 @@ Android displays only an advisory if a share exceeds half.
 No group key leaves the sampler and no count changes routing or bans.
 SSU2 IPC values are 0 for direct mode, 1 for a delegated bound port and
 2 for requested delegation without an observed port.
+
+## Router events
+
+In Logs press e for the 32-entry process-local ring, / to match a
+token or timestamp and x to hide the current view. Android Logs has
+a separate events chip and local clear button. Neither clears files.
+Each snapshot replaces the previous one. Rows are sequence, start
+generation, observation time (Unix seconds), kind, previous and current
+value separated by slashes. The first sequence minus one gives the
+overwritten count. Use sequence for order even if the clock steps.
+START and STOP mean lifecycle requests. ONLINE is transport intent.
+IPv4 and IPv6 values follow RouterStatus in RouterContext.h. A process
+exit discards all events and resets both counters.

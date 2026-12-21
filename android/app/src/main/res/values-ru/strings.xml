@@ -640,4 +640,6 @@ Defines native Android application resources.
     <string name="book_drop">Удалить вариант</string>
     <string name="book_queued">Запрос в очереди. Обновите список перед повтором.</string>
     <string name="diversity_notice">Ограниченная выборка указывает на возможное снижение разнообразия узлов.</string>
+    <string name="router_events">События маршрутизатора</string>
+    <string name="event_clear">Очистить список событий</string>
 </resources>

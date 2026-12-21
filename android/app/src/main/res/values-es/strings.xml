@@ -636,4 +636,6 @@ Defines native Android application resources.
     <string name="book_drop">Quitar alternativa</string>
     <string name="book_queued">Solicitud en cola. Actualiza antes de reintentar.</string>
     <string name="diversity_notice">Una muestra limitada sugiere menor diversidad de pares.</string>
+    <string name="router_events">Eventos del router</string>
+    <string name="event_clear">Limpiar vista de eventos</string>
 </resources>

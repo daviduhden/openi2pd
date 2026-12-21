@@ -43,6 +43,13 @@
 #include "Tunnel.h"
 #include "CryptoKey.h"
 #include "RouterContext.h"
+#include "RouterEvents.h"
+
+i2p::util::RouterEvents & i2p::util::Events ()
+{
+	static RouterEvents ring;
+	return ring;
+}
 
 namespace i2p
 {
@@ -647,6 +654,7 @@ void RouterContext::SetStatus (RouterStatus status)
 	auto previous = m_Status.exchange (status, std::memory_order_relaxed);
 	if (previous != status)
 	{
+		util::Events ().Record (util::RouterEvents::Kind::IPv4, previous, status);
 		LogPrint (eLogInfo, "Router: network status v4 changed ", ROUTER_STATUS_NAMES[previous], " -> ",
 			ROUTER_STATUS_NAMES[status]);
 		switch (status)
@@ -682,6 +690,7 @@ void RouterContext::SetStatusV6 (RouterStatus status)
 	auto previous = m_StatusV6.exchange (status, std::memory_order_relaxed);
 	if (previous != status)
 	{
+		util::Events ().Record (util::RouterEvents::Kind::IPv6, previous, status);
 		LogPrint (eLogInfo, "Router: network status v6 changed ", ROUTER_STATUS_NAMES[previous], " -> ",
 			ROUTER_STATUS_NAMES[status]);
 		switch (status)

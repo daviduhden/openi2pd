@@ -57,6 +57,7 @@
 #include "Transports.h"
 #include "RouterInfo.h"
 #include "RouterContext.h"
+#include "RouterEvents.h"
 #include "PersistentStorage.h"
 #include "Tunnel.h"
 #include "HTTP.h"
@@ -1432,6 +1433,7 @@ namespace util
 
 	bool Daemon_Singleton::start ()
 	{
+		Events ().Record (RouterEvents::Kind::Start, 0, 1);
 		RouterMemoryPressure ().Reset ();
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->privsepLog)
@@ -1686,6 +1688,7 @@ namespace util
 
 	bool Daemon_Singleton::stop ()
 	{
+		Events ().Record (RouterEvents::Kind::Stop, 1, 0);
 		if (d->progress.joinable ())
 		{
 			d->progress.request_stop ();

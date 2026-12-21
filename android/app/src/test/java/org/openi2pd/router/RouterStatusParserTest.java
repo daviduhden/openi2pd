@@ -41,6 +41,10 @@ public class RouterStatusParserTest {
         assertEquals("CPCDDD+M-+.-", parse("hybrid=CPCDDD+M-+.-").hybrid());
         assertEquals(0, parse("progress.stalled=128").unresponsive());
         assertEquals(2, parse("memory.pressure=2").memoryPressure());
+        String events = "9/1/17/IPv4/2/3,10/2/15/START/0/1";
+        assertEquals(2, RouterStatusParser.parseEvents(parse("events=" + events).events()).size());
+        assertEquals(0, RouterStatusParser.parseEvents(events.replace("START", "other")).size());
+        assertEquals(0, RouterStatusParser.parseEvents(events.replace("10/", "11/")).size());
         assertEquals(0, parse("memory.pressure=4").memoryPressure());
     }
 

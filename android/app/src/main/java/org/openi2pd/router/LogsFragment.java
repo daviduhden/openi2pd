@@ -83,6 +83,12 @@ public class LogsFragment extends Fragment {
     private Handler searchHandler;
 
     private final List<LogEntry> allLogs = new ArrayList<>();
+    private final List<LogEntry> events = new ArrayList<>();
+    private long eventFloor;
+
+    private List<LogEntry> selectedRows() {
+        return filterId == R.id.filter_events ? events : allLogs;
+    }
     private final Runnable applySearchFilter = () -> applyFilters(false);
     private String query = "";
     private int filterId = R.id.filter_all;
@@ -165,8 +171,14 @@ public class LogsFragment extends Fragment {
             applyFilters(false);
         });
 
-        clearLogs.setOnClickListener(ignored
-                -> new MaterialAlertDialogBuilder(requireContext())
+        clearLogs.setOnClickListener(ignored -> {
+            if (filterId == R.id.filter_events) {
+                if (!events.isEmpty()) eventFloor = events.get(events.size() - 1).sequence();
+                events.clear();
+                applyFilters(false);
+                return;
+            }
+            new MaterialAlertDialogBuilder(requireContext())
                         .setTitle(R.string.confirm_clear_logs_title)
                         .setMessage(R.string.confirm_clear_logs_message)
                         .setNegativeButton(R.string.action_cancel, null)
@@ -177,7 +189,18 @@ public class LogsFragment extends Fragment {
                                                  Toast.LENGTH_SHORT)
                                             .show();
                                 })
-                        .show());
+                        .show();
+        });
+
+        viewModel.getSnapshot().observe(getViewLifecycleOwner(), snapshot -> {
+            List<LogEntry> rows = RouterStatusParser.parseEvents(snapshot == null ? "" : snapshot.events());
+            if (!rows.isEmpty() && rows.get(rows.size() - 1).sequence() < eventFloor) eventFloor = 0;
+            events.clear();
+            for (LogEntry row : rows) {
+                if (row.sequence() > eventFloor) events.add(row);
+            }
+            if (filterId == R.id.filter_events) applyFilters(true);
+        });
 
         progress.setContentDescription(getString(R.string.logs_loading));
 
@@ -227,8 +250,8 @@ public class LogsFragment extends Fragment {
         boolean wasAtBottom = isAtBottom();
         List<LogEntry> filtered = new ArrayList<>();
         String normalizedQuery = query.toLowerCase(Locale.ROOT);
-        for (LogEntry entry : allLogs) {
-            if (matchesLevel(entry) && matchesQuery(entry, normalizedQuery)) {
+        for (LogEntry entry : selectedRows()) {
+            if ((filterId == R.id.filter_events || matchesLevel(entry)) && matchesQuery(entry, normalizedQuery)) {
                 filtered.add(entry);
             }
         }
@@ -288,9 +311,9 @@ public class LogsFragment extends Fragment {
         boolean empty = adapter == null || adapter.getItemCount() == 0;
         emptyText.setVisibility(empty ? View.VISIBLE : View.GONE);
         if (empty && emptyText != null) {
-            if (allLogs.isEmpty() && !serviceConnected) {
+            if (selectedRows().isEmpty() && !serviceConnected) {
                 emptyText.setText(R.string.logs_loading);
-            } else if (allLogs.isEmpty()) {
+            } else if (selectedRows().isEmpty()) {
                 emptyText.setText(R.string.logs_empty);
             } else {
                 emptyText.setText(R.string.logs_empty_filtered);
@@ -311,7 +334,7 @@ public class LogsFragment extends Fragment {
             return;
         }
         int shown = adapter == null ? 0 : adapter.getItemCount();
-        int retained = allLogs.size();
+        int retained = selectedRows().size();
         if (retained == 0) {
             summary.setVisibility(View.GONE);
             return;
@@ -325,7 +348,8 @@ public class LogsFragment extends Fragment {
         if (clearLogs != null) {
             // Without a bound service there is no retained list to
             // clear.
-            clearLogs.setEnabled(serviceConnected && !allLogs.isEmpty());
+            clearLogs.setText(filterId == R.id.filter_events ? R.string.event_clear : R.string.action_clear_logs);
+            clearLogs.setEnabled(serviceConnected && !selectedRows().isEmpty());
         }
     }
 

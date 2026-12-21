@@ -29,6 +29,7 @@
 #include <algorithm>
 #include "Config.h"
 #include "RouterContext.h"
+#include "RouterEvents.h"
 #include "PostQuantum.h"
 #include <cstring>
 #include <mutex>
@@ -207,6 +208,12 @@ namespace i2p::util
 			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
 			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
+			const auto events = Events ().Read ();
+			sink ("events", events.Encode ());
+			sink ("events.cursor", std::to_string (events.cursor));
+			sink ("events.generation", std::to_string (events.generation));
+			sink ("events.lost", std::to_string (events.cursor > events.rows.size ()
+				? events.cursor - events.rows.size () : 0));
 			const auto shares = Concentration ();
 			sink ("diversity", Row (shares[0], shares[1], shares[2], shares[3]));
 			sink ("diversity.warning", std::ranges::max (shares) > 5 ? std::string ("1") : std::string ("0"));

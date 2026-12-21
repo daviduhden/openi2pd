@@ -19,6 +19,7 @@
 #include "Timestamp.h"
 #include "MemoryPressure.h"
 #include "RouterContext.h"
+#include "RouterEvents.h"
 #include "I2NPProtocol.h"
 #include "NetDb.hpp"
 #include "Transports.h"
@@ -1865,9 +1866,9 @@ namespace transport
 
 	void Transports::SetOnline (bool online)
 	{
-		if (m_IsOnline != online)
+		if (m_IsOnline.exchange (online) != online)
 		{
-			m_IsOnline = online;
+			i2p::util::Events ().Record (i2p::util::RouterEvents::Kind::Online, !online, online);
 			if (online)
 			{
 				// Callers are the admin queue and the signal thread (SIGCONT),

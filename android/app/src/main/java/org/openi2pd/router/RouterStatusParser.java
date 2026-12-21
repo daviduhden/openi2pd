@@ -122,7 +122,28 @@ final class RouterStatusParser {
                         values.get("rates3")), metrics, intValue(values.get("queue.stalled"), 0, false),
                 values.get("hybrid"), intValue(values.get("progress.stalled"), 0, false),
                 intValue(values.get("memory.pressure"), 0, false),
-                "1".equals(values.get("diversity.warning")));
+                "1".equals(values.get("diversity.warning")), values.get("events"), values.get("reachability"));
+    }
+
+    /** Decode a complete native event snapshot, rejecting gaps and arbitrary labels. */
+    static List<LogEntry> parseEvents(String text) {
+        if (text == null || text.isEmpty() || text.length() > 3072) return java.util.Collections.emptyList();
+        String[] rows = text.split(",", 33);
+        if (rows.length > 32) return java.util.Collections.emptyList();
+        List<LogEntry> result = new java.util.ArrayList<>();
+        long last = 0;
+        for (String row : rows) {
+            if (!row.matches("[0-9]{1,19}/[0-9]{1,19}/[0-9]{1,12}/(START|STOP|IPv4|IPv6|ONLINE)/[0-9]{1,3}/[0-9]{1,3}")) {
+                return java.util.Collections.emptyList();
+            }
+            String[] parts = row.split("/", 6);
+            long id = longValue(parts[0], 0);
+            if (id <= 0 || (last != 0 && id != last + 1)) return java.util.Collections.emptyList();
+            result.add(new LogEntry(id, longValue(parts[2], 0), "info",
+                    "#" + id + " G" + parts[1] + " " + parts[3] + " " + parts[4] + " → " + parts[5]));
+            last = id;
+        }
+        return result;
     }
 
     /*
