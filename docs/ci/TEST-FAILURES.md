@@ -2241,3 +2241,12 @@ appeared on OpenSSL 3 (50697177253) and 4 (50697309668), and on the
 distribution toolchains (50697182198). The [Clang OpenSSL 4 job](https://github.com/daviduhden/openi2pd/actions/runs/50698204436/job/156444810875)
 on ad573228 subsequently passed test-su3-bounds and all 284 tests.
 The later subject binding, CRLs and EC fixtures were absent there.
+
+### Perl provisioning quality gate on 8633b15d
+
+[50699046948](https://github.com/daviduhden/openi2pd/actions/runs/50699046948),
+job 156454095745. Test::More passed 1716 assertions. Perl::Critic then
+failed on octal expressions, RNG handle lifetime, argument unpacking and
+an ambiguous verifier name. Keep one exact-length read per account,
+close before writing, and assert distinct credentials without TAP data.
+The correction is pending manual validation.

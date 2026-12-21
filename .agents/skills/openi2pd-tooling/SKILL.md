@@ -122,6 +122,10 @@ a TUI client.
 
 ## Known issues and decisions
 
+In provisioning tools, close the randomness source before writing a
+credential. Keep permission checks explicit with octal conversions.
+Multi-account tests must compare results without revealing operands in TAP.
+
 - Check OpenBSD dependent phases independently of VM setup and artifact
   upload. Removing one success gate must name that step even when
   its siblings use the same condition. Keep phase checks separate to

@@ -33,8 +33,16 @@ sub check_inputs {
     die "POSIX provisioning required\n" if $^O eq 'MSWin32';
     my @parent = stat q{.};
     die "Use a private working directory\n"
-        if !@parent || $parent[4] != $> || ($parent[2] & 0077);
+        if !@parent || $parent[4] != $> || ($parent[2] & oct q{077});
     return;
+}
+
+sub random_token {
+    open my $rng, '<:raw', '/dev/urandom' or die "Random source unavailable\n";
+    my $length = read $rng, my $bytes, 32;
+    close $rng or die "Random source close failed\n";
+    die "Random source failed\n" if !defined $length || $length != 32;
+    return unpack 'H*', $bytes;
 }
 
 sub provision {
@@ -44,17 +52,13 @@ sub provision {
     my $directory = "$service-clients";
     mkdir $directory, 0700 or die "Cannot create a fresh output directory\n";
     chdir $directory or die "Cannot enter private output directory\n";
-    open my $rng, '<:raw', '/dev/urandom' or die "Random source unavailable\n";
     my $records = q{};
     for my $name (@names) {
-        my $length = read $rng, my $bytes, 32;
-        die "Random source failed\n" if !defined $length || $length != 32;
-        my $token = unpack 'H*', $bytes;
+        my $token = random_token();
         my $prefix = "$service:$name:";
         write_private("$name.token", "$token\n");
         $records .= $prefix . sha256_hex($prefix . $token) . "\n";
     }
-    close $rng or die "Random source close failed\n";
     write_private('policy.new', $records);
     rename 'policy.new', "$service.auth" or die "Cannot publish policy\n";
     return;

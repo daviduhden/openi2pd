@@ -21,7 +21,7 @@ sub read_record {
     my ($path) = @_;
     open my $in, '<:raw', $path or die "Cannot open output\n";
     my @info = stat $in;
-    is($info[2] & 0777, 0600, 'private mode');
+    is($info[2] & oct(q{777}), oct(q{600}), 'private mode');
     my $line = <$in>;
     ok(!defined scalar <$in>, 'single record');
     close $in or die "Cannot close output\n";
@@ -32,9 +32,10 @@ sub read_record {
 my $script = "$Bin/../scripts/provision-client-auth.pl";
 
 sub invoke {
+    my (@args) = @_;
     my ($capture, $path) = tempfile(UNLINK => 1);
     my $sink = '>&' . fileno($capture);
-    my $pid = open3(my $input, $sink, $sink, $^X, $script, @_);
+    my $pid = open3(my $input, $sink, $sink, $^X, $script, @args);
     close $input or die "Cannot close input\n";
     waitpid($pid, 0) == $pid or die "Cannot wait for helper\n";
     my $status = $?;
@@ -56,11 +57,16 @@ for my $service (qw(sam i2cp)) {
     my $dir = "$service-clients";
     my $token = read_record("$dir/one.token");
     ok($token =~ /\A[0-9a-f]{64}\z/xms, '256-bit token encoding');
-    my $record = read_record("$dir/$service.auth");
+    my $policy_verifier = read_record("$dir/$service.auth");
     my $prefix = "$service:one:";
-    ok($record eq $prefix . sha256_hex($prefix . $token), 'scoped verifier');
+    ok($policy_verifier eq $prefix . sha256_hex($prefix . $token), 'scoped verifier');
     ok(invoke($service, 'one') != 0, 'refuse overwrite');
     ok(read_record("$dir/one.token") eq $token, 'original retained');
 }
+my $pair = tempdir(DIR => $root);
+chdir $pair or die "Cannot enter fresh directory\n";
+is(invoke('sam', 'one', 'two'), 0, 'independent credentials per account');
+ok(read_record('sam-clients/one.token') ne read_record('sam-clients/two.token'),
+    'distinct random sources per request');
 chdir $previous or die "Cannot restore directory\n";
 done_testing();
