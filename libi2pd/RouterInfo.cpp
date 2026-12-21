@@ -1205,8 +1205,34 @@ namespace data
 		return bufbe64toh (buf + size) > m_Timestamp.load ();
 	}
 
+	std::shared_ptr<RouterInfo> RouterInfo::ReadFromArtifact (const std::string & ident)
+	{
+		static_assert (MAX_RI_BUFFER_SIZE == ROUTER_CACHE_LIMIT);
+		if (!IsValidArtifactName (StorageArtifact::RouterInfoCache, ident)) return nullptr;
+		auto buffer = std::make_shared<Buffer> ();
+		const auto count = ReadDelegatedInput (std::string (ROUTER_CACHE_INPUT) + ident,
+			std::span<char> (reinterpret_cast<char *> (buffer->data ()), buffer->size ()));
+		if (!count || !*count) return nullptr;
+		auto parsed = std::make_shared<RouterInfo> (std::move (buffer), *count);
+		parsed->SetUpdated (false);
+		return parsed;
+	}
+
 	const uint8_t * RouterInfo::LoadBuffer (const std::string & fullPath)
 	{
+		if (RequiresArtifactStorage ())
+		{
+			if (!GetRouterIdentity ()) return nullptr;
+			if (auto cached = GetBuffer ()) return cached;
+			// Never hold the buffer lock during IPC or verification.
+			const auto snapshot = ReadFromArtifact (GetIdentHashBase64 ());
+			if (!snapshot || snapshot->IsUnreachable () || !snapshot->GetRouterIdentity ()
+				|| snapshot->GetIdentHash () != GetIdentHash ()) return nullptr;
+			auto verified = snapshot->GetSharedBuffer ();
+			std::lock_guard lock (m_BufferMutex);
+			if (!m_Buffer && snapshot->GetTimestamp () == GetTimestamp ()) m_Buffer = std::move (verified);
+			return m_Buffer ? m_Buffer->data () : nullptr;
+		}
 		std::lock_guard<std::mutex> l (m_BufferMutex);
 		if (!m_Buffer)
 		{

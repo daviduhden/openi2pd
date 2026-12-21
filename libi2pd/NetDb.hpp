@@ -571,6 +571,9 @@ namespace data
 		}
 
 		void Load ();
+		// Check the expected shard under the storage lock. Release
+		// it before calling the data worker or parsing the record.
+		std::shared_ptr<RouterInfo> ReadStoredRouterInfo (const std::string & path, const std::string & ident);
 		bool LoadRouterInfo (const std::string & path, uint64_t ts);
 		void SaveUpdated ();
 		void PersistRouters (std::list<std::pair<std::string, std::shared_ptr<RouterInfo::Buffer>>> && update,

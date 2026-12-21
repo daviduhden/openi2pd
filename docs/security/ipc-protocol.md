@@ -520,14 +520,39 @@ Direct mode keeps the original filenames and contents.
 | 7, 8, 9 | `sam.crt`, `i2cp.crt`, `tunnel.crt` | 65,536 |
 | 10, 11, 12 | `sam.key`, `i2cp.key`, `tunnel.key` | 16,384 |
 | 13 | `family/<local-family-name>.key` | 16,384 |
+| 14 | `ri-<hash>` | 4,096 |
+| 15 | `pp-<hash>` | 16,384 |
 
 Read class numbers are independent of write kinds. The worker checks
-the entire selector against the requested class. Only the family class
-can descend one directory, opened separately without following links.
-Provision a regular, nonempty, singly linked file readable by the worker,
+the entire selector against the requested class. The family class
+uses a fixed directory, opened separately without following links.
+For classes 1–13 provision a regular, nonempty, singly linked file readable by the worker,
 owned by its UID or root, with no group or other permissions. The family
 directory must have a trusted owner and deny group and other writes.
 Operator updates should use atomic replacement.
+
+Classes 14 and 15 select worker-owned cache files. The selector encodes
+a canonical 44-character I2P base64 identity with padding. The worker
+decodes and re-encodes the hash before deriving the directory, shard
+and leaf from the same layout as write kinds 1 and 2. Reads and removals
+never create missing directories. Directories and regular single-link
+files must belong to the worker and deny group and other writes.
+At worker startup the data root must already exist and belong to the
+worker UID. Missing top-level cache directories are provisioned before
+the sandbox. Shards are created on the first write. Legacy worker-owned
+0755 directories and 0644 cache entries remain usable. Group-writable
+directories fail the check. Private input classes 1–13 retain their
+stricter file mode checks.
+
+On startup and stored visits the core checks that the discovered path
+matches the expected shard. It verifies the returned RouterInfo and
+matches its identity. Lazy reload also requires the same publication
+time. A failed read or an unsupported selector does not authorize
+deletion. After a successful read the core may request typed removal of
+an invalid descriptor. Profile expiry uses the same typed removal path
+as before, including when a worker is unavailable. These operations
+require exclusive ownership of the data directory. Removal targets the
+canonical name and does not compare the file with a prior snapshot.
 
 * `ReadPrivateInput` (35) carries big-endian generation and byte offset
   (u32), read class (u8) and a u32-length selector of at most 49 bytes.
@@ -552,7 +577,8 @@ still receives and parses the plaintext.
 
 | Artifact | Delegation under this option | Remaining core activity |
 |---|---|---|
-| RouterInfo cache, profiles, destination keys | Write and removal through kinds 1–3 | Loading, discovery and parsing |
+| RouterInfo cache and peer profiles | Write and removal through kinds 1–2 and reads through classes 14–15 | Directory enumeration, profile expiry metadata, parsing and validation |
+| Destination keys | Write and removal through kind 3 | Loading, discovery and parsing |
 | Garlic tags, address book, subscriptions | Typed updates through kinds 4–8 | Loading, parsing and lookup |
 | Network plan | Kind 9 publication | Bootstrap read before worker startup |
 | Managed tunnels | Creation and updates through kinds 10–11 and registered reads | Profile enumeration, parsing and activation |

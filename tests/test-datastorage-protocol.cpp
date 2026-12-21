@@ -119,11 +119,16 @@ int main ()
 		check (MessageType::ReadPrivateInput, 62);
 		check (MessageType::PrivateInputReply, 8258);
 		const auto base = "managed-" + std::string (32, '9');
-		const std::array<std::string, 13> valid { "lease-access", "managed-server-ports",
+		const auto hash = std::string (43, 'A') + '=';
+		const std::array<std::string, 15> valid { "lease-access", "managed-server-ports",
 			base + ".profile", base + ".identity", "sam.auth", "i2cp.auth", "sam.crt",
-			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key" };
-		constexpr std::array<size_t, 13> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
-			65536, 65536, 16384, 16384, 16384, 16384 };
+			"i2cp.crt", "tunnel.crt", "sam.key", "i2cp.key", "tunnel.key", "family/member.key",
+			"ri-" + hash, "pp-" + hash };
+		constexpr std::array<size_t, 15> limits { 512, 1024, 1024, 4096, 8192, 8192, 65536,
+			65536, 65536, 16384, 16384, 16384, 16384, 4096, 16384 };
+		for (const auto & bad : { "ri-" + std::string (42, 'A') + "B=", "pp-" + hash + "/",
+			"pp-" + hash.substr (1), "pp/" + hash, "ri-/" + hash.substr (1), "dk-" + hash })
+			assert (!i2p::data::ClassifyPrivateInput (bad).kind);
 		for (size_t i = 0; i < valid.size (); ++i)
 		{
 			const auto spec = i2p::data::ClassifyPrivateInput (valid[i]);

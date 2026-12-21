@@ -446,7 +446,14 @@ namespace data
 			std::lock_guard<std::mutex> l (m_BufferMutex);
 			return m_Buffer ? m_Buffer->data () : nullptr;
 		};
-		const uint8_t * LoadBuffer (const std::string & fullPath); // load if necessary
+		/// Request one canonical cache entry. A missing or failed
+		/// worker yields null. Check identity and reachability before
+		/// accepting the returned signature-checked parse.
+		static std::shared_ptr<RouterInfo> ReadFromArtifact (const std::string & ident);
+		/// Restore a missing buffer. Delegated reads use this peer's
+		/// hash and must match its published time. The raw pointer
+		/// remains borrowed only until the next buffer replacement.
+		const uint8_t * LoadBuffer (const std::string & fullPath);
 		size_t GetBufferLen () const
 		{
 			std::lock_guard<std::mutex> l (m_BufferMutex);

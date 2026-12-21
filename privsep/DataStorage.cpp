@@ -331,20 +331,28 @@ namespace
 	}
 
 	/*
-	 * Open (or create, mode 0700) one child directory of @a root. The
-	 * entry is checked with AT_SYMLINK_NOFOLLOW and then re-checked
+	 * Only write and bootstrap may create a missing directory.
+	 * Report absence separately from policy and I/O failures.
+	 * Check the entry with AT_SYMLINK_NOFOLLOW and then re-check
 	 * through the opened descriptor so a replaced entry between the two
 	 * calls is detected.
 	 */
-	int OpenChildDirectory (int root, std::string_view child)
+	int OpenChildDirectory (int root, std::string_view child, bool create = true, bool * missing = nullptr)
 	{
+		if (missing) *missing = false;
 		if (child.empty () || child.find ('/') != std::string_view::npos || child.find ('\0') != std::string_view::npos)
 			return -1;
 		const std::string name (child);
 		struct stat named { };
 		if (::fstatat (root, name.c_str (), &named, AT_SYMLINK_NOFOLLOW) != 0)
 		{
-			if (errno != ENOENT || ::mkdirat (root, name.c_str (), 0700) != 0) return -1;
+			if (errno != ENOENT) return -1;
+			if (!create)
+			{
+				if (missing) *missing = true;
+				return -1;
+			}
+			if (::mkdirat (root, name.c_str (), 0700) != 0) return -1;
 			if (::fstatat (root, name.c_str (), &named, AT_SYMLINK_NOFOLLOW) != 0) return -1;
 		}
 		if (!S_ISDIR (named.st_mode) || named.st_uid != ::geteuid ()) return -1;
@@ -352,7 +360,7 @@ namespace
 		if (opened.value < 0) return -1;
 		struct stat actual { };
 		if (::fstat (opened.value, &actual) || actual.st_dev != named.st_dev || actual.st_ino != named.st_ino
-			|| !S_ISDIR (actual.st_mode) || actual.st_uid != ::geteuid ())
+			|| !S_ISDIR (actual.st_mode) || actual.st_uid != ::geteuid () || (actual.st_mode & 0022))
 			return -1;
 		return opened.Release ();
 	}
@@ -447,14 +455,15 @@ namespace
 
 	bool RemoveArtifact (int root, const TargetLayout & layout)
 	{
-		Fd kindDirectory { OpenChildDirectory (root, layout.directory) };
-		if (kindDirectory.value < 0) return false;
+		bool missing = false;
+		Fd kindDirectory { OpenChildDirectory (root, layout.directory, false, &missing) };
+		if (kindDirectory.value < 0) return missing;
 		int directory = kindDirectory.value;
 		Fd shardDirectory;
 		if (!layout.shard.empty ())
 		{
-			shardDirectory.value = OpenChildDirectory (directory, layout.shard);
-			if (shardDirectory.value < 0) return false;
+			shardDirectory.value = OpenChildDirectory (directory, layout.shard, false, &missing);
+			if (shardDirectory.value < 0) return missing;
 			directory = shardDirectory.value;
 		}
 		struct stat target { };
@@ -489,9 +498,24 @@ namespace
 		bool Load (int root, std::string_view selector, size_t limit)
 		{
 			name = selector;
-			Fd directory;
+			Fd directory, shard;
+			TargetLayout layout;
 			const char * leaf = name.c_str ();
-			if (selector.starts_with ("family/"))
+			const bool router = selector.starts_with (i2p::data::ROUTER_CACHE_INPUT);
+			const bool cache = router || selector.starts_with (i2p::data::PROFILE_CACHE_INPUT);
+			if (cache)
+			{
+				using i2p::data::StorageArtifact;
+				const auto kind = router ? StorageArtifact::RouterInfoCache : StorageArtifact::PeerProfile;
+				if (!BuildLayout (kind, selector.substr (3), layout)) return false;
+				directory.value = OpenChildDirectory (root, layout.directory, false);
+				if (directory.value < 0) return false;
+				shard.value = OpenChildDirectory (directory.value, layout.shard, false);
+				if (shard.value < 0) return false;
+				root = shard.value;
+				leaf = layout.file.c_str ();
+			}
+			else if (selector.starts_with ("family/"))
 			{
 				directory.value = ::openat (root, "family", O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
 				struct stat parent {};
@@ -504,8 +528,9 @@ namespace
 			Fd file { ::openat (root, leaf, O_RDONLY | O_NOFOLLOW | O_CLOEXEC | O_NONBLOCK) };
 			struct stat st {};
 			if (file.value < 0 || ::fstat (file.value, &st) || !S_ISREG (st.st_mode)
-				|| st.st_nlink != 1 || (st.st_uid && st.st_uid != ::geteuid ())
-				|| (st.st_mode & 0077) || st.st_size <= 0 || st.st_size > static_cast<off_t> (limit))
+				|| st.st_nlink != 1 || ((cache || st.st_uid) && st.st_uid != ::geteuid ())
+				|| (st.st_mode & (cache ? 0022 : 0077))
+				|| st.st_size <= 0 || st.st_size > static_cast<off_t> (limit))
 				return false;
 			bytes.resize (static_cast<size_t> (st.st_size));
 			size_t used = 0;

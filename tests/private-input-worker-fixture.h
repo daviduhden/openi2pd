@@ -11,6 +11,7 @@
 #include <array>
 #include <cassert>
 #include <filesystem>
+#include <span>
 #include <string>
 #include <string_view>
 #include <vector>
@@ -78,6 +79,53 @@ namespace
 		assert (worker.Write (i2p::data::StorageArtifact::TunnelIdentity, identity, record));
 		assert (worker.ReadPrivate (identity, bytes) == record.size ());
 		assert (std::equal (record.begin (), record.end (), bytes.begin ()));
+
+		// Cache lookups never create missing shards. Both classes
+		// derive disjoint full paths from the same canonical hash.
+		const auto hash = std::string (43, 'A') + '=';
+		const auto info = "ri-" + hash;
+		const auto profile = "pp-" + hash;
+		const auto netShard = directory / "netDb" / "rA";
+		const auto peerShard = directory / "peerProfiles" / "pA";
+		refused (info, 4096);
+		refused (profile, 16384);
+		assert (worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
+		assert (worker.Remove (i2p::data::StorageArtifact::PeerProfile, hash));
+		assert (!fs::exists (netShard) && !fs::exists (peerShard));
+		const std::vector<uint8_t> ri (4096, 12), ini (16384, 34);
+		assert (worker.Write (i2p::data::StorageArtifact::RouterInfoCache, hash, ri));
+		assert (worker.Write (i2p::data::StorageArtifact::PeerProfile, hash, record));
+		// Provision the upper bound without relying on a single
+		// maximum-size write IPC record on every supported OS.
+		const auto profileFile = peerShard / ("profile-" + hash + ".txt");
+		assert (i2p::fs::AtomicWritePrivate (profileFile.string (),
+			std::string_view (reinterpret_cast<const char *> (ini.data ()), ini.size ())));
+		std::vector<char> cache (16384);
+		assert (worker.ReadPrivate (info, std::span (cache).first (4096)) == ri.size ());
+		assert (std::equal (ri.begin (), ri.end (), cache.begin ()));
+		assert (worker.ReadPrivate (profile, cache) == ini.size ());
+		assert (std::equal (ini.begin (), ini.end (), cache.begin ()));
+		const auto target = netShard / ("routerInfo-" + hash + ".dat");
+		assert (!::chmod (netShard.c_str (), 0770));
+		refused (info, 4096);
+		assert (!worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
+		assert (!::chmod (netShard.c_str (), 0755));
+		assert (!::chmod (target.c_str (), 0644));
+		assert (worker.ReadPrivate (info, std::span (cache).first (4096)) == ri.size ());
+		fs::create_hard_link (target, directory / "alias");
+		refused (info, 4096);
+		assert (!worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
+		assert (fs::remove (directory / "alias"));
+		fs::rename (netShard, directory / "held");
+		fs::create_directory_symlink (directory / "held", netShard);
+		refused (info, 4096);
+		assert (!worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
+		assert (fs::remove (netShard));
+		fs::rename (directory / "held", netShard);
+		assert (worker.Remove (i2p::data::StorageArtifact::RouterInfoCache, hash));
+		assert (!fs::exists (target));
+		assert (worker.Remove (i2p::data::StorageArtifact::PeerProfile, hash));
+		refused (profile, 16384);
 
 		// Nested reads pin the lock boundary of the TLS callbacks.
 		i2p::data::InstallArtifactStorage ({}, {}, [&worker] (auto name, auto output)

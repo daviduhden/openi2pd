@@ -364,6 +364,14 @@ the direct file as a fallback.
   and exact extent before exposing any bytes. Exercise nested TLS reads
   after releasing the channel lock and deny local fallback on transport
   failure. Keep the bootstrap network plan outside this contract.
+- Trace delegated RouterInfo bytes through startup, stored visits and
+  lazy buffer restoration. Require the exact shard, hash, signature
+  and, on restoration, the prior timestamp. Distinguish a failed
+  read from a completed read of an invalid descriptor before removal.
+  Check profile loads against a conflicting local file and observe
+  removal refusal with expired fixtures. Reads and idempotent removals
+  must leave missing shards absent. Directory enumeration and profile
+  expiry metadata remain in the core.
   Review garlic tag retirement before publication, and
   preserve preprovisioned tunnel key reads without granting arbitrary
   creation. Trace identity, ETag, index, backup, tombstone, source and

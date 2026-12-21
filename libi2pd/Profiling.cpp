@@ -186,13 +186,25 @@ namespace data
 				LogPrint (eLogWarning, "Profiling: Storage is not initialized; skipping profile load");
 				return;
 			}
-			const auto path = GetProfilingRuntime ().storage.Path (ident);
-			if (!i2p::fs::Exists (path))
+			if (RequiresArtifactStorage ())
 			{
-				LogPrint (eLogWarning, "Profiling: No profile yet for ", ident);
-				return;
+				// Parse one complete snapshot under the same storage
+				// guard as replacement and expiry. A refusal must not
+				// reopen an older local copy.
+				std::string bytes (MAX_ARTIFACT_SIZE, '\0');
+				auto size = ReadDelegatedInput (std::string (PROFILE_CACHE_INPUT) + ident, bytes);
+				if (!size || !*size) return;
+				bytes.resize (*size);
+				std::istringstream input (std::move (bytes));
+				input.imbue (std::locale::classic ());
+				boost::property_tree::read_ini (input, pt);
 			}
-			boost::property_tree::read_ini (path, pt, std::locale::classic ());
+			else
+			{
+				const auto path = GetProfilingRuntime ().storage.Path (ident);
+				if (!i2p::fs::Exists (path)) return;
+				boost::property_tree::read_ini (path, pt, std::locale::classic ());
+			}
 		}
 		catch (std::exception & ex)
 		{
@@ -645,7 +657,8 @@ namespace data
 			return;
 		}
 		GetProfilingRuntime ().storage.SetPlace (requested);
-		if (!GetProfilingRuntime ().storage.Init (i2p::data::GetBase64SubstitutionTable ()))
+		if (!RequiresArtifactStorage () &&
+			!GetProfilingRuntime ().storage.Init (i2p::data::GetBase64SubstitutionTable ()))
 			throw std::runtime_error ("Profiling: Failed to initialize storage root");
 		GetProfilingRuntime ().storagePlace = requested;
 		GetProfilingRuntime ().storageInitialized = true;
@@ -783,7 +796,7 @@ namespace data
 				// A delegated profile is removed through the same authority that
 				// writes it. Falling back to a direct deletion would touch a file
 				// the installed backend owns.
-				if (i2p::data::IsArtifactStorageInstalled ())
+				if (i2p::data::RequiresArtifactStorage ())
 				{
 					if (!i2p::data::RemoveArtifact (i2p::data::StorageArtifact::PeerProfile, encoded))
 						LogPrint (eLogWarning, "Profiling: Can't remove expired peer profile ", encoded);

@@ -90,7 +90,15 @@ int main (int argc, char ** argv)
 
 	DataStorageClient client;
 	std::string error;
+	assert (!client.Start (root / "missing", error));
+	assert (!std::filesystem::exists (root / "missing"));
+	// Accept a legacy, non-writable-by-others cache directory
+	// and provision the absent profile store before startup.
+	assert (std::filesystem::create_directory (root / "netDb"));
+	assert (!::chmod ((root / "netDb").c_str (), 0755));
+	assert (!std::filesystem::exists (root / "peerProfiles"));
 	assert (client.Start (root, error));
+	assert (std::filesystem::is_directory (root / "peerProfiles"));
 	assert (client.Generation () == 1);
 	ExercisePrivateInputs (client, root);
 

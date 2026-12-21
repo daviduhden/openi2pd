@@ -100,8 +100,14 @@ struct PrivateInputSpec
 	size_t limit;
 };
 
-/// Closed selectors for the data worker. Only the family class
-/// has a subdirectory, opened separately from its validated leaf.
+/// The hash selects a cache entry, never a path. Shards are
+/// derived from the canonical identity by the worker.
+inline constexpr std::string_view ROUTER_CACHE_INPUT = "ri-";
+inline constexpr std::string_view PROFILE_CACHE_INPUT = "pp-";
+inline constexpr size_t ROUTER_CACHE_LIMIT = 4096;
+
+/// Closed selectors for the data worker. The only caller-supplied
+/// directory component is the fixed family directory.
 constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
 	if (name == "lease-access") return { 1, 512 };
@@ -118,6 +124,20 @@ constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 	if (name == "tunnel.key") return { 12, 16384 };
 	if (name.starts_with ("family/") && name.ends_with (".key")
 		&& IsLocalFamilyName (name.substr (7, name.size () - 11))) return { 13, 16384 };
+	// A 32-byte identity uses 43 symbols followed by '='. The
+	// last symbol's low two bits must be zero. The worker also
+	// decodes and re-encodes before deriving any path component.
+	if (name.size () == 47 && name.back () == '=' &&
+		(name.starts_with (ROUTER_CACHE_INPUT) || name.starts_with (PROFILE_CACHE_INPUT)))
+	{
+		constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
+		const auto hash = name.substr (3, 43);
+		if (hash.find_first_not_of (alphabet) == name.npos && alphabet.find (hash.back ()) % 4 == 0)
+		{
+			if (name.starts_with (ROUTER_CACHE_INPUT)) return { 14, ROUTER_CACHE_LIMIT };
+			return { 15, MAX_ARTIFACT_SIZE };
+		}
+	}
 	return { 0, 0 };
 }
 
@@ -222,6 +242,9 @@ void InstallArtifactStorage (ArtifactWriter writer, ArtifactRemover remover, Pri
 void ClearArtifactStorage ();
 /* true when an explicit (worker) backend is installed */
 bool IsArtifactStorageInstalled ();
+/// True for requested isolation even before installation and
+/// after teardown, or for any installed artifact capability.
+bool RequiresArtifactStorage ();
 /*
  * Write one artifact through the installed writer, or through the
  * direct backend while privsep.artifacts is disabled. A failed write

@@ -16,6 +16,7 @@
 #include <string.h>
 #include <algorithm>
 #include <fstream>
+#include <filesystem>
 #include <string_view>
 #include <vector>
 #include <map>
@@ -380,7 +381,8 @@ namespace data
 		{
 			std::lock_guard<std::mutex> storage (m_StorageMutex);
 			m_Storage.SetPlace (i2p::fs::GetDataDir ());
-			m_Storage.Init (i2p::data::GetBase64SubstitutionTable ());
+			// The worker provisions the root and creates shards on write.
+			if (!RequiresArtifactStorage ()) m_Storage.Init (i2p::data::GetBase64SubstitutionTable ());
 		}
 		bool automatic = false, manual = false;
 		i2p::config::GetOption ("floodfillauto", automatic);
@@ -1484,13 +1486,24 @@ namespace data
 		i2p::transport::transports.SendMessages (ih, std::move (requests));
 	}
 
+	std::shared_ptr<RouterInfo> NetDb::ReadStoredRouterInfo (const std::string & path, const std::string & ident)
+	{
+		if (!RequiresArtifactStorage ()) return std::make_shared<RouterInfo> (path);
+		if (!IsValidArtifactName (StorageArtifact::RouterInfoCache, ident)) return nullptr;
+		{
+			std::lock_guard lock (m_StorageMutex);
+			if (std::filesystem::path (path) != std::filesystem::path (m_Storage.Path (ident))) return nullptr;
+		}
+		return RouterInfo::ReadFromArtifact (ident);
+	}
+
 	bool NetDb::LoadRouterInfo (const std::string & path, uint64_t ts)
 	{
 		std::string fileIdent;
 		const auto kind = ClassifyRouterInfoFile (path, fileIdent);
 		if (kind == RouterInfoFileKind::Staging)
 		{
-			if (AreArtifactWritesDelegated ())
+			if (RequiresArtifactStorage ())
 			{
 				// The storage worker owns its own staging files once writes are
 				// delegated, so a leftover next to the cache was not produced by
@@ -1511,17 +1524,17 @@ namespace data
 			LogPrint (eLogWarning, "NetDb: Ignoring unexpected file in netDb storage ", path);
 			return true;
 		}
-		// Deleting a rejected cache file follows the same authority as
-		// writing it: a canonical cache name goes through the artifact
-		// remover, and only a name outside the artifact namespace is removed
-		// directly.
+		// Only a completed read can establish that a cached record
+		// should be removed. A failed RPC, foreign name or wrong
+		// shard must never trigger deletion or direct file access.
+		auto r = ReadStoredRouterInfo (path, fileIdent);
+		if (!r) return true;
 		auto removeCacheFile = [&path, &fileIdent] () -> bool
 		{
-			if (IsArtifactStorageInstalled () && IsValidArtifactName (StorageArtifact::RouterInfoCache, fileIdent))
+			if (RequiresArtifactStorage ())
 				return RemoveArtifact (StorageArtifact::RouterInfoCache, fileIdent);
 			return i2p::fs::Remove (path);
 		};
-		auto r = std::make_shared<RouterInfo> (path);
 		// Java's no-address grace period (ROUTER_INFO_EXPIRATION_INTRODUCED,
 		// 54 minutes): a descriptor whose addresses are not yet usable is
 		// still accepted within this window, because a router may publish its
@@ -1652,8 +1665,11 @@ namespace data
 		}
 		for (const auto & filename : files)
 		{
-			auto ri = std::make_shared<i2p::data::RouterInfo> (filename);
-			v (ri);
+			std::string ident;
+			if (ClassifyRouterInfoFile (filename, ident) != RouterInfoFileKind::Load) continue;
+			auto ri = ReadStoredRouterInfo (filename, ident);
+			if (ri && ri->GetRouterIdentity () && !ri->IsUnreachable () && ri->GetIdentHashBase64 () == ident)
+				v (ri);
 		}
 	}
 

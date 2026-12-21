@@ -12,6 +12,7 @@
  */
 
 #include <cassert>
+#include <cstring>
 #include <chrono>
 #include <cstdint>
 #include <filesystem>
@@ -205,6 +206,31 @@ int main ()
 	i2p::data::RouterProfile notOnDisk;
 	notOnDisk.Load (writerIdent);
 	assert (!notOnDisk.IsReal ());
+
+	// The delegated reader is authoritative even when a different
+	// direct profile exists. A refused removal cannot unlink it.
+	assert (i2p::fs::AtomicWrite (profilePath.string (), contents));
+	std::filesystem::last_write_time (profilePath, staleTime);
+	unsigned reads = 0;
+	i2p::data::InstallArtifactStorage (RecordingWriter (write, true), RecordingRemover (remove, false),
+		[&] (std::string_view selector, std::span<char> output) -> size_t
+		{
+			++reads;
+			assert (output.size () == i2p::data::MAX_ARTIFACT_SIZE);
+			if (selector == "pp-" + ident.ToBase64 ()) return 0;
+			assert (selector == "pp-" + writerIdent.ToBase64 ());
+			std::memcpy (output.data (), delegatedIni.data (), delegatedIni.size ());
+			return delegatedIni.size ();
+		});
+	i2p::data::RouterProfile fromWorker, unavailable;
+	fromWorker.Load (writerIdent);
+	unavailable.Load (ident);
+	assert (reads == 2 && fromWorker.IsReal () && !fromWorker.IsUpdated () && !unavailable.IsReal ());
+	auto delegatedCleanup = i2p::data::DeleteObsoleteProfiles ();
+	assert (delegatedCleanup.valid ());
+	delegatedCleanup.get ();
+	assert (remove.called && remove.kind == i2p::data::StorageArtifact::PeerProfile);
+	assert (remove.name == ident.ToBase64 () && std::filesystem::exists (profilePath));
 
 	// A failing writer returns false and keeps the profile dirty so the
 	// persistence pass retries instead of losing the update.

@@ -50,6 +50,14 @@ struct NetDbLifecycleTestAccess
 		database.m_Storage.SetPlace (root);
 		assert (database.m_Storage.Init (i2p::data::GetBase64SubstitutionTable ()));
 	}
+	static void Load (NetDb & database, const std::string & path, uint64_t now)
+	{
+		assert (database.LoadRouterInfo (path, now));
+	}
+	static std::shared_ptr<RouterInfo> Stored (NetDb & database, const IdentHash & ident)
+	{
+		return database.FindStoredRouter (ident);
+	}
 	static void Insert (NetDb & database, const std::shared_ptr<RouterInfo> & router)
 	{
 		std::lock_guard lock (database.m_RouterInfosMutex);
@@ -122,7 +130,7 @@ std::vector<uint8_t> BuildRouterInfo (const PrivateKeys & keys, uint64_t publish
 	buffer.insert (buffer.end (), body.begin (), body.end ());
 
 	std::vector<uint8_t> signature (identity->GetSignatureLen ());
-	keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ());
+	assert (!signature.empty () && keys.Sign (buffer.data (), static_cast<int> (buffer.size ()), signature.data ()));
 	buffer.insert (buffer.end (), signature.begin (), signature.end ());
 	return buffer;
 }
@@ -276,6 +284,84 @@ struct RecordedRemove
 // A cached RouterInfo is persisted and removed through the installed
 // artifact writer; no direct cache file appears, and the direct backend
 // keeps the previous on-disk name and bytes when nothing is installed.
+void TestDelegatedCache ()
+{
+	const auto root = MakeTempDir ("delegated-cache");
+	i2p::fs::DetectDataDir (root.string (), false);
+	NetDb database;
+	using Access = NetDbLifecycleTestAccess;
+	Access::InitStorage (database, root.string ());
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	const auto identity = keys.GetPublic ()->GetIdentHash ();
+	const auto name = identity.ToBase64 ();
+	const auto path = Access::Path (database, name);
+	const auto now = i2p::util::GetMillisecondsSinceEpoch ();
+	const auto original = BuildRouterInfo (keys, now - 10000);
+	auto bytes = original;
+	// Discovery sees this valid file. The reader must not use it,
+	// even on failure. A remove refusal also leaves it untouched.
+	assert (RouterInfo::SaveToFile (path, std::make_shared<RouterInfo::Buffer> (bytes.data (), bytes.size ())));
+	const auto stage = path + ".tmp-1";
+	std::ofstream (stage) << "staging";
+	unsigned reads = 0, removals = 0;
+	InstallArtifactStorage ({}, [&] (StorageArtifact kind, std::string_view id)
+	{
+		assert (kind == StorageArtifact::RouterInfoCache && id == name);
+		++removals;
+		return false;
+	}, [&] (std::string_view selector, std::span<char> out)
+	{
+		assert (selector == "ri-" + name && out.size () == MAX_RI_BUFFER_SIZE);
+		++reads;
+		if (!bytes.empty ()) std::memcpy (out.data (), bytes.data (), bytes.size ());
+		return bytes.size ();
+	});
+	Access::Load (database, stage, now);
+	Access::Load (database, (root / std::filesystem::path (path).filename ()).string (), now);
+	Access::Load (database, (root / "routerInfo-foreign.dat").string (), now);
+	assert (!reads && !removals && std::filesystem::exists (stage));
+	bytes.clear ();
+	Access::Load (database, path, now);
+	assert (reads == 1 && !removals && !database.GetNumRouters ());
+	bytes = original;
+	assert (!bytes.empty ());
+	bytes.at (bytes.size () - 1) ^= 1;
+	Access::Load (database, path, now);
+	assert (reads == 2 && removals == 1 && !database.GetNumRouters () && std::filesystem::exists (path));
+	bytes = original;
+	Access::Load (database, path, now);
+	auto router = Access::Stored (database, identity);
+	assert (router && !router->IsUpdated () && !router->GetBuffer ());
+	assert (reads == 3 && removals == 1);
+	unsigned visited = 0;
+	database.VisitStoredRouterInfos ([&] (auto entry)
+	{
+		assert (entry && entry->GetIdentHash () == identity);
+		++visited;
+	});
+	assert (visited == 1 && reads == 4);
+	bytes.clear ();
+	assert (!database.PopulateRouterInfoBuffer (router));
+	bytes = BuildRouterInfo (keys, now - 12000);
+	assert (!database.PopulateRouterInfoBuffer (router));
+	auto other = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+	bytes = BuildRouterInfo (other, now - 10000);
+	assert (!database.PopulateRouterInfoBuffer (router));
+	bytes = original;
+	assert (!bytes.empty ());
+	bytes.at (bytes.size () - 1) ^= 1;
+	assert (!database.PopulateRouterInfoBuffer (router));
+	bytes = original;
+	assert (database.PopulateRouterInfoBuffer (router));
+	assert (router->GetBufferLen () == bytes.size () && !std::memcmp (router->GetBuffer (), bytes.data (), bytes.size ()));
+	assert (reads == 9 && removals == 1);
+	database.Stop ();
+	ClearArtifactStorage ();
+	std::filesystem::remove_all (root);
+}
+
 void TestArtifactRoutedPersistence ()
 {
 	auto keys
@@ -356,5 +442,6 @@ int main ()
 	TestAtomicSaveReplacesWithoutLeftovers ();
 	TestStopFlushesUpdatedRouterInfo ();
 	TestArtifactRoutedPersistence ();
+	TestDelegatedCache ();
 	return 0;
 }

@@ -294,6 +294,14 @@ void ClearArtifactStorage ()
 	installedArtifactRemover = nullptr;
 	installedPrivateReader = nullptr;
 }
+bool RequiresArtifactStorage ()
+{
+	{
+		std::lock_guard lock (artifactMutex);
+		if (installedArtifactWriter || installedArtifactRemover || installedPrivateReader) return true;
+	}
+	return AreArtifactWritesDelegated ();
+}
 bool IsArtifactStorageInstalled ()
 {
 	std::lock_guard lock (artifactMutex);
@@ -310,6 +318,7 @@ bool WriteArtifact (StorageArtifact kind, std::string_view name, std::span<const
 	{
 		std::lock_guard lock (artifactMutex);
 		writer = installedArtifactWriter;
+		if (!writer && (installedArtifactRemover || installedPrivateReader)) return false;
 	}
 	if (writer)
 	{
@@ -344,6 +353,7 @@ bool RemoveArtifact (StorageArtifact kind, std::string_view name)
 		std::lock_guard lock (artifactMutex);
 		writer = installedArtifactWriter;
 		remover = installedArtifactRemover;
+		if (!remover && installedPrivateReader) return false;
 	}
 	if (remover)
 	{
