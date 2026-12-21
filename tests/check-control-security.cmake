@@ -1664,7 +1664,8 @@ endforeach()
 foreach(required IN ITEMS
     "RAND_bytes (replyKey, sizeof (replyKey)) != 1"
     "RAND_bytes ((uint8_t *)&replyTag, sizeof (replyTag)) != 1"
-    "RAND_bytes ((uint8_t *)&m_PublishReplyToken, 4) != 1"
+    "RAND_bytes (reinterpret_cast<uint8_t *> (&token), sizeof (token)) != 1 || !IsFreshPublishToken (token)"
+    "token != 0 && std::ranges::find (m_RecentPublishTokens, token) == m_RecentPublishTokens.end ()"
     "OPENSSL_cleanse (replyKey, sizeof (replyKey))")
   string(FIND "${destination}" "${required}" destination_rng_guard)
   if(destination_rng_guard EQUAL -1)

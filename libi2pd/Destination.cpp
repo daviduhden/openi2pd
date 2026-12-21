@@ -148,11 +148,8 @@ namespace client
 		boost::asio::io_context & service, bool isPublic, const i2p::util::Mapping * params)
 		: m_Service (service)
 		, m_IsPublic (isPublic)
-		, m_PublishReplyToken (0)
 		, m_LastSubmissionTime (0)
-		, m_PublishConfirmationTimer (m_Service)
-		, m_PublishVerificationTimer (m_Service)
-		, m_PublishDelayTimer (m_Service)
+		, m_PublishTimer (m_Service)
 		, m_CleanupTimer (m_Service)
 		, m_LeaseSetType (DEFAULT_LEASESET_TYPE)
 		, m_AuthType (i2p::data::ENCRYPTED_LEASESET_AUTH_TYPE_NONE)
@@ -285,6 +282,7 @@ namespace client
 		if (m_Nickname.empty ())
 			m_Nickname = i2p::data::GetIdentHashAbbreviation (GetIdentHash ()); // set default nickname
 		LoadTags ();
+		StartPublishing ();
 		m_Pool->SetLocalDestination (shared_from_this ());
 		m_Pool->SetActive (true);
 		m_CleanupTimer.expires_after (std::chrono::seconds (DESTINATION_CLEANUP_TIMEOUT));
@@ -299,9 +297,7 @@ namespace client
 	void LeaseSetDestination::Stop ()
 	{
 		m_CleanupTimer.cancel ();
-		m_PublishConfirmationTimer.cancel ();
-		m_PublishVerificationTimer.cancel ();
-		m_PublishDelayTimer.cancel ();
+		StopPublishing ();
 		if (m_Pool)
 		{
 			m_Pool->SetLocalDestination (nullptr);
@@ -395,16 +391,23 @@ namespace client
 			m_LeaseSet = newLeaseSet;
 		}
 		i2p::garlic::GarlicDestination::SetLeaseSetUpdated ();
-		if (m_IsPublic)
+		if (auto run = m_PublicationRun.Load (); run && m_IsPublic)
 		{
 			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
+			std::weak_ptr<const i2p::data::LocalLeaseSet> submitted = newLeaseSet;
 			boost::asio::post (m_Service,
-				[weak] (void)
+				[weak, run, submitted] ()
 				{
 					auto s = weak.lock ();
-					if (!s) return;
-					s->m_PublishVerificationTimer.cancel ();
-					s->Publish ();
+					auto current = submitted.lock ();
+					if (!s || !current) return;
+					std::lock_guard lock (s->m_PublishMutex);
+					if (run != s->m_PublicationRun.Load () || current != s->GetLeaseSetMt ()) return;
+					// A receipt for an older version cannot confirm this one.
+					s->m_Publication.Store (nullptr);
+					s->m_PublishTimer.cancel ();
+					s->m_ExcludedFloodfills.clear ();
+					s->PublishLocked ();
 				});
 		}
 	}
@@ -516,9 +519,9 @@ namespace client
 		uint32_t msgID = bufbe32toh (msg->GetPayload () + DELIVERY_STATUS_MSGID_OFFSET);
 		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
 		boost::asio::post (m_Service,
-			[weak, msgID]
+			[weak, msgID, received = m_Publication.Load ()]
 			{
-				if (auto self = weak.lock ()) self->HandleDeliveryStatusMessage (msgID);
+				if (auto self = weak.lock ()) self->HandleDeliveryStatusMessage (msgID, received);
 			});
 	}
 
@@ -551,7 +554,7 @@ namespace client
 		case eI2NPDeliveryStatus:
 			// Java DeliveryStatusMessage is exactly msgID (4) + timestamp (8).
 			if (len == DELIVERY_STATUS_SIZE)
-				HandleDeliveryStatusMessage (bufbe32toh (payload + DELIVERY_STATUS_MSGID_OFFSET));
+				HandleDeliveryStatusMessage (bufbe32toh (payload + DELIVERY_STATUS_MSGID_OFFSET), m_Publication.Load ());
 			else if (g_CloveParseDrops.Record ())
 				LogPrint (eLogWarning, "Destination: DeliveryStatus clove is ", len, " bytes instead of ",
 					DELIVERY_STATUS_SIZE);
@@ -899,25 +902,34 @@ namespace client
 		}
 	}
 
-	void LeaseSetDestination::HandleDeliveryStatusMessage (uint32_t msgID)
+	void LeaseSetDestination::StartPublishing ()
 	{
-		if (msgID == m_PublishReplyToken)
+		std::lock_guard lock (m_PublishMutex);
+		if (!m_PublicationRun.Load ()) m_PublicationRun.Store (std::make_shared<PublicationRun> ());
+	}
+
+	void LeaseSetDestination::StopPublishing ()
+	{
+		std::lock_guard lock (m_PublishMutex);
+		m_PublicationRun.Store (nullptr);
+		m_Publication.Store (nullptr);
+		m_PublishTimer.cancel ();
+		m_ExcludedFloodfills.clear ();
+		m_LastSubmissionTime = 0;
+	}
+
+	void LeaseSetDestination::HandleDeliveryStatusMessage (uint32_t msgID, const PublicationPtr & received)
+	{
+		if (msgID && received && received->phase == PublishPhase::Pending && received->token == msgID)
 		{
-			LogPrint (eLogDebug, "Destination: Publishing LeaseSet confirmed for ", GetIdentHash ().ToBase32 ());
+			std::lock_guard lock (m_PublishMutex);
+			if (received != m_Publication.Load ()) return;
 			m_ExcludedFloodfills.clear ();
-			m_PublishReplyToken = 0;
-			// schedule verification
-			m_PublishVerificationTimer.expires_after (std::chrono::seconds (
+			ArmPublication (PublishPhase::Verify, std::chrono::seconds (
 				PUBLISH_VERIFICATION_TIMEOUT + GetRng () () % PUBLISH_VERIFICATION_TIMEOUT_VARIANCE));
-			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
-			m_PublishVerificationTimer.async_wait (
-				[weak] (const boost::system::error_code & ecode)
-				{
-					if (auto self = weak.lock ()) self->HandlePublishVerificationTimer (ecode);
-				});
+			return;
 		}
-		else
-			i2p::garlic::GarlicDestination::HandleDeliveryStatusMessage (msgID);
+		i2p::garlic::GarlicDestination::HandleDeliveryStatusMessage (msgID);
 	}
 
 	void LeaseSetDestination::SetLeaseSetUpdated (bool post)
@@ -925,50 +937,29 @@ namespace client
 		if (post)
 		{
 			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
+			auto run = m_PublicationRun.Load ();
+			if (!run) return;
 			boost::asio::post (m_Service,
-				[weak] ()
+				[weak, run] ()
 				{
-					if (auto self = weak.lock ()) self->UpdateLeaseSet ();
+					if (auto self = weak.lock (); self && run == self->m_PublicationRun.Load ())
+						self->UpdateLeaseSet ();
 				});
 		}
 		else
 			UpdateLeaseSet ();
 	}
 
-	void LeaseSetDestination::Publish ()
+	void LeaseSetDestination::PublishLocked ()
 	{
-		// Single-flight publication on the destination service:
-		// m_PublishReplyToken stays non-zero for the whole attempt (including
-		// the retry value installed by SchedulePublishRetry()), so a
-		// concurrent Publish() only logs. Each attempt excludes the
-		// floodfills it already tried and needs a tunnel pair whose far end
-		// is compatible with the chosen floodfill. The confirmation timeout
-		// is scaled by the real (or hop-estimated) latency of both tunnels,
-		// because a fixed timeout would retry a slow but healthy path.
+		if (!m_PublicationRun.Load () || !m_IsPublic || m_Publication.Load ()) return;
 		auto leaseSet = GetLeaseSetMt ();
-		if (!leaseSet || !m_Pool)
+		if (!leaseSet || !m_Pool) return;
+		auto ts = i2p::util::GetMonotonicMilliseconds ();
+		constexpr uint64_t minimum = PUBLISH_MIN_INTERVAL * 1000ULL;
+		if (m_LastSubmissionTime && ts < m_LastSubmissionTime + minimum)
 		{
-			LogPrint (eLogError, "Destination: Can't publish non-existing LeaseSet");
-			return;
-		}
-		if (m_PublishReplyToken)
-		{
-			LogPrint (eLogDebug, "Destination: Publishing LeaseSet is pending");
-			return;
-		}
-		auto ts = i2p::util::GetSecondsSinceEpoch ();
-		if (ts < m_LastSubmissionTime + PUBLISH_MIN_INTERVAL)
-		{
-			LogPrint (
-				eLogDebug, "Destination: Publishing LeaseSet is too fast. Wait for ", PUBLISH_MIN_INTERVAL, " seconds");
-			m_PublishDelayTimer.cancel ();
-			m_PublishDelayTimer.expires_after (std::chrono::seconds (PUBLISH_MIN_INTERVAL));
-			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
-			m_PublishDelayTimer.async_wait (
-				[weak] (const boost::system::error_code & ecode)
-				{
-					if (auto self = weak.lock ()) self->HandlePublishDelayTimer (ecode);
-				});
+			ArmPublication (PublishPhase::Retry, std::chrono::milliseconds (m_LastSubmissionTime + minimum - ts));
 			return;
 		}
 		auto floodfill = i2p::data::netdb.GetClosestFloodfill (leaseSet->GetStoreHash (), m_ExcludedFloodfills);
@@ -986,8 +977,7 @@ namespace client
 		{
 			if (m_Pool->HasInboundTunnels () && m_Pool->HasOutboundTunnels ())
 			{
-				LogPrint (eLogInfo, "Destination: No compatible tunnels with ", floodfill->GetIdentHash ().ToBase64 (),
-					". Trying another floodfill");
+				LogPrint (eLogInfo, "Destination: No compatible tunnels. Trying another floodfill");
 				m_ExcludedFloodfills.insert (floodfill->GetIdentHash ());
 				floodfill = i2p::data::netdb.GetClosestFloodfill (leaseSet->GetStoreHash (), m_ExcludedFloodfills);
 				if (floodfill)
@@ -1009,36 +999,19 @@ namespace client
 
 			if (!floodfill || !outbound || !inbound)
 			{
-				// we can't publish now
-				// try again layer
 				SchedulePublishRetry ();
 				return;
 			}
 		}
 		m_ExcludedFloodfills.insert (floodfill->GetIdentHash ());
-		LogPrint (eLogDebug, "Destination: Publish LeaseSet of ", GetIdentHash ().ToBase32 ());
-		if (RAND_bytes ((uint8_t *)&m_PublishReplyToken, 4) != 1)
+		// StoreJob.sendStore uses a nonzero token. Zero on the wire
+		// omits the reply tunnel, so a zero draw cannot be sent.
+		uint32_t token = 0;
+		if (RAND_bytes (reinterpret_cast<uint8_t *> (&token), sizeof (token)) != 1 || !IsFreshPublishToken (token))
 		{
-			LogPrint (eLogError, "Destination: Publish randomness unavailable");
 			SchedulePublishRetry ();
 			return;
 		}
-		auto msg
-			= WrapMessageForRouter (floodfill, i2p::CreateDatabaseStoreMsg (leaseSet, m_PublishReplyToken, inbound));
-		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
-		msg->onDrop = [weak] ()
-		{
-			if (auto s = weak.lock ())
-				boost::asio::post (s->GetService (),
-					[weak] ()
-					{
-						if (auto self = weak.lock ())
-						{
-							self->m_PublishConfirmationTimer.cancel ();
-							self->HandlePublishConfirmationTimer (boost::system::error_code (), 0);
-						}
-					});
-		};
 		uint64_t publishConfirmationTimeout = PUBLISH_CONFIRMATION_TIMEOUT;
 		publishConfirmationTimeout += inbound->LatencyIsKnown ()
 			? (uint64_t)(inbound->GetMeanLatency ()) / 1000LL
@@ -1046,97 +1019,110 @@ namespace client
 		publishConfirmationTimeout += outbound->LatencyIsKnown ()
 			? (uint64_t)(outbound->GetMeanLatency ()) / 1000LL
 			: outbound->GetNumHops () * (uint64_t)(i2p::tunnel::HIGH_LATENCY_PER_HOP) / 1000LL;
-		m_PublishConfirmationTimer.expires_after (std::chrono::milliseconds (publishConfirmationTimeout));
-		m_PublishConfirmationTimer.async_wait (
-			[weak, publishConfirmationTimeout] (const boost::system::error_code & ecode)
-			{
-				if (auto self = weak.lock ()) self->HandlePublishConfirmationTimer (ecode, publishConfirmationTimeout);
-			});
+		auto msg = PreparePublication (token, i2p::CreateDatabaseStoreMsg (leaseSet, token, inbound),
+			[this, &floodfill] (auto store) { return WrapMessageForRouter (floodfill, std::move (store)); },
+			std::chrono::milliseconds (publishConfirmationTimeout));
+		if (!msg) return;
 		outbound->SendTunnelDataMsgTo (floodfill->GetIdentHash (), 0, msg);
 		m_LastSubmissionTime = ts;
+	}
+
+	bool LeaseSetDestination::IsFreshPublishToken (uint32_t token) const
+	{
+		// Retain the recent wire IDs across Stop/Start. A local
+		// callback also carries the exact publication identity.
+		return token != 0 && std::ranges::find (m_RecentPublishTokens, token) == m_RecentPublishTokens.end ();
+	}
+
+	std::shared_ptr<I2NPMessage> LeaseSetDestination::PreparePublication (uint32_t token,
+		std::shared_ptr<I2NPMessage> store,
+		const std::function<std::shared_ptr<I2NPMessage> (std::shared_ptr<I2NPMessage>)> & wrap,
+		std::chrono::milliseconds timeout)
+	{
+		// No routing session or encryption failure may leave a
+		// pending receipt or cause transmission of the bare store.
+		auto msg = store ? wrap (std::move (store)) : nullptr;
+		if (!msg)
+		{
+			SchedulePublishRetry ();
+			return nullptr;
+		}
+		auto event = ArmPublication (PublishPhase::Pending, timeout, token);
+		m_RecentPublishTokens[m_NextPublishToken++ % m_RecentPublishTokens.size ()] = token;
+		msg->onDrop = [weak = weak_from_this (), event] ()
+		{
+			if (auto s = weak.lock ())
+				boost::asio::post (s->GetService (),
+					[weak, event] ()
+					{
+						if (auto self = weak.lock ()) self->HandlePublicationEvent (event);
+					});
+		};
+		return msg;
 	}
 
 	void LeaseSetDestination::SchedulePublishRetry ()
 	{
 		m_ExcludedFloodfills.clear ();
-		m_PublishReplyToken = 1; // dummy non-zero value
-		LogPrint (eLogInfo,
-			"Destination: Can't publish LeaseSet because destination is not ready. Try publishing again after ",
-			PUBLISH_RETRY_INTERVAL, " milliseconds");
-		m_PublishConfirmationTimer.expires_after (std::chrono::milliseconds (PUBLISH_RETRY_INTERVAL));
-		std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
-		m_PublishConfirmationTimer.async_wait (
-			[weak] (const boost::system::error_code & ecode)
+		ArmPublication (PublishPhase::Retry, std::chrono::milliseconds (PUBLISH_RETRY_INTERVAL));
+	}
+
+	LeaseSetDestination::PublicationPtr LeaseSetDestination::ArmPublication (
+		PublishPhase phase, std::chrono::milliseconds delay, uint32_t token)
+	{
+		assert ((phase == PublishPhase::Pending) == (token != 0));
+		m_Publication.Store (nullptr);
+		auto event = std::make_shared<const Publication> (Publication { phase, token });
+		m_PublishTimer.expires_after (delay);
+		m_PublishTimer.async_wait (
+			[weak = weak_from_this (), event] (const boost::system::error_code & ec)
 			{
-				if (auto self = weak.lock ()) self->HandlePublishConfirmationTimer (ecode, PUBLISH_RETRY_INTERVAL);
+				if (ec == boost::asio::error::operation_aborted) return;
+				if (auto self = weak.lock ()) self->HandlePublicationEvent (event);
 			});
+		m_Publication.Store (event);
+		return event;
 	}
 
-	void LeaseSetDestination::HandlePublishConfirmationTimer (
-		const boost::system::error_code & ecode, uint64_t publishConfirmationTimeout)
+	void LeaseSetDestination::HandlePublicationEvent (const PublicationPtr & event)
 	{
-		if (ecode != boost::asio::error::operation_aborted)
+		std::unique_lock lock (m_PublishMutex);
+		if (!event || event != m_Publication.Load ()) return;
+		if (event->phase != PublishPhase::Verify || !m_IsPublic)
 		{
-			if (m_PublishReplyToken)
-			{
-				LogPrint (eLogWarning, "Destination: Publish confirmation was not received in ",
-					publishConfirmationTimeout, " milliseconds or failed. will try again");
-				m_PublishReplyToken = 0;
-				Publish ();
-			}
+			m_Publication.Store (nullptr);
+			m_PublishTimer.cancel ();
+			PublishLocked ();
+			return;
 		}
-	}
 
-	void LeaseSetDestination::HandlePublishVerificationTimer (const boost::system::error_code & ecode)
-	{
-		if (ecode != boost::asio::error::operation_aborted)
+		auto ls = GetLeaseSetMt ();
+		if (!ls)
 		{
-			auto ls = GetLeaseSetMt ();
-			if (!ls)
+			m_Publication.Store (nullptr);
+			return;
+		}
+		// Cancellation without notification can remove the shared
+		// request. Give verification its own deadline before lookup,
+		// which may also complete inline when there is no floodfill.
+		auto lookup = ArmPublication (PublishPhase::Lookup, std::chrono::milliseconds (MAX_LEASESET_REQUEST_TIMEOUT));
+		lock.unlock ();
+		RequestLeaseSet (ls->GetStoreHash (),
+			[weak = weak_from_this (), lookup, ls] (std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
 			{
-				LogPrint (eLogWarning, "Destination: Couldn't verify LeaseSet for ", GetIdentHash ().ToBase32 ());
-				return;
-			}
-			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
-			RequestLeaseSet (ls->GetStoreHash (),
-				[weak, ls] (std::shared_ptr<const i2p::data::LeaseSet> leaseSet)
+				auto s = weak.lock ();
+				if (!s) return;
+				std::lock_guard guard (s->m_PublishMutex);
+				if (lookup != s->m_Publication.Load ()) return;
+				if (s->m_IsPublic && ls == s->GetLeaseSetMt () && leaseSet && *ls == *leaseSet)
+					s->ArmPublication (PublishPhase::Verify, std::chrono::seconds (PUBLISH_REGULAR_VERIFICATION_INTERNAL));
+				else
 				{
-					auto s = weak.lock ();
-					if (!s) return;
-					if (leaseSet)
-					{
-						if (*ls == *leaseSet)
-						{
-							// we got latest LeaseSet
-							LogPrint (eLogDebug, "Destination: Published LeaseSet verified for ",
-								s->GetIdentHash ().ToBase32 ());
-							s->m_PublishVerificationTimer.expires_after (
-								std::chrono::seconds (PUBLISH_REGULAR_VERIFICATION_INTERNAL));
-							std::weak_ptr<LeaseSetDestination> verificationWeak = s;
-							s->m_PublishVerificationTimer.async_wait (
-								[verificationWeak] (const boost::system::error_code & ecode)
-								{
-									if (auto self = verificationWeak.lock ())
-										self->HandlePublishVerificationTimer (ecode);
-								});
-							return;
-						}
-						else
-							LogPrint (eLogDebug, "Destination: LeaseSet is different than just published for ",
-								s->GetIdentHash ().ToBase32 ());
-					}
-					else
-						LogPrint (eLogWarning, "Destination: Couldn't find published LeaseSet for ",
-							s->GetIdentHash ().ToBase32 ());
-					// we have to publish again
-					s->Publish ();
-				});
-		}
-	}
-
-	void LeaseSetDestination::HandlePublishDelayTimer (const boost::system::error_code & ecode)
-	{
-		if (ecode != boost::asio::error::operation_aborted) Publish ();
+					s->m_Publication.Store (nullptr);
+					s->m_PublishTimer.cancel ();
+					s->PublishLocked ();
+				}
+			});
 	}
 
 	bool LeaseSetDestination::RequestDestination (const i2p::data::IdentHash & dest, RequestComplete requestComplete)

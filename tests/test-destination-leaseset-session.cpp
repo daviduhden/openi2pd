@@ -2,13 +2,15 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * Pins LeaseSet provenance, Meta reply handling and cache expiration.
+ * Pins LeaseSet publication, provenance, Meta replies and cache expiry.
  */
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -28,6 +30,152 @@ namespace i2p::client
 // Admit both kinds of waiter without running a tunnel or a floodfill.
 struct LeaseSetLookupTestAccess
 {
+	static void CheckPublication (LeaseSetDestination & destination)
+	{
+		using Phase = LeaseSetDestination::PublishPhase;
+		using Message = std::shared_ptr<I2NPMessage>;
+		auto & service = destination.GetService ();
+		const auto pending = [&destination] { return destination.m_Publication.Load (); };
+		const auto deliver = [&destination] (uint32_t token)
+		{
+			// CreateDeliveryStatusMsg(0) generates a random ID.
+			auto receipt = CreateDeliveryStatusMsg (1);
+			htobe32buf (receipt->GetPayload () + DELIVERY_STATUS_MSGID_OFFSET, token);
+			destination.ProcessDeliveryStatusMessage (receipt);
+		};
+		const auto drain = [&service]
+		{
+			if (service.stopped ()) service.restart ();
+			service.poll ();
+		};
+		int wrapped = 0;
+		auto prepare = [&] (uint32_t token, Message store, bool success)
+		{
+			std::lock_guard lock (destination.m_PublishMutex);
+			return destination.PreparePublication (token, std::move (store),
+				[&] (Message input) -> Message
+				{
+					assert (input);
+					++wrapped;
+					return success ? NewI2NPMessage () : nullptr;
+				},
+				std::chrono::minutes (1));
+		};
+		destination.StartPublishing ();
+		deliver (0);
+		drain ();
+		assert (!pending () && !destination.IsFreshPublishToken (0));
+		assert (destination.IsFreshPublishToken (1));
+
+		// Null store must not enter the wrapper. Neither failure
+		// may return a message or leave an acknowledgeable wait.
+		assert (!prepare (1, nullptr, true));
+		auto firstRetry = pending ();
+		assert (firstRetry && firstRetry->phase == Phase::Retry && wrapped == 0);
+		deliver (0);
+		deliver (1);
+		drain ();
+		assert (pending () == firstRetry);
+		destination.HandlePublicationEvent (firstRetry);
+		assert (!pending ());
+		assert (!prepare (1, NewI2NPMessage (), false));
+		auto secondRetry = pending ();
+		assert (secondRetry && secondRetry->phase == Phase::Retry && wrapped == 1);
+		destination.HandlePublicationEvent (firstRetry);
+		assert (pending () == secondRetry);
+		destination.HandlePublicationEvent (secondRetry);
+
+		// Queue a real drop and a receipt for A before its timeout
+		// wins. Dispatch both after admitting B.
+		auto a = prepare (1, NewI2NPMessage (), true);
+		auto eventA = pending ();
+		assert (a && a->onDrop && eventA && eventA->phase == Phase::Pending);
+		assert (!destination.IsFreshPublishToken (1));
+		a->Drop ();
+		deliver (1);
+		destination.HandlePublicationEvent (eventA);
+		assert (!pending ());
+		auto b = prepare (2, NewI2NPMessage (), true);
+		auto eventB = pending ();
+		assert (b && eventB && eventB->phase == Phase::Pending);
+		drain ();
+		assert (pending () == eventB);
+		deliver (0);
+		deliver (1);
+		drain ();
+		assert (pending () == eventB);
+		deliver (2);
+		drain ();
+		auto verify = pending ();
+		assert (verify && verify->phase == Phase::Verify);
+		destination.HandlePublicationEvent (eventB);
+		b->Drop ();
+		drain ();
+		assert (pending () == verify);
+
+		destination.StopPublishing ();
+		assert (!pending ());
+		destination.StartPublishing ();
+		assert (!destination.IsFreshPublishToken (2));
+		auto c = prepare (3, NewI2NPMessage (), true);
+		assert (c && pending ());
+		deliver (3);
+		c->Drop ();
+		destination.StopPublishing ();
+		destination.StartPublishing ();
+		// Force reuse at the internal seam to isolate the queued
+		// receipt identity check from the wire reuse guard.
+		auto d = prepare (3, NewI2NPMessage (), true);
+		auto eventD = pending ();
+		assert (d && eventD && eventD->phase == Phase::Pending);
+		destination.HandlePublicationEvent (verify);
+		drain ();
+		assert (pending () == eventD);
+		d->Drop ();
+		drain ();
+		assert (!pending ());
+		destination.StopPublishing ();
+	}
+
+	static void CheckVerification (LeaseSetDestination & destination, const data::PrivateKeys & keys,
+		const std::vector<uint8_t> & payload)
+	{
+		using Phase = LeaseSetDestination::PublishPhase;
+		auto & service = destination.GetService ();
+		const auto install = [&]
+		{
+			assert (payload.size () > DATABASE_STORE_HEADER_SIZE);
+			destination.SetLeaseSet (std::make_shared<data::LocalLeaseSet> (keys.GetPublic (),
+				payload.data () + DATABASE_STORE_HEADER_SIZE, payload.size () - DATABASE_STORE_HEADER_SIZE));
+			if (service.stopped ()) service.restart ();
+			service.poll ();
+		};
+		destination.SetPublic (true);
+		destination.StartPublishing ();
+		install ();
+		auto retry = destination.m_Publication.Load ();
+		assert (retry && retry->phase == Phase::Retry);
+		const auto arm = [&] (Phase phase)
+		{
+			std::lock_guard lock (destination.m_PublishMutex);
+			return destination.ArmPublication (phase, std::chrono::minutes (1));
+		};
+		// Empty netDb rejects the lookup synchronously.
+		destination.HandlePublicationEvent (arm (Phase::Verify));
+		auto next = destination.m_Publication.Load ();
+		assert (next && next != retry && next->phase == Phase::Retry);
+		auto waiting = arm (Phase::Lookup);
+		install ();
+		auto replaced = destination.m_Publication.Load ();
+		assert (replaced && replaced != waiting && replaced->phase == Phase::Retry);
+		destination.HandlePublicationEvent (waiting);
+		assert (destination.m_Publication.Load () == replaced);
+		destination.HandlePublicationEvent (arm (Phase::Lookup));
+		auto timedOut = destination.m_Publication.Load ();
+		assert (timedOut && timedOut != replaced && timedOut->phase == Phase::Retry);
+		destination.StopPublishing ();
+	}
+
 	static void Admit (
 		LeaseSetDestination & destination, const data::IdentHash & key, int & direct, int & meta, int & legacy)
 	{
@@ -100,6 +248,12 @@ int main ()
 	auto remoteKeys
 		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
 	auto destination = std::make_shared<DestinationFixture> (service, localKeys, false);
+	{
+		auto publisher = std::make_shared<DestinationFixture> (service, localKeys, true);
+		i2p::client::LeaseSetLookupTestAccess::CheckPublication (*publisher);
+		i2p::client::LeaseSetLookupTestAccess::CheckVerification (*publisher, localKeys,
+			MakeStore (localKeys, i2p::util::GetMillisecondsSinceEpoch () + 300000));
+	}
 	auto session = std::make_shared<i2p::garlic::ECIESX25519AEADRatchetSession> (destination.get (), false);
 	const auto & remote = remoteKeys.GetPublic ()->GetIdentHash ();
 	const auto expires = i2p::util::GetMillisecondsSinceEpoch () + 300000;

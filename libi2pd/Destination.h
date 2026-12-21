@@ -16,6 +16,8 @@
 
 #include <string.h>
 #include <atomic>
+#include <array>
+#include <chrono>
 #include <thread>
 #include <mutex>
 #include <set>
@@ -31,6 +33,7 @@
 #include <utility>
 #include <list>
 #include <boost/asio.hpp>
+#include "AtomicSharedPtr.h"
 #include "Identity.h"
 #include "TunnelPool.h"
 #include "Crypto.h"
@@ -326,16 +329,32 @@ namespace client
 
 	private:
 		std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt () const;
-		void Publish ();
+		// Run identity fences posts from tunnel threads. Each wait
+		// has a separate identity, even within the same run.
+		struct PublicationRun { };
+		enum class PublishPhase { Retry, Pending, Verify, Lookup };
+		struct Publication
+		{
+			PublishPhase phase;
+			uint32_t token;
+		};
+		using PublicationPtr = std::shared_ptr<const Publication>;
+		void StartPublishing ();
+		void StopPublishing ();
+		// The following helpers require m_PublishMutex.
+		void PublishLocked ();
+		bool IsFreshPublishToken (uint32_t token) const;
 		void SchedulePublishRetry ();
-		void HandlePublishConfirmationTimer (
-			const boost::system::error_code & ecode, uint64_t publishConfirmationTimeout);
-		void HandlePublishVerificationTimer (const boost::system::error_code & ecode);
-		void HandlePublishDelayTimer (const boost::system::error_code & ecode);
+		PublicationPtr ArmPublication (PublishPhase phase, std::chrono::milliseconds delay, uint32_t token = 0);
+		std::shared_ptr<I2NPMessage> PreparePublication (uint32_t token, std::shared_ptr<I2NPMessage> store,
+			const std::function<std::shared_ptr<I2NPMessage> (std::shared_ptr<I2NPMessage>)> & wrap,
+			std::chrono::milliseconds timeout);
+		// Timer and tunnel-drop callbacks enter without the lock.
+		void HandlePublicationEvent (const PublicationPtr & event);
 		void HandleDatabaseStoreMessage (
 			const uint8_t * buf, size_t len, i2p::garlic::ECIESX25519AEADRatchetSession * from);
 		void HandleDatabaseSearchReplyMessage (const uint8_t * buf, size_t len);
-		void HandleDeliveryStatusMessage (uint32_t msgID);
+		void HandleDeliveryStatusMessage (uint32_t msgID, const PublicationPtr & received);
 
 		void RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
 			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey = nullptr,
@@ -364,13 +383,19 @@ namespace client
 		std::shared_ptr<i2p::tunnel::TunnelPool> m_Pool;
 		mutable std::mutex m_LeaseSetMutex;
 		std::shared_ptr<const i2p::data::LocalLeaseSet> m_LeaseSet;
-		bool m_IsPublic;
-		uint32_t m_PublishReplyToken;
-		uint64_t m_LastSubmissionTime; // in seconds
+		std::atomic<bool> m_IsPublic;
+		// Producers only snapshot these identities. The publication
+		// lock serializes timer changes, handoff and Stop. Never hold
+		// it while calling a lookup that can complete synchronously.
+		std::mutex m_PublishMutex;
+		i2p::util::AtomicSharedPtr<PublicationRun> m_PublicationRun;
+		i2p::util::AtomicSharedPtr<const Publication> m_Publication;
+		std::array<uint32_t, 32> m_RecentPublishTokens { };
+		size_t m_NextPublishToken = 0;
+		uint64_t m_LastSubmissionTime; // monotonic milliseconds
 		std::unordered_set<i2p::data::IdentHash> m_ExcludedFloodfills; // for publishing
 
-		boost::asio::steady_timer m_PublishConfirmationTimer, m_PublishVerificationTimer, m_PublishDelayTimer,
-			m_CleanupTimer;
+		boost::asio::steady_timer m_PublishTimer, m_CleanupTimer;
 		std::string m_Nickname;
 		int m_LeaseSetType, m_AuthType;
 		std::unique_ptr<i2p::data::Tag<32>> m_LeaseSetPrivKey; // non-null if presented

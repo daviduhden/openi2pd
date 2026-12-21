@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Compare LeaseSet DatabaseStore receipts with Java `StoreJob.sendStore`.
+  Zero omits the reply tunnel and one is a real token. Keep retries and
+  verification outside the pending receipt phase. Fence both queued drops
+  and successful timer completions by attempt identity across restart.
+  Exercise null store and wrapper returns independently, preserve the
+  no-cleartext boundary, and allow for inline failure or silent cancellation
+  of the verification lookup. A replacement LeaseSet owns its own schedule.
+  See `tests/test-destination-leaseset-session.cpp`.
+
 Compare the product triple with the signed router.version property
 independently. Exercise fresh and cached descriptors using the protocol
 constant. A new marketing version or Java reference does not authorize
