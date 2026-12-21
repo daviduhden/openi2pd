@@ -210,6 +210,8 @@ namespace config
 			"httpproxy.addresshelper",
 			value<bool> ()->default_value (true), "Enable or disable addresshelper") ("httpproxy.senduseragent",
 			value<bool> ()->default_value (false), "Pass through user's User-Agent if enabled. Disabled by default") (
+			"httpproxy.auth.accounts", value<bool> ()->default_value (false),
+			"Use local http.auth accounts (requires auth.enabled and default realm)") (
 			"httpproxy.auth.enabled", value<bool> ()->default_value (false),
 			"Require local proxy authentication (HTTP 407). Disabled by default") ("httpproxy.auth.type",
 			value<std::string> ()->default_value ("basic"),

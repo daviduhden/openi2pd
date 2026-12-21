@@ -16,6 +16,7 @@
 #ifndef HTTP_PROXY_H__
 #define HTTP_PROXY_H__
 
+#include <array>
 #include <cstddef>
 #include <chrono>
 #include <list>
@@ -453,7 +454,7 @@ namespace proxy
 	 * `SHA-256-sess` and `SHA-512-256` are refused, and a request without
 	 * a `qop` is refused because the proxy always advertises one. The
 	 * verifier keeps a bounded nonce cache: 1024 entries, one hour, and a
-	 * strictly increasing `nc` per nonce. It is the local equivalent of
+	 * increasing `nc` per nonce and user. It is the local equivalent of
 	 * I2P Java `I2PTunnelHTTPClientBase` `NonceInfo`/`verifyNonce` (which
 	 * uses a per-nonce bit set); a monotonic counter also rejects
 	 * reordering.
@@ -557,10 +558,12 @@ namespace proxy
 	class ProxyDigestAuth
 	{
 	public:
+		static constexpr size_t MaxAccounts = 64;
+		~ProxyDigestAuth ();
 		struct NonceState
 		{
 			std::int64_t expiresMs = 0;
-			std::uint32_t lastNc = 0;
+			std::array<std::uint32_t, MaxAccounts> lastNc {};
 			std::string opaque;
 		};
 
@@ -578,7 +581,15 @@ namespace proxy
 		bool Prepare ();
 
 		bool IsEnabled () const noexcept { return enabled; }
-		bool HasUsableCredentials () const noexcept { return m_Prepared; }
+		bool HasUsableCredentials () const noexcept { return m_Prepared || UsesAccounts (); }
+		bool UsesAccounts () const noexcept { return m_Count.load () != 0; }
+		size_t AccountCount () const noexcept { return m_Count.load (); }
+
+		/// Replace every account and retire all challenges under
+		/// one lock. Malformed input preserves the live policy.
+		bool ReplaceAccounts (std::string_view records);
+		/// Check one local Basic header against the current policy.
+		ProxyAuthResult VerifyBasicAccount (std::string_view value, size_t occurrences);
 
 		/*
 		 * Issue a fresh nonce for a challenge.
@@ -597,12 +608,23 @@ namespace proxy
 		 * Verify one `Proxy-Authorization` value against @a method (needed
 		 * for H(A2)) at @a nowMs.
 		 */
-		ProxyDigestResult Verify (std::string_view value, std::string_view method, std::int64_t nowMs);
+		ProxyDigestResult Verify (std::string_view value, std::string_view method, std::int64_t nowMs,
+			std::string_view requestUri = {});
 
 		std::size_t NonceCount () const;
 
 	private:
 		void PurgeExpiredLocked (std::int64_t nowMs);
+		struct Account
+		{
+			std::string name, ha1;
+			~Account ();
+		};
+		bool AdmitAttemptLocked ();
+		std::chrono::steady_clock::time_point m_Reset {};
+		unsigned m_Failures = 0;
+		std::vector<std::unique_ptr<Account>> m_Accounts;
+		std::atomic<size_t> m_Count { 0 };
 
 		std::string m_Ha1Md5, m_Ha1Sha256;
 		bool m_Prepared = false;
@@ -615,10 +637,10 @@ namespace proxy
 		ProxyDigestAlgorithm algorithm, bool stale);
 
 	/*
-	 * Bounded 407 page carrying both Digest challenges (SHA-256 first).
+	 * Bounded 407 page. Only legacy credentials support MD5.
 	 */
 	std::string HTTPProxyDigestChallengeResponse (
-		std::string_view realm, std::string_view nonce, std::string_view opaque, bool stale);
+		std::string_view realm, std::string_view nonce, std::string_view opaque, bool stale, bool sha256Only = false);
 
 	/// One browser socket can reuse only this exact direct I2P
 	/// authority. No queued request or stream belongs to the record.
@@ -741,12 +763,20 @@ namespace proxy
 		 * `httpproxy.auth.username`, `httpproxy.auth.password`,
 		 * `httpproxy.auth.realm` and `httpproxy.auth.failuredelay`; a
 		 * programmatic caller may override the Basic credential with
-		 * SetBasicAuth() before Start(). New connections pick up the new
+		 * SetBasicAuth() before Start() unless accounts are enabled.
+		 * New connections pick up the new
 		 * value; handlers already accepted keep the credential they started
 		 * with.
 		 */
 		const ProxyBasicAuth & GetBasicAuth () const { return m_Auth; }
 		void SetBasicAuth (std::string username, std::string password);
+
+		/// Count shared HTTP accounts. Zero means no active policy.
+		static size_t AccountCount ();
+		/// Reload the fixed local file across all HTTP listeners.
+		/// Returns false when inactive or rejected. Established
+		/// streams retain their previous authorization.
+		static bool ReloadAccounts ();
 
 		ProxyAuthScheme GetAuthScheme () const { return m_AuthScheme; }
 		/* Shared so every handler uses one bounded nonce cache. */

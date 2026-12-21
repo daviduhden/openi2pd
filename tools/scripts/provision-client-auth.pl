@@ -23,8 +23,8 @@ sub write_private {
 
 sub check_inputs {
     my ($service, @names) = @_;
-    die "Usage: provision-client-auth.pl sam|i2cp USER [USER ...]\n"
-        if !defined $service || $service !~ /\A(?:sam|i2cp)\z/xms || !@names || @names > 64;
+    die "Usage: provision-client-auth.pl sam|i2cp|http USER [USER ...]\n"
+        if !defined $service || $service !~ /\A(?:sam|i2cp|http)\z/xms || !@names || @names > 64;
     my %seen;
     for my $name (@names) {
         die "Invalid account list\n"
@@ -57,7 +57,9 @@ sub provision {
         my $token = random_token();
         my $prefix = "$service:$name:";
         write_private("$name.token", "$token\n");
-        $records .= $prefix . sha256_hex($prefix . $token) . "\n";
+        # RFC 7616 HA1 is a password equivalent. Keep it private.
+        my $input = $service eq 'http' ? "$name:openi2pd:$token" : $prefix . $token;
+        $records .= $prefix . sha256_hex($input) . "\n";
     }
     write_private('policy.new', $records);
     rename 'policy.new', "$service.auth" or die "Cannot publish policy\n";

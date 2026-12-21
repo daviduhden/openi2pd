@@ -474,6 +474,44 @@ std::string DigestHeader (std::string_view user, std::string_view realm, std::st
 	return value;
 }
 
+void TestHttpAccounts ()
+{
+	ProxyDigestAuth auth;
+	auth.enabled = true;
+	const auto hash = [] (const std::string & input) {
+		return ProxyDigestHashHex (input, ProxyDigestAlgorithm::Sha256);
+	};
+	const std::string first (64, 'a'), second (64, 'b');
+	const auto a = hash ("one:openi2pd:" + first), b = hash ("two:openi2pd:" + second);
+	const auto one = "http:one:" + a + "\n", two = "http:two:" + b + "\n";
+	assert (!auth.ReplaceAccounts (""));
+	assert (!auth.ReplaceAccounts ("sam:one:" + a + "\n"));
+	assert (!auth.ReplaceAccounts ("http:one:" + a));
+	assert (!auth.ReplaceAccounts ("http:one:" + a + "0\n"));
+	assert (auth.ReplaceAccounts (one + two));
+	assert (auth.AccountCount () == 2);
+	assert (auth.VerifyBasicAccount (BasicHeader ("one", first), 1) == ProxyAuthResult::Accepted);
+	assert (auth.VerifyBasicAccount (BasicHeader ("two", first), 1) == ProxyAuthResult::BadCredentials);
+	const auto header = [&] (const std::string & user, const std::string & ha1) {
+		return DigestHeader (user, "openi2pd", "/p", "SHA-256", "n", "00000001", "c",
+			hash (ha1 + ":n:00000001:c:auth:" + hash ("GET:/p")), "o");
+	};
+	auth.SeedNonce ("n", "o", DIGEST_NOW);
+	const auto h1 = header ("one", a), h2 = header ("two", b);
+	assert (auth.Verify (h1, "GET", DIGEST_NOW, "/q") == ProxyDigestResult::BadCredentials);
+	assert (auth.Verify (h1, "GET", DIGEST_NOW, "/p") == ProxyDigestResult::Accepted);
+	assert (!auth.ReplaceAccounts (two + two));
+	assert (auth.Verify (h1, "GET", DIGEST_NOW, "/p") == ProxyDigestResult::Replayed);
+	assert (auth.Verify (h2, "GET", DIGEST_NOW, "/p") == ProxyDigestResult::Accepted);
+	assert (auth.Verify (h2, "GET", DIGEST_NOW, "/p") == ProxyDigestResult::Replayed);
+	assert (HTTPProxyDigestChallengeResponse ("openi2pd", "n", "o", false, true).find ("MD5") == std::string::npos);
+	assert (auth.ReplaceAccounts (two));
+	assert (auth.Verify (h2, "GET", DIGEST_NOW, "/p") == ProxyDigestResult::StaleNonce);
+	assert (auth.VerifyBasicAccount (BasicHeader ("one", first), 1) == ProxyAuthResult::BadCredentials);
+	assert (auth.VerifyBasicAccount (BasicHeader ("two", second), 1) == ProxyAuthResult::Accepted);
+	assert (auth.VerifyBasicAccount ("", 0) == ProxyAuthResult::Missing);
+}
+
 void TestDigestRFC7616Vectors ()
 {
 	// Both published vectors must be accepted byte-for-byte.
@@ -837,6 +875,7 @@ int main ()
 	TestSocksFieldBounds ();
 	TestSocksUserPass ();
 	TestSocksMethodSelection ();
+	TestHttpAccounts ();
 	TestDigestRFC7616Vectors ();
 	TestDigestRejections ();
 	TestDigestNonceCount ();

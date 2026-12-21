@@ -890,6 +890,12 @@ namespace client
 	bool ClientContext::ReloadConfig (int32_t expected)
 	{
 		std::lock_guard lifecycle (m_TunnelLifecycle);
+		// A ticket applies only to its reviewed tunnel changes.
+		if (!expected && i2p::proxy::HTTPProxy::AccountCount () && !i2p::proxy::HTTPProxy::ReloadAccounts ())
+		{
+			LogPrint (eLogError, "Clients: HTTP account reload rejected");
+			return false;
+		}
 		// Process configuration is unchanged. Preserve both global
 		// proxies, the shared identity and address book timers.
 		const bool success = ReadTunnels (true, false, expected);

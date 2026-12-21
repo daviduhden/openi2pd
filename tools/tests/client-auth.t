@@ -52,14 +52,15 @@ my $root = tempdir(CLEANUP => 1);
 chdir $root or die "Cannot enter temporary directory\n";
 ok(invoke('sam', 'one', 'one') != 0, 'duplicate refused');
 ok(invoke('sam', '../bad') != 0, 'path refused');
-for my $service (qw(sam i2cp)) {
+for my $service (qw(sam i2cp http)) {
     is(invoke($service, 'one'), 0, 'fresh provision');
     my $dir = "$service-clients";
     my $token = read_record("$dir/one.token");
     ok($token =~ /\A[0-9a-f]{64}\z/xms, '256-bit token encoding');
     my $policy_verifier = read_record("$dir/$service.auth");
     my $prefix = "$service:one:";
-    ok($policy_verifier eq $prefix . sha256_hex($prefix . $token), 'scoped verifier');
+    my $input = $service eq 'http' ? "one:openi2pd:$token" : $prefix . $token;
+    ok($policy_verifier eq $prefix . sha256_hex($input), 'scoped verifier');
     ok(invoke($service, 'one') != 0, 'refuse overwrite');
     ok(read_record("$dir/one.token") eq $token, 'original retained');
 }

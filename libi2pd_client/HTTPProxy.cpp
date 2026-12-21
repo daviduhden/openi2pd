@@ -53,6 +53,7 @@
 #include "I2PTunnel.h"
 #include "I2PTunnelHTTP.h"
 #include "Config.h"
+#include "PrivateInput.h"
 #include "HTTP.h"
 #include "I18N.h"
 #include "Socks5.h"
@@ -833,6 +834,7 @@ namespace proxy
 		}
 		if (!md) return { };
 		unsigned char digest[EVP_MAX_MD_SIZE] { };
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (digest, sizeof (digest)); });
 		unsigned int length = 0;
 		if (EVP_Digest (data.data (), data.size (), digest, &length, md, nullptr) != 1) return { };
 		static constexpr char HEX[] = "0123456789abcdef";
@@ -843,7 +845,6 @@ namespace proxy
 			out.push_back (HEX[digest[i] >> 4]);
 			out.push_back (HEX[digest[i] & 0x0f]);
 		}
-		OPENSSL_cleanse (digest, sizeof (digest));
 		return out;
 	}
 
@@ -1006,8 +1007,135 @@ namespace proxy
 		return "unknown";
 	}
 
+	namespace
+	{
+		// One fixed policy for all HTTP listeners. Retire this
+		// registration with the last listener or pending handler.
+		std::mutex accountMutex;
+		std::weak_ptr<ProxyDigestAuth> activeAccounts;
+
+		bool ReadAccounts (ProxyDigestAuth & auth)
+		{
+			// HA1 is a password equivalent, never a worker record.
+			static_assert (!i2p::data::ClassifyPrivateInput ("http.auth").kind);
+			try
+			{
+				if (i2p::data::AreArtifactWritesDelegated ()) return false;
+				return i2p::fs::ReadPrivateLeaf ("http.auth", 8192,
+					[&auth] (std::string_view records) { return auth.ReplaceAccounts (records); });
+			}
+			catch (...) { return false; }
+		}
+	}
+
+	size_t HTTPProxy::AccountCount ()
+	{
+		std::lock_guard lock (accountMutex);
+		auto auth = activeAccounts.lock ();
+		return auth ? auth->AccountCount () : 0;
+	}
+
+	bool HTTPProxy::ReloadAccounts ()
+	{
+		std::lock_guard lock (accountMutex);
+		auto auth = activeAccounts.lock ();
+		return auth && ReadAccounts (*auth);
+	}
+
+	ProxyDigestAuth::~ProxyDigestAuth ()
+	{
+		CleanseString (password);
+		CleanseString (m_Ha1Md5);
+		CleanseString (m_Ha1Sha256);
+	}
+
+	ProxyDigestAuth::Account::~Account ()
+	{
+		CleanseString (name);
+		CleanseString (ha1);
+	}
+
+	bool ProxyDigestAuth::ReplaceAccounts (std::string_view records)
+	{
+		if (!enabled || m_Prepared || !username.empty () || !password.empty () || realm != HTTP_PROXY_AUTH_REALM
+			|| records.empty () || records.size () > 8192) return false;
+		decltype (m_Accounts) next;
+		while (!records.empty ())
+		{
+			auto lf = records.find ('\n');
+			if (next.size () >= MaxAccounts || lf == records.npos) return false;
+			auto line = records.substr (0, lf);
+			records.remove_prefix (lf + 1);
+			if (!line.starts_with ("http:")) return false;
+			line.remove_prefix (5);
+			const auto colon = line.find (':');
+			if (!colon || colon > 32) return false;
+			const auto name = line.substr (0, colon);
+			const auto ha1 = line.substr (colon + 1);
+			if (name.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-")
+					!= name.npos || ha1.size () != 64 || ha1.find_first_not_of ("0123456789abcdef") != ha1.npos)
+				return false;
+			for (const auto & account : next)
+				if (account->name == name) return false;
+			auto account = std::make_unique<Account> ();
+			account->name = name;
+			account->ha1 = ha1;
+			next.push_back (std::move (account));
+		}
+		std::lock_guard lock (m_Mutex);
+		m_Accounts.swap (next);
+		m_Nonces.clear ();
+		m_Count.store (m_Accounts.size ());
+		return true;
+	}
+
+	bool ProxyDigestAuth::AdmitAttemptLocked ()
+	{
+		const auto now = std::chrono::steady_clock::now ();
+		if (now >= m_Reset)
+		{
+			m_Reset = now + std::chrono::minutes (1);
+			m_Failures = 0;
+		}
+		if (m_Failures >= 64) return false;
+		++m_Failures;
+		return true;
+	}
+
+	ProxyAuthResult ProxyDigestAuth::VerifyBasicAccount (std::string_view value, size_t occurrences)
+	{
+		if (!occurrences) return ProxyAuthResult::Missing;
+		if (occurrences != 1) return ProxyAuthResult::Duplicate;
+		std::string user, token, input, hash;
+		auto wipe = i2p::modern::ScopeExit ([&] {
+			CleanseString (user);
+			CleanseString (token);
+			CleanseString (input);
+			CleanseString (hash);
+		});
+		const auto parsed = ProxyBasicAuthDecode (value, user, token);
+		if (parsed != ProxyAuthResult::Accepted) return parsed;
+		std::lock_guard lock (m_Mutex);
+		if (m_Accounts.empty () || !AdmitAttemptLocked () || token.size () != 64 || user.size () > 32
+			|| token.find_first_not_of ("0123456789abcdef") != token.npos) return ProxyAuthResult::BadCredentials;
+		input.reserve (user.size () + token.size () + realm.size () + 2);
+		input.append (user).append (":").append (realm).append (":").append (token);
+		hash = ProxyDigestHashHex (input, ProxyDigestAlgorithm::Sha256);
+		unsigned matched = 0;
+		for (const auto & account : m_Accounts)
+		{
+			const bool sameName = ProxySecretEquals (user, account->name);
+			const bool sameHash = ProxySecretEquals (hash, account->ha1);
+			if (sameName && sameHash) ++matched;
+		}
+		if (matched != 1) return ProxyAuthResult::BadCredentials;
+		--m_Failures;
+		return ProxyAuthResult::Accepted;
+	}
+
 	bool ProxyDigestAuth::Prepare ()
 	{
+		if (UsesAccounts ()) return false;
 		m_Ha1Md5.clear ();
 		m_Ha1Sha256.clear ();
 		m_Prepared = false;
@@ -1022,11 +1150,10 @@ namespace proxy
 				|| static_cast<unsigned char> (ch) == 0x7f)
 				return false;
 
-		const std::string a1 = username + ":" + realm + ":" + password;
+		std::string a1 = username + ":" + realm + ":" + password;
+		auto wipe = i2p::modern::ScopeExit ([&] { CleanseString (a1); });
 		m_Ha1Md5 = ProxyDigestHashHex (a1, ProxyDigestAlgorithm::Md5);
 		m_Ha1Sha256 = ProxyDigestHashHex (a1, ProxyDigestAlgorithm::Sha256);
-		std::string scrub (a1);
-		CleanseString (scrub);
 		m_Prepared = !m_Ha1Md5.empty () && !m_Ha1Sha256.empty ();
 		return m_Prepared;
 	}
@@ -1035,7 +1162,7 @@ namespace proxy
 	{
 		nonce.clear ();
 		opaque.clear ();
-		if (!m_Prepared) return false;
+		if (!HasUsableCredentials ()) return false;
 
 		unsigned char raw[16] { };
 		if (RAND_bytes (raw, static_cast<int> (sizeof (raw))) != 1)
@@ -1087,7 +1214,6 @@ namespace proxy
 		}
 		NonceState state;
 		state.expiresMs = nowMs + PROXY_DIGEST_NONCE_LIFETIME_MS;
-		state.lastNc = 0;
 		state.opaque = std::move (opaque);
 		m_Nonces[std::move (nonce)] = std::move (state);
 	}
@@ -1109,11 +1235,16 @@ namespace proxy
 		return m_Nonces.size ();
 	}
 
-	ProxyDigestResult ProxyDigestAuth::Verify (std::string_view value, std::string_view method, std::int64_t nowMs)
+	ProxyDigestResult ProxyDigestAuth::Verify (std::string_view value, std::string_view method, std::int64_t nowMs,
+		std::string_view requestUri)
 	{
-		if (!m_Prepared) return ProxyDigestResult::BadCredentials;
+		if (!HasUsableCredentials ()) return ProxyDigestResult::BadCredentials;
 
 		ProxyDigestCredentials credentials;
+		auto wipe = i2p::modern::ScopeExit ([&] {
+			CleanseString (credentials.username);
+			CleanseString (credentials.response);
+		});
 		if (!ParseProxyDigestCredentials (value, credentials))
 			return StartsWithIgnoreCase (value, "digest") ? ProxyDigestResult::Malformed
 														  : ProxyDigestResult::UnsupportedScheme;
@@ -1128,6 +1259,10 @@ namespace proxy
 			else
 				return ProxyDigestResult::UnsupportedAlgorithm;
 		}
+		if (UsesAccounts () && algorithm != ProxyDigestAlgorithm::Sha256)
+			return ProxyDigestResult::UnsupportedAlgorithm;
+		if ((UsesAccounts () || !requestUri.empty ()) && requestUri != credentials.uri)
+			return ProxyDigestResult::BadCredentials;
 		if (!ProxySecretEquals (realm, credentials.realm)) return ProxyDigestResult::BadRealm;
 		if (!EqualsIgnoreCase (credentials.qop, "auth")) return ProxyDigestResult::BadQop;
 		if (credentials.nc.size () != PROXY_DIGEST_NC_LENGTH || !IsHexString (credentials.nc))
@@ -1153,23 +1288,37 @@ namespace proxy
 			return ProxyDigestResult::StaleNonce;
 		}
 		if (!ProxySecretEquals (nonce->second.opaque, credentials.opaque)) return ProxyDigestResult::BadNonce;
-		// The nonce count must strictly increase: a replay and an
-		// out-of-order retry are both rejected without touching the recorded
-		// value.
-		if (nc <= nonce->second.lastNc) return ProxyDigestResult::Replayed;
+		size_t index = 0;
+		const bool accounts = !m_Accounts.empty ();
+		if (accounts)
+		{
+			if (!AdmitAttemptLocked ()) return ProxyDigestResult::BadCredentials;
+			for (size_t pos = 0; pos < m_Accounts.size (); ++pos)
+				if (ProxySecretEquals (credentials.username, m_Accounts[pos]->name)) index = pos;
+		}
+		else if (nc <= nonce->second.lastNc[0]) return ProxyDigestResult::Replayed;
 
-		const std::string & ha1 = algorithm == ProxyDigestAlgorithm::Sha256 ? m_Ha1Sha256 : m_Ha1Md5;
+		const auto & ha1 = accounts ? m_Accounts[index]->ha1
+			: (algorithm == ProxyDigestAlgorithm::Sha256 ? m_Ha1Sha256 : m_Ha1Md5);
 		const std::string ha2 = ProxyDigestHashHex (std::string (method) + ":" + credentials.uri, algorithm);
-		const std::string kd = ha1 + ":" + credentials.nonce + ":" + credentials.nc + ":" + credentials.cnonce + ":"
-			+ credentials.qop + ":" + ha2;
-		const std::string expected = ProxyDigestHashHex (kd, algorithm);
+		if (ha2.empty ()) return ProxyDigestResult::BadCredentials;
+		std::string kd, expected;
+		auto wipeProof = i2p::modern::ScopeExit ([&] { CleanseString (kd); CleanseString (expected); });
+		kd.reserve (ha1.size () + credentials.nonce.size () + credentials.nc.size () + credentials.cnonce.size ()
+			+ credentials.qop.size () + ha2.size () + 5);
+		kd.append (ha1).append (":").append (credentials.nonce).append (":").append (credentials.nc)
+			.append (":").append (credentials.cnonce).append (":").append (credentials.qop).append (":").append (ha2);
+		expected = ProxyDigestHashHex (kd, algorithm);
 		if (expected.empty ()) return ProxyDigestResult::BadCredentials;
 
-		const bool response_ok = ProxySecretEquals (expected, ToLowerASCII (credentials.response));
-		const bool user_ok = ProxySecretEquals (username, credentials.username);
+		for (auto & ch : credentials.response) ch = LowerASCII (ch);
+		const bool response_ok = ProxySecretEquals (expected, credentials.response);
+		const bool user_ok = ProxySecretEquals (accounts ? m_Accounts[index]->name : username, credentials.username);
 		if (!response_ok || !user_ok) return ProxyDigestResult::BadCredentials;
 
-		nonce->second.lastNc = nc;
+		if (nc <= nonce->second.lastNc[index]) return ProxyDigestResult::Replayed;
+		if (accounts) --m_Failures;
+		nonce->second.lastNc[index] = nc;
 		return ProxyDigestResult::Accepted;
 	}
 
@@ -1190,7 +1339,7 @@ namespace proxy
 	}
 
 	std::string HTTPProxyDigestChallengeResponse (
-		std::string_view realm, std::string_view nonce, std::string_view opaque, bool stale)
+		std::string_view realm, std::string_view nonce, std::string_view opaque, bool stale, bool sha256Only)
 	{
 		std::stringstream body;
 		body << "<html>\r\n"
@@ -1208,8 +1357,9 @@ namespace proxy
 		std::string response = "HTTP/1.1 407 Proxy Authentication Required\r\n";
 		response += "Proxy-Authenticate: "
 			+ HTTPProxyDigestChallenge (realm, nonce, opaque, ProxyDigestAlgorithm::Sha256, stale) + "\r\n";
-		response += "Proxy-Authenticate: "
-			+ HTTPProxyDigestChallenge (realm, nonce, opaque, ProxyDigestAlgorithm::Md5, stale) + "\r\n";
+		if (!sha256Only)
+			response += "Proxy-Authenticate: "
+				+ HTTPProxyDigestChallenge (realm, nonce, opaque, ProxyDigestAlgorithm::Md5, stale) + "\r\n";
 		response += "Content-Type: text/html; charset=UTF-8\r\n";
 		response += "Content-Length: " + std::to_string (content.size ()) + "\r\n";
 		response += "Connection: close\r\n\r\n";
@@ -1550,7 +1700,8 @@ namespace proxy
 					HTTP_PROXY_STATUS_INTERNAL_ERROR);
 				return;
 			}
-			m_Response = HTTPProxyDigestChallengeResponse (m_AuthRealm, nonce, opaque, stale);
+			m_Response = HTTPProxyDigestChallengeResponse (m_AuthRealm, nonce, opaque, stale,
+				m_DigestAuth->UsesAccounts ());
 		}
 		else
 			m_Response = HTTPProxyAuthChallengeResponse (m_AuthRealm);
@@ -1593,7 +1744,7 @@ namespace proxy
 				result = ProxyDigestResult::Duplicate;
 			else
 				result = m_DigestAuth->Verify (provided, m_ClientRequest.method,
-					static_cast<std::int64_t> (i2p::util::GetMillisecondsSinceEpoch ()));
+					static_cast<std::int64_t> (i2p::util::GetMillisecondsSinceEpoch ()), m_ClientRequest.uri);
 			CleanseString (provided);
 			if (ProxyDigestAllowed (result)) return true;
 			rejected = true;
@@ -1602,7 +1753,8 @@ namespace proxy
 		}
 		else
 		{
-			const ProxyAuthResult result = m_Auth.Verify (provided, occurrences);
+			const ProxyAuthResult result = m_DigestAuth && m_DigestAuth->UsesAccounts ()
+				? m_DigestAuth->VerifyBasicAccount (provided, occurrences) : m_Auth.Verify (provided, occurrences);
 			CleanseString (provided);
 			if (ProxyAuthAllowed (result)) return true;
 			rejected = true;
@@ -2965,6 +3117,28 @@ namespace proxy
 					HTTP_PROXY_AUTH_MAX_FAILURE_DELAY_MS, " milliseconds); using 0");
 		}
 
+		bool accounts = false;
+		i2p::config::GetOption ("httpproxy.auth.accounts", accounts);
+		if (accounts)
+		{
+			const bool digest = boost::iequals (authType, "digest");
+			if (!authEnabled || (!digest && !boost::iequals (authType, "basic"))
+				|| !m_Auth.username.empty () || !m_Auth.password.empty () || m_AuthRealm != HTTP_PROXY_AUTH_REALM)
+				throw std::invalid_argument ("Conflicting HTTP account configuration");
+			std::lock_guard lock (accountMutex);
+			m_DigestAuth = activeAccounts.lock ();
+			if (!m_DigestAuth)
+			{
+				m_DigestAuth = std::make_shared<ProxyDigestAuth> ();
+				m_DigestAuth->enabled = true;
+			}
+			// A previous run's handler may still own the cache.
+			if (!ReadAccounts (*m_DigestAuth)) throw std::invalid_argument ("HTTP account policy unavailable");
+			activeAccounts = m_DigestAuth;
+			m_AuthScheme = digest ? ProxyAuthScheme::Digest : ProxyAuthScheme::Basic;
+			return;
+		}
+
 		if (!authEnabled)
 		{
 			m_AuthScheme = ProxyAuthScheme::None;
@@ -3019,6 +3193,8 @@ namespace proxy
 
 	void HTTPProxy::SetBasicAuth (std::string username, std::string password)
 	{
+		if (m_DigestAuth && m_DigestAuth->UsesAccounts ())
+			throw std::invalid_argument ("HTTP account policy cannot be overridden");
 		m_Auth.enabled = true;
 		m_Auth.username = std::move (username);
 		m_Auth.password = std::move (password);

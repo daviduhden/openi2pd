@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Treat HTTP account HA1 as password-equivalent. Keep `http.auth`
+  outside delegated input and reject worker mode. Its fixed realm
+  and SHA-256 derivation must match `provision-client-auth.pl http`.
+  A successful swap invalidates every shared challenge because
+  per-user nonce counters are indexed by the old record order.
+  A refused swap must preserve replay state. Test both outcomes and
+  the request-target binding, including reused browser connections.
+
 - RouterInfo persistence owns a signed snapshot independent of the
   netDb pool. Check producer quiescence before `DrainPersistence()`
   and keep the writer installed until it returns, including before
