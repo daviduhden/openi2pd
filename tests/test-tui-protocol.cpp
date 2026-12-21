@@ -460,6 +460,12 @@ static void TestFields ()
 
 static void TestAdminCommands ()
 {
+	assert (ParseRequest ("I2PDTUI/1 ADDRESS-FIND a SITE 0 *"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-FIND a SITE 0 site.i2p"));
+	assert (!ParseRequest ("I2PDTUI/1 ADDRESS-FIND x * 0 *"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-CAS 0 site.i2p data"));
+	auto update = ParseRequest ("I2PDTUI/1 ADMIN ADDRESS-CAS 123 site.i2p data");
+	assert (update && update->pageRevision == 123 && update->type == RequestType::AdminAddressReplace);
 	assert (ParseRequest ("I2PDTUI/1 LOG-WINDOWS"));
 	auto temporary = ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 4 5 900");
 	assert (temporary && temporary->adminValue == 45900);

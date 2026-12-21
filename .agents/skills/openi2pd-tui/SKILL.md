@@ -382,3 +382,8 @@ For timed diagnostics register only fixed producer events without
 operands. Keep the monotonic expiry and level in one atomic read.
 Exercise expiry independently from the local presentation filter and
 confirm that a second component stays at its global level.
+
+For address searches invalidate the revision on every index or origin
+mutation, including resolver insertions and subscription updates.
+An empty filtered page can have a continuation. A missing origin is
+unknown and cannot serve as evidence of manual ownership or trust.

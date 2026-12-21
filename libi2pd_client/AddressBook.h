@@ -375,6 +375,15 @@ namespace client
 		// Administrative list/mutation helpers. They copy only names and
 		// public labels; identity files and storage paths never cross the
 		// local administration boundary.
+		struct Page
+		{
+			uint64_t revision = 0;
+			std::string next;
+			std::vector<std::pair<AddressBookEntry, bool>> entries;
+		};
+		/// Prefix search never starts a resolver. The flag records
+		/// subscription provenance, not proof of authorship.
+		Page Search (std::string_view prefix, char source, uint64_t revision, std::string_view after);
 		std::vector<AddressBookEntry> GetEntries (size_t limit);
 		/// Absolute position zero is the sole active destination.
 		/// Entries are owned snapshots, up to eight per name.
@@ -396,7 +405,8 @@ namespace client
 		// AddressBookMutationResult contract for the existing callers and is
 		// equivalent to AddAddressChecked(); replace=false never touches an
 		// existing entry and reports Exists instead.
-		AddressAddResult AddAddressChecked (std::string_view name, std::string_view destination, bool replace);
+		AddressAddResult AddAddressChecked (std::string_view name, std::string_view destination, bool replace,
+			uint64_t revision = 0);
 		AddressBookMutationResult AddAddress (std::string_view name, std::string_view destination, bool replace);
 		AddressBookMutationResult RemoveAddress (std::string_view name);
 		// Diagnostics only: number of live negative-cache entries. It never
@@ -540,6 +550,7 @@ namespace client
 		std::map<std::string, uint64_t, std::less<>> m_ReviewedActions;
 		std::mutex m_AddressBookMutex;
 		AddressBookStorage::Addresses m_Addresses;
+		uint64_t m_SearchRevision = 0; // invalidated by mutations under the book lock
 		std::vector<std::string> m_DeletedHosts;
 		// Origin of entries that a subscription supplied; see the file
 		// comment.

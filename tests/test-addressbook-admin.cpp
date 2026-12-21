@@ -88,6 +88,21 @@ void TestNameValidation ()
 	assert (!IsValidHostName ("x"));
 }
 
+void TestSearchPages ()
+{
+	auto key = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	i2p::client::AddressBook book (std::make_unique<FakeStorage> ());
+	for (int i = 0; i < 12; ++i)
+		assert (book.AddAddressChecked ("prefix" + std::to_string (i) + ".i2p", Base64 (key), false) ==
+			i2p::client::AddressAddResult::Ok);
+	auto first = book.Search ("PRE", 'u', 0, {});
+	assert (first.entries.size () == 10 && first.next == first.entries.back ().first.name);
+	auto second = book.Search ("pre", 'u', first.revision, first.next);
+	assert (second.entries.size () == 2 && second.next.empty ());
+	assert (first.next < second.entries.front ().first.name);
+}
+
 void TestAddReplaceRemove ()
 {
 	auto keyA = i2p::data::PrivateKeys::CreateRandomKeys (
@@ -109,6 +124,11 @@ void TestAddReplaceRemove ()
 	auto entries = book.GetEntries (10);
 	assert (entries.size () == 1 && entries[0].name == "site.i2p");
 	assert (!entries[0].blinded);
+	auto page = book.Search ("SiT", 'a', 0, {});
+	assert (page.revision && page.entries.size () == 1 && page.entries[0].first.name == "site.i2p");
+	assert (!page.entries[0].second && page.next.empty ());
+	assert (book.Search ("", 'f', page.revision, {}).entries.empty ());
+	assert (!book.Search ("", 'a', 0, "site.i2p").revision);
 
 	// Same destination is a no-op; a different destination requires
 	// replace.
@@ -117,6 +137,9 @@ void TestAddReplaceRemove ()
 	assert (fake->saveCount == 1);
 	assert (book.AddAddress ("site.i2p", Base64 (keyB), true) == Result::Ok);
 	assert (fake->saveCount == 2);
+	assert (!book.Search ("", 'a', page.revision, {}).revision);
+	assert (book.AddAddressChecked ("site.i2p", Base64 (keyA), true, page.revision)
+		== i2p::client::AddressAddResult::Unavailable);
 	assert (book.FindAddress ("site.i2p")->identHash == hashB);
 	assert (!fake->identities.contains (hashA));
 	assert (fake->identities.contains (hashB));
@@ -318,6 +341,7 @@ int main ()
 {
 	TestNameValidation ();
 	TestAddReplaceRemove ();
+	TestSearchPages ();
 	TestDeletedHosts ();
 	TestSubscriptionValidation ();
 	TestSubscriptionRoundTrip ();

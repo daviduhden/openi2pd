@@ -39,6 +39,7 @@
 #include <string.h>
 #include <inttypes.h>
 #include <algorithm>
+#include <iterator>
 #include <array>
 #include <cctype>
 #include <limits>
@@ -571,6 +572,7 @@ namespace client
 	{
 		auto it = m_AddressSources.find (name);
 		if (it == m_AddressSources.end ()) return;
+		m_SearchRevision = 0;
 		m_AddressSources.erase (it);
 		LogPrint (eLogDebug, "Addressbook: Forgot the subscription origin of ", name);
 		// Persisting here keeps a later feed from being able to retract a
@@ -585,6 +587,7 @@ namespace client
 		if (it == m_Addresses.end ()) return false;
 		auto previous = it->second;
 		if (previous && !previous->alternatives.empty ()) return false;
+		m_SearchRevision = 0;
 		m_Addresses.erase (it);
 		if (m_Storage && m_Storage->Save (m_Addresses) < 0)
 		{
@@ -643,6 +646,7 @@ namespace client
 		std::map<std::string, std::string, std::less<>> loaded;
 		if (!m_Storage->LoadAddressSources (loaded)) return;
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		m_SearchRevision = 0;
 		m_AddressSources.clear ();
 		size_t stale = 0;
 		for (auto & [name, origin] : loaded)
@@ -1467,6 +1471,7 @@ namespace client
 		}
 		{
 			std::lock_guard<std::mutex> l (m_AddressBookMutex);
+			m_SearchRevision = 0;
 			m_AddressSources.clear ();
 			m_PendingActions.clear ();
 			m_ReviewedActions.clear ();
@@ -1607,6 +1612,7 @@ namespace client
 				LogPrint (eLogError, "Addressbook: Rejected jump-link base32 destination for ", address);
 				return;
 			}
+			m_SearchRevision = 0;
 			m_Addresses[key] = candidate;
 			LogPrint (eLogInfo, "Addressbook: Added ", address, " -> ", jump);
 		}
@@ -1624,6 +1630,7 @@ namespace client
 			if (ident->FromBase64 (jump))
 			{
 				if (m_Storage) m_Storage->AddAddress (ident);
+				m_SearchRevision = 0;
 				m_Addresses[key] = std::make_shared<Address> (ident->GetIdentHash ());
 				LogPrint (eLogInfo, "Addressbook: Added ", address, " -> ", ToAddress (ident->GetIdentHash ()));
 			}
@@ -1649,6 +1656,40 @@ namespace client
 			return;
 		}
 		if (m_Storage) m_Storage->AddAddress (address);
+	}
+
+	AddressBook::Page AddressBook::Search (
+		std::string_view prefix, char source, uint64_t revision, std::string_view after)
+	{
+		if ((source != 'a' && source != 'f' && source != 'u') || prefix.size () > 255 ||
+			after.size () > 255 || (!revision && !after.empty ())) return {};
+		const auto key = NormalizeHostName (prefix);
+		if (!after.empty () && !after.starts_with (key)) return {};
+		std::lock_guard lock (m_AddressBookMutex);
+		if (revision && revision != m_SearchRevision) return {};
+		if (!m_SearchRevision)
+		{
+			uint64_t fresh = 0;
+			if (RAND_bytes (reinterpret_cast<unsigned char *> (&fresh), sizeof (fresh)) != 1 || !fresh) return {};
+			m_SearchRevision = fresh;
+		}
+		Page page;
+		page.revision = m_SearchRevision;
+		auto it = after.empty () ? m_Addresses.lower_bound (key) : m_Addresses.upper_bound (after);
+		size_t scanned = 0;
+		for (; it != m_Addresses.end () && it->first.starts_with (key); ++it)
+		{
+			if (scanned++ == 256 || page.entries.size () == 10)
+			{
+				page.next = std::prev (it)->first;
+				break;
+			}
+			const auto & [name, address] = *it;
+			const bool feed = m_AddressSources.contains (name);
+			if ((source == 'f' && !feed) || (source == 'u' && feed) || !address || !address->IsValid ()) continue;
+			page.entries.emplace_back (AddressBookEntry { name, address->ToBase32 (), !address->IsIdentHash () }, feed);
+		}
+		return page;
 	}
 
 	std::vector<AddressBookEntry> AddressBook::GetEntries (size_t limit)
@@ -1721,6 +1762,7 @@ namespace client
 		auto next = m_Addresses;
 		next[it->first] = std::move (replacement);
 		if (m_Storage->Save (next) < 0) return Result::Unavailable;
+		m_SearchRevision = 0;
 		m_Addresses.swap (next);
 		m_NegativeCache.Clear ();
 		return Result::Ok;
@@ -1785,7 +1827,8 @@ namespace client
 		return AddressBookMutationResult::Ok;
 	}
 
-	AddressAddResult AddressBook::AddAddressChecked (std::string_view name, std::string_view destination, bool replace)
+	AddressAddResult AddressBook::AddAddressChecked (
+		std::string_view name, std::string_view destination, bool replace, uint64_t revision)
 	{
 		if (!IsValidHostName (name)) return AddressAddResult::InvalidName;
 		// Java bounds the base64 destination string before decoding it. The
@@ -1815,6 +1858,8 @@ namespace client
 
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
 		if (!m_Storage) return AddressAddResult::Unavailable;
+		if (revision && (revision != m_SearchRevision || !replace || !m_Addresses.contains (key)))
+			return AddressAddResult::Unavailable;
 		auto it = m_Addresses.find (key);
 		if (it != m_Addresses.end () && it->second)
 		{
@@ -1831,6 +1876,7 @@ namespace client
 
 		std::shared_ptr<Address> previous = it != m_Addresses.end () ? it->second : nullptr;
 		m_Storage->AddAddress (identity);
+		m_SearchRevision = 0;
 		m_Addresses[key] = std::make_shared<Address> (hash);
 		if (m_Storage->Save (m_Addresses) < 0)
 		{
@@ -1915,6 +1961,7 @@ namespace client
 				return AddressBookMutationResult::Unavailable;
 			}
 		}
+		m_SearchRevision = 0;
 		m_Addresses.erase (it);
 		if (m_Storage->Save (m_Addresses) < 0)
 		{
@@ -1954,6 +2001,7 @@ namespace client
 	{
 		if (!m_Storage) return;
 		m_NegativeCache.Clear ();
+		m_SearchRevision = 0;
 		const int indexed = m_Storage->Load (m_Addresses);
 		if (indexed == -2)
 		{
@@ -1962,6 +2010,7 @@ namespace client
 			m_Storage.reset ();
 			m_IsEnabled = false;
 			m_IsLoaded = false;
+			m_SearchRevision = 0;
 			m_Addresses.clear ();
 			return;
 		}
@@ -2191,10 +2240,12 @@ namespace client
 		// Each artifact is atomic. A failed index write can leave a
 		// stricter sidecar or an unreferenced identity on disk.
 		if (origins != m_AddressSources && !m_Storage->SaveAddressSources (origins)) return Result::Unavailable;
+		m_SearchRevision = 0;
 		m_AddressSources.swap (origins);
 		if (deleted != m_DeletedHosts && !m_Storage->SaveDeletedHosts (deleted)) return Result::Unavailable;
 		m_DeletedHosts.swap (deleted);
 		if (m_Storage->Save (next) < 0) return Result::Unavailable;
+		m_SearchRevision = 0;
 		m_Addresses.swap (next);
 		m_NegativeCache.Clear ();
 		m_IsLoaded = true;
@@ -2366,6 +2417,7 @@ namespace client
 					{
 						const auto old = it->second->identHash;
 						if (m_Storage && !m_Storage->StoreIdentity (ident)) continue;
+						m_SearchRevision = 0;
 						it->second = std::make_shared<Address> (ident->GetIdentHash ());
 						if (m_Storage && std::ranges::none_of (m_Addresses, [&old] (const auto & item)
 							{ return item.second && item.second->References (old); }))
@@ -2376,6 +2428,7 @@ namespace client
 				else
 				{
 					batchNames.insert (key);
+					m_SearchRevision = 0;
 					m_Addresses.emplace (key, std::make_shared<Address> (ident->GetIdentHash ()));
 					if (m_Storage) m_Storage->AddAddress (ident);
 					// Remember that this feed supplied the name, so only that feed
@@ -2981,7 +3034,10 @@ namespace client
 				if (IsDeletedHostLocked (key))
 					LogPrint (eLogInfo, "Addressbook: Ignoring blocked lookup response for ", *address);
 				else
-					m_Addresses.try_emplace (key, std::make_shared<Address> (hash));
+				{
+					if (m_Addresses.try_emplace (key, std::make_shared<Address> (hash)).second)
+						m_SearchRevision = 0;
+				}
 			}
 			else
 				LogPrint (eLogInfo, "AddressBook: Lookup response: ", *address, " not found");

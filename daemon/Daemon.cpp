@@ -444,7 +444,8 @@ namespace util
 				// silently overwriting.
 				auto & book = i2p::client::context.GetAddressBook ();
 				const auto outcome = book.AddAddressChecked (BoundedAdminText (command.name, sizeof (command.name)),
-					BoundedAdminText (command.destination, sizeof (command.destination)), command.enabled);
+					BoundedAdminText (command.destination, sizeof (command.destination)), command.enabled,
+					command.addressRevision);
 				switch (outcome)
 				{
 				case i2p::client::AddressAddResult::Ok:

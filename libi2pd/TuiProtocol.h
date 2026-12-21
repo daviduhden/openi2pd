@@ -214,6 +214,7 @@ namespace tui
 		Trust,
 		AddressPending,
 		AddressChoices,
+		AddressFind,
 		AdminAddressReview,
 		AdminAddressChoice,
 		AddressBookSubscriptions,
@@ -676,6 +677,26 @@ namespace tui
 		}
 		else if (command == "ADDRESS-PENDING")
 			request.type = RequestType::AddressPending;
+		else if (command == "ADDRESS-FIND")
+		{
+			const auto source = detail::NextToken (rest);
+			const auto prefix = detail::NextToken (rest);
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto after = detail::NextToken (rest);
+			auto valid = [] (std::string_view label)
+			{
+				return label == "*" || (!label.empty () && label.size () <= 255 &&
+					label.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789.-_") == label.npos);
+			};
+			if ((source != "a" && source != "f" && source != "u") || !valid (prefix) ||
+				!revision || !valid (after) || (!*revision && after != "*"))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address search" });
+			request.type = RequestType::AddressFind;
+			request.adminValue = static_cast<uint32_t> (source.front ());
+			request.pageRevision = *revision;
+			if (prefix != "*") request.argument = prefix;
+			if (after != "*") request.argument2 = after;
+		}
 		else if (command == "ADDRESS-CHOICES")
 		{
 			const auto name = detail::NextToken (rest);
@@ -893,10 +914,17 @@ namespace tui
 				request.argument2 = action == "ADDRESS-SELECT" ? "S" : "D";
 				request.argument2.append (current).append (choice);
 			}
-			else if (action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-REMOVE"
+			else if (action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS" || action == "ADDRESS-REMOVE"
 				|| action == "ADDRESS-BLOCK" || action == "ADDRESS-UNBLOCK")
 			{
-				const bool changesDestination = action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE";
+				if (action == "ADDRESS-CAS")
+				{
+					const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+					if (!revision || !*revision)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid address revision" });
+					request.pageRevision = *revision;
+				}
+				const bool changesDestination = action == "ADDRESS-ADD" || action == "ADDRESS-REPLACE" || action == "ADDRESS-CAS";
 				const auto name = detail::NextToken (rest);
 				if (!detail::IsSafeAdminText (
 						name, changesDestination ? MAX_ADDRESS_ADD_NAME_LENGTH : MAX_ADDRESS_NAME_LENGTH))

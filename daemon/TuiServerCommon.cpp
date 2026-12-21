@@ -1538,6 +1538,17 @@ namespace tui
 				AppendField (rows, "count", emitted);
 				return makeOk (rows);
 			}
+			case RequestType::AddressFind:
+			{
+				const auto page = i2p::client::context.GetAddressBook ().Search (request->argument,
+					static_cast<char> (request->adminValue), request->pageRevision, request->argument2);
+				std::string rows;
+				AppendField (rows, "revision", page.revision);
+				AppendField (rows, "next", page.next);
+				for (const auto & [entry, feed] : page.entries)
+					AppendField (rows, "entry", entry.name + "|" + entry.destination + (feed ? "|f" : "|u"));
+				return makeOk (rows);
+			}
 			case RequestType::AddressChoices:
 			{
 				std::string rows;
@@ -1660,6 +1671,7 @@ namespace tui
 					// ADDRESS-ADD never re-points an existing name; only the
 					// explicit replace verb authorises the overwrite.
 					command.enabled = request->type == RequestType::AdminAddressReplace;
+					command.addressRevision = request->pageRevision;
 					action = command.enabled ? "address-replace" : "address-add";
 				}
 				else if (request->type == RequestType::AdminAddressRemove)

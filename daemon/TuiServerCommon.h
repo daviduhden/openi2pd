@@ -126,6 +126,7 @@ namespace tui
 		// never allocates for a submission.
 		char name[256] = { };
 		char destination[1025] = { };
+		uint64_t addressRevision = 0;
 	};
 
 	enum class AdminResultCode : uint8_t

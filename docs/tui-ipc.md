@@ -817,3 +817,15 @@ one window.N=level/remaining pair per component. ADMIN LOG-WINDOW uses
 the same three numbers. A read shows the remaining time at that instant.
 Only fixed events participate. Other diagnostics retain global filtering.
 Global off suppresses all events. The logger clears overrides on restart.
+
+## Address search and reviewed replacement
+
+ADDRESS-FIND takes source (a all, f recorded subscription, u unknown),
+a normalized prefix or *, a revision (0 initially) and the last scanned
+name (* initially). At most 256 records are scanned for ten results.
+Continue with the returned revision and next, even on an empty page.
+Revision 0 in a reply invalidates the search. Source is a local sidecar
+observation. It does not authenticate a signer. ADMIN ADDRESS-CAS takes
+the reviewed nonzero revision, name and public destination. The book
+checks the snapshot and existence under its mutation lock. Legacy
+ADDRESS-REPLACE remains explicitly unconditional.
