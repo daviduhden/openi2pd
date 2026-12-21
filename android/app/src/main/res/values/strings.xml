@@ -810,4 +810,9 @@ Defines native Android application resources.
     <string name="local_su3_counts">Local SU3 · imported %1$d · stale %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\nDiscovery may share this hash with I2P trackers and DHT peers before privacy is known.</string>
     <string name="torrent_protocol_refusals">Incoming connections refused for protocol errors this session: %1$s. Fault window: %2$d s.</string>
+    <string name="torrent_view_scope">Display only. Exchange always includes text and ratings.</string>
+    <string name="torrent_view_text">Show comment text</string>
+    <string name="torrent_view_ratings">Show ratings</string>
+    <string name="torrent_view_apply">Apply display settings</string>
+    <string name="torrent_ratings_summary">Average: %1$s/5 · Ratings: %2$s</string>
 </resources>

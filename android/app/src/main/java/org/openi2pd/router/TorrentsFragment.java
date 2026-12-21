@@ -1874,6 +1874,9 @@ public final class TorrentsFragment extends Fragment {
         boolean enabled = "1".equals(fields.get("comments.enabled"))
                 || "true".equals(fields.get("comments.enabled"));
         boolean privateTorrent = "1".equals(fields.get("detail.private"));
+        String mask = fields.getOrDefault("comments.view", "3");
+        boolean textVisible = !privateTorrent && ("1".equals(mask) || "3".equals(mask));
+        boolean ratingsVisible = !privateTorrent && ("2".equals(mask) || "3".equals(mask));
         int offset = number(fields, "comments.offset", MAX_COMMENT_OFFSET);
         int count = number(fields, "comments.count", TorrentControl.COMMENT_PAGE);
         int total = number(fields, "comments.total", MAX_COMMENT_TOTAL);
@@ -1888,18 +1891,22 @@ public final class TorrentsFragment extends Fragment {
         TextView privacy = new TextView(requireContext());
         privacy.setText(R.string.torrent_comments_privacy);
         content.addView(privacy);
-        TextView summary = new TextView(requireContext());
-        summary.setText(getString(R.string.torrent_comments_summary,
-                fields.getOrDefault("comments.total", "0"),
-                fields.getOrDefault("comments.average", "0"),
-                fields.getOrDefault("comments.ratingCount", "0")));
-        content.addView(summary);
+        if (ratingsVisible) {
+            TextView summary = new TextView(requireContext());
+            String average = fields.getOrDefault("comments.average", "0");
+            String ratings = fields.getOrDefault("comments.ratingCount", "0");
+            summary.setText(textVisible ? getString(R.string.torrent_comments_summary,
+                    Integer.toString(total), average, ratings)
+                    : getString(R.string.torrent_ratings_summary, average, ratings));
+            content.addView(summary);
+        }
         TextView paging = new TextView(requireContext());
         paging.setText(getString(R.string.torrent_comments_page,
                 Integer.toString(count == 0 ? 0 : offset + 1), Integer.toString(offset + count),
                 Integer.toString(total), Integer.toString(hiddenCount),
                 Integer.toString(localCount)));
-        content.addView(paging);
+        if (textVisible)
+            content.addView(paging);
         if (privateTorrent) {
             TextView privateNotice = new TextView(requireContext());
             privateNotice.setText(R.string.torrent_comments_private);
@@ -1917,6 +1924,32 @@ public final class TorrentsFragment extends Fragment {
                              .setNegativeButton(android.R.string.ok, null)
                              .create();
         if (!privateTorrent) {
+            if (fields.containsKey("comments.view") && mask.matches("[0-3]")) {
+                TextView notice = new TextView(requireContext());
+                notice.setText(R.string.torrent_view_scope);
+                content.addView(notice);
+                var texts = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+                texts.setText(R.string.torrent_view_text);
+                texts.setChecked(textVisible);
+                content.addView(texts);
+                var ratings = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+                ratings.setText(R.string.torrent_view_ratings);
+                ratings.setChecked(ratingsVisible);
+                content.addView(ratings);
+                button(content, R.string.torrent_view_apply, ignored -> {
+                    if (!dialogOwner.ready())
+                        return;
+                    try {
+                        String command = TorrentControl.TransferPolicy.read(fields)
+                                .commentView(tunnel, id, texts.isChecked(), ratings.isChecked());
+                        dialog.dismiss();
+                        request(command, result -> request(TorrentControl.commentPage(
+                                tunnel, id, 0, TorrentControl.COMMENT_PAGE), page -> comments(id, page)));
+                    } catch (IllegalArgumentException error) {
+                        status.setText(getString(R.string.torrent_error, errorText(error)));
+                    }
+                });
+            }
             button(content,
                     enabled ? R.string.torrent_comments_disable : R.string.torrent_comments_enable,
                     ignored -> {
@@ -1953,7 +1986,7 @@ public final class TorrentsFragment extends Fragment {
                 dialog.dismiss();
                 addComment(id);
             });
-        int shown = Math.min(count, TorrentControl.COMMENT_PAGE);
+        int shown = textVisible ? Math.min(count, TorrentControl.COMMENT_PAGE) : 0;
         for (int i = 0; i < shown; ++i) {
             String prefix = "comment." + i + ".";
             boolean hidden = "1".equals(fields.get(prefix + "hidden"))
@@ -1975,16 +2008,14 @@ public final class TorrentsFragment extends Fragment {
                 label.append(getString(R.string.torrent_comment_hidden)).append(" \u00b7 ");
             if (local)
                 label.append(getString(R.string.torrent_comment_local)).append(" \u00b7 ");
-            label.append(owner.isEmpty() ? getString(R.string.torrent_comment_anonymous) : owner)
-                    .append(" \u00b7 ")
-                    .append("0".equals(rating) ? getString(R.string.torrent_comment_no_rating)
-                                                 : rating + "/5");
+            label.append(owner.isEmpty() ? getString(R.string.torrent_comment_anonymous) : owner);
+            if (ratingsVisible)
+                label.append(" \u00b7 ").append("0".equals(rating)
+                        ? getString(R.string.torrent_comment_no_rating) : rating + "/5");
             String when = commentAge(fields.getOrDefault(prefix + "time", "0"));
             if (!when.isEmpty())
                 label.append(" \u00b7 ").append(when);
-            // Hidden records keep the same preview as visible ones: the
-            // local store already ships owner, rating, time and text,
-            // and an operator needs them to decide whether to unhide.
+            // Text mode retains hidden previews for moderation.
             label.append("\n").append(fields.getOrDefault(prefix + "text", ""));
             entry.setText(label.toString());
             final boolean unhide = hidden;
@@ -2021,7 +2052,7 @@ public final class TorrentsFragment extends Fragment {
                         .show();
             });
             content.addView(entry);
-            if (enabled && !privateTorrent && local && !hidden)
+            if (ratingsVisible && enabled && !privateTorrent && local && !hidden)
                 button(content, R.string.torrent_edit_rating, ignored -> {
                     if (!dialogOwner.ready())
                         return;
@@ -2049,7 +2080,7 @@ public final class TorrentsFragment extends Fragment {
                             .show();
                 });
         }
-        if (shown == 0) {
+        if (textVisible && shown == 0) {
             TextView empty = new TextView(requireContext());
             empty.setText(R.string.torrent_comments_empty_page);
             content.addView(empty);

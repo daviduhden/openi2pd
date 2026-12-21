@@ -1029,6 +1029,7 @@ namespace tui
 			AppendField (payload, "detail.comment", torrent.metaComment);
 			AppendField (payload, "detail.createdBy", torrent.createdBy);
 			AppendField (payload, "comments.enabled", torrent.commentsEnabled);
+			AppendField (payload, "comments.view", static_cast<unsigned> (torrent.commentView));
 			AppendField (payload, "comments.total", torrent.commentCount);
 			// Retained classification over the whole snapshot vector, not only
 			// over the emitted page: hidden records are retained for

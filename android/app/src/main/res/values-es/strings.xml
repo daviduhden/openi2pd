@@ -801,4 +801,9 @@ Defines native Android application resources.
     <string name="local_su3_counts">SU3 local · importados %1$d · obsoletos %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\nLa búsqueda puede compartir este hash con trackers I2P y pares DHT antes de saber si el torrent es privado.</string>
     <string name="torrent_protocol_refusals">Conexiones entrantes rechazadas por errores de protocolo en esta sesión: %1$s. Ventana de infracciones: %2$d s.</string>
+    <string name="torrent_view_scope">Solo afecta a la vista. El intercambio incluye textos y puntuaciones.</string>
+    <string name="torrent_view_text">Mostrar el texto de los comentarios</string>
+    <string name="torrent_view_ratings">Mostrar puntuaciones</string>
+    <string name="torrent_view_apply">Aplicar ajustes de visualización</string>
+    <string name="torrent_ratings_summary">Media: %1$s/5 · Puntuaciones: %2$s</string>
 </resources>

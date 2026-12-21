@@ -4683,6 +4683,7 @@ void App::CommitPrompt ()
 					return;
 				}
 			}
+			if (m_PendingPolicy.find (" comment-view ") != std::string::npos) m_TorrentCommentOffset = 0;
 			value = std::move (m_PendingPolicy);
 		}
 		else if (kind == PromptKind::CommentRating)
@@ -6767,10 +6768,21 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 
 	const std::string enabled = summary ("comments.enabled");
 	const bool commentsEnabled = enabled == "1" || enabled == "true";
-	std::string state = "  " + std::string (i2p::i18n::tr ("comments: "))
-		+ std::string (commentsEnabled ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled")) + " | "
-		+ std::string (i2p::i18n::tr ("ratings: ")) + summary ("comments.ratingCount") + " "
-		+ std::string (i2p::i18n::tr ("avg ")) + summary ("comments.average");
+	const auto view = detail.comments.contains ("comments.view") ? summary ("comments.view") : "3";
+	const bool textVisible = view == "1" || view == "3";
+	const bool ratingsVisible = view == "2" || view == "3";
+	const auto flag = [] (bool on) { return std::string (on ? i2p::i18n::tr ("enabled") : i2p::i18n::tr ("disabled")); };
+	if (detail.comments.contains ("comments.view") && !detail.info.privateTorrent)
+	{
+		lines.push_back ("  " + std::string (i2p::i18n::tr ("o Text: ")) + flag (textVisible) + " | "
+			+ std::string (i2p::i18n::tr ("O Ratings: ")) + flag (ratingsVisible));
+		for (auto & line : WrapUtf8 (i2p::i18n::tr ("Display only. Exchange always includes text and ratings."), width))
+			lines.push_back (std::move (line));
+	}
+	std::string state = "  " + std::string (i2p::i18n::tr ("Exchange: ")) + flag (commentsEnabled);
+	if (ratingsVisible)
+		state += " | " + std::string (i2p::i18n::tr ("ratings: ")) + summary ("comments.ratingCount")
+			+ " " + std::string (i2p::i18n::tr ("avg ")) + summary ("comments.average");
 	lines.push_back (state);
 	std::string page = "  " + std::string (i2p::i18n::tr ("records "));
 	page += count ? std::to_string (offset + 1) + "-" + std::to_string (offset + count)
@@ -6785,12 +6797,13 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 		page += " | " + std::string (i2p::i18n::tr ("[ newer"));
 	else if (truncated)
 		page += " | " + std::string (i2p::i18n::tr ("] older"));
-	lines.push_back (page);
+	if (textVisible) lines.push_back (page);
 	const std::string persistence = summary ("comments.persistenceError");
 	// A failed local-state write is the reason a moderation decision may
 	// not survive a restart; never hide it.
 	if (!persistence.empty ()) lines.push_back ("  " + std::string (i2p::i18n::tr ("persistence: ")) + persistence);
 
+	if (!textVisible) return;
 	const int textColumns = std::max (16, width - 4);
 	for (uint64_t i = 0; i < count; ++i)
 	{
@@ -6814,7 +6827,8 @@ void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDe
 		std::string rating = SanitizeText (value (".rating"));
 		rating = rating == "0" || rating.empty () ? std::string (i2p::i18n::tr ("unrated")) : rating + "/5";
 		std::string header
-			= "  [" + id + "] " + rating + " | " + owner + " | " + TimestampAged (ToU64 (value (".time")));
+			= "  [" + id + "] " + (ratingsVisible ? rating + " | " : "") + owner + " | "
+				+ TimestampAged (ToU64 (value (".time")));
 		if (localComment) header += " | " + std::string (i2p::i18n::tr ("yours"));
 		if (hidden) header += " | " + std::string (i2p::i18n::tr ("hidden locally (U unhides)"));
 		lines.push_back (TruncateUtf8 (header, std::max (8, width - 1), true));
@@ -7177,6 +7191,8 @@ void App::HandleKey (int key)
 				BeginPrompt (PromptKind::EditTracker, "Slot tier action [URL]: ");
 				return;
 			}
+			case 'o':
+			case 'O':
 			case 'g':
 			case 'I':
 			case 'J':
@@ -7209,13 +7225,25 @@ void App::HandleKey (int key)
 				m_PendingTorrentId = torrent->id;
 				m_PendingTorrentTunnel = m_TorrentTunnel;
 				m_PendingTrackerHash = torrent->hash;
-				if (key == 'I' || key == 'J' || key == 'Y' || key == 'g' || key == 'j')
+				if (key == 'I' || key == 'J' || key == 'Y' || key == 'g' || key == 'j' || key == 'o' || key == 'O')
 				{
 					const auto & info = m_TorrentDetail.info;
 					if (!m_TorrentDetail.loaded || info.id != torrent->id || info.hash != torrent->hash
 						|| !info.policyRevision || (key == 'Y' && !info.historyEnabled))
 					{
 						SetStatus ("selected torrent changed; edit cancelled", true);
+						return;
+					}
+					if (key == 'o' || key == 'O')
+					{
+						if (info.privateTorrent || m_TorrentDetailTab != TorrentDetailTab::Comments) return;
+						const auto view = MapValue (m_TorrentDetail.comments, "comments.view");
+						if (view.size () != 1 || view.front () < '0' || view.front () > '3') return;
+						const int mask = (view.front () - '0') ^ (key == 'o' ? 1 : 2);
+						m_PendingPolicy = std::to_string (info.policyRevision) + " comment-view " + std::to_string (mask);
+						BeginPrompt (PromptKind::TorrentPolicy, key == 'o'
+							? i2p::i18n::tr ("Toggle text display? [y/N] ")
+							: i2p::i18n::tr ("Toggle ratings display? [y/N] "));
 						return;
 					}
 					if (key == 'j')

@@ -1329,11 +1329,19 @@ namespace tui
 				if (!*id || !revision || !*revision
 					|| (action != "sequence-on" && action != "sequence-off" && action != "history-on"
 						&& action != "history-off" && action != "history-clear"
-						&& action != "web-on" && action != "web-off" && action != "rating"))
+						&& action != "web-on" && action != "web-off" && action != "rating" && action != "comment-view"))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid transfer policy" });
 				request.type = RequestType::TorrentPolicy;
 				request.argument = action;
-				if (action == "rating")
+				if (action == "comment-view")
+				{
+					const auto mask = detail::NextToken (rest);
+					if (mask.size () != 1 || mask.front () < '0' || mask.front () > '3')
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid comment view" });
+					request.argument = "comment-view ";
+					request.argument += mask;
+				}
+				else if (action == "rating")
 				{
 					const auto comment = detail::ParseUnsigned (detail::NextToken (rest));
 					const auto rating = detail::ParseUnsigned (detail::NextToken (rest));

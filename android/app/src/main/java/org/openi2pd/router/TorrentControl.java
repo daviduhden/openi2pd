@@ -346,6 +346,14 @@ final class TorrentControl {
                     flag(fields, "settingsPending"), flag(fields, "settingsError"));
         }
 
+        String commentView(int tunnel, String id, boolean text, boolean ratings) {
+            selection(tunnel, id);
+            if (revision <= 0)
+                throw new UserMessageException(R.string.torrent_page_stale);
+            int mask = (text ? 1 : 0) | (ratings ? 2 : 0);
+            return "TORRENT-POLICY " + tunnel + " " + id + " " + revision + " comment-view " + mask;
+        }
+
         String rate(int tunnel, String id, String comment, int rating) {
             selection(tunnel, id);
             validateCommentId(comment);

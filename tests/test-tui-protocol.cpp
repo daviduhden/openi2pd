@@ -114,6 +114,14 @@ static void TestRequests ()
 	for (auto bad : { "", "1:accepted", "1:accepted 1:accepted", "1:busy 17:busy 18:unknown",
 			 "1:unknown 17:other", "1:busy 18:blocked", "17:accepted 1:busy", "01:accepted 17:busy" })
 		assert (ParseTorrentOutcomes (bad, 123, 123, { 1, 17 }).empty ());
+	for (int mask = 0; mask <= 3; ++mask)
+	{
+		const auto view = "comment-view " + std::to_string (mask);
+		const auto update = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 " + view);
+		assert (update && update->pageRevision == 841 && update->argument == view);
+	}
+	for (auto bad : { "", "-1", "4", "03", "1 extra" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-POLICY 2 7 841 comment-view ") + bad));
 	auto vote = ParseRequest ("I2PDTUI/1 TORRENT-POLICY 2 7 841 rating 12 0");
 	assert (vote && vote->pageRevision == 841 && vote->argument == "rating 12 0");
 	for (auto bad : { "0 1", "3 6", "5 -1", "2 4 5", "1", "9223372036854775807 1" })

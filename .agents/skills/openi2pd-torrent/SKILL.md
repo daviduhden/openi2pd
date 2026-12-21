@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- The comment-view policy consumes one digit 0..3 with
+  detail.policyRevision. Read comments.view independently of
+  comments.enabled. A zero rating in a text-only snapshot is a
+  mask, not a withdrawal. Show no unrated marker in that mode.
+  Reopen at offset zero after changing the visible set.
+
 - TORRENT-SESSION admission diagnostics expose a per-session
   refusal total and a separate fault window in seconds. Never
   present the total as a rolling count or identify blocked

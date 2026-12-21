@@ -793,4 +793,9 @@ Defines native Android application resources.
     <string name="local_su3_counts">本地 SU3 · 已导入 %1$d · 已过期 %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\n在确定种子是否私有之前，发现过程可能会与 I2P 跟踪器和 DHT 节点分享此哈希。</string>
     <string name="torrent_protocol_refusals">本次会话因协议错误拒绝的传入连接数：%1$s。违规统计时段：%2$d 秒。</string>
+    <string name="torrent_view_scope">仅影响显示。交换内容始终包含文本和评分。</string>
+    <string name="torrent_view_text">显示评论文本</string>
+    <string name="torrent_view_ratings">显示评分</string>
+    <string name="torrent_view_apply">应用显示设置</string>
+    <string name="torrent_ratings_summary">平均分：%1$s/5 · 评分数：%2$s</string>
 </resources>

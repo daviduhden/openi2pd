@@ -205,6 +205,10 @@ public class TorrentControlTest {
         assertEquals("TORRENT-POLICY 0 7 11 history-off", policy.command(0, "7", 1));
         assertEquals("TORRENT-POLICY 0 7 11 history-clear", policy.command(0, "7", 2));
         assertEquals("TORRENT-POLICY 0 7 11 rating 98 0", policy.rate(0, "7", "98", 0));
+        for (int mask = 0; mask <= 3; mask++)
+            assertEquals("TORRENT-POLICY 0 7 11 comment-view " + mask,
+                    policy.commentView(0, "7", (mask & 1) != 0, (mask & 2) != 0));
+        assertThrows(IllegalArgumentException.class, () -> policy.commentView(0, "0", true, true));
         assertThrows(IllegalArgumentException.class, () -> policy.rate(0, "7", "0", 2));
         assertThrows(IllegalArgumentException.class, () -> policy.rate(0, "7", "98", 6));
         fields.put("detail.activityHour", "-1");
