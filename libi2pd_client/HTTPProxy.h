@@ -37,6 +37,21 @@ namespace i2p
 {
 namespace proxy
 {
+	/// Route-local policy for the outer HTTP request only.
+	/// CONNECT never exposes a browser identifier to the proxy.
+	class UserAgentPolicy
+	{
+	public:
+		/// Reject unknown profiles before accepting a connection.
+		UserAgentPolicy (std::string_view internal, std::string_view external, bool legacy);
+		/// Refuse duplicate or malformed values before forwarding.
+		bool Apply (i2p::http::HTTPReq & request, bool internal) const;
+	private:
+		enum class Mode { Original, Anonymous, Browser, Omit };
+		static Mode Parse (std::string_view profile, bool internal, bool legacy);
+		Mode m_Internal, m_External;
+	};
+
 	/*
 	 * Hard ceiling for an incomplete HTTP request header accumulated from
 	 * a client. It bounds m_recv_buf while the handler is still searching
@@ -755,7 +770,7 @@ namespace proxy
 		uint64_t ReuseCount () const { return m_ReuseCount.load (std::memory_order_relaxed); }
 		bool IsConnectOnly () const { return m_ConnectOnly; }
 		bool GetHelperSupport () const { return m_Addresshelper; }
-		bool GetSendUserAgent () const { return m_SendUserAgent; }
+		UserAgentPolicy UserAgents () const { return m_UserAgents; }
 
 		/*
 		 * Local authentication state. The constructor reads
@@ -795,7 +810,8 @@ namespace proxy
 	private:
 		std::string m_Name;
 		const OutproxyGroups m_Routes;
-		bool m_Addresshelper, m_SendUserAgent;
+		bool m_Addresshelper;
+		UserAgentPolicy m_UserAgents;
 		bool m_ConnectOnly = false, m_BrowserReuse = false;
 		std::atomic<uint64_t> m_ReuseCount { 0 };
 		ProxyBasicAuth m_Auth;

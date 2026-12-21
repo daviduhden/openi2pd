@@ -202,7 +202,9 @@ httpproxy.httpoutproxy | Dedicated HTTP exit list. Omission inherits outproxy. A
 httpproxy.connectoutproxy | Dedicated CONNECT exit list with the same inheritance. Neither group retries through the other.
 httpproxy.auth.accounts | Load up to 64 HTTP accounts from private http.auth. Requires auth.enabled, realm openi2pd and no single-user settings. Incompatible with delegated artifacts. See [account administration](../tui-ipc.md#proxy-account-administration).
 httpproxy.addresshelper                | Enable or disable addresshelper. (default: true)
-httpproxy.senduseragent                | Pass through user's User-Agent if enabled. (default: false)
+httpproxy.senduseragent                | Legacy pass-through only for default profiles. Reveals browser identity if enabled. Default false.
+httpproxy.useragent.i2p                | Internal HTTP profile. Use default (anonymous), anonymous, browser or omit.
+httpproxy.useragent.exit               | External HTTP profile. Default selects the fixed browser profile. Both keys apply to all HTTP proxy listeners. CONNECT strips the outer field. TLS application headers remain under browser control.
 httpproxy.auth.enabled                | Require local HTTP Basic authentication (407). Empty credentials fail closed. (default: false)
 httpproxy.auth.username               | Accepted HTTP proxy username, 1..255 bytes. Never logged or forwarded.
 httpproxy.auth.password               | Accepted HTTP proxy password, 1..255 bytes. Never logged or forwarded.

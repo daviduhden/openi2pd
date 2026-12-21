@@ -1183,3 +1183,7 @@ before asserting that the remaining callbacks received a failure.
   optional ratchet identity and random ID. Retire only the exact
   admission on timer expiry, and retain a BOB command on its own
   executor while a weak lookup and echo share the command deadline.
+
+For route-specific HTTP header substitution, verify cardinality
+case-insensitively first. HTTPReq::UpdateHeader changes only the
+first occurrence. Check the outer CONNECT separately from tunnel data.

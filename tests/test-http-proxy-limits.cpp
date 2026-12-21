@@ -506,8 +506,37 @@ void TestNullStreamHandlerAccounting ()
 }
 }
 
+static void CheckUserAgentRoutes ()
+{
+	using i2p::proxy::UserAgentPolicy;
+	const UserAgentPolicy defaults ("default", "default", false);
+	i2p::http::HTTPReq request;
+	assert (defaults.Apply (request, true) && request.headers.empty ());
+	request.headers.emplace_back ("user-agent", "original");
+	assert (defaults.Apply (request, true) && request.GetHeader ("User-Agent") == "MYOB/6.66 (AN/ON)");
+	assert (defaults.Apply (request, false) && request.GetHeader ("User-Agent").starts_with ("Mozilla/"));
+	const UserAgentPolicy custom ("omit", "default", true);
+	request.UpdateHeader ("User-Agent", "original");
+	assert (custom.Apply (request, false) && request.GetHeader ("User-Agent") == "original");
+	request.headers.emplace_back ("USER-AGENT", "duplicate");
+	assert (!custom.Apply (request, true) && !defaults.Apply (request, false));
+	request.headers.pop_back ();
+	request.UpdateHeader ("User-Agent", "bad\r\nvalue");
+	assert (!custom.Apply (request, false));
+	request.UpdateHeader ("User-Agent", "original");
+	assert (custom.Apply (request, true) && request.headers.empty ());
+	request.method = "CONNECT";
+	request.headers.emplace_back ("User-Agent", "original");
+	assert (custom.Apply (request, false) && request.headers.empty ());
+	bool rejected = false;
+	try { (void)UserAgentPolicy ("default", "arbitrary", false); }
+	catch (const std::invalid_argument &) { rejected = true; }
+	assert (rejected);
+}
+
 int main ()
 {
+	CheckUserAgentRoutes ();
 	TestHeaderLimitBoundary ();
 	TestIncrementalParserAtHeaderLimit ();
 	TestOversizedHeaderRejected ();

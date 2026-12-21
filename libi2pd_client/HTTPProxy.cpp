@@ -62,6 +62,50 @@ namespace i2p
 {
 namespace proxy
 {
+	UserAgentPolicy::Mode UserAgentPolicy::Parse (std::string_view profile, bool internal, bool legacy)
+	{
+		if (profile == "default") return legacy ? Mode::Original : internal ? Mode::Anonymous : Mode::Browser;
+		if (profile == "anonymous") return Mode::Anonymous;
+		if (profile == "browser") return Mode::Browser;
+		if (profile == "omit") return Mode::Omit;
+		throw std::invalid_argument ("Unknown HTTP User-Agent profile");
+	}
+
+	UserAgentPolicy::UserAgentPolicy (std::string_view internal, std::string_view external, bool legacy)
+		: m_Internal (Parse (internal, true, legacy)), m_External (Parse (external, false, legacy))
+	{
+	}
+
+	bool UserAgentPolicy::Apply (i2p::http::HTTPReq & request, bool internal) const
+	{
+		const auto count = request.GetNumHeaders ("User-Agent");
+		if (!count) return true;
+		if (count != 1) return false;
+		for (unsigned char c : request.GetHeader ("User-Agent"))
+			if (c < 32 || c == 127) return false;
+		switch (request.method == "CONNECT" ? Mode::Omit : internal ? m_Internal : m_External)
+		{
+			case Mode::Original: break;
+			case Mode::Anonymous: request.UpdateHeader ("User-Agent", "MYOB/6.66 (AN/ON)"); break;
+			case Mode::Browser:
+				request.UpdateHeader ("User-Agent",
+					"Mozilla/5.0 (Windows NT 10.0; rv:109.0) Gecko/20100101 Firefox/115.0");
+				break;
+			case Mode::Omit:
+				request.headers.remove_if ([] (const auto & field) { return boost::iequals (field.first, "User-Agent"); });
+				break;
+		}
+		return true;
+	}
+
+	static UserAgentPolicy ConfiguredUserAgents (bool legacy)
+	{
+		std::string internal = "default", external = "default";
+		i2p::config::GetOption ("httpproxy.useragent.i2p", internal);
+		i2p::config::GetOption ("httpproxy.useragent.exit", external);
+		return UserAgentPolicy (internal, external, legacy);
+	}
+
 	// Status constants live in HTTPProxy.h so regressions can pin the
 	// proxy-generated error mapping without duplicating numeric literals.
 
@@ -1449,7 +1493,8 @@ namespace proxy
 			if (m_Ticket && !m_RouteReported.exchange (true))
 				m_Routes->Report (*m_Ticket, success);
 		}
-		bool m_Addresshelper, m_SendUserAgent;
+		bool m_Addresshelper;
+		UserAgentPolicy m_UserAgents;
 		const bool m_ConnectOnly, m_BrowserReuse;
 		std::optional<BrowserSequence> m_Sequence;
 		std::string m_ConnectData;
@@ -1482,7 +1527,7 @@ namespace proxy
 			, m_UpstreamTimer (parent->GetService ())
 			, m_AuthTimer (parent->GetService ())
 			, m_Addresshelper (std::static_pointer_cast<HTTPProxy> (parent)->GetHelperSupport ())
-			, m_SendUserAgent (std::static_pointer_cast<HTTPProxy> (parent)->GetSendUserAgent ())
+			, m_UserAgents (std::static_pointer_cast<HTTPProxy> (parent)->UserAgents ())
 			, m_ConnectOnly (std::static_pointer_cast<HTTPProxy> (parent)->IsConnectOnly ())
 			, m_BrowserReuse (std::static_pointer_cast<HTTPProxy> (parent)->BrowserReuse ())
 			, m_Sequence (std::move (sequence))
@@ -1908,9 +1953,6 @@ namespace proxy
 		// forwarded value would bind the destination connection to us.
 		if (IsNTLMAuthorizationValue (req.GetHeader ("Authorization"))) req.RemoveHeader ("Authorization");
 
-		/* replace headers */
-		if (!m_SendUserAgent) req.UpdateHeader ("User-Agent", "MYOB/6.66 (AN/ON)");
-
 		/*
 		 * i2pd PR #1816: Android Webview send this with the value set to the
 		 * application ID, so we drop it, but only if it does not belong to an
@@ -2193,6 +2235,11 @@ namespace proxy
 			if (!m_Sequence) m_Sequence.emplace ();
 		}
 		std::shared_ptr<const i2p::client::Address> bound;
+		if (!m_UserAgents.Apply (m_ClientRequest, i2p::client::IsI2PHost (dest_host)))
+		{
+			Terminate ();
+			return true;
+		}
 		if (!useConnect)
 		{
 			SanitizeHTTPRequest (m_ClientRequest);
@@ -2318,11 +2365,6 @@ namespace proxy
 		m_ClientRequestURL.host = "";
 		std::string origURI = m_ClientRequest.uri; // TODO: what do we need to change uri for?
 		m_ClientRequest.uri = m_ClientRequestURL.to_string ();
-
-		/* Match the Firefox ESR user agent for non-HTTPS requests. */
-		if (m_ClientRequest.method != "CONNECT" && !m_SendUserAgent)
-			m_ClientRequest.UpdateHeader (
-				"User-Agent", "Mozilla/5.0 (Windows NT 10.0; rv:109.0) Gecko/20100101 Firefox/115.0");
 
 		m_ClientRequest.write (m_ClientRequestBuffer);
 		m_ClientRequestBuffer << m_recv_buf.substr (m_req_len);
@@ -3074,7 +3116,7 @@ namespace proxy
 		, m_Name (name)
 		, m_Routes (outproxy, affinity, http, connect)
 		, m_Addresshelper (addresshelper)
-		, m_SendUserAgent (senduseragent)
+		, m_UserAgents (ConfiguredUserAgents (senduseragent))
 	{
 		// Local HTTP proxy authentication. Keys (see libi2pd/Config.cpp):
 		//   httpproxy.auth.enabled     - require credentials on this listener
