@@ -31,10 +31,15 @@ Load the smallest set that covers the change:
    format, identity, signature, ratchet, transport or Java parity claim is
    involved.
 5. Add `openi2pd-build`, `openi2pd-packaging`, `openi2pd-ci`,
-   `openi2pd-documentation` or `openi2pd-i18n` only when the change crosses
-   those boundaries. UI strings always use `openi2pd-i18n`.
+   `openi2pd-documentation`, `openi2pd-release` or `openi2pd-i18n` only when
+   the change crosses those boundaries. UI strings always use
+   `openi2pd-i18n`.
 6. Use `openi2pd-upstream` for selective synchronization, not for ordinary
    development.
+7. Use `openi2pd-release` for version metadata, release validation, tags,
+   artifacts, checksums and publication. The coordinator owns all Git/tag
+   and GitHub Release operations under explicit authorization; subagents
+   never perform them.
 
 Do not load all skills for every task. Combine them when a change crosses
 subsystems, but keep one owner per file. Shared interfaces (`Log.h`,
@@ -57,7 +62,7 @@ by `openi2pd-tui`.
 |---|---|---|
 | `openi2pd-cpp23` | C++23 refactors, OOP, Modern.h, RAII, spans, expected, owned lifetimes | `libi2pd/`, `libi2pd_client/` |
 | `openi2pd-memory-security` | Parser bounds, concurrency, lifetime and security audits | Protocol/crypto/client parsers |
-| `openi2pd-i2p-interop` | Java 2.14.0 comparison target; historical 2.13.0 evidence | Transports, netDb, client protocols |
+| `openi2pd-i2p-interop` | Java 2.14.1 comparison target; historical 2.14.0/2.13.0 evidence | Transports, netDb, client protocols |
 | `openi2pd-cryptography` | Primitives, signatures, ratchets, PQ and reseed trust | Crypto/identity/reseed |
 | `openi2pd-privsep` | Supervisor/worker architecture and capability boundaries | `privsep/`, daemon wiring |
 | `openi2pd-openbsd` | pledge/unveil, LibreSSL, imsg and OpenBSD service paths | OpenBSD-specific code |
@@ -70,6 +75,7 @@ by `openi2pd-tui`.
 | `openi2pd-tooling` | i2pd-tools, firewall generator and Perl utilities | `tools/`, Android/Perl helpers, interop checks |
 | `openi2pd-upstream` | Selective upstream/i2pd-docs/i2pd-tools sync | Provenance and sync docs |
 | `openi2pd-ci` | Manual workflows, CTest labels, sanitizers and `gh` triage | `.github/workflows/` |
+| `openi2pd-release` | Version metadata, stable tags, release artifacts, checksums and publication | Release workflows/docs, `version.h`, artifacts |
 | `openi2pd-documentation` | Docs, licensing, branding and tracking coherence | `docs/`, metadata |
 | `openi2pd-i18n` | UI translations, locale selection, native/Android catalogs and parity tests | `i18n/`, `values-*`, TUI text |
 
@@ -94,7 +100,7 @@ by `openi2pd-tui`.
   dynamic project tests locally. Compile-free structural checks required by
   `AGENTS.md` may and should run locally. Other dynamic validation is dispatched
   manually in CI.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push. Inspect `git status`/`git diff` and preserve existing worktree changes.
+- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; only the coordinator may perform explicitly authorized Git or release operations. Inspect `git status`/`git diff` and preserve existing worktree changes.
 - Do not install dependencies or fetch/vendor code locally to enable a build, test or inspection; no hidden downloads.
 - Record code as implemented by static analysis separately from pending CI
   compilation, pending CI tests and validated-by-CI states.

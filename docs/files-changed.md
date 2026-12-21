@@ -974,8 +974,9 @@ dedicated shutdown/crash coverage and global process separation remain open.
 
 ## Java comparison target update (2026-10-21, static)
 
-The current target is `i2p-2.14.0` at
-`3c98503c5f14efe7bdd783528ba7f621f12d8081`. Updated the interoperability,
+At that historical increment the target was `i2p-2.14.0` at
+`3c98503c5f14efe7bdd783528ba7f621f12d8081` (the current target is now
+`i2p-2.14.1`). Updated the interoperability,
 functional-parity and Snark reference sections; interop skill/index; AGENTS
 and tracking; and the test/CI documentation. `check-reference.sh` checks the
 new pin, while `check-vectors.pl` keeps the historical 2.13.0 corpus pin and

@@ -11,19 +11,19 @@ Documents responsible vulnerability disclosure and supported versions.
 
 ## Supported versions
 
-Security fixes are developed and integrated on the `main` branch. The current
-development version is `4.0.0`, as defined in `libi2pd/version.h` and the
-Android build metadata.
+Security fixes are developed and integrated on the `main` branch. The
+current stable product version is `4.0.0`, as defined in `libi2pd/version.h`
+and mirrored in the release metadata.
 
 | Version / branch | Security updates |
 | --- | --- |
-| `main` | Yes. Security fixes are developed on `main`. |
-| `4.0.0` | Current development version; fixes are delivered through `main`. |
-| Older versions or tags | No. This repository currently publishes no release tags and does not maintain older release lines. |
+| `main` | Yes. Development and security fixes land on `main`. |
+| `v4.0.0` | Current stable release; fixes are delivered through new immutable `vX.Y.Z` patch tags on `main`. |
+| Older versions or tags | No. This repository does not maintain older release lines or version branches. |
 
-Update this table when a stable tag is authorized. All fixes land on
-`main`. The planned first stable version is v4.0.0. No release branches
-are maintained.
+Stable versions are identified by immutable annotated `vX.Y.Z` tags on
+validated `main` commits. No release or version branches are maintained.
+Update this table when a new stable tag is authorized.
 
 ## Reporting a vulnerability
 

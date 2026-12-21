@@ -24,8 +24,10 @@ sandbox/IPC primitives.
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. The current tree is
 **not** fully privilege-separated. The log worker and supervisor have a real
 process boundary with historical Linux runtime evidence. The opt-in torrent
-payload-storage worker and the opt-in router-storage worker are separate
-processes implemented by static analysis, with negative tests pending. The
+payload-storage, data-storage and router-storage workers are separate processes
+implemented by static analysis; focused Linux/OpenBSD worker cases have passed
+on recorded revisions, while negative tests and broader roles for the selected
+candidate remain pending. The
 Android SAF broker is a separate app-private process, not router-wide
 separation. Do not describe the core or Android router service as fully
 separated.

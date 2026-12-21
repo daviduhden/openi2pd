@@ -16,13 +16,16 @@ documentation.
 ## Stable releases on main
 
 Develop only on `main`. Never create or maintain a version branch,
-including `release/*`, `stable/*`, `beta/*` or similar branches.
-The first planned stable version is 4.0.0. Identify stable releases by
-immutable annotated `vX.Y.Z` tags on the exact commit validated by manual
-CI on main. Sign with the configured signing identity whenever available.
-Never move, replace or delete a published tag. A correction requires a new
-version and fresh validation. Preserve the user's Git author, committer
-and signing configuration. Preparation grants no publication authority.
+including `release/*`, `stable/*`, `beta/*`, a branch named `4.0.0` or
+`v4.0.0`, or any similar or git-flow auxiliary branch. The first planned
+stable version is 4.0.0. Identify stable releases by immutable annotated
+`vX.Y.Z` tags on the exact commit validated by manual CI on main. Sign
+tags with the configured signing identity whenever available. Never move,
+replace or delete a published tag. A correction requires a new version and
+fresh validation. Preserve the user's Git author, committer and signing
+configuration. Preparation grants no publication authority; only the
+coordinator may commit, push, tag or publish a release after explicit user
+authorization, and subagents never perform those operations.
 
 Each release requires parallel reconnaissance by specialist subagents,
 static-only local inspection, global searches for equivalent defects and
@@ -30,7 +33,8 @@ review of all failures, skips and warnings including successful jobs.
 Compile and test exclusively in manual CI. Reproduce the source archive,
 bind each platform bundle to the full SHA and verify its checksums and
 notices. Record toolchain differences before claiming reproducible binaries.
-Keep preparation, signing and publication separate. See RELEASE.md and
+Keep preparation, signing and publication separate. See
+`.agents/skills/openi2pd-release/SKILL.md`, RELEASE.md and
 docs/release/4.0.0-readiness.md for the evidence and decision procedure.
 
 ## Permanent priority policy: static-only local work
@@ -217,7 +221,9 @@ proposed tracking updates to the coordinator.
 
 ## Hard rules
 
-- Do not create commits, pushes, tags or releases.
+- Do not create commits, pushes, tags or releases unless the user has
+  explicitly authorized the coordinator for that operation. Subagents never
+  create commits, pushes, tags or releases.
 - Do not create worktrees or temporary commits unless the coordinator
   explicitly allows it.
 - Do not overwrite existing modifications. Inspect `git status` and `git diff`
@@ -841,7 +847,8 @@ to `libi2pdlang`, pins `LC_NUMERIC=C` and uses column-aware TUI truncation.
 Android ships `values`, `values-es`, `values-ru` and `values-zh-rCN` with
 positional-placeholder parity, per-app `AppCompatDelegate` selection and the
 `check-android-locales.pl` guard. Traditional Chinese is not claimed; unknown
-and `zh-TW` tags fall back to English. `openi2pd-i18n` is the 17th skill.
+and `zh-TW` tags fall back to English. `openi2pd-i18n` was the 17th skill
+added; `openi2pd-release` is the 18th skill.
 Static only: no compiler, CTest, Gradle, AAPT2, Lint, terminal or device run
 exists.
 
@@ -996,7 +1003,7 @@ tasks, not test-only work. Do not claim global privilege separation.
 ## Agent Skills integration status (2026-10-20)
 
 The local `.agents/skills/` collection is implemented by static analysis:
-one discovery index and 17 subsystem skills, each with valid frontmatter and
+one discovery index and 18 subsystem skills, each with valid frontmatter and
 `references/` checklists. `agent-skills-static` validates the exact directory
 inventory against the README, frontmatter/name/description bounds, required
 sections including `Known issues and decisions` and `Do not`, `AGENTS.md`
@@ -1167,10 +1174,11 @@ metadata rewrites; comment/created-by editing is exposed on paused torrents via
 TUI and Android, and Android supports remove-with-data. Further Java 2.14.0
 candidates are tracked in `docs/FEATURE-PARITY.md` §10 and `PARITY-014`.
 Reseed `netid`/multi-source acceptance, Streaming admission counters, SAM 3.3
-`LISTEN_PROTOCOL` and local HTTP Basic/SOCKS5 authentication are implemented
-statically; Streaming `limitAction`, HTTP Digest, server-tunnel filters, NetDb
-admission/refresh, operator blocklist, peer/tunnel inventory and selected-file
-promotion/bandwidth scheduling remain open. No compiler, CTest, sanitizer,
+`LISTEN_PROTOCOL`, local HTTP Basic/Digest/SOCKS5 authentication and
+server-tunnel filters were implemented in later static increments; see the
+2026-10-26 continuation below and `docs/FEATURE-PARITY.md`. NetDb
+admission/refresh, peer/tunnel inventory, layered torrent bandwidth and live
+differential validation remain open. No compiler, CTest, sanitizer,
 fuzzer, Android/Gradle/device, Java peer or workflow validation exists.
 
 ## Upstream openssl post-tip verification (2026-10-21)
@@ -1520,8 +1528,10 @@ windows shared per `ClientDestination`; it keys on the ratchet static key
 (Java uses the destination hash) and `limitAction` rejection bytes remain
 open. `test-streaming-throttle` covers the counters. SAM 3.3
 `LISTEN_PROTOCOL`/protocol-aware RAW dispatch (`test-sam-subsessions`) and
-local HTTP Basic/SOCKS5 RFC 1929 authentication (`test-proxy-auth`) are
-implemented statically; HTTP Digest remains pending reference verification.
+local HTTP Basic/SOCKS5 RFC 1929 authentication (`test-proxy-auth`) were
+implemented statically in that increment; the later 2026-10-26 continuation
+added opt-in RFC 7616 Digest, with live Java differential vectors still
+pending.
 
 Modernization continuation (static): `modern::ScopeExit` replaces the removed
 `Defer`/`SaveStateHelper` helpers, `i2p::expected` provides
@@ -1597,13 +1607,15 @@ test runner, workflow dispatch, commit or push occurred for this window.
 
 ## Feature-parity audit continuation (2026-10-25, static)
 
-The operator blocklist is a startup-only input parsed into one immutable
-snapshot (`libi2pd/Blocklist.*`) and published before `NetDb::Start()` loads
-cached RouterInfos; readers must never lock. Hostnames are skipped, IPv6 uses
-the Java `;` form, and country/GeoIP or reload watching do not exist. Runtime
-router bans are memory-only (1024, cleared on restart). The NetDb lookup budget
-is floodfill 14 / non-floodfill 3 per reply tunnel, and a non-floodfill drops
-EXPL/ANY before charging it.
+The operator blocklist (`libi2pd/Blocklist.*`) is parsed into an immutable
+snapshot published before `NetDb::Start()` loads cached RouterInfos; readers
+must never lock. Explicit `ADMIN BLOCKLIST-RELOAD` validates a complete
+nonempty replacement and swaps the snapshot atomically, while preserving the
+last snapshot on rejection and revoking reload at Stop. Hostnames are skipped,
+IPv6 uses the Java `;` form, and country/GeoIP or automatic file watching do
+not exist. Runtime router bans are memory-only (1024, cleared on restart). The
+NetDb lookup budget is floodfill 14 / non-floodfill 3 per reply tunnel, and a
+non-floodfill drops EXPL/ANY before charging it.
 
 Automatic address-book merges must keep any destination that existed before the
 merge; only an explicit operator add/replace may re-point a name. Subscription
@@ -3555,3 +3567,18 @@ absent and failed writer states. An installed reader does not authorize
 a direct write. Preprovision the control TLS pair for delegated
 artifacts, including mismatch recovery. Check staged insertion context
 after splitting adjacent configuration and platform guard changes.
+
+## Native audit and release preparation continuation (2026-12-21, static)
+
+The read-only Java 2.14.1 audit approved PROP-1201..PROP-1220; their
+implemented-static inventory, prepared tests and deferred candidates are
+in `docs/FEATURE-PARITY.md` and `PROGRESS.md`. Address-book signed
+Proposal 112 entries now verify canonical preimages and stage actions in
+the explicit local review queue; origin matching alone is never
+authenticity. The product version centralizes in `libi2pd/version.h`; the
+I2P wire version remains 0.9.70 and the network ID remains 2. Release
+tags, artifact provenance, checksum and publication rules live in
+`openi2pd-release`; no stable tag or release exists until the validated
+main commit is explicitly tagged. Static implementation is not dynamic
+validation: record exact manual CI runs and keep unresolved platform,
+interoperability and isolation limits explicit in the readiness register.

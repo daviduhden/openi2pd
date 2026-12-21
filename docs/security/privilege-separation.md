@@ -42,8 +42,8 @@ The first production-shaped separation is **logging**:
   one active and one reserve log worker created before its own `stdio proc`
   pledge and promotes the reserve without executing a new image. The
   on-demand torrent-storage broker is disabled because it required fork/exec
-  after its sandbox; isolated torrent storage fails closed until an exec-free
-  provisioning design exists. Neither the supervisor nor any worker has
+  after its sandbox; isolated torrent storage relies on pre-created reserved
+  workers and fails closed when no compatible pre-provisioned worker exists. Neither the supervisor nor any worker has
   `exec`, `error`, `unix`, a pathname read/write promise or an unvalidated
   descriptor. Workers apply their own policy after `execve`; failure is fatal.
 - On Linux the log worker applies the full `LinuxSandbox` role policy:
@@ -69,8 +69,9 @@ The first production-shaped separation is **logging**:
   attributes. The worker is spawned suspended with no inherited handles and
   reconnects by pipe name. AppContainer/LPAC is probed but requested policies
   fail closed. `WindowsWorkerSupervisor` has serialized lifecycle/channel
-  snapshots and restart bounds, but no worker backend is wired into the
-  Windows daemon yet.
+  snapshots and restart bounds, and opt-in Windows log/storage worker paths
+  exist; full AppContainer/LPAC enforcement, network roles and runtime
+  validation remain pending.
 
 ## Target architecture
 
@@ -236,9 +237,11 @@ account and keep the data, runtime and local-socket paths available. That is a
 useful process identity and access boundary, but it is **not** the
 multiprocess architecture above and not a claim of full sandboxing.
 
-- Logging and opt-in router/torrent storage are isolated. The core still
-  performs network I/O, most persistence and key operations; network and crypto
-  workers remain pending, and the core still combines network with writes.
+- Logging and opt-in router/torrent/data storage are isolated, and optional
+  Linux direct SSU2/NTCP2, signer and reseed-verifier roles exist statically.
+  The core still performs most network I/O, persistence and key operations;
+  full network/crypto separation remains pending, and the core still combines
+  other sockets with writes.
 - systemd hardening (`ProtectSystem`, `ReadWritePaths`, `NoNewPrivileges`,
   namespace restrictions) must remain compatible with local `AF_UNIX`
   sockets, the TUI/IPC endpoint and persistence. It does not replace worker
@@ -297,9 +300,9 @@ Supervisor (active and reserve log workers configured before this policy):
 pledge("stdio proc", NULL)
 ```
 
-Storage broker: disabled; the role would require the forbidden `exec` promise.
-Isolated torrent storage fails closed on OpenBSD until an exec-free
-worker-provisioning protocol exists.
+Storage broker: disabled; the on-demand role would require the forbidden
+`exec` promise. Isolated torrent storage uses pre-created reserved workers and
+fails closed when no compatible reservation exists.
 
 **Current integration limit:** `DaemonUnix::start()` creates every worker
 while the core is unpledged, then installs a first pledge with `unveil` and

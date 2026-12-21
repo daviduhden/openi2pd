@@ -1,0 +1,162 @@
+---
+name: openi2pd-release
+description: Use when preparing, validating or publishing an openi2pd stable release, version metadata, tags, release artifacts, checksums or GitHub Releases, excluding non-release subsystem changes or local build/test execution.
+---
+
+## Maintenance & Continuous Learning
+
+When this skill guides a repository change, review it after implementation. Update procedures, tools, configurations, assumptions, examples and validation steps when they changed or when reusable knowledge improves future work; correct inaccurate guidance and omit one-off execution details. Report synchronization in the task summary. Follow the normative process and Definition of Done in [AGENTS.md](../../../AGENTS.md#continuous-agent--skills-maintenance).
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+-->
+
+# openi2pd stable releases
+
+## Activate when
+
+Use this skill for version metadata, release notes, release-readiness
+records, immutable Git tags, reproducible source archives, platform
+artifacts, checksums, signatures or GitHub Release publication. Read
+[`../../../AGENTS.md`](../../../AGENTS.md#stable-releases-on-main) first;
+it owns the permanent main-only version policy.
+
+Only the coordinator performs commits, pushes, tags or GitHub Release
+operations, and only after explicit user authorization for that release.
+Subagents may inspect or prepare changes but report them without creating
+any Git object or remote operation. Local compilation, packaging and tests
+remain forbidden; use manually dispatched GitHub Actions only.
+
+## Inspect first
+
+- `libi2pd/version.h`, `build/cmake_modules/Version.cmake`,
+  `build/CMakeLists.txt`, `build/windows-manual/`, `Win32/Resource.rc2`,
+  `build/win_installer.iss`, `android/app/build.gradle` and
+  `android/tools/java25-probe/check-config.sh`.
+- `RELEASE.md`, `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`,
+  `.github/SECURITY.md`, `README.md`, `docs/release/4.0.0-readiness.md`,
+  `docs/ci.md`, `docs/ci/*`, `docs/INTEROPERABILITY.md`,
+  `docs/FEATURE-PARITY.md` and `docs/upstream-sync.md`.
+- `.github/workflows/release-preparation.yml`, the platform build and
+  packaging workflows, `.github/actions/stage-candidate/` and the
+  publication/signing inputs in `docs/android-release-signing.md`.
+- `debian/changelog`, `contrib/rpm/*.spec`, the OpenBSD port template and
+  the static/container manifests.
+- `git status --short --branch`, remotes, configured Git identity,
+  `git tag --list`, `gh auth status`, `gh workflow list`, recent runs and
+  `gh release list`.
+
+## Reference sources
+
+- [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
+  maintainer publication checklist.
+- [`../../../docs/release/4.0.0-readiness.md`](../../../docs/release/4.0.0-readiness.md)
+  — evidence register, blockers and historical diagnostic links.
+- [`../../../docs/ci.md`](../../../docs/ci.md) — manual workflow matrix,
+  artifact retention and triage rules.
+- [`references/release-checklist.md`](references/release-checklist.md) —
+  version, validation, artifact, checksum and publication checklist.
+
+## Reconnaissance
+
+Launch independent read-only reconnaissance subagents before editing or
+publishing. At minimum cover version/metadata consistency, historical
+compilation warnings and failures, test/runtime stability, provider and
+platform coverage, interoperability, IPC/security, torrent/storage,
+Android/SAF, packaging and documentation. Ask each for exact commits,
+run IDs, job names, file paths and evidence; do not let them compile,
+test, dispatch workflows, or modify tracked files.
+
+## Parallel implementation
+
+- The coordinator owns `AGENTS.md`, `.agents/skills/README.md`, version
+  policy, tracking files and all Git/tag/release operations.
+- Split independent fixes by owned files: platform/build, packaging,
+  Android, documentation and tracking. Do not let two workstreams edit the
+  same file.
+- Every candidate edit must be validated by the owning manual workflow on
+  the exact commit before it can become the tag target. Do not label a
+  revision validated from a different commit.
+- Keep source, staged install, packages, APKs, checksums and signatures
+  bound to the same full commit SHA and run/attempt identifiers.
+
+## Conventions
+
+- Work only on `main`; never create `release/*`, `stable/*`, `beta/*`,
+  `4.0.0`, `v4.0.0`, git-flow or other version branches.
+- Stable tags are annotated `vX.Y.Z` tags on the exact manually validated
+  main commit, signed whenever the configured identity exists. Never move,
+  replace or delete a published tag; ship corrections as a new version.
+- Keep the product version centralized in `libi2pd/version.h`. Do not
+  change I2P wire version, network ID, IPC version, persisted formats,
+  ABI/SOVERSION or dependency versions merely for a product bump.
+- Preserve the configured Git `user.name`, `user.email` and signing
+  settings. Do not add agent authorship or co-author trailers.
+- All workflows remain `workflow_dispatch`-only; `workflow_call` is not an
+  allowed trigger (reusable logic lives in composite actions under
+  `.github/actions/`). A tag must not trigger automatic CI. Publication stays
+  manual through GitHub CLI or a separately authorized publish workflow.
+- Generate binary artifacts only through manually dispatched CI on the
+  published candidate. Verify artifact provenance, file names, checksums,
+  notices, signatures, APK certificates and absence of debug/test files.
+- Use `gh release create --draft` first, attach every verified asset,
+  inspect the asset list and checksums, then publish as a normal latest
+  release; never publish a stable release as a prerelease.
+- `stage-candidate` checks out `refs/heads/main`, so dispatch build
+  workflows with `--ref main` at the exact tagged commit rather than with
+  a tag ref. Device signing uses only the existing protected environment
+  and secrets.
+- Keep historical diagnostics and old release entries intact. Update the
+  current readiness, changelog, compatibility and security statements only
+  with evidence tied to the candidate SHA.
+
+## Known issues and decisions
+
+- The first stable release is openi2pd 4.0.0; the router reports I2P
+  0.9.70 on network 2 and Android uses `versionName 4.0.0` with
+  `versionCode 4000000` plus per-ABI offsets.
+- The manual `Release preparation` workflow reproduces the source archive
+  and runs a bounded recovery soak; it does not publish or create a tag.
+- Android production signing is opt-in through the protected
+  `android-openi2pd-release` environment and the existing arm64 signer.
+  Never generate replacement keys or publish unsigned/debug APKs.
+- Some platform combinations have no maintained release build (for example
+  Linux arm64 or OpenBSD arm64); document that limitation rather than
+  inventing artifacts. A platform is claimed only after its artifact was
+  generated and verified from the tagged commit.
+- Do not force-push, rewrite published history, delete remote branches or
+  bypass repository rulesets to complete a release.
+
+## Do not
+
+- Do not create any version or release branch, tag a non-validated commit,
+  move a published tag, or create a prerelease for a stable version.
+- Do not modify `user.name`, `user.email`, signing settings, licenses or
+  copyright notices to complete publication.
+- Do not compile, run tests, Gradle, sanitizers or packaging locally; do
+  not dispatch automatic triggers or expose secrets in logs/artifacts.
+- Do not upload test executables, build caches, private keys, credentials
+  or unsigned APKs as release assets.
+
+## Prepare for CI
+
+The complete manual matrix is listed in
+[`references/release-checklist.md`](references/release-checklist.md).
+Dispatch on the published candidate SHA, record run IDs, inspect failed
+and successful-step warnings, verify all required gates, then create the
+annotated signed tag and generate release assets from that exact commit.
+
+## Tracking
+
+Record candidate commits, run IDs/results, release decisions and remaining
+blockers in `PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci/` and
+`docs/release/4.0.0-readiness.md`. Subagents report proposed tracking
+changes to the coordinator; they do not edit those files or perform Git
+operations.
+
+## References
+
+- [Release checklist](references/release-checklist.md)
+- [Stable release policy](../../../AGENTS.md#stable-releases-on-main)
+- [Manual CI policy](../../../docs/ci.md)
+- [Release notes](../../../RELEASE.md)

@@ -1,0 +1,139 @@
+<!--
+See the LICENSE file at the top of the project tree for copyright
+and license details.
+
+openi2pd: release checklist.
+-->
+
+# Openi2pd release checklist
+
+Use this checklist for every stable `vX.Y.Z` release. The coordinator owns
+all Git and GitHub operations; ordinary edits remain static and validation
+runs only in manually dispatched GitHub Actions.
+
+## 1. Freeze and version check
+
+- Confirm `git branch --show-current` is `main`, `origin` is the intended
+  fork, and no `vX.Y.Z` tag or release already exists for this version.
+- Confirm `libi2pd/version.h` is the single product version source and that
+  derivative metadata matches: CMake, Android, Windows resources/installer,
+  man pages, `i2pdctl`, Debian, RPM, OpenBSD port, changelog/release notes
+  and security policy.
+- Confirm the I2P protocol version, network ID, IPC version, persisted
+  formats, ABI/SOVERSION and dependency versions were not changed merely
+  for the product bump.
+- Update release notes, changelog, readiness register, tracking files and
+  relevant skills. Record which CMake/C++ compiler, OpenSSL/LibreSSL,
+  Android and packaging inputs are expected.
+
+## 2. Commit and publish the candidate
+
+- Review `git status`, stage only release work, run `git diff --cached
+  --check`, verify no secrets or generated artifacts, and create small
+  coherent commits using the configured user identity. Do not add agent
+  authorship or co-author trailers.
+- Push only `main` with a normal fast-forward push (`git push origin main`).
+  Never force-push, create a version branch or rewrite published history.
+- Record the exact candidate SHA and leave `main` at that SHA while
+  validation runs.
+
+## 3. Manual validation matrix
+
+Dispatch only on the published candidate SHA (`--ref main`), check the
+head SHA in every run and inspect successful-step warnings as well as
+failed jobs. The required lanes are:
+
+- `Linux` with `linux_floor_toolchains=true` (GCC 13/Clang 17 floor,
+  component/consumer package and Java interoperability).
+- `Linux OpenSSL 3.x` and `Linux OpenSSL 4.x` (GCC and Clang).
+- `OpenBSD` with `warnings_as_errors=true` where strict diagnostics are
+  required (OpenBSD 8.0, Clang 22.1.6, LibreSSL 4.4.0, CTest,
+  unprivileged credential checks, POSIX Make and staged install/port tree).
+- `Windows` with `warnings_as_errors=true` (MSYS2/Clang64 full graph and
+  tests, MSVC TUI/API/install and CHM).
+- `Android` (arm64/x86_64 unit/Lint/APK, JNI/Javadoc; `android_ui=true`
+  for API 29 emulator evidence; `sign_release=true` only through the
+  protected release environment; only the authorized signed arm64 APK is
+  a production asset unless the signer is explicitly extended and checked).
+- `Validation` with `perl_style=true` (source-docs, skills-static, Perl
+  quality, ASan+UBSan, UBSan, TSan and fuzz smoke).
+- `Packaging and service validation` (services, Debian packages,
+  lintian/autopkgtest, conffile/remove/purge, static musl and container).
+- `Release preparation` (reproducible source archive and recovery soak
+  with `long_soak=true`).
+- `Security` on the intended range and `Instrumented OpenSSL TSan
+  diagnostic`.
+- `Agent Knowledge Validation`.
+
+Any failed or skipped mandatory gate blocks the tag unless a documented,
+unrelated external limitation is recorded and rechecked. Never use
+`continue-on-error`, suppress warnings, delete tests or alter timeouts to
+obtain green runs.
+
+## 4. Tag only the validated commit
+
+- Confirm `main` and `origin/main` both equal the validated SHA and that no
+  later commit exists. Confirm the exact commit contains the release
+  version and notes.
+- Verify signing configuration is intact. Create an annotated signed tag
+  on that exact SHA (`git tag -s vX.Y.Z SHA -m "openi2pd X.Y.Z"` when
+  signing is configured; `git tag -a` also honours `tag.gpgSign=true`),
+  verify it (`git tag -v vX.Y.Z`), and publish only that tag
+  (`git push origin refs/tags/vX.Y.Z`). Never use blind
+  `git push --tags`.
+- Do not create a branch, move the tag, replace a published tag or reuse an
+  old version number.
+
+## 5. Generate final distribution artifacts
+
+Run the platform build workflows from `main` at the tagged SHA (not from
+the tag ref, because staging binds `refs/heads/main`) and download only
+artifacts from those exact runs. Every bundle must carry `BUILDINFO` with
+version, commit, platform, source epoch, run and attempt; include `LICENSE`,
+`NOTICE`, `LICENSE.i2pd-tools` and applicable runtime licenses. Build only
+platforms and architectures actually covered by the maintained CI matrix:
+
+- Linux x86_64: component install tree and Debian/static packages from CI.
+  Document external runtime requirements; never silently bundle or replace
+  system libraries.
+- OpenBSD amd64: staged install tree, rc.d/service example, licenses and
+  port recipe.
+- Windows x86_64: MSYS2/Clang64 install tree with verified runtime DLLs,
+  runtime-licenses, offline CHM and config samples; add an installer only
+  if its maintained CI path exists. The x86 source-build path is not a
+  maintained release artifact unless a CI lane actually builds and verifies
+  it.
+- Android: signed production APK(s) verified against the expected
+  certificate and version/ABI metadata, plus provenance JSON and checksums.
+  Do not publish unsigned or debug APKs.
+- Source archive, SPDX SBOM where available, global `SHA256SUMS` and any
+  authorized signature files.
+
+Unpack, inspect and re-archive without modifying binary contents when
+clean release names are required. Recompute SHA-256 over the exact final
+files and verify every entry before upload. Preserve the original CI
+artifact identity in provenance or release notes.
+
+## 6. Draft and publish the GitHub Release
+
+- Create a draft release for the tag with the title `openi2pd X.Y.Z` and
+  the reviewed release notes (`gh release create vX.Y.Z --verify-tag
+  --title "openi2pd X.Y.Z" --notes-file RELEASE.md --draft`).
+- Upload the verified assets, inspect the remote asset list, and verify
+  that remote digests match `SHA256SUMS` and that expected signatures and
+  APK certificates match. Never overwrite artifacts of an already
+  published release without re-verifying provenance and integrity.
+- Publish as a normal latest stable release only after all checks pass:
+  `gh release edit vX.Y.Z --draft=false --prerelease=false --latest`.
+- Verify `gh release view vX.Y.Z` and `gh release list`: public, not draft,
+  not prerelease, latest, tag points to the validated SHA, all assets are
+  present and download links work.
+
+## 7. Post-publication records
+
+Record the release URL, tag, exact SHA, run links, artifact names,
+checksums, provider/platform coverage, skipped/omitted items, remaining
+limitations and confirmation that no new branch was created. Update
+`PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci.md` and the readiness
+register on `main`; do not move the published tag. Future fixes follow a
+new `vX.Y.(Z+1)` release on `main`.

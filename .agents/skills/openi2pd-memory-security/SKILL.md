@@ -923,11 +923,14 @@ so asynchronous lookups complete even when registration is refused.
 - Prepared seam regressions are `unit`-labelled; do not claim ASan/TSan or
   runtime coverage from them.
 
-- The operator blocklist is built once on the startup thread and published as
-  an immutable `std::shared_ptr<const OperatorBlocklistSnapshot>`; readers
+- The operator blocklist is published as an immutable
+  `std::shared_ptr<const OperatorBlocklistSnapshot>`; readers
   (`IsOperatorBlockedAddress/Router`, netDb selection) must stay lock-free and
-  must not mutate it. Runtime bans live in a separate bounded mutex-guarded set
-  (1024, memory only). Do not add a reload watcher or per-query file access.
+  must not mutate it. Explicit `ADMIN BLOCKLIST-RELOAD` validates a complete
+  nonempty replacement and swaps the snapshot atomically, preserving the last
+  snapshot on rejection and revoking reload at Stop. Runtime bans live in a
+  separate bounded mutex-guarded set (1024, memory only). Do not add an
+  automatic file watcher or per-query file access.
 - Address-book subscription merges must never re-point a destination that
   existed before the merge; the conflict counter is bounded and saturating and
   no conflict file is written. The subscription list is guarded by its own

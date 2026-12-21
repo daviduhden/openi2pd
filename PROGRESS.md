@@ -9917,11 +9917,11 @@ dynamic, device, Java-peer or producer evidence exists yet.
 | PROP-1212 | SAM STREAM direction and sanitized unknown-command replies | `c712bcd11` | `test-sam-control-framing`, `test-sam-subsessions`, `test-sam-stream-lifecycle` | Pending CI |
 | PROP-1213 | I2CP bandwidth/date reply parity | `9c12b50d8` | `test-i2cp-session-lifecycle` | Pending CI |
 | PROP-1214 | Streaming nonzero-SYN rejection and compressed input bound | `9c12b50d8` | `test-streaming-destination-packets` | Pending CI |
-| PROP-1215 | Windows supervisor lifecycle locking and channel snapshots | `31d8ca228` | `test-privsep-windows-supervisor`, `ReseedVerifier` caller migration | Pending CI |
+| PROP-1215 | Windows supervisor lifecycle locking and channel snapshots | `31d8ca228` | `test-privsep-windows-supervisor`; `ReseedVerifier` caller migration in source | Pending CI |
 | PROP-1216 | LeaseSet2 client-auth HKDF failure sentinel | `e4452ec13` | `test-leaseset-encrypted-freshness` | Pending CI |
 | PROP-1217 | Ed25519 round-trip probe and typed ECIES session map | `e6af421d3` | `test-openssl-capabilities`, `test-eciesx25519-ratchet-session` | Pending CI |
 | PROP-1218 | Reseed trust-anchor validity window and diagnostics | `d7cc606d0` | `test-su3-bounds` | Pending CI |
-| PROP-1219 | Security/torrent/parity documentation and skill reconciliation | pending docs commit | compile-free documentation and agent-knowledge checks | Pending CI documentation checks |
+| PROP-1219 | Security/torrent/parity documentation and skill reconciliation | `11e900024` | compile-free documentation and agent-knowledge checks | Pending CI documentation checks |
 | PROP-1220 | Android payload-storage closed status tokens and localization | `de019f3c9` | `TorrentSafStorageTest`, `LocaleResourceTest` | Pending CI |
 
 The [audit register](docs/FEATURE-PARITY.md#native-audit-continuation-2026-12-21)

@@ -118,8 +118,8 @@ current platform and registers it with CTest. The suite labels are:
   `stopsig`, SysV pidfile ownership, systemd sysusers/tmpfiles, OpenBSD
   rc.d/login/config and the unselected Upstart/dinit samples;
 - `ci`, `static`, `workflow`, `binary`, `smoke`: build-policy, manual build/test
-  workflow contract (plus the PR-only agent-maintenance gate), version and
-  static checks;
+  workflow contract (including the manual-only agent-maintenance gate), version
+  and static checks;
 - `cli`, `integration`: native tool exit-code/stdout contracts and the
   scripted tool/firewall suites;
 - `reference`: optional read-only Java reference and fixture-provenance checks
@@ -706,11 +706,12 @@ datadir and verify the TUI socket path appears in unveil. This is pending.
 
 ## I2P Java interoperability
 
-No Java router is available in this environment. The static matrix in
-`docs/INTEROPERABILITY.md` records the 2026-10-18 recheck of the latest stable
-`i2p-2.13.0`; it does not claim verified interoperability. The current target
-is `i2p-2.14.0` at `3c98503c5f14efe7bdd783528ba7f621f12d8081`; reviewing
-the Java delta and updating the matrix remains pending under NET-026.
+No Java router is available in this environment. Historical sections of
+`docs/INTEROPERABILITY.md` record the 2026-10-18 `i2p-2.13.0` and 2026-10-25
+`i2p-2.14.0` captures; they do not claim verified interoperability. The
+current approved comparison target is `i2p-2.14.1` at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with live differential vectors
+tracked by the manual CI and parity registers.
 Recommended setup for the current target:
 
 1. Run a current Java I2P router on a separate host or network namespace.

@@ -5,89 +5,159 @@ and license details.
 openi2pd: openi2pd 4.0.0 release notes.
 -->
 
-# openi2pd 4.0.0 release notes
+# openi2pd 4.0.0
 
-**Unreleased.** Publication is blocked. The candidate commit has yet to
-be selected. See the [readiness report](docs/release/4.0.0-readiness.md)
-for the current blockers, coverage and precise baseline.
+**First stable release under the openi2pd name.**
 
-## What ships in the source tree
+openi2pd 4.0.0 is a native C++23 implementation of the I2P router and
+applications. It is developed from the i2pd codebase while preserving the
+I2P wire protocol, anonymity properties, network identifier and existing
+configuration and data paths. The first stable release is identified by
+the immutable annotated tag `v4.0.0` on `main`; the router advertises I2P
+`0.9.70` on network `2`.
 
-openi2pd is a native C++23 fork of i2pd. The daemon can operate headless.
-It implements NTCP2 and SSU2, IPv4 and IPv6, peer discovery, netDb,
-RouterInfo and LeaseSets, encrypted message routing, tunnels, reseeding,
-SAM, I2CP, streaming, datagrams and local HTTP and SOCKS proxies.
-Provider support gates hybrid post-quantum modes. The router advertises
-I2P 0.9.70 on network 2. The product reports 4.0.0.
+The [release readiness register](docs/release/4.0.0-readiness.md) records
+the manual CI evidence and remaining scope limits. Development continues
+on `main`; future fixes are released under new immutable `vX.Y.Z` tags.
 
-- Desktop administration uses a local typed interface and a separate
-  terminal application. POSIX uses ncursesw and Windows uses the native
-  console and named pipes. There is no browser administration service.
-- Native I2PSnark supports torrent creation, magnets, file selection,
-  verification, resume, trackers, DHT, PEX and seeding over I2P.
-  Comment exchange is optional. Treat author labels as unverified.
-- Android uses Material 3 Views, Java 25 source, JNI, Binder and the
-  Storage Access Framework. UI languages are English, Spanish, Russian
-  and Simplified Chinese.
-- Auxiliary tools cover router inspection, address conversion, key files
-  and local control. The Perl client uses system Perl. Desktop operation
-  requires no JVM. See the [tool inventory](docs/tools/provenance.md).
-- Process separation depends on the platform and selected mode. Linux
-  has narrowly scoped logging, storage, direct SSU2 and RouterInfo
-  signing paths. With SSU2 enabled the optional signer also validates
-  relay and peer test signatures. NTCP2 and other sockets
-  remain in the core. Android processes share an app UID.
+## What ships in 4.0.0
 
-## Targets and requirements
+- **Native router core and transports.** NTCP2 and SSU2 over IPv4 and IPv6,
+  peer discovery, netDb, RouterInfo and LeaseSet handling, encrypted I2NP
+  and Garlic routing, tunnel building and pools, reseeding with SU3
+  verification, and local HTTP and SOCKS proxies. Runtime provider probes
+  fail closed when X25519 or Ed25519 is unavailable; optional ML-KEM
+  provides hybrid post-quantum modes only when the selected OpenSSL or
+  LibreSSL provider supports a real round trip.
+- **Client protocols and services.** SAM 3.2/3.3, I2CP, Streaming,
+  Datagram1/2/3, address book and subscriptions, BOB, I2PControl, NTP
+  clock diagnostics, local HTTP Basic/Digest and SOCKS5 authentication,
+  and bounded typed administration through IPC.
+- **C++23 engineering.** CMake/Ninja primary build with a POSIX Make
+  front-end, no GNU Make requirement for the native build, RAII ownership,
+  spans/expected/optional/variant, chrono deadlines, bounded parsers and
+  atomic no-follow persistence for private state and artifacts.
+- **Optional process separation.** Linux supports opt-in logging,
+  storage/data/torrent and restricted signer/reseed-verifier workers plus
+  direct SSU2 and NTCP2 workers and Landlock/seccomp/capability controls.
+  OpenBSD uses pledge/unveil with pre-created workers and inherited
+  descriptors. Windows has supervised local Named Pipe workers with
+  token/Job Object controls. Android uses separate same-UID processes for
+  the router, torrent SAF storage and SU3 verification. This is not a
+  declaration of global privilege separation; see the
+  [capability documentation](docs/security/process-capabilities.md).
+- **Native TUI.** A POSIX ncursesw client and a Windows console/VT client
+  communicate over the local typed endpoint for status, netDb, tunnels,
+  address book, services, logs, configuration and I2PSnark operations.
+  There is no browser administration console.
+- **Native I2PSnark.** Torrent creation, magnets, tracker tiers, file
+  priorities, verification, resume, seeding, I2P-only DHT and PEX,
+  comment/rating exchange with local moderation, and delegated storage
+  workers and Android SAF payload access.
+- **Android application.** Java 25 source and class-file target, Material
+  Design 3 Views, SDK 37/minSdk 29, JNI, Binder/AIDL and Storage Access
+  Framework support. The application ID is `dev.uhden.i2pd`; the Java
+  namespace is `org.openi2pd.router`. Production APK signing uses the
+  existing protected environment and certificate.
+- **Internationalization.** English, Spanish, Russian and Simplified
+  Chinese (`zh-Hans` native, `zh-CN` Android) catalogs with English
+  fallback; Traditional Chinese is not shipped and falls back to English.
+- **Tools.** Native router inspection, address/key/offline-key utilities,
+  base32/Base64 helpers, family tool, firewall renderer, verification
+  tools and the Perl `i2pdctl` client. See the
+  [tool inventory](docs/tools/provenance.md).
 
-| Target | Build and deployment considerations |
+## Distribution and installation
+
+Release assets are built by manually dispatched GitHub Actions on the
+exact tagged commit and are published on the GitHub Releases page:
+
+- reproducible source archive with `BUILDINFO` and `SHA256SUMS`;
+- Linux x86_64 component archive plus Debian/Ubuntu binary packages and a
+  fully static musl router build;
+- OpenBSD amd64 install tree with rc.d/service examples and the ports
+  recipe;
+- Windows x86_64 archive with runtime DLLs, runtime licenses, sample
+  configuration and the compiled offline manual;
+- signed Android arm64-v8a production APK and its provenance data;
+- SPDX SBOM and aggregate `SHA256SUMS` when produced by the selected
+  release run.
+
+Verify downloaded files in a clean directory:
+
+```sh
+sha256sum -c SHA256SUMS
+```
+
+Check each bundle's `BUILDINFO` to confirm the version, full commit SHA,
+platform and CI run/attempt. Never install an unsigned Android build or
+replace the existing production signing certificate. The public signing
+certificate fingerprint is documented in
+[docs/android-release-signing.md](docs/android-release-signing.md).
+Linux packages and archives require the documented system libraries unless
+using the static build; Windows packages require the bundled runtime DLLs.
+Do not publish or distribute `debug` APKs, build caches or test binaries.
+
+## Requirements
+
+| Target | Requirements |
 |---|---|
-| Linux | GCC 13+ or Clang 17+, OpenSSL 3.0.2+ or feature-probed 4.x. Inspect the selected kernel's sandbox capabilities. |
-| OpenBSD | Base Clang, libc++, LibreSSL 4.0+, pledge and unveil. The port template needs external ports validation. |
-| Windows | MSVC 19.35+ with vcpkg or MSYS2. Verify the complete DLL set and compiled help on a clean host. |
-| Android | API 29+, build JDK 25 and NDK. Production signing is limited to the authorized arm64 split and existing identity. |
+| Linux | GCC 13+ or Clang 17+, CMake 3.24+, Ninja, Boost program_options 1.74+ (Boost 1.81+ with JSON/URL for torrents), zlib, OpenSSL 3.0.2+ or feature-probed 4.x, optional MiniUPnPc 2.2.6+, ncursesw for TUI |
+| OpenBSD | Base Clang/libc++, LibreSSL 4.0+, pledge/unveil, ncursesw for TUI |
+| Windows | MSVC 19.35+ with vcpkg or MSYS2/Clang64, CMake 3.24+, Ninja, Windows 10+ |
+| Android | Android 10 (API 29)+, build JDK 25, SDK 37, Build Tools 37.0.0, NDK r30 LTS+, Gradle 9.9.4, AGP 9.4.1 |
 
-CMake 3.24+, Ninja, Boost program_options 1.74+ and zlib are required
-for the standard build. Use Boost 1.81+ with JSON and URL for torrents,
-ncursesw for the POSIX TUI and MiniUPnPc for optional UPnP. See the
-[dependency inventory](docs/dependencies.md) and [upgrade procedure](docs/user-guide/install.md).
-Rebuild native consumers after the internal torrent API changes.
+See [dependencies](docs/dependencies.md), [installation and upgrade](docs/user-guide/install.md),
+[configuration](docs/user-guide/configuration.md) and
+[platform build guides](docs/devs/building/unix.md).
 
 ## Known limitations
 
-Native functionality and isolation vary by platform. An isolated mode
-must refuse startup if its required capabilities are unavailable.
-A canceled storage operation can have partial effects. Check the target
-and reverify pieces after an interrupted transfer. Live Java transport,
-provider and device coverage is incomplete. See the
-[compatibility matrix](docs/FEATURE-PARITY.md) before relying on an
-optional feature. This release has no stability certification yet.
+- Live multi-day operation, broad Internet NAT traversal, floodfill churn
+  and complete Java-to-native transport interoperability are not certified
+  by this release. The pinned Java comparison target is I2P Java 2.14.1;
+  review [interoperability](docs/INTEROPERABILITY.md) and
+  [functional parity](docs/FEATURE-PARITY.md) before relying on optional
+  features.
+- Linux direct SSU2/NTCP2, signer and reseed-verifier roles are optional
+  and narrow; the core still owns other sockets and part of persistence.
+  Windows AppContainer/LPAC and OpenBSD on-demand broker/respawn paths
+  remain limited, and Android process separation shares one app UID.
+- Some Java parity work is intentionally deferred: non-floodfill
+  DatabaseLookup/go-away replies, LeaseSet receipt/client-subDB
+  separation, reverse blind-data cache/client MetaLeaseSet resolution,
+  secret-blinded b33/I2CP support, RSA signing/key generation, Sybil
+  analysis, layered torrent bandwidth and advanced uploader ranking,
+  creation metadata options and the Android first-run wizard. The native
+  router does not claim full Java feature equivalence.
+- Linux x86_64, OpenBSD amd64, Windows x86_64 and Android arm64-v8a are
+  the maintained release build targets in the current CI matrix; other
+  architectures are source-build paths unless a concrete artifact was
+  generated and verified from the tagged commit.
+- Reproducible source archives and checksums do not by themselves prove
+  reproducible native binaries across different toolchains or signers.
+  The readiness register records the exact coverage and open evidence
+  gaps. Do not treat an unverified platform or feature as supported.
 
-## Maintainer checklist
+## Maintainer publication checklist
 
-1. Develop exclusively on `main`. Keep the product triple in
-   `libi2pd/version.h`. Update package mirrors, APK codes, help and release
-   records before validating. Finalize Debian distribution metadata before
-   a production package build. Keep the Git identity and signing settings.
-2. With publication of source changes separately authorized, freeze the
-   full candidate SHA on main. Dispatch the [manual matrix](docs/ci.md)
-   against that revision. Include strict warnings, the long recovery run,
-   both providers, platform tests, Android UI and package checks. Compare
-   every run's head SHA, test inventory, omissions and complete job logs.
-   Require zero open P0 or P1 findings. Repeat after any candidate edit.
-3. Download each candidate into a separate directory. Match BUILDINFO to
-   the trusted CI run, run `sha256sum -c SHA256SUMS` inside that directory
-   and check all legal notices. Compare an independent rebuild before
-   claiming reproducible binaries. Checksums alone cannot identify a signer.
-4. Only with separate signing approval, use the protected Android signer
-   and existing Windows identity. Verify the expected certificate fingerprint
-   and recompute checksums over the signed deliverables. With an authorized
-   configured GPG key, use `gpg --armor --detach-sign SHA256SUMS` and
-   `gpg --verify SHA256SUMS.asc SHA256SUMS`. Never provision a replacement
-   key as part of this procedure.
-5. Publication requires independent authorization. Verify main ancestry
-   and the absence of the intended tag. Create an annotated `v4.0.0`
-   on the exact validated commit, signed whenever configured. Verify the
-   peeled SHA and signature before distribution. Keep publication separate
-   from build and test jobs. Never replace published tags. Future releases
-   follow the same immutable `vX.Y.Z` scheme on main without version branches.
+1. Keep `main` clean and update the single product triple in
+   `libi2pd/version.h` plus generated package/Android/manual metadata.
+   Never create a version branch; never modify the configured Git identity
+   or signing settings.
+2. Commit and push the reviewed candidate to `main`, then dispatch the
+   complete manual matrix from `main` at that exact SHA (including strict
+   warning runs, provider lanes, platform tests, Android UI, packaging,
+   recovery/source, sanitizers, fuzz smoke, security and agent checks).
+   Review failed and successful jobs, skips, warnings and artifacts.
+3. Only after the exact candidate passes, create an annotated signed tag
+   `v4.0.0` on that commit, push only that tag and run the distribution
+   workflows from `main` at the same SHA. Verify every artifact, notice,
+   signature certificate and checksum before uploading.
+4. Create the GitHub Release as a draft, upload all verified assets and
+   aggregate `SHA256SUMS`, check remote digests, then publish as a normal
+   latest stable release (not a prerelease). Keep draft/checklist steps and
+   publication authority separate; never move or replace a published tag.
+5. Record the release URL, exact commit, run links and remaining limits in
+   `PROGRESS.md`, `docs/ci/` and the readiness register. Future corrections
+   use a new `vX.Y.Z` tag on `main`.

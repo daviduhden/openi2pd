@@ -9,8 +9,8 @@ Configures project configuration and integration.
 # for this file format description,
 # see https://github.com/olivierlacan/keep-a-changelog
 
-## [4.0.0] - Unreleased
-See CHANGELOG.md for the first planned stable openi2pd release.
+## [4.0.0] - 2026-12-21
+See CHANGELOG.md and RELEASE.md for the first stable openi2pd release.
 
 ## [2.61.0] - 2026-07-20
 ### Added

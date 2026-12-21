@@ -164,7 +164,7 @@ of new protocol parity or a full Java 2.14.1 audit. See the complete
 | Item | Value |
 |---|---|
 | Repository | <https://github.com/i2p/i2p.i2p> |
-| Latest stable verified 2026-11-14 | `i2p-2.14.1`, peeled commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; release published 2026-11-04 |
+| Latest stable verified 2026-11-14 | `i2p-2.14.1`, peeled commit `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`; release published 2026-11-06 |
 | Current target tag | `i2p-2.14.1` |
 | Target commit (peeled tag) | `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7` |
 | Tag object | `1e85daffd1d5ab4add91a0fc7af30525dcca2808` |
@@ -400,8 +400,10 @@ reseed, Android or Java peer evidence exists.
 
 ## 12. Full-equivalence program (2026-10-25)
 
-The goal is functional equivalence with the pinned Java 2.14.0 target, not
-class/threading identity and not a claim based on source inspection. Each
+For that historical 2026-10-25 planning baseline the goal was functional
+equivalence with the then-pinned Java 2.14.0 target (the current approved
+target is 2.14.1), not class/threading identity and not a claim based on
+source inspection. Each
 workstream is implemented only from the referenced Java source, keeps the
 native architecture and wire compatibility, and lands with prepared native
 tests. Dynamic equivalence requires the manual differential harness and is
@@ -415,7 +417,7 @@ vendored or executed by agents.
 |---|---|---|---|---|
 | 1 | Streaming admission: per-peer/total minute/hour/day counters and `limitAction` reset/drop/HTTP/custom | `apps/streaming/java/.../impl/ConnThrottler.java`, `ConnectionManager.java`, `ConnectionOptions.java` | `libi2pd/Streaming.*`, `Destination.*`, `ClientContext.cpp` | Counters implemented statically (`StreamingConnectionThrottle`); rejection packet bytes for each action and the Java/native differential run remain pending |
 | 2 | SAM 3.3 `LISTEN_PROTOCOL`, protocol/port RAW/DATAGRAM dispatch, per-subsession datagram version, duplicate rejection, receiver reset on `SESSION REMOVE` | `apps/sam/java/src/net/i2p/sam/*` | `libi2pd_client/SAM.*`, `libi2pd/Datagram.*` | Protocol-aware RAW/DATAGRAM dispatch, per-style 17/19/20 keying and per-send datagram framing implemented statically with `test-sam-subsessions`/`test-datagram-version-dispatch` (§16); Java differential run pending |
-| 3 | Local proxy authentication: HTTP 407 Basic/Digest, SOCKS5 username/password, constant-time comparison, no credential forwarding | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/I2PTunnelHTTPClient*.java`, SOCKS sources | `libi2pd_client/HTTPProxy.*`, `SOCKS.*` | Basic/SOCKS5 parsers, constant-time checks, fail-closed config and no-header-forward tests implemented (`test-proxy-auth`); Digest and Java differential run pending |
+| 3 | Local proxy authentication: HTTP 407 Basic/Digest, SOCKS5 username/password, constant-time comparison, no credential forwarding | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/I2PTunnelHTTPClient*.java`, SOCKS sources | `libi2pd_client/HTTPProxy.*`, `SOCKS.*` | Basic/Digest and SOCKS5 parsers, constant-time checks, fail-closed config and no-header-forward tests implemented statically (`test-proxy-auth`, `test-http-proxy-limits`); live Java differential run pending |
 | 4 | Server-tunnel `filterDefinition`: files, explicit rules, thresholds, recorders, reset action | `apps/i2ptunnel/java/src/net/i2p/i2ptunnel/access/*` | `libi2pd_client/ClientContext.*`, `I2PTunnel.*` | Parser/file fixtures, reset/accept vectors, Java tunnel differential run |
 | 5 | Operator IP/CIDR and router-hash blocklist with bounded parsing and transport/netDb enforcement | `router/java/.../Router.java`, `Banlist.java`, `NetworkDatabaseFacade.java` | `libi2pd/Config.*`, `Transports.*`, `NetDb.*` | Parser bounds, enforcement-point tests, no reload race; live Java differential run |
 | 6 | NetDb per-requester/per-key admission and bounded stale-RouterInfo refresh | `router/java/.../networkdb/*` | `libi2pd/NetDb.*` | Throttle/refresh vectors; floodfill differential run |
@@ -465,9 +467,12 @@ Deliberate decisions recorded by this increment:
   only when the published address itself is listed; an RI whose *every*
   published address is blocked is rejected at store time, while an RI with one
   blocked address is still usable through its other transports.
-- The blocklist is a startup input, not a live-edited store. Runtime bans are
-  memory-only, bounded to 1024 entries and cleared by restart, matching the
-  Java "ban until restart" semantics without inventing a persisted format.
+- The blocklist is validated at startup and may be replaced only through the
+  explicit bounded `ADMIN BLOCKLIST-RELOAD` transaction, which validates a
+  complete nonempty replacement and swaps the immutable snapshot; there is no
+  automatic file watcher or generic file editor. Runtime bans are memory-only,
+  bounded to 1024 entries and cleared by restart, matching the Java "ban until
+  restart" semantics without inventing a persisted format.
 - Hostnames in a blocklist file are skipped, never resolved: no DNS at startup
   and no hidden fetch. `:`-separated IPv6 literals are rejected because the
   last `:` is the reason separator; the Java `;` form is accepted. IPv6 ranges
@@ -491,9 +496,9 @@ Deliberate decisions recorded by this increment:
 Deferred with reasons: Java supports URL/file-based manual reseed and reseed
 proxy/URL editing, but openi2pd deliberately exposes only configured-source
 single-flight reseed until a safe URL/file authority design is specified.
-`filterDefinition` pre-accept semantics, remaining Digest vectors and Snark
-queue/uploader/rate scheduling remain distinct work. Per-tunnel start/stop is
-implemented; create/edit/restart remains absent. None of the deferred behavior
+`filterDefinition` pre-accept semantics, Java differential vectors for Digest
+and Snark layered bandwidth/ranking remain distinct work. Per-tunnel
+start/stop is implemented; create/edit/restart remains absent. None of the deferred behavior
 is claimed as equivalent.
 
 Prepared regressions: `test-blocklist-parse`, `test-blocklist-enforce`,
@@ -762,7 +767,7 @@ applicable, controlled differential tests.
 | NetDb go-away and store admission | [`FloodfillDatabaseLookupMessageHandler`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillDatabaseLookupMessageHandler.java) and [`KademliaNetworkDatabaseFacade`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/KademliaNetworkDatabaseFacade.java) send a go-away RI when a node stops being floodfill and use probabilistic `LIMIT_ROUTERS` admission. | Missing/partial: local `NetDb` uses deterministic bounded admission and does not send the matching go-away RI on store acknowledgement/lookup responses. Keep deterministic caps until a source-backed policy preserves existing updates, reseed and hard bounds. | Differentially test demotion replies, store count around the limit, existing-key replacement, and bounded memory under churn. `PARITY-020`/`DB-127`. |
 | Floodfill policy | [`FloodfillMonitorJob`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillMonitorJob.java#L102-L170) and [`FloodfillNetworkDatabaseFacade`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/kademlia/FloodfillNetworkDatabaseFacade.java) define `router.floodfillParticipant` as `true`, `false` or `auto`; hidden mode disables it and the default is automatic. | Missing: local `floodfill` is an explicit boolean defaulting to false. A direct alias would be misleading because Java's `auto` is a substantial runtime policy, not a boolean synonym. | Add a deterministic policy state-machine only as a separately scoped feature; test hidden override, explicit modes, restart/uptime, transport and network-health hysteresis. Do not silently map `auto` to false. |
 | NTCP2 resource/ownership policy | Java router transport's established-session admission, 12-byte options and establisher/service socket lifecycle (see `NET-172` and [`INTEROPERABILITY.md`](INTEROPERABILITY.md)). | Partial: C++ lacks the same established-session cap and option negotiation; the exact-IP pending map is bounded but has a coarse expiry sweep, and initiation/close I/O ownership crosses threads. These are implementation/availability differences, not proven wire failures. | Add tests for admission saturation, option negotiation and descriptor close/send races before changing socket ownership. Keep deadlines on every handshake read. |
-| Address-book feed actions | [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) defines `sig`, `oldsig`, canonical signed command forms and actions including `adddest`, `addname`, `addsubdomain`, `changedest`, `update`, `remove` and `removeall`; pinned Java [`Daemon.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/addressbook/java/src/net/i2p/addressbook/Daemon.java) verifies signatures before mutation. | Partial/security gap: `AddressBook.cpp::ParseSubscriptionAction()` handles `action=delete` with local source-origin matching but does not verify `sig` or `oldsig`; the other signed actions are absent. Do not treat origin equality as feed authenticity. | Build signed valid/invalid vectors from Proposal 112 for every action, old-destination authority, replay, canonicalization and cross-feed origin. Implement only after signature-scope/crypto review; retain the local origin restriction. `AB-107`. |
+| Address-book feed actions | [Proposal 112](https://i2p.net/en/proposals/112-addressbook-subscription-feed-commands/) defines `sig`, `oldsig`, canonical signed command forms and actions including `adddest`, `addname`, `addsubdomain`, `changedest`, `update`, `remove` and `removeall`; pinned Java [`Daemon.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/addressbook/java/src/net/i2p/addressbook/Daemon.java) verifies signatures before mutation. | Implemented / static: `AddressBook.cpp` validates trimmed/lower-case `name=dest` canonical preimages with sorted properties, verifies `sig`/`oldsig` and stages signed commands in the explicit local review queue while preserving source-origin and tombstone checks. Origin equality alone is still never treated as authenticity. | Signed invalid/old-destination/cross-feed regressions are prepared in `test-addressbook-actions`/`test-addressbook-persistence`; signed Proposal 112/Java corpus and manual CI execution remain pending. `AB-107`. |
 | Subscription administration | Pinned Java [`SubscriptionList.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/addressbook/java/src/net/i2p/addressbook/SubscriptionList.java) and [`SubscriptionsBean.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/susidns/src/java/src/i2p/susi/dns/SubscriptionsBean.java#L97-L159) persist subscription metadata and request a naming-service refresh after edits. | Functionally implemented through bounded TUI requests and Android AddressBook typed JNI/service-worker calls. It intentionally does not provide a generic text-file editor or Java web UI. | Test add/remove/duplicate/invalid URL, persistence failure and refresh semantics; Android policy tests exist, Gradle/device validation remains pending. `PARITY-018`. |
 | Manual reseed administration | Java [`ConfigReseedHandler`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/routerconsole/java/src/net/i2p/router/web/helpers/ConfigReseedHandler.java#L25-L108) accepts a user URL or uploaded ZIP/SU3; [`Reseeder.java`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/router/java/src/net/i2p/router/networkdb/reseed/Reseeder.java#L180-L260) imports bundles. | Partial by design: native administration exposes configured-source, single-flight reseed. User-selected paths/URLs and the Java proxy/URL editor are absent; an unsigned ZIP can inject RouterInfos and arbitrary path/URL authority is not exposed. | Keep the bounded action. Any SAF import or URL-selection feature needs a separate trust/authority design and signed/unsigned fixture policy; do not add arbitrary strings to generic admin IPC. `RS-108`. |
 | Tunnel lifecycle administration | Pinned Java [`TunnelController`](https://github.com/i2p/i2p.i2p/blob/3c98503c5f14efe7bdd783528ba7f621f12d8081/apps/i2ptunnel/java/src/net/i2p/i2ptunnel/TunnelController.java#L415-L442) implements start and stop. | Per-tunnel start/stop is implemented statically in daemon-owned TUI and Android typed operations; create/edit/restart remains absent. The prior note that start/stop needed an owner-context contract is obsolete. | Test stopped/in-use/restart and shutdown races through the typed queue; Java `restartTunnel()` remains distinct work if requested. `PARITY-019`/`PARITY-021`. |
@@ -1027,7 +1032,7 @@ the ledger when planning an upgrade or changing defaults.
 ## Native audit continuation (2026-12-21)
 
 A read-only re-audit compared openi2pd at `6f9f20369` (including the
-later managed-idle work in `e739a084`) with I2P Java `i2p-2.14.1`
+later managed-idle work in `e739a0840`) with I2P Java `i2p-2.14.1`
 (`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`) and the post-tag master
 tip `a17a449bd1fbea25a41afcc1402e5839556e21ef` (classified separately).
 The post-tag changes are not part of the 2.14.1 stable target. The

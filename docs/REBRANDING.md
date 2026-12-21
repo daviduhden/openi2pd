@@ -28,7 +28,7 @@ provenance.
 | C++/ABI identifiers | `libi2pd`, `libi2pdclient`, `i2p::...` namespaces, installed headers | **Retained** for ABI/source compatibility |
 | Executable | `i2pd` | **Retained temporarily**; rename requires a migration/alias plan (TODO REBRAND-005) |
 | Config/data paths | `i2pd.conf`, `~/.i2pd`, `/var/lib/i2pd`, `i2pd.log`, `i2pd-tui.sock` | **Retained temporarily**; migration plan required (TODO REBRAND-006) |
-| Android application identity | `org.purplei2p.i2pd`, PurpleI2P package/namespace | **Renamed** to `org.openi2pd.router` |
+| Android application identity | `org.purplei2p.i2pd`, PurpleI2P package/namespace | Namespace renamed to `org.openi2pd.router`; application ID is `dev.uhden.i2pd` (historical audit row retained) |
 | Android visible name | `i2pd` | **Renamed** to `openi2pd` |
 | Visual identity | i2pd/PurpleI2P app icon, docs logo, favicon, screenshots | **Replaced with the supplied openi2pd mark** |
 | Service description | `C++ daemon ...` | **Renamed** to `openi2pd router`; the temporary `open-i2pd.service` alias was removed because no packaged upgrade path owned it |
@@ -39,8 +39,9 @@ provenance.
 
 ### Android
 
-- `applicationId` and namespace: `org.purplei2p.i2pd` →
-  `org.openi2pd.router`.
+- Namespace: `org.purplei2p.i2pd` → `org.openi2pd.router`; the application ID
+  is `dev.uhden.i2pd` (this historical entry records the earlier package
+  decision, not the current manifest).
 - Java package directory and all imports/manifest entries updated.
 - JNI header and exported function symbols updated to
   `Java_org_openi2pd_router_I2PD_1JNI_*`.

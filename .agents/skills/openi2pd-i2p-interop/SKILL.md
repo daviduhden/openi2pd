@@ -650,8 +650,8 @@ a new advertised network capability.
   (`test-streaming-limitaction`); `http`/custom responses and the Java
   differential run remain open. Throttled SYNs otherwise drop, so this is not
   full equivalence. SAM 3.3 `LISTEN_PROTOCOL`
-  routing and local HTTP Basic/SOCKS5 RFC 1929 auth are implemented statically;
-  HTTP Digest and the Java differential run remain pending.
+  routing and local HTTP Basic/Digest and SOCKS5 RFC 1929 auth are implemented
+  statically; live Java differential runs remain pending.
 
 - Blocklist grammar is the Java text format with documented divergences:
   hostnames are skipped (no DNS), only the `;` IPv6 form is accepted because
@@ -671,12 +671,12 @@ a new advertised network capability.
   `min interval`; the internal failure ladder is capped at 30 minutes.
 - Address-book merges keep pre-existing destinations (Java `Daemon.java`);
   last-wins applies only to duplicate lines inside one source.
-- Address-book feed origin is not command authenticity. Proposal 112 requires
-  canonical `sig`/`oldsig` verification for signed actions; the current native
-  `action=delete` path checks source ownership but has no signature verifier.
-  Keep the local origin restriction and do not add signed actions until their
-  exact preimages, authority transitions, replay behavior and Java vectors are
-  verified.
+- Address-book feed origin is not command authenticity. Proposal 112 signed
+  entries now use trimmed/lower-case `name=dest` canonical preimages, verify
+  `sig`/`oldsig` and stage actions in an explicit local review queue while
+  keeping cross-feed origin and tombstone restrictions. Preserve the review
+  gate (never auto-apply untrusted properties) and add signed Java corpus
+  vectors as evidence; do not describe source ownership as authenticity.
 - Java floodfill configuration is a runtime policy: `router.floodfillParticipant`
   accepts `true`, `false` and `auto`, defaults to `auto`, and hidden mode
   overrides it. The local false-default boolean is not an equivalent alias;

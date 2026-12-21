@@ -56,8 +56,9 @@ The official [latest Java release](https://github.com/i2p/i2p.i2p/releases/tag/i
 remains `i2p-2.14.1`, published 2026-11-06. Official tag object
 `1e85daffd1d5ab4add91a0fc7af30525dcca2808` still peels to
 `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. The pinned interoperability
-comparison remains 2.14.0; this metadata/source audit does not relabel prior
-fixtures or establish full 2.14.1 equivalence.
+comparison matrix was pinned to 2.14.0 at that audit, while the current
+approved comparison target is 2.14.1; this metadata/source audit does not
+relabel prior fixtures or establish full 2.14.1 equivalence.
 
 ## Reviewed router-source commits (2026-11-04 continuation)
 
@@ -202,7 +203,7 @@ account for merge commits separately. The table retains eight earlier
 | `9c3a742dc0ae8e5aa4c104683f604185fa3639cb` | 2026-10-18T14:46:15Z | Allow connections from the Debian 12 i2pd package | Applied: the general peer floor is 0.9.57; `NETDB_MIN_HIGHBANDWIDTH_VERSION` remains 0.9.62. The policy is test-pinned; its rationale is recorded in this sync record. |
 | `942d6907d2b2cfa73dceaf117457329d251f4191` | 2026-10-18T14:49:01Z | Display the torrents table after the first added torrent | Not applicable: upstream changes `contrib/torrents/web/main.js`; this fork deliberately removed the browser console. The native TUI already keeps the table visible and refreshes after commands. |
 | `e3856a38fa0fe310726a39faa9df16f035c1bf69` | 2026-10-18T15:01:02Z | Use `stringstream::view` in the server response and IRC paths | Applied the response/IRC lifetime conversions; the incomplete-header compaction is covered by the `475f40f8` row. The 2026-10-21 local follow-up extracts the production HTTP header parser and prepares `test-i2ptunnel-http` plus fuzz coverage; socket/IRC validation remains pending. |
-| `ec19bfb55d9fb8f4c9f35f3637c8b3c1ca33152c` | 2026-10-18T21:49:36Z | Upstream 3.0.0 release metadata | Not imported as-is. The fork remains 2.61.0/0.9.70 and owns its Debian/RPM/changelog history; changing the advertised version is a separate release-identity decision. |
+| `ec19bfb55d9fb8f4c9f35f3637c8b3c1ca33152c` | 2026-10-18T21:49:36Z | Upstream 3.0.0 release metadata | Not imported as-is. At that review the fork remained 2.61.0/0.9.70 and owns its Debian/RPM/changelog history; changing the advertised version was a separate release-identity decision. The product version is now 4.0.0 while the I2P protocol version remains 0.9.70. |
 | `452da43bbee0bbf0cb14489bdacce7a08c1936e9` | 2026-10-19T01:21:14Z | Reject RelayRequest from a non-established SSU2 session | Already present and stronger: `HandleRelayRequest` requires `IsEstablished`, plus the fork's state whitelist and bounded validation. |
 | `54068be9ca73bfb677617edc330b01eb8f983f37` | 2026-10-19T01:38:25Z | Reject RelayIntro, RelayResponse and PeerTest from a non-established session | Already present and stronger. RelayResponse deliberately permits the `Introduced` hole-punch state; PeerTest additionally requires a remote identity. |
 | `472ef88b0eb3fbc3eba5fe8e0b9336a9b8df4499` | 2026-10-19T01:56:37Z | Reject PathChallenge from a non-established session | Adapted: explicit dispatch guard and state helper. `SendPathResponse()` keeps its independent established/address guard. |

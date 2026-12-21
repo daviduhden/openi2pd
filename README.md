@@ -12,10 +12,11 @@ Documents project documentation.
 
 ![openi2pd logo](assets/branding/logo-horizontal.svg)
 
-**4.0.0 is in preparation.** Read the [release notes](RELEASE.md),
-[change summary](CHANGELOG.md) and [readiness report](docs/release/4.0.0-readiness.md)
-before deploying a build. Development stays on `main`. Stable versions
-use immutable `vX.Y.Z` tags on validated main commits.
+**openi2pd 4.0.0 is the first stable release.** Read the
+[release notes](RELEASE.md), [change summary](CHANGELOG.md) and
+[readiness report](docs/release/4.0.0-readiness.md) before deploying a
+build. Development stays on `main`; stable versions use immutable
+`vX.Y.Z` tags on validated main commits, with no version branches.
 
 openi2pd is an independent fork of [i2pd](https://github.com/PurpleI2P/i2pd),
 a C++ implementation of the I2P router. I2P provides encrypted, anonymous
@@ -34,9 +35,11 @@ fall back to English. See the [language policy](docs/i18n.md). Documentation
 remains in English. OpenSSL and
 LibreSSL are supported. The HTTP administrative console has been removed.
 
-The executable remains `i2pd`, and existing configuration files, service names
-and data directories remain compatible. OpenBSD services store data in
-`/var/i2pd`; Linux services use `/var/lib/i2pd`.
+The executable remains `i2pd`, and existing native configuration files,
+service names and data directories remain compatible. OpenBSD services store
+data in `/var/i2pd`; Linux services use `/var/lib/i2pd`. The Android
+application ID is `dev.uhden.i2pd` with Java namespace
+`org.openi2pd.router`; earlier package IDs have separate app data.
 
 ## Build
 
@@ -96,7 +99,7 @@ Report ordinary issues at <https://github.com/daviduhden/openi2pd/issues>.
 Report security vulnerabilities privately through
 [GitHub Private Vulnerability Reporting](https://github.com/daviduhden/openi2pd/security/advisories/new);
 do not open a public issue for a vulnerability. See
-[SECURITY.md](.github/SECURITY.md) and
+[the security policy](.github/SECURITY.md), [SECURITY.md](SECURITY.md) and
 [docs/security/vulnerability-management.md](docs/security/vulnerability-management.md)
 for the coordinated disclosure process.
 
@@ -110,10 +113,13 @@ Copyright and attribution for the original i2pd contributors are preserved.
 ## Continuous integration
 
 CI is manual-only. The workflows cover Linux (GCC and Clang), Windows
-(MSYS2/Clang64 and native MSVC), OpenBSD (Clang and LibreSSL), Android and
-optional sanitizer/fuzz jobs. The prepared Android job runs Java 25 unit tests,
-Lint, the native arm64 JNI link and an APK build; instrumentation and device
-tests remain separate. Current results are recorded in
-[docs/testing.md](docs/testing.md) and the CI workflows; no current-tree
-dynamic validation is claimed until those manual runs pass. Start a run through
-**Actions > Run workflow** (`workflow_dispatch`).
+(MSYS2/Clang64 and native MSVC plus the compiled manual), OpenBSD (Clang and
+LibreSSL), Android, packaging/distribution, release preparation, security and
+optional sanitizer/fuzz jobs. The Android job runs Java 25 unit tests, Lint,
+the native arm64/x86_64 JNI links and an APK build; API 29 emulator UI and
+signing jobs are explicit manual options. Results are recorded in the
+[readiness register](docs/release/4.0.0-readiness.md), the
+[December CI ledger](docs/ci/parity-december.md) and the GitHub Actions run
+history; no current-tree dynamic validation is claimed until the matching
+runs pass. Start a run through **Actions > Run workflow**
+(`workflow_dispatch`).

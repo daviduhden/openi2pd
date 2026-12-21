@@ -141,11 +141,16 @@ the revision. Check the SHA and reruns of privilege-dependent tests
 before counting a platform as covered.
 
 
-Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
-Keep the unreleased CHANGELOG.md section separate from historical
-ChangeLog. Update RELEASE.md, the MkDocs readiness page and its
-navigation together. Preserve the previous main SHA as baseline evidence
-until a complete candidate matrix is available.
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main)
+and the [release procedure](../openi2pd-release/SKILL.md). Releases are
+immutable `vX.Y.Z` tags on validated `main`; never create version branches.
+Keep the current CHANGELOG.md section separate from historical ChangeLog,
+mark only validated release claims as current, and reconcile frozen
+"at approval" tables with the current PROGRESS rows instead of leaving
+contradictory status paragraphs. Update RELEASE.md, SECURITY.md, the
+MkDocs readiness page and its navigation together. Preserve the previous
+main SHA as baseline evidence until a complete candidate matrix is
+available.
 
 - When reporting Java exchange results, name the provider version and
   the JUnit cases for each matrix job. A successful stream comparison

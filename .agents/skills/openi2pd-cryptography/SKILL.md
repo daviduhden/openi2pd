@@ -487,10 +487,11 @@ cannot establish successful export of its private scalar.
   path is gone (router-N is `32+payload+16`).
 - Address-book subscription actions are signed protocol commands under I2P
   Proposal 112, not trusted merely because a feed URL owns the entry. The
-  current native `action=delete` path checks source origin but does not verify
-  `sig`/`oldsig`; before implementing signed actions, verify canonical
-  preimages and old-destination authority against the proposal and pinned Java
-  vectors, then retain the local cross-feed ownership restriction.
+  current native path validates trimmed/lower-case `name=dest` canonical
+  preimages with sorted properties, verifies `sig`/`oldsig` and stages signed
+  commands in the explicit local review queue instead of auto-applying them.
+  Retain cross-feed origin checks and tombstones; signed-feed Java corpus and
+  live validation remain pending.
 - X25519 key generation is fallible end-to-end: never persist, publish or pool
   an all-zero private/public pair; `X25519Keys` is non-copyable and derives the
   public key. Ed25519 secret scalars and nonces use `BN_clear_free`, the

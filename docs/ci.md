@@ -84,9 +84,6 @@ for unrelated jobs:
   and `head_ref` inputs. It uses `actions/dependency-review-action` with
   `fail-on-severity: high` and `license-check: false` because the project has
   no license policy; it deliberately has no pull-request trigger. Its
-  independent `sbom` job exports an SPDX 2.3 SBOM from the dependency graph;
-  the synchronous SBOM endpoint is deprecated, so keep the asynchronous
-  `generate-report`/`sbom_url` flow. The
   independent `sbom` job exports the Dependency Graph SBOM through the
   asynchronous `generate-report`/`fetch-report` API, validates SPDX 2.3 JSON,
   writes `SHA256SUMS` and uploads a seven-day artifact. Dependabot alerts,
@@ -229,9 +226,10 @@ the component-install lane checks every tool binary, `i2pdctl` and
   multi-stage container image. RPM specs and the OpenBSD port remain separate
   pending targets; a source-only service contract never claims package
   validation.
-- The Windows workflow has two manual jobs: MSYS2/Clang64 builds the complete
-  target graph and runs all registered Windows tests; the native MSVC job
-  remains TUI/API-focused, builds the TUI tests and verifies installation.
+- The Windows workflow has three manual jobs: `windows-manual` builds the
+  compiled offline CHM, MSYS2/Clang64 builds the complete target graph and
+  runs all registered Windows tests, and the native MSVC job remains
+  TUI/API-focused, builds the TUI tests and verifies installation.
   Dependencies are build-time only; the installed product downloads nothing.
 - Build/test/package and maintenance workflows are all
   `workflow_dispatch`-only; the maintenance gate runs no build or test. The
@@ -263,6 +261,9 @@ gh workflow run "Validation" --ref main
 gh workflow run "Security" --ref main -f base_ref=main -f head_ref=<reviewed-ref-or-sha>
 gh workflow run "Windows" --ref main
 gh workflow run "OpenBSD" --ref main
+gh workflow run "Packaging and service validation" --ref main
+gh workflow run "Release preparation" --ref main -f long_soak=true
+gh workflow run "Agent Knowledge Validation" --ref main
 gh run watch <run-id> --compact --exit-status
 gh run view <run-id> --log > /tmp/openi2pd-ci.log
 ```
@@ -314,9 +315,12 @@ uncommitted tree. Logs were downloaded for the completed jobs.
 
 ## Pending
 
-- Run Android instrumentation/lifecycle tests on a device or emulator.
-- Publish a new revision and dispatch the updated workflows before claiming
-  the local CTest/workflow changes validated.
+- Validate the selected 4.0.0 candidate commit across the complete manual
+  matrix, including Android API 29 emulator tests and signed-release
+  artifact verification where authorized.
+- Keep unresolved platform/product limitations in the
+  [4.0.0 readiness register](release/4.0.0-readiness.md) until matching
+  candidate evidence exists.
 - Keep the action SHAs updated deliberately; do not switch back to mutable
   tags.
 
@@ -386,7 +390,9 @@ same contract plus a worktree structural scan; CMake also registers
 `perl-agent-knowledge-contract` when Perl is available. Syntax and optional
 Critic inventories include the validator's modules. A clean checkout scan
 alone does not exercise changed-file gating; the black-box fixtures do that.
-The Perl migration remains Pending CI tests until a published revision runs.
+The Perl migration evidence is recorded per published revision in the
+manual run ledgers; static contract success alone does not establish
+runtime behavior on a new candidate.
 
 ## Published 6d0127b7 follow-up
 

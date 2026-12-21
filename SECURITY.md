@@ -12,4 +12,5 @@ Keep private keys, logs, network identities and reproduction details out
 of public issues. Share only the minimum sanitized evidence privately.
 
 The [security policy](.github/SECURITY.md) defines supported versions,
-disclosure and response. Fixes land on `main`. Version 4.0.0 is in preparation.
+disclosure and response. Fixes land on `main`. Version 4.0.0 is the first
+stable release; no version branches are maintained.

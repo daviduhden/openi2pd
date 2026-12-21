@@ -126,7 +126,7 @@ upstream tag.
   Upstream's fix does not resolve query/fragment-only authority parsing, which
   needs a separate URI grammar review rather than an inferred behavior claim.
 
-- The current Java comparison target is 2.14.0; earlier 2.13.0 work is
+- The current Java comparison target is 2.14.1 (2.14.0 remains a historical fixture baseline); earlier 2.13.0 work is
   historical evidence. Upstream OpenSSL review windows use UTC timestamps,
   `%aI %cI`, and merge commits do not carry independent tree changes.
 - Never use a moving `--since`/`--until` window that hides the pinned tip.
