@@ -2013,6 +2013,7 @@ namespace client
 		const Address target (label);
 		if (!target.IsIdentHash () || target.ToBase32 () != label) return {};
 		std::lock_guard lock (m_AddressBookMutex);
+		if (m_Storage && revision && revision != m_SearchRevision) return Page::Stale ();
 		if (!m_Storage || !EnsureRevisionLocked (revision)) return {};
 		if (!m_Aliases)
 		{
@@ -2076,6 +2077,10 @@ namespace client
 		const auto key = NormalizeHostName (prefix);
 		if (!after.empty () && !after.starts_with (key)) return {};
 		std::lock_guard lock (m_AddressBookMutex);
+		if (revision && revision != m_SearchRevision) return Page::Stale ();
+		// A scan cursor may be a skipped row of another origin.
+		// It must still be a real key of this exact generation.
+		if (!after.empty () && !m_Addresses.contains (after)) return {};
 		if (!EnsureRevisionLocked (revision)) return {};
 		Page page;
 		page.revision = m_SearchRevision;
@@ -2121,6 +2126,9 @@ namespace client
 		if (prefix.size () > 67 || after.size () > 67 || (!revision && !after.empty ())) return {};
 		const auto key = NormalizeHostName (prefix);
 		std::lock_guard lock (m_AddressBookMutex);
+		if (m_Storage && m_Private && revision &&
+			(revision != m_PrivateRevision || m_PrivatePublicRevision != m_SearchRevision))
+			return Page::Stale ();
 		if (!PrivateRevisionLocked (revision) || (!after.empty () &&
 			(!after.starts_with (key) || !m_Private->contains (after)))) return {};
 		Page page;

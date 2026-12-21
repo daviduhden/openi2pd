@@ -331,6 +331,31 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void searchRestartsOnlyAnExpiredContinuation() {
+        String expired = "revision=0\nnext=\nstale=1\n";
+        String cursor = "24 site.i2p";
+        assertTrue(RuntimeAdminPolicy.restartBook(cursor, expired));
+        assertFalse(RuntimeAdminPolicy.restartBook("0 *", expired));
+        assertFalse(RuntimeAdminPolicy.restartBook(cursor, expired + "entry=unexpected\n"));
+        assertFalse(RuntimeAdminPolicy.restartBook(cursor, "revision=0\nnext=\n"));
+        assertTrue(RuntimeAdminPolicy.bookRevision(cursor, "revision=24"));
+        assertFalse(RuntimeAdminPolicy.bookRevision(cursor, "revision=2"));
+        assertFalse(RuntimeAdminPolicy.bookRevision(cursor, "revision=25"));
+        assertTrue(RuntimeAdminPolicy.bookRevision("0 *", "revision=25"));
+        assertFalse(RuntimeAdminPolicy.bookRevision("0 *", "revision=18446744073709551616"));
+        assertEquals("ADDRESS-FIND a *", RuntimeAdminPolicy.BookSource.PUBLIC.query(""));
+        assertEquals("ADDRESS-FIND f one", RuntimeAdminPolicy.BookSource.FEED.query("one"));
+        assertEquals("ADDRESS-FIND u *", RuntimeAdminPolicy.BookSource.UNKNOWN.query("*"));
+        assertEquals("ADDRESS-FIND p one", RuntimeAdminPolicy.BookSource.PRIVATE.query("one"));
+        assertEquals(null, RuntimeAdminPolicy.BookSource.PRIVATE.query("a".repeat(68)));
+        assertEquals(null, RuntimeAdminPolicy.BookSource.FEED.query("u *"));
+        String hash = "a".repeat(52);
+        assertEquals("ADDRESS-ALIASES f " + hash, RuntimeAdminPolicy.BookSource.FEED.aliases(hash));
+        assertEquals(null, RuntimeAdminPolicy.BookSource.PRIVATE.aliases(hash));
+        assertEquals(null, RuntimeAdminPolicy.BookSource.UNKNOWN.aliases(hash + ".i2p"));
+    }
+
+    @Test
     public void privateNoteIsBoundedCanonicalAndAbsentFromDiagnostics() {
         String text = " 注 " + "x".repeat(250);
         String encoded = RuntimeAdminPolicy.noteToken(text);

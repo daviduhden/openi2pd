@@ -38,7 +38,13 @@ Defines native Android application resources.
     <string name="select_tunnel">Узел · личность / список / запрет / правило / версия / нагрузка / связь / разнообразие</string>
     <string name="select_transport">Транспорт · нет сети / не подходит / полоса / очередь / медленно / квота / подсеть / принят</string>
     <string name="book_search">Поиск имён</string>
-    <string name="book_query">p личные, a все, f подписка, u неизвестно + префикс</string>
+    <string name="book_query">Префикс имени (пусто для всех)</string>
+    <string name="book_public">Все публичные</string>
+    <string name="book_feed">Подписки</string>
+    <string name="book_unknown">Неизвестный источник</string>
+    <string name="book_private">Частные</string>
+    <string name="book_shadow">Скрывает публичную запись</string>
+    <string name="book_restarted">Книга изменилась. Показана первая страница.</string>
     <string name="private_binding">Личные · + имя назначение или - имя</string>
     <string name="private_shadow">Разрешить скрыть или открыть общую запись?</string>
     <string name="book_more">Следующая страница</string>

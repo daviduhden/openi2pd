@@ -38,7 +38,13 @@ Defines native Android application resources.
     <string name="select_tunnel">Salto · identidad / lista / veto / política / versión / congestión / enlace / diversidad</string>
     <string name="select_transport">Transporte · sin conexión / no apto / ancho / cola / lento / cuota / subred / admitido</string>
     <string name="book_search">Buscar nombres</string>
-    <string name="book_query">p privada, a todo, f suscripción, u desconocido + prefijo</string>
+    <string name="book_query">Prefijo del nombre (vacío para todos)</string>
+    <string name="book_public">Todas las públicas</string>
+    <string name="book_feed">Suscripciones</string>
+    <string name="book_unknown">Origen desconocido</string>
+    <string name="book_private">Privadas</string>
+    <string name="book_shadow">Oculta una entrada pública</string>
+    <string name="book_restarted">El libro cambió. Se muestra la primera página.</string>
     <string name="private_binding">Privada · + nombre destino o - nombre</string>
     <string name="private_shadow">¿Permitir ocultar o revelar un enlace público?</string>
     <string name="book_more">Página siguiente</string>

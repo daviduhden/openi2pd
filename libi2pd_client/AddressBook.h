@@ -397,9 +397,15 @@ namespace client
 			uint64_t revision = 0;
 			std::string next;
 			std::vector<std::pair<AddressBookEntry, bool>> entries;
+			/// Only a superseded revision may restart a read.
+			/// Invalid input and unavailable storage stay terminal.
+			bool stale = false;
+			static Page Stale () { return { 0, {}, {}, true }; }
 		};
 		/// Prefix search never starts a resolver. The flag records
 		/// subscription provenance, not proof of authorship.
+		/// Continue with the same prefix, source and revision.
+		/// A 256-name scan may yield a cursor without a match.
 		Page Search (std::string_view prefix, char source, uint64_t revision, std::string_view after);
 		/// Administrative scope only. The flag means that deleting
 		/// this name would reveal an existing public binding. Zero

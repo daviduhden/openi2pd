@@ -420,6 +420,8 @@ int main ()
 		const auto next = book.SearchPrivate ("", 0, {});
 		assert (next.entries.size () == 1 && next.entries.front ().second);
 		assert (book.PutPrivate ("private.i2p", destination, next.revision, false));
+		const auto stale = book.SearchPrivate ("", next.revision, "single.i2p");
+		assert (stale.stale && !stale.revision && stale.entries.empty ());
 		assert (!book.FindAddress ("private.i2p"));
 		assert (book.GetTunnelAddress ("private.i2p")->ToBase32 () == b32);
 		const auto publicOnly = book.PreviewExport ("ui", "private.", 'a', true);

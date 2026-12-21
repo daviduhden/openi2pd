@@ -337,52 +337,108 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void searchDialog() {
+        searchDialog(null);
+    }
+
+    private void searchDialog(String aliases) {
         if (busy) return;
+        var token = dialogs.token();
+        var choices = aliases == null ? RuntimeAdminPolicy.BookSource.values()
+                : new RuntimeAdminPolicy.BookSource[]{RuntimeAdminPolicy.BookSource.PUBLIC,
+                        RuntimeAdminPolicy.BookSource.FEED, RuntimeAdminPolicy.BookSource.UNKNOWN};
+        String[] names = new String[choices.length];
+        for (int i = 0; i < names.length; ++i) {
+            names[i] = getString(switch (choices[i]) {
+                case PUBLIC -> R.string.book_public;
+                case FEED -> R.string.book_feed;
+                case UNKNOWN -> R.string.book_unknown;
+                case PRIVATE -> R.string.book_private;
+            });
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(aliases == null ? R.string.book_search : R.string.book_aliases)
+                .setItems(names, (dialog, index) -> {
+                    if (!maySubmitDialog(token)) return;
+                    if (aliases == null) searchPrefix(choices[index], names[index]);
+                    else {
+                        String query = choices[index].aliases(aliases);
+                        if (query != null) search(query, "0 *");
+                    }
+                }).setNegativeButton(R.string.action_cancel, null));
+    }
+
+    private void searchPrefix(RuntimeAdminPolicy.BookSource source, String title) {
         var token = dialogs.token();
         var box = new TextInputLayout(requireContext());
         box.setHint(R.string.book_query);
         var input = new com.google.android.material.textfield.TextInputEditText(box.getContext());
         input.setSaveEnabled(false);
-        input.setText("a *");
+        input.setSingleLine(true);
+        input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
+        input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(256)});
         box.addView(input);
         showDialog(token, new MaterialAlertDialogBuilder(requireContext())
-                .setTitle(R.string.book_search).setView(box)
+                .setTitle(title).setView(box)
                 .setPositiveButton(R.string.book_search, (d, w) -> {
                     if (!maySubmitDialog(token)) return;
-                    String query = String.valueOf(input.getText());
-                    if (query.matches("[afup] ([A-Za-z0-9_.-]{1,255}|[*])")) search("ADDRESS-FIND " + query, "0 *");
+                    String query = source.query(String.valueOf(input.getText()));
+                    if (query != null) search(query, "0 *");
                     else status.setText(R.string.address_book_invalid);
-                }).setNegativeButton(R.string.action_cancel, null));
+                }).setNegativeButton(R.string.action_cancel, null),
+                source == RuntimeAdminPolicy.BookSource.PRIVATE);
     }
 
     private void search(String query, String cursor) {
+        search(query, cursor, false);
+    }
+
+    private void search(String query, String cursor, boolean restarted) {
         int owner = generation;
         busy = true;
         model.addressReview(query + " " + cursor, raw -> {
             if (generation != owner || status == null || !isAdded()) return;
             busy = false;
+            if (!restarted && RuntimeAdminPolicy.restartBook(cursor, raw)) {
+                search(query, "0 *", true);
+                return;
+            }
             String[] lines = raw == null ? new String[0] : raw.split("\n");
-            if (lines.length < 2 || lines.length > 12 || !lines[0].matches("revision=[1-9][0-9]{0,19}")
+            if (lines.length < 2 || lines.length > 12 || !RuntimeAdminPolicy.bookRevision(cursor, lines[0])
                     || !lines[1].matches("next=[A-Za-z0-9_.-]{0,255}")) {
                 status.setText(R.string.address_book_failed);
                 return;
             }
             var token = dialogs.token();
             boolean personal = query.startsWith("ADDRESS-FIND p ");
-            var results = new MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.book_query)
+            var results = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(restarted ? R.string.book_restarted : R.string.book_search)
                     .setNegativeButton(R.string.action_cancel, null);
             if (lines.length == 2) results.setMessage(R.string.book_no_choices);
             else {
                 String[] labels = new String[lines.length - 2];
+                String[] names = new String[labels.length];
                 for (int i = 0; i < labels.length; ++i) {
                     if (!lines[i + 2].startsWith("entry=")) return;
-                    labels[i] = lines[i + 2].substring(6);
+                    var fields = lines[i + 2].substring(6).split("\\|", -1);
+                    if (fields.length != 3 || !fields[0].matches("[A-Za-z0-9_.-]{1,255}")
+                            || !fields[1].matches("[A-Za-z2-7]{1,255}")
+                            || !fields[2].matches(personal ? "p|shadow" : "u|f")) {
+                        status.setText(R.string.address_book_failed);
+                        return;
+                    }
+                    names[i] = fields[0];
+                    int source = switch (fields[2]) {
+                        case "u" -> R.string.book_unknown;
+                        case "f" -> R.string.book_feed;
+                        case "shadow" -> R.string.book_shadow;
+                        default -> R.string.book_private;
+                    };
+                    labels[i] = fields[0] + " · " + getString(source) + "\n" + fields[1];
                 }
                 results.setItems(labels, (d, which) -> {
                     if (!maySubmitDialog(token)) return;
-                    int end = labels[which].indexOf('|');
-                    if (end <= 0) return;
-                    String name = labels[which].substring(0, end);
+                    String name = names[which];
                     if (personal) privateBinding(lines[0].substring(9), "- " + name);
                     else review(name);
                 });
@@ -729,7 +785,7 @@ public final class AddressBookFragment extends Fragment {
                 .setTitle(item.description())
                 .setItems(actions, (d, index) -> {
                     if (!maySubmitDialog(token)) return;
-                    if (index == 0) search("ADDRESS-ALIASES a " + item.label(), "0 *");
+                    if (index == 0) searchDialog(item.label());
                     else if (index == 1) editNote(token, name + " " + item.label());
                     else if (!item.accept().isEmpty()) {
                         String command = index == 2 ? item.accept() : item.decline();

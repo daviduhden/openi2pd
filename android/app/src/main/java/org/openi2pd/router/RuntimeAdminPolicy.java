@@ -124,6 +124,36 @@ final class RuntimeAdminPolicy {
         // Static helpers.
     }
 
+    /** A feed marker records provenance, not authorship. */
+    enum BookSource {
+        PUBLIC("a"), FEED("f"), UNKNOWN("u"), PRIVATE("p");
+        private final String code;
+        BookSource(String code) { this.code = code; }
+        String aliases(String label) {
+            if (this == PRIVATE || label == null || !label.matches("[a-z2-7]{51}[aq]")) return null;
+            return "ADDRESS-ALIASES " + code + " " + label;
+        }
+        String query(String prefix) {
+            if (prefix == null || prefix.length() > (this == PRIVATE ? 67 : 255)
+                    || !(prefix.equals("*") || prefix.matches("[A-Za-z0-9_.-]*"))) return null;
+            return "ADDRESS-FIND " + code + " " + (prefix.isEmpty() ? "*" : prefix);
+        }
+    }
+
+    /** Retry only an expired continuation, never an initial failure. */
+    static boolean restartBook(String cursor, String raw) {
+        return "revision=0\nnext=\nstale=1\n".equals(raw) && cursor != null
+                && cursor.matches("[1-9][0-9]{0,19} [A-Za-z0-9_.-]{1,255}")
+                && revision(cursor.substring(0, cursor.indexOf(' ')));
+    }
+
+    static boolean bookRevision(String cursor, String header) {
+        if (header == null || !header.startsWith("revision=")) return false;
+        String current = header.substring(9);
+        return revision(current) && ("0 *".equals(cursor)
+                || (cursor != null && cursor.startsWith(current + " ")));
+    }
+
     /** Immutable confirmation operands from one address snapshot. */
     record AddressDecision(String description, String accept, String decline, String label) {}
 

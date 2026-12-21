@@ -116,6 +116,8 @@ void TestSearchPages ()
 	auto second = book.Search ("pre", 'u', first.revision, first.next);
 	assert (second.entries.size () == 2 && second.next.empty ());
 	assert (first.next < second.entries.front ().first.name);
+	const auto unknown = book.Search ("pre", 'u', first.revision, "prefix-forged.i2p");
+	assert (!unknown.revision && !unknown.stale);
 	const auto label = key.GetPublic ()->GetIdentHash ().ToBase32 ();
 	auto aliases = book.ReverseLookup (label, 'a', first.revision, {});
 	assert (aliases.entries.size () == 10 && aliases.next == first.next);
@@ -127,10 +129,37 @@ void TestSearchPages ()
 	assert (!book.ReverseLookup (label, 'a', aliases.revision, "unknown.i2p").revision);
 	assert (!book.ReverseLookup (label + ".b32.i2p", 'a', 0, {}).revision);
 	assert (book.RemoveAddress (aliases.next) == i2p::client::AddressBookMutationResult::Ok);
-	assert (!book.ReverseLookup (label, 'a', aliases.revision, aliases.next).revision);
+	const auto staleAliases = book.ReverseLookup (label, 'a', aliases.revision, aliases.next);
+	assert (!staleAliases.revision && staleAliases.stale && staleAliases.entries.empty ());
+	const auto stale = book.Search ("pre", 'u', first.revision, first.next);
+	assert (!stale.revision && stale.stale && stale.entries.empty () && stale.next.empty ());
 	auto fresh = book.ReverseLookup (label, 'u', 0, {});
 	assert (fresh.entries.size () == 10 && fresh.next != aliases.next);
 	assert (book.ReverseLookup (label, 'u', fresh.revision, fresh.next).entries.size () == 1);
+	// A subscription update interleaved between read requests
+	// invalidates the cursor even when its key is still present.
+	std::istringstream update ("prefix-feed.i2p=" + Base64 (key) + "\n");
+	assert (book.LoadHostsFromStream (std::move (update), true, "source.i2p"));
+	assert (book.Search ("pre", 'u', fresh.revision, fresh.next).stale);
+	const auto feeds = book.Search ("pre", 'f', 0, {});
+	assert (feeds.revision && feeds.entries.size () == 1 && feeds.entries.front ().second);
+	assert (feeds.entries.front ().first.name == "prefix-feed.i2p");
+	const auto unknowns = book.Search ("pre", 'u', 0, {});
+	assert (unknowns.revision == feeds.revision && unknowns.entries.size () == 10);
+	for (const auto & row : unknowns.entries) assert (!row.second);
+	// Sparse origins can have an empty first scan. Its continuation
+	// points to an actual key without the selected origin.
+	std::string batch;
+	const auto identity = Base64 (key);
+	for (int i = 0; i < 256; ++i)
+		batch += "scan" + std::to_string (i) + ".i2p=" + identity + "\n";
+	assert (book.LoadHostsFromStream (std::istringstream (batch), true));
+	assert (book.LoadHostsFromStream (std::istringstream ("scanz.i2p=" + identity + "\n"), true, "source.i2p"));
+	const auto sparse = book.Search ("scan", 'f', 0, {});
+	assert (sparse.revision && sparse.entries.empty () && !sparse.next.empty ());
+	const auto match = book.Search ("scan", 'f', sparse.revision, sparse.next);
+	assert (match.revision == sparse.revision && match.next.empty () && match.entries.size () == 1);
+	assert (match.entries.front ().first.name == "scanz.i2p" && match.entries.front ().second);
 }
 
 void TestAddReplaceRemove ()

@@ -2014,6 +2014,7 @@ private:
 	// retyped.
 	std::string m_PendingAddressName;
 	std::string m_BookSearch, m_BookNext;
+	char m_BookOrigin = 'a';
 	uint64_t m_ReplaceRevision = 0;
 	std::string m_PendingAddressDestination;
 	std::string m_PendingServiceTicket;
@@ -3703,9 +3704,9 @@ void App::PromptReview ()
 	m_ReviewPreview = std::to_string (m_ReviewIndex + 1) + "/" + std::to_string (m_Reviews.size ())
 		+ " " + item.description + "   " + std::string (pending
 			? i2p::i18n::tr ("+ approve, - reject, Enter next")
-			: item.accept.empty () ? i2p::i18n::tr ("Primary: a aliases, n note, Enter next")
-			: i2p::i18n::tr ("+ select, - remove alternative, a aliases, n note, Enter next"));
-	BeginPrompt (PromptKind::AddressReview, pending ? "+/- " : item.accept.empty () ? "a/n " : "+/-/a/n ");
+			: item.accept.empty () ? i2p::i18n::tr ("Aliases a all/f feed/u unknown, n note, Enter next")
+			: i2p::i18n::tr ("+ select, - drop, a/f/u aliases, n note, Enter next"));
+	BeginPrompt (PromptKind::AddressReview, pending ? "+/- " : item.accept.empty () ? "a/f/u/n " : "+/-/a/f/u/n ");
 }
 
 void App::AskAddressReplace (std::string name, std::string destination)
@@ -4121,6 +4122,17 @@ void App::BeginPrompt (PromptKind kind, std::string_view label, std::string init
 	m_Dirty = true;
 }
 
+static std::string_view BookSourcePrompt (char source)
+{
+	switch (source)
+	{
+		case 'f': return i2p::i18n::tr ("Subscriptions · Tab · prefix: ");
+		case 'u': return i2p::i18n::tr ("No known source · Tab · prefix: ");
+		case 'p': return i2p::i18n::tr ("Private · Tab · prefix: ");
+		default: return i2p::i18n::tr ("All public · Tab · prefix: ");
+	}
+}
+
 /// @brief Consume one key while a prompt is open.
 ///
 /// Modal semantics are deliberate: navigation, tab switching and tool
@@ -4149,6 +4161,14 @@ bool App::HandlePromptKey (int key)
 	if (key == '\n' || key == '\r' || key == terminal::KEY_ENTER)
 	{
 		CommitPrompt ();
+		return true;
+	}
+	if (m_Prompt == PromptKind::BookPrefix && key == '\t')
+	{
+		constexpr std::string_view choices = "afup";
+		m_BookOrigin = choices[(choices.find (m_BookOrigin) + 1) % choices.size ()];
+		m_PromptLabel.assign (BookSourcePrompt (m_BookOrigin));
+		m_Dirty = true;
 		return true;
 	}
 	if (key == terminal::KEY_BACKSPACE || key == 127 || key == 8)
@@ -4686,7 +4706,8 @@ void App::CommitPrompt ()
 		terminal::Dimensions (height, width);
 		if (width < 40 || height < 6 || static_cast<int> (WrapUtf8 (m_ReviewPreview, width).size ()) > height - 4)
 			SetStatus ("Terminal too small", true);
-		else if (!m_Reviews[m_ReviewIndex].label.empty () && (input == "a" || input == "n"))
+		else if (!m_Reviews[m_ReviewIndex].label.empty () &&
+			(input == "a" || input == "f" || input == "u" || input == "n"))
 		{
 			const auto item = m_Reviews[m_ReviewIndex];
 			m_Reviews.clear ();
@@ -4709,7 +4730,7 @@ void App::CommitPrompt ()
 				BeginPrompt (PromptKind::AddressNote, i2p::i18n::tr ("Note (empty deletes): "), *note);
 				return;
 			}
-			m_BookSearch = "ADDRESS-ALIASES a " + item.label + " ";
+			m_BookSearch = "ADDRESS-ALIASES " + input + " " + item.label + " ";
 			m_BookNext = "0 *";
 			kind = PromptKind::BookNext;
 			input.clear ();
@@ -4738,6 +4759,9 @@ void App::CommitPrompt ()
 	{
 		if (kind == PromptKind::BookPrefix)
 		{
+			// Keep the original pasted "source prefix" form.
+			if (input.find (' ') == input.npos)
+				input = std::string (1, m_BookOrigin) + " " + (input.empty () ? "*" : input);
 			if (input.find_first_of ("\r\n\t") != input.npos || std::count (input.begin (), input.end (), ' ') != 1)
 			{
 				SetStatus ("Search expired", true);
@@ -4761,46 +4785,61 @@ void App::CommitPrompt ()
 			m_ReviewPreview.clear ();
 			m_BookSearch.clear ();
 			m_BookNext.clear ();
+			m_PrivateRevision.clear ();
 			return;
 		}
+		m_ReviewPreview.clear ();
+		m_PrivateRevision.clear ();
 		std::string page;
 		if (!Request (m_BookSearch + m_BookNext, page)) return;
+		if (m_BookNext != "0 *" && page == "revision=0\nnext=\nstale=1\n")
+		{
+			m_BookNext = "0 *";
+			if (!Request (m_BookSearch + m_BookNext, page)) return;
+			m_ReviewPreview = i2p::i18n::tr ("Book changed. Showing first page.");
+			m_ReviewPreview += "  ";
+		}
 		const auto fields = ParseFieldMap (page);
 		const auto revision = MapValue (fields, "revision");
 		const auto after = MapValue (fields, "next");
-		if (!ToU64 (revision))
+		if (!ToU64 (revision) || (m_BookNext != "0 *" && !m_BookNext.starts_with (revision + " ")))
 		{
 			SetStatus ("Search expired", true);
 			return;
 		}
 		m_BookNext = after.empty () ? "" : revision + " " + after;
-		m_ReviewPreview.clear ();
 		const bool aliases = m_BookSearch.starts_with ("ADDRESS-ALIASES ");
 		int screenHeight = 0, screenWidth = 0;
 		terminal::Dimensions (screenHeight, screenWidth);
-		std::string lastAlias;
+		std::string lastName;
 		for (auto line : Split (page, '\n'))
 			if (line.starts_with ("entry="))
 			{
 				auto row = SanitizeText (i2p::tui::UnescapeValue (line.substr (6)));
-				if (aliases)
+				const auto split = row.find ('|');
+				if (!split || split == row.npos) continue;
+				const auto end = row.rfind ('|');
+				if (end == split) continue;
+				const auto origin = row.substr (end + 1);
+				row.resize (aliases ? split : end);
+				row += " · ";
+				if (origin == "f") row += i2p::i18n::tr ("From subscription");
+				else if (origin == "u") row += i2p::i18n::tr ("Unattributed");
+				else if (origin == "p") row += i2p::i18n::tr ("Private entry");
+				else if (origin == "shadow") row += i2p::i18n::tr ("Hides a public entry");
+				else continue;
+				// Resume at the last displayed name, even if a
+				// small terminal fits fewer than ten matches.
+				if (!lastName.empty () && static_cast<int> (WrapUtf8 (m_ReviewPreview + row + "  ", screenWidth).size ())
+					> screenHeight - 5)
 				{
-					// The same hash is repeated on each row. Resume
-					// after the last visible name on small screens.
-					const auto split = row.find ('|');
-					if (!split || split == row.npos) continue;
-					row.resize (split);
-					if (!lastAlias.empty () && static_cast<int> (WrapUtf8 (m_ReviewPreview + row, screenWidth).size ())
-						> screenHeight - 5)
-					{
-						m_BookNext = revision + " " + lastAlias;
-						break;
-					}
-					lastAlias = row;
+					m_BookNext = revision + " " + lastName;
+					break;
 				}
+				lastName = row.substr (0, split);
 				m_ReviewPreview += row + "  ";
 			}
-		if (m_ReviewPreview.empty ()) m_ReviewPreview = i2p::i18n::tr ("No matches on this page");
+		if (lastName.empty ()) m_ReviewPreview += i2p::i18n::tr ("No matches on this page");
 		m_PrivateRevision = m_BookSearch.starts_with ("ADDRESS-FIND p ") ? revision : "";
 		BeginPrompt (PromptKind::BookNext, !m_PrivateRevision.empty () ? i2p::i18n::tr ("Private · + name destination or - name")
 			: m_BookNext.empty () ? i2p::i18n::tr ("Enter to close")
@@ -8818,7 +8857,8 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Destinations && key == '/')
 	{
-		BeginPrompt (PromptKind::BookPrefix, "p private, a all, f feed, u unknown + prefix: ", "a *");
+		m_BookOrigin = 'a';
+		BeginPrompt (PromptKind::BookPrefix, BookSourcePrompt (m_BookOrigin));
 		return;
 	}
 	if (m_Tab == Tab::Destinations && (key == 'I' || key == 'E'))

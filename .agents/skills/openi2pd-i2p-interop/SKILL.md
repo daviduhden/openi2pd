@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+Address-book cursors depend on both membership and provenance.
+Interleave a subscription update between pages even when the last
+key survives. Retry a read once from zero only for the exact stale
+marker. Never retry a mutation or a malformed page. A scan of 256
+names can end on a skipped origin, so validate that key against the
+same revision without requiring it to match the origin filter.
+Private searches also depend on changes to public shadowing.
+
 Compare the public ZIP filter in `libi2pd/ReseedExport.h` with
 `tools/reseed.hpp` and Java's ReseedBundler. For UI export require
 50 signed, recent, resident RouterInfos within 63 KiB including ZIP

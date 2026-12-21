@@ -38,7 +38,13 @@ Defines native Android application resources.
     <string name="select_tunnel">跃点 · 身份 / 屏蔽列表 / 封禁 / 策略 / 版本 / 拥堵 / 连接 / 多样性</string>
     <string name="select_transport">传输 · 离线 / 不符合 / 带宽 / 队列 / 慢速 / 配额 / 子网 / 接受</string>
     <string name="book_search">搜索名称</string>
-    <string name="book_query">p 私有, a 全部，f 订阅，u 未知 + 前缀</string>
+    <string name="book_query">名称前缀（留空显示全部）</string>
+    <string name="book_public">全部公开</string>
+    <string name="book_feed">订阅</string>
+    <string name="book_unknown">来源未知</string>
+    <string name="book_private">私有</string>
+    <string name="book_shadow">隐藏了公开条目</string>
+    <string name="book_restarted">地址簿已更改，现显示第一页。</string>
     <string name="private_binding">私有 · + 名称 目标 或 - 名称</string>
     <string name="private_shadow">允许隐藏或显示公共绑定吗？</string>
     <string name="book_more">下一页</string>

@@ -38,7 +38,13 @@ Defines native Android application resources.
     <string name="select_tunnel">Hop · identity / blocklist / ban / policy / version / congestion / link / diversity</string>
     <string name="select_transport">Transport · offline / ineligible / bandwidth / queue / slow / quota / subnet / accepted</string>
     <string name="book_search">Search names</string>
-    <string name="book_query">p private, a all, f feed, u unknown + prefix</string>
+    <string name="book_query">Name prefix (blank for all)</string>
+    <string name="book_public">All public</string>
+    <string name="book_feed">Subscriptions</string>
+    <string name="book_unknown">No known source</string>
+    <string name="book_private">Private</string>
+    <string name="book_shadow">Hides a public entry</string>
+    <string name="book_restarted">Book changed. Showing first page.</string>
     <string name="private_binding">Private · + name destination or - name</string>
     <string name="private_shadow">Allow hiding or revealing a public binding?</string>
     <string name="book_more">Next page</string>
