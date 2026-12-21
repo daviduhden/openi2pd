@@ -19,6 +19,22 @@ import org.junit.Test;
 
 public class TorrentControlTest {
     @Test
+    public void trackerChangesUseOneRevisionAndNeverEchoAStoredUrl() {
+        assertEquals("TORRENT-TRACKER-EDIT 0 7 11 2 0 1",
+                TorrentControl.editTracker(0, "7", 11, 2, 0, true, false, ""));
+        assertEquals("TORRENT-TRACKER-EDIT 0 7 11 2 0 2",
+                TorrentControl.editTracker(0, "7", 11, 2, 0, false, true, ""));
+        assertEquals("TORRENT-TRACKER-EDIT 0 7 11 2 1 1 http://a.i2p/announce",
+                TorrentControl.editTracker(0, "7", 11, 2, 1, true, false, "http://a.i2p/announce"));
+        assertThrows(IllegalArgumentException.class, () ->
+                TorrentControl.editTracker(0, "7", 11, 0, 0, true, false, ""));
+        assertThrows(IllegalArgumentException.class, () ->
+                TorrentControl.editTracker(0, "7", 0, 2, 0, true, false, ""));
+        assertThrows(IllegalArgumentException.class, () ->
+                TorrentControl.editTracker(0, "7", 11, 2, 0, true, false, "http://localhost/"));
+    }
+
+    @Test
     public void verificationProgressIsScopedAndMonotone() {
         var fields = new java.util.HashMap<>(java.util.Map.of(
                 "detail.checkJob", "3", "detail.checkActive", "1",

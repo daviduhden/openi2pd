@@ -128,6 +128,12 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Tracker edits bind one slot to the tracker page revision.
+  Leave the URL input blank for primary or tier changes. The
+  rendered label can hide an original path or query. Match
+  detail.lastTrackerEdit to the submitted revision before reporting
+  success and preserve pending when the observation window closes.
+
 - The torrent detail check polls only while visible, at most
   once every two seconds after completion. Bind a reply to the
   dialog owner, instance policy revision, ID, hash and job. Ignore

@@ -156,6 +156,7 @@ enum class PromptKind
 	TorrentFetchConfirm,
 	AddTracker,
 	RemoveTracker,
+	EditTracker,
 	FilePriority,
 	CommentsToggle,
 	CommentAdd,
@@ -307,6 +308,8 @@ struct TorrentRow
 	std::optional<bool> swarmSeed;
 	uint64_t checkJob = 0, checkTotal = 0, checkDone = 0, checkInvalid = 0, checkErrors = 0;
 	bool checkActive = false;
+	uint64_t trackerRevision = 0;
+	bool trackerPending = false, trackerError = false, trackerEdited = false;
 	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0;
 	bool inOrder = false, historyEnabled = false, settingsPending = false, settingsError = false;
 	bool webActive = false, webEnabled = false;
@@ -336,6 +339,8 @@ struct TorrentPeerRow
 struct TorrentTrackerRow
 {
 	std::string announce;
+	int slot = 0;
+	bool primary = false;
 	int tier = -1;
 	int peers = 0;
 	int seeders = 0;
@@ -1159,6 +1164,14 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.privateTorrent = value == "1";
 	else if (field == "swarmSeed")
 		row.swarmSeed = i2p::tui::ParseBooleanField (value);
+	else if (field == "trackerRevision")
+		row.trackerRevision = ToU64 (value);
+	else if (field == "lastTrackerEdit")
+		row.trackerEdited = ToU64 (value) != 0;
+	else if (field == "trackerPending")
+		row.trackerPending = value == "1";
+	else if (field == "trackerError")
+		row.trackerError = value == "1";
 	else if (field == "checkJob")
 		row.checkJob = ToU64 (value);
 	else if (field == "checkTotal")
@@ -1355,6 +1368,10 @@ TorrentDetail BuildTorrentDetail (const std::map<std::string, std::string> & fie
 				tracker.announce = BoundUtf8 (value, 2048);
 			else if (field == "tier")
 				tracker.tier = ToInt (value);
+			else if (field == "slot")
+				tracker.slot = ToInt (value);
+			else if (field == "primary")
+				tracker.primary = value == "1";
 			else if (field == "peers")
 				tracker.peers = ToInt (value);
 			else if (field == "seeders")
@@ -1911,6 +1928,7 @@ private:
 	int m_PendingTorrentTunnel = -1;
 	std::string m_PendingTorrentName;
 	std::string m_PendingTrackerHash;
+	uint64_t m_PendingTrackerRevision = 0;
 	// Local comment id captured by the hide/unhide prompt and consumed by
 	// the [y/N] confirmation, so the operator never retypes it.
 	std::string m_PendingCommentId;
@@ -4596,7 +4614,7 @@ void App::CommitPrompt ()
 		SendTorrentCommand (command + std::to_string (tunnel) + " " + std::to_string (id) + " " + value);
 		return;
 	}
-	if (kind == PromptKind::AddTracker || kind == PromptKind::RemoveTracker)
+	if (kind == PromptKind::AddTracker || kind == PromptKind::RemoveTracker || kind == PromptKind::EditTracker)
 	{
 		const int id = m_PendingTorrentId;
 		const int tunnel = m_PendingTorrentTunnel;
@@ -4619,6 +4637,22 @@ void App::CommitPrompt ()
 		if (!present)
 		{
 			SetStatus ("selected torrent changed; tracker edit cancelled", true);
+			return;
+		}
+		if (kind == PromptKind::EditTracker)
+		{
+			const auto command = "TORRENT-TRACKER-EDIT " + std::to_string (tunnel) + " " + std::to_string (id)
+				+ " " + std::to_string (m_PendingTrackerRevision) + " " + Trim (input);
+			const auto request = i2p::tui::ParseRequest ("I2PDTUI/1 " + command);
+			if (!request || request->type != i2p::tui::RequestType::TorrentEditTracker
+				|| m_PendingTrackerRevision != m_TorrentDetail.info.trackerRevision
+				|| (request->trackerSlot && !std::ranges::any_of (m_TorrentDetail.trackers,
+					[&] (const auto & item) { return item.slot == static_cast<int> (request->trackerSlot); })))
+			{
+				SetStatus ("Invalid tracker edit or stale page", true);
+				return;
+			}
+			SendTorrentCommand (command);
 			return;
 		}
 		auto url = Trim (input);
@@ -6478,6 +6512,11 @@ void App::BuildDetailPeers (std::vector<std::string> & lines, const TorrentDetai
 void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const
 {
 	lines.push_back ("  " + std::string (i2p::i18n::tr ("Trackers")));
+	if (detail.info.trackerPending) lines.emplace_back (i2p::i18n::tr ("Save pending"));
+	else if (detail.info.trackerError) lines.emplace_back (i2p::i18n::tr ("Save failed"));
+	else if (detail.info.trackerEdited) lines.emplace_back (i2p::i18n::tr ("Tracker changes saved"));
+	if (!detail.info.privateTorrent)
+		lines.emplace_back (i2p::i18n::tr ("t Edit: slot (0 add), tier (0 keep), 0 keep/1 primary/2 delete, optional URL"));
 	if (detail.trackers.empty ())
 	{
 		lines.push_back ("  " + std::string (i2p::i18n::tr ("no tracker information reported")));
@@ -6485,9 +6524,10 @@ void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDe
 	}
 	for (const auto & tracker : detail.trackers)
 	{
-		lines.push_back ("  " + TruncateUtf8 (SanitizeText (tracker.announce), std::max (8, width - 2), true));
+		lines.push_back (std::to_string (tracker.slot) + (tracker.primary ? "* " : "  ")
+			+ TruncateUtf8 (SanitizeText (tracker.announce), std::max (8, width - 6), true));
 		lines.push_back ("    " + std::string (i2p::i18n::tr ("tier "))
-			+ (tracker.tier >= 0 ? std::to_string (tracker.tier) : std::string (i2p::i18n::tr ("common"))) + " | "
+			+ (tracker.tier >= 0 ? std::to_string (tracker.tier + 1) : std::string (i2p::i18n::tr ("common"))) + " | "
 			+ std::string (i2p::i18n::tr ("peers")) + " " + std::to_string (tracker.peers) + " ("
 			+ std::string (i2p::i18n::tr ("seeders")) + " " + std::to_string (tracker.seeders) + ", "
 			+ std::string (i2p::i18n::tr ("leechers")) + " " + std::to_string (tracker.leechers) + ") | "
@@ -6924,6 +6964,20 @@ void App::HandleKey (int key)
 				// is Q (and works from the table). The footer documents this.
 				LeaveTorrentDetails ();
 				return;
+			case 't':
+			{
+				const auto * selected = SelectedTorrent ();
+				const auto & info = m_TorrentDetail.info;
+				if (!selected || m_TorrentDetailTab != TorrentDetailTab::Trackers || !m_TorrentDetail.loaded
+					|| info.id != selected->id || info.hash != selected->hash || info.privateTorrent
+					|| !info.trackerRevision || info.trackerPending || !RequireTorrentTunnel ()) return;
+				m_PendingTorrentId = info.id;
+				m_PendingTorrentTunnel = m_TorrentTunnel;
+				m_PendingTrackerHash = info.hash;
+				m_PendingTrackerRevision = info.trackerRevision;
+				BeginPrompt (PromptKind::EditTracker, "Slot tier action [URL]: ");
+				return;
+			}
 			case 'g':
 			case 'I':
 			case 'J':

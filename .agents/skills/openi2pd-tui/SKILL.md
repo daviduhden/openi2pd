@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+- In tracker detail the slot is one-based and unrelated to the
+  page row number. Store the prompt-time tracker revision and
+  validate the slot against the current detail page. The blank
+  URL operand preserves the existing private path and query.
+
 - In the torrent General tab, checkDone/checkTotal measures a
   local disk pass. Show invalid hashes separately from errors and
   an interrupted pass separately from a completed one. The list

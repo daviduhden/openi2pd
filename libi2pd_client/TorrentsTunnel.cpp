@@ -404,6 +404,7 @@ namespace torrents
 		++m_TransferGeneration;
 		m_TransferTimer.cancel ();
 		m_ActiveUploadSlots = 0;
+		PublishTrackerEdit (true);
 		CancelAllTrackerRequests ();
 		for (auto it : GetTorrents ())
 		{
@@ -553,7 +554,7 @@ namespace torrents
 			auto torrent = status.initialDiscoveryOwner.lock ();
 			if (!torrent || !torrent->m_RecoveryHeld || torrent->IsRemoved () || FindTorrent (hash) != torrent)
 				continue;
-			if (torrent->m_CapacityPending)
+			if (torrent->m_CapacityPending || EditingTrackers (torrent))
 			{
 				m_RecoveryOutstanding = true;
 				continue;
@@ -1003,7 +1004,13 @@ namespace torrents
 				&& WriteFileAtomicNoFollow (m_TorrentsDir, relative, content.data (), content.size (), error);
 			if (!saved) LogPrint (eLogError, "TorrentsTunnel: Metainfo persistence failed");
 		}
-		if (saved) RecordResolvedPersistence (torrent, true);
+		if (saved)
+		{
+			// A later magnet cleanup failure cannot roll back an
+			// acknowledged metainfo replacement.
+			try { RecordResolvedPersistence (torrent, true); }
+			catch (...) { LogPrint (eLogWarning, "TorrentsTunnel: Magnet cleanup deferred"); }
+		}
 		return saved;
 	}
 
@@ -1458,6 +1465,7 @@ namespace torrents
 
 	void TorrentsTunnel::ResumeWithCapacity (const std::shared_ptr<Torrent> & torrent)
 	{
+		if (EditingTrackers (torrent)) return;
 		torrent->m_RecoveryHeld = false;
 		torrent->SetStopped (false);
 		if (torrent->IsStopped ()) return;
@@ -2143,6 +2151,10 @@ namespace torrents
 			info.metadataRejected = torrent->m_MetadataRejected;
 			info.recoveryHeld = torrent->m_RecoveryHeld;
 			info.verification = torrent->Verification ();
+			info.trackerRevision = torrent->m_TrackerRevision;
+			info.lastTrackerEdit = torrent->m_LastTrackerEdit;
+			info.trackerPending = EditingTrackers (torrent);
+			info.trackerError = torrent->m_TrackerEditFailed;
 			info.downRate = torrent->GetDownloadRate ();
 			info.upRate = torrent->GetUploadRate ();
 			const auto connections = torrent->GetConnections ();
@@ -2274,13 +2286,17 @@ namespace torrents
 					if (!trackers.Includes (trackerIndex++)) continue;
 
 					TorrentTrackerInfo tracker { };
-					tracker.announce = GetTrackerAnnounce (trackerID);
+					const auto address = GetTrackerAnnounce (trackerID);
+					tracker.announce = TrackerLabel (address);
+					tracker.slot = static_cast<uint32_t> (trackerID + 1);
+					tracker.primary = !torrent->GetAnnounce ().empty ()
+						&& i2p::http::URL (torrent->GetAnnounce ()).to_string () == address;
 					const auto normalized = [] (std::string_view value) { return i2p::http::URL (value).to_string (); };
 					int tierIndex = 0;
 					for (const auto & tier : torrent->GetTrackerTiers ())
 					{
 						for (const auto & announce : tier)
-							if (normalized (announce) == normalized (tracker.announce))
+							if (normalized (announce) == address)
 							{
 								tracker.tier = tierIndex;
 								break;
@@ -2383,6 +2399,7 @@ namespace torrents
 				StopTorrent (torrent);
 			else
 			{
+				if (EditingTrackers (torrent)) return { false, "tracker write pending", command.torrentId };
 				ResumeWithCapacity (torrent);
 			}
 			SaveTorrentAdminState (torrent);
@@ -2701,6 +2718,7 @@ namespace torrents
 				return { false, "torrent settings are loading; retry shortly", command.torrentId };
 			if (!torrent->IsStopped ())
 				return { false, "pause the torrent before editing metadata", command.torrentId };
+			if (EditingTrackers (torrent)) return { false, "tracker write pending", command.torrentId };
 			const bool comment = command.kind == TorrentCommandKind::SetMetaComment;
 			const std::string previous
 				= comment ? std::string (torrent->GetMetaComment ()) : std::string (torrent->GetCreatedBy ());
@@ -2723,92 +2741,7 @@ namespace torrents
 		}
 		case TorrentCommandKind::AddTracker:
 		case TorrentCommandKind::RemoveTracker:
-		{
-			auto torrent = FindTorrentByID (command.torrentId);
-			if (!torrent) return { false, "torrent not found", command.torrentId };
-			if (torrent->IsValid ()
-				&& (!m_AdminState.contains (torrent->GetInfoHash ())
-					|| !m_AdminState.at (torrent->GetInfoHash ()).loaded))
-				return { false, "torrent settings are loading; retry shortly", command.torrentId };
-			// Avoid live cross-tracker peer provenance changes. Editing resumes
-			// through the ordinary start path after persistence has been queued.
-			if (!torrent->IsStopped () || !torrent->IsValid ())
-				return { false, "pause a torrent with complete metadata before editing trackers", command.torrentId };
-			if (torrent->IsPrivate ()) return { false, "private torrent tracker list is fixed", command.torrentId };
-			i2p::http::URL url (command.argument);
-			if (command.argument.empty () || command.argument.size () > MAX_TRACKER_ANNOUNCE_LENGTH
-				|| std::any_of (command.argument.begin (), command.argument.end (),
-					[] (unsigned char c) { return c <= 32 || c == 127; })
-				|| !IsI2PTrackerURL (url))
-				return { false, "invalid I2P tracker URL", command.torrentId };
-			auto tiers = torrent->GetTrackerTiers ();
-			if (!torrent->HasExplicitTrackers ())
-			{
-				// Materialize the currently authorized common/default endpoints
-				// before editing, so removing a common tracker is effective and
-				// the other current endpoints retain their membership.
-				for (size_t i = 0; i < m_Trackers.size (); ++i)
-					if (IsTorrentTracker (i, *torrent)) tiers.push_back ({ GetTrackerAnnounce (i) });
-			}
-			bool found = false;
-			for (auto & tier : tiers)
-			{
-				for (auto it = tier.begin (); it != tier.end ();)
-				{
-					if (i2p::http::URL (*it).to_string () == url.to_string ())
-					{
-						found = true;
-						if (command.kind == TorrentCommandKind::RemoveTracker)
-						{
-							it = tier.erase (it);
-							continue;
-						}
-					}
-					++it;
-				}
-			}
-			std::erase_if (tiers, [] (const auto & tier) { return tier.empty (); });
-			const bool adding = command.kind == TorrentCommandKind::AddTracker;
-			if (adding)
-			{
-				if (found) return { false, "tracker already present", command.torrentId };
-				// Reserve registry capacity before the tier list is rewritten: an
-				// already registered URL reuses its slot, otherwise a reusable slot
-				// or a free index below MAX_NUM_TRACKERS is required.
-				if (!ResolveTrackerSlot (command.argument, false, false) && !FindReusableTrackerSlot (m_TrackerSlots)
-					&& m_Trackers.size () >= MAX_NUM_TRACKERS)
-					return { false, "tracker limit reached", command.torrentId };
-				tiers.push_back ({ command.argument });
-			}
-			else if (!found)
-				return { false, "tracker not found", command.torrentId };
-			auto previousTiers = torrent->GetTrackerTiers ();
-			auto previousAnnounce = std::string (torrent->GetAnnounce ());
-			const bool previousExplicit = torrent->HasExplicitTrackers ();
-			auto restore = [&] ()
-			{
-				torrent->SetTrackerTiers (previousTiers);
-				torrent->SetHasExplicitTrackers (previousExplicit);
-				torrent->SetAnnounce (previousAnnounce);
-			};
-			if (!torrent->SetTrackerTiers (tiers)) return { false, "tracker limit reached", command.torrentId };
-			torrent->SetAnnounce (tiers.empty () ? std::string_view { } : std::string_view (tiers.front ().front ()));
-			auto content = torrent->CreateTorrentFileContent ();
-			if (content.empty ())
-			{
-				restore ();
-				return { false, "torrent metadata cannot be rewritten safely", command.torrentId };
-			}
-			// Only rewrite registry membership after the complete policy and
-			// bytes are known to be valid, so a rejected edit cannot leak
-			// capacity. The removed URL is released exactly once and retained
-			// slots keep their index, so live tracker statistics stay bound to
-			// their announce URL.
-			RegisterTorrentTrackers (*torrent);
-			boost::asio::post (GetDiskIOService (),
-				[this, torrent, content = std::move (content)] { SaveTorrentFile (torrent, content); });
-			return { true, "trackers updated; persistence queued", command.torrentId };
-		}
+		case TorrentCommandKind::EditTracker: return EditTracker (command);
 		case TorrentCommandKind::Fetch:
 		case TorrentCommandKind::FetchConfirm:
 		case TorrentCommandKind::FetchCancel: return FetchMetadata (command);
@@ -4854,6 +4787,7 @@ namespace torrents
 				m_LimitsWrite.reset ();
 			}
 		}
+		PublishTrackerEdit ();
 		PumpRecovery (i2p::util::GetMonotonicSeconds ());
 		PollInbox ();
 		if (m_CatalogWrite)
@@ -5711,6 +5645,170 @@ namespace torrents
 		m_Inbox.erase (m_Inbox.begin () + static_cast<std::ptrdiff_t> (index));
 		m_InboxRevision = NextPageRevision ();
 		return { true, { }, id };
+	}
+
+	std::string TorrentsTunnel::TrackerLabel (std::string_view address)
+	{
+		i2p::http::URL url;
+		if (!url.parse (address) || !IsI2PTrackerURL (url)) return { };
+		url.query.clear ();
+		url.hasquery = false;
+		url.frag.clear ();
+		if (url.path != "/announce" && url.path != "/") url.path = "/...";
+		return url.to_string ();
+	}
+
+	TorrentCommandResult TorrentsTunnel::EditTracker (const TorrentCommand & command)
+	{
+		const auto id = command.torrentId;
+		auto torrent = FindTorrentByID (id);
+		if (!torrent || !torrent->IsValid () || torrent->IsPrivate () || !torrent->IsStopped ()
+			|| torrent->IsRemoved () || torrent->m_RecoveryHeld || m_TrackerEdit)
+			return { false, "paused public torrent required", id };
+		const auto hash = torrent->GetInfoHash ();
+		const auto admin = m_AdminState.find (hash);
+		if (admin == m_AdminState.end () || !admin->second.loaded)
+			return { false, "torrent settings are loading", id };
+		const bool indexed = command.kind == TorrentCommandKind::EditTracker;
+		if (indexed && (!command.policyRevision || command.policyRevision != torrent->m_TrackerRevision))
+			return { false, "stale tracker page", id, true };
+		const bool remove = indexed ? command.trackerDelete : command.kind == TorrentCommandKind::RemoveTracker;
+		const bool add = indexed ? !command.trackerSlot : !remove;
+		if (command.trackerSlot > MAX_NUM_TRACKERS || command.trackerTier > MAX_NUM_TRACKERS
+			|| (remove && (add || command.trackerPrimary || command.trackerTier || (indexed && !command.argument.empty ()))))
+			return { false, "invalid tracker operation", id };
+
+		std::string endpoint;
+		if (!command.argument.empty ())
+		{
+			i2p::http::URL url;
+			if (command.argument.size () > MAX_TRACKER_ANNOUNCE_LENGTH
+				|| std::ranges::any_of (command.argument, [] (unsigned char c) { return c <= 32 || c == 127; })
+				|| !url.parse (command.argument) || !IsI2PTrackerURL (url) || !url.frag.empty ())
+				return { false, "invalid I2P tracker URL", id };
+			endpoint = url.to_string ();
+		}
+		if ((add || !indexed) && endpoint.empty ()) return { false, "tracker URL required", id };
+		auto edit = std::make_shared<TrackerEdit> ();
+		edit->owner = torrent;
+		edit->tiers = torrent->GetTrackerTiers ();
+		if (!torrent->HasExplicitTrackers ())
+			for (size_t i = 0; i < m_Trackers.size (); ++i)
+				if (IsTorrentTracker (i, *torrent)) edit->tiers.push_back ({ GetTrackerAnnounce (i) });
+		if (command.trackerTier > edit->tiers.size () + 1) return { false, "invalid tracker tier", id };
+		const std::string source = add ? std::string { }
+			: indexed ? GetTrackerAnnounce (command.trackerSlot - 1) : endpoint;
+		if (!add && source.empty ()) return { false, "tracker not found", id };
+		if (endpoint.empty ()) endpoint = source;
+		if (!torrent->GetAnnounce ().empty ())
+			edit->primary = i2p::http::URL (torrent->GetAnnounce ()).to_string ();
+		const auto target = command.trackerTier ? command.trackerTier - 1 : edit->tiers.size ();
+		bool found = false;
+		for (auto & tier : edit->tiers)
+			for (auto it = tier.begin (); it != tier.end ();)
+			{
+				if (!add && i2p::http::URL (*it).to_string () == source)
+				{
+					if (found) return { false, "ambiguous tracker", id };
+					found = true;
+					if (remove || command.trackerTier)
+					{
+						it = tier.erase (it);
+						continue;
+					}
+					*it = endpoint;
+				}
+				++it;
+			}
+		if (!add && !found) return { false, "tracker not found", id };
+		if (add || command.trackerTier)
+		{
+			if (target == edit->tiers.size ()) edit->tiers.emplace_back ();
+			edit->tiers[target].push_back (endpoint);
+		}
+		std::erase_if (edit->tiers, [] (const auto & tier) { return tier.empty (); });
+		if (remove && edit->primary == source) edit->primary.clear ();
+		if (!remove && (command.trackerPrimary || (!add && edit->primary == source))) edit->primary = endpoint;
+		if (edit->primary.empty () && !edit->tiers.empty ())
+			edit->primary = i2p::http::URL (edit->tiers.front ().front ()).to_string ();
+		auto content = torrent->CreateTorrentFileContent (edit->tiers, edit->primary, true);
+		if (content.empty () || content.size () > MAX_PEER_METADATA_SIZE)
+			return { false, "unsafe metainfo replacement", id };
+
+		auto self = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+		if (!self) return { false, "torrent service unavailable", id };
+		CancelTrackerRequests (hash);
+		// Preallocate the future membership and reserve every
+		// candidate slot before dispatch. The live membership
+		// remains untouched until the disk reply.
+		const auto [membership, inserted] = m_TrackerMemberships.try_emplace (hash);
+		auto rollback = i2p::modern::ScopeExit ([&] { if (inserted) m_TrackerMemberships.erase (membership); });
+		std::lock_guard lock (m_TrackerRegistryMutex);
+		auto trackers = m_Trackers;
+		auto slots = m_TrackerSlots;
+		for (const auto & tier : edit->tiers)
+			for (const auto & url : tier)
+			{
+				const auto slot = ResolveTrackerSlotLocked (url, false, true, trackers, slots);
+				if (!slot || slots[*slot].references == std::numeric_limits<uint32_t>::max ()
+					|| std::ranges::find (edit->slots, *slot) != edit->slots.end ())
+					return { false, "duplicate tracker or registry full", id };
+				if (std::get<0> (trackers[*slot]).to_string () == edit->primary)
+					edit->primaryID = static_cast<int> (*slot);
+				AcquireTrackerSlotReference (slots, *slot);
+				edit->slots.push_back (*slot);
+			}
+		if (!edit->primary.empty () && edit->primaryID < 0) return { false, "missing primary tracker", id };
+		boost::asio::post (GetDiskIOService (),
+			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
+				edit, content = std::move (content)]
+			{
+				bool saved = false;
+				try
+				{
+					auto live = owner.lock ();
+					if (live && !live->m_Stopping && generation == live->m_TransferGeneration.load ())
+						saved = live->SaveTorrentFile (edit->owner, content);
+				}
+				catch (...) { saved = false; }
+				edit->outcome.store (saved ? 1 : -1);
+			});
+		m_Trackers.swap (trackers);
+		m_TrackerSlots.swap (slots);
+		m_TrackerEdit = std::move (edit);
+		rollback.dismiss ();
+		return { true, "tracker persistence queued", id };
+	}
+
+	void TorrentsTunnel::PublishTrackerEdit (bool abort)
+	{
+		if (!m_TrackerEdit) return;
+		const auto result = m_TrackerEdit->outcome.load ();
+		if (!abort && !result) return;
+		auto edit = std::move (m_TrackerEdit);
+		auto & torrent = *edit->owner;
+		const auto hash = torrent.GetInfoHash ();
+		auto current = m_TrackerMemberships.find (hash);
+		if (!abort && !torrent.IsRemoved () && FindTorrent (hash) == edit->owner
+			&& current != m_TrackerMemberships.end ())
+		{
+			if (result > 0)
+			{
+				torrent.m_TrackerTiers.swap (edit->tiers);
+				torrent.m_Announce.swap (edit->primary);
+				torrent.SetHasExplicitTrackers (true);
+				torrent.SetAnnounceTrackerID (edit->primaryID);
+				current->second.swap (edit->slots);
+				for (auto slot : edit->slots)
+					if (std::ranges::find (current->second, slot) == current->second.end ())
+						torrent.ForgetTracker (slot);
+			}
+			torrent.m_LastTrackerEdit = torrent.m_TrackerRevision;
+			torrent.m_TrackerEditFailed = result < 0;
+			torrent.m_TrackerRevision = NextPageRevision ();
+			if (current->second.empty ()) m_TrackerMemberships.erase (current);
+		}
+		for (auto slot : edit->slots) ReleaseTrackerSlot (slot);
 	}
 
 	std::optional<TorrentsTunnel::Catalog> TorrentsTunnel::ReserveCatalog (std::string_view input)

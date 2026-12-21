@@ -371,6 +371,10 @@ Defines native Android application resources.
     <string name="torrent_importing">正在导入种子元信息…</string>
     <string name="torrent_import_failed">无法导入此种子。请选择不超过 8 MiB 且可读取的种子文档，确认路由器正在运行，然后重试。</string>
     <string name="torrent_busy">已有种子操作正在进行。请重试。</string>
+    <string name="torrent_tracker_saved">已保存 Tracker 更改</string>
+    <string name="torrent_tracker_tier">层级（0 保留当前层级或追加）</string>
+    <string name="torrent_tracker_primary">设为主 Tracker</string>
+    <string name="torrent_tracker_keep">留空 URL 以保留此 Tracker。路径和查询参数已隐藏。</string>
     <string name="torrent_tracker_add">添加 Tracker</string>
     <string name="torrent_tracker_edit">编辑 Tracker</string>
     <string name="torrent_tracker_remove">移除 Tracker</string>

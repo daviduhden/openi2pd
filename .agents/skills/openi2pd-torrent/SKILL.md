@@ -130,6 +130,13 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Tracker replacements reserve all candidate slots while preserving
+  the active membership. Test capacity refusal with the old slot
+  still pinned. No endpoint, primary or tier change is live before
+  the disk result. A failed result releases only the candidate and
+  consumes the revision. Never round-trip a display label into the
+  announce list. The outer rewrite borrows the original info bytes.
+
 - VerifyPendingPayload reports mismatch only after a successful
   digest. Count short reads, missing files and provider failures
   separately from mismatched bytes. ApplyVerification accepts the

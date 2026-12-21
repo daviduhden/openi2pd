@@ -1973,6 +1973,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_torrentCommand (JNI
 			case i2p::tui::RequestType::TorrentStopAll:
 			case i2p::tui::RequestType::TorrentReannounceAll:
 			case i2p::tui::RequestType::TorrentAddMagnet:
+			case i2p::tui::RequestType::TorrentEditTracker:
 			case i2p::tui::RequestType::TorrentAddTracker:
 			case i2p::tui::RequestType::TorrentRemoveTracker:
 			case i2p::tui::RequestType::TorrentCreateV1:

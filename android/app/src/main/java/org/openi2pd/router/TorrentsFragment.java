@@ -1199,66 +1199,108 @@ public final class TorrentsFragment extends Fragment {
     private void trackers(String id, Map<String, String> fields, TorrentControl.Page page,
             OwnedDialogBuilder owner) {
         boolean fixed = "1".equals(fields.get("detail.private"));
+        boolean pending = "1".equals(fields.get("detail.trackerPending"));
+        if (pending)
+            status.setText(R.string.torrent_policy_pending);
+        else if ("1".equals(fields.get("detail.trackerError")))
+            status.setText(R.string.torrent_policy_error);
         java.util.List<String> addresses = new java.util.ArrayList<>();
+        int[] slots = new int[page.count()];
         for (int i = 0; i < page.count(); ++i) {
-            addresses.add(fields.get("tracker." + i + ".announce"));
+            String prefix = "tracker." + i + ".";
+            int slot = Integer.parseInt(fields.getOrDefault(prefix + "slot", "0"));
+            int tier = Integer.parseInt(fields.getOrDefault(prefix + "tier", "-1"));
+            if (slot < 1 || slot > 512 || tier < -1 || tier >= 512)
+                throw new TorrentControl.UserMessageException(R.string.torrent_invalid_response);
+            slots[i] = slot;
+            addresses.add(slot + ("1".equals(fields.get(prefix + "primary")) ? "* " : " ")
+                    + "[" + (tier + 1) + "] " + fields.get(prefix + "announce"));
         }
-        if (!fixed)
+        if (!fixed && !pending)
             addresses.add(getString(R.string.torrent_tracker_add));
         owner.setTitle(getString(R.string.torrent_trackers) + " · " + pageTitle(page))
-                .setItems(addresses.toArray(new String[0]),
-                        (dialog, which) -> {
-                            if (fixed) {
-                                status.setText(R.string.torrent_private_trackers_fixed);
-                                return;
-                            }
-                            if (which == page.count()) {
-                                editTracker(id, null);
-                                return;
-                            }
-                            dialogBuilder()
-                                        .setMessage(addresses.get(which))
-                                        .setPositiveButton(R.string.torrent_tracker_edit,
-                                                (choice, button)
-                                                        -> editTracker(id, addresses.get(which)))
-                                        .setNegativeButton(R.string.torrent_tracker_remove,
-                                                (choice, button) -> {
-                                                    try {
-                                                        request(TorrentControl.tracker(false,
-                                                                        tunnel, id,
-                                                                        addresses.get(which)),
-                                                                ignored -> refresh());
-                                                    } catch (IllegalArgumentException error) {
-                                                        status.setText(
-                                                                getString(R.string.torrent_error,
-                                                                        errorText(error)));
-                                                    }
-                                                })
-                                        .setNeutralButton(R.string.action_cancel, null)
-                                        .show();
-                        })
+                .setItems(addresses.toArray(new String[0]), (dialog, which) -> {
+                    if (fixed || pending) {
+                        status.setText(fixed ? R.string.torrent_private_trackers_fixed
+                                             : R.string.torrent_policy_pending);
+                        return;
+                    }
+                    editTracker(id, which == page.count() ? 0 : slots[which],
+                            page.revision(), addresses.get(which));
+                })
                 .show();
     }
 
-    private void editTracker(String id, @Nullable String previous) {
+    private void submitTracker(String id, long revision, String command) {
+        var scope = dialogBuilder();
+        request(command, result -> {
+            if (!scope.current())
+                return;
+            status.setText(R.string.torrent_policy_pending);
+            watchTracker(scope, id, revision, 12);
+        });
+    }
+
+    private void watchTracker(OwnedDialogBuilder scope, String id, long revision, int remaining) {
+        if (remaining <= 0 || !scope.current())
+            return;
+        status.postDelayed(() -> {
+            if (!scope.current() || busy)
+                return;
+            request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
+                if (!scope.current() || !id.equals(fields.get("detail.id")))
+                    return;
+                String expected = Long.toString(revision);
+                if (expected.equals(fields.get("detail.lastTrackerEdit"))) {
+                    status.setText("0".equals(fields.get("detail.trackerError"))
+                            ? R.string.torrent_tracker_saved : R.string.torrent_policy_error);
+                } else if (expected.equals(fields.get("detail.trackerRevision"))
+                        && "1".equals(fields.get("detail.trackerPending"))) {
+                    status.setText(R.string.torrent_policy_pending);
+                    watchTracker(scope, id, revision, remaining - 1);
+                } else {
+                    status.setText(R.string.torrent_detail_stale);
+                }
+            });
+        }, 1500);
+    }
+
+    private void editTracker(String id, int slot, long revision, String preview) {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
             return;
+        LinearLayout form = new LinearLayout(requireContext());
+        form.setOrientation(LinearLayout.VERTICAL);
         TextInputLayout layout = new TextInputLayout(requireContext());
-        layout.setHelperText(getString(R.string.torrent_tracker_paused));
+        layout.setHelperText(getString(slot == 0 ? R.string.torrent_tracker_paused
+                                                 : R.string.torrent_tracker_keep));
         TextInputEditText input = new TextInputEditText(layout.getContext());
         input.setHint(R.string.torrent_tracker_hint);
         input.setInputType(android.text.InputType.TYPE_CLASS_TEXT
                 | android.text.InputType.TYPE_TEXT_VARIATION_URI);
         input.setFilters(
                 new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(2048)});
-        if (previous != null)
-            input.setText(previous);
         layout.addView(input);
-        var dialog = dialogOwner
-                             .setTitle(previous == null ? R.string.torrent_tracker_add
-                                                        : R.string.torrent_tracker_edit)
-                             .setView(layout)
+        form.addView(layout);
+        var level = new TextInputLayout(requireContext());
+        level.setHint(R.string.torrent_tracker_tier);
+        var tier = new TextInputEditText(level.getContext());
+        tier.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+        tier.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(3)});
+        tier.setText(Integer.toString(0));
+        level.addView(tier);
+        form.addView(level);
+        var primary = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
+        primary.setText(R.string.torrent_tracker_primary);
+        form.addView(primary);
+        var scroll = new ScrollView(requireContext());
+        scroll.addView(form);
+        if (slot != 0)
+            dialogOwner.setNeutralButton(R.string.torrent_tracker_remove, (choice, button) ->
+                    submitTracker(id, revision,
+                            TorrentControl.editTracker(tunnel, id, revision, slot, 0, false, true, "")));
+        var dialog = dialogOwner.setTitle(preview)
+                             .setView(scroll)
                              .setNegativeButton(R.string.action_cancel, null)
                              .setPositiveButton(android.R.string.ok, null)
                              .create();
@@ -1269,26 +1311,13 @@ public final class TorrentsFragment extends Fragment {
                                 return;
                             try {
                                 String address = String.valueOf(input.getText()).trim();
-                                String command = TorrentControl.tracker(true, tunnel, id, address);
-                                if (busy)
-                                    return;
-                                if (address.equals(previous)) {
-                                    dialog.dismiss();
-                                    return;
-                                }
+                                int target = Integer.parseInt(String.valueOf(tier.getText()));
+                                String command = TorrentControl.editTracker(tunnel, id, revision,
+                                        slot, target, primary.isChecked(), false, address);
                                 dialog.dismiss();
-                                // Validate/add first. If it fails,
-                                // preserve the old tracker; an
-                                // interrupted replacement keeps both.
-                                request(command, result -> {
-                                    if (previous == null)
-                                        refresh();
-                                    else
-                                        request(TorrentControl.tracker(false, tunnel, id, previous),
-                                                removed -> refresh());
-                                });
+                                submitTracker(id, revision, command);
                             } catch (IllegalArgumentException error) {
-                                layout.setError(errorText(error));
+                                layout.setError(getString(R.string.torrent_invalid_tracker));
                             }
                         }));
         showDialog(dialogOwner, dialog);

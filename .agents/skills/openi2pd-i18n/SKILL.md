@@ -101,6 +101,10 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Tracker labels hide paths and query strings before localization.
+  Keep tracker slot, tier and action numerals unchanged in prompt
+  translations. Zero means add for a slot and preserve for a tier.
+
 - Local verification has two independent failure counters.
   Preserve their order (hash mismatch, operation error) across
   native detail labels and the Android torrent_check_summary

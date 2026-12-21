@@ -2916,6 +2916,12 @@ namespace torrents
 
 	std::string Torrent::CreateTorrentFileContent () const
 	{
+		return CreateTorrentFileContent (m_TrackerTiers, m_Announce, m_HasExplicitTrackers);
+	}
+
+	std::string Torrent::CreateTorrentFileContent (const TrackerTiers & candidate,
+		std::string_view primary, bool explicitTrackers) const
+	{
 		if (m_Info.empty () || !m_MetaInfoComplete) return "";
 		// std::deque keeps earlier values stable while add() appends more, so
 		// the string_views stored in fields cannot dangle after a
@@ -2927,15 +2933,15 @@ namespace torrents
 			owned.push_back (std::move (value));
 			fields.emplace_back (key, owned.back ());
 		};
-		if (!m_Announce.empty ()) add ("announce", CreateByteString (m_Announce));
+		if (!primary.empty ()) add ("announce", CreateByteString (primary));
 		std::vector<std::string> tiers;
-		for (const auto & tier : m_TrackerTiers)
+		for (const auto & tier : candidate)
 		{
 			std::vector<std::string> urls;
 			for (const auto & url : tier) urls.push_back (CreateByteString (url));
 			tiers.push_back (CreateList (urls));
 		}
-		if (!tiers.empty () || m_HasExplicitTrackers) add ("announce-list", CreateList (tiers));
+		if (!tiers.empty () || explicitTrackers) add ("announce-list", CreateList (tiers));
 		if (!m_MetaComment.empty ()) add ("comment", CreateByteString (m_MetaComment));
 		if (!m_CreatedBy.empty ()) add ("created by", CreateByteString (m_CreatedBy));
 		for (const auto & [key, value] : m_TopLevelExtras) fields.emplace_back (key, value);

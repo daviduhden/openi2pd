@@ -172,6 +172,7 @@ namespace torrents
 		ReannounceAll,
 		AddTracker,
 		RemoveTracker,
+		EditTracker,
 		Create,
 		CancelCreate,
 		CommentsEnable,
@@ -212,6 +213,8 @@ namespace torrents
 	{
 		std::string announce;
 		int tier = -1; // -1 = common/default endpoint, otherwise announce-list tier
+		uint32_t slot = 0; // One-based, valid only with trackerRevision.
+		bool primary = false;
 		int peers;
 		int seeders;
 		int leechers;
@@ -289,6 +292,8 @@ namespace torrents
 		uint64_t metadataUploaded = 0, metadataRejected = 0;
 		bool recoveryHeld = false;
 		TorrentVerification verification;
+		uint64_t trackerRevision = 0, lastTrackerEdit = 0;
+		bool trackerPending = false, trackerError = false;
 	};
 
 	struct InboxPreview
@@ -426,6 +431,9 @@ namespace torrents
 
 		TorrentCommandKind kind;
 		uint64_t fileRevision = 0;
+		// Slot zero adds. Tier zero preserves position.
+		uint32_t trackerSlot = 0, trackerTier = 0;
+		bool trackerPrimary = false, trackerDelete = false;
 		uint64_t listRevision = 0;
 		std::vector<int> selected { };
 		uint64_t policyRevision = 0;

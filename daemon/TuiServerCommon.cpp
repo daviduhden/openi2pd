@@ -1003,6 +1003,10 @@ namespace tui
 		{
 			AppendTorrentSummary (payload, "detail", torrent);
 			AppendField (payload, "detail.swarmSeed", torrent.swarmSeed);
+			AppendField (payload, "detail.trackerRevision", torrent.trackerRevision);
+			AppendField (payload, "detail.lastTrackerEdit", torrent.lastTrackerEdit);
+			AppendField (payload, "detail.trackerPending", torrent.trackerPending);
+			AppendField (payload, "detail.trackerError", torrent.trackerError);
 			const auto & check = torrent.verification;
 			AppendField (payload, "detail.checkJob", check.generation);
 			AppendField (payload, "detail.checkActive", check.active);
@@ -1094,6 +1098,8 @@ namespace tui
 				AppendField (payload, prefix + ".index", offset + count - 1);
 				AppendField (payload, prefix + ".announce", tracker.announce);
 				AppendField (payload, prefix + ".tier", tracker.tier);
+				AppendField (payload, prefix + ".slot", tracker.slot);
+				AppendField (payload, prefix + ".primary", tracker.primary);
 				AppendField (payload, prefix + ".peers", tracker.peers);
 				AppendField (payload, prefix + ".seeders", tracker.seeders);
 				AppendField (payload, prefix + ".leechers", tracker.leechers);
@@ -1981,6 +1987,17 @@ namespace tui
 			case RequestType::TorrentReannounceAll:
 				return makeOk (BuildTorrentCommandResult (
 					request->tunnelIndex, { i2p::torrents::TorrentCommandKind::ReannounceAll, 0, false, { } }));
+			case RequestType::TorrentEditTracker:
+			{
+				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::EditTracker,
+					request->torrentId, false, request->argument };
+				command.policyRevision = request->pageRevision;
+				command.trackerSlot = request->trackerSlot;
+				command.trackerTier = request->trackerTier;
+				command.trackerPrimary = request->trackerPrimary;
+				command.trackerDelete = request->trackerDelete;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
 			case RequestType::TorrentAddTracker:
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex,
 					{ i2p::torrents::TorrentCommandKind::AddTracker, request->torrentId, false, request->argument }));

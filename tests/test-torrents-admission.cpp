@@ -724,6 +724,106 @@ struct TorrentAdmissionTestAccess
 		assert (!tunnel.m_TrackerRequests.Size ());
 	}
 
+	static void TrackerEdits (TorrentsTunnel & tunnel)
+	{
+		const std::string first = "http://one.i2p/announce";
+		const std::string second = "http://two.i2p/private-path/announce?key=fixture";
+		const std::string third = "http://new.i2p/announce";
+		assert (TorrentsTunnel::TrackerLabel (second) == "http://two.i2p/...");
+		assert (TorrentsTunnel::TrackerLabel ("http://user:fixture@two.i2p/announce").empty ());
+		auto item = Torrent::CreateV1 ("trackers", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
+			{ { first }, { second } });
+		assert (item);
+		const auto hash = item->GetInfoHash ();
+		item->SetStopped (true);
+		tunnel.m_Torrents.emplace (hash, item);
+		tunnel.m_TorrentsByID.emplace (1, item);
+		tunnel.m_AdminState[hash].loaded = true;
+		tunnel.RegisterTorrentTrackers (*item, true);
+		auto detail = [&]
+		{
+			auto snapshot = tunnel.BuildControlSnapshot ({ PageSection::Detail, 1 });
+			assert (snapshot && snapshot->torrents.size () == 1);
+			return snapshot->torrents.front ();
+		};
+		const auto initial = detail ();
+		assert (initial.trackers.size () == 2 && initial.trackers.front ().primary);
+		assert (initial.trackers.back ().announce == "http://two.i2p/...");
+		const auto refs = References (tunnel);
+		TorrentCommand edit { TorrentCommandKind::EditTracker, 1 };
+		edit.trackerSlot = initial.trackers.back ().slot;
+		edit.trackerPrimary = true;
+		assert (tunnel.EditTracker (edit).stalePage);
+		edit.policyRevision = initial.trackerRevision;
+		edit.argument = first;
+		assert (!tunnel.EditTracker (edit).success);
+		CheckReferences (tunnel, refs);
+		edit.argument = third;
+		{
+			// A replacement may not reclaim the active slot
+			// before commit, even if it is the only owner.
+			const auto oldSlots = tunnel.m_TrackerSlots.size ();
+			const auto oldTrackers = tunnel.m_Trackers.size ();
+			tunnel.m_TrackerSlots.resize (MAX_NUM_TRACKERS, TrackerSlotState { 1, true });
+			tunnel.m_Trackers.resize (MAX_NUM_TRACKERS);
+			assert (!tunnel.EditTracker (edit).success && !tunnel.m_TrackerEdit);
+			tunnel.m_TrackerSlots.resize (oldSlots);
+			tunnel.m_Trackers.resize (oldTrackers);
+			CheckReferences (tunnel, refs);
+		}
+		assert (tunnel.EditTracker (edit).success);
+		assert (detail ().trackerPending && !tunnel.EditTracker (edit).success);
+		assert (!tunnel.ExecuteControlCommandOnService ({ TorrentCommandKind::Resume, 1 }).success);
+		assert (item->GetAnnounce () == first && item->GetTrackerTiers ().back ().front () == second);
+		tunnel.m_TrackerEdit->outcome.store (-1);
+		tunnel.PublishTrackerEdit ();
+		assert (detail ().trackerError && item->GetAnnounce () == first);
+		CheckReferences (tunnel, refs);
+		assert (tunnel.EditTracker (edit).stalePage);
+		edit.policyRevision = detail ().trackerRevision;
+		edit.argument.clear ();
+		assert (tunnel.EditTracker (edit).success);
+		tunnel.m_TrackerEdit->outcome.store (1);
+		tunnel.PublishTrackerEdit ();
+		assert (item->GetAnnounce () == second && detail ().lastTrackerEdit == edit.policyRevision);
+		assert (!detail ().trackerError && detail ().trackers.back ().primary);
+		CheckReferences (tunnel, refs);
+		edit.policyRevision = detail ().trackerRevision;
+		edit.trackerTier = 1;
+		edit.argument = third;
+		assert (tunnel.EditTracker (edit).success);
+		tunnel.m_TrackerEdit->outcome.store (1);
+		tunnel.PublishTrackerEdit ();
+		assert (item->GetAnnounce () == third && item->GetTrackerTiers ().size () == 1);
+		const auto encoded = item->CreateTorrentFileContent ();
+		Torrent restored (encoded);
+		assert (restored.GetInfoHash () == hash && restored.GetAnnounce () == third);
+		assert (restored.GetTrackerTiers () == item->GetTrackerTiers ());
+		edit.trackerSlot = detail ().trackers.back ().slot;
+		edit.trackerDelete = true;
+		edit.trackerPrimary = false;
+		edit.argument.clear ();
+		edit.trackerTier = 0;
+		edit.policyRevision = detail ().trackerRevision;
+		assert (tunnel.EditTracker (edit).success);
+		tunnel.m_TrackerEdit->outcome.store (1);
+		tunnel.PublishTrackerEdit ();
+		assert (item->GetAnnounce () == first && item->GetTrackerTiers ().front ().size () == 1);
+		auto hidden = Torrent::CreateV1 ("private-edit", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
+			{ { first } }, true);
+		assert (hidden && hidden->IsPrivate ());
+		hidden->SetStopped (true);
+		tunnel.m_Torrents.emplace (hidden->GetInfoHash (), hidden);
+		tunnel.m_TorrentsByID.emplace (2, hidden);
+		tunnel.m_AdminState[hidden->GetInfoHash ()].loaded = true;
+		edit.torrentId = 2;
+		assert (!tunnel.EditTracker (edit).success && !tunnel.m_TrackerEdit);
+		tunnel.ReleaseTorrentTrackers (hash);
+		tunnel.m_TorrentsByID.clear ();
+		tunnel.m_Torrents.clear ();
+		tunnel.m_AdminState.clear ();
+	}
+
 	static void Recovery (TorrentsTunnel & tunnel)
 	{
 		tunnel.m_StartupAt = 100;
@@ -848,6 +948,7 @@ struct TorrentAdmissionTestAccess
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();
 		Recovery (*dialing);
+		TrackerEdits (*dialing);
 		auto torrent = std::make_shared<Torrent> (Hash (77));
 		i2p::data::IdentHash peer { };
 		assert (torrent->PeerLimit () == 6);

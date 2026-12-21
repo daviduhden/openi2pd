@@ -1261,6 +1261,8 @@ namespace torrents
 		// Service-thread retirement precedes registry slot reuse.
 		void ForgetTracker (size_t trackerID) noexcept;
 		uint64_t m_TrackerRevision = NextPageRevision ();
+		bool m_TrackerEditFailed = false;
+		uint64_t m_LastTrackerEdit = 0;
 		uint64_t m_PeerRevision = NextPageRevision ();
 		std::vector<uint64_t> m_PeerOrder;
 		size_t m_PageFileCount = 0;
@@ -1318,6 +1320,10 @@ namespace torrents
 		/// @return The file content, or an empty string when no complete info
 		/// dictionary is held (a metadata-less magnet has nothing to write).
 		std::string CreateTorrentFileContent () const;
+		/// Serialize candidate outer fields without mutating the
+		/// published tiers. Borrow all inputs for this call only.
+		std::string CreateTorrentFileContent (const TrackerTiers & candidate,
+			std::string_view primary, bool explicitTrackers) const;
 		/// Parse one bounded HTTP tracker response: interval/min interval,
 		/// peer list, seeder/leecher counts and the opaque tracker id.
 		/// @warning A malformed or oversized response is never applied as a

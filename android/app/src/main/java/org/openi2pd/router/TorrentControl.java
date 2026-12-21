@@ -632,6 +632,23 @@ final class TorrentControl {
                 + torrentId + " " + text;
     }
 
+    /** A zero slot adds a tracker. A blank URL keeps the real,
+     * possibly credential-bearing endpoint behind its numeric slot.
+     */
+    static String editTracker(int tunnel, String id, long revision, int slot,
+            int tier, boolean primary, boolean remove, String address) {
+        selection(tunnel, id);
+        if (revision <= 0 || slot < 0 || slot > 512 || tier < 0 || tier > 512
+                || (remove && (primary || slot == 0 || tier != 0 || !address.isEmpty()))
+                || (address.isEmpty() && (slot == 0 || (!remove && !primary && tier == 0))))
+            throw new UserMessageException(R.string.torrent_invalid_tracker);
+        if (!address.isEmpty())
+            validateTracker(address);
+        return "TORRENT-TRACKER-EDIT " + tunnel + " " + id + " " + revision + " " + slot
+                + " " + tier + " " + (remove ? 2 : primary ? 1 : 0)
+                + (address.isEmpty() ? "" : " " + address);
+    }
+
     static String tracker(boolean add, int tunnel, String torrentId, String tracker) {
         selection(tunnel, torrentId);
         validateTracker(tracker);

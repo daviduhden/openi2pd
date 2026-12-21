@@ -126,6 +126,14 @@ static void TestRequests ()
 		&& policy->argument == "sequence-on");
 	for (const auto invalid : { "0 0 1 history-on", "1 7 0 history-off", "1 2 3 history-clear extra", "0 1 1 on" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-POLICY ") + invalid));
+	auto primary = ParseRequest ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 841 3 2 1");
+	assert (primary && primary->type == RequestType::TorrentEditTracker && primary->trackerSlot == 3
+		&& primary->trackerTier == 2 && primary->trackerPrimary && primary->pageRevision == 841);
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 841 1 0 2"));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 841 0 1 0 http://a.i2p/announce"));
+	for (auto bad : { "0 1 0 1", "1 0 0 1", "1 0 0 2", "1 1 1 2", "1 513 0 1", "1 1 0 3",
+				 "1 1 0 2 http://a.i2p/", "1 1 0 1 http://a.i2p/ extra" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-TRACKER-EDIT 2 7 ") + bad));
 	auto edit = ParseRequest ("I2PDTUI/1 TORRENT-FILE-SET 2 7 841 1000 2");
 	assert (edit && edit->type == RequestType::TorrentFileSet && edit->argument == "1000 2");
 	for (const auto * invalid : { "PAGE 0 0 files 0 16 0", "PAGE 0 2 list 0 16 0", "PAGE 0 1 bogus 0 1 1",

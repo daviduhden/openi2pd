@@ -366,6 +366,10 @@ Defines native Android application resources.
     <string name="torrent_importing">Импорт метаданных торрента…</string>
     <string name="torrent_import_failed">Не удалось импортировать этот торрент. Выберите читаемый документ торрента размером не более 8 MiB, убедитесь, что роутер работает, и повторите попытку.</string>
     <string name="torrent_busy">Операция с торрентом уже выполняется. Повторите попытку.</string>
+    <string name="torrent_tracker_saved">Изменения трекеров сохранены</string>
+    <string name="torrent_tracker_tier">Уровень (0 оставить или добавить в конец)</string>
+    <string name="torrent_tracker_primary">Сделать основным трекером</string>
+    <string name="torrent_tracker_keep">Оставьте URL пустым, чтобы сохранить этот трекер. Пути и параметры скрыты.</string>
     <string name="torrent_tracker_add">Добавить трекер</string>
     <string name="torrent_tracker_edit">Изменить трекер</string>
     <string name="torrent_tracker_remove">Удалить трекер</string>

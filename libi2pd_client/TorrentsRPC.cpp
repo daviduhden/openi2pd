@@ -841,7 +841,7 @@ namespace torrents
 			{
 				boost::json::object tracker;
 				tracker["id"] = i;
-				tracker["announce"] = announce;
+				tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
 				tracker["tier"] = 0;
 				trackers.push_back (tracker);
 			}
@@ -861,7 +861,7 @@ namespace torrents
 			{
 				boost::json::object tracker;
 				tracker["id"] = i;
-				tracker["announce"] = announce;
+				tracker["announce"] = TorrentsTunnel::TrackerLabel (announce);
 				i2p::http::URL announceURL;
 				announceURL.parse (announce);
 				tracker["host"] = announceURL.host;

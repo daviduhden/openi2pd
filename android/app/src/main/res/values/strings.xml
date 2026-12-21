@@ -380,6 +380,10 @@ Defines native Android application resources.
     <string name="torrent_importing">Importing torrent metadata…</string>
     <string name="torrent_import_failed">Could not import this torrent. Choose a readable torrent document of at most 8 MiB, check the router is running, then retry.</string>
     <string name="torrent_busy">A torrent operation is already in progress. Please retry.</string>
+    <string name="torrent_tracker_saved">Tracker changes saved</string>
+    <string name="torrent_tracker_tier">Tier (0 keeps current or appends)</string>
+    <string name="torrent_tracker_primary">Set as primary tracker</string>
+    <string name="torrent_tracker_keep">Leave the URL blank to keep this tracker. Paths and queries are hidden.</string>
     <string name="torrent_tracker_add">Add tracker</string>
     <string name="torrent_tracker_edit">Edit tracker</string>
     <string name="torrent_tracker_remove">Remove tracker</string>

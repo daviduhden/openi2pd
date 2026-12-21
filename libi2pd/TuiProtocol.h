@@ -249,6 +249,7 @@ namespace tui
 		TorrentReannounceAll,
 		TorrentAddTracker,
 		TorrentRemoveTracker,
+		TorrentEditTracker,
 		TorrentCreate,
 		TorrentCreateV1,
 		TorrentCreateCancel,
@@ -284,6 +285,8 @@ namespace tui
 		uint32_t limit = 0; // LOGS/PEERS/CONNECTIONS/NETDB-*/ADDRESSBOOK/TORRENTS: record count
 		uint32_t tunnelIndex = 0; // TORRENT-*: index into the sorted tunnel snapshot
 		uint32_t pageOffset = 0;
+		uint32_t trackerSlot = 0, trackerTier = 0;
+		bool trackerPrimary = false, trackerDelete = false;
 		uint64_t pageRevision = 0;
 		std::vector<int> selected { };
 		uint32_t downloadKiB = 0, uploadKiB = 0, uploadSlots = 0;
@@ -1174,7 +1177,8 @@ namespace tui
 				request.selected.push_back (static_cast<int> (*id));
 			} while (!rest.empty ());
 		}
-		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET" || command == "TORRENT-POLICY")
+		else if (command == "TORRENT-PAGE" || command == "TORRENT-FILE-SET" || command == "TORRENT-POLICY"
+			|| command == "TORRENT-TRACKER-EDIT")
 		{
 			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
 			const auto id = detail::ParseUnsigned (detail::NextToken (rest));
@@ -1182,7 +1186,28 @@ namespace tui
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid page target" });
 			request.tunnelIndex = *tunnel;
 			request.torrentId = static_cast<int> (*id);
-			if (command == "TORRENT-POLICY")
+			if (command == "TORRENT-TRACKER-EDIT")
+			{
+				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto slot = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto tier = detail::ParseUnsigned (detail::NextToken (rest));
+				const auto action = detail::NextToken (rest);
+				const auto address = detail::NextToken (rest);
+				if (!*id || !revision || !*revision || !slot || *slot > 512 || !tier || *tier > 512
+					|| (action != "0" && action != "1" && action != "2")
+					|| (action == "2" && (!*slot || *tier || !address.empty ()))
+					|| (address.empty () && (!*slot || (action == "0" && !*tier)))
+					|| address.size () > 2048)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tracker edit" });
+				request.type = RequestType::TorrentEditTracker;
+				request.pageRevision = *revision;
+				request.trackerSlot = static_cast<uint32_t> (*slot);
+				request.trackerTier = static_cast<uint32_t> (*tier);
+				request.trackerPrimary = action == "1";
+				request.trackerDelete = action == "2";
+				request.argument = address;
+			}
+			else if (command == "TORRENT-POLICY")
 			{
 				const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
 				const auto action = detail::NextToken (rest);

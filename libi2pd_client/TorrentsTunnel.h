@@ -416,10 +416,12 @@ namespace torrents
 		/// Operator ceiling. Per-torrent snapshots carry the
 		/// effective peer limit including geometry and rate.
 		size_t PeerCeiling () const { return m_PeerCeiling.load (); }
-		// A released, non-common slot reports an empty announce so snapshots
-		// and RPC listings never expose a stale URL for a reusable index. The
-		// registry mutex is required because the RPC thread reads these slots
-		// while the service thread creates, recycles and releases them.
+		/// Presentation only. Never return credentials, query
+		/// parameters or arbitrary paths from an announce URL.
+		static std::string TrackerLabel (std::string_view address);
+		/// Copy the complete URL under the registry mutex or
+		/// return empty for a retired slot. Apply TrackerLabel
+		/// before exposing the copy through an interface.
 		std::string GetTrackerAnnounce (size_t id) const
 		{
 			std::lock_guard<std::mutex> lock (m_TrackerRegistryMutex);
@@ -747,6 +749,24 @@ namespace torrents
 		// info hash so removal releases exactly one reference per membership
 		// even when the torrent's tier list or instance is already gone.
 		std::map<Torrent::InfoHash, std::vector<size_t>> m_TrackerMemberships;
+		// One staged metainfo write per session. The candidate owns
+		// one extra reference per slot until publication or abort.
+		struct TrackerEdit
+		{
+			std::shared_ptr<Torrent> owner;
+			Torrent::TrackerTiers tiers;
+			std::string primary;
+			int primaryID = -1;
+			std::vector<size_t> slots;
+			std::atomic<int> outcome { 0 };
+		};
+		std::shared_ptr<TrackerEdit> m_TrackerEdit;
+		TorrentCommandResult EditTracker (const TorrentCommand & command);
+		void PublishTrackerEdit (bool abort = false);
+		bool EditingTrackers (const std::shared_ptr<Torrent> & torrent) const
+		{
+			return m_TrackerEdit && m_TrackerEdit->owner == torrent;
+		}
 		std::map<Torrent::InfoHash, std::shared_ptr<Torrent>> m_Torrents;
 		std::map<int, std::weak_ptr<Torrent>> m_TorrentsByID;
 		uint64_t m_ListRevision = NextPageRevision (); // m_TorrentsMutex
