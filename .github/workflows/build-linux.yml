@@ -218,11 +218,19 @@ jobs:
           cmake --build "$consumer/build" --parallel 2
           "$consumer/build/consumer"
       - name: Stage installed component tree
-        if: always()
         run: |
           rm -rf install-output
-          cp -a "$RUNNER_TEMP/openi2pd-install" install-output 2>/dev/null || true
+          cp -a "$RUNNER_TEMP/openi2pd-install" install-output
+          test -x install-output/bin/i2pd
+          test -x install-output/bin/i2pd-tui
+          test -s install-output/share/doc/i2pd/NOTICE
           find install-output -maxdepth 3 -type f | sort | sed -n '1,120p'
+      - name: Record linux-x86-64-components candidate provenance
+        if: github.ref == 'refs/heads/main'
+        uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
+        with:
+          tree: install-output
+          platform: linux-x86-64-components
       - name: Upload installed component tree
         if: always()
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
