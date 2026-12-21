@@ -32,6 +32,7 @@
 #include "Destination.h"
 #include "Streaming.h"
 #include "CryptoKey.h"
+#include "LocalClientAuth.h"
 
 namespace i2p
 {
@@ -419,6 +420,7 @@ namespace client
 	};
 
 	class I2CPServer;
+	struct I2CPBlindingStore;
 	/// Shared callback authority; the controller retires owner after joining
 	/// and draining its executor. External session calls pin lifetime before
 	/// admission closes; executor-owned teardown needs no second lifetime pin.
@@ -521,6 +523,7 @@ namespace client
 		void ReceivePayload ();
 		void HandleReceivedPayload (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleMessage ();
+		bool AdmitInitialMessage (uint8_t type);
 		// Cancellable read deadline. Every arm replaces the previous one; the
 		// completion paths cancel it so an idle connection is never killed by
 		// a stale timer.
@@ -569,6 +572,11 @@ namespace client
 		std::unique_ptr<ConnectionSessions> m_Sessions;
 		std::weak_ptr<I2CPSession> m_Primary;
 		std::shared_ptr<std::atomic<uint32_t>> m_MessageID;
+		// Owner-thread only. A compatible CREATE authenticates the
+		// connection only after SessionConfig signature verification.
+		LocalClientAuth::Principal m_Principal = 0;
+		LocalClientAuth::Principal m_PendingPrincipal = 0;
+		std::shared_ptr<I2CPBlindingStore> m_BlindingStore;
 		mutable std::mutex m_DestinationMutex;
 		std::shared_ptr<I2CPDestination> m_Destination;
 		std::mutex m_RoutingSessionsMutex;
@@ -625,7 +633,11 @@ namespace client
 	class I2CPServer
 	{
 	public:
-		I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread);
+		I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread,
+			std::shared_ptr<LocalClientAuth> auth = nullptr, bool strict = true);
+		bool RequiresAuthentication () const { return static_cast<bool> (m_Auth); }
+		bool IsAuthenticationStrict () const { return m_Auth && m_StrictAuth; }
+		uint64_t GetAuthenticationFailures () const { return m_Auth ? m_Auth->Failures () : 0; }
 		~I2CPServer ();
 
 		void Start ();
@@ -680,6 +692,8 @@ namespace client
 		std::shared_ptr<I2CPServerLifetime> m_Lifetime;
 		std::atomic<bool> m_StopRequested { false };
 		bool m_IsSingleThread;
+		const std::shared_ptr<LocalClientAuth> m_Auth;
+		const bool m_StrictAuth;
 		I2CPMessageHandler m_MessagesHandlers[256];
 		mutable std::mutex m_SessionsMutex;
 		std::map<uint16_t, std::shared_ptr<I2CPSession>> m_Sessions;

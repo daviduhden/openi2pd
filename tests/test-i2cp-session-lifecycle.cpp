@@ -21,6 +21,8 @@
 #include <memory>
 #include <mutex>
 #include <thread>
+#include <string_view>
+#include <openssl/sha.h>
 #include <vector>
 
 #include <boost/asio.hpp>
@@ -98,7 +100,8 @@ std::vector<uint8_t> ReadFrame (Socket & socket, uint8_t type)
 
 uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bool fast,
 	const uint8_t * sharedEncryptionKey = nullptr,
-	i2p::client::I2CPSessionStatus expected = i2p::client::eI2CPSessionStatusCreated, bool corrupt = false)
+	i2p::client::I2CPSessionStatus expected = i2p::client::eI2CPSessionStatusCreated, bool corrupt = false,
+	std::string_view token = {}, bool expectClosed = false)
 {
 	using namespace i2p::client;
 	std::array<uint8_t, 2048> body {};
@@ -107,6 +110,11 @@ uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bo
 	// Each Ed25519 signer authenticates the same ElGamal public key.
 	if (sharedEncryptionKey) std::memcpy (body.data (), sharedEncryptionKey, 256);
 	i2p::util::Mapping params;
+	if (!token.empty ())
+	{
+		assert (params.Insert ("i2cp.username", "one"));
+		assert (params.Insert ("i2cp.password", token));
+	}
 	if (fast) assert (params.Insert ("i2cp.fastReceive", "TrUe"));
 	size += params.ToBuffer (body.data () + size, body.size () - size);
 	htobe64buf (body.data () + size, i2p::util::GetMillisecondsSinceEpoch ());
@@ -115,9 +123,90 @@ uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bo
 	assert (keys.SignVerified ({ body.data (), size }, { body.data () + size, keys.GetSignatureLen () }));
 	if (corrupt) body[size] ^= 1;
 	SendFrame (socket, I2CP_CREATE_SESSION_MESSAGE, body.data (), size + keys.GetPublic ()->GetSignatureLen ());
+	if (expectClosed)
+	{
+		AssertClosed (socket);
+		return 0xFFFF;
+	}
 	const auto status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
 	assert (status.size () == 3 && status[2] == expected);
 	return bufbe16toh (status.data ());
+}
+
+void TestAuth (bool strict)
+{
+	using namespace i2p::client;
+	const std::string token (64, 'c');
+	const std::string prefix = "i2cp:one:";
+	const auto text = prefix + token;
+	std::array<unsigned char, 32> hash {};
+	assert (SHA256 (reinterpret_cast<const unsigned char *> (text.data ()), text.size (), hash.data ()));
+	std::string record = prefix;
+	constexpr char hex[] = "0123456789abcdef";
+	for (auto ch : hash)
+	{
+		record += hex[ch >> 4];
+		record += hex[ch & 15];
+	}
+	auto auth = std::make_shared<LocalClientAuth> (LocalClientAuth::Service::I2CP, record + "\n");
+	boost::asio::io_context ctx;
+	I2CPServer server ("127.0.0.1", 0, true, auth, strict);
+	server.Start ();
+	auto connect = [&]
+	{
+		Socket socket (ctx);
+		socket.connect (server.GetEndpoint ());
+		boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+		return socket;
+	};
+	for (auto type : { I2CP_GET_DATE_MESSAGE, I2CP_HOST_LOOKUP_MESSAGE, I2CP_DEST_LOOKUP_MESSAGE,
+		I2CP_GET_BANDWIDTH_LIMITS_MESSAGE, I2CP_BLINDING_INFO_MESSAGE })
+	{
+		auto socket = connect ();
+		SendFrame (socket, type, nullptr, 0);
+		AssertClosed (socket);
+	}
+	std::array<uint8_t, 512> date {};
+	const auto offset = i2p::util::Mapping::WriteString ("2.14.1", date.data (), date.size ());
+	i2p::util::Mapping options;
+	assert (options.Insert ("i2cp.username", "one"));
+	assert (options.Insert ("i2cp.password", token));
+	const auto end = offset + options.ToBuffer (date.data () + offset, date.size () - offset);
+	for (bool duplicate : { false, true })
+	{
+		auto socket = connect ();
+		auto wrong = date;
+		auto size = end;
+		if (duplicate)
+		{
+			size += i2p::util::Mapping::WriteOption ("i2cp.username", "one", wrong.data () + end, wrong.size () - end);
+			htobe16buf (wrong.data () + offset, static_cast<uint16_t> (size - offset - 2));
+		}
+		else
+			wrong[offset + 2 + 1 + std::string_view ("i2cp.password").size () + 2] ^= 1;
+		SendFrame (socket, I2CP_GET_DATE_MESSAGE, wrong.data (), size);
+		AssertClosed (socket);
+	}
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	{
+		auto socket = connect ();
+		// Strict policy denies direct CREATE. The compatibility
+		// path still requires the correct SessionConfig signature.
+		CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, !strict, token, true);
+	}
+	assert (server.GetSessionsList ().empty () && server.GetAuthenticationFailures () >= 7);
+	auto socket = connect ();
+	if (strict)
+	{
+		SendFrame (socket, I2CP_GET_DATE_MESSAGE, date.data (), end);
+		ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	}
+	const auto id = CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, token);
+	assert (server.FindSessionByID (id));
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	server.Stop ();
 }
 
 void TestDelivery (bool fast)
@@ -471,6 +560,8 @@ int main ()
 
 	server.Stop ();
 	TestServerLifecycle ();
+	TestAuth (true);
+	TestAuth (false);
 	TestDelivery (false);
 	TestDelivery (true);
 	TestSubsessions (true);

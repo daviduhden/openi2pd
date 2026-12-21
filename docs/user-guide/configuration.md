@@ -273,11 +273,30 @@ bob.allowgetkeys                       | Allow the BOB `getkeys` command to retu
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 i2cp.enabled                           | If I2CP is enabled. (default: false; enable explicitly)
+i2cp.auth                              | Require application tokens from `i2cp.auth` on loopback TCP. Defaults to false.
+i2cp.authstrict                        | Authenticate with GetDate before CREATE. Defaults to true.
 i2cp.address                           | The address to listen on or an abstract address for Android LocalSocket
 i2cp.port                              | Port of I2CP server. Usually 7654. Ignored for Andorid
 i2cp.singlethread                      | If false every I2CP session runs in own thread. (default: true)
 i2cp.inboundlimit                      | Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
 i2cp.outboundlimit                     | Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
+
+Use the [local provisioning procedure](#provision-local-application-tokens)
+with `i2cp` as the service. Install `i2cp-clients/i2cp.auth` in the
+router data directory. SAM and I2CP verifiers are independent.
+Set the application's `i2cp.username` and `i2cp.password` through
+its private settings. Java clients can repeat both fields in the
+signed SessionConfig. The authenticated principal cannot change.
+Authentication does not encrypt the local TCP connection.
+
+With authentication enabled, the default first message is GetDate
+with a version string and an options mapping. Setting
+`i2cp.authstrict=false` also permits a signed CreateSession as the
+first message with both fields. Neither mode permits lookups or
+bandwidth queries before authentication. Reconnects require a new
+login. BlindingInfo records on authenticated connections are scoped
+to that connection and its subsessions. Create a destination before
+requesting a blinded lookup in this mode.
 
 ### I2PControl interface
 

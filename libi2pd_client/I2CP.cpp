@@ -22,6 +22,7 @@
 #include <future>
 #include <limits>
 #include <optional>
+#include <set>
 #include <boost/algorithm/string/predicate.hpp>
 #include <openssl/rand.h>
 #include "Base.h"
@@ -34,11 +35,24 @@
 #include "Signature.h"
 #include "Config.h"
 #include "I2CP.h"
+#include "Modern.h"
 
 namespace i2p
 {
 namespace client
 {
+	struct I2CPBlindingStore
+	{
+		using Key = std::pair<uint16_t, std::vector<uint8_t>>;
+		struct Entry
+		{
+			I2CPBlindingInfo info;
+			uint64_t updated = 0;
+		};
+		std::mutex mutex;
+		std::map<Key, Entry> entries;
+	};
+
 	namespace
 	{
 		// ClientMessageEventListener.handleBlindingInfo() keeps this in the
@@ -64,16 +78,8 @@ namespace client
 			}
 		}
 
-		typedef std::pair<uint16_t, std::vector<uint8_t>> BlindingInfoKey;
-
-		struct BlindingInfoEntry
-		{
-			I2CPBlindingInfo info;
-			uint64_t updated = 0;
-		};
-
-		std::mutex g_BlindingInfosMutex;
-		std::map<BlindingInfoKey, BlindingInfoEntry> g_BlindingInfos;
+		using BlindingInfoKey = I2CPBlindingStore::Key;
+		I2CPBlindingStore g_PublicBlindingStore;
 
 		BlindingInfoKey MakeBlindingInfoKey (i2p::data::SigningKeyType keyType, const uint8_t * key, size_t keyLen)
 		{
@@ -81,23 +87,24 @@ namespace client
 		}
 
 		// Drops expired records and, once the cap is reached, the least
-		// recently updated one. The caller holds g_BlindingInfosMutex.
-		void PruneBlindingInfos (uint64_t now)
+		// recently updated one. The caller holds the store mutex.
+		void PruneBlindingInfos (uint64_t now, I2CPBlindingStore & store)
 		{
-			for (auto it = g_BlindingInfos.begin (); it != g_BlindingInfos.end ();)
+			auto & entries = store.entries;
+			for (auto it = entries.begin (); it != entries.end ();)
 			{
 				if (it->second.info.expiration && now > it->second.info.expiration)
-					it = g_BlindingInfos.erase (it);
+					it = entries.erase (it);
 				else
 					++it;
 			}
-			while (g_BlindingInfos.size () >= I2CP_MAX_BLINDING_INFOS)
+			while (entries.size () >= I2CP_MAX_BLINDING_INFOS)
 			{
 				// bounded cache: drop the least recently updated non-expired entry
-				auto oldest = g_BlindingInfos.begin ();
-				for (auto it = g_BlindingInfos.begin (); it != g_BlindingInfos.end (); ++it)
+				auto oldest = entries.begin ();
+				for (auto it = entries.begin (); it != entries.end (); ++it)
 					if (it->second.updated < oldest->second.updated) oldest = it;
-				g_BlindingInfos.erase (oldest);
+				entries.erase (oldest);
 			}
 		}
 	} // namespace
@@ -433,15 +440,15 @@ namespace client
 		return eI2CPBlindingInfoOk;
 	}
 
-	void StoreI2CPBlindingInfo (I2CPBlindingInfo info)
+	static void StoreI2CPBlindingInfo (I2CPBlindingInfo info, I2CPBlindingStore & store)
 	{
 		if (info.signingKey.empty ()) return;
 		auto key = MakeBlindingInfoKey (info.signingKeyType, info.signingKey.data (), info.signingKey.size ());
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-		std::lock_guard<std::mutex> l (g_BlindingInfosMutex);
-		PruneBlindingInfos (now);
-		auto it = g_BlindingInfos.find (key);
-		if (it != g_BlindingInfos.end ())
+		std::lock_guard lock (store.mutex);
+		PruneBlindingInfos (now, store);
+		auto it = store.entries.find (key);
+		if (it != store.entries.end ())
 		{
 			// A second registration for the same signing key must not erase
 			// material that the first one already supplied.
@@ -458,7 +465,12 @@ namespace client
 			else if (existing.expiration && info.expiration < existing.expiration)
 				info.expiration = existing.expiration;
 		}
-		g_BlindingInfos.insert_or_assign (std::move (key), BlindingInfoEntry { std::move (info), now });
+		store.entries.insert_or_assign (std::move (key), I2CPBlindingStore::Entry { std::move (info), now });
+	}
+
+	void StoreI2CPBlindingInfo (I2CPBlindingInfo info)
+	{
+		StoreI2CPBlindingInfo (std::move (info), g_PublicBlindingStore);
 	}
 
 	bool FindI2CPBlindingInfoBySigningKey (
@@ -466,15 +478,16 @@ namespace client
 	{
 		if (!key || !keyLen) return false;
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-		std::lock_guard<std::mutex> l (g_BlindingInfosMutex);
-		PruneBlindingInfos (now);
-		auto it = g_BlindingInfos.find (MakeBlindingInfoKey (keyType, key, keyLen));
-		if (it == g_BlindingInfos.end ()) return false;
+		std::lock_guard<std::mutex> l (g_PublicBlindingStore.mutex);
+		PruneBlindingInfos (now, g_PublicBlindingStore);
+		auto it = g_PublicBlindingStore.entries.find (MakeBlindingInfoKey (keyType, key, keyLen));
+		if (it == g_PublicBlindingStore.entries.end ()) return false;
 		info = it->second.info;
 		return true;
 	}
 
-	bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded, I2CPBlindingInfo & info)
+	static bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded,
+		I2CPBlindingInfo & info, I2CPBlindingStore & store)
 	{
 		if (!blinded.IsValid () || !blinded.GetPublicKeyLen ()) return false;
 		// Blinding is one-way and a b33 address never carries the unblinded
@@ -485,9 +498,9 @@ namespace client
 		std::vector<I2CPBlindingInfo> candidates;
 		{
 			const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-			std::lock_guard<std::mutex> l (g_BlindingInfosMutex);
-			PruneBlindingInfos (now);
-			for (const auto & it : g_BlindingInfos)
+			std::lock_guard lock (store.mutex);
+			PruneBlindingInfos (now, store);
+			for (const auto & it : store.entries)
 			{
 				const auto & candidate = it.second.info;
 				if (!candidate.identity) continue;
@@ -510,6 +523,11 @@ namespace client
 			}
 		}
 		return false;
+	}
+
+	bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded, I2CPBlindingInfo & info)
+	{
+		return FindI2CPBlindingInfoByBlindedKey (blinded, info, g_PublicBlindingStore);
 	}
 
 	std::vector<uint8_t> GetI2CPBlindingAuthSecret (const I2CPBlindingInfo & info)
@@ -539,15 +557,15 @@ namespace client
 	size_t GetI2CPBlindingInfoCount ()
 	{
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-		std::lock_guard<std::mutex> l (g_BlindingInfosMutex);
-		PruneBlindingInfos (now);
-		return g_BlindingInfos.size ();
+		std::lock_guard<std::mutex> l (g_PublicBlindingStore.mutex);
+		PruneBlindingInfos (now, g_PublicBlindingStore);
+		return g_PublicBlindingStore.entries.size ();
 	}
 
 	void ClearI2CPBlindingInfos ()
 	{
-		std::lock_guard<std::mutex> l (g_BlindingInfosMutex);
-		g_BlindingInfos.clear ();
+		std::lock_guard<std::mutex> l (g_PublicBlindingStore.mutex);
+		g_PublicBlindingStore.entries.clear ();
 	}
 
 	I2CPDestination::I2CPDestination (boost::asio::io_context & service, std::shared_ptr<I2CPSession> owner,
@@ -1174,6 +1192,7 @@ namespace client
 
 	I2CPSession::~I2CPSession ()
 	{
+		OPENSSL_cleanse (m_Payload, sizeof (m_Payload));
 		// Sessions must normally be destroyed on the owner thread:
 		// Terminate() posts there, and the posted handler holds a reference
 		// until cleanup completes. Use the inline teardown here so the
@@ -1367,6 +1386,8 @@ namespace client
 
 	void I2CPSession::HandleReceivedPayload (const boost::system::error_code & ecode, std::size_t)
 	{
+		auto cleanup = i2p::modern::ScopeExit ([this, length = m_PayloadLen]
+			{ OPENSSL_cleanse (m_Payload, length); });
 		if (m_Terminated.load () || IsOwnerStopping ()) return;
 		if (ecode)
 		{
@@ -1381,10 +1402,101 @@ namespace client
 		ReceiveHeader (); // next message
 	}
 
+	namespace
+	{
+		// Credential fields never enter Mapping, whose general parser
+		// can log malformed input. Both views borrow the read frame.
+		struct LoginOptions
+		{
+			std::string_view user, password;
+			bool supplied = false;
+
+			bool Parse (const uint8_t * buf, size_t length, i2p::util::Mapping * other = nullptr)
+			{
+				std::set<std::string_view> names;
+				size_t pos = 0;
+				auto readString = [&] (std::string_view & out)
+				{
+					if (pos == length) return false;
+					const size_t size = buf[pos++];
+					if (size > length - pos) return false;
+					out = { reinterpret_cast<const char *> (buf + pos), size };
+					pos += size;
+					return true;
+				};
+				while (pos < length)
+				{
+					std::string_view key, value;
+					if (!readString (key) || key.empty () || pos == length || buf[pos++] != '='
+						|| !readString (value) || pos == length || buf[pos++] != ';'
+						|| !names.insert (key).second) return false;
+					if (key == "i2cp.username")
+					{
+						supplied = true;
+						user = value;
+					}
+					else if (key == "i2cp.password")
+					{
+						supplied = true;
+						password = value;
+					}
+					else if (other && !other->Insert (key, value)) return false;
+				}
+				return true;
+			}
+		};
+	}
+
+	bool I2CPSession::AdmitInitialMessage (uint8_t type)
+	{
+		if (!m_Owner.m_Auth) return true;
+		auto & auth = *m_Owner.m_Auth;
+		if (m_Principal && type != I2CP_GET_DATE_MESSAGE) return true;
+		auto deny = [&auth] { auth.Verify ({}, {}); return false; };
+		size_t offset = 0;
+		if (type == I2CP_GET_DATE_MESSAGE)
+		{
+			if (!m_PayloadLen) return m_Principal || deny ();
+			offset = 1u + m_Payload[0];
+			if (offset == m_PayloadLen && m_Principal) return true;
+		}
+		else if (type == I2CP_CREATE_SESSION_MESSAGE && !m_Owner.m_StrictAuth)
+		{
+			// Locate the options without importing keys or starting
+			// cryptographic work on behalf of an unverified caller.
+			offset = i2p::data::DEFAULT_IDENTITY_SIZE;
+			if (offset > m_PayloadLen) return deny ();
+			offset += bufbe16toh (m_Payload + offset - 2);
+		}
+		else return deny ();
+		if (offset + 2 > m_PayloadLen) return deny ();
+		const size_t size = bufbe16toh (m_Payload + offset);
+		offset += 2;
+		if (size > m_PayloadLen - offset || (type == I2CP_GET_DATE_MESSAGE && size != m_PayloadLen - offset))
+			return deny ();
+		LoginOptions login;
+		if (!login.Parse (m_Payload + offset, size)) return deny ();
+		if (!login.supplied && m_Principal) return true;
+		const auto principal = auth.Verify (login.user, login.password);
+		if (!principal) return false;
+		if (m_Principal && m_Principal != principal) return deny ();
+		if (!m_BlindingStore) m_BlindingStore = std::make_shared<I2CPBlindingStore> ();
+		if (type == I2CP_GET_DATE_MESSAGE)
+			m_Principal = principal;
+		else
+			m_PendingPrincipal = principal;
+		return true;
+	}
+
 	void I2CPSession::HandleMessage ()
 	{
 		if (m_Terminated.load () || IsOwnerStopping ()) return;
 		const auto type = m_Header[I2CP_HEADER_TYPE_OFFSET];
+		if (!AdmitInitialMessage (type))
+		{
+			TerminateInOwnerThread ();
+			return;
+		}
 		auto handler = m_Owner.GetMessagesHandlers ()[type];
 		if (!handler)
 		{
@@ -1420,6 +1532,7 @@ namespace client
 		default: break;
 		}
 		(this->*handler) (m_Payload, m_PayloadLen);
+		if (m_PendingPrincipal) TerminateInOwnerThread ();
 	}
 
 	void I2CPSession::Terminate ()
@@ -1454,6 +1567,7 @@ namespace client
 		// keep it alive for up to the full timeout.
 		CancelReadTimeout ();
 		m_Incoming.clear ();
+		m_BlindingStore.reset ();
 		if (m_Sessions)
 		{
 			auto children = std::move (m_Sessions->children);
@@ -1648,6 +1762,8 @@ namespace client
 			child->m_Sessions.reset ();
 			child->m_Primary = shared_from_this ();
 			child->m_MessageID = m_MessageID;
+			child->m_Principal = m_Principal;
+			child->m_BlindingStore = m_BlindingStore;
 			child->CreateSessionMessageHandler (buf, len);
 			return;
 		}
@@ -1699,7 +1815,18 @@ namespace client
 			return;
 		}
 		i2p::util::Mapping params;
-		params.FromBuffer (optionsSize, buf + offset, len - offset);
+		LoginOptions login;
+		if (!login.Parse (buf + offset, optionsSize, &params))
+		{
+			SendSessionStatusMessage (eI2CPSessionStatusInvalid);
+			return;
+		}
+		if (m_Owner.m_Auth && m_Principal && login.supplied
+			&& m_Owner.m_Auth->Verify (login.user, login.password) != m_Principal)
+		{
+			connection.TerminateInOwnerThread ();
+			return;
+		}
 		offset += optionsSize; // options
 		const bool isSendAccepted = primary ? primary->m_IsSendAccepted.load ()
 			: !boost::algorithm::iequals (params[I2CP_PARAM_MESSAGE_RELIABILITY], "none");
@@ -1800,6 +1927,8 @@ namespace client
 												: identity->Verify (buf, offset, buf + offset);
 		if (signatureValid)
 		{
+			if (m_PendingPrincipal) m_Principal = std::exchange (m_PendingPrincipal, 0);
+			if (m_Owner.m_Auth && !m_Principal) return;
 			if (m_Owner.FindSessionByIdentHash (identity->GetIdentHash ()))
 			{
 				SendSessionStatusMessage (eI2CPSessionStatusDuplicate);
@@ -1902,7 +2031,12 @@ namespace client
 							{
 								buf += sizeof (uint16_t);
 								i2p::util::Mapping opts;
-								opts.FromBuffer (optssize, buf, optssize);
+								LoginOptions login;
+								if (!login.Parse (buf, optssize, &opts))
+								{
+									SendSessionStatusMessage (eI2CPSessionStatusInvalid);
+									return;
+								}
 								buf += optssize;
 								//uint64_t date = bufbe64toh(buf);
 								buf += sizeof (uint64_t);
@@ -1942,6 +2076,7 @@ namespace client
 
 	bool I2CPSession::SendSessionStatusMessage (I2CPSessionStatus status, bool closeAfterFlush)
 	{
+		if (m_PendingPrincipal) return false;
 		uint8_t buf[3];
 		htobe16buf (buf, m_SessionID.load ());
 		buf[2] = (uint8_t)status;
@@ -2403,6 +2538,11 @@ namespace client
 			}
 
 			std::shared_ptr<LeaseSetDestination> destination = m_Destination;
+			if (!destination && blinded && m_BlindingStore)
+			{
+				SendHostReplyMessage (requestID, sessionID, nullptr);
+				return;
+			}
 			if (!destination) destination = i2p::client::context.GetSharedLocalDestination ();
 			if (destination)
 			{
@@ -2422,7 +2562,8 @@ namespace client
 					if (blinded)
 					{
 						I2CPBlindingInfo blindingInfo;
-						if (FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo))
+						if (FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo,
+								m_BlindingStore ? *m_BlindingStore : g_PublicBlindingStore))
 						{
 							secret = GetI2CPBlindingAuthSecret (blindingInfo);
 							const uint8_t result
@@ -2521,7 +2662,7 @@ namespace client
 			(int)info.authType, ", expires ", info.expiration);
 		// Only the record and the scheme are logged: the auth private key and
 		// the secret never reach a log line.
-		StoreI2CPBlindingInfo (std::move (info));
+		StoreI2CPBlindingInfo (std::move (info), m_BlindingStore ? *m_BlindingStore : g_PublicBlindingStore);
 	}
 
 	void I2CPSession::SendHostReplyMessage (uint32_t requestID, uint16_t sessionID,
@@ -2738,12 +2879,24 @@ namespace client
 		FinishIncoming (buf, len, false);
 	}
 
-	I2CPServer::I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread)
+	static boost::asio::ip::tcp::endpoint I2CPListener (const std::string & address, uint16_t port,
+		const std::shared_ptr<LocalClientAuth> & auth)
+	{
+		const auto ip = boost::asio::ip::make_address (address);
+		if (auth && (!ip.is_loopback () || auth->GetService () != LocalClientAuth::Service::I2CP))
+			throw std::invalid_argument ("I2CP authentication requires loopback and an I2CP policy");
+		return { ip, port };
+	}
+
+	I2CPServer::I2CPServer (const std::string & interface, uint16_t port, bool isSingleThread,
+		std::shared_ptr<LocalClientAuth> auth, bool strict)
 		: m_Service (std::make_shared<boost::asio::io_context> ())
 		, m_Lifetime (std::make_shared<I2CPServerLifetime> ())
 		, m_IsSingleThread (isSingleThread)
+		, m_Auth (std::move (auth))
+		, m_StrictAuth (strict)
 		, m_AdmissionPolicy (ReadI2CPAdmissionPolicy ())
-		, m_Acceptor (*m_Service, boost::asio::ip::tcp::endpoint (boost::asio::ip::make_address (interface), port))
+		, m_Acceptor (*m_Service, I2CPListener (interface, port, m_Auth))
 		, m_Endpoint (m_Acceptor.local_endpoint ())
 	{
 		m_Lifetime->owner = this;

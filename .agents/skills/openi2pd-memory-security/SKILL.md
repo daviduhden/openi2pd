@@ -344,6 +344,15 @@ so asynchronous lookups complete even when registration is refused.
   outgoing LeaseSet refresh and incoming SYNACK resolution may remain pending
   after stream shutdown. The control-security static contract pins this seam;
   live network behavior still requires manual CI.
+- Gate I2CP before dispatch. Strict mode accepts only GetDate first.
+  Compatible CREATE authenticates the token before expensive work but
+  publishes the principal only after verifying the original signed
+  bytes. Parse credential-bearing mappings with LoginOptions. Keep
+  these views inside the read callback and wipe its frame on return.
+  Never share an authenticated connection's BlindingInfo or route a
+  protected lookup through the process-wide destination. Exercise both
+  policies in `test-i2cp-session-lifecycle`, including premature requests
+  and a correct token paired with an invalid signature.
 - Authenticated SAM accepts a principal only during HELLO. Keep the
   receive buffer borrowed during verification and wipe consumed bytes
   after compaction. Include the principal in session lookup, teardown,

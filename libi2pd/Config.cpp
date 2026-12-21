@@ -314,6 +314,8 @@ namespace config
 
 		options_description i2cp ("I2CP options");
 		i2cp.add_options () ("i2cp.enabled", value<bool> ()->default_value (false), "Enable or disable I2CP") (
+			"i2cp.auth", value<bool> ()->default_value (false), "Require loopback I2CP tokens from i2cp.auth") (
+			"i2cp.authstrict", value<bool> ()->default_value (true), "Require I2CP authentication in GetDate") (
 			"i2cp.address", value<std::string> ()->default_value ("127.0.0.1"), "I2CP listen address") (
 			"i2cp.port", value<uint16_t> ()->default_value (7654), "I2CP listen port") (
 			"i2cp.singlethread", value<bool> ()->default_value (true), "Destinations run in the I2CP server's thread") (
