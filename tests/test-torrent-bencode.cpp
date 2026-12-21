@@ -243,8 +243,8 @@ static void TestPrivateMarker ()
 		assert (reparsed.IsPrivate () == expectedPrivate);
 		assert (reparsed.GetInfo () == expectedInfo);
 		assert (reparsed.GetInfoHash () == expectedHash);
-		Torrent::InfoHash peer { };
-		peer.fill (1);
+		i2p::data::IdentHash peer { };
+		peer.Fill (1);
 		assert (torrent.AddPeerCandidate (peer, ePeerConnectionOriginPEX, 1000) == !expectedPrivate);
 		const auto magnet = BuildTorrentMagnet (torrent);
 		assert (expectedPrivate ? magnet.empty () : !magnet.empty ());

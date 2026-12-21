@@ -2869,3 +2869,15 @@ MSYS2 50836757307/156899434173 reported `expected '}' at end of input` at
 the file end. No later test or CTest target in those jobs compiled. The
 fixture now closes the namespace after `TestNonzeroSynSequence`; fresh
 manual CI is required before attributing later test results.
+
+### CE-5BDA-01 — Torrent fixture used InfoHash as peer destination
+
+Revision `5bda875de114dbf88ae28013bbd8bef0e45150f2` failed Linux OpenSSL
+3.x run 50844913556 (GCC job 156924589008 and Clang job 156924588848,
+step 5) at `tests/test-torrent-bencode.cpp:248`: `AddPeerCandidate`
+takes a 32-byte `i2p::data::IdentHash` router/destination identity, while
+the new private-marker fixture passed a 20-byte `Torrent::InfoHash`.
+Construct `i2p::data::IdentHash` and fill it instead; keep the private
+policy assertion. The build stopped before CTest, so later targets and
+the OpenSSL 4/OpenBSD/Windows/Linux lanes require fresh evidence on the
+corrected candidate.

@@ -1061,3 +1061,7 @@ hashed. Backend and path setup still belong to the current disk phase.
 Compare resume bits, handshake availability, RPC pieces and incremental
 HAVE delivery when auditing storage errors. A restored resume bit may
 precede hashing. Recheck the piece at the queued announcement boundary.
+`Torrent::AddPeerCandidate` takes the 32-byte
+`i2p::data::IdentHash` router/destination identity, never the 20-byte
+`Torrent::InfoHash`; fixtures that only need a nonzero peer must fill an
+`IdentHash` (CE-5BDA-01).
