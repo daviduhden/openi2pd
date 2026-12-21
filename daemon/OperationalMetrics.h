@@ -248,18 +248,34 @@ namespace i2p::util
 				sink ("ssu2.closed", Row (closed.retained, closed.replied, closed.confirmed,
 					closed.refused, closed.expired));
 			}
-			const bool bound = delegated && server && (server->GetPort (true) || server->GetPort (false));
+			const bool bound4 = server && server->GetPort (true);
+			const bool bound6 = server && server->GetPort (false);
+			const bool bound = delegated && (bound4 || bound6);
 			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
 			const auto observation = i2p::transport::mappingObservation.load ();
 			const auto stamp = observation >> 3;
-			const auto age = stamp ? i2p::transport::MappingSeconds () - stamp : 0;
+			const auto now = i2p::transport::MappingSeconds ();
+			const auto age = stamp && stamp <= now ? now - stamp : 0;
 			const auto & transports = i2p::transport::transports;
 			bool configured = false;
 			i2p::config::GetOption ("upnp.enabled", configured);
+			using Evidence = i2p::transport::ConnectivityEvidence;
+			const auto mapping = Evidence::RecentMapping (configured && stamp && stamp <= now, observation & 7U, age);
+			const bool online = transports.IsOnline ();
+			const bool restricted = transports.RoutesRestricted () || i2p::context.IsLimitedConnectivity ()
+				|| (server && server->UsesProxy ());
+			const Evidence::Link v4 { i2p::context.SupportsV4 (), online, restricted, bound4,
+				i2p::context.GetTesting (), transports.PeerTestAge (true), i2p::context.GetStatus (),
+				i2p::context.GetError (), mapping };
+			const Evidence::Link v6 { i2p::context.SupportsV6 (), online, restricted, bound6,
+				i2p::context.GetTestingV6 (), transports.PeerTestAge (false), i2p::context.GetStatusV6 (),
+				i2p::context.GetErrorV6 (), Evidence::Mapping::Unknown };
 			sink ("reachability", Row (configured, observation & 7U, age,
-				i2p::context.GetStatus (), i2p::context.GetError (), i2p::context.GetTesting (),
-				transports.PeerTestAge (true), mtu[0], i2p::context.GetStatusV6 (), i2p::context.GetErrorV6 (),
-				i2p::context.GetTestingV6 (), transports.PeerTestAge (false), mtu[1]));
+				v4.status, v4.error, v4.testing, v4.attemptAge, mtu[0],
+				v6.status, v6.error, v6.testing, v6.attemptAge, mtu[1]));
+			const auto & evidence = transports.Connectivity ();
+			sink ("connectivity", Row (static_cast<unsigned> (evidence.Explain (true, v4)),
+				static_cast<unsigned> (evidence.Explain (false, v6))));
 			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
 			const auto events = Events ().Read ();

@@ -287,6 +287,7 @@ namespace transport
 		for (auto & slot : m_TestRequest) slot.store (0);
 		for (auto & slot : m_LastTest) slot.store (0);
 		m_PeerTestSelections.Reset ();
+		m_Connectivity.Reset ();
 		m_SelectedNTCP2 = m_SelectedSSU2 = m_SelectedMesh = 0;
 		m_Reused = m_CapacityFallback = m_Saturated = 0;
 		std::string ntcp2proxy;
@@ -2015,6 +2016,7 @@ namespace transport
 	{
 		if (m_IsOnline.exchange (online) != online)
 		{
+			m_Connectivity.Reset ();
 			i2p::util::Events ().Record (i2p::util::RouterEvents::Kind::Online, !online, online);
 			if (online)
 			{

@@ -99,6 +99,13 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- For reachability, separate the age of an attempted PeerTest
+  from the completed observation. Require msg 7 from the Charlie
+  learned via signed msg 4. Invalidate results on offline/online
+  transitions and restart. A recent UPnP result only qualifies
+  IPv4 filtering. It can cover TCP and cannot prove UDP access.
+  Treat expired or contradictory observations as unknown.
+
 - Compare transport dispatch and router.info storage at the same
   boundaries. Count waiting when an attempt starts and execution
   when it returns or throws. Exclude stale batches and coalesced

@@ -16,6 +16,7 @@
 #define TRANSPORTS_H__
 
 #include <algorithm>
+#include <array>
 #include <chrono>
 #include <cstdint>
 #include <deque>
@@ -365,6 +366,92 @@ namespace transport
 
 	const int PEER_TEST_INTERVAL = 68 * 60; // in seconds
 	const int PEER_TEST_INTERVAL_VARIANCE = 3 * 60; // in seconds
+
+	/// Per-family SSU2 observations for local diagnostics only.
+	/// Never derive an address, port or NAT type from these hints.
+	class ConnectivityEvidence
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		// Allow one full scheduling interval and one test timeout.
+		static constexpr auto Lifetime = std::chrono::seconds (
+			PEER_TEST_INTERVAL + PEER_TEST_INTERVAL_VARIANCE + SSU2_PEER_TEST_EXPIRATION_TIMEOUT);
+		enum class Reason : uint8_t
+		{
+			Unknown = 0, Disabled = 1, Offline = 2, Restricted = 3,
+			Unbound = 4, Testing = 5, Reachable = 6, Filtered = 7,
+			FilteredMappingFailed = 8, FilteredMappingSeen = 9, ClockSkew = 10
+		};
+		enum class Mapping : uint8_t { Unknown, Failed, Seen };
+		/// Discard observations older than one refresh plus
+		/// five minutes of scheduling and discovery tolerance.
+		static constexpr Mapping RecentMapping (bool observed, uint64_t state, uint64_t age)
+		{
+			if (!observed || age >= 25 * 60) return Mapping::Unknown;
+			return state == 4 ? Mapping::Seen : state == 3 ? Mapping::Failed : Mapping::Unknown;
+		}
+		struct Link
+		{
+			bool enabled, online, restricted, bound, testing;
+			uint64_t attemptAge; // seconds plus one, zero if absent
+			RouterStatus status;
+			RouterError error;
+			Mapping mapping;
+		};
+
+		/// Capture at test creation. Link changes revoke pending
+		/// observations even when the new link uses the same port.
+		uint64_t Generation () const
+		{
+			std::lock_guard lock (m_Mutex);
+			return m_Generation;
+		}
+		void Reset ()
+		{
+			std::lock_guard lock (m_Mutex);
+			++m_Generation;
+			m_Results = {};
+		}
+		/// Record a completed exchange with the expected Charlie.
+		/// An outgoing request alone never refreshes this clock.
+		void Complete (uint64_t generation, bool v4, bool inbound, Clock::time_point now = Clock::now ())
+		{
+			std::lock_guard lock (m_Mutex);
+			if (generation != m_Generation) return;
+			m_Results[v4 ? 0 : 1] = { now, inbound ? eRouterStatusOK : eRouterStatusFirewalled };
+		}
+		/// Mapping is an IPv4-only observation across protocols.
+		/// It cannot establish reachability by itself.
+		Reason Explain (bool v4, const Link & link, Clock::time_point now = Clock::now ()) const
+		{
+			if (!link.enabled) return Reason::Disabled;
+			if (!link.online) return Reason::Offline;
+			if (link.restricted) return Reason::Restricted;
+			if (!link.bound) return Reason::Unbound;
+			if (link.error == eRouterErrorClockSkew) return Reason::ClockSkew;
+			if (link.testing)
+				return link.attemptAge && link.attemptAge <= SSU2_PEER_TEST_EXPIRATION_TIMEOUT
+					? Reason::Testing : Reason::Unknown;
+			std::lock_guard lock (m_Mutex);
+			const auto & result = m_Results[v4 ? 0 : 1];
+			if (result.status == eRouterStatusUnknown || result.status != link.status
+				|| now < result.stamp || now - result.stamp >= Lifetime) return Reason::Unknown;
+			if (result.status == eRouterStatusOK) return Reason::Reachable;
+			if (v4 && link.mapping == Mapping::Failed) return Reason::FilteredMappingFailed;
+			if (v4 && link.mapping == Mapping::Seen) return Reason::FilteredMappingSeen;
+			return Reason::Filtered;
+		}
+
+	private:
+		struct Result
+		{
+			Clock::time_point stamp {};
+			RouterStatus status = eRouterStatusUnknown;
+		};
+		mutable std::mutex m_Mutex;
+		uint64_t m_Generation = 0;
+		std::array<Result, 2> m_Results {};
+	};
 	const int PEER_TEST_DELAY_INTERVAL = 20; // in milliseconds
 	const int PEER_TEST_DELAY_INTERVAL_VARIANCE = 30; // in milliseconds
 	const int MAX_NUM_DELAYED_MESSAGES = 150;
@@ -611,6 +698,8 @@ namespace transport
 		/// generation is admitted. True means scheduled, not reachable.
 		bool RequestPeerTest (bool v4);
 		uint64_t PeerTestAge (bool v4) const;
+		/// Borrow for the lifetime of this transport manager.
+		const ConnectivityEvidence & Connectivity () const { return m_Connectivity; }
 		/// Atomic count of empty selection rounds since Start().
 		/// Select IPv4 with true and IPv6 with false.
 		uint64_t PeerTestExhausted (bool v4) const noexcept { return m_PeerTestSelections.Exhausted (v4); }
@@ -631,6 +720,7 @@ namespace transport
 	private:
 		void Run ();
 		friend struct PeerLookupTestAccess;
+		friend class SSU2PeerTestSession;
 		using LookupCompletion = std::function<void (std::shared_ptr<i2p::data::RouterInfo>)>;
 		LookupCompletion MakeLookupCompletion (const i2p::data::IdentHash & ident, const std::shared_ptr<Peer> & peer);
 		void HandleRequestComplete (std::shared_ptr<const i2p::data::RouterInfo> r,
@@ -664,6 +754,7 @@ namespace transport
 		std::atomic<uint64_t> m_RunGeneration { 0 };
 		std::atomic<uint64_t> m_TestRequest[2] {}, m_LastTest[2] {};
 		PeerTestSelections m_PeerTestSelections;
+		ConnectivityEvidence m_Connectivity;
 		// Lifetime authority for deferred handlers. A stopped io_context
 		// can still hold a completion that runs after Stop(), and the
 		// generation check alone does not prove the owner still exists.

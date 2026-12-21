@@ -369,6 +369,54 @@ void CheckPeerTestSelections ()
 	assert (!selections.Exhausted (true) && !selections.Exhausted (false));
 }
 
+void CheckConnectivityEvidence ()
+{
+	using namespace std::chrono_literals;
+	using namespace i2p;
+	using Evidence = transport::ConnectivityEvidence;
+	using Reason = Evidence::Reason;
+	using Mapping = Evidence::Mapping;
+	static_assert (Evidence::RecentMapping (true, 4, 1499) == Mapping::Seen);
+	static_assert (Evidence::RecentMapping (true, 4, 1500) == Mapping::Unknown);
+	static_assert (Evidence::RecentMapping (false, 3, 0) == Mapping::Unknown);
+	static_assert (Evidence::RecentMapping (true, 3, 1) == Mapping::Failed);
+	Evidence evidence;
+	Evidence::Link link { true, true, false, true, false, 1, eRouterStatusOK, eRouterErrorNone, Mapping::Seen };
+	const auto generation = evidence.Generation ();
+	const auto now = Evidence::Clock::time_point {} + 1h;
+	assert (evidence.Explain (true, link, now) == Reason::Unknown);
+	evidence.Complete (generation, true, true, now);
+	evidence.Complete (generation, false, false, now);
+	assert (evidence.Explain (true, link, now) == Reason::Reachable);
+	assert (evidence.Explain (false, link, now) == Reason::Unknown);
+	link.status = eRouterStatusFirewalled;
+	assert (evidence.Explain (false, link, now) == Reason::Filtered);
+	evidence.Complete (generation, true, false, now);
+	assert (evidence.Explain (true, link, now) == Reason::FilteredMappingSeen);
+	link.mapping = Mapping::Failed;
+	assert (evidence.Explain (true, link, now) == Reason::FilteredMappingFailed);
+	assert (evidence.Explain (true, link, now + Evidence::Lifetime) == Reason::Unknown);
+	link.testing = true;
+	assert (evidence.Explain (true, link, now) == Reason::Testing);
+	link.attemptAge = 61;
+	assert (evidence.Explain (true, link, now) == Reason::Unknown);
+	link.testing = false;
+	evidence.Reset ();
+	evidence.Complete (generation, true, false, now);
+	assert (evidence.Explain (true, link, now) == Reason::Unknown);
+	assert (evidence.Explain (false, link, now) == Reason::Unknown);
+	link.error = eRouterErrorClockSkew;
+	assert (evidence.Explain (true, link, now) == Reason::ClockSkew);
+	link.bound = false;
+	assert (evidence.Explain (true, link, now) == Reason::Unbound);
+	link.restricted = true;
+	assert (evidence.Explain (true, link, now) == Reason::Restricted);
+	link.online = false;
+	assert (evidence.Explain (true, link, now) == Reason::Offline);
+	link.enabled = false;
+	assert (evidence.Explain (true, link, now) == Reason::Disabled);
+}
+
 void CheckPeerTestRunGeneration ()
 {
 	using i2p::transport::IsPeerTestRunCurrent;
@@ -463,6 +511,7 @@ int main ()
 	CheckCorrectionBudget ();
 	CheckSendGuards ();
 	CheckPeerTestRunGeneration ();
+	CheckConnectivityEvidence ();
 	CheckPeerTestSelections ();
 	assert (!i2p::transport::transports.RequestPeerTest (true));
 	assert (!i2p::transport::transports.RequestPeerTest (false));

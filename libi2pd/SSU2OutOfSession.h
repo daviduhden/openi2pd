@@ -108,6 +108,7 @@ namespace transport
 	private:
 		uint8_t m_MsgNumReceived, m_NumResends;
 		bool m_IsConnectedRecently, m_IsStatusChanged;
+		const uint64_t m_LinkGeneration;
 		std::vector<uint8_t> m_SignedData; // for resends
 		boost::asio::steady_timer m_PeerTestResendTimer;
 		boost::asio::ip::udp::endpoint m_OurEndpoint; // as seen by peer

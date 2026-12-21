@@ -105,6 +105,7 @@ namespace transport
 		, m_NumResends (0)
 		, m_IsConnectedRecently (false)
 		, m_IsStatusChanged (false)
+		, m_LinkGeneration (transports.Connectivity ().Generation ())
 		, m_PeerTestResendTimer (server.GetService ())
 	{
 		if (!sourceConnID) sourceConnID = ~destConnID;
@@ -182,6 +183,7 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: PeerTest AEAD verification failed ");
 			return false;
 		}
+		const auto previous = m_MsgNumReceived;
 		HandlePayload (payload, len - 48);
 		SetIsDataReceived (false);
 		if (HasInvalidPayload ())
@@ -189,6 +191,14 @@ namespace transport
 			LogPrint (eLogWarning, "SSU2: Invalid block in PeerTest payload");
 			return false;
 		}
+		// Only Alice can complete a test. Require the endpoint
+		// from signed msg 4 and a fresh transition to msg 7.
+		// A recently contacted peer cannot prove inbound access.
+		const bool v4 = sender.address ().is_v4 ();
+		if ((previous == 0 || previous == 5) && m_MsgNumReceived == 7 &&
+			sender == m_CharlieEndpoint && !m_IsConnectedRecently &&
+			!GetServer ().IsForcedFirewalled (v4) && transports.IsOnline ())
+			transports.m_Connectivity.Complete (m_LinkGeneration, v4, previous == 5);
 		return true;
 	}
 
