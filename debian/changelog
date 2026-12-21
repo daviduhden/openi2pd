@@ -1,4 +1,4 @@
-i2pd (4.0.0-1) UNRELEASED; urgency=medium
+i2pd (4.0.0-1) unstable; urgency=medium
 
   * Prepare the first stable openi2pd release on main.
   * Keep existing package names, service identity, data directories and

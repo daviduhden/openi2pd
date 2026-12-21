@@ -16,13 +16,21 @@ permissions:
 
 jobs:
   source:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
+      - name: Require main branch
+        shell: bash
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate release metadata
+        run: |
+          set -euo pipefail
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-packaging.cmake
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-security-integration.cmake
+          cmake -DPROJECT_ROOT="$PWD" -P tests/check-legal-metadata.cmake
       - name: Check release metadata and reproduce source archive
         id: source
         run: |
@@ -43,9 +51,13 @@ jobs:
             tar -xOf source.tar "$prefix/$file" | cmp - "$file"
           done
           mv 1.tar.gz "candidate/$name.tar.gz"
+          cp LICENSE NOTICE candidate/
+          cp tools/LICENSE candidate/LICENSE.i2pd-tools
+          epoch=$(git show -s --format=%ct HEAD)
           cd candidate
-          printf 'version=%s\ncommit=%s\n' "$version" "$GITHUB_SHA" > BUILDINFO
-          sha256sum BUILDINFO "$name.tar.gz" > SHA256SUMS
+          printf 'version=%s\ncommit=%s\nplatform=source\nsource_date_epoch=%s\nrun=%s\nattempt=%s\n' \
+            "$version" "$GITHUB_SHA" "$epoch" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" > BUILDINFO
+          sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$name.tar.gz" > SHA256SUMS
           sha256sum -c SHA256SUMS
           echo "name=$name" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
@@ -56,10 +68,12 @@ jobs:
           retention-days: 14
 
   recovery:
-    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-24.04
     timeout-minutes: 90
     steps:
+      - name: Require main branch
+        shell: bash
+        run: test "$GITHUB_REF" = refs/heads/main
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false

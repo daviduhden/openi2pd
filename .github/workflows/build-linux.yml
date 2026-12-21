@@ -226,7 +226,6 @@ jobs:
           test -s install-output/share/doc/i2pd/NOTICE
           find install-output -maxdepth 3 -type f | sort | sed -n '1,120p'
       - name: Record linux-x86-64-components candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: install-output

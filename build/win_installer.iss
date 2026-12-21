@@ -12,6 +12,12 @@
 #ifndef I2Pd_Manual
   #error Pass the generated openi2pd.chm path as I2Pd_Manual
 #endif
+#ifndef I2Pd_TextVer
+  #error Pass the product version as I2Pd_TextVer
+#endif
+#ifndef I2Pd_Ver
+  #error Pass the four-part Windows version as I2Pd_Ver
+#endif
 
 [Setup]
 AppName={#I2Pd_AppName}
@@ -38,7 +44,7 @@ ExtraDiskSpaceRequired=15
 
 AppID={{09F80FCB-ED87-4A5E-8539-16C38DFEC7F8}
 AppVerName={#I2Pd_AppName}
-AppCopyright=Copyright (c) 2026, David Uhden Collado
+AppCopyright=Copyright (C) 2013-2026, The PurpleI2P Project; Copyright (C) 2026, David Uhden Collado
 AppPublisherURL=https://github.com/daviduhden/openi2pd
 AppSupportURL=https://github.com/daviduhden/openi2pd/issues
 AppUpdatesURL=https://github.com/daviduhden/openi2pd/releases

@@ -341,7 +341,6 @@ jobs:
           name: windows-manual
           path: windows-stage/share/doc/i2pd
       - name: Record windows-x86-64-clang-install candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: windows-stage

@@ -633,6 +633,10 @@ foreach(offset IN ITEMS 3 4)
   math(EXPR split_code "${android_base} + ${offset}")
   assert_contains("${android_workflow}" "versionCode='${split_code}' versionName='${_version}'" "APK product and ABI check")
 endforeach()
+math(EXPR arm64_signer_code "${android_base} + 3")
+assert_contains("${android_workflow}"
+  "versionCode='${arm64_signer_code}' versionName='${major}[.]${minor}[.]${micro}'"
+  "Signed APK exact version assertion")
 assert_contains("${rpm}" "Version:       ${_version}"
   "RPM spec version must match libi2pd/version.h")
 assert_contains("${rpm_git}" "Version:       ${_version}"
@@ -645,6 +649,11 @@ string(FIND "${debian_changelog}" "i2pd (${_version}-" _first_release)
 if(NOT _first_release EQUAL 0)
   message(FATAL_ERROR "The first Debian changelog entry must match the product")
 endif()
+assert_absent("${debian_changelog}" "UNRELEASED"
+  "Release Debian changelog must not remain UNRELEASED")
+foreach(spec IN ITEMS "${rpm}" "${rpm_git}")
+  assert_contains("${spec}" "- ${_version}-1" "RPM changelog must record the product release")
+endforeach()
 assert_contains("${rpm_git}" "archive/%{git_hash}/openi2pd-%{git_hash}.tar.gz"
   "Snapshot source and package revision must agree")
 foreach(page IN ITEMS i2pd i2pd-tui i2pdctl openi2pd-tools)
@@ -653,6 +662,11 @@ foreach(page IN ITEMS i2pd i2pd-tui i2pdctl openi2pd-tools)
 endforeach()
 read_file("${PROJECT_ROOT}/tools/scripts/i2pdctl" ctl)
 assert_contains("${ctl}" "my $VERSION = '${_version}'" "CLI user agent")
+read_file("${PROJECT_ROOT}/libi2pd_client/TorrentsRPC.cpp" torrent_rpc_version)
+assert_contains("${torrent_rpc_version}" "response[\"version\"] = I2PD_VERSION;"
+  "Torrent RPC must derive the product version from version.h")
+assert_absent("${torrent_rpc_version}" "280ace12f8"
+  "Torrent RPC must not embed a stale commit literal")
 read_file("${PROJECT_ROOT}/Win32/Resource.rc2" resource)
 assert_contains("${resource}" "PRODUCTVERSION I2PD_VERSION_MAJOR,I2PD_VERSION_MINOR,I2PD_VERSION_MICRO,I2PD_VERSION_PATCH"
   "Windows product version must be independent of the wire version")

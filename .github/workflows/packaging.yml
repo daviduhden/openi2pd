@@ -230,7 +230,6 @@ jobs:
             cat ../static-build-image.txt ../static-package-image.txt >> build-provenance.txt
           )
       - name: Record linux-amd64-musl-deb candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: static-out
@@ -464,7 +463,6 @@ jobs:
           mkdir debian-stage
           cp package-output/*.deb debian-stage/
       - name: Record linux-amd64-deb candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: debian-stage

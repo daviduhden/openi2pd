@@ -100,6 +100,13 @@ share                                  | Max % of bandwidth limit for transit. 0
 transport.inboundkib                   | Received NTCP2 frames and SSU2 datagrams admitted per second in KiB. Zero disables pacing (default), capped at 1048576.
 transport.outboundkib                  | Outgoing transport budget in KiB/s. Same range and default as inbound.
 transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
+privsep.enabled                        | Enable optional isolated worker processes for logging and delegated roles (default: false). See [process capabilities](../security/process-capabilities.md).
+privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path.
+privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). An enabled but unavailable writer fails closed; require a reader for delegated private inputs and preprovision control TLS files.
+privsep.routerstorage                  | Delegate the four fixed RouterInfo/profile files to the router-storage worker (default: false); requires the configured worker identity and storage policy.
+privsep.torrentroots                   | OpenBSD pre-provisioned worker reservations relative to the data directory's `torrents` folder; missing or foreign roots are refused.
+privsep.user                           | Unprivileged worker account; root cores with worker isolation require a non-root identity. The core itself is not dropped or chrooted by this option.
+privsep.group                          | Worker group; requires `privsep.user` and defaults to that account's primary group.
 privsep.reseedverifier                 | Require the [signed reseed verifier](../security/ipc-protocol.md#signed-reseed-verifier) on Linux, OpenBSD, Windows or Android. A worker rechecks SU3 and extracts records. Windows requires LPAC. Android binds a dedicated isolated service per exchange and discards incomplete batches. Unsigned ZIP import and local fallback are disabled. Off by default.
 privsep.logrotate                      | Optional isolated POSIX file logging with a second 64 MiB file named by appending `.next`. Requires privsep.enabled, privsep.log and file mode. Existing secondary content selects the secondary on restart. Both files are append-only. Archive both while stopped before reuse. No automatic deletion.
 privsep.routersigner                   | Linux only. Enable the [RouterInfo signer](../security/ipc-protocol.md#routerinfo-signer) for pre-provisioned Ed25519/X25519 routers on the default network without a family. Enabled SSU2 requires a separately authorized control signer. No local signing fallback. Disabled by default.
@@ -357,7 +364,7 @@ i2cp.auth                              | Require application tokens from `i2cp.a
 i2cp.tls                               | Require [listener TLS](#listener-tls). Defaults to false.
 i2cp.authstrict                        | Authenticate with GetDate before CREATE. Defaults to true.
 i2cp.address                           | The address to listen on or an abstract address for Android LocalSocket
-i2cp.port                              | Port of I2CP server. Usually 7654. Ignored for Andorid
+i2cp.port                              | Port of I2CP server. Usually 7654. Ignored for Android
 i2cp.singlethread                      | If false every I2CP session runs in own thread. (default: true)
 i2cp.inboundlimit                      | Client inbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
 i2cp.outboundlimit                     | Client outbound limit in KBps to return in BandwidthLimitsMessage. Router's bandwidth if 0. (default:0)
@@ -463,6 +470,12 @@ Option                                 | Description
 blocklist.enable                       | Read the operator blocklist at startup and allow explicit reload. (default: true)
 blocklist.file                         | Blocklist path, relative to the data directory unless absolute. (default: blocklist.txt)
 blocklist.detail                       | Sample rejected lines in memory during parsing. Log only aggregate counts. (default: false)
+blocklist.regions                      | Comma-separated uppercase region codes from the local licensed `regions.txt` table; no network lookup is performed (default: empty/disabled).
+blocklist.regionsha256                 | Lowercase SHA-256 of the entire `regions.txt` table; mismatch, malformed rows or a missing selected code fail closed at startup.
+openbsd.pledge_enabled                 | Apply the OpenBSD pledge policy to the daemon/workers (default: true on OpenBSD).
+openbsd.unveil_enabled                 | Apply the OpenBSD unveil policy (default: true on OpenBSD).
+openbsd.pledge_file                    | Optional bounded subset token file; unknown, forbidden (`exec`, `error`, etc.) or malformed tokens fail closed.
+openbsd.unveil_file                    | Optional unveil path list; the applied paths must be absolute, NUL-free and not `/` or an alias.
 
 Runtime router bans added from the TUI (`ADMIN NETDB-BAN`) are held in memory
 only and are cleared when the daemon restarts.
@@ -553,9 +566,9 @@ unix.handle_sigtstp                    | Handle SIGTSTP and SIGCONT signals. (de
 
 `handle_sigtstp` enables handling of SIGTSTP and SIGCONT signals (*since 2.43.0*).
 
-SIGTSTP can be called using Ctrl+Z in terminal with running i2pd in it or by `kill` command. When signal recveived, i2pd will switch to offline mode and stop sending traffic and cleaning of netDb. All active tunnels will be frozen.
+SIGTSTP can be called using Ctrl+Z in terminal with running i2pd in it or by `kill` command. When signal received, i2pd will switch to offline mode and stop sending traffic and cleaning of netDb. All active tunnels will be frozen.
 
-To restore network connectivity you need to send SIGCONT signal to the proccess. Tunnels will be cleared if they should expire during the frozen state and new ones will be built.
+To restore network connectivity you need to send SIGCONT signal to the process. Tunnels will be cleared if they should expire during the frozen state and new ones will be built.
 
 Local addressbook
 -----------------

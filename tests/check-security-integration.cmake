@@ -37,6 +37,9 @@ function(assert_absent text needle description)
   endif()
 endfunction()
 
+include("${PROJECT_ROOT}/build/cmake_modules/Version.cmake")
+set_version("${PROJECT_ROOT}/libi2pd/version.h" _product_version)
+
 read_required("${PROJECT_ROOT}/.github/SECURITY.md" security_policy)
 foreach(needle IN ITEMS
     "## Supported versions"
@@ -45,10 +48,12 @@ foreach(needle IN ITEMS
     "https://github.com/daviduhden/openi2pd/security/advisories/new"
     "https://github.com/daviduhden/openi2pd/security/advisories"
     "docs/security/vulnerability-management.md"
-    "docs/security/github-security.md"
-    "4.0.0")
+    "docs/security/github-security.md")
   assert_present("${security_policy}" "${needle}" "security policy")
 endforeach()
+assert_present("${security_policy}" "${_product_version}" "security policy version")
+read_required("${PROJECT_ROOT}/SECURITY.md" root_security_policy)
+assert_present("${root_security_policy}" "${_product_version}" "root security policy version")
 
 read_required("${PROJECT_ROOT}/.github/ISSUE_TEMPLATE/config.yml" issue_config)
 assert_present("${issue_config}" "blank_issues_enabled: true"

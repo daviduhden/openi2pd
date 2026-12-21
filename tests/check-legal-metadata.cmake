@@ -54,6 +54,7 @@ read_required("${PROJECT_ROOT}/contrib/static/debian/i2pd.docs" static_docs)
 read_required("${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec" rpm_git_spec_license)
 read_required("${PROJECT_ROOT}/contrib/static/i2pd.spec" static_spec)
 read_required("${PROJECT_ROOT}/contrib/docker/Dockerfile" dockerfile)
+read_required("${PROJECT_ROOT}/build/win_installer.iss" win_installer)
 
 file(GLOB_RECURSE repository_files LIST_DIRECTORIES FALSE "${PROJECT_ROOT}/*")
 foreach(repository_file IN LISTS repository_files)
@@ -86,6 +87,8 @@ if(NOT root_spdx_position EQUAL -1)
 endif()
 assert_present("${android_license}" "SPDX-License-Identifier: BSD-3-Clause" "Android SPDX")
 assert_present("${tools_license}" "SPDX-License-Identifier: BSD-3-Clause" "tools SPDX")
+assert_present("${tools_license}" "Neither the name of i2pd-reseed" "upstream tools licence holder text")
+assert_absent("${tools_license}" "David Uhden Collado" "tools/LICENSE must stay the upstream notice")
 assert_present("${build_cmake}" "RENAME LICENSE.i2pd-tools" "CMake tools licence rename")
 assert_present("${docs_license}" "2013-2026, The PurpleI2P Project" "documentation upstream holder")
 assert_present("${debian_copyright}" "The PurpleI2P Project" "Debian upstream holder")
@@ -99,6 +102,8 @@ endforeach()
 # The Windows resource is a legal notice, not a build detail.
 assert_present("${win_resource}" "The PurpleI2P Project" "Windows LegalCopyright upstream holder")
 assert_present("${win_resource}" "David Uhden Collado" "Windows LegalCopyright fork holder")
+assert_present("${win_installer}" "The PurpleI2P Project" "Windows installer copyright upstream holder")
+assert_present("${win_installer}" "David Uhden Collado" "Windows installer copyright fork holder")
 
 # The notice inventory and project license scope must stay explicit.
 foreach(needle IN ITEMS "BSD-3-Clause" "tools/LICENSE" "android/LICENSE"

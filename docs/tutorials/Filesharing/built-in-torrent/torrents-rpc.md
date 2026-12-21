@@ -254,7 +254,7 @@ where noted):
 | `trash-original-torrent-files` | bool | false |
 | `units` | object | see [Units](#units) |
 | `utp-enabled` | bool | true |
-| `version` | string | `"4.0.0 (280ace12f8)"` |
+| `version` | string | `"4.0.0"` |
 
 ### 5.9 `session-stats`
 

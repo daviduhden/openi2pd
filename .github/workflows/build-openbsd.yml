@@ -183,7 +183,6 @@ jobs:
           test -x openbsd-stage/bin/i2pd-tui
           cp -R contrib/openbsd/port openbsd-stage/
       - name: Record openbsd-amd64 candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: openbsd-stage

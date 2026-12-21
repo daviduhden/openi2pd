@@ -116,12 +116,14 @@ with build/windows-runtime.sh. Copy notices with the binaries and repeat
 the loader check outside the checkout with only Windows on PATH. Inspect
 both MinGW architectures and the merged Inno Setup destination.
 
-Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
+Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main)
+and the [release procedure](../openi2pd-release/SKILL.md).
 Compare the header triple with the leading Debian entry, RPM sources,
-OpenBSD GH_TAGNAME and Windows product resources. Exercise an upgrade
-across the original Tui package split without changing its historical
-threshold. Verify each candidate archive against SHA256SUMS after
-downloading it.
+OpenBSD GH_TAGNAME and Windows product resources. Keep versions on
+`main` with `vX.Y.Z` tags only; never create package or version branches.
+Exercise an upgrade across the original Tui package split without changing
+its historical threshold. Verify each candidate archive against SHA256SUMS
+after downloading it.
 
 For Android QR library upgrades, match the ZXing Core Gradle version
 to both NOTICE entries and compare the tagged upstream LICENSE with

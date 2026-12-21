@@ -454,13 +454,11 @@ jobs:
           mkdir android-x64
           cp "${files[0]}" android-x64/
       - name: Record android-arm64-unsigned candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: android-stage
           platform: android-arm64-unsigned
       - name: Record android-x86-64-unsigned candidate provenance
-        if: github.ref == 'refs/heads/main'
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
           tree: android-x64
@@ -469,10 +467,22 @@ jobs:
         if: ${{ inputs.sign_release && github.ref == 'refs/heads/main' }}
         shell: bash
         run: |
+          set -euo pipefail
           mapfile -d '' -t apks < <(find android/app/build -type f -name 'i2pd-arm64-v8a-release-unsigned.apk' -print0)
           test "${#apks[@]}" -eq 1
           mkdir -p android-signing-input
           cp "${apks[0]}" android-signing-input/openi2pd-release-unsigned.apk
+          cp LICENSE NOTICE android-signing-input/
+          cp tools/LICENSE android-signing-input/LICENSE.i2pd-tools
+          version=$(sed -n 's/^#define I2PD_VERSION_MAJOR \([0-9][0-9]*\)$/\1/p' libi2pd/version.h)
+          minor=$(sed -n 's/^#define I2PD_VERSION_MINOR \([0-9][0-9]*\)$/\1/p' libi2pd/version.h)
+          micro=$(sed -n 's/^#define I2PD_VERSION_MICRO \([0-9][0-9]*\)$/\1/p' libi2pd/version.h)
+          test -n "$version" && test -n "$minor" && test -n "$micro"
+          product_version="$version.$minor.$micro"
+          epoch=$(git show -s --format=%ct HEAD)
+          printf 'version=%s\ncommit=%s\nplatform=android-arm64-unsigned\nsource_date_epoch=%s\nrun=%s\nattempt=%s\n' \
+            "$product_version" "$GITHUB_SHA" "$epoch" "$GITHUB_RUN_ID" "$GITHUB_RUN_ATTEMPT" \
+            > android-signing-input/BUILDINFO
           listing=$(unzip -Z1 "${apks[0]}")
           for library in libi2pd.so libc++_shared.so; do
             entry="lib/arm64-v8a/$library"
@@ -482,7 +492,7 @@ jobs:
               $1 == "LOAD" { count++; if (strtonum($NF) < 16384) bad = 1 }
               END { exit (!count || bad) }'
           done
-          (cd android-signing-input && sha256sum openi2pd-release-unsigned.apk > SHA256SUMS)
+          (cd android-signing-input && sha256sum openi2pd-release-unsigned.apk BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE > SHA256SUMS)
       - name: Upload unsigned production APK
         id: unsigned-apk
         if: ${{ inputs.sign_release && github.ref == 'refs/heads/main' }}
@@ -491,9 +501,13 @@ jobs:
           name: android-production-unsigned
           path: |
             android-signing-input/openi2pd-release-unsigned.apk
+            android-signing-input/BUILDINFO
+            android-signing-input/LICENSE
+            android-signing-input/LICENSE.i2pd-tools
+            android-signing-input/NOTICE
             android-signing-input/SHA256SUMS
           if-no-files-found: error
-          retention-days: 1
+          retention-days: 7
 
   android-sign:
     name: Sign Android production APK
@@ -518,6 +532,7 @@ jobs:
       - name: Inspect and align production APK
         shell: bash
         run: |
+          command -v java keytool
           tools="$ANDROID_HOME/build-tools/37.0.0"
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
           (cd signing-input && sha256sum -c SHA256SUMS)
@@ -525,6 +540,7 @@ jobs:
           unzip -tq "$apk"
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"
+          grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"
           grep -Fxq "sdkVersion:'29'" <<<"$badging"
           if grep -q '^application-debuggable' <<<"$badging"; then
             echo "Production APK is debuggable" >&2
@@ -592,6 +608,7 @@ jobs:
           fi
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"
+          grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"
           grep -Fxq "sdkVersion:'29'" <<<"$badging"
           if grep -q '^application-debuggable' <<<"$badging"; then
             echo "Production APK is debuggable" >&2
@@ -610,17 +627,25 @@ jobs:
             signed_digest=$(unzip -p "$apk" "$entry" | sha256sum)
             test "$original_digest" = "$signed_digest"
           done
+          cp signing-input/LICENSE signing-input/LICENSE.i2pd-tools signing-input/NOTICE signed-android/
+          sed 's/^platform=.*/platform=android-arm64-signed/' signing-input/BUILDINFO > signed-android/BUILDINFO
           cd signed-android
-          sha256sum openi2pd-release.apk > SHA256SUMS
-          read -r apk_digest _ < SHA256SUMS
+          read -r apk_digest _ < <(sha256sum openi2pd-release.apk)
+          sha256sum openi2pd-release.apk BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE > SHA256SUMS
+          sha256sum -c SHA256SUMS
+          version_name=$(sed -n "s/.*versionName='\\([^']*\\)'.*/\\1/p" <<<"$badging")
+          version_code=$(sed -n "s/.*versionCode='\\([^']*\\)'.*/\\1/p" <<<"$badging")
           jq -n --arg revision "$GITHUB_SHA" --arg repository "$GITHUB_REPOSITORY" \
             --arg run_id "$GITHUB_RUN_ID" --arg run_attempt "$GITHUB_RUN_ATTEMPT" \
             --arg unsigned_artifact_id "$UNSIGNED_ARTIFACT_ID" \
             --arg sha256 "$apk_digest" --arg certificate_sha256 "$EXPECTED_CERT" \
+            --arg package_id "dev.uhden.i2pd" --arg version_name "$version_name" \
+            --arg version_code "$version_code" --arg abi "arm64-v8a" \
             '{schema: 1, revision: $revision, repository: $repository,
               run_id: $run_id, run_attempt: $run_attempt,
               unsigned_artifact_id: $unsigned_artifact_id, sha256: $sha256,
-              certificate_sha256: $certificate_sha256}' > build-provenance.json
+              certificate_sha256: $certificate_sha256, package_id: $package_id,
+              version_name: $version_name, version_code: $version_code, abi: $abi}' > build-provenance.json
       - name: Publish verified signed APK artifact
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
         with:

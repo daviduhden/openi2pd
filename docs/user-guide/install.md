@@ -16,13 +16,17 @@ configuration file and data paths retain the `i2pd` name for compatibility;
 distribution packages named `i2pd` may still point at the upstream PurpleI2P
 project and are not automatically an update path for this fork.
 
-## Preparing for 4.0.0
+## Installing 4.0.0
 
-Check the [release status](../release/4.0.0-readiness.md) first.
-Select the correct platform and architecture, verify the published
-signature against the expected identity and run `sha256sum -c SHA256SUMS`
-in the extracted bundle directory. Compare BUILDINFO with the validated
-main commit. Never install an unsigned Android candidate over an existing app.
+Read the [4.0.0 release notes](../../RELEASE.md) and
+[release readiness register](../release/4.0.0-readiness.md) first.
+Select the correct platform and architecture from the
+[release assets](https://github.com/daviduhden/openi2pd/releases/tag/v4.0.0),
+verify the published signature against the expected identity when a signature
+is provided and run `sha256sum -c SHA256SUMS` in the extracted bundle directory.
+Compare each bundle's BUILDINFO with the validated main commit. Never install
+an unsigned Android build over an existing app or replace the production
+signing certificate.
 
 ### Upgrade and recovery
 
@@ -93,25 +97,30 @@ cmake --build build-output --parallel
 sudo cmake --install build-output --prefix /usr
 ```
 
-Release artifacts, when published, are on the
+Release artifacts are published on the
 [openi2pd releases page](https://github.com/daviduhden/openi2pd/releases).
+Linux and OpenBSD archives require their documented system libraries unless
+using the static Linux build; verify checksums and BUILDINFO before upgrading.
 
 ## Windows
 
-Build with the [Windows guide](../devs/building/windows.md), or use a fork
-release artifact. Two architectures are supported: x86 (32-bit) and x86_64.
-The Windows XP build path was removed because the C++23 toolchain and current
+Build with the [Windows guide](../devs/building/windows.md), or use the
+Windows x86_64 release archive (which includes runtime DLLs and
+`openi2pd.chm`). The x86 source-build path remains documented, but x86 is not a
+maintained release artifact unless a CI lane builds and verifies it. The
+Windows XP build path was removed because the C++23 toolchain and current
 dependencies do not support it.
 
 The optional TUI is built as `i2pd-tui.exe` next to `i2pd.exe` and uses a local
 named pipe; it does not need ncurses or a network port. See
 [TUI on Windows](../TUI-WINDOWS.md) for terminal, service-account and DACL
-requirements. Runtime validation on Windows is pending.
+requirements. The manual Windows CI lane exercises the build and tests; full
+offline installer/upgrade validation remains a release-readiness item.
 
 ## Android
 
 Build the integrated Android app from `android/` with OpenJDK 25, Android SDK
-platform 37, Build Tools 36.0.0 and NDK r30 LTS+. See
+platform 37, Build Tools 37.0.0 and NDK r30 LTS+. See
 [Android app](../devs/building/android.md) and
 [Android modernization](../android-modernization.md). The upstream F-Droid
 package has a different application ID and is not an update path for this fork.

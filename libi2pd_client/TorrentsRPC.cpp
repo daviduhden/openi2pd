@@ -39,6 +39,7 @@
 #include "TorrentsControl.h"
 #include "TorrentsTunnel.h"
 #include "TorrentsRPC.h"
+#include "version.h"
 
 namespace i2p
 {
@@ -414,7 +415,7 @@ namespace torrents
 		response["trash-original-torrent-files"] = false;
 		response["units"] = units;
 		response["utp-enabled"] = true;
-		response["version"] = "4.0.0 (280ace12f8)";
+		response["version"] = I2PD_VERSION;
 		return SuccessResponse (GetTag (jsonRequest), std::move (response));
 	}
 

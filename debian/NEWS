@@ -1,3 +1,19 @@
+i2pd (4.0.0-1) unstable; urgency=medium
+
+  * First stable openi2pd release. The daemon now reserves the data
+    directory with the zero-length i2pd.lock file before key creation and
+    drains pending RouterInfo persistence during shutdown. Stop older
+    daemons before upgrading because pre-4.0.0 binaries do not honor this
+    lock; coordinate the upgrade offline and keep only one writer for each
+    data directory.
+  * Native C++23 router, ncurses TUI, I2PSnark client and tools are built
+    with CMake/Ninja; C++23 and OpenSSL/LibreSSL requirements are unchanged.
+  * The i2pd and i2pd-tui packages retain their existing names, service
+    identity, configuration and data paths. Review the release notes and
+    make a private backup before upgrading.
+
+ -- openi2pd maintainers <daviduhden@users.noreply.github.com>  Mon, 21 Dec 2026 15:00:00 +0000
+
 i2pd (2.61.0-5) unstable; urgency=medium
 
   * The Debian package now ships the complete documentation tree, branding,

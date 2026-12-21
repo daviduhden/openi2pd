@@ -147,11 +147,10 @@ if defined xSIGNOPTS (
 if errorlevel 1 exit /b 1
 popd
 echo Build complete...
-pause
 exit /b 0
 
 :BUILDING
-%xSH% "cmake -S build -B build-output/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_UPNP=ON" > build\build_win%bitness%_%tag%.log 2>&1
+%xSH% "cmake -S build -B build-output/native -G Ninja -DCMAKE_BUILD_TYPE=Release -DWITH_UPNP=ON -DWITH_HARDENING=ON -DI2PD_OPENSSL_EXPECT=OpenSSL" > build\build_win%bitness%_%tag%.log 2>&1
 if errorlevel 1 exit /b 1
 echo Building i2pd %tag% for win%bitness%...
 %xSH% "cmake --build build-output/native --parallel %threads% --target all" >> build\build_win%bitness%_%tag%.log 2>&1

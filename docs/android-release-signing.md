@@ -28,20 +28,30 @@ The separate signer waits for approval in `android-openi2pd-release`.
 Review the exact commit and artifact source before approving. The
 environment permits the `main` branch and requires approval by the
 repository owner, who can approve their own dispatch. The signer
-downloads by artifact ID, verifies its SHA256SUMS, checks API 29 and
-package identity, aligns
-uncompressed native entries to 16 KiB and signs with APK schemes v2
-and v3 after checking the keystore certificate. The build separately checks ELF LOAD alignment for the two
-JNI libraries. The signer verifies the expected certificate, rejects
-debuggable APKs or a debug signer, and checks that signature processing
-preserved package metadata and native library bytes.
+downloads by artifact ID, verifies its SHA256SUMS, checks API 29,
+package identity, exact `versionCode` `4000003` and `versionName`
+`4.0.0`, aligns uncompressed native entries to 16 KiB and signs with APK
+schemes v2 and v3 after checking the keystore certificate. The build
+separately checks ELF LOAD alignment for the two JNI libraries. The
+signer verifies the expected certificate, rejects debuggable APKs or a
+debug signer, and checks that signature processing preserved package
+metadata and native library bytes.
+
+The unsigned production artifact is retained for seven days and carries
+`BUILDINFO`, `LICENSE`, `LICENSE.i2pd-tools`, `NOTICE` and `SHA256SUMS`.
+The signed artifact copies those legal files, rewrites BUILDINFO to
+`platform=android-arm64-signed`, and publishes a five-file
+`SHA256SUMS`. `build-provenance.json` records revision, repository, run
+and attempt identifiers, the unsigned artifact ID, APK and certificate
+SHA-256 digests, `package_id`, `version_name`, `version_code` and `abi`.
 
 Download `openi2pd-android-release` from the successful run and verify
 `SHA256SUMS` with `sha256sum -c SHA256SUMS`. Attach
-`openi2pd-release.apk`, `SHA256SUMS` and `build-provenance.json` to the intended GitHub Release
-manually. Confirm the release points to the build commit and that its
-version code increases relative to the last published version of this
-package. Retain the same signing certificate for updates. Run
+`openi2pd-release.apk`, `SHA256SUMS`, `build-provenance.json`, `BUILDINFO`
+and the three legal files to the intended GitHub Release manually.
+Confirm the release points to the build commit and that its version code
+increases relative to the last published version of this package. Retain
+the same signing certificate for updates. Run
 `apksigner verify --verbose --print-certs openi2pd-release.apk` and compare
 the SHA-256 digest before distribution.
 
