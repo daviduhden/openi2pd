@@ -122,6 +122,12 @@ a TUI client.
 
 ## Known issues and decisions
 
+For tests/daemon-recovery.pl keep startup, crash recovery and fixture
+mutation in separate phases. In END, localize the incoming child status
+before reaping so waitpid cannot replace the driver's failure. A failed
+exec in a forked child must use POSIX::_exit to avoid parent cleanup.
+Review Perl::Critic after Test::More and retain the separate live soak.
+
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 Review the i2pdctl user agent against libi2pd/version.h and check all
 packaged roff .Os fields. Keep protocol banners and persisted formats

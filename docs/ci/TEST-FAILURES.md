@@ -5,6 +5,16 @@ and license details.
 
 # Test failure inventory
 
+## REL-400 recovery driver quality gate
+
+[Validation 50772232552](https://github.com/daviduhden/openi2pd/actions/runs/50772232552/job/156677521150)
+on `25b1d680904fbfc748fdf7ee211b19332d13f6f9` passed 1,790 Perl
+assertions across nine files. Perl::Critic then exited 2 with 16 findings
+in tests/daemon-recovery.pl. The first was excess main complexity (48).
+Separate the launch, damaged key and restart phases, preserve child
+status during cleanup and use positive predicates. Revalidate both
+the quality step and the Linux namespace run. No profile exclusions.
+
 ## 4e6aed8d: nine workflows pass; RT-087 remains
 
 Exact SHA `4e6aed8d01d5a7a442fd9cceb7a04bbc6f4440e0`. Runs:
