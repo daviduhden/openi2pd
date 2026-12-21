@@ -236,3 +236,6 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 - [OpenBSD validation checklist](../../../docs/security/openbsd-validation.md)
 - [Privilege-separation architecture](../../../docs/security/privilege-separation.md)
 - [Global policy](../../../AGENTS.md)
+
+Require the relative field of ConfigureTorrentStorageSupervised to equal
+a single dot. Any other path would change the delegated root.

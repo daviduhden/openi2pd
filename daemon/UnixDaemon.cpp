@@ -36,6 +36,7 @@
 #ifdef __OpenBSD__
 #include <algorithm>
 #include <filesystem>
+#include <string_view>
 #include <fstream>
 #include <vector>
 #include <cerrno>

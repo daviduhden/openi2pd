@@ -356,9 +356,8 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 	auto & config = **first;
 	const bool supervised = config.message.type == MessageType::ConfigureTorrentStorageSupervised;
 #if defined(__OpenBSD__)
-	// The supervisor inherited the broker data root through exec, not
-	// sendfd (which permits only sockets, pipes and regular files under
-	// pledge).
+	// The preconfigured worker inherits its exact root at fd4.
+	// Pledge forbids passing a directory through SCM_RIGHTS.
 	if (!supervised || inheritedRoot != 4 || config.fd >= 0)
 	{
 		if (config.fd >= 0) ::close (config.fd);
@@ -366,7 +365,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 	}
 #elif defined(__linux__) && !defined(__ANDROID__)
 	// Linux delivers the already-opened delegated directory as one
-	// SCM_RIGHTS descriptor and must not use the OpenBSD broker
+	// SCM_RIGHTS descriptor and must not use the OpenBSD startup
 	// configuration.
 	if (supervised || inheritedRoot >= 0 || config.fd < 0) return 1;
 #endif
@@ -399,34 +398,22 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		return 1;
 	if (supervised)
 	{
-		// The broker passed its immutable data root at fd4. Walk the
-		// delegated relative path here, before applying the policy, and
-		// replace fd4 with the validated subdirectory. The broker itself must
-		// not openat() after pledge.
+		// The retained relative field must denote the inherited root.
+		// A configuration frame cannot select another subtree.
 		auto relative = setup.ReadString ();
 		auto expectedDevice = setup.ReadU64BE ();
 		auto expectedInode = setup.ReadU64BE ();
 		if (!relative || !expectedDevice || !expectedInode || !setup.Done ()) return 1;
-		if (*relative != "." && !SafeStoragePath (*relative)) return 1;
+		if (*relative != ".") return 1;
 		Fd checked { ::dup (root.fd) };
 		if (checked.fd < 0) return 1;
-		if (*relative != ".")
-		{
-			std::string leaf;
-			Fd parent { OpenParent (checked.fd, *relative, leaf) };
-			if (parent.fd < 0) return 1;
-			int child = ::openat (parent.fd, leaf.c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC);
-			if (child < 0) return 1;
-			::close (checked.fd);
-			checked.fd = child;
-		}
 		struct stat delegated { };
 		if (::fstat (checked.fd, &delegated) || !S_ISDIR (delegated.st_mode) || delegated.st_uid != ::geteuid ()
 			|| (delegated.st_mode & 0022) || static_cast<uint64_t> (delegated.st_dev) != *expectedDevice
 			|| static_cast<uint64_t> (delegated.st_ino) != *expectedInode)
 			return 1;
 		// The pathname passed to unveil must still resolve to the capability
-		// we just walked. Any replacement between the broker and this check
+		// we inherited. Any replacement before this identity check
 		// fails closed before the worker exposes a path-based policy.
 		Fd named { ::open (std::string (*rootPath).c_str (), O_RDONLY | O_DIRECTORY | O_NOFOLLOW | O_CLOEXEC) };
 		struct stat namedStatus { };

@@ -96,9 +96,9 @@ enum class MessageType : uint16_t
 	Error = 15,
 	/*
 	 * OpenBSD broker configuration for a delegated storage subdirectory.
-	 * The worker inherits the broker data root at fd 4 and walks the
-	 * relative path itself before applying its policy. Payload: absolute
-	 * delegated root path, relative path, expected dev, expected ino.
+	 * The pre-pledge worker inherits its exact root at fd 4.
+	 * Payload: absolute delegated path, "." for that root,
+	 * expected dev, expected ino.
 	 */
 	ConfigureTorrentStorageSupervised = 16,
 	/*
