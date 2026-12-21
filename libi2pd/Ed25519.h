@@ -137,7 +137,8 @@ namespace crypto
 		/// whole signature instead of returning a partial one;
 		/// only a null @a signature is left untouched because
 		/// there is no output to clear.
-		void Sign (const uint8_t * expandedPrivateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf,
+		/// Return true only after both encodings succeed.
+		bool Sign (const uint8_t * expandedPrivateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf,
 			size_t len, uint8_t * signature) const;
 		/// RedDSA variant (Proposal 123) used by LeaseSet2: the nonce is
 		/// randomized (80 CSPRNG bytes per RFC-style construction) because a
@@ -145,7 +146,8 @@ namespace crypto
 		/// nonce, digest or scalar-operation failure zeroes the non-null
 		/// signature output. Temporary nonce and scalar storage is cleansed.
 		/// The output may overlap the message; a null message requires len 0.
-		void SignRedDSA (const uint8_t * privateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf, size_t len,
+		/// Return true only after both encodings succeed.
+		bool SignRedDSA (const uint8_t * privateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf, size_t len,
 			uint8_t * signature) const;
 
 		/// Expand a 32-byte seed into the 64-byte secret scalar and prefix:

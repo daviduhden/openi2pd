@@ -1773,7 +1773,7 @@ endforeach()
 
 # Provider/scalar failures must not publish a partial randomized signature.
 file(READ "${PROJECT_ROOT}/libi2pd/Ed25519.cpp" red_dsa_source)
-string(FIND "${red_dsa_source}" "void Ed25519::SignRedDSA" red_dsa_begin)
+string(FIND "${red_dsa_source}" "bool Ed25519::SignRedDSA" red_dsa_begin)
 string(FIND "${red_dsa_source}" "EDDSAPoint Ed25519::Sum" red_dsa_end)
 if(red_dsa_begin EQUAL -1 OR red_dsa_end LESS red_dsa_begin)
   message(FATAL_ERROR "Missing RedDSA signing boundary")

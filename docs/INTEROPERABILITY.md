@@ -1318,3 +1318,11 @@ The log contains 22 successful bidirectional split authentications
 using the pinned Java 2.14.1 source. This covers the Noise adapter,
 including both initiator choices. Socket framing, retransmission,
 migration and end-to-end ratchet replies require separate evidence.
+
+### Signing outcomes (PROP-301)
+
+The raw Signer interface now returns a boolean. Rebuild consumers and
+update derived signers. SignVerified reports ProviderFailed separately
+from VerificationFailed. A successful provider call still requires
+verification with the authorized key before publication. Output length,
+key types and signature encoding on the wire remain unchanged.

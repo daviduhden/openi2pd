@@ -83,7 +83,8 @@ namespace crypto
 			return i2p::unexpected (SigningError::InvalidSize);
 		const uint8_t empty = 0;
 		const auto * data = message.empty () ? &empty : message.data ();
-		Sign (data, static_cast<int> (message.size ()), scratch.bytes.data ());
+		if (!Sign (data, static_cast<int> (message.size ()), scratch.bytes.data ()))
+			return i2p::unexpected (SigningError::ProviderFailed);
 		if (!verifier.Verify (data, message.size (), scratch.bytes.data ()))
 			return i2p::unexpected (SigningError::VerificationFailed);
 		memcpy (signature.data (), scratch.bytes.data (), signature.size ());
@@ -157,12 +158,12 @@ namespace crypto
 		if (m_PrivateKey) EVP_PKEY_free (m_PrivateKey);
 	}
 
-	void DSASigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	bool DSASigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
 	{
-		if (!m_PrivateKey || !signature)
+		if (!m_PrivateKey || !signature || len < 0 || (!buf && len))
 		{
 			if (signature) memset (signature, 0, DSA_SIGNATURE_LENGTH);
-			return;
+			return false;
 		}
 		uint8_t sign[DSA_SIGNATURE_LENGTH + 8];
 		size_t l = sizeof (sign);
@@ -178,13 +179,15 @@ namespace crypto
 		}
 		const BIGNUM *r = nullptr, *s = nullptr;
 		if (sig) DSA_SIG_get0 (sig, &r, &s);
-		if (!r || !s || !bn2buf (r, signature, DSA_SIGNATURE_LENGTH / 2)
-			|| !bn2buf (s, signature + DSA_SIGNATURE_LENGTH / 2, DSA_SIGNATURE_LENGTH / 2))
+		const bool encoded = r && s && bn2buf (r, signature, DSA_SIGNATURE_LENGTH / 2)
+			&& bn2buf (s, signature + DSA_SIGNATURE_LENGTH / 2, DSA_SIGNATURE_LENGTH / 2);
+		if (!encoded)
 		{
 			memset (signature, 0, DSA_SIGNATURE_LENGTH);
 			LogPrint (eLogError, "DSA signing failed");
 		}
 		DSA_SIG_free (sig);
+		return encoded;
 	}
 
 	bool CreateDSARandomKeys (uint8_t * signingPrivateKey, uint8_t * signingPublicKey)
@@ -272,25 +275,31 @@ namespace crypto
 		DSA_free (m_PrivateKey);
 	}
 
-	void DSASigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	bool DSASigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
 	{
-		if (!m_PrivateKey || !signature)
+		if (!m_PrivateKey || !signature || len < 0 || (!buf && len))
 		{
 			if (signature) memset (signature, 0, DSA_SIGNATURE_LENGTH);
-			return;
+			return false;
 		}
 		uint8_t digest[20];
-		SHA1 (buf, len, digest);
+		if (!SHA1 (buf, len, digest))
+		{
+			memset (signature, 0, DSA_SIGNATURE_LENGTH);
+			return false;
+		}
 		DSA_SIG * sig = DSA_do_sign (digest, 20, m_PrivateKey);
 		const BIGNUM *r = nullptr, *s = nullptr;
 		if (sig) DSA_SIG_get0 (sig, &r, &s);
-		if (!r || !s || !bn2buf (r, signature, DSA_SIGNATURE_LENGTH / 2)
-			|| !bn2buf (s, signature + DSA_SIGNATURE_LENGTH / 2, DSA_SIGNATURE_LENGTH / 2))
+		const bool encoded = r && s && bn2buf (r, signature, DSA_SIGNATURE_LENGTH / 2)
+			&& bn2buf (s, signature + DSA_SIGNATURE_LENGTH / 2, DSA_SIGNATURE_LENGTH / 2);
+		if (!encoded)
 		{
 			memset (signature, 0, DSA_SIGNATURE_LENGTH);
 			LogPrint (eLogError, "DSA signing failed");
 		}
 		DSA_SIG_free (sig);
+		return encoded;
 	}
 
 	bool CreateDSARandomKeys (uint8_t * signingPrivateKey, uint8_t * signingPublicKey)
@@ -448,12 +457,12 @@ namespace crypto
 		if (m_PrivateKey) EVP_PKEY_free (m_PrivateKey);
 	}
 
-	void ECDSASigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	bool ECDSASigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
 	{
-		if (!m_PrivateKey || !signature)
+		if (!m_PrivateKey || !signature || len < 0 || (!buf && len))
 		{
 			if (signature) memset (signature, 0, m_KeyLen);
-			return;
+			return false;
 		}
 		// DER needs up to keyLen + 9 bytes (two high-bit integers plus the
 		// long-form SEQUENCE header), so keep a conservative margin.
@@ -471,12 +480,15 @@ namespace crypto
 		}
 		const BIGNUM *r = nullptr, *s = nullptr;
 		if (sig) ECDSA_SIG_get0 (sig, &r, &s);
-		if (!r || !s || !bn2buf (r, signature, m_KeyLen / 2) || !bn2buf (s, signature + m_KeyLen / 2, m_KeyLen / 2))
+		const bool encoded = r && s && bn2buf (r, signature, m_KeyLen / 2)
+			&& bn2buf (s, signature + m_KeyLen / 2, m_KeyLen / 2);
+		if (!encoded)
 		{
 			memset (signature, 0, m_KeyLen);
 			LogPrint (eLogError, "ECDSA signing failed");
 		}
 		ECDSA_SIG_free (sig);
+		return encoded;
 	}
 
 	bool CreateECDSARandomKeys (int curve, size_t keyLen, uint8_t * signingPrivateKey, uint8_t * signingPublicKey)
@@ -679,15 +691,20 @@ namespace crypto
 		OPENSSL_cleanse (m_ExpandedPrivateKey, sizeof (m_ExpandedPrivateKey));
 	}
 
-	void EDDSA25519SignerCompat::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	bool EDDSA25519SignerCompat::Sign (const uint8_t * buf, int len, uint8_t * signature) const
 	{
-		if (!signature) return;
+		if (!signature) return false;
+		if (len < 0 || (!buf && len))
+		{
+			memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
+			return false;
+		}
 		if (!m_Valid)
 		{
 			memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
-			return;
+			return false;
 		}
-		GetEd25519 ()->Sign (m_ExpandedPrivateKey, m_PublicKeyEncoded, buf, len, signature);
+		return GetEd25519 ()->Sign (m_ExpandedPrivateKey, m_PublicKeyEncoded, buf, len, signature);
 	}
 
 	EDDSA25519Signer::EDDSA25519Signer (const uint8_t * signingPrivateKey, const uint8_t * signingPublicKey)
@@ -734,9 +751,14 @@ namespace crypto
 
 	EDDSA25519Signer::~EDDSA25519Signer () = default;
 
-	void EDDSA25519Signer::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	bool EDDSA25519Signer::Sign (const uint8_t * buf, int len, uint8_t * signature) const
 	{
-		if (!signature) return;
+		if (!signature) return false;
+		if (len < 0 || (!buf && len))
+		{
+			memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
+			return false;
+		}
 		if (m_Fallback)
 			return m_Fallback->Sign (buf, len, signature);
 		else if (m_Pkey)
@@ -754,11 +776,13 @@ namespace crypto
 				LogPrint (eLogError, "EdDSA signing failed");
 			}
 			OPENSSL_cleanse (sig, sizeof (sig));
+			return ok;
 		}
 		else
 		{
 			memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
 			LogPrint (eLogError, "EdDSA signing key is not set");
+			return false;
 		}
 	}
 
@@ -780,9 +804,14 @@ namespace crypto
 	{
 	}
 
-	void EDDSA25519phSigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
+	bool EDDSA25519phSigner::Sign (const uint8_t * buf, int len, uint8_t * signature) const
 	{
-		if (!signature) return;
+		if (!signature) return false;
+		if (len < 0 || (!buf && len))
+		{
+			memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
+			return false;
+		}
 		auto pkey = GetPkey ();
 		MDCtxPtr ctx (EVP_MD_CTX_new ());
 		size_t l = 64;
@@ -797,6 +826,7 @@ namespace crypto
 			LogPrint (eLogError, "Ed25519ph-compatible signing failed");
 		}
 		OPENSSL_cleanse (sig, sizeof (sig));
+		return ok;
 	}
 }
 }

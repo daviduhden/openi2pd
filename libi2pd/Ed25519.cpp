@@ -190,10 +190,10 @@ namespace crypto
 		return passed;
 	}
 
-	void Ed25519::Sign (const uint8_t * expandedPrivateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf,
+	bool Ed25519::Sign (const uint8_t * expandedPrivateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf,
 		size_t len, uint8_t * signature) const
 	{
-		if (!signature) return;
+		if (!signature) return false;
 		// Every failure path zeroes the complete signature.
 		// Published records (RouterInfo, LeaseSet1) are signed
 		// through this call, so a partial R or a missing S must
@@ -202,7 +202,7 @@ namespace crypto
 		{
 			memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
 			LogPrint (eLogError, "Ed25519: signing failed");
-			return;
+			return false;
 		}
 		BN_CTX * bnCtx = BN_CTX_new ();
 		EVP_MD_CTX * ctx = nullptr;
@@ -263,12 +263,13 @@ namespace crypto
 		OPENSSL_cleanse (digest, sizeof (digest));
 		OPENSSL_cleanse (R, sizeof (R));
 		if (bnCtx) BN_CTX_free (bnCtx);
+		return ok;
 	}
 
-	void Ed25519::SignRedDSA (const uint8_t * privateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf,
+	bool Ed25519::SignRedDSA (const uint8_t * privateKey, const uint8_t * publicKeyEncoded, const uint8_t * buf,
 		size_t len, uint8_t * signature) const
 	{
-		if (!signature) return;
+		if (!signature) return false;
 		bool complete = false;
 		uint8_t T[80] { }, digest[64] { }, R[EDDSA25519_SIGNATURE_LENGTH / 2] { };
 		i2p::modern::ScopeExit cleanup (
@@ -283,10 +284,10 @@ namespace crypto
 					LogPrint (eLogError, "RedDSA: signing failed");
 				}
 			});
-		if (!privateKey || !publicKeyEncoded || (!buf && len)) return;
+		if (!privateKey || !publicKeyEncoded || (!buf && len)) return false;
 		std::unique_ptr<BN_CTX, decltype (&BN_CTX_free)> bnCtx (BN_CTX_new (), BN_CTX_free);
 		std::unique_ptr<EVP_MD_CTX, decltype (&EVP_MD_CTX_free)> ctx (EVP_MD_CTX_new (), EVP_MD_CTX_free);
-		if (!bnCtx || !ctx || RAND_bytes (T, sizeof (T)) != 1) return;
+		if (!bnCtx || !ctx || RAND_bytes (T, sizeof (T)) != 1) return false;
 		unsigned int dl = sizeof (digest);
 		// Proposal 123: r = H*(T || public key || message).
 		if (EVP_DigestInit_ex (ctx.get (), EVP_sha512 (), nullptr) != 1
@@ -294,29 +295,30 @@ namespace crypto
 			|| EVP_DigestUpdate (ctx.get (), publicKeyEncoded, EDDSA25519_PUBLIC_KEY_LENGTH) != 1
 			|| (len && EVP_DigestUpdate (ctx.get (), buf, len) != 1)
 			|| EVP_DigestFinal_ex (ctx.get (), digest, &dl) != 1 || dl != sizeof (digest))
-			return;
+			return false;
 		using SecretBN = std::unique_ptr<BIGNUM, decltype (&BN_clear_free)>;
 		SecretBN r (DecodeBN<64> (digest), BN_clear_free);
 		if (r) BN_set_flags (r.get (), BN_FLG_CONSTTIME);
-		if (!r || BN_mod (r.get (), r.get (), l, bnCtx.get ()) != 1) return;
-		if (!EncodeBN (r.get (), digest, 32)) return;
+		if (!r || BN_mod (r.get (), r.get (), l, bnCtx.get ()) != 1) return false;
+		if (!EncodeBN (r.get (), digest, 32)) return false;
 		// Keep R separate: the signature is allowed to overlap the message.
-		if (!EncodePoint (Normalize (MulB (digest, bnCtx.get ()), bnCtx.get ()), R)) return;
+		if (!EncodePoint (Normalize (MulB (digest, bnCtx.get ()), bnCtx.get ()), R)) return false;
 		dl = sizeof (digest);
 		if (EVP_DigestInit_ex (ctx.get (), EVP_sha512 (), nullptr) != 1
 			|| EVP_DigestUpdate (ctx.get (), R, sizeof (R)) != 1
 			|| EVP_DigestUpdate (ctx.get (), publicKeyEncoded, EDDSA25519_PUBLIC_KEY_LENGTH) != 1
 			|| (len && EVP_DigestUpdate (ctx.get (), buf, len) != 1)
 			|| EVP_DigestFinal_ex (ctx.get (), digest, &dl) != 1 || dl != sizeof (digest))
-			return;
+			return false;
 		SecretBN h (DecodeBN<64> (digest), BN_clear_free);
 		SecretBN a (DecodeBN<EDDSA25519_PRIVATE_KEY_LENGTH> (privateKey), BN_clear_free);
 		if (!h || !a || BN_mod_mul (h.get (), h.get (), a.get (), l, bnCtx.get ()) != 1
 			|| BN_mod_add (h.get (), h.get (), r.get (), l, bnCtx.get ()) != 1)
-			return;
+			return false;
 		memcpy (signature, R, sizeof (R));
-		if (!EncodeBN (h.get (), signature + sizeof (R), sizeof (R))) return;
+		if (!EncodeBN (h.get (), signature + sizeof (R), sizeof (R))) return false;
 		complete = true;
+		return complete;
 	}
 
 	EDDSAPoint Ed25519::Sum (const EDDSAPoint & p1, const EDDSAPoint & p2, BN_CTX * ctx) const

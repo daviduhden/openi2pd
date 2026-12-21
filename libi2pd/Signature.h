@@ -52,7 +52,7 @@ namespace crypto
 		virtual void SetPublicKey (const uint8_t * signingKey) = 0;
 	};
 
-	enum class SigningError { InvalidSize, Unavailable, VerificationFailed };
+	enum class SigningError { InvalidSize, Unavailable, VerificationFailed, ProviderFailed };
 	using SigningResult = i2p::expected<void, SigningError>;
 
 	class Signer
@@ -66,8 +66,10 @@ namespace crypto
 		[[nodiscard]] SigningResult SignVerified (std::span<const uint8_t> message,
 			std::span<uint8_t> signature, const Verifier & verifier) const;
 		/// Raw suite primitive for compatibility and provider fixtures.
+		/// Return false on provider or encoding failure. The caller
+		/// supplies SignatureSize() writable bytes.
 		/// Production publication requires SignVerified.
-		virtual void Sign (const uint8_t * buf, int len, uint8_t * signature) const = 0;
+		virtual bool Sign (const uint8_t * buf, int len, uint8_t * signature) const = 0;
 		virtual size_t SignatureSize () const = 0;
 	};
 
@@ -104,7 +106,7 @@ namespace crypto
 		size_t SignatureSize () const override { return DSA_SIGNATURE_LENGTH; }
 
 		// implements Signer
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
 
 	private:
 #ifndef LIBRESSL_VERSION_NUMBER // OpenSSL 3.0.2 is the minimum
@@ -164,7 +166,7 @@ namespace crypto
 		~ECDSASigner () override;
 		size_t SignatureSize () const override { return m_KeyLen; }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
 
 	private:
 		size_t m_KeyLen;
@@ -348,12 +350,12 @@ namespace crypto
 		~ECDSASigner () override { EC_KEY_free (m_PrivateKey); }
 		size_t SignatureSize () const override { return keyLen; }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override
 		{
-			if (!m_PrivateKey || !signature)
+			if (!m_PrivateKey || !signature || len < 0 || (!buf && len))
 			{
 				if (signature) memset (signature, 0, keyLen);
-				return;
+				return false;
 			}
 			uint8_t digest[Hash::hashLen];
 			Hash::CalculateHash (buf, len, digest);
@@ -361,9 +363,12 @@ namespace crypto
 			const BIGNUM *r = nullptr, *s = nullptr;
 			if (sig) ECDSA_SIG_get0 (sig, &r, &s);
 			// signatureLen = keyLen
-			if (!r || !s || !bn2buf (r, signature, keyLen / 2) || !bn2buf (s, signature + keyLen / 2, keyLen / 2))
+			const bool encoded = r && s && bn2buf (r, signature, keyLen / 2)
+				&& bn2buf (s, signature + keyLen / 2, keyLen / 2);
+			if (!encoded)
 				memset (signature, 0, keyLen);
 			ECDSA_SIG_free (sig);
+			return encoded;
 		}
 
 	private:
@@ -504,7 +509,7 @@ namespace crypto
 		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
 		[[nodiscard]] bool IsValid () const { return m_Valid; }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
 		/** Borrow the encoded public key for this signer's lifetime.
 		 * Invalid construction exposes an all-zero encoding.
 		 */
@@ -528,7 +533,7 @@ namespace crypto
 		/** Report whether a validated signing backend is available. */
 		[[nodiscard]] virtual bool IsValid () const { return m_Pkey || (m_Fallback && m_Fallback->IsValid ()); }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
 
 	protected:
 		EVP_PKEY * GetPkey () const { return m_Pkey.get (); };
@@ -547,7 +552,7 @@ namespace crypto
 		EDDSA25519phSigner (const uint8_t * signingPrivateKey, const uint8_t * signingPublicKey = nullptr);
 		[[nodiscard]] bool IsValid () const override { return GetPkey () != nullptr; }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override;
 	};
 
 	inline bool CreateEDDSA25519RandomKeys (uint8_t * signingPrivateKey, uint8_t * signingPublicKey)
@@ -682,8 +687,14 @@ namespace crypto
 		~GOSTR3410Signer () override { BN_clear_free (m_PrivateKey); }
 		size_t SignatureSize () const override { return 2 * Hash::hashLen; }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override
 		{
+			if (!signature) return false;
+			if (len < 0 || (!buf && len))
+			{
+				memset (signature, 0, keyLen * 2);
+				return false;
+			}
 			uint8_t digest[Hash::hashLen];
 			Hash::CalculateHash (buf, len, digest);
 			BIGNUM * d = BN_bin2bn (digest, keyLen, nullptr);
@@ -698,7 +709,7 @@ namespace crypto
 					BN_free (d);
 					BN_clear_free (r);
 					BN_clear_free (s);
-					return;
+					return true;
 				}
 			}
 			// Never emit the all-zero signature that the verifier must reject.
@@ -706,6 +717,7 @@ namespace crypto
 			BN_free (d);
 			BN_clear_free (r);
 			BN_clear_free (s);
+			return false;
 		}
 
 	private:
@@ -798,15 +810,15 @@ namespace crypto
 		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
 		[[nodiscard]] bool IsValid () const { return m_Valid; }
 
-		void Sign (const uint8_t * buf, int len, uint8_t * signature) const override
+		bool Sign (const uint8_t * buf, int len, uint8_t * signature) const override
 		{
-			if (!signature) return;
-			if (!m_Valid)
+			if (!signature) return false;
+			if (!m_Valid || len < 0 || (!buf && len))
 			{
 				memset (signature, 0, EDDSA25519_SIGNATURE_LENGTH);
-				return;
+				return false;
 			}
-			GetEd25519 ()->SignRedDSA (m_PrivateKey, m_PublicKeyEncoded, buf, len, signature);
+			return GetEd25519 ()->SignRedDSA (m_PrivateKey, m_PublicKeyEncoded, buf, len, signature);
 		}
 
 		/** Borrow the encoded public key for this signer's lifetime.

@@ -548,3 +548,8 @@ identity and blinded remote label, the current daily store hash and
 the inner authorization mode. Keep session keys authoritative. Check
 revocation against reimport under a fresh ticket, and keep secret input
 out of the administrative text protocol and presentation snapshots.
+
+Raw signer adapters now return a boolean. Exercise both a false
+provider outcome after a partial write and a true outcome with
+unverifiable bytes. Neither may copy scratch to the caller. Keep the
+Ed25519 function boundaries synchronized with both source contracts.

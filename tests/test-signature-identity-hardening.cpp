@@ -235,7 +235,12 @@ void TestVerifiedSigning ()
 	struct FailedSigner final : Signer
 	{
 		size_t SignatureSize () const override { return EDDSA25519_SIGNATURE_LENGTH; }
-		void Sign (const uint8_t *, int, uint8_t * signature) const override { signature[0] = 1; }
+		bool providerSuccess = false;
+		bool Sign (const uint8_t *, int, uint8_t * signature) const override
+		{
+			signature[0] = 1;
+			return providerSuccess;
+		}
 	};
 	auto keys = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
 	std::array<uint8_t, EDDSA25519_SIGNATURE_LENGTH> output {};
@@ -243,7 +248,11 @@ void TestVerifiedSigning ()
 	const auto unchanged = output;
 	EDDSA25519Verifier verifier;
 	verifier.SetPublicKey (keys.GetPublic ()->GetSigningPublicKeyBuffer ());
-	auto rejected = FailedSigner ().SignVerified (TEST_MESSAGE, output, verifier);
+	FailedSigner signer;
+	auto failed = signer.SignVerified (TEST_MESSAGE, output, verifier);
+	assert (!failed && failed.error () == SigningError::ProviderFailed && output == unchanged);
+	signer.providerSuccess = true;
+	auto rejected = signer.SignVerified (TEST_MESSAGE, output, verifier);
 	assert (!rejected && rejected.error () == SigningError::VerificationFailed && output == unchanged);
 	assert (!PrivateKeys ().SignVerified (TEST_MESSAGE, output) && output == unchanged);
 	assert (!keys.SignVerified (TEST_MESSAGE, std::span (output).first (63)) && output == unchanged);
