@@ -139,6 +139,7 @@ enum class PromptKind
 	ConfirmBatch,
 	Filter,
 	LogFilter,
+	LogWindow,
 	AddMagnet,
 	AddFile,
 	CreateTorrent,
@@ -1811,6 +1812,7 @@ private:
 	bool m_ShowEvents = false;
 	uint64_t m_EventFloor = 0;
 	std::string m_LogFilter;
+	std::string m_WindowPreview;
 	uint64_t m_LastLogSequence = 0;
 	uint64_t m_LastUptime = 0;
 	int m_LogLevel = eLogDebug;
@@ -3724,6 +3726,15 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::LogWindow)
+	{
+		const std::string command = "ADMIN LOG-WINDOW " + input;
+		auto parsed = i2p::tui::ParseRequest ("I2PDTUI/1 " + command);
+		if (!parsed || parsed->type != i2p::tui::RequestType::AdminLogWindow)
+			SetStatus ("invalid diagnostic window", true);
+		else SendAdminCommand (command);
+		return;
+	}
 	if (kind == PromptKind::LogFilter)
 	{
 		m_LogFilter = BoundUtf8 (Trim (input), 128);
@@ -5545,6 +5556,13 @@ void App::DrawServices (int top, int height, int width)
 
 void App::DrawLogs (int top, int height, int width)
 {
+	if (m_Prompt == PromptKind::LogWindow)
+	{
+		int row = top;
+		for (const auto & line : WrapUtf8 (m_WindowPreview, width))
+			if (row < top + height) PutLine (row++, line, width);
+		return;
+	}
 	if (m_ShowEvents)
 	{
 		const auto cursor = ToU64 (Field ("events.cursor"));
@@ -5579,7 +5597,8 @@ void App::DrawLogs (int top, int height, int width)
 	m_Scroll = std::clamp (m_Scroll, 0, maximum);
 	const int start = maximum - m_Scroll;
 	int row = top;
-	std::string header = "  " + std::string (i2p::i18n::tr ("Time      Level  Message (l local level, / filter"));
+	std::string header = "  D " + std::string (i2p::i18n::tr ("Timed diagnostics")) + " | "
+		+ std::string (i2p::i18n::tr ("Time      Level  Message (l local level, / filter"));
 	if (!m_LogFilter.empty ()) header += ": " + TruncateUtf8 (m_LogFilter, 32);
 	header += ", " + std::string (i2p::i18n::tr ("L daemon: ")) + std::string (LogLevelText (m_DaemonLogLevel)) + ")";
 	if (!m_Connected) header += " " + std::string (i2p::i18n::tr ("[stale]"));
@@ -6810,6 +6829,20 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Logs)
 	{
+		if (key == 'D')
+		{
+			std::string payload;
+			if (!Request ("LOG-WINDOWS", payload)) return;
+			const auto fields = ParseFieldMap (payload);
+			constexpr std::array names { "NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark" };
+			m_WindowPreview = i2p::i18n::tr ("Fixed events only. Level / seconds left");
+			for (size_t i = 0; i < names.size (); ++i)
+				m_WindowPreview += " | " + std::to_string (i) + " " + names[i] + " "
+					+ MapValue (fields, "window." + std::to_string (i));
+			m_WindowPreview += " | 3 warn, 4 info, 5 debug";
+			BeginPrompt (PromptKind::LogWindow, "component level seconds (0-900): ");
+			return;
+		}
 		if (key == 'e' || (m_ShowEvents && key == 'x'))
 		{
 			if (key == 'e') m_ShowEvents = !m_ShowEvents;

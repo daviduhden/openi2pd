@@ -460,6 +460,14 @@ static void TestFields ()
 
 static void TestAdminCommands ()
 {
+	assert (ParseRequest ("I2PDTUI/1 LOG-WINDOWS"));
+	auto temporary = ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 4 5 900");
+	assert (temporary && temporary->adminValue == 45900);
+	assert (ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 4 0"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 5 5 1"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 2 300"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 5 901"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 5 12 junk"));
 	auto reseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED");
 	assert (reseed.has_value () && reseed->type == RequestType::AdminReseed && !reseed->enabled);
 	auto localReseed = ParseRequest ("I2PDTUI/1 ADMIN RESEED-LOCAL");

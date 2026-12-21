@@ -1521,6 +1521,20 @@ namespace tui
 			case RequestType::AdminOnline:
 				return runAdmin ("online", { AdminCommandKind::Online, 0, request->enabled });
 			case RequestType::AdminLogReopen: return runAdmin ("log-reopen", { AdminCommandKind::LogReopen, 0, false });
+			case RequestType::LogWindows:
+			{
+				std::string rows;
+				for (size_t i = 0; i < 5; ++i)
+				{
+					const auto [level, seconds] = i2p::log::Logger ().Override (i);
+					AppendField (rows, "window." + std::to_string (i),
+						std::to_string (static_cast<int> (level)) + "/" + std::to_string (seconds));
+				}
+				return makeOk (rows);
+			}
+			case RequestType::AdminLogWindow:
+				return runAdmin ("log-window", { AdminCommandKind::LogWindow,
+					static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminLogLevel:
 				return runAdmin (
 					"loglevel", { AdminCommandKind::LogLevel, static_cast<int32_t> (request->adminValue), false });

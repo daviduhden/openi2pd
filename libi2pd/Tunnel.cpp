@@ -1250,7 +1250,7 @@ namespace tunnel
 				: i2p::data::netdb.GetRandomRouter (
 					  i2p::context.GetSharedRouterInfo (), false, true, false); // reachable by us
 			if (!inboundTunnel || !router) return;
-			LogPrint (eLogDebug, "Tunnel: Creating one hop outbound tunnel");
+			ComponentEvent (DiagnosticComponent::Tunnel, eLogDebug, "Tunnel: Creating one hop outbound tunnel");
 			CreateTunnel<OutboundTunnel> (CreateOneHopOutboundTunnelConfig (*router, inboundTunnel->GetNextTunnelID (),
 											  inboundTunnel->GetNextIdentHash ()),
 				nullptr);
@@ -1306,7 +1306,7 @@ namespace tunnel
 
 		if (!numEstablishedInboundTunnels)
 		{
-			LogPrint (eLogDebug, "Tunnel: Creating zero hops inbound tunnel");
+			ComponentEvent (DiagnosticComponent::Tunnel, eLogDebug, "Tunnel: Creating zero hops inbound tunnel");
 			CreateZeroHopsInboundTunnel (nullptr);
 			CreateZeroHopsOutboundTunnel (nullptr);
 			if (!GetExploratoryPool ())
@@ -1344,7 +1344,7 @@ namespace tunnel
 				LogPrint (eLogWarning, "Tunnel: Can't find any router, skip creating tunnel");
 				return;
 			}
-			LogPrint (eLogDebug, "Tunnel: Creating one hop inbound tunnel");
+			ComponentEvent (DiagnosticComponent::Tunnel, eLogDebug, "Tunnel: Creating one hop inbound tunnel");
 			CreateTunnel<InboundTunnel> (CreateOneHopInboundTunnelConfig (*router), nullptr);
 		}
 	}

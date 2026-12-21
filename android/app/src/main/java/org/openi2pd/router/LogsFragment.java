@@ -72,6 +72,7 @@ public class LogsFragment extends Fragment {
     private static final long SEARCH_DEBOUNCE_MS = 250L;
 
     private RouterViewModel viewModel;
+    private androidx.appcompat.app.AlertDialog windows;
     private LogAdapter adapter;
     private RecyclerView logsList;
     private TextInputEditText search;
@@ -114,6 +115,7 @@ public class LogsFragment extends Fragment {
         summary = view.findViewById(R.id.logs_summary);
         progress = view.findViewById(R.id.logs_progress);
         clearLogs = view.findViewById(R.id.button_clear_logs);
+        view.findViewById(R.id.timed_logs).setOnClickListener(button -> showWindows(view, button));
         searchHandler = new Handler(Looper.getMainLooper());
 
         if (savedInstanceState != null) {
@@ -353,8 +355,43 @@ public class LogsFragment extends Fragment {
         }
     }
 
+    private void showWindows(View owner, View button) {
+        button.setEnabled(false);
+        viewModel.addressReview("LOG-WINDOWS", reply -> {
+            if (!isAdded() || getView() != owner) return;
+            button.setEnabled(true);
+            String[] names = {"NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark"};
+            String[] lines = reply == null ? new String[0] : reply.split("\n");
+            if (lines.length != names.length) return;
+            for (int i = 0; i < names.length; ++i) {
+                if (!lines[i].matches("window[.]" + i + "=[0-5]/[0-9]{1,3}")) return;
+                names[i] += "   " + lines[i].substring(9);
+            }
+            windows = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.log_window_detail).setItems(names, (source, which) -> {
+                        if (source != windows || getView() != owner) return;
+                        String[] levels = {"3 warn · 300 s", "4 info · 300 s", "5 debug · 300 s",
+                                getString(R.string.log_window_reset)};
+                        windows = new MaterialAlertDialogBuilder(requireContext()).setTitle(names[which])
+                                .setItems(levels, (dialog, choice) -> {
+                                    if (dialog != windows || getView() != owner) return;
+                                    windows = null;
+                                    button.setEnabled(false);
+                                    String suffix = choice == 3 ? "3 0" : (choice + 3) + " 300";
+                                    viewModel.addressReview("ADMIN LOG-WINDOW " + which + " " + suffix, result -> {
+                                        if (!isAdded() || getView() != owner) return;
+                                        showWindows(owner, button);
+                                    });
+                                }).setNegativeButton(R.string.action_cancel, null).show();
+                    }).setNegativeButton(R.string.action_cancel, null).show();
+        });
+    }
+
     @Override
     public void onDestroyView() {
+        var old = windows;
+        windows = null;
+        if (old != null) old.dismiss();
         if (searchHandler != null) {
             searchHandler.removeCallbacksAndMessages(null);
             searchHandler = null;

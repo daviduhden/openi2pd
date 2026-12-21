@@ -377,3 +377,8 @@ For NETWORK-POLICY keep the pending revision with the draft during
 editing. Display active, scheduled and proposed values separately.
 Reject confirmation if the preview no longer fits after resize.
 A declared speed of zero cannot seed a guided recommendation.
+
+For timed diagnostics register only fixed producer events without
+operands. Keep the monotonic expiry and level in one atomic read.
+Exercise expiry independently from the local presentation filter and
+confirm that a second component stays at its global level.

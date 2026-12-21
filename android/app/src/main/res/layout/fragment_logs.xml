@@ -154,6 +154,13 @@ Defines native Android application resources.
     </FrameLayout>
 
     <com.google.android.material.button.MaterialButton
+        android:id="@+id/timed_logs"
+        style="@style/Widget.Material3.Button.OutlinedButton"
+        android:layout_width="match_parent"
+        android:layout_height="wrap_content"
+        android:minHeight="@dimen/touch_target"
+        android:text="@string/log_window" />
+    <com.google.android.material.button.MaterialButton
         android:id="@+id/button_clear_logs"
         style="@style/Widget.Material3.Button.OutlinedButton"
         android:layout_width="match_parent"

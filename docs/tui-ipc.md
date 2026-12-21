@@ -793,3 +793,14 @@ Then for each family the reachability field includes RouterStatus,
 RouterError, testing flag, seconds since last test start plus one
 (zero means unknown), and local advertised SSU2 MTU or zero. The views
 subtract one from nonzero ages. A test start does not imply a reply.
+
+## Timed event diagnostics
+
+In Logs press D, then enter three space-separated numbers. The component
+is NTCP2 (0), SSU2 (1), netDb (2), tunnel creation (3) or I2PSnark (4).
+The threshold is warn (3), info (4) or debug (5). Choose 1 to 900 seconds
+or 0 to clear. Android offers 300 seconds or a reset. LOG-WINDOWS returns
+one window.N=level/remaining pair per component. ADMIN LOG-WINDOW uses
+the same three numbers. A read shows the remaining time at that instant.
+Only fixed events participate. Other diagnostics retain global filtering.
+Global off suppresses all events. The logger clears overrides on restart.

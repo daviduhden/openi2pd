@@ -14,6 +14,7 @@
  */
 
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <ctime>
 #include <string>
@@ -58,6 +59,24 @@ int main ()
 	for (const auto & record : recent)
 		if (record.text == "diagnostic 42 text" && record.level == eLogWarning) ++ringMatches;
 	assert (ringMatches == 1);
+
+	// A temporary level admits fixed events only in the selected component.
+	using Clock = i2p::log::Log::Clock;
+	const auto now = Clock::time_point (std::chrono::seconds (100));
+	assert (!logger.SetOverride (5, eLogDebug, 1, now));
+	assert (!logger.SetOverride (1, eLogNone, 1, now));
+	assert (!logger.SetOverride (1, eLogDebug, 901, now));
+	assert (logger.SetOverride (1, eLogDebug, 1, now));
+	assert (logger.Override (1, now + std::chrono::milliseconds (999)).second == 1);
+	assert (!logger.Override (1, now + std::chrono::seconds (1)).second);
+	logger.SetLogLevel ("info");
+	assert (logger.SetOverride (1, eLogDebug, 300));
+	const size_t previous = captured.size ();
+	ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "selected");
+	ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "unrelated");
+	assert (captured.size () == previous + 1 && captured.back () == "selected");
+	assert (logger.SetOverride (1, eLogDebug, 0));
+	assert (!logger.Override (1).second);
 
 	// An empty function removes the sink; later records must not reach a
 	// callback that no longer exists.

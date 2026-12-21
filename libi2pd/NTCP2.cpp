@@ -1325,7 +1325,7 @@ namespace transport
 		}
 		else
 		{
-			LogPrint (eLogDebug, "NTCP2: SessionConfirmed sent");
+			ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionConfirmed sent");
 			if (!KeyDerivationFunctionDataPhase ())
 			{
 				Terminate ();
@@ -1361,7 +1361,7 @@ namespace transport
 		}
 		else
 		{
-			LogPrint (eLogDebug, "NTCP2: SessionCreated sent");
+			ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionCreated sent");
 			m_Establisher->m_SessionConfirmedBuffer
 				= std::make_unique_for_overwrite<uint8_t[]> (m_Establisher->m3p2Len + 48);
 			boost::asio::async_read (m_Socket,
@@ -1392,7 +1392,7 @@ namespace transport
 	void NTCP2Session::ProcessSessionConfirmed ()
 	{
 		// run on establisher thread
-		LogPrint (eLogDebug, "NTCP2: SessionConfirmed received");
+		ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionConfirmed received");
 		// part 1
 		if (m_Establisher->ProcessSessionConfirmedMessagePart1 ())
 		{
@@ -1955,7 +1955,7 @@ namespace transport
 				// before the AEAD check made an AEAD failure report one frame
 				// too many.
 				m_ReceiveSequenceNumber++;
-				LogPrint (eLogDebug, "NTCP2: Received message decrypted");
+				ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: Received message decrypted");
 				ProcessNextFrame (m_NextReceivedBuffer.get (), m_NextReceivedLen - 16);
 				m_IsReceiving = false;
 				ReceiveLength ();
@@ -2009,7 +2009,7 @@ namespace transport
 			{
 			case eNTCP2BlkDateTime:
 			{
-				LogPrint (eLogDebug, "NTCP2: Datetime");
+				ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: Datetime");
 				// Java NTCP2Payload.processPayload() rejects a DateTime block that
 				// is not exactly 4 bytes (DataFormatException), which terminates
 				// the session. A warning here would leave Alice and Bob with
@@ -2074,7 +2074,7 @@ namespace transport
 			}
 			case eNTCP2BlkI2NPMessage:
 			{
-				LogPrint (eLogDebug, "NTCP2: I2NP");
+				ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: I2NP");
 				if (size > I2NP_MAX_MESSAGE_SIZE)
 				{
 					LogPrint (eLogError, "NTCP2: I2NP block is too long ", size);
@@ -2128,7 +2128,7 @@ namespace transport
 				m_Handler.Flush ();
 				return;
 			case eNTCP2BlkPadding:
-				LogPrint (eLogDebug, "NTCP2: Padding");
+				ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: Padding");
 				gotPadding = true;
 				break;
 			default: LogPrint (eLogWarning, "NTCP2: Unknown block type ", (int)blk);
@@ -2666,7 +2666,7 @@ namespace transport
 			StartIOService ();
 			if (UsingProxy ())
 			{
-				LogPrint (eLogInfo, "NTCP2: Using proxy to connect to peers");
+				ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Using proxy to connect to peers");
 				// TODO: resolve proxy until it is resolved
 				boost::system::error_code e;
 				auto itr = m_Resolver.resolve (m_ProxyAddress, std::to_string (m_ProxyPort), e);
@@ -2679,7 +2679,7 @@ namespace transport
 				}
 			}
 			else
-				LogPrint (eLogInfo, "NTCP2: Proxy is not used");
+				ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Proxy is not used");
 			// start acceptors
 			auto addresses = context.GetRouterInfo ().GetAddresses ();
 			if (!addresses) return;
@@ -3042,7 +3042,7 @@ namespace transport
 						conn = nullptr;
 					}
 					else
-						LogPrint (eLogInfo, "NTCP2: Incoming source prefix already has a pending session");
+						ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Incoming source prefix already has a pending session");
 				}
 				else
 					LogPrint (eLogError, "NTCP2: Incoming connection from invalid or banned IP ", ep.address ());
@@ -3096,7 +3096,7 @@ namespace transport
 						conn = nullptr;
 					}
 					else
-						LogPrint (eLogInfo, "NTCP2: Incoming source prefix already has a pending session");
+						ComponentEvent (DiagnosticComponent::NTCP2, eLogInfo, "NTCP2: Incoming source prefix already has a pending session");
 				}
 				else
 					LogPrint (eLogError, "NTCP2: Incoming connection from invalid or banned IP ", ep.address ());

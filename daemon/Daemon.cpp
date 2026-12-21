@@ -406,6 +406,15 @@ namespace util
 				if (!result.enabled) result.code = AdminResultCode::Failed;
 				SetAdminResultMessage (result, result.enabled ? "file opened, awaiting write" : "reopen unavailable");
 				break;
+			case AdminCommandKind::LogWindow:
+			{
+				const auto code = static_cast<unsigned> (command.value);
+				const auto level = code / 1000u % 10u;
+				if (code >= 50000u || level < 3 || level > 5 ||
+					!i2p::log::Logger ().SetOverride (code / 10000u, static_cast<LogLevel> (level), code % 1000u))
+					result.code = AdminResultCode::Invalid;
+				break;
+			}
 			case AdminCommandKind::LogLevel:
 				if (command.value < 0 || command.value >= static_cast<int32_t> (ADMIN_LOG_LEVEL_NAMES.size ()))
 				{

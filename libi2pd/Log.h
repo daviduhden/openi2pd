@@ -18,6 +18,7 @@
 
 #include <array>
 #include <atomic>
+#include <array>
 #include <condition_variable>
 #include <cstdint>
 #include <ctime>
@@ -98,6 +99,8 @@ namespace log
 	private:
 		enum LogType m_Destination;
 		std::atomic<LogLevel> m_MinLevel;
+		// One atomic snapshot per component. Low byte is the level.
+		std::array<std::atomic<uint64_t>, 5> m_Overrides {};
 		std::shared_ptr<std::ostream> m_LogStream;
 		std::string m_Logfile;
 		std::time_t m_LastTimestamp;
@@ -168,6 +171,13 @@ namespace log
 			return m_Destination;
 		};
 		LogLevel GetLogLevel () const { return m_MinLevel.load (std::memory_order_relaxed); };
+		using Clock = std::chrono::steady_clock;
+		/// Duration zero clears an override. The global off switch wins.
+		bool SetOverride (size_t component, LogLevel level, unsigned seconds,
+			Clock::time_point now = Clock::now ()) noexcept;
+		/// Remaining seconds are rounded up. Zero means no override.
+		std::pair<LogLevel, unsigned> Override (size_t component,
+			Clock::time_point now = Clock::now ()) const noexcept;
 
 		void Start ();
 		void Stop ();
@@ -391,6 +401,25 @@ template <typename... TArgs> void ThrowFatal (TArgs &&... args) noexcept
 	std::stringstream ss ("");
 	(LogPrint (ss, std::forward<TArgs> (args)), ...);
 	f (ss.str ());
+}
+
+enum class DiagnosticComponent : uint8_t { NTCP2, SSU2, NetDb, Tunnel, Torrent };
+
+/// Only fixed producer events can be made more verbose at runtime.
+/// Operand-bearing diagnostics always remain under the global level.
+template <size_t N> void ComponentEvent (DiagnosticComponent component,
+	LogLevel level, const char (&event)[N]) noexcept
+{
+	auto & logger = i2p::log::Logger ();
+	const auto threshold = logger.Override (static_cast<size_t> (component)).first;
+	if (level > threshold || logger.GetLogLevel () == eLogNone) return;
+	try
+	{
+		auto msg = std::make_shared<i2p::log::LogMsg> (level, std::time (nullptr), std::string (event, N - 1));
+		msg->tid = std::this_thread::get_id ();
+		logger.Append (msg);
+	}
+	catch (...) { /* Diagnostics cannot unwind the network executor. */ }
 }
 
 #endif // LOG_H__

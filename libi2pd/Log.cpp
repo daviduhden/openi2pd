@@ -499,10 +499,35 @@ namespace log
 		Stop ();
 	}
 
+	bool Log::SetOverride (size_t component, LogLevel level, unsigned seconds, Clock::time_point now) noexcept
+	{
+		if (component >= m_Overrides.size () || seconds > 900 || level < eLogWarning || level > eLogDebug)
+			return false;
+		const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds> (now.time_since_epoch ()).count ();
+		if (ticks < 0 || static_cast<uint64_t> (ticks) > (UINT64_MAX >> 8) - 900000u) return false;
+		const auto expiry = static_cast<uint64_t> (ticks) + seconds * 1000u;
+		m_Overrides[component].store (seconds ? (expiry << 8) | static_cast<uint64_t> (level) : 0);
+		return true;
+	}
+
+	std::pair<LogLevel, unsigned> Log::Override (size_t component, Clock::time_point now) const noexcept
+	{
+		const auto packed = component < m_Overrides.size () ? m_Overrides[component].load () : 0;
+		const auto ticks = std::chrono::duration_cast<std::chrono::milliseconds> (now.time_since_epoch ()).count ();
+		if (ticks >= 0 && (packed >> 8) > static_cast<uint64_t> (ticks))
+		{
+			const auto ms = (packed >> 8) - static_cast<uint64_t> (ticks);
+			if (ms <= 900000u)
+				return { static_cast<LogLevel> (packed & 255u), static_cast<unsigned> ((ms + 999u) / 1000u) };
+		}
+		return { GetLogLevel (), 0u };
+	}
+
 	void Log::Start ()
 	{
 		std::lock_guard<std::mutex> l (m_LifecycleMutex);
 		if (m_Thread || m_IsRunning.load (std::memory_order_relaxed)) return;
+		for (auto & slot : m_Overrides) slot.store (0);
 		{
 			// The previous writer was joined before this generation starts.
 			// Re-arm publication: a stale true value lets the new writer
@@ -525,6 +550,7 @@ namespace log
 	void Log::Stop ()
 	{
 		std::lock_guard<std::mutex> lifecycle (m_LifecycleMutex);
+		for (auto & slot : m_Overrides) slot.store (0);
 		{
 			std::lock_guard<std::mutex> start (m_StartMutex);
 			m_IsRunning.store (false, std::memory_order_relaxed);

@@ -1912,7 +1912,7 @@ namespace data
 		IdentHash ident (buf + DATABASE_STORE_KEY_OFFSET);
 		if (ident.IsZero ())
 		{
-			LogPrint (eLogDebug, "NetDb: Database store with zero ident, dropped");
+			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with zero ident, dropped");
 			return;
 		}
 		const auto origin = GetDatabaseStoreOrigin (*m);
@@ -1926,7 +1926,7 @@ namespace data
 		const bool keepReplyToken = KeepsDatabaseStoreReplyToken (origin, wireReplyToken);
 		const uint32_t replyToken = keepReplyToken ? wireReplyToken : 0;
 		if (wireReplyToken && !keepReplyToken)
-			LogPrint (eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
+			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store reply token cleared for tunnel origin");
 		bool directAcknowledgement = false;
 		size_t offset = DATABASE_STORE_HEADER_SIZE;
 		if (wireReplyToken) // the block is present on the wire even when ignored
@@ -1979,7 +1979,7 @@ namespace data
 		// we must send reply back before this check
 		if (ident == i2p::context.GetIdentHash ())
 		{
-			LogPrint (eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
+			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Database store with own RouterInfo received, dropped");
 			return;
 		}
 		size_t payloadOffset = offset;
@@ -2207,7 +2207,7 @@ namespace data
 		// HandleDatabaseLookupMessageJob.isHidden except for our own key).
 		if (i2p::context.IsHidden () && ident != i2p::context.GetIdentHash ())
 		{
-			LogPrint (eLogDebug, "NetDb: DatabaseLookup ignored in hidden mode");
+			ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: DatabaseLookup ignored in hidden mode");
 			return;
 		}
 		// A known floodfill must not send direct exploratory/normal lookups;
@@ -2220,7 +2220,7 @@ namespace data
 			auto sender = FindRouter (replyIdent);
 			if (sender && sender->IsFloodfill ())
 			{
-				LogPrint (eLogDebug, "NetDb: Direct lookup from floodfill dropped");
+				ComponentEvent (DiagnosticComponent::NetDb, eLogDebug, "NetDb: Direct lookup from floodfill dropped");
 				return;
 			}
 		}

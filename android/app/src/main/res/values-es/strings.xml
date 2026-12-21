@@ -10,6 +10,9 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="log_window">Diagnósticos temporales</string>
+    <string name="log_window_detail">Solo eventos fijos. Nivel / segundos restantes</string>
+    <string name="log_window_reset">Restaurar nivel global</string>
     <string name="plan_title">Ajustes de red</string>
     <string name="plan_current">En uso</string>
     <string name="plan_next">Próximo inicio</string>

@@ -870,7 +870,7 @@ namespace torrents
 				}
 				presentFiles[currentFile] = it->ProbePayload ();
 				if (!presentFiles[currentFile])
-					LogPrint (eLogInfo, "Torrents: SAF document unavailable; treating file as missing");
+					ComponentEvent (DiagnosticComponent::Torrent, eLogInfo, "Torrents: SAF document unavailable; treating file as missing");
 				continue;
 			}
 			std::error_code ec;
@@ -3959,13 +3959,13 @@ namespace torrents
 			return;
 		if (!CanDial (*torrent))
 		{
-			LogPrint (eLogDebug, "TorrentsTunnel: Peer dial limit reached; deferring connection");
+			ComponentEvent (DiagnosticComponent::Torrent, eLogDebug, "TorrentsTunnel: Peer dial limit reached; deferring connection");
 			return;
 		}
 		LogPrint (eLogDebug, "TorrentsTunnel: Connecting to peer ", peer.ToBase32 () + ".b32.i2p");
 		if (peer == GetLocalDestination ()->GetIdentHash ())
 		{
-			LogPrint (eLogInfo, "TorrentsTunnel: Can't connect to self");
+			ComponentEvent (DiagnosticComponent::Torrent, eLogInfo, "TorrentsTunnel: Can't connect to self");
 			return;
 		}
 		if (WakePool ()) DispatchPeerDial (std::move (torrent), peer, origin);
@@ -4704,7 +4704,7 @@ namespace torrents
 		auto [trackerID, storedPort, torrent, ts] = it->second;
 		if (toPort != storedPort) return;
 		// A remote error can contain credentials or other opaque payload.
-		LogPrint (eLogInfo, "TorrentsTunnel: Datagram tracker error response");
+		ComponentEvent (DiagnosticComponent::Torrent, eLogInfo, "TorrentsTunnel: Datagram tracker error response");
 		// Retain the announce owner once; expiry cannot grant lifetime.
 		if (auto current = torrent.lock ()) current->ReportTrackerFailure (trackerID, error.substr (0, 512));
 		m_DatragramTrackerTransactions.erase (it);
@@ -4854,7 +4854,7 @@ namespace torrents
 					dgramDest->FlushSendQueue (session);
 				}
 				else
-					LogPrint (eLogInfo, "TorrentsTunnel: Can't obtain datagram session");
+					ComponentEvent (DiagnosticComponent::Torrent, eLogInfo, "TorrentsTunnel: Can't obtain datagram session");
 			}
 		}
 		else

@@ -157,7 +157,7 @@ namespace transport
 						{
 							found = true;
 							i2p::config::GetOption ("ssu2.firewalled4", m_IsForcedFirewalled4);
-							LogPrint (eLogDebug, "SSU2: Opening IPv4 socket at Start");
+							ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Opening IPv4 socket at Start");
 							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV4, static_cast<uint16_t> (port));
 							if (m_Network)
 							{
@@ -175,7 +175,7 @@ namespace transport
 						{
 							found = true;
 							i2p::config::GetOption ("ssu2.firewalled6", m_IsForcedFirewalled6);
-							LogPrint (eLogDebug, "SSU2: Opening IPv6 socket at Start");
+							ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Opening IPv6 socket at Start");
 							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV6, static_cast<uint16_t> (port));
 							if (m_Network)
 							{
@@ -1915,7 +1915,7 @@ namespace transport
 				= FindIntroducers (static_cast<int> (SSU2_MAX_NUM_INTRODUCERS - newList.size ()), v4, excluded);
 			if (sessions.empty () && !impliedList.empty ())
 			{
-				LogPrint (eLogDebug, "SSU2: No new introducers found. Trying to reuse existing");
+				ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: No new introducers found. Trying to reuse existing");
 				for (const auto & it : impliedList)
 				{
 					auto session = FindSession (it.first);
@@ -1982,7 +1982,7 @@ namespace transport
 				}
 				else
 				{
-					LogPrint (eLogDebug, "SSU2: Can't find more introducers");
+					ComponentEvent (DiagnosticComponent::SSU2, eLogDebug, "SSU2: Can't find more introducers");
 					break;
 				}
 			}

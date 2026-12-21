@@ -180,6 +180,8 @@ namespace tui
 		AdminOnline,
 		AdminLogReopen,
 		AdminLogLevel,
+		AdminLogWindow,
+		LogWindows,
 		AdminReseed,
 		AdminPeerTest,
 		NetworkPolicy,
@@ -631,6 +633,8 @@ namespace tui
 				request.limit = static_cast<uint32_t> (*limit);
 			}
 		}
+		else if (command == "LOG-WINDOWS")
+			request.type = RequestType::LogWindows;
 		else if (command == "NETWORK-POLICY")
 			request.type = RequestType::NetworkPolicy;
 		else if (command == "CONFIG")
@@ -731,6 +735,18 @@ namespace tui
 			else if (action == "LOG-REOPEN")
 			{
 				request.type = RequestType::AdminLogReopen;
+			}
+			else if (action == "LOG-WINDOW")
+			{
+				const auto component = detail::NextToken (rest);
+				const auto level = detail::NextToken (rest);
+				const auto seconds = detail::ParseUnsigned (detail::NextToken (rest));
+				if (component.size () != 1 || component[0] < '0' || component[0] > '4'
+					|| level.size () != 1 || level[0] < '3' || level[0] > '5' || !seconds || *seconds > 900)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid diagnostic window" });
+				request.adminValue = static_cast<uint32_t> (component[0] - '0') * 10000u
+					+ static_cast<uint32_t> (level[0] - '0') * 1000u + static_cast<uint32_t> (*seconds);
+				request.type = RequestType::AdminLogWindow;
 			}
 			else if (action == "LOGLEVEL")
 			{

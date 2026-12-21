@@ -1664,6 +1664,8 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (
 		using Type = i2p::tui::RequestType;
 		switch (parsed->type)
 		{
+		case Type::LogWindows:
+		case Type::AdminLogWindow:
 		case Type::NetworkPolicy:
 		case Type::AdminNetworkPolicy:
 		case Type::AdminPeerTest: break;

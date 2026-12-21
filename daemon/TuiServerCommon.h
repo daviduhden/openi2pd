@@ -49,6 +49,7 @@ namespace tui
 		Online,
 		LogReopen,
 		LogLevel,
+		LogWindow,
 		AddressAdd,
 		AddressRemove,
 		AddressBlock,

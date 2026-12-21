@@ -10,6 +10,9 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="log_window">定时诊断</string>
+    <string name="log_window_detail">仅固定事件。级别 / 剩余秒数</string>
+    <string name="log_window_reset">恢复全局级别</string>
     <string name="plan_title">网络设置</string>
     <string name="plan_current">生效中</string>
     <string name="plan_next">下次启动</string>

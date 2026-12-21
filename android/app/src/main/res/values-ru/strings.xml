@@ -10,6 +10,9 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="log_window">Временная диагностика</string>
+    <string name="log_window_detail">Только фиксированные события. Уровень / осталось секунд</string>
+    <string name="log_window_reset">Вернуть общий уровень</string>
     <string name="plan_title">Настройки сети</string>
     <string name="plan_current">Активно</string>
     <string name="plan_next">Следующий запуск</string>
