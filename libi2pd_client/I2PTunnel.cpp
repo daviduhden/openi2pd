@@ -27,6 +27,7 @@
 #include "ClientContext.h"
 #include "Crypto.h"
 #include "I2PTunnel.h"
+#include "HTTPProxy.h"
 #include "util.h"
 
 namespace i2p
@@ -1503,13 +1504,54 @@ namespace client
 
 	I2PServerTunnelHTTP::I2PServerTunnelHTTP (const std::string & name, const std::string & address, uint16_t port,
 		std::shared_ptr<ClientDestination> localDestination, const std::string & host, uint16_t inport, bool gzip,
-		bool i2pheaders)
+		bool i2pheaders, uint16_t proxyPort)
 		: I2PServerTunnel (name, address, port, localDestination, inport, gzip)
 		, m_Host (host)
 		, m_I2PHeaders (i2pheaders)
 		, m_Policy (std::make_shared<I2PServerTunnelHTTPPolicy> ())
+		, m_ProxyPort (proxyPort)
 	{
 		m_Policy->SetHostOverride (host);
+	}
+
+	void I2PServerTunnelHTTP::Start ()
+	{
+		if (!m_ProxyPort) return I2PServerTunnel::Start ();
+		if (IsRunning () && HasBoundProxy ()) return;
+
+		// A mapped backend must never expose our proxy through
+		// the public server. Reject aliases before DNS resolution.
+		if (m_ProxyPort == GetPort () || std::ranges::any_of (GetTargets ().Entries (),
+			[this] (const auto & target) { return target.second.port == m_ProxyPort; }))
+			throw std::invalid_argument ("Proxy and HTTP backend ports must differ");
+
+		class PairedProxy final : public i2p::proxy::HTTPProxy
+		{
+		public:
+			using HTTPProxy::HTTPProxy;
+			bool ReuseAddress () const override { return false; }
+		};
+		// Each start allocates a fresh listener. Pending accepts
+		// from an old generation cannot reach its successor.
+		m_Proxy = std::make_shared<PairedProxy> (GetName (), "127.0.0.1", m_ProxyPort, "", false, false,
+			GetLocalDestination ());
+		try
+		{
+			m_Proxy->Start ();
+			I2PServerTunnel::Start ();
+			if (!HasInstalledAcceptor ()) throw std::runtime_error ("Paired server unavailable");
+		}
+		catch (...)
+		{
+			Stop (true);
+			throw;
+		}
+	}
+
+	void I2PServerTunnelHTTP::Stop (bool forced)
+	{
+		if (auto proxy = std::move (m_Proxy)) proxy->Stop ();
+		I2PServerTunnel::Stop (forced);
 	}
 
 	void I2PServerTunnelHTTP::SetHostOverride (const std::string & host)

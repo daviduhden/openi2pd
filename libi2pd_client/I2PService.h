@@ -398,9 +398,9 @@ namespace client
 	constexpr size_t MAX_ACCEPTED_HANDLERS = 1024;
 
 	/// Listener that creates one service handler per accepted socket.
-	/// @warning A successful accept completion can race Stop()
-	///          and publish after the handler snapshot; Stop() does not
-	///          share an admission lock with it.
+	/// Serialize lifecycle calls. Admission takes the accept lock
+	/// before handler publication and initial asynchronous setup.
+	/// A handler must not re-enter Start or Stop synchronously.
 	template <typename Protocol> class ServiceAcceptor : public I2PService
 	{
 	public:
@@ -414,32 +414,50 @@ namespace client
 		virtual ~ServiceAcceptor () { Stop (); }
 		void Start () override
 		{
-			I2PService::Start ();
-			m_Acceptor.reset (new typename Protocol::acceptor (GetService (), m_LocalEndpoint));
-			// update the local end point in case port has been set zero and got
-			// updated now
-			m_LocalEndpoint = m_Acceptor->local_endpoint ();
-			m_Acceptor->listen ();
-			Accept ();
+			// Bind before publishing the running state. In particular,
+			// a failed bidirectional proxy must leave no live listener.
+			auto listener = std::make_shared<typename Protocol::acceptor> (GetService (), GetLocalEndpoint (),
+				ReuseAddress ());
+			try
+			{
+				I2PService::Start ();
+				std::lock_guard admission (m_AcceptMutex);
+				m_LocalEndpoint = listener->local_endpoint ();
+				m_Acceptor = std::move (listener);
+				Accept ();
+			}
+			catch (...)
+			{
+				ServiceAcceptor::Stop ();
+				throw;
+			}
 		}
 		void Stop () override
 		{
-			if (m_Acceptor)
 			{
-				m_Acceptor->close ();
-				m_Acceptor.reset (nullptr);
+				std::lock_guard admission (m_AcceptMutex);
+				if (m_Acceptor)
+				{
+					boost::system::error_code ignored;
+					m_Acceptor->close (ignored);
+					m_Acceptor.reset ();
+				}
 			}
-			// Mark the service stopped before clearing the current handlers. The
-			// accept callback does not check this flag under the registry lock,
-			// so an already-completed accept may still race this snapshot.
+			// Retire the accept generation before snapshotting handlers.
 			I2PService::Stop ();
 			ClearHandlers ();
 		}
-		const typename Protocol::endpoint & GetLocalEndpoint () const { return m_LocalEndpoint; };
+		typename Protocol::endpoint GetLocalEndpoint () const
+		{
+			std::lock_guard admission (m_AcceptMutex);
+			return m_LocalEndpoint;
+		}
 
 		const char * GetName () const override { return "Generic TCP/IP accepting daemon"; }
 
 	protected:
+		/// Paired listeners may require exclusive local binding.
+		virtual bool ReuseAddress () const { return true; }
 		virtual std::shared_ptr<I2PServiceHandler> CreateHandler (std::shared_ptr<typename Protocol::socket> socket)
 			= 0;
 
@@ -453,8 +471,9 @@ namespace client
 			// keeps the historical behaviour.
 			std::weak_ptr<ServiceAcceptor> weakSelf
 				= std::static_pointer_cast<ServiceAcceptor> (weak_from_this ().lock ());
+			std::weak_ptr<typename Protocol::acceptor> generation = m_Acceptor;
 			m_Acceptor->async_accept (*newSocket,
-				[newSocket, weakSelf] (const boost::system::error_code & ecode)
+				[newSocket, weakSelf, generation] (const boost::system::error_code & ecode)
 				{
 					auto self = weakSelf.lock ();
 					if (!self)
@@ -463,7 +482,9 @@ namespace client
 						newSocket->close (ignored);
 						return;
 					}
-					if (ecode == boost::asio::error::operation_aborted) return;
+					std::lock_guard admission (self->m_AcceptMutex);
+					if (!self->m_Acceptor || generation.lock () != self->m_Acceptor ||
+						ecode == boost::asio::error::operation_aborted) return;
 					if (!ecode)
 					{
 						if (self->GetNumHandlers () >= MAX_ACCEPTED_HANDLERS)
@@ -494,7 +515,8 @@ namespace client
 
 	private:
 		typename Protocol::endpoint m_LocalEndpoint;
-		std::unique_ptr<typename Protocol::acceptor> m_Acceptor;
+		mutable std::mutex m_AcceptMutex;
+		std::shared_ptr<typename Protocol::acceptor> m_Acceptor;
 	};
 
 	class TCPIPAcceptor : public ServiceAcceptor<boost::asio::ip::tcp>

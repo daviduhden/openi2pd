@@ -116,6 +116,13 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
   failure without logging. This is not a process-wide allocator hook.
   Keep concurrent failures in `test-daemon-init-rollback`.
 
+For a paired HTTP server, check consent before creating an identity,
+reject proxy ports reflected by default or mapped backends, bind on
+loopback before installing the public acceptor and retire both roles.
+Every ServiceAcceptor completion must still own its bind generation
+under the same mutex used to detach the listener. Keep initial handler
+setup nonblocking and free of synchronous lifecycle re-entry.
+
 For Streamr, trace the signed protocol 17 subscription and reversed
 port pair separately from the unauthenticated protocol 18 payload. Keep
 the sink loopback-only, charge the full fanout before dispatch, and

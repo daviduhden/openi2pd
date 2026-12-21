@@ -49,6 +49,7 @@ namespace client
 	const char I2P_TUNNELS_SECTION_TYPE_SOCKSIRC[] = "socksirc";
 	const char I2P_TUNNELS_SECTION_TYPE_SERVER[] = "server";
 	const char I2P_TUNNELS_SECTION_TYPE_HTTP[] = "http";
+	const char I2P_TUNNELS_SECTION_TYPE_BIDIR[] = "httpbidirserver";
 	const char I2P_TUNNELS_SECTION_TYPE_IRC[] = "irc";
 	const char I2P_TUNNELS_SECTION_TYPE_STREAMR_CLIENT[] = "streamrclient";
 	const char I2P_TUNNELS_SECTION_TYPE_STREAMR_SERVER[] = "streamrserver";

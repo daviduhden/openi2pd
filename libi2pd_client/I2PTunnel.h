@@ -346,7 +346,7 @@ namespace client
 		// Java I2PTunnelServer.stop(forced): stop accepting in both cases;
 		// close the live stream/socket pairs only when forced or when nothing
 		// is in use. Stop() is the forced form used by daemon shutdown.
-		void Stop (bool forced);
+		virtual void Stop (bool forced);
 		bool IsInUse () const { return GetNumHandlers () > 0; }
 
 		void SetAccessList (const std::set<i2p::data::IdentHash> & accessList);
@@ -398,6 +398,7 @@ namespace client
 		void DetachAcceptor (); // called before the tunnels are read again on reload
 
 	protected:
+		bool HasInstalledAcceptor () const { return m_HasAcceptor; }
 		virtual bool SupportsHTTPRejection () const { return false; }
 		virtual void HandleAccept (std::shared_ptr<i2p::stream::Stream> stream);
 		void Connect (std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target);
@@ -536,7 +537,20 @@ namespace client
 	public:
 		I2PServerTunnelHTTP (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<ClientDestination> localDestination, const std::string & host, uint16_t inport = 0,
-			bool gzip = true, bool i2pheaders = true);
+			bool gzip = true, bool i2pheaders = true, uint16_t proxyPort = 0);
+
+		/// A nonzero proxy port opts into a fixed loopback proxy
+		/// with the same identity. Lifecycle calls are serialized
+		/// by the caller. A failed start stops both components.
+		void Start () override;
+		using I2PServerTunnel::Stop;
+		void Stop (bool forced) override;
+		uint16_t ProxyPort () const { return m_ProxyPort; }
+		/// Observe the active paired identity during quiescence.
+		bool HasBoundProxy () const
+		{
+			return m_Proxy && m_Proxy->IsRunning () && m_Proxy->GetLocalDestination () == GetLocalDestination ();
+		}
 
 		void SetHostOverride (const std::string & host);
 		bool SetSpoofedHost (uint16_t port, const std::string & host, std::string & error);
@@ -556,6 +570,8 @@ namespace client
 		std::weak_ptr<const i2p::data::IdentityEx> m_From;
 		bool m_I2PHeaders;
 		std::shared_ptr<I2PServerTunnelHTTPPolicy> m_Policy;
+		const uint16_t m_ProxyPort;
+		std::shared_ptr<TCPIPAcceptor> m_Proxy;
 	};
 
 	class I2PServerTunnelIRC : public I2PServerTunnel

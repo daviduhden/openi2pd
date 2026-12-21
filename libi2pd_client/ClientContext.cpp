@@ -461,8 +461,8 @@ namespace client
 			info.running = tunnel->IsRunning ();
 			if (auto localDestination = tunnel->GetLocalDestination ())
 				info.destination = localDestination->GetIdentHash ().ToBase32 ();
-			if (dynamic_cast<I2PServerTunnelHTTP *> (tunnel.get ()))
-				info.kind = "http";
+			if (auto http = dynamic_cast<I2PServerTunnelHTTP *> (tunnel.get ()))
+				info.kind = http->ProxyPort () ? I2P_TUNNELS_SECTION_TYPE_BIDIR : I2P_TUNNELS_SECTION_TYPE_HTTP;
 			else if (dynamic_cast<I2PServerTunnelIRC *> (tunnel.get ()))
 				info.kind = "irc";
 			else
@@ -1544,12 +1544,20 @@ namespace client
 				}
 
 				else if (type == I2P_TUNNELS_SECTION_TYPE_SERVER || type == I2P_TUNNELS_SECTION_TYPE_HTTP
-					|| type == I2P_TUNNELS_SECTION_TYPE_IRC || type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER)
+					|| type == I2P_TUNNELS_SECTION_TYPE_BIDIR || type == I2P_TUNNELS_SECTION_TYPE_IRC
+					|| type == I2P_TUNNELS_SECTION_TYPE_UDPSERVER)
 				{
 					// mandatory params
 					std::string host = section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST);
 					uint16_t port = section.second.get<uint16_t> (I2P_SERVER_TUNNEL_PORT);
 					std::string keys = section.second.get<std::string> (I2P_SERVER_TUNNEL_KEYS);
+					const bool paired = type == I2P_TUNNELS_SECTION_TYPE_BIDIR;
+					uint16_t proxyPort = 0;
+					if (paired && (!section.second.get<bool> ("shareidentity", false) || keys.empty ()
+						|| keys == "shareddest" || !port
+						|| !ParseLocalPort (section.second.get<std::string> ("proxyport", ""), proxyPort)
+						|| !proxyPort || proxyPort == port))
+						throw std::invalid_argument ("Invalid paired proxy port or identity consent");
 					// optional params
 					uint16_t inPort = section.second.get<uint16_t> (I2P_SERVER_TUNNEL_INPORT, port);
 					std::string accessList = section.second.get<std::string> (I2P_SERVER_TUNNEL_ACCESS_LIST, "");
@@ -1670,13 +1678,13 @@ namespace client
 					}
 
 					std::shared_ptr<I2PServerTunnel> serverTunnel;
-					if (type == I2P_TUNNELS_SECTION_TYPE_HTTP)
+					if (paired || type == I2P_TUNNELS_SECTION_TYPE_HTTP)
 					{
 						std::string hostOverride
 							= section.second.get<std::string> (I2P_SERVER_TUNNEL_HOST_OVERRIDE, "");
 						bool i2pheaders = section.second.get (I2P_SERVER_TUNNEL_I2P_HEADERS, true);
 						serverTunnel = std::make_shared<I2PServerTunnelHTTP> (
-							name, host, port, localDestination, hostOverride, inPort, gzip, i2pheaders);
+							name, host, port, localDestination, hostOverride, inPort, gzip, i2pheaders, proxyPort);
 					}
 					else if (type == I2P_TUNNELS_SECTION_TYPE_IRC)
 					{
@@ -1723,7 +1731,7 @@ namespace client
 						}
 					}
 					// Never verify a default endpoint in place of a bad mapping.
-					if (ssl && invalidTarget) continue;
+					if ((ssl || paired) && invalidTarget) continue;
 					serverTunnel->SetTargets (targets);
 
 					std::string filterDefinition
@@ -1766,7 +1774,7 @@ namespace client
 							serverTunnel->SetLimitAction (limitAction);
 					}
 
-					if (type == I2P_TUNNELS_SECTION_TYPE_HTTP)
+					if (paired || type == I2P_TUNNELS_SECTION_TYPE_HTTP)
 					{
 						auto httpTunnel = std::static_pointer_cast<I2PServerTunnelHTTP> (serverTunnel);
 
@@ -1817,7 +1825,9 @@ namespace client
 							// Reusing a plaintext service here would silently
 							// ignore TLS enabled by a reload. Replace the whole
 							// policy, including mappings and trust anchors.
-							if (existing && !existing->isUpdated && (ssl || existing->GetSSLCtx ()
+							auto previousHTTP = std::dynamic_pointer_cast<I2PServerTunnelHTTP> (existing);
+							if (existing && !existing->isUpdated && (paired || (previousHTTP && previousHTTP->ProxyPort ())
+								|| ssl || existing->GetSSLCtx ()
 								|| existing->HasAdmissionPolicy () || serverTunnel->HasAdmissionPolicy ()))
 							{
 								ins.first->second = serverTunnel;

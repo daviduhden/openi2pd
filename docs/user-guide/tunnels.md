@@ -111,6 +111,9 @@ Type          | Description
 ------------- | --------------------------------------
 server        | Generic server tunnel to setup any TCP service in I2P network
 http          | HTTP server tunnel to setup a website in I2P
+httpbidirserver | HTTP server paired with a loopback proxy on the same I2P destination
+streamrserver | Loopback UDP producer with signed subscriber control
+streamrclient | Streamr subscriber forwarding raw payloads to a loopback player
 irc           | IRC server tunnel to setup IRC server in I2P
 udpserver     | Forwards traffic from N I2P destinations to local UDP endpoint
 torrents      | BitTorrent over I2P tunnel with optional loopback JSON-RPC
@@ -295,6 +298,17 @@ Server/http tunnels
 
 *http* tunnels are configured just like regular server tunnels, except the 'Host:' field
 must be assigned to the address provided in configuration. i2pd will also resolve it if necessary.
+
+Use `type = httpbidirserver` only if you intend every proxy request to
+be linkable to this public server. Set `shareidentity = true` explicitly
+and supply `proxyport` in 1..65535. Use a dedicated key file or
+`transient`. The shared router destination is refused. The local proxy
+binds to 127.0.0.1 only, inherits `httpproxy.auth.*`, and has neither an
+outproxy nor an address helper. Without authentication any local process
+can act through the server identity. Do not expose this port through a
+different tunnel or a forwarding rule. Its port must differ from the
+server backend and every mapped backend. A bind error prevents incoming
+service. Administrative stop closes the pair.
 
 Here's an example of an http tunnel:
 

@@ -19,6 +19,8 @@
 #include <initializer_list>
 #include <memory>
 #include <string>
+#include <stdexcept>
+#include <boost/system/system_error.hpp>
 
 #include <boost/asio.hpp>
 
@@ -156,6 +158,39 @@ int main ()
 	if (!defaultDestination) defaultDestination = destination.CreateStreamingDestination (0);
 	assert (defaultDestination);
 	assert (!defaultDestination->IsAcceptorSet ());
+
+	// Binding the local proxy must precede public acceptance.
+	{
+		using TCP = boost::asio::ip::tcp;
+		using Tunnel = i2p::client::I2PServerTunnelHTTP;
+		TCP::acceptor conflict (fixture.service,
+			TCP::endpoint (boost::asio::ip::address_v4::loopback (), 0), false);
+		const auto endpoint = conflict.local_endpoint ();
+		auto paired = std::make_shared<Tunnel> ("paired", "127.0.0.1", 80,
+			fixture.destination, "", 0, false, true, endpoint.port ());
+		bool refused = false;
+		try { paired->Start (); }
+		catch (const boost::system::system_error &) { refused = true; }
+		assert (refused && !paired->IsRunning () && !paired->HasBoundProxy ());
+		assert (!defaultDestination->IsAcceptorSet ());
+		conflict.close ();
+		paired->Start ();
+		assert (paired->HasBoundProxy () && defaultDestination->IsAcceptorSet ());
+		paired->Stop (true);
+		assert (!paired->HasBoundProxy () && !defaultDestination->IsAcceptorSet ());
+		paired->Start ();
+		assert (paired->HasBoundProxy () && defaultDestination->IsAcceptorSet ());
+		paired->Stop ();
+		assert (!paired->HasBoundProxy () && !defaultDestination->IsAcceptorSet ());
+		TCP::acceptor reclaimed (fixture.service, endpoint, false);
+
+		auto reflected = std::make_shared<Tunnel> ("reflected", "127.0.0.1", 80,
+			fixture.destination, "", 0, false, true, 80);
+		bool invalid = false;
+		try { reflected->Start (); }
+		catch (const std::invalid_argument &) { invalid = true; }
+		assert (invalid && !reflected->IsRunning () && !reflected->HasBoundProxy ());
+	}
 
 	// Missing peer identity must fail before WEBIRC formatting (including
 	// local_endpoint()) or USER rewriting, and before an upstream connect.
