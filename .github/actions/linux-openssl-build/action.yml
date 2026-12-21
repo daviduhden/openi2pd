@@ -125,6 +125,7 @@ runs:
           -DI2PD_REQUIRE_PERL=ON \
           -DI2PD_WARNINGS_AS_ERRORS="$STRICT_WARNINGS" \
           -DI2PD_BUILD_TUI=ON -DI2PD_OPENSSL_EXPECT=OpenSSL \
+          -DI2PD_BUILD_MAIL=ON \
           -DI2PD_OPENSSL_EXPECT_MAJOR="$OPENSSL_BRANCH_INPUT" \
           2>&1 | tee configure.log
         cmake --build build-output --parallel 2 2>&1 | tee build.log

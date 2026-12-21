@@ -457,6 +457,59 @@ ssl                 | Require authenticated TLS 1.2 or newer to the upstream ser
 sslca               | Optional absolute path to a PEM bundle of trusted CA certificates, replacing the provider defaults for this tunnel. Requires `ssl = true`.
 i2pheaders          | Add X-I2P-* headers to HTTP requests. (default: true)
 
+### Optional local mail client
+
+`-DI2PD_BUILD_MAIL=ON` adds `i2pd-mail` to a Unix build with the
+ncursesw TUI enabled. Run the separate binary from the build directory
+in a UTF-8 terminal. The router and installed packages do not depend on
+it. The client follows the local Postman ports used by I2P Java SusiMail.
+Configure two client tunnels in `tunnels.conf` before using it.
+
+```ini
+[mail-receive]
+type = client
+address = 127.0.0.1
+port = 7660
+destination = pop.postman.i2p
+destinationport = 110
+
+[mail-send]
+type = client
+address = 127.0.0.1
+port = 7659
+destination = smtp.postman.i2p
+destinationport = 25
+```
+
+**Only use these ports on a trusted host.** Check the two destination
+mappings against trusted addresses and verify that the intended tunnels
+own both listeners. Another local process could listen on an unused
+port. Loopback and a successful protocol greeting cannot authenticate
+the listener. POP3 USER/PASS and SMTP AUTH LOGIN carry recoverable
+credentials through those tunnels to the mail provider. There is no
+additional TLS layer or end-to-end mail encryption. No mail credentials
+are sent through administrative IPC. The program disables core dumps,
+asks for a password per operation and has no credential file or logs.
+
+- Press `r` and enter an account name without the domain. Enter a POP3
+  number or leave it empty to read the newest message. Numbers are
+  session-relative and can change. Scroll with the arrow keys and
+  close with `q`. Retrieval never issues a deletion.
+- Press `w` to send to one local `@mail.i2p` account. Enter only the
+  account name. Subjects allow 45 UTF-8 bytes and bodies allow 16 KiB
+  in lines of up to 512 bytes. Enter a single dot to finish, check the
+  address and confirm before entering the password. Passwords accept
+  1 to 128 printable ASCII characters. Escape cancels input.
+- The terminal waits for one transaction for up to 45 seconds. If
+  confirmation is lost after submission, check delivery before sending
+  again. The client never retries automatically.
+
+The reader accepts messages up to 256 KiB with up to 32 MIME parts
+and four nested levels. It displays the first inline plain text part
+as UTF-8, including quoted-printable and Base64 bodies. HTML, attachments
+and remote resources are never opened. Unsupported messages can fail
+to display. There is no automatic retrieval, offline cache or DNS lookup.
+
 ### Sharing a server address
 
 Select a server in the TUI services list and press `p` to see its complete

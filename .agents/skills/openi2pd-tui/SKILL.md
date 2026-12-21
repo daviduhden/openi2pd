@@ -100,6 +100,13 @@ the console.
 
 ## Known issues and decisions
 
+- Review `mail/main.cpp` separately from the service screens. The
+  optional Unix `i2pd-mail` process only opens two numeric loopback
+  tunnel endpoints. Keep credentials out of daemon commands, argv,
+  persistent account files and diagnostics. Verify POP3 dot unstuffing,
+  bounded nested MIME and ambiguous SMTP completion in `test-mail`.
+  Scripted failures cannot establish the identity of a local listener.
+
 - Service review is local to the current view. Keep the 64-row selection
   separate from the 16-ticket request. Group UDP servers by public
   destination before choosing page breaks, then confirm each page once.
