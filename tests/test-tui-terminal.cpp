@@ -316,6 +316,35 @@ static void TestUtf8Backspace ()
 	}
 }
 
+static void TestPromptLimit ()
+{
+	text::PromptBuffer buffer;
+	const std::string full (2048, 'a');
+	assert (buffer.Reset (full));
+	assert (buffer.View () == full);
+	buffer.Append ('b');
+	assert (buffer.Overflowed () && buffer.View ().empty ());
+	// No suffix or backspace may turn overflow into confirmation.
+	buffer.Backspace ();
+	buffer.Append ('y');
+	assert (buffer.Overflowed () && buffer.View ().empty ());
+	assert (!buffer.Reset (full + "b"));
+	assert (buffer.Overflowed () && buffer.View ().empty ());
+	assert (buffer.Reset ());
+	assert (!buffer.Overflowed () && buffer.View ().empty ());
+
+	const auto prefix = full.substr (0, 2045);
+	const std::string scalar = "\xE4\xB8\xAD";
+	assert (buffer.Reset (prefix));
+	for (char byte : scalar) buffer.Append (byte);
+	assert (!buffer.Overflowed () && buffer.View () == prefix + scalar);
+	buffer.Backspace ();
+	assert (buffer.View () == prefix);
+	assert (buffer.Reset (prefix + "x"));
+	for (char byte : scalar) buffer.Append (byte);
+	assert (buffer.Overflowed () && buffer.View ().empty ());
+}
+
 int main ()
 {
 	i2p::tui::Dashboard layout;
@@ -330,5 +359,6 @@ int main ()
 	TestTextEncoding ();
 	TestColumnBudget ();
 	TestUtf8Backspace ();
+	TestPromptLimit ();
 	return 0;
 }

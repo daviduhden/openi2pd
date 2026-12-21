@@ -952,6 +952,7 @@ namespace i18n
 			{ "OK", "正常" },
 			{ "Proxy", "代理" },
 			{ "Warning", "警告" },
+			{ "input exceeds 2048 bytes", "输入超过 2048 字节" },
 			{ "input is not complete valid UTF-8", "输入不是完整有效的 UTF-8" },
 			{ "%ldd %02ld:%02ld:%02ld", "%ld天 %02ld:%02ld:%02ld" },
 			{ "%llud %02lluh", "%llu天 %02llu小时" },

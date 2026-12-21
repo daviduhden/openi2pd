@@ -101,6 +101,12 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+When a modal prompt displaces the status row, show the same translated
+failure while editing and after submission. Use the source key directly
+with `tr` in the modal renderer and pass that key to `SetStatus` after
+the prompt closes. Translate the diagnostic without including rejected
+input, and measure terminal columns independently of input byte limits.
+
 For torrent batch reports, map each validated outcome token to its
 own translated message. Keep the numeric ID separate. Distinguish an
 unchanged state from a blocked resume or an uncertain change, even

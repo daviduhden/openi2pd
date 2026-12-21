@@ -243,6 +243,47 @@ namespace tui
 					value.pop_back ();
 			}
 
+			/// Modal input keeps overflow sticky until an explicit
+			/// reset. A valid UTF-8 prefix can still name the wrong
+			/// destination or file after a paste exceeds the cap.
+			class PromptBuffer
+			{
+			public:
+				static constexpr std::size_t Limit = 2048;
+
+				/// Reject an oversized initial value in full.
+				bool Reset (std::string_view initial = {})
+				{
+					m_Overflow = initial.size () > Limit;
+					if (m_Overflow || initial.empty ()) m_Value.clear ();
+					else m_Value.assign (initial);
+					return !m_Overflow;
+				}
+
+				/// Keep swallowing input until reset after overflow.
+				void Append (char byte)
+				{
+					if (m_Overflow) return;
+					if (m_Value.size () == Limit)
+					{
+						m_Overflow = true;
+						m_Value.clear ();
+					}
+					else m_Value.push_back (byte);
+				}
+
+				void Backspace () { EraseLastUnit (m_Value); }
+				bool Overflowed () const noexcept { return m_Overflow; }
+
+				/// Borrow until the next edit. Before submitting,
+				/// check overflow and validate complete UTF-8.
+				std::string_view View () const noexcept { return m_Value; }
+
+			private:
+				std::string m_Value;
+				bool m_Overflow = false;
+			};
+
 			/*
 			 * Length in bytes of the prefix that fits a column budget.
 			 *

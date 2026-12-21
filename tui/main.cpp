@@ -890,11 +890,6 @@ std::vector<std::string> WrapUtf8 (std::string_view text, int maxWidth)
 	return lines;
 }
 
-void RemoveLastUtf8 (std::string & value)
-{
-	terminal::text::EraseLastUnit (value);
-}
-
 std::string HumanBytes (uint64_t value)
 {
 	static constexpr std::array<const char *, 6> units = { "B", "KiB", "MiB", "GiB", "TiB", "PiB" };
@@ -1890,7 +1885,7 @@ private:
 
 	PromptKind m_Prompt = PromptKind::None;
 	std::string m_PromptLabel;
-	std::string m_InputBuffer;
+	terminal::text::PromptBuffer m_InputBuffer;
 	int m_PendingTorrentId = -1;
 	int m_PendingTorrentTunnel = -1;
 	std::string m_PendingTorrentName;
@@ -3662,8 +3657,12 @@ void App::BeginPrompt (PromptKind kind, std::string_view label, std::string init
 	m_Prompt = kind;
 	m_PendingTunnelName = m_TorrentTunnelName;
 	m_PromptLabel.assign (label);
-	m_InputBuffer = std::move (initial);
-	if (m_InputBuffer.size () > 2048) m_InputBuffer = BoundUtf8 (m_InputBuffer, 2048);
+	if (!m_InputBuffer.Reset (initial))
+	{
+		CancelPrompt ();
+		SetStatus ("input exceeds 2048 bytes", true);
+		return;
+	}
 	m_Dirty = true;
 }
 
@@ -3699,19 +3698,19 @@ bool App::HandlePromptKey (int key)
 	}
 	if (key == terminal::KEY_BACKSPACE || key == 127 || key == 8)
 	{
-		RemoveLastUtf8 (m_InputBuffer);
+		m_InputBuffer.Backspace ();
 		m_Dirty = true;
 		return true;
 	}
 	if (key == terminal::KEY_DC)
 	{
-		m_InputBuffer.clear ();
+		m_InputBuffer.Reset ();
 		m_Dirty = true;
 		return true;
 	}
 	if (key >= 32 && key < 256 && key != 127)
 	{
-		if (m_InputBuffer.size () < 2048) m_InputBuffer.push_back (static_cast<char> (key));
+		m_InputBuffer.Append (static_cast<char> (key));
 		m_Dirty = true;
 		return true;
 	}
@@ -3740,14 +3739,19 @@ bool App::HandlePromptKey (int key)
 /// even when the entered value was rejected.
 void App::CommitPrompt ()
 {
+	if (m_InputBuffer.Overflowed ())
+	{
+		CancelPrompt ();
+		SetStatus ("input exceeds 2048 bytes", true);
+		return;
+	}
 	auto kind = m_Prompt;
 	auto tunnelName = std::move (m_PendingTunnelName);
-	auto input = m_InputBuffer;
+	std::string input (m_InputBuffer.View ());
 	m_Prompt = PromptKind::None;
-	m_InputBuffer.clear ();
+	m_InputBuffer.Reset ();
 	m_Dirty = true;
-	// Input arrives as bytes. A paste stopped at the byte cap may leave
-	// a partial scalar; reject it rather than submitting corrupted data.
+	// Input arrives as bytes. Enter may follow a partial scalar.
 	if (!terminal::text::IsValidUtf8 (input))
 	{
 		SetStatus ("input is not complete valid UTF-8", true);
@@ -4740,7 +4744,7 @@ void App::CancelPrompt ()
 	m_PendingTunnelName.clear ();
 	m_Reviews.clear ();
 	m_ReviewPreview.clear ();
-	m_InputBuffer.clear ();
+	m_InputBuffer.Reset ();
 	m_PendingTorrentId = -1;
 	m_PendingTorrentTunnel = -1;
 	m_PendingTorrentName.clear ();
@@ -6561,8 +6565,10 @@ void App::DrawTorrentStatusLine (int height, int width)
 		int labelColumns = std::max (8, width / 2);
 		auto label = TruncateUtf8 (SanitizeText (m_PromptLabel), labelColumns, true);
 		int available = std::max (0, width - DisplayWidth (label) - 1);
-		auto input = TailUtf8 (m_InputBuffer, available);
+		auto input = TailUtf8 (m_InputBuffer.View (), available);
 		std::string line = " " + label + input;
+		if (m_InputBuffer.Overflowed ())
+			line = i2p::i18n::tr ("input exceeds 2048 bytes");
 		terminal::SetAttribute (m_Theme.Attributes (ThemeRole::SelectedRow));
 		PutLine (row, line, width);
 		terminal::SetAttribute (terminal::ATTR_NORMAL);

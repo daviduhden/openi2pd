@@ -1006,6 +1006,7 @@ namespace i18n
 			{ "OK", "В норме" },
 			{ "Proxy", "Прокси" },
 			{ "Warning", "Предупреждение" },
+			{ "input exceeds 2048 bytes", "размер ввода превышает 2048 байт" },
 			{ "input is not complete valid UTF-8", "ввод не является полной корректной последовательностью UTF-8" },
 			{ "%ldd %02ld:%02ld:%02ld", "%ld д %02ld:%02ld:%02ld" },
 			{ "%llud %02lluh", "%llu д %02llu ч" },

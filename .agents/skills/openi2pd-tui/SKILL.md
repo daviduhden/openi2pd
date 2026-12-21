@@ -100,6 +100,14 @@ the console.
 
 ## Known issues and decisions
 
+Review the input byte cap independently of UTF-8 validity and rendering
+width. `terminal::text::PromptBuffer` rejects oversized prefilled values,
+discards an overflowing paste and keeps the prompt modal. Backspace and
+subsequent bytes cannot revive a prefix or produce a confirmation. Delete
+resets the field. Enter must reject overflow before dispatch, including
+for commands that accept an empty operand. Extend `TestPromptLimit` for
+both ASCII and split multibyte input.
+
 - Keep netDb filter tokens in `DirectoryFilters`. Exercise the parser,
   daemon predicate and keyboard cycle together. Both directory views
   consume one header row before data. Reserve it when clamping scroll

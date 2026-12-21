@@ -1015,6 +1015,7 @@ namespace i18n
 			{ "OK", "Correcto" },
 			{ "Proxy", "Proxy" },
 			{ "Warning", "Advertencia" },
+			{ "input exceeds 2048 bytes", "la entrada supera los 2048 bytes" },
 			{ "input is not complete valid UTF-8", "la entrada no es una secuencia UTF-8 válida y completa" },
 			{ "%ldd %02ld:%02ld:%02ld", "%ld d %02ld:%02ld:%02ld" },
 			{ "%llud %02lluh", "%llu d %02llu h" },
