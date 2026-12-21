@@ -1065,9 +1065,11 @@ precede hashing. Recheck the piece at the queued announcement boundary.
 `i2p::data::IdentHash` router/destination identity, never the 20-byte
 `Torrent::InfoHash`; fixtures that only need a nonzero peer must fill an
 `IdentHash` (CE-5BDA-01). Stage parsed `private` markers and commit
-`m_IsPrivate` only after the complete info document validates: a
-truncated `i1` can consume the enclosing dictionary terminator and
-otherwise leak private state into an errored parse (TF-34FA-01).
+`m_IsPrivate` only after the complete info document validates, including
+the preview-only return path so `PreviewMetainfo` preserves a valid
+string marker: a truncated `i1` can consume the enclosing dictionary
+terminator and otherwise leak private state into an errored parse
+(TF-34FA-01).
 Torrent admission requires a valid reservation root directory; to test
 a later durability-write failure, keep the root valid and block its
 `.openi2pd-state` child rather than making the root a regular file.

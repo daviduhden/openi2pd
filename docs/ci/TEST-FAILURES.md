@@ -2517,7 +2517,10 @@ full suite showed 99%, four failures of 286):
   enclosing dictionary terminator and parsed as a valid integer before
   the enclosing dictionary failed validation. Stage the marker in
   `ParseInfo` and commit `m_IsPrivate` only after the complete document
-  validates. This is a parser-state fix, not a marker relaxation.
+  validates. Commit it before the preview-only return as well so
+  `PreviewMetainfo` sees a valid string marker; otherwise both
+  `test-torrent-bencode` and `test-torrents-security` fail on preview
+  privacy. This is a parser-state fix, not a marker relaxation.
 
 The Linux floor jobs also failed the same four; all other tests passed.
 Fresh CI is required for the corrected candidate.

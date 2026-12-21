@@ -3027,7 +3027,11 @@ namespace torrents
 			LogPrint (eLogError, "Torrents: Missing or empty torrent name");
 			m_Error = eTorrentErrorMalformedMetaInfo;
 		}
-		if (m_PreviewOnly) return len;
+		if (m_PreviewOnly)
+		{
+			if (!m_Error && sawPrivateMarker) m_IsPrivate = privateMarker;
+			return len;
+		}
 		if (m_Error == eTorrentErrorNoError && m_IsSingleFile && !m_Name.empty ()) // single file
 			m_Files.emplace_back (std::make_shared<TorrentFile> (m_Name, m_Length));
 		if (m_Error == eTorrentErrorNoError)
