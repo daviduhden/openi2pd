@@ -109,6 +109,9 @@ peer or add a hidden external checkout. The reference is for reading only.
   and close on exhausted wait authority. SSU2 admission is lossy.
   Check the split burst, abandoned tickets and stale generations in
   `test-transports-prestart-send` when changing the directional budget.
+  Keep the initial 64-byte NTCP2 wait inside its original deadline.
+  Subsequent handshake transfers enter the socket executor before
+  using the budget timer. The rejection drain has its own timing policy.
 
 - SSU2 data-phase MTU sampling uses original packets from the current
   validated path only. Freeze sampling during a challenge. Reset the

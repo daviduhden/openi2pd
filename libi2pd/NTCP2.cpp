@@ -1002,6 +1002,31 @@ namespace transport
 		return derived;
 	}
 
+	// Crypto work may finish on the establisher thread. Admit each
+	// exact transfer on the socket executor, which owns both timers.
+	// Only one handshake operation is outstanding. The session owns
+	// its establisher until the final handshake completion.
+	void NTCP2Session::TransferHandshake (bool inbound, boost::asio::mutable_buffer buffer, HandshakeHandler handler)
+	{
+		boost::asio::post (m_Server.GetService (), [self = shared_from_this (), inbound, buffer, handler]
+		{
+			if (self->IsTerminated () || !self->m_Establisher) return;
+			self->WithBudget (inbound, buffer.size (), true, [inbound, buffer, handler] (NTCP2Session & session)
+			{
+				if (!session.m_Establisher) return;
+				auto done = [owner = session.shared_from_this (), handler]
+					(const boost::system::error_code & ec, size_t transferred)
+				{
+					if (!owner->IsTerminated ()) ((*owner).*handler) (ec, transferred);
+				};
+				if (inbound)
+					boost::asio::async_read (session.m_Socket, buffer, boost::asio::transfer_all (), std::move (done));
+				else
+					boost::asio::async_write (session.m_Socket, buffer, boost::asio::transfer_all (), std::move (done));
+			});
+		});
+	}
+
 	void NTCP2Session::SendSessionRequest ()
 	{
 		if (!m_Establisher->CreateSessionRequestMessage (m_Server.GetEstablisherRng ()))
@@ -1012,10 +1037,8 @@ namespace transport
 		}
 		// send message
 		m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch ();
-		boost::asio::async_write (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer, m_Establisher->m_BufferLen),
-			boost::asio::transfer_all (),
-			std::bind (&NTCP2Session::HandleSessionRequestSent, shared_from_this (), std::placeholders::_1,
-				std::placeholders::_2));
+		TransferHandshake (false, boost::asio::buffer (m_Establisher->m_Buffer, m_Establisher->m_BufferLen),
+			&NTCP2Session::HandleSessionRequestSent);
 	}
 
 	void NTCP2Session::HandleSessionRequestSent (const boost::system::error_code & ecode, std::size_t bytes_transferred)
@@ -1035,10 +1058,8 @@ namespace transport
 			if (m_Establisher->m_CryptoType > i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
 				len += i2p::crypto::GetMLKEMCipherTextLen (m_Establisher->m_CryptoType) + 16;
 #endif
-			boost::asio::async_read (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer, len),
-				boost::asio::transfer_all (),
-				std::bind (&NTCP2Session::HandleSessionCreatedReceived, shared_from_this (), std::placeholders::_1,
-					std::placeholders::_2));
+			TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer, len),
+				&NTCP2Session::HandleSessionCreatedReceived);
 		}
 	}
 
@@ -1092,10 +1113,8 @@ namespace transport
 			if (pq)
 			{
 				auto keyLen = i2p::crypto::GetMLKEMPublicKeyLen (m_Establisher->m_CryptoType);
-				boost::asio::async_read (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer + 64, keyLen + 16),
-					boost::asio::transfer_all (),
-					std::bind (&NTCP2Session::HandleSessionRequestMLKEMReceived, shared_from_this (),
-						std::placeholders::_1, std::placeholders::_2));
+				TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer + 64, keyLen + 16),
+					&NTCP2Session::HandleSessionRequestMLKEMReceived);
 				return;
 			}
 #endif
@@ -1103,10 +1122,8 @@ namespace transport
 			{
 				if (len + paddingLen <= m_Establisher->m_MaxMsgSize)
 				{
-					boost::asio::async_read (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer + len, paddingLen),
-						boost::asio::transfer_all (),
-						std::bind (&NTCP2Session::HandleSessionRequestPaddingReceived, shared_from_this (),
-							std::placeholders::_1, std::placeholders::_2));
+					TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer + len, paddingLen),
+						&NTCP2Session::HandleSessionRequestPaddingReceived);
 				}
 				else
 				{
@@ -1196,10 +1213,8 @@ namespace transport
 		}
 		// send message
 		m_HandshakeInterval = i2p::util::GetMillisecondsSinceEpoch ();
-		boost::asio::async_write (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer, m_Establisher->m_BufferLen),
-			boost::asio::transfer_all (),
-			std::bind (&NTCP2Session::HandleSessionCreatedSent, shared_from_this (), std::placeholders::_1,
-				std::placeholders::_2));
+		TransferHandshake (false, boost::asio::buffer (m_Establisher->m_Buffer, m_Establisher->m_BufferLen),
+			&NTCP2Session::HandleSessionCreatedSent);
 	}
 
 	void NTCP2Session::HandleSessionCreatedReceived (
@@ -1234,11 +1249,8 @@ namespace transport
 			{
 				if (m_Establisher->m_BufferLen + paddingLen <= m_Establisher->m_MaxMsgSize)
 				{
-					boost::asio::async_read (m_Socket,
-						boost::asio::buffer (m_Establisher->m_Buffer + m_Establisher->m_BufferLen, paddingLen),
-						boost::asio::transfer_all (),
-						std::bind (&NTCP2Session::HandleSessionCreatedPaddingReceived, shared_from_this (),
-							std::placeholders::_1, std::placeholders::_2));
+					TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer + m_Establisher->m_BufferLen, paddingLen),
+						&NTCP2Session::HandleSessionCreatedPaddingReceived);
 				}
 				else
 				{
@@ -1307,11 +1319,8 @@ namespace transport
 			return;
 		}
 		// send message
-		boost::asio::async_write (m_Socket,
-			boost::asio::buffer (m_Establisher->m_SessionConfirmedBuffer.get (), m_Establisher->m3p2Len + 48),
-			boost::asio::transfer_all (),
-			std::bind (&NTCP2Session::HandleSessionConfirmedSent, shared_from_this (), std::placeholders::_1,
-				std::placeholders::_2));
+		TransferHandshake (false, boost::asio::buffer (m_Establisher->m_SessionConfirmedBuffer.get (), m_Establisher->m3p2Len + 48),
+			&NTCP2Session::HandleSessionConfirmedSent);
 	}
 
 	void NTCP2Session::HandleSessionConfirmedSent (
@@ -1364,11 +1373,8 @@ namespace transport
 			ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionCreated sent");
 			m_Establisher->m_SessionConfirmedBuffer
 				= std::make_unique_for_overwrite<uint8_t[]> (m_Establisher->m3p2Len + 48);
-			boost::asio::async_read (m_Socket,
-				boost::asio::buffer (m_Establisher->m_SessionConfirmedBuffer.get (), m_Establisher->m3p2Len + 48),
-				boost::asio::transfer_all (),
-				std::bind (&NTCP2Session::HandleSessionConfirmedReceived, shared_from_this (), std::placeholders::_1,
-					std::placeholders::_2));
+			TransferHandshake (true, boost::asio::buffer (m_Establisher->m_SessionConfirmedBuffer.get (), m_Establisher->m3p2Len + 48),
+				&NTCP2Session::HandleSessionConfirmedReceived);
 		}
 	}
 
@@ -1658,13 +1664,17 @@ namespace transport
 		SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
 		ScheduleInitialReadDeadline ();
 		const auto generation = m_InitialReadGeneration.load (std::memory_order_relaxed);
-		boost::asio::async_read (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer, 64),
-			boost::asio::transfer_all (),
-			[self = shared_from_this (), generation] (const boost::system::error_code & ecode, size_t transferred)
-			{
-				if (generation == self->m_InitialReadGeneration.load (std::memory_order_relaxed))
-					self->HandleSessionRequestReceived (ecode, transferred);
-			});
+		WithBudget (true, 64, true, [generation] (NTCP2Session & session)
+		{
+			if (generation != session.m_InitialReadGeneration.load (std::memory_order_relaxed)) return;
+			boost::asio::async_read (session.m_Socket, boost::asio::buffer (session.m_Establisher->m_Buffer, 64),
+				boost::asio::transfer_all (),
+				[self = session.shared_from_this (), generation] (const boost::system::error_code & ecode, size_t transferred)
+				{
+					if (generation == self->m_InitialReadGeneration.load (std::memory_order_relaxed))
+						self->HandleSessionRequestReceived (ecode, transferred);
+				});
+		});
 	}
 
 	void NTCP2Session::ScheduleInitialReadDeadline ()

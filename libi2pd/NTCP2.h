@@ -462,6 +462,8 @@ namespace transport
 		bool SetSipKeys (const uint8_t * sendSipKey, const uint8_t * receiveSipKey);
 
 		// establish
+		using HandshakeHandler = void (NTCP2Session::*) (const boost::system::error_code &, size_t);
+		void TransferHandshake (bool inbound, boost::asio::mutable_buffer buffer, HandshakeHandler handler);
 		void SendSessionRequest ();
 		void SendSessionCreated ();
 		void SendSessionConfirmed ();

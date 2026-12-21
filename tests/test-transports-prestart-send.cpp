@@ -60,6 +60,19 @@ void CheckTransportBudget ()
 	assert (!second);
 	assert (budget.Snapshot ().waits == 2 && budget.Snapshot ().refused == 2);
 
+	// A handshake may use control credit while a data frame waits.
+	// When that reserve runs out it must join the same FIFO.
+	budget.Reset (128, 128, now);
+	assert (budget.Stream (65536, false, first, now) == Result::Granted);
+	assert (budget.Stream (40960, false, first, now) == Result::Granted);
+	assert (budget.Stream (4096, false, first, now) == Result::Wait);
+	assert (budget.Stream (64, true, second, now) == Result::Granted);
+	assert (budget.Stream (8128, true, second, now) == Result::Granted);
+	assert (budget.Stream (64, true, second, now) == Result::Wait);
+	assert (budget.Stream (64, true, second, now + 1s) == Result::Wait);
+	assert (budget.Stream (4096, false, first, now + 1s) == Result::Granted);
+	assert (budget.Stream (64, true, second, now + 1s) == Result::Granted);
+
 	budget.Reset (1, 128, now);
 	assert (budget.Stream (65536, false, first, now) == Result::Granted);
 	assert (budget.Stream (40960, false, first, now) == Result::Granted);
