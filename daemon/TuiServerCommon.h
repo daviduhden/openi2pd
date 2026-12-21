@@ -43,6 +43,8 @@ namespace tui
 		Restart,
 		ReloadTunnels,
 		SetTunnel,
+		PreviewListenerTLS,
+		ApplyListenerTLS,
 		BatchTunnels,
 		PreviewPool,
 		ApplyPool,
@@ -180,7 +182,8 @@ namespace tui
 		// Fixed storage: the IPC thread only copies, never allocates, this.
 		// messageLength makes the valid prefix explicit so serialization
 		// never performs an unbounded strlen on the fixed array.
-		char message[96] = { };
+		// 32 review characters + 64 leaf digest characters + NUL.
+		char message[97] = { };
 		size_t messageLength = 0;
 	};
 
@@ -210,6 +213,10 @@ namespace tui
 	/// Return the requested live leaf validity and SHA-256 digest.
 	/// A stale ticket or unavailable certificate returns empty.
 	std::string TunnelCertificate (std::string_view ticket);
+
+	/// Queue a listener preview or apply. Return the preview
+	/// token and leaf digest, "ok", "accepted", "failed" or empty.
+	std::string SubmitListenerTLS (bool apply, std::string_view ticket);
 
 	/// Return ordered outcome bytes, "accepted" for an unresolved
 	/// submission or empty on refusal. Never retry automatically.

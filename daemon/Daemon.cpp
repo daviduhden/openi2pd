@@ -465,6 +465,20 @@ namespace util
 				else SetAdminResultMessage (result, ticket.c_str ());
 				break;
 			}
+			case AdminCommandKind::PreviewListenerTLS:
+			case AdminCommandKind::ApplyListenerTLS:
+			{
+				const auto ticket = BoundedAdminText (command.name, sizeof (command.name));
+				if (command.kind == AdminCommandKind::ApplyListenerTLS)
+				{
+					if (!i2p::client::context.ApplyListenerTLS (ticket)) result.code = AdminResultCode::Failed;
+					break;
+				}
+				const auto preview = i2p::client::context.PreviewListenerTLS (ticket);
+				if (preview.size () != 96) result.code = AdminResultCode::Failed;
+				else SetAdminResultMessage (result, preview.c_str ());
+				break;
+			}
 			case AdminCommandKind::BatchTunnels:
 			{
 				const auto batch = i2p::tui::TunnelBatch::Parse (

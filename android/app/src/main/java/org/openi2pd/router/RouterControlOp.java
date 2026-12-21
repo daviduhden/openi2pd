@@ -73,7 +73,8 @@ enum RouterControlOp {
                     case "pool-apply" -> number == 0 && args[1].matches("[a-f0-9]{32}");
                     case "list" -> number == 0 && args[1].matches("[0-9]{1,5}")
                             && Integer.parseInt(args[1]) <= 65535;
-                    case "start", "stop", "certificate" -> number == 0 && args[1].matches("[a-f0-9]{32}");
+                    case "start", "stop", "certificate", "tls-preview", "tls-apply" ->
+                            number == 0 && args[1].matches("[a-f0-9]{32}");
                     case "profile" -> number == 0 && args[1].matches("[A-Za-z0-9_-]{1,64}");
                     case "save", "retire" -> number == 0
                             && RuntimeAdminPolicy.managed(args[1], args[0].equals("save")) != null;

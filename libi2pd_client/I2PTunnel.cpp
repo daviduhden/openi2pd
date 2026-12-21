@@ -17,6 +17,7 @@
 #include <chrono>
 #include <filesystem>
 #include <stdexcept>
+#include <openssl/evp.h>
 #include <openssl/ssl.h>
 #include <openssl/x509v3.h>
 #include <cstring>
@@ -183,6 +184,10 @@ namespace client
 	TunnelListenerTLS::TunnelListenerTLS (std::string_view chain, std::string_view key)
 	{
 		LocalClientTLS::Configure (m_Context, chain, key);
+		unsigned int size = 0;
+		if (EVP_Digest (chain.data (), chain.size (), m_ChainStamp.data (), &size, EVP_sha256 (), nullptr) != 1
+			|| size != m_ChainStamp.size ())
+			throw std::runtime_error ("Failed to identify listener chain");
 	}
 
 	bool TunnelListenerTLS::ValidNow () const
@@ -1034,13 +1039,20 @@ namespace client
 
 	void I2PClientTunnel::SetListenerTLS (std::shared_ptr<TunnelListenerTLS> identity)
 	{
-		if (!identity || IsRunning () || m_ListenerTLS) throw std::invalid_argument ("Invalid listener identity");
-		m_ListenerTLS = std::move (identity);
+		if (!identity || IsRunning () || ListenerTLS ()) throw std::invalid_argument ("Invalid listener identity");
+		m_ListenerTLS.Store (std::move (identity));
+	}
+
+	bool I2PClientTunnel::RotateListenerTLS (std::shared_ptr<TunnelListenerTLS> expected,
+		std::shared_ptr<TunnelListenerTLS> replacement)
+	{
+		return expected && replacement && IsRunning () && replacement->ValidNow ()
+			&& m_ListenerTLS.CompareExchangeStrong (expected, std::move (replacement));
 	}
 
 	void I2PClientTunnel::Start ()
 	{
-		if (m_ListenerTLS && !m_ListenerTLS->ValidNow ()) throw std::runtime_error ("Invalid listener certificate");
+		if (auto tls = ListenerTLS (); tls && !tls->ValidNow ()) throw std::runtime_error ("Invalid listener certificate");
 		TCPIPAcceptor::Start ();
 		GetAddress ();
 		std::lock_guard lock (m_AddressMutex);
@@ -1091,10 +1103,11 @@ namespace client
 	{
 		try
 		{
-			if (m_ListenerTLS && !m_ListenerTLS->ValidNow ()) return nullptr;
+			auto identity = ListenerTLS ();
+			if (identity && !identity->ValidNow ()) return nullptr;
 			if (auto address = GetAddress ())
 				return std::make_shared<I2PClientTunnelHandler> (
-					shared_from_this (), address, m_DestinationPort, socket, m_ListenerTLS);
+					shared_from_this (), address, m_DestinationPort, socket, std::move (identity));
 		}
 		catch (const std::exception &) { }
 		return nullptr;

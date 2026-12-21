@@ -649,6 +649,8 @@ Defines native Android application resources.
     <string name="service_unknown">Результат неизвестен</string>
     <string name="service_unsent">Не отправлено</string>
     <string name="service_limit">Лимит выбора: 64</string>
+    <string name="service_renew">Проверить замену</string>
+    <string name="service_replace">Заменить сертификат службы для новых подключений?</string>
     <string name="service_group">Управление выбранными службами</string>
     <string name="service_clear">Снять выделение</string>
     <string name="service_restart">Перезапустить активные службы</string>

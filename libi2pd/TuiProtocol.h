@@ -205,6 +205,8 @@ namespace tui
 		PoolList,
 		AdminPoolPreview,
 		AdminPoolApply,
+		AdminListenerTLSPreview,
+		AdminListenerTLSApply,
 		TunnelCertificate,
 		TunnelOffline,
 		AdminTunnelSet,
@@ -1276,6 +1278,14 @@ namespace tui
 				if (apply ? !TunnelTicket (request.argument) : !PoolEdit::Parse (request.argument))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid pool edit" });
 				request.type = apply ? RequestType::AdminPoolApply : RequestType::AdminPoolPreview;
+			}
+			else if (action == "TUNNEL-TLS-PREVIEW" || action == "TUNNEL-TLS-APPLY")
+			{
+				request.argument = detail::NextToken (rest);
+				if (!TunnelTicket (request.argument))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid listener ticket" });
+				request.type = action == "TUNNEL-TLS-APPLY"
+					? RequestType::AdminListenerTLSApply : RequestType::AdminListenerTLSPreview;
 			}
 			else if (action == "TUNNEL-BATCH")
 			{

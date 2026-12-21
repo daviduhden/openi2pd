@@ -712,6 +712,15 @@ static void TestAdminCommands ()
 	}
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE ../key"));
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE 0123456789abcdef0123456789abcdef"));
+	for (auto mode : { "PREVIEW", "APPLY" })
+	{
+		const auto verb = std::string ("I2PDTUI/1 ADMIN TUNNEL-TLS-") + mode + " ";
+		assert (ParseRequest (verb + std::string (32, 'f')));
+		assert (!ParseRequest (verb + std::string (32, 'g')));
+		assert (!ParseRequest (verb + std::string (64, 'a')));
+		assert (!ParseRequest (verb + std::string (32, 'a') + " extra"));
+		assert (!ParseRequest (verb + "../tunnel.key"));
+	}
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-CERT 0123456789abcdef0123456789abcdef"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-CERT ../tunnel.key"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-CERT 0123456789abcdef0123456789abcdef foo"));

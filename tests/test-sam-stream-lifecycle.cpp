@@ -219,13 +219,54 @@ void TestListenerTLS ()
 			negotiated = true;
 		});
 		await ([&] { return negotiated; }, 5);
+
+		// Hold the established handler through rotation. Only a
+		// fresh connection may use the replacement key and leaf.
+		EVP_PKEY * replacementKey = nullptr;
+		assert (EVP_PKEY_keygen (generator.get (), &replacementKey) > 0);
+		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> nextKey (replacementKey, EVP_PKEY_free);
+		std::unique_ptr<X509, decltype (&X509_free)> nextLeaf (X509_dup (cert.get ()), X509_free);
+		assert (nextLeaf && ASN1_INTEGER_set (X509_get_serialNumber (nextLeaf.get ()), 2) == 1);
+		assert (X509_set_pubkey (nextLeaf.get (), nextKey.get ()) == 1);
+		assert (X509_sign (nextLeaf.get (), nextKey.get (), EVP_sha256 ()) > 0);
+		std::unique_ptr<BIO, decltype (&BIO_free)> nextChain (BIO_new (BIO_s_mem ()), BIO_free);
+		std::unique_ptr<BIO, decltype (&BIO_free)> nextSecret (BIO_new (BIO_s_mem ()), BIO_free);
+		assert (nextChain && PEM_write_bio_X509 (nextChain.get (), nextLeaf.get ()) == 1);
+		assert (nextSecret && PEM_write_bio_PrivateKey (
+			nextSecret.get (), nextKey.get (), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+		bool mismatch = false;
+		try { (void)TunnelListenerTLS (pem (nextChain.get ()), pem (secret.get ())); }
+		catch (const std::runtime_error &) { mismatch = true; }
+		assert (mismatch && listener->ListenerTLS () == credentials);
+		auto next = std::make_shared<TunnelListenerTLS> (pem (nextChain.get ()), pem (nextSecret.get ()));
+		assert (next->ChainStamp () != credentials->ChainStamp ());
+		assert (listener->RotateListenerTLS (credentials, next));
+		assert (!listener->RotateListenerTLS (credentials, credentials));
+		assert (listener->ListenerTLS () == next);
+		std::weak_ptr<TunnelListenerTLS> original = credentials;
+		credentials.reset ();
+		assert (!original.expired ());
+		ssl::context nextTrust (ssl::context::tls_client);
+		nextTrust.set_verify_mode (ssl::verify_peer);
+		assert (X509_STORE_add_cert (SSL_CTX_get_cert_store (nextTrust.native_handle ()), nextLeaf.get ()) == 1);
+		ssl::stream<ip::tcp::socket> renewed (reactor, nextTrust);
+		renewed.next_layer ().connect (endpoint);
+		bool newHandshake = false;
+		renewed.async_handshake (ssl::stream_base::client, [&] (auto ec)
+		{
+			assert (!ec);
+			newHandshake = true;
+		});
+		await ([&] { return newHandshake; }, 5);
+		assert (!original.expired () && listener->GetNumHandlers () == 2);
 		ip::tcp::socket pending (reactor);
 		pending.connect (endpoint);
-		await ([&] { return listener->GetNumHandlers () == 2; }, 5);
+		await ([&] { return listener->GetNumHandlers () == 3; }, 5);
 		std::jthread stopping ([listener] { listener->Stop (); });
 		reactor.run_for (std::chrono::seconds (3));
 		stopping.join ();
 		assert (!listener->GetNumHandlers ());
+		assert (!listener->RotateListenerTLS (next, next));
 		local->Stop ();
 	}
 	auto exchange = [&] (ip::tcp::endpoint ep, std::string_view request, size_t expected)

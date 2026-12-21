@@ -581,10 +581,45 @@ public final class RuntimeAdminFragment extends Fragment {
                 case "soon" -> R.string.service_soon;
                 default -> R.string.service_expired;
             };
-            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+            var inspection = new MaterialAlertDialogBuilder(requireContext())
                     .setTitle(service.name())
                     .setMessage(getString(label) + "\nSHA-256\n" + details.digest())
-                    .setPositiveButton(android.R.string.ok, null));
+                    .setPositiveButton(android.R.string.ok, null);
+            if (service.running()) {
+                inspection.setNeutralButton(R.string.service_renew, (dialog, which) ->
+                        previewListenerTLS(token, service));
+            }
+            showDialog(token, inspection);
+        });
+    }
+
+    private void previewListenerTLS(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("tls-preview", service.ticket(), 0, response -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var review = RuntimeAdminPolicy.listenerReview(response);
+            if (review == null) {
+                status.setText("accepted".equals(response)
+                        ? R.string.runtime_admin_control_queued : R.string.tunnel_reload_unavailable);
+                return;
+            }
+            showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(service.name())
+                    .setMessage(getString(R.string.service_replace) + "\nSHA-256\n" + review.digest())
+                    .setNegativeButton(android.R.string.cancel, null)
+                    .setPositiveButton(android.R.string.ok, (dialog, which) -> {
+                        if (!maySubmitDialog(token)) return;
+                        busy = true;
+                        model.tunnelAdmin("tls-apply", review.ticket(), 0, result -> {
+                            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+                            busy = false;
+                            status.setText(result == null || result.isEmpty()
+                                    ? R.string.service_unknown : controlOutcomeLabel(result));
+                            readPage(serviceOffset);
+                        });
+                    }));
         });
     }
 

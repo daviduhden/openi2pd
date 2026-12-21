@@ -664,6 +664,8 @@ Defines native Android application resources.
     <string name="service_unknown">Outcome unknown</string>
     <string name="service_unsent">Not submitted</string>
     <string name="service_limit">Selection limit: 64</string>
+    <string name="service_renew">Review renewal</string>
+    <string name="service_replace">Replace the listener certificate for new connections?</string>
     <string name="service_group">Manage selected services</string>
     <string name="service_clear">Clear selection</string>
     <string name="service_restart">Restart active services</string>

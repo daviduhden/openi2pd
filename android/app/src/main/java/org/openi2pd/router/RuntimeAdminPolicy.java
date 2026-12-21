@@ -460,6 +460,14 @@ final class RuntimeAdminPolicy {
     /** Public leaf data only. No subject, file or private key. */
     record Certificate(String validity, String digest) {}
 
+    /** Keep the one-use ticket out of the displayed digest. */
+    record ListenerReview(String ticket, String digest) {}
+
+    static ListenerReview listenerReview(String data) {
+        if (data == null || data.length() != 96 || !data.matches("[0-9a-f]{96}")) return null;
+        return new ListenerReview(data.substring(0, 32), data.substring(32));
+    }
+
     static Certificate certificate(String data) {
         if (data == null || data.length() > 72
                 || !data.matches("(current|soon|invalid)\\|[0-9a-f]{64}")) return null;

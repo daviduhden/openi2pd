@@ -227,6 +227,7 @@ enum class PromptKind
 	NetDbUnban,
 	ConfirmTunnelStart,
 	PoolValues,
+	ConfirmListenerTLS,
 	ConfirmPool,
 	ConfirmTunnelStop
 };
@@ -1914,6 +1915,7 @@ private:
 	std::string m_GroupAction;
 	i2p::tui::ServiceReview m_Review;
 	std::string m_ServiceDetail, m_ServiceHeading;
+	std::string m_TLSService, m_TLSName, m_TLSApply;
 	size_t m_GroupPosition = 0;
 	int m_TunnelTicket = 0, m_TunnelPosition = 0, m_TunnelTotal = 0;
 	bool m_TunnelPreview = false;
@@ -4197,6 +4199,27 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::ConfirmListenerTLS)
+	{
+		auto ticket = std::exchange (m_TLSApply, std::string {});
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		m_ServiceHeading.clear ();
+		m_ServiceDetail.clear ();
+		if (!IsAffirmative (Trim (input))) return;
+		if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
+		if (!i2p::tui::TunnelTicket (ticket)) return;
+		std::string payload;
+		m_NextRefresh = std::chrono::steady_clock::now ();
+		if (!Request ("ADMIN TUNNEL-TLS-APPLY " + ticket, payload))
+			return SetStatus ("Outcome unknown", true);
+		const auto result = MapValue (ParseFieldMap (payload), "listener.result");
+		if (result == "ok") SetStatus ("Applied", false);
+		else if (result == "accepted") SetStatus ("Pending", false);
+		else if (result == "failed") SetStatus ("Failed", true);
+		else SetStatus ("Outcome unknown", true);
+		return;
+	}
 	if (kind == PromptKind::PoolValues || kind == PromptKind::ConfirmPool)
 	{
 		int height = 0, width = 0;
@@ -5567,6 +5590,12 @@ void App::CommitPrompt ()
 
 void App::CancelPrompt ()
 {
+	if (m_Prompt == PromptKind::ConfirmListenerTLS)
+	{
+		m_TLSApply.clear ();
+		m_ServiceDetail.clear ();
+		m_ServiceHeading.clear ();
+	}
 	m_PendingReseed.clear ();
 	// Preview consumed the view ticket even if the edit is abandoned.
 	if (m_Prompt == PromptKind::ConfirmPool)
@@ -8450,8 +8479,28 @@ void App::HandleKey (int key)
 
 	if (m_Tab == Tab::Services && !m_ServiceDetail.empty ())
 	{
+		if (key == 'r' && !m_TLSService.empty ())
+		{
+			int height = 0, width = 0;
+			terminal::Dimensions (height, width);
+			if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
+			std::string payload;
+			if (!Request ("ADMIN TUNNEL-TLS-PREVIEW " + m_TLSService, payload)) return;
+			const auto result = MapValue (ParseFieldMap (payload), "listener.result");
+			if (result == "accepted") return SetStatus ("Pending", false);
+			if (result.size () != 96 || result.find_first_not_of ("0123456789abcdef") != result.npos)
+				return SetStatus ("Profile unavailable or invalid", true);
+			m_TLSApply = result.substr (0, 32);
+			m_TLSService.clear ();
+			m_ServiceHeading = i2p::i18n::tr ("New TLS certificate");
+			m_ServiceDetail = SanitizeText (m_TLSName) + "  SHA-256  " + std::string (result.substr (32));
+			m_TLSName.clear ();
+			BeginPrompt (PromptKind::ConfirmListenerTLS, "Replace listener certificate? [y/N] ");
+		}
 		if (key == 27)
 		{
+			m_TLSService.clear ();
+			m_TLSName.clear ();
 			m_ServiceDetail.clear ();
 			m_ServiceHeading.clear ();
 			m_Dirty = true;
@@ -8639,6 +8688,13 @@ void App::HandleKey (int key)
 				: fields[0] == "soon" ? i2p::i18n::tr ("expires within 30 days")
 				: i2p::i18n::tr ("outside validity window");
 			m_ServiceHeading = "TLS SHA-256 · Esc · " + std::string (state);
+			if (item->running)
+			{
+				m_TLSService = item->ticket;
+				m_TLSName = item->name;
+				m_ServiceHeading += " · ";
+				m_ServiceHeading += i2p::i18n::tr ("r review renewal");
+			}
 			m_ServiceDetail = fields[1];
 			m_Dirty = true;
 			return;

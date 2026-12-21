@@ -14,6 +14,7 @@
 #define I2PTUNNEL_H__
 
 #include <inttypes.h>
+#include <array>
 #include <atomic>
 #include <chrono>
 #include <functional>
@@ -32,6 +33,7 @@
 #include <boost/asio.hpp>
 #include <boost/asio/ssl.hpp>
 #include "Identity.h"
+#include "AtomicSharedPtr.h"
 #include "TrustInventory.h"
 #include "Destination.h"
 #include "Streaming.h"
@@ -85,15 +87,18 @@ namespace client
 	class TunnelListenerTLS final
 	{
 	public:
-		/// Load the private fixed pair before binding a listener.
+		/// Read the fixed pair for binding or a verified renewal.
 		static std::shared_ptr<TunnelListenerTLS> Load ();
 		/// Borrow PEM views during construction. Throw on failure.
 		TunnelListenerTLS (std::string_view chain, std::string_view key);
 		i2p::data::TrustEntry Certificate () const;
+		/// Public chain bytes must match the reviewed file exactly.
+		const std::array<uint8_t, 32> & ChainStamp () const { return m_ChainStamp; }
 		bool ValidNow () const;
 
 	private:
 		friend class TunnelTLSWire;
+		std::array<uint8_t, 32> m_ChainStamp {};
 		mutable boost::asio::ssl::context m_Context { boost::asio::ssl::context::tls_server };
 	};
 
@@ -293,10 +298,15 @@ namespace client
 		I2PClientTunnel (const std::string & name, const std::string & destination, const std::string & address,
 			uint16_t port, std::shared_ptr<ClientDestination> localDestination, uint16_t destinationPort = 0);
 		~I2PClientTunnel () { }
-		/// Set before publication only. Replacing the identity
-		/// requires a new listener generation.
+		/// Initial setup only, before binding the listener.
 		void SetListenerTLS (std::shared_ptr<TunnelListenerTLS> identity);
-		std::shared_ptr<TunnelListenerTLS> ListenerTLS () const { return m_ListenerTLS; }
+		/// Pin the current identity for the lifetime of a connection.
+		std::shared_ptr<TunnelListenerTLS> ListenerTLS () const { return m_ListenerTLS.Load (); }
+		/// Serialize with listener lifecycle. Replace only the named
+		/// TLS context, preserving admitted handshakes and streams.
+		/// Refuse stale, invalid or plaintext listeners.
+		bool RotateListenerTLS (std::shared_ptr<TunnelListenerTLS> expected,
+			std::shared_ptr<TunnelListenerTLS> replacement);
 		/// Set only before publishing the listener.
 		void EnableIRCFilter () { m_FilterIRC = true; }
 		bool FiltersIRC () const { return m_FilterIRC; }
@@ -318,7 +328,7 @@ namespace client
 
 	private:
 		std::string m_Name;
-		std::shared_ptr<TunnelListenerTLS> m_ListenerTLS;
+		i2p::util::AtomicSharedPtr<TunnelListenerTLS> m_ListenerTLS;
 		bool m_FilterIRC = false;
 		std::vector<std::string> m_Destinations;
 		std::vector<std::shared_ptr<const Address>> m_Addresses; // resolved lazily, same order

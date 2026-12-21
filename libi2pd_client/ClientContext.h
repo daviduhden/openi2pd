@@ -362,6 +362,14 @@ namespace client
 		/// A stale ticket or non-TLS service returns an empty digest.
 		/// No certificate or private key bytes cross this boundary.
 		i2p::data::TrustEntry ListenerCertificate (std::string_view ticket);
+		/// Review the fixed listener pair on the admin thread.
+		/// Return 32 hex ticket characters and the public leaf
+		/// digest (64 hex), or empty on failure. No key is cached.
+		std::string PreviewListenerTLS (std::string_view ticket);
+		/// Consume a review within 120 s. Recheck the file pair,
+		/// owner and active context under the lifecycle barrier.
+		/// Failure leaves the existing context in place.
+		bool ApplyListenerTLS (std::string_view review);
 		/// Inspect an existing server instance without probing it.
 		/// Stale tickets return an empty result.
 		std::string BackendTLSStatus (std::string_view ticket);
@@ -434,6 +442,16 @@ namespace client
 			}
 		};
 		std::map<std::string, ServiceTicket> m_ServiceTickets;
+		struct TLSReview
+		{
+			std::string service;
+			std::weak_ptr<TunnelListenerTLS> identity;
+			std::array<uint8_t, 32> chain;
+			std::chrono::steady_clock::time_point expires;
+		};
+		std::map<std::string, TLSReview, std::less<>> m_TLSReviews;
+		// Caller holds m_TunnelLifecycle.
+		std::shared_ptr<I2PClientTunnel> FindTLSListener (std::string_view ticket);
 		std::vector<ServiceAdapter> CollectServices (bool extended) const;
 		std::vector<ServiceAdapter> TicketedServices ();
 		boost::property_tree::ptree ManagedSections () const;

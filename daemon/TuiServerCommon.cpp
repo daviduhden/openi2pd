@@ -1423,6 +1423,22 @@ namespace tui
 		return TunnelTicket (ticket) ? ticket : std::string {};
 	}
 
+	std::string SubmitListenerTLS (bool apply, std::string_view ticket)
+	{
+		if (!TunnelTicket (ticket)) return {};
+		AdminCommand command;
+		command.kind = apply ? AdminCommandKind::ApplyListenerTLS : AdminCommandKind::PreviewListenerTLS;
+		std::copy (ticket.begin (), ticket.end (), command.name);
+		auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
+		if (result.code == AdminResultCode::Accepted) return "accepted";
+		if (result.code != AdminResultCode::Ok) return "failed";
+		if (apply) return "ok";
+		if (result.messageLength != 96) return {};
+		std::string review (result.message, result.messageLength);
+		if (review.find_first_not_of ("0123456789abcdef") != review.npos) return {};
+		return review;
+	}
+
 	std::string SubmitTunnelBatch (std::string_view input)
 	{
 		const auto batch = TunnelBatch::Parse (input);
@@ -1926,6 +1942,14 @@ namespace tui
 				std::string payload;
 				AppendField (payload, "pool.result", SubmitPoolEdit (
 					request->type == RequestType::AdminPoolApply, request->argument));
+				return makeOk (payload);
+			}
+			case RequestType::AdminListenerTLSApply:
+			case RequestType::AdminListenerTLSPreview:
+			{
+				std::string payload;
+				AppendField (payload, "listener.result", SubmitListenerTLS (
+					request->type == RequestType::AdminListenerTLSApply, request->argument));
 				return makeOk (payload);
 			}
 			case RequestType::AdminTunnelBatch:

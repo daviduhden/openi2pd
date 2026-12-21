@@ -132,6 +132,8 @@ I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-LIST <offset>
 I2PDTUI/1 TUNNEL-CERT <ticket>
+I2PDTUI/1 ADMIN TUNNEL-TLS-PREVIEW <ticket>
+I2PDTUI/1 ADMIN TUNNEL-TLS-APPLY <review>
 I2PDTUI/1 ADMIN TUNNEL-SET start|stop <ticket>
 I2PDTUI/1 ADMIN TUNNEL-BATCH <mode>:<ticket>[,<ticket>...]
 I2PDTUI/1 TUNNEL-PROFILE <name>
@@ -324,6 +326,20 @@ action in runtime administration. `TUNNEL-CERT` returns the public leaf
 SHA-256 digest and a validity label only for that listener ticket.
 `soon` means expiration within 30 days, `current` means outside that
 warning period, and `invalid` means outside the validity window.
+
+For a running listener, replace the fixed private files `tunnel.crt`
+and `tunnel.key` before pressing `r` in the certificate view. Android
+offers the same review. Check the service and new SHA-256 fingerprint
+before confirming. The preview returns `listener.result` with a one-use
+32-character review ticket followed by the 64-character public leaf
+digest, both lowercase hex. Up to 16 reviews remain valid for 120 seconds.
+Apply rereads the pair, checks the key and leaf validity and requires
+the identical chain file and original listener context. A successful
+exchange affects new admissions only. Existing sessions retain their
+old context. Each configured listener requires its own review. The
+reply is `ok`, `failed` or `accepted`. After a timeout, empty reply
+or `accepted`, refresh and inspect the active leaf before retrying.
+
 
 For a TCP, HTTP, bidirectional HTTP or IRC server, `c` uses that same
 ticket-bound read to report `backend|off|idle` or

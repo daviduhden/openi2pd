@@ -354,6 +354,14 @@ TLS context. Keep the public leaf digest out of recurring snapshots.
 Do not confuse that digest with the input stamp, which covers secret
 configuration and never crosses a UI boundary.
 
+For hot renewal, keep the short-lived review in ClientContext.
+Record the chain stamp and a weak context, never the candidate
+private key. Resolve the service ticket again and reread the fixed
+private files on apply. Compare the entire chain stamp and the
+exact old context before publication. Test a mismatched key,
+a retained handler and a second handshake trusting only the new
+leaf in test-sam-stream-lifecycle.
+
 For encrypted destination access on Android, trace the temporary
 content grant from LEASE_IMPORT to the service SAF worker. No durable
 grant or credential string is needed. LeaseDocument consumes one

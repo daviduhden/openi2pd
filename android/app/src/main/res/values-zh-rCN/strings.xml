@@ -648,6 +648,8 @@ Defines native Android application resources.
     <string name="service_unknown">结果未知</string>
     <string name="service_unsent">未提交</string>
     <string name="service_limit">选择上限：64</string>
+    <string name="service_renew">检查续期</string>
+    <string name="service_replace">为新连接替换监听器证书吗？</string>
     <string name="service_group">管理所选服务</string>
     <string name="service_clear">清除选择</string>
     <string name="service_restart">重启活动服务</string>

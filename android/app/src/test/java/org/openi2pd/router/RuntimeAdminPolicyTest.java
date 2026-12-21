@@ -139,6 +139,25 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void listenerReviewBindsOnlyTheTicketToTheApplyRequest() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String ticket = "ab".repeat(16);
+        String digest = "cd".repeat(32);
+        var review = RuntimeAdminPolicy.listenerReview(ticket + digest);
+        assertEquals(ticket, review.ticket());
+        assertEquals(digest, review.digest());
+        assertNull(RuntimeAdminPolicy.listenerReview("accepted"));
+        assertNull(RuntimeAdminPolicy.listenerReview(ticket + digest + "a"));
+        assertNull(RuntimeAdminPolicy.listenerReview(ticket + digest.substring(1) + "G"));
+        for (String action : new String[] {"tls-preview", "tls-apply"}) {
+            assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[] {action, ticket}));
+            assertNull(RouterControlOp.decode(op.code, 0, 0, new String[] {action, digest}));
+            assertNull(RouterControlOp.decode(op.code, 0, 1, new String[] {action, ticket}));
+            assertNull(RouterControlOp.decode(op.code, 1, 0, new String[] {action, ticket}));
+        }
+    }
+
+    @Test
     public void serviceBatchRejectsDuplicatesAndUnknownActions() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String id = "0123456789abcdef0123456789abcdef";
@@ -148,6 +167,18 @@ public class RuntimeAdminPolicyTest {
                 "start:" + id + "," + id, "restart:web", "stop:" + id + " "})
             assertTrue(RouterControlOp.decode(op.code, 0, 0,
                     new String[] {"batch", invalid}) == null);
+    }
+
+    @Test
+    public void reseedExportRequiresAnAcknowledgedDocument() {
+        var op = RouterControlOp.RESEED_EXPORT;
+        String target = "content://test/export";
+        String ack = "ACK-CACHE-DISCLOSURE";
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0, new String[]{target, ack}));
+        for (String[] bad : new String[][]{{target}, {target, "yes"}, {"file:///test", ack},
+                {target + "\n", ack}, {null, ack}, {"content://", ack}}) {
+            assertTrue(RouterControlOp.decode(op.code, 0, 0, bad) == null);
+        }
     }
 
     @Test

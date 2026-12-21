@@ -1378,6 +1378,9 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 				if (verb.view () == "http-reload")
 					return NewStringChecked (env, SubmitAdminOutcome (AdminCommandKind::HttpAccountsReload, {}, {}, false));
 			}
+			if ((verb.view () == "tls-preview" || verb.view () == "tls-apply")
+				&& !revision && TunnelTicket (input.view ()))
+				return NewStringChecked (env, SubmitListenerTLS (verb.view () == "tls-apply", input.view ()));
 			if (verb.view () == "certificate" && !revision && TunnelTicket (input.view ()))
 				return NewStringChecked (env, TunnelCertificate (input.view ()));
 			if (verb.view () == "batch" && !revision)

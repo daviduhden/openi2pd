@@ -1006,10 +1006,9 @@ namespace client
 		return rows;
 	}
 
-	i2p::data::TrustEntry ClientContext::ListenerCertificate (std::string_view ticket)
+	std::shared_ptr<I2PClientTunnel> ClientContext::FindTLSListener (std::string_view ticket)
 	{
-		std::lock_guard lifecycle (m_TunnelLifecycle);
-		if (!ManagedTunnel::ValidId (ticket)) return {};
+		if (!ManagedTunnel::ValidId (ticket) || m_Offline->stopping) return {};
 		for (const auto & [endpoint, service] : GetClientTunnelsSnapshot ())
 		{
 			if (!service) continue;
@@ -1018,9 +1017,67 @@ namespace client
 			const bool active = service->IsRunning ();
 			if (!found->second.Matches (service, active)) continue;
 			auto tunnel = std::dynamic_pointer_cast<I2PClientTunnel> (service);
-			if (tunnel && tunnel->ListenerTLS ()) return tunnel->ListenerTLS ()->Certificate ();
+			if (tunnel && tunnel->ListenerTLS ()) return tunnel;
 		}
 		return {};
+	}
+
+	i2p::data::TrustEntry ClientContext::ListenerCertificate (std::string_view ticket)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (auto tunnel = FindTLSListener (ticket)) return tunnel->ListenerTLS ()->Certificate ();
+		return {};
+	}
+
+	std::string ClientContext::PreviewListenerTLS (std::string_view ticket)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		const auto tunnel = FindTLSListener (ticket);
+		if (!tunnel || !tunnel->IsRunning ()) return {};
+		const auto now = std::chrono::steady_clock::now ();
+		std::erase_if (m_TLSReviews, [now] (const auto & entry)
+			{ return entry.second.expires <= now || entry.second.identity.expired (); });
+		if (m_TLSReviews.size () >= 16) return {};
+		try
+		{
+			auto current = tunnel->ListenerTLS ();
+			auto candidate = TunnelListenerTLS::Load ();
+			if (!current || !candidate || current->ChainStamp () == candidate->ChainStamp ()) return {};
+			const auto leaf = candidate->Certificate ();
+			if (!leaf.current || leaf.fingerprint.size () != 64) return {};
+			const auto token = NewTunnelIdentifier ();
+			auto response = token + leaf.fingerprint;
+			if (!m_TLSReviews.emplace (token, TLSReview { std::string (ticket), current,
+				candidate->ChainStamp (), now + std::chrono::seconds (120) }).second) return {};
+			return response;
+		}
+		catch (const std::exception &) { return {}; }
+	}
+
+	bool ClientContext::ApplyListenerTLS (std::string_view review)
+	{
+		if (!ManagedTunnel::ValidId (review)) return false;
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		auto it = m_TLSReviews.find (review);
+		if (it == m_TLSReviews.end ()) return false;
+		auto node = m_TLSReviews.extract (it);
+		const auto & item = node.mapped ();
+		const auto tunnel = FindTLSListener (item.service);
+		auto expected = item.identity.lock ();
+		if (!tunnel || !expected || !tunnel->IsRunning () || item.expires <= std::chrono::steady_clock::now ())
+			return false;
+		try
+		{
+			const auto ticket = m_ServiceTickets.find (tunnel->GetName ());
+			if (ticket == m_ServiceTickets.end () || ticket->second.token != item.service) return false;
+			auto candidate = TunnelListenerTLS::Load ();
+			if (!candidate || candidate->ChainStamp () != item.chain ||
+				item.expires <= std::chrono::steady_clock::now () ||
+				!tunnel->RotateListenerTLS (std::move (expected), std::move (candidate))) return false;
+			m_ServiceTickets.erase (ticket);
+			return true;
+		}
+		catch (const std::exception &) { return false; }
 	}
 
 	std::string ClientContext::BackendTLSStatus (std::string_view ticket)
