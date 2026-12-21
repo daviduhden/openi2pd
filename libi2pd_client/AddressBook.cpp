@@ -573,6 +573,7 @@ namespace client
 		auto it = m_Addresses.find (key);
 		if (it == m_Addresses.end ()) return false;
 		auto previous = it->second;
+		if (previous && !previous->alternatives.empty ()) return false;
 		m_Addresses.erase (it);
 		if (m_Storage && m_Storage->Save (m_Addresses) < 0)
 		{
@@ -595,7 +596,7 @@ namespace client
 		{
 			bool referenced = false;
 			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->IsIdentHash () && address->identHash == previous->identHash)
+				if (address && address->References (previous->identHash))
 				{
 					referenced = true;
 					break;
@@ -790,8 +791,17 @@ namespace client
 		bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & sources) override;
 
 	private:
-		int LoadFromFile (const std::string & filename,
-			Addresses & addresses); // returns -1 if can't open file, otherwise number of records
+		// -1 means absent, -2 refuses to replace a damaged index.
+		int LoadFromFile (const std::string & filename, Addresses & addresses);
+		static constexpr std::string_view Header = "#openi2pd-addressbook-v2\n";
+		static constexpr size_t MaxIndexSize = 32 * 1024 * 1024;
+		std::string m_LastIndex;
+		static std::string IndexFooter (std::string_view text)
+		{
+			std::array<uint8_t, 32> digest {};
+			if (!SHA256 (reinterpret_cast<const uint8_t *> (text.data ()), text.size (), digest.data ())) return {};
+			return "#end " + i2p::data::ByteStreamToBase64 (digest) + "\n";
+		}
 
 	private:
 		i2p::fs::HashedStorage storage;
@@ -937,38 +947,64 @@ namespace client
 
 	int AddressBookFilesystemStorage::LoadFromFile (const std::string & filename, Addresses & addresses)
 	{
-		int num = 0;
-		if (!IsRegularArtifact (filename)) return -1;
-		std::ifstream f (filename, std::ifstream::in); // in text mode
-		if (!f) return -1;
-
-		addresses.clear ();
-		std::string s;
-		while (std::getline (f, s))
+		const bool hasBackup = filename == indexPath && IsRegularArtifact (indexPath + ".previous");
+		if (!IsRegularArtifact (filename)) return hasBackup ? -2 : -1;
+		std::ifstream f (filename, std::ios::binary | std::ios::ate);
+		if (!f) return -2;
+		const std::streamoff length = f.tellg ();
+		if (length < 0 || static_cast<uint64_t> (length) > MaxIndexSize) return -2;
+		std::string bytes (static_cast<size_t> (length), '\0');
+		f.seekg (0);
+		if (!f.read (bytes.data (), static_cast<std::streamsize> (length))
+			|| f.peek () != std::char_traits<char>::eof () || f.bad ()) return -2;
+		Addresses candidate;
+		std::string_view text (bytes);
+		const bool versioned = text.starts_with (Header);
+		if (hasBackup && text.empty ()) return -2;
+		if (versioned)
 		{
-			if (s.empty ()) continue; // skip empty line
-
-			std::size_t pos = s.find (',');
-			if (pos != std::string::npos)
+			const auto end = text.rfind ("#end ");
+			if (end == text.npos || end < Header.size () || text[end - 1] != '\n'
+				|| IndexFooter (text.substr (0, end)) != text.substr (end)) return -2;
+			text = text.substr (Header.size (), end - Header.size ());
+		}
+		std::shared_ptr<Address> current;
+		while (!text.empty ())
+		{
+			const auto eol = text.find ('\n');
+			auto line = text.substr (0, eol);
+			text.remove_prefix (eol == text.npos ? text.size () : eol + 1);
+			if (!versioned && line.ends_with ('\r')) line.remove_suffix (1);
+			if (!versioned && line.empty ()) continue;
+			if (versioned && line.starts_with ("#alt "))
 			{
-				std::string name = s.substr (0, pos++);
-				std::string addr = s.substr (pos);
-
-				addresses[NormalizeHostName (name)] = std::make_shared<Address> (addr);
-				num++;
+				if (!current || !current->IsIdentHash () || current->alternatives.size () >= Address::MaxAlternatives)
+					return -2;
+				const auto label = line.substr (5);
+				i2p::data::IdentHash hash;
+				if (label.size () != 52 || hash.FromBase32 (label) != hash.len || hash.ToBase32 () != label
+					|| current->References (hash)) return -2;
+				current->alternatives.push_back (hash);
+				continue;
 			}
+			const auto pos = line.find (',');
+			if (pos == line.npos || pos == 0 || pos > 255 || line.find_first_of ("#\r") != line.npos
+				|| line.find ('\0') != line.npos || line.size () > 1024) return -2;
+			const auto name = NormalizeHostName (line.substr (0, pos));
+			const auto label = line.substr (pos + 1);
+			current = std::make_shared<Address> (label);
+			if (!current->IsValid () || (versioned && current->ToBase32 () != label)
+				|| !candidate.emplace (name, current).second) return -2;
 		}
-		if (f.bad ())
-		{
-			LogPrint (eLogError, "Addressbook: I/O error while reading ", filename);
-			return -1;
-		}
-		return num;
+		if (filename == indexPath) m_LastIndex.swap (bytes);
+		addresses.swap (candidate);
+		return static_cast<int> (addresses.size ());
 	}
 
 	int AddressBookFilesystemStorage::Load (Addresses & addresses)
 	{
 		int num = LoadFromFile (indexPath, addresses);
+		if (num == -2) return num;
 		if (num < 0)
 		{
 			LogPrint (eLogWarning, "Addressbook: Can't open ", indexPath);
@@ -993,22 +1029,31 @@ namespace client
 		int num = 0;
 		// Build the complete new index in memory first: a partial write must
 		// never reach the live file, and the replacement below is atomic.
+		const bool versioned = m_LastIndex.starts_with (Header) || std::ranges::any_of (addresses,
+			[] (const auto & entry) { return entry.second && !entry.second->alternatives.empty (); });
 		std::string index;
+		if (versioned) index.append (Header);
 		for (const auto & it : addresses)
 		{
-			if (it.second->IsValid ())
-			{
-				index.append (it.first);
-				index.push_back (',');
-				if (it.second->IsIdentHash ())
-					index.append (it.second->identHash.ToBase32 ());
-				else
-					index.append (it.second->blindedPublicKey->ToB33 ());
-				index.push_back ('\n');
-				num++;
-			}
-			else
-				LogPrint (eLogWarning, "Addressbook: Invalid address ", it.first);
+			if (it.first.empty () || it.first.size () > 255 || it.first.find_first_of ("#,\r\n") != it.first.npos
+				|| it.first.find ('\0') != it.first.npos || !it.second || !it.second->IsValid ()) return -1;
+			if (it.second->alternatives.size () > Address::MaxAlternatives) return -1;
+			index.append (it.first);
+			index.push_back (',');
+			index.append (it.second->ToBase32 ());
+			index.push_back ('\n');
+			for (const auto & hash : it.second->alternatives)
+				index.append ("#alt ").append (hash.ToBase32 ()).push_back ('\n');
+			if (index.size () > MaxIndexSize) return -1;
+			num++;
+		}
+		if (versioned)
+		{
+			const auto footer = IndexFooter (index);
+			if (footer.empty () || index.size () + footer.size () > MaxIndexSize) return -1;
+			index.append (footer);
+			// A repeated shutdown save must not rotate the backup.
+			if (index != m_LastIndex && !i2p::fs::AtomicWritePrivate (indexPath + ".previous", m_LastIndex)) return -1;
 		}
 
 		if (!m_HostsFile.empty ())
@@ -1042,6 +1087,7 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Could not replace ", indexPath);
 			return -1;
 		}
+		m_LastIndex.swap (index);
 		LogPrint (eLogInfo, "Addressbook: ", num, " addresses saved");
 
 		return num;
@@ -1246,6 +1292,11 @@ namespace client
 		identHash = hash;
 	}
 
+	bool Address::References (const i2p::data::IdentHash & hash) const
+	{
+		return IsIdentHash () && (identHash == hash || std::ranges::find (alternatives, hash) != alternatives.end ());
+	}
+
 	std::string Address::ToBase32 () const
 	{
 		switch (addressType)
@@ -1313,6 +1364,7 @@ namespace client
 			m_Storage->Init ();
 			LoadDeletedHosts ();
 			LoadHosts (); /* try storage, then hosts.txt, then download */
+			if (!m_Storage) return;
 			StartSubscriptions ();
 			StartLookups ();
 			{
@@ -1524,6 +1576,7 @@ namespace client
 		// original spelling.
 		auto key = NormalizeHostName (address);
 		std::lock_guard<std::mutex> l (m_AddressBookMutex);
+		if (m_Addresses.contains (key)) return;
 		if (IsDeletedHostLocked (key))
 		{
 			LogPrint (eLogInfo, "Addressbook: Refusing blocked host ", address);
@@ -1603,6 +1656,61 @@ namespace client
 			if (!entry.destination.empty ()) entries.push_back (std::move (entry));
 		}
 		return entries;
+	}
+
+	std::vector<AddressBookEntry> AddressBook::GetDestinations (std::string_view name, size_t offset, size_t limit)
+	{
+		std::vector<AddressBookEntry> rows;
+		if (!IsValidHostName (name) || !limit) return rows;
+		std::lock_guard lock (m_AddressBookMutex);
+		auto it = m_Addresses.find (NormalizeHostName (name));
+		if (it == m_Addresses.end () || !it->second || !it->second->IsIdentHash ()) return rows;
+		const auto & address = *it->second;
+		while (offset <= address.alternatives.size () && rows.size () < limit)
+		{
+			const auto & hash = offset ? address.alternatives[offset - 1] : address.identHash;
+			rows.push_back ({ it->first, hash.ToBase32 (), false });
+			++offset;
+		}
+		return rows;
+	}
+
+	AddressBookMutationResult AddressBook::SelectPrimary (
+		std::string_view name, std::string_view current, std::string_view choice)
+	{
+		return ChangeAlternative (name, current, choice, true);
+	}
+
+	AddressBookMutationResult AddressBook::RemoveAlternative (
+		std::string_view name, std::string_view current, std::string_view choice)
+	{
+		return ChangeAlternative (name, current, choice, false);
+	}
+
+	AddressBookMutationResult AddressBook::ChangeAlternative (
+		std::string_view name, std::string_view current, std::string_view choice, bool select)
+	{
+		using Result = AddressBookMutationResult;
+		if (!IsValidHostName (name)) return Result::InvalidName;
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!m_Storage) return Result::Unavailable;
+		auto it = m_Addresses.find (NormalizeHostName (name));
+		if (it == m_Addresses.end () || !it->second || !it->second->IsIdentHash ()) return Result::NotFound;
+		if (current != it->second->identHash.ToBase32 ()) return Result::Exists;
+		auto replacement = std::make_shared<Address> (*it->second);
+		auto pos = std::ranges::find_if (replacement->alternatives,
+			[choice] (const auto & hash) { return hash.ToBase32 () == choice; });
+		if (pos == replacement->alternatives.end ()) return Result::NotFound;
+		if (select)
+			std::swap (replacement->identHash, *pos);
+		else
+			replacement->alternatives.erase (pos);
+		auto next = m_Addresses;
+		next[it->first] = std::move (replacement);
+		if (m_Storage->Save (next) < 0) return Result::Unavailable;
+		m_Addresses.swap (next);
+		m_NegativeCache.Clear ();
+		return Result::Ok;
 	}
 
 	std::vector<std::string> AddressBook::GetDeletedHosts (size_t limit)
@@ -1705,7 +1813,7 @@ namespace client
 			}
 			// Without an explicit replace the existing destination is kept and
 			// the entry is not touched at all.
-			if (!replace) return AddressAddResult::Exists;
+			if (!replace || !it->second->alternatives.empty ()) return AddressAddResult::Exists;
 		}
 
 		std::shared_ptr<Address> previous = it != m_Addresses.end () ? it->second : nullptr;
@@ -1721,7 +1829,7 @@ namespace client
 			// failed, unless another name already references it.
 			bool referenced = false;
 			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->IsIdentHash () && address->identHash == hash)
+				if (address && address->References (hash))
 				{
 					referenced = true;
 					break;
@@ -1733,7 +1841,7 @@ namespace client
 		{
 			bool referenced = false;
 			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->IsIdentHash () && address->identHash == previous->identHash)
+				if (address && address->References (previous->identHash))
 				{
 					referenced = true;
 					break;
@@ -1781,6 +1889,7 @@ namespace client
 		auto it = m_Addresses.find (key);
 		if (it == m_Addresses.end ()) return AddressBookMutationResult::NotFound;
 		auto previous = it->second;
+		if (previous && !previous->alternatives.empty ()) return AddressBookMutationResult::Exists;
 		auto previousDeleted = m_DeletedHosts;
 		const bool alreadyBlocked = IsDeletedHostLocked (key);
 		if (!alreadyBlocked)
@@ -1808,7 +1917,7 @@ namespace client
 		{
 			bool referenced = false;
 			for (const auto & [unused, address] : m_Addresses)
-				if (address && address->IsIdentHash () && address->identHash == previous->identHash)
+				if (address && address->References (previous->identHash))
 				{
 					referenced = true;
 					break;
@@ -1833,6 +1942,16 @@ namespace client
 		if (!m_Storage) return;
 		m_NegativeCache.Clear ();
 		const int indexed = m_Storage->Load (m_Addresses);
+		if (indexed == -2)
+		{
+			// Do not resurrect deleted names from an older snapshot.
+			LogPrint (eLogError, "Addressbook: Invalid index, manual recovery required");
+			m_Storage.reset ();
+			m_IsEnabled = false;
+			m_IsLoaded = false;
+			m_Addresses.clear ();
+			return;
+		}
 		if (indexed >= 0)
 		{
 			// An existing empty index is authoritative: the last entry was
@@ -1879,8 +1998,13 @@ namespace client
 		case HostActionType::Update: return action.wasPresent ? matches (row.name, hash) : vacant;
 		case HostActionType::AddDestination:
 		case HostActionType::ChangeDestination:
-			return action.previous && action.previous->GetIdentHash () != hash
-				&& matches (row.name, action.previous->GetIdentHash ());
+		{
+			if (!action.previous || !matches (row.name, action.previous->GetIdentHash ())) return false;
+			const auto & address = *m_Addresses.at (row.name);
+			return !address.References (hash)
+				&& (row.action == HostActionType::ChangeDestination
+					|| address.alternatives.size () < Address::MaxAlternatives);
+		}
 		case HostActionType::AddSubdomain:
 			return vacant && row.name.ends_with ("." + row.previousName)
 				&& action.previous && matches (row.previousName, action.previous->GetIdentHash ());
@@ -1890,13 +2014,13 @@ namespace client
 		case HostActionType::AddName: return vacant && matches (row.previousName, hash);
 		case HostActionType::Remove:
 			removals.push_back (row.name);
-			return matches (row.name, hash);
+			return matches (row.name, hash) && m_Addresses.at (row.name)->alternatives.empty ();
 		case HostActionType::RemoveAll:
 			if (!row.name.empty () && !matches (row.name, hash)) return false;
 			for (const auto & [name, address] : m_Addresses)
-				if (address && address->IsIdentHash () && address->identHash == hash)
+				if (address && address->References (hash))
 				{
-					if (removals.size () >= 64) return false;
+					if (!address->alternatives.empty () || removals.size () >= 64) return false;
 					removals.push_back (name);
 				}
 			return !removals.empty ();
@@ -2023,8 +2147,6 @@ namespace client
 			m_PendingActions.erase (it);
 			return Result::Exists;
 		}
-		// Adding a secondary identity must never replace a primary.
-		if (row.action == HostActionType::AddDestination) return Result::Unavailable;
 		auto next = m_Addresses;
 		auto origins = m_AddressSources;
 		auto deleted = m_DeletedHosts;
@@ -2037,7 +2159,18 @@ namespace client
 		if (deleted.size () > 256) return Result::Unavailable;
 		if (row.action != HostActionType::Remove && row.action != HostActionType::RemoveAll)
 		{
-			next[row.name] = std::make_shared<Address> (action.identity->GetIdentHash ());
+			auto address = std::make_shared<Address> (action.identity->GetIdentHash ());
+			if (row.action == HostActionType::AddDestination)
+			{
+				address = std::make_shared<Address> (*m_Addresses.at (row.name));
+				address->alternatives.push_back (action.identity->GetIdentHash ());
+			}
+			else if (row.action == HostActionType::ChangeName)
+				address->alternatives = m_Addresses.at (row.previousName)->alternatives;
+			else if (row.action == HostActionType::ChangeDestination
+				|| (row.action == HostActionType::Update && action.wasPresent))
+				address->alternatives = m_Addresses.at (row.name)->alternatives;
+			next[row.name] = std::move (address);
 			origins.erase (row.name);
 			if (!m_Storage->StoreIdentity (action.identity)) return Result::Unavailable;
 		}
@@ -2218,12 +2351,12 @@ namespace client
 					else if (!sameDestination && it->second->IsIdentHash () && // address changed inside this source?
 						ident->GetSigningKeyType () != i2p::data::SIGNING_KEY_TYPE_DSA_SHA1) // don't replace by DSA
 					{
-						if (m_Storage)
-						{
-							m_Storage->AddAddress (ident);
-							m_Storage->RemoveAddress (it->second->identHash);
-						}
-						it->second->identHash = ident->GetIdentHash ();
+						const auto old = it->second->identHash;
+						if (m_Storage && !m_Storage->StoreIdentity (ident)) continue;
+						it->second = std::make_shared<Address> (ident->GetIdentHash ());
+						if (m_Storage && std::ranges::none_of (m_Addresses, [&old] (const auto & item)
+							{ return item.second && item.second->References (old); }))
+							m_Storage->RemoveAddress (old);
 						LogPrint (eLogInfo, "Addressbook: Updated host: ", name);
 					}
 				}
@@ -2835,7 +2968,7 @@ namespace client
 				if (IsDeletedHostLocked (key))
 					LogPrint (eLogInfo, "Addressbook: Ignoring blocked lookup response for ", *address);
 				else
-					m_Addresses[key] = std::make_shared<Address> (hash);
+					m_Addresses.try_emplace (key, std::make_shared<Address> (hash));
 			}
 			else
 				LogPrint (eLogInfo, "AddressBook: Lookup response: ", *address, " not found");

@@ -94,10 +94,14 @@ namespace client
 			eAddressInvalid
 		} addressType;
 		i2p::data::IdentHash identHash;
+		static constexpr size_t MaxAlternatives = 7;
+		std::vector<i2p::data::IdentHash> alternatives;
 		std::shared_ptr<i2p::data::BlindedPublicKey> blindedPublicKey;
 
 		Address (std::string_view b32);
 		Address (const i2p::data::IdentHash & hash);
+		/// Include inactive alternatives when retiring identity files.
+		bool References (const i2p::data::IdentHash & hash) const;
 		bool IsIdentHash () const { return addressType == eAddressIndentHash; };
 		bool IsValid () const { return addressType != eAddressInvalid; };
 		std::string ToBase32 () const;
@@ -370,6 +374,16 @@ namespace client
 		// public labels; identity files and storage paths never cross the
 		// local administration boundary.
 		std::vector<AddressBookEntry> GetEntries (size_t limit);
+		/// Absolute position zero is the sole active destination.
+		/// Entries are owned snapshots, up to eight per name.
+		std::vector<AddressBookEntry> GetDestinations (std::string_view name, size_t offset, size_t limit);
+		/// Swap an alternative into the primary slot under the book
+		/// lock. Both operands must match current bare base32 labels.
+		AddressBookMutationResult SelectPrimary (
+			std::string_view name, std::string_view current, std::string_view choice);
+		/// Forget one inactive destination with the same checks.
+		AddressBookMutationResult RemoveAlternative (
+			std::string_view name, std::string_view current, std::string_view choice);
 		/// Return owned pending action summaries under book admission.
 		std::vector<PendingHostAction> GetPendingHostActions (size_t limit);
 		/// Consume a local approval or denial exactly once. Revalidate
@@ -515,6 +529,8 @@ namespace client
 			bool wasPresent = false;
 		};
 
+		AddressBookMutationResult ChangeAlternative (
+			std::string_view name, std::string_view current, std::string_view choice, bool select);
 		void StageHostActionLocked (std::string_view line);
 		bool MatchHostActionLocked (const VerifiedHostAction & action, std::vector<std::string> & removals) const;
 		void ExpireHostActionsLocked (uint64_t now);

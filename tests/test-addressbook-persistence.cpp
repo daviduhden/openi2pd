@@ -22,8 +22,11 @@
 #include <sstream>
 #include <string>
 #include <system_error>
+#include <vector>
 
 #include "AddressBook.h"
+#include "Base.h"
+#include "Timestamp.h"
 #include "Config.h"
 #include "FS.h"
 #include "Identity.h"
@@ -39,9 +42,6 @@ std::string ReadFile (const fs::path & path)
 	return std::string (std::istreambuf_iterator<char> (f), std::istreambuf_iterator<char> ());
 }
 
-#ifndef _WIN32
-constexpr const char * VICTIM_CONTENT = "keep-this-file-intact\n";
-
 void WriteFile (const fs::path & path, const std::string & contents)
 {
 	std::ofstream f (path, std::ios::binary | std::ios::trunc);
@@ -50,6 +50,9 @@ void WriteFile (const fs::path & path, const std::string & contents)
 	f.close ();
 	assert (f);
 }
+
+#ifndef _WIN32
+constexpr const char * VICTIM_CONTENT = "keep-this-file-intact\n";
 
 // A symlink is only meaningful where the test platform allows creating
 // one
@@ -123,6 +126,7 @@ int main ()
 	InitialiseConfig (root, hostsDump);
 
 	const auto keys = MakeKeys ();
+	const auto feedKeys = MakeKeys ();
 	const std::string destination = Base64 (keys);
 	const std::string b32 = keys.GetPublic ()->GetIdentHash ().ToBase32 ();
 
@@ -220,7 +224,6 @@ int main ()
 		assert (etag == "\"etag-1\"" && lastModified == "last-modified-1");
 
 		// A feed merge records the entry origin in the sidecar.
-		const auto feedKeys = MakeKeys ();
 		std::istringstream update ("fromfeed.i2p=" + Base64 (feedKeys) + "\n");
 		assert (book.LoadHostsFromStream (std::move (update), true, "stats.i2p"));
 		assert (!fs::is_symlink (sourcesPath));
@@ -253,7 +256,10 @@ int main ()
 		assert (book.FindAddress ("fromfeed.i2p"));
 		auto deleted = book.GetDeletedHosts (10);
 		assert (deleted.size () == 1 && deleted[0] == "blocked.i2p");
-		const auto feedDestination = Base64 (MakeKeys ());
+		std::istringstream stale ("fromfeed.i2p=" + destination + "#!action=delete\n");
+		assert (book.LoadHostsFromStream (std::move (stale), true, "stats.i2p"));
+		assert (book.FindAddress ("fromfeed.i2p"));
+		const auto feedDestination = Base64 (feedKeys);
 		std::istringstream retract ("fromfeed.i2p=" + feedDestination + "#!action=delete\n");
 		assert (book.LoadHostsFromStream (std::move (retract), true, "stats.i2p"));
 		assert (!book.FindAddress ("fromfeed.i2p"));
@@ -269,6 +275,75 @@ int main ()
 		std::istringstream foreign ("artifact.i2p=" + destination + "#!action=delete\n");
 		assert (book.LoadHostsFromStream (std::move (foreign), true, "other.i2p"));
 		assert (book.FindAddress ("artifact.i2p"));
+		book.Stop ();
+	}
+
+	// Upgrade the existing primary-only index via a real signed adddest.
+	using Result = i2p::client::AddressBookMutationResult;
+	const auto alternate = MakeKeys ();
+	const auto choice = alternate.GetPublic ()->GetIdentHash ().ToBase32 ();
+	const auto backup = storageRoot / "addresses.csv.previous";
+	auto sign = [] (const auto & signer, const std::string & record)
+	{
+		std::vector<uint8_t> bytes (signer.GetSignatureLen ());
+		assert (signer.SignVerified ({ reinterpret_cast<const uint8_t *> (record.data ()), record.size () }, bytes));
+		return i2p::data::ByteStreamToBase64 (bytes);
+	};
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.AddAddress ("multi.i2p", destination, false) == Result::Ok);
+		const auto before = ReadFile (indexPath);
+		const auto inner = "multi.i2p=" + Base64 (alternate) + "#!action=adddest#date="
+			+ std::to_string (i2p::util::GetSecondsSinceEpoch ()) + "#olddest=" + destination;
+		const auto outer = inner + "#oldsig=" + sign (keys, inner);
+		assert (book.LoadHostsFromStream (std::istringstream (outer + "#sig=" + sign (alternate, outer) + "\n"), true));
+		const auto rows = book.GetPendingHostActions (1);
+		assert (rows.size () == 1 && rows[0].action == i2p::client::HostActionType::AddDestination);
+		assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+		assert (book.FindAddress ("multi.i2p")->ToBase32 () == b32);
+		assert (book.RemoveAddress ("multi.i2p") == Result::Exists);
+		book.Stop ();
+		assert (ReadFile (backup) == before);
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto rows = book.GetDestinations ("multi.i2p", 0, 8);
+		assert (rows.size () == 2 && rows[0].destination == b32 && rows[1].destination == choice);
+		assert (book.GetDestinations ("multi.i2p", 1, 1).size () == 1);
+		assert (book.GetDestinations ("multi.i2p", 2, 1).empty ());
+		const auto previous = book.FindAddress ("multi.i2p");
+		assert (book.SelectPrimary ("multi.i2p", b32, choice) == Result::Ok);
+		assert (previous && previous->ToBase32 () == b32);
+		assert (book.RemoveAlternative ("multi.i2p", b32, choice) == Result::Exists);
+		book.Stop ();
+	}
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.FindAddress ("multi.i2p")->ToBase32 () == choice);
+		assert (book.RemoveAlternative ("multi.i2p", choice, b32) == Result::Ok);
+		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 1);
+		assert (fs::exists (identityPath));
+		book.Stop ();
+	}
+	const auto recoverable = ReadFile (backup);
+	const auto damaged = ReadFile (indexPath) + "#alt " + b32 + "\n";
+	WriteFile (indexPath, damaged);
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (!book.FindAddress ("multi.i2p"));
+		assert (book.AddAddress ("multi.i2p", destination, false) == Result::Unavailable);
+		book.Stop ();
+		assert (ReadFile (indexPath) == damaged && ReadFile (backup) == recoverable);
+	}
+	WriteFile (indexPath, recoverable);
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 2);
 		book.Stop ();
 	}
 

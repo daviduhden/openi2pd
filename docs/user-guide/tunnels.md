@@ -19,6 +19,41 @@ Overview
 
 This file uses the .ini file format. It consists of multiple sections each with a unique name.
 
+Address-book identity changes
+-----------------------------
+
+A tunnel resolves the primary destination only. Changing the primary
+links activity to a different I2P identity. Verify the proposed name and
+identity independently before approving a change. Signed subscription
+records use Java HostTxtEntry ordering and require a date within the last
+seven days, allowing five minutes of clock skew into the future. Earlier
+signed expiration dates take precedence. Malformed or unsigned actions
+are discarded. The legacy `#!action=delete` exception requires the original
+source and current destination. Pending approvals expire and are lost on
+restart. A signed `adddest` needs both signatures and explicit approval.
+A name can hold seven alternatives. Select a primary explicitly before
+removing the old identity. Remove all alternatives before deleting a name.
+
+The first alternative upgrades `addressbook/addresses.csv` in place.
+Version 2 starts with `#openi2pd-addressbook-v2`, retains each legacy
+`name,label` row for the primary and follows it with ordered `#alt label`
+rows using bare base32 hashes. The final `#end digest` holds the I2P
+base64 SHA-256 checksum over the preceding bytes including LF endings.
+It detects damage and supplies no authentication. The index is limited
+to 32 MiB. Older releases read only primaries and lose alternatives on
+rewrite. The optional hosts.txt export includes only primaries.
+
+Before a changed version 2 index is written, the service saves its
+previous index privately as `addresses.csv.previous`. This backup can
+retain deleted names. A damaged index disables the address book. To
+recover, stop the router, preserve both files and inspect the backup for
+removed identities or obsolete bindings before restoring it as
+`addresses.csv` with private permissions. The backup covers the index
+only. Identity files, deletion patterns, feed origins and exports are
+replaced separately. Use a consistent data-directory backup for a full
+restore. A failed write can leave stricter feed rights or unused
+identity files.
+
 Tunnel types
 ------------
 

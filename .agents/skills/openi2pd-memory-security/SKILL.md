@@ -107,6 +107,13 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+For multi-destination names, trace immutable primary swaps through
+subscription merges, jump links, delayed resolver replies and file
+retirement. A secondary identity still owns a reference. Load the
+whole v2 index including its footer before exposing entries, and
+preserve the previous version across unchanged shutdown saves.
+A backup may include deleted names and requires explicit recovery.
+
 For signed address-book changes, verify HostTxtEntry over sorted properties.
 The inner key signs without either signature and the outer key includes
 `oldsig`. Removals have no prefix. Reject invalid `#!` records before
