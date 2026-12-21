@@ -279,6 +279,33 @@ Defines native Android application resources.
     <string name="duration_mm_ss">%1$02d:%2$02d</string>
 
     <!-- About -->
+    <string name="mail_title">I2P 邮件</string>
+    <string name="mail_notice">仅使用此设备上可信的 Postman 隧道。POP3 和 SMTP 通过端口 7660 和 7659 发送凭据。请先核实两个目标地址。没有额外的 TLS 保护。关闭此页面后草稿将丢失。</string>
+    <string name="mail_enable">为本次会话启用邮件</string>
+    <string name="mail_account">账号（不含 @mail.i2p）</string>
+    <string name="mail_number">邮件编号（留空查看最新邮件）</string>
+    <string name="mail_to">收件人（不含 @mail.i2p）</string>
+    <string name="mail_subject">主题（最多 45 字节）</string>
+    <string name="mail_body">正文（最多 16 KiB）</string>
+    <string name="mail_password">邮箱密码</string>
+    <string name="mail_read">阅读邮件</string>
+    <string name="mail_send">发送邮件</string>
+    <string name="mail_save">保存文本附件</string>
+    <string name="mail_attach">选择文本文件</string>
+    <string name="mail_remove">移除附件</string>
+    <string name="mail_confirm">发送到 %1$s@mail.i2p？</string>
+    <string name="mail_confirm_file">向 %1$s@mail.i2p 发送邮件和所选文本附件？</string>
+    <string name="mail_account_confirm">读取 %1$s@mail.i2p 的邮件？</string>
+    <string name="mail_confirm_save">将附件写入所选的空文档？提供方可以读取其内容。</string>
+    <string name="mail_confirm_attach">读取所选文件并作为 UTF-8 纯文本附件？上限 64 KiB。</string>
+    <string name="mail_saved">附件已保存</string>
+    <string name="mail_attached">已附加文本文件</string>
+    <string name="mail_busy">正在处理邮件</string>
+    <string name="mail_failed">邮件操作失败</string>
+    <string name="mail_uncertain">未确认发送结果。请先核实再重试。</string>
+    <string name="mail_sent">服务器已接收邮件</string>
+    <string name="mail_empty">邮箱为空</string>
+    <string name="mail_received">发件人 %1$s\n主题 · %2$s\n\n%3$s</string>
     <string name="about_title">关于</string>
     <string name="about_intro">一款原生 Android I2P 路由器，采用 openi2pd 视觉标识构建。</string>
     <string name="about_version_label">版本</string>

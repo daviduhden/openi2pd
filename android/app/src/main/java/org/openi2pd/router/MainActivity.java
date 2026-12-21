@@ -84,6 +84,7 @@ public class MainActivity extends AppCompatActivity {
     private static final String TAG_ABOUT = "about";
     private static final String TAG_TORRENTS = "torrents";
     private static final String TAG_ADDRESS_BOOK = "address_book";
+    private static final String TAG_MAIL = "mail";
     private static final String TAG_RUNTIME_ADMIN = "runtime_admin";
 
     private RouterViewModel viewModel;
@@ -281,6 +282,8 @@ public class MainActivity extends AppCompatActivity {
                 toolbar.setTitle(R.string.torrent_title);
             } else if (TAG_ADDRESS_BOOK.equals(name)) {
                 toolbar.setTitle(R.string.address_book_title);
+            } else if (TAG_MAIL.equals(name)) {
+                toolbar.setTitle(R.string.mail_title);
             } else if (TAG_RUNTIME_ADMIN.equals(name)) {
                 toolbar.setTitle(R.string.runtime_admin_title);
             } else {
@@ -383,7 +386,7 @@ public class MainActivity extends AppCompatActivity {
         FragmentTransaction transaction = fragments.beginTransaction().setReorderingAllowed(true);
         for (String existingTag :
                 new String[] {TAG_DASHBOARD, TAG_NETWORK, TAG_TUNNELS, TAG_STATISTICS, TAG_SETTINGS,
-                        TAG_LOGS, TAG_ABOUT, TAG_TORRENTS, TAG_ADDRESS_BOOK, TAG_RUNTIME_ADMIN}) {
+                        TAG_LOGS, TAG_ABOUT, TAG_TORRENTS, TAG_ADDRESS_BOOK, TAG_MAIL, TAG_RUNTIME_ADMIN}) {
             Fragment existing = fragments.findFragmentByTag(existingTag);
             if (existing != null && !existingTag.equals(tag)) {
                 transaction.hide(existing);
@@ -507,7 +510,7 @@ public class MainActivity extends AppCompatActivity {
         // while a detail is open would replace that detail and lose the
         // back target.
         for (int id : new int[] {R.id.action_logs, R.id.action_about, R.id.action_torrents,
-                     R.id.action_address_book, R.id.action_runtime_admin}) {
+                     R.id.action_address_book, R.id.action_mail, R.id.action_runtime_admin}) {
             MenuItem entry = menu.findItem(id);
             if (entry != null) {
                 entry.setVisible(!detail);
@@ -557,6 +560,10 @@ public class MainActivity extends AppCompatActivity {
         }
         if (id == R.id.action_address_book) {
             openDetail(new AddressBookFragment(), TAG_ADDRESS_BOOK, R.string.address_book_title);
+            return true;
+        }
+        if (id == R.id.action_mail) {
+            openDetail(new MailFragment(), TAG_MAIL, R.string.mail_title);
             return true;
         }
         if (id == R.id.action_runtime_admin) {

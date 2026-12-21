@@ -20,6 +20,10 @@ Defines native Android application resources.
         android:title="@string/address_book_title"
         app:showAsAction="never" />
     <item
+        android:id="@+id/action_mail"
+        android:title="@string/mail_title"
+        app:showAsAction="never" />
+    <item
         android:id="@+id/action_runtime_admin"
         android:title="@string/runtime_admin_title"
         app:showAsAction="never" />

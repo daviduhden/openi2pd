@@ -128,6 +128,16 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- For Android mail, trace the exact running client ticket on both
+  sides of numeric loopback connect. The inventory does not expose
+  client destinations. Keep the explicit Postman trust notice, the
+  session opt-in and the no-proxy socket. Only the inventory cursor
+  goes to the router service. Keep password buffers transient, retire
+  the worker on stop and gate every delivery by task identity. The
+  separate SAF text path accepts one confirmed document, never a path
+  or a permanent grant. Exercise MIME and listener rejection in
+  `MailMessageTest` and check provider cancellation on API 29.
+
 - Check HTTP compression reviews through both Binder and JNI. The
   built-in proxy alias `main` is read-only. Submit the returned ticket
   for a change and require an exact ticket match on a tunnel row. Keep

@@ -281,6 +281,33 @@ Defines native Android application resources.
     <string name="duration_mm_ss">%1$02d:%2$02d</string>
 
     <!-- Acerca de -->
+    <string name="mail_title">Correo I2P</string>
+    <string name="mail_notice">Usa solo túneles Postman de confianza en este dispositivo. POP3 y SMTP envían las credenciales por los puertos 7660 y 7659. Verifica ambos destinos antes de usarlos. Sin TLS adicional. Al cerrar esta vista se pierden los borradores.</string>
+    <string name="mail_enable">Activar correo en esta sesión</string>
+    <string name="mail_account">Cuenta sin @mail.i2p</string>
+    <string name="mail_number">Número de mensaje (vacío para el último)</string>
+    <string name="mail_to">Destinatario sin @mail.i2p</string>
+    <string name="mail_subject">Asunto (hasta 45 bytes)</string>
+    <string name="mail_body">Mensaje (hasta 16 KiB)</string>
+    <string name="mail_password">Contraseña de correo</string>
+    <string name="mail_read">Leer correo</string>
+    <string name="mail_send">Enviar correo</string>
+    <string name="mail_save">Guardar adjunto de texto</string>
+    <string name="mail_attach">Seleccionar archivo de texto</string>
+    <string name="mail_remove">Quitar adjunto</string>
+    <string name="mail_confirm">¿Enviar a %1$s@mail.i2p?</string>
+    <string name="mail_confirm_file">¿Enviar a %1$s@mail.i2p con el adjunto de texto seleccionado?</string>
+    <string name="mail_account_confirm">¿Leer correo de %1$s@mail.i2p?</string>
+    <string name="mail_confirm_save">¿Escribir el adjunto en el documento vacío seleccionado? El proveedor podrá leerlo.</string>
+    <string name="mail_confirm_attach">¿Leer el archivo seleccionado y adjuntarlo como texto UTF-8? Límite de 64 KiB.</string>
+    <string name="mail_saved">Adjunto guardado</string>
+    <string name="mail_attached">Archivo de texto adjunto</string>
+    <string name="mail_busy">Operación de correo en curso</string>
+    <string name="mail_failed">Ha fallado la operación de correo</string>
+    <string name="mail_uncertain">Envío sin confirmar. Comprueba antes de reintentar.</string>
+    <string name="mail_sent">Correo aceptado por el servidor</string>
+    <string name="mail_empty">Buzón vacío</string>
+    <string name="mail_received">De %1$s\nAsunto · %2$s\n\n%3$s</string>
     <string name="about_title">Acerca de</string>
     <string name="about_intro">Un router I2P nativo para Android, creado con la identidad visual de openi2pd.</string>
     <string name="about_version_label">Versión</string>
