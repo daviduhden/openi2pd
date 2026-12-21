@@ -49,7 +49,7 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
         String hybrid, int unresponsive, int memoryPressure, boolean concentrationWarning,
         String events, String reachability) {
     /** Four queue rows followed by seven aggregate counters. */
-    static final int METRIC_ROWS = 11;
+    static final int METRIC_ROWS = 15;
 
     /** Build a snapshot from a producer without aggregate traffic history. */
     public RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, boolean online,

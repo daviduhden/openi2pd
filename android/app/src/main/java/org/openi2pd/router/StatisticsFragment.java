@@ -192,10 +192,11 @@ public class StatisticsFragment extends Fragment {
         StringBuilder rows = new StringBuilder();
         if (hasData && snapshot.metrics().size() == RouterSnapshot.METRIC_ROWS) {
             String[] names = {"netDb", "Tunnel", "Build", "Log", "NTCP2", "Tunnel", "netDb",
-                    "SAM", "I2CP", "SAM", "SSU2"};
+                    "SAM", "I2CP", "SAM", "SSU2", "NTCP2/SSU2", "NTCP2/SSU2", "Tunnel", "Tunnel"};
             int[] labels = {R.string.router_metric_1, 0, 0, 0, R.string.router_metric_2,
                     R.string.router_metric_3, R.string.router_metric_4, R.string.router_metric_5,
-                    0, R.string.router_metric_6, R.string.router_metric_7};
+                    0, R.string.router_metric_6, R.string.router_metric_7, R.string.router_metric_8,
+                    R.string.router_metric_9, R.string.router_metric_10, R.string.router_metric_11};
             for (int i = 0; i < names.length; ++i) {
                 if (labels[i] != 0) rows.append(getString(labels[i])).append('\n');
                 rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');

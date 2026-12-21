@@ -765,6 +765,10 @@ Defines native Android application resources.
     <string name="router_metric_5">Вход / TLS / действующий сертификат / ошибки входа</string>
     <string name="router_metric_6">Datagram / RAW (Б) / отклонённые параметры</string>
     <string name="router_metric_7">Раунды проверки без кандидатов (IPv4 / IPv6)</string>
+    <string name="router_metric_8">Маски версий (NTCP2 v4/v6, SSU2 v4/v6) · 15 мин</string>
+    <string name="router_metric_9">Попытки NTCP2 / SSU2 / сеть mesh / повтор / резерв / отказ</string>
+    <string name="router_metric_10">Клиентские туннели · мс / выборка / предел / причина</string>
+    <string name="router_metric_11">Разведочные туннели · мс / выборка / предел / причина</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C сборка, P провайдер, D выключено</string>
     <string name="hybrid_marks">A нет адреса, M MTU, + объявлено, . пропущено, - неприменимо</string>
     <string name="progress_stalled">Нет ответа от служб</string>

@@ -753,6 +753,10 @@ Defines native Android application resources.
     <string name="router_metric_5">认证 / TLS / 有效证书 / 认证失败</string>
     <string name="router_metric_6">Datagram / RAW（字节）/ 被拒选项</string>
     <string name="router_metric_7">无候选节点的测试轮数（IPv4 / IPv6）</string>
+    <string name="router_metric_8">版本掩码 (NTCP2 v4/v6, SSU2 v4/v6) · 15 分钟</string>
+    <string name="router_metric_9">尝试 NTCP2 / SSU2 / 网状网络 / 复用 / 回退 / 拒绝</string>
+    <string name="router_metric_10">客户端隧道构建 · 毫秒 / 样本 / 上限 / 原因</string>
+    <string name="router_metric_11">探索隧道构建 · 毫秒 / 样本 / 上限 / 原因</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C 构建，P 提供程序，D 已禁用</string>
     <string name="hybrid_marks">A 无地址，M MTU，+ 已发布，. 已省略，- 不适用</string>
     <string name="progress_stalled">服务无响应</string>

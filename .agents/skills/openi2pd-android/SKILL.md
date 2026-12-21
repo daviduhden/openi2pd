@@ -982,3 +982,7 @@ session snapshot. Check the persisted/error flags after queued writes.
   signature. The identical running-state guard on getReseedStatus
   belongs to a read-only entry with no action or revision operands.
   Check all three reload verbs inside the owning method body.
+
+
+When adding a status metric, count four queue rows before metric zero.
+Keep the Binder row count, label indices and final codec fixture row aligned.
