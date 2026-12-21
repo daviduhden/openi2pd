@@ -17,6 +17,7 @@
 #include <cstdio>
 #include <filesystem>
 #include <limits>
+#include <sstream>
 #include <time.h>
 #include <vector>
 
@@ -117,6 +118,18 @@ namespace log
 			std::streamsize xsputn (const char * data, std::streamsize size) override
 			{
 				if (size <= 0) return 0;
+				// Recheck the live descriptor after external rotation.
+				// One logger owns the file and submits complete records.
+#ifdef _WIN32
+				BY_HANDLE_FILE_INFORMATION info { };
+				if (!GetFileInformationByHandle (m_File.Get (), &info)) return 0;
+				const auto used = (uint64_t (info.nFileSizeHigh) << 32) | info.nFileSizeLow;
+#else
+				struct stat st { };
+				if (fstat (m_File.Get (), &st) || st.st_size < 0) return 0;
+				const auto used = static_cast<uint64_t> (st.st_size);
+#endif
+				if (used >= Log::FileLimit || static_cast<uint64_t> (size) > Log::FileLimit - used) return 0;
 				std::streamsize written = 0;
 				while (written < size)
 				{
@@ -535,6 +548,16 @@ namespace log
 		case eLogSyslog: closelog (); break;
 #endif
 		case eLogFile:
+			if (stream)
+			{
+				std::ostringstream line;
+				line << TimeAsString (msg->timestamp) << "@" << short_tid << "/" << g_LogLevelStr[msg->level]
+					 << " - " << msg->text << '\n';
+				if (line) *stream << line.str () << std::flush;
+				std::lock_guard<std::mutex> lock (m_LogMutex);
+				if (m_LogStream == stream) m_FileStatus = line && *stream ? "writing" : "degraded";
+			}
+			break;
 		case eLogStream: FlushStream (); break;
 		default:
 			/* do nothing */
@@ -831,18 +854,20 @@ namespace log
 			LogPrint (eLogCritical, "Log: Can't securely open file: ", error);
 			return;
 		}
-		InstallFileStream (path, std::move (os), false);
+		InstallFileStream (path, std::move (os), { });
 	}
 
-	void Log::InstallFileStream (
-		const std::string & path, std::shared_ptr<std::ostream> stream, bool onlyIfFileDestination)
+	bool Log::InstallFileStream (
+		const std::string & path, std::shared_ptr<std::ostream> stream, const std::shared_ptr<std::ostream> & expected)
 	{
 		std::shared_ptr<std::ostream> previous;
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			// Reopen() must not override a destination that another thread
 			// installed while the replacement file was being opened.
-			if (onlyIfFileDestination && (m_Destination != eLogFile || m_Logfile != path)) return;
+			if (expected && (m_Sink || m_Destination != eLogFile || m_Logfile != path || m_LogStream != expected))
+				return false;
+			m_FileStatus = "pending";
 			previous = std::move (m_LogStream);
 			m_HasColors = false;
 			m_Logfile = path;
@@ -851,6 +876,7 @@ namespace log
 		}
 		// previous is destroyed outside the lock so closing a slow log device
 		// cannot stall a concurrent Reopen().
+		return true;
 	}
 
 	void Log::SendTo (std::shared_ptr<std::ostream> os)
@@ -881,15 +907,17 @@ namespace log
 	}
 #endif
 
-	void Log::Reopen ()
+	bool Log::Reopen ()
 	{
 		std::string logfile;
+		std::shared_ptr<std::ostream> expected;
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);
-			if (m_Destination != eLogFile) return;
+			if (m_Sink || m_Destination != eLogFile || !m_LogStream) return false;
+			expected = m_LogStream;
 			logfile = m_Logfile;
 		}
-		if (logfile.empty ()) return;
+		if (logfile.empty ()) return false;
 		// Open before taking the lock, then re-check the destination so a
 		// concurrent SendTo() is never overwritten by this signal-thread
 		// path.
@@ -898,9 +926,9 @@ namespace log
 		if (!os)
 		{
 			LogPrint (eLogCritical, "Log: Can't securely reopen file: ", error);
-			return;
+			return false;
 		}
-		InstallFileStream (logfile, std::move (os), true);
+		return InstallFileStream (logfile, std::move (os), expected);
 	}
 
 	Log & Logger ()

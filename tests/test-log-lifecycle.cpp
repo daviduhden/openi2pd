@@ -400,6 +400,23 @@ int main ()
 		std::filesystem::remove (path, ignored);
 	}
 
+	// A full file must not receive a partial record or signal recovery.
+	{
+		const auto path = UniquePath ("openi2pd-log-full-");
+		{
+			i2p::log::Log log;
+			assert (!log.Reopen ());
+			log.SendTo (path.string ());
+			std::filesystem::resize_file (path, i2p::log::Log::FileLimit - 1);
+			log.Start ();
+			Append (log, "over-limit");
+			log.Stop ();
+			assert (std::string_view (log.FileStatus ()) == "degraded");
+			assert (std::filesystem::file_size (path) == i2p::log::Log::FileLimit - 1);
+		}
+		std::filesystem::remove (path);
+	}
+
 	// Reopen follows a rotated ordinary file by path, but each file remains
 	// an independent append target and no stream swap loses queued records.
 	{
@@ -419,10 +436,12 @@ int main ()
 				std::ofstream replacement (path);
 				replacement << "replacement-header\n";
 			}
-			log.Reopen ();
+			assert (log.Reopen ());
+			assert (std::string_view (log.FileStatus ()) == "pending");
 			log.Start ();
 			Append (log, "after-rotation");
 			log.Stop ();
+			assert (std::string_view (log.FileStatus ()) == "writing");
 		}
 		const auto oldContents = ReadFile (rotated);
 		const auto newContents = ReadFile (path);

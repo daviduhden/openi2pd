@@ -347,9 +347,9 @@ namespace util
 					result, result.enabled ? "transports online" : "transports offline; the router keeps running");
 				break;
 			case AdminCommandKind::LogReopen:
-				i2p::log::Logger ().Reopen ();
-				result.enabled = true;
-				SetAdminResultMessage (result, "log file reopened");
+				result.enabled = i2p::log::Logger ().Reopen ();
+				if (!result.enabled) result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, result.enabled ? "file opened, awaiting write" : "reopen unavailable");
 				break;
 			case AdminCommandKind::LogLevel:
 				if (command.value < 0 || command.value >= static_cast<int32_t> (ADMIN_LOG_LEVEL_NAMES.size ()))

@@ -128,6 +128,7 @@ namespace log
 		// the blocking I/O after unlocking, so Reopen() on the signal thread
 		// never waits for a slow disk write.
 		mutable std::mutex m_LogMutex;
+		const char * m_FileStatus = "pending";
 		SinkFunction m_Sink;
 		// Diagnostic duplicate of each record, invoked synchronously on
 		// the logging thread before the record is queued. Test executables
@@ -146,8 +147,8 @@ namespace log
 		void Run ();
 		void Process (std::shared_ptr<LogMsg> msg);
 		void FlushStream ();
-		void InstallFileStream (
-			const std::string & path, std::shared_ptr<std::ostream> stream, bool onlyIfFileDestination);
+		bool InstallFileStream (
+			const std::string & path, std::shared_ptr<std::ostream> stream, const std::shared_ptr<std::ostream> & expected);
 
 		/*
 			 * @brief Makes formatted string from unix timestamp
@@ -221,8 +222,18 @@ namespace log
 			 */
 		void Append (std::shared_ptr<i2p::log::LogMsg> &);
 
-		/* @brief Reopen log file */
-		void Reopen ();
+		/// Adopt a replacement only for the current direct file sink.
+		/// Success means open. Only a completed write proves recovery.
+		bool Reopen ();
+		static constexpr uint64_t FileLimit = 64ULL * 1024 * 1024;
+		/// Direct file state, independent of queue admission drops.
+		const char * FileStatus () const
+		{
+			std::lock_guard<std::mutex> lock (m_LogMutex);
+			if (m_Sink) return "delegated";
+			if (m_Destination != eLogFile) return "inactive";
+			return m_FileStatus;
+		}
 
 		/*
 			 * Route processed records to an external sink (privilege-separated

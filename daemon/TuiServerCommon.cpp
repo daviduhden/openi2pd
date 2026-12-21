@@ -267,6 +267,7 @@ namespace tui
 			AppendField (payload, "router.uptime", i2p::context.GetUptime ());
 			AppendField (payload, "router.bandwidth_limit", i2p::context.GetBandwidthLimit ());
 			AppendField (payload, "log.level", static_cast<int> (i2p::log::Logger ().GetLogLevel ()));
+			AppendField (payload, "log.file", std::string (i2p::log::Logger ().FileStatus ()));
 			AppendField (payload, "log.dropped", i2p::log::Logger ().GetDroppedCount ());
 
 			AppendField (payload, "network.v4", i2p::context.SupportsV4 ());

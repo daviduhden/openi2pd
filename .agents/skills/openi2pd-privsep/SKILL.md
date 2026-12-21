@@ -105,6 +105,11 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+Direct file reopen must check the old stream identity after secure
+open, including when both paths match. Verify the first complete write
+separately. A delegated sink cannot acknowledge a local reopen or use
+the direct file as a fallback.
+
 - Stack worker-identity nonce/record copies use StackSecretWipe, including
   partial provider output and vector-allocation unwind. The prepared
   check-worker-secret-wipe.cmake contract pairs each local identity array
