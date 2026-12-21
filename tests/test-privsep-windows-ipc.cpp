@@ -244,6 +244,8 @@ void TestPolicyAndRoles ()
 				 MessageType::ReseedExtract, MessageType::ReseedNext })
 			assert (WindowsAllowsOperation (role, type) == (role == WindowsWorkerRole::ReseedVerifier));
 		assert (!WindowsAllowsOperation (role, MessageType::ReseedReply));
+		assert (!WindowsAllowsOperation (role, MessageType::ConfigureRotatingLog));
+		assert (!WindowsAllowsOperation (role, MessageType::LogDelivery));
 		assert (WindowsAllowsOperation (role, MessageType::Ping));
 		assert (WindowsAllowsOperation (role, MessageType::Shutdown));
 		assert (WindowsAllowsOperation (role, MessageType::Error));

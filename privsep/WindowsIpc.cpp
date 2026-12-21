@@ -1750,6 +1750,9 @@ i2p::expected<WindowsPeer, std::string> WindowsChannel::Peer () const
 
 bool WindowsAllowsOperation (WindowsWorkerRole role, MessageType type)
 {
+	// Rotation delegates two worker-opened POSIX files. Neither
+	// the Windows supervisor nor its log worker has that authority.
+	if (type == MessageType::ConfigureRotatingLog) return false;
 	// The shared registry is the single policy: keep only the
 	// Windows-specific
 	// limitations here instead of a second hand-maintained switch.
