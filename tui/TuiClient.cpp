@@ -277,10 +277,19 @@ namespace tui
 		Disconnect ();
 		if (m_Path.size () >= sizeof (sockaddr_un { }.sun_path)) return i2p::unexpected ("socket path is too long");
 
+#ifdef SOCK_CLOEXEC
+		int fd = ::socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
 		int fd = ::socket (AF_UNIX, SOCK_STREAM, 0);
+#endif
 		if (fd < 0) return i2p::unexpected (std::string ("socket: ") + strerror (errno));
-		int flags = fcntl (fd, F_GETFD);
-		if (flags >= 0) fcntl (fd, F_SETFD, flags | FD_CLOEXEC);
+		const int flags = fcntl (fd, F_GETFD);
+		if (flags < 0 || fcntl (fd, F_SETFD, flags | FD_CLOEXEC) != 0)
+		{
+			const int error = errno;
+			close (fd);
+			return i2p::unexpected (std::string ("fcntl: ") + strerror (error));
+		}
 		const int statusFlags = fcntl (fd, F_GETFL);
 		if (statusFlags < 0 || fcntl (fd, F_SETFL, statusFlags | O_NONBLOCK) != 0)
 		{

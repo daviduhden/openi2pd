@@ -14,6 +14,7 @@
 #include <string.h>
 #include <algorithm>
 #include <charconv>
+#include <cerrno>
 #include <vector>
 #include "Log.h"
 #include "ClientContext.h"
@@ -134,7 +135,7 @@ namespace client
 			socklen_t length = sizeof (credentials);
 			if (getsockopt (socket.native_handle (), SOL_SOCKET, SO_PEERCRED, &credentials, &length) == 0)
 			{
-				if (credentials.uid != geteuid ()) return false;
+				if (length != sizeof (credentials) || credentials.uid != geteuid ()) return false;
 			}
 			else
 			{
@@ -142,6 +143,7 @@ namespace client
 				// peer credential here. The loopback check above is then the
 				// only admission rule, which is why the private-key reply also
 				// needs an explicit operator opt-in.
+				if (errno != EOPNOTSUPP && errno != ENOPROTOOPT) return false;
 			}
 #endif
 			return true;

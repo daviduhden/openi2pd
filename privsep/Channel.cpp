@@ -753,6 +753,7 @@ i2p::expected<PeerCredentials, std::string> Channel::Credentials () const
 	socklen_t length = sizeof (cred);
 	if (getsockopt (m_Fd, SOL_SOCKET, SO_PEERCRED, &cred, &length) != 0)
 		return i2p::unexpected (std::string ("SO_PEERCRED: ") + strerror (errno));
+	if (length != sizeof (cred)) return i2p::unexpected (std::string ("Invalid peer credential length"));
 	return PeerCredentials { cred.uid, cred.gid, static_cast<uint32_t> (cred.pid) };
 #elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
 	uid_t uid = 0;

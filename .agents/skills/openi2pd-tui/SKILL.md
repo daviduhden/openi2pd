@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+Inspect listener, accepted and connecting descriptors independently.
+A poll-ready listener still requires checked nonblocking setup. Refuse
+a failed close-on-exec operation before handing a descriptor to a
+handler. Verify peer credential size before accepting the UID.
+
 Review the input byte cap independently of UTF-8 validity and rendering
 width. `terminal::text::PromptBuffer` rejects oversized prefilled values,
 discards an overflowing paste and keeps the prompt modal. Backspace and

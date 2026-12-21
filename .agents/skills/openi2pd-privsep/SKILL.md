@@ -105,6 +105,11 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+A root CI run of test-i2pcontrol-socket must create the first socket
+pair before dropping credentials in a child. Compare its refusal with
+admission of a fresh pair after the drop. Same-UID tests alone cannot
+establish rejection of a peer with a different UID.
+
 - Check the platform table in process-capabilities.md against the
   actual role switch and daemon startup path. Record separately who
   opens, writes and publishes each file. A Windows staging handle

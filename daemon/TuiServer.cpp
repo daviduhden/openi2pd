@@ -133,19 +133,35 @@ namespace tui
 			return false;
 		}
 
+#ifdef SOCK_CLOEXEC
+		int fd = ::socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+#else
 		int fd = ::socket (AF_UNIX, SOCK_STREAM, 0);
+#endif
 		if (fd < 0)
 		{
 			LogPrint (eLogError, "TUI: Can't create socket: ", strerror (errno));
 			return false;
 		}
-		int flags = fcntl (fd, F_GETFD);
-		if (flags >= 0) fcntl (fd, F_SETFD, flags | FD_CLOEXEC);
+		const int flags = fcntl (fd, F_GETFD);
+		if (flags < 0 || fcntl (fd, F_SETFD, flags | FD_CLOEXEC) != 0)
+		{
+			const int error = errno;
+			close (fd);
+			LogPrint (eLogError, "TUI: Cannot protect listener: ", strerror (error));
+			return false;
+		}
 		// accept() is only called after poll() reports a pending connection,
 		// but a client that resets before accept can still block a blocking
 		// listener. Keep the listener non-blocking so Stop() is bounded.
-		flags = fcntl (fd, F_GETFL);
-		if (flags >= 0) fcntl (fd, F_SETFL, flags | O_NONBLOCK);
+		const int statusFlags = fcntl (fd, F_GETFL);
+		if (statusFlags < 0 || fcntl (fd, F_SETFL, statusFlags | O_NONBLOCK) != 0)
+		{
+			const int error = errno;
+			close (fd);
+			LogPrint (eLogError, "TUI: Cannot configure listener: ", strerror (error));
+			return false;
+		}
 
 		sockaddr_un address { };
 		address.sun_family = AF_UNIX;
@@ -236,14 +252,22 @@ namespace tui
 			}
 			if (result == 0 || !(pfd.revents & POLLIN)) continue;
 
+#if defined(__linux__) || defined(__OpenBSD__)
+			int client = accept4 (m_ListenFd, nullptr, nullptr, SOCK_CLOEXEC);
+#else
 			int client = accept (m_ListenFd, nullptr, nullptr);
+#endif
 			if (client < 0)
 			{
 				if (errno != EINTR && errno != EAGAIN) LogPrint (eLogWarning, "TUI: accept: ", strerror (errno));
 				continue;
 			}
 			int clientFlags = fcntl (client, F_GETFD);
-			if (clientFlags >= 0) fcntl (client, F_SETFD, clientFlags | FD_CLOEXEC);
+			if (clientFlags < 0 || fcntl (client, F_SETFD, clientFlags | FD_CLOEXEC) != 0)
+			{
+				close (client);
+				continue;
+			}
 			HandleClient (client, token);
 			close (client);
 		}
@@ -254,7 +278,8 @@ namespace tui
 #if defined(__linux__)
 		struct ucred credentials { };
 		socklen_t length = sizeof (credentials);
-		if (getsockopt (clientFd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0) return false;
+		if (getsockopt (clientFd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
+			|| length != sizeof (credentials)) return false;
 		return credentials.uid == geteuid ();
 #elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
 		uid_t uid = 0;

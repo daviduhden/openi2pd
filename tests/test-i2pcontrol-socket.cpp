@@ -4,7 +4,7 @@
  *
  * openi2pd: test i2pcontrol socket.
  *
- * Compile-free regression for the I2PControl AF_UNIX path policy: a
+ * Runtime regression for the I2PControl AF_UNIX path policy: a
  * pre-existing regular file or directory is never unlinked, an owned
  * stale socket is replaced, the path is restricted to 0600 after bind,
  * the path is removed only while it is still the recorded socket, and a
@@ -28,6 +28,9 @@
 #include <iostream>
 #include <string>
 
+#include <grp.h>
+#include <pwd.h>
+#include <sys/wait.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/un.h>
@@ -44,6 +47,35 @@ void Check (bool condition, const std::string & what)
 	if (condition) return;
 	std::cerr << "FAIL: " << what << std::endl;
 	++failures;
+}
+
+// Keep a connected root peer across the credential drop. A new
+// pair must still be admitted, ruling out unconditional refusal.
+bool CheckCredentialDrop (int peer)
+{
+	using i2p::client::localcontrol::IsSameUserPeer;
+	const auto * account = getpwnam ("nobody");
+	if (!account || !account->pw_uid || !account->pw_gid) return false;
+	const auto uid = account->pw_uid;
+	const auto gid = account->pw_gid;
+	const auto child = fork ();
+	if (child < 0) return false;
+	if (child == 0)
+	{
+		if (setgroups (0, nullptr) || setgid (gid) || setuid (uid)
+			|| geteuid () != uid || getegid () != gid) _exit (2);
+		if (IsSameUserPeer (peer)) _exit (3);
+		int local[2] {};
+		if (socketpair (AF_UNIX, SOCK_STREAM, 0, local) != 0) _exit (4);
+		const bool admitted = IsSameUserPeer (local[0]);
+		::close (local[0]);
+		::close (local[1]);
+		_exit (admitted ? 0 : 5);
+	}
+	int status = 0;
+	pid_t result;
+	do { result = waitpid (child, &status, 0); } while (result < 0 && errno == EINTR);
+	return result == child && WIFEXITED (status) && WEXITSTATUS (status) == 0;
 }
 
 bool Exists (const std::string & path)
@@ -167,6 +199,9 @@ int main ()
 		{
 			Check (IsSameUserPeer (pair[0]), "own pair is a same-user peer");
 			Check (IsSameUserPeer (pair[1]), "both ends are same-user");
+			Check (!IsSameUserPeer (-1), "peer credential lookup fails closed");
+			if (geteuid () == 0)
+				Check (CheckCredentialDrop (pair[0]), "reject a root peer after dropping credentials");
 			::close (pair[0]);
 			::close (pair[1]);
 		}

@@ -159,7 +159,8 @@ namespace client
 #if defined(__linux__)
 			struct ucred credentials { };
 			socklen_t length = sizeof (credentials);
-			if (getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0) return false;
+			if (getsockopt (fd, SOL_SOCKET, SO_PEERCRED, &credentials, &length) != 0
+				|| length != sizeof (credentials)) return false;
 			return credentials.uid == geteuid ();
 #elif defined(__OpenBSD__) || defined(__FreeBSD__) || defined(__NetBSD__) || defined(__APPLE__)
 			uid_t uid = 0;
