@@ -107,6 +107,15 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Select the SOCKS exit transport before resolver dispatch. The
+  I2P path owns one accept-to-handoff deadline, including method
+  selection, CONNECT and the local reply. A late read owns its
+  buffer separately from the handler. Keep upstream bytes after
+  the reply distinct from pipelined browser bytes. Forward them
+  in opposite directions and exercise both fragmented protocols
+  in `test-proxy-auth`. Never answer upstream authentication with
+  the browser's RFC 1929 credentials.
+
 - Treat HTTP account HA1 as password-equivalent. Keep `http.auth`
   outside delegated input and reject worker mode. Its fixed realm
   and SHA-256 derivation must match `provision-client-auth.pl http`.

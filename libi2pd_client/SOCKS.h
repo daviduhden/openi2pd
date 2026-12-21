@@ -36,6 +36,31 @@ namespace i2p
 {
 namespace proxy
 {
+	enum class SocksExitMode { Disabled, Local, Socks5, Connect };
+
+	/// Select the upstream transport before opening the listener.
+	/// An I2P name may never reach the TCP resolver.
+	SocksExitMode SelectSocksExit (std::string_view address, std::string_view type);
+
+	/// Single-use, serialized Streaming exit negotiation. The caller
+	/// sends PendingWrite after Write and feeds at most 4096 bytes
+	/// per reply. Bytes after success belong to the browser.
+	class SocksExitHandshake
+	{
+	public:
+		enum class Step { Write, Read, Ready, Failed };
+		Step Start (SocksExitMode mode, std::string_view host, uint16_t port);
+		Step Feed (std::string_view data);
+		std::string_view PendingWrite () const { return m_Write; }
+		const std::string & Payload () const { return m_Payload; }
+
+	private:
+		enum class Phase { New, Method, Reply, Http, Done };
+		Phase m_Phase = Phase::New;
+		std::string m_Write, m_Request, m_Input, m_Payload;
+		Step Fail () { m_Phase = Phase::Done; return Step::Failed; }
+	};
+
 	/* RFC 1929 ULEN/PLEN ceiling. */
 	inline constexpr std::size_t SOCKS_AUTH_MAX_FIELD_SIZE = PROXY_AUTH_MAX_FIELD_SIZE;
 
@@ -353,14 +378,17 @@ namespace proxy
 	public:
 		SOCKSServer (const std::string & name, const std::string & address, uint16_t port, bool outEnable,
 			const std::string & outAddress, uint16_t outPort,
-			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr);
+			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr,
+			std::string_view outType = "auto");
 		~SOCKSServer () { };
 
 		/// Set only before publishing the listener. Restricts the
 		/// command set to I2P CONNECT with plaintext IRC filtering.
 		void EnableIRCFilter () { m_FilterIRC = true; }
 		bool FiltersIRC () const { return m_FilterIRC; }
-		void SetUpstreamProxy (const std::string & addr, const uint16_t port);
+		/// Configure only before Start. Throws on an invalid mode.
+		void SetUpstreamProxy (const std::string & addr, uint16_t port, std::string_view type = "auto");
+		SocksExitMode ExitMode () const noexcept { return m_ExitMode; }
 		/// Allocate a local UDP port for a UDP ASSOCIATE relay. The scan
 		/// starts at the listener's own port and takes the first port not
 		/// currently held by this listener, so the relay endpoint stays on
@@ -402,8 +430,8 @@ namespace proxy
 	private:
 		std::string m_Name;
 		std::string m_UpstreamProxyAddress;
-		uint16_t m_UpstreamProxyPort;
-		bool m_UseUpstreamProxy;
+		uint16_t m_UpstreamProxyPort = 0;
+		SocksExitMode m_ExitMode = SocksExitMode::Disabled;
 		bool m_FilterIRC = false;
 		SOCKSUserPassAuth m_Auth;
 		std::set<uint16_t> m_UDPPorts;

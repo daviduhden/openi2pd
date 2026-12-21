@@ -269,6 +269,8 @@ namespace config
 			"SOCKS proxy max latency for tunnels") ("socksproxy.outproxy.enabled",
 			value<bool> ()->default_value (false), "Enable or disable SOCKS outproxy") ("socksproxy.outproxy",
 			value<std::string> ()->default_value ("127.0.0.1"), "Upstream outproxy address for SOCKS Proxy") (
+			"socksproxy.outproxytype", value<std::string> ()->default_value ("auto"),
+			"Upstream transport: auto, socks5 or connect (explicit modes require I2P)") (
 			"socksproxy.outproxyport", value<uint16_t> ()->default_value (9050),
 			"Upstream outproxy port for SOCKS Proxy") ("socksproxy.auth.enabled", value<bool> ()->default_value (false),
 			"Require RFC 1929 username/password authentication on the SOCKS proxy. Disabled by default") (

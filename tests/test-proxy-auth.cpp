@@ -17,6 +17,7 @@
 #include <cstddef>
 #include <cstdint>
 #include <memory>
+#include <stdexcept>
 #include <string>
 #include <string_view>
 #include <utility>
@@ -387,6 +388,63 @@ void TestSocksUserPass ()
 	assert (!disabled.HasUsableCredentials ());
 	assert (!disabled.Verify ("user", "pass"));
 	assert (!disabled.Verify ("", ""));
+}
+
+void TestStreamingExit ()
+{
+	using namespace std::string_view_literals;
+	using i2p::proxy::SelectSocksExit;
+	using Mode = i2p::proxy::SocksExitMode;
+	using Handshake = i2p::proxy::SocksExitHandshake;
+	using Step = Handshake::Step;
+	assert (SelectSocksExit ("exit.I2P", "auto") == Mode::Socks5);
+	assert (SelectSocksExit ("exit.i2p", "connect") == Mode::Connect);
+	assert (SelectSocksExit ("localhost", "auto") == Mode::Local);
+	for (const auto host : {"127.0.0.1", "localhost", "exit.i2p:80", "x@exit.i2p"})
+	{
+		bool denied = false;
+		try { (void)SelectSocksExit (host, "connect"); }
+		catch (const std::invalid_argument &) { denied = true; }
+		assert (denied);
+	}
+	for (const auto mode : {Mode::Socks5, Mode::Connect})
+	{
+		for (const auto host : {"127.0.0.1", "127.1", "localhost", "localhost.", "::1", "site.i2p", "x\r\nY: z"})
+		{
+			Handshake bad;
+			assert (bad.Start (mode, host, 443) == Step::Failed);
+			assert (bad.PendingWrite ().empty ());
+		}
+		Handshake eof;
+		assert (eof.Start (mode, "example.org", 443) == Step::Write);
+		assert (eof.Feed ({}) == Step::Failed);
+		assert (eof.Feed ("late") == Step::Failed);
+	}
+	Handshake socks;
+	assert (socks.Start (Mode::Socks5, "example.org", 443) == Step::Write);
+	assert (socks.PendingWrite () == "\x05\x01\x00"sv);
+	assert (socks.Feed ("\x05") == Step::Read);
+	assert (socks.Feed ("\x00"sv) == Step::Write);
+	assert (socks.PendingWrite () == "\x05\x01\x00\x03\x0b" "example.org\x01\xbb"sv);
+	assert (socks.Feed ("\x05\x00\x00\x03\x03"sv) == Step::Read);
+	assert (socks.Feed ("abc\x00\x50" "early"sv) == Step::Ready);
+	assert (socks.Payload () == "early");
+	Handshake challenge;
+	assert (challenge.Start (Mode::Socks5, "example.org", 80) == Step::Write);
+	assert (challenge.Feed ("\x05\x02") == Step::Failed);
+	Handshake connect;
+	assert (connect.Start (Mode::Connect, "example.org", 443) == Step::Write);
+	assert (connect.PendingWrite () == "CONNECT example.org:443 HTTP/1.1\r\nHost: example.org:443\r\n\r\n");
+	assert (connect.Feed ("HTTP/1.1 200 OK\r\n\r") == Step::Read);
+	assert (connect.Feed ("\n\x00!"sv) == Step::Ready);
+	assert (connect.Payload () == "\x00!"sv);
+	Handshake rejection;
+	assert (rejection.Start (Mode::Connect, "example.org", 80) == Step::Write);
+	assert (rejection.Feed ("HTTP/1.1 407 Refused\r\n\r\n") == Step::Failed);
+	Handshake tooLong;
+	assert (tooLong.Start (Mode::Connect, "example.org", 80) == Step::Write);
+	assert (tooLong.Feed (std::string (4096, 'a')) == Step::Read);
+	assert (tooLong.Feed (std::string (4096, 'b')) == Step::Failed);
 }
 
 void TestSocksMethodSelection ()
@@ -875,6 +933,7 @@ int main ()
 	TestSocksFieldBounds ();
 	TestSocksUserPass ();
 	TestSocksMethodSelection ();
+	TestStreamingExit ();
 	TestHttpAccounts ();
 	TestDigestRFC7616Vectors ();
 	TestDigestRejections ();

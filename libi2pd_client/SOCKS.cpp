@@ -20,6 +20,7 @@
 #include <cassert>
 #include <array>
 #include <string>
+#include <stdexcept>
 #include <string_view>
 #include <vector>
 #include <atomic>
@@ -52,6 +53,127 @@ namespace proxy
 		constexpr int SOCKS_HANDSHAKE_TIMEOUT = 30; // seconds
 	}
 	static const size_t socks_buffer_size = 8192;
+
+	SocksExitMode SelectSocksExit (std::string_view address, std::string_view type)
+	{
+		const bool i2pHost = i2p::client::IsI2PHost (address);
+		if (!i2pHost && type == "auto" && !address.empty ())
+		{
+			// A malformed I2P endpoint must not trigger DNS.
+			if (address.front () != '/' && (address.find ('@') != address.npos || address.find ('/') != address.npos
+				|| address.find ('\0') != address.npos || address.find_first_of (" \r\n\t") != address.npos))
+				throw std::invalid_argument ("Malformed SOCKS endpoint");
+			if (address.front () != '/' && address.find (':') != address.npos)
+			{
+				boost::system::error_code ec;
+				(void)boost::asio::ip::make_address_v6 (std::string (address), ec);
+				if (ec) throw std::invalid_argument ("Malformed SOCKS endpoint");
+			}
+			return SocksExitMode::Local;
+		}
+		if (!i2pHost || address.size () > 255 || address.front () == '.' || address.find ("..") != address.npos
+			|| address.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.")
+				!= address.npos)
+			throw std::invalid_argument ("Expected an I2P SOCKS endpoint");
+		if (type == "connect") return SocksExitMode::Connect;
+		if (type == "socks5" || type == "auto") return SocksExitMode::Socks5;
+		throw std::invalid_argument ("Unknown SOCKS exit type");
+	}
+
+	SocksExitHandshake::Step SocksExitHandshake::Start (SocksExitMode mode, std::string_view host, uint16_t port)
+	{
+		if (m_Phase != Phase::New || !port || host.empty () || host.size () > 255
+			|| host.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789-.:")
+				!= host.npos || host.front () == '.' || host.back () == '.' || host.find ("..") != host.npos
+			|| i2p::client::IsI2PHost (host) || IsBlockedClearnetTarget (host)) return Fail ();
+		boost::system::error_code ec;
+		const auto ip = boost::asio::ip::make_address (std::string (host), ec);
+		if (ec)
+		{
+			// Avoid noncanonical numeric aliases at the exit.
+			const auto dot = host.rfind ('.');
+			const auto last = dot == host.npos ? host : host.substr (dot + 1);
+			if (host.find (':') != host.npos || last.find_first_not_of ("0123456789") == last.npos
+				|| boost::istarts_with (last, "0x")) return Fail ();
+		}
+		if (mode == SocksExitMode::Connect)
+		{
+			std::string authority = !ec && ip.is_v6 () ? "[" + std::string (host) + "]" : std::string (host);
+			authority += ":" + std::to_string (port);
+			m_Write = "CONNECT " + authority + " HTTP/1.1\r\nHost: " + authority + "\r\n\r\n";
+			m_Phase = Phase::Http;
+		}
+		else if (mode == SocksExitMode::Socks5)
+		{
+			m_Write.assign ("\x05\x01\x00", 3);
+			m_Request.assign ("\x05\x01\x00", 3);
+			if (ec)
+			{
+				m_Request.push_back (3);
+				m_Request.push_back (static_cast<char> (host.size ()));
+				m_Request.append (host);
+			}
+			else
+			{
+				auto append = [&] (char type, const auto & bytes) {
+					m_Request.push_back (type);
+					m_Request.append (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+				};
+				if (ip.is_v6 ()) append (4, ip.to_v6 ().to_bytes ());
+				else append (1, ip.to_v4 ().to_bytes ());
+			}
+			m_Request.push_back (static_cast<char> (port >> 8));
+			m_Request.push_back (static_cast<char> (port & 255));
+			m_Phase = Phase::Method;
+		}
+		else return Fail ();
+		return Step::Write;
+	}
+
+	SocksExitHandshake::Step SocksExitHandshake::Feed (std::string_view data)
+	{
+		if (data.empty () || data.size () > 4096 || m_Phase == Phase::Done || m_Phase == Phase::New) return Fail ();
+		const auto prior = m_Input.size ();
+		m_Input.append (data);
+		size_t length = 0;
+		if (m_Phase == Phase::Http)
+		{
+			const auto end = m_Input.find ("\r\n\r\n", prior > 3 ? prior - 3 : 0);
+			if (end == m_Input.npos) return m_Input.size () < 8192 ? Step::Read : Fail ();
+			length = end + 4;
+			i2p::http::HTTPRes response;
+			if (length > 8192 || (!m_Input.starts_with ("HTTP/1.1 200 ") && !m_Input.starts_with ("HTTP/1.0 200 "))
+				|| response.parse (m_Input.data (), length) != static_cast<int> (length)) return Fail ();
+		}
+		else if (m_Phase == Phase::Method)
+		{
+			if (m_Input.size () < 2) return Step::Read;
+			if (m_Input.size () != 2 || m_Input[0] != 5 || m_Input[1] != 0) return Fail ();
+			m_Input.clear ();
+			m_Write = std::move (m_Request);
+			m_Phase = Phase::Reply;
+			return Step::Write;
+		}
+		else
+		{
+			if (m_Input.size () < 5) return Step::Read;
+			if (m_Input[0] != 5 || m_Input[1] != 0 || m_Input[2] != 0) return Fail ();
+			switch (m_Input[3])
+			{
+			case 1: length = 10; break;
+			case 4: length = 22; break;
+			case 3:
+				if (!m_Input[4]) return Fail ();
+				length = 7u + static_cast<unsigned char> (m_Input[4]);
+				break;
+			default: return Fail ();
+			}
+			if (m_Input.size () < length) return Step::Read;
+		}
+		m_Payload = m_Input.substr (length);
+		m_Phase = Phase::Done;
+		return Step::Ready;
+	}
 
 	class SOCKSServer;
 	/// One accepted local SOCKS connection and its handshake state
@@ -188,6 +310,7 @@ namespace proxy
 		void HandleHandshakeDeadline (const boost::system::error_code & ecode);
 		void HandleStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream);
 		void ForwardSOCKS ();
+		void AdvanceExit (SocksExitHandshake::Step step);
 
 		template <typename Socket> void SocksUpstreamSuccess (std::shared_ptr<Socket> & upstreamSock);
 		template <typename Socket> void SendUpstreamRequest (std::shared_ptr<Socket> & upstreamSock);
@@ -216,7 +339,12 @@ namespace proxy
 		socksVersions m_socksv; //Socks version
 		cmdTypes m_cmd; // Command requested
 		state m_state;
-		const bool m_UseUpstreamProxy; // do we want to use the upstream proxy for non i2p addresses?
+		const SocksExitMode m_ExitMode;
+		// Stop may run outside the executor. Stream acquisition
+		// can synchronously reject and re-enter the handler.
+		std::recursive_mutex m_HandshakeMutex;
+		SocksExitHandshake m_Exit;
+		bool m_ExitStarted = false;
 		const std::string m_UpstreamProxyAddress;
 		const uint16_t m_UpstreamProxyPort;
 		// Local RFC 1929 credential, snapshotted from the acceptor at accept
@@ -241,7 +369,7 @@ namespace proxy
 	public:
 		SOCKSHandler (std::shared_ptr<i2p::client::I2PService> parent,
 			std::shared_ptr<boost::asio::ip::tcp::socket> sock, const std::string & upstreamAddr,
-			const uint16_t upstreamPort, const bool useUpstream)
+			const uint16_t upstreamPort, SocksExitMode mode)
 			: I2PServiceHandler (parent)
 			, m_proxy_resolver (parent->GetService ())
 			, m_HandshakeTimer (parent->GetService ())
@@ -257,7 +385,7 @@ namespace proxy
 			, m_socksv (SOCKS5)
 			, m_cmd (CMD_CONNECT)
 			, m_state (GET_SOCKSV)
-			, m_UseUpstreamProxy (useUpstream)
+			, m_ExitMode (mode)
 			, m_UpstreamProxyAddress (upstreamAddr)
 			, m_UpstreamProxyPort (upstreamPort)
 			, m_Auth (std::static_pointer_cast<SOCKSServer> (parent)->GetAuth ())
@@ -270,6 +398,8 @@ namespace proxy
 		~SOCKSHandler () { Terminate (); }
 		void Handle () override
 		{
+			std::lock_guard lock (m_HandshakeMutex);
+			if (!m_sock) return;
 			ArmHandshakeDeadline ();
 			AsyncSockRead ();
 		}
@@ -315,6 +445,7 @@ namespace proxy
 
 	void SOCKSHandler::Terminate ()
 	{
+		std::lock_guard lock (m_HandshakeMutex);
 		boost::system::error_code ignored;
 		m_HandshakeTimer.cancel ();
 		// Any decoded credential is dropped before the socket state changes.
@@ -489,6 +620,7 @@ namespace proxy
 	/* All hope is lost beyond this point */
 	void SOCKSHandler::SocksRequestFailed (SOCKSHandler::errTypes error)
 	{
+		if (!m_sock) return;
 		boost::asio::const_buffer response (nullptr, 0);
 		assert (error != SOCKS4_OK && error != SOCKS5_OK);
 		switch (m_socksv)
@@ -541,8 +673,11 @@ namespace proxy
 			}
 			break;
 		}
+		// Deliver coalesced exit data after the success reply
+		// and before exposing the stream to the tunnel pump.
+		const std::array<boost::asio::const_buffer, 2> reply { response, boost::asio::buffer (m_Exit.Payload ()) };
 		boost::asio::async_write (
-			*m_sock, response, std::bind (&SOCKSHandler::SentSocksDone, shared_from_this (), std::placeholders::_1));
+			*m_sock, reply, std::bind (&SOCKSHandler::SentSocksDone, shared_from_this (), std::placeholders::_1));
 	}
 
 	void SOCKSHandler::EnterState (SOCKSHandler::state nstate, uint8_t parseleft)
@@ -625,7 +760,7 @@ namespace proxy
 		const auto host = m_address.dns.GetString ();
 		if (m_cmd != CMD_RESOLVE && !i2p::client::IsI2PHost (host) && IsDeniedSocksTarget (host, m_port))
 		{
-			LogPrint (eLogWarning, "SOCKS: Denied loopback/private target ", host, ":", m_port);
+			LogPrint (eLogWarning, "SOCKS: Denied loopback/private target");
 			SocksRequestFailed (SOCKS5_RULE_DENIED);
 			return false;
 		}
@@ -929,6 +1064,8 @@ namespace proxy
 
 	void SOCKSHandler::HandleSockRecv (const boost::system::error_code & ecode, std::size_t len)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
+		if (!m_sock) return;
 		LogPrint (eLogDebug, "SOCKS: Received ", len, " bytes");
 		if (ecode)
 		{
@@ -941,7 +1078,8 @@ namespace proxy
 		{
 			if (m_state == READY)
 			{
-				m_HandshakeTimer.cancel ();
+				if (m_ExitMode != SocksExitMode::Socks5 && m_ExitMode != SocksExitMode::Connect)
+					m_HandshakeTimer.cancel ();
 				const auto listener = GetServer ();
 				if (!listener) return Terminate ();
 				if (!m_FilterIRC && listener->HasResolvedAddresses ())
@@ -1014,11 +1152,12 @@ namespace proxy
 					return;
 				}
 
-				LogPrint (eLogInfo, "SOCKS: Requested ", addr, ":", m_port);
+				LogPrint (eLogInfo, "SOCKS: Request received");
 				// Case-insensitive suffix check; an address shorter than the
 				// suffix must not underflow into npos and be treated as I2P.
 				if (i2p::client::IsI2PHost (addr))
 				{
+					m_HandshakeTimer.cancel ();
 					// yes it does
 					switch (m_cmd)
 					{
@@ -1060,7 +1199,7 @@ namespace proxy
 					default:;
 					}
 				}
-				else if (!m_FilterIRC && m_UseUpstreamProxy)
+				else if (!m_FilterIRC && m_ExitMode != SocksExitMode::Disabled)
 					// forward it to upstream proxy
 					ForwardSOCKS ();
 				else
@@ -1080,6 +1219,10 @@ namespace proxy
 
 	void SOCKSHandler::SentSocksDone (const boost::system::error_code & ecode)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
+		if (!m_sock) return;
+		if (m_ExitStarted && std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ()) return Terminate ();
+		m_HandshakeTimer.cancel ();
 		if (!ecode)
 		{
 			if (m_cmd == CMD_CONNECT)
@@ -1119,6 +1262,8 @@ namespace proxy
 
 	void SOCKSHandler::SentSocksResponse (const boost::system::error_code & ecode)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
+		if (!m_sock) return;
 		if (ecode)
 		{
 			LogPrint (eLogError, "SOCKS: Closing socket after sending reply because: ", ecode.message ());
@@ -1147,11 +1292,13 @@ namespace proxy
 
 	void SOCKSHandler::HandleStreamRequestComplete (std::shared_ptr<i2p::stream::Stream> stream)
 	{
+		std::lock_guard lock (m_HandshakeMutex);
 		if (stream)
 		{
 			if (m_sock && m_sock->is_open ())
 			{
 				m_stream = stream;
+				if (m_ExitStarted) return AdvanceExit (SocksExitHandshake::Step::Write);
 				SocksRequestSuccess ();
 			}
 			else
@@ -1164,9 +1311,50 @@ namespace proxy
 		}
 	}
 
+	void SOCKSHandler::AdvanceExit (SocksExitHandshake::Step step)
+	{
+		// Called with m_HandshakeMutex held. A late read owns
+		// its own storage even after this handler is retired.
+		using Step = SocksExitHandshake::Step;
+		if (!m_sock || !m_stream) return;
+		if (std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ()) return Terminate ();
+		if (step == Step::Failed) return SocksRequestFailed (SOCKS5_NET_UNREACH);
+		if (step == Step::Ready) return SocksRequestSuccess ();
+		if (step == Step::Write)
+		{
+			const auto bytes = m_Exit.PendingWrite ();
+			m_stream->Send (reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size ());
+		}
+		auto buffer = std::make_shared<std::array<char, 4096>> ();
+		m_stream->AsyncReceive (boost::asio::buffer (*buffer),
+			[weak = weak_from_this (), buffer] (const boost::system::error_code & ec, size_t count) {
+				auto self = weak.lock ();
+				if (!self) return;
+				std::lock_guard lock (self->m_HandshakeMutex);
+				if (!self->m_sock || !self->m_stream) return;
+				if (ec || !count || count > buffer->size ()) return self->AdvanceExit (Step::Failed);
+				self->AdvanceExit (self->m_Exit.Feed ({ buffer->data (), count }));
+			}, SOCKS_HANDSHAKE_TIMEOUT);
+	}
+
 	void SOCKSHandler::ForwardSOCKS ()
 	{
 		LogPrint (eLogInfo, "SOCKS: Forwarding to upstream");
+		if (m_ExitMode != SocksExitMode::Local)
+		{
+			auto owner = GetOwner ();
+			if (!owner || m_cmd != CMD_CONNECT
+				|| m_Exit.Start (m_ExitMode, m_address.dns.GetString (), m_port) != SocksExitHandshake::Step::Write)
+				return SocksRequestFailed (SOCKS5_RULE_DENIED);
+			if (std::chrono::steady_clock::now () >= m_HandshakeTimer.expiry ()) return Terminate ();
+			m_ExitStarted = true;
+			owner->UpdateLastActivityTime ();
+			owner->CreateStream ([weak = weak_from_this ()] (std::shared_ptr<i2p::stream::Stream> stream) {
+				if (auto self = weak.lock ()) self->HandleStreamRequestComplete (std::move (stream));
+				else if (stream) stream->AsyncClose ();
+			}, m_UpstreamProxyAddress, m_UpstreamProxyPort);
+			return;
+		}
 		if (m_UpstreamProxyPort) // TCP
 		{
 			EnterState (UPSTREAM_RESOLVE);
@@ -1333,13 +1521,13 @@ namespace proxy
 
 	SOCKSServer::SOCKSServer (const std::string & name, const std::string & address, uint16_t port, bool outEnable,
 		const std::string & outAddress, uint16_t outPort,
-		std::shared_ptr<i2p::client::ClientDestination> localDestination)
+		std::shared_ptr<i2p::client::ClientDestination> localDestination, std::string_view outType)
 		: TCPIPAcceptor (
 			  address, port, localDestination ? localDestination : i2p::client::context.GetSharedLocalDestination ())
 		, m_Name (name)
 	{
-		m_UseUpstreamProxy = false;
-		if (outAddress.length () > 0 && outEnable) SetUpstreamProxy (outAddress, outPort);
+		if (outEnable && !outAddress.empty ()) SetUpstreamProxy (outAddress, outPort, outType);
+		else if (outEnable) throw std::invalid_argument ("Missing SOCKS exit");
 
 		// Abort listener creation if the routing key cannot be drawn.
 		std::array<uint8_t, 16> resolveKey {};
@@ -1387,14 +1575,17 @@ namespace proxy
 		std::shared_ptr<boost::asio::ip::tcp::socket> socket)
 	{
 		return std::make_shared<SOCKSHandler> (
-			shared_from_this (), socket, m_UpstreamProxyAddress, m_UpstreamProxyPort, m_UseUpstreamProxy);
+			shared_from_this (), socket, m_UpstreamProxyAddress, m_UpstreamProxyPort, m_ExitMode);
 	}
 
-	void SOCKSServer::SetUpstreamProxy (const std::string & addr, const uint16_t port)
+	void SOCKSServer::SetUpstreamProxy (const std::string & addr, uint16_t port, std::string_view type)
 	{
+		// Preserve legacy relative Unix socket paths at port zero.
+		const auto mode = !port && type == "auto" && !i2p::client::IsI2PHost (addr)
+			? SocksExitMode::Local : SelectSocksExit (addr, type);
 		m_UpstreamProxyAddress = addr;
 		m_UpstreamProxyPort = port;
-		m_UseUpstreamProxy = true;
+		m_ExitMode = mode;
 	}
 
 	boost::asio::ip::udp::endpoint SOCKSServer::GetNextLocalUDPEndpoint ()

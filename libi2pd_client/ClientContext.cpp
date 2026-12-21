@@ -2018,7 +2018,8 @@ namespace client
 								continue;
 							}
 							auto tun = std::make_shared<i2p::proxy::SOCKSProxy> (
-								name, address, port, !outproxy.empty (), outproxy, destinationPort, localDestination);
+								name, address, port, !outproxy.empty (), outproxy, destinationPort, localDestination,
+								section.second.get ("outproxytype", "auto"));
 							if (socksIRC) tun->EnableIRCFilter ();
 							if (section.second.get<bool> ("auth.enabled", false))
 								tun->SetAuth (section.second.get<std::string> ("auth.username", ""),
@@ -2573,6 +2574,8 @@ namespace client
 			i2p::config::GetOption ("socksproxy.outproxy", socksOutProxyAddr);
 			uint16_t socksOutProxyPort;
 			i2p::config::GetOption ("socksproxy.outproxyport", socksOutProxyPort);
+			std::string socksOutType = "auto";
+			i2p::config::GetOption ("socksproxy.outproxytype", socksOutType);
 			i2p::data::SigningKeyType sigType;
 			i2p::config::GetOption ("socksproxy.signaturetype", sigType);
 			if (sigType > i2p::data::SIGNING_KEY_TYPE_REDDSA_SHA512_ED25519)
@@ -2603,7 +2606,7 @@ namespace client
 			try
 			{
 				auto proxy = std::make_shared<i2p::proxy::SOCKSProxy> ("SOCKS", socksProxyAddr, socksProxyPort,
-					socksOutProxy, socksOutProxyAddr, socksOutProxyPort, localDestination);
+					socksOutProxy, socksOutProxyAddr, socksOutProxyPort, localDestination, socksOutType);
 				uint64_t closeIdleTime;
 				i2p::config::GetOption ("socksproxy.i2cp.closeIdleTime", closeIdleTime);
 				if (closeIdleTime)
