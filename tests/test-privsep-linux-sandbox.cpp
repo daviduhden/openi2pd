@@ -11,7 +11,10 @@
  *
  */
 
+#include <atomic>
 #include <cassert>
+#include <cstdio>
+#include <memory>
 #include <cerrno>
 #include <cstdlib>
 #include <cstring>
@@ -20,6 +23,7 @@
 #include <netinet/in.h>
 #include <poll.h>
 #include <string>
+#include <sys/mman.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/syscall.h>
@@ -45,7 +49,8 @@ struct ChildResult
 	int status = -1;
 };
 
-ChildResult RunChild (const LinuxSandboxProfile & profile, int (*body) ())
+template<typename Body>
+ChildResult RunChild (const LinuxSandboxProfile & profile, Body body)
 {
 	pid_t pid = fork ();
 	assert (pid >= 0);
@@ -60,8 +65,9 @@ ChildResult RunChild (const LinuxSandboxProfile & profile, int (*body) ())
 	return ChildResult { status };
 }
 
-int ExpectSealedUDP ()
+int ExpectSealedUDP (std::atomic<int> & phase)
 {
+	phase.store (2, std::memory_order_relaxed);
 	const int socketFd = socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
 	if (socketFd < 0) return 2;
 	sockaddr_in local {};
@@ -69,15 +75,23 @@ int ExpectSealedUDP ()
 	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
 	auto endpoint = reinterpret_cast<sockaddr *> (&local);
 	socklen_t length = sizeof (local);
+	phase.store (3, std::memory_order_relaxed);
 	if (bind (socketFd, endpoint, length) || getsockname (socketFd, endpoint, &length)) return 3;
+	phase.store (4, std::memory_order_relaxed);
 	if (!SealDatagramWorker ()) return 4;
+	phase.store (5, std::memory_order_relaxed);
 	if (socket (AF_INET, SOCK_DGRAM, 0) >= 0 || errno != EACCES) return 5;
+	phase.store (6, std::memory_order_relaxed);
 	if (open ("/dev/null", O_WRONLY) >= 0 || errno != EACCES) return 6;
+	phase.store (7, std::memory_order_relaxed);
 	if (sendto (socketFd, "test", 4, MSG_DONTWAIT, endpoint, length) != 4) return 7;
 	pollfd ready { socketFd, POLLIN, 0 };
+	phase.store (8, std::memory_order_relaxed);
 	if (poll (&ready, 1, 1000) != 1) return 8;
 	char data[4] {};
+	phase.store (9, std::memory_order_relaxed);
 	if (recvfrom (socketFd, data, sizeof (data), MSG_DONTWAIT, nullptr, nullptr) != 4) return 9;
+	phase.store (10, std::memory_order_relaxed);
 	close (socketFd);
 	return std::memcmp (data, "test", 4) == 0 ? 0 : 10;
 }
@@ -291,16 +305,19 @@ ChildResult RunSupervisorBootstrapChild ()
 	return ChildResult { status };
 }
 
-void RequireExitZero (ChildResult result, const char * name)
+void RequireExitZero (ChildResult result, const char * name, int phase = 0)
 {
 	// A 77 from the supervisor-bootstrap child is an unsupported-kernel
 	// failure, not a skip: the parent already made the explicit filesystem
 	// capability probe and this helper is only used for the negative
 	// policy
 	// checks that must run when the kernel supports them.
+	if (!WIFEXITED (result.status) || WEXITSTATUS (result.status) != 0)
+		std::fprintf (stderr, "sandbox probe %s phase=%d signal=%d exit=%d status=%d\n",
+			name, phase, WIFSIGNALED (result.status) ? WTERMSIG (result.status) : 0,
+			WIFEXITED (result.status) ? WEXITSTATUS (result.status) : -1, result.status);
 	assert (WIFEXITED (result.status));
 	assert (WEXITSTATUS (result.status) == 0);
-	(void)name;
 }
 }
 
@@ -451,7 +468,20 @@ int main ()
 	unlink (outside.c_str ());
 
 	RequireExitZero (RunChild (networkProfile, &ExpectNetworkCanCreateSocket), "network socket");
-	RequireExitZero (RunChild (networkProfile, &ExpectSealedUDP), "sealed UDP worker");
+	// The seal denies writes to stderr. Share a numeric phase with
+	// the parent before fork and sample it only after waitpid.
+	using Phase = std::atomic<int>;
+	static_assert (Phase::is_always_lock_free);
+	void * memory = mmap (nullptr, sizeof (Phase), PROT_READ | PROT_WRITE,
+		MAP_SHARED | MAP_ANONYMOUS, -1, 0);
+	assert (memory != MAP_FAILED);
+	auto * phase = std::construct_at (static_cast<Phase *> (memory), 1);
+	const auto result = RunChild (networkProfile, [phase] { return ExpectSealedUDP (*phase); });
+	const int last = phase->load (std::memory_order_relaxed);
+	std::destroy_at (phase);
+	assert (munmap (memory, sizeof (Phase)) == 0);
+	RequireExitZero (result, "sealed UDP worker", last);
+	assert (last == 10);
 	rmdir (created);
 	return 0;
 }

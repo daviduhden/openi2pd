@@ -69,6 +69,8 @@ LinuxIsolationSupport ProbeLinuxIsolation ()
 
 #else
 
+#include <array>
+#include <iterator>
 #include <cerrno>
 #include <cstddef>
 #include <cstring>
@@ -480,7 +482,7 @@ bool SealDatagramWorker ()
 {
 	const auto arch = SeccompArchitecture ();
 	if (!arch) return false;
-	std::vector<sock_filter> filter {
+	const sock_filter header[] {
 		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, arch))),
 		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, static_cast<uint32_t> (arch), 1, 0),
 		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
@@ -499,12 +501,18 @@ bool SealDatagramWorker ()
 		SYS_poll,
 #endif
 	};
+	// Installing the final filter must not invoke a heap deleter
+	// afterwards. In particular, allocator instrumentation can depend
+	// on system calls that this role may no longer make.
+	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 1> filter {};
+	size_t next = 0;
+	for (const auto & instruction : header) filter[next++] = instruction;
 	for (uint32_t nr : allowed)
 	{
-		filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 1));
-		filter.push_back (BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+		filter[next++] = BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 1);
+		filter[next++] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
 	}
-	filter.push_back (BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA)));
+	filter[next] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA));
 	struct sock_fprog program { static_cast<unsigned short> (filter.size ()), filter.data () };
 	return prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
 }

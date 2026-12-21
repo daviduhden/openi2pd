@@ -3316,3 +3316,19 @@ Piece::GetUploadEpoch checks completeness, bounds and eligibility while
 capturing the generation under the piece mutex. The queued request is
 rechecked before allocating disk work. The existing torrent security
 fixture now covers partial and complete states. Pending CI tests.
+
+### RT-A732-01 Linux sandbox child signal under ASan+UBSan
+
+See TF-A732-01 for run 50707061808 job 156468872258. The sealed UDP
+filter denies writes to stderr. Its previous heap-backed filter released
+storage after installing seccomp, so allocator instrumentation could
+enter a restricted syscall path. A fixed array removes that dependency
+without changing the syscall set. The production loop also allocates for
+IPC and still needs independent worker coverage.
+
+Attribution remains open. The next run needs the parent-side probe name,
+signal and shared phase. UDP phases 2 through 4 cover creation, bind and
+sealing, 5 and 6 denial checks, 7 through 9 send, poll and receive, and
+10 close and exit. A marker identifies the attempted operation only.
+Do not infer a specific memory fault or seccomp violation without a
+matching stack or syscall trace.

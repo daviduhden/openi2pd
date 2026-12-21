@@ -102,6 +102,11 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+For a child under the UDP seccomp seal, stderr writes can fail. The
+parent must retain the named probe, wait status, signal and shared
+operation number. Keep filter construction and cleanup free of heap
+dependencies. A phase marker alone cannot attribute a sanitizer abort.
+
 Distinguish logger queue overflow from failed Windows IPC submissions.
 `log.worker.dropped` counts the latter across supervisor replacements.
 A successful send is not a disk acknowledgement. Keep the two counters

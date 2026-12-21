@@ -2277,3 +2277,17 @@ rollback on a separate ready owner. Pending manual CI tests.
 OpenSSL 4.x 50705112103 on 551c714f95c0caa5a6d2b85e69babc8bd85a75f3
 also reached TF-1306-01 in GCC 156462728709 and Clang 156462728932.
 The isolated-owner correction is e69db76a.
+
+## TF-A732-01 Linux sandbox subprocess termination
+
+Manual validation 50707061808, Linux ASan+UBSan job 156468872258,
+Clang 23.1.8 on a7324a9a9f43e04d401ad62832dac90db9802efd aborted
+at tests/test-privsep-linux-sandbox.cpp:301. The parent observed a
+non-normal child termination. The assertion discarded the child probe
+name and signal. No sanitizer stack appeared for this test.
+
+Since the earlier passing ASan job 156434380157, the only new probe
+in this test is the sealed UDP round trip. This narrows the review
+without proving which child failed. See RT-A732-01. The parent now
+reports the named probe, wait word, signal or exit code and UDP phase.
+Keep this open until the exact manual sanitizer lane is repeated.
