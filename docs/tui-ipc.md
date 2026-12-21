@@ -339,6 +339,12 @@ Android displays it in each HTTP service row. The count resets with
 the policy instance. No origin,
 request or URL is included. A shorter legacy row has no count.
 
+Running TCP clients and proxies with idle thresholds also send nine
+fields. Their eighth field uses the same signer vocabulary. Their
+ninth is the effective pool demand, one of `active`, `reduced` or
+`suspended`. No activity timestamp crosses the interface. Use the
+service kind to distinguish these values from server counters.
+
 A star marks a read-only service. For I2PSnark press Enter
 to open transfer controls. Shared UDP control requires the entire
 group of up to 16 servers on distinct nonzero ports. A partial set

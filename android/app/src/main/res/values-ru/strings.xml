@@ -672,6 +672,8 @@ Defines native Android application resources.
     <string name="profile_name">Новое или существующее имя (A–Z, a–z, 0–9, _, -)</string>
     <string name="profile_sessions">Лимит сеансов</string>
     <string name="profile_aux">Второй локальный порт</string>
+    <string name="profile_reduce">Сократить после простоя (30–86400 с, 0 выкл.)</string>
+    <string name="profile_suspend">Приостановить позже (секунды простоя, 0 выкл.)</string>
     <string name="profile_total_posts">Общий лимит POST/PUT</string>
     <string name="profile_peer_posts">Лимит POST/PUT для узла</string>
     <string name="service_post_denied">Заблокировано POST/PUT %1$d</string>

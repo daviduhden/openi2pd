@@ -50,14 +50,25 @@ a trailing newline. The fields are separated by a vertical bar.
 v1|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad
 v2|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad|sessions|inHops|outHops|inQty|outQty|auxPort|tls
 v3|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad|sessions|inHops|outHops|inQty|outQty|auxPort|tls|maxTotalPosts|maxPosts|postCheckTime|postBanTime|postTotalBanTime|records
+v4|id|revision|name|type|localPort|i2pPort|destination|dedicated|startOnLoad|sessions|inHops|outHops|inQty|outQty|auxPort|tls|reduceSeconds|suspendSeconds
 ```
 
-Existing v1 and v2 profiles remain readable. Saving an edit can upgrade
+Existing v1, v2 and v3 profiles remain readable. Saving an edit can upgrade
 the reviewed profile. Back up before upgrading. An older router cannot
 load an unknown version and the current writer refuses a downgrade.
 Use 1–1024 sessions per TCP listener,
 1–7 inbound and 1–8 outbound hops, and 1–16 tunnels per direction.
 Changing an active identity's pool can require a cold start.
+
+Version 4 extends v2 for TCP clients and proxies. Choose two idle
+thresholds in seconds, measured from the same last activity. Each
+accepts 30–86400 or 0 to disable that phase. Suspension must follow
+reduction when both are enabled. For example, `120|600` reduces the
+target to one tunnel per direction after two minutes and suspends
+building after ten. Activity restores demand without changing identity.
+Shared destinations stay active. The TUI and Android show effective
+demand on running services with an enabled policy. Save and apply a
+reviewed reload to activate changes. The maximum record size is 320 bytes.
 
 Version 3 is available to dedicated `server`, `irc`, `http` and
 `httpbidirserver` tunnels. For HTTP services set the aggregate and

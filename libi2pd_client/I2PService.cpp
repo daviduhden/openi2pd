@@ -69,7 +69,7 @@ namespace client
 		m_Running.store (true);
 		if (m_CloseIdleTime || m_ReduceIdleTime)
 		{
-			if (m_LocalDestination && m_LocalDestination->GetRefCounter () == 1)
+			if (m_LocalDestination && (m_IdleHandover || m_LocalDestination->GetRefCounter () == 1))
 			{
 				std::lock_guard idle (m_IdleMutex);
 				if (!m_IdleCheckTimer)
@@ -460,11 +460,17 @@ namespace client
 		const auto reduce = m_ReduceIdleTime.load ();
 		if (close && elapsed >= close)
 		{
-			m_LocalDestination->SetExclusiveDemand (Demand::Suspended, true);
+			if (m_LocalDestination->SetExclusiveDemand (Demand::Suspended, true)) return;
+		}
+		else if (!reduce || elapsed < reduce || m_LocalDestination->SetExclusiveDemand (Demand::Reduced))
+		{
+			ScheduleIdleCheckTimerLocked ();
 			return;
 		}
-		if (reduce && elapsed >= reduce && !m_LocalDestination->SetExclusiveDemand (Demand::Reduced))
-			return;
+		// During listener replacement the old service still owns
+		// the destination. Start a fresh interval on contention.
+		if (!m_IdleHandover) return;
+		m_LastActivityTime = i2p::util::GetMonotonicMilliseconds ();
 		ScheduleIdleCheckTimerLocked ();
 	}
 

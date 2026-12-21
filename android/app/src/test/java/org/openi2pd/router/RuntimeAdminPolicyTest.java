@@ -31,6 +31,18 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void idleProfilesAreOrderedAndScopedToClients() {
+        String base = "v4|new|0|app|client|12000|80|example.i2p|0|1|64|3|3|5|5|0|off|";
+        for (String valid : new String[] {"0|0", "30|0", "0|86400", "30|31", "86399|86400"})
+            assertEquals(base + valid, RuntimeAdminPolicy.managed(base + valid, true).encode());
+        for (String bad : new String[] {"0", "29|60", "60|60", "61|60", "30|86401", "030|60", "30|60|"})
+            assertNull(RuntimeAdminPolicy.managed(base + bad, true));
+        String proxy = "v4|new|0|proxy|socks|12000|0|-|1|0|64|3|3|5|5|0|off|30|60";
+        assertEquals(proxy, RuntimeAdminPolicy.managed(proxy, true).encode());
+        assertNull(RuntimeAdminPolicy.managed(proxy.replace("socks|12000|0", "http|12000|80"), true));
+    }
+
+    @Test
     public void publishedProfileBindsServiceRecordsAndPostLimits() {
         String record = "v3|new|0|web|http|8080|80|-|1|0|64|3|3|5|5|0|off|6|1|60|1200|0|port=80,tls=off";
         assertEquals(record, RuntimeAdminPolicy.managed(record, true).encode());
@@ -311,6 +323,15 @@ public class RuntimeAdminPolicyTest {
         String urgent = raw.replace("|1\n", "|1|urgent\n");
         assertEquals("urgent", RuntimeAdminPolicy.inventory(urgent, 16).services().get(0).offline());
         assertEquals(-1L, RuntimeAdminPolicy.inventory(raw, 16).services().get(0).postDenied());
+        for (String demand : new String[] {"active", "reduced", "suspended"}) {
+            String client = urgent.replace("udpclient", "tlsircclient").replace("urgent", "urgent|" + demand);
+            var service = RuntimeAdminPolicy.inventory(client, 16).services().get(0);
+            assertEquals(demand, service.demand());
+            assertEquals(-1L, service.postDenied());
+            assertEquals("urgent", service.offline());
+            assertNull(RuntimeAdminPolicy.inventory(client.replace("tlsircclient", "server"), 16));
+            assertNull(RuntimeAdminPolicy.inventory(client.replace(demand, "unknown"), 16));
+        }
         String http = urgent.replace("udpclient", "http").replace("urgent", "urgent|4294967295");
         var entry = RuntimeAdminPolicy.inventory(http, 16).services().get(0);
         assertEquals(4294967295L, entry.postDenied());

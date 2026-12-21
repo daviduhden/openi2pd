@@ -23,6 +23,7 @@
 #include "NetworkPlan.h"
 #include "FamilyName.h"
 #include "ManagedServerPolicy.h"
+#include "ManagedIdlePolicy.h"
 #include "SupervisedRestart.h"
 #include <limits>
 #include <optional>
@@ -562,12 +563,21 @@ namespace tui
 	/// client owner also checks every typed field and the revision.
 	inline bool ManagedRecord (std::string_view text)
 	{
+		if (text.starts_with ("v4|")) return i2p::client::ManagedIdlePolicy::Parse (text).has_value ();
 		if (text.starts_with ("v3|")) return i2p::client::ManagedServerPolicy::Parse (text).has_value ();
 		const auto separators = std::count (text.begin (), text.end (), '|');
 		return ((text.starts_with ("v1|") && separators == 9) ||
 			(text.starts_with ("v2|") && separators == 16)) && text.size () <= 256 && !text.ends_with ('|') &&
 			text.find ("||") == text.npos &&
 			text.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789_-.|") == text.npos;
+	}
+
+	/// Accepted client inventory labels. Server rows carry quotas.
+	inline bool ClientDemand (std::string_view kind, std::string_view token)
+	{
+		return (kind == "client" || kind == "ircclient" || kind == "tlsclient" || kind == "tlsircclient"
+			|| kind == "httpproxy" || kind == "connectclient" || kind == "socksproxy" || kind == "socksirc")
+			&& (token == "active" || token == "reduced" || token == "suspended");
 	}
 
 	/// Recognize a bare v1 topic before adding URI syntax.

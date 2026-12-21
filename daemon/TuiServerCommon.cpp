@@ -1567,6 +1567,11 @@ namespace tui
 				suffix = row.offline.empty () ? "|online" : "|" + row.offline;
 				suffix += "|" + std::to_string (row.postDenied);
 			}
+			else if (!row.demand.empty ())
+			{
+				suffix = row.offline.empty () ? "|online" : "|" + row.offline;
+				suffix += "|" + row.demand;
+			}
 			else if (!row.offline.empty () && row.offline != "online") suffix = "|" + row.offline;
 			AppendField (payload, "tunnel.service", label + "|" + row.kind + (row.running ? "|1|" : "|0|")
 				+ ServiceField (row.localEndpoint) + "|" + destination + "|" + row.ticket + (control ? "|1" : "|0")

@@ -646,6 +646,16 @@ int main ()
 		using i2p::client::ManagedTunnel;
 		constexpr auto draft = "v1|new|0|chat|client|12000|80|example.i2p|1|0";
 		assert (ManagedTunnel::Parse (draft));
+		const std::string idle = "v4|new|0|chat|client|12000|80|example.i2p|0|1|64|3|3|5|5|0|off|";
+		for (const auto * valid : { "0|0", "30|0", "0|86400", "30|31", "86399|86400" })
+		{
+			const auto parsed = ManagedTunnel::Parse (idle + valid);
+			assert (parsed && parsed->idle && !parsed->publication && parsed->Encode () == idle + valid);
+		}
+		for (const auto * bad : { "0", "1|60", "30|30", "60|30", "0|86401", "030|60", "30|60|", "-1|60" })
+			assert (!ManagedTunnel::Parse (idle + bad));
+		assert (ManagedTunnel::Parse ("v4|new|0|local|socks|13000|0|-|1|0|2|3|3|5|5|0|off|60|300"));
+		assert (!ManagedTunnel::Parse ("v4|new|0|web|http|13000|80|-|1|0|2|3|3|5|5|0|off|60|300"));
 		const std::string web = "v3|new|0|web|http|12000|80|-|1|0|64|3|3|5|5|0|off|";
 		const auto ten = web + "65535|1|86400|0|86400|a=x,b=x,c=x,d=x,e=x,f=x,g=x,h=x,i=x,j=x";
 		auto publishedProfile = ManagedTunnel::Parse (ten);
@@ -727,9 +737,20 @@ int main ()
 		assert (!restored.SaveManagedProfile (profile->Encode ()));
 		const auto leaf = "managed-" + profile->id;
 		assert (!restored.RetireManagedProfile (profile->Encode ()));
+		const auto prior = restored.ManagedProfiles ().front ();
+		auto upgraded = ManagedTunnel::Parse (prior);
+		assert (upgraded && !upgraded->idle && upgraded->extended);
+		upgraded->idle = i2p::client::ManagedIdlePolicy { 30, 60 };
+		assert (restored.SaveManagedProfile (upgraded->Encode ()));
 		const auto reviewed = restored.ManagedProfiles ().front ();
+		i2p::client::ClientContext idleRestart;
+		idleRestart.LoadManagedProfiles ();
+		assert (idleRestart.ManagedProfiles () == restored.ManagedProfiles ());
 		auto downgrade = ManagedTunnel::Parse (reviewed);
 		assert (downgrade && downgrade->extended && downgrade->sessions == 4 && downgrade->pool.inboundQuantity == 2);
+		assert (downgrade->idle && downgrade->idle->reduceSeconds == 30 && downgrade->idle->suspendSeconds == 60);
+		downgrade->idle.reset ();
+		assert (!restored.SaveManagedProfile (downgrade->Encode ()));
 		downgrade->extended = false;
 		assert (!restored.SaveManagedProfile (downgrade->Encode ()));
 		assert (!restored.SaveManagedProfile ("v2|new|0|local|socks|13000|0|-|0|0|2|3|3|5|5|0|off"));

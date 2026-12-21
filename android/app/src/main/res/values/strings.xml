@@ -687,6 +687,8 @@ Defines native Android application resources.
     <string name="profile_name">New or existing name (A–Z, a–z, 0–9, _, -)</string>
     <string name="profile_sessions">Session limit</string>
     <string name="profile_aux">Second local port</string>
+    <string name="profile_reduce">Reduce after idle seconds (30-86400, 0 off)</string>
+    <string name="profile_suspend">Suspend after idle seconds (later, 0 off)</string>
     <string name="profile_total_posts">POST/PUT limit for all peers</string>
     <string name="profile_peer_posts">POST/PUT limit per peer</string>
     <string name="service_post_denied">POST/PUT blocked %1$d</string>

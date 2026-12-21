@@ -162,6 +162,8 @@ namespace client
 		std::string offline = "online";
 		/// Aggregate HTTP POST and PUT throttles. No peer labels.
 		uint32_t postDenied = 0;
+		/// Effective demand for a running client with idle thresholds.
+		std::string demand {};
 	};
 
 	// Stable administrative service name: the configured `name=` value

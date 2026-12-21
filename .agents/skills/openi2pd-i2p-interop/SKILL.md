@@ -274,6 +274,16 @@ signatures, stale timestamps, wrong tunnels and revoked attempts in
   caps. Check sends, receives, pending closes and AEAD drains in
   `test-ntcp2-handshake-bounds` before changing the pressure bands.
 
+- For managed TCP clients and proxies, trace the v4 idle suffix from
+  `libi2pd/ManagedIdlePolicy.h` through both editors and the reload
+  digest. Convert seconds to literal I2CP millisecond fields once.
+  Compare the two thresholds with Java's `SessionIdleTimer` and check
+  `test-i2p-service-readiness` for sharing and identity preservation.
+  A listener swap temporarily holds two destination references. Keep
+  the managed timer armed while refusing shared demand transitions.
+  Use the live pool demand for the ninth client inventory field.
+  Keep HTTP server counters and v3 server records independent.
+
 - For managed v3 server profiles, keep the six-field suffix in
   `libi2pd/ManagedServerPolicy.h` aligned with both editors. Trace
   `ManagedTunnel::ServerOptions` into the literal dotted property

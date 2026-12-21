@@ -806,6 +806,19 @@ static void TestAdminCommands ()
 		assert (!ParseRequest (prefix + "a=" + std::string (254, 'x')));
 	}
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v2|new|0|chat|client|12000|80|example.i2p|0|1"));
+	{
+		const std::string prefix = "I2PDTUI/1 ADMIN TUNNEL-SAVE v4|new|0|chat|client|12000|80|example.i2p|0|1|"
+			"64|3|3|5|5|0|off|";
+		assert (ParseRequest (prefix + "30|86400"));
+		for (const auto * bad : { "29|60", "60|60", "61|60", "30|86401", "30|40|", "30|0|1" })
+			assert (!ParseRequest (prefix + bad));
+		for (const auto * demand : { "active", "reduced", "suspended" })
+		{
+			assert (ClientDemand ("tlsircclient", demand) && ClientDemand ("socksproxy", demand));
+			assert (!ClientDemand ("http", demand) && !ClientDemand ("udpclient", demand));
+		}
+		assert (!ClientDemand ("client", "0"));
+	}
 	assert (ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|chat|client|12000|80|example.i2p|0|1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|../chat|client|12000|80|example.i2p|0|1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-SAVE v1|new|0|chat|client|12000|80|example.i2p|0|1|x"));

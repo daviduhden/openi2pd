@@ -552,7 +552,9 @@ void TestExclusiveIdlePhases ()
 	Fixture fixture;
 	auto & service = *fixture.owner;
 	const auto identity = fixture.destination->GetIdentHash ();
+	assert (!service.HasIdlePolicy ());
 	service.SetReduceIdleTime (1); // clamped to 30 seconds
+	assert (service.HasIdlePolicy ());
 	service.SetCloseIdleTime (60000);
 	service.Start ();
 	Access::Elapse (service, 29999);
@@ -586,6 +588,29 @@ void TestExclusiveIdlePhases ()
 	service.UpdateLastActivityTime ();
 	assert (service.GetIdleDemand () == Demand::Active && Access::IdleSnapshot (service));
 	assert (fixture.destination->GetIdentHash () == identity);
+}
+
+void TestManagedIdleHandover ()
+{
+	using Demand = i2p::tunnel::PoolDemand;
+	Fixture fixture;
+	auto & service = *fixture.owner;
+	auto previous = std::make_shared<i2p::client::I2PService> (fixture.destination);
+	service.EnableIdleHandover ();
+	service.SetReduceIdleTime (30000);
+	service.SetCloseIdleTime (60000);
+	service.Start ();
+	Access::Elapse (service, 30000);
+	assert (service.GetIdleDemand () == Demand::Active);
+	Access::Elapse (service, 60000);
+	assert (service.GetIdleDemand () == Demand::Active && !fixture.destination->IsIdling ());
+	previous.reset ();
+	Access::Elapse (service, 30000);
+	assert (service.GetIdleDemand () == Demand::Reduced);
+	Access::Elapse (service, 60000);
+	assert (service.GetIdleDemand () == Demand::Suspended);
+	service.UpdateLastActivityTime ();
+	assert (service.GetIdleDemand () == Demand::Active && Access::IdleSnapshot (service));
 }
 
 void TestSharedDestinationRestoresDemand ()
@@ -667,6 +692,7 @@ int main ()
 	TestFreshActivityRearmsIdleAuthority ();
 	TestExclusiveIdlePhases ();
 	TestSharedDestinationRestoresDemand ();
+	TestManagedIdleHandover ();
 	TestDestinationIdleStateAcrossThreads ();
 	return 0;
 }

@@ -291,6 +291,7 @@ std::string OfflineWarning (std::string_view status)
 struct TunnelServiceRow
 {
 	std::optional<uint32_t> postDenied;
+	std::string demand {};
 	std::string warning;
 	std::string ticket;
 	bool controllable = false;
@@ -2721,10 +2722,17 @@ void App::ParseServices (const std::string & payload)
 			if (parts.size () == 9)
 			{
 				if (parts[7] != "online" && parts[7] != "valid" && row.warning.empty ()) continue;
-				const auto count = i2p::tui::detail::ParseUnsigned (parts[8]);
-				if ((parts[1] != "http" && parts[1] != "httpbidirserver") || !count || *count > UINT32_MAX ||
-					std::to_string (*count) != parts[8]) continue;
-				row.postDenied = static_cast<uint32_t> (*count);
+				if (parts[1] == "http" || parts[1] == "httpbidirserver")
+				{
+					const auto count = i2p::tui::detail::ParseUnsigned (parts[8]);
+					if (!count || *count > UINT32_MAX || std::to_string (*count) != parts[8]) continue;
+					row.postDenied = static_cast<uint32_t> (*count);
+				}
+				else
+				{
+					if (parts[2] != "1" || !i2p::tui::ClientDemand (parts[1], parts[8])) continue;
+					row.demand = parts[8];
+				}
 			}
 			row.controllable = parts[6] == "1";
 			row.name = std::string (parts[0]);
@@ -3298,7 +3306,8 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		{
 			if (!i2p::tui::ManagedRecord (record)) return reject ();
 			const auto parts = Split (record, '|');
-			if ((parts.size () != 10 && parts.size () != 17 && parts.size () != fields.size ()) || parts[3] != input) return reject ();
+			if ((parts.size () != 10 && parts.size () != 17 && parts.size () != 19 && parts.size () != fields.size ())
+				|| parts[3] != input) return reject ();
 			fields = { "", "", "", "", "", "", "", "", "", "", "64", "3", "3", "5", "5", "0", "off", "6", "0", "60", "1200", "0", "-" };
 			for (size_t i = 0; i < parts.size (); ++i) fields[i] = parts[i];
 		}
@@ -3307,14 +3316,15 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 			if (record == "new") return reject ();
 			return BeginPrompt (PromptKind::ConfirmRetire, "Retire this service and keep any stored keys? [y/N] ");
 		}
-		fields[0] = "v2";
+		if (fields[0] != "v4") fields[0] = "v2";
 		m_ProfileColumn = fields[1] == "new" ? 4 : 5;
 	}
 	else if (kind == PromptKind::ConfirmManaged || kind == PromptKind::ConfirmRetire)
 	{
 		if (!IsAffirmative (input)) return;
 		std::string record;
-		for (size_t i = 0; i < (fields[0] == "v1" ? 10u : fields[0] == "v2" ? 17u : fields.size ()); ++i)
+		const auto count = fields[0] == "v1" ? 10u : fields[0] == "v2" ? 17u : fields[0] == "v4" ? 19u : fields.size ();
+		for (size_t i = 0; i < count; ++i)
 		{
 			const auto & field = fields[i];
 			if (!record.empty ()) record.push_back ('|');
@@ -3372,6 +3382,12 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		case 17: case 18: case 19: case 20: case 21:
 		{
 			const int value = ToInt (input);
+			if (fields[0] == "v4")
+			{
+				if ((value && (value < 30 || value > 86400)) || std::to_string (value) != input
+					|| (m_ProfileColumn == 18 && value && value <= ToInt (fields[17]))) return reject ();
+				break;
+			}
 			if (value < (m_ProfileColumn == 19 ? 1 : 0) || value > (m_ProfileColumn < 19 ? 65535 : 86400)
 				|| std::to_string (value) != input) return reject ();
 			break;
@@ -3409,8 +3425,14 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 				fields[0] = "v3";
 				m_ProfileColumn = 22;
 			}
+			else if (proxy || type == "client" || type == "ircclient")
+			{
+				if (fields[0] != "v4") fields[17] = fields[18] = "0";
+				fields[0] = "v4";
+			}
 			else m_ProfileColumn = fields.size ();
 		}
+		if (fields[0] == "v4" && m_ProfileColumn == 19) m_ProfileColumn = fields.size ();
 	}
 	switch (m_ProfileColumn)
 	{
@@ -3432,6 +3454,14 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 	case 16: BeginPrompt (PromptKind::ManagedField, "TLS (off, listener, system): ", fields[16]); break;
 	case 17: case 18: case 19: case 20: case 21: case 22:
 	{
+		if (fields[0] == "v4")
+		{
+			const auto label = m_ProfileColumn == 17
+				? i2p::i18n::tr ("Reduce after idle seconds (30-86400, 0 off)")
+				: i2p::i18n::tr ("Suspend after idle seconds (later, 0 off)");
+			BeginPrompt (PromptKind::ManagedField, std::string (label) + ": ", fields[m_ProfileColumn]);
+			break;
+		}
 		const std::array names { i2p::i18n::tr ("POST/PUT limit for all peers"), i2p::i18n::tr ("POST/PUT limit per peer"),
 			i2p::i18n::tr ("Window (seconds)"), i2p::i18n::tr ("Peer ban (seconds)"),
 			i2p::i18n::tr ("Global ban (seconds)"), i2p::i18n::tr ("Public LS2 records (key=value,key=value or -)") };
@@ -7076,7 +7106,10 @@ void App::DrawServices (int top, int height, int width)
 			if (f[4].starts_with ("http") && row < top + height)
 				PutLine (row++, "POST/PUT " + f[17] + "/" + f[18] + " " + f[19] + "s " + f[20] + "/" + f[21] + "s", width);
 		}
-		if (f[0] == "v2" || f[0] == "v3")
+		if (f[0] == "v4" && row < top + height)
+			PutLine (row++, std::string (i2p::i18n::tr ("Idle reduction / suspension (seconds)")) + "  "
+				+ f[17] + " / " + f[18], width);
+		if (f[0] == "v2" || f[0] == "v3" || f[0] == "v4")
 		{
 			std::string policy = std::string (i2p::i18n::tr ("Sessions / hops / quantities / second port / TLS")) + "  ";
 			for (size_t i = 10; i < 17; ++i) policy += f[i] + " ";
@@ -7113,6 +7146,8 @@ void App::DrawServices (int top, int height, int width)
 		+ std::to_string (m_ServiceTotal);
 	if (const auto * current = SelectedTunnelService (); m_Connected && current && current->postDenied)
 		title += "  " + std::string (i2p::i18n::tr ("POST/PUT blocked")) + " " + std::to_string (*current->postDenied);
+	if (const auto * current = SelectedTunnelService (); m_Connected && current && !current->demand.empty ())
+		title += "  " + std::string (i2p::i18n::tr ("Pool demand")) + " " + std::string (i2p::i18n::tr (current->demand));
 	title += "  " + std::string (i2p::i18n::tr ("[ ] pages, Enter opens I2PSnark"));
 	if (!m_Connected) title += " [stale]";
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));

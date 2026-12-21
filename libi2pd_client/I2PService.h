@@ -122,6 +122,11 @@ namespace client
 		void SetNewDestOnResume (bool newDestOnResume) { m_NewDestOnResume = newDestOnResume; }
 		/// Snapshot the actual pool demand, including sharing overrides.
 		i2p::tunnel::PoolDemand GetIdleDemand () const;
+		/// Configuration only. Sharing can still keep the pool active.
+		bool HasIdlePolicy () const { return m_CloseIdleTime.load () || m_ReduceIdleTime.load (); }
+		/// Before Start, allow idle checks across a managed listener
+		/// swap. Only an exclusive owner may reduce pool demand.
+		void EnableIdleHandover () { m_IdleHandover = true; }
 		void UpdateLastActivityTime ();
 
 		/*
@@ -263,6 +268,7 @@ namespace client
 		std::atomic<uint64_t> m_ConnectTimeout; // in seconds
 		std::atomic<uint64_t> m_CloseIdleTime; // in milliseconds
 		std::atomic<uint64_t> m_ReduceIdleTime { 0 };
+		bool m_IdleHandover = false;
 		std::atomic<bool> m_NewDestOnResume;
 		std::atomic<uint64_t> m_LastActivityTime; // monotonic milliseconds
 		mutable std::mutex m_IdleMutex;

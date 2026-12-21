@@ -15,6 +15,7 @@
 #include <variant>
 #include "AddressBook.h"
 #include "ManagedServerPolicy.h"
+#include "ManagedIdlePolicy.h"
 #include "LeaseSet.h"
 #include "util.h"
 #include "TunnelPool.h"
@@ -40,6 +41,7 @@ namespace i2p::client
 		i2p::tunnel::PoolShape pool { 3, 3, 0, 0, 5, 5 };
 		std::string tls = "off";
 		std::optional<ManagedServerPolicy> publication;
+		std::optional<ManagedIdlePolicy> idle;
 
 		/// Expand a validated profile into literal section entries.
 		/// Only the daemon chooses I2CP option names and ordinals.
@@ -74,7 +76,7 @@ namespace i2p::client
 		std::string Encode () const
 		{
 			const auto * client = std::get_if<Client> (&route);
-			auto record = (publication ? "v3|" : extended ? "v2|" : "v1|") + id + "|" + std::to_string (revision)
+			auto record = (idle ? "v4|" : publication ? "v3|" : extended ? "v2|" : "v1|") + id + "|" + std::to_string (revision)
 				+ "|" + name + "|" + kind + "|"
 				+ std::to_string (port) + "|" + std::to_string (remote) + "|"
 				+ (client ? client->destination : "-") + (dedicated ? "|1" : "|0") + (start ? "|1" : "|0");
@@ -83,6 +85,7 @@ namespace i2p::client
 					+ "|" + std::to_string (pool.outboundHops) + "|" + std::to_string (pool.inboundQuantity)
 					+ "|" + std::to_string (pool.outboundQuantity) + "|" + std::to_string (auxiliary) + "|" + tls;
 			if (publication) record += publication->Encode ();
+			if (idle) record += idle->Encode ();
 			return record;
 		}
 
@@ -96,14 +99,20 @@ namespace i2p::client
 		static std::optional<ManagedTunnel> Parse (std::string_view text)
 		{
 			ManagedTunnel profile;
+			const bool v4 = text.starts_with ("v4|");
+			if (v4)
+			{
+				profile.idle = ManagedIdlePolicy::Parse (text);
+				if (!profile.idle) return {};
+			}
 			const bool v3 = text.starts_with ("v3|");
 			if (v3)
 			{
 				profile.publication = ManagedServerPolicy::Parse (text);
 				if (!profile.publication) return {};
 			}
-			const bool v2 = v3 || text.starts_with ("v2|");
-			if ((!v3 && text.size () > 256) || (!v2 && !text.starts_with ("v1|"))) return {};
+			const bool v2 = v4 || v3 || text.starts_with ("v2|");
+			if ((!v4 && !v3 && text.size () > 256) || (!v2 && !text.starts_with ("v1|"))) return {};
 			std::array<std::string_view, 17> fields {};
 			auto tail = text;
 			for (size_t i = 0; i < (v2 ? 17u : 10u); ++i)

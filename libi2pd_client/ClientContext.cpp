@@ -724,6 +724,15 @@ namespace client
 			info.name = service->GetName ();
 			info.localEndpoint = FormatTcpEndpoint (item.first);
 			info.running = service->IsRunning ();
+			if (extended && info.running && service->HasIdlePolicy ())
+			{
+				switch (service->GetIdleDemand ())
+				{
+				case i2p::tunnel::PoolDemand::Active: info.demand = "active"; break;
+				case i2p::tunnel::PoolDemand::Reduced: info.demand = "reduced"; break;
+				case i2p::tunnel::PoolDemand::Suspended: info.demand = "suspended"; break;
+				}
+			}
 			if (auto * acceptor = dynamic_cast<TCPIPAcceptor *> (service.get ()))
 				info.localEndpoint = FormatTcpEndpoint (acceptor->GetLocalEndpoint ());
 			if (auto * tunnel = dynamic_cast<I2PClientTunnel *> (service.get ()))
@@ -1942,6 +1951,7 @@ namespace client
 					prior->second.dedicated != profile->dedicated ||
 					(prior->second.extended && !profile->extended) ||
 					(prior->second.publication && !profile->publication) ||
+					(prior->second.idle && !profile->idle) ||
 					profile->revision == std::numeric_limits<int32_t>::max () ||
 					!MatchesManagedFile (prior->second)) return false;
 			}
@@ -2079,6 +2089,11 @@ namespace client
 				// count also participates in the preview digest.
 				using Path = boost::property_tree::ptree::path_type;
 				fields.put ("managedsessions", profile.sessions);
+				if (profile.idle)
+				{
+					fields.put (Path (I2P_CLIENT_TUNNEL_REDUCE_IDLE_TIME, '/'), profile.idle->reduceSeconds * 1000ULL);
+					fields.put (Path (I2P_CLIENT_TUNNEL_CLOSE_IDLE_TIME, '/'), profile.idle->suspendSeconds * 1000ULL);
+				}
 				const auto options = profile.ServerOptions ();
 				for (const auto & [key, value] : options.GetOptions ())
 					fields.put (Path (key, '/'), value);
@@ -2427,6 +2442,7 @@ namespace client
 					if (!pool || pool->Review (*local).shape != profile.pool)
 						throw std::invalid_argument ("Managed pool change requires restart");
 					service.SetSessionLimit (profile.sessions);
+					if (profile.idle) service.EnableIdleHandover ();
 				};
 				// Allocate the stamps before starting any replacement.
 				const bool fresh = current == m_ActiveSections.end ();

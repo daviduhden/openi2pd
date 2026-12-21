@@ -494,6 +494,14 @@ public final class RuntimeAdminFragment extends Fragment {
             if (warning != 0) label.append("\n" + getString(warning));
             if (service.postDenied() >= 0)
                 label.append("\n" + getString(R.string.service_post_denied, service.postDenied()));
+            if (!service.demand().isEmpty()) {
+                int target = switch (service.demand()) {
+                    case "suspended" -> R.string.torrent_idle_suspended;
+                    case "reduced" -> R.string.torrent_idle_reduced;
+                    default -> R.string.torrent_idle_active;
+                };
+                label.append("\n" + getString(target));
+            }
             if (!service.local().isEmpty()) label.append("\n" + service.local());
             row.addView(label);
             String address = RuntimeAdminPolicy.publicAddress(service);
@@ -1476,16 +1484,19 @@ public final class RuntimeAdminFragment extends Fragment {
                 ? new String[]{stream ? "1" : "64", "3", "3", "5", "5", "0", "off"}
                 : item.policy().split("\\|");
         boolean publish = server && !stream;
+        boolean clientIdle = !server && !stream;
         String[] policy = publish && base.length == 7
-                ? (String.join("|", base) + "|6|0|60|1200|0|-").split("\\|") : base;
+                ? (String.join("|", base) + "|6|0|60|1200|0|-").split("\\|")
+                : clientIdle && base.length == 7 ? (String.join("|", base) + "|0|0").split("\\|") : base;
         int[] hints = {R.string.profile_sessions, R.string.am_pool_hops_in, R.string.am_pool_hops_out,
                 R.string.am_pool_qty_in, R.string.am_pool_qty_out, R.string.profile_aux, R.string.profile_tls,
-                R.string.profile_total_posts, R.string.profile_peer_posts, R.string.profile_window,
+                clientIdle ? R.string.profile_reduce : R.string.profile_total_posts,
+                clientIdle ? R.string.profile_suspend : R.string.profile_peer_posts, R.string.profile_window,
                 R.string.profile_ban, R.string.profile_total_ban, R.string.profile_records};
         var extra = new TextInputEditText[hints.length];
         for (int i = 0; i < hints.length; i++) {
             if (i >= policy.length || i == 5 && !auxiliary || i == 6 && (proxy || stream)
-                    || i >= 7 && i < 12 && !item.kind().startsWith("http")) continue;
+                    || i >= 7 && i < 12 && !clientIdle && !item.kind().startsWith("http")) continue;
             extra[i] = profileField(content, hints[i], policy[i], i == 12 ? 640 : i == 6 ? 8 : 5, i != 6 && i != 12);
         }
         var builder = new MaterialAlertDialogBuilder(requireContext())
