@@ -30,6 +30,7 @@
 #include <openssl/sha.h>
 #include <openssl/evp.h>
 #include <openssl/x509.h>
+#include <ctime>
 #include <openssl/rand.h>
 #include <openssl/opensslv.h>
 
@@ -98,6 +99,31 @@ namespace i2p
 namespace crypto
 {
 	bool bn2buf (const BIGNUM * bn, uint8_t * buf, size_t len);
+
+	/// Check a borrowed certificate or CRL validity window at one
+	/// wall-clock instant. Preserve the X.509 second-resolution UTC
+	/// encoding and inclusive start, exclusive end boundaries. Missing
+	/// fields, malformed dates and clock failures deny authorization.
+	inline bool X509TimeWindow (const ASN1_TIME * begin, const ASN1_TIME * end,
+		std::time_t now = std::time (nullptr)) noexcept
+	{
+		auto valid = [] (const ASN1_TIME * value)
+		{
+			if (!value) return false;
+			const int type = ASN1_STRING_type (value);
+			if (type != V_ASN1_UTCTIME && type != V_ASN1_GENERALIZEDTIME) return false;
+			const int length = type == V_ASN1_UTCTIME ? 13 : 15;
+			const auto * bytes = ASN1_STRING_get0_data (value);
+			if (!bytes || ASN1_STRING_length (value) != length || bytes[length - 1] != 'Z') return false;
+			for (int i = 0; i < length - 1; ++i)
+				if (bytes[i] < '0' || bytes[i] > '9') return false;
+			return true;
+		};
+		if (now == std::time_t (-1) || !valid (begin) || !valid (end)) return false;
+		// The ASN.1 comparison returns -2 on failure.
+		const int start = ASN1_TIME_cmp_time_t (begin, now);
+		return (start == -1 || start == 0) && ASN1_TIME_cmp_time_t (end, now) == 1;
+	}
 
 	/*
 	 * Copy one attribute from a read-only X.509 name as UTF-8 into a

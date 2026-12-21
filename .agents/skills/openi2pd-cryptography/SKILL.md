@@ -93,6 +93,12 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+- OpenSSL 4 deprecates both X.509 clock comparison entry points.
+  Route CRL and local listener validity through `X509TimeWindow`.
+  Preserve second-resolution UTC syntax, accept equality only at
+  the start, and reject the ASN.1 comparison error value (-2)
+  explicitly. `test-su3-bounds` fixes the comparison instant.
+
 - Hybrid diagnostics consume only the signed local RouterInfo snapshot.
   NTCP2 records the strongest parsed version and SSU2 retains the
   preference mask. Keep IPv4 and IPv6 MTU thresholds distinct and

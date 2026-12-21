@@ -43,6 +43,7 @@
 #include "ClientContext.h"
 #include "util.h"
 #include "SAM.h"
+#include "Crypto.h"
 
 namespace i2p
 {
@@ -125,8 +126,7 @@ namespace client
 	bool LocalClientTLS::ValidNow ()
 	{
 		const auto * cert = SSL_CTX_get0_certificate (m_Context.native_handle ());
-		return cert && X509_cmp_current_time (X509_get0_notBefore (cert)) < 0
-			&& X509_cmp_current_time (X509_get0_notAfter (cert)) > 0;
+		return cert && i2p::crypto::X509TimeWindow (X509_get0_notBefore (cert), X509_get0_notAfter (cert));
 	}
 
 	SAMSocket::SAMSocket (SAMBridge & owner)

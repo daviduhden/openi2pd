@@ -2688,3 +2688,17 @@ Process switch on the destination. Move the complete record and result
 publication to Process. Restore flush on stop. Check that specific function
 in the source contract and retain the file cap and rotation cases in
 test-log-lifecycle. Pending CI.
+
+### CE-38B7-01 — OpenSSL 4 validity checks
+
+[50699947587](https://github.com/daviduhden/openi2pd/actions/runs/50699947587)
+on 38b7383039825b9db541ddd8aa1e8dcdfed5e748, Linux GCC 156453581760
+and Clang 156453581994. Reseed.cpp lines 805, 1185 and 1186 called
+deprecated X509_cmp_current_time with warnings as errors. Two SAM
+certificate checks shared the pattern. Use one explicit validity window
+and reject comparison errors. Retain the strict UTC profile in both
+the refresh and reuse paths. Pending provider matrix and SU3 regression.
+
+CE-FE37-01 also blocked Debian job 156454421920 in
+[50702511481](https://github.com/daviduhden/openi2pd/actions/runs/50702511481)
+on 602f15c098f05c8aeba18d1d1e5f4c6efcd4c055 before package generation.

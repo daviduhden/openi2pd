@@ -25,6 +25,7 @@
 #include <openssl/x509.h>
 
 #include "Config.h"
+#include "Crypto.h"
 #include "FS.h"
 #include "Modern.h"
 #include "Reseed.h"
@@ -205,8 +206,30 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 }
 }
 
+static void CheckTimeWindow ()
+{
+	using i2p::crypto::X509TimeWindow;
+	using Time = std::unique_ptr<ASN1_TIME, decltype (&ASN1_TIME_free)>;
+	constexpr std::time_t now = 1700000000;
+	Time start (ASN1_TIME_set (nullptr, now), ASN1_TIME_free);
+	Time end (ASN1_TIME_set (nullptr, now + 60), ASN1_TIME_free);
+	assert (start && end);
+	assert (X509TimeWindow (start.get (), end.get (), now));
+	assert (X509TimeWindow (start.get (), end.get (), now + 59));
+	assert (!X509TimeWindow (start.get (), end.get (), now - 1));
+	assert (!X509TimeWindow (start.get (), end.get (), now + 60));
+	assert (!X509TimeWindow (nullptr, end.get (), now));
+	assert (!X509TimeWindow (start.get (), nullptr, now));
+	assert (!X509TimeWindow (start.get (), end.get (), std::time_t (-1)));
+	assert (ASN1_STRING_set (start.get (), "231331000000Z", 13) == 1);
+	assert (!X509TimeWindow (start.get (), end.get (), now));
+	assert (ASN1_STRING_set (start.get (), "2311010000Z", 11) == 1);
+	assert (!X509TimeWindow (start.get (), end.get (), now));
+}
+
 int main ()
 {
+	CheckTimeWindow ();
 	// A per-run directory name keeps two concurrent CTest workers (or a
 	// leftover fixture from an aborted run) from sharing this tree; the
 	// fixed name is what the openi2pd-fixed-tmp resource lock exists for.

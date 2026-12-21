@@ -802,7 +802,8 @@ namespace data
 				const bool eddsa = IsSU3EdDSAType (signatureType);
 				auto key = it->second.key.get ();
 				for (const auto & list : m_Revocations)
-					if (X509_cmp_current_time (X509_CRL_get0_nextUpdate (list.get ())) <= 0)
+					if (!i2p::crypto::X509TimeWindow (
+							X509_CRL_get0_lastUpdate (list.get ()), X509_CRL_get0_nextUpdate (list.get ())))
 						return failure ("signature");
 				if ((eddsa && EVP_PKEY_base_id (key) != EVP_PKEY_ED25519)
 					|| (IsSU3RSAType (signatureType) && (EVP_PKEY_base_id (key) != EVP_PKEY_RSA
@@ -1181,9 +1182,8 @@ namespace data
 			if (!bio) return 0;
 			std::shared_ptr<X509_CRL> list (
 				PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
-			if (!list || !X509_CRL_get0_nextUpdate (list.get ())
-				|| X509_cmp_current_time (X509_CRL_get0_lastUpdate (list.get ())) >= 0
-				|| X509_cmp_current_time (X509_CRL_get0_nextUpdate (list.get ())) <= 0) return 0;
+			if (!list || !i2p::crypto::X509TimeWindow (X509_CRL_get0_lastUpdate (list.get ()),
+					X509_CRL_get0_nextUpdate (list.get ()))) return 0;
 			m_Revocations.push_back (std::move (list));
 		}
 		if (ec) return 0;
