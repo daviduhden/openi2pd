@@ -9663,3 +9663,10 @@ commit, push, signing operation or distribution occurred.
   on 0d886ddb7, including the emulator and all seven validation jobs.
 - REL-401 remains Blocked. These results cover different commits.
   APK signing stayed disabled. No stable tag or release was created.
+
+## December 21 parity follow-up
+
+[Approved register](docs/FEATURE-PARITY.md#december-21-follow-up-approval)
+covers PROP-003, PROP-005, PROP-006, PROP-007, PROP-008, PROP-009, PROP-010, PROP-012, PROP-108, PROP-109, PROP-302, PROP-304, PROP-401, PROP-402, PROP-403, PROP-404, PROP-405, PROP-406, PROP-407, PROP-408, PROP-409, PROP-410, PROP-411, PROP-412, PROP-413, PROP-414, PROP-415, PROP-416, PROP-417, PROP-418, PROP-419, PROP-420, PROP-421, PROP-501, PROP-502, PROP-503, PROP-504, PROP-505, PROP-506, PROP-507, PROP-508, PROP-509, PROP-510, PROP-602, PROP-603, PROP-604, PROP-605, PROP-606, PROP-607, PROP-701,
+PROP-801..819, PROP-901..926, PROP-1001..1021 and PROP-1101..1104.
+Pending at approval on 5d09feff0. The earlier CI runs predate this work.

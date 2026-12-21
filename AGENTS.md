@@ -3484,3 +3484,9 @@ signed SU3 worker response still needs complete batch validation by the
 core. A listed LeaseSet credential is neither a fresh daily store key
 nor evidence of successful decryption. Keep these distinctions when
 recording platform-specific evidence in the parity register.
+
+## Parity follow-up evidence
+
+The December 21 follow-up register reuses earlier proposal IDs for
+additional scope. Match evidence to both the ID and the behavior under
+review. A successful baseline test does not exercise a new fault path.
