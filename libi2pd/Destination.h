@@ -473,12 +473,14 @@ namespace client
 		{
 			std::lock_guard lock (m_ServiceRefsMutex);
 			if (auto pool = GetTunnelPool ()) pool->SetDemand (i2p::tunnel::PoolDemand::Active);
+			SetIsIdling (false);
 			return ++m_RefCounter;
 		}
 		int Release ()
 		{
 			std::lock_guard lock (m_ServiceRefsMutex);
 			if (auto pool = GetTunnelPool ()) pool->SetDemand (i2p::tunnel::PoolDemand::Active);
+			SetIsIdling (false);
 			return --m_RefCounter;
 		}
 		int GetRefCounter () const
@@ -489,12 +491,15 @@ namespace client
 
 		/// A caller holding one service reference may change its
 		/// exclusive build demand. A shared destination stays active.
-		bool SetExclusiveDemand (i2p::tunnel::PoolDemand demand)
+		/// General clients may also suppress tunnel management
+		/// while suspended. Torrent demand only affects builds.
+		bool SetExclusiveDemand (i2p::tunnel::PoolDemand demand, bool idle = false)
 		{
 			std::lock_guard lock (m_ServiceRefsMutex);
 			auto pool = GetTunnelPool ();
 			if (!pool || m_RefCounter != 1) return false;
 			pool->SetDemand (demand);
+			SetIsIdling (idle && demand == i2p::tunnel::PoolDemand::Suspended);
 			return true;
 		}
 

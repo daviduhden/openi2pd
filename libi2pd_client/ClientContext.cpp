@@ -2118,7 +2118,9 @@ namespace client
 							clientTunnel->SetConnectTimeout (timeout);
 							LogPrint (eLogInfo, "Clients: I2P Client tunnel connect timeout set to ", timeout);
 						}
-						uint64_t closeIdleTime = section.second.get (
+						clientTunnel->SetReduceIdleTime (section.second.get<uint64_t> (
+							boost::property_tree::ptree::path_type (I2P_CLIENT_TUNNEL_REDUCE_IDLE_TIME, '/'), 0));
+						const auto closeIdleTime = section.second.get<uint64_t> (
 							boost::property_tree::ptree::path_type (I2P_CLIENT_TUNNEL_CLOSE_IDLE_TIME, '/'), 0);
 						if (closeIdleTime)
 						{
@@ -2567,7 +2569,9 @@ namespace client
 				auto proxy = std::make_shared<i2p::proxy::HTTPProxy> ("HTTP Proxy", httpProxyAddr, httpProxyPort,
 					httpOutProxyURL, httpAddresshelper, httpSendUserAgent, localDestination, affinity,
 					group ("httpproxy.httpoutproxy"), group ("httpproxy.connectoutproxy"));
-				uint64_t closeIdleTime;
+				uint64_t closeIdleTime = 0, reduceIdleTime = 0;
+				i2p::config::GetOption ("httpproxy.i2cp.reduceIdleTime", reduceIdleTime);
+				proxy->SetReduceIdleTime (reduceIdleTime);
 				i2p::config::GetOption ("httpproxy.i2cp.closeIdleTime", closeIdleTime);
 				if (closeIdleTime)
 				{
@@ -2643,7 +2647,9 @@ namespace client
 			{
 				auto proxy = std::make_shared<i2p::proxy::SOCKSProxy> ("SOCKS", socksProxyAddr, socksProxyPort,
 					socksOutProxy, socksOutProxyAddr, socksOutProxyPort, localDestination, socksOutType);
-				uint64_t closeIdleTime;
+				uint64_t closeIdleTime = 0, reduceIdleTime = 0;
+				i2p::config::GetOption ("socksproxy.i2cp.reduceIdleTime", reduceIdleTime);
+				proxy->SetReduceIdleTime (reduceIdleTime);
 				i2p::config::GetOption ("socksproxy.i2cp.closeIdleTime", closeIdleTime);
 				if (closeIdleTime)
 				{

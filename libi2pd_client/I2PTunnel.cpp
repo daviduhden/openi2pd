@@ -1130,6 +1130,13 @@ namespace client
 	{
 		if (ecode != boost::asio::error::operation_aborted && IsRunning ())
 		{
+			// Scheduled probes are not user activity. Keep the
+			// next check armed without waking a suspended pool.
+			if (GetIdleDemand () == i2p::tunnel::PoolDemand::Suspended)
+			{
+				ScheduleKeepAliveTimer ();
+				return;
+			}
 			// ping every resolved destination, otherwise the spare ones go cold
 			for (const auto & address : m_Addresses)
 			{

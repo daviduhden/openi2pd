@@ -241,7 +241,10 @@ namespace config
 					value<std::string> ()->default_value ("1"),
 					"HTTP Proxy bandwidth usage profile. 1 - bulk(high), 2- interactive(low)") (
 					"httpproxy.i2p.streaming.maxWindowSize", value<std::string> ()->default_value ("512"),
-					"HTTP Proxy stream max window size. 512 by default") ("httpproxy.i2cp.closeIdleTime",
+					"HTTP Proxy stream max window size. 512 by default") ("httpproxy.i2cp.reduceIdleTime",
+					value<uint64_t> ()->default_value (0),
+					"HTTP Proxy exclusive destination idle milliseconds before reducing to one tunnel per direction "
+					"(0 disables, minimum 30000, must precede closure)") ("httpproxy.i2cp.closeIdleTime",
 					value<uint64_t> ()->default_value (0),
 					"HTTP Proxy idle timeout in milliseconds after which destination stops building tunnels. Disabled "
 					"by default(0)") ("httpproxy.i2cp.newDestOnResume", value<bool> ()->default_value (false),
@@ -295,7 +298,10 @@ namespace config
 					value<std::string> ()->default_value ("1"),
 					"SOCKS Proxy bandwidth usage profile. 1 - bulk(high), 2- interactive(low)") (
 					"socksproxy.i2p.streaming.maxWindowSize", value<std::string> ()->default_value ("512"),
-					"SOCKS Proxy stream max window size. 512 by default") ("socksproxy.i2cp.closeIdleTime",
+					"SOCKS Proxy stream max window size. 512 by default") ("socksproxy.i2cp.reduceIdleTime",
+					value<uint64_t> ()->default_value (0),
+					"SOCKS Proxy exclusive destination idle milliseconds before reducing to one tunnel per direction "
+					"(0 disables, minimum 30000, must precede closure)") ("socksproxy.i2cp.closeIdleTime",
 					value<uint64_t> ()->default_value (0),
 					"SOCKS Proxy idle timeout in milliseconds after which destination stops building tunnels. Disabled "
 					"by default(0)") ("socksproxy.i2cp.newDestOnResume", value<bool> ()->default_value (false),

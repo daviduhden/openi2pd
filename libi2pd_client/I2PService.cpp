@@ -58,9 +58,9 @@ namespace client
 	{
 		ResetReadyGeneration (true);
 		m_Running.store (true);
-		if (m_CloseIdleTime)
+		if (m_CloseIdleTime || m_ReduceIdleTime)
 		{
-			if (m_LocalDestination && m_LocalDestination->GetRefCounter () <= 1)
+			if (m_LocalDestination && m_LocalDestination->GetRefCounter () == 1)
 			{
 				std::lock_guard idle (m_IdleMutex);
 				if (!m_IdleCheckTimer)
@@ -69,8 +69,7 @@ namespace client
 				ScheduleIdleCheckTimerLocked ();
 			}
 			else
-				LogPrint (eLogError, "I2PService: i2cp.closeIdleTime can't be set for ", GetName (),
-					" on shared destination");
+				LogPrint (eLogWarning, "I2PService: idle policy disabled on shared destination");
 		}
 	}
 
@@ -110,17 +109,34 @@ namespace client
 		m_CloseIdleTime = idleTime;
 	}
 
+	void I2PService::SetReduceIdleTime (uint64_t milliseconds)
+	{
+		m_ReduceIdleTime = milliseconds ? std::max (milliseconds, I2P_SERVICE_MIN_CLOSE_IDLE_TIME) : 0;
+	}
+
+	i2p::tunnel::PoolDemand I2PService::GetIdleDemand () const
+	{
+		if (m_LocalDestination)
+			if (auto pool = m_LocalDestination->GetTunnelPool ()) return pool->GetDemand ();
+		return i2p::tunnel::PoolDemand::Active;
+	}
+
 	void I2PService::UpdateLastActivityTime ()
 	{
 		bool resume = false;
 		{
-			// Publish activity under the same gate as the idle decision.
-			// Resume rearms the timer, so invoke it after releasing this gate.
+			// Restore reduced demand before stream admission. Full
+			// suspension can require a separate identity renewal.
 			std::lock_guard idle (m_IdleMutex);
-			if (m_CloseIdleTime.load ())
+			if (m_Running.load () && m_IdleCheckTimer)
 			{
 				m_LastActivityTime = i2p::util::GetMonotonicMilliseconds ();
 				resume = m_LocalDestination->IsIdling ();
+				if (!resume && (GetIdleDemand () != i2p::tunnel::PoolDemand::Active || !m_IdleWait))
+				{
+					if (!m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active)) return;
+					ScheduleIdleCheckTimerLocked ();
+				}
 			}
 		}
 		if (resume) Resume ();
@@ -128,22 +144,28 @@ namespace client
 
 	void I2PService::Resume ()
 	{
-		if (m_CloseIdleTime)
+		// Identity replacement can stop streams and invoke their
+		// completions. Never hold the idle gate across these calls.
+		if (!m_Running.load () || !m_LocalDestination->IsIdling ()) return;
+		if (m_CloseIdleTime && m_NewDestOnResume && m_LocalDestination->GetRefCounter () == 1)
 		{
-			if (m_NewDestOnResume)
+			auto ident = m_LocalDestination->GetPrivateKeys ().GetPublic ();
+			if (ident)
 			{
-				auto ident = m_LocalDestination->GetPrivateKeys ().GetPublic ();
-				if (ident)
-				{
-					m_LocalDestination->SetPrivateKeys (i2p::data::PrivateKeys::CreateRandomKeys (
-						ident->GetSigningKeyType (), ident->GetCryptoKeyType (), true));
-					i2p::client::context.ReplaceLocalDestinationHash (
-						ident->GetIdentHash (), m_LocalDestination->GetIdentHash ());
-				}
+				// Keep builds suspended across fallible key generation.
+				auto replacement = i2p::data::PrivateKeys::CreateRandomKeys (
+					ident->GetSigningKeyType (), ident->GetCryptoKeyType (), true);
+				if (!m_Running.load () || !m_LocalDestination->IsIdling ()
+					|| m_LocalDestination->GetRefCounter () != 1) return;
+				m_LocalDestination->SetPrivateKeys (replacement);
+				i2p::client::context.ReplaceLocalDestinationHash (
+					ident->GetIdentHash (), m_LocalDestination->GetIdentHash ());
 			}
-			ScheduleIdleCheckTimer ();
 		}
-		m_LocalDestination->SetIsIdling (false);
+		std::lock_guard idle (m_IdleMutex);
+		if (!m_Running.load () || !m_IdleCheckTimer || !m_LocalDestination->IsIdling ()) return;
+		if (m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active))
+			ScheduleIdleCheckTimerLocked ();
 	}
 
 	void I2PService::AddReadyCallback (ReadyCallback cb)
@@ -338,12 +360,32 @@ namespace client
 		ScheduleIdleCheckTimerLocked ();
 	}
 
+	uint64_t I2PService::NextIdleThresholdLocked () const
+	{
+		const auto close = m_CloseIdleTime.load ();
+		const auto reduce = m_ReduceIdleTime.load ();
+		const auto demand = GetIdleDemand ();
+		if (demand == i2p::tunnel::PoolDemand::Suspended) return 0;
+		if (demand == i2p::tunnel::PoolDemand::Active && reduce && (!close || reduce < close))
+			return reduce;
+		return close;
+	}
+
 	void I2PService::ScheduleIdleCheckTimerLocked ()
 	{
-		const auto idleTime = m_CloseIdleTime.load ();
-		if (!m_Running.load () || !m_IdleCheckTimer || !idleTime) return;
+		if (!m_Running.load () || !m_IdleCheckTimer) return;
+		const auto threshold = NextIdleThresholdLocked ();
+		if (!threshold) return;
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		const auto last = m_LastActivityTime.load ();
+		const auto elapsed = now > last ? now - last : 0;
+		const auto remaining = threshold > elapsed ? threshold - elapsed : 1;
+		// IdleDeadline polls at half the supplied interval. Bound
+		// that poll to the remaining time without doubling large
+		// values or delaying a nearby suspension after reduction.
+		const auto idleTime = remaining < threshold / 2 ? remaining * 2 : threshold;
 		auto wait = std::make_shared<IdleWait> ();
-		m_IdleWait = wait;
+		m_IdleWait.reset ();
 		m_IdleCheckTimer->expires_at (IdleDeadline (boost::asio::steady_timer::clock_type::now (), idleTime));
 		std::weak_ptr<I2PService> owner = weak_from_this ();
 		m_IdleCheckTimer->async_wait (
@@ -351,6 +393,7 @@ namespace client
 			{
 				if (auto service = owner.lock ()) service->HandleIdleCheckTimer (ec, wait);
 			});
+		m_IdleWait = std::move (wait);
 	}
 
 	boost::asio::steady_timer::time_point I2PService::IdleDeadline (
@@ -377,6 +420,7 @@ namespace client
 			retired = std::move (m_IdleCheckTimer);
 			if (retired)
 			{
+				m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active);
 				try
 				{
 					retired->cancel ();
@@ -393,14 +437,24 @@ namespace client
 		std::lock_guard idle (m_IdleMutex);
 		if (ec || !m_Running.load () || !wait || m_IdleWait != wait) return;
 		m_IdleWait.reset ();
-		const auto idleTime = m_CloseIdleTime.load ();
-		if (!idleTime) return;
 		const auto ts = i2p::util::GetMonotonicMilliseconds ();
 		const auto last = m_LastActivityTime.load ();
-		if (ts > last && ts - last > idleTime)
-			m_LocalDestination->SetIsIdling (true);
-		else
-			ScheduleIdleCheckTimerLocked ();
+		ApplyIdleLocked (ts > last ? ts - last : 0);
+	}
+
+	void I2PService::ApplyIdleLocked (uint64_t elapsed)
+	{
+		using Demand = i2p::tunnel::PoolDemand;
+		const auto close = m_CloseIdleTime.load ();
+		const auto reduce = m_ReduceIdleTime.load ();
+		if (close && elapsed >= close)
+		{
+			m_LocalDestination->SetExclusiveDemand (Demand::Suspended, true);
+			return;
+		}
+		if (reduce && elapsed >= reduce && !m_LocalDestination->SetExclusiveDemand (Demand::Reduced))
+			return;
+		ScheduleIdleCheckTimerLocked ();
 	}
 
 	void I2PService::CreateStream (StreamRequestComplete streamRequestComplete, std::string_view dest, uint16_t port)
@@ -433,6 +487,7 @@ namespace client
 			complete (nullptr);
 			return;
 		}
+		UpdateLastActivityTime ();
 		if (m_ConnectTimeout.load (std::memory_order_relaxed) && !localDestination->IsReady ())
 		{
 			// Readiness and the eventual stream result borrow the same

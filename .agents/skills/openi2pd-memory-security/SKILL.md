@@ -522,8 +522,12 @@ so asynchronous lookups complete even when registration is refused.
   GarlicDestination's advisory idle flag uses atomic value access across
   service/tunnel threads; it does not publish other destination data. Bound
   timer units before duration conversion and absolute clock addition.
-  Serialize activity timestamp/idle-state snapshots with the idle decision;
-  invoke Resume after releasing that gate because it rearms the timer.
+  Serialize the activity timestamp, demand restoration and wait
+  replacement under the idle gate. Take the destination reference
+  mutex last. Sharing must restore both active demand and the idle
+  flag. A reduction keeps one tunnel per direction and never rotates
+  keys. Run any configured identity renewal after full suspension
+  outside the idle gate because stream teardown can call back.
 
 - Search EINTR loops when reviewing timeout rebasing. Polling again with
   the previous relative timeout renews the budget; partial startup reads

@@ -523,7 +523,13 @@ require_runtime_order("libi2pd_client/I2PService.cpp"
   "void I2PService::UpdateLastActivityTime ()" "void I2PService::Resume ()"
   "std::lock_guard idle (m_IdleMutex);"
   "m_LastActivityTime = i2p::util::GetMonotonicMilliseconds ();"
-  "resume = m_LocalDestination->IsIdling ();" "if (resume) Resume ();")
+  "resume = m_LocalDestination->IsIdling ();"
+  "m_LocalDestination->SetExclusiveDemand (i2p::tunnel::PoolDemand::Active)"
+  "ScheduleIdleCheckTimerLocked ();" "if (resume) Resume ();")
+require_runtime_source("tests/test-i2p-service-readiness.cpp"
+  "TestExclusiveIdlePhases ();")
+require_runtime_source("tests/test-i2p-service-readiness.cpp"
+  "TestSharedDestinationRestoresDemand ();")
 require_runtime_source("tests/test-i2p-service-readiness.cpp"
   "TestDestinationIdleStateAcrossThreads ();")
 require_runtime_source("tests/CMakeLists.txt" "test-tunnel-destination-cache")

@@ -86,8 +86,13 @@ namespace client
 		}
 
 		void SetConnectTimeout (uint64_t timeout);
+		/// Configure before Start. Zero disables reduction. If the
+		/// close threshold comes first, skip the reduced phase.
+		void SetReduceIdleTime (uint64_t milliseconds);
 		void SetCloseIdleTime (uint64_t idleTime);
 		void SetNewDestOnResume (bool newDestOnResume) { m_NewDestOnResume = newDestOnResume; }
+		/// Snapshot the actual pool demand, including sharing overrides.
+		i2p::tunnel::PoolDemand GetIdleDemand () const;
 		void UpdateLastActivityTime ();
 
 		/*
@@ -213,6 +218,8 @@ namespace client
 		static boost::asio::steady_timer::time_point IdleDeadline (
 			boost::asio::steady_timer::time_point now, uint64_t idleTime);
 		void ScheduleIdleCheckTimerLocked ();
+		uint64_t NextIdleThresholdLocked () const;
+		void ApplyIdleLocked (uint64_t elapsed);
 		void RetireIdleCheckTimer ();
 		void HandleIdleCheckTimer (const boost::system::error_code & ec, const std::shared_ptr<IdleWait> & wait);
 		void Resume ();
@@ -225,6 +232,7 @@ namespace client
 		std::shared_ptr<ReadyGeneration> m_ReadyGeneration;
 		std::atomic<uint64_t> m_ConnectTimeout; // in seconds
 		std::atomic<uint64_t> m_CloseIdleTime; // in milliseconds
+		std::atomic<uint64_t> m_ReduceIdleTime { 0 };
 		std::atomic<bool> m_NewDestOnResume;
 		std::atomic<uint64_t> m_LastActivityTime; // monotonic milliseconds
 		mutable std::mutex m_IdleMutex;

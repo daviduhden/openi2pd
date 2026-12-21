@@ -108,6 +108,13 @@ struct I2PServiceReadinessTestAccess
 		return I2PService::IdleDeadline (now, idleTime);
 	}
 	static void RearmIdle (I2PService & service) { service.ScheduleIdleCheckTimer (); }
+	static void Elapse (I2PService & service, uint64_t milliseconds)
+	{
+		std::lock_guard lock (service.m_IdleMutex);
+		assert (service.m_Running.load () && service.m_IdleWait);
+		service.m_IdleWait.reset ();
+		service.ApplyIdleLocked (milliseconds);
+	}
 	template <class Ticket>
 	static void DeliverIdle (I2PService & service, const Ticket & ticket, const boost::system::error_code & error)
 	{
@@ -539,6 +546,81 @@ void TestFreshActivityRearmsIdleAuthority ()
 	assert (Access::IdleSnapshot (*fixture.owner) == current);
 }
 
+void TestExclusiveIdlePhases ()
+{
+	using Demand = i2p::tunnel::PoolDemand;
+	Fixture fixture;
+	auto & service = *fixture.owner;
+	const auto identity = fixture.destination->GetIdentHash ();
+	service.SetReduceIdleTime (1); // clamped to 30 seconds
+	service.SetCloseIdleTime (60000);
+	service.Start ();
+	Access::Elapse (service, 29999);
+	assert (service.GetIdleDemand () == Demand::Active);
+	Access::Elapse (service, 30000);
+	assert (service.GetIdleDemand () == Demand::Reduced && !fixture.destination->IsIdling ());
+	const auto pendingClose = Access::IdleSnapshot (service);
+	assert (pendingClose);
+	service.UpdateLastActivityTime ();
+	assert (service.GetIdleDemand () == Demand::Active);
+	const auto renewed = Access::IdleSnapshot (service);
+	assert (renewed && renewed != pendingClose);
+	Access::DeliverIdle (service, pendingClose, {});
+	assert (Access::IdleSnapshot (service) == renewed);
+	Access::Elapse (service, 59999);
+	assert (service.GetIdleDemand () == Demand::Reduced);
+	Access::Elapse (service, 60000);
+	assert (service.GetIdleDemand () == Demand::Suspended && fixture.destination->IsIdling ());
+	assert (!Access::IdleSnapshot (service));
+	service.UpdateLastActivityTime ();
+	assert (service.GetIdleDemand () == Demand::Active && !fixture.destination->IsIdling ());
+	assert (fixture.destination->GetIdentHash () == identity);
+	Access::Elapse (service, 60000);
+	service.Stop ();
+	assert (service.GetIdleDemand () == Demand::Active && !fixture.destination->IsIdling ());
+	service.SetCloseIdleTime (0);
+	service.SetNewDestOnResume (true);
+	service.Start ();
+	Access::Elapse (service, 60000);
+	assert (service.GetIdleDemand () == Demand::Reduced && !Access::IdleSnapshot (service));
+	service.UpdateLastActivityTime ();
+	assert (service.GetIdleDemand () == Demand::Active && Access::IdleSnapshot (service));
+	assert (fixture.destination->GetIdentHash () == identity);
+}
+
+void TestSharedDestinationRestoresDemand ()
+{
+	using Demand = i2p::tunnel::PoolDemand;
+	Fixture fixture;
+	auto & service = *fixture.owner;
+	service.SetReduceIdleTime (30000);
+	service.SetCloseIdleTime (45000);
+	service.Start ();
+	Access::Elapse (service, 30000);
+	assert (service.GetIdleDemand () == Demand::Reduced);
+	{
+		auto second = std::make_shared<i2p::client::I2PService> (fixture.destination);
+		second->SetReduceIdleTime (30000);
+		second->Start ();
+		assert (!Access::IdleSnapshot (*second));
+		assert (service.GetIdleDemand () == Demand::Active);
+		Access::Elapse (service, 45000);
+		assert (!fixture.destination->IsIdling () && service.GetIdleDemand () == Demand::Active);
+		second->Stop ();
+	}
+	service.UpdateLastActivityTime ();
+	Access::Elapse (service, 45000);
+	assert (fixture.destination->IsIdling ());
+	auto late = std::make_shared<i2p::client::I2PService> (fixture.destination);
+	assert (!fixture.destination->IsIdling () && service.GetIdleDemand () == Demand::Active);
+	late.reset ();
+	service.Stop ();
+	service.SetReduceIdleTime (45000);
+	service.Start ();
+	Access::Elapse (service, 45000);
+	assert (service.GetIdleDemand () == Demand::Suspended);
+}
+
 void TestDestinationIdleStateAcrossThreads ()
 {
 	Fixture fixture;
@@ -583,6 +665,8 @@ int main ()
 	TestIdleTimerDoesNotRetainOwnerOrDestination ();
 	TestIdleDeadlineSaturation ();
 	TestFreshActivityRearmsIdleAuthority ();
+	TestExclusiveIdlePhases ();
+	TestSharedDestinationRestoresDemand ();
 	TestDestinationIdleStateAcrossThreads ();
 	return 0;
 }
