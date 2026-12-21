@@ -43,6 +43,8 @@ foreach(required IN ITEMS
     "I2P_CONTROL_MAX_CONNECTIONS"
     "I2P_CONTROL_MAX_TOKENS"
     "WritePEMAtomically"
+    "if (i2p::data::RequiresArtifactStorage ())"
+    "Delegated storage requires provisioned I2PControl credentials"
     "AtomicWritePrivate"
     "m_Connections"
     "refuses a non-loopback listener with the default password")

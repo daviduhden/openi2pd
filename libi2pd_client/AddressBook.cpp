@@ -86,7 +86,7 @@ namespace client
 
 		bool DelegatedStorage ()
 		{
-			return i2p::data::AreArtifactWritesDelegated () || i2p::data::IsArtifactStorageInstalled ();
+			return i2p::data::RequiresArtifactStorage ();
 		}
 
 		bool WriteBook (StorageArtifact kind, std::string_view name, std::string_view bytes)

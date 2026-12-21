@@ -232,6 +232,11 @@ void InstallRouterPersistenceWriter (RouterPersistenceWriter writer)
 	std::lock_guard lock (writerMutex);
 	installedWriter = std::move (writer);
 }
+bool HasRouterPersistenceWriter ()
+{
+	std::lock_guard lock (writerMutex);
+	return static_cast<bool> (installedWriter);
+}
 bool WriteRouterPersistentFile (RouterPersistentFile file, std::span<const uint8_t> bytes)
 {
 	const auto name = RouterPersistentFileName (file);
@@ -240,8 +245,12 @@ bool WriteRouterPersistentFile (RouterPersistentFile file, std::span<const uint8
 	{
 		std::lock_guard lock (writerMutex);
 		writer = installedWriter;
+		if (!writer && installedReader) return false;
 	}
 	if (writer) return writer (file, bytes);
+	bool required = false;
+	i2p::config::GetOption ("privsep.routerstorage", required);
+	if (required) return false;
 	return i2p::fs::AtomicWritePrivate (
 		i2p::fs::DataDirPath (name), std::string_view (reinterpret_cast<const char *> (bytes.data ()), bytes.size ()));
 }

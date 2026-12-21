@@ -36,6 +36,8 @@ using RouterPersistenceReader = std::function<std::optional<size_t> (RouterPersi
 void InstallRouterPersistenceReader (RouterPersistenceReader reader);
 /// Snapshot under the dispatch lock. Invoke outside the lock.
 RouterPersistenceReader GetRouterPersistenceReader ();
+/// Snapshot of the installed callback, independent of worker health.
+bool HasRouterPersistenceWriter ();
 bool WriteRouterPersistentFile (RouterPersistentFile file, std::span<const uint8_t> bytes);
 const char * RouterPersistentFileName (RouterPersistentFile file);
 

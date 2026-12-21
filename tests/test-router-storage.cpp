@@ -286,6 +286,10 @@ int main (int argc, char ** argv)
 	// a symlink leaf must not write through to its target.
 	i2p::fs::DetectDataDir (root.string (), false);
 	const auto directPath = root / "router.keys";
+	i2p::data::InstallRouterPersistenceReader ([] (File, std::span<uint8_t>) -> std::optional<size_t>
+		{ return std::nullopt; });
+	assert (!i2p::data::WriteRouterPersistentFile (File::RouterKeys, bytes));
+	i2p::data::InstallRouterPersistenceReader ({});
 	const auto outsidePath = root / "outside-keys";
 	{
 		std::ofstream outside (outsidePath);

@@ -43,6 +43,7 @@
 #include <boost/algorithm/string.hpp>
 
 #include "FS.h"
+#include "PersistentStorage.h"
 #include "Base.h"
 #include "Crypto.h"
 #include "Log.h"
@@ -216,12 +217,11 @@ namespace client
 		if (!i2pcp_key.empty () && i2pcp_key[0] != '/') i2pcp_key = i2p::fs::DataDirPath (i2pcp_key);
 		if (!i2p::fs::Exists (i2pcp_crt) || !i2p::fs::Exists (i2pcp_key))
 		{
-			LogPrint (eLogInfo, "I2PControl: Creating new certificate for control connection ", i2pcp_crt, " key ",
-				i2pcp_key);
+			LogPrint (eLogInfo, "I2PControl: Creating TLS credentials");
 			CreateCertificate (i2pcp_crt.c_str (), i2pcp_key.c_str ());
 		}
 		else
-			LogPrint (eLogDebug, "I2PControl: Using cert from ", i2pcp_crt, " key ", i2pcp_key);
+			LogPrint (eLogDebug, "I2PControl: Using provisioned TLS credentials");
 		m_SSLContext.set_options (boost::asio::ssl::context::default_workarounds | boost::asio::ssl::context::no_sslv2
 			| boost::asio::ssl::context::no_sslv3 | boost::asio::ssl::context::no_tlsv1
 			| boost::asio::ssl::context::no_tlsv1_1 | boost::asio::ssl::context::single_dh_use);
@@ -1058,6 +1058,10 @@ namespace client
 	// certificate
 	void I2PControlService::CreateCertificate (const char * crt_path, const char * key_path)
 	{
+		// Neither configured path grants storage-worker authority.
+		// This also covers recovery from a mismatched existing pair.
+		if (i2p::data::RequiresArtifactStorage ())
+			throw std::runtime_error ("Delegated storage requires provisioned I2PControl credentials");
 		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey (nullptr, EVP_PKEY_free);
 #ifndef LIBRESSL_VERSION_NUMBER // OpenSSL 3.0.2 is the minimum
 		pkey.reset (EVP_RSA_gen (4096)); // e = 65537

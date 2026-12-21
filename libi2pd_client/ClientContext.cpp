@@ -168,7 +168,7 @@ namespace client
 			// Legacy paths outside the fixed private root remain
 			// startup-only. Never borrow another artifact selector.
 			const auto spec = i2p::data::ClassifyPrivateInput (leaf);
-			const bool delegated = i2p::data::AreArtifactWritesDelegated () || i2p::data::IsArtifactStorageInstalled ();
+			const bool delegated = i2p::data::RequiresArtifactStorage ();
 			if ((i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelIdentity, leaf)
 				|| (!spec.kind && !delegated)) && !leaf.empty () && leaf.size () <= 255 && leaf != "." && leaf != ".."
 				&& leaf.find_first_not_of ("abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789._-") == leaf.npos)
@@ -1437,7 +1437,7 @@ namespace client
 		{
 			// A user-selected path grants no artifact authority.
 			// Existing private keys can still be loaded above.
-			if (i2p::data::AreArtifactWritesDelegated () || i2p::data::IsArtifactStorageInstalled ())
+			if (i2p::data::RequiresArtifactStorage ())
 			{
 				LogPrint (eLogCritical, "Clients: Delegated storage requires provisioned tunnel keys");
 				return false;
