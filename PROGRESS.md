@@ -9976,3 +9976,37 @@ through normal fast-forward post-tag commits.
   Java interoperability are not certified; optional process separation is
   narrow; Android Developer Console registration is still pending; and
   reproducible native binaries across all toolchains are not claimed.
+
+## 2026-12-22 — Post-publication Windows ZIP regeneration and release notes
+
+- Validated by CI — Windows workflow run
+  [50918152805](https://github.com/daviduhden/openi2pd/actions/runs/50918152805)
+  on workflow commit `92cd75e73591bc26a60104cafb947dc316d3e5eb` was
+  dispatched with `source_ref=993377e84384c33cde1e343edfdc34dce2fcc51b`
+  and `warnings_as_errors=true`. All three jobs succeeded: compiled CHM
+  manual, MSYS2/Clang64 full build/tests and MSVC 36/36 selected tests.
+  The staging action verified checked-out HEAD against `source_ref`,
+  emitted a ZIP archive and recorded tagged commit `993377e84` in
+  BUILDINFO/artifact name despite the post-tag workflow commit.
+- Validated by CI / published asset — artifact
+  `openi2pd-4.0.0-windows-x86-64-clang-install-993377e84384c33cde1e343edfdc34dce2fcc51b`
+  (ID `17489602653`) passed its internal `SHA256SUMS`, ZIP CRC check and
+  entry-set comparison against the previous verified tag build (417
+  entries; no test/debug binaries). Release asset
+  `openi2pd-4.0.0-windows-x86_64.zip` (SHA-256
+  `8ac33c36f0956792866e3ffb022079da3d7112517443be7707117727928be4de`)
+  replaced the tar.gz asset; BUILDINFO SHA-256
+  `2b3df8ebc2d440d46728669a9e058fed156bee261184a1aaf67c524d0db7c2be`,
+  aggregate `SHA256SUMS` SHA-256
+  `16e83741dadf96d77ba26c4f5eb98628f8a80eb95b4a705ea4c4a2c4f72da72b`.
+  All 23 remote asset digests matched local verification and the old
+  tar.gz URL returned 404.
+- Validated by CI / release text — GitHub Release body was regenerated
+  from the unwrapped `RELEASE.md`, removing unnecessary soft line breaks
+  and documenting the Windows `.zip` asset; no semantic release claim
+  changed. Release preparation remains bound to tag `v4.0.0` on
+  `993377e84384c33cde1e343edfdc34dce2fcc51b`; no branch was created.
+- Implemented / static; Pending CI documentation checks — this
+  post-publication tracking update. Compile-free workflow, docs-link/nav
+  and agent-knowledge checks passed locally; no full non-Windows matrix
+  was re-dispatched for the workflow/documentation commit.

@@ -149,6 +149,11 @@ test, dispatch workflows, or modify tracked files.
   `actions/download-artifact`; without it the action ignores `run-id`
   and searches only the current run. Never create a branch or move the
   published tag.
+- When replacing a published asset format, rebuild from the immutable tag
+  with the pinned `source_ref` path (Windows) or exact verified artifact,
+  compare archive entries and BUILDINFO commit/run, replace only the
+  affected asset(s), regenerate aggregate `SHA256SUMS`, and re-verify
+  every remote digest. Record the replacement without moving the tag.
 - Some platform combinations have no maintained release build (for example
   Linux arm64 or OpenBSD arm64); document that limitation rather than
   inventing artifacts. A platform is claimed only after its artifact was

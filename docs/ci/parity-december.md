@@ -280,3 +280,39 @@ assets; the tag remains `v4.0.0` (tag object
 post-tag workflow-only commits and this tracking documentation were
 checked with compile-free workflow/knowledge checks; no full platform
 matrix is claimed for them.
+
+### Windows ZIP regeneration after publication
+
+Commit `92cd75e73591bc26a60104cafb947dc316d3e5eb` changed Windows
+candidate staging to `.zip`, added a pinned `source_ref` rebuild path
+and unwrapped `RELEASE.md`. Windows run
+[50918152805](https://github.com/daviduhden/openi2pd/actions/runs/50918152805)
+was dispatched on that commit with
+`source_ref=993377e84384c33cde1e343edfdc34dce2fcc51b` and
+`warnings_as_errors=true`. All three jobs succeeded:
+
+| Job | Result |
+|---|---|
+| Windows compiled manual | success; verified manual and CHM |
+| Windows MSYS2 Clang64 build and tests | success; full graph/tests passed, POSIX control socket skipped |
+| Windows MSVC build and tests | success; 36/36 selected tests passed |
+
+The MSYS2 job verified checked-out `HEAD` against `source_ref` before
+building, overlaid the current staging action and produced
+`openi2pd-4.0.0-windows-x86-64-clang-install-993377e84384c33cde1e343edfdc34dce2fcc51b.zip`
+(artifact ID `17489602653`, BUILDINFO run `50918152805`, commit
+`993377e84`). Its 417 entries match the previous verified tag archive
+except the non-ZIP tar root entry, and no test or debug executable is
+present. The release replaced
+`openi2pd-4.0.0-windows-x86_64.tar.gz` with
+`openi2pd-4.0.0-windows-x86_64.zip` (SHA-256
+`8ac33c36f0956792866e3ffb022079da3d7112517443be7707117727928be4de`),
+updated its BUILDINFO (SHA-256
+`2b3df8ebc2d440d46728669a9e058fed156bee261184a1aaf67c524d0db7c2be`)
+and aggregate `SHA256SUMS` (SHA-256
+`16e83741dadf96d77ba26c4f5eb98628f8a80eb95b4a705ea4c4a2c4f72da72b`).
+All 23 remote digests matched local verification and the old tar.gz
+download returned 404. The release body now matches the unwrapped
+`RELEASE.md` text with no unintended intra-paragraph line breaks. The
+tag remains `v4.0.0` on `993377e84384c33cde1e343edfdc34dce2fcc51b`; no
+branch was created.
