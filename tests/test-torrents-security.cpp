@@ -1362,11 +1362,13 @@ void TestMagnetDiscoveryWaitsForDurability ()
 	{
 		TempDir dir { MakeTempDir () };
 		auto root = dir.path / "root";
-		if (writable)
-			std::filesystem::create_directory (root);
-		else
+		std::filesystem::create_directory (root);
+		if (!writable)
 		{
-			std::ofstream blocked (root);
+			// Admission requires a valid directory reservation root, but a
+			// regular file at the state directory makes the later durability
+			// write fail.
+			std::ofstream blocked (root / ".openi2pd-state");
 			blocked << "not a directory";
 		}
 		boost::asio::io_context service;

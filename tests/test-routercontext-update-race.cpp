@@ -210,7 +210,7 @@ struct RouterPersistenceTestAccess
 			info.AddSSU2Address (
 				staticKey, introKey, boost::asio::ip::make_address ("8.8.4.4"), 12345);
 			info.AddSSU2Address (
-				staticKey, introKey, boost::asio::ip::make_address ("2001:db8::1"), 12345);
+				staticKey, introKey, boost::asio::ip::make_address ("2606:4700:4700::1111"), 12345);
 			info.UpdateSupportedTransports ();
 			std::lock_guard lock (router.m_RouterInfoMutex);
 			assert (router.UpdateRouterInfoLocked ());

@@ -2875,8 +2875,9 @@ namespace torrents
 		int version = 0; // unknown
 		std::string_view piecesValue;
 		bool hasPieces = false, hasFiles = false, hasLength = false;
+		bool sawPrivateMarker = false, privateMarker = false;
 		size_t len = ParseDictionary (buf,
-			[this, &version, &piecesValue, &hasPieces, &hasFiles, &hasLength] (
+			[this, &version, &piecesValue, &hasPieces, &hasFiles, &hasLength, &sawPrivateMarker, &privateMarker] (
 				std::string_view key, std::string_view buf) -> size_t
 			{
 				if (key == "length")
@@ -2946,7 +2947,8 @@ namespace torrents
 						else
 							isPrivate = value == "1";
 					}
-					m_IsPrivate = isPrivate;
+					sawPrivateMarker = true;
+					privateMarker = isPrivate;
 					return l;
 				}
 				else if (key == "piece length")
@@ -3054,6 +3056,10 @@ namespace torrents
 			m_IsStopped = true;
 			return 0;
 		}
+		// Commit the private marker only after the complete info dictionary
+		// validated; a truncated value such as "i1" can consume the enclosing
+		// dictionary terminator and fail otherwise.
+		if (!m_Error && sawPrivateMarker) m_IsPrivate = privateMarker;
 		// Metadata arriving after the fact (magnet/BEP9) can turn the torrent
 		// into a private swarm. Candidates learned from public gossip before
 		// that point must not survive the transition.

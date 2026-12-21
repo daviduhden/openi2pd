@@ -487,11 +487,13 @@ int main ()
 		book.Start ();
 		assert (book.AddAddressChecked ("Stats.I2P", subscriptionDest, false)
 			== i2p::client::AddressAddResult::Ok);
+		const auto initialSubscriptions = book.GetSubscriptions (4);
 		std::string error;
 		assert (book.AddSubscription (mixedSubscription, error));
 		assert (error.empty ());
 		const auto subscriptions = book.GetSubscriptions (4);
-		assert (subscriptions.size () == 1 && subscriptions[0] == mixedSubscription);
+		assert (subscriptions.size () == initialSubscriptions.size () + 1
+			&& subscriptions.back () == mixedSubscription);
 		i2p::http::URL parsed (mixedSubscription);
 		assert (parsed.host == "STATS.I2P");
 		const auto resolved = book.GetAddress (parsed.host);

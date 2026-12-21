@@ -2490,3 +2490,34 @@ thread and detaches through `ScopeExit`; no destructor may attach.
 The contract now requires exactly two paired attach/detach calls at the
 two approved sites and records the rule in `openi2pd-android`. Fresh
 CI is pending.
+
+### TF-34FA-01 — Four release-candidate test failures
+
+Revision `34fa93e8a14f8976f6f777309358eb013018d80f` reached CTest in
+Linux 50848348472, Linux OpenSSL 3.x 50848355015 and Linux OpenSSL 4.x
+50848360760. Each lane reported the same four aborted fixtures (the
+full suite showed 99%, four failures of 286):
+
+- `test-routercontext-update-race`: `CheckForcedFirewalled` used the
+  reserved documentation IPv6 `2001:db8::1`; the RouterInfo parser
+  deliberately drops reserved addresses, so the re-parsed snapshot had
+  no published v6 transport. Use a public IPv6 address; keep the
+  forced-publish assertions.
+- `test-addressbook-persistence`: the fixture assumed a fresh book had
+  no configured subscriptions, but the default config supplies one, so
+  adding the mixed-case URL produced two entries. Compare against the
+  initial count and check the newly appended URL directly.
+- `test-torrents-security`: `TestMagnetDiscoveryWaitsForDurability`
+  used a regular file as the storage root to force a write failure, but
+  the new exclusive reservation root refuses a non-directory root
+  before admission. Keep a valid root directory and block the
+  `.openi2pd-state` child instead; discovery must still wait for the
+  failed state write.
+- `test-torrent-bencode`: malformed `private` value `i1` borrowed the
+  enclosing dictionary terminator and parsed as a valid integer before
+  the enclosing dictionary failed validation. Stage the marker in
+  `ParseInfo` and commit `m_IsPrivate` only after the complete document
+  validates. This is a parser-state fix, not a marker relaxation.
+
+The Linux floor jobs also failed the same four; all other tests passed.
+Fresh CI is required for the corrected candidate.
