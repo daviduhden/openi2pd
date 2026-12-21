@@ -42,7 +42,6 @@
 #include "Streaming.h"
 #include "Destination.h" // PROTOCOL_TYPE_* for the SAM 3.3 style listen protocol
 #include "Datagram.h"
-#include "Destination.h"
 #include "Expected.h"
 #include "LocalClientAuth.h"
 #include "LocalClientTLS.h"
@@ -65,6 +64,11 @@ namespace client
 	// control connection per session, accept and forward socket; the cap
 	// is admission-only and further connections are closed immediately.
 	const size_t SAM_MAX_CONTROL_CONNECTIONS = 64;
+	// Each queued receive owns at most MAX_DATAGRAM_SIZE bytes.
+	// UDP forwarding also needs room for the SAM sender header.
+	inline constexpr size_t SAM_MAX_DATAGRAM_POSTS = 64;
+	inline constexpr size_t SAM_MAX_UDP_SENDS = 128;
+	inline constexpr size_t SAM_MAX_UDP_BYTES = 1024 * 1024;
 	// Control-connection deadlines. SAMHandlerFactory closes a connection
 	// that stays silent before HELLO (HELLO_TIMEOUT 60 s) and then
 	// disables the socket timeout, so an idle *session* control connection
@@ -743,6 +747,7 @@ namespace client
 		static i2p::util::Mapping ExtractParams (std::string_view buf);
 
 	private:
+		friend struct SAMDatagramTestAccess;
 		void SetID (std::string_view id);
 
 	private:
@@ -800,6 +805,9 @@ namespace client
 			uint16_t toPort, const uint8_t * buf, size_t len, const i2p::util::Mapping * options);
 		void HandleI2PRawDatagramReceive (std::string sessionID, uint8_t protocol, uint16_t fromPort, uint16_t toPort,
 			const uint8_t * buf, size_t len);
+		template <typename Origin, typename Handler>
+		void PostDatagram (std::string sessionID, const Origin & origin, uint16_t fromPort, uint16_t toPort,
+			const uint8_t * buf, size_t len, Handler handler);
 
 		// SAM-service-only implementations.
 		void HandleI2PReceiveOnService (const boost::system::error_code & ecode, std::size_t bytes_transferred);
@@ -1222,11 +1230,10 @@ namespace client
 		std::list<std::shared_ptr<SAMSocket>> ListSockets (
 			std::string_view id, LocalClientAuth::Principal principal = 0) const;
 
-		/* Send raw data to a remote endpoint from UDP. Buffers are
-		 * copied, so callers may release them. Sends are queued on
-		 * the SAM service; only one asynchronous send is in flight.
-		 */
-		void SendTo (const std::vector<boost::asio::const_buffer> & bufs, const boost::asio::ip::udp::endpoint & ep);
+		/// Copy one UDP record for serialized delivery by the service.
+		/// Callers must keep the bridge and buffers alive for this
+		/// call. False means refusal. Admission is not delivery.
+		bool SendTo (const std::vector<boost::asio::const_buffer> & bufs, const boost::asio::ip::udp::endpoint & ep);
 
 		void AddSocket (std::shared_ptr<SAMSocket> socket);
 		void RemoveSocket (const std::shared_ptr<SAMSocket> & socket);
@@ -1245,11 +1252,6 @@ namespace client
 		void ReceiveDatagram ();
 		void HandleReceivedDatagram (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void CloseSessions ();
-
-		void QueueDatagramSend (std::shared_ptr<std::vector<uint8_t>> data,
-			const boost::asio::ip::udp::endpoint & ep); // SAM service thread only
-		void StartNextDatagramSend ();
-		void HandleDatagramSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 
 		void ScheduleSessionCleanupTimer (std::shared_ptr<SAMSession> session);
 		void HandleSessionCleanupTimer (const boost::system::error_code & ecode, std::shared_ptr<SAMSession> session,
@@ -1274,13 +1276,9 @@ namespace client
 		std::list<std::shared_ptr<SAMSocket>> m_OpenSockets;
 		uint8_t m_DatagramReceiveBuffer[i2p::datagram::MAX_DATAGRAM_SIZE + 1];
 
-		struct DatagramSendItem
-		{
-			std::shared_ptr<std::vector<uint8_t>> data;
-			boost::asio::ip::udp::endpoint endpoint;
-		};
-		std::deque<DatagramSendItem> m_DatagramSendQueue; // SAM service thread only
-		bool m_IsSendingDatagram = false; // SAM service thread only
+		struct DatagramSender;
+		std::shared_ptr<DatagramSender> m_DatagramSender;
+		const std::shared_ptr<std::atomic<size_t>> m_DatagramPosts = std::make_shared<std::atomic<size_t>> (0);
 		mutable std::mutex m_ServiceThreadMutex;
 		std::thread::id m_ServiceThreadID;
 

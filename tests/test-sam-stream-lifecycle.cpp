@@ -35,6 +35,20 @@
 #include "Crypto.h"
 #include "Modern.h"
 
+namespace i2p::client
+{
+struct SAMDatagramTestAccess
+{
+	static void Post (SAMSocket & socket)
+	{
+		const uint8_t payload = 1;
+		socket.HandleI2PRawDatagramReceive ("test", 42, 0, 0, &payload, 1);
+	}
+
+	static bool HasWrites (const SAMSocket & socket) { return !socket.m_WriteQueue.empty (); }
+};
+}
+
 namespace
 {
 using namespace i2p::client;
@@ -302,6 +316,59 @@ void TestSAMAuth ()
 	assert (!policy->Verify ("one", token));
 }
 
+// Hold the executor idle so neither admission limit depends on
+// loopback speed. Stop must revoke even the unconsumed first wake.
+void TestDatagramAdmission ()
+{
+	const boost::asio::ip::udp::endpoint peer (boost::asio::ip::address_v4::loopback (), 1);
+	const std::array<uint8_t, 1> one {};
+	const std::vector<boost::asio::const_buffer> small { boost::asio::buffer (one) };
+	{
+		// No network operation has started. Count posted callbacks
+		// directly and keep the retired session alive across reuse.
+		SAMBridge bridge ("127.0.0.1", 0, 0, false);
+		auto socket = std::make_shared<SAMSocket> (bridge);
+		auto original = std::make_shared<TestSession> (bridge);
+		assert (bridge.AddSession (original));
+		for (size_t i = 0; i <= SAM_MAX_DATAGRAM_POSTS; ++i) SAMDatagramTestAccess::Post (*socket);
+		bridge.CloseSession ("test");
+		auto replacement = std::make_shared<TestSession> (bridge);
+		assert (bridge.AddSession (replacement));
+		for (size_t i = 0; i < SAM_MAX_DATAGRAM_POSTS; ++i)
+		{
+			assert (bridge.GetService ().poll_one () == 1);
+			assert (!SAMDatagramTestAccess::HasWrites (*socket));
+		}
+		assert (bridge.GetService ().poll_one () == 0);
+		bridge.GetService ().restart ();
+		replacement->UDPEndpoint = std::make_shared<boost::asio::ip::udp::endpoint> (peer);
+		SAMDatagramTestAccess::Post (*socket);
+		assert (bridge.GetService ().poll_one () == 1);
+		// Only the new record requested a UDP wake.
+		bridge.Stop ();
+		assert (bridge.GetService ().poll_one () == 1);
+	}
+	{
+		SAMBridge bridge ("127.0.0.1", 0, 0, true);
+		assert (!bridge.SendTo ({}, peer));
+		std::vector<uint8_t> large (SAM_SOCKET_BUFFER_SIZE);
+		assert (!bridge.SendTo ({ boost::asio::buffer (large), small.front () }, peer));
+		for (size_t i = 0; i < SAM_MAX_UDP_SENDS; ++i) assert (bridge.SendTo (small, peer));
+		assert (!bridge.SendTo (small, peer));
+		bridge.Stop ();
+		assert (!bridge.SendTo (small, peer));
+	}
+	{
+		SAMBridge bridge ("127.0.0.1", 0, 0, true);
+		std::vector<uint8_t> block (i2p::datagram::MAX_DATAGRAM_SIZE);
+		static_assert (SAM_MAX_UDP_BYTES % i2p::datagram::MAX_DATAGRAM_SIZE == 0);
+		for (size_t i = 0; i < SAM_MAX_UDP_BYTES; i += block.size ())
+			assert (bridge.SendTo ({ boost::asio::buffer (block) }, peer));
+		assert (!bridge.SendTo (small, peer));
+		bridge.Stop ();
+	}
+}
+
 } // namespace
 
 int main ()
@@ -311,6 +378,7 @@ int main ()
 	auto cryptoCleanup = i2p::modern::ScopeExit ([] { i2p::crypto::TerminateCrypto (); });
 	TestListenerTLS ();
 	TestSAMAuth ();
+	TestDatagramAdmission ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer
 	// must hold a 32 KiB datagram plus its header.
@@ -447,7 +515,7 @@ int main ()
 			const std::vector<uint8_t> secondPart { 'D', 'A', 'T', 'A', 'G', 'R', 'A', 'M' };
 			std::vector<boost::asio::const_buffer> parts { boost::asio::buffer (firstPart),
 				boost::asio::buffer (secondPart) };
-			bridge.SendTo (parts, endpoint);
+			assert (bridge.SendTo (parts, endpoint));
 		}
 
 		assert (future.wait_for (std::chrono::seconds (2)) == std::future_status::ready);
@@ -483,7 +551,7 @@ int main ()
 		for (int i = 0; i < 8; i++)
 		{
 			std::string text = "queued-" + std::to_string (i);
-			bridge.SendTo ({ { text.data (), text.size () } }, endpoint);
+			assert (bridge.SendTo ({ { text.data (), text.size () } }, endpoint));
 		}
 		assert (secondFuture.wait_for (std::chrono::seconds (2)) == std::future_status::ready);
 	}

@@ -117,6 +117,13 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+- For SAM datagram handoffs, move the receive reservation into the
+  posted handler and compare the original session after dequeue.
+  Keep the UDP send head charged until completion. Only the transition
+  from empty to nonempty posts a wake, with rollback on posting failure.
+  Check both admission limits with the executor idle before exercising
+  the loopback send in `test-sam-stream-lifecycle`.
+
 - Progress probes own one receipt per executor generation. A late
   completion may update only that receipt. Join the observer before
   stopping any borrowed listener. Do not equate an offline network

@@ -2335,21 +2335,44 @@ namespace client
 			LogPrint (eLogWarning, "SAM: I2P forward acceptor has been reset");
 	}
 
+	// Charge the copy before crossing executors. The reservation
+	// follows the handler even if the SAM queue is never drained.
+	template <typename Origin, typename Handler>
+	void SAMSocket::PostDatagram (std::string sessionID, const Origin & origin, uint16_t fromPort,
+		uint16_t toPort, const uint8_t * buf, size_t len, Handler handler)
+	{
+		if (m_Owner.m_Stopping.load () || len > i2p::datagram::MAX_DATAGRAM_SIZE || (len && !buf)) return;
+		auto posts = m_Owner.m_DatagramPosts;
+		auto count = posts->load ();
+		do
+		{
+			if (count >= SAM_MAX_DATAGRAM_POSTS) return;
+		} while (!posts->compare_exchange_weak (count, count + 1));
+		auto reservation = i2p::modern::ScopeExit ([posts] { posts->fetch_sub (1); });
+		std::weak_ptr<SAMSession> session = m_Owner.FindSession (sessionID, m_Principal.load ());
+		if (session.expired ()) return;
+		std::vector<uint8_t> payload;
+		if (len) payload.assign (buf, buf + len);
+		boost::asio::post (m_Owner.GetService (),
+			[s = shared_from_this (), session, sessionID = std::move (sessionID), origin, fromPort, toPort,
+				handler, reservation = std::move (reservation), payload = std::move (payload)] () mutable
+			{
+				(void)reservation;
+				// Removal can free a name for another subsession
+				// on the same live control socket.
+				auto original = session.lock ();
+				if (!original || s->m_Owner.m_Stopping.load () ||
+					s->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated ||
+					s->m_Owner.FindSession (sessionID, s->m_Principal.load ()) != original) return;
+				std::invoke (handler, *s, std::move (sessionID), origin, fromPort, toPort, std::move (payload));
+			});
+	}
+
 	void SAMSocket::HandleI2PDatagramReceive (std::string sessionID, const i2p::data::IdentityEx & from,
 		uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len, const i2p::util::Mapping *)
 	{
-		// This callback may run on the destination's service. Copy the
-		// payload before it is reused by the next datagram, then handle it on
-		// SAM.
-		std::vector<uint8_t> payload;
-		if (buf && len) payload.assign (buf, buf + len);
-		auto s = shared_from_this ();
-		boost::asio::post (m_Owner.GetService (),
-			[s, sessionID = std::move (sessionID), from, fromPort, toPort, payload = std::move (payload)] () mutable
-			{
-				s->HandleI2PDatagramReceiveOnService (
-					std::move (sessionID), from, fromPort, toPort, std::move (payload));
-			});
+		PostDatagram (std::move (sessionID), from, fromPort, toPort, buf, len,
+			&SAMSocket::HandleI2PDatagramReceiveOnService);
 	}
 
 	void SAMSocket::HandleI2PDatagramReceiveOnService (std::string sessionID, const i2p::data::IdentityEx & from,
@@ -2408,15 +2431,8 @@ namespace client
 	void SAMSocket::HandleI2PDatagram3Receive (std::string sessionID, const i2p::data::IdentHash & from,
 		uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len, const i2p::util::Mapping *)
 	{
-		std::vector<uint8_t> payload;
-		if (buf && len) payload.assign (buf, buf + len);
-		auto s = shared_from_this ();
-		boost::asio::post (m_Owner.GetService (),
-			[s, sessionID = std::move (sessionID), from, fromPort, toPort, payload = std::move (payload)] () mutable
-			{
-				s->HandleI2PDatagram3ReceiveOnService (
-					std::move (sessionID), from, fromPort, toPort, std::move (payload));
-			});
+		PostDatagram (std::move (sessionID), from, fromPort, toPort, buf, len,
+			&SAMSocket::HandleI2PDatagram3ReceiveOnService);
 	}
 
 	void SAMSocket::HandleI2PDatagram3ReceiveOnService (std::string sessionID, const i2p::data::IdentHash & from,
@@ -2476,15 +2492,8 @@ namespace client
 	void SAMSocket::HandleI2PRawDatagramReceive (
 		std::string sessionID, uint8_t protocol, uint16_t fromPort, uint16_t toPort, const uint8_t * buf, size_t len)
 	{
-		std::vector<uint8_t> payload;
-		if (buf && len) payload.assign (buf, buf + len);
-		auto s = shared_from_this ();
-		boost::asio::post (m_Owner.GetService (),
-			[s, sessionID = std::move (sessionID), protocol, fromPort, toPort, payload = std::move (payload)] () mutable
-			{
-				s->HandleI2PRawDatagramReceiveOnService (
-					std::move (sessionID), protocol, fromPort, toPort, std::move (payload));
-			});
+		PostDatagram (std::move (sessionID), protocol, fromPort, toPort, buf, len,
+			&SAMSocket::HandleI2PRawDatagramReceiveOnService);
 	}
 
 	void SAMSocket::HandleI2PRawDatagramReceiveOnService (
@@ -2788,6 +2797,103 @@ namespace client
 		// before this subsession (and the callback's owner) is released.
 	}
 
+	// Producers share a bounded FIFO with one pending wake or send.
+	// Only the SAM executor initiates socket operations. Stop revokes
+	// access before socket close and the bridge outlives its executor.
+	struct SAMBridge::DatagramSender : public std::enable_shared_from_this<DatagramSender>
+	{
+		using UDP = boost::asio::ip::udp;
+		struct Item
+		{
+			std::vector<uint8_t> data;
+			UDP::endpoint endpoint;
+		};
+
+		explicit DatagramSender (UDP::socket & socket): wire (socket) {}
+
+		bool Push (boost::asio::io_context & service, const std::vector<boost::asio::const_buffer> & buffers,
+			const UDP::endpoint & endpoint)
+		{
+			size_t total = 0;
+			for (const auto & part : buffers)
+			{
+				if (part.size () > SAM_SOCKET_BUFFER_SIZE - total || (part.size () && !part.data ())) return false;
+				total += part.size ();
+			}
+			if (!total) return false;
+			std::lock_guard lock (mutex);
+			if (stopped || queue.size () >= SAM_MAX_UDP_SENDS || total > SAM_MAX_UDP_BYTES - bytes) return false;
+			auto item = std::make_shared<Item> ();
+			item->endpoint = endpoint;
+			item->data.resize (total);
+			boost::asio::buffer_copy (boost::asio::buffer (item->data), buffers);
+			queue.push_back (std::move (item));
+			bytes += total;
+			if (queue.size () == 1)
+			{
+				auto rollback = i2p::modern::ScopeExit ([&] { Pop (); });
+				boost::asio::post (service, [weak = weak_from_this ()]
+					{
+						if (auto self = weak.lock ()) self->Advance (nullptr);
+					});
+				rollback.dismiss ();
+			}
+			return true;
+		}
+
+		void Stop ()
+		{
+			std::lock_guard lock (mutex);
+			stopped = true;
+			queue.clear ();
+			bytes = 0;
+		}
+
+	private:
+		void Pop ()
+		{
+			bytes -= queue.front ()->data.size ();
+			queue.pop_front ();
+		}
+
+		void Advance (const std::shared_ptr<Item> & completed)
+		{
+			std::lock_guard lock (mutex);
+			if (stopped || queue.empty ()) return;
+			if (completed)
+			{
+				if (queue.front () != completed) return;
+				Pop ();
+			}
+			while (!queue.empty ())
+			{
+				auto item = queue.front ();
+				try
+				{
+					wire.async_send_to (boost::asio::buffer (item->data), item->endpoint,
+						[weak = weak_from_this (), item] (const boost::system::error_code & ec, size_t)
+						{
+							if (auto self = weak.lock ()) self->Advance (item);
+							if (ec && ec != boost::asio::error::operation_aborted)
+								LogPrint (eLogError, "SAM: Datagram send error: ", ec.message ());
+						});
+					return;
+				}
+				catch (const std::exception &)
+				{
+					// No completion will retire a failed initiation.
+					Pop ();
+				}
+			}
+		}
+
+		UDP::socket & wire;
+		std::mutex mutex;
+		bool stopped = false;
+		size_t bytes = 0;
+		std::deque<std::shared_ptr<Item>> queue;
+	};
+
 	static boost::asio::ip::tcp::endpoint SAMListener (const std::string & address, uint16_t port,
 		const std::shared_ptr<LocalClientAuth> & auth, const std::shared_ptr<LocalClientTLS> & tls)
 	{
@@ -2825,6 +2931,7 @@ namespace client
 		{
 			m_DatagramSocket.open (m_DatagramEndpoint.protocol ());
 			m_DatagramSocket.bind (m_DatagramEndpoint);
+			m_DatagramSender = std::make_shared<DatagramSender> (m_DatagramSocket);
 		}
 	}
 
@@ -2851,6 +2958,7 @@ namespace client
 	{
 		boost::system::error_code ec;
 		m_Acceptor.close (ec);
+		if (m_DatagramSender) m_DatagramSender->Stop ();
 		m_DatagramSocket.close (ec);
 		decltype (m_OpenSockets) sockets;
 		{
@@ -3131,60 +3239,10 @@ namespace client
 		return list;
 	}
 
-	void SAMBridge::SendTo (
+	bool SAMBridge::SendTo (
 		const std::vector<boost::asio::const_buffer> & bufs, const boost::asio::ip::udp::endpoint & ep)
 	{
-		if (m_Auth || m_TLS) return;
-		size_t total = 0;
-		for (const auto & buf : bufs) total += buf.size ();
-		if (!total) return;
-		// Copy now: the caller may reuse m_StreamBuffer or a local header as
-		// soon as this returns. The service thread owns the send queue and
-		// keeps exactly one asynchronous send in flight.
-		auto data = std::make_shared<std::vector<uint8_t>> ();
-		data->reserve (total);
-		for (const auto & buf : bufs)
-		{
-			if (!buf.size ()) continue;
-			const uint8_t * begin = static_cast<const uint8_t *> (buf.data ());
-			data->insert (data->end (), begin, begin + buf.size ());
-		}
-		boost::asio::post (
-			GetIOService (), [this, data = std::move (data), ep] () { QueueDatagramSend (std::move (data), ep); });
-	}
-
-	void SAMBridge::QueueDatagramSend (
-		std::shared_ptr<std::vector<uint8_t>> data, const boost::asio::ip::udp::endpoint & ep)
-	{
-		if (!data || data->empty ()) return;
-		m_DatagramSendQueue.push_back (DatagramSendItem { std::move (data), ep });
-		StartNextDatagramSend ();
-	}
-
-	void SAMBridge::StartNextDatagramSend ()
-	{
-		if (m_Stopping.load () || m_IsSendingDatagram || m_DatagramSendQueue.empty ()) return;
-		m_IsSendingDatagram = true;
-		auto data = m_DatagramSendQueue.front ().data;
-		auto ep = m_DatagramSendQueue.front ().endpoint;
-		m_DatagramSocket.async_send_to (boost::asio::buffer (*data), ep,
-			[this, data] (const boost::system::error_code & ecode, std::size_t bytes_transferred)
-			{
-				(void)data; // keep the bytes alive until the completion handler runs
-				HandleDatagramSent (ecode, bytes_transferred);
-			});
-	}
-
-	void SAMBridge::HandleDatagramSent (const boost::system::error_code & ecode, std::size_t)
-	{
-		if (!m_DatagramSendQueue.empty ()) m_DatagramSendQueue.pop_front ();
-		m_IsSendingDatagram = false;
-		if (ecode)
-		{
-			if (ecode != boost::asio::error::operation_aborted)
-				LogPrint (eLogError, "SAM: Datagram send error: ", ecode.message ());
-		}
-		StartNextDatagramSend ();
+		return m_DatagramSender && !m_Stopping.load () && m_DatagramSender->Push (GetIOService (), bufs, ep);
 	}
 
 	void SAMBridge::ReceiveDatagram ()
