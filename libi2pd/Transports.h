@@ -51,12 +51,13 @@ namespace i2p
 {
 namespace transport
 {
-	/// A queued TCP operation owns its ticket until admission or
+	/// A queued transport operation owns its ticket until admission or
 	/// cancellation. An expired weak ticket cannot block later work.
 	struct BandwidthRequest
 	{
 		std::chrono::steady_clock::time_point deadline;
 		uint64_t generation;
+		size_t datagramBytes = 0;
 	};
 
 	/// Thread-safe budget shared by the TCP and UDP services for one
@@ -85,6 +86,7 @@ namespace transport
 			m_Stats = { std::min (rateKiB, 1048576u), std::clamp (burstKiB, 128u, 65536u) };
 			m_Last = now;
 			m_Queue.clear ();
+			m_Datagrams.clear ();
 			++m_Generation;
 			Refill (100000000);
 		}
@@ -100,6 +102,40 @@ namespace transport
 			return false;
 		}
 
+		/// Reliable SSU2 data waits before sealing. A retry must
+		/// present the original size and ticket. Keep the UDP head
+		/// independent of TCP while honoring its reserved credit.
+		Result ReliableDatagram (size_t bytes, Ticket & ticket, Clock::time_point now = Clock::now ())
+		{
+			std::lock_guard lock (m_Mutex);
+			Trim (now);
+			while (!m_Datagrams.empty ())
+			{
+				const auto head = m_Datagrams.front ().lock ();
+				if (head && head->deadline > now) break;
+				m_Datagrams.pop_front ();
+			}
+			if (bytes < 40 || bytes > 1500 || (ticket && (ticket->datagramBytes != bytes
+				|| ticket->generation != m_Generation || ticket->deadline <= now || m_Datagrams.empty ())))
+				return Refuse (ticket);
+			const bool first = ticket && m_Datagrams.front ().lock () == ticket;
+			if ((first || m_Datagrams.empty ()) && Charge (bytes, false, false, now, m_Queue.empty ()))
+			{
+				if (first) m_Datagrams.pop_front ();
+				ticket.reset ();
+				return Result::Granted;
+			}
+			if (!ticket)
+			{
+				if (m_Datagrams.size () >= 1024) return Refuse (ticket);
+				ticket = std::make_shared<BandwidthRequest> (
+					BandwidthRequest { now + std::chrono::seconds (2), m_Generation, bytes });
+				m_Datagrams.emplace_back (ticket);
+				++m_Stats.waits;
+			}
+			return Result::Wait;
+		}
+
 		/// Retry with the same ticket and operation on Wait. A caller
 		/// may abandon a ticket at any time by releasing it.
 		Result Stream (size_t bytes, bool control, Ticket & ticket, Clock::time_point now = Clock::now ())
@@ -107,7 +143,8 @@ namespace transport
 			std::lock_guard lock (m_Mutex);
 			Trim (now);
 			const bool first = ticket && !m_Queue.empty () && m_Queue.front ().lock () == ticket;
-			if (ticket && (ticket->deadline <= now || ticket->generation != m_Generation || m_Queue.empty ()))
+			if (ticket && (ticket->datagramBytes || ticket->deadline <= now
+				|| ticket->generation != m_Generation || m_Queue.empty ()))
 				return Refuse (ticket);
 			if ((first || m_Queue.empty () || (control && !ticket))
 				&& Charge (bytes, true, control, now, first || m_Queue.empty ()))
@@ -196,6 +233,7 @@ namespace transport
 		mutable std::mutex m_Mutex;
 		Stats m_Stats;
 		std::deque<std::weak_ptr<const BandwidthRequest>> m_Queue;
+		std::deque<std::weak_ptr<const BandwidthRequest>> m_Datagrams;
 		Clock::time_point m_Last { };
 		uint64_t m_Generation = 0;
 		uint64_t m_TCP = 0, m_UDP = 0, m_Control = 0, m_Shared = 0;

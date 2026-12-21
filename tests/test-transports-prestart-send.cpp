@@ -161,6 +161,25 @@ void CheckTransportBudget ()
 	assert (!second);
 	assert (budget.Snapshot ().waits == 2 && budget.Snapshot ().refused == 2);
 
+	// Reliable UDP waits before sealing. Neither a later
+	// datagram nor a changed request may consume its grant.
+	budget.Reset (128, 128, now);
+	for (int i = 0; i < 104; ++i) assert (budget.Datagram (1024, now));
+	assert (budget.ReliableDatagram (1024, first, now) == Result::Wait);
+	assert (budget.ReliableDatagram (1024, second, now) == Result::Wait);
+	assert (budget.ReliableDatagram (1024, second, now + 1s) == Result::Wait);
+	assert (budget.ReliableDatagram (1024, first, now + 1s) == Result::Granted);
+	assert (budget.ReliableDatagram (1023, second, now + 1s) == Result::Refused);
+	assert (!first && !second);
+	budget.Reset (128, 128, now);
+	for (int i = 0; i < 104; ++i) assert (budget.Datagram (1024, now));
+	assert (budget.ReliableDatagram (1024, first, now) == Result::Wait);
+	assert (budget.ReliableDatagram (1024, second, now) == Result::Wait);
+	assert (budget.ReliableDatagram (1024, first, now + 2s) == Result::Refused);
+	budget.Reset (128, 128, now);
+	assert (budget.ReliableDatagram (1024, second, now) == Result::Refused);
+	assert (budget.ReliableDatagram (1501, first, now) == Result::Refused);
+
 	// A handshake may use control credit while a data frame waits.
 	// When that reserve runs out it must join the same FIFO.
 	budget.Reset (128, 128, now);

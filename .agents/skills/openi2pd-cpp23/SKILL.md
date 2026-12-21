@@ -520,3 +520,9 @@ For Streaming overload replies, review the listener-wide admission
 before signature verification separately from the per-identity charge
 after authentication. Preserve fixed storage and the service-thread
 ownership of both counters when changing the response template.
+
+For reliable SSU2 data, distinguish admission from UDP submission.
+Check ticket generation, size and expiry before encryption. Only a
+granted frame may bypass the immediate budget check. Trace queue
+release on session teardown and the resend tick with no packets in
+flight. Keep control and receive processing nonblocking.

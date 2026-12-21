@@ -905,6 +905,7 @@ namespace transport
 	};
 
 	class SSU2Server;
+	struct BandwidthRequest;
 	/// UDP transport session owning SSU2 handshake and data-phase state.
 	/// Packet acknowledgements, retransmissions and fragment reassembly
 	/// are session-specific; the server must outlive the session that
@@ -1116,7 +1117,16 @@ namespace transport
 		// number 0 is a valid data packet number, so it is never used as an
 		// error sentinel.
 		bool SendData (const uint8_t * buf, size_t len, uint8_t flags = 0, uint32_t * packetNum = nullptr,
-			const SSU2SentPacket * retry = nullptr);
+			const SSU2SentPacket * retry = nullptr, bool granted = false);
+		struct WaitingPacket
+		{
+			std::shared_ptr<SSU2SentPacket> packet;
+			uint8_t flags;
+			std::shared_ptr<const BandwidthRequest> ticket;
+		};
+		bool SubmitReliable (const std::shared_ptr<SSU2SentPacket> & packet, uint8_t flags);
+		bool SendGranted (const WaitingPacket & item);
+		void DrainWaiting ();
 		void SendQuickAck ();
 		void SendTermination ();
 		void SendPathResponse (const uint8_t * data, size_t len);
@@ -1201,6 +1211,7 @@ namespace transport
 			m_RelaySessions; // nonce -> pending relay introduction (role, target, timestamp)
 		std::unordered_map<uint32_t, uint32_t> m_RecentRelayRequests; // nonce->timestamp, Bob replay cache (bounded)
 		std::list<std::shared_ptr<I2NPMessage>> m_SendQueue;
+		std::list<WaitingPacket> m_Waiting;
 		i2p::I2NPMessagesHandler m_Handler;
 		std::list<std::shared_ptr<I2NPMessage>> m_IntermediateQueue; // from transports
 		mutable std::mutex m_IntermediateQueueMutex;

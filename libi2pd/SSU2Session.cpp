@@ -467,6 +467,7 @@ namespace transport
 			m_SendQueue.clear ();
 			SetSendQueueSize (0);
 			m_SentPackets.clear ();
+			m_Waiting.clear ();
 			m_OutOfSequencePackets.clear ();
 			m_SessionConfirmedFragments.clear ();
 			m_SessionConfirmedNumFragments = 0;
@@ -677,16 +678,52 @@ namespace transport
 		if (!msgs.empty ()) other->SendI2NPMessages (msgs);
 	}
 
+	bool SSU2Session::SendGranted (const WaitingPacket & item)
+	{
+		uint32_t number = 0;
+		const auto & packet = item.packet;
+		if (!SendData (packet->payload, packet->payloadSize, item.flags, &number, packet.get (), true)) return false;
+		packet->sendTime = i2p::util::GetMillisecondsSinceEpoch ();
+		m_SentPackets.emplace (number, packet);
+		return true;
+	}
+
+	bool SSU2Session::SubmitReliable (const std::shared_ptr<SSU2SentPacket> & packet, uint8_t flags)
+	{
+		// At most 64 fixed-size packet slabs per session, including
+		// fragments. Queued packets have no nonce or loss clock yet.
+		if (m_Waiting.size () >= 64) return false;
+		WaitingPacket item { packet, flags, {} };
+		const auto result = transports.Budget (false).ReliableDatagram (packet->payloadSize + 32, item.ticket);
+		if (result == TransportBudget::Result::Granted) return SendGranted (item);
+		if (result == TransportBudget::Result::Refused) return false;
+		m_Waiting.push_back (std::move (item));
+		return true;
+	}
+
+	void SSU2Session::DrainWaiting ()
+	{
+		while (!m_Waiting.empty () && IsEstablished ())
+		{
+			auto & front = m_Waiting.front ();
+			const auto result = transports.Budget (false).ReliableDatagram (front.packet->payloadSize + 32, front.ticket);
+			if (result == TransportBudget::Result::Wait) break;
+			auto item = std::move (front);
+			m_Waiting.pop_front ();
+			if (result == TransportBudget::Result::Granted) SendGranted (item);
+		}
+	}
+
 	bool SSU2Session::SendQueue ()
 	{
-		if (!m_SendQueue.empty () && m_SentPackets.size () < m_WindowSize && IsEstablished ())
+		if (!m_SendQueue.empty () && m_Waiting.empty () && m_SentPackets.size () < m_WindowSize && IsEstablished ())
 		{
 			auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 			uint64_t mts = i2p::util::GetMonotonicMicroseconds ();
 			auto packet = m_Server.GetSentPacketsPool ().AcquireShared ();
 			size_t ackBlockSize = CreateAckBlock (packet->payload, m_MaxPayloadSize);
 			bool ackBlockSent = false;
-			auto sendPacket = [this, ts, ackBlockSize, &ackBlockSent] (
+			auto sendPacket = [this, ackBlockSize, &ackBlockSent] (
 								  const std::shared_ptr<SSU2SentPacket> & p, uint8_t flags, bool containsAck) -> bool
 			{
 				if (!p || p->payloadSize < 8 || p->payloadSize > m_MaxPayloadSize)
@@ -695,19 +732,16 @@ namespace transport
 						" bytes");
 					return false;
 				}
-				uint32_t packetNum = 0;
-				if (!SendData (p->payload, p->payloadSize, flags, &packetNum))
+				if (!SubmitReliable (p, flags))
 				{
 					LogPrint (eLogWarning, "SSU2: Failed to send data packet, message is dropped");
 					return false;
 				}
-				p->sendTime = ts;
-				m_SentPackets.emplace (packetNum, p);
 				if (containsAck && ackBlockSize) ackBlockSent = true;
 				return true;
 			};
 			packet->payloadSize += ackBlockSize;
-			while (!m_SendQueue.empty () && m_SentPackets.size () < m_WindowSize)
+			while (!m_SendQueue.empty () && m_Waiting.empty () && m_SentPackets.size () < m_WindowSize)
 			{
 				auto msg = m_SendQueue.front ();
 				if (!msg || msg->IsExpired (ts)
@@ -800,15 +834,10 @@ namespace transport
 	bool SSU2Session::SendFragmentedMessage (std::shared_ptr<I2NPMessage> msg)
 	{
 		if (!msg || m_MaxPayloadSize < 16) return false;
-		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
-		auto sendPacket = [this, ts] (const std::shared_ptr<SSU2SentPacket> & packet, uint8_t flags) -> bool
+		auto sendPacket = [this] (const std::shared_ptr<SSU2SentPacket> & packet, uint8_t flags) -> bool
 		{
 			if (!packet || packet->payloadSize < 8 || packet->payloadSize > m_MaxPayloadSize) return false;
-			uint32_t packetNum = 0;
-			if (!SendData (packet->payload, packet->payloadSize, flags, &packetNum)) return false;
-			packet->sendTime = ts;
-			m_SentPackets.emplace (packetNum, packet);
-			return true;
+			return SubmitReliable (packet, flags);
 		};
 		if (msg->GetNTCP2Length () + 3 <= m_MaxPayloadSize)
 		{
@@ -884,6 +913,12 @@ namespace transport
 	{
 		if (ts < m_LastResendAttemptTime + SSU2_RESEND_ATTEMPT_MIN_INTERVAL) return 0;
 		m_LastResendAttemptTime = ts;
+		if (!m_Waiting.empty ())
+		{
+			DrainWaiting ();
+			if (m_Waiting.empty ()) SendQueue ();
+			SetSendQueueSize (m_SendQueue.size () + m_Waiting.size ());
+		}
 		// resend handshake packet. Java backs off 1.25, 2.5, 5, ... seconds
 		// (OutboundEstablishState.java:117,123) while the overall budget is
 		// MAX_OB_ESTABLISH_TIME (EstablishmentManager.java:153).
@@ -2678,7 +2713,7 @@ namespace transport
 	}
 
 	bool SSU2Session::SendData (
-		const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry)
+		const uint8_t * buf, size_t len, uint8_t flags, uint32_t * packetNum, const SSU2SentPacket * retry, bool granted)
 	{
 		// Previously assembled fragments retain their exact layout.
 		// A smaller probe budget only affects future packetization.
@@ -2718,7 +2753,9 @@ namespace transport
 		}
 		header.ll[0] ^= CreateHeaderMask (m_Address->i, payload + (len - 8));
 		header.ll[1] ^= CreateHeaderMask (m_KeyDataSend + 32, payload + (len + 4));
-		const bool sent = m_Server.Send (header.buf, 16, payload, len + 16, m_RemoteEndpoint);
+		const bool sent = granted
+			? m_Server.SendGranted (header.buf, 16, payload, len + 16, m_RemoteEndpoint)
+			: m_Server.Send (header.buf, 16, payload, len + 16, m_RemoteEndpoint);
 		if (packetNum) *packetNum = m_SendPacketNum;
 		m_SendPacketNum++;
 		// Treat local UDP loss like network loss for reliable data.

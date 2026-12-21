@@ -360,6 +360,9 @@ namespace transport
 		void ReadUDPAssociateSocket (const std::shared_ptr<ProxyAttempt> & attempt);
 		void ScheduleProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
 		void CancelProxyHandshakeDeadline (const std::shared_ptr<ProxyAttempt> & attempt);
+		friend class SSU2Session;
+		bool SendGranted (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
+			const boost::asio::ip::udp::endpoint & to);
 		friend struct SSU2ProxyTestAccess;
 		friend struct SSU2SocketTestAccess;
 		friend struct SSU2ReceiveTestAccess;

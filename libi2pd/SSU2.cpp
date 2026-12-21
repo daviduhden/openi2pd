@@ -1273,6 +1273,12 @@ namespace transport
 		const boost::asio::ip::udp::endpoint & to)
 	{
 		if (!transports.Budget (false).Datagram (headerLen + payloadLen)) return false;
+		return SendGranted (header, headerLen, payload, payloadLen, to);
+	}
+
+	bool SSU2Server::SendGranted (const uint8_t * header, size_t headerLen, const uint8_t * payload,
+		size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
+	{
 		if (m_Network) return QueueDatagram (header, headerLen, nullptr, 0, payload, payloadLen, to);
 		if (m_IsThroughProxy)
 		{
