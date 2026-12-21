@@ -56,8 +56,9 @@ profile docker-i2pd flags=(attach_disconnected,mediate_deleted) {
   # Keys, netDb, torrent state and the file written by `log = file`.
   /home/i2pd/data/** rw,
 
-  # Lock only: the router owns the pidfile through its own descriptor.
+  # The data lock precedes key loading and survives daemonization.
   /home/i2pd/data/i2pd.pid k,
+  /home/i2pd/data/i2pd.lock k,
 
   # The mounted configuration, tunnel definitions and certificates are
   # operator-owned. The data rule above grants read access; these deny rules stop

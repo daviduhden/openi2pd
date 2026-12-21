@@ -26,6 +26,9 @@
 #include <iostream>
 #include <signal.h>
 #ifndef _WIN32
+#include <fcntl.h>
+#include <sys/file.h>
+#include <sys/stat.h>
 #include <pthread.h>
 #include <unistd.h>
 #endif
@@ -43,6 +46,10 @@
 
 #include "Daemon.h"
 #include "DaemonInit.h"
+#include <filesystem>
+#ifdef _WIN32
+#include <windows.h>
+#endif
 #include "ProgressMonitor.h"
 #include "MemoryPressure.h"
 #include <boost/asio/post.hpp>
@@ -76,12 +83,10 @@
 #include "TuiServerCommon.h"
 #include "TuiProtocol.h"
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-#include <filesystem>
 #include "privsep/WindowsSupervisor.h"
 #include "privsep/LogWorker.h"
 #endif
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
-#include <filesystem>
 #include <fstream>
 #include "privsep/LogWorker.h"
 #include "privsep/Worker.h"
@@ -117,9 +122,66 @@ namespace util
 	}
 #endif
 
+	// Initialization writes router keys before the Unix PID file
+	// exists. Hold a separate lock across initialization, any daemon
+	// fork and final persistence. Never unlink the shared lock inode.
+	class DataDirectoryLock final
+	{
+	public:
+		DataDirectoryLock () = default;
+		DataDirectoryLock (const DataDirectoryLock &) = delete;
+		DataDirectoryLock & operator= (const DataDirectoryLock &) = delete;
+		~DataDirectoryLock ()
+		{
+#ifdef _WIN32
+			if (m_Handle != INVALID_HANDLE_VALUE) CloseHandle (m_Handle);
+#else
+			if (m_Fd >= 0) close (m_Fd);
+#endif
+		}
+
+		// One attempt per guard. Failed admission is terminal.
+		bool Acquire ()
+		{
+			const std::filesystem::path path (i2p::fs::DataDirPath ("i2pd.lock"));
+#ifdef _WIN32
+			m_Handle = CreateFileW (path.c_str (), GENERIC_READ | GENERIC_WRITE, 0, nullptr, OPEN_ALWAYS,
+				FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			BY_HANDLE_FILE_INFORMATION info {};
+			return m_Handle != INVALID_HANDLE_VALUE && GetFileType (m_Handle) == FILE_TYPE_DISK
+				&& GetFileInformationByHandle (m_Handle, &info) && info.nNumberOfLinks == 1
+				&& !(info.dwFileAttributes & (FILE_ATTRIBUTE_REPARSE_POINT | FILE_ATTRIBUTE_DIRECTORY))
+				&& !info.nFileSizeHigh && !info.nFileSizeLow;
+#else
+			m_Fd = open (path.c_str (), O_RDWR | O_CREAT | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC | O_NOCTTY, 0600);
+			if (m_Fd < 0) return false;
+			if (m_Fd < 6)
+			{
+				const int reserved = m_Fd;
+				m_Fd = fcntl (reserved, F_DUPFD_CLOEXEC, 6);
+				close (reserved);
+				if (m_Fd < 0) return false;
+			}
+			struct stat st {}, named {};
+			return fstat (m_Fd, &st) == 0 && S_ISREG (st.st_mode) && st.st_uid == geteuid ()
+				&& st.st_nlink == 1 && st.st_size == 0 && flock (m_Fd, LOCK_EX | LOCK_NB) == 0
+				&& lstat (path.c_str (), &named) == 0 && named.st_nlink == 1
+				&& st.st_dev == named.st_dev && st.st_ino == named.st_ino;
+#endif
+		}
+
+	private:
+#ifdef _WIN32
+		HANDLE m_Handle = INVALID_HANDLE_VALUE;
+#else
+		int m_Fd = -1;
+#endif
+	};
+
 	class Daemon_Singleton::Daemon_Singleton_Private
 	{
 	public:
+		std::unique_ptr<DataDirectoryLock> directoryLock;
 		std::jthread progress;
 		Daemon_Singleton_Private () { };
 		~Daemon_Singleton_Private ()
@@ -1197,6 +1259,9 @@ namespace util
 			case DaemonInitPhase::Crypto: i2p::crypto::TerminateCrypto (); break;
 			}
 		};
+		// Rollback must finish before releasing the directory.
+		if (d->directoryLock) return false;
+		auto directoryLock = std::make_unique<DataDirectoryLock> ();
 		DaemonInitTransaction initTransaction (rollbackPhase);
 
 		i2p::config::Init ();
@@ -1218,6 +1283,11 @@ namespace util
 #ifdef __OpenBSD__
 		i2p::fs::DetectDataDir (AbsolutePath (i2p::fs::GetDataDir ()), IsService ());
 #else
+#ifndef _WIN32
+		// Keep the lock and all later data paths anchored across chdir.
+		if (!i2p::fs::GetDataDir ().empty ())
+			i2p::fs::DetectDataDir (std::filesystem::absolute (i2p::fs::GetDataDir ()).string (), IsService ());
+#endif
 		i2p::fs::Init ();
 #endif
 
@@ -1270,6 +1340,11 @@ namespace util
 		}
 #endif
 
+		if (!directoryLock->Acquire ())
+		{
+			std::cerr << "Daemon: Data directory lock unavailable" << std::endl;
+			return false;
+		}
 		if (!NetworkPlanStore::Instance ().Load ())
 		{
 			LogPrint (eLogCritical, "Daemon: Invalid network policy");
@@ -1708,6 +1783,7 @@ namespace util
 
 		// No asynchronous writer may cross the daemon fork.
 		if (!i2p::context.DrainPersistence ()) return false;
+		d->directoryLock = std::move (directoryLock);
 		initTransaction.Commit ();
 		return true;
 	}
@@ -2093,6 +2169,7 @@ namespace util
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		d->windowsLog.reset ();
 #endif
+		d->directoryLock.reset ();
 		return persisted;
 	}
 

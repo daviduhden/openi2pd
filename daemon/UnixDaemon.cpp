@@ -20,6 +20,7 @@
 
 #ifndef _WIN32
 
+#include <atomic>
 #include <cstdio>
 #include <cstdlib>
 #include "Random.h"
@@ -140,16 +141,16 @@ static void WarnBeforeLogger (const std::string & message)
 }
 #endif
 
-// a handler may only touch volatile sig_atomic_t, everything else is
-// done by the daemon loop
-static volatile sig_atomic_t g_PendingSignals[NSIG] = { };
+// A handler may run on a different thread from the daemon loop.
+// Only lock-free atomic operations are safe inside a signal handler.
+static_assert (std::atomic<bool>::is_always_lock_free);
+static constinit std::atomic<bool> g_PendingSignals[NSIG] {};
 
 /*
  * Async-signal-safe handler shared by the daemon's installed
  * dispositions.
- * The handler only records the signal number in a `volatile
- * sig_atomic_t` table and restores errno; every effect (reload, log
- * reopen, graceful drain, exit) is executed by HandlePendingSignals()
+ * The handler records the signal and restores errno. Effects (reload, log
+ * reopen, graceful drain, exit) run in HandlePendingSignals()
  * on the daemon loop. Coalescing repeated signals into one slot is
  * intentional: a signal storm must not queue unbounded work, and the
  * loop re-checks router state before acting.
@@ -157,7 +158,7 @@ static volatile sig_atomic_t g_PendingSignals[NSIG] = { };
 void handle_signal (int sig)
 {
 	int savedErrno = errno;
-	if (sig > 0 && sig < NSIG) g_PendingSignals[sig] = 1;
+	if (sig > 0 && sig < NSIG) g_PendingSignals[sig].store (true, std::memory_order_relaxed);
 	errno = savedErrno;
 }
 
@@ -175,12 +176,36 @@ static bool RemovePidFile (int fd, const std::string & path)
 	return unlink (path.c_str ()) == 0;
 }
 
+// A configured PID path may name unrelated data. Only reuse an
+// empty file or a complete decimal record emitted by the daemon.
+static bool CanReusePidFile (int fd, const struct stat & named)
+{
+	struct stat guard {};
+	const auto path = i2p::fs::DataDirPath ("i2pd.lock");
+	if (lstat (path.c_str (), &guard) != 0
+		|| (guard.st_dev == named.st_dev && guard.st_ino == named.st_ino)) return false;
+	if (named.st_size == 0) return true;
+	char previous[16] {};
+	if (named.st_size < 2 || named.st_size > static_cast<off_t> (sizeof (previous))) return false;
+	const auto size = static_cast<size_t> (named.st_size);
+	if (pread (fd, previous, size, 0) != named.st_size || previous[size - 1] != '\n') return false;
+	for (size_t i = 0; i + 1 < size; ++i)
+		if (previous[i] < '0' || previous[i] > '9') return false;
+	return true;
+}
+
 static void HandlePendingSignals ()
 {
+	// A pending stop takes precedence over a simultaneous reload.
+	if (g_PendingSignals[SIGTERM].exchange (false, std::memory_order_relaxed))
+	{
+		i2p::util::RestartPolicy ().Stop ();
+		Daemon.running = 0;
+		return;
+	}
 	for (int sig = 1; sig < NSIG; sig++)
 	{
-		if (!g_PendingSignals[sig]) continue;
-		g_PendingSignals[sig] = 0;
+		if (!g_PendingSignals[sig].exchange (false, std::memory_order_relaxed)) continue;
 		switch (sig)
 		{
 		case SIGHUP:
@@ -470,8 +495,8 @@ namespace util
 
 		// Pidfile
 		// The descriptor must stay open for the lifetime of the daemon
-		// because lockf(3)/fcntl(2) ownership is tied to the open file
-		// description.
+		// because closing any descriptor for the same file can release
+		// this process's traditional record locks.
 
 		// Until startup succeeds the pidfile descriptor is owned by this
 		// guard; every early return closes it without duplicating close()
@@ -505,7 +530,7 @@ namespace util
 		}
 		if (pidfile != "")
 		{
-			int flags = O_RDWR | O_CREAT | O_CLOEXEC;
+			int flags = O_RDWR | O_CREAT | O_CLOEXEC | O_NONBLOCK | O_NOCTTY;
 #ifdef O_NOFOLLOW
 			// Do not follow a symlink planted in a writable directory.
 			flags |= O_NOFOLLOW;
@@ -518,28 +543,20 @@ namespace util
 				return false;
 			}
 
-			// An existing file might not have been created by us and might
-			// have wider permissions; only a regular file is acceptable.
+			// Never chmod or truncate another owner's file or an alias.
 			struct stat pidStat;
-			if (fstat (pidFile.Get (), &pidStat) != 0 || !S_ISREG (pidStat.st_mode))
+			if (fstat (pidFile.Get (), &pidStat) != 0 || !S_ISREG (pidStat.st_mode)
+				|| pidStat.st_uid != geteuid () || pidStat.st_nlink != 1)
 			{
-				LogPrint (eLogError, "Daemon: Pid file ", pidfile, " is not a regular file");
-				std::cerr << "i2pd: Pid file " << pidfile << " is not a regular file" << std::endl;
-				return false;
-			}
-			if (fchmod (pidFile.Get (), 0600) != 0)
-			{
-				LogPrint (
-					eLogError, "Daemon: Can't restrict permissions of pid file ", pidfile, ": ", strerror (errno));
-				std::cerr << "i2pd: Can't restrict permissions of pid file " << pidfile << ": " << strerror (errno)
-						  << std::endl;
+				LogPrint (eLogError, "Daemon: Unsafe pid file");
+				std::cerr << "i2pd: Unsafe pid file" << std::endl;
 				return false;
 			}
 
 #ifndef ANDROID
 			if (lockf (pidFile.Get (), F_TLOCK, 0) != 0)
 #else
-			struct flock fl;
+			struct flock fl {};
 			fl.l_len = 0;
 			fl.l_type = F_WRLCK;
 			fl.l_whence = SEEK_SET;
@@ -554,6 +571,14 @@ namespace util
 				return false;
 			}
 
+			struct stat named {};
+			if (lstat (pidfile.c_str (), &named) != 0 || !S_ISREG (named.st_mode)
+				|| named.st_nlink != 1 || named.st_dev != pidStat.st_dev || named.st_ino != pidStat.st_ino
+				|| !CanReusePidFile (pidFile.Get (), named) || fchmod (pidFile.Get (), 0600) != 0)
+			{
+				std::cerr << "i2pd: Could not secure locked pid file" << std::endl;
+				return false;
+			}
 			char pid[16];
 			int pidLen = snprintf (pid, sizeof (pid), "%d\n", getpid ());
 			if (pidLen <= 0 || pidLen >= (int)sizeof (pid) || ftruncate (pidFile.Get (), 0) != 0)
@@ -972,6 +997,7 @@ namespace util
 		// stop() uses. Before this point the local guard owns the descriptor.
 		pidFH = pidFile.Release ();
 		ready.Ready ();
+		LogPrint (eLogInfo, "Daemon: Startup complete");
 		return true;
 	}
 
@@ -1031,7 +1057,7 @@ namespace util
 						running = false;
 						break;
 					}
-					g_PendingSignals[(received > 0 && received < NSIG) ? received : sig] = 1;
+					g_PendingSignals[(received > 0 && received < NSIG) ? received : sig].store (true, std::memory_order_relaxed);
 					if (!running) break;
 				}
 			if (!running) break;

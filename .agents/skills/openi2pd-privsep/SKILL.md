@@ -110,6 +110,12 @@ pair before dropping credentials in a child. Compare its refusal with
 admission of a fresh pair after the drop. Same-UID tests alone cannot
 establish rejection of a peer with a different UID.
 
+Trace directory ownership across startup, daemon fork and shutdown.
+The lock must precede key writes, survive rollback and outlive the last
+router write. Check descriptor collisions with bootstrap slots 3..5
+and ensure workers cannot retain the lock across exec. Drain persistence
+while storage authority is still available.
+
 - Check the platform table in process-capabilities.md against the
   actual role switch and daemon startup path. Record separately who
   opens, writes and publishes each file. A Windows staging handle

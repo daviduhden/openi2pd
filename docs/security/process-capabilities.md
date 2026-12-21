@@ -10,6 +10,17 @@ Documents project documentation.
 
 # Process capabilities and OS policies
 
+## Daemon data directory ownership
+
+The 4.0.0 daemon acquires an exclusive lock on a dedicated empty file
+before initializing identities. POSIX reserves a close-on-exec descriptor
+above the worker bootstrap slots. Windows opens the file without sharing.
+The lock survives the startup transaction and protects the final write
+drain. A private, trusted directory is required. An advisory lock cannot
+constrain a process that ignores it or prevent pathname replacement by
+another writer. Embedded library callers must provide their own exclusion.
+See [upgrade precautions](../user-guide/install.md).
+
 ## Deferred child ownership continuation
 
 Implemented / static; Pending CI compilation / Pending CI tests. POSIX ChildProcess owners
