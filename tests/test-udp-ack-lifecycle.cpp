@@ -21,9 +21,50 @@
 #include <type_traits>
 #include <boost/system/system_error.hpp>
 #include "UDPTunnel.h"
+#include "ClientContext.h"
 
 namespace i2p::client
 {
+struct TunnelInventoryTestAccess
+{
+	static void Check (const std::shared_ptr<ClientDestination> & destination)
+	{
+		using boost::asio::ip::address_v4;
+		using boost::asio::ip::udp;
+		ClientContext registry;
+		const auto key = std::make_pair (destination->GetIdentHash (), 1);
+		auto install = [&] (const char * name)
+		{
+			registry.m_ServerForwards[key] = std::make_shared<I2PUDPServerTunnel> (
+				name, destination, address_v4::loopback (), udp::endpoint (address_v4::loopback (), 1), 1, false);
+		};
+		install ("server");
+		const auto first = registry.TunnelInventory ().at (0);
+		assert (first.kind == "udpserver" && first.controllable && !first.running);
+		assert (first.ticket == registry.TunnelInventory ().at (0).ticket);
+		assert (registry.SetTunnelState (first.ticket, true));
+		assert (!registry.SetTunnelState (first.ticket, false));
+		const auto active = registry.TunnelInventory ().at (0);
+		assert (active.running && registry.SetTunnelState (active.ticket, false));
+		assert (!registry.SetTunnelState (first.ticket, true));
+		const auto paused = registry.TunnelInventory ().at (0);
+		assert (!paused.running && registry.SetTunnelState (paused.ticket, true));
+		assert (registry.SetTunnelState (registry.TunnelInventory ().at (0).ticket, false));
+		const auto old = registry.TunnelInventory ().at (0);
+		install ("server");
+		assert (!registry.SetTunnelState (old.ticket, true));
+		install ("successor");
+		assert (registry.TunnelInventory ().at (0).name == "successor");
+		udp::endpoint bind (address_v4::loopback (), 0);
+		registry.m_ClientForwards[bind] = std::make_shared<I2PUDPClientTunnel> (
+			"client", "unused.i2p", bind, destination, 1, false, i2p::datagram::eDatagramV3);
+		const auto mixed = registry.TunnelInventory ();
+		assert (mixed.size () == 2 && mixed.front ().kind == "udpclient");
+		assert (!mixed.front ().controllable && !mixed.back ().controllable);
+		assert (!registry.SetTunnelState (mixed.front ().ticket, true));
+	}
+};
+
 struct UDPPeriodicTestAccess
 {
 	template <typename Owner> static void Activate (Owner & owner)
@@ -274,6 +315,7 @@ void TestFailedStartupRollback ()
 	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
 		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
 	auto destination = std::make_shared<ClientDestination> (service, keys, false);
+	TunnelInventoryTestAccess::Check (destination);
 	CheckFailedStartup (
 		std::make_shared<I2PUDPServerTunnel> ("failed-server", destination, boost::asio::ip::address_v4::loopback (),
 			boost::asio::ip::udp::endpoint (boost::asio::ip::address_v4::loopback (), 1), 1, false));

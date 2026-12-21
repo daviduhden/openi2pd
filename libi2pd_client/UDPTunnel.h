@@ -209,7 +209,8 @@ namespace client
 		std::weak_ptr<i2p::datagram::DatagramSession> m_LastDatagramSession;
 		uint64_t m_LastRepliableDatagramTime; // milliseconds
 		i2p::data::IdentHash Identity;
-		bool isIdentity = false;
+		// The resolver publishes Identity once per drained run.
+		std::atomic<bool> isIdentity { false };
 		uint32_t m_NextSendPacketNum = 1, m_LastReceivedPacketNum = 0;
 		std::list<std::pair<uint32_t, uint64_t>>
 			m_UnackedDatagrams; // list of sent but not acked repliable datagrams(seqn, timestamp) in ascending order

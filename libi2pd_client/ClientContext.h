@@ -22,6 +22,7 @@
 #include <vector>
 #include <set>
 #include <utility>
+#include <functional>
 #include <mutex>
 #include <memory>
 #include <algorithm>
@@ -141,6 +142,8 @@ namespace client
 		std::string target;
 		bool running = false;
 		size_t subscribers = 0;
+		std::string ticket;
+		bool controllable = false;
 	};
 
 	// Stable administrative service name: the configured `name=` value
@@ -320,10 +323,16 @@ namespace client
 		boost::asio::io_context * I2CPExecutor () { return m_I2CPServer ? &m_I2CPServer->GetService () : nullptr; }
 
 		// --- administrative tunnel inventory and lifecycle
-		// ------------------- Sorted, stable snapshot of every configured TCP
-		// client and server tunnel. Returns copies; callers never hold a
+		// ------------------- Legacy TCP and Streamr service inventory.
+		// UDP requires a ticket. Returns copies; callers never hold a
 		// ClientContext lock.
 		std::vector<TunnelServiceInfo> GetTunnelServices () const;
+		/// Sorted full inventory. Tickets authorize one operation on
+		/// the observed owner and state, never on a successor.
+		std::vector<TunnelServiceInfo> TunnelInventory ();
+		/// Serialize a reviewed action with reload and consume the
+		/// ticket on admission. False also covers stale tickets.
+		bool SetTunnelState (std::string_view ticket, bool start);
 		// Start or stop one configured tunnel by its unique service name.
 		// Both are idempotent (starting a running tunnel succeeds without a
 		// second bind) and never touch another tunnel that shares a
@@ -339,6 +348,22 @@ namespace client
 		void SetLanguage (const std::shared_ptr<const i2p::i18n::Locale> language) { m_Language = language; };
 
 	private:
+		friend struct TunnelInventoryTestAccess;
+		struct ServiceAdapter
+		{
+			TunnelServiceInfo info;
+			std::shared_ptr<void> owner;
+			std::function<bool (bool)> set;
+		};
+		struct ServiceTicket
+		{
+			std::weak_ptr<void> owner;
+			bool running = false;
+			std::string token;
+		};
+		std::map<std::string, ServiceTicket> m_ServiceTickets;
+		std::vector<ServiceAdapter> CollectServices (bool extended) const;
+		std::vector<ServiceAdapter> TicketedServices ();
 		boost::property_tree::ptree ManagedSections () const;
 		bool ReadTunnels (bool reload = false, bool preview = false, int32_t expected = 0);
 		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,

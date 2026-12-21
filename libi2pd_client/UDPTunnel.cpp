@@ -1236,6 +1236,19 @@ namespace client
 			if (m_ResolveThread->joinable ()) m_ResolveThread->join ();
 			m_ResolveThread.reset ();
 		}
+		// The resolver is joined and socket, ACK and receiver
+		// authority has drained. A restarted client may resolve a
+		// different destination and must not reuse its old session.
+		isIdentity.store (false);
+		m_LastDatagramSession.reset ();
+		m_UnackedDatagrams.clear ();
+		m_NextSendPacketNum = 1;
+		m_LastReceivedPacketNum = 0;
+		m_LastRepliableDatagramTime = m_LastReceivedTime = 0;
+		m_RTT = m_RTTVar = m_MinRTT = m_MinRTTCandidate = m_MinRTTUpdateTime = 0;
+		m_SendRateUpdateTime = m_SendRateMaxTime = m_LastWindowProbeTime = 0;
+		m_NumSentSinceRateUpdate = m_SendRate = m_NumAckTimeoutsInRow = 0;
+		m_IsSendingAllowed = m_IsFirstPacket = true;
 		m_StartCleanupFailed = static_cast<bool> (closeError);
 		m_IsStarted = m_StartCleanupFailed;
 	}

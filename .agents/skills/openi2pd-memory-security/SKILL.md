@@ -176,6 +176,12 @@ canonical record and reject create-only IDs at the retirement boundary.
 Retain one excess character on bounded numeric inputs so pasted values
 do not select a different local service by prefix truncation.
 
+For the service inventory, bind a generation ticket to the observed
+owner and state, invalidate on mutation and test same-label replacement.
+UDP control requires exclusive destination use. Exercise restart with
+an undrained executor. Retire the old resolver, receiver slots and
+ACK waits before clearing the outbound identity and window.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

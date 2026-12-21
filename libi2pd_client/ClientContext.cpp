@@ -13,6 +13,7 @@
  */
 
 #include <fstream>
+#include <set>
 #include <limits>
 #include <type_traits>
 #include <openssl/evp.h>
@@ -509,9 +510,24 @@ namespace client
 		return m_Names.find (std::string (name)) != m_Names.end ();
 	}
 
-	std::vector<TunnelServiceInfo> ClientContext::GetTunnelServices () const
+	std::vector<ClientContext::ServiceAdapter> ClientContext::CollectServices (bool extended) const
 	{
-		std::vector<TunnelServiceInfo> services;
+		std::vector<ServiceAdapter> services;
+		auto append = [&] <class T> (TunnelServiceInfo info, std::shared_ptr<T> service)
+		{
+			// A wildcard UDP receiver must never evict a sibling.
+			if constexpr (std::is_base_of_v<I2PService, T>)
+				info.controllable = true;
+			else
+				info.controllable = service->GetLocalDestination ()->GetRefCounter () == 1;
+			services.push_back ({ std::move (info), service, [service] (bool start)
+			{
+				if (start) service->Start ();
+				else if constexpr (std::is_same_v<T, I2PServerTunnel>) service->Stop (true);
+				else service->Stop ();
+				return service->IsRunning () == start;
+			} });
+		};
 		for (const auto & item : GetClientTunnelsSnapshot ())
 		{
 			const auto & service = item.second;
@@ -534,7 +550,7 @@ namespace client
 				info.kind = socks->FiltersIRC () ? "socksirc" : "socksproxy";
 			else
 				info.kind = "client";
-			services.push_back (std::move (info));
+			append (std::move (info), service);
 		}
 
 		for (const auto & item : GetServerTunnelsSnapshot ())
@@ -554,7 +570,7 @@ namespace client
 				info.kind = "irc";
 			else
 				info.kind = "server";
-			services.push_back (std::move (info));
+			append (std::move (info), tunnel);
 		}
 
 		decltype (m_StreamrTunnels) streams;
@@ -572,13 +588,118 @@ namespace client
 			const auto & endpoint = service->LocalEndpoint ();
 			info.localEndpoint = FormatTcpEndpoint ({ endpoint.address (), endpoint.port () });
 			info.subscribers = service->Subscribers ();
-			services.push_back (std::move (info));
+			append (std::move (info), service);
 		}
 
+		if (extended)
+		{
+			for (const auto & [endpoint, client] : GetClientForwardsSnapshot ())
+			{
+				TunnelServiceInfo info;
+				info.kind = I2P_TUNNELS_SECTION_TYPE_UDPCLIENT;
+				info.name = client->GetName ();
+				info.localEndpoint = FormatTcpEndpoint ({ endpoint.address (), endpoint.port () });
+				info.running = client->IsRunning ();
+				append (std::move (info), client);
+			}
+			for (const auto & [endpoint, server] : GetServerForwardsSnapshot ())
+			{
+				TunnelServiceInfo info;
+				info.kind = I2P_TUNNELS_SECTION_TYPE_UDPSERVER;
+				info.name = server->GetName ();
+				info.localEndpoint = "i2p:" + std::to_string (endpoint.second);
+				info.destination = endpoint.first.ToBase32 ();
+				info.running = server->IsRunning ();
+				append (std::move (info), server);
+			}
+#ifndef NO_TORRENTS
+			for (const auto & torrent : GetTorrentsTunnelsSnapshot ())
+			{
+				TunnelServiceInfo info;
+				info.kind = I2P_TUNNELS_SECTION_TYPE_TORRENTS;
+				info.name = torrent->GetName ();
+				info.running = torrent->IsRunning ();
+				services.push_back ({ std::move (info), torrent, {} });
+			}
+#endif
+		}
 		std::sort (services.begin (), services.end (),
-			[] (const TunnelServiceInfo & first, const TunnelServiceInfo & second)
-			{ return first.name < second.name; });
+			[] (const ServiceAdapter & first, const ServiceAdapter & second)
+			{ return first.info.name < second.info.name; });
 		return services;
+	}
+
+	std::vector<TunnelServiceInfo> ClientContext::GetTunnelServices () const
+	{
+		std::vector<TunnelServiceInfo> rows;
+		for (auto & adapter : CollectServices (false)) rows.push_back (std::move (adapter.info));
+		return rows;
+	}
+
+	namespace
+	{
+		std::string NewTunnelIdentifier ()
+		{
+			std::array<uint8_t, 16> random {};
+			i2p::crypto::FillRandomBytes (random);
+			constexpr std::string_view hex = "0123456789abcdef";
+			std::string value;
+			for (const auto byte : random)
+			{
+				value.push_back (hex[byte >> 4]);
+				value.push_back (hex[byte & 15]);
+			}
+			return value;
+		}
+	}
+
+	std::vector<ClientContext::ServiceAdapter> ClientContext::TicketedServices ()
+	{
+		auto services = CollectServices (true);
+		decltype (m_ServiceTickets) current;
+		std::set<std::string> tokens;
+		for (auto & service : services)
+		{
+			auto & info = service.info;
+			const auto old = m_ServiceTickets.find (info.name);
+			// A reload can reuse the label. Compare owners before
+			// reusing the opaque identifier for this generation.
+			if (old != m_ServiceTickets.end () && old->second.owner.lock () == service.owner &&
+				old->second.running == info.running)
+				info.ticket = old->second.token;
+			else info.ticket = NewTunnelIdentifier ();
+			if (!tokens.emplace (info.ticket).second ||
+				!current.emplace (info.name, ServiceTicket { service.owner, info.running, info.ticket }).second)
+				throw std::logic_error ("Ambiguous service inventory");
+		}
+		m_ServiceTickets.swap (current);
+		return services;
+	}
+
+	std::vector<TunnelServiceInfo> ClientContext::TunnelInventory ()
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		std::vector<TunnelServiceInfo> rows;
+		for (auto & adapter : TicketedServices ()) rows.push_back (std::move (adapter.info));
+		return rows;
+	}
+
+	bool ClientContext::SetTunnelState (std::string_view ticket, bool start)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (!ManagedTunnel::ValidId (ticket)) return false;
+		try
+		{
+			for (auto & service : TicketedServices ())
+			{
+				if (service.info.ticket != ticket) continue;
+				if (!service.info.controllable || !service.set || service.info.running == start) return false;
+				m_ServiceTickets.erase (service.info.name);
+				return service.set (start);
+			}
+		}
+		catch (const std::exception &) { return false; }
+		return false;
 	}
 
 	bool ClientContext::StartTunnel (std::string_view name, std::string & error)
@@ -617,6 +738,7 @@ namespace client
 		// Idempotent: a running tunnel is left alone instead of binding
 		// twice.
 		if (service->IsRunning ()) return true;
+		m_ServiceTickets.erase (std::string (name));
 		try
 		{
 			service->Start ();
@@ -668,6 +790,7 @@ namespace client
 			return false;
 		}
 		if (!service->IsRunning ()) return true; // idempotent
+		m_ServiceTickets.erase (std::string (name));
 		// An administrative stop closes the live connections it owns, but it
 		// only detaches this tunnel's acceptor (never another tunnel's).
 		try
@@ -1230,15 +1353,7 @@ namespace client
 			{
 				if (prior != m_Managed.end () || m_Managed.size () >= 128 ||
 					m_ServiceNames.Contains (profile->name) || m_ActiveSections.contains (profile->name)) return false;
-				std::array<uint8_t, 16> random {};
-				i2p::crypto::FillRandomBytes (random);
-				constexpr std::string_view hex = "0123456789abcdef";
-				profile->id.clear ();
-				for (const auto byte : random)
-				{
-					profile->id.push_back (hex[byte >> 4]);
-					profile->id.push_back (hex[byte & 15]);
-				}
+				profile->id = NewTunnelIdentifier ();
 				for (const auto & leaf : { ProfileLeaf (*profile), IdentityLeaf (*profile) })
 					if (std::filesystem::symlink_status (i2p::fs::DataDirPath (leaf)).type () !=
 						std::filesystem::file_type::not_found) return false;
@@ -1636,6 +1751,7 @@ namespace client
 				}
 				auto publish = i2p::modern::ScopeExit ([&]
 				{
+					if (outcome != TunnelChange::Keep) m_ServiceTickets.erase (name);
 					if (outcome == TunnelChange::Applied) current->second = digest;
 					else if (fresh)
 					{
