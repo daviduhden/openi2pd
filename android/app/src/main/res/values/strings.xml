@@ -450,7 +450,7 @@ Defines native Android application resources.
     <string name="torrent_check_active">Checking pieces</string>
     <string name="torrent_check_last">Last check</string>
     <string name="torrent_check_interrupted">Check interrupted</string>
-    <string name="torrent_check_summary">%1$s · %2$d/%3$d pieces · invalid %4$d · errors %5$d</string>
+    <string name="torrent_check_summary">%1$s · Pieces %2$d/%3$d · invalid %4$d · errors %5$d</string>
     <string name="torrent_verified_all">All torrent data verified</string>
     <string name="torrent_catalog">Supplemental trackers</string>
     <string name="torrent_catalog_scope">Only new public transfers without trackers use these defaults. Existing transfers keep their endpoints.</string>

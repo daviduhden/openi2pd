@@ -1434,7 +1434,7 @@ public final class TorrentsFragment extends Fragment {
         var tier = new TextInputEditText(level.getContext());
         tier.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
         tier.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(3)});
-        tier.setText(Integer.toString(0));
+        tier.setText(UiFormat.numericInput(0));
         level.addView(tier);
         form.addView(level);
         var primary = new com.google.android.material.checkbox.MaterialCheckBox(requireContext());
@@ -1449,7 +1449,7 @@ public final class TorrentsFragment extends Fragment {
         var dialog = dialogOwner.setTitle(preview)
                              .setView(scroll)
                              .setNegativeButton(R.string.action_cancel, null)
-                             .setPositiveButton(android.R.string.ok, null)
+                             .setPositiveButton(slot == 0 ? R.string.torrent_tracker_add : R.string.torrent_tracker_edit, null)
                              .create();
         dialog.setOnShowListener(ignored
                 -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)

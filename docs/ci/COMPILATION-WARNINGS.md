@@ -1641,3 +1641,12 @@ Clang reported inconsistent missing overrides in Garlic.h at 388,
 overrides in the same class. The repeated reports share that header.
 Declare the overrides explicitly and retain the virtual signatures.
 Pending CI compilation with warnings as errors.
+
+## CW-E144 - Android Lint
+
+On e144e43a2d7869eeb8be366215cd1cf5a736fef9, 50808759448 job
+156801173087 failed Lint at AddressBookFragment.java:603. The content
+capture method and its field require API 30. Keep the existing secure
+window on API 29. Also address the tracker tier default formatting,
+the unused edit label and the count-dependent English piece label
+with a dashboard heading before the fraction. No Lint baseline change.

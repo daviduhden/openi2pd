@@ -600,7 +600,9 @@ public final class AddressBookFragment extends Fragment {
             var input = new TextInputEditText(box.getContext());
             input.setSaveEnabled(false);
             input.setImportantForAutofill(View.IMPORTANT_FOR_AUTOFILL_NO_EXCLUDE_DESCENDANTS);
-            input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
+            // The dialog also sets FLAG_SECURE before show on API 29+.
+            if (android.os.Build.VERSION.SDK_INT >= 30)
+                input.setImportantForContentCapture(View.IMPORTANT_FOR_CONTENT_CAPTURE_NO_EXCLUDE_DESCENDANTS);
             input.setSingleLine(true);
             input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
             input.setImeOptions(android.view.inputmethod.EditorInfo.IME_FLAG_NO_PERSONALIZED_LEARNING);

@@ -439,7 +439,7 @@ Defines native Android application resources.
     <string name="torrent_check_active">正在校验分块</string>
     <string name="torrent_check_last">上次校验</string>
     <string name="torrent_check_interrupted">校验已中断</string>
-    <string name="torrent_check_summary">%1$s · %2$d/%3$d 个分块 · 损坏 %4$d · 错误 %5$d</string>
+    <string name="torrent_check_summary">%1$s · 分块 %2$d/%3$d · 损坏 %4$d · 错误 %5$d</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
     <string name="torrent_catalog">附加 Tracker</string>
     <string name="torrent_catalog_scope">仅无 Tracker 的新公开传输使用这些默认值。现有传输保留原地址。</string>

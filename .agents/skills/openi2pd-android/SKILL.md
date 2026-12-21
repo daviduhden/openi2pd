@@ -986,3 +986,7 @@ session snapshot. Check the persisted/error flags after queued writes.
 
 When adding a status metric, count four queue rows before metric zero.
 Keep the Binder row count, label indices and final codec fixture row aligned.
+
+Private dialogs must set FLAG_SECURE before show, including on API
+29. Gate the additional per-view content capture call and constant at
+API 30. Keep autofill and IME restrictions independent of that guard.
