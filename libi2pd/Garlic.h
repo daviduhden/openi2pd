@@ -385,9 +385,9 @@ namespace garlic
 		std::shared_ptr<I2NPMessage> WrapSingleMessage (
 			std::shared_ptr<const I2NPMessage> msg, GarlicDeliveryOptions options = {}) override;
 
-		bool MessageConfirmed (uint32_t msgID);
+		bool MessageConfirmed (uint32_t msgID) override;
 		bool CleanupExpiredTags (); // returns true if something left
-		bool CleanupUnconfirmedTags (); // returns true if something has been deleted
+		bool CleanupUnconfirmedTags () override; // true after deletion
 
 	private:
 		size_t CreateAESBlock (uint8_t * buf, size_t capacity, std::shared_ptr<const I2NPMessage> msg,
@@ -422,7 +422,7 @@ namespace garlic
 
 	public:
 		// for administrative views
-		size_t GetNumOutgoingTags () const
+		size_t GetNumOutgoingTags () const override
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 			return m_SessionTags.size ();

@@ -510,3 +510,8 @@ Use a feature only when its target is understood:
 - [Ownership and interface checklist](references/ownership-checklist.md)
 - [Repository policy](../../../AGENTS.md)
 - [C++23 migration report](../../../docs/cpp23-migration.md)
+
+When marking an override in a previously unannotated derived
+class, audit all sibling methods against the base, including
+inline accessors. Clang can start diagnosing the entire class
+after the first explicit override.

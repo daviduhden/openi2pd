@@ -1631,3 +1631,13 @@ Android 50732314092 on 10968cb9, job 156553204529, passed the locale
 regression. Both uploaded Lint reports have zero errors and only
 ChromeOsAbiSupport at build.gradle lines 89 and 109. The Gradle
 protobuf warning remains. No detector was disabled.
+
+### CW-4951-01 — ElGamal session overrides
+
+Manual crypto TSan run 50798199581, job 156765335142, commit
+49515aaa167063b25b7980e02e93ecc800e5280f passed the focused test.
+Clang reported inconsistent missing overrides in Garlic.h at 388,
+390 and 425. Marking the wrapping method exposed three implicit
+overrides in the same class. The repeated reports share that header.
+Declare the overrides explicitly and retain the virtual signatures.
+Pending CI compilation with warnings as errors.
