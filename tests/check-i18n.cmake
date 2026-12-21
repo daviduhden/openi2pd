@@ -138,6 +138,10 @@ assert_present("${tui_text}" "std::string_view (message, N - 1)"
   "SetStatus source-literal lookup")
 assert_present("${tui_text}" "std::string_view (label, N - 1)"
   "BeginPrompt source-literal lookup")
+assert_present("${tui_text}" "App::BeginPrompt (PromptKind kind, std::string_view label"
+  "translated prompt views must be accepted")
+assert_present("${tui_text}" "m_PromptLabel.assign (label)"
+  "retain an owned prompt after the translation expression")
 assert_absent("${tui_text}" "i2p::i18n::tr (std::string_view (message))"
   "Runtime status values must not become catalog keys")
 assert_absent("${tui_text}" "i2p::i18n::tr (std::string_view (label))"

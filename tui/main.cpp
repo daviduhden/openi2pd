@@ -1680,7 +1680,7 @@ private:
 	void LeaveTorrentDetails ();
 	void PageTorrentComments (int direction);
 	bool TerminalTooSmall () const;
-	void BeginPrompt (PromptKind kind, std::string label, std::string initial = { });
+	void BeginPrompt (PromptKind kind, std::string_view label, std::string initial = { });
 	template <size_t N> void BeginPrompt (PromptKind kind, const char (&label)[N], std::string initial = { })
 	{
 		BeginPrompt (kind, std::string (i2p::i18n::tr (std::string_view (label, N - 1))), std::move (initial));
@@ -3215,7 +3215,7 @@ bool App::TerminalTooSmall () const
 ///          cannot be displayed must never be committed.
 /// @post Input is bounded to 2048 bytes so a paste cannot grow state
 /// without limit; the bound is a byte budget, not a display budget.
-void App::BeginPrompt (PromptKind kind, std::string label, std::string initial)
+void App::BeginPrompt (PromptKind kind, std::string_view label, std::string initial)
 {
 	if (TerminalTooSmall ())
 	{
@@ -3224,7 +3224,7 @@ void App::BeginPrompt (PromptKind kind, std::string label, std::string initial)
 	}
 	m_Prompt = kind;
 	m_PendingTunnelName = m_TorrentTunnelName;
-	m_PromptLabel = std::move (label);
+	m_PromptLabel.assign (label);
 	m_InputBuffer = std::move (initial);
 	if (m_InputBuffer.size () > 2048) m_InputBuffer = BoundUtf8 (m_InputBuffer, 2048);
 	m_Dirty = true;

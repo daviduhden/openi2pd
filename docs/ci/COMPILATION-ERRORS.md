@@ -2667,3 +2667,13 @@ Literal keys in OperationalMetrics and indexed string keys need the same
 synchronous view sink. The failed overload is a consequence. The TUI
 already passed keys directly. Both Android builds stopped before device
 validation. Static correction includes a compile-time call contract.
+
+### CE-C716-02 — TUI translation views
+
+[50701414673](https://github.com/daviduhden/openi2pd/actions/runs/50701414673)
+on c7168832f5ea32f941e74f392b13c0a3b87372e5, Debian job 156450925713.
+Both idle and transfer policy prompts at tui/main.cpp lines 5657 and 5734
+supply translated views. The owned string parameter required explicit
+construction. Accept a borrowed view for the call and copy into the UI
+member. Keep literal translation in its own overload. The static i18n
+contract checks both boundaries. Pending manual CI.

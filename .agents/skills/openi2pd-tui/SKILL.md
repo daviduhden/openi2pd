@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+Unformatted translations return string views. Accept the view for the
+synchronous prompt call and copy it before the UI event loop resumes.
+Keep literal lookup separate to avoid translating rendered user data.
+
 Address review actions require the exact unexpired change ID. For
 selection, carry the displayed primary and alternative hashes together.
 Never authorize an action by a mutable list position.
