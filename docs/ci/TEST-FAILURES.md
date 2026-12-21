@@ -2325,3 +2325,26 @@ pipe. Require rejection of truncated DER without output and independent
 Java certificate binding and self-signature checks. Keep the pinned
 Java SU3 writer, reader and native mutation checks. Pending CI
 compilation and tests for all three curves.
+
+### TF-D5CA-01 — Windows enumerated cache shard spelling
+
+Windows MSYS2 Clang64 23.1.8 run 50718356353, job 156515754441,
+`d5ca6b2deaf6d0fc2906578ad1f6eaa15ab4f8ff`. Two assertion exits
+(`0xc0000409`) in 267 tests. At `test-router-profile-storage.cpp:232`
+the delegated remover was never observed. At
+`test-netdb-persistence.cpp:343` enumeration did not yield the expected
+single visit and fourth read. The earlier malformed profile and invalid
+RouterInfo messages belong to negative controls.
+
+Both hashes began with lowercase letters (`b`, `i`). On a case-insensitive
+volume the upper-case shard created first by `HashedStorage::Init` can
+appear as `pB` or `rI` on traversal even when the path was constructed
+with `pb` or `ri`. The two lexical path guards discarded those entries.
+The same guard protects direct profile expiry. The Windows daemon still
+rejects delegated artifact configuration. The tests inject that backend.
+
+Use one matcher for both paths. Allow a single opposite-case ASCII
+shard letter on Windows only after confirming equivalent non-reparse
+directories. Require exact root, prefix and leaf. Keep both integration
+assertions and add deterministic storage checks for shared and distinct
+shards and foreign paths. Pending CI compilation and tests.

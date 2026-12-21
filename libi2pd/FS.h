@@ -80,6 +80,14 @@ namespace fs
 		 *         input. Non-empty identities must already be validated.
 		 */
 		std::string Path (const std::string & ident) const;
+		/**
+		 * Compare a discovered path with a validated identity.
+		 * Windows may enumerate a shared shard under the opposite
+		 * ASCII letter case. Require the same directory in that case.
+		 * This checks naming only under a stable, trusted storage
+		 * root. The caller still owns leaf and content validation.
+		 */
+		bool MatchesPath (const std::filesystem::path & candidate, const std::string & ident) const;
 		/* remove file by ident */
 		void Remove (const std::string & ident);
 		/* find all files in storage and store list in provided vector */

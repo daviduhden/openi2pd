@@ -598,6 +598,41 @@ namespace fs
 		return t.str ();
 	}
 
+	bool HashedStorage::MatchesPath (const fs_lib::path & candidate, const std::string & ident) const
+	{
+		if (ident.empty ()) return false;
+		const fs_lib::path expected (Path (ident));
+		if (candidate == expected) return true;
+#ifdef _WIN32
+		// Init creates the upper-case shard first on a new store.
+		// Only the shard letter can alias. Base64 stays case-sensitive.
+		const auto shard = candidate.parent_path ();
+		const auto canonical = expected.parent_path ();
+		if (candidate.filename () != expected.filename () || shard.parent_path () != canonical.parent_path ())
+			return false;
+		auto alternate = canonical.filename ().native ();
+		if (alternate.empty ()) return false;
+		auto & letter = alternate.back ();
+		if (letter >= L'a' && letter <= L'z') letter = static_cast<wchar_t> (letter - L'a' + L'A');
+		else if (letter >= L'A' && letter <= L'Z') letter = static_cast<wchar_t> (letter - L'A' + L'a');
+		else return false;
+		if (shard.filename ().native () != alternate) return false;
+
+		// Directories can opt into case sensitivity. Reject distinct
+		// directories and junctions even if the spelling matches.
+		for (const auto * directory : { &shard, &canonical })
+		{
+			const auto attributes = GetFileAttributesW (directory->c_str ());
+			if (attributes == INVALID_FILE_ATTRIBUTES || !(attributes & FILE_ATTRIBUTE_DIRECTORY)
+				|| (attributes & FILE_ATTRIBUTE_REPARSE_POINT)) return false;
+		}
+		std::error_code ec;
+		return fs_lib::equivalent (shard, canonical, ec) && !ec;
+#else
+		return false;
+#endif
+	}
+
 	void HashedStorage::Remove (const std::string & ident)
 	{
 		std::string path = Path (ident);

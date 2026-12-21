@@ -1492,7 +1492,7 @@ namespace data
 		if (!IsValidArtifactName (StorageArtifact::RouterInfoCache, ident)) return nullptr;
 		{
 			std::lock_guard lock (m_StorageMutex);
-			if (std::filesystem::path (path) != std::filesystem::path (m_Storage.Path (ident))) return nullptr;
+			if (!m_Storage.MatchesPath (path, ident)) return nullptr;
 		}
 		return RouterInfo::ReadFromArtifact (ident);
 	}

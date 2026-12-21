@@ -152,6 +152,39 @@ std::filesystem::path MakeTempDir (const char * tag)
 	return root;
 }
 
+void TestShardIdentity ()
+{
+	const auto root = MakeTempDir ("shard");
+	i2p::fs::HashedStorage store ("netDb", "r", "routerInfo-", "dat");
+	store.SetPlace (root.string ());
+	IdentHash identity;
+	identity.Fill (0x6d);
+	const auto name = identity.ToBase64 ();
+	assert (name.front () == 'b');
+	const std::filesystem::path expected (store.Path (name));
+	const auto base = expected.parent_path ().parent_path ();
+	const auto first = base / "rB";
+	assert (std::filesystem::create_directories (first));
+	const bool distinct = std::filesystem::create_directory (base / "rb");
+	const auto alternate = first / expected.filename ();
+	assert (store.MatchesPath (expected, name));
+#ifdef _WIN32
+	// Creating a second shard succeeds on case-sensitive directories.
+	assert (store.MatchesPath (alternate, name) == !distinct);
+#else
+	(void)distinct;
+	assert (!store.MatchesPath (alternate, name));
+#endif
+	auto changed = name;
+	changed.front () = 'B';
+	assert (!store.MatchesPath (first / ("routerInfo-" + changed + ".dat"), name));
+	assert (!store.MatchesPath (base / "RB" / expected.filename (), name));
+	assert (!store.MatchesPath (root / "NetDb" / "rB" / expected.filename (), name));
+	assert (!store.MatchesPath (base / "rA" / expected.filename (), name));
+	assert (!store.MatchesPath (alternate, ""));
+	std::filesystem::remove_all (root);
+}
+
 void TestFileNameBinding ()
 {
 	std::string ident;
@@ -438,6 +471,7 @@ void TestArtifactRoutedPersistence ()
 
 int main ()
 {
+	TestShardIdentity ();
 	TestFileNameBinding ();
 	TestAtomicSaveReplacesWithoutLeftovers ();
 	TestStopFlushesUpdatedRouterInfo ();

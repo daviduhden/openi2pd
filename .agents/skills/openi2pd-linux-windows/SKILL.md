@@ -102,6 +102,13 @@ execution. Ask for:
 
 ## Known issues and decisions
 
+For hash-named cache discovery, use `HashedStorage::MatchesPath`.
+Windows may enumerate `pB` for `pb` because both names address one
+directory. Allow that single ASCII shard-letter difference only for
+equivalent non-reparse directories. Keep the root, prefix and base64
+leaf exact. Exercise this with a deterministic lowercase first letter,
+including on Windows directories where both spellings can coexist.
+
 Use `libi2pd/PrivateInput.h` for preinstalled private leaves under
 trusted data-directory ancestors. Validate the name before calling
 `i2p::fs::ReadPrivateLeaf` and consume the view synchronously. Its Windows

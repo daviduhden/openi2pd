@@ -780,7 +780,7 @@ namespace data
 			const auto encoded = std::string_view (filename).substr (prefix.size (), encodedHashLength);
 			IdentHash hash;
 			if (hash.FromBase64 (encoded) != IdentHash::len || hash.ToBase64 () != encoded
-				|| candidate != std::filesystem::path (GetProfilingRuntime ().storage.Path (std::string (encoded))))
+				|| !GetProfilingRuntime ().storage.MatchesPath (candidate, std::string (encoded)))
 				continue;
 			std::error_code error;
 			if (!std::filesystem::is_regular_file (std::filesystem::symlink_status (candidate, error)) || error)
