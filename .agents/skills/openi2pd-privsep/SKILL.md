@@ -105,6 +105,12 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Check the platform table in process-capabilities.md against the
+  actual role switch and daemon startup path. Record separately who
+  opens, writes and publishes each file. A Windows staging handle
+  delegates the write while replacement stays in the parent. Compare
+  Android process claims with all manifest components and their UID.
+
 - Trace `privsep/Network.cpp` from delegated SSU2 admission through
   the worker's post-bind filter, per-operation generation, sent mask
   and run retirement. Keep the 256-packet outbound queue separate

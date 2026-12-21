@@ -29,11 +29,11 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 |---|---|---|---|
 | Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` owns the sink, `proc` is retained for bounded supervisor reaping/signalling; `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
 | Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`; stdout `pledge("stdio unix")`. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock write restriction to the log file and no `EXECUTE`; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame; `requireLandlock=false` for pre-opened/stdout compatibility | Low-privilege AppContainer (no `internetClient`) with an append-only log handle delegated after authenticated pipe binding. Pending runtime checks |
-| Supervisor and storage broker | Separate processes; the supervisor owns one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named-pipe primitives/Job Object policy implemented; supervisor integration pending |
-| Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | `LinuxSandbox` profile builder: sockets allowed, Landlock persistent-write deny, no seccomp socket deny; backend not migrated | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
-| Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with one delegated write root granted to the container SID; protected pipe DACL; Job Object/mitigations; backend not migrated |
-| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | `LinuxSandbox` profile builder: no sockets, capability drop, Landlock write deny; backend not migrated | `WindowsWorkerPolicy` crypto profile; backend not migrated |
-| TUI | Separate client; local UNIX socket 0600 | Same | Not available |
+| Supervisor and storage broker | Separate processes; the supervisor owns one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named pipes and Job Objects for supervised log and fixed-file workers |
+| Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams with Landlock and a post-bind syscall allowlist. TCP remains in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
+| Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with one delegated write root granted to the container SID; protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent |
+| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned NTCP2-only RouterInfo signing. The core retains filesystem access | `WindowsWorkerPolicy` crypto profile; backend not migrated |
+| TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a local named pipe |
 
 The supervisor is spawned while the core is unpledged. Its active and reserve
 log workers are created and configured before it applies `pledge("stdio
@@ -54,9 +54,10 @@ UID 0; the packaged service is expected to run as `_i2pd`.
 
 `privsep/OpenBSDSandbox.{h,cpp}` contains per-role policy construction and
 runtime application. `BuildOpenBSDPolicy` is used by the log worker and
-supervisor and is prepared for storage, network, crypto and admin. The
-storage/network/crypto/admin backends are not yet wired into the core; their
-existence in the policy builder is not a capability claim.
+supervisor. Storage includes preconfigured torrent reservations. Network,
+crypto and admin profiles alone do not provide OpenBSD delegation.
+Linux and OpenBSD also support the optional `privsep.reseedverifier`
+for signed reseed extraction. See the [IPC contracts](ipc-protocol.md).
 
 `privsep/OpenBSDImsg.{h,cpp}` provides an OpenBSD `imsg` adapter that carries
 the same versioned frame and supports `imsgbuf_allow_fdpass`/one descriptor.
@@ -104,8 +105,9 @@ service TLS material, local family keys and the LeaseSet access
 import. The worker opens one file per bounded snapshot and the
 client verifies every chunk against the request and its generation.
 The core receives the bytes needed by the consumer. This does not
-isolate signing authority. Early network-plan loading, cache reads
-and other direct file users remain outside this path. A selected
+isolate signing authority. RouterInfo and peer profile reads have
+separate delegated operations. Early network-plan loading, directory
+enumeration and expiry metadata still use core access. A selected
 delegated path cannot retry through the local filesystem.
 
 `PersistentStorage` never falls back to a local write after an installed
@@ -164,8 +166,8 @@ AppContainer identity, spawns and authenticates the child, restarts it under
 the shared 250 ms→30 s / 8-in-60 s budget with a monotonic generation, and
 terminates the Job Object within a bounded stop. The service drains
 `Daemon.stop()` within a non-zero wait hint instead of reporting STOPPED while
-the router runs. The opt-in file logger uses this supervisor. Storage and
-network workers require separate integration and runtime evidence.
+the router runs. The opt-in file logger and fixed router writes use supervised workers.
+Network and general artifact delegation still require integration.
 
 ### Linux backend hardening (2026-10-26)
 
@@ -255,7 +257,7 @@ never resolved through `$PATH` or `/proc`.
   on the parent's pledge/unveil state.
 - No config/keys/netDb paths.
 
-### Storage worker (policy implemented; backend pending)
+### Storage worker (scoped operations)
 
 - `Unveil` only explicit absolute data/certificate roots and explicit absolute
   extra paths; no implicit current directory or whole-filesystem rule. A
@@ -347,7 +349,7 @@ because Landlock is required. User namespaces are not created automatically;
 `unshare(CLONE_NEWNET)` is optional and falls back to seccomp when EPERM.
 cgroup delegation is deployment-specific and no call site currently applies the
 cgroup helper. The sandbox does not protect against same-UID sibling processes
-or a compromised core, and network/storage backends are still pending. memfd
+or a compromised core. TCP and direct filesystem paths remain in scope. memfd
 sealing is not used for IPC: the versioned `SOCK_SEQPACKET` frame and one
 `SCM_RIGHTS` descriptor are already bounded, so memfd would add descriptor
 lifecycle and no isolation benefit.
@@ -386,26 +388,22 @@ AppContainer/LPAC is probed through documented `userenv.dll` exports but is not
 silently substituted; requesting it fails closed. No undocumented ALPC API is
 used. `ncalrpc` remains an evaluated alternative, not a second implementation.
 
-The Windows storage/network worker backends and typed operations remain
-pending. A restricted token and Job Object are resource/process controls, not a
-complete network/filesystem sandbox; AppContainer/LPAC or an equivalent
+On Windows the parent creates the staging file and publishes the four
+fixed router files after a successful worker reply. Network, torrent and
+artifact workers remain pending. A restricted token and Job Object alone
+do not enforce complete network and filesystem isolation. AppContainer/LPAC or an equivalent
 enforced boundary is required before claiming effective Windows separation. See
 [windows-worker-ipc.md](windows-worker-ipc.md).
 
 ## Android
 
-The app uses two same-UID processes: the default process hosts the Activity,
-ViewModel, service client and (today) the router service with JNI; the
-`:torrent_storage` process hosts the SAF payload broker. The broker has no
-network capability (seccomp `no_new_privs` plus a socket/connect deny) and owns
-all `ParcelFileDescriptor`s; no descriptor crosses Binder. This is a real
-heap/crash/network containment boundary, not a privilege boundary: both
-processes share the app UID, data directory, keystore and INTERNET permission.
-An `isolatedProcess` cannot replace the router or broker because it loses both
-INTERNET and persisted SAF grants. The dedicated `:router` process for
-router/JNI uses a closed `IRouterControl` AIDL (`ANDROID-026`). The
-presentation and router processes share the same UID and network
-permission. Process death and independent recovery need device evidence.
+The default process hosts the Activity, ViewModel and service client.
+The `:router` process owns RouterService and JNI behind `IRouterControl`.
+The `:torrent_storage` process owns SAF payload descriptors and applies
+`no_new_privs` and socket restrictions. No payload descriptor crosses
+Binder. All three processes share the UID, app storage, keystore access
+and INTERNET permission. An isolated process would lose network access
+and persisted URI grants. Process death and independent recovery need device evidence.
 The Activity is not the router owner: `RouterService` is a foreground service
 with `stopWithTask=false`, a persisted run intent (`run_phase`/graceful
 deadline/generation) and a boot/package-replace restart path. Do not claim
