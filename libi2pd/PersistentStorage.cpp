@@ -22,6 +22,7 @@ namespace
 {
 	std::mutex writerMutex;
 	RouterPersistenceWriter installedWriter;
+	RouterPersistenceReader installedReader;
 
 	// An explicitly installed (worker) backend. While it is empty the
 	// direct data-directory backend is the effective writer, but only as
@@ -215,6 +216,16 @@ const char * RouterPersistentFileName (RouterPersistentFile file)
 	case RouterPersistentFile::SSU2Keys: return "ssu2.keys";
 	}
 	return nullptr;
+}
+void InstallRouterPersistenceReader (RouterPersistenceReader reader)
+{
+	std::lock_guard lock (writerMutex);
+	installedReader = std::move (reader);
+}
+RouterPersistenceReader GetRouterPersistenceReader ()
+{
+	std::lock_guard lock (writerMutex);
+	return installedReader;
 }
 void InstallRouterPersistenceWriter (RouterPersistenceWriter writer)
 {

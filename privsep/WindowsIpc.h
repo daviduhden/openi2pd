@@ -225,6 +225,11 @@ public:
 	/// Publish the named slot atomically only on confirmed success.
 	bool Commit (uint8_t id, std::span<const uint8_t> bytes, HANDLE process, uint32_t request,
 		const std::function<bool (const Message &)> & exchange) const;
+	/// Inspect one fixed leaf. An empty span requests metadata only.
+	/// Zero means confirmed absence. An error leaves output intact
+	/// and requires terminating the worker before another request.
+	std::optional<size_t> Read (uint8_t id, std::span<uint8_t> bytes, HANDLE process, uint32_t request,
+		const std::function<bool (const Message &)> & exchange) const;
 	/// Consume a single authenticated delegation in the worker.
 	/// The caller must exit on failure. Never retry a request id.
 	static bool Serve (const Message & message, uint32_t & lastRequest);

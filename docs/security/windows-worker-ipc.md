@@ -216,10 +216,10 @@ pins an existing local data directory on a fixed drive and all ancestors.
 Use a trusted service-owned hierarchy without reparse points, aliases
 or other writers. Existing router files must have a single link, be
 owned by the service user and have a private ACL limited to the user
-and SYSTEM. A rejected setup or write has no local write fallback.
+and SYSTEM. Failed worker operations never fall back to direct I/O.
 
 The four identifiers select `router.keys`, `router.info`, `ntcp2.keys`
-and `ssu2.keys`. The process receives only a writable staging file and
+and `ssu2.keys`. For a write the process receives a writable staging file and
 a read-only view of the 1–32768 byte input via two noninheritable
 duplicates. It checks volume, file identity, empty size and link count,
 writes, flushes, then releases both before sending a correlated reply.
@@ -231,7 +231,24 @@ worker and never replays automatically. If a crash leaves
 `.openi2pd-<file>.new`, stop the service and inspect the private
 staging file before removing it. Existing slots are never truncated.
 
-This is partial isolation. Creation, publication, startup reads and
+For startup reads the daemon opens and pins the fixed leaf with no
+write or delete sharing. It checks the owner, ACL, type, link count and
+length. The LPAC worker receives a read handle and an anonymous writable
+mapping. Metadata probes delegate file attributes alone without a mapping.
+The worker checks the volume, file index and expected length before reading
+or confirming the metadata. Key bytes and RouterInfo enter their normal
+validation paths only after a correlated reply and a second file check.
+The daemon clears the mapping on all exits. Only ERROR_FILE_NOT_FOUND
+from the pinned directory permits an absence request, which still needs
+an acknowledgement. A failed probe cannot authorize a new identity.
+An empty, oversized or non-private file prevents startup in this mode.
+Check the service ACLs before enabling the option on an existing directory.
+
+Windows status reports `storage.fixed.delegated` for the four slots.
+The TUI shows the selected policy in the log group. This indicates
+the configured access path and does not attest worker health.
+
+This is partial isolation. Opening, creation, publication and
 long-term keys remain in the core. Artifact storage, torrent payloads
 and network workers are not activated by this option. Different roots
 receive distinct per-operation objects without cumulative directory
@@ -253,6 +270,10 @@ cover:
 - peer PID/SID/session inspection, wrong PID/session/nonce/role rejection,
   AppContainer SID matching and listener re-arm;
 - completed-during-cancel delivery and stale-write closure;
+- in-process file and metadata delegation, independent roots, undersized
+  buffers, duplicate denial, missing files, stale replies, link refusal
+  and lost acknowledgement with unchanged output. The symlink case
+  requires permission to create a symbolic link;
 - restricted-token, AppContainer profile/SID, capability-set and delegated-root
   grant inspection;
 - Job Object limits/mitigations, supervisor restart/backoff, worker kill and

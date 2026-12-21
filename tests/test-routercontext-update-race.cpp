@@ -15,6 +15,7 @@
 #include <chrono>
 #include <future>
 #include <mutex>
+#include <optional>
 #include <span>
 #include <stdexcept>
 #include <vector>
@@ -40,6 +41,34 @@ struct RouterPersistenceTestAccess
 		auto buffer = info.GetSharedBuffer ();
 		assert (buffer && buffer->GetBufferLen ());
 		return Bytes (buffer->data (), buffer->data () + buffer->GetBufferLen ());
+	}
+
+	static void CheckReads ()
+	{
+		using File = data::RouterPersistentFile;
+		for (unsigned failure : { 1u, 2u, 3u, 4u, 5u, 0u })
+		{
+			RouterContext router;
+			unsigned count = 0;
+			data::InstallRouterPersistenceReader ([&] (File file, std::span<uint8_t> bytes) -> std::optional<size_t>
+			{
+				assert (++count == static_cast<unsigned> (file));
+				assert (bytes.empty () == (file != File::RouterKeys));
+				if (failure == count) return std::nullopt;
+				if (failure == 5 && file == File::RouterInfo) return 32;
+				return 0;
+			});
+			bool failed = false;
+			try
+			{
+				const bool loaded = router.Load ();
+				assert (!loaded);
+			}
+			catch (const std::runtime_error &) { failed = true; }
+			data::InstallRouterPersistenceReader ({});
+			assert (failed == (failure != 0));
+			assert (count == (failure == 5 ? 2u : failure ? failure : 4u));
+		}
 	}
 
 	static void CheckDrain ()
@@ -119,6 +148,7 @@ struct RouterPersistenceTestAccess
 
 int main ()
 {
+	i2p::RouterPersistenceTestAccess::CheckReads ();
 	i2p::RouterPersistenceTestAccess::CheckDrain ();
 	i2p::RouterContext router;
 	std::atomic<bool> start (false), failed (false);

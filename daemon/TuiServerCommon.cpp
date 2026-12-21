@@ -47,6 +47,7 @@
 #include "NetDb.hpp"
 #include "LeaseAccess.h"
 #include "RouterContext.h"
+#include "PersistentStorage.h"
 #include "RouterInfo.h"
 #include "Timestamp.h"
 #include "TorrentsControl.h"
@@ -295,6 +296,7 @@ namespace tui
 				AppendField (payload, "storage.slots", slots);
 #endif
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
+			AppendField (payload, "storage.fixed.delegated", static_cast<bool> (i2p::data::GetRouterPersistenceReader ()));
 			AppendField (payload, "log.worker.dropped", i2p::log::Logger ().GetWorkerDrops ());
 #ifdef _WIN32
 			AppendField (payload, "log.worker.confirmed", i2p::log::Logger ().WorkerConfirmed ());

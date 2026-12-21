@@ -6327,6 +6327,9 @@ void App::DrawStatus (int top, int height, int width)
 		case 'L':
 			show ("Daemon log level", LogLevelText (m_DaemonLogLevel));
 			show ("Log queue drops", Field ("log.dropped") + " / " + Field ("log.file"));
+			if (!Field ("storage.fixed.delegated").empty ())
+				show ("Router files (4)", std::string (Field ("storage.fixed.delegated") == "1"
+					? i2p::i18n::tr ("Worker reads and writes") : i2p::i18n::tr ("Daemon reads and writes")));
 			if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
 			if (!Field ("log.worker.confirmed").empty ())
 				show ("Log confirmed / unknown", Field ("log.worker.confirmed") + " / " + Field ("log.worker.unknown"));

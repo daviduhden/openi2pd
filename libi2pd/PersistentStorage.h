@@ -28,6 +28,14 @@ using RouterPersistenceWriter = std::function<bool (RouterPersistentFile, std::s
 // never falls back to a filesystem write in the network process.
 // Replacement is synchronized.
 void InstallRouterPersistenceWriter (RouterPersistenceWriter writer);
+/// Empty output queries the size only. Zero denotes a missing leaf.
+/// An absent result is terminal, including on metadata probes.
+using RouterPersistenceReader = std::function<std::optional<size_t> (RouterPersistentFile, std::span<uint8_t>)>;
+/// Install before initialization. Readers snapshot their authority
+/// for the full load. An empty callback selects direct access.
+void InstallRouterPersistenceReader (RouterPersistenceReader reader);
+/// Snapshot under the dispatch lock. Invoke outside the lock.
+RouterPersistenceReader GetRouterPersistenceReader ();
 bool WriteRouterPersistentFile (RouterPersistentFile file, std::span<const uint8_t> bytes);
 const char * RouterPersistentFileName (RouterPersistentFile file);
 

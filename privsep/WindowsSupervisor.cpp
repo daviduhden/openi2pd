@@ -518,13 +518,24 @@ bool WindowsWorkerSupervisor::Stop (uint32_t budgetMs)
 
 bool WindowsWorkerSupervisor::WriteRouterFile (uint8_t id, std::span<const uint8_t> bytes) noexcept
 {
+	return TransferRouterFile (id, bytes, {}, true).has_value ();
+}
+
+std::optional<size_t> WindowsWorkerSupervisor::ReadRouterFile (uint8_t id, std::span<uint8_t> output) noexcept
+{
+	return TransferRouterFile (id, {}, output, false);
+}
+
+std::optional<size_t> WindowsWorkerSupervisor::TransferRouterFile (uint8_t id, std::span<const uint8_t> input,
+	std::span<uint8_t> output, bool write) noexcept
+{
 	try
 	{
-		if (m_Config.role != WindowsWorkerRole::Storage || !PumpOnce (0)) return false;
+		if (m_Config.role != WindowsWorkerRole::Storage || !PumpOnce (0)) return std::nullopt;
 		std::lock_guard lock (m_LifecycleMutex);
 		if (StopRequested () || !IsRunning () || !m_RouterFiles || !m_Worker || !m_Channel
 			|| !m_Channel->IsOpen () || m_NextRouterRequest == UINT32_MAX)
-			return false;
+			return std::nullopt;
 		// On unwind, close admission before unlocking. A duplicated
 		// child handle might already exist when allocation fails.
 		auto revoke = i2p::modern::ScopeExit (
@@ -538,19 +549,24 @@ bool WindowsWorkerSupervisor::WriteRouterFile (uint8_t id, std::span<const uint8
 				&& (**reply).requestId == request.requestId && (**reply).payload.size () == 1
 				&& (**reply).payload[0] == '\0' && Clock::now () < deadline && !StopRequested ();
 		};
-		if (m_RouterFiles->Commit (id, bytes, m_Worker->process.Native (), ++m_NextRouterRequest, exchange))
+		const auto process = m_Worker->process.Native ();
+		const auto next = ++m_NextRouterRequest;
+		std::optional<size_t> result;
+		if (!write) result = m_RouterFiles->Read (id, output, process, next, exchange);
+		else if (m_RouterFiles->Commit (id, input, process, next, exchange)) result = input.size ();
+		if (result)
 		{
 			revoke.dismiss ();
-			return true;
+			return result;
 		}
 		// Kill any unconsumed duplicates before releasing admission.
-		(void)FailTerminal (WindowsWorkerFailureKind::Storage, m_Policy.Generation (), "router storage write failed");
+		(void)FailTerminal (WindowsWorkerFailureKind::Storage, m_Policy.Generation (), "router storage failed");
 	}
 	catch (...)
 	{
 		try { (void)Stop (); } catch (...) { }
 	}
-	return false;
+	return std::nullopt;
 }
 
 WindowsWorkerSupervisor::Delivery WindowsWorkerSupervisor::WriteLog (uint8_t level, int64_t timestamp, std::string_view text) noexcept

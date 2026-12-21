@@ -158,10 +158,11 @@ enum class MessageType : uint16_t
 	ReseedNext = 33,
 	ReseedReply = 34,
 	ReadPrivateInput = 35,
-	PrivateInputReply = 36
+	PrivateInputReply = 36,
+	WindowsRouterRead = 37
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::PrivateInputReply);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::WindowsRouterRead);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -390,6 +391,8 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	{ MessageType::ReadPrivateInput, 6, MessageDirection::Request, RoleBit (EndpointRole::DataStorage), 62,
 		DescriptorPolicy::None },
 	{ MessageType::PrivateInputReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 8258,
+		DescriptorPolicy::None },
+	{ MessageType::WindowsRouterRead, 6, MessageDirection::Request, RoleBit (EndpointRole::RouterStorage), 31,
 		DescriptorPolicy::None },
 };
 

@@ -141,7 +141,7 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 36);
+	assert (MAX_MESSAGE_TYPE == 37);
 	assert (!DescriptorPresenceAllowed (MessageType::ReseedBegin, true));
 	assert (!Encode ({ MessageType::ReseedChunk, 1, std::string (8201, 'x') }));
 	assert (Encode ({ MessageType::ReseedChunk, 1, std::string (8200, 'x') }));
@@ -149,6 +149,11 @@ int main ()
 	assert (DescriptorPresenceAllowed (MessageType::ConfigureRouterSigner, true));
 	assert (!DescriptorPresenceAllowed (MessageType::SignRouterInfo, true));
 	assert (!Encode ({ MessageType::SignRouterInfo, 1, std::string (4037, 'x') }));
+	assert (AllowsOperation (EndpointRole::RouterStorage, MessageType::WindowsRouterRead));
+	assert (!AllowsOperation (EndpointRole::Core, MessageType::WindowsRouterRead));
+	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::WindowsRouterRead));
+	assert (!AllowsOperation (EndpointRole::TorrentStorage, MessageType::WindowsRouterRead));
+	assert (!DescriptorPresenceAllowed (MessageType::WindowsRouterRead, true));
 	assert (AllowsOperation (EndpointRole::RouterStorage, MessageType::WindowsRouterWrite));
 	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::WindowsRouterWrite));
 	assert (!AllowsOperation (EndpointRole::TorrentStorage, MessageType::WindowsRouterWrite));

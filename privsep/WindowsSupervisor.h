@@ -399,6 +399,9 @@ public:
 	/// Serialize one fixed-file transaction with worker retirement.
 	/// Consume the input before returning, without replay or fallback.
 	bool WriteRouterFile (uint8_t id, std::span<const uint8_t> bytes) noexcept;
+	/// Synchronous read, or size query for an empty output span.
+	/// Zero means absent. Never retry a failed transaction.
+	std::optional<size_t> ReadRouterFile (uint8_t id, std::span<uint8_t> output) noexcept;
 
 	enum class Delivery { Rejected, Unconfirmed, Confirmed };
 
@@ -449,6 +452,8 @@ public:
 	std::string JobDiagnostic () const;
 
 private:
+	std::optional<size_t> TransferRouterFile (uint8_t id, std::span<const uint8_t> input,
+		std::span<uint8_t> output, bool write) noexcept;
 	i2p::expected<void, std::string> SpawnGeneration (uint32_t generation);
 	void HandleWorkerExit ();
 	/*

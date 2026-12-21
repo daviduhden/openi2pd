@@ -1022,6 +1022,7 @@ namespace util
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (d->windowsStorage)
 		{
+			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
 			i2p::data::InstallRouterPersistenceWriter ([] (auto, auto) { return false; });
 			d->windowsStorage->Stop ();
 			d->windowsStorage.reset ();
@@ -1717,6 +1718,12 @@ namespace util
 
 		bool routerStorage = false;
 		i2p::config::GetOption ("privsep.routerstorage", routerStorage);
+#ifdef _WIN32
+		if (routerStorage)
+			i2p::data::InstallRouterPersistenceReader ([] (auto, auto) { return std::nullopt; });
+		else
+			i2p::data::InstallRouterPersistenceReader ({});
+#endif
 		if (routerStorage)
 		{
 			const bool storageReady = initTransaction.Run (DaemonInitPhase::RouterStorage,
@@ -1750,6 +1757,13 @@ namespace util
 					auto worker = std::make_shared<WindowsWorkerSupervisor> ("windows-storage", std::move (workerConfig));
 					if (!worker->Start ()) return false;
 					d->windowsStorage = worker;
+					i2p::data::InstallRouterPersistenceReader (
+						[target = std::weak_ptr (worker)] (auto file, auto output) -> std::optional<size_t>
+						{
+							auto live = target.lock ();
+							if (!live) return std::nullopt;
+							return live->ReadRouterFile (static_cast<uint8_t> (file), output);
+						});
 					i2p::data::InstallRouterPersistenceWriter (
 						[target = std::weak_ptr (worker)] (auto file, auto bytes)
 						{

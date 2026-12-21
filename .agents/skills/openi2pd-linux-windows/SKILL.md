@@ -391,6 +391,13 @@ worker exit; retain both without removing containment to change results.
   Check the file identity and link count in WindowsLogSink and require
   Ping/Pong before publishing Ready. Keep the parent handle across restarts.
   The in-process duplicate test does not validate LPAC or service startup.
+- WindowsRouterRead shares the write request counter and one authenticated
+  generation. Distinguish an unavailable reader from a missing leaf and an
+  empty output span from an empty file. The span requests metadata with
+  no data access or mapping. Only a pinned parent lookup returning
+  ERROR_FILE_NOT_FOUND plus a worker acknowledgement may report absence.
+  Test a denied DuplicateHandle and lost reply with unchanged caller data.
+  Review RouterContext::Load probes as well as key reads and RouterInfo.
 - WindowsRouterWrite has two process-local objects. Keep the staging file
   and read-only input mapping alive through the correlated reply, revoke
   admission on unwind and terminate the Job after ambiguous transfers.

@@ -16,6 +16,7 @@
 #include <cstring>
 #include "PersistentStorage.h"
 #include <algorithm>
+#include <array>
 #include <atomic>
 #include <filesystem>
 #include <mutex>
@@ -1759,15 +1760,30 @@ bool RouterContext::Load ()
 		if (!pair.HasPrivateKey () || !published || std::memcmp (pair.GetPublicKey (), published, 32))
 			throw std::runtime_error ("Router: invalid stored encryption key");
 	};
-	auto loadTransport = [&]<typename Record> (const char * name, std::unique_ptr<Record> & installed)
+	using Slot = i2p::data::RouterPersistentFile;
+	const auto reader = i2p::data::GetRouterPersistenceReader ();
+	const auto load = [&] (Slot file, std::span<uint8_t> output) -> size_t
+	{
+		if (reader)
+		{
+			const auto size = reader (file, output);
+			if (!size || (!output.empty () && *size > output.size ()))
+				throw std::runtime_error ("Router: delegated storage read failed");
+			return *size;
+		}
+		const auto path = i2p::fs::DataDirPath (i2p::data::RouterPersistentFileName (file));
+		if (output.empty ())
+			return std::filesystem::symlink_status (path).type () != std::filesystem::file_type::not_found;
+		return i2p::fs::ReadRouterKeyFile (path, output);
+	};
+	auto loadTransport = [&]<typename Record> (Slot file, std::unique_ptr<Record> & installed)
 	{
 		auto record = std::make_unique<Record> ();
 		auto wipe = i2p::modern::ScopeExit ([&]
 		{
 			if (record) OPENSSL_cleanse (record.get (), sizeof (Record));
 		});
-		const auto size = i2p::fs::ReadRouterKeyFile (i2p::fs::DataDirPath (name),
-			{ reinterpret_cast<uint8_t *> (record.get ()), sizeof (Record) });
+		const auto size = load (file, { reinterpret_cast<uint8_t *> (record.get ()), sizeof (Record) });
 		if (size)
 		{
 			if (size != sizeof (Record)) throw std::runtime_error ("Router: invalid transport key length");
@@ -1786,7 +1802,7 @@ bool RouterContext::Load ()
 	{
 		std::vector<uint8_t> bytes (65536);
 		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
-		const auto len = i2p::fs::ReadRouterKeyFile (i2p::fs::DataDirPath (ROUTER_KEYS), bytes);
+		const auto len = load (Slot::RouterKeys, bytes);
 		if (!len)
 		{
 			{
@@ -1794,10 +1810,9 @@ bool RouterContext::Load ()
 				if (m_NTCP2Keys || m_SSU2Keys || m_Keys.GetPublic ())
 					throw std::runtime_error ("Router: identity disappeared across restart");
 			}
-			for (const auto * name : { ROUTER_INFO, NTCP2_KEYS, SSU2_KEYS })
+			for (const auto file : { Slot::RouterInfo, Slot::NTCP2Keys, Slot::SSU2Keys })
 			{
-				const auto status = std::filesystem::symlink_status (i2p::fs::DataDirPath (name));
-				if (status.type () != std::filesystem::file_type::not_found)
+				if (load (file, {}))
 					throw std::runtime_error ("Router: missing identity in existing data directory");
 			}
 			return false;
@@ -1826,8 +1841,8 @@ bool RouterContext::Load ()
 			validatePair (m_Keys.GetPrivateKey (), m_Keys.GetPublic ()->GetEncryptionPublicKey ());
 	}
 	if (!m_Keys.GetPublic ()) throw std::runtime_error ("Router: missing public identity");
-	loadTransport (NTCP2_KEYS, m_NTCP2Keys);
-	loadTransport (SSU2_KEYS, m_SSU2Keys);
+	loadTransport (Slot::NTCP2Keys, m_NTCP2Keys);
+	loadTransport (Slot::SSU2Keys, m_SSU2Keys);
 	std::shared_ptr<const i2p::data::IdentityEx> oldIdentity;
 	if (m_Keys.GetPublic ()->GetSigningKeyType () == i2p::data::SIGNING_KEY_TYPE_DSA_SHA1
 		|| m_Keys.GetPublic ()->GetCryptoKeyType () == i2p::data::CRYPTO_KEY_TYPE_ELGAMAL)
@@ -1839,23 +1854,31 @@ bool RouterContext::Load ()
 			i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 		SaveKeys ();
 	}
-	// read RouterInfo
-	i2p::data::RouterInfo routerInfo (i2p::fs::DataDirPath (ROUTER_INFO));
+	// Both constructors verify the RouterInfo signature. Only a
+	// direct backend may open a pathname here.
+	std::optional<i2p::data::RouterInfo> routerInfo;
+	if (!reader) routerInfo.emplace (i2p::fs::DataDirPath (ROUTER_INFO));
+	else
+	{
+		std::array<uint8_t, i2p::data::MAX_RI_BUFFER_SIZE> bytes {};
+		const auto len = load (Slot::RouterInfo, bytes);
+		if (len) routerInfo.emplace (bytes.data (), len);
+	}
 	// Rebuild the first delegated descriptor with current transport
 	// settings. Never import an earlier SSU2 advertisement.
 	const auto expected = oldIdentity ? oldIdentity : GetIdentity ();
 	// Read time evidence before rebuilding the descriptor, including
 	// when the signer owns the key. Never trust a file mtime.
-	if (!routerInfo.IsUnreachable () && routerInfo.GetIdentity () && expected &&
-		routerInfo.GetIdentHash () == expected->GetIdentHash ())
-		m_PreviousPublicationMs.store (routerInfo.GetTimestamp ());
+	if (routerInfo && !routerInfo->IsUnreachable () && routerInfo->GetIdentity () && expected &&
+		routerInfo->GetIdentHash () == expected->GetIdentHash ())
+		m_PreviousPublicationMs.store (routerInfo->GetTimestamp ());
 	auto restore = [&] () -> bool
 	{
-		if (m_RouterSigner || routerInfo.IsUnreachable () || !routerInfo.GetIdentity ()
-			|| routerInfo.GetIdentHash () != expected->GetIdentHash ()) return false;
+		if (m_RouterSigner || !routerInfo || !expected || routerInfo->IsUnreachable () || !routerInfo->GetIdentity ()
+			|| routerInfo->GetIdentHash () != expected->GetIdentHash ()) return false;
 		std::lock_guard<std::mutex> l (m_RouterInfoMutex);
 		m_RouterInfo.SetRouterIdentity (expected);
-		if (!m_RouterInfo.Update (routerInfo.GetBuffer (), routerInfo.GetBufferLen ())) return false;
+		if (!m_RouterInfo.Update (routerInfo->GetBuffer (), routerInfo->GetBufferLen ())) return false;
 		if (oldIdentity) m_RouterInfo.SetRouterIdentity (GetIdentity ()); // from new keys
 		m_IsFloodfill.store (m_RouterInfo.IsDeclaredFloodfill (), std::memory_order_relaxed);
 		m_RouterInfo.SetProperty ("router.version", I2P_VERSION);

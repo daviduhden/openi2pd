@@ -43,6 +43,7 @@
 #include <iterator>
 #include <memory>
 #include <optional>
+#include <span>
 #include <string>
 #include <thread>
 #include <vector>
@@ -235,6 +236,8 @@ void TestPolicyAndRoles ()
 		// Every worker accepts control frames. A handshake and a core
 		// reply are never receivable by a worker endpoint. The typed Error
 		// refusal is the one reply it must be able to read.
+		assert (WindowsAllowsOperation (role, MessageType::WindowsRouterRead)
+			== (role == WindowsWorkerRole::Storage));
 		assert (WindowsAllowsOperation (role, MessageType::Ping));
 		assert (WindowsAllowsOperation (role, MessageType::Shutdown));
 		assert (WindowsAllowsOperation (role, MessageType::Error));
@@ -242,7 +245,7 @@ void TestPolicyAndRoles ()
 		assert (!WindowsAllowsOperation (role, MessageType::Pong));
 	}
 
-	// A Windows storage worker owns only the fixed-file operation.
+	// A Windows storage worker owns only fixed-file operations.
 	assert (WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::WindowsRouterWrite));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::RouterStorageRequest));
 	assert (!WindowsAllowsOperation (WindowsWorkerRole::Storage, MessageType::TorrentStorageRequest));
@@ -1110,7 +1113,45 @@ static void TestRouterFileDelegation ()
 		fs::create_hard_link (root / "router.keys", root / "alias");
 		assert (!a.Commit (1, before, process, 5, serve));
 		assert (read (root / "alias") == "new");
+		const auto inspect = [&] (const Message & msg)
+		{
+			assert (msg.type == MessageType::WindowsRouterRead);
+			assert (msg.payload.size () == 31);
+			if (!WindowsRouterStorage::Serve (msg, last)) return false;
+			assert (!WindowsRouterStorage::Serve (msg, last));
+			return true;
+		};
+		uint8_t contents[4] { 0, 0, 0, 42 };
+		assert (!a.Read (1, contents, process, 6, inspect));
+		assert (!a.Read (1, {}, process, 6, inspect));
 		assert (fs::remove (root / "alias"));
+		assert (!a.Read (5, contents, process, 6, inspect));
+		assert (!a.Read (1, std::span<uint8_t> (contents, 2), process, 6, inspect));
+		WindowsHandle denied (OpenProcess (PROCESS_QUERY_LIMITED_INFORMATION, FALSE, GetCurrentProcessId ()));
+		assert (denied.IsValid ());
+		assert (!a.Read (1, contents, denied.Native (), 6, inspect));
+		assert (last == 4);
+		assert (a.Read (1, {}, process, 6, inspect) == 3);
+		assert (a.Read (1, contents, process, 7, inspect) == 3);
+		assert (std::string (reinterpret_cast<char *> (contents), 4) == "new*");
+		assert (!b.Read (1, contents, process, 8, [&] (const Message & msg)
+		{
+			assert (inspect (msg));
+			return false;
+		}));
+		assert (std::string (reinterpret_cast<char *> (contents), 4) == "new*");
+		assert (b.Read (1, contents, process, 9, inspect) == 3);
+		assert (std::string (reinterpret_cast<char *> (contents), 4) == "old*");
+		assert (a.Read (2, contents, process, 10, inspect) == 0);
+		assert (!a.Read (2, {}, process, 11, [] (const Message &) { return false; }));
+		assert (std::string (reinterpret_cast<char *> (contents), 4) == "old*");
+		if (CreateSymbolicLinkW ((root / "router.info").c_str (), (second / "router.keys").c_str (), 0))
+		{
+			assert (!a.Read (2, contents, process, 12, inspect));
+			assert (!a.Read (2, {}, process, 12, inspect));
+			assert (fs::remove (root / "router.info"));
+		}
+		assert (last == 10);
 		assert (fs::remove (root / "router.keys"));
 		assert (fs::remove (second / "router.keys"));
 	}
