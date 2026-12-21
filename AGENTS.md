@@ -3417,3 +3417,8 @@ or CI artifacts. `tests/check-security-integration.cmake` (manual static lane)
 pins policy, reporting, Dependabot, workflow and ignore contracts. Keep the
 CI and documentation skills synchronized; track remote validation as pending,
 not validated, until the published revision is manually checked.
+
+When comparing signed import outcomes across platforms, record the
+verified content extent separately from the outer file length. Exercise
+an accepted signer before checking archive rejection. Never let a
+negative test pass only because an earlier case retired the signer.

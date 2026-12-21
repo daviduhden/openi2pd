@@ -2225,3 +2225,13 @@ field lay beyond the signed content. The reader rewound into the full
 envelope and let the extractor read the signature. Limit every archive
 read to the verified content and retain the original protocol-error
 assertion. Added content mutation and trailing-byte controls. Pending CI.
+
+The same assertion at line 148 on ed775217 affected Clang 17 job
+156434328189, OpenSSL 3 job 156434303820 and OpenSSL 4 job 156434312848.
+[OpenBSD](https://github.com/daviduhden/openi2pd/actions/runs/50696167436/job/156434332346)
+reported one failure and three capability skips in 276 cases. Its
+separate credential steps passed. The [sanitizer matrix](https://github.com/daviduhden/openi2pd/actions/runs/50696176601)
+reported one failure per 281 cases on ASan with UBSan (156434380157),
+UBSan (156434380176) and TSan (156434380059). The logs identify the
+assertion without a separate sanitizer report. The fix is a101f353.
+Only subsequent revisions can validate the correction.

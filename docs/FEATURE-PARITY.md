@@ -26,24 +26,24 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | ID | Operation | Priority | Initial | Integrate after | Status |
 |---|---|---|---|---|---|
 | PROP-001 | Report verified MetaLeaseSet status to I2CP clients | P0 | Partial | — | Partially implemented / static |
-| PROP-002 | Negotiate NTCP2 padding | P1 | Partial | — | Pending |
+| PROP-002 | Negotiate NTCP2 padding | P1 | Partial | — | Partially implemented / static |
 | PROP-003 | Bound established NTCP2 sessions | P1 | Partial | — | Partially implemented / static |
 | PROP-004 | Exclude nearby SSU2 test and relay endpoints | P1 | Partial | — | Partially implemented / static |
 | PROP-005 | Adapt SSU2 path MTU | P2 | Partial | — | Pending |
 | PROP-006 | Separate directional bandwidth and burst budgets | P1 | Partial | — | Pending |
-| PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Pending |
-| PROP-008 | Coordinate builds across destinations | P1 | Partial | 006 | Pending |
-| PROP-009 | Revalidate RouterInfo at selection | P1 | Partial | — | Pending |
-| PROP-010 | Adapt RouterInfo admission to load | P2 | Different | 009 | Pending |
+| PROP-007 | Enforce diversity across a tunnel path | P1 | Partial | — | Partially implemented / static |
+| PROP-008 | Coordinate builds across destinations | P1 | Partial | 006 | Partially implemented / static |
+| PROP-009 | Revalidate RouterInfo at selection | P1 | Partial | — | Partially implemented / static |
+| PROP-010 | Adapt RouterInfo admission to load | P2 | Different | 009 | Partially implemented / static |
 | PROP-011 | Correct stale floodfill information | P2 | Absent | 012 | Pending |
 | PROP-012 | Offer voluntary automatic floodfill participation | P3 | Partial | — | Pending |
 | PROP-013 | Make bootstrap reseed asynchronous and cancellable | P1 | Partial | — | Pending |
 | PROP-014 | Slew the router clock after initial synchronization | P1 | Different | — | Pending |
 | PROP-101 | Support deferred I2CP delivery | P1 | Partial | — | Partially implemented / static |
-| PROP-102 | Multiplex I2CP sessions | P1 | Absent | 101 | Pending |
-| PROP-103 | Authenticate SAM clients | P1 | Absent | — | Pending |
-| PROP-104 | Authenticate I2CP clients | P1 | Absent | 103 | Pending |
-| PROP-105 | Protect SAM and I2CP listeners with TLS | P2 | Absent | 103, 104 | Pending |
+| PROP-102 | Multiplex I2CP sessions | P1 | Absent | 101 | Partially implemented / static |
+| PROP-103 | Authenticate SAM clients | P1 | Absent | — | Partially implemented / static |
+| PROP-104 | Authenticate I2CP clients | P1 | Absent | 103 | Partially implemented / static |
+| PROP-105 | Protect SAM and I2CP listeners with TLS | P2 | Absent | 103, 104 | Partially implemented / static |
 | PROP-106 | Honor Datagram2 and Datagram3 options | P1 | Different | — | Pending |
 | PROP-107 | Expose datagram capacity limits | P2 | Different | 106 | Pending |
 | PROP-108 | Handle Streaming overload with bounded responses | P2 | Partial | — | Pending |
@@ -61,7 +61,7 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-202 | Budget transfers per torrent session | P1 | Partial | — | Partially implemented / static |
 | PROP-203 | Coordinate upload slots and reciprocity | P1 | Partial | 202 | Partially implemented / static |
 | PROP-204 | Manage redundant endgame requests | P2 | Partial | 202 | Pending |
-| PROP-205 | Page files and transfers without omissions | P1 | Partial | — | Pending |
+| PROP-205 | Page files and transfers without omissions | P1 | Partial | — | Partially implemented / static |
 | PROP-206 | Offer sequential download | P2 | Absent | — | Pending |
 | PROP-207 | Restore uploaded bytes and activity | P2 | Partial | — | Pending |
 | PROP-208 | Reduce idle torrent destination resources | P2 | Absent | — | Pending |
@@ -114,8 +114,8 @@ increment. Record changes and evidence by ID in PROGRESS.md.
 | PROP-606 | Group tunnel operations | P2 | Absent | 605 | Pending |
 | PROP-607 | Accept TLS on client tunnels | P2 | Absent | — | Pending |
 | PROP-608 | Render QR codes for public addresses | P3 | Absent | — | Pending |
-| PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Pending |
-| PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Pending |
+| PROP-701 | Bind reseed certificates to subjects and revocation state | P1 | Partial | — | Partially implemented / static |
+| PROP-702 | Verify optional ECDSA SU3 signatures | P3 | Absent | 701 | Partially implemented / static |
 | PROP-703 | Require successful SU3 authentication | P0 | Different | — | Implemented / static |
 
 ## 2026-11-14 native continuation

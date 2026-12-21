@@ -1117,3 +1117,11 @@ the downstream verification unit and capture its generation together
 with the eligibility decision (RT-FFC9-01). For opt-in platform probes,
 check the individual scenario's result and instrument arming before
 using an aggregate success to close a historical failure (TF-FFC9-01/02).
+
+## Signed archive boundary (TF-ED77-01)
+
+A deliberately short archive with a valid signature needs a bounded
+content stream. Check the first truncated field independently of the
+signer's output. Corrupt the signature, mutate a content byte and append
+an envelope byte as separate negative controls. Remove deny-list files
+before reusing a test directory across configuration variants.

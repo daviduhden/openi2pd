@@ -9301,3 +9301,27 @@ successful Java exchange.
 | PROP-303 | [0c9fd7c8](https://github.com/daviduhden/openi2pd/commit/0c9fd7c8), [7706a020](https://github.com/daviduhden/openi2pd/commit/7706a020) | Extended identity extents and offline expiry | protocol-bounds, signature-identity-hardening | Capture Java stream and byte-array behavior separately. |
 | PROP-601 | [72bff779](https://github.com/daviduhden/openi2pd/commit/72bff779) | TLS target and certificate validation | i2ptunnel-targets | Live trust-chain cases and typed diagnostics. |
 | PROP-703 | [87095c26](https://github.com/daviduhden/openi2pd/commit/87095c26) | Signed SU3 snapshot and configuration guard | su3-bounds | Provider and reseed integration. |
+
+## Java 2.14.1 implementation through 8633b15d
+
+Partially implemented / static. Pending CI compilation and tests.
+Commit links identify affected files and exact diffs.
+
+| ID | Commit and files | Static change | Regression | Outstanding |
+|---|---|---|---|---|
+| PROP-002 | [da565b82](https://github.com/daviduhden/openi2pd/commit/da565b82) | Authenticated NTCP2 options and padding | ntcp2-session-confirmed-payload | Java and live timing cases |
+| PROP-007 | [80570d01](https://github.com/daviduhden/openi2pd/commit/80570d01) | Nonadjacent overlap checks | tunnelpool-reuse-policy | Diversity counters and path yield |
+| PROP-008 | [80e75b33](https://github.com/daviduhden/openi2pd/commit/80e75b33) | Shared rotating tunnel build budget | tunnelpool-build-backoff | Live fairness and saturation |
+| PROP-009 | [34a92c68](https://github.com/daviduhden/openi2pd/commit/34a92c68) | Age checks and paced RouterInfo refresh | netdb-router-admission, tunnelpool-reuse-policy | Long outage and over-cap reseed sampling |
+| PROP-010 | [ed7f5b7c](https://github.com/daviduhden/openi2pd/commit/ed7f5b7c) | Opt-in load shedding | netdb-router-admission | Diversity measurements before wider use |
+| PROP-102 | [6bd353ac](https://github.com/daviduhden/openi2pd/commit/6bd353ac) | I2CP shared writer and separate pools | i2cp-session-lifecycle | Java alias semantics and live interleaving |
+| PROP-103 | [442b151d](https://github.com/daviduhden/openi2pd/commit/442b151d) | SAM application credentials | sam-stream-lifecycle | Native status and client compatibility |
+| PROP-104 | [339cf76d](https://github.com/daviduhden/openi2pd/commit/339cf76d) | I2CP credentials and isolated blinding state | i2cp-session-lifecycle | Native status and client compatibility |
+| PROP-105 | [8633b15d](https://github.com/daviduhden/openi2pd/commit/8633b15d) | TLS listeners, mandatory with auth on external binds | sam-stream-lifecycle | Java clients, certificate status, SAM UDP and forwarding unavailable in protected mode |
+| PROP-202 | [fbf0d516](https://github.com/daviduhden/openi2pd/commit/fbf0d516) | Session rate controls | torrents-scheduler, tui-protocol | Sustained throughput |
+| PROP-203 | [fbf0d516](https://github.com/daviduhden/openi2pd/commit/fbf0d516) | Upload slot controls | torrents-scheduler, tui-protocol | Churn and fairness |
+| PROP-205 | [57e58382](https://github.com/daviduhden/openi2pd/commit/57e58382) | Paged transfers, peers, trackers and files | torrents-admission, tui-protocol, TorrentControlTest | Device validation, page-local sorting |
+| PROP-302 | [ad573228](https://github.com/daviduhden/openi2pd/commit/ad573228) | Native and Java hybrid Noise adapters | hybrid-peer, HybridExchange | Socket and ratchet reply coverage |
+| PROP-701 | [7e08d1cc](https://github.com/daviduhden/openi2pd/commit/7e08d1cc) | Subject identity and local CRLs | su3-bounds | Delegated trust reads and diagnostics |
+| PROP-702 | [315f76bb](https://github.com/daviduhden/openi2pd/commit/315f76bb) | ECDSA SU3 on three named curves | su3-bounds | Java-produced bundles and provider comparison |
+| PROP-703 | [a101f353](https://github.com/daviduhden/openi2pd/commit/a101f353) | Authenticated archive extent | su3-bounds | TF-ED77-01 revalidation |
