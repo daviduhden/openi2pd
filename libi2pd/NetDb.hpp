@@ -543,6 +543,8 @@ namespace data
 		// a job is already running; the caller is never blocked. The owned
 		// job is cancelled and joined by Stop().
 		bool RequestReseed ();
+		/// True after an inactivity recovery job started this run.
+		bool HasRequestedDowntimeReseed () const { return m_DowntimeRequested.load (); }
 		/// Submit one manual SU3 source. Admission uses the same
 		/// single-flight worker and shutdown fence as network reseed.
 		bool RequestLocalReseed (ReseedSource source, std::string document = {});
@@ -679,6 +681,9 @@ namespace data
 		void RunReseedJob (Reseeder * reseeder, std::stop_token token, ReseedSource source, std::string document);
 		void PublishReseedCompletion (const ReseedResult & result, bool cancelled);
 		void CancelReseedJob ();
+		void CheckDowntimeReseed (uint64_t steady);
+		void AssessDowntime (uint64_t steady, uint64_t wallMs, bool progress,
+			bool permitted, FloodfillHealth::Clock clock);
 		enum class RouterSource
 		{
 			Ordinary,
@@ -765,6 +770,10 @@ namespace data
 		std::shared_ptr<ReseedVerifier> m_ReseedVerifier;
 		std::unique_ptr<std::jthread> m_ReseedThread;
 		std::mutex m_ReseedMutex;
+		// Guarded by m_ReseedMutex. An accepted import or manual
+		// reseed retires the startup check even if the job fails.
+		uint64_t m_PriorPublicationMs = 0, m_DowntimeStart = 0;
+		std::atomic<bool> m_DowntimeRequested { false }, m_DowntimeProgress { false };
 		ReseedTestHooks m_ReseedHooks;
 		std::atomic<bool> m_IsReseeding { false };
 		mutable std::mutex m_ReseedStateMutex;

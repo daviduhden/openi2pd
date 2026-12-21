@@ -16,6 +16,7 @@
 #include <cassert>
 #include <chrono>
 #include <condition_variable>
+#include <memory>
 #include <mutex>
 #include <string>
 #include <thread>
@@ -26,6 +27,27 @@
 #include "NetDb.hpp"
 #include "Reseed.h"
 #include "util.h"
+
+namespace i2p::data
+{
+struct NetDbLifecycleTestAccess
+{
+	static constexpr uint64_t wall = 100ULL * 24 * 60 * 60 * 1000;
+	static constexpr uint64_t old = wall - 60ULL * 24 * 60 * 60 * 1000;
+	static void Arm (NetDb & db, uint64_t previous = old)
+	{
+		std::lock_guard lock (db.m_ReseedMutex);
+		db.m_Bootstrap.store (NetDb::BootstrapPhase::Ready);
+		db.m_PriorPublicationMs = previous;
+		db.m_DowntimeStart = 100;
+	}
+	static void Tick (NetDb & db, uint64_t elapsed, bool recovered = false, bool permitted = true,
+		FloodfillHealth::Clock clock = FloodfillHealth::Clock::Healthy)
+	{
+		db.AssessDowntime (100 + elapsed, wall, recovered, permitted, clock);
+	}
+};
+}
 
 namespace
 {
@@ -168,6 +190,16 @@ int main ()
 	// says
 	// so. `reseed.disable` is the operator switch.
 	SetConfigValue ("reseed.disable", true);
+	using Probe = NetDbLifecycleTestAccess;
+	{
+		auto inactive = std::make_unique<NetDb> ();
+		inactive->SetReseedTestHooks (hooks);
+		Probe::Arm (*inactive);
+		Probe::Tick (*inactive, 60);
+		assert (!inactive->HasRequestedDowntimeReseed ());
+		assert (inactive->GetReseedState ().attempts == 0);
+		inactive->Stop ();
+	}
 	{
 		const auto before = fetchCount.load (std::memory_order_relaxed);
 		const auto start = std::chrono::steady_clock::now ();
@@ -201,6 +233,40 @@ int main ()
 			WaitFor ([&] { return fetchCount.load (std::memory_order_relaxed) > before; }, std::chrono::seconds (2)));
 		next.Stop ();
 		assert (!next.IsReseeding ());
+	}
+	{
+		auto inactive = std::make_unique<NetDb> ();
+		inactive->SetReseedTestHooks (hooks);
+		auto & db = *inactive;
+		Probe::Arm (db, Probe::old + 1);
+		Probe::Tick (db, 60);
+		Probe::Arm (db, Probe::wall + 1);
+		Probe::Tick (db, 60);
+		Probe::Arm (db);
+		Probe::Tick (db, 12, true);
+		Probe::Tick (db, 60);
+		Probe::Arm (db);
+		Probe::Tick (db, 60, false, false);
+		Probe::Tick (db, 61);
+		Probe::Arm (db);
+		Probe::Tick (db, 60, false, true, FloodfillHealth::Clock::Skewed);
+		Probe::Tick (db, 120, false, true, FloodfillHealth::Clock::Unknown);
+		Probe::Tick (db, 121);
+		Probe::Arm (db);
+		Probe::Tick (db, 59);
+		assert (!db.HasRequestedDowntimeReseed ());
+		assert (!db.GetReseedState ().attempts);
+		const auto before = fetchCount.load ();
+		tokenObserved.store (false);
+		Probe::Tick (db, 60);
+		assert (db.HasRequestedDowntimeReseed () && !db.IsBootstrapping ());
+		assert (WaitFor ([&] { return fetchCount.load () > before; }, std::chrono::seconds (2)));
+		Probe::Tick (db, 61);
+		assert (db.GetReseedState ().attempts == 1);
+		db.Stop ();
+		assert (tokenObserved.load ());
+		Probe::Tick (db, 62);
+		assert (db.GetReseedState ().attempts == 1);
 	}
 	return 0;
 }

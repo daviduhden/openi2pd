@@ -227,6 +227,7 @@ void RouterContext::Init (std::shared_ptr<i2p::data::RouterInfoSigner> signer)
 	// Randomness comes from the CSPRNG-backed helpers; no process-global
 	// seed.
 	m_StartupTime.store (i2p::util::GetMonotonicSeconds (), std::memory_order_relaxed);
+	m_PreviousPublicationMs.store (0);
 
 	bool requireSigner = false;
 	i2p::config::GetOption ("privsep.routersigner", requireSigner);
@@ -1753,6 +1754,11 @@ bool RouterContext::Load ()
 	// Rebuild the first delegated descriptor with current transport
 	// settings. Never import an earlier SSU2 advertisement.
 	const auto expected = oldIdentity ? oldIdentity : GetIdentity ();
+	// Read time evidence before rebuilding the descriptor, including
+	// when the signer owns the key. Never trust a file mtime.
+	if (!routerInfo.IsUnreachable () && routerInfo.GetIdentity () && expected &&
+		routerInfo.GetIdentHash () == expected->GetIdentHash ())
+		m_PreviousPublicationMs.store (routerInfo.GetTimestamp ());
 	auto restore = [&] () -> bool
 	{
 		if (m_RouterSigner || routerInfo.IsUnreachable () || !routerInfo.GetIdentity ()

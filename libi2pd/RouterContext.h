@@ -184,6 +184,9 @@ public:
 	i2p::crypto::X25519Keys & GetSSU2StaticKeys ();
 
 	uint32_t GetUptime () const; // in seconds
+	/// Consume the previous signed publication time once during
+	/// startup. Zero means no matching record was available.
+	uint64_t TakePreviousPublicationMs () { return m_PreviousPublicationMs.exchange (0); }
 	uint64_t GetLastUpdateTime () const { return m_LastUpdateTime.load (std::memory_order_relaxed); };
 	uint64_t GetBandwidthLimit () const { return m_BandwidthLimit.load (std::memory_order_relaxed); };
 	uint64_t GetTransitBandwidthLimit () const
@@ -372,6 +375,7 @@ private:
 	std::atomic<uint64_t> m_LastUpdateTime; // in seconds
 	std::atomic<bool> m_AcceptsTunnels, m_IsFloodfill;
 	std::atomic<uint64_t> m_StartupTime; // monotonic seconds
+	std::atomic<uint64_t> m_PreviousPublicationMs { 0 };
 	std::atomic<uint64_t> m_BandwidthLimit; // allowed bandwidth
 	std::atomic<int> m_ShareRatio;
 	std::atomic<RouterStatus> m_Status, m_StatusV6;

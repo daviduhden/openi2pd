@@ -401,6 +401,9 @@ namespace data
 			std::lock_guard job (m_ReseedMutex);
 			m_AcceptUpdates.store (false, std::memory_order_relaxed);
 			if (m_ReseedThread) CancelReseedJob ();
+			m_PriorPublicationMs = 0;
+			m_DowntimeRequested.store (false);
+			m_DowntimeProgress.store (false);
 			m_Bootstrap.store (BootstrapPhase::Loading, std::memory_order_release);
 		}
 		{
@@ -477,10 +480,16 @@ namespace data
 
 		// Install our own entry before the downloader can import.
 		// Only the discovery paths wait for the attempt to finish.
+		const auto previous = context.TakePreviousPublicationMs ();
 		if (bootstrap)
 			Reseed ();
 		else
+		{
+			std::lock_guard job (m_ReseedMutex);
+			m_PriorPublicationMs = previous;
+			m_DowntimeStart = i2p::util::GetMonotonicSeconds ();
 			m_Bootstrap.store (BootstrapPhase::Ready, std::memory_order_release);
+		}
 
 		i2p::config::GetOption ("persist.profiles", m_PersistProfiles);
 
@@ -527,6 +536,7 @@ namespace data
 		// this does not wait for the retry budget.
 		{
 			std::lock_guard<std::mutex> reseed (m_ReseedMutex);
+			m_PriorPublicationMs = 0;
 			CancelReseedJob ();
 			m_ReseedVerifier.reset ();
 			m_Bootstrap.store (BootstrapPhase::Stopped, std::memory_order_release);
@@ -740,7 +750,7 @@ namespace data
 	{
 		i2p::util::SetThreadName ("NetDB");
 
-		uint64_t lastManage = 0, nextFloodfillCheck = 0, nextTrim = 0;
+		uint64_t lastManage = 0, nextFloodfillCheck = 0, nextTrim = 0, nextDowntimeCheck = 0;
 		uint64_t lastProfilesCleanup = i2p::util::GetMonotonicMilliseconds (),
 				 lastObsoleteProfilesCleanup = lastProfilesCleanup, lastApplyingProfileUpdates = lastProfilesCleanup;
 		int16_t profilesCleanupVariance = 0, obsoleteProfilesCleanVariance = 0, applyingProfileUpdatesVariance = 0;
@@ -773,6 +783,13 @@ namespace data
 				}
 				if (!m_IsRunning.load (std::memory_order_relaxed)) break;
 				const auto seconds = i2p::util::GetMonotonicSeconds ();
+				if (seconds >= nextDowntimeCheck)
+				{
+					nextDowntimeCheck = seconds + 1;
+					CheckDowntimeReseed (seconds);
+					std::lock_guard job (m_ReseedMutex);
+					if (!m_PriorPublicationMs) nextDowntimeCheck = UINT64_MAX;
+				}
 				if (seconds >= nextTrim && i2p::util::RouterMemoryPressure ().Current () >= i2p::util::MemoryPressure::Elevated)
 				{
 					// Only detach free cells, retaining all active owners.
@@ -1130,6 +1147,7 @@ namespace data
 
 		if (updated)
 		{
+			if (source != RouterSource::Reseed) m_DowntimeProgress.store (true);
 			if (CheckLogLevel (eLogInfo)) LogPrint (eLogInfo, "NetDb: RouterInfo updated: ", ident.ToBase64 ());
 		}
 		// take care about requested destination
@@ -1331,6 +1349,45 @@ namespace data
 		return updated;
 	}
 
+	void NetDb::CheckDowntimeReseed (uint64_t steady)
+	{
+		const auto clock = i2p::util::GetClockStatus ();
+		FloodfillHealth::Clock health;
+		{
+			std::lock_guard lock (m_FloodfillHealthMutex);
+			health = m_FloodfillHealth.CheckClock (clock, i2p::util::GetMonotonicMilliseconds ());
+		}
+		const bool permitted = transports.IsOnline () && !transports.RoutesRestricted ()
+			&& !context.IsHidden () && !context.IsLimitedConnectivity ();
+		AssessDowntime (steady, i2p::util::GetMillisecondsSinceEpoch (),
+			transports.GetNumConnectedPeers () != 0, permitted, health);
+	}
+
+	void NetDb::AssessDowntime (uint64_t steady, uint64_t wallMs, bool progress,
+		bool permitted, FloodfillHealth::Clock clock)
+	{
+		constexpr uint64_t minimum = 60ULL * 24 * 60 * 60 * 1000;
+		std::lock_guard job (m_ReseedMutex);
+		if (!m_PriorPublicationMs) return;
+		if (progress || m_DowntimeProgress.load () || !permitted || steady < m_DowntimeStart ||
+			steady - m_DowntimeStart > 120 || GetBootstrapPhase () != BootstrapPhase::Ready ||
+			!m_AcceptUpdates.load () || !IsReseedEnabled ())
+		{
+			m_PriorPublicationMs = 0;
+			return;
+		}
+		if (steady - m_DowntimeStart < 60 || clock != FloodfillHealth::Clock::Healthy) return;
+		const auto previous = std::exchange (m_PriorPublicationMs, 0);
+		if (wallMs < previous || wallMs - previous < minimum) return;
+		// Keep discovery running. Configured proxy, verifier and
+		// cancellation remain under the ordinary reseed owner.
+		if (StartReseedLocked ())
+		{
+			m_DowntimeRequested.store (true);
+			LogPrint (eLogInfo, "NetDb: Reseeding after prolonged inactivity");
+		}
+	}
+
 	void NetDb::Reseed ()
 	{
 		std::lock_guard lock (m_ReseedMutex);
@@ -1415,6 +1472,7 @@ namespace data
 		if (!m_AcceptUpdates.load (std::memory_order_relaxed)) return false;
 		// A second request while the job runs is refused instead of queued.
 		if (m_IsReseeding.load (std::memory_order_relaxed)) return false;
+		m_PriorPublicationMs = 0;
 		// The previous job has published !m_IsReseeding, so joining it here
 		// cannot block on the job: the job never takes m_ReseedMutex.
 		if (m_ReseedThread)

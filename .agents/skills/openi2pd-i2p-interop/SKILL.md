@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+For long-downtime reseed, consume only the previous verified local
+RouterInfo timestamp before rebuilding it. Keep the 60-day wall-clock
+threshold separate from the 60-to-120-second monotonic opportunity.
+The ordinary bootstrap path takes precedence. Exercise progress,
+clock consensus, operator restrictions and cancellation with the
+injected fetcher in `test-reseed-lifecycle`. No additional activity
+history or direct transport is needed.
+
 For initial RouterInfo publication, separate an acknowledged store
 from a signed reply seen on the requested exploratory inbound tunnel.
 The self-store exception only feeds the outstanding receipt and must
