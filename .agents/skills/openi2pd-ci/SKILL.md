@@ -988,3 +988,8 @@ A single Gradle invocation covering host tests and lint cannot
 attribute an interrupted build to either phase. Keep independent
 deadlines and test boundary events without logging application streams.
 Inspect the specific ARM64 step separately from the emulator result.
+
+For concurrent manual batches, budget API calls across all watchers.
+Check the quota reset on the failed Actions response. After an API
+interruption recover the original run IDs and job logs before
+classifying any watch exit as a job failure.

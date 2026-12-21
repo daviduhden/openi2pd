@@ -9720,3 +9720,16 @@ revision is recorded below. File inventories are in each commit.
 | 1005 | 1f2cd24f4 | Metadata costs and request limits, torrent requests test | Expose counters across control clients |
 | 1006 | 399b6025f | Adaptive peer cap and reservation tests | Limits editor and sustained churn |
 | 003 | 980dda025 | NTCP2 idle pressure and UI metrics, handshake bounds test | Measure actual connection churn |
+| 009, 010 | e2f850d2f, 71509dabe | Skip refresh passes, proportional retirement, admission, DSRM and persistence tests | Verify churn and delegated remove failures |
+| 012 | 90d9677c6 | Floodfill health, admission and timestamp regressions | Measure eligibility on clock and transit changes |
+| 403 | 6706b347a | Time and kind search, lost history, RouterStatusParserTest | Check TUI and device clear across service restarts |
+| 421 | 14f75cbd1 | Withhold the supervised generation until startup, daemon-init-rollback | Systemd contract only. No cross-platform supervisor readiness claim |
+| 910, 911 | 5ec448606, ee289a976 | Exit affinity and method groups, HTTP limits and CLI tests | Test actual proxy connections. Health covers connection setup |
+| 1008, 1009 | 649d0116e, d0b6143f6, 55543a297 | Startup policy, session limits, worker, state, admission, TUI protocol and Android controls | Validate restart, disk failure and device interaction |
+
+### December 21 manual validation
+
+The first published batch at 21abfaea97ccb40fe7b1f6dc972780ccd80164da
+passed the twelve manual workflows listed in the [CI ledger](docs/ci/parity-december.md).
+These results cover that revision only. Crypto TSan on 49515aaa1
+passed with CW-4951-01, corrected in 44e85f9cb pending revalidation.

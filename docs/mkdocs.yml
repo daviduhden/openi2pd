@@ -120,6 +120,7 @@ nav:
       - Agent knowledge validation: agent-knowledge-validation.md
       - Compilation errors: ci/COMPILATION-ERRORS.md
       - Compilation warnings: ci/COMPILATION-WARNINGS.md
+      - December parity validation: ci/parity-december.md
       - Compilation patterns: ci/COMPILATION-PATTERNS.md
       - Runtime errors: ci/RUNTIME-ERRORS.md
       - Test failures: ci/TEST-FAILURES.md
