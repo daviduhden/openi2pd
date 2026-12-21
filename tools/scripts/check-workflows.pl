@@ -76,6 +76,8 @@ use FindBin qw($Bin);
     push @errors, android_native_errors( $root, \%blocks_for );
     push @errors, android_java_probe_errors( $texts{'build-android.yml'} )
       if exists $texts{'build-android.yml'};
+    push @errors,
+      stage_candidate_errors( $root, $texts{'build-windows.yml'} );
 
     # Crash evidence must not collect process memory or argument values.
     # Keep the opt-in debugger command file to this code-location allowlist.
@@ -1010,6 +1012,57 @@ q{test "$(awk -F/ '$1 == "lib" { print $2 }' <<<"$listing" | sort -u)" = arm64-v
           if $android->{$job} =~
 /\Q$release_environment\E | \Q$secrets_namespace\E (?:KEYSTORE_|KEY_PASSWORD)/x;
     }
+    return @violations;
+}
+
+sub stage_candidate_errors {
+    my ( $root, $windows ) = @_;
+    my @violations;
+    my $action_path =
+      File::Spec->catfile( $root, '.github', 'actions', 'stage-candidate',
+        'action.yml' );
+    open my $fh, '<', $action_path
+      or return "stage-candidate: cannot read $action_path: $!";
+    my $action = do { local $/ = undef; <$fh> };
+    close $fh;
+    for my $marker (
+        q{source_ref:},
+        q{SOURCE_REF: ${{ inputs.source_ref }}},
+        q{source_commit=$(git rev-parse --verify "${SOURCE_REF}^{commit}")},
+        q{test "$(git rev-parse HEAD)" = "$source_commit"},
+        q{name="openi2pd-$version-$PLATFORM-$source_commit"},
+        q{"commit=$source_commit"},
+        q{elif [[ "$RUNNER_OS" == Windows ]]; then},
+        q{archive="$name.zip"},
+        q{STAGE_ARCHIVE="$archive"},
+        q{-tzip -mx=9 -mmt=off -bso0 -bsp0 $zip .},
+q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
+      )
+    {
+        push @violations, "stage-candidate: pinned ZIP contract lacks $marker"
+          if index( $action, $marker ) < 0;
+    }
+    $windows //= q{};
+    my $checkout_marker = 'ref: ${{ inputs.source_ref || github.sha }}';
+    my $source_refs = () = $windows =~ /\Q$checkout_marker\E/g;
+    push @violations,
+      'build-windows.yml: pinned rebuild checkout ref count must be three'
+      if $source_refs != 3;
+    for my $marker (
+        q{source_ref:},
+        q{description: Exact commit or tag for rebuilding a published release},
+        q{path: .workflow-stage},
+        q{sparse-checkout: .github/actions/stage-candidate},
+        q{.workflow-stage/.github/actions/stage-candidate/action.yml},
+        q{source_ref: ${{ inputs.source_ref }}}
+      )
+    {
+        push @violations, "build-windows.yml: pinned rebuild contract lacks $marker"
+          if index( $windows, $marker ) < 0;
+    }
+    push @violations,
+      'build-windows.yml: Windows candidate packaging must use ZIP, not tar.gz'
+      if index( $windows, '.tar.gz' ) >= 0;
     return @violations;
 }
 

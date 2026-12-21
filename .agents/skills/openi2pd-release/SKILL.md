@@ -105,7 +105,15 @@ test, dispatch workflows, or modify tracked files.
 - `stage-candidate` checks out `refs/heads/main`, so dispatch build
   workflows with `--ref main` at the exact tagged commit rather than with
   a tag ref. Device signing uses only the existing protected environment
-  and secrets.
+  and secrets. Windows candidate archives are `.zip`; Linux, OpenBSD and
+  source archives remain `.tar.gz`.
+- To regenerate a published Windows archive from its immutable tag,
+  dispatch `Windows` on `main` with `source_ref` set to that tag or exact
+  commit. The jobs check out that ref, the MSYS2 build overlays the
+  current staging action from the dispatched workflow commit, and
+  `stage-candidate` verifies `HEAD` against `source_ref` before writing
+  that commit to BUILDINFO and the archive name. Never relabel a build
+  from a later unrelated commit as the tag.
 - Keep historical diagnostics and old release entries intact. Update the
   current readiness, changelog, compatibility and security statements only
   with evidence tied to the candidate SHA.

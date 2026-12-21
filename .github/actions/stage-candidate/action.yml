@@ -11,6 +11,10 @@ inputs:
   platform:
     required: true
     description: OS, architecture and build variant
+  source_ref:
+    required: false
+    default: ''
+    description: Exact commit or tag checked out for a pinned release rebuild
 runs:
   using: composite
   steps:
@@ -19,32 +23,63 @@ runs:
       env:
         TREE: ${{ inputs.tree }}
         PLATFORM: ${{ inputs.platform }}
+        SOURCE_REF: ${{ inputs.source_ref }}
       run: |
         set -euo pipefail
-        test "$GITHUB_REF" = refs/heads/main
-        test "$(git rev-parse HEAD)" = "$GITHUB_SHA"
+        if [[ -n "$SOURCE_REF" ]]; then
+          source_commit=$(git rev-parse --verify "${SOURCE_REF}^{commit}")
+          test "$(git rev-parse HEAD)" = "$source_commit"
+        else
+          test "$GITHUB_REF" = refs/heads/main
+          source_commit="$GITHUB_SHA"
+          test "$(git rev-parse HEAD)" = "$source_commit"
+        fi
         [[ "$PLATFORM" =~ ^[a-z0-9-]+$ ]]
         [[ "$TREE" =~ ^[a-z0-9-]+$ ]]
         test -d "$TREE" && test ! -L "$TREE"
         test -n "$(find "$TREE" -type f -size +0c -print -quit)"
         cmake -P .github/actions/stage-candidate/version.cmake
         version=$(cat product-version.txt)
-        name="openi2pd-$version-$PLATFORM-$GITHUB_SHA"
-        epoch=$(git show -s --format=%ct HEAD)
+        name="openi2pd-$version-$PLATFORM-$source_commit"
+        epoch=$(git show -s --format=%ct "$source_commit")
         mkdir "candidate-$PLATFORM"
         cp LICENSE NOTICE "candidate-$PLATFORM/"
         cp tools/LICENSE "candidate-$PLATFORM/LICENSE.i2pd-tools"
-        printf '%s\n' "version=$version" "commit=$GITHUB_SHA" "platform=$PLATFORM" \
+        printf '%s\n' "version=$version" "commit=$source_commit" "platform=$PLATFORM" \
           "source_date_epoch=$epoch" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" > "candidate-$PLATFORM/BUILDINFO"
         if [[ "$RUNNER_OS" == Linux ]]; then
+          archive="$name.tar.gz"
           tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
-            -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$name.tar.gz"
+            -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$archive"
+          tar -tzf "candidate-$PLATFORM/$archive" >/dev/null
+        elif [[ "$RUNNER_OS" == Windows ]]; then
+          archive="$name.zip"
+          export STAGE_ARCHIVE="$archive"
+          powershell.exe -NoProfile -NonInteractive -Command '
+            $ErrorActionPreference = "Stop"
+            $workspace = (Get-Location).Path
+            $tree = Join-Path $workspace $env:TREE
+            $zip = Join-Path (Join-Path $workspace ("candidate-" + $env:PLATFORM)) $env:STAGE_ARCHIVE
+            $sevenZip = Join-Path $env:ProgramFiles "7-Zip\7z.exe"
+            if (-not (Test-Path -LiteralPath $sevenZip -PathType Leaf)) { throw "7-Zip missing: $sevenZip" }
+            if (Test-Path -LiteralPath $zip) { Remove-Item -LiteralPath $zip -Force }
+            Push-Location -LiteralPath $tree
+            try {
+              & $sevenZip a -tzip -mx=9 -mmt=off -bso0 -bsp0 $zip .
+              if ($LASTEXITCODE -ne 0) { throw "7-Zip archive creation failed: $LASTEXITCODE" }
+              & $sevenZip t -bso0 -bsp0 $zip
+              if ($LASTEXITCODE -ne 0) { throw "7-Zip archive test failed: $LASTEXITCODE" }
+            } finally {
+              Pop-Location
+            }
+          '
         else
-          tar -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$name.tar.gz"
+          archive="$name.tar.gz"
+          tar -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$archive"
+          tar -tzf "candidate-$PLATFORM/$archive" >/dev/null
         fi
         cd "candidate-$PLATFORM"
-        tar -tzf "$name.tar.gz" >/dev/null
-        sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$name.tar.gz" > SHA256SUMS
+        sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS
         sha256sum -c SHA256SUMS
         echo "name=$name" >> "$GITHUB_OUTPUT"
     - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2

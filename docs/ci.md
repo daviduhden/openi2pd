@@ -32,13 +32,18 @@ agent maintenance and security. Keep Android signing disabled during
 preparation. Verify workflow inputs and the full SHA on every job.
 
 The `stage-candidate` composite action labels successful main builds with
-version, target and commit. Source, staged installation, regular Debian,
-static Debian and unsigned APK artifacts have distinct scopes. The
-workflow-specific evidence uploads retain their diagnostic names.
-Check every archive against its SHA256SUMS and BUILDINFO independently.
-A successful sibling job can still produce artifacts in a failed run.
-Only the [release gate](release/4.0.0-readiness.md) evaluates the whole
-matrix. There is no publication step.
+version, target and commit. Windows candidate trees are archived as
+`.zip`, while Linux, OpenBSD and source archives remain `.tar.gz`. Passing
+`source_ref` to the Windows workflow allows a pinned rebuild from an
+immutable tag or exact commit; the workflow overlays the current staging
+action and the action verifies checked-out HEAD before recording that
+commit. Source, staged installation, regular Debian, static Debian and
+unsigned APK artifacts have distinct scopes. The workflow-specific
+evidence uploads retain their diagnostic names. Check every archive
+against its SHA256SUMS and BUILDINFO independently. A successful sibling
+job can still produce artifacts in a failed run. Only the
+[release gate](release/4.0.0-readiness.md) evaluates the whole matrix.
+There is no publication step.
 
 Every workflow is **manual-only** (`workflow_dispatch`), including
 `.github/workflows/agent-maintenance.yml`, which runs compile-free agent/skill

@@ -98,11 +98,13 @@ platforms and architectures actually covered by the maintained CI matrix:
   system libraries.
 - OpenBSD amd64: staged install tree, rc.d/service example, licenses and
   port recipe.
-- Windows x86_64: MSYS2/Clang64 install tree with verified runtime DLLs,
-  runtime-licenses, offline CHM and config samples; add an installer only
-  if its maintained CI path exists. The x86 source-build path is not a
-  maintained release artifact unless a CI lane actually builds and verifies
-  it.
+- Windows x86_64: `.zip` archive of the MSYS2/Clang64 install tree with
+  verified runtime DLLs, runtime-licenses, offline CHM and config samples;
+  add an installer only if its maintained CI path exists. The x86
+  source-build path is not a maintained release artifact unless a CI lane
+  actually builds and verifies it. For a post-publication rebuild, pass
+  `source_ref` equal to the immutable tag or exact commit and verify the
+  staged archive and BUILDINFO retain that commit.
 - Android: signed production APK(s) verified against the expected
   certificate and version/ABI metadata, plus provenance JSON and checksums.
   Do not publish unsigned or debug APKs. If the signer rejects an already

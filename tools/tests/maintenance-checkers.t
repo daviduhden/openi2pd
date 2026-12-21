@@ -311,6 +311,7 @@ sub workflow_crash_fixtures {
         'current workflow crash commands expose code locations only' );
     linux_floor_workflow_fixtures( $tmp, $checker );
     android_workflow_fixtures( $tmp, $checker );
+    stage_candidate_workflow_fixtures( $tmp, $checker );
     windows_workflow_fixtures( $tmp, $checker );
     openbsd_workflow_fixtures( $tmp, $checker );
     crypto_workflow_fixtures( $tmp, $checker );
@@ -620,6 +621,46 @@ q{Android AVD producer and emulator must share a verified lookup directory};
         'API floor diagnostic identifies the overlay contract'
     );
     write_file( $overlay, $overlay_source );
+    return;
+}
+
+sub stage_candidate_workflow_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my ( $code, $out );
+    my $action = File::Spec->catfile( $tmp, '.github', 'actions',
+        'stage-candidate', 'action.yml' );
+    my $action_source = read_fixture_file($action);
+    my $tar_archive   = $action_source;
+    ok(
+        $tar_archive =~ s/archive="\$name[.]zip"/archive="\$name.tar.gz"/,
+        'fixture downgrades Windows candidate archive to tar.gz'
+    );
+    write_file( $action, $tar_archive );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker rejects a tar.gz Windows candidate' );
+    like(
+        $out,
+        qr/pinned[ ]ZIP[ ]contract[ ]lacks/x,
+        'diagnostic identifies the ZIP staging contract'
+    );
+    write_file( $action, $action_source );
+    my $windows = File::Spec->catfile( $tmp, '.github', 'workflows',
+        'build-windows.yml' );
+    my $windows_source = read_fixture_file($windows);
+    my $missing_stage  = $windows_source;
+    ok(
+        $missing_stage =~ s/path: [.]workflow-stage/path: .workflow-stage-missing/,
+        'fixture removes the current staging action checkout path'
+    );
+    write_file( $windows, $missing_stage );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'workflow checker requires pinned rebuild staging action' );
+    like(
+        $out,
+        qr/pinned[ ]rebuild[ ]contract[ ]lacks[ ]path:/x,
+        'diagnostic identifies the staging action checkout path'
+    );
+    write_file( $windows, $windows_source );
     return;
 }
 

@@ -105,7 +105,7 @@ using the static Linux build; verify checksums and BUILDINFO before upgrading.
 ## Windows
 
 Build with the [Windows guide](../devs/building/windows.md), or use the
-Windows x86_64 release archive (which includes runtime DLLs and
+Windows x86_64 release `.zip` archive (which includes runtime DLLs and
 `openi2pd.chm`). The x86 source-build path remains documented, but x86 is not a
 maintained release artifact unless a CI lane builds and verifies it. The
 Windows XP build path was removed because the C++23 toolchain and current

@@ -285,11 +285,13 @@ version branches (`release/*`, `stable/*`, `beta/*`, `4.0.0`, `v4.0.0` or
 git-flow equivalents); releases are immutable tags on validated `main`.
 For a main candidate, correlate each job with the full commit and run
 attempt. Review failed and successful logs before accepting the
-stage-candidate manifests. Run release-preparation.yml with long_soak
-enabled and never retain the private daemon directory from
-tests/daemon-recovery.pl. Publication stays separate from every build
-workflow and is performed manually by the coordinator after explicit
-authorization.
+stage-candidate manifests. Stage-candidate emits ZIP archives on Windows
+and tar.gz elsewhere; a pinned Windows rebuild passes `source_ref` and
+must verify that checked-out HEAD and BUILDINFO match that exact commit.
+Run release-preparation.yml with long_soak enabled and never retain the
+private daemon directory from tests/daemon-recovery.pl. Publication stays
+separate from every build workflow and is performed manually by the
+coordinator after explicit authorization.
 
 - When Android Lint stalls, inspect the arm64 JUnit XML separately.
   Compare both delayed samples in `android-lint-stacks.txt` for repeated
