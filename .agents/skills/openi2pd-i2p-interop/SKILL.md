@@ -727,3 +727,8 @@ advertised MTU and the last attempted test. None proves a live mapping.
   admission. Compare the handshake clock in milliseconds with token
   expiry in seconds only after conversion. Check remaining room after
   the hybrid frame, address and optional relay tag before minting.
+
+- In SSU2 byte-window traces distinguish bytes first acknowledged
+  on the current path from packet counts, duplicate ACKs and retries.
+  Capture the first unsent sequence before retransmitting a loss flight.
+  Keep default activation pending comparative latency and fairness data.

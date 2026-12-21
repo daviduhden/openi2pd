@@ -956,6 +956,8 @@ namespace transport
 		if (m_SentPackets.empty ()) return 0;
 		std::map<uint32_t, std::shared_ptr<SSU2SentPacket>> resentPackets;
 		bool congestion = false;
+		const auto nextPacket = m_SendPacketNum;
+		std::optional<uint32_t> newestLoss;
 		size_t smallest = SSU2_MAX_PACKET_SIZE, largest = 0;
 		for (auto it = m_SentPackets.begin (); it != m_SentPackets.end ();)
 		{
@@ -967,6 +969,7 @@ namespace transport
 				continue;
 			}
 			congestion = true;
+			if (!m_PathChallenge && m_PathMtu.CurrentPath (it->first)) newestLoss = it->first;
 			if (!m_PathChallenge && !it->second->numResends && m_PathMtu.CurrentPath (it->first)
 				&& it->second->payloadSize <= m_PathMtu.Current ())
 			{
@@ -995,8 +998,11 @@ namespace transport
 		if (congestion)
 		{
 			m_LastResendTime = ts;
-			m_WindowSize >>= 1; // /2
-			if (m_WindowSize < SSU2_MIN_WINDOW_SIZE) m_WindowSize = SSU2_MIN_WINDOW_SIZE;
+			if (!m_Server.m_ByteWindow)
+				m_WindowSize = std::max (SSU2_MIN_WINDOW_SIZE, m_WindowSize / 2);
+			else if (newestLoss)
+				m_WindowSize = m_Congestion.Lost (*newestLoss, nextPacket, m_MaxPayloadSize,
+					m_RTT, SSU2ByteWindow::Clock::now ());
 		}
 		if (largest)
 		{
@@ -3363,11 +3369,12 @@ namespace transport
 		while (it != m_SentPackets.end () && it->first < firstPacketNum) it++; // find first acked packet
 		if (it == m_SentPackets.end () || it->first > lastPacketNum) return; // not found
 		auto it1 = it;
-		int numPackets = 0;
+		size_t numPackets = 0, delivered = 0;
 		while (it1 != m_SentPackets.end () && it1->first <= lastPacketNum)
 		{
 			if (!m_PathChallenge && !it1->second->numResends && m_PathMtu.CurrentPath (it1->first))
 			{
+				delivered += it1->second->payloadSize;
 				m_PathMtu.Ack (it1->first, it1->second->payloadSize);
 				m_MaxPayloadSize = m_PathMtu.Current ();
 			}
@@ -3401,7 +3408,12 @@ namespace transport
 			numPackets++;
 		}
 		m_SentPackets.erase (it, it1);
-		if (numPackets > 0)
+		if (m_Server.m_ByteWindow)
+		{
+			if (delivered)
+				m_WindowSize = m_Congestion.Delivered (delivered, m_MaxPayloadSize, SSU2ByteWindow::Clock::now ());
+		}
+		else if (numPackets > 0)
 		{
 			m_WindowSize += numPackets;
 			if (m_WindowSize > SSU2_MAX_WINDOW_SIZE) m_WindowSize = SSU2_MAX_WINDOW_SIZE;
@@ -5572,6 +5584,7 @@ namespace transport
 			m_PathMtu.Reset (
 				m_MaxPayloadSize, m_RemoteEndpoint.address ().is_v6 (), GetVersion (), m_SendPacketNum, true);
 			m_MaxPayloadSize = m_PathMtu.Current ();
+			m_Congestion = SSU2ByteWindow {};
 			m_WindowSize = SSU2_MIN_WINDOW_SIZE;
 		}
 		else

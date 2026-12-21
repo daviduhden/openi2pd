@@ -146,6 +146,7 @@ ntcp2.version                          | Protocol version. 2 - standard crypto, 
 Option                                 | Description
 -------------------------------------- | --------------------------------------
 ssu2.enabled                           | Enable SSU2 (default: true)
+ssu2.bytewindow                        | Experimental byte-based congestion control (default false). Credits newly acknowledged first transmissions on the current path. Reduces once per loss flight and resets on migration. Compare latency, throughput and fairness before deployment.
 ssu2.maxsessions                       | Limit pending and registered SSU2 sessions across both IP families (default 1024, range 1–8192). The last 5% rounded down are reserved for outbound sessions. Pending promotion uses one slot. Retained sessions count until destruction.
 ssu2.published                         | Enable incoming SSU2 connections. (default: true)
 ssu2.port                              | Port to listen for incoming SSU2 connections (default: auto - 'port' from general section)

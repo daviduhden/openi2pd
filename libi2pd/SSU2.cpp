@@ -102,6 +102,7 @@ namespace transport
 				m_ProxyAuthority = std::make_shared<ProxyAuthority> ();
 				m_ProxyAuthority->owner = this;
 			}
+			i2p::config::GetOption ("ssu2.bytewindow", m_ByteWindow);
 			StartIOService ();
 			i2p::config::GetOption ("ssu2.published", m_IsPublished);
 			int sessionLimit = 1024;

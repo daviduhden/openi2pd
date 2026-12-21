@@ -478,6 +478,8 @@ namespace config
 
 		options_description ssu2 ("SSU2 Options");
 		ssu2.add_options () ("ssu2.enabled", value<bool> ()->default_value (true), "Enable SSU2 (default: enabled)") (
+			"ssu2.bytewindow", value<bool> ()->default_value (false),
+			"Use experimental delivery-based SSU2 congestion control") (
 			"ssu2.maxsessions", value<int> ()->default_value (1024),
 			"Limit SSU2 sessions including pending connections (1-8192)") (
 			"ssu2.published", value<bool> ()->default_value (true), "Publish SSU2 (default: enabled)") ("ssu2.port",

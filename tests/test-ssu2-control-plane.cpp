@@ -494,6 +494,22 @@ void TestPeerTestEndpointValidation ()
 
 int main ()
 {
+	{
+		using i2p::transport::SSU2ByteWindow;
+		SSU2ByteWindow window;
+		const SSU2ByteWindow::Clock::time_point start {};
+		const auto sample = start + std::chrono::milliseconds (100);
+		assert (window.Delivered (999, 1000, start) == 16);
+		assert (window.Delivered (1, 1000, start) == 17);
+		assert (window.Delivered (47000, 1000, sample) == 64);
+		assert (window.Delivered (0, 1000, sample) == 64);
+		assert (window.Lost (8, 64, 1000, 100, sample) == 48);
+		assert (window.Lost (63, 65, 1000, 100, sample) == 48);
+		assert (window.Delivered (47999, 1000, sample) == 48);
+		assert (window.Delivered (1, 1000, sample) == 49);
+		assert (window.Lost (64, 80, 1000, 100, sample + std::chrono::seconds (6)) == 24);
+		assert (window.Lost (80, 81, 1000, 0, sample + std::chrono::seconds (7)) == 16);
+	}
 	using i2p::transport::SSU2Capacity;
 	SSU2Capacity capacity;
 	capacity.Configure (20);

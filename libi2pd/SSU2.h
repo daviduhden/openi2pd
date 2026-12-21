@@ -386,6 +386,7 @@ namespace transport
 		boost::asio::ip::udp::socket m_SocketV4, m_SocketV6;
 		boost::asio::ip::address m_AddressV4, m_AddressV6;
 		SSU2Capacity m_Capacity;
+		bool m_ByteWindow = false;
 		SSU2Sessions m_Sessions;
 		std::unordered_map<i2p::data::IdentHash, std::weak_ptr<SSU2Session>> m_SessionsByRouterHash;
 		mutable std::mutex m_SessionsByRouterHashMutex;

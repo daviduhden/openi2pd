@@ -15,6 +15,7 @@
 #ifndef SSU2_SESSION_H__
 #define SSU2_SESSION_H__
 
+#include <chrono>
 #include <memory>
 #include <optional>
 #include <functional>
@@ -841,6 +842,70 @@ namespace transport
 		bool m_SmallDelivered = false;
 	};
 
+	/// Experimental, session-thread only. Credit newly retired
+	/// payloads once. Sequence numbers never wrap within a session.
+	class SSU2ByteWindow
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+
+		/// Grow by delivered bytes up to the loss threshold, then by
+		/// one datagram per window. Sample over at least 100 ms.
+		size_t Delivered (size_t bytes, size_t mtu, Clock::time_point now)
+		{
+			if (!mtu || !bytes) return m_Limit;
+			if (!m_Start || now - *m_Start > std::chrono::seconds (5))
+			{
+				m_Start = now;
+				m_Bytes = m_Rate = 0;
+			}
+			m_Bytes += bytes;
+			const auto ms = std::chrono::duration_cast<std::chrono::milliseconds> (now - *m_Start).count ();
+			if (ms >= 100)
+			{
+				const auto sample = m_Bytes * 1000 / static_cast<uint64_t> (ms);
+				m_Rate = m_Rate ? (7 * m_Rate + sample) / 8 : sample;
+				m_Start = now;
+				m_Bytes = 0;
+			}
+			m_Credit += bytes;
+			while (m_Limit < SSU2_MAX_WINDOW_SIZE)
+			{
+				const auto cost = mtu * (m_Limit < m_Threshold ? 1 : m_Limit);
+				if (m_Credit < cost) break;
+				m_Credit -= cost;
+				++m_Limit;
+			}
+			if (m_Limit == SSU2_MAX_WINDOW_SIZE) m_Credit = 0;
+			return m_Limit;
+		}
+
+		/// The first loss covers every packet already in flight.
+		/// Limit the bandwidth-delay estimate to half through
+		/// three quarters of the old window.
+		size_t Lost (uint32_t newestLoss, uint32_t nextPacket, size_t mtu, double rttMs, Clock::time_point now)
+		{
+			if (newestLoss < m_RecoveryEnd) return m_Limit;
+			m_RecoveryEnd = nextPacket;
+			size_t target = m_Limit / 2;
+			if (m_Start && now - *m_Start <= std::chrono::seconds (5) && mtu && rttMs > 0 && rttMs < 60000)
+			{
+				const auto estimate = m_Rate * static_cast<uint64_t> (rttMs) / 1000 / mtu;
+				target = std::clamp<size_t> (static_cast<size_t> (std::min<uint64_t> (estimate, SSU2_MAX_WINDOW_SIZE)),
+					target, m_Limit * 3 / 4);
+			}
+			m_Credit = 0;
+			m_Threshold = m_Limit = std::max (SSU2_MIN_WINDOW_SIZE, target);
+			return m_Limit;
+		}
+
+	private:
+		std::optional<Clock::time_point> m_Start;
+		uint64_t m_Bytes = 0, m_Rate = 0;
+		size_t m_Credit = 0, m_Limit = SSU2_MIN_WINDOW_SIZE, m_Threshold = SSU2_MAX_WINDOW_SIZE;
+		uint32_t m_RecoveryEnd = 0;
+	};
+
 	struct SSU2SentPacket
 	{
 		uint8_t payload[SSU2_MAX_PACKET_SIZE];
@@ -1238,6 +1303,7 @@ namespace transport
 		int m_MsgLocalExpirationTimeout;
 		int m_MsgLocalSemiExpirationTimeout;
 		size_t m_WindowSize, m_RTO;
+		SSU2ByteWindow m_Congestion;
 		uint32_t m_RelayTag; // between Bob and Charlie
 		mutable std::mutex m_OnEstablishedMutex;
 		OnEstablished m_OnEstablished; // callback from Established, guarded by m_OnEstablishedMutex
