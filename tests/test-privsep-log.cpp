@@ -838,6 +838,27 @@ int main ()
 		struct stat info { };
 		assert (stat (path.c_str (), &info) == 0);
 		assert (static_cast<uint64_t> (info.st_size) == MAX_LOG_SINK_BYTES);
+		const auto next = path + ".next";
+		auto exercise = [&path] (char expected)
+		{
+			RunScenario (
+				[&path, expected] (Channel & channel)
+				{
+					assert (channel.Send ({ MessageType::ConfigureRotatingLog, 1, LogConfig (false, path, "test") }));
+					assert (channel.Send ({ MessageType::LogRecord, 2, EncodeLogRecord (4, 1, "rotate") }));
+					auto response = channel.Receive (3000);
+					assert (response && *response && (**response).requestId == 2);
+					assert ((**response).type == MessageType::LogDelivery);
+					assert ((**response).payload == std::string (1, expected));
+					assert (channel.Send ({ MessageType::Shutdown, 3, { } }));
+				}, 0);
+		};
+		exercise (2);
+		assert (stat (next.c_str (), &info) == 0 && info.st_size > 0);
+		assert (truncate (next.c_str (), static_cast<off_t> (MAX_LOG_SINK_BYTES)) == 0);
+		exercise (0);
+		assert (stat (path.c_str (), &info) == 0 && static_cast<uint64_t> (info.st_size) == MAX_LOG_SINK_BYTES);
+		unlink (next.c_str ());
 		unlink (path.c_str ());
 	}
 

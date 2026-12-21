@@ -289,7 +289,7 @@ namespace util
 		std::thread logSupervisor;
 		std::atomic<bool> logSupervisorStop { false };
 		std::chrono::steady_clock::time_point logWorkerStarted;
-		bool privsepLog = false;
+		bool privsepLog = false, rotateLog = false;
 		bool verifierPrepared = false;
 		bool privsepArtifacts = false;
 		bool privsepSyslog = false;
@@ -1048,7 +1048,7 @@ namespace util
 		if (!d->logSink)
 		{
 			d->logSink = std::make_unique<i2p::privsep::LogSink> (std::move (channel));
-			configured = d->logSink->ConfigureProxy (d->privsepSyslog, d->privsepLogPath, "open-i2pd");
+			configured = d->logSink->ConfigureProxy (d->privsepSyslog, d->privsepLogPath, "open-i2pd", d->rotateLog);
 			if (!configured)
 			{
 				std::cerr << "Daemon: cannot configure supervisor: " << configured.error () << std::endl;
@@ -1603,6 +1603,11 @@ namespace util
 		// The Windows GUI logs to a file
 		logs = "file";
 #else
+#if defined(_WIN32) || defined(I2PD_NO_PRIVSEP)
+		bool rotateLog = false;
+		i2p::config::GetOption ("privsep.logrotate", rotateLog);
+		if (rotateLog) return false;
+#endif
 		if (isDaemon && (logs == "" || logs == "stdout")) logs = "file";
 #endif
 
@@ -1615,8 +1620,10 @@ namespace util
 		// The runtime policy drops proc/exec. The supervisor itself owns
 		// bounded log-worker replacement; the core must not attempt to fork a
 		// replacement supervisor after that policy is installed.
+		i2p::config::GetOption ("privsep.logrotate", d->rotateLog);
 		bool openbsdPledge = false, openbsdUnveil = false;
 		i2p::config::GetOption ("openbsd.pledge_enabled", openbsdPledge);
+		if (d->rotateLog && (!d->privsepLog || logs != "file")) return false;
 		i2p::config::GetOption ("openbsd.unveil_enabled", openbsdUnveil);
 		d->privsepCanRestart = !(openbsdPledge || openbsdUnveil);
 #endif
@@ -2049,7 +2056,16 @@ namespace util
 			// callback below never observes a replaced or freed sink.
 			auto * sink = d->logSink.get ();
 			i2p::log::Logger ().SetSink ([sink] (LogLevel level, std::time_t timestamp, std::string_view text)
-				{ sink->Write (static_cast<uint8_t> (level), timestamp, text); });
+				{
+					const auto slot = sink->Write (static_cast<uint8_t> (level), timestamp, text);
+					auto & logger = i2p::log::Logger ();
+					if (!slot) logger.RecordWorkerDrop ();
+					else
+					{
+						logger.RecordWorkerDelivery (slot != 3);
+						if (slot != 3) logger.RecordWorkerSlot (slot);
+					}
+				});
 		}
 #elif defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 		if (!d->windowsLogPath.empty ())

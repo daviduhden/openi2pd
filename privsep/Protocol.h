@@ -165,10 +165,12 @@ enum class MessageType : uint16_t
 	ConfigureStream = 40,
 	StreamExchange = 41,
 	StreamReply = 42,
-	StreamSession = 43
+	StreamSession = 43,
+	ConfigureRotatingLog = 44,
+	LogDelivery = 45
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::StreamSession);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::LogDelivery);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -413,6 +415,9 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 		DescriptorPolicy::None },
 	{ MessageType::StreamSession, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 43,
 		DescriptorPolicy::RequiredSocket },
+	{ MessageType::ConfigureRotatingLog, 6, MessageDirection::Request,
+		RoleBit (EndpointRole::Supervisor) | RoleBit (EndpointRole::Log), 12297, DescriptorPolicy::None },
+	{ MessageType::LogDelivery, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 1, DescriptorPolicy::None },
 };
 
 constexpr const MessageSpec * FindMessageSpec (uint16_t type)

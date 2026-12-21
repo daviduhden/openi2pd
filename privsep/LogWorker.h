@@ -95,7 +95,7 @@ public:
 	 * the supervisor when the log worker itself owns the filesystem
 	 * capability; the supervisor never opens the log file.
 	 */
-	i2p::expected<void, std::string> ConfigureProxy (bool useSyslog, std::string_view path, std::string_view tag);
+	i2p::expected<void, std::string> ConfigureProxy (bool useSyslog, std::string_view path, std::string_view tag, bool rotate = false);
 	/*
 	 * Attach a freshly spawned worker after re-sending the configuration.
 	 *
@@ -110,7 +110,8 @@ public:
 	 * Reattach a proxy-owned worker without opening the log file
 	 * locally. */
 	i2p::expected<void, std::string> ReattachProxy (Channel channel);
-	void Write (uint8_t level, std::time_t timestamp, std::string_view text);
+	/// Returns the acknowledged file slot, 0 on loss or 3 for send-only.
+	uint8_t Write (uint8_t level, std::time_t timestamp, std::string_view text);
 	i2p::expected<void, std::string> Shutdown ();
 	bool IsOpen () const;
 	bool IsShutdown () const;
@@ -143,7 +144,7 @@ private:
 	 * refused before the payload is read.
 	 */
 	i2p::expected<void, std::string> ConfigureChannel (
-		Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, int fd);
+		Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, int fd, bool rotate = false);
 	i2p::expected<void, std::string> WaitForPong (Channel & channel, uint32_t expected, int timeoutMs);
 	void CountDroppedLocked (bool workerUnavailable);
 	mutable std::mutex m_Mutex;
@@ -163,6 +164,8 @@ private:
 	 * it. */
 	bool m_ChannelFailed = false;
 	bool m_Syslog = false;
+	bool m_Rotate = false;
+	std::mutex m_Delivery;
 	std::string m_Path;
 	std::string m_Tag;
 };

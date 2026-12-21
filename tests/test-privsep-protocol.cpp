@@ -141,7 +141,9 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 43);
+	assert (MAX_MESSAGE_TYPE == 45);
+	assert (AllowsOperation (EndpointRole::Supervisor, MessageType::ConfigureRotatingLog));
+	assert (!AllowsOperation (EndpointRole::Log, MessageType::LogDelivery));
 	assert (AllowsOperation (EndpointRole::Network, MessageType::ConfigureStream));
 	assert (!AllowsOperation (EndpointRole::Core, MessageType::StreamExchange));
 	assert (AllowsOperation (EndpointRole::Core, MessageType::StreamSession));

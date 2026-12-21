@@ -71,7 +71,7 @@ bool IsProcessCreationForbidden ()
 
 namespace
 {
-	bool ReadLogConfig (Channel & channel, bool & useSyslog, std::string & path, std::string & tag)
+	bool ReadLogConfig (Channel & channel, bool & rotate, bool & useSyslog, std::string & path, std::string & tag)
 	{
 		while (true)
 		{
@@ -107,7 +107,8 @@ namespace
 				(void)channel.Send (Message { MessageType::Pong, message.requestId, { } }, 500);
 				continue;
 			}
-			if (message.type != MessageType::ConfigureLog)
+			rotate = message.type == MessageType::ConfigureRotatingLog;
+			if (!rotate && message.type != MessageType::ConfigureLog)
 			{
 				std::cerr << "privsep supervisor: expected ConfigureLog" << std::endl;
 				return false;
@@ -751,10 +752,10 @@ int RunSupervisor (int fd)
 	// active and reserve log workers are created and configured while the
 	// supervisor is still unpledged. On Linux it is read only after the
 	// supervisor's capability drop.
-	bool useSyslog = false;
+	bool rotate = false, useSyslog = false;
 	std::string path, tag;
 #if defined(__OpenBSD__)
-	if (!ReadLogConfig (control, useSyslog, path, tag)) return 1;
+	if (!ReadLogConfig (control, rotate, useSyslog, path, tag)) return 1;
 #endif
 
 	// The supervisor process owns at most the active worker and one
@@ -796,7 +797,7 @@ int RunSupervisor (int fd)
 		}
 		process = std::make_unique<ChildProcess> (std::move (*spawned));
 		logSink = std::make_unique<LogSink> (std::move (process->ChannelFd ()));
-		auto configured = logSink->ConfigureProxy (useSyslog, path, tag);
+		auto configured = logSink->ConfigureProxy (useSyslog, path, tag, rotate);
 		if (!configured || !logSink->IsOpen ())
 		{
 			std::cerr << "privsep supervisor: cannot configure log worker: "
@@ -859,7 +860,7 @@ int RunSupervisor (int fd)
 #endif
 	// Configuration is parsed only after the Linux capability drop and
 	// before any worker exists on this platform.
-	if (!ReadLogConfig (control, useSyslog, path, tag)) return 1;
+	if (!ReadLogConfig (control, rotate, useSyslog, path, tag)) return 1;
 	/*
 	 * Spawn a replacement worker and configure it through a fresh sink.
 	 * Linux has no pledge(2): fork+exec is its supervisor mechanism and is
@@ -878,7 +879,7 @@ int RunSupervisor (int fd)
 		worker = std::make_unique<ChildProcess> (std::move (*spawned));
 		sink = std::make_unique<LogSink> (std::move (worker->ChannelFd ()));
 		status.NoteStarting (LOG_WORKER, generation, "configuring log worker");
-		auto configured = sink->ConfigureProxy (useSyslog, path, tag);
+		auto configured = sink->ConfigureProxy (useSyslog, path, tag, rotate);
 		if (!configured || !sink->IsOpen ())
 		{
 			std::cerr << "privsep supervisor: cannot configure log worker: "
@@ -1030,7 +1031,10 @@ int RunSupervisor (int fd)
 			protocolFailed = true;
 			break;
 		}
-		sink->Write (std::get<0> (*record), static_cast<std::time_t> (std::get<1> (*record)), std::get<2> (*record));
+		const auto slot = sink->Write (std::get<0> (*record), static_cast<std::time_t> (std::get<1> (*record)), std::get<2> (*record));
+		if (rotate && !control.Send ({ MessageType::LogDelivery, message.requestId,
+				std::string (1, static_cast<char> (slot)) }, 500))
+			return 1;
 		// Publish the client-side drop counter only when it moved, so the
 		// status mutex is not taken for every record.
 		const auto dropped = sink->GetWorkerDroppedCount ();

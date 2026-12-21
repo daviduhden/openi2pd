@@ -297,12 +297,11 @@ namespace tui
 #endif
 #if defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 			AppendField (payload, "storage.fixed.delegated", static_cast<bool> (i2p::data::GetRouterPersistenceReader ()));
+#endif
+			AppendField (payload, "log.worker.slot", i2p::log::Logger ().WorkerSlot ());
 			AppendField (payload, "log.worker.dropped", i2p::log::Logger ().GetWorkerDrops ());
-#ifdef _WIN32
 			AppendField (payload, "log.worker.confirmed", i2p::log::Logger ().WorkerConfirmed ());
 			AppendField (payload, "log.worker.unknown", i2p::log::Logger ().WorkerUnconfirmed ());
-#endif
-#endif
 
 			AppendField (payload, "network.v4", i2p::context.SupportsV4 ());
 			AppendField (payload, "network.v6", i2p::context.SupportsV6 ());

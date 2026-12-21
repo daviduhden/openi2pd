@@ -304,7 +304,7 @@ namespace
 	int OpenLogFile (std::string_view path)
 	{
 		std::string copy (path);
-		int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC;
+		int flags = O_WRONLY | O_CREAT | O_APPEND | O_CLOEXEC | O_NONBLOCK;
 #ifdef O_NOFOLLOW
 		flags |= O_NOFOLLOW;
 #endif
@@ -397,7 +397,7 @@ namespace
 	{
 		struct stat info { };
 		const int fd = file ? fileno (file) : -1;
-		if (fd < 0 || fstat (fd, &info) != 0 || info.st_size < 0) return 0;
+		if (fd < 0 || fstat (fd, &info) != 0 || info.st_size < 0) return MAX_LOG_SINK_BYTES;
 		return static_cast<uint64_t> (info.st_size);
 	}
 }
@@ -428,7 +428,7 @@ i2p::expected<void, std::string> LogSink::WaitForPong (Channel & channel, uint32
 }
 
 i2p::expected<void, std::string> LogSink::ConfigureChannel (
-	Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, int fd)
+	Channel & channel, bool useSyslog, std::string_view path, std::string_view tag, int fd, bool rotate)
 {
 	// The frame type follows the capability, not the call site: the
 	// registry declares ConfigureLogFd as RequiredFile, so a frame of that
@@ -436,7 +436,8 @@ i2p::expected<void, std::string> LogSink::ConfigureChannel (
 	// policy before the payload is parsed. A syslog or foreground sink has
 	// nothing to hand over and must use the descriptor-free ConfigureLog
 	// frame instead of failing the handshake.
-	const MessageType type = fd >= 0 ? MessageType::ConfigureLogFd : MessageType::ConfigureLog;
+	const MessageType type = rotate ? MessageType::ConfigureRotatingLog
+		: (fd >= 0 ? MessageType::ConfigureLogFd : MessageType::ConfigureLog);
 	auto encoded = EncodeLogConfig (useSyslog, path, tag);
 	if (!encoded)
 		return i2p::unexpected (std::string ("invalid log configuration: ") + std::string (encoded.error ().text));
@@ -486,12 +487,14 @@ i2p::expected<void, std::string> LogSink::Configure (bool useSyslog, std::string
 	return { };
 }
 
-i2p::expected<void, std::string> LogSink::ConfigureProxy (bool useSyslog, std::string_view path, std::string_view tag)
+i2p::expected<void, std::string> LogSink::ConfigureProxy (bool useSyslog, std::string_view path, std::string_view tag, bool rotate)
 {
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (m_Configured) return i2p::unexpected ("log sink already configured");
 	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
-	auto configured = ConfigureChannel (*m_Channel, useSyslog, path, tag, -1);
+	if (rotate && (useSyslog || path.empty ())) return i2p::unexpected ("rotation requires file logging");
+	m_Rotate = rotate;
+	auto configured = ConfigureChannel (*m_Channel, useSyslog, path, tag, -1, rotate);
 	if (!configured)
 	{
 		if (m_Channel) m_Channel->Close ();
@@ -513,9 +516,11 @@ i2p::expected<void, std::string> LogSink::ConfigureProxy (bool useSyslog, std::s
 // restored worker needs its own capability.
 i2p::expected<void, std::string> LogSink::Reattach (Channel channel)
 {
+	std::lock_guard delivery (m_Delivery);
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (!m_Configured) return i2p::unexpected ("log sink is not configured");
 	if (m_Shutdown) return i2p::unexpected ("log sink is shut down");
+	if (m_Rotate) return i2p::unexpected ("proxy reattachment required");
 	int logFd = -1;
 	if (!m_Syslog && !m_Path.empty ())
 	{
@@ -534,7 +539,6 @@ i2p::expected<void, std::string> LogSink::Reattach (Channel channel)
 		channel.Close ();
 		return configured;
 	}
-	if (m_Channel) m_Channel->Close ();
 	m_Channel = std::make_shared<Channel> (std::move (channel));
 	m_ChannelFailed = false;
 	return { };
@@ -542,17 +546,17 @@ i2p::expected<void, std::string> LogSink::Reattach (Channel channel)
 
 i2p::expected<void, std::string> LogSink::ReattachProxy (Channel channel)
 {
+	std::lock_guard delivery (m_Delivery);
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (!m_Configured) return i2p::unexpected ("log sink is not configured");
 	if (m_Shutdown) return i2p::unexpected ("log sink is shut down");
 	if (!channel.IsOpen ()) return i2p::unexpected ("invalid replacement channel");
-	auto configured = ConfigureChannel (channel, m_Syslog, m_Path, m_Tag, -1);
+	auto configured = ConfigureChannel (channel, m_Syslog, m_Path, m_Tag, -1, m_Rotate);
 	if (!configured)
 	{
 		channel.Close ();
 		return configured;
 	}
-	if (m_Channel) m_Channel->Close ();
 	m_Channel = std::make_shared<Channel> (std::move (channel));
 	m_ChannelFailed = false;
 	return { };
@@ -564,26 +568,54 @@ void LogSink::CountDroppedLocked (bool workerUnavailable)
 	if (workerUnavailable) ++m_WorkerDropped;
 }
 
-void LogSink::Write (uint8_t level, std::time_t timestamp, std::string_view text)
+uint8_t LogSink::Write (uint8_t level, std::time_t timestamp, std::string_view text)
 {
-	if (!IsLevel (level)) return;
+	if (!IsLevel (level)) return 0;
+	std::unique_lock delivery (m_Delivery, std::defer_lock);
+	uint32_t id = 0;
 	std::shared_ptr<Channel> channel;
 	{
 		std::lock_guard<std::mutex> lock (m_Mutex);
-		if (m_Shutdown) return;
+		if (m_Shutdown) return 0;
+		if (m_Rotate)
+		{
+			if (!delivery.try_lock ())
+			{
+				CountDroppedLocked (true);
+				return 0;
+			}
+			if (++m_NextRequest == 0) ++m_NextRequest;
+			id = m_NextRequest;
+		}
 		channel = m_Channel;
 		if (m_ChannelFailed || !channel || !channel->IsOpen ())
 		{
 			CountDroppedLocked (true);
-			return;
+			return 0;
 		}
 	}
-	Message message { MessageType::LogRecord, 0, EncodeLogRecord (level, static_cast<int64_t> (timestamp), text) };
+	Message message { MessageType::LogRecord, id, EncodeLogRecord (level, static_cast<int64_t> (timestamp), text) };
 	// The send is deliberately outside m_Mutex: a wedged worker must cost
 	// one bounded slow record, never the router's logger thread and every
 	// other sink reader for up to the send timeout.
-	const auto sent = channel->Send (message, 1000);
-	if (sent) return;
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (1000);
+	if (channel->SendUntil (message, deadline))
+	{
+		if (!id) return 3;
+		auto reply = channel->ReceiveUntil (deadline);
+		if (reply && *reply && (**reply).type == MessageType::LogDelivery && (**reply).requestId == id
+			&& (**reply).payload.size () == 1)
+		{
+			const auto slot = static_cast<uint8_t> ((**reply).payload.front ());
+			if (slot == 1 || slot == 2) return slot;
+			if (!slot)
+			{
+				std::lock_guard lock (m_Mutex);
+				CountDroppedLocked (true);
+				return 0;
+			}
+		}
+	}
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	CountDroppedLocked (true); // drop logs; never fall back to a local file
 	if (m_Channel == channel)
@@ -595,6 +627,7 @@ void LogSink::Write (uint8_t level, std::time_t timestamp, std::string_view text
 		m_ChannelFailed = true;
 		m_Channel.reset ();
 	}
+	return 0;
 }
 
 uint64_t LogSink::DroppedCount () const
@@ -617,12 +650,12 @@ uint64_t LogSink::GetWorkerDroppedCount () const
 // regardless.
 i2p::expected<void, std::string> LogSink::Shutdown ()
 {
+	std::lock_guard delivery (m_Delivery);
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	m_Shutdown = true;
 	if (!m_Channel || !m_Channel->IsOpen ()) return { };
 	Message message { MessageType::Shutdown, 0, { } };
 	auto result = m_Channel->Send (message, 1000);
-	m_Channel->Close ();
 	m_Channel.reset ();
 	return result;
 }
@@ -673,6 +706,8 @@ int RunLogWorker (int fd)
 
 	LogConfig config;
 	FILE * file = nullptr;
+	std::unique_ptr<FILE, int (*) (FILE *)> reserve (nullptr, &fclose);
+	bool rotate = false, secondary = false;
 	// Bytes already appended to the file sink. The budget is a
 	// compile-time policy: the configuration frame has no spare field and
 	// adding one would change the wire format for every existing worker.
@@ -720,6 +755,7 @@ int RunLogWorker (int fd)
 		}
 		switch (message.type)
 		{
+		case MessageType::ConfigureRotatingLog:
 		case MessageType::ConfigureLog:
 		case MessageType::ConfigureLogFd:
 		{
@@ -750,6 +786,21 @@ int RunLogWorker (int fd)
 				std::cerr << "privsep log: NUL in configuration" << std::endl;
 				closeMessageFd ();
 				return 1;
+			}
+			rotate = message.type == MessageType::ConfigureRotatingLog;
+			if (rotate)
+			{
+				if (useSyslog || path.empty () || path.size () + 5 > MAX_PATH_SIZE) return 1;
+				const auto next = path + ".next";
+				const int fd = OpenLogFile (next);
+				if (fd < 0) return 1;
+				if (ValidateLogDescriptorIdentity (fd, next) && fchmod (fd, S_IRUSR | S_IWUSR) == 0)
+					reserve.reset (fdopen (fd, "a"));
+				if (!reserve)
+				{
+					close (fd);
+					return 1;
+				}
 			}
 			const bool fdMode = message.type == MessageType::ConfigureLogFd;
 			int legacyFd = -1;
@@ -808,7 +859,7 @@ int RunLogWorker (int fd)
 					closeMessageFd ();
 					return 1;
 				}
-				if (fchmod (legacyFd, S_IRUSR | S_IWUSR) != 0)
+				if (!ValidateLogDescriptorIdentity (legacyFd, path) || fchmod (legacyFd, S_IRUSR | S_IWUSR) != 0)
 				{
 					std::cerr << "privsep log: cannot restrict log file: " << strerror (errno) << std::endl;
 					close (legacyFd);
@@ -894,12 +945,27 @@ int RunLogWorker (int fd)
 			if (file)
 			{
 				const std::string record = line + '\n';
+				// A standby may inherit a different size at promotion.
+				if (rotate) sinkBytes = CurrentSinkSize (file);
+				if (reserve && (CurrentSinkSize (reserve.get ()) || !FitsLogSinkBudget (sinkBytes, record.size ())))
+				{
+					if (fclose (file) != 0) return 1;
+					file = reserve.release ();
+					secondary = true;
+					sinkBytes = CurrentSinkSize (file);
+				}
+				auto acknowledge = [&] (char slot)
+				{
+					return !rotate || channel.Send (
+						{ MessageType::LogDelivery, message.requestId, std::string (1, slot) }, 500).has_value ();
+				};
 				if (!FitsLogSinkBudget (sinkBytes, record.size ()))
 				{
 					// The sink reached its byte budget. Stop appending and say so
 					// once, on stderr: the worker keeps draining records so the
 					// channel never wedges, and nothing rotates, truncates or
 					// rewrites the existing content behind the operator's back.
+					if (!acknowledge (0)) return 1;
 					if (!sinkCapped)
 					{
 						sinkCapped = true;
@@ -917,6 +983,7 @@ int RunLogWorker (int fd)
 					return 1;
 				}
 				sinkBytes += record.size ();
+				if (!acknowledge (secondary ? 2 : 1)) return 1;
 			}
 			else
 			{

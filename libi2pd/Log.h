@@ -125,6 +125,7 @@ namespace log
 		std::deque<LogRecord> m_Recent;
 		uint64_t m_RecentSequence;
 		std::atomic<uint64_t> m_QueuedDropped { 0 };
+		std::atomic<unsigned> m_WorkerSlot { 0 };
 		std::atomic<uint64_t> m_WorkerDropped { 0 };
 		std::atomic<uint64_t> m_WorkerConfirmed { 0 }, m_WorkerUnconfirmed { 0 };
 
@@ -289,6 +290,9 @@ namespace log
 		}
 		uint64_t WorkerConfirmed () const noexcept { return m_WorkerConfirmed.load (std::memory_order_relaxed); }
 		uint64_t WorkerUnconfirmed () const noexcept { return m_WorkerUnconfirmed.load (std::memory_order_relaxed); }
+		/// Last file slot acknowledged in this process, zero before delivery.
+		unsigned WorkerSlot () const noexcept { return m_WorkerSlot.load (std::memory_order_relaxed); }
+		void RecordWorkerSlot (unsigned slot) noexcept { m_WorkerSlot.store (slot, std::memory_order_relaxed); }
 		void RecordWorkerDrop () noexcept { m_WorkerDropped.fetch_add (1, std::memory_order_relaxed); }
 		/// Process lifetime total, retained across worker replacements.
 		uint64_t GetWorkerDrops () const noexcept { return m_WorkerDropped.load (std::memory_order_relaxed); }

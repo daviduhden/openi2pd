@@ -160,7 +160,9 @@ namespace config
 		options_description privsep ("Privilege-separation options (platform dependent)");
 		privsep.add_options () ("privsep.enabled", value<bool> ()->default_value (false),
 			"Enable isolated worker processes (log and opt-in storage) (default: false)") ("privsep.log",
-			value<bool> ()->default_value (true), "Isolate log writing in a worker process") ("privsep.routerstorage",
+			value<bool> ()->default_value (true), "Isolate log writing in a worker process") (
+			"privsep.logrotate", value<bool> ()->default_value (false),
+			"Enable acknowledged two-file rollover for an isolated POSIX log") ("privsep.routerstorage",
 			value<bool> ()->default_value (false), "Delegate fixed router state writes to a storage worker") (
 			"privsep.reseedverifier", value<bool> ()->default_value (false),
 			"Require a confined signed reseed extractor on Linux or OpenBSD") (
