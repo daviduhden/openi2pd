@@ -113,6 +113,10 @@ peer or add a hidden external checkout. The reference is for reading only.
   same-CN wrong-curve anchors. A ZIP failure alone cannot demonstrate
   signature enforcement. The test drives `ExtractSigned` in process
   and supplies no evidence about the verifier worker's confinement.
+  Separate certificate provisioning failures from SU3 results. Keep
+  PKCS#8 confined to memory and the anonymous issuer pipe. Check the
+  certificate key and self-signature explicitly against the JCA pair.
+  Java 2.14.1 `CertUtil.loadCert` can merely warn on a bad signature.
 
 - For age summaries use `NetDb::GetLeaseMetadata` under the table lock.
   LS1 lacks a publication time. Keep that bucket separate from expired

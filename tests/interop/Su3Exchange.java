@@ -8,8 +8,9 @@
 import java.nio.file.Files;
 import java.nio.file.Path;
 import java.nio.file.attribute.PosixFilePermissions;
+import java.security.KeyPairGenerator;
 import java.security.PrivateKey;
-import java.security.cert.X509Certificate;
+import java.security.spec.ECGenParameterSpec;
 import java.time.Instant;
 import java.util.Arrays;
 import java.util.Comparator;
@@ -17,9 +18,9 @@ import java.util.concurrent.TimeUnit;
 import java.util.zip.CRC32;
 import java.util.zip.ZipEntry;
 import java.util.zip.ZipOutputStream;
+import javax.security.auth.x500.X500Principal;
 import net.i2p.crypto.CertUtil;
 import net.i2p.crypto.SU3File;
-import net.i2p.crypto.SelfSignedGenerator;
 import net.i2p.crypto.SigType;
 
 /** Produce a signed archive with the pinned core's actual SU3 writer. */
@@ -30,17 +31,56 @@ public final class Su3Exchange {
         if (!valid) throw new IllegalStateException(phase);
     }
 
-    /** Export only the public certificate. Keys stay in this JVM. */
-    private static PrivateKey generate(Path directory, SigType algorithm) throws Exception {
+    /** Keep PKCS#8 in memory and the anonymous input pipe only. */
+    private static PrivateKey generate(Path directory, SigType algorithm, String binary) throws Exception {
         require(algorithm.isAvailable(), "required curve unavailable");
-        var pair = SelfSignedGenerator.generate(SIGNER, null, null, null, null, null, 2, algorithm);
-        var cert = (X509Certificate) pair[2];
-        cert.checkValidity();
+        String curve = switch (algorithm) {
+            case ECDSA_SHA256_P256 -> "secp256r1";
+            case ECDSA_SHA384_P384 -> "secp384r1";
+            case ECDSA_SHA512_P521 -> "secp521r1";
+            default -> throw new IllegalArgumentException("unsupported curve");
+        };
+        var generator = KeyPairGenerator.getInstance("EC");
+        generator.initialize(new ECGenParameterSpec(curve));
+        var pair = generator.generateKeyPair();
         Files.createDirectories(directory);
-        try (var output = Files.newOutputStream(directory.resolve(SIGNER + ".crt"))) {
-            CertUtil.exportCert(cert, output);
+        var file = directory.resolve(SIGNER + ".crt").toFile();
+        issue(directory, binary, file.toPath(), pair.getPrivate().getEncoded(), true);
+        var cert = CertUtil.loadCert(file);
+        cert.checkValidity();
+        var subject = new X500Principal("CN=" + SIGNER);
+        require(subject.equals(cert.getSubjectX500Principal()) && subject.equals(cert.getIssuerX500Principal())
+                && pair.getPublic().equals(cert.getPublicKey()), "test certificate binding");
+        // CertUtil.loadCert can log and continue on a bad self-signature.
+        cert.verify(pair.getPublic());
+        return pair.getPrivate();
+    }
+
+    /** Consume and clear the caller's DER buffer even on launch failure. */
+    private static void issue(Path directory, String binary, Path output, byte[] encoded, boolean valid)
+            throws Exception {
+        require(encoded != null, "unavailable test key");
+        Process issuer = null;
+        try {
+            require(encoded.length > 0 && encoded.length < 1024, "test key size");
+            issuer = new ProcessBuilder(binary, "--certificate")
+                    .directory(directory.toFile()).redirectOutput(output.toFile())
+                    .redirectError(ProcessBuilder.Redirect.DISCARD).start();
+            // One bounded write fits in a fresh Linux pipe even if
+            // the issuer fails to start reading. Close to signal EOF.
+            try (var input = issuer.getOutputStream()) {
+                input.write(encoded);
+            }
+            require(issuer.waitFor(10, TimeUnit.SECONDS) && issuer.exitValue() == (valid ? 0 : 1),
+                    "test certificate");
+            if (!valid) require(Files.size(output) == 0, "unexpected certificate");
+        } finally {
+            Arrays.fill(encoded, (byte) 0);
+            if (issuer != null && issuer.isAlive()) {
+                issuer.destroyForcibly();
+                require(issuer.waitFor(5, TimeUnit.SECONDS), "issuer teardown");
+            }
         }
-        return (PrivateKey) pair[1];
     }
 
     private static void exchange(Path root, String binary, int code) throws Exception {
@@ -52,8 +92,9 @@ public final class Su3Exchange {
         int[] widths = {64, 96, 132};
         int width = widths[code - 1];
         require(algorithm.getCode() == code && algorithm.getSigLen() == width, "curve contract");
-        var key = generate(root.resolve("certificates/reseed"), algorithm);
-        generate(root.resolve("other/reseed"), curves[code % curves.length]);
+        issue(root, binary, root.resolve("invalid.out"), new byte[] {0x30, 0x01}, false);
+        var key = generate(root.resolve("certificates/reseed"), algorithm, binary);
+        generate(root.resolve("other/reseed"), curves[code % curves.length], binary);
 
         // A stored member makes the signed ZIP reproducible at the
         // extraction boundary. Its marker must never enter the netDb.

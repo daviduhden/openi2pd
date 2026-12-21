@@ -5,6 +5,7 @@
  * openi2pd: CI-only verifier of Java-generated ECDSA SU3 files.
  */
 #include <array>
+#include <cerrno>
 #include <cstdint>
 #include <cstdio>
 #include <filesystem>
@@ -17,13 +18,61 @@
 #include <string_view>
 #include <utility>
 #include <vector>
+#include <unistd.h>
+#include <openssl/crypto.h>
+#include <openssl/evp.h>
+#include <openssl/pem.h>
+#include <openssl/x509.h>
 
 #include "FS.h"
+#include "Modern.h"
 #include "Reseed.h"
 
 namespace
 {
 	using namespace i2p::data;
+
+	// CI-only certificate provisioning. Input is a single ephemeral
+	// PKCS#8 key from Java. Emit only its self-signed public X.509
+	// certificate. Never open a key file or dump provider errors.
+	bool IssueCertificate ()
+	{
+		std::array<unsigned char, 1024> bytes {};
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		size_t used = 0;
+		while (used < bytes.size ())
+		{
+			const auto count = ::read (STDIN_FILENO, bytes.data () + used, bytes.size () - used);
+			if (count < 0 && errno == EINTR) continue;
+			if (count < 0) return false;
+			if (!count) break;
+			used += static_cast<size_t> (count);
+		}
+		if (!used || used == bytes.size ()) return false;
+		const unsigned char * cursor = bytes.data ();
+		std::unique_ptr<PKCS8_PRIV_KEY_INFO, decltype (&PKCS8_PRIV_KEY_INFO_free)> input (
+			d2i_PKCS8_PRIV_KEY_INFO (nullptr, &cursor, static_cast<long> (used)), PKCS8_PRIV_KEY_INFO_free);
+		if (!input || cursor != bytes.data () + used) return false;
+		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (EVP_PKCS82PKEY (input.get ()), EVP_PKEY_free);
+		if (!key || EVP_PKEY_base_id (key.get ()) != EVP_PKEY_EC) return false;
+		const auto bits = EVP_PKEY_bits (key.get ());
+		const auto * md = bits == 256 ? EVP_sha256 () : bits == 384 ? EVP_sha384 () : bits == 521 ? EVP_sha512 () : nullptr;
+		if (!md) return false;
+		std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
+		std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
+		constexpr unsigned char signer[] = "fixture.invalid";
+		return cert && name && X509_set_version (cert.get (), 2) == 1
+			&& ASN1_INTEGER_set (X509_get_serialNumber (cert.get ()), 1) == 1
+			&& X509_gmtime_adj (X509_getm_notBefore (cert.get ()), -60)
+			&& X509_gmtime_adj (X509_getm_notAfter (cert.get ()), 3600)
+			&& X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, signer, -1, -1, 0) == 1
+			&& X509_set_subject_name (cert.get (), name.get ()) == 1
+			&& X509_set_issuer_name (cert.get (), name.get ()) == 1
+			&& X509_set_pubkey (cert.get (), key.get ()) == 1
+			&& X509_sign (cert.get (), key.get (), md) > 0
+			&& X509_verify (cert.get (), key.get ()) == 1
+			&& PEM_write_X509 (stdout, cert.get ()) == 1 && std::fflush (stdout) == 0;
+	}
 
 	// Use the worker's actual extraction entry point in process.
 	// Only the test consumes the marker. Never publish it to netDb.
@@ -102,6 +151,7 @@ namespace
 
 int main (int argc, char ** argv)
 {
+	if (argc == 2 && std::string_view (argv[1]) == "--certificate") return IssueCertificate () ? 0 : 1;
 	if (argc != 2 || std::string_view (argv[1]).size () != 1 || argv[1][0] < '1' || argv[1][0] > '3') return 2;
 	if (!Check (static_cast<uint8_t> (argv[1][0] - '0')))
 	{

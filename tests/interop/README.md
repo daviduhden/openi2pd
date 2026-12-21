@@ -176,10 +176,14 @@ target links the production reseed reader. Both are test-only targets.
 | `interop-su3-P384` | `ECDSA_SHA384_P384` | 2 | 96 |
 | `interop-su3-P521` | `ECDSA_SHA512_P521` | 3 | 132 |
 
-Each JVM creates a disposable 0700 profile. Java's `SelfSignedGenerator`
-creates a key pair for the selected curve and a second pair for a
-different curve under the same test subject. Only the public certificates
-are exported. `SU3File.write` signs a ZIP carrying one synthetic member.
+Each JVM creates a disposable 0700 profile. Java's `KeyPairGenerator`
+creates a pair for the selected curve and a second pair for another curve
+under the same test subject. The native peer's `--certificate` mode reads
+one ephemeral PKCS#8 key from an anonymous pipe under a ten-second deadline.
+Only the public X.509 certificate goes to disk. A truncated DER control
+must produce no certificate. OpenSSL checks the self-signature and Java
+independently checks the subject, issuer, validity, key and signature.
+The pinned Java `SU3File.write` signs a ZIP carrying one synthetic member.
 `SU3File.verifyAndMigrate` must reproduce the ZIP and reject independent
 content and signature mutations without retaining the rejected output.
 The sources are under `core/java/src/net/i2p/crypto` in the current

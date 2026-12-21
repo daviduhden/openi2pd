@@ -2306,3 +2306,22 @@ tools-inventory-static rejected the second guard at routerinfo.cpp:230.
 Export refused on provider failure but printed the generic export error.
 The export helper now exits 1 with the same fixed stderr diagnostic as
 the listing path. The original source contract stays in force.
+
+### TF-6E7F-01 — Java SU3 test certificate provisioning
+
+Linux interop run 50717170958, job 156505786352, revision
+`6e7f37a644ee244fd0968f3ede525e9754e9b1ab`, Ubuntu 26.04, Temurin
+25.0.5.1+2-LTS, OpenSSL 4.1.1. All three `interop-su3-P256/P384/P521`
+cases failed with `java.security.cert.CertificateParsingException` at
+`X509CertInfo.<init>:139` through I2P Java 2.14.1
+`SelfSignedGenerator.generate:262` and `Su3Exchange.generate:36`.
+The log does not identify which DER field triggered rejection.
+The fixture stopped before SU3 signing or native verification.
+The passing reference and hybrid cases cover different operations.
+
+The sole fixture using this generator now provisions JCA EC pairs
+and uses the native peer's OpenSSL X.509 issuer over an anonymous
+pipe. Require rejection of truncated DER without output and independent
+Java certificate binding and self-signature checks. Keep the pinned
+Java SU3 writer, reader and native mutation checks. Pending CI
+compilation and tests for all three curves.
