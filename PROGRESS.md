@@ -9770,3 +9770,32 @@ See the approved register for the initial gaps.
 | 1015 | 9194b9f56, 8d5690b6f | Shared BTIH decoder and confirmation in both clients. Magnet, admission, TUI and JVM cases | Device and interactive discovery |
 | 1017 | f94edf447 | Separate session refusal total and strike window in both clients. TorrentControlTest | Churn |
 | 1019 | 8234f4f22 | Four presentation modes and nested version migration. State and admission tests | UI and downgrade handling |
+
+| PROP | Commits | Implementation and regression focus | Outstanding |
+|---|---|---|---|
+| 925 | 7a7e2e15f | Idle tunnel reduction before suspension of dedicated clients | Operator controls and live recovery |
+| 1019 | 0d0595e96 | Presentation controls separate from exchange consent | Device moderation |
+| 1013 | a937aad94, 26bba7977 | Immutable ordered cursors, page jumps and filters. Native and JVM parsing cases | Unicode matching is byte-exact outside ASCII |
+| 813 | cc3d94697 | Reject unbound DSRM responses during local identity withdrawal. Restore and correlate again | Live churn |
+| 502 | 226de6030 | Reclaim idle pool storage and handle reconstruction failures | Measure sustained pressure |
+| 817, 912, 919 | 05ca3296b | Correct JNI ownership of typed reloads | Device policy rotation |
+| 304, 811, 008 | b41d1351f, 2d91e0d77 | Recent version masks, bids and build window rows through terminal and Binder. Codec tail case | Peer observation and terminal layout |
+| 907 | bd688b164 | Separate probe successor from replacement stream in registration regression | Live probes |
+| 806 | a8177f66d | Expiring performance observations for client tunnel selection | Long-run diversity and behavior |
+| 1003 | e144e43a2 | Limit scratch descriptor to direct backend targets | Strict builds and disk faults |
+
+| PROP | Commits | Implementation and regression focus | Outstanding |
+|---|---|---|---|
+| 926 | 32408c5a8, 998a7fa17 | Identity-bound signer snapshots and expiry warnings. Registry, protocol and JVM cases | Complex paths require restart. Verify live renewal |
+| 809 | dd6045c25, 653665494, ac763b7e1 | Authenticated bounded late closure, aggregate counters and SSU2 control tests | No unsolicited retransmission. Interoperate under packet loss |
+| 915 | 791b69448 | Route profiles and duplicate header refusals. HTTP limits suite | Native profile selection |
+| 1014 | c0058c0f5 | Select and preview public trackers. Admission, JVM and protocol cases | Public server policy is operator-confirmed |
+| 919 | 8a0e73987 | Locked SAM policy rotation and duplicate principal rejection | Perl quality gate |
+| 808 | 6e95ad85c | Check token lifetime units and consumer ordering | Manual control gate |
+| 920 | 137556b9d, ed60f81ae | Private tunnel-only index, storage delegation and native review. Storage, address, IPC and JVM tests | Service restart and filesystem recovery |
+| 404, 406 | 653665494, ac763b7e1, 5b4b4ef32 | Dispatch and router.info percentiles, peer test reasons. Transport, router and JVM tests | Other storage roles, actual dual-stack and IGD tests |
+| 921, 922, 1010, 1011 | a5f74e2e8 | API 29 note dialog and torrent Lint corrections | Lint and device run |
+| 923, 924 | 95581d5ce, 380e763ef | Owner-bound public import and export plans. Admin and persistence tests | IPC and client integration |
+| 1016 | 318566f28, c76257150 | Bounded web sources, explicit selection and revocation. Admission, JVM and protocol tests | Actual peer and storage faults |
+| 409 | f1229f278 | Profile, tunnel and transport counters. Selection and prestart tests | Interactive presentation |
+| 1009 | 35665a5ee | Clarify saved policy shortcut in all catalogs | Catalog gate |

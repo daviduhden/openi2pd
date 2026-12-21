@@ -25,3 +25,53 @@ loading diagnostics, Gradle visibility and protobuf Unsafe warnings
 as external diagnostics. Linux package sandbox setup reported
 Landlock ABI 8 instead of 10. This limits package sandbox assurance.
 Do not infer worker isolation from that installer output.
+
+## Batch 2
+
+Revision `3d3e8fedfde7d7089296c81a7de1472e0d23bc81`
+
+| Workflow | Run | Conclusion | Exceptions by job |
+|---|---|---|---|
+| Agent Knowledge Validation | [50795288180](https://github.com/daviduhden/openi2pd/actions/runs/50795288180) | success | None |
+| Validation | [50795293534](https://github.com/daviduhden/openi2pd/actions/runs/50795293534) | success | None |
+| Linux | [50795299140](https://github.com/daviduhden/openi2pd/actions/runs/50795299140) | success | None |
+| Windows | [50795304268](https://github.com/daviduhden/openi2pd/actions/runs/50795304268) | success | None |
+| OpenBSD | [50795309637](https://github.com/daviduhden/openi2pd/actions/runs/50795309637) | success | None |
+| Android | [50795314864](https://github.com/daviduhden/openi2pd/actions/runs/50795314864) | success | 156781075482 Sign Android production APK skipped |
+| Linux OpenSSL 3.x | [50795320213](https://github.com/daviduhden/openi2pd/actions/runs/50795320213) | success | None |
+| Linux OpenSSL 4.x | [50795325890](https://github.com/daviduhden/openi2pd/actions/runs/50795325890) | success | None |
+| Packaging and service validation | [50795332036](https://github.com/daviduhden/openi2pd/actions/runs/50795332036) | success | None |
+
+All nine dispatches completed successfully. Android reports contained
+226 host and 66 API 29 tests. Production signing was deliberately
+excluded. The platform-specific skips and external diagnostics described
+in batch 1 remain distinct from failed project tests. No recovery,
+security or standalone crypto dispatch is claimed for this revision.
+
+## Batch 3
+
+Revision `49515aaa167063b25b7980e02e93ecc800e5280f`
+
+| Workflow | Run | Conclusion | Exceptions by job |
+|---|---|---|---|
+| Linux | [50798178220](https://github.com/daviduhden/openi2pd/actions/runs/50798178220) | failure | 156771851244 gcc-13 and system OpenSSL 3.0 failure, 156771851424 clang-17 and system OpenSSL 3.0 failure |
+| Packaging and service validation | [50798183603](https://github.com/daviduhden/openi2pd/actions/runs/50798183603) | success | None |
+| Linux OpenSSL 4.x | [50798188996](https://github.com/daviduhden/openi2pd/actions/runs/50798188996) | failure | 156779033788 Linux (gcc, OpenSSL 4.x) failure, 156779034184 Linux (clang, OpenSSL 4.x) failure |
+| Agent Knowledge Validation | [50798194173](https://github.com/daviduhden/openi2pd/actions/runs/50798194173) | success | None |
+| Instrumented OpenSSL TSan diagnostic | [50798199581](https://github.com/daviduhden/openi2pd/actions/runs/50798199581) | success | None |
+| Release preparation | [50798205423](https://github.com/daviduhden/openi2pd/actions/runs/50798205423) | success | None |
+| Security | [50798211000](https://github.com/daviduhden/openi2pd/actions/runs/50798211000) | success | None |
+| Windows | [50798688670](https://github.com/daviduhden/openi2pd/actions/runs/50798688670) | failure | 156780500014 Windows MSYS2 Clang64 build and tests failure |
+| Android | [50798693669](https://github.com/daviduhden/openi2pd/actions/runs/50798693669) | success | 156794296899 Sign Android production APK skipped |
+| Linux OpenSSL 3.x | [50798699327](https://github.com/daviduhden/openi2pd/actions/runs/50798699327) | failure | 156780980522 Linux (clang, OpenSSL 3.x) failure, 156780981237 Linux (gcc, OpenSSL 3.x) failure |
+| Validation | [50799198524](https://github.com/daviduhden/openi2pd/actions/runs/50799198524) | failure | 156784878489 Sanitizers (asan-ubsan) failure, 156784878541 Sanitizers (tsan) failure, 156784878577 Sanitizers (ubsan) failure |
+| OpenBSD | [50800630720](https://github.com/daviduhden/openi2pd/actions/runs/50800630720) | failure | 156789183244 OpenBSD 8.0 build and tests failure |
+
+See CE-4951-01 and CW-4951-01 for the shared Clang override
+diagnostics (corrected in 44e85f9cb). Linux floor builds, GCC
+branches and all three sanitizer lanes hit TF-4951-01. UBSan
+identified the null identity at Identity.h:364. TSan also reported
+a segmentation fault in the same fixture. Each sanitizer suite
+failed one of 286 tests. This was not a race diagnosis. The standalone
+provider job is independent. See RT-4951-01 for details. Android
+completed 226 host and 66 device tests despite the override warnings.

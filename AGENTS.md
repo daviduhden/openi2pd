@@ -3513,3 +3513,10 @@ Keep operator tunnel lookup separate from proxy, SAM, I2CP, feed and
 public export consumers. An unavailable private index must not silently
 select a public record. Test both directions of shadowing and invalidate
 reviewed operations when either the private or public revision changes.
+
+## Cross-platform parity diagnostics
+
+For anonymous torrent scratch, check platform guards on descriptor
+ownership as well as opening. Keep worker handles independent. For
+peer tests, distinguish a recent completed exchange from an attempted
+probe and from gateway mapping observations shared across protocols.
