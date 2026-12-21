@@ -367,6 +367,10 @@ namespace tui
 			}
 			else if (arg.starts_with ("--lang="))
 				options.language = std::string (arg.substr (7));
+			else if (arg.starts_with ("--dashboard="))
+			{
+				if (!options.dashboard.Set (arg.substr (12))) return i2p::unexpected ("Invalid dashboard order");
+			}
 			else if (arg == "--socket")
 			{
 				if (!takeValue (options.socketPath)) return i2p::unexpected ("--socket requires an endpoint");

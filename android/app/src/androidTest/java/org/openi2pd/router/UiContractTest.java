@@ -63,6 +63,16 @@ public final class UiContractTest {
         View view = inflate(R.layout.fragment_dashboard);
         assertNotNull(view.findViewById(R.id.status_detail));
         assertNotNull(view.findViewById(R.id.button_dashboard_reseed));
+        assertNotNull(view.findViewById(R.id.dashboard_customize));
+        android.view.ViewGroup cards = view.findViewById(R.id.dashboard_metrics);
+        assertNull(cards.findViewById(R.id.warning_card));
+        assertNull(cards.findViewById(R.id.status_detail));
+        assertNull(cards.findViewById(R.id.button_dashboard_reseed));
+        int[] metrics = {R.id.metric_uptime, R.id.metric_peers, R.id.metric_routers,
+                R.id.metric_tunnels, R.id.metric_download, R.id.metric_upload, R.id.metric_reseed};
+        assertEquals(DashboardLayout.DEFAULT.length(), cards.getChildCount());
+        for (int i = 0; i < metrics.length; ++i)
+            assertNotNull(cards.getChildAt(i).findViewById(metrics[i]));
     }
 
     @Test

@@ -15,7 +15,9 @@
 
 package org.openi2pd.router;
 
+import android.content.Context;
 import android.os.Bundle;
+import android.widget.LinearLayout;
 import android.view.LayoutInflater;
 import android.view.View;
 import android.view.ViewGroup;
@@ -25,6 +27,7 @@ import android.widget.Toast;
 import androidx.annotation.NonNull;
 import androidx.annotation.Nullable;
 import androidx.annotation.StringRes;
+import androidx.appcompat.app.AlertDialog;
 import androidx.core.content.ContextCompat;
 import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
@@ -50,8 +53,8 @@ import com.google.android.material.progressindicator.LinearProgressIndicator;
  * is destroyed; {@link #render} still re-checks {@code isAdded()}
  * because it is also called once from {@code onViewCreated} with a
  * {@code null} snapshot. Inflation, formatting and dialog construction
- * all happen on that same thread; the class keeps no cache beyond the
- * one snapshot reference.</p>
+ * all happen on that same thread. Only metric IDs and visibility
+ * preferences are saved by the editor.</p>
  */
 public class DashboardFragment extends Fragment {
     private RouterViewModel viewModel;
@@ -78,6 +81,9 @@ public class DashboardFragment extends Fragment {
     private TextView metricReseed;
     private TextView metricDownload;
     private TextView metricUpload;
+    private DashboardLayout dashboard;
+    private AlertDialog editorDialog;
+    private boolean editing;
 
     @Nullable
     @Override
@@ -113,6 +119,8 @@ public class DashboardFragment extends Fragment {
         metricReseed = view.findViewById(R.id.metric_reseed);
         metricDownload = view.findViewById(R.id.metric_download);
         metricUpload = view.findViewById(R.id.metric_upload);
+        editing = savedInstanceState != null && savedInstanceState.getBoolean("dashboardEditing");
+        setupDashboard(view);
 
         buttonStart.setOnClickListener(ignored -> {
             viewModel.startRouter();
@@ -177,6 +185,111 @@ public class DashboardFragment extends Fragment {
      * command still goes through the service and is re-validated there.
      */
     private RouterSnapshot lastSnapshot;
+
+    @Override
+    public void onSaveInstanceState(@NonNull Bundle out) {
+        super.onSaveInstanceState(out);
+        out.putBoolean("dashboardEditing", editing);
+    }
+
+    @Override
+    public void onDestroyView() {
+        AlertDialog retiring = editorDialog;
+        editorDialog = null;
+        if (retiring != null)
+            retiring.dismiss();
+        super.onDestroyView();
+    }
+
+    // Only explicit edits move cards. A status refresh never tears
+    // down a focused row, a dialog or a critical warning.
+    private void setupDashboard(View root) {
+        Context context = root.getContext();
+        var preferences = context.getSharedPreferences("dashboard", Context.MODE_PRIVATE);
+        Object saved = preferences.getAll().get("metrics");
+        dashboard = DashboardLayout.restore(saved instanceof String ids ? ids : null);
+        LinearLayout metrics = root.findViewById(R.id.dashboard_metrics);
+        LinearLayout editor = root.findViewById(R.id.dashboard_editor);
+        MaterialButton customize = root.findViewById(R.id.dashboard_customize);
+        int[] labels = {R.string.metric_uptime, R.string.metric_peers, R.string.metric_routers,
+                R.string.metric_tunnels_label, R.string.metric_download, R.string.metric_upload,
+                R.string.metric_reseed};
+        View[] cards = new View[labels.length];
+        MaterialButton[] rows = new MaterialButton[labels.length];
+        for (int i = 0; i < labels.length; ++i) {
+            cards[i] = metrics.getChildAt(i);
+            rows[i] = UiFactory.button(context);
+            editor.addView(rows[i]);
+        }
+        Runnable refresh = () -> {
+            metrics.removeAllViews();
+            for (int i = 0; i < labels.length; ++i) {
+                int card = dashboard.card(i);
+                boolean visible = dashboard.visible(i);
+                cards[card].setVisibility(visible ? View.VISIBLE : View.GONE);
+                metrics.addView(cards[card]);
+                rows[i].setText(getString(visible ? R.string.dashboard_metric_visible
+                                                    : R.string.dashboard_metric_hidden,
+                        getString(labels[card])));
+                UiFactory.applyRowSemantics(rows[i], rows[i].getText());
+            }
+        };
+        refresh.run();
+        Runnable save = () -> {
+            preferences.edit().putString("metrics", dashboard.save()).apply();
+            refresh.run();
+        };
+        for (int i = 0; i < rows.length; ++i) {
+            int position = i;
+            rows[i].setOnClickListener(v -> {
+                if (getView() != root || editorDialog != null)
+                    return;
+                var actions = new java.util.ArrayList<String>();
+                actions.add(getString(dashboard.visible(position) ? R.string.dashboard_hide
+                                                                  : R.string.dashboard_show));
+                if (position > 0)
+                    actions.add(getString(R.string.dashboard_move_up));
+                if (position + 1 < rows.length)
+                    actions.add(getString(R.string.dashboard_move_down));
+                editorDialog = new MaterialAlertDialogBuilder(context)
+                        .setTitle(labels[dashboard.card(position)])
+                        .setItems(actions.toArray(new String[0]), (dialog, which) -> {
+                            if (getView() != root || editorDialog != dialog)
+                                return;
+                            int delta = which == 0 ? 0 : (position > 0 && which == 1 ? -1 : 1);
+                            dashboard = delta == 0 ? dashboard.toggle(position)
+                                                   : dashboard.move(position, delta);
+                            save.run();
+                            rows[position + delta].requestFocus();
+                        }).create();
+                editorDialog.setOnDismissListener(dialog -> {
+                    if (editorDialog == dialog)
+                        editorDialog = null;
+                });
+                editorDialog.show();
+            });
+        }
+        MaterialButton reset = UiFactory.button(context);
+        reset.setText(R.string.dashboard_restore);
+        reset.setOnClickListener(v -> {
+            if (getView() == root) {
+                dashboard = DashboardLayout.restore(null);
+                save.run();
+            }
+        });
+        editor.addView(reset);
+        Runnable showEditor = () -> {
+            editor.setVisibility(editing ? View.VISIBLE : View.GONE);
+            customize.setText(editing ? R.string.dashboard_done : R.string.dashboard_customize);
+        };
+        showEditor.run();
+        customize.setOnClickListener(v -> {
+            if (getView() == root) {
+                editing = !editing;
+                showEditor.run();
+            }
+        });
+    }
 
     /*
      * Apply one published snapshot to the views.

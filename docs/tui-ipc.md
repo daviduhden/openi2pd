@@ -480,6 +480,20 @@ code, but its ACLs and cross-user rejection are pending runtime validation.
 
 ## UI behavior
 
+On Status, press `D` to change the optional group order. Use uppercase
+letters once each, omit unwanted groups and enter `0` to reset. For example,
+`TP` shows tunnels before peers. The default `RBPTLC` shows router identity,
+bandwidth, peers, tunnels, logging and clock. The same order can be supplied
+at startup with `--dashboard=TP` on either desktop backend. Edits last until
+the client exits. Signing and network health remain outside the selection.
+This changes only local presentation and issues no administrative request.
+
+Android's dashboard stores the order and visibility of individual metric
+cards in private UI preferences. Choose **Customize metrics** to show,
+hide, move or reset cards. A change to the set of available metrics drops
+retired identifiers and appends new cards. Alerts and controls are separate
+from the editable cards.
+
 - Views: Status, Peers, Tunnels, Torrents, NetDb, Logs, Services, Help,
   Destinations, Config, Connections; `0` selects Connections, `v` selects
   Services and `1`-`9` keep the original order.

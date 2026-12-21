@@ -259,18 +259,31 @@ Defines native Android application resources.
             android:text="@string/dashboard_live_metrics"
             android:textAppearance="@style/TextAppearance.OpenI2Pd.SectionTitle" />
 
-        <LinearLayout
+        <com.google.android.material.button.MaterialButton
+            android:id="@+id/dashboard_customize"
+            style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"
             android:layout_height="wrap_content"
-            android:layout_marginTop="@dimen/margin_small"
-            android:orientation="horizontal">
+            android:minHeight="@dimen/touch_target"
+            android:text="@string/dashboard_customize" />
+
+        <LinearLayout
+            android:id="@+id/dashboard_editor"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical"
+            android:visibility="gone" />
+
+        <LinearLayout
+            android:id="@+id/dashboard_metrics"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:orientation="vertical">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -297,9 +310,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -323,19 +335,11 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -362,9 +366,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -388,19 +391,11 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
-
-        <LinearLayout
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content"
-            android:orientation="horizontal">
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_marginEnd="@dimen/margin_small"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -427,9 +422,8 @@ Defines native Android application resources.
 
             <com.google.android.material.card.MaterialCardView
                 style="@style/Widget.OpenI2Pd.MetricCard"
-                android:layout_width="0dp"
-                android:layout_height="wrap_content"
-                android:layout_weight="1">
+                android:layout_width="match_parent"
+                android:layout_height="wrap_content">
 
                 <LinearLayout
                     android:layout_width="match_parent"
@@ -453,34 +447,34 @@ Defines native Android application resources.
                         android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
                 </LinearLayout>
             </com.google.android.material.card.MaterialCardView>
-        </LinearLayout>
 
-        <com.google.android.material.card.MaterialCardView
-            style="@style/Widget.OpenI2Pd.MetricCard"
-            android:layout_width="match_parent"
-            android:layout_height="wrap_content">
-
-            <LinearLayout
+            <com.google.android.material.card.MaterialCardView
+                style="@style/Widget.OpenI2Pd.MetricCard"
                 android:layout_width="match_parent"
-                android:layout_height="wrap_content"
-                android:orientation="vertical"
-                android:padding="@dimen/card_content_padding">
+                android:layout_height="wrap_content">
 
-                <TextView
-                    android:labelFor="@id/metric_reseed"
+                <LinearLayout
                     android:layout_width="match_parent"
                     android:layout_height="wrap_content"
-                    android:text="@string/metric_reseed"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricLabel" />
+                    android:orientation="vertical"
+                    android:padding="@dimen/card_content_padding">
 
-                <TextView
-                    android:id="@+id/metric_reseed"
-                    android:layout_width="match_parent"
-                    android:layout_height="wrap_content"
-                    android:layout_marginTop="@dimen/margin_tiny"
-                    android:text="@string/value_unknown"
-                    android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
-            </LinearLayout>
-        </com.google.android.material.card.MaterialCardView>
+                    <TextView
+                        android:labelFor="@id/metric_reseed"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:text="@string/metric_reseed"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricLabel" />
+
+                    <TextView
+                        android:id="@+id/metric_reseed"
+                        android:layout_width="match_parent"
+                        android:layout_height="wrap_content"
+                        android:layout_marginTop="@dimen/margin_tiny"
+                        android:text="@string/value_unknown"
+                        android:textAppearance="@style/TextAppearance.OpenI2Pd.MetricValue" />
+                </LinearLayout>
+            </com.google.android.material.card.MaterialCardView>
+        </LinearLayout>
     </org.openi2pd.router.MaxWidthLinearLayout>
 </androidx.core.widget.NestedScrollView>

@@ -100,6 +100,11 @@ the console.
 
 ## Known issues and decisions
 
+Keep the `Dashboard.h` ID table aligned with Status rendering and the
+editor legend. Check both `TuiClient` parsers, `test-tui-terminal`, a narrow
+window and the transition from graph to scrolled text. Alert rendering
+must not depend on the selected groups or a router-side preference.
+
 Pass severity explicitly on all SetStatus paths, including informational
 messages. PutLine consumes translated views synchronously and never
 retains a borrowed catalog reference.

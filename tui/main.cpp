@@ -137,6 +137,7 @@ enum class PromptKind
 {
 	None = 0,
 	ConfirmBatch,
+	Dashboard,
 	Filter,
 	LogFilter,
 	LogWindow,
@@ -1517,6 +1518,7 @@ std::string_view TorrentErrorText (std::string_view error)
 // Preserve unknown diagnostics and interpolate user operands as data.
 std::string LocalClientErrorText (std::string_view error)
 {
+	if (error == "Invalid dashboard order") return std::string (i2p::i18n::tr ("Invalid dashboard order"));
 	if (error == "--lang requires a language") return std::string (i2p::i18n::tr ("--lang requires a language"));
 	if (error == "--socket requires a path") return std::string (i2p::i18n::tr ("--socket requires a path"));
 	if (error == "--datadir requires a path") return std::string (i2p::i18n::tr ("--datadir requires a path"));
@@ -3823,6 +3825,12 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::Dashboard)
+	{
+		if (!m_Options.dashboard.Set (input)) SetStatus ("Invalid dashboard order", true);
+		else m_Scroll = 0;
+		return;
+	}
 	if (kind == PromptKind::ConfirmReseed || kind == PromptKind::ConfirmLocalReseed)
 	{
 		auto answer = ToLowerAscii (Trim (input));
@@ -4905,6 +4913,7 @@ void App::DrawFooter (int height, int width)
 		line += i2p::i18n::tr (" | v services, Up/Down scroll | q quit, Tab/0-9/v switch, r refresh, ? help");
 	else if (m_Tab == Tab::Status)
 	{
+		line += i2p::i18n::tr (" | D dashboard");
 		line += " | w ";
 		line += i2p::i18n::tr ("Network settings");
 		line += " W ";
@@ -5002,7 +5011,7 @@ void App::DrawStatus (int top, int height, int width)
 	// the fixed rows; the bandwidth history is only drawn on the first
 	// page so a scrolled view never hides a status field behind it.
 	const int scroll = std::clamp (m_Scroll, 0, 25);
-	if (m_ShowQueues)
+	if (m_ShowQueues && m_Prompt != PromptKind::Dashboard)
 	{
 		constexpr std::array titles {
 			"Queue stalled",
@@ -5067,41 +5076,48 @@ void App::DrawStatus (int top, int height, int width)
 		}
 		return;
 	}
-	if (m_RatePeriod) DrawRateHistory (row, top, height, width);
-	int lineIndex = 0;
+	// Critical conditions never depend on the optional group list.
+	const auto & signer = Field ("router.signer");
+	std::string alarm;
+	auto alert = [&] (std::string_view key)
+	{
+		if (!alarm.empty ()) alarm += " | ";
+		alarm += i2p::i18n::tr (key);
+	};
+	if (signer == "2") alert ("Signing unavailable");
+	if (ToU64 (Field ("progress.stalled"))) alert ("Unresponsive services");
+	if (ToU64 (Field ("queue.stalled"))) alert ("Queue stalled");
+	if (ToU64 (Field ("memory.pressure"))) alert ("Memory pressure");
+	if (!alarm.empty ()) PutLine (row++, alarm, width, m_Theme.Attributes (ThemeRole::Error));
+	if (m_Prompt == PromptKind::Dashboard)
+	{
+		if (row < top + height)
+			PutLine (row++, i2p::i18n::tr ("Dashboard order (RBPTLC). Omit groups to hide them."), width);
+		constexpr std::array labels { "Router identity", "Bandwidth in / out", "Peers / connections",
+			"Tunnels in / out / transit", "Daemon log level", "Local time" };
+		for (size_t i = 0; i < labels.size () && row < top + height; ++i)
+			PutLine (row++, std::string (1, i2p::tui::Dashboard::Defaults[i]) + "  "
+				+ std::string (i2p::i18n::tr (labels[i])), width);
+		return;
+	}
+	std::vector<std::pair<std::string_view, std::string>> lines;
 	auto show = [&] (std::string_view label, std::string_view value)
 	{
-		if (lineIndex++ < scroll) return;
-		if (row >= top + height) return;
-		terminal::Move (row, 1);
-		terminal::SetAttribute (m_Theme.Attributes (ThemeRole::Primary));
-		terminal::Put (FitUtf8 (i2p::i18n::tr (label), 26), 26);
-		terminal::SetAttribute (terminal::ATTR_NORMAL);
-		auto text = TruncateUtf8 (SanitizeText (value), width > 26 ? width - 26 : 0);
-		if (!text.empty ()) terminal::Put (text);
-		++row;
+		lines.emplace_back (label, value);
 	};
 
-	show ("Router identity", Field ("router.hash"));
-	const auto & signer = Field ("router.signer");
 	if (signer == "1" || signer == "2")
 	{
 		show ("RouterInfo signer", signer == "1" ? i2p::i18n::tr ("Last signature verified")
 												: i2p::i18n::tr ("Signing unavailable"));
 		show ("Signature refusals", Field ("router.signer.rejects"));
 	}
-	show ("Version / net ID",
-		Field ("router.version") + " / " + Field ("router.netid") + " (" + std::string (i2p::i18n::tr ("protocol"))
-			+ " " + Field ("protocol") + ")");
-	show ("Uptime", HumanUptime (ToLong (Field ("router.uptime"))));
 	show ("Network status (IPv4)",
 		std::string (RouterStatusText (Field ("network.status4"))) + " "
 			+ std::string (RouterErrorText (Field ("network.error4"))));
 	show ("Network status (IPv6)",
 		std::string (RouterStatusText (Field ("network.status6"))) + " "
 			+ std::string (RouterErrorText (Field ("network.error6"))));
-	show ("Capabilities", Field ("router.caps"));
-	show ("Floodfill", Field ("router.floodfill") == "1" ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"));
 	show ("NAT / testing",
 		std::string ("v4 ")
 			+ std::string (Field ("network.testing4") == "1" ? i2p::i18n::tr ("testing") : i2p::i18n::tr ("ok"))
@@ -5111,34 +5127,78 @@ void App::DrawStatus (int top, int height, int width)
 		std::string (Field ("transport.ntcp2") == "1" ? "NTCP2" : "-") + " / "
 			+ (Field ("transport.ssu2") == "1" ? "SSU2" : "-"));
 	show ("Transport online", Field ("transport.online") == "1" ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"));
-	show ("Bandwidth in / out",
-		HumanRate (ToU64 (Field ("bandwidth.in"))) + " / " + HumanRate (ToU64 (Field ("bandwidth.out"))));
-	show ("Bandwidth 15s in / out",
-		HumanRate (ToU64 (Field ("bandwidth.in15"))) + " / " + HumanRate (ToU64 (Field ("bandwidth.out15"))));
-	show ("Transferred",
-		HumanBytes (ToU64 (Field ("traffic.received"))) + " " + std::string (i2p::i18n::tr ("received")) + ", "
-			+ HumanBytes (ToU64 (Field ("traffic.sent"))) + " " + std::string (i2p::i18n::tr ("sent")));
-	show ("Transit bandwidth", HumanRate (ToU64 (Field ("bandwidth.transit"))));
-	show ("Transit transferred", HumanBytes (ToU64 (Field ("traffic.transit"))));
-	show ("Peers / connections", Field ("peers.count") + " / " + Field ("connections.count"));
-	show ("Routers / floodfills", Field ("netdb.routers") + " / " + Field ("netdb.floodfills"));
-	show ("LeaseSets", Field ("netdb.leasesets"));
-	show ("Tunnels in / out / transit",
-		Field ("tunnels.inbound") + " / " + Field ("tunnels.outbound") + " / " + Field ("tunnels.transit"));
-	show ("Transit tunnels",
-		Field ("router.accepts_tunnels") == "1" ? i2p::i18n::tr ("accepted (t to change)")
-												: i2p::i18n::tr ("declined (t to change)"));
-	show ("Tunnel creation success", Field ("tunnels.success") + "%");
-	show ("Tunnel queues",
-		Field ("tunnels.queue") + " " + std::string (i2p::i18n::tr ("data")) + " / " + Field ("tunnels.build_queue")
-			+ " " + std::string (i2p::i18n::tr ("build")));
-	show ("Reseeding", Field ("netdb.reseeding") == "1" ? i2p::i18n::tr ("active") : i2p::i18n::tr ("idle"));
-	show ("Daemon log level", LogLevelText (m_DaemonLogLevel));
-	show ("Log queue drops", Field ("log.dropped") + " / " + Field ("log.file"));
-	if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
-	show ("Max bandwidth", HumanBytes (ToLong (Field ("router.bandwidth_limit")) * 1024) + "/s");
-	show ("Local time", Timestamp (static_cast<long> (std::time (nullptr))));
-	if (scroll == 0 && !m_RatePeriod) DrawRateHistory (row, top, height, width);
+	for (char group : m_Options.dashboard.Order ())
+	{
+		switch (group)
+		{
+		case 'R':
+			show ("Router identity", Field ("router.hash"));
+			show ("Version / net ID",
+				Field ("router.version") + " / " + Field ("router.netid") + " (" + std::string (i2p::i18n::tr ("protocol"))
+					+ " " + Field ("protocol") + ")");
+			show ("Uptime", HumanUptime (ToLong (Field ("router.uptime"))));
+			show ("Capabilities", Field ("router.caps"));
+			show ("Floodfill", Field ("router.floodfill") == "1" ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"));
+			break;
+		case 'B':
+			show ("Bandwidth in / out",
+				HumanRate (ToU64 (Field ("bandwidth.in"))) + " / " + HumanRate (ToU64 (Field ("bandwidth.out"))));
+			show ("Bandwidth 15s in / out",
+				HumanRate (ToU64 (Field ("bandwidth.in15"))) + " / " + HumanRate (ToU64 (Field ("bandwidth.out15"))));
+			show ("Transferred",
+				HumanBytes (ToU64 (Field ("traffic.received"))) + " " + std::string (i2p::i18n::tr ("received")) + ", "
+					+ HumanBytes (ToU64 (Field ("traffic.sent"))) + " " + std::string (i2p::i18n::tr ("sent")));
+			show ("Transit bandwidth", HumanRate (ToU64 (Field ("bandwidth.transit"))));
+			show ("Transit transferred", HumanBytes (ToU64 (Field ("traffic.transit"))));
+			show ("Max bandwidth", HumanBytes (ToLong (Field ("router.bandwidth_limit")) * 1024) + "/s");
+			break;
+		case 'P':
+			show ("Peers / connections", Field ("peers.count") + " / " + Field ("connections.count"));
+			show ("Routers / floodfills", Field ("netdb.routers") + " / " + Field ("netdb.floodfills"));
+			show ("LeaseSets", Field ("netdb.leasesets"));
+			show ("Reseeding", Field ("netdb.reseeding") == "1" ? i2p::i18n::tr ("active") : i2p::i18n::tr ("idle"));
+			break;
+		case 'T':
+			show ("Tunnels in / out / transit",
+				Field ("tunnels.inbound") + " / " + Field ("tunnels.outbound") + " / " + Field ("tunnels.transit"));
+			show ("Transit tunnels",
+				Field ("router.accepts_tunnels") == "1" ? i2p::i18n::tr ("accepted (t to change)")
+														: i2p::i18n::tr ("declined (t to change)"));
+			show ("Tunnel creation success", Field ("tunnels.success") + "%");
+			show ("Tunnel queues",
+				Field ("tunnels.queue") + " " + std::string (i2p::i18n::tr ("data")) + " / " + Field ("tunnels.build_queue")
+					+ " " + std::string (i2p::i18n::tr ("build")));
+			break;
+		case 'L':
+			show ("Daemon log level", LogLevelText (m_DaemonLogLevel));
+			show ("Log queue drops", Field ("log.dropped") + " / " + Field ("log.file"));
+			if (!Field ("log.worker.dropped").empty ()) show ("Worker log drops", Field ("log.worker.dropped"));
+			break;
+		case 'C':
+			show ("Local time", Timestamp (static_cast<long> (std::time (nullptr))));
+			break;
+		}
+	}
+	const bool bandwidth = m_Options.dashboard.Order ().find ('B') != std::string::npos;
+	const bool graph = bandwidth && m_RatePeriod && width >= 28 && top + height - row >= 10;
+	if (graph && !scroll) DrawRateHistory (row, top, height, width);
+	const int visible = std::max (0, top + height - row);
+	// A full page without the graph may fit exactly. Keep a
+	// scroll step back to the graph in that case.
+	m_Scroll = std::clamp (m_Scroll, 0, std::max (graph ? 1 : 0, static_cast<int> (lines.size ()) - visible));
+	const int labelWidth = std::min (26, width / 2);
+	for (size_t i = static_cast<size_t> (m_Scroll); i < lines.size () && row < top + height; ++i)
+	{
+		const auto & [label, value] = lines[i];
+		terminal::Move (row++, 1);
+		terminal::SetAttribute (m_Theme.Attributes (ThemeRole::Primary));
+		terminal::Put (FitUtf8 (i2p::i18n::tr (label), labelWidth), labelWidth);
+		terminal::SetAttribute (terminal::ATTR_NORMAL);
+		auto text = TruncateUtf8 (SanitizeText (value), width - labelWidth - 1);
+		if (!text.empty ()) terminal::Put (text);
+	}
+	if (!m_Scroll && !m_RatePeriod && bandwidth)
+		DrawRateHistory (row, top, height, width);
 }
 
 void App::DrawRateHistory (int & row, int top, int height, int width)
@@ -7347,6 +7407,9 @@ void App::HandleKey (int key)
 		}
 		case 'p': SendAdminCommand ("ADMIN PEERTEST 4"); return;
 		case 'P': SendAdminCommand ("ADMIN PEERTEST 6"); return;
+		case 'D':
+			BeginPrompt (PromptKind::Dashboard, "Order (0 resets): ", m_Options.dashboard.Order ());
+			return;
 		case 'J': m_ShowQueues = !m_ShowQueues; m_Scroll = 0; return;
 		case 's': BeginShutdownPrompt (false); return;
 		case 'S': BeginShutdownPrompt (true); return;
@@ -7570,6 +7633,7 @@ int main (int argc, char * argv[])
 		option ("--conf PATH", "i2pd.conf used to read [tui] socket");
 		option ("--service", "use the system service data directory");
 		option ("--lang LANG", "UI language: en, es, ru, zh-Hans");
+		option ("--dashboard=IDS", "Dashboard order (RBPTLC). Omit groups to hide them.");
 		option ("--help", "show this help");
 		option ("--version", "show the version");
 		return EXIT_SUCCESS;

@@ -16,6 +16,7 @@
 #include <string>
 #include <string_view>
 
+#include "Dashboard.h"
 #include "Terminal.h"
 #include "TerminalText.h"
 #include "Theme.h"
@@ -317,6 +318,11 @@ static void TestUtf8Backspace ()
 
 int main ()
 {
+	i2p::tui::Dashboard layout;
+	assert (layout.Set ("TPR") && layout.Order () == "TPR");
+	for (const auto invalid : { "", "RBPTLCR", "PP", "X", "0T", "U", "TP R" })
+		assert (!layout.Set (invalid) && layout.Order () == "TPR");
+	assert (layout.Set ("0") && layout.Order () == "RBPTLC");
 	TestColorFgbgParsing ();
 	TestKeys ();
 	TestAttributes ();

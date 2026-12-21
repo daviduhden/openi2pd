@@ -101,6 +101,15 @@ Defines native Android application resources.
     <string name="dashboard_transports_format">%1$s · %2$s</string>
     <string name="dashboard_quick_actions">Acciones rápidas</string>
     <string name="dashboard_live_metrics">Métricas en directo</string>
+    <string name="dashboard_customize">Personalizar métricas</string>
+    <string name="dashboard_done">Listo</string>
+    <string name="dashboard_metric_visible">%1$s · visible</string>
+    <string name="dashboard_metric_hidden">%1$s · oculta</string>
+    <string name="dashboard_move_up">Subir</string>
+    <string name="dashboard_move_down">Bajar</string>
+    <string name="dashboard_show">Mostrar</string>
+    <string name="dashboard_hide">Ocultar</string>
+    <string name="dashboard_restore">Restaurar métricas predeterminadas</string>
     <string name="metric_uptime">Tiempo activo</string>
     <string name="metric_peers">Pares</string>
     <string name="metric_routers">Routers conocidos</string>

@@ -128,6 +128,13 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+When adding a dashboard metric, keep `DashboardLayout.DEFAULT`, the direct
+children of `dashboard_metrics` and the editor label table in identical
+order. Keep retired IDs unavailable for reuse. Check old preferences in
+`DashboardLayoutTest` and card-to-view mappings in `UiContractTest`.
+Reorder only on setup or explicit edits to preserve TalkBack focus across
+snapshot updates. Alerts and administrative controls stay outside the list.
+
 The JNI address review bridge only accepts the four review request
 types. Keep the primary and chosen label together in the confirmation
 record. A queued result requires refresh before another submission.

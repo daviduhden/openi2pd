@@ -101,6 +101,15 @@ Defines native Android application resources.
     <string name="dashboard_transports_format">%1$s · %2$s</string>
     <string name="dashboard_quick_actions">快捷操作</string>
     <string name="dashboard_live_metrics">实时指标</string>
+    <string name="dashboard_customize">自定义指标</string>
+    <string name="dashboard_done">完成</string>
+    <string name="dashboard_metric_visible">%1$s · 已显示</string>
+    <string name="dashboard_metric_hidden">%1$s · 已隐藏</string>
+    <string name="dashboard_move_up">上移</string>
+    <string name="dashboard_move_down">下移</string>
+    <string name="dashboard_show">显示</string>
+    <string name="dashboard_hide">隐藏</string>
+    <string name="dashboard_restore">恢复默认指标</string>
     <string name="metric_uptime">运行时间</string>
     <string name="metric_peers">对等节点</string>
     <string name="metric_routers">已知路由器</string>

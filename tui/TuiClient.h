@@ -15,6 +15,7 @@
 #define I2PD_TUI_CLIENT_H__
 
 #include "Expected.h"
+#include "Dashboard.h"
 #include "TuiProtocol.h"
 #include <memory>
 #include <string>
@@ -32,6 +33,7 @@ namespace tui
 		std::string language;
 		bool showHelp = false;
 		bool showVersion = false;
+		Dashboard dashboard {};
 	};
 
 	/*

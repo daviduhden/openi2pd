@@ -16,6 +16,7 @@
 .Op Fl -socket Ar path
 .Op Fl -datadir Ar directory
 .Op Fl -conf Ar file
+.Op Fl -dashboard=IDS
 .Op Fl -service
 .Op Fl -help
 .Op Fl -version
@@ -58,6 +59,11 @@ Select the UI language: en, es, ru or zh-Hans.
 Overrides the
 .Ql [tui]
 language setting and the process locale; unsupported tags fall back to English.
+.It Fl -dashboard=IDS
+Order the optional Status groups using a nonempty subset of RBPTLC.
+The letters stand for router, bandwidth, peers, tunnels, logs and clock.
+Each letter may appear once. Omitted groups are hidden.
+Use 0 for the default order.
 .It Fl -service
 Use the system service data directory.
 .It Fl h , Fl -help
@@ -71,6 +77,8 @@ Print the client version and exit.
 Quit.
 .It Ql Tab , Ql 1 Ns ... Ns Ql 7
 Switch views.
+.It Ql D
+On Status, edit the dashboard order for this session.
 .It Ql r
 Refresh the current view.
 .It Ql ?
