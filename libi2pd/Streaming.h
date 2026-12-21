@@ -74,6 +74,11 @@ namespace stream
 	const size_t STREAMING_MTU_RATCHETS = 1812;
 	const size_t STREAMING_MIN_MTU = 512; // Java ConnectionOptions.MIN_MESSAGE_SIZE
 	const size_t MAX_PACKET_SIZE = 3072;
+	// A gzip member around one maximum-size packet adds a 10-byte header,
+	// an 8-byte trailer and at most 5 bytes of stored-block overhead.
+	// The stored wire form adds 23 bytes; larger inputs are refused before
+	// a packet is allocated or inflate starts.
+	constexpr size_t MAX_COMPRESSED_PACKET_SIZE = MAX_PACKET_SIZE + 23;
 
 	/// Exact payload room in one uncompressed wire packet.
 	/// Prefix includes all fixed fields, NACKs and scalar options.

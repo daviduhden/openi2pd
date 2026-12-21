@@ -444,6 +444,14 @@ namespace stream
 			m_LocalDestination.DeletePacket (pending.release ());
 			return;
 		}
+		// The streaming specification requires sequence zero on SYN. Drop
+		// a nonzero SYN before it can advance sequence or option state.
+		if (packet->IsSYN () && packet->GetSeqn ())
+		{
+			m_LocalDestination.LogSynRejection ("nonzero SYN sequence", packet->GetReceiveStreamID ());
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
 		// Inbound data must fit the ceiling we actually advertised.
 		// Do not consume its ACK or publish its options on failure.
 		if (m_AnnouncedMTU && static_cast<size_t> (packet->buf + packet->len - packet->GetPayload ()) > m_AnnouncedMTU)
@@ -671,6 +679,15 @@ namespace stream
 		uint32_t receivedSeqn = packet->GetSeqn ();
 		uint16_t flags = packet->GetFlags ();
 		LogPrint (eLogDebug, "Streaming: Process seqn=", receivedSeqn, ", flags=", flags);
+
+		// Defense in depth for queued or directly injected packets: a SYN
+		// with a nonzero sequence never reaches option or payload state.
+		if ((flags & PACKET_FLAG_SYNCHRONIZE) && receivedSeqn)
+		{
+			m_LocalDestination.LogSynRejection ("nonzero SYN sequence", packet->GetReceiveStreamID ());
+			m_LocalDestination.DeletePacket (pending.release ());
+			return;
+		}
 
 		if (!ProcessOptions (flags, packet))
 		{
@@ -3412,6 +3429,14 @@ namespace stream
 			DeletePacket (pending.release ());
 			return;
 		}
+		// Drop a nonzero SYN on both the new-stream and existing-stream
+		// paths before any map lookup, buffering or stream state mutation.
+		if (packet->IsSYN () && packet->GetSeqn ())
+		{
+			LogSynRejection ("nonzero SYN sequence", packet->GetReceiveStreamID ());
+			DeletePacket (pending.release ());
+			return;
+		}
 		uint32_t sendStreamID = packet->GetSendStreamID ();
 		if (sendStreamID)
 		{
@@ -4203,6 +4228,11 @@ namespace stream
 	void StreamingDestination::HandleDataMessagePayload (uint16_t fromPort, uint16_t toPort, const uint8_t * buf,
 		size_t len, i2p::garlic::ECIESX25519AEADRatchetSession * from)
 	{
+		if (!buf || len < 20 || len > MAX_COMPRESSED_PACKET_SIZE)
+		{
+			LogPrint (eLogWarning, "Streaming: Data message payload size ", len, " is out of bounds");
+			return;
+		}
 		// The port fields belong to the Data message and to the stream
 		// created from a SYN in this call. Everything here runs on the
 		// destination service thread.
@@ -4214,6 +4244,14 @@ namespace stream
 	void StreamingDestination::HandleDataMessagePayload (
 		const uint8_t * buf, size_t len, i2p::garlic::ECIESX25519AEADRatchetSession * from)
 	{
+		// A maximum-size uncompressed packet is at most 23 bytes shorter
+		// than its gzip representation. Reject larger input before
+		// allocating a pooled packet or starting inflate.
+		if (!buf || len < 20 || len > MAX_COMPRESSED_PACKET_SIZE)
+		{
+			LogPrint (eLogWarning, "Streaming: Data message payload size ", len, " is out of bounds");
+			return;
+		}
 		// unzip it
 		std::unique_ptr<Packet> pending (NewPacket ());
 		auto * uncompressed = pending.get ();

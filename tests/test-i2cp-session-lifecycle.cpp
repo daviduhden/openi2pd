@@ -18,6 +18,7 @@
 #include <cstring>
 #include <functional>
 #include <future>
+#include <limits>
 #include <memory>
 #include <mutex>
 #include <thread>
@@ -29,9 +30,12 @@
 #include <boost/asio.hpp>
 
 #include "I2CP.h"
+#include "Config.h"
 #include "Identity.h"
 #include "I2PEndian.h"
+#include "RouterContext.h"
 #include "Timestamp.h"
+#include "version.h"
 #include "Blinding.h"
 #include "i2cp-meta-fixture.h"
 
@@ -265,6 +269,161 @@ uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bo
 	const auto status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
 	assert (status.size () == 3 && status[2] == expected);
 	return bufbe16toh (status.data ());
+}
+
+void TestGetDateConditional ()
+{
+	using namespace i2p::client;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	auto connect = [&]
+	{
+		Socket socket (clients);
+		socket.connect (server.GetEndpoint ());
+		boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+		return socket;
+	};
+	constexpr std::string_view routerVersion (I2P_VERSION);
+	auto checkDate = [] (const std::vector<uint8_t> & frame)
+	{
+		assert (bufbe64toh (frame.data ()) > 0);
+	};
+	auto socket = connect ();
+	// No version field in the request: Java replies with the date alone.
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	auto date = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	assert (date.size () == 8);
+	checkDate (date);
+	// A non-empty version field makes the router echo its version.
+	std::array<uint8_t, 300> request {};
+	const auto requestSize = i2p::util::Mapping::WriteString ("2.14.1", request.data (), request.size ());
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, request.data (), requestSize);
+	auto versioned = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	assert (versioned.size () == 8 + 1 + routerVersion.size ());
+	checkDate (versioned);
+	assert (versioned[8] == static_cast<uint8_t> (routerVersion.size ()));
+	assert (std::string_view (reinterpret_cast<const char *> (versioned.data () + 9), routerVersion.size ())
+		== routerVersion);
+	// An empty version string is still a present version.
+	const std::array<uint8_t, 1> emptyVersion { 0 };
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, emptyVersion.data (), emptyVersion.size ());
+	versioned = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	assert (versioned.size () == 8 + 1 + routerVersion.size ());
+	// Options after the version remain accepted by the unauthenticated
+	// path as well.
+	i2p::util::Mapping options;
+	assert (options.Insert ("a", "b"));
+	std::array<uint8_t, 512> withOptions {};
+	auto withOptionsSize = i2p::util::Mapping::WriteString ("client", withOptions.data (), withOptions.size ());
+	withOptionsSize += options.ToBuffer (withOptions.data () + withOptionsSize, withOptions.size () - withOptionsSize);
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, withOptions.data (), withOptionsSize);
+	versioned = ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	assert (versioned.size () == 8 + 1 + routerVersion.size ());
+
+	auto expectMalformed = [&] (const uint8_t * data, size_t size)
+	{
+		auto malformed = connect ();
+		SendFrame (malformed, I2CP_GET_DATE_MESSAGE, data, size);
+		AssertClosed (malformed);
+	};
+	// Truncated version string.
+	const std::array<uint8_t, 1> truncatedVersion { 5 };
+	expectMalformed (truncatedVersion.data (), truncatedVersion.size ());
+	// Version followed by a truncated options length prefix.
+	std::array<uint8_t, 32> truncatedOptions {};
+	auto truncatedSize = i2p::util::Mapping::WriteString ("2.14.1", truncatedOptions.data (), truncatedOptions.size ());
+	truncatedOptions[truncatedSize++] = 0;
+	expectMalformed (truncatedOptions.data (), truncatedSize);
+	// Declared mapping length exceeds the body.
+	std::array<uint8_t, 32> oversizedOptions {};
+	auto oversizedSize = i2p::util::Mapping::WriteString ("2.14.1", oversizedOptions.data (), oversizedOptions.size ());
+	htobe16buf (oversizedOptions.data () + oversizedSize, 4);
+	oversizedSize += 2;
+	expectMalformed (oversizedOptions.data (), oversizedSize);
+	// Malformed mapping syntax inside an otherwise complete frame.
+	auto badSyntax = withOptions;
+	badSyntax[withOptionsSize - 1] = '!';
+	expectMalformed (badSyntax.data (), withOptionsSize);
+
+	// SetDate remains available after the rejected requests.
+	auto after = connect ();
+	SendFrame (after, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	date = ReadFrame (after, I2CP_SET_DATE_MESSAGE);
+	assert (date.size () == 8);
+	server.Stop ();
+}
+
+void TestBandwidthLimits ()
+{
+	using namespace i2p::client;
+	auto setOption = [] (const char * name, uint32_t value)
+	{
+		i2p::config::m_Options.insert_or_assign (
+			name, boost::program_options::variable_value (value, false));
+	};
+	auto clearOption = [] (const char * name) { i2p::config::m_Options.erase (name); };
+	const auto previousBandwidth = i2p::context.GetBandwidthLimit ();
+	i2p::context.SetBandwidth (300);
+	clearOption ("transport.inboundkib");
+	clearOption ("transport.outboundkib");
+	setOption ("transport.burstkib", 512);
+	setOption ("i2cp.inboundlimit", 180);
+	setOption ("i2cp.outboundlimit", 90);
+
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto field = [] (const std::vector<uint8_t> & frame, size_t index)
+	{
+		assert (frame.size () == 64);
+		return bufbe32toh (frame.data () + index * 4);
+	};
+	auto readLimits = [&]
+	{
+		SendFrame (socket, I2CP_GET_BANDWIDTH_LIMITS_MESSAGE, nullptr, 0);
+		auto frame = ReadFrame (socket, I2CP_BANDWIDTH_LIMITS_MESSAGE);
+		assert (frame.size () == 64);
+		return frame;
+	};
+	auto frame = readLimits ();
+	assert (field (frame, 0) == 180);
+	assert (field (frame, 1) == 90);
+	assert (field (frame, 2) == 300);
+	assert (field (frame, 3) == 512);
+	assert (field (frame, 4) == 300);
+	assert (field (frame, 5) == 512);
+	assert (field (frame, 6) == 1);
+	for (size_t i = 7; i < 16; ++i) assert (field (frame, i) == 0);
+
+	// Unset client overrides use Java's router * 2 / 3 rule. A burst rate
+	// below the steady limit is clamped up to it.
+	clearOption ("i2cp.inboundlimit");
+	clearOption ("i2cp.outboundlimit");
+	setOption ("transport.burstkib", 128);
+	frame = readLimits ();
+	assert (field (frame, 0) == 200);
+	assert (field (frame, 1) == 200);
+	assert (field (frame, 2) == 300);
+	assert (field (frame, 3) == 300);
+	assert (field (frame, 4) == 300);
+	assert (field (frame, 5) == 300);
+	assert (field (frame, 6) == 1);
+	for (size_t i = 7; i < 16; ++i) assert (field (frame, i) == 0);
+
+	// Values are clamped to the positive 32-bit range and never truncated.
+	setOption ("i2cp.inboundlimit", std::numeric_limits<uint32_t>::max ());
+	frame = readLimits ();
+	assert (field (frame, 0) == static_cast<uint32_t> (std::numeric_limits<int32_t>::max ()));
+	server.Stop ();
+	clearOption ("i2cp.inboundlimit");
+	clearOption ("i2cp.outboundlimit");
+	clearOption ("transport.burstkib");
+	if (previousBandwidth)
+		i2p::context.SetBandwidth (static_cast<int> (previousBandwidth));
 }
 
 void TestAuth (bool strict)
@@ -755,6 +914,8 @@ int main ()
 	assert (server.GetAdmissionPolicy ().maxSessions >= 1);
 
 	server.Stop ();
+	TestGetDateConditional ();
+	TestBandwidthLimits ();
 	TestServerLifecycle ();
 	TestAuth (true);
 	TestAuth (false);

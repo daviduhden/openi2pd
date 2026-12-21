@@ -1498,6 +1498,33 @@ namespace client
 				return true;
 			}
 		};
+
+		struct GetDatePayload
+		{
+			bool hasVersion = false, hasOptions = false;
+			size_t optionsOffset = 0, optionsSize = 0;
+		};
+
+		// GetDate carries an optional length-prefixed version string and,
+		// after it, an optional two-byte length-prefixed mapping. Preserve
+		// the Java reading rule: an empty body has no version, while any
+		// non-empty body with a complete version string has one.
+		bool ParseGetDatePayload (const uint8_t * buf, size_t len, GetDatePayload & parsed)
+		{
+			parsed = {};
+			if (!len) return true;
+			if (!buf) return false;
+			const size_t versionLen = buf[0];
+			if (versionLen > len - 1) return false;
+			parsed.hasVersion = true;
+			size_t offset = 1 + versionLen;
+			if (offset == len) return true;
+			if (len - offset < 2) return false;
+			parsed.hasOptions = true;
+			parsed.optionsSize = bufbe16toh (buf + offset);
+			parsed.optionsOffset = offset + 2;
+			return parsed.optionsSize == len - parsed.optionsOffset;
+		}
 	}
 
 	bool I2CPSession::AdmitInitialMessage (uint8_t type)
@@ -1509,9 +1536,10 @@ namespace client
 		size_t offset = 0;
 		if (type == I2CP_GET_DATE_MESSAGE)
 		{
-			if (!m_PayloadLen) return m_Principal || deny ();
-			offset = 1u + m_Payload[0];
-			if (offset == m_PayloadLen && m_Principal) return true;
+			GetDatePayload date;
+			if (!ParseGetDatePayload (m_Payload, m_PayloadLen, date)) return deny ();
+			if (!date.hasVersion || !date.hasOptions) return m_Principal || deny ();
+			offset = date.optionsOffset - 2; // common mapping prefix read below
 		}
 		else if (type == I2CP_CREATE_SESSION_MESSAGE && !m_Owner.m_StrictAuth)
 		{
@@ -1797,16 +1825,35 @@ namespace client
 		if (terminate) TerminateInOwnerThread ();
 	}
 
-	void I2CPSession::GetDateMessageHandler (const uint8_t *, size_t)
+	void I2CPSession::GetDateMessageHandler (const uint8_t * buf, size_t len)
 	{
+		GetDatePayload date;
+		if (!ParseGetDatePayload (buf, len, date))
+		{
+			LogPrint (eLogWarning, "I2CP: GetDate message is malformed or truncated");
+			TerminateInOwnerThread ();
+			return;
+		}
+		if (date.hasOptions)
+		{
+			LoginOptions options;
+			if (!options.Parse (buf + date.optionsOffset, date.optionsSize))
+			{
+				LogPrint (eLogWarning, "I2CP: GetDate options are malformed");
+				TerminateInOwnerThread ();
+				return;
+			}
+		}
+		// Java echoes the router version only when the request carried a
+		// version string. An empty GetDate keeps the eight-byte date reply.
 		constexpr std::string_view version (I2P_VERSION);
-		std::array<uint8_t, version.size () + 8 + 1> payload;
-		// set date
+		std::array<uint8_t, version.size () + 8 + 1> payload {};
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
 		htobe64buf (payload.data (), ts);
-		// send our version back
-		i2p::util::Mapping::WriteString (version, payload.data () + 8, payload.size () - 8);
-		SendI2CPMessage (I2CP_SET_DATE_MESSAGE, payload.data (), payload.size ());
+		size_t size = 8;
+		if (date.hasVersion)
+			size += i2p::util::Mapping::WriteString (version, payload.data () + 8, payload.size () - 8);
+		SendI2CPMessage (I2CP_SET_DATE_MESSAGE, payload.data (), size);
 	}
 
 	void I2CPSession::CreateSessionMessageHandler (const uint8_t * buf, size_t len)
@@ -2832,16 +2879,61 @@ namespace client
 
 	void I2CPSession::GetBandwidthLimitsMessageHandler (const uint8_t *, size_t)
 	{
-		uint8_t limits[64];
-		memset (limits, 0, 64);
-		uint32_t limit;
-		i2p::config::GetOption ("i2cp.inboundlimit", limit);
-		if (!limit) limit = static_cast<uint32_t> (i2p::context.GetBandwidthLimit ());
-		htobe32buf (limits, limit); // inbound
-		i2p::config::GetOption ("i2cp.outboundlimit", limit);
-		if (!limit) limit = static_cast<uint32_t> (i2p::context.GetBandwidthLimit ());
-		htobe32buf (limits + 4, limit); // outbound
-		SendI2CPMessage (I2CP_BANDWIDTH_LIMITS_MESSAGE, limits, 64);
+		// Java BandwidthLimitsMessage layout (16 big-endian 32-bit values,
+		// fields 7..15 reserved and zero):
+		//   0 client inbound KBps, 1 client outbound KBps,
+		//   2 router inbound KBps, 3 router inbound burst KBps,
+		//   4 router outbound KBps, 5 router outbound burst KBps,
+		//   6 router burst time seconds.
+		// Java divides the router limits by 1.5 for client limits, reports
+		// a one-second burst window and clamps the burst rate to at least
+		// the steady limit. Native token buckets carry a burst credit in
+		// KiB, so report that as the one-second burst rate and use the
+		// configured per-direction transport budgets when they are active.
+		std::array<uint8_t, 64> limits {};
+		const auto clamp = [] (uint64_t value)
+		{
+			constexpr uint64_t max = static_cast<uint64_t> (std::numeric_limits<int32_t>::max ());
+			return static_cast<uint32_t> (std::min (value, max));
+		};
+		const auto inBudget = i2p::transport::transports.Budget (true).Snapshot ();
+		const auto outBudget = i2p::transport::transports.Budget (false).Snapshot ();
+		const auto routerLimit = [&clamp, &inBudget, &outBudget] (bool inbound)
+		{
+			const auto & budget = inbound ? inBudget : outBudget;
+			if (budget.rateKiB) return clamp (budget.rateKiB);
+			uint32_t configured = 0;
+			i2p::config::GetOption (inbound ? "transport.inboundkib" : "transport.outboundkib", configured);
+			if (configured) return clamp (configured);
+			return clamp (static_cast<uint64_t> (i2p::context.GetBandwidthLimit ()));
+		};
+		const uint32_t routerIn = routerLimit (true);
+		const uint32_t routerOut = routerLimit (false);
+		uint32_t burstKiB = 0;
+		if (inBudget.burstKiB || outBudget.burstKiB)
+			burstKiB = std::max (inBudget.burstKiB, outBudget.burstKiB);
+		else if (!i2p::config::GetOption ("transport.burstkib", burstKiB))
+			burstKiB = 256;
+		burstKiB = static_cast<uint32_t> (std::clamp<uint64_t> (burstKiB, 128, 65536));
+		const uint32_t routerInBurst = std::max (routerIn, burstKiB);
+		const uint32_t routerOutBurst = std::max (routerOut, burstKiB);
+		const auto clientLimit = [&clamp] (uint32_t configured, uint32_t router)
+		{
+			if (configured) return clamp (configured);
+			return clamp (static_cast<uint64_t> (router) * 2 / 3);
+		};
+		uint32_t clientIn = 0, clientOut = 0;
+		i2p::config::GetOption ("i2cp.inboundlimit", clientIn);
+		i2p::config::GetOption ("i2cp.outboundlimit", clientOut);
+		htobe32buf (limits.data (), clientLimit (clientIn, routerIn));
+		htobe32buf (limits.data () + 4, clientLimit (clientOut, routerOut));
+		htobe32buf (limits.data () + 8, routerIn);
+		htobe32buf (limits.data () + 12, routerInBurst);
+		htobe32buf (limits.data () + 16, routerOut);
+		htobe32buf (limits.data () + 20, routerOutBurst);
+		// Java handleGetBWLimits reports a one-second burst window.
+		htobe32buf (limits.data () + 24, 1);
+		SendI2CPMessage (I2CP_BANDWIDTH_LIMITS_MESSAGE, limits.data (), limits.size ());
 	}
 
 	// One reservation follows the frame from the producer through
