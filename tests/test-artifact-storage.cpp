@@ -106,6 +106,8 @@ fs::path DirectPath (const fs::path & root, StorageArtifact kind, const std::str
 	case StorageArtifact::AddressBookState: return root / "addressbook" / name;
 	case StorageArtifact::TunnelProfile:
 	case StorageArtifact::TunnelIdentity:
+	case StorageArtifact::TrafficArchive:
+	case StorageArtifact::FamilyReference:
 	case StorageArtifact::NetworkPlan:
 	case StorageArtifact::Subscriptions: return root / name;
 	}
@@ -388,6 +390,24 @@ void TestDirectFallback ()
 	ClearArtifactStorage ();
 	assert (!IsArtifactStorageInstalled ());
 	assert (!AreArtifactWritesDelegated ());
+
+	const auto checkFixed = [&] (StorageArtifact kind, const std::string & leaf, size_t minimum, size_t maximum)
+	{
+		const auto path = DirectPath (root, kind, leaf);
+		assert (path == root / leaf);
+		const std::vector<uint8_t> bytes (minimum, 0x45);
+		assert (!WriteArtifact (kind, "router.keys", bytes));
+		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> (minimum - 1)));
+		assert (WriteArtifact (kind, leaf, bytes));
+		assert (ValidArtifactSize (kind, leaf, maximum));
+		assert (!WriteArtifact (kind, leaf, std::vector<uint8_t> (maximum + 1)));
+		assert (ReadFile (path) == AsString (bytes));
+		assert (RemoveArtifact (kind, leaf));
+		assert (!fs::exists (path));
+		assert (RemoveArtifact (kind, leaf));
+	};
+	checkFixed (StorageArtifact::TrafficArchive, "traffic-history-v1", 392, 392);
+	checkFixed (StorageArtifact::FamilyReference, "family-membership-v1", 70, 101);
 
 	// RouterInfo cache: the unchanged cache path and exact bytes.
 	PrepareDirectRoot (root, StorageArtifact::RouterInfoCache, name);

@@ -105,6 +105,10 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- When extending StorageArtifact, update the exhaustive DirectPath
+  switch in tests/test-artifact-storage.cpp alongside the worker and
+  direct backends. Verify fixed root leaves, exact size boundaries,
+  unchanged prior bytes after rejection and idempotent removal.
 - Family enrollment reads the reference with class 20, independently
   of the family key selector. Write/remove kind 13 only touches the
   fixed reference leaf. Reject short files that mimic absence. A lost
