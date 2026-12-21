@@ -583,7 +583,8 @@ static void TestAdminCommands ()
 	auto temporary = ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 4 5 900");
 	assert (temporary && temporary->adminValue == 45900);
 	assert (ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 4 0"));
-	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 5 5 1"));
+	assert (ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 7 5 1"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 8 5 1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 2 300"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 5 901"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN LOG-WINDOW 1 5 12 junk"));

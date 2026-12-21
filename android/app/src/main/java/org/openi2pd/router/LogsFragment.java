@@ -377,7 +377,7 @@ public class LogsFragment extends Fragment {
         viewModel.addressReview("LOG-WINDOWS", reply -> {
             if (!isAdded() || getView() != owner) return;
             button.setEnabled(true);
-            String[] names = {"NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark"};
+            String[] names = {"NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark", "SAM", "I2CP", "Streaming"};
             String[] lines = reply == null ? new String[0] : reply.split("\n");
             if (lines.length != names.length) return;
             for (int i = 0; i < names.length; ++i) {

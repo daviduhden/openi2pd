@@ -566,7 +566,7 @@ namespace util
 			{
 				const auto code = static_cast<unsigned> (command.value);
 				const auto level = code / 1000u % 10u;
-				if (code >= 50000u || level < 3 || level > 5 ||
+				if (code >= 80000u || level < 3 || level > 5 ||
 					!i2p::log::Logger ().SetOverride (code / 10000u, static_cast<LogLevel> (level), code % 1000u))
 					result.code = AdminResultCode::Invalid;
 				break;

@@ -669,7 +669,7 @@ namespace client
 			auto word = space == std::string_view::npos ? line : line.substr (0, space);
 			auto reply = MakeSAMControlReply (control, word, argument);
 			// Log only the operation: command operands can carry credentials.
-			LogPrint (eLogDebug, "SAM: Control command received");
+			ComponentEvent (DiagnosticComponent::SAM, eLogDebug, "SAM: Control command received");
 			// The argument borrows the input that ConsumeInput clears.
 			if (control == SAMControlCommand::eSAMControlCommandPong &&
 				m_Probe.Accept (argument, SAMSessionProbe::Clock::now ()))
@@ -3451,7 +3451,7 @@ namespace client
 						ScheduleSessionCleanupTimer (session);
 					}
 					else
-						LogPrint (eLogDebug, "SAM: Session terminated");
+						ComponentEvent (DiagnosticComponent::SAM, eLogDebug, "SAM: Session terminated");
 				}
 			}
 		}

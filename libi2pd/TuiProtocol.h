@@ -1057,7 +1057,7 @@ namespace tui
 				const auto component = detail::NextToken (rest);
 				const auto level = detail::NextToken (rest);
 				const auto seconds = detail::ParseUnsigned (detail::NextToken (rest));
-				if (component.size () != 1 || component[0] < '0' || component[0] > '4'
+				if (component.size () != 1 || component[0] < '0' || component[0] > '7'
 					|| level.size () != 1 || level[0] < '3' || level[0] > '5' || !seconds || *seconds > 900)
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid diagnostic window" });
 				request.adminValue = static_cast<uint32_t> (component[0] - '0') * 10000u

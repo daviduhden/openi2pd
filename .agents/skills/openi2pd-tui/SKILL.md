@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+When extending temporary log windows, compare the numeric component
+range in the parser, daemon, logger, snapshot loop and Android
+allowlist. Only operand-free events may bypass the global threshold.
+
 Both SetStatus overloads require an explicit error flag. Check
 positive results alongside rejection messages when adding new
 translated statuses. The catalog scan alone cannot verify arity.

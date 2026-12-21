@@ -1791,7 +1791,7 @@ namespace tui
 			case RequestType::LogWindows:
 			{
 				std::string rows;
-				for (size_t i = 0; i < 5; ++i)
+				for (size_t i = 0; i < 8; ++i)
 				{
 					const auto [level, seconds] = i2p::log::Logger ().Override (i);
 					AppendField (rows, "window." + std::to_string (i),

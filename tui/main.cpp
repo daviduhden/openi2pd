@@ -7773,7 +7773,7 @@ void App::HandleKey (int key)
 			std::string payload;
 			if (!Request ("LOG-WINDOWS", payload)) return;
 			const auto fields = ParseFieldMap (payload);
-			constexpr std::array names { "NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark" };
+			constexpr std::array names { "NTCP2", "SSU2", "netDb", "Tunnel", "I2PSnark", "SAM", "I2CP", "Streaming" };
 			m_WindowPreview = i2p::i18n::tr ("Fixed events only. Level / seconds left");
 			for (size_t i = 0; i < names.size (); ++i)
 				m_WindowPreview += " | " + std::to_string (i) + " " + names[i] + " "

@@ -816,7 +816,7 @@ namespace client
 	{
 		if (m_IsCreatingLeaseSet)
 		{
-			LogPrint (eLogInfo, "I2CP: LeaseSet is being created");
+			ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: LeaseSet is being created");
 			return;
 		}
 		m_ReadinessCheckTimer.cancel ();
@@ -2464,7 +2464,7 @@ namespace client
 		case I2CPSendMessageCheck::Expired:
 			// Java answers SendFailureExpired() without touching the tunnel
 			// pool.
-			LogPrint (eLogDebug, "I2CP: Send message expired");
+			ComponentEvent (DiagnosticComponent::I2CP, eLogDebug, "I2CP: Send message expired");
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusSendFailureExpired);
 			return;
 		case I2CPSendMessageCheck::Ok: break;
@@ -2476,7 +2476,7 @@ namespace client
 
 		if (!m_Destination->IsReady ())
 		{
-			LogPrint (eLogInfo, "I2CP: Destination is not ready");
+			ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: Destination is not ready");
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLocalTunnels);
 			return;
 		}

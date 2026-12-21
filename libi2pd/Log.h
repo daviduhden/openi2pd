@@ -100,7 +100,7 @@ namespace log
 		enum LogType m_Destination;
 		std::atomic<LogLevel> m_MinLevel;
 		// One atomic snapshot per component. Low byte is the level.
-		std::array<std::atomic<uint64_t>, 5> m_Overrides {};
+		std::array<std::atomic<uint64_t>, 8> m_Overrides {};
 		std::shared_ptr<std::ostream> m_LogStream;
 		std::string m_Logfile;
 		std::time_t m_LastTimestamp;
@@ -408,7 +408,7 @@ template <typename... TArgs> void ThrowFatal (TArgs &&... args) noexcept
 	f (ss.str ());
 }
 
-enum class DiagnosticComponent : uint8_t { NTCP2, SSU2, NetDb, Tunnel, Torrent };
+enum class DiagnosticComponent : uint8_t { NTCP2, SSU2, NetDb, Tunnel, Torrent, SAM, I2CP, Streaming };
 
 /// Only fixed producer events can be made more verbose at runtime.
 /// Operand-bearing diagnostics always remain under the global level.

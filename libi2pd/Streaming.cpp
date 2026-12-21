@@ -521,7 +521,7 @@ namespace stream
 		// peer's retransmission recovers it.
 		if (m_ReceiveQueue.size () > m_MaxWindowSize * 3)
 		{
-			LogPrint (eLogDebug, "Streaming: ReceiveQueue is full, delete packet");
+			ComponentEvent (DiagnosticComponent::Streaming, eLogDebug, "Streaming: ReceiveQueue is full, delete packet");
 			m_LocalDestination.DeletePacket (pending.release ());
 			m_IsChoking3 = true;
 			if (!m_IsAckSendScheduled)
@@ -733,7 +733,7 @@ namespace stream
 		{
 			if (!hasOption (2))
 			{
-				LogPrint (eLogInfo, "Streaming: Truncated delay option, dropped");
+				ComponentEvent (DiagnosticComponent::Streaming, eLogInfo, "Streaming: Truncated delay option, dropped");
 				return false;
 			}
 			uint16_t delayRequested = bufbe16toh (optionData);
@@ -764,7 +764,7 @@ namespace stream
 					}
 					else if (!m_IsClientChoked)
 					{
-						LogPrint (eLogDebug, "Streaming: Client choked, set min. window size");
+						ComponentEvent (DiagnosticComponent::Streaming, eLogDebug, "Streaming: Client choked, set min. window size");
 						if (delayRequested == DELAY_CHOKING_JAVA) // java detected
 						{
 							LogPrint (eLogDebug, "Streaming: limit window size for java client");

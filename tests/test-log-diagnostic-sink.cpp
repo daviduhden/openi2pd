@@ -63,7 +63,9 @@ int main ()
 	// A temporary level admits fixed events only in the selected component.
 	using Clock = i2p::log::Log::Clock;
 	const auto now = Clock::time_point (std::chrono::seconds (100));
-	assert (!logger.SetOverride (5, eLogDebug, 1, now));
+	assert (!logger.SetOverride (8, eLogDebug, 1, now));
+	assert (logger.SetOverride (7, eLogInfo, 1, now));
+	assert (logger.Override (7, now).first == eLogInfo);
 	assert (!logger.SetOverride (1, eLogNone, 1, now));
 	assert (!logger.SetOverride (1, eLogDebug, 901, now));
 	assert (logger.SetOverride (1, eLogDebug, 1, now));
