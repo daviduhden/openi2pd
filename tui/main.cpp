@@ -4062,7 +4062,11 @@ void App::ShowWebPage (int offset)
 		if (info.webEnabled && slot == ToInt (MapValue (fields, "detail.webSlot")))
 			m_FetchPreview += " " + std::string (i2p::i18n::tr (info.webActive ? "active" : "enabled"));
 		const auto retry = ToInt (MapValue (fields, prefix + ".retry"));
-		if (retry > 0) m_FetchPreview += " " + i2p::i18n::tr ("Retry in %d s", retry);
+		if (retry > 0)
+		{
+			m_FetchPreview += ' ';
+			m_FetchPreview += i2p::i18n::tr ("Retry in %d s", retry);
+		}
 	}
 	BeginPrompt (PromptKind::WebPage, "Source number (0 off, -/+ pages): ");
 }

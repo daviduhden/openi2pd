@@ -365,3 +365,7 @@ literal space flag inside the flag character class in extended mode.
 The torrent detail add helper translates its label. Pair a shortcut
 with a meaningful catalog label while keeping its session state token
 unchanged. A standalone key is insufficient context for translators.
+
+For a translated countdown, append the separator and the formatted
+value independently. The TUI source contract also covers the variadic
+translation overload, even though its return type owns the result.

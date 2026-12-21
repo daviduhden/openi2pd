@@ -2448,3 +2448,10 @@ e144e43a2d7869eeb8be366215cd1cf5a736fef9 passed the corrected DSRM
 case. The control gate still has TF-0D05 on this revision. The catalog
 gate reported a bare L label in the torrent session detail helper.
 Supply the shortcut with a translated policy label in all catalogs.
+
+### TF-2105-01 — Retry label concatenation
+
+Run 50815107024, GCC job 156822963558 on 21053c064, test 276
+rejected the retry countdown expression. The variadic overload returns
+an owned string, but the guard deliberately covers all translations.
+Append the separator and formatted result separately. Retain the guard.
