@@ -44,6 +44,13 @@ set(CMAKE_FIND_ROOT_PATH_MODE_PACKAGE BOTH)
 # argument list. Keep the other architecture out of package lookup.
 # Local single-ABI builds may still supply a conventional prefix.
 if(DEFINED I2PD_ANDROID_ARM64_PREFIX OR DEFINED I2PD_ANDROID_X64_PREFIX)
+  if(DEFINED I2PD_ANDROID_ARM64_PREFIX AND DEFINED I2PD_ANDROID_X64_PREFIX)
+    file(REAL_PATH "${I2PD_ANDROID_ARM64_PREFIX}" _i2pd_arm64_root)
+    file(REAL_PATH "${I2PD_ANDROID_X64_PREFIX}" _i2pd_x64_root)
+    if(_i2pd_arm64_root STREQUAL _i2pd_x64_root)
+      message(FATAL_ERROR "Android ABIs require distinct dependency roots")
+    endif()
+  endif()
   if(ANDROID_ABI STREQUAL "arm64-v8a")
     set(_i2pd_prefix "${I2PD_ANDROID_ARM64_PREFIX}")
   elseif(ANDROID_ABI STREQUAL "x86_64")

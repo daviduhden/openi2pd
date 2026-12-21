@@ -128,6 +128,11 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+Gradle forwards both ABI prefixes to each CMake tree. Compare their
+resolved paths for accidental aliasing before selecting the active ABI.
+Check both debug and release logs for unused prefix warnings even when
+the APK inventory passes.
+
 Verify the unsigned arm64 and x86_64 splits independently with aapt2.
 Stage them in different directories with their own digest manifests.
 Keep the production signer bound to the exact arm64 artifact ID.

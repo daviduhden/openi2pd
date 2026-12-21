@@ -1,5 +1,13 @@
 # Compilation and lint warning inventory
 
+## REL-400 Android dependency roots
+
+[Android 50772250131](https://github.com/daviduhden/openi2pd/actions/runs/50772250131/job/156677579222)
+on `25b1d680904fbfc748fdf7ee211b19332d13f6f9` reported four unused
+command-line variable warnings. Each ABI consumed only its own prefix.
+Compare the two resolved roots before selecting one for package lookup.
+Single-prefix configurations retain the existing ABI checks.
+
 ## Release baseline 1974183a
 
 OpenBSD 50738391747 job 156567730774 recorded SSH guest host-key

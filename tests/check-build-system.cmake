@@ -227,6 +227,12 @@ foreach(abi_selector IN ITEMS abiFilters include)
     "${abi_selector}(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))"
     "native and packaged Android ABI selections must match")
 endforeach()
+assert_present("${android_wrapper_text}" [=[file(REAL_PATH "${I2PD_ANDROID_ARM64_PREFIX}" _i2pd_arm64_root)]=]
+  "resolve the arm64 dependency root before comparing ABI prefixes")
+assert_present("${android_wrapper_text}" [=[file(REAL_PATH "${I2PD_ANDROID_X64_PREFIX}" _i2pd_x64_root)]=]
+  "resolve the x86_64 dependency root before comparing ABI prefixes")
+assert_present("${android_wrapper_text}" "if(_i2pd_arm64_root STREQUAL _i2pd_x64_root)"
+  "reject shared Android dependency roots")
 assert_present("${android_wrapper_text}" [=[set(_i2pd_prefix "${I2PD_ANDROID_ARM64_PREFIX}")]=]
   "arm64 JNI dependency mapping missing")
 assert_present("${android_wrapper_text}" [=[set(_i2pd_prefix "${I2PD_ANDROID_X64_PREFIX}")]=]
