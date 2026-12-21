@@ -93,6 +93,11 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+HybridExchange checks a damaged copy before accepting each original
+record. On a reference upgrade verify ChaChaPolyCipherState advances
+its receive nonce only after authentication. This test adapter behavior
+does not authorize retries in live transports.
+
 Require the result of the current RouterInfo signature at startup
 for local and delegated keys. A previous successful signature cannot
 authorize a new snapshot. Test rejection before writer admission and

@@ -159,6 +159,10 @@ void Exchange ()
 			Transfer (send, wire);
 			if (!send)
 			{
+				auto damaged = wire;
+				damaged.back () ^= 1;
+				Require (!AEADChaCha20Poly1305 (damaged.data (), plain.size (), nullptr, 0,
+					key, nonce, plain.data (), plain.size (), false));
 				Require (AEADChaCha20Poly1305 (wire.data (), plain.size (), nullptr, 0,
 					key, nonce, plain.data (), plain.size (), false));
 				for (auto value : plain) Require (value == marker);

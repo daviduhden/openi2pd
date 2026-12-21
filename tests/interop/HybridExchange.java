@@ -107,6 +107,16 @@ public final class HybridExchange {
                             output.flush();
                         } else {
                             input.readFully(wire);
+                            // The pinned receiver advances only on success.
+                            var damaged = wire.clone();
+                            damaged[damaged.length - 1] ^= 1;
+                            try {
+                                pair.getReceiver().decryptWithAd(null, 0, 0,
+                                        damaged, 0, plain, 0, damaged.length);
+                                throw new AssertionError("Accepted modified record");
+                            } catch (javax.crypto.BadPaddingException expected) {
+                                // Authenticate the original at the same nonce.
+                            }
                             require(pair.getReceiver().decryptWithAd(null, 0, 0, wire, 0, plain, 0,
                                     wire.length) == plain.length);
                             for (byte value : plain) require(value == marker);
