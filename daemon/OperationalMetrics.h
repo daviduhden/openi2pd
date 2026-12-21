@@ -139,6 +139,11 @@ namespace i2p::util
 					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
 			}
 			sink ("queue.stalled", std::to_string (stalled));
+			bool delegated = false;
+			i2p::config::GetOption ("privsep.network", delegated);
+			const auto * server = i2p::transport::transports.GetSSU2Server ();
+			const bool bound = delegated && server && (server->GetPort (true) || server->GetPort (false));
+			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
 			sink ("memory.pressure", std::to_string (static_cast<unsigned> (RouterMemoryPressure ().Current ())));
 			sink ("hybrid", hybrid);
 			const unsigned flags = progressFlags.load (std::memory_order_acquire);

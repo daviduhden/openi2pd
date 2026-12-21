@@ -77,6 +77,7 @@
 #include "privsep/Worker.h"
 #include "privsep/RouterStorage.h"
 #include "privsep/DataStorage.h"
+#include "privsep/Network.h"
 #include "privsep/Credentials.h"
 #include "PersistentStorage.h"
 #endif
@@ -882,9 +883,10 @@ namespace util
 			bool enabled = false;
 			bool routerStorage = false;
 			bool artifacts = false;
+			bool network = false;
 			bool isolatedTorrentStorage = false;
 
-			bool Any () const { return enabled || routerStorage || artifacts || isolatedTorrentStorage; }
+			bool Any () const { return enabled || routerStorage || artifacts || network || isolatedTorrentStorage; }
 		};
 
 		PrivsepFeatures ReadPrivsepFeatures ()
@@ -893,6 +895,7 @@ namespace util
 			i2p::config::GetOption ("privsep.enabled", features.enabled);
 			i2p::config::GetOption ("privsep.routerstorage", features.routerStorage);
 			i2p::config::GetOption ("privsep.artifacts", features.artifacts);
+			i2p::config::GetOption ("privsep.network", features.network);
 			features.isolatedTorrentStorage = InstalledTunnelsRequestIsolatedStorage ();
 			return features;
 		}
@@ -1473,8 +1476,34 @@ namespace util
 		if (!ssu2) LogPrint (eLogInfo, "Daemon: SSU2 disabled");
 		if (!ntcp2) LogPrint (eLogInfo, "Daemon: NTCP2 disabled");
 
-		i2p::transport::transports.Start (ntcp2, ssu2);
-		if (i2p::transport::transports.IsBoundSSU2 () || i2p::transport::transports.IsBoundNTCP2 ())
+		bool delegateUDP = false;
+		i2p::config::GetOption ("privsep.network", delegateUDP);
+		std::shared_ptr<i2p::transport::DatagramTransport> network;
+		bool started = false;
+		try
+		{
+#if defined(__linux__) && !defined(I2PD_NO_PRIVSEP)
+			if (delegateUDP && ssu2)
+			{
+				std::string proxy;
+				i2p::config::GetOption ("ssu2.proxy", proxy);
+				if (proxy.empty ()) network = i2p::privsep::MakeNetworkTransport ();
+			}
+#endif
+			if (!delegateUDP || network)
+			{
+				i2p::transport::transports.Start (ntcp2, ssu2, network);
+				started = network ? (network->Port (false) || network->Port (true))
+					: (i2p::transport::transports.IsBoundSSU2 () || i2p::transport::transports.IsBoundNTCP2 ());
+			}
+		}
+		catch (...)
+		{
+			if (!delegateUDP) throw;
+		}
+		if (delegateUDP && !started)
+			LogPrint (eLogCritical, "Daemon: Isolated direct SSU2 unavailable");
+		if (started)
 			LogPrint (eLogInfo, "Daemon: Transports started");
 		else
 		{
@@ -1596,7 +1625,7 @@ namespace util
 		using Executor = boost::asio::io_context;
 		const std::array<Executor *, 3> services { &i2p::transport::transports.GetService (),
 			i2p::client::context.SAMExecutor (), i2p::client::context.I2CPExecutor () };
-		d->progress = std::jthread ([services] (std::stop_token stop)
+		d->progress = std::jthread ([services, network] (std::stop_token stop)
 		{
 			using Clock = ProgressProbe::Clock;
 			std::array<ProgressProbe, 3> probes;
@@ -1605,7 +1634,8 @@ namespace util
 			auto last = Clock::now ();
 			while (!stop.stop_requested ())
 			{
-				if (RouterMemoryPressure ().Current () == MemoryPressure::Emergency)
+				if (RouterMemoryPressure ().Current () == MemoryPressure::Emergency
+					|| (network && !network->Port (false) && !network->Port (true)))
 				{
 					Daemon.RequestImmediateShutdown ();
 					break;

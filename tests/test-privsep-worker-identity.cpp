@@ -15,6 +15,7 @@
  */
 
 #include <cassert>
+#include <array>
 #include <cerrno>
 #include <chrono>
 #include <csignal>
@@ -28,6 +29,10 @@
 #include <sys/socket.h>
 #if defined(__linux__)
 #include <sys/prctl.h>
+#include <netinet/in.h>
+#include <future>
+#include "privsep/LinuxSandbox.h"
+#include "privsep/Network.h"
 #endif
 #include <sys/wait.h>
 #include <thread>
@@ -256,6 +261,47 @@ ScenarioResult RunHelloScenario (
 #include "privsep-test-executable.h"
 #include "capability-skip.h"
 
+#if defined(__linux__)
+static void CheckNetworkWorker ()
+{
+	const int probe = socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC, 0);
+	assert (probe >= 0);
+	sockaddr_in local {};
+	local.sin_family = AF_INET;
+	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	auto endpoint = reinterpret_cast<sockaddr *> (&local);
+	socklen_t length = sizeof (local);
+	assert (bind (probe, endpoint, length) == 0);
+	assert (getsockname (probe, endpoint, &length) == 0);
+	i2p::transport::DatagramAddress address;
+	address.port = ntohs (local.sin_port);
+	std::memcpy (address.ip.data (), &local.sin_addr, 4);
+	close (probe);
+
+	std::array<uint8_t, 64> packet {};
+	packet.fill (0x51);
+	std::promise<bool> delivered;
+	auto ready = delivered.get_future ();
+	size_t sent = 0;
+	auto network = MakeNetworkTransport ();
+	assert (network->Start ({ &address, 1 },
+		[&] (const auto & from, auto bytes)
+		{
+			if (from.ip == address.ip && from.port == address.port)
+				delivered.set_value (bytes.size () == packet.size ()
+					&& std::memcmp (bytes.data (), packet.data (), packet.size ()) == 0);
+		},
+		[&sent] (size_t size) { sent += size; }));
+	assert (network->Port (false) == address.port && !network->Port (true));
+	assert (network->Send (address, packet));
+	const auto result = ready.wait_for (std::chrono::seconds (5));
+	network->Stop ();
+	assert (result == std::future_status::ready && ready.get ());
+	assert (sent == packet.size ());
+	assert (!network->Port (false) && !network->Send (address, packet));
+}
+#endif
+
 int main (int argc, char ** argv)
 {
 	i2p::privsep::PinTestExecutable (argv[0]);
@@ -270,12 +316,17 @@ int main (int argc, char ** argv)
 	const std::string frozen = ExecutablePath ();
 	assert (!frozen.empty ());
 	assert (frozen.front () == '/');
+#if defined(__linux__)
+	if (ProbeLinuxIsolation ().filesystem) CheckNetworkWorker ();
+	else std::fprintf (stderr, "Network worker unavailable without Landlock\n");
+#endif
 
 	// The role table and the hello codec are one contract: every spawnable
 	// role has a wire id and a stable name.
 	for (auto role : { WorkerRole::Log, WorkerRole::Supervisor, WorkerRole::RouterStorage,
 			 WorkerRole::RouterStorageInherited, WorkerRole::TorrentStorage, WorkerRole::TorrentStorageInherited,
-			 WorkerRole::TorrentStorageSupervisor, WorkerRole::DataStorage, WorkerRole::DataStorageInherited })
+			 WorkerRole::TorrentStorageSupervisor, WorkerRole::DataStorage, WorkerRole::DataStorageInherited,
+			 WorkerRole::Network })
 	{
 		const auto * name = WorkerRoleName (role);
 		assert (name && *name);

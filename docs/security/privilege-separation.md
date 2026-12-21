@@ -102,7 +102,7 @@ The target invariants are:
 | TUI server thread | No | No | No | Local IPC | In daemon process |
 | Router storage worker | No | Four fixed router files | No | Typed fixed-name requests | **Implemented / static; optional `privsep.routerstorage`** |
 | Torrent storage worker | No | Delegated payload/state root | No | Typed payload/metadata requests | **Implemented / static; opt-in `isolatedstorage`** |
-| Network worker | — | — | — | — | **Policy builder only; core still owns sockets** |
+| Network worker | Direct UDP | None | No | Bounded datagram batches | **Partially implemented / static** on Linux with `privsep.network`. NTCP2 and other sockets remain in the core. |
 | Crypto worker | — | — | — | — | **Policy builder only; core still owns keys** |
 | Supervisor | No | No | No | Worker exit status/channel state | **Separate process for the log worker; storage broker separate on OpenBSD** |
 

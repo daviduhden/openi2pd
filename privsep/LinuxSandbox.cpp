@@ -476,6 +476,39 @@ namespace
 	}
 }
 
+bool SealDatagramWorker ()
+{
+	const auto arch = SeccompArchitecture ();
+	if (!arch) return false;
+	std::vector<sock_filter> filter {
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, arch))),
+		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, static_cast<uint32_t> (arch), 1, 0),
+		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_KILL_PROCESS),
+		BPF_STMT (BPF_LD | BPF_W | BPF_ABS, static_cast<uint32_t> (offsetof (struct seccomp_data, nr))),
+	};
+	// No new files, sockets, processes or executable images. The
+	// worker has no descriptors other than stdio, IPC and UDP.
+	constexpr uint32_t allowed[] {
+		SYS_sendmsg, SYS_recvmsg, SYS_sendto, SYS_recvfrom, SYS_getsockopt,
+		SYS_close, SYS_clock_gettime, SYS_exit, SYS_exit_group, SYS_futex,
+		SYS_rt_sigreturn, SYS_rt_sigprocmask, SYS_restart_syscall,
+		SYS_mmap, SYS_munmap, SYS_mprotect, SYS_brk, SYS_madvise,
+		SYS_getuid, SYS_geteuid, SYS_getpid, SYS_getgid, SYS_getegid,
+		SYS_ppoll,
+#ifdef SYS_poll
+		SYS_poll,
+#endif
+	};
+	for (uint32_t nr : allowed)
+	{
+		filter.push_back (BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, nr, 0, 1));
+		filter.push_back (BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW));
+	}
+	filter.push_back (BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ERRNO | (EACCES & SECCOMP_RET_DATA)));
+	struct sock_fprog program { static_cast<unsigned short> (filter.size ()), filter.data () };
+	return prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;
+}
+
 LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 {
 	LinuxSandboxProfile profile;
@@ -507,6 +540,7 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass)
 		// external capability this worker is allowed to have.
 		profile.allowNetwork = true;
 		profile.allowPersistentWrites = false;
+		profile.restrictFilesystemReads = true;
 		break;
 	case WorkerClass::Crypto:
 	case WorkerClass::Admin:

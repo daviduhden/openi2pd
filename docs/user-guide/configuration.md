@@ -91,6 +91,7 @@ share                                  | Max % of bandwidth limit for transit. 0
 transport.inboundkib                   | Received NTCP2 frames and SSU2 datagrams admitted per second in KiB. Zero disables pacing (default), capped at 1048576.
 transport.outboundkib                  | Outgoing transport budget in KiB/s. Same range and default as inbound.
 transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
+privsep.network                        | Opt in to the [direct SSU2 worker](../security/ipc-protocol.md#direct-udp-worker) on Linux with Landlock and seccomp. Requires SSU2 without a proxy and an unprivileged worker identity. Failure stops the router without falling back to core UDP sockets. NTCP2 and auxiliary sockets remain in the core. Disabled by default.
 family                                 | Name of a family, router belongs to
 netid                                  | Network ID, router belongs to. Main I2P is 2.
 stan                                   | For places with limited connectivity (default: false)

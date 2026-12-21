@@ -69,12 +69,17 @@ struct LinuxSandboxProfile
  * backend policy for a given platform must never grant more than this
  * profile, and the profile never implies that the role already runs in
  * its own process.
- * Log and Storage are the classes with a live process today; Network,
- * Crypto, Admin and Supervisor describe intended boundaries, and
+ * Log, Storage and direct SSU2 Network have worker implementations.
+ * Crypto and Admin describe intended boundaries, and
  * Supervisor is applied only through `ApplyLinuxSupervisorSandbox`,
  * which deliberately installs no Landlock/seccomp/namespace domain.
  */
 LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass);
+#if defined(__linux__)
+/// After binding UDP sockets, allow only datagram and IPC I/O,
+/// memory management, time, signal return and process exit.
+bool SealDatagramWorker ();
+#endif
 /*
  * Install the profile's Landlock domain and seccomp filter.
  *

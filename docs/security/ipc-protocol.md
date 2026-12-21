@@ -132,6 +132,9 @@ not compile.
 | `ConfigureDataStorage`, `DataStorageRequest`, `DataStorageReply` | core → data worker | canonical artifact name + bounded bytes; see `docs/security/process-capabilities.md` |
 | `ConfigureTorrentStorageSupervised` | core → torrent-storage supervisor | typed supervised-storage setup; see `docs/torrent/storage-worker.md` |
 | `WorkerHello` | worker → supervisor/server (v5) | `u8 role`, `u8 nonce-len`, nonce (32 bytes on Windows); spawn proof |
+| `ConfigureNetwork` | core → network (v6) | Up to two UDP bindings, 47 bytes |
+| `NetworkExchange` | core → network (v6) | Up to eight datagrams, 12177 bytes |
+| `NetworkReply` | network → core (v6) | Sent mask and up to eight datagrams, 12178 bytes |
 | `Cancel` | core → storage worker (v4) | `u32 request-id`; advisory, no reply, never a rollback |
 
 Per-type payload ceilings come from the single `MessageSpec` registry
@@ -179,6 +182,35 @@ operations under a delegated root. Descriptor passing is operation-specific
 (`ConfigureLogFd`, the Linux torrent root, and the OpenBSD inherited root fd).
 The OpenBSD/Linux network and crypto role policies remain preparation, not a
 claim that those backends are migrated.
+
+## Direct UDP worker
+
+The Linux-only `privsep.network` mode delegates direct SSU2 to the
+`network` role (spawn identity 10). The worker accepts a single configuration
+on its authenticated channel, opens UDP sockets, then installs a syscall
+allowlist before acknowledging. The network profile requires Landlock
+with no delegated filesystem paths. The sealed worker cannot open files
+or create new sockets. No descriptor, key or session object crosses the
+channel. SOCKS configuration and unsupported platforms fail startup.
+
+Each payload starts with a nonzero big-endian generation (u64) and a count
+(u8). Configuration uses request 1, with one or two distinct families.
+Each address is a family byte (4 or 6), a nonzero big-endian port (u16)
+and 16 address bytes, right-padded with zeroes for IPv4. Exchange and
+reply entries add a big-endian u16 length and 32–1500 bytes. A reply
+adds a successful-send bit mask after the count, with bit zero for
+the first outbound packet. Configuration gets an empty reply.
+
+One I/O thread owns the single outstanding exchange. Request IDs advance
+strictly without wrap. The pre-send queue caps at 256 datagrams plus
+one in-flight batch. The configuration deadline is five seconds and
+each exchange shares a one-second send/receive deadline. A lost reply
+retires the channel and triggers ordered shutdown without replay or
+fallback. The worker polls up to ten milliseconds on empty submissions.
+The status field `network.udp` is 0 for native operation, 1 for an active
+delegation and 2 for an unavailable requested worker. Local queue
+admission is distinct from a successful kernel write. NTCP2 and
+auxiliary connections remain in the core.
 
 ## Enforcement and recoverability
 
@@ -294,14 +326,15 @@ channel.
 
 ## Versioning
 
-`PROTOCOL_VERSION = 5`; `MIN_PROTOCOL_VERSION = 1`. Version 2 adds the typed
+`PROTOCOL_VERSION = 6` with `MIN_PROTOCOL_VERSION = 1`. Version 2 adds the typed
 `Error` message and the shared endpoint allowlist, version 3 the data-storage
 frame family, version 4 the message registry plus the advisory `Cancel`, and
-version 5 the Windows `WorkerHello` spawn proof.
+version 5 the Windows `WorkerHello` spawn proof. Version 6 introduces
+the Linux direct UDP worker operations.
 Versioning is per type: a frame carrying a type whose `minVersion` is newer
 than its header is rejected with `UnsupportedVersion` instead of being
-interpreted with older semantics, and a header outside `1..5` is rejected.
-There is no downgrade or "best effort" mode. New senders emit version 5.
+interpreted with older semantics, and a header outside `1..6` is rejected.
+There is no downgrade or "best effort" mode. New senders emit version 6.
 The OpenBSD `imsg` adapter cannot carry a frame above `MAX_IMSGSIZE`
 (16 KiB), so the 32 KiB `RouterStorageRequest` ceiling is a POSIX
 `SOCK_SEQPACKET`/Windows capability; a future imsg backend must chunk or the

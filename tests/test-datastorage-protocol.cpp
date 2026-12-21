@@ -90,7 +90,7 @@ int main ()
 {
 	// Versioning is per type: the data-storage family only exists from
 	// version 3, and a version-1/2 header must not carry it.
-	assert (PROTOCOL_VERSION == 5);
+	assert (PROTOCOL_VERSION == 6);
 	assert (MIN_PROTOCOL_VERSION == 1);
 	for (uint16_t version : { uint16_t { 1 }, uint16_t { 2 } })
 	{
@@ -108,7 +108,7 @@ int main ()
 	for (uint16_t type = static_cast<uint16_t> (MessageType::ConfigureTorrentStorageSupervised);
 		type <= static_cast<uint16_t> (MessageType::DataStorageReply); ++type)
 		assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, type, 1, 0)).has_value ());
-	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::WorkerHello));
+	assert (MAX_MESSAGE_TYPE == static_cast<uint16_t> (MessageType::NetworkReply));
 	assert (!Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, MAX_MESSAGE_TYPE + 1, 1, 0)).has_value ());
 
 	// The data-storage endpoint can neither log nor touch the fixed router

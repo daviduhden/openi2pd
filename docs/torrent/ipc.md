@@ -38,7 +38,7 @@ Payload fields are `key=escaped-value\n`; escaping covers backslash, newline
 and carriage return. Numeric fields are parsed with `from_chars` and bounded.
 Lists have per-request limits. The protocol does not carry file descriptors,
 raw pointers or piece payloads. The native control envelope is version 1; the
-separate privileged IPC registry is at version 5 (see
+separate privileged IPC registry is at version 6 (see
 [IPC protocol](../security/ipc-protocol.md)) and the storage workers accept an
 advisory `Cancel` that is never a rollback.
 

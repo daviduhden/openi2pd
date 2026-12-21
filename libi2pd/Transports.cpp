@@ -269,7 +269,7 @@ namespace transport
 		}
 	}
 
-	void Transports::Start (bool enableNTCP2, bool enableSSU2)
+	void Transports::Start (bool enableNTCP2, bool enableSSU2, std::shared_ptr<DatagramTransport> network)
 	{
 		bool expected = false;
 		if (!m_IsRunning.compare_exchange_strong (expected, true, std::memory_order_acq_rel))
@@ -364,6 +364,7 @@ namespace transport
 		if (enableSSU2)
 		{
 			m_SSU2Server = std::make_unique<SSU2Server> ();
+			m_SSU2Server->SetNetworkTransport (std::move (network));
 			m_HasSSU2.store (true, std::memory_order_release);
 			m_SSU2Server->SetVersion (ssu2version);
 			std::string ssu2proxy;

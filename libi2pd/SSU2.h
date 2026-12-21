@@ -32,6 +32,7 @@
 #include "SSU2Session.h"
 #include "SSU2OutOfSession.h"
 #include "Socks5.h"
+#include "DatagramTransport.h"
 
 namespace i2p
 {
@@ -116,6 +117,12 @@ namespace transport
 		SSU2Server ();
 		~SSU2Server ();
 
+		/// Choose a single-run backend before Start. An installed
+		/// backend excludes direct socket and proxy fallback.
+		void SetNetworkTransport (std::shared_ptr<DatagramTransport> network)
+		{
+			m_Network = std::move (network);
+		}
 		void Start ();
 		void Stop ();
 		auto & GetService () { return GetIOService (); };
@@ -180,12 +187,12 @@ namespace transport
 		bool AddRequestedPeerTest (uint32_t nonce, std::shared_ptr<SSU2PeerTestSession> session, uint64_t ts);
 		std::shared_ptr<SSU2PeerTestSession> GetRequestedPeerTest (uint32_t nonce);
 
-		/// Borrow buffers through the synchronous send. Return false on
-		/// budget rejection, missing socket or a failed datagram write.
+		/// Borrow buffers until return. True indicates a direct
+		/// write or admission to the bounded worker queue.
 		bool Send (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
 			const boost::asio::ip::udp::endpoint & to);
-		/// Borrow buffers through the synchronous send. Return false on
-		/// budget rejection, missing socket or a failed datagram write.
+		/// Borrow buffers until return. True indicates a direct
+		/// write or admission to the bounded worker queue.
 		bool Send (const uint8_t * header, size_t headerLen, const uint8_t * headerX, size_t headerXLen,
 			const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to);
 
@@ -369,6 +376,9 @@ namespace transport
 		// services, including async initiation, reopen and synchronous send.
 		// Completion handlers never retain it. Proxy authority may precede
 		// this lock; socket operations never acquire proxy authority.
+		bool QueueDatagram (const uint8_t * header, size_t headerLen, const uint8_t * extension, size_t extensionLen,
+			const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to);
+		std::shared_ptr<DatagramTransport> m_Network;
 		mutable std::mutex m_SocketMutex;
 		boost::asio::ip::udp::socket m_SocketV4, m_SocketV6;
 		boost::asio::ip::address m_AddressV4, m_AddressV6;

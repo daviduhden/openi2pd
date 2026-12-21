@@ -20,6 +20,7 @@
 #include "LinuxSandbox.h"
 #include "Credentials.h"
 #include "DataStorage.h"
+#include "Network.h"
 #include "LogWorker.h"
 #include "Supervisor.h"
 #include "TorrentStorage.h"
@@ -164,6 +165,12 @@ int RunWorker (std::string_view role, std::string_view fdArgument)
 	case WorkerRole::TorrentStorage: return RunTorrentStorageWorker (fd);
 	case WorkerRole::RouterStorage: return RunRouterStorageWorker (fd);
 	case WorkerRole::DataStorage: return RunDataStorageWorker (fd);
+	case WorkerRole::Network:
+#if defined(__linux__)
+		return RunNetworkWorker (fd);
+#else
+		return 1;
+#endif
 	case WorkerRole::Log: return RunLogWorker (fd);
 	case WorkerRole::Supervisor: return RunSupervisor (fd);
 	}

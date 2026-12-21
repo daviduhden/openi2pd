@@ -17,6 +17,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <linux/capability.h>
+#include <netinet/in.h>
+#include <poll.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
@@ -56,6 +58,28 @@ ChildResult RunChild (const LinuxSandboxProfile & profile, int (*body) ())
 	int status = 0;
 	assert (waitpid (pid, &status, 0) == pid);
 	return ChildResult { status };
+}
+
+int ExpectSealedUDP ()
+{
+	const int socketFd = socket (AF_INET, SOCK_DGRAM | SOCK_CLOEXEC | SOCK_NONBLOCK, 0);
+	if (socketFd < 0) return 2;
+	sockaddr_in local {};
+	local.sin_family = AF_INET;
+	local.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	auto endpoint = reinterpret_cast<sockaddr *> (&local);
+	socklen_t length = sizeof (local);
+	if (bind (socketFd, endpoint, length) || getsockname (socketFd, endpoint, &length)) return 3;
+	if (!SealDatagramWorker ()) return 4;
+	if (socket (AF_INET, SOCK_DGRAM, 0) >= 0 || errno != EACCES) return 5;
+	if (open ("/dev/null", O_WRONLY) >= 0 || errno != EACCES) return 6;
+	if (sendto (socketFd, "test", 4, MSG_DONTWAIT, endpoint, length) != 4) return 7;
+	pollfd ready { socketFd, POLLIN, 0 };
+	if (poll (&ready, 1, 1000) != 1) return 8;
+	char data[4] {};
+	if (recvfrom (socketFd, data, sizeof (data), MSG_DONTWAIT, nullptr, nullptr) != 4) return 9;
+	close (socketFd);
+	return std::memcmp (data, "test", 4) == 0 ? 0 : 10;
 }
 
 int ExpectStorageDeniesNetwork ()
@@ -427,6 +451,7 @@ int main ()
 	unlink (outside.c_str ());
 
 	RequireExitZero (RunChild (networkProfile, &ExpectNetworkCanCreateSocket), "network socket");
+	RequireExitZero (RunChild (networkProfile, &ExpectSealedUDP), "sealed UDP worker");
 	rmdir (created);
 	return 0;
 }

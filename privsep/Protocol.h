@@ -16,7 +16,8 @@
  * adds the shared MessageSpec registry (per-type roles, direction,
  * minimum version, payload ceiling and descriptor policy) and the
  * advisory Cancel frame. Version 5 adds Windows WorkerHello. Version
- * 1..4 frames remain decodable; a type whose minimum version is newer
+ * 6 adds direct UDP transport. Versions 1..5 remain decodable.
+ * A type whose minimum version is newer
  * than the frame is rejected rather than interpreted with different
  * semantics.
  */
@@ -46,7 +47,7 @@ inline constexpr uint32_t PROTOCOL_MAGIC = 0x49503250; // "IP2P"
 // Older frames stay readable so a worker from an earlier build cannot
 // be silently starved of its own protocol.
 inline constexpr uint16_t MIN_PROTOCOL_VERSION = 1;
-inline constexpr uint16_t PROTOCOL_VERSION = 5;
+inline constexpr uint16_t PROTOCOL_VERSION = 6;
 /// Header fields are big-endian: magic at 0 (u32), version at 4 (u16),
 /// type at 6 (u16), request id at 8 (u32), and payload length at 12
 /// (u32). One transport record carries exactly this header and its
@@ -141,10 +142,13 @@ enum class MessageType : uint16_t
 	 * authorization. The receiver is always the core: no worker endpoint
 	 * may receive a handshake.
 	 */
-	WorkerHello = 21
+	WorkerHello = 21,
+	ConfigureNetwork = 22,
+	NetworkExchange = 23,
+	NetworkReply = 24
 };
 
-inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::WorkerHello);
+inline constexpr uint16_t MAX_MESSAGE_TYPE = static_cast<uint16_t> (MessageType::NetworkReply);
 
 /// Range check only: it answers "this build has a row for the type",
 /// never "this endpoint may receive it". Authorization is
@@ -206,6 +210,7 @@ enum class EndpointRole : uint8_t
 	DataStorage,
 	/* The request-issuing side (router core or a supervisor client). */
 	Core,
+	Network,
 	Count
 };
 
@@ -239,7 +244,7 @@ constexpr uint16_t RoleBit (EndpointRole role)
 
 constexpr uint16_t kAllWorkersMask = RoleBit (EndpointRole::Supervisor) | RoleBit (EndpointRole::Log)
 	| RoleBit (EndpointRole::RouterStorage) | RoleBit (EndpointRole::TorrentStorage)
-	| RoleBit (EndpointRole::StorageBroker) | RoleBit (EndpointRole::DataStorage);
+	| RoleBit (EndpointRole::StorageBroker) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network);
 /// Every endpoint, including the requesting side. Only the typed
 /// `Error` refusal is addressed this broadly.
 constexpr uint16_t kAnyReceiverMask = kAllWorkersMask | RoleBit (EndpointRole::Core);
@@ -251,7 +256,7 @@ constexpr uint16_t kAnyReceiverMask = kAllWorkersMask | RoleBit (EndpointRole::C
  * forge the answer to a request it never received.
  */
 constexpr uint16_t kPureWorkerMask = RoleBit (EndpointRole::Log) | RoleBit (EndpointRole::RouterStorage)
-	| RoleBit (EndpointRole::TorrentStorage) | RoleBit (EndpointRole::DataStorage);
+	| RoleBit (EndpointRole::TorrentStorage) | RoleBit (EndpointRole::DataStorage) | RoleBit (EndpointRole::Network);
 
 /*
  * One row of the protocol registry. It is the single authority for
@@ -331,6 +336,12 @@ inline constexpr MessageSpec kMessageSpecs[] = {
 	// the only request the requesting side ever reads; a bound worker may
 	// neither send nor receive one.
 	{ MessageType::WorkerHello, 5, MessageDirection::Request, RoleBit (EndpointRole::Core), 34,
+		DescriptorPolicy::None },
+	{ MessageType::ConfigureNetwork, 6, MessageDirection::Request, RoleBit (EndpointRole::Network), 47,
+		DescriptorPolicy::None },
+	{ MessageType::NetworkExchange, 6, MessageDirection::Request, RoleBit (EndpointRole::Network), 12177,
+		DescriptorPolicy::None },
+	{ MessageType::NetworkReply, 6, MessageDirection::Reply, RoleBit (EndpointRole::Core), 12178,
 		DescriptorPolicy::None },
 };
 

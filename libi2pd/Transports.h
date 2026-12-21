@@ -419,7 +419,9 @@ namespace transport
 		Transports ();
 		~Transports ();
 
-		void Start (bool enableNTCP2 = true, bool enableSSU2 = true);
+		/// Optional UDP backend lives for the entire SSU2 generation.
+		void Start (bool enableNTCP2 = true, bool enableSSU2 = true,
+			std::shared_ptr<DatagramTransport> network = {});
 		void Stop ();
 		bool IsRunning () const { return m_IsRunning.load (std::memory_order_acquire); }
 

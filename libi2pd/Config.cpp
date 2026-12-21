@@ -158,6 +158,8 @@ namespace config
 			"Enable isolated worker processes (log and opt-in storage) (default: false)") ("privsep.log",
 			value<bool> ()->default_value (true), "Isolate log writing in a worker process") ("privsep.routerstorage",
 			value<bool> ()->default_value (false), "Delegate fixed router state writes to a storage worker") (
+			"privsep.network", value<bool> ()->default_value (false),
+			"Delegate direct SSU2 datagrams to a Linux worker (default: disabled)") (
 			"privsep.artifacts", value<bool> ()->default_value (false),
 			"With privsep.enabled, delegate netDb cache, peer profile and destination key writes to the data-storage "
 			"worker") ("privsep.user", value<std::string> ()->default_value (""),

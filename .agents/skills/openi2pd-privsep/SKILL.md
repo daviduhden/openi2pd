@@ -105,6 +105,14 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Trace `privsep/Network.cpp` from delegated SSU2 admission through
+  the worker's post-bind filter, per-operation generation, sent mask
+  and run retirement. Keep the 256-packet outbound queue separate
+  from the eight-record transaction and the existing SSU2 receive
+  queue. Test stale generation, partial batch and impossible sent
+  masks in `test-privsep-protocol` and sealed loopback I/O plus denied
+  socket and file creation in `test-privsep-linux-sandbox`.
+
 Review direct file output in Log::Process and final flushing in Log::Stop
 independently. Both switch on eLogFile but only the writer owns a message.
 
@@ -374,7 +382,8 @@ the direct file as a fallback.
   refusal, not another identity transition; the core endpoint may send only
   that refusal's typed `Error` in addition to normal requests.
 - Versioning is per type: `DataStorage*` requires v3, `Cancel` requires v4,
-  `PROTOCOL_VERSION = 5` adds the Windows `WorkerHello` spawn proof, and a
+  Windows `WorkerHello` requires v5, and `PROTOCOL_VERSION = 6` adds
+  `ConfigureNetwork`, `NetworkExchange` and `NetworkReply`. A
   newer type in an older header is `UnsupportedVersion`. Never reinterpret it
   or fall back to the 64 KiB frame maximum for a per-type ceiling.
 - Serving endpoints use `EnforcementPolicy::Endpoint`: registry descriptor

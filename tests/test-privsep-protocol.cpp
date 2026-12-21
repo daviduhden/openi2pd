@@ -25,6 +25,7 @@
 
 #include "privsep/Channel.h"
 #include "privsep/Protocol.h"
+#include "privsep/Network.h"
 
 using namespace i2p::privsep;
 
@@ -55,8 +56,52 @@ void ExpectDecodeError (const std::string & frame, ErrorCode expected)
 }
 }
 
+static void CheckNetworkBatches ()
+{
+	NetworkBatch config;
+	config.generation = 15;
+	config.count = 2;
+	config.entries[0].address.port = 4000;
+	config.entries[1].address.port = 4001;
+	config.entries[1].address.v6 = true;
+	const auto setup = MessageType::ConfigureNetwork;
+	Message first { setup, 1, config.EncodePayload (setup) };
+	assert (first.payload.size () == MaxPayloadFor (setup));
+	assert (NetworkBatch::Parse (first, setup, 1, 0));
+	config.entries[1].address.v6 = false;
+	first.payload = config.EncodePayload (setup);
+	assert (!NetworkBatch::Parse (first, setup, 1, 0));
+
+	NetworkBatch batch;
+	batch.generation = 15;
+	batch.count = 8;
+	const std::string full (1500, 'd');
+	for (auto & item : batch.entries)
+	{
+		item.address.port = 4000;
+		item.bytes = full;
+	}
+	for (auto type : { MessageType::NetworkExchange, MessageType::NetworkReply })
+	{
+		Message message { type, 2, batch.EncodePayload (type) };
+		assert (message.payload.size () == MaxPayloadFor (type));
+		assert (NetworkBatch::Parse (message, type, 2, 15, 8));
+		assert (!NetworkBatch::Parse (message, type, 2, 16, 8));
+		assert (!NetworkBatch::Parse (message, type, 1, 15, 8));
+		message.payload.pop_back ();
+		assert (!NetworkBatch::Parse (message, type, 2, 15, 8));
+	}
+	batch.count = 0;
+	batch.sentMask = 2;
+	const auto reply = MessageType::NetworkReply;
+	Message result { reply, 3, batch.EncodePayload (reply) };
+	assert (!NetworkBatch::Parse (result, reply, 3, 15, 1));
+	assert (NetworkBatch::Parse (result, reply, 3, 15, 2));
+}
+
 int main ()
 {
+	CheckNetworkBatches ();
 	// Round trip preserves type, request id and the bounded log fields.
 	Message message { MessageType::LogRecord, 42, EncodeLogRecord (4, 123456789, "hello\nworld") };
 	auto frame = Encode (message);
@@ -78,7 +123,7 @@ int main ()
 	ExpectDecodeError (Header (0, PROTOCOL_VERSION, 2, 0, 0), ErrorCode::Malformed);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION + 1, 2, 0, 0), ErrorCode::UnsupportedVersion);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, MIN_PROTOCOL_VERSION - 1, 2, 0, 0), ErrorCode::UnsupportedVersion);
-	// Version 1 frames remain readable; new senders emit version 2.
+	// Version 1 frames remain readable.
 	assert (Decode (Header (PROTOCOL_MAGIC, MIN_PROTOCOL_VERSION, 2, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 0, 0, 0), ErrorCode::UnknownType);
 	// Error is a known type; the data-storage family follows it and the
@@ -96,7 +141,9 @@ int main ()
 	// an older header and at the boundary above it.
 	assert (Decode (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 21, 0, 0)).has_value ());
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, 4, 21, 0, 0), ErrorCode::UnsupportedVersion);
-	assert (MAX_MESSAGE_TYPE == 21);
+	assert (MAX_MESSAGE_TYPE == 24);
+	for (uint16_t type = 22; type <= 24; ++type)
+		ExpectDecodeError (Header (PROTOCOL_MAGIC, 5, type, 1, 0), ErrorCode::UnsupportedVersion);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, MAX_MESSAGE_TYPE + 1, 0, 0), ErrorCode::UnknownType);
 	ExpectDecodeError (Header (PROTOCOL_MAGIC, PROTOCOL_VERSION, 0xffff, 0, 0), ErrorCode::UnknownType);
 

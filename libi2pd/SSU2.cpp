@@ -58,6 +58,37 @@ namespace transport
 	SSU2Server::~SSU2Server ()
 	{
 		RevokeProxyAuthority ();
+		if (m_Network) m_Network->Stop ();
+	}
+
+	namespace
+	{
+		DatagramAddress ToDatagramAddress (const boost::asio::ip::udp::endpoint & endpoint)
+		{
+			DatagramAddress address;
+			address.port = endpoint.port ();
+			address.v6 = endpoint.address ().is_v6 ();
+			if (address.v6)
+			{
+				const auto v6 = endpoint.address ().to_v6 ();
+				if (v6.scope_id () || v6.is_v4_mapped ()) address.port = 0;
+				address.ip = v6.to_bytes ();
+			}
+			else
+			{
+				const auto bytes = endpoint.address ().to_v4 ().to_bytes ();
+				std::copy (bytes.begin (), bytes.end (), address.ip.begin ());
+			}
+			return address;
+		}
+
+		boost::asio::ip::udp::endpoint FromDatagramAddress (const DatagramAddress & address)
+		{
+			if (address.v6) return { boost::asio::ip::address_v6 (address.ip), address.port };
+			boost::asio::ip::address_v4::bytes_type bytes {};
+			std::copy_n (address.ip.begin (), bytes.size (), bytes.begin ());
+			return { boost::asio::ip::address_v4 (bytes), address.port };
+		}
 	}
 
 	void SSU2Server::Start ()
@@ -75,6 +106,9 @@ namespace transport
 			i2p::config::GetOption ("ssu2.published", m_IsPublished);
 			i2p::config::GetOption ("nettime.frompeers", m_IsSyncClockFromPeers);
 			bool found = false;
+			if (m_Network && m_IsThroughProxy) return;
+			std::array<DatagramAddress, 2> local {};
+			size_t count = 0;
 			auto addresses = i2p::context.GetRouterInfo ().GetAddresses ();
 			if (!addresses) return;
 			for (const auto & address : *addresses)
@@ -124,8 +158,17 @@ namespace transport
 							found = true;
 							i2p::config::GetOption ("ssu2.firewalled4", m_IsForcedFirewalled4);
 							LogPrint (eLogDebug, "SSU2: Opening IPv4 socket at Start");
-							OpenSocket (boost::asio::ip::udp::endpoint (m_AddressV4, static_cast<uint16_t> (port)));
-							boost::asio::post (m_ReceiveService.GetService (), [this] () { Receive (m_SocketV4); });
+							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV4, static_cast<uint16_t> (port));
+							if (m_Network)
+							{
+								if (count >= local.size ()) return;
+								local[count++] = ToDatagramAddress (bindAddress);
+							}
+							else
+							{
+								OpenSocket (bindAddress);
+								boost::asio::post (m_ReceiveService.GetService (), [this] () { Receive (m_SocketV4); });
+							}
 							ScheduleIntroducersUpdateTimer (); // wait for 30 seconds and decide if we need introducers
 						}
 						if (address->IsV6 ())
@@ -133,8 +176,17 @@ namespace transport
 							found = true;
 							i2p::config::GetOption ("ssu2.firewalled6", m_IsForcedFirewalled6);
 							LogPrint (eLogDebug, "SSU2: Opening IPv6 socket at Start");
-							OpenSocket (boost::asio::ip::udp::endpoint (m_AddressV6, static_cast<uint16_t> (port)));
-							boost::asio::post (m_ReceiveService.GetService (), [this] () { Receive (m_SocketV6); });
+							const boost::asio::ip::udp::endpoint bindAddress (m_AddressV6, static_cast<uint16_t> (port));
+							if (m_Network)
+							{
+								if (count >= local.size ()) return;
+								local[count++] = ToDatagramAddress (bindAddress);
+							}
+							else
+							{
+								OpenSocket (bindAddress);
+								boost::asio::post (m_ReceiveService.GetService (), [this] () { Receive (m_SocketV6); });
+							}
 							ScheduleIntroducersUpdateTimerV6 (); // wait for 30 seconds and decide if we need introducers
 						}
 					}
@@ -142,7 +194,29 @@ namespace transport
 						LogPrint (eLogCritical, "SSU2: Can't start server because port not specified");
 				}
 			}
-			if (found)
+			if (found && m_Network)
+			{
+				// Reuse the per-run receive gate. Stop revokes it
+				// before joining the pump, outside the gate lock.
+				auto receive = [weak = std::weak_ptr<ProxyAuthority> (m_ProxyAuthority)]
+					(const DatagramAddress & source, DatagramTransport::Bytes bytes)
+				{
+					auto authority = weak.lock ();
+					if (!authority || bytes.size () < 32 || bytes.size () > SSU2_MAX_PACKET_SIZE) return;
+					std::lock_guard admission (authority->mutex);
+					auto owner = authority->owner;
+					if (!owner) return;
+					ReceiveHandler::PacketOwner packet (owner->m_PacketsPool.AcquireMt ());
+					std::memcpy (packet->buf, bytes.data (), bytes.size ());
+					packet->len = bytes.size ();
+					packet->from = FromDatagramAddress (source);
+					transports.UpdateReceivedBytes (bytes.size ());
+					owner->InsertToReceivedPacketsQueue (std::move (packet));
+				};
+				if (!m_Network->Start ({ local.data (), count }, std::move (receive),
+						[] (size_t size) { transports.UpdateSentBytes (size); })) return;
+			}
+			else if (found)
 			{
 				if (m_IsThroughProxy) ConnectToProxy ();
 				m_ReceiveService.Start ();
@@ -201,6 +275,7 @@ namespace transport
 			m_LastSession = nullptr;
 		}
 
+		if (m_Network) m_Network->Stop ();
 		m_ReceiveService.Stop ();
 		// Join both service threads before closing the sockets. A timer or
 		// send handler that is still running must not use the sockets while
@@ -285,6 +360,7 @@ namespace transport
 	bool SSU2Server::IsSupported (const boost::asio::ip::address & addr) const
 	{
 		std::lock_guard socketLock (m_SocketMutex);
+		if (m_Network) return m_Network->Port (addr.is_v6 ()) != 0;
 		if (m_IsThroughProxy) return m_SocketV4.is_open ();
 		if (addr.is_v4 ())
 		{
@@ -299,6 +375,7 @@ namespace transport
 
 	uint16_t SSU2Server::GetPort (bool v4) const
 	{
+		if (m_Network) return m_Network->Port (!v4);
 		std::lock_guard socketLock (m_SocketMutex);
 		boost::system::error_code ec;
 		boost::asio::ip::udp::endpoint ep
@@ -1173,10 +1250,24 @@ namespace transport
 		}
 	}
 
+	bool SSU2Server::QueueDatagram (const uint8_t * header, size_t headerLen, const uint8_t * extension,
+		size_t extensionLen, const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
+	{
+		std::array<uint8_t, SSU2_MAX_PACKET_SIZE> packet;
+		if (!header || !payload || (extensionLen && !extension) || headerLen > packet.size ()
+			|| extensionLen > packet.size () - headerLen || payloadLen > packet.size () - headerLen - extensionLen)
+			return false;
+		std::memcpy (packet.data (), header, headerLen);
+		if (extensionLen) std::memcpy (packet.data () + headerLen, extension, extensionLen);
+		std::memcpy (packet.data () + headerLen + extensionLen, payload, payloadLen);
+		return m_Network->Send (ToDatagramAddress (to), { packet.data (), headerLen + extensionLen + payloadLen });
+	}
+
 	bool SSU2Server::Send (const uint8_t * header, size_t headerLen, const uint8_t * payload, size_t payloadLen,
 		const boost::asio::ip::udp::endpoint & to)
 	{
 		if (!transports.Budget (false).Datagram (headerLen + payloadLen)) return false;
+		if (m_Network) return QueueDatagram (header, headerLen, nullptr, 0, payload, payloadLen, to);
 		if (m_IsThroughProxy)
 		{
 			return SendThroughProxy (header, headerLen, nullptr, 0, payload, payloadLen, to);
@@ -1214,6 +1305,7 @@ namespace transport
 		const uint8_t * payload, size_t payloadLen, const boost::asio::ip::udp::endpoint & to)
 	{
 		if (!transports.Budget (false).Datagram (headerLen + headerXLen + payloadLen)) return false;
+		if (m_Network) return QueueDatagram (header, headerLen, headerX, headerXLen, payload, payloadLen, to);
 		if (m_IsThroughProxy)
 		{
 			return SendThroughProxy (header, headerLen, headerX, headerXLen, payload, payloadLen, to);

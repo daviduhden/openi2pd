@@ -27,7 +27,7 @@ using namespace i2p::privsep;
 namespace
 {
 constexpr EndpointRole kWorkers[] = { EndpointRole::Supervisor, EndpointRole::Log, EndpointRole::RouterStorage,
-	EndpointRole::TorrentStorage, EndpointRole::StorageBroker, EndpointRole::DataStorage };
+	EndpointRole::TorrentStorage, EndpointRole::StorageBroker, EndpointRole::DataStorage, EndpointRole::Network };
 
 std::string Frame (uint16_t version, uint16_t type, uint32_t requestId, std::string_view payload)
 {
@@ -106,6 +106,11 @@ void TestRoleDirections ()
 	assert (AllowsOperation (EndpointRole::Core, MessageType::WorkerHello));
 	for (auto role : kWorkers) assert (!AllowsOperation (role, MessageType::WorkerHello));
 	// Replies are not globally accepted: a worker cannot inject one.
+	assert (AllowsOperation (EndpointRole::Network, MessageType::ConfigureNetwork));
+	assert (AllowsOperation (EndpointRole::Network, MessageType::NetworkExchange));
+	assert (!AllowsOperation (EndpointRole::Network, MessageType::NetworkReply));
+	assert (!AllowsOperation (EndpointRole::Network, MessageType::DataStorageRequest));
+	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::NetworkExchange));
 	assert (!AllowsOperation (EndpointRole::DataStorage, MessageType::DataStorageReply));
 	assert (!AllowsOperation (EndpointRole::RouterStorage, MessageType::RouterStorageReply));
 	assert (!AllowsOperation (EndpointRole::TorrentStorage, MessageType::TorrentStorageReply));

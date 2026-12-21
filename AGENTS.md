@@ -1949,9 +1949,10 @@ endpoint may receive `Error` and `TorrentStorageSupervisorReply`, because the
 supervisor and broker issue their own requests. `ValidateMessageRegistry()`
 must stay a compile-time assertion over a contiguous table.
 
-Versioning is per type. `PROTOCOL_VERSION = 5`; `DataStorage*` requires 3, the
-advisory `Cancel` requires 4, and version 5 adds the Windows `WorkerHello`
-spawn proof. A type carried in an older header is `UnsupportedVersion`; never
+Versioning is per type. `PROTOCOL_VERSION = 6`. `DataStorage*` requires 3,
+advisory `Cancel` requires 4, Windows `WorkerHello` requires 5 and direct
+UDP worker operations require 6. A type carried in an older header is
+`UnsupportedVersion`. Never
 reinterpret it. Per-type payload ceilings are
 normative: an empty `Ping` and a bounded storage frame are not interchangeable
 with the 64 KiB frame maximum.
@@ -2548,7 +2549,7 @@ identifiers (`i2pd`, `i2pd-tui`, `i2pdctl`, paths, service/package names,
 Android application ID) unchanged.
 
 Documentation is Markdown/MkDocs-compatible and English-only. The IPC pages
-must state protocol v5, per-type registry ceilings, descriptor 3/4/5, the
+must state protocol v6, per-type registry ceilings, descriptor 3/4/5, the
 25-byte child-written `WorkerHello`, cancellation/generation fencing and the
 canonical TUI/torrent verbs. Keep one H1 per page, tag code fences, link the
 IPC/C++23/I2PSnark/Android/OpenBSD/packaging guides, and run
@@ -3339,6 +3340,16 @@ its edit even when its expected outcome is acceptance.
 A queued LeaseSet timer or drop completion needs both current request
 identity and current send attempt. Removing the lookup key alone does
 not invalidate an already queued callback on a reused key.
+
+## Direct UDP delegation
+
+`privsep.network` selects the Linux SSU2 datagram worker only. Require
+authenticated generation and request identifiers, exact family and length
+bounds, and a complete batch before any send. Only a successful bind and
+post-bind seccomp seal permit acknowledgement. No descriptor handoff,
+proxy bypass, replay on reply loss or local socket fallback is allowed.
+NTCP2, non-Linux platforms and auxiliary networking remain separate work.
+Do not infer removal of core network authority from this mode.
 
 ## Windows manual distribution
 
