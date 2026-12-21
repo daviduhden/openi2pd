@@ -587,6 +587,7 @@ Defines native Android application resources.
     <string name="service_current">Действителен</string>
     <string name="service_soon">Срок истекает в течение 30 дней</string>
     <string name="service_expired">Вне срока действия</string>
+    <string name="service_qr">Показать QR-код публичного адреса</string>
     <string name="tunnel_reload_preview">Предпросмотр перезагрузки туннелей</string>
     <string name="tunnel_reload_results">Результаты перезагрузки туннелей</string>
     <string name="tunnel_reload_unavailable">Отчёт о перезагрузке недоступен</string>

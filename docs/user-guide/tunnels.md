@@ -392,6 +392,14 @@ ssl                 | Require authenticated TLS 1.2 or newer to the upstream ser
 sslca               | Optional absolute path to a PEM bundle of trusted CA certificates, replacing the provider defaults for this tunnel. Requires `ssl = true`.
 i2pheaders          | Add X-I2P-* headers to HTTP requests. (default: true)
 
+### Sharing a server address
+
+Select a server in the TUI services list and press `p` to see its complete
+public Base32 address. Press Esc to return. Android shows selectable text
+and can generate a QR code locally on request. Only the public
+`.b32.i2p` address is encoded. Anyone who sees the code can read that
+address, so keep private services out of screenshots.
+
 ### Protecting a local client tunnel with TLS
 
 For an INI `client` or `ircclient` section, set `listentls = true` to

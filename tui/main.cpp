@@ -5687,7 +5687,7 @@ void App::DrawServices (int top, int height, int width)
 		return;
 	}
 	const std::string hint = m_ServiceGroup.empty ()
-		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS"))
+		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
@@ -7258,6 +7258,19 @@ void App::HandleKey (int key)
 			m_ServiceSelection = std::max (0, count - 1);
 			EnsureServiceSelectionVisible (page);
 			return;
+		case 'p':
+		{
+			const auto * item = SelectedTunnelService ();
+			if (!item || (item->kind != "server" && item->kind != "http" && item->kind != "irc" &&
+				item->kind != "httpbidirserver" && item->kind != "udpserver" && item->kind != "streamrserver") ||
+				item->destination.size () != 52 ||
+				item->destination.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") != std::string::npos ||
+				(item->destination.back () != 'a' && item->destination.back () != 'q')) return;
+			m_ServiceHeading = "B32 · Esc";
+			m_ServiceDetail = item->destination + ".b32.i2p";
+			m_Dirty = true;
+			return;
+		}
 		case 'c':
 		{
 			const auto * item = SelectedTunnelService ();

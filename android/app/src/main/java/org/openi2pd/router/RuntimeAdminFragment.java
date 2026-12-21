@@ -274,8 +274,18 @@ public final class RuntimeAdminFragment extends Fragment {
                             getString(service.running() ? R.string.runtime_admin_state_running
                                                         : R.string.runtime_admin_state_stopped)));
             if (!service.local().isEmpty()) label.append("\n" + service.local());
-            if (!service.address().isEmpty()) label.append("\n" + service.address() + ".b32.i2p");
             row.addView(label);
+            String address = RuntimeAdminPolicy.publicAddress(service);
+            if (!address.isEmpty()) {
+                var text = new TextView(requireContext());
+                text.setText(address);
+                text.setTextIsSelectable(true);
+                row.addView(text);
+                var share = UiFactory.button(requireContext());
+                share.setText(R.string.service_qr);
+                share.setOnClickListener(v -> showAddress(dialogs.token(), service));
+                row.addView(share);
+            }
             if (service.kind().equals("tlsclient") || service.kind().equals("tlsircclient")) {
                 var inspect = UiFactory.button(requireContext());
                 inspect.setText(R.string.service_certificate);
@@ -322,6 +332,44 @@ public final class RuntimeAdminFragment extends Fragment {
             empty.setText(R.string.runtime_admin_tunnels_empty);
             rows.addView(empty);
         }
+    }
+
+    /** Render one public label locally, including the QR quiet zone. */
+    static android.graphics.Bitmap addressCode(RuntimeAdminPolicy.Entry service) {
+        String address = RuntimeAdminPolicy.publicAddress(service);
+        if (address.isEmpty()) return null;
+        try {
+            var bits = new com.google.zxing.qrcode.QRCodeWriter().encode(
+                    address, com.google.zxing.BarcodeFormat.QR_CODE, 384, 384);
+            int width = bits.getWidth();
+            int height = bits.getHeight();
+            int[] pixels = new int[width * height];
+            for (int y = 0; y < height; ++y)
+                for (int x = 0; x < width; ++x)
+                    pixels[y * width + x] = bits.get(x, y)
+                            ? android.graphics.Color.BLACK : android.graphics.Color.WHITE;
+            return android.graphics.Bitmap.createBitmap(pixels, width, height,
+                    android.graphics.Bitmap.Config.ARGB_8888);
+        } catch (com.google.zxing.WriterException | IllegalArgumentException unavailable) {
+            return null;
+        }
+    }
+
+    private void showAddress(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {
+        if (!maySubmitDialog(token)) return;
+        var image = addressCode(service);
+        if (image == null) {
+            status.setText(R.string.tunnel_reload_unavailable);
+            return;
+        }
+        var view = new android.widget.ImageView(requireContext());
+        view.setAdjustViewBounds(true);
+        view.setContentDescription(RuntimeAdminPolicy.publicAddress(service));
+        view.setImageBitmap(image);
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(service.name())
+                .setView(view)
+                .setPositiveButton(android.R.string.ok, null));
     }
 
     private void showCertificate(UiDialogEpoch.Token token, RuntimeAdminPolicy.Entry service) {

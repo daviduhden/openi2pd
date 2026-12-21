@@ -220,6 +220,13 @@ TLS context. Keep the public leaf digest out of recurring snapshots.
 Do not confuse that digest with the input stamp, which covers secret
 configuration and never crosses a UI boundary.
 
+For service sharing, check the server-kind allowlist in the TUNNEL-LIST producer
+and both views. The canonical 52-character hash ends in a or q.
+Keep QR generation in RuntimeAdminFragment behind an explicit action.
+Decode the rendered bitmap in RuntimeAdminParityTest and retain
+negative controls for client rows, arbitrary URLs and nonzero pad bits.
+Keep the APK license asset in sync with ZXing Core upgrades.
+
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.
 Review fixed-length response framing before transforming headers. Only

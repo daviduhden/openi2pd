@@ -312,6 +312,17 @@ final class RuntimeAdminPolicy {
 
     record Entry(String name, String kind, boolean running, String local,
             String address, String ticket, boolean controllable) {}
+    /** Only our server hash can be shared as a public address. */
+    static String publicAddress(Entry entry) {
+        if (entry == null || entry.kind() == null || entry.address() == null
+                || !entry.address().matches("[a-z2-7]{51}[aq]")) return "";
+        return switch (entry.kind()) {
+            case "server", "http", "irc", "httpbidirserver", "udpserver", "streamrserver" ->
+                    entry.address() + ".b32.i2p";
+            default -> "";
+        };
+    }
+
     record Inventory(int total, List<Entry> services) {}
 
     /** A truncated page never authorizes a partial selection. */

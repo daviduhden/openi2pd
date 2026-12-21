@@ -41,6 +41,29 @@ import org.junit.runner.RunWith;
 @RunWith(AndroidJUnit4.class)
 public final class RuntimeAdminParityTest {
     @Test
+    public void publicAddressCodeRoundTrip() throws Exception {
+        String hash = "abcdefghijklmnopqrstuvwxyz234567abcdefghijklmnopqrsa";
+        var entry = new RuntimeAdminPolicy.Entry("site", "http", true, "", hash, "", true);
+        var image = RuntimeAdminFragment.addressCode(entry);
+        int width = image.getWidth();
+        int height = image.getHeight();
+        var pixels = new int[width * height];
+        image.getPixels(pixels, 0, width, 0, 0, width, height);
+        var source = new com.google.zxing.RGBLuminanceSource(width, height, pixels);
+        var input = new com.google.zxing.BinaryBitmap(
+                new com.google.zxing.common.HybridBinarizer(source));
+        assertEquals(hash + ".b32.i2p", new com.google.zxing.qrcode.QRCodeReader()
+                .decode(input, java.util.Collections.singletonMap(
+                        com.google.zxing.DecodeHintType.PURE_BARCODE, Boolean.TRUE)).getText());
+        assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
+                "client", "client", true, "", hash, "", true)) == null);
+        assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
+                "site", "server", true, "", hash.substring(0, 51) + "b", "", true)) == null);
+        assertTrue(RuntimeAdminFragment.addressCode(new RuntimeAdminPolicy.Entry(
+                "site", "server", true, "", "https://example.invalid", "", true)) == null);
+    }
+
+    @Test
     public void preferenceValuesAreRuntimeLogLevels() {
         Context context = ApplicationProvider.getApplicationContext();
         String[] values = context.getResources().getStringArray(R.array.pref_loglevel_values);

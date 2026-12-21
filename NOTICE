@@ -40,6 +40,13 @@ The I2P Java implementation is a read-only interoperability reference. It is
 not vendored, built, linked or distributed with openi2pd. Fixture provenance
 is recorded in `tests/interop/FIXTURES.md`.
 
+Android QR generation
+---------------------
+The Android application includes ZXing Core 3.5.3, copyright the ZXing
+authors, licensed under Apache License 2.0. The upstream license and
+additional notices ship in the APK as assets/ZXING-LICENSE.txt.
+Source: https://github.com/zxing/zxing/tree/zxing-3.5.3/core
+
 Bundled native dependencies
 ---------------------------
 Static and distribution packages may bundle OpenSSL, Boost, zlib, MiniUPnPc,
