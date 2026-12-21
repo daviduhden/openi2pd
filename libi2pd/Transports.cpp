@@ -638,9 +638,23 @@ namespace transport
 		// session/queue publication. Mixed batches keep their valid entries.
 		msgs.remove_if ([] (const auto & msg) { return !msg; });
 		if (msgs.empty () || !m_Service) return { }; // nothing to send
+		const auto generation = m_RunGeneration.load (std::memory_order_acquire);
+		if (!IsRunning ()) return {};
+		const std::weak_ptr<PeerEventTarget> target = m_LifetimeToken;
+		const auto queued = util::OperationLatency::Clock::now ();
 		return boost::asio::post (*m_Service,
 			boost::asio::use_future (
-				[this, ident, msgs = std::move (msgs)] () mutable { return PostMessages (ident, msgs); }));
+				[target, generation, queued, ident, msgs = std::move (msgs)] () mutable -> std::shared_ptr<TransportSession>
+				{
+					// Only the joined transport thread borrows the owner.
+					// A posted batch can survive a stopped executor.
+					auto owner = target.lock ();
+					if (!owner) return {};
+					auto & manager = owner->get ();
+					if (!manager.IsRunning () || generation != manager.m_RunGeneration.load ()) return {};
+					util::OperationLatency::Operation timing (manager.m_DispatchLatency, queued);
+					return manager.PostMessages (ident, msgs);
+				}));
 	}
 
 	std::shared_ptr<TransportSession> Transports::PostMessages (

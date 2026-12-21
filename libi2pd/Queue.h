@@ -32,6 +32,115 @@ namespace i2p
 {
 namespace util
 {
+	/// Per-role wait and execution histograms. Keep the current
+	/// monotonic minute and five predecessors. Snapshots are
+	/// approximate under concurrent updates and contain no IDs.
+	class OperationLatency
+	{
+	public:
+		using Clock = std::chrono::steady_clock;
+		struct Summary
+		{
+			// Upper bounds in ms. 60001 means over one minute.
+			uint64_t count = 0;
+			unsigned p50 = 0, p95 = 0;
+		};
+		struct Snapshot { Summary wait, run; };
+
+	private:
+		friend struct OperationLatencyTestAccess;
+		static constexpr std::array<unsigned, 14> ceilings {
+			0, 1, 2, 5, 10, 25, 50, 100, 250, 500, 1000, 5000, 60000, 60001
+		};
+		using Bins = std::array<std::atomic<uint64_t>, ceilings.size ()>;
+		struct Histogram
+		{
+			std::array<Bins, 6> minutes {};
+
+			static uint64_t Minute (Clock::time_point now) noexcept
+			{
+				return static_cast<uint64_t> (std::chrono::duration_cast<std::chrono::minutes> (
+					now.time_since_epoch ()).count ());
+			}
+
+			void Record (Clock::time_point start, Clock::time_point now) noexcept
+			{
+				if (now < start) return;
+				const auto ms = std::chrono::ceil<std::chrono::milliseconds> (now - start).count ();
+				size_t bin = 0;
+				while (bin + 1 < ceilings.size () && ms > ceilings[bin]) ++bin;
+				const auto minute = Minute (now);
+				auto & cell = minutes[minute % minutes.size ()][bin];
+				// Publish epoch and saturating count together. Late
+				// writers must not overwrite a newer minute.
+				auto old = cell.load (std::memory_order_relaxed);
+				for (;;)
+				{
+					const auto epoch = old >> 32;
+					if (epoch > minute || (epoch == minute && static_cast<uint32_t> (old) == UINT32_MAX)) return;
+					const auto next = epoch == minute ? old + 1 : (minute << 32) | 1;
+					if (cell.compare_exchange_weak (old, next, std::memory_order_relaxed)) return;
+				}
+			}
+
+			Summary Read (Clock::time_point now) const noexcept
+			{
+				const auto minute = Minute (now);
+				std::array<uint64_t, ceilings.size ()> counts {};
+				Summary result;
+				for (const auto & bins : minutes)
+					for (size_t i = 0; i < bins.size (); ++i)
+					{
+						const auto cell = bins[i].load (std::memory_order_relaxed);
+						const auto epoch = cell >> 32;
+						if (epoch > minute || minute - epoch >= minutes.size ()) continue;
+						counts[i] += static_cast<uint32_t> (cell);
+						result.count += static_cast<uint32_t> (cell);
+					}
+				uint64_t cumulative = 0;
+				for (size_t i = 0; i < counts.size (); ++i)
+				{
+					cumulative += counts[i];
+					if (cumulative * 100 < result.count * 50) continue;
+					if (cumulative - counts[i] < (result.count + 1) / 2) result.p50 = ceilings[i];
+					if (cumulative * 100 >= result.count * 95)
+					{
+						result.p95 = ceilings[i];
+						break;
+					}
+				}
+				return result;
+			}
+		};
+		Histogram m_Wait, m_Run;
+
+	public:
+		/// The operation borrows this recorder until scope exit.
+		/// Include failed executions. Exclude canceled queued work.
+		class Operation
+		{
+		public:
+			Operation (OperationLatency & owner, Clock::time_point queued) noexcept
+				: m_Owner (owner), m_Start (Clock::now ())
+			{
+				m_Owner.m_Wait.Record (queued, m_Start);
+			}
+			Operation (const Operation &) = delete;
+			Operation & operator= (const Operation &) = delete;
+			~Operation () { m_Owner.m_Run.Record (m_Start, Clock::now ()); }
+
+		private:
+			OperationLatency & m_Owner;
+			Clock::time_point m_Start;
+		};
+
+		/// Read both histograms relative to a single clock sample.
+		Snapshot Read (Clock::time_point now = Clock::now ()) const noexcept
+		{
+			return { m_Wait.Read (now), m_Run.Read (now) };
+		}
+	};
+
 	/// Process-local aggregate counters. An empty queue has no age.
 	struct QueueHealth
 	{

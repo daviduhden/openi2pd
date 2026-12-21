@@ -123,6 +123,8 @@ struct RouterContext::Persistence
 	PendingFixedWrite fixed;
 	std::mutex mutex;
 	std::shared_ptr<const i2p::data::RouterInfo::Buffer> latest;
+	util::OperationLatency::Clock::time_point queued {};
+	util::OperationLatency latency;
 
 	// Exactly one consumer. Keep the candidate published until
 	// storage confirms success, even when the writer throws.
@@ -132,11 +134,14 @@ struct RouterContext::Persistence
 		for (;;)
 		{
 			decltype (latest) candidate;
+			decltype (queued) submitted;
 			{
 				std::lock_guard lock (mutex);
 				candidate = latest;
+				submitted = queued;
 			}
 			if (!candidate) return true;
+			util::OperationLatency::Operation timing (latency, submitted);
 			if (!i2p::data::WriteRouterPersistentFile (i2p::data::RouterPersistentFile::RouterInfo,
 					{ candidate->data (), candidate->GetBufferLen () })) return false;
 			std::lock_guard lock (mutex);
@@ -160,6 +165,11 @@ struct RouterContext::Persistence
 	}
 };
 RouterContext context;
+
+util::OperationLatency::Snapshot RouterContext::GetPersistenceLatency () const noexcept
+{
+	return m_Persistence->latency.Read ();
+}
 
 namespace
 {
@@ -568,6 +578,7 @@ void RouterContext::SaveSignedRouterInfoLocked ()
 	{
 		std::lock_guard lock (m_Persistence->mutex);
 		m_Persistence->latest = std::move (copy);
+		m_Persistence->queued = util::OperationLatency::Clock::now ();
 	}
 	// The future is the only writer admission flag. A snapshot
 	// posted between worker exit and readiness remains available

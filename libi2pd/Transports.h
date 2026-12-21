@@ -38,6 +38,7 @@
 #include <utility>
 #include <boost/asio.hpp>
 #include "TransportSession.h"
+#include "Queue.h"
 #include "TrafficHistory.h"
 #include "SSU2.h"
 #include "NTCP2.h"
@@ -545,6 +546,8 @@ namespace transport
 		uint64_t GetTotalSentBytes () const { return m_TotalSentBytes; };
 		/// Aggregate history remains owned by this transport manager.
 		const TrafficHistory & GetHistory () const { return m_History; }
+		/// Batch dispatch delay and handler time, excluding wire I/O.
+		util::OperationLatency::Snapshot GetDispatchLatency () const noexcept { return m_DispatchLatency.Read (); }
 		void ObserveTunnelTest (uint64_t micros) { m_History.ObserveTunnel (micros); }
 		/// Borrow a directional budget owned by the transport manager.
 		TransportBudget & Budget (bool inbound) { return inbound ? m_InBudget : m_OutBudget; }
@@ -666,7 +669,8 @@ namespace transport
 		// generation check alone does not prove the owner still exists.
 		// Handlers hold a weak reference and return once it expires, so a
 		// destroyed Transports can never be reached through a raw `this`.
-		std::shared_ptr<void> m_LifetimeToken { std::make_shared<int> (0) };
+		using PeerEventTarget = std::reference_wrapper<Transports>;
+		std::shared_ptr<PeerEventTarget> m_LifetimeToken { std::make_shared<PeerEventTarget> (*this) };
 		std::atomic<bool> m_HasSSU2 { false };
 		std::atomic<bool> m_HasNTCP2 { false };
 		bool m_IsNAT, m_CheckReserved;
@@ -684,7 +688,6 @@ namespace transport
 		ConnectedNetworks m_ConnectedNetworks;
 		// Created before either server starts. Stop joins the consumer
 		// and both producers before releasing this run's target.
-		using PeerEventTarget = std::reference_wrapper<Transports>;
 		std::shared_ptr<PeerEventTarget> m_PeerEvents;
 		FloodfillCorrectionBudget m_CorrectionBudget;
 
@@ -694,6 +697,7 @@ namespace transport
 
 		TrafficSample m_TrafficSamples[TRAFFIC_SAMPLE_COUNT];
 		TrafficHistory m_History;
+		util::OperationLatency m_DispatchLatency;
 		TransportBudget m_InBudget, m_OutBudget;
 		int m_TrafficSamplePtr;
 

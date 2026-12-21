@@ -34,6 +34,35 @@
 #include "I2NPProtocol.h"
 #include "Transports.h"
 #include "NetDb.hpp"
+#include "RouterContext.h"
+
+namespace i2p::util
+{
+struct OperationLatencyTestAccess
+{
+	static void Check ()
+	{
+		using namespace std::chrono_literals;
+		OperationLatency latency;
+		const auto t = OperationLatency::Clock::time_point {} + 10min;
+		const auto empty = latency.Read (t);
+		assert (!empty.wait.count && !empty.run.count);
+		for (unsigned i = 0; i < 100; ++i)
+		{
+			latency.m_Wait.Record (t - (i < 50 ? 3ms : i < 95 ? 250ms : 251ms), t);
+			latency.m_Run.Record (t - 61s, t);
+		}
+		const auto old = latency.Read (t + 359s);
+		assert (old.wait.count == 100 && old.wait.p50 == 5 && old.wait.p95 == 250);
+		assert (old.run.count == 100 && old.run.p50 == 60001 && old.run.p95 == 60001);
+		assert (!latency.Read (t + 6min).wait.count);
+		latency.m_Wait.Record (t + 6min - 5ms, t + 6min);
+		latency.m_Wait.Record (t - 5ms, t);
+		const auto fresh = latency.Read (t + 6min);
+		assert (fresh.wait.count == 1 && fresh.wait.p95 == 5 && !fresh.run.count);
+	}
+};
+}
 
 namespace i2p::transport
 {
@@ -93,6 +122,19 @@ struct PeerLookupTestAccess
 			assert (i2p::data::AddRuntimeRouterBan (ident));
 			assert (manager.DisconnectBanned (ident));
 			assert (io.poll () == 1 && first->isDone && !manager.GetNumPeers ());
+			// A banned peer exercises dispatch without network I/O.
+			const auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+			context.GetRouterInfo ().SetRouterIdentity (keys.GetPublic ());
+			auto send = manager.SendMessage (ident, i2p::NewI2NPMessage ());
+			assert (send.valid () && !manager.GetDispatchLatency ().wait.count);
+			assert (io.poll () == 1 && !send.get ());
+			const auto latency = manager.GetDispatchLatency ();
+			assert (latency.wait.count == 1 && latency.run.count == 1);
+			auto revoked = manager.SendMessage (ident, i2p::NewI2NPMessage ());
+			++manager.m_RunGeneration;
+			assert (io.poll () == 1 && !revoked.get ());
+			assert (manager.GetDispatchLatency ().wait.count == 1);
 			assert (i2p::data::RemoveRuntimeRouterBan (ident));
 			late = manager.MakeLookupCompletion (ident, first);
 		}
@@ -386,6 +428,7 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	i2p::util::OperationLatencyTestAccess::Check ();
 	i2p::transport::PeerLookupTestAccess::Check ();
 	i2p::transport::EphemeralSupplierTestAccess::Check ();
 	CheckTransportBudget ();

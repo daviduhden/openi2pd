@@ -232,9 +232,22 @@ namespace i2p::util
 					q.oldest.count (), q.lastWait.count (), q.sinceProgress.count (), q.completed));
 			}
 			sink ("queue.stalled", std::to_string (stalled));
+			auto latency = [] (const OperationLatency::Snapshot & value)
+			{
+				return Row (value.wait.count, value.wait.p50, value.wait.p95,
+					value.run.count, value.run.p50, value.run.p95);
+			};
+			sink ("latency.0", latency (i2p::transport::transports.GetDispatchLatency ()));
+			sink ("latency.1", latency (i2p::context.GetPersistenceLatency ()));
 			bool delegated = false;
 			i2p::config::GetOption ("privsep.network", delegated);
 			const auto * server = i2p::transport::transports.GetSSU2Server ();
+			if (server)
+			{
+				const auto closed = server->GetCloseStats ();
+				sink ("ssu2.closed", Row (closed.retained, closed.replied, closed.confirmed,
+					closed.refused, closed.expired));
+			}
 			const bool bound = delegated && server && (server->GetPort (true) || server->GetPort (false));
 			sink ("network.udp", std::to_string (delegated ? (bound ? 1 : 2) : 0));
 			const auto observation = i2p::transport::mappingObservation.load ();

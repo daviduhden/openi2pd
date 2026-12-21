@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Compare transport dispatch and router.info storage at the same
+  boundaries. Count waiting when an attempt starts and execution
+  when it returns or throws. Exclude stale batches and coalesced
+  snapshots. A retained retry keeps the original enqueue time.
+  Percentiles are bucket ceilings across six monotonic minute
+  slots, including the current minute. A missing sample differs
+  from a zero-duration sample. Neither histogram measures network
+  RTT or identifies a peer, destination or storage path.
+
 After an SSU2 close, keep the next send nonce under exactly one
 owner. Verify the pinned endpoint, complete short-header AEAD,
 packet number and block framing before a late reply. Never route

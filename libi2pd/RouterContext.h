@@ -34,6 +34,7 @@
 #include "Garlic.h"
 #include "util.h"
 #include "AtomicSharedPtr.h"
+#include "Queue.h"
 
 namespace i2p
 {
@@ -130,6 +131,9 @@ public:
 	/// before fork or shutdown. Hold no router locks. False leaves
 	/// failed work pending and must be reported by the caller.
 	[[nodiscard]] bool DrainPersistence () noexcept;
+	/// Delay and write time of actual router.info attempts,
+	/// including retries and any delegated storage round trip.
+	util::OperationLatency::Snapshot GetPersistenceLatency () const noexcept;
 	void Start ();
 	void Stop ();
 

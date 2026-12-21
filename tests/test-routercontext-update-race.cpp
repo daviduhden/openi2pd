@@ -82,10 +82,14 @@ struct RouterPersistenceTestAccess
 		assert (ready.wait_for (10s) == std::future_status::ready);
 		const auto latest = Publish (router, "latest");
 		assert (latest != first);
+		const auto busy = router.GetPersistenceLatency ();
+		assert (busy.wait.count == 1 && !busy.run.count);
 		release.set_value ();
 		assert (router.DrainPersistence ());
 		assert (attempts.size () == 2 && attempts.front () == first && attempts.back () == latest);
 		assert (router.DrainPersistence () && attempts.size () == 2);
+		const auto drained = router.GetPersistenceLatency ();
+		assert (drained.wait.count == 2 && drained.run.count == 2);
 
 		// Exception, refusal and explicit recovery all observe the
 		// same pending bytes. No rejected write falls back to disk.
@@ -101,6 +105,7 @@ struct RouterPersistenceTestAccess
 		assert (!router.DrainPersistence () && attempts.size () == 2);
 		assert (!router.DrainPersistence () && attempts.size () == 3);
 		assert (router.DrainPersistence () && attempts.size () == 4);
+		assert (router.GetPersistenceLatency ().run.count == 6);
 		for (const auto & bytes : attempts) assert (bytes == pending);
 
 		const auto rejected = Publish (router, "rollback");
