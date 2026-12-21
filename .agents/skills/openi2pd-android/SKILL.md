@@ -128,6 +128,15 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- For repeated AndroidX Fragment `RecursiveMethodVisitor` frames with
+  rising CPU in Lint, trace callback cycles from view lifecycle methods.
+  The visitor revisits a method along each distinct call path. Keep
+  torrent list rendering in `TransferPageReceiver` after the request
+  generation gate. Inlining it into `transfers` reconnects every row
+  action and pagination callback to list creation. Keep observer
+  registration in the fragment with its view lifecycle owner. Exercise
+  `ListQuery` owner and stale-window checks before changing this split.
+
 - SAM and I2CP policy comes from metric.3 and metric.4 after four queue
   rows in RouterSnapshot. Decode the unsigned rejection count without
   narrowing. Gate the validity window on TLS and live service state.

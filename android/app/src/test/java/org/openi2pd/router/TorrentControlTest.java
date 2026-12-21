@@ -19,6 +19,34 @@ import org.junit.Test;
 
 public class TorrentControlTest {
     @Test
+    public void listQueryRequiresOwnerAndWindowBeforeRendering() {
+        var query = new TorrentControl.ListQuery(3, 16, 42);
+        assertEquals("TORRENT-PAGE 3 0 list 16 16 42", query.command());
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "torrent.tunnel.index", "3", "torrent.count", "1", "torrent.0.index", "16",
+                "page.total", "17", "page.offset", "16", "page.count", "1",
+                "page.next", "0", "page.revision", "42"));
+        assertEquals(16, query.read(3, fields).offset());
+        assertThrows(IllegalArgumentException.class, () -> query.read(4, fields));
+        fields.put("torrent.tunnel.index", "4");
+        assertThrows(IllegalArgumentException.class, () -> query.read(3, fields));
+        fields.put("torrent.tunnel.index", "3");
+        fields.put("torrent.count", "0");
+        assertThrows(IllegalArgumentException.class, () -> query.read(3, fields));
+        fields.put("torrent.count", "1");
+        fields.put("page.revision", "43");
+        assertThrows(IllegalArgumentException.class, () -> query.read(3, fields));
+        fields.put("page.stale", "1");
+        assertThrows(IllegalArgumentException.class, () -> query.read(3, fields));
+        fields.put("page.total", "1");
+        fields.put("page.offset", "0");
+        fields.put("torrent.0.index", "0");
+        assertEquals(43, query.read(3, fields).revision());
+        fields.remove("page.stale");
+        assertThrows(IllegalArgumentException.class, () -> query.read(3, fields));
+    }
+
+    @Test
     public void filePageUsesAbsoluteIndexAndCapturedRevision() {
         var files = TorrentControl.Section.FILES;
         assertEquals("TORRENT-PAGE 1 7 files 1000 16 42", files.query(1, "7", 1000, 42));

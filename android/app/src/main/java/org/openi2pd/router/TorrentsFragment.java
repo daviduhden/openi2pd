@@ -730,18 +730,28 @@ public final class TorrentsFragment extends Fragment {
     }
 
     private void transfers(int offset, long revision) {
-        int selected = tunnel;
+        var query = new TorrentControl.ListQuery(tunnel, offset, revision);
         setBulkEnabled(false);
-        request(TorrentControl.Section.LIST.query(selected, "0", offset, revision), fields -> {
-            if (selected != tunnel || !Integer.toString(selected).equals(fields.get("torrent.tunnel.index")))
-                throw new IllegalArgumentException("Invalid list owner");
-            var page = TorrentControl.Page.read(TorrentControl.Section.LIST, fields);
-            int count = number(fields, "torrent.count", 16);
-            if (count != page.count())
-                throw new IllegalArgumentException("Invalid list count");
+        request(query.command(), new TransferPageReceiver(query));
+    }
+
+    /**
+     * The request gate checks the view generation before delivery.
+     * Keep rendering in a separate callback so row actions and page
+     * continuations do not recursively expand the lifecycle call tree.
+     */
+    private final class TransferPageReceiver implements Consumer<Map<String, String>> {
+        private final TorrentControl.ListQuery query;
+
+        TransferPageReceiver(TorrentControl.ListQuery query) {
+            this.query = query;
+        }
+
+        @Override
+        public void accept(Map<String, String> fields) {
+            var page = query.read(tunnel, fields);
+            int count = page.count();
             boolean stale = "1".equals(fields.get("page.stale"));
-            if (stale ? page.offset() != 0 : !page.matches(offset, revision))
-                throw new IllegalArgumentException("Invalid list window");
             rows.removeAllViews();
             currentTunnelName = safeTunnelName(fields.getOrDefault("torrent.tunnel.name", ""));
             if (stale || page.revision() != listRevision) {
@@ -840,7 +850,7 @@ public final class TorrentsFragment extends Fragment {
             if (page.next() > 0)
                 button(rows, R.string.torrent_next_page,
                         ignored -> seek(page.next(), page.revision(), 1));
-        });
+        }
     }
 
     private void actions(TorrentRow selection) {

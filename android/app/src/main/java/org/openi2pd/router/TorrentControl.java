@@ -426,6 +426,26 @@ final class TorrentControl {
         return new Batch(tunnel, revision, start, ids).command();
     }
 
+    /** Bind a list response to its original tunnel and page window. */
+    record ListQuery(int tunnel, int offset, long revision) {
+        String command() {
+            return Section.LIST.query(tunnel, "0", offset, revision);
+        }
+
+        Page read(int activeTunnel, Map<String, String> fields) {
+            if (tunnel != activeTunnel
+                    || !Integer.toString(tunnel).equals(fields.get("torrent.tunnel.index")))
+                throw new IllegalArgumentException("Invalid list owner");
+            var page = Page.read(Section.LIST, fields);
+            if (Integer.parseInt(fields.getOrDefault("torrent.count", "0")) != page.count())
+                throw new IllegalArgumentException("Invalid list count");
+            boolean stale = "1".equals(fields.get("page.stale"));
+            if (stale ? page.offset() != 0 : !page.matches(offset, revision))
+                throw new IllegalArgumentException("Invalid list window");
+            return page;
+        }
+    }
+
     /** One validated window. Row keys are local to the reply. */
     record Page(Section section, int total, int offset, int count, int next, long revision) {
         static Page read(Section section, Map<String, String> fields) {
