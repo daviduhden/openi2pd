@@ -283,6 +283,8 @@ int main ()
 	const auto alternate = MakeKeys ();
 	const auto choice = alternate.GetPublic ()->GetIdentHash ().ToBase32 ();
 	const auto backup = storageRoot / "addresses.csv.previous";
+	const auto notes = storageRoot / "notes-v1.txt";
+	const std::string note = "Local memo \xe4\xb8\xad\xe6\x96\x87";
 	auto sign = [] (const auto & signer, const std::string & record)
 	{
 		std::vector<uint8_t> bytes (signer.GetSignatureLen ());
@@ -301,6 +303,19 @@ int main ()
 		const auto rows = book.GetPendingHostActions (1);
 		assert (rows.size () == 1 && rows[0].action == i2p::client::HostActionType::AddDestination);
 		assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+		const auto empty = book.GetNote ("multi.i2p", b32, 0);
+		assert (empty && empty->text.empty () && empty->revision);
+		assert (book.SetNote ("multi.i2p", b32, 0, note) == Result::Unavailable);
+		assert (book.SetNote ("multi.i2p", b32, empty->revision, note) == Result::Ok);
+		assert (book.SetNote ("multi.i2p", b32, empty->revision, {}) == Result::Unavailable);
+		assert (!book.GetNote ("multi.i2p", b32, empty->revision));
+		assert (ReadFile (notes).find (note) != std::string::npos);
+		assert (ReadFile (indexPath).find (note) == std::string::npos);
+		assert (ReadFile (hostsDump).find (note) == std::string::npos);
+#ifndef _WIN32
+		const auto permissions = fs::symlink_status (notes).permissions ();
+		assert ((permissions & (fs::perms::group_all | fs::perms::others_all)) == fs::perms::none);
+#endif
 		assert (book.FindAddress ("multi.i2p")->ToBase32 () == b32);
 		assert (book.RemoveAddress ("multi.i2p") == Result::Exists);
 		book.InsertAddress ("multi.i2p", Base64 (alternate), true);
@@ -315,6 +330,16 @@ int main ()
 		assert (rows.size () == 2 && rows[0].destination == b32 && rows[1].destination == choice);
 		assert (book.GetDestinations ("multi.i2p", 1, 1).size () == 1);
 		assert (book.GetDestinations ("multi.i2p", 2, 1).empty ());
+		const auto saved = book.GetNote ("multi.i2p", b32, 0);
+		assert (saved && saved->text == note);
+		const auto other = book.GetNote ("multi.i2p", choice, saved->revision);
+		assert (other && other->text.empty ());
+		const auto shared = book.GetNote ("artifact.i2p", b32, saved->revision);
+		assert (shared && shared->text.empty ());
+		assert (book.ValidNote (std::string (255, 'x')) && !book.ValidNote (std::string (256, 'x')));
+		for (const auto invalid : { "\n", "\x1b", "\xc0\x80", "\xed\xa0\x80", "\xf4\x90\x80\x80",
+			"\xe2\x80\xae", "\xc2\x80", "\xe4\xb8" })
+			assert (book.SetNote ("multi.i2p", b32, saved->revision, invalid) == Result::InvalidDestination);
 		const auto aliases = book.ReverseLookup (choice, 'a', 0, {});
 		assert (aliases.entries.size () == 1 && aliases.entries.front ().first.name == "multi.i2p");
 		const auto previous = book.FindAddress ("multi.i2p");
@@ -330,7 +355,11 @@ int main ()
 		assert (book.FindAddress ("multi.i2p")->ToBase32 () == choice);
 		const auto aliases = book.ReverseLookup (b32, 'a', 0, {});
 		assert (aliases.revision && !aliases.entries.empty ());
+		const auto inactive = book.GetNote ("multi.i2p", b32, aliases.revision);
+		assert (inactive && inactive->text == note);
 		assert (book.RemoveAlternative ("multi.i2p", choice, b32) == Result::Ok);
+		assert (!book.GetNote ("multi.i2p", b32, 0));
+		assert (ReadFile (notes).find (note) == std::string::npos);
 		assert (!book.ReverseLookup (b32, 'a', aliases.revision, {}).revision);
 		for (const auto & entry : book.ReverseLookup (b32, 'a', 0, {}).entries)
 			assert (entry.first.name != "multi.i2p");
@@ -354,12 +383,34 @@ int main ()
 		i2p::client::AddressBook book;
 		book.Start ();
 		assert (book.GetDestinations ("multi.i2p", 0, 8).size () == 2);
+		const auto restored = book.GetNote ("multi.i2p", b32, 0);
+		assert (restored && restored->text.empty ());
 		book.InsertAddress ("single.i2p", destination);
 		book.InsertAddress ("single.i2p", Base64 (alternate));
 		assert (book.FindAddress ("single.i2p")->ToBase32 () == b32);
 		book.InsertAddress ("single.i2p", Base64 (alternate), true);
 		assert (book.FindAddress ("single.i2p")->ToBase32 () == choice);
+		auto detail = book.GetNote ("single.i2p", choice, 0);
+		assert (detail && book.SetNote ("single.i2p", choice, detail->revision, note) == Result::Ok);
+		detail = book.GetNote ("single.i2p", choice, 0);
+		assert (detail && detail->text == note);
+		assert (book.SetNote ("single.i2p", choice, detail->revision, {}) == Result::Ok);
+		assert (ReadFile (notes).find (note) == std::string::npos);
 		book.Stop ();
+	}
+
+	// Malformed metadata is never interpreted as an empty store.
+	const auto broken = ReadFile (notes) + "incomplete";
+	WriteFile (notes, broken);
+	{
+		i2p::client::AddressBook book;
+		book.Start ();
+		const auto page = book.Search ("single", 'a', 0, {});
+		assert (page.revision && !page.entries.empty ());
+		assert (!book.GetNote ("single.i2p", choice, page.revision));
+		assert (book.SetNote ("single.i2p", choice, page.revision, note) == Result::Unavailable);
+		book.Stop ();
+		assert (ReadFile (notes) == broken);
 	}
 
 	std::error_code ignored;

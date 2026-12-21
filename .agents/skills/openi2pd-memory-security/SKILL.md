@@ -107,6 +107,14 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- Address notes belong to an exact local (name, identity hash)
+  binding. Promotion retains both notes. Removing an alternative
+  must prune only that binding after committing the index. Retry
+  unfinished pruning before another index replacement and reconcile
+  on restart. A damaged sidecar disables editing without replacing
+  the user's file. Exclude note text from feed, hosts export, logs,
+  general listings and SAM. Reject controls and malformed UTF-8.
+
 - Address-book reverse lookup is a local-only secondary index.
   Keep its name ordinals owned by the index and discard them
   when establishing the next search revision. Verify cursor

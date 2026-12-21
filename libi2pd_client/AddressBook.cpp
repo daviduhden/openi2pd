@@ -63,6 +63,7 @@
 #include "Identity.h"
 #include "FS.h"
 #include "PersistentStorage.h"
+#include "PrivateInput.h"
 #include "Log.h"
 #include "Config.h"
 #include "HTTP.h"
@@ -804,8 +805,17 @@ namespace client
 		bool SaveDeletedHosts (const std::vector<std::string> & patterns) override;
 		bool LoadAddressSources (std::map<std::string, std::string, std::less<>> & sources) override;
 		bool SaveAddressSources (const std::map<std::string, std::string, std::less<>> & sources) override;
+		std::optional<std::string> ReadNote (const NoteKey & key) const override;
+		bool WriteNote (const NoteKey & key, std::string_view text) override;
 
 	private:
+		using Notes = std::map<NoteKey, std::string>;
+		static constexpr size_t MaxNotes = 256;
+		std::optional<Notes> m_Notes;
+		bool m_PendingPrune = false;
+		void LoadNotes (const Addresses & addresses, bool hasIndex);
+		void PruneNotes (const Addresses & addresses);
+		bool SaveNotes (const Notes & notes);
 		// -1 means absent, -2 refuses to replace a damaged index.
 		int LoadFromFile (const std::string & filename, Addresses & addresses);
 		static constexpr std::string_view Header = "#openi2pd-addressbook-v2\n";
@@ -1011,10 +1021,124 @@ namespace client
 		return static_cast<int> (addresses.size ());
 	}
 
+	void AddressBookFilesystemStorage::LoadNotes (const Addresses & addresses, bool hasIndex)
+	{
+		m_Notes.reset ();
+		m_PendingPrune = false;
+		if (!m_IsPersist) return;
+		constexpr auto leaf = "addressbook/notes-v1.txt";
+		constexpr auto header = i2p::data::ADDRESS_NOTES_HEADER;
+		if (!DelegatedStorage ())
+		{
+			std::error_code ec;
+			const auto directory = i2p::fs::DataDirPath ("addressbook");
+			if (!fs_lib::is_directory (fs_lib::symlink_status (directory, ec)) || ec) return;
+			const auto status = fs_lib::symlink_status (i2p::fs::DataDirPath (leaf), ec);
+			if (status.type () == fs_lib::file_type::not_found && (!ec || ec == std::errc::no_such_file_or_directory))
+			{
+				m_Notes.emplace ();
+				return;
+			}
+			if (ec || !fs_lib::is_regular_file (status)) return;
+		}
+		try
+		{
+			Notes candidate;
+			const bool valid = i2p::fs::ReadPrivateLeaf (leaf, i2p::data::ADDRESS_NOTES_LIMIT,
+				[&] (std::string_view input)
+				{
+					if (!input.starts_with (header)) return false;
+					if (input == header) return true;
+					// Never import an orphaned sidecar into a
+					// freshly bootstrapped book.
+					if (!hasIndex) return false;
+					const auto footer = input.rfind ("\n#end ");
+					if (footer == input.npos || input.substr (footer + 1) != IndexFooter (input.substr (0, footer + 1)))
+						return false;
+					input = input.substr (header.size (), footer + 1 - header.size ());
+					while (!input.empty ())
+					{
+						const auto end = input.find ('\n');
+						if (end == input.npos || candidate.size () >= MaxNotes) return false;
+						auto row = input.substr (0, end);
+						input.remove_prefix (end + 1);
+						const auto split = row.find ('\t');
+						if (split == row.npos || row.size () <= split + 54 || row[split + 53] != '\t') return false;
+						const auto name = row.substr (0, split);
+						const auto label = row.substr (split + 1, 52);
+						const auto text = row.substr (split + 54);
+						const Address address (label);
+						if (!IsValidHostName (name) || NormalizeHostName (name) != name || !address.IsIdentHash ()
+							|| address.ToBase32 () != label || !AddressBook::ValidNote (text)) return false;
+						if (!candidate.emplace (NoteKey { std::string (name), address.identHash }, text).second)
+							return false;
+					}
+					return true;
+				});
+			if (!valid) return;
+			m_Notes.emplace (std::move (candidate));
+			PruneNotes (addresses);
+		}
+		catch (...) { m_Notes.reset (); }
+	}
+
+	void AddressBookFilesystemStorage::PruneNotes (const Addresses & addresses)
+	{
+		if (!m_Notes) return;
+		auto removed = std::erase_if (*m_Notes, [&] (const auto & item)
+		{
+			const auto & [name, hash] = item.first;
+			const auto it = addresses.find (name);
+			return it == addresses.end () || !it->second || !it->second->References (hash);
+		});
+		if (removed) m_PendingPrune = true;
+	}
+
+	bool AddressBookFilesystemStorage::SaveNotes (const Notes & notes)
+	{
+		if (notes.size () > MaxNotes) return false;
+		std::string bytes;
+		bytes.reserve (i2p::data::ADDRESS_NOTES_LIMIT);
+		auto wipe = i2p::modern::ScopeExit ([&] { OPENSSL_cleanse (bytes.data (), bytes.size ()); });
+		bytes.append (i2p::data::ADDRESS_NOTES_HEADER);
+		for (const auto & [key, text] : notes)
+		{
+			if (bytes.size () + key.first.size () + text.size () + 55 > i2p::data::ADDRESS_NOTES_LIMIT) return false;
+			bytes.append (key.first).append ("\t").append (key.second.ToBase32 ()).append ("\t").append (text).append ("\n");
+		}
+		if (!notes.empty ())
+		{
+			auto footer = IndexFooter (bytes);
+			if (footer.empty () || bytes.size () + footer.size () > i2p::data::ADDRESS_NOTES_LIMIT) return false;
+			bytes.append (footer);
+		}
+		return WriteBook (StorageArtifact::AddressBookState, "notes-v1.txt", bytes);
+	}
+
+	std::optional<std::string> AddressBookFilesystemStorage::ReadNote (const NoteKey & key) const
+	{
+		if (!m_Notes) return std::nullopt;
+		auto it = m_Notes->find (key);
+		return it == m_Notes->end () ? std::string () : it->second;
+	}
+
+	bool AddressBookFilesystemStorage::WriteNote (const NoteKey & key, std::string_view text)
+	{
+		if (!m_Notes || !AddressBook::ValidNote (text)) return false;
+		auto next = *m_Notes;
+		if (text.empty ()) next.erase (key);
+		else next.insert_or_assign (key, std::string (text));
+		if (!SaveNotes (next)) return false;
+		m_Notes->swap (next);
+		m_PendingPrune = false;
+		return true;
+	}
+
 	int AddressBookFilesystemStorage::Load (Addresses & addresses)
 	{
 		int num = LoadFromFile (indexPath, addresses);
 		if (num == -2) return num;
+		LoadNotes (addresses, num >= 0);
 		if (num < 0)
 		{
 			LogPrint (eLogWarning, "Addressbook: Can't open ", indexPath);
@@ -1036,6 +1160,13 @@ namespace client
 
 	int AddressBookFilesystemStorage::Save (const Addresses & addresses)
 	{
+		// Finish any previous retirement before permitting a
+		// re-add of the same (name, hash) in a later index.
+		if (m_PendingPrune)
+		{
+			if (!m_Notes || !SaveNotes (*m_Notes)) return -1;
+			m_PendingPrune = false;
+		}
 		int num = 0;
 		// Build the complete new index in memory first: a partial write must
 		// never reach the live file, and the replacement below is atomic.
@@ -1100,6 +1231,15 @@ namespace client
 			return -1;
 		}
 		m_LastIndex.swap (index);
+		// A refused index write leaves all old notes intact.
+		// Startup repeats this check after a crash between files.
+		PruneNotes (addresses);
+		if (m_PendingPrune)
+		{
+			try { m_PendingPrune = !SaveNotes (*m_Notes); }
+			catch (...) { m_PendingPrune = true; }
+			if (m_PendingPrune) LogPrint (eLogWarning, "Addressbook: Note cleanup pending");
+		}
 		LogPrint (eLogInfo, "Addressbook: ", num, " addresses saved");
 
 		return num;
@@ -1452,12 +1592,12 @@ namespace client
 			else
 				LogPrint (eLogError, "Addressbook: Subscription download timeout");
 		}
-		if (m_Storage)
 		{
+			std::lock_guard lock (m_AddressBookMutex);
 			// Do not materialise an empty index when no index existed at
 			// startup. Otherwise a clean shutdown would make an empty
 			// addresses.csv authoritative and permanently mask hosts.txt.
-			if (m_IsLoaded) m_Storage->Save (m_Addresses);
+			if (m_IsLoaded && m_Storage) m_Storage->Save (m_Addresses);
 			m_Storage.reset ();
 		}
 		m_DefaultSubscription = nullptr;
@@ -1657,6 +1797,71 @@ namespace client
 			return;
 		}
 		if (m_Storage) m_Storage->AddAddress (address);
+	}
+
+	bool AddressBook::ValidNote (std::string_view text)
+	{
+		if (text.size () > 255) return false;
+		// Reject overlong and non-scalar UTF-8, controls, line
+		// separators and directional overrides in local details.
+		for (size_t offset = 0; offset < text.size ();)
+		{
+			const auto lead = static_cast<unsigned char> (text[offset++]);
+			if (lead < 0x20 || lead == 0x7f) return false;
+			if (lead < 0x80) continue;
+			if (lead < 0xc2 || lead > 0xf4) return false;
+			const unsigned count = lead < 0xe0 ? 1 : lead < 0xf0 ? 2 : 3;
+			if (text.size () - offset < count) return false;
+			uint32_t code = lead & (0x3fu >> count);
+			for (unsigned i = 0; i < count; ++i)
+			{
+				const auto part = static_cast<unsigned char> (text[offset++]);
+				if ((part & 0xc0) != 0x80) return false;
+				code = (code << 6) | (part & 0x3f);
+			}
+			if (code < 0xa0 || (count == 2 && code < 0x800) || (count == 3 && code < 0x10000)
+				|| code > 0x10ffff || (code >= 0xd800 && code <= 0xdfff) || (code >= 0x2028 && code <= 0x202e)
+				|| (code >= 0x2066 && code <= 0x2069) || code == 0x200e || code == 0x200f || code == 0x061c)
+				return false;
+		}
+		return true;
+	}
+
+	std::optional<AddressBookStorage::NoteKey> AddressBook::NoteBindingLocked (
+		std::string_view name, std::string_view label) const
+	{
+		if (!IsValidHostName (name) || label.size () != 52) return std::nullopt;
+		const Address address (label);
+		auto it = m_Addresses.find (NormalizeHostName (name));
+		if (!address.IsIdentHash () || address.ToBase32 () != label || it == m_Addresses.end ()
+			|| !it->second || !it->second->References (address.identHash)) return std::nullopt;
+		return AddressBookStorage::NoteKey { it->first, address.identHash };
+	}
+
+	std::optional<AddressBook::Note> AddressBook::GetNote (
+		std::string_view name, std::string_view label, uint64_t revision)
+	{
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!m_Storage || !EnsureRevisionLocked (revision)) return std::nullopt;
+		const auto key = NoteBindingLocked (name, label);
+		if (!key) return std::nullopt;
+		auto note = m_Storage->ReadNote (*key);
+		if (!note) return std::nullopt;
+		return Note { m_SearchRevision, std::move (*note) };
+	}
+
+	AddressBookMutationResult AddressBook::SetNote (
+		std::string_view name, std::string_view label, uint64_t revision, std::string_view text)
+	{
+		using Result = AddressBookMutationResult;
+		if (!ValidNote (text)) return Result::InvalidDestination;
+		std::lock_guard lock (m_AddressBookMutex);
+		if (!m_Storage || !revision || revision != m_SearchRevision) return Result::Unavailable;
+		const auto key = NoteBindingLocked (name, label);
+		if (!key) return Result::NotFound;
+		if (!m_Storage->WriteNote (*key, text)) return Result::Unavailable;
+		m_SearchRevision = 0;
+		return Result::Ok;
 	}
 
 	bool AddressBook::EnsureRevisionLocked (uint64_t revision)

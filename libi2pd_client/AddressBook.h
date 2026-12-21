@@ -319,6 +319,12 @@ namespace client
 			(void)sources;
 			return true;
 		}
+
+		/// Optional local metadata. Only called for live bindings
+		/// under the book lock. No borrowed text may escape.
+		using NoteKey = std::pair<std::string, i2p::data::IdentHash>;
+		virtual std::optional<std::string> ReadNote (const NoteKey &) const { return std::nullopt; }
+		virtual bool WriteNote (const NoteKey &, std::string_view) { return false; }
 	};
 
 	class AddressBookSubscription;
@@ -389,6 +395,21 @@ namespace client
 		/// pass the previous revision and next name to continue.
 		/// Revision zero on return rejects the cursor or the input.
 		Page ReverseLookup (std::string_view label, char source, uint64_t revision, std::string_view after);
+		struct Note
+		{
+			uint64_t revision;
+			std::string text;
+		};
+		/// Local detail only. A matching binding without a note
+		/// returns empty text. Nullopt refuses stale or missing
+		/// bindings and unavailable storage. Zero starts a read.
+		std::optional<Note> GetNote (std::string_view name, std::string_view label, uint64_t revision);
+		/// Require the current nonzero revision. Empty text erases
+		/// the note. Text must be safe single-line UTF-8 up to
+		/// 255 bytes. Successful edits invalidate all book cursors.
+		AddressBookMutationResult SetNote (std::string_view name, std::string_view label,
+			uint64_t revision, std::string_view text);
+		static bool ValidNote (std::string_view text);
 		std::vector<AddressBookEntry> GetEntries (size_t limit);
 		/// Absolute position zero is the sole active destination.
 		/// Entries are owned snapshots, up to eight per name.
@@ -557,6 +578,8 @@ namespace client
 		AddressBookStorage::Addresses m_Addresses;
 		uint64_t m_SearchRevision = 0; // invalidated by mutations under the book lock
 		bool EnsureRevisionLocked (uint64_t revision);
+		std::optional<AddressBookStorage::NoteKey> NoteBindingLocked (
+			std::string_view name, std::string_view label) const;
 		struct AliasIndex
 		{
 			std::vector<std::pair<std::string, bool>> names;

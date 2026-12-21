@@ -101,6 +101,25 @@ int main (int argc, char ** argv)
 	assert (std::filesystem::is_directory (root / "peerProfiles"));
 	assert (client.Generation () == 1);
 	ExercisePrivateInputs (client, root);
+	{
+		constexpr auto selector = "addressbook/notes-v1.txt";
+		const auto header = i2p::data::ADDRESS_NOTES_HEADER;
+		std::array<char, 128> record {};
+		assert (client.ReadPrivate (selector, record) == header.size ());
+		assert (std::string_view (record.data (), header.size ()) == header);
+		const auto payload = Bytes (17, record.size ());
+		assert (client.Write (StorageArtifact::AddressBookState, "notes-v1.txt", payload));
+		assert (client.ReadPrivate (selector, record) == payload.size ());
+		assert (std::string_view (record.data (), record.size ()) ==
+			std::string_view (reinterpret_cast<const char *> (payload.data ()), payload.size ()));
+		const auto path = root / selector;
+		assert (::chmod (path.c_str (), 0644) == 0);
+		assert (!client.ReadPrivate (selector, record));
+		assert (std::filesystem::remove (path));
+		std::filesystem::create_symlink ("absent", path);
+		assert (!client.ReadPrivate (selector, record));
+		assert (std::filesystem::remove (path));
+	}
 
 	const auto infoName = Identity (1);
 	const auto profileName = Identity (2);

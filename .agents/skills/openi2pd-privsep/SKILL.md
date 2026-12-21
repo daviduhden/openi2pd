@@ -105,6 +105,12 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Address notes use private input class 17 and the existing
+  AddressBookState writer. Return the initial version header only
+  on ENOENT at the fixed leaf after validating its parent directory.
+  Refuse a missing parent, empty file, link, oversized record set or
+  worker failure. A refused read must never authorize creation.
+
 - The limits-v1 leaf shares the fixed torrent state namespace.
   Keep its independent 11-byte ceiling on load and replace even
   when another fixed leaf admits larger catalog records.

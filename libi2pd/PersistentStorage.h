@@ -92,6 +92,9 @@ constexpr bool IsManagedLeaf (StorageArtifact kind, std::string_view name)
 	return name.substr (8, 32).find_first_not_of ("0123456789abcdef") == std::string_view::npos;
 }
 
+inline constexpr std::string_view ADDRESS_NOTES_HEADER = "#openi2pd-address-notes-v1\n";
+inline constexpr size_t ADDRESS_NOTES_LIMIT = 65536;
+
 /// Independent of the write registry. A private input grants no
 /// creation, replacement or removal operation. IDs are IPC v6.
 struct PrivateInputSpec
@@ -112,6 +115,7 @@ constexpr PrivateInputSpec ClassifyPrivateInput (std::string_view name) noexcept
 {
 	if (name == "lease-access") return { 1, 512 };
 	if (name == "tunnel-filter.b32") return { 16, 16384 };
+	if (name == "addressbook/notes-v1.txt") return { 17, ADDRESS_NOTES_LIMIT };
 	if (name == "managed-server-ports") return { 2, 1024 };
 	if (IsManagedLeaf (StorageArtifact::TunnelProfile, name)) return { 3, 1024 };
 	if (IsManagedLeaf (StorageArtifact::TunnelIdentity, name)) return { 4, 4096 };
@@ -152,7 +156,7 @@ std::optional<size_t> ReadDelegatedInput (std::string_view name, std::span<char>
 constexpr bool IsAddressBookState (std::string_view name)
 {
 	return name == "addresses.csv" || name == "addresses.csv.previous" || name == "deleted.txt"
-		|| name == "entry-sources.txt";
+		|| name == "entry-sources.txt" || name == "notes-v1.txt";
 }
 
 /// Check the entire replacement size before accepting any bytes.
@@ -166,6 +170,7 @@ constexpr bool ValidArtifactSize (StorageArtifact kind, std::string_view name, s
 	case StorageArtifact::AddressBookState:
 		if (name == "deleted.txt") return size <= 64 * 1024;
 		if (name == "entry-sources.txt") return size <= 1024 * 1024;
+		if (name == "notes-v1.txt") return size >= ADDRESS_NOTES_HEADER.size () && size <= ADDRESS_NOTES_LIMIT;
 		return IsAddressBookState (name) && size <= 32 * 1024 * 1024;
 	case StorageArtifact::TunnelProfile: return IsManagedLeaf (kind, name) && size > 0 && size <= 1024;
 	case StorageArtifact::TunnelIdentity: return IsManagedLeaf (kind, name) && size > 0 && size <= 4096;
