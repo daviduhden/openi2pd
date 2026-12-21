@@ -129,7 +129,9 @@ enum class StorageOperation : uint8_t
 	// No path. One ephemeral handle per delegated worker.
 	Scratch,
 	// No operands. Whole MiB available under the delegated root.
-	Capacity
+	Capacity,
+	// Promote operands. Finish an existing sibling pair only.
+	RecoverPromotion
 };
 
 inline constexpr uint64_t TorrentScratchLimit = 256ULL * 1024 * 1024;

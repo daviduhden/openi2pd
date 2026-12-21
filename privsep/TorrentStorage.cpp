@@ -122,9 +122,12 @@ namespace
 	{
 		return path == ".openi2pd-state" || path.starts_with (".openi2pd-state/");
 	}
-	bool PromotePayload (int root, std::string_view source, std::string_view target, uint64_t length)
+	bool PromotePayload (int root, std::string_view source, std::string_view target, uint64_t length,
+		bool recoverOnly)
 	{
 		if (source == target || ReservedState (source) || ReservedState (target)) return false;
+		if (recoverOnly && (!source.ends_with (".part") || source.substr (0, source.size () - 5) != target))
+			return false;
 		std::string from, to;
 		Fd sourceParent { OpenParent (root, source, from) };
 		int sourceError = errno;
@@ -132,18 +135,18 @@ namespace
 		if (targetParent.fd < 0) return false;
 		if (sourceParent.fd < 0)
 		{
-			if (sourceError != ENOENT) return false;
+			if (recoverOnly || sourceError != ENOENT) return false;
 			struct stat completed { };
 			return ::fstatat (targetParent.fd, to.c_str (), &completed, AT_SYMLINK_NOFOLLOW) == 0
 				&& ValidPayload (completed, length) && completed.st_nlink == 1;
 		}
 		Fd file { ::openat (sourceParent.fd, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC) };
 		struct stat original { }, current { }, destination { };
-		if (file.fd < 0 && errno == ENOENT)
+		if (!recoverOnly && file.fd < 0 && errno == ENOENT)
 			return ::fstatat (targetParent.fd, to.c_str (), &destination, AT_SYMLINK_NOFOLLOW) == 0
 				&& ValidPayload (destination, length) && destination.st_nlink == 1;
 		if (file.fd < 0 || ::fstat (file.fd, &original) || !ValidPayload (original, length) || original.st_nlink < 1
-			|| original.st_nlink > 2 || ::fsync (file.fd))
+			|| original.st_nlink > 2 || (recoverOnly && original.st_nlink != 2) || ::fsync (file.fd))
 			return false;
 		// linkat has atomic no-replace semantics on both Linux and OpenBSD.
 		// An interrupted link/unlink transaction may be resumed only for this
@@ -154,7 +157,7 @@ namespace
 		if (::fstatat (targetParent.fd, to.c_str (), &destination, AT_SYMLINK_NOFOLLOW)
 			|| !SameFile (original, destination) || !ValidPayload (destination, length) || destination.st_nlink != 2
 			|| ::fstatat (sourceParent.fd, from.c_str (), &current, AT_SYMLINK_NOFOLLOW)
-			|| !SameFile (original, current))
+			|| !SameFile (original, current) || !ValidPayload (current, length) || current.st_nlink != 2)
 			return false;
 		// Commit the destination entry before removing staging, then sync
 		// removal.
@@ -725,16 +728,18 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		}
 		else if (operation
 			&& (*operation == static_cast<uint8_t> (StorageOperation::Promote)
+				|| *operation == static_cast<uint8_t> (StorageOperation::RecoverPromotion)
 				|| *operation == static_cast<uint8_t> (StorageOperation::Remove)
 				|| *operation == static_cast<uint8_t> (StorageOperation::RemoveDirectory)))
 		{
 			auto path = reader.ReadString ();
-			if (*operation == static_cast<uint8_t> (StorageOperation::Promote))
+			const bool recoverOnly = *operation == static_cast<uint8_t> (StorageOperation::RecoverPromotion);
+			if (recoverOnly || *operation == static_cast<uint8_t> (StorageOperation::Promote))
 			{
 				auto target = reader.ReadString ();
 				auto length = reader.ReadU64BE ();
 				if (path && target && length && *length <= TorrentStorageFileLimit && reader.Done ())
-					success = PromotePayload (root.fd, *path, *target, *length);
+					success = PromotePayload (root.fd, *path, *target, *length, recoverOnly);
 			}
 			else if (*operation == static_cast<uint8_t> (StorageOperation::Remove))
 			{

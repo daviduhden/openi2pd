@@ -435,7 +435,8 @@ bool TorrentStorageWorker::Release (uint32_t handle, std::string & error)
 #endif
 }
 bool TorrentStorageWorker::Promote (
-	const std::filesystem::path & source, const std::filesystem::path & target, uint64_t length, std::string & error)
+	const std::filesystem::path & source, const std::filesystem::path & target, uint64_t length,
+	std::string & error, bool recoverOnly)
 {
 	std::lock_guard lock (m_Impl->mutex);
 	error.clear ();
@@ -448,7 +449,7 @@ bool TorrentStorageWorker::Promote (
 		return false;
 	}
 	PayloadWriter request;
-	request.WriteU8 (static_cast<uint8_t> (StorageOperation::Promote));
+	request.WriteU8 (static_cast<uint8_t> (recoverOnly ? StorageOperation::RecoverPromotion : StorageOperation::Promote));
 	if (!request.WritePath (from) || !request.WritePath (to))
 	{
 		error = "storage path exceeds the IPC bound";
@@ -461,6 +462,7 @@ bool TorrentStorageWorker::Promote (
 	(void)source;
 	(void)target;
 	(void)length;
+	(void)recoverOnly;
 	error = "isolated torrent storage unavailable";
 	return false;
 #endif

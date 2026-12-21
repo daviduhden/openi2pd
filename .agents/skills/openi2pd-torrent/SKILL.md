@@ -227,6 +227,13 @@ Do not let them edit, build or run tests.
   the exact same sibling can resume with two names. Test worker and
   direct storage independently. Deletion iterates declared leaves and
   removes only empty parent directories. Never remove an entire tree.
+- Exercise interrupted publication through `InitTorrentFiles` as well
+  as the promotion helper. A final name with two links is a recovery
+  candidate before normal single-link reads. Only the storage owner
+  may finish the exact pair. Use `RecoverPromotion` in isolated mode
+  and reject unknown or failed replies without falling back to ordinary
+  promotion. Verify pieces after recovery. Keep SAF and Windows outside
+  the POSIX link/unlink recovery path.
 - Android grants can share a tree. Under the broker I/O lock retain
   three indexes through descriptor eviction. Reopening must match the
   same root and relative name, provider authority and document ID, and

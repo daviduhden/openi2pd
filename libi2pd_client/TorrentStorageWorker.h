@@ -61,10 +61,11 @@ public:
 	bool Write (uint32_t handle, uint64_t offset, std::span<const uint8_t> bytes, std::string & error);
 	/// Release a registered worker handle; 0 is never a valid handle.
 	bool Release (uint32_t handle, std::string & error);
-	// Administrative payload lifecycle only; no recursive deletion or
-	// overwrite.
+	/// Publish the staged payload without replacing another file.
+	/// Recovery requires both exact sibling names and never links.
+	/// A failed reply cannot prove that storage was unchanged.
 	bool Promote (const std::filesystem::path & source, const std::filesystem::path & target, uint64_t length,
-		std::string & error);
+		std::string & error, bool recoverOnly = false);
 	bool Remove (const std::filesystem::path & relative, uint64_t length, std::string & error);
 	bool RemoveEmptyDirectory (const std::filesystem::path & relative, std::string & error);
 	/// Authorize one legacy flat DHT state filename from trusted startup

@@ -72,6 +72,7 @@ reply with a bounded detail string; success uses the operation-specific reply.
 | Write | Writable numeric handle, offset and <=16 KiB bytes; bounded by registered file length, durable acknowledgement after sync. |
 | Release | Closes one numeric handle. |
 | Promote | Root-relative staging/final paths and exact nominal length; regular owned files, no-clobber link/unlink with same-inode interruption recovery. |
+| RecoverPromotion | Startup uses the same operands as Promote. Require the exact final name and its `.part` sibling to be the only two links to one owned, regular, exact-length file. Sync the destination directory, unlink only staging and sync its parent. Never create a link. Older workers refuse the appended operation. |
 | Remove | Exact-length owned regular file, or an empty directory; no recursive deletion. |
 | Metadata begin/chunk/commit/abort | At most 8 MiB with sequential <=16 KiB chunks and fsync/atomic replace/parent sync. Root `.torrent`/`.resume` or `.openi2pd-state/<40-lowercase-hex>.state`. Magnet records and `.openi2pd-state/catalog-v1` have a 16 KiB ceiling. |
 | Supplemental catalog | Fixed leaf `.openi2pd-state/catalog-v1`. Versioned content uses the [local state catalog format](local-state.md#supplemental-tracker-catalog). Missing or unreadable records grant no extra trackers. |

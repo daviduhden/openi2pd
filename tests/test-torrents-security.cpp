@@ -731,6 +731,7 @@ void TestExclusivePayloadNames ()
 	std::string error;
 	assert (WriteFileNoFollow (staged, "test", 4));
 	assert (WriteFileNoFollow (leaf, "keep", 4));
+	assert (!PromoteFileNoFollow (dir.path, "payload", 4, true));
 	assert (!PromoteFileNoFollow (dir.path, "payload", 4));
 	assert (std::filesystem::exists (staged));
 	std::vector<uint8_t> bytes;
@@ -738,6 +739,8 @@ void TestExclusivePayloadNames ()
 	assert (std::string (bytes.begin (), bytes.end ()) == "keep");
 	assert (!RemoveFileNoFollow (dir.path, "payload", error, 3));
 	assert (RemoveFileNoFollow (dir.path, "payload", error, 4));
+	assert (!PromoteFileNoFollow (dir.path, "payload", 4, true));
+	assert (!std::filesystem::exists (leaf));
 	assert (!PromoteFileNoFollow (dir.path, "payload", 3));
 	assert (PromoteFileNoFollow (dir.path, "payload", 4));
 	assert (PromoteFileNoFollow (dir.path, "payload", 4));
@@ -752,6 +755,15 @@ void TestExclusivePayloadNames ()
 	assert (ReadFileBoundedNoFollow (leaf, 4, bytes, error));
 	assert (std::string (bytes.begin (), bytes.end ()) == "test");
 #ifndef _WIN32
+	std::filesystem::create_hard_link (leaf, staged);
+	assert (!PromoteFileNoFollow (dir.path, "payload", 3, true));
+	std::filesystem::create_hard_link (leaf, alias);
+	assert (!PromoteFileNoFollow (dir.path, "payload", 4, true));
+	assert (std::filesystem::equivalent (staged, alias));
+	std::filesystem::remove (alias);
+	assert (PromoteFileNoFollow (dir.path, "payload", 4, true));
+	assert (!std::filesystem::exists (staged));
+	assert (!PromoteFileNoFollow (dir.path, "payload", 4, true));
 	TorrentFile file (leaf, 4);
 	file.SetIsPart (false);
 	const uint8_t sample = 42;
@@ -1717,8 +1729,18 @@ void TestRemovalQueueAndReadd ()
 	assert (owned && ownedId > 0);
 	std::filesystem::create_directories (dir.path / "mixed");
 	assert (CreateFileWithSizeNoFollow (dir.path / "mixed" / "owned", 32768));
+#ifndef _WIN32
+	// Restart after linking the final name and before unlinking
+	// staging. File preparation must recover before verification.
+	const auto interrupted = dir.path / "mixed" / "owned.part";
+	std::filesystem::create_hard_link (dir.path / "mixed" / "owned", interrupted);
+#endif
 	assert (WriteFileNoFollow (dir.path / "mixed" / "foreign", "keep", 4));
 	pump ();
+#ifndef _WIN32
+	assert (!std::filesystem::exists (interrupted));
+	assert (std::filesystem::hard_link_count (dir.path / "mixed" / "owned") == 1);
+#endif
 	assert (tunnel->RemoveTorrent (ownedId, true));
 	pump ();
 	assert (!std::filesystem::exists (dir.path / "mixed" / "owned"));

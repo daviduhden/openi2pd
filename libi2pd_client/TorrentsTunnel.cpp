@@ -1228,6 +1228,35 @@ namespace torrents
 			}
 			else
 			{
+#ifndef _WIN32
+				// A crash can leave two links after publication.
+				// The link count is a hint. Only the storage owner
+				// may validate the pair and retire staging.
+				if (!payload)
+				{
+					const auto finalPath = it->GetFullFilePath ();
+					const auto links = std::filesystem::hard_link_count (finalPath, ec);
+					if (ec || links != 1)
+					{
+						bool recovered = false;
+						if (!ec && links == 2)
+						{
+							const auto relative = finalPath.lexically_relative (m_TorrentsDir);
+							auto part = relative;
+							part += ".part";
+							std::string error;
+							recovered = m_StorageWorker
+								? m_StorageWorker->Promote (part, relative, it->GetFileLength (), error, true)
+								: PromoteFileNoFollow (m_TorrentsDir, relative, it->GetFileLength (), true);
+						}
+						if (!recovered)
+						{
+							torrent->SetError (eTorrentErrorFilesystem);
+							return;
+						}
+					}
+				}
+#endif
 				// Data that already exists under its final name is read from
 				// the final path (no .part rename) but is still unverified.
 				it->SetIsPart (false);

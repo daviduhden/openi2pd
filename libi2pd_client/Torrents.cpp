@@ -994,7 +994,7 @@ namespace torrents
 	}
 
 	bool PromoteFileNoFollow (const std::filesystem::path & root,
-		const std::filesystem::path & relative, uint64_t length)
+		const std::filesystem::path & relative, uint64_t length, bool recoverOnly)
 	{
 		if (!IsSafeRelativePath (relative)) return false;
 		auto part = relative;
@@ -1002,6 +1002,7 @@ namespace torrents
 		if (!IsPathWithinRoot (root, root / part, false) || !IsPathWithinRoot (root, root / relative, false))
 			return false;
 #ifdef _WIN32
+		if (recoverOnly) return false;
 		const auto from = root / part, to = root / relative;
 		std::error_code ec;
 		const bool staged = std::filesystem::exists (from, ec);
@@ -1031,10 +1032,11 @@ namespace torrents
 		struct stat source {}, target {}, current {};
 		const int fd = ::openat (directory, from.c_str (), O_RDONLY | O_NOFOLLOW | O_NONBLOCK | O_CLOEXEC);
 		if (fd < 0)
-			return errno == ENOENT && !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW)
+			return !recoverOnly && errno == ENOENT && !::fstatat (directory, to.c_str (), &target, AT_SYMLINK_NOFOLLOW)
 				&& valid (target) && target.st_nlink == 1;
 		auto retire = i2p::modern::ScopeExit ([fd] { ::close (fd); });
-		if (::fstat (fd, &source) || !valid (source) || source.st_nlink < 1 || source.st_nlink > 2 || ::fsync (fd))
+		if (::fstat (fd, &source) || !valid (source) || source.st_nlink < 1 || source.st_nlink > 2
+			|| (recoverOnly && (source.st_nlink != 2 || source.st_uid != ::geteuid ())) || ::fsync (fd))
 			return false;
 		// A second link is legal only for an interrupted promotion
 		// to this exact sibling. Do not create a third name.

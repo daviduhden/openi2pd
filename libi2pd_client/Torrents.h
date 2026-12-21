@@ -466,8 +466,10 @@ namespace torrents
 		std::string & error, std::optional<uint64_t> expectedLength = {});
 	/// Promote only the matching .part sibling without replacing
 	/// another destination. Accept a lone completed file on retry.
+	/// POSIX recovery requires both names on one owned inode.
+	/// It never creates a link. Windows cannot enter this state.
 	bool PromoteFileNoFollow (const std::filesystem::path & root,
-		const std::filesystem::path & relative, uint64_t length);
+		const std::filesystem::path & relative, uint64_t length, bool recoverOnly = false);
 	// Creates path exclusively (O_EXCL) and reserves exactly `size` bytes.
 	bool CreateFileWithSizeNoFollow (const std::filesystem::path & path, size_t size);
 	// Anchored variants: `relativePath` is traversed from `root` one
