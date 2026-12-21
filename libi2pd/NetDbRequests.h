@@ -18,6 +18,8 @@
 #include <inttypes.h>
 #include <atomic>
 #include <mutex>
+#include <optional>
+#include <chrono>
 #include <memory>
 #include <random>
 #include <functional>
@@ -98,12 +100,22 @@ namespace data
 		void Fail ();
 
 	private:
+		friend class NetDbRequests;
+		friend struct NetDbRequestTestAccess;
 		void InvokeRequestComplete (std::shared_ptr<RouterInfo> r);
 
 	private:
 		IdentHash m_Destination;
 		bool m_IsExploratory, m_IsDirect, m_IsActive, m_IsSentDirectly;
 		std::unordered_set<IdentHash> m_ExcludedPeers, m_RequestedPeers, m_RepliedPeers;
+		std::optional<IdentHash> m_LastPeer;
+		uint64_t m_Registration = 0;
+		// Request-local hints only. Resolve against the live floodfill
+		// index on each attempt, so verified replacements can qualify.
+		std::vector<IdentHash> m_Referrals;
+		size_t m_DiscoveryBudget = 2;
+		std::chrono::steady_clock::time_point m_Deadline
+			= std::chrono::steady_clock::now () + std::chrono::milliseconds (MAX_REQUEST_TIME);
 		uint64_t m_CreationTime, m_LastRequestTime; // in milliseconds
 		std::list<RequestComplete> m_RequestComplete;
 		int m_NumAttempts;
@@ -144,7 +156,7 @@ namespace data
 		std::shared_ptr<RequestedDestination> FindRequest (const IdentHash & ident) const;
 		bool SendNextRequest (std::shared_ptr<RequestedDestination> dest);
 
-		void HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg);
+		void HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough);
 		void RequestRouter (const IdentHash & router);
 		void RequestDestination (
 			const IdentHash & destination, const RequestedDestination::RequestComplete & requestComplete, bool direct);
@@ -164,6 +176,8 @@ namespace data
 	private:
 		std::mutex m_SubmissionMutex;
 		std::atomic<bool> m_Accepting { false };
+		// Ingress may snapshot this counter but cannot touch the map.
+		std::atomic<uint64_t> m_LastRegistration { 0 };
 		uint64_t m_DiscoveryEpoch = 0;
 		i2p::util::MemoryPoolMt<RequestedDestination> m_RequestedDestinationsPool;
 		std::unordered_map<IdentHash, std::shared_ptr<RequestedDestination>> m_RequestedDestinations;

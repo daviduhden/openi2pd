@@ -99,6 +99,15 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Treat a DSRM peer list as hints for one router lookup. Check the
+  registration visible at ingress, the queried sender and its first
+  response independently. A late reply can improve the shortlist but
+  cannot consume another attempt. Reapply the live floodfill index,
+  XOR proximity, bans and subnet policy at selection. Bound auxiliary
+  RI discovery and prevent recursion or new direct connections from
+  hints. Review `IterativeSearchJob.newPeerToTry` against both
+  `test-netdb-dsrm-correlation` and `test-netdb-router-admission`.
+
 - Check I2NP framing at the consumer of a complete wire header.
   Java 2.14.1 uses the ordinary reader for tunnel build messages,
   the fast reader for DatabaseLookup and other common types, and

@@ -2690,6 +2690,12 @@ namespace data
 	std::shared_ptr<const RouterInfo> NetDb::GetClosestFloodfill (
 		const IdentHash & destination, const std::unordered_set<IdentHash> & excluded, bool nextDay) const
 	{
+		return SelectFloodfill (destination, excluded, nextDay, {});
+	}
+
+	std::shared_ptr<const RouterInfo> NetDb::SelectFloodfill (const IdentHash & destination,
+		const std::unordered_set<IdentHash> & excluded, bool nextDay, std::span<const IdentHash> referrals) const
+	{
 		IdentHash destKey = CreateRoutingKey (destination, nextDay);
 		const auto policy = GetRouterUsePolicy ();
 		// Local lookup and replication exclusions are bounded here.
@@ -2705,19 +2711,30 @@ namespace data
 			if (peer && peer.get () != &i2p::context.GetRouterInfo ()) prior.push_back (std::move (peer));
 		}
 		std::lock_guard<std::mutex> l (m_FloodfillsMutex);
-		std::shared_ptr<RouterInfo> reserve;
-		auto selected = m_Floodfills.FindClosest (destKey,
+		// The DHT visits in XOR order. Never let a self-claimed DSRM
+		// sender nominate an arbitrary router or override diversity.
+		std::shared_ptr<RouterInfo> reserve, first, preferred;
+		size_t candidates = 0;
+		m_Floodfills.FindClosest (destKey,
 			[&] (const std::shared_ptr<RouterInfo> & r) -> bool
 			{
 				if (!r || !policy.CanSelect (*r) || !IsProfileReachable (*r) || excluded.count (r->GetIdentHash ())
 					|| IsOperatorBlockedRouter (r->GetIdentHash ()) || IsRuntimeRouterBanned (r->GetIdentHash ()))
 					return false;
-				if (std::ranges::none_of (prior, [&] (const auto & peer) { return r->IsSameSubnet (*peer); }))
-					return true;
-				if (!reserve) reserve = r;
-				return false;
+				if (std::ranges::any_of (prior, [&] (const auto & peer) { return r->IsSameSubnet (*peer); }))
+				{
+					if (!reserve) reserve = r;
+					return false;
+				}
+				if (!first) first = r;
+				if (referrals.empty ()) return true;
+				if (r->IsFloodfill () && r->GetIdentHash () != destination
+					&& std::ranges::find (referrals, r->GetIdentHash ()) != referrals.end ())
+					preferred = r;
+				return preferred || ++candidates >= 3;
 			});
-		return selected ? selected : reserve;
+		if (preferred) return preferred;
+		return first ? first : reserve;
 	}
 
 	std::vector<IdentHash> NetDb::GetClosestFloodfills (

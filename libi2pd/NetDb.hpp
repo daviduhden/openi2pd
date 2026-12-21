@@ -35,6 +35,7 @@
 #include <vector>
 #include <functional>
 #include <list>
+#include <span>
 
 #include "Base.h"
 #include "Gzip.h"
@@ -604,6 +605,10 @@ namespace data
 
 		template <typename Filter> std::shared_ptr<const RouterInfo> GetRandomRouter (Filter filter) const;
 		std::shared_ptr<RouterInfo> FindStoredRouter (const IdentHash & ident) const;
+		// Prefer a verified referral among a small set of the closest
+		// eligible peers. The borrowed hashes provide no authority.
+		std::shared_ptr<const RouterInfo> SelectFloodfill (const IdentHash & destination,
+			const std::unordered_set<IdentHash> & excluded, bool nextDay, std::span<const IdentHash> referrals) const;
 
 		void MonitorFloodfill (uint64_t now);
 		void HandleDatabaseStoreMsg (std::shared_ptr<const I2NPMessage> msg);

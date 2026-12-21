@@ -12,9 +12,12 @@
 
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
+#include <utility>
+#include <vector>
 
 #include "I2NPProtocol.h"
 #include "I2PEndian.h"
@@ -26,6 +29,55 @@ namespace i2p::data
 {
 struct NetDbRequestTestAccess
 {
+	static void CheckReferrals (const IdentHash & key, const IdentHash & first, const IdentHash & second,
+		const IdentHash & hint)
+	{
+		auto service = std::make_shared<NetDbRequests> ();
+		service->m_Accepting.store (true);
+		auto & io = service->GetIOService ();
+		const auto post = [&] (const IdentHash & from, std::vector<IdentHash> peers)
+		{
+			auto reply = CreateDatabaseSearchReply (key, std::move (peers));
+			assert (reply && reply->GetPayloadLength () >= IdentHash::len);
+			std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
+				from.data (), IdentHash::len);
+			reply->UpdateChks ();
+			service->PostDatabaseSearchReplyMsg (std::move (reply));
+		};
+		auto request = service->CreateRequest (key, false, false);
+		assert (request->CreateRequestMessage (first));
+		assert (request->CreateRequestMessage (second));
+		request->m_DiscoveryBudget = 0;
+		post (hint, { first });
+		post (first, { key, first, second, context.GetIdentHash (), hint, hint });
+		post (first, { key });
+		assert (io.poll () == 3);
+		// The late valid answer improves the next choice without
+		// disturbing the second attempt. A replay has no effect.
+		assert (request->m_Referrals.size () == 1 && request->m_Referrals.front () == hint);
+		assert (request->IsActive () && request->GetNumAttempts () == 2);
+		assert (request->m_RepliedPeers.size () == 1 && request->m_RepliedPeers.contains (first));
+		post (second, { hint });
+		service->m_RequestedDestinations.erase (key);
+		request.reset ();
+		unsigned failures = 0;
+		auto replacement = service->CreateRequest (key, false, false, [&] (auto router)
+		{
+			assert (!router);
+			++failures;
+		});
+		assert (replacement->CreateRequestMessage (second));
+		assert (io.poll () == 1);
+		assert (replacement->m_RepliedPeers.empty () && replacement->m_Referrals.empty ());
+		replacement->m_Deadline = std::chrono::steady_clock::now ();
+		post (second, { hint });
+		post (second, { hint });
+		assert (io.poll () == 2);
+		assert (failures == 1 && !replacement->IsActive () && replacement->GetNumAttempts () == 1);
+		replacement.reset ();
+		service->Stop ();
+	}
+
 	static void CheckDrops (const IdentHash & key, const IdentHash & first, const IdentHash & second)
 	{
 		// Drive the real executor manually. Hold the old entry across
@@ -244,6 +296,7 @@ void TestExcludedAndRequestedPeersAreSeparate ()
 int main ()
 {
 	InitializeLocalIdentity ();
+	i2p::data::NetDbRequestTestAccess::CheckReferrals (MakeHash (81), MakeHash (82), MakeHash (83), MakeHash (84));
 	i2p::data::NetDbRequestTestAccess::CheckDrops (MakeHash (41), MakeHash (42), MakeHash (43));
 	TestDirectExploratoryLookupType ();
 	TestResponseSenderTracking ();

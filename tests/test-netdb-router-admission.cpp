@@ -63,6 +63,11 @@ struct NetDbLifecycleTestAccess
 		std::lock_guard lock (database.m_FloodfillsMutex);
 		database.m_Floodfills.Insert (router);
 	}
+	static auto WithReferral (const NetDb & database, const IdentHash & key,
+		const std::unordered_set<IdentHash> & tried, const IdentHash & hint)
+	{
+		return database.SelectFloodfill (key, tried, false, { &hint, 1 });
+	}
 	static bool Import (NetDb & database, const std::vector<uint8_t> & buffer)
 	{
 		return database.ImportReseedRouter (buffer.data (), static_cast<int> (buffer.size ()));
@@ -418,6 +423,20 @@ void TestSelectionDoesNotLoadProfiles ()
 	assert (database.GetClosestFloodfill (target, tried) == independent);
 	tried.insert (independent->GetIdentHash ());
 	assert (database.GetClosestFloodfill (target, tried) == sibling);
+	// Even a verified hint must not override prefix diversity.
+	sibling->SetFloodfill ();
+	independent->SetFloodfill ();
+	tried.erase (independent->GetIdentHash ());
+	using Access = NetDbLifecycleTestAccess;
+	assert (Access::WithReferral (database, target, tried, sibling->GetIdentHash ()) == independent);
+	auto other = addPeer ("1.1.1.1");
+	other->SetFloodfill ();
+	auto nearest = database.GetClosestFloodfill (target, tried);
+	assert (nearest == independent || nearest == other);
+	auto alternative = nearest == independent ? other : independent;
+	assert (Access::WithReferral (database, target, tried, alternative->GetIdentHash ()) == alternative);
+	tried.insert (alternative->GetIdentHash ());
+	assert (Access::WithReferral (database, target, tried, alternative->GetIdentHash ()) == nearest);
 }
 }
 

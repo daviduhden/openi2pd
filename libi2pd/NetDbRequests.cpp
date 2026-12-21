@@ -12,6 +12,7 @@
  *
  */
 
+#include <algorithm>
 #include "Log.h"
 #include "Profiling.h"
 #include "I2NPProtocol.h"
@@ -62,7 +63,9 @@ namespace data
 		{
 			m_ExcludedPeers.insert (router->GetIdentHash ());
 			m_RequestedPeers.insert (router->GetIdentHash ());
+			m_LastPeer = router->GetIdentHash ();
 		}
+		else m_LastPeer.reset ();
 		m_LastRequestTime = i2p::util::GetMillisecondsSinceEpoch ();
 		m_NumAttempts++;
 		m_IsSentDirectly = false;
@@ -79,6 +82,7 @@ namespace data
 			m_Destination, i2p::context.GetRouterInfo ().GetIdentHash (), 0, m_IsExploratory, &m_ExcludedPeers);
 		m_ExcludedPeers.insert (floodfill);
 		m_RequestedPeers.insert (floodfill);
+		m_LastPeer = floodfill;
 		m_NumAttempts++;
 		m_LastRequestTime = i2p::util::GetMillisecondsSinceEpoch ();
 		m_IsSentDirectly = true;
@@ -251,7 +255,7 @@ namespace data
 			}
 			return nullptr;
 		}
-		if (m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS)
+		if (m_RequestedDestinations.size () >= MAX_NUM_PENDING_REQUESTS || m_LastRegistration.load () == UINT64_MAX)
 		{
 			LogPrint (
 				eLogWarning, "NetDbReq: Too many pending requests, dropping lookup for ", destination.ToBase64 ());
@@ -271,6 +275,7 @@ namespace data
 			m_RequestedDestinations.erase (position);
 			throw;
 		}
+		dest->m_Registration = ++m_LastRegistration;
 		return dest;
 	}
 
@@ -312,7 +317,8 @@ namespace data
 				{
 					// regular request
 					bool done = false;
-					if (ts < dest->GetCreationTime () + MAX_REQUEST_TIME)
+					if (std::chrono::steady_clock::now () < dest->m_Deadline
+						&& ts < dest->GetCreationTime () + MAX_REQUEST_TIME)
 					{
 						if (ts > dest->GetLastRequestTime ()
 								+ (dest->IsSentDirectly () ? MIN_DIRECT_REQUEST_TIME : MIN_REQUEST_TIME))
@@ -363,12 +369,19 @@ namespace data
 
 	bool NetDbRequests::SendNextRequest (std::shared_ptr<RequestedDestination> dest)
 	{
-		if (!dest || !dest->IsActive ()) return false;
+		if (!dest || !dest->IsActive () || std::chrono::steady_clock::now () >= dest->m_Deadline) return false;
 		bool ret = true;
 		auto count = dest->GetNumAttempts ();
 		if (!dest->IsExploratory () && count < MAX_NUM_REQUEST_ATTEMPTS)
 		{
-			auto nextFloodfill = netdb.GetClosestFloodfill (dest->GetDestination (), dest->GetExcludedPeers ());
+			// A hint cannot induce a new direct connection. For direct
+			// searches only bias peers already connected to this router.
+			std::vector<IdentHash> connected;
+			if (dest->IsDirect ())
+				for (const auto & id : dest->m_Referrals)
+					if (i2p::transport::transports.IsConnected (id)) connected.push_back (id);
+			auto nextFloodfill = netdb.SelectFloodfill (dest->GetDestination (), dest->GetExcludedPeers (),
+				false, dest->IsDirect () ? connected : dest->m_Referrals);
 			if (nextFloodfill)
 			{
 				bool direct = dest->IsDirect ();
@@ -494,13 +507,13 @@ namespace data
 
 	void NetDbRequests::PostDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)
 	{
-		Submit ([msg = std::move (msg)] (NetDbRequests * self)
+		Submit ([msg = std::move (msg), through = m_LastRegistration.load ()] (NetDbRequests * self)
 		{
-			if (self) self->HandleDatabaseSearchReplyMsg (msg);
+			if (self) self->HandleDatabaseSearchReplyMsg (msg, through);
 		});
 	}
 
-	void NetDbRequests::HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg)
+	void NetDbRequests::HandleDatabaseSearchReplyMsg (std::shared_ptr<const I2NPMessage> msg, uint64_t admittedThrough)
 	{
 		if (!msg) return;
 		DatabaseSearchReply reply;
@@ -519,7 +532,7 @@ namespace data
 		}
 
 		auto dest = FindRequest (reply.key);
-		if (!dest || !dest->IsActive ())
+		if (!dest || !dest->IsActive () || dest->m_Registration > admittedThrough)
 		{
 			LogPrint (eLogInfo, "NetDbReq: Unsolicited or late database search reply for ", reply.key.ToBase64 ());
 			return;
@@ -542,19 +555,16 @@ namespace data
 			return;
 		}
 
-		bool isExploratory = dest->IsExploratory ();
-		if (!isExploratory
-			&& (!reply.peers.empty () || dest->GetNumAttempts () < 3)) // before 3-rd attempt might be just bad luck
+		const bool isExploratory = dest->IsExploratory ();
+		if (isExploratory)
 		{
-			// try to send next requests
-			if (!SendNextRequest (dest)) dest->Fail ();
-		}
-		else
-		{
-			// Resolve this request on the owning executor. A deferred
-			// failure by hash alone could consume a later lookup.
-			if (isExploratory) m_RequestedDestinations.erase (reply.key);
+			m_RequestedDestinations.erase (reply.key);
 			dest->Fail ();
+		}
+		else if (std::chrono::steady_clock::now () >= dest->m_Deadline)
+		{
+			dest->Fail ();
+			return;
 		}
 
 		// try responses
@@ -588,11 +598,40 @@ namespace data
 			if (isExploratory)
 				// postpone request
 				m_DiscoveredRouterHashes.push_back (router);
-			else
-				// send request right a way
-				RequestRouter (router);
+			else if (router != reply.key && !dest->IsRequestedPeer (router)
+				&& dest->m_Referrals.size () < NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES
+				&& std::ranges::find (dest->m_Referrals, router) == dest->m_Referrals.end ()
+				&& !IsRouterBanned (router))
+			{
+				dest->m_Referrals.push_back (router);
+				// Discover unknown RIs through tunnels only. Independent
+				// bounded requests cannot recursively spawn more lookups
+				// or retain a pointer to a completed parent operation.
+				if (dest->m_DiscoveryBudget && !netdb.FindRouter (router) && !FindRequest (router)
+					&& dest->GetNumAttempts () < MAX_NUM_REQUEST_ATTEMPTS)
+				{
+					auto pool = i2p::tunnel::tunnels.GetExploratoryPool ();
+					if (!pool || !pool->HasInboundTunnels () || !pool->HasOutboundTunnels ()) continue;
+					--dest->m_DiscoveryBudget;
+					if (auto discovery = CreateRequest (router, false, false))
+					{
+						discovery->m_DiscoveryBudget = 0;
+						if (!SendNextRequest (discovery)) discovery->Fail ();
+					}
+				}
+			}
 		}
-		if (isExploratory && !m_DiscoveredRouterHashes.empty ()) ScheduleDiscoveredRoutersRequest ();
+		if (isExploratory)
+		{
+			if (!m_DiscoveredRouterHashes.empty ()) ScheduleDiscoveredRoutersRequest ();
+			return;
+		}
+		// A late answer may improve the shortlist, but cannot spend
+		// the next attempt while another peer is still answering.
+		if (dest->m_LastPeer != reply.from) return;
+		if ((reply.peers.empty () && dest->m_Referrals.empty () && dest->GetNumAttempts () >= 3)
+			|| !SendNextRequest (dest))
+			dest->Fail ();
 	}
 
 	void NetDbRequests::RequestRouter (const IdentHash & router)
