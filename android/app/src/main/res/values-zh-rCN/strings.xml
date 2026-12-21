@@ -757,6 +757,9 @@ Defines native Android application resources.
     <string name="router_metric_9">尝试 NTCP2 / SSU2 / 网状网络 / 复用 / 回退 / 拒绝</string>
     <string name="router_metric_10">客户端隧道构建 · 毫秒 / 样本 / 上限 / 原因</string>
     <string name="router_metric_11">探索隧道构建 · 毫秒 / 样本 / 上限 / 原因</string>
+    <string name="offline_soon">离线签名将在 30 天内过期</string>
+    <string name="offline_urgent">离线签名将在 11 分钟内过期</string>
+    <string name="offline_expired">离线签名已过期</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C 构建，P 提供程序，D 已禁用</string>
     <string name="hybrid_marks">A 无地址，M MTU，+ 已发布，. 已省略，- 不适用</string>
     <string name="progress_stalled">服务无响应</string>

@@ -622,6 +622,8 @@ static void TestAdminCommands ()
 		assert (!ParseRequest (prefix + "stop:" + std::string (32, '1') + ","));
 		assert (!ParseRequest (prefix + "remove:" + std::string (32, '1')));
 	}
+	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE ../key"));
+	assert (ParseRequest ("I2PDTUI/1 TUNNEL-OFFLINE 0123456789abcdef0123456789abcdef"));
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-CERT 0123456789abcdef0123456789abcdef"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-CERT ../tunnel.key"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-CERT 0123456789abcdef0123456789abcdef foo"));

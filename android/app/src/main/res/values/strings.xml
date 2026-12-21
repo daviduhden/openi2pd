@@ -774,6 +774,9 @@ Defines native Android application resources.
     <string name="router_metric_9">Attempts NTCP2 / SSU2 / mesh / reuse / fallback / refused</string>
     <string name="router_metric_10">Client builds · ms / samples / limit / reason</string>
     <string name="router_metric_11">Exploratory builds · ms / samples / limit / reason</string>
+    <string name="offline_soon">Offline signature expires within 30 days</string>
+    <string name="offline_urgent">Offline signature expires within 11 minutes</string>
+    <string name="offline_expired">Offline signature expired</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C build, P provider, D disabled</string>
     <string name="hybrid_marks">A no address, M MTU, + advertised, . omitted, - N/A</string>
     <string name="progress_stalled">Unresponsive services</string>

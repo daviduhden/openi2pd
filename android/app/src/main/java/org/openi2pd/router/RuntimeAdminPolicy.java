@@ -392,7 +392,12 @@ final class RuntimeAdminPolicy {
     }
 
     record Entry(String name, String kind, boolean running, String local,
-            String address, String ticket, boolean controllable) {}
+            String address, String ticket, boolean controllable, String offline) {
+        Entry(String name, String kind, boolean running, String local,
+                String address, String ticket, boolean controllable) {
+            this(name, kind, running, local, address, ticket, controllable, "");
+        }
+    }
     /** Only our server hash can be shared as a public address. */
     static String publicAddress(Entry entry) {
         if (entry == null || entry.kind() == null || entry.address() == null
@@ -420,14 +425,17 @@ final class RuntimeAdminPolicy {
         for (int i = 2; i < data.length - 1; ++i) {
             if (!data[i].startsWith("tunnel.service=")) return null;
             String[] f = data[i].substring(15).replace("\\\\", "\\").split("\\|", -1);
-            if (f.length != 7 || f[0].isEmpty() || f[0].length() > MAX_TUNNEL_NAME
+            if ((f.length != 7 && f.length != 8)
+                    || (f.length == 8 && !f[7].matches("valid|soon|urgent|expired"))
+                    || f[0].isEmpty() || f[0].length() > MAX_TUNNEL_NAME
                     || data[i].matches("(?s).*[\\p{Cc}\\p{Cf}].*")
                     || !f[1].matches("[a-z]{1,24}") || !f[2].matches("[01]")
                     || f[3].length() > 128 || (!f[4].isEmpty() && !f[4].matches("[a-z2-7]{52}"))
                     || !f[5].matches("[0-9a-f]{32}") || !tickets.add(f[5])
                     || !f[6].matches("[01]") || (f[1].equals("torrents") && f[6].equals("1")))
                 return null;
-            rows.add(new Entry(f[0], f[1], f[2].equals("1"), f[3], f[4], f[5], f[6].equals("1")));
+            rows.add(new Entry(f[0], f[1], f[2].equals("1"), f[3], f[4], f[5], f[6].equals("1"),
+                    f.length == 8 ? f[7] : ""));
         }
         return new Inventory(total, Collections.unmodifiableList(rows));
     }

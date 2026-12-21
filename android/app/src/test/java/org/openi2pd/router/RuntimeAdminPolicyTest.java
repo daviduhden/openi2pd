@@ -126,6 +126,9 @@ public class RuntimeAdminPolicyTest {
         String row = "tunnel.service=app|udpclient|1|127.0.0.1:8080||" + ticket + "|1\n";
         String raw = "offset=16\ntotal=17\n" + row;
         assertTrue(RuntimeAdminPolicy.inventory(raw, 16).services().get(0).controllable());
+        String urgent = raw.replace("|1\n", "|1|urgent\n");
+        assertEquals("urgent", RuntimeAdminPolicy.inventory(urgent, 16).services().get(0).offline());
+        assertTrue(RuntimeAdminPolicy.inventory(urgent.replace("urgent", "other"), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(raw, 0) == null);
         assertTrue(RuntimeAdminPolicy.inventory(raw.replace("17", "18"), 16) == null);
         assertTrue(RuntimeAdminPolicy.inventory(raw.replace("udpclient", "torrents"), 16) == null);

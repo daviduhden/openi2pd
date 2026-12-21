@@ -1025,3 +1025,14 @@ attempts, capacity fallbacks and capacity refusals. `metric.9` and
 `metric.10` describe client and exploratory builds. Each reports mean
 milliseconds, sample count, slot limit and reason (0 normal, 1 slow,
 2 recovering, 3 local queue lag).
+
+### Offline tunnel signatures
+
+A delegated tunnel may append an eighth service field, one of
+`valid`, `soon` (30 days), `urgent` (11 minutes) or `expired`.
+Legacy seven-field records carry no warning. In the service view
+press `o` for `TUNNEL-OFFLINE <ticket>`. The response describes
+the current signer, before any asynchronous reread. Only a running
+service with a registered simple private leaf can request one.
+The reader coalesces requests with a 15-second floor and checks
+periodically every five minutes. Restart for other key paths.

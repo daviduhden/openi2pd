@@ -468,3 +468,7 @@ labels when extending an existing operational metric row.
   UDP6 order. Bits 0 to 3 represent versions 2 to 5. Zero means
   no observation during the last fifteen minutes. Do not merge this
   state into the signed-address advertisement string.
+
+Keep the offline warning at the end of a ticketed service row.
+The manual check observes the current signer and schedules a reread.
+Never present admission as a successful renewal.

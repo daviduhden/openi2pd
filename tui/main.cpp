@@ -252,8 +252,17 @@ struct ServiceRow
 };
 
 // Only the ticket identifies a specific reviewed generation.
+std::string OfflineWarning (std::string_view status)
+{
+	if (status == "soon") return std::string (i2p::i18n::tr ("Offline signature expires within 30 days"));
+	if (status == "urgent") return std::string (i2p::i18n::tr ("Offline signature expires within 11 minutes"));
+	if (status == "expired") return std::string (i2p::i18n::tr ("Offline signature expired"));
+	return {};
+}
+
 struct TunnelServiceRow
 {
+	std::string warning;
 	std::string ticket;
 	bool controllable = false;
 	std::string name;
@@ -2561,9 +2570,10 @@ void App::ParseServices (const std::string & payload)
 		{
 			auto value = i2p::tui::UnescapeValue (line.substr (15));
 			auto parts = Split (value, '|');
-			if (parts.size () != 7 || !i2p::tui::TunnelTicket (parts[5])) continue;
+			if ((parts.size () != 7 && parts.size () != 8) || !i2p::tui::TunnelTicket (parts[5])) continue;
 			TunnelServiceRow row;
 			row.ticket = std::string (parts[5]);
+			if (parts.size () == 8) row.warning = OfflineWarning (parts[7]);
 			row.controllable = parts[6] == "1";
 			row.name = std::string (parts[0]);
 			row.kind = std::string (parts[1]);
@@ -6071,6 +6081,7 @@ void App::DrawServices (int top, int height, int width)
 	}
 	const std::string hint = m_ServiceGroup.empty ()
 		? std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload")) + "  " + std::string (i2p::i18n::tr ("b mark, c TLS, p address"))
+			+ "  " + std::string (i2p::i18n::tr ("o check offline signature"))
 		: std::to_string (m_ServiceGroup.size ()) + "  " + std::string (i2p::i18n::tr ("b mark, B clear, + start, - stop, R restart"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_ServiceOffset + static_cast<int> (m_TunnelServices.size ())) + "/"
@@ -6103,7 +6114,9 @@ void App::DrawServices (int top, int height, int width)
 			if (!service.controllable) line[2] = '*';
 			else if (std::ranges::any_of (m_ServiceGroup,
 				[&] (const auto & item) { return item.ticket == service.ticket; })) line[2] = '+';
-			line += FitUtf8 (service.name, 25) + FitUtf8 (service.kind, 12)
+			line += FitUtf8 (service.name, 25);
+			if (!service.warning.empty ()) line += service.warning + " ";
+			line += FitUtf8 (service.kind, 12)
 				+ FitUtf8 (i2p::i18n::tr (service.running ? "running" : "stopped"), 8) + FitUtf8 (service.endpoint, 26)
 				+ FitUtf8 (service.destination, 24);
 			auto role = service.running ? ThemeRole::Success : ThemeRole::Muted;
@@ -7794,6 +7807,19 @@ void App::HandleKey (int key)
 			m_ServiceHeading = "B32 · Esc";
 			m_ServiceDetail = item->destination + ".b32.i2p";
 			m_Dirty = true;
+			return;
+		}
+		case 'o':
+		{
+			const auto * item = SelectedTunnelService ();
+			if (!item) return;
+			std::string reply;
+			if (!Request ("TUNNEL-OFFLINE " + item->ticket, reply)) return;
+			const auto state = MapValue (ParseFieldMap (reply), "offline");
+			auto warning = OfflineWarning (state);
+			if (state == "valid") SetStatus ("Offline signature valid");
+			else if (!warning.empty ()) SetStatus (warning, true);
+			else SetStatus ("Profile unavailable or invalid", true);
 			return;
 		}
 		case 'c':

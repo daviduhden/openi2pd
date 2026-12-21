@@ -765,6 +765,9 @@ Defines native Android application resources.
     <string name="router_metric_9">Intentos NTCP2 / SSU2 / malla / reutilización / alternativa / rechazos</string>
     <string name="router_metric_10">Construcción de cliente · ms / muestras / límite / motivo</string>
     <string name="router_metric_11">Construcción exploratoria · ms / muestras / límite / motivo</string>
+    <string name="offline_soon">La firma sin conexión caduca en 30 días o menos</string>
+    <string name="offline_urgent">La firma sin conexión caduca en 11 minutos o menos</string>
+    <string name="offline_expired">Firma sin conexión caducada</string>
     <string name="hybrid_codes">ML-KEM 512/768/1024 · C compilación, P proveedor, D desactivado</string>
     <string name="hybrid_marks">A sin dirección, M MTU, + anunciado, . omitido, - no aplicable</string>
     <string name="progress_stalled">Servicios sin respuesta</string>

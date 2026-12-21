@@ -383,6 +383,13 @@ public final class RuntimeAdminFragment extends Fragment {
                     getString(R.string.runtime_admin_tunnel_row, service.name(), service.kind(),
                             getString(service.running() ? R.string.runtime_admin_state_running
                                                         : R.string.runtime_admin_state_stopped)));
+            int warning = switch (service.offline()) {
+                case "soon" -> R.string.offline_soon;
+                case "urgent" -> R.string.offline_urgent;
+                case "expired" -> R.string.offline_expired;
+                default -> 0;
+            };
+            if (warning != 0) label.append("\n" + getString(warning));
             if (!service.local().isEmpty()) label.append("\n" + service.local());
             row.addView(label);
             String address = RuntimeAdminPolicy.publicAddress(service);

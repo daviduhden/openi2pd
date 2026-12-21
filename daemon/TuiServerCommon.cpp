@@ -1358,7 +1358,8 @@ namespace tui
 				row.destination.find_first_not_of ("abcdefghijklmnopqrstuvwxyz234567") == std::string::npos)
 				destination = row.destination;
 			AppendField (payload, "tunnel.service", label + "|" + row.kind + (row.running ? "|1|" : "|0|")
-				+ ServiceField (row.localEndpoint) + "|" + destination + "|" + row.ticket + (control ? "|1" : "|0"));
+				+ ServiceField (row.localEndpoint) + "|" + destination + "|" + row.ticket + (control ? "|1" : "|0")
+				+ (row.offline.empty () || row.offline == "online" ? "" : "|" + row.offline));
 		}
 		return payload;
 	}
@@ -1575,6 +1576,12 @@ namespace tui
 			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
 			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
+			case RequestType::TunnelOffline:
+			{
+				std::string payload;
+				AppendField (payload, "offline", i2p::client::context.OfflineStatus (request->argument, true));
+				return makeOk (payload);
+			}
 			case RequestType::TunnelCertificate:
 			{
 				std::string payload;
