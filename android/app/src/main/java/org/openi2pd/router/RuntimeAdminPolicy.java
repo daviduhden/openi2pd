@@ -253,6 +253,47 @@ final class RuntimeAdminPolicy {
         return services;
     }
 
+    record Change(String token, String name) {}
+    record ReloadPage(int ticket, boolean preview, int offset, int total, List<Change> rows) {}
+
+    /** Validate the entire bounded snapshot before offering apply. */
+    static ReloadPage reloadPage(String raw, int ticket, boolean preview, int offset) {
+        if (raw == null || raw.length() > 4096 || !raw.endsWith("\n")) return null;
+        String[] data = raw.split("\n", -1);
+        if (data.length < 5 || !data[0].matches("ticket=[0-9]{1,10}")
+                || !data[1].equals(preview ? "preview=1" : "preview=0")
+                || !data[2].equals("offset=" + offset) || !data[3].matches("total=[0-9]{1,4}"))
+            return null;
+        int revision;
+        try {
+            revision = Integer.parseInt(data[0].substring(7));
+        } catch (NumberFormatException failure) {
+            return null;
+        }
+        int total = Integer.parseInt(data[3].substring(6));
+        if (revision <= 0 || (ticket != 0 && ticket != revision) || total > 2048
+                || offset < 0 || offset > total || data.length != 5 + Math.min(total - offset, 16))
+            return null;
+        List<Change> rows = new ArrayList<>();
+        for (int i = 4; i < data.length - 1; ++i) {
+            int split = data[i].indexOf('|');
+            if (!data[i].startsWith("item=") || split < 6) return null;
+            String token = data[i].substring(5, split);
+            String name = data[i].substring(split + 1).replace("\\\\", "\\");
+            if (name.isEmpty() || name.length() > MAX_TUNNEL_NAME
+                    || name.matches("(?s).*[\\p{Cc}\\p{Cf}|].*")) return null;
+            boolean known = switch (token) {
+                case "keep" -> true;
+                case "add", "replace", "remove" -> preview;
+                case "applied", "failed", "restored", "recovery-failed", "skipped" -> !preview;
+                default -> false;
+            };
+            if (!known) return null;
+            rows.add(new Change(token, name));
+        }
+        return new ReloadPage(revision, preview, offset, total, Collections.unmodifiableList(rows));
+    }
+
     /**
      * Typed reseed snapshot. The fields stay strings because the daemon
      * protocol is textual and deliberately bounded; the UI converts the

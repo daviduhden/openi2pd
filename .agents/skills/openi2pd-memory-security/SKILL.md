@@ -152,7 +152,10 @@ listener in the conflict regression and check the old bound port after
 rollback. A restored TCP listener needs a new keepalive timer identity.
 Check SIGHUP, direct Android reloads and the admin queue together.
 Only preview reports authorize apply. Results reuse the ticket for
-read-only paging and must not authorize another change.
+read-only paging and must not authorize another change. On Android,
+reject a different ticket, phase, offset or row count before offering
+confirmation. A queued write is not a failed write and must not be
+retried by a late Binder callback.
 
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.

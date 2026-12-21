@@ -1226,6 +1226,47 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (
 		"");
 }
 
+// The same page encoder and daemon queue serve both native UIs.
+// A timeout does not grant another application of the revision.
+JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
+	JNIEnv * env, jclass, jstring action, jstring argument, jint revision) noexcept
+{
+	return JniStringCall (
+		env,
+		[&] () -> jstring
+		{
+			using namespace i2p::tui;
+			ScopedUtfChars verb (env, action, 16);
+			ScopedUtfChars input (env, argument, 1024);
+			if (!verb || !input || revision < 0 || input.view ().size () > 1024)
+				return NewStringChecked (env, "");
+			i2p::android::NativeCallGuard call;
+			if (!call.IsRunning ()) return NewStringChecked (env, "");
+			if (verb.view () == "report" && revision > 0)
+			{
+				auto offset = i2p::tui::detail::ParseUnsigned (input.view ());
+				if (offset && *offset <= 2048)
+					return NewStringChecked (env, TunnelReportPage (revision, static_cast<size_t> (*offset)));
+				return NewStringChecked (env, "");
+			}
+			AdminCommand command {};
+			if (input.view () != "0") return NewStringChecked (env, "");
+			if (verb.view () == "preview" && revision == 0) command.kind = AdminCommandKind::PreviewTunnels;
+			else if (verb.view () == "apply" && revision > 0)
+			{
+				command.kind = AdminCommandKind::ApplyTunnels;
+				command.value = revision;
+			}
+			else return NewStringChecked (env, "");
+			const auto result = SubmitAdminCommand (command, ADMIN_COMMAND_TIMEOUT);
+			if (result.code == AdminResultCode::Accepted) return NewStringChecked (env, "accepted");
+			if (result.code != AdminResultCode::Ok && result.code != AdminResultCode::Failed)
+				return NewStringChecked (env, "");
+			return NewStringChecked (env, TunnelReportPage (result.value, 0));
+		},
+		"");
+}
+
 /* Start one configured tunnel by its bounded service name. */
 JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel (JNIEnv * env, jclass, jstring name)
 {

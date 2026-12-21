@@ -1228,6 +1228,15 @@ public class RouterService extends Service {
         }, () -> callback.accept(""));
     }
 
+    void tunnelAdmin(String action, String argument, int revision,
+            java.util.function.Consumer<String> callback) {
+        runOnWorker(() -> {
+            DaemonWrapper local = daemon;
+            String result = local == null ? "" : local.tunnelAdmin(action, argument, revision);
+            mainHandler.post(() -> callback.accept(result));
+        }, () -> callback.accept(""));
+    }
+
     /*
      * Start or stop one configured tunnel; the callback receives the
      * outcome token.

@@ -95,6 +95,10 @@ public final class RuntimeAdminFragment extends Fragment {
         refresh.setText(R.string.address_book_refresh);
         refresh.setOnClickListener(ignored -> refresh());
         content.addView(refresh);
+        MaterialButton preview = UiFactory.button(requireContext());
+        preview.setText(R.string.tunnel_reload_preview);
+        preview.setOnClickListener(ignored -> reload(dialogs.token(), "preview", 0, true, 0));
+        content.addView(preview);
         rows = new LinearLayout(requireContext());
         rows.setOrientation(LinearLayout.VERTICAL);
         content.addView(rows);
@@ -224,6 +228,62 @@ public final class RuntimeAdminFragment extends Fragment {
             empty.setText(R.string.runtime_admin_tunnels_empty);
             rows.addView(empty);
         }
+    }
+
+    private void reload(UiDialogEpoch.Token token, String action, int ticket,
+            boolean preview, int offset) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin(action, Integer.toString(offset), ticket, response -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            if ("apply".equals(action)) refresh();
+            if ("accepted".equals(response)) {
+                status.setText(R.string.tunnel_reload_pending);
+                return;
+            }
+            var page = RuntimeAdminPolicy.reloadPage(response, ticket, preview, offset);
+            if (page == null) {
+                status.setText(R.string.tunnel_reload_unavailable);
+                return;
+            }
+            StringBuilder message = new StringBuilder();
+            message.append(page.total() == 0 ? 0 : offset + 1).append(" / ").append(page.total());
+            for (var item : page.rows()) {
+                int label = switch (item.token()) {
+                    case "keep" -> R.string.tunnel_reload_keep;
+                    case "add" -> R.string.tunnel_reload_add;
+                    case "replace" -> R.string.tunnel_reload_replace;
+                    case "remove" -> R.string.tunnel_reload_remove;
+                    case "applied" -> R.string.tunnel_reload_applied;
+                    case "failed" -> R.string.tunnel_reload_failed;
+                    case "restored" -> R.string.tunnel_reload_restored;
+                    case "recovery-failed" -> R.string.tunnel_reload_recovery_failed;
+                    case "skipped" -> R.string.tunnel_reload_skipped;
+                    default -> R.string.value_unknown;
+                };
+                message.append('\n').append(getString(label)).append(" · ").append(item.name());
+            }
+            var builder = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(preview ? R.string.tunnel_reload_preview : R.string.tunnel_reload_results)
+                    .setMessage(message.toString()).setNegativeButton(R.string.action_cancel, null);
+            if (offset > 0)
+                builder.setNeutralButton(R.string.torrent_previous_page, (dialog, which) ->
+                        reload(token, "report", page.ticket(), preview, offset - 16));
+            if (offset + page.rows().size() < page.total())
+                builder.setPositiveButton(R.string.torrent_next_page, (dialog, which) ->
+                        reload(token, "report", page.ticket(), preview, offset + 16));
+            else if (preview)
+                builder.setPositiveButton(R.string.action_reload_tunnels_config, (dialog, which) -> {
+                    if (!maySubmitDialog(token)) return;
+                    showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                            .setMessage(R.string.tunnel_reload_confirm)
+                            .setNegativeButton(R.string.action_cancel, null)
+                            .setPositiveButton(R.string.action_reload_tunnels_config, (d, w) ->
+                                    reload(token, "apply", page.ticket(), false, 0)));
+                });
+            showDialog(token, builder);
+        });
     }
 
     private void renderReseed(String response) {

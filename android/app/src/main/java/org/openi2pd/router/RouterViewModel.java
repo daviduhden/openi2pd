@@ -262,6 +262,11 @@ public class RouterViewModel extends AndroidViewModel {
         repository.readTunnelServices(callback);
     }
 
+    void tunnelAdmin(String action, String argument, int revision,
+            java.util.function.Consumer<String> callback) {
+        repository.tunnelAdmin(action, argument, revision, callback);
+    }
+
     public void tunnelCommand(
             String name, boolean start, java.util.function.Consumer<String> callback) {
         repository.tunnelCommand(name, start, callback);

@@ -526,6 +526,20 @@ Defines native Android application resources.
     </string-array>
     <string name="runtime_admin_title">运行时管理</string>
     <string name="runtime_admin_bounds">此处仅有类型化、有界命令：本屏幕不读取密钥、文件系统路径或 URL。</string>
+    <string name="tunnel_reload_keep">隧道未更改</string>
+    <string name="tunnel_reload_add">添加隧道</string>
+    <string name="tunnel_reload_replace">替换隧道</string>
+    <string name="tunnel_reload_remove">移除隧道</string>
+    <string name="tunnel_reload_applied">已应用更改</string>
+    <string name="tunnel_reload_failed">更改失败</string>
+    <string name="tunnel_reload_restored">已恢复服务</string>
+    <string name="tunnel_reload_recovery_failed">恢复失败</string>
+    <string name="tunnel_reload_skipped">已跳过移除</string>
+    <string name="tunnel_reload_preview">隧道重新加载预览</string>
+    <string name="tunnel_reload_results">隧道重新加载结果</string>
+    <string name="tunnel_reload_unavailable">重新加载报告不可用</string>
+    <string name="tunnel_reload_pending">请求已排队。重试前请检查服务状态。</string>
+    <string name="tunnel_reload_confirm">应用已查看的更改？被替换或移除的隧道将关闭连接。</string>
     <string name="runtime_admin_tunnels_title">客户端与服务器隧道</string>
     <string name="runtime_admin_tunnels_hint">启动或停止隧道只影响该配置条目。停止会关闭其活动连接。</string>
     <string name="runtime_admin_tunnels_empty">未配置客户端或服务器隧道。</string>

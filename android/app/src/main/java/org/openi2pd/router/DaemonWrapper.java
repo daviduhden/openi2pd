@@ -856,6 +856,19 @@ public class DaemonWrapper {
         }
     }
 
+    /** Run only on the service worker. Never retry an accepted write. */
+    String tunnelAdmin(String action, String argument, int revision) {
+        synchronized (lock) {
+            if (!state.isStartedOkay()) return "";
+        }
+        try {
+            String page = I2PD_JNI.tunnelAdmin(action, argument, revision);
+            return page == null ? "" : page;
+        } catch (RuntimeException | LinkageError failure) {
+            return "";
+        }
+    }
+
     /* Start one configured tunnel by its bounded service name. */
     public String startTunnel(String name) {
         return tunnelCommand(name, true);

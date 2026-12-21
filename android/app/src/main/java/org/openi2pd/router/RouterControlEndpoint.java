@@ -321,6 +321,7 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 case SHARE -> service.setShareRatio(number, result);
                 case RESEED_STATUS -> service.readReseedStatus(result);
                 case SERVICES -> service.readTunnelServices(result);
+                case TUNNEL_ADMIN -> service.tunnelAdmin(args[0], args[1], number, result);
                 case TUNNEL -> service.tunnelCommand(args[0], enabled, result);
                 case BAN -> service.banCommand(args[0], enabled, result);
                 case LOG_LEVEL -> service.applyRuntimeLogLevel(args[0], ok);

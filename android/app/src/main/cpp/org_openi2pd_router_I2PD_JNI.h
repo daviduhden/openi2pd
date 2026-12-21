@@ -65,6 +65,9 @@ extern "C"
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (JNIEnv *, jclass);
 
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
+		JNIEnv *, jclass, jstring, jstring, jint) noexcept;
+
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel (JNIEnv *, jclass, jstring);
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopTunnel (JNIEnv *, jclass, jstring);

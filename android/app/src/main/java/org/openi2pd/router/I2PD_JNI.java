@@ -319,6 +319,9 @@ public final class I2PD_JNI {
      */
     public static native String getTunnelServices();
 
+    /** Return a public tunnel report page or an empty refusal. */
+    static native String tunnelAdmin(String action, String argument, int revision);
+
     /*
      * Start one configured tunnel by its unique, bounded service name.
      */

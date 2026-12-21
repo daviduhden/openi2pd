@@ -12,7 +12,7 @@ enum RouterControlOp {
     WATCH(1, 0), UNWATCH(2, 0), REFRESH(3, 0), CLEAR_LOGS(4, 0),
     RESEED(10, 0), TRANSIT(11, 0, 1), BANDWIDTH(12, 1), SHARE(13, 0),
     RESEED_STATUS(14, 0), SERVICES(15, 0), TUNNEL(16, 1, 1),
-    BAN(17, 1, 1), LOG_LEVEL(18, 1),
+    BAN(17, 1, 1), LOG_LEVEL(18, 1), TUNNEL_ADMIN(19, 2),
     BOOK(20, 0), REVIEW(21, 1), BLOCKED(22, 0), BLOCK(23, 1),
     UNBLOCK(24, 1), REMOVE(25, 1), ADD(26, 2, 1), SUBSCRIPTIONS(27, 0),
     SUBSCRIBE(28, 1, 1), TORRENT(30, 1), CREATE(31, 1, 3),
@@ -44,7 +44,7 @@ enum RouterControlOp {
             if (op.code != code) continue;
             if (args == null || (flags & ~op.mask) != 0
                     || (op == CREATE ? args.length < 1 || args.length > 33 : args.length != op.count)
-                    || (op != CREATE && op != IMPORT && op != SHARE && number != 0))
+                    || (op != CREATE && op != IMPORT && op != SHARE && op != TUNNEL_ADMIN && number != 0))
                 return null;
             int remaining = 30 * 1024;
             for (String arg : args) {
@@ -53,6 +53,16 @@ enum RouterControlOp {
                     return null;
             }
             if (op == REVIEW && !review(args[0])) return null;
+            if (op == TUNNEL_ADMIN) {
+                boolean valid = switch (args[0]) {
+                    case "preview" -> number == 0 && args[1].equals("0");
+                    case "apply" -> number > 0 && args[1].equals("0");
+                    case "report" -> number > 0 && args[1].matches("[0-9]{1,4}")
+                            && Integer.parseInt(args[1]) <= 2048;
+                    default -> false;
+                };
+                if (!valid) return null;
+            }
             return op;
         }
         return null;

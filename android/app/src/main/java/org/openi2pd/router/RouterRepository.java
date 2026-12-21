@@ -453,6 +453,16 @@ public final class RouterRepository implements RouterService.Listener {
         local.readTunnelServices(callback);
     }
 
+    void tunnelAdmin(String action, String argument, int revision,
+            java.util.function.Consumer<String> callback) {
+        RouterControlClient local = service;
+        if (closed || local == null) {
+            mainHandler.post(() -> callback.accept(""));
+            return;
+        }
+        local.tunnelAdmin(action, argument, revision, callback);
+    }
+
     public void tunnelCommand(
             String name, boolean start, java.util.function.Consumer<String> callback) {
         RouterControlClient local = service;

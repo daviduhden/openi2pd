@@ -542,6 +542,20 @@ Defines native Android application resources.
     </string-array>
     <string name="runtime_admin_title">Runtime administration</string>
     <string name="runtime_admin_bounds">Only typed, bounded commands are available here: no keys, filesystem paths or URLs are read by this screen.</string>
+    <string name="tunnel_reload_keep">Unchanged tunnel</string>
+    <string name="tunnel_reload_add">Add tunnel</string>
+    <string name="tunnel_reload_replace">Replace tunnel</string>
+    <string name="tunnel_reload_remove">Remove tunnel</string>
+    <string name="tunnel_reload_applied">Change applied</string>
+    <string name="tunnel_reload_failed">Change failed</string>
+    <string name="tunnel_reload_restored">Service restored</string>
+    <string name="tunnel_reload_recovery_failed">Recovery failed</string>
+    <string name="tunnel_reload_skipped">Removal skipped</string>
+    <string name="tunnel_reload_preview">Tunnel reload preview</string>
+    <string name="tunnel_reload_results">Tunnel reload results</string>
+    <string name="tunnel_reload_unavailable">Reload report unavailable</string>
+    <string name="tunnel_reload_pending">Request queued. Check service status before retrying.</string>
+    <string name="tunnel_reload_confirm">Apply the reviewed changes? Replaced or removed tunnels will close their connections.</string>
     <string name="runtime_admin_tunnels_title">Client and server tunnels</string>
     <string name="runtime_admin_tunnels_hint">Starting or stopping a tunnel affects only that configured entry. Stopping closes its live connections.</string>
     <string name="runtime_admin_tunnels_empty">No client or server tunnels are configured.</string>

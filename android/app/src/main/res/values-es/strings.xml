@@ -524,6 +524,20 @@ Defines native Android application resources.
     </string-array>
     <string name="runtime_admin_title">Administración en ejecución</string>
     <string name="runtime_admin_bounds">Aquí solo hay comandos tipados y acotados: esta pantalla no lee claves, rutas del sistema ni URL.</string>
+    <string name="tunnel_reload_keep">Túnel sin cambios</string>
+    <string name="tunnel_reload_add">Añadir túnel</string>
+    <string name="tunnel_reload_replace">Sustituir túnel</string>
+    <string name="tunnel_reload_remove">Retirar túnel</string>
+    <string name="tunnel_reload_applied">Cambio aplicado</string>
+    <string name="tunnel_reload_failed">Falló el cambio</string>
+    <string name="tunnel_reload_restored">Servicio restaurado</string>
+    <string name="tunnel_reload_recovery_failed">Falló la recuperación</string>
+    <string name="tunnel_reload_skipped">Retirada omitida</string>
+    <string name="tunnel_reload_preview">Vista previa de recarga</string>
+    <string name="tunnel_reload_results">Resultados de recarga</string>
+    <string name="tunnel_reload_unavailable">Informe de recarga no disponible</string>
+    <string name="tunnel_reload_pending">Solicitud en cola. Comprueba los servicios antes de reintentar.</string>
+    <string name="tunnel_reload_confirm">¿Aplicar los cambios revisados? Los túneles sustituidos o retirados cerrarán sus conexiones.</string>
     <string name="runtime_admin_tunnels_title">Túneles cliente y servidor</string>
     <string name="runtime_admin_tunnels_hint">Iniciar o detener un túnel solo afecta a esa entrada configurada. Detenerlo cierra sus conexiones activas.</string>
     <string name="runtime_admin_tunnels_empty">No hay túneles cliente o servidor configurados.</string>

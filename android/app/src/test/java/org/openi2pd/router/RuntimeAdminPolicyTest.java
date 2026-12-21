@@ -30,6 +30,35 @@ import java.util.List;
  */
 public class RuntimeAdminPolicyTest {
     @Test
+    public void reloadArgumentsAreClosedAcrossBinder() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        assertEquals(op, RouterControlOp.decode(op.code, 7, 0, new String[] {"apply", "0"}));
+        assertEquals(op, RouterControlOp.decode(op.code, 7, 0, new String[] {"report", "16"}));
+        assertTrue(RouterControlOp.decode(op.code, 7, 0, new String[] {"preview", "0"}) == null);
+        assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"apply", "0"}) == null);
+        assertTrue(RouterControlOp.decode(op.code, 7, 0, new String[] {"report", "2049"}) == null);
+        assertTrue(RouterControlOp.decode(op.code, 7, 1, new String[] {"apply", "0"}) == null);
+    }
+
+    @Test
+    public void tunnelReportsRequireCompleteMatchingPages() {
+        String list = "ticket=42\npreview=1\noffset=0\ntotal=1\nitem=add|first\n";
+        var page = RuntimeAdminPolicy.reloadPage(list, 0, true, 0);
+        assertEquals(42, page.ticket());
+        assertEquals("first", page.rows().get(0).name());
+        assertTrue(RuntimeAdminPolicy.reloadPage(list, 10, true, 0) == null);
+        assertTrue(RuntimeAdminPolicy.reloadPage(list, 42, false, 0) == null);
+        assertTrue(RuntimeAdminPolicy.reloadPage(list, 42, true, 1) == null);
+        for (String invalid : List.of(list.replace("add", "applied"), list.replace("add", "unknown"),
+                list.replace("42", "4294967295"), list.replace("total=1", "total=2"),
+                list.replace("first", "a|b"), list.replace("first", "a\u202eb")))
+            assertTrue(RuntimeAdminPolicy.reloadPage(invalid, 0, true, 0) == null);
+        String result = list.replace("preview=1", "preview=0").replace("add", "recovery-failed");
+        assertEquals("recovery-failed",
+                RuntimeAdminPolicy.reloadPage(result, 42, false, 0).rows().get(0).token());
+    }
+
+    @Test
     public void reviewBindsPrimaryAndRejectsMalformedSelections() {
         String primary = "a".repeat(52);
         String next = "b".repeat(52);

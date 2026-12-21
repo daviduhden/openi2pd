@@ -301,6 +301,10 @@ final class RouterControlClient {
         send(RouterControlOp.SERVICES, result, "");
     }
 
+    void tunnelAdmin(String action, String argument, int revision, Consumer<String> result) {
+        send(RouterControlOp.TUNNEL_ADMIN, result, "", revision, 0, action, argument);
+    }
+
     void tunnelCommand(String name, boolean start, Consumer<String> result) {
         send(RouterControlOp.TUNNEL, result, "unavailable",
                 0, start ? 1 : 0, name);

@@ -527,6 +527,20 @@ Defines native Android application resources.
     </string-array>
     <string name="runtime_admin_title">Управление во время работы</string>
     <string name="runtime_admin_bounds">Здесь доступны только типизированные ограниченные команды: экран не читает ключи, пути файловой системы и URL.</string>
+    <string name="tunnel_reload_keep">Туннель без изменений</string>
+    <string name="tunnel_reload_add">Добавить туннель</string>
+    <string name="tunnel_reload_replace">Заменить туннель</string>
+    <string name="tunnel_reload_remove">Удалить туннель</string>
+    <string name="tunnel_reload_applied">Изменение применено</string>
+    <string name="tunnel_reload_failed">Ошибка изменения</string>
+    <string name="tunnel_reload_restored">Служба восстановлена</string>
+    <string name="tunnel_reload_recovery_failed">Ошибка восстановления</string>
+    <string name="tunnel_reload_skipped">Удаление пропущено</string>
+    <string name="tunnel_reload_preview">Предпросмотр перезагрузки туннелей</string>
+    <string name="tunnel_reload_results">Результаты перезагрузки туннелей</string>
+    <string name="tunnel_reload_unavailable">Отчёт о перезагрузке недоступен</string>
+    <string name="tunnel_reload_pending">Запрос в очереди. Проверьте службы перед повтором.</string>
+    <string name="tunnel_reload_confirm">Применить проверенные изменения? Соединения заменяемых и удаляемых туннелей будут закрыты.</string>
     <string name="runtime_admin_tunnels_title">Клиентские и серверные туннели</string>
     <string name="runtime_admin_tunnels_hint">Запуск или остановка туннеля затрагивает только эту настроенную запись. Остановка закрывает его активные соединения.</string>
     <string name="runtime_admin_tunnels_empty">Клиентские и серверные туннели не настроены.</string>
