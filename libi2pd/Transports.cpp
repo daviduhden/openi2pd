@@ -463,6 +463,7 @@ namespace transport
 			m_TrafficSamples[i].TotalTransitTransmittedBytes = 0;
 		}
 		m_TrafficSamplePtr = TRAFFIC_SAMPLE_COUNT - 1;
+		m_History.Reset ();
 
 		m_UpdateBandwidthTimer->expires_after (std::chrono::seconds (1));
 		m_UpdateBandwidthTimer->async_wait (
@@ -580,6 +581,7 @@ namespace transport
 			sample.TotalReceivedBytes = m_TotalReceivedBytes;
 			sample.TotalSentBytes = m_TotalSentBytes;
 			sample.TotalTransitTransmittedBytes = m_TotalTransitTransmittedBytes;
+			m_History.Sample ({ sample.TotalReceivedBytes, sample.TotalSentBytes, sample.TotalTransitTransmittedBytes });
 
 			UpdateBandwidthValues (1, m_InBandwidth, m_OutBandwidth, m_TransitBandwidth);
 			UpdateBandwidthValues (15, m_InBandwidth15s, m_OutBandwidth15s, m_TransitBandwidth15s);

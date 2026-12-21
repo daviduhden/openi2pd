@@ -117,6 +117,10 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+- Traffic history uses cumulative byte deltas over actual monotonic
+  time. Snapshot fixed pages before formatting. Test a stalled timer,
+  counter reset, full ring and retained reader across restart.
+
 - NTCP2 admission uses the service-thread identity map as its only
   slot ledger. Direct and proxy dials charge before connecting.
   Incoming promotion must own the pending address slot and may replace

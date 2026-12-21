@@ -34,6 +34,7 @@
 #include <utility>
 #include <boost/asio.hpp>
 #include "TransportSession.h"
+#include "TrafficHistory.h"
 #include "SSU2.h"
 #include "NTCP2.h"
 #include "RouterInfo.h"
@@ -302,6 +303,8 @@ namespace transport
 		void UpdateSentBytes (uint64_t numBytes) { m_TotalSentBytes += numBytes; };
 		void UpdateReceivedBytes (uint64_t numBytes) { m_TotalReceivedBytes += numBytes; };
 		uint64_t GetTotalSentBytes () const { return m_TotalSentBytes; };
+		/// Aggregate history remains owned by this transport manager.
+		const TrafficHistory & GetHistory () const { return m_History; }
 		uint64_t GetTotalReceivedBytes () const { return m_TotalReceivedBytes; };
 		uint64_t GetTotalTransitTransmittedBytes () const { return m_TotalTransitTransmittedBytes; }
 		void UpdateTotalTransitTransmittedBytes (uint32_t add) { m_TotalTransitTransmittedBytes += add; };
@@ -419,6 +422,7 @@ namespace transport
 		std::atomic<uint64_t> m_TotalSentBytes, m_TotalReceivedBytes, m_TotalTransitTransmittedBytes;
 
 		TrafficSample m_TrafficSamples[TRAFFIC_SAMPLE_COUNT];
+		TrafficHistory m_History;
 		int m_TrafficSamplePtr;
 
 		// Bandwidth per second

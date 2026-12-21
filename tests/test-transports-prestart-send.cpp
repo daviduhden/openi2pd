@@ -21,6 +21,7 @@
 
 #include <atomic>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <list>
 #include <memory>
@@ -186,6 +187,29 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	using History = i2p::transport::TrafficHistory;
+	History history;
+	const History::Clock::time_point start {};
+	for (int64_t tick = 0; tick <= 3600; ++tick)
+	{
+		const auto t = static_cast<uint64_t> (tick);
+		history.Sample ({ t, t * 7, t * 3 }, start + std::chrono::seconds (tick));
+	}
+	const auto before = history.Snapshot ();
+	for (const auto & page : before)
+	{
+		assert (page.values.back ());
+		assert ((*page.values.back ())[1] == 7.0);
+	}
+	assert (before[0].values.front () && !before[2].values.front ());
+	history.Sample ({ 0, 0, 0 }, start + std::chrono::seconds (3601));
+	assert (!history.Snapshot ()[0].values.back ());
+	history.Sample ({ 100, 100, 100 }, start + std::chrono::seconds (3701));
+	assert (history.Snapshot ()[0].Encode (0).ends_with ("-,-"));
+	history.Reset ();
+	assert (history.Snapshot ()[0].generation != before[0].generation);
+	assert (!history.Snapshot ()[0].values.front ());
+	assert (before[0].values.front ());
 	CheckSubnetAccounting ();
 	CheckCorrectionBudget ();
 	CheckSendGuards ();
