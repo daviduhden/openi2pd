@@ -446,6 +446,8 @@ namespace i18n
 			{ "Discovery may share this hash with I2P trackers and DHT peers before privacy is known.", "在确定种子是否私有之前，发现过程可能会与 I2P 跟踪器和 DHT 节点分享此哈希。" },
 			{ "Invalid magnet or v1 infohash", "磁力链接或 v1 信息哈希无效" },
 			{ "magnet URI or v1 infohash: ", "磁力链接或 v1 信息哈希： " },
+			{ "Protocol refusals this session", "本次会话的协议拒绝次数" },
+			{ "Fault window (s)", "违规统计时段（秒）" },
 			{ "no magnet supplied", "未提供磁力链接" },
 			{ "no peer information reported", "未报告节点信息" },
 			{ "no proxies or protocol servers configured", "未配置代理或协议服务器" },

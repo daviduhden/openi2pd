@@ -1190,6 +1190,8 @@ namespace tui
 			AppendField (payload, "session.uploadKiB", snapshot->session.uploadKiB);
 			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
 			const auto & session = snapshot->session;
+			AppendField (payload, "session.protocolRejected", session.protocolRejected);
+			AppendField (payload, "session.protocolWindowSeconds", session.protocolWindowSeconds);
 			AppendField (payload, "session.limitsRevision", session.limitsRevision);
 			AppendField (payload, "session.limitsPending", session.limitsPending);
 			AppendField (payload, "session.limitsError", session.limitsError);

@@ -1681,6 +1681,12 @@ public final class TorrentsFragment extends Fragment {
         int padding = getResources().getDimensionPixelSize(R.dimen.margin_medium);
         form.setPadding(padding, padding, padding, 0);
         scroll.addView(form);
+        var refusals = TorrentControl.ProtocolRefusals.read(fields);
+        if (refusals != null) {
+            TextView notice = new TextView(requireContext());
+            notice.setText(getString(R.string.torrent_protocol_refusals, refusals.total(), refusals.seconds()));
+            form.addView(notice);
+        }
         var down = limitField(form, R.string.torrent_limits_down, limits.down());
         var up = limitField(form, R.string.torrent_limits_up, limits.up());
         var slots = limitField(form, R.string.torrent_limits_slots, limits.slots());

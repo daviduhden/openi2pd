@@ -383,6 +383,7 @@ struct TorrentSessionInfo
 	bool catalogError = false;
 	uint64_t idleRevision = 0;
 	uint64_t startupRevision = 0, limitsRevision = 0;
+	uint64_t protocolRejected = 0, protocolWindowSeconds = 0;
 	std::string startup, persistence;
 	uint64_t fetchJob = 0, fetchBytes = 0, fetchPayload = 0;
 	std::string fetchHost, fetchPhase, fetchHash;
@@ -2806,6 +2807,8 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.downloadKiB = ToInt (MapValue (fields, "session.downloadKiB"));
 	m_TorrentSession.uploadKiB = ToInt (MapValue (fields, "session.uploadKiB"));
 	m_TorrentSession.uploadSlots = ToInt (MapValue (fields, "session.uploadSlots"));
+	m_TorrentSession.protocolRejected = ToU64 (MapValue (fields, "session.protocolRejected"));
+	m_TorrentSession.protocolWindowSeconds = ToU64 (MapValue (fields, "session.protocolWindowSeconds"));
 	m_TorrentSession.activeUploadSlots = ToInt (MapValue (fields, "session.activeUploadSlots"));
 	m_TorrentSession.fetchJob = ToU64 (MapValue (fields, "fetch.job"));
 	m_TorrentSession.fetchBytes = ToU64 (MapValue (fields, "fetch.bytes"));
@@ -6594,6 +6597,11 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 		{
 			add ("Down / up (KiB/s, 0 unlimited)",
 				std::to_string (m_TorrentSession.downloadKiB) + " / " + std::to_string (m_TorrentSession.uploadKiB));
+			if (m_TorrentSession.protocolWindowSeconds)
+			{
+				add ("Protocol refusals this session", std::to_string (m_TorrentSession.protocolRejected));
+				add ("Fault window (s)", std::to_string (m_TorrentSession.protocolWindowSeconds));
+			}
 			add ("B Idle policy", m_TorrentSession.demand);
 			add (i2p::i18n::tr ("Startup (min)"), m_TorrentSession.startup);
 			add ("L", m_TorrentSession.persistence);

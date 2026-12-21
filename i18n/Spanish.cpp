@@ -473,6 +473,8 @@ namespace i18n
 			{ "Discovery may share this hash with I2P trackers and DHT peers before privacy is known.", "La búsqueda puede compartir este hash con trackers I2P y pares DHT antes de saber si el torrent es privado." },
 			{ "Invalid magnet or v1 infohash", "Magnet o infohash v1 no válido" },
 			{ "magnet URI or v1 infohash: ", "URI magnet o infohash v1: " },
+			{ "Protocol refusals this session", "Rechazos por protocolo en esta sesión" },
+			{ "Fault window (s)", "Ventana de infracciones (s)" },
 			{ "no magnet supplied", "no se indicó ningún magnet" },
 			{ "no peer information reported", "no se informó información de pares" },
 			{ "no proxies or protocol servers configured", "no hay proxies ni servidores de protocolo configurados" },

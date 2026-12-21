@@ -130,6 +130,11 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- TORRENT-SESSION admission diagnostics expose a per-session
+  refusal total and a separate fault window in seconds. Never
+  present the total as a rolling count or identify blocked
+  destinations. An older daemon omits both fields.
+
 - Use TorrentCommentStore::Present for local control rows. Snapshot
   retains private moderation state for storage, and Visible serves
   enabled exchanges. Test all four presentation masks without

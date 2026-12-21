@@ -804,4 +804,5 @@ Defines native Android application resources.
     <string name="local_su3_confirm">Проверить документ и импортировать недавние маршрутизаторы? Допускаются только подписанные архивы SU3 до 8 МиБ.</string>
     <string name="local_su3_counts">Локальный SU3 · импортировано %1$d · устарело %2$d</string>
     <string name="torrent_hash_preview">%1$s\n\nПри поиске хеш может попасть к трекерам I2P и пирам DHT до проверки приватности торрента.</string>
+    <string name="torrent_protocol_refusals">Отклонено входящих подключений из-за ошибок протокола за сеанс: %1$s. Окно учёта нарушений: %2$d с.</string>
 </resources>

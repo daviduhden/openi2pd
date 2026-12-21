@@ -276,6 +276,20 @@ public class TorrentControlTest {
                 () -> TorrentControl.SessionLimits.read(java.util.Map.of("session.uploadSlots", "1")));
     }
 
+    @Test
+    public void admissionTotalsRequireBothFields() {
+        var stats = TorrentControl.ProtocolRefusals.read(java.util.Map.of(
+                "session.protocolRejected", "18446744073709551615", "session.protocolWindowSeconds", "900"));
+        assertEquals("18446744073709551615", stats.total());
+        assertEquals(900, stats.seconds());
+        assertEquals(null, TorrentControl.ProtocolRefusals.read(java.util.Map.of()));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.ProtocolRefusals.read(
+                java.util.Map.of("session.protocolRejected", "1")));
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.ProtocolRefusals.read(
+                java.util.Map.of("session.protocolRejected", "18446744073709551616",
+                        "session.protocolWindowSeconds", "900")));
+    }
+
     private String frame(String payload) {
         return "I2PDTUI/1 OK " + payload.getBytes(StandardCharsets.UTF_8).length + "\n" + payload;
     }

@@ -243,6 +243,21 @@ final class TorrentControl {
         }
     }
 
+    /** Aggregate only. Older daemon snapshots omit both fields. */
+    record ProtocolRefusals(String total, int seconds) {
+        static ProtocolRefusals read(Map<String, String> fields) {
+            String total = fields.get("session.protocolRejected");
+            String seconds = fields.get("session.protocolWindowSeconds");
+            if (total == null && seconds == null)
+                return null;
+            if (total == null || !total.matches("[0-9]{1,20}") || seconds == null
+                    || !seconds.matches("[1-9][0-9]{0,4}"))
+                throw new UserMessageException(R.string.torrent_limits_invalid);
+            Long.parseUnsignedLong(total);
+            return new ProtocolRefusals(total, Integer.parseInt(seconds));
+        }
+    }
+
     /** A validated session snapshot, including the current grant count. */
     record SessionLimits(int down, int up, int slots, int active) {
         static String startup(int tunnel, long revision, String value) {

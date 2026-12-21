@@ -474,6 +474,8 @@ namespace i18n
 			{ "Discovery may share this hash with I2P trackers and DHT peers before privacy is known.", "При поиске хеш может попасть к трекерам I2P и пирам DHT до проверки приватности торрента." },
 			{ "Invalid magnet or v1 infohash", "Некорректная magnet-ссылка или инфохеш v1" },
 			{ "magnet URI or v1 infohash: ", "Magnet-ссылка или инфохеш v1: " },
+			{ "Protocol refusals this session", "Отказы по протоколу за сеанс" },
+			{ "Fault window (s)", "Окно учёта нарушений (с)" },
 			{ "no magnet supplied", "magnet не указан" },
 			{ "no peer information reported", "информация о пирах не передана" },
 			{ "no proxies or protocol servers configured", "прокси или серверы протоколов не настроены" },
