@@ -1965,7 +1965,9 @@ string(FIND "${reseed_reload_body}" "std::filesystem::directory_iterator dir" re
 if(reseed_revoke EQUAL -1 OR reseed_read EQUAL -1 OR reseed_revoke GREATER reseed_read)
   message(FATAL_ERROR "Revoke old reseed anchors before directory access")
 endif()
-foreach(required IN ITEMS "LoadCertificate (file, loaded);" "m_SigningKeys.swap (loaded);"
+foreach(required IN ITEMS "LoadCertificate (pem, loaded);"
+    "if (!collect (first, true) || !collect (second, false) || first != second) return 0;"
+    "m_Revocations.swap (lists);" "m_SigningKeys.swap (loaded);"
     "X509_CRL_get0_by_serial" "X509_CRL_get0_nextUpdate" "m_Revocations.clear ();"
     "return m_SigningKeys.size ();")
   string(FIND "${reseed_reload_body}" "${required}" reseed_contract)

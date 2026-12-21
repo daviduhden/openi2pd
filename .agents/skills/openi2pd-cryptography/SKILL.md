@@ -93,6 +93,11 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+Compare both reseed manifests before publishing parsed anchors or
+revocations. Parse the same bytes that were digested. Two matching
+observations cannot prove atomic deployment by an external writer.
+Keep trust directory replacement under operator control.
+
 Pin a single `GetPrivateKeysSnapshot()` from packet sizing through
 serialization and signing. A newer offline delegation must keep the
 destination and decryption key, verify the authorization and prove the

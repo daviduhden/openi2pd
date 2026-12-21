@@ -30,6 +30,7 @@
 #include <functional>
 #include <filesystem>
 #include <limits>
+#include <map>
 #include <mutex>
 #include <random>
 #include <fstream>
@@ -546,10 +547,9 @@ namespace data
 
 	// The operator owns the data directory. Open one fixed leaf,
 	// verify the opened object, and retain no file across imports.
-	static bool ReadReseedInbox (std::string & bytes, const std::stop_token & token)
+	static bool ReadReseedLeaf (const std::filesystem::path & path, std::string & bytes,
+		size_t limit, std::chrono::steady_clock::time_point deadline, const std::stop_token & token)
 	{
-		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (20);
-		const auto path = std::filesystem::path (i2p::fs::GetDataDir ()) / "i2preseed.su3";
 #ifdef _WIN32
 		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
 			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -559,7 +559,7 @@ namespace data
 		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
 			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
-			|| info.nFileSizeLow > MAX_LOCAL_RESEED_BYTES) return false;
+			|| info.nFileSizeLow > limit) return false;
 		bytes.resize (info.nFileSizeLow);
 #else
 		const int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
@@ -567,7 +567,7 @@ namespace data
 		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
 		struct stat info {};
 		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
-			|| info.st_size <= 0 || static_cast<uint64_t> (info.st_size) > MAX_LOCAL_RESEED_BYTES) return false;
+			|| info.st_size <= 0 || static_cast<uint64_t> (info.st_size) > limit) return false;
 		bytes.resize (static_cast<size_t> (info.st_size));
 #endif
 		for (size_t pos = 0; pos < bytes.size ();)
@@ -598,7 +598,9 @@ namespace data
 		}
 		if (source == ReseedSource::Inbox && bytes.empty ())
 		{
-			if (!ReadReseedInbox (bytes, token))
+			const auto path = std::filesystem::path (i2p::fs::GetDataDir ()) / "i2preseed.su3";
+			if (!ReadReseedLeaf (path, bytes, MAX_LOCAL_RESEED_BYTES,
+				std::chrono::steady_clock::now () + std::chrono::seconds (20), token))
 			{
 				result.cancelled = token.stop_requested ();
 				result.error = result.cancelled ? "cancelled" : "file";
@@ -1289,10 +1291,10 @@ namespace data
 		return false;
 	}
 
-	void Reseeder::LoadCertificate (const std::string & filename, SigningKeys & keys)
+	void Reseeder::LoadCertificate (const std::string & pem, SigningKeys & keys)
 	{
 		using BioPtr = std::unique_ptr<BIO, decltype (&BIO_free)>;
-		BioPtr bio (BIO_new_file (filename.c_str (), "rb"), BIO_free);
+		BioPtr bio (BIO_new_mem_buf (pem.data (), static_cast<int> (pem.size ())), BIO_free);
 		if (!bio) return;
 		std::shared_ptr<X509> cert (PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr), X509_free);
 		if (!cert) return;
@@ -1321,32 +1323,50 @@ namespace data
 		m_Revocations.clear ();
 		SigningKeys loaded;
 		const auto root = std::filesystem::path (i2p::fs::GetCertsDir ()) / "reseed";
-		std::error_code ec;
-		std::filesystem::directory_iterator dir (root, ec), end;
-		size_t count = 0;
-		for (; !ec && dir != end; dir.increment (ec))
+		// Compare complete manifests before publishing. Retain only
+		// parsed objects and digests, never a directory of raw PEM.
+		using Manifest = std::map<std::filesystem::path, std::array<unsigned char, 32>>;
+		Manifest first, second;
+		decltype (m_Revocations) lists;
+		const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (20);
+		const auto collect = [&] (Manifest & manifest, bool parse)
 		{
-			if (++count > 512) return 0;
-			const auto file = dir->path ().string ();
-			if (!file.ends_with (".crt") && !file.ends_with (".crl")) continue;
-			if (!std::filesystem::is_regular_file (dir->symlink_status (ec)) || ec
-				|| dir->file_size (ec) > 256 * 1024 || ec) return 0;
-			if (file.ends_with (".crt"))
+			std::error_code ec;
+			std::filesystem::directory_iterator dir (root, ec), end;
+			size_t count = 0;
+			for (; !ec && dir != end; dir.increment (ec))
 			{
-				++m_Trust.rejected;
-				LoadCertificate (file, loaded);
-				continue;
+				if (++count > 512 || std::chrono::steady_clock::now () >= deadline) return false;
+				const auto & path = dir->path ();
+				const auto ext = path.extension ();
+				if (ext != ".crt" && ext != ".crl") continue;
+				std::string pem;
+				if (!ReadReseedLeaf (path, pem, 256 * 1024, deadline, {})) return false;
+				auto [entry, inserted] = manifest.try_emplace (path.filename ());
+				unsigned int length = 0;
+				if (!inserted || EVP_Digest (pem.data (), pem.size (), entry->second.data (),
+					&length, EVP_sha256 (), nullptr) != 1 || length != entry->second.size ()) return false;
+				if (!parse) continue;
+				if (ext == ".crt")
+				{
+					++m_Trust.rejected;
+					LoadCertificate (pem, loaded);
+					continue;
+				}
+				// Operator-provisioned CRLs can only remove trust.
+				std::unique_ptr<BIO, decltype (&BIO_free)> bio (
+					BIO_new_mem_buf (pem.data (), static_cast<int> (pem.size ())), BIO_free);
+				if (!bio) return false;
+				std::shared_ptr<X509_CRL> list (
+					PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
+				if (!list || !i2p::crypto::X509TimeWindow (X509_CRL_get0_lastUpdate (list.get ()),
+						X509_CRL_get0_nextUpdate (list.get ()))) return false;
+				lists.push_back (std::move (list));
 			}
-			// Operator-provisioned CRLs can only remove trust.
-			std::unique_ptr<BIO, decltype (&BIO_free)> bio (BIO_new_file (file.c_str (), "rb"), BIO_free);
-			if (!bio) return 0;
-			std::shared_ptr<X509_CRL> list (
-				PEM_read_bio_X509_CRL (bio.get (), nullptr, nullptr, nullptr), X509_CRL_free);
-			if (!list || !i2p::crypto::X509TimeWindow (X509_CRL_get0_lastUpdate (list.get ()),
-					X509_CRL_get0_nextUpdate (list.get ()))) return 0;
-			m_Revocations.push_back (std::move (list));
-		}
-		if (ec) return 0;
+			return !ec && std::chrono::steady_clock::now () < deadline;
+		};
+		if (!collect (first, true) || !collect (second, false) || first != second) return 0;
+		m_Revocations.swap (lists);
 		std::erase_if (loaded, [this] (const auto & pair)
 		{
 			const auto cert = pair.second.certificate.get ();

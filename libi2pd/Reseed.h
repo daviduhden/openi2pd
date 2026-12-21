@@ -222,7 +222,7 @@ namespace data
 		};
 		using SigningKeys = std::map<std::string, Anchor>;
 		std::vector<std::shared_ptr<X509_CRL>> m_Revocations;
-		static void LoadCertificate (const std::string & filename, SigningKeys & keys);
+		static void LoadCertificate (const std::string & pem, SigningKeys & keys);
 
 		ReseedResult ProcessSU3Stream (std::istream & s, const std::stop_token & token, bool requireFresh = false);
 		ReseedResult ProcessZIPStream (std::istream & s, uint64_t contentLength, const std::stop_token & token,

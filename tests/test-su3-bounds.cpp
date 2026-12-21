@@ -60,6 +60,16 @@ void TestCertificateReload (const std::filesystem::path & directory)
 	assert (reseeder.LoadCertificates () == 0);
 	assert (!reseeder.GetTrustInventory ().complete && !reseeder.GetTrustInventory ().loaded);
 	std::filesystem::remove (signers / "revoked.crl");
+	{
+		std::ofstream oversized (signers / "oversized.crt", std::ios::binary);
+		oversized << std::string (256 * 1024 + 1, 'x');
+	}
+	assert (!reseeder.LoadCertificates () && !reseeder.GetTrustInventory ().complete);
+	std::filesystem::remove (signers / "oversized.crt");
+	assert (reseeder.LoadCertificates () == 1);
+	std::filesystem::create_directory (signers / "unexpected.crl");
+	assert (!reseeder.LoadCertificates () && !reseeder.GetTrustInventory ().complete);
+	std::filesystem::remove (signers / "unexpected.crl");
 	std::filesystem::copy_file (I2PD_TEST_RESEED_CERT, signers / "duplicate.crt");
 	assert (reseeder.LoadCertificates () == 1); // one signer, two public certificates
 	std::filesystem::remove (signers / "usable.crt");
