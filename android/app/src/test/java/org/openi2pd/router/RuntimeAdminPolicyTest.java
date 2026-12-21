@@ -120,6 +120,25 @@ public class RuntimeAdminPolicyTest {
     }
 
     @Test
+    public void routerQueriesRejectChangedRevisionsAndUnexpectedIdentities() {
+        var op = RouterControlOp.TUNNEL_ADMIN;
+        String cursor = "18446744073709551615";
+        assertEquals(op, RouterControlOp.decode(op.code, 0, 0,
+                new String[] {"router-types", "ff:7:4 200 " + cursor}));
+        for (String bad : new String[] {"all:*:* 1 4", "v4:7:4 200 0", "v4:07:4 0 0", "ff:7:4 200 " + cursor + "0"})
+            assertTrue(RouterControlOp.decode(op.code, 0, 0, new String[] {"router-types", bad}) == null);
+        String raw = "page.revision=" + cursor + "\npage.partial=1\npage.stale=0\npage.total=201\n"
+                + "netdb.routers.listed=1\ntypes=7/4/255\n";
+        var page = RuntimeAdminPolicy.routerTypes(raw, 200, cursor);
+        assertTrue(page.partial());
+        assertEquals("7/4/255", page.rows().get(0));
+        assertTrue(RuntimeAdminPolicy.routerTypes(raw, 200, "1") == null);
+        assertTrue(RuntimeAdminPolicy.routerTypes(raw, 0, "0") == null);
+        assertTrue(RuntimeAdminPolicy.routerTypes(raw.replace("stale=0", "stale=1"), 200, cursor) == null);
+        assertTrue(RuntimeAdminPolicy.routerTypes(raw.replace("7/4/255", "hash|7/4/255"), 200, cursor) == null);
+    }
+
+    @Test
     public void poolEditsRequireCompleteRowsAndBoundedLengths() {
         var op = RouterControlOp.TUNNEL_ADMIN;
         String id = "0123456789abcdef0123456789abcdef";

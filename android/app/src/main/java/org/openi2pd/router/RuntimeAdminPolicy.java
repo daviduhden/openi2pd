@@ -409,6 +409,50 @@ final class RuntimeAdminPolicy {
         };
     }
 
+    record RouterTypes(String revision, int total, boolean partial, List<String> rows) {}
+
+    private static boolean revision(String text) {
+        return text.matches("[1-9][0-9]{0,19}")
+                && (text.length() < 20 || text.compareTo("18446744073709551615") <= 0);
+    }
+
+    static boolean validRouterQuery(String query) {
+        if (query == null || query.length() > 64) return false;
+        var fields = query.split(" ", -1);
+        if (fields.length != 3 || !fields[0].matches(
+                "(all|ff|v4|v6|reachable|family|fast|legacy|modern):([*013789]|10|11):[*014567]")
+                || !fields[1].matches("0|[1-9][0-9]{0,3}")) return false;
+        int offset = Integer.parseInt(fields[1]);
+        return offset < 8192 && offset % 200 == 0
+                && ((offset == 0 && fields[2].equals("0")) || revision(fields[2]));
+    }
+
+    /** Refuse stale cursors or an incomplete, non-numeric projection. */
+    static RouterTypes routerTypes(String raw, int offset, String expected) {
+        if (raw == null || raw.length() > 8192 || offset < 0 || offset >= 8192 || offset % 200 != 0) return null;
+        var lines = raw.split("\n", -1);
+        if (lines.length < 6 || lines.length > 206 || !lines[lines.length - 1].isEmpty()
+                || !lines[0].startsWith("page.revision=") || !lines[1].matches("page[.]partial=[01]")
+                || !lines[2].equals("page.stale=0") || !lines[3].matches("page[.]total=[0-9]{1,4}"))
+            return null;
+        String actual = lines[0].substring("page.revision=".length());
+        if (!revision(actual) || (!(offset == 0 && "0".equals(expected)) && !actual.equals(expected))) return null;
+        int total = Integer.parseInt(lines[3].substring("page.total=".length()));
+        int count = lines.length - 6;
+        if (total > 8192 || (offset > 0 && offset >= total) || count != Math.min(200, total - offset)
+                || !lines[4].equals("netdb.routers.listed=" + count)) return null;
+        var rows = new ArrayList<String>(count);
+        for (int i = 5; i < lines.length - 1; ++i) {
+            if (!lines[i].matches("types=[0-9]{1,5}/[0-9]{1,5}/[0-9]{1,3}")) return null;
+            String row = lines[i].substring(6);
+            var parts = row.split("/");
+            if (Integer.parseInt(parts[0]) > 65535 || Integer.parseInt(parts[1]) > 65535
+                    || Integer.parseInt(parts[2]) > 255) return null;
+            rows.add(row);
+        }
+        return new RouterTypes(actual, total, lines[1].endsWith("1"), Collections.unmodifiableList(rows));
+    }
+
     record Pool(String ticket, boolean active, boolean editable, String shape) {}
     record PoolPage(boolean more, List<Pool> rows) {}
 

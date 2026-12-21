@@ -10,6 +10,13 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="am_directory_title">Router filters</string>
+    <string name="am_router_cap">Capability</string>
+    <string name="am_router_sig">Signature type</string>
+    <string name="am_router_enc">Encryption type</string>
+    <string name="am_directory_stale">Page unavailable or out of date. Restart the query.</string>
+    <string name="am_directory_partial">Partial sample of 8192 routers</string>
+    <string name="am_directory_columns">Signature / encryption / capability flags</string>
     <string name="trend_order">Family / IPv4 / IPv6 · mean peak in tenths (0 unknown)</string>
     <string name="trend_windows">5 min · previous -> current</string>
     <string name="am_trend_alert">Show a warning here if concentration rises</string>

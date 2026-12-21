@@ -61,6 +61,7 @@ enum RouterControlOp {
             if (op == TUNNEL_ADMIN) {
                 boolean valid = switch (args[0]) {
                     case "batch" -> number == 0 && RuntimeAdminPolicy.validBatch(args[1]);
+                    case "router-types" -> number == 0 && RuntimeAdminPolicy.validRouterQuery(args[1]);
                     case "pools" -> number == 0 && args[1].matches("[0-9]{1,5}")
                             && Integer.parseInt(args[1]) <= 65535;
                     case "pool-preview" -> number == 0 && RuntimeAdminPolicy.validPoolEdit(args[1]);

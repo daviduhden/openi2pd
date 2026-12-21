@@ -149,6 +149,10 @@ public final class RuntimeAdminFragment extends Fragment {
         pools.setText(R.string.pool_title);
         pools.setOnClickListener(v -> readPools(dialogs.token(), 0));
         content.addView(pools);
+        var directory = UiFactory.button(requireContext());
+        directory.setText(R.string.am_directory_title);
+        directory.setOnClickListener(v -> routerFilters(dialogs.token()));
+        content.addView(directory);
         content.addView(policyButton(R.string.policy_http_reload, "http-reload"));
         content.addView(policyButton(R.string.policy_sam_reload, "sam-reload"));
         content.addView(policyButton(R.string.policy_block_reload, "block-reload"));
@@ -955,6 +959,66 @@ public final class RuntimeAdminFragment extends Fragment {
         layout.addView(input);
         content.addView(layout);
         return input;
+    }
+
+    private void routerFilters(UiDialogEpoch.Token token) {
+        if (!maySubmitDialog(token)) return;
+        var column = UiFactory.scrollingColumn(requireContext());
+        int[] labels = {R.string.am_router_cap, R.string.am_router_sig, R.string.am_router_enc};
+        String[][] options = {
+                {"all", "ff", "v4", "v6", "reachable", "family", "fast", "legacy", "modern"},
+                {"*", "7", "0", "1", "2", "3", "8", "9", "10", "11"},
+                {"*", "4", "0", "1", "5", "6", "7"}
+        };
+        int[] selected = new int[labels.length];
+        for (int i = 0; i < labels.length; ++i) {
+            int index = i;
+            var button = UiFactory.button(requireContext());
+            String prefix = getString(labels[i]) + "  ";
+            String initial = prefix + options[i][0];
+            button.setText(initial);
+            button.setOnClickListener(v -> {
+                if (!maySubmitDialog(token)) return;
+                selected[index] = (selected[index] + 1) % options[index].length;
+                String next = prefix + options[index][selected[index]];
+                button.setText(next);
+            });
+            column.content().addView(button);
+        }
+        showDialog(token, new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(R.string.am_directory_title).setView(column.scroll())
+                .setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.action_continue, (d, w) -> readRouterTypes(token,
+                        String.join(":", options[0][selected[0]], options[1][selected[1]], options[2][selected[2]]),
+                        0, "0")));
+    }
+
+    private void readRouterTypes(UiDialogEpoch.Token token, String filter, int offset, String revision) {
+        if (!maySubmitDialog(token)) return;
+        busy = true;
+        model.tunnelAdmin("router-types", filter + " " + offset + " " + revision, 0, raw -> {
+            if (!dialogs.isCurrent(token) || status == null || !isAdded()) return;
+            busy = false;
+            var page = RuntimeAdminPolicy.routerTypes(raw, offset, revision);
+            if (page == null) {
+                status.setText(R.string.am_directory_stale);
+                return;
+            }
+            int end = offset + page.rows().size();
+            var text = new StringBuilder(filter).append("  ").append(end).append('/').append(page.total());
+            if (page.partial()) text.append('\n').append(getString(R.string.am_directory_partial));
+            text.append('\n').append(getString(R.string.am_directory_columns));
+            for (int i = 0; i < page.rows().size(); ++i)
+                text.append("\n#").append(offset + i + 1).append("  ").append(page.rows().get(i));
+            var builder = new MaterialAlertDialogBuilder(requireContext())
+                    .setTitle(R.string.am_directory_title).setMessage(text)
+                    .setNegativeButton(R.string.action_cancel, null);
+            if (offset > 0) builder.setNeutralButton(R.string.torrent_previous_page,
+                    (d, w) -> readRouterTypes(token, filter, offset - 200, page.revision()));
+            if (end < page.total()) builder.setPositiveButton(R.string.torrent_next_page,
+                    (d, w) -> readRouterTypes(token, filter, end, page.revision()));
+            showDialog(token, builder);
+        });
     }
 
     private void readPools(UiDialogEpoch.Token token, int offset) {

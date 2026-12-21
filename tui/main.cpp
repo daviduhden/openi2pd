@@ -242,6 +242,7 @@ struct PeerRow
 
 struct NetDbRouterRow
 {
+	std::string types;
 	std::string profile;
 	std::string hash;
 	long version = 0;
@@ -1879,6 +1880,7 @@ private:
 	std::map<std::string, std::string> m_Trust;
 	NetDbView m_NetDbView = NetDbView::Routers;
 	std::string m_DirectoryFilter = "all";
+	size_t m_DirectorySignature = 0, m_DirectoryCrypto = 0;
 	uint64_t m_DirectoryOffset = 0, m_DirectoryRevision = 0, m_DirectoryTotal = 0;
 	bool m_DirectoryPartial = false;
 	std::vector<NetDbRouterRow> m_NetDbRouters;
@@ -2208,8 +2210,12 @@ void App::Refresh ()
 			else if (now >= m_NextNetDbList)
 			{
 				m_NextNetDbList = now + 5s;
+				auto filter = m_DirectoryFilter;
+				if (m_NetDbView == NetDbView::Routers)
+					filter += ":" + std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature])
+						+ ":" + std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
 				const auto command = std::string (m_NetDbView == NetDbView::Routers
-					? "NETDB-PAGE routers " : "NETDB-PAGE leases ") + m_DirectoryFilter
+					? "NETDB-PAGE routers " : "NETDB-PAGE leases ") + filter
 					+ " " + std::to_string (m_DirectoryOffset) + " "
 					+ std::to_string (m_DirectoryOffset ? m_DirectoryRevision : 0);
 				if (Request (command, payload))
@@ -2417,9 +2423,11 @@ void App::ParseNetDbRouters (const std::string & payload)
 		if (!line.starts_with ("netdb.router=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (13));
 		auto parts = Split (value, '|');
-		if (parts.size () != 8 && parts.size () != 11) continue;
+		if (parts.size () != 8 && parts.size () != 11 && parts.size () != 12) continue;
 		NetDbRouterRow row;
-		if (parts.size () == 11)
+		if (parts.size () == 12 && parts[11].size () <= 11 &&
+			parts[11].find_first_not_of ("0123456789/") == std::string_view::npos) row.types = parts[11];
+		if (parts.size () >= 11)
 			row.profile = SanitizeText (std::string (parts[8])) + " +"
 				+ std::to_string (ToU64 (parts[9])) + " -" + std::to_string (ToU64 (parts[10]));
 		row.hash = std::string (parts[0]);
@@ -5807,9 +5815,15 @@ void App::DrawFooter (int height, int width)
 	else if (m_Tab == Tab::Connections)
 		line += i2p::i18n::tr (" | t transit | q quit, Tab/0-9 switch, r refresh, ? help");
 	else if (m_Tab == Tab::NetDb)
+	{
+		if (!m_ShowTrust && m_NetDbView == NetDbView::Routers)
+			line += " | f " + std::string (i2p::i18n::tr ("Caps#")) + " " +
+				std::string (i2p::i18n::tr ("[,] signature")) + " " +
+				std::string (i2p::i18n::tr ("[.] encryption"));
 		line += std::string (i2p::i18n::tr (" | t certificates"))
 			+ std::string (i2p::i18n::tr (" i local SU3")) + std::string (i2p::i18n::tr (
 			" | n routers/leasesets b/u ban/unban e reseed | q quit, Tab/0-9 switch, r refresh, ? help"));
+	}
 	else if (m_Tab == Tab::Logs)
 		line += i2p::i18n::tr (
 			" | / filter c clear l level L daemon level O reopen log | q quit, Tab/0-9 switch, ? help");
@@ -6383,56 +6397,59 @@ void App::DrawNetDb (int top, int height, int width)
 		if (text.empty ()) return std::string ();
 		return TimestampAged (ToU64 (text) / 1000);
 	};
-	show ("Routers", value ("netdb.routers"));
-	show ("Floodfills", value ("netdb.floodfills"));
-	show ("LeaseSets", value ("netdb.leasesets"));
-	show ("Reseeding",
-		value ("netdb.reseeding") == "1" ? std::string (i2p::i18n::tr ("active"))
-										 : std::string (i2p::i18n::tr ("idle")));
-	const bool verifier = value ("netdb.reseed.verifier") == "1";
-	if (verifier || value ("netdb.reseed.local") == "1")
-		show (verifier ? "SU3 verifier" : "Local SU3",
-			value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
-			+ " " + std::string (i2p::i18n::tr ("imported / stale")));
-	const auto phase = value ("netdb.reseed.phase");
-	show ("Reseed phase", phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase);
-	show ("Reseed enabled",
-		std::string (value ("netdb.reseed.enabled") == "0" ? i2p::i18n::tr ("disabled") : i2p::i18n::tr ("enabled")));
-	show ("Reseed attempts",
-		value ("netdb.reseed.attempts") + " (" + value ("netdb.reseed.succeeded") + " "
-			+ std::string (i2p::i18n::tr ("succeeded")) + ")");
-	show ("Last reseed attempt", millis (value ("netdb.reseed.last_attempt_ms")));
-	show ("Last reseed success", millis (value ("netdb.reseed.last_success_ms")));
-	const auto reseedError = value ("netdb.reseed.last_error");
-	show ("Reseed last error", reseedError.empty () ? std::string (i2p::i18n::tr ("none")) : reseedError);
-	show ("Floodfill mode",
-		value ("router.floodfill") == "1" ? std::string (i2p::i18n::tr ("enabled"))
-										  : std::string (i2p::i18n::tr ("disabled")));
-	show ("Hidden mode",
-		value ("router.hidden") == "1" ? std::string (i2p::i18n::tr ("enabled"))
-									   : std::string (i2p::i18n::tr ("disabled")));
-	show ("Family", value ("router.family").empty () ? std::string (i2p::i18n::tr ("none")) : value ("router.family"));
-	show ("Peers / connections", value ("peers.count") + " / " + value ("connections.count"));
-	show ("Tunnel build queue", value ("tunnels.build_queue"));
-	const int v4Ranges = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv4")), 1000000));
-	const int v6Addresses = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv6")), 1000000));
-	show ("Blocklist IPv4/CIDR", value ("blocklist.ipv4") + " " + ntr ("range", "ranges", v4Ranges));
-	show ("Blocklist IPv6", value ("blocklist.ipv6") + " " + ntr ("address", "addresses", v6Addresses));
-	show ("Blocklist router hashes", value ("blocklist.hashes"));
-	show ("Banned routers",
-		value ("blocklist.runtime")
-			+ (value ("blocklist.loaded") == "1"
-					? ""
-					: std::string (" ") + std::string (i2p::i18n::tr ("(blocklist not loaded)"))));
+	if (!m_DirectorySignature && !m_DirectoryCrypto && m_DirectoryFilter == "all")
+	{
+		show ("Routers", value ("netdb.routers"));
+		show ("Floodfills", value ("netdb.floodfills"));
+		show ("LeaseSets", value ("netdb.leasesets"));
+		show ("Reseeding",
+			value ("netdb.reseeding") == "1" ? std::string (i2p::i18n::tr ("active"))
+											 : std::string (i2p::i18n::tr ("idle")));
+		const bool verifier = value ("netdb.reseed.verifier") == "1";
+		if (verifier || value ("netdb.reseed.local") == "1")
+			show (verifier ? "SU3 verifier" : "Local SU3",
+				value ("netdb.reseed.imported") + " / " + value ("netdb.reseed.skipped")
+				+ " " + std::string (i2p::i18n::tr ("imported / stale")));
+		const auto phase = value ("netdb.reseed.phase");
+		show ("Reseed phase", phase.empty () ? std::string (i2p::i18n::tr ("unknown")) : phase);
+		show ("Reseed enabled",
+			std::string (value ("netdb.reseed.enabled") == "0" ? i2p::i18n::tr ("disabled") : i2p::i18n::tr ("enabled")));
+		show ("Reseed attempts",
+			value ("netdb.reseed.attempts") + " (" + value ("netdb.reseed.succeeded") + " "
+				+ std::string (i2p::i18n::tr ("succeeded")) + ")");
+		show ("Last reseed attempt", millis (value ("netdb.reseed.last_attempt_ms")));
+		show ("Last reseed success", millis (value ("netdb.reseed.last_success_ms")));
+		const auto reseedError = value ("netdb.reseed.last_error");
+		show ("Reseed last error", reseedError.empty () ? std::string (i2p::i18n::tr ("none")) : reseedError);
+		show ("Floodfill mode",
+			value ("router.floodfill") == "1" ? std::string (i2p::i18n::tr ("enabled"))
+											  : std::string (i2p::i18n::tr ("disabled")));
+		show ("Hidden mode",
+			value ("router.hidden") == "1" ? std::string (i2p::i18n::tr ("enabled"))
+										   : std::string (i2p::i18n::tr ("disabled")));
+		show ("Family", value ("router.family").empty () ? std::string (i2p::i18n::tr ("none")) : value ("router.family"));
+		show ("Peers / connections", value ("peers.count") + " / " + value ("connections.count"));
+		show ("Tunnel build queue", value ("tunnels.build_queue"));
+		const int v4Ranges = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv4")), 1000000));
+		const int v6Addresses = static_cast<int> (std::min<int64_t> (ToLong (value ("blocklist.ipv6")), 1000000));
+		show ("Blocklist IPv4/CIDR", value ("blocklist.ipv4") + " " + ntr ("range", "ranges", v4Ranges));
+		show ("Blocklist IPv6", value ("blocklist.ipv6") + " " + ntr ("address", "addresses", v6Addresses));
+		show ("Blocklist router hashes", value ("blocklist.hashes"));
+		show ("Banned routers",
+			value ("blocklist.runtime")
+				+ (value ("blocklist.loaded") == "1"
+						? ""
+						: std::string (" ") + std::string (i2p::i18n::tr ("(blocklist not loaded)"))));
 
-	if (row >= top + height) return;
-	PutLine (row++, "  " + std::string (i2p::i18n::tr ("e reseed now, b/u ban or unban a router hash")), width,
-		m_Theme.Attributes (ThemeRole::Muted));
+		if (row >= top + height) return;
+		PutLine (row++, "  " + std::string (i2p::i18n::tr ("e reseed now, b/u ban or unban a router hash")), width,
+			m_Theme.Attributes (ThemeRole::Muted));
 
-	if (row >= top + height) return;
-	PutLine (row++, i2p::i18n::tr ("routerinfo --export-reseed shares a cache sample in an unsigned ZIP"), width,
-		m_Theme.Attributes (ThemeRole::Muted));
-	if (row >= top + height) return;
+		if (row >= top + height) return;
+		PutLine (row++, i2p::i18n::tr ("routerinfo --export-reseed shares a cache sample in an unsigned ZIP"), width,
+			m_Theme.Attributes (ThemeRole::Muted));
+		if (row >= top + height) return;
+	}
 	const bool routers = m_NetDbView == NetDbView::Routers;
 	const size_t count = routers ? m_NetDbRouters.size () : m_NetDbLeaseSets.size ();
 	std::string title = routers ? "  " + std::string (i2p::i18n::tr ("Router directory ("))
@@ -6441,6 +6458,15 @@ void App::DrawNetDb (int top, int height, int width)
 		+ (m_DirectoryPartial ? "+) " : ") ") + "[ ] f=" + m_DirectoryFilter + " | "
 		+ std::string (i2p::i18n::tr ("n switches view"));
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
+	if (routers && row < top + height)
+	{
+		const auto hint = std::string (i2p::i18n::tr ("[,] signature")) + " " +
+			std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature]) + "  " +
+			std::string (i2p::i18n::tr ("[.] encryption")) + " " +
+			std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
+		PutLine (row++, hint, width, m_Theme.Attributes (ThemeRole::Muted));
+	}
+	if (row >= top + height) return;
 	const bool loaded = routers ? m_NetDbRoutersLoaded : m_NetDbLeaseSetsLoaded;
 	if (!loaded)
 	{
@@ -6464,14 +6490,15 @@ void App::DrawNetDb (int top, int height, int width)
 	if (routers)
 	{
 		PutLine (row++,
-			"  " + FitUtf8 (i2p::i18n::tr ("Hash"), 42) + FitUtf8 (i2p::i18n::tr ("Ver"), 5, true)
+			"  " + FitUtf8 ("S/E", 6) + FitUtf8 (i2p::i18n::tr ("Hash"), 42) + FitUtf8 (i2p::i18n::tr ("Ver"), 5, true)
 				+ FitUtf8 (i2p::i18n::tr ("Caps#"), 5, true) + FitUtf8 ("F", 2) + FitUtf8 ("V4", 3) + FitUtf8 ("V6", 3)
 				+ FitUtf8 (i2p::i18n::tr ("Updated"), 12) + FitUtf8 (i2p::i18n::tr ("Reach"), 6),
 			width, m_Theme.Attributes (ThemeRole::Primary));
 		for (int i = m_Scroll; i < static_cast<int> (m_NetDbRouters.size ()) && row < top + height; ++i)
 		{
 			const auto & router = m_NetDbRouters[i];
-			std::string line = "  " + FitUtf8 (router.hash, 42) + FitUtf8 (std::to_string (router.version), 5, true)
+			std::string line = "  " + FitUtf8 (router.types, 6) + FitUtf8 (router.hash, 42)
+				+ FitUtf8 (std::to_string (router.version), 5, true)
 				+ FitUtf8 (std::to_string (router.caps), 5, true) + FitUtf8 (router.floodfill ? "F" : "-", 2);
 			line += FitUtf8 (router.v4 ? "Y" : "-", 3) + FitUtf8 (router.v6 ? "Y" : "-", 3)
 				+ FitUtf8 (TimestampAged (router.timestamp), 12)
@@ -8293,11 +8320,14 @@ void App::HandleKey (int key)
 		default: break;
 		}
 	}
-	if (m_Tab == Tab::NetDb && (key == '[' || key == ']' || key == 'f'))
+	if (m_Tab == Tab::NetDb && (key == '[' || key == ']' || key == 'f' ||
+		(m_NetDbView == NetDbView::Routers && (key == ',' || key == '.'))))
 	{
-		if (key == 'f')
+		if (key == 'f' || key == ',' || key == '.')
 		{
-			m_DirectoryFilter = i2p::tui::NextDirectoryFilter (
+			if (key == ',') m_DirectorySignature = (m_DirectorySignature + 1) % i2p::tui::RouterFilter::signatures.size ();
+			else if (key == '.') m_DirectoryCrypto = (m_DirectoryCrypto + 1) % i2p::tui::RouterFilter::encryption.size ();
+			else m_DirectoryFilter = i2p::tui::NextDirectoryFilter (
 				m_NetDbView == NetDbView::Routers, m_DirectoryFilter);
 			m_DirectoryOffset = 0;
 			m_DirectoryRevision = m_DirectoryTotal = 0;
@@ -8315,6 +8345,7 @@ void App::HandleKey (int key)
 	{
 		m_DirectoryOffset = m_DirectoryRevision = m_DirectoryTotal = 0;
 		m_DirectoryFilter = "all";
+		m_DirectorySignature = m_DirectoryCrypto = 0;
 		m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
 		m_NetDbView = m_NetDbView == NetDbView::Routers ? NetDbView::LeaseSets : NetDbView::Routers;
 		m_Scroll = 0;

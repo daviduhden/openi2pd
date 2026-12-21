@@ -666,6 +666,51 @@ namespace tui
 		"all", "valid", "expired", "ls1", "ls2", "encrypted", "meta"
 	};
 
+	/// Router queries may refine a capability with identity key
+	/// types. The numeric values are I2P identity codes, independent
+	/// of transport versions or local provider support.
+	struct RouterFilter
+	{
+		inline static constexpr std::array<std::string_view, 10> signatures {
+			"*", "7", "0", "1", "2", "3", "8", "9", "10", "11"
+		};
+		inline static constexpr std::array<std::string_view, 7> encryption {
+			"*", "4", "0", "1", "5", "6", "7"
+		};
+		std::string_view capability = "all";
+		int signature = -1, crypto = -1;
+
+		/// The returned capability refers to the static vocabulary.
+		static std::optional<RouterFilter> Parse (std::string_view filter)
+		{
+			RouterFilter result;
+			const auto split = filter.find (':');
+			const auto cap = std::ranges::find (RouterFilters, filter.substr (0, split));
+			if (cap == RouterFilters.end ()) return {};
+			result.capability = *cap;
+			if (split == filter.npos) return result;
+			filter.remove_prefix (split + 1);
+			const auto colon = filter.find (':');
+			if (colon == filter.npos) return {};
+			const auto decode = [] (const auto & values, std::string_view token, int & output)
+			{
+				if (token == "*") return true;
+				if (std::ranges::find (values, token) == values.end ()) return false;
+				const auto end = token.data () + token.size ();
+				auto [ptr, error] = std::from_chars (token.data (), end, output);
+				return error == std::errc {} && ptr == end;
+			};
+			if (!decode (signatures, filter.substr (0, colon), result.signature) ||
+				!decode (encryption, filter.substr (colon + 1), result.crypto)) return {};
+			return result;
+		}
+
+		bool Matches (uint16_t signing, uint16_t cipher) const noexcept
+		{
+			return (signature < 0 || signature == signing) && (crypto < 0 || crypto == cipher);
+		}
+	};
+
 	constexpr std::span<const std::string_view> DirectoryFilters (bool routers)
 	{
 		if (routers) return RouterFilters;
@@ -812,7 +857,8 @@ namespace tui
 			const auto filters = DirectoryFilters (routers);
 			if ((!routers && directory != "leases") || !offset || !revision || *offset >= 8192
 				|| *offset % 200 || (*offset && !*revision)
-				|| std::find (filters.begin (), filters.end (), filter) == filters.end ())
+				|| (routers ? !RouterFilter::Parse (filter)
+					: std::find (filters.begin (), filters.end (), filter) == filters.end ()))
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid directory page" });
 			request.type = routers ? RequestType::NetDbRouters : RequestType::NetDbLeaseSets;
 			request.limit = MAX_NETDB_RECORDS_PER_REQUEST;

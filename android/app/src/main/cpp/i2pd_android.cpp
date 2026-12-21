@@ -1382,6 +1382,8 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 				return NewStringChecked (env, TunnelCertificate (input.view ()));
 			if (verb.view () == "batch" && !revision)
 				return NewStringChecked (env, SubmitTunnelBatch (input.view ()));
+			if (!revision && verb.view () == "router-types")
+				return NewStringChecked (env, RouterTypesPage (input.view ()));
 			if (!revision && (verb.view () == "pool-preview" || verb.view () == "pool-apply"))
 				return NewStringChecked (env, SubmitPoolEdit (verb.view () == "pool-apply", input.view ()));
 			if (!revision && verb.view () == "pools")

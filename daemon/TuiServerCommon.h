@@ -199,6 +199,9 @@ namespace tui
 	std::string TunnelInventoryPage (size_t offset);
 	/// Return up to 16 live rows without labels or destination data.
 	std::string PoolPage (size_t offset);
+	/// Parse a router filter, page offset and revision. Return only
+	/// numeric types and caps, or an empty string on invalid input.
+	std::string RouterTypesPage (std::string_view input);
 	/// Empty means refused. Accepted is unresolved. A successful
 	/// preview returns one apply ticket, an applied edit returns ok.
 	std::string SubmitPoolEdit (bool apply, std::string_view input);

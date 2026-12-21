@@ -488,6 +488,9 @@ namespace tui
 				{ return key (a).first < key (b).first; });
 			uint64_t revision = 14695981039346656037ULL;
 			const auto mix = [&] (uint64_t value) { revision = (revision ^ value) * 1099511628211ULL; };
+			mix (i2p::util::Events ().Read ().generation);
+			mix (query.type == RequestType::NetDbRouters ? 1 : 2);
+			mix (partial);
 			for (char ch : query.argument) mix (static_cast<unsigned char> (ch));
 			for (const auto & row : rows)
 			{
@@ -506,23 +509,38 @@ namespace tui
 			if (rows.size () > query.limit) rows.resize (query.limit);
 		}
 
-		std::string BuildNetDbRouters (const Request & query)
+		std::string BuildNetDbRouters (const Request & query, bool typesOnly = false)
 		{
 			std::string payload;
+			const auto filter = RouterFilter::Parse (query.argument.empty () ? "all" : query.argument);
+			if (!filter) return {};
+			const auto cap = filter->capability;
 			auto routers = i2p::data::netdb.GetRouterInfosSnapshot (query.argument.empty () ? query.limit : 8193);
 			DirectoryPage (routers, query, [] (const auto & ri)
 				{ return std::pair { ri->GetIdentHash (), ri->GetTimestamp () }; },
-				[&] (const auto & ri) { return query.argument == "all" || (query.argument == "ff" && ri->IsFloodfill ())
-					|| (query.argument == "v4" && ri->IsV4 ()) || (query.argument == "v6" && ri->IsV6 ())
-					|| (query.argument == "reachable" && !ri->IsUnreachable ())
-					|| (query.argument == "family" && ri->VerifiedFamily () != 0)
-					|| (query.argument == "fast" && ri->IsHighBandwidth ())
-					|| (query.argument == "legacy" && ri->GetVersion () < i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION)
-					|| (query.argument == "modern" && ri->GetVersion () >= i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION);
+				[&] (const auto & ri)
+				{
+					const auto id = ri->GetIdentity ();
+					if (!id || !filter->Matches (id->GetSigningKeyType (), id->GetCryptoKeyType ())) return false;
+					return cap == "all" || (cap == "ff" && ri->IsFloodfill ())
+						|| (cap == "v4" && ri->IsV4 ()) || (cap == "v6" && ri->IsV6 ())
+						|| (cap == "reachable" && !ri->IsUnreachable ())
+						|| (cap == "family" && ri->VerifiedFamily () != 0)
+						|| (cap == "fast" && ri->IsHighBandwidth ())
+						|| (cap == "legacy" && ri->GetVersion () < i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION)
+						|| (cap == "modern" && ri->GetVersion () >= i2p::data::NETDB_MIN_HIGHBANDWIDTH_VERSION);
 				}, payload);
 			AppendField (payload, "netdb.routers.listed", routers.size ());
 			for (const auto & router : routers)
 			{
+				const auto id = router->GetIdentity ();
+				const auto types = id ? std::to_string (id->GetSigningKeyType ()) + "/" +
+					std::to_string (id->GetCryptoKeyType ()) : std::string {};
+				if (typesOnly)
+				{
+					AppendField (payload, "types", types + "/" + std::to_string (router->GetCaps ()));
+					continue;
+				}
 				std::string value = router->GetIdentHash ().ToBase64 ();
 				value.push_back ('|');
 				value.append (std::to_string (router->GetVersion ()));
@@ -548,6 +566,7 @@ namespace tui
 						: facts.declined ? "declined" : facts.connected ? "connected" : "resident";
 					value += "|" + std::string (reason) + "|" + std::to_string (facts.agreed)
 						+ "|" + std::to_string (facts.rejected);
+					if (query.argument.find (':') != std::string::npos) value += "|" + types;
 				}
 				AppendField (payload, "netdb.router", value);
 			}
@@ -1353,6 +1372,14 @@ namespace tui
 			if (profile && profile->name == name) return record;
 		}
 		return "new";
+	}
+
+	std::string RouterTypesPage (std::string_view input)
+	{
+		if (input.empty () || input.size () > 64) return {};
+		const auto query = ParseRequest ("I2PDTUI/1 NETDB-PAGE routers " + std::string (input));
+		if (!query || query->type != RequestType::NetDbRouters) return {};
+		return BuildNetDbRouters (*query, true);
 	}
 
 	std::string PoolPage (size_t offset)

@@ -265,6 +265,21 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers encrypted 0 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases family 0 0"));
 	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers all 8200 1"));
+	{
+		for (auto sig : RouterFilter::signatures)
+			for (auto enc : RouterFilter::encryption)
+			{
+				const auto filter = "ff:" + std::string (sig) + ":" + std::string (enc);
+				const auto query = ParseRequest ("I2PDTUI/1 NETDB-PAGE routers " + filter + " 200 1");
+				assert (query && query->argument == filter);
+				const auto decoded = RouterFilter::Parse (query->argument);
+				assert (decoded && decoded->capability == "ff");
+				assert (decoded->Matches (7, 4) == ((sig == "*" || sig == "7") && (enc == "*" || enc == "4")));
+			}
+		for (auto bad : { "ff:7", "ff:7:4:", "all:07:4", "ff:4:4", "ff:7:99", "v4::4", "*:7:*" })
+			assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers " + std::string (bad) + " 0 0"));
+		assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases all:*:* 0 0"));
+	}
 	assert (ParseRequest ("I2PDTUI/1 NETWORK-POLICY"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3/1"));

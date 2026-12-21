@@ -99,6 +99,14 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+Review `NETDB-PAGE` identity filters against Java NetDbRenderer's
+signature and encryption predicates. Use the RouterIdentity types,
+independent of advertised transport versions. Keep the 8192-entry
+sample and 200-row page ceilings and bind cursors to the same run,
+directory, filter and membership. Verify that changing the capability
+invalidates even an empty page. Android projects numeric rows only,
+without hashes, addresses, timestamps or profile histories.
+
 For diversity comparisons, keep the 20-observation floor per decile
 and require three distinct sampling slots per five-minute window.
 Repeat status reads must not manufacture evidence. Compare only adjacent

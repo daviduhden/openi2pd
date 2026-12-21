@@ -230,6 +230,17 @@ void TestClientRoundTrip (const std::string & path)
 	auto directoryPage = client.Request ("NETDB-PAGE routers all 0 0");
 	assert (directoryPage && directoryPage->find ("page.revision=") != std::string::npos);
 	assert (directoryPage->find ("page.stale=0") != std::string::npos);
+	{
+		const auto first = i2p::tui::RouterTypesPage ("ff:7:4 0 0");
+		assert (first.starts_with ("page.revision=") && first.find ("page.stale=0") != std::string::npos);
+		assert (first.find ("netdb.router=") == std::string::npos);
+		const auto cursor = first.substr (14, first.find ('\n') - 14);
+		assert (!cursor.empty ());
+		const auto changed = client.Request ("NETDB-PAGE routers v6:7:4 200 " + cursor);
+		assert (changed && changed->find ("page.stale=1") != std::string::npos);
+		assert (i2p::tui::RouterTypesPage ("ff:7:4 0 " + cursor) == first);
+		assert (i2p::tui::RouterTypesPage ("ff:7:4 0 0 other").empty ());
+	}
 	auto routers = client.Request ("NETDB-ROUTERS 5");
 	assert (routers.has_value ());
 	assert (routers->find ("netdb.routers.listed=") != std::string::npos);

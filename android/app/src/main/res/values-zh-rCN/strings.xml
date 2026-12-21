@@ -10,6 +10,13 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="am_directory_title">路由器筛选</string>
+    <string name="am_router_cap">能力</string>
+    <string name="am_router_sig">签名类型</string>
+    <string name="am_router_enc">加密类型</string>
+    <string name="am_directory_stale">页面不可用或已过期。请重新查询。</string>
+    <string name="am_directory_partial">仅抽样 8192 个路由器</string>
+    <string name="am_directory_columns">签名 / 加密 / 能力标志</string>
     <string name="trend_order">家族 / IPv4 / IPv6 · 平均峰值（十分位，0 表示未知）</string>
     <string name="trend_windows">5 分钟 · 上期 -> 本期</string>
     <string name="am_trend_alert">集中度上升时在此提示</string>
