@@ -92,6 +92,8 @@ jobs:
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-agent-skills.cmake
       - name: Validate modern-language policy without compiling
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-language-modernization.cmake
+      - name: Check control and upload security independently
+        run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-security.cmake
       - name: Inspect timer APIs before native compilation
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-timer-cancellation.cmake

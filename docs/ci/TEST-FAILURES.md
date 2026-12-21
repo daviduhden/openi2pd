@@ -5,6 +5,17 @@ and license details.
 
 # Test failure inventory
 
+## REL-400 upload source contract
+
+[Linux 50772255146](https://github.com/daviduhden/openi2pd/actions/runs/50772255146)
+on `25b1d680904fbfc748fdf7ee211b19332d13f6f9` reached CTest in GCC 13
+job 156677596515 and Clang 17 job 156677596668. Both failed only
+control-security-static at check-torrent-upload-loads.cmake line 80.
+The old inline rejection moved into Piece::CoversPayload. Verify the
+helper and upload call in order, including authentication and cache
+publication. The native scheduler tests passed on both compilers.
+Run the same guard in the independent manual static lane.
+
 ## REL-400 recovery driver quality gate
 
 [Validation 50772232552](https://github.com/daviduhden/openi2pd/actions/runs/50772232552/job/156677521150)

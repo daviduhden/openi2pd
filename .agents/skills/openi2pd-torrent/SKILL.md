@@ -130,6 +130,12 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+Audit Piece::CoversPayload and its call in Piece::ReadVerifiedBlock
+separately. Require exact fragment coverage before the cache fast path
+and authentication of fresh bytes before copying or warming the cache.
+Keep the method boundaries in check-torrent-upload-loads.cmake aligned
+with source edits. A different caller cannot witness this admission.
+
 Piece retirement must compare the expected block epoch and mutate the
 piece under one lock. Keep stale-write and stale-recheck controls in
 test-torrents-scheduler and the epoch operand in the upload source guard.

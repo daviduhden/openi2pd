@@ -257,6 +257,11 @@ workflow, run `gh`, build or test.
 
 ## Known issues and decisions
 
+The manual validation workflow runs check-control-security.cmake in
+skills-static as well as native CTest. Inspect its first failing include.
+A stale source check can mask later contracts even when native tests
+succeed. Retain all platform runs for the updated source contract.
+
 For compiler-floor jobs compare floor-ctest.xml and floor-root-Testing
 with build-floor/Testing/floor-unprivileged.xml. Require a unique run
 for each of the eight named cases after dropping privileges. CTest exit

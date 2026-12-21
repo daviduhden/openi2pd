@@ -69,10 +69,6 @@ foreach(required IN ITEMS
     "m_Closed = true;"
     "pieceBytes > MaxGlobalBytes - budget->outstandingUploadBytes"
     "m_Budget->outstandingUploadBytes -= bytes;"
-    "fragment.fragmentOffset != covered"
-    "if (covered != m_Size) return false;"
-    "if (!SHA1 (scratch.get (), m_Size, digest.data ()) || digest != expected) return false;"
-    "m_Data = std::move (scratch);"
     "m_IsVerified = SHA1 (m_Data.get (), m_Size, digest) &&"
     "if (!SHA1 (m_Info.data (), len, m_InfoHash.data ()))")
   string(FIND "${source}" "${required}" found)
@@ -81,12 +77,49 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 
-# A verified cache must be published only after scratch authentication.
-string(FIND "${source}" "if (!SHA1 (scratch.get (), m_Size, digest.data ())" hashed)
-string(FIND "${source}" "m_Data = std::move (scratch);" published)
-if(hashed LESS 0 OR published LESS hashed)
-  message(FATAL_ERROR "Upload scratch must authenticate before cache publication")
-endif()
+# The shared geometry check also serves rechecks and disk writes.
+# Neither caller can stand in for admission on the upload path.
+function(require_upload_steps first next_method)
+  string(FIND "${source}" "${first}" start)
+  string(FIND "${source}" "${next_method}" stop)
+  if(start LESS 0 OR stop LESS_EQUAL start)
+    message(FATAL_ERROR "Missing upload method boundaries for ${first}")
+  endif()
+  math(EXPR extent "${stop} - ${start}")
+  string(SUBSTRING "${source}" ${start} ${extent} method)
+  set(previous -1)
+  # Read individual arguments to preserve C++ statement terminators.
+  math(EXPR last "${ARGC} - 1")
+  foreach(index RANGE 2 ${last})
+    set(step "${ARGV${index}}")
+    string(FIND "${method}" "${step}" position)
+    if(position LESS_EQUAL previous)
+      message(FATAL_ERROR "Missing or out-of-order upload step in ${first}: ${step}")
+    endif()
+    set(previous ${position})
+  endforeach()
+endfunction()
+
+require_upload_steps("bool Piece::CoversPayload (" "bool Piece::VerifyPendingPayload ("
+  "size_t covered = 0;"
+  "for (const auto & fragment : fragments)"
+  "if (!fragment.file || !fragment.fragmentSize || fragment.fragmentOffset != covered"
+  "|| fragment.fragmentSize > m_Size - covered || fragment.fileOffset > fragment.file->GetFileLength ()"
+  "|| fragment.fragmentSize > fragment.file->GetFileLength () - fragment.fileOffset)"
+  "return false;"
+  "covered += fragment.fragmentSize;"
+  "return covered && covered == m_Size;")
+
+# Authenticate scratch before publishing any returned or cached bytes.
+require_upload_steps("bool Piece::ReadVerifiedBlock (" "void Piece::NewDataBufferLocked ("
+  "if (!CoversPayload (fragments)) return false;"
+  "if (CopyBlock (offset, len, out)) return true;"
+  "auto scratch = std::make_unique<uint8_t[]> (m_Size);"
+  "|| !fragment.file->Load ("
+  "if (!SHA1 (scratch.get (), m_Size, digest.data ()) || digest != expected) return false;"
+  "out.assign (scratch.get () + offset, scratch.get () + offset + len);"
+  "m_Data = std::move (scratch);"
+  "m_IsVerified = true;")
 
 string(FIND "${source}" "const auto resetSending = i2p::modern::ScopeExit ([&piece] { piece.SetIsSending (false); });" unwind)
 if(unwind LESS 0)
