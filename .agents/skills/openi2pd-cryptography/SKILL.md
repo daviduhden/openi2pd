@@ -93,6 +93,13 @@ executing project code, or inspect a real private key.
 
 ## Known issues and decisions
 
+Local family publication requires a freshly loaded, unique current
+self-signed P-256 certificate, exact subject and issuer and a matching
+installed key. Unknown remote families are tolerated by VerifyFamily,
+so that call alone cannot authorize membership. Stage both properties
+and atomically replace the complete signed RouterInfo. Keep the missing
+key, duplicate anchor, stale selection and leave cases in test-su3-bounds.
+
 - For `privsep.routersigner`, preserve the Ed25519/X25519 file split.
   The core reads the 391-byte identity and X25519 secret. The Linux
   worker reads that identity and the final Ed25519 seed, closes the

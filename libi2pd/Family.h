@@ -21,6 +21,7 @@
 #include <shared_mutex>
 #include <openssl/evp.h>
 #include "Identity.h"
+#include "FamilyName.h"
 #include "TrustInventory.h"
 
 namespace i2p
@@ -34,6 +35,7 @@ namespace data
 		std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey { nullptr, EVP_PKEY_free };
 		FamilyID id = 0;
 		TrustEntry trust {};
+		bool localIssuer = false;
 	};
 
 	class Families
@@ -47,6 +49,9 @@ namespace data
 		bool VerifyFamily (const std::string & family, const IdentHash & ident, std::string_view signature,
 			const char * key = nullptr) const;
 		FamilyID GetFamilyID (const std::string & family) const;
+		/// A fresh registry can authorize local publication only for
+		/// a unique current self-signed anchor with matching names.
+		bool CanPublish (const std::string & family) const;
 
 	private:
 		void LoadCertificate (const std::string & filename);
@@ -57,8 +62,9 @@ namespace data
 		std::map<std::string, FamilySigningKey> m_SigningKeys; // family -> verification key and id
 	};
 
+	/// Read installed material and verify the resulting signature.
+	/// Returns an empty string on any failure. No private export.
 	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident);
-	// return base64 signature of empty string in case of failure
 }
 }
 

@@ -38,6 +38,7 @@
 
 namespace i2p
 {
+class RouterContext;
 namespace data
 {
 	const char ROUTER_INFO_PROPERTY_LEASESETS[] = "netdb.knownLeaseSets";
@@ -539,6 +540,15 @@ namespace data
 			return m_Buffer ? m_Buffer->data () + offset : nullptr;
 		};
 		void UpdateBuffer (const uint8_t * buf, size_t len);
+		/// Publish an already signed snapshot in one swap. Readers
+		/// retaining the old buffer never observe a partial update.
+		void InstallSignedBuffer (std::shared_ptr<Buffer> candidate)
+		{
+			std::lock_guard lock (m_BufferMutex);
+			m_IsBufferScheduledToDelete.store (false);
+			m_Buffer.swap (candidate);
+		}
+		void SetLocalFamilyID (FamilyID id) { m_FamilyID.store (id); }
 		void SetBufferLen (size_t len)
 		{
 			std::lock_guard<std::mutex> l (m_BufferMutex);
@@ -632,6 +642,12 @@ namespace data
 		bool UpdateSSU2Introducer (const IdentHash & h, bool v4, uint32_t iTag, uint32_t iExp);
 
 	private:
+		friend class i2p::RouterContext;
+		/// The caller must hold the local descriptor lock and verify
+		/// the pair against installed material before signing. An empty
+		/// pair leaves the family. Failure retains the prior snapshot.
+		bool CommitFamily (const PrivateKeys & keys, const std::string & family,
+			const std::string & signature, FamilyID id);
 		void WriteToStream (std::ostream & s) const;
 		void UpdateCapsProperty ();
 		void WriteString (const std::string & str, std::ostream & s) const;

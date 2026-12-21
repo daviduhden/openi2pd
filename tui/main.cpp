@@ -172,6 +172,8 @@ enum class PromptKind
 	ConfirmTransit,
 	ConfirmOnline,
 	ConfirmReseed,
+	FamilyName,
+	ConfirmFamily,
 	ConfirmLocalReseed,
 	ManagedName,
 	RetireName,
@@ -1780,6 +1782,7 @@ private:
 	Tab m_Tab = Tab::Status;
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
+	std::string m_PreviousFamily, m_PendingFamily;
 	bool m_ShowTrust = false;
 	size_t m_TrustOffset = 0;
 	std::map<std::string, std::string> m_Trust;
@@ -3697,6 +3700,29 @@ void App::CommitPrompt ()
 		return;
 	}
 
+	if (kind == PromptKind::FamilyName)
+	{
+		if ((input != "-" && !i2p::data::IsLocalFamilyName (input)) || input == m_PreviousFamily)
+		{
+			SetStatus ("Invalid or unchanged family", true);
+			return;
+		}
+		m_PendingFamily = input;
+		BeginPrompt (PromptKind::ConfirmFamily, i2p::i18n::tr (
+			"Public link for this run: %s -> %s. Confirm? [y/N] ",
+			m_PreviousFamily.c_str (), m_PendingFamily.c_str ()));
+		return;
+	}
+	if (kind == PromptKind::ConfirmFamily)
+	{
+		if (IsAffirmative (ToLowerAscii (Trim (input))))
+		{
+			SendAdminCommand ("ADMIN FAMILY-SET " + m_PreviousFamily + " " + m_PendingFamily);
+			m_Trust.clear ();
+		}
+		return;
+	}
+
 	if (kind == PromptKind::PlanField)
 	{
 		const auto i = m_PlanIndex;
@@ -5299,6 +5325,9 @@ void App::DrawNetDb (int top, int height, int width)
 			if (row < top + height) PutLine (row++, "  " + text, width);
 		};
 		line (std::string (i2p::i18n::tr ("Trust at load time | t back | [ ] page")));
+		const auto membership = field ("membership");
+		if (membership == "-" || i2p::data::IsLocalFamilyName (membership))
+			show ("Family | J change", membership);
 		line (std::string (i2p::i18n::tr ("Loaded / rejected / revoked / date or digest alerts")));
 		for (const std::string purpose : { "family", "reseed" })
 		{
@@ -7009,6 +7038,11 @@ void App::HandleKey (int key)
 		case ']':
 			if (m_TrustOffset + 6 < ToU64 (MapValue (m_Trust, "total"))) m_TrustOffset += 6;
 			m_Trust.clear ();
+			return;
+		case 'J':
+			m_PreviousFamily = MapValue (m_Trust, "membership");
+			if (m_PreviousFamily == "-" || i2p::data::IsLocalFamilyName (m_PreviousFamily))
+				BeginPrompt (PromptKind::FamilyName, "Installed family (- to leave): ");
 			return;
 		case 'b': case 'B': case 'u': case 'U': case 'f': case 'n': case 'N': return;
 		default: break;

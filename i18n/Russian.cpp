@@ -38,6 +38,10 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Family | J change", "Семейство | J изменить" },
+			{ "Installed family (- to leave): ", "Установленное семейство (- для выхода): " },
+			{ "Invalid or unchanged family", "Семейство неверно или не изменилось" },
+			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "Публичная связь на этот сеанс: %s -> %s. Подтвердить? [д/Н] " },
 			{ "Worker log drops", "Потери при отправке журналов" },
 			{ "RouterInfo signer", "Подпись RouterInfo" },
 			{ "Last signature verified", "Последняя подпись проверена" },

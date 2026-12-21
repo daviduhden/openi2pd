@@ -32,6 +32,10 @@ namespace i18n
 		static bool rtl = false;
 
 		static const LocaleStrings strings {
+			{ "Family | J change", "路由器家族 | J 更改" },
+			{ "Installed family (- to leave): ", "已安装的家族（- 退出）： " },
+			{ "Invalid or unchanged family", "家族无效或未更改" },
+			{ "Public link for this run: %s -> %s. Confirm? [y/N] ", "本次运行公开关联：%s -> %s。确认？[y/N] " },
 			{ "Worker log drops", "日志进程发送丢失数" },
 			{ "RouterInfo signer", "RouterInfo 签名" },
 			{ "Last signature verified", "上次签名验证通过" },

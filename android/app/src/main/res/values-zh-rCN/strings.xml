@@ -691,6 +691,8 @@ Defines native Android application resources.
     <string name="peer_scheduled">已安排节点测试</string>
     <string name="peer_unavailable">测试不可用或请求过于频繁</string>
     <string name="about_family">家族证书</string>
+    <string name="about_membership_none">未加入路由器家族</string>
+    <string name="about_membership_verified">发布时已验证家族 · %1$s</string>
     <string name="about_reseed">重新播种证书</string>
     <string name="about_trust_failed">加载失败</string>
     <string name="about_trust_unloaded">尚未加载</string>

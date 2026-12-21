@@ -60,6 +60,11 @@ public final class RouterControlCodecTest {
                 + "family.rejected=2\nfamily.revoked=1\nfamily.warnings=0\n";
         assertEquals(new TrustSummary(true, true, 3, 2, 1, 0), TrustSummary.parse(rows, "family"));
         assertNull(TrustSummary.parse(rows, "reseed"));
+        assertEquals("team", TrustSummary.membership(rows + "membership=team\n"));
+        assertEquals("-", TrustSummary.membership("membership=-"));
+        assertNull(TrustSummary.membership("membership=../key"));
+        assertNull(TrustSummary.membership("membership=a\nmembership=b"));
+        assertNull(RouterControlOp.decode(op, 0, 0, new String[]{"ADMIN FAMILY-SET - team"}));
         assertNull(TrustSummary.parse(rows + "family.loaded=bad", "family"));
     }
 

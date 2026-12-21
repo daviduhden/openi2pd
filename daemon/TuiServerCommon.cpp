@@ -1563,6 +1563,8 @@ namespace tui
 					}
 				};
 				append ("family", i2p::data::netdb.GetFamilies ().GetTrustInventory ());
+				const auto member = i2p::context.GetFamily ();
+				AppendField (rows, "membership", member.empty () ? std::string ("-") : member);
 				append ("reseed", i2p::data::netdb.GetReseedTrust ());
 				AppendField (rows, "total", cursor);
 				AppendField (rows, "count", emitted);
@@ -1620,6 +1622,15 @@ namespace tui
 				i2p::util::NetworkPlanStore::Instance ().Publish (
 					[&] (auto key, const auto & value) { AppendField (rows, key, value); });
 				return makeOk (rows);
+			}
+			case RequestType::AdminSetFamily:
+			{
+				AdminCommand command { AdminCommandKind::SetFamily };
+				if (request->argument.size () >= sizeof (command.name)
+					|| request->argument2.size () >= sizeof (command.destination)) return makeOk ("result=error\n");
+				std::copy (request->argument.begin (), request->argument.end (), command.name);
+				std::copy (request->argument2.begin (), request->argument2.end (), command.destination);
+				return runAdmin ("family-set", command);
 			}
 			case RequestType::AdminNetworkPolicy:
 			{

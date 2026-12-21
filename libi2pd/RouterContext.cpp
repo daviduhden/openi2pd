@@ -1127,21 +1127,24 @@ std::string RouterContext::GetRouterInfoProperty (const std::string & key) const
 	return m_RouterInfo.GetProperty (key);
 }
 
-void RouterContext::SetFamily (const std::string & family)
+bool RouterContext::SetFamily (const std::string & family, std::optional<std::string_view> expected)
 {
 	std::string signature;
-	if (family.length () > 0) signature = i2p::data::CreateFamilySignature (family, GetIdentHash ());
-	std::lock_guard<std::mutex> l (m_RouterInfoMutex);
-	if (signature.length () > 0)
+	i2p::data::FamilyID id = 0;
+	if (!family.empty ())
 	{
-		m_RouterInfo.SetProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY, family);
-		m_RouterInfo.SetProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY_SIG, signature);
+		if (m_RouterSigner || !m_Keys.GetPublic () || !i2p::data::IsLocalFamilyName (family)) return false;
+		signature = i2p::data::CreateFamilySignature (family, GetIdentHash ());
+		if (signature.empty ()) return false;
+		id = i2p::data::netdb.GetFamilies ().GetFamilyID (family);
 	}
-	else
-	{
-		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY);
-		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY_SIG);
-	}
+	std::lock_guard lock (m_RouterInfoMutex);
+	const auto current = m_RouterInfo.GetProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY);
+	if (expected && current != *expected) return false;
+	if (family.empty () && current.empty ()) return true;
+	if (m_RouterSigner || !m_RouterInfo.CommitFamily (m_Keys, family, signature, id)) return false;
+	SaveSignedRouterInfoLocked ();
+	return true;
 }
 
 void RouterContext::SetBandwidth (char L)
@@ -1773,6 +1776,11 @@ bool RouterContext::Load ()
 		m_IsFloodfill.store (m_RouterInfo.IsDeclaredFloodfill (), std::memory_order_relaxed);
 		m_RouterInfo.SetProperty ("router.version", I2P_VERSION);
 		m_RouterInfo.DeleteProperty ("coreVersion"); // TODO: remove later
+		// The cached descriptor cannot authorize a new membership.
+		// Startup must verify the configured name and installed pair.
+		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY);
+		m_RouterInfo.DeleteProperty (i2p::data::ROUTER_INFO_PROPERTY_FAMILY_SIG);
+		m_RouterInfo.DeleteProperty ("family.key");
 	}
 	else
 	{

@@ -30,6 +30,7 @@
 #include "Modern.h"
 #include "Reseed.h"
 #include "Family.h"
+#include "RouterContext.h"
 
 namespace
 {
@@ -151,6 +152,57 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	assert (familyTrust.complete);
 	assert (familyTrust.loaded == (curve == NID_X9_62_prime256v1 ? 1u : 0u));
 	assert (familyTrust.loaded + familyTrust.rejected == 1);
+	assert (!families.CanPublish ("list-authority"));
+	if (curve == NID_X9_62_prime256v1)
+	{
+		const auto home = root / "local";
+		std::filesystem::create_directories (home / "family");
+		i2p::fs::DetectDataDir (home.string ());
+		const auto keyPath = home / "family" / "team.key";
+		std::unique_ptr<BIO, decltype (&BIO_free)> pem (BIO_new (BIO_s_mem ()), BIO_free);
+		assert (pem && PEM_write_bio_PrivateKey (pem.get (), key.get (), nullptr, nullptr, 0, nullptr, nullptr) == 1);
+		char * data = nullptr;
+		const auto length = BIO_get_mem_data (pem.get (), &data);
+		assert (length > 0 && data);
+		assert (i2p::fs::AtomicWritePrivate (keyPath.string (), { data, static_cast<size_t> (length) }));
+		OPENSSL_cleanse (data, static_cast<size_t> (length));
+		std::unique_ptr<X509, decltype (&X509_free)> localCert (X509_dup (cert.get ()), X509_free);
+		std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> localName (X509_NAME_new (), X509_NAME_free);
+		constexpr unsigned char cn[] = "team.family.i2p.net";
+		assert (localCert && localName
+			&& X509_NAME_add_entry_by_txt (localName.get (), "CN", MBSTRING_ASC, cn, -1, -1, 0) == 1);
+		assert (X509_set_subject_name (localCert.get (), localName.get ()) == 1);
+		assert (X509_set_issuer_name (localCert.get (), localName.get ()) == 1);
+		assert (X509_sign (localCert.get (), key.get (), md) > 0);
+		const auto anchor = root / "family" / "team.crt";
+		{
+			std::unique_ptr<BIO, decltype (&BIO_free)> file (BIO_new_file (anchor.string ().c_str (), "w"), BIO_free);
+			assert (file && PEM_write_bio_X509 (file.get (), localCert.get ()) == 1);
+		}
+		i2p::RouterContext router;
+		router.Init ();
+		assert (!router.SetFamily ("other"));
+		assert (router.SetFamily ("team", std::string_view {}));
+		assert (router.GetFamily () == "team");
+		i2p::data::Families loaded;
+		loaded.LoadCertificates ();
+		assert (loaded.CanPublish ("team"));
+		assert (loaded.VerifyFamily ("team", router.GetIdentity ()->GetIdentHash (),
+			router.GetRouterInfoProperty ("family.sig")));
+		const auto previousBody = router.GetRouterInfo ().GetSharedBuffer ();
+		assert (previousBody);
+		assert (!router.SetFamily ("", "stale"));
+		const auto duplicate = root / "family" / "duplicate.crt";
+		std::filesystem::copy_file (anchor, duplicate);
+		assert (!router.SetFamily ("team"));
+		std::filesystem::remove (duplicate);
+		std::filesystem::remove (keyPath);
+		assert (!router.SetFamily ("team"));
+		assert (router.GetRouterInfo ().GetSharedBuffer () == previousBody);
+		assert (router.SetFamily ("", "team"));
+		assert (router.GetFamily ().empty () && router.GetRouterInfoProperty ("family.sig").empty ());
+		assert (router.GetRouterInfo ().GetSharedBuffer () != previousBody);
+	}
 	auto bytes = HeaderPrefix ();
 	AppendBe16 (bytes, 0);
 	AppendBe16 (bytes, type);

@@ -170,6 +170,12 @@ static void TestRequests ()
 	assert (ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/3/3/1"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN NETWORK-POLICY 0/256/128/256/3/3/0/3"));
+	const auto join = ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET - example");
+	assert (join && join->type == RequestType::AdminSetFamily && join->argument == "-" && join->argument2 == "example");
+	assert (ParseRequest ("I2PDTUI/1 ADMIN FAMILY-SET example -"));
+	for (const char * invalid : { "- -", "same same", "a", "a b c", "a ../key", "- Upper", "- a..b",
+		"- com1", "- nul.test", "- 123456789012345678901234567890123" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 ADMIN FAMILY-SET ") + invalid));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 4"));
 	assert (ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 6"));
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN PEERTEST 5"));

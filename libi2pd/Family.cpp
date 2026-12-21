@@ -26,6 +26,7 @@
 #include "FS.h"
 #include "Log.h"
 #include "Family.h"
+#include "PrivateInput.h"
 #include "Config.h"
 
 namespace i2p
@@ -52,9 +53,23 @@ namespace data
 				X509_get_issuer_name (cert), NID_commonName, name.data (), static_cast<int> (name.size ()));
 			if (length <= 0) return { };
 			std::string_view view (name.data (), static_cast<size_t> (length));
-			const auto suffix = view.find (".family");
-			if (suffix != std::string_view::npos) view = view.substr (0, suffix);
+			constexpr std::string_view suffix = ".family.i2p.net";
+			if (view.ends_with (suffix)) view.remove_suffix (suffix.size ());
+			else if (const auto pos = view.find (".family"); pos != std::string_view::npos)
+				view = view.substr (0, pos);
 			return std::string (view);
+		}
+
+		bool MatchesLocalName (const X509_NAME * name, const std::string & family)
+		{
+			if (!name) return false;
+			const int first = X509_NAME_get_index_by_NID (name, NID_commonName, -1);
+			if (first < 0 || X509_NAME_get_index_by_NID (name, NID_commonName, first) >= 0) return false;
+			std::array<char, 256> cn {};
+			const int length = i2p::crypto::GetX509NameTextByNID (
+				name, NID_commonName, cn.data (), static_cast<int> (cn.size ()));
+			return length > 0 && std::string_view (cn.data (), static_cast<size_t> (length))
+				== family + ".family.i2p.net";
 		}
 	}
 
@@ -104,10 +119,18 @@ namespace data
 			return;
 		}
 
+		const bool local = IsLocalFamilyName (family)
+			&& MatchesLocalName (X509_get_subject_name (cert.get ()), family)
+			&& MatchesLocalName (X509_get_issuer_name (cert.get ()), family)
+			&& X509_verify (cert.get (), pkey.get ()) == 1;
 		FamilySigningKey entry { std::move (pkey), static_cast<FamilyID> (m_SigningKeys.size () + 1),
-			TrustEntry::Observe (cert.get ()) };
-		if (!m_SigningKeys.emplace (family, std::move (entry)).second)
+			TrustEntry::Observe (cert.get ()), local };
+		auto [it, inserted] = m_SigningKeys.emplace (family, std::move (entry));
+		if (!inserted)
+		{
+			it->second.localIssuer = false;
 			LogPrint (eLogError, "Family: Duplicated family name ", family);
+		}
 	}
 
 	TrustInventory Families::GetTrustInventory () const
@@ -217,22 +240,36 @@ namespace data
 		return 0;
 	}
 
+	bool Families::CanPublish (const std::string & family) const
+	{
+		std::shared_lock lock (m_SigningKeysMutex);
+		auto it = m_SigningKeys.find (family);
+		return m_Trust.complete && it != m_SigningKeys.end () && it->second.localIssuer
+			&& it->second.trust.current && !it->second.trust.fingerprint.empty ();
+	}
+
 	std::string CreateFamilySignature (const std::string & family, const IdentHash & ident)
 	{
-		const auto filename = i2p::fs::DataDirPath ("family", (family + ".key"));
-		if (family.length () + IdentHash::len > 100)
+		if (!IsLocalFamilyName (family)) return {};
+		// Publication must use the current on-disk anchors. The
+		// remote verification cache deliberately retains old keys.
+		Families installed;
+		installed.LoadCertificates ();
+		if (!installed.CanPublish (family)) return {};
+		PkeyPtr pkey (nullptr, EVP_PKEY_free);
+		try
 		{
-			LogPrint (eLogError, "Family: ", family, " is too long");
-			return { };
+			const auto leaf = std::string ("family") + i2p::fs::dirSep + family + ".key";
+			pkey = i2p::fs::ReadPrivateLeaf (leaf.c_str (), 16384, [] (std::string_view key)
+				{
+					BioPtr bio (BIO_new_mem_buf (key.data (), static_cast<int> (key.size ())), BIO_free);
+					auto refusePassword = [] (char *, int, int, void *) { return 0; };
+					return PkeyPtr (bio ? PEM_read_bio_PrivateKey (
+						bio.get (), nullptr, refusePassword, nullptr) : nullptr, EVP_PKEY_free);
+				});
 		}
-
-		BioPtr bio (BIO_new_file (filename.c_str (), "r"), BIO_free);
-		PkeyPtr pkey (bio ? PEM_read_bio_PrivateKey (bio.get (), nullptr, nullptr, nullptr) : nullptr, EVP_PKEY_free);
-		if (!pkey)
-		{
-			LogPrint (eLogError, "Family: No private key in ", filename);
-			return { };
-		}
+		catch (const std::runtime_error &) { return {}; }
+		if (!pkey) return {};
 		const int curve = GetFamilyKeyCurve (pkey.get ());
 		if (curve != NID_X9_62_prime256v1)
 		{
@@ -263,7 +300,9 @@ namespace data
 		if (!r || !s || !i2p::crypto::bn2buf (r, signature.data (), 32)
 			|| !i2p::crypto::bn2buf (s, signature.data () + 32, 32))
 			return { };
-		return ByteStreamToBase64 (signature.data (), signature.size ());
+		auto encoded = ByteStreamToBase64 (signature.data (), signature.size ());
+		if (!installed.VerifyFamily (family, ident, encoded)) return {};
+		return encoded;
 	}
 }
 }

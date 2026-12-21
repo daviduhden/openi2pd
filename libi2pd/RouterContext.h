@@ -20,6 +20,8 @@
 #include <atomic>
 #include <future>
 #include <string>
+#include <optional>
+#include <string_view>
 #include <memory>
 #include <mutex>
 #include <unordered_set>
@@ -206,7 +208,10 @@ public:
 	/// Throws on signing failure, preserving the previous role.
 	/// The caller coordinates netDb membership outside its locks.
 	void SetFloodfill (bool floodfill);
-	void SetFamily (const std::string & family);
+	/// Verify installed material before the descriptor lock. Commit
+	/// the signed snapshot only if the expected old name still
+	/// matches. Empty means leave. Persistence is asynchronous.
+	bool SetFamily (const std::string & family, std::optional<std::string_view> expected = std::nullopt);
 	std::string GetFamily () const;
 	// Read-only access to a property on the live RouterInfo under the same
 	// mutex used by its mutators. Prefer this over

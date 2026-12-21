@@ -77,7 +77,11 @@ public class AboutFragment extends Fragment {
             if (!Boolean.TRUE.equals(connected)) return;
             model.addressReview("TRUST", raw -> {
                 if (!isAdded() || getView() != view) return;
-                trust.setText(trustLine(R.string.about_family, raw, "family") + "\n"
+                String member = TrustSummary.membership(raw);
+                String label = member == null ? getString(R.string.value_unknown)
+                        : member.equals("-") ? getString(R.string.about_membership_none)
+                        : getString(R.string.about_membership_verified, member);
+                trust.setText(label + "\n" + trustLine(R.string.about_family, raw, "family") + "\n"
                         + trustLine(R.string.about_reseed, raw, "reseed"));
             });
         });

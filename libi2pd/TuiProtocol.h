@@ -21,6 +21,7 @@
 #include <algorithm>
 #include "Expected.h"
 #include "NetworkPlan.h"
+#include "FamilyName.h"
 #include <limits>
 #include <optional>
 #include <string>
@@ -184,6 +185,7 @@ namespace tui
 		AdminLogWindow,
 		LogWindows,
 		AdminReseed,
+		AdminSetFamily,
 		AdminPeerTest,
 		NetworkPolicy,
 		AdminNetworkPolicy,
@@ -833,6 +835,17 @@ namespace tui
 				request.adminValue = *index;
 				request.argument = std::string (level);
 				request.type = RequestType::AdminLogLevel;
+			}
+			else if (action == "FAMILY-SET")
+			{
+				const auto before = detail::NextToken (rest);
+				const auto after = detail::NextToken (rest);
+				if ((before != "-" && !i2p::data::IsLocalFamilyName (before))
+					|| (after != "-" && !i2p::data::IsLocalFamilyName (after)) || before == after)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid membership" });
+				request.type = RequestType::AdminSetFamily;
+				request.argument = before;
+				request.argument2 = after;
 			}
 			else if (action == "NETWORK-POLICY")
 			{

@@ -40,6 +40,7 @@
 #include "PostQuantum.h"
 #endif
 #include "PersistentStorage.h"
+#include "Modern.h"
 #include "RouterInfo.h"
 
 namespace i2p
@@ -2017,14 +2018,13 @@ namespace data
 				: static_cast<bool> (privateKeys.SignVerified (input, output));
 			if (signedOK)
 			{
-				UpdateBuffer ((const uint8_t *)body.data (), len);
-				auto buffer = GetSharedBuffer ();
-				if (buffer && buffer->GetBufferLen () == len)
+				auto buffer = NewBuffer ();
+				if (buffer && len + signatureLen <= buffer->size ())
 				{
-					// len + signatureLen is bounded by MAX_RI_BUFFER_SIZE
-					// above and the signature has exactly signatureLen bytes.
-					memcpy (buffer->data () + len, signature.data (), signatureLen);
-					SetBufferLen (len + signatureLen);
+					std::memcpy (buffer->data (), body.data (), len);
+					std::memcpy (buffer->data () + len, signature.data (), signatureLen);
+					buffer->SetBufferLen (len + signatureLen);
+					InstallSignedBuffer (std::move (buffer));
 					return true;
 				}
 				LogPrint (eLogError, "RouterInfo: Can't allocate buffer for our RouterInfo");
@@ -2037,6 +2037,38 @@ namespace data
 		// Do not leave m_Timestamp newer than the retained (old) buffer.
 		SetTimestamp (previousTimestamp);
 		return false;
+	}
+
+	bool LocalRouterInfo::CommitFamily (const PrivateKeys & keys, const std::string & family,
+		const std::string & signature, FamilyID id)
+	{
+		if (family.empty () != signature.empty ()) return false;
+		if (!family.empty () && (!IsLocalFamilyName (family) || !keys.GetPublic ()
+			|| !netdb.GetFamilies ().VerifyFamily (family, keys.GetPublic ()->GetIdentHash (), signature)))
+			return false;
+		auto candidate = m_Properties;
+		candidate.erase ("family.key");
+		if (family.empty ())
+		{
+			candidate.erase (ROUTER_INFO_PROPERTY_FAMILY);
+			candidate.erase (ROUTER_INFO_PROPERTY_FAMILY_SIG);
+		}
+		else
+		{
+			candidate[ROUTER_INFO_PROPERTY_FAMILY] = family;
+			candidate[ROUTER_INFO_PROPERTY_FAMILY_SIG] = signature;
+		}
+		const auto timestamp = GetTimestamp ();
+		m_Properties.swap (candidate);
+		auto restore = i2p::modern::ScopeExit ([&] () noexcept
+			{
+				m_Properties.swap (candidate);
+				SetTimestamp (timestamp);
+			});
+		if (!CreateBuffer (keys)) return false;
+		SetLocalFamilyID (id);
+		restore.dismiss ();
+		return true;
 	}
 
 	void LocalRouterInfo::UpdateCaps (uint8_t caps)

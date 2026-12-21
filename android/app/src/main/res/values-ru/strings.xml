@@ -703,6 +703,8 @@ Defines native Android application resources.
     <string name="peer_scheduled">Проверка запланирована</string>
     <string name="peer_unavailable">Проверка недоступна или недавно запрошена</string>
     <string name="about_family">Сертификаты семейств</string>
+    <string name="about_membership_none">Маршрутизатор вне семейства</string>
+    <string name="about_membership_verified">Семейство проверено при публикации · %1$s</string>
     <string name="about_reseed">Сертификаты пересева</string>
     <string name="about_trust_failed">ошибка загрузки</string>
     <string name="about_trust_unloaded">не загружено</string>

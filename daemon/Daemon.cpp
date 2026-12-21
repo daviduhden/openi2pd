@@ -408,6 +408,19 @@ namespace util
 				SetAdminResultMessage (
 					result, command.enabled ? "transit tunnels enabled" : "transit tunnels disabled");
 				break;
+			case AdminCommandKind::SetFamily:
+			{
+				const auto before = BoundedAdminText (command.name, sizeof (command.name));
+				const auto after = BoundedAdminText (command.destination, sizeof (command.destination));
+				if ((before != "-" && !i2p::data::IsLocalFamilyName (before))
+					|| (after != "-" && !i2p::data::IsLocalFamilyName (after)) || before == after)
+					result.code = AdminResultCode::Invalid;
+				else if (!i2p::context.SetFamily (after == "-" ? std::string {} : std::string (after),
+					before == "-" ? std::string_view {} : before))
+					result.code = AdminResultCode::Failed;
+				SetAdminResultMessage (result, result.code == AdminResultCode::Ok ? "applied" : "refused");
+				break;
+			}
 			case AdminCommandKind::NetworkPolicy:
 			{
 				const auto plan = NetworkPlan::Parse (command.name);
@@ -1571,8 +1584,11 @@ namespace util
 
 		std::string family;
 		i2p::config::GetOption ("family", family);
-		i2p::context.SetFamily (family);
-		if (family.length () > 0) LogPrint (eLogInfo, "Daemon: Router family set to ", family);
+		if (!i2p::context.SetFamily (family))
+		{
+			LogPrint (eLogError, "Daemon: Router family enrollment failed");
+			return false;
+		}
 
 		bool trust;
 		i2p::config::GetOption ("trust.enabled", trust);

@@ -118,6 +118,8 @@ I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL|IMMEDIATE|CANCEL
 I2PDTUI/1 ADMIN RELOAD TUNNELS
 I2PDTUI/1 ADMIN BANDWIDTH K|L|M|N|O|P|X
 I2PDTUI/1 ADMIN SHARE 0..100
+I2PDTUI/1 TRUST [offset]
+I2PDTUI/1 ADMIN FAMILY-SET <expected-name-or-dash> <new-name-or-dash>
 I2PDTUI/1 ADMIN ADDRESS-ADD <name.i2p> <full-base64-destination>
 I2PDTUI/1 ADMIN ADDRESS-REPLACE <name.i2p> <full-base64-destination>
 I2PDTUI/1 ADMIN ADDRESS-REMOVE <name.i2p>
@@ -230,6 +232,15 @@ response is still subject to the 256 KiB payload limit. Unknown fields must be
 ignored, so later schemas can add fields without a new protocol version.
 
 Any argument after `CONFIG` is rejected with error code 4 (`BadArgument`).
+`TRUST` includes the `membership` label verified at publication or a
+single dash for no family. On the NetDb trust panel (`t`), press `J`
+to preview a change and confirm it. Joining creates a public link to
+other members. Leaving cannot erase past advertisements. Changes apply
+until restart, when the configured `family` is checked again. An
+unexpected current name, invalid installed material or delegated router
+signer prevents a change. The Android About screen only reads this
+label. Neither endpoint accepts key material, paths or certificate data.
+
 `CONFIG` is read-only in version 1. There is no `CONFIG-SET` command: it is
 rejected as an unknown command (error code 3), exactly like any other
 unrecognised command. A safe writer requires validating a named allowlisted
