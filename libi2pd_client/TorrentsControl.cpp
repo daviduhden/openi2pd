@@ -13,6 +13,7 @@
 #ifndef NO_TORRENTS
 
 #include "TorrentsControl.h"
+#include "Torrents.h"
 
 #include <fstream>
 #include <algorithm>
@@ -188,8 +189,12 @@ namespace torrents
 		return out;
 	}
 
-	std::string BuildTorrentMagnet (const std::array<uint8_t, 20> & infoHash, std::string_view name)
+	std::string BuildTorrentMagnet (const Torrent & torrent)
 	{
+		if (!torrent.IsValid () || torrent.IsPrivate () || torrent.IsRemoved ()
+			|| torrent.GetError () == eTorrentErrorMalformedMetaInfo) return { };
+		const auto & infoHash = torrent.GetInfoHash ();
+		const auto name = torrent.GetName ();
 		std::string magnet = "magnet:?xt=urn:btih:";
 		magnet += ToHexString (std::span<const uint8_t> (infoHash.data (), infoHash.size ()));
 		if (!name.empty ())

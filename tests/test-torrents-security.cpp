@@ -1146,12 +1146,27 @@ void TestInitialDiscoveryAuthority ()
 	assert (!TorrentDiscoveryTestAccess::Dispatch (*tunnel, replacement, { }, { }));
 	assert (trackers == 1 && dht == 1);
 
+	// Both wire-facing controls use the same public-only builder.
+	Torrent publicTorrent (MakeSingleFileTorrent ());
+	const auto magnet = BuildTorrentMagnet (publicTorrent);
+	assert (magnet.starts_with ("magnet:?xt=urn:btih:") && magnet.find ("&tr=") == std::string::npos);
+	const auto parsed = ParseTorrentMagnet (magnet);
+	assert (parsed && parsed->infoHash == publicTorrent.GetInfoHash ());
+	publicTorrent.MarkRemoved ();
+	assert (BuildTorrentMagnet (publicTorrent).empty ());
 	// Private metadata may contact its configured tracker, never DHT.
 	const auto privateInfo
 		= Dict ({ { "length", "i16384e" }, { "name", Bytes ("private.bin") }, { "piece length", "i16384e" },
 			{ "pieces", Bytes (std::string (SHA_DIGEST_LENGTH, 'A')) }, { "private", "i1e" } });
 	torrent = std::make_shared<Torrent> (Dict ({ { "info", privateInfo } }));
 	assert (torrent->IsValid () && torrent->IsPrivate ());
+	assert (BuildTorrentMagnet (*torrent).empty ());
+	Torrent unresolved (torrent->GetInfoHash ());
+	unresolved.SetName ("display only");
+	assert (BuildTorrentMagnet (unresolved).empty ());
+	assert (unresolved.ParseInfo (privateInfo) == privateInfo.size ());
+	assert (unresolved.IsValid () && unresolved.IsPrivate ());
+	assert (BuildTorrentMagnet (unresolved).empty ());
 	TorrentDiscoveryTestAccess::Prepare (*tunnel, torrent, true);
 	assert (discover ());
 	assert (trackers == 2 && dht == 1);

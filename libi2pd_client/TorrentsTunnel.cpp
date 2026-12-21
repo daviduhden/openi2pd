@@ -1717,7 +1717,7 @@ namespace torrents
 			info.status = std::string (TorrentStatusToken (torrent->GetStatus ()));
 			info.error = std::string (torrent->GetErrorStr ());
 			info.hash = ToHexString (torrent->GetInfoHash ());
-			info.magnet = BuildTorrentMagnet (torrent->GetInfoHash (), info.name);
+			info.magnet = BuildTorrentMagnet (*torrent);
 			info.metaComment = std::string (torrent->GetMetaComment ());
 			info.createdBy = std::string (torrent->GetCreatedBy ());
 

@@ -17,9 +17,7 @@
 #include <cstring>
 #include <algorithm>
 #include <boost/json.hpp>
-#include <boost/url.hpp>
-#include <boost/url/encode.hpp>
-#include <boost/url/grammar/alnum_chars.hpp>
+
 #include <boost/algorithm/hex.hpp>
 #include <vector>
 #include <array>
@@ -663,27 +661,7 @@ namespace torrents
 					return boost::json::value (hexHash);
 				} },
 			{ "magnetLink",
-				[] (std::shared_ptr<Torrent> torrent)
-				{
-					std::string hexHash;
-					boost::algorithm::hex (
-						torrent->GetInfoHash ().begin (), torrent->GetInfoHash ().end (), std::back_inserter (hexHash));
-					std::string magnet ("magnet:?xt=urn:btih:");
-					magnet += hexHash;
-					if (!torrent->GetName ().empty ())
-					{
-						magnet += "&dn=";
-						boost::urls::encoding_opts opts;
-						opts.space_as_plus = true;
-						magnet += boost::urls::encode (torrent->GetName (), boost::urls::grammar::alnum_chars, opts);
-					}
-					if (!torrent->GetAnnounce ().empty ())
-					{
-						magnet += "&tr=";
-						magnet += boost::urls::url (torrent->GetAnnounce ()).buffer ();
-					}
-					return boost::json::value (magnet);
-				} },
+				[] (std::shared_ptr<Torrent> torrent) { return boost::json::value (BuildTorrentMagnet (*torrent)); } },
 			{ "pieces",
 				[] (std::shared_ptr<Torrent> torrent)
 				{

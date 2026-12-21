@@ -6242,7 +6242,7 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 		info.privateTorrent ? std::string (i2p::i18n::tr ("private swarm (DHT/PEX/comments disabled)"))
 							: std::string (i2p::i18n::tr ("public")));
 	add ("Hash", info.hash.empty () ? std::string (i2p::i18n::tr ("unknown")) : info.hash);
-	add ("Magnet", info.magnet.empty () ? std::string (i2p::i18n::tr ("not reported")) : info.magnet);
+	if (!info.privateTorrent && !info.magnet.empty ()) add ("Magnet", info.magnet);
 	if (!info.metaComment.empty ()) add ("Comment", info.metaComment);
 	if (!info.createdBy.empty ()) add ("Created by", info.createdBy);
 	char percent[32];

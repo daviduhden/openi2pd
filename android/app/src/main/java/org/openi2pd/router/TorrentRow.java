@@ -74,7 +74,8 @@ record TorrentRow(String id, String name, String status, String error, String ha
             hash = "";
         }
         String magnet = fields.getOrDefault(prefix + "magnet", "");
-        if (!magnet.startsWith("magnet:?") || magnet.length() > MAX_MAGNET) {
+        if (!"0".equals(fields.get(prefix + "private")) || !magnet.startsWith("magnet:?")
+                || magnet.length() > MAX_MAGNET) {
             magnet = "";
         }
         return new TorrentRow(id, text(fields, prefix + "name", MAX_NAME),

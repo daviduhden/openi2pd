@@ -130,6 +130,13 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Sharing requires public metainfo. Keep the snapshot and optional
+  JSON RPC on the same `BuildTorrentMagnet(const Torrent&)` path.
+  An unresolved transfer may become private, so exporting it before
+  resolution can leave a stale Android share action. Check the
+  unresolved-to-private transition, removed rows, public round trips
+  and omission of tracker URLs, including in the RPC table format.
+
 Audit Piece::CoversPayload and its call in Piece::ReadVerifiedBlock
 separately. Require exact fragment coverage before the cache fast path
 and authentication of fresh bytes before copying or warming the cache.

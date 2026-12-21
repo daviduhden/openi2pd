@@ -54,6 +54,7 @@ public final class TorrentRowTest {
         assertEquals("example", row.name());
         assertEquals("Seeding", row.status());
         assertTrue(row.privateTorrent());
+        assertEquals("", row.magnet());
         assertTrue(row.isComplete());
         assertFalse(row.hasError());
         assertEquals(1024L, row.have());
@@ -61,6 +62,15 @@ public final class TorrentRowTest {
         assertEquals(3, row.peers());
         assertEquals(100, row.percent());
         assertEquals(-1, row.etaSeconds());
+    }
+
+    @Test
+    public void onlyExplicitlyPublicRowsExposeMagnetLinks() {
+        var fields = row();
+        fields.remove("torrent.0.private");
+        assertEquals("", TorrentRow.from(fields, "torrent.0.").magnet());
+        fields.put("torrent.0.private", "0");
+        assertEquals(fields.get("torrent.0.magnet"), TorrentRow.from(fields, "torrent.0.").magnet());
     }
 
     @Test

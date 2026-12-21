@@ -461,10 +461,11 @@ namespace torrents
 	// I2P-only.
 	std::optional<TorrentMagnet> ParseTorrentMagnet (std::string_view uri);
 
-	// Builds a display-only magnet from an info hash and an optional name.
-	// The name is percent-encoded; no tracker or filesystem data is
-	// included.
-	std::string BuildTorrentMagnet (const std::array<uint8_t, 20> & infoHash, std::string_view name);
+	class Torrent;
+	/// On the service thread, export only known public metainfo.
+	/// Private, removed, malformed and unresolved rows return an empty
+	/// string. Tracker URLs and local paths never enter the link.
+	std::string BuildTorrentMagnet (const Torrent & torrent);
 
 	// Reads a local .torrent file for TORRENT-ADD-FILE. The caller is the
 	// daemon; the TUI never reads the file. Symlinks, non-regular files,

@@ -867,10 +867,15 @@ public final class TorrentsFragment extends Fragment {
                 getString(R.string.action_start), getString(R.string.action_stop),
                 getString(R.string.torrent_peers), getString(R.string.torrent_policy),
                 getString(R.string.torrent_web)};
+        final boolean shareable = !selection.privateTorrent() && !magnet.isEmpty();
+        var actions = new java.util.ArrayList<>(java.util.Arrays.asList(labels));
+        if (!shareable)
+            actions.remove(3);
         dialogBuilder()
                 .setTitle(selection.name())
-                .setItems(labels,
-                        (dialog, action) -> {
+                .setItems(actions.toArray(new String[0]),
+                        (dialog, position) -> {
+                            int action = !shareable && position >= 3 ? position + 1 : position;
                             switch (action) {
                             case 0 ->
                                 request("TORRENT-DETAIL " + tunnel + " " + id, this::showFields);
