@@ -862,3 +862,8 @@ For Android releases, verify the application ID independently of the Java
 namespace and JNI symbols. Keep Gradle unsigned and pass its exact artifact
 ID to the approved release signer. Verify the certificate, version metadata,
 and native libraries before exposing the release artifact.
+
+For the startup policy, preserve the revision through review and
+compare both values and the incremented pending revision on readback.
+A queued admin result alone cannot confirm a durable replacement.
+Keep line speed inputs distinct from existing transport ceilings.

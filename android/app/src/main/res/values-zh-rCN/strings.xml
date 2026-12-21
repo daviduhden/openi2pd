@@ -10,6 +10,23 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="plan_title">网络设置</string>
+    <string name="plan_current">生效中</string>
+    <string name="plan_next">下次启动</string>
+    <string name="plan_review">检查更改</string>
+    <string name="plan_warn">减少跳数可能降低隐私保护。速率为零表示不限速。</string>
+    <string name="plan_fail">设置已锁定或不可用</string>
+    <string name="plan_speed">根据线路速度建议限速</string>
+    <string name="plan_save">保存并在下次启动时生效</string>
+    <string name="plan_down">下载 KiB/s</string>
+    <string name="plan_up">上传 KiB/s</string>
+    <string name="plan_burst">突发 KiB</string>
+    <string name="plan_in">入站跳数</string>
+    <string name="plan_out">出站跳数</string>
+    <string name="plan_iq">入站隧道数</string>
+    <string name="plan_oq">出站隧道数</string>
+    <string name="plan_saved">已确认待生效设置</string>
+    <string name="plan_invalid">请检查允许的范围</string>
     <string name="action_start">启动</string>
     <string name="action_stop">停止</string>
     <string name="action_exit">退出</string>

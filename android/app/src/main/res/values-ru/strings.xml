@@ -10,6 +10,23 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="plan_title">Настройки сети</string>
+    <string name="plan_current">Активно</string>
+    <string name="plan_next">Следующий запуск</string>
+    <string name="plan_review">Проверить изменения</string>
+    <string name="plan_warn">Меньше переходов может снизить анонимность. Нулевая скорость означает отсутствие лимита.</string>
+    <string name="plan_fail">Настройки заблокированы или недоступны</string>
+    <string name="plan_speed">Подобрать лимиты по скорости линии</string>
+    <string name="plan_save">Сохранить до следующего запуска</string>
+    <string name="plan_down">Приём КиБ/с</string>
+    <string name="plan_up">Передача КиБ/с</string>
+    <string name="plan_burst">Всплеск КиБ</string>
+    <string name="plan_in">Входящие переходы</string>
+    <string name="plan_out">Исходящие переходы</string>
+    <string name="plan_iq">Входящие туннели</string>
+    <string name="plan_oq">Исходящие туннели</string>
+    <string name="plan_saved">Отложенные настройки проверены</string>
+    <string name="plan_invalid">Проверьте диапазоны значений</string>
     <string name="action_start">Запустить</string>
     <string name="action_stop">Остановить</string>
     <string name="action_exit">Выйти</string>

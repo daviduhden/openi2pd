@@ -233,6 +233,14 @@ Defines native Android application resources.
         </com.google.android.material.card.MaterialCardView>
 
         <com.google.android.material.button.MaterialButton
+            android:id="@+id/network_settings"
+            style="@style/Widget.Material3.Button.OutlinedButton"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="@dimen/margin_small"
+            android:minHeight="@dimen/touch_target"
+            android:text="@string/plan_title" />
+        <com.google.android.material.button.MaterialButton
             android:id="@+id/button_refresh_network"
             style="@style/Widget.Material3.Button.OutlinedButton"
             android:layout_width="match_parent"

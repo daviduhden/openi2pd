@@ -10,6 +10,23 @@ Defines native Android application resources.
 -->
 
 <resources>
+    <string name="plan_title">Network settings</string>
+    <string name="plan_current">Active</string>
+    <string name="plan_next">Next start</string>
+    <string name="plan_review">Review changes</string>
+    <string name="plan_warn">Fewer hops can reduce privacy. Zero rate means unlimited.</string>
+    <string name="plan_fail">Settings locked or unavailable</string>
+    <string name="plan_speed">Suggest rates from line speeds</string>
+    <string name="plan_save">Save for next start</string>
+    <string name="plan_down">Download KiB/s</string>
+    <string name="plan_up">Upload KiB/s</string>
+    <string name="plan_burst">Burst KiB</string>
+    <string name="plan_in">Inbound hops</string>
+    <string name="plan_out">Outbound hops</string>
+    <string name="plan_iq">Inbound tunnels</string>
+    <string name="plan_oq">Outbound tunnels</string>
+    <string name="plan_saved">Pending settings verified</string>
+    <string name="plan_invalid">Check the allowed ranges</string>
     <string name="app_name" translatable="false">openi2pd</string>
 
     <string name="action_start">Start</string>

@@ -4,7 +4,7 @@
  *
  * openi2pd: NetworkFragment.
  *
- * Read-only network screen showing connectivity, per-family transport
+ * Native network screen showing connectivity, per-family transport
  * addresses, NTCP2/SSU2 and the optional HTTP, SOCKS, BOB, SAM and I2CP
  * services. All values come from the service snapshot and render as
  * unknown until live status has been observed.
@@ -26,15 +26,18 @@ import androidx.fragment.app.Fragment;
 import androidx.lifecycle.ViewModelProvider;
 
 import com.google.android.material.chip.Chip;
+import com.google.android.material.dialog.MaterialAlertDialogBuilder;
+import com.google.android.material.textfield.TextInputEditText;
+import com.google.android.material.textfield.TextInputLayout;
+import androidx.appcompat.app.AlertDialog;
 
 /**
  * Network and client-service status. All values come from the
  * service-owned snapshot; missing values are rendered as an em dash
  * instead of invented state.
  *
- * <p>Read-only by construction: the only control asks the view model
- * for a fresh poll, and no value on this screen starts, stops or
- * reconfigures a service. Addresses, transport names and service flags
+ * <p>Peer tests and startup edits use typed service requests.
+ * The next-start policy requires explicit review. Addresses, transport names and service flags
  * are copied from the native snapshot into display strings; the host
  * text is treated as opaque and is never resolved, opened or
  * interpreted here.</p>
@@ -92,8 +95,101 @@ public class NetworkFragment extends Fragment {
 
         view.findViewById(R.id.peer_test_v4).setOnClickListener(button -> requestTest(view, button, 4));
         view.findViewById(R.id.peer_test_v6).setOnClickListener(button -> requestTest(view, button, 6));
+        view.findViewById(R.id.network_settings).setOnClickListener(button -> {
+            button.setEnabled(false);
+            viewModel.addressReview("NETWORK-POLICY", raw -> {
+                if (!isAdded() || getView() != view) return;
+                button.setEnabled(true);
+                var snapshot = NetworkPlan.snapshot(raw);
+                if (snapshot == null) notice(R.string.plan_fail);
+                else editPlan(view, snapshot, false);
+            });
+        });
         render(null);
         viewModel.getSnapshot().observe(getViewLifecycleOwner(), this::render);
+    }
+
+    private AlertDialog editor;
+    private static final int[] LABELS = {R.string.plan_down, R.string.plan_up, R.string.plan_burst,
+            R.string.plan_in, R.string.plan_out, R.string.plan_iq, R.string.plan_oq};
+
+    @Override public void onDestroyView() {
+        var old = editor;
+        editor = null;
+        if (old != null) old.dismiss();
+        super.onDestroyView();
+    }
+
+    private void notice(int message) {
+        android.widget.Toast.makeText(requireContext(), message, android.widget.Toast.LENGTH_LONG).show();
+    }
+
+    private void editPlan(View owner, NetworkPlan.Snapshot snapshot, boolean guided) {
+        var column = UiFactory.scrollingColumn(requireContext());
+        var fields = new java.util.ArrayList<TextInputEditText>();
+        for (int i = 0; i < (guided ? 2 : LABELS.length); i++) {
+            var box = new TextInputLayout(requireContext());
+            box.setHint(getString(LABELS[i]));
+            box.setHelperText(NetworkPlan.range(i, guided));
+            var field = new TextInputEditText(box.getContext());
+            field.setInputType(android.text.InputType.TYPE_CLASS_NUMBER);
+            field.setFilters(new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(7)});
+            if (!guided) field.setText(Integer.toString(snapshot.pending().values().get(i)));
+            box.addView(field);
+            fields.add(field);
+            column.content().addView(box);
+        }
+        var builder = new MaterialAlertDialogBuilder(requireContext())
+                .setTitle(guided ? R.string.plan_speed : R.string.plan_title)
+                .setView(column.scroll()).setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.plan_review, null);
+        if (!guided) builder.setNeutralButton(R.string.plan_speed, (source, which) -> {
+            if (source == editor && getView() == owner) editPlan(owner, snapshot, true);
+        });
+        var dialog = builder.create();
+        editor = dialog;
+        dialog.show();
+        dialog.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(button -> {
+            if (editor != dialog || getView() != owner) return;
+            var inputs = new java.util.ArrayList<String>();
+            for (var field : fields) inputs.add(String.valueOf(field.getText()));
+            var draft = snapshot.pending().edit(inputs, guided);
+            if (draft == null) {
+                notice(R.string.plan_invalid);
+                return;
+            }
+            dialog.dismiss();
+            reviewPlan(owner, snapshot, draft);
+        });
+    }
+
+    private void reviewPlan(View owner, NetworkPlan.Snapshot snapshot, NetworkPlan draft) {
+        var text = new StringBuilder(getString(R.string.plan_warn)).append("\n\n")
+                .append(getString(R.string.plan_current)).append(" / ")
+                .append(getString(R.string.plan_next)).append(" / ")
+                .append(getString(R.string.plan_review));
+        for (int i = 0; i < LABELS.length; i++) {
+            text.append("\n").append(getString(LABELS[i])).append("  ")
+                    .append(snapshot.active().values().get(i)).append(" / ")
+                    .append(snapshot.pending().values().get(i)).append(" / ").append(draft.values().get(i));
+        }
+        editor = new MaterialAlertDialogBuilder(requireContext()).setTitle(R.string.plan_review)
+                .setMessage(text).setNegativeButton(R.string.action_cancel, null)
+                .setPositiveButton(R.string.plan_save, (source, which) -> {
+                    if (source != editor || getView() != owner) return;
+                    editor = null;
+                    viewModel.addressReview(draft.command(), reply -> {
+                        if (!isAdded() || getView() != owner) return;
+                        viewModel.addressReview("NETWORK-POLICY", raw -> {
+                            if (!isAdded() || getView() != owner) return;
+                            var observed = NetworkPlan.snapshot(raw);
+                            boolean saved = reply != null && reply.contains("result=ok\n")
+                                    && observed != null && observed.pending().revision() == draft.revision() + 1
+                                    && observed.pending().values().equals(draft.values());
+                            notice(saved ? R.string.plan_saved : R.string.plan_fail);
+                        });
+                    });
+                }).show();
     }
 
     private void requestTest(View owner, View button, int family) {

@@ -1,0 +1,83 @@
+/*
+ * See the LICENSE file at the top of the project tree for copyright
+ * and license details.
+ */
+package org.openi2pd.router;
+
+import java.util.ArrayList;
+import java.util.List;
+
+/** Immutable numeric startup policy exchanged with the router. */
+record NetworkPlan(long revision, List<Integer> values) {
+    private static final int[] LOW = {0, 0, 128, 1, 1, 1, 1};
+    private static final int[] HIGH = {1048576, 1048576, 65536, 7, 8, 16, 16};
+
+    NetworkPlan {
+        values = java.util.Collections.unmodifiableList(new ArrayList<>(values));
+    }
+
+    record Snapshot(NetworkPlan active, NetworkPlan pending) {}
+
+    static Snapshot snapshot(String reply) {
+        if (reply == null || reply.length() > 512) return null;
+        NetworkPlan active = null;
+        NetworkPlan pending = null;
+        boolean writable = false;
+        for (String line : reply.split("\n")) {
+            if (line.equals("policy.locked=0") && !writable) writable = true;
+            else if (line.startsWith("policy.active=") && active == null) {
+                active = parse(line.substring("policy.active=".length()));
+                if (active == null) return null;
+            } else if (line.startsWith("policy.pending=") && pending == null) {
+                pending = parse(line.substring("policy.pending=".length()));
+                if (pending == null) return null;
+            } else return null;
+        }
+        return writable && active != null && pending != null && pending.revision >= active.revision
+                ? new Snapshot(active, pending) : null;
+    }
+
+    static NetworkPlan parse(String wire) {
+        if (wire == null || wire.length() > 100) return null;
+        String[] parts = wire.split("/", -1);
+        if (parts.length != 8) return null;
+        var values = new ArrayList<Integer>();
+        for (int i = 0; i < parts.length; ++i) {
+            if (!parts[i].matches("0|[1-9][0-9]{0,9}")) return null;
+            long value = Long.parseLong(parts[i]);
+            if (i == 0) {
+                if (value > 4294967295L) return null;
+            } else {
+                if (value < LOW[i - 1] || value > HIGH[i - 1]) return null;
+                values.add((int) value);
+            }
+        }
+        return new NetworkPlan(Long.parseLong(parts[0]), values);
+    }
+
+    static String range(int i, boolean guide) {
+        return (guide ? 1 : LOW[i]) + "…" + HIGH[i];
+    }
+
+    NetworkPlan edit(List<String> fields, boolean guide) {
+        if (fields.size() != (guide ? 2 : 7)) return null;
+        var wire = new StringBuilder().append(revision);
+        for (int i = 0; i < 7; ++i) {
+            String field = i < fields.size() ? fields.get(i) : Integer.toString(values.get(i));
+            if (guide && i < 2) {
+                if (!field.matches("[1-9][0-9]{0,6}")) return null;
+                int rate = Integer.parseInt(field);
+                if (rate > HIGH[i]) return null;
+                field = Integer.toString(rate - rate / 5);
+            }
+            wire.append('/').append(field);
+        }
+        return parse(wire.toString());
+    }
+
+    String command() {
+        var line = new StringBuilder("ADMIN NETWORK-POLICY ").append(revision);
+        for (int value : values) line.append('/').append(value);
+        return line.toString();
+    }
+}
