@@ -571,3 +571,8 @@ hash before installing it with `local %ENV`. Keep inherited-variable
 removal and explicit fixture overrides in that order. When separating
 comment tokenization from the scanner, retain a multiline raw-string
 case that checks the following diagnostic line number.
+
+Check shortcut commands that return before the ordinary option loop
+against the same CryptoGuard failure contract. Use a dedicated helper
+after input validation so provider failure stays distinguishable from
+a path or format failure and never prints an operand.

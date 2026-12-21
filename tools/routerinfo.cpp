@@ -178,6 +178,29 @@ bool PrintRules (const std::string & hash,
 	}
 	return valid;
 }
+
+// The caller has already checked explicit disclosure consent.
+int ExportSample (const char * cache, const char * output)
+{
+	i2p::tools::CryptoGuard guard;
+	if (!guard)
+	{
+		std::cerr << "Crypto initialization failed" << std::endl;
+		return 1;
+	}
+	try
+	{
+		const auto count = i2p::tools::reseed::Export (cache, output);
+		if (count)
+		{
+			std::cout << "Unsigned ZIP exposes a cache sample of " << count << " records.\n";
+			return 0;
+		}
+	}
+	catch (...) { } // Avoid reporting paths or peer identities.
+	std::cerr << "routerinfo: export failed (check cache, sample size and new destination)\n";
+	return 1;
+}
 }
 
 /// @brief Render RouterInfo data or explicitly export a cache sample.
@@ -225,22 +248,7 @@ int main (int argc, char * argv[])
 			Usage (argv[0], std::cerr);
 			return 1;
 		}
-		try
-		{
-			i2p::tools::CryptoGuard guard;
-			if (guard)
-			{
-				const auto count = i2p::tools::reseed::Export (argv[3], argv[4]);
-				if (count)
-				{
-					std::cout << "Unsigned ZIP exposes a cache sample of " << count << " records.\n";
-					return 0;
-				}
-			}
-		}
-		catch (...) { } // Avoid reporting paths or peer identities.
-		std::cerr << "routerinfo: export failed (check cache, sample size and new destination)\n";
-		return 1;
+		return ExportSample (argv[3], argv[4]);
 	}
 	Options options;
 	static const option longOptions[]

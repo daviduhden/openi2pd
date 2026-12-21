@@ -2298,3 +2298,11 @@ Validation 50709797575, job 156477618775, c3583936. The catalog guard
 at tests/check-i18n.cmake line 102 rejected four direct additions of a
 translation view in DrawServices. Materialize each operand as an owning
 string and retain the whole-file guard. Pending manual CI.
+
+### TF-9D00-01 — routerinfo export diagnostic
+
+Linux 50709159351, Clang 17 job 156475477689 at 9d003b8e.
+tools-inventory-static rejected the second guard at routerinfo.cpp:230.
+Export refused on provider failure but printed the generic export error.
+The export helper now exits 1 with the same fixed stderr diagnostic as
+the listing path. The original source contract stays in force.

@@ -2741,3 +2741,11 @@ job 156458736642 at fe370b7e and the
 [fuzzer build](https://github.com/daviduhden/openi2pd/actions/runs/50702514858)
 job 156458060598 at 602f15c0. Log.cpp line 551 precedes the cascading
 diagnostics. See 49c15901 for the corrected writer.
+
+### CE-C358-01 — service labels
+
+OpenSSL 3 run 50709794432 (156477455211 and 156477455498) and Validation
+50709797575 (156477618514, 156477618539 and 156477618747) at c3583936.
+C++23 cannot append string_view with binary string addition at
+tui/main.cpp:5550,5591,5592,5595. See TF-C358-01 and 10c07c0.
+The sanitizer jobs stopped before tests.
