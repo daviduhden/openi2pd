@@ -1539,11 +1539,13 @@ namespace tui
 				return runAdmin ("peertest", { AdminCommandKind::PeerTest, static_cast<int32_t> (request->adminValue), false });
 			case RequestType::AdminReseed: return runAdmin ("reseed", { AdminCommandKind::Reseed, 0, false });
 			case RequestType::AdminSaveTunnel:
+			case RequestType::AdminRetireTunnel:
 			{
 				AdminCommand command;
-				command.kind = AdminCommandKind::SaveTunnel;
+				const bool retire = request->type == RequestType::AdminRetireTunnel;
+				command.kind = retire ? AdminCommandKind::RetireTunnel : AdminCommandKind::SaveTunnel;
 				std::copy (request->argument.begin (), request->argument.end (), command.destination);
-				return runAdmin ("tunnel-save", command);
+				return runAdmin (retire ? "tunnel-retire" : "tunnel-save", command);
 			}
 			case RequestType::AdminPreviewTunnels:
 				return runAdmin ("tunnel-preview", { AdminCommandKind::PreviewTunnels, 0, false });

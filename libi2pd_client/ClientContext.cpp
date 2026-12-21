@@ -239,6 +239,7 @@ namespace client
 			std::lock_guard lock (m_ReportMutex);
 			m_Report = {};
 			m_Managed.clear ();
+			m_ManagedOwners.clear ();
 			m_ManagedReady = false;
 		}
 
@@ -488,6 +489,12 @@ namespace client
 		if (!IsValidTunnelServiceName (name)) return false;
 		std::lock_guard<std::mutex> lock (m_Mutex);
 		return m_Names.emplace (name).second;
+	}
+
+	void TunnelServiceNameRegistry::Forget (const std::string & name)
+	{
+		std::lock_guard lock (m_Mutex);
+		m_Names.erase (name);
 	}
 
 	size_t TunnelServiceNameRegistry::Size () const
@@ -1191,7 +1198,10 @@ namespace client
 			{
 				const auto file = entry.path ().filename ().string ();
 				if (!i2p::data::IsManagedLeaf (i2p::data::StorageArtifact::TunnelProfile, file)) continue;
-				auto profile = ReadPrivateLeaf (file.c_str (), 1024, ManagedTunnel::Parse);
+				const auto record = ReadPrivateLeaf (file.c_str (), 1024,
+					[] (std::string_view data) { return std::string (data); });
+				if (record == "retired-v1") continue;
+				auto profile = ManagedTunnel::Parse (record);
 				if (!profile || !profile->revision || ProfileLeaf (*profile) != file ||
 					profiles.size () >= 128 || !profiles.emplace (profile->name, *profile).second)
 					throw std::runtime_error ("Invalid managed tunnel profile");
@@ -1260,6 +1270,62 @@ namespace client
 			m_Managed.swap (next);
 			m_Report = {};
 			m_PreviewSections.clear ();
+			return true;
+		}
+		catch (const std::exception &) { return false; }
+	}
+
+	bool ClientContext::RetireManagedProfile (std::string_view record)
+	{
+		std::lock_guard lifecycle (m_TunnelLifecycle);
+		if (!m_ManagedReady) return false;
+		try
+		{
+			const auto profile = ManagedTunnel::Parse (record);
+			if (!profile || !profile->revision) return false;
+			const auto & name = profile->name;
+			const auto current = m_Managed.find (name);
+			if (current == m_Managed.end () || current->second.Encode () != record ||
+				!MatchesManagedFile (*profile)) return false;
+			const auto owner = m_ManagedOwners.find (name);
+			if (owner != m_ManagedOwners.end () && owner->second != profile->id) return false;
+
+			// Publish retirement before stop. A crash during drain
+			// must never restart the service. An uncertain commit
+			// prevents any further write until a fresh startup.
+			m_ManagedReady = false;
+			if (!StoreManaged (*profile, "retired-v1")) return false;
+			{
+				std::lock_guard lock (m_ReportMutex);
+				m_Managed.erase (current);
+				m_PreviewSections.clear ();
+				m_Report = {};
+			}
+			if (owner != m_ManagedOwners.end ())
+			{
+				auto drain = [&] (auto & registry)
+				{
+					std::shared_ptr<I2PService> retired;
+					{
+						std::lock_guard lock (m_ProxyMutex);
+						for (auto it = registry.begin (); it != registry.end (); ++it)
+							if (name == it->second->GetName ())
+							{
+								retired = it->second;
+								registry.erase (it);
+								break;
+							}
+					}
+					if (retired) retired->Stop ();
+				};
+				drain (m_ClientTunnels);
+				drain (m_ServerTunnels);
+				m_ManagedOwners.erase (owner);
+				m_ActiveSections.erase (name);
+				m_TunnelTypes.erase (name);
+			}
+			if (!m_ActiveSections.contains (name)) m_ServiceNames.Forget (name);
+			m_ManagedReady = true;
 			return true;
 		}
 		catch (const std::exception &) { return false; }
@@ -1414,7 +1480,7 @@ namespace client
 			if (preview) return true;
 			m_ServiceNames.Clear ();
 			for (size_t i = 0; i < sources.size (); ++i)
-				ApplyTunnelSections (sources[i], snapshot[i], numClientTunnels, numServerTunnels);
+				ApplyTunnelSections (sources[i], snapshot[i], numClientTunnels, numServerTunnels, i + 1 == sources.size ());
 			// A malformed rename must not retire the old service.
 			if (!m_ApplyFailure) RemoveAbsentTunnels ();
 			if (expected)
@@ -1431,7 +1497,7 @@ namespace client
 			try
 			{
 				auto managed = ManagedSections ();
-				ApplyTunnelSections ("managed", managed, numClientTunnels, numServerTunnels);
+				ApplyTunnelSections ("managed", managed, numClientTunnels, numServerTunnels, true);
 			}
 			catch (const std::exception &)
 			{
@@ -1513,7 +1579,7 @@ namespace client
 	}
 
 	void ClientContext::ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
-		int & numClientTunnels, int & numServerTunnels)
+		int & numClientTunnels, int & numServerTunnels, bool managed)
 	{
 		TunnelDestinationCache<ClientDestination> destinations;
 		auto publishIdentity = [this] (const std::shared_ptr<ClientDestination> & destination)
@@ -1547,6 +1613,7 @@ namespace client
 				auto current = m_ActiveSections.find (name);
 				if (current != m_ActiveSections.end ())
 				{
+					if (managed != m_ManagedOwners.contains (name)) continue;
 					if (current->second == digest && !section.second.count ("sslca"))
 					{
 						outcome = TunnelChange::Keep;
@@ -1563,6 +1630,7 @@ namespace client
 				const bool fresh = current == m_ActiveSections.end ();
 				if (fresh)
 				{
+					if (managed) m_ManagedOwners.emplace (name, m_Managed.at (name).id);
 					m_TunnelTypes.emplace (name, type);
 					current = m_ActiveSections.emplace (name, digest).first;
 				}
@@ -1572,6 +1640,7 @@ namespace client
 					else if (fresh)
 					{
 						m_TunnelTypes.erase (name);
+						m_ManagedOwners.erase (name);
 						m_ActiveSections.erase (current);
 					}
 				});

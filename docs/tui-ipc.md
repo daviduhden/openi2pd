@@ -129,6 +129,7 @@ I2PDTUI/1 ADMIN NETDB-BAN <base64-router-hash>
 I2PDTUI/1 ADMIN NETDB-UNBAN <base64-router-hash>
 I2PDTUI/1 TUNNEL-PROFILE <name>
 I2PDTUI/1 ADMIN TUNNEL-SAVE <record>
+I2PDTUI/1 ADMIN TUNNEL-RETIRE <record>
 I2PDTUI/1 ADMIN TUNNEL-PREVIEW
 I2PDTUI/1 TUNNEL-REPORT <ticket> <offset>
 I2PDTUI/1 ADMIN TUNNEL-APPLY <ticket>
@@ -276,6 +277,10 @@ For creation, use `new` and revision `0` in the record. The daemon
 revalidates every field, name ownership and revision before saving.
 No record carries private key bytes or supplies a path. External
 services cannot be edited or replaced. Reload explicitly after saving.
+Press `d` to retire a managed service. Confirm the reviewed record before
+the daemon retires the profile and closes its connections. It keeps any
+dedicated identity. A stale record cannot remove a new service of the
+same name.
 
 On Status press `H` to preview a tunnel reload. The Services view shows
 the proposed changes. Browse with Up/Down, close with Esc or press `a`

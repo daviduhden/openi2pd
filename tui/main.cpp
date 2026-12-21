@@ -172,6 +172,8 @@ enum class PromptKind
 	ConfirmOnline,
 	ConfirmReseed,
 	ManagedName,
+	RetireName,
+	ConfirmRetire,
 	ManagedField,
 	ConfirmManaged,
 	ConfirmReloadTunnels,
@@ -2970,7 +2972,7 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 	auto & fields = m_Profile;
 	auto reject = [this] { SetStatus ("Profile unavailable or invalid", true); };
 	if (!m_Connected) return reject ();
-	if (kind == PromptKind::ManagedName)
+	if (kind == PromptKind::ManagedName || kind == PromptKind::RetireName)
 	{
 		if (!i2p::tui::ManagedLabel (input)) return reject ();
 		std::string payload;
@@ -2986,9 +2988,14 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 			if (parts.size () != fields.size () || parts[3] != input) return reject ();
 			for (size_t i = 0; i < fields.size (); ++i) fields[i] = parts[i];
 		}
+		if (kind == PromptKind::RetireName)
+		{
+			if (record == "new") return reject ();
+			return BeginPrompt (PromptKind::ConfirmRetire, "Retire this service and keep any stored keys? [y/N] ");
+		}
 		m_ProfileColumn = fields[1] == "new" ? 4 : 5;
 	}
-	else if (kind == PromptKind::ConfirmManaged)
+	else if (kind == PromptKind::ConfirmManaged || kind == PromptKind::ConfirmRetire)
 	{
 		if (!IsAffirmative (input)) return;
 		std::string record;
@@ -2999,6 +3006,14 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		}
 		if (!i2p::tui::ManagedRecord (record)) return reject ();
 		std::string payload;
+		if (kind == PromptKind::ConfirmRetire)
+		{
+			if (!Request ("ADMIN TUNNEL-RETIRE " + record, payload)) return;
+			if (MapValue (ParseFieldMap (payload), "result") == "ok")
+				SetStatus ("Service retired. Stored keys retained.", false);
+			else SetStatus ("Retirement unconfirmed. Verify service status.", true);
+			return;
+		}
 		if (!Request ("ADMIN TUNNEL-SAVE " + record, payload)) return;
 		if (MapValue (ParseFieldMap (payload), "result") == "ok")
 			SetStatus ("Profile saved. Preview reload to apply.", false);
@@ -3679,7 +3694,8 @@ void App::CommitPrompt ()
 		else if (IsAffirmative (Trim (input))) SendAdminCommand ("ADMIN NETWORK-POLICY " + m_DraftPlan.Encode ());
 		return;
 	}
-	if (kind == PromptKind::ManagedName || kind == PromptKind::ManagedField || kind == PromptKind::ConfirmManaged)
+	if (kind == PromptKind::RetireName || kind == PromptKind::ConfirmRetire ||
+		kind == PromptKind::ManagedName || kind == PromptKind::ManagedField || kind == PromptKind::ConfirmManaged)
 		return EditProfile (kind, input);
 	if (kind == PromptKind::ConfirmBatch)
 	{
@@ -5428,7 +5444,7 @@ void App::DrawDestinations (int top, int height, int width)
 void App::DrawServices (int top, int height, int width)
 {
 	int row = top;
-	if (m_Prompt == PromptKind::ConfirmManaged)
+	if (m_Prompt == PromptKind::ConfirmManaged || m_Prompt == PromptKind::ConfirmRetire)
 	{
 		const auto & f = m_Profile;
 		PutLine (row++, f[3], width, m_Theme.Attributes (ThemeRole::Primary));
@@ -5455,7 +5471,7 @@ void App::DrawServices (int top, int height, int width)
 				: i2p::i18n::tr ("Up/Down browse, Esc close"), width, m_Theme.Attributes (ThemeRole::Primary));
 		return;
 	}
-	const std::string hint = std::string (i2p::i18n::tr ("Up/Down select, s start, x stop, m manage, H reload"));
+	const std::string hint = std::string (i2p::i18n::tr ("s start, x stop, m manage, d retire, H reload"));
 	std::string title = "  " + std::string (i2p::i18n::tr ("Configured client tunnels: "))
 		+ std::to_string (m_TunnelServices.size ());
 	if (!m_Connected) title += " [stale]";
@@ -6925,6 +6941,7 @@ void App::HandleKey (int key)
 			return;
 		case 's':
 		case 'S': BeginTunnelServicePrompt (true); return;
+		case 'd': BeginPrompt (PromptKind::RetireName, "Managed service name: "); return;
 		case 'm': BeginPrompt (PromptKind::ManagedName, "Managed service name: "); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
 		case 'x':

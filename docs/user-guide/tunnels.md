@@ -54,6 +54,13 @@ ownership. If a save fails during replacement, restart and inspect the
 persisted revision before retrying. An interrupted creation may leave an
 unreferenced identity. It is never reclaimed automatically.
 
+Retirement persists the exact marker `retired-v1` in the managed profile
+before stopping the service. It requires the complete reviewed record
+including its ID and revision. The identity file stays untouched, even
+if another service references it. A new service using the same display
+name gets a new ID and a fresh identity. Stopping a service alone keeps
+its profile and configured startup behavior.
+
 Address-book identity changes
 -----------------------------
 

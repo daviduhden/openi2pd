@@ -166,6 +166,9 @@ disables editing until the daemon can re-read the committed revision.
 The TUI wizard must keep the original ID and revision through every
 prompt. A lost save reply requires a new lookup before retrying.
 ManagedRecord checks framing only. The daemon validates semantics.
+Retirement must also check the live registration's source and ID.
+Publish the profile tombstone before draining and exercise replay
+against a recreated service of the same name after restart.
 
 For browser reuse, keep each authenticated GET on its own I2P stream.
 Pin the resolved address used by CreateStream as well as the authority.

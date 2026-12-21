@@ -476,6 +476,11 @@ static void TestAdminCommands ()
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN graceful").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 ADMIN SHUTDOWN CANCEL now").has_value ());
 
+	auto retirement = ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE "
+		"v1|0123456789abcdef0123456789abcdef|1|site|server|12000|80|-|1|0");
+	assert (retirement && retirement->type == RequestType::AdminRetireTunnel);
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE site"));
+	assert (!ParseRequest ("I2PDTUI/1 ADMIN TUNNEL-RETIRE ../site"));
 	assert (ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE MySite_1"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE ../site"));
 	assert (!ParseRequest ("I2PDTUI/1 TUNNEL-PROFILE site extra"));

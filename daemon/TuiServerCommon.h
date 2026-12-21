@@ -40,6 +40,7 @@ namespace tui
 		ShutdownCancel,
 		ReloadTunnels,
 		SaveTunnel,
+		RetireTunnel,
 		PreviewTunnels,
 		ApplyTunnels,
 		Bandwidth,

@@ -164,6 +164,8 @@ namespace client
 	public:
 		void Clear ();
 		bool Register (std::string_view name);
+		/// Release a retired service label under the registry lock.
+		void Forget (const std::string & name);
 		size_t Size () const;
 		bool Contains (std::string_view name) const;
 
@@ -253,6 +255,9 @@ namespace client
 		/// Persist a versioned draft without restarting services.
 		/// False also covers ambiguous storage acknowledgments.
 		bool SaveManagedProfile (std::string_view draft);
+		/// Retire the exact reviewed record. Never delete an
+		/// identity. On failure check state before retrying.
+		bool RetireManagedProfile (std::string_view record);
 
 		std::shared_ptr<ClientDestination> GetSharedLocalDestination () const
 		{
@@ -337,7 +342,7 @@ namespace client
 		boost::property_tree::ptree ManagedSections () const;
 		bool ReadTunnels (bool reload = false, bool preview = false, int32_t expected = 0);
 		void ApplyTunnelSections (const std::string & tunConf, boost::property_tree::ptree & pt,
-			int & numClientTunnels, int & numServerTunnels);
+			int & numClientTunnels, int & numServerTunnels, bool managed = false);
 		void ReadTunnels (const std::string & tunConf, int & numClientTunnels, int & numServerTunnels);
 		int ReadTunnelsBySection (const std::string & tunConf, boost::property_tree::ptree & pt);
 		void AddSection (
@@ -401,6 +406,7 @@ namespace client
 		TunnelServiceNameRegistry m_ServiceNames;
 		std::map<std::string, ManagedTunnel> m_Managed;
 		bool m_ManagedReady = false;
+		std::map<std::string, std::string> m_ManagedOwners;
 		// The daemon owner alone touches stamps. They cover
 		// credential-bearing fields and never cross IPC or logs.
 		using SectionStamp = std::array<unsigned char, 32>;

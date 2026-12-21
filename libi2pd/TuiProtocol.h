@@ -187,6 +187,7 @@ namespace tui
 		AdminShutdown,
 		AdminReloadTunnels,
 		AdminSaveTunnel,
+		AdminRetireTunnel,
 		TunnelProfile,
 		AdminPreviewTunnels,
 		AdminApplyTunnels,
@@ -770,13 +771,13 @@ namespace tui
 				request.shutdownMode = *mode;
 				request.type = RequestType::AdminShutdown;
 			}
-			else if (action == "TUNNEL-SAVE")
+			else if (action == "TUNNEL-SAVE" || action == "TUNNEL-RETIRE")
 			{
 				const auto draft = detail::NextToken (rest);
 				if (!ManagedRecord (draft))
 					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid tunnel profile" });
 				request.argument = draft;
-				request.type = RequestType::AdminSaveTunnel;
+				request.type = action == "TUNNEL-SAVE" ? RequestType::AdminSaveTunnel : RequestType::AdminRetireTunnel;
 			}
 			else if (action == "TUNNEL-PREVIEW") request.type = RequestType::AdminPreviewTunnels;
 			else if (action == "TUNNEL-APPLY")
