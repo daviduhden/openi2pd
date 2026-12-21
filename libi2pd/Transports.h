@@ -204,11 +204,9 @@ namespace transport
 	///
 	/// Key generation is the slowest step of an outbound handshake, so a
 	/// background jthread keeps a small queue ready and `Acquire()` only
-	/// generates on the calling thread when the queue ran dry. A pair
-	/// whose private key never left the process is recycled through
-	/// `Return()`. A provider failure is retried a few times and then
-	/// returned keyless, so callers must check `HasPrivateKey()` and fail
-	/// that handshake closed instead of publishing an all-zero key.
+	/// generates on the calling thread when the queue runs dry.
+	/// The lifecycle owner serializes Start and Stop. Acquisition
+	/// and recycling may overlap either operation.
 	class X25519KeysPairSupplier
 	{
 	public:
@@ -216,16 +214,21 @@ namespace transport
 		~X25519KeysPairSupplier ();
 		void Start ();
 		void Stop ();
+		/// Return an independently owned pair or null after four
+		/// unsuccessful attempts. The pair may outlive this supplier.
 		std::shared_ptr<i2p::crypto::X25519Keys> Acquire ();
+		/// Transfer the last owner of a never-published pair. Drop
+		/// keyless or shared objects and returns after shutdown.
 		void Return (std::shared_ptr<i2p::crypto::X25519Keys> pair);
 
 	private:
+		friend struct EphemeralSupplierTestAccess;
+		static std::shared_ptr<i2p::crypto::X25519Keys> Generate (bool (*generate) (i2p::crypto::X25519Keys &));
 		void Run (std::stop_token token);
-		size_t CreateEphemeralKeys (int num); // return new queue size
 
 	private:
-		const int m_QueueSize;
-		i2p::util::MemoryPoolMt<i2p::crypto::X25519Keys> m_KeysPool;
+		const size_t m_QueueSize;
+		bool m_AcceptReturns = true;
 		std::list<std::shared_ptr<i2p::crypto::X25519Keys>> m_Queue;
 
 		std::jthread m_Thread;

@@ -107,7 +107,6 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
-
 - For inbound short tunnel builds, require a garlic envelope whenever
   the carrier endpoint differs from the intended gateway. Exercise
   wrapper refusal and the same-endpoint exception independently.
@@ -744,9 +743,13 @@ so asynchronous lookups complete even when registration is refused.
   session; do not revert to payload-length accounting (it under-counts memory)
   or to 128 incomplete messages (12 MiB per session).
 
-- X25519 pooled keys must never be returned after use: the pool regenerates or
-  drops a failed pair, and consumers check `HasPrivateKey()`. `X25519Keys` is
-  non-copyable (owning `EVP_PKEY`/`EVP_PKEY_CTX`) and derives the public key.
+- Handshakes can outlive the X25519 supplier. Keep key ownership
+  independent of queue storage and transfer only the last owner of a
+  never-published pair for reuse. Return null after provider failure,
+  back off an empty queue and retire its entries outside the lock.
+  Exercise release after supplier destruction and failed NEXT_KEY
+  acquisition. A retry must retain the old pair and reuse the same
+  transition without advancing the key ID until it succeeds.
 - Ed25519 `BN_free` is only for public values; blinded scalars and nonces use
   `BN_clear_free`. Off-curve point decoding returns an empty point.
 - Ratchet NS/NSR stack secrets are cleansed with `OPENSSL_cleanse` on every

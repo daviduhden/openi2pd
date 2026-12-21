@@ -13,6 +13,7 @@
 #include <cstdint>
 #include <cstring>
 #include <map>
+#include <memory>
 #include <new>
 #include "ECIESX25519AEADRatchetSession.h"
 
@@ -20,6 +21,38 @@ namespace i2p::garlic
 {
 struct RatchetKeyTransactionTestAccess
 {
+	static void CheckSendKey ()
+	{
+		using Pair = i2p::crypto::X25519Keys;
+		auto refuse = [] { return std::shared_ptr<Pair> {}; };
+		auto fresh = []
+		{
+			auto pair = std::make_shared<Pair> ();
+			assert (pair->GenerateKeys ());
+			return pair;
+		};
+		ECIESX25519AEADRatchetSession session (nullptr, false);
+		const auto & next = session.m_NextSendRatchet;
+		session.NewNextSendRatchet (refuse);
+		assert (!next && !session.m_SendForwardKey);
+		session.NewNextSendRatchet (fresh);
+		assert (next && next->key && !next->keyID && next->newKey && session.m_SendForwardKey);
+		const auto initial = next->key;
+		session.m_SendForwardKey = false;
+		session.NewNextSendRatchet ([] { return std::make_shared<Pair> (); });
+		assert (next->key == initial && !next->keyID && next->newKey && !session.m_SendForwardKey);
+		session.NewNextSendRatchet (fresh);
+		assert (next->key != initial && next->keyID == 1 && next->newKey && session.m_SendForwardKey);
+		const auto second = next->key;
+		session.m_SendForwardKey = false;
+		session.NewNextSendRatchet (refuse);
+		assert (next->key == second && next->keyID == 1 && !next->newKey && session.m_SendForwardKey);
+		session.m_SendForwardKey = false;
+		session.NewNextSendRatchet (refuse);
+		assert (next->key == second && next->keyID == 1 && !next->newKey && !session.m_SendForwardKey);
+		session.NewNextSendRatchet (fresh);
+		assert (next->key != second && next->keyID == 2 && next->newKey && session.m_SendForwardKey);
+	}
 	using Point = RatchetTagSet::KeyCheckpoint;
 	using Key = std::array<uint8_t, 32>;
 	struct State
@@ -123,6 +156,7 @@ void CheckFailure (bool warm, Access::Point point, unsigned after)
 
 int main ()
 {
+	Access::CheckSendKey ();
 	for (bool warm : { false, true })
 	{
 		CheckFailure (warm, Access::Point::CacheNode, 0);

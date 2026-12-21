@@ -74,7 +74,7 @@ namespace transport
 		}
 	} // namespace
 	X25519KeysPairSupplier::X25519KeysPairSupplier (int size)
-		: m_QueueSize (size)
+		: m_QueueSize (size > 0 ? static_cast<size_t> (size) : 0)
 	{
 	}
 
@@ -85,8 +85,10 @@ namespace transport
 
 	void X25519KeysPairSupplier::Start ()
 	{
-		if (m_Thread.joinable ()) return;
+		if (!m_QueueSize || m_Thread.joinable ()) return;
+		std::lock_guard lock (m_AcquiredMutex);
 		m_Thread = std::jthread ([this] (std::stop_token token) { Run (token); });
+		m_AcceptReturns = true;
 	}
 
 	void X25519KeysPairSupplier::Stop ()
@@ -94,98 +96,65 @@ namespace transport
 		if (m_Thread.joinable ()) m_Thread.request_stop ();
 		m_Acquired.notify_all ();
 		if (m_Thread.joinable ()) m_Thread.join ();
-		if (!m_Queue.empty ())
+		decltype (m_Queue) retired;
 		{
-			// clean up queue
-			std::list<std::shared_ptr<i2p::crypto::X25519Keys>> tmp;
-			std::swap (m_Queue, tmp);
+			std::lock_guard lock (m_AcquiredMutex);
+			m_AcceptReturns = false;
+			retired.swap (m_Queue);
 		}
-		m_KeysPool.CleanUpMt ();
 	}
 
 	void X25519KeysPairSupplier::Run (std::stop_token token)
 	{
-		// Replenish/refill loop. `num` is "how many pairs are still missing",
-		// recomputed from the queue length after every refill, so a burst
-		// that overshoots the target (CreateEphemeralKeys can only add whole
-		// batches and generation itself may be slow) is detected by `total >
-		// m_QueueSize`: the worker then pauses instead of spinning, and the
-		// wait below blocks until a consumer takes a pair.
-		// condition_variable_any makes a stop request wake the wait without a
-		// separate flag, so Stop() never waits a full cycle.
 		i2p::util::SetThreadName ("Ephemerals");
-
-		int num = 0;
-		while (!token.stop_requested ())
+		try
 		{
-			if (num <= 0)
+			while (!token.stop_requested ())
 			{
-				std::unique_lock<std::mutex> l (m_AcquiredMutex);
-				num = m_QueueSize - (int)m_Queue.size ();
+				{
+					std::unique_lock lock (m_AcquiredMutex);
+					if (!m_Acquired.wait (lock, token, [this] { return m_Queue.size () < m_QueueSize; })) break;
+				}
+				// Generate outside the queue lock. A concurrent return
+				// may already have filled the last slot.
+				auto pair = std::make_shared<i2p::crypto::X25519Keys> ();
+				if (!pair->GenerateKeys ())
+				{
+					// A failed provider leaves the queue empty. A plain
+					// wait for available space would spin indefinitely.
+					std::unique_lock lock (m_AcquiredMutex);
+					m_Acquired.wait_for (lock, token, std::chrono::seconds (1), [] { return false; });
+					continue;
+				}
+				std::lock_guard lock (m_AcquiredMutex);
+				if (m_Queue.size () < m_QueueSize) m_Queue.emplace_back (std::move (pair));
 			}
-			int total = 0;
-			while (num > 0 && total < m_QueueSize)
-			{
-				auto queueSize = CreateEphemeralKeys (num);
-				total += num;
-				num = m_QueueSize - (int)queueSize;
-			}
-			if (total > m_QueueSize)
-			{
-				LogPrint (eLogWarning, "Transports: ", total, " ephemeral keys generated at the time");
-				std::this_thread::sleep_for (std::chrono::seconds (1)); // take a break
-				num = 0;
-			}
-			else
-			{
-				m_KeysPool.CleanUpMt ();
-				std::unique_lock<std::mutex> l (m_AcquiredMutex);
-				// condition_variable_any makes stop requests wake the wait
-				// without a separate boolean flag. The predicate preserves the
-				// previous "wait until the pool has room" behavior.
-				if (!m_Acquired.wait (l, token, [this] { return m_Queue.size () < static_cast<size_t> (m_QueueSize); }))
-					break;
-				num = m_QueueSize - (int)m_Queue.size ();
-			}
+		}
+		catch (const std::bad_alloc &)
+		{
+			i2p::util::RouterMemoryPressure ().AllocationFailed ();
 		}
 	}
 
-	size_t X25519KeysPairSupplier::CreateEphemeralKeys (int num)
+	std::shared_ptr<i2p::crypto::X25519Keys> X25519KeysPairSupplier::Generate (
+		bool (*generate) (i2p::crypto::X25519Keys &))
 	{
-		if (num > 0)
+		for (int attempt = 0; attempt < 4; ++attempt)
 		{
-			std::list<std::shared_ptr<i2p::crypto::X25519Keys>> newKeys;
-			for (int i = 0; i < num; i++)
-			{
-				auto pair = m_KeysPool.AcquireSharedMt ();
-				if (!pair->GenerateKeys ())
-				{
-					// Never pool a keyless pair: consumers would publish or
-					// encrypt with an all-zero X25519 key.
-					LogPrint (eLogError, "Transports: X25519 key generation failed; not pooling the pair");
-					continue;
-				}
-				newKeys.emplace_back (pair);
-			}
-			std::unique_lock<std::mutex> l (m_AcquiredMutex);
-			m_Queue.splice (m_Queue.end (), newKeys);
-			return m_Queue.size ();
+			auto pair = std::make_shared<i2p::crypto::X25519Keys> ();
+			if (generate (*pair) && pair->HasPrivateKey ()) return pair;
 		}
-		else
-		{
-			std::unique_lock<std::mutex> l (m_AcquiredMutex);
-			return m_Queue.size ();
-		}
+		return nullptr;
 	}
 
 	std::shared_ptr<i2p::crypto::X25519Keys> X25519KeysPairSupplier::Acquire ()
 	{
 		std::shared_ptr<i2p::crypto::X25519Keys> pair;
 		{
-			std::unique_lock<std::mutex> l (m_AcquiredMutex);
+			std::lock_guard lock (m_AcquiredMutex);
 			if (!m_Queue.empty ())
 			{
-				pair = m_Queue.front ();
+				pair = std::move (m_Queue.front ());
 				m_Queue.pop_front ();
 			}
 		}
@@ -194,27 +163,14 @@ namespace transport
 			m_Acquired.notify_one ();
 			return pair;
 		}
-		// queue is empty, create new. A provider failure is retried a few
-		// times; a persistent failure returns the (keyless) pair so callers
-		// that check HasPrivateKey can fail closed instead of blocking.
-		for (int attempt = 0; attempt < 4; ++attempt)
-		{
-			pair = m_KeysPool.AcquireSharedMt ();
-			if (pair->GenerateKeys ()) return pair;
-			LogPrint (eLogWarning, "Transports: X25519 key generation attempt ", attempt + 1, " failed");
-		}
-		return pair;
+		return Generate ([] (i2p::crypto::X25519Keys & key) { return key.GenerateKeys (); });
 	}
 
 	void X25519KeysPairSupplier::Return (std::shared_ptr<i2p::crypto::X25519Keys> pair)
 	{
-		if (pair)
-		{
-			std::unique_lock<std::mutex> l (m_AcquiredMutex);
-			if ((int)m_Queue.size () < 2 * m_QueueSize) m_Queue.emplace_back (pair);
-		}
-		else
-			LogPrint (eLogError, "Transports: Return null keys");
+		if (!pair || pair.use_count () != 1 || !pair->HasPrivateKey ()) return;
+		std::lock_guard lock (m_AcquiredMutex);
+		if (m_AcceptReturns && m_Queue.size () < 2 * m_QueueSize) m_Queue.emplace_back (std::move (pair));
 	}
 
 	void Peer::UpdateParams (std::shared_ptr<const i2p::data::RouterInfo> routerInfo)
@@ -1173,7 +1129,7 @@ namespace transport
 
 	void Transports::ReuseX25519KeysPair (std::shared_ptr<i2p::crypto::X25519Keys> pair)
 	{
-		m_X25519KeysPairSupplier.Return (pair);
+		m_X25519KeysPairSupplier.Return (std::move (pair));
 	}
 
 	void ConnectedNetworks::Add (const Owner & owner, const Address & network)

@@ -26,12 +26,49 @@
 #include <list>
 #include <memory>
 #include <thread>
+#include <utility>
 #include <array>
 
 #include "Identity.h"
 #include "I2NPProtocol.h"
 #include "Transports.h"
 #include "NetDb.hpp"
+
+namespace i2p::transport
+{
+struct EphemeralSupplierTestAccess
+{
+	static void Check ()
+	{
+		using Pair = i2p::crypto::X25519Keys;
+		static unsigned attempts = 0;
+		assert (!X25519KeysPairSupplier::Generate ([] (Pair &) { ++attempts; return false; }));
+		assert (attempts == 4);
+		assert (!X25519KeysPairSupplier::Generate ([] (Pair &) { return true; }));
+		std::shared_ptr<Pair> retained;
+		{
+			X25519KeysPairSupplier supplier (1);
+			supplier.Return (std::make_shared<Pair> ());
+			assert (supplier.m_Queue.empty ());
+			retained = supplier.Acquire ();
+			assert (retained && retained->HasPrivateKey ());
+			supplier.Return (retained);
+			assert (supplier.m_Queue.empty ());
+			std::weak_ptr<Pair> witness = retained;
+			supplier.Return (std::move (retained));
+			assert (supplier.m_Queue.size () == 1);
+			retained = supplier.Acquire ();
+			assert (retained == witness.lock ());
+			supplier.Stop ();
+			supplier.Return (supplier.Acquire ());
+			assert (supplier.m_Queue.empty ());
+		}
+		// A handshake may release its final key after the supplier.
+		assert (retained && retained->HasPrivateKey ());
+		retained.reset ();
+	}
+};
+}
 
 namespace
 {
@@ -266,6 +303,7 @@ void CheckTrustedRouterSnapshot ()
 
 int main ()
 {
+	i2p::transport::EphemeralSupplierTestAccess::Check ();
 	CheckTransportBudget ();
 	using History = i2p::transport::TrafficHistory;
 	History history;

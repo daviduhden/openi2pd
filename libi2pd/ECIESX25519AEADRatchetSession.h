@@ -438,7 +438,9 @@ namespace garlic
 		size_t CreatePaddingClove (uint8_t paddingSize, uint8_t * buf, size_t len);
 
 		void GenerateMoreReceiveTags (std::shared_ptr<ReceiveRatchetTagSet> receiveTagset, int numTags);
-		void NewNextSendRatchet ();
+		friend struct RatchetKeyTransactionTestAccess;
+		// Commit the next key ID only after acquisition succeeds.
+		void NewNextSendRatchet (std::shared_ptr<i2p::crypto::X25519Keys> (*acquire) ());
 
 		std::shared_ptr<I2NPMessage> WrapPayload (const uint8_t * payload, size_t len);
 		uint8_t GetNextPaddingSize (size_t payloadLen);

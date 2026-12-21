@@ -310,10 +310,10 @@ namespace garlic
 					return true; // success
 				// otherwise return back
 				m_EphemeralKeys->SetElligatorIneligible ();
-				i2p::transport::transports.ReuseX25519KeysPair (m_EphemeralKeys);
+				i2p::transport::transports.ReuseX25519KeysPair (std::move (m_EphemeralKeys));
 			}
 			else
-				i2p::transport::transports.ReuseX25519KeysPair (m_EphemeralKeys);
+				i2p::transport::transports.ReuseX25519KeysPair (std::move (m_EphemeralKeys));
 		}
 		// we still didn't find elligator eligible pair
 		for (int i = 0; i < 25; i++)
@@ -327,7 +327,7 @@ namespace garlic
 			{
 				// let NTCP2 use it
 				m_EphemeralKeys->SetElligatorIneligible ();
-				i2p::transport::transports.ReuseX25519KeysPair (m_EphemeralKeys);
+				i2p::transport::transports.ReuseX25519KeysPair (std::move (m_EphemeralKeys));
 			}
 		}
 		LogPrint (eLogError, "Garlic: Can't generate elligator eligible x25519 keys");
@@ -1025,30 +1025,22 @@ namespace garlic
 		}
 	}
 
-	void ECIESX25519AEADRatchetSession::NewNextSendRatchet ()
+	void ECIESX25519AEADRatchetSession::NewNextSendRatchet (
+		std::shared_ptr<i2p::crypto::X25519Keys> (*acquire) ())
 	{
-		if (m_NextSendRatchet)
+		// A later payload retries the same transition after a
+		// supplier failure. Do not skip a key ID or lose the old key.
+		const bool fresh = !m_NextSendRatchet || !m_NextSendRatchet->newKey || !m_NextSendRatchet->keyID;
+		auto key = fresh ? acquire () : m_NextSendRatchet->key;
+		if (!key || !key->HasPrivateKey ())
 		{
-			if (!m_NextSendRatchet->newKey || !m_NextSendRatchet->keyID)
-			{
-				m_NextSendRatchet->keyID++;
-				m_NextSendRatchet->newKey = true;
-			}
-			else
-				m_NextSendRatchet->newKey = false;
+			LogPrint (eLogError, "Garlic: Can't create new X25519 keys pair for send ratchet");
+			return;
 		}
-		else
-			m_NextSendRatchet.reset (new DHRatchet ());
-		if (m_NextSendRatchet->newKey)
-		{
-			m_NextSendRatchet->key = i2p::transport::transports.GetNextX25519KeysPair ();
-			if (!m_NextSendRatchet->key)
-			{
-				LogPrint (eLogError, "Garlic: Can't create new X25519 keys pair for send ratchet");
-				return;
-			}
-		}
-
+		if (!m_NextSendRatchet) m_NextSendRatchet = std::make_unique<DHRatchet> ();
+		else if (fresh) ++m_NextSendRatchet->keyID;
+		m_NextSendRatchet->key = std::move (key);
+		m_NextSendRatchet->newKey = fresh;
 		m_SendForwardKey = true;
 		LogPrint (eLogDebug, "Garlic: New send ratchet ", m_NextSendRatchet->newKey ? "new" : "old", " key ",
 			m_NextSendRatchet->keyID, " created");
@@ -1661,7 +1653,8 @@ namespace garlic
 			LogPrint (eLogWarning, "Garlic: Payload section AEAD encryption failed");
 			return false;
 		}
-		if (index >= ECIESX25519_TAGSET_MAX_NUM_TAGS && !m_SendForwardKey) NewNextSendRatchet ();
+		if (index >= ECIESX25519_TAGSET_MAX_NUM_TAGS && !m_SendForwardKey)
+			NewNextSendRatchet ([] { return i2p::transport::transports.GetNextX25519KeysPair (); });
 		return true;
 	}
 
@@ -2508,7 +2501,7 @@ namespace garlic
 			|| capacity - msg->GetPayloadLength () < 32 + 20 + MAX_PADDING + MAX_POLY1305)
 		{
 			LogPrint (eLogError, "Garlic: Message does not fit the router ECIES envelope");
-			i2p::transport::transports.ReuseX25519KeysPair (ephemeralKeys);
+			i2p::transport::transports.ReuseX25519KeysPair (std::move (ephemeralKeys));
 			return nullptr;
 		}
 		memcpy (buf + offset, ephemeralKeys->GetPublicKey (), 32);
@@ -2520,12 +2513,12 @@ namespace garlic
 		if (!AgreeNonZero (*ephemeralKeys, routerPublicKey, sharedSecret)) // x25519(aesk, bpk)
 		{
 			LogPrint (eLogWarning, "Garlic: Incorrect Bob static key");
-			i2p::transport::transports.ReuseX25519KeysPair (ephemeralKeys);
+			i2p::transport::transports.ReuseX25519KeysPair (std::move (ephemeralKeys));
 			return nullptr;
 		}
 		if (!noiseState.MixKey (sharedSecret))
 		{
-			i2p::transport::transports.ReuseX25519KeysPair (ephemeralKeys);
+			i2p::transport::transports.ReuseX25519KeysPair (std::move (ephemeralKeys));
 			return nullptr;
 		}
 		auto payload = buf + offset;
@@ -2534,7 +2527,7 @@ namespace garlic
 		if (!len || len + 16 > capacity - offset)
 		{
 			LogPrint (eLogError, "Garlic: Bad router ECIES payload length ", len);
-			i2p::transport::transports.ReuseX25519KeysPair (ephemeralKeys);
+			i2p::transport::transports.ReuseX25519KeysPair (std::move (ephemeralKeys));
 			return nullptr;
 		}
 		uint8_t nonce[12];
@@ -2544,7 +2537,7 @@ namespace garlic
 				payload, len, noiseState.m_H, 32, noiseState.m_CK + 32, nonce, payload, len + 16, true)) // encrypt
 		{
 			LogPrint (eLogWarning, "Garlic: Payload for router AEAD encryption failed");
-			i2p::transport::transports.ReuseX25519KeysPair (ephemeralKeys);
+			i2p::transport::transports.ReuseX25519KeysPair (std::move (ephemeralKeys));
 			return nullptr;
 		}
 		offset += len + 16;
