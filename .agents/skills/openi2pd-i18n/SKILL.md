@@ -101,6 +101,11 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Local verification has two independent failure counters.
+  Preserve their order (hash mismatch, operation error) across
+  native detail labels and the Android torrent_check_summary
+  arguments. A finished check can still have invalid pieces.
+
 When a modal prompt displaces the status row, show the same translated
 failure while editing and after submission. Use the source key directly
 with `tr` in the modal renderer and pass that key to `SetStatus` after

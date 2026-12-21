@@ -304,6 +304,8 @@ struct TorrentRow
 	double percent = -1.0;
 	bool privateTorrent = false;
 	std::optional<bool> swarmSeed;
+	uint64_t checkJob = 0, checkTotal = 0, checkDone = 0, checkInvalid = 0, checkErrors = 0;
+	bool checkActive = false;
 	uint64_t policyRevision = 0, uploadedHistory = 0, activityHour = 0;
 	bool inOrder = false, historyEnabled = false, settingsPending = false, settingsError = false;
 	bool webActive = false, webEnabled = false;
@@ -1156,6 +1158,18 @@ void AssignTorrentField (TorrentRow & row, std::string_view field, const std::st
 		row.privateTorrent = value == "1";
 	else if (field == "swarmSeed")
 		row.swarmSeed = i2p::tui::ParseBooleanField (value);
+	else if (field == "checkJob")
+		row.checkJob = ToU64 (value);
+	else if (field == "checkTotal")
+		row.checkTotal = ToU64 (value);
+	else if (field == "checkDone")
+		row.checkDone = ToU64 (value);
+	else if (field == "checkInvalid")
+		row.checkInvalid = ToU64 (value);
+	else if (field == "checkErrors")
+		row.checkErrors = ToU64 (value);
+	else if (field == "checkActive")
+		row.checkActive = value == "1";
 	else if (field == "policyRevision")
 		row.policyRevision = ToU64 (value);
 	else if (field == "uploadedHistory")
@@ -6312,6 +6326,16 @@ void App::BuildDetailGeneral (std::vector<std::string> & lines, const TorrentRow
 		}
 		if (info.settingsError) add ("Settings", i2p::i18n::tr ("Save failed"));
 		else if (info.settingsPending) add ("Settings", i2p::i18n::tr ("Save pending"));
+	}
+	if (info.checkJob && info.checkDone <= info.checkTotal && info.checkTotal <= 1048576
+		&& info.checkInvalid <= info.checkDone && info.checkErrors <= info.checkDone - info.checkInvalid)
+	{
+		const auto filled = static_cast<size_t> (info.checkTotal ? 10 * info.checkDone / info.checkTotal : 0);
+		add (info.checkActive ? "Checking pieces"
+				: info.checkDone == info.checkTotal ? "Last check" : "Check interrupted",
+			"[" + std::string (filled, '#') + std::string (10 - filled, '.') + "] "
+				+ std::to_string (info.checkDone) + "/" + std::to_string (info.checkTotal));
+		add ("Invalid / errors", std::to_string (info.checkInvalid) + " / " + std::to_string (info.checkErrors));
 	}
 	add ("Full torrent verified",
 		info.swarmSeed ? (*info.swarmSeed ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"))

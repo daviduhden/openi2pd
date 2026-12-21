@@ -408,6 +408,7 @@ namespace torrents
 		for (auto it : GetTorrents ())
 		{
 			SaveTorrentAdminState (it, true);
+			it->EndLocalVerification ();
 			StopTorrent (it);
 		}
 		m_PendingDials.clear ();
@@ -1856,31 +1857,30 @@ namespace torrents
 		// Only the running handler retains the owner. An abandoned queue
 		// must not keep the tunnel and destination executor alive together.
 		const std::weak_ptr<TorrentsTunnel> weakSelf = self;
+		const auto generation = torrent->Verification ().generation;
 		const int index = torrent->GetNextPieceToVerify ();
 		if (index < 0)
 		{
 			torrent->EndLocalVerification ();
-			LogPrint (eLogInfo, "TorrentsTunnel: Local data verification finished for ", torrent->GetFullPath ());
+			LogPrint (eLogInfo, "TorrentsTunnel: Local data verification finished");
 			// Persist the corrected bitfield (a mismatch invalidated its
 			// piece). Promotion/completion is decided by CompleteTorrent(),
 			// which requires every piece to be verified.
 			const auto hash = infoHash;
 			boost::asio::post (GetDiskIOService (),
-				[weakSelf, torrent, hash] ()
+				[weakSelf, torrent, hash, generation] ()
 				{
 					auto self = weakSelf.lock ();
 					if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)
-					{
-						torrent->EndLocalVerification ();
 						return;
-					}
+					if (torrent->Verification ().generation != generation) return;
 					torrent->SaveTorrentResumeFile ();
 					boost::asio::post (self->GetService (),
-						[weakSelf, torrent, hash] ()
+						[weakSelf, torrent, hash, generation] ()
 						{
 							auto self = weakSelf.lock ();
 							if (!self || self->m_Stopping || torrent->IsRemoved ()
-								|| self->FindTorrent (hash) != torrent)
+								|| self->FindTorrent (hash) != torrent || torrent->Verification ().generation != generation)
 								return;
 							// Selection can change while persistence is running.
 							// Its priority vectors belong to this service thread.
@@ -1893,33 +1893,29 @@ namespace torrents
 		}
 		// One disk job per piece. Only the running job retains the
 		// tunnel. A failed post releases the pass for a later tick.
-		auto release = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (); });
+		auto release = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (generation); });
+		const auto epoch = torrent->GetPiece (index).GetBlockEpoch ();
 		boost::asio::post (GetDiskIOService (),
-			[weakSelf, torrent, hash = infoHash, index] ()
+			[weakSelf, torrent, hash = infoHash, index, generation, epoch] ()
 			{
-				auto retire = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (); });
+				auto retire = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (generation); });
 				auto self = weakSelf.lock ();
 				if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)
 					return;
+				const auto job = torrent->Verification ();
+				if (!job.active || job.generation != generation) return;
 				Piece & piece = torrent->GetPiece (index);
-				const auto epoch = piece.GetBlockEpoch ();
-				const auto verified = std::pair { epoch,
-					piece.VerifyPendingPayload (torrent->GetPieceFileFragments (index), epoch, self->m_Stopping) };
+				bool mismatch = false;
+				const bool verified = piece.VerifyPendingPayload (
+					torrent->GetPieceFileFragments (index), epoch, self->m_Stopping, &mismatch);
 				boost::asio::post (self->GetService (),
-					[weakSelf, torrent, hash, index, verified] ()
+					[weakSelf, torrent, hash, index, generation, epoch, verified, mismatch] ()
 					{
-						auto finish = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (); });
+						auto finish = i2p::modern::ScopeExit ([&] { torrent->EndLocalVerification (generation); });
 						auto self = weakSelf.lock ();
 						if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)
 							return;
-						const auto & pending = torrent->GetPiece (index);
-						if (pending.GetBlockEpoch () == verified.first && pending.IsVerificationPending ())
-						{
-							if (verified.second)
-								torrent->FinishPieceVerification (static_cast<size_t> (index), verified.first);
-							else
-								torrent->InvalidatePiece (static_cast<size_t> (index), verified.first);
-						}
+						if (!torrent->ApplyVerification (generation, index, epoch, verified, mismatch)) return;
 						finish.dismiss ();
 						self->VerifyNextLocalPiece (torrent);
 					});
@@ -2146,6 +2142,7 @@ namespace torrents
 			info.metadataUploaded = torrent->m_MetadataUploaded;
 			info.metadataRejected = torrent->m_MetadataRejected;
 			info.recoveryHeld = torrent->m_RecoveryHeld;
+			info.verification = torrent->Verification ();
 			info.downRate = torrent->GetDownloadRate ();
 			info.upRate = torrent->GetUploadRate ();
 			const auto connections = torrent->GetConnections ();
@@ -2405,6 +2402,11 @@ namespace torrents
 			if (!torrent || !torrent->IsValid ())
 				return { false, "complete torrent metadata required", command.torrentId };
 			if (!torrent->IsStopped ()) return { false, "pause torrent before recheck", command.torrentId };
+			if (torrent->IsLocalVerificationRequested () || torrent->m_CapacityPending)
+				return { false, "local check already pending", command.torrentId };
+			for (size_t i = 0; i < torrent->GetNumPieces (); ++i)
+				if (torrent->GetPiece (static_cast<int> (i)).IsSaving ())
+					return { false, "local write still pending", command.torrentId };
 			torrent->RequestLocalVerification (true, true);
 			ScheduleLocalVerification (torrent);
 			return { true, "local data recheck queued", command.torrentId };

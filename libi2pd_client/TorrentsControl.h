@@ -220,6 +220,17 @@ namespace torrents
 		uint64_t nextAnnounce;
 	};
 
+	/// Per-instance local check. Generation zero means no pass yet.
+	/// A terminal short count indicates an interrupted pass.
+	struct TorrentVerification
+	{
+		uint64_t generation = 0;
+		uint32_t total = 0, checked = 0, invalid = 0, errors = 0;
+		bool active = false;
+		/// Bounded progress only. Never grants serving authority.
+		double Fraction () const { return total ? static_cast<double> (checked) / total : 0.0; }
+	};
+
 	/// One torrent row of a control snapshot. `status` is the engine's
 	/// stable English token (see the status mapping in TorrentsTunnel);
 	/// clients may localize it for display but must not parse translated
@@ -277,6 +288,7 @@ namespace torrents
 		uint64_t uploadedHistory = 0, activityHour = 0;
 		uint64_t metadataUploaded = 0, metadataRejected = 0;
 		bool recoveryHeld = false;
+		TorrentVerification verification;
 	};
 
 	struct InboxPreview

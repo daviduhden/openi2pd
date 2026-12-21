@@ -798,10 +798,11 @@ namespace torrents
 		/// until return. Reject stale epochs, shutdown, short reads
 		/// and digest failures. Success remains hidden until the
 		/// service thread finishes the same pending verification.
+		/// A mismatch requires a completed digest of current data.
 		bool VerifyPendingPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
-			const std::atomic<bool> & stopping);
+			const std::atomic<bool> & stopping, bool * mismatch = nullptr);
 		/// Ignore a completion that belongs to a retired piece.
-		void FinishLocalVerification (std::optional<uint64_t> epoch = std::nullopt);
+		bool FinishLocalVerification (std::optional<uint64_t> epoch = std::nullopt, bool requireDigest = false);
 		void SetIsSaving (bool saving);
 		bool IsSaving () const;
 		void SetIsSending (bool isSending);
@@ -1705,7 +1706,13 @@ namespace torrents
 		}
 		// True only for the caller that starts the single verification chain.
 		bool BeginLocalVerification ();
-		void EndLocalVerification () { m_LocalVerificationActive.store (false, std::memory_order_release); }
+		/// Copy one coherent sample for service and RPC consumers.
+		TorrentVerification Verification () const;
+		/// Retire only the matching chain. Zero selects current.
+		void EndLocalVerification (uint64_t generation = 0);
+		/// On the service thread, consume the pending piece once.
+		/// Reject stale passes and changed piece epochs.
+		bool ApplyVerification (uint64_t generation, int index, uint64_t epoch, bool valid, bool mismatch);
 		// Service thread: next complete piece that still needs hashing, or
 		// -1. Clears the request flag when the whole set has been walked.
 		int GetNextPieceToVerify ();
@@ -1890,6 +1897,8 @@ namespace torrents
 		// Local verification state is only mutated on the tunnel service
 		// thread. The atomics make the status-timer safety net cheap.
 		size_t m_VerifyCursor = 0;
+		mutable std::mutex m_VerificationMutex;
+		TorrentVerification m_Verification;
 		std::atomic<bool> m_LocalVerificationRequested { false };
 		std::atomic<bool> m_LocalVerificationActive { false };
 	};

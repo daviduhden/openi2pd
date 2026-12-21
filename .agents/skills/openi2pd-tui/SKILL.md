@@ -99,6 +99,11 @@ the console.
   restoration on quit/error.
 
 ## Known issues and decisions
+
+- In the torrent General tab, checkDone/checkTotal measures a
+  local disk pass. Show invalid hashes separately from errors and
+  an interrupted pass separately from a completed one. The list
+  percentage remains selected payload completion.
 For interval dashboards keep milliseconds separate from bytes per second.
 Use the selected producer period, keep a dash for missing observations
 and preserve zero as a valid sample. The Android carrier accepts legacy

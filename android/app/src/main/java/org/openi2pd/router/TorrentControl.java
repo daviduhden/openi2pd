@@ -114,6 +114,33 @@ final class TorrentControl {
         return java.util.Collections.unmodifiableMap(result);
     }
 
+    /** A check is scoped to the current detail page and instance. */
+    record Check(long generation, boolean active, int total, int done, int invalid, int errors) {
+        static Check read(Map<String, String> fields) {
+            long job = Long.parseLong(fields.getOrDefault("detail.checkJob", "0"));
+            if (job == 0)
+                return null;
+            boolean running = switch (fields.getOrDefault("detail.checkActive", "")) {
+                case "0" -> false;
+                case "1" -> true;
+                default -> throw new UserMessageException(R.string.torrent_operation_failed_generic);
+            };
+            int total = Integer.parseInt(fields.getOrDefault("detail.checkTotal", "-1"));
+            int done = Integer.parseInt(fields.getOrDefault("detail.checkDone", "-1"));
+            int invalid = Integer.parseInt(fields.getOrDefault("detail.checkInvalid", "-1"));
+            int errors = Integer.parseInt(fields.getOrDefault("detail.checkErrors", "-1"));
+            if (job < 0 || total < 0 || total > 1048576 || done < 0 || done > total
+                    || invalid < 0 || invalid > done || errors < 0 || errors > done - invalid)
+                throw new UserMessageException(R.string.torrent_operation_failed_generic);
+            return new Check(job, running, total, done, invalid, errors);
+        }
+
+        boolean follows(Check earlier) {
+            return earlier.active && generation == earlier.generation && total == earlier.total
+                    && done >= earlier.done && invalid >= earlier.invalid && errors >= earlier.errors;
+        }
+    }
+
     /** A preview job belongs to a specific session and expires in the engine. */
     record Fetch(long job, String phase, String host, String hash, int bytes, long payload) {
         static Fetch read(Map<String, String> fields) {

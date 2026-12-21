@@ -223,13 +223,16 @@ size_t RunLocalVerification (Torrent & torrent)
 		auto & piece = torrent.GetPiece (index);
 		assert (piece.IsVerificationPending ());
 		const std::atomic<bool> stopping { false };
-		if (!piece.VerifyPendingPayload (torrent.GetPieceFileFragments (index), piece.GetBlockEpoch (), stopping))
-		{
-			++failed;
-			torrent.InvalidatePiece (static_cast<size_t> (index));
-			continue;
-		}
-		torrent.FinishPieceVerification (static_cast<size_t> (index));
+		const auto before = torrent.Verification ();
+		assert (before.active && before.checked < before.total);
+		const auto epoch = piece.GetBlockEpoch ();
+		bool mismatch = false;
+		const bool valid = piece.VerifyPendingPayload (torrent.GetPieceFileFragments (index), epoch, stopping, &mismatch);
+		assert (!torrent.ApplyVerification (before.generation, index, epoch + 1, valid, mismatch));
+		assert (torrent.ApplyVerification (before.generation, index, epoch, valid, mismatch));
+		assert (!torrent.ApplyVerification (before.generation, index, epoch, valid, mismatch));
+		assert (torrent.Verification ().Fraction () > before.Fraction ());
+		if (!valid) ++failed;
 		piece.ReleaseData ();
 	}
 	return failed;
@@ -351,6 +354,24 @@ static void TestResumeVerificationGate ()
 	}
 	// The walk ends and clears the request so the status timer stops.
 	assert (!torrent.IsLocalVerificationRequested ());
+	const auto result = torrent.Verification ();
+	assert (!result.active && result.invalid == 1 && result.errors == 0 && result.Fraction () == 1);
+	secondFile->second.clear ();
+	torrent.RequestLocalVerification (true, true);
+	assert (torrent.BeginLocalVerification ());
+	torrent.EndLocalVerification (result.generation);
+	const auto next = torrent.Verification ();
+	assert (next.active && next.generation != result.generation && next.Fraction () == 0);
+	assert (!torrent.ApplyVerification (result.generation, 0, torrent.GetPiece (0).GetBlockEpoch (), false, false));
+	assert (RunLocalVerification (torrent) == 1);
+	torrent.EndLocalVerification ();
+	assert (torrent.Verification ().invalid == 0 && torrent.Verification ().errors == 1);
+	torrent.RequestLocalVerification (true, true);
+	assert (torrent.BeginLocalVerification ());
+	const auto removed = torrent.Verification ();
+	torrent.MarkRemoved ();
+	assert (!torrent.Verification ().active && !torrent.BeginLocalVerification ());
+	assert (!torrent.ApplyVerification (removed.generation, 0, torrent.GetPiece (0).GetBlockEpoch (), false, false));
 }
 
 // A restart can find one final-named file and one absent file. Only

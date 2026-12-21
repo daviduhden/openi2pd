@@ -1003,6 +1003,13 @@ namespace tui
 		{
 			AppendTorrentSummary (payload, "detail", torrent);
 			AppendField (payload, "detail.swarmSeed", torrent.swarmSeed);
+			const auto & check = torrent.verification;
+			AppendField (payload, "detail.checkJob", check.generation);
+			AppendField (payload, "detail.checkActive", check.active);
+			AppendField (payload, "detail.checkTotal", check.total);
+			AppendField (payload, "detail.checkDone", check.checked);
+			AppendField (payload, "detail.checkInvalid", check.invalid);
+			AppendField (payload, "detail.checkErrors", check.errors);
 			AppendField (payload, "detail.policyRevision", torrent.policyRevision);
 			AppendField (payload, "detail.inOrder", torrent.inOrder);
 			AppendField (payload, "detail.historyEnabled", torrent.historyEnabled);

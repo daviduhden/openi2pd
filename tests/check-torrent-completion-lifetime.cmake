@@ -67,9 +67,12 @@ if(NOT raw_verify_capture LESS 0 OR NOT strong_verify_capture LESS 0)
 endif()
 foreach(required IN ITEMS
     "const std::weak_ptr<TorrentsTunnel> weakSelf = self;"
-    "[weakSelf, torrent, hash = infoHash, index]"
-    "[weakSelf, torrent, hash, index, verified]"
-    "[weakSelf, torrent, hash]"
+    "[weakSelf, torrent, hash = infoHash, index, generation, epoch]"
+    "[weakSelf, torrent, hash, index, generation, epoch, verified, mismatch]"
+    "[weakSelf, torrent, hash, generation]"
+    "if (!job.active || job.generation != generation) return;"
+    "torrent->EndLocalVerification (generation);"
+    "if (!torrent->ApplyVerification (generation, index, epoch, verified, mismatch)) return;"
     "if (!self || self->m_Stopping || torrent->IsRemoved () || self->FindTorrent (hash) != torrent)"
     "torrent->EndLocalVerification ();"
     "self->VerifyNextLocalPiece (torrent);"

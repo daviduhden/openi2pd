@@ -128,6 +128,12 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- The torrent detail check polls only while visible, at most
+  once every two seconds after completion. Bind a reply to the
+  dialog owner, instance policy revision, ID, hash and job. Ignore
+  decreasing counters. Keep transfer completion distinct from the
+  local verification fraction in the accessible text.
+
 Gradle forwards both ABI prefixes to each CMake tree. Compare their
 resolved paths for accidental aliasing before selecting the active ABI.
 Check both debug and release logs for unused prefix warnings even when

@@ -130,6 +130,15 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- VerifyPendingPayload reports mismatch only after a successful
+  digest. Count short reads, missing files and provider failures
+  separately from mismatched bytes. ApplyVerification accepts the
+  pending piece once under matching epoch and job generation. Retire
+  only that generation on failed handoff. Preserve the final sample
+  for TORRENT-DETAIL and RPC recheckProgress without deriving HAVE
+  from progress. Check the capture guards in
+  tests/check-torrent-completion-lifetime.cmake on callback changes.
+
 - TransferLimits uses limits-v1 (version 1, two big-endian
   uint32 KiB/s rates, one slot byte and one peer ceiling byte).
   Missing or invalid records keep configuration, flag invalid

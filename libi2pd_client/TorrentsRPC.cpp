@@ -736,7 +736,8 @@ namespace torrents
 			{ "isStalled", [] (std::shared_ptr<Torrent>) { return boost::json::value (false); } }, // TODO:
 			{ "labels", [] (std::shared_ptr<Torrent>) { return boost::json::array (); } },
 			{ "queuePosition", [] (std::shared_ptr<Torrent>) { return boost::json::value (1); } },
-			{ "recheckProgress", [] (std::shared_ptr<Torrent>) { return boost::json::value (0); } },
+			{ "recheckProgress", [] (std::shared_ptr<Torrent> torrent)
+				{ return boost::json::value (torrent->Verification ().Fraction ()); } },
 
 			// follow the global settings
 			// TR_RATIOLIMIT_GLOBAL = 0,

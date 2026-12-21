@@ -1864,9 +1864,10 @@ namespace torrents
 	}
 
 	bool Piece::VerifyPendingPayload (std::span<const PieceFileFragment> fragments, uint64_t epoch,
-		const std::atomic<bool> & stopping)
+		const std::atomic<bool> & stopping, bool * mismatch)
 	try
 	{
+		if (mismatch) *mismatch = false;
 		auto current = [&]
 		{
 			// Caller holds m_Mutex. Storage and hashing run unlocked.
@@ -1900,6 +1901,7 @@ namespace torrents
 		std::lock_guard lock (m_Mutex);
 		if (!current ()) return false;
 		m_IsVerified = !memcmp (hash.data (), m_Hash, hash.size ());
+		if (mismatch) *mismatch = !m_IsVerified;
 		return m_IsVerified;
 	}
 	catch (...)
@@ -1908,11 +1910,13 @@ namespace torrents
 		return false;
 	}
 
-	void Piece::FinishLocalVerification (std::optional<uint64_t> epoch)
+	bool Piece::FinishLocalVerification (std::optional<uint64_t> epoch, bool requireDigest)
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
-		if (epoch && *epoch != m_BlockEpoch) return;
+		if (epoch && *epoch != m_BlockEpoch) return false;
+		if (requireDigest && (!m_IsVerificationPending || !m_IsVerified)) return false;
 		m_IsVerificationPending = false;
+		return true;
 	}
 
 	void Piece::SetIsSaving (bool saving)
@@ -3906,9 +3910,54 @@ namespace torrents
 
 	bool Torrent::BeginLocalVerification ()
 	{
-		bool expected = false;
-		return m_LocalVerificationActive.compare_exchange_strong (
-			expected, true, std::memory_order_acq_rel, std::memory_order_acquire);
+		std::lock_guard lock (m_VerificationMutex);
+		if (m_Verification.active || IsRemoved () || !IsLocalVerificationRequested ()) return false;
+		const auto generation = m_Verification.generation + 1;
+		if (!generation) return false;
+		m_Verification = { };
+		m_Verification.generation = generation;
+		for (const auto & piece : m_Pieces)
+			if (piece.IsVerificationPending ()) ++m_Verification.total;
+		m_Verification.active = true;
+		m_LocalVerificationActive.store (true, std::memory_order_release);
+		return true;
+	}
+
+	TorrentVerification Torrent::Verification () const
+	{
+		std::lock_guard lock (m_VerificationMutex);
+		return m_Verification;
+	}
+
+	void Torrent::EndLocalVerification (uint64_t generation)
+	{
+		std::lock_guard lock (m_VerificationMutex);
+		if (generation && generation != m_Verification.generation) return;
+		m_Verification.active = false;
+		m_LocalVerificationActive.store (false, std::memory_order_release);
+	}
+
+	bool Torrent::ApplyVerification (uint64_t generation, int index, uint64_t epoch, bool valid, bool mismatch)
+	{
+		std::lock_guard lock (m_VerificationMutex);
+		auto & job = m_Verification;
+		if (!job.active || generation != job.generation || job.checked >= job.total || IsRemoved ()
+			|| index < 0 || static_cast<size_t> (index) >= m_Pieces.size ())
+			return false;
+		auto & piece = GetPiece (index);
+		if (!piece.IsVerificationPending () || piece.GetBlockEpoch () != epoch) return false;
+		if (valid)
+		{
+			if (!piece.FinishLocalVerification (epoch, true)) return false;
+		}
+		else
+		{
+			if (!InvalidatePiece (static_cast<size_t> (index), epoch)) return false;
+			if (mismatch) ++job.invalid;
+			else ++job.errors;
+		}
+		++job.checked;
+		return true;
 	}
 
 	int Torrent::GetNextPieceToVerify ()
@@ -4641,6 +4690,7 @@ namespace torrents
 	void Torrent::MarkRemoved ()
 	{
 		m_Removed.store (true, std::memory_order_release);
+		EndLocalVerification ();
 		ClearPeerCandidates ();
 	}
 

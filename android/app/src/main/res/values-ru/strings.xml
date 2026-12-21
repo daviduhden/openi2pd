@@ -427,6 +427,10 @@ Defines native Android application resources.
     <string name="torrent_private_badge">приватный</string>
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
+    <string name="torrent_check_active">Проверка частей</string>
+    <string name="torrent_check_last">Последняя проверка</string>
+    <string name="torrent_check_interrupted">Проверка прервана</string>
+    <string name="torrent_check_summary">%1$s · %2$d/%3$d частей · повреждено %4$d · ошибок %5$d</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
     <string name="torrent_catalog">Дополнительные трекеры</string>
     <string name="torrent_catalog_scope">Эти настройки применяются только к новым открытым передачам без трекеров. Текущие передачи сохранят свои адреса.</string>

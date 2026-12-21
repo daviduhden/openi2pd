@@ -1381,6 +1381,38 @@ public final class TorrentsFragment extends Fragment {
         showDialog(dialogOwner, dialog);
     }
 
+    private void renderCheck(TextView label, TorrentControl.Check job) {
+        int phase = job.active() ? R.string.torrent_check_active
+                : job.done() == job.total() ? R.string.torrent_check_last
+                                            : R.string.torrent_check_interrupted;
+        label.setText(getString(R.string.torrent_check_summary, getString(phase),
+                job.done(), job.total(), job.invalid(), job.errors()));
+    }
+
+    // Only one pending read per visible detail. A delayed response
+    // must not update a replacement torrent or restart a closed poll.
+    private void refreshCheck(OwnedDialogBuilder owner, TextView label,
+            TorrentControl.Check previous, String id, String hash, String revision) {
+        if (!previous.active() || !id.matches("[1-9][0-9]{0,9}") || hash.isEmpty()
+                || !revision.matches("[1-9][0-9]{0,18}"))
+            return;
+        label.postDelayed(() -> {
+            if (!label.isShown() || !label.isAttachedToWindow() || !owner.current() || busy)
+                return;
+            request("TORRENT-DETAIL " + tunnel + " " + id, fields -> {
+                if (!label.isAttachedToWindow() || !owner.current()
+                        || !id.equals(fields.get("detail.id")) || !hash.equals(fields.get("detail.hash"))
+                        || !revision.equals(fields.get("detail.policyRevision")))
+                    return;
+                var next = TorrentControl.Check.read(fields);
+                if (next != null && next.follows(previous)) {
+                    renderCheck(label, next);
+                    refreshCheck(owner, label, next, id, hash, revision);
+                }
+            });
+        }, 2000);
+    }
+
     private void showFields(Map<String, String> fields) {
         StringBuilder text = new StringBuilder();
         if (fields.containsKey("dht.numNodes")) {
@@ -1455,12 +1487,25 @@ public final class TorrentsFragment extends Fragment {
         body.setText(text);
         body.setTextIsSelectable(true);
         ScrollView scroll = new ScrollView(requireContext());
-        scroll.addView(body);
-        dialogBuilder()
-                .setTitle(R.string.torrent_details)
+        LinearLayout content = new LinearLayout(requireContext());
+        content.setOrientation(LinearLayout.VERTICAL);
+        var check = TorrentControl.Check.read(fields);
+        TextView label = new TextView(requireContext());
+        if (check != null) {
+            renderCheck(label, check);
+            content.addView(label);
+        }
+        content.addView(body);
+        scroll.addView(content);
+        var owner = dialogBuilder();
+        owner.setTitle(R.string.torrent_details)
                 .setView(scroll)
                 .setPositiveButton(android.R.string.ok, null)
                 .show();
+        if (check != null)
+            refreshCheck(owner, label, check, fields.getOrDefault("detail.id", ""),
+                    fields.getOrDefault("detail.hash", ""),
+                    fields.getOrDefault("detail.policyRevision", ""));
     }
 
     private void configureSafCreation(android.net.Uri source, boolean tree) {

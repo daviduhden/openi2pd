@@ -19,6 +19,24 @@ import org.junit.Test;
 
 public class TorrentControlTest {
     @Test
+    public void verificationProgressIsScopedAndMonotone() {
+        var fields = new java.util.HashMap<>(java.util.Map.of(
+                "detail.checkJob", "3", "detail.checkActive", "1",
+                "detail.checkTotal", "8", "detail.checkDone", "2",
+                "detail.checkInvalid", "1", "detail.checkErrors", "1"));
+        var first = TorrentControl.Check.read(fields);
+        fields.put("detail.checkDone", "8");
+        fields.put("detail.checkActive", "0");
+        var last = TorrentControl.Check.read(fields);
+        org.junit.Assert.assertTrue(last.follows(first));
+        org.junit.Assert.assertFalse(first.follows(last));
+        fields.put("detail.checkJob", "4");
+        org.junit.Assert.assertFalse(TorrentControl.Check.read(fields).follows(first));
+        fields.put("detail.checkErrors", "8");
+        assertThrows(IllegalArgumentException.class, () -> TorrentControl.Check.read(fields));
+    }
+
+    @Test
     public void listQueryRequiresOwnerAndWindowBeforeRendering() {
         var query = new TorrentControl.ListQuery(3, 16, 42);
         assertEquals("TORRENT-PAGE 3 0 list 16 16 42", query.command());
