@@ -68,9 +68,13 @@ int main ()
 	// destruction, after the global NetDb pool member is gone.
 	i2p::data::IdentHash cachedPeer;
 	cachedPeer.Fill (0xd3);
+	assert (!i2p::data::InspectProfile (cachedPeer).resident);
 	auto cached = i2p::data::GetRouterProfile (cachedPeer);
 	assert (cached);
 	cached->Connected ();
+	cached->SetLastAccessTime (41);
+	const auto observed = i2p::data::InspectProfile (cachedPeer);
+	assert (observed.resident && observed.connected && cached->GetLastAccessTime () == 41);
 	cached.reset ();
 
 	// The regression runs through static destruction after main returns.

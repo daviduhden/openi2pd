@@ -151,6 +151,11 @@ static void TestRequests ()
 	assert (netdb.has_value ());
 	assert (netdb->type == RequestType::NetDb);
 
+	auto pageQuery = ParseRequest ("I2PDTUI/1 NETDB-PAGE routers ff 200 4294967297");
+	assert (pageQuery && pageQuery->pageRevision == 4294967297ULL && pageQuery->pageOffset == 200);
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers ff 200 0"));
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE leases ff 0 0"));
+	assert (!ParseRequest ("I2PDTUI/1 NETDB-PAGE routers all 8200 1"));
 	auto netdbRouters = ParseRequest ("I2PDTUI/1 NETDB-ROUTERS");
 	assert (netdbRouters.has_value ());
 	assert (netdbRouters->type == RequestType::NetDbRouters);

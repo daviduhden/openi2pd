@@ -227,6 +227,9 @@ void TestClientRoundTrip (const std::string & path)
 	auto connections = client.Request ("CONNECTIONS 5");
 	assert (connections.has_value ());
 	assert (connections->find ("connections.count=") != std::string::npos);
+	auto directoryPage = client.Request ("NETDB-PAGE routers all 0 0");
+	assert (directoryPage && directoryPage->find ("page.revision=") != std::string::npos);
+	assert (directoryPage->find ("page.stale=0") != std::string::npos);
 	auto routers = client.Request ("NETDB-ROUTERS 5");
 	assert (routers.has_value ());
 	assert (routers->find ("netdb.routers.listed=") != std::string::npos);

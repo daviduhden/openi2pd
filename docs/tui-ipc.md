@@ -703,3 +703,21 @@ captured rows. Submit + to approve or promote, or - to reject or remove
 the displayed alternative. Escape cancels. A clipped preview cannot
 authorize an operation. Status J also shows memory pressure on a scale
 of 1 to 3 while elevated.
+
+## Local directory pages
+
+`NETDB-PAGE routers all 0 0` starts a local scan. Use `ff`, `v4`, `v6`
+or `reachable` for RouterInfo filters and `leases` with `all`, `valid`
+or `expired` for LeaseSets. The offset is a multiple of 200 below 8192.
+Use the previous nonzero page.revision on subsequent requests. A stale
+result clears the list and the TUI restarts from zero. The revision
+covers filtered membership and timestamps in the bounded sample.
+Counters can change independently. A plus after the total means that
+the unfiltered sample reached its cap and omitted further records.
+
+Switch lists with n, cycle filters with f and move with [ and ].
+Router rows append an advisory reason and positive/negative tunnel
+response counts. Unknown means no cached profile. Blocked and banned
+take precedence over profile facts. This does not predict probabilistic
+admission or perform a peer lookup. Legacy directory verbs keep their
+row formats.

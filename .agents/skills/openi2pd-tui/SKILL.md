@@ -351,3 +351,8 @@ Exercise shrinking and growing the same mixed-width row against the shared
 column-budget helper. Include combining marks adjacent to wide glyphs so
 code-unit boundaries and exact column limits are independently checked.
 Platform render and keyboard behavior still need terminal evidence.
+
+For directory pages check membership churn independently of profile
+counters. Use InspectProfile for resident facts. An administrative read
+must not load a missing profile, refresh eviction time or run IsBad.
+Keep the legacy eight-field router reply separate from extended pages.

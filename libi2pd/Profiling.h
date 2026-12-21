@@ -72,6 +72,14 @@ namespace data
 
 		bool IsBad ();
 		bool IsUnreachable ();
+		/// Deterministic facts for operator inspection. No RNG,
+		/// expiry mutation or selection counter changes.
+		struct Facts
+		{
+			bool resident = false, unreachable = false, duplicate = false, declined = false, connected = false;
+			uint32_t agreed = 0, rejected = 0;
+		};
+		Facts Inspect (uint64_t now) const;
 		bool IsReal () const;
 
 		void TunnelBuildResponse (uint8_t ret);
@@ -128,6 +136,9 @@ namespace data
 	};
 
 	std::shared_ptr<RouterProfile> GetRouterProfile (const IdentHash & identHash);
+	/// Observe only resident state without refreshing cache residency.
+	RouterProfile::Facts InspectProfile (const IdentHash & hash);
+
 	// Non-creating lookup: returns an existing in-memory profile, or null.
 	// It never creates a profile and never reads from disk, so it is safe
 	// for callers that hold a netDb container lock (selection filters).

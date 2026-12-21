@@ -201,6 +201,7 @@ struct PeerRow
 
 struct NetDbRouterRow
 {
+	std::string profile;
 	std::string hash;
 	long version = 0;
 	long caps = 0;
@@ -1762,6 +1763,9 @@ private:
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
 	NetDbView m_NetDbView = NetDbView::Routers;
+	std::string m_DirectoryFilter = "all";
+	uint64_t m_DirectoryOffset = 0, m_DirectoryRevision = 0, m_DirectoryTotal = 0;
+	bool m_DirectoryPartial = false;
 	std::vector<NetDbRouterRow> m_NetDbRouters;
 	std::vector<NetDbLeaseSetRow> m_NetDbLeaseSets;
 	bool m_NetDbRoutersLoaded = false;
@@ -2025,9 +2029,22 @@ void App::Refresh ()
 			if (now >= m_NextNetDbList)
 			{
 				m_NextNetDbList = now + 5s;
-				const auto command = m_NetDbView == NetDbView::Routers ? "NETDB-ROUTERS 200" : "NETDB-LEASESETS 200";
+				const auto command = std::string (m_NetDbView == NetDbView::Routers
+					? "NETDB-PAGE routers " : "NETDB-PAGE leases ") + m_DirectoryFilter
+					+ " " + std::to_string (m_DirectoryOffset) + " "
+					+ std::to_string (m_DirectoryOffset ? m_DirectoryRevision : 0);
 				if (Request (command, payload))
 				{
+					const auto fields = ParseFieldMap (payload);
+					m_DirectoryTotal = ToU64 (MapValue (fields, "page.total"));
+					m_DirectoryRevision = ToU64 (MapValue (fields, "page.revision"));
+					m_DirectoryPartial = MapValue (fields, "page.partial") == "1";
+					if (MapValue (fields, "page.stale") == "1")
+					{
+						m_DirectoryOffset = 0;
+						m_Scroll = 0;
+						m_NextNetDbList = now;
+					}
 					if (m_NetDbView == NetDbView::Routers)
 						ParseNetDbRouters (payload);
 					else
@@ -2217,8 +2234,11 @@ void App::ParseNetDbRouters (const std::string & payload)
 		if (!line.starts_with ("netdb.router=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (13));
 		auto parts = Split (value, '|');
-		if (parts.size () != 8) continue;
+		if (parts.size () != 8 && parts.size () != 11) continue;
 		NetDbRouterRow row;
+		if (parts.size () == 11)
+			row.profile = SanitizeText (std::string (parts[8])) + " +"
+				+ std::to_string (ToU64 (parts[9])) + " -" + std::to_string (ToU64 (parts[10]));
 		row.hash = std::string (parts[0]);
 		row.version = ToLong (parts[1]);
 		row.caps = ToLong (parts[2]);
@@ -4904,7 +4924,8 @@ void App::DrawNetDb (int top, int height, int width)
 	const size_t count = routers ? m_NetDbRouters.size () : m_NetDbLeaseSets.size ();
 	std::string title = routers ? "  " + std::string (i2p::i18n::tr ("Router directory ("))
 								: "  " + std::string (i2p::i18n::tr ("LeaseSet directory ("));
-	title += std::to_string (count) + " " + ntr ("record listed", "records listed", static_cast<int> (count)) + ") | "
+	title += std::to_string (m_DirectoryOffset + count) + "/" + std::to_string (m_DirectoryTotal)
+		+ (m_DirectoryPartial ? "+) " : ") ") + "[ ] f=" + m_DirectoryFilter + " | "
 		+ std::string (i2p::i18n::tr ("n switches view"));
 	PutLine (row++, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	const bool loaded = routers ? m_NetDbRoutersLoaded : m_NetDbLeaseSetsLoaded;
@@ -4940,7 +4961,8 @@ void App::DrawNetDb (int top, int height, int width)
 				+ FitUtf8 (std::to_string (router.caps), 5, true) + FitUtf8 (router.floodfill ? "F" : "-", 2);
 			line += FitUtf8 (router.v4 ? "Y" : "-", 3) + FitUtf8 (router.v6 ? "Y" : "-", 3)
 				+ FitUtf8 (TimestampAged (router.timestamp), 12)
-				+ FitUtf8 (router.reachable ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"), 6);
+				+ FitUtf8 (router.reachable ? i2p::i18n::tr ("yes") : i2p::i18n::tr ("no"), 6)
+				+ " " + router.profile;
 			PutLine (row++, line, width);
 		}
 	}
@@ -6360,8 +6382,32 @@ void App::HandleKey (int key)
 		}
 	}
 
+	if (m_Tab == Tab::NetDb && (key == '[' || key == ']' || key == 'f'))
+	{
+		if (key == 'f')
+		{
+			auto & filter = m_DirectoryFilter;
+			if (m_NetDbView == NetDbView::Routers)
+				filter = filter == "all" ? "ff" : filter == "ff" ? "v4" : filter == "v4" ? "v6"
+					: filter == "v6" ? "reachable" : "all";
+			else filter = filter == "all" ? "valid" : filter == "valid" ? "expired" : "all";
+			m_DirectoryOffset = 0;
+			m_DirectoryRevision = m_DirectoryTotal = 0;
+		}
+		else if (key == '[' && m_DirectoryOffset >= 200) m_DirectoryOffset -= 200;
+		else if (key == ']' && m_DirectoryRevision && m_DirectoryOffset + 200 < m_DirectoryTotal)
+			m_DirectoryOffset += 200;
+		else return;
+		m_Scroll = 0;
+		m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
+		m_NextNetDbList = std::chrono::steady_clock::now ();
+		return;
+	}
 	if (m_Tab == Tab::NetDb && (key == 'n' || key == 'N'))
 	{
+		m_DirectoryOffset = m_DirectoryRevision = m_DirectoryTotal = 0;
+		m_DirectoryFilter = "all";
+		m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
 		m_NetDbView = m_NetDbView == NetDbView::Routers ? NetDbView::LeaseSets : NetDbView::Routers;
 		m_Scroll = 0;
 		m_NextNetDbList = std::chrono::steady_clock::now ();

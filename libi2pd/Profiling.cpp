@@ -356,6 +356,31 @@ namespace data
 		return (bool)m_LastDeclineTime;
 	}
 
+	RouterProfile::Facts RouterProfile::Inspect (uint64_t now) const
+	{
+		std::lock_guard lock (m_Mutex);
+		const auto recent = [now] (uint64_t then, uint64_t window)
+		{
+			return then && (now > then ? now - then : then - now) <= window;
+		};
+		return { true, recent (m_LastUnreachableTime, PEER_PROFILE_UNREACHABLE_INTERVAL), m_IsDuplicated,
+			recent (m_LastDeclineTime, PEER_PROFILE_DECLINED_RECENTLY_INTERVAL), m_HasConnected,
+			m_NumTunnelsAgreed, m_NumTunnelsDeclined };
+	}
+
+	RouterProfile::Facts InspectProfile (const IdentHash & hash)
+	{
+		std::shared_ptr<RouterProfile> profile;
+		{
+			auto & runtime = GetProfilingRuntime ();
+			std::lock_guard lock (runtime.profilesMutex);
+			const auto it = runtime.profiles.find (hash);
+			if (it == runtime.profiles.end ()) return { };
+			profile = it->second;
+		}
+		return profile->Inspect (i2p::util::GetSecondsSinceEpoch ());
+	}
+
 	bool RouterProfile::IsBad ()
 	{
 		uint32_t randomValues[3];

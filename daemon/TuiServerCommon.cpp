@@ -32,6 +32,7 @@
 
 #include "AddressBook.h"
 #include "Blocklist.h"
+#include "Profiling.h"
 #include "AddressFormat.h"
 #include "ClientContext.h"
 #include "Config.h"
@@ -446,10 +447,46 @@ namespace tui
 			return payload;
 		}
 
-		std::string BuildNetDbRouters (uint32_t limit)
+		// Pages contain public directory fields only. A revision detects
+		// changed membership and publication times, never authorizes edits.
+		template <typename Rows, typename Key, typename Matches>
+		void DirectoryPage (Rows & rows, const Request & query, Key key, Matches matches, std::string & payload)
+		{
+			if (query.argument.empty ()) return;
+			const bool partial = rows.size () > 8192;
+			if (partial) rows.resize (8192);
+			std::erase_if (rows, [&] (const auto & row) { return !matches (row); });
+			std::sort (rows.begin (), rows.end (), [&] (const auto & a, const auto & b)
+				{ return key (a).first < key (b).first; });
+			uint64_t revision = 14695981039346656037ULL;
+			const auto mix = [&] (uint64_t value) { revision = (revision ^ value) * 1099511628211ULL; };
+			for (char ch : query.argument) mix (static_cast<unsigned char> (ch));
+			for (const auto & row : rows)
+			{
+				const auto [hash, stamp] = key (row);
+				for (size_t i = 0; i < 32; ++i) mix (hash.data ()[i]);
+				mix (stamp);
+			}
+			if (!revision) revision = 1;
+			const bool stale = query.pageRevision && query.pageRevision != revision;
+			AppendField (payload, "page.revision", revision);
+			AppendField (payload, "page.partial", partial);
+			AppendField (payload, "page.stale", stale);
+			AppendField (payload, "page.total", rows.size ());
+			if (stale || query.pageOffset >= rows.size ()) return rows.clear ();
+			rows.erase (rows.begin (), rows.begin () + query.pageOffset);
+			if (rows.size () > query.limit) rows.resize (query.limit);
+		}
+
+		std::string BuildNetDbRouters (const Request & query)
 		{
 			std::string payload;
-			const auto routers = i2p::data::netdb.GetRouterInfosSnapshot (limit);
+			auto routers = i2p::data::netdb.GetRouterInfosSnapshot (query.argument.empty () ? query.limit : 8193);
+			DirectoryPage (routers, query, [] (const auto & ri)
+				{ return std::pair { ri->GetIdentHash (), ri->GetTimestamp () }; },
+				[&] (const auto & ri) { return query.argument == "all" || (query.argument == "ff" && ri->IsFloodfill ())
+					|| (query.argument == "v4" && ri->IsV4 ()) || (query.argument == "v6" && ri->IsV6 ())
+					|| (query.argument == "reachable" && !ri->IsUnreachable ()); }, payload);
 			AppendField (payload, "netdb.routers.listed", routers.size ());
 			for (const auto & router : routers)
 			{
@@ -468,15 +505,31 @@ namespace tui
 				value.append (std::to_string (router->GetTimestamp ()));
 				value.push_back ('|');
 				value.push_back (router->IsUnreachable () ? '0' : '1');
+				if (!query.argument.empty ())
+				{
+					const auto & hash = router->GetIdentHash ();
+					const auto facts = i2p::data::InspectProfile (hash);
+					const char * reason = i2p::data::IsOperatorBlockedRouter (hash) ? "blocked"
+						: i2p::data::IsRuntimeRouterBanned (hash) ? "banned" : !facts.resident ? "unknown"
+						: facts.duplicate ? "duplicate" : facts.unreachable ? "unreachable"
+						: facts.declined ? "declined" : facts.connected ? "connected" : "resident";
+					value += "|" + std::string (reason) + "|" + std::to_string (facts.agreed)
+						+ "|" + std::to_string (facts.rejected);
+				}
 				AppendField (payload, "netdb.router", value);
 			}
 			return payload;
 		}
 
-		std::string BuildNetDbLeaseSets (uint32_t limit)
+		std::string BuildNetDbLeaseSets (const Request & query)
 		{
 			std::string payload;
-			const auto leaseSets = i2p::data::netdb.GetLeaseSetsSnapshot (limit);
+			auto leaseSets = i2p::data::netdb.GetLeaseSetsSnapshot (query.argument.empty () ? query.limit : 8193);
+			DirectoryPage (leaseSets, query, [] (const auto & entry)
+				{ return std::pair { entry.first, entry.second->GetExpirationTime () }; },
+				[&] (const auto & entry) { return query.argument == "all"
+					|| (query.argument == "valid" && entry.second->IsValid () && !entry.second->IsExpired ())
+					|| (query.argument == "expired" && entry.second->IsExpired ()); }, payload);
 			AppendField (payload, "netdb.leasesets.listed", leaseSets.size ());
 			for (const auto & [ident, leaseSet] : leaseSets)
 			{
@@ -1330,8 +1383,8 @@ namespace tui
 			case RequestType::Connections: return makeOk (BuildConnections (request->limit));
 			case RequestType::Tunnels: return makeOk (BuildTunnels ());
 			case RequestType::NetDb: return makeOk (BuildNetDb ());
-			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (request->limit));
-			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (request->limit));
+			case RequestType::NetDbRouters: return makeOk (BuildNetDbRouters (*request));
+			case RequestType::NetDbLeaseSets: return makeOk (BuildNetDbLeaseSets (*request));
 			case RequestType::Destinations: return makeOk (BuildDestinations ());
 			case RequestType::Services: return makeOk (BuildServices (request->limit));
 			case RequestType::AddressPending:

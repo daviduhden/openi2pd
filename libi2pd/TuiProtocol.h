@@ -524,6 +524,24 @@ namespace tui
 		{
 			request.type = RequestType::NetDb;
 		}
+		else if (command == "NETDB-PAGE")
+		{
+			const auto directory = detail::NextToken (rest);
+			const auto filter = detail::NextToken (rest);
+			const auto offset = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const bool routers = directory == "routers";
+			if ((!routers && directory != "leases") || !offset || !revision || *offset >= 8192
+				|| *offset % 200 || (*offset && !*revision)
+				|| (filter != "all" && !(routers ? (filter == "ff" || filter == "v4" || filter == "v6"
+						|| filter == "reachable") : (filter == "valid" || filter == "expired"))))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid directory page" });
+			request.type = routers ? RequestType::NetDbRouters : RequestType::NetDbLeaseSets;
+			request.limit = MAX_NETDB_RECORDS_PER_REQUEST;
+			request.argument = filter;
+			request.pageOffset = static_cast<uint32_t> (*offset);
+			request.pageRevision = *revision;
+		}
 		else if (command == "NETDB-ROUTERS" || command == "NETDB-LEASESETS")
 		{
 			request.type = command == "NETDB-ROUTERS" ? RequestType::NetDbRouters : RequestType::NetDbLeaseSets;
