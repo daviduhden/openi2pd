@@ -31,6 +31,106 @@
 #include "Identity.h"
 #include "I2PEndian.h"
 #include "Timestamp.h"
+#include "Blinding.h"
+#include "i2cp-meta-fixture.h"
+
+namespace i2p::client
+{
+// Admit requests on the real destination executor without requiring
+// a remote floodfill. Replies take the production DatabaseStore path.
+struct LeaseSetLookupTestAccess
+{
+	static void Deliver (I2CPDestination & destination, const data::PrivateKeys & keys)
+	{
+		using namespace i2p::data;
+		const auto now = static_cast<uint32_t> (util::GetSecondsSinceEpoch ());
+		const auto & identity = keys.GetPublic ()->GetIdentHash ();
+		auto admit = [&] (const IdentHash & key, uint32_t nonce)
+		{
+			auto request = std::make_shared<LeaseSetDestination::LeaseSetRequest> (destination.GetService ());
+			auto msg = std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
+			assert (msg);
+			request->requestComplete.push_back (destination.MakeSendCompletion (msg, identity, nonce));
+			assert (destination.m_LeaseSetRequests.emplace (key, request).second);
+			return request;
+		};
+		auto reply = [&] (const std::vector<uint8_t> & payload)
+		{ destination.HandleDatabaseStoreMessage (payload.data (), payload.size (), nullptr); };
+
+		// An invalid Meta cannot preempt expiry. A stale timeout and a
+		// late valid reply cannot emit another terminal record.
+		const auto valid = MakeMeta (keys, now);
+		auto bad = valid;
+		assert (bad.size () > DATABASE_STORE_HEADER_SIZE);
+		bad.back () ^= 1;
+		auto first = admit (identity, 2);
+		reply (bad);
+		assert (destination.m_LeaseSetRequests.contains (identity));
+		destination.HandleRequestTimeoutTimer ({ }, identity);
+		destination.HandleRequestTimeoutTimer ({ }, identity);
+		reply (valid);
+		assert (first->requestComplete.empty ());
+
+		auto direct = admit (identity, 3);
+		direct->requestComplete.push_back (destination.MakeSendCompletion (nullptr, identity, 0));
+		reply (valid);
+		reply (valid);
+		assert (direct->requestComplete.empty () && !destination.FindLeaseSet (identity));
+
+		// A signed outer layer alone cannot authenticate a damaged
+		// inner Meta. Keep the same request available for a good reply.
+		auto seal = [&] (const std::vector<uint8_t> & store)
+		{
+			auto inner = std::make_shared<LocalLeaseSet2> (NETDB_STORE_TYPE_META_LEASESET2, keys.GetPublic (),
+				store.data () + DATABASE_STORE_HEADER_SIZE, store.size () - DATABASE_STORE_HEADER_SIZE);
+			inner->SetExpirationTime ((static_cast<uint64_t> (now) + 300) * 1000);
+			LocalEncryptedLeaseSet2 outer (inner, keys);
+			assert (outer.GetBuffer () && outer.GetBufferLen ());
+			std::vector<uint8_t> payload (DATABASE_STORE_HEADER_SIZE, 0);
+			std::memcpy (payload.data () + DATABASE_STORE_KEY_OFFSET, outer.GetStoreHash ().data (), IdentHash::len);
+			payload[DATABASE_STORE_TYPE_OFFSET] = NETDB_STORE_TYPE_ENCRYPTED_LEASESET2;
+			payload.insert (payload.end (), outer.GetBuffer (), outer.GetBuffer () + outer.GetBufferLen ());
+			return payload;
+		};
+		auto invalid = seal (bad);
+		auto expired = seal (MakeMeta (keys, now - 900));
+		auto encrypted = seal (valid);
+		IdentHash key (encrypted.data () + DATABASE_STORE_KEY_OFFSET);
+		auto blinded = std::make_shared<BlindedPublicKey> (keys.GetPublic ());
+		auto pending = admit (key, 4);
+		pending->requestedBlindedKey = blinded;
+		IdentHash other = identity;
+		other.Fill (0x23);
+		assert (other != identity && other != key);
+		pending->requestComplete.push_back (destination.MakeSendCompletion (nullptr, other, 5));
+		reply (invalid);
+		reply (expired);
+		auto corrupt = encrypted;
+		assert (corrupt.size () > DATABASE_STORE_HEADER_SIZE);
+		corrupt.back () ^= 1;
+		reply (corrupt);
+		assert (destination.m_LeaseSetRequests.contains (key));
+		reply (encrypted);
+		reply (encrypted);
+		assert (pending->requestComplete.empty () && !destination.FindLeaseSet (key));
+		assert (!destination.FindLeaseSet (identity));
+
+		// A valid ciphertext for another store key is not a reply.
+		auto mismatch = admit (other, 6);
+		mismatch->requestedBlindedKey = blinded;
+		std::memcpy (encrypted.data () + DATABASE_STORE_KEY_OFFSET, other.data (), IdentHash::len);
+		reply (encrypted);
+		assert (destination.m_LeaseSetRequests.contains (other));
+		destination.HandleRequestTimeoutTimer ({ }, other);
+		assert (mismatch->requestComplete.empty ());
+
+		// Losing local tunnels before the queued lookup runs reports
+		// a different error from a completed remote miss.
+		const uint8_t byte = 1;
+		destination.SendMsgTo (&byte, 1, identity, 7);
+	}
+};
+}
 
 namespace
 {
@@ -204,6 +304,58 @@ void TestAuth (bool strict)
 	}
 	const auto id = CreateSession (socket, keys, true, nullptr, eI2CPSessionStatusCreated, false, token);
 	assert (server.FindSessionByID (id));
+	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
+	ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
+	server.Stop ();
+}
+
+void TestSendStatuses ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+	auto makeKeys = [] { return PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true); };
+	auto local = makeKeys ();
+	const auto id = CreateSession (socket, local, true);
+	auto session = server.FindSessionByID (id);
+	assert (session);
+	auto destination = std::const_pointer_cast<I2CPDestination> (session->GetDestination ());
+	assert (destination);
+	auto status = [&] (uint32_t nonce, uint8_t code)
+	{
+		auto frame = ReadFrame (socket, I2CP_MESSAGE_STATUS_MESSAGE);
+		assert (frame.size () == 15 && bufbe16toh (frame.data ()) == id);
+		assert (frame[6] == code && bufbe32toh (frame.data () + 11) == nonce);
+	};
+
+	// Real SendMessage without local tunnels. Zero nonce suppresses
+	// every status and the following nonce must receive exactly 16.
+	auto remote = makeKeys ();
+	const auto size = remote.GetPublic ()->GetFullLen ();
+	std::vector<uint8_t> send (2 + size + 4 + 1 + 4, 0);
+	htobe16buf (send.data (), id);
+	assert (remote.GetPublic ()->ToBuffer (send.data () + 2, size) == size);
+	htobe32buf (send.data () + 2 + size, 1);
+	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, send.data (), send.size ());
+	htobe32buf (send.data () + send.size () - 4, 1);
+	SendFrame (socket, I2CP_SEND_MESSAGE_MESSAGE, send.data (), send.size ());
+	status (1, 16);
+
+	boost::asio::post (destination->GetService (), [destination, remote = std::move (remote)]
+		{ LeaseSetLookupTestAccess::Deliver (*destination, remote); });
+	status (2, 21);
+	status (3, 22);
+	status (4, 22);
+	status (5, 21);
+	status (6, 21);
+	status (7, 16);
+	// An ordered response acts as a barrier for unexpected duplicates.
 	SendFrame (socket, I2CP_GET_DATE_MESSAGE, nullptr, 0);
 	ReadFrame (socket, I2CP_SET_DATE_MESSAGE);
 	server.Stop ();
@@ -562,6 +714,7 @@ int main ()
 	TestServerLifecycle ();
 	TestAuth (true);
 	TestAuth (false);
+	TestSendStatuses ();
 	TestDelivery (false);
 	TestDelivery (true);
 	TestSubsessions (true);

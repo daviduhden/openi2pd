@@ -210,6 +210,23 @@ void TestOuterTimestampSurvivesBothParses ()
 	// authoritative.
 	auto blindedKey = std::make_shared<BlindedPublicKey> (keys.GetPublic ());
 	LeaseSet2 olderDecrypted (olderBuffer.data () + 1, olderBuffer.size () - 1, blindedKey, nullptr, nullptr);
+	// Java reads the authenticated inner structure from a stream.
+	// Padding inside the outer signature does not change its identity.
+	auto padded = inner;
+	padded.resize (padded.size () + 16, 0);
+	auto paddedBuffer = SealEncryptedLeaseSet2 (keys, padded, now - 60, 900);
+	LeaseSet2 paddedDecrypted (paddedBuffer.data () + 1, paddedBuffer.size () - 1, blindedKey);
+	assert (paddedDecrypted.IsValid () && paddedDecrypted.GetBufferLen () == inner.size () - 1);
+
+	// Two valid signatures from different destination signing keys
+	// do not identify the destination named by the blinded key.
+	auto other = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto unrelated = BuildStandardLeaseSet2 (other, now - 300, 1200, now + 600);
+	auto unrelatedBuffer = SealEncryptedLeaseSet2 (keys, unrelated, now - 60, 900);
+	assert (ParseOuterEncrypted (unrelatedBuffer)->IsValid ());
+	LeaseSet2 unrelatedDecrypted (unrelatedBuffer.data () + 1, unrelatedBuffer.size () - 1, blindedKey);
+	assert (!unrelatedDecrypted.IsValid ());
 	LeaseAccess access;
 	const BlindedPublicKey authorized (keys.GetPublic (), true);
 	const auto local = keys.GetPublic ()->GetIdentHash ();

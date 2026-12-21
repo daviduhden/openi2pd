@@ -1085,6 +1085,19 @@ namespace data
 				m_TransientVerifier = nullptr; // Layer 2 has a signer of its own
 				// parse and verify Layer 2
 				ReadFromBuffer (innerPlainText.data () + 1, lenInnerPlaintext - 1, dest);
+				// A separately signed inner object must belong to the
+				// requested unblinded signing key. Its transient signer
+				// does not replace the destination identity. Preserve
+				// Java's acceptance of authenticated inner padding.
+				auto identity = GetIdentity ();
+				if (!IsValid () || !identity || identity->GetSigningKeyType () != key->GetSigType ()
+					|| identity->GetSigningPublicKeyLen () != key->GetPublicKeyLen ()
+					|| !identity->GetSigningPublicKeyBuffer ()
+					|| memcmp (identity->GetSigningPublicKeyBuffer (), key->GetPublicKey (), key->GetPublicKeyLen ()))
+				{
+					SetIsValid (false);
+					return;
+				}
 				// Keep the outer timestamp/flags for IsNewer/IsPublic and do
 				// not extend the lifetime beyond the signed outer expiry.
 				m_PublishedTimestamp = outerPublishedTimestamp;

@@ -22,6 +22,7 @@
 #include <vector>
 
 #include "I2CP.h"
+#include "Blinding.h"
 #include "Identity.h"
 
 namespace
@@ -291,6 +292,11 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 	assert (found.authType == eI2CPBlindingAuthDH);
 	assert (found.authPrivateKey.size () == 32);
 	assert (GetI2CPBlindingAuthSecret (found).size () == 32);
+	const auto address = i2p::data::BlindedPublicKey (stored.identity, true).ToB33 ();
+	i2p::data::BlindedPublicKey decoded (address);
+	assert (decoded.IsValid () && decoded.RequiresClientAuth ());
+	assert (FindI2CPBlindingInfoByBlindedKey (decoded, found));
+	assert (found.authPrivateKey == stored.authPrivateKey);
 
 	// An unrelated signing key finds nothing.
 	auto otherKeys = MakeDestinationKeys ();
@@ -320,8 +326,8 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 		info.authType = eI2CPBlindingAuthNone;
 		StoreI2CPBlindingInfo (info);
 	}
-	assert (GetI2CPBlindingInfoCount () > 0);
-	assert (GetI2CPBlindingInfoCount () <= 64);
+	assert (GetI2CPBlindingInfoCount () == 64);
+	assert (GetI2CPBlindingInfoCount () == 64); // a read must not evict
 	ClearI2CPBlindingInfos ();
 	assert (GetI2CPBlindingInfoCount () == 0);
 }

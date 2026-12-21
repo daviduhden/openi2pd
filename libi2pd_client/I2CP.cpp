@@ -86,9 +86,9 @@ namespace client
 			return { (uint16_t)keyType, std::vector<uint8_t> (key, key + keyLen) };
 		}
 
-		// Drops expired records and, once the cap is reached, the least
-		// recently updated one. The caller holds the store mutex.
-		void PruneBlindingInfos (uint64_t now, I2CPBlindingStore & store)
+		// Reads and replacement never evict a live entry at capacity.
+		// Only insertion of a new key reserves a slot under the mutex.
+		void PruneBlindingInfos (uint64_t now, I2CPBlindingStore & store, const BlindingInfoKey * insert = nullptr)
 		{
 			auto & entries = store.entries;
 			for (auto it = entries.begin (); it != entries.end ();)
@@ -98,7 +98,7 @@ namespace client
 				else
 					++it;
 			}
-			while (entries.size () >= I2CP_MAX_BLINDING_INFOS)
+			if (insert && !entries.contains (*insert) && entries.size () >= I2CP_MAX_BLINDING_INFOS)
 			{
 				// bounded cache: drop the least recently updated non-expired entry
 				auto oldest = entries.begin ();
@@ -446,7 +446,7 @@ namespace client
 		auto key = MakeBlindingInfoKey (info.signingKeyType, info.signingKey.data (), info.signingKey.size ());
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
 		std::lock_guard lock (store.mutex);
-		PruneBlindingInfos (now, store);
+		PruneBlindingInfos (now, store, &key);
 		auto it = store.entries.find (key);
 		if (it != store.entries.end ())
 		{
@@ -490,39 +490,15 @@ namespace client
 		I2CPBlindingInfo & info, I2CPBlindingStore & store)
 	{
 		if (!blinded.IsValid () || !blinded.GetPublicKeyLen ()) return false;
-		// Blinding is one-way and a b33 address never carries the unblinded
-		// key, so the association to a registered destination has to be
-		// re-derived. Only destination endpoints carry an identity (key/hash
-		// endpoints name the unblinded key without one) and are therefore
-		// matchable here; the scan is bounded by the registry cap.
-		std::vector<I2CPBlindingInfo> candidates;
-		{
-			const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-			std::lock_guard lock (store.mutex);
-			PruneBlindingInfos (now, store);
-			for (const auto & it : store.entries)
-			{
-				const auto & candidate = it.second.info;
-				if (!candidate.identity) continue;
-				if ((uint16_t)candidate.signingKeyType != (uint16_t)blinded.GetSigType ()) continue;
-				candidates.push_back (candidate);
-			}
-		}
-		char date[9];
-		i2p::util::GetCurrentDate (date);
-		for (auto & candidate : candidates)
-		{
-			i2p::data::BlindedPublicKey derived (candidate.identity);
-			if (!derived.IsValid () || derived.GetBlindedSigType () != blinded.GetBlindedSigType ()) continue;
-			uint8_t blindedKey[i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH];
-			const size_t len = derived.GetBlindedKey (date, blindedKey);
-			if (len && len == blinded.GetPublicKeyLen () && !memcmp (blindedKey, blinded.GetPublicKey (), len))
-			{
-				info = std::move (candidate);
-				return true;
-			}
-		}
-		return false;
+		// Proposal 149 carries the original signing key in b33.
+		// The daily blinded key is used only for the store lookup.
+		auto key = MakeBlindingInfoKey (blinded.GetSigType (), blinded.GetPublicKey (), blinded.GetPublicKeyLen ());
+		std::lock_guard lock (store.mutex);
+		PruneBlindingInfos (i2p::util::GetMillisecondsSinceEpoch (), store);
+		auto it = store.entries.find (key);
+		if (it == store.entries.end ()) return false;
+		info = it->second.info;
+		return true;
 	}
 
 	bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded, I2CPBlindingInfo & info)
@@ -897,9 +873,12 @@ namespace client
 	}
 
 	void I2CPDestination::SendMsgTo (
-		const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce)
+		const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident, uint32_t nonce,
+		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded, std::vector<uint8_t> secret)
 	{
-		auto msg = m_I2NPMsgsPool.AcquireSharedMt ();
+		// A pending lookup can outlive the destination's pool. Its
+		// deleter must not borrow a member of that destination.
+		auto msg = std::make_shared<I2NPMessageBuffer<I2NP_MAX_MESSAGE_SIZE>> ();
 		if (!msg || !AppendI2CPDataPayload (*msg, payload, len))
 		{
 			LogPrint (eLogError, "I2CP: I2NP Data payload cannot fit, ", len, " bytes");
@@ -908,73 +887,62 @@ namespace client
 			return;
 		}
 		msg->FillI2NPMessageHeader (eI2NPData, GetRng () ());
-		auto remote = FindLeaseSet (ident);
-		if (remote)
+		const auto key = blinded ? blinded->GetStoreHash () : ident;
+		auto completion = MakeSendCompletion (std::move (msg), ident, nonce);
+		if (auto remote = FindLeaseSet (key))
 		{
 			if (m_IsSameThread)
-			{
-				// send right a way
-				bool sent = SendMsg (msg, remote);
-				if (auto owner = GetSessionOwner ())
-					owner->SendMessageStatusMessage (
-						nonce, sent ? eI2CPMessageStatusGuaranteedSuccess : eI2CPMessageStatusGuaranteedFailure);
-			}
+				completion.complete (remote);
 			else
-			{
-				// send in destination's thread
-				std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
 				boost::asio::post (GetService (),
-					[weak, msg, remote, nonce] ()
-					{
-						auto s = weak.lock ();
-						if (!s) return;
-						bool sent = s->SendMsg (msg, remote);
-						if (auto owner = s->GetSessionOwner ())
-							owner->SendMessageStatusMessage (nonce,
-								sent ? eI2CPMessageStatusGuaranteedSuccess : eI2CPMessageStatusGuaranteedFailure);
-					});
-			}
+					[send = std::move (completion.complete), remote] { send (remote); });
 		}
 		else
-		{
-			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
-			RequestDestinationForSend (ident,
-				[weak, msg, nonce] (std::shared_ptr<i2p::data::LeaseSet> ls)
-				{
-					auto s = weak.lock ();
-					if (!s) return;
-					if (ls)
-					{
-						bool sent = s->SendMsg (msg, ls);
-						if (auto owner = s->GetSessionOwner ())
-							owner->SendMessageStatusMessage (nonce,
-								sent ? eI2CPMessageStatusGuaranteedSuccess : eI2CPMessageStatusGuaranteedFailure);
-					}
-					else if (auto owner = s->GetSessionOwner ())
-						owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusNoLeaseSet);
-				},
-				[weak, nonce] ()
-				{
-					if (auto s = weak.lock ())
-						if (auto owner = s->GetSessionOwner ())
-							owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusMetaLeaseSet);
-				});
-		}
+			RequestDestinationForSend (key, std::move (completion), std::move (blinded), std::move (secret));
 	}
 
-	bool I2CPDestination::SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote)
+	LeaseSetDestination::LookupCompletion I2CPDestination::MakeSendCompletion (
+		std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident, uint32_t nonce)
 	{
+		std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+		auto report = [weak, nonce] (I2CPMessageStatus status)
+		{
+			if (auto self = weak.lock ())
+				if (auto owner = self->GetSessionOwner ()) owner->SendMessageStatusMessage (nonce, status);
+		};
+		// The daily blinded store key identifies a signing key. A
+		// SendMessage also specifies the entire destination identity.
+		return {
+			[weak, msg = std::move (msg), ident, report] (std::shared_ptr<i2p::data::LeaseSet> ls)
+			{
+				auto self = weak.lock ();
+				if (!self) return;
+				if (!ls || !ls->IsValid () || ls->IsExpired () || !ls->GetIdentity () || ls->GetIdentHash () != ident)
+					report (eI2CPMessageStatusNoLeaseSet);
+				else
+					report (self->SendMsg (msg, ls));
+			},
+			[ident, report] (const i2p::data::IdentHash & actual)
+			{ report (ident == actual ? eI2CPMessageStatusMetaLeaseSet : eI2CPMessageStatusNoLeaseSet); },
+			[report] { report (eI2CPMessageStatusNoLocalTunnels); }
+		};
+	}
+
+	I2CPMessageStatus I2CPDestination::SendMsg (
+		std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote)
+	{
+		if (!IsReady ()) return eI2CPMessageStatusNoLocalTunnels;
 		auto remoteSession = GetRoutingSession (remote, true);
 		if (!remoteSession)
 		{
 			LogPrint (eLogError, "I2CP: Failed to create remote session");
-			return false;
+			return eI2CPMessageStatusGuaranteedFailure;
 		}
 		auto garlic = remoteSession->WrapSingleMessage (msg); // shared routing path mitgh be dropped here
 		if (!garlic)
 		{
 			LogPrint (eLogError, "I2CP: Failed to wrap message");
-			return false;
+			return eI2CPMessageStatusGuaranteedFailure;
 		}
 		auto path = remoteSession->GetSharedRoutingPath ();
 		std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
@@ -1020,7 +988,10 @@ namespace client
 		// destination's routing session. A stopped session has no owner left
 		// to cache for; the message is still sent on the path above.
 		if (auto owner = GetSessionOwner ()) owner->AddRoutingSession (remote->GetIdentHash (), remoteSession);
-		return SendMsg (garlic, outboundTunnel, remoteLease);
+		if (!remoteLease) return eI2CPMessageStatusNoLeaseSet;
+		if (!outboundTunnel) return eI2CPMessageStatusNoLocalTunnels;
+		return SendMsg (garlic, outboundTunnel, remoteLease)
+			? eI2CPMessageStatusGuaranteedSuccess : eI2CPMessageStatusGuaranteedFailure;
 	}
 
 	bool I2CPDestination::SendMsg (std::shared_ptr<I2NPMessage> garlic,
@@ -1062,7 +1033,8 @@ namespace client
 			remoteSession->SetSharedRoutingPath (nullptr);
 			return false;
 		}
-		// Both direct and fallback sends share complete framing admission.
+		// This path consumes the pooled input synchronously. A
+		// fallback lookup needs an independently owned buffer.
 		auto msg = m_I2NPMsgsPool.AcquireSharedMt ();
 		if (!msg || !AppendI2CPDataPayload (*msg, payload, len))
 		{
@@ -1182,6 +1154,7 @@ namespace client
 		, m_Socket (socket)
 		, m_Sessions (std::make_unique<ConnectionSessions> ())
 		, m_MessageID (std::make_shared<std::atomic<uint32_t>> (0))
+		, m_BlindingStore (std::make_shared<I2CPBlindingStore> ())
 		, m_SessionID (0xFFFF)
 		, m_IsSendAccepted (true)
 		, m_IsSending (false)
@@ -1497,7 +1470,6 @@ namespace client
 		const auto principal = auth.Verify (login.user, login.password);
 		if (!principal) return false;
 		if (m_Principal && m_Principal != principal) return deny ();
-		if (!m_BlindingStore) m_BlindingStore = std::make_shared<I2CPBlindingStore> ();
 		if (type == I2CP_GET_DATE_MESSAGE)
 			m_Principal = principal;
 		else
@@ -2469,9 +2441,33 @@ namespace client
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusGuaranteedSuccess);
 		else
 		{
-			// SendMsgTo owns the single terminal status for the fallback path;
-			// SendMsg must not emit one itself.
-			m_Destination->SendMsgTo (request.payload, request.payloadLen, remoteIdentHash, request.nonce);
+			// Cached-path SendMsg reports no status itself. After
+			// credential admission, SendMsgTo owns the final status.
+			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
+			std::vector<uint8_t> secret;
+			if (m_BlindingStore)
+			{
+				// Only this connection and its subsessions share the
+				// registry. Never retry a registered target in clear.
+				std::lock_guard lock (m_BlindingStore->mutex);
+				PruneBlindingInfos (i2p::util::GetMillisecondsSinceEpoch (), *m_BlindingStore);
+				for (const auto & entry : m_BlindingStore->entries)
+				{
+					const auto & info = entry.second.info;
+					if (!info.identity || info.identity->GetIdentHash () != remoteIdentHash) continue;
+					blinded = std::make_shared<i2p::data::BlindedPublicKey> (
+						info.identity, info.authType != eI2CPBlindingAuthNone);
+					secret = GetI2CPBlindingAuthSecret (info);
+					break;
+				}
+			}
+			if (blinded && (!blinded->IsValid () || (blinded->RequiresClientAuth () && secret.size () != 32)))
+			{
+				SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLeaseSet);
+				return;
+			}
+			m_Destination->SendMsgTo (request.payload, request.payloadLen, remoteIdentHash, request.nonce,
+				std::move (blinded), std::move (secret));
 		}
 	}
 
@@ -2561,7 +2557,7 @@ namespace client
 			}
 
 			std::shared_ptr<LeaseSetDestination> destination = m_Destination;
-			if (!destination && blinded && m_BlindingStore)
+			if (!destination && blinded && m_Principal)
 			{
 				SendHostReplyMessage (requestID, sessionID, nullptr);
 				return;
@@ -2575,19 +2571,23 @@ namespace client
 					SendHostReplyMessage (requestID, sessionID, ls->GetIdentity (), requestOptions, ls);
 				else
 				{
-					// A client-authorised b33 destination can only be decrypted
-					// with the material the client registered through a
-					// BlindingInfo message. The record is keyed by the unblinded
-					// signing key, so it is looked up through today's blinded key;
-					// without usable material the reply tells the client which
+					// A per-connection record overrides local access policy
+					// for the original signing key carried by the b33.
+					// Without usable material the reply tells the client which
 					// part is missing instead of reporting a bare failure.
 					std::vector<uint8_t> secret;
 					if (blinded)
 					{
 						I2CPBlindingInfo blindingInfo;
-						if (FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo,
-								m_BlindingStore ? *m_BlindingStore : g_PublicBlindingStore))
+						if (m_BlindingStore && FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo, *m_BlindingStore))
 						{
+							// A shared pre-session destination may use its
+							// own access policy, never a connection secret.
+							if (!m_Destination && blindingInfo.authType != eI2CPBlindingAuthNone)
+							{
+								SendHostReplyMessage (requestID, sessionID, nullptr);
+								return;
+							}
 							secret = GetI2CPBlindingAuthSecret (blindingInfo);
 							const uint8_t result
 								= GetI2CPHostReplyResultForAuth (blindingInfo.authType, !secret.empty ());
@@ -2685,7 +2685,7 @@ namespace client
 			(int)info.authType, ", expires ", info.expiration);
 		// Only the record and the scheme are logged: the auth private key and
 		// the secret never reach a log line.
-		StoreI2CPBlindingInfo (std::move (info), m_BlindingStore ? *m_BlindingStore : g_PublicBlindingStore);
+		if (m_BlindingStore) StoreI2CPBlindingInfo (std::move (info), *m_BlindingStore);
 	}
 
 	void I2CPSession::SendHostReplyMessage (uint32_t requestID, uint16_t sessionID,

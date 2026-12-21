@@ -212,7 +212,17 @@ peer or add a hidden external checkout. The reference is for reading only.
   tunnels. Keep Meta out of the routable cache, including after
   decryption. Exercise ordinary and I2CP waiters on one lookup in
   `test-destination-leaseset-session`. A malformed Meta reply must
-  not consume the pending request or bind an ECIES peer.
+  not consume the pending request or bind an ECIES peer. In
+  `test-i2cp-session-lifecycle`, inspect actual MessageStatus frames
+  by session and nonce through a following ordered GetDate reply.
+  Preserve zero-nonce suppression, timeout retirement, late tunnel
+  loss and coalesced requests with distinct destination identities.
+  For encrypted replies verify the daily outer store key, both
+  signatures and the inner destination signing key. Java permits
+  authenticated padding after the inner record. The b33 address
+  carries the original signing key, not the daily blinded key.
+  Keep BlindingInfo credentials connection-local and refresh an
+  encrypted entry only with matching blinding authority.
 
 - A LeaseSet lookup's send-drop and timeout callbacks use the same service
   thread authority: the exact registered request and its active attempt.

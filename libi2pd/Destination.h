@@ -189,11 +189,16 @@ namespace client
 	{
 		friend struct LeaseSetLookupTestAccess;
 		typedef std::function<void (std::shared_ptr<i2p::data::LeaseSet> leaseSet)> RequestComplete;
+
+	protected:
 		struct LookupCompletion
 		{
 			RequestComplete complete;
-			std::function<void ()> onMeta;
+			std::function<void (const i2p::data::IdentHash &)> onMeta;
+			std::function<void ()> onNoTunnels { };
 		};
+
+	private:
 		struct LeaseSetRequest
 		{
 			LeaseSetRequest (boost::asio::io_context & service)
@@ -206,6 +211,7 @@ namespace client
 			std::unordered_set<i2p::data::IdentHash> requestedPeers, repliedPeers;
 			uint64_t requestTime;
 			uint64_t attempt = 0; // destination service only
+			bool missingTunnels = false;
 			boost::asio::steady_timer requestTimeoutTimer;
 			std::list<LookupCompletion> requestComplete;
 			std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel;
@@ -217,13 +223,21 @@ namespace client
 			// (authType 2/3). Empty means "use the session key, if any".
 			std::vector<uint8_t> authSecret;
 
-			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls, bool verifiedMeta = false)
+			void Complete (std::shared_ptr<i2p::data::LeaseSet> ls)
 			{
-				auto waiting = std::move (requestComplete);
+				std::list<LookupCompletion> waiting;
+				waiting.splice (waiting.end (), requestComplete);
 				for (auto & it : waiting)
 				{
-					if (verifiedMeta && it.onMeta)
-						it.onMeta ();
+					if (ls && ls->GetStoreType () == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
+					{
+						if (it.onMeta && ls->IsValid () && !ls->IsExpired () && ls->GetIdentity ())
+							it.onMeta (ls->GetIdentHash ());
+						else
+							it.complete (nullptr);
+					}
+					else if (missingTunnels && !ls && it.onNoTunnels)
+						it.onNoTunnels ();
 					else
 						it.complete (ls);
 				}
@@ -244,7 +258,11 @@ namespace client
 		virtual bool Reconfigure (const i2p::util::Mapping & i2cpOpts);
 
 		std::shared_ptr<i2p::tunnel::TunnelPool> GetTunnelPool () { return m_Pool; };
-		bool IsReady () const { return m_LeaseSet && !m_LeaseSet->IsExpired () && m_Pool->HasOutboundTunnels (); };
+		bool IsReady () const
+		{
+			auto local = GetLeaseSetMt ();
+			return local && !local->IsExpired () && m_Pool && m_Pool->HasOutboundTunnels ();
+		}
 		/// Return a usable LeaseSet from the remote cache. An entry that is
 		/// still valid can be used while a near-expiry refresh runs. An
 		/// expired entry is removed. On a miss, call RequestDestination()
@@ -280,12 +298,14 @@ namespace client
 
 	protected:
 		/// Like RequestDestination, but a verified Meta reply invokes
-		/// onMeta instead of returning a routable LeaseSet. Supply both
-		/// callbacks for send reporting. They must own their captures.
+		/// onMeta instead of returning a routable LeaseSet. Supply all three
+		/// callbacks to distinguish tunnel loss from a failed lookup.
+		/// They own their captures. For a blinded request, supply its
+		/// daily store hash as dest and the matching blinding key.
 		/// The executor delivers replies. Teardown can fail pending
 		/// requests from the final owner thread.
-		bool RequestDestinationForSend (
-			const i2p::data::IdentHash & dest, RequestComplete requestComplete, std::function<void ()> onMeta);
+		bool RequestDestinationForSend (const i2p::data::IdentHash & dest, LookupCompletion completion,
+			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr, std::vector<uint8_t> secret = { });
 
 		// implements GarlicDestination
 		void HandleI2NPMessage (const uint8_t * buf, size_t len) override;
@@ -305,7 +325,7 @@ namespace client
 		void UpdateLeaseSet ();
 
 	private:
-		std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt ();
+		std::shared_ptr<const i2p::data::LocalLeaseSet> GetLeaseSetMt () const;
 		void Publish ();
 		void SchedulePublishRetry ();
 		void HandlePublishConfirmationTimer (
@@ -319,7 +339,8 @@ namespace client
 
 		void RequestLeaseSet (const i2p::data::IdentHash & dest, RequestComplete requestComplete,
 			std::shared_ptr<const i2p::data::BlindedPublicKey> requestedBlindedKey = nullptr,
-			std::vector<uint8_t> authSecret = { }, std::function<void ()> onMeta = { });
+			std::vector<uint8_t> authSecret = { }, std::function<void (const i2p::data::IdentHash &)> onMeta = { },
+			std::function<void ()> onNoTunnels = { });
 		bool SendLeaseSetRequest (const i2p::data::IdentHash & dest,
 			std::shared_ptr<const i2p::data::RouterInfo> nextFloodfill, std::shared_ptr<LeaseSetRequest> request);
 		void SendNextLeaseSetRequest (const i2p::data::IdentHash & key, std::shared_ptr<LeaseSetRequest> request);
@@ -341,7 +362,7 @@ namespace client
 		std::atomic<uint64_t> m_NumDroppedIncomingMsgs { 0 };
 
 		std::shared_ptr<i2p::tunnel::TunnelPool> m_Pool;
-		std::mutex m_LeaseSetMutex;
+		mutable std::mutex m_LeaseSetMutex;
 		std::shared_ptr<const i2p::data::LocalLeaseSet> m_LeaseSet;
 		bool m_IsPublic;
 		uint32_t m_PublishReplyToken;

@@ -275,10 +275,8 @@ namespace client
 	void StoreI2CPBlindingInfo (I2CPBlindingInfo info);
 	bool FindI2CPBlindingInfoBySigningKey (
 		i2p::data::SigningKeyType keyType, const uint8_t * key, size_t keyLen, I2CPBlindingInfo & info);
-	// Blinding is one-way and the b33 address never carries the unblinded
-	// key, so a b33 lookup matches a stored destination identity by
-	// re-deriving the current day's blinded key. The scan is bounded by
-	// the registry size.
+	// A b33 address carries the unblinded signing key and types.
+	// The daily blinded store key is a separate lookup authority.
 	bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded, I2CPBlindingInfo & info);
 	// The 32-byte value LeaseSet2 client auth consumes: the DH private key
 	// for auth types 1/3, otherwise the PSK secret for types 2/3. Empty
@@ -333,8 +331,12 @@ namespace client
 			const i2p::data::LeaseSet2 & ls, bool & verifiable) const;
 		void LeaseSetCreated (const uint8_t * buf, size_t len); // called from I2CPSession
 		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len); // called from I2CPSession
+		/// Copy a payload for this session and report the terminal
+		/// outcome for nonzero nonce while its owner remains active.
+		/// Optional blinding material belongs to this connection.
 		void SendMsgTo (const uint8_t * payload, size_t len, const i2p::data::IdentHash & ident,
-			uint32_t nonce); // called from I2CPSession
+			uint32_t nonce, std::shared_ptr<const i2p::data::BlindedPublicKey> blinded = nullptr,
+			std::vector<uint8_t> secret = { }); // called from I2CPSession
 		bool SendMsg (
 			const uint8_t * payload, size_t len, std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession);
 
@@ -365,7 +367,10 @@ namespace client
 		}
 
 	private:
-		bool SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote);
+		friend struct LeaseSetLookupTestAccess;
+		LookupCompletion MakeSendCompletion (
+			std::shared_ptr<I2NPMessage> msg, const i2p::data::IdentHash & ident, uint32_t nonce);
+		I2CPMessageStatus SendMsg (std::shared_ptr<I2NPMessage> msg, std::shared_ptr<const i2p::data::LeaseSet> remote);
 		bool SendMsg (std::shared_ptr<I2NPMessage> garlic, std::shared_ptr<i2p::tunnel::OutboundTunnel> outboundTunnel,
 			std::shared_ptr<const i2p::data::Lease> remoteLease);
 
