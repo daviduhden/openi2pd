@@ -68,6 +68,14 @@ per second over the last closed interval. Empty intervals return zero.
 Unknown names, duplicate operands and unsupported periods return
 -32602. The service never registers names on request.
 
+The same periods accept `tunnel.testSuccessTime` for the mean successful
+tunnel test round trip in milliseconds. The local extensions
+`netDb.queueAge` and `tunnel.queueAge` average the age of the oldest
+queued message at each available sample in milliseconds. Empty queues
+contribute zero. Unavailable observations do not enter the mean. As with
+bandwidth, the RPC returns zero if the interval has no data. The TUI
+and Android preserve the gap and display whole milliseconds.
+
 The native producer measures aggregate byte deltas over actual elapsed
 time. Java samples the bandwidth limiter. Compare steady rates and
 units, allowing for different interval boundaries and smoothing. The

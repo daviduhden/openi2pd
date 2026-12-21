@@ -42,14 +42,20 @@ namespace client
 		const auto & stat = params.get_child ("Stat");
 		const auto & period = params.get_child ("Period");
 		if (!stat.empty () || !period.empty ()) return std::nullopt;
-		for (size_t i = 0; i < Catalog::Names.size (); ++i)
-			if (stat.data () == Catalog::Names[i])
-				for (size_t j = 0; j < Catalog::Periods.size (); ++j)
-					if (period.data () == std::to_string (Catalog::Periods[j]))
-					{
-						const auto sample = history.Snapshot ()[j].values.back ();
-						return sample ? (*sample)[i] : 0.0;
-					}
+		for (size_t j = 0; j < Catalog::Periods.size (); ++j)
+		{
+			if (period.data () != std::to_string (Catalog::Periods[j])) continue;
+			for (size_t i = 0; i < Catalog::Names.size (); ++i)
+				if (stat.data () == Catalog::Names[i])
+				{
+					const auto sample = history.Snapshot ()[j].values.back ();
+					return sample ? (*sample)[i] : 0.0;
+				}
+			for (size_t i = 0; i < Catalog::DelayNames.size (); ++i)
+				if (stat.data () == Catalog::DelayNames[i])
+					return history.Snapshot ()[j].delays.back ()[i].value_or (0.0);
+			break;
+		}
 		return std::nullopt;
 	}
 

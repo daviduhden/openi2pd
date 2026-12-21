@@ -107,9 +107,18 @@ int main ()
 		args.put ("Period", 60000);
 		Check (i2p::client::ControlRate (args, history) == 0.0, "Empty rate");
 		for (int tick = 0; tick <= 60; ++tick)
+		{
+			history.ObserveTunnel (tick % 2 ? 2000 : 3000);
 			history.Sample ({ 0, static_cast<uint64_t> (tick * 5), 0 },
-				History::Clock::time_point {} + std::chrono::seconds (tick));
+				History::Clock::time_point {} + std::chrono::seconds (tick), 9, {});
+		}
 		Check (i2p::client::ControlRate (args, history) == 5.0, "Average bytes per second");
+		args.put ("Stat", "tunnel.testSuccessTime");
+		Check (i2p::client::ControlRate (args, history) == 2.5, "Average successful round trip");
+		args.put ("Stat", "netDb.queueAge");
+		Check (i2p::client::ControlRate (args, history) == 9.0, "Average observed queue age");
+		args.put ("Stat", "tunnel.queueAge");
+		Check (i2p::client::ControlRate (args, history) == 0.0, "No queue sample");
 		args.put ("Period", -1);
 		Check (!i2p::client::ControlRate (args, history), "Reject unsupported rate period");
 		args.put ("Period", 60000);

@@ -27,10 +27,12 @@ namespace i2p::transport
 		using Totals = std::array<uint64_t, 3>;
 		using Rates = std::array<double, 3>;
 		static constexpr std::array<std::string_view, 3> Names { "bw.recvRate", "bw.sendRate", "bw.transitRate" };
+		static constexpr std::array<std::string_view, 3> DelayNames {
+			"tunnel.testSuccessTime", "netDb.queueAge", "tunnel.queueAge" };
 		static constexpr std::array<int, 3> Periods { 60000, 300000, 3600000 };
 		struct Page
 		{
-			using Delays = std::array<std::optional<uint64_t>, 3>;
+			using Delays = std::array<std::optional<double>, 3>;
 			std::array<Delays, 16> delays {};
 			/// Tunnel test RTT and oldest netDb and tunnel queue ages
 			/// in milliseconds. Preserve missing observations.
@@ -41,7 +43,7 @@ namespace i2p::transport
 				{
 					if (!result.empty ()) result += ',';
 					const auto & value = point.at (column);
-					result += value ? std::to_string (*value) : "-";
+					result += value ? std::to_string (static_cast<uint64_t> (*value)) : "-";
 				}
 				return result;
 			}
@@ -112,7 +114,8 @@ namespace i2p::transport
 					points.back () = {};
 					if (!gap)
 						for (size_t j = 0; j < w.count.size (); ++j)
-							if (w.count[j]) points.back ()[j] = w.sum[j] / w.count[j];
+							if (w.count[j])
+								points.back ()[j] = static_cast<double> (w.sum[j]) / static_cast<double> (w.count[j]);
 					w.sum = {};
 					w.count = {};
 					++m_Generation;
