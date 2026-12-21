@@ -258,6 +258,40 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_AdminState.clear ();
 	}
 
+	static void Catalog (TorrentsTunnel & tunnel)
+	{
+		auto make = [] (unsigned tag)
+		{
+			return Torrent::CreateV1 ("test", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (tag) });
+		};
+		auto previous = make (1), next = make (2);
+		assert (previous && next);
+		tunnel.RegisterTorrentTrackers (*previous, true);
+		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce?token=redacted\n"));
+		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\nhttp://test.i2p/announce\n"));
+		assert (!tunnel.ReserveCatalog ("v1\nhttp://test.example/announce\n"));
+		std::string full = "v1\n";
+		for (int i = 0; i < 17; ++i)
+			full += "http://tracker" + std::to_string (i) + ".i2p/announce\n";
+		assert (!tunnel.ReserveCatalog (full));
+		auto candidate = tunnel.ReserveCatalog ("v1\nhttp://test.i2p/announce\n");
+		assert (candidate && candidate->size () == 1);
+		const auto slot = candidate->front ();
+		tunnel.PublishCatalog (std::move (*candidate), true);
+		assert (!tunnel.IsTorrentTracker (slot, *previous));
+		tunnel.RegisterTorrentTrackers (*next, true);
+		assert (tunnel.IsTorrentTracker (slot, *next));
+		assert (tunnel.m_TrackerSlots[slot].references == 2);
+		tunnel.PublishCatalog ({ }, false);
+		assert (tunnel.m_CatalogError && tunnel.m_Catalog.size () == 1);
+		tunnel.PublishCatalog ({ }, true);
+		assert (tunnel.m_Catalog.empty () && tunnel.IsTorrentTracker (slot, *next));
+		assert (tunnel.m_TrackerSlots[slot].references == 1);
+		tunnel.ReleaseTorrentTrackers (next->GetInfoHash ());
+		tunnel.ReleaseTorrentTrackers (previous->GetInfoHash ());
+		assert (tunnel.GetTrackerAnnounce (slot).empty ());
+	}
+
 	static void Pages (TorrentsTunnel & tunnel)
 	{
 		for (unsigned i = 1; i <= 201; ++i)
@@ -466,6 +500,7 @@ struct TorrentAdmissionTestAccess
 		Fetch (tunnel);
 		WebSeeds (tunnel);
 		Pages (tunnel);
+		Catalog (tunnel);
 		auto dialing = std::make_shared<TorrentsTunnel> ("dial-admission", owner, "/unused-authority", "", false);
 		dialing->m_InboundAcceptStopped = false;
 		dialing->StartPeerDials ();

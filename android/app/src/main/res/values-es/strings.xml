@@ -393,6 +393,11 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Enjambre privado (DHT, PEX y comentarios desactivados)</string>
     <string name="torrent_private_summary_no">Enjambre público</string>
     <string name="torrent_verified_all">Se han verificado todos los datos del torrent</string>
+    <string name="torrent_catalog">Trackers adicionales</string>
+    <string name="torrent_catalog_scope">Solo las nuevas transferencias públicas sin trackers usan estos valores. Las existentes conservan sus destinos.</string>
+    <string name="torrent_catalog_pending">Catálogo pendiente. Vuelve a abrirlo para consultar el resultado.</string>
+    <string name="torrent_catalog_reset">Restablecer trackers adicionales</string>
+    <string name="torrent_catalog_error">Destino no válido o error del catálogo</string>
     <string name="torrent_search_page">Filtrar página por nombre o hash</string>
     <string name="torrent_order_id">Ordenar página por ID</string>
     <string name="torrent_order_name">Ordenar página por nombre</string>

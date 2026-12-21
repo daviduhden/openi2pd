@@ -145,6 +145,46 @@ final class TorrentControl {
         }
     }
 
+    /** Extra defaults affect future trackerless public transfers only. */
+    record Catalog(long revision, java.util.List<String> entries, boolean pending, boolean failed) {
+        private static void validate(String endpoint) {
+            validateTracker(endpoint);
+            if (endpoint.length() > 384 || !(endpoint.startsWith("http://")
+                    || endpoint.startsWith("udp://")))
+                throw new IllegalArgumentException("Invalid catalog endpoint");
+            int slash = endpoint.indexOf('/', endpoint.indexOf("://") + 3);
+            String path = slash < 0 ? "" : endpoint.substring(slash);
+            if (!("/announce".equals(path) || "/".equals(path)) || endpoint.indexOf('?') >= 0)
+                throw new IllegalArgumentException("Invalid catalog path");
+        }
+
+        static Catalog read(Map<String, String> fields) {
+            long revision = Long.parseLong(fields.getOrDefault("catalog.revision", "0"));
+            int count = Integer.parseInt(fields.getOrDefault("catalog.count", "-1"));
+            if (revision <= 0 || count < 0 || count > 16)
+                throw new UserMessageException(R.string.torrent_catalog_pending);
+            var entries = new java.util.ArrayList<String>();
+            for (int i = 0; i < count; ++i) {
+                String endpoint = fields.get("catalog." + i);
+                validate(endpoint);
+                entries.add(endpoint);
+            }
+            return new Catalog(revision, java.util.Collections.unmodifiableList(entries),
+                    !"0".equals(fields.get("catalog.pending")), "1".equals(fields.get("catalog.error")));
+        }
+
+        String edit(int tunnel, int index, String endpoint) {
+            if (tunnel < 0 || pending || index < -2 || index >= entries.size())
+                throw new UserMessageException(R.string.torrent_catalog_pending);
+            String prefix = "TORRENT-CATALOG " + tunnel + " " + revision + " ";
+            if (index == -1) {
+                validate(endpoint);
+                return prefix + "add " + endpoint;
+            }
+            return prefix + (index == -2 ? "reset" : "remove " + index);
+        }
+    }
+
     /** A session-scoped toggle with a closed set of demand labels. */
     record IdlePolicy(long revision, boolean available, boolean enabled, int stateLabel) {
         private static boolean flag(Map<String, String> fields, String key) {

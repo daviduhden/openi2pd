@@ -395,6 +395,11 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">私有种子群（已禁用 DHT、PEX 和评论）</string>
     <string name="torrent_private_summary_no">公开种子群</string>
     <string name="torrent_verified_all">种子全部数据已验证</string>
+    <string name="torrent_catalog">附加 Tracker</string>
+    <string name="torrent_catalog_scope">仅无 Tracker 的新公开传输使用这些默认值。现有传输保留原地址。</string>
+    <string name="torrent_catalog_pending">目录待处理。请重新打开以查看结果。</string>
+    <string name="torrent_catalog_reset">重置附加 Tracker</string>
+    <string name="torrent_catalog_error">地址无效或目录错误</string>
     <string name="torrent_search_page">按名称或哈希筛选本页</string>
     <string name="torrent_order_id">按 ID 排序本页</string>
     <string name="torrent_order_name">按名称排序本页</string>

@@ -1749,6 +1749,7 @@ JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_torrentCommand (JNI
 			case i2p::tui::RequestType::TorrentFetch:
 			case i2p::tui::RequestType::TorrentFetchConfirm:
 			case i2p::tui::RequestType::TorrentFetchCancel:
+			case i2p::tui::RequestType::TorrentCatalog:
 			case i2p::tui::RequestType::TorrentIdle:
 			case i2p::tui::RequestType::TorrentBatch:
 			case i2p::tui::RequestType::TorrentPolicy:

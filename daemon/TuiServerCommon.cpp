@@ -1085,6 +1085,12 @@ namespace tui
 			AppendField (payload, "session.uploadKiB", snapshot->session.uploadKiB);
 			AppendField (payload, "session.uploadSlots", snapshot->session.uploadSlots);
 			AppendField (payload, "session.activeUploadSlots", snapshot->session.activeUploadSlots);
+			AppendField (payload, "catalog.revision", snapshot->session.catalogRevision);
+			AppendField (payload, "catalog.pending", snapshot->session.catalogPending);
+			AppendField (payload, "catalog.error", snapshot->session.catalogError);
+			AppendField (payload, "catalog.count", snapshot->session.catalog.size ());
+			for (size_t i = 0; i < snapshot->session.catalog.size (); ++i)
+				AppendField (payload, "catalog." + std::to_string (i), snapshot->session.catalog[i]);
 			AppendField (payload, "session.idleRevision", snapshot->session.idleRevision);
 			AppendField (payload, "session.idleEnabled", snapshot->session.idleEnabled);
 			AppendField (payload, "session.idleAvailable", snapshot->session.idleAvailable);
@@ -1525,6 +1531,13 @@ namespace tui
 				const auto kind = request->type == RequestType::TorrentFetch ? Kind::Fetch
 					: request->type == RequestType::TorrentFetchCancel ? Kind::FetchCancel : Kind::FetchConfirm;
 				i2p::torrents::TorrentCommand command { kind, 0, false, request->argument };
+				command.policyRevision = request->pageRevision;
+				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
+			}
+			case RequestType::TorrentCatalog:
+			{
+				i2p::torrents::TorrentCommand command { i2p::torrents::TorrentCommandKind::SetCatalog, 0,
+					false, request->argument };
 				command.policyRevision = request->pageRevision;
 				return makeOk (BuildTorrentCommandResult (request->tunnelIndex, command));
 			}

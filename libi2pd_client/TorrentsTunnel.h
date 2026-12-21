@@ -621,7 +621,18 @@ namespace torrents
 		// and tier list. Retained slots keep their index, so torrent-side
 		// tracker statistics stay bound to the same URL; dropped slots are
 		// released.
-		void RegisterTorrentTrackers (Torrent & torrent);
+		void RegisterTorrentTrackers (Torrent & torrent, bool initial = false);
+		// The catalog owns one reference per slot. Each admitted
+		// torrent pins its own copy until its membership is released.
+		using Catalog = std::vector<size_t>;
+		std::optional<Catalog> ReserveCatalog (std::string_view input);
+		void PublishCatalog (Catalog slots, bool saved);
+		TorrentCommandResult EditCatalog (const TorrentCommand & command);
+		Catalog m_Catalog;
+		uint64_t m_CatalogRevision = NextPageRevision ();
+		bool m_CatalogError = false;
+		Catalog m_ReservedCatalog;
+		std::shared_ptr<std::atomic<int>> m_CatalogWrite;
 
 		// Admit one HTTP announce. Returns false when the same (torrent,
 		// slot) already has a request in flight or the tunnel cap is reached.

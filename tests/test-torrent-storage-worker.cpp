@@ -65,6 +65,13 @@ int main (int argc, char ** argv)
 		assert (restored == std::vector<uint8_t> (record.begin (), record.end ()));
 		const std::vector<uint8_t> oversized (16 * 1024 + 1, 'x');
 		assert (!worker.ReplaceMetadata (name, oversized, error));
+		const auto catalog = ".openi2pd-state/catalog-v1";
+		assert (worker.ReplaceMetadata (catalog, record, error));
+		assert (!worker.ReplaceMetadata (catalog, oversized, error));
+		assert (!worker.ReplaceMetadata (".openi2pd-state/catalog-v2", record, error));
+		assert (worker.ReadMetadata (catalog, restored, error));
+		assert (restored == std::vector<uint8_t> (record.begin (), record.end ()));
+		assert (worker.RemoveMetadata (catalog, error));
 		for (const auto & invalid : { ".openi2pd-state/" + std::string (40, 'A') + ".magnet",
 				 ".openi2pd-state/" + std::string (39, 'a') + ".magnet", name + ".backup",
 				 std::string ("arbitrary.magnet") })

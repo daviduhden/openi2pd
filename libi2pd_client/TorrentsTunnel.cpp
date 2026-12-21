@@ -414,6 +414,11 @@ namespace torrents
 			// read.
 			std::lock_guard<std::mutex> trackerLock (m_TrackerRegistryMutex);
 			m_TrackerMemberships.clear ();
+			m_Catalog.clear ();
+			m_CatalogRevision = NextPageRevision ();
+			m_CatalogError = false;
+			m_ReservedCatalog.clear ();
+			m_CatalogWrite.reset ();
 			for (size_t i = 0; i < m_TrackerSlots.size (); i++)
 			{
 				if (m_TrackerSlots[i].isCommon) continue;
@@ -444,8 +449,9 @@ namespace torrents
 		try
 		{
 			boost::asio::post (GetDiskIOService (),
-				[self] ()
+				[self, generation = m_TransferGeneration.load ()] ()
 				{
+					if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
 					// This callback is the storage execution domain. It may
 					// inspect and read the configured directory, but it never
 					// parses into the live session or opens a network stream.
@@ -463,6 +469,15 @@ namespace torrents
 						// Pause policy must be scanned before resolved metainfo.
 						bool recoveryPolicyComplete = false;
 						const auto stateRoot = self->m_TorrentsDir / ".openi2pd-state";
+						std::vector<uint8_t> catalog;
+						{
+							std::string error;
+							const auto relative = std::filesystem::path (".openi2pd-state/catalog-v1");
+							const bool ok = self->m_StorageWorker
+								? self->m_StorageWorker->ReadMetadata (relative, catalog, error)
+								: ReadFileBoundedNoFollow (self->m_TorrentsDir, relative, 16384, catalog, error);
+							if (!ok) catalog.clear ();
+						}
 						if (self->IsContainedPath (stateRoot, true))
 						{
 							ec.clear ();
@@ -552,9 +567,10 @@ namespace torrents
 						// Hand only bounded byte buffers to the network/control
 						// service. Insertion and tracker scheduling stay there.
 						boost::asio::post (self->GetService (),
-							[self, loaded = std::move (loaded), magnets = std::move (magnets)] () mutable
+							[self, generation, loaded = std::move (loaded), magnets = std::move (magnets),
+								catalog = std::move (catalog)] () mutable
 							{
-								if (self->m_Stopping.load (std::memory_order_acquire)) return;
+								if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
 								try
 								{
 									std::vector<TorrentMagnetState> records;
@@ -586,6 +602,15 @@ namespace torrents
 											reinterpret_cast<const char *> (content.data ()), content.size ()));
 									for (const auto & state : records) (void)self->AddMagnetState (state, true);
 									self->m_MagnetRecoveryPause.clear ();
+									// Recovered swarms have no proof of consent
+									// to endpoints added on a later run.
+									if (!catalog.empty ())
+									{
+										auto slots = self->ReserveCatalog (std::string_view (
+											reinterpret_cast<const char *> (catalog.data ()), catalog.size ()));
+										if (slots) self->PublishCatalog (std::move (*slots), true);
+										else self->m_CatalogError = true;
+									}
 									self->m_StartupRecoveryPending.store (false);
 									for (const auto & torrent : self->GetTorrents ())
 										self->DiscoverAddedTorrent (torrent);
@@ -1607,6 +1632,10 @@ namespace torrents
 		snapshot.session.uploadKiB = m_TransferLimits.uploadKiB;
 		snapshot.session.uploadSlots = m_TransferLimits.uploadSlots;
 		snapshot.session.activeUploadSlots = m_ActiveUploadSlots;
+		snapshot.session.catalogRevision = m_StartupRecoveryPending ? 0 : m_CatalogRevision;
+		snapshot.session.catalogPending = static_cast<bool> (m_CatalogWrite);
+		snapshot.session.catalogError = m_CatalogError;
+		for (auto slot : m_Catalog) snapshot.session.catalog.push_back (GetTrackerAnnounce (slot));
 		snapshot.session.idleRevision = m_IdleRevision;
 		snapshot.session.idleEnabled = m_IdleEnabled;
 		if (const auto destination = GetLocalDestination (); destination && m_IdleCapable)
@@ -2011,6 +2040,7 @@ namespace torrents
 			RunTransfers ();
 			return { true, { }, 0 };
 		}
+		case TorrentCommandKind::SetCatalog: return EditCatalog (command);
 		case TorrentCommandKind::Batch:
 		{
 			if (command.selected.empty () || command.selected.size () > 16
@@ -2849,7 +2879,7 @@ namespace torrents
 			if (torrent->IsValid ()) LoadTorrentAdminState (torrent);
 			// Reference the announce URL and every tier once, keyed by this
 			// torrent's membership so removal releases each slot exactly once.
-			RegisterTorrentTrackers (*torrent);
+			RegisterTorrentTrackers (*torrent, true);
 			trackersRegistered = true;
 			if (m_RegistryCheckpointForTesting) m_RegistryCheckpointForTesting (RegistryCheckpoint::TrackersReady);
 			if (!torrent->GetAnnounce ().empty ())
@@ -3496,8 +3526,14 @@ namespace torrents
 			for (const auto & announce : tier)
 				if (matches (announce)) return true;
 		if (torrent.GetTrackerTiers ().empty () && matches (torrent.GetAnnounce ())) return true;
-		// Common trackers are only announced for public torrents.
-		return !torrent.HasExplicitTrackers () && std::get<1> (m_Trackers[trackerID]);
+		if (torrent.HasExplicitTrackers () || !torrent.GetAnnounce ().empty () || !torrent.GetTrackerTiers ().empty ())
+			return false;
+		// Metadata-less magnets may use configured bootstrap trackers.
+		// Additional endpoints require verified public metadata.
+		if (!torrent.IsValid () && !m_TrackerSlots[trackerID].isCommon) return false;
+		auto membership = m_TrackerMemberships.find (torrent.GetInfoHash ());
+		return membership != m_TrackerMemberships.end ()
+			&& std::ranges::find (membership->second, trackerID) != membership->second.end ();
 	}
 
 	bool TorrentsTunnel::RequestTracker (size_t trackerID, std::shared_ptr<Torrent> torrent, TrackerAnnounceEvent event)
@@ -4255,6 +4291,14 @@ namespace torrents
 
 	void TorrentsTunnel::RunTransfers ()
 	{
+		if (m_CatalogWrite)
+		{
+			if (const auto outcome = m_CatalogWrite->load ())
+			{
+				PublishCatalog (std::move (m_ReservedCatalog), outcome > 0);
+				m_CatalogWrite.reset ();
+			}
+		}
 		// Copy owners under the registry mutex. All stream operations
 		// and final releases belong outside that critical section.
 		std::array<std::shared_ptr<PeerConnection>, MAX_TOTAL_PEERS> peers;
@@ -4855,7 +4899,102 @@ namespace torrents
 		return true;
 	}
 
-	void TorrentsTunnel::RegisterTorrentTrackers (Torrent & torrent)
+	std::optional<TorrentsTunnel::Catalog> TorrentsTunnel::ReserveCatalog (std::string_view input)
+	{
+		if (input.size () > 16384 || !input.starts_with ("v1\n")) return std::nullopt;
+		input.remove_prefix (3);
+		Catalog slots;
+		slots.reserve (16);
+		auto rollback = i2p::modern::ScopeExit ([&]
+			{
+				for (auto slot : slots) ReleaseTrackerSlot (slot);
+			});
+		while (!input.empty ())
+		{
+			const auto end = input.find ('\n');
+			if (slots.size () == 16 || end == 0 || end > 384) return std::nullopt;
+			const auto endpoint = input.substr (0, end);
+			input.remove_prefix (end + 1);
+			// A shared default must never carry a private passkey.
+			i2p::http::URL url;
+			if (!url.parse (endpoint) || !IsI2PTrackerURL (url) || url.hasquery || !url.frag.empty ()
+				|| (url.path != "/announce" && url.path != "/") || url.to_string () != endpoint)
+				return std::nullopt;
+			auto slot = ResolveTrackerSlot (endpoint, false, true);
+			if (!slot || m_TrackerSlots[*slot].isCommon || std::ranges::find (slots, *slot) != slots.end ())
+				return std::nullopt;
+			AcquireTrackerSlot (*slot);
+			slots.push_back (*slot);
+		}
+		rollback.dismiss ();
+		return slots;
+	}
+
+	void TorrentsTunnel::PublishCatalog (Catalog slots, bool saved)
+	{
+		if (saved) m_Catalog.swap (slots);
+		for (auto slot : slots) ReleaseTrackerSlot (slot);
+		m_CatalogError = !saved;
+		m_CatalogRevision = NextPageRevision ();
+	}
+
+	TorrentCommandResult TorrentsTunnel::EditCatalog (const TorrentCommand & command)
+	{
+		if (m_StartupRecoveryPending || m_CatalogWrite || command.policyRevision != m_CatalogRevision)
+			return { false, "refresh tracker catalog", 0, true };
+		const auto action = std::string_view (command.argument);
+		size_t remove = m_Catalog.size ();
+		if (action.starts_with ("remove "))
+		{
+			const auto value = action.substr (7);
+			const auto parsed = std::from_chars (value.data (), value.data () + value.size (), remove);
+			if (parsed.ec != std::errc { } || parsed.ptr != value.data () + value.size () || remove >= m_Catalog.size ())
+				return { false, "invalid catalog index", 0 };
+		}
+		else if (action != "reset" && (!action.starts_with ("add ") || action.size () <= 4
+				|| action.size () > 388 || action.find_first_of ("\r\n") != std::string_view::npos))
+			return { false, "invalid catalog action", 0 };
+		std::string content = "v1\n";
+		if (action != "reset")
+			for (size_t i = 0; i < m_Catalog.size (); ++i)
+				if (i != remove) content.append (GetTrackerAnnounce (m_Catalog[i])).push_back ('\n');
+		if (action.starts_with ("add ")) content.append (action.substr (4)).push_back ('\n');
+		auto self = std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+		if (!self) return { false, "session unavailable", 0 };
+		auto outcome = std::make_shared<std::atomic<int>> (0);
+		auto slots = ReserveCatalog (content);
+		if (!slots) return { false, "invalid or full tracker catalog", 0 };
+		auto rollback = i2p::modern::ScopeExit ([&]
+			{
+				for (auto slot : *slots) ReleaseTrackerSlot (slot);
+			});
+		boost::asio::post (GetDiskIOService (),
+			[owner = std::weak_ptr<TorrentsTunnel> (self), generation = m_TransferGeneration.load (),
+				outcome, content = std::move (content)]
+			{
+				auto tunnel = owner.lock ();
+				if (!tunnel || tunnel->m_Stopping || generation != tunnel->m_TransferGeneration.load ()) return;
+				bool saved = false;
+				try
+				{
+					std::string error;
+					const auto path = std::filesystem::path (".openi2pd-state/catalog-v1");
+					saved = tunnel->m_StorageWorker
+						? tunnel->m_StorageWorker->ReplaceMetadata (path,
+							  { reinterpret_cast<const uint8_t *> (content.data ()), content.size () }, error)
+						: CreateDirectoriesWithinRootNoFollow (tunnel->m_TorrentsDir, path.parent_path ())
+							&& WriteFileAtomicNoFollow (tunnel->m_TorrentsDir, path, content.data (), content.size (), error);
+				}
+				catch (...) { saved = false; }
+				outcome->store (saved ? 1 : -1);
+			});
+		m_ReservedCatalog.swap (*slots);
+		m_CatalogWrite = std::move (outcome);
+		rollback.dismiss ();
+		return { true, { }, 0 };
+	}
+
+	void TorrentsTunnel::RegisterTorrentTrackers (Torrent & torrent, bool initial)
 	{
 		const auto infoHash = torrent.GetInfoHash ();
 		// Reserve rollback bookkeeping before acquiring any slot. A failed
@@ -4880,6 +5019,20 @@ namespace torrents
 				wanted.insert (*slot);
 			}
 		};
+		if (initial && !torrent.IsPrivate () && !torrent.HasExplicitTrackers ()
+			&& torrent.GetAnnounce ().empty () && torrent.GetTrackerTiers ().empty ())
+		{
+			// Snapshot defaults exactly once, including an empty
+			// catalog. RPC updates cannot expand an existing swarm.
+			std::lock_guard lock (m_TrackerRegistryMutex);
+			for (size_t slot = 0; slot < m_TrackerSlots.size (); ++slot)
+				if (m_TrackerSlots[slot].isCommon || std::ranges::find (m_Catalog, slot) != m_Catalog.end ())
+				{
+					wanted.insert (slot);
+					AcquireTrackerSlotReference (m_TrackerSlots, slot);
+					acquired.push_back (slot);
+				}
+		}
 		acquire (torrent.GetAnnounce ());
 		for (const auto & tier : torrent.GetTrackerTiers ())
 			for (const auto & announce : tier) acquire (announce);

@@ -643,6 +643,12 @@ A typed null completion and an allocation exception are separate paths.
 - Open: BEP 5 announce `port`/`implied_port` (Java reference check), BEP 12
   tiers, differential Java/native fixtures, live churn and peer bans.
 
+- Supplemental trackers are a fixed 16 KiB storage leaf. Reserve each
+  slot before disk submission and publish only a successful result on
+  the session thread. Each new trackerless swarm takes distinct references
+  to its defaults. Catalog reset must not free a live swarm slot. Restore
+  the catalog after startup admissions to avoid broadening old audiences.
+  Keep configured defaults and explicit torrent lists separate.
 - Pin every selected owner under one list revision before dispatching
   a batch. Keep the 16-ID limit independent of page size, reject duplicate
   numeric IDs and test stale selections spanning multiple pages. Report

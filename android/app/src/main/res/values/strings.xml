@@ -406,6 +406,11 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Private swarm (DHT, PEX and comments disabled)</string>
     <string name="torrent_private_summary_no">Public swarm</string>
     <string name="torrent_verified_all">All torrent data verified</string>
+    <string name="torrent_catalog">Supplemental trackers</string>
+    <string name="torrent_catalog_scope">Only new public transfers without trackers use these defaults. Existing transfers keep their endpoints.</string>
+    <string name="torrent_catalog_pending">Catalog pending. Reopen to check the result.</string>
+    <string name="torrent_catalog_reset">Reset supplemental trackers</string>
+    <string name="torrent_catalog_error">Invalid endpoint or catalog error</string>
     <string name="torrent_search_page">Filter page by name or hash</string>
     <string name="torrent_order_id">Sort page by ID</string>
     <string name="torrent_order_name">Sort page by name</string>

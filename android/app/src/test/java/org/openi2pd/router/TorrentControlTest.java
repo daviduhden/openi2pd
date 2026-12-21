@@ -36,6 +36,16 @@ public class TorrentControlTest {
     }
 
     @Test
+    public void catalogKeepsRevisionAndRejectsCredentialFields() {
+        var catalog = TorrentControl.Catalog.read(java.util.Map.of("catalog.revision", "27",
+                "catalog.pending", "0", "catalog.count", "1", "catalog.0", "http://test.i2p/announce"));
+        assertEquals("TORRENT-CATALOG 0 27 remove 0", catalog.edit(0, 0, ""));
+        assertThrows(IllegalArgumentException.class, () -> catalog.edit(0, 1, ""));
+        assertThrows(IllegalArgumentException.class,
+                () -> catalog.edit(0, -1, "http://test.i2p/announce?a=b"));
+    }
+
+    @Test
     public void onlyMarkedIdsEnterBatch() {
         var fields = java.util.Map.of("torrent.0.id", "1", "torrent.0.name", "Zoo",
                 "torrent.1.id", "2", "torrent.1.name", "apple");

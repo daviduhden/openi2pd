@@ -78,6 +78,9 @@ TORRENT-PAGE <tunnel-index> <id-or-zero> <list|files|peers|trackers> <offset> <l
 TORRENT-FILE-SET <tunnel-index> <torrent-id> <revision> <absolute-index> <priority>
 TORRENT-BATCH <tunnel-index> <list-revision> <start|stop> <id> [<id> ...]
 TORRENT-POLICY <tunnel-index> <torrent-id> <policy-revision> <action>
+TORRENT-CATALOG <tunnel-index> <revision> add <endpoint>
+TORRENT-CATALOG <tunnel-index> <revision> remove <zero-based-index>
+TORRENT-CATALOG <tunnel-index> <revision> reset
 TORRENT-IDLE <tunnel-index> <idle-revision> <on|off>
 TORRENT-FETCH <tunnel-index> <job> <http://host.i2p/path>
 TORRENT-FETCH-CONFIRM <tunnel-index> <job>
@@ -206,6 +209,24 @@ history while keeping it enabled. Android offers the same choices under
 Download order and history.
 
 ## Collection pages
+
+Open the supplemental catalog with TUI `k` (Esc, then `k` cycles through
+entries) or Android Supplemental trackers. `TORRENT-SESSION` returns
+`catalog.revision`, `catalog.pending`, `catalog.error`, `catalog.count` and
+zero-based `catalog.N` entries. Use a fresh nonzero revision for each add,
+remove or reset. An accepted edit reserves stable registry slots. Reopen
+the catalog to check the disk result before adding transfers. Failed writes
+leave the runtime list unchanged. A lost commit reply cannot prove rollback
+on disk.
+
+These supplemental defaults are separate from configured and RPC defaults.
+Reset clears only the supplement. Use up to 16 canonical HTTP or UDP I2P
+URLs with path `/` or `/announce`, no credentials, query or fragment,
+and at most 384 bytes each. New public transfers without explicit trackers
+inherit the current list. Existing transfers retain their old memberships
+until removed or explicitly edited. Startup recovery deliberately does not
+grant supplemental endpoints to recovered transfers. An unresolved magnet
+cannot send to a supplemental tracker before valid public metadata arrives.
 
 Use `TORRENT-BATCH` with 1 to 16 distinct IDs across pages of one list
 revision. A stale selection rejects the entire request. An accepted

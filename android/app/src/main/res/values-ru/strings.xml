@@ -396,6 +396,11 @@ Defines native Android application resources.
     <string name="torrent_private_summary_yes">Приватный рой (DHT, PEX и комментарии отключены)</string>
     <string name="torrent_private_summary_no">Публичный рой</string>
     <string name="torrent_verified_all">Все данные торрента проверены</string>
+    <string name="torrent_catalog">Дополнительные трекеры</string>
+    <string name="torrent_catalog_scope">Эти настройки применяются только к новым открытым передачам без трекеров. Текущие передачи сохранят свои адреса.</string>
+    <string name="torrent_catalog_pending">Обновление каталога. Откройте его снова для проверки.</string>
+    <string name="torrent_catalog_reset">Сбросить дополнительные трекеры</string>
+    <string name="torrent_catalog_error">Недопустимый адрес или ошибка каталога</string>
     <string name="torrent_search_page">Фильтр страницы по имени или хешу</string>
     <string name="torrent_order_id">По ID на странице</string>
     <string name="torrent_order_name">По имени на странице</string>

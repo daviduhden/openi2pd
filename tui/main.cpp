@@ -145,6 +145,8 @@ enum class PromptKind
 	CreateTorrentAdvanced,
 	TorrentLimits,
 	TorrentPolicy,
+	TorrentCatalog,
+	ConfirmCatalog,
 	TorrentIdle,
 	TorrentFetch,
 	TorrentFetchConfirm,
@@ -340,6 +342,9 @@ struct TorrentTunnelRow
 struct TorrentSessionInfo
 {
 	int downloadKiB = 0, uploadKiB = 0, uploadSlots = 0, activeUploadSlots = 0;
+	uint64_t catalogRevision = 0;
+	std::vector<std::string> catalog;
+	bool catalogError = false;
 	uint64_t idleRevision = 0;
 	uint64_t fetchJob = 0, fetchBytes = 0, fetchPayload = 0;
 	std::string fetchHost, fetchPhase, fetchHash;
@@ -1814,6 +1819,7 @@ private:
 	TorrentPageCursor m_ListPage, m_DetailPage;
 	uint64_t m_PendingFileRevision = 0;
 	std::string m_PendingPolicy, m_FetchPreview;
+	size_t m_CatalogIndex = 0;
 	// TORRENT-DETAIL comment page: the daemon retains up to 256 records
 	// but emits at most 16 per response, so the comments tab pages
 	// explicitly.
@@ -2634,6 +2640,13 @@ void App::ParseTorrentSession (const std::string & payload)
 	m_TorrentSession.fetchHost = SanitizeText (MapValue (fields, "fetch.host"));
 	m_TorrentSession.fetchPhase = MapValue (fields, "fetch.phase");
 	m_TorrentSession.fetchHash = SanitizeText (MapValue (fields, "fetch.hash"));
+	m_TorrentSession.catalogRevision = MapValue (fields, "catalog.pending") == "1"
+		? 0 : ToU64 (MapValue (fields, "catalog.revision"));
+	m_TorrentSession.catalogError = MapValue (fields, "catalog.error") == "1";
+	m_TorrentSession.catalog.clear ();
+	const auto entries = std::min<uint64_t> (16, ToU64 (MapValue (fields, "catalog.count")));
+	for (size_t i = 0; i < entries; ++i)
+		m_TorrentSession.catalog.push_back (SanitizeText (MapValue (fields, "catalog." + std::to_string (i))));
 	m_TorrentSession.idleRevision = ToU64 (MapValue (fields, "session.idleRevision"));
 	m_TorrentSession.idleEnabled = MapValue (fields, "session.idleEnabled") == "1";
 	m_TorrentSession.idleAvailable = MapValue (fields, "session.idleAvailable") == "1";
@@ -3775,6 +3788,42 @@ void App::CommitPrompt ()
 		else if (input.starts_with ("http://") && input.find_first_of (" \r\n\t") == std::string::npos)
 			SendTorrentCommand ("TORRENT-FETCH " + target + " " + input);
 		else SetStatus ("Invalid I2P resource", true);
+		return;
+	}
+	if (kind == PromptKind::TorrentCatalog || kind == PromptKind::ConfirmCatalog)
+	{
+		if (!RequireTorrentTunnel () || m_PendingTorrentTunnel != m_TorrentTunnel || tunnelName != m_TorrentTunnelName)
+			return;
+		int height = 0, width = 0;
+		terminal::Dimensions (height, width);
+		if (static_cast<int> (WrapUtf8 (m_FetchPreview, width).size ()) > height - 4)
+		{
+			SetStatus ("Terminal too small", true);
+			return;
+		}
+		if (kind == PromptKind::ConfirmCatalog)
+		{
+			if (IsAffirmative (Trim (input)))
+				SendTorrentCommand ("TORRENT-CATALOG " + std::to_string (m_TorrentTunnel) + " " + m_PendingPolicy);
+			return;
+		}
+		if (std::to_string (m_TorrentSession.catalogRevision) != m_PendingPolicy) return;
+		if (input == "-" && m_CatalogIndex < m_TorrentSession.catalog.size ())
+			m_PendingPolicy += " remove " + std::to_string (m_CatalogIndex);
+		else if (input == "*")
+		{
+			m_PendingPolicy += " reset";
+			m_FetchPreview = i2p::i18n::tr ("Reset supplemental catalog for future transfers?");
+		}
+		else if ((input.starts_with ("http://") || input.starts_with ("udp://")) && input.size () <= 384
+			&& input.find_first_of ("@?# \r\n\t") == std::string::npos)
+		{
+			m_PendingPolicy += " add " + input;
+			m_FetchPreview = std::string (i2p::i18n::tr ("New public transfers without trackers only")) + " "
+				+ SanitizeText (input);
+		}
+		else return;
+		BeginPrompt (PromptKind::ConfirmCatalog, "Confirm? [y/N] ");
 		return;
 	}
 	if (kind == PromptKind::TorrentIdle)
@@ -5813,7 +5862,8 @@ void App::Draw ()
 	case Tab::NetDb: DrawNetDb (top, contentHeight, width); break;
 	case Tab::Destinations: DrawDestinations (top, contentHeight, width); break;
 	case Tab::Torrents:
-		if (m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
+		if (m_Prompt == PromptKind::TorrentCatalog || m_Prompt == PromptKind::ConfirmCatalog
+			|| m_Prompt == PromptKind::TorrentFetchConfirm || (m_Prompt == PromptKind::TorrentPolicy
 				&& (m_PendingPolicy.ends_with (" web-on") || m_PendingPolicy.ends_with (" web-off"))))
 		{
 			const auto lines = WrapUtf8 (m_FetchPreview, width);
@@ -5877,6 +5927,29 @@ void App::HandleKey (int key)
 			else if (session.fetchPhase == "reading") SetStatus ("Fetching metainfo, W cancels", false);
 			else
 				BeginPrompt (PromptKind::TorrentFetch, "I2P metainfo URL (http://host.i2p/file): ");
+			return;
+		}
+		if (key == 'k')
+		{
+			if (!RequireTorrentTunnel ()) return;
+			const auto & session = m_TorrentSession;
+			if (!m_TorrentSessionLoaded || !session.catalogRevision)
+			{
+				SetStatus ("Tracker catalog pending", true);
+				return;
+			}
+			m_PendingTorrentTunnel = m_TorrentTunnel;
+			m_PendingPolicy = std::to_string (session.catalogRevision);
+			m_FetchPreview = i2p::i18n::tr ("New public transfers without trackers only");
+			if (session.catalogError) m_FetchPreview += " | " + std::string (i2p::i18n::tr ("Catalog error"));
+			if (session.catalog.empty ()) m_FetchPreview += " | 0/16";
+			else
+			{
+				m_CatalogIndex = (m_CatalogIndex + 1) % session.catalog.size ();
+				m_FetchPreview += " | " + std::to_string (m_CatalogIndex + 1) + "/"
+					+ std::to_string (session.catalog.size ()) + " " + session.catalog[m_CatalogIndex];
+			}
+			BeginPrompt (PromptKind::TorrentCatalog, "URL / - remove / * reset / Esc k next: ");
 			return;
 		}
 		if (key == 'B')

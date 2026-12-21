@@ -75,7 +75,8 @@ reply with a bounded detail string; success uses the operation-specific reply.
 | Release | Closes one numeric handle. |
 | Promote | Root-relative staging/final paths and exact nominal length; regular owned files, no-clobber link/unlink with same-inode interruption recovery. |
 | Remove | Exact-length owned regular file, or an empty directory; no recursive deletion. |
-| Metadata begin/chunk/commit/abort | At most 8 MiB; sequential <=16 KiB chunks, fsync/atomic replace/parent sync. Only root `.torrent`/`.resume` or `.openi2pd-state/<40-lowercase-hex>.state`. |
+| Metadata begin/chunk/commit/abort | At most 8 MiB with sequential <=16 KiB chunks and fsync/atomic replace/parent sync. Root `.torrent`/`.resume` or `.openi2pd-state/<40-lowercase-hex>.state`. Magnet records and `.openi2pd-state/catalog-v1` have a 16 KiB ceiling. |
+| Supplemental catalog | Fixed leaf `.openi2pd-state/catalog-v1`. The first line is `v1`, then one canonical endpoint per LF-terminated line. No migration from older settings. Missing or unreadable records grant no extra trackers. Older routers ignore this leaf. |
 | Metadata remove | Same narrow administrative namespace, missing files are idempotent success. |
 | Ping / Shutdown | Empty payload only. Ping proves liveness; Shutdown is the bounded stop request. `MetadataAbort` is the explicit cancellation verb for an in-progress metadata transaction. |
 

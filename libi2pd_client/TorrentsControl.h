@@ -112,6 +112,7 @@ namespace torrents
 		Batch,
 		StartAll,
 		SetLimits,
+		SetCatalog,
 		SetIdle,
 		Fetch,
 		FetchCancel,
@@ -233,6 +234,9 @@ namespace torrents
 		int paused;
 		uint32_t downloadKiB = 0, uploadKiB = 0;
 		uint32_t uploadSlots = 0, activeUploadSlots = 0;
+		uint64_t catalogRevision = 0;
+		std::vector<std::string> catalog { };
+		bool catalogPending = false, catalogError = false;
 		uint64_t idleRevision = 0;
 		bool idleEnabled = false, idleAvailable = false;
 		std::string demand = "active";

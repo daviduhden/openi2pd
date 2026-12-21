@@ -71,6 +71,10 @@ static void TestRequests ()
 	assert (idle && idle->type == RequestType::TorrentIdle && idle->pageRevision == 841 && idle->argument == "on");
 	for (const auto invalid : { "0 0 on", "-1 2 off", "0 2 off extra", "0 1 disabled" })
 		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-IDLE ") + invalid));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 add http://test.i2p/announce"));
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-CATALOG 2 98 remove 0"));
+	for (auto bad : { "0 reset", "98 reset 1", "98 remove 16", "98 add http://test.i2p/announce?a=b" })
+		assert (!ParseRequest (std::string ("I2PDTUI/1 TORRENT-CATALOG 2 ") + bad));
 	auto batch = ParseRequest ("I2PDTUI/1 TORRENT-BATCH 0 123 start 1 17");
 	assert (batch && batch->type == RequestType::TorrentBatch && batch->pageRevision == 123
 		&& batch->selected.size () == 2 && batch->selected.back () == 17);

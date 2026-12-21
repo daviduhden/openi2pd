@@ -235,6 +235,7 @@ namespace tui
 		TorrentAddFile,
 		TorrentSession,
 		TorrentLimits,
+		TorrentCatalog,
 		TorrentIdle,
 		TorrentFetch,
 		TorrentFetchCancel,
@@ -903,6 +904,35 @@ namespace tui
 			else
 				request.type = command == "TORRENT-FETCH-CANCEL" ? RequestType::TorrentFetchCancel
 																  : RequestType::TorrentFetchConfirm;
+		}
+		else if (command == "TORRENT-CATALOG")
+		{
+			const auto tunnel = detail::ParseIndex (detail::NextToken (rest));
+			const auto revision = detail::ParseUnsigned (detail::NextToken (rest));
+			const auto action = detail::NextToken (rest);
+			if (!tunnel || !revision || !*revision)
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog" });
+			request.type = RequestType::TorrentCatalog;
+			request.tunnelIndex = *tunnel;
+			request.pageRevision = *revision;
+			if (action == "reset") request.argument = action;
+			else if (action == "remove")
+			{
+				const auto index = detail::ParseUnsigned (detail::NextToken (rest));
+				if (!index || *index >= 16)
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog index" });
+				request.argument = "remove " + std::to_string (*index);
+			}
+			else if (action == "add")
+			{
+				const auto url = detail::NextToken (rest);
+				if (url.empty () || url.size () > 384 || url.find_first_of ("@?#") != std::string_view::npos
+					|| (!url.starts_with ("http://") && !url.starts_with ("udp://")))
+					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog endpoint" });
+				request.argument = "add ";
+				request.argument.append (url);
+			}
+			else return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid catalog action" });
 		}
 		else if (command == "TORRENT-IDLE")
 		{
