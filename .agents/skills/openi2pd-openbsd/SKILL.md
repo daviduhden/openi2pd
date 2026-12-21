@@ -239,3 +239,8 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 
 Require the relative field of ConfigureTorrentStorageSupervised to equal
 a single dot. Any other path would change the delegated root.
+
+When registering a worker fixture that returns 77 for root, include
+its executable in both the credential staging loop and the JUnit
+presence check. In particular test-router-storage exercises signed SU3
+extraction on OpenBSD. It does not exercise Linux storage in that VM.

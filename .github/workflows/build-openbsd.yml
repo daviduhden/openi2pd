@@ -107,11 +107,11 @@ jobs:
         shell: openbsd {0}  # zizmor: ignore[misfeature] custom shell required by vmactions/openbsd-vm failure copyback
         run: |
           set -eu
-          # The VM shell is root. Stage only these three executables in a
+          # The VM shell is root. Stage only the four executables in a
           # private directory for the unprivileged credential cases.
           credential_dir=$(mktemp -d /tmp/openi2pd-credentials.XXXXXXXX)
           chown openi2pd-ci "$credential_dir"
-          for name in test-privsep-worker-identity test-privsep-credentials test-torrent-storage-openbsd; do
+          for name in test-privsep-worker-identity test-privsep-credentials test-torrent-storage-openbsd test-router-storage; do
             install -m 0555 "build-output/tests/$name" "$credential_dir/$name"
             printf 'add_test(%s "./%s")\n' "$name" "$name"
             printf 'set_tests_properties(%s PROPERTIES TIMEOUT 120 SKIP_RETURN_CODE 77)\n' "$name"
@@ -133,7 +133,7 @@ jobs:
             exit "$credential_status"
           fi
           test -s ctest-openbsd-credentials.xml
-          for name in test-privsep-worker-identity test-privsep-credentials test-torrent-storage-openbsd; do
+          for name in test-privsep-worker-identity test-privsep-credentials test-torrent-storage-openbsd test-router-storage; do
             grep -Fq "name=\"$name\"" ctest-openbsd-credentials.xml
           done
           if grep -Eq '<skipped([[:space:]]|/|>)' ctest-openbsd-credentials.xml; then
