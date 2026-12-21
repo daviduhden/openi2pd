@@ -1443,8 +1443,13 @@ namespace data
 
 	TrustInventory NetDb::GetReseedTrust () const
 	{
-		std::lock_guard lock (m_ReseedStateMutex);
-		return m_ReseedTrust;
+		TrustInventory result;
+		{
+			std::lock_guard lock (m_ReseedStateMutex);
+			result = m_ReseedTrust;
+		}
+		result.Refresh ();
+		return result;
 	}
 
 	ReseedState NetDb::GetReseedState () const

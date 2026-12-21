@@ -136,7 +136,25 @@ namespace data
 	TrustInventory Families::GetTrustInventory () const
 	{
 		std::shared_lock lock (m_SigningKeysMutex);
-		return m_Trust;
+		auto result = m_Trust;
+		const auto now = std::time (nullptr);
+		size_t additional = 0;
+		if (result.loaded > result.entries.size ())
+		{
+			// Count warnings beyond the public detail limit too.
+			size_t index = 0;
+			for (const auto & item : m_SigningKeys)
+			{
+				if (index++ < result.entries.size ()) continue;
+				auto row = item.second.trust;
+				row.Refresh (now);
+				if (!row.current || row.expiresSoon || row.fingerprint.empty ()) ++additional;
+			}
+		}
+		lock.unlock ();
+		result.Refresh (now);
+		result.warnings += additional;
+		return result;
 	}
 
 	void Families::LoadCertificates ()

@@ -579,3 +579,8 @@ Raw signer adapters now return a boolean. Exercise both a false
 provider outcome after a partial write and a true outcome with
 unverifiable bytes. Neither may copy scratch to the caller. Keep the
 Ed25519 function boundaries synchronized with both source contracts.
+
+Trust diagnostics recompute validity on a detached inventory using
+the copied public ASN.1 windows. Verify both forward expiration and
+backward clock adjustment without reloading keys. The sorted display
+cannot authorize a signer or replace live verification.

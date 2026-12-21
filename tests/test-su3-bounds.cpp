@@ -136,6 +136,14 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	const auto observed = i2p::data::TrustEntry::Observe (cert.get ());
 	assert (observed.current && observed.expiresSoon && observed.fingerprint.size () == 64);
 	const auto now = std::time (nullptr);
+	i2p::data::TrustInventory view;
+	view.Add (observed);
+	view.Refresh (now + 86400);
+	assert (!view.entries.front ().current && view.warnings == 1 && observed.current);
+	view.Refresh (now);
+	assert (view.entries.front ().current && view.entries.front ().expiryOrder > 0);
+	view.Refresh (now - 86400);
+	assert (!view.entries.front ().current);
 	assert (!i2p::data::TrustEntry::Observe (cert.get (), now - 86400).current);
 	assert (!i2p::data::TrustEntry::Observe (cert.get (), now + 86400).current);
 	{
