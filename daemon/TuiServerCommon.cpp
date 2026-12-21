@@ -314,6 +314,9 @@ namespace tui
 				AppendField (payload, key + ".in", pages[i].Encode (0));
 				AppendField (payload, key + ".out", pages[i].Encode (1));
 				AppendField (payload, key + ".transit", pages[i].Encode (2));
+				AppendField (payload, key + ".rtt", pages[i].EncodeDelay (0));
+				AppendField (payload, key + ".dbAge", pages[i].EncodeDelay (1));
+				AppendField (payload, key + ".tunnelAge", pages[i].EncodeDelay (2));
 			}
 			AppendField (payload, "traffic.sent", transports.GetTotalSentBytes ());
 			AppendField (payload, "traffic.transit", transports.GetTotalTransitTransmittedBytes ());

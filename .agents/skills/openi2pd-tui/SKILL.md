@@ -99,6 +99,11 @@ the console.
   restoration on quit/error.
 
 ## Known issues and decisions
+For interval dashboards keep milliseconds separate from bytes per second.
+Use the selected producer period, keep a dash for missing observations
+and preserve zero as a valid sample. The Android carrier accepts legacy
+three-series pages or six series with complete delay columns.
+
 
 Inspect listener, accepted and connecting descriptors independently.
 A poll-ready listener still requires checked nonblocking setup. Refuse

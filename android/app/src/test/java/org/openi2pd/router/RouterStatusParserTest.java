@@ -79,6 +79,12 @@ public class RouterStatusParserTest {
         assertEquals(-1L, snapshot.rates(0, 0)[0]);
         assertEquals(0L, snapshot.rates(0, 0)[1]);
         assertEquals(14L, snapshot.rates(0, 1)[15]);
+        assertEquals(-1L, snapshot.rates(0, 3)[15]);
+        var six = parse("rates1=" + String.join("|", row, row, row, row, row, row));
+        var restored = RouterControlCodec.snapshot(RouterControlCodec.snapshot(six));
+        assertEquals(-1L, restored.rates(0, 3)[0]);
+        assertEquals(0L, restored.rates(0, 4)[1]);
+        assertEquals(14L, restored.rates(0, 5)[15]);
         assertEquals(-1L, snapshot.rates(2, 1)[15]);
         var partial = parse("rates2=" + row + "|" + row + "|" + row);
         var decoded = RouterControlCodec.snapshot(RouterControlCodec.snapshot(partial));

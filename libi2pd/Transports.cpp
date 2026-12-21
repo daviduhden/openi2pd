@@ -22,6 +22,7 @@
 #include "RouterEvents.h"
 #include "I2NPProtocol.h"
 #include "NetDb.hpp"
+#include "Tunnel.h"
 #include "Transports.h"
 #include "TransportConnector.h"
 #include "SSU2OutOfSession.h"
@@ -565,7 +566,14 @@ namespace transport
 			sample.TotalReceivedBytes = m_TotalReceivedBytes;
 			sample.TotalSentBytes = m_TotalSentBytes;
 			sample.TotalTransitTransmittedBytes = m_TotalTransitTransmittedBytes;
-			m_History.Sample ({ sample.TotalReceivedBytes, sample.TotalSentBytes, sample.TotalTransitTransmittedBytes });
+			auto age = [] (const auto & health) -> std::optional<uint64_t>
+			{
+				if (!health || health->oldest.count () < 0) return {};
+				return static_cast<uint64_t> (health->oldest.count ());
+			};
+			m_History.Sample ({ sample.TotalReceivedBytes, sample.TotalSentBytes, sample.TotalTransitTransmittedBytes },
+				TrafficHistory::Clock::now (), age (i2p::data::netdb.GetQueueHealth ()),
+				age (i2p::tunnel::tunnels.GetQueueHealth ()));
 
 			UpdateBandwidthValues (1, m_InBandwidth, m_OutBandwidth, m_TransitBandwidth);
 			UpdateBandwidthValues (15, m_InBandwidth15s, m_OutBandwidth15s, m_TransitBandwidth15s);

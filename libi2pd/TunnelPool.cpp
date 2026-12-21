@@ -885,6 +885,7 @@ namespace tunnel
 			int dlt = static_cast<int> ((uint64_t)i2p::util::GetMonotonicMicroseconds () - (int64_t)timestamp);
 			LogPrint (eLogDebug, "Tunnels: Test of ", msgID, " successful. ", dlt, " microseconds");
 			if (dlt < 0) dlt = 0; // should not happen
+			else i2p::transport::transports.ObserveTunnelTest (static_cast<uint64_t> (dlt));
 			int numHops = 0;
 			if (test.outbound) numHops += test.outbound->GetNumHops ();
 			if (test.inbound) numHops += test.inbound->GetNumHops ();

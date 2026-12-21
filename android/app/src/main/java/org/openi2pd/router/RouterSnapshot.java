@@ -70,11 +70,11 @@ public record RouterSnapshot(DaemonWrapper.State state, boolean nativeStarted, b
     long[] rates(int page, int column) {
         long[] result = new long[16];
         java.util.Arrays.fill(result, -1L);
-        if (page < 0 || page >= ratePages.size() || column < 0 || column >= 3) return result;
+        if (page < 0 || page >= ratePages.size() || column < 0 || column >= 6) return result;
         String packed = ratePages.get(page);
         if (packed == null || packed.length() > 1024) return result;
-        String[] series = packed.split("\\|", 4);
-        if (series.length != 3) return result;
+        String[] series = packed.split("\\|", 7);
+        if ((series.length != 3 && series.length != 6) || column >= series.length) return result;
         String[] samples = series[column].split(",", 17);
         if (samples.length != result.length) return result;
         for (int i = 0; i < samples.length; ++i) {

@@ -501,6 +501,7 @@ namespace transport
 		uint64_t GetTotalSentBytes () const { return m_TotalSentBytes; };
 		/// Aggregate history remains owned by this transport manager.
 		const TrafficHistory & GetHistory () const { return m_History; }
+		void ObserveTunnelTest (uint64_t micros) { m_History.ObserveTunnel (micros); }
 		/// Borrow a directional budget owned by the transport manager.
 		TransportBudget & Budget (bool inbound) { return inbound ? m_InBudget : m_OutBudget; }
 		uint64_t GetTotalReceivedBytes () const { return m_TotalReceivedBytes; };

@@ -5309,10 +5309,14 @@ void App::DrawRateHistory (int & row, int top, int height, int width)
 	if (m_RatePeriod)
 	{
 		constexpr std::array periods { "15 s", "60 s", "300 s", "3600 s" };
-		PutLine (row++, std::string (" G  ") + periods.at (m_RatePeriod) + "  B/s", width);
-		for (const auto label : { "in", "out", "transit" })
+		const bool delays = m_RatePeriod > 3;
+		const auto period = delays ? m_RatePeriod - 3 : m_RatePeriod;
+		PutLine (row++, std::string (" G  ") + periods.at (period) + (delays ? "  ms" : "  B/s"), width);
+		constexpr std::array keys { "in", "out", "transit", "rtt", "dbAge", "tunnelAge" };
+		constexpr std::array labels { "in", "out", "transit", "Tunnel RTT", "netDb queue age", "Tunnel queue age" };
+		for (size_t i = delays ? 3 : 0; i < (delays ? 6u : 3u); ++i)
 		{
-			std::istringstream input (Field ("rates." + std::to_string (m_RatePeriod) + "." + label));
+			std::istringstream input (Field ("rates." + std::to_string (period) + "." + keys[i]));
 			std::vector<std::string> values;
 			uint64_t peak = 1;
 			for (std::string value; values.size () < 16 && std::getline (input, value, ',');)
@@ -5324,8 +5328,9 @@ void App::DrawRateHistory (int & row, int top, int height, int width)
 			for (const auto & value : values)
 				line += value == "-" ? '-' : " .:+=*#@"[static_cast<size_t> (
 					7.0 * static_cast<double> (ToU64 (value)) / static_cast<double> (peak))];
-			line += " " + std::string (i2p::i18n::tr (label)) + " ";
-			if (!values.empty () && values.back () != "-") line += HumanRate (ToU64 (values.back ()));
+			line += " " + std::string (i2p::i18n::tr (labels[i])) + " ";
+			if (!values.empty () && values.back () != "-")
+				line += delays ? std::to_string (ToU64 (values.back ())) + " ms" : HumanRate (ToU64 (values.back ()));
 			else line += "-";
 			PutLine (row++, line, width);
 		}
@@ -7610,7 +7615,7 @@ void App::HandleKey (int key)
 		case 'o':
 		case 'O': BeginOnlinePrompt (); return;
 		case 'H': BeginReloadTunnelsPrompt (); return;
-		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 4; return;
+		case 'G': m_RatePeriod = (m_RatePeriod + 1) % 7; return;
 		case 'w':
 		case 'W':
 		{

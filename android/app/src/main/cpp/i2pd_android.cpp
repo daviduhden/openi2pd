@@ -859,8 +859,11 @@ std::string BuildStatusSnapshot ()
 	for (size_t i = 0; i < pages.size (); ++i)
 	{
 		const auto key = "rates" + std::to_string (i + 1);
-		AppendField (out, key, pages[i].Encode (0) + "|" + pages[i].Encode (1)
-			+ "|" + pages[i].Encode (2));
+		auto rates = pages[i].Encode (0) + "|" + pages[i].Encode (1) + "|" + pages[i].Encode (2);
+		auto delays = "|" + pages[i].EncodeDelay (0) + "|" + pages[i].EncodeDelay (1)
+			+ "|" + pages[i].EncodeDelay (2);
+		if (rates.size () + delays.size () <= 1024) rates += delays;
+		AppendField (out, key, rates);
 	}
 	AppendField (out, "outRate", std::to_string (transports.GetOutBandwidth ()));
 	AppendField (out, "inRate15", std::to_string (transports.GetInBandwidth15s ()));

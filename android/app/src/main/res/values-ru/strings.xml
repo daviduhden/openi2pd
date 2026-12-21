@@ -729,6 +729,9 @@ Defines native Android application resources.
     <string name="router_error_full_cone_nat">Полноконусный NAT</string>
     <string name="router_error_descriptors">Нет доступных файловых дескрипторов</string>
     <string name="statistics_change_period">Изменить интервал графика</string>
+    <string name="delay_rtt">Время отклика туннеля</string>
+    <string name="delay_db">Возраст очереди netDb</string>
+    <string name="delay_tunnels">Возраст очереди туннелей</string>
     <string name="statistics_period">16 отсчётов по %1$d с</string>
     <string name="router_metric_0">Очередь остановилась</string>
     <string name="router_metric_1">Размер / лимит / пик / отказы / возраст / ожидание / простой (мс) / извлечено</string>

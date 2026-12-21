@@ -725,6 +725,9 @@ Defines native Android application resources.
     <string name="router_error_full_cone_nat">NAT de cono completo</string>
     <string name="router_error_descriptors">No hay descriptores de archivo disponibles</string>
     <string name="statistics_change_period">Cambiar intervalo de la gráfica</string>
+    <string name="delay_rtt">Ida y vuelta del túnel</string>
+    <string name="delay_db">Antigüedad en cola de netDb</string>
+    <string name="delay_tunnels">Antigüedad en cola de túneles</string>
     <string name="statistics_period">16 muestras de %1$d s</string>
     <string name="router_metric_0">Cola bloqueada</string>
     <string name="router_metric_1">Uso / límite / máximo / rechazos / edad / espera / inactividad (ms) / retirados</string>

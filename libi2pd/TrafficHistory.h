@@ -30,6 +30,21 @@ namespace i2p::transport
 		static constexpr std::array<int, 3> Periods { 60000, 300000, 3600000 };
 		struct Page
 		{
+			using Delays = std::array<std::optional<uint64_t>, 3>;
+			std::array<Delays, 16> delays {};
+			/// Tunnel test RTT and oldest netDb and tunnel queue ages
+			/// in milliseconds. Preserve missing observations.
+			std::string EncodeDelay (size_t column) const
+			{
+				std::string result;
+				for (const auto & point : delays)
+				{
+					if (!result.empty ()) result += ',';
+					const auto & value = point.at (column);
+					result += value ? std::to_string (*value) : "-";
+				}
+				return result;
+			}
 			uint64_t generation = 0;
 			std::array<std::optional<Rates>, 16> values {};
 			/// Oldest first. A dash denotes an incomplete window.
@@ -55,9 +70,17 @@ namespace i2p::transport
 			++m_Generation;
 		}
 
+		/// Aggregate a successful round trip without any path data.
+		void ObserveTunnel (uint64_t micros)
+		{
+			std::lock_guard lock (m_Mutex);
+			if (m_Last) for (auto & w : m_Windows) w.Observe (0, micros / 1000);
+		}
+
 		/// A stalled producer or counter rollback breaks every open
 		/// interval. Never interpolate a delta over a missing sample.
-		void Sample (Totals totals, Clock::time_point now = Clock::now ())
+		void Sample (Totals totals, Clock::time_point now = Clock::now (),
+			std::optional<uint64_t> netDbAge = {}, std::optional<uint64_t> tunnelAge = {})
 		{
 			std::lock_guard lock (m_Mutex);
 			bool gap = m_Last && (now <= *m_Last || now - *m_Last > std::chrono::seconds (5));
@@ -65,6 +88,11 @@ namespace i2p::transport
 			for (size_t i = 0; i < Periods.size (); ++i)
 			{
 				auto & w = m_Windows[i];
+				if (m_Last && !gap)
+				{
+					if (netDbAge) w.Observe (1, *netDbAge);
+					if (tunnelAge) w.Observe (2, *tunnelAge);
+				}
 				const auto elapsed = now - w.start;
 				if (m_Last && !gap && elapsed < std::chrono::milliseconds (Periods[i])) continue;
 				if (m_Last)
@@ -79,6 +107,14 @@ namespace i2p::transport
 					}
 					std::rotate (w.page.values.begin (), w.page.values.begin () + 1, w.page.values.end ());
 					w.page.values.back () = value;
+					auto & points = w.page.delays;
+					std::rotate (points.begin (), points.begin () + 1, points.end ());
+					points.back () = {};
+					if (!gap)
+						for (size_t j = 0; j < w.count.size (); ++j)
+							if (w.count[j]) points.back ()[j] = w.sum[j] / w.count[j];
+					w.sum = {};
+					w.count = {};
 					++m_Generation;
 				}
 				w.base = totals;
@@ -104,6 +140,13 @@ namespace i2p::transport
 	private:
 		struct Window
 		{
+			std::array<uint64_t, 3> sum {}, count {};
+			void Observe (size_t index, uint64_t millis)
+			{
+				if (count[index] >= 1000000) return;
+				sum[index] += std::min<uint64_t> (millis, 86400000);
+				++count[index];
+			}
 			Page page;
 			Clock::time_point start {};
 			Totals base {};

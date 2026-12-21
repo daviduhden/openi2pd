@@ -376,13 +376,17 @@ int main ()
 	for (int64_t tick = 0; tick <= 3600; ++tick)
 	{
 		const auto t = static_cast<uint64_t> (tick);
-		history.Sample ({ t, t * 7, t * 3 }, start + std::chrono::seconds (tick));
+		history.ObserveTunnel (tick % 2 ? 3000 : 5000);
+		history.Sample ({ t, t * 7, t * 3 }, start + std::chrono::seconds (tick), 0, {});
 	}
 	const auto before = history.Snapshot ();
 	for (const auto & page : before)
 	{
 		assert (page.values.back ());
 		assert ((*page.values.back ())[1] == 7.0);
+		assert (page.EncodeDelay (0).ends_with (",4"));
+		assert (page.EncodeDelay (1).ends_with (",0"));
+		assert (page.EncodeDelay (2).ends_with (",-"));
 	}
 	assert (before[0].values.front () && !before[2].values.front ());
 	history.Sample ({ 0, 0, 0 }, start + std::chrono::seconds (3601));

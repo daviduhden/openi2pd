@@ -717,6 +717,9 @@ Defines native Android application resources.
     <string name="router_error_full_cone_nat">完全锥形 NAT</string>
     <string name="router_error_descriptors">没有可用的文件描述符</string>
     <string name="statistics_change_period">更改图表间隔</string>
+    <string name="delay_rtt">隧道往返时间</string>
+    <string name="delay_db">netDb 排队时长</string>
+    <string name="delay_tunnels">隧道排队时长</string>
     <string name="statistics_period">16 个样本，每个 %1$d 秒</string>
     <string name="router_metric_0">队列停滞</string>
     <string name="router_metric_1">深度 / 限额 / 峰值 / 拒绝 / 队龄 / 等待 / 空闲（毫秒）/ 出队</string>

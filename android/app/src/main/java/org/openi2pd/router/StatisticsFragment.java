@@ -201,6 +201,16 @@ public class StatisticsFragment extends Fragment {
                 rows.append(names[i]).append("  ").append(snapshot.metrics().get(i)).append('\n');
             }
         }
+        if (hasData && period != 0) {
+            int[] delayLabels = {R.string.delay_rtt, R.string.delay_db, R.string.delay_tunnels};
+            for (int i = 0; i < delayLabels.length; ++i) {
+                rows.append(getString(delayLabels[i])).append(" (ms)\n");
+                for (long value : snapshot.rates(period - 1, i + 3)) {
+                    rows.append(value < 0 ? "—" : UiFormat.count(requireContext(), value)).append(' ');
+                }
+                rows.append('\n');
+            }
+        }
         UiFormat.setTextIfChanged(metrics, rows.toString());
         String download = hasData ? UiFormat.rate(requireContext(), snapshot.inRate15())
                                   : getString(R.string.value_unknown);
