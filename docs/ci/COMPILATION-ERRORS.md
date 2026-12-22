@@ -1525,7 +1525,9 @@ Runs: Linux/Android [41229374061](https://github.com/daviduhden/openi2pd/actions
   Boost's POSIX scope-ID formatter; the generic `LogPrint` fix does not cover
   direct `to_string` calls.
 - **Correction:** use `i2p::util::net::FormatAddress` for both address results.
-- **State:** Corrected by static analysis; Pending OpenBSD CI.
+- **State:** Follow-up successful OpenBSD runs on `8ff1d1...`, `1974183...`
+  and `993377e...` (including `warnings_as_errors=true`) had no Asio
+  `inet_ntop` warning; current local changes remain Pending CI.
 
 ### CE-054 — Android R8 probe assumed one Gradle cache layout
 

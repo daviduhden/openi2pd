@@ -100,9 +100,11 @@ legacy path is separate. The TUI is an interactive client and has no service.
 See [Service management](../../service-management.md) for commands, hardening
 and the backgrounding exceptions.
 
-Runtime start/stop, `systemd-analyze`, OpenRC/runit/s6/Shepherd checks and
-Debian `lintian`/`autopkgtest` remain pending manual CI; they are not performed
-locally.
+Runtime service-manager start/stop and `systemd-analyze` checks remain pending
+manual CI. The published 4.0.0 final-candidate packaging lane recorded Debian
+`lintian`/`autopkgtest` and package lifecycle results in the
+[4.0.0 readiness register](../../release/4.0.0-readiness.md); later local
+changes require a fresh manual dispatch. Nothing here is performed locally.
 
 ## CMake options
 
@@ -114,6 +116,8 @@ Pass options as `-D<key>=<value>`:
 | `I2PD_BUILD_TOOLS` | ON | Build the auxiliary tools |
 | `I2PD_BUILD_TUI` | ON | Build `i2pd-tui` |
 | `I2PD_TUI_REQUIRED` | ON | Fail configuration if ncursesw is missing; set OFF for an explicitly TUI-less Unix build |
+| `I2PD_BUILD_MAIL` | OFF | Build the standalone Unix `i2pd-mail` client; requires the ncursesw TUI and is not installed |
+| `I2PD_WARNINGS_AS_ERRORS` | OFF | Treat project-target compiler warnings as errors |
 | `I2PD_INSTALL_DOCS` | ON | Install documentation, branding assets and manual pages |
 | `I2PD_INSTALL_CONFIG` | ON | Install the sample router configuration, subscriptions and tunnel examples |
 | `I2PD_SERVICE_MANAGER` | `none` | Install a service definition for `systemd`, `openrc`, `runit`, `s6`, `s6-rc`, `shepherd` or `sysvinit` |

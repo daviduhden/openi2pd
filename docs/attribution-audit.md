@@ -112,7 +112,9 @@ PurpleI2P header. New fork-only files use the short `LICENSE` reference.
 - Historical, before the static-only policy: the router, TUI and tools were
   rebuilt and 16/16 CTest tests passed, including `tools-smoke`. This is not
   evidence for the current tree.
-- CI remains manual-only (`workflow_dispatch`); no triggers were restored.
+- CI remains manual-only (`workflow_dispatch`, with `workflow_call` only in
+  dedicated reusable workflows invoked manually); no automatic triggers were
+  restored.
 
 ## Validation limits
 

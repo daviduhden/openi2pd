@@ -32,12 +32,12 @@ Derived distribution assets:
 | `contrib/artwork/openi2pd-256.png` | `assets/branding/symbol.svg` | 256×256 hicolor packaging icon |
 | `contrib/artwork/open-i2pd-icon.svg` | `assets/branding/symbol.svg` | Legacy packaging filename; byte-identical vector copy. CMake installs the canonical `symbol.svg` as `openi2pd.svg` |
 | `Win32/openi2pd.ico` | `assets/branding/symbol.svg` | 16–256 px Windows executable/installer icon |
-| Android `mipmap-anydpi/ic_launcher.xml`, `mipmap-anydpi-v33/ic_launcher.xml` | `assets/branding/symbol.svg` | Adaptive and Android 13 themed icon |
+| Android `mipmap-anydpi/ic_launcher.xml`, `mipmap-anydpi-v33/ic_launcher.xml` | `assets/branding/symbol.svg` | Adaptive and Android 13 themed icon (minSdk 29; no legacy PNG mipmaps) |
 | Android `drawable/ic_launcher_foreground.xml`, `ic_launcher_monochrome.xml` | `assets/branding/symbol.svg` | Adaptive/themed icon layers |
 | Android `drawable/ic_logo*.xml` | `assets/branding/symbol.svg` | In-app/notification marks |
 
-The SVGs contain only vector paths and metadata. Validation scripts must reject
-any `<image>`, `data:image`, or embedded raster payload.
+The SVGs contain only vector paths, groups, titles and metadata. They must
+not embed raster images, fonts, text, scripts or remote references.
 
 ## Regeneration
 
@@ -66,8 +66,13 @@ provided; it is not represented as an upstream i2pd asset.
 perl tools/scripts/validate-branding.pl
 ```
 
-This checks required files, rejects embedded raster/font payloads in SVG,
-verifies master and derived PNG/ICO dimensions, compares the packaging SVG and
-MkDocs SVG mirror with their canonical masters, checks brand-vector fills, and
-rejects Android, TUI or documentation CSS colours absent from the canonical
-palette. It does not replace visual or device rendering checks.
+This checks the required files and MkDocs mirror; requires every SVG to have
+`<svg>`, `<path>` and `viewBox` geometry and rejects `<image>`, `data:image`,
+`<text>`, `@font-face`, `font-family`, `<script>` and remote `xlink:href`
+references; verifies master, packaging, documentation and Windows PNG/ICO
+dimensions and the pinned `logo-original.png` digest; requires the packaging
+SVG copy and MkDocs branding tree to be byte-identical to their canonical
+masters; checks brand SVG and Android vector fills; and rejects Android theme,
+TUI, documentation CSS and HTTP proxy colours absent from the canonical
+palette. It does not validate raster pixels or Android, TUI and MkDocs
+rendering, and does not replace visual or device checks.

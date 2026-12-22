@@ -230,9 +230,9 @@ resume/crash recovery, comments, IPC authorization/limits, symlink/path attacks,
 JNI and Android SAF/service lifecycle. Extend fuzz targets for nested bencode,
 metadata extensions and DHT/comment packets; use ASan/UBSan/TSan where supported.
 
-Re-audit Snark against the pinned 2.14.0 source, then run controlled
-Java 2.14.0/C++ exchanges with no public-network dependency. Historical
-2.13.0 fixtures retain their original provenance. Cover:
+Re-audit Snark against the current pinned 2.14.1 source, then run controlled
+Java 2.14.1/C++ exchanges with no public-network dependency. The matrix below
+retains its historical 2.14.0/2.13.0 provenance. Cover:
 trackerless metadata/download, DHT get/announce/retry, PEX-only discovery,
 private-torrent suppression, seed behavior, malformed messages and future
 comment fixtures. Native platforms require manual Linux/OpenBSD/Windows and
@@ -330,18 +330,18 @@ not an interoperability claim.
 
 - **Tier A — offline parser vectors.** Feed the same bencoded bytes to
   `DecodeDHTFrame`, `DecodeCompactNodes`, `DecodeCompactPeers`,
-  `DecodePEXAdded` and `DecodeDHTHint`, and on the Java side to the pinned
-  `i2p-2.14.0` `dht/KRPC`, `NodeInfo`/`Token` and `ExtensionHandler` parsers.
+  `DecodePEXAdded` and `DecodeDHTHint`, and on the Java side to the current
+  `i2p-2.14.1` `dht/KRPC`, `NodeInfo`/`Token` and `ExtensionHandler` parsers.
   Compare accept/reject plus the extracted transaction, query, node, token and
   peer fields. Fixtures must be synthetic (random 20/32-byte hashes, random
   tokens, `*.i2p` names), stored with a manifest and generator revision, and
   must never contain real identities, keys or destinations.
 - **Tier B — loopback I2P exchange.** Run one openi2pd router with a torrents
-  tunnel bound to a private destination and attach a Java 2.14.0 harness to the
+  tunnel bound to a private destination and attach a Java 2.14.1 harness to the
   same local router through loopback I2CP/SAM. Exchange KRPC get_peers,
   announce_peer, responses and `i2p_pex`/`i2p_dht` extension frames. No public
   DHT, DNS or clearnet socket is involved. Report results only as "observed
-  against a local Java 2.14.0 client on a private router", never as
+  against a local Java 2.14.1 client on a private router", never as
   public-network interoperability.
 
 The open questions this must answer before any wire change: whether Java

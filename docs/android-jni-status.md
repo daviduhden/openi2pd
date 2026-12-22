@@ -14,7 +14,7 @@ This page is a historical snapshot of the first status/log and administration
 methods. The authoritative declaration list is
 `android/app/src/main/java/org/openi2pd/router/I2PD_JNI.java` with the generated
 header `android/app/src/main/cpp/org_openi2pd_router_I2PD_JNI.h`; the
-compile-free `android/tools/check-android-jni-symbols.pl` check keeps all 43
+compile-free `android/tools/check-android-jni-symbols.pl` check keeps all 56
 native declarations, header declarations and C++ definitions in parity. It now
 also covers process-role selection, SAF storage, torrent metadata/commands,
 address-book administration, transport/tunnel controls, data directory, ABI
@@ -48,8 +48,10 @@ Native start and stop share `NativeCallGuard` with these status/control calls.
 the inner daemon adapter invokes the real start operation while `Starting`
 is already published. A failed start after successful initialization attempts
 teardown and restores `Stopped`. The host `test-android-daemon-lifecycle`
-regression uses the same transition helper with injected operations. JNI
-linking and device startup/restart validation remain pending manual CI.
+regression uses the same transition helper with injected operations. The
+published 4.0.0 final-candidate Android/JNI results are recorded in
+[4.0.0 readiness](release/4.0.0-readiness.md); post-tag changes and physical
+device startup/restart validation remain pending manual CI/device runs.
 
 The status/log methods expose only aggregate counters, the local router's
 published/tested transport addresses, and the bounded log ring. No private
@@ -246,8 +248,9 @@ Java must therefore parse defensively:
   It may still contain operational details such as peer counts or file names
   already chosen for logging; the UI must render it as plain text and must not
   interpret it as HTML or a format string.
-- Status/log methods are read-only. The two runtime admin methods accept only a
-  typed boolean/closed-set value, take no path or URL, and require no additional
+- Status/log methods are read-only. The runtime administrative methods accept
+  only typed or closed-set values and validated bounded operands, take no
+  arbitrary path/URL or generic configuration, and require no additional
   permission beyond the app process. They are serialized by the existing
   `NativeCallGuard` and must run on the service worker.
 - A process claims exactly one native role (`Router` or `StorageBroker`) before
@@ -278,8 +281,10 @@ native closed set. No NDK/Gradle compile or device run has executed for this
 increment.
 
 A real Android NDK build, linking, on-device execution and JNI runtime checks
-are **not** performed and must be validated in the Android CI/device
-environment.
+are performed only in the manual Android CI/device lanes. The published 4.0.0
+final candidate recorded those lanes in
+[4.0.0 readiness](release/4.0.0-readiness.md); they do not validate post-tag
+changes or physical-device behavior.
 
 ANDROID-018 adds common daemon initialization rollback through
 `daemon/DaemonInit.h`. Phases register before acquisition; reverse cleanup joins

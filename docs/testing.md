@@ -138,7 +138,7 @@ and imsg tests only on OpenBSD. The source files retain portable stubs, but
 they are not built or reported as platform tests on the wrong host.
 
 The static `interop-static` target validates all checked-in fixtures without
-Java. `-DI2PD_INTEROP_REFERENCE=/path/to/i2p-java-2.14.0` additionally
+Java. `-DI2PD_INTEROP_REFERENCE=/path/to/i2p-java-2.14.1` additionally
 registers `interop-reference` for the current comparison target. Separately,
 `-DI2PD_INTEROP_FIXTURE_REFERENCE=/path/to/i2p-java-2.13.0` registers
 `interop-reference-vectors` for historical fixture provenance. Neither check
@@ -182,13 +182,13 @@ only:
 Both use precompiled Homebrew bottles for GCC, LLVM, CMake, Ninja, Boost,
 OpenSSL, zlib, MiniUPnPc and ncurses, so a dispatch does not compile the
 toolchain or OpenSSL. The remaining manual lanes are split by concern:
-`build-linux.yml` runs the component-install/consumer and interop jobs,
-`build-android.yml` runs the arm64 APK/unit/Lint lane and the opt-in API 29
-emulator lane, and `validation.yml` runs C++ Doxygen, the compile-free agent
-checks, opt-in Perl quality, the sanitizer matrix and the bounded fuzzing
-smoke. Android Javadoc runs with the Android lane because it needs the Android
-toolchain.
-- Android: Java 25 guard, en/es/ru/zh-CN resource/locale static check, Gradle unit tests, debug/release Lint, class-file-69 assertion, native arm64 JNI link with hardening, debug APK packaging assertion and unsigned release APK. ABI/API/device matrices remain documented but not executed.
+`build-linux.yml` runs the component-install/consumer, opt-in distribution-floor,
+`WITH_TORRENTS=OFF` reduced-build and interop jobs, `build-android.yml` runs the arm64-v8a and x86_64
+APK/unit/Lint/Javadoc/JNI lanes and the opt-in API 29 emulator lane, and
+`validation.yml` runs C++ Doxygen, the compile-free agent checks, opt-in Perl
+quality, the sanitizer matrix and the bounded fuzzing smoke. Android Javadoc
+runs with the Android lane because it needs the Android toolchain.
+- Android: Java 25 guard, en/es/ru/zh-CN resource/locale static check, JVM unit tests, debug/release Lint, class-file-69 and DEX-039 lowering assertions, native arm64-v8a and x86_64 JNI links with hardening, and standalone debug and unsigned release APK assertions. ABI/API/device matrices remain documented; the published 4.0.0 final candidate and its API 29 emulator lane are recorded in the readiness register, while later changes require a fresh dispatch.
 - Interop: pinned Java tag/commit/read-only check plus fixture provenance.
 - Sanitizers: separate ASan+UBSan and TSan builds with the full CTest suite,
   using the current Homebrew Clang, Boost, OpenSSL, zlib and MiniUPnPc.
@@ -353,9 +353,13 @@ adds deterministic lifecycle and concurrency probes, while
 `tools-regressions` is a CMake-only CTest script with a 600 s timeout covering
 the native tool CLI surface; `test-routerinfo-firewall` pins the endpoint
 grammar, iptables/ip6tables and legacy `-f`, nftables family/tag comments,
-Windows stable names/groups/error handling and PF labels. No firewall command is
-executed by any test; it must not be confused with the historical
-`tools-smoke` run. None of these new tests has executed in the current tree.
+Windows stable names/groups/error handling and PF labels. `tools-common`
+exercises shared helper contracts (bounded parsing, record names, secure
+buffers, same-file checks), and `tools-hardening` runs focused CLI refusals
+for offline chaining, expiry overflow, output collisions, non-echoed operands
+and canonical signatures. No firewall command is executed by any test; it must
+not be confused with the historical `tools-smoke` run. None of these new tests
+has executed in the current tree.
 
 The Java 2.13.0 static-interoperability and 2026-10-20 parity regressions are:
 
@@ -511,7 +515,7 @@ expected to flag the non-atomic tunnel/router status reads listed in
 
 ## Fuzzing
 
-The manual `Fuzzing` workflow builds every target below, runs the one-input
+The manual `Validation` workflow's `fuzz-smoke` job builds every target below, runs the one-input
 `ctest -L fuzz` entries, and then a bounded `-max_total_time=30` smoke pass.
 The fuzz lane sets `detect_leaks=0` because libFuzzer's process lifetime is not
 one test-process lifetime; the ASan CTest lane keeps leak detection enabled.
@@ -525,6 +529,7 @@ reproducible local or CI recipe; no fuzz run is claimed for the current tree.
 cmake -S build -B build-fuzz -G Ninja \
   -DCMAKE_C_COMPILER=clang -DCMAKE_CXX_COMPILER=clang++ \
   -DCMAKE_BUILD_TYPE=RelWithDebInfo -DBUILD_TESTING=ON \
+  -DWITH_ADDRSANITIZER=ON -DWITH_UNDEFSANITIZER=ON \
   -DWITH_FUZZERS=ON -DWITH_UPNP=OFF
 cmake --build build-fuzz --parallel --target fuzz-tui-protocol fuzz-http-parser \
   fuzz-protocol-bounds fuzz-log-record fuzz-privsep-protocol fuzz-torrents-parsers \
@@ -559,10 +564,10 @@ use a per-target `-artifact_prefix`.
 Targets prepared:
 
 - `fuzz-tui-protocol` — request/response parser, field encoder, framing.
-- `fuzz-http-parser` — request/response parser, URL decoder, chunk merger.
+- `fuzz-http-parser` — request/response parser, URL decoder, chunk merger and tunnel header transformer.
 - `fuzz-protocol-bounds` — IdentityEx, LeaseSet, I2NP and RouterInfo parsers.
 - `fuzz-log-record` — bounded/sanitized log record snapshot.
-- `fuzz-privsep-protocol` — worker frame and log/config payload decoders.
+- `fuzz-privsep-protocol` — worker frame, log/config payload and network-batch decoders.
 - `fuzz-torrents-parsers` — bencode, metainfo, peer block, DHT node parsers.
 - `fuzz-torrents-krpc` — KRPC envelope, token and error decoders.
 - `fuzz-torrents-extensions` — PEX and BEP 10 extension payloads.
@@ -733,18 +738,18 @@ current uncommitted tree.
 | Baseline compile (before changes) | Historical; not current evidence |
 | Modified compile (Linux/GCC 16) | Historical: passed on 2026-10-18 (196 targets) |
 | Unit tests and `tools-smoke` | Historical: 48/48 on 2026-10-18; no current run |
-| ASan/UBSan/TSan | Separate manual CI jobs prepared; not run for the current tree |
+| ASan/UBSan/TSan | Separate manual CI jobs are prepared; the published 4.0.0 candidate passed the validation lanes, but current worktree changes require a fresh run |
 | Build-system static check | `build-system-static` prepared, including dependency-floor, removed-compatibility and test/fuzzer inventory assertions; static check passes, no build execution |
 | Agent Skills static check | `agent-skills-static` passed locally as a compile-free source check for exact inventory, README, frontmatter/name, required sections including `Known issues and decisions`, `AGENTS.md`, reference links and LICENSE headers; CI execution pending |
 | Translation check | `i18n-static` validates native catalog registration, TUI selection/boundaries and Android locale metadata without compiling; CI execution pending |
 | Language modernization check | `language-modernization-static` validates the AGENTS.md modernization and Continuous Agent & Skills Maintenance policy, C++23/Java 25 levels, availability matrix, Strategy/`jthread`/registry seams and typed Java models without compiling; CI execution pending |
 | CTest registration and labels | Static inventory prepared; Linux-only and OpenBSD-only tests are registered on their host, with i2p/security/memory/ipc/tui/torrent/tools/perl/interop/platform/android groups; CTest execution pending CI |
-| Fuzzers | Fifteen targets, checked-in corpus seeds, per-target bounds/artifacts and manual smoke workflow prepared; not run |
-| OpenBSD build/runtime | Baseline `39160543186` failed at `getexecname()`; local `<stdlib.h>` fix and full CTest pending. New dispatch `39189495752` reproduced the same old-revision failure |
-| Windows build/runtime | Baseline `39160540886` MSYS2 failed at `tools-smoke`/named-pipe DACL; local full-build/SID fixes pending. New dispatch `39189492769` reproduced MSYS2 `routerinfo`/pipe DACL and the MSVC generator failure |
-| Android build | Baseline `39160538632` failed at `UnixDaemon`/`DaemonAndroid`; local JNI-only Android graph and Gradle steps pending. New dispatch `39189489953` reproduced the old failure |
+| Fuzzers | Fifteen targets, checked-in corpus seeds, per-target bounds/artifacts and manual smoke workflow; the published 4.0.0 candidate recorded a passing validation lane, while later local changes await CI |
+| OpenBSD build/runtime | Historical baseline `39160543186` failed at `getexecname()`; dispatch `39189495752` reproduced the old-revision failure. The published 4.0.0 candidate is recorded in the readiness register; current worktree changes remain pending manual CI |
+| Windows build/runtime | Historical baseline `39160540886` failed `tools-smoke`/named-pipe DACL; dispatch `39189492769` reproduced MSYS2 DACL and MSVC generator failures. The published 4.0.0 candidate is recorded in the readiness register; current worktree changes remain pending manual CI |
+| Android build | Historical baseline `39160538632` failed at `UnixDaemon`/`DaemonAndroid`; new dispatch `39189489953` reproduced the old failure. The published 4.0.0 final-candidate Android lanes are recorded in the readiness register; current worktree changes remain pending manual CI |
 | Manual dispatch audit 2026-10-19 | Published `main@800c8627` only: Linux/Android `39189489953` failed (`U64`, Android `UnixDaemon`), OpenBSD `39189495752` failed (`getexecname`), Windows `39189492769` MSYS2 failed. Not attributed to local changes |
-| Java interoperability | Pinned `i2p-2.13.0` static reference harness reviewed 26 cases (24 static/vector OK, 2 documented known gaps); `interop-static` CTest and manual pinned-reference job prepared. No live Java peer or differential run |
+| Java interoperability | Current comparison target `i2p-2.14.1` is checked by `interop-reference` in the manual Linux workflow; historical `i2p-2.13.0` static reference harness reviewed 26 cases (24 static/vector OK, 2 documented known gaps). No live Java peer or differential run |
 | TUI live session (Unix) | Passed on Linux: socket 0600, STATE/PEERS/TUNNELS/NETDB/LOGS/PING, malformed requests, TUI connect/quit and socket cleanup |
 | Windows TUI/pipe/DACL | Not run: compile, console, service-account and cross-user checks pending |
 
@@ -783,7 +788,8 @@ current uncommitted tree.
   `Coverage OK`. The helper is read-only; it was executed against the pinned
   commit and reported coverage OK.
 - **Not validated:** the current uncommitted tree has no CTest/sanitizer/fuzz/OpenBSD/Windows/Android run. Historical Linux results above predate the current static-only policy. Live Java interoperability, Android instrumentation, multi-UID rejection and the full multiprocess privilege-separation invariants remain pending.
-- **Java reference:** stable tag `i2p-2.13.0` cloned read-only; the static
+- **Java reference:** the current comparison target is stable tag `i2p-2.14.1`,
+  with historical `i2p-2.13.0` fixture provenance retained. The static
   reference/fixture harness reviewed 26 cases (24 static OK, 2 documented known gaps).
   No Java router was executed and no interoperability is claimed.
 
@@ -827,11 +833,11 @@ The compile-free `language-modernization-static` check validates the policy,
 language levels and seam inventory.
 
 The i18n continuation adds `test-i18n-locale` (language normalization,
-English fallback, UTF-8 catalog values, formatting and plural fallback) and
+English fallback, UTF-8 catalog values, formatting and plural fallback),
 `i18n-static` (catalog registration, TUI linkage, Android locale metadata and
-placeholder/key policy). `android-locale-policy` runs
-`check-android-locales.pl`; `LocaleResourceTest` is the prepared device test.
-None of these tests has run.
+placeholder/key policy) and the `i18n-catalog-fixtures` Test::More catalog
+mutations. `android-locale-policy` runs `check-android-locales.pl`;
+`LocaleResourceTest` is the prepared device test. None of these tests has run.
 
 The OpenSSL 4 continuation adds `test-openssl-capabilities` (provider fetch
 probing and the runtime PQ version gate) and `test-tunnelconfig-ownership`
@@ -866,11 +872,11 @@ crash recovery.
 All tests in this continuation are prepared only, pending CI compilation and
 pending CI tests. No local build, test or project validator was executed.
 
-The existing `fuzz-http-parser` target now also feeds all three production
-tunnel modes, comparing whole-buffer and fragmented delivery including the
-untouched body tail. Input for this additional comparison is bounded to
-12 KiB. Its existing manual Fuzzing job and one-input CTest smoke registration
-are retained; neither was executed for this increment.
+The existing `fuzz-http-parser` target now feeds all five production tunnel
+modes, comparing whole-buffer and fragmented delivery including the untouched
+body tail. Input for this additional comparison is bounded to 12 KiB. Its
+manual Validation `fuzz-smoke` job and one-input CTest smoke registration are
+retained; neither was executed for this increment.
 
 `test-torrents-security` adds irreversible removal, direct/delegated resume
 revocation, deterministic service/disk queue draining and replacement gating.
@@ -939,8 +945,12 @@ range/path bounds). Normal Gradle `testDebugUnitTest` discovers both. The
 instrumentation suite adds `TorrentSafBrokerContractTest` (real broker bind,
 versioned handshake, foreign-generation refusal, typed capability fallbacks,
 generation-fenced retire and a bounded rebind) and updates
-`TorrentSafCancellationWireTest` for `retire(long)`; the manual Android job
-assembles the instrumentation APK but no emulator/device lane runs it. The host
+`TorrentSafCancellationWireTest` for `retire(long)`; the default manual Android
+job assembles the instrumentation APK and runs JVM tests, while the opt-in
+`android_ui` API 29 emulator lane executes the connected instrumentation suite.
+`RouterControlOpTest` and `CommentPresentationTest` are required JVM suites;
+`RouterComponentAuthorityTest` and `RouterControlClientDeviceTest` are required
+device suites in the JUnit report checker. The host
 `test-android-daemon-lifecycle` adds the one-shot process-role and
 stop-during-start contracts, and `control-security-static` pins the JNI
 empty-string/exception/role/stop-token and SAF destructor rules. The

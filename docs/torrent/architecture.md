@@ -80,14 +80,17 @@ an accepted/error result; completion is observed by the next snapshot.
 
 ## Process separation (staged)
 
-The current daemon still combines network, storage and control in one process.
-The torrent TUI therefore uses a typed control API. Network/control and storage
+The daemon still owns network, session control and persistent state; the
+torrent TUI therefore uses a typed control API. Network/control and storage
 callbacks run on distinct Asio execution domains, startup scans and all file
 access are posted to storage, and the network thread performs only lexical path
-checks. However, the requested OS-level invariant ("no process can both connect
-to peers and write persistent storage") is **not yet achieved** for torrents.
-It depends on the pending process/worker work (`PRIVSEP-006`/`007` and
-`TORRENT-IPC-003`).
+checks. On Linux and OpenBSD an opt-in isolated payload storage worker handles
+TorrentFile reads/writes, allocation, promotion, removal and metainfo/resume/
+settings persistence when `isolatedstorage=true`; no fallback to parent writes
+is used on worker failure. However, the requested OS-level invariant ("no
+process can both connect to peers and write persistent storage") is **not yet
+achieved** globally or for torrent network/session state. It depends on the
+remaining process/worker work (`PRIVSEP-006`/`007` and `TORRENT-IPC-003`).
 
 The intended split is:
 
@@ -97,8 +100,9 @@ The intended split is:
 3. Router core/control worker: torrent session state and validated commands.
 4. Administrative endpoint: TUI/IPC only, with bounded queues and backpressure.
 
-Until those workers exist and are tested, the monolithic path must be stated
-as a residual risk rather than presented as privilege-separated.
+Until the network/session and remaining persistence boundaries exist and are
+tested, the monolithic path must be stated as a residual risk rather than
+presented as globally privilege-separated.
 
 ## Non-goals
 

@@ -11,9 +11,10 @@ Documents project documentation.
 # Torrent security review
 
 Status: **static review and hardening implemented; dynamic/fuzz/device tests
-pending.** The torrent engine remains in the daemon process; the network/storage
-worker split is not yet implemented, so this document distinguishes implemented
-controls from residual risk.
+pending.** The torrent engine, network/session state and control remain in the
+daemon process. An opt-in isolated payload storage worker exists on Linux and
+OpenBSD, but the complete network/storage/verifier split is not implemented, so
+this document distinguishes implemented controls from residual risk.
 
 ## Removed browser surface
 

@@ -22,8 +22,10 @@ Documents project documentation.
   embroidery, fax or constrained print. The node openings are white knockouts;
   do not place this master on dark or tinted stock without redrawing them as
   transparent cut-outs.
-- **Light** — white/light wordmark and navy replacement for dark backgrounds.
-- **Dark** — the normal navy wordmark for light backgrounds.
+- **Light** — dark-background variant: navy and white are swapped so the mark
+  and wordmark read light on dark surfaces; the teal and blue accents remain.
+- **Dark** — light-background variant: full-colour symbol with an all-navy
+  wordmark.
 
 ## Clear space
 

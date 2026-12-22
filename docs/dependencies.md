@@ -23,9 +23,9 @@ matrix.
 | OpenSSL | 3.0.2 minimum; feature-probed 4.x | EVP/provider/KDF/param-building APIs used by the supported code paths. OpenSSL 4.0 removed fixed TLS version methods, opaque ASN.1 strings, engine/custom-method APIs and several deprecated entry points; the tree uses `TLS_method()`/Asio role contexts, ASN.1 accessors and provider fetches. CMake reads the selected headers directly, runs compile-only feature probes and one linked modern-API probe, and caches a backend/probe stamp so a reused build directory cannot mix OpenSSL and LibreSSL answers. Ed25519ph/type 8 uses plain Ed25519; ML-KEM remains a runtime-gated 3.5+ feature. | `libi2pd`, `libi2pd_client`, daemon, tools |
 | LibreSSL | 4.0 (OpenBSD 7.7+) | SHA-1/SipHash/Ed25519 APIs used by the code; the pre-4.0 in-place ChaCha20-Poly1305 workaround is gone. CMake reads `LIBRESSL_VERSION_TEXT` from the selected `opensslv.h` rather than treating the frozen compatibility version as an OpenSSL release. Feature probes select legacy EC/RSA accessors only where the provider API is absent; both `SSL_set1_dnsname` and `SSL_set1_host` are probed and a backend with neither fails configure. PQ code remains capability-gated. | OpenBSD builds |
 | zlib | 1.2.11 | `inflateInit2`, raw-deflate SU3 ZIP handling; enforced by CMake | `libi2pd`, tests |
-| ncursesw | 6.0 | TUI; required when `I2PD_BUILD_TUI=ON` (default) and `I2PD_TUI_REQUIRED=ON`, otherwise optional. Wide-character build preferred; ASCII rendering used. | `i2pd-tui` only |
+| ncursesw | 6.0 | TUI; required when `I2PD_BUILD_TUI=ON` (default) and `I2PD_TUI_REQUIRED=ON`, otherwise optional. Configuration requires the wide-character `wadd_wch` entry point; the client measures cells with locale `mbrtowc`/`wcwidth`. | `i2pd-tui` only |
 | MiniUPnPc | 2.2.6 / API 17 | Optional UPnP client; 2.2.6 is the current Ubuntu 24.04 package. API 18 adds the external-address `UPNP_GetValidIGD` signature and is selected when present; older API branches are rejected. | daemon and Android JNI when `WITH_UPNP=ON` |
-| Perl | OpenBSD base Perl / any Perl 5 with core modules | `i2pdctl` uses `Config`, `File::Spec`, `Getopt::Long`, `JSON::PP`, `HTTP::Tiny`, `IPC::Open3`, `IO::Select`, `POSIX` and `Symbol`; tests use `Test::More`. No CPAN or runtime download is performed. | `i2pdctl` and optional static/CI checks only |
+| Perl | Perl 5.16+ with core modules (OpenBSD base Perl) | `i2pdctl` uses `Config`, `File::Spec`, `Getopt::Long`, `JSON::PP`, `HTTP::Tiny`, `IPC::Open3`, `IO::Select`, `POSIX` and `Symbol`; tests use `Test::More`. No CPAN or runtime download is performed. | `i2pdctl` and optional static/CI checks only |
 | Git | 2.28 | The Perl validator contract creates private repositories with `git init -b`; CMake resolves Git and prepends its binary directory to that test's PATH. The OpenBSD VM installs Git explicitly. | Perl-enabled host tests; no daemon runtime dependency |
 | `openssl` command | Same OpenSSL/LibreSSL base already required | Used only by the shell-free `s_client` fallback when `IO::Socket::SSL` is absent; HTTPS never downgrades to cleartext. | `i2pdctl` HTTPS fallback |
 
@@ -67,9 +67,11 @@ without ML-KEM:
 - Compile-only CMake probes in `build/CMakeLists.txt` for
   `EVP_PKEY_is_a`, `EVP_PKEY_get_group_name`, `EVP_PKEY_get_bn_param`,
   `EVP_MD_fetch`, `EVP_CIPHER_fetch`, `EVP_KDF_fetch`, `EVP_EC_gen`,
-  `ASN1_STRING_get0_data` and `TLS_method`. OpenSSL must provide the modern
-  probes; LibreSSL keeps the small legacy fallback branches. The probes are
-  compile tests only and never execute a target binary.
+  `ASN1_STRING_get0_data`, `TLS_method`, `SSL_set1_dnsname` and
+  `SSL_set1_host`. OpenSSL must provide the modern probes; LibreSSL keeps the
+  small legacy fallback branches. One combined link probe checks the required
+  modern API surface, and the cached answers are bound to a backend, toolchain
+  and flag stamp. These probes never execute a target binary.
 - `I2PD_OPENSSL_EXPECT` / `I2PD_OPENSSL_EXPECT_VERSION` are optional CI guards
   that fail configuration when the selected backend is not the intended one.
 - `OPENSSL_VERSION_NUMBER` / `LIBRESSL_VERSION_NUMBER` guards remain only where

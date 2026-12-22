@@ -712,11 +712,20 @@ only static review; the recorded runs do not validate them.
 - **Evidence:** OpenBSD runs [41222229438](https://github.com/daviduhden/openi2pd/actions/runs/41222229438), job `124599019529`, SHA `45f5f739aa47ed87aa7462e9b040c0db601bc667`, and [41226173721](https://github.com/daviduhden/openi2pd/actions/runs/41226173721), job `124610671636`, SHA `abe09136c84d1a4df487306dad6a7eb8e2034806`.
 - **Diagnostic:** `ld` reports `strcat()` in
   `boost::asio::detail::socket_ops::inet_ntop`, instantiated in `SOCKS.cpp.o`.
-- **Classification:** external dependency implementation included into a
-  project translation unit; the project sources contain no direct `strcat`
-  call. Investigate a maintained Boost fix or supported platform adaptation;
-  do not attribute the warning to project code or suppress it globally.
-- **Status:** External warning; solution pending dependency/toolchain review.
+- **Classification:** Boost.Asio's inline POSIX IPv6 scope-ID formatter
+  contains an unconditional `strcat`, pulled in when first-party code
+  instantiates Asio address/endpoint formatting. The project now routes
+  POSIX formatting through `i2p::util::net::FormatAddress`/`FormatEndpoint`
+  and `LogPrint` overloads and constrains the forwarding template so those
+  types cannot select Asio's formatter. Do not patch installed Boost or
+  suppress the linker warning.
+- **Status:** Resolved for the published code at `ffeb657b` and later
+  successful OpenBSD runs `42419360397`/`8ff1d1...`,
+  `50738391747`/`1974183...` and `50860488255`/`993377e...` (including
+  `warnings_as_errors=true`) had zero `socket_ops::inet_ntop` warnings.
+  Current local changes remain pending a fresh manual OpenBSD dispatch;
+  direct Asio address/endpoint `to_string()` or stream formatting must stay
+  out of first-party POSIX code.
 
 ### CW-006 — Unused asynchronous completion parameters
 

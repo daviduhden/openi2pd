@@ -10,12 +10,14 @@ Documents project documentation.
 
 # Java 25 on Android (openi2pd)
 
-Status: toolchain verification and static audit, 2026-11-04. This document covers the Android
-build toolchain and Java 25 language/class-file compatibility only. It does
-**not** claim that the application APK builds, that Lint passes, or that any
-device/emulator test ran. The Java 21 API denylist and the metric
-`android:labelFor` association added on this date are static checks; no
-workflow was dispatched for them.
+Status: toolchain verification and static audit, updated for the 4.0.0 line.
+This document covers the Android build toolchain and Java 25 language/class-file
+compatibility only. The published 4.0.0 final-candidate Android lanes recorded
+arm64-v8a/x86_64 builds, JVM unit tests, Lint, Javadoc/JNI and the opt-in API 29
+emulator UI in [4.0.0 readiness](release/4.0.0-readiness.md); those results do
+not validate post-tag changes or physical-device behavior. The Java 21 API
+denylist and the metric `android:labelFor` association are static checks whose
+manual workflow coverage follows the Android job.
 
 The Android app is Java source compiled by JDK 25 into class-file version 69,
 then converted by D8/R8 into DEX for Android's ART runtime. No OpenJDK is
@@ -75,7 +77,7 @@ recorded in `docs/android-modernization.md` and the manual Android CI lane.
 | Java source level | **25** | `compileDebugJavaWithJavac` task: `source=25` |
 | Java target / class-file | **25 / major 69** | task: `target=25`; `javap` reports major 69 |
 | Android Gradle Plugin | **9.4.1** | `android/build.gradle` |
-| D8/R8 (verification) | AGP 9.4.1-selected; **no repository pin** | historical standalone probe used R8 9.4.28, but that jar is not the artifact AGP resolves and is not covered by CI |
+| D8/R8 (verification) | AGP 9.4.1-selected; **no repository pin** | the manual Android job resolves the R8 JAR from AGP's classloader and runs the probe at `--min-api 29`; the historical standalone R8 9.4.28 transcript below is provenance only |
 | Kotlin | **disabled** (AGP 9.4.1 resolves Kotlin 2.2.10) | module DSL `enableKotlin = false`; the version claim is a resolved-metadata observation, not a bundled JDK/ART fact |
 | compileSdk / targetSdk | **37** | unchanged in `android/app/build.gradle` |
 | SDK Build Tools | **37.0.0** | Explicit Gradle pin; CI installs it |
@@ -96,10 +98,11 @@ combination is explicit. AGP's default NDK is 28.2.13676358, but this project
 uses the current r30 LTS (`30.0.16248370`) for its C++23 toolchain; that is a
 deliberate override, not an AGP default. AGP 9.5 is a preview and is not used.
 
-The versions in this document are pin-level statements, not evidence that the
-current APK was built. The last observed `compileDebugJavaWithJavac` success
-and the synthetic D8/R8 probe predate the latest lifecycle edits. CI must
-re-run the actual app compile, resource link, D8/R8, Lint and device tests.
+The versions in this document are pin-level statements. The published 4.0.0
+final-candidate Android lanes are recorded in
+[4.0.0 readiness](release/4.0.0-readiness.md) and built the debug and unsigned
+release APKs, ran JVM tests, Lint, Javadoc/JNI parity and the API 29 emulator
+UI. Later local changes require a fresh CI dispatch.
 
 ## Source level, target level and ART
 
@@ -109,11 +112,12 @@ re-run the actual app compile, resource link, D8/R8, Lint and device tests.
 - `targetCompatibility = JavaVersion.VERSION_25` makes `javac` emit class-file
   major version 69.
 - The Java toolchain compiles with an exact JDK 25 compiler.
-- D8/R8 is expected to read class-file 69 and emit DEX, but the
-  AGP-selected D8/R8 version is not pinned in this repository and the current
-  app has not been dexed. The only recorded standalone probe used
-  `--min-api 24` and produced DEX **037**; it is historical evidence, not
-  evidence for the current `--min-api 29`/class-file 69 APK path.
+- D8/R8 reads class-file 69 and emits DEX. The manual Android job resolves the
+  AGP-selected R8 JAR, runs the probe with `--min-api 29` and requires DEX
+  **039**, then checks the debug APK's `classes.dex` and rejects surviving
+  `java/lang/Record`, `ObjectMethods`, `SwitchBootstraps` or `MatchException`
+  references. The older standalone probe below used `--min-api 24` and DEX
+  **037**; it is retained as historical provenance only.
 - ART executes DEX, not class files. Source/target 25 neither raises `minSdk`
   nor puts a JDK into the APK.
 - Language features are a compile-time property. D8/R8 desugars records,
@@ -126,9 +130,9 @@ re-run the actual app compile, resource link, D8/R8, Lint and device tests.
 
 | Layer | Checked fact | Not claimed |
 |---|---|---|
-| `javac` | The standalone Java 25 probe builds with `--release 25` and reports class-file major 69. AGP is configured for source/target 25 with an exact JDK 25 toolchain. | The current app source has not been recompiled after the latest lifecycle edits in this environment. |
-| D8/R8 | A standalone probe's class-file 69 output was accepted by R8 9.4.28 at historical `--min-api 24`, producing DEX 037. | The AGP-resolved D8/R8 version is not pinned; real debug/release DEX, release R8, resource linking and APK packaging are not validated. Class-file 69 support by the current AGP D8 is an explicit assumption pending CI. |
-| ART | ART executes DEX; records/pattern switches are desugared for the configured minSdk (29 in the current build). Java 25-only library APIs are absent from API 37 `android.jar`. | No emulator/device run proves every Java 25 construct or API on API 29 or current Android. |
+| `javac` | The standalone Java 25 probe builds with `--release 25` and reports class-file major 69. AGP is configured for source/target 25 with an exact JDK 25 toolchain, and the manual job asserts major 69 in the compiled debug classes. | Post-tag source edits have not been recompiled locally; CI must rerun the Android job for them. |
+| D8/R8 | The manual job runs the AGP-selected D8/R8 probe at `--min-api 29`, requires DEX 039, and checks the APK's lowering. The historical standalone R8 9.4.28 probe used `--min-api 24` and produced DEX 037. | The 4.0.0 candidate results are recorded in release readiness; later changes require a fresh run. Release minification remains disabled, so minified R8 rules are not exercised. |
+| ART | ART executes DEX; records/pattern switches are desugared for the configured minSdk (29 in the current build). Java 25-only library APIs are absent from API 37 `android.jar`. | The published 4.0.0 candidate ran the opt-in API 29 emulator UI; no physical-device run proves every Java 25 construct or API on API 29 or current Android. |
 
 These are separate claims. A successful `javac` or synthetic D8/R8 probe does
 not imply that the openi2pd APK, minified release or ART runtime is validated.
@@ -181,8 +185,8 @@ This prevents the plugin from configuring Kotlin compilation for Java 25.
 `android/gradle.properties` documents the JDK 25 requirement and keeps
 toolchain auto-download disabled.
 
-The Gradle wrapper (`9.8.1` plus SHA-256) and the AGP classpath (`9.4.1`) were
-left unchanged. CI remains manual-only.
+The Gradle wrapper (`9.9.4` plus SHA-256) and the AGP classpath (`9.4.1`) are
+pinned. CI remains manual-only.
 
 The dependency coordinates above were checked against Google Maven and Maven
 Central; every POM returned HTTP 200. `:i2pd:dependencies` resolved the
@@ -200,11 +204,11 @@ dependency. It added source resources only:
 - semantic light/dark palettes in `values/colors.xml` and
   `values-night/colors.xml`, wired into the existing Material 3 theme;
 - a full-colour About mark and a single-colour notification/Quick Settings
-  mark; the manifest label is now `openi2pd` while the application ID and Java
-  packages are unchanged.
+  mark; the manifest label is now `openi2pd`, the Java namespace remains
+  `org.openi2pd.router`, and the release application ID is `dev.uhden.i2pd`.
 
-These are XML/PNG resources, not Java APIs. AAPT2 resource linking, APK
-packaging, Lint, PNG crunching and device rendering were not run here; see the
+These are XML resources, not Java APIs. AAPT2 resource linking, APK packaging,
+Lint, resource crunching and device rendering were not run here; see the
 pending list below.
 
 ## Java 25 probe and verifier
@@ -229,7 +233,9 @@ device testing.
 The verifier now passes **all** probe classes (nested records included) to
 D8/R8 and requires DEX version **039** at `--min-api 29`; the historical
 transcript below used one class and DEX 037 and is retained only as
-provenance. The updated verifier has not been executed.
+provenance. The manual Android job runs this verifier with AGP's resolved R8
+JAR; the published 4.0.0 candidate is recorded in release readiness, and
+later changes remain pending a fresh dispatch.
 
 The probe is in `android/tools/java25-probe/`. It is not part of the app and is
 not added to the APK. It exercises:
@@ -249,8 +255,9 @@ artifact. From `android/`, run `./gradlew --no-daemon writeJava25R8Classpath`;
 read `build/reports/java25/r8-classpath.txt`. Both entry points must originate
 from the same existing canonical JAR. Do not substitute a cache or SDK search:
 an older standalone tool can reject major 69 after app dexing succeeds.
-The report and tool version are retained in CI. This bundled-container
-correction is pending CI; the earlier module-only resolver failed CE-091.
+The report and tool version are retained in CI. The published 4.0.0
+final-candidate run passed this probe; post-tag changes require a fresh
+dispatch. The earlier module-only resolver failed CE-091.
 
 Exact command:
 
@@ -311,7 +318,7 @@ and dexdump showed D8-generated synthetic record and type-switch classes. This
 is evidence for that external synthetic probe, **not** for the openi2pd app
 APK or the current AGP-resolved D8/R8.
 
-## AGP 9.4.1 / Gradle 9.8.1 / JDK 25 investigation
+## AGP 9.4.1 / Gradle 9.8.1 / JDK 25 investigation (historical)
 
 With `compileOptions` at 25 and AGP's built-in Kotlin enabled, even the task
 graph fails before compilation:
@@ -451,35 +458,29 @@ device-lane test asserts the platform getter only. A content-description
 fallback was not added because it would duplicate text for readers that do
 honour `labelFor`.
 
-## Pending dynamic validation
+## Remaining dynamic validation
 
-- Run `:i2pd:assembleDebug`, resource linking and `:i2pd:lintDebug` in CI.
-- Dispatch the manual Android lane (`build-android.yml` already runs
-  `check-config.sh`): the new Java 21 denylist self-test and the layout
-  `labelFor` contract have not executed in a workflow. `UiContractTest` needs
-  the opt-in API 29 UI lane.
-- AAPT2: link the adaptive icon, `<monochrome>` layer,
-  `values-v31` splash attributes and palette resources; verify the packaged
-  resource table and APK contents. This was not run locally.
-- Lint: icon location/adaptive-icon/splash/NewApi checks and unused-resource
-  warnings for the semantic tokens that views do not consume yet.
+The published 4.0.0 final-candidate Android run (see
+[4.0.0 readiness](release/4.0.0-readiness.md)) covered arm64-v8a/x86_64 debug
+and unsigned-release APK builds, JVM unit tests, debug/release Lint,
+class-file-69/DEX-039 lowering checks, Javadoc/JNI parity and the opt-in API 29
+emulator UI. The following remain open for later revisions or physical devices:
+
+- Rerun the Android lanes (`assembleDebug`, `assembleRelease`, JVM tests, Lint,
+  Javadoc/JNI parity, probes and APK assertions) for post-tag changes.
 - Device: launcher mask/crop, Android 12+ splash in light/dark, themed icon,
-  notification small icon, Quick Settings tint and the
-  About mark on API 29 and current API levels.
-- Exercise AGP's own D8/R8 on the real app (debug and minified release) and
-  verify the resulting DEX at `minSdk 29`.
-- Run the prepared pure-JVM tests and the added
-  `RouterServiceLifecycleTest` instrumentation smoke test in CI. Run
-  `UiContractTest` (including the metric label association case) on an API 29
-  device/emulator lane.
-- Build the native JNI library (NDK/CMake dependency set not exercised here).
-- Test the JNI UTF-8-to-UTF-16 conversion with embedded NUL, supplementary
-  characters, malformed sequences and a bounded large log snapshot. The
-  conversion is implemented statically; no on-device test has run.
-- Verify runtime behavior on API 29 and a current API level, including records
-  and pattern switches.
-- Verify the module-level Kotlin opt-out against the Java 25 task graph in CI.
-- Scan the app bytecode for references to the unavailable JDK APIs above.
+  notification small icon, Quick Settings tint and the About mark on API 29 and
+  current API levels; TalkBack and font scaling.
+- Device/service: FGS lifecycle, process death, rotation, boot/autostart,
+  permission flows, SAF provider faults, broker death/rebind, revocation and
+  negative seccomp checks.
+- JNI runtime: UTF-8-to-UTF-16 conversion with embedded NUL, supplementary
+  characters, malformed sequences and a bounded large log snapshot; native
+  startup/restart on a physical device.
+- Bytecode/API scan for unavailable JDK APIs beyond the current source
+  denylist and Lint receiver checks.
+- Minified release R8 rules are not exercised while release minification stays
+  disabled.
 
 ## IPC/JNI boundary status (static)
 
@@ -488,11 +489,11 @@ decoded from Java UTF-16 to ordinary UTF-8, and embedded NUL/unpaired surrogates
 are rejected before address-book or data-directory use. Native start diagnostics
 are bounded to 512 bytes with control bytes flattened. The SAF Binder broker and
 router/UI still share the application UID; no UID/process isolation claim is made.
-The manual Android CI lane is being extended to run `assembleDebug`,
-`assembleRelease`, Lint for both build types, the JNI/NDK link, the JVM tests,
-a class-file-69 assertion and the prepared instrumentation tests. Until that
-lane is dispatched successfully, no build or device result exists for this
-tree. Instrumentation remains compile-only where no emulator/device lane exists.
+The manual Android CI lane runs `assembleDebug`, `assembleRelease`, Lint for
+both build types, both 64-bit ABI JNI/NDK links, JVM tests, the class-file
+assertion, Javadoc/JNI parity and the opt-in API 29 emulator lane. The
+published 4.0.0 final candidate is recorded in release readiness; post-tag
+changes and physical-device checks remain pending manual CI/device validation.
 
 ## See also
 

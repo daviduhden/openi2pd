@@ -99,12 +99,14 @@ limitations are in [Java 25 on Android](../../android-java25.md).
 
 ## Not validated
 
-The Android app was imported and adapted statically. No current Gradle/Android
-build, APK, Lint, emulator or device test was executed in this environment.
-Historical javac/D8/R8 probe results and an earlier app Java compile predate the
-latest lifecycle/JNI edits. CI must run `:i2pd:assembleDebug`,
-`:i2pd:testDebugUnitTest` and `:i2pd:lintDebug` with OpenJDK 25 and record the
-result before claiming validation. Device/FGS/rotation/boot tests remain
-manual. The Android router and UI processes still share an app UID;
+The Android app is maintained statically in this environment. The published
+4.0.0 final-candidate Android lanes are recorded in
+[4.0.0 readiness](../../release/4.0.0-readiness.md) (arm64-v8a/x86_64 builds,
+JVM unit tests, Lint, Javadoc/JNI and API 29 emulator UI), but they do not
+validate post-tag changes or physical devices. CI must run
+`:i2pd:assembleDebug`, `:i2pd:testDebugUnitTest`, `:i2pd:lintDebug`,
+`:i2pd:lintRelease` and the JNI/NDK link with OpenJDK 25 for each subsequent
+revision. Device/FGS/rotation/boot/SAF-provider tests remain manual. The
+Android router and UI processes still share an app UID;
 see [Android modernization](../../android-modernization.md) and TODO
 `PRIVSEP-012`/`AND-013`.

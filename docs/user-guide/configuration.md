@@ -543,6 +543,7 @@ Option                                 | Description
 -------------------------------------- | --------------------------------------
 persist.profiles                       | Enable peer profile persisting to disk. (default: true)
 persist.addressbook                    | Save full addresses on disk (default: true)
+persist.netdbinterval                  | NetDb persist interval in seconds, clamped to 15–1800 at startup (default: 60)
 
 ### Meshnets transports
 

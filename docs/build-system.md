@@ -23,7 +23,7 @@ workflow's `source-docs` job always generates the C++ API from
 Android lane and uses the debug compiler classpath and generated classes.
 There is no `source_docs` dispatch input. The outputs are CI artifacts and do
 not alter the install components. See [CI policy](ci.md) for the checks and
-their coverage limits. This lane remains pending its first CI run.
+recorded runs; local changes still require a new manual dispatch.
 
 ## Result
 
@@ -63,6 +63,10 @@ Targets:
 - `i2pd-tui` — optional client; does not link the router libraries. Unix uses
   ncursesw, Windows uses the Win32 console/VT backend and a local named pipe.
   See [TUI on Windows](TUI-WINDOWS.md).
+- `i2pd-mail` — optional standalone Unix mail reader/composer when
+  `I2PD_BUILD_MAIL=ON` and ncursesw TUI support is available; it is not
+  installed by the normal component set. See
+  [tunnels: local mail client](user-guide/tunnels.md#optional-local-mail-client).
 - test executables from `tests/CMakeLists.txt`, registered with CTest
   (including the WIN32-only `test-tui-win32-pipe` target and
   `test-privsep-windows-ipc`).
@@ -75,6 +79,7 @@ Options:
 | `WITH_BINARY` | ON | Build the router |
 | `I2PD_BUILD_TUI` | ON | Build `i2pd-tui` (ncursesw on Unix; Win32 backend on Windows) |
 | `I2PD_TUI_REQUIRED` | ON | Fail configuration if ncursesw is missing on Unix; set OFF for an explicitly degraded build without the TUI |
+| `I2PD_BUILD_MAIL` | OFF | Build the standalone Unix `i2pd-mail` client; requires the ncursesw TUI and is not installed |
 | `I2PD_BUILD_TOOLS` | ON | Build and install the auxiliary tools |
 | `I2PD_BUILD_JNI` | OFF | Android-only JNI shared library; rejected on other platforms |
 | `I2PD_BUILD_WINDOWS_MANUAL` | OFF | Generate Windows HTML Help and include it in the `Documentation` install component |
@@ -91,7 +96,7 @@ Options:
 | `WITH_THREADSANITIZER` | OFF | TSan (mutually exclusive with ASan) |
 | `WITH_UNDEFSANITIZER` | OFF | UBSan |
 | `BUILD_TESTING` | OFF | Build and register tests |
-| `WITH_FUZZERS` | OFF | Build the libFuzzer targets; requires `BUILD_TESTING=ON` and Clang |
+| `WITH_FUZZERS` | OFF | Build the libFuzzer targets; requires `BUILD_TESTING=ON`, Clang, ASan+UBSan and `WITH_TORRENTS=ON` |
 
 Sources are explicit lists. This intentionally replaces `file(GLOB ...)`:
 glob results are not reliable dependency information and made installs depend
@@ -395,7 +400,8 @@ service/sandbox files and validation notes are in
   path is validated.
 - The Windows helper builds with CMake/Ninja; the Windows XP path was removed.
 - Build/test/package CI workflows use Ninja explicitly and remain
-  **manual-only** (`workflow_dispatch`); the compile-free agent-maintenance
+  **manual-only** (`workflow_dispatch`, with `workflow_call` only in dedicated
+  reusable workflows invoked manually); the compile-free agent-maintenance
   gate is a manual workflow. Linux native, sanitizer and
   fuzz jobs install the latest GCC, LLVM, CMake, Ninja, Boost, OpenSSL, zlib,
   MiniUPnPc and ncurses from Homebrew. The Debian package job deliberately

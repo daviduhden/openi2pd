@@ -14,9 +14,11 @@ Source baseline: PurpleI2P/i2pd-android commit
 `f8633c6edc0246db310f98df3a178d19dff40810` (2.61.0), imported under
 `android/`. No Android code is fetched at build time and no submodule is used.
 
-Status: **source-level implementation complete for the current scope; APK,
-Lint, device and full resource-link validation are deferred to CI/user
-environment.**
+Status: **source-level implementation complete for the current scope.** The
+published 4.0.0 final-candidate Android lanes recorded arm64-v8a/x86_64 builds,
+JVM unit tests, Lint, Javadoc/JNI and the API 29 emulator UI in
+[4.0.0 readiness](release/4.0.0-readiness.md). Physical-device/provider checks
+and post-tag local changes remain pending manual CI and device validation.
 
 ## Toolchain
 
@@ -58,8 +60,9 @@ still performs the same foreground checks, worker ordering and native calls.
 Virtual threads, scoped values and structured concurrency are not adopted
 because they are guarded library APIs on the supported Android levels and core
 library desugaring is disabled. Material 3/Views remain the UI stack; no
-Kotlin/Compose migration is implied. Dynamic Gradle/device evidence remains
-pending manual CI.
+Kotlin/Compose migration is implied. Published 4.0.0 candidate evidence is
+recorded in [4.0.0 readiness](release/4.0.0-readiness.md); later changes and
+physical-device evidence remain pending manual CI.
 
 ## Presentation architecture
 
@@ -203,10 +206,9 @@ RouterService (started + bound, non-exported, :router process)
   `<monochrome>` layer for themed icons. The themed layer is the 108dp
   `drawable/ic_launcher_monochrome.xml`, using the same safe-zone geometry as
   the foreground.
-- Legacy launcher bitmaps are generated from the same master at mdpi 48,
-  hdpi 72, xhdpi 96, xxhdpi 144 and xxxhdpi 192 pixels. They are opaque
-  8-bit sRGB PNGs on a white rounded plate; only the plate corners are
-  transparent. The inherited generic `logo.*` mipmaps were removed.
+- No legacy launcher bitmap mipmaps are shipped: minSdk 29 is above the API 26
+  adaptive-icon floor, so API 29+ devices use the adaptive descriptor and its
+  `-v33` themed variant. The inherited generic `logo.*` mipmaps were removed.
 - `drawable/ic_logo.xml` is now the full-colour symbol. The About screen shows
   it on a white rounded plate so the navy/white mark stays legible in both
   light and dark themes.
@@ -221,18 +223,20 @@ RouterService (started + bound, non-exported, :router process)
 - `values/colors.xml` and `values-night/colors.xml` now carry the semantic
   palette from `assets/branding/colors.md`: primary/on-primary/containers,
   secondary, tertiary, background/surface/on-surface, variants, outline,
-  selected, focus, disabled, error, warning, success and chart colors.
+  selected, error/on-error/containers, warning, success and chart colors.
   Surface-container roles map to existing palette tokens instead of new brand
-  hex values.
+  hex values. The canonical `focus` and `disabled` roles are not currently
+  declared as Android color resources.
 - `themes.xml` wires the expanded Material 3 roles, control highlight/normal/
   activated colors and the branded window background. Dynamic wallpaper color
   is deliberately not enabled: the fixed `brand_*` palette is the sole source
   in both light and dark themes. The launcher icon, splash and notification
   icon are also not dynamically recoloured.
 - The user-facing label is `openi2pd` (`app_name` and the About licence
-  summary). At that stage the application ID `org.openi2pd.router`, Java packages, service
-  actions, JNI symbol names, configuration/data paths and protocol names are
-  unchanged.
+  summary). The Java namespace remains `org.openi2pd.router`; the release
+  application ID is `dev.uhden.i2pd`, while service actions, JNI symbol names,
+  configuration/data paths and protocol names remain compatibility
+  identifiers.
 
 ## Interface language
 
@@ -274,6 +278,12 @@ RouterService (started + bound, non-exported, :router process)
 
 ## Validation performed
 
+The published 4.0.0 final candidate (`993377e8`) passed the manual Android
+lanes recorded in [4.0.0 readiness](release/4.0.0-readiness.md): arm64-v8a and
+x86_64 debug/unsigned-release builds, JVM unit tests, debug/release Lint,
+Javadoc/JNI parity and the opt-in API 29 emulator UI. Those results do not
+validate post-tag changes or every physical-device behavior below.
+
 - An earlier revision of the Java sources compiled with
   `:i2pd:compileDebugJavaWithJavac` using JDK 25, source/target 25,
   compileSdk 37. That was a real Gradle/javac run, not a claim about resource
@@ -307,10 +317,14 @@ RouterService (started + bound, non-exported, :router process)
 
 ## Pending
 
+The 4.0.0 final candidate closed the build, JVM, Lint and API 29 emulator
+checks below for that revision; the following remain open for later changes or
+physical-device coverage:
+
 - CI: `:i2pd:assembleDebug`, `:i2pd:testDebugUnitTest`,
   `:i2pd:connectedDebugAndroidTest` (device/emulator; includes
   `RouterServiceLifecycleTest` and `MainActivityNavigationTest`) and
-  `:i2pd:lintDebug`.
+  `:i2pd:lintDebug` on each new revision.
 - AAPT2/APK: link the adaptive icon (`mipmap-anydpi`/`-v33`), `<monochrome>`
   layer and `values-v31` splash attributes; inspect the packaged resources and
   install the APK on API 29/30 and API 31+/33+ (adaptive/themed icon).
@@ -372,10 +386,10 @@ configured checks. Each revision needs its own workflow and device evidence.
 
 | Axis | Values | Current coverage |
 |---|---|---|
-| Build type | debug, release (unsigned), AAB | debug was the only prepared build; release APK/lint release added to the manual job; AAB remains deferred because ABI splits and bundle packaging need an explicit policy |
+| Build type | debug, release (unsigned), AAB | the manual job builds debug and unsigned release APKs and Lint for both; AAB remains deferred because ABI splits and bundle packaging need an explicit policy |
 | ABI | arm64-v8a, armeabi-v7a, x86_64, x86, universal | the main job requires separate arm64-v8a and x86_64 debug and unsigned release APKs. Universal APKs cannot satisfy those checks. The 32-bit ABIs remain outside CI coverage |
-| API device | 29, 33, 36/37 | the opt-in `android_ui` dispatch input adds an API 29 x86_64 emulator lane running `connectedDebugAndroidTest` |
-| Java/D8/R8 | JDK 25 compiler, class-file 69, AGP-selected D8/R8, release R8 | class-file assertion added; AGP D8/R8 version remains unpinned and unproven |
+| API device | 29, 33, 36/37 | the opt-in `android_ui` dispatch input adds an API 29 x86_64 emulator lane running `connectedDebugAndroidTest`; the 4.0.0 candidate recorded a passing API 29 UI run |
+| Java/D8/R8 | JDK 25 compiler, class-file 69, AGP-selected D8/R8, release R8 | the manual job asserts class-file 69, probes the AGP-selected D8/R8 at `--min-api 29`, and checks DEX 039 without surviving record/type-switch bootstraps; release minification remains disabled |
 | NDK/CMake | r30 `30.0.16248370`, CMake 4.1.2, C++23 JNI | separate dependency triplets and JNI links for each 64-bit ABI |
 | Resources | API 29 baseline, API 35+ edge-to-edge, API 37 target | AAPT2 locale and APK asset checks on each required split |
 
@@ -466,10 +480,11 @@ The following corrections are implemented by static analysis only:
   `showDestination` hides every known fragment tag. Opening a second detail
   would silently replace the first and lose the back target.
 - **Theme.** `Theme.Material3.DayNight.NoActionBar` keeps the fixed openi2pd
-  role table; `values-night/colors.xml` defines every light token, and
-  `forceDarkAllowed=false` prevents the platform from re-darkening the branded
-  surfaces. `UiContractTest` now asserts that the resolved `colorSurface`
-  equals `brand_surface` in both modes and that the night surface differs.
+  role table; `values-night/colors.xml` defines the matching dark value for
+  every light color resource, and `forceDarkAllowed=false` prevents the
+  platform from re-darkening the branded surfaces. `UiContractTest` now asserts
+  that the resolved `colorSurface` equals `brand_surface` in both modes and
+  that the night surface differs.
 
 Still open: per-tunnel inventory and live accept-transit control, a config
 search/editor beyond the validated preference subset, a two-pane tablet detail

@@ -14,9 +14,12 @@ This directory records cross-component decisions for the openi2pd fork.
 
 ## ADR-001 — Supervised logging worker; monolithic core remains interim
 
-- **Status:** In progress; logging, fixed-file storage and (opt-in) hash-named
-  runtime artifacts are split, while the network/crypto/router-core split
-  remains a tracked implementation task.
+- **Status:** In progress. Logging, fixed-file storage, opt-in hash-named
+  runtime artifacts, pre-provisioned router signing, signed-reseed
+  verification and Linux direct SSU2/NTCP2 relays are implemented
+  statically. The core still owns general transport sockets, most persistence
+  and long-term keys; the network/crypto/router-core split remains a tracked
+  implementation task.
 - **Context:** I2P session state, tunnel crypto, netDb persistence and the event
   loop are coupled to process-wide singletons. Splitting a state machine
   without clear ownership risks nonce reuse, lost retransmissions and
@@ -50,12 +53,15 @@ This directory records cross-component decisions for the openi2pd fork.
   frame or sandbox) rather than on `argv`, so a same-UID process cannot invoke
   `--privsep-worker <role> 3` with its own socketpair and adopt a role.
 - **Artifact boundary:** when `privsep.artifacts` is enabled, the core stops
-  writing the netDb RouterInfo cache, peer profiles and destination private
-  keys. They are written by a data-storage worker that owns only the
-  hash-named artifacts under a validated root, with no network capability. The
-  writer is the only path: an installed writer failure never falls back to the
-  filesystem, and an enabled-but-missing worker fails closed. Startup reads
-  remain direct until the read path is split.
+  writing the netDb RouterInfo cache, peer profiles, destination private keys
+  and the closed fixed artifact inventory. They are written by a data-storage
+  worker that owns only the hash-named or canonical artifacts under a
+  validated root, with no network capability. The writer is the only path: an
+  installed writer failure never falls back to the filesystem, and an
+  enabled-but-missing worker fails closed. Delegated reads cover the
+  registered private-input leaves and separate RouterInfo/profile requests;
+  early network-plan loading, directory enumeration and expiry metadata still
+  use core access.
 - **Generation fencing:** every storage channel is configured with a monotonic
   generation; requests are fenced per generation, replies from a previous
   generation are dropped, an ambiguous write is never replayed, and a failed
@@ -63,20 +69,27 @@ This directory records cross-component decisions for the openi2pd fork.
   stable reset after 60 s) where the platform allows an exec'ed worker.
 - **Consequences:** a parser compromise in the network side no longer reaches
   the runtime write authority for these artifacts when the option is enabled.
-  The core still owns transport sockets and (at bootstrap) router keys, so the
-  invariant is not yet global; the remaining phases are the network worker
-  (listener/connect handoff), the crypto/signing worker, the read path and
-  Windows/OpenBSD parity.
+  Opt-in Linux direct SSU2/NTCP2 relays, a pre-provisioned router signer, a
+  signed-reseed verifier and opt-in Windows log/fixed-storage workers exist
+  statically, but the core still owns general transport sockets, most
+  persistence and bootstrap keys. The invariant is not yet global; the
+  remaining phases include complete network/crypto separation, remaining
+  persistence paths and runtime platform evidence.
 - **Follow-up:** `PRIVSEP-018..022` in `TODO.md`.
 
 ## ADR-002 — IPC framing and authentication
 
-- **Status:** Implemented for the log channel.
+- **Status:** Implemented across all worker channels; protocol version 6 with
+  the shared `MessageSpec` registry. Runtime validation remains platform-lane
+  dependent.
 - **Decision:** Binary, network-byte-order frames with magic, version, type,
   request ID and payload length. Payload is field-encoded, never raw C++
-  layouts. `SOCK_SEQPACKET` preserves message boundaries. Peer UID is checked
-  with `SO_PEERCRED`/`getpeereid`; channel fds are `CLOEXEC`; worker processes
-  are exec'ed and close inherited descriptors.
+  layouts. `SOCK_SEQPACKET` preserves message boundaries. Peer identity uses
+  an explicit `PeerExpectation` derived from the spawn topology; channel fds
+  are `CLOEXEC`; worker processes are exec'ed, close inherited descriptors and
+  bind their role through the spawn-bound identity record or Windows
+  `WorkerHello`. The message registry is the single authority for direction,
+  receiver role, payload ceiling and descriptor policy.
 - **Limits:** 64 KiB frame, 8 KiB text, poll timeouts. Descriptor passing is
   limited to typed operations: the log sink, isolated torrent/router storage
   roots and Android SAF broker handles. There is no generic arbitrary-descriptor
@@ -86,7 +99,11 @@ This directory records cross-component decisions for the openi2pd fork.
 
 ## ADR-003 — Android identity and toolchain
 
-- **Status:** Implemented / build validation blocked on Android SDK.
+- **Status:** Implemented. The published 4.0.0 final-candidate results record
+  arm64-v8a/x86_64 builds, JVM unit tests, Lint, Javadoc/JNI and the API 29
+  emulator UI in [release readiness](../release/4.0.0-readiness.md); later
+  local changes and physical-device/provider checks remain pending manual CI
+  and device validation.
 - **Decision:** Application ID `dev.uhden.i2pd`, Java/JNI namespace
   `org.openi2pd.router`, UI name
   `openi2pd`, app-specific storage, no WebView console, no broad storage
@@ -107,7 +124,7 @@ This directory records cross-component decisions for the openi2pd fork.
 - **Consequences:** GNU make is not required by maintained build files.
   OpenBSD uses `bmake`/Ninja; packaging invokes CMake directly.
 
-## ADR-005 — Repository identity and provenance
+## ADR-006 — Repository identity and provenance
 
 - **Status:** Implemented; executable/config path rename deferred.
 - **Decision:** Use the existing openi2pd identity. Preserve copyright and
@@ -138,6 +155,8 @@ This directory records cross-component decisions for the openi2pd fork.
               bounded snapshots + typed transit/log-level writes
 ```
 
-Target process topology and capability matrices are in
-`docs/security/privilege-separation.md` and
+The diagram shows the logging path only. Opt-in storage, data-artifact,
+Linux direct network, router-signer and signed-reseed verifier workers extend
+this core without changing the target-topology limits. Target process topology
+and capability matrices are in `docs/security/privilege-separation.md` and
 `docs/security/process-capabilities.md`.

@@ -21,9 +21,11 @@ running router over its local IPC socket. It does not start, stop or supervise
 the daemon and must not be placed in a service unit.
 
 The commands below describe the installed files and manager behaviour. Runtime
-start/stop checks, `systemd-analyze`, `lintian`, `autopkgtest` and equivalent
-manager checks are **pending manual CI**; this page is static-only
-documentation. See [Validation status](#validation-status).
+service-manager start/stop checks and `systemd-analyze` remain **pending manual
+CI**. The published 4.0.0 final-candidate Packaging and service validation run
+recorded Debian `lintian`/`autopkgtest`, package lifecycle and service static
+checks in [4.0.0 readiness](release/4.0.0-readiness.md); later local changes
+remain unvalidated. See [Validation status](#validation-status).
 
 ## Runtime model
 
@@ -666,8 +668,12 @@ make, and service selection does not add a runtime build dependency.
 
 ## Validation status
 
-This documentation change is static-only. No daemon, service manager or
-package was run locally. The following checks remain **pending manual CI**:
+This page is static-only and no daemon, service manager or package is run
+locally. The 4.0.0 final-candidate Packaging and service validation run
+recorded Debian `lintian`/`autopkgtest`, package lifecycle, service-install
+matrix and static-contract results in
+[4.0.0 readiness](release/4.0.0-readiness.md). The following remain open for
+later changes or live manager execution:
 
 - `systemd-analyze verify` and `systemctl start/stop/status/reload/enable`
   for `i2pd.service`;
@@ -676,17 +682,18 @@ package was run locally. The following checks remain **pending manual CI**:
   backoff and the `timeout-finish` limit;
 - `rcctl stop`/`rcctl start` on OpenBSD with `rc_stop_signal=INT` and the
   660-second `daemon_timeout`, plus the port's `@sample`/notice layout;
-- Debian `lintian`, `autopkgtest`, package install/upgrade/remove/purge and
-  `dpkg -L`/conffile checks;
+- rerun Debian `lintian`, `autopkgtest`, package install/upgrade/remove/purge
+  and `dpkg -L`/conffile checks for each new revision;
 - verification that no TUI service is installed and that the client remains
   an interactive local-IPC consumer;
 - runtime confirmation that foreground execution, local sockets, persistence
   and logging work under each manager's sandbox.
 
 No readiness guarantee (`sd_notify` or equivalent) and no full privilege
-separation or full sandboxing is claimed by any service definition. The log
-worker and opt-in storage workers are separate processes; networking, crypto
-and the core are pending.
+separation or full sandboxing is claimed by any service definition. Logging,
+opt-in storage, Linux direct SSU2/NTCP2 relays, router signing and reseed
+verification have separate process roles; core networking/persistence and
+global separation remain pending.
 
 ## See also
 

@@ -45,10 +45,13 @@ job can still produce artifacts in a failed run. Only the
 [release gate](release/4.0.0-readiness.md) evaluates the whole matrix.
 There is no publication step.
 
-Every workflow is **manual-only** (`workflow_dispatch`), including
+Every entry workflow is **manual-only** (`workflow_dispatch`), including
 `.github/workflows/agent-maintenance.yml`, which runs compile-free agent/skill
-synchronization checks on demand. No workflow runs automatically; `push`,
-`pull_request`, `schedule` and `repository_dispatch` triggers are not allowed.
+synchronization checks on demand. A dedicated `reusable-*.yml` workflow may
+declare `workflow_call` only when referenced by a manual `workflow_dispatch`
+workflow; `secrets: inherit` is forbidden. No workflow runs automatically;
+`push`, `pull_request`, `schedule` and `repository_dispatch` triggers are not
+allowed.
 
 The c25a0b08 audit separates passing native/sanitizer suites from runner DNS
 failures before source documentation and service/package validation. See
@@ -76,10 +79,13 @@ the full TSan row; ASan/UBSan and the branch bottle lanes remain separate.
 The remaining manual lanes are split by concern so a dispatch does not pay
 for unrelated jobs:
 
-- `build-linux.yml` runs the component install/consumer check and the pinned
-  Java interop-reference validation.
-- `build-android.yml` runs the arm64 unit/Lint/APK lane and, opt-in through
-  `android_ui`, the API 29 emulator UI/accessibility lane.
+- `build-linux.yml` runs the component install/consumer check, an opt-in
+  Ubuntu GCC 13/Clang 17 distribution-floor lane with eight unprivileged worker
+  cases, a reduced `WITH_TORRENTS=OFF` build/test job, and the pinned Java
+  interop-reference validation.
+- `build-android.yml` runs the arm64-v8a and x86_64 build/unit/Lint/APK lanes
+  and, opt-in through `android_ui`, the API 29 emulator UI/accessibility lane;
+  `android-sign` is enabled only by the explicit release-signing input.
 - `validation.yml` merges C++ source documentation, the compile-free agent
   skills, opt-in Perl quality, the ASan+UBSan/UBSan/TSan matrix and the
   bounded libFuzzer smoke pass. `check-workflows.pl` requires each job to
@@ -167,19 +173,24 @@ propagation and upload; no missing test binary is interpreted as a clean run.
   (`-DI2PD_PERL_CRITIC=ON`); Perl::Critic is not a required dependency, and the
 CMake target is registered only when `perlcritic` is already installed. A
 dispatch-only `perl_style` input installs the distribution
-`libperl-critic-perl` package, compiles every maintained script, runs the four
+`libperl-critic-perl` package, compiles every maintained script, runs the
 Test::More suites and the critic profile without CPAN. The
 Linux lane also runs the optional style pass when the executable is present;
 the component-install lane checks every tool binary, `i2pdctl` and
 `LICENSE.i2pd-tools`.
-- Android CI runs the compile-free Java 25 toolchain guard, Gradle unit tests,
-  `lintDebug`, the native arm64 JNI link, the D8/R8 `--min-api 29` probe and an
-  arm64 debug APK build. The APK step asserts `lib/arm64-v8a/libi2pd.so`,
-  `libc++_shared.so`, exported JNI symbols, `classes.dex` magic, the bundled
-  configuration and the exact reseed/family certificate count. The APK uses
-  the vcpkg-installed arm64 prefix, c++_shared and the runner's NDK; no
-  dependency is downloaded into the source tree. Instrumentation tests remain
-  a device/emulator-only manual step.
+- Android CI runs the compile-free Java 25 toolchain guard, JVM unit tests,
+  `lintDebug` and `lintRelease`, Javadoc and JNI-symbol parity, native
+  arm64-v8a and x86_64 JNI links, the AGP-selected D8/R8 `--min-api 29` probe,
+  a class-file-major-69 assertion and standalone debug and unsigned release
+  APK builds for both ABIs. The APK steps assert each ABI's `libi2pd.so` and
+  `libc++_shared.so`, every exported JNI symbol against the checked-in header,
+  every `classes*.dex` DEX 039/header and forbidden Java 25 bootstrap absence,
+  the bundled configuration and the exact reseed/family certificate count.
+  The APKs use the vcpkg-installed arm64-android and x64-android prefixes,
+  c++_shared and the runner's NDK; no dependency is downloaded into the source
+  tree. The default Android lane runs JVM unit tests; the opt-in `android_ui`
+  API 29 emulator lane executes the instrumentation suite, and only the arm64
+  release split is eligible for production signing.
 - The `interop` job checks the current comparison target `i2p-2.14.1` with
   `check-reference.sh`. A separate read-only `i2p-2.13.0` checkout validates
   the historical vectors' source-line provenance using `check-vectors.pl`.
@@ -207,11 +218,12 @@ the component-install lane checks every tool binary, `i2pdctl` and
   crash reproducers are uploaded as short-retention artifacts. The workflow
   does not claim a long-running corpus campaign.
 - A compile-free `workflow-static` check (`tools/scripts/check-workflows.pl`)
-  requires `workflow_dispatch` for every workflow, rejects `push`,
-  `pull_request`, `schedule`, `repository_dispatch`, `workflow_call` and any
-  `continue-on-error`, and rejects any executing `ctest` invocation without
-  `--no-tests=error` and `--output-junit`. It runs in `skills-static` and as a
-  CTest target.
+  requires `workflow_dispatch` for entry workflows, allows `workflow_call`
+  only in dedicated `reusable-*.yml` files referenced by a manual entry
+  workflow, rejects `push`, `pull_request`, `schedule`, `repository_dispatch`,
+  `secrets: inherit` and any `continue-on-error`, and rejects any executing
+  `ctest` invocation without `--no-tests=error` and `--output-junit`. It runs
+  in `skills-static` and as a CTest target.
 - The manual `Packaging and service validation` workflow runs the service and
   packaging static contracts, OpenRC/runit shell checks, `ksh -n` for the
   OpenBSD rc.d template and `shellcheck` (no service manager is installed or
@@ -237,11 +249,14 @@ the component-install lane checks every tool binary, `i2pdctl` and
   TUI/API-focused, builds the TUI tests and verifies installation.
   Dependencies are build-time only; the installed product downloads nothing.
 - Build/test/package and maintenance workflows are all
-  `workflow_dispatch`-only; the maintenance gate runs no build or test. The
-  static guard rejects every other trigger. Manual runs do not cancel an
-  earlier validation (`cancel-in-progress: false`), and CTest logs, package
-  outputs, Android reports and fuzz corpora are archived as short-retention
-  artifacts.
+  manual-only; the maintenance gate runs no build or test. Entry workflows use
+  `workflow_dispatch`; dedicated `reusable-*.yml` workflows may use
+  `workflow_call` only when called by a manual entry workflow, and
+  `secrets: inherit` is rejected. The static guard rejects every automatic
+  trigger. `cancel-in-progress: false` keeps an in-progress run but GitHub may
+  still replace a pending run in the same concurrency group when a newer
+  dispatch is queued. CTest logs, package outputs, Android reports and fuzz
+  corpora are archived as short-retention artifacts.
 
 ## Validation commands
 
@@ -269,6 +284,7 @@ gh workflow run "OpenBSD" --ref main
 gh workflow run "Packaging and service validation" --ref main
 gh workflow run "Release preparation" --ref main -f long_soak=true
 gh workflow run "Agent Knowledge Validation" --ref main
+gh workflow run "Instrumented OpenSSL TSan diagnostic" --ref main
 gh run watch <run-id> --compact --exit-status
 gh run view <run-id> --log > /tmp/openi2pd-ci.log
 ```
@@ -279,7 +295,7 @@ revision, never the local uncommitted worktree.
 At the 2026-12-19 local static checkpoint, `zizmor` 1.33.1 reports no findings
 in regular, pedantic and auditor modes; the earlier 2026-11-07 1.32.0
 checkpoint was also clean. The only auditor-level items are inline,
-rule-specific and justified: `self-repository` for the eight local
+rule-specific and justified: `self-repository` for the local
 `./.github/actions/*` calls that actionlint 1.7.12 cannot express with
 GitHub's `$/` syntax; `github-env` for the Homebrew composite action, which
 writes only a validated formula and trusted prefix paths from manual
@@ -391,9 +407,10 @@ credential-bearing runtime snapshot is collected. This artifact extension is
 prepared statically and awaits a published manual run.
 
 The agent-maintenance gate now uses the system Perl interpreter, the shared
-Test::More validator contract and `--scope range` with the PR base/head SHAs.
-There is no setup-python action. The manual Validation skills lane runs the
-same contract plus a worktree structural scan; CMake also registers
+Test::More validator contract and `--scope worktree`; it has no PR range
+inputs. There is no setup-python action. The manual Validation skills lane
+runs the same contract plus the compile-free workflow, source-policy,
+portability, log-privacy and catalog-fixture checks; CMake also registers
 `perl-agent-knowledge-contract` when Perl is available. Syntax and optional
 Critic inventories include the validator's modules. A clean checkout scan
 alone does not exercise changed-file gating; the black-box fixtures do that.

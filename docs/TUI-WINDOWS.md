@@ -10,11 +10,12 @@ Documents project documentation.
 
 # TUI on Windows
 
-Status: **static integration only**. The Windows terminal backend, named-pipe
-transport and CMake targets are present in this tree, but no Windows console,
-service account, DACL, cross-user rejection or MSVC/MSYS2 run has been executed
-for this change. Runtime validation is pending; see
-[Verification](#verification).
+Status: **static integration**. The Windows terminal backend, named-pipe
+transport and CMake targets are present in this tree. The published 4.0.0
+final-candidate Windows lanes are recorded in
+[4.0.0 readiness](release/4.0.0-readiness.md); post-tag changes and interactive
+console, service-account, DACL and cross-user checks remain pending a Windows
+run. See [Verification](#verification).
 
 ## Design
 
@@ -255,8 +256,10 @@ cmake --build build-output --parallel --target i2pd i2pd-tui
 sudo cmake --install build-output --prefix /usr
 ```
 
-`I2PD_BUILD_TUI=ON` is the default. If ncursesw is not found, CMake emits a warning
-and builds without `i2pd-tui`; the router itself is unaffected.
+`I2PD_BUILD_TUI=ON` is the default. On Unix, missing ncursesw is a
+configuration error while `I2PD_TUI_REQUIRED=ON` (the default); pass
+`-DI2PD_TUI_REQUIRED=OFF` or `-DI2PD_BUILD_TUI=OFF` to build without
+`i2pd-tui`. The router itself is unaffected.
 
 ### Windows with MSYS2 / Clang64
 

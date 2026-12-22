@@ -122,8 +122,10 @@ There is no TUI service. `i2pd-tui` is a separate interactive client that
 connects to the running router over its local socket. See
 [Service management](../service-management.md#systemd) for drop-ins, hardening,
 local-socket compatibility and the equivalent commands for the other managers.
-Manager start/stop and package checks are pending manual CI; this documentation
-is static-only.
+Manager start/stop and `systemd-analyze` checks remain pending manual CI; the
+published 4.0.0 final-candidate package/service evidence is in the
+[4.0.0 readiness register](../release/4.0.0-readiness.md), and later local
+changes remain unvalidated. This documentation is static-only.
 
 
 Recommended way to run openi2pd built from source

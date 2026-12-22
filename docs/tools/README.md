@@ -69,7 +69,7 @@ format.
 
 ## Tests
 
-CTest registers five native-tool tests, the compile-free
+CTest registers the native-tool test targets, the compile-free
 `tools-inventory-static` parity check and the library-level firewall test:
 
 - `tools-smoke`: key generation, key inspection, base64, registration and

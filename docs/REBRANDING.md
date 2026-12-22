@@ -116,7 +116,8 @@ app-specific directory and copy it into the new one.
    targeted `org.purplei2p.i2pd` components will not resolve.
 3. Android app-specific data path changes to `open-i2pd`; old data is not read
    automatically.
-4. Systemd alias is additive; existing `i2pd.service` remains valid.
+4. The systemd unit keeps the `i2pd.service` filename and updated
+   `openi2pd router` description; no `open-i2pd.service` alias is installed.
 
 ## 6. Pending tasks
 
@@ -137,28 +138,31 @@ app-specific directory and copy it into the new one.
 - Recursive text search for `PurpleI2P`, `i2pd`, `I2Pd`, `I2PD` across the tree.
   Remaining occurrences were classified; no global replacement was performed.
 - Confirmed no old Android package strings remain under `android/app/src/main`.
-- The static branding validator rejects platform hex values absent from
-  `assets/branding/colors.md`, verifies the MkDocs colour mirror is identical,
-  and still checks SVG/PNG assets. The offline documentation link checker
-  reports 110 Markdown files with no broken relative links or local anchors.
+- The static branding validator rejects platform palette and brand-vector
+  values absent from `assets/branding/colors.md`, verifies the complete MkDocs
+  branding mirror is byte-identical, and checks SVG/PNG/ICO assets. The
+  offline documentation link checker reports the Markdown tree with no broken
+  relative links or local anchors.
 - An earlier Android Java 25 revision compiled with Gradle 9.8.1/AGP 9.4.1
-  and JDK 25. The latest JNI/lifecycle edits are pending CI compilation;
-  APK/JNI/Lint/device validation is deferred to CI.
+  and JDK 25. The published 4.0.0 final-candidate Android lanes are recorded
+  in the [4.0.0 readiness register](release/4.0.0-readiness.md); post-tag
+  JNI/lifecycle changes and physical-device validation remain pending CI.
 - Historical, before the static-only policy: CMake C++ build and 20/20 CTest
   passed at the Session 7 checkpoint; the 2026-10-18 Java 2.13.0
   transport/netDb/LeaseSet recheck reached 48/48 on Linux/GCC 16. These are not
   evidence for the current tree; other platform validation is delegated to CI.
 - Icon files regenerated and verified as valid PNG/ICO; Android vector XML
-  replaced. `validate-branding.pl` now also checks derived documentation,
-  packaging, Windows and Android icon dimensions, exact SVG mirrors/copies and
-  brand-vector fill colours.
+  replaced. `validate-branding.pl` also checks derived documentation, packaging
+  and Windows icon dimensions, required Android adaptive-icon XML, exact SVG
+  mirrors/copies and brand-vector fill colours.
 - Dynamic Android/APK and Windows icon checks remain pending.
 
 ## Legacy `open-i2pd` spelling
 
 `open-i2pd` appears only in frozen technical identifiers: the syslog identity,
-the Android data-directory name and log tag, the Windows installer
-application ID/default directory, and the legacy artwork filename. They are not
-the product name and must not be used in new user-facing text, logos or package
-descriptions. Renaming the data directory or installer identity requires a
-migration and is not part of a documentation change.
+the Android data-directory name and log tag, the retained Windows installer
+directory and setup artifact naming (`Open I2Pd`, `setup_open-i2pd_v...`), and
+the legacy packaging artwork filename. They are not the product name and must
+not be used in new user-facing text, logos or package descriptions. Renaming
+the data directory or installer identity requires a migration and is not part
+of a documentation change.

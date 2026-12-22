@@ -64,14 +64,19 @@ The first production-shaped separation is **logging**:
   verifies that the descriptor is an inherited socket with a matching peer UID.
   The post-fork child uses only async-signal-safe calls before `execv`.
 - On Windows, `WindowsIpc` implements a message-mode local Named Pipe with a
-  protected user/SYSTEM DACL, `PIPE_REJECT_REMOTE_CLIENTS`, peer token
-  SID/session checks, restricted-token/Job Object helpers and mitigation
-  attributes. The worker is spawned suspended with no inherited handles and
-  reconnects by pipe name. AppContainer/LPAC is probed but requested policies
-  fail closed. `WindowsWorkerSupervisor` has serialized lifecycle/channel
-  snapshots and restart bounds, and opt-in Windows log/storage worker paths
-  exist; full AppContainer/LPAC enforcement, network roles and runtime
-  validation remain pending.
+  protected DACL, `PIPE_REJECT_REMOTE_CLIENTS`, peer PID/session and token SID
+  checks, and an impersonated container-SID check where a role uses an
+  AppContainer. `AcceptBound` consumes a role/nonce `WorkerHello` before
+  binding the role; `WindowsChannel` enforces the shared registry. Workers
+  spawn suspended with only the three NUL standard handles allowlisted,
+  reconnect by pipe name, and use a mandatory Job Object plus mitigation
+  attributes. `WindowsIsolation.cpp` selects per-role AppContainer or
+  restricted-token policy and rejects a role combining Internet capability
+  with a write root; no weaker-token fallback is allowed.
+  `WindowsWorkerSupervisor` has serialized lifecycle/channel snapshots and
+  restart bounds, and opt-in Windows log and fixed-router-storage workers are
+  wired. Network/artifact backends and runtime AppContainer/LPAC, ACL and
+  service-account validation remain pending.
 
 ## Target architecture
 
@@ -114,12 +119,14 @@ The target invariants are:
 | Supervisor | No | No | No | Worker exit status/channel state | **Separate process for the log worker; storage broker separate on OpenBSD** |
 
 This is an **intermediate** stage, not the target architecture. The monolithic
-core still performs network I/O and most persistence, and it holds long-term
-keys. Logging, opt-in router persistence and opt-in torrent payload storage are
-split into separate processes. The core still combines network access with
-persistent writes, so it does not satisfy the target invariant and does not
-protect against a core compromise. See `TODO.md` `PRIVSEP-005`, `PRIVSEP-006`
-and `PRIVSEP-007`.
+core still performs general network I/O and most persistence, and it holds
+long-term keys. Logging, opt-in router/data persistence, opt-in torrent payload
+storage, Linux direct SSU2/NTCP2 relays, pre-provisioned router signing and
+signed-reseed verification are split into separate roles; opt-in Windows log
+and fixed-router-storage workers are wired statically. The core still combines
+network access with persistent writes, so it does not satisfy the target
+invariant and does not protect against a core compromise. See `TODO.md`
+`PRIVSEP-005`, `PRIVSEP-006` and `PRIVSEP-007`.
 
 ## Why not split everything at once
 
@@ -133,9 +140,11 @@ is independently testable: logging.
 ## Implemented components
 
 - `privsep/Protocol.h` — versioned, length-prefixed message format, bounded
-  fields, log record/config codecs.
+  fields, and the single `MessageSpec` registry for type direction, receiving
+  roles, payload ceilings and descriptor policy.
 - `privsep/Channel.{h,cpp}` — `AF_UNIX/SOCK_SEQPACKET`, `SOCK_CLOEXEC`,
-  `SO_PEERCRED`/`getpeereid`, poll timeouts.
+  explicit spawner-set `PeerExpectation`, `Transport`/`Endpoint` enforcement
+  modes, bounded deadline reads/writes and descriptor policy checks.
 - `privsep/Worker.{h,cpp}` — fork/exec, async-signal-safe child setup,
   descriptor closing, eager pidfd on Linux, single-path reaping, bounded
   shutdown with SIGTERM/SIGKILL escalation.
@@ -145,14 +154,20 @@ is independently testable: logging.
 - `privsep/OpenBSDSandbox.{h,cpp}` — per-role pledge/unveil policy builder and
   pre-opened descriptor validation.
 - `privsep/OpenBSDImsg.{h,cpp}` — OpenBSD `imsg` adapter over the versioned
-  frame (CI-tested; not yet the production log transport).
+  frame; it has a manual OpenBSD test lane but is not yet the production log
+  transport.
 - `privsep/RunWorker.{h,cpp}` — worker entrypoint with explicit channel fd
-  argument, socket-fd validation and euid-0 refusal.
-- `daemon/i2pd.cpp` — internal `--privsep-worker log <fd>` entry before daemon
+  argument, spawn-bound 25-byte hello validation on fd 5, socket-fd validation
+  and euid-0 refusal.
+- `privsep/DataStorage.*`, `RouterStorage.*`, `TorrentStorage.*`, `Network.*`,
+  `RouterSigner.*`, `ReseedVerifier.*`, `Supervisor.*`, `WindowsIsolation.*`
+  and `WindowsSupervisor.*` — typed role workers and platform supervisors;
+  see [process capabilities](process-capabilities.md) for their limits.
+- `daemon/i2pd.cpp` — internal `--privsep-worker` role dispatch before daemon
   init.
-- `daemon/Daemon.cpp` — spawn/configure/stop log worker when
-  `privsep.enabled=true`, plus the shutdown-aware bounded restart monitor
-  (joined before the sink is released).
+- `daemon/Daemon.cpp` — spawns/configure/stops the supervisor and opt-in
+  workers and owns the shutdown-aware bounded restart monitor (joined before
+  the sink is released).
 - `libi2pd/Log.*` — external sink path (no local file write).
 
 ## Configuration

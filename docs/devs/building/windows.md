@@ -87,7 +87,9 @@ libraries. If the router runs as a service under another account, start
 deliberately. See [TUI on Windows](../../TUI-WINDOWS.md) for DACL,
 service-versus-interactive, terminal support and troubleshooting guidance.
 
-> Runtime validation of the Windows TUI, DACL and MSVC build is pending. The
+> Published 4.0.0 final-candidate Windows results are recorded in
+> [4.0.0 readiness](../../release/4.0.0-readiness.md); post-tag changes and
+> interactive Windows TUI/DACL/service-account validation remain pending. The
 > obsolete upstream MSYS2/GNU-make build instructions were removed from this
 > maintained guide; use the CMake commands above.
 

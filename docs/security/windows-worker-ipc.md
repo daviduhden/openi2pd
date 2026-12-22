@@ -10,8 +10,11 @@ Documents project documentation.
 
 # Windows worker IPC and process policy
 
-**Status: static implementation only.** The primitives and tests in this tree
-have not been compiled or executed on a Windows host. No service-account,
+**Status: static implementation with published baseline evidence.** The
+primitives and tests in this tree are statically reviewed; the published 4.0.0
+final-candidate Windows lanes are recorded in
+[4.0.0 readiness](../release/4.0.0-readiness.md). Changes after that tag have
+not been compiled or executed on a Windows host. No service-account,
 cross-user, AppContainer/LPAC, Job Object or kernel-ACL enforcement claim is
 made by this document.
 
@@ -302,7 +305,8 @@ worker. Those require a dedicated Windows host and the manual workflow.
 
 ## Known limitations
 
-- No current Windows compilation/CTest run exists for this change.
+- No Windows compilation/CTest run exists for post-tag local changes; the
+  published 4.0.0 candidate is recorded in the readiness register.
 - Artifact, payload and network worker backends remain pending.
 - AppContainer profiles are durable and operator-owned; the code never deletes
   one automatically.
@@ -324,8 +328,9 @@ worker. Those require a dedicated Windows host and the manual workflow.
 
 ## Manual CI matrix
 
-The Windows workflows remain `workflow_dispatch`-only. Prepare these lanes
-without changing triggers:
+The Windows workflows remain manual-only (`workflow_dispatch`, with
+`workflow_call` only in dedicated reusable workflows invoked manually).
+Prepare these lanes without changing triggers:
 
 | Lane | Check |
 |---|---|

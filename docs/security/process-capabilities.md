@@ -43,7 +43,7 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 | Supervisor and storage broker | Separate processes; the supervisor owns one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named pipes and Job Objects for supervised log and fixed-file workers |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams and NTCP2 TCP relays under Landlock/seccomp allowlists (`privsep.network`, `privsep.ntcp2`). Other sockets and transports remain in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
 | Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with one delegated write root granted to the container SID; protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent |
-| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | `WindowsWorkerPolicy` crypto profile and supervised worker primitives; daemon backend not migrated |
+| Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
 | TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a local named pipe |
 
 The supervisor is spawned while the core is unpledged. Its active and reserve
@@ -89,7 +89,8 @@ compile-time/test-checked; every OS backend policy must be reviewable against
 exactly one row.
 
 A worker role is bound to its spawner: `SpawnWorker*` generates 16 bytes from
-the platform CSPRNG and writes `[role-id u8 | nonce 16]` into an anonymous pipe
+the platform CSPRNG and writes the 25-byte record
+`[role-id u8 | nonce 16 | uid u32 BE | gid u32 BE]` into an anonymous pipe
 before `fork()`. The child reads it from fd 5, closes fd 5, and only then
 touches the channel or applies its policy. The record never appears in `argv`,
 `environ`, a log line or the protocol channel, so a same-UID process cannot
@@ -388,27 +389,35 @@ Authenticated Users or anonymous ACE, and no inherited ACEs.
 
 `SO_PEERCRED` has no Windows equivalent for a pipe; the server obtains the
 client PID/session with `GetNamedPipeClientProcessId`/`SessionId`, opens the
-client token, requires the same user SID, and exposes PID/SID/session/elevation
-through `WindowsPeer`. PID alone is never treated as authorization. Operation
-allowlisting is role-specific (`WindowsAllowsOperation`).
+client token, requires the same user SID and, when the role uses one, the exact
+AppContainer SID plus session/container checks through `AcceptBound`. It
+briefly impersonates the client to inspect the token, reverts, and consumes one
+role/nonce `WorkerHello` before binding the role and applying the shared
+`MessageSpec` registry. PID alone is never treated as authorization.
 
-Workers are spawned with a `CreateRestrictedToken` token that deletes every
-parent privilege and adds `LUA_TOKEN` for elevated parents, an optional Job
-Object (`KILL_ON_JOB_CLOSE`, `DIE_ON_UNHANDLED_EXCEPTION`, process/job memory
-and basic UI restrictions where supported) and mitigation attributes.
-The log worker receives a duplicated append handle after peer binding.
-Canceled overlapped I/O is drained before buffers are released and
-timeouts close the channel.
-AppContainer/LPAC is probed through documented `userenv.dll` exports but is not
-silently substituted; requesting it fails closed. No undocumented ALPC API is
-used. `ncalrpc` remains an evaluated alternative, not a second implementation.
+`WindowsIsolation.cpp` is the single role authority. Storage, log, crypto,
+reseed verifier and admin roles use a low-privilege AppContainer (no
+`internetClient`); network uses a non-low-privilege AppContainer with
+`internetClient`/`privateNetworkClientServer`; the supervisor uses a restricted
+token because it spawns children. Spawn requires a suspended process, a
+mandatory Job Object, `PROC_THREAD_ATTRIBUTE_HANDLE_LIST` admitting only the
+three NUL standard handles, `PROC_THREAD_ATTRIBUTE_SECURITY_CAPABILITIES` with
+the LPAC all-applications opt-out for containers, mitigation policy where
+available, and a random per-spawn pipe name. Any role/root/container mismatch
+fails closed; no restricted-token fallback is allowed for a container role.
+The log worker receives a duplicated append handle after peer binding;
+fixed router files use the staged handle protocol. Canceled overlapped I/O is
+drained before buffers are released and timeouts close the channel. No
+undocumented ALPC API is used. `ncalrpc` remains an evaluated alternative, not
+a second implementation.
 
 On Windows the parent creates the staging file and publishes the four
 fixed router files after a successful worker reply. Network, torrent and
-artifact workers remain pending. A restricted token and Job Object alone
-do not enforce complete network and filesystem isolation. AppContainer/LPAC or an equivalent
-enforced boundary is required before claiming effective Windows separation. See
-[windows-worker-ipc.md](windows-worker-ipc.md).
+artifact workers remain pending backend integration. Runtime validation of
+AppContainer/LPAC policy, service accounts, cross-user denial and per-role
+ACLs remains pending manual CI; see
+[windows-worker-ipc.md](windows-worker-ipc.md). No full Windows separation is
+claimed.
 
 ## Android
 

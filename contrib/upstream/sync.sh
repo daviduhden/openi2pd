@@ -4,21 +4,25 @@
 #
 # openi2pd: sync.
 #
-# Manual upstream comparison helper: shallow-clone pinned i2pd_docs_en
-# and i2pd-tools commits to a temporary directory, then print diffs
-# against local files. It verifies documentation inventory coverage
-# and never writes tracked
-# files, and exits non-zero on unclassified or HTML upstream pages.
+# Manual upstream comparison helper: clone the pinned i2pd_docs_en and
+# i2pd-tools commits into a temporary directory, verify documentation
+# inventory coverage and print diffs against local files. It never
+# writes tracked files.
 #
 # Usage: sync.sh [--docs|--tools|--all]. With no argument only the
-# documentation comparison runs. --tools (first or second argument)
-# compares tool sources; --all runs both. Requires network access to
-# GitHub and git, diff, find and grep. The working tree is cloned under
-# ${TMPDIR:-/tmp} and removed by EXIT/HUP/INT/TERM traps; a hard kill
-# can leave it behind. Exit 1 means coverage failed (HTML page,
-# untracked upstream file, stale path map, or missing local target).
-# Exit 0 means comparison completed; diffs are reported, not applied.
-# Review every hunk by hand before importing anything.
+# documentation comparison runs. --tools may be the first or second
+# argument and compares tool sources; --all runs both. Requires network
+# access to GitHub and git, diff, find and grep. The temporary clone
+# lives under ${TMPDIR:-/tmp} and is removed by EXIT/HUP/INT/TERM traps;
+# a hard kill can leave it behind.
+#
+# docs-files.txt and tools-files.txt list one upstream path per line;
+# docs-path-map.txt and docs-extra-files.txt are tab-separated
+# source<TAB>destination mappings. Exit 1 means coverage failed (HTML
+# page, untracked upstream file, stale path map or missing local
+# target); git and network failures propagate their nonzero status under
+# set -e. Exit 0 means the comparison completed; diffs are reported, not
+# applied. Review every hunk by hand before importing anything.
 #
 
 set -eu
@@ -35,8 +39,7 @@ mkdir -p "$TMP"
 
 # A few upstream pages have a different local path to keep the fork tree
 # navigable (currently the nested BitTorrent guide and RPC reference).
-# The map
-# is tab-separated: upstream path <TAB> local path.
+# The map is tab-separated: upstream path <TAB> local path.
 resolve_docs_local() {
 	upstream=$1
 	mapped=
