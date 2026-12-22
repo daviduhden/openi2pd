@@ -1083,3 +1083,16 @@ enough. Sanitizer and distribution-floor builds enable
 `I2PD_BUILD_MAIL=ON` so `test-mail` is part of the matrix. The HTTP fuzzer
 covers all five tunnel transformer modes and the privsep fuzzer covers
 network/stream batch parsing.
+
+Negative fixtures for `check-workflows.pl` must witness each substitution
+before asserting rejection. Under Perl `/x`, literal spaces in workflow
+tokens need character classes or escaped quoting; use full-line markers
+where a prefix would satisfy a mutation (such as the pinned
+`.workflow-stage` path), and restore shared temporary workflows like
+`agent-maintenance.yml` before the next fixture function runs. The OpenSSL
+branch and OpenBSD lanes run `tools/tests/maintenance-checkers.t` before
+compiling, so stale fixtures stop those jobs before any native diagnostic.
+Cross-directory fixture paths in `tools/CMakeLists.txt` use
+`${PROJECT_ROOT}` rather than `${CMAKE_CURRENT_SOURCE_DIR}`; otherwise
+`tools/tests/perl-portability.t` and the optional Perl::Critic inventory
+disagree with recursive discovery.

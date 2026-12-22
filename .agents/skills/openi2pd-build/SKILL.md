@@ -183,7 +183,10 @@ the prepared target count from the exact published run count.
   inventory in tools/tests/perl-portability.t. Review that consumer when
   updating syntax/Critic inputs; registering a script twice in CMake does
   not establish discovery parity. Keep compile-free seam checks alongside
-  the full manual-CI portability suite.
+  the full manual-CI portability suite. From `tools/CMakeLists.txt`, paths
+  under repository-root `tests/` must use `${PROJECT_ROOT}`;
+  `${CMAKE_CURRENT_SOURCE_DIR}` resolves to `tools/` and makes both syntax
+  and Critic inventories fail before native compilation.
 
 - Workflow selection guards should evaluate whether the actual CTest
   expression selects the required regression. Closing-group literals become

@@ -913,3 +913,11 @@ advertised MTU and the last attempted test. None proves a live mapping.
   on the current path from packet counts, duplicate ACKs and retries.
   Capture the first unsent sequence before retransmitting a loss flight.
   Keep default activation pending comparative latency and fairness data.
+
+- `NetDb::FindLeaseSet()` returns base `LeaseSet`; published-state checks
+  through base pointers require the virtual `IsPublic()` contract (LS1
+  true, LeaseSet2 override from its flag). Derived LeaseSet2 updates clear
+  leases through the protected `UpdateLeasesBegin()`/`UpdateLeasesEnd()`
+  lifecycle rather than the base private container. Keep SAM and other
+  `GetService()` bindings by reference because `io_context` is
+  non-copyable.

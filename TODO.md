@@ -3207,3 +3207,11 @@ boundaries open alongside the individual outstanding columns.
   generation changes and preservation of unrelated files.
 - PROP-904, PROP-909, PROP-1005, PROP-1006 — Pending CI tests for
   service profile and torrent policy editing on both native interfaces.
+
+## 826f9b268 manual CI follow-up (2026-12-22, static)
+
+| ID | State | Acceptance |
+|---|---|---|
+| BUILD-038 | Implemented / static; Pending CI compilation; Pending CI tests | Correct the `826f9b268` failures: base LeaseSet `IsPublic()` and protected lease clearing, SAM service reference, `${PROJECT_ROOT}` for the root i18n fixture, and workflow-checker fixture quoting/marker/restoration. Re-run all affected manual workflows on the published correction. |
+| CI-826F-01 | Implemented / static; Pending CI tests | Verify `tools/tests/maintenance-checkers.t`, `perl-portability.t`, static guard steps and downstream package/container jobs no longer stop before compilation or packaging. |
+| CI-826F-02 | Pending CI compilation; Pending CI tests | Resolve any later compile/test/runtime diagnostics exposed once `LeaseSet.cpp`, `LeaseSet.h`, `NetDb.cpp` and `SAM.cpp` compile in Linux, Android, OpenBSD, Windows, OS/language guards, sanitizer, fuzzer and packaging lanes. |

@@ -2883,3 +2883,37 @@ Construct `i2p::data::IdentHash` and fill it instead; keep the private
 policy assertion. The build stopped before CTest, so later targets and
 the OpenSSL 4/OpenBSD/Windows/Linux lanes require fresh evidence on the
 corrected candidate.
+
+### CE-826F-01 — Private LeaseSet lease container accessed by LeaseSet2
+
+Revision `826f9b268` failed Linux run `51153988140` (jobs
+`157981630857`, `157981631322`, `157981631327`, `157981631362`),
+Android `51154006453`, Windows MSYS2 `51154019572`/job `157982604862`,
+Packaging Debian `51154025835`/job `157981761637`, TSan `51154032392`
+and Validation sanitizer/fuzz jobs `157991555560` and `157991555591`.
+`LeaseSet2::ReadFromBuffer()` rejected a parsed candidate by writing
+the private base-class `LeaseSet::m_Leases` directly. Use the protected
+`UpdateLeasesBegin()`/`UpdateLeasesEnd()` lifecycle so retained `Lease`
+handles clear their end date and the candidate discards parsed entries.
+No downstream target compiled in those jobs.
+
+### CE-826F-02 — LeaseSet lookup needed a base-class published predicate
+
+The same jobs reported `no member named 'IsPublic'` in
+`i2p::data::LeaseSet` at `NetDb.cpp:2915`, where `FindLeaseSet()`
+returns the base type. Give base `LeaseSet` a virtual `IsPublic()`
+defaulting to true for LS1 entries and mark the existing `LeaseSet2`
+predicate `override`, preserving unpublished LS2 filtering through
+base pointers. This is a compile fix and the lookup policy remains
+unchanged.
+
+### CE-826F-03 — SAM handler copied the owner io_context
+
+Packaging container `51154025835`/job `157981761333` and static-musl
+job `157981761507` failed at `SAM.cpp:1548`: binding
+`const auto service = m_Owner.GetService()` copied
+`boost::asio::io_context`, and `post(service, ...)` then chose the
+deleted const-context overload. Keep a mutable reference
+(`auto & service = m_Owner.GetService()`); no other copied
+`GetService()` binding exists in the tree. Packaging jobs stopped
+before package or container validation.

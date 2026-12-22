@@ -1135,3 +1135,15 @@ content stream. Check the first truncated field independently of the
 signer's output. Corrupt the signature, mutate a content byte and append
 an envelope byte as separate negative controls. Remove deny-list files
 before reusing a test directory across configuration variants.
+
+## Negative workflow fixtures and cross-directory registrations (826f9b268)
+
+For a Perl fixture, witness that the mutation changed the source bytes
+before invoking the checker. `/x` discards literal spaces unless they
+are character classes or escaped quoting; a prefix-only substring check
+accepts `path: .workflow-stage-missing`; and a shared temporary workflow
+modified by one fixture function must be restored before the next
+function runs. For CMake registrations originating in `tools/`, use
+`${PROJECT_ROOT}` for repository-root `tests/` files and keep syntax,
+Critic and recursive-discovery inventories aligned. See TF-826F-01/02
+and CE-826F-01..03.

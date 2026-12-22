@@ -10125,3 +10125,46 @@ through normal fast-forward post-tag commits.
   delegated-storage and daemonization lifetime gaps, and multiple
   protocol/concurrency divergences); these remain Pending/static and are
   not claimed validated.
+
+## 826f9b268 manual CI follow-up (2026-12-22, static)
+
+Published `826f9b268d1c79700e0ed3bc88c55b105affc6a4` manual runs
+`51153983064` (Agent Knowledge Validation), `51153977735` (Validation),
+`51153988140` (Linux), `51153994401`/`51153999961` (Linux OpenSSL
+3.x/4.x), `51154006453` (Android), `51154012991` (OpenBSD),
+`51154019572` (Windows), `51154025835` (Packaging) and `51154032392`
+(TSan) were read with `gh`. Every failure fell into four demonstrated
+static roots:
+
+- `LeaseSet.cpp` directly accessed the private base `LeaseSet::m_Leases`
+  from `LeaseSet2::ReadFromBuffer()`, and `NetDb.cpp` called the
+  LeaseSet2-only `IsPublic()` through the base `LeaseSet` pointer.
+  `LeaseSet2` rejection now uses the protected lease lifecycle helpers,
+  and base `LeaseSet` exposes a virtual `IsPublic()` (LS1 true) with
+  the LeaseSet2 override preserved.
+- `SAM.cpp` copied the owner `io_context` through `const auto service`;
+  bind `auto & service` instead. Packaging container/static-musl jobs
+  failed on this compile error, while other jobs failed earlier on
+  LeaseSet.
+- `tools/CMakeLists.txt` registered `tests/i18n-catalog-fixtures.t`
+  with `${CMAKE_CURRENT_SOURCE_DIR}` (under `tools/`), failing
+  `perl-portability.t` tests 771–772 in Agent Knowledge and Validation;
+  use `${PROJECT_ROOT}`.
+- `tools/tests/maintenance-checkers.t` `/x` fixture regexes dropped
+  literal spaces in the `github-token:` and `V3.0 Signer:` workflow
+  mutations; the staging path mutation left the checker prefix intact;
+  and the agent-maintenance fixture left a modified shared workflow.
+  Quote the fixture patterns, require the full staging line in
+  `check-workflows.pl`, and restore the shared workflow before the next
+  fixture function.
+
+No compiler, CTest, sanitizer, fuzzer, Gradle, device, package or Doxygen
+run was performed locally, and the old runs are not evidence for these
+corrections. The corrected revision must pass fresh manual lanes;
+`CE-826F-01..03`, `TF-826F-01..02` and the owning skills record the
+evidence and pending checks.
+
+- Source documentation and skills were synchronized (`openi2pd-ci`,
+  `openi2pd-build`, `openi2pd-i2p-interop`) and the agent-knowledge
+  validator passed locally. All changes remain Implemented / static,
+  Pending CI compilation and Pending CI tests.

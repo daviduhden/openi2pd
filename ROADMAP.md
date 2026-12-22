@@ -2912,3 +2912,13 @@ signing, file delegation and isolated reseeding separately selectable.
 Review real provider availability, network coverage, recovery after
 worker loss and independent core denial before widening any defaults.
 Cross-peer and device acceptance remains separate from unit results.
+
+## After the 826f9b268 manual matrix
+
+Fresh manual runs are required for the LeaseSet/NetDb/SAM compile fixes,
+the `tools/CMakeLists.txt` fixture-path fix and the workflow-checker
+fixture repairs. Until those lanes compile past `libi2pd`/`libi2pd_client`
+and the static contract steps, downstream CTest, Android, OpenBSD,
+Windows, packaging, sanitizer and fuzzer results remain Pending CI.
+Do not treat the earlier runs on `826f9b268` as validation of this
+follow-up.

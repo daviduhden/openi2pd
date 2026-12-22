@@ -2558,3 +2558,34 @@ succeeded, signed unsigned artifact `17469507360` from run `50868011069`,
 and produced signed artifact `openi2pd-android-release` ID `17470101399`
 with provenance revision `993377e84384c33cde1e343edfdc34dce2fcc51b`.
 No failed signer run published an asset.
+
+### TF-826F-01 — Maintenance fixture regexes discarded literal spaces
+
+Run `51153994401` (Linux OpenSSL 3.x jobs for GCC and Clang),
+`51153999961` (OpenSSL 4.x), `51154012991` (OpenBSD) and Validation
+job `157991554972` failed `tools/tests/maintenance-checkers.t` tests
+147–152. The apksigner certificate-label and `github-token:` fixture
+substitutions were compiled with `/x`, so unescaped literal spaces
+were ignored and neither workflow text matched; the checker was then
+run against an unmodified workflow and returned success. Quote the
+expressions with character classes or `\Q...\E` and keep the fixture
+first substitution witnessed. Tests 248–249 failed because the staging
+path mutation left the `path: .workflow-stage` prefix intact while the
+checker used a substring test; require the complete line in
+`check-workflows.pl`. Test 585 failed because the preceding
+`agent-maintenance.yml` fixture appended an interpreter violation
+without restoring the shared temporary workflow before the reusable
+workflow fixture ran; restore it at the end of that fixture.
+
+### TF-826F-02 — Cross-directory CMake registration used the wrong root
+
+`Agent Knowledge Validation` run `51153983064` and Validation job
+`157991554972` (`Validate Perl-only source portability`) failed
+`tools/tests/perl-portability.t` tests 771–772.
+`tools/CMakeLists.txt` registered `tests/i18n-catalog-fixtures.t` with
+`${CMAKE_CURRENT_SOURCE_DIR}`, which resolves under `tools/`, for both
+the syntax sweep and optional Perl::Critic target. The real fixture is
+at repository-root `tests/i18n-catalog-fixtures.t`; use
+`${PROJECT_ROOT}`. The later `perl tests/i18n-catalog-fixtures.t` and
+static checker steps in that job were skipped and remain pending on the
+corrected revision.

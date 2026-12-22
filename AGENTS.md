@@ -3680,3 +3680,16 @@ tags, artifact provenance, checksum and publication rules live in
 on the validated main commit. Static implementation is not dynamic
 validation: record exact manual CI runs and keep unresolved platform,
 interoperability and isolation limits explicit in the readiness register.
+
+## Manual CI regression follow-up (2026-12-22, static)
+
+The manual runs on `826f9b268` stopped on four static roots:
+`LeaseSet2` accessed the private base lease container and `NetDb`
+needed a base `LeaseSet::IsPublic()` virtual; `SAM` copied the owner
+`io_context`; `tools/CMakeLists.txt` used `${CMAKE_CURRENT_SOURCE_DIR}`
+for the repository-root `tests/i18n-catalog-fixtures.t`; and
+maintenance/workflow fixtures lost escaped spaces, matched only a path
+prefix, and failed to restore a shared temporary workflow. The fixes
+are Implemented / static only. Fresh manual CI is required before
+claiming compilation, static-lane, packaging, sanitizer, fuzzer,
+Android, OpenBSD or Windows validation for this correction.
