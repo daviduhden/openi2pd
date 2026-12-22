@@ -122,6 +122,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate-branding.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/perl-portability.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/maintenance-checkers.t"
+      "${CMAKE_CURRENT_SOURCE_DIR}/tests/i18n-catalog-fixtures.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-drivers.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop-helpers.t"
       "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/record-build-command.pl"
@@ -281,6 +282,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/validate-branding.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/perl-portability.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/maintenance-checkers.t"
+        "${CMAKE_CURRENT_SOURCE_DIR}/tests/i18n-catalog-fixtures.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/make-drivers.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/interop-helpers.t"
         "${CMAKE_CURRENT_SOURCE_DIR}/tests/fixtures/record-build-command.pl"
@@ -317,6 +319,27 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
   add_test(NAME tools-getopt COMMAND test-tools-getopt)
   set_tests_properties(tools-getopt PROPERTIES LABELS "tools;cli;unit" TIMEOUT 30)
 
+  add_executable(test-tools-common
+    "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-tools-common.cpp")
+  target_compile_features(test-tools-common PRIVATE cxx_std_23)
+  target_include_directories(test-tools-common PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
+  target_link_libraries(test-tools-common PRIVATE
+    libi2pd i2pd_warnings Threads::Threads)
+  i2pd_enable_test_assertions(test-tools-common)
+  i2pd_enable_sanitizers(test-tools-common)
+  add_test(NAME tools-common COMMAND test-tools-common)
+  set_tests_properties(tools-common PROPERTIES
+    LABELS "tools;security;unit" TIMEOUT 30)
+
+  add_test(NAME tools-hardening
+    COMMAND ${CMAKE_COMMAND}
+      "-DTOOLS_DIR=$<TARGET_FILE_DIR:keygen>"
+      "-DWORK_DIR=${CMAKE_CURRENT_BINARY_DIR}"
+      "-DCMAKE_EXECUTABLE_SUFFIX=${CMAKE_EXECUTABLE_SUFFIX}"
+      -P "${CMAKE_CURRENT_SOURCE_DIR}/tests/test-tools-hardening.cmake")
+  set_tests_properties(tools-hardening PROPERTIES
+    TIMEOUT 180 LABELS "tools;security;cli;integration")
+
   # Exact exit-code and stdout/stderr contracts, plus same-file and CRLF
   # regressions that the merged-stream smoke/regression scripts cannot see.
   add_test(NAME tools-cli
@@ -344,7 +367,8 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
       -P "${CMAKE_CURRENT_SOURCE_DIR}/test-tools-regressions.cmake")
   set_tests_properties(tools-regressions PROPERTIES TIMEOUT 600 LABELS "tools;cli;integration")
 
-  set_property(TEST tools-getopt tools-cli tools-smoke tools-regressions
+  set_property(TEST tools-getopt tools-common tools-hardening
+    tools-cli tools-smoke tools-regressions
     PROPERTY FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
 
   add_test(NAME tools-inventory

@@ -13,7 +13,6 @@
 
 #include <algorithm>
 #include <atomic>
-#include <charconv>
 #include <cstring>
 #include <exception>
 #include <filesystem>
@@ -84,31 +83,6 @@ struct SearchState
 	size_t keyId = 0; // guarded by mutex
 };
 
-/* Zeroing owner for a private key buffer. */
-class KeyBuffer
-{
-public:
-	explicit KeyBuffer (size_t size)
-		: m_Data (size)
-	{
-	}
-	KeyBuffer (const KeyBuffer &) = delete;
-	KeyBuffer & operator= (const KeyBuffer &) = delete;
-	KeyBuffer (KeyBuffer &&) noexcept = default;
-	KeyBuffer & operator= (KeyBuffer &&) = delete;
-
-	~KeyBuffer ()
-	{
-		if (!m_Data.empty ()) OPENSSL_cleanse (m_Data.data (), m_Data.size ());
-	}
-
-	uint8_t * data () { return m_Data.data (); }
-	const uint8_t * data () const { return m_Data.data (); }
-
-private:
-	std::vector<uint8_t> m_Data;
-};
-
 void CalculateW (const uint8_t block[64], uint32_t W[64])
 {
 	/*
@@ -120,7 +94,7 @@ void CalculateW (const uint8_t block[64], uint32_t W[64])
 		std::memcpy (&word, block + i * 4, sizeof (word));
 #ifdef _WIN32
 		W[i] = htobe32 (word);
-#else // from big endian to little endian ( swap )
+#else // convert the big-endian block word to host order
 		W[i] = be32toh (word);
 #endif
 	}
@@ -363,6 +337,13 @@ enum class Outcome
 	Failed
 };
 
+// Run one full search generation across `options.threads` workers.
+// Each worker gets a fresh key pair; the first match publishes the
+// nonce, address and key id under `state.mutex`. A worker exception
+// records `failed`, which wins over a match, while key-layout or
+// serialization mismatches fail before workers start. Returns Retry
+// when the throughput budgets expire without a match, Found after
+// writing the key, or Failed on any error.
 Outcome RunSearch (Options & options, std::string_view prefix, const std::regex * pattern,
 	const std::string & defaultOutputPath, unsigned int & attempts, unsigned int & foundKeys, SearchState & state)
 {
@@ -375,7 +356,7 @@ Outcome RunSearch (Options & options, std::string_view prefix, const std::regex 
 		state.keyId = 0;
 	}
 
-	std::vector<KeyBuffer> keyBuffers;
+	std::vector<i2p::tools::SecureBuffer> keyBuffers;
 	keyBuffers.reserve (static_cast<size_t> (options.threads));
 	size_t keyFileLen = 0;
 	for (int i = 0; i < options.threads; ++i)
@@ -570,16 +551,14 @@ ParseResult ParseArguments (int argc, char ** argv, Options & options)
 		case 'r': options.reg = true; break;
 		case 't':
 		{
-			const std::string_view input (optarg);
-			int value = 0;
-			const auto result = std::from_chars (input.data (), input.data () + input.size (), value);
-			if (result.ec != std::errc () || result.ptr != input.data () + input.size () || value < 1
-				|| value > static_cast<int> (MAX_THREADS))
+			const auto value = ParseBounded<int> (optarg ? std::string_view (optarg) : std::string_view (), 1,
+				static_cast<int> (MAX_THREADS));
+			if (!value)
 			{
 				std::cerr << "Invalid thread count" << std::endl;
 				return ParseResult::Error;
 			}
-			options.threads = value;
+			options.threads = *value;
 			break;
 		}
 		case 's':
@@ -627,6 +606,12 @@ int main (int argc, char * argv[])
 		usage (std::cerr);
 		return 1;
 	}
+	if (optind + 1 != argc)
+	{
+		std::cerr << "vain expects exactly one pattern" << std::endl;
+		usage (std::cerr);
+		return 1;
+	}
 	const std::string pattern (argv[optind]);
 
 	if (!options.reg && !IsBase32Prefix (pattern))
@@ -657,7 +642,8 @@ int main (int argc, char * argv[])
 		return 1;
 	}
 
-	// if threads less than 0, then we get from system count of CPUs cores
+	// A non-positive count selects the hardware concurrency, capped at
+	// MAX_THREADS; a single CPU or an unknown count runs one worker.
 	if (options.threads <= 0)
 	{
 		const unsigned int available = std::thread::hardware_concurrency ();

@@ -271,7 +271,7 @@ int main (int argc, char * argv[])
 			auto backend = ParseBackend (optarg);
 			if (!backend)
 			{
-				std::cerr << "routerinfo: unknown firewall backend: " << optarg << std::endl;
+				std::cerr << "routerinfo: unknown firewall backend" << std::endl;
 				return 1;
 			}
 			if (options.backend && *options.backend != *backend)
@@ -389,7 +389,7 @@ int main (int argc, char * argv[])
 		const std::string filename (argv[index]);
 		try
 		{
-			auto buffer = i2p::tools::ReadFile (filename);
+			auto buffer = i2p::tools::ReadFile (filename, i2p::data::MAX_RI_BUFFER_SIZE);
 			if (!buffer)
 			{
 				std::cerr << "routerinfo: " << buffer.error () << std::endl;

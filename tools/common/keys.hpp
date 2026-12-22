@@ -20,18 +20,23 @@
 #include <string>
 #include <string_view>
 #include <system_error>
+#include <utility>
 #include <vector>
 
 #include "FS.h"
 #include "Identity.h"
+#include "Modern.h"
 #include "file.hpp"
 
 namespace i2p::tools
 {
 /*
 	 * Owner of a private-key serialization. The destructor wipes the bytes
-	 * and the type is non-copyable/non-movable so it cannot be
-	 * accidentally left behind in a second buffer.
+	 * and the type is non-copyable so it cannot be accidentally left
+	 * behind in a second buffer. Moving transfers the allocation and
+	 * leaves the source empty, which lets containers hold several scoped
+	 * buffers without copying secrets; a move assignment wipes the bytes
+	 * already held by the destination before taking the new owner.
 	 *
 	 * The wipe covers the current `size()` bytes only: growing the buffer
 	 * leaves the freed, smaller allocation uncleansed, and `resize(0)`
@@ -50,8 +55,21 @@ public:
 	~SecureBuffer () { Wipe (m_Data); }
 	SecureBuffer (const SecureBuffer &) = delete;
 	SecureBuffer & operator= (const SecureBuffer &) = delete;
-	SecureBuffer (SecureBuffer &&) = delete;
-	SecureBuffer & operator= (SecureBuffer &&) = delete;
+	SecureBuffer (SecureBuffer && other) noexcept
+		: m_Data (std::move (other.m_Data))
+	{
+		other.m_Data.clear ();
+	}
+	SecureBuffer & operator= (SecureBuffer && other) noexcept
+	{
+		if (this != &other)
+		{
+			Wipe (m_Data);
+			m_Data = std::move (other.m_Data);
+			other.m_Data.clear ();
+		}
+		return *this;
+	}
 
 	uint8_t * data () { return m_Data.data (); }
 	const uint8_t * data () const { return m_Data.data (); }
@@ -71,7 +89,8 @@ private:
 	 *
 	 * The read is capped by the `ReadFile` default (16 MiB), so an
 	 * oversized file is refused before a buffer is allocated for it. The
-	 * whole input is wiped on both paths, including a parse failure.
+	 * whole input is wiped through a scope guard on every exit path,
+	 * including a parse failure or an allocation exception.
 	 *
 	 * @param path destination key file to read; it is opened read-only
 	 * and is never created, truncated or renamed by this helper.
@@ -80,23 +99,24 @@ private:
 	 * failure this object is left empty rather than partially populated;
 	 * callers must still stop and must not sign with it.
 	 * @return Success, or the file error, or `bad keys file format` for a
-	 *         truncated file or one with trailing bytes.
+	 *         truncated file, one with trailing bytes or no public
+	 *         destination.
 	 */
 inline i2p::expected<void, std::string> LoadPrivateKeys (const std::string & path, i2p::data::PrivateKeys & keys)
 {
 	auto input = ReadFile (path);
 	if (!input) return i2p::unexpected (input.error ());
+	i2p::modern::ScopeExit wipeInput ([&] { Wipe (*input); });
 	const size_t size = input->size ();
 	const size_t consumed = keys.FromBuffer (input->data (), size);
-	Wipe (*input);
-	if (!consumed || consumed != size) return i2p::unexpected ("bad keys file format");
+	if (!consumed || consumed != size || !keys.GetPublic ()) return i2p::unexpected ("bad keys file format");
 	return { };
 }
 
 /*
 	 * Replace a key file through the core staged writer: same directory,
-	 * fsync, owner-only mode and no in-place truncation. The original
-	 * bytes are unchanged, so existing key files stay interoperable.
+	 * fsync, owner-only mode and no in-place truncation. The on-disk
+	 * byte layout is unchanged, so existing key files stay interoperable.
 	 *
 	 * The byte layout is untouched, but the write is not a no-op when @a
 	 * data is empty: an empty span replaces the file with a zero-length
@@ -112,7 +132,7 @@ inline i2p::expected<void, std::string> LoadPrivateKeys (const std::string & pat
 	 */
 inline bool SavePrivateKeys (const std::string & path, std::span<const uint8_t> data)
 {
-	if (path.empty ()) return false;
+	if (path.empty () || path.find ('\0') != std::string::npos) return false;
 	const std::string_view contents = data.empty ()
 		? std::string_view ()
 		: std::string_view (reinterpret_cast<const char *> (data.data ()), data.size ());
@@ -134,6 +154,7 @@ inline bool SavePrivateKeys (const std::string & path, std::span<const uint8_t> 
 inline bool SameFile (const std::string & first, const std::string & second)
 {
 	if (first.empty () || second.empty ()) return false;
+	if (first.find ('\0') != std::string::npos || second.find ('\0') != std::string::npos) return false;
 	std::error_code error;
 	if (std::filesystem::equivalent (first, second, error) && !error) return true;
 	error.clear ();

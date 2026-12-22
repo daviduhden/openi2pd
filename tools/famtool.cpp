@@ -17,15 +17,19 @@
 #include <cstdio>
 #include <cstring>
 #include <iostream>
+#include <limits>
 #include <memory>
+#include <sstream>
 #include <string>
 #include <string_view>
+#include <utility>
 #include <vector>
 #include "common/getopt.h"
 #include "Crypto.h"
 #include "RouterInfo.h"
 #include "Base.h"
 #include "FS.h"
+#include "Modern.h"
 #include "common/file.hpp"
 #include "common/keys.hpp"
 #include "common/crypto.hpp"
@@ -107,7 +111,7 @@ static void printhelp (const std::string & name)
 	std::cout << "sign a router info with family signing key" << std::endl;
 	std::cout << name << " -s -n i2pfam -k myfam.pem -i router.keys -f router.info" << std::endl << std::endl;
 	std::cout << "verify signed router.info" << std::endl;
-	std::cout << name << " -V -n i2pfam -c myfam.pem -f router.info" << std::endl << std::endl;
+	std::cout << name << " -V -n i2pfam -c myfam.crt -f router.info" << std::endl << std::endl;
 }
 
 static bool IsP256Key (EVP_PKEY * pkey)
@@ -162,7 +166,11 @@ static bool GetP256PublicKey (EVP_PKEY * pkey, uint8_t * signingKey)
 
 static std::shared_ptr<Verifier> LoadCertificate (const std::string & filename)
 {
-	std::unique_ptr<BIO, decltype (&BIO_free)> bio (BIO_new_file (filename.c_str (), "r"), BIO_free);
+	auto input = i2p::tools::ReadFile (filename);
+	if (!input || input->empty () || input->size () > static_cast<size_t> (std::numeric_limits<int>::max ()))
+		return nullptr;
+	std::unique_ptr<BIO, decltype (&BIO_free)> bio (
+		BIO_new_mem_buf (input->data (), static_cast<int> (input->size ())), BIO_free);
 	std::unique_ptr<X509, decltype (&X509_free)> cert (
 		bio ? PEM_read_bio_X509 (bio.get (), nullptr, nullptr, nullptr) : nullptr, X509_free);
 	if (!cert) return nullptr;
@@ -188,7 +196,8 @@ static std::shared_ptr<Verifier> LoadCertificate (const std::string & filename)
 /// I2P family-signature wire form.
 /// @param family Validated family label.
 /// @param ident Router identity the signature is bound to.
-/// @param filename PEM private key of the family.
+/// @param filename PEM private key of the family; read with the tool's
+/// 16 MiB file cap and wiped after OpenSSL copies the key.
 /// @param sig Receives base64 of the raw signature; cleared on entry.
 /// @return false when the inputs are unusable or the key is not P-256.
 /// @warning The key file contents are never printed or logged.
@@ -198,7 +207,13 @@ static bool CreateFamilySignature (
 	sig.clear ();
 	if (family.size () + IdentHash::len > MAX_FAMILY_SIGNATURE_INPUT) return false;
 
-	std::unique_ptr<BIO, decltype (&BIO_free)> bio (BIO_new_file (filename.c_str (), "r"), BIO_free);
+	auto input = i2p::tools::ReadFile (filename);
+	if (!input || input->empty () || input->size () > static_cast<size_t> (std::numeric_limits<int>::max ()))
+		return false;
+	std::vector<uint8_t> pem = std::move (*input);
+	i2p::modern::ScopeExit wipePem ([&] { i2p::tools::Wipe (pem); });
+	std::unique_ptr<BIO, decltype (&BIO_free)> bio (
+		BIO_new_mem_buf (pem.data (), static_cast<int> (pem.size ())), BIO_free);
 	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> pkey (
 		bio ? PEM_read_bio_PrivateKey (bio.get (), nullptr, nullptr, nullptr) : nullptr, EVP_PKEY_free);
 	if (!pkey || !IsP256Key (pkey.get ())) return false;
@@ -255,7 +270,12 @@ static bool CreateFamilySignature (
 /// the certificate the public writer. Each file is replaced atomically,
 /// but the pair is not one transaction: a failure after the certificate
 /// was installed leaves that certificate in place without a matching
-/// key file.
+/// key file. Output paths that resolve to the same file as another
+/// written or read key/certificate/RouterInfo path are refused before
+/// any write, so signing cannot overwrite its router keys or family key
+/// and generation cannot overwrite the router keys. Signing checks the
+/// result of re-serializing the RouterInfo and reports a failure
+/// instead of saving and claiming an unchanged descriptor.
 /// `-o` is accepted for compatibility with the historical tool and
 /// ignored; `-v` only enables progress lines on stdout. The verdict
 /// (`signed`, `verified`) and progress lines are stdout data; usage
@@ -357,7 +377,7 @@ int main (int argc, char * argv[])
 	(void)outfile;
 	if (optind < argc)
 	{
-		std::cerr << "unexpected argument: " << argv[optind] << std::endl;
+		std::cerr << "unexpected argument" << std::endl;
 		usage (argv[0], std::cerr);
 		return 1;
 	}
@@ -381,12 +401,61 @@ int main (int argc, char * argv[])
 		usage (argv[0], std::cerr);
 		return 1;
 	}
-	// generate family key code
 	if (gen)
 	{
 		if (!privkey.size ()) privkey = fam + ".key";
 		if (!certfile.size ()) certfile = fam + ".crt";
-
+		if (i2p::tools::SameFile (privkey, certfile))
+		{
+			std::cerr << "refusing to use the same path for the private key and certificate" << std::endl;
+			return 1;
+		}
+	}
+	if (sign)
+	{
+		if (i2p::tools::SameFile (infofile, infile))
+		{
+			std::cerr << "refusing to overwrite the router keys file" << std::endl;
+			return 1;
+		}
+		if (i2p::tools::SameFile (infofile, privkey))
+		{
+			std::cerr << "refusing to overwrite the family private key file" << std::endl;
+			return 1;
+		}
+		if ((gen || verify) && i2p::tools::SameFile (infofile, certfile))
+		{
+			std::cerr << "refusing to overwrite the family certificate file" << std::endl;
+			return 1;
+		}
+		if (gen && i2p::tools::SameFile (privkey, infile))
+		{
+			std::cerr << "refusing to overwrite the router keys file" << std::endl;
+			return 1;
+		}
+		if (gen && i2p::tools::SameFile (certfile, infile))
+		{
+			std::cerr << "refusing to overwrite the router keys file" << std::endl;
+			return 1;
+		}
+	}
+	if (gen && verify)
+	{
+		if (i2p::tools::SameFile (infofile, privkey))
+		{
+			std::cerr << "refusing to overwrite the family private key file" << std::endl;
+			return 1;
+		}
+		if (i2p::tools::SameFile (infofile, certfile))
+		{
+			std::cerr << "refusing to use the same path for the certificate and router info" << std::endl;
+			return 1;
+		}
+	}
+	std::ostringstream out;
+	// generate family key code
+	if (gen)
+	{
 		std::string cn = fam + ".family.i2p.net";
 
 #if I2PD_HAVE_EVP_EC_GEN
@@ -418,7 +487,7 @@ int main (int argc, char * argv[])
 		}
 		EC_KEY * k_priv = key.release ();
 #endif
-		if (verbose) std::cout << "generated key" << std::endl;
+		if (verbose) out << "generated key" << std::endl;
 
 		std::unique_ptr<X509, decltype (&X509_free)> x (X509_new (), X509_free);
 		if (!x)
@@ -461,7 +530,7 @@ int main (int argc, char * argv[])
 			return 1;
 		}
 
-		if (verbose) std::cout << "signing cert" << std::endl;
+		if (verbose) out << "signing cert" << std::endl;
 		if (X509_sign (x.get (), evKey.get (), EVP_sha256 ()) == 0)
 		{
 			std::cerr << "cannot sign certificate" << std::endl;
@@ -492,19 +561,28 @@ int main (int argc, char * argv[])
 		char * certData = nullptr;
 		const long keyLen = keyWritten ? BIO_get_mem_data (keyBio.get (), &keyData) : 0;
 		const long certLen = certWritten ? BIO_get_mem_data (certBio.get (), &certData) : 0;
-		std::string keyPem (keyData ? keyData : "", keyLen > 0 ? static_cast<size_t> (keyLen) : 0);
+		i2p::modern::ScopeExit wipeKeyData (
+			[&]
+			{
+				if (keyData && keyLen > 0) OPENSSL_cleanse (keyData, static_cast<size_t> (keyLen));
+			});
+		i2p::tools::SecureBuffer keyPem (
+			keyData && keyLen > 0 ? static_cast<size_t> (keyLen) : 0);
+		if (!keyPem.empty ()) std::memcpy (keyPem.data (), keyData, keyPem.size ());
 		std::string certPem (certData ? certData : "", certLen > 0 ? static_cast<size_t> (certLen) : 0);
+		const std::string_view keyView = keyPem.empty ()
+			? std::string_view ()
+			: std::string_view (reinterpret_cast<const char *> (keyPem.data ()), keyPem.size ());
 		const bool wrote = keyWritten && certWritten && !keyPem.empty () && !certPem.empty ()
-			&& i2p::fs::AtomicWrite (certfile, certPem) && i2p::fs::AtomicWritePrivate (privkey, keyPem);
-		if (!keyPem.empty ()) OPENSSL_cleanse (keyPem.data (), keyPem.size ());
+			&& i2p::fs::AtomicWrite (certfile, certPem) && i2p::fs::AtomicWritePrivate (privkey, keyView);
 		if (!wrote)
 		{
 			std::cerr << "cannot write family key/certificate" << std::endl;
 			return 1;
 		}
-		if (verbose) std::cout << "wrote private key and certificate" << std::endl;
+		if (verbose) out << "wrote private key and certificate" << std::endl;
 
-		std::cout << "family " << fam << " made" << std::endl;
+		out << "family " << fam << " made" << std::endl;
 	}
 
 	if (sign)
@@ -528,7 +606,7 @@ int main (int argc, char * argv[])
 			return 1;
 		}
 
-		if (verbose) std::cout << "load " << infofile << std::endl;
+		if (verbose) out << "load " << infofile << std::endl;
 
 		PrivateKeys keys;
 		if (auto loaded = i2p::tools::LoadPrivateKeys (infile, keys); !loaded)
@@ -567,7 +645,7 @@ int main (int argc, char * argv[])
 
 		auto ident = ri.GetIdentHash ();
 
-		if (verbose) std::cout << "add " << ident.ToBase64 () << " to " << fam << std::endl;
+		if (verbose) out << "add " << ident.ToBase64 () << " to " << fam << std::endl;
 		std::string sig;
 		if (!CreateFamilySignature (fam, ident, privkey, sig))
 		{
@@ -576,14 +654,18 @@ int main (int argc, char * argv[])
 		}
 		ri.SetProperty (ROUTER_INFO_PROPERTY_FAMILY, fam);
 		ri.SetProperty (ROUTER_INFO_PROPERTY_FAMILY_SIG, sig);
-		if (verbose) std::cout << "signed " << sig << std::endl;
-		ri.CreateBuffer (keys);
+		if (!ri.CreateBuffer (keys))
+		{
+			std::cerr << "failed to sign router info" << std::endl;
+			return 1;
+		}
 		if (!ri.SaveToFile (infofile))
 		{
 			std::cerr << "failed to save to " << infofile << std::endl;
 			return 1;
 		}
-		std::cout << "signed" << std::endl;
+		if (verbose) out << "signed " << sig << std::endl;
+		out << "signed" << std::endl;
 	}
 
 	if (verify)
@@ -605,7 +687,7 @@ int main (int argc, char * argv[])
 			return 1;
 		}
 
-		if (verbose) std::cout << "load " << infofile << std::endl;
+		if (verbose) out << "load " << infofile << std::endl;
 
 		auto routerInfo = LoadRouterInfo (infofile);
 		if (!routerInfo)
@@ -649,12 +731,14 @@ int main (int argc, char * argv[])
 
 		std::vector<uint8_t> sigbuf (v->GetSignatureLen ());
 		if (sig.empty () || sigbuf.empty () || i2p::data::Base64ToByteStream (sig, sigbuf) != sigbuf.size ()
+			|| i2p::data::ByteStreamToBase64 (sigbuf.data (), sigbuf.size ()) != sig
 			|| !v->Verify (message.data (), message.size (), sigbuf.data ()))
 		{
 			std::cerr << "invalid signature" << std::endl;
 			return 1;
 		}
-		std::cout << "verified" << std::endl;
+		out << "verified" << std::endl;
 	}
-	return 0;
+	std::cout << out.str ();
+	return std::cout ? 0 : 1;
 }

@@ -1,7 +1,16 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 #
-# openi2pd: compile-free registration and RPC diagnostic privacy contract.
+# openi2pd: compile-free registration and RPC diagnostic privacy
+# contract.
+#
+# Rejected registration names and duplicate RPC requests are untrusted
+# operands. The registration tools must classify rejected names through
+# the shared tools/common/key.hpp grammar and print only the fixed
+# RecordNameErrorMessage text, never the supplied argv bytes; duplicate
+# RPC warnings stay fixed and operand-free. The script reads that
+# header, the three registration tools and TorrentsRPC.cpp. It is a
+# source-text guard, not a runtime capture of tool output.
 
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")

@@ -53,7 +53,7 @@ int main (int argc, char * argv[])
 
 			return 0;
 		}
-		std::cerr << "Unknown option: " << arg << "\nUsage: x25519 [--help|--usage|-h]" << std::endl;
+		std::cerr << "Unknown option\nUsage: x25519 [--help|--usage|-h]" << std::endl;
 		return 1;
 	}
 

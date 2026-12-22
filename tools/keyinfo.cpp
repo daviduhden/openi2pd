@@ -16,10 +16,12 @@
  *
  */
 
+#include "Base.h"
 #include "Identity.h"
 #include "I2PEndian.h"
 #include "LeaseSet.h"
 #include "Crypto.h"
+#include <openssl/crypto.h>
 #include <iostream>
 #include <fstream>
 #include <string>
@@ -105,6 +107,11 @@ static B33OfflineKeySummary DescribeB33OfflineKeys (
 	uint16_t numKeys = bufbe16toh (buf + offset - 2);
 	if (!numKeys)
 	{
+		if (batchLen != i2p::data::B33_OFFLINE_KEYS_HEADER_LENGTH)
+		{
+			std::cerr << "b33 offline keys: invalid or truncated data" << std::endl;
+			return summary;
+		}
 		// A header without records covers no day and contributes no key,
 		// so report the same absence as a key file without the section.
 		std::cerr << "b33 offline keys: no usable days in this key file" << std::endl;
@@ -161,6 +168,7 @@ static B33OfflineKeySummary DescribeB33OfflineKeys (
 		lastDate = date;
 		offset += recordLen;
 	}
+	if (complete && offset != batchLen) complete = false;
 
 	if (!complete)
 	{
@@ -228,7 +236,7 @@ int main (int argc, char * argv[])
 	}
 	if (optind + 1 != argc)
 	{
-		std::cerr << "unexpected extra argument: " << argv[optind + 1] << std::endl;
+		std::cerr << "unexpected extra argument" << std::endl;
 		return printHelp (argv[0], 2);
 	}
 
@@ -318,7 +326,16 @@ int main (int argc, char * argv[])
 	{
 		if (print_private)
 		{
-			std::cout << keys.ToBase64 () << std::endl;
+			i2p::tools::SecureBuffer buffer (keys.GetFullLen ());
+			const size_t len = keys.ToBuffer (buffer.data (), buffer.size ());
+			if (!len || len != buffer.size ())
+			{
+				std::cerr << "failed to serialize private key" << std::endl;
+				return 3;
+			}
+			std::string encoded = i2p::data::ByteStreamToBase64 (buffer.span ());
+			std::cout << encoded << std::endl;
+			if (!encoded.empty ()) OPENSSL_cleanse (encoded.data (), encoded.size ());
 		}
 		else if (print_dest)
 		{

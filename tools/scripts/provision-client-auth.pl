@@ -12,6 +12,7 @@ use warnings;
 use Digest::SHA qw(sha256_hex);
 use Fcntl qw(O_WRONLY O_CREAT O_EXCL O_RDONLY O_NONBLOCK LOCK_EX LOCK_NB);
 
+# Exclusive 0600 create; never replaces an existing token or policy.
 sub write_private {
     my ($path, $contents) = @_;
     sysopen my $out, $path, O_WRONLY | O_CREAT | O_EXCL, 0600
@@ -31,6 +32,8 @@ sub check_inputs {
             if $name !~ /\A[a-zA-Z0-9_-]{1,32}\z/xms || $seen{$name}++;
     }
     die "POSIX provisioning required\n" if $^O eq 'MSWin32';
+    # The working directory must be owned by the effective uid and
+    # inaccessible to groups and others; outputs are created inside it.
     my @parent = stat q{.};
     die "Use a private working directory\n"
         if !@parent || $parent[4] != $> || ($parent[2] & oct q{077});
@@ -126,3 +129,41 @@ sub provision {
 }
 
 provision(@ARGV);
+
+=head1 NAME
+
+provision-client-auth.pl - provision I2P application auth tokens
+
+=head1 SYNOPSIS
+
+    provision-client-auth.pl sam|i2cp|http USER [USER ...]
+    provision-client-auth.pl rotate|revoke USER
+
+=head1 DESCRIPTION
+
+Runs in a trusted, private POSIX working directory owned by the
+effective uid and inaccessible to groups/others. For C<sam>, C<i2cp> or
+C<http> it creates a fresh 0700 C<< <service>-clients >> directory
+holding one 0600 token file per public account name plus the
+C<< <service>.auth >> verifier mapping, published last by rename.
+C<rotate> and C<revoke> update C<sam.auth> under a non-blocking
+exclusive lock and recheck the locked file's device, inode and link
+count before replacing it.
+
+=head1 OUTPUT AND EXIT STATUS
+
+Prints nothing on success; operators read the generated token files.
+Any usage, permission, busy-policy, changed-file or I/O failure dies
+with a generic diagnostic that omits account operands and token values.
+
+=head1 DEPENDENCIES
+
+Core Perl plus Digest::SHA and C</dev/urandom>; POSIX only, no CPAN
+downloads.
+
+=head1 SECURITY
+
+Tokens and HTTP RFC 7616 HA1 verifiers are password equivalents. Files
+use C<O_EXCL> with mode 0600 under umask 0077, and no success output is
+written to stdout. A failed rotation may leave a private staging
+directory for explicit operator cleanup.

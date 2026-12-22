@@ -63,6 +63,7 @@ i2p::expected<std::string, std::string> ReadText (const char * path)
 	while (!text.empty () && (text.back () == '\n' || text.back () == '\r')) text.pop_back ();
 	if (text.find ('\n') != std::string::npos || text.find ('\r') != std::string::npos)
 		return i2p::unexpected ("step file must contain exactly one line");
+	if (text.find ('\0') != std::string::npos) return i2p::unexpected ("step file contains a NUL byte");
 	if (text.empty ()) return i2p::unexpected ("step file is empty");
 	return text;
 }

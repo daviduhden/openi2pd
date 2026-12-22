@@ -9,6 +9,7 @@
 #define I2PD_TOOLS_RESEED_HPP
 
 #include <algorithm>
+#include <cerrno>
 #include <cstdint>
 #include <filesystem>
 #include <set>
@@ -31,6 +32,7 @@
 #else
 #include <fcntl.h>
 #include <sys/stat.h>
+#include <sys/types.h>
 #include <unistd.h>
 #endif
 
@@ -38,6 +40,9 @@ namespace i2p::tools::reseed
 {
 namespace fs = std::filesystem;
 using Bytes = std::vector<uint8_t>;
+// Export publishes between Minimum and Maximum peer records; Maximum
+// bounds an operator-generated sample while Minimum is the core
+// bootstrap floor.
 inline constexpr size_t Minimum = data::bootstrap::Minimum, Maximum = 100;
 
 namespace detail
@@ -54,7 +59,10 @@ namespace detail
 #endif
 	}
 
-	// Inspect the opened leaf. The operator owns the parent hierarchy.
+	// Inspect the opened leaf. The operator owns the parent hierarchy;
+	// reject a symlink/reparse point, directory, hard-linked entry,
+	// empty file or one larger than MAX_RI_BUFFER_SIZE. Any failure
+	// returns an empty buffer so the caller skips the entry.
 	inline Bytes Read (const fs::path & path)
 	{
 		Bytes bytes;
@@ -80,7 +88,18 @@ namespace detail
 		if (fstat (file, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1 || info.st_size <= 0
 			|| static_cast<uint64_t> (info.st_size) > data::MAX_RI_BUFFER_SIZE) return {};
 		bytes.resize (static_cast<size_t> (info.st_size));
-		if (read (file, bytes.data (), bytes.size ()) != info.st_size) return {};
+		size_t offset = 0;
+		while (offset < bytes.size ())
+		{
+			const ssize_t count = read (file, bytes.data () + offset, bytes.size () - offset);
+			if (count < 0)
+			{
+				if (errno == EINTR) continue;
+				return {};
+			}
+			if (count == 0) return {};
+			offset += static_cast<size_t> (count);
+		}
 #endif
 		return bytes;
 	}
@@ -118,6 +137,8 @@ inline size_t Export (const fs::path & root, const fs::path & destination)
 
 	std::vector<fs::path> paths;
 	constexpr std::string_view alphabet = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-~";
+	// Bound the directory walk independently of the selected sample so
+	// a large cache cannot make one export scan without limit.
 	size_t visited = 0;
 	for (char shard : alphabet)
 	{

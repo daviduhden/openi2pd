@@ -25,7 +25,7 @@ int main (int argc, char * argv[])
 	if (argc > 1)
 	{
 		const std::string_view option (argv[1]);
-		if (option == "-h" || option == "--help")
+		if (argc == 2 && (option == "-h" || option == "--help"))
 		{
 			std::cout << "Usage: b33address < base64-destination" << std::endl;
 			return 0;
@@ -87,7 +87,7 @@ int main (int argc, char * argv[])
 		return 1;
 	}
 	auto ident = std::make_shared<i2p::data::IdentityEx> ();
-	if (ident->FromBase64 (base64))
+	if (ident->FromBase64 (base64) && ident->IsValid () && ident->ToBase64 () == base64)
 	{
 		const auto sigType = ident->GetSigningKeyType ();
 		if (!IsBlindableSigningKeyType (sigType))

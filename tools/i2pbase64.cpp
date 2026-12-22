@@ -40,6 +40,9 @@ void printUsage (const char * exe, std::ostream & out)
 	out << "usage: " << exe << " [-d] [filename]" << std::endl;
 }
 
+// Windows text-mode stdio would translate line endings and treat 0x1A
+// as EOF, corrupting binary input or output; switch both streams to
+// binary before any read or write.
 void SetBinaryStdio ()
 {
 #ifdef _WIN32
@@ -141,7 +144,11 @@ int Decode (std::istream & input, std::ostream & output)
 				}
 				// A complete quartet needs at most three output bytes, so
 				// one chunk of quartets always fits outbuf.
-				if (!WriteAll (output, std::span<const uint8_t> (outbuf).first (decodedBytes))) return 1;
+				if (!WriteAll (output, std::span<const uint8_t> (outbuf).first (decodedBytes)))
+				{
+					std::cerr << "write error" << std::endl;
+					return 1;
+				}
 				pending.erase (0, complete);
 			}
 		}
@@ -169,9 +176,18 @@ int Decode (std::istream & input, std::ostream & output)
 		std::cerr << "truncated base64 input" << std::endl;
 		return 1;
 	}
+	output.flush ();
+	if (!output)
+	{
+		std::cerr << "write error" << std::endl;
+		return 1;
+	}
 	return 0;
 }
 
+// Encode in chunks whose input length is a multiple of three so no
+// base64 padding appears at a chunk seam; each chunk is written as one
+// string and a failed write stops the stream.
 int Encode (std::istream & input, std::ostream & output)
 {
 	std::array<uint8_t, CHUNK_SIZE * 3> inbuf { };
@@ -184,7 +200,11 @@ int Encode (std::istream & input, std::ostream & output)
 			const std::span<const uint8_t> chunk
 				= std::span<const uint8_t> (inbuf).first (static_cast<size_t> (readSize));
 			const auto encoded = i2p::data::ByteStreamToBase64 (chunk);
-			if (!WriteAll (output, std::string_view (encoded))) return 1;
+			if (!WriteAll (output, std::string_view (encoded)))
+			{
+				std::cerr << "write error" << std::endl;
+				return 1;
+			}
 		}
 		if (input.bad ())
 		{
@@ -197,6 +217,12 @@ int Encode (std::istream & input, std::ostream & output)
 			std::cerr << "read error" << std::endl;
 			return 1;
 		}
+	}
+	output.flush ();
+	if (!output)
+	{
+		std::cerr << "write error" << std::endl;
+		return 1;
 	}
 	return 0;
 }

@@ -28,6 +28,18 @@ extern "C"
 namespace
 {
 int g_OptionPosition = 1;
+int g_OptionArgIndex = -1;
+
+void ResetCursor (int index)
+{
+	g_OptionArgIndex = index;
+	g_OptionPosition = 1;
+}
+
+void SyncCursor (int index)
+{
+	if (g_OptionArgIndex != index || g_OptionPosition <= 0) ResetCursor (index);
+}
 
 void ReportUnknown (const char * argv0, int option)
 {
@@ -53,23 +65,32 @@ void ReportUnknown (const char * argv0, int option)
 extern "C" int getopt (int argc, char * const argv[], const char * optstring)
 {
 	optarg = nullptr;
-	if (!argv || !optstring || optind >= argc) return -1;
+	if (!argv || !optstring || optind >= argc)
+	{
+		ResetCursor (optind);
+		return -1;
+	}
 
 	const char * argument = argv[optind];
-	if (!argument || argument[0] != '-' || argument[1] == '\0') return -1;
+	if (!argument || argument[0] != '-' || argument[1] == '\0')
+	{
+		ResetCursor (optind);
+		return -1;
+	}
 	if (argument[1] == '-')
 	{
 		// A bare -- terminates option processing. Long options are handled by
 		// getopt_long(), which sees the argument before delegating here.
 		if (argument[2] == '\0') ++optind;
+		ResetCursor (optind);
 		return -1;
 	}
-	if (g_OptionPosition <= 0) g_OptionPosition = 1;
+	SyncCursor (optind);
 	const char option = argument[g_OptionPosition];
 	if (option == '\0')
 	{
 		++optind;
-		g_OptionPosition = 1;
+		ResetCursor (optind);
 		return getopt (argc, argv, optstring);
 	}
 	++g_OptionPosition;
@@ -82,7 +103,7 @@ extern "C" int getopt (int argc, char * const argv[], const char * optstring)
 		if (argument[g_OptionPosition] == '\0')
 		{
 			++optind;
-			g_OptionPosition = 1;
+			ResetCursor (optind);
 		}
 		return '?';
 	}
@@ -93,12 +114,12 @@ extern "C" int getopt (int argc, char * const argv[], const char * optstring)
 		{
 			optarg = const_cast<char *> (argument + g_OptionPosition);
 			++optind;
-			g_OptionPosition = 1;
+			ResetCursor (optind);
 		}
 		else
 		{
 			++optind;
-			g_OptionPosition = 1;
+			ResetCursor (optind);
 			if (optind >= argc)
 			{
 				if (opterr) std::cerr << argv[0] << ": option requires an argument -- '" << option << "'\n";
@@ -106,12 +127,13 @@ extern "C" int getopt (int argc, char * const argv[], const char * optstring)
 				return optstring[0] == ':' ? ':' : '?';
 			}
 			optarg = argv[optind++];
+			ResetCursor (optind);
 		}
 	}
 	else if (argument[g_OptionPosition] == '\0')
 	{
 		++optind;
-		g_OptionPosition = 1;
+		ResetCursor (optind);
 	}
 	return static_cast<unsigned char> (option);
 }
@@ -136,12 +158,17 @@ extern "C" int getopt_long (
 {
 	optarg = nullptr;
 	if (optionIndex) *optionIndex = -1;
-	if (!argv || optind >= argc) return -1;
+	if (!argv || optind >= argc)
+	{
+		ResetCursor (optind);
+		return -1;
+	}
 
 	const char * argument = argv[optind];
 	if (argument && argument[0] == '-' && argument[1] == '-' && argument[2] == '\0')
 	{
 		++optind;
+		ResetCursor (optind);
 		return -1;
 	}
 	if (!argument || argument[0] != '-' || argument[1] != '-' || argument[2] == '\0')
@@ -154,6 +181,7 @@ extern "C" int getopt_long (
 	{
 		if (opterr) std::cerr << argv[0] << ": unrecognized option '" << argument << "'\n";
 		++optind;
+		ResetCursor (optind);
 		return '?';
 	}
 
@@ -172,6 +200,7 @@ extern "C" int getopt_long (
 				if (optind >= argc)
 				{
 					if (opterr) std::cerr << argv[0] << ": option '--" << entry.name << "' requires an argument\n";
+					ResetCursor (optind);
 					return '?';
 				}
 				value = argv[optind];
@@ -181,11 +210,13 @@ extern "C" int getopt_long (
 		{
 			if (opterr) std::cerr << argv[0] << ": option '--" << entry.name << "' does not take an argument\n";
 			++optind;
+			ResetCursor (optind);
 			return '?';
 		}
 
 		optarg = const_cast<char *> (value);
 		++optind;
+		ResetCursor (optind);
 		if (entry.flag)
 		{
 			*entry.flag = entry.val;
@@ -196,6 +227,7 @@ extern "C" int getopt_long (
 
 	if (opterr) std::cerr << argv[0] << ": unrecognized option '" << argument << "'\n";
 	++optind;
+	ResetCursor (optind);
 	return '?';
 }
 

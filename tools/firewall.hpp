@@ -71,9 +71,10 @@ inline const char * L4Protocol (Transport transport)
 }
 
 /*
-	 * Parse and validate an address/port/transport tuple. Numeric
-	 * addresses only: RouterInfo files are untrusted, and a hostname would
-	 * make the generated rules depend on DNS.
+	 * True when `text` contains only characters valid in a numeric IPv4
+	 * or IPv6 literal (hex digits, ':' and '.'). This is a lexical
+	 * pre-check, not a parser: scope IDs, brackets and whitespace are
+	 * excluded before make_address() can normalize them into rule text.
 	 */
 inline bool IsNumericAddressText (std::string_view text)
 {
@@ -284,6 +285,13 @@ inline bool IsSafeRuleTag (std::string_view value)
 		});
 }
 
+/*
+	 * Quote-safe escaping for a PowerShell single-quoted literal: each
+	 * apostrophe is doubled and CR/LF are dropped so a value cannot end
+	 * the string or inject a second command. Other characters pass
+	 * through; callers still restrict input with IsSafeRuleTag() and
+	 * endpoint validation before rendering.
+	 */
 inline std::string EscapePowerShell (std::string_view value)
 {
 	std::string escaped;
@@ -387,6 +395,12 @@ inline bool IsSelectedByFamily (const Endpoint & endpoint, const RenderOptions &
 	return false;
 }
 
+/*
+	 * Render one endpoint for the selected backend. The endpoint is
+	 * revalidated here so a manually built aggregate cannot bypass the
+	 * public-address policy; an invalid endpoint or unsafe nft/rule tag
+	 * yields std::nullopt instead of partial rule text.
+	 */
 inline std::optional<std::string> Render (const Endpoint & endpoint, const RenderOptions & options)
 {
 	if (!IsValidEndpoint (endpoint)) return std::nullopt;

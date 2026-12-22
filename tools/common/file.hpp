@@ -75,8 +75,17 @@ inline i2p::expected<std::vector<uint8_t>, std::string> ReadFile (
 	return data;
 }
 
+// Write a whole buffer through a fresh truncating open. POSIX creates
+// or truncates with mode 0600, rejects a symlink leaf where O_NOFOLLOW
+// is available, and tightens the owner-only mode; Windows truncates in
+// place and follows links, with the mode change best-effort. Neither
+// path fsyncs or replaces atomically, and a failed write leaves a
+// partial file, so durable private material must use SavePrivateKeys()
+// or the core atomic writer instead. Returns false on open, mode,
+// write, close or size failure.
 inline bool WriteFile (const std::string & path, std::span<const uint8_t> data)
 {
+	if (path.empty () || path.find ('\0') != std::string::npos) return false;
 	if (data.size () > static_cast<size_t> (std::numeric_limits<std::streamsize>::max ())) return false;
 #ifdef _WIN32
 	{
@@ -96,10 +105,9 @@ inline bool WriteFile (const std::string & path, std::span<const uint8_t> data)
 	// treats an existing non-regular leaf as a normal write failure.
 	int fd = ::open (path.c_str (), O_WRONLY | O_CREAT | O_TRUNC | O_CLOEXEC | O_NOFOLLOW, 0600);
 	if (fd < 0) return false;
-	(void)::fchmod (fd, S_IRUSR | S_IWUSR);
+	bool ok = ::fchmod (fd, S_IRUSR | S_IWUSR) == 0;
 	const uint8_t * cursor = data.data ();
-	size_t remaining = data.size ();
-	bool ok = true;
+	size_t remaining = ok ? data.size () : 0;
 	while (remaining)
 	{
 		ssize_t written;
@@ -114,7 +122,11 @@ inline bool WriteFile (const std::string & path, std::span<const uint8_t> data)
 		remaining -= static_cast<size_t> (written);
 	}
 	int savedErrno = errno;
-	::close (fd);
+	if (::close (fd) != 0 && ok)
+	{
+		ok = false;
+		savedErrno = errno;
+	}
 	errno = savedErrno;
 	return ok;
 #endif
@@ -126,7 +138,13 @@ inline bool WriteFile (const std::string & path, const uint8_t * data, size_t si
 	return WriteFile (path, std::span<const uint8_t> (data, data ? size : 0));
 }
 
-/* Best-effort erasure of private key material. */
+/*
+ * Best-effort erasure of private key material. Cleanses only the
+ * current `size()` bytes before clearing the vector; bytes trimmed by
+ * an earlier resize or left in unused capacity are not covered, so use
+ * this for a scoped staging buffer rather than long-lived secret
+ * storage.
+ */
 inline void Wipe (std::vector<uint8_t> & data)
 {
 	if (!data.empty ()) OPENSSL_cleanse (data.data (), data.size ());
