@@ -151,11 +151,14 @@ handle flags live in `TuiServerWin32.cpp` and require review on a Windows host:
    exits or crashes, the listener remains available for a later client.
 
 The client also verifies the server before sending a request: it reads the
-pipe server process image and requires `i2pd.exe`, then requires the server
-user SID to be the TUI's own SID or `LocalSystem`, or requires either token to
-be a member of Administrators. A different image or unauthorized user is
-refused. This is defence in depth against a same-machine process that wins the
-pipe name. Renaming the daemon executable requires updating this check.
+pipe server process image and requires `i2pd.exe`, then checks only the server
+token's user SID. That SID must be the TUI's own user SID or `LocalSystem`, or
+the server token must be a member of the built-in Administrators group. The
+client reads its own token only to obtain its user SID for comparison and does
+not authorize based on its own group membership. A different image or
+unauthorized server is refused. This is defence in depth against a
+same-machine process that wins the pipe name. Renaming the daemon executable
+requires updating this check.
 
 A same-account process is already inside the router's trust boundary: it can
 read the router keys and data directory. The pipe ACL is therefore a
@@ -186,7 +189,9 @@ TUI does not read `router.keys`.
 
 ## Wire protocol and limits
 
-One request per line, ASCII:
+One request per line, ASCII. [TUI IPC](tui-ipc.md) is the canonical verb
+registry and parser-limit reference; the examples below are illustrative,
+not an exhaustive list.
 
 ```
 I2PDTUI/1 STATE
@@ -206,9 +211,6 @@ I2PDTUI/1 ADMIN SHUTDOWN GRACEFUL|IMMEDIATE|CANCEL
 I2PDTUI/1 ADMIN RELOAD TUNNELS
 I2PDTUI/1 ADMIN BANDWIDTH K|L|M|N|O|P|X
 I2PDTUI/1 ADMIN SHARE 0..100
-See [TUI IPC](tui-ipc.md) for the canonical verb registry, including
-`TORRENT-TUNNELS`, `TORRENTS`, the administrative verbs and the torrent
-commands. The examples below are illustrative, not an exhaustive list.
 I2PDTUI/1 TORRENTS <tunnel-index> [limit]
 I2PDTUI/1 TORRENT-* ...
 I2PDTUI/1 PING
@@ -231,18 +233,26 @@ I2PDTUI/1 ERR <error-code> <message-length>\n<message>
 | Address-book records per request | 200 |
 | Torrent file records per request | 1000 |
 | Torrent argument | 2048 bytes |
-| Administrative argument | 16 bytes |
+| Tunnel service name | 64 bytes |
+| Address destination | 1024 bytes |
+| Managed tunnel profile record | 1024 bytes |
+| Subscription URL | 512 bytes |
+| Administrative log-level token | 16 bytes |
 | Response header line | 128 bytes |
 
 Router snapshots are read-only. Torrent actions are explicit protocol commands,
 are confirmed in the TUI and are mediated by the daemon's torrent service
 thread. `ADMIN` exposes a closed set of typed operations (transit, log level,
-reseed, shutdown/cancel, tunnel reload, bandwidth and share); the IPC thread
+reseed, shutdown/cancel, tunnel reload, bandwidth, share, bounded address-book
+and subscription edits, and typed tunnel/profile actions); the IPC thread
 submits them to a fixed daemon-owned queue and never mutates router, tunnel,
-NetDb or logger state itself. They are not persisted to the configuration file,
-accept no path/URL/generic option, and never execute a command or open a file on
-the IPC thread. The Windows named-pipe DACL remains the authorization boundary
-for these operations.
+NetDb or logger state itself. They are not persisted to the configuration
+file, accept no arbitrary/generic path, generic URL or generic option, and
+never execute a command on the IPC thread. Within this `ADMIN` set, the only
+URL operands are the bounded `http(s)` subscription URLs (at most 512 bytes);
+`16 bytes` applies only to the `ADMIN LOGLEVEL` token, while destinations,
+profile records and service names have the limits above. The Windows
+named-pipe DACL remains the authorization boundary for these operations.
 
 ## Build and install
 

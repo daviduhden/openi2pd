@@ -1,9 +1,30 @@
 
 Files: usr/bin/i2pd
+Copyright: 2013-2026 The PurpleI2P Project
+           2026 David Uhden Collado
+           The respective copyright holders of the bundled third-party components
+License: BSD-3-Clause and bundled-third-party
 Comment: The binary statically links the following third-party components.
  OpenSSL - Apache-2.0
  Boost (program_options, json, url) - BSL-1.0
  zlib - Zlib
  miniupnpc - BSD-3-Clause
  musl - MIT
- libstdc++ and libgcc - GPL-3.0+ with GCC Runtime Library Exception
+ libstdc++ and libgcc - GPL-3.0-or-later with GCC Runtime Library Exception
+
+License: bundled-third-party
+ The prebuilt binary statically links the following third-party components
+ under their respective licenses, as also listed in the upstream
+ contrib/static/BUNDLED-NOTICES inventory. Their own licenses apply to those
+ components and take precedence over the project's BSD-3-Clause terms.
+ .
+ OpenSSL - Apache-2.0
+ Boost (program_options, json, url) - BSL-1.0
+ zlib - Zlib
+ miniupnpc - BSD-3-Clause
+ musl - MIT
+ libstdc++ and libgcc - GPL-3.0-or-later with GCC Runtime Library Exception
+ .
+ On Debian systems, the complete text of the Apache License 2.0 and the
+ GNU General Public License version 3 can be found in
+ /usr/share/common-licenses/Apache-2.0 and /usr/share/common-licenses/GPL-3.

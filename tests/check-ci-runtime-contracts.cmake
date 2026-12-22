@@ -490,8 +490,34 @@ require_runtime_source("libi2pd_client/I2PService.cpp"
   "try\n\t\t\t{\n\t\t\t\tprevious->timer.cancel ();\n\t\t\t}")
 require_runtime_order("daemon/UnixDaemon.cpp"
   "bool DaemonUnix::start ()" "bool DaemonUnix::stop ()"
-  "PrepareTorrentStorageSupervisor (root.string (), error)" "ForbidProcessCreation ();"
+  "PrepareTorrentStorageSupervisor (root.string (), error)"
+  "if (usePledge || useUnveil)" "ForbidProcessCreation ();"
   "pledge (startupPromises.c_str ()")
+require_runtime_source("daemon/UnixDaemon.cpp"
+  "ValidateOpenBSDRuntimePromises (*selected, runtimeWindow)")
+require_runtime_source("tests/test-privsep-openbsd-policy.cpp"
+  "OpenBSDRequiredRuntimePromises (runtimeWindow)")
+require_runtime_source("tests/test-privsep-openbsd-policy.cpp"
+  "ValidateOpenBSDRuntimePromises (")
+require_runtime_source("tests/test-privsep-openbsd-policy.cpp"
+  "assert (!check (\"\", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());")
+require_runtime_source("tests/test-privsep-openbsd-policy.cpp"
+  "assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Log, logConfig).has_value ());")
+require_runtime_source("daemon/Daemon.cpp"
+  "Daemon: privsep.log requires log = file or log = syslog")
+require_runtime_order("daemon/Daemon.cpp"
+  "void Daemon_Singleton::RunPrivsepLogSupervisor ()"
+  "log records are dropped (no local fallback)"
+  "if (!d->privsepCanRestart || i2p::privsep::IsProcessCreationForbidden ())")
+require_runtime_order("privsep/Supervisor.cpp"
+  "Promote the already-configured reserve"
+  "return protocolFailed ? 1 : 0;"
+  "status.NoteRestarting (LOG_WORKER, generation + 1, budget.Restarts (), \"log worker exited\");"
+  "std::this_thread::sleep_for (*delay);"
+  "worker = std::move (reserveWorker);"
+  "++generation;"
+  "status.NoteReady (LOG_WORKER, generation, budget.Restarts ());"
+  "budget.NoteReady (std::chrono::steady_clock::now ());")
 require_runtime_order("privsep/Supervisor.cpp"
   "bool PrepareTorrentStorageSupervisor (" "SpawnSupervisedTorrentStorage (int rootFd"
   "IsProcessCreationForbidden ()" "SpawnDetachedWorkerWithRoot (\"torrent-storage-inherited\", directory.fd)"

@@ -10,7 +10,32 @@ Documents project documentation.
 
 # I2P Java interoperability audit
 
-## 4.0.0 compatibility gates
+## 4.1.0 compatibility gates
+
+Status: **Implemented / static; Pending CI compilation; Pending CI tests.**
+openi2pd 4.1.0 is a hardening and stability release on the published 4.0.0
+baseline. It keeps I2P protocol 0.9.70 on network ID 2 and IPC protocol 6;
+no wire message or persisted format changes are introduced. The pinned Java
+comparison target remains I2P Java 2.14.1 at peeled commit
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with historical 2.13.0 and
+2.14.0 audit/fixture provenance retained below. Scoped differential and CI
+evidence remains pending; no live Java-to-native interoperability is claimed.
+
+| Boundary | Post-4.0.0 static changes | Required evidence |
+|---|---|---|
+| RouterInfo, netDb, LeaseSet | Update staging, expiration/key/option checks, lookup/store correlation, stale-callback suppression, persistence replacement and validation hardened. `router.version` still comes from `I2P_VERSION` (0.9.70); network ID stays 2. | Parse signed records independently before and after restart, exercise malformed/partial/expired records, concurrent lookup/store completions and reachable IPv4/IPv6 endpoints. |
+| NTCP2, SSU2, ratchet and crypto | Handshake ownership, options/padding snapshots, deadlines, fail-state/proxy sequencing, relay/PeerTest/HolePunch policy, signatures, out-of-session state and X25519/Ed25519/RedDSA/ML-KEM/ratchet failure paths hardened; no new provider capability advertised. | Run provider-failure controls, hybrid and classical peer sessions, NAT migration, replay, loss/retry and timing recovery. |
+| Tunnels, I2NP and garlic | Bounded garlic queue wakeups and batch ownership, tunnel message/delivery validation and failure handling tightened; no new message or persisted layout. | Replay delayed/dropped/duplicate messages, queue saturation, cancellation/restart and multi-hop peer paths. |
+| Reseed, address book and naming | Reseed lifecycle/cancellation, bounded sources/bundles, address-book staging/atomic persistence and destination matching hardened; signed SU3, anchors, blinded names and subscription policy retained. | Verify positive/negative bundles, unavailable sources, persistence/restart, signed updates and retraction behavior. |
+| SAM, I2CP, Streaming, Datagram and BOB | Bounded framing/session lifecycle, independent I2CP directional burst limits, authenticated Datagram3 promotion, blinding-info validation, command ownership and shutdown paths corrected. | Cover overload, port isolation, replacement, cancellation, restart and real client flows; no live differential result is implied. |
+| Proxies, services and IPC | HTTP/SOCKS parsing/limits, tunnel filter/target handling, proxy handoff teardown, typed IPC refusals/cancellation/stale replies and worker credential/channel checks hardened; scoped roles, not global separation. | Exercise malformed framing, blocked targets, credential redaction, stale/canceled replies, denied capabilities and worker-loss/restart cases. |
+
+The [4.1.0 readiness register](release/4.1.0-readiness.md) tracks candidate
+validation and the distinction between static comparison, historical tests
+and pending dynamic evidence. The [4.0.0 readiness register](release/4.0.0-readiness.md)
+remains the historical record for the previous release.
+
+### Historical 4.0.0 compatibility gates
 
 | Boundary | Working tree | Required evidence |
 |---|---|---|
@@ -19,9 +44,6 @@ Documents project documentation.
 | netDb, LeaseSets, I2NP, garlic and tunnels | Check stale lookup and publication callbacks and mandatory wrapping. No new message or persisted layout. | Replay delayed drops across retries and exercise independent floodfill and tunnel peers. |
 | Reseed and naming | Retain signed SU3, trust anchors, blinded names and subscription policy. | Verify positive and negative bundles, unavailable sources and name persistence. |
 | SAM, I2CP, streaming and datagrams | Pending delivery has bounded admission and session identity checks in SAM. | Cover overload, port isolation, replacement, cancellation and restart with real clients. |
-
-The [readiness report](release/4.0.0-readiness.md) tracks the distinction
-between comparison, historical tests and candidate validation.
 
 ## Approved comparison scope
 
@@ -1161,7 +1183,7 @@ No claim of "fully compatible" is made until these are executed.
 See [`tests/interop/README.md`](../tests/interop/README.md) and
 [`tests/interop/check-reference.sh`](../tests/interop/check-reference.sh).
 For new differential runs, the harness configuration must match the pinned
-Java 2.14.0 target commit above. Earlier 2.13.0 fixtures and results retain their original provenance.
+Java 2.14.1 target commit above. Earlier 2.13.0 and 2.14.0 fixtures and results retain their original provenance.
 It requires an isolated loopback network and is a test procedure, not a Java
 build/runtime dependency. No result in this document becomes validated until
 the dynamic run is recorded.
@@ -1531,10 +1553,12 @@ interoperable or complete by this fixture, documentation or CI note.
 
 ## December 22 I2CP bandwidth comparison
 
-The latest stable Java tag was rechecked against both remotes.
-`i2p-2.14.1` peels from `1e85daffd1d5ab4add91a0fc7af30525dcca2808`
-to `a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Development suffixes
-remain separate. See the [I2CP specification](https://i2p.net/en/docs/specs/i2cp/)
+The latest stable Java tag was rechecked against the official
+`i2p/i2p.i2p` remote. `i2p-2.14.1` peels from
+`1e85daffd1d5ab4add91a0fc7af30525dcca2808` to
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`. Development-master revisions
+and suffixes remain separate and are not stable acceptance targets. See the
+[I2CP specification](https://i2p.net/en/docs/specs/i2cp/)
 and [Java handleGetBWLimits](https://github.com/i2p/i2p.i2p/blob/a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7/router/java/src/net/i2p/router/client/ClientMessageEventListener.java#L838-L845).
 
 Java reads each direction independently. Native replies now resolve

@@ -188,7 +188,11 @@ Limits:
 | Service records/request | 200 |
 | Address-book records/request | 200 |
 | Tunnel records/request | 200 |
-| Administrative argument | 16 bytes |
+| Tunnel service name | 64 bytes |
+| Address destination | 1024 bytes |
+| Managed tunnel profile record | 1024 bytes |
+| Subscription URL | 512 bytes |
+| Administrative log-level token | 16 bytes |
 | Torrent records/request | 200 |
 | Torrent argument | 2048 bytes |
 | Configuration records/request | 128 |
@@ -535,10 +539,16 @@ shutdown paths; immediate shutdown requires a separate typed confirmation in
 the TUI. `ADMIN RELOAD TUNNELS` reuses the client tunnel reload path. Bandwidth
 accepts only the one-letter classes `K/L/M/N/O/P/X`; share accepts `0..100`.
 
-None of these commands writes the configuration file, accepts a path, URL or
-shell string, or exposes a generic option name. Changes last for the current
-router process and are reported by the next `STATE`/`CONFIG` snapshot. Arguments
-are validated before dispatch and trailing tokens are rejected.
+None of these commands writes the configuration file, opens or writes an
+arbitrary filesystem path, runs a shell string, or exposes a generic option
+name. The only URL operands are the bounded `http(s)` subscription values of
+`ADDRESS-SUB-ADD`/`ADDRESS-SUB-REMOVE` (at most 512 bytes, validated again by
+the address book). The `16-byte` administrative argument limit applies only to
+the `ADMIN LOGLEVEL` token; other typed `ADMIN` operands use the destination,
+profile, service-name, hash and subscription limits above. Changes last for
+the current router process and are reported by the next `STATE`/`CONFIG`
+snapshot. Arguments are validated before dispatch and trailing tokens are
+rejected.
 
 ## Data exposed
 
@@ -594,9 +604,9 @@ need. `router.hash` is the public IdentHash.
    name. The IPC thread only submits to the daemon-owned fixed queue and waits
    boundedly; reseed, reload, shutdown, bandwidth, share, transit and logger
    updates execute on the daemon thread. No command performs arbitrary
-   configuration writes, accepts a path/URL, or runs unbounded work on the IPC
-   thread. Any future command must remain operation-specific and validate its
-   complete input.
+   configuration writes, accepts an arbitrary/generic path or URL, or runs
+   unbounded work on the IPC thread. Any future command must remain
+   operation-specific and validate its complete input.
 5. **Terminal safety.** Log control characters are flattened in the log ring;
    the protocol also escapes newlines/backslashes. The TUI prints with
    `addnstr`, never as a format string.
@@ -819,8 +829,9 @@ No live TUI session or visual comparison has been executed for this change.
   all atomic. TSan validation is pending; see `security-audit.md`.
 - Version 1 has the closed typed administrative set described above, executed
   through a fixed daemon-owned queue. Floodfill changes, arbitrary configuration
-  writing, paths, URLs and generic command execution remain intentionally
-  unavailable. Toggling transit does not modify existing tunnels.
+  writing, arbitrary/generic path or URL operations and generic command
+  execution remain intentionally unavailable. Toggling transit does not modify
+  existing tunnels.
 - `CONFIG` is a read-only snapshot. Editing is pending: it needs (a) a named
   allowlist with per-option type/range validation, (b) reuse of the existing
   daemon main-loop command queue so `SetOption()`/subsystem updates never run
@@ -870,8 +881,10 @@ catalogs.
   `y/yes/s/sí/д/да`.
 - Counts use `ntr` keyed by the English plural form; the catalogs provide the
   two Spanish, three Russian and one Chinese forms.
-- The Help bodies and the daemon `--help` prose remain English until they are
-  re-wrapped for multibyte text (`I18N-007`).
+- The TUI Help bodies are localized through `tr()` and wrapped with `WrapUtf8`;
+  the `i2pd-tui --help` descriptions use the same catalog (option syntax tokens
+  stay literal). The daemon `i2pd --help` Boost option prose remains English
+  until it is harvested and wrapped for multibyte text (`I18N-007`).
 
 ## See also
 

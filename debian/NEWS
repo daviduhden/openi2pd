@@ -1,3 +1,15 @@
+i2pd (4.1.0-1) unstable; urgency=medium
+
+  * Release 4.1.0 focuses on hardening and stability: stricter IPC and
+    parser validation, lifecycle and recovery fixes, and build and tooling
+    improvements. Upgrades are compatible with existing configuration,
+    data directories and persisted state; no format migration is needed.
+  * Android builds keep the same applicationId and signing identity. The
+    Java/JNI namespace change does not alter the installed application
+    identity, and the per-ABI versionCode increases for updates.
+
+ -- openi2pd maintainers <daviduhden@users.noreply.github.com>  Tue, 22 Dec 2026 00:00:00 +0000
+
 i2pd (4.0.0-1) unstable; urgency=medium
 
   * First stable openi2pd release. The daemon now reserves the data

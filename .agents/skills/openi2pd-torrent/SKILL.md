@@ -886,7 +886,9 @@ A typed null completion and an allocation exception are separate paths.
   not budgeted. Registered but not executed: `test-torrents-dht-protocol`,
   `test-torrents-pex`, `test-torrents-tracker-schedule`,
   `fuzz-torrents-krpc`, `fuzz-torrents-extensions`.
-- Open: BEP 5 announce `port`/`implied_port` (Java reference check), BEP 12
+- Outgoing DHT `announce_peer` announces `"port": TORRENT_PORT` (6881) with
+  the seed bit; `test-torrents-priorities` pins it. Open: incoming BEP 5
+  `port`/`implied_port` interpretation and Java differential check, BEP 12
   tiers, differential Java/native fixtures, live churn and peer bans.
 
 - Keep pending inbox bytes outside the transfer table. Approval requires

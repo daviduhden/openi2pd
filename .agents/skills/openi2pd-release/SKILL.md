@@ -34,9 +34,10 @@ remain forbidden; use manually dispatched GitHub Actions only.
   `build/win_installer.iss`, `android/app/build.gradle` and
   `android/tools/java25-probe/check-config.sh`.
 - `RELEASE.md`, `CHANGELOG.md`, `ChangeLog`, `SECURITY.md`,
-  `.github/SECURITY.md`, `README.md`, `docs/release/4.0.0-readiness.md`,
-  `docs/ci.md`, `docs/ci/*`, `docs/INTEROPERABILITY.md`,
-  `docs/FEATURE-PARITY.md` and `docs/upstream-sync.md`.
+  `.github/SECURITY.md`, `README.md`, `docs/release/4.1.0-readiness.md`,
+  `docs/release/4.0.0-readiness.md`, `docs/ci.md`, `docs/ci/*`,
+  `docs/INTEROPERABILITY.md`, `docs/FEATURE-PARITY.md` and
+  `docs/upstream-sync.md`.
 - `.github/workflows/release-preparation.yml`, the platform build and
   packaging workflows, `.github/actions/stage-candidate/` and the
   publication/signing inputs in `docs/android-release-signing.md`.
@@ -50,8 +51,10 @@ remain forbidden; use manually dispatched GitHub Actions only.
 
 - [`../../../RELEASE.md`](../../../RELEASE.md) — release notes and the
   maintainer publication checklist.
+- [`../../../docs/release/4.1.0-readiness.md`](../../../docs/release/4.1.0-readiness.md)
+  — current release candidate evidence register and coverage limits.
 - [`../../../docs/release/4.0.0-readiness.md`](../../../docs/release/4.0.0-readiness.md)
-  — evidence register, blockers and historical diagnostic links.
+  — historical published evidence register, blockers and diagnostics.
 - [`../../../docs/ci.md`](../../../docs/ci.md) — manual workflow matrix,
   artifact retention and triage rules.
 - [`references/release-checklist.md`](references/release-checklist.md) —
@@ -101,6 +104,10 @@ test, dispatch workflows, or modify tracked files.
 - Generate binary artifacts only through manually dispatched CI on the
   published candidate. Verify artifact provenance, file names, checksums,
   notices, signatures, APK certificates and absence of debug/test files.
+- Build workflows emit per-bundle `SHA256SUMS` records only. Compute the
+  aggregate `SHA256SUMS` and `SHA512SUMS` manifests from the exact validated
+  downloaded files during release assembly and verify every entry before
+  upload; never describe the workflows as producing the aggregate manifests.
 - Use `gh release create --draft` first, attach every verified asset,
   inspect the asset list and checksums, then publish as a normal latest
   release; never publish a stable release as a prerelease.
@@ -127,9 +134,19 @@ test, dispatch workflows, or modify tracked files.
   assets; immutable signed tag `v4.0.0` points to
   `993377e84384c33cde1e343edfdc34dce2fcc51b`. Post-tag workflow-only
   fixes on `main` corrected the Android signer without moving that tag.
-  The router reports I2P 0.9.70 on network 2 and Android uses
-  `versionName 4.0.0` with `versionCode 4000000` plus per-ABI offsets.
-  Future corrections require a new immutable version tag.
+  Future corrections require a new immutable version tag. 4.0.0 remains the
+  current stable and security-supported release in README, `docs/index.md`,
+  both security policies and install guidance until 4.1.0 is validated,
+  tagged and published; change those together in the post-publication commit.
+- openi2pd 4.1.0 is the current release candidate on `main` (static until
+  the full manual matrix passes on its exact commit). `libi2pd/version.h`
+  defines 4.1.0; keep I2P 0.9.70, network ID 2, IPC version 6 and
+  persisted/wire formats unchanged. Android keeps `dev.uhden.i2pd` and
+  namespace `dev.uhden.i2pd.router` with versionName 4.1.0 and base
+  versionCode 4010000 plus per-ABI offsets (arm64-v8a signed 4010003,
+  x86_64 4010004, universal 4010005), all above the 4.0.0 codes while
+  retaining certificate `7d601c2b...`. Update this bullet with the tag,
+  commit, run IDs, asset count and release URL only after publication.
 - The manual `Release preparation` workflow reproduces the source archive
   and runs a bounded recovery soak; it does not publish or create a tag.
 - Android production signing is opt-in through the protected
@@ -154,12 +171,16 @@ test, dispatch workflows, or modify tracked files.
 - When replacing a published asset format, rebuild from the immutable tag
   with the pinned `source_ref` path (Windows) or exact verified artifact,
   compare archive entries and BUILDINFO commit/run, replace only the
-  affected asset(s), regenerate aggregate `SHA256SUMS`, and re-verify
-  every remote digest. Record the replacement without moving the tag.
+  affected asset(s), regenerate aggregate `SHA256SUMS` and `SHA512SUMS`,
+  and re-verify every remote digest. Record the replacement without moving
+  the tag.
 - Some platform combinations have no maintained release build (for example
-  Linux arm64 or OpenBSD arm64); document that limitation rather than
-  inventing artifacts. A platform is claimed only after its artifact was
-  generated and verified from the tagged commit.
+  Linux arm64, OpenBSD arm64 or static RPM); document that limitation rather
+  than inventing artifacts. The static RPM spec/branch is maintained but
+  unvalidated by the current manual packaging lane, and the static Debian
+  package embeds bundled-component notices in its generated DEP-5 copyright
+  rather than installing a separate notice file. A platform is claimed only
+  after its artifact was generated and verified from the tagged commit.
 - Do not force-push, rewrite published history, delete remote branches or
   bypass repository rulesets to complete a release.
 
@@ -186,6 +207,7 @@ annotated signed tag and generate release assets from that exact commit.
 
 Record candidate commits, run IDs/results, release decisions and remaining
 blockers in `PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci/` and
+`docs/release/4.1.0-readiness.md` and historical
 `docs/release/4.0.0-readiness.md`. Subagents report proposed tracking
 changes to the coordinator; they do not edit those files or perform Git
 operations. Record the exact AGENTS.md `Tracking states` value and state

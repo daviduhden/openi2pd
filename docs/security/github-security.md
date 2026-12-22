@@ -233,8 +233,8 @@ action and does not require pull-request event triggers.
   present it as a complete C++ dependency SBOM.
 - **OpenSSF Scorecard:** not added. It requires a workflow/service integration
   that would add an automatic trigger or extra manual dependency for limited
-  value while releases are not published. Review it when a release/attestation
-  process exists.
+  value while release attestations are not authorized. Review it when an
+  attestation process exists.
 - **Reproducible builds:** not claimed. Several manual lanes intentionally
   track moving toolchains or latest Homebrew/runner packages, and the vcpkg
   checkout and Docker base tags are pinned separately from package changes.

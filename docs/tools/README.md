@@ -87,14 +87,21 @@ CTest registers the native-tool test targets, the compile-free
   `keygen`, `b33offlinekeys` and `offlinekeys`; and `vain` thread, pattern,
   signature and regex bounds. It never starts a vanity search or contacts the
   network.
+- `tools-common`: host regression for shared tool helpers: bounded integer
+  parsing, record-name grammar, signature-type names, secure-buffer ownership
+  and same-file validation.
+- `tools-hardening`: focused CLI refusals for offline-key chaining, 32-bit
+  expiry overflow, output-path collisions, non-echoed operands and canonical
+  signature encoding.
 - `tools-inventory`: every built native artifact is present, the pinned
   upstream manifest is checked for missing files, and an unregistered
   top-level `tools/*.cpp` fails the check.
 - `tools-inventory-static`: compile-free parity across the CMake target list,
   documentation navigation, Debian/RPM packaging and the manual install
   assertion.
-- `tools-cli`: exact exit codes, stdout/stderr separation, same-file refusal
-  and CRLF-normalized registration records.
+- `tools-cli`: exact exit codes, stdout/stderr separation, `famtool` verify
+  synopsis and missing family-name rejection, same-file refusal and
+  CRLF-normalized registration records.
 - `tools-getopt`: host regression for the MSVC getopt shim.
 - `test-routerinfo-firewall`: library-level test that pins the endpoint grammar
   and renderers.

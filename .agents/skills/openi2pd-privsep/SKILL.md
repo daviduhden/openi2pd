@@ -354,9 +354,12 @@ the direct file as a fallback.
   17-byte frame is sufficient; maximum payload boundaries belong in codec
   tests, not a kernel-dependent socket send assertion (`TF-060`).
 - Derive the frame type from the capability actually attached:
-  `ConfigureLogFd` is `RequiredFile`, so a syslog/foreground sink must send the
-  descriptor-free `ConfigureLog` or the worker rejects the frame before parsing
-  it. The supervisor stale-reply drain is bounded; `Cancel` stays advisory.
+  `ConfigureLogFd` is `RequiredFile`, so a syslog sink or the supervisor proxy
+  path must send the descriptor-free `ConfigureLog` or the worker rejects the
+  frame before parsing it. Isolated log workers accept only syslog or an
+  explicit file path; reject foreground/stdout because worker stdio is pinned
+  to `/dev/null`. The supervisor stale-reply drain is bounded; `Cancel` stays
+  advisory.
 - A Windows worker is always inside its Job Object: refuse
   `useJobObject=false` and a non-valid job handle instead of skipping both
   `JOB_LIST` and assignment. Build one mutable command line per
@@ -641,7 +644,10 @@ the direct file as a fallback.
   and router workers as in data-storage. Authorized flat DHT metadata
   must use the same authority predicate for open, replace and remove.
   Capture descriptor presence before closing and resetting a received
-  `fd`; never re-read the stale integer during reply validation.
+  `fd`; never re-read the stale integer during reply validation, and
+  reset `fd = -1` after every close path including stale/rejected
+  replies. All workers charge stale-ID violations before sending a
+  refusal so over-budget requests are dropped consistently.
 
 ## Do not
 

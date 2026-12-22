@@ -10,6 +10,20 @@ Documents project documentation.
 
 # I2P Java functional parity matrix
 
+## 4.1.0 stabilization
+
+No parity status advances on a version bump. openi2pd 4.1.0 is a hardening
+and stability release on the 4.0.0 baseline; post-4.0.0 changes are
+Implemented / static and Pending CI compilation and Pending CI tests. Retain
+all open parity rows, gaps and acceptance criteria from the 4.0.0 baseline;
+static hardening does not close a feature gap or establish live Java
+interoperability. The pinned comparison target remains Java 2.14.1 at
+`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`, with historical 2.13.0/2.14.0
+provenance retained. The [4.1.0 readiness register](release/4.1.0-readiness.md)
+tracks candidate validation; the historical
+[4.0.0 readiness register](release/4.0.0-readiness.md) remains the record
+for the previous release.
+
 ## 4.0.0 stabilization
 
 No parity status advances on a version bump. openi2pd 4.0.0 was published
@@ -830,7 +844,10 @@ closed when a promoted `.part` is missing, and the TUI classifies torrent
 status by exact token. Datagram Stop releases queued messages. These changes
 are Implemented / static; manual compilation, CTest, sanitizer, live-peer and
 device evidence remain pending. Endgame/CANCEL, serving slots, BEP 12 tiers,
-bandwidth shaping and DHT announce `port`/`implied_port` remain open.
+bandwidth shaping and incoming DHT announce `port`/`implied_port` handling
+remain open. Outgoing DHT `announce_peer` publishes `port = TORRENT_PORT`
+(6881) with the seed bit; Java differential behavior for incoming
+`port`/`implied_port` remains pending.
 
 ## Executor, verification and SAF continuation (static)
 

@@ -145,18 +145,18 @@ void TestDuplicateFilterDecayAndBound ()
 	assert (!filter.CheckAndInsert (1, 1022));
 
 	// The hard bound evicts instead of growing.
-	I2NPDuplicateFilter small (2, 3600);
-	assert (!small.CheckAndInsert (10, 1));
-	assert (!small.CheckAndInsert (11, 1));
-	assert (!small.CheckAndInsert (12, 1));
-	assert (small.GetSize () == 2);
-	assert (!small.CheckAndInsert (13, 1)); // still bounded
-	assert (small.GetSize () == 2);
+	I2NPDuplicateFilter smallFilter (2, 3600);
+	assert (!smallFilter.CheckAndInsert (10, 1));
+	assert (!smallFilter.CheckAndInsert (11, 1));
+	assert (!smallFilter.CheckAndInsert (12, 1));
+	assert (smallFilter.GetSize () == 2);
+	assert (!smallFilter.CheckAndInsert (13, 1)); // still bounded
+	assert (smallFilter.GetSize () == 2);
 
 	// Clear resets the generations and the rotation clock.
-	small.Clear ();
-	assert (small.GetSize () == 0);
-	assert (!small.CheckAndInsert (10, 2));
+	smallFilter.Clear ();
+	assert (smallFilter.GetSize () == 0);
+	assert (!smallFilter.CheckAndInsert (10, 2));
 }
 
 void TestCloveAllowListByOrigin ()

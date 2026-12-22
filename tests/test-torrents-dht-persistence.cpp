@@ -131,6 +131,14 @@ int main (int argc, char ** argv)
 	assert (!worker.ReadMetadata ("large.dht", read, error));
 	worker.Stop ();
 	assert (!worker.ReadMetadata ("preserved.dht", read, error));
+	assert (worker.Start (root, error));
+	// Flat DHT authorization is per worker generation; removal requires an
+	// explicit re-authorization after restart.
+	assert (!worker.RemoveMetadata ("legacy-cache", error));
+	assert (worker.AuthorizeDHTMetadata ("legacy-cache", error));
+	assert (worker.ReplaceMetadata ("legacy-cache", data, error));
+	assert (worker.RemoveMetadata ("legacy-cache", error));
+	worker.Stop ();
 #endif
 #endif
 	return 0;

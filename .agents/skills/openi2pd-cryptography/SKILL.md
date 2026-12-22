@@ -631,4 +631,9 @@ not availability. ECIES ratchet sessions are keyed by
 `RatchetSessionKey{CryptoKeyType, 32-byte public key}`, not by key bytes
 alone; validate the session's recorded type/key before registration or
 reuse, and remove by exact session object for delayed termination so a
-successor is never disturbed.
+successor is never disturbed. `GetRemoteStaticKey()` and
+`GetRemoteStaticKeyType()` are individually locked legacy accessors, not
+an atomic pair under concurrent replacement: consumers comparing a type
+and key together (LeaseSet validation in Streaming/Destination) must use
+one `GetRemoteStaticKeyIdentity()` snapshot, and tests must not infer a
+pair across two separate `MatchesRemoteStaticKey()` calls.

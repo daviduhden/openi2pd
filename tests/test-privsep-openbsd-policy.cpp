@@ -16,6 +16,7 @@
  *
  */
 
+#include <algorithm>
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
@@ -111,7 +112,11 @@ template <typename Action> void ExpectPledgeViolation (OpenBSDWorkerRole role, A
 	assert (pid >= 0);
 	if (pid == 0)
 	{
-		auto policy = BuildOpenBSDPolicy (role, BaseConfig ());
+		OpenBSDPolicyConfig config = BaseConfig ();
+		// The isolated log role requires an explicit syslog or file sink;
+		// use syslog here so the probe can still reach its pledge action.
+		if (role == OpenBSDWorkerRole::Log) config.logToSyslog = true;
+		auto policy = BuildOpenBSDPolicy (role, config);
 		if (!policy) _exit (2);
 		if (!ApplyOpenBSDPolicy (*policy)) _exit (3);
 		action ();
@@ -229,6 +234,7 @@ void TestPolicySeparation ()
 		OpenBSDPolicyConfig config = BaseConfig ();
 		config.dataDir = "/var/i2pd";
 		config.certsDir = "/var/i2pd/certificates";
+		config.logPath = "/var/i2pd/i2pd.log";
 		auto policy = BuildOpenBSDPolicy (role, config);
 		assert (policy.has_value ());
 		assert (!(policy->HasExternalNetwork () && policy->HasPersistentWrite ()));
@@ -316,6 +322,12 @@ void TestPolicySeparation ()
 	assert (!fdPolicy->HasPersistentWrite ());
 	assert (fdPolicy->unveil.size () == 1);
 	assert (fdPolicy->unveil[0].path == "/etc/localtime");
+
+	// The worker's stdio is pinned to /dev/null, so the former foreground
+	// stdout policy is refused instead of silently discarding records.
+	logConfig = { };
+	logConfig.useUnveil = true;
+	assert (!BuildOpenBSDPolicy (OpenBSDWorkerRole::Log, logConfig).has_value ());
 
 	// The supervisor no longer unveils or executes an image; the broker
 	// is refused above, so there is no executable-path input to validate.
@@ -451,19 +463,21 @@ void TestPledgeFileParser ()
 	};
 
 	// Selecting from the base set is accepted; duplicates collapse.
-	auto selected = check ("stdio\nrecvfd\n", runtimeAllowed, OpenBSDPledgePhase::Runtime);
-	assert (selected.has_value ());
-	assert (selected->size () == 2);
-	assert ((*selected)[0] == "stdio" && (*selected)[1] == "recvfd");
+	auto selectedResult = check ("stdio\nrecvfd\n", runtimeAllowed, OpenBSDPledgePhase::Runtime);
+	assert (selectedResult.has_value ());
+	assert (selectedResult->size () == 2);
+	assert ((*selectedResult)[0] == "stdio" && (*selectedResult)[1] == "recvfd");
 	auto duplicated = check ("stdio\nstdio stdio\n", runtimeAllowed, OpenBSDPledgePhase::Runtime);
 	assert (duplicated.has_value () && duplicated->size () == 1);
 
-	// Comments, blank lines, unknown names and oversized tokens are
-	// refused so a malformed file can never be read as a silently
-	// different policy.
+	// Comments, blank lines, empty selections, unknown names and oversized
+	// tokens are refused so a malformed file can never be read as a
+	// silently different policy.
 	assert (!check ("# stdio\n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check ("\n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check ("  \n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	assert (!check ("", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	assert (!check ("", startupAllowed, OpenBSDPledgePhase::Startup).has_value ());
 	assert (!check ("stdio # trailing\n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check ("frobnicate\n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check (std::string (40, 'x') + "\n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
@@ -471,15 +485,55 @@ void TestPledgeFileParser ()
 	// materialising it first: the reader is bounded, not post-checked.
 	assert (!check (std::string (64 * 1024 + 1, 'x'), runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 
-	// A runtime file may not add process/identity/privilege promises even
-	// when
-	// the runtime base set contains proc for reaping the log supervisor.
+	// `proc` is selectable only when the configured runtime base already
+	// contains it for child reaping; without an owned child it is not part
+	// of the base and is refused.
 	assert (HasPromiseText (BuildOpenBSDPledgePromises (OpenBSDPledgePhase::Runtime, runtimeWindow), "proc"));
-	assert (!check ("proc\n", runtimeAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	auto procOnly = check ("proc\n", runtimeAllowed, OpenBSDPledgePhase::Runtime);
+	assert (procOnly.has_value () && procOnly->size () == 1 && (*procOnly)[0] == "proc");
+	OpenBSDPledgeWindow noReapWindow;
+	noReapWindow.descriptorReception = true;
+	const auto noReapBase = OpenBSDPledgePromiseList (OpenBSDPledgePhase::Runtime, noReapWindow);
+	const auto noReapAllowed = Views (noReapBase);
+	assert (!check ("proc\n", noReapAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	// Identity, execution, recoverable-error and privileged promises remain
+	// forbidden even when they are not in the base, and runtime identity /
+	// privilege tokens stay rejected even if a caller supplies a wider
+	// allowed list.
 	assert (!check ("exec\n", startupAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check ("error\n", startupAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check ("id\n", startupAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	assert (!check ("chown\n", startupAllowed, OpenBSDPledgePhase::Runtime).has_value ());
 	assert (!check ("settime\n", startupAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	const std::vector<std::string_view> wideAllowed { "stdio", "exec", "error", "id", "chown", "settime" };
+	for (const char * forbidden : { "exec", "error", "id", "chown", "settime" })
+	{
+		const std::string line = std::string (forbidden) + "\n";
+		assert (!check (line, wideAllowed, OpenBSDPledgePhase::Runtime).has_value ());
+	}
+
+	// A true runtime subset must retain the required floor: the core
+	// stdio/filesystem promises plus descriptor reception, reaping and
+	// UPnP multicast configured in the window.
+	const auto required = OpenBSDRequiredRuntimePromises (runtimeWindow);
+	for (const char * promise : { "stdio", "rpath", "wpath", "cpath", "fattr", "recvfd", "proc" })
+		assert (std::find (required.begin (), required.end (), promise) != required.end ());
+	assert (ValidateOpenBSDRuntimePromises (runtimeBase, runtimeWindow).has_value ());
+	auto missingProc = runtimeBase;
+	missingProc.erase (std::find (missingProc.begin (), missingProc.end (), "proc"));
+	assert (!ValidateOpenBSDRuntimePromises (missingProc, runtimeWindow).has_value ());
+	auto missingStdio = runtimeBase;
+	missingStdio.erase (std::find (missingStdio.begin (), missingStdio.end (), "stdio"));
+	assert (!ValidateOpenBSDRuntimePromises (missingStdio, runtimeWindow).has_value ());
+	std::vector<std::string> emptySelection;
+	assert (!ValidateOpenBSDRuntimePromises (emptySelection, runtimeWindow).has_value ());
+	OpenBSDPledgeWindow upnpWindow = runtimeWindow;
+	upnpWindow.upnp = true;
+	const auto upnpRequired = OpenBSDRequiredRuntimePromises (upnpWindow);
+	assert (std::find (upnpRequired.begin (), upnpRequired.end (), "mcast") != upnpRequired.end ());
+	auto missingMulticast = OpenBSDPledgePromiseList (OpenBSDPledgePhase::Runtime, upnpWindow);
+	missingMulticast.erase (std::find (missingMulticast.begin (), missingMulticast.end (), "mcast"));
+	assert (!ValidateOpenBSDRuntimePromises (missingMulticast, upnpWindow).has_value ());
 
 	// A startup file may not add anything outside the startup base set,
 	// and may never add exec or error.

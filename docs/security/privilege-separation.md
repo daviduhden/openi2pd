@@ -84,10 +84,10 @@ The first production-shaped separation is **logging**:
 supervisor
  ├── network worker      sockets only (none: wpath/cpath)
  ├── storage worker      filesystem only (none: inet/dns)
- ├── router core         computation/IPC only (none: inet/wpath)
+ ├── router core         network/computation/IPC only (none: wpath/cpath)
  ├── crypto worker       key use only (none: inet/wpath)
- ├── log worker          log file/syslog only (none: inet)
- └── admin IPC/TUI       separate client; bounded reads + two atomic admin writes
+ ├── log worker          log file/syslog only (none: inet/dns)
+ └── admin IPC/TUI       separate client; bounded reads + typed admin operations
 ```
 
 The target invariants are:
@@ -95,7 +95,9 @@ The target invariants are:
 1. Network-capable process cannot modify persistent files.
 2. Persistence-capable process cannot open Internet sockets.
 3. Supervisor never combines network and persistent-write capabilities.
-4. Router core has neither direct network nor persistence.
+4. Router core has no direct persistent writes (`wpath`/`cpath`); its target
+   capability row retains `ExternalNetwork`, `FilesystemRead`, `Signal` and
+   `Ipc`.
 5. Per-worker identity and minimum OS permissions.
 6. No unnecessary inherited descriptors.
 7. IPC grants no additional capability implicitly.
@@ -108,7 +110,7 @@ The target invariants are:
 | Component | Network | Persistent write | Long-term keys | Untrusted input | Status |
 |---|---|---|---|---|---|
 | `i2pd` core | Yes | Yes | Yes | Yes (packets/I2NP) | **Monolithic; target refactor pending** |
-| Log worker | No | Log file/syslog | No | Structured log records | **Implemented / runtime tested on Linux** |
+| Log worker | No | Log file/syslog (reads that file and optional `/etc/localtime` only) | No | Structured log records | **Implemented / runtime tested on Linux** |
 | Supervisor process | No | No | No | Worker lifecycle + log records | **Implemented / static; fork/restart tests pending** |
 | TUI client | No (local socket) | No | No | IPC responses | Implemented |
 | TUI server thread | No | No | No | Local IPC | In daemon process |
@@ -116,7 +118,7 @@ The target invariants are:
 | Torrent storage worker | No | Delegated payload/state root | No | Typed payload/metadata requests | **Implemented / static; opt-in `isolatedstorage`** |
 | Network worker | Direct UDP/TCP relay | None | No | Bounded datagram batches/stream relays | **Partially implemented / static** on Linux with `privsep.network`/`privsep.ntcp2`. Other sockets and transports remain in the core. |
 | Crypto worker | — | — | Signing/verification worker | Typed RouterInfo/control/signature transcripts | **Optional Linux roles implemented statically (`privsep.routersigner`, `privsep.reseedverifier`); core still owns most keys** |
-| Supervisor | No | No | No | Worker exit status/channel state | **Separate process for the log worker; storage broker separate on OpenBSD** |
+| Supervisor | No | No | No | Worker exit status/channel state | **Separate process for the log worker; OpenBSD on-demand storage broker disabled (`exec` forbidden)** |
 
 This is an **intermediate** stage, not the target architecture. The monolithic
 core still performs general network I/O and most persistence, and it holds
@@ -303,11 +305,9 @@ unveil(NULL, NULL)
 pledge("stdio unix", NULL)
 ```
 
-Foreground stdout worker (empty path, not syslog):
-
-```text
-pledge("stdio unix", NULL)
-```
+Foreground stdout workers are not supported: worker stdio is pinned to
+`/dev/null`, so `privsep.log` requires a file or syslog sink and rejects an
+empty/stdout selection at startup (and in the worker configuration boundary).
 
 Supervisor (active and reserve log workers configured before this policy):
 
@@ -321,12 +321,13 @@ fails closed when no compatible reservation exists.
 
 **Current integration limit:** `DaemonUnix::start()` creates every worker
 while the core is unpledged, then installs a first pledge with `unveil` and
-locks the unveil list before dropping to runtime. The first set contains
-`proc` only while `privsep.log` is active, for bounded supervisor
-reaping/signalling; no phase contains `exec`, `error` or `id`. The core does
-not exec a replacement supervisor after the sandbox is installed. The
-supervisor promotes its pre-created reserve; after that reserve is exhausted,
-logging is dropped rather than reopening a weaker path.
+locks the unveil list before dropping to runtime. `proc` is present only while
+`privsep.log` or `privsep.reseedverifier` is active, for bounded
+reaping/signalling of the owned supervisor or verifier child; no phase
+contains `exec`, `error` or `id`. The core does not exec a replacement
+supervisor after the sandbox is installed. The supervisor promotes its
+pre-created reserve; after that reserve is exhausted, logging is dropped
+rather than reopening a weaker path.
 
 The core policy remains broad because storage, network and crypto migration is
 incomplete; this is still not full privilege separation. The parent no longer
@@ -350,9 +351,13 @@ tested in the manual OpenBSD job; production worker channels remain
   5 = one-shot identity, ≥6 closed.
 - **Capability matrix:** `privsep/Capabilities.h` declares every role's
   capabilities and the invariant that no target role may combine
-  `ExternalNetwork` with `PersistentWrite`. The core's legacy row keeps the
-  write bit so the remaining gap (transport sockets + residual persistence) is
-  explicit; the target row has no write capability.
+  `ExternalNetwork` with `PersistentWrite`. `CORE_TARGET_CAPABILITIES` keeps
+  `ExternalNetwork`, `FilesystemRead`, `Signal` and `Ipc` and drops
+  `PersistentWrite`; the legacy row adds the write bit so the remaining gap
+  (residual core persistence while the core still owns transport sockets) is
+  explicit. The coarse `Log` row records `PersistentWrite` and `Ipc` only; its
+  confined read of the configured log file and optional `/etc/localtime` is
+  not represented by the `FilesystemRead` bit.
 - **Data-storage worker (opt-in, `privsep.artifacts`):** owns the netDb
   RouterInfo cache, peer profiles and destination private keys under a
   validated root, with canonical names, 8 staging slots, atomic no-follow
@@ -383,10 +388,12 @@ tested in the manual OpenBSD job; production worker channels remain
    handoff, then connect handoff; the audit ranks the full transport worker
    last because it needs a signing oracle/netDb-over-IPC.)*
 3. Dedicated supervisor process with pidfd/`waitpid`, restart policy and
-   channel ownership. The log worker is under it; the OpenBSD torrent-storage
-   broker is a separate pre-pledge process with an inherited root fd. Router
-   storage and network/crypto workers are not yet under a single supervisor,
-   and core replacement on supervisor failure remains pending.
+   channel ownership. The log worker is under it. The OpenBSD on-demand
+   torrent-storage broker is disabled because it required the forbidden `exec`
+   promise; isolated OpenBSD torrent storage uses pre-created reserved workers
+   with preconfigured channels. Router storage and network/crypto workers are
+   not yet under a single supervisor, and core replacement on supervisor
+   failure remains pending.
 4. Crypto worker for long-term signatures/key agreement if measurements show
    viable latency; otherwise document the boundary.
 5. Linux seccomp/Landlock is implemented for the log worker and policy-ready

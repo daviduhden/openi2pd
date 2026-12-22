@@ -47,7 +47,7 @@ the working tree.
 | `autoconf_i2pd` | `tools/autoconf_i2pd.cpp` | `tools-regressions` scripted non-interactive transcript |
 | `b33address` | `tools/b33address.cpp` | `tools-regressions`: Ed25519/RedDSA, invalid/oversized stdin and non-zero failures |
 | `b33offlinekeys` | `tools/b33offlinekeys.cpp` | `tools-regressions`: day bounds, output parseability, read-only key rejection |
-| `famtool` | `tools/famtool.cpp` | `tools-regressions`: generation, family-name bounds, negative options |
+| `famtool` | `tools/famtool.cpp` | `tools-regressions`: generation, family-name bounds, negative options; `tools-cli`: verify synopsis and missing family name |
 | `i2pbase64` | `tools/i2pbase64.cpp` | smoke and regressions: binary, UTF-8, NUL, I2P alphabet and malformed input |
 | `keygen` | `tools/keygen.cpp` | smoke and regressions: Ed25519, RedDSA and P-256; unsupported generators and `--help` fail without writing |
 | `keyinfo` | `tools/keyinfo.cpp` | regressions: all output modes, optional/absent and present offline batches, stream split and malformed keys |
@@ -80,9 +80,16 @@ imports:
   (exact consumption, durable private replacement, same-file refusal).
 - `tools/common/crypto.hpp` — RAII crypto lifetime for key-generating tools.
 - `tools/CMakeLists.txt`, `tools/test-tools*.cmake`,
-  `tools/test-perl-install.cmake`, `tools/tests/*.t` — CMake/CTest integration.
+  `tools/test-perl-install.cmake`, `tools/tests/*.cmake`,
+  `tools/tests/*.t` — CMake/CTest integration.
 - `tools/scripts/check-doc-links.pl`, `tools/scripts/check-doc-nav.pl`,
-  `tools/scripts/validate-branding.pl` — offline repository checks.
+  `tools/scripts/validate-branding.pl`, `tools/scripts/check-workflows.pl`,
+  `tools/scripts/check-doxygen-params.pl` and
+  `tools/scripts/check-shell-policy.pl` — offline repository checks for
+  documentation, manual workflows, Doxygen parameters and shell policy.
+- `tools/scripts/provision-client-auth.pl` — source-only POSIX provisioning
+  helper for SAM/I2CP/HTTP application tokens and SAM account rotation or
+  revocation; it is not installed.
 - `android/tools/check-android-locales.pl`,
   `android/tools/check-android-jni-symbols.pl` and
   `i18n/check-i18n-catalogs.pl` — compile-free Android resource/JNI and
@@ -106,8 +113,13 @@ CTest registers:
 
 - `tools-inventory` — every built native artifact exists.
 - `tools-inventory-static` — CMake/docs/packaging inventory parity (compile-free).
-- `tools-cli` — exact exit codes, stream separation and same-file refusal.
+- `tools-cli` — exact exit codes, stream separation, `famtool` verify synopsis
+  and missing family-name rejection, and same-file refusal.
 - `tools-getopt` — host regression for the MSVC getopt shim.
+- `tools-common` — shared tool helper regression (bounded parsing, record names,
+  signature-type names, secure-buffer ownership and same-file validation).
+- `tools-hardening` — focused CLI refusals for offline-key chaining, expiry
+  overflow, output-path collisions, operand non-echo and canonical signatures.
 - `tools-smoke` — basic key, base64, registration, offline-key and CLI checks.
 - `tools-regressions` — per-tool deterministic checks plus the scripted
   `autoconf_i2pd` transcript.

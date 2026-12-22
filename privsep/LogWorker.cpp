@@ -459,9 +459,9 @@ i2p::expected<void, std::string> LogSink::ConfigureChannel (
 	// The frame type follows the capability, not the call site: the
 	// registry declares ConfigureLogFd as RequiredFile, so a frame of that
 	// type without a descriptor is refused by the worker's descriptor
-	// policy before the payload is parsed. A syslog or foreground sink has
-	// nothing to hand over and must use the descriptor-free ConfigureLog
-	// frame instead of failing the handshake.
+	// policy before the payload is parsed. A syslog sink and the
+	// supervisor proxy path have nothing to hand over and must use the
+	// descriptor-free ConfigureLog frame instead of failing the handshake.
 	const MessageType type = rotate ? MessageType::ConfigureRotatingLog
 		: (fd >= 0 ? MessageType::ConfigureLogFd : MessageType::ConfigureLog);
 	auto encoded = EncodeLogConfig (useSyslog, path, tag);
@@ -492,6 +492,8 @@ i2p::expected<void, std::string> LogSink::Configure (bool useSyslog, std::string
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (m_Configured) return i2p::unexpected ("log sink already configured");
 	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
+	if (!useSyslog && path.empty ())
+		return i2p::unexpected ("isolated log worker requires syslog or a file path");
 	int logFd = -1;
 	if (!useSyslog && !path.empty ())
 	{
@@ -518,6 +520,8 @@ i2p::expected<void, std::string> LogSink::ConfigureProxy (bool useSyslog, std::s
 	std::lock_guard<std::mutex> lock (m_Mutex);
 	if (m_Configured) return i2p::unexpected ("log sink already configured");
 	if (!m_Channel || !m_Channel->IsOpen ()) return i2p::unexpected ("log sink channel is not open");
+	if (!useSyslog && path.empty ())
+		return i2p::unexpected ("isolated log worker requires syslog or a file path");
 	if (rotate && (useSyslog || path.empty ())) return i2p::unexpected ("rotation requires file logging");
 	m_Rotate = rotate;
 	auto configured = ConfigureChannel (*m_Channel, useSyslog, path, tag, -1, rotate);
@@ -814,6 +818,15 @@ int RunLogWorker (int fd)
 				closeMessageFd ();
 				return 1;
 			}
+			// The worker's standard descriptors are pinned to /dev/null, so
+			// the historical stdout sink would silently discard records.
+			// Only syslog and an explicit file path are valid isolated sinks.
+			if (!useSyslog && path.empty ())
+			{
+				std::cerr << "privsep log: isolated log worker requires syslog or a file path" << std::endl;
+				closeMessageFd ();
+				return 1;
+			}
 			rotate = message.type == MessageType::ConfigureRotatingLog;
 			if (rotate)
 			{
@@ -1014,13 +1027,11 @@ int RunLogWorker (int fd)
 			}
 			else
 			{
-				std::cout << line << '\n';
-				std::cout.flush ();
-				if (!std::cout)
-				{
-					std::cerr << "privsep log: stdout write failed" << std::endl;
-					return 1;
-				}
+				// Configuration accepts only syslog or a file path, so a
+				// record without an attached stream is a protocol/state error
+				// rather than a silently discarded stdout write.
+				std::cerr << "privsep log: file sink is not attached" << std::endl;
+				return 1;
 			}
 			break;
 		}

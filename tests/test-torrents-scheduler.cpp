@@ -642,17 +642,18 @@ int main ()
 	// one 8192-byte piece, whose only block is shorter than the nominal
 	// block size. That wire length is what a peer and the torrent must be
 	// charged.
-	std::string small (8192, 'x');
+	std::string smallPayload (8192, 'x');
 	auto single = Torrent::CreateV1 (
-		"single", { { "", small.size () } }, MIN_PIECE_LENGTH, { HashBytes (small.data (), small.size ()) });
+		"single", { { "", smallPayload.size () } }, MIN_PIECE_LENGTH,
+		{ HashBytes (smallPayload.data (), smallPayload.size ()) });
 	assert (single && single->GetNumPieces () == 1);
 
 	Piece & lastPiece = single->GetPiece (0);
 	lastPiece.MarkCorrupt (); // reset to a never-downloaded block map
 	auto [finalOffset, finalLength] = lastPiece.GetNextBlockToRequest ();
-	assert (finalOffset == 0 && finalLength == small.size ());
+	assert (finalOffset == 0 && finalLength == smallPayload.size ());
 	assert (finalLength < REQUEST_BLOCK_SIZE);
-	assert (BlockTransferBytes (finalLength) == small.size ());
+	assert (BlockTransferBytes (finalLength) == smallPayload.size ());
 	assert (BlockTransferBytes (finalLength) != REQUEST_BLOCK_SIZE);
 	// A full block is still accounted as itself.
 	assert (BlockTransferBytes (REQUEST_BLOCK_SIZE) == REQUEST_BLOCK_SIZE);
@@ -664,7 +665,7 @@ int main ()
 	const auto staleEpoch = lastPiece.GetBlockEpoch ();
 	lastPiece.MarkCorrupt ();
 	auto [againOffset, againLength] = lastPiece.GetNextBlockToRequest ();
-	assert (againOffset == 0 && againLength == small.size ());
+	assert (againOffset == 0 && againLength == smallPayload.size ());
 	assert (lastPiece.GetBlockEpoch () != staleEpoch);
 	lastPiece.ReleaseBlock (againOffset, staleEpoch);
 	auto [heldOffset, heldLength] = lastPiece.GetNextBlockToRequest ();
@@ -672,9 +673,9 @@ int main ()
 	// The current epoch does release it, so recovery is possible.
 	lastPiece.ReleaseBlock (againOffset, lastPiece.GetBlockEpoch ());
 	auto [releasedOffset, releasedLength] = lastPiece.GetNextBlockToRequest ();
-	assert (releasedOffset == 0 && releasedLength == small.size ());
-	assert (
-		lastPiece.BlockReceived (reinterpret_cast<const uint8_t *> (small.data ()), releasedLength, releasedOffset));
+	assert (releasedOffset == 0 && releasedLength == smallPayload.size ());
+	assert (lastPiece.BlockReceived (
+		reinterpret_cast<const uint8_t *> (smallPayload.data ()), releasedLength, releasedOffset));
 	assert (lastPiece.VerifyHash ());
 
 	// --- per-file progress with empty, shared and saving pieces

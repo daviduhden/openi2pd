@@ -14,6 +14,7 @@ This document records the state found during the audit and the architectural
 changes applied in this refactoring. It is a working report, not a claim that
 every component has been validated dynamically. Increment-specific status
 notes below describe their original static checkpoint; see the
+[4.1.0 readiness register](release/4.1.0-readiness.md), the historical
 [4.0.0 readiness register](release/4.0.0-readiness.md) and [CI records](ci.md)
 for published validation evidence and later pending changes.
 

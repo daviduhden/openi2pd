@@ -610,3 +610,7 @@ Keep `tools-common`, `tools-hardening`, `tools-getopt`, `tools-cli`,
 every platform that builds tools. Add behavior regressions to the
 appropriate existing target rather than leaving a new fixture file
 unreferenced; preserve the sanitizer report pattern on each test.
+`famtool` requires `-n family` for every mode, including `-V`, and its
+usage synopsis, man page, docs and CLI test must agree. Documentation must
+distinguish installed `i2pdctl` from source-only helpers such as
+`tools/scripts/provision-client-auth.pl`.

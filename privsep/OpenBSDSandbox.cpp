@@ -7,9 +7,10 @@
  * Builds least-privilege pledge and unveil policies per worker role,
  * merges duplicate path rules by unioning their permissions, then
  * applies unveil (locking the list) before pledge. Also builds the
- * router core's startup and runtime pledge windows, parses the operator
- * pledge file, and reports whether a policy grants network,
- * persistent-write or process-creation capability. A rule path that is
+ * router core's startup and runtime pledge windows, parses and validates
+ * an operator pledge subset against the required runtime floor, and
+ * reports whether a policy grants network, persistent-write or
+ * process-creation capability. A rule path that is
  * not absolute, carries NUL or names the filesystem root is refused:
  * unveiling "/" would grant a whole tree to a role that was built to
  * hold only its delegated one.
@@ -100,12 +101,15 @@ namespace
 	constexpr std::string_view FORBIDDEN_PLEDGE_PROMISES[] = { "exec", "error" };
 
 	/*
-	 * Promises a runtime policy file may never add, even when the runtime
-	 * base set already contains one of them. They either re-open process
-	 * creation (proc/exec), change process identity (id/chown), or grant
-	 * privileged kernel interfaces the router never needs.
+	 * Promises a runtime policy file may never select. They either
+	 * re-open process execution or recoverable violations (exec/error),
+	 * change process identity (id/chown), or grant privileged kernel
+	 * interfaces the router never needs. `proc` is intentionally absent:
+	 * it is accepted only when the configured runtime base already
+	 * contains it for owned-supervisor/verifier reaping, never when the
+	 * base lacks it.
 	 */
-	constexpr std::string_view RUNTIME_FORBIDDEN_PLEDGE_PROMISES[] = { "proc", "exec", "error", "id", "chown", "dpath",
+	constexpr std::string_view RUNTIME_FORBIDDEN_PLEDGE_PROMISES[] = { "exec", "error", "id", "chown", "dpath",
 		"prot_exec", "pf", "bpf", "vmm", "tty", "audio", "video", "tape", "disklabel", "drm", "wroute", "settime" };
 
 	constexpr size_t MAX_PLEDGE_FILE_BYTES = 64 * 1024;
@@ -228,8 +232,11 @@ i2p::expected<OpenBSDPolicy, std::string> BuildOpenBSDPolicy (
 		}
 		else if (config.logPath.empty ())
 		{
-			// Foreground stdout sink: no filesystem access; the channel still
-			// needs the local UNIX-socket promise.
+			// The isolated log worker's standard descriptors are pinned to
+			// /dev/null by the spawner, so a stdout sink would silently
+			// discard every record. Refuse to build a policy for an
+			// unusable sink; the caller must select syslog or a file.
+			return PolicyError ("log worker requires syslog or a log file path");
 		}
 		else if (config.preopenedLog)
 		{
@@ -534,11 +541,56 @@ bool IsPledgePromiseSubset (std::string_view subset, std::string_view superset)
 	return true;
 }
 
+std::vector<std::string> OpenBSDRequiredRuntimePromises (const OpenBSDPledgeWindow & window)
+{
+	std::vector<std::string> required;
+	auto add = [&required] (const char * promise)
+	{
+		for (const auto & existing : required)
+			if (existing == promise) return;
+		required.emplace_back (promise);
+	};
+	// Core operation: stdio for sockets/pipes, and the data, pidfile and
+	// key-attribute operations the daemon performs after the runtime
+	// pledge is installed.
+	add ("stdio");
+	add ("rpath");
+	add ("wpath");
+	add ("cpath");
+	add ("fattr");
+	// Configured capabilities: dropping one of these would abort the core
+	// when the enabled feature runs, so a custom selection must retain them.
+	if (window.descriptorReception) add ("recvfd");
+	if (window.reapChildren) add ("proc");
+	if (window.upnp) add ("mcast");
+	return required;
+}
+
+i2p::expected<void, std::string> ValidateOpenBSDRuntimePromises (
+	std::span<const std::string> selected, const OpenBSDPledgeWindow & window)
+{
+	if (selected.empty ()) return i2p::unexpected ("runtime pledge selection is empty");
+	for (const auto & required : OpenBSDRequiredRuntimePromises (window))
+	{
+		bool present = false;
+		for (const auto & token : selected)
+			if (token == required)
+			{
+				present = true;
+				break;
+			}
+		if (!present)
+			return i2p::unexpected ("runtime pledge selection is missing required promise \"" + required + "\"");
+	}
+	return { };
+}
+
 // Reading the operator policy file needs rpath, so it belongs to the
 // startup phase: after the runtime pledge has removed path opening, the
 // same call would abort the core instead of returning an error. The
 // accepted list is only intersected with the phase base set; nothing
-// here can widen a promise.
+// here can widen a promise. An empty selection is rejected because a
+// policy file that names no promise must not look like a valid narrowing.
 i2p::expected<std::vector<std::string>, std::string> ParseOpenBSDPledgeFile (
 	const std::string & path, std::span<const std::string_view> allowedPromises, OpenBSDPledgePhase phase)
 {
@@ -602,6 +654,7 @@ i2p::expected<std::vector<std::string>, std::string> ParseOpenBSDPledgeFile (
 				accepted.push_back (promise);
 		}
 	}
+	if (accepted.empty ()) return i2p::unexpected ("pledge policy file selects no promises");
 	return accepted;
 }
 }

@@ -79,7 +79,14 @@ limitation; do not substitute local execution. Ask for:
 - Create and configure every worker while the core is unpledged, then
   install a first pledge with `unveil` and drop it at runtime. No policy
   ever contains `exec` or `error`; retain `proc` only for bounded
-  supervisor reaping/signalling.
+  supervisor/verifier reaping/signalling.
+- Isolated logging requires `log = file` or `log = syslog`; worker stdio is
+  pinned to `/dev/null`, so reject a foreground/stdout sink at startup, worker
+  configuration and policy construction instead of silently dropping records.
+  Reserve promotion honors the computed backoff, publishes generation state
+  and calls `NoteReady` before stability accounting. Install
+  `ForbidProcessCreation()` only with an active runtime pledge/unveil sandbox,
+  and treat a set barrier as terminal in the supervisor restart monitor.
 - The supervisor creates one active and one reserve log worker before its
   `stdio proc` pledge and promotes the reserve without executing. The
   on-demand storage broker stays disabled. Reserve one detached storage
@@ -184,8 +191,12 @@ limitation; do not substitute local execution. Ask for:
 - The first pledge is installed after every worker exists and adds `unveil`;
   it must include `recvfd`/`proc` where used because pledge only removes
   promises. The runtime set is a strict subset and drops `unveil`.
-  `openbsd.pledge_file` is subset-only, rejects comments/blank lines, `exec`
-  and `error`. `unveil_file` entries must be absolute and not `/`.
+  `openbsd.pledge_file` is a true runtime subset: reject empty selections,
+  comments/blank lines, tokens outside the base, forbidden runtime promises,
+  and selections missing the configured required floor (stdio/rpath/wpath/
+  cpath/fattr plus configured `recvfd`/`proc`/`mcast`). `proc` is accepted
+  only when the runtime base already has it for log-supervisor or
+  reseed-verifier reaping. `unveil_file` entries must be absolute and not `/`.
 - Worker identity: bounded `privsep.user`/`privsep.group` resolution before the
   sandbox, uid 0 rejected, setgroups/setgid/setuid and verification in the
   forked child, 25-byte role/nonce/uid/gid hello on fd 5. Descriptors 3/4/5,

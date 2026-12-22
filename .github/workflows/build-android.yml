@@ -492,15 +492,19 @@ jobs:
           mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-arm64-v8a-release-unsigned.apk' -print0)
           test "${#files[@]}" -eq 1
           badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
-          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4000003' versionName='4.0.0'" <<<"$badging"
+          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4010003' versionName='4.1.0'" <<<"$badging"
           mkdir android-stage
           cp "${files[0]}" android-stage/
           mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-x86_64-release-unsigned.apk' -print0)
           test "${#files[@]}" -eq 1
           badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
-          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4000004' versionName='4.0.0'" <<<"$badging"
+          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4010004' versionName='4.1.0'" <<<"$badging"
           mkdir android-x64
           cp "${files[0]}" android-x64/
+          mapfile -d '' -t files < <(find android/app/build -type f -name 'i2pd-universal-release-unsigned.apk' -print0)
+          test "${#files[@]}" -eq 1
+          badging=$("$ANDROID_HOME/build-tools/37.0.0/aapt2" dump badging "${files[0]}")
+          grep -Fq "package: name='dev.uhden.i2pd' versionCode='4010005' versionName='4.1.0'" <<<"$badging"
       - name: Record android-arm64-unsigned candidate provenance
         uses: ./.github/actions/stage-candidate  # zizmor: ignore[self-repository] actionlint 1.7.12 requires local action syntax
         with:
@@ -603,7 +607,7 @@ jobs:
           "$ANDROID_HOME/cmdline-tools/latest/bin/sdkmanager" 'build-tools;37.0.0'
           (cd signing-input && sha256sum -c SHA256SUMS)
           [[ "$EXPECTED_COMMIT" =~ ^[0-9a-f]{40}$ ]]
-          grep -Fxq 'version=4.0.0' signing-input/BUILDINFO
+          grep -Fxq 'version=4.1.0' signing-input/BUILDINFO
           grep -Fxq 'platform=android-arm64-unsigned' signing-input/BUILDINFO
           grep -Fxq "commit=$EXPECTED_COMMIT" signing-input/BUILDINFO
           grep -Fxq "run=$UNSIGNED_RUN_ID" signing-input/BUILDINFO
@@ -611,7 +615,7 @@ jobs:
           unzip -tq "$apk"
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"
-          grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"
+          grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4010003' versionName='4[.]1[.]0'( |$)" <<<"$badging"
           grep -Fxq "minSdkVersion:'29'" <<<"$badging"
           if grep -q '^application-debuggable' <<<"$badging"; then
             echo "Production APK is debuggable" >&2
@@ -681,7 +685,7 @@ jobs:
           fi
           badging=$("$tools/aapt2" dump badging "$apk")
           grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='[0-9]+'" <<<"$badging"
-          grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4000003' versionName='4[.]0[.]0'( |$)" <<<"$badging"
+          grep -Eq "^package: name='dev[.]uhden[.]i2pd' versionCode='4010003' versionName='4[.]1[.]0'( |$)" <<<"$badging"
           grep -Fxq "minSdkVersion:'29'" <<<"$badging"
           if grep -q '^application-debuggable' <<<"$badging"; then
             echo "Production APK is debuggable" >&2

@@ -7,6 +7,96 @@ openi2pd: Changelog.
 
 # Changelog
 
+## 4.1.0 — 2026-12-22
+
+A hardening and stability release on the 4.0.0 baseline. Product version
+4.1.0 keeps I2P protocol 0.9.70, network ID 2, IPC protocol v6 and existing
+wire and persisted formats; configuration keys and data paths remain
+compatible. The pinned Java comparison target remains I2P Java 2.14.1
+(`a1c317c73c9cbd0b25c210dd5bd7b6baa71197c7`), with historical 2.13.0 and
+2.14.0 provenance retained. See the [release notes](RELEASE.md) and the
+[4.1.0 readiness register](docs/release/4.1.0-readiness.md). This entry
+describes the 4.1.0 candidate; no tag or release asset exists until
+candidate validation and publication complete. All post-4.0.0 changes below
+are Implemented / static; Pending CI compilation and Pending CI tests until
+the manual matrix passes on the candidate commit.
+
+### Transports, protocols and cryptography
+
+- NTCP2 handshake ownership and validation, options/padding snapshots,
+  initial deadlines, fail-state handling and proxy sequencing hardened.
+- SSU2 handshake and session state, relay, PeerTest and HolePunch policy,
+  signature handling and out-of-session behavior hardened within existing
+  bounds.
+- Post-Quantum key handling uses RAII backends and spans; identity,
+  Ed25519/RedDSA, ratchet/tag and ML-KEM/X25519 failure paths fail closed.
+  No new provider capability is advertised.
+- netDb, RouterInfo and LeaseSet updates stage validation, expiration, key
+  and option checks, lookup/store correlation and atomic persistence
+  replacement more strictly.
+- Reseed lifecycle and cancellation, bounded sources and bundles,
+  address-book artifact staging/persistence and destination matching
+  hardened.
+- Tunnels, I2NP and garlic handling bound queue wakeups and batch ownership
+  and tighten message/delivery validation and failure paths.
+- Streaming and Datagram parsing, options, authenticated Datagram3
+  promotion and tunnel inbound-queue handling hardened.
+- SAM, I2CP and BOB command/framing/session lifecycle handling, independent
+  directional I2CP burst limits, blinding-info validation and shutdown
+  paths corrected.
+- HTTP/SOCKS proxies and services received framing, header, limit and
+  target/filter hardening, Gzip and URL decoding fixes, and clean proxy
+  handoff teardown; clearnet/private-target and credential boundaries
+  remain enforced.
+
+### Process isolation and IPC
+
+- Channel and endpoint registry handling, typed refusal correlation,
+  configuration acknowledgment, cancellation and stale-reply handling
+  hardened across POSIX and Windows channels.
+- Worker identity and credential checks, startup descriptor handling,
+  Linux/OpenBSD/Windows sandbox plumbing and OpenBSD imsg ownership
+  corrected. These remain scoped roles, not global privilege separation.
+- Packaging and service contracts were synchronized, including static
+  Debian Pre-Depends, entrypoint handling and install metadata.
+
+### I2PSnark, TUI, Android, localization, tools and build
+
+- I2PSnark engine, creation, state and comment handling hardened; upload
+  reads bind to the current resume claim, comment eviction and DHT/PEX,
+  tunnel timer, storage-worker and RPC handling were corrected. I2P-only
+  transport remains mandatory.
+- Native TUI and daemon TUI IPC hardened: recycled command slots and
+  restart sequence identity, protocol validation, IPC servers, terminal
+  control sanitization and Windows pipe handling.
+- Android native bridge, service lifecycle, control channel, SAF broker,
+  dialogs, ratings, JUnit reports and Spanish plural forms were hardened.
+  Java, AIDL and JNI packages moved to `dev.uhden.i2pd.router` while
+  applicationId `dev.uhden.i2pd`, Intent vocabulary and the production
+  signing certificate remain unchanged. versionName is `4.1.0`; arm64
+  versionCode is `4010003` (from `4000003` in 4.0.0).
+- Native en/es/ru/zh-Hans catalogs, plural handling, trusted-label
+  harvesting and catalog validation were corrected; Android en/es/ru/zh-CN
+  parity and plural arity checks were extended.
+- Tool CLI validation, shared helpers, private key writes and regression
+  coverage hardened. CMake capability probes, dependency propagation,
+  helper assertions and bundled notices were corrected; workflow parsing,
+  manual-only gates, sanitizer/Ninja evidence and Android probes were
+  tightened.
+- Windows COM network-state, tray-icon and service lifecycle fixes were
+  applied. Requirement, security, architecture, testing, branding, user
+  and release documentation were refreshed with updated regression
+  inventories.
+
+### Validation status
+
+- Implemented / static; Pending CI compilation; Pending CI tests for all
+  post-4.0.0 changes. The 4.0.0 manual validation recorded in the
+  [4.0.0 readiness register](docs/release/4.0.0-readiness.md) applies only
+  to the 4.0.0 tag and is not evidence for 4.1.0. Record exact manual run
+  results, artifacts and checksums in the 4.1.0 readiness register after
+  candidate validation.
+
 ## 4.0.0 — 2026-12-21
 
 The first stable release under the openi2pd name. See the

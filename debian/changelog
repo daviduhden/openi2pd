@@ -1,3 +1,15 @@
+i2pd (4.1.0-1) unstable; urgency=medium
+
+  * Release 4.1.0 with transport, parser and lifecycle hardening plus
+    stability fixes across router, torrents, TUI and tooling.
+  * Improve IPC protocol enforcement, delegated storage handling and build
+    integration, and extend Android packaging, Java/JNI checks and release
+    verification.
+  * Existing configuration, data paths, service identity and persisted
+    formats remain upgrade-compatible; no migration step is required.
+
+ -- openi2pd maintainers <daviduhden@users.noreply.github.com>  Tue, 22 Dec 2026 00:00:00 +0000
+
 i2pd (4.0.0-1) unstable; urgency=medium
 
   * Prepare the first stable openi2pd release on main.

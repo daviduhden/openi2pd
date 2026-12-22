@@ -2962,3 +2962,26 @@ completed OpenBSD/OpenSSL 3 fixture failures with their unverified later
 CTest/sanitizer suites explicit. The new static IPC and CMake fixes
 require fresh compilation and tests; do not claim they are validated
 from source review.
+
+## openi2pd 4.1.0 release preparation (2026-12-22)
+
+Deliver 4.1.0 as a hardening and stability release on `main`: bump the
+central product version and all derived metadata, preserve wire/protocol,
+configuration, persisted-state and signing compatibility, and keep the
+4.0.0 tag/release immutable. Required exit criteria are the full manual CI
+matrix on one exact candidate SHA, signed annotated tag `v4.1.0`, verified
+source/Linux/OpenBSD/Windows/Debian/static-musl/Android/SBOM artifacts,
+checksum manifests and a published latest stable GitHub Release. Retain
+explicit limitations: maintained binaries only for Linux x86_64, OpenBSD
+amd64, Windows x86_64 and Android arm64-v8a; no live Java peer/Snark
+certification; partial privilege separation and documented parity gaps.
+
+The 2026-12-22 candidate review additionally closes OpenBSD pledge subset/
+logging/restart/reserve-promotion gaps, installed-package OpenSSL/LibreSSL
+enforcement, Windows manual inventory, static Debian DEP-5 and Android
+universal-code checks, and documents/tests RouterInfo COW lock ordering,
+atomic ratchet key snapshots, failed PeerTest/HolePunch retry suppression and
+Linux stream-worker descriptor-metadata permission. Those corrections and the
+pre-candidate fixture triage remain Implemented / static; the fresh complete
+manual matrix on one committed SHA is still required before tagging and
+publication.

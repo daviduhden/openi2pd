@@ -517,11 +517,11 @@ int main() { return 0; }"
 # selected backend and fails at configure time if the library cannot
 # supply it.
 set(CMAKE_REQUIRED_INCLUDES "${OPENSSL_INCLUDE_DIR}")
-# Use the exact imported file paths rather than the targets so
-# try_compile exercises the same libssl/libcrypto selected for the
-# build. Keep the static link order: libssl first, then its libcrypto
-# dependency.
-set(CMAKE_REQUIRED_LIBRARIES "${OPENSSL_SSL_LIBRARY};${OPENSSL_CRYPTO_LIBRARY}")
+# Use the imported targets rather than their raw file paths so the
+# probe inherits each target's transitive link interface (threads, dl
+# and platform libraries) while still selecting the configured libssl
+# and libcrypto. Keep the static link order: libssl before libcrypto.
+set(CMAKE_REQUIRED_LIBRARIES OpenSSL::SSL OpenSSL::Crypto)
 set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
 # Reference every probed capability that the selected build branch calls,
 # not only the provider fetches, so a mismatched header/library prefix

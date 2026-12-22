@@ -81,8 +81,8 @@ android {
         // modern ART/libc surface and avoids obsolete Android 7/8
         // compatibility paths.
         minSdk 29
-        versionCode 4000000
-        versionName "4.0.0"
+        versionCode 4010000
+        versionName "4.1.0"
 
         // Entry point for the device-side instrumentation suite.
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
@@ -190,7 +190,7 @@ java {
 
 // Capture these values in locals: AndroidComponents callbacks must not
 // read project.ext under the Gradle configuration cache.
-def i2pdBaseVersionCode = 4000000
+def i2pdBaseVersionCode = 4010000
 
 androidComponents {
     onVariants(selector().all()) { variant ->

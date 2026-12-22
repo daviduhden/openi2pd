@@ -19,7 +19,11 @@ Documents project documentation.
 - No TCP, no globally named UNIX socket for internal worker IPC.
 - The core starts a supervisor process (`--privsep-worker supervisor <fd>`),
   which owns the log worker and forwards log records. The log worker itself is
-  still started as `--privsep-worker log <fd>`.
+  still started as `--privsep-worker log <fd>`. The OpenBSD on-demand
+  torrent-storage broker is disabled because it required the forbidden `exec`
+  promise; isolated OpenBSD torrent storage uses pre-created reserved workers.
+  Broker messages below describe the versioned protocol and its tests unless a
+  production path is called out explicitly.
 - Each process receives its channel descriptor as argument `3`, not through an
   environment variable. It verifies that the descriptor is an inherited
   `SOCK_SEQPACKET` socket (`fstat`/`S_ISSOCK` and `SO_TYPE`) and rejects any
@@ -113,7 +117,9 @@ not compile.
   per-type ceiling.
 - `AllowsOperation(role, type)` is derived from the same table: a worker role
   can only receive request-direction types and the requesting side can only
-  receive reply types. The hand-written allowlist no longer exists.
+  receive reply types, with the registry-pinned exceptions for `Error` (any
+  receiver), `WorkerHello` (core pre-dispatch) and the broker's dual-use
+  `TorrentStorageSupervisorReply`. The hand-written allowlist no longer exists.
 - `DescriptorPolicyFor` is the only authority for whether a frame may carry a
   descriptor and of which kind.
 
@@ -127,8 +133,9 @@ not compile.
 | `ConfigureLogFd` | direct test/legacy path only | same payload, plus exactly one `SCM_RIGHTS` file descriptor for a file sink |
 | `LogRecord` | core → supervisor → log worker | `u8 level`, `u64 timestamp`, `u32 text-len + text` |
 | `Shutdown` | parent → worker | empty; request-id echoed |
-| `Ping` / `Pong` | either | empty; request-id echoed. Used as the bounded configure/readiness handshake. |
-| `Error` | worker/broker → caller | `u16 offending-type`, `u8 ErrorCode`, bounded detail string; no descriptor |
+| `Ping` | core → worker (request; v1) | empty; request-id echoed. Used as the bounded configure/readiness handshake; the core never accepts `Ping`. |
+| `Pong` | worker → core (reply; v1) | empty; request-id echoed; received only by the core. |
+| `Error` | any endpoint → any endpoint (reply; v2) | `u16 offending-type`, `u8 ErrorCode`, bounded detail string; no descriptor. Receivable by every endpoint so a refused worker can read the refusal, and the core can send it for a refusal. |
 | `ConfigureTorrentStorage`, `SpawnTorrentStorage`, `ConfigureRouterStorage` | typed storage setup | see `docs/torrent/storage-worker.md`; no generic path/write operation |
 | `TorrentStorageRequest` / `Reply`, `RouterStorageRequest` / `Reply` | typed storage operations | bounded handle/path request and status reply |
 | `ConfigureDataStorage`, `DataStorageRequest`, `DataStorageReply` | core → data worker | canonical artifact name + bounded bytes; see `docs/security/process-capabilities.md` |
@@ -397,12 +404,13 @@ channel.
   `NotAuthorized` refusal on every other endpoint, never an accepted frame.
 - A wrong-direction frame cannot be injected: worker roles are only listed as
   receivers of request-direction types and the requesting side only of reply
-  types. `Error`, `Pong` and `TorrentStorageSupervisorReply` are the only
-  replies a non-core endpoint may receive (supervisor and broker), because
-  they issue their own requests.
+  types. The only reply types a non-core endpoint may receive are `Error` (any
+  receiver, so a refused worker can read the refusal) and
+  `TorrentStorageSupervisorReply` (the storage broker's dual-use
+  acknowledgement); `Pong` is received only by the core.
 - Log worker only accepts log/configure/shutdown/ping operations. Router,
   torrent and data storage accept their own setup/request/shutdown/ping types
-  plus the advisory `Cancel`. The storage broker only accepts
+  plus the advisory `Cancel`. The broker protocol only accepts
   configure/spawn/shutdown/ping.
 - `Shutdown` and `Ping` payloads must be empty. A descriptor on `Ping`,
   `Shutdown` or a log record is rejected.
@@ -411,8 +419,9 @@ channel.
   API, secret-read operation or command execution operation exists.
 - Storage requests must use strictly increasing request IDs. A duplicate,
   replayed or out-of-order request is rejected without re-executing a mutation.
-  The OpenBSD broker similarly drops stale spawn IDs and reports per-request
-  path/capacity failures as typed `Error` replies without killing live workers.
+  The broker protocol similarly drops stale spawn IDs and reports per-request
+  path/capacity failures as typed `Error` replies without killing live workers;
+  the OpenBSD on-demand broker itself is disabled in this tree.
 - Descriptor passing is operation-specific and registry-declared. An endpoint
   in `Endpoint` enforcement mode closes and answers with `BadField` any
   descriptor on a type whose policy is `None`, any descriptor of the wrong
@@ -459,7 +468,7 @@ channel.
   record is already queued, so the broker cannot pre-load a frame whose kernel
   credentials would impersonate the worker. More than eight consecutive empty records in one receive call
   is a flood error. Only a hangup/error poll event is terminal.
-- The storage broker returns `Error{Busy}`/`Error{NotAuthorized}`/`Error{
+- The storage-broker protocol returns `Error{Busy}`/`Error{NotAuthorized}`/`Error{
   Internal}` for capacity, path-replacement and worker-spawn failures. These
   do not destroy already-granted storage channels. Malformed frames,
   unauthenticated peers and descriptor misuse remain fatal.
@@ -506,7 +515,7 @@ the remaining backends are migrated; the adapter is not a weaker fallback.
 | Local transport | UNIX `SOCK_SEQPACKET` (implemented); native `imsg` adapter prepared/tested in CI | UNIX `SOCK_SEQPACKET` (implemented) | Local message-mode Named Pipe (`PIPE_TYPE_MESSAGE`, `PIPE_REJECT_REMOTE_CLIENTS`) implemented with random per-spawn names, server-authenticated connect, listener re-arm and cancel/drain hardening; opt-in log and fixed-storage workers plus the supervisor use it |
 | Peer identity | `getpeereid(3)` at adoption (implemented) | `SO_PEERCRED` at adoption plus a spawner-set per-frame `SCM_CREDENTIALS` expectation (uid/gid/pid, root-parent allowance) | Client PID/session, token user SID and exact AppContainer SID (when used) via `AcceptBound`; it impersonates briefly to inspect the token, reverts, then consumes one role/nonce `WorkerHello` |
 | Message boundaries | `SOCK_SEQPACKET`; imsg adapter preserves versioned frame | `SOCK_SEQPACKET` | One message-mode pipe message per versioned frame |
-| Descriptor transfer | `SCM_RIGHTS` for `ConfigureLogFd`; torrent-storage broker receives its root as inherited fd 4 (directories are not sent through `sendfd` after pledge) | `SCM_RIGHTS` for `ConfigureLogFd`; Linux router storage passes a validated root descriptor | Three NUL standard handles are the only inherited handles. After authentication, `DuplicateHandle` grants the log file or fixed-file handles with operation-specific mapping rights |
+| Descriptor transfer | `SCM_RIGHTS` for `ConfigureLogFd`; the disabled OpenBSD on-demand torrent-storage broker path would receive its root as inherited fd 4 (directories are not sent through `sendfd` after pledge); pre-created reservations use preconfigured channels | `SCM_RIGHTS` for `ConfigureLogFd`; Linux router storage passes a validated root descriptor | Three NUL standard handles are the only inherited handles. After authentication, `DuplicateHandle` grants the log file or fixed-file handles with operation-specific mapping rights |
 | Process supervision | `waitpid`, signals; separate supervisor process for log worker (implemented) | eager `pidfd` preferred, `waitpid` fallback; separate supervisor process (implemented) | `WindowsWorkerSupervisor` owns one role, generation-fenced pipes, AppContainer/restricted-token spawn, Job Object stops and the shared restart ladder; opt-in log and fixed router storage are wired |
 | OS capability policy | `unveil` + `pledge` per role in `OpenBSDSandbox` (log/supervisor implemented statically; storage broker disabled because it required `exec`; network/crypto/admin backends pending) | `LinuxSandbox`: seccomp socket filters, Landlock write/read allowlists, capability drop, optional net namespace and cgroup v2 limits. The log worker applies its full profile with reads limited to its log file and optional `/etc/localtime`; the supervisor uses capability-only bootstrap so exec'ed children can apply delegated roles. Router, data and torrent storage workers, the restricted router signer and reseed verifier, and opt-in Linux SSU2/NTCP2 network workers are implemented statically; other sockets and remaining persistence backends stay in the core. Runtime validation remains pending | `WindowsIsolation.cpp` selects per-role AppContainer or restricted-token policy and rejects any role combining Internet capability with a write root; `SpawnWindowsWorker` enforces the role/root pairing, LPAC opt-out and Job/mitigation attributes. No fallback to a weaker token is allowed. Runtime AppContainer/LPAC, ACL and storage/network backend evidence remains pending |
 | Backpressure | Bounded send timeout (1 s); close and drop on failure; no file fallback; logger queue capped and counted | Same | Overlapped I/O deadlines; oversized message closes the pipe before a tail can become a second frame |

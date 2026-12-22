@@ -18,15 +18,17 @@ family membership.
 ```sh
 famtool [-v] [-g -n family -c family.crt -k family.pem]
 famtool [-v] -s -n family -k family.pem -i router.keys -f router.info
-famtool [-v] -V -c family.crt -f router.info
+famtool [-v] -V -n family -c family.crt -f router.info
 ```
+
+The `-n family` option is required for every mode.
 
 ## Examples
 
 ```sh
 famtool -g -n i2pfam -c myfam.crt -k myfam.pem
 famtool -s -n i2pfam -k myfam.pem -i router.keys -f router.info
-famtool -V -c myfam.crt -f router.info
+famtool -V -n i2pfam -c myfam.crt -f router.info
 ```
 
 ## Streams and status
@@ -46,8 +48,9 @@ success and 1 on any failure, so a failing invocation leaves stdout empty.
   never publish `myfam.pem`. Windows uses the process ACL and should be
   checked manually.
 - The family name is limited so it fits the 50-byte signed family blob.
-- Certificate parsing uses OpenSSL's `TLS_method()` and checked EVP ownership;
-  no removed fixed-version TLS method or deprecation-suppression macro is used.
+- Certificate parsing uses OpenSSL's `PEM_read_bio_X509()` on a bounded memory
+  BIO, extracts the public key with checked EVP ownership and requires a P-256
+  EC key; no TLS method or deprecation-suppression macro is involved.
 - Family signatures use `EVP_DigestSignUpdate`/`EVP_DigestSignFinal`, strict DER
   decoding and the fixed 32-byte `r || s` I2P wire representation. Signatures
   are decoded with strict base64 before verification.

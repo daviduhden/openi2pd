@@ -50,6 +50,7 @@ read_file("${PROJECT_ROOT}/contrib/rpm/i2pd.spec" rpm)
 read_file("${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec" rpm_git)
 read_file("${PROJECT_ROOT}/contrib/static/package.sh" static_package)
 read_file("${PROJECT_ROOT}/contrib/static/BUNDLED-NOTICES" static_bundled_notices)
+read_file("${PROJECT_ROOT}/contrib/static/debian/copyright-bundled" static_debian_copyright_bundled)
 read_file("${PROJECT_ROOT}/contrib/static/i2pd.spec" static_rpm_spec)
 read_file("${PROJECT_ROOT}/contrib/static/debian/control" static_debian_control)
 read_file("${PROJECT_ROOT}/contrib/static/debian/source/format" static_source_format)
@@ -156,6 +157,44 @@ assert_contains("${static_bundled_notices}" "OpenSSL - Apache-2.0"
   "static bundled notices must list OpenSSL")
 assert_contains("${static_bundled_notices}" "Boost (program_options, json, url) - BSL-1.0"
   "static bundled notices must list Boost")
+foreach(component IN ITEMS
+    "OpenSSL - Apache-2.0"
+    "Boost (program_options, json, url) - BSL-1.0"
+    "zlib - Zlib"
+    "miniupnpc - BSD-3-Clause"
+    "musl - MIT"
+    "libstdc++ and libgcc - GPL-3.0-or-later with GCC Runtime Library Exception")
+  assert_contains("${static_bundled_notices}" "${component}"
+    "static bundled notices must list every statically linked component")
+  assert_contains("${static_debian_copyright_bundled}" "${component}"
+    "static Debian bundled copyright must list every bundled component")
+endforeach()
+assert_contains("${static_package}"
+  [=[cat "$SRC/debian/copyright" "$PKG/debian/copyright-bundled" >"$PKG/debian/copyright"]=]
+  "static package must append the bundled DEP-5 stanza")
+assert_contains("${static_package}" [=[rm "$PKG/debian/copyright-bundled"]=]
+  "static package must not keep the standalone bundled copyright snippet")
+assert_contains("${static_debian_copyright_bundled}" "Files: usr/bin/i2pd"
+  "static Debian bundled copyright must describe the static binary")
+assert_contains("${static_debian_copyright_bundled}"
+  "Copyright: 2013-2026 The PurpleI2P Project"
+  "static Debian bundled copyright must include the project copyright")
+assert_contains("${static_debian_copyright_bundled}" "2026 David Uhden Collado"
+  "static Debian bundled copyright must include the fork copyright")
+assert_contains("${static_debian_copyright_bundled}"
+  "License: BSD-3-Clause and bundled-third-party"
+  "static Debian bundled copyright must declare the combined license")
+assert_contains("${static_debian_copyright_bundled}"
+  "\nLicense: bundled-third-party\n"
+  "static Debian bundled copyright must define its stand-alone license stanza")
+string(CONCAT generated_static_copyright
+  "${debian_copyright}" "${static_debian_copyright_bundled}")
+assert_contains("${generated_static_copyright}"
+  "\n\nFiles: usr/bin/i2pd\nCopyright:"
+  "the generated static copyright must keep a complete DEP-5 Files stanza")
+assert_contains("${generated_static_copyright}"
+  "License: BSD-3-Clause and bundled-third-party"
+  "the generated static copyright must retain the bundled license field")
 assert_contains("${static_rpm_spec}" "usr/share/licenses/i2pd/BUNDLED-NOTICES"
   "static RPM must ship the bundled notices")
 assert_absent("${static_package}" "contrib/debian/i2pd.tmpfile" "static package must not use removed path")
@@ -638,11 +677,27 @@ list(GET version_numbers 2 micro)
 math(EXPR android_base "${major} * 1000000 + ${minor} * 10000 + ${micro} * 100")
 assert_contains("${android_product}" "versionCode ${android_base}" "Android version code")
 assert_contains("${android_product}" "def i2pdBaseVersionCode = ${android_base}" "Android split base")
+assert_contains("${android_product}"
+  "def i2pdAbiCodes = ['armeabi-v7a': 1, 'x86': 2, 'arm64-v8a': 3, 'x86_64': 4]"
+  "Android ABI version-code offsets")
+assert_contains("${android_product}" "universalApk = true"
+  "Android release splits must build the universal APK")
+assert_contains("${android_product}"
+  "output.versionCode.set(i2pdBaseVersionCode + i2pdAbiCodes.values().max() + 1)"
+  "Universal APK must use the highest ABI-derived version code")
 read_file("${PROJECT_ROOT}/.github/workflows/build-android.yml" android_workflow)
 foreach(offset IN ITEMS 3 4)
   math(EXPR split_code "${android_base} + ${offset}")
   assert_contains("${android_workflow}" "versionCode='${split_code}' versionName='${_version}'" "APK product and ABI check")
 endforeach()
+# The universal APK receives the largest ABI offset (x86_64 = 4) plus
+# one.
+math(EXPR universal_code "${android_base} + 5")
+assert_contains("${android_workflow}"
+  "versionCode='${universal_code}' versionName='${_version}'"
+  "Universal APK product and version-code check")
+assert_contains("${android_workflow}" "i2pd-universal-release-unsigned.apk"
+  "Workflow must verify the universal release APK")
 math(EXPR arm64_signer_code "${android_base} + 3")
 assert_contains("${android_workflow}"
   "versionCode='${arm64_signer_code}' versionName='${major}[.]${minor}[.]${micro}'"

@@ -10301,3 +10301,65 @@ Spanish plural corrections; signing was skipped and upgrade behavior
 remains unvalidated. OpenBSD and both OpenSSL 3 compilers later completed
 with the same fixture compile failures and no additional diagnostic.
 Pending CI compilation and Pending CI tests.
+
+## 2026-12-22 openi2pd 4.1.0 release preparation (static)
+
+The candidate follows the published 4.0.0 release (`993377e84`, tag
+`v4.0.0`). Product metadata is bumped to 4.1.0 in `libi2pd/version.h`
+and synchronized in Android (`versionName 4.1.0`, base versionCode
+4010000; arm64-v8a signed 4010003, x86_64 4010004), the Android signer
+workflow and checker, `i2pdctl`, man pages, Debian/RPM/OpenBSD port
+metadata and the Android signing documentation. The I2P protocol stays
+0.9.70, network ID 2, IPC version 6 and existing configuration, persisted
+state, service identities and the Android applicationId/signature remain
+compatible. Late static stabilization also renames remaining Windows
+legacy-macro test locals, resets closed descriptor values consistently,
+orders stale-reply budget checks before replies in DataStorage, and
+corrects descriptor-presence handling.
+
+Release notes, changelog, security policy, current install/readiness and
+interoperability documentation are updated for 4.1.0. Final manual CI
+validation on the exact candidate SHA, annotated signed tag `v4.1.0`,
+verified release artifact assembly and GitHub Release publication are
+pending. No earlier CI result is treated as validation of this candidate;
+historical 4.0.0 records stay intact.
+
+## 2026-12-22 release-candidate static audit and pre-candidate test triage (static)
+
+A static audit of OpenBSD, build/packaging, tooling and release/security
+documentation was integrated on top of the candidate. OpenBSD
+`openbsd.pledge_file` is now a true runtime subset with a required-promise
+floor, empty-selection refusal and base-constrained `proc`; foreground/stdout
+isolated logging is rejected at startup and policy/worker configuration;
+`ForbidProcessCreation()` is conditional on the active runtime sandbox and
+supervisor restart treats a set barrier as terminal; OpenBSD reserve-log
+promotion honors backoff and calls `NoteReady` for stability accounting.
+The installed package config now enforces the producer's OpenSSL/LibreSSL
+backend and floor from `opensslv.h`, the linked probe uses imported SSL
+targets, `WindowsManual.cmake` uses an explicit checked-in page inventory,
+the static Debian copyright fragment is valid DEP-5, and the Android workflow
+checks the universal release APK version code `4010005` without publishing
+it. Tooling/man/TUI/IPC/security/torrent/i18n/release-status documentation
+and inventories were aligned; aggregate `SHA256SUMS`/`SHA512SUMS` are
+generated during release assembly from exact validated artifacts.
+
+The first executed manual lanes on `1d94c23dc` (Linux floor
+`51182991239`, OpenSSL 3.x `51182996609`, OpenSSL 4.x `51183000678`,
+UBSan `51182985000`, Windows MSYS2 `51183010148`; reduced-build and
+OpenBSD/Android details recorded as they complete) exposed ten shared test
+failures. Two were production defects: `LocalRouterInfo` introducer
+mutators called `InstallAddresses()` while holding `SSUExt::mutex` and
+self-deadlocked during reachability recomputation; Linux stream-worker
+seccomp denied `fstat`/`newfstatat` required by descriptor validation before
+SCM_RIGHTS handoff. Production fixes also make failed out-of-session
+PeerTest/HolePunch sends return false and avoid resends, copy `mtu` under
+the SSUExt lock, and migrate Streaming/Destination consumers to atomic
+`GetRemoteStaticKeyIdentity()` snapshots. The remaining failures were
+fixture/contract corrections (SAM 8–90 s deadline clamp and separators,
+LeaseSet2 zero-lease withdrawal rejection, raw 16-peer DSRM cap, async
+close race, EOF poll after peer close, stack `shared_from_this` in PeerTest
+test) with focused regressions. Details are in
+[test failures](docs/ci/TEST-FAILURES.md); every correction remains
+Implemented / static, Pending CI compilation and Pending CI tests until a
+fresh full matrix passes on the committed candidate SHA. No local build,
+test, sanitizer, package or workflow was run.

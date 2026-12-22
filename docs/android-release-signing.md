@@ -30,7 +30,9 @@ environment permits the `main` branch and requires approval by the
 repository owner, who can approve their own dispatch. The signer
 downloads by artifact ID, verifies its SHA256SUMS, checks BUILDINFO
 version, platform, commit and run, checks API 29, package identity,
-exact `versionCode` `4000003` and `versionName` `4.0.0`, aligns
+exact `versionCode` `4010003` and `versionName` `4.1.0` (4.0.0 used
+versionCode `4000003`; the production certificate and SHA-256 fingerprint
+above are unchanged), aligns
 uncompressed native entries to 16 KiB and signs with APK schemes v2 and
 v3 after checking the keystore certificate. Build Tools 37.0.0 `aapt2`
 reports the floor as `minSdkVersion:'29'`. The build separately checks

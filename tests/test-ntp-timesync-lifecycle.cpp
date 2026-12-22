@@ -266,8 +266,8 @@ int main ()
 	{
 		NTPOffsetAgreement agreement;
 		// A small offset is applied from one validated reply.
-		const auto small = agreement.Add (1, 1000);
-		Check (small.has_value () && *small == 1, "small offset applied from one reply");
+		const auto smallOffset = agreement.Add (1, 1000);
+		Check (smallOffset.has_value () && *smallOffset == 1, "small offset applied from one reply");
 		const auto negative = agreement.Add (-1, 1000);
 		Check (negative.has_value () && *negative == -1, "small negative offset applied");
 

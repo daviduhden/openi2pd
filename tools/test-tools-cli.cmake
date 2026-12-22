@@ -278,7 +278,13 @@ expect_contains("${err}" "usage:" "famtool usage stderr")
 run_cli(famtool out err -h)
 expect_code(0 "famtool -h")
 expect_contains("${out}" "usage:" "famtool -h stdout")
+expect_contains("${out}" "[-V -n family -c family.crt -f router.info]" "famtool -h verify synopsis")
 expect_empty("${err}" "famtool -h stderr")
+
+run_cli(famtool out err -V -c family.crt -f router.info)
+expect_code(1 "famtool verify without family name")
+expect_empty("${out}" "famtool verify without family name stdout")
+expect_contains("${err}" "no family name specified" "famtool verify without family name stderr")
 
 # --------------------------------------------------------------------
 # regaddr_3ld: a CRLF step file signs exactly one LF-only record and the

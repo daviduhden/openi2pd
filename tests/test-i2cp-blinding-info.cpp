@@ -825,16 +825,16 @@ void TestDataPayloadCapacity ()
 
 	for (const size_t remaining : { size_t { 3 }, size_t { 4 } })
 	{
-		i2p::I2NPMessage small;
-		small.buf = storage.data () + guard;
-		small.maxLen = small.len + remaining;
+		i2p::I2NPMessage smallMessage;
+		smallMessage.buf = storage.data () + guard;
+		smallMessage.maxLen = smallMessage.len + remaining;
 		const auto before = storage;
-		assert (!AppendI2CPDataPayload (small, payload.data (), 1));
+		assert (!AppendI2CPDataPayload (smallMessage, payload.data (), 1));
 		assert (storage == before);
 		if (remaining == 4)
 		{
-			assert (AppendI2CPDataPayload (small, payload.data (), 0));
-			assert (small.len == small.maxLen && bufbe32toh (small.GetPayload ()) == 0);
+			assert (AppendI2CPDataPayload (smallMessage, payload.data (), 0));
+			assert (smallMessage.len == smallMessage.maxLen && bufbe32toh (smallMessage.GetPayload ()) == 0);
 		}
 	}
 	i2p::I2NPMessage invalid;

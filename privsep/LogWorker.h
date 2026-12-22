@@ -85,9 +85,10 @@ public:
 	 * Send the one-time configuration and remember it for restarts.
 	 *
 	 * A real log file is opened here and transferred as one descriptor
-	 * (`ConfigureLogFd`); a syslog or foreground sink has no file
-	 * capability to hand over and uses the descriptor-free `ConfigureLog`
-	 * frame.
+	 * (`ConfigureLogFd`); a syslog sink has no file capability to hand over
+	 * and uses the descriptor-free `ConfigureLog` frame. Isolated workers
+	 * require syslog or a file path: their stdio is pinned to /dev/null, so
+	 * a foreground/stdout sink is refused at startup and configuration.
 	 */
 	i2p::expected<void, std::string> Configure (bool useSyslog, std::string_view path, std::string_view tag);
 	/*

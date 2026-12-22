@@ -575,6 +575,18 @@ the prepared target count from the exact published run count.
   `contrib/static/BUNDLED-NOTICES`. Escape literal CMake variable
   references (`\${...}`) inside checker needles so they are not expanded
   before matching.
+- Installed `i2pdConfig.cmake` must enforce the same OpenSSL/LibreSSL
+  backend kind and version floor as the producer by reading the selected
+  `${OPENSSL_INCLUDE_DIR}/openssl/opensslv.h`; never rely on
+  `FindOpenSSL`'s reported version alone (LibreSSL reports 2.0.0). Use the
+  imported `OpenSSL::SSL`/`OpenSSL::Crypto` targets in linked probes so
+  transitive platform/thread/dl dependencies are preserved, and keep the
+  compile-only static-library probe independent. `WindowsManual.cmake` uses
+  an explicit checked-in man-page inventory, not configure-time globs; the
+  static checker must scan every `build/cmake/*.cmake` module too. Static
+  Debian copyright fragments appended by `package.sh` must form a complete
+  DEP-5 `Files` stanza with `Copyright`/`License` and matching license
+  paragraph.
 
 ## Do not
 

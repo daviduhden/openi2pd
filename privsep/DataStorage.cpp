@@ -941,14 +941,13 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		const auto & request = frame.message;
 		if (!AllowsOperation (EndpointRole::DataStorage, request.type))
 		{
-			// A known frame type that this endpoint does not implement is a
-			// typed refusal, bounded so a peer that keeps sending one is
-			// disconnected instead of being served forever.
+			// Charge the bounded refusal budget before writing so an
+			// over-budget peer cannot force one more error reply.
+			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
 			if (!channel.Send ({ MessageType::Error, request.requestId,
 								   EncodeError (request.type, ErrorCode::NotAuthorized,
 									   "operation is not allowed on the data storage endpoint") },
-					REQUEST_TIMEOUT_MS)
-				|| ++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+					REQUEST_TIMEOUT_MS))
 				return 1;
 			continue;
 		}
@@ -965,12 +964,13 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		}
 		auto reject = [&] (ErrorCode code, std::string_view detail)
 		{
-			if (!channel.Send ({ MessageType::Error, request.requestId, EncodeError (request.type, code, detail) },
-					REQUEST_TIMEOUT_MS))
-				return false;
 			// A bounded number of malformed requests is tolerated as a typed
-			// refusal; a peer that keeps sending them is disconnected.
-			return ++violations <= Channel::MAX_PROTOCOL_VIOLATIONS;
+			// refusal; charge first so the over-budget frame is not answered.
+			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+			return channel
+				.Send ({ MessageType::Error, request.requestId, EncodeError (request.type, code, detail) },
+					REQUEST_TIMEOUT_MS)
+				.has_value ();
 		};
 		if (request.type == MessageType::Cancel)
 		{
@@ -1049,9 +1049,9 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		if (admission != StorageRequestSequence::Result::Admitted)
 		{
 			if (admission == StorageRequestSequence::Result::Cancelled) pending.reset ();
-			if (!SendStatus (channel, request.requestId, DataStorageStatus::Busy, decoded->kind, generation)) return 1;
 			if (admission == StorageRequestSequence::Result::Stale && ++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
 				return 1;
+			if (!SendStatus (channel, request.requestId, DataStorageStatus::Busy, decoded->kind, generation)) return 1;
 			continue;
 		}
 		const bool ok = ApplyArtifact (root.value, layout, *decoded, request.requestId, pending);
@@ -1214,7 +1214,11 @@ struct DataStorageClient::Impl
 		auto & frame = **reply;
 		if (std::chrono::steady_clock::now () >= deadline)
 		{
-			if (frame.fd >= 0) ::close (frame.fd);
+			if (frame.fd >= 0)
+			{
+				::close (frame.fd);
+				frame.fd = -1;
+			}
 			child.ChannelFd ().Close ();
 			error = "data storage configuration deadline exceeded";
 			return false;
@@ -1222,6 +1226,7 @@ struct DataStorageClient::Impl
 		if (frame.fd >= 0)
 		{
 			::close (frame.fd);
+			frame.fd = -1;
 			error = "data storage worker sent an unexpected descriptor";
 			return false;
 		}

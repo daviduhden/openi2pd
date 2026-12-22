@@ -73,6 +73,7 @@ namespace
 {
 	bool ReadLogConfig (Channel & channel, bool & rotate, bool & useSyslog, std::string & path, std::string & tag)
 	{
+		unsigned violations = 0;
 		while (true)
 		{
 			auto received = channel.ReceiveWithFd (1000);
@@ -90,6 +91,11 @@ namespace
 			// descriptor: only the log worker owns that capability.
 			if (!AllowsOperation (EndpointRole::Supervisor, message.type))
 			{
+				if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+				{
+					std::cerr << "privsep supervisor: control protocol violations exhausted" << std::endl;
+					return false;
+				}
 				std::cerr << "privsep supervisor: operation is not allowed on this endpoint" << std::endl;
 				(void)channel.Send ({ MessageType::Error, message.requestId,
 										EncodeError (message.type, ErrorCode::NotAuthorized,
@@ -128,6 +134,11 @@ namespace
 			useSyslog = std::get<0> (*decoded);
 			path = std::move (std::get<1> (*decoded));
 			tag = std::move (std::get<2> (*decoded));
+			if (!useSyslog && path.empty ())
+			{
+				std::cerr << "privsep supervisor: isolated log worker requires syslog or a file path" << std::endl;
+				return false;
+			}
 			return true;
 		}
 	}
@@ -394,7 +405,11 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 			// ignored so a late duplicate cannot be mistaken for this one.
 			// The drain itself is bounded: an endless run of them is a fault,
 			// not a slow broker, and must not hold this call forever.
-			if (candidate.fd >= 0) ::close (candidate.fd);
+			if (candidate.fd >= 0)
+			{
+				::close (candidate.fd);
+				candidate.fd = -1;
+			}
 			++drainedStale;
 			continue;
 		}
@@ -406,7 +421,11 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 			// this call. Tearing the broker down here would also destroy
 			// every worker channel the core already owns.
 			(void)decision.code; // BadField for a misordered id, Busy for a stale flood; not a teardown
-			if (candidate.fd >= 0) ::close (candidate.fd);
+			if (candidate.fd >= 0)
+			{
+				::close (candidate.fd);
+				candidate.fd = -1;
+			}
 			return i2p::unexpected (std::string (decision.detail));
 		}
 		selected = std::move (*received);
@@ -777,7 +796,9 @@ int RunSupervisor (int fd)
 #if defined(__OpenBSD__)
 	// Two workers are created before the sandbox: one active and one
 	// reserve. A pledged process may not exec, so the reserve is the only
-	// bounded replacement this process can promote.
+	// bounded replacement this process can promote. Promotion still
+	// honours the shared restart backoff and restarts stability accounting
+	// from the promoted worker's ready time.
 	std::unique_ptr<ChildProcess> reserveWorker;
 	std::unique_ptr<LogSink> reserveSink;
 	const std::string workerExecutable = ExecutablePath ();
@@ -958,11 +979,18 @@ int RunSupervisor (int fd)
 			}
 			// Promote the already-configured reserve. It was created before
 			// the pledge and is not re-opened or reconfigured here.
+			// Promotion follows the same bounded backoff as a re-exec'ed
+			// replacement, and the restart budget's stability clock starts
+			// at the promoted worker's ready time rather than the failed
+			// predecessor's.
+			status.NoteRestarting (LOG_WORKER, generation + 1, budget.Restarts (), "log worker exited");
+			std::this_thread::sleep_for (*delay);
 			worker = std::move (reserveWorker);
 			sink = std::move (reserveSink);
 			++generation;
 			status.NoteStarting (LOG_WORKER, generation, "promoting reserve log worker");
 			status.NoteReady (LOG_WORKER, generation, budget.Restarts ());
+			budget.NoteReady (std::chrono::steady_clock::now ());
 			publishedDropped = 0;
 			continue;
 #else

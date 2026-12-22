@@ -29,10 +29,16 @@ the model is:
 | `Enter` | open details / confirm |
 | `a` | add magnet |
 | `A` | add `.torrent` by local path |
+| `w` / `W` | fetch I2P metainfo / confirm import or cancel fetch |
+| `n` / `N` / `K` | create from file or directory / advanced creation options / cancel creation |
+| `t` / `T` | add / remove a tracker on a paused non-private torrent |
+| `V` | force recheck a paused complete torrent |
+| `L` | edit session rates, upload slots, startup delay or history until restart |
 | `p` | pause/resume selected torrent |
-| `R` | reannounce selected/all depending on context |
+| `R` | reannounce selected torrent (`Ctrl-R` reannounces all) |
 | `d` | remove torrent |
 | `D` | remove torrent and local data (explicit confirmation) |
+| `Ctrl-X` / `Ctrl-D` | remove all torrents / remove all with local data (confirmation) |
 | `x` / `z` | start all / stop all |
 | `/` | search by name or info hash from the first page |
 | `,` / `.` | previous / next page, skipping pages without matches |
@@ -154,12 +160,20 @@ service re-hashes local data through the storage path and keeps availability
 conservative until each piece is verified.
 
 The Files detail tab shows file indices and priorities. `f` accepts `index
-priority`, with 0 skipped, 1 normal and 2 high. Shared pieces use the highest
-selected priority; all bytes of those pieces are verified. Selected completion
-does not announce a partially selected torrent as a full seeder.
+priority`, with 0 skipped, 1 normal and 2 high. The same prompt accepts batch
+inputs after confirmation: `+ index` toggles a mark on a visible file (up to
+128 marks), `* priority` applies a priority to all marked files, and `d index
+priority` applies one to that file's folder and all subfolders. Batch edits
+require the current file-page revision and are sent as one `TORRENT-FILES-SET`
+request. Shared pieces use the highest selected priority; all bytes of those
+pieces are verified. Selected completion does not announce a partially
+selected torrent as a full seeder.
 
 The Comments tab shows local IDs, ratings, labels, time and rating statistics.
-`c` switches ON/OFF, `C` submits `rating owner|text` (empty owner is allowed),
-and `H` hides a local ID. Prompts remain tied to the captured tunnel, torrent
-ID and infohash. All operations use authenticated bounded IPC; the TUI opens
-no payloads, peer sockets or engine objects.
+`c` switches comments ON/OFF, `C` submits `rating owner|text` (empty owner is
+allowed), `j` submits `comment-id rating` for my own rating (`0` removes it),
+`H` hides a local ID and `U` unhides one (both require `[y/N]` confirmation),
+`o` and `O` toggle comment-text and ratings display, and `[`/`]` page
+comments. Prompts remain tied to the captured tunnel, torrent ID and infohash.
+All operations use authenticated bounded IPC; the TUI opens no payloads, peer
+sockets or engine objects.

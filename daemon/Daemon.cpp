@@ -93,6 +93,7 @@
 #if !defined(_WIN32) && !defined(I2PD_NO_PRIVSEP)
 #include <fstream>
 #include "privsep/LogWorker.h"
+#include "privsep/Supervisor.h"
 #include "privsep/Worker.h"
 #include "privsep/RouterStorage.h"
 #include "privsep/DataStorage.h"
@@ -1151,12 +1152,15 @@ namespace util
 
 			d->logWorker->Stop (500); // reap and release the old channel
 			if (d->logSupervisorStop.load (std::memory_order_relaxed)) return;
-			if (!d->privsepCanRestart)
+			if (!d->privsepCanRestart || i2p::privsep::IsProcessCreationForbidden ())
 			{
-				// The OpenBSD runtime policy has proc only for reaping/signalling;
-				// it has no exec. A dead supervisor cannot be replaced without
-				// widening the core's capability set.
-				std::cerr << "Daemon: supervisor exited; core has no exec capability to replace it" << std::endl;
+				// The OpenBSD runtime policy has proc only for reaping/signalling
+				// and no exec; or the process-creation barrier is already set.
+				// A dead supervisor cannot be replaced without widening the
+				// core's capability set, and logging is terminal without a local
+				// fallback.
+				std::cerr << "Daemon: supervisor exited; core cannot replace it under the active sandbox"
+						  << std::endl;
 				return;
 			}
 			std::cerr << "Daemon: supervisor " << (running ? "channel closed" : "exited") << "; restarting"
@@ -1646,13 +1650,22 @@ namespace util
 		i2p::config::GetOption ("privsep.logrotate", d->rotateLog);
 		i2p::config::GetOption ("privsep.log", privsepLogEnabled);
 		d->privsepLog = privsepEnabled && privsepLogEnabled && !logstream;
+		// The isolated log worker's standard descriptors are pinned to
+		// /dev/null by the spawner, so a foreground/stdout sink would
+		// silently discard every record. Require an explicit file or syslog
+		// destination instead of accepting a dead sink.
+		if (d->privsepLog && logs != "file" && logs != "syslog")
+		{
+			LogPrint (eLogCritical, "Daemon: privsep.log requires log = file or log = syslog");
+			return false;
+		}
 		if (d->rotateLog && (!d->privsepLog || logs != "file")) return false;
 		d->privsepArtifacts = privsepEnabled && privsepArtifacts;
 #ifdef __OpenBSD__
 		// The runtime policy drops exec; proc is retained only when an
-		// owned supervisor or verifier must be reaped. The supervisor owns
-		// bounded log-worker replacement, so the core cannot fork a
-		// replacement supervisor after that policy is installed.
+		// owned supervisor or verifier must be reaped. UnixDaemon::start()
+		// installs the process-creation barrier only when openbsd pledge or
+		// unveil is active, so this decision and the barrier stay coherent.
 		bool openbsdPledge = false, openbsdUnveil = false;
 		i2p::config::GetOption ("openbsd.pledge_enabled", openbsdPledge);
 		i2p::config::GetOption ("openbsd.unveil_enabled", openbsdUnveil);

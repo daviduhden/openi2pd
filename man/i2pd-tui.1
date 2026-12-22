@@ -5,9 +5,9 @@
 .\"
 .\" Man page source for the i2pd-tui terminal client.
 .\"
-.Dd October 18, 2026
+.Dd December 22, 2026
 .Dt I2PD-TUI 1
-.Os openi2pd 4.0.0
+.Os openi2pd 4.1.0
 .Sh NAME
 .Nm i2pd-tui
 .Nd local ncursesw console for openi2pd
@@ -80,18 +80,50 @@ The observer never sends a restart request.
 .El
 .Sh KEYS
 .Bl -tag -width Ds
-.It Ql q
+.It Ql q , Ql Q
 Quit.
-.It Ql Tab , Ql 1 Ns ... Ns Ql 7
-Switch views.
-.It Ql D
-On Status, edit the dashboard order for this session.
-.It Ql r
-Refresh the current view.
+In a torrent detail view,
+.Ql q
+returns to the torrent list instead.
+.It Ql 1 Ns ... Ns Ql 9 , Ql v , Ql 0
+Select a view:
+.Ql 1
+Status,
+.Ql 2
+Peers,
+.Ql 3
+Tunnels,
+.Ql 4
+Torrents,
+.Ql 5
+NetDb,
+.Ql 6
+Logs,
+.Ql v
+Services,
+.Ql 7
+Help,
+.Ql 8
+Destinations,
+.Ql 9
+Config, and
+.Ql 0
+Connections.
+.It Ql Tab , Ql Left , Ql Right
+Cycle through those views in the same order.
+In torrent details, these keys switch detail tabs.
 .It Ql ?
 Show the help view.
+.It Ql r
+Refresh the current view.
+.It Ql D
+On Status, edit the dashboard order for this session.
+.El
+.Pp
+The following keys apply to the Torrents view:
+.Bl -tag -width Ds
 .It Ql /
-Filter the torrent list.
+Filter the torrent list by name or hash.
 .It Ql a , Ql A
 Add a magnet link or a local torrent file.
 .It Ql p
@@ -100,10 +132,16 @@ Start or pause the selected torrent.
 Reannounce the selected torrent.
 .It Ql d , Ql D
 Remove the selected torrent, optionally with its local data.
+.Ql D
+requires typing YES.
+.It Ql Ctrl-X , Ql Ctrl-D
+Remove all torrents in the session, optionally with local data.
+.Ql Ctrl-D
+requires typing YES.
 .It Ql x , Ql z
-Stop all torrents or remove all torrents with confirmation.
-.It Ql s
-Change torrent sorting.
+Start all torrents or stop all torrents.
+.It Ql s , Ql S
+Change torrent sorting or reverse its direction.
 .It Ql [ , ]
 Switch the selected torrent service tunnel.
 .El

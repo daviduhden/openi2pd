@@ -865,7 +865,11 @@ and termination stack still do not identify the failing initializer.
   require `set -euo pipefail` in evidence steps, check resolved tool
   paths, and never append an empty `LD_LIBRARY_PATH` component.
   Perl::Critic rejects ambiguous names such as `record`; use a domain
-  name such as `identity_step`.
+  name such as `identity_step`. Windows headers reserve legacy
+  `small`/`hyper` along with `near`/`far`, so avoid all four as test
+  local identifiers. Reset received descriptor fields to `-1` after
+  close and charge stale/replay violation budgets before refusing in
+  every storage worker.
 
 ## Do not
 
@@ -1127,3 +1131,15 @@ A Windows MSVC build compiles translation units in parallel, so a failed
 job log can disclose multiple independent compile defects even after the
 first library error. Read the complete failed job log and correct every
 reported translation unit rather than stopping at the first error.
+
+When newly executed fixtures fail across several lanes, inspect the
+production contract before relaxing expectations: a RouterInfo introducer
+mutator held `SSUExt::mutex` across `InstallAddresses()` (reachability
+re-enters the same lock), and the Linux stream-worker seccomp profile
+denied `fstat`/`newfstatat` needed by descriptor validation before
+SCM_RIGHTS handoff. Conversely, distinguish real defects from fixture
+mistakes: SAM deadline clamps and separators, LeaseSet2 zero-lease
+withdrawal records, the raw 16-peer DSRM cap, async close races, and
+`poll()` returning EOF after peer close are test-contract errors. Check
+all parallel lanes for the same root cause, and never weaken a valid
+liveness/security assertion to hide a failing product path.

@@ -408,3 +408,11 @@ pinned by `tests/check-packaging.cmake` alongside the main package.
 When checking a static ELF with `file`, accept both `statically linked`
 and `static-pie linked`; pin both spellings in the workflow and the
 packaging checker so a non-PIE build is not rejected.
+
+`contrib/static/debian/copyright-bundled` is appended to the static
+package's DEP-5 `debian/copyright`; it must keep the required `Files`,
+`Copyright`, combined `License` and matching stand-alone license stanza
+and list every bundled component. The static RPM branch/spec remains a
+maintained but unvalidated path outside the current manual packaging job
+and is not a published release artifact unless a dedicated CI lane is
+added and evidence recorded.

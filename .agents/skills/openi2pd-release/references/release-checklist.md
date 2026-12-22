@@ -111,13 +111,16 @@ platforms and architectures actually covered by the maintained CI matrix:
   verified unsigned artifact after a signer-only workflow fix, use the
   existing unsigned run/artifact IDs and `expected_commit` inputs instead
   of rebuilding a different commit or moving the tag.
-- Source archive, SPDX SBOM where available, global `SHA256SUMS` and any
-  authorized signature files.
+- Source archive, SPDX SBOM where available, aggregate `SHA256SUMS` and
+  `SHA512SUMS`, and any authorized signature files. Workflows produce
+  per-bundle checksums only; compute both aggregate manifests from the
+  exact final downloaded files during release assembly and verify every
+  entry before upload. Never copy unpublished or assumed digests.
 
 Unpack, inspect and re-archive without modifying binary contents when
-clean release names are required. Recompute SHA-256 over the exact final
-files and verify every entry before upload. Preserve the original CI
-artifact identity in provenance or release notes.
+clean release names are required. Recompute SHA-256 and SHA-512 over the
+exact final files and verify every entry before upload. Preserve the
+original CI artifact identity in provenance or release notes.
 
 ## 6. Draft and publish the GitHub Release
 

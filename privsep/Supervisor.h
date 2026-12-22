@@ -43,12 +43,16 @@ int RunSupervisor (int fd);
  * Process-wide admission gate for worker creation.
  *
  * The daemon calls `ForbidProcessCreation()` after every allowed worker
- * exists and before it installs the first pledge. Every spawn helper
- * must consult `IsProcessCreationForbidden()` before it forks, so the
- * kernel
- * policy is not the only barrier against re-opening process creation: a
- * code path that tries to spawn after this point fails closed with a
- * bounded error instead of depending on pledge(2)/seccomp/Landlock.
+ * exists and before it installs the first pledge whenever an OpenBSD
+ * runtime sandbox (pledge or unveil) is active; with both disabled the
+ * daemon keeps its bounded supervisor restart path. The OpenBSD
+ * supervisor installs the gate after applying its own policy. Every
+ * spawn helper must consult `IsProcessCreationForbidden()` before it
+ * forks, so the kernel policy is not the only barrier against
+ * re-opening process creation: a code path that tries to spawn after
+ * this point fails closed with a bounded error instead of depending on
+ * pledge(2)/seccomp/Landlock. The daemon's restart monitor also treats
+ * a set gate as terminal even if its configuration flag disagrees.
  *
  * The flag is inherited across fork and reset by execve; an exec'ed
  * worker therefore starts with creation allowed by default and is

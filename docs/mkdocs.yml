@@ -67,6 +67,7 @@ nav:
       - Testing: testing.md
       - OpenBSD validation: security/openbsd-validation.md
       - CI policy: ci.md
+      - 4.1.0 release readiness: release/4.1.0-readiness.md
       - 4.0.0 release readiness: release/4.0.0-readiness.md
       - Files changed: files-changed.md
       - Attribution audit: attribution-audit.md

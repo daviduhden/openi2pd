@@ -6,9 +6,9 @@
  *
  * Declares the OpenBSD role-based policy model: per-role pledge
  * promises, explicit unveil rules, the router core's own
- * startup/runtime pledge windows and the single validated
- * `openbsd.pledge_file` parser. Builders reject malformed paths and
- * never add implicit broad rules.
+ * startup/runtime pledge windows, the validated `openbsd.pledge_file`
+ * subset parser and its required-promise floor. Builders reject
+ * malformed paths and never add implicit broad rules.
  */
 
 #ifndef I2PD_PRIVSEP_OPENBSD_SANDBOX_H__
@@ -78,7 +78,11 @@ struct OpenBSDPolicyConfig
 	std::string dataDir;
 	std::string certsDir;
 
-	/* Log-worker configuration. */
+	/*
+	 * Log-worker configuration. An isolated log worker requires syslog
+	 * (`logToSyslog`) or a non-empty file path; the former foreground
+	 * stdout sink is refused because worker stdio is pinned to /dev/null.
+	 */
 	std::string logPath;
 	bool logToSyslog = false;
 	bool preopenedLog = false;
@@ -236,24 +240,52 @@ std::string BuildOpenBSDPledgePromises (OpenBSDPledgePhase phase, const OpenBSDP
 bool IsPledgePromiseSubset (std::string_view subset, std::string_view superset);
 
 /*
+ * Minimum promises the router core requires in the runtime window.
+ *
+ * An operator `openbsd.pledge_file` may narrow the runtime base set,
+ * but it may not remove a promise needed by the selected configuration:
+ * `stdio` and the core file/attribute promises are always required,
+ * and descriptor reception, child reaping and UPnP multicast are
+ * required when their window flags are set. A selection omitting one of
+ * them fails startup with a bounded diagnostic instead of aborting later
+ * with a pledge violation.
+ */
+std::vector<std::string> OpenBSDRequiredRuntimePromises (const OpenBSDPledgeWindow & window);
+
+/*
+ * Validate a runtime selection against `OpenBSDRequiredRuntimePromises`.
+ *
+ * Rejects an empty selection and any missing required promise. The
+ * caller still validates each token against the runtime base set via
+ * ParseOpenBSDPledgeFile() before applying the selection.
+ */
+i2p::expected<void, std::string> ValidateOpenBSDRuntimePromises (
+	std::span<const std::string> selected, const OpenBSDPledgeWindow & window);
+
+/*
  * Parse and validate an operator `openbsd.pledge_file`.
  *
  * Rules, all of them deliberately fail-closed:
  *  - the file is bounded (64 KiB) and so is every token;
  *  - only space/tab-separated promise names are accepted;
- * - comments and blank lines are rejected, so a commented-out promise
- * can never look active;
+ *  - comments and blank lines are rejected, so a commented-out promise
+ *    can never look active;
+ *  - an empty selection is rejected: a policy file must name at least
+ *    one promise;
  *  - unknown names are rejected;
- * - a token that is not already in @a allowedPromises is rejected: a
- * policy file may select from the validated base set, never widen it;
- * - the runtime phase additionally rejects process, identity and
- * privilege promises (`proc`, `exec`, `id`, ...), even when the base
- * set contains them, because the core must not be able to re-acquire
- * process creation; - duplicates are ignored.
+ *  - a token that is not already in @a allowedPromises is rejected: a
+ *    policy file may select from the validated base set, never widen it;
+ *  - the runtime phase additionally rejects identity and privilege
+ *    promises (`exec`, `error`, `id`, ...). `proc` is accepted only
+ *    when it is already present in @a allowedPromises, which means the
+ *    configured runtime window owns a supervisor or reseed verifier
+ *    that must be reaped; selecting it there is still validated by
+ *    ValidateOpenBSDRuntimePromises on the caller side;
+ *  - duplicates are ignored.
  *
- * The returned list contains the accepted tokens without duplicates.
- * Errors are bounded, non-secret diagnostics suitable for a startup
- * message.
+ * The returned list contains the accepted tokens without duplicates in
+ * file order. Errors are bounded, non-secret diagnostics suitable for a
+ * startup message.
  */
 i2p::expected<std::vector<std::string>, std::string> ParseOpenBSDPledgeFile (
 	const std::string & path, std::span<const std::string_view> allowedPromises, OpenBSDPledgePhase phase);

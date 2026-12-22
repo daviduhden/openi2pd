@@ -11,7 +11,7 @@
 %{!?git_hash:%{error:Define git_hash with the full source commit}}
 
 Name:          i2pd-git
-Version:       4.0.0
+Version:       4.1.0
 Release:       git%{git_hash}%{?dist}
 %global _cmake_generator Ninja
 
@@ -207,6 +207,10 @@ getent passwd i2pd >/dev/null || \
 
 
 %changelog
+* Tue Dec 22 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.1.0-1
+- Hardening and stability release with IPC, build and Android improvements.
+- Upgrade-compatible with existing configuration, data and service paths.
+
 * Mon Dec 21 2026 openi2pd maintainers <daviduhden@users.noreply.github.com> - 4.0.0-1
 - First stable openi2pd release.
 - C++23 native router, TUI, I2PSnark, tools and Android application.

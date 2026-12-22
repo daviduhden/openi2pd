@@ -1259,6 +1259,14 @@ before asserting that the remaining callbacks received a failure.
   admission on timer expiry, and retain a BOB command on its own
   executor while a weak lookup and echo share the command deadline.
 
+- RouterInfo copy-on-write introducer updates must release the cloned
+  `SSUExt::mutex` before calling `InstallAddresses()`: reachability
+  recomputation re-enters `UsesIntroducer()`/`HasIntroducers()` and locks
+  the same non-recursive mutex, so returning from inside the lock
+  self-deadlocks. `SSUExt` copies lock around both `mtu` and
+  `introducers`; `LocalRouterInfo::m_Properties` still requires external
+  serialization with `CreateBuffer()`/`WriteToStream()`.
+
 For route-specific HTTP header substitution, verify cardinality
 case-insensitively first. HTTPReq::UpdateHeader changes only the
 first occurrence. Check the outer CONNECT separately from tunnel data.

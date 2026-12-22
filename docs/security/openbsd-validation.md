@@ -12,7 +12,10 @@ Documents project documentation.
 
 **Status: static review only.** None of the commands below were executed while
 preparing this checklist, and no OpenBSD runtime claim in the other security
-documents should be read as validated because this file exists. Record the
+documents should be read as validated because this file exists. The 4.1.0
+candidate changes remain Implemented / static with OpenBSD compilation, CTest
+and runtime validation pending the manual default-branch workflow; earlier
+published runs are historical evidence, not candidate validation. Record the
 OpenBSD release, package revision, probe output and logs with every run.
 
 The checklist targets the packaged service (`net/i2pd`) using
@@ -74,8 +77,8 @@ tail -n 50 /var/log/daemon
   that expectation to `rcctl start`.
 - The process state from `ps -o state` must include `p` (pledged) and `U`
   (unveil locked); the `pledge` column must list the runtime promises. It must
-  never contain `exec`; `proc` may appear only when `privsep.log` needs bounded
-  supervisor reaping/signalling.
+  never contain `exec`; `proc` may appear only when `privsep.log` or
+  `privsep.reseedverifier` needs bounded child reaping/signalling.
 - `fstat -p` should show the pidfile descriptor, the TUI listening socket, and
   a `/dev/log` descriptor when `log = syslog` (or otherwise confirm delivery in
   `/var/log/daemon`).
@@ -149,26 +152,38 @@ Run each case from a fresh configuration copy and record `lastcomm` flags
 - UPnP enabled must not produce a pledge violation (`mcast`);
   `/var/run/minissdpd.sock` must be the only extra socket path used.
 - `openbsd.unveil_file` with one extra absolute path.
-- `openbsd.pledge_file` is a **subset selector**, never an override or an
-  additive escape. One parser serves the startup and runtime phases: the file
-  is bounded (64 KiB), tokens are space/tab separated, comments and blank
-  lines are rejected (a commented-out promise must never look active), unknown
-  tokens abort startup, and every token must already be present in that
-  phase's validated base set. Duplicates are ignored. The first base set is
-  `stdio rpath wpath cpath fattr inet dns unix flock recvfd proc` plus
-  `unveil` and `mcast` (UPnP); it never contains `exec`, `error` or `id`. The
-  runtime base set is the same table without `unveil`, plus `proc` only while
-  the log supervisor is owned and `mcast` with UPnP. Startup fails if the
-  runtime set is not a strict subset, because pledge can only remove
-  promises. `exec` and `error` are rejected in both phases.
-  - Positive case: a custom runtime file containing only `stdio` must start,
-    and `ps -o pledge -p "$(cat /var/i2pd/i2pd.pid)"` must still show the
-    runtime baseline (and `mcast` with UPnP enabled).
-  - Negative case: `stdio;`, `procc`, a comment line, a blank line and a
-    runtime `proc`/`exec`/`error`/`id`/`chown`/`dpath` token must each fail
-    startup with a bounded diagnostic in syslog (daemon stderr is
-    `/dev/null`), remove the pidfile and exit nonzero. Repeating a token on
-    several lines must not duplicate it.
+- `openbsd.pledge_file` is a **true subset selector**, never an override or an
+  additive escape: when present, the selected tokens are the final runtime
+  promise set (in canonical base order), not an addition to the full baseline.
+  The bounded (64 KiB) parser accepts space/tab-separated tokens, rejects
+  comments, blank lines, empty selections, unknown and forbidden tokens, and
+  ignores duplicates. Every token must already be present in the runtime base
+  set. The base set is `stdio rpath wpath cpath fattr inet dns unix flock
+  recvfd`, plus `mcast` with UPnP and `proc` only while `privsep.log` or
+  `privsep.reseedverifier` owns a child to reap; it never contains `exec`,
+  `error` or `id`. Runtime selections reject `exec`, `error`, `id`, `chown`,
+  `dpath`, `prot_exec`, `pf`, `bpf`, `vmm`, `tty`, `audio`, `video`, `tape`,
+  `disklabel`, `drm`, `wroute` and `settime`; `proc` is selectable only when
+  it is already in the configured base. Startup keeps the full fixed startup
+  superset (with `unveil` when enabled) so reading `openbsd.unveil_file`
+  remains valid, and rejects any runtime set that is not a subset of it.
+  A runtime selection must also retain the required floor: `stdio rpath wpath
+  cpath fattr`, plus `recvfd`, `proc` when reaping is configured and `mcast`
+  when UPnP is enabled. Omitting a required promise fails startup explicitly
+  instead of silently retaining it or aborting later with a pledge violation.
+  - Positive case: a runtime file listing the required floor plus the
+    optional promises needed by the configured features (for example `inet
+    dns unix flock` for a normal router, or a narrower set for a deployment
+    that has disabled the corresponding features) must start, and `ps -o
+    pledge -p "$(cat /var/i2pd/i2pd.pid)"` must show that selected subset
+    rather than the full runtime baseline.
+  - Negative case: `stdio;`, `procc`, a comment line, a blank line, an empty
+    file, a runtime `exec`/`error`/`id`/`chown`/`dpath` token, `proc` without
+    an owned child, a selection that omits `proc` while `privsep.log` or
+    `privsep.reseedverifier` is enabled, and a selection that omits `mcast`
+    with UPnP enabled must each fail startup with a bounded diagnostic in
+    syslog (daemon stderr is `/dev/null`), remove the pidfile and exit
+    nonzero. Repeating a token on several lines must not duplicate it.
 - `openbsd.unveil_file` entries are trimmed, must be absolute and NUL-free, and
   may not be `/` either textually or after `realpath()`. A configured datadir
   symlink is intentionally resolved before unveil.
@@ -197,23 +212,40 @@ Run each case from a fresh configuration copy and record `lastcomm` flags
 
 ## 5. TUI and log worker
 
-- TUI socket is mode 0600 and owned by `_i2pd`; a different local user must be
-  rejected by the peer-UID check even if the directory allows connect.
-- `i2pd-tui` can read status over the socket; it cannot send administrative
-  or write requests.
+- TUI socket is mode 0600 and owned by `_i2pd`; the server checks the peer UID
+  against the daemon's effective UID (`SO_PEERCRED` on Linux, `getpeereid` on
+  OpenBSD) and a different local user must be rejected even if the directory
+  allows connect.
+- `i2pd-tui` is a same-UID administrative client over that socket: it reads
+  status and can issue the closed set of typed administrative and torrent
+  commands (including explicit confirmations for mutating verbs). There is no
+  generic configuration writer and no arbitrary path/URL write operation;
+  confirm that a second UID is rejected and that the same-UID client's
+  administrative requests are accepted within the bounded queue.
 - With `privsep.enabled = true`, `privsep.log = true` and the OpenBSD sandbox
-  enabled, startup must now succeed if the service runs as `_i2pd`. The
-  supervisor/log pair is spawned while the core is unpledged; verify the
+  enabled, startup must succeed only with `log = file` or `log = syslog` and
+  an `_i2pd` service identity. A foreground/stdout sink is rejected at startup
+  with a clear diagnostic because worker standard descriptors are pinned to
+  `/dev/null`; verify that configuration fails instead of discarding records.
+  The supervisor/log pair is spawned while the core is unpledged; verify the
   supervisor has `stdio proc`, its active and reserve workers have their own
   pledge state, the core has no `exec` or `error`, and `proc` is present only
-  for supervisor reaping/signalling. Exhausting the pre-created reserve must
-  drop logging rather than execute a replacement.
+  for `privsep.log` or `privsep.reseedverifier` reaping/signalling. After a
+  forced active log-worker exit, reserve promotion must honour the bounded
+  restart delay and reset stability accounting from the promoted worker's
+  ready time. Exhausting the pre-created reserve must drop logging rather
+  than execute a replacement. With both `openbsd.pledge_enabled` and
+  `openbsd.unveil_enabled` disabled, the core may restart a dead supervisor;
+  with either sandbox active, the process-creation barrier makes supervisor
+  replacement terminal without local fallback.
 - Run `test-privsep-openbsd-policy`, `test-privsep-credentials`,
   `test-privsep-worker-identity` and `test-privsep-openbsd-imsg` from
   CTest. The policy test forks children and requires a pledge violation when
   the storage policy attempts an AF_INET socket and when the network policy
   attempts to create a persistent file; it also checks pre-opened stream/
-  datagram validation and rejects an empty storage unveil root. The imsg test
+  datagram validation, rejects an empty storage unveil root, empty or
+  required-omitting pledge selections, `proc` outside a configured
+  child-reaping base, and a foreground stdout log policy. The imsg test
   checks validated adoption (`getpeereid`, socket type, CLOEXEC), a versioned
   frame, buffered back-to-back frames, rejected unknown type and descriptor
   ownership on a failed oversized compose.
@@ -319,25 +351,26 @@ done
   `unveil` calls with `kdump`); note that the daemon forks.
 - Every negative test with its expected and actual result.
 
-## 9. Build/CI status and known portability correction
+## 9. Historical build/CI notes and current candidate status
 
-The published `main@800c8627` OpenBSD workflow was re-run as run
-`39160543186`; it stopped in `privsep/Worker.cpp` because `getexecname()` was
-not declared through `<cstdlib>`. The working tree adds the OpenBSD
-`<stdlib.h>` declaration and renames the private payload codec methods to
-`WriteU8`/`WriteU16`/`WriteU32`/`WriteU64BE`/`WriteString` and `ReadU8`/... to
-avoid OpenBSD/LibreSSL macro/type collisions; the wire format is unchanged.
-The manual OpenBSD workflow builds the complete target graph and runs the full
-CTest suite. No OpenBSD compile or runtime result is claimed for the
-uncommitted corrections.
+The published `main@800c8627` OpenBSD workflow run `39160543186` is historical
+evidence, not candidate validation. It stopped in `privsep/Worker.cpp` because
+`getexecname()` was not declared through `<cstdlib>`. That earlier increment
+added the OpenBSD `<stdlib.h>` declaration and renamed the private payload
+codec methods to `WriteU8`/`WriteU16`/`WriteU32`/`WriteU64BE`/`WriteString`
+and `ReadU8`/... to avoid OpenBSD/LibreSSL macro/type collisions; the wire
+format was unchanged. The manual OpenBSD workflow builds the complete target
+graph and runs the full CTest suite. No OpenBSD compile or runtime result is
+claimed for the current 4.1.0 candidate.
 
-The current tree adds `privsep/OpenBSDSandbox.{h,cpp}`,
+That earlier continuation also introduced `privsep/OpenBSDSandbox.{h,cpp}`,
 `privsep/OpenBSDImsg.{h,cpp}`, `tests/test-privsep-openbsd-policy.cpp` and
 `tests/test-privsep-openbsd-imsg.cpp`. The imsg test links `libutil` on
 OpenBSD. OpenBSD 7.7–7.9 expose `imsg_get()`, while 8.0 replaced it with
 `imsgbuf_get()`; the configure probe sets `I2PD_HAVE_IMSGBUF_GET` and the
-adapter selects the available name. These files have not been compiled
-locally; the manual OpenBSD job is the required first dynamic check. If the
+adapter selects the available name. Those files have not been compiled
+locally under the static-only policy; the manual OpenBSD job is the required
+first dynamic check for them and for the current candidate edits. If the
 selected libutil ABI differs from the adapter assumptions, correct it from the
 CI error rather than weakening the version/type checks.
 
@@ -370,7 +403,7 @@ collection of third-party ports. No external ports tree was modified.
 | Port / role | Earlier `exec` / `error` | Current static disposition | Required OpenBSD evidence |
 |---|---|---|---|
 | openi2pd core | Startup could grant `exec`; `error` was a known token, with no generated grant found | All children precede first pledge; startup/runtime builders reject both; null execpromises | Startup unwind, reseed, shutdown and long-running workload |
-| Log supervisor | `exec` supported replacement; no generated `error` found | `stdio proc`; one active and one reserve child, both configured before pledge; no replacement exec | Reserve promotion, child reaping and bounded log loss after exhaustion |
+| Log supervisor | `exec` supported replacement; no generated `error` found | `stdio proc`; one active and one reserve child, both configured before pledge; no replacement exec; promotion honors backoff and restarts readiness accounting | Reserve promotion, child reaping and bounded log loss after exhaustion |
 | Torrent storage broker | `stdio proc exec sendfd`; no generated `error` found | Broker role refused, pre-created storage workers use inherited roots | Worker provisioning pending manual CI |
 | Storage/log workers | Neither generated promise found | Typed IPC and role-specific storage/log descriptors; install their own policy after startup exec | Descriptor authority, filesystem confinement and negative capability tests |
 | Network/crypto/admin profiles | Neither generated promise found | Policy definitions only; no complete isolated network/router architecture | Actual worker implementation and capability tests |
@@ -383,8 +416,9 @@ The core still has networking and persistent write authority. No general
 launcher service or arbitrary executable/path IPC operation was introduced.
 
 
-The local TF-110 correction bounds both UDPTunnel consumers' buffer requests
-to OpenBSD's default 2 MiB socket ceiling. Existing rollback controls now
-witness checkpoint entry and exercise UDPSession option admission. Exact-run
-exception attribution still requires the next published test output; no
-pledge/unveil change or ignored socket error is part of this correction.
+Historical TF-110 note: the correction bounds both UDPTunnel consumers'
+buffer requests to OpenBSD's default 2 MiB socket ceiling. Existing rollback
+controls witness checkpoint entry and exercise UDPSession option admission.
+Exact-run exception attribution still requires the corresponding published
+test output; no pledge/unveil change or ignored socket error is part of that
+correction, and it does not supply candidate runtime evidence.

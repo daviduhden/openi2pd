@@ -38,11 +38,11 @@ is granted. Cgroup v2/cgroup.kill and real D-state coverage remain pending.
 
 | Process | OpenBSD pledge/unveil | Linux | Windows |
 |---|---|---|---|
-| Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` owns the sink, `proc` is retained for bounded supervisor reaping/signalling; `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
-| Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`; stdout `pledge("stdio unix")`. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock restricts writes to the configured log file and reads to that file plus optional `/etc/localtime` (never keys, configuration or data paths) with no `EXECUTE` or parent-directory reuse; Landlock is required and fails closed if unavailable; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame and the filesystem domain is installed before any `LogRecord` is accepted | Low-privilege AppContainer (no `internetClient`) with an append-only log handle delegated after authenticated pipe binding. Pending runtime checks |
-| Supervisor and storage broker | Separate processes; the supervisor owns one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named pipes and Job Objects for supervised log and fixed-file workers |
+| Router core | Existing broad policy (`stdio rpath wpath cpath fattr inet dns unix flock`, optional `mcast`; `/dev/log` `w` only when the core owns syslog). When `privsep.log` or `privsep.reseedverifier` is active, `proc` is retained for bounded reaping/signalling of that owned child (supervisor or verifier); `exec` is absent | No seccomp/Landlock; normal process. With `privsep.artifacts`, netDb/profile/destination-key, tag and address-book writes go to the data-storage worker; the core keeps its direct write capability for the read path and remaining artifacts | Normal process |
+| Log worker | `OpenBSDSandbox` policy: direct file `unveil(/etc/localtime,r)` + `unveil(logfile,rwc)` + `pledge("stdio unix rpath wpath cpath fattr")`; pre-opened descriptor `pledge("stdio unix rpath")` with no log path rule; syslog `unveil(/dev/log,w)` + `pledge("stdio unix")`. Foreground/stdout is rejected because worker stdio is `/dev/null`; `privsep.log` requires file or syslog. The worker is spawned before the parent runtime sandbox | `LinuxSandbox`: no-new-privs and capability teardown happen in the spawn child before `execve`; Landlock restricts writes to the configured log file and reads to that file plus optional `/etc/localtime` (never keys, configuration or data paths) with no `EXECUTE` or parent-directory reuse; Landlock is required and fails closed if unavailable; seccomp AF_INET/AF_INET6 deny (AF_UNIX kept for syslog) is installed **before** the configuration frame and the filesystem domain is installed before any `LogRecord` is accepted | Low-privilege AppContainer (no `internetClient`) with an append-only log handle delegated after authenticated pipe binding. Pending runtime checks |
+| Supervisor (on-demand storage broker disabled) | The supervisor is a separate process owning one active and one reserve log worker created before its `pledge("stdio proc")`: no `exec`, `error`, `unix`, path read/write, descriptor reception or network. It promotes the reserve without executing. The on-demand storage broker is disabled because it required `exec`; isolated torrent storage consumes preconfigured channels only | `ApplyLinuxSupervisorSandbox`: no-new-privs and capability/bounding-set drop only. It deliberately installs no Landlock/seccomp/netns domain because those are inherited and cannot be relaxed for exec'ed storage/network children; each child applies its full role policy | Named pipes and Job Objects for supervised log and fixed-file workers |
 | Network worker | `OpenBSDSandbox` policy builder: `stdio unix inet`, optional `dns`/`recvfd`/`route` (+ `mcast` only with UPnP), no `wpath/cpath/fattr`; backend migration pending | Optional direct SSU2 datagrams and NTCP2 TCP relays under Landlock/seccomp allowlists (`privsep.network`, `privsep.ntcp2`). Other sockets and transports remain in the core | AppContainer with `internetClient` + `privateNetworkClientServer`, no delegated write root and no persistent-write ACL; backend not migrated |
-| Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with one delegated write root granted to the container SID; protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent |
+| Storage workers | Router-storage owns the four fixed router files; the data-storage worker owns `netDb/r*/routerInfo-<b64>.dat`, `peerProfiles/p*/profile-<b64>.txt` and `destinations/<b32>.<type>.dat`. Both use `OpenBSDSandbox`: `stdio rpath wpath cpath` (plus `unix`/`recvfd` only for the non-preopened path), unveiling only the delegated root; no `inet/dns`; torrent storage uses one preconfigured channel per reservation | Same roles under `LinuxSandbox`: capabilities are emptied in the spawn child; seccomp denies `socket`/`socketpair` **and** `connect`/`bind`/`listen`/`accept*`/`sendto`/`execve*`/`fork`/`clone`, installed before the configure frame; Landlock limits reads and writes to the delegated root and denies `EXECUTE`; an empty network namespace is attempted pre-exec when the core has `CAP_SYS_ADMIN` (best-effort; seccomp is the mandatory boundary); cgroup-v2 limits remain unwired | Low-privilege AppContainer (no `internetClient`) with no persistent directory ACL grant: the parent pins the file or root and delegates parent-backed per-operation handles after authentication (fixed-file staging, read and mapping handles). Protected pipe DACL; Job Object/mitigations. Fixed router writes only, with final replacement in the parent; `GrantAppContainerPath` is a standalone test helper with no production caller |
 | Crypto worker | `OpenBSDSandbox` policy builder: `stdio unix`, no network/path write; key handles and backend pending | Optional `privsep.routersigner` for pre-provisioned RouterInfo signing and, with SSU2 enabled, relay and peer test control signatures; optional `privsep.reseedverifier` verifies signed reseed bundles. The core retains general filesystem access | Supervised LPAC reseed-verifier worker is wired (`privsep.reseedverifier`); router-signer and other crypto role backends remain pending |
 | TUI | Separate client; local UNIX socket 0600 | Same | Win32 console over a local named pipe |
 
@@ -50,10 +50,11 @@ The supervisor is spawned while the core is unpledged. Its active and reserve
 log workers are created and configured before it applies `pledge("stdio
 proc")`; the reserve is promoted without executing a new image. The core then
 installs a first pledge with `unveil` and drops to runtime; `proc` is retained
-only while `privsep.log` is active so the core can reap/signal the supervisor.
-No phase contains `exec` or `error`, and no worker relies on pledge or unveil
-state surviving `execve`. The on-demand storage broker is disabled because it
-required fork/exec after its sandbox. Use the bounded pre-pledge
+only while `privsep.log` or `privsep.reseedverifier` is active so the core can
+reap/signal its owned supervisor or verifier child. No phase contains `exec`
+or `error`, and no worker relies on pledge or unveil state surviving `execve`.
+The on-demand storage broker is disabled because it required fork/exec after
+its sandbox. Use the bounded pre-pledge
 [torrent storage pool](../torrent/storage-worker.md) for configured roots.
 A dead supervisor is not replaced by the core when the runtime sandbox is
 active.
@@ -82,11 +83,17 @@ migrated.
 set (`ExternalNetwork`, `PersistentWrite`, `FilesystemRead`, `Signal`, `Exec`,
 `FdPassSend`, `FdPassReceive`, `Ipc`). The contract is: **no role may set both
 `ExternalNetwork` and `PersistentWrite`**. The table records the current core
-row explicitly with the write bit (`CORE_LEGACY_CAPABILITIES`) so the remaining
-gap is visible, and `CORE_TARGET_CAPABILITIES` is the row the network/crypto
-split must reach. `IsRoleCapabilitySafe()` and `ValidateCapabilityMatrix()` are
-compile-time/test-checked; every OS backend policy must be reviewable against
-exactly one row.
+row explicitly with the write bit (`CORE_LEGACY_CAPABILITIES`), which adds
+`PersistentWrite` to `CORE_TARGET_CAPABILITIES` (`ExternalNetwork`,
+`FilesystemRead`, `Signal`, `Ipc`); the remaining gap is residual core
+persistence, while the core's transport sockets remain part of its target
+network capability. `IsRoleCapabilitySafe()` and `ValidateCapabilityMatrix()`
+are compile-time/test-checked; every OS backend policy must be reviewable
+against exactly one row. The coarse `Log` row sets `PersistentWrite` and `Ipc`
+but not `FilesystemRead`; its OS policy nevertheless allows reading the
+configured log file itself and optional `/etc/localtime` for timestamp
+formatting, confined to those exact paths. That is a modelling gap, not
+ambient filesystem-read authority.
 
 A worker role is bound to its spawner: `SpawnWorker*` generates 16 bytes from
 the platform CSPRNG and writes the 25-byte record
@@ -152,14 +159,18 @@ Windows pipe.
 
 Windows has no per-process network/filesystem switch analogous to Landlock.
 The documented boundary is an AppContainer: storage/log/crypto/admin run in a
-low-privilege container with no `internetClient`, network runs in a container
-with `internetClient`/`privateNetworkClientServer`, and only the delegated
-write root is granted to the container SID. The supervisor uses a restricted
+low-privilege container with no `internetClient`, and network runs in a
+container with `internetClient`/`privateNetworkClientServer`. Worker startup
+never grants a persistent directory ACL: the parent pins the file or root and
+delegates parent-backed per-operation file handles after authentication (an
+append-only log handle; fixed-file staging, read and mapping handles).
+`GrantAppContainerPath` is a standalone helper with no production caller and
+is exercised only by the isolation test. The supervisor uses a restricted
 token because it must spawn children. `WindowsIsolation.cpp` is the single
-role authority and rejects any role that combines an Internet capability with a
-write root; `SpawnWindowsWorker` refuses a container role without a container,
-a container for a non-container role, or a persistent-write role without a
-delegated root.
+role authority and rejects any role that combines an Internet capability with
+a write root; `SpawnWindowsWorker` refuses a container role without a
+container, a container for a non-container role, or a persistent-write role
+without a delegated root parameter.
 
 The pipe is message-mode, `PIPE_REJECT_REMOTE_CLIENTS`, protected DACL (service
 user, SYSTEM and the exact container SID), `FILE_FLAG_FIRST_PIPE_INSTANCE`, and
@@ -203,16 +214,18 @@ Network and general artifact delegation still require integration.
   process creation, not only `socket`; Landlock handles `EXECUTE` without
   granting it through a writable root; `Storage` restricts reads as well as
   writes to the delegated root and `Log` confines reads to its configured log
-  file plus optional `/etc/localtime`. The socket/capability lockdown is
+  file plus optional `/etc/localtime` (the coarse `Log` row in
+  `Capabilities.h` does not set `FilesystemRead` for this confined read). The
+  socket/capability lockdown is
   installed before the configure frame; Landlock (which needs the delegated
   paths) follows and must take effect before any record is accepted.
 - **Executable identity:** the frozen path is checked at freeze time (regular,
   owner root/self, no group/world write, non-writable parent directory) and its
   dev/inode/size are re-checked immediately before `execve` on Linux.
-- **Role/root pairing:** only `*-inherited` storage roles and the broker accept
-  an inherited root; every other role refuses one, and the root must be a
-  directory owned by the worker uid without group/world write. `RunWorker`
-  closes fd 4 for any other role.
+- **Role/root pairing:** only `*-inherited` storage roles and the disabled
+  on-demand broker protocol accept an inherited root; every other role refuses
+  one, and the root must be a directory owned by the worker uid without
+  group/world write. `RunWorker` closes fd 4 for any other role.
 - **Residual:** cgroup-v2 limits and a global worker-admission cap are not
   wired; the empty network namespace is best-effort because it needs
   `CAP_SYS_ADMIN`; a same-uid sibling that already has the worker channel can
@@ -222,7 +235,8 @@ Network and general artifact delegation still require integration.
 ### Supervised start, worker identity and descriptors (2026-10-26)
 
 The core installs a **first** pledge after every allowed worker exists:
-`stdio rpath wpath cpath fattr inet dns unix flock recvfd proc` plus
+`stdio rpath wpath cpath fattr inet dns unix flock recvfd`, plus `proc` only
+while `privsep.log` or `privsep.reseedverifier` is active, and
 `unveil`/`mcast` when configured. It contains no `exec`, `error` or `id`.
 `recvfd` is present because pledge can only remove promises; without it the
 runtime `recvfd` would be silently ignored and the first supervised worker
@@ -265,7 +279,9 @@ never resolved through `$PATH` or `/proc`.
   file.
 - Syslog: `stdio unix` with an explicit `/dev/log` `w` rule; no filesystem write
   except that local socket.
-- Foreground stdout: `stdio unix`; no filesystem access.
+- Foreground stdout is unsupported: worker stdio is pinned to `/dev/null`,
+  `privsep.log` requires `log = file` or `log = syslog`, and an empty-path
+  policy/configuration is refused instead of building a dead sink.
 - Configuration is accepted exactly once, before the restrictive policy is
   applied. The worker installs its own policy after `execve`; it does not rely
   on the parent's pledge/unveil state.
@@ -315,8 +331,9 @@ never resolved through `$PATH` or `/proc`.
   never opens the log file. It promotes the reserve without executing. The
   on-demand storage broker is disabled because it required `exec`; isolated
   torrent storage must claim an existing reservation. The core does not
-  retain `exec`; it keeps `proc` only for bounded supervisor reaping/signalling
-  and cannot replace a dead supervisor.
+  retain `exec`; it keeps `proc` only while `privsep.log` or
+  `privsep.reseedverifier` is active for bounded reaping/signalling of the
+  owned supervisor or verifier child, and cannot replace a dead supervisor.
 - **Planned:** move storage/network/crypto workers and core replacement under
   the same supervisor with typed channels and per-role policies. The supervisor
   must never combine network and persistent-write capabilities.
@@ -414,8 +431,8 @@ a second implementation.
 On Windows the parent creates the staging file and publishes the four
 fixed router files after a successful worker reply. Network, torrent and
 artifact workers remain pending backend integration. Runtime validation of
-AppContainer/LPAC policy, service accounts, cross-user denial and per-role
-ACLs remains pending manual CI; see
+AppContainer/LPAC policy, service accounts, cross-user denial and per-operation
+handle delegation remains pending manual CI; see
 [windows-worker-ipc.md](windows-worker-ipc.md). No full Windows separation is
 claimed.
 

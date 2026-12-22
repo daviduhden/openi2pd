@@ -2143,9 +2143,19 @@ adds `unveil` and is installed after every worker exists; it includes `recvfd`
 and `proc` only where required. No phase contains `exec`, `error`, `id`,
 `chown`, `dpath`, `prot_exec` or `sendfd`. The runtime set must be a strict
 subset and drops `unveil`.
-`openbsd.pledge_file` is a bounded subset selector: comments and blank lines
-are rejected, every token must already be in the phase base set, and dangerous
-runtime tokens are refused. `openbsd.unveil_file` entries must be absolute,
+`openbsd.pledge_file` is a true runtime subset selector, not an additive
+list: an empty selection, comments, blank lines, unknown tokens, tokens outside
+the runtime base and dangerous runtime tokens are refused, and the selected set
+must retain every promise required by the configured window (stdio/rpath/wpath/
+cpath/fattr, configured `recvfd`/`proc`/`mcast`). `proc` is selectable only
+when the runtime base already includes it for `privsep.log` or
+`privsep.reseedverifier`. Isolated logging requires `log = file` or
+`log = syslog`; foreground/stdout is rejected because worker stdio is pinned
+to `/dev/null`, and empty-path log configuration/policy is refused. Reserve
+log-worker promotion honors the computed backoff and calls `NoteReady` before
+stability accounting. `ForbidProcessCreation()` is installed only when the
+runtime OpenBSD sandbox is active, and the supervisor restart monitor treats a
+set barrier as terminal. `openbsd.unveil_file` entries must be absolute,
 NUL-free and neither textually nor resolved `/`.
 
 `privsep.user`/`privsep.group` are the worker identity. Resolve them with the
@@ -3760,3 +3770,66 @@ installed CMake package config must follow whether `Boost::Container`
 was actually used by the producer, and helper test executables keep
 assertions enabled. The static RPM must install the bundled third-party
 notice inventory (`contrib/static/BUNDLED-NOTICES`).
+
+## openi2pd 4.1.0 release candidate (2026-12-22, static)
+
+openi2pd 4.1.0 is the next stable candidate after the published 4.0.0
+release. The product triple in `libi2pd/version.h` is 4.1.0; the I2P wire
+version remains 0.9.70, network ID remains 2, IPC remains protocol 6, and
+configuration, persisted formats, ABI and service identities stay
+compatible. Android keeps applicationId `dev.uhden.i2pd` and namespace
+`dev.uhden.i2pd.router`, with versionName 4.1.0 and base versionCode
+4010000 plus ABI offsets: arm64-v8a signed 4010003, x86_64 4010004 and
+universal 4010005, all above the 4.0.0 codes while retaining the existing
+production signing certificate. Debian/RPM/OpenBSD port metadata, manual
+pages and `i2pdctl` follow the same version.
+
+All post-4.0.0 changes remain Implemented / static, Pending CI compilation
+and Pending CI tests until the complete manual matrix passes on the exact
+candidate commit. The immutable `v4.0.0` tag, commit and release assets are
+historical and must not be moved or replaced. Create the annotated signed
+`v4.1.0` tag and publish assets only from successful runs on that exact
+tagged SHA; update the readiness register, security policies, tracking and
+release skill after publication with the real run evidence, artifact
+digests and confirmed scope limits.
+
+## Release-candidate static audit and test corrections (2026-12-22, static)
+
+The pre-candidate audit and the first executed Linux/Windows test batches on
+`1d94c23dc` closed additional release blockers without claiming CI validation:
+
+- RouterInfo copy-on-write introducer mutators must release the cloned
+  `SSUExt::mutex` before `InstallAddresses()`; reachability recomputation
+  re-enters the same mutex and otherwise self-deadlocks. `SSUExt` copies lock
+  around `mtu` and `introducers`, and callers must externally serialize
+  `m_Properties` with `CreateBuffer()`/`WriteToStream()`. The legacy ratchet
+  `GetRemoteStaticKey()`/`GetRemoteStaticKeyType()` getters are individually
+  locked, not one atomic pair; use `GetRemoteStaticKeyIdentity()` wherever
+  type and key are checked together.
+- The Linux stream-worker seccomp profile permits descriptor metadata
+  (`fstat`/`newfstatat`) solely because `Channel::ValidateRegistryDescriptor()`
+  checks anonymous socketpair metadata before `StreamSession` handoff; the
+  datagram profile carries no descriptors and keeps them denied. Failed
+  out-of-session PeerTest/HolePunch sends return false and never arm resends.
+- Installed `i2pdConfig.cmake` must enforce the producer's OpenSSL/LibreSSL
+  backend and version floor by reading the selected `opensslv.h`; linked
+  OpenSSL probes use imported `OpenSSL::SSL`/`OpenSSL::Crypto` targets so
+  transitive dependencies survive, while compile-only probes remain raw.
+  `WindowsManual.cmake` maintains an explicit man-page inventory (all
+  `build/cmake/*.cmake` modules are checked for configure-time globs), and
+  appended static Debian copyright fragments must be valid DEP-5 stanzas.
+  Android workflow checks include the universal release APK version code
+  (base plus highest ABI offset plus one) without publishing that APK.
+- Tooling/docs contracts: `famtool` requires `-n family` in every mode
+  including `-V`; the TUI man page, TUI/IPC limits, tool inventories and
+  release/candidate status wording must match the implementation. Aggregate
+  `SHA256SUMS`/`SHA512SUMS` are assembled during release publication from
+  exact downloaded validated artifacts; workflows emit per-bundle SHA-256
+  files only.
+- The pre-candidate Linux/Windows failures were fixture/contract mismatches
+  (SAM 8–90 s deadline clamp and parameter separators, LeaseSet2 withdrawal
+  rejection, raw 16-peer DSRM cap, async socket-close race, EOF-poll check,
+  PeerTest shared ownership) plus the two production defects above. Record
+  exact runs, fixes and remaining pending validation in
+  `docs/ci/TEST-FAILURES.md`; do not treat old-revision results as candidate
+  evidence.

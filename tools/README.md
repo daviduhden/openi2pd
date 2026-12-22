@@ -221,7 +221,7 @@ for authentication with an encrypted LeaseSet; see the
 Program for working with a family of routers in the I2P network. See the
 [local family documentation](../docs/user-guide/family.md).
 
-usage: ```./famtool [-h] [-v] [-g -n family -c family.crt -k family.pem] [-s -n family -k family.pem -i router.keys -f router.info] [-V -c family.crt -f router.info]```
+usage: ```./famtool [-h] [-v] [-g -n family -c family.crt -k family.pem] [-s -n family -k family.pem -i router.keys -f router.info] [-V -n family -c family.crt -f router.info]```
 
 generate a new family signing key for family called ``i2pfam''
 ```./famtool -g -n i2pfam -c myfam.crt -k myfam.pem```

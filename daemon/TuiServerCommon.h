@@ -27,10 +27,13 @@ namespace tui
 	/*
 	 * Closed set of router-wide administrative operations.
 	 *
-	 * Every variant carries only bounded, typed data. There is
-	 * deliberately no generic option name, path, URL or command string:
-	 * adding an operation is a source change reviewed at the local-IPC
-	 * trust boundary.
+	 * Every variant carries only bounded, typed data. There is deliberately
+	 * no generic option writer, arbitrary filesystem path, unbounded or
+	 * generic URL, or command string. Typed fields carry validated
+	 * command-specific operands such as host labels and patterns, full
+	 * base64 destinations, service names, router hashes and bounded http(s)
+	 * subscription URLs. Adding an operation is a source change reviewed at
+	 * the local-IPC trust boundary.
 	 */
 	enum class AdminCommandKind : uint8_t
 	{
@@ -136,14 +139,19 @@ namespace tui
 		// AddressAdd: true re-points an existing name (ADDRESS-REPLACE);
 		// false reports `exists` instead of overwriting.
 		bool enabled = false;
-		// Address add/remove: validated, NUL-terminated fixed storage. NetDb
-		// ban/unban store the base64 router hash in `name`; subscription
-		// add/remove store the validated URL in `destination` (bounded by the
-		// address book to MAX_SUBSCRIPTION_URL_LENGTH); tunnel start/stop
-		// store the service name in `name`. The queue copies this struct and
-		// never allocates for a submission.
+		// Validated, NUL-terminated fixed storage. NetDb ban/unban store the
+		// base64 router hash in `name`; tunnel start/stop store the service
+		// name there; address add/replace store the full base64 destination
+		// in `destination`; subscription add/remove store the validated URL
+		// there (bounded by the address book to MAX_SUBSCRIPTION_URL_LENGTH);
+		// managed tunnel save/retire store the validated profile record
+		// there. The queue copies this struct and never allocates for a
+		// submission.
 		char name[256] = { };
-		// AddressNote carries a 52-byte label followed by UTF-8.
+		// AddressNote carries a 52-byte label followed by UTF-8. Full base64
+		// destinations, bounded subscription URLs, family names and managed
+		// tunnel profile records also use this field; its size matches
+		// MAX_ADDRESS_DESTINATION_LENGTH + 1.
 		char destination[1025] = { };
 		uint64_t addressRevision = 0;
 	};

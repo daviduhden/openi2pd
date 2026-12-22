@@ -471,6 +471,12 @@ worker exit; retain both without removing containment to change results.
   The Linux supervisor still lacks a live network/write sandbox, and
   OpenBSD/Windows close-on-exec and descriptor ownership rules remain
   platform-specific review points.
+- The Linux stream-worker seccomp profile must allow descriptor-metadata
+  syscalls (`fstat`/`newfstatat`) because
+  `Channel::ValidateRegistryDescriptor()` checks anonymous socketpair
+  metadata before `StreamSession` SCM_RIGHTS handoff. Keep those calls out
+  of the descriptor-free datagram profile and do not widen the allowlist to
+  opens, path operations, new sockets or unexpected connects.
 
 ## Do not
 

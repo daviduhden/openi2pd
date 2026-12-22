@@ -11,8 +11,9 @@ Documents project documentation.
 openi2pd configuration
 ==================
 
-For 4.0.0, preserve the current network ID and transport settings when
-upgrading. The daemon runs without a connected TUI. Keep its PID file in
+For 4.1.0, preserve the current network ID and transport settings when
+upgrading from 4.0.0; configuration keys, data paths and persisted formats
+are unchanged. The daemon runs without a connected TUI. Keep its PID file in
 a private service-owned directory on Unix. A symlink, hard-linked file or
 file owned by another user can prevent startup. Check for a live daemon
 before repairing a stale PID path. Use the [upgrade checklist](install.md)
@@ -101,7 +102,7 @@ transport.inboundkib                   | Received NTCP2 frames and SSU2 datagram
 transport.outboundkib                  | Outgoing transport budget in KiB/s. Same range and default as inbound.
 transport.burstkib                     | Initial and maximum credit per enabled direction, clamped to 128–65536 KiB (default 256).
 privsep.enabled                        | Enable optional isolated worker processes for logging and delegated roles (default: false). See [process capabilities](../security/process-capabilities.md).
-privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path.
+privsep.log                            | Isolate log writing in a worker process (default: true when `privsep.enabled` allows it). Worker failure never falls back to a weaker logging path. Requires `log = file` or `log = syslog`; foreground/stdout is rejected at startup because worker stdio is `/dev/null`.
 privsep.artifacts                      | Delegate the closed artifact inventory to the installed data-storage worker (default: false). An enabled but unavailable writer fails closed; require a reader for delegated private inputs and preprovision control TLS files.
 privsep.routerstorage                  | Delegate the four fixed RouterInfo/profile files to the router-storage worker (default: false); requires the configured worker identity and storage policy.
 privsep.torrentroots                   | OpenBSD pre-provisioned worker reservations relative to the data directory's `torrents` folder; missing or foreign roots are refused.
@@ -474,7 +475,7 @@ blocklist.regions                      | Comma-separated uppercase region codes 
 blocklist.regionsha256                 | Lowercase SHA-256 of the entire `regions.txt` table; mismatch, malformed rows or a missing selected code fail closed at startup.
 openbsd.pledge_enabled                 | Apply the OpenBSD pledge policy to the daemon/workers (default: true on OpenBSD).
 openbsd.unveil_enabled                 | Apply the OpenBSD unveil policy (default: true on OpenBSD).
-openbsd.pledge_file                    | Optional bounded subset token file; unknown, forbidden (`exec`, `error`, etc.) or malformed tokens fail closed.
+openbsd.pledge_file                    | Optional bounded runtime subset selector; tokens must already belong to the runtime base, required promises for enabled features must be retained, and unknown, empty, forbidden (`exec`, `error`, `id`, etc.) or malformed selections fail closed. `proc` is selectable only when the configured runtime base already includes it.
 openbsd.unveil_file                    | Optional unveil path list; the applied paths must be absolute, NUL-free and not `/` or an alias.
 
 Runtime router bans added from the TUI (`ADMIN NETDB-BAN`) are held in memory
@@ -580,9 +581,15 @@ Only openi2pd can resolve such addresses, by sending special datagram requests.
 
 ### Policy and forwarding details
 
-From the private POSIX directory containing `sam.auth`, use
-`tools/scripts/provision-client-auth.pl` (by its installed or absolute path)
-with `rotate USER` or `revoke USER`. Deliver a new `sam-rotation/USER.token`
+From the private POSIX directory containing `sam.auth`, run the source utility
+from the checkout by its absolute path with `rotate USER` or `revoke USER`:
+
+```sh
+perl /path/to/openi2pd/tools/scripts/provision-client-auth.pl rotate USER
+```
+
+The utility is not installed; only `i2pdctl` is installed from
+`tools/scripts/`. Deliver a new `sam-rotation/USER.token`
 privately and retire the staging directory before another rotation. Revocation
 cannot remove the last account. Request SAM reload on the Status tab (K)
 or in Android runtime administration. Check for an increased revision.

@@ -977,12 +977,19 @@ endif()
 
 foreach(required IN ITEMS
     "RedactLogSecrets"
-    "SanitizeLogText")
+    "SanitizeLogText"
+    "isolated log worker requires syslog or a file path")
   string(FIND "${privsep_log_source}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing log hardening contract: ${required}")
   endif()
 endforeach()
+# Worker standard descriptors are pinned to /dev/null; a stdout log sink
+# would silently discard every record.
+string(REGEX MATCH "std::cout" log_worker_stdout "${privsep_log_source}")
+if(log_worker_stdout)
+  message(FATAL_ERROR "Isolated log worker must not use a stdout sink")
+endif()
 foreach(required IN ITEMS
     "MAX_LOG_SINK_BYTES"
     "FitsLogSinkBudget")
@@ -1135,7 +1142,12 @@ foreach(required IN ITEMS
     "OPENBSD_PLEDGE_EXECPROMISES"
     "IsPledgePromiseSubset"
     "ParseOpenBSDPledgeFile"
-    "OpenBSDPledgePhase")
+    "OpenBSDPledgePhase"
+    "OpenBSDRequiredRuntimePromises"
+    "ValidateOpenBSDRuntimePromises"
+    "runtime pledge selection is missing required promise"
+    "pledge policy file selects no promises"
+    "log worker requires syslog or a log file path")
   string(FIND "${openbsd_sandbox_source}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing OpenBSD pledge-window contract: ${required}")
@@ -1174,10 +1186,24 @@ foreach(required IN ITEMS
 endforeach()
 foreach(required IN ITEMS
     "ForbidProcessCreation ()"
-    "IsPledgePromiseSubset")
+    "IsPledgePromiseSubset"
+    "ValidateOpenBSDRuntimePromises"
+    "openbsd.pledge_file:")
   string(FIND "${unixdaemon_source}" "${required}" position)
   if(position EQUAL -1)
     message(FATAL_ERROR "Missing runtime pledge gate: ${required}")
+  endif()
+endforeach()
+if(unixdaemon_source MATCHES "promises\\.push_back \\(promise\\)")
+  message(FATAL_ERROR "openbsd.pledge_file must narrow the runtime set, not append to the baseline")
+endif()
+foreach(required IN ITEMS
+    "Daemon: privsep.log requires log = file or log = syslog"
+    "i2p::privsep::IsProcessCreationForbidden ()"
+    "d->privsepCanRestart = !(openbsdPledge || openbsdUnveil);")
+  string(FIND "${daemon_source}" "${required}" position)
+  if(position EQUAL -1)
+    message(FATAL_ERROR "Missing daemon sandbox/logging contract: ${required}")
   endif()
 endforeach()
 
@@ -2132,7 +2158,9 @@ if(openbsd_supervisor_source MATCHES "AppendPromise \\(policy\\.pledge, \"(exec|
   message(FATAL_ERROR "OpenBSD supervisor must never append exec or error")
 endif()
 foreach(required IN ITEMS "reserveWorker" "ForbidProcessCreation ();"
-    "pre-created log reserve exhausted")
+    "pre-created log reserve exhausted"
+    "std::this_thread::sleep_for (*delay);"
+    "isolated log worker requires syslog or a file path")
   string(FIND "${openbsd_supervisor_source}" "${required}" supervisor_reserve_contract)
   if(supervisor_reserve_contract EQUAL -1)
     message(FATAL_ERROR "OpenBSD supervisor must use a pre-created reserve: ${required}")
@@ -2148,6 +2176,11 @@ foreach(required IN ITEMS "BuildOpenBSDPledgePromises (i2p::privsep::OpenBSDPled
 endforeach()
 if(openbsd_daemon_source MATCHES "execWorkers|credentialDrop")
   message(FATAL_ERROR "OpenBSD core must not request exec or credential-drop pledges")
+endif()
+string(FIND "${openbsd_daemon_source}" "if (usePledge || useUnveil)" openbsd_barrier_condition)
+string(FIND "${openbsd_daemon_source}" "i2p::privsep::ForbidProcessCreation ();" openbsd_barrier_call)
+if(openbsd_barrier_condition EQUAL -1 OR openbsd_barrier_call LESS openbsd_barrier_condition)
+  message(FATAL_ERROR "OpenBSD process-creation barrier must track the active runtime sandbox")
 endif()
 
 # Both core pledge phases use the same pinned null execpromises value.

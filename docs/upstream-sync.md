@@ -302,8 +302,10 @@ files). The comparison was read-only; no merge or cherry-pick was run.
 | `2b92f2d487288304aafcf92d484ff322ec52e62b` | piecesAvailable param for torrent-get | Adapted additively: `Torrent::CreateAvailableBitfield()` unions established peers' advertised bitfields with per-peer clamping, and RPC exposes `piecesAvailable` beside the unchanged local `pieces` field. |
 
 The datagram, resume-throttle and availability changes are Implemented / static;
-manual compilation and CTest remain pending. `announce_peer` `port`/
-`implied_port` still needs a verified Java reference before any wire change.
+manual compilation and CTest remain pending. Outgoing `announce_peer` now
+includes `"port": TORRENT_PORT` (6881) alongside the seed bit; incoming
+`port`/`implied_port` interpretation and a verified Java differential reference
+remain open before any further wire change.
 
 ## Reviewed router-source commits (2026-11-02 continuation)
 
@@ -428,7 +430,7 @@ account for merge commits separately. The table retains eight earlier
 | `9c3a742dc0ae8e5aa4c104683f604185fa3639cb` | 2026-10-18T14:46:15Z | Allow connections from the Debian 12 i2pd package | Applied: the general peer floor is 0.9.57; `NETDB_MIN_HIGHBANDWIDTH_VERSION` remains 0.9.62. The policy is test-pinned; its rationale is recorded in this sync record. |
 | `942d6907d2b2cfa73dceaf117457329d251f4191` | 2026-10-18T14:49:01Z | Display the torrents table after the first added torrent | Not applicable: upstream changes `contrib/torrents/web/main.js`; this fork deliberately removed the browser console. The native TUI already keeps the table visible and refreshes after commands. |
 | `e3856a38fa0fe310726a39faa9df16f035c1bf69` | 2026-10-18T15:01:02Z | Use `stringstream::view` in the server response and IRC paths | Applied the response/IRC lifetime conversions; the incomplete-header compaction is covered by the `475f40f8` row. The 2026-10-21 local follow-up extracts the production HTTP header parser and prepares `test-i2ptunnel-http` plus fuzz coverage; socket/IRC validation remains pending. |
-| `ec19bfb55d9fb8f4c9f35f3637c8b3c1ca33152c` | 2026-10-18T21:49:36Z | Upstream 3.0.0 release metadata | Not imported as-is. At that review the fork remained 2.61.0/0.9.70 and owns its Debian/RPM/changelog history; changing the advertised version was a separate release-identity decision. The product version is now 4.0.0 while the I2P protocol version remains 0.9.70. |
+| `ec19bfb55d9fb8f4c9f35f3637c8b3c1ca33152c` | 2026-10-18T21:49:36Z | Upstream 3.0.0 release metadata | Not imported as-is. At that review the fork remained 2.61.0/0.9.70 and owns its Debian/RPM/changelog history; changing the advertised version was a separate release-identity decision. The product version is now 4.1.0 while the I2P protocol version remains 0.9.70. |
 | `452da43bbee0bbf0cb14489bdacce7a08c1936e9` | 2026-10-19T01:21:14Z | Reject RelayRequest from a non-established SSU2 session | Already present and stronger: `HandleRelayRequest` requires `IsEstablished`, plus the fork's state whitelist and bounded validation. |
 | `54068be9ca73bfb677617edc330b01eb8f983f37` | 2026-10-19T01:38:25Z | Reject RelayIntro, RelayResponse and PeerTest from a non-established session | Already present and stronger. RelayResponse deliberately permits the `Introduced` hole-punch state; PeerTest additionally requires a remote identity. |
 | `472ef88b0eb3fbc3eba5fe8e0b9336a9b8df4499` | 2026-10-19T01:56:37Z | Reject PathChallenge from a non-established session | Adapted: explicit dispatch guard and state helper. `SendPathResponse()` keeps its independent established/address guard. |

@@ -137,10 +137,12 @@ namespace tui
 		 * use none. Each decoded character is included or omitted whole.
 		 * A negative limit disables this per-call budget.
 		 *
-		 * Sanitize input before rendering. On POSIX, a tab can advance
-		 * to a tab stop even though the width calculation charges one
-		 * column. On Windows, the cell renderer replaces control
-		 * characters before writing to the console.
+		 * Both backends apply the shared terminal::text::DisplayCodePoint
+		 * backstop: C0 controls (including tab), DEL, C1 controls and
+		 * directional/format controls become '?', and line separators
+		 * become a space before rendering, so a tab never advances to a
+		 * tab stop and widths match rendering. Callers still sanitize
+		 * untrusted input before rendering.
 		 */
 		void Put (std::string_view text, int limit = -1);
 		void ClearToEol ();

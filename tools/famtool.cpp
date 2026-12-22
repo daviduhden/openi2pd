@@ -98,7 +98,7 @@ static void usage (const std::string & name, std::ostream & out)
 {
 	out << "usage: " << name
 		<< " [-h] [-v] [-g -n family -c family.crt -k family.pem] [-s -n family -k family.pem -i router.keys -f "
-		   "router.info] [-V -c family.crt -f router.info]"
+		   "router.info] [-V -n family -c family.crt -f router.info]"
 		<< std::endl;
 }
 

@@ -3,9 +3,9 @@
 .\"
 .\" openi2pd: native auxiliary tools reference.
 .\"
-.Dd November 5, 2026
+.Dd December 22, 2026
 .Dt OPENI2PD-TOOLS 1
-.Os openi2pd 4.0.0
+.Os openi2pd 4.1.0
 .Sh NAME
 .Nm openi2pd-tools ,
 .Nm autoconf_i2pd ,
@@ -72,7 +72,7 @@ The output file contains secrets and is intended for the router.
 famtool [-v] -g -n family -c certificate -k private-key
 famtool [-v] -s -n family -k private-key -i router.keys \
     -f router.info
-famtool [-v] -V -c certificate -f router.info
+famtool [-v] -V -n family -c certificate -f router.info
 .Ed
 Generate a router-family certificate
 .Pq Fl g ,
@@ -80,6 +80,8 @@ sign RouterInfo family membership
 .Pq Fl s ,
 or verify membership
 .Pq Fl V .
+.Fl n Ar family
+is required for every mode.
 .Fl v
 prints progress and
 .Fl h

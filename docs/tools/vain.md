@@ -30,8 +30,9 @@ Options (see `vain --help`):
 | `-m`, `--multiplymode` | keep searching after the first match |
 | `-h`, `--help` | usage |
 
-The positional pattern may be given before or after the options. Extra
-positional arguments are ignored, as before.
+The positional pattern may be given before or after the options, but exactly
+one positional argument is required. Additional positional arguments are
+rejected with `vain expects exactly one pattern` and status 1.
 
 ## Patterns
 

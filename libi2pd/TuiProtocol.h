@@ -56,7 +56,10 @@
  * daemon log level, bounded address-book edits, and subscription
  * or ban-list edits.
  * Each request maps to a bounded daemon command. Requests cannot carry
- * generic option names, paths, URLs or shell strings. ADMIN
+ * generic option names, arbitrary filesystem paths, unbounded URLs or
+ * shell strings; path and URL operands are limited to command-specific,
+ * bounded fields validated by the daemon (for example torrent import and
+ * creation paths and address-book subscription URLs). ADMIN
  * replies use typed fields: admin=&lt;action&gt;,
  * result=ok|accepted|error, code=&lt;reason&gt;, value=&lt;integer&gt;,
  * message=&lt;text&gt;, and discrete outcomes use outcome=&lt;token&gt;
@@ -300,6 +303,9 @@ namespace tui
 	// cannot turn the snapshot into an unbounded response.
 	inline constexpr size_t MAX_CONFIG_RECORDS_PER_REQUEST = 128;
 	inline constexpr size_t MAX_CONFIG_VALUE_LENGTH = 512;
+	// Maximum ADMIN LOGLEVEL token length only. Other ADMIN operands use
+	// their own typed bounds: subscription URLs 512, address destinations
+	// 1024, managed tunnel profile records 1024, tunnel service names 64.
 	inline constexpr size_t MAX_ADMIN_ARGUMENT_LENGTH = 16;
 	inline constexpr size_t MAX_ADMIN_BANDWIDTH_TOKEN_LENGTH = 1;
 
@@ -467,8 +473,10 @@ namespace tui
 		// ADMIN BANDWIDTH: ASCII class; ADMIN SHARE: percent;
 		// ADMIN LOGLEVEL: zero-based index into the fixed level table.
 		uint32_t adminValue = 0;
-		std::string argument; // TORRENT-ADD-*/ADMIN LOGLEVEL/ADDRESS-*/NETDB-*/TUNNEL-*: bounded argument
-		std::string argument2; // ADMIN ADDRESS-ADD/ADDRESS-REPLACE: full base64 identity
+		// Command-specific bounded operand (e.g. names, hashes, service names,
+		// tickets, subscription URLs, torrent arguments).
+		std::string argument;
+		std::string argument2; // e.g. ADMIN ADDRESS-ADD/ADDRESS-REPLACE: full base64 identity
 		// TORRENT-DETAIL: first retained comment record to emit (0..255) and
 		// the page size (1..16). The defaults reproduce the paging-free
 		// response every existing client already understands.

@@ -95,6 +95,7 @@ read_required("${rpm_spec}" rpm_text)
 read_required("${rpm_git_spec}" rpm_git_text)
 read_required("${presets_file}" presets_text)
 read_required("${fuzz_workflow}" fuzz_workflow_text)
+read_required("${PROJECT_ROOT}/build/cmake/WindowsManual.cmake" windows_manual_text)
 
 # POSIX make has no ?= or GNU pattern/functions. The front-end must be
 # usable with BSD make on OpenBSD.
@@ -142,6 +143,26 @@ foreach(cmake_text IN ITEMS "${top_cmake_text}" "${tools_cmake_text}" "${tests_c
   assert_absent("${cmake_text}" "file(GLOB" "CMake uses a source glob")
 endforeach()
 
+# Maintained helper CMake modules follow the same rule. The Windows
+# manual once discovered its inputs with a configure-time recursive
+# glob outside the list above.
+file(GLOB _i2pd_module_cmake_files
+  "${PROJECT_ROOT}/build/cmake/*.cmake"
+  "${PROJECT_ROOT}/build/cmake_modules/*.cmake")
+foreach(_module_cmake IN LISTS _i2pd_module_cmake_files)
+  read_required("${_module_cmake}" _module_cmake_text)
+  assert_absent("${_module_cmake_text}" "file(DOWNLOAD"
+    "Helper CMake module fetches files")
+  assert_absent("${_module_cmake_text}" "ExternalProject"
+    "Helper CMake module uses ExternalProject")
+  assert_absent("${_module_cmake_text}" "FetchContent"
+    "Helper CMake module uses FetchContent")
+  assert_absent("${_module_cmake_text}" "git clone"
+    "Helper CMake module clones a repository")
+  assert_absent("${_module_cmake_text}" "file(GLOB"
+    "Helper CMake module uses a source glob")
+endforeach()
+
 # Platform-independent dependency discovery: no injected prefixes.
 foreach(path_needle IN ITEMS "/usr/include" "/usr/local/include" "/opt/local/include" "SystemDrive" "C:\\msys64")
   assert_absent("${miniupnpc_text}" "${path_needle}" "MiniUPnPc finder hardcodes an installation path")
@@ -154,6 +175,7 @@ endforeach()
 # Dependency floors and removed compatibility branches are part of the
 # maintained contract. These are compile-free source checks.
 foreach(required IN ITEMS "OpenSSL 3.0.2" "LibreSSL 4.0" "cmake_minimum_required(VERSION 3.24)" "I2PD_LIBRESSL_VERSION" "LIBRESSL_VERSION_TEXT"
+    "I2PD_OPENSSL_KIND" "I2PD_OPENSSL_VERSION"
     "cmake_policy(SET CMP0144 NEW)" "cmake_policy(SET CMP0167 NEW)"
     "I2PD_OPENSSL_EXPECT" "I2PD_OPENSSL_EXPECT_MAJOR" "I2PD_HAVE_EVP_PKEY_IS_A" "I2PD_HAVE_EVP_KDF_FETCH"
     "I2PD_HAVE_EVP_EC_GEN" "I2PD_HAVE_SSL_SET1_DNSNAME" "I2PD_HAVE_SSL_SET1_HOST"
@@ -263,6 +285,24 @@ assert_present("${top_cmake_text}" "list(APPEND I2PD_BOOST_COMPONENTS container)
   "producer must export Boost.Container when it links the static dependency")
 assert_present("${package_config_text}" "find_dependency(OpenSSL COMPONENTS Crypto SSL)"
   "the package config must request both OpenSSL components")
+foreach(required IN ITEMS
+    "@I2PD_OPENSSL_KIND@"
+    "@I2PD_OPENSSL_VERSION@"
+    "set(_i2pd_expected_openssl_kind \"@I2PD_OPENSSL_KIND@\")"
+    "set(_i2pd_expected_openssl_version \"@I2PD_OPENSSL_VERSION@\")"
+    "set(_i2pd_opensslv_path \"\${OPENSSL_INCLUDE_DIR}/openssl/opensslv.h\")"
+    "LIBRESSL_VERSION_TEXT"
+    "OPENSSL_VERSION_STR"
+    "OPENSSL_VERSION_TEXT"
+    "VERSION_LESS 4.0"
+    "VERSION_LESS 3.0.2"
+    "NOT _i2pd_openssl_kind STREQUAL _i2pd_expected_openssl_kind"
+    "set(i2pd_FOUND FALSE)")
+  assert_present("${package_config_text}" "${required}"
+    "installed consumers must verify the producer's OpenSSL/LibreSSL backend and floor")
+endforeach()
+assert_absent("${package_config_text}" "find_package(OpenSSL"
+  "the package config must use find_dependency for OpenSSL")
 assert_present("${package_config_text}" "find_dependency(ZLIB 1.2.11)"
   "the package config must keep the zlib floor")
 assert_absent("${top_cmake_text}" "set(CMAKE_MODULE_PATH"
@@ -454,6 +494,44 @@ foreach(page IN LISTS manual_pages)
     message(FATAL_ERROR "Start each manual sentence on a new line in ${page}")
   endif()
 endforeach()
+
+# The Windows CHM dependency graph uses an explicit maintained page
+# inventory rather than configure-time discovery. Keep it identical to
+# the checked-in manual tree and preserve the generated input manifest.
+assert_absent("${windows_manual_text}" "file(GLOB"
+  "Windows manual generation must not discover pages with a source glob")
+assert_absent("${windows_manual_text}" "CONFIGURE_DEPENDS"
+  "Windows manual generation must not depend on configure-time page discovery")
+assert_present("${windows_manual_text}" "set(I2PD_WINDOWS_MANUAL_PAGES"
+  "Windows manual generation must maintain an explicit page inventory")
+assert_present("${windows_manual_text}" "set(inventory \"\${CMAKE_CURRENT_BINARY_DIR}/windows-manual-inputs.txt\")"
+  "Windows manual generation must keep its input inventory path")
+assert_present("${windows_manual_text}" "string(REPLACE \";\" \"\\n\" inventory_content \"\${manuals}\")"
+  "Windows manual generation must keep the input inventory content")
+assert_present("${windows_manual_text}"
+  "file(GENERATE OUTPUT \"\${inventory}\" CONTENT \"\${inventory_content}\\n\")"
+  "Windows manual generation must emit the input inventory")
+assert_present("${windows_manual_text}"
+  "DEPENDS \"\${generator}\" \"\${manuals}\" \"\${inventory}\""
+  "Windows manual generation must depend on the explicit page inventory")
+string(REGEX MATCH "set\\(I2PD_WINDOWS_MANUAL_PAGES([^)]*)\\)"
+  _manual_inventory_block "${windows_manual_text}")
+if(_manual_inventory_block STREQUAL "")
+  message(FATAL_ERROR "Windows manual page inventory block is missing")
+endif()
+string(REGEX REPLACE "set\\(I2PD_WINDOWS_MANUAL_PAGES([^)]*)\\)" "\\1"
+  _manual_inventory_entries "${_manual_inventory_block}")
+string(REGEX MATCHALL "[A-Za-z0-9_.+-]+" _declared_manual_pages
+  "${_manual_inventory_entries}")
+file(GLOB_RECURSE _actual_manual_pages LIST_DIRECTORIES false
+  RELATIVE "${PROJECT_ROOT}/man" "${PROJECT_ROOT}/man/*")
+list(SORT _declared_manual_pages)
+list(SORT _actual_manual_pages)
+if(NOT "${_declared_manual_pages}" STREQUAL "${_actual_manual_pages}")
+  message(FATAL_ERROR
+    "Windows manual page inventory differs from man/: declared "
+    "[${_declared_manual_pages}], actual [${_actual_manual_pages}]")
+endif()
 
 # Every executable component owns its man page on every platform that has
 # components, not only on UNIX: the Windows/MSVC install builds the same
@@ -923,6 +1001,9 @@ foreach(required_symbol IN ITEMS
   assert_present("${openssl_link_probe_text}" "${required_symbol}"
     "combined OpenSSL link probe must reference required symbol ${required_symbol}")
 endforeach()
+assert_present("${top_cmake_text}"
+  "set(CMAKE_REQUIRED_LIBRARIES OpenSSL::SSL OpenSSL::Crypto)"
+  "combined OpenSSL link probe must link the imported targets for transitive dependencies in libssl-before-libcrypto order")
 assert_present("${top_cmake_text}" "i2pd_openssl_probe_stamp(_i2pd_probe_stamp)"
   "OpenSSL cache identity must include selected link inputs")
 read_required("${PROJECT_ROOT}/tests/check-openssl-probe-stamp.cmake" probe_fixture)

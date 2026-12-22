@@ -17,8 +17,9 @@ Use `i2pd.conf` as the packaged configuration in `/etc/i2pd`, with
 `/usr/local/share/i2pd/certificates` as `certsdir`; the sample configuration in this tree
 uses the same path so foreground and service starts agree (keep the packaged
 configuration in sync with the rc.d flags). The example logs to syslog. The
-former HTTP console no longer exists; use the read-only `i2pd-tui` client over
-the local UNIX socket when an interactive view is needed.
+former HTTP console no longer exists; use the local `i2pd-tui` administrative
+client over the same-UID UNIX socket when an interactive view or the closed
+typed administrative command set is needed.
 
 The local TUI socket defaults to `/var/i2pd/i2pd-tui.sock` (mode 0600). A
 custom `tui.socket` path is unveiled with `rwc` permissions; no additional
@@ -42,12 +43,13 @@ stdio rpath wpath cpath fattr inet dns unix flock recvfd
 
 plus `mcast` when UPnP is enabled. `recvfd` is the bounded worker-channel
 receive promise; there is no `exec`, `id`, `chown`, `route`, `settime` or
-arbitrary descriptor-passing API. When `privsep.log` is active, the
-runtime core retains `proc` only for bounded supervisor reaping/signalling;
-`exec` is never retained at runtime. Startup uses a temporary superset
-(`proc`, `exec`, and `unveil` when enabled) for `fork`, `setsid`, `setrlimit`,
-PID locking and worker spawning; `exec` is dropped before any service thread or
-network socket exists.
+arbitrary descriptor-passing API. When `privsep.log` or `privsep.reseedverifier`
+is active, the runtime core retains `proc` only for bounded child
+reaping/signalling. No pledge phase contains `exec` or `error`: every worker is
+created before the first pledge, which adds only `unveil` when enabled (plus
+the configured `recvfd`, `proc` and `mcast` window tokens) so startup can read
+`openbsd.unveil_file` and apply the documented rules. The final runtime pledge
+then drops `unveil` and any promise not selected for runtime.
 
 Additional notes:
 
@@ -68,20 +70,30 @@ Additional notes:
   configured, are unveiled with `rwc`. A SOCKS outproxy without a port (a
   local socket) is unveiled with `w`.
 - `openbsd.unveil_file` lists extra paths, one per line; each is unveiled with
-  `rwc`. Use absolute paths. `openbsd.pledge_file` is a fail-closed **subset
-  selector**, not an additive list: every token must already belong to the
-  phase base set, the runtime set is always a strict subset of the startup set,
-  and comments, blank lines, unknown tokens or a dangerous runtime token abort
-  startup. `rpath`/`cpath` are required to remove the pidfile and the TUI
-  socket at shutdown, and `fattr` is required when saving keys; those promises
-  are already in the baseline and must not be widened elsewhere.
-- `privsep.log` can run with the OpenBSD sandbox enabled since 2026: the
-  supervisor/log pair is spawned while the startup pledge still has
-  `proc`/`exec`, and each process installs its own policy after `execve`.
-  Workers refuse to run as root; run the service as `_i2pd`. The supervisor
-  owns log-worker replacement. If the supervisor itself dies, the core does not
-  fork a replacement under the runtime sandbox; logging stops without a local
-  fallback.
+  `rwc`. Use absolute paths. `openbsd.pledge_file` is a fail-closed **true
+  subset selector**, not an additive list: when present, the selected tokens
+  are the final runtime promise set in canonical base order. Every token must
+  already belong to the runtime base set, comments, blank lines, empty
+  selections and unknown tokens abort startup, and runtime forbidden tokens
+  (`exec`, `error`, `id`, `chown`, ...) are rejected. `proc` is selectable only
+  when the configured base already includes it for child reaping
+  (`privsep.log` or `privsep.reseedverifier`) and must be selected in that
+  case. The selection must retain the required floor: `stdio rpath wpath cpath
+  fattr`, plus `recvfd`, `proc` when reaping is configured and `mcast` when
+  UPnP is enabled; omitting one fails startup with a bounded diagnostic. The
+  startup first pledge remains the full fixed superset (with `unveil` when
+  enabled), and the runtime set must be a subset of it.
+- `privsep.log` requires `log = file` or `log = syslog`: a foreground/stdout
+  sink is rejected at startup because worker standard descriptors are pinned
+  to `/dev/null` and would silently discard records. The supervisor/log pair
+  is spawned while the core is unpledged, and each process installs its own
+  policy after `execve`. Workers refuse to run as root; run the service as
+  `_i2pd`. The supervisor owns log-worker replacement, including a bounded
+  backoff delay and readiness/stability reset when the pre-created reserve is
+  promoted. If the supervisor itself dies, the core does not fork a
+  replacement under the runtime sandbox (and the process-creation barrier is
+  installed only when the OpenBSD sandbox is active); logging stops without a
+  local fallback.
 - Storage, network, crypto and admin policy profiles exist in
   `privsep/OpenBSDSandbox`, but those worker backends are not yet migrated into
   the core. Do not describe `privsep.enabled` as full privilege separation.
@@ -141,8 +153,10 @@ seconds before rc.subr escalates. With no transit tunnels the router exits
 promptly. `rcctl reload` sends `SIGHUP` (tunnel configuration reload).
 
 The TUI is a client, not a service. The default socket is mode 0600 inside a
-0700 `/var/i2pd`, so run the client as the service account (or configure a
-socket path with matching ownership):
+0700 `/var/i2pd`, and the server accepts only a same-UID peer (checked by
+`getpeereid` on OpenBSD), so a same-UID client may read status and issue the
+closed set of typed administrative/torrent commands. Run the client as the
+service account (or configure a socket path with matching ownership):
 
 ```sh
 doas -u _i2pd i2pd-tui --datadir=/var/i2pd

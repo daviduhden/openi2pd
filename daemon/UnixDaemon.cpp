@@ -13,7 +13,8 @@
  * runtime pledge. No phase grants "exec" or "error": a restricted
  * process never executes another image. The runtime promise set is
  * built from the same table and must be a subset of the first set;
- * `openbsd.pledge_file` may only select from that set.
+ * `openbsd.pledge_file` selects a validated subset of the runtime base
+ * that must retain the promises required by the configured window.
  */
 
 #include "Daemon.h"
@@ -691,9 +692,10 @@ namespace util
 		i2p::config::GetOption ("upnp.enabled", upnp);
 		// The runtime window is built from the same table as the startup
 		// window in Daemon::init():
-		// stdio/rpath/wpath/cpath/fattr/inet/dns/unix/flock/ recvfd, plus
-		// proc only for reaping/signalling an owned supervisor. It never
-		// contains exec, id, chown, unveil or any privileged ioctl promise.
+		// stdio/rpath/wpath/cpath/fattr/inet/dns/unix/flock/recvfd, plus
+		// proc only when privsep.log or privsep.reseedverifier owns a child
+		// that must be reaped. It never contains exec, id, chown, unveil or
+		// any privileged ioctl promise.
 		i2p::privsep::OpenBSDPledgeWindow runtimeWindow;
 		runtimeWindow.upnp = upnp;
 		bool reseedVerifier = false;
@@ -778,16 +780,28 @@ namespace util
 				std::vector<std::string_view> allowed;
 				allowed.reserve (promises.size ());
 				for (const auto & promise : promises) allowed.emplace_back (promise);
-				auto accepted
+				auto selected
 					= i2p::privsep::ParseOpenBSDPledgeFile (policy, allowed, i2p::privsep::OpenBSDPledgePhase::Runtime);
-				if (!accepted)
+				if (!selected)
 				{
-					fail ("Daemon: openbsd.pledge_file: " + accepted.error ());
+					fail ("Daemon: openbsd.pledge_file: " + selected.error ());
 					return abortStart ();
 				}
-				for (const auto & promise : *accepted)
-					if (std::find (promises.begin (), promises.end (), promise) == promises.end ())
-						promises.push_back (promise);
+				auto supported = i2p::privsep::ValidateOpenBSDRuntimePromises (*selected, runtimeWindow);
+				if (!supported)
+				{
+					fail ("Daemon: openbsd.pledge_file: " + supported.error ());
+					return abortStart ();
+				}
+				// Apply the selection as a true subset of the runtime base,
+				// keeping the canonical base order instead of merging tokens
+				// back into the full baseline.
+				std::vector<std::string> narrowed;
+				narrowed.reserve (selected->size ());
+				for (const auto & promise : promises)
+					if (std::find (selected->begin (), selected->end (), promise) != selected->end ())
+						narrowed.push_back (promise);
+				promises = std::move (narrowed);
 			}
 		}
 		// The first pledge is installed after every worker has been created
@@ -821,8 +835,12 @@ namespace util
 		}
 		// Every allowed worker already exists. Fail closed in-process as
 		// well, so a future code path cannot fork/exec merely because the
-		// platform sandbox is not installed yet.
-		i2p::privsep::ForbidProcessCreation ();
+		// platform sandbox is not installed yet. The barrier tracks the
+		// active runtime sandbox: with both pledge and unveil disabled the
+		// daemon keeps its bounded supervisor restart path, matching
+		// Daemon's privsepCanRestart decision.
+		if (usePledge || useUnveil)
+			i2p::privsep::ForbidProcessCreation ();
 		if (usePledge && pledge (startupPromises.c_str (), i2p::privsep::OPENBSD_PLEDGE_EXECPROMISES) == -1)
 		{
 			fail (std::string ("Daemon: first pledge: ") + strerror (errno));
