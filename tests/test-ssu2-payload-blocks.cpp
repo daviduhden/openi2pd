@@ -89,5 +89,42 @@ int main ()
 	// state requires at least one block).
 	assert (Validate (eSSU2SessionStateEstablished, { }));
 
+	// Per-block minimum/exact lengths are rejected before any handler can
+	// observe a later block in the same payload.
+	using namespace i2p::transport;
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAddress, std::vector<uint8_t> (5, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAddress, std::vector<uint8_t> (6, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAddress, std::vector<uint8_t> (18, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAddress, std::vector<uint8_t> (7, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkNewToken, std::vector<uint8_t> (11, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkNewToken, std::vector<uint8_t> (12, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayTag, std::vector<uint8_t> (3, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayTag, std::vector<uint8_t> (4, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRouterInfo, std::vector<uint8_t> (1, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRouterInfo, std::vector<uint8_t> (2, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkI2NPMessage, std::vector<uint8_t> (8, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkI2NPMessage, std::vector<uint8_t> (9, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkFirstFragment, std::vector<uint8_t> (9, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkFirstFragment, std::vector<uint8_t> (10, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkFollowOnFragment, std::vector<uint8_t> (5, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkFollowOnFragment, std::vector<uint8_t> (6, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, std::vector<uint8_t> (4, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, std::vector<uint8_t> (6, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkAck, std::vector<uint8_t> (5, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (7, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (9, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathChallenge, std::vector<uint8_t> (8, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (7, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (9, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPathResponse, std::vector<uint8_t> (8, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayRequest, std::vector<uint8_t> (60, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayRequest, std::vector<uint8_t> (61, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayResponse, std::vector<uint8_t> (51, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayResponse, std::vector<uint8_t> (52, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayIntro, std::vector<uint8_t> (92, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkRelayIntro, std::vector<uint8_t> (93, 0))));
+	assert (!Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPeerTest, std::vector<uint8_t> (18, 0))));
+	assert (Validate (eSSU2SessionStateEstablished, Block (eSSU2BlkPeerTest, std::vector<uint8_t> (19, 0))));
+
 	return 0;
 }

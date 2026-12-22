@@ -100,7 +100,7 @@ void TestPayloadValidation ()
 
 	const auto dateTime = MakeBlock (eSSU2BlkDateTime, 4, 1);
 	const auto address = MakeBlock (eSSU2BlkAddress, 6);
-	const auto relayResponse = MakeBlock (eSSU2BlkRelayResponse, 12);
+	const auto relayResponse = MakeBlock (eSSU2BlkRelayResponse, 52);
 	const auto padding = MakeBlock (eSSU2BlkPadding, 0);
 	const auto termination = MakeBlock (eSSU2BlkTermination, 9);
 
@@ -115,8 +115,8 @@ void TestPayloadValidation ()
 
 	const auto i2np = MakeBlock (eSSU2BlkI2NPMessage, 9);
 	const auto firstFragment = MakeBlock (eSSU2BlkFirstFragment, 10);
-	const auto relayRequest = MakeBlock (eSSU2BlkRelayRequest, 20);
-	const auto peerTest = MakeBlock (eSSU2BlkPeerTest, 13);
+	const auto relayRequest = MakeBlock (eSSU2BlkRelayRequest, 61);
+	const auto peerTest = MakeBlock (eSSU2BlkPeerTest, 19);
 	const auto pathChallenge = MakeBlock (eSSU2BlkPathChallenge, 8);
 	const auto ack = MakeBlock (eSSU2BlkAck, 5);
 	const auto newToken = MakeBlock (eSSU2BlkNewToken, 12);

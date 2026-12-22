@@ -141,6 +141,20 @@ namespace transport
 	const uint64_t SSU2_PATH_CHALLENGE_DELAY = 5 * 1000; // in milliseconds
 	const uint64_t SSU2_MAX_PATH_CHALLENGE_TIME = 30 * 1000; // in milliseconds
 
+	/// Clamp a local interface or configured MTU to the SSU2 bounds for
+	/// its family. The supplied MTU is a signed int because GetMTU()
+	/// returns the OS interface value (a 65536-byte loopback MTU must
+	/// clamp, not narrow to zero). An optional discovered IPv6 ceiling is
+	/// applied before the family ceiling and the 1280-byte floor.
+	constexpr uint16_t ClampSSU2LocalMTU (int mtu, bool ipv6, int discoveredCeiling = 0)
+	{
+		if (discoveredCeiling > 0 && mtu > discoveredCeiling) mtu = discoveredCeiling;
+		if (mtu < static_cast<int> (SSU2_MIN_PACKET_SIZE)) mtu = static_cast<int> (SSU2_MIN_PACKET_SIZE);
+		const int maximum = ipv6 ? SSU2_MAX_IPV6_MTU : static_cast<int> (SSU2_MAX_PACKET_SIZE);
+		if (mtu > maximum) mtu = maximum;
+		return static_cast<uint16_t> (mtu);
+	}
+
 	// flags
 	const uint8_t SSU2_FLAG_IMMEDIATE_ACK_REQUESTED = 0x01;
 
@@ -302,6 +316,20 @@ namespace transport
 	constexpr bool IsSSU2AckCoveringPacketZero (uint32_t ackThrough, uint32_t acnt)
 	{
 		return acnt == ackThrough;
+	}
+
+	/*
+	 * Whether one decoded ACK range acknowledges packet zero.
+	 *
+	 * A range covers [firstPacketNum, lastPacketNum]. A reordered peer can
+	 * acknowledge SessionConfirmed (packet 0) below a NACK gap while
+	 * acknowledging higher packets, so the header acnt check alone is not
+	 * sufficient for handshake completion.
+	 */
+	constexpr bool IsSSU2AckRangeCoveringPacketZero (
+		uint32_t firstPacketNum, uint32_t lastPacketNum, uint32_t acks)
+	{
+		return acks != 0 && firstPacketNum == 0 && lastPacketNum >= firstPacketNum;
 	}
 
 	/// Handshake, data, closing and auxiliary introduction/peer-test
@@ -665,11 +693,64 @@ namespace transport
 			// everything except padding after a termination block.
 			if (gotPadding || (gotTermination && block != eSSU2BlkPadding)) return false;
 			if (offset + size > len) return false;
-			if (block == eSSU2BlkDateTime && size != 4) return false;
-			if (block == eSSU2BlkTermination)
+			// Match Java SSU2Payload's pre-dispatch block length checks so a
+			// malformed block cannot mutate state before a later block is
+			// rejected. Relay/PeerTest blocks retain their handler-specific
+			// signature-type minimums.
+			switch (block)
 			{
+			case eSSU2BlkDateTime:
+				if (size != 4) return false;
+				break;
+			case eSSU2BlkRouterInfo:
+				if (size < 2) return false;
+				break;
+			case eSSU2BlkI2NPMessage:
+				if (size < 9) return false;
+				break;
+			case eSSU2BlkFirstFragment:
+				if (size <= 9) return false;
+				break;
+			case eSSU2BlkFollowOnFragment:
+				if (size <= 5) return false;
+				break;
+			case eSSU2BlkTermination:
 				if (size < 9) return false;
 				gotTermination = true;
+				break;
+			case eSSU2BlkAck:
+				if (size < 5 || (size % 2) != 1) return false;
+				break;
+			case eSSU2BlkAddress:
+				if (size != 6 && size != 18) return false;
+				break;
+			case eSSU2BlkRelayTag:
+				if (size < 4) return false;
+				break;
+			case eSSU2BlkRelayRequest:
+				// flag + nonce/tag/time/version/asz + IPv4 endpoint + DSA minimum
+				if (size < 61) return false;
+				break;
+			case eSSU2BlkRelayResponse:
+				// flag + status + 10-byte fields + DSA minimum (no endpoint/token)
+				if (size < 52) return false;
+				break;
+			case eSSU2BlkRelayIntro:
+				// flag + Alice hash + 14-byte fields + IPv4 endpoint + DSA minimum
+				if (size < 93) return false;
+				break;
+			case eSSU2BlkPeerTest:
+				// msg/code/flag + 10-byte fields + IPv4 endpoint minimum
+				if (size < 19) return false;
+				break;
+			case eSSU2BlkNewToken:
+				if (size < 12) return false;
+				break;
+			case eSSU2BlkPathChallenge:
+			case eSSU2BlkPathResponse:
+				if (size != 8) return false;
+				break;
+			default: break;
 			}
 			if (block == eSSU2BlkPadding) gotPadding = true;
 			offset += size;
@@ -1048,6 +1129,7 @@ namespace transport
 		{
 			Header header;
 			uint8_t headerX[48]; // part1 for SessionConfirmed
+			size_t headerXLen = 48; // 16 for TokenRequest, 48 otherwise
 			uint8_t payload[SSU2_MAX_PACKET_SIZE * 2];
 			size_t payloadSize = 0;
 			uint64_t sendTime = 0; // in milliseconds
@@ -1170,6 +1252,7 @@ namespace transport
 		void SetRouterStatus (RouterStatus status) const;
 		size_t GetMaxPayloadSize () const { return m_MaxPayloadSize; }
 		void SetIsDataReceived (bool dataReceived) { m_IsDataReceived = dataReceived; };
+		void SetIsInvalidMessage (bool invalid) { m_IsInvalidMessage = invalid; };
 
 		uint64_t GetSourceConnID () const { return m_SourceConnID; }
 		void SetSourceConnID (uint64_t sourceConnID) { m_SourceConnID = sourceConnID; }
@@ -1335,6 +1418,7 @@ namespace transport
 		mutable std::mutex m_IntermediateQueueMutex;
 		bool m_IsDataReceived, m_IsInvalidMessage;
 		bool m_ReceivedTermination;
+		bool m_AddressReceived = false; // SessionCreated Address block observed
 		double m_RTT;
 		double m_RTTDeviation; // RFC 6298 variation, in milliseconds
 		int m_MsgLocalExpirationTimeout;

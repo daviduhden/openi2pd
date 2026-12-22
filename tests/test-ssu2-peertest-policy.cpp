@@ -348,6 +348,60 @@ void TestPeerTestMsg1Verification ()
 	assert (VerifySSU2PeerTestMsg1 (1, alice, bob, stale, now) == eSSU2PeerTestCodeBobSignatureFailure);
 }
 
+void TestPeerTestStateExpiry ()
+{
+	SSU2Server server;
+	auto session = std::make_shared<SSU2Session> (server);
+	const uint64_t now = i2p::util::GetSecondsSinceEpoch ();
+	const uint32_t fresh = 0x1111;
+	const uint32_t stale = 0x2222;
+	assert (server.AddPeerTest (fresh, session, now) == SSU2PeerTestAdmission::Accepted);
+	assert (server.GetPeerTest (fresh) == session);
+	assert (!server.GetPeerTest (fresh)); // single use after retrieval
+	assert (server.AddPeerTest (stale, session, now - SSU2_PEER_TEST_EXPIRATION_TIMEOUT - 1)
+		== SSU2PeerTestAdmission::Accepted);
+	assert (!server.GetPeerTest (stale));
+	const uint32_t requestedFresh = 0x3333;
+	const uint32_t requestedStale = 0x4444;
+	auto peerTest = std::make_shared<SSU2PeerTestSession> (server, 1, 2);
+	assert (server.AddRequestedPeerTest (requestedFresh, peerTest, now));
+	assert (server.GetRequestedPeerTest (requestedFresh) == peerTest);
+	assert (server.AddRequestedPeerTest (
+		requestedStale, peerTest, now - SSU2_PEER_TEST_EXPIRATION_TIMEOUT - 1));
+	assert (!server.GetRequestedPeerTest (requestedStale));
+}
+
+void TestOutOfSessionBlockBuildFailure ()
+{
+	const boost::asio::ip::udp::endpoint remote (boost::asio::ip::make_address ("8.8.8.8"), 12345);
+	auto addr = std::make_shared<i2p::data::RouterInfo::Address> ();
+	addr->transportStyle = i2p::data::RouterInfo::eTransportSSU2;
+	addr->caps = static_cast<uint8_t> (
+		i2p::data::RouterInfo::AddressCaps::eSSUTesting | i2p::data::RouterInfo::AddressCaps::eV4);
+	addr->port = remote.port ();
+	addr->i.Fill (7);
+	addr->s.Fill (8);
+	std::vector<uint8_t> oversized (2000, 0);
+
+	{
+		SSU2Server server;
+		auto wire = std::make_shared<SSU2PeerTestTestAccess::Capture> ();
+		server.SetNetworkTransport (wire);
+		SSU2PeerTestSession session (server, 1, 2);
+		session.SetRemoteEndpoint (remote);
+		session.SendPeerTest (5, oversized.data (), oversized.size (), addr);
+		assert (wire->sent == 0);
+	}
+	{
+		SSU2Server server;
+		auto wire = std::make_shared<SSU2PeerTestTestAccess::Capture> ();
+		server.SetNetworkTransport (wire);
+		SSU2HolePunchSession session (server, 0x12345678, remote, addr);
+		session.SendHolePunch (oversized.data (), oversized.size ());
+		assert (wire->sent == 0);
+	}
+}
+
 void TestPeerTestMsg1HandlerOrdering ()
 {
 	const auto bobKeys = i2p::data::PrivateKeys::CreateRandomKeys (
@@ -444,6 +498,8 @@ int main ()
 	TestAckZeroPredicate ();
 	TestOutOfSessionVersion ();
 	TestPeerTestMsg1Verification ();
+	TestPeerTestStateExpiry ();
+	TestOutOfSessionBlockBuildFailure ();
 	TestPeerTestMsg1HandlerOrdering ();
 	return 0;
 }

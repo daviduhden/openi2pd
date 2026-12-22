@@ -208,6 +208,7 @@ namespace transport
 		if (!ExtractEndpoint (buf, len, ep))
 		{
 			LogPrint (eLogWarning, "SSU2: Can't handle address block from peer test message");
+			SetIsInvalidMessage (true);
 			return;
 		}
 		// The Address block reports our own apparent endpoint. Ignore an
@@ -289,7 +290,8 @@ namespace transport
 		}
 		if (msg <= m_MsgNumReceived)
 		{
-			LogPrint (eLogDebug, "SSU2: PeerTest msg num ", msg, " received after ", m_MsgNumReceived, ". Ignored");
+			LogPrint (eLogDebug, "SSU2: PeerTest msg num ", (int)msg, " received after ", m_MsgNumReceived,
+				". Ignored");
 			return;
 		}
 		size_t offset = 3; // points to signed data after msg + code + flag
@@ -404,7 +406,7 @@ namespace transport
 			GetServer ().RequestRemoveSession (GetConnID (), shared_from_this ());
 			break;
 		}
-		default: LogPrint (eLogWarning, "SSU2: PeerTest unexpected msg num ", msg); return;
+		default: LogPrint (eLogWarning, "SSU2: PeerTest unexpected msg num ", (int)msg); return;
 		}
 		m_MsgNumReceived = msg;
 	}
@@ -434,11 +436,26 @@ namespace transport
 		htobe16buf (payload + 1, 4);
 		htobe32buf (payload + 3, static_cast<uint32_t> ((i2p::util::GetMillisecondsSinceEpoch () + 500) / 1000));
 		size_t payloadSize = 7;
-		if (msg == 6 || msg == 7)
-			payloadSize
-				+= CreateAddressBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, GetRemoteEndpoint ());
-		payloadSize += CreatePeerTestBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, msg,
+		// Java encryptPeerTest() always includes an Address block for
+		// PeerTest messages 5, 6 and 7. Every required block must be
+		// built before padding/sending; a missing PeerTest block must not
+		// turn into a padding-only packet.
+		const size_t addressSize
+			= CreateAddressBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, GetRemoteEndpoint ());
+		if (!addressSize)
+		{
+			LogPrint (eLogError, "SSU2: PeerTest address block cannot be built");
+			return;
+		}
+		payloadSize += addressSize;
+		const size_t peerTestSize = CreatePeerTestBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, msg,
 			eSSU2PeerTestCodeAccept, nullptr, m_SignedData.data (), m_SignedData.size ());
+		if (!peerTestSize)
+		{
+			LogPrint (eLogError, "SSU2: PeerTest block does not fit for message ", (int)msg);
+			return;
+		}
+		payloadSize += peerTestSize;
 		payloadSize += CreatePaddingBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize);
 		// encrypt
 		uint8_t n[12];
@@ -467,6 +484,7 @@ namespace transport
 
 	void SSU2PeerTestSession::SendPeerTest (uint8_t msg, const uint8_t * signedData, size_t signedDataLen, bool delayed)
 	{
+		if (!signedData && signedDataLen) return;
 		m_SignedData.assign (signedData, signedData + signedDataLen);
 		if (!delayed) SendPeerTest (msg);
 		// schedule resend for msgs 5 or 6
@@ -569,15 +587,22 @@ namespace transport
 		htobe16buf (payload + 1, 4);
 		htobe32buf (payload + 3, static_cast<uint32_t> ((i2p::util::GetMillisecondsSinceEpoch () + 500) / 1000));
 		size_t payloadSize = 7;
-		payloadSize += CreateAddressBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, ep);
-		// relay response block
-		if (m_RelayResponseBlock.size () <= GetMaxPayloadSize () - payloadSize)
+		const size_t addressSize
+			= CreateAddressBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, ep);
+		if (!addressSize)
 		{
-			memcpy (payload + payloadSize, m_RelayResponseBlock.data (), m_RelayResponseBlock.size ());
-			payloadSize += m_RelayResponseBlock.size ();
+			LogPrint (eLogError, "SSU2: HolePunch address block cannot be built");
+			return;
 		}
-		else
+		payloadSize += addressSize;
+		// relay response block is mandatory for the introduction
+		if (m_RelayResponseBlock.empty () || m_RelayResponseBlock.size () > GetMaxPayloadSize () - payloadSize)
+		{
 			LogPrint (eLogError, "SSU2: HolePunch relay response does not fit ", m_RelayResponseBlock.size ());
+			return;
+		}
+		memcpy (payload + payloadSize, m_RelayResponseBlock.data (), m_RelayResponseBlock.size ());
+		payloadSize += m_RelayResponseBlock.size ();
 		payloadSize += CreatePaddingBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize);
 		// encrypt
 		uint8_t n[12];
@@ -603,6 +628,7 @@ namespace transport
 
 	void SSU2HolePunchSession::SendHolePunch (const uint8_t * relayResponseBlock, size_t relayResponseBlockLen)
 	{
+		if (!relayResponseBlock && relayResponseBlockLen) return;
 		m_RelayResponseBlock.assign (relayResponseBlock, relayResponseBlock + relayResponseBlockLen);
 		SendHolePunch ();
 		ScheduleResend ();

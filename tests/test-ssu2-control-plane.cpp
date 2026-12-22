@@ -14,12 +14,15 @@
 #include <array>
 #include "daemon/HybridStatus.h"
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
+#include <future>
 #include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <thread>
 #include <vector>
 
 #include "Base.h"
@@ -33,6 +36,26 @@
 #endif
 #include "SSU2OutOfSession.h"
 #include "Transports.h"
+
+namespace i2p
+{
+struct RouterPersistenceTestAccess
+{
+	static void InstallDelegated (
+		const data::PrivateKeys & keys, std::shared_ptr<data::RouterInfoSigner> signer)
+	{
+		context.m_Keys = keys;
+		context.m_RouterSigner = std::move (signer);
+		context.m_DelegatesSSU2.store (context.m_RouterSigner && context.m_RouterSigner->AllowsSSU2 ());
+	}
+	static void ResetDelegated ()
+	{
+		context.m_RouterSigner.reset ();
+		context.m_DelegatesSSU2.store (false);
+		context.m_Keys = data::PrivateKeys { };
+	}
+};
+}
 
 namespace i2p::transport
 {
@@ -116,6 +139,184 @@ struct SSU2CloseTestAccess
 				assert (!Input::Decode (kind, payload, local, now));
 			}
 		}
+	}
+
+	static void CheckMTUClamp ()
+	{
+		assert (ClampSSU2LocalMTU (65536, false) == SSU2_MAX_PACKET_SIZE);
+		assert (ClampSSU2LocalMTU (65536, true) == SSU2_MAX_IPV6_MTU);
+		assert (ClampSSU2LocalMTU (65536, true, 1480) == 1480);
+		assert (ClampSSU2LocalMTU (0, false) == SSU2_MIN_PACKET_SIZE);
+		assert (ClampSSU2LocalMTU (100, true) == SSU2_MIN_PACKET_SIZE);
+		assert (ClampSSU2LocalMTU (1280, false) == SSU2_MIN_PACKET_SIZE);
+		assert (ClampSSU2LocalMTU (1500, false) == SSU2_MAX_PACKET_SIZE);
+		assert (ClampSSU2LocalMTU (1500, true) == SSU2_MAX_IPV6_MTU);
+		static_assert (ClampSSU2LocalMTU (65536, false) == 1500);
+		static_assert (ClampSSU2LocalMTU (65536, true) == 1488);
+	}
+
+	static void CheckTimeOffset ()
+	{
+		auto a = data::PrivateKeys::CreateRandomKeys (
+			data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+					 .GetPublic ();
+		auto b = data::PrivateKeys::CreateRandomKeys (
+			data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
+					 .GetPublic ();
+		assert (a && b && a->GetIdentHash () != b->GetIdentHash ());
+		SSU2Server server;
+		server.AdjustTimeOffset (100, a);
+		assert (server.m_PendingTimeOffset == 100 && server.m_PendingTimeOffsetFrom == a
+			&& server.m_PendingTimeOffsetAt != 0);
+		// A same-router report refreshes the single pending sample and never
+		// adjusts the clock by itself.
+		server.AdjustTimeOffset (150, a);
+		assert (server.m_PendingTimeOffset == 150 && server.m_PendingTimeOffsetFrom == a);
+		// A report without an authenticated identity cannot poison or replace
+		// the pending slot.
+		server.AdjustTimeOffset (500, nullptr);
+		assert (server.m_PendingTimeOffset == 150 && server.m_PendingTimeOffsetFrom == a);
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		server.m_PendingTimeOffsetAt
+			= now > SSU2_TIME_OFFSET_PENDING_TIMEOUT ? now - SSU2_TIME_OFFSET_PENDING_TIMEOUT - 1 : UINT64_MAX;
+		// An expired pending sample is discarded before a different router's
+		// offset is stored as the new pending observation (their values differ
+		// by >= SSU2_CLOCK_SKEW, so no clock adjustment is attempted).
+		server.AdjustTimeOffset (500, b);
+		assert (server.m_PendingTimeOffset == 500 && server.m_PendingTimeOffsetFrom == b);
+		server.AdjustTimeOffset (0, nullptr);
+		assert (server.m_PendingTimeOffset == 0 && !server.m_PendingTimeOffsetFrom
+			&& server.m_PendingTimeOffsetAt == 0);
+	}
+
+	static void CheckAckBlock ()
+	{
+		SSU2Server server;
+		auto session = std::make_shared<SSU2Session> (server);
+		auto check = [&] (uint32_t receive, bool receivedZero, std::initializer_list<uint32_t> outOfSequence,
+						  bool hasBlock, uint32_t expectedThrough, uint8_t expectedAcnt,
+						  std::vector<std::pair<uint8_t, uint8_t>> expectedRanges)
+		{
+			session->m_ReceivePacketNum = receive;
+			session->m_ReceivedPacketZero = receivedZero;
+			session->m_OutOfSequencePackets.clear ();
+			for (auto value : outOfSequence) session->m_OutOfSequencePackets.insert (value);
+			session->m_NumRanges = 0;
+			std::array<uint8_t, 256> buf { };
+			const size_t size = session->CreateAckBlock (buf.data (), buf.size ());
+			if (!hasBlock)
+			{
+				assert (size == 0);
+				return;
+			}
+			assert (size == 8 + expectedRanges.size () * 2);
+			assert (buf[0] == eSSU2BlkAck);
+			assert (bufbe16toh (buf.data () + 1) == 5 + expectedRanges.size () * 2);
+			assert (bufbe32toh (buf.data () + 3) == expectedThrough);
+			assert (buf[7] == expectedAcnt);
+			for (size_t i = 0; i < expectedRanges.size (); ++i)
+			{
+				assert (buf[8 + i * 2] == expectedRanges[i].first);
+				assert (buf[9 + i * 2] == expectedRanges[i].second);
+			}
+		};
+		// No received packet: do not claim packet 0.
+		check (0, false, { }, false, 0, 0, { });
+		// A contiguous received block directly bordering a reordered packet
+		// still needs a nacks=0 range to acknowledge the contiguous block.
+		check (10, true, { 11 }, true, 11, 0, { { 0, 11 } });
+		check (10, true, { 11, 12 }, true, 12, 1, { { 0, 11 } });
+		check (10, true, { 12 }, true, 12, 0, { { 1, 11 } });
+		// Without packet 0 there is no contiguous block to acknowledge.
+		check (0, false, { 11 }, true, 11, 0, { { 11, 0 } });
+		// A gap larger than 255 uses NACK-only chunks before the final ACK.
+		check (0, true, { 300 }, true, 300, 0, { { 255, 0 }, { 44, 1 } });
+	}
+
+	static void CheckTokenRequestRetransmit ()
+	{
+		const boost::asio::ip::udp::endpoint remote (boost::asio::ip::make_address ("8.8.8.8"), 12345);
+		auto wire = std::make_shared<Capture> ();
+		SSU2Server server;
+		server.SetNetworkTransport (wire);
+		auto session = std::make_shared<SSU2Session> (server);
+		auto address = std::make_shared<data::RouterInfo::Address> ();
+		address->transportStyle = data::RouterInfo::eTransportSSU2;
+		address->caps = static_cast<uint8_t> (data::RouterInfo::AddressCaps::eV4);
+		address->port = remote.port ();
+		address->i.Fill (7);
+		address->s.Fill (8);
+		session->SetAddress (address);
+		session->SetRemoteEndpoint (remote);
+		session->m_SourceConnID = 100;
+		session->m_DestConnID = 200;
+		session->SendTokenRequest ();
+		assert (wire->sent == 1);
+		assert (session->m_SentHandshakePacket);
+		assert (session->m_SentHandshakePacket->headerXLen == 16);
+		assert (session->m_SentHandshakePacket->payloadSize >= 8);
+		const auto first = wire->last;
+		session->ResendHandshakePacket ();
+		assert (wire->sent == 2 && wire->last == first);
+		server.RemovePendingOutgoingSession (remote, session);
+	}
+
+	static void CheckDelegatedSignatureLength ()
+	{
+		struct KeySigner final : data::RouterInfoSigner
+		{
+			explicit KeySigner (const data::PrivateKeys & keys_) : keys (keys_) { }
+			bool Load (data::PrivateKeys &) override { return false; }
+			bool Sign (std::span<const uint8_t>, std::span<uint8_t>) noexcept override { return false; }
+			bool AllowsSSU2 () const noexcept override { return true; }
+			bool SignSSU2 (const data::SSU2SignatureInput & input, std::span<uint8_t> signature) noexcept override
+			{
+				try
+				{
+					return keys.SignVerified (input.Body (), signature).has_value ();
+				}
+				catch (...)
+				{
+					return false;
+				}
+			}
+			void Stop () noexcept override { }
+			data::PrivateKeys keys;
+		};
+		auto keys = data::PrivateKeys::CreateRandomKeys (
+			data::SIGNING_KEY_TYPE_DSA_SHA1, data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
+		const auto identity = keys.GetPublic ();
+		assert (identity && identity->GetSignatureLen () == i2p::crypto::DSA_SIGNATURE_LENGTH);
+		RouterPersistenceTestAccess::InstallDelegated (keys, std::make_shared<KeySigner> (keys));
+		const auto & local = identity->GetIdentHash ();
+		std::array<uint8_t, 42> payload { };
+		std::copy (local.data (), local.data () + local.len, payload.begin ());
+		const auto now = i2p::util::GetSecondsSinceEpoch ();
+		htobe32buf (payload.data () + 36, static_cast<uint32_t> (now));
+		payload[40] = 2;
+		const auto input = data::SSU2SignatureInput::Decode (data::SSU2SignatureInput::Purpose::BobReject, payload,
+			{ local.data (), local.len }, now);
+		assert (input);
+		SSU2Server server;
+		server.m_SigningRun = std::make_shared<SSU2Server::SigningRun> ();
+		server.m_SigningPool = std::make_unique<boost::asio::thread_pool> (1);
+		std::promise<size_t> result;
+		auto future = result.get_future ();
+		assert (server.QueueSignature (
+			*input, [&result] (std::span<const uint8_t> signature) { result.set_value (signature.size ()); }));
+		for (int i = 0; i < 5000 && future.wait_for (std::chrono::milliseconds (0)) != std::future_status::ready; ++i)
+		{
+			server.GetService ().poll ();
+			std::this_thread::sleep_for (std::chrono::milliseconds (1));
+		}
+		assert (future.wait_for (std::chrono::milliseconds (0)) == std::future_status::ready);
+		assert (future.get () == identity->GetSignatureLen ());
+		server.m_SigningRun->live.store (false);
+		server.m_SigningPool->stop ();
+		server.m_SigningPool->join ();
+		server.m_SigningPool.reset ();
+		server.m_SigningRun.reset ();
+		RouterPersistenceTestAccess::ResetDelegated ();
 	}
 
 	static void Exercise (const std::shared_ptr<const data::IdentityEx> & identity)
@@ -763,6 +964,10 @@ int main ()
 	assert (keys.GetPublic ());
 
 	i2p::transport::SSU2CloseTestAccess::CheckSignatureDomains ();
+	i2p::transport::SSU2CloseTestAccess::CheckMTUClamp ();
+	i2p::transport::SSU2CloseTestAccess::CheckTimeOffset ();
+	i2p::transport::SSU2CloseTestAccess::CheckAckBlock ();
+	i2p::transport::SSU2CloseTestAccess::CheckTokenRequestRetransmit ();
 	i2p::transport::SSU2CloseTestAccess::Exercise (keys.GetPublic ());
 	TestDualFamilyAddressSplit (keys);
 	TestUnpublishedAddressWithoutEndpointIsNotReachable ();
@@ -772,5 +977,8 @@ int main ()
 	TestPayloadBlockValidator ();
 	TestOutOfSessionVersionAndRouterInfoFrag ();
 	TestPeerTestEndpointValidation ();
+	// Runs last because it installs a temporary router signer/identity in the
+	// process-wide RouterContext and removes them again.
+	i2p::transport::SSU2CloseTestAccess::CheckDelegatedSignatureLength ();
 	return 0;
 }

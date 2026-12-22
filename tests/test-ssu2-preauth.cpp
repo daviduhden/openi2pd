@@ -291,6 +291,13 @@ void TestAckHandshakeCoverage ()
 	assert (!IsSSU2AckCoveringPacketZero (5, 4));
 	assert (!IsSSU2AckCoveringPacketZero (5, 0));
 	assert (!IsSSU2AckCoveringPacketZero (1, 2));
+
+	// A reordered peer can acknowledge packet 0 below a NACK gap in the
+	// range list even when acnt does not reach it.
+	assert (IsSSU2AckRangeCoveringPacketZero (0, 0, 1));
+	assert (IsSSU2AckRangeCoveringPacketZero (0, 2, 3));
+	assert (!IsSSU2AckRangeCoveringPacketZero (1, 5, 5));
+	assert (!IsSSU2AckRangeCoveringPacketZero (0, 0, 0));
 }
 
 } // namespace

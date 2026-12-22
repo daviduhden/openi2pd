@@ -35,6 +35,10 @@ public:
 	static std::optional<SSU2SignatureInput> Decode (Purpose kind, std::span<const uint8_t> payload,
 		std::span<const uint8_t> local, uint64_t now) noexcept
 	{
+		// Transcript layout: a 16-byte domain string followed by the
+		// payload: one 32-byte Bob hash, an optional second 32-byte
+		// hash (Charlie for RelayRequest, Alice for CharlieTest), then
+		// the purpose-specific fields.
 		std::string_view domain;
 		switch (kind)
 		{
@@ -53,28 +57,43 @@ public:
 		const bool request = kind == Purpose::RelayRequest;
 		const bool test = kind == Purpose::AliceTest || kind == Purpose::CharlieTest;
 		const bool reject = kind == Purpose::BobReject || kind == Purpose::CharlieReject;
+		// RelayRequest and CharlieTest carry Bob plus the third party;
+		// the other purposes carry only Bob's hash.
 		const size_t hashes = request || kind == Purpose::CharlieTest ? 64 : 32;
 		const size_t fixed = request ? 14 : 10;
+		// The leading hash identifies Bob. Only BobReject is signed by
+		// Bob himself, so every other purpose must keep the local
+		// signer distinct from that hash. All hashes and the local
+		// identity must be non-zero.
 		if (local.size () != 32 || !nonzero (local) || payload.size () < hashes + fixed
 			|| payload.size () > 96 || !nonzero (payload.first (32))
 			|| (std::memcmp (payload.data (), local.data (), 32) == 0) != (kind == Purpose::BobReject))
 			return {};
+		// A second hash must be non-zero, distinct from the local
+		// identity and distinct from Bob, so no two roles collapse.
 		if (hashes == 64 && (!nonzero (payload.subspan (32, 32))
 			|| !std::memcmp (payload.data () + 32, local.data (), 32)
 			|| !std::memcmp (payload.data (), payload.data () + 32, 32))) return {};
 		const auto fields = payload.subspan (hashes);
 		const auto size = fields[fixed - 1];
-		// Charlie preserves Alice's version from PeerTest message 2.
-		// Match IsSSU2OutOfSessionVersionAccepted for this copy only.
+		// Fields: RelayRequest nonce, relay tag, timestamp, version,
+		// endpoint size (14 bytes); RelayAgreement nonce, timestamp,
+		// version, endpoint size; PeerTest version, nonce, timestamp,
+		// endpoint size. Only a forwarded CharlieTest may echo Alice's
+		// 2..4 version; AliceTest and relay messages use 2.
 		const auto version = fields[test ? 0 : fixed - 2];
 		const bool validVersion = kind == Purpose::CharlieTest
 			? version >= 2 && version <= 4 : version == 2;
 		if (fields.size () != fixed + size || !validVersion
 			|| (request && !bufbe32toh (fields.data () + 4))
 			|| (reject ? size != 0 : (size != 6 && size != 18))) return {};
+		// A non-zero endpoint carries a non-zero port and non-zero
+		// address bytes; rejects carry no endpoint.
 		if (size && (!bufbe16toh (fields.data () + fixed) || !nonzero (fields.subspan (fixed + 2))))
 			return {};
 		const uint64_t timestamp = bufbe32toh (fields.data () + (test ? 5 : request ? 8 : 4));
+		// The whole transcript must be fresh within two minutes in
+		// either direction, matching the SSU2 replay window.
 		if ((timestamp > now ? timestamp - now : now - timestamp) > 120) return {};
 		SSU2SignatureInput result;
 		result.m_Kind = kind;

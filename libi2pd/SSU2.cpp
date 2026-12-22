@@ -47,6 +47,7 @@ namespace transport
 		, m_IsPublished (true)
 		, m_IsSyncClockFromPeers (true)
 		, m_PendingTimeOffset (0)
+		, m_PendingTimeOffsetAt (0)
 		, m_Rng (i2p::util::GetRngSeed ())
 		, m_Version (2)
 		, m_IsThroughProxy (false)
@@ -244,15 +245,22 @@ namespace transport
 	bool SSU2Server::QueueSignature (i2p::data::SSU2SignatureInput input,
 		std::function<void (std::span<const uint8_t>)> complete)
 	{
+		if (!complete) return false;
+		const auto identity = i2p::context.GetIdentity ();
+		if (!identity) return false;
+		const auto signatureLen = identity->GetSignatureLen ();
+		if (!signatureLen) return false;
 		if (!i2p::context.DelegatesSigning ())
 		{
-			const auto identity = i2p::context.GetIdentity ();
-			if (!identity) return false;
-			std::vector<uint8_t> signature (identity->GetSignatureLen ());
+			std::vector<uint8_t> signature (signatureLen);
 			if (!i2p::context.SignSSU2 (input, signature)) return false;
 			complete (signature);
 			return true;
 		}
+		// Delegated signing uses a one-thread pool per run: up to 16
+		// tickets may wait and each must finish within 2 seconds. The
+		// ticket keeps the run alive and is checked before signing and
+		// again before posting completion to the SSU2 service executor.
 		std::lock_guard lock (m_SigningMutex);
 		if (!m_SigningPool || !m_SigningRun || m_SigningRun->pending.load () >= 16) return false;
 		struct Ticket
@@ -267,16 +275,23 @@ namespace transport
 		// Stop joins the pool before the borrowed executor retires.
 		auto ticket = std::make_shared<Ticket> (m_SigningRun);
 		boost::asio::post (*m_SigningPool,
-			[ticket, executor = GetService ().get_executor (), input, complete = std::move (complete)] () mutable
+			[ticket, executor = GetService ().get_executor (), input, complete = std::move (complete),
+				signatureLen] () mutable
 			{
 				try
 				{
-					std::array<uint8_t, 64> signature {};
+					// SignSSU2 requires a span equal to the identity
+					// signature length, not a fixed 64-byte Ed25519
+					// assumption. Allocate that exact extent so other
+					// router signing suites complete instead of failing
+					// closed without a callback.
+					std::vector<uint8_t> signature (signatureLen);
 					if (!ticket->Live () || !i2p::context.SignSSU2 (input, signature) || !ticket->Live ()) return;
-					boost::asio::post (executor, [ticket, signature, complete = std::move (complete)] ()
-					{
-						if (ticket->Live ()) complete (signature);
-					});
+					boost::asio::post (executor,
+						[ticket, signature = std::move (signature), complete = std::move (complete)] () mutable
+						{
+							if (ticket->Live () && signature.size () > 0) complete (signature);
+						});
 				}
 				catch (...) { LogPrint (eLogWarning, "SSU2: Control signature unavailable"); }
 			});
@@ -402,33 +417,28 @@ namespace transport
 		if (localAddress.is_v4 ())
 		{
 			m_AddressV4 = localAddress;
-			uint16_t mtu;
-			i2p::config::GetOption ("ssu2.mtu4", mtu);
-			if (!mtu) mtu = static_cast<uint16_t> (i2p::util::net::GetMTU (localAddress));
-			if (mtu < (int)SSU2_MIN_PACKET_SIZE) mtu = SSU2_MIN_PACKET_SIZE;
-			if (mtu > (int)SSU2_MAX_PACKET_SIZE) mtu = SSU2_MAX_PACKET_SIZE;
-			i2p::context.SetMTU (mtu, true);
+			uint16_t configured = 0;
+			i2p::config::GetOption ("ssu2.mtu4", configured);
+			int mtu = configured;
+			if (!mtu) mtu = i2p::util::net::GetMTU (localAddress);
+			i2p::context.SetMTU (ClampSSU2LocalMTU (mtu, false), true);
 		}
 		else if (localAddress.is_v6 ())
 		{
 			m_AddressV6 = localAddress;
-			uint16_t mtu;
-			i2p::config::GetOption ("ssu2.mtu6", mtu);
+			uint16_t configured = 0;
+			i2p::config::GetOption ("ssu2.mtu6", configured);
+			int mtu = configured;
+			int discoveredCeiling = 0;
 			if (!mtu)
 			{
-				int maxMTU = i2p::util::net::GetMaxMTU (localAddress.to_v6 ());
-				mtu = static_cast<uint16_t> (i2p::util::net::GetMTU (localAddress));
-				if (mtu > maxMTU) mtu = static_cast<uint16_t> (maxMTU);
+				discoveredCeiling = i2p::util::net::GetMaxMTU (localAddress.to_v6 ());
+				mtu = i2p::util::net::GetMTU (localAddress);
 			}
-			else if (mtu > (int)SSU2_MAX_PACKET_SIZE)
-				mtu = SSU2_MAX_PACKET_SIZE;
-			if (mtu < (int)SSU2_MIN_PACKET_SIZE) mtu = SSU2_MIN_PACKET_SIZE;
 			// Clamp the published IPv6 MTU to the SSU2 IPv6 ceiling: IPv6 plus
 			// UDP headers leave no room above 1488 inside a 1500-byte path MTU
-			// (Java PeerState2.MAX_IPV6_MTU). The 1280 floor above still
-			// applies.
-			if (mtu > (int)SSU2_MAX_IPV6_MTU) mtu = static_cast<uint16_t> (SSU2_MAX_IPV6_MTU);
-			i2p::context.SetMTU (mtu, false);
+			// (Java PeerState2.MAX_IPV6_MTU). The 1280 floor still applies.
+			i2p::context.SetMTU (ClampSSU2LocalMTU (mtu, true, discoveredCeiling), false);
 		}
 	}
 
@@ -506,41 +516,61 @@ namespace transport
 
 	void SSU2Server::AdjustTimeOffset (int64_t offset, std::shared_ptr<const i2p::data::IdentityEx> from)
 	{
-		if (offset)
-		{
-			if (m_PendingTimeOffset) // one more
-			{
-				if (m_PendingTimeOffsetFrom && from
-					&& m_PendingTimeOffsetFrom->GetIdentHash ().GetLL ()[0]
-						!= from->GetIdentHash ().GetLL ()[0]) // from different routers
-				{
-					if (std::abs (m_PendingTimeOffset - offset) < SSU2_CLOCK_SKEW)
-					{
-						offset = (m_PendingTimeOffset + offset) / 2; // average
-						if (i2p::util::ObservePeerOffset (offset))
-							LogPrint (eLogWarning, "SSU2: Clock correction scheduled");
-						else
-							LogPrint (eLogWarning, "SSU2: Clock correction outside live limit");
-					}
-					else
-						LogPrint (eLogWarning, "SSU2: Time offsets are too different. Clock not adjusted");
-					m_PendingTimeOffset = 0;
-					m_PendingTimeOffsetFrom = nullptr;
-				}
-				else
-					LogPrint (eLogWarning, "SSU2: Time offsets from same router. Clock not adjusted");
-			}
-			else
-			{
-				m_PendingTimeOffset = offset; // first
-				m_PendingTimeOffsetFrom = from;
-			}
-		}
-		else
+		// Requires a pending report from a different router identity
+		// that agrees within SSU2_CLOCK_SKEW; only their average is
+		// offered to the router clock, which applies its own live
+		// bounds. A same-router report replaces the single pending
+		// observation without adjusting the clock. A zero offset clears
+		// the pending observation.
+		if (!offset)
 		{
 			m_PendingTimeOffset = 0; // reset
 			m_PendingTimeOffsetFrom = nullptr;
+			m_PendingTimeOffsetAt = 0;
+			return;
 		}
+		if (!from)
+		{
+			// An unauthenticated/missing identity cannot corroborate
+			// another router's observation and must not poison the
+			// pending slot.
+			LogPrint (eLogWarning, "SSU2: Clock offset without peer identity ignored");
+			return;
+		}
+		const auto now = i2p::util::GetMonotonicMilliseconds ();
+		if (m_PendingTimeOffset)
+		{
+			if (!m_PendingTimeOffsetFrom || !m_PendingTimeOffsetAt || now < m_PendingTimeOffsetAt
+				|| now - m_PendingTimeOffsetAt > SSU2_TIME_OFFSET_PENDING_TIMEOUT)
+			{
+				LogPrint (eLogDebug, "SSU2: Expired pending clock offset discarded");
+				m_PendingTimeOffset = 0;
+				m_PendingTimeOffsetFrom = nullptr;
+				m_PendingTimeOffsetAt = 0;
+			}
+			else if (m_PendingTimeOffsetFrom->GetIdentHash () != from->GetIdentHash ())
+			{
+				if (std::abs (m_PendingTimeOffset - offset) < SSU2_CLOCK_SKEW)
+				{
+					offset = (m_PendingTimeOffset + offset) / 2; // average
+					if (i2p::util::ObservePeerOffset (offset))
+						LogPrint (eLogWarning, "SSU2: Clock correction scheduled");
+					else
+						LogPrint (eLogWarning, "SSU2: Clock correction outside live limit");
+				}
+				else
+					LogPrint (eLogWarning, "SSU2: Time offsets are too different. Clock not adjusted");
+				m_PendingTimeOffset = 0;
+				m_PendingTimeOffsetFrom = nullptr;
+				m_PendingTimeOffsetAt = 0;
+				return;
+			}
+			else
+				LogPrint (eLogWarning, "SSU2: Time offsets from same router. Clock not adjusted");
+		}
+		m_PendingTimeOffset = offset;
+		m_PendingTimeOffsetFrom = std::move (from);
+		m_PendingTimeOffsetAt = now;
 	}
 
 	boost::asio::ip::udp::socket & SSU2Server::OpenSocket (const boost::asio::ip::udp::endpoint & localEndpoint)
@@ -843,17 +873,24 @@ namespace transport
 
 	bool SSU2Server::AddSession (std::shared_ptr<SSU2Session> session)
 	{
-		if (session && !session->IsTerminated () && !m_Sessions.contains (session->GetConnID ())
-			&& m_Capacity.Admit (session->m_CapacitySlot, session->IsOutgoing ()))
+		if (!session || session->IsTerminated ()) return false;
+		const auto connID = session->GetConnID ();
+		auto existing = m_Sessions.find (connID);
+		if (existing != m_Sessions.end ())
 		{
-			if (m_Sessions.emplace (session->GetConnID (), session).second)
-			{
-				m_Closing.erase (session->GetConnID ());
-				if (session->GetState () != eSSU2SessionStatePeerTest) AddSessionByRouterHash (session);
-				return true;
-			}
+			// A HolePunch session is registered before the following
+			// SessionRequest promotes it into the same connection ID.
+			// Re-admission of the same owner is idempotent; a different
+			// session with the same connection ID is still rejected.
+			if (existing->second != session) return false;
+			m_Closing.erase (connID);
+			return true;
 		}
-		return false;
+		if (!m_Capacity.Admit (session->m_CapacitySlot, session->IsOutgoing ())) return false;
+		if (!m_Sessions.emplace (connID, session).second) return false;
+		m_Closing.erase (connID);
+		if (session->GetState () != eSSU2SessionStatePeerTest) AddSessionByRouterHash (session);
+		return true;
 	}
 
 	void SSU2Server::RemoveSession (uint64_t connID, const std::shared_ptr<SSU2Session> & owner)
@@ -1142,7 +1179,11 @@ namespace transport
 		auto it = m_PeerTests.find (nonce);
 		if (it != m_PeerTests.end ())
 		{
-			auto s = it->second.first.lock ();
+			const auto now = i2p::util::GetSecondsSinceEpoch ();
+			const auto expires = it->second.second + SSU2_PEER_TEST_EXPIRATION_TIMEOUT;
+			const bool expired = now < it->second.second || now > expires;
+			std::shared_ptr<SSU2Session> s;
+			if (!expired) s = it->second.first.lock ();
 			m_PeerTests.erase (it);
 			return s;
 		}
@@ -1187,7 +1228,11 @@ namespace transport
 		auto it = m_RequestedPeerTests.find (nonce);
 		if (it != m_RequestedPeerTests.end ())
 		{
-			auto s = it->second.first.lock ();
+			const auto now = i2p::util::GetSecondsSinceEpoch ();
+			const auto expires = it->second.second + SSU2_PEER_TEST_EXPIRATION_TIMEOUT;
+			const bool expired = now < it->second.second || now > expires;
+			std::shared_ptr<SSU2PeerTestSession> s;
+			if (!expired) s = it->second.first.lock ();
 			m_RequestedPeerTests.erase (it);
 			return s;
 		}
@@ -1203,6 +1248,10 @@ namespace transport
 
 	void SSU2Server::RememberClose (const SSU2Session & session, uint64_t now)
 	{
+		// Retain only the current owner of a closing connection ID with
+		// a usable peer and endpoint. The entry copies the session keys
+		// (wiped by Closing's destructor) so late packets can still be
+		// authenticated and answered after the session leaves the map.
 		const auto id = session.GetConnID ();
 		const auto owner = m_Sessions.find (id);
 		const auto address = session.GetAddress ();
@@ -1233,6 +1282,9 @@ namespace transport
 
 	void SSU2Server::ExpireClosed (uint64_t now)
 	{
+		// Sweep at most once per second; a backwards clock expires the
+		// entry immediately because the age comparison is checked both
+		// ways.
 		if (now >= m_LastCloseSweep && now - m_LastCloseSweep < 1000) return;
 		m_LastCloseSweep = now;
 		m_Expired += std::erase_if (m_Closing, [now] (const auto & item)
@@ -1400,7 +1452,13 @@ namespace transport
 					m_LastSession->SetRemoteEndpoint (senderEndpoint);
 				if (m_LastSession->GetRemoteEndpoint ().address ()
 					== senderEndpoint.address ()) // port might be different
+				{
+					// Use the actual HolePunch source port; the signed
+					// endpoint port may differ behind a symmetric NAT and
+					// Java likewise adopts the source port for HolePunch.
+					m_LastSession->SetRemoteEndpoint (senderEndpoint);
 					m_LastSession->ProcessHolePunch (buf, len);
+				}
 				else
 				{
 					LogPrint (eLogWarning, "SSU2: HolePunch address ", senderEndpoint.address (),

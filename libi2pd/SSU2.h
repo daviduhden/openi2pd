@@ -88,6 +88,9 @@ namespace transport
 	// the bookkeeping bounded like the Java establishment manager.
 	const size_t SSU2_MAX_PEER_TESTS = 64;
 	const size_t SSU2_MAX_REQUESTED_PEER_TESTS = 64;
+	// A pending peer clock observation must be corroborated before it
+	// expires; stale evidence must not be averaged with a later report.
+	const uint64_t SSU2_TIME_OFFSET_PENDING_TIMEOUT = 10 * 60 * 1000; // milliseconds
 
 	/// UDP transport manager and socket owner for SSU2.
 	///
@@ -464,6 +467,7 @@ namespace transport
 		bool m_IsSyncClockFromPeers;
 		int64_t m_PendingTimeOffset; // during peer test
 		std::shared_ptr<const i2p::data::IdentityEx> m_PendingTimeOffsetFrom;
+		uint64_t m_PendingTimeOffsetAt = 0; // monotonic milliseconds
 		std::mt19937 m_Rng;
 		std::map<boost::asio::ip::udp::endpoint, uint64_t>
 			m_ConnectedRecently; // endpoint -> last activity time in seconds
