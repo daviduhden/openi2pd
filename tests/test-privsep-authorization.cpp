@@ -243,6 +243,16 @@ void TestStorageCancellation ()
 	assert (sequence.Admit (3) == Result::Stale);
 	assert (sequence.Admit (2) == Result::Stale);
 	assert (sequence.Admit (4) == Result::Admitted);
+	// Out-of-order future cancellations retain the first pending one and
+	// never let a lower or later ID displace it.
+	sequence.Cancel (6);
+	sequence.Cancel (5);
+	assert (sequence.Admit (5) == Result::Admitted);
+	assert (sequence.Admit (6) == Result::Cancelled);
+	sequence.Cancel (8);
+	sequence.Cancel (9);
+	assert (sequence.Admit (8) == Result::Cancelled);
+	assert (sequence.Admit (9) == Result::Admitted);
 	sequence.Cancel (UINT32_MAX);
 	assert (sequence.Admit (UINT32_MAX) == Result::Cancelled);
 	assert (sequence.Admit (UINT32_MAX) == Result::Stale);

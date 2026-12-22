@@ -291,9 +291,9 @@ namespace
 			return ok;
 		}
 	};
-	bool RemoveMetadataFile (int root, std::string_view path)
+	bool RemoveMetadataFile (int root, std::string_view path, bool authorizedDHT = false)
 	{
-		if (!SafeMetadata (path)) return false;
+		if (!SafeMetadata (path) && !authorizedDHT) return false;
 		std::string leaf;
 		Fd parent { OpenParent (root, path, leaf) };
 		if (parent.fd < 0) return errno == ENOENT;
@@ -560,6 +560,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		// request.
 		if (admission == StorageRequestSequence::Result::Stale)
 		{
+			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
 			if (!channel.Send ({ MessageType::Error, request.requestId,
 								   EncodeError (MessageType::TorrentStorageRequest, ErrorCode::BadField,
 									   "stale or replayed request id") },
@@ -720,7 +721,8 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 			else if (*operation == static_cast<uint8_t> (StorageOperation::MetadataRemove))
 			{
 				auto path = reader.ReadString ();
-				if (path && reader.Done ()) success = RemoveMetadataFile (root.fd, *path);
+				if (path && reader.Done ())
+					success = RemoveMetadataFile (root.fd, *path, authorizedDHT.contains (*path));
 			}
 			if (!success) metadata.Clear ();
 		}

@@ -153,14 +153,19 @@ struct TorrentStorageWorker::Impl
 			return false;
 		}
 		auto & reply = **received;
-		if (reply.fd >= 0) ::close (reply.fd);
+		const bool hasDescriptor = reply.fd >= 0;
+		if (hasDescriptor)
+		{
+			::close (reply.fd);
+			reply.fd = -1;
+		}
 		if (std::chrono::steady_clock::now () >= deadline)
 		{
 			RetireExpired ();
 			error = "storage transaction deadline exceeded";
 			return false;
 		}
-		if (reply.message.type == MessageType::Error && reply.message.requestId == id && reply.fd < 0)
+		if (reply.message.type == MessageType::Error && reply.message.requestId == id && !hasDescriptor)
 		{
 			if (!IsCorrelatedError (reply.message, type, id))
 			{
@@ -171,7 +176,7 @@ struct TorrentStorageWorker::Impl
 			error = "storage operation rejected";
 			return false;
 		}
-		if (reply.fd >= 0 || reply.message.type != MessageType::TorrentStorageReply || reply.message.requestId != id
+		if (hasDescriptor || reply.message.type != MessageType::TorrentStorageReply || reply.message.requestId != id
 			|| reply.message.payload.empty ()
 			|| (reply.message.payload.front () != 0 && reply.message.payload.front () != 1))
 		{

@@ -101,6 +101,8 @@ int main (int argc, char ** argv)
 	assert (worker.ReplaceMetadata ("legacy-cache", data, error));
 	std::vector<uint8_t> legacy;
 	assert (worker.ReadMetadata ("legacy-cache", legacy, error) && legacy == data);
+	assert (worker.RemoveMetadata ("legacy-cache", error));
+	assert (!worker.ReadMetadata ("legacy-cache", legacy, error));
 	assert (!worker.AuthorizeDHTMetadata ("../outside", error));
 	assert (!worker.AuthorizeDHTMetadata ("nested/cache", error));
 	assert (!worker.AuthorizeDHTMetadata (".openi2pd-pending-0", error));

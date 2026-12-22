@@ -217,14 +217,19 @@ struct RouterStorageClient::Impl
 			return false;
 		}
 		auto & frame = **reply;
-		if (frame.fd >= 0) ::close (frame.fd);
+		const bool hasDescriptor = frame.fd >= 0;
+		if (hasDescriptor)
+		{
+			::close (frame.fd);
+			frame.fd = -1;
+		}
 		if (std::chrono::steady_clock::now () >= deadline)
 		{
 			channel.Close ();
 			error = "router storage configuration deadline exceeded";
 			return false;
 		}
-		const bool accepted = frame.fd < 0 && frame.message.requestId == id
+		const bool accepted = !hasDescriptor && frame.message.requestId == id
 			&& (frame.message.type == MessageType::RouterStorageReply || frame.message.type == MessageType::Error)
 			&& (frame.message.type == MessageType::Error || frame.message.payload == std::string (1, '\0'));
 		if (!accepted)
@@ -302,14 +307,19 @@ struct RouterStorageClient::Impl
 			return false;
 		}
 		auto & reply = **result;
+		const bool hasDescriptor = reply.fd >= 0;
+		if (hasDescriptor)
+		{
+			::close (reply.fd);
+			reply.fd = -1;
+		}
 		// A worker-level write rejection (status '\1', for example ENOSPC or
 		// a symlink/ownership check) is a failed operation, not a broken
 		// channel.
-		const bool valid = std::chrono::steady_clock::now () < deadline && reply.fd < 0
+		const bool valid = std::chrono::steady_clock::now () < deadline && !hasDescriptor
 			&& reply.message.type == MessageType::RouterStorageReply && reply.message.requestId == id
 			&& requestGeneration == generation
 			&& (reply.message.payload == std::string (1, '\0') || reply.message.payload == std::string (1, '\1'));
-		if (reply.fd >= 0) ::close (reply.fd);
 		if (!valid)
 		{
 			// A malformed frame cannot be attributed to a request: the worker
@@ -533,8 +543,12 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 			if (!reject (ErrorCode::BadField, "invalid router storage request")) return 1;
 			continue;
 		}
-		if (sequence.Admit (request.requestId) != StorageRequestSequence::Result::Admitted)
+		const auto admission = sequence.Admit (request.requestId);
+		if (admission != StorageRequestSequence::Result::Admitted)
 		{
+			if (admission == StorageRequestSequence::Result::Stale
+				&& ++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+				return 1;
 			if (!channel.Send ({ MessageType::RouterStorageReply, request.requestId, std::string (1, '\1') }, 5000))
 				return 1;
 			continue;

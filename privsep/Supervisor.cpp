@@ -413,7 +413,8 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 		break;
 	}
 	auto & reply = *selected;
-	if (reply.message.type == MessageType::Error && reply.message.requestId == id && reply.fd < 0)
+	const bool hasDescriptor = reply.fd >= 0;
+	if (reply.message.type == MessageType::Error && reply.message.requestId == id && !hasDescriptor)
 	{
 		if (!IsCorrelatedError (reply.message, MessageType::SpawnTorrentStorage, id))
 		{
@@ -425,9 +426,13 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 		return i2p::unexpected (std::string ("storage supervisor rejected request"));
 	}
 	if (reply.message.type != MessageType::TorrentStorageSupervisorReply || reply.message.requestId != id
-		|| !reply.message.payload.empty () || reply.fd < 0)
+		|| !reply.message.payload.empty () || !hasDescriptor)
 	{
-		if (reply.fd >= 0) ::close (reply.fd);
+		if (hasDescriptor)
+		{
+			::close (reply.fd);
+			reply.fd = -1;
+		}
 		storageSupervisor.reset ();
 		return i2p::unexpected (std::string ("storage supervisor rejected worker capability"));
 	}

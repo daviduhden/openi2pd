@@ -1167,10 +1167,11 @@ public:
 	/// Start after the acknowledged configuration request.
 	explicit constexpr StorageRequestSequence (uint32_t configured) noexcept : m_Last (configured) { }
 
-	/// Ignore late advice without displacing a pending cancellation.
+	/// Retain only the first live cancellation; later advice cannot
+	/// displace a pending cancellation or cancel a second future ID.
 	constexpr void Cancel (uint32_t id) noexcept
 	{
-		if (id > m_Last) m_Cancelled = id;
+		if (id > m_Last && !m_Cancelled) m_Cancelled = id;
 	}
 
 	/// Consume a fresh ID even when cancellation prevents execution.
