@@ -20,6 +20,30 @@
 #include "Transports.h"
 
 /*
+ * Map one Network List Manager connectivity bit set onto the router
+ * online state. Only the IPv4 and IPv6 Internet capability bits count;
+ * local-only or disconnected states are offline.
+ * @param connectivity NLM_CONNECTIVITY flags reported by COM.
+ * @return true when at least one Internet capability bit is present.
+ */
+inline bool IsNetworkConnectivityOnline (NLM_CONNECTIVITY connectivity) noexcept
+{
+	const int flags = static_cast<int> (connectivity);
+	return ((flags & static_cast<int> (NLM_CONNECTIVITY_IPV4_INTERNET)) != 0)
+		|| ((flags & static_cast<int> (NLM_CONNECTIVITY_IPV6_INTERNET)) != 0);
+}
+
+/*
+ * Convert the initial VARIANT_BOOL Internet query result to a bool.
+ * @param isConnected Value returned by IsConnectedToInternet.
+ * @return true only for VARIANT_TRUE.
+ */
+inline bool IsInternetConnectedFlag (VARIANT_BOOL isConnected) noexcept
+{
+	return isConnected == VARIANT_TRUE;
+}
+
+/*
  * COM sink for Windows Network List Manager connectivity events.
  *
  * The object is created with a reference count of one, advised on the
@@ -47,9 +71,13 @@ public:
 
 	/*
 	 * Standard COM identity: only IUnknown and
-	 * INetworkListManagerEvents (with AddRef). */
+	 * INetworkListManagerEvents (with AddRef). A null output pointer is
+	 * rejected before any other access, and failed queries clear it.
+	 */
 	HRESULT STDMETHODCALLTYPE QueryInterface (REFIID riid, void ** ppvObject)
 	{
+		if (!ppvObject) return E_POINTER;
+		*ppvObject = nullptr;
 		if (IsEqualIID (riid, IID_IUnknown))
 		{
 			*ppvObject = (IUnknown *)this;
@@ -93,29 +121,29 @@ public:
 	 */
 	virtual HRESULT STDMETHODCALLTYPE ConnectivityChanged (NLM_CONNECTIVITY newConnectivity)
 	{
-		if (newConnectivity == NLM_CONNECTIVITY_DISCONNECTED)
-		{
-			i2p::transport::transports.SetOnline (false);
-			LogPrint (eLogInfo, "NetState: disconnected from network");
-		}
+		const int flags = static_cast<int> (newConnectivity);
+		const bool hasIPv4 = (flags & static_cast<int> (NLM_CONNECTIVITY_IPV4_INTERNET)) != 0;
+		const bool hasIPv6 = (flags & static_cast<int> (NLM_CONNECTIVITY_IPV6_INTERNET)) != 0;
 
-		if (((int)newConnectivity & (int)NLM_CONNECTIVITY_IPV4_INTERNET) != 0)
+		if (hasIPv4)
 		{
 			i2p::transport::transports.SetOnline (true);
 			LogPrint (eLogInfo, "NetState: connected to internet with IPv4 capability");
 		}
 
-		if (((int)newConnectivity & (int)NLM_CONNECTIVITY_IPV6_INTERNET) != 0)
+		if (hasIPv6)
 		{
 			i2p::transport::transports.SetOnline (true);
 			LogPrint (eLogInfo, "NetState: connected to internet with IPv6 capability");
 		}
 
-		if ((((int)newConnectivity & (int)NLM_CONNECTIVITY_IPV4_INTERNET) == 0)
-			&& (((int)newConnectivity & (int)NLM_CONNECTIVITY_IPV6_INTERNET) == 0))
+		if (!IsNetworkConnectivityOnline (newConnectivity))
 		{
 			i2p::transport::transports.SetOnline (false);
-			LogPrint (eLogInfo, "NetState: connected without internet access");
+			if (newConnectivity == NLM_CONNECTIVITY_DISCONNECTED)
+				LogPrint (eLogInfo, "NetState: disconnected from network");
+			else
+				LogPrint (eLogInfo, "NetState: connected without internet access");
 		}
 
 		return S_OK;
@@ -126,25 +154,37 @@ private:
 };
 
 /*
- * Create the Network List Manager COM object, publish its current state
- * and advise the connectivity sink.
+ * Create the Network List Manager COM object, apply its current
+ * connectivity state to the transports, and advise the connectivity
+ * sink.
  *
- * Initializes COM on the calling thread (STA) and stores the objects in
- * file-scope pointers that UnSubscribeFromEvents() releases. A partial
- * failure is logged and leaves the transport online state untouched;
- * there is no retry and no second subscription. Must be called once,
- * from the thread that runs the message loop, and never in service
- * mode.
+ * Initializes COM on the calling thread (STA). If CoInitialize() fails
+ * the subscription is not attempted and the transport online state is
+ * unchanged. A successful CoInitialize (S_OK or S_FALSE) is balanced
+ * exactly once by UnSubscribeFromEvents(). The initial query maps
+ * directly to SetOnline(): Internet connectivity marks transports
+ * online and a disconnected or local-only result marks them offline.
+ * A failed property query is logged and leaves the online state
+ * unchanged while the subscription is still attempted. Any COM setup
+ * failure logs an error, rolls back the partial subscription and its
+ * COM initialization, and leaves the online state unchanged. A repeated
+ * call while a subscription or COM initialization is active is refused
+ * with a warning. There is no automatic retry. Must be called from the
+ * thread that runs the message loop, and never in service mode.
  */
 void SubscribeToEvents ();
 /*
- * Unadvise the connectivity sink and release every COM object and the
- * apartment.
- * Releasing the sink is what deletes it (reference count one), so the
- * pointers must be considered dangling afterwards; this function is not
- * idempotent and must be called at most once per SubscribeToEvents().
- * It does not reset the transport online flag; transports shutdown owns
- * that state.
+ * Unadvise the connectivity sink, release every COM object, reset the
+ * file-scope handles, and balance the successful CoInitialize().
+ *
+ * The function is idempotent: each pointer is cleared before its
+ * Release(), Cookie is reset, and CoUninitialize() runs only when this
+ * module initialized COM. It must be called on the thread that called
+ * SubscribeToEvents(); a call from another thread logs an error and
+ * leaves the subscription intact so the owning thread can release it.
+ * The sink is deleted by its final Release(), so no pointer remains
+ * valid afterwards. It does not reset the transport online flag;
+ * transports shutdown owns that state.
  */
 void UnSubscribeFromEvents ();
 

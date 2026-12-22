@@ -8,8 +8,8 @@
  * handler, reports pending, running and stopped states, and starts the
  * router on a worker thread that Stop waits for with a bounded budget.
  * A failed start unwinds the daemon before it reports a real exit code,
- * and stop, shutdown and start-pending states carry a non-zero SCM wait
- * hint. No callback throws a C++ exception across the SCM boundary.
+ * and every pending state carries a non-zero SCM wait hint. No callback
+ * throws a C++ exception across the SCM boundary.
  *
  */
 
@@ -39,11 +39,11 @@ BOOL IsStopping (volatile LONG * flag)
 	 * Drain the router and join its bounded monitor thread.
 	 *
 	 * Order is load-bearing: `Daemon.stop()` tears down router subsystems
-	 * on this thread, then the flag is published so the monitor leaves its
-	 * sleep, then the event is awaited with a bounded budget (never
-	 * INFINITE) and the thread joined. The monitor observes the flag
-	 * within one sleep slice, so the join is bounded even when the event
-	 * wait expires.
+	 * on this thread, then the stop flag is published and the event is
+	 * signalled, then the event is awaited with a bounded budget (never
+	 * INFINITE) and the worker thread joined. The monitor observes the
+	 * flag within one sleep slice, so the join is bounded by that slice
+	 * even if the event wait expires.
 	 */
 void DrainDaemonAndJoinWorker (volatile LONG * stopping, HANDLE stoppedEvent, std::thread *& worker, DWORD budgetMs)
 {

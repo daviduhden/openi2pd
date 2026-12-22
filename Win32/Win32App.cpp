@@ -31,6 +31,7 @@
 #include "Win32App.h"
 #include "GracefulShutdown.h"
 #include "Win32NetState.h"
+#include "Log.h"
 
 #define ID_ABOUT 2000
 #define ID_EXIT 2001
@@ -111,27 +112,38 @@ namespace win32
 		DestroyMenu (hPopup);
 	}
 
-	static void AddTrayIcon (HWND hWnd, bool notify = false)
+	/*
+	 * Initialize every field Shell_NotifyIcon() reads. NIM_DELETE uses
+	 * the same structure identity as NIM_ADD; an uninitialized cbSize or
+	 * hWnd makes the call fail or target the wrong notification item.
+	 */
+	static void InitializeNotifyIconData (NOTIFYICONDATA & nid, HWND hWnd)
 	{
-		NOTIFYICONDATA nid;
 		memset (&nid, 0, sizeof (nid));
 		nid.cbSize = sizeof (nid);
 		nid.hWnd = hWnd;
 		nid.uID = ID_TRAY_ICON;
+	}
+
+	static void AddTrayIcon (HWND hWnd, bool notify = false)
+	{
+		NOTIFYICONDATA nid;
+		InitializeNotifyIconData (nid, hWnd);
 		nid.uFlags = notify ? NIF_ICON | NIF_MESSAGE | NIF_TIP | NIF_INFO : NIF_ICON | NIF_MESSAGE | NIF_TIP;
 		nid.uCallbackMessage = WM_TRAYICON;
 		nid.hIcon = LoadIcon (GetModuleHandle (NULL), MAKEINTRESOURCE (MAINICON));
 		CopyFixedString (nid.szTip, sizeof (nid.szTip), "openi2pd");
 		if (notify) CopyFixedString (nid.szInfo, sizeof (nid.szInfo), "openi2pd is starting");
-		Shell_NotifyIcon (NIM_ADD, &nid);
+		if (!Shell_NotifyIcon (NIM_ADD, &nid))
+			LogPrint (eLogWarning, "Win32App: Unable to add tray icon");
 	}
 
 	static void RemoveTrayIcon (HWND hWnd)
 	{
 		NOTIFYICONDATA nid;
-		nid.hWnd = hWnd;
-		nid.uID = ID_TRAY_ICON;
-		Shell_NotifyIcon (NIM_DELETE, &nid);
+		InitializeNotifyIconData (nid, hWnd);
+		if (!Shell_NotifyIcon (NIM_DELETE, &nid))
+			LogPrint (eLogWarning, "Win32App: Unable to remove tray icon");
 	}
 
 	/*
@@ -139,9 +151,11 @@ namespace win32
 	 *
 	 * All router interaction from outside this thread is expressed as a
 	 * posted command (ID_EXIT, ID_GRACEFUL_SHUTDOWN, ...), never as a
-	 * direct call into the daemon from another thread. WM_CLOSE kills
-	 * every timer and posts the quit message, so the message loop - not
-	 * the window procedure - decides when run() returns.
+	 * direct call into the daemon from another thread. WM_CLOSE removes
+	 * the tray icon, releases the COM network-state subscription on
+	 * this thread, kills every timer and posts the quit message, so the
+	 * message loop - not the window procedure - decides when run()
+	 * returns.
 	 */
 	static LRESULT CALLBACK WndProc (HWND hWnd, UINT uMsg, WPARAM wParam, LPARAM lParam)
 	{
@@ -158,6 +172,7 @@ namespace win32
 		case WM_CLOSE:
 		{
 			RemoveTrayIcon (hWnd);
+			if (!g_isWinService) UnSubscribeFromEvents ();
 			KillTimer (hWnd, FRAME_UPDATE_TIMER);
 			KillTimer (hWnd, IDT_GRACEFUL_SHUTDOWN_TIMER);
 			KillTimer (hWnd, IDT_GRACEFUL_TUNNELCHECK_TIMER);
@@ -278,6 +293,7 @@ namespace win32
 		}
 		case WM_TRAYICON:
 		{
+			if (wParam != ID_TRAY_ICON) break;
 			switch (lParam)
 			{
 			case WM_LBUTTONUP:

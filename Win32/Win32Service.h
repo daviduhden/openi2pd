@@ -28,10 +28,10 @@
  * serialized through SetServiceStatus and the stop flag is published
  * with Interlocked operations.
  * Scope: this class starts and drains the router daemon only. It does
- * not create a Windows worker supervisor or any AppContainer worker
- * role, so a Windows service does not currently run a
- * privilege-separated worker even when the isolation and supervisor
- * types exist (see privsep/WindowsSupervisor.h).
+ * not create Windows worker supervisors itself; any AppContainer or
+ * restricted-token worker is owned by Daemon.start() when the
+ * corresponding privsep option is enabled (see
+ * privsep/WindowsSupervisor.h).
  * No exception may cross the SCM boundary: every callback catches and
  * converts a failure into a service exit code, and a failed start
  * unwinds the daemon before reporting STOPPED.
@@ -111,8 +111,8 @@ private:
 	 * stopping. */
 	BOOL m_fStopping;
 	/*
-	 * Manual-reset event signalled by WorkerThread once it observed the
-	 * stop flag. */
+	 * Manual-reset stop notification. Stop() signals it directly and
+	 * WorkerThread also signals it after observing the stop flag. */
 	HANDLE m_hStoppedEvent;
 
 	std::thread * _worker;

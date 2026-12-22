@@ -41,9 +41,11 @@ namespace win32
 	 * Ask the message loop to exit and release the window class.
 	 *
 	 * Posts (rather than sends) an exit command, so it is safe from a
-	 * non-GUI thread while the loop is running; the COM subscription is
-	 * released directly only when no window was found. It does not stop
-	 * the daemon: DaemonWin32::stop performs the ordered teardown.
+	 * non-GUI thread while the loop is running; the GUI thread releases
+	 * the tray icon and the COM subscription in WM_CLOSE. If no window
+	 * was found, the COM subscription is released directly and the call
+	 * is idempotent if it was never created. It does not stop the
+	 * daemon: DaemonWin32::stop performs the ordered teardown.
 	 */
 	void StopWin32App ();
 	/*
