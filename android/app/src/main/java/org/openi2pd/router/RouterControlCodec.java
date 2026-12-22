@@ -16,11 +16,20 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Version 1 record layout. No arbitrary objects or class loaders. */
+/**
+ * Version 1 record layout. No arbitrary objects or class loaders.
+ *
+ * <p>The snapshot encoder and decoder share one field order and enforce
+ * the same 1 MiB reply cap; the decoder also rejects trailing bytes.
+ * Encoded strings are untrusted display data until validated. Log
+ * records are sent newest first, at most 1000 rows and one bounded
+ * reply, then restored to ascending wire order on decode.</p>
+ */
 final class RouterControlCodec {
     private RouterControlCodec() {}
 
     static byte[] snapshot(RouterSnapshot value) throws IOException {
+        if (value == null) throw new IOException();
         var bytes = new ByteArrayOutputStream();
         var out = new DataOutputStream(bytes);
         out.writeUTF(value.state().name());
@@ -77,8 +86,14 @@ final class RouterControlCodec {
 
     static RouterSnapshot snapshot(byte[] bytes) throws IOException {
         var in = input(bytes);
+        DaemonWrapper.State state;
+        try {
+            state = DaemonWrapper.State.valueOf(in.readUTF());
+        } catch (IllegalArgumentException malformed) {
+            throw new IOException("invalid snapshot state", malformed);
+        }
         var result = new RouterSnapshot(
-                DaemonWrapper.State.valueOf(in.readUTF()), in.readBoolean(),
+                state, in.readBoolean(),
                 in.readBoolean(), in.readUTF(), in.readInt(), in.readUTF(),
                 in.readLong(), in.readInt(), in.readInt(), in.readInt(),
                 in.readInt(), in.readInt(), in.readBoolean(), in.readBoolean(),
@@ -95,7 +110,7 @@ final class RouterControlCodec {
     }
 
     private static DataInputStream input(byte[] bytes) throws IOException {
-        if (bytes.length > RouterControlOp.MAX_BYTES) throw new IOException();
+        if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES) throw new IOException();
         return new DataInputStream(new ByteArrayInputStream(bytes));
     }
 
@@ -125,8 +140,15 @@ final class RouterControlCodec {
         return result;
     }
 
-    /** Keep complete newest rows within a single bounded delivery. */
+    /**
+     * Keep complete newest rows within a single bounded delivery.
+     *
+     * <p>Rows are written newest-first and a row that would exceed
+     * {@link RouterControlOp#MAX_BYTES} is omitted rather than split;
+     * decode reverses the list back to chronological order.</p>
+     */
     static byte[] logs(List<LogEntry> rows) throws IOException {
+        if (rows == null) throw new IOException();
         var bytes = new ByteArrayOutputStream();
         var row = new ByteArrayOutputStream();
         var out = new DataOutputStream(row);

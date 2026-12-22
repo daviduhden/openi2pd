@@ -36,10 +36,21 @@ final class UiDialogEpoch {
 
     private Token current;
     private final ArrayList<Registration> visible = new ArrayList<>();
+    private boolean closing;
+    private long retirementCount;
 
     /* Retire any old view before admitting dialogs for its successor. */
     void openView() {
+        if (closing) {
+            return;
+        }
+        long previousRetirements = retirementCount;
         retireView();
+        if (retirementCount != previousRetirements + 1) {
+            // A dismissal callback retired the view again; a hidden
+            // successor must not be published afterwards.
+            return;
+        }
         current = new Token();
     }
 
@@ -62,19 +73,25 @@ final class UiDialogEpoch {
      * listener carrying the returned registration before showing it.
      */
     Registration replace(Token token, Runnable dismiss) {
-        if (!isCurrent(token) || dismiss == null)
+        if (closing || !isCurrent(token) || dismiss == null)
             return null;
         var previous = new ArrayList<>(visible);
         Registration next = new Registration(dismiss);
         visible.clear();
-        visible.add(next);
         close(previous);
+        if (!isCurrent(token) || !visible.isEmpty()) {
+            // A dismissal callback retired the view; the caller must
+            // not show a window whose registration was revoked.
+            return null;
+        }
+        visible.add(next);
         return next;
     }
 
     /* Keep a parent form while displaying one bounded nested choice. */
     Registration nest(Token token, Runnable dismiss) {
-        if (!isCurrent(token) || dismiss == null || visible.size() >= MAX_DIALOGS)
+        if (closing || !isCurrent(token) || dismiss == null
+                || visible.size() >= MAX_DIALOGS)
             return null;
         Registration next = new Registration(dismiss);
         visible.add(next);
@@ -89,6 +106,7 @@ final class UiDialogEpoch {
 
     /* Revoke click authority before invoking framework dismissal. */
     void retireView() {
+        ++retirementCount;
         current = null;
         var previous = new ArrayList<>(visible);
         visible.clear();
@@ -97,12 +115,18 @@ final class UiDialogEpoch {
 
     // Children close first. Every registration is already revoked, so
     // dismissal callbacks cannot remove a successor's registration.
-    private static void close(List<Registration> previous) {
-        for (int i = previous.size() - 1; i >= 0; --i)
-            try {
-                previous.get(i).dismiss.run();
-            } catch (RuntimeException ignored) {
-                // A failed window teardown must not retain other forms.
-            }
+    private void close(List<Registration> previous) {
+        boolean previousClosing = closing;
+        closing = true;
+        try {
+            for (int i = previous.size() - 1; i >= 0; --i)
+                try {
+                    previous.get(i).dismiss.run();
+                } catch (RuntimeException ignored) {
+                    // A failed window teardown must not retain other forms.
+                }
+        } finally {
+            closing = previousClosing;
+        }
     }
 }

@@ -7,9 +7,10 @@
  * BOOT_COMPLETED and MY_PACKAGE_REPLACED receiver that resumes the
  * persisted run intent. It never sends an explicit start command, so a
  * router the operator stopped, or a drain whose deadline already
- * passed, cannot be resurrected by a broadcast. It never launches an
- * Activity and treats a refused background start as a logged,
- * user-recoverable failure.
+ * passed, cannot be resurrected by a broadcast. An expired drain is
+ * already terminal and does not wake the service at all. It never
+ * launches an Activity and treats a refused background start as a
+ * logged, user-recoverable failure.
  *
  */
 
@@ -27,14 +28,15 @@ import org.openi2pd.router.RouterService;
  * Boot and package-replacement resume.
  *
  * <p>Neither action starts a router by itself. The receiver only
- * delivers the service's sticky-restore command, so {@code
- * RouterService} reconciles the durable run state exactly as after a
- * {@code START_STICKY} restart: nothing is started for a persisted
- * stop, an expired graceful drain becomes its terminal stop and a live
- * drain is re-armed. {@code BOOT_COMPLETED} additionally requires the
- * operator's boot-autostart marker, while {@code MY_PACKAGE_REPLACED}
- * resumes only because the package update killed a router that was
- * already requested. Any other action is ignored.</p>
+ * delivers the service's sticky-restore command when the durable
+ * intent still requests a running router, so {@code RouterService}
+ * reconciles it exactly as after a {@code START_STICKY} restart:
+ * nothing is started for a persisted stop, an already expired graceful
+ * drain is not woken, and a live drain is re-armed. {@code
+ * BOOT_COMPLETED} additionally requires the operator's boot-autostart
+ * marker, while {@code MY_PACKAGE_REPLACED} resumes only because the
+ * package update killed a router that was already requested. Any other
+ * action is ignored.</p>
  *
  * <p>{@code onReceive} runs on the main thread under the broadcast
  * timeout, so it only decides and forwards one restore request; the
@@ -78,8 +80,9 @@ public class BootUpReceiver extends BroadcastReceiver {
      *                          ignored
      * @param autostartEnabled  boot-autostart marker, read only for
      *                          {@code BOOT_COMPLETED}
-     * @param runIntentRequested whether the persisted run intent is
-     *                          anything other than a stopped router
+     * @param runIntentRequested whether the persisted run intent still
+     *                          asks for a running router; stopped and
+     *                          expired drain records are false
      * @return whether the restore command may be delivered
      */
     public static boolean mayResume(

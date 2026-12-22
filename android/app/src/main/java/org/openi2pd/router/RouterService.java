@@ -184,6 +184,11 @@ public class RouterService extends Service {
     private volatile Runnable cancelHostsDocument;
     private volatile Runnable cancelLeaseImport;
     private final DeferredRestart.Generation restart = new DeferredRestart.Generation();
+    /*
+     * Durable generation of the Running intent persisted by the active
+     * restart. Its failure completion cannot overwrite a newer Start.
+     */
+    private volatile long restartIntentGeneration;
     private final RouterControlEndpoint binder = new RouterControlEndpoint(this);
 
     private final ExecutorService safWorker = TorrentSafTaskExecutor.create();
@@ -299,15 +304,31 @@ public class RouterService extends Service {
             if (local == null) {
                 return;
             }
+            RouterRunState persisted = readRunState();
             long now = wallClockNow();
-            boolean drainExpired = readRunState().isDrainExpired(now);
-            if (!local.isGracefulShutdownScheduled() && !drainExpired) {
-                // A cancel, an explicit start or a restart removed the
-                // drain.
-                return;
+            switch (persisted.drainTimerDecision(now)) {
+            case Ignore -> {
+                // A cancel, an explicit stop or a new run request
+                // superseded the drain. The durable phase is
+                // authoritative; the native wrapper still reporting a
+                // schedule must not stop the successor run.
             }
-            persistStopped();
-            local.stopDaemon();
+            case Reschedule -> {
+                // The timer fired early or the deadline moved to a
+                // later window. Re-arming never stops before the
+                // persisted wall-clock deadline.
+                scheduleGracefulStopExpired();
+            }
+            case Stop -> {
+                pendingDrainResumeMillis = -1L;
+                // Only the generation that armed the deadline may
+                // become the terminal stop. A concurrent start or
+                // cancel already advanced the durable intent.
+                if (persistStoppedIfGeneration(persisted.generation())) {
+                    local.stopDaemon();
+                }
+            }
+            }
         });
     };
 
@@ -332,11 +353,18 @@ public class RouterService extends Service {
             } catch (RuntimeException ignored) {
                 // A missing platform hint must not hide a native failure.
             }
-            boolean emergency = I2PD_JNI.memoryPressureNative(low);
+            boolean emergency = false;
+            try {
+                emergency = I2PD_JNI.memoryPressureNative(low);
+            } catch (RuntimeException | LinkageError ignored) {
+                // A transient native hint failure must not end the
+                // periodic memory-pressure monitoring chain.
+            }
+            final boolean reachEmergency = emergency;
             mainHandler.post(() -> {
                 if (destroyed || generation != memoryGeneration || !routerRunning
                         || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) return;
-                if (emergency) {
+                if (reachEmergency) {
                     stopRouter();
                 } else {
                     Runnable tick = memoryTick;
@@ -380,14 +408,14 @@ public class RouterService extends Service {
                     markRestoreDeferred("daemon start failed during a restored drain");
                 }
             }
-            if (newState == DaemonWrapper.State.startedOkay && pendingDrainResumeMillis >= 0L) {
-                long resume = pendingDrainResumeMillis;
+            if (newState == DaemonWrapper.State.startedOkay) {
                 pendingDrainResumeMillis = -1L;
-                // The start is asynchronous, so the drain is re-armed
-                // here rather than right after startDaemon(), where the
-                // wrapper is still in "starting" and would stop the
+                // The start is asynchronous, so any durable drain is
+                // re-armed on the worker from the persisted wall-clock
+                // deadline rather than right after startDaemon(), where
+                // the wrapper is still in "starting" and would stop the
                 // router immediately.
-                enqueueControl(() -> beginGracefulShutdownOnWorker(resume));
+                enqueueControl(this::resumeDrainOnWorker);
             }
             Object ready = restart.awaitingReadiness();
             if (ready != null && newState != DaemonWrapper.State.starting) {
@@ -396,21 +424,18 @@ public class RouterService extends Service {
                         finishRestart(ready, true);
                 });
             }
-            if (newState == DaemonWrapper.State.stopped && !destroyed && !restart.busy()) {
-                // Stop, graceful-stop expiration and a failed restart
-                // all converge here. An explicit restart keeps the
-                // intent set until the new start completes, so
-                // stopIfIdle() cannot tear the service down between the
-                // stop and start phases. During service destruction the
-                // intent is left intact so START_STICKY can restore a
-                // router that the system stopped for resource pressure.
-                persistStopped();
-            }
+            // A stopped transition does not write the durable intent.
+            // Every stop path persists its own terminal state, or the
+            // newer Start generation wins when a stop is still
+            // unwinding. An explicit restart keeps the intent set
+            // until the new start completes, so stopIfIdle() cannot
+            // tear the service down between the stop and start phases.
             mainHandler.post(() -> {
                 if (destroyed || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) {
                     return;
                 }
                 updateNotification();
+                I2PdQSTileService.requestRefresh(this);
                 if (!listeners.isEmpty()) {
                     pollNow();
                 }
@@ -541,6 +566,7 @@ public class RouterService extends Service {
             // wall-clock delay.
             RestorePlan plan = reconcilePersistedRunState();
             if (plan.action() == RestoreAction.STAY_STOPPED) {
+                clearGracefulDeadline();
                 stopSelfResult(startId);
                 return START_NOT_STICKY;
             }
@@ -576,15 +602,16 @@ public class RouterService extends Service {
         case RouterCommand.Stop ignored -> {
             persistStopped();
             clearGracefulDeadline();
-            // A startForegroundService() caller expects
-            // startForeground() or stopSelf() within five seconds. If
-            // the notification cannot be installed, fail the command
-            // instead of leaving the service in an invalid started
-            // state.
+            // Queue the idempotent native stop before the foreground
+            // check: an explicit stop must reach the daemon even when
+            // the notification cannot be installed. A
+            // startForegroundService() caller still expects
+            // startForeground() or stopSelf() within five seconds, and
+            // ensureForegroundOrFail() stops this start id on failure.
+            enqueueControl(daemon::stopDaemon);
             if (!ensureForegroundOrFail(startId)) {
                 return START_NOT_STICKY;
             }
-            enqueueControl(daemon::stopDaemon);
             // An explicit stop is never sticky. If the process dies
             // before the queued native shutdown completes, let the next
             // user action start a clean service rather than
@@ -605,16 +632,25 @@ public class RouterService extends Service {
                 return START_NOT_STICKY;
             }
             beginGracefulStopRequest();
+            stopSelfIfIdle(startId);
         }
-        case RouterCommand.CancelGracefulStop ignored -> cancelGracefulStopRequest();
-        case RouterCommand.ReloadTunnels ignored -> enqueueControl(daemon::reloadTunnelsConfigs);
-        case RouterCommand.Reseed ignored ->
+        case RouterCommand.CancelGracefulStop ignored -> {
+            cancelGracefulStopRequest();
+            stopSelfIfIdle(startId);
+        }
+        case RouterCommand.ReloadTunnels ignored -> {
+            enqueueControl(daemon::reloadTunnelsConfigs);
+            stopSelfIfIdle(startId);
+        }
+        case RouterCommand.Reseed ignored -> {
             enqueueControl(() -> {
                 DaemonWrapper local = daemon;
                 if (local != null) {
                     local.requestReseed();
                 }
             });
+            stopSelfIfIdle(startId);
+        }
         case RouterCommand.SetRuntimeLogLevel(var level) -> handleRuntimeLogLevel(level, startId);
         case RouterCommand.Unknown ignored -> {
             handleUnknownAction(startId);
@@ -658,6 +694,7 @@ public class RouterService extends Service {
                     local.applyRuntimeLogLevel(level);
                 }
             });
+            stopSelfIfIdle(startId);
             return;
         }
         Log.w(TAG, "ignoring runtime log level request with an invalid value");
@@ -899,8 +936,10 @@ public class RouterService extends Service {
      */
     public void startRouter() {
         runOnMain(() -> {
-            if (!ensureForeground()) {
-                Log.w(TAG, "unable to start foreground notification");
+            if (destroyed || !ensureForeground()) {
+                if (!destroyed) {
+                    Log.w(TAG, "unable to start foreground notification");
+                }
                 return;
             }
             beginRunRequest();
@@ -916,6 +955,9 @@ public class RouterService extends Service {
      */
     public void stopRouter() {
         runOnMain(() -> {
+            if (destroyed) {
+                return;
+            }
             persistStopped();
             clearGracefulDeadline();
             enqueueControl(daemon::stopDaemon);
@@ -925,8 +967,10 @@ public class RouterService extends Service {
     /* Restart through the wrapper's ordered stop-then-start path. */
     public void restartRouter() {
         runOnMain(() -> {
-            if (!ensureForeground()) {
-                Log.w(TAG, "unable to start foreground notification");
+            if (destroyed || !ensureForeground()) {
+                if (!destroyed) {
+                    Log.w(TAG, "unable to start foreground notification");
+                }
                 return;
             }
             enqueueRestart();
@@ -942,6 +986,7 @@ public class RouterService extends Service {
         Object requestGeneration = restart.begin();
         if (requestGeneration == null) return;
         beginRunRequest();
+        restartIntentGeneration = readRunState().generation();
         if (!enqueueControl(() -> performRestart(requestGeneration)))
             finishRestart(requestGeneration, false);
     }
@@ -982,7 +1027,12 @@ public class RouterService extends Service {
         if (!launched || !state.isStartedOkay()) {
             if (state == DaemonWrapper.State.stopped || state == DaemonWrapper.State.startFailed) {
                 releaseMulticastLock();
-                persistStopped();
+                if (!persistStoppedIfGeneration(restartIntentGeneration)) {
+                    // A newer Start advanced the durable intent while
+                    // this restart was unwinding; keep it Running.
+                    stopIfIdle();
+                    return;
+                }
             }
             Log.w(TAG, "restart did not complete");
         }
@@ -991,8 +1041,10 @@ public class RouterService extends Service {
 
     public void beginGracefulStop() {
         runOnMain(() -> {
-            if (!ensureForeground()) {
-                Log.w(TAG, "unable to start foreground notification");
+            if (destroyed || !ensureForeground()) {
+                if (!destroyed) {
+                    Log.w(TAG, "unable to start foreground notification");
+                }
                 return;
             }
             beginGracefulStopRequest();
@@ -1010,17 +1062,20 @@ public class RouterService extends Service {
      * keeps its ordering.</p>
      */
     private void beginRunRequest() {
-        RouterRunState previous = updateRunState(state -> state.running(wallClockNow()));
+        updateRunState(state -> state.running(wallClockNow()));
         mainHandler.removeCallbacks(gracefulStopExpired);
         pendingDrainResumeMillis = -1L;
-        if (previous.isDraining()) {
-            enqueueControl(() -> {
-                DaemonWrapper local = daemon;
-                if (local != null) {
-                    local.cancelGracefulShutdown();
-                }
-            });
-        }
+        // Always cancel an in-flight or scheduled drain before the
+        // start command. A graceful-stop command whose durable phase
+        // was still Running may have armed the native deadline on the
+        // worker; the generation-fenced drain write then refuses to
+        // overwrite this Running intent.
+        enqueueControl(() -> {
+            DaemonWrapper local = daemon;
+            if (local != null) {
+                local.cancelGracefulShutdown();
+            }
+        });
     }
 
     /*
@@ -1031,16 +1086,18 @@ public class RouterService extends Service {
         // A stop supersedes even a queued restart that has not yet
         // admitted its native successor.
         restart.cancel();
-        // No router is running: stay sticky only until the native call
-        // decides to stop (or starts a drain). A failed call ends in
-        // the stopped transition, which persists Stopped again.
-        //
-        // The check and conditional transition share the writer lock.
-        updateRunState(state
-                -> state.phase() == RouterRunState.Phase.Stopped ? state.running(wallClockNow())
-                                                                 : state);
+        // Keep the current intent: a stopped router must not gain a
+        // transient Running record that a process death could restore.
+        // The worker decides whether the native router can drain and
+        // persists Draining or the terminal stop from this captured
+        // generation.
+        long[] expectedGeneration = {0L};
+        updateRunState(state -> {
+            expectedGeneration[0] = state.generation();
+            return state;
+        });
         clearGracefulDeadline();
-        beginGracefulStopCommand();
+        beginGracefulStopCommand(expectedGeneration[0]);
     }
 
     /*
@@ -1049,7 +1106,20 @@ public class RouterService extends Service {
      * Running.
      */
     private void cancelGracefulStopRequest() {
-        updateRunState(RouterRunState::cancelGraceful);
+        // A cancel on a Running or Draining intent advances the durable
+        // generation. An in-flight graceful-stop command that still
+        // believed the phase was Running therefore cannot publish
+        // Draining after the cancel. A stopped router stays stopped.
+        boolean[] ensureRunning = {false};
+        updateRunState(state -> {
+            RouterRunState next = switch (state.phase()) {
+            case Draining -> state.cancelGraceful();
+            case Running -> state.running(wallClockNow());
+            case Stopped -> state;
+            };
+            ensureRunning[0] = next.phase() == RouterRunState.Phase.Running;
+            return next;
+        });
         clearGracefulDeadline();
         enqueueControl(() -> {
             DaemonWrapper local = daemon;
@@ -1057,6 +1127,12 @@ public class RouterService extends Service {
                 local.cancelGracefulShutdown();
             }
         });
+        if (ensureRunning[0]) {
+            // A stale graceful-stop worker may have canceled an
+            // in-progress native start before this cancel landed.
+            // Starting is idempotent here and recovers that case.
+            enqueueControl(this::startDaemonWithMulticast);
+        }
     }
 
     /*
@@ -1070,17 +1146,22 @@ public class RouterService extends Service {
      * stop is issued immediately; a finished drain is never turned back
      * into a running router.</p>
      */
-    private void beginGracefulStopCommand() {
+    private void beginGracefulStopCommand(long expectedGeneration) {
         long requestedDelay = DaemonWrapper.GRACEFUL_STOP_DELAY_MILLIS;
-        enqueueControl(() -> beginGracefulShutdownOnWorker(requestedDelay));
+        enqueueControl(() -> beginGracefulShutdownOnWorker(requestedDelay, expectedGeneration));
     }
 
     /*
      * Worker-side counterpart of {@link #beginGracefulStopCommand()}.
      */
-    private void beginGracefulShutdownOnWorker(long requestedDelayMs) {
+    private void beginGracefulShutdownOnWorker(long requestedDelayMs, long expectedGeneration) {
         DaemonWrapper local = daemon;
         if (local == null) {
+            return;
+        }
+        if (readRunState().generation() != expectedGeneration) {
+            // The durable intent moved before this task reached the
+            // native wrapper; do not touch its current start/drain.
             return;
         }
         long delay = local.beginGracefulShutdown(Math.max(0L, requestedDelayMs));
@@ -1089,21 +1170,89 @@ public class RouterService extends Service {
             long deadline = RouterRunState.sanitizeDeadline(now + delay, now);
             if (deadline <= now) {
                 // Corrupt or already-closed window: keep the terminal
-                // stop.
-                persistStopped();
-                enqueueControl(this::stopDaemonOnWorker);
+                // stop only while this command still owns the newest
+                // intent generation.
+                if (persistStoppedIfGeneration(expectedGeneration)) {
+                    enqueueControl(this::stopDaemonOnWorker);
+                }
                 return;
             }
-            persistDraining(deadline);
-            mainHandler.postDelayed(gracefulStopExpired, deadline - now);
+            if (!persistDrainingIfGeneration(expectedGeneration, deadline)) {
+                // A concurrent start, cancel or stop advanced the
+                // durable intent. Its queued native command clears or
+                // stops the schedule this request just armed.
+                return;
+            }
+            scheduleGracefulStopExpired();
             return;
         }
         // Either the router drained immediately or a previous deadline
         // had already expired. Persist the terminal intent before the
         // stop so a process death cannot resurrect a finished drain.
-        persistStopped();
-        if (local.isGracefulShutdownScheduled()) {
+        boolean owned = persistStoppedIfGeneration(expectedGeneration);
+        if (owned && local.isGracefulShutdownScheduled()) {
             enqueueControl(this::stopDaemonOnWorker);
+        }
+    }
+
+    /*
+     * Replace the single posted drain deadline. The schedule is
+     * published on the main thread after checking the current owner so
+     * a late worker completion cannot leave a long-delayed callback
+     * retaining a retired service.
+     */
+    private void scheduleGracefulStopExpired() {
+        Runnable schedule = () -> {
+            if (destroyed || !ServiceOwnerEpoch.isCurrent(ownerEpoch)) {
+                return;
+            }
+            long now = wallClockNow();
+            RouterRunState persisted = readRunState();
+            if (!persisted.isDraining()) {
+                // A cancel or new run already revoked this deadline;
+                // never retain a delayed callback for a stale drain.
+                mainHandler.removeCallbacks(gracefulStopExpired);
+                return;
+            }
+            long remaining = persisted.remainingDrainMs(now);
+            mainHandler.removeCallbacks(gracefulStopExpired);
+            mainHandler.postDelayed(gracefulStopExpired, Math.max(1L, remaining));
+        };
+        if (Looper.myLooper() == Looper.getMainLooper()) {
+            schedule.run();
+        } else {
+            mainHandler.post(schedule);
+        }
+    }
+
+    /*
+     * Finish a persisted graceful drain after the restored native
+     * start reports startedOkay.
+     *
+     * <p>The durable deadline remains authoritative: a stop or cancel
+     * that happened while startup was in flight wins, an already
+     * expired deadline goes straight to the terminal stop, and a live
+     * drain re-arms only the remaining wall-clock window.</p>
+     */
+    private void resumeDrainOnWorker() {
+        DaemonWrapper local = daemon;
+        if (local == null) {
+            return;
+        }
+        RouterRunState persisted = readRunState();
+        long now = wallClockNow();
+        switch (persisted.drainTimerDecision(now)) {
+        case Ignore -> {
+            // The persisted intent was stopped, cancelled or replaced
+            // while the restored start was in progress.
+        }
+        case Stop -> {
+            if (persistStoppedIfGeneration(persisted.generation())) {
+                local.stopDaemon();
+            }
+        }
+        case Reschedule -> beginGracefulShutdownOnWorker(
+                persisted.remainingDrainMs(now), persisted.generation());
         }
     }
 
@@ -1119,11 +1268,20 @@ public class RouterService extends Service {
     }
 
     public void cancelGracefulStop() {
-        runOnMain(this::cancelGracefulStopRequest);
+        runOnMain(() -> {
+            if (destroyed) {
+                return;
+            }
+            cancelGracefulStopRequest();
+        });
     }
 
     public void reloadTunnels() {
-        runOnMain(() -> enqueueControl(daemon::reloadTunnelsConfigs));
+        runOnMain(() -> {
+            if (!destroyed) {
+                enqueueControl(daemon::reloadTunnelsConfigs);
+            }
+        });
     }
 
     /*
@@ -1487,12 +1645,12 @@ public class RouterService extends Service {
     }
 
     /*
-     * True when the persisted run intent is anything other than a
-     * stopped router. A fresh install has no record at all and
-     * auto-starts once; after an explicit stop, a finished drain, or
-     * the service having started at boot/from the tile, a later
-     * Activity launch must not silently restart a deliberately stopped
-     * daemon.
+     * True when the persisted run intent still asks for a running
+     * router at the current wall-clock instant. A fresh install has no
+     * record at all and auto-starts once; after an explicit stop, an
+     * expired drain, or the service having started at boot/from the
+     * tile, a later Activity launch or broadcast must not silently
+     * restart a deliberately stopped daemon.
      */
     public static boolean isStartRequested(Context context) {
         if (context == null)
@@ -1500,7 +1658,7 @@ public class RouterService extends Service {
         Context appContext = context.getApplicationContext();
         if (appContext == null)
             appContext = context;
-        return loadRunState(appContext).shouldRun();
+        return loadRunState(appContext).shouldRunAt(wallClockNow());
     }
 
     static boolean hasPersistedRunState(Context context) {
@@ -1722,6 +1880,9 @@ public class RouterService extends Service {
     // -----------------------------------------------------------------
 
     private boolean ensureForeground() {
+        if (destroyed) {
+            return false;
+        }
         if (foregroundShown) {
             updateNotification();
             return true;
@@ -2686,6 +2847,37 @@ public class RouterService extends Service {
             return;
         }
         acquireMulticastLock();
+        DaemonWrapper.State state = local.getState();
+        if (state == DaemonWrapper.State.stopped
+                || state == DaemonWrapper.State.startFailed) {
+            // Use the wrapper's deferred-start ticket when the previous
+            // start thread may still be unwinding a canceled start. A
+            // plain startDaemon() would be ignored while that thread
+            // finishes, leaving a persisted Running intent with no live
+            // router.
+            restart.cancel();
+            try {
+                local.restartDaemon(
+                        worker,
+                        admission -> ServiceOwnerEpoch.runIfCurrent(
+                                ownerEpoch, () -> {
+                                    if (!destroyed) {
+                                        admission.run();
+                                    }
+                                }),
+                        launched -> {
+                            if (launched) {
+                                acquireMulticastLock();
+                            } else if (!destroyed) {
+                                Log.w(TAG, "deferred router start did not launch");
+                            }
+                        });
+            } catch (RuntimeException e) {
+                releaseMulticastLock();
+                throw e;
+            }
+            return;
+        }
         try {
             local.startDaemon();
         } catch (RuntimeException e) {
@@ -2799,13 +2991,16 @@ public class RouterService extends Service {
      * Apply one durable run-state transition.
      *
      * <p>The read-modify-write is serialised so the generation truly
-     * increases even when a main-thread command races the daemon state
-     * listener.</p>
+     * increases even when a main-thread command races a worker or timer
+     * transition.</p>
      */
     private RouterRunState updateRunState(UnaryOperator<RouterRunState> transition) {
         synchronized (runStateLock) {
             RouterRunState previous = readRunState();
             RouterRunState next = transition.apply(previous);
+            if (next.equals(previous)) {
+                return previous;
+            }
             SharedPreferences.Editor editor = runStatePreferences().edit();
             next.save(editor);
             editor.apply();
@@ -2813,25 +3008,48 @@ public class RouterService extends Service {
         }
     }
 
-    /*
-     * Persist an already computed state only if its generation still
-     * follows the latest persisted state. Transitions that need to read
-     * and change a state atomically use {@link
-     * #updateRunState(UnaryOperator)} instead.
-     */
-    private void persistRunState(RouterRunState state) {
-        RouterRunState.saveIfNewer(runStatePreferences(), runStateLock, state, wallClockNow());
-    }
-
     private void persistStopped() {
         // Fence a restart already queued behind another control task,
         // before the asynchronous native stop itself reaches the FIFO.
         restart.cancel();
+        restoreRetryPending = false;
         updateRunState(RouterRunState::stop);
     }
 
-    private void persistDraining(long deadlineEpochMs) {
-        updateRunState(state -> state.draining(deadlineEpochMs));
+    /*
+     * Persist the terminal stop only when the caller still follows the
+     * latest durable generation. A stale worker or timer must never
+     * overwrite a newer Running or Draining intent.
+     */
+    private boolean persistStoppedIfGeneration(long expectedGeneration) {
+        boolean[] saved = {false};
+        updateRunState(state -> {
+            if (state.generation() != expectedGeneration) {
+                return state;
+            }
+            restoreRetryPending = false;
+            saved[0] = true;
+            return state.stop();
+        });
+        return saved[0];
+    }
+
+    /*
+     * Publish Draining only for the generation on which the command
+     * was admitted. A concurrent cancel/start/stop leaves the durable
+     * state untouched and lets its queued native command win.
+     */
+    private boolean persistDrainingIfGeneration(
+            long expectedGeneration, long deadlineEpochMs) {
+        boolean[] saved = {false};
+        updateRunState(state -> {
+            if (state.generation() != expectedGeneration) {
+                return state;
+            }
+            saved[0] = true;
+            return state.draining(deadlineEpochMs);
+        });
+        return saved[0];
     }
 
     /* Cancel the scheduled expiry and any pending drain resume. */
@@ -2865,27 +3083,33 @@ public class RouterService extends Service {
      * <p>The only side effect is persisting the terminal stop for a
      * drain whose deadline passed while the process was gone: that
      * drain was already stopping, so the next owner must not restart
-     * the router.</p>
+     * the router. The writer lock keeps the decision and that terminal
+     * write atomic against a concurrent worker transition.</p>
      */
     private RestorePlan reconcilePersistedRunState() {
-        long now = wallClockNow();
-        SharedPreferences preferences = runStatePreferences();
-        long storedDeadline = RouterRunState.persistedDeadline(preferences);
-        RouterRunState persisted = RouterRunState.load(preferences, now);
-        if (persisted.isDraining() && !RouterRunState.isPlausibleDeadline(storedDeadline, now)) {
-            Log.w(TAG, "persisted graceful-stop deadline was implausible; clamped or dropped");
+        synchronized (runStateLock) {
+            long now = wallClockNow();
+            SharedPreferences preferences = runStatePreferences();
+            long storedDeadline = RouterRunState.persistedDeadline(preferences);
+            RouterRunState persisted = RouterRunState.load(preferences, now);
+            if (persisted.isDraining()
+                    && !RouterRunState.isPlausibleDeadline(storedDeadline, now)) {
+                Log.w(TAG, "persisted graceful-stop deadline was implausible; clamped or dropped");
+            }
+            if (persisted.phase() == RouterRunState.Phase.Stopped) {
+                return new RestorePlan(RestoreAction.STAY_STOPPED, 0L);
+            }
+            if (persisted.isDrainExpired(now)) {
+                persistStopped();
+                clearGracefulDeadline();
+                return new RestorePlan(RestoreAction.STAY_STOPPED, 0L);
+            }
+            if (persisted.isDraining()) {
+                return new RestorePlan(
+                        RestoreAction.RESUME_DRAIN, persisted.remainingDrainMs(now));
+            }
+            return new RestorePlan(RestoreAction.START_RUNNING, 0L);
         }
-        if (persisted.phase() == RouterRunState.Phase.Stopped) {
-            return new RestorePlan(RestoreAction.STAY_STOPPED, 0L);
-        }
-        if (persisted.isDrainExpired(now)) {
-            persistRunState(persisted.stop());
-            return new RestorePlan(RestoreAction.STAY_STOPPED, 0L);
-        }
-        if (persisted.isDraining()) {
-            return new RestorePlan(RestoreAction.RESUME_DRAIN, persisted.remainingDrainMs(now));
-        }
-        return new RestorePlan(RestoreAction.START_RUNNING, 0L);
     }
 
     /*
@@ -2900,8 +3124,7 @@ public class RouterService extends Service {
     private void startDrainRestore(long remainingMs) {
         long delayMs = Math.max(0L, Math.min(remainingMs, RouterRunState.MAX_DRAIN_WINDOW_MILLIS));
         pendingDrainResumeMillis = delayMs;
-        mainHandler.removeCallbacks(gracefulStopExpired);
-        mainHandler.postDelayed(gracefulStopExpired, delayMs);
+        scheduleGracefulStopExpired();
         enqueueControl(this::startDaemonWithMulticast);
     }
 
@@ -2927,7 +3150,7 @@ public class RouterService extends Service {
      * Consume the deferred-restore marker. The persisted phase decides
      * the action, exactly as in {@link #reconcilePersistedRunState()}:
      * a stopped router is never started and an expired drain only
-     * persists its terminal stop.
+     * persists its terminal stop when no newer intent superseded it.
      */
     private void retryDeferredRestore() {
         if (!restoreRetryPending || destroyed) {
@@ -2940,7 +3163,9 @@ public class RouterService extends Service {
             return;
         }
         if (persisted.isDrainExpired(now)) {
-            persistRunState(persisted.stop());
+            if (persistStoppedIfGeneration(persisted.generation())) {
+                clearGracefulDeadline();
+            }
             return;
         }
         DaemonWrapper local = daemon;

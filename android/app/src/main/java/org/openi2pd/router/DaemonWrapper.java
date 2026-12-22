@@ -304,7 +304,12 @@ public class DaemonWrapper {
     }
 
     public static String getDataDir() { // for the settings INI editor
-        return I2PD_JNI.getDataDir();
+        try {
+            String directory = I2PD_JNI.getDataDir();
+            return directory == null ? "" : directory;
+        } catch (RuntimeException | LinkageError unavailable) {
+            return "";
+        }
     }
 
     /*
@@ -314,7 +319,12 @@ public class DaemonWrapper {
     public static File resolveDataFile(Context context, String fileName) throws IOException {
         Objects.requireNonNull(context, "context");
         Objects.requireNonNull(fileName, "fileName");
-        String configuredDir = I2PD_JNI.getDataDir();
+        String configuredDir;
+        try {
+            configuredDir = I2PD_JNI.getDataDir();
+        } catch (RuntimeException | LinkageError unavailable) {
+            throw new IOException("daemon data directory is unavailable", unavailable);
+        }
         if (configuredDir == null || configuredDir.trim().isEmpty()) {
             throw new IOException("daemon data directory is not initialised");
         }

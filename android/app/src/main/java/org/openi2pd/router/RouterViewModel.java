@@ -36,6 +36,60 @@ public class RouterViewModel extends AndroidViewModel {
     private final MutableLiveData<TorrentImportResult> torrentImportResult =
             new MutableLiveData<>();
     private boolean importingTorrent;
+    /*
+     * Transient picker ownership survives configuration recreation in this
+     * ViewModel only; process death drops it instead of leaving a fragment
+     * waiting for a result the system will not redeliver.
+     */
+    record InboxPicker(int tunnel, String name, String id) {
+        InboxPicker {
+            name = name == null ? "" : name;
+            id = id == null ? "" : id;
+        }
+    }
+    record HostsPicker(boolean export, String ticket, int bytes) {}
+    record CommentUi(int tunnel, String torrentId, String name, String hash, int offset,
+            boolean dialogOpen, boolean draftOpen, boolean pending, String draftOwner,
+            String draftText, int draftRating) {}
+    private InboxPicker inboxPicker;
+    private HostsPicker hostsPicker;
+    private CommentUi commentUi;
+
+    InboxPicker inboxPicker() {
+        return inboxPicker;
+    }
+
+    void saveInboxPicker(int tunnel, String name, String id) {
+        inboxPicker = new InboxPicker(tunnel, name, id);
+    }
+
+    void clearInboxPicker() {
+        inboxPicker = null;
+    }
+
+    HostsPicker hostsPicker() {
+        return hostsPicker;
+    }
+
+    void saveHostsPicker(boolean export, String ticket, int bytes) {
+        hostsPicker = new HostsPicker(export, ticket == null ? "" : ticket, bytes);
+    }
+
+    void clearHostsPicker() {
+        hostsPicker = null;
+    }
+
+    CommentUi commentUi() {
+        return commentUi;
+    }
+
+    void saveCommentUi(CommentUi state) {
+        commentUi = state;
+    }
+
+    void clearCommentUi() {
+        commentUi = null;
+    }
 
     public RouterViewModel(Application application) {
         super(application);
@@ -235,14 +289,14 @@ public class RouterViewModel extends AndroidViewModel {
     }
 
     /*
-     * Request a bounded, non-blocking NetDb reseed; the callback runs
-     * on the main thread.
+     * Import one user-selected local reseed bundle; only the content
+     * URI is forwarded and the callback runs on the main thread.
      */
     public void importReseed(android.net.Uri source, java.util.function.Consumer<String> callback) {
         repository.importReseed(source, callback);
     }
 
-    /** Submit a user-created ZIP document after disclosure consent. */
+    /* Export the local cache into a picked document after consent. */
     void exportReseed(android.net.Uri target, java.util.function.Consumer<String> callback) {
         repository.exportReseed(target, callback);
     }

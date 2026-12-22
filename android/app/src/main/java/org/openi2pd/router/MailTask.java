@@ -31,6 +31,13 @@ import java.util.concurrent.atomic.AtomicReference;
 /**
  * One physical operation across view recreation. A provider that
  * ignores cancellation keeps the admission slot until it returns.
+ *
+ * <p>The process-wide lane admits one mail operation at a time with no
+ * queue, so a second concurrent request is rejected instead of piling
+ * up sockets. A scheduled 45 s alarm cancels the operation and posts
+ * its timeout callback on the main thread. {@link #cancel()} closes the
+ * current socket or descriptor off the task thread and cancels the
+ * provider signal; it is idempotent.</p>
  */
 final class MailTask {
     private static final ThreadPoolExecutor EXECUTOR = new ThreadPoolExecutor(
@@ -45,6 +52,10 @@ final class MailTask {
         STOP.setRemoveOnCancelPolicy(true);
     }
 
+    /*
+     * Run one operation on the single lane. False means the lane was
+     * busy or shut down; no callback is posted in that case.
+     */
     boolean start(Runnable task, Runnable timeout) {
         try {
             EXECUTOR.execute(() -> {
@@ -84,7 +95,11 @@ final class MailTask {
         require(!canceled.get());
     }
 
-    /** Read-only control request. No mail operands cross Binder. */
+    /*
+     * Read-only control request. No mail operands cross Binder. The
+     * latch is bounded to 10 s; the scan walks at most 16 tunnel pages
+     * (offset 0..240) to find the running local client listener.
+     */
     private String listener(RouterViewModel model, MailClient.Service service) throws IOException {
         var result = new AtomicReference<String>();
         var ready = new CountDownLatch(1);
@@ -117,7 +132,12 @@ final class MailTask {
         });
     }
 
-    /** Require the same running listener on both sides of connect. */
+    /*
+     * Require the same running listener on both sides of connect, so a
+     * tunnel restart cannot swap the endpoint between lookup and use.
+     * The client is registered as the cancellable resource before any
+     * check.
+     */
     void connect(MailClient client, RouterViewModel model, MailClient.Service service) throws IOException {
         current.set(client);
         check();
@@ -127,7 +147,12 @@ final class MailTask {
         check();
     }
 
-    /** Only consume a transient picker grant on a background worker. */
+    /*
+     * Only consume a transient picker grant on a background worker.
+     * Read mode returns at most MailMessage.ATTACHMENT bytes after text
+     * validation. Export mode requires a zero-length document so an
+     * existing file is never truncated or overwritten.
+     */
     byte[] document(Context context, Uri uri, byte[] export) throws IOException {
         check();
         require(uri != null && "content".equals(uri.getScheme()) && DocumentsContract.isDocumentUri(context, uri));

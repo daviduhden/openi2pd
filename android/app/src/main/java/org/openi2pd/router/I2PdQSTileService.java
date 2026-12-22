@@ -16,6 +16,8 @@
 
 package org.openi2pd.router;
 
+import android.content.ComponentName;
+import android.content.Context;
 import android.service.quicksettings.Tile;
 import android.service.quicksettings.TileService;
 import android.util.Log;
@@ -73,18 +75,36 @@ public class I2PdQSTileService extends TileService {
         updateTile(RouterService.isRouterRunning());
     }
 
+    /*
+     * Ask the system to refresh the tile after a router state change.
+     * The tile lives in the router process, but a panel that is already
+     * open does not call onStartListening() again.
+     */
+    static void requestRefresh(Context context) {
+        if (context == null) {
+            return;
+        }
+        try {
+            TileService.requestListeningState(context,
+                    new ComponentName(context, I2PdQSTileService.class));
+        } catch (RuntimeException ignored) {
+            // A device without quick-settings support need not fail the
+            // service transition.
+        }
+    }
+
     private void updateTile(boolean running) {
         Tile tile = getQsTile();
         if (tile == null) {
             return;
         }
-        tile.setState(running ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
-        android.content.Context localized = ContextCompat.getContextForLanguage(this);
-        tile.setLabel(localized.getString(R.string.app_name));
-        tile.setContentDescription(localized.getString(R.string.tile_state_format,
-                localized.getString(R.string.app_name),
-                localized.getString(running ? R.string.value_running : R.string.value_stopped)));
         try {
+            tile.setState(running ? Tile.STATE_ACTIVE : Tile.STATE_INACTIVE);
+            Context localized = ContextCompat.getContextForLanguage(this);
+            tile.setLabel(localized.getString(R.string.app_name));
+            tile.setContentDescription(localized.getString(R.string.tile_state_format,
+                    localized.getString(R.string.app_name),
+                    localized.getString(running ? R.string.value_running : R.string.value_stopped)));
             tile.updateTile();
         } catch (RuntimeException e) {
             Log.w(TAG, "unable to update tile", e);

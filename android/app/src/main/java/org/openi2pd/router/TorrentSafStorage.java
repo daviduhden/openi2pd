@@ -1050,6 +1050,9 @@ final class TorrentSafStorage {
     static final String STATUS_CONNECTED = "connected";
 
     static String status(String tunnel, String hash) {
+        if (tunnel == null || tunnel.isEmpty() || hash == null
+                || !hash.matches("[0-9a-fA-F]{40}"))
+            return STATUS_UNAVAILABLE;
         synchronized (lock) {
             if (context == null)
                 return STATUS_UNAVAILABLE;
@@ -1205,12 +1208,23 @@ final class TorrentSafStorage {
         }
 
         String scan(String tree, java.util.function.BooleanSupplier stale) {
+            token = 0;
             revision = sessionRevision();
             String[] rows = transaction(session -> {
                 var response = session.remote.scanInbox(tree, session.operation);
-                if (response == null || response.length < 1 || response.length > 9) return null;
-                token = Long.parseLong(response[0]);
-                if (closed && token > 0) session.remote.closeInbox(token);
+                if (response == null || response.length < 1 || response.length > 9
+                        || response[0] == null
+                        || !response[0].matches("[1-9][0-9]{0,18}"))
+                    return null;
+                final long admitted;
+                try {
+                    admitted = Long.parseLong(response[0]);
+                } catch (NumberFormatException invalid) {
+                    return null;
+                }
+                if (admitted <= 0) return null;
+                token = admitted;
+                if (closed) session.remote.closeInbox(admitted);
                 return response;
             }, stale);
             if (rows == null || token <= 0) return "";
@@ -1239,7 +1253,8 @@ final class TorrentSafStorage {
                 System.arraycopy(part, 0, data, offset, part.length);
                 offset += part.length;
             }
-            if (closed || stale.getAsBoolean() || !revision.equals(sessionRevision())) return "";
+            if (closed || stale.getAsBoolean() || revision == null
+                    || !revision.equals(sessionRevision())) return "";
             // This check commits admission against close and rebind.
             // Neither lock may be held across the native import.
             synchronized (lock) {

@@ -12,10 +12,19 @@ import java.util.Arrays;
 /**
  * One Binder owner and one archive per service instance.
  * The generation correlates replies. It grants no caller authority.
+ *
+ * <p>A session runs {@code HELLO -> BEGIN -> CHUNK... -> EXTRACT ->
+ * NEXT... -> FINISH}. The epoch must match the one established by
+ * HELLO, chunk indexes are exact sequential offsets and every response
+ * echoes {@code (generation, operation, index)}. Any malformed or
+ * out-of-order step retires the whole session and returns an empty
+ * reply; the client exposes records only after FINISH succeeds.</p>
  */
 final class Su3Protocol {
     static final int HELLO = 1, BEGIN = 2, CHUNK = 3, EXTRACT = 4, NEXT = 5, FINISH = 6;
+    /* Step payload, archive, record and record-count caps. */
     static final int BLOCK = 8192, ARCHIVE = 8 * 1024 * 1024 + 512, RECORD = 4096, COUNT = 400;
+    /* long generation, int operation, int index. */
     private static final int HEADER = 16;
     static final byte[] EMPTY = new byte[0];
 
@@ -37,7 +46,17 @@ final class Su3Protocol {
         return signer > 0 && signer <= 255 && key > 0 && key <= 1024 && archive > 0 && archive <= ARCHIVE;
     }
 
-    /** The caller serializes access and verifies the Binder UID and PID. */
+    /**
+     * The caller serializes access and verifies the Binder UID and PID.
+     *
+     * <p>{@code step} validates the state transition before allocating
+     * archive storage, copies each chunk into one pre-sized buffer, and
+     * drops all payload references on retirement. BEGIN carries the
+     * archive size, signer length, key length and fresh flag, then the
+     * signer and public key; EXTRACT parses through the injected
+     * verifier and validates every returned record before publishing
+     * its count.</p>
+     */
     static final class Session {
         private int expected = HELLO;
         private long generation;
@@ -50,6 +69,9 @@ final class Su3Protocol {
             expected = 0;
             signer = key = archive = null;
             records = null;
+            offset = 0;
+            position = 0;
+            fresh = false;
         }
 
         byte[] step(long epoch, int op, int index, byte[] data, Parser parser) {
@@ -112,13 +134,20 @@ final class Su3Protocol {
         }
     }
 
-    /** Exposes no records before the exact final acknowledgement. */
+    /**
+     * Exposes no records before the exact final acknowledgement.
+     *
+     * <p>Every call checks the echoed header and shape before returning
+     * the payload slice. {@code extract} sends the bounded archive in
+     * chunks, collects every record and then sends FINISH; a failure
+     * anywhere propagates without returning partial records.</p>
+     */
     static final class Client {
         private final long generation;
         private final Transport channel;
 
         Client(long generation, Transport channel) {
-            require(generation > 0);
+            require(generation > 0 && channel != null);
             this.generation = generation;
             this.channel = channel;
         }
@@ -141,6 +170,7 @@ final class Su3Protocol {
         }
 
         byte[][] extract(byte[] signer, byte[] key, byte[] archive, boolean fresh) throws Exception {
+            require(signer != null && key != null && archive != null);
             require(valid(signer.length, key.length, archive.length));
             call(BEGIN, 0, ByteBuffer.allocate(13 + signer.length + key.length)
                     .putInt(archive.length).putInt(signer.length).putInt(key.length)

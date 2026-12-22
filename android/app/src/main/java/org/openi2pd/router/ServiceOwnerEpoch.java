@@ -101,19 +101,21 @@ final class ServiceOwnerEpoch {
             currentEpoch = ++nextEpoch;
             drainingEpochs.add(epoch);
         }
-        onRetired.accept(wasCurrent);
-        if (!wasCurrent) {
-            return;
-        }
-        PROCESS_WORKER.execute(() -> {
-            try {
-                stop.run();
-            } finally {
-                synchronized (ServiceOwnerEpoch.class) {
-                    drainingEpochs.remove(epoch);
-                }
+        try {
+            onRetired.accept(wasCurrent);
+        } finally {
+            if (wasCurrent) {
+                PROCESS_WORKER.execute(() -> {
+                    try {
+                        stop.run();
+                    } finally {
+                        synchronized (ServiceOwnerEpoch.class) {
+                            drainingEpochs.remove(epoch);
+                        }
+                    }
+                });
             }
-        });
+        }
     }
 
     private static synchronized boolean isRunnable(long epoch) {

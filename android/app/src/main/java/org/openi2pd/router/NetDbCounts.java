@@ -10,7 +10,16 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/** Seven fixed types, each grouped by publication age. */
+/**
+ * Seven fixed types, each grouped by publication age.
+ *
+ * <p>Rows are non-floodfill routers, floodfill routers, and the
+ * LeaseSet, standard LeaseSet2, encrypted LeaseSet2, MetaLeaseSet and
+ * other lease groups. The two partial flags mean the native snapshot
+ * hit its 4096-entry sample cap. The LeaseSet row has no
+ * publication timestamp, so all of its entries are counted as
+ * unknown.</p>
+ */
 record NetDbCounts(boolean routersPartial, boolean leasesPartial, List<Row> rows) {
     private static final int CAP = 4096;
 
@@ -18,13 +27,22 @@ record NetDbCounts(boolean routersPartial, boolean leasesPartial, List<Row> rows
         rows = Collections.unmodifiableList(new ArrayList<>(rows));
     }
 
+    /* Non-negative counts; publication ages are windows in order. */
     record Row(int recent, int withinHour, int older, int future, int unknown) {
         int total() {
             return recent + withinHour + older + future + unknown;
         }
     }
 
-    /** Reject extra fields and partial flags without a full sample. */
+    /**
+     * Reject extra fields and partial flags without a full sample.
+     *
+     * <p>The wire form is {@code v1/partialRouters/partialLeases}
+     * followed by 35 bounded decimal counts. A partial flag requires
+     * exactly 4096 routers or leases, the LeaseSet row must place every
+     * entry in the unknown column, and both totals must stay within the
+     * cap.</p>
+     */
     static NetDbCounts parse(String data) {
         if (data == null || data.length() > 192) return null;
         String[] parts = data.split("/", -1);

@@ -21,10 +21,18 @@ import java.util.concurrent.ThreadPoolExecutor;
 import java.util.concurrent.TimeUnit;
 import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.concurrent.atomic.AtomicLong;
+import java.util.concurrent.atomic.AtomicReference;
 
 /**
  * Router-side transport. Each verification uses a distinct service
  * instance. No blocking Binder call runs on the router's main thread.
+ *
+ * <p>Every exchange calls {@code bindIsolatedService} with a unique
+ * binding name, waits up to 8 s for the connection and 20 s overall,
+ * then always unbinds. The single worker accepts at most one running
+ * and one queued verification; a saturated executor fails closed. A
+ * late or duplicate service connection is rejected because its
+ * retirement flag is already set.</p>
  */
 @Keep
 final class Su3Bridge {
@@ -35,22 +43,33 @@ final class Su3Bridge {
 
     private Su3Bridge() {}
 
+    /* Stores only the application context at wrapper creation. */
     static void configure(Context context) {
         application = context.getApplicationContext();
     }
 
+    /*
+     * One isolated binding attempt. The bound latch is released by
+     * connection, death, null binding or invalidation so the worker
+     * never waits for a dead callback that may not arrive. Endpoint
+     * publication is one-shot and refused once retired.
+     */
     private static final class Link implements ServiceConnection {
         final CountDownLatch bound = new CountDownLatch(1);
         final AtomicBoolean retired = new AtomicBoolean();
         final AtomicBoolean registered = new AtomicBoolean();
-        volatile ISu3Verifier endpoint;
+        final AtomicReference<ISu3Verifier> endpoint = new AtomicReference<>();
 
         @Override public void onServiceConnected(ComponentName name, IBinder binder) {
-            if (endpoint != null || retired.get()) {
+            if (binder == null || retired.get()) {
                 invalidate();
                 return;
             }
-            endpoint = ISu3Verifier.Stub.asInterface(binder);
+            var candidate = ISu3Verifier.Stub.asInterface(binder);
+            if (candidate == null || retired.get() || !endpoint.compareAndSet(null, candidate)) {
+                invalidate();
+                return;
+            }
             bound.countDown();
         }
 
@@ -84,10 +103,19 @@ final class Su3Bridge {
     }
 
     static byte[][] extract(byte[] signer, byte[] key, byte[] archive, boolean fresh) {
-        if (signer == null || key == null || archive == null) return null;
+        if (signer == null || key == null || archive == null
+                || signer.length < 1 || signer.length > 255
+                || key.length < 1 || key.length > 1024
+                || archive.length < 1 || archive.length > Su3Protocol.ARCHIVE) return null;
         return exchange(signer, key, archive, fresh);
     }
 
+    /*
+     * Run one complete bind, HELLO, transfer and FINISH exchange. The
+     * finally path invalidates the link and cancels the queued job; a
+     * synchronous Binder call can outlive interruption, so unbind is
+     * also scheduled on the main executor. All failures return null.
+     */
     private static byte[][] exchange(byte[] signer, byte[] key, byte[] archive, boolean fresh) {
         Context context = application;
         long generation = NEXT.incrementAndGet();
@@ -97,14 +125,14 @@ final class Su3Bridge {
             link.check();
             var target = new Intent(context, Su3VerifierService.class);
             try {
+                link.registered.set(true);
                 boolean accepted = context.bindIsolatedService(target, Context.BIND_AUTO_CREATE,
                         "su3" + generation, context.getMainExecutor(), link);
-                link.registered.set(true);
                 if (!accepted) return null;
                 link.check();
                 if (!link.bound.await(8, TimeUnit.SECONDS)) return null;
                 link.check();
-                ISu3Verifier remote = link.endpoint;
+                ISu3Verifier remote = link.endpoint.get();
                 if (remote == null) return null;
                 var client = new Su3Protocol.Client(generation, (epoch, op, index, data) -> {
                     link.check();
@@ -132,7 +160,12 @@ final class Su3Bridge {
             job.cancel(true);
             // A synchronous Binder call can outlive interruption.
             // Revoke its binding independently of the worker thread.
-            if (link.registered.get()) context.getMainExecutor().execute(() -> link.release(context));
+            try {
+                if (link.registered.get())
+                    context.getMainExecutor().execute(() -> link.release(context));
+            } catch (RuntimeException ignored) {
+                // The binding is already being torn down.
+            }
         }
     }
 }

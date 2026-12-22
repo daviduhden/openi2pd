@@ -311,10 +311,40 @@ public class TorrentSafStorageService extends Service {
                 if (claim.target().root() != root)
                     continue;
                 entries.remove();
-                inodes.remove(claim.identity());
-                documents.remove(claim.document());
+                removeClaim(claim);
+            }
+        }
+
+        /*
+         * Release one deleted document claim so a later creation under the
+         * same relative name can be admitted with a new provider identity.
+         * Only the exact stored claim is removed from the identity and
+         * document indexes.
+         */
+        void release(long root, String relative) {
+            if (root == 0 || !validPath(relative))
+                return;
+            var claim = names.remove(new Target(root, relative));
+            if (claim != null)
+                removeClaim(claim);
+        }
+
+        /* Release a deleted document selected by its provider identity. */
+        void releaseDocument(String authority, String id) {
+            if (authority == null || authority.isEmpty() || id == null || id.isEmpty())
+                return;
+            var claim = documents.remove(new Document(authority, id));
+            if (claim != null) {
+                names.remove(claim.target(), claim);
+                inodes.remove(claim.identity(), claim);
                 text -= claim.cost();
             }
+        }
+
+        private void removeClaim(Claim claim) {
+            inodes.remove(claim.identity(), claim);
+            documents.remove(claim.document(), claim);
+            text -= claim.cost();
         }
     }
 
@@ -935,11 +965,14 @@ public class TorrentSafStorageService extends Service {
                             throw new IOException("Document size changed");
                         if (create && actual > length)
                             throw new IOException("Document exceeds declared length");
+                        current.signal.throwIfCanceled();
                         if (TorrentSafPolicy.canExtendExisting(create, actual, length)) {
                             // A write-mode open may extend an existing
                             // shorter document. Existing bytes remain
                             // unverified and are rehashed before
-                            // availability is published.
+                            // availability is published. Recheck
+                            // cancellation immediately before mutating the
+                            // provider document.
                             Os.ftruncate(fd.getFileDescriptor(), length);
                         }
                         current.signal.throwIfCanceled();
@@ -1084,10 +1117,14 @@ public class TorrentSafStorageService extends Service {
                         current.signal.throwIfCanceled();
                         boolean removed =
                                 DocumentsContract.deleteDocument(getContentResolver(), file.uri);
-                        if (removed)
+                        if (removed) {
                             // Invalidate aliases to the same document
-                            // before later IO.
+                            // before later IO and release the exact
+                            // identity claim so a fresh document under the
+                            // same name can be admitted later.
+                            claims.releaseDocument(file.uri.getAuthority(), file.documentId);
                             releaseAliases(file.uri, owner);
+                        }
                         return removed;
                     } catch (Exception failure) {
                         return false;
@@ -1142,8 +1179,10 @@ public class TorrentSafStorageService extends Service {
                         current.signal.throwIfCanceled();
                         boolean removed =
                                 DocumentsContract.deleteDocument(getContentResolver(), doc);
-                        if (removed)
+                        if (removed) {
+                            claims.release(rootId, relative);
                             releaseAliases(doc, owner);
+                        }
                         return removed;
                     } catch (Exception failure) {
                         return false;

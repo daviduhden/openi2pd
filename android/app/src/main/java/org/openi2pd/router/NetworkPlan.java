@@ -7,7 +7,15 @@ package org.openi2pd.router;
 import java.util.ArrayList;
 import java.util.List;
 
-/** Immutable numeric startup policy exchanged with the router. */
+/**
+ * Immutable numeric startup policy exchanged with the router.
+ *
+ * <p>The wire value is {@code revision/value0/.../value6}: revision
+ * followed by seven bounded numeric policy fields in native order.
+ * Parsing rejects unknown lines, duplicate fields, out-of-range values
+ * and non-canonical decimal spellings; the command builder always emits
+ * the canonical form.</p>
+ */
 record NetworkPlan(long revision, List<Integer> values) {
     private static final int[] LOW = {0, 0, 128, 1, 1, 1, 1};
     private static final int[] HIGH = {1048576, 1048576, 65536, 7, 8, 16, 16};
@@ -16,12 +24,27 @@ record NetworkPlan(long revision, List<Integer> values) {
         values = java.util.Collections.unmodifiableList(new ArrayList<>(values));
     }
 
+    /*
+     * Parsed admin reply. The previous policy is optional, but when
+     * present it must be the revision immediately before pending.
+     * Rollback reuses previous values with the pending revision so the
+     * daemon can accept the edit as the next revision.
+     */
     record Snapshot(NetworkPlan active, NetworkPlan pending, NetworkPlan previous, String observed) {
+        /*
+         * Return previous values as a draft at the pending revision, or
+         * null when the daemon did not report a previous policy.
+         */
         NetworkPlan rollback() {
             return previous == null ? null : new NetworkPlan(pending.revision(), previous.values());
         }
     }
 
+    /*
+     * Require a writable reply with one active and one pending policy,
+     * no duplicate or unknown line, and observed rates within the
+     * download ceiling. Any malformed line rejects the whole snapshot.
+     */
     static Snapshot snapshot(String reply) {
         if (reply == null || reply.length() > 512) return null;
         NetworkPlan active = null;
@@ -52,6 +75,10 @@ record NetworkPlan(long revision, List<Integer> values) {
                 ? new Snapshot(active, pending, previous, observed) : null;
     }
 
+    /*
+     * Parse one eight-field canonical policy. Revision fits unsigned
+     * 32-bit range; each value must be within its table bounds.
+     */
     static NetworkPlan parse(String wire) {
         if (wire == null || wire.length() > 100) return null;
         String[] parts = wire.split("/", -1);
@@ -70,10 +97,17 @@ record NetworkPlan(long revision, List<Integer> values) {
         return new NetworkPlan(Long.parseLong(parts[0]), values);
     }
 
+    /* Display range; guided edits require explicit positive rates. */
     static String range(int i, boolean guide) {
         return (guide ? 1 : LOW[i]) + "…" + HIGH[i];
     }
 
+    /*
+     * Build a draft from either seven raw fields or two guided rate
+     * fields. Guided mode asks for nominal down/up rates and subtracts
+     * one fifth from each as the policy rate, preserving the remaining
+     * five fields.
+     */
     NetworkPlan edit(List<String> fields, boolean guide) {
         if (fields.size() != (guide ? 2 : 7)) return null;
         var wire = new StringBuilder().append(revision);
@@ -90,6 +124,7 @@ record NetworkPlan(long revision, List<Integer> values) {
         return parse(wire.toString());
     }
 
+    /* Closed typed admin line consumed only by the native parser. */
     String command() {
         var line = new StringBuilder("ADMIN NETWORK-POLICY ").append(revision);
         for (int value : values) line.append('/').append(value);

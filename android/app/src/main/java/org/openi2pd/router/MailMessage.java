@@ -21,7 +21,17 @@ import java.util.Locale;
 import java.util.Map;
 import java.util.TimeZone;
 
-/** Bounded plain text projection. No HTML renderer or URI parsing. */
+/**
+ * Bounded plain text projection. No HTML renderer or URI parsing.
+ *
+ * <p>Wire input is untrusted: the parser caps the total message at
+ * {@link #LIMIT}, limits MIME parts to 32 and nesting to four levels,
+ * bounds headers and lines, rejects duplicate {@code Content-*} fields,
+ * and keeps only the first inline text body and the first valid
+ * text/plain attachment. Decoded text is sanitized for display. Compose
+ * accepts only mail.i2p account labels and a fixed attachment filename;
+ * parsed sender text is never a destination or path.</p>
+ */
 final class MailMessage {
     static final int LIMIT = 256 * 1024;
     static final int ATTACHMENT = 64 * 1024;
@@ -52,13 +62,22 @@ final class MailMessage {
         return text.toString();
     }
 
-    /** Only independent, small UTF-8 text files are transferable. */
+    /*
+     * Only small UTF-8 plain text files are transferable: 1..ATTACHMENT
+     * bytes, no less-than character, no control/format characters other
+     * than CRLF/LF, and strictly valid UTF-8. The same rule applies to
+     * imported attachments and user-selected export files.
+     */
     static void validate(byte[] bytes) throws IOException {
         require(bytes.length > 0 && bytes.length <= ATTACHMENT);
         String raw = StandardCharsets.UTF_8.newDecoder().decode(ByteBuffer.wrap(bytes)).toString();
         require(raw.indexOf('<') < 0 && safe(raw, true).equals(raw.replace("\r\n", "\n")));
     }
 
+    /*
+     * Read at most ATTACHMENT bytes plus one overflow witness. The
+     * scratch buffer is scrubbed on every path, including rejection.
+     */
     static byte[] readAttachment(InputStream in) throws IOException {
         byte[] buffer = new byte[ATTACHMENT + 1];
         try {
@@ -77,6 +96,10 @@ final class MailMessage {
         }
     }
 
+    /*
+     * Parse one bounded message. A message with neither a visible body
+     * nor an accepted attachment is rejected rather than shown empty.
+     */
     static MailMessage parse(String wire) throws IOException {
         require(wire.length() <= LIMIT && wire.indexOf('\0') == -1);
         var message = new MailMessage();
@@ -89,6 +112,12 @@ final class MailMessage {
         return new String(bytes, StandardCharsets.UTF_8);
     }
 
+    /*
+     * Decode one supported MIME body transfer encoding. 7bit/8bit map
+     * bytes through ISO-8859-1; base64 requires a complete quartet
+     * after stripping whitespace; quoted-printable handles only =HH and
+     * =CRLF soft breaks and rejects other escapes.
+     */
     private static byte[] decode(String data, String encoding) throws IOException {
         switch (encoding.toLowerCase(Locale.ROOT)) {
             case "", "7bit", "8bit" -> {
@@ -124,6 +153,11 @@ final class MailMessage {
         }
     }
 
+    /*
+     * Decode the single RFC 2047 UTF-8 base64 word form used in From
+     * and Subject headings; other text is interpreted as ISO-8859-1 and
+     * sanitized as a single line.
+     */
     private static String heading(String value) throws IOException {
         if (value.length() >= 12 && value.regionMatches(true, 0, "=?UTF-8?B?", 0, 10)
                 && value.endsWith("?="))
@@ -131,6 +165,16 @@ final class MailMessage {
         return safe(text(value.getBytes(StandardCharsets.ISO_8859_1)), false);
     }
 
+    /*
+     * Parse one entity: bounded total parts and depth, a nonempty
+     * header block up to 16 KiB, at most 100 unfolded lines of 998
+     * characters, and folded continuations only after a header key.
+     * Duplicate Content-* headers are rejected so a later field cannot
+     * override an earlier disposition. Nested multipart requires inline
+     * disposition; attachments are only considered for text/plain and
+     * the first accepted one wins. Invalid attachments are ignored
+     * rather than failing the message.
+     */
     private void part(String wire, int depth) throws IOException {
         require(++parts <= 32 && depth <= 4);
         int start = wire.indexOf("\r\n\r\n");
@@ -179,6 +223,11 @@ final class MailMessage {
         }
     }
 
+    /*
+     * Split one multipart body by its single literal boundary. The
+     * boundary grammar is ASCII-restricted; parts before the closing
+     * delimiter are required, and trailing bytes after it are ignored.
+     */
     private void multipart(String data, String type, int depth) throws IOException {
         String delimiter = null;
         for (String field : type.split(";", 34)) {
@@ -217,7 +266,15 @@ final class MailMessage {
         return Base64.getMimeEncoder(76, new byte[] {13, 10}).encodeToString(bytes) + CRLF;
     }
 
-    /** No external addresses or provider-supplied filenames. */
+    /**
+     * No external addresses or provider-supplied filenames.
+     *
+     * <p>Both addresses are mail.i2p account labels. Subject is limited
+     * to 45 UTF-8 bytes and body to 16 KiB; controls are rejected. The
+     * fixed boundary and base64-only payload prevent header or MIME
+     * injection, and an attachment is always named "attachment.txt".
+     * </p>
+     */
     static String compose(String account, String recipient, String subject, String body, byte[] file)
             throws IOException {
         require(account(account) && account(recipient) && !subject.isEmpty() && !body.isEmpty());

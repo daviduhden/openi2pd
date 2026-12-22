@@ -431,11 +431,11 @@ public final class RouterRepository implements RouterService.Listener {
     }
 
     /*
-     * Ask the running router to reseed. The service starts the
-     * non-blocking native job on its worker and reports the typed
-     * outcome token on the main thread. A missing binding is reported
-     * as {@code unavailable} rather than an intent fallback because the
-     * result is part of the contract.
+     * Submit one user-selected local reseed bundle. Only the content
+     * URI crosses Binder; the service reads bounded bytes on its SAF
+     * worker and queues the single-flight native job. The callback runs
+     * on the main thread with a typed outcome; a missing binding is
+     * reported as unavailable.
      */
     public void importReseed(android.net.Uri source, java.util.function.Consumer<String> callback) {
         RouterControlClient local = service;
@@ -446,6 +446,11 @@ public final class RouterRepository implements RouterService.Listener {
         local.importReseed(source, callback);
     }
 
+    /*
+     * Export the bounded local reseed cache into one user-selected
+     * document after consent. Only a content URI goes to the service;
+     * the broker truncates and writes it in bounded chunks.
+     */
     void exportReseed(android.net.Uri target, java.util.function.Consumer<String> callback) {
         RouterControlClient local = service;
         if (closed || local == null) {

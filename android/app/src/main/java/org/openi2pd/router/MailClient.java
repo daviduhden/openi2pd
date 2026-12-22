@@ -21,8 +21,20 @@ import java.nio.charset.StandardCharsets;
 import java.util.Arrays;
 import java.util.Base64;
 
-/** One socket per operation. The owning task enforces the deadline. */
+/**
+ * One socket per operation. The owning task enforces the deadline.
+ *
+ * <p>POP3 and SMTP run directly against the local I2P tunnel services
+ * on loopback; credentials are ASCII only and never logged. Every line
+ * is length-bounded, server diagnostics are discarded, and a submission
+ * whose reply is lost is never retried.</p>
+ */
 final class MailClient implements Closeable {
+    /*
+     * Tunnel service local endpoints: 7659 is SMTP submission and 7660
+     * is POP3. The ticket identifies the running configured client
+     * service that must stay stable across connect.
+     */
     enum Service {
         READ(7660), SEND(7659);
         final int port;
@@ -49,6 +61,11 @@ final class MailClient implements Closeable {
     private BufferedInputStream input;
     private OutputStream output;
 
+    /*
+     * Direct loopback connection, no proxy, 5 s connect and 20 s read
+     * timeout. MailTask can close the socket concurrently to abort a
+     * blocked read.
+     */
     void connect(Service service) throws IOException {
         var address = InetAddress.getByAddress(new byte[] {127, 0, 0, 1});
         socket.connect(new InetSocketAddress(address, service.port), 5000);
@@ -61,7 +78,11 @@ final class MailClient implements Closeable {
         socket.close();
     }
 
-    /** Never propagate server diagnostics to UI or logs. */
+    /*
+     * Read one CRLF-terminated reply line of at most 2048 characters.
+     * A NUL or bare LF fails the operation; server diagnostics never
+     * reach UI or logs.
+     */
     private String line() throws IOException {
         StringBuilder text = new StringBuilder();
         while (text.length() <= 2048) {
@@ -87,6 +108,10 @@ final class MailClient implements Closeable {
         return reply;
     }
 
+    /*
+     * Printable ASCII, 1..128 characters, returned in a buffer the
+     * caller must clear after use. The value is never logged.
+     */
     static byte[] password(CharSequence value) throws IOException {
         require(value.length() > 0 && value.length() <= 128);
         for (int i = 0; i < value.length(); i++)
@@ -101,7 +126,11 @@ final class MailClient implements Closeable {
         return Integer.parseInt(value);
     }
 
-    /** Zero selects the newest message in this POP3 session. */
+    /*
+     * Zero selects the newest message in this POP3 session. LIST limits
+     * the size to MailMessage.LIMIT, RETR unstuffs leading dots, and
+     * QUIT is sent only after the complete message was accepted.
+     */
     MailMessage read(String name, byte[] password, int index) throws IOException {
         require(MailMessage.account(name) && index >= 0);
         pop();
@@ -141,6 +170,10 @@ final class MailClient implements Closeable {
         return MailMessage.parse(data.toString());
     }
 
+    /*
+     * Consume one SMTP or POP3 reply, including at most 31 '-'
+     * continued lines. Every continuation repeats the same reply code.
+     */
     private void expect(String code) throws IOException {
         for (int i = 0; i < 32; ++i) {
             String reply = line();
@@ -151,7 +184,12 @@ final class MailClient implements Closeable {
         throw new IOException();
     }
 
-    /** Never retry an ambiguous submission. */
+    /*
+     * Submit one message, never retrying an ambiguous submission: after
+     * DATA or the final dot the server may have accepted it even if the
+     * reply fails. The AUTH LOGIN password response is scrubbed in
+     * finally and only sent to the loopback tunnel.
+     */
     void submit(String name, byte[] password, String to, String subject, String body, byte[] file)
             throws IOException {
         String draft = MailMessage.compose(name, to, subject, body, file);

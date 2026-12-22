@@ -19,7 +19,7 @@ import java.util.ArrayList;
 import java.util.Collections;
 import java.util.List;
 
-/*
+/**
  * Closed bounds and decoders shared by the runtime-administration
  * bridge.
  *
@@ -44,6 +44,9 @@ final class RuntimeAdminPolicy {
     static final int MAX_ROUTER_HASH = 44;
     /* Router bandwidth classes accepted by the daemon admin verb. */
     private static final String[] BANDWIDTH_CLASSES = {"K", "L", "M", "N", "O", "P", "X"};
+    /* Runtime logger levels accepted by the native setter. */
+    private static final String[] RUNTIME_LOG_LEVELS = {
+            "none", "critical", "error", "warn", "info", "debug"};
     /* Rows kept from the bounded tunnel snapshot. */
     static final int MAX_TUNNEL_ROWS = 200;
     /* Rows kept from the bounded subscription snapshot. */
@@ -230,17 +233,17 @@ final class RuntimeAdminPolicy {
     static AddressNote addressNote(String raw) {
         if (raw == null || raw.length() > 560) return null;
         String[] parts = raw.split("\n", -1);
-        if (parts.length != 3 || !parts[2].isEmpty() || !parts[0].matches("revision=[1-9][0-9]{0,19}")
-                || !parts[1].startsWith("note=")) return null;
+        if (parts.length != 3 || !parts[2].isEmpty() || !parts[0].startsWith("revision=")
+                || !revision(parts[0].substring(9)) || !parts[1].startsWith("note=")) return null;
         String token = parts[1].substring(5);
-        String revision = parts[0].substring(9);
-        if (token.equals("*")) return new AddressNote(revision, "");
+        String revisionText = parts[0].substring(9);
+        if (token.equals("*")) return new AddressNote(revisionText, "");
         if (token.length() > 510 || token.length() % 2 != 0 || !token.matches("[0-9a-f]+")) return null;
         byte[] bytes = new byte[token.length() / 2];
         for (int i = 0; i < bytes.length; ++i)
             bytes[i] = (byte) Integer.parseInt(token.substring(i * 2, i * 2 + 2), 16);
         String text = new String(bytes, StandardCharsets.UTF_8);
-        return token.equals(noteToken(text)) ? new AddressNote(revision, text) : null;
+        return token.equals(noteToken(text)) ? new AddressNote(revisionText, text) : null;
     }
 
     static List<AddressDecision> decisions(String name, String raw) {
@@ -290,7 +293,7 @@ final class RuntimeAdminPolicy {
         }
         for (int i = 0; i < name.length(); ++i) {
             char ch = name.charAt(i);
-            if (ch <= 32 || ch == 127) {
+            if (ch <= 32 || Character.isISOControl(ch)) {
                 return false;
             }
         }
@@ -304,7 +307,7 @@ final class RuntimeAdminPolicy {
      */
     static boolean isValidAddressName(String name) {
         return name != null && !name.isEmpty() && name.length() <= MAX_ADDRESS_NAME
-                && name.indexOf(' ') < 0;
+                && name.indexOf(' ') < 0 && noISOCntrl(name);
     }
 
     /**
@@ -314,7 +317,8 @@ final class RuntimeAdminPolicy {
      */
     static boolean isValidDestination(String destination) {
         return destination != null && !destination.isEmpty()
-                && destination.length() <= MAX_DESTINATION && destination.indexOf(' ') < 0;
+                && destination.length() <= MAX_DESTINATION && destination.indexOf(' ') < 0
+                && noISOCntrl(destination);
     }
 
     /*
@@ -323,7 +327,34 @@ final class RuntimeAdminPolicy {
      */
     static boolean isValidSubscriptionUrl(String url) {
         return url != null && !url.isEmpty() && url.length() <= MAX_SUBSCRIPTION_URL
-                && url.indexOf(' ') < 0;
+                && url.indexOf(' ') < 0 && noISOCntrl(url);
+    }
+
+    /**
+     * A deleted-host pattern mirrors the native anchored glob grammar:
+     * one printable hostname-like token ending in {@code .i2p}. It is
+     * validated at the Binder boundary before crossing JNI.
+     */
+    static boolean isValidBlockedPattern(String pattern) {
+        if (pattern == null || pattern.length() < 5 || pattern.length() > MAX_ADDRESS_NAME
+                || !pattern.regionMatches(true, pattern.length() - 4, ".i2p", 0, 4)
+                || pattern.charAt(0) == '.' || pattern.charAt(0) == '-'
+                || pattern.contains("..") || pattern.contains(".-") || pattern.contains("-."))
+            return false;
+        for (int i = 0; i < pattern.length(); ++i) {
+            char ch = pattern.charAt(i);
+            boolean allowed = (ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z')
+                    || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-' || ch == '*'
+                    || ch == '_' || ch == '~';
+            if (!allowed) return false;
+        }
+        return true;
+    }
+
+    private static boolean noISOCntrl(String value) {
+        for (int i = 0; i < value.length(); ++i)
+            if (Character.isISOControl(value.charAt(i))) return false;
+        return true;
     }
 
     /*
@@ -406,6 +437,14 @@ final class RuntimeAdminPolicy {
      */
     static boolean isOk(String outcome) {
         return "ok".equals(outcome);
+    }
+
+    /* The closed runtime logger level vocabulary. */
+    static boolean isRuntimeLogLevel(String level) {
+        if (level == null) return false;
+        for (String candidate : RUNTIME_LOG_LEVELS)
+            if (candidate.equals(level)) return true;
+        return false;
     }
 
     /* True for the typed "the name already exists" add result. */
@@ -643,6 +682,11 @@ final class RuntimeAdminPolicy {
                 && (text.length() < 20 || text.compareTo("18446744073709551615") <= 0);
     }
 
+    /* Canonical unsigned 64-bit revision shared with review commands. */
+    static boolean validRevision(String text) {
+        return text != null && revision(text);
+    }
+
     static boolean validRouterQuery(String query) {
         if (query == null || query.length() > 64) return false;
         var fields = query.split(" ", -1);
@@ -823,7 +867,7 @@ final class RuntimeAdminPolicy {
      * so the UI shows the unknown state instead of invented counters.
      */
     static ReseedStatus parseReseedStatus(String raw) {
-        if (raw == null || raw.isEmpty()) {
+        if (raw == null || raw.isEmpty() || raw.length() > 1024) {
             return ReseedStatus.UNKNOWN;
         }
         String[] fields = raw.split("\\|", -1);

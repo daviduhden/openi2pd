@@ -171,7 +171,7 @@ final class TorrentSafCreator {
                             remaining = pieceLength;
                             long now = android.os.SystemClock.elapsedRealtime();
                             if (now - lastProgress >= 250) {
-                                progress.accept(total);
+                                if (progress != null) progress.accept(total);
                                 lastProgress = now;
                             }
                         }
@@ -193,7 +193,7 @@ final class TorrentSafCreator {
                 paths, lengths, pieceLength, hashes.toByteArray(), trackerBytes, privateTorrent);
         if (metadata == null)
             throw new IOException("Metadata rejected");
-        progress.accept(total);
+        if (progress != null) progress.accept(total);
         return metadata;
     }
 

@@ -169,10 +169,10 @@ public final class I2PD_JNI {
     /*
      * Ask the native lifecycle to abort an in-progress start.
      *
-     * <p>This sets one native atomic and returns; it deliberately takes
-     * no native-call lock, because the start transition owns that guard
-     * until it finishes. A no-op before the library is loaded, and
-     * never throws.</p>
+     * <p>The native entry point sets one atomic and returns without the
+     * native-call lock, because start owns that guard until it ends.
+     * This Java wrapper takes only LOAD_LOCK to test that the library
+     * is loaded; it is a no-op before load and never throws.</p>
      */
     public static void requestStop() {
         synchronized (LOAD_LOCK) {
@@ -189,9 +189,14 @@ public final class I2PD_JNI {
 
     private static native void requestStopNative();
 
-    /** Publish the platform low-memory hint and check the native stop signal. */
+    /*
+     * Publish the platform low-memory hint to the running router and
+     * report whether native memory pressure reached emergency. Returns
+     * false when the daemon is not running or the call fails.
+     */
     static native boolean memoryPressureNative(boolean low);
 
+    /* ABI label compiled into libi2pd.so, for diagnostics only. */
     public static native String getABICompiledWith();
 
     /**
@@ -285,6 +290,11 @@ public final class I2PD_JNI {
      */
     public static native void stopDaemon();
 
+    /*
+     * Tunnel acceptance and configuration reload. The native guard
+     * makes each call a no-op unless the router is Running; they run on
+     * the service control worker.
+     */
     public static native void startAcceptingTunnels();
     public static native void stopAcceptingTunnels();
     public static native void reloadTunnelsConfigs();
@@ -304,16 +314,31 @@ public final class I2PD_JNI {
      */
     public static native String requestReseed();
 
-    /** Borrow the prefix of a 513-byte caller-scrubbed buffer. */
+    /*
+     * Consume length bytes (1..512) from an exact 513-byte buffer; the
+     * extra byte is only an overflow witness. Native code scrubs its
+     * copy after parsing; the caller scrubs the Java array.
+     */
     static native String importLease(byte[] data, int length);
 
-    /** Pass list for descriptors. A full ticket revokes. */
+    /*
+     * Pass "list" for descriptor rows, or a 32-digit lowercase hex
+     * ticket to revoke that descriptor. Returns a typed token/rows.
+     */
     static native String leaseAccess(String ticket);
 
-    /** Submit one bounded provider snapshot for SU3 verification. */
+    /*
+     * Submit one bounded document snapshot to the single-flight local
+     * NetDb reseed job. Returns started/already-running/busy/disabled,
+     * or failed/unavailable for invalid or stopped state.
+     */
     static native String importReseed(byte[] data);
 
-    /** Caller holds explicit export consent and one document grant. */
+    /*
+     * Caller holds explicit export consent and one document grant. The
+     * returned byte array is a bounded ZIP snapshot, or null when the
+     * daemon is not running or the snapshot is unavailable.
+     */
     static native byte[] exportReseed();
 
     /* Apply transit acceptance through the typed admin queue. */
@@ -376,16 +401,29 @@ public final class I2PD_JNI {
      */
     public static native void setDataDir(String jdataDir);
 
+    /* Count used by the graceful-shutdown decision; 0 when stopped. */
     public static native int getTransitTunnelsCount();
+
+    /* Recorded app-private data directory, without the call lock. */
     public static native String getDataDir();
+
+    /* One-line human status; diagnostics only, not a wire API. */
     public static native String getStatusSummary();
 
+    /*
+     * Live client-service flags from the running daemon. Each returns
+     * false when the router is stopped or the probe fails.
+     */
     public static native boolean getHTTPProxyState();
     public static native boolean getSOCKSProxyState();
     public static native boolean getBOBState();
     public static native boolean getSAMState();
     public static native boolean getI2CPState();
 
+    /*
+     * Publish connectivity to native transports. Called from a serial
+     * dispatcher because the native guard may wait behind start/stop.
+     */
     public static native void onNetworkStateChanged(boolean isConnected);
 
     /*
@@ -468,6 +506,11 @@ public final class I2PD_JNI {
      */
     static native String importTorrent(int tunnel, byte[] metadata);
 
-    /** Broker only. Signed payload size, negative for private, zero on failure. */
+    /*
+     * Storage-broker role only. Parses bounded metainfo bytes without
+     * attaching a torrent or creating files. Returns the signed payload
+     * size (negative for a private torrent), or zero on refusal or
+     * failure.
+     */
     static native long previewInbox(byte[] metadata);
 }

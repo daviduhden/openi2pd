@@ -31,9 +31,26 @@ import java.util.function.LongConsumer;
  * One UI binding. All synchronous Binder calls run on a bounded FIFO.
  * Main-thread callbacks require this binding and the original request.
  * Disconnect fails pending operations without replaying mutations.
+ *
+ * <p><b>Thread ownership.</b> {@link #pending}, {@code next},
+ * {@code watch} and {@code listener} are main-thread state. Only
+ * volatile flags, the bounded FIFO and the per-ticket retirement
+ * monitor cross threads. {@code closed} is set before clearing the
+ * queue, and {@code failed} fences new submissions and fails pending
+ * completions after a Binder failure while leaving an already admitted
+ * call running.</p>
+ *
+ * <p><b>Authority.</b> The observer checks the caller UID and current
+ * session generation. A request expires without being submitted if it
+ * is still queued; an admitted mutation may still take effect, so
+ * completion is always reported through the fallback and never replayed
+ * automatically.</p>
  */
 final class RouterControlClient {
+    /* Session-bound ticket; a new binding invalidates the metadata. */
     record ExportTicket(long generation, String id) {}
+
+    /* Completion and timer state for one request; main thread only. */
     private record Pending(Consumer<String> completion, String fallback,
             LongConsumer progress, Runnable expiry, AtomicBoolean retired) {}
 
@@ -54,6 +71,12 @@ final class RouterControlClient {
         this.disconnected = disconnected;
     }
 
+    /*
+     * Oneway callbacks arrive on a Binder thread. Reject a foreign UID
+     * or stale generation before touching state; payloads are always
+     * fetched on the FIFO from the session-bearing endpoint rather than
+     * trusted from the callback arguments.
+     */
     private final IRouterObserver observer = new IRouterObserver.Stub() {
         @Override
         public void ready(long id, long request, long delivery, int kind, int size) {
@@ -82,14 +105,51 @@ final class RouterControlClient {
         }
     }
 
+    /* Mark the binding unusable once and report disconnect on main. */
     private void lost() {
         // Fence the FIFO before posting teardown to the main thread.
         if (!failed.compareAndSet(false, true)) return;
         main.post(() -> {
-            if (!closed) disconnected.run();
+            if (closed) return;
+            listener = null;
+            watch = 0;
+            failPending();
+            disconnected.run();
         });
     }
 
+    /*
+     * Complete every pending request once with its typed fallback. The
+     * retired flag is published under the ticket monitor so a queued
+     * FIFO admission either observes the retirement or is already
+     * admitted; an admitted Binder call may still take effect and is
+     * never replayed.
+     */
+    private void failPending() {
+        var outstanding = new ArrayList<>(pending.values());
+        pending.clear();
+        for (Pending item : outstanding) {
+            synchronized (item) {
+                item.retired().set(true);
+            }
+            main.removeCallbacks(item.expiry());
+        }
+        for (Pending item : outstanding) {
+            main.post(() -> {
+                try {
+                    item.completion().accept(item.fallback());
+                } catch (RuntimeException ignored) {
+                    // One failed callback must not drop the other waits.
+                }
+            });
+        }
+    }
+
+    /*
+     * Open the session on the FIFO. A positive generation binds later
+     * calls; refusal or failure marks the binding lost once. Connected
+     * is posted only while this client is still live.
+     */
     void open(Runnable connected) {
         execute(() -> {
             try {
@@ -107,11 +167,19 @@ final class RouterControlClient {
         });
     }
 
-    /** Release the session on the FIFO, even during an open handshake. */
+    /**
+     * Release the session on the FIFO, even during an open handshake.
+     *
+     * <p>Pending timers are retired and every completion receives its
+     * typed fallback on the main thread. Clearing the queue skips work
+     * not yet started; an already running Binder call cannot be
+     * recalled and may still complete at the peer.</p>
+     */
     void close() {
         if (closed) return;
         closed = true;
         listener = null;
+        watch = 0;
         io.getQueue().clear();
         execute(() -> {
             try {
@@ -121,18 +189,18 @@ final class RouterControlClient {
             }
         });
         io.shutdown();
-        var outstanding = new ArrayList<>(pending.values());
-        pending.clear();
-        for (Pending item : outstanding) {
-            item.retired().set(true);
-            main.removeCallbacks(item.expiry());
-            main.post(() -> item.completion().accept(item.fallback()));
-        }
+        failPending();
     }
 
+    /*
+     * Assemble one bounded reply from aligned pages on the FIFO, then
+     * decode according to kind. A malformed page size, EOF or codec
+     * failure completes with null. The delivery is released in finally
+     * even when the client closed or the read failed.
+     */
     private void receive(long id, long request, long delivery, int kind, int size) {
-        if (closed) return;
         try {
+            if (closed) return;
             if (size < 0 || size > RouterControlOp.MAX_BYTES
                     || (size == 0 ? delivery != 0 : delivery <= 0))
                 throw new IOException();
@@ -181,9 +249,12 @@ final class RouterControlClient {
     }
 
     private void complete(long request, String value) {
-        Pending item = pending.remove(request);
+        Pending item = pending.get(request);
         if (item == null || closed) return;
-        item.retired().set(true);
+        synchronized (item) {
+            item.retired().set(true);
+        }
+        if (!pending.remove(request, item)) return;
         main.removeCallbacks(item.expiry());
         item.completion().accept(value == null ? item.fallback() : value);
     }
@@ -197,13 +268,21 @@ final class RouterControlClient {
         enqueue(op, result, fallback, null, number, flags, args);
     }
 
+    /*
+     * Admit one request on the main thread. The decoded operation must
+     * match the raised method, the pending table has a hard cap and the
+     * request id must be strictly increasing. The timer starts before
+     * submission; FIFO admission and timer/close retirement share the
+     * ticket monitor, so a retired queued mutation never starts and an
+     * admitted call is never replayed.
+     */
     private void enqueue(RouterControlOp op, Consumer<String> result, String fallback,
             LongConsumer progress, int number, int flags, String[] args) {
         if (Looper.myLooper() != Looper.getMainLooper()) {
             main.post(() -> enqueue(op, result, fallback, progress, number, flags, args));
             return;
         }
-        if (closed || generation <= 0 || next == Long.MAX_VALUE
+        if (closed || failed.get() || generation <= 0 || next == Long.MAX_VALUE
                 || pending.size() >= RouterControlOp.MAX_PENDING
                 || RouterControlOp.decode(op.code, number, flags, args) != op) {
             main.post(() -> result.accept(fallback));
@@ -213,14 +292,20 @@ final class RouterControlClient {
         if (op == RouterControlOp.WATCH) watch = request;
         Runnable expiry = () -> complete(request, null);
         var retired = new AtomicBoolean();
-        pending.put(request, new Pending(result, fallback, progress, expiry, retired));
+        Pending item = new Pending(result, fallback, progress, expiry, retired);
+        pending.put(request, item);
         main.postDelayed(expiry, op.deadlineMillis());
         execute(() -> {
             try {
                 // An expired queued mutation has no authority to start.
-                // An already admitted call may still take effect.
-                if (!closed && !failed.get() && !retired.get()
-                        && !control.submit(generation, request, op.code, number, flags, args))
+                // Synchronizing on the ticket makes the admission check
+                // mutually exclusive with timer or close retirement.
+                synchronized (item) {
+                    if (closed || failed.get() || retired.get()) return;
+                }
+                // An admitted call may still take effect and is never
+                // replayed after a timeout or disconnect.
+                if (!control.submit(generation, request, op.code, number, flags, args))
                     main.post(() -> complete(request, null));
             } catch (RuntimeException | RemoteException ignored) {
                 lost();
@@ -244,6 +329,12 @@ final class RouterControlClient {
         }, null);
     }
 
+    /*
+     * Request metadata creation from one SAF source. Source and tracker
+     * validation are repeated at the endpoint and natively; the ticket
+     * is bound to this client generation so a new binding cannot export
+     * metadata created under an old session.
+     */
     void createSafTorrent(Uri source, boolean tree, int pieceLength, String[] trackers,
             boolean privateTorrent, LongConsumer progress, Consumer<ExportTicket> callback) {
         if (trackers == null || trackers.length > 32 || source == null) {
@@ -258,6 +349,7 @@ final class RouterControlClient {
                 (tree ? 1 : 0) | (privateTorrent ? 2 : 0), args);
     }
 
+    /* Export only metadata whose ticket matches this session. */
     void exportTorrent(Uri target, ExportTicket ticket, Consumer<Boolean> result) {
         if (target == null || ticket == null || ticket.generation() != generation) {
             main.post(() -> result.accept(false));

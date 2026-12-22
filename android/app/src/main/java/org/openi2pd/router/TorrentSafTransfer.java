@@ -35,7 +35,7 @@ final class TorrentSafTransfer {
         boolean begin(long binding, Runnable cancel) {
             if (canceled()) return false;
             synchronized (this) {
-                if (stopped || current != null || binding < 0
+                if (stopped || revoked.getAsBoolean() || current != null || binding < 0
                         || (generation >= 0 && generation != binding)) return false;
                 generation = binding;
                 current = cancel;

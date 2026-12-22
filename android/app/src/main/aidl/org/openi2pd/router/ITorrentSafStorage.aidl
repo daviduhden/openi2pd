@@ -139,14 +139,17 @@ interface ITorrentSafStorage {
     // asynchronous control capability for this broker generation.
     ITorrentSafControl openControl(long generation);
 
-    // One temporary read-only tree scan. Returns a token followed by
-    // at most eight size, privacy and display-name rows. No URI,
-    // digest or descriptor leaves the broker. Null indicates failure.
+    // One temporary read-only tree scan. At most 64 entries and 8 MiB
+    // of document bytes are examined for at most eight rows, with a
+    // 120 s token lifetime. Only size, private/other preview and
+    // display name leave the broker; no URI, digest or descriptor does.
+    // A new scan retires the previous inbox. Null indicates failure.
     String[] scanInbox(String tree, long operation);
 
-    // Offset zero consumes one approval and rechecks the document.
-    // Later reads are contiguous 16 KiB slices of that exact snapshot.
-    // The final slice may be shorter. Null indicates failure.
+    // Offset zero consumes one approval and rechecks the document size
+    // and digest. Later reads are contiguous 16 KiB slices of that
+    // exact snapshot; the final slice may be shorter. The control owner
+    // and token must still match. Null indicates failure.
     byte[] readInbox(long token, int index, int offset, long operation);
 
     // Revoke only the caller's current inbox. No provider IO.

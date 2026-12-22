@@ -34,7 +34,7 @@ Defines native Android application resources.
     <uses-permission android:name="android.permission.ACCESS_LOCAL_NETWORK" />
 
     <application
-        tools:targetApi="33"
+        tools:targetApi="37"
         android:name=".RouterApplication"
         android:allowBackup="false"
         android:dataExtractionRules="@xml/data_extraction_rules"
@@ -44,7 +44,8 @@ Defines native Android application resources.
         android:label="@string/app_name"
         android:localeConfig="@xml/locales_config"
         android:supportsRtl="true"
-        android:theme="@style/Theme.OpenI2Pd">
+        android:theme="@style/Theme.OpenI2Pd"
+        android:usesCleartextTraffic="false">
 
         <!-- Fresh isolated UID per signed archive. No URI grants. -->
         <service android:name=".Su3VerifierService"

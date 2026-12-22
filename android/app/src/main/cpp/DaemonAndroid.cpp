@@ -40,6 +40,11 @@ namespace android
 		std::mutex stateMutex;
 		std::string dataDir;
 
+		/*
+		 * Sanitize one diagnostic for display: replace C0 controls and
+		 * DEL with spaces and cap at `limit` bytes plus an ellipsis.
+		 * It cannot redact secrets; callers must keep credentials out.
+		 */
 		std::string BoundedDiagnostic (std::string_view text, size_t limit = 512)
 		{
 			std::string out;
@@ -132,9 +137,10 @@ namespace android
 	 * The caller must already hold a NativeCallGuard. A start-cancellation
 	 * token is cleared first, so only a request that arrives after this
 	 * point aborts this attempt. Cancellation is observed during the
-	 * bounded asset wait and between init and start; an aborted transition
-	 * returns START_CANCELED_RESULT and the lifecycle helper rolls the
-	 * already initialized daemon back exactly once.
+	 * bounded asset wait, between init and start, and immediately after
+	 * start succeeds; an aborted transition returns START_CANCELED_RESULT
+	 * and the lifecycle helper rolls the already initialized daemon back
+	 * exactly once.
 	 *
 	 * @return "ok" after initialization and start succeeded, a bounded
 	 * diagnostic on failure, or START_CANCELED_RESULT when a stop request

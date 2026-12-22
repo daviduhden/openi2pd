@@ -7,7 +7,14 @@
 
 package org.openi2pd.router;
 
-/** Aggregate loader decisions only. No anchor data enters this view. */
+/**
+ * Aggregate loader decisions only. No anchor data enters this view.
+ *
+ * <p>The native replies are line-oriented, bounded text. Parsers here
+ * accept only the documented prefix, reject duplicate keys or lines,
+ * and treat labels as path-safe identifiers; no key material, anchor
+ * or arbitrary path is carried.</p>
+ */
 record TrustSummary(boolean attempted, boolean complete, int loaded, int rejected,
         int revoked, int warnings) {
     /** Return the verified-at-publication label, "-" or unknown. */
@@ -15,6 +22,10 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
         return label(raw, "membership=");
     }
 
+    /*
+     * Decode the single regions= count line, bounded to 262144. A
+     * duplicate, malformed or out-of-range line reports unknown (0).
+     */
     static int regionCount(String raw) {
         if (raw == null || raw.length() > 1024) return 0;
         int count = 0;
@@ -26,10 +37,16 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
         return count <= 262144 ? count : 0;
     }
 
+    /* Persisted membership label, using the same validation rules. */
     static String savedMembership(String raw) {
         return label(raw, "savedMembership=");
     }
 
+    /*
+     * A label is "-" or a 1..32 character ASCII identifier with at
+     * least one alphanumeric, no leading/trailing dot, no "..", and no
+     * Windows reserved device name. This rejects path-like operands.
+     */
     static boolean validLabel(String name) {
         if (name == null) return false;
         if (name.equals("-")) return true;
@@ -38,6 +55,7 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
                 && !name.matches("(nul|con|aux|prn|com[0-9]|lpt[0-9])([.].*)?");
     }
 
+    /* Four-token family-save line with two distinct safe labels. */
     static boolean saveCommand(String line) {
         if (!line.startsWith("ADMIN FAMILY-SAVE ")) return false;
         String[] parts = line.split(" ", 5);
@@ -45,6 +63,10 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
                 && !parts[2].equals(parts[3]);
     }
 
+    /*
+     * Extract one uniquely named label line. A duplicate key, malformed
+     * label or over-long reply is unknown (null), never the last value.
+     */
     private static String label(String raw, String key) {
         if (raw == null || raw.length() > 1024) return null;
         String found = null;
@@ -57,6 +79,11 @@ record TrustSummary(boolean attempted, boolean complete, int loaded, int rejecte
         return found;
     }
 
+    /*
+     * Require exactly the six aggregate fields under prefix, each once
+     * and numeric; attempted and complete are 0/1. Unrelated lines are
+     * ignored; a prefixed malformed line rejects the snapshot.
+     */
     static TrustSummary parse(String raw, String prefix) {
         if (raw == null || raw.length() > 1024) return null;
         var fields = new java.util.HashMap<String, String>();

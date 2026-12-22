@@ -29,8 +29,8 @@ extern "C"
 {
 #endif
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_installSafStorageBridge (JNIEnv *, jclass, jclass);
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_restrictSafStorageProcess (JNIEnv *, jclass);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_installSafStorageBridge (JNIEnv *, jclass, jclass) noexcept;
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_restrictSafStorageProcess (JNIEnv *, jclass) noexcept;
 
 	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_claimProcessRole (JNIEnv *, jclass, jint) noexcept;
 
@@ -41,19 +41,19 @@ extern "C"
 	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_memoryPressureNative (
 		JNIEnv *, jclass, jboolean) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getABICompiledWith (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startDaemon (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startDaemon (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopDaemon (JNIEnv *, jclass);
+	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopDaemon (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_startAcceptingTunnels (JNIEnv *, jclass);
+	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_startAcceptingTunnels (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopAcceptingTunnels (JNIEnv *, jclass);
+	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopAcceptingTunnels (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_reloadTunnelsConfigs (JNIEnv *, jclass);
+	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_reloadTunnelsConfigs (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_requestReseed (JNIEnv *, jclass) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importLease (JNIEnv *, jclass, jbyteArray, jint) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_leaseAccess (JNIEnv *, jclass, jstring) noexcept;
 	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_initializeSu3Verifier (JNIEnv *, jclass) noexcept;
@@ -62,71 +62,71 @@ extern "C"
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importReseed (JNIEnv *, jclass, jbyteArray) noexcept;
 	JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_exportReseed (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setTransit (JNIEnv *, jclass, jboolean);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setTransit (JNIEnv *, jclass, jboolean) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setBandwidth (JNIEnv *, jclass, jstring);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setBandwidth (JNIEnv *, jclass, jstring) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setShareRatio (JNIEnv *, jclass, jint);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_setShareRatio (JNIEnv *, jclass, jint) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getReseedStatus (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTunnelServices (JNIEnv *, jclass) noexcept;
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_tunnelAdmin (
 		JNIEnv *, jclass, jstring, jstring, jint) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel (JNIEnv *, jclass, jstring);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_startTunnel (JNIEnv *, jclass, jstring) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopTunnel (JNIEnv *, jclass, jstring);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_stopTunnel (JNIEnv *, jclass, jstring) noexcept;
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_setRuntimeLogLevel (JNIEnv *, jclass, jstring);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_setRuntimeLogLevel (JNIEnv *, jclass, jstring) noexcept;
 
-	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_setDataDir (JNIEnv * env, jclass clazz, jstring jdataDir);
+	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_setDataDir (JNIEnv * env, jclass clazz, jstring jdataDir) noexcept;
 
-	JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTransitTunnelsCount (JNIEnv *, jclass);
+	JNIEXPORT jint JNICALL Java_org_openi2pd_router_I2PD_1JNI_getTransitTunnelsCount (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getDataDir (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getDataDir (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv *, jclass);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getHTTPProxyState (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSOCKSProxyState (JNIEnv *, jclass);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSOCKSProxyState (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBOBState (JNIEnv *, jclass);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBOBState (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSAMState (JNIEnv *, jclass);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSAMState (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getI2CPState (JNIEnv *, jclass);
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_getI2CPState (JNIEnv *, jclass) noexcept;
 
 	JNIEXPORT void JNICALL Java_org_openi2pd_router_I2PD_1JNI_onNetworkStateChanged (
-		JNIEnv * env, jclass clazz, jboolean isConnected);
+		JNIEnv * env, jclass clazz, jboolean isConnected) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSummary (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSummary (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSnapshot (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getStatusSnapshot (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (JNIEnv *, jclass, jlong, jint);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getRecentLogs (JNIEnv *, jclass, jlong, jint) noexcept;
 
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addressReview (JNIEnv *, jclass, jstring) noexcept;
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getAddressBook (JNIEnv *, jclass);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getAddressBook (JNIEnv *, jclass) noexcept;
 	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addAddressWithResult (
-		JNIEnv *, jclass, jstring, jstring, jboolean);
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeAddress (JNIEnv *, jclass, jstring);
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_blockAddress (JNIEnv *, jclass, jstring);
-	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_unblockAddress (JNIEnv *, jclass, jstring);
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSubscriptions (JNIEnv *, jclass);
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addSubscription (JNIEnv *, jclass, jstring);
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeSubscription (JNIEnv *, jclass, jstring);
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_banRouter (JNIEnv *, jclass, jstring);
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_unbanRouter (JNIEnv *, jclass, jstring);
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBlockedAddresses (JNIEnv *, jclass);
+		JNIEnv *, jclass, jstring, jstring, jboolean) noexcept;
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeAddress (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_blockAddress (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jboolean JNICALL Java_org_openi2pd_router_I2PD_1JNI_unblockAddress (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getSubscriptions (JNIEnv *, jclass) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_addSubscription (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_removeSubscription (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_banRouter (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_unbanRouter (JNIEnv *, jclass, jstring) noexcept;
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_getBlockedAddresses (JNIEnv *, jclass) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_torrentCommand (JNIEnv *, jclass, jbyteArray);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_torrentCommand (JNIEnv *, jclass, jbyteArray) noexcept;
 
 	JNIEXPORT jbyteArray JNICALL Java_org_openi2pd_router_I2PD_1JNI_buildTorrentMetadata (
-		JNIEnv *, jclass, jbyteArray, jobjectArray, jlongArray, jint, jbyteArray, jobjectArray, jboolean);
+		JNIEnv *, jclass, jbyteArray, jobjectArray, jlongArray, jint, jbyteArray, jobjectArray, jboolean) noexcept;
 
-	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importTorrent (JNIEnv *, jclass, jint, jbyteArray);
-	JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv *, jclass, jbyteArray);
+	JNIEXPORT jstring JNICALL Java_org_openi2pd_router_I2PD_1JNI_importTorrent (JNIEnv *, jclass, jint, jbyteArray) noexcept;
+	JNIEXPORT jlong JNICALL Java_org_openi2pd_router_I2PD_1JNI_previewInbox (JNIEnv *, jclass, jbyteArray) noexcept;
 
 #ifdef __cplusplus
 }

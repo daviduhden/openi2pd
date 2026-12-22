@@ -23,6 +23,7 @@ import java.util.Arrays;
 import java.util.HashMap;
 import java.util.List;
 import java.util.Map;
+import java.util.concurrent.atomic.AtomicBoolean;
 import java.util.function.Consumer;
 
 /**
@@ -30,6 +31,18 @@ import java.util.function.Consumer;
  * serve immutable pages. The service main thread owns dispatch, SAF
  * tickets and listener registration. Never call a remote object under
  * the session registry or a page lock.
+ *
+ * <p><b>Authority.</b> The endpoint is attached to the router service,
+ * admits only the application UID and binds every session to the
+ * caller PID that opened it. A different PID in the same app cannot use
+ * the generation. <b>Lock order:</b> a {@code Session} monitor may
+ * enter the shared {@code sessions} map lock, but code holding
+ * {@code sessions} never enters a session monitor or calls Binder.</p>
+ *
+ * <p><b>Binding lifetime.</b> {@link #detach(boolean)} with
+ * {@code permanent=false} rejects new sessions while allowing the
+ * started service to reopen admission on a later rebind; permanent
+ * detachment is final for this instance.</p>
  */
 final class RouterControlEndpoint extends IRouterControl.Stub {
     private final RouterService service;
@@ -50,6 +63,11 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         }
     }
 
+    /*
+     * Register one bounded session. The death recipient is linked after
+     * insertion; if the observer died during linking, the session is
+     * retracted before returning 0.
+     */
     @Override
     public long open(int protocolVersion, IRouterObserver observer) {
         int pid = Binder.getCallingPid();
@@ -73,6 +91,7 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         return 0;
     }
 
+    /* Exact UID and PID match against the session that owns id. */
     private Session owner(long id) {
         if (Binder.getCallingUid() != Process.myUid()) return null;
         synchronized (sessions) {
@@ -138,6 +157,7 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
         final Map<Long, Page> pages = new HashMap<>();
         long lastRequest, lastDelivery;
         int retained;
+        final AtomicBoolean retired = new AtomicBoolean();
         // Only touched by the service main thread.
         long watch, creation, ticket;
         byte[] metadata;
@@ -172,13 +192,25 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
             }
         }
 
+        /*
+         * Runs on the service main thread. Unlink and unregister the
+         * listener, close session-owned SAF work and cancellation, then
+         * clear timer callbacks and delivery state under its monitor.
+         */
         void retire() {
+            if (!retired.compareAndSet(false, true)) return;
             unlink();
             service.unregisterListener(this);
-            if (inbox != null) inbox.close();
-            if (cancel != null) cancel.run();
+            var ownedInbox = inbox;
+            inbox = null;
+            if (ownedInbox != null) ownedInbox.close();
+            var stop = cancel;
             cancel = null;
+            if (stop != null) stop.run();
             metadata = null;
+            watch = 0;
+            creation = 0;
+            ticket = 0;
             synchronized (this) {
                 for (Runnable expiry : requests.values()) main.removeCallbacks(expiry);
                 for (Page page : pages.values()) main.removeCallbacks(page.expiry());
@@ -188,6 +220,12 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
             }
         }
 
+        /*
+         * Admit a strictly increasing request id up to the pending cap.
+         * Both the deadline and dispatch post must succeed; a failed
+         * post rolls the entry back. Dispatch runs on main outside the
+         * monitor and rechecks active().
+         */
         synchronized boolean enqueue(long request, RouterControlOp op, int number, int flags,
                 String[] args) {
             if (!live() || request <= lastRequest
@@ -230,10 +268,18 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
             }
         }
 
+        /*
+         * Retain a delivery under the page budget (20 pages, 3 MiB,
+         * 30 s expiry). A null or over-budget payload becomes a
+         * zero-length FAILURE; an empty payload sends delivery 0. The
+         * observer callback runs outside the monitor; a dead binder
+         * retires this session.
+         */
         void publish(long request, int kind, byte[] bytes) {
             if (!live()) return;
             long delivery;
             synchronized (this) {
+                if (!live()) return;
                 if (bytes == null || bytes.length > RouterControlOp.MAX_BYTES
                         || pages.size() >= 20 || retained + bytes.length > 3 * RouterControlOp.MAX_BYTES
                         || lastDelivery == Long.MAX_VALUE) {
@@ -255,6 +301,12 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
             }
         }
 
+        /*
+         * Complete one request exactly once on the service main thread.
+         * A failed SAF creation runs its cancel hook; a successful one
+         * leaves the metadata/ticket pair bound to this session until
+         * export, replacement creation or retirement.
+         */
         void finish(long request, String value) {
             synchronized (this) {
                 Runnable expiry = requests.remove(request);
@@ -262,9 +314,10 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 main.removeCallbacks(expiry);
             }
             if (creation == request) {
-                if (cancel != null && value == null) cancel.run();
+                var stop = value == null ? cancel : null;
                 creation = 0;
                 cancel = null;
+                if (stop != null) stop.run();
             }
             publish(request, RouterControlOp.TEXT, value == null ? null
                     : value.getBytes(StandardCharsets.UTF_8));
@@ -336,7 +389,9 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 case LOG_LEVEL -> service.applyRuntimeLogLevel(args[0], ok);
                 case BOOK -> service.readAddressBook(result);
                 case REVIEW -> {
-                    // This tag is not accepted by the Binder grammar.
+                    // Host-document reviews carry one content URI, so
+                    // split them here. Other host actions get this
+                    // session's owner prefix before dispatch.
                     String owner = "@" + id + " ";
                     String line = args[0];
                     if (line.startsWith("HOSTS-IMPORT ")) {
@@ -361,6 +416,7 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                 case SUBSCRIBE -> service.subscriptionCommand(args[0], enabled, result);
                 case TORRENT -> service.torrentCommand(args[0], result);
                 case CREATE -> {
+                    // One creation per session; ticket is request id.
                     if (creation != 0) {
                         result.accept(null);
                         return;
@@ -377,7 +433,13 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                             });
                 }
                 case CANCEL_CREATE -> {
-                    if (cancel != null) cancel.run();
+                    long pending = creation;
+                    if (pending != 0) finish(pending, null);
+                    else {
+                        var stop = cancel;
+                        cancel = null;
+                        if (stop != null) stop.run();
+                    }
                     result.accept("");
                 }
                 case EXPORT -> {
@@ -387,8 +449,12 @@ final class RouterControlEndpoint extends IRouterControl.Stub {
                         service.exportTorrent(document(args[0]), metadata, () -> !active(request), ok);
                 }
                 case INBOX -> {
+                    // A URI starts or replaces the session's scan; a
+                    // numeric action approves one entry; close ends it.
                     if (args[1].startsWith("content://")) {
-                        if (inbox != null) inbox.close();
+                        var previous = inbox;
+                        inbox = null;
+                        if (previous != null) previous.close();
                         inbox = new TorrentSafStorage.Inbox(args[0], number);
                     }
                     var owner = inbox;

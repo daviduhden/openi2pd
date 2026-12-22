@@ -149,9 +149,64 @@ public record RouterRunState(Phase phase, long gracefulDeadlineEpochMs, long gen
         }
     }
 
+    /*
+     * Decision for a posted graceful-stop deadline callback. A stale
+     * callback must never override a cancel or a new run request.
+     */
+    public enum DrainTimerDecision {
+        /* No drain is active; ignore the stale callback. */
+        Ignore,
+        /* The drain deadline is still in the future; re-arm the timer. */
+        Reschedule,
+        /* The durable deadline passed; perform the terminal stop. */
+        Stop
+    }
+
     /* True while the daemon may run, including an in-flight drain. */
     public boolean shouldRun() {
         return phase != Phase.Stopped;
+    }
+
+    /**
+     * True when the persisted intent still asks for a running router
+     * at {@code nowMs}.
+     *
+     * <p>An expired graceful drain is already terminal even before the
+     * next owner persists the stopped record. A broadcast or a
+     * first-launch check therefore must not treat it as a requested
+     * run, while a live drain inside its wall-clock window still does.
+     * The service's own reconciliation still persists the terminal
+     * stop; this predicate only decides whether a new owner should be
+     * woken for the intent.</p>
+     *
+     * @param nowMs wall-clock instant used to classify a drain
+     * @return whether a running router is still wanted at {@code nowMs}
+     */
+    public boolean shouldRunAt(long nowMs) {
+        return phase == Phase.Running
+                || (phase == Phase.Draining && !isDrainExpired(nowMs));
+    }
+
+    /**
+     * Classify a posted graceful-stop deadline against the durable
+     * state.
+     *
+     * <p>The persisted phase, not the native wrapper's in-memory
+     * schedule, is authoritative. A cancel moves the phase to {@code
+     * Running} and a new request advances it, so a callback already
+     * queued for the old deadline is ignored instead of stopping a
+     * successor run. When the drain was re-armed to a later deadline,
+     * the callback reschedules for the remaining window.</p>
+     *
+     * @param nowMs wall-clock instant used to compare the deadline
+     * @return the timer action for the current durable state
+     */
+    public DrainTimerDecision drainTimerDecision(long nowMs) {
+        if (phase != Phase.Draining) {
+            return DrainTimerDecision.Ignore;
+        }
+        return isDrainExpired(nowMs) ? DrainTimerDecision.Stop
+                                     : DrainTimerDecision.Reschedule;
     }
 
     /**
