@@ -128,7 +128,7 @@ runs:
           -DI2PD_BUILD_MAIL=ON \
           -DI2PD_OPENSSL_EXPECT_MAJOR="$OPENSSL_BRANCH_INPUT" \
           2>&1 | tee configure.log
-        cmake --build build-output --parallel 2 2>&1 | tee build.log
+        cmake --build build-output --parallel 2 -- -k 0 2>&1 | tee build.log
 
     # Independent groups need a successful build. The explicit outcome
     # gate preserves their reports after a sibling test failure.

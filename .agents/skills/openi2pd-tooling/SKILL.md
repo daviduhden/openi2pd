@@ -121,6 +121,9 @@ a TUI client.
   Never let it execute repository code.
 
 ## Known issues and decisions
+- Check JUnit operands per invocation, including ctest.exe. Require a
+  nonempty path. Inspect both the image loop and the upload list when
+  adding sanitizer diagnostics.
 
 - Keep trigger extraction on physical lines. Match reusable callers
   through job-level uses properties and run the same CTest command

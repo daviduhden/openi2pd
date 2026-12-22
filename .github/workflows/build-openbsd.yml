@@ -82,7 +82,7 @@ jobs:
           fi
           cat configure.log
           grep -q 'OpenSSL library    : LibreSSL' configure.log
-          if cmake --build build-output --parallel 2 > build.log 2>&1; then
+          if cmake --build build-output --parallel 2 -- -k 0 > build.log 2>&1; then
             cat build.log
           else
             build_status=$?

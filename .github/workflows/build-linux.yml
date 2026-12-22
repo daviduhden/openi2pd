@@ -90,7 +90,7 @@ jobs:
             -DBUILD_TESTING=ON -DI2PD_REQUIRE_PERL=ON -DI2PD_BUILD_TUI=ON \
             -DI2PD_BUILD_MAIL=ON -DOPENSSL_ROOT_DIR=/usr -DI2PD_OPENSSL_EXPECT=OpenSSL \
             -DI2PD_OPENSSL_EXPECT_VERSION="$openssl_version" 2>&1 | tee floor-configure.log
-          /usr/bin/cmake --build build-floor --parallel 2 2>&1 | tee floor-build.log
+          /usr/bin/cmake --build build-floor --parallel 2 -- -k 0 2>&1 | tee floor-build.log
           /usr/bin/ctest --test-dir build-floor -j 2 --output-on-failure \
             --no-tests=error --output-junit "$PWD/floor-ctest.xml"
       - name: Require all eight non-root worker and storage cases
@@ -154,7 +154,7 @@ jobs:
             -DWITH_TORRENTS=OFF -DWITH_UPNP=OFF \
             -DI2PD_BUILD_TUI=OFF -DI2PD_BUILD_TOOLS=OFF \
             -DI2PD_OPENSSL_EXPECT=OpenSSL 2>&1 | tee no-torrents-configure.log
-          cmake --build build-no-torrents --parallel 2 2>&1 | tee no-torrents-build.log
+          cmake --build build-no-torrents --parallel 2 -- -k 0 2>&1 | tee no-torrents-build.log
           ctest --test-dir build-no-torrents -j 2 --output-on-failure \
             --no-tests=error --output-junit "$PWD/no-torrents-ctest.xml"
       - name: Upload reduced-build evidence

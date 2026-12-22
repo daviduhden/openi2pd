@@ -399,6 +399,14 @@ sub reusable_workflow_fixtures {
     write_file( $caller, $step . "ctest -N && $valid\n" );
     ( $code, $out ) = run_checker($checker);
     is( $code, 0, 'quoted separators stay inside CTest arguments' );
+    for my $operand ( q{""}, q{''}, '--verbose', '> log', q{} ) {
+        my $command = "ctest.exe --no-tests=error --output-junit $operand";
+        write_file( $caller, $step . "$command\n" );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'JUnit needs a nonempty report path' );
+        like( $out, qr/ctest[ ]invocation[ ]lacks[ ]--output-junit/x,
+            'missing path is diagnosed on the Windows executable too' );
+    }
     for my $commands (
         'ctest -N && ctest',
         "$valid;ctest",
@@ -1313,12 +1321,15 @@ sub validation_workflow_fixtures {
     write_file( $validation, $validation_source );
     for my $missing (
         'build-sanitizers/tests/test-i2ptunnel-stop',
+        'test-i2np-dispatch-policy test-tui-ipc-regression',
+        'build-sanitizers/tests/test-ntcp2-session-confirmed-payload',
         'sanitizer-evidence/revision.txt',
         'sha256sum'
       )
     {
         my $candidate = $validation_source;
-        $candidate =~ s/\Q$missing\E/missing-evidence/gx;
+        ok( $candidate =~ s/\Q$missing\E/missing-evidence/gx,
+            'removed a real sanitizer evidence boundary' );
         write_file( $validation, $candidate );
         ( $code, $out ) = run_checker($checker);
         is( $code, 1, 'workflow checker rejects missing sanitizer evidence' );

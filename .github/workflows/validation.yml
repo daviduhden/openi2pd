@@ -275,7 +275,7 @@ jobs:
             -DI2PD_REQUIRE_PERL=ON \
             -DI2PD_BUILD_TUI=ON -DI2PD_BUILD_MAIL=ON -DI2PD_OPENSSL_EXPECT=OpenSSL \
             "${sanitizer_flags[@]}" "${crypto_flags[@]}" 2>&1 | tee sanitizer-configure.log
-          cmake --build build-sanitizers --parallel 2 2>&1 | tee sanitizer-build.log
+          cmake --build build-sanitizers --parallel 2 -- -k 0 2>&1 | tee sanitizer-build.log
           if [ "$SANITIZER_NAME" = tsan ]; then
             ldd build-sanitizers/tests/test-clientcontext-registry > sanitizer-linked-libraries.txt
             grep -F "$TSAN_OPENSSL_PREFIX/lib/libcrypto.so" sanitizer-linked-libraries.txt
@@ -289,7 +289,9 @@ jobs:
           git rev-parse HEAD > sanitizer-evidence/revision.txt
           for image in test-eddsa test-i2ptunnel-stop test-i2ptunnel-targets \
             test-eciesx25519-ratchet-session test-runnableservice-lifecycle \
-            test-i2cp-session-lifecycle; do
+            test-i2cp-session-lifecycle test-ntcp2-session-confirmed-payload \
+            test-i2np-dispatch-policy test-tui-ipc-regression \
+            test-torrents-scheduler test-privsep-protocol; do
             image_path="build-sanitizers/tests/$image"
             if [ -f "$image_path" ]; then
               sha256sum "$image_path" >> sanitizer-evidence/images.sha256
@@ -336,6 +338,11 @@ jobs:
             build-sanitizers/tests/test-eciesx25519-ratchet-session
             build-sanitizers/tests/test-runnableservice-lifecycle
             build-sanitizers/tests/test-i2cp-session-lifecycle
+            build-sanitizers/tests/test-ntcp2-session-confirmed-payload
+            build-sanitizers/tests/test-i2np-dispatch-policy
+            build-sanitizers/tests/test-tui-ipc-regression
+            build-sanitizers/tests/test-torrents-scheduler
+            build-sanitizers/tests/test-privsep-protocol
             sanitizer-evidence
             ctest-sanitizers-*.xml
           if-no-files-found: warn

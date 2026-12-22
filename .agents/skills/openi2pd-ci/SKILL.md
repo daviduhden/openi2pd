@@ -263,6 +263,9 @@ workflow, build or test.
   policy is a coverage limitation rather than proof of full sandboxing.
 
 ## Known issues and decisions
+- Ninja jobs can gather independent compiler failures with -- -k 0.
+  Preserve pipeline failure propagation and gate CTest on a successful
+  build. Never forward generator-specific options to MSBuild.
 
 - Inspect the Test::More summary and Perl::Critic artifact independently.
   Compare the reduced Linux job with full builds for unused helpers

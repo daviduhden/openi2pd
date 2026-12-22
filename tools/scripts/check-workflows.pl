@@ -598,13 +598,23 @@ sub execution_errors {
             push @violations, "$path: ctest invocation lacks --no-tests=error"
               unless grep { $_ eq '--no-tests=error' } @{$args};
             push @violations, "$path: ctest invocation lacks --output-junit"
-              unless grep {
-                $args->[$_] eq '--output-junit'
-                  && $args->[ $_ + 1 ] !~ /^-/x
-              } 0 .. ( $#{$args} - 1 );
+              unless has_junit_path($args);
         }
     }
     return @violations;
+}
+
+# Require a path on this command. An empty quoted word or another
+# option cannot name a report. Keep spaces inside quoted paths.
+sub has_junit_path {
+    my ($args) = @_;
+    for my $index ( 0 .. ( $#{$args} - 1 ) ) {
+        next unless $args->[$index] eq '--output-junit';
+        my $path = $args->[ $index + 1 ];
+        return 0 if $path eq q{""} || $path eq q{''};
+        return $path =~ /^ [^<>-] /x;
+    }
+    return 0;
 }
 
 # Keep each invocation's options separate. The supported command
@@ -625,7 +635,7 @@ sub ctest_arguments {
         elsif (defined $args) {
             push @{$args}, $token;
         }
-        elsif ( $token =~ m{ (?: ^ | / ) ctest $ }x ) {
+        elsif ( $token =~ m{ (?: ^ | [\\/] ) ctest (?:[.]exe)? $ }x ) {
             $args = [];
             push @commands, $args;
         }
@@ -897,24 +907,40 @@ sub sanitizer_evidence_errors {
           if !defined $upload_block
           || index( $upload_block, $required ) < 0;
     }
+    push @violations, sanitizer_image_errors( $active, $upload_block );
+    return @violations;
+}
+
+# A path listed for upload does not prove its image was hashed.
+sub sanitizer_image_errors {
+    my ( $active, $upload ) = @_;
+    my @violations;
+    my $record = indented_named_step( $active,
+        'Record sanitizer reproduction identities' ) // q{};
+    my ($list) = $record =~ / for [ ] image [ ] in [ ] ([^;\n]+) ; [ ] do /x;
+    my %hashed = map { $_ => 1 } split /\s+/x, $list // q{};
     for my $image (
         qw(test-eddsa test-i2ptunnel-stop test-i2ptunnel-targets
         test-eciesx25519-ratchet-session test-runnableservice-lifecycle
-        test-i2cp-session-lifecycle)
+        test-i2cp-session-lifecycle test-ntcp2-session-confirmed-payload
+        test-i2np-dispatch-policy test-tui-ipc-regression
+        test-torrents-scheduler test-privsep-protocol)
       )
     {
-        if ( index( $sanitizers, "build-sanitizers/tests/$image" ) < 0 ) {
+        my $path = "build-sanitizers/tests/$image";
+        if ( !$hashed{$image} || !defined $upload || $upload !~ /^[ ]+\Q$path\E[ ]*$/mx ) {
             push @violations,
               "validation.yml: sanitizer executable evidence missing: $image";
         }
     }
     for my $marker (
-        'sha256sum',
+        'sha256sum "$image_path"',
+        'image_path="build-sanitizers/tests/$image"',
         'sanitizer-evidence/revision.txt',
         'sanitizer-evidence/missing-images.txt'
       )
     {
-        if ( index( $sanitizers, $marker ) < 0 ) {
+        if ( index( $record, $marker ) < 0 ) {
             push @violations,
               "validation.yml: sanitizer identity evidence missing: $marker";
         }
