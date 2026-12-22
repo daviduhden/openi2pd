@@ -75,11 +75,15 @@ namespace tui
 			== i2p::tui::CLOCK_MAX_CONSENSUS_AGE_SECONDS,
 		"TUI and clock consensus bounds must match");
 #ifndef NO_TORRENTS
-	// The comment page size is declared once by the protocol and once by
-	// the snapshot helper; a page larger than the wire bound would
-	// truncate silently and a smaller one would waste responses.
+	// The comment page size and text bounds are declared once by the
+	// protocol and once by the snapshot helper; a mismatch would either
+	// truncate silently or admit values the engine rejects.
 	static_assert (i2p::torrents::MAX_COMMENT_PAGE == MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST,
 		"TUI and torrent comment page bounds must match");
+	static_assert (i2p::tui::MAX_TORRENT_COMMENT_OWNER_UNITS == i2p::torrents::MAX_COMMENT_OWNER_UNITS,
+		"TUI and torrent comment owner bounds must match");
+	static_assert (i2p::tui::MAX_TORRENT_COMMENT_TEXT_UNITS == i2p::torrents::MAX_COMMENT_TEXT_UNITS,
+		"TUI and torrent comment text bounds must match");
 #endif
 	namespace
 	{
@@ -96,6 +100,9 @@ namespace tui
 			AdminCommand command { };
 			AdminCommandResult result { };
 			QueueSlotState state = QueueSlotState::Free;
+			// Submission order, not array position, selects the next
+			// command so slot reuse cannot reorder queued work.
+			uint64_t sequence = 0;
 			// Set by an IPC caller that stopped waiting. The executor then
 			// drops the result instead of publishing it to a dead waiter.
 			bool discard = false;
@@ -116,12 +123,15 @@ namespace tui
 				if (executorThread.joinable ()) executorThread.join ();
 			}
 
+			// Serializes Start/Stop transitions with respect to each other.
+			std::mutex lifecycleMutex;
 			std::mutex mutex;
 			std::condition_variable changed;
 			std::array<QueueSlot, ADMIN_COMMAND_QUEUE_CAPACITY> slots { };
 			std::thread executorThread;
 			std::atomic<bool> stopping { false };
 			AdminCommandExecutor executor = nullptr;
+			uint64_t nextSequence = 0;
 			bool running = false;
 		};
 
@@ -147,6 +157,101 @@ namespace tui
 				= written > 0 ? std::min<size_t> (static_cast<size_t> (written), sizeof (result.message) - 1) : 0;
 		}
 
+		char LowerAscii (char ch)
+		{
+			return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch - 'A' + 'a') : ch;
+		}
+
+		bool EqualsAsciiIgnoreCase (std::string_view text, std::string_view needle)
+		{
+			if (text.size () != needle.size ()) return false;
+			for (size_t i = 0; i < needle.size (); ++i)
+				if (LowerAscii (text[i]) != LowerAscii (needle[i])) return false;
+			return true;
+		}
+
+		bool IsLogKeyBoundary (std::string_view text, size_t position)
+		{
+			if (!position) return true;
+			const auto previous = static_cast<unsigned char> (text[position - 1]);
+			return !((previous >= '0' && previous <= '9') || (previous >= 'a' && previous <= 'z')
+				|| (previous >= 'A' && previous <= 'Z'));
+		}
+
+		bool IsLogValueTerminator (char ch)
+		{
+			return ch == ' ' || ch == '\t' || ch == ',' || ch == ';' || ch == '}' || ch == ']' || ch == ')';
+		}
+
+		size_t FindLogValueEnd (std::string_view text, size_t start)
+		{
+			if (start >= text.size ()) return start;
+			const char quote = text[start];
+			if (quote == '"' || quote == '\'')
+			{
+				for (size_t index = start + 1; index < text.size (); ++index)
+					if (text[index] == quote) return index + 1;
+				return text.size ();
+			}
+			size_t index = start;
+			while (index < text.size () && !IsLogValueTerminator (text[index])) ++index;
+			return index;
+		}
+
+		std::string RedactTuiLogSecrets (std::string_view text, size_t maxBytes)
+		{
+			static constexpr std::array<std::string_view, 6> SENSITIVE_KEYS { "privatekey", "private key",
+				"passphrase", "password", "secret", "token" };
+			constexpr std::string_view redacted = "<redacted>";
+			constexpr size_t maxRedactions = 8;
+			std::string out;
+			out.reserve (std::min (text.size (), maxBytes));
+			size_t redactions = 0;
+			size_t position = 0;
+			while (position < text.size () && out.size () < maxBytes)
+			{
+				if (redactions < maxRedactions && IsLogKeyBoundary (text, position))
+				{
+					bool matched = false;
+					size_t valueStart = 0;
+					for (const auto key : SENSITIVE_KEYS)
+					{
+						if (text.size () - position < key.size ()) continue;
+						if (!EqualsAsciiIgnoreCase (text.substr (position, key.size ()), key)) continue;
+						size_t cursor = position + key.size ();
+						while (cursor < text.size () && (text[cursor] == ' ' || text[cursor] == '\t')) ++cursor;
+						if (cursor >= text.size () || (text[cursor] != '=' && text[cursor] != ':')) continue;
+						++cursor;
+						while (cursor < text.size () && (text[cursor] == ' ' || text[cursor] == '\t')) ++cursor;
+						valueStart = cursor;
+						matched = true;
+						break;
+					}
+					if (matched)
+					{
+						const auto prefix = text.substr (position, valueStart - position);
+						const size_t roomPrefix = maxBytes - out.size ();
+						out.append (prefix.substr (0, roomPrefix));
+						if (prefix.size () <= roomPrefix)
+						{
+							const size_t roomValue = maxBytes - out.size ();
+							out.append (redacted.substr (0, roomValue));
+							if (redacted.size () <= roomValue) position = FindLogValueEnd (text, valueStart);
+							else position = text.size ();
+						}
+						else
+							position = text.size ();
+						++redactions;
+						if (redactions == maxRedactions && position < text.size ())
+							position = text.size ();
+						continue;
+					}
+				}
+				out.push_back (text[position++]);
+			}
+			return out;
+		}
+
 		void RunAdminQueue (AdminQueue * queue)
 		{
 			for (;;)
@@ -164,14 +269,26 @@ namespace tui
 						// command that was never going to run.
 						for (auto & slot : queue->slots)
 						{
-							if (slot.state == QueueSlotState::Queued) slot.state = QueueSlotState::Free;
+							if (slot.state == QueueSlotState::Queued)
+							{
+								slot.state = QueueSlotState::Free;
+								slot.command = AdminCommand { };
+							}
 							slot.discard = false;
 						}
 						queue->changed.notify_all ();
 						return;
 					}
 
-					while (index < queue->slots.size () && queue->slots[index].state != QueueSlotState::Queued) ++index;
+					index = queue->slots.size ();
+					for (size_t candidate = 0; candidate < queue->slots.size (); ++candidate)
+					{
+						const auto & slot = queue->slots[candidate];
+						if (slot.state != QueueSlotState::Queued) continue;
+						if (index == queue->slots.size ()
+							|| slot.sequence < queue->slots[index].sequence)
+							index = candidate;
+					}
 					if (index == queue->slots.size ()) continue;
 
 					auto & slot = queue->slots[index];
@@ -180,10 +297,8 @@ namespace tui
 					// runs exactly once and its result is dropped at completion.
 					slot.state = QueueSlotState::Running;
 					command = slot.command;
-					// Reusable slots must not retain private note text.
-					if (command.kind == AdminCommandKind::AddressNote || command.kind == AdminCommandKind::PrivateBinding
-						|| command.kind == AdminCommandKind::HostsCommit)
-						slot.command = AdminCommand {};
+					// No reusable slot retains operand text once copied.
+					slot.command = AdminCommand { };
 					executor = queue->executor;
 				}
 
@@ -209,6 +324,7 @@ namespace tui
 					result.code = AdminResultCode::Unavailable;
 					SetAdminMessage (result, "admin command executor is unavailable");
 				}
+				command = AdminCommand { };
 
 				{
 					std::lock_guard<std::mutex> lock (queue->mutex);
@@ -277,7 +393,15 @@ namespace tui
 			payload.reserve (2048);
 			AppendField (payload, "protocol", PROTOCOL_VERSION);
 			AppendField (payload, "router.version", VERSION);
-			AppendField (payload, "router.hash", i2p::context.GetRouterInfo ().GetIdentHashBase64 ());
+			// An immutable snapshot is the published reader contract for
+			// external IPC; the live RouterInfo reference is not coherent
+			// while address or property mutations run.
+			if (const auto snapshot = i2p::context.GetRouterInfoSnapshot ())
+				AppendField (payload, "router.hash", snapshot->GetIdentHashBase64 ());
+			else if (const auto identity = i2p::context.GetIdentity ())
+				AppendField (payload, "router.hash", identity->GetIdentHash ().ToBase64 ());
+			else
+				AppendField (payload, "router.hash", std::string_view { });
 			AppendField (payload, "router.caps", i2p::context.GetRouterInfoProperty ("caps"));
 			AppendField (payload, "router.netid", i2p::context.GetNetID ());
 			AppendField (payload, "router.floodfill", i2p::context.IsFloodfill ());
@@ -373,6 +497,25 @@ namespace tui
 			AppendField (payload, "netdb.floodfills", netdb.GetNumFloodfills ());
 			AppendField (payload, "netdb.leasesets", netdb.GetNumLeaseSets ());
 			AppendField (payload, "netdb.reseeding", netdb.IsReseeding ());
+			const auto publication = i2p::context.GetPublicationStats ();
+			AppendField (payload, "publication.acknowledged", publication.acknowledged);
+			AppendField (payload, "publication.verified", publication.verified);
+			AppendField (payload, "publication.unavailable", publication.unavailable);
+			AppendField (payload, "publication.timed_out", publication.timedOut);
+			AppendField (payload, "publication.resent", publication.resent);
+			AppendField (payload, "publication.pending", publication.pending);
+			const auto selection = transports.GetSelectionStats ();
+			AppendField (payload, "transport.selection.ntcp2", selection.ntcp2);
+			AppendField (payload, "transport.selection.ssu2", selection.ssu2);
+			AppendField (payload, "transport.selection.mesh", selection.mesh);
+			AppendField (payload, "transport.selection.reused", selection.reused);
+			AppendField (payload, "transport.selection.capacity_fallback", selection.capacityFallback);
+			AppendField (payload, "transport.selection.saturated", selection.saturated);
+			const auto adminQueue = GetAdminQueueStatus ();
+			AppendField (payload, "admin.queue.running", adminQueue.running);
+			AppendField (payload, "admin.queue.busy", adminQueue.busy);
+			AppendField (payload, "admin.queue.pending", adminQueue.pending);
+			AppendField (payload, "admin.queue.capacity", adminQueue.capacity);
 			return payload;
 		}
 
@@ -412,8 +555,12 @@ namespace tui
 		std::string BuildPeers (uint32_t limit)
 		{
 			std::string payload;
-			for (const auto & peer : i2p::transport::transports.GetPeersSnapshot (limit))
-				AppendPeerSnapshot (payload, "peer", peer);
+			const auto peers = i2p::transport::transports.GetPeersSnapshot (limit);
+			const auto total = i2p::transport::transports.GetNumPeers ();
+			AppendField (payload, "peers.listed", peers.size ());
+			AppendField (payload, "peers.total", total);
+			AppendField (payload, "peers.truncated", total > peers.size ());
+			for (const auto & peer : peers) AppendPeerSnapshot (payload, "peer", peer);
 			return payload;
 		}
 
@@ -421,7 +568,11 @@ namespace tui
 		{
 			std::string payload;
 			const auto peers = i2p::transport::transports.GetConnectedPeersSnapshot (limit);
+			const auto total = i2p::transport::transports.GetNumConnectedPeers ();
 			AppendField (payload, "connections.count", peers.size ());
+			AppendField (payload, "connections.listed", peers.size ());
+			AppendField (payload, "connections.total", total);
+			AppendField (payload, "connections.truncated", total > peers.size ());
 			for (const auto & peer : peers) AppendPeerSnapshot (payload, "connection", peer);
 			return payload;
 		}
@@ -430,9 +581,11 @@ namespace tui
 		{
 			std::string payload;
 			size_t count = 0;
-			auto append = [&payload, &count] (std::string_view direction, const auto & tunnel)
+			size_t total = 0;
+			auto append = [&payload, &count, &total] (std::string_view direction, const auto & tunnel)
 			{
-				if (count++ >= MAX_TUNNEL_RECORDS_PER_REQUEST) return;
+				++total;
+				if (!tunnel || count >= MAX_TUNNEL_RECORDS_PER_REQUEST) return;
 				std::string value = std::to_string (tunnel->GetTunnelID ());
 				value.push_back ('|');
 				value.append (direction);
@@ -443,18 +596,23 @@ namespace tui
 				value.push_back ('|');
 				value.append (std::to_string (tunnel->GetCreationTime ()));
 				AppendField (payload, "tunnel", value);
+				++count;
 			};
 
 			for (const auto & tunnel : i2p::tunnel::tunnels.GetInboundTunnelsList ()) append ("in", tunnel);
 			for (const auto & tunnel : i2p::tunnel::tunnels.GetOutboundTunnelsList ()) append ("out", tunnel);
 			for (const auto & tunnel : i2p::tunnel::tunnels.GetTransitTunnelsList ())
 			{
-				if (count++ >= MAX_TUNNEL_RECORDS_PER_REQUEST) break;
+				++total;
+				if (!tunnel || count >= MAX_TUNNEL_RECORDS_PER_REQUEST) continue;
 				std::string value = std::to_string (tunnel->GetTunnelID ());
 				value.append ("|transit|n/a|0|");
 				value.append (std::to_string (tunnel->GetCreationTime ()));
 				AppendField (payload, "tunnel", value);
+				++count;
 			}
+			AppendField (payload, "tunnels.listed", count);
+			AppendField (payload, "tunnels.truncated", total > count);
 			return payload;
 		}
 
@@ -471,6 +629,20 @@ namespace tui
 			}
 		}
 
+		std::string_view FloodfillHealthName (i2p::data::FloodfillHealth::Signal signal)
+		{
+			using Signal = i2p::data::FloodfillHealth::Signal;
+			switch (signal)
+			{
+			case Signal::NotSampled: return "not-sampled";
+			case Signal::WaitingClock: return "waiting-clock";
+			case Signal::Skewed: return "skewed";
+			case Signal::WaitingTransit: return "waiting-transit";
+			case Signal::Ready: return "ready";
+			}
+			return "not-sampled";
+		}
+
 		std::string BuildNetDb ()
 		{
 			std::string payload;
@@ -478,6 +650,26 @@ namespace tui
 			AppendField (payload, "netdb.floodfills", i2p::data::netdb.GetNumFloodfills ());
 			AppendField (payload, "netdb.leasesets", i2p::data::netdb.GetNumLeaseSets ());
 			AppendField (payload, "netdb.reseeding", i2p::data::netdb.IsReseeding ());
+			const auto routerAge = i2p::data::netdb.GetRouterAgeStatus ();
+			AppendField (payload, "netdb.router_age.sampled", routerAge.sampled);
+			AppendField (payload, "netdb.router_age.expired", routerAge.expired);
+			AppendField (payload, "netdb.router_age.refresh_due", routerAge.refreshDue);
+			AppendField (payload, "netdb.router_age.oldest_ms", routerAge.oldestMs);
+			AppendField (payload, "netdb.router_age.rejected_capacity", routerAge.rejectedCapacity);
+			AppendField (payload, "netdb.router_age.rejected_pressure", routerAge.rejectedPressure);
+			AppendField (payload, "netdb.router_age.rejected_random", routerAge.rejectedRandom);
+			AppendField (payload, "netdb.router_age.refresh_skipped", routerAge.refreshSkipped);
+			AppendField (payload, "netdb.router_age.lookup_history", routerAge.lookupHistory);
+			AppendField (payload, "netdb.router_age.lookup_suppressed", routerAge.lookupSuppressed);
+			AppendField (payload, "netdb.router_age.pressure_evictions", routerAge.pressureEvictions);
+			const auto leaseCache = i2p::data::netdb.GetLeaseSetCacheStatus ();
+			AppendField (payload, "netdb.leaseset_cache.depth", leaseCache.depth);
+			AppendField (payload, "netdb.leaseset_cache.capacity", leaseCache.capacity);
+			AppendField (payload, "netdb.leaseset_cache.evictions", leaseCache.evictions);
+			AppendField (payload, "netdb.leaseset_cache.expired", leaseCache.expired);
+			AppendField (payload, "router.automatic_floodfill", i2p::data::netdb.IsAutomaticFloodfill ());
+			AppendField (payload, "router.floodfill_health",
+				FloodfillHealthName (i2p::data::netdb.GetFloodfillHealth ()));
 			// Bounded, non-secret administrative view of the reseed job. It
 			// never waits for the job and never carries a URL or a proxy.
 			const auto reseed = i2p::data::netdb.GetReseedState ();
@@ -609,6 +801,7 @@ namespace tui
 		{
 			std::string payload;
 			auto leaseSets = i2p::data::netdb.GetLeaseSetsSnapshot (query.argument.empty () ? query.limit : 8193);
+			std::erase_if (leaseSets, [] (const auto & entry) { return !entry.second; });
 			DirectoryPage (leaseSets, query, [] (const auto & entry)
 				{ return std::pair { entry.first, entry.second->GetExpirationTime () }; },
 				[&] (const auto & entry) { return query.argument == "all"
@@ -662,6 +855,8 @@ namespace tui
 				AppendField (payload, "outcome", AdminOutcomeName (result.outcome));
 			AppendField (payload, "value", result.value);
 			if (action == "transit") AppendField (payload, "transit", result.enabled);
+			if (action == "online") AppendField (payload, "online", result.enabled);
+			if (action == "log-reopen") AppendField (payload, "reopened", result.enabled);
 			if (action == "tunnel-start" || action == "tunnel-stop") AppendField (payload, "running", result.enabled);
 			AppendField (payload, "message",
 				std::string_view (result.message, std::min (result.messageLength, sizeof (result.message) - 1)));
@@ -671,27 +866,38 @@ namespace tui
 		std::string BuildDestinations ()
 		{
 			std::string payload;
+			const auto destinations = i2p::client::context.GetDestinationsList ();
 			size_t count = 0;
-			for (const auto & entry : i2p::client::context.GetDestinationsList ())
+			for (const auto & entry : destinations)
 			{
-				if (count++ >= MAX_TUNNEL_RECORDS_PER_REQUEST) break;
+				if (count >= MAX_TUNNEL_RECORDS_PER_REQUEST) break;
 				const auto & hash = entry.first;
 				std::string value = hash.ToBase32 ();
 				value.append (".b32.i2p|");
 				value.append (hash.ToBase64 ());
 				AppendField (payload, "destination", value);
+				++count;
 			}
+			AppendField (payload, "destinations.count", count);
+			AppendField (payload, "destinations.total", destinations.size ());
+			AppendField (payload, "destinations.truncated", destinations.size () > count);
 			return payload;
 		}
 
 		std::string BuildServices (uint32_t limit, bool auxiliaryOnly = false)
 		{
+			constexpr size_t payloadBudget = MAX_RESPONSE_PAYLOAD - 1024;
 			std::string payload;
 			size_t count = 0;
+			bool serviceTruncated = false;
 			auto add = [&] (std::string_view kind, std::string_view name, std::string_view endpoint, std::string_view address,
 						   bool enabled)
 			{
-				if (count >= limit) return;
+				if (count >= limit)
+				{
+					serviceTruncated = true;
+					return;
+				}
 				std::string value (kind);
 				value.push_back ('|');
 				value.append (ServiceField (name));
@@ -701,6 +907,12 @@ namespace tui
 				value.append (ServiceField (address));
 				value.push_back ('|');
 				value.push_back (enabled ? '1' : '0');
+				const auto rowSize = value.size () + 9;
+				if (payload.size () + rowSize > payloadBudget)
+				{
+					serviceTruncated = true;
+					return;
+				}
 				AppendField (payload, "service", value);
 				++count;
 			};
@@ -747,6 +959,7 @@ namespace tui
 			const auto i2cp = i2p::client::context.GetI2CPServer ();
 			add ("i2cp", "I2CP server", "local control", { }, i2cp != nullptr);
 			AppendField (payload, "service.count", count);
+			AppendField (payload, "service.truncated", serviceTruncated);
 			if (auxiliaryOnly) return payload;
 
 			// Configured client/server tunnels, each with its unique service
@@ -757,9 +970,14 @@ namespace tui
 			// additionally capped so a hostile configuration value cannot
 			// turn one row into a large snapshot.
 			size_t tunnelCount = 0;
+			bool tunnelTruncated = false;
 			for (const auto & service : i2p::client::context.GetTunnelServices ())
 			{
-				if (tunnelCount >= limit) break;
+				if (tunnelCount >= limit)
+				{
+					tunnelTruncated = true;
+					break;
+				}
 				std::string value = ServiceField (service.name);
 				value.push_back ('|');
 				value.append (ServiceField (service.kind));
@@ -769,18 +987,29 @@ namespace tui
 				value.append (ServiceField (service.localEndpoint));
 				value.push_back ('|');
 				value.append (ServiceField (service.destination));
+				const auto rowSize = value.size () + 23;
+				if (payload.size () + rowSize > payloadBudget)
+				{
+					tunnelTruncated = true;
+					break;
+				}
 				AppendField (payload, "tunnel.service", value);
 				++tunnelCount;
 			}
 			AppendField (payload, "tunnel.service.count", tunnelCount);
+			AppendField (payload, "tunnel.service.truncated", tunnelTruncated);
 			return payload;
 		}
 
 		std::string BuildAddressBook (uint32_t limit)
 		{
 			std::string payload;
-			const auto entries = i2p::client::context.GetAddressBook ().GetEntries (limit);
+			auto entries = i2p::client::context.GetAddressBook ().GetEntries (
+				static_cast<size_t> (limit) + 1);
+			const bool truncated = entries.size () > limit;
+			if (truncated) entries.resize (limit);
 			AppendField (payload, "address.count", entries.size ());
+			AppendField (payload, "address.truncated", truncated);
 			for (const auto & entry : entries)
 			{
 				std::string value = entry.name;
@@ -796,8 +1025,12 @@ namespace tui
 		std::string BuildBlockedAddresses (uint32_t limit)
 		{
 			std::string payload;
-			const auto patterns = i2p::client::context.GetAddressBook ().GetDeletedHosts (limit);
+			auto patterns = i2p::client::context.GetAddressBook ().GetDeletedHosts (
+				static_cast<size_t> (limit) + 1);
+			const bool truncated = patterns.size () > limit;
+			if (truncated) patterns.resize (limit);
 			AppendField (payload, "blocked.count", patterns.size ());
+			AppendField (payload, "blocked.truncated", truncated);
 			for (const auto & pattern : patterns) AppendField (payload, "blocked", pattern);
 			return payload;
 		}
@@ -805,8 +1038,12 @@ namespace tui
 		std::string BuildSubscriptions (uint32_t limit)
 		{
 			std::string payload;
-			const auto urls = i2p::client::context.GetAddressBook ().GetSubscriptions (limit);
+			auto urls = i2p::client::context.GetAddressBook ().GetSubscriptions (
+				static_cast<size_t> (limit) + 1);
+			const bool truncated = urls.size () > limit;
+			if (truncated) urls.resize (limit);
 			AppendField (payload, "subscription.count", urls.size ());
+			AppendField (payload, "subscription.truncated", truncated);
 			for (const auto & url : urls) AppendField (payload, "subscription", url);
 			return payload;
 		}
@@ -821,8 +1058,12 @@ namespace tui
 			AppendField (payload, "blocklist.ipv6", stats.ipv6Addresses);
 			AppendField (payload, "blocklist.hashes", stats.routerHashes);
 			std::vector<i2p::data::IdentHash> bans;
-			const auto count = i2p::data::GetRuntimeRouterBans (bans, limit);
-			AppendField (payload, "blocklist.runtime", count);
+			i2p::data::GetRuntimeRouterBans (bans, static_cast<size_t> (limit) + 1);
+			const bool truncated = bans.size () > limit;
+			if (truncated) bans.resize (limit);
+			AppendField (payload, "blocklist.runtime", i2p::data::GetRuntimeRouterBanCount ());
+			AppendField (payload, "blocklist.listed", bans.size ());
+			AppendField (payload, "blocklist.truncated", truncated);
 			for (size_t i = 0; i < bans.size (); ++i) AppendField (payload, "blocklist.banned", bans[i].ToBase64 ());
 			return payload;
 		}
@@ -877,6 +1118,25 @@ namespace tui
 			{ "persist.addressbook", ConfigValueKind::Bool },
 			{ "tui.enabled", ConfigValueKind::Bool },
 			{ "limits.transittunnels", ConfigValueKind::UInt32 },
+			// Service switches and public listen ports are bounded numbers
+			// or booleans; paths, credentials and upstream endpoints stay
+			// outside the snapshot.
+			{ "httpproxy.enabled", ConfigValueKind::Bool },
+			{ "httpproxy.port", ConfigValueKind::UInt16 },
+			{ "socksproxy.enabled", ConfigValueKind::Bool },
+			{ "socksproxy.port", ConfigValueKind::UInt16 },
+			{ "sam.enabled", ConfigValueKind::Bool },
+			{ "sam.port", ConfigValueKind::UInt16 },
+			{ "bob.enabled", ConfigValueKind::Bool },
+			{ "bob.allowgetkeys", ConfigValueKind::Bool },
+			{ "i2cp.enabled", ConfigValueKind::Bool },
+			{ "i2cp.port", ConfigValueKind::UInt16 },
+			{ "i2pcontrol.enabled", ConfigValueKind::Bool },
+			{ "privsep.enabled", ConfigValueKind::Bool },
+			{ "privsep.log", ConfigValueKind::Bool },
+			{ "trafficarchive", ConfigValueKind::Bool },
+			{ "netdb.adaptiveadmission", ConfigValueKind::Bool },
+			{ "netdb.correctfloodfill", ConfigValueKind::Bool },
 		};
 
 		constexpr size_t CONFIG_OPTION_COUNT = sizeof (CONFIG_OPTIONS) / sizeof (CONFIG_OPTIONS[0]);
@@ -898,15 +1158,7 @@ namespace tui
 
 		std::string SanitizeConfigValue (std::string_view value)
 		{
-			const auto length = std::min (value.size (), MAX_CONFIG_VALUE_LENGTH);
-			std::string result;
-			result.reserve (length);
-			for (size_t i = 0; i < length; ++i)
-			{
-				const auto byte = static_cast<unsigned char> (value[i]);
-				result.push_back (byte < 0x20 || byte == 0x7F ? ' ' : value[i]);
-			}
-			return result;
+			return detail::SafeDisplayText (value, MAX_CONFIG_VALUE_LENGTH);
 		}
 
 		std::string BuildConfig ()
@@ -980,7 +1232,15 @@ namespace tui
 		std::string BuildLogs (uint64_t after, uint32_t limit)
 		{
 			std::string payload;
-			for (const auto & record : i2p::log::Logger ().GetRecent (after, limit))
+			auto records = i2p::log::Logger ().GetRecent (after, static_cast<size_t> (limit) + 1);
+			const bool truncated = records.size () > limit;
+			if (truncated) records.resize (limit);
+			AppendField (payload, "logs.count", records.size ());
+			AppendField (payload, "logs.truncated", truncated);
+			if (!records.empty () && records.front ().sequence > after
+				&& records.front ().sequence - after > 1)
+				AppendField (payload, "logs.gap", true);
+			for (const auto & record : records)
 			{
 				std::string value = std::to_string (record.sequence);
 				value.push_back ('|');
@@ -988,7 +1248,7 @@ namespace tui
 				value.push_back ('|');
 				value.append (std::to_string (static_cast<int> (record.level)));
 				value.push_back ('|');
-				value.append (record.text);
+				value.append (SanitizeTuiLogText (record.text));
 				AppendField (payload, "log", value);
 			}
 			return payload;
@@ -1054,6 +1314,7 @@ namespace tui
 			AppendField (payload, field ("percent"), std::to_string (torrent.percent));
 			AppendField (payload, field ("eta"),
 				torrent.etaSeconds ? static_cast<int64_t> (*torrent.etaSeconds) : static_cast<int64_t> (-1));
+			AppendField (payload, field ("recoveryHeld"), torrent.recoveryHeld);
 		}
 
 		void AppendTorrentDetail (std::string & payload, const i2p::torrents::TorrentInfo & torrent,
@@ -1103,9 +1364,10 @@ namespace tui
 			AppendField (payload, "comments.enabled", torrent.commentsEnabled);
 			AppendField (payload, "comments.view", static_cast<unsigned> (torrent.commentView));
 			AppendField (payload, "comments.total", torrent.commentCount);
-			// Retained classification over the whole snapshot vector, not only
-			// over the emitted page: hidden records are retained for
-			// moderation and must stay countable after a page boundary.
+			// Classification covers the active comment view (the
+			// snapshot's Present() rows), not only the emitted page.
+			// Hidden records remain countable after a page boundary, while
+			// rating-only records and masked fields follow the active view.
 			AppendField (payload, "comments.visible", torrent.commentVisibleCount);
 			AppendField (payload, "comments.hidden", torrent.commentHiddenCount);
 			AppendField (payload, "comments.local", torrent.commentLocalCount);
@@ -1116,8 +1378,8 @@ namespace tui
 			// earlier clients already parse.
 			const auto page = i2p::torrents::SliceCommentPage (torrent.comments.size (), commentOffset, commentLimit);
 			// comments.offset/count describe the emitted slice; comments.total
-			// remains the retained count, so clients must not iterate count
-			// against a truncated comments array.
+			// is the active view's row count, so clients must not iterate count
+			// against a truncated comments array or assume masked rows exist.
 			AppendField (payload, "comments.offset", page.offset);
 			AppendField (payload, "comments.count", page.count);
 			AppendField (payload, "comments.ratingCount", torrent.ratingCount);
@@ -1191,6 +1453,8 @@ namespace tui
 			auto tunnels = GetSortedTorrentsTunnels ();
 			size_t count = std::min<size_t> (tunnels.size (), MAX_TORRENT_RECORDS_PER_REQUEST);
 			AppendField (payload, "torrent.tunnels", count);
+			AppendField (payload, "torrent.tunnels.total", tunnels.size ());
+			AppendField (payload, "torrent.tunnels.truncated", tunnels.size () > count);
 			for (size_t i = 0; i < count; i++)
 			{
 				auto prefix = "torrent.tunnel." + std::to_string (i);
@@ -1282,6 +1546,7 @@ namespace tui
 			AppendField (payload, "session.metadataUploaded", session.metadataUploaded);
 			AppendField (payload, "session.metadataRejected", session.metadataRejected);
 			AppendField (payload, "session.peerCeiling", snapshot->maxPeersPerTorrent);
+			AppendField (payload, "session.maxTotalPeers", snapshot->maxTotalPeers);
 			AppendField (payload, "session.minEffective", session.minEffective);
 			AppendField (payload, "session.maxEffective", session.maxEffective);
 			AppendField (payload, "session.protocolWindowSeconds", session.protocolWindowSeconds);
@@ -1402,6 +1667,30 @@ namespace tui
 			return payload;
 		}
 #endif
+	}
+
+	std::string SanitizeTuiLogText (std::string_view text)
+	{
+		constexpr size_t maximum = i2p::log::LOG_RECENT_TEXT_LIMIT;
+		const std::string redacted = RedactTuiLogSecrets (text.substr (0, std::min (text.size (), maximum)), maximum);
+		std::string result;
+		result.reserve (redacted.size ());
+		for (size_t offset = 0; offset < redacted.size ();)
+		{
+			const auto scalar = detail::DecodeUtf8Scalar (redacted, offset);
+			if (!scalar.valid)
+			{
+				result.push_back ('?');
+				++offset;
+				continue;
+			}
+			if (detail::IsUnsafeControl (scalar.codePoint))
+				result.push_back (' ');
+			else
+				result.append (redacted.substr (offset, scalar.length));
+			offset += scalar.length;
+		}
+		return result;
 	}
 
 	std::string TunnelProfile (std::string_view name)
@@ -1626,6 +1915,7 @@ namespace tui
 	{
 		if (!executor) return false;
 		auto & queue = GetAdminQueue ();
+		std::lock_guard<std::mutex> lifecycle (queue.lifecycleMutex);
 		{
 			std::lock_guard<std::mutex> lock (queue.mutex);
 			if (queue.running) return false;
@@ -1634,6 +1924,7 @@ namespace tui
 				slot = QueueSlot { };
 				slot.state = QueueSlotState::Free;
 			}
+			queue.nextSequence = 0;
 			queue.executor = executor;
 			queue.stopping.store (false, std::memory_order_relaxed);
 			queue.running = true;
@@ -1655,6 +1946,7 @@ namespace tui
 	void StopAdminCommandQueue ()
 	{
 		auto & queue = GetAdminQueue ();
+		std::lock_guard<std::mutex> lifecycle (queue.lifecycleMutex);
 		{
 			std::lock_guard<std::mutex> lock (queue.mutex);
 			if (!queue.running) return;
@@ -1669,10 +1961,27 @@ namespace tui
 				slot = QueueSlot { };
 				slot.state = QueueSlotState::Free;
 			}
+			queue.nextSequence = 0;
 			queue.executor = nullptr;
 			queue.running = false;
 			queue.stopping.store (false, std::memory_order_relaxed);
 		}
+	}
+
+	AdminQueueStatus GetAdminQueueStatus ()
+	{
+		auto & queue = GetAdminQueue ();
+		std::lock_guard<std::mutex> lock (queue.mutex);
+		AdminQueueStatus status;
+		status.running = queue.running;
+		status.capacity = queue.slots.size ();
+		for (const auto & slot : queue.slots)
+		{
+			if (slot.state == QueueSlotState::Queued || slot.state == QueueSlotState::Running)
+				++status.pending;
+			if (slot.state == QueueSlotState::Running) status.busy = true;
+		}
+		return status;
 	}
 
 	AdminCommandResult SubmitAdminCommand (const AdminCommand & command, std::chrono::milliseconds timeout)
@@ -1706,6 +2015,7 @@ namespace tui
 		selected->command = command;
 		selected->result = AdminCommandResult { };
 		selected->discard = false;
+		selected->sequence = ++queue.nextSequence;
 		selected->state = QueueSlotState::Queued;
 		queue.changed.notify_all ();
 

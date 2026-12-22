@@ -13,15 +13,19 @@
 #ifndef _WIN32
 
 #include <cassert>
+#include <array>
 #include <atomic>
 #include <cerrno>
 #include <chrono>
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
+#include <initializer_list>
 #include <memory>
 #include <string>
 #include <string_view>
+#include <vector>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -46,6 +50,37 @@ std::atomic<bool> g_BlockAdminExecutor { false };
 std::atomic<bool> g_AdminExecutorStarted { false };
 std::atomic<bool> g_ReleaseAdminExecutor { false };
 std::atomic<unsigned> g_AdminExecutorCount { 0 };
+std::atomic<unsigned> g_OrderCount { 0 };
+std::array<int, 16> g_OrderValues { };
+std::atomic<bool> g_BlockOrderOne { false };
+std::atomic<bool> g_BlockOrderTwo { false };
+std::atomic<bool> g_OrderStartedOne { false };
+std::atomic<bool> g_OrderStartedTwo { false };
+std::atomic<bool> g_ReleaseOrderOne { false };
+std::atomic<bool> g_ReleaseOrderTwo { false };
+
+void OrderingAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminCommandResult & result)
+{
+	const auto index = g_OrderCount.fetch_add (1, std::memory_order_relaxed);
+	if (index < g_OrderValues.size ()) g_OrderValues[index] = command.value;
+	if (command.value == 1)
+	{
+		g_OrderStartedOne.store (true, std::memory_order_relaxed);
+		while (g_BlockOrderOne.load (std::memory_order_relaxed)
+			&& !g_ReleaseOrderOne.load (std::memory_order_relaxed))
+			std::this_thread::sleep_for (std::chrono::milliseconds (1));
+	}
+	if (command.value == 2)
+	{
+		g_OrderStartedTwo.store (true, std::memory_order_relaxed);
+		while (g_BlockOrderTwo.load (std::memory_order_relaxed)
+			&& !g_ReleaseOrderTwo.load (std::memory_order_relaxed))
+			std::this_thread::sleep_for (std::chrono::milliseconds (1));
+	}
+	result = i2p::tui::AdminCommandResult { };
+	result.code = i2p::tui::AdminResultCode::Ok;
+	result.value = command.value;
+}
 
 void FakeAdminExecutor (const i2p::tui::AdminCommand & command, i2p::tui::AdminCommandResult & result)
 {
@@ -265,6 +300,11 @@ void TestClientRoundTrip (const std::string & path)
 	auto services = client.Request ("SERVICES 5");
 	assert (services.has_value ());
 	assert (services->find ("service.count=") != std::string::npos);
+	auto netdbState = client.Request ("NETDB");
+	assert (netdbState.has_value ());
+	assert (netdbState->find ("netdb.router_age.sampled=") != std::string::npos);
+	assert (netdbState->find ("netdb.leaseset_cache.depth=") != std::string::npos);
+	assert (netdbState->find ("router.floodfill_health=") != std::string::npos);
 
 	// The only writable administrative command used here updates an atomic
 	// logger level; it does not touch router state or the filesystem.
@@ -328,6 +368,22 @@ void TestRawFraming (const std::string & path)
 	// Two complete requests in one write must produce two responses in
 	// order, without losing the second one in the accumulator.
 	assert (SendAll (fd, "I2PDTUI/1 PING\nI2PDTUI/1 PING\n"));
+	assert (ReadFrame (fd, header, payload));
+	assert (header.status == i2p::tui::ResponseStatus::Ok);
+	assert (payload.starts_with ("pong="));
+	assert (ReadFrame (fd, header, payload));
+	assert (header.status == i2p::tui::ResponseStatus::Ok);
+	assert (payload.starts_with ("pong="));
+
+	// A pipelined burst whose combined bytes exceed one request line must
+	// still process each complete line separately. The exact-limit line
+	// fills the accumulator before its newline arrives.
+	const std::string prefix = "I2PDTUI/1";
+	const std::string suffix = "PING";
+	const std::string exact
+		= prefix + std::string (i2p::tui::MAX_REQUEST_LINE - prefix.size () - suffix.size (), ' ') + suffix;
+	assert (exact.size () == i2p::tui::MAX_REQUEST_LINE);
+	assert (SendAll (fd, exact + "\nI2PDTUI/1 PING\n"));
 	assert (ReadFrame (fd, header, payload));
 	assert (header.status == i2p::tui::ResponseStatus::Ok);
 	assert (payload.starts_with ("pong="));
@@ -418,6 +474,9 @@ void TestAdminQueueBounds ()
 	// slots accept commands that time out as Accepted, and the next submit
 	// is rejected as QueueFull without waiting.
 	assert (i2p::tui::StartAdminCommandQueue (&FakeAdminExecutor));
+	assert (i2p::tui::GetAdminQueueStatus ().running);
+	assert (i2p::tui::GetAdminQueueStatus ().capacity == i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY);
+	assert (!i2p::tui::GetAdminQueueStatus ().busy);
 	g_BlockAdminExecutor.store (true, std::memory_order_relaxed);
 	g_ReleaseAdminExecutor.store (false, std::memory_order_relaxed);
 	g_AdminExecutorStarted.store (false, std::memory_order_relaxed);
@@ -429,6 +488,8 @@ void TestAdminQueueBounds ()
 	for (int i = 0; i < 1000 && !g_AdminExecutorStarted.load (std::memory_order_relaxed); ++i)
 		std::this_thread::sleep_for (std::chrono::milliseconds (1));
 	assert (g_AdminExecutorStarted.load (std::memory_order_relaxed));
+	const auto busyStatus = i2p::tui::GetAdminQueueStatus ();
+	assert (busyStatus.running && busyStatus.busy && busyStatus.pending >= 1);
 
 	i2p::tui::AdminCommand queued { i2p::tui::AdminCommandKind::Share, 50, false };
 	for (size_t i = 1; i < i2p::tui::ADMIN_COMMAND_QUEUE_CAPACITY; ++i)
@@ -455,6 +516,64 @@ void TestAdminQueueBounds ()
 	// Stopping makes further submissions fail closed instead of hanging.
 	auto stopped = i2p::tui::SubmitAdminCommand (first, std::chrono::milliseconds (20));
 	assert (stopped.code == i2p::tui::AdminResultCode::Unavailable);
+	assert (!i2p::tui::GetAdminQueueStatus ().running);
+}
+
+void TestAdminQueueFifo ()
+{
+	// Slot reuse must not let a newer command jump ahead of a queued one:
+	// the queue selects by submission order, not by array index.
+	g_OrderCount.store (0, std::memory_order_relaxed);
+	g_OrderValues.fill (0);
+	g_BlockOrderOne.store (true, std::memory_order_relaxed);
+	g_BlockOrderTwo.store (true, std::memory_order_relaxed);
+	g_OrderStartedOne.store (false, std::memory_order_relaxed);
+	g_OrderStartedTwo.store (false, std::memory_order_relaxed);
+	g_ReleaseOrderOne.store (false, std::memory_order_relaxed);
+	g_ReleaseOrderTwo.store (false, std::memory_order_relaxed);
+	assert (i2p::tui::StartAdminCommandQueue (&OrderingAdminExecutor));
+
+	const auto submit = [&] (int value)
+	{
+		i2p::tui::AdminCommand command { i2p::tui::AdminCommandKind::Share, value, false };
+		return i2p::tui::SubmitAdminCommand (command, std::chrono::milliseconds (20));
+	};
+	assert (submit (1).code == i2p::tui::AdminResultCode::Accepted);
+	for (int i = 0; i < 2000 && !g_OrderStartedOne.load (std::memory_order_relaxed); ++i)
+		std::this_thread::sleep_for (std::chrono::milliseconds (1));
+	assert (g_OrderStartedOne.load (std::memory_order_relaxed));
+	assert (submit (2).code == i2p::tui::AdminResultCode::Accepted);
+	assert (submit (3).code == i2p::tui::AdminResultCode::Accepted);
+
+	g_ReleaseOrderOne.store (true, std::memory_order_relaxed);
+	for (int i = 0; i < 2000 && !g_OrderStartedTwo.load (std::memory_order_relaxed); ++i)
+		std::this_thread::sleep_for (std::chrono::milliseconds (1));
+	assert (g_OrderStartedTwo.load (std::memory_order_relaxed));
+	// Command 1 freed slot 0 while 2 runs and 3 is still queued. Command 4
+	// reuses slot 0 but must run after 3.
+	assert (submit (4).code == i2p::tui::AdminResultCode::Accepted);
+	g_ReleaseOrderTwo.store (true, std::memory_order_relaxed);
+	for (int i = 0; i < 2000 && g_OrderCount.load (std::memory_order_relaxed) < 4; ++i)
+		std::this_thread::sleep_for (std::chrono::milliseconds (1));
+	assert (g_OrderCount.load (std::memory_order_relaxed) == 4);
+	i2p::tui::StopAdminCommandQueue ();
+	assert (g_OrderValues[0] == 1 && g_OrderValues[1] == 2 && g_OrderValues[2] == 3
+		&& g_OrderValues[3] == 4);
+}
+
+void TestLogSanitization ()
+{
+	const auto redacted = i2p::tui::SanitizeTuiLogText (
+		"password=secret token: abc, privatekey=\"k \" PassWord: hidden safe=1 mytoken=2");
+	assert (redacted.find ("secret") == std::string::npos);
+	assert (redacted.find ("abc") == std::string::npos);
+	assert (redacted.find ("hidden") == std::string::npos);
+	assert (redacted.find ("<redacted>") != std::string::npos);
+	assert (redacted.find ("safe=1") != std::string::npos);
+	assert (redacted.find ("mytoken=2") != std::string::npos);
+	const auto sanitized = i2p::tui::SanitizeTuiLogText (std::string ("a\xC2\x80\xFF\tb", 6));
+	assert (sanitized == "a ? b");
+	assert (i2p::tui::SanitizeTuiLogText (std::string (600, 'x')).size () <= 512);
 }
 
 void TestAdminQueueStopReleasesWaiter ()
@@ -604,6 +723,150 @@ void TestConnectIsBounded (const std::string & path)
 	recovered.Disconnect ();
 }
 
+void TestClientOptionParsing (const std::string & directory)
+{
+	auto parse = [] (std::initializer_list<std::string_view> arguments)
+	{
+		std::vector<std::string> storage;
+		for (const auto argument : arguments) storage.emplace_back (argument);
+		std::vector<char *> argv;
+		for (auto & argument : storage) argv.push_back (argument.data ());
+		return i2p::tui::ParseOptions (static_cast<int> (argv.size ()), argv.data ());
+	};
+	auto options = parse ({ "i2pd-tui", "--watch-progress", "--config=/tmp/tui.conf", "--socket=/tmp/tui.sock",
+		"--lang", "es", "--dashboard=TPR", "--datadir=/tmp/tui-data" });
+	assert (options.has_value ());
+	assert (options->watchProgress);
+	assert (options->configPath == "/tmp/tui.conf");
+	assert (options->socketPath == "/tmp/tui.sock");
+	assert (options->language == "es");
+	assert (options->dashboard.Order () == "TPR");
+	assert (options->dataDir == "/tmp/tui-data");
+
+	auto help = parse ({ "i2pd-tui", "--conf", "/tmp/other.conf", "--help" });
+	assert (help.has_value () && help->showHelp && help->configPath == "/tmp/other.conf");
+	auto version = parse ({ "i2pd-tui", "--version" });
+	assert (version.has_value () && version->showVersion);
+	assert (!parse ({ "i2pd-tui", "--lang" }).has_value ());
+	assert (!parse ({ "i2pd-tui", "--socket" }).has_value ());
+	assert (!parse ({ "i2pd-tui", "--datadir" }).has_value ());
+	assert (!parse ({ "i2pd-tui", "--conf" }).has_value ());
+	assert (!parse ({ "i2pd-tui", "--dashboard=" }).has_value ());
+	assert (!parse ({ "i2pd-tui", "--not-an-option" }).has_value ());
+
+	const std::string configPath = directory + "/i2pd.conf";
+	{
+		std::ofstream config (configPath);
+		config << "[tui]\nsocket=relative.sock\nlanguage=es\n";
+	}
+	i2p::tui::ClientOptions resolved;
+	resolved.dataDir = directory;
+	auto fromConfig = i2p::tui::ResolveSocket (resolved);
+	assert (fromConfig.has_value ());
+	assert (fromConfig->socketPath == directory + "/relative.sock");
+	assert (fromConfig->language == "es");
+
+	i2p::tui::ClientOptions explicitSocket;
+	explicitSocket.dataDir = directory;
+	explicitSocket.socketPath = "/tmp/explicit.sock";
+	auto explicitResult = i2p::tui::ResolveSocket (explicitSocket);
+	assert (explicitResult.has_value ());
+	assert (explicitResult->socketPath == "/tmp/explicit.sock");
+	assert (explicitResult->language == "es");
+	std::remove (configPath.c_str ());
+}
+
+void TestClientLocalValidation (const std::string & path)
+{
+	i2p::tui::Client client (path);
+	assert (client.Connect ().has_value ());
+	auto lineBreak = client.Request ("PING\nQUIT");
+	assert (!lineBreak.has_value ());
+	assert (lineBreak.error ().kind == i2p::tui::RequestErrorKind::Local);
+	assert (client.IsConnected ());
+	auto oversized = client.Request (std::string (i2p::tui::MAX_REQUEST_LINE, 'A'));
+	assert (!oversized.has_value ());
+	assert (oversized.error ().kind == i2p::tui::RequestErrorKind::Local);
+	assert (client.IsConnected ());
+	auto ping = client.Request ("PING");
+	assert (ping.has_value ());
+	assert (ping->starts_with ("pong="));
+	client.Disconnect ();
+}
+
+void TestTorrentCommentHelpers ()
+{
+	const auto maximum
+		= i2p::tui::MAX_REQUEST_LINE - i2p::tui::REQUEST_LINE_PREFIX_SIZE;
+	assert (i2p::tui::RequestLineFits (maximum));
+	assert (!i2p::tui::RequestLineFits (maximum + 1));
+
+	// A rating-only anonymous comment is valid (empty author and text with
+	// rating 1..5); rating 0 still requires nonempty text.
+	assert (i2p::tui::ValidLocalCommentInput ("5 |"));
+	assert (i2p::tui::ValidLocalCommentInput ("5 author|"));
+	assert (i2p::tui::ValidLocalCommentInput ("5 author|text"));
+	assert (i2p::tui::ValidLocalCommentInput ("0 author|text"));
+	assert (!i2p::tui::ValidLocalCommentInput ("0 |"));
+	assert (!i2p::tui::ValidLocalCommentInput ("6 |"));
+	assert (!i2p::tui::ValidLocalCommentInput ("5|"));
+	assert (!i2p::tui::ValidLocalCommentInput ("5"));
+	assert (!i2p::tui::ValidLocalCommentInput ("5 |\x01"));
+	assert (!i2p::tui::ValidLocalCommentInput ("5 |\xC2\x9B"));
+	assert (!i2p::tui::ValidLocalCommentInput ("5 " + std::string (33, 'a') + "|"));
+	assert (!i2p::tui::ValidLocalCommentInput ("5 |" + std::string (513, 'a')));
+	assert (i2p::tui::ValidLocalCommentInput ("5 " + std::string (32, 'a') + "|" + std::string (512, 'b')));
+	assert (i2p::tui::Utf16Units ("\xF0\x9F\x98\x80") == 2);
+	assert (i2p::tui::Utf16Units ("\xC0\xAF") == static_cast<size_t> (-1));
+
+	// A Files/Peers/Trackers page carries the default comments slice at
+	// offset zero and must not rewind the selected comment page.
+	assert (i2p::tui::NextTorrentCommentOffset (16, false, true, 40, 0, 0) == 16);
+	assert (i2p::tui::NextTorrentCommentOffset (16, true, true, 40, 16, 16) == 16);
+	assert (i2p::tui::NextTorrentCommentOffset (16, true, false, 0, 0, 0) == 16);
+	// A comments response that shrank clamps to the newest retained page.
+	assert (i2p::tui::NextTorrentCommentOffset (16, true, true, 40, 0, 32) == 32);
+	assert (i2p::tui::NextTorrentCommentOffset (16, true, true, 40, 0, 255) == 32);
+	assert (i2p::tui::NextTorrentCommentOffset (16, true, true, 16, 0, 16) == 0);
+}
+
+void TestRequestDeadline (const std::string & directory)
+{
+	const std::string path = directory + "/trickle.sock";
+	const int listener = ListenRaw (path);
+	std::thread server (
+		[listener]
+		{
+			const int peer = ::accept (listener, nullptr, nullptr);
+			assert (peer >= 0);
+			char ch = 0;
+			while (::recv (peer, &ch, 1, 0) == 1 && ch != '\n') { }
+			// Send one byte every 800 ms without ever finishing the
+			// response header. A fresh per-call timeout would allow the
+			// whole ~8 s stream; the request deadline must stop near 3 s.
+			const char byte = 'I';
+			for (int i = 0; i < 10; ++i)
+			{
+				if (::send (peer, &byte, 1, MSG_NOSIGNAL) != 1) break;
+				std::this_thread::sleep_for (std::chrono::milliseconds (800));
+			}
+			::close (peer);
+		});
+
+	i2p::tui::Client client (path);
+	assert (client.Connect ().has_value ());
+	const auto started = std::chrono::steady_clock::now ();
+	auto response = client.Request ("PING");
+	const auto elapsed = std::chrono::steady_clock::now () - started;
+	assert (!response.has_value ());
+	assert (response.error ().kind == i2p::tui::RequestErrorKind::Transport);
+	assert (elapsed < std::chrono::seconds (5));
+	assert (!client.IsConnected ());
+	server.join ();
+	::close (listener);
+	assert (::unlink (path.c_str ()) == 0);
+}
+
 void TestIdempotentLifecycle (const std::string & directory)
 {
 	// Start()/Stop() are single-owner lifecycle calls: a repeated Start() must
@@ -642,6 +905,8 @@ int main ()
 
 	TestAdminQueueBounds ();
 	TestAdminQueueStopReleasesWaiter ();
+	TestAdminQueueFifo ();
+	TestLogSanitization ();
 	assert (i2p::tui::StartAdminCommandQueue (&FakeAdminExecutor));
 
 	const std::string socketPath = std::string (directory) + "/tui.sock";
@@ -660,6 +925,9 @@ int main ()
 		TestClientResponseHeaderBounds (directory);
 		TestAbortedClient (socketPath);
 		TestConnectIsBounded (socketPath);
+		TestClientLocalValidation (socketPath);
+		TestClientOptionParsing (directory);
+		TestTorrentCommentHelpers ();
 
 		server.Stop ();
 		assert (lstat (socketPath.c_str (), &info) != 0 && errno == ENOENT);
@@ -668,6 +936,7 @@ int main ()
 	i2p::tui::StopAdminCommandQueue ();
 	TestBoundedStop (directory);
 	TestIdempotentLifecycle (directory);
+	TestRequestDeadline (directory);
 
 	assert (rmdir (directory) == 0);
 	return 0;

@@ -34,6 +34,19 @@ static void TestNormalization ()
 		   "es\\i2pd");
 }
 
+static void TestServerAuthorization ()
+{
+	// Only the server token may authorize a pipe server. The local user's
+	// own Administrators membership is not an input to this decision.
+	assert (!Win32PipeServerAuthorized (false, false, false));
+	assert (Win32PipeServerAuthorized (true, false, false));
+	assert (Win32PipeServerAuthorized (false, true, false));
+	assert (Win32PipeServerAuthorized (false, false, true));
+	assert (Win32PipeServerAuthorized (true, false, true));
+	assert (Win32PipeServerAuthorized (false, true, true));
+	assert (Win32PipeServerAuthorized (true, true, true));
+}
+
 static void TestPipeName ()
 {
 	constexpr std::wstring_view prefix = L"\\\\.\\pipe\\openi2pd-tui-";
@@ -63,6 +76,7 @@ static void TestPipeName ()
 
 int main ()
 {
+	TestServerAuthorization ();
 	TestNormalization ();
 	TestPipeName ();
 	return 0;

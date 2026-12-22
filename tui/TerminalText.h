@@ -65,6 +65,37 @@ namespace tui
 			/// Unicode replacement character, emitted for malformed input.
 			inline constexpr std::uint32_t REPLACEMENT_CHARACTER = 0xFFFD;
 
+			/// Unicode line and paragraph separators are layout controls,
+			/// not visible comment or label text.
+			inline constexpr bool IsLineSeparator (std::uint32_t codePoint)
+			{
+				return codePoint == 0x2028 || codePoint == 0x2029;
+			}
+
+			/// Invisible directional and format controls that can reorder
+			/// or hide neighbouring cells. They are stripped from display
+			/// text rather than rendered.
+			inline constexpr bool IsDirectionalOrFormatControl (std::uint32_t codePoint)
+			{
+				return codePoint == 0x061C || codePoint == 0x180E || (codePoint >= 0x200B && codePoint <= 0x200F)
+					|| (codePoint >= 0x202A && codePoint <= 0x202E) || (codePoint >= 0x2060 && codePoint <= 0x2064)
+					|| (codePoint >= 0x2066 && codePoint <= 0x206F) || codePoint == 0xFEFF
+					|| (codePoint >= 0xFFF9 && codePoint <= 0xFFFB);
+			}
+
+			/// Terminal-cell backstop for a decoded code point. C0, DEL and
+			/// C1 controls become a visible replacement, line separators
+			/// become a space and invisible format controls become a
+			/// replacement so they cannot reach the VT stream.
+			inline constexpr std::uint32_t DisplayCodePoint (std::uint32_t codePoint)
+			{
+				if (codePoint < 0x20 || codePoint == 0x7F || (codePoint >= 0x80 && codePoint <= 0x9F))
+					return '?';
+				if (IsLineSeparator (codePoint)) return ' ';
+				if (IsDirectionalOrFormatControl (codePoint)) return '?';
+				return codePoint;
+			}
+
 			/// One decoded UTF-8 unit.
 			struct Unit
 			{

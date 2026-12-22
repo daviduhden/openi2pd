@@ -519,53 +519,6 @@ std::string Trim (std::string_view value)
 	return std::string (value);
 }
 
-// Count Java-style UTF-16 units for the shared ut_comment field limits.
-// Invalid UTF-8 (overlong, surrogate, truncated or above U+10FFFF)
-// fails closed.
-size_t Utf16Units (std::string_view text)
-{
-	size_t units = 0;
-	for (size_t i = 0; i < text.size ();)
-	{
-		auto ch = static_cast<unsigned char> (text[i++]);
-		uint32_t cp = ch;
-		size_t extra = 0;
-		if (ch < 0x80)
-		{
-			if (ch < 0x20 || ch == 0x7f) return static_cast<size_t> (-1);
-		}
-		else if (ch >= 0xC2 && ch <= 0xDF)
-		{
-			cp = ch & 0x1F;
-			extra = 1;
-		}
-		else if (ch >= 0xE0 && ch <= 0xEF)
-		{
-			cp = ch & 0x0F;
-			extra = 2;
-		}
-		else if (ch >= 0xF0 && ch <= 0xF4)
-		{
-			cp = ch & 0x07;
-			extra = 3;
-		}
-		else
-			return static_cast<size_t> (-1);
-		if (extra > text.size () - i) return static_cast<size_t> (-1);
-		for (size_t n = 0; n < extra; ++n)
-		{
-			auto next = static_cast<unsigned char> (text[i++]);
-			if ((next & 0xC0) != 0x80) return static_cast<size_t> (-1);
-			cp = (cp << 6) | (next & 0x3F);
-		}
-		if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000) || cp > 0x10FFFF
-			|| (cp >= 0xD800 && cp <= 0xDFFF) || cp < 0x20 || (cp >= 0x7F && cp <= 0x9F))
-			return static_cast<size_t> (-1);
-		units += cp >= 0x10000 ? 2 : 1;
-	}
-	return units;
-}
-
 long ToLong (std::string_view value)
 {
 	long result = 0;
@@ -658,6 +611,10 @@ std::string TransportNamesFromMask (long mask)
 	return names.empty () ? std::string ("-") : names;
 }
 
+// Truncate to at most `limit` bytes without cutting a UTF-8 sequence in
+// half. It backs off to the start of a partial continuation tail and
+// does not validate or sanitize the retained prefix; callers that need
+// well-formed display text must sanitize separately.
 std::string BoundUtf8 (std::string_view value, size_t limit)
 {
 	if (value.size () <= limit) return std::string (value);
@@ -783,11 +740,14 @@ bool DecodeUtf8 (std::string_view text, size_t offset, std::uint32_t & codePoint
 /// (peer labels, torrent names, comments, log lines, addresses) passes
 /// through here before layout: tabs/newlines become a plain space,
 /// other C0 and DEL become `?`, C1 bytes become `?`, invalid or
-/// truncated UTF-8 becomes `?` one byte at a time, and bidi
-/// embedding/override/isolate controls are removed entirely. The bidi
-/// removal is not cosmetic: they occupy no cells but reorder the
-/// rendered row, so a peer-supplied label could otherwise make a rating
-/// or a "yours" marker appear on someone else's line.
+/// truncated UTF-8 becomes `?` one byte at a time, line/paragraph
+/// separators become spaces, and directional or format controls
+/// (bidi embeddings/overrides/isolates, directional marks, zero-width
+/// joiners, BOM and similar invisible controls) are removed entirely.
+/// That removal is not cosmetic: such controls occupy no cells but
+/// reorder or hide the rendered row, so a peer-supplied label could
+/// otherwise make a rating or a "yours" marker appear on someone else's
+/// line.
 /// @param text Raw untrusted text.
 /// @return A string that is valid UTF-8 and free of cursor/mode
 /// escapes.
@@ -820,8 +780,13 @@ std::string SanitizeText (std::string_view text)
 			++offset;
 			continue;
 		}
-		const bool bidi = (codePoint >= 0x202A && codePoint <= 0x202E) || (codePoint >= 0x2066 && codePoint <= 0x2069);
-		if (bidi)
+		if (terminal::text::IsLineSeparator (codePoint))
+		{
+			result.push_back (' ');
+			offset += length;
+			continue;
+		}
+		if (terminal::text::IsDirectionalOrFormatControl (codePoint))
 		{
 			offset += length;
 			continue;
@@ -838,18 +803,14 @@ std::string SanitizeText (std::string_view text)
 	return result;
 }
 
-// Comment owners and texts come from unauthenticated peers. On top of
-// the C0/DEL replacement SanitizeText performs, drop the Unicode bidi
-// embedding, override and isolate controls (U+202A..U+202E and
-// U+2066..U+2069). They occupy no cells but reorder the surrounding
-// rows, so a peer-supplied label could otherwise spoof which line a
-// rating or the "yours" marker belongs to. Invalid UTF-8 sequences are
-// passed through unchanged, exactly like SanitizeText, and never make
-// the decoder skip more than one byte.
+// Comment paths predate SanitizeText's shared filtering. The shared
+// helper already strips directional/format controls (including the
+// bidi embedding, override and isolate ranges) and replaces line
+// separators, C0/DEL/C1 plus invalid UTF-8 for every untrusted field,
+// so this wrapper keeps the comment call sites on that single policy
+// and adds no rule itself.
 std::string SanitizeCommentText (std::string_view text)
 {
-	// SanitizeText now strips bidi controls and replaces invalid/C1 bytes
-	// for every untrusted field, not only comments.
 	return SanitizeText (text);
 }
 
@@ -932,6 +893,10 @@ std::string TailUtf8 (std::string_view text, int maxWidth)
 	return std::string (text.substr (pieces[first].offset));
 }
 
+// Wrap UTF-8 text into lines no wider than `maxWidth` columns. At most
+// 32 lines are produced; later text is dropped so an unbounded peer
+// field cannot grow a detail view without limit. Empty input yields one
+// empty line.
 std::vector<std::string> WrapUtf8 (std::string_view text, int maxWidth)
 {
 	std::vector<std::string> lines;
@@ -1112,6 +1077,11 @@ int LevelAttribute (const Theme & theme, int level)
 	}
 }
 
+// Parse `name=value` lines from one bounded daemon response. At most
+// 8192 lines are inspected; lines without a non-empty key and names
+// longer than MAX_FIELD_NAME are ignored, values are unescaped and
+// truncated at a UTF-8 boundary to 8192 bytes, and a repeated key
+// keeps its last value.
 std::map<std::string, std::string> ParseFieldMap (const std::string & payload)
 {
 	std::map<std::string, std::string> fields;
@@ -1356,6 +1326,12 @@ std::vector<TorrentRow> BuildTorrentRows (const std::map<std::string, std::strin
 	return result;
 }
 
+// Build one torrent detail snapshot from `detail.*`, `file.*`,
+// `peer.*`, `tracker.*` and `comments.*`/`comment.*` fields. Lists are
+// capped at 500 files, peers and trackers and 2048 comment entries;
+// unknown keys and malformed fields fall back to defaults, `fallbackId`
+// is used only when the response has no valid id, and `loaded` tracks
+// whether any field arrived.
 TorrentDetail BuildTorrentDetail (const std::map<std::string, std::string> & fields, int fallbackId)
 {
 	TorrentDetail detail;
@@ -1747,8 +1723,12 @@ public:
 	{
 		m_NextConnect = std::chrono::steady_clock::now ();
 		m_NextRefresh = m_NextConnect;
+		m_NextTabRefresh = m_NextConnect;
 		m_NextLogs = m_NextConnect;
 		m_NextNetDbList = m_NextConnect;
+		m_NextBanStatus = m_NextConnect;
+		m_NextBlocklist = m_NextConnect;
+		m_NextDestinationsAux = m_NextConnect;
 		m_NextTorrentTunnels = m_NextConnect;
 		m_NextTorrentList = m_NextConnect;
 		m_NextTorrentSession = m_NextConnect;
@@ -1760,6 +1740,9 @@ public:
 
 private:
 	void ConnectIfNeeded ();
+	void ResetForReconnect ();
+	void SelectTab (Tab tab);
+	void RefreshSoon ();
 	void Refresh ();
 	bool Request (std::string_view command, std::string & payload, bool reportRemoteError = true);
 	void ParseState (const std::string & payload);
@@ -1776,6 +1759,7 @@ private:
 	void ParseAddressBook (const std::string & payload);
 	void ParseBlockedAddresses (const std::string & payload);
 	void ParseSubscriptions (const std::string & payload);
+	void ParseBlocklist (const std::string & payload);
 	void ParseLogs (const std::string & payload);
 	const std::string & Field (std::string_view name) const;
 
@@ -1784,7 +1768,7 @@ private:
 	void ParseTorrents (const std::string & payload);
 	void ParseTorrentSession (const std::string & payload);
 	void ParseTorrentDht (const std::string & payload);
-	void ParseTorrentDetail (const std::string & payload);
+	void ParseTorrentDetail (const std::string & payload, bool commentResponse);
 	bool ParseCommandResult (const std::string & payload);
 	std::string AdminOutcomeText (std::string_view outcome);
 	bool SendAdminCommand (std::string_view command);
@@ -1862,6 +1846,7 @@ private:
 	void DrawPeers (int top, int height, int width);
 	void DrawConnections (int top, int height, int width);
 	void DrawTunnels (int top, int height, int width);
+	bool NetDbOverviewVisible () const;
 	void DrawNetDb (int top, int height, int width);
 	void DrawConfig (int top, int height, int width);
 	void DrawDestinations (int top, int height, int width);
@@ -1896,14 +1881,20 @@ private:
 	std::string m_Error;
 	std::chrono::steady_clock::time_point m_NextConnect;
 	std::chrono::steady_clock::time_point m_NextRefresh;
+	std::chrono::steady_clock::time_point m_NextTabRefresh;
 	std::chrono::steady_clock::time_point m_NextLogs;
 	std::chrono::steady_clock::time_point m_NextNetDbList;
+	std::chrono::steady_clock::time_point m_NextBanStatus;
+	std::chrono::steady_clock::time_point m_NextBlocklist;
 	std::chrono::steady_clock::time_point m_NextDestinationsAux;
 	int m_DestinationsAux = 0;
 
 	Tab m_Tab = Tab::Status;
 	std::map<std::string, std::string> m_State;
 	std::map<std::string, std::string> m_NetDb;
+	std::vector<std::string> m_Blocklist;
+	bool m_BlocklistLoaded = false;
+	int m_NetDbScroll = 0;
 	std::string m_WatchedBan, m_BanProgress;
 	std::string m_PreviousFamily, m_PendingFamily;
 	bool m_SaveFamily = false;
@@ -1930,7 +1921,13 @@ private:
 	std::vector<PeerRow> m_Peers;
 	std::vector<PeerRow> m_Connections;
 	std::vector<TunnelRow> m_Tunnels;
-	std::vector<std::string> m_Destinations;
+	// Local destinations and each address-book auxiliary keep separate
+	// snapshots; DrawDestinations merges them so a fast DESTINATIONS
+	// refresh cannot erase a slower subscription or blocked-name page.
+	std::vector<std::string> m_LocalDestinations;
+	std::vector<std::string> m_AddressBookRows;
+	std::vector<std::string> m_BlockedAddresses;
+	std::vector<std::string> m_Subscriptions;
 	std::vector<ServiceRow> m_Services;
 	std::vector<TunnelServiceRow> m_TunnelServices;
 	struct PoolRow { std::string ticket, shape; bool active, editable; };
@@ -2128,13 +2125,198 @@ void App::ConnectIfNeeded ()
 		m_Dirty = true;
 		return;
 	}
+	// Snapshot-bound prompts and selections belong to the old connection
+	// generation. Drop the prompt before publishing the new connection so
+	// a stale ticket or revision can never be confirmed against a new
+	// daemon instance.
+	if (m_Prompt != PromptKind::None) CancelPrompt ();
+	ResetForReconnect ();
 	m_Connected = true;
 	m_Error.clear ();
 	m_NextRefresh = now;
-	ResetTorrentAuxState ();
+	m_NextTabRefresh = now;
+	m_NextLogs = now;
+	m_NextNetDbList = now;
+	m_NextBanStatus = now;
+	m_NextBlocklist = now;
+	m_NextDestinationsAux = now;
 	ScheduleTorrentRefresh (true);
 	SetStatus ("connected to daemon", false);
 	m_Dirty = true;
+}
+
+/// @brief Clear per-daemon snapshots before a new connection is used.
+///
+/// A restarted or different daemon may have different peers, tunnels,
+/// services, address-book entries, configuration and log sequences.
+/// Keeping a previous snapshot under a new connection would present old
+/// rows as live; restarting log cursors from zero avoids discarding new
+/// records when the new uptime happens to be larger than the last
+/// observed value.
+void App::ResetForReconnect ()
+{
+	m_StateLoaded = m_PeersLoaded = m_TunnelsLoaded = false;
+	m_DestinationsLoaded = m_ServicesLoaded = m_LogsLoaded = false;
+	m_State.clear ();
+	m_NetDb.clear ();
+	m_Blocklist.clear ();
+	m_BlocklistLoaded = false;
+	m_WatchedBan.clear ();
+	m_BanProgress.clear ();
+	m_Trust.clear ();
+	m_AccessTicket.clear ();
+	m_AccessIndex = 0;
+	m_TrustOffset = 0;
+	m_ShowTrust = m_ShowAccess = false;
+	m_PreviousFamily.clear ();
+	m_PendingFamily.clear ();
+	m_SaveFamily = false;
+	m_PendingReseed.clear ();
+	m_DirectoryFilter = "all";
+	m_DirectorySignature = m_DirectoryCrypto = 0;
+	m_DirectoryOffset = m_DirectoryRevision = m_DirectoryTotal = 0;
+	m_DirectoryPartial = false;
+	m_NetDbRouters.clear ();
+	m_NetDbLeaseSets.clear ();
+	m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
+	m_Config.clear ();
+	m_ConfigSchema = 0;
+	m_ConfigReadOnly = true;
+	m_ConfigLoaded = false;
+	m_NoteCommand.clear ();
+	m_PrivateRevision.clear ();
+	m_PrivateChange.clear ();
+	m_Reviews.clear ();
+	m_ReviewIndex = 0;
+	m_ReviewPreview.clear ();
+	m_HostsTicket.clear ();
+	m_HostsFilter.clear ();
+	m_HostsBytes = 0;
+	m_HostsExport = false;
+	m_BookSearch.clear ();
+	m_BookNext.clear ();
+	m_PendingAddressName.clear ();
+	m_PendingAddressDestination.clear ();
+	m_ReplaceRevision = 0;
+	m_PendingCommentId.clear ();
+	m_LastAdminOutcome.clear ();
+	m_Peers.clear ();
+	m_Connections.clear ();
+	m_Tunnels.clear ();
+	m_LocalDestinations.clear ();
+	m_AddressBookRows.clear ();
+	m_BlockedAddresses.clear ();
+	m_Subscriptions.clear ();
+	m_AddressBookNames.clear ();
+	m_Services.clear ();
+	m_TunnelServices.clear ();
+	m_ServiceGroup.clear ();
+	m_ServiceSelection = m_ServiceOffset = m_ServiceTotal = 0;
+	m_PoolsOpen = false;
+	m_PoolsMore = false;
+	m_Pools.clear ();
+	m_PoolOffset = m_PoolSelection = 0;
+	m_PoolDraft.clear ();
+	m_PoolApply.clear ();
+	m_GroupAction.clear ();
+	m_GroupPosition = 0;
+	m_Review = { };
+	m_ServiceDetail.clear ();
+	m_ServiceHeading.clear ();
+	m_AgentApply.clear ();
+	m_GzipApply.clear ();
+	m_TLSService.clear ();
+	m_TLSName.clear ();
+	m_TLSApply.clear ();
+	m_TunnelTicket = m_TunnelPosition = m_TunnelTotal = 0;
+	m_TunnelPreview = false;
+	m_TunnelChanges.clear ();
+	m_Logs.clear ();
+	m_ShowEvents = false;
+	m_EventFloor = 0;
+	m_EventGeneration = 0;
+	m_LastLogSequence = 0;
+	m_LastUptime = 0;
+	m_LogsLoaded = false;
+	m_WindowPreview.clear ();
+	m_DaemonLogLevel = "info";
+	m_InHistory.clear ();
+	m_OutHistory.clear ();
+	m_TorrentTunnels.clear ();
+	m_TorrentTunnel = -1;
+	m_TorrentTunnelName.clear ();
+	m_Torrents.clear ();
+	m_TorrentView.clear ();
+	m_TorrentsLoaded = false;
+	m_TorrentSelection = m_TorrentScroll = 0;
+	m_TorrentDetails = false;
+	m_TorrentDetail = TorrentDetail { };
+	m_TorrentDetailTab = TorrentDetailTab::General;
+	m_TorrentDetailScroll = 0;
+	m_Marked.clear ();
+	m_PendingBatch.clear ();
+	m_BatchReport.clear ();
+	m_MarkedFiles.clear ();
+	m_FileBatch.clear ();
+	m_PendingPolicy.clear ();
+	m_FetchPreview.clear ();
+	m_WebChoices.clear ();
+	m_WebOffset = m_WebTotal = 0;
+	m_TorrentCommentOffset = 0;
+	m_PendingTorrentId = m_PendingTorrentTunnel = -1;
+	m_PendingTorrentName.clear ();
+	m_PendingTrackerHash.clear ();
+	m_PendingTrackerRevision = 0;
+	m_PendingInfoHash.clear ();
+	m_PendingFileRevision = m_MarkedFileRevision = 0;
+	m_PendingServiceTicket.clear ();
+	ResetTorrentAuxState ();
+	m_Scroll = 0;
+	m_NetDbScroll = 0;
+	m_Dirty = true;
+}
+
+/// @brief Switch the active view and schedule its first refresh.
+///
+/// The shared state and tab timers are independent; resetting only the
+/// selected tab's deadline makes the new panel load on the next loop
+/// turn while keeping the console responsive between requests.
+void App::SelectTab (Tab tab)
+{
+	m_Tab = tab;
+	m_Scroll = 0;
+	m_NetDbScroll = 0;
+	const auto now = std::chrono::steady_clock::now ();
+	m_NextTabRefresh = now;
+	if (tab == Tab::Torrents) ScheduleTorrentRefresh (true);
+	if (tab == Tab::NetDb)
+	{
+		m_NextNetDbList = now;
+		m_NextBanStatus = now;
+		m_NextBlocklist = now;
+	}
+	if (tab == Tab::Logs) m_NextLogs = now;
+	if (tab == Tab::Destinations) m_NextDestinationsAux = now;
+	if (tab == Tab::Services || tab == Tab::Connections) m_NextRefresh = now;
+	m_Dirty = true;
+}
+
+/// @brief Schedule the active panel and state for the next loop turn.
+/// Used after an accepted administrative write so the view reflects the
+/// daemon without an optimistic local edit.
+void App::RefreshSoon ()
+{
+	const auto now = std::chrono::steady_clock::now ();
+	m_NextRefresh = now;
+	m_NextTabRefresh = now;
+	if (m_Tab == Tab::Logs) m_NextLogs = now;
+	if (m_Tab == Tab::NetDb)
+	{
+		m_NextNetDbList = now;
+		m_NextBanStatus = now;
+		m_NextBlocklist = now;
+	}
+	if (m_Tab == Tab::Destinations) m_NextDestinationsAux = now;
 }
 
 /// @brief Issue a request and classify failures for presentation.
@@ -2168,6 +2350,12 @@ bool App::Request (std::string_view command, std::string & payload, bool reportR
 				SetStatus (std::string (i2p::tui::ErrorCodeName (error.code)) + ": " + error.message, true);
 			return false;
 		}
+		if (error.kind == i2p::tui::RequestErrorKind::Local)
+		{
+			// Nothing was written and the channel is still aligned.
+			if (reportRemoteError) SetStatus (error.message, true);
+			return false;
+		}
 		m_Error = error.message;
 		m_Connected = false;
 		m_TunnelTicket = 0;
@@ -2180,84 +2368,93 @@ bool App::Request (std::string_view command, std::string & payload, bool reportR
 	return true;
 }
 
-/// @brief Fetch the snapshots that are due for the active tab.
+/// @brief Fetch one due snapshot for the active tab.
 ///
-/// All waits are synchronous and bounded by the client socket timeout,
-/// so the schedule below is what keeps the console responsive: the
-/// two-second base tick carries STATE and the cheap tab snapshot, while
-/// lists, logs and the address-book auxiliaries run on their own slower
-/// deadlines. Only the primary snapshot of a panel sets its `*Loaded`
-/// flag. Failed auxiliary requests cannot mark a panel as refreshed.
+/// Every wait is synchronous and bounded by the client's per-request
+/// deadline. To keep a slow daemon from chaining several blocking
+/// requests in one loop iteration, this function issues at most one
+/// request per call; the caller's event loop returns to Draw and
+/// ReadKey between requests. STATE, the current tab snapshot, logs,
+/// NetDb pages and address-book auxiliaries keep independent deadlines,
+/// so returning after one request does not delay the others beyond the
+/// next loop turn.
 ///
-/// Destinations rotates one address-book auxiliary request per six
-/// seconds (names, blocked names, subscriptions) rather than issuing
-/// four blocking requests in one tick. That used to stall input for
-/// approximately 12 seconds.
+/// Only the primary snapshot of a panel sets its `*Loaded` flag. A
+/// failed request never marks a panel as refreshed, and a transport
+/// failure stops the tick so the real error is not overwritten by a
+/// follow-up NotConnected result.
 ///
 /// @pre `m_Connected` is true; otherwise this is a no-op.
 void App::Refresh ()
 {
 	if (!m_Connected) return;
 	auto now = std::chrono::steady_clock::now ();
+	std::string payload;
 
 	if (now >= m_NextRefresh)
 	{
 		m_NextRefresh = now + 2s;
-		std::string payload;
-		if (Request ("STATE", payload))
+		if (!Request ("STATE", payload)) return;
+		ParseState (payload);
+		m_StateLoaded = true;
+		if (!m_AwaitingRestart.empty ())
 		{
-			ParseState (payload);
-			m_StateLoaded = true;
-			if (!m_AwaitingRestart.empty ())
+			const auto & generation = Field ("restart.generation");
+			if (i2p::util::SupervisedRestart::ValidGeneration (generation) && generation != m_AwaitingRestart)
 			{
-				const auto & generation = Field ("restart.generation");
-				if (i2p::util::SupervisedRestart::ValidGeneration (generation) && generation != m_AwaitingRestart)
-				{
-					m_AwaitingRestart.clear ();
-					SetStatus ("Connected to a new router generation", false);
-				}
-				else if (Field ("restart.pending") != "1" && Field ("restart.starting") != "1")
-				{
-					m_AwaitingRestart.clear ();
-					SetStatus ("Restart not confirmed", true);
-				}
+				m_AwaitingRestart.clear ();
+				SetStatus ("Connected to a new router generation", false);
+			}
+			else if (Field ("restart.pending") != "1" && Field ("restart.starting") != "1")
+			{
+				m_AwaitingRestart.clear ();
+				SetStatus ("Restart not confirmed", true);
 			}
 		}
+		return;
+	}
 
-		if (m_Tab == Tab::Peers && Request ("PEERS 200", payload))
+	if (m_Tab == Tab::Logs && now >= m_NextLogs)
+	{
+		m_NextLogs = now + 1s;
+		const std::string command = "LOGS " + std::to_string (m_LastLogSequence) + " 200";
+		if (Request (command, payload))
 		{
-			ParsePeers (payload);
-			m_PeersLoaded = true;
+			ParseLogs (payload);
+			m_LogsLoaded = true;
 		}
-		else if (m_Tab == Tab::Connections && Request ("CONNECTIONS 200", payload))
-			ParseConnections (payload);
-		else if (m_Tab == Tab::Tunnels && Request ("TUNNELS", payload))
+		return;
+	}
+
+	if (m_Tab == Tab::Torrents)
+	{
+		RefreshTorrents (now);
+		return;
+	}
+
+	if (now >= m_NextTabRefresh)
+	{
+		m_NextTabRefresh = now + 2s;
+		switch (m_Tab)
 		{
-			ParseTunnels (payload);
-			m_TunnelsLoaded = true;
-		}
-		else if (m_Tab == Tab::NetDb)
-		{
-			if (Request ("NETDB", payload)) ParseNetDb (payload);
-			if (!m_WatchedBan.empty ())
+		case Tab::Peers:
+			if (Request ("PEERS 200", payload))
 			{
-				m_BanProgress.clear ();
-				if (Request ("NETDB-BAN-STATUS " + m_WatchedBan, payload))
-				{
-					const auto fields = Split (payload, '|');
-					if (fields.size () == 4 && ToU64 (fields[0]))
-					{
-						const auto phase = fields[1];
-						m_BanProgress = "#" + std::to_string (ToU64 (fields[0])) + " "
-							+ std::to_string (ToU64 (fields[2])) + "/" + std::to_string (ToU64 (fields[3])) + " ";
-						if (phase == "closed" && fields[2] == fields[3])
-							m_BanProgress += i2p::i18n::tr ("Sessions closed");
-						else if (phase == "pending") m_BanProgress += i2p::i18n::tr ("Closure pending");
-						else m_BanProgress += i2p::i18n::tr ("Closure not confirmed");
-					}
-					else m_BanProgress = i2p::i18n::tr ("No closure ticket");
-				}
+				ParsePeers (payload);
+				m_PeersLoaded = true;
 			}
+			break;
+		case Tab::Connections:
+			if (Request ("CONNECTIONS 200", payload)) ParseConnections (payload);
+			break;
+		case Tab::Tunnels:
+			if (Request ("TUNNELS", payload))
+			{
+				ParseTunnels (payload);
+				m_TunnelsLoaded = true;
+			}
+			break;
+		case Tab::NetDb:
 			if (m_ShowTrust)
 			{
 				if (Request (m_ShowAccess ? "ACCESS-LIST" : "TRUST " + std::to_string (m_TrustOffset), payload))
@@ -2265,90 +2462,111 @@ void App::Refresh ()
 					m_Trust = ParseFieldMap (payload);
 					if (m_AccessIndex >= ToU64 (MapValue (m_Trust, "count"))) m_AccessIndex = 0;
 					if (m_TrustOffset >= ToU64 (MapValue (m_Trust, "total"))) m_TrustOffset = 0;
+					m_Dirty = true;
 				}
 			}
-			else if (now >= m_NextNetDbList)
+			else if (Request ("NETDB", payload))
+				ParseNetDb (payload);
+			break;
+		case Tab::Config:
+			if (Request ("CONFIG", payload)) ParseConfig (payload);
+			break;
+		case Tab::Services:
+			if (Request ("TUNNEL-LIST " + std::to_string (m_ServiceOffset), payload))
 			{
-				m_NextNetDbList = now + 5s;
-				auto filter = m_DirectoryFilter;
-				if (m_NetDbView == NetDbView::Routers)
-					filter += ":" + std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature])
-						+ ":" + std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
-				const auto command = std::string (m_NetDbView == NetDbView::Routers
-					? "NETDB-PAGE routers " : "NETDB-PAGE leases ") + filter
-					+ " " + std::to_string (m_DirectoryOffset) + " "
-					+ std::to_string (m_DirectoryOffset ? m_DirectoryRevision : 0);
-				if (Request (command, payload))
-				{
-					const auto fields = ParseFieldMap (payload);
-					m_DirectoryTotal = ToU64 (MapValue (fields, "page.total"));
-					m_DirectoryRevision = ToU64 (MapValue (fields, "page.revision"));
-					m_DirectoryPartial = MapValue (fields, "page.partial") == "1";
-					if (MapValue (fields, "page.stale") == "1")
-					{
-						m_DirectoryOffset = 0;
-						m_Scroll = 0;
-						m_NextNetDbList = now;
-					}
-					if (m_NetDbView == NetDbView::Routers)
-						ParseNetDbRouters (payload);
-					else
-						ParseNetDbLeaseSets (payload);
-				}
+				ParseServices (payload);
+				m_ServicesLoaded = true;
 			}
-		}
-		else if (m_Tab == Tab::Config && Request ("CONFIG", payload))
-			ParseConfig (payload);
-		else if (m_Tab == Tab::Services && Request ("TUNNEL-LIST " + std::to_string (m_ServiceOffset), payload))
-		{
-			ParseServices (payload);
-			m_ServicesLoaded = true;
-		}
-		else if (m_Tab == Tab::Destinations)
-		{
+			break;
+		case Tab::Destinations:
 			if (Request ("DESTINATIONS", payload))
 			{
 				ParseDestinations (payload);
 				m_DestinationsLoaded = true;
 			}
-			else
-				m_Destinations.clear ();
-			// One auxiliary address-book request per slow pass keeps the input
-			// loop responsive: the previous code issued up to four blocking
-			// requests (worst case ~12 s) in a single tick. The names still
-			// refresh in a bounded rotation and are rebuilt, not accumulated.
-			if (now >= m_NextDestinationsAux)
-			{
-				m_NextDestinationsAux = now + 6s;
-				switch (m_DestinationsAux++ % 3)
-				{
-				case 0:
-					m_AddressBookNames.clear ();
-					if (Request ("ADDRESSBOOK 200", payload, false)) ParseAddressBook (payload);
-					break;
-				case 1:
-					if (Request ("ADDRESSBOOK-BLOCKED 200", payload, false)) ParseBlockedAddresses (payload);
-					break;
-				default:
-					if (Request ("ADDRESSBOOK-SUBSCRIPTIONS 16", payload, false)) ParseSubscriptions (payload);
-					break;
-				}
-			}
+			break;
+		default: break;
 		}
+		return;
+	}
 
-		if (m_Tab == Tab::Logs && now >= m_NextLogs)
+	if (m_Tab == Tab::NetDb && !m_ShowTrust)
+	{
+		if (!m_WatchedBan.empty () && now >= m_NextBanStatus)
 		{
-			m_NextLogs = now + 1s;
-			std::string command = "LOGS " + std::to_string (m_LastLogSequence) + " 200";
+			m_NextBanStatus = now + 2s;
+			m_BanProgress.clear ();
+			if (Request ("NETDB-BAN-STATUS " + m_WatchedBan, payload))
+			{
+				const auto fields = Split (payload, '|');
+				if (fields.size () == 4 && ToU64 (fields[0]))
+				{
+					const auto phase = fields[1];
+					m_BanProgress = "#" + std::to_string (ToU64 (fields[0])) + " "
+						+ std::to_string (ToU64 (fields[2])) + "/" + std::to_string (ToU64 (fields[3])) + " ";
+					if (phase == "closed" && fields[2] == fields[3])
+						m_BanProgress += i2p::i18n::tr ("Sessions closed");
+					else if (phase == "pending") m_BanProgress += i2p::i18n::tr ("Closure pending");
+					else m_BanProgress += i2p::i18n::tr ("Closure not confirmed");
+				}
+				else m_BanProgress = i2p::i18n::tr ("No closure ticket");
+			}
+			return;
+		}
+		if (now >= m_NextNetDbList)
+		{
+			m_NextNetDbList = now + 5s;
+			auto filter = m_DirectoryFilter;
+			if (m_NetDbView == NetDbView::Routers)
+				filter += ":" + std::string (i2p::tui::RouterFilter::signatures[m_DirectorySignature])
+					+ ":" + std::string (i2p::tui::RouterFilter::encryption[m_DirectoryCrypto]);
+			const auto command = std::string (m_NetDbView == NetDbView::Routers
+				? "NETDB-PAGE routers " : "NETDB-PAGE leases ") + filter
+				+ " " + std::to_string (m_DirectoryOffset) + " "
+				+ std::to_string (m_DirectoryOffset ? m_DirectoryRevision : 0);
 			if (Request (command, payload))
 			{
-				ParseLogs (payload);
-				m_LogsLoaded = true;
+				const auto fields = ParseFieldMap (payload);
+				m_DirectoryTotal = ToU64 (MapValue (fields, "page.total"));
+				m_DirectoryRevision = ToU64 (MapValue (fields, "page.revision"));
+				m_DirectoryPartial = MapValue (fields, "page.partial") == "1";
+				if (MapValue (fields, "page.stale") == "1")
+				{
+					m_DirectoryOffset = 0;
+					m_Scroll = 0;
+					m_NextNetDbList = now;
+				}
+				if (m_NetDbView == NetDbView::Routers)
+					ParseNetDbRouters (payload);
+				else
+					ParseNetDbLeaseSets (payload);
 			}
+			return;
+		}
+		if (NetDbOverviewVisible () && now >= m_NextBlocklist)
+		{
+			m_NextBlocklist = now + 10s;
+			if (Request ("BLOCKLIST 200", payload, false)) ParseBlocklist (payload);
+			return;
 		}
 	}
 
-	if (m_Tab == Tab::Torrents) RefreshTorrents (now);
+	if (m_Tab == Tab::Destinations && now >= m_NextDestinationsAux)
+	{
+		m_NextDestinationsAux = now + 6s;
+		switch (m_DestinationsAux++ % 3)
+		{
+		case 0:
+			if (Request ("ADDRESSBOOK 200", payload, false)) ParseAddressBook (payload);
+			break;
+		case 1:
+			if (Request ("ADDRESSBOOK-BLOCKED 200", payload, false)) ParseBlockedAddresses (payload);
+			break;
+		default:
+			if (Request ("ADDRESSBOOK-SUBSCRIPTIONS 16", payload, false)) ParseSubscriptions (payload);
+			break;
+		}
+	}
 }
 
 /// @brief Rotate polling of torrent tunnels and selected-tunnel data.
@@ -2406,7 +2624,8 @@ void App::RefreshTorrents (std::chrono::steady_clock::time_point now)
 		{
 			const auto section = m_TorrentDetailTab == TorrentDetailTab::Files ? "files"
 				: m_TorrentDetailTab == TorrentDetailTab::Peers ? "peers" : "trackers";
-			if (Request (m_DetailPage.Request (m_TorrentTunnel, id, section), payload)) ParseTorrentDetail (payload);
+			if (Request (m_DetailPage.Request (m_TorrentTunnel, id, section), payload))
+				ParseTorrentDetail (payload, false);
 			return;
 		}
 		std::string command = "TORRENT-DETAIL " + std::to_string (m_TorrentTunnel) + " " + std::to_string (id);
@@ -2416,7 +2635,7 @@ void App::RefreshTorrents (std::chrono::steady_clock::time_point now)
 		if (m_TorrentCommentOffset > 0)
 			command += " " + std::to_string (m_TorrentCommentOffset) + " "
 				+ std::to_string (i2p::tui::MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST);
-		if (Request (command, payload)) ParseTorrentDetail (payload);
+		if (Request (command, payload)) ParseTorrentDetail (payload, true);
 	}
 }
 
@@ -2430,7 +2649,7 @@ void App::ParseState (const std::string & payload)
 		if (equals == std::string_view::npos) continue;
 		auto name = std::string (line.substr (0, equals));
 		if (name.size () > i2p::tui::MAX_FIELD_NAME) continue;
-		m_State[name] = i2p::tui::UnescapeValue (line.substr (equals + 1));
+		m_State[name] = BoundUtf8 (i2p::tui::UnescapeValue (line.substr (equals + 1)), 8192);
 	}
 
 	auto appendHistory = [] (std::deque<uint32_t> & history, std::string_view value)
@@ -2471,8 +2690,9 @@ void App::ParseNetDb (const std::string & payload)
 		if (equals == std::string_view::npos) continue;
 		auto name = std::string (line.substr (0, equals));
 		if (name.size () > i2p::tui::MAX_FIELD_NAME) continue;
-		m_NetDb[name] = i2p::tui::UnescapeValue (line.substr (equals + 1));
+		m_NetDb[name] = BoundUtf8 (i2p::tui::UnescapeValue (line.substr (equals + 1)), 8192);
 	}
+	m_Dirty = true;
 }
 
 void App::ParseNetDbRouters (const std::string & payload)
@@ -2607,6 +2827,7 @@ void App::ParsePeers (const std::string & payload)
 		m_Peers.push_back (std::move (row));
 		if (m_Peers.size () >= i2p::tui::MAX_PEER_RECORDS_PER_REQUEST) break;
 	}
+	m_Dirty = true;
 }
 
 void App::ParseConnections (const std::string & payload)
@@ -2642,21 +2863,29 @@ void App::ParseTunnels (const std::string & payload)
 		m_Tunnels.push_back (TunnelRow { std::string (parts[0]), std::string (parts[1]), std::string (parts[2]),
 			std::string (parts[3]), std::string (parts[4]) });
 	}
+	m_Dirty = true;
 }
 
 void App::ParseDestinations (const std::string & payload)
 {
-	m_Destinations.clear ();
+	m_LocalDestinations.clear ();
 	for (auto line : Split (payload, '\n'))
 	{
 		if (!line.starts_with ("destination=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (12));
 		auto separator = value.find ('|');
 		if (separator != std::string::npos) value.resize (separator);
-		if (m_Destinations.size () < 600) m_Destinations.push_back (std::move (value));
+		if (m_LocalDestinations.size () < 600)
+			m_LocalDestinations.push_back (BoundUtf8 (value, 1024));
 	}
+	m_Dirty = true;
 }
 
+// Load and validate one page of tunnel-pool editor rows. The response
+// must have 4..20 lines with matching offset/count and a `more` flag
+// consistent with the 16-row page limit, unique valid tickets and a
+// six-field numeric shape; any deviation rejects the whole page so a
+// stale or malformed snapshot cannot reach the apply step.
 void App::ReadPools (size_t offset)
 {
 	m_Dirty = true;
@@ -2764,43 +2993,75 @@ void App::ParseServices (const std::string & payload)
 
 void App::ParseAddressBook (const std::string & payload)
 {
+	std::vector<std::string> rows;
+	std::set<std::string> names;
 	for (auto line : Split (payload, '\n'))
 	{
 		if (!line.starts_with ("address=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (8));
 		auto parts = Split (value, '|');
 		if (parts.size () != 3) continue;
-		if (!parts[0].empty ()) m_AddressBookNames.insert (std::string (parts[0]));
+		if (!parts[0].empty ()) names.insert (std::string (parts[0]));
 		std::string row = "book " + std::string (parts[0]) + " -> " + std::string (parts[1]);
 		if (parts[2] == "1") row.append (" (blinded)");
-		// The server already bounds ADDRESSBOOK to 200 rows. Do not hide them
-		// behind the local-destination rows when both lists are populated.
-		if (m_Destinations.size () < 600) m_Destinations.push_back (std::move (row));
+		if (rows.size () < i2p::tui::MAX_ADDRESS_BOOK_RECORDS_PER_REQUEST)
+			rows.push_back (BoundUtf8 (row, 2048));
 	}
+	m_AddressBookRows = std::move (rows);
+	m_AddressBookNames = std::move (names);
 	m_Dirty = true;
 }
 
 void App::ParseBlockedAddresses (const std::string & payload)
 {
+	std::vector<std::string> rows;
 	for (auto line : Split (payload, '\n'))
 	{
 		if (!line.starts_with ("blocked=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (8));
 		if (value.empty ()) continue;
-		if (m_Destinations.size () < 600) m_Destinations.push_back ("blocked " + std::string (value));
+		if (rows.size () < i2p::tui::MAX_ADDRESS_BOOK_RECORDS_PER_REQUEST)
+			rows.push_back (BoundUtf8 ("blocked " + std::string (value), 1024));
 	}
+	m_BlockedAddresses = std::move (rows);
 	m_Dirty = true;
 }
 
 void App::ParseSubscriptions (const std::string & payload)
 {
+	std::vector<std::string> rows;
 	for (auto line : Split (payload, '\n'))
 	{
 		if (!line.starts_with ("subscription=")) continue;
 		auto value = i2p::tui::UnescapeValue (line.substr (13));
 		if (value.empty ()) continue;
-		if (m_Destinations.size () < 600) m_Destinations.push_back ("subscription " + std::string (value));
+		if (rows.size () < i2p::tui::MAX_SUBSCRIPTION_RECORDS_PER_REQUEST)
+			rows.push_back (BoundUtf8 ("subscription " + std::string (value), 1024));
 	}
+	m_Subscriptions = std::move (rows);
+	m_Dirty = true;
+}
+
+void App::ParseBlocklist (const std::string & payload)
+{
+	std::vector<std::string> rows;
+	bool recognized = false;
+	for (auto line : Split (payload, '\n'))
+	{
+		if (line.starts_with ("blocklist.banned="))
+		{
+			recognized = true;
+			auto value = i2p::tui::UnescapeValue (line.substr (17));
+			if (value.empty () || value.size () > i2p::tui::MAX_ROUTER_HASH_TEXT_LENGTH) continue;
+			if (rows.size () >= i2p::tui::MAX_BLOCKLIST_RECORDS_PER_REQUEST) break;
+			if (std::ranges::find (rows, value) == rows.end ()) rows.emplace_back (value);
+		}
+		else if (line.starts_with ("blocklist."))
+			recognized = true;
+	}
+	if (!recognized) return;
+	m_Blocklist = std::move (rows);
+	m_BlocklistLoaded = true;
 	m_Dirty = true;
 }
 
@@ -2824,6 +3085,7 @@ void App::ParseLogs (const std::string & payload)
 		m_Logs.push_back (std::move (row));
 		if (m_Logs.size () > 2000) m_Logs.pop_front ();
 	}
+	m_Dirty = true;
 }
 
 const std::string & App::Field (std::string_view name) const
@@ -3072,7 +3334,7 @@ void App::ParseTorrentDht (const std::string & payload)
 	m_Dirty = true;
 }
 
-void App::ParseTorrentDetail (const std::string & payload)
+void App::ParseTorrentDetail (const std::string & payload, bool commentResponse)
 {
 	int fallbackId = CurrentSelectedId ();
 	if (fallbackId < 0) fallbackId = m_TorrentDetail.info.id;
@@ -3115,15 +3377,12 @@ void App::ParseTorrentDetail (const std::string & payload)
 	const auto offset = std::min<uint64_t> (
 		field (comments, "comments.offset"), static_cast<uint64_t> (i2p::tui::MAX_TORRENT_COMMENT_OFFSET));
 	const int previousOffset = m_TorrentCommentOffset;
-	if (!comments.empty () && count == 0 && total > 0 && offset > 0)
-	{
-		const auto page = static_cast<uint64_t> (i2p::tui::MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST);
-		m_TorrentCommentOffset = static_cast<int> (std::min<uint64_t> (
-			((total - 1) / page) * page, static_cast<uint64_t> (i2p::tui::MAX_TORRENT_COMMENT_OFFSET)));
-		if (m_TorrentCommentOffset < 0) m_TorrentCommentOffset = 0;
-	}
-	else if (!comments.empty ())
-		m_TorrentCommentOffset = static_cast<int> (offset);
+	// Files/Peers/Trackers arrive through TORRENT-PAGE with a default
+	// comments slice at offset zero. Only a comments detail response may
+	// move the selected comment page; otherwise switching tabs would
+	// silently rewind the operator to the newest comments.
+	m_TorrentCommentOffset = i2p::tui::NextTorrentCommentOffset (
+		m_TorrentCommentOffset, commentResponse, !comments.empty (), total, count, offset);
 	if (m_TorrentCommentOffset != previousOffset) m_NextTorrentDetail = std::chrono::steady_clock::now ();
 	m_Dirty = true;
 }
@@ -3193,12 +3452,17 @@ bool App::SendAdminCommand (std::string_view command)
 		SetStatus ("daemon is not connected", true);
 		return false;
 	}
+	if (!i2p::tui::RequestLineFits (command.size ()))
+	{
+		SetStatus ("command is too long", true);
+		return false;
+	}
 	std::string payload;
 	if (!Request (command, payload)) return false;
 	bool accepted = ParseCommandResult (payload);
 	if (accepted)
 	{
-		m_NextRefresh = std::chrono::steady_clock::now ();
+		RefreshSoon ();
 		m_Dirty = true;
 	}
 	return accepted;
@@ -3283,7 +3547,7 @@ void App::BeginReloadTunnelsPrompt ()
 		SetStatus ("Tunnel preview unavailable", true);
 		return;
 	}
-	m_Tab = Tab::Services;
+	SelectTab (Tab::Services);
 	m_TunnelPreview = true;
 	ReadTunnelReport (0);
 }
@@ -3457,7 +3721,7 @@ void App::EditProfile (PromptKind kind, const std::string & input)
 		if (fields[0] == "v4")
 		{
 			const auto label = m_ProfileColumn == 17
-				? i2p::i18n::tr ("Reduce after idle seconds (30-86400, 0 off)")
+				? i2p::i18n::tr ("Reduce after idle seconds (30–86400, 0 off)")
 				: i2p::i18n::tr ("Suspend after idle seconds (later, 0 off)");
 			BeginPrompt (PromptKind::ManagedField, std::string (label) + ": ", fields[m_ProfileColumn]);
 			break;
@@ -3700,6 +3964,12 @@ void App::DropHosts ()
 	if (m_Connected && !id.empty ()) Request ("HOSTS-CANCEL " + id, ignored, false);
 }
 
+// Stage a hosts.txt transfer before operator confirmation. A local
+// import streams the selected file in 448-byte encoded parts under a
+// 20 s deadline and checks every reply's acknowledged byte offset and
+// final-part ticket condition; an export first validates the request
+// line with the daemon. Any failure leaves no confirmation prompt and
+// the ticket is cleared by DropHosts() or the next attempt.
 bool App::PreviewHosts (const std::string & input, bool exporting)
 {
 	DropHosts ();
@@ -3751,6 +4021,11 @@ bool App::PreviewHosts (const std::string & input, bool exporting)
 	return true;
 }
 
+// Download the staged hosts.txt in 4096-byte pages under a 20 s
+// deadline and create the local file exclusively through HostsFile().
+// The payload must end in LF; a partial or stalled transfer writes no
+// file, and the staging ticket is cleared only after every page
+// arrived.
 bool App::SaveHosts (const std::string & name)
 {
 	if (!HostsFilename (name) || m_HostsBytes <= 0 || m_HostsBytes > 1048576) return false;
@@ -3899,7 +4174,7 @@ void App::SendTorrentCommand (std::string_view command)
 		SetStatus ("daemon is not connected", true);
 		return;
 	}
-	if (command.size () > 4000)
+	if (!i2p::tui::RequestLineFits (command.size ()))
 	{
 		SetStatus ("command is too long", true);
 		return;
@@ -4374,7 +4649,7 @@ void App::CommitPrompt ()
 		}
 		if (!IsAffirmative (Trim (input)) || !i2p::tui::HTTPAgent::Parse (edit) || edit.find (':') == edit.npos) return;
 		std::string payload;
-		m_NextRefresh = std::chrono::steady_clock::now ();
+		RefreshSoon ();
 		if (!Request ("ADMIN HTTP-AGENT " + edit, payload)) return SetStatus ("Outcome unknown", true);
 		const auto result = MapValue (ParseFieldMap (payload), "agent.result");
 		if (result == "ok") SetStatus ("Applied", false);
@@ -4394,7 +4669,7 @@ void App::CommitPrompt ()
 		if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
 		if (!i2p::tui::HTTPCompressionOperand (edit) || edit.find (':') == edit.npos) return;
 		std::string payload;
-		m_NextRefresh = std::chrono::steady_clock::now ();
+		RefreshSoon ();
 		if (!Request ("ADMIN HTTP-GZIP " + edit, payload))
 			return SetStatus ("Outcome unknown", true);
 		const auto result = MapValue (ParseFieldMap (payload), "gzip.result");
@@ -4415,7 +4690,7 @@ void App::CommitPrompt ()
 		if (height < 12 || width < 68) return SetStatus ("Terminal too small", true);
 		if (!i2p::tui::TunnelTicket (ticket)) return;
 		std::string payload;
-		m_NextRefresh = std::chrono::steady_clock::now ();
+		RefreshSoon ();
 		if (!Request ("ADMIN TUNNEL-TLS-APPLY " + ticket, payload))
 			return SetStatus ("Outcome unknown", true);
 		const auto result = MapValue (ParseFieldMap (payload), "listener.result");
@@ -5060,7 +5335,7 @@ void App::CommitPrompt ()
 			return;
 		}
 		SetStatus (std::string (i2p::i18n::tr ("address added")), false);
-		m_NextRefresh = std::chrono::steady_clock::now ();
+		RefreshSoon ();
 		return;
 	}
 
@@ -5151,6 +5426,7 @@ void App::CommitPrompt ()
 		{
 			m_WatchedBan = kind == PromptKind::NetDbBan ? hash : "";
 			m_BanProgress.clear ();
+			m_NextBanStatus = std::chrono::steady_clock::now ();
 		}
 		return;
 	}
@@ -5570,11 +5846,7 @@ void App::CommitPrompt ()
 		}
 		else
 		{
-			auto separator = value.find ('|');
-			valid = valid && value.size () >= 4 && value[0] >= '0' && value[0] <= '5' && value[1] == ' '
-				&& separator != std::string::npos && separator >= 2
-				&& Utf16Units (value.substr (2, separator - 2)) <= 32
-				&& Utf16Units (value.substr (separator + 1)) <= 512;
+			valid = valid && i2p::tui::ValidLocalCommentInput (value);
 			command = "TORRENT-COMMENT-ADD ";
 		}
 		if (!valid)
@@ -6252,6 +6524,9 @@ void App::DrawStatus (int top, int height, int width)
 			m_Theme.Attributes (ThemeRole::Muted));
 		return;
 	}
+	const bool stale = !m_Connected && m_StateLoaded;
+	if (stale)
+		PutLine (row++, "  " + std::string (i2p::i18n::tr ("[stale]")), width, m_Theme.Attributes (ThemeRole::Error));
 	// The Status page has more rows than a 24-line terminal. Scroll over
 	// the fixed rows; the bandwidth history is only drawn on the first
 	// page so a scrolled view never hides a status field behind it.
@@ -6390,7 +6665,7 @@ void App::DrawStatus (int top, int height, int width)
 	const auto alerts = alarm.empty () ? std::vector<std::string> {} : WrapUtf8 (alarm, width);
 	const bool restart = i2p::util::SupervisedRestart::ValidGeneration (Field ("restart.generation"));
 	const auto pinned = static_cast<size_t> (i2p::tui::Dashboard::PinnedAlerts (
-		static_cast<int> (alerts.size ()), height, restart));
+		static_cast<int> (alerts.size ()), std::max (0, height - (stale ? 1 : 0)), restart));
 	for (size_t i = 0; i < pinned; ++i)
 		PutLine (row++, alerts[i], width, m_Theme.Attributes (ThemeRole::Error));
 	if (row < top + height && restart)
@@ -6712,6 +6987,11 @@ void App::DrawTunnels (int top, int height, int width)
 	}
 }
 
+bool App::NetDbOverviewVisible () const
+{
+	return !m_ShowTrust && !m_DirectorySignature && !m_DirectoryCrypto && m_DirectoryFilter == "all";
+}
+
 void App::DrawNetDb (int top, int height, int width)
 {
 	int row = top;
@@ -6732,18 +7012,28 @@ void App::DrawNetDb (int top, int height, int width)
 		if (it != m_NetDb.end ()) return it->second;
 		return Field (name);
 	};
-	auto show = [&] (std::string_view label, std::string value)
+	struct PageLine
 	{
-		if (row >= top + height) return;
-		PutLine (row++, "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (value), width);
+		std::string text;
+		int attributes = 0;
+	};
+	auto renderPage = [&] (const std::vector<PageLine> & lines)
+	{
+		const int available = std::max (0, top + height - row);
+		const int maximum = std::max (0, static_cast<int> (lines.size ()) - available);
+		m_NetDbScroll = std::clamp (m_NetDbScroll, 0, maximum);
+		for (int i = m_NetDbScroll; i < static_cast<int> (lines.size ()) && row < top + height; ++i)
+			PutLine (row++, lines[static_cast<size_t> (i)].text, width, lines[static_cast<size_t> (i)].attributes);
 	};
 	if (m_ShowTrust)
 	{
+		std::vector<PageLine> lines;
 		auto field = [&] (const std::string & key) { return MapValue (m_Trust, key); };
-		auto line = [&] (const std::string & text)
+		auto show = [&] (std::string_view label, std::string text)
 		{
-			if (row < top + height) PutLine (row++, "  " + text, width);
+			lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 });
 		};
+		auto line = [&] (std::string text) { lines.push_back ({ "  " + std::move (text), 0 }); };
 		if (m_ShowAccess)
 		{
 			line (std::string (i2p::i18n::tr ("K back | [ ] select | I import | X revoke")));
@@ -6756,6 +7046,7 @@ void App::DrawNetDb (int top, int height, int width)
 				show ("Expires (Unix time)", field (prefix + ".expires"));
 			}
 			else line ("0");
+			renderPage (lines);
 			return;
 		}
 		line (std::string (i2p::i18n::tr ("Trust at load time | t back | [ ] page")));
@@ -6763,9 +7054,11 @@ void App::DrawNetDb (int top, int height, int width)
 		const auto membership = field ("membership");
 		if (membership == "-" || i2p::data::IsLocalFamilyName (membership))
 			show ("Family | J change", membership);
-		const auto saved = field ("savedMembership");
-		if (saved == "-" || i2p::data::IsLocalFamilyName (saved))
-			show ("Next start | Y save", saved);
+		// The daemon omits savedMembership when no saved value exists;
+		// treat absence as the dash used by the save/remove dialog.
+		auto saved = field ("savedMembership");
+		if (saved.empty ()) saved = "-";
+		if (saved == "-" || i2p::data::IsLocalFamilyName (saved)) show ("Next start | Y save", std::move (saved));
 		line (std::string (i2p::i18n::tr ("Loaded / rejected / revoked / date or digest alerts")));
 		for (const std::string purpose : { "family", "reseed" })
 		{
@@ -6790,6 +7083,7 @@ void App::DrawNetDb (int top, int height, int width)
 			const auto hash = field (prefix + ".sha256");
 			line (hash.empty () ? std::string (i2p::i18n::tr ("unknown")) : hash);
 		}
+		renderPage (lines);
 		return;
 	}
 	// Timestamps are milliseconds since the epoch in the protocol; the
@@ -6800,8 +7094,17 @@ void App::DrawNetDb (int top, int height, int width)
 		if (text.empty ()) return std::string ();
 		return TimestampAged (ToU64 (text) / 1000);
 	};
-	if (!m_DirectorySignature && !m_DirectoryCrypto && m_DirectoryFilter == "all")
+	if (NetDbOverviewVisible ())
 	{
+		std::vector<PageLine> lines;
+		auto show = [&] (std::string_view label, std::string text)
+		{
+			lines.push_back ({ "  " + FitUtf8 (i2p::i18n::tr (label), 26) + std::move (text), 0 });
+		};
+		auto hint = [&] (std::string text)
+		{
+			lines.push_back ({ std::move (text), m_Theme.Attributes (ThemeRole::Muted) });
+		};
 		if (!m_BanProgress.empty ()) show ("Ban retirement", m_BanProgress);
 		show ("Routers", value ("netdb.routers"));
 		show ("Floodfills", value ("netdb.floodfills"));
@@ -6847,14 +7150,13 @@ void App::DrawNetDb (int top, int height, int width)
 				+ (value ("blocklist.loaded") == "1"
 						? ""
 						: std::string (" ") + std::string (i2p::i18n::tr ("(blocklist not loaded)"))));
-
-		if (row >= top + height) return;
-		PutLine (row++, "  " + std::string (i2p::i18n::tr ("e reseed now, b/u ban or unban a router hash")), width,
-			m_Theme.Attributes (ThemeRole::Muted));
-
-		if (row >= top + height) return;
-		PutLine (row++, i2p::i18n::tr ("Z export unsigned reseed ZIP"), width,
-			m_Theme.Attributes (ThemeRole::Muted));
+		if (m_BlocklistLoaded)
+		{
+			for (const auto & hash : m_Blocklist) show ("Hash", hash);
+		}
+		hint ("  " + std::string (i2p::i18n::tr ("e reseed now, b/u ban or unban a router hash")));
+		hint ("  " + std::string (i2p::i18n::tr ("Z export unsigned reseed ZIP")));
+		renderPage (lines);
 		if (row >= top + height) return;
 	}
 	const bool routers = m_NetDbView == NetDbView::Routers;
@@ -6999,7 +7301,10 @@ void App::DrawDestinations (int top, int height, int width)
 		else for (size_t i = 0; i < lines.size (); ++i) PutLine (top + static_cast<int> (i), lines[i], width);
 		return;
 	}
-	if (m_Destinations.empty ())
+	const size_t counts[]
+		= { m_LocalDestinations.size (), m_AddressBookRows.size (), m_BlockedAddresses.size (), m_Subscriptions.size () };
+	const size_t total = counts[0] + counts[1] + counts[2] + counts[3];
+	if (!total)
 	{
 		PutLine (top,
 			m_DestinationsLoaded
@@ -7018,11 +7323,21 @@ void App::DrawDestinations (int top, int height, int width)
 	if (!m_Connected) title += " " + std::string (i2p::i18n::tr ("[stale]"));
 	PutLine (top, title, width, m_Theme.Attributes (ThemeRole::Primary));
 	const int visible = std::max (0, height - 1);
-	const int maximum = std::max (0, static_cast<int> (m_Destinations.size ()) - visible);
+	const int maximum = std::max (0, static_cast<int> (total) - visible);
 	m_Scroll = std::clamp (m_Scroll, 0, maximum);
-	for (int i = m_Scroll; i < static_cast<int> (m_Destinations.size ()) && top + 1 + (i - m_Scroll) < top + height;
-		++i)
-		PutLine (top + 1 + (i - m_Scroll), "  " + m_Destinations[i], width);
+	auto rowAt = [&] (size_t index) -> std::string_view
+	{
+		if (index < counts[0]) return m_LocalDestinations[index];
+		index -= counts[0];
+		if (index < counts[1]) return m_AddressBookRows[index];
+		index -= counts[1];
+		if (index < counts[2]) return m_BlockedAddresses[index];
+		index -= counts[2];
+		return m_Subscriptions[index];
+	};
+	int row = top + 1;
+	for (size_t i = static_cast<size_t> (m_Scroll); i < total && row < top + height; ++i, ++row)
+		PutLine (row, "  " + std::string (rowAt (i)), width);
 }
 
 void App::DrawServices (int top, int height, int width)
@@ -7379,7 +7694,8 @@ void App::DrawHelp (int top, int height, int width)
 		"  [ / ]                   previous/next torrent tunnel", "", "  Torrent details",
 		"  Left/Right, Tab         general/files/peers/trackers/comments",
 		"  f                       set file priority (index 0|1|2)",
-		"  c / C / H / U           enable comments / add local comment / hide/unhide local ID",
+		"  c / C / j               enable comments / add local comment / edit my rating",
+		"  o / O                   toggle comment text / ratings display",
 		"  H / U                   hide or unhide a local comment id (asks [y/N])",
 		"  [ / ]                   previous/next comment page on the comments tab",
 		"  e / E                   edit metainfo comment / created-by (paused torrent)",
@@ -7841,11 +8157,10 @@ void App::BuildDetailTrackers (std::vector<std::string> & lines, const TorrentDe
 void App::BuildDetailComments (std::vector<std::string> & lines, const TorrentDetail & detail, int width) const
 {
 	lines.push_back ("  "
-		+ std::string (
-			i2p::i18n::tr ("c enable/disable | C add local comment | H/U hide/unhide local ID (confirmed)")));
+		+ std::string (i2p::i18n::tr (
+			"c enable/disable | C add | j my rating | H/U hide/unhide (confirmed) | o/O text/ratings")));
 	lines.push_back (
 		"  " + std::string (i2p::i18n::tr ("[ / ] previous/next comment page | author is an unverified pseudonym")));
-	lines.push_back ("  " + std::string (i2p::i18n::tr ("j edit my rating (one active vote)")));
 	if (detail.comments.empty ())
 	{
 		lines.push_back ("  " + std::string (i2p::i18n::tr ("no comment snapshot reported")));
@@ -8735,7 +9050,9 @@ void App::HandleKey (int key)
 		m_ShowAccess = false;
 		m_TrustOffset = 0;
 		m_Trust.clear ();
-		m_NextNetDbList = std::chrono::steady_clock::now ();
+		m_NetDbScroll = 0;
+		m_NextTabRefresh = std::chrono::steady_clock::now ();
+		m_NextNetDbList = m_NextTabRefresh;
 		return;
 	}
 	if (m_Tab == Tab::NetDb && m_ShowTrust)
@@ -8745,6 +9062,8 @@ void App::HandleKey (int key)
 			m_ShowAccess = !m_ShowAccess;
 			m_Trust.clear ();
 			m_AccessIndex = 0;
+			m_NetDbScroll = 0;
+			m_NextTabRefresh = std::chrono::steady_clock::now ();
 			return;
 		}
 		if (m_ShowAccess)
@@ -8768,15 +9087,20 @@ void App::HandleKey (int key)
 		case '[':
 			if (m_TrustOffset >= 6) m_TrustOffset -= 6;
 			m_Trust.clear ();
+			m_NetDbScroll = 0;
+			m_NextTabRefresh = std::chrono::steady_clock::now ();
 			return;
 		case ']':
 			if (m_TrustOffset + 6 < ToU64 (MapValue (m_Trust, "total"))) m_TrustOffset += 6;
 			m_Trust.clear ();
+			m_NetDbScroll = 0;
+			m_NextTabRefresh = std::chrono::steady_clock::now ();
 			return;
 		case 'J':
 		case 'Y':
 			m_SaveFamily = key == 'Y';
 			m_PreviousFamily = MapValue (m_Trust, m_SaveFamily ? "savedMembership" : "membership");
+			if (m_PreviousFamily.empty ()) m_PreviousFamily = "-";
 			if (m_PreviousFamily == "-" || i2p::data::IsLocalFamilyName (m_PreviousFamily))
 				BeginPrompt (PromptKind::FamilyName, "Installed family (- to leave): ");
 			return;
@@ -8801,6 +9125,7 @@ void App::HandleKey (int key)
 			m_DirectoryOffset += 200;
 		else return;
 		m_Scroll = 0;
+		m_NetDbScroll = 0;
 		m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
 		m_NextNetDbList = std::chrono::steady_clock::now ();
 		return;
@@ -8813,6 +9138,7 @@ void App::HandleKey (int key)
 		m_NetDbRoutersLoaded = m_NetDbLeaseSetsLoaded = false;
 		m_NetDbView = m_NetDbView == NetDbView::Routers ? NetDbView::LeaseSets : NetDbView::Routers;
 		m_Scroll = 0;
+		m_NetDbScroll = 0;
 		m_NextNetDbList = std::chrono::steady_clock::now ();
 		SetStatus (std::string (m_NetDbView == NetDbView::Routers ? i2p::i18n::tr ("netDb: router directory")
 																  : i2p::i18n::tr ("netDb: LeaseSet directory")),
@@ -8881,7 +9207,7 @@ void App::HandleKey (int key)
 			std::string payload;
 			const bool delivered = Request (command, payload);
 			const auto result = MapValue (ParseFieldMap (payload), "batch");
-			m_NextRefresh = std::chrono::steady_clock::now ();
+			RefreshSoon ();
 			if (!m_Review.Record (m_ServiceGroup.size (), end, delivered ? result : std::string {}))
 			{
 				if (delivered && result == "accepted") SetStatus ("Batch pending. Refresh before retrying.", false);
@@ -8963,18 +9289,13 @@ void App::HandleKey (int key)
 			m_ServiceOffset += key == '[' ? -16 : 16;
 			m_Scroll = m_ServiceSelection = 0;
 			m_TunnelServices.clear ();
-			m_NextRefresh = std::chrono::steady_clock::now ();
+			RefreshSoon ();
 			return;
 		}
 		if (key == 10 || key == 13)
 		{
 			if (const auto * service = SelectedTunnelService (); service && service->kind == "torrents")
-			{
-				m_Tab = Tab::Torrents;
-				m_Scroll = 0;
-				ScheduleTorrentRefresh (true);
-				m_Dirty = true;
-			}
+				SelectTab (Tab::Torrents);
 			return;
 		}
 		const int count = static_cast<int> (m_TunnelServices.size ());
@@ -9298,93 +9619,56 @@ void App::HandleKey (int key)
 	{
 	case 'q':
 	case 'Q': g_Stop = 1; return;
-	case '1':
-		m_Tab = Tab::Status;
-		m_Scroll = 0;
-		break;
-	case '2':
-		m_Tab = Tab::Peers;
-		m_Scroll = 0;
-		break;
-	case '3':
-		m_Tab = Tab::Tunnels;
-		m_Scroll = 0;
-		break;
-	case '4':
-		m_Tab = Tab::Torrents;
-		m_Scroll = 0;
-		ScheduleTorrentRefresh (true);
-		break;
-	case '5':
-		m_Tab = Tab::NetDb;
-		m_Scroll = 0;
-		m_NextNetDbList = std::chrono::steady_clock::now ();
-		break;
-	case '6':
-		m_Tab = Tab::Logs;
-		m_Scroll = 0;
-		break;
+	case '1': SelectTab (Tab::Status); break;
+	case '2': SelectTab (Tab::Peers); break;
+	case '3': SelectTab (Tab::Tunnels); break;
+	case '4': SelectTab (Tab::Torrents); break;
+	case '5': SelectTab (Tab::NetDb); break;
+	case '6': SelectTab (Tab::Logs); break;
 	case 'v':
-	case 'V':
-		m_Tab = Tab::Services;
-		m_Scroll = 0;
-		m_NextRefresh = std::chrono::steady_clock::now ();
-		break;
+	case 'V': SelectTab (Tab::Services); break;
 	case '7':
 	case '?':
-		m_Tab = Tab::Help;
-		m_Scroll = 0;
+		SelectTab (Tab::Help);
 		m_HelpScroll = 0;
 		break;
-	case '8':
-		m_Tab = Tab::Destinations;
-		m_Scroll = 0;
-		break;
-	case '9':
-		m_Tab = Tab::Config;
-		m_Scroll = 0;
-		break;
-	case '0':
-		m_Tab = Tab::Connections;
-		m_Scroll = 0;
-		m_NextRefresh = std::chrono::steady_clock::now ();
-		break;
+	case '8': SelectTab (Tab::Destinations); break;
+	case '9': SelectTab (Tab::Config); break;
+	case '0': SelectTab (Tab::Connections); break;
 	case '\t':
 	{
 		auto next = (static_cast<int> (m_Tab) + 1) % static_cast<int> (TAB_NAMES.size ());
-		m_Tab = static_cast<Tab> (next);
-		m_Scroll = 0;
-		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
-		if (m_Tab == Tab::NetDb) m_NextNetDbList = std::chrono::steady_clock::now ();
-		if (m_Tab == Tab::Connections) m_NextRefresh = std::chrono::steady_clock::now ();
+		SelectTab (static_cast<Tab> (next));
 		break;
 	}
 	case terminal::KEY_RIGHT:
 	{
 		auto next = (static_cast<int> (m_Tab) + 1) % static_cast<int> (TAB_NAMES.size ());
-		m_Tab = static_cast<Tab> (next);
-		m_Scroll = 0;
-		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
-		if (m_Tab == Tab::NetDb) m_NextNetDbList = std::chrono::steady_clock::now ();
-		if (m_Tab == Tab::Connections) m_NextRefresh = std::chrono::steady_clock::now ();
+		SelectTab (static_cast<Tab> (next));
 		break;
 	}
 	case terminal::KEY_LEFT:
 	{
 		auto previous = (static_cast<int> (m_Tab) + static_cast<int> (TAB_NAMES.size ()) - 1)
 			% static_cast<int> (TAB_NAMES.size ());
-		m_Tab = static_cast<Tab> (previous);
-		m_Scroll = 0;
-		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
-		if (m_Tab == Tab::NetDb) m_NextNetDbList = std::chrono::steady_clock::now ();
-		if (m_Tab == Tab::Connections) m_NextRefresh = std::chrono::steady_clock::now ();
+		SelectTab (static_cast<Tab> (previous));
 		break;
 	}
 	case 'r':
-		m_NextRefresh = std::chrono::steady_clock::now ();
+	{
+		const auto now = std::chrono::steady_clock::now ();
+		m_NextRefresh = now;
+		m_NextTabRefresh = now;
+		m_NextLogs = now;
+		m_NextNetDbList = now;
+		m_NextBanStatus = now;
+		m_NextBlocklist = now;
+		m_NextDestinationsAux = now;
+		if (!m_Connected) m_NextConnect = now;
 		if (m_Tab == Tab::Torrents) ScheduleTorrentRefresh (true);
 		m_Dirty = true;
 		return;
+	}
 	case 'l':
 		if (m_LogLevel > eLogCritical)
 			--m_LogLevel;
@@ -9396,8 +9680,13 @@ void App::HandleKey (int key)
 		{
 			if (m_HelpScroll > 0) --m_HelpScroll;
 		}
+		else if (m_Tab == Tab::NetDb)
+		{
+			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
+			if (scroll > 0) --scroll;
+		}
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
-			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
+			|| m_Tab == Tab::Services)
 		{
 			if (m_Scroll > 0) --m_Scroll;
 		}
@@ -9408,8 +9697,13 @@ void App::HandleKey (int key)
 	case terminal::KEY_DOWN:
 		if (m_Tab == Tab::Help)
 			++m_HelpScroll;
+		else if (m_Tab == Tab::NetDb)
+		{
+			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
+			scroll = std::min (scroll, INT_MAX - 1) + 1;
+		}
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
-			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
+			|| m_Tab == Tab::Services)
 			m_Scroll = std::min (m_Scroll, INT_MAX - 1) + 1;
 		else if (m_Scroll > 0)
 			--m_Scroll;
@@ -9418,8 +9712,13 @@ void App::HandleKey (int key)
 	case terminal::KEY_PPAGE:
 		if (m_Tab == Tab::Help)
 			m_HelpScroll = std::max (0, m_HelpScroll - 10);
+		else if (m_Tab == Tab::NetDb)
+		{
+			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
+			scroll = std::max (0, scroll - 10);
+		}
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
-			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
+			|| m_Tab == Tab::Services)
 			m_Scroll = std::max (0, m_Scroll - 10);
 		else
 			m_Scroll = std::min (m_Scroll, INT_MAX - 10) + 10;
@@ -9428,8 +9727,13 @@ void App::HandleKey (int key)
 	case terminal::KEY_NPAGE:
 		if (m_Tab == Tab::Help)
 			m_HelpScroll += 10;
+		else if (m_Tab == Tab::NetDb)
+		{
+			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
+			scroll = std::min (scroll, INT_MAX - 10) + 10;
+		}
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
-			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
+			|| m_Tab == Tab::Services)
 			m_Scroll = std::min (m_Scroll, INT_MAX - 10) + 10;
 		else if (m_Scroll > 10)
 			m_Scroll -= 10;
@@ -9440,6 +9744,11 @@ void App::HandleKey (int key)
 	case terminal::KEY_HOME:
 		if (m_Tab == Tab::Help)
 			m_HelpScroll = 0;
+		else if (m_Tab == Tab::NetDb)
+		{
+			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
+			scroll = 0;
+		}
 		else if (m_Tab == Tab::Peers || m_Tab == Tab::Tunnels || m_Tab == Tab::Logs)
 			// These views anchor at the newest/bottom row; a large offset
 			// clamps to the first row when drawn.
@@ -9451,10 +9760,15 @@ void App::HandleKey (int key)
 	case terminal::KEY_END:
 		if (m_Tab == Tab::Help)
 			m_HelpScroll = INT_MAX;
+		else if (m_Tab == Tab::NetDb)
+		{
+			auto & scroll = (m_ShowTrust || NetDbOverviewVisible ()) ? m_NetDbScroll : m_Scroll;
+			scroll = INT_MAX;
+		}
 		else if (m_Tab == Tab::Peers || m_Tab == Tab::Tunnels || m_Tab == Tab::Logs)
 			m_Scroll = 0;
 		else if (m_Tab == Tab::Status || m_Tab == Tab::Config || m_Tab == Tab::Destinations || m_Tab == Tab::Connections
-			|| m_Tab == Tab::NetDb || m_Tab == Tab::Services)
+			|| m_Tab == Tab::Services)
 			m_Scroll = INT_MAX;
 		m_Dirty = true;
 		return;

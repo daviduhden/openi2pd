@@ -489,7 +489,7 @@ namespace tui
 				if (configured > 0 || m_Mode == Mode::Monochrome) break;
 				switch (m_Mode)
 				{
-				case Mode::TrueColor: m_Mode = Mode::Ansi8; break;
+				case Mode::TrueColor: m_Mode = Mode::Palette256; break;
 				case Mode::Palette256: m_Mode = m_Colors >= 16 ? Mode::Ansi16 : Mode::Ansi8; break;
 				case Mode::Ansi16: m_Mode = Mode::Ansi8; break;
 				case Mode::Ansi8: m_Mode = Mode::Monochrome; break;

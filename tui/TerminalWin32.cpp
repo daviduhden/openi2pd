@@ -265,6 +265,7 @@ namespace tui
 			// reject malformed UTF-8 as one replacement unit instead of
 			// handing an unrepresentable code point to the VT stream.
 			using text::Decode;
+			using text::DisplayCodePoint;
 			using text::Encode;
 			using text::Unit;
 
@@ -519,10 +520,11 @@ namespace tui
 
 				std::uint32_t codePoint = unit.codePoint;
 
-				// Never pass control bytes from router data into the VT
-				// stream.  SanitizeText() already does this upstream; this
-				// is the terminal-level backstop against escape injection.
-				if (codePoint < 0x20 || codePoint == 0x7F) codePoint = '?';
+				// Never pass control, separator or format bytes from router
+				// data into the VT stream. SanitizeText() already does this
+				// upstream; this is the terminal-level backstop against
+				// escape injection and cell reordering.
+				codePoint = DisplayCodePoint (codePoint);
 
 				const int width = unit.width;
 				const std::string encoded = Encode (codePoint);

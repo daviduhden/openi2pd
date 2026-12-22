@@ -12,14 +12,25 @@
 
 namespace i2p::tui
 {
-	/// External single-reader observer. A delayed poll cannot
-	/// establish a producer stall during suspension.
+	/// External single-reader observer of router progress. A delayed
+	/// poll cannot establish a producer stall during suspension.
+	///
+	/// Observations are a monotonic sequence number plus the last
+	/// reported stall flag; a missing receipt never proves daemon
+	/// failure. One caller must own the object.
 	class ProgressWatch
 	{
 	public:
 		using Clock = std::chrono::steady_clock;
 
-		/// A missing receipt does not establish a daemon failure.
+		/// Classify one poll observation.
+		///
+		/// Returns `unavailable` when no receipt arrived, `observer-gap`
+		/// when time moves backward or the poll gap exceeds 6 s,
+		/// `sampling` on the first sequence or a lower restart,
+		/// `sampler-stalled`/`sampler-late` when the sequence has not
+		/// advanced for 30 s/10 s, `service-stalled` when the last
+		/// receipt reported a stall, and `progress` otherwise.
 		std::string_view Observe (Clock::time_point now, uint64_t sequence, bool stalled)
 		{
 			using namespace std::chrono_literals;

@@ -57,7 +57,7 @@ namespace tui
 	{
 		// The UNIX transport uses 5 second receive/send timeouts. Keep the
 		// same bound for one overlapped read or write; Stop() is checked
-		// every kPollMs even while an operation is outstanding.
+		// every PIPE_POLL_MS even while an operation is outstanding.
 		constexpr DWORD PIPE_IO_TIMEOUT_MS = 5000;
 		constexpr DWORD PIPE_POLL_MS = 250;
 		constexpr DWORD PIPE_BUFFER_SIZE = 64 * 1024;
@@ -66,6 +66,9 @@ namespace tui
 		// hold the single IPC instance forever or issue unlimited requests.
 		constexpr size_t PIPE_MAX_REQUESTS_PER_CONNECTION = 4096;
 		constexpr auto PIPE_MAX_CONNECTION_DURATION = std::chrono::minutes (30);
+		// A response must be drained within this budget, independent of
+		// the whole-connection expiration.
+		constexpr auto PIPE_SEND_TIMEOUT = std::chrono::seconds (5);
 		// Recreation budget. A local squatter, a rejected instance or a
 		// transient close can leave the name unowned; retry with a bounded
 		// 250 ms -> 5 s backoff and report one diagnostic per streak, not
@@ -298,7 +301,8 @@ namespace tui
 		HANDLE CreatePipeInstance (std::string & error);
 		bool ConnectClient (HANDLE pipe);
 		void HandleClient (HANDLE pipe);
-		bool WaitForIo (HANDLE pipe, OVERLAPPED & overlapped, DWORD timeoutMs, DWORD & transferred);
+		bool WaitForIo (
+			HANDLE pipe, OVERLAPPED & overlapped, DWORD timeoutMs, DWORD & transferred, bool logTimeout = true);
 		bool SendAll (
 			HANDLE pipe, HANDLE ioEvent, std::string_view data, std::chrono::steady_clock::time_point deadline);
 		void Run (HANDLE firstPipe);
@@ -422,60 +426,70 @@ namespace tui
 		DWORD reopenDelay = PIPE_REOPEN_MIN_MS;
 		size_t reopenFailures = 0;
 		std::string lastReopenError;
-		while (!m_Stop.load (std::memory_order_relaxed))
+		try
 		{
-			if (pipe == INVALID_HANDLE_VALUE)
+			while (!m_Stop.load (std::memory_order_relaxed))
 			{
-				std::string error;
-				pipe = CreatePipeInstance (error);
 				if (pipe == INVALID_HANDLE_VALUE)
 				{
-					if (m_Stop.load (std::memory_order_relaxed)) break;
-					++reopenFailures;
-					// The same failure repeating is one condition, not a
-					// stream of events: report it when it starts or changes,
-					// then wait the backoff before trying again.
-					if (error != lastReopenError)
+					std::string error;
+					pipe = CreatePipeInstance (error);
+					if (pipe == INVALID_HANDLE_VALUE)
 					{
-						lastReopenError = error;
-						LogPrint (eLogWarning, "TUI: Can't recreate named pipe: ", error);
+						if (m_Stop.load (std::memory_order_relaxed)) break;
+						++reopenFailures;
+						// The same failure repeating is one condition, not a
+						// stream of events: report it when it starts or changes,
+						// then wait the backoff before trying again.
+						if (error != lastReopenError)
+						{
+							lastReopenError = error;
+							LogPrint (eLogWarning, "TUI: Can't recreate named pipe: ", error);
+						}
+						WaitForSingleObject (m_StopEvent, reopenDelay);
+						reopenDelay = std::min (reopenDelay * 2, PIPE_REOPEN_MAX_MS);
+						continue;
 					}
-					WaitForSingleObject (m_StopEvent, reopenDelay);
-					reopenDelay = std::min (reopenDelay * 2, PIPE_REOPEN_MAX_MS);
-					continue;
+					if (reopenFailures)
+						LogPrint (
+							eLogInfo, "TUI: Named pipe serving again after ", reopenFailures, " failed attempts");
+					reopenFailures = 0;
+					lastReopenError.clear ();
+					reopenDelay = PIPE_REOPEN_MIN_MS;
 				}
-				if (reopenFailures)
-					LogPrint (eLogInfo, "TUI: Named pipe serving again after ", reopenFailures, " failed attempts");
-				reopenFailures = 0;
-				lastReopenError.clear ();
-				reopenDelay = PIPE_REOPEN_MIN_MS;
-			}
 
-			bool connected = ConnectClient (pipe);
-			if (connected)
-			{
-				HandleClient (pipe);
-				// Reuse the instance for the next client. Closing and
-				// recreating it would leave the pipe name unowned for a
-				// short interval, during which another local user could
-				// squat the name and deny the TUI service. The name stays
-				// continuously owned on the normal path.
-				if (!DisconnectNamedPipe (pipe))
+				bool connected = ConnectClient (pipe);
+				if (connected)
 				{
-					LogPrint (eLogWarning, "TUI: Can't reset named pipe instance: ", Win32ErrorText (GetLastError ()));
+					HandleClient (pipe);
+					// Reuse the instance for the next client. Closing and
+					// recreating it would leave the pipe name unowned for a
+					// short interval, during which another local user could
+					// squat the name and deny the TUI service. The name stays
+					// continuously owned on the normal path.
+					if (!DisconnectNamedPipe (pipe))
+					{
+						LogPrint (eLogWarning,
+							"TUI: Can't reset named pipe instance: ", Win32ErrorText (GetLastError ()));
+						CloseHandle (pipe);
+						pipe = INVALID_HANDLE_VALUE;
+					}
+				}
+				else
+				{
+					// The instance was aborted before a client connected (or
+					// ConnectNamedPipe failed). Do not reuse a partially
+					// completed overlapped state.
 					CloseHandle (pipe);
 					pipe = INVALID_HANDLE_VALUE;
+					if (!m_Stop.load (std::memory_order_relaxed)) WaitForSingleObject (m_StopEvent, 100);
 				}
 			}
-			else
-			{
-				// The instance was aborted before a client connected (or
-				// ConnectNamedPipe failed). Do not reuse a partially
-				// completed overlapped state.
-				CloseHandle (pipe);
-				pipe = INVALID_HANDLE_VALUE;
-				if (!m_Stop.load (std::memory_order_relaxed)) WaitForSingleObject (m_StopEvent, 100);
-			}
+		}
+		catch (...)
+		{
+			// A listener-thread allocation failure must not unwind through
+			// std::thread and terminate the daemon.
 		}
 		if (pipe != INVALID_HANDLE_VALUE) CloseHandle (pipe);
 	}
@@ -549,7 +563,8 @@ namespace tui
 		return connected;
 	}
 
-	bool Server::Impl::WaitForIo (HANDLE pipe, OVERLAPPED & overlapped, DWORD timeoutMs, DWORD & transferred)
+	bool Server::Impl::WaitForIo (
+		HANDLE pipe, OVERLAPPED & overlapped, DWORD timeoutMs, DWORD & transferred, bool logTimeout)
 	{
 		const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (timeoutMs);
 		for (;;)
@@ -568,7 +583,7 @@ namespace tui
 			{
 				CancelIoEx (pipe, &overlapped);
 				GetOverlappedResult (pipe, &overlapped, &transferred, TRUE);
-				LogPrint (eLogWarning, "TUI: Named pipe I/O timed out");
+				if (logTimeout) LogPrint (eLogWarning, "TUI: Named pipe I/O timed out");
 				return false;
 			}
 
@@ -651,14 +666,33 @@ namespace tui
 		// exceptions; this guard covers buffering and response framing.
 		try
 		{
-			// A pipe instance serves successive authorized clients.
-			// The HANDLE alone cannot identify a live connection.
+			// A pipe instance serves successive clients authorized by the
+			// pipe DACL at connect time; the HANDLE alone cannot identify
+			// a live connection.
 			const auto owner = NewHostsOwner ();
 			const auto connectionDeadline = std::chrono::steady_clock::now () + PIPE_MAX_CONNECTION_DURATION;
+			const auto sendDeadline = [&connectionDeadline] ()
+			{
+				return std::min (connectionDeadline, std::chrono::steady_clock::now () + PIPE_SEND_TIMEOUT);
+			};
 			size_t requests = 0;
 			std::string pending;
 			pending.reserve (MAX_REQUEST_LINE);
 			std::array<char, 1024> buffer { };
+			const auto handleLine = [&] (std::string_view line) -> bool
+			{
+				if (m_Stop.load (std::memory_order_relaxed)) return false;
+				if (std::chrono::steady_clock::now () >= connectionDeadline) return false;
+				if (++requests > PIPE_MAX_REQUESTS_PER_CONNECTION)
+				{
+					SendAll (pipe, ioEvent,
+						MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"), sendDeadline ());
+					return false;
+				}
+				auto response = Dispatch (line, owner);
+				if (!SendAll (pipe, ioEvent, response.response, sendDeadline ())) return false;
+				return !response.closeConnection;
+			};
 			while (!m_Stop.load (std::memory_order_relaxed))
 			{
 				const auto now = std::chrono::steady_clock::now ();
@@ -685,56 +719,21 @@ namespace tui
 							LogPrint (eLogWarning, "TUI: Named pipe read: ", Win32ErrorText (error));
 						break;
 					}
-					if (!WaitForIo (pipe, overlapped, readTimeout, received)) break;
+					// An idle read timeout is the normal per-client idle close,
+					// not a transport fault; only write timeouts are logged.
+					if (!WaitForIo (pipe, overlapped, readTimeout, received, false)) break;
 				}
 				if (!received) break;
 
-				pending.append (buffer.data (), static_cast<size_t> (received));
-				if (pending.size () > MAX_REQUEST_LINE + 1)
+				const auto feed = FeedRequestLines (
+					pending, std::string_view (buffer.data (), static_cast<size_t> (received)), handleLine);
+				if (feed == RequestLineFeed::Stopped) break;
+				if (feed == RequestLineFeed::TooLong)
 				{
 					SendAll (pipe, ioEvent, MakeErrorResponse (ErrorCode::MalformedRequest, "request too long"),
-						connectionDeadline);
+						sendDeadline ());
 					break;
 				}
-
-				bool closeConnection = false;
-				size_t newline = 0;
-				while ((newline = pending.find ('\n')) != std::string::npos)
-				{
-					if (m_Stop.load (std::memory_order_relaxed))
-					{
-						closeConnection = true;
-						break;
-					}
-					if (std::chrono::steady_clock::now () >= connectionDeadline)
-					{
-						closeConnection = true;
-						break;
-					}
-					if (++requests > PIPE_MAX_REQUESTS_PER_CONNECTION)
-					{
-						SendAll (pipe, ioEvent,
-							MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
-							connectionDeadline);
-						closeConnection = true;
-						break;
-					}
-					std::string_view line (pending.data (), newline);
-					if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
-					auto response = Dispatch (line, owner);
-					if (!SendAll (pipe, ioEvent, response.response, connectionDeadline))
-					{
-						closeConnection = true;
-						break;
-					}
-					pending.erase (0, newline + 1);
-					if (response.closeConnection)
-					{
-						closeConnection = true;
-						break;
-					}
-				}
-				if (closeConnection) break;
 			}
 		}
 		catch (...)

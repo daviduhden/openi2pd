@@ -41,6 +41,9 @@ static void TestRequests ()
 {
 	assert (ServiceField ("").empty ());
 	assert (ServiceField ("a|\n\r\x7f") == "a    ");
+	// Invalid UTF-8 is replaced and C1 controls become spaces, never
+	// passed through as malformed display bytes.
+	assert (ServiceField (std::string ("a\xC2\x80\xFF", 4)) == "a \xEF\xBF\xBD");
 	const std::string full (256, 'x');
 	assert (ServiceField (full) == full);
 	assert (ServiceField (full + "a") == full);
@@ -387,11 +390,143 @@ static void TestRequests ()
 	assert (!ParseRequest ("I2PDTUI/1 LOGS 0 999999").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 PEERS 0").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 STATE extra").has_value ());
+	// Invalid UTF-8 and C0/DEL/C1 controls are rejected before any command
+	// branch can copy them into a fixed operand.
+	for (const auto & bad : { std::string ("I2PDTUI/1 STATE\xFF"),
+			 std::string ("I2PDTUI/1 STATE\xC2\x80"), std::string ("I2PDTUI/1 STATE\t") })
+	{
+		const auto rejected = ParseRequest (bad);
+		assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
+	}
 	// Repeated separators are tolerated, leading/trailing whitespace is
 	// not.
 	assert (ParseRequest ("I2PDTUI/1  STATE").has_value ());
 	assert (!ParseRequest ("I2PDTUI/1 STATE ").has_value ());
 	assert (!ParseRequest (std::string (MAX_REQUEST_LINE + 1, 'A')).has_value ());
+}
+
+static void TestRequestLineFeed ()
+{
+	std::string pending;
+	std::vector<std::string> lines;
+	const auto collect = [&lines] (std::string_view line)
+	{
+		lines.emplace_back (line);
+		return true;
+	};
+	const std::string prefix = "I2PDTUI/1";
+	const std::string suffix = "PING";
+	const std::string longLine
+		= prefix + std::string (3000, ' ') + suffix;
+	std::string burst = longLine + "\n" + longLine + "\n";
+	assert (burst.size () > MAX_REQUEST_LINE + 1);
+	assert (FeedRequestLines (pending, std::string_view (burst).substr (0, 50), collect)
+		== RequestLineFeed::NeedMore);
+	assert (FeedRequestLines (pending, std::string_view (burst).substr (50), collect)
+		== RequestLineFeed::NeedMore);
+	assert (pending.empty () && lines.size () == 2 && lines[0] == longLine && lines[1] == longLine);
+
+	// A CRLF line is delivered without the terminator, including an exact
+	// MAX_REQUEST_LINE line.
+	lines.clear ();
+	const std::string exact
+		= prefix + std::string (MAX_REQUEST_LINE - prefix.size () - suffix.size (), ' ') + suffix;
+	assert (exact.size () == MAX_REQUEST_LINE);
+	assert (FeedRequestLines (pending, exact + "\r\n", collect) == RequestLineFeed::NeedMore);
+	assert (lines.size () == 1 && lines[0] == exact);
+
+	// A completed overlong line and an impossible partial tail both fail
+	// closed with the accumulator cleared.
+	lines.clear ();
+	std::string overlong (MAX_REQUEST_LINE + 1, 'A');
+	pending = overlong;
+	assert (FeedRequestLines (pending, "\n", collect) == RequestLineFeed::TooLong);
+	assert (pending.empty () && lines.empty ());
+	assert (FeedRequestLines (pending, std::string (MAX_REQUEST_LINE + 2, 'A'), collect)
+		== RequestLineFeed::TooLong);
+	assert (pending.empty () && lines.empty ());
+
+	// A false callback stops immediately and discards queued bytes.
+	int calls = 0;
+	const auto stop = [&calls] (std::string_view)
+	{
+		++calls;
+		return false;
+	};
+	assert (FeedRequestLines (pending, "a\nb\n", stop) == RequestLineFeed::Stopped);
+	assert (calls == 1 && pending.empty ());
+}
+
+static void TestCommentRequests ()
+{
+#ifndef NO_TORRENTS
+	static_assert (MAX_TORRENT_COMMENT_OWNER_UNITS == i2p::torrents::MAX_COMMENT_OWNER_UNITS,
+		"TUI and engine comment owner bounds must match");
+	static_assert (MAX_TORRENT_COMMENT_TEXT_UNITS == i2p::torrents::MAX_COMMENT_TEXT_UNITS,
+		"TUI and engine comment text bounds must match");
+#endif
+	const auto on = ParseRequest ("I2PDTUI/1 TORRENT-COMMENTS 0 3 ON");
+	assert (on && on->type == RequestType::TorrentCommentsEnable && on->argument == "ON");
+	const auto off = ParseRequest ("I2PDTUI/1 TORRENT-COMMENTS 0 3 OFF");
+	assert (off && off->type == RequestType::TorrentCommentsEnable && off->argument == "OFF");
+	{
+		const auto missing = ParseRequest ("I2PDTUI/1 TORRENT-COMMENTS 0 3");
+		assert (!missing && missing.error ().code == ErrorCode::BadArgument);
+	}
+	for (const auto * bad : { "on", "ON extra", "OFF extra", "ON\t" })
+	{
+		const auto rejected = ParseRequest (std::string ("I2PDTUI/1 TORRENT-COMMENTS 0 3 ") + bad);
+		assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
+	}
+	const auto add = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 author|text");
+	assert (add && add->type == RequestType::TorrentCommentAdd && add->argument == "4 author|text");
+	// Anonymous rating-only comments and text containing a pipe are valid.
+	const auto ratingOnly = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 5 |");
+	assert (ratingOnly && ratingOnly->argument == "5 |");
+	const auto pipedText = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 0 a|b|c");
+	assert (pipedText && pipedText->argument == "0 a|b|c");
+	const std::string ownerLimit (MAX_TORRENT_COMMENT_OWNER_UNITS, 'o');
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 " + ownerLimit + "|x"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 " + ownerLimit + "o|x"));
+	const std::string textLimit (MAX_TORRENT_COMMENT_TEXT_UNITS, 't');
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 0 a|" + textLimit));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 0 a|" + textLimit + "t"));
+	const std::string emoji = "\xF0\x9F\x98\x80";
+	std::string emojiOwner;
+	for (int i = 0; i < 16; ++i) emojiOwner += emoji;
+	assert (ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 " + emojiOwner + "|x"));
+	assert (!ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 4 " + emojiOwner + emoji + "|x"));
+	for (const auto * bad : { "6 a|b", "-1 a|b", "99999999999999999999 a|b", "4", "4 missing-pipe",
+			 "0 |", "0 a|", "4 a|b\xC2\x80", "4 a\xFF|b" })
+	{
+		const auto rejected = ParseRequest (std::string ("I2PDTUI/1 TORRENT-COMMENT-ADD 0 3 ") + bad);
+		assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
+	}
+	const auto hide = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 42");
+	assert (hide && hide->type == RequestType::TorrentCommentHide && hide->argument == "42");
+	const auto unhide = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3 42");
+	assert (unhide && unhide->type == RequestType::TorrentCommentUnhide && unhide->argument == "42");
+	const auto canonical = ParseRequest ("I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 0042");
+	assert (canonical && canonical->argument == "42");
+	const auto maxId = ParseRequest (
+		"I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 " + std::to_string (MAX_TORRENT_COMMENT_ID));
+	assert (maxId && maxId->argument == std::to_string (MAX_TORRENT_COMMENT_ID));
+	for (const char * command : { "I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3",
+			 "I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3" })
+	{
+		const auto missing = ParseRequest (command);
+		assert (!missing && missing.error ().code == ErrorCode::BadArgument);
+	}
+	for (const auto * bad : { "0", "-1", "42 extra", "18446744073709551616",
+			 "9223372036854775807", "999999999999999999999999999999" })
+	{
+		for (const char * command : { "I2PDTUI/1 TORRENT-COMMENT-HIDE 0 3 ",
+				 "I2PDTUI/1 TORRENT-COMMENT-UNHIDE 0 3 " })
+		{
+			const auto rejected = ParseRequest (std::string (command) + bad);
+			assert (!rejected && rejected.error ().code == ErrorCode::BadArgument);
+		}
+	}
 }
 
 static void TestBoundedContainerWrites ()
@@ -557,6 +692,24 @@ static void TestFraming ()
 	AppendField (names, "", "ignored");
 	AppendField (names, std::string (MAX_FIELD_NAME + 1, 'n'), "ignored");
 	assert (names.empty ());
+
+	// Field names are restricted to wire identifier bytes; injection
+	// attempts are dropped just like empty or overlong names.
+	std::string invalidNames;
+	AppendField (invalidNames, "bad name", "ignored");
+	AppendField (invalidNames, "bad=name", "ignored");
+	AppendField (invalidNames, "bad\nname", "ignored");
+	AppendField (invalidNames, "bad\xC2\x80name", "ignored");
+	assert (invalidNames.empty ());
+
+	// Values sanitize invalid UTF-8 and C1/C0 controls while preserving
+	// the existing LF/CR/backslash wire escapes.
+	std::string sanitized;
+	AppendField (sanitized, "value", std::string_view ("\xFF\xC2\x80x", 4));
+	assert (sanitized == "value=\xEF\xBF\xBD x\n");
+	sanitized.clear ();
+	AppendField (sanitized, "value", std::string_view ("a\0b", 3));
+	assert (sanitized == "value=a b\n");
 
 	auto frame = MakeErrorResponse (ErrorCode::ResponseTooLarge, "too big");
 	auto newline = frame.find ('\n');
@@ -1467,6 +1620,8 @@ int main ()
 		test ();
 	};
 	run ("requests", &TestRequests);
+	run ("request-line-feed", &TestRequestLineFeed);
+	run ("comment-requests", &TestCommentRequests);
 	run ("bounded-container-writes", &TestBoundedContainerWrites);
 	run ("admin-commands", &TestAdminCommands);
 	run ("tunnel-reseed-admin", &TestTunnelAndReseedAdminVerbs);

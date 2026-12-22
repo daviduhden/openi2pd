@@ -120,7 +120,9 @@ namespace tui
 		 * console modes and the alternate screen. Set a UTF-8 LC_CTYPE
 		 * before POSIX initialization so rendering and width measurement
 		 * agree. Call Shutdown on every exit path to restore terminal
-		 * state, including after a partially successful Init.
+		 * state, including after a partially successful Init. All calls
+		 * must run on the single console thread; there is no internal
+		 * locking.
 		 */
 		bool Init ();
 		void Shutdown ();

@@ -23,6 +23,8 @@
 #include <cstring>
 #include <fcntl.h>
 #include <fstream>
+#include <limits>
+#include <poll.h>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/time.h>
@@ -36,6 +38,9 @@
 
 #ifndef MSG_NOSIGNAL
 #define MSG_NOSIGNAL 0
+#endif
+#ifndef MSG_DONTWAIT
+#define MSG_DONTWAIT 0
 #endif
 
 namespace i2p
@@ -129,6 +134,37 @@ namespace tui
 		// case fails immediately with ECONNREFUSED.
 		constexpr auto CONNECT_TIMEOUT = std::chrono::seconds (2);
 		constexpr auto CONNECT_RETRY_INTERVAL = std::chrono::milliseconds (20);
+		constexpr auto REQUEST_TIMEOUT = std::chrono::seconds (3);
+		using SteadyClock = std::chrono::steady_clock;
+
+		// Wait until the socket is ready or the one request deadline
+		// expires. Every partial read/write of an exchange shares this
+		// deadline so a peer trickling one byte per syscall cannot extend
+		// the wait indefinitely.
+		i2p::expected<void, std::string> WaitForFd (int fd, short events, SteadyClock::time_point deadline)
+		{
+			for (;;)
+			{
+				const auto now = SteadyClock::now ();
+				if (now >= deadline) return i2p::unexpected ("request timed out");
+				const auto remaining = std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
+				pollfd descriptor { fd, events, 0 };
+				const int timeout = remaining > 0
+					? static_cast<int> (std::min<long long> (remaining, std::numeric_limits<int>::max ()))
+					: 1;
+				const int result = ::poll (&descriptor, 1, timeout);
+				if (result < 0)
+				{
+					if (errno == EINTR) continue;
+					return i2p::unexpected (std::string ("poll: ") + strerror (errno));
+				}
+				if (result == 0) continue;
+				if (descriptor.revents & POLLNVAL) return i2p::unexpected ("socket is not open");
+				// Let recv/send report HUP/ERR with their normal error text;
+				// data may still be readable before an orderly close.
+				return { };
+			}
+		}
 	}
 
 	i2p::expected<ClientOptions, std::string> ParseOptions (int argc, char * argv[])
@@ -180,6 +216,8 @@ namespace tui
 			}
 			else if (arg.starts_with ("--conf="))
 				options.configPath = std::string (arg.substr (7));
+			else if (arg.starts_with ("--config="))
+				options.configPath = std::string (arg.substr (9));
 			else
 				return i2p::unexpected ("unknown option: " + std::string (arg));
 		}
@@ -255,8 +293,8 @@ namespace tui
 		i2p::expected<std::string, RequestError> Request (std::string_view command);
 
 	private:
-		i2p::expected<std::string, std::string> ReadLine (size_t limit);
-		i2p::expected<std::string, std::string> ReadExact (size_t size);
+		i2p::expected<std::string, std::string> ReadLine (size_t limit, SteadyClock::time_point deadline);
+		i2p::expected<std::string, std::string> ReadExact (size_t size, SteadyClock::time_point deadline);
 
 		std::string m_Path;
 		int m_Fd { -1 };
@@ -264,13 +302,15 @@ namespace tui
 
 	i2p::expected<void, std::string> Client::Impl::Connect ()
 	{
-		// One attempt, no retry loop: App::ConnectIfNeeded owns the reconnect
-		// cadence (two seconds while disconnected) and keeps the failure text
-		// on screen, so retrying here would hide a missing daemon behind a
-		// blocked event loop. The console runs this on its only thread, so the
-		// connect itself is bounded: a blocking AF_UNIX connect() waits while
-		// the listener's accept queue is full, which would freeze the whole
-		// user interface with no way to interrupt it.
+		// One bounded connect attempt per call, with no daemon-reconnect
+		// loop: App::ConnectIfNeeded owns the reconnect cadence (two
+		// seconds while disconnected) and keeps the failure text on
+		// screen, so retrying a refused daemon here would hide a missing
+		// daemon behind a blocked event loop. Inside the attempt, a
+		// nonblocking AF_UNIX connect is retried for temporary queue-full
+		// states only until CONNECT_TIMEOUT, because the console runs on
+		// its only thread and would otherwise freeze with no way to
+		// interrupt it.
 		//
 		// A path that does not fit sun_path (including the terminating NUL)
 		// is rejected before the socket exists rather than truncated.
@@ -316,8 +356,9 @@ namespace tui
 			close (fd);
 			return i2p::unexpected (std::string ("connect: ") + strerror (connectError));
 		}
-		// The request path relies on blocking reads whose deadline comes from
-		// SO_RCVTIMEO/SO_SNDTIMEO, not from the socket status flags.
+		// The request path polls each wait against one absolute request
+		// deadline and issues nonblocking send/recv, so it restores the
+		// original blocking status flags for callers that expect them.
 		if (fcntl (fd, F_SETFL, statusFlags) != 0)
 		{
 			const int error = errno;
@@ -326,11 +367,9 @@ namespace tui
 		}
 
 		timeval timeout { 3, 0 };
-		// Per-recv/send deadlines, installed only after a successful connect.
-		// They bound every later call individually, so a stalled daemon turns
-		// into an EAGAIN that the request path reports as a transport failure
-		// (and disconnects, because the stream position is then unknown)
-		// rather than a console that never returns.
+		// Kernel timeouts are a backstop only. The request path polls every
+		// wait against one absolute request deadline and uses nonblocking
+		// send/recv, so a peer trickling bytes cannot extend the exchange.
 		setsockopt (fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, sizeof (timeout));
 		setsockopt (fd, SOL_SOCKET, SO_SNDTIMEO, &timeout, sizeof (timeout));
 		m_Fd = fd;
@@ -346,21 +385,24 @@ namespace tui
 		}
 	}
 
-	i2p::expected<std::string, std::string> Client::Impl::ReadLine (size_t limit)
+	i2p::expected<std::string, std::string> Client::Impl::ReadLine (size_t limit, SteadyClock::time_point deadline)
 	{
 		// One byte at a time so the payload that follows the header stays in
 		// the socket buffer: over-reading would consume the next frame and
 		// leave the connection unusable even after a well-formed remote
-		// error.
+		// error. Each byte waits against the request deadline, not a fresh
+		// per-call timeout.
 		std::string line;
 		line.reserve (std::min (limit, size_t (128)));
 		for (;;)
 		{
+			auto ready = WaitForFd (m_Fd, POLLIN, deadline);
+			if (!ready) return i2p::unexpected ("recv: " + ready.error ());
 			char ch = 0;
-			auto received = ::recv (m_Fd, &ch, 1, 0);
+			auto received = ::recv (m_Fd, &ch, 1, MSG_DONTWAIT);
 			if (received < 0)
 			{
-				if (errno == EINTR) continue;
+				if (errno == EINTR || errno == EAGAIN) continue;
 				return i2p::unexpected (std::string ("recv: ") + strerror (errno));
 			}
 			if (received == 0) return i2p::unexpected ("connection closed");
@@ -370,16 +412,18 @@ namespace tui
 		}
 	}
 
-	i2p::expected<std::string, std::string> Client::Impl::ReadExact (size_t size)
+	i2p::expected<std::string, std::string> Client::Impl::ReadExact (size_t size, SteadyClock::time_point deadline)
 	{
 		std::string data (size, '\0');
 		size_t offset = 0;
 		while (offset < size)
 		{
-			auto received = ::recv (m_Fd, data.data () + offset, size - offset, 0);
+			auto ready = WaitForFd (m_Fd, POLLIN, deadline);
+			if (!ready) return i2p::unexpected ("recv: " + ready.error ());
+			auto received = ::recv (m_Fd, data.data () + offset, size - offset, MSG_DONTWAIT);
 			if (received < 0)
 			{
-				if (errno == EINTR) continue;
+				if (errno == EINTR || errno == EAGAIN) continue;
 				return i2p::unexpected (std::string ("recv: ") + strerror (errno));
 			}
 			if (received == 0) return i2p::unexpected ("connection closed during response");
@@ -392,10 +436,12 @@ namespace tui
 	{
 		if (m_Fd < 0) return i2p::unexpected (RequestError { RequestErrorKind::NotConnected, "not connected" });
 		if (command.find ('\n') != std::string_view::npos || command.find ('\r') != std::string_view::npos)
-			return i2p::unexpected (RequestError { RequestErrorKind::Protocol, "command contains a line break" });
+			return i2p::unexpected (RequestError { RequestErrorKind::Local, "command contains a line break" });
+		if (!RequestLineFits (command.size ()))
+			return i2p::unexpected (RequestError { RequestErrorKind::Local, "request line is too long" });
 
 		std::string request;
-		request.reserve (command.size () + 10);
+		request.reserve (command.size () + REQUEST_LINE_PREFIX_SIZE + 1);
 		request.append (PROTOCOL_NAME);
 		request.push_back ('/');
 		request.append (std::to_string (PROTOCOL_VERSION));
@@ -403,16 +449,24 @@ namespace tui
 		request.append (command);
 		request.push_back ('\n');
 
+		const auto deadline = SteadyClock::now () + REQUEST_TIMEOUT;
 		size_t offset = 0;
 		// MSG_NOSIGNAL keeps a vanished daemon from raising SIGPIPE; the
 		// partial-write loop exists because a UNIX stream socket may accept
-		// fewer bytes than requested even for a short request line.
+		// fewer bytes than requested even for a short request line. Every
+		// write and read below uses the same absolute deadline.
 		while (offset < request.size ())
 		{
-			auto sent = ::send (m_Fd, request.data () + offset, request.size () - offset, MSG_NOSIGNAL);
+			auto ready = WaitForFd (m_Fd, POLLOUT, deadline);
+			if (!ready)
+			{
+				Disconnect ();
+				return i2p::unexpected (RequestError { RequestErrorKind::Transport, "send: " + ready.error () });
+			}
+			auto sent = ::send (m_Fd, request.data () + offset, request.size () - offset, MSG_NOSIGNAL | MSG_DONTWAIT);
 			if (sent < 0)
 			{
-				if (errno == EINTR) continue;
+				if (errno == EINTR || errno == EAGAIN) continue;
 				int error = errno;
 				Disconnect ();
 				return i2p::unexpected (
@@ -427,7 +481,7 @@ namespace tui
 			offset += static_cast<size_t> (sent);
 		}
 
-		auto headerLine = ReadLine (128);
+		auto headerLine = ReadLine (128, deadline);
 		if (!headerLine)
 		{
 			Disconnect ();
@@ -442,7 +496,7 @@ namespace tui
 			return i2p::unexpected (RequestError {
 				RequestErrorKind::Protocol, std::string ("protocol error: ") + std::string (header.error ().message) });
 		}
-		auto payload = ReadExact (header->payloadSize);
+		auto payload = ReadExact (header->payloadSize, deadline);
 		if (!payload)
 		{
 			Disconnect ();

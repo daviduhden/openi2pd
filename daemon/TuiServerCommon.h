@@ -241,11 +241,26 @@ namespace tui
 	inline constexpr size_t ADMIN_COMMAND_QUEUE_CAPACITY = 8;
 	inline constexpr auto ADMIN_COMMAND_TIMEOUT = std::chrono::milliseconds (2000);
 
+	/// Read-only queue availability for status panels.
+	struct AdminQueueStatus
+	{
+		bool running = false;
+		bool busy = false;
+		size_t pending = 0;
+		size_t capacity = ADMIN_COMMAND_QUEUE_CAPACITY;
+	};
+
 	// Start/stop the single daemon-owned executor. Start fails if it is
 	// already running or the executor is null. The queue is fixed-capacity
 	// and Submit never allocates.
 	bool StartAdminCommandQueue (AdminCommandExecutor executor);
 	void StopAdminCommandQueue ();
+	/// Snapshot queue state under the queue mutex; no allocation occurs.
+	AdminQueueStatus GetAdminQueueStatus ();
+
+	/// Redact secret-key values and sanitize one recent log line for the
+	/// local administrative wire. The result is bounded to 512 bytes.
+	std::string SanitizeTuiLogText (std::string_view text);
 
 	/*
 	 * Enqueue one typed command and wait up to timeout for its result.

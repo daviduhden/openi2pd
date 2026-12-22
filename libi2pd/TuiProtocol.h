@@ -125,21 +125,160 @@ namespace tui
 	inline constexpr size_t MAX_TUNNEL_RECORDS_PER_REQUEST = 200;
 	inline constexpr size_t MAX_SERVICE_RECORDS_PER_REQUEST = 200;
 
+	// Bounds shared with TorrentsComments. The engine performs the same
+	// checks as defense in depth; the wire parser validates them before
+	// dispatch.
+	inline constexpr size_t MAX_TORRENT_COMMENT_OWNER_UNITS = 32;
+	inline constexpr size_t MAX_TORRENT_COMMENT_TEXT_UNITS = 512;
+	inline constexpr uint64_t MAX_TORRENT_COMMENT_ID
+		= static_cast<uint64_t> (std::numeric_limits<int64_t>::max ()) - 1;
+
+	namespace detail
+	{
+		struct Utf8Scalar
+		{
+			uint32_t codePoint = 0;
+			size_t length = 1;
+			bool valid = false;
+		};
+
+		// Strict UTF-8 scalar decoder: overlong forms, surrogates,
+		// values above U+10FFFF, stray continuations and truncated tails
+		// are invalid and consume one byte so callers make progress.
+		inline Utf8Scalar DecodeUtf8Scalar (std::string_view text, size_t offset) noexcept
+		{
+			Utf8Scalar scalar;
+			if (offset >= text.size ()) return scalar;
+			const auto lead = static_cast<unsigned char> (text[offset]);
+			if (lead < 0x80)
+			{
+				scalar.codePoint = lead;
+				scalar.valid = true;
+				return scalar;
+			}
+			size_t extra = 0;
+			uint32_t value = 0;
+			unsigned char secondMinimum = 0x80;
+			unsigned char secondMaximum = 0xBF;
+			if (lead >= 0xC2 && lead <= 0xDF)
+			{
+				extra = 1;
+				value = lead & 0x1F;
+			}
+			else if (lead >= 0xE0 && lead <= 0xEF)
+			{
+				extra = 2;
+				value = lead & 0x0F;
+				if (lead == 0xE0)
+					secondMinimum = 0xA0;
+				else if (lead == 0xED)
+					secondMaximum = 0x9F;
+			}
+			else if (lead >= 0xF0 && lead <= 0xF4)
+			{
+				extra = 3;
+				value = lead & 0x07;
+				if (lead == 0xF0)
+					secondMinimum = 0x90;
+				else if (lead == 0xF4)
+					secondMaximum = 0x8F;
+			}
+			else
+				return scalar;
+			if (offset + extra >= text.size ()) return scalar;
+			for (size_t index = 1; index <= extra; ++index)
+			{
+				const auto next = static_cast<unsigned char> (text[offset + index]);
+				if (index == 1)
+				{
+					if (next < secondMinimum || next > secondMaximum) return scalar;
+				}
+				else if ((next & 0xC0) != 0x80)
+					return scalar;
+				value = (value << 6) | (next & 0x3F);
+			}
+			scalar.codePoint = value;
+			scalar.length = extra + 1;
+			scalar.valid = true;
+			return scalar;
+		}
+
+		inline bool IsUnsafeControl (uint32_t codePoint, bool keepTab = false) noexcept
+		{
+			if (codePoint == '\t') return !keepTab;
+			if (codePoint < 0x20) return true;
+			if (codePoint == 0x7F) return true;
+			return codePoint >= 0x80 && codePoint <= 0x9F;
+		}
+
+		inline bool IsSafeUtf8Text (std::string_view text) noexcept
+		{
+			for (size_t offset = 0; offset < text.size ();)
+			{
+				const auto scalar = DecodeUtf8Scalar (text, offset);
+				if (!scalar.valid || IsUnsafeControl (scalar.codePoint)) return false;
+				offset += scalar.length;
+			}
+			return true;
+		}
+
+		// Validate one display text and count UTF-16 code units, matching
+		// the engine comment bounds without depending on libi2pd_client.
+		inline std::optional<size_t> SafeUtf16Units (std::string_view text, size_t maximum) noexcept
+		{
+			size_t units = 0;
+			for (size_t offset = 0; offset < text.size ();)
+			{
+				const auto scalar = DecodeUtf8Scalar (text, offset);
+				if (!scalar.valid || IsUnsafeControl (scalar.codePoint)) return std::nullopt;
+				units += scalar.codePoint >= 0x10000 ? 2 : 1;
+				if (units > maximum) return std::nullopt;
+				offset += scalar.length;
+			}
+			return units;
+		}
+
+		// Replace unsafe controls with spaces, invalid bytes with U+FFFD and
+		// stop on a scalar boundary at an optional byte budget.
+		inline std::string SafeDisplayText (std::string_view text, size_t maxBytes = 0)
+		{
+			constexpr std::string_view replacement = "\xEF\xBF\xBD";
+			std::string result;
+			result.reserve (maxBytes ? std::min (text.size (), maxBytes) : text.size ());
+			for (size_t offset = 0; offset < text.size ();)
+			{
+				const auto scalar = DecodeUtf8Scalar (text, offset);
+				if (!scalar.valid)
+				{
+					if (maxBytes && result.size () + replacement.size () > maxBytes) break;
+					result.append (replacement);
+					++offset;
+					continue;
+				}
+				if (IsUnsafeControl (scalar.codePoint))
+				{
+					if (maxBytes && result.size () + 1 > maxBytes) break;
+					result.push_back (' ');
+				}
+				else
+				{
+					if (maxBytes && result.size () + scalar.length > maxBytes) break;
+					result.append (text.substr (offset, scalar.length));
+				}
+				offset += scalar.length;
+			}
+			return result;
+		}
+	}
+
 	/// Copy one public service field for pipe-delimited TUI/JNI rows.
 	/// Bound before allocating and never split a valid UTF-8 scalar.
-	/// Original malformed input still requires display sanitization.
+	/// Invalid UTF-8 becomes U+FFFD; controls, C1 and '|' become spaces.
 	inline std::string ServiceField (std::string_view text)
 	{
-		constexpr size_t cap = 256;
-		if (text.size () > cap)
-		{
-			size_t end = cap;
-			while (end && (static_cast<unsigned char> (text[end]) & 0xc0) == 0x80) --end;
-			text = text.substr (0, end);
-		}
-		std::string field (text);
+		std::string field = detail::SafeDisplayText (text, 256);
 		for (auto & ch : field)
-			if (ch == '|' || static_cast<unsigned char> (ch) < 0x20 || ch == 0x7f) ch = ' ';
+			if (ch == '|') ch = ' ';
 		return field;
 	}
 
@@ -670,9 +809,8 @@ namespace tui
 			if (rest.find ('\0') != std::string_view::npos || rest.find ('\r') != std::string_view::npos
 				|| rest.find ('\n') != std::string_view::npos)
 				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid argument character" });
-			for (const unsigned char c : rest)
-				if (c < 0x20 || c == 0x7f)
-					return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid argument character" });
+			if (!IsSafeUtf8Text (rest))
+				return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid argument character" });
 			return std::string (rest);
 		}
 
@@ -730,7 +868,14 @@ namespace tui
 		inline bool IsSafeAdminText (std::string_view value, size_t maximum)
 		{
 			if (value.empty () || value.size () > maximum) return false;
-			return std::all_of (value.begin (), value.end (), [] (unsigned char ch) { return ch > 32 && ch != 127; });
+			if (!IsSafeUtf8Text (value)) return false;
+			for (size_t offset = 0; offset < value.size ();)
+			{
+				const auto scalar = DecodeUtf8Scalar (value, offset);
+				if (!scalar.valid || scalar.codePoint <= 0x20 || scalar.codePoint == 0x7F) return false;
+				offset += scalar.length;
+			}
+			return true;
 		}
 	}
 
@@ -917,7 +1062,12 @@ namespace tui
 	}
 
 	/*
-	 * Parse one request line (without the trailing newline).
+	 * Parse one request line without its trailing newline.
+	 *
+	 * Rejects an empty line, the 4096-byte ceiling, surrounding spaces,
+	 * an unknown protocol name, a non-v1 version and unknown commands.
+	 * Each command branch validates its own arguments and rejects
+	 * unexpected trailing tokens. Returned strings are owned copies.
 	 */
 	inline i2p::expected<Request, ProtocolError> ParseRequest (std::string_view line)
 	{
@@ -935,6 +1085,8 @@ namespace tui
 		auto version = detail::ParseVersion (rest);
 		if (!version) return i2p::unexpected (version.error ());
 
+		if (!detail::IsSafeUtf8Text (rest))
+			return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid request text" });
 		const auto command = detail::NextToken (rest);
 		if (command.empty ()) return i2p::unexpected (ProtocolError { ErrorCode::MalformedRequest, "missing command" });
 
@@ -2122,10 +2274,51 @@ namespace tui
 					}
 				}
 
-				if (request.type == RequestType::TorrentAddTracker || request.type == RequestType::TorrentRemoveTracker
-					|| request.type == RequestType::TorrentCommentsEnable
-					|| request.type == RequestType::TorrentCommentAdd || request.type == RequestType::TorrentCommentHide
-					|| request.type == RequestType::TorrentCommentUnhide
+				if (request.type == RequestType::TorrentCommentsEnable)
+				{
+					auto mode = detail::ParseRestOfLine (rest);
+					if (!mode || (*mode != "ON" && *mode != "OFF"))
+						return i2p::unexpected (
+							ProtocolError { ErrorCode::BadArgument, "expected ON or OFF" });
+					request.argument = std::move (*mode);
+					rest = { };
+				}
+				else if (request.type == RequestType::TorrentCommentAdd)
+				{
+					const auto rating = detail::ParseUnsigned (detail::NextToken (rest));
+					if (!rating || *rating > 5)
+						return i2p::unexpected (
+							ProtocolError { ErrorCode::BadArgument, "invalid comment rating" });
+					const auto separator = rest.find ('|');
+					if (separator == std::string_view::npos)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "expected owner|text" });
+					const auto owner = rest.substr (0, separator);
+					const auto text = rest.substr (separator + 1);
+					if (!detail::SafeUtf16Units (owner, MAX_TORRENT_COMMENT_OWNER_UNITS)
+						|| !detail::SafeUtf16Units (text, MAX_TORRENT_COMMENT_TEXT_UNITS))
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid comment text" });
+					if (text.empty () && !*rating)
+						return i2p::unexpected (
+							ProtocolError { ErrorCode::BadArgument, "comment text or rating required" });
+					request.argument = std::to_string (*rating);
+					request.argument.push_back (' ');
+					request.argument.append (owner);
+					request.argument.push_back ('|');
+					request.argument.append (text);
+					rest = { };
+				}
+				else if (request.type == RequestType::TorrentCommentHide || request.type == RequestType::TorrentCommentUnhide)
+				{
+					const auto token = detail::NextToken (rest);
+					const auto id = detail::ParseUnsigned (token);
+					if (!id || !*id || *id > MAX_TORRENT_COMMENT_ID)
+						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid comment id" });
+					auto trailing = detail::RejectTrailing (rest);
+					if (trailing) return i2p::unexpected (*trailing);
+					request.argument = std::to_string (*id);
+					rest = { };
+				}
+				else if (request.type == RequestType::TorrentAddTracker || request.type == RequestType::TorrentRemoveTracker
 					|| request.type == RequestType::TorrentFilePriority
 					|| request.type == RequestType::TorrentSetComment
 					|| request.type == RequestType::TorrentSetCreatedBy)
@@ -2153,6 +2346,65 @@ namespace tui
 		return request;
 	}
 
+	enum class RequestLineFeed
+	{
+		NeedMore,
+		Stopped,
+		TooLong
+	};
+
+	/*
+	 * Feed one transport read into a bounded request-line accumulator.
+	 *
+	 * Complete lines are handed to the callback before the remaining
+	 * partial tail is bounded, so a burst of valid pipelined requests is
+	 * never rejected because their combined size exceeds one line. A
+	 * line above MAX_REQUEST_LINE or a partial tail that can no longer
+	 * fit a request line with CRLF returns TooLong with the accumulator
+	 * cleared; the transport sends one final error and closes. A false
+	 * callback stops processing (QUIT, stop request, send failure or the
+	 * per-connection request cap) and clears the accumulator.
+	 */
+	template <typename OnLine>
+	inline RequestLineFeed FeedRequestLines (
+		std::string & pending, std::string_view chunk, OnLine && onLine)
+	{
+		if (!chunk.empty ()) pending.append (chunk.data (), chunk.size ());
+		for (;;)
+		{
+			const auto newline = pending.find ('\n');
+			if (newline == std::string::npos) break;
+			std::string_view line (pending.data (), newline);
+			if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
+			if (line.size () > MAX_REQUEST_LINE)
+			{
+				pending.clear ();
+				return RequestLineFeed::TooLong;
+			}
+			if (!onLine (line))
+			{
+				pending.clear ();
+				return RequestLineFeed::Stopped;
+			}
+			pending.erase (0, newline + 1);
+		}
+		if (pending.size () > MAX_REQUEST_LINE + 1)
+		{
+			pending.clear ();
+			return RequestLineFeed::TooLong;
+		}
+		return RequestLineFeed::NeedMore;
+	}
+
+	/*
+	 * Parse one response header line without its trailing newline.
+	 *
+	 * Accepts only "I2PDTUI/1 OK <len>" and
+	 * "I2PDTUI/1 ERR <code> <len>", with <len> at or below
+	 * MAX_RESPONSE_PAYLOAD and no trailing fields. The payload is read
+	 * separately using the returned length and is untrusted until that
+	 * read completes.
+	 */
 	inline i2p::expected<ResponseHeader, ProtocolError> ParseResponseHeader (std::string_view line)
 	{
 		if (line.size () > 128)
@@ -2247,12 +2499,52 @@ namespace tui
 		return decoded;
 	}
 
+	/// True when a field name is 1..MAX_FIELD_NAME identifier bytes:
+	/// ASCII letters, digits, '.', '_' or '-'. Other names are dropped.
+	inline bool ValidFieldName (std::string_view name) noexcept
+	{
+		if (name.empty () || name.size () > MAX_FIELD_NAME) return false;
+		for (const char ch : name)
+		{
+			const auto value = static_cast<unsigned char> (ch);
+			if ((value >= 'A' && value <= 'Z') || (value >= 'a' && value <= 'z')
+				|| (value >= '0' && value <= '9') || value == '.' || value == '_' || value == '-')
+				continue;
+			return false;
+		}
+		return true;
+	}
+
+	/// Append one sanitized, escaped "name=value\n" field. Invalid names
+	/// are dropped; control characters other than TAB, LF and CR become
+	/// spaces, LF/CR/backslash use their wire escapes, and invalid UTF-8
+	/// becomes U+FFFD so every value is valid display text.
 	inline void AppendField (std::string & payload, std::string_view name, std::string_view value)
 	{
-		if (name.empty () || name.size () > MAX_FIELD_NAME) return;
+		if (!ValidFieldName (name)) return;
 		payload.append (name);
 		payload.push_back ('=');
-		payload.append (EscapeValue (value));
+		for (size_t offset = 0; offset < value.size ();)
+		{
+			const auto scalar = detail::DecodeUtf8Scalar (value, offset);
+			if (!scalar.valid)
+			{
+				payload.append ("\xEF\xBF\xBD");
+				++offset;
+				continue;
+			}
+			if (scalar.codePoint == '\\')
+				payload.append ("\\\\");
+			else if (scalar.codePoint == '\n')
+				payload.append ("\\n");
+			else if (scalar.codePoint == '\r')
+				payload.append ("\\r");
+			else if (detail::IsUnsafeControl (scalar.codePoint, true))
+				payload.push_back (' ');
+			else
+				payload.append (value.substr (offset, scalar.length));
+			offset += scalar.length;
+		}
 		payload.push_back ('\n');
 	}
 

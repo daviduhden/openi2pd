@@ -12,6 +12,7 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <string>
 #include <string_view>
 
 #include "TuiProtocol.h"
@@ -31,5 +32,16 @@ extern "C" int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 			(void)i2p::tui::ParseResponseHeader (std::string_view (response).substr (0, newline));
 	}
 	(void)i2p::tui::ParseResponseHeader (input);
+	(void)i2p::tui::ServiceField (input);
+	// Exercise the shared bounded line accumulator and both line limits.
+	std::string pending;
+	size_t lines = 0;
+	(void)i2p::tui::FeedRequestLines (pending, input,
+		[&] (std::string_view line)
+		{
+			if (++lines > 64) return false;
+			(void)i2p::tui::ParseRequest (line);
+			return true;
+		});
 	return 0;
 }

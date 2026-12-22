@@ -12,6 +12,7 @@
 
 #include <cassert>
 #include <cstddef>
+#include <cstdint>
 #include <initializer_list>
 #include <string>
 #include <string_view>
@@ -166,6 +167,43 @@ static void TestTextDecoding ()
 	assert (text::Width (0xFF21) == 2); // fullwidth A
 	assert (text::Width (0x1F600) == 2);
 	assert (text::Width (text::REPLACEMENT_CHARACTER) == 1);
+}
+
+static void TestControlSanitization ()
+{
+	// Invisible directional and format controls must not reorder or hide
+	// rendered cells; line separators become spaces, and C0/DEL/C1 become
+	// a visible replacement in the terminal backstop.
+	const std::uint32_t directional[] = { 0x061C, 0x180E, 0x200B, 0x200C, 0x200D, 0x200E, 0x200F, 0x202A, 0x202B,
+		0x202C, 0x202D, 0x202E, 0x2060, 0x2061, 0x2062, 0x2063, 0x2064, 0x2066, 0x2067, 0x2068, 0x2069, 0x206A,
+		0x206F, 0xFEFF, 0xFFF9, 0xFFFA, 0xFFFB };
+	for (const auto codePoint : directional)
+	{
+		assert (text::IsDirectionalOrFormatControl (codePoint));
+		assert (!text::IsLineSeparator (codePoint));
+		assert (text::DisplayCodePoint (codePoint) == '?');
+	}
+	for (const auto codePoint : { 0x2028U, 0x2029U })
+	{
+		assert (text::IsLineSeparator (codePoint));
+		assert (!text::IsDirectionalOrFormatControl (codePoint));
+		assert (text::DisplayCodePoint (codePoint) == ' ');
+	}
+	for (const auto codePoint : { 0x00U, 0x09U, 0x1BU, 0x7FU, 0x85U, 0x9BU })
+		assert (text::DisplayCodePoint (codePoint) == '?');
+	for (const auto codePoint : { 'A', 0x041D, 0x4E2D, 0x1F600 })
+	{
+		assert (!text::IsDirectionalOrFormatControl (codePoint));
+		assert (!text::IsLineSeparator (codePoint));
+		assert (text::DisplayCodePoint (codePoint) == codePoint);
+	}
+	// Adjacent boundary code points stay outside the stripped ranges.
+	for (const auto codePoint : { 0x061BU, 0x180DU, 0x200AU, 0x2010U, 0x2029U, 0x202FU, 0x2065U, 0x2070U, 0xFEFEU,
+			 0x10000U })
+	{
+		if (codePoint == 0x2029U) continue;
+		assert (!text::IsDirectionalOrFormatControl (codePoint));
+	}
 }
 
 static void TestTextEncoding ()
@@ -410,6 +448,7 @@ int main ()
 	TestKeys ();
 	TestAttributes ();
 	TestTextDecoding ();
+	TestControlSanitization ();
 	TestTextEncoding ();
 	TestColumnBudget ();
 	TestUtf8Backspace ();

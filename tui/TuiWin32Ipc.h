@@ -43,6 +43,24 @@ namespace tui
 	std::wstring MakeWin32PipeName (std::string_view endpoint);
 
 	/*
+	 * Decide whether a connected named-pipe server's token is trusted.
+	 *
+	 * The client must authorize the server, not the local process. A
+	 * same-user server, LocalSystem, or a server token in the built-in
+	 * Administrators group is accepted; the local user's own group
+	 * membership never authorizes a different server identity.
+	 *
+	 * @param sameUser server and client user SIDs are equal.
+	 * @param localSystem server token is LocalSystem.
+	 * @param serverAdministrator server token is a member of
+	 * Administrators.
+	 */
+	constexpr bool Win32PipeServerAuthorized (bool sameUser, bool localSystem, bool serverAdministrator)
+	{
+		return sameUser || localSystem || serverAdministrator;
+	}
+
+	/*
 	 * Normalised UTF-8 form used by MakeWin32PipeName
 	 * (diagnostics/tests). */
 	std::string NormalizeWin32Endpoint (std::string_view endpoint);

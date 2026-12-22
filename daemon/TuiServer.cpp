@@ -52,12 +52,15 @@ namespace tui
 	{
 		using SteadyClock = std::chrono::steady_clock;
 
-		// Bound every per-client operation as well as the total number of
-		// requests a single connection may issue. The protocol is unchanged:
-		// a client that exceeds a budget is closed, at most after one final
-		// error frame.
+		// Bound per-client idle time, total connection duration and the
+		// number of requests a single connection may issue. A client that
+		// exceeds a budget is closed, at most after one final error frame.
 		constexpr int CLIENT_POLL_MS = 200;
 		constexpr auto CLIENT_IDLE_TIMEOUT = std::chrono::seconds (5);
+		// One response frame must be drained by a reading client within this
+		// budget; a stalled reader cannot hold the single IPC path until the
+		// whole-connection expiration.
+		constexpr auto CLIENT_SEND_TIMEOUT = std::chrono::seconds (5);
 		constexpr size_t MAX_REQUESTS_PER_CONNECTION = 4096;
 		constexpr auto MAX_CONNECTION_DURATION = std::chrono::minutes (30);
 	}
@@ -240,36 +243,51 @@ namespace tui
 	void Server::Impl::Run (std::stop_token token)
 	{
 		i2p::util::SetThreadName ("i2pd-tui-ipc");
-		while (!token.stop_requested ())
+		try
 		{
-			pollfd pfd { m_ListenFd, POLLIN, 0 };
-			int result = poll (&pfd, 1, 200);
-			if (result < 0)
+			while (!token.stop_requested ())
 			{
-				if (errno == EINTR) continue;
-				LogPrint (eLogError, "TUI: poll: ", strerror (errno));
-				return;
-			}
-			if (result == 0 || !(pfd.revents & POLLIN)) continue;
+				pollfd pfd { m_ListenFd, POLLIN, 0 };
+				int result = poll (&pfd, 1, 200);
+				if (result < 0)
+				{
+					if (errno == EINTR) continue;
+					LogPrint (eLogError, "TUI: poll: ", strerror (errno));
+					return;
+				}
+				if (result == 0) continue;
+				if (pfd.revents & (POLLERR | POLLHUP | POLLNVAL))
+				{
+					LogPrint (eLogError, "TUI: Listener poll error");
+					return;
+				}
+				if (!(pfd.revents & POLLIN)) continue;
 
 #if defined(__linux__) || defined(__OpenBSD__)
-			int client = accept4 (m_ListenFd, nullptr, nullptr, SOCK_CLOEXEC);
+				int client = accept4 (m_ListenFd, nullptr, nullptr, SOCK_CLOEXEC);
 #else
-			int client = accept (m_ListenFd, nullptr, nullptr);
+				int client = accept (m_ListenFd, nullptr, nullptr);
 #endif
-			if (client < 0)
-			{
-				if (errno != EINTR && errno != EAGAIN) LogPrint (eLogWarning, "TUI: accept: ", strerror (errno));
-				continue;
-			}
-			int clientFlags = fcntl (client, F_GETFD);
-			if (clientFlags < 0 || fcntl (client, F_SETFD, clientFlags | FD_CLOEXEC) != 0)
-			{
+				if (client < 0)
+				{
+					if (errno != EINTR && errno != EAGAIN)
+						LogPrint (eLogWarning, "TUI: accept: ", strerror (errno));
+					continue;
+				}
+				int clientFlags = fcntl (client, F_GETFD);
+				if (clientFlags < 0 || fcntl (client, F_SETFD, clientFlags | FD_CLOEXEC) != 0)
+				{
+					close (client);
+					continue;
+				}
+				HandleClient (client, token);
 				close (client);
-				continue;
 			}
-			HandleClient (client, token);
-			close (client);
+		}
+		catch (...)
+		{
+			// A listener-thread allocation failure must not unwind through
+			// std::jthread and terminate the router.
 		}
 	}
 
@@ -353,6 +371,25 @@ namespace tui
 			std::string pending;
 			pending.reserve (MAX_REQUEST_LINE);
 			std::array<char, 1024> buffer { };
+			const auto sendDeadline = [&connectionDeadline] ()
+			{
+				return std::min (connectionDeadline, SteadyClock::now () + CLIENT_SEND_TIMEOUT);
+			};
+			const auto handleLine = [&] (std::string_view line) -> bool
+			{
+				if (token.stop_requested ()) return false;
+				if (SteadyClock::now () >= connectionDeadline) return false;
+				if (++requests > MAX_REQUESTS_PER_CONNECTION)
+				{
+					SendAll (clientFd,
+						MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
+						sendDeadline (), token);
+					return false;
+				}
+				auto result = Dispatch (line, owner);
+				if (!SendAll (clientFd, result.response, sendDeadline (), token)) return false;
+				return !result.closeConnection;
+			};
 			while (!token.stop_requested ())
 			{
 				const auto now = SteadyClock::now ();
@@ -386,31 +423,14 @@ namespace tui
 				if (received == 0) return;
 				lastActivity = SteadyClock::now ();
 
-				pending.append (buffer.data (), static_cast<size_t> (received));
-				if (pending.size () > MAX_REQUEST_LINE + 1)
+				const auto feed = FeedRequestLines (
+					pending, std::string_view (buffer.data (), static_cast<size_t> (received)), handleLine);
+				if (feed == RequestLineFeed::Stopped) return;
+				if (feed == RequestLineFeed::TooLong)
 				{
 					SendAll (clientFd, MakeErrorResponse (ErrorCode::MalformedRequest, "request too long"),
-						connectionDeadline, token);
+						sendDeadline (), token);
 					return;
-				}
-
-				size_t newline = 0;
-				while ((newline = pending.find ('\n')) != std::string::npos)
-				{
-					if (token.stop_requested ()) return;
-					if (SteadyClock::now () >= connectionDeadline) return;
-					if (++requests > MAX_REQUESTS_PER_CONNECTION)
-					{
-						SendAll (clientFd, MakeErrorResponse (ErrorCode::Internal, "connection request limit reached"),
-							connectionDeadline, token);
-						return;
-					}
-					std::string_view line (pending.data (), newline);
-					if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
-					auto result = Dispatch (line, owner);
-					if (!SendAll (clientFd, result.response, connectionDeadline, token)) return;
-					pending.erase (0, newline + 1);
-					if (result.closeConnection) return;
 				}
 			}
 		}

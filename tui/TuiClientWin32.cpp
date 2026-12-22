@@ -71,6 +71,23 @@ namespace tui
 	{
 		constexpr DWORD CLIENT_IO_TIMEOUT_MS = 3000;
 		constexpr DWORD CLIENT_CONNECT_TIMEOUT_MS = 3000;
+		constexpr auto CLIENT_IO_TIMEOUT = std::chrono::milliseconds (static_cast<long long> (CLIENT_IO_TIMEOUT_MS));
+
+		// A request owns one absolute deadline. Every overlapped wait in
+		// that request derives its remaining budget from the same clock,
+		// so a peer trickling one byte per call cannot extend the wait
+		// indefinitely. Zero means the deadline has already expired.
+		DWORD RemainingTimeoutMs (std::chrono::steady_clock::time_point deadline)
+		{
+			const auto now = std::chrono::steady_clock::now ();
+			if (now >= deadline) return 0;
+			const auto remaining
+				= std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ();
+			if (remaining <= 0) return 1;
+			return remaining > static_cast<long long> (CLIENT_IO_TIMEOUT_MS)
+				? CLIENT_IO_TIMEOUT_MS
+				: static_cast<DWORD> (remaining);
+		}
 
 		struct LocalFreeDeleter
 		{
@@ -108,6 +125,12 @@ namespace tui
 			std::string language;
 		};
 
+		// Minimal reader for the shared i2pd.conf: only "datadir" (any
+		// section, first value wins) and the [tui] "socket"/"language"
+		// keys, because the console links neither the router nor its
+		// configuration parser. Unknown keys and sections are ignored,
+		// and '#' always starts a comment, so a value containing '#' is
+		// truncated at the first one.
 		i2p::expected<ConfigValues, std::string> ReadConfigValues (const std::string & path)
 		{
 			std::ifstream config (path);
@@ -301,18 +324,19 @@ namespace tui
 				error = "can't read the pipe server user SID";
 			else
 			{
-				allowed = EqualSid (serverSid.get (), ownSid.get ()) == TRUE;
-
-				if (!allowed)
+				bool sameUser = EqualSid (serverSid.get (), ownSid.get ()) == TRUE;
+				bool localSystem = false;
+				if (!sameUser)
 				{
 					std::array<BYTE, SECURITY_MAX_SID_SIZE> systemSid { };
 					DWORD systemSidSize = static_cast<DWORD> (systemSid.size ());
 					if (CreateWellKnownSid (WinLocalSystemSid, nullptr, systemSid.data (), &systemSidSize)
 						&& EqualSid (serverSid.get (), systemSid.data ()))
-						allowed = true;
+						localSystem = true;
 				}
 
-				if (!allowed)
+				bool serverAdministrator = false;
+				if (!sameUser && !localSystem)
 				{
 					std::array<BYTE, SECURITY_MAX_SID_SIZE> administratorsSid { };
 					DWORD administratorsSidSize = static_cast<DWORD> (administratorsSid.size ());
@@ -321,18 +345,17 @@ namespace tui
 						error = "can't create the Administrators SID: " + Win32ErrorText (GetLastError ());
 					else
 					{
-						BOOL serverAdministrator = FALSE;
-						BOOL localAdministrator = FALSE;
-						if (!CheckTokenMembership (serverToken, administratorsSid.data (), &serverAdministrator))
+						BOOL member = FALSE;
+						if (!CheckTokenMembership (serverToken, administratorsSid.data (), &member))
 							error = "can't check the pipe server group membership: " + Win32ErrorText (GetLastError ());
-						else if (!CheckTokenMembership (ownToken, administratorsSid.data (), &localAdministrator))
-							error = "can't check the local group membership: " + Win32ErrorText (GetLastError ());
-						else if (serverAdministrator || localAdministrator)
-							allowed = true;
+						else
+							serverAdministrator = member == TRUE;
 					}
 				}
 
-				if (!allowed && error.empty ()) error = "the named pipe server runs as a different user";
+				allowed = Win32PipeServerAuthorized (sameUser, localSystem, serverAdministrator);
+				if (!allowed && error.empty ())
+					error = "the named pipe server runs as a different non-administrator user";
 			}
 
 			if (serverToken) CloseHandle (serverToken);
@@ -359,6 +382,8 @@ namespace tui
 				options.showHelp = true;
 			else if (arg == "--version")
 				options.showVersion = true;
+			else if (arg == "--watch-progress")
+				options.watchProgress = true;
 			else if (arg == "--service")
 				service = true;
 			else if (arg == "--lang")
@@ -434,6 +459,10 @@ namespace tui
 			if (options.language.empty ()) options.language = values->language;
 		}
 
+		// A relative [tui] socket resolves against the effective data
+		// directory, never the working directory, so console and daemon
+		// agree when started from different directories. --socket still
+		// reads the file, but only to pick up a missing language.
 		if (!configSocket.empty ())
 			options.socketPath = JoinPath (options.dataDir, configSocket);
 		else
@@ -463,13 +492,14 @@ namespace tui
 
 	private:
 		bool WaitForIo (OVERLAPPED & overlapped, DWORD timeoutMs, DWORD & transferred, std::string & error);
-		bool WriteAll (std::string_view data, std::string & error);
+		bool WriteAll (std::string_view data, std::chrono::steady_clock::time_point deadline, std::string & error);
 		// Overlapped I/O needs the OVERLAPPED structure, and its buffer, to
 		// outlive the call. Those live on the caller's stack, so every path
 		// (including a timeout) must cancel *and* drain the operation before
-		// returning; see WaitForIo.
-		i2p::expected<std::string, std::string> ReadLine (size_t limit);
-		i2p::expected<std::string, std::string> ReadExact (size_t size);
+		// returning; see WaitForIo. One request deadline bounds every
+		// partial read/write in the operation.
+		i2p::expected<std::string, std::string> ReadLine (size_t limit, std::chrono::steady_clock::time_point deadline);
+		i2p::expected<std::string, std::string> ReadExact (size_t size, std::chrono::steady_clock::time_point deadline);
 
 		std::string m_Endpoint;
 		std::wstring m_PipeName;
@@ -588,15 +618,22 @@ namespace tui
 		return false;
 	}
 
-	bool Client::Impl::WriteAll (std::string_view data, std::string & error)
+	bool Client::Impl::WriteAll (
+		std::string_view data, std::chrono::steady_clock::time_point deadline, std::string & error)
 	{
 		// Each WriteFile on this byte-mode pipe appends bytes, so the loop
 		// normally completes in one iteration; it exists because a short
 		// count is still possible and must never truncate the request line. A
 		// timeout or a closed pipe reports failure and the caller
-		// disconnects.
+		// disconnects. Every partial write shares the request deadline.
 		while (!data.empty ())
 		{
+			const DWORD timeout = RemainingTimeoutMs (deadline);
+			if (!timeout)
+			{
+				error = "send: request timed out";
+				return false;
+			}
 			OVERLAPPED overlapped { };
 			overlapped.hEvent = m_IoEvent;
 			ResetEvent (m_IoEvent);
@@ -611,7 +648,7 @@ namespace tui
 					error = "send: " + Win32ErrorText (writeError);
 					return false;
 				}
-				if (!WaitForIo (overlapped, CLIENT_IO_TIMEOUT_MS, written, error))
+				if (!WaitForIo (overlapped, timeout, written, error))
 				{
 					error = "send: " + error;
 					return false;
@@ -627,7 +664,8 @@ namespace tui
 		return true;
 	}
 
-	i2p::expected<std::string, std::string> Client::Impl::ReadLine (size_t limit)
+	i2p::expected<std::string, std::string> Client::Impl::ReadLine (
+		size_t limit, std::chrono::steady_clock::time_point deadline)
 	{
 		// The server creates the pipe in byte mode, so a one-byte read is a
 		// valid request for the next byte rather than a truncated message.
@@ -635,8 +673,10 @@ namespace tui
 		// ReadExact, so the frame stays aligned. The limit counts bytes before
 		// LF, matching ParseResponseHeader's inclusive 128-byte bound.
 		return detail::ReadLineBounded (limit,
-			[this] () -> i2p::expected<char, std::string>
+			[this, deadline] () -> i2p::expected<char, std::string>
 			{
+				const DWORD timeout = RemainingTimeoutMs (deadline);
+				if (!timeout) return i2p::unexpected ("recv: request timed out");
 				char ch = 0;
 				OVERLAPPED overlapped { };
 				overlapped.hEvent = m_IoEvent;
@@ -650,7 +690,7 @@ namespace tui
 					if (readError != ERROR_IO_PENDING)
 						return i2p::unexpected (std::string ("recv: ") + Win32ErrorText (readError));
 					std::string error;
-					if (!WaitForIo (overlapped, CLIENT_IO_TIMEOUT_MS, received, error))
+					if (!WaitForIo (overlapped, timeout, received, error))
 						return i2p::unexpected (std::string ("recv: ") + error);
 				}
 				if (!received) return i2p::unexpected ("connection closed");
@@ -658,12 +698,15 @@ namespace tui
 			});
 	}
 
-	i2p::expected<std::string, std::string> Client::Impl::ReadExact (size_t size)
+	i2p::expected<std::string, std::string> Client::Impl::ReadExact (
+		size_t size, std::chrono::steady_clock::time_point deadline)
 	{
 		std::string data (size, '\0');
 		size_t offset = 0;
 		while (offset < size)
 		{
+			const DWORD timeout = RemainingTimeoutMs (deadline);
+			if (!timeout) return i2p::unexpected ("recv: request timed out");
 			OVERLAPPED overlapped { };
 			overlapped.hEvent = m_IoEvent;
 			ResetEvent (m_IoEvent);
@@ -677,7 +720,7 @@ namespace tui
 				if (readError != ERROR_IO_PENDING)
 					return i2p::unexpected (std::string ("recv: ") + Win32ErrorText (readError));
 				std::string error;
-				if (!WaitForIo (overlapped, CLIENT_IO_TIMEOUT_MS, received, error))
+				if (!WaitForIo (overlapped, timeout, received, error))
 					return i2p::unexpected (std::string ("recv: ") + error);
 			}
 			if (!received) return i2p::unexpected ("connection closed during response");
@@ -691,7 +734,9 @@ namespace tui
 		if (m_Handle == INVALID_HANDLE_VALUE)
 			return i2p::unexpected (RequestError { RequestErrorKind::NotConnected, "not connected" });
 		if (command.find ('\n') != std::string_view::npos || command.find ('\r') != std::string_view::npos)
-			return i2p::unexpected (RequestError { RequestErrorKind::Protocol, "command contains a line break" });
+			return i2p::unexpected (RequestError { RequestErrorKind::Local, "command contains a line break" });
+		if (!RequestLineFits (command.size ()))
+			return i2p::unexpected (RequestError { RequestErrorKind::Local, "request line is too long" });
 
 		std::string request;
 		request.reserve (command.size () + 10);
@@ -702,14 +747,15 @@ namespace tui
 		request.append (command);
 		request.push_back ('\n');
 
+		const auto deadline = std::chrono::steady_clock::now () + CLIENT_IO_TIMEOUT;
 		std::string error;
-		if (!WriteAll (request, error))
+		if (!WriteAll (request, deadline, error))
 		{
 			Disconnect ();
 			return i2p::unexpected (RequestError { RequestErrorKind::Transport, error });
 		}
 
-		auto headerLine = ReadLine (128);
+		auto headerLine = ReadLine (128, deadline);
 		if (!headerLine)
 		{
 			Disconnect ();
@@ -724,7 +770,7 @@ namespace tui
 			return i2p::unexpected (RequestError {
 				RequestErrorKind::Protocol, std::string ("protocol error: ") + std::string (header.error ().message) });
 		}
-		auto payload = ReadExact (header->payloadSize);
+		auto payload = ReadExact (header->payloadSize, deadline);
 		if (!payload)
 		{
 			Disconnect ();

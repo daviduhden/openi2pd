@@ -17,6 +17,9 @@
 #include "Expected.h"
 #include "Dashboard.h"
 #include "TuiProtocol.h"
+#include <algorithm>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <string>
 #include <string_view>
@@ -25,6 +28,114 @@ namespace i2p
 {
 namespace tui
 {
+	/// Count UTF-16 code units for the shared ut_comment limits.
+	/// Invalid UTF-8, C0/DEL/C1 controls and scalars above U+10FFFF
+	/// fail closed with `static_cast<size_t>(-1)`.
+	inline size_t Utf16Units (std::string_view text)
+	{
+		size_t units = 0;
+		for (size_t i = 0; i < text.size ();)
+		{
+			auto ch = static_cast<unsigned char> (text[i++]);
+			uint32_t cp = ch;
+			size_t extra = 0;
+			if (ch < 0x80)
+			{
+				if (ch < 0x20 || ch == 0x7f) return static_cast<size_t> (-1);
+			}
+			else if (ch >= 0xC2 && ch <= 0xDF)
+			{
+				cp = ch & 0x1F;
+				extra = 1;
+			}
+			else if (ch >= 0xE0 && ch <= 0xEF)
+			{
+				cp = ch & 0x0F;
+				extra = 2;
+			}
+			else if (ch >= 0xF0 && ch <= 0xF4)
+			{
+				cp = ch & 0x07;
+				extra = 3;
+			}
+			else
+				return static_cast<size_t> (-1);
+			if (extra > text.size () - i) return static_cast<size_t> (-1);
+			for (size_t n = 0; n < extra; ++n)
+			{
+				auto next = static_cast<unsigned char> (text[i++]);
+				if ((next & 0xC0) != 0x80) return static_cast<size_t> (-1);
+				cp = (cp << 6) | (next & 0x3F);
+			}
+			if ((extra == 1 && cp < 0x80) || (extra == 2 && cp < 0x800) || (extra == 3 && cp < 0x10000)
+				|| cp > 0x10FFFF || (cp >= 0xD800 && cp <= 0xDFFF) || cp < 0x20
+				|| (cp >= 0x7F && cp <= 0x9F))
+				return static_cast<size_t> (-1);
+			units += cp >= 0x10000 ? 2 : 1;
+		}
+		return units;
+	}
+
+	/// Validate one trimmed `rating author|text` local comment operand.
+	/// An empty author is anonymous. A nonempty rating may have empty
+	/// text (a rating-only comment); rating 0 still requires nonempty
+	/// text, matching the daemon's local-comment store.
+	inline bool ValidLocalCommentInput (std::string_view value)
+	{
+		if (value.size () < 3 || value.size () > 2048 || value[0] < '0' || value[0] > '5' || value[1] != ' ')
+			return false;
+		const auto separator = value.find ('|');
+		if (separator == std::string_view::npos || separator < 2) return false;
+		const auto owner = Utf16Units (value.substr (2, separator - 2));
+		const auto text = Utf16Units (value.substr (separator + 1));
+		if (owner == static_cast<size_t> (-1) || text == static_cast<size_t> (-1) || owner > 32 || text > 512)
+			return false;
+		if (value[0] == '0' && separator + 1 == value.size ()) return false;
+		return true;
+	}
+
+	/// Number of decimal digits in a nonnegative integer.
+	constexpr size_t DecimalDigits (uint32_t value)
+	{
+		size_t digits = 1;
+		while (value >= 10)
+		{
+			value /= 10;
+			++digits;
+		}
+		return digits;
+	}
+
+	/// Bytes prepended before the command text in one request line.
+	inline constexpr size_t REQUEST_LINE_PREFIX_SIZE
+		= PROTOCOL_NAME.size () + 1 + DecimalDigits (PROTOCOL_VERSION) + 1;
+
+	/// Whether a command fits the protocol's line ceiling.
+	inline constexpr bool RequestLineFits (size_t commandSize)
+	{
+		return commandSize <= MAX_REQUEST_LINE - REQUEST_LINE_PREFIX_SIZE;
+	}
+
+	/// Reconcile the selected comment page after one torrent detail
+	/// response. A non-comment `TORRENT-PAGE` response carries a default
+	/// comments slice (offset 0) and must not rewind the selected page.
+	inline int NextTorrentCommentOffset (int current, bool commentResponse, bool hasComments, uint64_t total,
+		uint64_t count, uint64_t offset)
+	{
+		if (!hasComments || !commentResponse) return current;
+		total = std::min<uint64_t> (total, static_cast<uint64_t> (MAX_TORRENT_COMMENT_OFFSET) + 1);
+		count = std::min<uint64_t> (count, static_cast<uint64_t> (MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST));
+		offset = std::min<uint64_t> (offset, static_cast<uint64_t> (MAX_TORRENT_COMMENT_OFFSET));
+		if (count == 0 && total > 0 && offset > 0)
+		{
+			const auto page = static_cast<uint64_t> (MAX_TORRENT_COMMENT_RECORDS_PER_REQUEST);
+			const auto clamped = std::min<uint64_t> (
+				((total - 1) / page) * page, static_cast<uint64_t> (MAX_TORRENT_COMMENT_OFFSET));
+			return static_cast<int> (clamped);
+		}
+		return static_cast<int> (offset);
+	}
+
 	struct ClientOptions
 	{
 		std::string socketPath;
@@ -59,7 +170,11 @@ namespace tui
 		NotConnected,
 		Transport,
 		Protocol,
-		Remote
+		Remote,
+		/// The command was rejected locally (line break or oversized
+		/// request line) before anything was sent; the channel stays
+		/// usable.
+		Local
 	};
 
 	struct RequestError
@@ -99,7 +214,10 @@ namespace tui
 			 * Send one command and return its response payload. Transport and
 			 * protocol failures close the connection and report the matching
 			 * kind. A well-formed remote error response keeps the connection
-			 * usable and is reported as RequestErrorKind::Remote.
+			 * usable and is reported as RequestErrorKind::Remote. A locally
+			 * rejected command reports Local without changing the channel.
+			 * One absolute deadline bounds the whole write/read exchange, not
+			 * each syscall.
 			 */
 		i2p::expected<std::string, RequestError> Request (std::string_view command);
 
