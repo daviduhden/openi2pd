@@ -322,6 +322,31 @@ sub workflow_crash_fixtures {
     return;
 }
 
+sub trigger_fixtures {
+    my ( $checker, $caller, $source ) = @_;
+    my $block = "on:\n  workflow_dispatch:";
+    for my $case (
+        [ 'on: [workflow_dispatch]', q{} ],
+        [ 'on: [workflow_dispatch, push]', "unsupported trigger 'push'" ],
+        [ "$block\n'on': workflow_dispatch", 'duplicate on: block' ],
+        [ "$block\n  workflow_dispatch:", 'duplicate trigger' ],
+        [ "$block\n  'push':", 'unsupported trigger syntax' ]
+      )
+    {
+        my ( $replacement, $expected ) = @{$case};
+        my $candidate = $source;
+        ok( $candidate =~ s/\Q$block\E/$replacement/x,
+            'replaced the caller trigger block' );
+        write_file( $caller, $candidate );
+        my ( $code, $out ) = run_checker($checker);
+        is( $code, length($expected) ? 1 : 0, 'trigger policy enforced' );
+        like( $out, qr/\Q$expected\E/x, 'trigger diagnostic' )
+          if length $expected;
+    }
+    write_file( $caller, $source );
+    return;
+}
+
 sub reusable_workflow_fixtures {
     my ( $tmp, $checker ) = @_;
     my ( $code, $out );
@@ -342,19 +367,53 @@ sub reusable_workflow_fixtures {
     write_file( $caller, $caller_text );
     ( $code, $out ) = run_checker($checker);
     is( $code, 0, 'dedicated reusable workflow with a manual caller is valid' );
+    trigger_fixtures( $checker, $caller, $caller_text );
 
-    write_file( $caller,
+    my $orphan =
           "name: Probe caller\non:\n  workflow_dispatch:\n"
         . "permissions:\n  contents: read\n"
         . "jobs:\n  noop:\n    runs-on: ubuntu-latest\n"
-        . "    steps:\n      - run: echo noop\n" );
+        . "    # uses: ./.github/workflows/reusable-probe.yml\n"
+        . "    steps:\n      - run: echo noop\n";
+    write_file( $caller, $orphan );
     ( $code, $out ) = run_checker($checker);
     is( $code, 1, 'orphaned reusable workflow is rejected' );
+    my $missing = 'reusable workflow has no manual workflow_dispatch caller';
     like(
         $out,
-        qr/reusable[ ]workflow[ ]has[ ]no[ ]manual[ ]workflow_dispatch[ ]caller/x,
+        qr/\Q$missing\E/x,
         'orphan reusable diagnostic identifies its missing caller'
     );
+
+    my $step = $caller_text . "  test:\n"
+      . "    runs-on: ubuntu-latest\n    steps:\n      - run: ";
+    write_file( $caller, $step . "ctest\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'bare inline CTest is an execution' );
+    like( $out, qr/ctest[ ]invocation[ ]lacks[ ]--no-tests=error/x,
+        'bare CTest lacks the nonempty selection guard' );
+    like( $out, qr/ctest[ ]invocation[ ]lacks[ ]--output-junit/x,
+        'bare CTest lacks JUnit evidence' );
+
+    my $valid = q{ctest -R 'a|b' --no-tests=error --output-junit "a;b.xml"};
+    write_file( $caller, $step . "ctest -N && $valid\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 0, 'quoted separators stay inside CTest arguments' );
+    for my $commands (
+        'ctest -N && ctest',
+        "$valid;ctest",
+        'ctest || ctest --print-labels',
+        q{ctest -R 'probe -N other' | echo --no-tests=error}
+      )
+    {
+        write_file( $caller, $step . "$commands\n" );
+        ( $code, $out ) = run_checker($checker);
+        is( $code, 1, 'each executing CTest needs its own options' );
+        like( $out, qr/ctest[ ]invocation[ ]lacks[ ]--no-tests=error/x,
+            'another command cannot supply the nonempty guard' );
+        like( $out, qr/ctest[ ]invocation[ ]lacks[ ]--output-junit/x,
+            'another command cannot supply the JUnit argument' );
+    }
 
     write_file( $caller, $caller_text . "    secrets: inherit\n" );
     ( $code, $out ) = run_checker($checker);
@@ -511,7 +570,7 @@ q{Android AVD producer and emulator must share a verified lookup directory};
     write_file( $android, $android_source );
     my $unsafe_permissions = $android_source;
     $unsafe_permissions =~
-      s/    permissions:\n      actions: read\n/    permissions: {}\n/;
+      s/[ ]{4}permissions:\n[ ]{6}actions:[ ]read\n/    permissions: {}\n/x;
     isnt( $unsafe_permissions, $android_source,
         'fixture removes the signer actions read permission' );
     write_file( $android, $unsafe_permissions );
@@ -676,7 +735,7 @@ sub stage_candidate_workflow_fixtures {
     my $action_source = read_fixture_file($action);
     my $tar_archive   = $action_source;
     ok(
-        $tar_archive =~ s/archive="\$name[.]zip"/archive="\$name.tar.gz"/,
+        $tar_archive =~ s/archive="\$name[.]zip"/archive="\$name.tar.gz"/x,
         'fixture downgrades Windows candidate archive to tar.gz'
     );
     write_file( $action, $tar_archive );
@@ -693,7 +752,7 @@ sub stage_candidate_workflow_fixtures {
     my $windows_source = read_fixture_file($windows);
     my $missing_stage  = $windows_source;
     ok(
-        $missing_stage =~ s/path: [.]workflow-stage/path: .workflow-stage-missing/,
+        $missing_stage =~ s/path:[ ][.]workflow-stage/path: .workflow-stage-missing/x,
         'fixture removes the current staging action checkout path'
     );
     write_file( $windows, $missing_stage );
@@ -1700,9 +1759,10 @@ sub android_locale_plural_fixtures {
     write_file( $es_path, $es_bare_plural );
     ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
     is( $code, 1, 'locale checker rejects non-positional plural placeholders' );
+    my $bad_plural = 'non-positional placeholder in es plurals probe:other';
     like(
         $out,
-        qr/non-positional[ ]placeholder[ ]in[ ]es[ ]plurals[ ]probe:other/x,
+        qr/\Q$bad_plural\E/x,
         'plural placeholder diagnostic names locale and quantity'
     );
     write_file( $es_path, $catalog_xml->('es') );
@@ -1731,9 +1791,10 @@ sub android_locale_plural_fixtures {
     write_file( $es_path, $es_array );
     ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
     is( $code, 1, 'locale checker rejects string-array item count drift' );
+    my $bad_array = 'array item count mismatch for es array probe_array';
     like(
         $out,
-        qr/array[ ]item[ ]count[ ]mismatch[ ]for[ ]es[ ]array[ ]probe_array/x,
+        qr/\Q$bad_array\E/x,
         'array item count diagnostic names locale and array'
     );
     write_file( $es_path, $catalog_xml->('es') );

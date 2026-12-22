@@ -46,7 +46,8 @@ use FindBin qw($Bin);
         ( my $joined = $text ) =~ s/\\\n\s*/ /gx;
         $joined =~ s/`\n\s*/ /gx;
         my @lines = split /\n/x, $joined;
-        push @errors, trigger_and_ctest_errors( $file, \@lines );
+        push @errors, trigger_errors( $file, $text );
+        push @errors, execution_errors( $file, \@lines );
         push @errors, secrets_inherit_errors( $file, $text );
         push @errors, workflow_perl_errors( $file, $text );
         push @errors, openbsd_copyback_errors($text)
@@ -63,11 +64,11 @@ use FindBin qw($Bin);
           if $path =~ m{[\\/]linux-openssl-build[\\/]action[.]ya?ml\z}x;
         push @errors, action_command_errors( $path, $text );
     }
-    push @errors, reusable_workflow_errors( \%texts, \@files );
     push @errors, openssl_branch_errors( $dir, \%texts, \@files );
     push @errors, crypto_tsan_errors( $root, $actions_dir, \%texts );
     my %blocks_for =
       map { $_ => job_blocks( [ split /\n/x, $texts{$_} ] ) } @files;
+    push @errors, reusable_workflow_errors( \%blocks_for, \@files );
     push @errors, split_job_errors( $dir, \@files, \%blocks_for );
     push @errors,
       sanitizer_evidence_errors( $blocks_for{'validation.yml'}{'sanitizers'} )
@@ -113,55 +114,43 @@ q!if (-not $process.WaitForExit(5000)) { throw 'startup probe cleanup deadline' 
     exit 0;
 }
 
-sub trigger_and_ctest_errors {
-    my ( $file, $lines ) = @_;
+sub trigger_errors {
+    my ( $file, $text ) = @_;
     my @violations;
     my $in_on   = 0;
     my $seen_on = 0;
     my @triggers;
-    for my $line ( @{$lines} ) {
-        next if $line =~ /^\s*[#]/x;
-        if ( $line =~ /^on:\s*$/x ) {
-            $in_on   = 1;
-            $seen_on = 1;
-            next;
-        }
-        if ( $line =~ /^on:\s*(\S.*)$/x ) {
-            $seen_on = 1;
+    # Read physical YAML lines before joining shell continuations.
+    for my $line ( split /\n/x, $text ) {
+        next if $line =~ /^\s*(?:[#]|$)/x;
+        if ( $line =~ /^(?:on|'on'|"on")\s*:\s*(.*?)\s*$/x ) {
             my $inline = $1;
-            $inline =~ s/^\s*\[//x;
-            $inline =~ s/\]\s*$//x;
-            push @triggers, grep { /\S/x } split /\s*,\s*/x, $inline;
-            $in_on = 0;
+            push @violations, "$file: duplicate on: block" if $seen_on;
+            $seen_on = 1;
+            $in_on   = $inline eq q{};
+            next if $in_on;
+            $inline =~ s/^\[\s*(.*?)\s*\]$/$1/x;
+            push @triggers, split /\s*,\s*/x, $inline;
             next;
         }
-        if ($in_on) {
-            if ( $line =~ /^\S/x ) {
-                $in_on = 0;
-                next;
-            }
-            my ($trigger) = $line =~ / ^ \s{2} ([A-Za-z0-9_-]+) : /x;
-            push @triggers, $trigger if defined $trigger;
-            next;
+        $in_on = 0 if $line =~ /^\S/x;
+        next unless $in_on;
+        next if $line =~ /^[ ]{4}/x;
+        if ( $line =~ /^[ ]{2}([A-Za-z0-9_-]+)\s*:/x ) {
+            push @triggers, $1;
         }
-        if ( $line =~ /^\s*continue-on-error\s*:/x ) {
-            push @violations, "$file: continue-on-error is forbidden";
-        }
-
-        # Only executing invocations are constrained. The two exclusions
-        # are query-only forms: -N lists tests without running them and
-        # --print-labels only reports the label inventory.
-        if (   $line =~ /(?:^|\s)(?:\S*\/)?ctest\s+/x
-            && $line !~ /\s-N(?:\s|$)/x
-            && $line !~ /--print-labels/x )
-        {
-            push @violations, "$file: ctest invocation lacks --no-tests=error"
-              unless $line =~ /--no-tests=error/x;
-            push @violations, "$file: ctest invocation lacks --output-junit"
-              unless $line =~ /--output-junit/x;
+        else {
+            push @violations, "$file: unsupported trigger syntax";
         }
     }
+    return ( @violations, event_errors( $file, \@triggers, $seen_on ) );
+}
 
+sub event_errors {
+    my ( $file, $events, $seen_on ) = @_;
+    my @triggers = @{$events};
+    my @violations;
+    my %seen;
     my $reusable_file =
       $file =~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x ? 1 : 0;
     if ( !$seen_on ) {
@@ -169,7 +158,8 @@ sub trigger_and_ctest_errors {
     }
     else {
         for my $trigger (@triggers) {
-            $trigger =~ s/:$//x;
+            push @violations, "$file: duplicate trigger '$trigger'"
+              if $seen{$trigger}++;
             next if $trigger eq 'workflow_dispatch';
             next if $trigger eq 'workflow_call' && $reusable_file;
             push @violations, "$file: unsupported trigger '$trigger'";
@@ -199,7 +189,7 @@ sub secrets_inherit_errors {
 }
 
 sub reusable_workflow_errors {
-    my ( $texts, $files ) = @_;
+    my ( $jobs, $files ) = @_;
     my @violations;
     my @manual = grep { $_ !~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files};
     for my $file ( grep { /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files} )
@@ -207,7 +197,9 @@ sub reusable_workflow_errors {
         my $reference = './.github/workflows/' . $file;
         my $called    = 0;
         for my $caller (@manual) {
-            $called = 1 if index( $texts->{$caller}, $reference ) >= 0;
+            for my $job ( values %{ $jobs->{$caller} } ) {
+                $called = 1 if $job =~ /^[ ]{4}uses:[ ]+\Q$reference\E[ ]*$/mx;
+            }
         }
         push @violations,
           "$file: reusable workflow has no manual workflow_dispatch caller"
@@ -582,25 +574,63 @@ sub action_command_errors {
     my @violations;
     ( my $joined = $text ) =~ s/\\\n\s*/ /gx;
     $joined =~ s/`\n\s*/ /gx;
-    for my $line ( split /\n/x, $joined ) {
+    my @lines = split /\n/x, $joined;
+    for my $line (@lines) {
         next if $line =~ /^\s*[#]/x;
         push @violations,
           "$path: interpreter policy requires Perl, not an alternate runtime"
           if $line =~ /\b(?:python[0-9.]*|pypy[0-9.]*|setup-python)\b/ix;
-        if ( $line =~ /^\s*continue-on-error\s*:/x ) {
+    }
+    return ( @violations, execution_errors( $path, \@lines ) );
+}
+
+sub execution_errors {
+    my ( $path, $lines ) = @_;
+    my @violations;
+    for my $line ( @{$lines} ) {
+        next if $line =~ /^\s*[#]/x;
+        if ( $line =~ /^\s*(?:-\s+)?continue-on-error\s*:/x ) {
             push @violations, "$path: continue-on-error is forbidden";
         }
-        if (   $line =~ /(?:^|\s)(?:\S*\/)?ctest\s+/x
-            && $line !~ /\s-N(?:\s|$)/x
-            && $line !~ /--print-labels/x )
-        {
+        next unless $line =~ / \b ctest \b /x;
+        for my $args ( ctest_arguments($line) ) {
+            next if grep { $_ eq '-N' || $_ eq '--print-labels' } @{$args};
             push @violations, "$path: ctest invocation lacks --no-tests=error"
-              unless $line =~ /--no-tests=error/x;
+              unless grep { $_ eq '--no-tests=error' } @{$args};
             push @violations, "$path: ctest invocation lacks --output-junit"
-              unless $line =~ /--output-junit/x;
+              unless grep {
+                $args->[$_] eq '--output-junit'
+                  && $args->[ $_ + 1 ] !~ /^-/x
+              } 0 .. ( $#{$args} - 1 );
         }
     }
     return @violations;
+}
+
+# Keep each invocation's options separate. The supported command
+# grammar treats quoted operands as opaque, including regex alternation
+# and shell separators in report paths. Never evaluate shell text.
+sub ctest_arguments {
+    my ($line) = @_;
+    my $quoted = qr/ '[^']*' | "(?:\\.|[^"\\])*" /x;
+    my $word   = qr/ (?: $quoted | \\. | [^\s;|&'"\\] )+ /x;
+    my @commands;
+    my $args;
+    while ( $line =~ / ($word | [;|&] ) /gx ) {
+        my $token = $1;
+        last if $token =~ /^ [#] /x;
+        if ( $token =~ /^ [;|&] $ /x ) {
+            $args = undef;
+        }
+        elsif (defined $args) {
+            push @{$args}, $token;
+        }
+        elsif ( $token =~ m{ (?: ^ | / ) ctest $ }x ) {
+            $args = [];
+            push @commands, $args;
+        }
+    }
+    return @commands;
 }
 
 sub openssl_branch_errors {
@@ -1033,7 +1063,7 @@ q{artifact-ids: ${{ inputs.unsigned_artifact_id || needs.android.outputs.unsigne
           if index( $sign, $marker ) < 0;
     }
     my ($permissions) =
-      $sign =~ /^(    permissions:\n(?:      [^\n]*\n)*)/m;
+      $sign =~ /^([ ]{4}permissions:\n(?:[ ]{6}[^\n]*\n)*)/mx;
     push @violations,
       'build-android.yml: signer must have only actions: read permission'
       if !defined($permissions)
@@ -1104,7 +1134,7 @@ q{sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS}
     }
     $windows //= q{};
     my $checkout_marker = 'ref: ${{ inputs.source_ref || github.sha }}';
-    my $source_refs = () = $windows =~ /\Q$checkout_marker\E/g;
+    my $source_refs = () = $windows =~ /\Q$checkout_marker\E/gx;
     push @violations,
       'build-windows.yml: pinned rebuild checkout ref count must be three'
       if $source_refs != 3;
@@ -1631,10 +1661,15 @@ This text contract does not launch a debugger or establish runtime safety.
 =head1 FILE FORMAT
 
 Workflows are scanned as text, not parsed as YAML: a third-party YAML module
-would be a non-core dependency. Shell/backtick continuations are joined first
-so a C<ctest> call split over several lines is still seen as one command, and
-lines whose first non-blank character is C<#> are ignored. A trigger list may
-be written as a block or as an inline bracketed list. Job ids are read only
+would be a non-core dependency. Declare a single C<on:> key and a
+single event in a two-space block or an inline list. A reusable call
+requires a four-space C<uses:> job property with a literal local path.
+Shell/backtick continuations are joined for command checks so a
+C<ctest> call split over several lines is still seen as one command.
+Checks apply separately to each literal invocation separated by
+unquoted semicolons, pipes or ampersands. Quoted arguments remain
+opaque. The checker does not evaluate nested shell programs.
+Lines whose first non-blank character is C<#> are ignored. Job ids are read only
 from the C<jobs:> mapping at two-space indentation, so a C<permissions:>
 child such as C<contents: read> is never mistaken for a job.
 

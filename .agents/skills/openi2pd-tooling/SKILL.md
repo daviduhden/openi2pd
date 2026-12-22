@@ -122,6 +122,11 @@ a TUI client.
 
 ## Known issues and decisions
 
+- Keep trigger extraction on physical lines. Match reusable callers
+  through job-level uses properties and run the same CTest command
+  checks over workflows and composite actions. Check each command
+  independently when several invocations share a shell line.
+
 In android_split_errors reject a wrong argument count before reading
 the first match. Test missing CMake forwarding in each Gradle invocation,
 including the emulator. Scan all Perl::Critic file diagnostics even when
