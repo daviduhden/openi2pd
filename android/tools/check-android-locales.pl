@@ -239,24 +239,17 @@ sub check_string_catalogs {
 # as the base form. Android selects only `other` for Chinese cardinal
 # plurals; requiring a synthetic `one` entry creates an unused-resource
 # Lint warning, and extra Spanish/Russian quantities are equally unused.
-sub check_plural_catalogs {
-    my ($base_plurals) = @_;
-
-    my %plural_counts = (
-        en      => [qw(one other)],
-        es      => [qw(one other)],
-        ru      => [qw(one few many other)],
-        'zh-CN' => [qw(other)]
-    );
+sub check_base_plurals {
+    my ( $base_plurals, $quantities ) = @_;
     for my $name ( sort keys %$base_plurals ) {
-        for my $quantity ( @{ $plural_counts{en} } ) {
+        for my $quantity (@$quantities) {
             fail("missing en plurals $name quantity=$quantity")
               unless exists $base_plurals->{$name}{$quantity};
         }
         my $want = placeholders( $base_plurals->{$name}{other} // '' );
         for my $quantity ( sort keys %{ $base_plurals->{$name} } ) {
             fail("unsupported en plurals $name quantity=$quantity")
-              unless grep { $_ eq $quantity } @{ $plural_counts{en} };
+              unless grep { $_ eq $quantity } @$quantities;
             my $value = $base_plurals->{$name}{$quantity};
             fail("ASCII hyphen range in en plurals $name:$quantity")
               if ascii_digit_range($value);
@@ -268,6 +261,19 @@ sub check_plural_catalogs {
               if $want ne $got;
         }
     }
+    return;
+}
+
+sub check_plural_catalogs {
+    my ($base_plurals) = @_;
+
+    my %plural_counts = (
+        en      => [qw(one other)],
+        es      => [qw(one other)],
+        ru      => [qw(one few many other)],
+        'zh-CN' => [qw(other)]
+    );
+    check_base_plurals( $base_plurals, $plural_counts{en} );
     for my $tag (qw(es ru zh-CN)) {
         my $path =
           File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );
@@ -309,7 +315,7 @@ sub check_plural_catalogs {
     return;
 }
 
-sub check_array_catalogs {
+sub check_base_arrays {
     my ( $base_arrays, $base_attrs ) = @_;
 
     for my $name ( sort keys %$base_arrays ) {
@@ -322,6 +328,12 @@ sub check_array_catalogs {
               if non_positional_placeholder( $items->[$index] );
         }
     }
+    return;
+}
+
+sub check_array_catalogs {
+    my ( $base_arrays, $base_attrs ) = @_;
+    check_base_arrays( $base_arrays, $base_attrs );
     for my $tag (qw(es ru zh-CN)) {
         my $path =
           File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );

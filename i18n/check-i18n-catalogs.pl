@@ -281,6 +281,47 @@ sub valid_utf8 {
       || $value   =~ / ^(?: $short | $three_bytes | $four_bytes )*$ /x;
 }
 
+sub check_translations {
+    my ( $catalog, $strings ) = @_;
+    for my $key ( keys %$strings ) {
+        my $value = $strings->{$key};
+        fail("invalid UTF-8 value for '$key' in $catalog->{path}")
+          unless valid_utf8($value);
+        fail("empty translation for '$key' in $catalog->{path}")
+          if $key ne '' && $value eq '';
+        fail("control character in key '$key' in $catalog->{path}")
+          if forbidden_control($key);
+        fail("control character in value for '$key' in $catalog->{path}")
+          if forbidden_control($value);
+        my $want = placeholders($key);
+        my $got  = placeholders($value);
+        fail( "placeholder mismatch for '$key' in $catalog->{path}",
+            " ($want != $got)" )
+          if $want ne $got;
+
+        # Composition separators are load-bearing on both sides: a
+        # lost or added leading/trailing space shifts the next label
+        # or prefix into the sentence. Compare the exact runs.
+        my ($key_lead)   = $key   =~ / ^ ( [ ]* ) /x;
+        my ($value_lead) = $value =~ / ^ ( [ ]* ) /x;
+        fail("leading space mismatch for '$key' in $catalog->{path}")
+          if $key_lead ne $value_lead;
+        my ($key_trail)   = $key   =~ / ( [ ]* ) \z /x;
+        my ($value_trail) = $value =~ / ( [ ]* ) \z /x;
+        fail("trailing space mismatch for '$key' in $catalog->{path}")
+          if $key_trail ne $value_trail;
+
+        # Command words, prompt syntax and CLI flags are typed or
+        # passed back verbatim. Translating them produces a prompt the
+        # parser rejects.
+        for my $literal ( protected_literals($key) ) {
+            fail("protected literal '$literal' changed for '$key' in $catalog->{path}")
+              unless protected_literal_present( $value, $literal );
+        }
+    }
+    return;
+}
+
 sub load_catalogs {
     for my $catalog (@catalogs) {
         fail("missing catalog $catalog->{path}") unless -f $catalog->{path};
@@ -294,42 +335,7 @@ sub load_catalogs {
         $catalog->{strings} = $strings;
         $catalog->{plurals} = $plurals;
 
-        for my $key ( keys %$strings ) {
-            my $value = $strings->{$key};
-            fail("invalid UTF-8 value for '$key' in $catalog->{path}")
-              unless valid_utf8($value);
-            fail("empty translation for '$key' in $catalog->{path}")
-              if $key ne '' && $value eq '';
-            fail("control character in key '$key' in $catalog->{path}")
-              if forbidden_control($key);
-            fail("control character in value for '$key' in $catalog->{path}")
-              if forbidden_control($value);
-            my $want = placeholders($key);
-            my $got  = placeholders($value);
-            fail( "placeholder mismatch for '$key' in $catalog->{path}",
-                " ($want != $got)" )
-              if $want ne $got;
-
-            # Composition separators are load-bearing on both sides: a
-            # lost or added leading/trailing space shifts the next label
-            # or prefix into the sentence. Compare the exact runs.
-            my ($key_lead)   = $key   =~ / ^ ( [ ]* ) /x;
-            my ($value_lead) = $value =~ / ^ ( [ ]* ) /x;
-            fail("leading space mismatch for '$key' in $catalog->{path}")
-              if $key_lead ne $value_lead;
-            my ($key_trail)   = $key   =~ / ( [ ]* ) \z /x;
-            my ($value_trail) = $value =~ / ( [ ]* ) \z /x;
-            fail("trailing space mismatch for '$key' in $catalog->{path}")
-              if $key_trail ne $value_trail;
-
-            # Command words, prompt syntax and CLI flags are typed or
-            # passed back verbatim. Translating them produces a prompt the
-            # parser rejects.
-            for my $literal ( protected_literals($key) ) {
-                fail("protected literal '$literal' changed for '$key' in $catalog->{path}")
-                  unless protected_literal_present( $value, $literal );
-            }
-        }
+        check_translations( $catalog, $strings );
 
         # A protocol/config identifier must never become a catalog key.
         my $sections = join '|',
@@ -406,6 +412,55 @@ sub add_literal_run {
     return unless defined $run;
     my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
     $keys->{ unescape( join '', @parts ) } = 1;
+    return;
+}
+
+# Only fixed TUI tables and label helpers supply translation keys.
+sub harvest_tui_labels {
+    my ( $text, $literal_run, $keys ) = @_;
+    # These arrays and descriptions are trusted source prose.
+    # Drawing helpers must never harvest or translate runtime/user
+    # strings.
+    while ( $text =~ / \bTAB_(?:SHORT_)?NAMES\s*=\s*\{(.*?)\}; /sgx ) {
+        my $table = $1;
+        while ( $table =~ /$literal_run/gx ) {
+            add_literal_run( $keys, $1 );
+        }
+    }
+    if ( my ($help) =
+        $text =~ / void\ App::DrawHelp\b.*?lines\[\]\s*=\s*\{(.*?)\}; /sx )
+    {
+        while ( $help =~ /$literal_run/gx ) {
+            my $run   = $1;
+            my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
+            my $key   = unescape( join '', @parts );
+            $key =~ s/ ^\ + //x;
+            $keys->{$key} = 1 if length($key) && $key ne 'b / %';
+        }
+    }
+    # The status/torrent renderers translate entries from these
+    # fixed label tables through tr(table[index]).
+    my $array_type = qr/ \b std::array \s* (?: <[^>;]*> )? \s* /x;
+    my $label_name = qr/ \b (?: labels | titles | tabNames | reasons ) /x;
+    while ( $text =~ / $array_type $label_name \s* (?: = \s* )? \{ (.*?) \} ; /sgx )
+    {
+        my $table = $1;
+        while ( $table =~ /$literal_run/gx ) {
+            add_literal_run( $keys, $1 );
+        }
+    }
+    while (
+        $text =~ /\boption\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$literal_run/gx )
+    {
+        add_literal_run( $keys, $1 );
+    }
+    while ( $text =~ /\b(?:show|add)\s*\(\s*$literal_run/gx ) {
+        add_literal_run( $keys, $1 );
+    }
+    while ( $text =~ /\balert\s*\(\s*$literal_run/gx ) {
+        add_literal_run( $keys, $1 );
+    }
+    return;
 }
 
 # Every translatable source literal must exist in all three catalogs,
@@ -435,9 +490,9 @@ sub harvest {
     }
     while ( $text =~ /\btr\s*\(\s*\w[\w.>-]*\s*\?\s*$literal_run\s*:\s*$literal_run/gx )
     {
-        my ( $yes, $no ) = ( $1, $2 );
-        add_literal_run( \%keys, $yes );
-        add_literal_run( \%keys, $no );
+        my ( $true_label, $false_label ) = ( $1, $2 );
+        add_literal_run( \%keys, $true_label );
+        add_literal_run( \%keys, $false_label );
     }
     while ( $text =~ /\bSetStatus\s*\(\s*$literal_run/gx ) {
         add_literal_run( \%keys, $1 );
@@ -456,67 +511,16 @@ sub harvest {
     if ( $source eq 'tools/autoconf_i2pd.cpp' ) {
         while ( $text =~ /\bASKYN_MACRO\s*\(\s*$literal_run\s*,\s*$literal_run/gx )
         {
-            my ( $first, $second ) = ( $1, $2 );
-            add_literal_run( \%keys, $first );
-            add_literal_run( \%keys, $second );
+            my ( $confirmation, $prompt_label ) = ( $1, $2 );
+            add_literal_run( \%keys, $confirmation );
+            add_literal_run( \%keys, $prompt_label );
         }
         while ( $text =~ /\bASK_(?:BOOL|TEXT)\s*\(\s*$literal_run/gx ) {
             add_literal_run( \%keys, $1 );
         }
     }
 
-    # Label helpers in the TUI translate internally; harvest literal
-    # labels so a missing catalog entry cannot silently fall back to
-    # English.
-    if ( $source eq 'tui/main.cpp' ) {
-
-        # These arrays and descriptions are trusted source prose.
-        # Drawing helpers must never harvest or translate runtime/user
-        # strings.
-        while ( $text =~ / \bTAB_(?:SHORT_)?NAMES\s*=\s*\{(.*?)\}; /sgx ) {
-            my $table = $1;
-            while ( $table =~ /$literal_run/gx ) {
-                add_literal_run( \%keys, $1 );
-            }
-        }
-        if ( my ($help) =
-            $text =~ / void\ App::DrawHelp\b.*?lines\[\]\s*=\s*\{(.*?)\}; /sx )
-        {
-            while ( $help =~ /$literal_run/gx ) {
-                my $run   = $1;
-                my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
-                my $key   = unescape( join '', @parts );
-                $key =~ s/ ^\ + //x;
-                $keys{$key} = 1 if length($key) && $key ne 'b / %';
-            }
-        }
-        # The status/torrent renderers translate entries from these
-        # fixed label tables through tr(table[index]).
-        while (
-            $text =~ /
-                \b std::array \s* (?: <[^>;]*> )? \s*
-                \b (?: labels | titles | tabNames | reasons ) \s*
-                (?: = \s* )? \{ (.*?) \} ;
-            /sgx
-          )
-        {
-            my $table = $1;
-            while ( $table =~ /$literal_run/gx ) {
-                add_literal_run( \%keys, $1 );
-            }
-        }
-        while (
-            $text =~ /\boption\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$literal_run/gx )
-        {
-            add_literal_run( \%keys, $1 );
-        }
-        while ( $text =~ /\b(?:show|add)\s*\(\s*$literal_run/gx ) {
-            add_literal_run( \%keys, $1 );
-        }
-        while ( $text =~ /\balert\s*\(\s*$literal_run/gx ) {
-            add_literal_run( \%keys, $1 );
-        }
-    }
+    harvest_tui_labels( $text, $literal_run, \%keys ) if $source eq 'tui/main.cpp';
     return ( \%keys, \%plurals );
 }
 

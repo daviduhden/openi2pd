@@ -102,6 +102,10 @@ the text crosses a protocol/IPC boundary.
 
 ## Known issues and decisions
 
+- Review base plural quantities and array lengths separately from
+  locale parity. Check adjacent C++ literals in trusted TUI tables
+  after changing the source extractor.
+
 - In catalog fixtures, quote the entire expected diagnostic with
   `\Q...\E`. Single quotes inside a Perl /x pattern do not preserve
   spaces. Include a control with a space removed from the key.

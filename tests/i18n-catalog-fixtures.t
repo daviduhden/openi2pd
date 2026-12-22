@@ -12,6 +12,7 @@
 use strict;
 use warnings;
 use 5.016;
+use Carp       qw(croak);
 
 use Errno      qw(EINTR);
 use File::Path qw(make_path);
@@ -45,11 +46,11 @@ sub write_file {
 
 sub cpp_string {
     my ($value) = @_;
-    $value =~ s/\\/\\\\/g;
-    $value =~ s/"/\\"/g;
-    $value =~ s/\n/\\n/g;
-    $value =~ s/\r/\\r/g;
-    $value =~ s/\t/\\t/g;
+    $value =~ s/\\/\\\\/gx;
+    $value =~ s/"/\\"/gx;
+    $value =~ s/\n/\\n/gx;
+    $value =~ s/\r/\\r/gx;
+    $value =~ s/\t/\\t/gx;
     return '"' . $value . '"';
 }
 
@@ -103,7 +104,7 @@ sub run_checker {
     close $output or die "close checker output: $!\n";
     my $waited;
     do { $waited = waitpid( $pid, 0 ); } while $waited < 0 && $! == EINTR;
-    die 'cannot reap checker' unless $waited == $pid;
+    croak 'cannot reap checker' unless $waited == $pid;
     my $status = $?;
     return ( 255, $captured ) if $status < 0 || ( $status & 127 );
     return ( $status >> 8, $captured );
@@ -164,7 +165,7 @@ like( $out, missing_literal("missing source literal 'Mail probe'"),
     [],
     {
         'tui/main.cpp' =>
-            'static constexpr std::array<std::string_view, 1> tabNames = { "Files probe" };'
+            'static constexpr std::array<std::string_view, 1> tabNames = { "Files " "probe" };'
           . "\n"
     },
     {},
