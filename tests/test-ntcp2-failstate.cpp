@@ -77,8 +77,17 @@ void CheckTerminationReasons ()
 	static_assert (eNTCP2DataPhaseAEADFailure == 4);
 	static_assert (eNTCP2ClockSkew == 7);
 	static_assert (eNTCP2PayloadFormatError == 10);
+	static_assert (eNTCP2Message3Error == 13);
 	static_assert (eNTCP2IntraFrameReadTimeout == 14);
+	static_assert (eNTCP2RouterInfoSignatureVerificationFail == 15);
+	static_assert (eNTCP2IncorrectSParameter == 16);
 	static_assert (eNTCP2Banned == 17);
+}
+
+void CheckProxyBounds ()
+{
+	static_assert (i2p::transport::NTCP2_PROXY_MAX_HEADER_SIZE >= 1024);
+	static_assert (i2p::transport::NTCP2_PROXY_MAX_HEADER_SIZE <= 65536);
 }
 
 void CheckDrainOrdering ()
@@ -159,5 +168,6 @@ int main ()
 	CheckTerminationReasons ();
 	CheckDrainOrdering ();
 	CheckRouterInfoFloodBound ();
+	CheckProxyBounds ();
 	return 0;
 }

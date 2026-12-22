@@ -21,6 +21,7 @@
 #include <list>
 #include <map>
 #include <array>
+#include <cstddef>
 #include <optional>
 #include <span>
 #include <random>
@@ -33,6 +34,7 @@
 #include <vector>
 #include <boost/asio.hpp>
 #include "Crypto.h"
+#include "Expected.h"
 #include "PostQuantum.h"
 #include "util.h"
 #include "RouterInfo.h"
@@ -45,9 +47,14 @@ namespace transport
 {
 	struct BandwidthRequest;
 
+	constexpr size_t NTCP2_BLOCK_HEADER_SIZE = 3;
 	constexpr size_t NTCP2_UNENCRYPTED_FRAME_MAX_SIZE = 65519;
 	constexpr size_t NTCP2_SEND_AFTER_FRAME_SIZE = 16386; // send frame when exceeds this size
 	constexpr size_t NTCP2_SESSION_HANDSHAKE_MAX_SIZE = 287; // SessionRequest/SessionCreated without ML-KEM frame
+	/// Upper bound for the HTTP CONNECT response header during the
+	/// NTCP2 proxy handshake. A malformed or hostile proxy cannot grow
+	/// the read buffer without bound.
+	constexpr size_t NTCP2_PROXY_MAX_HEADER_SIZE = 8192;
 	constexpr size_t NTCP2_SESSION_HANDSHAKE_LONG_MAX_SIZE = 944; // for non-PQ
 	// Java 2.14.0 InboundEstablishState: BUFFER_SIZE (4096) - MSG3P1_SIZE
 	// (48) = 4048. MSG3P2_MIN is 459 (minimum RI block plus MAC/block
@@ -288,6 +295,64 @@ namespace transport
 		eNTCP2BlkPadding = 254
 	};
 
+	enum class NTCP2BlockError
+	{
+		End,
+		TruncatedHeader,
+		LengthOverflow
+	};
+
+	/// One block decoded from a decrypted NTCP2 payload. The payload
+	/// span aliases the input frame and is valid for as long as that
+	/// frame remains alive.
+	struct NTCP2Block
+	{
+		uint8_t type;
+		size_t headerOffset;
+		std::span<const uint8_t> payload;
+	};
+
+	/// Bounded cursor over NTCP2 blocks. Every step validates the
+	/// three-byte header and the declared block length before exposing
+	/// a payload view, so malformed or truncated input cannot read past
+	/// the supplied frame or allocate. Used by both the handshake
+	/// payload validator and the data-phase frame parser.
+	class NTCP2BlockReader
+	{
+	public:
+		explicit constexpr NTCP2BlockReader (std::span<const uint8_t> payload) noexcept
+			: m_Payload (payload)
+		{
+		}
+
+		[[nodiscard]] constexpr bool Done () const noexcept { return m_Offset == m_Payload.size (); }
+		[[nodiscard]] constexpr size_t Offset () const noexcept { return m_Offset; }
+		[[nodiscard]] constexpr uint8_t LastType () const noexcept { return m_LastType; }
+		[[nodiscard]] constexpr size_t LastDeclaredSize () const noexcept { return m_LastSize; }
+
+		[[nodiscard]] i2p::expected<NTCP2Block, NTCP2BlockError> Next () noexcept
+		{
+			if (m_Offset == m_Payload.size ()) return i2p::unexpected (NTCP2BlockError::End);
+			const size_t headerOffset = m_Offset;
+			if (m_Payload.size () - m_Offset < NTCP2_BLOCK_HEADER_SIZE)
+				return i2p::unexpected (NTCP2BlockError::TruncatedHeader);
+			m_LastType = m_Payload[m_Offset];
+			m_LastSize = (static_cast<size_t> (m_Payload[m_Offset + 1]) << 8) | m_Payload[m_Offset + 2];
+			m_Offset += NTCP2_BLOCK_HEADER_SIZE;
+			if (m_LastSize > m_Payload.size () - m_Offset)
+				return i2p::unexpected (NTCP2BlockError::LengthOverflow);
+			const auto payload = m_Payload.subspan (m_Offset, m_LastSize);
+			m_Offset += m_LastSize;
+			return NTCP2Block { m_LastType, headerOffset, payload };
+		}
+
+	private:
+		std::span<const uint8_t> m_Payload;
+		size_t m_Offset = 0;
+		uint8_t m_LastType = 0;
+		size_t m_LastSize = 0;
+	};
+
 	enum NTCP2TerminationReason
 	{
 		eNTCP2NormalClose = 0,
@@ -321,7 +386,9 @@ namespace transport
 	// out-of-order block and stores the RouterInfo block data size (flag +
 	// RouterInfo) on success. Publish the optional padding snapshot
 	// only after validating the entire payload.
-	bool ValidateNTCP2SessionConfirmedPayload (
+	[[nodiscard]] bool ValidateNTCP2SessionConfirmedPayload (
+		std::span<const uint8_t> payload, size_t & routerInfoDataSize, NTCP2Padding * padding = nullptr);
+	[[nodiscard]] bool ValidateNTCP2SessionConfirmedPayload (
 		const uint8_t * payload, size_t len, size_t & routerInfoDataSize, NTCP2Padding * padding = nullptr);
 
 	/// Owns the transient Noise transcript and key material for one NTCP2
@@ -559,6 +626,9 @@ namespace transport
 		void CreateNonce (uint64_t seqn, uint8_t * nonce);
 		void CreateNextReceivedBuffer (size_t size);
 		bool KeyDerivationFunctionDataPhase ();
+		// Derive Bob's data-phase keys, SipHash contexts and IVs before any
+		// SessionConfirmed validation termination is sent.
+		bool InitializeInboundDataPhase ();
 		bool SetSipKeys (const uint8_t * sendSipKey, const uint8_t * receiveSipKey);
 
 		// establish
@@ -571,6 +641,10 @@ namespace transport
 		void HandleSessionRequestSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionRequestReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void ProcessSessionRequest (size_t len, bool first = true);
+		// Socket-facing handshake continuations always run on the
+		// server socket service, never on the establisher service.
+		void CompleteSessionRequestOnSocket (bool afterPadding);
+		void CompleteSessionCreatedOnSocket (bool afterPadding);
 		void HandleSessionRequestPaddingReceived (
 			const boost::system::error_code & ecode, std::size_t bytes_transferred);
 #if OPENSSL_PQ
@@ -584,6 +658,7 @@ namespace transport
 		void HandleSessionConfirmedSent (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void HandleSessionConfirmedReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void ProcessSessionConfirmed ();
+		void RejectSessionConfirmedPayload ();
 		void EstablishSessionAfterSessionConfirmed (
 			std::shared_ptr<std::vector<uint8_t>> buf, size_t size, NTCP2Padding padding);
 
@@ -604,7 +679,7 @@ namespace transport
 		void HandleFailureDrainReceived (const boost::system::error_code & ecode, std::size_t bytes_transferred);
 		void FinishFailureDrain (); // sends reason 4 and closes after the write
 
-		void SetNextSentFrameLength (size_t frameLen, uint8_t * lengthBuf);
+		bool SetNextSentFrameLength (size_t frameLen, uint8_t * lengthBuf);
 		void SendI2NPMsgs (std::vector<std::shared_ptr<I2NPMessage>> & msgs);
 		void HandleI2NPMsgsSent (const boost::system::error_code & ecode, std::size_t bytes_transferred,
 			std::vector<std::shared_ptr<I2NPMessage>> msgs, std::unique_ptr<uint8_t[]> sendBuffer);
@@ -616,8 +691,10 @@ namespace transport
 		void SendRouterInfo ();
 		bool SendTermination (NTCP2TerminationReason reason);
 		void SendTerminationAndTerminate (NTCP2TerminationReason reason);
+		// Posts the probing-resistance drain read to the socket service.
 		void ReadSomethingAndTerminate ();
 		void PostI2NPMessages ();
+		// Socket service only: inspect bytes already queued on the socket.
 		bool HasPendingIncomingData ();
 
 	private:

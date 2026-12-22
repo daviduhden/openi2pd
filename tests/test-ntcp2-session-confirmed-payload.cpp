@@ -13,6 +13,7 @@
 #include <array>
 #include <cassert>
 #include <cstdint>
+#include <span>
 #include <vector>
 
 #include "I2PEndian.h"
@@ -102,12 +103,80 @@ void TestNegotiatedPadding ()
 	frame.push_back (eNTCP2BlkPadding);
 	assert (!ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
 	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
+
+	// A short Options block is accepted by Java's handshake callback
+	// as a no-op (NTCP2Options.fromByteArray returns null); it must
+	// not alter the previous padding snapshot.
+	Payload shortOptions;
+	AppendRouterInfoBlock (shortOptions);
+	AppendBlock (shortOptions, eNTCP2BlkOptions, Payload (11, 0xFF));
+	assert (ValidateNTCP2SessionConfirmedPayload (
+		std::span<const uint8_t> (shortOptions.data (), shortOptions.size ()), ri, &policy));
+	assert ((policy.ReceiveRatios () == Range { 0, 1 }));
+	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
+}
+
+void TestBlockReader ()
+{
+	using namespace i2p::transport;
+	Payload frame;
+	AppendBlock (frame, eNTCP2BlkDateTime, Payload { 1, 2, 3, 4 });
+	AppendBlock (frame, eNTCP2BlkOptions, Payload { 0, 1, 0, 1 });
+	AppendBlock (frame, 200, Payload { 0x55 });
+	NTCP2BlockReader reader (std::span<const uint8_t> (frame.data (), frame.size ()));
+	const auto first = reader.Next ();
+	assert (first && first->type == eNTCP2BlkDateTime && first->headerOffset == 0);
+	assert (first->payload.size () == 4 && first->payload.data () == frame.data () + 3);
+	assert (first->payload[0] == 1 && first->payload[3] == 4);
+	const auto second = reader.Next ();
+	assert (second && second->type == eNTCP2BlkOptions && second->headerOffset == 7);
+	assert (second->payload.size () == 4 && second->payload[3] == 1);
+	const auto third = reader.Next ();
+	assert (third && third->type == 200 && third->headerOffset == 14);
+	assert (third->payload.size () == 1 && third->payload[0] == 0x55);
+	assert (reader.Done ());
+	const auto end = reader.Next ();
+	assert (!end && end.error () == NTCP2BlockError::End);
+
+	// Truncated headers keep the offset unchanged and report no payload.
+	for (size_t trailing = 1; trailing < 3; ++trailing)
+	{
+		Payload truncated (trailing, 0);
+		NTCP2BlockReader shortReader (std::span<const uint8_t> (truncated.data (), truncated.size ()));
+		const auto result = shortReader.Next ();
+		assert (!result && result.error () == NTCP2BlockError::TruncatedHeader);
+		assert (!shortReader.Done () && shortReader.Offset () == 0);
+	}
+
+	// A declared length past the end is rejected before exposing a view.
+	Payload overflow { static_cast<uint8_t> (eNTCP2BlkPadding), 0, 10, 0 };
+	NTCP2BlockReader overflowReader (std::span<const uint8_t> (overflow.data (), overflow.size ()));
+	const auto over = overflowReader.Next ();
+	assert (!over && over.error () == NTCP2BlockError::LengthOverflow);
+	assert (overflowReader.LastType () == eNTCP2BlkPadding && overflowReader.LastDeclaredSize () == 10);
+
+	// An empty payload is exhausted immediately.
+	const std::span<const uint8_t> emptyPayload;
+	NTCP2BlockReader emptyReader (emptyPayload);
+	assert (emptyReader.Done ());
+	const auto empty = emptyReader.Next ();
+	assert (!empty && empty.error () == NTCP2BlockError::End);
+
+	// A max-size frame cannot produce an overflow or an out-of-range span.
+	Payload large;
+	AppendBlock (large, eNTCP2BlkPadding, Payload (i2p::transport::NTCP2_UNENCRYPTED_FRAME_MAX_SIZE - 3, 0));
+	NTCP2BlockReader largeReader (std::span<const uint8_t> (large.data (), large.size ()));
+	const auto block = largeReader.Next ();
+	assert (block && block->type == eNTCP2BlkPadding);
+	assert (block->payload.size () == i2p::transport::NTCP2_UNENCRYPTED_FRAME_MAX_SIZE - 3);
+	assert (block->payload.data () == large.data () + 3 && largeReader.Done ());
 }
 }
 
 int main ()
 {
 	TestNegotiatedPadding ();
+	TestBlockReader ();
 	static_assert (i2p::transport::NTCP2_SESSION_CONFIRMED_PART2_MIN_SIZE == 459,
 		"Java 2.14.0 InboundEstablishState.MSG3P2_MIN is 459");
 	static_assert (i2p::transport::NTCP2_SESSION_CONFIRMED_PART2_MAX_SIZE == 4048,
@@ -129,6 +198,16 @@ int main ()
 		AppendBlock (payload, i2p::transport::eNTCP2BlkOptions, Payload (12, 0));
 		AppendBlock (payload, i2p::transport::eNTCP2BlkPadding, Payload (7, 0));
 		assert (Validate (payload));
+	}
+
+	// Span overload matches the pointer overload.
+	{
+		Payload payload;
+		AppendRouterInfoBlock (payload, 16);
+		size_t riDataSize = 0;
+		assert (ValidateNTCP2SessionConfirmedPayload (
+			std::span<const uint8_t> (payload.data (), payload.size ()), riDataSize));
+		assert (riDataSize == 16);
 	}
 
 	// RouterInfo + Padding (Options is optional).
@@ -249,10 +328,13 @@ int main ()
 		assert (!Validate (payload));
 	}
 
-	// Empty payload.
+	// Empty payload and null pointer are rejected without touching memory.
 	{
 		Payload payload;
 		assert (!Validate (payload));
+		size_t riDataSize = 123;
+		assert (!ValidateNTCP2SessionConfirmedPayload (nullptr, 0, riDataSize));
+		assert (riDataSize == 0);
 	}
 
 	return 0;

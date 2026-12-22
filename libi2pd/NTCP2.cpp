@@ -67,6 +67,22 @@ namespace transport
 		{
 			return keys.Agree (pub, shared) && !IsAllZero (shared, 32);
 		}
+
+		// Owns one outgoing I2NP frame's messages until its write completes.
+		// Cancellation, budget refusal or a setup failure before delivery
+		// still runs onDrop for every queued message.
+		struct NTCP2MessageBatch
+		{
+			std::vector<std::shared_ptr<I2NPMessage>> messages;
+			bool delivered = false;
+
+			~NTCP2MessageBatch ()
+			{
+				if (delivered) return;
+				for (auto & msg : messages)
+					if (msg) msg->Drop ();
+			}
+		};
 	}
 
 	NTCP2Establisher::NTCP2Establisher ()
@@ -116,43 +132,54 @@ namespace transport
 	}
 
 	bool ValidateNTCP2SessionConfirmedPayload (
-		const uint8_t * payload, size_t len, size_t & routerInfoDataSize, NTCP2Padding * padding)
+		std::span<const uint8_t> payload, size_t & routerInfoDataSize, NTCP2Padding * padding)
 	{
-		NTCP2Padding negotiated;
 		routerInfoDataSize = 0;
-		if (!payload || len < 4) return false; // block header + at least the flag byte
-		if (payload[0] != eNTCP2BlkRouterInfo) return false;
-		size_t size = bufbe16toh (payload + 1);
-		if (size < 1 || size > i2p::data::MAX_RI_BUFFER_SIZE + 1 || size > len - 3) return false;
-		size_t offset = 3 + size;
+		// Block header plus at least the RouterInfo flag byte.
+		if (payload.size () < NTCP2_BLOCK_HEADER_SIZE + 1) return false;
+		NTCP2BlockReader reader (payload);
+		const auto first = reader.Next ();
+		if (!first || first->type != eNTCP2BlkRouterInfo) return false;
+		const size_t size = first->payload.size ();
+		if (size < 1 || size > i2p::data::MAX_RI_BUFFER_SIZE + 1) return false;
+		NTCP2Padding negotiated;
 		bool gotOptions = false, gotPadding = false;
-		while (offset < len)
+		while (!reader.Done ())
 		{
-			if (len - offset < 3) return false;
-			uint8_t blk = payload[offset];
-			size_t blockSize = bufbe16toh (payload + offset + 1);
-			offset += 3;
-			if (blockSize > len - offset) return false;
-			if (blk == eNTCP2BlkOptions)
+			const auto block = reader.Next ();
+			if (!block) return false;
+			if (gotPadding) return false;
+			if (block->type == eNTCP2BlkOptions)
 			{
 				// Options may only appear once, before padding.
-				if (gotOptions || gotPadding) return false;
-				negotiated = negotiated.Merge ({ payload + offset, blockSize });
+				if (gotOptions) return false;
+				negotiated = negotiated.Merge (block->payload);
 				gotOptions = true;
 			}
-			else if (blk == eNTCP2BlkPadding)
+			else if (block->type == eNTCP2BlkPadding)
 			{
 				// Padding is optional, may appear only once, and must be last.
-				if (gotPadding || offset + blockSize != len) return false;
+				if (!reader.Done ()) return false;
 				gotPadding = true;
 			}
 			else
 				return false; // I2NP, DateTime, Termination and unknown blocks are illegal here
-			offset += blockSize;
 		}
 		routerInfoDataSize = size;
 		if (padding) *padding = negotiated;
 		return true;
+	}
+
+	bool ValidateNTCP2SessionConfirmedPayload (
+		const uint8_t * payload, size_t len, size_t & routerInfoDataSize, NTCP2Padding * padding)
+	{
+		if (!payload)
+		{
+			routerInfoDataSize = 0;
+			return false;
+		}
+		return ValidateNTCP2SessionConfirmedPayload (
+			std::span<const uint8_t> (payload, len), routerInfoDataSize, padding);
 	}
 
 	void NTCP2Establisher::SetVersion (int version)
@@ -360,6 +387,11 @@ namespace transport
 		htobe16buf (options + 2, static_cast<uint16_t> (paddingLength)); // padLen
 		// calculate m3p2Len
 		auto riBuffer = i2p::context.CopyRouterInfoBuffer ();
+		if (!riBuffer)
+		{
+			LogPrint (eLogError, "NTCP2: Local RouterInfo is unavailable for SessionRequest");
+			return false;
+		}
 		auto bufLen = riBuffer->GetBufferLen ();
 		size_t part2Len = bufLen + 4 + 16; // RI block and MAC
 		if (part2Len > NTCP2_SESSION_CONFIRMED_PART2_MAX_SIZE || part2Len > std::numeric_limits<uint16_t>::max ())
@@ -615,9 +647,10 @@ namespace transport
 						NTCP2GetMaxHandshakePadding (GetVersion (), false));
 					return false;
 				}
-				m_BufferLen = paddingLen + offset;
-				// actual padding is not known yet, apply MixHash later
-				if (m_BufferLen > NTCP2_SESSION_HANDSHAKE_MAX_SIZE) m_IsLongPadding = true;
+				// Padding begins immediately after the options block;
+				// ApplyPadding() advances m_BufferLen once the read completes.
+				m_BufferLen = offset;
+				if (paddingLen + offset > NTCP2_SESSION_HANDSHAKE_MAX_SIZE) m_IsLongPadding = true;
 				m3p2Len = bufbe16toh (options + 4);
 				if (m3p2Len < NTCP2_SESSION_CONFIRMED_PART2_MIN_SIZE)
 				{
@@ -1021,6 +1054,21 @@ namespace transport
 		return derived;
 	}
 
+	bool NTCP2Session::InitializeInboundDataPhase ()
+	{
+		if (!KeyDerivationFunctionDataPhase ()) return false;
+		m_SendKey = m_Kba;
+		m_ReceiveKey = m_Kab;
+		if (!SetSipKeys (m_Sipkeysba, m_Sipkeysab))
+		{
+			LogPrint (eLogError, "NTCP2: SipHash provider is unavailable");
+			return false;
+		}
+		memcpy (m_ReceiveIV.buf, m_Sipkeysab + 16, 8);
+		memcpy (m_SendIV.buf, m_Sipkeysba + 16, 8);
+		return true;
+	}
+
 	// Crypto work may finish on the establisher thread. Admit each
 	// exact transfer on the socket executor, which owns both timers.
 	// Only one handshake operation is outstanding. The session owns
@@ -1096,14 +1144,18 @@ namespace transport
 		}
 		else
 		{
-			m_Establisher->CreateEphemeralKey ();
-			boost::asio::post (m_Server.GetEstablisherService (),
-				[s = shared_from_this (), bytes_transferred] () { s->ProcessSessionRequest (bytes_transferred); });
+			boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this (), bytes_transferred] ()
+				{
+					if (s->IsTerminated () || !s->m_Establisher) return;
+					s->m_Establisher->CreateEphemeralKey ();
+					s->ProcessSessionRequest (bytes_transferred);
+				});
 		}
 	}
 
 	void NTCP2Session::ProcessSessionRequest (size_t len, bool first)
 	{
+		if (IsTerminated () || !m_Establisher) return;
 		LogPrint (eLogDebug, "NTCP2: SessionRequest ", first ? "received " : "updated ", len);
 		if (first && m_Server.IsHandshakeReplay (m_Establisher->m_Buffer))
 		{
@@ -1139,9 +1191,10 @@ namespace transport
 #endif
 			if (paddingLen > 0)
 			{
-				if (len + paddingLen <= m_Establisher->m_MaxMsgSize)
+				if (m_Establisher->m_BufferLen + paddingLen <= m_Establisher->m_MaxMsgSize)
 				{
-					TransferHandshake (true, boost::asio::buffer (m_Establisher->m_Buffer + len, paddingLen),
+					TransferHandshake (true,
+						boost::asio::buffer (m_Establisher->m_Buffer + m_Establisher->m_BufferLen, paddingLen),
 						&NTCP2Session::HandleSessionRequestPaddingReceived);
 				}
 				else
@@ -1151,15 +1204,15 @@ namespace transport
 						m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 				}
 			}
-			else if (HasPendingIncomingData ())
+			else
 			{
 				// spec/ntcp2 SessionRequest: Bob must fail if any incoming data
-				// remains after validating message 1 and its padding.
-				LogPrint (eLogWarning, "NTCP2: Extra data after SessionRequest from ", m_RemoteEndpoint);
-				ReadSomethingAndTerminate ();
+				// remains after validating message 1 and its padding. Socket
+				// state and the socket RNG belong to the server executor.
+				boost::asio::post (
+					m_Server.GetService (),
+					[s = shared_from_this ()] () { s->CompleteSessionRequestOnSocket (false); });
 			}
-			else
-				SendSessionCreated ();
 		}
 		else
 		{
@@ -1177,6 +1230,25 @@ namespace transport
 		}
 	}
 
+	void NTCP2Session::CompleteSessionRequestOnSocket (bool afterPadding)
+	{
+		// Socket executor only.
+		if (IsTerminated () || !m_Establisher) return;
+		if (HasPendingIncomingData ())
+		{
+			if (afterPadding)
+				LogPrint (eLogWarning, "NTCP2: Extra data after SessionRequest padding from ", m_RemoteEndpoint);
+			else
+				LogPrint (eLogWarning, "NTCP2: Extra data after SessionRequest from ", m_RemoteEndpoint);
+			ReadSomethingAndTerminate ();
+			return;
+		}
+		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this ()] ()
+			{
+				if (!s->IsTerminated () && s->m_Establisher) s->SendSessionCreated ();
+			});
+	}
+
 	void NTCP2Session::HandleSessionRequestPaddingReceived (
 		const boost::system::error_code & ecode, std::size_t bytes_transferred)
 	{
@@ -1190,17 +1262,13 @@ namespace transport
 			boost::asio::post (m_Server.GetEstablisherService (),
 				[s = shared_from_this (), paddingLength = bytes_transferred] ()
 				{
-					if (paddingLength < s->m_Establisher->m_BufferLen)
-						s->m_Establisher->ApplyPadding (
-							s->m_Establisher->m_Buffer + s->m_Establisher->m_BufferLen - paddingLength, paddingLength);
-					if (s->HasPendingIncomingData ())
-					{
-						LogPrint (eLogWarning, "NTCP2: Extra data after SessionRequest padding from ",
-							s->GetRemoteEndpoint ());
-						boost::asio::post (s->m_Server.GetService (), std::bind (&NTCP2Session::Terminate, s));
-					}
-					else
-						s->SendSessionCreated ();
+					if (s->IsTerminated () || !s->m_Establisher) return;
+					s->m_Establisher->ApplyPadding (
+						s->m_Establisher->m_Buffer + s->m_Establisher->m_BufferLen, paddingLength);
+					s->m_Establisher->m_BufferLen += paddingLength;
+					boost::asio::post (
+						s->m_Server.GetService (),
+						[s] () { s->CompleteSessionRequestOnSocket (true); });
 				});
 		}
 	}
@@ -1252,8 +1320,30 @@ namespace transport
 		}
 	}
 
+	void NTCP2Session::CompleteSessionCreatedOnSocket (bool afterPadding)
+	{
+		// Socket executor only.
+		if (IsTerminated () || !m_Establisher) return;
+		if (HasPendingIncomingData ())
+		{
+			// spec/ntcp2 SessionCreated: Alice must fail if any incoming data
+			// remains after validating message 2 and its padding.
+			if (afterPadding)
+				LogPrint (eLogWarning, "NTCP2: Extra data after SessionCreated padding from ", m_RemoteEndpoint);
+			else
+				LogPrint (eLogWarning, "NTCP2: Extra data after SessionCreated from ", m_RemoteEndpoint);
+			Terminate ();
+			return;
+		}
+		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this ()] ()
+			{
+				if (!s->IsTerminated () && s->m_Establisher) s->SendSessionConfirmed ();
+			});
+	}
+
 	void NTCP2Session::ProcessSessionCreated (size_t len)
 	{
+		if (IsTerminated () || !m_Establisher) return;
 		LogPrint (eLogDebug, "NTCP2: SessionCreated received ", len);
 		if (m_Server.IsHandshakeReplayOutgoing (m_Establisher->m_Buffer))
 		{
@@ -1278,15 +1368,12 @@ namespace transport
 						m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 				}
 			}
-			else if (HasPendingIncomingData ())
-			{
-				// spec/ntcp2 SessionCreated: Alice must fail if any incoming data
-				// remains after validating message 2 and its padding.
-				LogPrint (eLogWarning, "NTCP2: Extra data after SessionCreated from ", m_RemoteEndpoint);
-				boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
-			}
 			else
-				SendSessionConfirmed ();
+			{
+				boost::asio::post (
+					m_Server.GetService (),
+					[s = shared_from_this ()] () { s->CompleteSessionCreatedOnSocket (false); });
+			}
 		}
 		else
 		{
@@ -1309,17 +1396,13 @@ namespace transport
 			boost::asio::post (m_Server.GetEstablisherService (),
 				[s = shared_from_this (), paddingLength = bytes_transferred] ()
 				{
+					if (s->IsTerminated () || !s->m_Establisher) return;
 					s->m_Establisher->ApplyPadding (
 						s->m_Establisher->m_Buffer + s->m_Establisher->m_BufferLen, paddingLength);
 					s->m_Establisher->m_BufferLen += paddingLength;
-					if (s->HasPendingIncomingData ())
-					{
-						LogPrint (eLogWarning, "NTCP2: Extra data after SessionCreated padding from ",
-							s->GetRemoteEndpoint ());
-						boost::asio::post (s->m_Server.GetService (), std::bind (&NTCP2Session::Terminate, s));
-					}
-					else
-						s->SendSessionConfirmed ();
+					boost::asio::post (
+						s->m_Server.GetService (),
+						[s] () { s->CompleteSessionCreatedOnSocket (true); });
 				});
 		}
 	}
@@ -1417,6 +1500,7 @@ namespace transport
 	void NTCP2Session::ProcessSessionConfirmed ()
 	{
 		// run on establisher thread
+		if (IsTerminated () || !m_Establisher) return;
 		ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: SessionConfirmed received");
 		// part 1
 		if (m_Establisher->ProcessSessionConfirmedMessagePart1 ())
@@ -1429,11 +1513,11 @@ namespace transport
 				// RI block must be first, then optional Options and (last) Padding.
 				size_t size = 0;
 				NTCP2Padding padding;
-				if (!ValidateNTCP2SessionConfirmedPayload (buf->data (), buf->size (), size, &padding))
+				if (!ValidateNTCP2SessionConfirmedPayload (
+						std::span<const uint8_t> (buf->data (), buf->size ()), size, &padding))
 				{
-					LogPrint (eLogWarning, "NTCP2: Malformed SessionConfirmed payload");
-					boost::asio::post (
-						m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
+					boost::asio::post (m_Server.GetService (), [s = shared_from_this ()] ()
+						{ s->RejectSessionConfirmedPayload (); });
 					return;
 				}
 				boost::asio::post (m_Server.GetService (), [s = shared_from_this (), buf, size, padding] ()
@@ -1446,28 +1530,33 @@ namespace transport
 			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
 	}
 
+	void NTCP2Session::RejectSessionConfirmedPayload ()
+	{
+		// Socket executor only.
+		if (IsTerminated () || !m_Establisher) return;
+		LogPrint (eLogWarning, "NTCP2: Malformed SessionConfirmed payload from ", m_RemoteEndpoint);
+		// Java derives the data-phase keys before failInboundEstablishment,
+		// so the peer receives an authenticated reason 9 Termination.
+		if (!InitializeInboundDataPhase ())
+		{
+			Terminate ();
+			return;
+		}
+		SendTerminationAndTerminate (eNTCP2AEADFramingError);
+	}
+
 	void NTCP2Session::EstablishSessionAfterSessionConfirmed (
 		std::shared_ptr<std::vector<uint8_t>> buf, size_t size, NTCP2Padding padding)
 	{
 		// run on main NTCP2 thread
-		if (!KeyDerivationFunctionDataPhase ())
+		if (IsTerminated () || !m_Establisher) return;
+		if (!InitializeInboundDataPhase ())
 		{
 			Terminate ();
 			return;
 		}
-		// Bob data phase keys
-		m_SendKey = m_Kba;
-		m_ReceiveKey = m_Kab;
-		if (!SetSipKeys (m_Sipkeysba, m_Sipkeysab))
-		{
-			LogPrint (eLogError, "NTCP2: SipHash provider is unavailable");
-			Terminate ();
-			return;
-		}
-		memcpy (m_ReceiveIV.buf, m_Sipkeysab + 16, 8);
-		memcpy (m_SendIV.buf, m_Sipkeysba + 16, 8);
-		// we need to set keys for SendTerminationAndTerminate
-		// TODO: check flag
+		// We need the derived keys before any termination sent during the
+		// RouterInfo validation below.
 		i2p::data::RouterInfo ri (buf->data () + 4, size - 1); // 1 byte block type + 2 bytes size + 1 byte flag
 		if (ri.HasForeignNetId ())
 		{
@@ -1493,6 +1582,27 @@ namespace transport
 		}
 		LogPrint (eLogDebug, "NTCP2: SessionConfirmed from ", GetRemoteEndpoint (), " (",
 			i2p::data::GetIdentHashAbbreviation (ri.GetIdentHash ()), ")");
+		// Java InboundEstablishState.gotRI validates the advertised static
+		// key and address mismatch before storing the RouterInfo. Rejecting
+		// here also avoids a netDb side effect from an unauthenticated or
+		// mismatched msg3 payload.
+		auto addr = m_RemoteEndpoint.address ().is_v4 ()
+			? ri.GetNTCP2V4Address ()
+			: (i2p::util::net::IsYggdrasilAddress (m_RemoteEndpoint.address ()) ? ri.GetYggdrasilAddress ()
+																				: ri.GetNTCP2V6Address ());
+		if (!addr)
+		{
+			LogPrint (eLogError, "NTCP2: Address not found in SessionConfirmed");
+			SendTerminationAndTerminate (eNTCP2IncorrectSParameter);
+			return;
+		}
+		if (memcmp (m_Establisher->m_RemoteStaticKey, addr->s, 32))
+		{
+			LogPrint (eLogError, "NTCP2: Wrong static key in SessionConfirmed");
+			if (addr->IsPublishedNTCP2 ()) i2p::transport::transports.AddBan (m_RemoteEndpoint.address ());
+			SendTerminationAndTerminate (eNTCP2IncorrectSParameter);
+			return;
+		}
 		// SessionRequest was outside the ±NTCP2_CLOCK_SKEW window.
 		// SessionCreated was sent (so Alice could correct her clock) and has
 		// been flushed: message 3 was only read after its write completed.
@@ -1510,6 +1620,31 @@ namespace transport
 					if (profile) profile->Unreachable (true);
 				});
 			SendTerminationAndTerminate (eNTCP2ClockSkew);
+			return;
+		}
+		const auto existing = i2p::data::netdb.FindRouter (ri.GetIdentHash ());
+		const bool isOlder = existing
+			&& ri.GetTimestamp () + i2p::data::NETDB_EXPIRATION_TIMEOUT_THRESHOLD * 1000LL < existing->GetTimestamp ();
+		const bool hostMismatch = addr->IsPublishedNTCP2 () && m_RemoteEndpoint.address () != addr->host
+			&& (!m_RemoteEndpoint.address ().is_v6 ()
+				|| (i2p::util::net::IsYggdrasilAddress (m_RemoteEndpoint.address ())
+						? memcmp (m_RemoteEndpoint.address ().to_v6 ().to_bytes ().data () + 1,
+							  addr->host.to_v6 ().to_bytes ().data () + 1, 7)
+						: // from the same yggdrasil subnet
+						memcmp (m_RemoteEndpoint.address ().to_v6 ().to_bytes ().data (),
+							addr->host.to_v6 ().to_bytes ().data (), 8))); // temporary address
+		if (hostMismatch)
+		{
+			if (isOlder) // older router?
+				i2p::data::UpdateRouterProfile (ri.GetIdentHash (),
+					[] (std::shared_ptr<i2p::data::RouterProfile> profile)
+					{
+						if (profile) profile->Duplicated (); // mark router as duplicated in profile
+					});
+			else
+				LogPrint (eLogInfo, "NTCP2: Host mismatch between published address ", addr->host,
+					" and actual endpoint ", m_RemoteEndpoint.address ());
+			SendTerminationAndTerminate (eNTCP2Banned);
 			return;
 		}
 		auto ts = i2p::util::GetMillisecondsSinceEpoch ();
@@ -1539,63 +1674,17 @@ namespace transport
 		if (!ri1)
 		{
 			LogPrint (eLogError, "NTCP2: Couldn't update RouterInfo from SessionConfirmed in netdb");
-			Terminate ();
+			SendTerminationAndTerminate (eNTCP2Message3Error);
 			return;
 		}
-
-		bool isOlder = false;
-		if (ri.GetTimestamp () + i2p::data::NETDB_EXPIRATION_TIMEOUT_THRESHOLD * 1000LL < ri1->GetTimestamp ())
+		if (isOlder && ri1->HasProfile ())
 		{
-			// received RouterInfo is older than one in netdb
-			isOlder = true;
-			if (ri1->HasProfile ())
+			auto profile = i2p::data::GetRouterProfile (ri1->GetIdentHash ()); // retrieve profile
+			if (profile && profile->IsDuplicated ())
 			{
-				auto profile = i2p::data::GetRouterProfile (ri1->GetIdentHash ()); // retrieve profile
-				if (profile && profile->IsDuplicated ())
-				{
-					SendTerminationAndTerminate (eNTCP2Banned);
-					return;
-				}
+				SendTerminationAndTerminate (eNTCP2Banned);
+				return;
 			}
-		}
-
-		auto addr = m_RemoteEndpoint.address ().is_v4 ()
-			? ri1->GetNTCP2V4Address ()
-			: (i2p::util::net::IsYggdrasilAddress (m_RemoteEndpoint.address ()) ? ri1->GetYggdrasilAddress ()
-																				: ri1->GetNTCP2V6Address ());
-		if (!addr)
-		{
-			LogPrint (eLogError, "NTCP2: Address not found in SessionConfirmed");
-			Terminate ();
-			return;
-		}
-		if (addr->IsPublishedNTCP2 () && m_RemoteEndpoint.address () != addr->host
-			&& (!m_RemoteEndpoint.address ().is_v6 ()
-				|| (i2p::util::net::IsYggdrasilAddress (m_RemoteEndpoint.address ())
-						? memcmp (m_RemoteEndpoint.address ().to_v6 ().to_bytes ().data () + 1,
-							  addr->host.to_v6 ().to_bytes ().data () + 1, 7)
-						: // from the same yggdrasil subnet
-						memcmp (m_RemoteEndpoint.address ().to_v6 ().to_bytes ().data (),
-							addr->host.to_v6 ().to_bytes ().data (), 8)))) // temporary address
-		{
-			if (isOlder) // older router?
-				i2p::data::UpdateRouterProfile (ri1->GetIdentHash (),
-					[] (std::shared_ptr<i2p::data::RouterProfile> profile)
-					{
-						if (profile) profile->Duplicated (); // mark router as duplicated in profile
-					});
-			else
-				LogPrint (eLogInfo, "NTCP2: Host mismatch between published address ", addr->host,
-					" and actual endpoint ", m_RemoteEndpoint.address ());
-			SendTerminationAndTerminate (eNTCP2Banned);
-			return;
-		}
-		if (memcmp (m_Establisher->m_RemoteStaticKey, addr->s, 32))
-		{
-			LogPrint (eLogError, "NTCP2: Wrong static key in SessionConfirmed");
-			if (addr->IsPublishedNTCP2 ()) i2p::transport::transports.AddBan (m_RemoteEndpoint.address ());
-			Terminate ();
-			return;
 		}
 		m_Padding = padding;
 
@@ -1654,19 +1743,23 @@ namespace transport
 
 	void NTCP2Session::ClientLogin ()
 	{
+		if (IsTerminated ()) return;
 		// Start the establishment budget after the TCP connect (or proxy
 		// handshake) completes, matching Java NTCPTransport.ESTABLISH_TIMEOUT
 		// rather than counting connect time against the handshake.
 		SetTerminationTimeout (NTCP2_ESTABLISH_TIMEOUT);
 		SetLastActivityTimestamp (i2p::util::GetSecondsSinceEpoch ());
-		// Outbound NTCP2 always uses the version negotiated from the peer's
-		// RouterInfo. The former one-in-four random downgrade to x25519 let a
-		// passive observer weaken the handshake of a hybrid peer and diverged
-		// from Java 2.14.0, which never downgrades.
-		m_Establisher->SetVersion (NTCP2SelectOutboundVersion (m_Establisher->GetVersion ()));
-		m_Establisher->CreateEphemeralKey ();
-		boost::asio::post (
-			m_Server.GetEstablisherService (), [s = shared_from_this ()] () { s->SendSessionRequest (); });
+		// Version selection and ephemeral key generation belong to the
+		// establisher service so a pooled-key refill never blocks the socket
+		// service. Outbound NTCP2 always uses the version negotiated from the
+		// peer's RouterInfo; the former random downgrade diverged from Java.
+		boost::asio::post (m_Server.GetEstablisherService (), [s = shared_from_this ()] ()
+			{
+				if (s->IsTerminated () || !s->m_Establisher) return;
+				s->m_Establisher->SetVersion (NTCP2SelectOutboundVersion (s->m_Establisher->GetVersion ()));
+				s->m_Establisher->CreateEphemeralKey ();
+				s->SendSessionRequest ();
+			});
 	}
 
 	void NTCP2Session::ServerLogin (int version)
@@ -1786,7 +1879,7 @@ namespace transport
 
 	void NTCP2Session::ReceiveLength ()
 	{
-		if (IsTerminated ()) return;
+		if (IsTerminated () || m_IsTerminating || m_PendingTerminationReason >= 0) return;
 #ifdef __linux__
 		const int one = 1;
 		if (GetSocket ().is_open ()) setsockopt (GetSocket ().native_handle (), IPPROTO_TCP, TCP_QUICKACK, &one, sizeof (one));
@@ -1809,11 +1902,22 @@ namespace transport
 		else
 		{
 #if OPENSSL_SIPHASH
-			EVP_DigestSignInit (m_ReceiveMDCtx, nullptr, nullptr, nullptr, nullptr);
-			EVP_DigestSignUpdate (m_ReceiveMDCtx, m_ReceiveIV.buf, 8);
 			size_t l = 8;
-			EVP_DigestSignFinal (m_ReceiveMDCtx, m_ReceiveIV.buf, &l);
+			if (!m_ReceiveMDCtx || EVP_DigestSignInit (m_ReceiveMDCtx, nullptr, nullptr, nullptr, nullptr) != 1
+				|| EVP_DigestSignUpdate (m_ReceiveMDCtx, m_ReceiveIV.buf, 8) != 1
+				|| EVP_DigestSignFinal (m_ReceiveMDCtx, m_ReceiveIV.buf, &l) != 1 || l != 8)
+			{
+				LogPrint (eLogError, "NTCP2: SipHash length verification failed");
+				Terminate ();
+				return;
+			}
 #else
+			if (!m_ReceiveSipKey)
+			{
+				LogPrint (eLogError, "NTCP2: Missing SipHash receive key");
+				Terminate ();
+				return;
+			}
 			i2p::crypto::Siphash<8> (m_ReceiveIV.buf, m_ReceiveIV.buf, 8, m_ReceiveSipKey);
 #endif
 			// m_NextReceivedLen comes from the network in BigEndian
@@ -1981,6 +2085,10 @@ namespace transport
 				ComponentEvent (DiagnosticComponent::NTCP2, eLogDebug, "NTCP2: Received message decrypted");
 				ProcessNextFrame (m_NextReceivedBuffer.get (), m_NextReceivedLen - 16);
 				m_IsReceiving = false;
+				// A block handler may have initiated termination (for example
+				// DateTime or clock-skew failure) without closing yet. Do not
+				// read another frame while its Termination write is pending.
+				if (IsTerminated () || m_IsTerminating || m_PendingTerminationReason >= 0) return;
 				ReceiveLength ();
 			}
 			else
@@ -1996,7 +2104,12 @@ namespace transport
 
 	void NTCP2Session::ProcessNextFrame (const uint8_t * frame, size_t len)
 	{
-		size_t offset = 0;
+		if (!frame || !len)
+		{
+			m_Handler.Flush ();
+			return;
+		}
+		NTCP2BlockReader reader (std::span<const uint8_t> (frame, len));
 		bool gotPadding = false;
 		auto negotiated = m_Padding;
 		// A block header is 3 bytes (type + 16-bit size). A truncated header
@@ -2005,29 +2118,39 @@ namespace transport
 		// next block. Padding must be last and termination must be the last
 		// non-padding block (spec/ntcp2 "Block Ordering Rules"), matching
 		// Java's NTCP2Payload.processPayload().
-		while (offset < len)
+		while (!reader.Done ())
 		{
-			if (len - offset < 3)
-			{
-				LogPrint (eLogError, "NTCP2: Truncated block header at offset ", offset, " of ", len);
-				break;
-			}
 			if (gotPadding)
 			{
-				LogPrint (eLogError, "NTCP2: Block after padding at offset ", offset);
+				if (len - reader.Offset () < NTCP2_BLOCK_HEADER_SIZE)
+				{
+					LogPrint (eLogError, "NTCP2: Truncated block header at offset ", reader.Offset (), " of ", len);
+					break;
+				}
+				LogPrint (eLogError, "NTCP2: Block after padding at offset ", reader.Offset ());
 				break;
 			}
-			uint8_t blk = frame[offset];
-			offset++;
-			auto size = bufbe16toh (frame + offset);
-			offset += 2;
-			LogPrint (eLogDebug, "NTCP2: Block type ", (int)blk, " of size ", size);
-			if (size > len - offset)
+			const auto blockResult = reader.Next ();
+			if (!blockResult)
 			{
-				LogPrint (eLogError, "NTCP2: Unexpected block length ", size, " of type ", (int)blk);
-				m_Handler.Flush ();
-				return;
+				if (blockResult.error () == NTCP2BlockError::TruncatedHeader)
+				{
+					LogPrint (eLogError, "NTCP2: Truncated block header at offset ", reader.Offset (), " of ", len);
+					break;
+				}
+				if (blockResult.error () == NTCP2BlockError::LengthOverflow)
+				{
+					LogPrint (eLogError, "NTCP2: Unexpected block length ", reader.LastDeclaredSize (),
+						" of type ", (int)reader.LastType ());
+					m_Handler.Flush ();
+					return;
+				}
+				break;
 			}
+			const auto blk = blockResult->type;
+			const auto data = blockResult->payload;
+			const auto size = data.size ();
+			LogPrint (eLogDebug, "NTCP2: Block type ", (int)blk, " of size ", size);
 			switch (blk)
 			{
 			case eNTCP2BlkDateTime:
@@ -2047,7 +2170,7 @@ namespace transport
 				if (m_IsEstablished)
 				{
 					uint64_t ts = i2p::util::GetSecondsSinceEpoch ();
-					uint64_t tsA = bufbe32toh (frame + offset);
+					uint64_t tsA = bufbe32toh (data.data ());
 					if (tsA < ts - NTCP2_CLOCK_SKEW || tsA > ts + NTCP2_CLOCK_SKEW)
 					{
 						LogPrint (eLogWarning, "NTCP2: Established session time difference ", (int)ts - (int)tsA,
@@ -2059,7 +2182,7 @@ namespace transport
 				}
 				break;
 			}
-			case eNTCP2BlkOptions: negotiated = negotiated.Merge ({ frame + offset, size }); break;
+			case eNTCP2BlkOptions: negotiated = negotiated.Merge (data); break;
 			case eNTCP2BlkRouterInfo:
 			{
 				if (size < 1)
@@ -2067,12 +2190,13 @@ namespace transport
 					LogPrint (eLogWarning, "NTCP2: RouterInfo block is too short");
 					break;
 				}
-				const uint8_t flag = frame[offset];
+				const uint8_t flag = data[0];
 				LogPrint (eLogDebug, "NTCP2: RouterInfo flag=", (int)flag);
 				if (size <= i2p::data::MAX_RI_BUFFER_SIZE + 1)
 				{
 					bool updated = false;
-					auto newRi = i2p::data::netdb.AddRouterInfo (frame + offset + 1, size - 1, updated);
+					auto newRi
+						= i2p::data::netdb.AddRouterInfo (data.data () + 1, static_cast<int> (size - 1), updated);
 					if (newRi)
 					{
 						// PeerState.gotRI honors the request-flood bit: only a
@@ -2108,11 +2232,16 @@ namespace transport
 					LogPrint (eLogError, "NTCP2: I2NP block is too short ", size);
 					break;
 				}
-				auto nextMsg = (frame[offset] == eI2NPTunnelData) ? NewI2NPTunnelMessage (true) : NewI2NPMessage (size);
+				auto nextMsg = (data[0] == eI2NPTunnelData) ? NewI2NPTunnelMessage (true) : NewI2NPMessage (size);
+				if (!nextMsg)
+				{
+					LogPrint (eLogError, "NTCP2: Failed to allocate I2NP message for block");
+					break;
+				}
 				nextMsg->len = nextMsg->offset + size + 7; // 7 more bytes for full I2NP header
 				if (nextMsg->len <= nextMsg->maxLen)
 				{
-					memcpy (nextMsg->GetNTCP2Header (), frame + offset, size);
+					memcpy (nextMsg->GetNTCP2Header (), data.data (), size);
 					nextMsg->FromNTCP2 ();
 					if (IsEstablished ()
 						&& (nextMsg->GetTypeID () == eI2NPDatabaseLookup
@@ -2140,7 +2269,7 @@ namespace transport
 					return;
 				}
 				{
-					const auto reason = static_cast<NTCP2TerminationReason> (frame[offset + 8]);
+					const auto reason = static_cast<NTCP2TerminationReason> (data[8]);
 					LogPrint (eLogDebug, "NTCP2: Termination. reason=", (int)reason);
 					// Java NTCPConnection.gotTermination applies a per-hash
 					// unreachable signal for REASON_BANNED so the next
@@ -2159,25 +2288,32 @@ namespace transport
 				break;
 			default: LogPrint (eLogWarning, "NTCP2: Unknown block type ", (int)blk);
 			}
-			offset += size;
 		}
-		if (offset == len) m_Padding = negotiated;
+		if (reader.Done ()) m_Padding = negotiated;
 		m_Handler.Flush ();
 	}
 
-	void NTCP2Session::SetNextSentFrameLength (size_t frameLen, uint8_t * lengthBuf)
+	bool NTCP2Session::SetNextSentFrameLength (size_t frameLen, uint8_t * lengthBuf)
 	{
+		if (!lengthBuf || frameLen > std::numeric_limits<uint16_t>::max ()) return false;
 #if OPENSSL_SIPHASH
-		EVP_DigestSignInit (m_SendMDCtx, nullptr, nullptr, nullptr, nullptr);
-		EVP_DigestSignUpdate (m_SendMDCtx, m_SendIV.buf, 8);
+		if (!m_SendMDCtx) return false;
 		size_t l = 8;
-		EVP_DigestSignFinal (m_SendMDCtx, m_SendIV.buf, &l);
+		if (EVP_DigestSignInit (m_SendMDCtx, nullptr, nullptr, nullptr, nullptr) != 1
+			|| EVP_DigestSignUpdate (m_SendMDCtx, m_SendIV.buf, 8) != 1
+			|| EVP_DigestSignFinal (m_SendMDCtx, m_SendIV.buf, &l) != 1 || l != 8)
+		{
+			LogPrint (eLogError, "NTCP2: SipHash length obfuscation failed");
+			return false;
+		}
 #else
+		if (!m_SendSipKey) return false;
 		i2p::crypto::Siphash<8> (m_SendIV.buf, m_SendIV.buf, 8, m_SendSipKey);
 #endif
 		// length must be in BigEndian
 		htobe16buf (lengthBuf, static_cast<uint16_t> (frameLen ^ le16toh (m_SendIV.key)));
 		LogPrint (eLogDebug, "NTCP2: Sent length ", frameLen);
+		return true;
 	}
 
 	void NTCP2Session::SendI2NPMsgs (std::vector<std::shared_ptr<I2NPMessage>> & msgs)
@@ -2240,9 +2376,17 @@ namespace transport
 			macBuf = m_NextSendBuffer.get () + paddingLen;
 			totalLen += paddingLen;
 		}
+		if (!first)
+		{
+			m_NextSendBuffer.reset ();
+			return;
+		}
 		if (totalLen > NTCP2_UNENCRYPTED_FRAME_MAX_SIZE)
 		{
 			LogPrint (eLogError, "NTCP2: Frame to send is too long ", totalLen);
+			m_NextSendBuffer.reset ();
+			for (auto & msg : msgs)
+				if (msg) msg->Drop ();
 			return;
 		}
 		uint8_t nonce[12];
@@ -2251,24 +2395,44 @@ namespace transport
 		{
 			LogPrint (eLogError, "NTCP2: AEAD encryption failed; dropping frame");
 			m_NextSendBuffer.reset ();
+			for (auto & msg : msgs)
+				if (msg) msg->Drop ();
+			Terminate ();
+			return;
+		}
+		if (!SetNextSentFrameLength (totalLen + 16, first->GetNTCP2Header () - 5)) // frame length right before first block
+		{
+			m_NextSendBuffer.reset ();
+			for (auto & msg : msgs)
+				if (msg) msg->Drop ();
 			Terminate ();
 			return;
 		}
 		m_SendSequenceNumber++;
-		SetNextSentFrameLength (totalLen + 16, first->GetNTCP2Header () - 5); // frame length right before first block
 
 		// send buffers, the staged buffer is moved into the handler so that
 		// it outlives the write
 		m_IsSending = true;
+		auto batch = std::make_shared<NTCP2MessageBatch> ();
+		batch->messages = std::move (msgs);
 		std::unique_ptr<uint8_t[]> sendBuffer = std::move (m_NextSendBuffer);
 		WithBudget (false, totalLen + 18, false,
-			[bufs = std::move (bufs), msgs = std::move (msgs), sendBuffer = std::move (sendBuffer)] (
+			[bufs = std::move (bufs), batch, sendBuffer = std::move (sendBuffer)] (
 				NTCP2Session & session) mutable
 			{
 				boost::asio::async_write (session.m_Socket, bufs, boost::asio::transfer_all (),
-					[s = session.shared_from_this (), msgs = std::move (msgs), sendBuffer = std::move (sendBuffer)] (
+					[s = session.shared_from_this (), batch, sendBuffer = std::move (sendBuffer)] (
 						const boost::system::error_code & ecode, std::size_t bytes_transferred) mutable
-					{ s->HandleI2NPMsgsSent (ecode, bytes_transferred, std::move (msgs), std::move (sendBuffer)); });
+					{
+						std::vector<std::shared_ptr<I2NPMessage>> messages;
+						if (!ecode && batch)
+						{
+							batch->delivered = true;
+							messages = std::move (batch->messages);
+						}
+						s->HandleI2NPMsgsSent (
+							ecode, bytes_transferred, std::move (messages), std::move (sendBuffer));
+					});
 			});
 	}
 
@@ -2320,9 +2484,14 @@ namespace transport
 			Terminate ();
 			return false;
 		}
+		if (!SetNextSentFrameLength (payloadLen + 16, m_NextSendBuffer.get ()))
+		{
+			m_NextSendBuffer.reset ();
+			Terminate ();
+			return false;
+		}
 		m_SendSequenceNumber++;
-		SetNextSentFrameLength (payloadLen + 16, m_NextSendBuffer.get ());
-		// send, the buffer is moved into the handler so that it outlives the
+		// send, the buffer is moved into the handler so it outlives the
 		// write
 		m_IsSending = true;
 		std::unique_ptr<uint8_t[]> sendBuffer = std::move (m_NextSendBuffer);
@@ -2344,6 +2513,7 @@ namespace transport
 	{
 		// sendBuffer is released when this handler returns
 		m_IsSending = false;
+		if (IsTerminated ()) return;
 
 		if (ecode)
 		{
@@ -2499,6 +2669,11 @@ namespace transport
 			return;
 		}
 		auto riBuffer = i2p::context.CopyRouterInfoBuffer ();
+		if (!riBuffer)
+		{
+			LogPrint (eLogError, "NTCP2: Local RouterInfo is unavailable for data phase");
+			return;
+		}
 		auto riLen = riBuffer->GetBufferLen ();
 		size_t payloadLen = riLen + 3 + 1 + 7; // 3 bytes block header + 1 byte RI flag + 7 bytes DateTime
 		// up to 64 bytes padding
@@ -2583,13 +2758,20 @@ namespace transport
 	// the result and the error.
 	void NTCP2Session::ReadSomethingAndTerminate ()
 	{
-		size_t len = m_Server.GetRng () () % NTCP2_SESSION_HANDSHAKE_MAX_SIZE;
-		if (len > 0 && m_Establisher)
-			boost::asio::async_read (m_Socket, boost::asio::buffer (m_Establisher->m_Buffer, len),
-				boost::asio::transfer_all (),
-				[s = shared_from_this ()] (const boost::system::error_code &, size_t) { s->Terminate (); });
-		else
-			boost::asio::post (m_Server.GetService (), std::bind (&NTCP2Session::Terminate, shared_from_this ()));
+		// May be requested by the establisher close path. Socket reads and
+		// the server RNG belong to the server executor, so always hop there
+		// before touching the socket or the session buffer.
+		boost::asio::post (m_Server.GetService (), [s = shared_from_this ()] ()
+			{
+				if (s->IsTerminated () || !s->m_Establisher) return;
+				const size_t len = s->m_Server.GetRng () () % NTCP2_SESSION_HANDSHAKE_MAX_SIZE;
+				if (len > 0)
+					boost::asio::async_read (s->m_Socket, boost::asio::buffer (s->m_Establisher->m_Buffer, len),
+						boost::asio::transfer_all (),
+						[owner = s] (const boost::system::error_code &, size_t) { owner->Terminate (); });
+				else
+					s->Terminate ();
+			});
 	}
 
 	void NTCP2Session::SendI2NPMessages (std::list<std::shared_ptr<I2NPMessage>> & msgs)
@@ -2944,6 +3126,7 @@ namespace transport
 					boost::asio::use_future (
 						[this] ()
 						{
+							m_TerminationTimer.cancel ();
 							auto ntcpSessions = m_NTCP2Sessions;
 							auto pendingSessions = m_PendingIncomingSessions;
 							for (auto & it : ntcpSessions) it.second->Terminate ();
@@ -2958,7 +3141,6 @@ namespace transport
 			{
 				LogPrint (eLogError, "NTCP2: shutdown task failed: ", ex.what ());
 			}
-			m_TerminationTimer.cancel ();
 			m_ProxyEndpoint = nullptr;
 		}
 		else
@@ -3351,7 +3533,7 @@ namespace transport
 
 	void NTCP2Server::HandleTerminationTimer (const boost::system::error_code & ecode)
 	{
-		if (ecode != boost::asio::error::operation_aborted)
+		if (ecode != boost::asio::error::operation_aborted && m_IsReady)
 		{
 			auto ts = i2p::util::GetSecondsSinceEpoch ();
 			SweepSessions (ts);
@@ -3441,6 +3623,11 @@ namespace transport
 			conn->Terminate ();
 			return;
 		}
+		if (conn->IsTerminated ())
+		{
+			timer->cancel ();
+			return;
+		}
 		switch (m_ProxyType)
 		{
 		case eSocksProxy:
@@ -3450,6 +3637,7 @@ namespace transport
 				[conn, timer] (const boost::system::error_code & ec)
 				{
 					timer->cancel ();
+					if (conn->IsTerminated ()) return;
 					if (!ec)
 						conn->ClientLogin ();
 					else
@@ -3469,57 +3657,65 @@ namespace transport
 			req.uri = i2p::util::net::FormatEndpoint (ep);
 			if (!m_ProxyAuthorization.empty ()) req.AddHeader ("Proxy-Authorization", m_ProxyAuthorization);
 
-			// The buffer must outlive the async_write. Keep a shared owner and
-			// capture it in the completion handler.
-			auto writebuff = std::make_shared<boost::asio::streambuf> ();
-			std::ostream out (writebuff.get ());
-			out << req.to_string ();
-
-			boost::asio::async_write (conn->GetSocket (), writebuff->data (), boost::asio::transfer_all (),
-				[writebuff] (const boost::system::error_code & ec, std::size_t transferred)
+			// The request buffer must outlive the async_write. The response
+			// read is started only after the complete write succeeded, so a
+			// failed write cannot race a successful response into ClientLogin.
+			auto writebuff = std::make_shared<std::string> (req.to_string ());
+			boost::asio::async_write (conn->GetSocket (), boost::asio::buffer (*writebuff),
+				boost::asio::transfer_all (),
+				[conn, timer, writebuff] (const boost::system::error_code & ec, std::size_t)
 				{
-					(void)transferred;
-					if (ec) LogPrint (eLogError, "NTCP2: HTTP proxy write error ", ec.message ());
-				});
-
-			auto readbuff = std::make_shared<boost::asio::streambuf> ();
-			boost::asio::async_read_until (conn->GetSocket (), *readbuff, "\r\n\r\n",
-				[readbuff, timer, conn] (const boost::system::error_code & ec, std::size_t transferred)
-				{
-					(void)transferred;
+					(void)writebuff; // retained until the write completes
 					if (ec)
 					{
-						LogPrint (eLogError, "NTCP2: HTTP proxy read error ", ec.message ());
+						LogPrint (eLogError, "NTCP2: HTTP proxy write error ", ec.message ());
 						timer->cancel ();
 						conn->Terminate ();
+						return;
 					}
-					else
+					if (conn->IsTerminated ())
 					{
-						// async_read_until already committed the bytes into the
-						// streambuf; committing again duplicates/corrupts them.
-						i2p::http::HTTPRes res;
-						if (res.parse (std::string { boost::asio::buffers_begin (readbuff->data ()),
-								boost::asio::buffers_begin (readbuff->data ()) + readbuff->size () })
-							> 0)
+						timer->cancel ();
+						return;
+					}
+					auto readbuff = std::make_shared<std::string> ();
+					boost::asio::async_read_until (conn->GetSocket (),
+						boost::asio::dynamic_buffer (*readbuff, NTCP2_PROXY_MAX_HEADER_SIZE), "\r\n\r\n",
+						[conn, timer, readbuff] (const boost::system::error_code & ec, std::size_t)
 						{
-							if (res.code == 200)
+							if (ec)
 							{
+								LogPrint (eLogError, "NTCP2: HTTP proxy read error ", ec.message ());
 								timer->cancel ();
-								conn->ClientLogin ();
+								conn->Terminate ();
 								return;
 							}
-							else
+							i2p::http::HTTPRes res;
+							if (res.parse (std::string_view (*readbuff)) <= 0)
+							{
+								LogPrint (eLogError, "NTCP2: HTTP proxy gave malformed response");
+								timer->cancel ();
+								conn->Terminate ();
+								return;
+							}
+							if (res.code != 200)
+							{
 								LogPrint (eLogError, "NTCP2: HTTP proxy rejected request ", res.code);
-						}
-						else
-							LogPrint (eLogError, "NTCP2: HTTP proxy gave malformed response");
-						timer->cancel ();
-						conn->Terminate ();
-					}
+								timer->cancel ();
+								conn->Terminate ();
+								return;
+							}
+							timer->cancel ();
+							if (conn->IsTerminated ()) return;
+							conn->ClientLogin ();
+						});
 				});
 			break;
 		}
-		default: LogPrint (eLogError, "NTCP2: Unknown proxy type, invalid state");
+		default:
+			LogPrint (eLogError, "NTCP2: Unknown proxy type, invalid state");
+			timer->cancel ();
+			conn->Terminate ();
 		}
 	}
 

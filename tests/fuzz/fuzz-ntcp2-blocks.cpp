@@ -13,14 +13,25 @@
 
 #include <cstddef>
 #include <cstdint>
+#include <span>
 
 #include "NTCP2.h"
 
 extern "C" int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 {
 	if (!data || size < 2) return 0;
+	const std::span<const uint8_t> payload (data + 1, size - 1);
 	size_t routerInfoDataSize = 0;
-	(void)i2p::transport::ValidateNTCP2SessionConfirmedPayload (data + 1, size - 1, routerInfoDataSize);
+	(void)i2p::transport::ValidateNTCP2SessionConfirmedPayload (payload, routerInfoDataSize);
+	// Exercise the shared bounded cursor independently of the handshake
+	// ordering rules so malformed lengths and truncated headers are fuzzed
+	// for both callers.
+	i2p::transport::NTCP2BlockReader reader (payload);
+	while (!reader.Done ())
+	{
+		const auto block = reader.Next ();
+		if (!block) break;
+	}
 	const int version = data[0] % 5;
 	for (bool sessionCreated : { false, true })
 	{
