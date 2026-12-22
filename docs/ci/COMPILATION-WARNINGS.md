@@ -1670,3 +1670,19 @@ Android emulator output about unmapping a protected range on
 The successful Clang 17 distribution job 50819341276/156837517571
 also emitted CW-A696-01. It reached 286 tests with eight initial
 capability skips and passed the eight-test follow-up.
+
+## CW-1D89 / BUILD-039
+
+On the revision and jobs listed under [BUILD-039](COMPILATION-ERRORS.md),
+Clang reported inconsistent missing overrides at SAM.h lines 1582 and
+1583. Mark the destination hooks and corresponding single and master
+session overrides explicitly. GCC in musl and container builds reported
+an enum and byte conditional at I2CP.cpp line 3049. The initialized
+authType already defaults to eI2CPBlindingAuthNone on lookup miss.
+Both corrections await CI.
+
+Successful Java interoperability jobs 157998740110 and 157998740164
+reported upstream MLKEM annotation, UPnP finalizer and CPUID native
+access warnings and disabled NTP. Keep those upstream diagnostics
+visible. Runner Landlock ABI 8 coverage, MSYS2 package notices and
+absent downstream artifacts are separate from compiler warnings.

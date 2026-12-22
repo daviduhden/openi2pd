@@ -2943,3 +2943,39 @@ The same job rejected `LocalRouterInfo` calls to `CloneAddresses()` and
 were declared private in `RouterInfo`. Make those two copy-on-write
 address helpers protected while `CloneAddress` remains private.
 No other derived-class call to a private RouterInfo helper exists.
+
+## BUILD-039 on 1d89d784d64649198291cdc336c6eacfc9155347
+
+Implemented / static. Pending CI compilation and Pending CI tests.
+Run and job IDs below refer to the failing revision.
+
+| Run | Configuration and affected job IDs |
+|---|---|
+| 51158912291 | UBSan 157998707793, ASan/UBSan 157998707844, TSan 157998707875, fuzz 157998708146 |
+| 51158920886 | Linux without BitTorrent 157998739696, install 157998740021 |
+| 51158925519 | OpenSSL 3 Clang 157998758834, GCC 157998759506 |
+| 51158930746 | OpenSSL 4 Clang 157998776157, GCC 157998776860 |
+| 51158937364 | Android native build 157998803909 |
+| 51158945142 | OpenBSD 157998823198 |
+| 51158952661 | Windows MSYS2 157999826897, MSVC 157998850627 canceled |
+| 51158960652 | Debian 157998874088, musl 157998874441, container 157998874633 |
+| 51158967790 | Instrumented OpenSSL TSan 157998894990 |
+
+- CE-1D89-01. HTTPProxy.cpp lines 2916 and 3452 called the protected
+  I2PTunnelConnection::Terminate override after bridge startup failed.
+  Restore the public virtual contract across HTTP, SOCKS and tunnel
+  callers. The proxy limits test exercises retirement twice.
+- CE-1D89-02. The musl and container logs also reached I2CP.cpp.
+  At line 2408 Reconfigure rejected a const destination. LeaseSet,
+  send and lookup handlers shared the same snapshot error through
+  line 3223. Use a private mutable pin and retain the const public
+  snapshot. At 3078 the completion captured an undeclared requestOptions.
+  Copy the flag from the parsed request to resolve the cascade at 3104.
+- Static Android finding. RouterComponentAuthorityTest used a manifest
+  attribute as a Java field. Use the API 29 ServiceInfo getter. The UI
+  job was skipped, so no javac diagnostic is attributed to that run.
+
+The native failures precede link and runtime evidence for affected
+targets. Missing install, debug, fuzz and MSVC outputs follow early
+termination. Neither packaging scripts nor a sanitizer finding explain
+these failures.

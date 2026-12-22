@@ -1147,3 +1147,10 @@ function runs. For CMake registrations originating in `tools/`, use
 `${PROJECT_ROOT}` for repository-root `tests/` files and keep syntax,
 Critic and recursive-discovery inventories aligned. See TF-826F-01/02
 and CE-826F-01..03.
+
+## CI-1D89
+
+Compare failed literal matches with the actual diagnostic before changing
+a scanner. In Perl extended patterns, quote an interpolated diagnostic
+and exercise a key that differs only in whitespace. Check the original
+checker exit status separately.

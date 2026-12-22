@@ -2604,3 +2604,14 @@ now supplies split XML fixtures for both lanes. `DisplayTextTest`
 also expected `"abcde f \uFFFDh"` after sanitizing input containing
 `...f\u0000g...`; `DisplayText.sanitize` preserves the `g`, so the
 expectation must be `"abcde f g\uFFFDh"`.
+
+## TF-1D89 / CI-1D89
+
+Validation 51158912291, job 157998708085 on
+1d89d784d64649198291cdc336c6eacfc9155347 failed catalog fixture
+cases 4, 5, 6, 8, 10, 12, 13 and 15. The checker reported each missing
+key. Extended regex mode ignored spaces within the quoted labels.
+Quote the literal diagnostics and reject the collapsed spelling.
+The earlier sanitizer jobs in 51149351292 instead failed
+perl-maintenance-checkers. The fixture fixes in ba46c24ff precede the
+new catalog failure. Fresh full CTest results remain pending.

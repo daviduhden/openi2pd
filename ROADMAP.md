@@ -2922,3 +2922,11 @@ and the static contract steps, downstream CTest, Android, OpenBSD,
 Windows, packaging, sanitizer and fuzzer results remain Pending CI.
 Do not treat the earlier runs on `826f9b268` as validation of this
 follow-up.
+
+## After the 1d89d784d manual matrix
+
+BUILD-039 and CI-1D89 require fresh native, reduced Linux, package,
+Android API 29, catalog and instrumented runs. Inspect link, runtime,
+sanitizer and artifact results past the client compilation barrier.
+Keep MSVC cancellation and skipped device coverage open until those
+jobs execute. See [the diagnostic inventory](docs/ci/COMPILATION-ERRORS.md).

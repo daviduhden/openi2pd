@@ -3217,3 +3217,10 @@ boundaries open alongside the individual outstanding columns.
 | CI-826F-02 | Pending CI compilation; Pending CI tests | Resolve any later compile/test/runtime diagnostics exposed once `LeaseSet.cpp`, `LeaseSet.h`, `NetDb.cpp` and `SAM.cpp` compile in Linux, Android, OpenBSD, Windows, OS/language guards, sanitizer, fuzzer and packaging lanes. |
 | CI-826F-03 | Implemented / static; Pending CI compilation; Pending CI tests | Correct the additional MSVC findings: `sock.async_read_some` in `Reseed.cpp`, mutable `identityLen` in `RouterInfo.cpp`, and protected `CloneAddresses`/`InstallAddresses` for `LocalRouterInfo`. |
 | CI-826F-04 | Implemented / static; Pending CI tests | Verify the Android JUnit checker accepts per-class unit/device XML reports and `DisplayTextTest` matches the sanitizer's preserved character. |
+
+## 1d89d784d manual CI follow-up (2026-12-22)
+
+| ID | State | Acceptance |
+|---|---|---|
+| BUILD-039 | Implemented / static, Pending CI compilation, Pending CI tests | Follow CI-826F-02 through proxy teardown, SAM overrides, mutable I2CP operations and HostLookup completion. Verify all native and package jobs in docs/ci/COMPILATION-ERRORS.md. |
+| CI-1D89 | Implemented / static, Pending CI tests | Verify catalog literal matching, repeated tunnel retirement, I2CP destination identity and Android foreground service masks in the manual matrix. |

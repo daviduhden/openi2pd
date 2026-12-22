@@ -264,6 +264,10 @@ workflow, build or test.
 
 ## Known issues and decisions
 
+- Compare successful jobs within each run. A signing-only Android run
+  skips both compilation and instrumentation. A new reduced build may
+  have no successful predecessor even when the workflow does.
+
 The control-log-privacy-static test covers both JSON-RPC dispatch
 units. When changing field iteration, adjust the rejected operand
 examples alongside the scanner. Inspect parse exceptions separately

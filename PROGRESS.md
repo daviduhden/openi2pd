@@ -10185,3 +10185,31 @@ evidence and pending checks.
   checker now tracks each required suite across separate reports and the
   workflow self-test covers split fixtures; the expectation is corrected.
   Android JVM/device execution remains Pending CI tests.
+
+## 2026-12-22 manual CI follow-up on 1d89d784d
+
+BUILD-039 and CI-1D89 are Implemented / static, Pending CI compilation
+and Pending CI tests. See [compile evidence](docs/ci/COMPILATION-ERRORS.md),
+[warning review](docs/ci/COMPILATION-WARNINGS.md) and
+[fixture evidence](docs/ci/TEST-FAILURES.md). The working tree began
+clean. The review compared these successful configurations with HEAD.
+
+| Configuration | Successful run | Revision |
+|---|---|---|
+| Linux install and Java interop | 51149439113 | 9884a3053 |
+| Linux distribution compilers | 50860472205 | 993377e84 |
+| OpenSSL 3 and 4 | 50860477886, 50860483251 | 993377e84 |
+| OpenBSD | 50860488255 | 993377e84 |
+| Windows | 50918152805 | 92cd75e73 |
+| Android build and UI | 50860498805 | 993377e84 |
+| Validation, packaging and instrumented OpenSSL | 50860503916, 50860509179, 50860524669 | 993377e84 |
+| Agent knowledge | 51158917206 | 1d89d784d |
+
+Linux without BitTorrent was added in 98e4c1be7 and lacks a green
+baseline. Android 50875465763 only signed an artifact. On 1d89d784d
+both Java interop jobs, service checks, source docs and Windows manual
+passed. The previous maintenance fixture failure and the new catalog
+failure have different causes. The proxy regression checks repeated
+retirement with a sibling, the I2CP fixture compares both destination
+views, and the Android fixture retains both service mask assertions.
+No local compilation or dynamic tests were performed.
