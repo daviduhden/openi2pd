@@ -667,7 +667,8 @@ Utf8Character NextCharacter (std::string_view text, size_t offset)
 	std::mbstate_t state { };
 	auto consumed = std::mbrtowc (&character, text.data () + offset, text.size () - offset, &state);
 	if (consumed == static_cast<size_t> (-1) || consumed == static_cast<size_t> (-2) || consumed == 0) return { 1, 1 };
-	int width = ::wcwidth (character);
+	const auto displayed = terminal::text::DisplayCodePoint (static_cast<std::uint32_t> (character));
+	int width = ::wcwidth (static_cast<wchar_t> (displayed));
 	if (width < 0) width = 1;
 	return { consumed, width };
 #endif

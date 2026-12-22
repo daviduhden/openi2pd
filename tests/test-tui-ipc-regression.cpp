@@ -609,8 +609,12 @@ void TestAdminQueueStopReleasesWaiter ()
 			waited = std::chrono::steady_clock::now () - started;
 			waiterCode = result.code;
 		});
-	// Let the waiter observe the running executor and queue its command.
-	std::this_thread::sleep_for (std::chrono::milliseconds (50));
+	// Witness admission. A submission after Stop also reports
+	// Unavailable but never exercises a retired slot.
+	const auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (i2p::tui::GetAdminQueueStatus ().pending != 2 && std::chrono::steady_clock::now () < deadline)
+		std::this_thread::sleep_for (std::chrono::milliseconds (1));
+	assert (i2p::tui::GetAdminQueueStatus ().pending == 2);
 
 	// The stop blocks until the blocked executor is released, so it runs on
 	// its own thread while the waiter is observed.
@@ -625,6 +629,13 @@ void TestAdminQueueStopReleasesWaiter ()
 	g_ReleaseAdminExecutor.store (true, std::memory_order_relaxed);
 	stopper.join ();
 	g_BlockAdminExecutor.store (false, std::memory_order_relaxed);
+	assert (g_AdminExecutorCount.load (std::memory_order_relaxed) == 1);
+	assert (i2p::tui::StartAdminCommandQueue (&FakeAdminExecutor));
+	const i2p::tui::AdminCommand fresh { i2p::tui::AdminCommandKind::Share, 75, false };
+	const auto result = i2p::tui::SubmitAdminCommand (fresh, std::chrono::seconds (5));
+	i2p::tui::StopAdminCommandQueue ();
+	assert (result.code == i2p::tui::AdminResultCode::Ok && result.value == fresh.value);
+	assert (g_AdminExecutorCount.load (std::memory_order_relaxed) == 2);
 }
 
 void TestBoundedStop (const std::string & directory)

@@ -267,8 +267,9 @@ namespace tui
 	 *
 	 * A timeout does not cancel an accepted command: it returns Accepted
 	 * while the daemon-owned thread continues. QueueFull and Unavailable
-	 * are reported without waiting. This call is made by the local-IPC
-	 * thread.
+	 * are reported without waiting. A waiter whose slot was retired
+	 * by Stop returns Unavailable even after a restart. It cannot
+	 * consume or discard a new command's result.
 	 */
 	AdminCommandResult SubmitAdminCommand (const AdminCommand & command, std::chrono::milliseconds timeout);
 

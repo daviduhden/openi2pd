@@ -99,6 +99,9 @@ the console.
   restoration on quit/error.
 
 ## Known issues and decisions
+- Compare the submission sequence after every administrative wait
+  before consuming or discarding a slot. Keep POSIX display width
+  and ncurses output aligned for controls, NUL and malformed bytes.
 
 - Check printable ASCII and non-BMP scalars together in the terminal
   fixture. Keep the torrent query adapter inside NO_TORRENTS guards

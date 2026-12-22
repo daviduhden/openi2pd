@@ -1633,6 +1633,27 @@ file(READ "${PROJECT_ROOT}/tui/TerminalWin32.cpp" tui_terminal_win32)
 file(READ "${PROJECT_ROOT}/tui/TerminalUnix.cpp" tui_terminal_unix)
 file(READ "${PROJECT_ROOT}/daemon/Daemon.cpp" daemon_main)
 file(READ "${PROJECT_ROOT}/daemon/TuiServer.cpp" tui_server_unix)
+file(READ "${PROJECT_ROOT}/daemon/TuiServerCommon.cpp" tui_server_common)
+
+# A waiter delayed across restart must not consume or discard a new
+# command's result, even if its old slot has been reused.
+foreach(required IN ITEMS
+    "queue.nextSequence == UINT64_MAX"
+    "const auto sequence = ++queue.nextSequence;"
+    "selected->sequence = sequence;"
+    "return slot.sequence != sequence || slot.state == QueueSlotState::Done"
+    "if (slot.sequence != sequence) return unavailable;")
+  string(FIND "${tui_server_common}" "${required}" admin_guard)
+  if(admin_guard LESS 0)
+    message(FATAL_ERROR "Missing administrative slot identity guard: ${required}")
+  endif()
+endforeach()
+string(FIND "${tui_server_common}" "queue.nextSequence = 0" admin_reset)
+string(FIND "${tui_server_common}" "queue.executorThread = std::thread" admin_launch)
+string(FIND "${tui_server_common}" "queue.running = true;" admin_publish)
+if(admin_reset GREATER_EQUAL 0 OR admin_launch LESS 0 OR admin_publish LESS_EQUAL admin_launch)
+  message(FATAL_ERROR "Administrative queue reused an ID or published before thread creation")
+endif()
 
 file(READ "${PROJECT_ROOT}/tui/TuiClient.cpp" tui_client_unix)
 foreach(endpoint IN ITEMS tui_server_unix tui_client_unix)
@@ -1688,10 +1709,11 @@ string(FIND "${tui_terminal_win32}" "VK_CANCEL" tui_win32_cancel)
 if(tui_win32_cancel EQUAL -1)
   message(FATAL_ERROR "Windows terminal does not map VK_CANCEL to the stop path")
 endif()
-foreach(required IN ITEMS "if (consumed == 0)" "copy.push_back ('?')")
+foreach(required IN ITEMS "if (consumed == 0)" "copy.push_back ('?')"
+    "text::DisplayCodePoint (codePoint)" "if (invalid || width < 0)")
   string(FIND "${tui_terminal_unix}" "${required}" tui_unix_nul)
   if(tui_unix_nul EQUAL -1)
-    message(FATAL_ERROR "POSIX terminal must render embedded NUL visibly: ${required}")
+    message(FATAL_ERROR "POSIX terminal must replace controls and malformed bytes: ${required}")
   endif()
 endforeach()
 

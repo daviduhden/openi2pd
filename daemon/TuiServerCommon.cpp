@@ -131,6 +131,8 @@ namespace tui
 			std::thread executorThread;
 			std::atomic<bool> stopping { false };
 			AdminCommandExecutor executor = nullptr;
+			// A waiter may resume after Stop and a new Start have
+			// reused its slot. Never recycle submission identities.
 			uint64_t nextSequence = 0;
 			bool running = false;
 		};
@@ -1916,30 +1918,20 @@ namespace tui
 		if (!executor) return false;
 		auto & queue = GetAdminQueue ();
 		std::lock_guard<std::mutex> lifecycle (queue.lifecycleMutex);
-		{
-			std::lock_guard<std::mutex> lock (queue.mutex);
-			if (queue.running) return false;
-			for (auto & slot : queue.slots)
-			{
-				slot = QueueSlot { };
-				slot.state = QueueSlotState::Free;
-			}
-			queue.nextSequence = 0;
-			queue.executor = executor;
-			queue.stopping.store (false, std::memory_order_relaxed);
-			queue.running = true;
-		}
+		std::lock_guard<std::mutex> lock (queue.mutex);
+		if (queue.running) return false;
+		// Hold admission closed until the worker exists. Stop
+		// clears the slots before releasing the lifecycle lock.
 		try
 		{
 			queue.executorThread = std::thread ([&queue] { RunAdminQueue (&queue); });
 		}
 		catch (...)
 		{
-			std::lock_guard<std::mutex> lock (queue.mutex);
-			queue.running = false;
-			queue.executor = nullptr;
 			return false;
 		}
+		queue.executor = executor;
+		queue.running = true;
 		return true;
 	}
 
@@ -1961,7 +1953,6 @@ namespace tui
 				slot = QueueSlot { };
 				slot.state = QueueSlotState::Free;
 			}
-			queue.nextSequence = 0;
 			queue.executor = nullptr;
 			queue.running = false;
 			queue.stopping.store (false, std::memory_order_relaxed);
@@ -1992,7 +1983,9 @@ namespace tui
 
 		auto & queue = GetAdminQueue ();
 		std::unique_lock<std::mutex> lock (queue.mutex);
-		if (!queue.running || queue.stopping.load (std::memory_order_relaxed) || !queue.executor) return unavailable;
+		if (!queue.running || queue.stopping.load (std::memory_order_relaxed) || !queue.executor
+			|| queue.nextSequence == UINT64_MAX)
+			return unavailable;
 
 		QueueSlot * selected = nullptr;
 		size_t index = 0;
@@ -2015,7 +2008,8 @@ namespace tui
 		selected->command = command;
 		selected->result = AdminCommandResult { };
 		selected->discard = false;
-		selected->sequence = ++queue.nextSequence;
+		const auto sequence = ++queue.nextSequence;
+		selected->sequence = sequence;
 		selected->state = QueueSlotState::Queued;
 		queue.changed.notify_all ();
 
@@ -2026,11 +2020,12 @@ namespace tui
 		// the local-IPC caller for two seconds for an outcome that is already
 		// known.
 		const bool signalled = queue.changed.wait_for (lock, timeout,
-			[&slot, &queue]
+			[&slot, &queue, sequence]
 			{
-				return slot.state == QueueSlotState::Done || slot.state == QueueSlotState::Free
+				return slot.sequence != sequence || slot.state == QueueSlotState::Done || slot.state == QueueSlotState::Free
 					|| queue.stopping.load (std::memory_order_relaxed);
 			});
+		if (slot.sequence != sequence) return unavailable;
 		if (!signalled)
 		{
 			// Only a plain timeout reaches here, so the command is still queued

@@ -15,8 +15,10 @@
 #ifndef _WIN32
 
 #include "Terminal.h"
+#include "TerminalText.h"
 
 #include <algorithm>
+#include <cstdint>
 #include <cwchar>
 #include <string>
 
@@ -224,27 +226,32 @@ namespace tui
 				std::mbstate_t state { };
 				wchar_t character = 0;
 				const size_t consumed = std::mbrtowc (&character, text.data () + offset, text.size () - offset, &state);
-				size_t bytes = consumed;
-				int width = 1;
+				// An embedded NUL terminates addnstr even when given
+				// an explicit byte count. Consume it as one cell.
 				if (consumed == 0)
-					bytes = 1;
-				else if (consumed == static_cast<size_t> (-1) || consumed == static_cast<size_t> (-2))
-					bytes = 1;
-				else
 				{
-					width = ::wcwidth (character);
-					if (width < 0) width = 1;
-				}
-				if (limit >= 0 && columns + width > limit) break;
-				// addnstr stops at NUL even when its explicit byte count is
-				// larger. Render the consumed column visibly so later text is
-				// not silently discarded by ncurses.
-				if (consumed == 0)
+					if (limit >= 0 && columns == limit) break;
 					copy.push_back ('?');
+					if (limit >= 0) ++columns;
+					++offset;
+					continue;
+				}
+				const bool invalid = consumed == static_cast<size_t> (-1) || consumed == static_cast<size_t> (-2);
+				const auto codePoint = invalid ? 0u : static_cast<std::uint32_t> (character);
+				const auto displayed = terminal::text::DisplayCodePoint (codePoint);
+				const int width = invalid ? -1 : ::wcwidth (static_cast<wchar_t> (displayed));
+				const int cells = width < 0 ? 1 : width;
+				if (limit >= 0 && cells > limit - columns) break;
+				// Never pass undecodable bytes or control sequences
+				// to ncurses.
+				if (invalid || width < 0)
+					copy.push_back ('?');
+				else if (displayed != codePoint)
+					copy += terminal::text::Encode (displayed);
 				else
-					copy.append (text.substr (offset, bytes));
-				columns += width;
-				offset += bytes;
+					copy.append (text.substr (offset, consumed));
+				if (limit >= 0) columns += cells;
+				offset += invalid ? 1 : consumed;
 			}
 			if (!copy.empty ()) addnstr (copy.c_str (), static_cast<int> (copy.size ()));
 		}
