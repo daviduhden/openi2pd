@@ -39,7 +39,8 @@ int main ()
 	{
 		const auto encoded = DHTTorrent::AnnounceArguments (NodeID { }, *source, "fixture");
 		const auto [fields, consumed] = ExtractDictionary (encoded);
-		assert (consumed == encoded.size () && fields.size () == 4);
+		assert (consumed == encoded.size () && fields.size () == 5);
+		assert (fields.at ("port") == "i6881e");
 		assert (fields.at ("seed") == (expected ? "i1e" : "i0e"));
 		const bool inserted = rendezvous.AddLocalPeer (local, source);
 		assert (inserted || rendezvous.HasPeers ());
@@ -290,6 +291,36 @@ int main ()
 		// suppressing persistence until the stale deadline.
 		progress->UpdateTorrentResumeFile (10);
 		assert (saves == 5);
+	}
+
+	// --- announce left withholds pending verification and writes --------
+	{
+		auto pending = Torrent::CreateV1 (
+			"announce-pending", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash });
+		assert (pending && pending->ApplyBitfield ({ 0x80 }));
+		pending->RequestLocalVerification (false);
+		assert (pending->GetPiece (0).IsComplete () && pending->GetPiece (0).IsSaving ());
+		const auto progress = pending->GetAnnounceProgress ();
+		assert (progress.left == static_cast<int64_t> (MIN_PIECE_LENGTH) && !progress.completed);
+		assert (pending->GetFullLeft () == MIN_PIECE_LENGTH);
+	}
+	{
+		auto saving = Torrent::CreateV1 (
+			"saving-announce", { { "", MIN_PIECE_LENGTH } }, MIN_PIECE_LENGTH, { hash });
+		assert (saving);
+		auto & piece = saving->GetPiece (0);
+		piece.MarkCorrupt ();
+		const auto lease = piece.AcquireBlockRequest ();
+		assert (lease && lease->length == MIN_PIECE_LENGTH && lease->offset == 0);
+		assert (piece.BlockReceived (reinterpret_cast<const uint8_t *> (bytes.data ()), MIN_PIECE_LENGTH, 0));
+		assert (piece.VerifyHash ());
+		piece.SetIsSaving (true);
+		auto progress = saving->GetAnnounceProgress ();
+		assert (progress.left == static_cast<int64_t> (MIN_PIECE_LENGTH) && !progress.completed);
+		assert (saving->GetFullLeft () == MIN_PIECE_LENGTH);
+		piece.SetIsSaving (false);
+		progress = saving->GetAnnounceProgress ();
+		assert (progress.left == 0 && progress.completed);
 	}
 	return 0;
 }

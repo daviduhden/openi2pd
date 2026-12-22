@@ -34,6 +34,20 @@ struct PeerRequestLedgerTestAccess
 		peer.m_WriteObserverForTesting = std::move (observer);
 	}
 	static void Have (PeerConnection & peer, uint32_t index) { peer.SendHaveMsg (index); }
+	static void RemoteHave (PeerConnection & peer, uint32_t index)
+	{
+		uint8_t buf[4] = { static_cast<uint8_t> (index >> 24), static_cast<uint8_t> (index >> 16),
+			static_cast<uint8_t> (index >> 8), static_cast<uint8_t> (index) };
+		peer.HandleHaveMsg (buf, sizeof (buf));
+	}
+	static void Deliver (PeerConnection & peer, uint32_t index, uint32_t offset, const std::vector<uint8_t> & body)
+	{
+		std::vector<uint8_t> frame (8);
+		htobe32buf (frame.data (), index);
+		htobe32buf (frame.data () + 4, offset);
+		frame.insert (frame.end (), body.begin (), body.end ());
+		peer.HandlePieceMsg (frame.data (), frame.size ());
+	}
 	static void Metadata (PeerConnection & peer, size_t index, TransferBudget & budget)
 	{
 		peer.m_RemoteMsgIDUtMetadata = 5;
@@ -547,6 +561,23 @@ void TestSelectionEpochSurvivesInvalidation ()
 	assert (piece.AcquireBlockRequest ());
 }
 
+void TestCorruptPeerAvailability ()
+{
+	Fixture fixture (false);
+	assert (fixture.peer.IsPieceAvailable (0));
+	std::vector<uint8_t> corrupt (blockLength, 0xEE);
+	assert (!corrupt.empty ());
+	Access::Deliver (fixture.peer, 0, 0, corrupt);
+	// The failed piece is invalidated and the peer's advertised piece bit is
+	// cleared immediately so it is not selected again for the same piece.
+	assert (!fixture.torrent->GetPiece (0).IsComplete ());
+	assert (!fixture.peer.IsPieceAvailable (0));
+	// A fresh HAVE may advertise the piece again, matching Java's recovery
+	// rule (only a new HAVE/BITFIELD can restore availability).
+	Access::RemoteHave (fixture.peer, 0);
+	assert (fixture.peer.IsPieceAvailable (0));
+}
+
 void TestChokeAndExplicitRetirement ()
 {
 	Fixture fast (true);
@@ -578,6 +609,7 @@ int main ()
 	TestChokeAndExplicitRetirement ();
 	TestAdmissionFailureRetiresLeases ();
 	TestSelectionEpochSurvivesInvalidation ();
+	TestCorruptPeerAvailability ();
 	TestEndGameWinner ();
 	TestEndGameRetirement ();
 	TestEndGameCancelFailure ();

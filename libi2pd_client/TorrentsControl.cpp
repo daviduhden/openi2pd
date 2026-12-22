@@ -5,8 +5,10 @@
  * openi2pd: TorrentsControl.
  *
  * Implements the bounded control-plane helpers: BEP 9 magnet parsing
- * and building, I2P-only tracker host validation, and symlink-safe
- * bounded .torrent file reads.
+ * and building, I2P-only tracker host validation, and bounded .torrent
+ * file reads that reject a leaf observed as a symlink or non-regular
+ * file. The final read opens the caller-supplied path by name, so a
+ * concurrent replacement is outside this check.
  *
  */
 
@@ -54,6 +56,11 @@ namespace torrents
 		}
 	}
 
+	// Query values are percent-decoded (`+` becomes a space) and must
+	// not contain controls. A repeated xt must agree on the info hash,
+	// unknown parameters do not grant authority, and tracker hints are
+	// kept only when they are credential-free I2P http/udp endpoints.
+	// Bare topics accept only the exact hex or base32 spelling.
 	std::optional<TorrentMagnet> ParseTorrentMagnet (std::string_view uri)
 	{
 		if (uri.size () > MAX_CONTROL_ARGUMENT || uri.find ('#') != std::string_view::npos) return std::nullopt;
@@ -237,9 +244,12 @@ namespace torrents
 			magnet += "&dn=";
 			magnet += EncodeMagnetValue (name);
 		}
+		// BEP 9 length is metadata about the swarm, independent of whether
+		// source hints are included (Java MagnetURI.toMagnetLink does the
+		// same).
+		if (torrent.GetLength ()) magnet += "&xl=" + std::to_string (torrent.GetLength ());
 		if (!trackers.empty ())
 		{
-			magnet += "&xl=" + std::to_string (torrent.GetLength ());
 			for (size_t i = 0; i < trackers.size (); ++i)
 			{
 				const auto & endpoint = trackers[i];
@@ -258,6 +268,10 @@ namespace torrents
 		return magnet;
 	}
 
+	// The leaf is inspected without following it, then opened by name
+	// and read up to the observed size. The observed-status check and
+	// the open are not one atomic operation, so callers must not treat a
+	// successful return as proof that the path was not replaced.
 	bool ReadTorrentFileBounded (
 		const std::filesystem::path & path, size_t maxBytes, std::vector<uint8_t> & content, std::string & error)
 	{

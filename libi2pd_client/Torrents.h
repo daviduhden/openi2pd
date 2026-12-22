@@ -1411,7 +1411,13 @@ namespace torrents
 		bool SetTrackerTiers (const TrackerTiers & tiers);
 		bool IsPrivate () const { return m_IsPrivate; }
 		// Service-thread only; storage workers receive encoded snapshots.
-		TorrentCommentStore & GetCommentStore () { return m_Comments; }
+		// Keep the store aware of the privacy transition so direct store
+		// callers cannot enable or mutate comments on a private swarm.
+		TorrentCommentStore & GetCommentStore ()
+		{
+			m_Comments.SetPrivate (IsPrivate ());
+			return m_Comments;
+		}
 		const TorrentCommentStore & GetCommentStore () const { return m_Comments; }
 		void SetCommentsEnabled (bool enabled);
 		// Re-announce support and request the current view from established
@@ -1523,7 +1529,9 @@ namespace torrents
 		const InfoHash & GetInfoHash () const { return m_InfoHash; }
 		// Selected-file left bytes. Skips priority-0 files, whose pieces are
 		// never requested. GetFullLeft() retains the whole-torrent truth used
-		// by resume persistence and diagnostics.
+		// by tracker accounting and diagnostics, withholding pieces whose
+		// write or local verification is still in flight so announce left
+		// cannot reach 0 while completion is still false.
 		size_t GetLeft () const;
 		size_t GetFullLeft () const;
 		// Tracker announce parameters. "left" is the whole-torrent remaining
@@ -1564,9 +1572,10 @@ namespace torrents
 		// satisfy this, so .part files are not promoted to final names until
 		// the local data has been verified.
 		bool AreAllPiecesVerified () const;
-		// True when every piece that belongs to at least one selected file
-		// has been completed and hash-verified in this session. An empty
-		// selection is complete by definition.
+		// True when valid metadata exists and every piece that belongs to at
+		// least one selected file has been completed and hash-verified in this
+		// session. A tracked empty selection is complete; a metadata-less
+		// magnet is never considered verified.
 		bool AreAllSelectedPiecesVerified () const;
 		bool IsFileComplete (size_t index) const;
 		/// Fail closed on a file whose payload cannot be found.

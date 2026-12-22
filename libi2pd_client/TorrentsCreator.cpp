@@ -6,9 +6,9 @@
  *
  * Hashes file trees into BEP 3 piece hashes with OpenSSL EVP on the
  * storage worker, traversing only beneath the authorized root and
- * rejecting reparse points and symlinked descendants. It produces
- * metadata only and never marks the resulting torrent complete or
- * verified for seeding.
+ * rejecting symlinked descendants on POSIX and observed reparse points
+ * on Windows. It produces metadata only and never marks the resulting
+ * torrent complete or verified for seeding.
  *
  */
 
@@ -38,6 +38,11 @@ namespace i2p::torrents
 {
 namespace
 {
+	// POSIX records device/inode and timestamps at collection time so
+	// hashing can refuse a file replaced or modified between traversal
+	// and open/read. Windows keeps only the path and size and rechecks
+	// reparse points, which leaves the check/open race documented in
+	// TorrentsCreator.h.
 	struct File
 	{
 		std::filesystem::path path;
@@ -68,6 +73,10 @@ namespace
 		Descriptor & operator= (const Descriptor &) = delete;
 	};
 #ifndef _WIN32
+	// Walk path components from the trusted root descriptor. Every
+	// step uses O_NOFOLLOW and intermediate steps O_DIRECTORY;
+	// O_NONBLOCK prevents a planted FIFO from blocking the disk worker
+	// before the caller's fstat sees a non-regular file.
 	int OpenRelative (int root, const std::filesystem::path & path, bool directory = false)
 	{
 		if (!IsSafeRelativePath (path)) return -1;
@@ -86,6 +95,9 @@ namespace
 		current.value = -1;
 		return result;
 	}
+	// Depth, entry, file-count and total-size limits fail the whole
+	// walk. Symlinks and non-regular entries also fail closed because
+	// they cannot be hashed reproducibly from a single open file.
 	bool Collect (int root, const std::filesystem::path & path, size_t depth, std::vector<File> & files,
 		size_t & entries, uint64_t & total, const std::function<bool ()> & cancelled)
 	{
@@ -128,6 +140,8 @@ namespace
 		return errno == 0;
 	}
 #else
+	// Windows path checks are name-based and can race a concurrent
+	// replacement; callers must recheck before opening as well.
 	bool NoReparse (const std::filesystem::path & root, const std::filesystem::path & path)
 	{
 		auto current = root;
@@ -174,16 +188,34 @@ namespace
 #endif
 }
 
+// Automatic selection follows I2P Java 2.14.1 Storage: 64 KiB up to
+// 5 MiB, 128 KiB up to 10 MiB, and 256 KiB above, doubling while the
+// payload exceeds MAX_NUM_TORRENT_PIECES / 3 pieces. The final check
+// also bounds the number of 16 KiB request blocks so the eager block
+// table stays bounded; payloads above that ceiling still fail closed.
 size_t SelectTorrentPieceLength (uint64_t totalBytes, size_t requested)
 {
 	if (!totalBytes || totalBytes > MAX_TORRENT_LENGTH) return 0;
 	if (requested && (requested < MIN_PIECE_LENGTH || requested > MAX_PIECE_LENGTH || (requested & (requested - 1))))
 		return 0;
-	size_t selected = requested ? requested : 256 * 1024;
+	size_t selected;
+	if (requested)
+		selected = requested;
+	else if (totalBytes <= 5ULL * 1024 * 1024)
+		selected = 64 * 1024;
+	else if (totalBytes <= 10ULL * 1024 * 1024)
+		selected = 128 * 1024;
+	else
+		selected = 256 * 1024;
+	const auto piecesFor = [totalBytes] (size_t length)
+	{ return totalBytes / length + (totalBytes % length != 0); };
+	uint64_t count = piecesFor (selected);
 	if (!requested)
-		while (selected < MAX_PIECE_LENGTH && totalBytes / selected + (totalBytes % selected != 0) > 2048)
+		while (count > MAX_NUM_TORRENT_PIECES / 3 && selected < MAX_PIECE_LENGTH)
+		{
 			selected *= 2;
-	const uint64_t count = totalBytes / selected + (totalBytes % selected != 0);
+			count = piecesFor (selected);
+		}
 	const size_t blocks = (selected + REQUEST_BLOCK_SIZE - 1) / REQUEST_BLOCK_SIZE;
 	if (count > MAX_NUM_TORRENT_PIECES || count > MAX_TORRENT_BLOCKS / blocks) return 0;
 	return selected;
@@ -229,7 +261,8 @@ try
 	// The byte stream hashed by BEP 3 is the concatenation of files in
 	// metainfo order. Sort before both layout construction and hashing so
 	// piece hashes remain reproducible even when directory iteration order
-	// changes.
+	// changes. The pre/post fstat checks reject a source that changes
+	// while pieces are being read.
 	std::sort (files.begin (), files.end (),
 		[] (const File & a, const File & b) { return a.path.generic_string () < b.path.generic_string (); });
 	const bool single = files.size () == 1 && files.front ().path == relativePath;

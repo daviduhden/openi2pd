@@ -32,8 +32,9 @@ struct TorrentCreateOptions
 };
 /// Select a valid power-of-two v1 piece size within engine budgets.
 /// @param totalBytes Total payload size in bytes.
-/// @param requested Explicit size, or 0 for the automatic target of
-///                  <=2048 pieces.
+/// @param requested Explicit size, or 0 for the Java 2.14.1 automatic
+///                  thresholds (64/128/256 KiB, grown above
+///                  MAX_NUM_TORRENT_PIECES / 3 pieces).
 /// @return The selected size, or 0 for an invalid input or exceeded
 ///         budget.
 size_t SelectTorrentPieceLength (uint64_t totalBytes, size_t requested = 0);
@@ -47,10 +48,11 @@ size_t SelectTorrentPieceLength (uint64_t totalBytes, size_t requested = 0);
 /// @param error Receives a failure reason; cleared on entry.
 /// @return The new torrent, or nullptr on invalid input, cancellation
 ///         or IO error.
-/// @warning Run on the storage worker. POSIX uses
-///          openat/O_NOFOLLOW for each descendant; Windows rejects
-///          observed reparse points but retains a check/open race. The
-///          result is not marked complete or verified for seeding.
+/// @warning Run on the storage worker. POSIX opens each descendant
+///          beneath an anchored directory descriptor with O_NOFOLLOW.
+///          Windows rejects observed reparse points but retains a
+///          check/open race. The result is not marked complete or
+///          verified for seeding.
 /// @see https://www.bittorrent.org/beps/bep_0003.html
 std::shared_ptr<Torrent> CreateTorrentFromPath (const std::filesystem::path & root,
 	const std::filesystem::path & relativePath, const TorrentCreateOptions & options, std::string & error);

@@ -4,9 +4,12 @@
  *
  * openi2pd: fuzz torrents parsers.
  *
- * Fuzzes magnet, comment, bencode, metainfo, piece-block and DHT
- * parsers, checking piece/bitfield accounting, peer-frame length caps
- * and bounded DHT peer growth from unverified input.
+ * Fuzzes magnet, TUI request, torrent local-state/comment, bencode,
+ * metainfo, piece-block and DHT node/peer parsers. It checks bounded
+ * piece/bitfield accounting, peer-frame length limits, resume-bitfield
+ * non-verification and bounded DHT peer growth from unverified input.
+ * The harness constructs parser/state objects directly; no socket,
+ * tracker connection or DHT session is started.
  *
  */
 

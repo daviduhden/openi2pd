@@ -505,10 +505,11 @@ namespace torrents
 		std::vector<std::pair<int, std::string_view>> outcomes { };
 	};
 
-	// True only for a well-formed I2P host name ending in ".i2p". The
-	// check is case-insensitive and rejects empty labels, whitespace, path
-	// separators, credentials, ports and trailing dots. It is deliberately
-	// lexical: callers must still resolve the host through the I2P
+	// True only for a lexical I2P host name ending in ".i2p". The suffix
+	// check is case-insensitive and the host must not contain controls,
+	// whitespace, path/query separators, credentials, a port or a
+	// doubled dot. It does not resolve or validate label syntax beyond
+	// that, so callers must still resolve the host through the I2P
 	// AddressBook before opening a stream.
 	bool IsI2PTrackerHost (std::string_view host);
 
@@ -542,17 +543,21 @@ namespace torrents
 	bool CanShareTracker (const Torrent & torrent, std::string_view endpoint);
 
 	/// Return an owned link only for verified public metainfo.
-	/// The default omits trackers. Supply up to 16 explicitly
-	/// selected endpoints for a length and source preview.
-	/// On the service thread, return empty on any refusal, setting
-	/// tooLong only when the complete URI exceeds the import limit.
+	/// The known payload length is included and the default omits
+	/// trackers. Supply up to 16 explicitly selected endpoints for
+	/// source hints. On the service thread, return empty on any
+	/// refusal, setting tooLong only when the complete URI exceeds
+	/// the import limit.
 	std::string BuildTorrentMagnet (const Torrent & torrent,
 		std::span<const std::string> trackers = { }, bool * tooLong = nullptr);
 
 	// Reads a local .torrent file for TORRENT-ADD-FILE. The caller is the
-	// daemon; the TUI never reads the file. Symlinks, non-regular files,
-	// non-.torrent names, empty files and files larger than maxBytes are
-	// rejected. On failure a human-readable reason is written to error.
+	// daemon; the TUI never reads the file. A leaf observed by
+	// symlink_status as a symlink or non-regular file, a non-.torrent
+	// name, an empty file and a file larger than maxBytes are rejected.
+	// The final open is by path, so a concurrent replacement between
+	// status and open is not excluded by this helper. On failure a
+	// human-readable reason is written to error.
 	bool ReadTorrentFileBounded (
 		const std::filesystem::path & path, size_t maxBytes, std::vector<uint8_t> & content, std::string & error);
 }

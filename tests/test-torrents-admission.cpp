@@ -1036,7 +1036,10 @@ struct TorrentAdmissionTestAccess
 		const auto reimported = ParseTorrentMagnet (extended);
 		assert (reimported && reimported->infoHash == publicItem->GetInfoHash ()
 			&& reimported->trackers == sources && reimported->name == label);
-		assert (BuildTorrentMagnet (*publicItem).find ("&tr=") == std::string::npos);
+		const auto bareMagnet = BuildTorrentMagnet (*publicItem);
+		assert (bareMagnet.find ("&tr=") == std::string::npos);
+		assert (bareMagnet.find ("&xl=1") != std::string::npos);
+		assert (ParseTorrentMagnet (bareMagnet) && ParseTorrentMagnet (bareMagnet)->infoHash == publicItem->GetInfoHash ());
 		assert (BuildTorrentMagnet (*publicItem, std::vector<std::string> { first, first }).empty ());
 		const auto privateItem = Torrent::CreateV1 ("closed", { { "", 1 } }, MIN_PIECE_LENGTH, { Hash (1) },
 			{ sources }, true);
@@ -1127,10 +1130,14 @@ struct TorrentAdmissionTestAccess
 		tunnel.m_Torrents.emplace (hidden->GetInfoHash (), hidden);
 		tunnel.m_TorrentsByID.emplace (2, hidden);
 		tunnel.m_AdminState[hidden->GetInfoHash ()].loaded = true;
-		// Even a retained local record cannot expose a private row.
-		hidden->GetCommentStore ().SetEnabled (true);
-		assert (hidden->GetCommentStore ().Add ({ "hidden", "text", 4, 1 }));
-		hidden->GetCommentStore ().SetEnabled (false);
+		// Even a retained local record cannot expose a private row, and a
+		// private store rejects enabling or adding comments directly.
+		TorrentCommentStore privateSeed;
+		privateSeed.SetEnabled (true);
+		assert (privateSeed.Add ({ "hidden", "text", 4, 1 }));
+		assert (hidden->GetCommentStore ().Restore (false, privateSeed.Snapshot ()));
+		assert (!hidden->GetCommentStore ().SetEnabled (true));
+		assert (!hidden->GetCommentStore ().Add ({ "hidden2", "text2", 4, 2 }));
 		const auto restricted = tunnel.BuildControlSnapshot ({ PageSection::Detail, 2 });
 		assert (restricted && restricted->torrents.size () == 1);
 		const auto & row = restricted->torrents.front ();

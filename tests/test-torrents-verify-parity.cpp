@@ -65,6 +65,7 @@ struct PeerExtendedHandshakeTestAccess
 		peer.m_IsEstablished = true;
 		peer.m_RemoteBitfield.resize (peer.m_Torrent->GetNumPieces ());
 		peer.m_RemoteBitfield.reset ();
+		peer.m_RemoteBitfieldReceived = false;
 		if (advertised) peer.m_RemoteBitfield.set (0);
 		peer.m_NumRequests = requests;
 		peer.RefreshInterest ();
@@ -81,6 +82,18 @@ struct PeerExtendedHandshakeTestAccess
 		peer.HandleBitfieldMsg (&bits, 1);
 		assert (peer.m_RemoteBitfield.none ());
 	}
+	static void Bitfield (PeerConnection & peer, const std::vector<uint8_t> & bits)
+	{
+		peer.HandleBitfieldMsg (bits.empty () ? nullptr : bits.data (), bits.size ());
+	}
+	static void Have (PeerConnection & peer, uint32_t index)
+	{
+		uint8_t buf[4] = { static_cast<uint8_t> (index >> 24), static_cast<uint8_t> (index >> 16),
+			static_cast<uint8_t> (index >> 8), static_cast<uint8_t> (index) };
+		peer.HandleHaveMsg (buf, sizeof (buf));
+	}
+	static void HaveAll (PeerConnection & peer) { peer.HandleHaveAllMsg (); }
+	static void HaveNoneRaw (PeerConnection & peer) { peer.HandleHaveNoneMsg (); }
 
 	static void Parse (PeerConnection & peer, const std::string & encoded)
 	{
@@ -827,6 +840,44 @@ static void TestTrackerKnownFieldTypes ()
 // Connection limits must stay internally consistent: dials are the
 // smaller bound and a session may hold more peers than a single
 // torrent.
+static void TestPeerBitfieldInitialization ()
+{
+	auto torrent = MakeVerifiedTorrent ("bitfield-once", false).torrent;
+	torrent->SetStopped (false);
+	PeerConnection repeated (nullptr, nullptr, torrent);
+	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { 0x80 });
+	assert (repeated.IsPieceAvailable (0) && !repeated.IsPieceAvailable (1));
+	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { 0x40 });
+	PeerExtendedHandshakeTestAccess::HaveNoneRaw (repeated);
+	PeerExtendedHandshakeTestAccess::Bitfield (repeated, { 0x80 });
+	PeerExtendedHandshakeTestAccess::HaveAll (repeated);
+	assert (repeated.IsPieceAvailable (0) && !repeated.IsPieceAvailable (1));
+
+	// HAVE initializes the peer bitfield just like Java: a following
+	// BITFIELD/HAVE_ALL cannot rewrite availability.
+	PeerConnection haveFirst (nullptr, nullptr, torrent);
+	PeerExtendedHandshakeTestAccess::Have (haveFirst, 1);
+	assert (haveFirst.IsRemoteBitfieldReceived () && !haveFirst.IsPieceAvailable (0)
+		&& haveFirst.IsPieceAvailable (1));
+	PeerExtendedHandshakeTestAccess::Bitfield (haveFirst, { 0x80 });
+	PeerExtendedHandshakeTestAccess::HaveAll (haveFirst);
+	assert (!haveFirst.IsPieceAvailable (0) && haveFirst.IsPieceAvailable (1));
+
+	// An out-of-range HAVE leaves the bitfield uninitialized so the normal
+	// BITFIELD still applies.
+	PeerConnection invalidHave (nullptr, nullptr, torrent);
+	PeerExtendedHandshakeTestAccess::Have (invalidHave, 5);
+	assert (!invalidHave.IsRemoteBitfieldReceived ());
+	PeerExtendedHandshakeTestAccess::Bitfield (invalidHave, { 0x80 });
+	assert (invalidHave.IsRemoteBitfieldReceived () && invalidHave.IsPieceAvailable (0));
+
+	// A metadata-less magnet has no pieces and cannot report selected
+	// verification completion.
+	Torrent::InfoHash magnetHash { };
+	Torrent magnet (magnetHash);
+	assert (!magnet.AreAllSelectedPiecesVerified ());
+}
+
 static void TestConnectionLimitRelations ()
 {
 	static_assert (MAX_DIALS_PER_TORRENT < MAX_PEERS_PER_TORRENT, "dials are bounded below the peer limit");
@@ -906,6 +957,7 @@ int main ()
 	TestTrackerKnownFieldTypes ();
 	TestCompactTrackerFraming ();
 	TestDatagramTrackerCountBounds ();
+	TestPeerBitfieldInitialization ();
 	TestConnectionLimitRelations ();
 	TestConnectionRetirement ();
 	return 0;

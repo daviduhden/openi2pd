@@ -12,6 +12,8 @@
 
 #ifndef TORRENTS_COMMENTS_H__
 #define TORRENTS_COMMENTS_H__
+
+#ifndef NO_TORRENTS
 #include <cstddef>
 #include <cstdint>
 #include <optional>
@@ -23,7 +25,13 @@ namespace i2p::torrents
 {
 inline constexpr std::string_view COMMENT_EXTENSION_NAME = "ut_comment";
 inline constexpr size_t MAX_COMMENT_COUNT = 256;
-inline constexpr size_t MAX_COMMENT_MESSAGE_COUNT = 20;
+// A reply may describe all 256 stored entries (Java CommentSet.MAX_SIZE).
+// The reply encoder still trims entries to MAX_COMMENT_MESSAGE_BYTES.
+inline constexpr size_t MAX_COMMENT_MESSAGE_COUNT = MAX_COMMENT_COUNT;
+// Java ExtensionHandler defaults a request without "num" to 20; native
+// mirrors that only for a missing field, while outgoing requests ask for
+// the bounded remaining store capacity up to MAX_COMMENT_COUNT.
+inline constexpr size_t DEFAULT_COMMENT_REQUEST_COUNT = 20;
 // Java's peer connection rejects an extension payload above 16482 bytes
 // (MAX_MSG_SIZE 16484 minus the type and extension-ID bytes).
 inline constexpr size_t MAX_COMMENT_MESSAGE_BYTES = 16484 - 2; // Java MAX_MSG_SIZE minus type+extension ID
@@ -38,12 +46,11 @@ inline constexpr size_t MAX_COMMENT_HIDDEN_COUNT = 64;
 // count toward neither budget.
 inline constexpr size_t MAX_COMMENT_ANONYMOUS_VISIBLE = 16;
 // ut_comment admission. The ingress window still allows 8 messages per
-// minute and a message may carry MAX_COMMENT_MESSAGE_COUNT accepted
-// entries, so the store needs an explicit entry budget per connection
-// and per torrent; without it one peer could flush the 256-entry store
-// in two minutes and reset the budget by reconnecting. Both budgets are
-// fixed, non-sliding windows and neither replaces the
-// 256-entry/4096-unit/64-hidden store limits.
+// minute and a message may carry up to 256 entries, so the store needs
+// an explicit entry budget per connection and per torrent; without it
+// one peer could flush the 256-entry store in two minutes and reset the
+// budget by reconnecting. Both budgets are fixed, non-sliding windows
+// and neither replaces the 256-entry/4096-unit/64-hidden store limits.
 inline constexpr size_t MAX_COMMENT_ENTRIES_PER_CONNECTION_WINDOW = 40;
 inline constexpr size_t MAX_COMMENT_ENTRIES_PER_TORRENT_WINDOW = 80;
 inline constexpr uint64_t COMMENT_ENTRY_WINDOW = 60; // in seconds
@@ -97,20 +104,28 @@ struct TorrentComment
 struct TorrentCommentMessage
 {
 	bool request = false;
-	size_t requested = MAX_COMMENT_MESSAGE_COUNT;
+	size_t requested = DEFAULT_COMMENT_REQUEST_COUNT;
 	std::vector<TorrentComment> comments;
 };
 /// Decode a bounded ut_comment payload and convert ages using @a now.
+/// Wire edge decisions: a missing request "num" defaults to 20, a
+/// negative count rejects the message, a count above 256 is clamped and
+/// `num=0` is a valid request for an empty reply. A reply list is
+/// decoded up to 256 valid entries; additional entries are structurally
+/// consumed and ignored. An age greater than @a now clamps to local
+/// epoch time 0 instead of underflowing.
 /// @return nullopt for an invalid envelope; invalid individual
 ///         comment entries can be skipped so other usable entries in
 ///         the same message survive.
 std::optional<TorrentCommentMessage> DecodeTorrentComments (std::string_view encoded, uint64_t now);
-/// Encode a request with a bounded count and a 64-byte empty filter
-/// hint.
+/// Encode a request with a bounded count (clamped to 256) and a 64-byte
+/// empty filter hint. A count of zero is encoded verbatim.
 std::string EncodeTorrentCommentRequest (size_t count = MAX_COMMENT_MESSAGE_COUNT);
-/// Encode the newest valid, non-hidden comments, dropping older entries
-/// if the negotiated extension payload would exceed
-/// MAX_COMMENT_MESSAGE_BYTES.
+/// Encode the newest valid, non-hidden comments (up to count, clamped to
+/// 256), dropping older entries if the negotiated extension payload
+/// would exceed MAX_COMMENT_MESSAGE_BYTES. An empty selection encodes a
+/// valid empty reply dictionary; the peer handler still suppresses
+/// sending an empty reply, matching Java.
 std::string EncodeTorrentComments (
 	const std::vector<TorrentComment> & comments, uint64_t now, size_t count = MAX_COMMENT_MESSAGE_COUNT);
 /// One in-memory store per torrent; the caller serializes access.
@@ -121,12 +136,36 @@ std::string EncodeTorrentComments (
 /// Deduplication compares normalized owner/text without rewriting
 /// stored text: ASCII whitespace is trimmed/collapsed and
 /// U+200B/U+200C/U+200D/U+FEFF are ignored. Rating is not part of the
-/// key, so replay cannot re-rate the same normalized text.
+/// key, so replay cannot re-rate the same normalized text. The same
+/// normalized owner key defines anonymous entries (a whitespace or
+/// zero-width-only label is anonymous) and per-pseudonym quotas, and
+/// rating aggregation counts one vote per normalized owner.
+///
+/// Rating aggregation is intentionally native-compatible with the
+/// existing tests: a visible local rating is included and takes
+/// precedence over peer ratings with the same normalized owner;
+/// anonymous peer entries have no stable label and each count. Java
+/// CommentSet keeps the local rating separately from the peer average.
+///
+/// Private torrents reject enabling or mutating comments through this
+/// store; SetPrivate() also disables an already-granted exchange.
 class TorrentCommentStore
 {
 public:
+	void SetPrivate (bool isPrivate)
+	{
+		if (m_Private == isPrivate) return;
+		m_Private = isPrivate;
+		if (m_Private && m_Enabled)
+		{
+			m_Enabled = false;
+			++m_Revision;
+		}
+	}
+	bool IsPrivate () const { return m_Private; }
 	void SetEnabled (bool enabled)
 	{
+		if (enabled && m_Private) return;
 		if (m_Enabled != enabled)
 		{
 			m_Enabled = enabled;
@@ -164,6 +203,9 @@ public:
 	bool IsDuplicate (const TorrentComment & comment) const;
 	bool Hide (size_t localIndex);
 	bool HideId (uint64_t localId);
+	/// Re-enable a hidden entry only when its normalized owner still has
+	/// visible budget (8 named or 16 anonymous entries) and aggregate
+	/// text fits. Private stores reject moderation mutations.
 	bool UnhideId (uint64_t localId);
 	std::vector<TorrentComment> Snapshot () const { return m_Comments; }
 	// Stored-entry counts; visible = !hidden. They are plain field counts,
@@ -171,6 +213,13 @@ public:
 	size_t VisibleCount () const;
 	size_t HiddenCount () const;
 	size_t LocalCount () const;
+	/// Replace the store with decoded bounded state. Duplicate normalized
+	/// (owner,text) keys are merged (first text/id retained, hidden/local
+	/// flags and newest timestamp combined). Legacy visible state that
+	/// exceeds a normalized owner quota is migrated by hiding the oldest
+	/// excess entries beyond 8 per named owner or 16 anonymous entries;
+	/// hidden retention remains capped at 64. Enabling is suppressed for
+	/// private stores.
 	bool Restore (bool enabled, const std::vector<TorrentComment> & comments);
 	size_t RatingCount () const;
 	double AverageRating () const;
@@ -183,6 +232,7 @@ private:
 	uint64_t m_Revision = 0;
 	uint64_t m_NextId = 1;
 	bool m_Enabled = false;
+	bool m_Private = false;
 	uint8_t m_View = Both;
 	size_t m_TextUnits = 0; // visible text only
 	std::vector<TorrentComment> m_Comments;
@@ -196,4 +246,5 @@ private:
 std::string EncodeTorrentCommentState (const TorrentCommentStore & store);
 bool DecodeTorrentCommentState (std::string_view encoded, uint64_t now, TorrentCommentStore & store);
 }
+#endif // NO_TORRENTS
 #endif

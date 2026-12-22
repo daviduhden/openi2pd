@@ -3,8 +3,10 @@
  * and license details.
  *
  * openi2pd: bounded local torrent administration state codec.
- * Defines the versioned stopped/comment/priority snapshot independently
- * of interoperable torrent metainfo and piece-resume formats.
+ * Defines the versioned local snapshot (stopped flag, comments,
+ * file priorities, ordering, transfer history and dates), the native
+ * magnet stub and transfer limits independently of interoperable
+ * torrent metainfo and piece-resume formats.
  */
 
 #ifndef TORRENTS_STATE_H__
@@ -38,6 +40,8 @@ struct TorrentStartupPolicy
 
 /// Native-only unresolved magnet v1. Hash names the record; display name
 /// and ordered I2P tracker hints are not payload paths or credentials.
+/// Encoding validates the name and deduplicated I2P tracker hints and
+/// emits exactly five keys; decoding requires exact field consumption.
 struct TorrentMagnetState
 {
 	std::array<uint8_t, 20> infoHash { };
@@ -51,6 +55,8 @@ std::string EncodeTorrentMagnetState (const TorrentMagnetState & state, std::str
 bool DecodeTorrentMagnetState (std::string_view encoded, TorrentMagnetState & state, std::string & error);
 /// Optional local telemetry. Restored totals only accumulate new
 /// payload events. Neither reading nor saving adds session counters.
+/// Record() ignores calls while disabled and saturates uploaded bytes;
+/// activity, added and completed hours are epoch/3600 values.
 struct TorrentHistory
 {
 	bool enabled = false;
@@ -76,19 +82,21 @@ struct TorrentLocalState
 	TorrentHistory history;
 };
 
-/// Encode v1 when both options are off, v2 otherwise. The local
-/// specification and migration are in docs/torrent/local-state.md.
+/// Encode v1 when both options are off, v2 otherwise, or v3 once dated
+/// history is present (added/completed hours). The local specification
+/// and migration are in docs/torrent/local-state.md.
 /// @param state Validated state snapshot to encode.
 /// @param error Cleared on entry and set if validation or size checks
 ///              fail.
 /// @return Encoded state, or an empty string on failure.
 std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::string & error);
-/// Decode exactly one bounded v1 or v2 dictionary, rejecting unknown keys or
-/// version.
+/// Decode exactly one bounded v1, v2 or v3 dictionary, rejecting
+/// unknown keys or version. Future hour fields are clamped or dropped
+/// rather than rejecting the rest of the state.
 /// @param encoded Bencoded dictionary, consumed only when it validates
 ///                completely.
 /// @param now Local epoch seconds used when restoring comment
-///            timestamps.
+///            timestamps and clamping future history hours.
 /// @param state Replaced only after the entire input passes validation.
 /// @param error Cleared on entry and set on failure.
 /// @return false for malformed, trailing or unsupported data; @a state

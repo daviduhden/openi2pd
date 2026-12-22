@@ -38,9 +38,15 @@ int main ()
 	{
 		std::ofstream out (root / "payload/empty", std::ios::binary);
 	}
-	assert (SelectTorrentPieceLength (1) == 256 * 1024);
-	assert (SelectTorrentPieceLength (uint64_t { 1 } << 30) == 512 * 1024);
-	assert (SelectTorrentPieceLength (uint64_t { 64 } << 30) == 32 * 1024 * 1024);
+	// Automatic sizes follow Java 2.14.1 Storage: 64 KiB up to 5 MiB,
+	// 128 KiB up to 10 MiB, 256 KiB above; growth only above 21845 pieces.
+	assert (SelectTorrentPieceLength (1) == 64 * 1024);
+	assert (SelectTorrentPieceLength (5ULL * 1024 * 1024) == 64 * 1024);
+	assert (SelectTorrentPieceLength (5ULL * 1024 * 1024 + 1) == 128 * 1024);
+	assert (SelectTorrentPieceLength (10ULL * 1024 * 1024) == 128 * 1024);
+	assert (SelectTorrentPieceLength (10ULL * 1024 * 1024 + 1) == 256 * 1024);
+	assert (SelectTorrentPieceLength (uint64_t { 1 } << 30) == 256 * 1024);
+	assert (SelectTorrentPieceLength (uint64_t { 64 } << 30) == 4 * 1024 * 1024);
 	assert (SelectTorrentPieceLength (100, MIN_PIECE_LENGTH) == MIN_PIECE_LENGTH);
 	assert (SelectTorrentPieceLength (100, MAX_PIECE_LENGTH) == MAX_PIECE_LENGTH);
 	assert (!SelectTorrentPieceLength (100, MIN_PIECE_LENGTH + 1));

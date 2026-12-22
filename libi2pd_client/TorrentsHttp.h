@@ -8,6 +8,7 @@
 #ifndef I2P_TORRENTS_HTTP_H
 #define I2P_TORRENTS_HTTP_H
 
+#ifndef NO_TORRENTS
 #include <algorithm>
 #include <array>
 #include <charconv>
@@ -280,5 +281,6 @@ namespace i2p::torrents
 		std::string m_Pending, m_Request;
 	};
 }
+#endif // NO_TORRENTS
 
 #endif

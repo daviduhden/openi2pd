@@ -3,8 +3,9 @@
  * and license details.
  *
  * openi2pd: bounded local torrent administration state codec.
- * Encodes and atomically decodes versioned stopped/comment/priority
- * snapshots; this module performs no filesystem or network operations.
+ * Encodes and atomically decodes versioned stopped/comment/priority and
+ * history snapshots plus magnet stubs; this module performs no
+ * filesystem or network operations.
  */
 
 #ifndef NO_TORRENTS
@@ -97,6 +98,10 @@ namespace
 	}
 }
 
+// Versioned magnet stub: `hash` (40 lowercase hex), `name`, `stopped`,
+// `trackers` (ordered I2P http/udp hints, deduplicated) and `version`.
+// Decode requires exactly those five keys and re-encodes the candidate
+// so malformed hidden fields cannot survive a round trip.
 std::string EncodeTorrentMagnetState (const TorrentMagnetState & state, std::string & error)
 {
 	error.clear ();
@@ -176,6 +181,8 @@ bool DecodeTorrentMagnetState (std::string_view encoded, TorrentMagnetState & st
 	return true;
 }
 
+// Disabled history is a no-op. Uploaded bytes saturate instead of
+// wrapping, and activityHour is the current UTC hour bucket.
 void TorrentHistory::Record (uint64_t uploadBytes, uint64_t epochSeconds)
 {
 	if (!enabled) return;
@@ -205,6 +212,10 @@ std::string EncodeTorrentLocalState (const TorrentLocalState & state, std::strin
 	// The local format requires the priorities key, including an explicit
 	// zero-length byte string when no overrides are present.
 	auto encodedPriorities = priorities.empty () ? std::string ("0:") : CreateByteString (priorities);
+	// Version 2 adds ordering, history enablement and the activity hour;
+	// version 3 adds the optional added/completed hour buckets. Uploaded
+	// bytes are a decimal byte string so values above the signed bencode
+	// integer range still round-trip.
 	std::string encoded;
 	if (state.inOrder || state.history.enabled)
 	{
@@ -290,6 +301,9 @@ bool DecodeTorrentLocalState (std::string_view encoded, uint64_t now, TorrentLoc
 			return fail ("invalid upload history");
 		candidate.inOrder = order == 1;
 		candidate.history.enabled = history == 1;
+		// Clock rollback or a restored backup can carry future hours.
+		// Keep the state usable by clamping the activity hour and
+		// dropping dates that are still in the future.
 		candidate.history.activityHour = std::min (static_cast<uint64_t> (hour), now / 3600);
 		if (version == 3)
 		{

@@ -346,6 +346,34 @@ int main ()
 	assert (DecodeTorrentLocalState (emptyEncoded, now, decoded, error));
 	assert (!decoded.stopped && decoded.priorities.empty () && !decoded.comments.IsEnabled ());
 	assert (decoded.comments.Snapshot ().empty ());
+
+	// Legacy over-quota and duplicate comment state is migrated instead of
+	// rejecting the whole settings snapshot (stopped flag and priorities
+	// survive): normalized owners keep at most eight visible entries and
+	// normalized duplicates coalesce.
+	std::vector<std::string> legacyEntries;
+	for (size_t i = 0; i < MAX_COMMENT_PER_OWNER + 2; ++i)
+		legacyEntries.push_back (CommentEntry (static_cast<int64_t> (i) + 1, (i % 2) ? " Legacy " : "Legacy",
+			"legacy " + std::to_string (i), static_cast<int64_t> (100 + i)));
+	legacyEntries.push_back (CommentEntry (20, "dup", "same text", 300));
+	legacyEntries.push_back (CommentEntry (21, " dup ", "same  text", 400));
+	const auto legacyState = Envelope (CommentState (legacyEntries), CreateByteString (std::string (1, '\1')),
+		"i1e", "i1e");
+	TorrentLocalState migrated;
+	assert (DecodeTorrentLocalState (legacyState, now, migrated, error) && error.empty ());
+	assert (migrated.stopped && migrated.priorities == std::vector<uint8_t> ({ 1 })
+		&& migrated.comments.VisibleCount () == MAX_COMMENT_PER_OWNER + 1
+		&& migrated.comments.HiddenCount () == 2);
+	size_t duplicateEntries = 0;
+	for (const auto & entry : migrated.comments.Snapshot ())
+		if (entry.text == "same text" || entry.text == "same  text") ++duplicateEntries;
+	assert (duplicateEntries == 1);
+	const auto migratedEncoded = EncodeTorrentLocalState (migrated, error);
+	assert (!migratedEncoded.empty ());
+	TorrentLocalState migratedAgain;
+	assert (DecodeTorrentLocalState (migratedEncoded, now, migratedAgain, error));
+	assert (migratedAgain.comments.VisibleCount () == MAX_COMMENT_PER_OWNER + 1
+		&& migratedAgain.comments.HiddenCount () == 2);
 	return 0;
 }
 #else

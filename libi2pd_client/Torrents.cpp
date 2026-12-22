@@ -2817,6 +2817,7 @@ namespace torrents
 				break;
 			}
 		if (m_Error) m_IsPrivate = previousPrivate;
+		m_Comments.SetPrivate (m_IsPrivate);
 	}
 
 	Torrent::Torrent (const InfoHash & infoHash)
@@ -3072,8 +3073,13 @@ namespace torrents
 		if (!m_Error && sawPrivateMarker) m_IsPrivate = privateMarker;
 		// Metadata arriving after the fact (magnet/BEP9) can turn the torrent
 		// into a private swarm. Candidates learned from public gossip before
-		// that point must not survive the transition.
-		if (m_IsPrivate) ClearPeerCandidates ();
+		// that point must not survive the transition, and comment exchange
+		// must close immediately even if it was locally enabled earlier.
+		if (m_IsPrivate)
+		{
+			ClearPeerCandidates ();
+			m_Comments.SetPrivate (true);
+		}
 		if (m_Error) m_IsStopped = true;
 		return len;
 	}
@@ -3131,6 +3137,11 @@ namespace torrents
 
 	void Torrent::SetCommentsEnabled (bool enabled)
 	{
+		m_Comments.SetPrivate (IsPrivate ());
+		// Private swarms never exchange comments. Refuse to enable the
+		// store for them; disabling a previously granted store remains
+		// allowed so metadata that reveals privacy can close it.
+		if (enabled && IsPrivate ()) return;
 		m_Comments.SetEnabled (enabled);
 		for (auto & connection : GetConnections ()) connection->RefreshComments ();
 	}
@@ -3435,8 +3446,13 @@ namespace torrents
 	{
 		if (IsComplete () && AreAllPiecesVerified ()) return 0;
 		size_t completed = 0;
+		// A piece whose write or local verification is still in flight is
+		// not yet persisted progress. Exclude it so tracker "left" cannot
+		// reach 0 while completed is still false; an unverified resume bit
+		// that no pass has claimed yet remains a present-data claim, as in
+		// the previous behaviour.
 		for (const auto & it : m_Pieces)
-			if (it.IsComplete ()) completed += it.GetSize ();
+			if (it.IncludeInBitfield (BitfieldUse::Resume)) completed += it.GetSize ();
 		return m_Length > completed ? m_Length - completed : 0;
 	}
 
@@ -3948,7 +3964,9 @@ namespace torrents
 
 	bool Torrent::AreAllSelectedPiecesVerified () const
 	{
-		if (m_PiecePriorities.size () != m_Pieces.size ()) return false;
+		// A metadata-less magnet has no pieces, but an empty selection is
+		// not proof of completed data. Require actual metadata and pieces.
+		if (!IsValid () || m_Pieces.empty () || m_PiecePriorities.size () != m_Pieces.size ()) return false;
 		for (size_t index = 0; index < m_Pieces.size (); ++index)
 		{
 			if (!GetPiecePriority (index)) continue;
@@ -5280,9 +5298,11 @@ namespace torrents
 		}
 		else
 		{
-			LogPrint (eLogWarning, "Torrents: Connection with peer ",
-				i2p::data::GetIdentHashAbbreviation (m_Stream->GetRemoteIdentity ()->GetIdentHash ()),
-				" already exists");
+			if (const auto ident = GetRemoteIdentHash ())
+				LogPrint (eLogWarning, "Torrents: Connection with peer ",
+					i2p::data::GetIdentHashAbbreviation (*ident), " already exists");
+			else
+				LogPrint (eLogWarning, "Torrents: Refusing a connection without a remote identity");
 			Terminate ();
 			return;
 		}
@@ -5290,9 +5310,9 @@ namespace torrents
 
 	void PeerConnection::ReceiveHandshake ()
 	{
+		const auto identity = m_Stream ? m_Stream->GetRemoteIdentity () : nullptr;
 		LogPrint (eLogDebug, "Torrents: Incoming connection from ",
-			m_Stream->GetRemoteIdentity () ? (m_Stream->GetRemoteIdentity ()->GetIdentHash ().ToBase32 () + ".b32.i2p")
-										   : "");
+			identity ? (identity->GetIdentHash ().ToBase32 () + ".b32.i2p") : std::string { });
 		ScheduleHandshakeReceiveTimer ();
 		StreamReceive ();
 	}
@@ -5637,9 +5657,11 @@ namespace torrents
 					m_Torrent = torrent;
 				else
 				{
-					LogPrint (eLogWarning, "Torrents: Incoming connection with peer ",
-						i2p::data::GetIdentHashAbbreviation (m_Stream->GetRemoteIdentity ()->GetIdentHash ()),
-						" already exists");
+					if (const auto ident = GetRemoteIdentHash ())
+						LogPrint (eLogWarning, "Torrents: Incoming connection with peer ",
+							i2p::data::GetIdentHashAbbreviation (*ident), " already exists");
+					else
+						LogPrint (eLogWarning, "Torrents: Rejecting an incoming peer without a remote identity");
 					Terminate ();
 					return 0;
 				}
@@ -5694,16 +5716,22 @@ namespace torrents
 
 	void PeerConnection::HandleHaveMsg (const uint8_t * buf, size_t len)
 	{
-		if (len < 4) return;
-		if (m_RemoteBitfield.empty ()) // bitfield was not received before because was empty
-			m_RemoteBitfield.resize (m_Torrent->GetNumPieces ());
-		uint32_t index = bufbe32toh (buf);
-		if (index < m_RemoteBitfield.size () && m_Torrent && index < m_Torrent->GetNumPieces ())
+		if (!m_Torrent || len < 4) return;
+		const uint32_t index = bufbe32toh (buf);
+		const size_t numPieces = m_Torrent->GetNumPieces ();
+		if (index >= numPieces) return;
+		if (m_RemoteBitfield.size () != numPieces)
 		{
-			m_RemoteBitfield.set (index);
-			RefreshInterest ();
-			if (m_IsInterested && m_LastRequestedPieceIndex < 0 && !m_IsChoked) RequestNextBlocks ();
+			m_RemoteBitfield.resize (numPieces);
+			m_RemoteBitfield.reset ();
 		}
+		m_RemoteBitfield.set (index);
+		// HAVE establishes the peer's availability; a later BITFIELD or
+		// HAVE_ALL/HAVE_NONE must not rewrite it (Java treats the peer
+		// bitfield as initialized by the first HAVE).
+		m_RemoteBitfieldReceived = true;
+		RefreshInterest ();
+		if (m_IsInterested && m_LastRequestedPieceIndex < 0 && !m_IsChoked) RequestNextBlocks ();
 	}
 
 	void PeerConnection::SendHaveMsg (uint32_t index)
@@ -5723,6 +5751,13 @@ namespace torrents
 	void PeerConnection::HandleBitfieldMsg (const uint8_t * buf, size_t len)
 	{
 		if (!m_Torrent || !m_Torrent->GetLength ()) return; // we are magnet and don't have torrent info yet
+		if (m_RemoteBitfieldReceived)
+		{
+			// BEP 3 allows one bitfield right after the handshake; Java
+			// ignores a second one instead of replacing availability.
+			LogPrint (eLogDebug, "Torrents: Ignoring a repeated peer bitfield");
+			return;
+		}
 		// A received bitfield (even an all-zero one) is authoritative: it is
 		// the only signal that lets later `.all()` checks mean "remote is a
 		// seed".
@@ -5762,6 +5797,11 @@ namespace torrents
 	void PeerConnection::HandleHaveAllMsg ()
 	{
 		if (!m_Torrent) return;
+		if (m_RemoteBitfieldReceived)
+		{
+			LogPrint (eLogDebug, "Torrents: Ignoring HAVE_ALL after the peer bitfield");
+			return;
+		}
 		size_t numPieces = m_Torrent->GetNumPieces ();
 		m_RemoteBitfield.resize (numPieces);
 		m_RemoteBitfield.set ();
@@ -5781,6 +5821,11 @@ namespace torrents
 	void PeerConnection::HandleHaveNoneMsg ()
 	{
 		if (!m_Torrent) return;
+		if (m_RemoteBitfieldReceived)
+		{
+			LogPrint (eLogDebug, "Torrents: Ignoring HAVE_NONE after the peer bitfield");
+			return;
+		}
 		size_t numPieces = m_Torrent->GetNumPieces ();
 		m_RemoteBitfield.resize (numPieces);
 		m_RemoteBitfield.reset ();
@@ -5914,6 +5959,11 @@ namespace torrents
 					else
 					{
 						LogPrint (eLogWarning, "Torrents: Received piece hash mismatch");
+						// Java removes the offending peer's availability for
+						// the failed piece immediately. Clear the advertised
+						// bit so this connection is not selected for the same
+						// invalidated piece until it sends a fresh HAVE.
+						if (index < m_RemoteBitfield.size ()) m_RemoteBitfield.reset (index);
 						// Best-effort corrupt-peer accounting. Only an applied
 						// block that completed the piece reaches this branch, so
 						// a late/duplicate block never charges a peer. A shared
@@ -6073,6 +6123,13 @@ namespace torrents
 		// Remote Allowed Fast messages grant downloads, not upload rights.
 		// BEP 3 drops choked requests; BEP 6 answers them with a rejection.
 		if (m_IsRemoteChoked)
+		{
+			if (m_IsFast) SendRejectRequestMsg (index, offset, length);
+			return;
+		}
+		// Java rejects a request for a piece the remote already advertises;
+		// serving it wastes upload bandwidth and masks a stale bitfield.
+		if (IsPieceAvailable (index))
 		{
 			if (m_IsFast) SendRejectRequestMsg (index, offset, length);
 			return;
@@ -6681,9 +6738,15 @@ namespace torrents
 		const bool revisionChanged = revision != m_LastCommentRequestRevision;
 		const auto minInterval = revisionChanged ? COMMENT_REQUEST_MIN_INTERVAL : COMMENT_REQUEST_PERIODIC_INTERVAL;
 		if (m_LastCommentRequest && (now < m_LastCommentRequest || now - m_LastCommentRequest < minInterval)) return;
+		// Ask for as many entries as the bounded local store can still take
+		// (Java's CommentSet.MAX_SIZE - size), which is at most 256; the
+		// peer's reply encoder still drops entries to fit the 16 KiB wire
+		// frame and local admission windows cap the accepted new entries.
+		const auto visible = m_Torrent->GetCommentStore ().VisibleCount ();
+		if (visible >= MAX_COMMENT_COUNT) return;
 		m_LastCommentRequest = now;
 		m_LastCommentRequestRevision = revision;
-		SendExtendedMsg (m_RemoteMsgIDComment, EncodeTorrentCommentRequest ());
+		SendExtendedMsg (m_RemoteMsgIDComment, EncodeTorrentCommentRequest (MAX_COMMENT_COUNT - visible));
 	}
 
 	void PeerConnection::HandleCommentExtension (const uint8_t * buf, size_t len)
@@ -6708,30 +6771,33 @@ namespace torrents
 		if (!message) return;
 		if (message->request)
 		{
+			// Java's locked_sendComments sends nothing when zero entries were
+			// requested or none are visible; do not consume the reply throttle
+			// for an echo that cannot carry comments.
+			if (!message->requested) return;
+			auto visible = m_Torrent->GetCommentStore ().Visible ();
+			if (visible.empty ()) return;
 			if (m_LastCommentReply && now - m_LastCommentReply < 60) return;
 			m_LastCommentReply = now;
-			auto response = EncodeTorrentComments (
-				m_Torrent->GetCommentStore ().Visible (), i2p::util::GetSecondsSinceEpoch (), message->requested);
+			auto response = EncodeTorrentComments (visible, i2p::util::GetSecondsSinceEpoch (), message->requested);
 			if (response.size () <= MAX_COMMENT_MESSAGE_BYTES) SendExtendedMsg (m_RemoteMsgIDComment, response);
 		}
 		else
 		{
 			// A single reply may describe up to 256 comments, but accepting all
 			// of them at once would let one peer flush the bounded store. Two
-			// budgets apply: this connection's entry window and the torrent-wide
-			// one, so reconnecting does not reset the effective rate. Only an
-			// entry whose normalized (owner,text) is not already stored is
-			// charged, so a duplicate replay cannot starve other peers; a later
-			// store-side quota rejection keeps the conservative charge.
+			// budgets apply: this connection's entry window (40/min) and the
+			// torrent-wide one (80/min), so reconnecting does not reset the
+			// effective rate. Only an entry whose normalized (owner,text) is
+			// not already stored is charged, so a duplicate replay cannot
+			// starve other peers; a later store-side quota rejection keeps the
+			// conservative charge.
 			auto & store = m_Torrent->GetCommentStore ();
-			size_t offered = 0;
 			for (auto & comment : message->comments)
 			{
-				if (offered >= MAX_COMMENT_MESSAGE_COUNT) break;
 				if (store.IsDuplicate (comment)) continue;
 				if (!m_CommentEntryWindow.Admit (1, MAX_COMMENT_ENTRIES_PER_CONNECTION_WINDOW, now)) break;
 				if (!m_Torrent->AdmitCommentEntries (1, now)) break;
-				++offered;
 				(void)store.Add (std::move (comment));
 			}
 		}

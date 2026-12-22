@@ -4,13 +4,12 @@
  *
  * openi2pd: fuzz torrent extension decoders.
  *
- * Fuzzes the pure BEP11 "i2p_pex", i2p_dht and BEP10
- * handshake-dictionary
- * parsers. Every input must be decoded without throwing or crashing,
- * and every
- * output must stay within the documented bounds (at most
- * MAX_PEX_RECEIVE_PEERS
- * destinations, port in 1..65534, no zero destinations).
+ * Fuzzes the pure BEP 11 "i2p_pex" and i2p_dht decoders, the BEP 10
+ * handshake dictionary parser and peer-candidate retry arithmetic.
+ * Every input must decode without throwing or crashing, and every
+ * output must stay within the documented bounds: at most
+ * MAX_PEX_RECEIVE_PEERS destinations, a port in 1..65534 and no zero
+ * destinations. No torrent session, socket or DHT node is created.
  */
 
 #include <array>

@@ -20,6 +20,7 @@
 #include "Torrents.h"
 #include <algorithm>
 #include <limits>
+#include <map>
 #include <set>
 #include <utility>
 
@@ -130,6 +131,16 @@ namespace
 		}
 		return key;
 	}
+	// Visible quota check shared by Add and UnhideId. `ownerKey` is the
+	// normalized pseudonym key; an empty key is the anonymous group.
+	bool HasVisibleOwnerRoom (const std::vector<TorrentComment> & comments, const std::string & ownerKey)
+	{
+		const size_t cap = ownerKey.empty () ? MAX_COMMENT_ANONYMOUS_VISIBLE : MAX_COMMENT_PER_OWNER;
+		size_t count = 0;
+		for (const auto & existing : comments)
+			if (!existing.hidden && CommentDedupeKey (existing.owner) == ownerKey && ++count >= cap) return false;
+		return true;
+	}
 	bool Integer (const std::map<std::string_view, std::string_view> & fields, std::string_view key, int64_t & result)
 	{
 		auto found = fields.find (key);
@@ -151,7 +162,7 @@ std::optional<TorrentCommentMessage> DecodeTorrentComments (std::string_view enc
 	if (type == 0)
 	{
 		message.request = true;
-		int64_t count = MAX_COMMENT_MESSAGE_COUNT;
+		int64_t count = DEFAULT_COMMENT_REQUEST_COUNT;
 		if (fields.count ("num") && !Integer (fields, "num", count)) return std::nullopt;
 		if (count < 0) return std::nullopt;
 		// A Java peer may request up to CommentSet.MAX_SIZE (256); the reply
@@ -212,7 +223,7 @@ std::optional<TorrentCommentMessage> DecodeTorrentComments (std::string_view enc
 std::string EncodeTorrentCommentRequest (size_t count)
 {
 	return CreateDictionary ({ { "filter", CreateByteString (std::string (64, '\0')) },
-		{ "msg_type", CreateInteger (0) }, { "num", CreateInteger (std::min (count, MAX_COMMENT_MESSAGE_COUNT)) } });
+		{ "msg_type", CreateInteger (0) }, { "num", CreateInteger (std::min (count, MAX_COMMENT_COUNT)) } });
 }
 
 std::string EncodeTorrentComments (const std::vector<TorrentComment> & comments, uint64_t now, size_t count)
@@ -265,7 +276,7 @@ bool TorrentCommentStore::IsDuplicate (const TorrentComment & comment) const
 
 bool TorrentCommentStore::Add (TorrentComment comment)
 {
-	if (!m_Enabled || !ValidComment (comment)
+	if (m_Private || !m_Enabled || !ValidComment (comment)
 		|| m_NextId >= static_cast<uint64_t> (std::numeric_limits<int64_t>::max ()))
 		return false;
 	// Content deduplication is independent of the rating and compares a
@@ -276,24 +287,11 @@ bool TorrentCommentStore::Add (TorrentComment comment)
 	if (IsDuplicate (comment)) return false;
 	const auto textUnits = TextUnits (comment.text);
 	if (textUnits == static_cast<size_t> (-1)) return false;
-	// Bound one pseudonym's share of the visible store, and give anonymous
-	// entries their own smaller budget: an empty owner has no stable
-	// label, so it must not escape the per-pseudonym quota. Hidden entries
-	// remain for dedupe but do not count toward either budget.
-	if (comment.owner.empty ())
-	{
-		size_t anonymousEntries = 0;
-		for (const auto & existing : m_Comments)
-			if (!existing.hidden && existing.owner.empty () && ++anonymousEntries >= MAX_COMMENT_ANONYMOUS_VISIBLE)
-				return false;
-	}
-	else
-	{
-		size_t ownerEntries = 0;
-		for (const auto & existing : m_Comments)
-			if (!existing.hidden && existing.owner == comment.owner && ++ownerEntries >= MAX_COMMENT_PER_OWNER)
-				return false;
-	}
+	// Bound one normalized pseudonym's share of the visible store, and
+	// give anonymous entries (including whitespace/zero-width-only labels
+	// whose normalized key is empty) their own smaller budget. Hidden
+	// entries remain for dedupe but do not count toward either budget.
+	if (!HasVisibleOwnerRoom (m_Comments, CommentDedupeKey (comment.owner))) return false;
 	// Evict the oldest foreign entry rather than becoming permanently
 	// full. Local and hidden entries are never victims: moderation state
 	// and the operator's own comments outlive peer-supplied spam.
@@ -335,7 +333,7 @@ void TorrentCommentStore::RetireOtherVotes (uint64_t keep)
 
 bool TorrentCommentStore::SetLocalRating (uint64_t id, uint8_t rating)
 {
-	if (!m_Enabled || rating > 5) return false;
+	if (m_Private || !m_Enabled || rating > 5) return false;
 	for (auto & entry : m_Comments)
 		if (entry.localId == id && entry.local && !entry.hidden)
 		{
@@ -352,7 +350,7 @@ bool TorrentCommentStore::SetLocalRating (uint64_t id, uint8_t rating)
 
 bool TorrentCommentStore::Hide (size_t localIndex)
 {
-	if (localIndex >= m_Comments.size ()) return false;
+	if (m_Private || localIndex >= m_Comments.size ()) return false;
 	bool changed = false;
 	if (!m_Comments[localIndex].hidden)
 	{
@@ -370,6 +368,7 @@ bool TorrentCommentStore::Hide (size_t localIndex)
 
 bool TorrentCommentStore::HideId (uint64_t id)
 {
+	if (m_Private) return false;
 	for (auto & comment : m_Comments)
 		if (comment.localId == id)
 		{
@@ -390,12 +389,16 @@ bool TorrentCommentStore::HideId (uint64_t id)
 
 bool TorrentCommentStore::UnhideId (uint64_t id)
 {
+	if (m_Private) return false;
 	for (auto & comment : m_Comments)
 		if (comment.localId == id)
 		{
 			if (comment.hidden)
 			{
 				const auto units = TextUnits (comment.text);
+				// Re-enabling an entry must preserve the normalized owner
+				// quota as well as the aggregate visible text budget.
+				if (!HasVisibleOwnerRoom (m_Comments, CommentDedupeKey (comment.owner))) return false;
 				// Hidden text is excluded from the visible budget. Refuse an
 				// unhide that would make the persisted state invalid instead
 				// of wedging every later settings write.
@@ -419,25 +422,76 @@ bool TorrentCommentStore::UnhideId (uint64_t id)
 bool TorrentCommentStore::Restore (bool enabled, const std::vector<TorrentComment> & comments)
 {
 	if (comments.size () > MAX_COMMENT_COUNT) return false;
-	size_t units = 0;
 	uint64_t next = 1;
 	std::set<uint64_t> ids;
 	for (const auto & comment : comments)
 	{
-		const auto textUnits = TextUnits (comment.text);
-		if (!ValidComment (comment)
-			|| (!comment.hidden
-				&& (units > MAX_COMMENT_TEXT_TOTAL_UNITS || textUnits > MAX_COMMENT_TEXT_TOTAL_UNITS - units))
-			|| !comment.localId || comment.localId >= static_cast<uint64_t> (std::numeric_limits<int64_t>::max ())
+		if (!ValidComment (comment) || !comment.localId
+			|| comment.localId >= static_cast<uint64_t> (std::numeric_limits<int64_t>::max ())
 			|| !ids.insert (comment.localId).second)
 			return false;
-		if (!comment.hidden) units += textUnits;
+		// Keep the id generator monotonic and bounded even for extreme legacy
+		// ids; Add refuses to allocate once the next id would reach int64 max.
 		next = std::max (next, comment.localId + 1);
 	}
-	m_Comments = comments;
+	// Normalized duplicate migration: keep the first stored text and id,
+	// combine hidden/local flags and the newest timestamp, and drop later
+	// replay copies of the same (owner,text) key.
+	std::vector<TorrentComment> merged;
+	std::map<std::string, size_t> seen;
+	for (const auto & comment : comments)
+	{
+		std::string key = CommentDedupeKey (comment.owner);
+		key.push_back ('\0');
+		key += CommentDedupeKey (comment.text);
+		auto [it, inserted] = seen.emplace (key, merged.size ());
+		if (inserted)
+		{
+			merged.push_back (comment);
+			continue;
+		}
+		auto & existing = merged[it->second];
+		if (comment.hidden) existing.hidden = true;
+		if (comment.local && !existing.local)
+		{
+			existing.local = true;
+			if (!existing.rating) existing.rating = comment.rating;
+		}
+		existing.time = std::max (existing.time, comment.time);
+	}
+	// Legacy over-quota migration: hide the oldest visible entries beyond
+	// 8 per normalized named owner or 16 anonymous entries. Hidden entries
+	// remain for dedupe/moderation and are trimmed to the existing cap.
+	std::map<std::string, std::vector<size_t>> visibleByOwner;
+	for (size_t i = 0; i < merged.size (); ++i)
+		if (!merged[i].hidden) visibleByOwner[CommentDedupeKey (merged[i].owner)].push_back (i);
+	for (auto & [ownerKey, indices] : visibleByOwner)
+	{
+		const size_t cap = ownerKey.empty () ? MAX_COMMENT_ANONYMOUS_VISIBLE : MAX_COMMENT_PER_OWNER;
+		if (indices.size () <= cap) continue;
+		std::sort (indices.begin (), indices.end (),
+			[&merged] (size_t a, size_t b)
+			{
+				if (merged[a].time != merged[b].time) return merged[a].time > merged[b].time;
+				return merged[a].localId > merged[b].localId;
+			});
+		for (size_t i = cap; i < indices.size (); ++i) merged[indices[i]].hidden = true;
+	}
+	size_t units = 0;
+	for (const auto & comment : merged)
+		if (!comment.hidden)
+		{
+			const auto textUnits = TextUnits (comment.text);
+			if (units > MAX_COMMENT_TEXT_TOTAL_UNITS || textUnits > MAX_COMMENT_TEXT_TOTAL_UNITS - units)
+				return false;
+			units += textUnits;
+		}
+	m_Comments = std::move (merged);
 	m_TextUnits = units;
 	m_NextId = next;
-	m_Enabled = enabled;
+	// A private swarm never exchanges comments: decoding retains stored
+	// moderation data but cannot re-enable the exchange grant.
+	m_Enabled = enabled && !m_Private;
 	// Older stores may contain several visible local votes.
 	uint64_t newest = 0;
 	for (const auto & entry : m_Comments)
@@ -503,17 +557,21 @@ namespace
 	template <typename Callback> void ForEachRating (const std::vector<TorrentComment> & comments, Callback callback)
 	{
 		std::set<std::string> seenOwners;
-		// A peer may have used our display label before we voted.
+		// A peer may have used our display label, or a whitespace/zero-width
+		// variant of it, before we voted. Compare normalized owner keys so a
+		// padded spelling cannot inflate the vote count.
 		for (const auto & comment : comments)
 			if (comment.local && !comment.hidden && comment.rating)
 			{
-				if (!comment.owner.empty ()) seenOwners.insert (comment.owner);
+				const auto owner = CommentDedupeKey (comment.owner);
+				if (!owner.empty ()) seenOwners.insert (owner);
 				callback (comment.rating);
 			}
 		for (const auto & comment : comments)
 			if (!comment.local && !comment.hidden && comment.rating)
 			{
-				if (!comment.owner.empty () && !seenOwners.insert (comment.owner).second) continue;
+				const auto owner = CommentDedupeKey (comment.owner);
+				if (!owner.empty () && !seenOwners.insert (owner).second) continue;
 				callback (comment.rating);
 			}
 	}
