@@ -152,7 +152,11 @@ namespace crypto
 		if (!data) return -1;
 		unsigned char * utf8 = nullptr;
 		const int length = ASN1_STRING_to_UTF8 (&utf8, data);
-		if (length < 0) return -1;
+		if (length <= 0 || !utf8)
+		{
+			if (utf8) OPENSSL_free (utf8);
+			return -1;
+		}
 		const int copied = length < size - 1 ? length : size - 1;
 		std::memcpy (out, utf8, static_cast<size_t> (copied));
 		out[copied] = '\0';
@@ -168,6 +172,7 @@ namespace crypto
 #endif
 
 	// RSA
+	/// Borrow the process-lifetime RSA public exponent (65537).
 	const BIGNUM * GetRSAE ();
 
 	// x25519
@@ -230,8 +235,11 @@ namespace crypto
 	};
 
 	// ElGamal
+	/// Encrypt 222 bytes into the fixed 514-byte envelope. Null
+	/// arguments fail without touching the output; later failures
+	/// clear it. Invalid/trivial public keys are rejected.
 	bool ElGamalEncrypt (
-		const uint8_t * key, const uint8_t * data, uint8_t * encrypted); // 222 bytes data, 514 bytes encrypted
+		const uint8_t * key, const uint8_t * data, uint8_t * encrypted);
 	/**
 	 * Decrypt a 514-byte envelope using a 256-byte private key.
 	 * @param key Private key, borrowed for this call.
@@ -243,6 +251,10 @@ namespace crypto
 	 * A null output is rejected without access.
 	 */
 	bool ElGamalDecrypt (const uint8_t * key, const uint8_t * encrypted, uint8_t * data);
+	/// Generate a 256-byte ElGamal private key and matching public
+	/// field. Both buffers must be 256 bytes; a failed RNG or
+	/// exponentiation clears `priv` and zeroes `pub` instead of
+	/// publishing a partial pair.
 	void GenerateElGamalKeyPair (uint8_t * priv, uint8_t * pub);
 
 	// ECIES
@@ -256,11 +268,18 @@ namespace crypto
 	 * plaintext publication follows the complete integrity check.
 	 */
 	bool ECIESDecrypt (const EC_GROUP * curve, const BIGNUM * key, const uint8_t * encrypted, uint8_t * data);
+	/// Generate an ECIES key pair on @a curve. On success the caller
+	/// owns @a priv and @a pub (release with `BN_clear_free` and
+	/// `EC_POINT_clear_free`); on failure both are set to null.
 	void GenerateECIESKeyPair (const EC_GROUP * curve, BIGNUM *& priv, EC_POINT *& pub);
 
 	// AES
 	typedef i2p::data::Tag<32> AESKey;
 
+	/// AES-256-ECB on one 16-byte block. Each object owns a stateful
+	/// provider context and must not be shared between threads. The
+	/// `Checked` method returns false and wipes the block on failure;
+	/// the void wrapper discards the result.
 	class ECBEncryption
 	{
 	public:
@@ -276,6 +295,8 @@ namespace crypto
 		EVP_CIPHER_CTX * m_Ctx;
 	};
 
+	/// Decryption counterpart of ECBEncryption with the same context
+	/// and failure-wiping contract.
 	class ECBDecryption
 	{
 	public:
@@ -291,6 +312,11 @@ namespace crypto
 		EVP_CIPHER_CTX * m_Ctx;
 	};
 
+	/// AES-256-CBC without padding. `len` must be a multiple of 16;
+	/// with a valid context and IV, zero length succeeds without
+	/// touching the buffers. The `Checked` method returns false and
+	/// wipes a valid-length output on failure; the void wrapper discards
+	/// the result. Not thread-safe.
 	class CBCEncryption
 	{
 	public:
@@ -306,6 +332,8 @@ namespace crypto
 		EVP_CIPHER_CTX * m_Ctx;
 	};
 
+	/// Decryption counterpart of CBCEncryption with the same length
+	/// and failure-wiping contract.
 	class CBCDecryption
 	{
 	public:
@@ -321,6 +349,11 @@ namespace crypto
 		EVP_CIPHER_CTX * m_Ctx;
 	};
 
+	/// I2P tunnel-cell layer with the IV encrypted twice: one
+	/// 1024-byte cell in and out. The void Encrypt call wipes the
+	/// whole output cell on provider failure so a caller cannot forward
+	/// a partial layer. Uses one provider context per object; not
+	/// thread-safe.
 	class TunnelEncryption // with double IV encryption
 	{
 	public:
@@ -337,6 +370,8 @@ namespace crypto
 		CBCEncryption m_LayerEncryption;
 	};
 
+	/// Decryption counterpart of TunnelEncryption. The void Decrypt
+	/// call wipes the output cell when a layer fails.
 	class TunnelDecryption // with double IV encryption
 	{
 	public:
@@ -413,8 +448,14 @@ namespace crypto
 		bool encrypt); // msgLen is len without tag
 
 	// ChaCha20
+	/// Transform msgLen bytes with ChaCha20 starting at block
+	/// counter 1 and the 12-byte nonce. There is no error return; on
+	/// a provider or argument failure a non-null output is wiped and
+	/// the caller must not transmit it.
 	void ChaCha20 (const uint8_t * msg, size_t msgLen, const uint8_t * key, const uint8_t * nonce, uint8_t * out);
 
+	/// Reusable ChaCha20 context with the same failure-wiping contract
+	/// as the free function. Do not use one instance concurrently.
 	class ChaCha20Context final
 	{
 	public:
@@ -485,8 +526,15 @@ namespace crypto
 		/// Mix and reset the nonce only after a successful derivation.
 		[[nodiscard]] bool MixKey (const uint8_t * sharedSecret);
 
-		bool Encrypt (const uint8_t * in, uint8_t * out, size_t len); // out length = len + 16
-		bool Decrypt (const uint8_t * in, uint8_t * out, size_t len); // len without 16 bytes tag
+		/// Encrypt len bytes into out (capacity len + 16) with the
+		/// ChaCha20-Poly1305 tag appended; advance the nonce counter
+		/// only on success.
+		bool Encrypt (const uint8_t * in, uint8_t * out, size_t len);
+		/// Authenticate and decrypt len ciphertext bytes followed by
+		/// the 16-byte tag at in[len]; out receives len plaintext bytes
+		/// and must not be used when this returns false. The counter
+		/// advances only on success.
+		bool Decrypt (const uint8_t * in, uint8_t * out, size_t len);
 	};
 
 	void InitNoiseNState (NoiseSymmetricState & state, const uint8_t * pub); // Noise_N (tunnels, router)

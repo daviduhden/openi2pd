@@ -36,6 +36,10 @@ namespace crypto
 		eGOSTR3410NumParamSets
 	};
 
+	/// Owns one constructed OpenSSL EC_GROUP. The constructor borrows
+	/// the six curve parameters only while building the group; the
+	/// caller keeps ownership and frees them. Invalid parameters leave
+	/// GetGroup() null and GetKeyLen() zero.
 	class GOSTR3410Curve
 	{
 	public:
@@ -44,8 +48,15 @@ namespace crypto
 
 		size_t GetKeyLen () const { return m_KeyLen; };
 		const EC_GROUP * GetGroup () const { return m_Group; };
+		/// Return a new owned point for n times the generator, or null
+		/// on a null curve/scalar or provider failure.
 		EC_POINT * MulP (const BIGNUM * n) const;
+		/// Export affine coordinates into caller-owned BIGNUMs.
+		/// @return false for a null curve/point or provider failure.
 		bool GetXY (const EC_POINT * p, BIGNUM * x, BIGNUM * y) const;
+		/// Decode and validate a finite point on the curve. Returns a
+		/// new owned point, or null for invalid coordinates/provider
+		/// failure.
 		EC_POINT * CreatePoint (const BIGNUM * x, const BIGNUM * y) const;
 		/// Sign a nonnegative pre-hashed digest using RFC 7091.
 		/// The private scalar must lie in [1, q-1]; a zero digest reduces
@@ -79,13 +90,21 @@ namespace crypto
 		size_t m_KeyLen; // in bytes
 	};
 
+	/// Return the process-lifetime curve for @a paramSet, initialized
+	/// once and safe for concurrent readers. An out-of-range value
+	/// returns an empty holder (null).
 	std::unique_ptr<GOSTR3410Curve> & GetGOSTR3410Curve (GOSTR3410ParamSet paramSet);
 
 	// Big Endian
+	/// One-shot GOST R 34.11-2012 digests; @a digest gets 32 bytes for
+	/// the 256 variant and 64 bytes for the 512 variant.
 	void GOSTR3411_2012_256 (const uint8_t * buf, size_t len, uint8_t * digest);
 	void GOSTR3411_2012_512 (const uint8_t * buf, size_t len, uint8_t * digest);
 
 	// Little Endian
+	/// Incremental hash context. GOST R 34.11-2012 takes the final
+	/// block first, so this buffers all input and runs the one-shot
+	/// transform in Finish(); it is not for unbounded streams.
 	struct GOSTR3411_2012_CTX;
 	GOSTR3411_2012_CTX * GOSTR3411_2012_CTX_new ();
 	void GOSTR3411_2012_CTX_Init (GOSTR3411_2012_CTX * ctx, bool is512 = true);

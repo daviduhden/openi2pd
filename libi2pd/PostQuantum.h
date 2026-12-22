@@ -17,10 +17,12 @@
 #define POST_QUANTUM_H__
 
 #include <memory>
+#include <span>
 #include <string>
 #include <string_view>
 #include <array>
 #include <tuple>
+#include <utility>
 #include "Crypto.h"
 #include "Identity.h"
 #if OPENSSL_PQ && defined(LIBRESSL_VERSION_NUMBER) && I2PD_HAVE_OPENSSL_MLKEM_H
@@ -51,6 +53,9 @@ namespace crypto
 		std::make_tuple ("ML-KEM-768", MLKEM768_KEY_LENGTH, MLKEM768_CIPHER_TEXT_LENGTH),
 		std::make_tuple ("ML-KEM-1024", MLKEM1024_KEY_LENGTH, MLKEM1024_CIPHER_TEXT_LENGTH) };
 
+	/// Wire length of the ML-KEM public key for a hybrid crypto type.
+	/// Types above ECIES_X25519_AEAD map in order to ML-KEM-512, 768
+	/// and 1024; zero means the type is not a supported ML-KEM type.
 	constexpr size_t GetMLKEMPublicKeyLen (i2p::data::CryptoKeyType type)
 	{
 		if (type <= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD
@@ -59,6 +64,8 @@ namespace crypto
 		return std::get<1> (MLKEMS[type - i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD - 1]);
 	}
 
+	/// Wire length of the ML-KEM ciphertext for a hybrid crypto type;
+	/// zero for unknown or non-ML-KEM types.
 	constexpr size_t GetMLKEMCipherTextLen (i2p::data::CryptoKeyType type)
 	{
 		if (type <= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD
@@ -86,43 +93,53 @@ namespace crypto
 
 	/// Owns backend key material for one ML-KEM parameter set.
 	/// Successful key generation enables both operations. A successfully
-	/// imported public key supports encapsulation only.
+	/// imported public key supports encapsulation only. Backend ownership
+	/// is opaque and move-only: copying key material is rejected, moving
+	/// transfers it and leaves the source empty but reusable after Reset()
+	/// or GenerateKeys().
 	class MLKEMKeys
 	{
 	public:
 		MLKEMKeys (MLKEMTypes type);
-		~MLKEMKeys ();
+		~MLKEMKeys () noexcept;
 
 		MLKEMKeys (const MLKEMKeys &) = delete;
 		MLKEMKeys & operator= (const MLKEMKeys &) = delete;
+		MLKEMKeys (MLKEMKeys &&) noexcept;
+		MLKEMKeys & operator= (MLKEMKeys &&) noexcept;
+
+		/// Release backend key material while preserving the parameter set
+		/// and wire lengths. Key generation or public-key import can then
+		/// populate a fresh key.
+		void Reset () noexcept;
 
 		// Buffers must hold GetKeyLen(), GetCTLen(), or 32 bytes as
 		// appropriate. On false, callers must abort the handshake and discard
-		// outputs.
+		// outputs. Span overloads reject undersized output or mismatched
+		// input sizes before touching the backend; pointer overloads retain
+		// the legacy contract and treat null as failure.
 		[[nodiscard]] bool GenerateKeys ();
 		[[nodiscard]] bool GetPublicKey (uint8_t * pub) const;
+		[[nodiscard]] bool GetPublicKey (std::span<uint8_t> pub) const;
 		[[nodiscard]] bool SetPublicKey (const uint8_t * pub);
-		size_t GetKeyLen () const { return m_KeyLen; };
-		size_t GetCTLen () const { return m_CTLen; };
+		[[nodiscard]] bool SetPublicKey (std::span<const uint8_t> pub);
+		size_t GetKeyLen () const noexcept { return m_KeyLen; };
+		size_t GetCTLen () const noexcept { return m_CTLen; };
 		[[nodiscard]] bool Encaps (uint8_t * ciphertext, uint8_t * shared);
+		[[nodiscard]] bool Encaps (std::span<uint8_t> ciphertext, std::span<uint8_t> shared);
 		/// Produce the candidate shared secret for the Noise handshake.
 		/// Success can include implicit rejection. The subsequent AEAD
 		/// authentication still has to succeed.
 		[[nodiscard]] bool Decaps (const uint8_t * ciphertext, uint8_t * shared);
+		[[nodiscard]] bool Decaps (std::span<const uint8_t> ciphertext, std::span<uint8_t> shared);
 
 	private:
-		void FreeKeys ();
+		struct Impl;
 
 	private:
-		const std::string m_Name;
-		const size_t m_KeyLen, m_CTLen;
-#ifndef LIBRESSL_VERSION_NUMBER
-		EVP_PKEY * m_Pkey;
-#else
-		MLKEM_private_key * m_Pkey;
-		MLKEM_public_key * m_PublicKey;
-		const int m_Rank;
-#endif
+		std::unique_ptr<Impl> m_Impl;
+		MLKEMTypes m_Type;
+		size_t m_KeyLen, m_CTLen;
 	};
 
 	std::unique_ptr<MLKEMKeys> CreateMLKEMKeys (i2p::data::CryptoKeyType type);
@@ -135,6 +152,8 @@ namespace crypto
 		const uint8_t * pub); // Noise_IK (ratchets) PQ ML-KEM
 	bool InitNoiseXKStateMLKEM (
 		NoiseSymmetricState & state, i2p::data::CryptoKeyType type, const uint8_t * pub); // Noise_XK (NTCP2) PQ ML-KEM
+	// SSU2 uses the XK1 name variant ("XKhfschaobfse+hs1+hs2+hs3"),
+	// which has no ML-KEM-1024 entry; unsupported types fail closed.
 	bool InitNoiseXKStateMLKEM1 (
 		NoiseSymmetricState & state, i2p::data::CryptoKeyType type, const uint8_t * pub); // Noise_XK1 (SSU2) PQ ML-KEM
 }

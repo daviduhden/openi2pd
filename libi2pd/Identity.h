@@ -43,6 +43,8 @@ namespace data
 		return ident.ToBase64 ().substr (0, 4);
 	}
 
+	/// Parse comma-separated Base64 identity hashes. Empty fields and
+	/// invalid entries are skipped; valid entries keep their order.
 	std::vector<IdentHash> ExtractIdentHashes (std::string_view hashes);
 
 	struct Keys
@@ -180,16 +182,23 @@ namespace data
 		bool m_IsValid = false;
 	};
 
-	size_t GetIdentityBufferLen (const uint8_t * buf, size_t len); // return actual identity length in buffer
+	/// Return the serialized identity length from the certificate
+	/// length field when it fits `len`, otherwise zero.
+	size_t GetIdentityBufferLen (const uint8_t * buf, size_t len);
 
 	const size_t OFFLINE_SIGNATURE_HEADER_LENGTH = 4 + 2; // expires, transient signature type
 	const uint8_t B33_OFFLINE_KEYS_VERSION = 1;
 	const size_t B33_OFFLINE_KEYS_HEADER_LENGTH = 1 + IdentHash::len + 2; // version, ident hash, number of keys
 	const uint64_t SECONDS_PER_DAY = 24 * 60 * 60;
 
-	// version || ident hash || number of keys, then an offline signature
-	// per day. Appended to the keys file, where a router without b33
-	// offline keys does not look for it
+	/// Trailing per-day signing-key section of a destination keys
+	/// file: `version (1) || identHash (32) || numKeys (2 big-endian)`,
+	/// then one entry per day. Each entry is an offline-signature block
+	/// (expiry, transient type, public key and blinded-key signature)
+	/// followed by the transient private key. Only the header and bound
+	/// hash are checked here; `OfflinePrivateKeys` verifies the selected
+	/// day's signature against that day's blinded key. No trailing
+	/// section means this destination has no b33 offline keys.
 	class B33OfflineKeys
 	{
 	public:
@@ -208,6 +217,8 @@ namespace data
 		///         previous contents are cleared before validation, so a
 		///         rejection leaves no key behind.
 		size_t FromBuffer (const uint8_t * buf, size_t len, const IdentHash & ident);
+		/// Copy the retained section into a caller buffer. Returns its
+		/// length, or zero when empty or the buffer is too small.
 		size_t ToBuffer (uint8_t * buf, size_t len) const;
 
 	private:
@@ -261,6 +272,9 @@ namespace data
 		///         failure path clears the partially parsed key material
 		///         through a scope guard.
 		size_t FromBuffer (const uint8_t * buf, size_t len);
+		/// Serialize the complete keys file, keeping offline and b33
+		/// sections in their original encodings. @return Bytes written,
+		/// or zero for an incomplete key or a too-small buffer.
 		size_t ToBuffer (uint8_t * buf, size_t len) const;
 
 		size_t FromBase64 (std::string_view s);
@@ -308,13 +322,18 @@ namespace data
 		B33OfflineKeys m_B33OfflineKeys;
 	};
 
-	// the destination's signing key is offline: a transient per day out of
-	// the b33 offline keys, each authorized by the blinded key of its own
-	// day
+	/// Destination view with a transient per-day signing key selected
+	/// from the b33 offline keys, each authorized by the blinded key of
+	/// its own UTC day. The constructor checks that authorization before
+	/// installing the signer; if the day is unavailable or unverified,
+	/// IsOfflineSignature() is false and SignVerified() refuses instead
+	/// of falling back to the long-term destination signer.
 	class OfflinePrivateKeys : public PrivateKeys
 	{
 	public:
-		OfflinePrivateKeys (const PrivateKeys & keys, const char * date); // date is 8 chars "YYYYMMDD"
+		/// @param keys long-term destination keys providing the signer.
+		/// @param date Eight characters "YYYYMMDD" in UTC.
+		OfflinePrivateKeys (const PrivateKeys & keys, const char * date);
 
 		bool IsOfflineSignature () const
 		{

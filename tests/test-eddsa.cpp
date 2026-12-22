@@ -208,6 +208,19 @@ int main ()
 		memset (rejectedKey, 0xA5, sizeof (rejectedKey));
 		assert (!i2p::crypto::CreateRedDSA25519RandomKeys (rejectedKey, nullptr));
 		for (auto byte : rejectedKey) assert (byte == 0);
+		// Generated RedDSA scalars must never be all-zero and must yield a
+		// usable signer.
+		assert (!ed25519->CreateRedDSAPrivateKey (nullptr));
+		for (int i = 0; i < 16; ++i)
+		{
+			memset (rejectedKey, 0xA5, sizeof (rejectedKey));
+			assert (ed25519->CreateRedDSAPrivateKey (rejectedKey));
+			bool nonzero = false;
+			for (auto byte : rejectedKey) nonzero |= byte != 0;
+			assert (nonzero);
+			i2p::crypto::RedDSA25519Signer generated (rejectedKey);
+			assert (generated.IsValid ());
+		}
 	}
 	// RedDSA must preserve a valid randomized signature and overlap, while
 	// missing input zeroes the entire output rather than leaving stale data.

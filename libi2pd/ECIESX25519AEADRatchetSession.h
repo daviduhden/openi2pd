@@ -25,6 +25,7 @@
 #include <deque>
 #include <list>
 #include <mutex>
+#include <optional>
 #include <unordered_map>
 #include <utility>
 #include "Identity.h"
@@ -310,11 +311,20 @@ namespace garlic
 		std::vector<std::shared_ptr<I2NPMessage>> WrapMultipleMessages (
 			const std::vector<std::shared_ptr<const I2NPMessage>> & msgs) override;
 
+		/// Legacy compatibility accessor. It returns a thread-local copy
+		/// of the 32-byte public key; the pointer remains valid only until
+		/// the next call to this method on the same thread. New code must
+		/// use GetRemoteStaticKeyIdentity() or MatchesRemoteStaticKey()
+		/// so the type and key come from one locked snapshot.
 		const uint8_t * GetRemoteStaticKey () const
 		{
+			thread_local std::array<uint8_t, 32> snapshot;
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
-			return m_RemoteStaticKey;
+			memcpy (snapshot.data (), m_RemoteStaticKey, snapshot.size ());
+			return snapshot.data ();
 		}
+		/// Legacy type accessor. Pair it with GetRemoteStaticKeyIdentity()
+		/// in new code rather than calling both legacy getters separately.
 		i2p::data::CryptoKeyType GetRemoteStaticKeyType () const
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
@@ -348,6 +358,27 @@ namespace garlic
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
 			if (!m_Destination) m_Destination.reset (new i2p::data::IdentHash (dest));
 		}
+		/// Snapshot the destination identity attached to an authenticated
+		/// session. Returns nullopt until SetDestination() publishes it.
+		std::optional<i2p::data::IdentHash> GetDestinationIdentity () const
+		{
+			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+			if (!m_Destination) return std::nullopt;
+			return *m_Destination;
+		}
+		/// Publish @a dest when the session has no destination yet.
+		/// Returns true when the resulting destination equals @a dest and
+		/// false when a different destination was already recorded.
+		bool MatchOrSetDestination (const i2p::data::IdentHash & dest)
+		{
+			std::lock_guard<std::recursive_mutex> l (m_StateMutex);
+			if (m_Destination) return *m_Destination == dest;
+			m_Destination = std::make_unique<i2p::data::IdentHash> (dest);
+			return true;
+		}
+		/// Legacy borrowed-pointer accessor for pongs. The destination
+		/// object is immutable once published and lives with this session;
+		/// new code should use GetDestinationIdentity() for a value copy.
 		const i2p::data::IdentHash * GetDestinationPtr () const
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);

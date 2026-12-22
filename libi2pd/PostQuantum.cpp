@@ -5,20 +5,24 @@
  * openi2pd: PostQuantum.
  *
  * Implements ML-KEM-512/768/1024 generation, import/export,
- * encapsulation and decapsulation over OpenSSL EVP, with a
- * LibreSSL-specific backend, and initialises the Noise protocol names
- * for the hybrid IK and XK handshakes. Shared secrets and temporary
- * encoded keys are wiped on every failure path, and unsupported
- * parameter sets fail closed.
+ * encapsulation and decapsulation through typed RAII backend owners
+ * for OpenSSL EVP and LibreSSL, and initialises the Noise protocol
+ * names for the hybrid IK and XK handshakes. Shared secrets and
+ * temporary encoded keys are wiped on every failure path, copied keys
+ * are rejected, and unsupported parameter sets fail closed.
  *
  */
 
 #include <array>
 #include <cstring>
+#include <span>
+#include <utility>
 #include <vector>
 #include <mutex>
 #include <openssl/crypto.h>
+#include "Expected.h"
 #include "Log.h"
+#include "Modern.h"
 #include "PostQuantum.h"
 
 #if OPENSSL_PQ
@@ -32,28 +36,331 @@ namespace i2p
 {
 namespace crypto
 {
-#ifdef LIBRESSL_VERSION_NUMBER
-	// LibreSSL allocates operation outputs. Always wipe and release them,
-	// including when an operation or a subsequent length check fails.
-	// Declared before the provider probe so the probe uses the same wiping
-	// wrapper.
-	struct MLKEMBuffer
-	{
-		MLKEMBuffer () = default;
-		MLKEMBuffer (const MLKEMBuffer &) = delete;
-		MLKEMBuffer & operator= (const MLKEMBuffer &) = delete;
-		uint8_t * data = nullptr;
-		size_t len = 0;
-		~MLKEMBuffer ()
-		{
-			if (data) OPENSSL_cleanse (data, len);
-			OPENSSL_free (data);
-		}
-	};
-#endif
-
 	namespace
 	{
+		constexpr size_t MLKEM_SHARED_SECRET_LENGTH = 32;
+
+		enum class MLKEMError
+		{
+			InvalidState,
+			InvalidInput,
+			OperationFailed,
+			LengthMismatch
+		};
+
+		using MLKEMResult = i2p::expected<void, MLKEMError>;
+
+		inline MLKEMResult FailMLKEM (MLKEMError error)
+		{
+			return i2p::unexpected<MLKEMError> (error);
+		}
+
+#ifndef LIBRESSL_VERSION_NUMBER
+		inline const char * GetMLKEMName (MLKEMTypes type)
+		{
+			return std::get<0> (MLKEMS.at (static_cast<size_t> (type)));
+		}
+#endif
+
+		inline size_t GetMLKEMKeyLen (MLKEMTypes type)
+		{
+			return std::get<1> (MLKEMS.at (static_cast<size_t> (type)));
+		}
+
+		inline size_t GetMLKEMCTLen (MLKEMTypes type)
+		{
+			return std::get<2> (MLKEMS.at (static_cast<size_t> (type)));
+		}
+
+#ifdef LIBRESSL_VERSION_NUMBER
+		// LibreSSL allocates operation outputs. Always wipe and release
+		// them, including when an operation or a subsequent length check
+		// fails. Declared before the backend and provider probe so both
+		// use the same wiping owner.
+		struct MLKEMBuffer
+		{
+			MLKEMBuffer () = default;
+			MLKEMBuffer (const MLKEMBuffer &) = delete;
+			MLKEMBuffer & operator= (const MLKEMBuffer &) = delete;
+			MLKEMBuffer (MLKEMBuffer && other) noexcept
+				: data (other.data)
+				, len (other.len)
+			{
+				other.data = nullptr;
+				other.len = 0;
+			}
+			MLKEMBuffer & operator= (MLKEMBuffer && other) noexcept
+			{
+				if (this != &other)
+				{
+					Reset ();
+					data = other.data;
+					len = other.len;
+					other.data = nullptr;
+					other.len = 0;
+				}
+				return *this;
+			}
+			void Reset () noexcept
+			{
+				if (data) OPENSSL_cleanse (data, len);
+				OPENSSL_free (data);
+				data = nullptr;
+				len = 0;
+			}
+			~MLKEMBuffer () { Reset (); }
+			uint8_t * data = nullptr;
+			size_t len = 0;
+		};
+#endif
+
+#ifndef LIBRESSL_VERSION_NUMBER
+		using EvpPkeyOwner = std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)>;
+		using EvpPkeyCtxOwner = std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)>;
+
+		inline EvpPkeyOwner MakeEvpPkeyOwner (EVP_PKEY * pkey = nullptr) noexcept
+		{
+			return EvpPkeyOwner (pkey, &EVP_PKEY_free);
+		}
+
+		inline EvpPkeyCtxOwner MakeEvpPkeyCtxOwner (EVP_PKEY_CTX * ctx = nullptr) noexcept
+		{
+			return EvpPkeyCtxOwner (ctx, &EVP_PKEY_CTX_free);
+		}
+
+		/// OpenSSL provider key owner for one parameter set. All backend
+		/// pointers live in unique_ptr owners with the matching OpenSSL
+		/// deleters; copying is rejected and moving transfers ownership.
+		class OpenSSLKeyBackend
+		{
+		public:
+			explicit OpenSSLKeyBackend (MLKEMTypes type) noexcept
+				: m_Type (type)
+			{
+			}
+			OpenSSLKeyBackend (const OpenSSLKeyBackend &) = delete;
+			OpenSSLKeyBackend & operator= (const OpenSSLKeyBackend &) = delete;
+			OpenSSLKeyBackend (OpenSSLKeyBackend &&) noexcept = default;
+			OpenSSLKeyBackend & operator= (OpenSSLKeyBackend &&) noexcept = default;
+
+			void Reset () noexcept { m_Pkey.reset (); }
+
+			MLKEMResult Generate ()
+			{
+				Reset ();
+				m_Pkey = MakeEvpPkeyOwner (
+					EVP_PKEY_Q_keygen (nullptr, nullptr, GetMLKEMName (m_Type)));
+				if (!m_Pkey) return FailMLKEM (MLKEMError::OperationFailed);
+				return {};
+			}
+
+			MLKEMResult ExportPublicKey (std::span<uint8_t> out) const
+			{
+				if (!m_Pkey) return FailMLKEM (MLKEMError::InvalidState);
+				if (out.empty ()) return FailMLKEM (MLKEMError::InvalidInput);
+				size_t length = 0;
+				if (EVP_PKEY_get_octet_string_param (m_Pkey.get (), OSSL_PKEY_PARAM_PUB_KEY,
+						out.data (), out.size (), &length)
+					!= 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				if (length != out.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				return {};
+			}
+
+			MLKEMResult ImportPublicKey (std::span<const uint8_t> pub)
+			{
+				Reset ();
+				if (pub.empty ()) return FailMLKEM (MLKEMError::InvalidInput);
+				OSSL_PARAM params[] = { OSSL_PARAM_octet_string (OSSL_PKEY_PARAM_PUB_KEY,
+											   const_cast<uint8_t *> (pub.data ()), pub.size ()),
+					OSSL_PARAM_END };
+				auto ctx = MakeEvpPkeyCtxOwner (
+					EVP_PKEY_CTX_new_from_name (nullptr, GetMLKEMName (m_Type), nullptr));
+				if (!ctx || EVP_PKEY_fromdata_init (ctx.get ()) != 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				EVP_PKEY * raw = nullptr;
+				const bool ok
+					= EVP_PKEY_fromdata (ctx.get (), &raw, OSSL_KEYMGMT_SELECT_PUBLIC_KEY, params) == 1;
+				auto candidate = MakeEvpPkeyOwner (raw);
+				if (!ok || !candidate) return FailMLKEM (MLKEMError::OperationFailed);
+				m_Pkey = std::move (candidate);
+				return {};
+			}
+
+			MLKEMResult Encaps (std::span<uint8_t> ciphertext, std::span<uint8_t> shared) const
+			{
+				if (!m_Pkey) return FailMLKEM (MLKEMError::InvalidState);
+				auto ctx = MakeEvpPkeyCtxOwner (
+					EVP_PKEY_CTX_new_from_pkey (nullptr, m_Pkey.get (), nullptr));
+				if (!ctx || EVP_PKEY_encapsulate_init (ctx.get (), nullptr) != 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				size_t cipherTextLength = ciphertext.size ();
+				size_t sharedLength = shared.size ();
+				if (EVP_PKEY_encapsulate (ctx.get (), ciphertext.data (), &cipherTextLength,
+						shared.data (), &sharedLength)
+					!= 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				if (cipherTextLength != ciphertext.size ())
+					return FailMLKEM (MLKEMError::LengthMismatch);
+				if (sharedLength != shared.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				return {};
+			}
+
+			MLKEMResult Decaps (std::span<const uint8_t> ciphertext, std::span<uint8_t> shared) const
+			{
+				if (!m_Pkey) return FailMLKEM (MLKEMError::InvalidState);
+				auto ctx = MakeEvpPkeyCtxOwner (
+					EVP_PKEY_CTX_new_from_pkey (nullptr, m_Pkey.get (), nullptr));
+				if (!ctx || EVP_PKEY_decapsulate_init (ctx.get (), nullptr) != 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				size_t sharedLength = shared.size ();
+				if (EVP_PKEY_decapsulate (ctx.get (), shared.data (), &sharedLength,
+						ciphertext.data (), ciphertext.size ())
+					!= 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				if (sharedLength != shared.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				return {};
+			}
+
+		private:
+			MLKEMTypes m_Type;
+			EvpPkeyOwner m_Pkey { nullptr, &EVP_PKEY_free };
+		};
+#else
+		using MlkemPrivateKeyOwner
+			= std::unique_ptr<MLKEM_private_key, decltype (&MLKEM_private_key_free)>;
+		using MlkemPublicKeyOwner
+			= std::unique_ptr<MLKEM_public_key, decltype (&MLKEM_public_key_free)>;
+
+		inline MlkemPrivateKeyOwner MakeMlkemPrivateKeyOwner (MLKEM_private_key * key = nullptr) noexcept
+		{
+			return MlkemPrivateKeyOwner (key, &MLKEM_private_key_free);
+		}
+
+		inline MlkemPublicKeyOwner MakeMlkemPublicKeyOwner (MLKEM_public_key * key = nullptr) noexcept
+		{
+			return MlkemPublicKeyOwner (key, &MLKEM_public_key_free);
+		}
+
+		inline int GetLibreSSLRank (MLKEMTypes type) noexcept
+		{
+			switch (type)
+			{
+			case eMLKEM768: return MLKEM768_RANK;
+			case eMLKEM1024: return MLKEM1024_RANK;
+			default: return 0; // ML-KEM-512 has no LibreSSL rank.
+			}
+		}
+
+		/// LibreSSL key owner for one parameter set. Both key handles and
+		/// every operation output use RAII owners with the matching
+		/// LibreSSL deleters; copying is rejected and moving transfers
+		/// ownership.
+		class LibreSSLKeyBackend
+		{
+		public:
+			explicit LibreSSLKeyBackend (MLKEMTypes type) noexcept
+				: m_Type (type)
+				, m_Rank (GetLibreSSLRank (type))
+			{
+			}
+			LibreSSLKeyBackend (const LibreSSLKeyBackend &) = delete;
+			LibreSSLKeyBackend & operator= (const LibreSSLKeyBackend &) = delete;
+			LibreSSLKeyBackend (LibreSSLKeyBackend &&) noexcept = default;
+			LibreSSLKeyBackend & operator= (LibreSSLKeyBackend &&) noexcept = default;
+
+			void Reset () noexcept
+			{
+				m_PrivateKey.reset ();
+				m_PublicKey.reset ();
+			}
+
+			MLKEMResult Generate ()
+			{
+				Reset ();
+				if (!m_Rank) return FailMLKEM (MLKEMError::InvalidState);
+				MLKEMBuffer pub;
+				auto privateKey = MakeMlkemPrivateKeyOwner (MLKEM_private_key_new (m_Rank));
+				auto publicKey = MakeMlkemPublicKeyOwner (MLKEM_public_key_new (m_Rank));
+				if (!privateKey || !publicKey) return FailMLKEM (MLKEMError::OperationFailed);
+				// No seed is needed: LibreSSL wipes its temporary seed internally.
+				if (MLKEM_generate_key (privateKey.get (), &pub.data, &pub.len, nullptr, nullptr) != 1
+					|| pub.len != GetMLKEMKeyLen (m_Type)
+					|| MLKEM_public_from_private (privateKey.get (), publicKey.get ()) != 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				m_PrivateKey = std::move (privateKey);
+				m_PublicKey = std::move (publicKey);
+				return {};
+			}
+
+			MLKEMResult ExportPublicKey (std::span<uint8_t> out) const
+			{
+				if (!m_PublicKey) return FailMLKEM (MLKEMError::InvalidState);
+				if (out.empty ()) return FailMLKEM (MLKEMError::InvalidInput);
+				MLKEMBuffer encoded;
+				if (MLKEM_marshal_public_key (m_PublicKey.get (), &encoded.data, &encoded.len) != 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				if (encoded.len != out.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				std::memcpy (out.data (), encoded.data, out.size ());
+				return {};
+			}
+
+			MLKEMResult ImportPublicKey (std::span<const uint8_t> pub)
+			{
+				Reset ();
+				if (!m_Rank) return FailMLKEM (MLKEMError::InvalidState);
+				if (pub.empty ()) return FailMLKEM (MLKEMError::InvalidInput);
+				auto publicKey = MakeMlkemPublicKeyOwner (MLKEM_public_key_new (m_Rank));
+				if (!publicKey) return FailMLKEM (MLKEMError::OperationFailed);
+				if (MLKEM_parse_public_key (publicKey.get (), pub.data (), pub.size ()) != 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				m_PublicKey = std::move (publicKey);
+				return {};
+			}
+
+			MLKEMResult Encaps (std::span<uint8_t> ciphertext, std::span<uint8_t> shared) const
+			{
+				if (!m_PublicKey) return FailMLKEM (MLKEMError::InvalidState);
+				MLKEMBuffer ct, secret;
+				if (MLKEM_encap (m_PublicKey.get (), &ct.data, &ct.len, &secret.data, &secret.len)
+					!= 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				if (ct.len != ciphertext.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				if (secret.len != shared.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				std::memcpy (ciphertext.data (), ct.data, ciphertext.size ());
+				std::memcpy (shared.data (), secret.data, shared.size ());
+				return {};
+			}
+
+			MLKEMResult Decaps (std::span<const uint8_t> ciphertext, std::span<uint8_t> shared) const
+			{
+				if (!m_PrivateKey) return FailMLKEM (MLKEMError::InvalidState);
+				MLKEMBuffer secret;
+				if (MLKEM_decap (m_PrivateKey.get (), ciphertext.data (), ciphertext.size (),
+						&secret.data, &secret.len)
+					!= 1)
+					return FailMLKEM (MLKEMError::OperationFailed);
+				// Success includes implicit rejection. The following Noise AEAD
+				// authentication detects an invalid, correctly sized ciphertext.
+				if (secret.len != shared.size ()) return FailMLKEM (MLKEMError::LengthMismatch);
+				std::memcpy (shared.data (), secret.data, shared.size ());
+				return {};
+			}
+
+		private:
+			MLKEMTypes m_Type;
+			int m_Rank;
+			MlkemPrivateKeyOwner m_PrivateKey { nullptr, &MLKEM_private_key_free };
+			MlkemPublicKeyOwner m_PublicKey { nullptr, &MLKEM_public_key_free };
+		};
+#endif
+
+#ifndef LIBRESSL_VERSION_NUMBER
+		using BackendKey = OpenSSLKeyBackend;
+#else
+		using BackendKey = LibreSSLKeyBackend;
+#endif
+
 		// One cached provider probe per parameter set. Probe keys are
 		// generated only to prove that the provider implements the algorithm;
 		// they are released immediately and never used as protocol key
@@ -66,85 +373,108 @@ namespace crypto
 
 		std::array<MLKEMProviderProbe, MLKEMS.size ()> g_MLKEMProviderProbes { };
 
-		bool ProbeMLKEMProvider (size_t index)
-		{
-			if (index >= MLKEMS.size ()) return false;
 #ifndef LIBRESSL_VERSION_NUMBER
-			const char * name = std::get<0> (MLKEMS[index]);
-			EVP_PKEY_CTX * ctx = EVP_PKEY_CTX_new_from_name (nullptr, name, nullptr);
+		bool ProbeOpenSSLMLKEMProvider (size_t index)
+		{
+			const size_t keyLength = std::get<1> (MLKEMS[index]);
+			const size_t cipherTextLength = std::get<2> (MLKEMS[index]);
+			auto ctx = MakeEvpPkeyCtxOwner (
+				EVP_PKEY_CTX_new_from_name (nullptr, std::get<0> (MLKEMS[index]), nullptr));
 			if (!ctx) return false;
-			EVP_PKEY * pkey = nullptr;
-			bool supported = EVP_PKEY_keygen_init (ctx) > 0 && EVP_PKEY_keygen (ctx, &pkey) > 0 && pkey;
-			if (supported)
-			{
-				// Also confirm the provider returns the wire size this build
-				// expects, so a mismatched alias cannot be advertised.
-				size_t publicKeyLength = 0;
-				supported
-					= EVP_PKEY_get_octet_string_param (pkey, OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0, &publicKeyLength) == 1
-					&& publicKeyLength == std::get<1> (MLKEMS[index]);
-				// Key generation alone is not interoperability: a provider may
-				// expose keymgmt but fail the KEM operation. Exercise one
-				// encapsulate/decapsulate round trip before advertising a
-				// hybrid version.
-				if (supported)
+			EVP_PKEY * rawPkey = nullptr;
+			const bool keygenOk
+				= EVP_PKEY_keygen_init (ctx.get ()) > 0 && EVP_PKEY_keygen (ctx.get (), &rawPkey) > 0;
+			auto pkey = MakeEvpPkeyOwner (rawPkey);
+			if (!keygenOk || !pkey) return false;
+			// Also confirm the provider returns the wire size this build
+			// expects, so a mismatched alias cannot be advertised.
+			size_t publicKeyLength = 0;
+			if (EVP_PKEY_get_octet_string_param (pkey.get (), OSSL_PKEY_PARAM_PUB_KEY, nullptr, 0,
+					&publicKeyLength)
+					!= 1
+				|| publicKeyLength != keyLength)
+				return false;
+			// Key generation alone is not interoperability: a provider may
+			// expose keymgmt but fail the KEM operation. Exercise one
+			// encapsulate/decapsulate round trip before advertising a
+			// hybrid version.
+			std::vector<uint8_t> cipherText (cipherTextLength);
+			std::array<uint8_t, MLKEM_SHARED_SECRET_LENGTH> encapsulated { }, decapsulated { };
+			[[maybe_unused]] auto wipeProbeSecrets = i2p::modern::ScopeExit (
+				[&encapsulated, &decapsulated] () noexcept
 				{
-					const size_t cipherTextLength = std::get<2> (MLKEMS[index]);
-					std::vector<uint8_t> cipherText (cipherTextLength), encapsulated (32), decapsulated (32);
-					size_t ctLen = cipherText.size (), encLen = encapsulated.size (), decLen = decapsulated.size ();
-					EVP_PKEY_CTX * kem = EVP_PKEY_CTX_new_from_pkey (nullptr, pkey, nullptr);
-					supported = kem && EVP_PKEY_encapsulate_init (kem, nullptr) == 1
-						&& EVP_PKEY_encapsulate (kem, cipherText.data (), &ctLen, encapsulated.data (), &encLen) == 1
-						&& ctLen == cipherText.size () && encLen == encapsulated.size ();
-					if (supported)
-						supported = EVP_PKEY_decapsulate_init (kem, nullptr) == 1
-							&& EVP_PKEY_decapsulate (kem, decapsulated.data (), &decLen, cipherText.data (), ctLen) == 1
-							&& decLen == decapsulated.size ()
-							&& CRYPTO_memcmp (encapsulated.data (), decapsulated.data (), encLen) == 0;
 					OPENSSL_cleanse (encapsulated.data (), encapsulated.size ());
 					OPENSSL_cleanse (decapsulated.data (), decapsulated.size ());
-					EVP_PKEY_CTX_free (kem);
-				}
-			}
-			EVP_PKEY_free (pkey);
-			EVP_PKEY_CTX_free (ctx);
-			return supported;
+				});
+			auto kem = MakeEvpPkeyCtxOwner (
+				EVP_PKEY_CTX_new_from_pkey (nullptr, pkey.get (), nullptr));
+			size_t ctLen = cipherText.size ();
+			size_t encLen = encapsulated.size ();
+			size_t decLen = decapsulated.size ();
+			if (!kem || EVP_PKEY_encapsulate_init (kem.get (), nullptr) != 1
+				|| EVP_PKEY_encapsulate (kem.get (), cipherText.data (), &ctLen,
+					   encapsulated.data (), &encLen)
+					!= 1
+				|| ctLen != cipherText.size () || encLen != encapsulated.size ())
+				return false;
+			if (EVP_PKEY_decapsulate_init (kem.get (), nullptr) != 1
+				|| EVP_PKEY_decapsulate (kem.get (), decapsulated.data (), &decLen,
+					   cipherText.data (), ctLen)
+					!= 1
+				|| decLen != decapsulated.size ())
+				return false;
+			return CRYPTO_memcmp (encapsulated.data (), decapsulated.data (), encLen) == 0;
+		}
 #else
+		bool ProbeLibreSSLMLKEMProvider (size_t index)
+		{
 			// LibreSSL has no provider interface; mirror the OpenSSL round trip
 			// through the rank-specific API: generate, marshal/parse the public
 			// key, then encapsulate and decapsulate while comparing the shared
 			// secrets. Key generation alone would advertise a parameter set
 			// whose KEM operation is broken. ML-KEM-512 has no rank in the
 			// supported LibreSSL API and stays unsupported.
-			const int rank = index == 1 ? MLKEM768_RANK : index == 2 ? MLKEM1024_RANK : 0;
+			const int rank = GetLibreSSLRank (static_cast<MLKEMTypes> (index));
 			if (!rank) return false;
 			const size_t keyLength = std::get<1> (MLKEMS[index]);
 			const size_t cipherTextLength = std::get<2> (MLKEMS[index]);
-			using PrivateKeyPtr = std::unique_ptr<MLKEM_private_key, decltype (&MLKEM_private_key_free)>;
-			using PublicKeyPtr = std::unique_ptr<MLKEM_public_key, decltype (&MLKEM_public_key_free)>;
-			PrivateKeyPtr privateKey (MLKEM_private_key_new (rank), MLKEM_private_key_free);
-			PublicKeyPtr publicKey (MLKEM_public_key_new (rank), MLKEM_public_key_free);
-			PublicKeyPtr importedKey (MLKEM_public_key_new (rank), MLKEM_public_key_free);
+			auto privateKey = MakeMlkemPrivateKeyOwner (MLKEM_private_key_new (rank));
+			auto publicKey = MakeMlkemPublicKeyOwner (MLKEM_public_key_new (rank));
+			auto importedKey = MakeMlkemPublicKeyOwner (MLKEM_public_key_new (rank));
 			if (!privateKey || !publicKey || !importedKey) return false;
 			MLKEMBuffer generated, marshalled, cipherText, encapsulated, decapsulated;
-			if (MLKEM_generate_key (privateKey.get (), &generated.data, &generated.len, nullptr, nullptr) != 1
-				|| generated.len != keyLength || MLKEM_public_from_private (privateKey.get (), publicKey.get ()) != 1)
+			if (MLKEM_generate_key (privateKey.get (), &generated.data, &generated.len, nullptr, nullptr)
+					!= 1
+				|| generated.len != keyLength
+				|| MLKEM_public_from_private (privateKey.get (), publicKey.get ()) != 1)
 				return false;
 			if (MLKEM_marshal_public_key (publicKey.get (), &marshalled.data, &marshalled.len) != 1
 				|| marshalled.len != keyLength
 				|| MLKEM_parse_public_key (importedKey.get (), marshalled.data, marshalled.len) != 1)
 				return false;
-			if (MLKEM_encap (
-					importedKey.get (), &cipherText.data, &cipherText.len, &encapsulated.data, &encapsulated.len)
+			if (MLKEM_encap (importedKey.get (), &cipherText.data, &cipherText.len,
+					&encapsulated.data, &encapsulated.len)
 					!= 1
-				|| cipherText.len != cipherTextLength || encapsulated.len != 32)
+				|| cipherText.len != cipherTextLength
+				|| encapsulated.len != MLKEM_SHARED_SECRET_LENGTH)
 				return false;
-			if (MLKEM_decap (privateKey.get (), cipherText.data, cipherText.len, &decapsulated.data, &decapsulated.len)
+			if (MLKEM_decap (privateKey.get (), cipherText.data, cipherText.len,
+					&decapsulated.data, &decapsulated.len)
 					!= 1
-				|| decapsulated.len != 32)
+				|| decapsulated.len != MLKEM_SHARED_SECRET_LENGTH)
 				return false;
 			// MLKEMBuffer wipes every buffer above on scope exit.
-			return CRYPTO_memcmp (encapsulated.data, decapsulated.data, 32) == 0;
+			return CRYPTO_memcmp (encapsulated.data, decapsulated.data, MLKEM_SHARED_SECRET_LENGTH) == 0;
+		}
+#endif
+
+		bool ProbeMLKEMProvider (size_t index)
+		{
+			if (index >= MLKEMS.size ()) return false;
+#ifndef LIBRESSL_VERSION_NUMBER
+			return ProbeOpenSSLMLKEMProvider (index);
+#else
+			return ProbeLibreSSLMLKEMProvider (index);
 #endif
 		}
 	} // namespace
@@ -179,53 +509,56 @@ namespace crypto
 		return 0;
 	}
 
+	struct MLKEMKeys::Impl
+	{
+		explicit Impl (MLKEMTypes type)
+			: backend (type)
+		{
+		}
+
+		BackendKey backend;
+	};
+
 	MLKEMKeys::MLKEMKeys (MLKEMTypes type)
-		: m_Name (std::get<0> (MLKEMS.at (type)))
-		, m_KeyLen (std::get<1> (MLKEMS.at (type)))
-		, m_CTLen (std::get<2> (MLKEMS.at (type)))
-		, m_Pkey (nullptr)
-#ifdef LIBRESSL_VERSION_NUMBER
-		, m_PublicKey (nullptr)
-		, m_Rank (type == eMLKEM768	   ? MLKEM768_RANK
-				  : type == eMLKEM1024 ? MLKEM1024_RANK
-									   : 0)
-#endif
+		: m_Impl (std::make_unique<Impl> (type))
+		, m_Type (type)
+		, m_KeyLen (GetMLKEMKeyLen (type))
+		, m_CTLen (GetMLKEMCTLen (type))
 	{
 	}
 
-	MLKEMKeys::~MLKEMKeys ()
+	MLKEMKeys::~MLKEMKeys () noexcept = default;
+
+	MLKEMKeys::MLKEMKeys (MLKEMKeys && other) noexcept
+		: m_Impl (std::move (other.m_Impl))
+		, m_Type (other.m_Type)
+		, m_KeyLen (other.m_KeyLen)
+		, m_CTLen (other.m_CTLen)
 	{
-		FreeKeys ();
 	}
 
-	void MLKEMKeys::FreeKeys ()
+	MLKEMKeys & MLKEMKeys::operator= (MLKEMKeys && other) noexcept
 	{
-#ifndef LIBRESSL_VERSION_NUMBER
-		EVP_PKEY_free (m_Pkey);
-#else
-		MLKEM_private_key_free (m_Pkey);
-		MLKEM_public_key_free (m_PublicKey);
-		m_PublicKey = nullptr;
-#endif
-		m_Pkey = nullptr;
+		if (this != &other)
+		{
+			m_Impl = std::move (other.m_Impl);
+			m_Type = other.m_Type;
+			m_KeyLen = other.m_KeyLen;
+			m_CTLen = other.m_CTLen;
+		}
+		return *this;
+	}
+
+	void MLKEMKeys::Reset () noexcept
+	{
+		if (m_Impl) m_Impl->backend.Reset ();
 	}
 
 	bool MLKEMKeys::GenerateKeys ()
 	{
-		FreeKeys ();
-#ifndef LIBRESSL_VERSION_NUMBER
-		m_Pkey = EVP_PKEY_Q_keygen (nullptr, nullptr, m_Name.c_str ());
-		if (m_Pkey) return true;
-#else
-		MLKEMBuffer pub;
-		// No seed is needed: LibreSSL wipes its temporary seed internally.
-		m_Pkey = MLKEM_private_key_new (m_Rank);
-		m_PublicKey = MLKEM_public_key_new (m_Rank);
-		if (m_Pkey && m_PublicKey && MLKEM_generate_key (m_Pkey, &pub.data, &pub.len, nullptr, nullptr) == 1
-			&& pub.len == m_KeyLen && MLKEM_public_from_private (m_Pkey, m_PublicKey) == 1)
-			return true;
-#endif
-		FreeKeys ();
+		if (!m_Impl) m_Impl = std::make_unique<Impl> (m_Type);
+		if (m_Impl && m_Impl->backend.Generate ()) return true;
+		if (m_Impl) m_Impl->backend.Reset ();
 		LogPrint (eLogError, "MLKEM: Failed to generate keys");
 		return false;
 	}
@@ -237,77 +570,75 @@ namespace crypto
 			LogPrint (eLogError, "MLKEM: null public key output buffer");
 			return false;
 		}
-#ifndef LIBRESSL_VERSION_NUMBER
-		size_t len = 0;
-		if (m_Pkey && EVP_PKEY_get_octet_string_param (m_Pkey, OSSL_PKEY_PARAM_PUB_KEY, pub, m_KeyLen, &len) == 1
-			&& len == m_KeyLen)
-			return true;
-#else
-		MLKEMBuffer encoded;
-		if (m_PublicKey && MLKEM_marshal_public_key (m_PublicKey, &encoded.data, &encoded.len) == 1
-			&& encoded.len == m_KeyLen)
+		return GetPublicKey (std::span<uint8_t> (pub, m_KeyLen));
+	}
+
+	bool MLKEMKeys::GetPublicKey (std::span<uint8_t> pub) const
+	{
+		if (pub.size () < m_KeyLen)
 		{
-			memcpy (pub, encoded.data, m_KeyLen);
-			return true;
+			LogPrint (eLogError, "MLKEM: public key output buffer too small");
+			return false;
 		}
-#endif
-		LogPrint (eLogError, "MLKEM: Failed to export public key");
-		return false;
+		if (!m_Impl || !m_Impl->backend.ExportPublicKey (pub.first (m_KeyLen)))
+		{
+			LogPrint (eLogError, "MLKEM: Failed to export public key");
+			return false;
+		}
+		return true;
 	}
 
 	bool MLKEMKeys::SetPublicKey (const uint8_t * pub)
 	{
-		// A failed import must not leave a previous key available for use.
-		FreeKeys ();
 		if (!pub)
 		{
+			Reset ();
 			LogPrint (eLogError, "MLKEM: null public key input buffer");
 			return false;
 		}
-#ifndef LIBRESSL_VERSION_NUMBER
-		OSSL_PARAM params[]
-			= { OSSL_PARAM_octet_string (OSSL_PKEY_PARAM_PUB_KEY, (void *)pub, m_KeyLen), OSSL_PARAM_END };
-		auto ctx = EVP_PKEY_CTX_new_from_name (nullptr, m_Name.c_str (), nullptr);
-		bool ok = ctx && EVP_PKEY_fromdata_init (ctx) == 1
-			&& EVP_PKEY_fromdata (ctx, &m_Pkey, OSSL_KEYMGMT_SELECT_PUBLIC_KEY, params) == 1;
-		EVP_PKEY_CTX_free (ctx);
-		if (ok) return true;
-#else
-		m_PublicKey = MLKEM_public_key_new (m_Rank);
-		if (m_PublicKey && MLKEM_parse_public_key (m_PublicKey, pub, m_KeyLen) == 1) return true;
-#endif
-		FreeKeys ();
-		LogPrint (eLogError, "MLKEM: Failed to parse public key");
-		return false;
+		return SetPublicKey (std::span<const uint8_t> (pub, m_KeyLen));
+	}
+
+	bool MLKEMKeys::SetPublicKey (std::span<const uint8_t> pub)
+	{
+		if (!m_Impl) m_Impl = std::make_unique<Impl> (m_Type);
+		if (pub.size () != m_KeyLen)
+		{
+			m_Impl->backend.Reset ();
+			LogPrint (eLogError, "MLKEM: Failed to parse public key");
+			return false;
+		}
+		if (!m_Impl->backend.ImportPublicKey (pub))
+		{
+			m_Impl->backend.Reset ();
+			LogPrint (eLogError, "MLKEM: Failed to parse public key");
+			return false;
+		}
+		return true;
 	}
 
 	bool MLKEMKeys::Encaps (uint8_t * ciphertext, uint8_t * shared)
 	{
 		if (!ciphertext || !shared)
 		{
-			if (shared) OPENSSL_cleanse (shared, 32);
+			if (shared) OPENSSL_cleanse (shared, MLKEM_SHARED_SECRET_LENGTH);
 			LogPrint (eLogError, "MLKEM: null encapsulation buffer");
 			return false;
 		}
-#ifndef LIBRESSL_VERSION_NUMBER
-		auto ctx = m_Pkey ? EVP_PKEY_CTX_new_from_pkey (nullptr, m_Pkey, nullptr) : nullptr;
-		size_t len = m_CTLen, sharedLen = 32;
-		bool ok = ctx && EVP_PKEY_encapsulate_init (ctx, nullptr) == 1
-			&& EVP_PKEY_encapsulate (ctx, ciphertext, &len, shared, &sharedLen) == 1 && len == m_CTLen
-			&& sharedLen == 32;
-		EVP_PKEY_CTX_free (ctx);
-		if (ok) return true;
-#else
-		MLKEMBuffer ct, secret;
-		if (m_PublicKey && MLKEM_encap (m_PublicKey, &ct.data, &ct.len, &secret.data, &secret.len) == 1
-			&& ct.len == m_CTLen && secret.len == 32)
+		return Encaps (std::span<uint8_t> (ciphertext, m_CTLen),
+			std::span<uint8_t> (shared, MLKEM_SHARED_SECRET_LENGTH));
+	}
+
+	bool MLKEMKeys::Encaps (std::span<uint8_t> ciphertext, std::span<uint8_t> shared)
+	{
+		if (ciphertext.size () != m_CTLen || shared.size () != MLKEM_SHARED_SECRET_LENGTH)
 		{
-			memcpy (ciphertext, ct.data, m_CTLen);
-			memcpy (shared, secret.data, 32);
-			return true;
+			if (!shared.empty ()) OPENSSL_cleanse (shared.data (), shared.size ());
+			LogPrint (eLogError, "MLKEM: invalid encapsulation buffer");
+			return false;
 		}
-#endif
-		OPENSSL_cleanse (shared, 32);
+		if (m_Impl && m_Impl->backend.Encaps (ciphertext, shared)) return true;
+		OPENSSL_cleanse (shared.data (), shared.size ());
 		LogPrint (eLogError, "MLKEM: Encapsulation failed");
 		return false;
 	}
@@ -316,28 +647,24 @@ namespace crypto
 	{
 		if (!ciphertext || !shared)
 		{
-			if (shared) OPENSSL_cleanse (shared, 32);
+			if (shared) OPENSSL_cleanse (shared, MLKEM_SHARED_SECRET_LENGTH);
 			LogPrint (eLogError, "MLKEM: null decapsulation buffer");
 			return false;
 		}
-#ifndef LIBRESSL_VERSION_NUMBER
-		auto ctx = m_Pkey ? EVP_PKEY_CTX_new_from_pkey (nullptr, m_Pkey, nullptr) : nullptr;
-		size_t sharedLen = 32;
-		bool ok = ctx && EVP_PKEY_decapsulate_init (ctx, nullptr) == 1
-			&& EVP_PKEY_decapsulate (ctx, shared, &sharedLen, ciphertext, m_CTLen) == 1 && sharedLen == 32;
-		EVP_PKEY_CTX_free (ctx);
-		if (ok) return true;
-#else
-		MLKEMBuffer secret;
-		// Success includes implicit rejection. The following Noise AEAD
-		// authentication detects an invalid, correctly sized ciphertext.
-		if (m_Pkey && MLKEM_decap (m_Pkey, ciphertext, m_CTLen, &secret.data, &secret.len) == 1 && secret.len == 32)
+		return Decaps (std::span<const uint8_t> (ciphertext, m_CTLen),
+			std::span<uint8_t> (shared, MLKEM_SHARED_SECRET_LENGTH));
+	}
+
+	bool MLKEMKeys::Decaps (std::span<const uint8_t> ciphertext, std::span<uint8_t> shared)
+	{
+		if (ciphertext.size () != m_CTLen || shared.size () != MLKEM_SHARED_SECRET_LENGTH)
 		{
-			memcpy (shared, secret.data, 32);
-			return true;
+			if (!shared.empty ()) OPENSSL_cleanse (shared.data (), shared.size ());
+			LogPrint (eLogError, "MLKEM: invalid decapsulation buffer");
+			return false;
 		}
-#endif
-		OPENSSL_cleanse (shared, 32);
+		if (m_Impl && m_Impl->backend.Decaps (ciphertext, shared)) return true;
+		OPENSSL_cleanse (shared.data (), shared.size ());
 		LogPrint (eLogError, "MLKEM: Decapsulation failed");
 		return false;
 	}

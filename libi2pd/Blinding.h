@@ -27,11 +27,18 @@ namespace i2p
 {
 namespace data
 {
+	/// Blinded (RedDSA) view of an Ed25519/RedDSA destination, or the
+	/// parsed form of a b33 address. Invalid input is reported through
+	/// IsValid() false rather than an exception: unsupported type,
+	/// invalid point, two-byte signature type or secret requirement.
+	/// Input b33 text is normalized to lowercase first.
 	class BlindedPublicKey // for encrypted LS2
 	{
 	public:
 		BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, bool clientAuth = false);
 		BlindedPublicKey (std::string_view b33); // from b33 without .b32.i2p
+		/// Re-encode the canonical lowercase b33 string, or empty for an
+		/// invalid key.
 		std::string ToB33 () const;
 
 		const uint8_t * GetPublicKey () const { return m_PublicKey.data (); };
@@ -41,13 +48,28 @@ namespace data
 		bool IsValid () const; // signature type must be blindable
 		bool RequiresClientAuth () const { return m_IsClientAuth; }
 
-		void GetSubcredential (const uint8_t * blinded, size_t len, uint8_t * subcredential) const; // 32 bytes
+		/// Derive the 32-byte subcredential from this key and a borrowed
+		/// blinded key, usually GetPublicKey()/GetPublicKeyLen().
+		void GetSubcredential (const uint8_t * blinded, size_t len, uint8_t * subcredential) const;
+		/// Derive the blinded public key for @a date. `date` must be eight
+		/// ASCII digits "YYYYMMDD" in UTC; @a blindedKey receives 32 bytes.
+		/// @return 32 on success, or 0 for a null/malformed date or an
+		///         invalid/unblindable key. The output is zeroed on failure.
 		size_t GetBlindedKey (
-			const char * date, uint8_t * blindedKey) const; // date is 8 chars "YYYYMMDD", return public key length
+			const char * date, uint8_t * blindedKey) const;
+		/// Blind a private key and derive its matching public key for
+		/// @a date. `priv` is a 32-byte RedDSA scalar or Ed25519 seed
+		/// (expanded internally). Both outputs are 32 bytes and cleared
+		/// after argument checks on validation, malformed date or provider
+		/// failure.
+		/// @return 32 on success, zero otherwise.
 		size_t BlindPrivateKey (const uint8_t * priv, const char * date, uint8_t * blindedPriv,
-			uint8_t * blindedPub) const; // date is 8 chars "YYYYMMDD", return public key length
+			uint8_t * blindedPub) const;
+		/// Store hash = SHA256(be16(blindedSigType) || blindedKey).
+		/// A null date selects the current UTC day. Returns the all-zero
+		/// hash when the key is invalid or derivation fails.
 		i2p::data::IdentHash GetStoreHash (
-			const char * date = nullptr) const; // date is 8 chars "YYYYMMDD", use current if null
+			const char * date = nullptr) const;
 
 	private:
 		void GetCredential (uint8_t * credential) const; // 32 bytes

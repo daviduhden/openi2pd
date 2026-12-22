@@ -14,11 +14,13 @@
 
 #include <algorithm>
 #include <array>
+#include <atomic>
 #include <cassert>
 #include <cstdint>
 #include <cstdio>
 #include <cstring>
 #include <memory>
+#include <thread>
 #include <vector>
 
 #include "Crypto.h"
@@ -759,6 +761,81 @@ void CheckSessionReplacementAndStaleRemoval ()
 	assert (destination.ECIESx25519Sessions ().empty ());
 }
 
+void CheckRemoteStaticKeySnapshot ()
+{
+	const CryptoKeyType x25519 = i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD;
+	const CryptoKeyType hybrid = i2p::data::CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD;
+	std::array<uint8_t, 32> keyA { }, keyB { };
+	keyA.fill (0x11);
+	keyB.fill (0x22);
+	const i2p::garlic::RatchetSessionKey keyX (x25519, keyA.data ());
+	const i2p::garlic::RatchetSessionKey keyH (hybrid, keyB.data ());
+
+	TestDestination destination (x25519);
+	destination.AddSupportedType (hybrid);
+	auto session = std::make_shared<ECIESX25519AEADRatchetSession> (&destination, false);
+	session->SetRemoteStaticKey (x25519, keyA.data ());
+	assert (session->GetRemoteStaticKeyIdentity () == keyX);
+	assert (session->MatchesRemoteStaticKey (keyX));
+	assert (!session->MatchesRemoteStaticKey (keyH));
+
+	// The legacy getter now copies under the state lock into a thread-local
+	// snapshot; later setter writes cannot mutate the returned bytes.
+	const uint8_t * legacy = session->GetRemoteStaticKey ();
+	assert (legacy && !std::memcmp (legacy, keyA.data (), keyA.size ()));
+	session->SetRemoteStaticKey (hybrid, keyB.data ());
+	assert (!std::memcmp (legacy, keyA.data (), keyA.size ()));
+	assert (session->GetRemoteStaticKeyIdentity () == keyH);
+
+	const auto destinationHash = destination.GetIdentity ()->GetIdentHash ();
+	assert (!session->GetDestinationIdentity ());
+	assert (session->MatchOrSetDestination (destinationHash));
+	const auto recorded = session->GetDestinationIdentity ();
+	assert (recorded && *recorded == destinationHash);
+	auto other = destinationHash;
+	other ()[0] ^= 1;
+	assert (!session->MatchOrSetDestination (other));
+	const auto unchanged = session->GetDestinationIdentity ();
+	assert (unchanged && *unchanged == destinationHash);
+
+	// Concurrent setter and snapshot readers must always observe one
+	// complete (type, key) pair rather than a torn legacy read.
+	std::atomic<bool> start { false };
+	std::atomic<bool> mismatch { false };
+	constexpr int iterations = 4096;
+	std::thread writer (
+		[&]
+		{
+			while (!start.load (std::memory_order_acquire)) std::this_thread::yield ();
+			for (int i = 0; i < iterations; ++i)
+			{
+				if (i & 1)
+					session->SetRemoteStaticKey (x25519, keyA.data ());
+				else
+					session->SetRemoteStaticKey (hybrid, keyB.data ());
+			}
+		});
+	std::thread reader (
+		[&]
+		{
+			while (!start.load (std::memory_order_acquire)) std::this_thread::yield ();
+			for (int i = 0; i < iterations; ++i)
+			{
+				const auto identity = session->GetRemoteStaticKeyIdentity ();
+				if (!(identity == keyX || identity == keyH)) mismatch.store (true, std::memory_order_relaxed);
+				if (!session->MatchesRemoteStaticKey (keyX) && !session->MatchesRemoteStaticKey (keyH))
+					mismatch.store (true, std::memory_order_relaxed);
+				const uint8_t * snapshot = session->GetRemoteStaticKey ();
+				if (!snapshot || (snapshot[0] != keyA[0] && snapshot[0] != keyB[0]))
+					mismatch.store (true, std::memory_order_relaxed);
+			}
+		});
+	start.store (true, std::memory_order_release);
+	writer.join ();
+	reader.join ();
+	assert (!mismatch.load (std::memory_order_relaxed));
+}
+
 void TagsetExhaustion (CryptoKeyType type)
 {
 	Peer alice = MakePeer (type);
@@ -821,6 +898,7 @@ int main ()
 	CheckInboundTagClamp ();
 	CheckTypedSessionKeyRoutingAndCleanup ();
 	CheckSessionReplacementAndStaleRemoval ();
+	CheckRemoteStaticKeySnapshot ();
 
 	InteropLoop (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, "ECIES-X25519");
 	TagsetExhaustion (i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);

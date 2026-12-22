@@ -6,7 +6,8 @@
  *
  * Covers X25519 low-order peers, HKDF/Noise MixKey/MixHash and AEAD
  * nonce behavior, Elligator2 canonical decoding, and ML-KEM/hybrid type
- * mapping, sizes and round trips. The AEAD wrappers are also exercised
+ * mapping, sizes, ownership/reset rules, failure zeroing and round trips.
+ * The AEAD wrappers are also exercised
  * from several threads at once because a garlic destination shares one
  * encryptor and one decryptor between all of its sessions.
  *
@@ -19,6 +20,7 @@
 #include <climits>
 #include <cstdint>
 #include <cstring>
+#include <span>
 #include <string_view>
 #include <thread>
 #include <type_traits>
@@ -688,6 +690,13 @@ void TestMLKEM ()
 	using namespace i2p::data;
 	using namespace i2p::crypto;
 
+	static_assert (!std::is_copy_constructible_v<MLKEMKeys>);
+	static_assert (!std::is_copy_assignable_v<MLKEMKeys>);
+	static_assert (std::is_move_constructible_v<MLKEMKeys>);
+	static_assert (std::is_move_assignable_v<MLKEMKeys>);
+	static_assert (std::is_nothrow_move_constructible_v<MLKEMKeys>);
+	static_assert (std::is_nothrow_move_assignable_v<MLKEMKeys>);
+
 	// Java EncType lengths for the hybrid destination types 5/6/7.
 	assert (GetMLKEMPublicKeyLen (CRYPTO_KEY_TYPE_ECIES_MLKEM512_X25519_AEAD) == 800);
 	assert (GetMLKEMCipherTextLen (CRYPTO_KEY_TYPE_ECIES_MLKEM512_X25519_AEAD) == 768);
@@ -809,6 +818,14 @@ void TestMLKEM ()
 		auto encapsulator = CreateMLKEMKeys (type);
 		assert (encapsulator);
 		assert (encapsulator->SetPublicKey (pub.data ()));
+		std::vector<uint8_t> exported (pub.size ());
+		assert (encapsulator->GetPublicKey (exported.data ()));
+		assert (exported == pub);
+		std::vector<uint8_t> shortPub (keys->GetKeyLen () - 1);
+		assert (!keys->GetPublicKey (std::span<uint8_t> (shortPub)));
+		std::vector<uint8_t> longPub (keys->GetKeyLen () + 8, 0xA5);
+		assert (keys->GetPublicKey (std::span<uint8_t> (longPub)));
+		assert (std::equal (pub.begin (), pub.end (), longPub.begin ()));
 		std::vector<uint8_t> ciphertext (keys->GetCTLen ());
 		uint8_t shared1[32], shared2[32], shared3[32];
 		assert (encapsulator->Encaps (ciphertext.data (), shared1));
@@ -817,6 +834,35 @@ void TestMLKEM ()
 		assert (!IsAllZero (shared1, 32));
 		assert (!keys->Encaps (nullptr, shared3));
 		assert (IsAllZero (shared3, 32));
+		assert (!keys->Encaps (ciphertext.data (), nullptr));
+		assert (!keys->Decaps (ciphertext.data (), nullptr));
+
+		// Span overloads perform the same round trip and reject buffer
+		// lengths that do not match the wire contract.
+		std::array<uint8_t, 32> spanShared1 { }, spanShared2 { };
+		std::vector<uint8_t> spanCiphertext (keys->GetCTLen ());
+		assert (encapsulator->Encaps (
+			std::span<uint8_t> (spanCiphertext), std::span<uint8_t> (spanShared1)));
+		assert (keys->Decaps (
+			std::span<const uint8_t> (spanCiphertext), std::span<uint8_t> (spanShared2)));
+		assert (spanShared1 == spanShared2);
+		assert (!IsAllZero (spanShared1.data (), spanShared1.size ()));
+		std::vector<uint8_t> shortCiphertext (keys->GetCTLen () - 1);
+		spanShared1.fill (0xAA);
+		assert (!keys->Encaps (std::span<uint8_t> (shortCiphertext), std::span<uint8_t> (spanShared1)));
+		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
+		std::array<uint8_t, 16> shortShared { };
+		shortShared.fill (0xAA);
+		assert (!encapsulator->Encaps (
+			std::span<uint8_t> (spanCiphertext), std::span<uint8_t> (shortShared)));
+		assert (IsAllZero (shortShared.data (), shortShared.size ()));
+		spanShared1.fill (0xAA);
+		assert (!keys->Decaps (
+			std::span<const uint8_t> (shortCiphertext), std::span<uint8_t> (spanShared1)));
+		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
+		spanShared1.fill (0xAA);
+		assert (!keys->Decaps (nullptr, spanShared1.data ()));
+		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
 
 		// ML-KEM implicit rejection: a malformed, correctly sized ciphertext
 		// still yields a secret in Java (and is caught by later AEAD), but it
@@ -826,6 +872,62 @@ void TestMLKEM ()
 		memset (shared3, 0, sizeof (shared3));
 		assert (keys->Decaps (tamperedCiphertext.data (), shared3));
 		assert (memcmp (shared3, shared1, 32) != 0);
+
+		// A wrong-sized import drops the previous key material and leaves
+		// encapsulation fail-closed with a zeroed shared secret.
+		std::vector<uint8_t> afterReset (keys->GetKeyLen ());
+		spanShared1.fill (0xAA);
+		spanCiphertext.assign (keys->GetCTLen (), 0x5A);
+		assert (!keys->SetPublicKey (std::span<const uint8_t> (pub.data (), pub.size () - 1)));
+		assert (!keys->GetPublicKey (afterReset.data ()));
+		assert (!keys->Encaps (spanCiphertext.data (), spanShared1.data ()));
+		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
+
+		// Reset and repeated generation release and replace backend keys.
+		assert (keys->SetPublicKey (pub.data ()));
+		assert (keys->Encaps (spanCiphertext.data (), spanShared1.data ()));
+		assert (!IsAllZero (spanShared1.data (), spanShared1.size ()));
+		keys->Reset ();
+		assert (!keys->GetPublicKey (afterReset.data ()));
+		spanShared1.fill (0xAA);
+		assert (!keys->Encaps (spanCiphertext.data (), spanShared1.data ()));
+		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
+		spanShared1.fill (0xAA);
+		assert (!keys->Decaps (ciphertext.data (), spanShared1.data ()));
+		assert (IsAllZero (spanShared1.data (), spanShared1.size ()));
+		assert (keys->GenerateKeys ());
+		assert (keys->GetPublicKey (afterReset.data ()));
+		assert (!IsAllZero (afterReset.data (), afterReset.size ()));
+		assert (keys->GenerateKeys ());
+		assert (keys->GetPublicKey (afterReset.data ()));
+		assert (!IsAllZero (afterReset.data (), afterReset.size ()));
+
+		// Move ownership transfers key material and leaves the source empty
+		// (but still sized); the source can be repopulated afterwards.
+		const auto mlkemType = static_cast<MLKEMTypes> (type - CRYPTO_KEY_TYPE_ECIES_X25519_AEAD - 1);
+		const size_t originalKeyLen = keys->GetKeyLen ();
+		const size_t originalCTLen = keys->GetCTLen ();
+		std::vector<uint8_t> moveSourcePub (originalKeyLen);
+		assert (keys->GetPublicKey (moveSourcePub.data ()));
+		MLKEMKeys moved (std::move (*keys));
+		assert (moved.GetKeyLen () == originalKeyLen);
+		assert (moved.GetCTLen () == originalCTLen);
+		std::vector<uint8_t> movedPub (moved.GetKeyLen ());
+		assert (moved.GetPublicKey (movedPub.data ()));
+		assert (movedPub == moveSourcePub);
+		assert (!keys->GetPublicKey (afterReset.data ()));
+		keys->Reset ();
+		assert (keys->GenerateKeys ());
+		MLKEMKeys target (static_cast<MLKEMTypes> ((static_cast<int> (mlkemType) + 1) % 3));
+		target = std::move (moved);
+		assert (target.GetKeyLen () == originalKeyLen);
+		assert (target.GetCTLen () == originalCTLen);
+		std::vector<uint8_t> targetPub (target.GetKeyLen ());
+		assert (target.GetPublicKey (targetPub.data ()));
+		assert (targetPub == moveSourcePub);
+		assert (!moved.GetPublicKey (movedPub.data ()));
+		assert (moved.GenerateKeys ());
+		assert (moved.GetKeyLen () == originalKeyLen);
 	}
 
 	// A malformed public key must fail import and clear the previous key.
@@ -839,7 +941,10 @@ void TestMLKEM ()
 		if (!keys->SetPublicKey (bad.data ()))
 		{
 			std::vector<uint8_t> ct (keys->GetCTLen ());
+			std::vector<uint8_t> rejectedPub (keys->GetKeyLen ());
 			uint8_t shared[32];
+			memset (shared, 0xAA, sizeof (shared));
+			assert (!keys->GetPublicKey (rejectedPub.data ()));
 			assert (!keys->Encaps (ct.data (), shared));
 			assert (IsAllZero (shared, 32));
 		}

@@ -5,7 +5,8 @@
  * openi2pd: test siphash.
  *
  * Checks the portable SipHash-2-4 fallback against the published 64-bit
- * and 128-bit vectors for key 000102...0f and message bytes 00..3f.
+ * and 128-bit vectors for key 000102...0f and message bytes 00..3f, and
+ * pins PeerOrdering key-cache invalidation and unavailable-key semantics.
  *
  */
 
@@ -14,6 +15,8 @@
 #include <cstdint>
 #include <cstring>
 
+#include "Crypto.h"
+#include "IdentMetrics.h"
 #include "Siphash.h"
 
 #if !OPENSSL_SIPHASH
@@ -62,9 +65,69 @@ constexpr Vector128 vectors128[]
 		  { 16, { 0x6e, 0xe2, 0xa4, 0xca, 0x67, 0xb0, 0x54, 0xbb, 0xfd, 0x33, 0x15, 0xbf, 0x85, 0x23, 0x05, 0x77 } },
 		  { 63, { 0x51, 0x50, 0xd1, 0x77, 0x2f, 0x50, 0x83, 0x4a, 0x50, 0x3e, 0x06, 0x9a, 0x97, 0x3f, 0xbd, 0x7c } } };
 }
+#endif
+
+namespace
+{
+void TestPeerOrdering ()
+{
+	using namespace i2p::data;
+	// The ordering key is derived from SipHash; on a provider that cannot
+	// serve it, every group lookup must report unavailability rather than
+	// making every peer first-hop eligible.
+	const bool cryptoReady = i2p::crypto::InitCrypto (false);
+	{
+		PeerOrdering ordering;
+		IdentHash ident;
+		ident.Fill (0x11);
+		const int initialGroup = ordering.GetPeerOrderingGroup (ident);
+		if (initialGroup == PEER_ORDERING_GROUP_UNAVAILABLE)
+		{
+			assert (!ordering.IsFirstHop (ident));
+			assert (!ordering.IsLastHop (ident));
+		}
+		else
+		{
+			assert (initialGroup >= 0 && initialGroup <= 3);
+			assert (ordering.IsFirstHop (ident) == (initialGroup == 0));
+			assert (ordering.IsLastHop (ident) == ((initialGroup & 0x02) != 0));
+
+			uint8_t key1[16], key2[16];
+			for (size_t i = 0; i < sizeof (key1); ++i)
+			{
+				key1[i] = static_cast<uint8_t> (i);
+				key2[i] = static_cast<uint8_t> (i + 0x80);
+			}
+			PeerOrdering first, second;
+			first.SetKey (key1);
+			second.SetKey (key2);
+			IdentHash candidate;
+			candidate.Fill (0);
+			int firstGroup = 0, secondGroup = 0;
+			bool found = false;
+			for (unsigned i = 0; i < 256 && !found; ++i)
+			{
+				candidate.Fill (0);
+				candidate ()[0] = static_cast<uint8_t> (i);
+				firstGroup = first.GetPeerOrderingGroup (candidate);
+				secondGroup = second.GetPeerOrderingGroup (candidate);
+				assert (firstGroup >= 0 && firstGroup <= 3);
+				assert (secondGroup >= 0 && secondGroup <= 3);
+				found = firstGroup != secondGroup;
+			}
+			assert (found);
+			// Replacing the key must drop the cached group derived from key1.
+			first.SetKey (key2);
+			assert (first.GetPeerOrderingGroup (candidate) == secondGroup);
+		}
+	}
+	if (cryptoReady) i2p::crypto::TerminateCrypto ();
+}
+} // namespace
 
 int main ()
 {
+#if !OPENSSL_SIPHASH
 	for (const auto & vector : vectors64)
 	{
 		uint8_t digest[8] = { };
@@ -87,14 +150,10 @@ int main ()
 	i2p::crypto::Siphash<16> (expected, message, sizeof (inPlace), key);
 	i2p::crypto::Siphash<16> (inPlace, inPlace, sizeof (inPlace), key);
 	assert (std::memcmp (inPlace, expected, sizeof (inPlace)) == 0);
-}
-
 #else
-
-int main ()
-{
 	// OpenSSL supplies SipHash on this platform; the portable fallback is
 	// not compiled. The fallback vectors run on LibreSSL/OpenBSD builds.
-}
-
 #endif
+	TestPeerOrdering ();
+	return 0;
+}

@@ -22,6 +22,9 @@ namespace i2p
 {
 namespace crypto
 {
+	/// Extended twisted-Edwards point owning its four coordinates.
+	/// The pointer constructor adopts the BIGNUMs and frees them in
+	/// the destructor; null coordinates mean an invalid/empty point.
 	struct EDDSAPoint
 	{
 		BIGNUM * x { nullptr };
@@ -96,6 +99,11 @@ namespace crypto
 	const size_t EDDSA25519_PUBLIC_KEY_LENGTH = 32;
 	const size_t EDDSA25519_SIGNATURE_LENGTH = 64;
 	const size_t EDDSA25519_PRIVATE_KEY_LENGTH = 32;
+	/// Ed25519/RedDSA arithmetic with precomputed base-point tables.
+	/// Construction may throw if the provider cannot recover the base
+	/// point. Tables and constants are read-only afterward, so
+	/// concurrent `const` calls are safe when each call supplies its
+	/// own BN_CTX and output buffers.
 	class Ed25519
 	{
 	public:
@@ -103,6 +111,8 @@ namespace crypto
 		Ed25519 (const Ed25519 & other);
 		~Ed25519 ();
 
+		/// Derive the public point from the clamped scalar in the
+		/// first 32 bytes of an expanded private key.
 		EDDSAPoint GeneratePublicKey (const uint8_t * expandedPrivateKey, BN_CTX * ctx) const;
 		/** Decode 32 borrowed bytes using the supplied context.
 		 * Null input/context, invalid points or provider failure return
@@ -118,15 +128,23 @@ namespace crypto
 		// through such a key. A rejected encoding decodes to an empty point.
 		bool IsValidPublicKey (const uint8_t * buf) const;
 
-		// Both return false when the input point is not on the
-		// curve, an encoder fails, or the provider fails; the
-		// output buffers are then all-zero and the caller must not
-		// derive a blinded store key from them.
+		/// Blind a public key for encrypted LeaseSet2. Inputs are pub
+		/// (32 bytes) and the 64-byte little-endian seed; blinded gets 32
+		/// bytes. Returns false on an off-curve input, encoder/provider
+		/// failure or null output; the output is then all-zero and must
+		/// not derive a store key.
 		bool BlindPublicKey (const uint8_t * pub, const uint8_t * seed,
-			uint8_t * blinded); // for encrypted LeaseSet2, pub - 32, seed - 64, blinded - 32
+			uint8_t * blinded);
+		/// Blind a private scalar and derive its public key. `priv` is
+		/// a 32-byte scalar (the first half of an expanded EdDSA key is
+		/// accepted); `seed` is the 64-byte little-endian blinding
+		/// seed. Both 32-byte outputs are zeroed on failure.
 		bool BlindPrivateKey (const uint8_t * priv, const uint8_t * seed, uint8_t * blindedPriv,
-			uint8_t * blindedPub); // for encrypted LeaseSet2, pub - 32, seed - 64, blinded - 32
-
+			uint8_t * blindedPub);
+		/// Verify a 64-byte R||S signature against a decoded public
+		/// point and a 64-byte digest. Rejects an empty point, S >= L
+		/// and encoding or provider failures; the R compare is
+		/// constant-time.
 		bool Verify (const EDDSAPoint & publicKey, const uint8_t * digest, const uint8_t * signature) const;
 		/// Produce an Ed25519 signature over the message in buf. The nonce is
 		/// derived from the full SHA-512 hash of the expanded key prefix and
@@ -157,9 +175,10 @@ namespace crypto
 		///         clears all 64 output bytes when output is present.
 		[[nodiscard]] static bool ExpandPrivateKey (
 			const uint8_t * key, uint8_t * expandedKey); // key - 32 bytes, expandedKey - 64 bytes
-		/// Generate a RedDSA private scalar reduced modulo the group order.
-		/// @return False when the CSPRNG fails or no usable scalar was drawn;
-		///         a false result must never be used as a key.
+		/// Generate a RedDSA private scalar reduced modulo the group
+		/// order into a caller-owned 32-byte buffer. Returns false and
+		/// zeroes `priv` when the CSPRNG, reduction, zero-scalar check
+		/// or encoding fails; a false result must never be used as a key.
 		bool CreateRedDSAPrivateKey (uint8_t * priv); // priv is 32 bytes
 
 	private:
@@ -187,6 +206,7 @@ namespace crypto
 		EDDSAPoint Bi256Carry; // Bi256[32][0]
 	};
 
+	/// Process-lifetime singleton, initialized thread-safely.
 	std::unique_ptr<Ed25519> & GetEd25519 ();
 
 }

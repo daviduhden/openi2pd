@@ -730,16 +730,21 @@ namespace crypto
 		if (RAND_bytes (seed, sizeof (seed)) != 1)
 		{
 			OPENSSL_cleanse (seed, sizeof (seed));
-			memset (priv, 0, EDDSA25519_PRIVATE_KEY_LENGTH);
+			OPENSSL_cleanse (priv, EDDSA25519_PRIVATE_KEY_LENGTH);
 			return false;
 		}
 		BIGNUM * p = DecodeBN<32> (seed);
 		BN_CTX * ctx = BN_CTX_new ();
-		bool ok = p && ctx && BN_mod (p, p, l, ctx) == 1;
-		if (ok)
-			EncodeBN (p, priv, EDDSA25519_PRIVATE_KEY_LENGTH);
-		else
-			memset (priv, 0, EDDSA25519_PRIVATE_KEY_LENGTH);
+		// A zero scalar is the identity point and cannot sign or derive a
+		// destination key. Reject it after reduction instead of returning
+		// all-zero private material as success.
+		bool ok = p && ctx && BN_mod (p, p, l, ctx) == 1 && !BN_is_zero (p);
+		if (ok) ok = EncodeBN (p, priv, EDDSA25519_PRIVATE_KEY_LENGTH);
+		if (!ok)
+		{
+			OPENSSL_cleanse (priv, EDDSA25519_PRIVATE_KEY_LENGTH);
+			LogPrint (eLogError, "Ed25519: RedDSA private key generation failed");
+		}
 		if (ctx) BN_CTX_free (ctx);
 		BN_clear_free (p);
 		OPENSSL_cleanse (seed, sizeof (seed));

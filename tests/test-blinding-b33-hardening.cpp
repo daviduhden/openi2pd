@@ -167,6 +167,48 @@ void TestOffCurveAndIdentityKeys ()
 	memset (blinded, 0xA5, sizeof (blinded));
 	assert (!i2p::crypto::GetEd25519 ()->BlindPublicKey (offCurve, seed, blinded));
 	for (auto byte : blinded) assert (byte == 0);
+
+	// The high-level wrappers fail closed on an invalid key and clear a
+	// caller-provided private-key output.
+	uint8_t blindedPriv[32], blindedPub[32], output[32];
+	memset (blindedPriv, 0xA5, sizeof (blindedPriv));
+	memset (blindedPub, 0xA5, sizeof (blindedPub));
+	memset (output, 0xA5, sizeof (output));
+	assert (offCurveKey.BlindPrivateKey (keys.GetSigningPrivateKey (), "20260101",
+		blindedPriv, blindedPub) == 0);
+	for (auto byte : blindedPriv) assert (byte == 0);
+	for (auto byte : blindedPub) assert (byte == 0);
+	assert (offCurveKey.GetBlindedKey ("20260101", output) == 0);
+	for (auto byte : output) assert (byte == 0);
+}
+
+void TestDateValidation ()
+{
+	using namespace i2p::data;
+
+	auto keys = PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519);
+	BlindedPublicKey key (keys.GetPublic ());
+	assert (key.IsValid ());
+	uint8_t blindedPriv[32], blindedPub[32], output[32];
+	const char * badDates[] = { "", "2026", "2026010", "2026O101", "2026-101", "2026/101" };
+	for (const char * date : badDates)
+	{
+		memset (blindedPriv, 0xA5, sizeof (blindedPriv));
+		memset (blindedPub, 0xA5, sizeof (blindedPub));
+		memset (output, 0xA5, sizeof (output));
+		assert (key.BlindPrivateKey (keys.GetSigningPrivateKey (), date, blindedPriv, blindedPub) == 0);
+		for (auto byte : blindedPriv) assert (byte == 0);
+		for (auto byte : blindedPub) assert (byte == 0);
+		assert (key.GetBlindedKey (date, output) == 0);
+		for (auto byte : output) assert (byte == 0);
+		assert (key.GetStoreHash (date).IsZero ());
+	}
+	// Valid eight-digit dates still derive material.
+	assert (key.GetBlindedKey ("20260101", output) == 32);
+	bool nonzero = false;
+	for (auto byte : output) nonzero = nonzero || byte != 0;
+	assert (nonzero);
+	assert (!key.GetStoreHash ("20260101").IsZero ());
 }
 } // namespace
 
@@ -175,5 +217,6 @@ int main ()
 	TestFlags ();
 	TestTwoByteSigTypes ();
 	TestOffCurveAndIdentityKeys ();
+	TestDateValidation ();
 	return 0;
 }

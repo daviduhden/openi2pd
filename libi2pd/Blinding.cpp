@@ -15,7 +15,6 @@
  */
 
 #include <cstdint>
-#include <cctype>
 #include <cstring>
 #include <string>
 #include <zlib.h> // for crc32
@@ -23,6 +22,7 @@
 #include <openssl/hmac.h>
 #include <openssl/evp.h>
 #include <openssl/bn.h>
+#include <openssl/crypto.h>
 #include "Base.h"
 #include "Crypto.h"
 #include "Log.h"
@@ -39,6 +39,24 @@ namespace data
 	const uint8_t B33_TWO_BYTES_SIGTYPE_FLAG = 0x01;
 	const uint8_t B33_PER_SECRET_FLAG = 0x02;
 	const uint8_t B33_PER_CLIENT_AUTH_FLAG = 0x04;
+
+	namespace
+	{
+		// Proposal 123/149 blinding dates must start with eight ASCII
+		// digits (YYYYMMDD in UTC). Reject missing, short or non-digit
+		// values before hashing the 8-byte window so a short operand cannot
+		// be read past its terminator.
+		bool IsValidBlindingDate (const char * date) noexcept
+		{
+			if (!date) return false;
+			for (size_t i = 0; i < 8; ++i)
+			{
+				const unsigned char ch = static_cast<unsigned char> (date[i]);
+				if (ch < '0' || ch > '9') return false;
+			}
+			return true;
+		}
+	} // namespace
 
 	BlindedPublicKey::BlindedPublicKey (std::shared_ptr<const IdentityEx> identity, bool clientAuth)
 		: m_IsClientAuth (clientAuth)
@@ -65,11 +83,12 @@ namespace data
 
 	BlindedPublicKey::BlindedPublicKey (std::string_view b33)
 	{
-		// Base32 addresses are case-insensitive; Java lowercases before
-		// decoding. Normalise first so the canonical re-encoding check below
-		// compares like with like.
+		// Base32 addresses are case-insensitive; Java lowercases with
+		// Locale.US before decoding. Fold ASCII only so the canonical
+		// re-encoding check is independent of the process locale.
 		std::string address (b33);
-		for (char & ch : address) ch = (char)std::tolower ((unsigned char)ch);
+		for (char & ch : address)
+			if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
 		// Decode with room for the largest b33 we accept and reject inputs
 		// that decode to more than 40 bytes. The old fixed 40-byte
 		// destination silently truncated overlong addresses.
@@ -77,7 +96,7 @@ namespace data
 		size_t l = i2p::data::Base32ToByteStream (address, addr.data (), addr.size ());
 		if (l < 32 || l > 40)
 		{
-			LogPrint (eLogError, "Blinding: Malformed b33 ", b33);
+			LogPrint (eLogError, "Blinding: Malformed b33 of length ", b33.size ());
 			return;
 		}
 		// Base32 decoders may silently drop unused trailing bits. Require the
@@ -85,7 +104,7 @@ namespace data
 		// different b33 address.
 		if (i2p::data::ByteStreamToBase32 (addr.data (), l) != address)
 		{
-			LogPrint (eLogError, "Blinding: Non-canonical b33 ", b33);
+			LogPrint (eLogError, "Blinding: Non-canonical b33 of length ", b33.size ());
 			return;
 		}
 		uint32_t checksum = crc32 (0, addr.data () + 3, static_cast<uInt> (l - 3));
@@ -219,24 +238,35 @@ namespace data
 
 	bool BlindedPublicKey::GenerateAlpha (const char * date, uint8_t * seed) const
 	{
-		if (!date)
+		if (!seed || !IsValid () || !IsValidBlindingDate (date))
 		{
-			memset (seed, 0, 64);
+			if (seed) OPENSSL_cleanse (seed, 64);
 			return false;
 		}
 		uint16_t stA = htobe16 (GetSigType ()), stA1 = htobe16 (GetBlindedSigType ());
 		uint8_t salt[32];
-		// seed = HKDF(H("I2PGenerateAlpha", keydata), datestring || secret,
-		// "i2pblinding1", 64)
+		// seed = HKDF(H("I2PGenerateAlpha", keydata), datestring,
+		// "i2pblinding1", 64). No per-secret IKM is used because
+		// secret-requiring b33 addresses are rejected above.
 		H ("I2PGenerateAlpha",
 			{ { GetPublicKey (), GetPublicKeyLen () }, { (const uint8_t *)&stA, 2 }, { (const uint8_t *)&stA1, 2 } },
 			salt);
-		return i2p::crypto::HKDF (salt, (const uint8_t *)date, 8, "i2pblinding1", seed);
+		if (!i2p::crypto::HKDF (salt, (const uint8_t *)date, 8, "i2pblinding1", seed))
+		{
+			OPENSSL_cleanse (seed, 64);
+			return false;
+		}
+		return true;
 	}
 
 	size_t BlindedPublicKey::GetBlindedKey (const char * date, uint8_t * blindedKey) const
 	{
-		if (!date || !blindedKey) return 0;
+		if (!blindedKey) return 0;
+		if (!IsValid () || !IsValidBlindingDate (date))
+		{
+			memset (blindedKey, 0, i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH);
+			return 0;
+		}
 		uint8_t seed[64] { };
 		if (!GenerateAlpha (date, seed))
 		{
@@ -259,7 +289,10 @@ namespace data
 				LogPrint (eLogError, "Blinding: Can't blind the public key of type ", (int)m_SigType);
 			}
 			break;
-		default: LogPrint (eLogError, "Blinding: Can't blind signature type ", (int)m_SigType);
+		default:
+			memset (blindedKey, 0, i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH);
+			LogPrint (eLogError, "Blinding: Can't blind signature type ", (int)m_SigType);
+			break;
 		}
 		OPENSSL_cleanse (seed, sizeof (seed));
 		return publicKeyLength;
@@ -268,7 +301,13 @@ namespace data
 	size_t BlindedPublicKey::BlindPrivateKey (
 		const uint8_t * priv, const char * date, uint8_t * blindedPriv, uint8_t * blindedPub) const
 	{
-		if (!priv || !date || !blindedPriv || !blindedPub) return 0;
+		if (!blindedPriv || !blindedPub) return 0;
+		if (!priv || !IsValid () || !IsValidBlindingDate (date))
+		{
+			OPENSSL_cleanse (blindedPriv, i2p::crypto::EDDSA25519_PRIVATE_KEY_LENGTH);
+			memset (blindedPub, 0, i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH);
+			return 0;
+		}
 		uint8_t seed[64] { };
 		if (!GenerateAlpha (date, seed))
 		{
@@ -296,7 +335,7 @@ namespace data
 		}
 		if (!publicKeyLength)
 		{
-			memset (blindedPriv, 0, i2p::crypto::EDDSA25519_PRIVATE_KEY_LENGTH);
+			OPENSSL_cleanse (blindedPriv, i2p::crypto::EDDSA25519_PRIVATE_KEY_LENGTH);
 			memset (blindedPub, 0, i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH);
 			LogPrint (eLogError, "Blinding: Can't blind the private key of type ", (int)m_SigType);
 		}
@@ -331,13 +370,15 @@ namespace data
 	i2p::data::IdentHash BlindedPublicKey::GetStoreHash (const char * date) const
 	{
 		i2p::data::IdentHash hash { };
-		uint8_t blinded[i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH]; // 32 max
+		if (!IsValid ()) return hash;
+		// 32-byte RedDSA output; zero-initialized on failure.
+		uint8_t blinded[i2p::crypto::EDDSA25519_PUBLIC_KEY_LENGTH] { };
 		size_t publicKeyLength = 0;
 		if (date)
 			publicKeyLength = GetBlindedKey (date, blinded);
 		else
 		{
-			char currentDate[9];
+			char currentDate[9] { };
 			i2p::util::GetCurrentDate (currentDate);
 			publicKeyLength = GetBlindedKey (currentDate, blinded);
 		}
