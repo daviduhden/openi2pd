@@ -61,6 +61,7 @@
 #include <fstream>
 #include <chrono>
 #include <charconv>
+#include <cerrno>
 #include <openssl/sha.h>
 #include <future>
 #include <utility>
@@ -105,6 +106,95 @@ namespace client
 				kind, name, { reinterpret_cast<const uint8_t *> (bytes.data ()), bytes.size () });
 		}
 
+		// Snapshot one bounded regular address-book artifact through an
+		// already-open leaf descriptor. A swap to a symlink, short read or
+		// concurrent replacement fails instead of mixing two file versions.
+		bool ReadRegularSnapshot (const std::string & path, size_t limit, std::string & out)
+		{
+			out.clear ();
+			if (path.empty ()) return false;
+#ifdef _WIN32
+			HANDLE file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
+				OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (file == INVALID_HANDLE_VALUE) return false;
+			auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
+			BY_HANDLE_FILE_INFORMATION info {};
+			if (GetFileType (file) != FILE_TYPE_DISK || !GetFileInformationByHandle (file, &info)
+				|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+				|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || info.nFileSizeLow > limit)
+				return false;
+			out.resize (info.nFileSizeLow);
+			size_t offset = 0;
+			while (offset < out.size ())
+			{
+				DWORD count = 0;
+				const auto chunk = static_cast<DWORD> (std::min<size_t> (out.size () - offset, 0x10000));
+				if (!ReadFile (file, out.data () + offset, chunk, &count, nullptr) || !count)
+				{
+					out.clear ();
+					return false;
+				}
+				offset += count;
+			}
+			BY_HANDLE_FILE_INFORMATION after {};
+			if (!GetFileInformationByHandle (file, &after) || after.nNumberOfLinks != 1
+				|| after.nFileSizeHigh || after.nFileSizeLow != info.nFileSizeLow
+				|| (after.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT)))
+			{
+				out.clear ();
+				return false;
+			}
+			return true;
+#else
+			int flags = O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK;
+#ifdef O_NOCTTY
+			flags |= O_NOCTTY;
+#endif
+			const int file = ::open (path.c_str (), flags);
+			if (file < 0) return false;
+			auto closeFile = i2p::modern::ScopeExit ([file] { ::close (file); });
+			struct stat before {};
+			if (fstat (file, &before) || !S_ISREG (before.st_mode) || before.st_nlink != 1 || before.st_size < 0
+				|| static_cast<uint64_t> (before.st_size) > limit)
+				return false;
+			out.resize (static_cast<size_t> (before.st_size));
+			for (size_t used = 0; used < out.size ();)
+			{
+				const auto count = ::read (file, out.data () + used, out.size () - used);
+				if (count < 0 && errno == EINTR) continue;
+				if (count <= 0)
+				{
+					out.clear ();
+					return false;
+				}
+				used += static_cast<size_t> (count);
+			}
+			struct stat after {};
+			if (fstat (file, &after) || after.st_nlink != 1 || after.st_size != before.st_size
+				|| after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime)
+			{
+				out.clear ();
+				return false;
+			}
+#ifdef __APPLE__
+			if (after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec
+				|| after.st_ctimespec.tv_nsec != before.st_ctimespec.tv_nsec)
+			{
+				out.clear ();
+				return false;
+			}
+#else
+			if (after.st_mtim.tv_nsec != before.st_mtim.tv_nsec
+				|| after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
+			{
+				out.clear ();
+				return false;
+			}
+#endif
+			return true;
+#endif
+		}
+
 		constexpr size_t MAX_SUBSCRIPTION_BODY = 5 * 1024 * 1024;
 		constexpr size_t MAX_SUBSCRIPTION_ENTRIES = 10000;
 		// Conflict diagnostics are bounded: a hostile source may offer a
@@ -147,10 +237,10 @@ namespace client
 			return true;
 		}
 
-		// Diagnostic label for a subscription source: scheme, host and port
-		// only. Paths and queries are operator-chosen and may carry
-		// credentials or tokens, so they never reach a log line or an error
-		// string.
+		// Diagnostic label for a subscription source: scheme and authority
+		// only. Validated sources carry no userinfo, while paths and
+		// queries are operator-chosen and may carry credentials or
+		// tokens, so those never reach a log line or an error string.
 		std::string SubscriptionLabel (std::string_view url)
 		{
 			auto schemeEnd = url.find ("://");
@@ -358,7 +448,8 @@ namespace client
 				if (!IsValidDestinationLength (encoded)) return nullptr;
 				auto identity = std::make_shared<i2p::data::IdentityEx> ();
 				if (!identity->FromBase64 (encoded) || identity->ToBase64 () != encoded || identity->IsRSA ()
-					|| identity->GetFullLen () > MAX_IDENTITY_LENGTH) return nullptr;
+					|| identity->GetFullLen () < MIN_IDENTITY_LENGTH || identity->GetFullLen () > MAX_IDENTITY_LENGTH)
+					return nullptr;
 				return identity;
 			}
 		};
@@ -487,6 +578,8 @@ namespace client
 		}
 		for (char ch : core)
 			if (!((ch >= 'a' && ch <= 'z') || (ch >= '0' && ch <= '9') || ch == '.' || ch == '-')) return false;
+		// Local service names are reserved so a subscription cannot
+		// shadow the router's own local conventions.
 		for (std::string_view reserved : { "proxy", "router", "console" })
 		{
 			if (core == reserved) return false;
@@ -991,40 +1084,20 @@ namespace client
 			LogPrint (eLogDebug, "Addressbook: Requested, but not found: ", filename);
 			return nullptr;
 		}
-		std::ifstream f (filename, std::ifstream::binary);
-		if (!f.is_open ())
+		std::string bytes;
+		if (!ReadRegularSnapshot (filename, 64 * 1024, bytes))
 		{
 			LogPrint (eLogDebug, "Addressbook: Requested, but not found: ", filename);
 			return nullptr;
 		}
-
-		f.seekg (0, std::ios::end);
-		const auto end = f.tellg ();
-		if (end == std::streampos (-1))
-		{
-			LogPrint (eLogError, "Addressbook: File ", filename, " is unreadable");
-			return nullptr;
-		}
-		const auto length = static_cast<size_t> (static_cast<std::streamoff> (end));
+		const auto length = bytes.size ();
 		if (length < i2p::data::DEFAULT_IDENTITY_SIZE)
 		{
 			LogPrint (eLogError, "Addressbook: File ", filename, " is too short: ", length);
 			return nullptr;
 		}
-		if (length > 64 * 1024)
-		{
-			LogPrint (eLogError, "Addressbook: File ", filename, " is too large: ", length);
-			return nullptr;
-		}
-		f.seekg (0, std::ios::beg);
-		std::vector<uint8_t> buf (length);
-		f.read (reinterpret_cast<char *> (buf.data ()), static_cast<std::streamsize> (length));
-		if (!f)
-		{
-			LogPrint (eLogError, "Addressbook: Couldn't read ", filename);
-			return nullptr;
-		}
-		auto address = std::make_shared<i2p::data::IdentityEx> (buf.data (), length);
+		const auto * data = reinterpret_cast<const uint8_t *> (bytes.data ());
+		auto address = std::make_shared<i2p::data::IdentityEx> (data, length);
 		// The file name is the base32 of this identity hash, so content that
 		// belongs to another identity is refused instead of being handed out
 		// as the key material of the requested hash.
@@ -1034,8 +1107,9 @@ namespace client
 			return nullptr;
 		}
 		{
+			auto cacheBytes = std::vector<uint8_t> (data, data + length);
 			std::lock_guard<std::mutex> l (m_FullAddressCacheMutex);
-			m_FullAddressCache.try_emplace (ident, buf, ts);
+			m_FullAddressCache.try_emplace (ident, std::move (cacheBytes), ts);
 		}
 		return address;
 	}
@@ -1074,18 +1148,19 @@ namespace client
 		i2p::data::RemoveArtifact (StorageArtifact::AddressIdentity, ident.ToBase32 ());
 	}
 
+	// Read one complete index file before swapping it into the book. The
+	// v2 format starts with Header, ends with a `#end` line carrying the
+	// base64 SHA-256 of the preceding bytes, and keeps `#alt` rows with
+	// alternative 52-character base32 labels; legacy CSV lines are
+	// accepted when no v2 header is present. Duplicate names,
+	// non-canonical labels and truncated or damaged content return -2
+	// so a backup is never silently replaced by a partial index.
 	int AddressBookFilesystemStorage::LoadFromFile (const std::string & filename, Addresses & addresses)
 	{
 		const bool hasBackup = filename == indexPath && IsRegularArtifact (indexPath + ".previous");
 		if (!IsRegularArtifact (filename)) return hasBackup ? -2 : -1;
-		std::ifstream f (filename, std::ios::binary | std::ios::ate);
-		if (!f) return -2;
-		const std::streamoff length = f.tellg ();
-		if (length < 0 || static_cast<uint64_t> (length) > MaxIndexSize) return -2;
-		std::string bytes (static_cast<size_t> (length), '\0');
-		f.seekg (0);
-		if (!f.read (bytes.data (), static_cast<std::streamsize> (length))
-			|| f.peek () != std::char_traits<char>::eof () || f.bad ()) return -2;
+		std::string bytes;
+		if (!ReadRegularSnapshot (filename, MaxIndexSize, bytes)) return -2;
 		Addresses candidate;
 		std::string_view text (bytes);
 		const bool versioned = text.starts_with (Header);
@@ -1147,6 +1222,11 @@ namespace client
 		}
 	}
 
+	// private-v1.txt is a local administrative override layer. It carries
+	// the same header/footer checksum and `name=base64-identity` lines;
+	// every name and destination must canonicalize and duplicate names
+	// reject the whole file, so a damaged layer never partially shadows
+	// public names.
 	std::optional<AddressBookStorage::Personal> AddressBookFilesystemStorage::LoadPrivate ()
 	{
 		constexpr auto leaf = "addressbook/private-v1.txt";
@@ -1466,11 +1546,17 @@ namespace client
 	{
 		std::string fname = etagsPath + i2p::fs::dirSep + subscription.ToBase32 () + ".txt";
 		if (!IsRegularArtifact (fname)) return false;
-		std::ifstream f (fname, std::ifstream::in);
-		if (!f || f.eof ()) return false;
-		std::getline (f, etag);
-		if (f.eof ()) return false;
-		std::getline (f, lastModified);
+		std::string contents;
+		if (!ReadRegularSnapshot (fname, 16 * 1024, contents) || contents.empty ()) return false;
+		const auto firstEnd = contents.find ('\n');
+		if (firstEnd == std::string::npos) return false;
+		etag.assign (contents, 0, firstEnd);
+		const auto secondStart = firstEnd + 1;
+		const auto secondEnd = contents.find ('\n', secondStart);
+		if (secondEnd == std::string::npos)
+			lastModified.assign (contents, secondStart, contents.size () - secondStart);
+		else
+			lastModified.assign (contents, secondStart, secondEnd - secondStart);
 		return true;
 	}
 
@@ -1492,19 +1578,19 @@ namespace client
 	{
 		patterns.clear ();
 		if (!IsRegularArtifact (deletedPath)) return false;
-		std::error_code sizeError;
-		const auto fileSize = std::filesystem::file_size (deletedPath, sizeError);
-		if (!sizeError && fileSize > 64 * 1024)
+		std::string contents;
+		if (!ReadRegularSnapshot (deletedPath, 64 * 1024, contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: ", deletedPath, " exceeds 64 KiB; ignored");
+			LogPrint (eLogWarning, "Addressbook: ", deletedPath, " is unavailable or exceeds 64 KiB; ignored");
 			return false;
 		}
-		std::ifstream f (deletedPath, std::ifstream::in);
-		if (!f.is_open ()) return false;
-		std::string line;
-		size_t lines = 0;
-		while (std::getline (f, line) && lines++ < 4096)
+		size_t offset = 0, lines = 0;
+		while (offset < contents.size () && lines++ < 4096)
 		{
+			auto end = contents.find ('\n', offset);
+			if (end == std::string::npos) end = contents.size ();
+			std::string line = contents.substr (offset, end - offset);
+			offset = end == contents.size () ? contents.size () : end + 1;
 			if (!line.empty () && line.back () == '\r') line.pop_back ();
 			auto first = line.find_first_not_of (" \t");
 			if (first == std::string::npos || line[first] == '#') continue;
@@ -1513,11 +1599,6 @@ namespace client
 			if (line.empty () || line.size () > 255) continue;
 			if (std::find (patterns.begin (), patterns.end (), line) == patterns.end ()) patterns.push_back (line);
 			if (patterns.size () >= 256) break;
-		}
-		if (f.bad ())
-		{
-			LogPrint (eLogWarning, "Addressbook: I/O error while reading ", deletedPath);
-			return false;
 		}
 		return true;
 	}
@@ -1545,19 +1626,19 @@ namespace client
 	{
 		sources.clear ();
 		if (!IsRegularArtifact (sourcesPath)) return false;
-		std::error_code sizeError;
-		const auto fileSize = std::filesystem::file_size (sourcesPath, sizeError);
-		if (!sizeError && fileSize > MAX_ADDRESS_SOURCE_FILE)
+		std::string contents;
+		if (!ReadRegularSnapshot (sourcesPath, MAX_ADDRESS_SOURCE_FILE, contents))
 		{
-			LogPrint (eLogWarning, "Addressbook: ", sourcesPath, " exceeds its size bound; entry origins ignored");
+			LogPrint (eLogWarning, "Addressbook: ", sourcesPath, " is unavailable or exceeds its size bound; entry origins ignored");
 			return false;
 		}
-		std::ifstream f (sourcesPath, std::ifstream::in);
-		if (!f.is_open ()) return false;
-		std::string line;
-		size_t lines = 0;
-		while (std::getline (f, line) && lines++ < MAX_ADDRESS_SOURCE_ENTRIES)
+		size_t offset = 0, lines = 0;
+		while (offset < contents.size () && lines++ < MAX_ADDRESS_SOURCE_ENTRIES)
 		{
+			auto end = contents.find ('\n', offset);
+			if (end == std::string::npos) end = contents.size ();
+			std::string line = contents.substr (offset, end - offset);
+			offset = end == contents.size () ? contents.size () : end + 1;
 			if (!line.empty () && line.back () == '\r') line.pop_back ();
 			if (line.empty () || line[0] == '#') continue;
 			std::string name, origin;
@@ -1574,11 +1655,6 @@ namespace client
 				}
 			if (!printable) continue;
 			sources[name] = std::move (origin);
-		}
-		if (f.bad ())
-		{
-			LogPrint (eLogWarning, "Addressbook: I/O error while reading ", sourcesPath);
-			return false;
 		}
 		return true;
 	}
@@ -1712,6 +1788,8 @@ namespace client
 	void AddressBook::Start ()
 	{
 		i2p::config::GetOption ("addressbook.enabled", m_IsEnabled);
+		m_IsLoaded.store (false);
+		m_NumRetries = 0;
 		if (m_IsEnabled)
 		{
 			{
@@ -1779,29 +1857,36 @@ namespace client
 		}
 		StopLookups ();
 		StopSubscriptions ();
-		bool isDownloading = m_Downloading.valid ();
-		if (isDownloading)
+		if (m_Downloading.valid ())
 		{
-			if (m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready)
-				isDownloading = false;
-			else
+			bool ready = m_Downloading.wait_for (std::chrono::seconds (0)) == std::future_status::ready;
+			if (!ready)
 			{
 				LogPrint (eLogInfo, "Addressbook: Subscriptions are downloading, abort");
-				for (int i = 0; i < 30; i++)
-				{
-					if (m_Downloading.wait_for (std::chrono::seconds (1))
-						== std::future_status::ready) // wait for 1 seconds
-					{
-						isDownloading = false;
-						LogPrint (eLogInfo, "Addressbook: Subscriptions download complete");
-						break;
-					}
-				}
+				for (int i = 0; i < 30 && !ready; i++)
+					ready = m_Downloading.wait_for (std::chrono::seconds (1)) == std::future_status::ready;
 			}
-			if (!isDownloading)
-				m_Downloading.get ();
+			if (ready)
+				LogPrint (eLogInfo, "Addressbook: Subscriptions download complete");
 			else
-				LogPrint (eLogError, "Addressbook: Subscription download timeout");
+			{
+				// The worker owns the book and its storage until this bounded
+				// request finishes; resetting storage underneath it would race.
+				LogPrint (eLogWarning, "Addressbook: Waiting for subscription download to finish");
+				m_Downloading.wait ();
+			}
+			try
+			{
+				m_Downloading.get ();
+			}
+			catch (const std::exception &)
+			{
+				LogPrint (eLogWarning, "Addressbook: Subscription download failed during stop");
+			}
+			catch (...)
+			{
+				LogPrint (eLogWarning, "Addressbook: Subscription download failed during stop");
+			}
 		}
 		{
 			std::lock_guard lock (m_AddressBookMutex);
@@ -1809,10 +1894,12 @@ namespace client
 			// startup. Otherwise a clean shutdown would make an empty
 			// addresses.csv authoritative and permanently mask hosts.txt.
 			if (m_IsLoaded && m_Storage) m_Storage->Save (m_Addresses);
+			m_IsLoaded.store (false);
 			m_Private.reset ();
 			m_HostsPlans.clear ();
 			m_PrivateRevision = 0;
 			m_Storage.reset ();
+			m_Addresses.clear ();
 		}
 		m_DefaultSubscription = nullptr;
 		m_NegativeCache.Clear ();
@@ -1828,6 +1915,8 @@ namespace client
 			m_SearchRevision = 0;
 			m_Aliases.reset ();
 			m_AddressSources.clear ();
+			m_DeletedHosts.clear ();
+			m_Resolvers.clear ();
 			m_PendingActions.clear ();
 			m_ReviewedActions.clear ();
 		}
@@ -1906,9 +1995,9 @@ namespace client
 			return addr;
 		}
 		// if not .b32 we assume full base64 address
-		i2p::data::IdentityEx dest;
-		if (!dest.FromBase64 (address)) return nullptr;
-		return std::make_shared<const Address> (dest.GetIdentHash ());
+		auto identity = HostLine::Decode (address);
+		if (!identity) return nullptr;
+		return std::make_shared<const Address> (identity->GetIdentHash ());
 	}
 
 	std::shared_ptr<const Address> AddressBook::GetTunnelAddress (std::string_view address)
@@ -1945,17 +2034,15 @@ namespace client
 		auto addr = FindAddress (address);
 		if (!addr) return false;
 
-		auto pos = jump.find (".b32.i2p");
-		if (pos != std::string::npos)
+		if (jump.ends_with (".b32.i2p"))
 		{
 			i2p::data::IdentHash identHash;
-			if (identHash.FromBase32 (jump.substr (0, pos)) && identHash == addr->identHash) return true;
+			const auto label = std::string_view (jump).substr (0, jump.size () - 8);
+			if (label.size () == B32_HASH_LABEL_LENGTH && identHash.FromBase32 (label) == identHash.len
+				&& identHash == addr->identHash) return true;
 		}
-		else
-		{
-			i2p::data::IdentityEx ident;
-			if (ident.FromBase64 (jump) && ident.GetIdentHash () == addr->identHash) return true;
-		}
+		else if (auto ident = HostLine::Decode (jump); ident && ident->GetIdentHash () == addr->identHash)
+			return true;
 
 		return false;
 	}
@@ -1973,13 +2060,12 @@ namespace client
 			LogPrint (eLogInfo, "Addressbook: Refusing blocked host ", address);
 			return;
 		}
-		auto pos = jump.find (".b32.i2p");
-		if (pos != std::string::npos)
+		if (jump.ends_with (".b32.i2p"))
 		{
 			// The label is decoded, never stored as text: a jump link whose
 			// base32 does not decode to a destination must not persist an
 			// unusable index row that later lookups would treat as a hit.
-			auto candidate = std::make_shared<Address> (std::string_view (jump).substr (0, pos));
+			auto candidate = std::make_shared<Address> (std::string_view (jump).substr (0, jump.size () - 8));
 			if (!candidate->IsValid ())
 			{
 				LogPrint (eLogError, "Addressbook: Rejected jump-link base32 destination for ", address);
@@ -1999,8 +2085,8 @@ namespace client
 					")");
 				return;
 			}
-			auto ident = std::make_shared<i2p::data::IdentityEx> ();
-			if (ident->FromBase64 (jump))
+			auto ident = HostLine::Decode (jump);
+			if (ident)
 			{
 				if (m_Storage) m_Storage->AddAddress (ident);
 				m_SearchRevision = 0;
@@ -2681,17 +2767,10 @@ namespace client
 				" (expected ", MIN_DESTINATION_BASE64_LENGTH, "..", MAX_DESTINATION_BASE64_LENGTH, ")");
 			return AddressAddResult::InvalidDestination;
 		}
-		auto identity = std::make_shared<i2p::data::IdentityEx> ();
-		if (!identity->FromBase64 (destination))
+		auto identity = HostLine::Decode (destination);
+		if (!identity)
 		{
-			LogPrint (eLogWarning, "Addressbook: Rejected destination for ", name, ": not a base64 identity");
-			return AddressAddResult::InvalidDestination;
-		}
-		const auto length = identity->GetFullLen ();
-		if (length < MIN_IDENTITY_LENGTH || length > MAX_IDENTITY_LENGTH)
-		{
-			LogPrint (eLogWarning, "Addressbook: Rejected destination for ", name, ": identity length ", length,
-				" is outside ", MIN_IDENTITY_LENGTH, "..", MAX_IDENTITY_LENGTH);
+			LogPrint (eLogWarning, "Addressbook: Rejected destination for ", name, ": not a canonical base64 identity");
 			return AddressAddResult::InvalidDestination;
 		}
 		const auto key = NormalizeHostName (name);
@@ -2843,6 +2922,7 @@ namespace client
 		if (!m_Storage) return;
 		m_NegativeCache.Clear ();
 		m_SearchRevision = 0;
+		m_Addresses.clear ();
 		const int indexed = m_Storage->Load (m_Addresses);
 		if (indexed == -2)
 		{
@@ -2868,8 +2948,8 @@ namespace client
 		std::ifstream f (i2p::fs::DataDirPath ("hosts.txt"), std::ifstream::in); // in text mode
 		if (f.is_open ())
 		{
-			LoadHostsFromStream (std::move (f), false);
-			m_IsLoaded = true;
+			if (LoadHostsFromStream (std::move (f), false)) m_IsLoaded = true;
+			else LogPrint (eLogWarning, "Addressbook: hosts.txt is truncated or unreadable");
 		}
 
 		// reset eTags, because we don’t know how old hosts.txt is or can't
@@ -3070,9 +3150,10 @@ namespace client
 			}
 			else if (row.action == HostActionType::ChangeName)
 				address->alternatives = m_Addresses.at (row.previousName)->alternatives;
-			else if (row.action == HostActionType::ChangeDestination
-				|| (row.action == HostActionType::Update && action.wasPresent))
+			else if (row.action == HostActionType::Update && action.wasPresent)
 				address->alternatives = m_Addresses.at (row.name)->alternatives;
+			// A changedest removes every previous destination for the name,
+			// matching Java's router.put() replacement semantics.
 			next[row.name] = std::move (address);
 			origins.erase (row.name);
 			if (!m_Storage->StoreIdentity (action.identity)) return Result::Unavailable;
@@ -3103,8 +3184,9 @@ namespace client
 	//
 	// Rules that must survive a change: - name keys are normalised,
 	// `b32.i2p` names and non-`.i2p` names are skipped, and the
-	// destination must be a full base64 identity of a valid length; a
-	// rejected value is never logged because it is an identity; - an
+	// destination must be a canonical full base64 identity within the
+	// destination and identity bounds; a rejected value is never logged
+	// because it is an identity; - an
 	// automatic merge never re-points a name that already had a
 	// destination before the stream started; only an explicit local
 	// add/replace may do that, and a conflict is counted and logged at
@@ -3254,8 +3336,8 @@ namespace client
 				continue;
 			}
 
-			auto ident = std::make_shared<i2p::data::IdentityEx> ();
-			if (!ident->FromBase64 (addr))
+			auto ident = HostLine::Decode (addr);
+			if (!ident)
 			{
 				LogPrint (eLogError, "Addressbook: Malformed destination for ", name);
 				incomplete = f.eof ();
@@ -3358,21 +3440,25 @@ namespace client
 		};
 
 		const auto subscriptionsPath = i2p::fs::DataDirPath ("subscriptions.txt");
-		std::error_code sizeError;
-		const auto subscriptionsSize = std::filesystem::file_size (subscriptionsPath, sizeError);
-		const bool tooLarge = !sizeError && subscriptionsSize > MAX_SUBSCRIPTION_FILE;
-		if (tooLarge)
-			LogPrint (eLogError, "Addressbook: subscriptions.txt exceeds the ", MAX_SUBSCRIPTION_FILE,
-				"-byte bound; using addressbook.subscriptions");
-		std::ifstream f (subscriptionsPath, std::ifstream::in); // in text mode
-		if (f.is_open () && !tooLarge)
+		std::string contents;
+		const bool readFile = ReadRegularSnapshot (subscriptionsPath, MAX_SUBSCRIPTION_FILE, contents);
+		if (!readFile)
 		{
-			std::string s;
-			size_t lines = 0;
-			size_t consumed = 0;
-			while (std::getline (f, s) && lines++ < MAX_SUBSCRIPTION_FILE_LINES && consumed < MAX_SUBSCRIPTION_FILE)
+			std::error_code statusError;
+			const auto status = std::filesystem::symlink_status (subscriptionsPath, statusError);
+			if (!statusError && status.type () != std::filesystem::file_type::not_found)
+				LogPrint (eLogError, "Addressbook: subscriptions.txt is unavailable or exceeds the ",
+					MAX_SUBSCRIPTION_FILE, "-byte bound; using addressbook.subscriptions");
+		}
+		if (readFile)
+		{
+			size_t offset = 0, lines = 0;
+			while (offset < contents.size () && lines++ < MAX_SUBSCRIPTION_FILE_LINES)
 			{
-				consumed += s.size () + 1;
+				auto end = contents.find ('\n', offset);
+				if (end == std::string::npos) end = contents.size ();
+				std::string s = contents.substr (offset, end - offset);
+				offset = end == contents.size () ? contents.size () : end + 1;
 				if (!s.empty () && s.back () == '\r') s.pop_back ();
 				auto first = s.find_first_not_of (" \t");
 				if (first == std::string::npos || s[first] == '#') continue; // skip empty line or comment
@@ -3384,7 +3470,6 @@ namespace client
 				}
 				AddSource (std::string_view (s).substr (first, last - first + 1));
 			}
-			if (f.bad ()) LogPrint (eLogError, "Addressbook: I/O error while reading subscriptions.txt");
 			LogPrint (eLogWarning, "Addressbook: subscriptions.txt usage is deprecated, use config file instead");
 		}
 		else
@@ -3775,14 +3860,24 @@ namespace client
 				std::lock_guard<std::mutex> l (m_SubscriptionsMutex);
 				subscriptions = m_Subscriptions;
 			}
-			if (!isDownloading && dest->IsReady ())
+			bool canStart = !isDownloading && dest->IsReady ();
+			std::string defaultSubURL;
+			if (canStart && !m_IsLoaded)
+			{
+				// download it from default subscription
+				LogPrint (eLogInfo, "Addressbook: Trying to download it from default subscription.");
+				i2p::config::GetOption ("addressbook.defaulturl", defaultSubURL);
+				std::string error;
+				if (!IsValidSubscriptionURL (defaultSubURL, error))
+				{
+					LogPrint (eLogWarning, "Addressbook: Invalid default subscription: ", error);
+					canStart = false;
+				}
+			}
+			if (canStart)
 			{
 				if (!m_IsLoaded)
 				{
-					// download it from default subscription
-					LogPrint (eLogInfo, "Addressbook: Trying to download it from default subscription.");
-					std::string defaultSubURL;
-					i2p::config::GetOption ("addressbook.defaulturl", defaultSubURL);
 					if (!m_DefaultSubscription)
 						m_DefaultSubscription = std::make_shared<AddressBookSubscription> (*this, defaultSubURL);
 					m_Downloading = std::async (
@@ -3796,7 +3891,7 @@ namespace client
 						std::launch::async, std::bind (&AddressBookSubscription::CheckUpdates, subscriptions[ind]));
 				}
 			}
-			else
+			if (!canStart)
 			{
 				// try it again later. The timer can be replaced by ResetTimers()
 				// on the administration thread, so the mutation shares the
@@ -3860,8 +3955,7 @@ namespace client
 				uint32_t nonce;
 				if (RAND_bytes (reinterpret_cast<unsigned char *> (&nonce), sizeof (nonce)) != 1) return;
 				if (!m_Lookups.Insert (nonce, address, addr->identHash, i2p::util::GetMonotonicSeconds ())) return;
-				LogPrint (eLogDebug, "Addressbook: Lookup of ", address, " to ", addr->identHash.ToBase32 (),
-					" nonce=", nonce);
+				LogPrint (eLogDebug, "Addressbook: Lookup of ", address, " to ", addr->identHash.ToBase32 ());
 				// reserved (4) || nonce (4) || name length (1) || name
 				std::vector<uint8_t> buf (address.length () + 9, 0);
 				htobe32buf (buf.data () + 4, nonce);
@@ -3885,8 +3979,7 @@ namespace client
 			return;
 		}
 		uint32_t nonce = bufbe32toh (buf + 4);
-		LogPrint (eLogDebug, "Addressbook: Lookup response received from ", from.GetIdentHash ().ToBase32 (),
-			" nonce=", nonce);
+		LogPrint (eLogDebug, "Addressbook: Lookup response received from ", from.GetIdentHash ().ToBase32 ());
 		auto address = m_Lookups.Take (nonce, from.GetIdentHash (), i2p::util::GetMonotonicSeconds ());
 		if (address)
 		{
@@ -3959,7 +4052,17 @@ namespace client
 		i2p::http::URL url;
 		// must be run in separate thread
 		LogPrint (eLogInfo, "Addressbook: Downloading hosts database");
-		if (!url.parse (m_Link))
+		// The generic URL splitter expects a path component before a query;
+		// insert the root path so a host-only query URL keeps its host and
+		// query separate.
+		std::string link = m_Link;
+		if (const auto schemeEnd = link.find ("://"); schemeEnd != std::string::npos)
+		{
+			const auto authorityEnd = link.find_first_of ("/?#", schemeEnd + 3);
+			if (authorityEnd != std::string::npos && link[authorityEnd] == '?')
+				link.insert (authorityEnd, "/");
+		}
+		if (!url.parse (link))
 		{
 			LogPrint (eLogError, "Addressbook: Invalid subscription URL");
 			return AddressBookDownloadResult::Failed;
@@ -3975,20 +4078,24 @@ namespace client
 		// save url parts for later use
 		std::string dest_host = url.host;
 		int dest_port = url.port ? url.port : 80;
+		auto local = i2p::client::context.GetSharedLocalDestination ();
+		if (!local)
+		{
+			LogPrint (eLogWarning, "Addressbook: No local destination for subscription");
+			return AddressBookDownloadResult::Failed;
+		}
 		// try to create stream to addressbook site
-		auto stream = i2p::client::context.GetSharedLocalDestination ()->CreateStream (
-			m_Ident, static_cast<uint16_t> (dest_port));
+		auto stream = local->CreateStream (m_Ident, static_cast<uint16_t> (dest_port));
 		if (!stream)
 		{
 			LogPrint (eLogWarning, "Addressbook: LeaseSet for address ", url.host, " not found");
 			return AddressBookDownloadResult::Failed;
 		}
 		i2p::modern::ScopeExit d (
-			[stream] () mutable
+			[local, stream] () mutable
 			{
 				// destroy stream in destination's thread on exit
-				boost::asio::post (
-					i2p::client::context.GetSharedLocalDestination ()->GetService (), [s = std::move (stream)] () { });
+				boost::asio::post (local->GetService (), [s = std::move (stream)] () { });
 			});
 		if (m_Etag.empty () && m_LastModified.empty ())
 		{
@@ -3996,13 +4103,14 @@ namespace client
 			// from url.host. AddressBook lookup case-folds the host, so a
 			// mixed-case subscription URL reads and writes the same record.
 			m_Book.GetEtag (m_Ident, m_Etag, m_LastModified);
-			LogPrint (eLogDebug, "Addressbook: Loaded for ", url.host, ": ETag: ", m_Etag,
-				", Last-Modified: ", m_LastModified);
+			LogPrint (eLogDebug, "Addressbook: Loaded cached subscription metadata for ", url.host);
 		}
 		// create http request & send it
 		boost::beast::http::request<boost::beast::http::string_body> req (
 			boost::beast::http::verb::get, url.to_string (true), 11); // HTTP 1.1
-		req.set (boost::beast::http::field::host, dest_host);
+		std::string hostHeader = dest_host;
+		if (url.port && url.port != 80) hostHeader += ":" + std::to_string (url.port);
+		req.set (boost::beast::http::field::host, hostHeader);
 		req.set (boost::beast::http::field::user_agent, "Wget/1.11.4");
 		req.set (boost::beast::http::field::accept_encoding, "gzip");
 		req.set ("X-Accept-Encoding", "x-i2p-gzip;q=1.0, identity;q=0.5, deflate;q=0, gzip;q=0, *;q=0");
@@ -4027,10 +4135,12 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Send HTTP request exception: ", ex.what ());
 			return AddressBookDownloadResult::Failed;
 		}
-		boost::beast::flat_buffer receiveBuffer { MAX_SUBSCRIPTION_BODY };
-		boost::beast::http::response<boost::beast::http::string_body> res;
+		boost::beast::flat_buffer receiveBuffer { MAX_SUBSCRIPTION_BODY + 128 * 1024 };
+		boost::beast::http::response_parser<boost::beast::http::string_body> parser;
+		parser.body_limit (MAX_SUBSCRIPTION_BODY);
+		parser.header_limit (64 * 1024);
 		std::future<size_t> receiving
-			= boost::beast::http::async_read (httpStream, receiveBuffer, res, boost::asio::use_future);
+			= boost::beast::http::async_read (httpStream, receiveBuffer, parser, boost::asio::use_future);
 		try
 		{
 			size_t bytes_transferred = receiving.get ();
@@ -4045,6 +4155,7 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Receive HTTP response exception: ", ex.what ());
 			return AddressBookDownloadResult::Failed;
 		}
+		const auto res = parser.release ();
 		stream->AsyncClose ();
 		// check result
 		if (res.result () != boost::beast::http::status::ok)
@@ -4060,13 +4171,13 @@ namespace client
 			LogPrint (eLogWarning, "Addressbook: Response code ", res.result_int (), " from ", dest_host);
 			return AddressBookDownloadResult::Failed;
 		}
-		// update Etag and Last-Modified
-		auto eTag = res[boost::beast::http::field::etag];
-		if (!eTag.empty ()) m_Etag = std::string (eTag);
-		auto lastModified = res[boost::beast::http::field::last_modified];
-		if (!lastModified.empty ()) m_LastModified = std::string (lastModified);
-		// parse response
+		const auto eTag = res[boost::beast::http::field::etag];
+		const auto lastModified = res[boost::beast::http::field::last_modified];
+		// Parse response before updating the remembered validators: a
+		// malformed or truncated body must not be followed by a 304 that
+		// hides the failed content until the profile is restarted.
 		LogPrint (eLogInfo, "Addressbook: Got update from ", dest_host);
+		bool parsed = false;
 		if (boost::iequals (res[boost::beast::http::field::content_encoding], "gzip")
 			|| boost::iequals (res[boost::beast::http::field::content_encoding], "x-i2p-gzip"))
 		{
@@ -4079,12 +4190,19 @@ namespace client
 				LogPrint (eLogError, "Addressbook: Can't gunzip http response");
 				return AddressBookDownloadResult::Failed;
 			}
-			m_Book.LoadHostsFromStream (
+			parsed = m_Book.LoadHostsFromStream (
 				std::stringstream (std::string (reinterpret_cast<const char *> (unzipped.data ()), unzippedLen)), true,
 				dest_host);
 		}
 		else
-			m_Book.LoadHostsFromStream (std::stringstream (res.body ()), true, dest_host);
+			parsed = m_Book.LoadHostsFromStream (std::stringstream (res.body ()), true, dest_host);
+		if (!parsed)
+		{
+			LogPrint (eLogWarning, "Addressbook: Malformed or truncated hosts database from ", dest_host);
+			return AddressBookDownloadResult::Failed;
+		}
+		if (!eTag.empty ()) m_Etag = std::string (eTag);
+		if (!lastModified.empty ()) m_LastModified = std::string (lastModified);
 		return AddressBookDownloadResult::Updated;
 	}
 

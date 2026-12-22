@@ -96,6 +96,137 @@ namespace data
 			target.assign (reason);
 		}
 
+		std::string AsciiLower (std::string_view value)
+		{
+			std::string result (value);
+			for (char & ch : result)
+				if (ch >= 'A' && ch <= 'Z') ch = static_cast<char> (ch - 'A' + 'a');
+			return result;
+		}
+
+		bool StartsWithIgnoreCase (std::string_view value, std::string_view prefix)
+		{
+			if (value.size () < prefix.size ()) return false;
+			for (size_t i = 0; i < prefix.size (); ++i)
+			{
+				char a = value[i];
+				char b = prefix[i];
+				if (a >= 'A' && a <= 'Z') a = static_cast<char> (a - 'A' + 'a');
+				if (b >= 'A' && b <= 'Z') b = static_cast<char> (b - 'A' + 'a');
+				if (a != b) return false;
+			}
+			return true;
+		}
+
+		std::string_view TrimAscii (std::string_view value)
+		{
+			size_t start = 0;
+			while (start < value.size () && static_cast<unsigned char> (value[start]) <= 0x20) ++start;
+			size_t end = value.size ();
+			while (end > start && static_cast<unsigned char> (value[end - 1]) <= 0x20) --end;
+			return value.substr (start, end - start);
+		}
+
+		bool HasUrlControlByte (std::string_view value)
+		{
+			for (unsigned char byte : value)
+				if (byte <= 0x20 || byte >= 0x7f) return true;
+			return false;
+		}
+
+		struct SimpleReseedUrl
+		{
+			std::string scheme, authority, path, query;
+			bool hasQuery = false;
+		};
+
+		// Parse a full absolute URL without relying on the generic URL
+		// splitter's host-only query edge. User information is either
+		// rejected or removed, never retained in an authority.
+		bool ParseSimpleReseedUrl (std::string_view text, SimpleReseedUrl & out, bool stripUserInfo)
+		{
+			out = {};
+			if (text.empty () || HasUrlControlByte (text)) return false;
+			const auto schemeEnd = text.find ("://");
+			if (schemeEnd == std::string_view::npos || !schemeEnd) return false;
+			const auto scheme = text.substr (0, schemeEnd);
+			for (char ch : scheme)
+			{
+				const auto byte = static_cast<unsigned char> (ch);
+				if (!((byte >= 'a' && byte <= 'z') || (byte >= 'A' && byte <= 'Z')
+						|| (byte >= '0' && byte <= '9') || ch == '+' || ch == '-' || ch == '.'))
+					return false;
+			}
+			out.scheme = AsciiLower (scheme);
+			const auto authorityStart = schemeEnd + 3;
+			auto authorityEnd = text.find_first_of ("/?#", authorityStart);
+			if (authorityEnd == std::string_view::npos) authorityEnd = text.size ();
+			auto authority = text.substr (authorityStart, authorityEnd - authorityStart);
+			if (authority.empty ()) return false;
+			const auto at = authority.rfind ('@');
+			if (at != std::string_view::npos)
+			{
+				if (!stripUserInfo) return false;
+				authority.remove_prefix (at + 1);
+				if (authority.empty ()) return false;
+			}
+			out.authority.assign (authority);
+			std::string_view remainder = text.substr (authorityEnd);
+			const auto fragment = remainder.find ('#');
+			if (fragment != std::string_view::npos) remainder = remainder.substr (0, fragment);
+			const auto query = remainder.find ('?');
+			if (query != std::string_view::npos)
+			{
+				out.hasQuery = true;
+				out.path.assign (remainder.substr (0, query));
+				out.query.assign (remainder.substr (query + 1));
+			}
+			else
+				out.path.assign (remainder);
+			if (out.path.empty ()) out.path = "/";
+			return true;
+		}
+
+		std::string AuthorityHostLower (std::string_view authority)
+		{
+			const auto at = authority.rfind ('@');
+			if (at != std::string_view::npos) authority.remove_prefix (at + 1);
+			std::string_view host = authority;
+			if (!host.empty () && host.front () == '[')
+			{
+				const auto close = host.find (']');
+				host = close == std::string_view::npos ? host : host.substr (1, close - 1);
+			}
+			else
+			{
+				const auto colon = host.find (':');
+				if (colon != std::string_view::npos) host = host.substr (0, colon);
+			}
+			return AsciiLower (host);
+		}
+
+		std::string NormalizeReseedSource (std::string_view source)
+		{
+			source = TrimAscii (source);
+			if (source.empty () || HasUrlControlByte (source) || source.find ('#') != std::string_view::npos
+				|| source.find ('?') != std::string_view::npos)
+				return {};
+			std::string result (source);
+			if (result.back () != '/') result.push_back ('/');
+			return result;
+		}
+
+		std::string BuildReseedRequestTarget (const SimpleReseedUrl & url)
+		{
+			std::string target = url.path.empty () ? "/" : url.path;
+			if (url.hasQuery)
+			{
+				target.push_back ('?');
+				target.append (url.query);
+			}
+			return target;
+		}
+
 		// A `netid` query parameter is a match only when its name is
 		// complete: "?netid=2", "&netid=2" or a bare "netid" token. A raw
 		// substring match rejects a URL whose other parameter or value merely
@@ -228,6 +359,75 @@ namespace data
 		return out;
 	}
 
+	std::string ResolveReseedRedirect (std::string_view base, std::string_view location, bool & isHttps)
+	{
+		isHttps = false;
+		auto reference = TrimAscii (location);
+		if (reference.empty () || HasUrlControlByte (reference)) return {};
+		if (const auto fragment = reference.find ('#'); fragment != std::string_view::npos)
+			reference = reference.substr (0, fragment);
+		if (reference.empty ()) return {};
+		auto compose = [&] (const SimpleReseedUrl & target)
+		{
+			if (target.scheme != "http" && target.scheme != "https") return std::string {};
+			const auto host = AuthorityHostLower (target.authority);
+			if (host.empty ()) return std::string {};
+			std::string result = target.scheme + "://" + target.authority + target.path;
+			if (target.hasQuery)
+			{
+				result.push_back ('?');
+				result.append (target.query);
+			}
+			isHttps = target.scheme == "https";
+			return result;
+		};
+		if (reference.find ("://") != std::string_view::npos)
+		{
+			SimpleReseedUrl target;
+			if (!ParseSimpleReseedUrl (reference, target, false)) return {};
+			return compose (target);
+		}
+		SimpleReseedUrl parsedBase;
+		if (!ParseSimpleReseedUrl (base, parsedBase, true)) return {};
+		if (parsedBase.scheme != "http" && parsedBase.scheme != "https") return {};
+		if (reference.starts_with ("//"))
+		{
+			SimpleReseedUrl target;
+			const std::string combined = parsedBase.scheme + ":" + std::string (reference);
+			if (!ParseSimpleReseedUrl (combined, target, false)) return {};
+			return compose (target);
+		}
+		std::string targetPath;
+		if (reference.starts_with ('/'))
+			targetPath.assign (reference);
+		else if (reference.starts_with ('?'))
+			targetPath = parsedBase.path + std::string (reference);
+		else
+		{
+			const auto slash = parsedBase.path.rfind ('/');
+			const std::string_view directory
+				= slash == std::string::npos ? std::string_view ("/") : std::string_view (parsedBase.path).substr (0, slash + 1);
+			targetPath.assign (directory);
+			targetPath.append (reference);
+		}
+		SimpleReseedUrl target = parsedBase;
+		const auto query = targetPath.find ('?');
+		if (query != std::string::npos)
+		{
+			target.hasQuery = true;
+			target.path.assign (targetPath.substr (0, query));
+			target.query.assign (targetPath.substr (query + 1));
+		}
+		else
+		{
+			target.hasQuery = false;
+			target.query.clear ();
+			target.path = std::move (targetPath);
+		}
+		if (target.path.empty ()) target.path = "/";
+		return compose (target);
+	}
+
 	Reseeder::Reseeder (std::shared_ptr<ReseedVerifier> verifier): m_Verifier (std::move (verifier)) { }
 
 	std::optional<ReseedBatch> Reseeder::ExtractSigned (std::string signer, std::string_view publicKey,
@@ -312,7 +512,7 @@ namespace data
 
 		if (su3FileName.length () > 0) // bootstrap from SU3 file or URL
 		{
-			if (su3FileName.length () > 8 && su3FileName.substr (0, 8) == "https://")
+			if (StartsWithIgnoreCase (su3FileName, "https://"))
 			{
 				// Proposal 147 network-ID cross-check for a single SU3 URL.
 				result = ReseedFromSU3Url (AppendReseedNetId (su3FileName, i2p::context.GetNetID ()), true, token);
@@ -428,6 +628,21 @@ namespace data
 			}
 		}
 
+		const auto normalizeSources = [] (std::vector<std::string> & list)
+		{
+			std::vector<std::string> normalized;
+			normalized.reserve (list.size ());
+			for (const auto & candidate : list)
+			{
+				auto source = NormalizeReseedSource (candidate);
+				if (!source.empty () && std::find (normalized.begin (), normalized.end (), source) == normalized.end ())
+					normalized.push_back (std::move (source));
+			}
+			list.swap (normalized);
+		};
+		normalizeSources (httpsReseedHostList);
+		normalizeSources (yggReseedHostList);
+
 		if (httpsReseedHostList.empty () && yggReseedHostList.empty ())
 		{
 			LogPrint (eLogWarning, "Reseed: No reseed servers specified");
@@ -449,21 +664,46 @@ namespace data
 					SetReseedReason (result.error, "cancelled");
 					return result;
 				}
+				if (!numReseeds) break;
 				auto ind = rng () % numReseeds;
 				bool isHttps = ind < httpsReseedHostList.size ();
-				std::string reseedUrl
+				std::string reseedBase
 					= isHttps ? httpsReseedHostList[ind] : yggReseedHostList[ind - httpsReseedHostList.size ()];
-				reseedUrl += "i2pseeds.su3";
+				std::string reseedUrl = reseedBase + "i2pseeds.su3";
 				// Proposal 147: tell the reseed server which network we serve.
 				reseedUrl = AppendReseedNetId (reseedUrl, i2p::context.GetNetID ());
 				auto pass = ReseedFromSU3Url (reseedUrl, isHttps, token);
 				result.imported += pass.imported;
 				result.skippedStale += pass.skippedStale;
+				bool removed = false;
 				if (pass.imported > 0)
 				{
 					// Java keeps downloading until it has enough router infos
-					// from at least two independent servers.
+					// from at least two independent servers. Treat alternate
+					// URLs on the same host as one server and drop them after a
+					// success so a mirror alias cannot satisfy the threshold.
 					result.servers++;
+					SimpleReseedUrl parsedBase;
+					const std::string host = ParseSimpleReseedUrl (reseedBase, parsedBase, true)
+						? AuthorityHostLower (parsedBase.authority)
+						: std::string {};
+					if (!host.empty ())
+					{
+						const auto removeHost = [&host] (std::vector<std::string> & list)
+						{
+							std::erase_if (list,
+								[&host] (const std::string & candidate)
+								{
+									SimpleReseedUrl parsed;
+									return ParseSimpleReseedUrl (candidate, parsed, true)
+										&& AuthorityHostLower (parsed.authority) == host;
+								});
+						};
+						removeHost (httpsReseedHostList);
+						removeHost (yggReseedHostList);
+						numReseeds = static_cast<int> (httpsReseedHostList.size () + yggReseedHostList.size ());
+						removed = true;
+					}
 					if (result.imported >= MIN_RESEED_ROUTER_INFOS && result.servers >= MIN_RESEED_SERVERS)
 					{
 						LogPrint (
@@ -480,11 +720,14 @@ namespace data
 					return result;
 				}
 
-				if (isHttps)
-					httpsReseedHostList.erase (httpsReseedHostList.begin () + ind);
-				else
-					yggReseedHostList.erase (yggReseedHostList.begin () + (ind - httpsReseedHostList.size ()));
-				numReseeds--;
+				if (!removed)
+				{
+					if (isHttps)
+						httpsReseedHostList.erase (httpsReseedHostList.begin () + ind);
+					else
+						yggReseedHostList.erase (yggReseedHostList.begin () + (ind - httpsReseedHostList.size ()));
+					numReseeds--;
+				}
 				if (!numReseeds) break;
 			}
 		}
@@ -548,8 +791,10 @@ namespace data
 	// The operator owns the data directory. Open one fixed leaf,
 	// verify the opened object, and retain no file across imports.
 	static bool ReadReseedLeaf (const std::filesystem::path & path, std::string & bytes,
-		size_t limit, std::chrono::steady_clock::time_point deadline, const std::stop_token & token)
+		size_t limit, std::chrono::steady_clock::time_point deadline, const std::stop_token & token,
+		bool * tooLarge = nullptr)
 	{
+		if (tooLarge) *tooLarge = false;
 #ifdef _WIN32
 		const auto handle = CreateFileW (path.c_str (), GENERIC_READ, FILE_SHARE_READ, nullptr,
 			OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
@@ -558,16 +803,26 @@ namespace data
 		BY_HANDLE_FILE_INFORMATION info {};
 		if (GetFileType (handle) != FILE_TYPE_DISK || !GetFileInformationByHandle (handle, &info)
 			|| (info.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
-			|| info.nNumberOfLinks != 1 || info.nFileSizeHigh || !info.nFileSizeLow
-			|| info.nFileSizeLow > limit) return false;
+			|| info.nNumberOfLinks != 1) return false;
+		if (info.nFileSizeHigh || info.nFileSizeLow > limit)
+		{
+			if (tooLarge) *tooLarge = true;
+			return false;
+		}
+		if (!info.nFileSizeLow) return false;
 		bytes.resize (info.nFileSizeLow);
 #else
 		const int fd = open (path.c_str (), O_RDONLY | O_NONBLOCK | O_CLOEXEC | O_NOFOLLOW);
 		if (fd < 0) return false;
 		auto closeFile = i2p::modern::ScopeExit ([fd] { close (fd); });
 		struct stat info {};
-		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1
-			|| info.st_size <= 0 || static_cast<uint64_t> (info.st_size) > limit) return false;
+		if (fstat (fd, &info) || !S_ISREG (info.st_mode) || info.st_nlink != 1) return false;
+		if (info.st_size <= 0) return false;
+		if (static_cast<uint64_t> (info.st_size) > limit)
+		{
+			if (tooLarge) *tooLarge = true;
+			return false;
+		}
 		bytes.resize (static_cast<size_t> (info.st_size));
 #endif
 		for (size_t pos = 0; pos < bytes.size ();)
@@ -619,27 +874,29 @@ namespace data
 	ReseedResult Reseeder::ReadSU3File (const char * filename)
 	{
 		ReseedResult result;
-		// Header parsing, authentication and ZIP extraction must all
-		// observe the same bytes even if a local file changes.
-		std::ifstream s (filename, std::ios::binary | std::ios::ate);
-		const std::streamoff length = s.tellg ();
-		if (length > static_cast<std::streamoff> (MAX_RESEED_HTTP_RESPONSE_SIZE))
+		if (!filename || !*filename)
 		{
-			SetReseedReason (result.error, "bounds");
+			SetReseedReason (result.error, "file");
 			return result;
 		}
-		if (length >= 0 && s.seekg (0))
+		// Header parsing, authentication and ZIP extraction must all
+		// observe the same snapshot even if a local file changes. Open
+		// one fixed regular leaf rather than reopening a pathname.
+		std::string bytes;
+		bool tooLarge = false;
+		if (!ReadReseedLeaf (std::filesystem::path (filename), bytes, MAX_SIGNED_RESEED_BYTES,
+				std::chrono::steady_clock::now () + std::chrono::seconds (20), std::stop_token { }, &tooLarge))
 		{
-			std::string bytes (static_cast<size_t> (length), '\0');
-			if (s.read (bytes.data (), static_cast<std::streamsize> (length)))
+			if (tooLarge) SetReseedReason (result.error, "bounds");
+			else
 			{
-				std::istringstream snapshot (std::move (bytes));
-				return ProcessSU3Stream (snapshot, std::stop_token { });
+				LogPrint (eLogCritical, "Reseed: Can't read SU3 file");
+				SetReseedReason (result.error, "file");
 			}
+			return result;
 		}
-		LogPrint (eLogCritical, "Reseed: Can't read SU3 file");
-		SetReseedReason (result.error, "file");
-		return result;
+		std::istringstream snapshot (std::move (bytes));
+		return ProcessSU3Stream (snapshot, std::stop_token { });
 	}
 
 	ReseedResult Reseeder::ReadZIPFile (const char * filename)
@@ -663,7 +920,7 @@ namespace data
 			}
 			return ProcessZIPStream (s, static_cast<uint64_t> (len), std::stop_token { });
 		}
-		LogPrint (eLogCritical, "Reseed: Can't open file ", filename);
+		LogPrint (eLogCritical, "Reseed: Can't open archive file");
 		SetReseedReason (result.error, "file");
 		return result;
 	}
@@ -1592,7 +1849,10 @@ namespace data
 				i2p::http::HTTPRes proxyRes;
 				proxyReq.method = "CONNECT";
 				proxyReq.version = "HTTP/1.1";
-				proxyReq.uri = url.host + ":" + std::to_string (url.port);
+				const std::string connectAuthority
+					= (url.ipv6 ? "[" + url.host + "]" : url.host) + ":" + std::to_string (url.port);
+				proxyReq.uri = connectAuthority;
+				proxyReq.AddHeader ("Host", connectAuthority);
 				auto auth = i2p::http::CreateBasicAuthorizationString (proxyUrl.user, proxyUrl.pass);
 				if (!auth.empty ()) proxyReq.AddHeader ("Proxy-Authorization", auth);
 
@@ -1615,28 +1875,74 @@ namespace data
 						eLogError, "Reseed: HTTP CONNECT write error: ", written ? writeError.message () : "no answer");
 					return "";
 				}
-				boost::asio::streambuf readbuf;
-				boost::system::error_code readError;
-				const bool read = RunWithDeadline (
-					service, PhaseBudget (hostDeadline), token,
-					[&]
+				// Bound the CONNECT response header; a hostile proxy must not
+				// grow an unbounded stream buffer before the delimiter arrives.
+				constexpr size_t MAX_CONNECT_RESPONSE = 16 * 1024;
+				std::string connectResponse;
+				connectResponse.reserve (1024);
+				std::array<char, 4096> responseChunk {};
+				bool connectFailed = false;
+				while (connectResponse.find ("\r\n\r\n") == std::string::npos)
+				{
+					if (connectResponse.size () >= MAX_CONNECT_RESPONSE)
 					{
-						boost::asio::async_read_until (sock, readbuf, "\r\n\r\n",
-							[&] (const boost::system::error_code & ec, std::size_t) { readError = ec; });
-					},
-					[&] { sock.cancel (); });
-				if (!read || readError)
+						connectFailed = true;
+						break;
+					}
+					size_t length = 0;
+					boost::system::error_code readError;
+					const bool read = RunWithDeadline (
+						service, PhaseBudget (hostDeadline), token,
+						[&]
+						{
+							boost::asio::async_read_some (sock, boost::asio::buffer (responseChunk),
+								[&] (const boost::system::error_code & ec, std::size_t count)
+								{
+									readError = ec;
+									length = count;
+								});
+						},
+						[&] { sock.cancel (); });
+					if (!read)
+					{
+						sock.close ();
+						SetReseedReason (m_LastTransportError,
+							token.stop_requested () ? "cancelled" : "timeout");
+						LogPrint (eLogError, "Reseed: HTTP CONNECT read timed out");
+						return "";
+					}
+					if (!length)
+					{
+						sock.close ();
+						SetReseedReason (m_LastTransportError, "proxy");
+						LogPrint (eLogError, "Reseed: HTTP CONNECT read error: ",
+							readError ? readError.message () : "no answer");
+						return "";
+					}
+					if (length > MAX_CONNECT_RESPONSE - connectResponse.size ())
+					{
+						connectFailed = true;
+						break;
+					}
+					connectResponse.append (responseChunk.data (), length);
+					if (readError) break;
+				}
+				if (connectFailed)
 				{
 					sock.close ();
-					SetReseedReason (
-						m_LastTransportError, read ? "proxy" : (token.stop_requested () ? "cancelled" : "timeout"));
-					LogPrint (
-						eLogError, "Reseed: HTTP CONNECT read error: ", read ? readError.message () : "no answer");
+					LogPrint (eLogError, "Reseed: HTTP CONNECT response exceeds limit");
+					SetReseedReason (m_LastTransportError, "bounds");
 					return "";
 				}
-				if (proxyRes.parse (std::string { boost::asio::buffers_begin (readbuf.data ()),
-						boost::asio::buffers_begin (readbuf.data ()) + readbuf.size () })
-					<= 0)
+				const auto headerEnd = connectResponse.find ("\r\n\r\n");
+				if (headerEnd == std::string::npos)
+				{
+					sock.close ();
+					LogPrint (eLogError, "Reseed: HTTP CONNECT malformed reply");
+					SetReseedReason (m_LastTransportError, "proxy");
+					return "";
+				}
+				if (proxyRes.parse (std::string_view (connectResponse).substr (0, headerEnd + 4)) <= 0)
 				{
 					sock.close ();
 					LogPrint (eLogError, "Reseed: HTTP CONNECT malformed reply");
@@ -1814,12 +2120,24 @@ namespace data
 		int redirects, const std::stop_token & token, std::chrono::steady_clock::time_point hostDeadline)
 	{
 		m_LastTransportError.clear ();
+		SimpleReseedUrl parsed;
+		if (!ParseSimpleReseedUrl (uri, parsed, true) || parsed.authority.empty ())
+		{
+			LogPrint (eLogError, "Reseed: Invalid request URL");
+			SetReseedReason (m_LastTransportError, "url");
+			return "";
+		}
+		const std::string endpoint = parsed.scheme + "://" + parsed.authority;
 		bool follow;
 		i2p::config::GetOption ("reseed.followredirect", follow);
 		i2p::http::HTTPReq req;
 		i2p::http::HTTPRes res;
 
-		req.uri = uri;
+		// Send origin-form (path and query) with an explicit Host header.
+		// The configured URL may carry user information; it is neither sent
+		// nor logged.
+		req.uri = BuildReseedRequestTarget (parsed);
+		req.AddHeader ("Host", parsed.authority);
 		req.AddHeader ("User-Agent", "Wget/1.11.4");
 		req.AddHeader ("Connection", "close");
 
@@ -1835,21 +2153,25 @@ namespace data
 			[&] { s.lowest_layer ().cancel (); });
 		if (!written)
 		{
-			LogPrint (eLogWarning, "Reseed: Request to ", uri, " timed out");
+			LogPrint (eLogWarning, "Reseed: Request to ", endpoint, " timed out");
 			SetReseedReason (m_LastTransportError, token.stop_requested () ? "cancelled" : "timeout");
 			return "";
 		}
 		if (writeError)
 		{
-			LogPrint (eLogWarning, "Reseed: Request write to ", uri, " failed: ", writeError.message ());
+			LogPrint (eLogWarning, "Reseed: Request write to ", endpoint, " failed: ", writeError.message ());
 			SetReseedReason (m_LastTransportError, "connect");
 			return "";
 		}
 
 		// read response
-		std::stringstream rs;
+		std::string data;
+		data.reserve (4096);
 		char recv_buf[1024];
 		size_t received = 0;
+		bool haveFraming = false;
+		int headerLength = 0;
+		long expectedBody = -1;
 		for (;;)
 		{
 			if (token.stop_requested ())
@@ -1873,73 +2195,116 @@ namespace data
 				[&] { s.lowest_layer ().cancel (); });
 			if (!read)
 			{
-				LogPrint (eLogWarning, "Reseed: Response from ", uri, " timed out");
+				LogPrint (eLogWarning, "Reseed: Response from ", endpoint, " timed out");
 				SetReseedReason (m_LastTransportError, token.stop_requested () ? "cancelled" : "timeout");
 				return "";
 			}
-			if (readError) break; // parse what arrived; the HTTP parser decides
 			if (!l) break;
 			if (l > MAX_RESEED_HTTP_RESPONSE_SIZE - received)
 			{
-				LogPrint (eLogError, "Reseed: Response from ", uri, " exceeds size limit");
+				LogPrint (eLogError, "Reseed: Response from ", endpoint, " exceeds size limit");
 				SetReseedReason (m_LastTransportError, "bounds");
 				return "";
 			}
 			received += l;
-			rs.write (recv_buf, l);
+			data.append (recv_buf, l);
+			if (!haveFraming)
+			{
+				const auto headerEnd = data.find ("\r\n\r\n");
+				if (headerEnd != std::string::npos)
+				{
+					i2p::http::HTTPRes header;
+					const int parsedHeader = header.parse (data);
+					if (parsedHeader < 0)
+					{
+						LogPrint (eLogWarning, "Reseed: Malformed response header from ", endpoint);
+						SetReseedReason (m_LastTransportError, "http");
+						return "";
+					}
+					if (parsedHeader > 0)
+					{
+						haveFraming = true;
+						headerLength = parsedHeader;
+						// A Content-Length body ends before a server that ignores
+						// Connection: close; chunked and close-delimited responses
+						// still need EOF or the chunk terminator.
+						if (!header.is_chunked ()) expectedBody = header.content_length ();
+					}
+				}
+			}
+			if (haveFraming && expectedBody >= 0
+				&& data.size () >= static_cast<size_t> (headerLength) + static_cast<size_t> (expectedBody))
+				break;
+			if (readError) break; // parse what arrived; the HTTP parser decides
 		}
 
 		// process response
-		std::string data = rs.str ();
 		int len = res.parse (data);
 		if (len <= 0)
 		{
-			LogPrint (eLogWarning, "Reseed: Incomplete/broken response from ", uri);
+			LogPrint (eLogWarning, "Reseed: Incomplete/broken response from ", endpoint);
+			SetReseedReason (m_LastTransportError, "http");
+			return "";
+		}
+		if (haveFraming && expectedBody >= 0 && len == headerLength
+			&& data.size () < static_cast<size_t> (headerLength) + static_cast<size_t> (expectedBody))
+		{
+			LogPrint (eLogWarning, "Reseed: Truncated response body from ", endpoint);
 			SetReseedReason (m_LastTransportError, "http");
 			return "";
 		}
 
-		if ((res.code == 301 || res.code == 302 || res.code == 307) && follow)
+		if ((res.code == 301 || res.code == 302 || res.code == 303 || res.code == 307 || res.code == 308) && follow)
 		{
-			LogPrint (eLogDebug, "Reseed: Received redirect from ", uri);
+			LogPrint (eLogDebug, "Reseed: Received redirect from ", endpoint);
 
-			std::string location = res.get_header ("Location");
-			if (location.length () == 0)
+			const std::string location = res.get_header ("Location");
+			if (location.empty ())
 			{
-				LogPrint (eLogWarning, "Reseed: Broken redirect from ", uri);
+				LogPrint (eLogWarning, "Reseed: Broken redirect from ", endpoint);
 				SetReseedReason (m_LastTransportError, "http");
 				return "";
 			}
 			if (redirects >= MAX_RESEED_REDIRECTS)
 			{
-				LogPrint (eLogWarning, "Reseed: Too many redirects from ", uri);
+				LogPrint (eLogWarning, "Reseed: Too many redirects from ", endpoint);
 				SetReseedReason (m_LastTransportError, "http");
 				return "";
 			}
-			bool isHttps = (location.length () > 8 && location.substr (0, 8) == "https://");
-			return (isHttps ? HttpsRequest (location, redirects + 1, token)
-							: YggdrasilRequest (location, redirects + 1, token));
+			bool isHttps = false;
+			const auto target = ResolveReseedRedirect (uri, location, isHttps);
+			if (target.empty ())
+			{
+				LogPrint (eLogWarning, "Reseed: Rejected redirect from ", endpoint);
+				SetReseedReason (m_LastTransportError, "http");
+				return "";
+			}
+			return (isHttps ? HttpsRequest (target, redirects + 1, token)
+							: YggdrasilRequest (target, redirects + 1, token));
 		}
 
 		if (res.code != 200)
 		{
-			LogPrint (eLogError, "Reseed: Failed to reseed from ", uri, ", http code ", res.code);
+			LogPrint (eLogError, "Reseed: Failed to reseed from ", endpoint, ", http code ", res.code);
 			SetReseedReason (m_LastTransportError, "http");
 			return "";
 		}
 
 		data.erase (0, len); /* drop http headers from response */
-		LogPrint (eLogDebug, "Reseed: Got ", data.length (), " bytes of data from ", uri);
+		if (expectedBody >= 0 && data.size () > static_cast<size_t> (expectedBody))
+			data.resize (static_cast<size_t> (expectedBody));
+		LogPrint (eLogDebug, "Reseed: Got ", data.length (), " bytes of data from ", endpoint);
 		if (res.is_chunked ())
 		{
 			std::stringstream in (data), out;
 			if (!i2p::http::MergeChunkedResponse (in, out))
 			{
-				LogPrint (eLogWarning, "Reseed: Failed to merge chunked response from ", uri);
+				LogPrint (eLogWarning, "Reseed: Failed to merge chunked response from ", endpoint);
 				SetReseedReason (m_LastTransportError, "http");
 				return "";
 			}
-			LogPrint (eLogDebug, "Reseed: Got ", data.length (), "(", out.tellg (), ") bytes of data from ", uri);
+			LogPrint (eLogDebug, "Reseed: Got ", data.length (), "(", out.tellg (), ") bytes of data from ",
+				endpoint);
 			data = out.str ();
 		}
 		return data;

@@ -13,6 +13,7 @@
 #ifndef MATCHED_DESTINATION_H_
 #define MATCHED_DESTINATION_H_
 
+#include <atomic>
 #include <string>
 #include <mutex>
 #include <memory>
@@ -47,9 +48,9 @@ namespace client
 	 *          build failure instead.
 	 *
 	 * Lifetime: the tunnel pool holds this selector weakly, and Stop()
-	 * clears it before cancelling the retry timer; resolve callbacks hold
-	 * a weak reference so a lease set that arrives after shutdown is
-	 * ignored.
+	 * clears it, cancels the retry timer and revokes the active flag;
+	 * resolve callbacks hold a weak reference and check that flag so a
+	 * lease set that arrives after shutdown is ignored.
 	 */
 	class MatchedTunnelDestination : public RunnableClientDestination, public i2p::tunnel::ITunnelPeerSelector
 	{
@@ -73,6 +74,7 @@ namespace client
 
 	private:
 		std::string m_RemoteName;
+		std::atomic<bool> m_Active { false };
 		std::mutex m_RemoteMutex;
 		i2p::data::IdentHash m_RemoteIdent;
 		std::shared_ptr<const i2p::data::LeaseSet> m_RemoteLeaseSet;

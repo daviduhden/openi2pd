@@ -239,6 +239,12 @@ void TestInvalidJumpLinkIsNeverStored ()
 		assert (fake->saveCount == 0);
 	}
 
+	// The b32 suffix must terminate the jump value; trailing text is not a
+	// base32 destination and must not be truncated into a stored hit.
+	book.InsertAddress ("suffix.i2p", destination.ToBase32 () + ".b32.i2p.evil");
+	assert (!book.FindAddress ("suffix.i2p"));
+	assert (fake->saveCount == 0);
+
 	// The canonical spelling still works and is persisted once.
 	book.InsertAddress ("good.i2p", destination.ToBase32 () + ".b32.i2p");
 	const auto stored = book.FindAddress ("good.i2p");
@@ -246,6 +252,8 @@ void TestInvalidJumpLinkIsNeverStored ()
 	assert (stored->IsIdentHash ());
 	assert (stored->identHash == destination);
 	assert (fake->saveCount == 1);
+	assert (book.RecordExists ("good.i2p", destination.ToBase32 () + ".b32.i2p"));
+	assert (!book.RecordExists ("good.i2p", destination.ToBase32 () + ".b32.i2p.evil"));
 }
 
 void TestConflictCounterIsPerEntry ()

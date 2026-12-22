@@ -547,6 +547,70 @@ void TestRetractionOutsideFeed ()
 	assert (!book->FindAddress ("plain.i2p"));
 	assert (book->FindAddress ("kept.i2p"));
 }
+
+void TestChangeDestinationClearsAlternatives ()
+{
+	using Result = i2p::client::AddressBookMutationResult;
+	using Action = i2p::client::HostActionType;
+	auto first = MakeKeys (), second = MakeKeys (), third = MakeKeys ();
+	const auto now = std::to_string (i2p::util::GetSecondsSinceEpoch ());
+	auto storage = std::make_unique<FakeStorage> ();
+	i2p::client::AddressBook book (std::move (storage));
+	assert (book.AddAddressChecked ("rotate-multi.i2p", Base64 (first), false)
+		== i2p::client::AddressAddResult::Ok);
+	auto feed = [&] (const std::string & text)
+	{
+		assert (book.LoadHostsFromStream (std::istringstream (text + "\n"), true, "source.i2p"));
+		return book.GetPendingHostActions (10);
+	};
+	const auto addInner = "rotate-multi.i2p=" + Base64 (second) + "#!action=adddest#date=" + now
+		+ "#olddest=" + Base64 (first);
+	const auto addOuter = addInner + "#oldsig=" + SignRecord (first, addInner);
+	auto rows = feed (addOuter + "#sig=" + SignRecord (second, addOuter));
+	assert (rows.size () == 1 && rows[0].action == Action::AddDestination);
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	assert (book.GetDestinations ("rotate-multi.i2p", 0, 8).size () == 2);
+
+	const auto rotateInner = "rotate-multi.i2p=" + Base64 (third) + "#!action=changedest#date=" + now
+		+ "#olddest=" + Base64 (first);
+	const auto rotateOuter = rotateInner + "#oldsig=" + SignRecord (first, rotateInner);
+	rows = feed (rotateOuter + "#sig=" + SignRecord (third, rotateOuter));
+	assert (rows.size () == 1 && rows[0].action == Action::ChangeDestination);
+	assert (book.ResolveHostAction (rows[0].id, true) == Result::Ok);
+	const auto destinations = book.GetDestinations ("rotate-multi.i2p", 0, 8);
+	assert (destinations.size () == 1 && destinations[0].destination == Hash (third).ToBase32 ());
+}
+
+void TestDestinationTrailingJunkRejected ()
+{
+	using Result = i2p::client::AddressAddResult;
+	auto key = MakeKeys ();
+	const auto canonical = Base64 (key);
+	const auto publicIdentity = key.GetPublic ();
+	std::vector<uint8_t> raw (publicIdentity->GetFullLen ());
+	assert (publicIdentity->ToBuffer (raw.data (), raw.size ()) == raw.size ());
+	raw.push_back (0);
+	raw.push_back (0);
+	raw.push_back (0);
+	const auto encoded = i2p::data::ByteStreamToBase64 (raw.data (), raw.size ());
+	assert (encoded.size () > canonical.size ());
+	assert (encoded.size () <= i2p::client::MAX_DESTINATION_BASE64_LENGTH);
+
+	auto storage = std::make_unique<FakeStorage> ();
+	auto * fake = storage.get ();
+	i2p::client::AddressBook book (std::move (storage));
+	// A valid identity prefix followed by extra decoded bytes is not a
+	// canonical base64 destination in any resolution or mutation path.
+	assert (!book.GetAddress (encoded));
+	assert (book.AddAddressChecked ("junk.i2p", encoded, false) == Result::InvalidDestination);
+	assert (!book.FindAddress ("junk.i2p"));
+	std::istringstream feed ("feedjunk.i2p=" + encoded + "\n");
+	assert (book.LoadHostsFromStream (std::move (feed), true, "source.i2p"));
+	assert (!book.FindAddress ("feedjunk.i2p"));
+	book.InsertAddress ("jumpjunk.i2p", encoded);
+	assert (!book.FindAddress ("jumpjunk.i2p"));
+	assert (fake->identities.empty ());
+}
 } // namespace
 
 int main ()
@@ -559,5 +623,7 @@ int main ()
 	TestOrdinaryPropertiesAndBounds ();
 	TestFeedRetraction ();
 	TestRetractionOutsideFeed ();
+	TestChangeDestinationClearsAlternatives ();
+	TestDestinationTrailingJunkRejected ();
 	return 0;
 }

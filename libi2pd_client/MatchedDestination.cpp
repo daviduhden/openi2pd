@@ -29,13 +29,16 @@ namespace client
 
 	MatchedTunnelDestination::~MatchedTunnelDestination ()
 	{
+		m_Active.store (false, std::memory_order_release);
 		if (auto pool = GetTunnelPool ()) pool->UnsetCustomPeerSelector ();
 		if (m_ResolveTimer) m_ResolveTimer->cancel ();
 	}
 
 	void MatchedTunnelDestination::ResolveCurrentLeaseSet ()
 	{
+		if (!m_Active.load (std::memory_order_acquire)) return;
 		auto addr = i2p::client::context.GetAddressBook ().GetTunnelAddress (m_RemoteName);
+		if (!m_Active.load (std::memory_order_acquire)) return;
 		if (addr && addr->IsIdentHash ())
 		{
 			i2p::data::IdentHash ident = addr->identHash;
@@ -44,6 +47,7 @@ namespace client
 				m_RemoteIdent = ident;
 			}
 			auto ls = FindLeaseSet (ident);
+			if (!m_Active.load (std::memory_order_acquire)) return;
 			if (ls)
 				HandleFoundCurrentLeaseSet (ls);
 			else
@@ -55,7 +59,9 @@ namespace client
 				RequestDestination (ident,
 					[weak] (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 					{
-						if (auto self = weak.lock ()) self->HandleFoundCurrentLeaseSet (std::move (leaseSet));
+						if (auto self = weak.lock ();
+							self && self->m_Active.load (std::memory_order_acquire))
+							self->HandleFoundCurrentLeaseSet (std::move (leaseSet));
 					});
 			}
 		}
@@ -65,19 +71,22 @@ namespace client
 
 	void MatchedTunnelDestination::ScheduleResolveRetry ()
 	{
-		if (!m_ResolveTimer) return;
+		if (!m_Active.load (std::memory_order_acquire) || !m_ResolveTimer) return;
 		m_ResolveTimer->expires_after (std::chrono::seconds (1));
 		std::weak_ptr<MatchedTunnelDestination> weak = GetSharedFromThis ();
 		m_ResolveTimer->async_wait (
 			[weak] (const boost::system::error_code & ec)
 			{
 				if (ec) return; // cancelled by Stop()/destruction
-				if (auto self = weak.lock ()) self->ResolveCurrentLeaseSet ();
+				if (auto self = weak.lock ();
+					self && self->m_Active.load (std::memory_order_acquire))
+					self->ResolveCurrentLeaseSet ();
 			});
 	}
 
 	void MatchedTunnelDestination::HandleFoundCurrentLeaseSet (std::shared_ptr<const i2p::data::LeaseSet> ls)
 	{
+		if (!m_Active.load (std::memory_order_acquire)) return;
 		if (ls)
 		{
 			LogPrint (eLogDebug, "Destination: Resolved matched tunnel LeaseSet");
@@ -90,17 +99,26 @@ namespace client
 
 	void MatchedTunnelDestination::Start ()
 	{
+		if (m_Active.load (std::memory_order_acquire)) return;
 		// Start the runnable service as well: the resolve timer and the lease
 		// set request callbacks run on this destination's io_context, which
 		// ClientDestination::Start() alone does not run.
 		RunnableClientDestination::Start ();
+		auto pool = GetTunnelPool ();
+		if (!pool)
+		{
+			LogPrint (eLogWarning, "Destination: Matched tunnel has no pool");
+			return;
+		}
 		m_ResolveTimer = std::make_shared<boost::asio::steady_timer> (GetService ());
-		GetTunnelPool ()->SetCustomPeerSelector (this, shared_from_this ());
+		m_Active.store (true, std::memory_order_release);
+		pool->SetCustomPeerSelector (this, shared_from_this ());
 		ResolveCurrentLeaseSet ();
 	}
 
 	void MatchedTunnelDestination::Stop ()
 	{
+		m_Active.store (false, std::memory_order_release);
 		if (auto pool = GetTunnelPool ()) pool->UnsetCustomPeerSelector ();
 		if (m_ResolveTimer) m_ResolveTimer->cancel ();
 		RunnableClientDestination::Stop ();
@@ -109,7 +127,7 @@ namespace client
 	bool MatchedTunnelDestination::SelectPeers (i2p::tunnel::Path & path, int hops, bool inbound)
 	{
 		auto pool = GetTunnelPool ();
-		if (!pool
+		if (!m_Active.load (std::memory_order_acquire) || !pool
 			|| !pool->StandardSelectPeers (path, hops, inbound,
 				std::bind (&i2p::tunnel::TunnelPool::SelectNextHop, pool, std::placeholders::_1, std::placeholders::_2,
 					std::placeholders::_3)))

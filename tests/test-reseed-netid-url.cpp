@@ -74,5 +74,31 @@ int main ()
 	assert (AppendReseedNetId ("https://example.invalid/i2pseeds.su3", 42)
 		== "https://example.invalid/i2pseeds.su3?netid=42");
 
+	// Redirect targets are resolved against the current reseed URL;
+	// credentials, fragments and non-http(s) schemes never propagate.
+	using i2p::data::ResolveReseedRedirect;
+	bool https = false;
+	const char * base = "https://reseed.example.invalid/dir/i2pseeds.su3?netid=2";
+	assert (ResolveReseedRedirect (base, "https://other.invalid/x", https) == "https://other.invalid/x" && https);
+	assert (ResolveReseedRedirect (base, "HTTPS://other.invalid", https) == "https://other.invalid/" && https);
+	assert (ResolveReseedRedirect (base, "//other.invalid/x", https) == "https://other.invalid/x" && https);
+	assert (ResolveReseedRedirect (base, "/next.su3", https) == "https://reseed.example.invalid/next.su3" && https);
+	assert (ResolveReseedRedirect (base, "next.su3", https)
+		== "https://reseed.example.invalid/dir/next.su3" && https);
+	assert (ResolveReseedRedirect (base, "?x=1", https)
+		== "https://reseed.example.invalid/dir/i2pseeds.su3?x=1"
+		&& https);
+	assert (ResolveReseedRedirect (base, "https://other.invalid/x#frag", https) == "https://other.invalid/x");
+	assert (ResolveReseedRedirect (base, "HTTP://mesh.invalid/x", https) == "http://mesh.invalid/x" && !https);
+	https = true;
+	assert (ResolveReseedRedirect ("http://mesh.invalid/base/", "/next", https) == "http://mesh.invalid/next" && !https);
+	assert (ResolveReseedRedirect (base, "https://user:pass@other.invalid/x", https).empty ());
+	assert (ResolveReseedRedirect (base, "ftp://other.invalid/x", https).empty ());
+	assert (ResolveReseedRedirect (base, "https://other.invalid/a b", https).empty ());
+	assert (ResolveReseedRedirect (base, "#only-fragment", https).empty ());
+	// Configured user information is never carried into a redirect target.
+	assert (ResolveReseedRedirect ("https://user:pass@reseed.invalid/dir/", "next", https)
+		== "https://reseed.invalid/dir/next");
+
 	return 0;
 }

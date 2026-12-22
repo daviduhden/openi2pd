@@ -25,6 +25,7 @@
 #include <openssl/evp.h>
 #include <openssl/ec.h>
 #include <openssl/pem.h>
+#include <openssl/rsa.h>
 #include <openssl/x509.h>
 
 #include "Config.h"
@@ -434,6 +435,27 @@ void TestMandatorySignature (const std::filesystem::path & directory,
 	assert (reader.ReadSU3File (invalid.c_str ()).error == "signature");
 	assert (reader.ReadSU3File (changed.c_str ()).error == "signature");
 	assert (reader.ReadSU3File (trailing.c_str ()).error == "protocol");
+#ifndef _WIN32
+	// Local SU3 snapshots reject a symlink or hard-linked leaf instead of
+	// reopening a pathname that can change between size and hash.
+	{
+		const auto link = directory / "linked.su3";
+		std::error_code linkError;
+		std::filesystem::create_symlink (valid, link, linkError);
+		if (!linkError)
+		{
+			assert (reader.ReadSU3File (link.string ().c_str ()).error == "file");
+			std::filesystem::remove (link, linkError);
+		}
+		const auto hard = directory / "hardlinked.su3";
+		std::filesystem::create_hard_link (valid, hard, linkError);
+		if (!linkError)
+		{
+			assert (reader.ReadSU3File (hard.string ().c_str ()).error == "file");
+			std::filesystem::remove (hard, linkError);
+		}
+	}
+#endif
 	// A CRL whose issuer does not match must not revoke the anchor.
 	{
 		std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> other (X509_NAME_new (), X509_NAME_free);
@@ -636,6 +658,81 @@ void TestTrustValidityPolicy (const std::filesystem::path & directory)
 	}
 }
 
+// Official reseed anchors are RSA certificates. Sign the SHA-256 digest
+// with raw PKCS#1 v1.5 padding (Java NONEwithRSA) and check the native
+// verifier reaches the authenticated archive before reporting its
+// intentionally truncated ZIP content.
+void TestMandatoryRsaSignature (const std::filesystem::path & directory)
+{
+	using i2p::data::ReseedSource;
+	const auto previous = i2p::fs::GetCertsDir ();
+	auto restore = i2p::modern::ScopeExit ([&] { i2p::fs::SetCertsDir (previous); });
+	const auto root = directory / "rsa-signature";
+	std::filesystem::create_directories (root / "reseed");
+	i2p::fs::SetCertsDir (root.string ());
+
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> generator (
+		EVP_PKEY_CTX_new_id (EVP_PKEY_RSA, nullptr), EVP_PKEY_CTX_free);
+	assert (generator && EVP_PKEY_keygen_init (generator.get ()) == 1);
+	assert (EVP_PKEY_CTX_set_rsa_keygen_bits (generator.get (), 2048) > 0);
+	EVP_PKEY * raw = nullptr;
+	assert (EVP_PKEY_keygen (generator.get (), &raw) == 1);
+	std::unique_ptr<EVP_PKEY, decltype (&EVP_PKEY_free)> key (raw, EVP_PKEY_free);
+	std::unique_ptr<X509, decltype (&X509_free)> cert (X509_new (), X509_free);
+	assert (cert && X509_set_pubkey (cert.get (), key.get ()) == 1);
+	assert (ASN1_INTEGER_set (X509_get_serialNumber (cert.get ()), 1) == 1);
+	assert (X509_gmtime_adj (X509_getm_notBefore (cert.get ()), -60));
+	assert (X509_gmtime_adj (X509_getm_notAfter (cert.get ()), 3600));
+	std::unique_ptr<X509_NAME, decltype (&X509_NAME_free)> name (X509_NAME_new (), X509_NAME_free);
+	constexpr unsigned char signer[] = "fixture";
+	assert (name && X509_NAME_add_entry_by_txt (name.get (), "CN", MBSTRING_ASC, signer, -1, -1, 0) == 1);
+	assert (X509_set_subject_name (cert.get (), name.get ()) == 1);
+	assert (X509_set_issuer_name (cert.get (), name.get ()) == 1);
+	assert (X509_sign (cert.get (), key.get (), EVP_sha256 ()) > 0);
+	WritePemCertificate (root / "reseed" / "fixture.crt", cert.get ());
+
+	auto bytes = HeaderPrefix ();
+	AppendBe16 (bytes, 0);
+	AppendBe16 (bytes, 4); // RSA_SHA256_2048
+	AppendBe16 (bytes, 256);
+	AppendBe16 (bytes, 16);
+	AppendBe16 (bytes, sizeof (signer) - 1);
+	AppendBe64 (bytes, 4);
+	AppendBe16 (bytes, 0);
+	AppendBe16 (bytes, 3);
+	bytes.resize (40, 0);
+	constexpr char publication[] = "1700000000";
+	bytes.insert (bytes.end (), publication, publication + 10);
+	bytes.resize (56, 0);
+	bytes.insert (bytes.end (), signer, signer + sizeof (signer) - 1);
+	bytes.insert (bytes.end (), { 'P', 'K', 3, 4 });
+	std::array<uint8_t, 32> digest {};
+	unsigned int digestLength = 0;
+	assert (EVP_Digest (bytes.data (), bytes.size (), digest.data (), &digestLength, EVP_sha256 (), nullptr) == 1);
+	assert (digestLength == digest.size ());
+	std::unique_ptr<EVP_PKEY_CTX, decltype (&EVP_PKEY_CTX_free)> signerContext (
+		EVP_PKEY_CTX_new (key.get (), nullptr), EVP_PKEY_CTX_free);
+	std::array<uint8_t, 256> signature {};
+	size_t signatureLength = signature.size ();
+	assert (signerContext && EVP_PKEY_sign_init (signerContext.get ()) == 1
+		&& EVP_PKEY_CTX_set_rsa_padding (signerContext.get (), RSA_PKCS1_PADDING) > 0
+		&& EVP_PKEY_sign (signerContext.get (), signature.data (), &signatureLength, digest.data (),
+			   digestLength)
+			== 1
+		&& signatureLength == signature.size ());
+	bytes.insert (bytes.end (), signature.begin (), signature.end ());
+
+	i2p::data::Reseeder reader;
+	assert (reader.LoadCertificates () == 1);
+	reader.SetClockForTesting ([] { return uint64_t { 1700000000000ULL }; });
+	const auto document
+		= std::string (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
+	assert (reader.ImportLocal (ReseedSource::Document, document, {}).error == "protocol");
+	std::string altered = document;
+	altered.back () ^= 1;
+	assert (reader.ImportLocal (ReseedSource::Document, std::move (altered), {}).error == "signature");
+}
+
 static void CheckTimeWindow ()
 {
 	using i2p::crypto::X509TimeWindow;
@@ -785,6 +882,7 @@ int main ()
 	TestMandatorySignature (directory, 1, NID_X9_62_prime256v1, 32, EVP_sha256 ());
 	TestMandatorySignature (directory, 2, NID_secp384r1, 48, EVP_sha384 ());
 	TestMandatorySignature (directory, 3, NID_secp521r1, 66, EVP_sha512 ());
+	TestMandatoryRsaSignature (directory);
 	for (const bool enabled : { true, false })
 	{
 		i2p::config::Init ();

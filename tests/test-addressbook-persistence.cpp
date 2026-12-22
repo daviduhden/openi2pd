@@ -524,6 +524,28 @@ int main ()
 		book.Stop ();
 	}
 
+	// Stopping clears in-memory bindings and tombstones before a restart
+	// reloads the current persistence state. A missing index and
+	// deleted.txt must not expose the previous run's entries.
+	{
+		const auto resetKeys = MakeKeys ();
+		i2p::client::AddressBook book;
+		book.Start ();
+		assert (book.AddAddressChecked ("restart-reset.i2p", Base64 (resetKeys), false)
+			== i2p::client::AddressAddResult::Ok);
+		assert (book.BlockAddress ("restart-blocked.i2p") == i2p::client::AddressBookMutationResult::Ok);
+		book.Stop ();
+		std::error_code ignored;
+		fs::remove (indexPath, ignored);
+		fs::remove (storageRoot / "addresses.csv.previous", ignored);
+		fs::remove (deletedPath, ignored);
+		fs::remove (sourcesPath, ignored);
+		book.Start ();
+		assert (!book.FindAddress ("restart-reset.i2p"));
+		assert (book.GetDeletedHosts (10).empty ());
+		book.Stop ();
+	}
+
 	std::error_code ignored;
 	fs::remove_all (root, ignored);
 	return 0;

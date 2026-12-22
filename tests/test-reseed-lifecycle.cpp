@@ -12,6 +12,7 @@
  *
  */
 
+#include <algorithm>
 #include <atomic>
 #include <cassert>
 #include <chrono>
@@ -20,6 +21,7 @@
 #include <mutex>
 #include <string>
 #include <thread>
+#include <vector>
 
 #include <boost/program_options/variables_map.hpp>
 
@@ -304,6 +306,36 @@ int main ()
 		assert (tokenObserved.load ());
 		Probe::Tick (db, 62);
 		assert (db.GetReseedState ().attempts == 1);
+	}
+
+	// Configured source URLs are trimmed, normalized with a trailing
+	// slash, deduplicated and appended with the SU3 leaf before the
+	// proposal-147 network ID. Empty or whitespace-only sources are not
+	// attempted.
+	{
+		Reseeder direct;
+		direct.SetSourcesForTesting ({ "  https://one.invalid  ", "", " \t", "https://two.invalid/base",
+			"https://one.invalid/", "https://two.invalid/base/" });
+		std::mutex requestMutex;
+		std::vector<std::string> requested;
+		direct.SetFetchHookForTesting (
+			[&] (const std::string & url, const std::stop_token &)
+			{
+				std::lock_guard lock (requestMutex);
+				requested.push_back (url);
+				return std::string { };
+			});
+		const auto result = direct.ReseedFromServers ();
+		assert (!result.noServers && result.imported == 0);
+		std::sort (requested.begin (), requested.end ());
+		assert (requested.size () == 2);
+		assert (requested[0].starts_with ("https://one.invalid/i2pseeds.su3?netid="));
+		assert (requested[1].starts_with ("https://two.invalid/base/i2pseeds.su3?netid="));
+
+		Reseeder empty;
+		empty.SetSourcesForTesting ({ " ", "", "\t" });
+		const auto none = empty.ReseedFromServers ();
+		assert (none.noServers && none.error == "no server");
 	}
 	return 0;
 }

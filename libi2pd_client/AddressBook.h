@@ -129,20 +129,24 @@ namespace client
 	/// Preserve a candidate blinded destination label for the b33 parser.
 	std::string NormalizeHostName (std::string_view name);
 
-	// Local, bounded address-book administration. Names use the ASCII
-	// rules expected by the Java address book; destinations are full
-	// base64 identities, never paths, URLs or key filenames. Every label
-	// is LDH-only, may not contain a doubled hyphen (the IDNA "xn--"
-	// prefix position is reserved, and no I2P name needs one) and the
-	// final label may not be exactly 52 base32 characters: that is the
-	// length of a base32 destination hash and would let a name imitate the
-	// "&lt;hash&gt;.b32.i2p" form.
+	// Local, bounded address-book administration. Normalized names are
+	// 5..67 characters ending in ".i2p"; destinations are full base64
+	// identities, never paths, URLs or key filenames. Every label is
+	// LDH-only, may not start or end with a hyphen, may not contain a
+	// doubled hyphen (the IDNA "xn--" prefix position is reserved, and
+	// no I2P name needs one), and the final label may not be exactly 52
+	// base32 characters: that is the length of a base32 destination hash
+	// and would let a name imitate the "&lt;hash&gt;.b32.i2p" form. The
+	// names "proxy", "router" and "console" (and their subdomains) are
+	// reserved for local services.
 	bool IsValidHostName (std::string_view name);
 
 	// Subscription sources are fetched through the I2P HTTP client, so the
 	// host must resolve to an .i2p destination: a subscription can never
-	// become a cleartext fetch authority. The list is bounded,
-	// credential-free and fragment-free. `error` receives a short,
+	// become a cleartext fetch authority. The list is bounded. A source
+	// must be an absolute http(s) URL without userinfo or fragment; a
+	// query string is allowed as operator data but is omitted from
+	// diagnostics along with the path. `error` receives a short,
 	// non-secret diagnostic.
 	const size_t MAX_SUBSCRIPTION_URLS = 16;
 	const size_t MAX_SUBSCRIPTION_URL_LENGTH = 512; // bytes
@@ -358,7 +362,8 @@ namespace client
 		/// Resolve a name or destination for a local caller (proxy, tunnel or
 		/// destination). Three input forms are accepted: a base32
 		/// `&lt;hash&gt;.b32.i2p` label, an `.i2p`/`.b33.i2p` host name, and
-		/// a full base64 destination. A `.i2p.alt` suffix is treated as a
+		/// a canonical full base64 destination within the destination and
+		/// identity bounds. A `.i2p.alt` suffix is treated as a
 		/// lookup-only alias for `.i2p`. A b32/b33 result is decoded locally
 		/// and succeeds without any network activity; a host name that is not
 		/// in the book triggers one bounded, non-blocking resolver query (see

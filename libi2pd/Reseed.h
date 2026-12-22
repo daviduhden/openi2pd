@@ -130,6 +130,14 @@ namespace data
 	// instead of being echoed.
 	std::string RedactReseedProxyForLog (const std::string & proxy);
 
+	// Resolve a redirect Location against the current reseed URL. Only
+	// http(s) targets without user information are accepted; fragments
+	// are removed and relative references inherit the base scheme and
+	// authority. Returns an empty string on malformed, credential-bearing
+	// or unsupported input. @param isHttps receives true for an HTTPS
+	// target and false for the Yggdrasil HTTP transport.
+	std::string ResolveReseedRedirect (std::string_view base, std::string_view location, bool & isHttps);
+
 	// Deterministic seams for the reseed regressions. Production uses the
 	// real HTTPS/Yggdrasil transport, the wall clock and the configured
 	// sources.
