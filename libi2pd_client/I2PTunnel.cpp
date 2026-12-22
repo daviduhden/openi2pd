@@ -1906,10 +1906,7 @@ namespace client
 		{
 			// A full listener or a concurrent stop leaves this
 			// path responsible for terminating the connection.
-			// Terminate() is reached through the public base declaration, the
-			// virtual dispatch still runs the connection teardown.
-			I2PServiceHandler * handler = conn.get ();
-			handler->Terminate ();
+			conn->Terminate ();
 			return;
 		}
 		try
@@ -1922,8 +1919,7 @@ namespace client
 		catch (const std::exception &)
 		{
 			LogPrint (eLogError, "I2PTunnel: Backend connection initiation failed");
-			I2PServiceHandler * handler = conn.get ();
-			handler->Terminate ();
+			conn->Terminate ();
 		}
 	}
 

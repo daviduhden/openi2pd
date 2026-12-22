@@ -2900,8 +2900,7 @@ namespace proxy
 						self->m_sock.reset ();
 						if (!owner->ReplaceHandler (self, bridge))
 						{
-							i2p::client::I2PServiceHandler * handler = bridge.get ();
-							handler->Terminate ();
+							bridge->Terminate ();
 							self->Done (self);
 							return;
 						}
@@ -3436,8 +3435,7 @@ namespace proxy
 		auto connection = std::make_shared<HTTPProxyClientConnection> (owner, m_sock, stream);
 		if (!owner->ReplaceHandler (shared_from_this (), connection))
 		{
-			i2p::client::I2PServiceHandler * rejected = connection.get ();
-			rejected->Terminate ();
+			connection->Terminate ();
 			m_sock.reset ();
 			Done (shared_from_this ());
 			return;

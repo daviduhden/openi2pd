@@ -3699,3 +3699,12 @@ completed MSVC job also exposed `Reseed.cpp`'s free
 `LocalRouterInfo`; those are corrected statically as well. Android
 static review also corrected the JUnit report guard to combine
 per-class XML reports and the `DisplayTextTest` sanitizer expectation.
+
+## Client handoff and CI evidence
+
+Review teardown through the concrete type used by each rejected or
+failed handoff. A public virtual base method can have a protected
+override. Check calls after successful registration too, including
+exception paths. Verify that repeated retirement leaves a sibling
+registered. Compare successful jobs by configuration when a workflow
+can skip compilation or run only a signing step.

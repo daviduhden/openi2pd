@@ -1256,8 +1256,7 @@ namespace proxy
 						owner, m_sock, m_stream, m_FilterIRC);
 					if (!owner->ReplaceHandler (shared_from_this (), connection))
 					{
-						i2p::client::I2PServiceHandler * handler = connection.get ();
-						handler->Terminate ();
+						connection->Terminate ();
 						Done (shared_from_this ());
 						return;
 					}

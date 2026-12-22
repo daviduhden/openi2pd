@@ -21,6 +21,7 @@
 
 #include "HTTP.h"
 #include "I2PService.h"
+#include "I2PTunnel.h"
 #include "HTTPProxy.h"
 #include "Identity.h"
 
@@ -567,6 +568,26 @@ void TestDynamicConnectionHeaders ()
 	assert (req.GetHeader ("X-Keep") == "visible");
 }
 
+void TestBridgeStartupFailure ()
+{
+	// A proxy can lose startup after publishing its bridge. Teardown
+	// through the concrete type must retire only that registration.
+	auto owner = std::make_shared<i2p::client::I2PService> ();
+	auto socket = std::make_shared<boost::asio::ip::tcp::socket> (owner->GetService ());
+	auto bridge = std::make_shared<i2p::client::I2PTunnelConnection> (
+		owner, socket, std::shared_ptr<i2p::stream::Stream> {});
+	auto other = std::make_shared<NullStreamHandler> (owner);
+	owner->AddHandler (other);
+	owner->AddHandler (bridge);
+	assert (owner->GetNumHandlers () == 2);
+	bridge->Terminate ();
+	assert (owner->GetNumHandlers () == 1);
+	bridge->Terminate ();
+	assert (owner->GetNumHandlers () == 1);
+	owner->RemoveHandler (other);
+	assert (owner->GetNumHandlers () == 0);
+}
+
 void TestNullStreamHandlerAccounting ()
 {
 	// I2PService allocates a transient local destination (no network I/O
@@ -647,5 +668,6 @@ int main ()
 	TestOutproxyAffinity ();
 	TestOutproxyGroups ();
 	TestNullStreamHandlerAccounting ();
+	TestBridgeStartupFailure ();
 	return 0;
 }

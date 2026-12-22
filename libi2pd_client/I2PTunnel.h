@@ -145,12 +145,12 @@ namespace client
 		void I2PConnect (const uint8_t * msg = nullptr, size_t len = 0);
 		void Connect (bool isUniqueLocal = true);
 		void Connect (const boost::asio::ip::address & localAddress);
+		/// Close transports and unregister this shared-owned handler.
+		/// Proxy handoffs can call this even if startup failed.
+		void Terminate () override;
 
 	protected:
 		virtual void Established ();
-		// Virtual teardown: it owns the socket/stream/TLS objects, so a
-		// ClearHandlers() call through I2PServiceHandler must reach it.
-		void Terminate () override;
 
 		void Receive ();
 		void StreamReceive ();
