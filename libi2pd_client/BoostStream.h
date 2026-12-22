@@ -39,7 +39,11 @@ namespace client
 		// AsyncStream
 		executor_type get_executor () noexcept { return m_Stream->GetService ().get_executor (); }
 
-		// AsyncReadStream
+		// AsyncReadStream. Try the stream's buffered receive path
+		// synchronously, then post the completion to the stream executor.
+		// If nothing is buffered, AsyncReceive is armed on the first
+		// buffer only with m_ReceiveTimeout; a closed or terminated stream
+		// completes with EOF. The handler always runs on get_executor().
 		template <typename MutableBufferSequence, typename ReadHandler>
 		void async_read_some (const MutableBufferSequence & bufs, ReadHandler && handler)
 		{
@@ -67,7 +71,11 @@ namespace client
 					[handler = std::move (handler)] () mutable { handler (boost::system::error_code (), 0); });
 		}
 
-		// AsyncWriteStream
+		// AsyncWriteStream. Copy the buffer sequence into a SendBuffer
+		// before returning. With C++23 move-only handlers the completion
+		// is owned by that buffer and runs when the stream consumes it or
+		// cancels it; otherwise the handler is posted right after enqueue
+		// and reports locally accepted bytes, not remote delivery.
 		template <typename ConstBufferSequence, typename WriteHandler>
 		void async_write_some (const ConstBufferSequence & bufs, WriteHandler && handler)
 		{

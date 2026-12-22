@@ -48,7 +48,8 @@ namespace proxy
 		/// Static effective ID, including any legacy pass-through.
 		std::string_view Profile (bool internal) const noexcept;
 		/// Select one fixed replacement or omission. Invalid edits
-		/// leave both routes unchanged. Caller owns synchronization.
+		/// leave both routes unchanged. Legacy Original cannot be
+		/// reactivated. Caller owns synchronization.
 		bool Select (bool internal, std::string_view profile);
 		/// Refuse duplicate or malformed values before forwarding.
 		bool Apply (i2p::http::HTTPReq & request, bool internal) const;
@@ -160,8 +161,9 @@ namespace proxy
 	 * jump-service link and the destination host. EscapeHTML() is the
 	 * single escaper for text and attribute contexts, so a hostile `Host:
 	 * &lt;script&gt;` can never produce markup. Escaping is bounded: input
-	 * past HTTP_PROXY_MAX_ESCAPED_INPUT bytes is dropped, so a generated
-	 * page cannot grow arbitrarily from a 1 MiB header.
+	 * past HTTP_PROXY_MAX_ESCAPED_INPUT bytes is ignored, and an invalid
+	 * UTF-8 byte becomes `&#xFFFD;`, so a generated page cannot grow
+	 * arbitrarily from a 1 MiB header.
 	 */
 	inline constexpr std::size_t HTTP_PROXY_MAX_ESCAPED_INPUT = 2048;
 
@@ -175,13 +177,35 @@ namespace proxy
 	std::string EscapeHTML (std::string_view value);
 
 	/*
-	 * Remove a `user[:password]@` userinfo part from an absolute URL so
-	 * the value is safe to log. The scheme, host, port and path are
-	 * preserved; a value without "://" or without "@" is returned
-	 * unchanged (bounded). This never returns credential material that was
-	 * present in the input.
+	 * Reduce a configured URL to a form safe for a log line. The input is
+	 * first bounded to 512 bytes. A value with "://" is reduced to
+	 * `scheme://host[:port]` with any userinfo removed; path, query and
+	 * fragment are dropped because credentials or tokens can also appear
+	 * there. A value without "://" is returned unchanged (still bounded
+	 * to 512 bytes). This never returns userinfo or query material from
+	 * the input.
 	 */
 	std::string RedactURLUserInfo (std::string_view url);
+
+	/*
+	 * Validate an addresshelper value before it reaches the address
+	 * book. Only a canonical 52-character lower-case base32 label
+	 * followed by the exact `.b32.i2p` suffix, or a complete base64
+	 * I2P destination identity in the documented encoded length
+	 * range, is accepted. Empty, oversized, padded-with-whitespace
+	 * or trailing-suffix values are refused.
+	 */
+	bool IsValidAddressHelperValue (std::string_view jump);
+
+	/*
+	 * Remove every exact `i2paddresshelper` query parameter and any
+	 * `update=true` companion from @a query. @a jump receives the
+	 * decoded helper value and @a confirm is set when the update
+	 * marker was present. The query is modified only when a single
+	 * syntactically valid helper value was found; duplicate or
+	 * malformed helpers leave it untouched and return false.
+	 */
+	bool ExtractAddressHelperParameter (std::string & query, std::string & jump, bool & confirm);
 
 	/*
 	 * Request hygiene.
@@ -711,6 +735,8 @@ namespace proxy
 			Clock::time_point now = Clock::now ());
 		/// Report connection establishment once to the issuing
 		/// pool. Older completions cannot reverse newer results.
+		/// Failed exits cool down in every pool; only an affinity
+		/// pool retains host/port bindings.
 		void Report (Ticket ticket, bool success, Clock::time_point now = Clock::now ());
 		size_t Count () const noexcept { return m_Urls.size (); }
 
@@ -762,7 +788,8 @@ namespace proxy
 		HTTPProxy (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<i2p::client::ClientDestination> localDestination = nullptr)
 			: HTTPProxy (name, address, port, "", true, false, localDestination) { };
-		~HTTPProxy () { };
+		/// Cleanses the configured credential copy before release.
+		~HTTPProxy ();
 
 		/// Retain this listener's routing policy for one request.
 		std::shared_ptr<OutproxyPool> Routes (bool connect) const { return m_Routes.For (connect); }

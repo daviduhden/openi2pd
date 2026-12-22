@@ -247,5 +247,33 @@ int main ()
 	assert (folded.Feed ("GET / HTTP/1.1\r\n X-I2P-DestHash: forged\r\n\r\n") == Result::Rejected);
 	Parser tabbed (Parser::Mode::ClientRequest);
 	assert (tabbed.Feed ("GET / HTTP/1.1\r\n\tProxy-Connection: keep-alive\r\n\r\n") == Result::Rejected);
+	for (const char * malformed : { "GET / HTTP/1.1\r\nUser-Agent : value\r\n\r\n",
+			 "GET / HTTP/1.1\r\nX-Test: a\rb\r\n\r\n", "GET / HTTP/1.1\r\nMissingColon\r\n\r\n" })
+	{
+		Parser invalid (Parser::Mode::ServerRequest);
+		assert (invalid.Feed (malformed) == Result::Rejected);
+	}
+	{
+		const std::string withNul = std::string ("GET / HTTP/1.1\r\nX-Test: a") + '\0' + "b\r\n\r\n";
+		Parser invalid (Parser::Mode::ServerRequest);
+		assert (invalid.Feed (withNul) == Result::Rejected);
+	}
+	assert (!HasConnectionUpgradeToken ("upgrade2"));
+	assert (!HasConnectionUpgradeToken ("upgrade!"));
+	Parser missingHost (Parser::Mode::ServerRequest, "local", "X-I2P-DestHash: trusted\r\n");
+	assert (missingHost.Feed ("GET / HTTP/1.1\r\n\r\n") == Result::Complete);
+	assert (missingHost.Output ()
+		== "GET / HTTP/1.1\r\nConnection: close\r\nHost: local\r\nX-I2P-DestHash: trusted\r\n\r\n");
+	Parser responseCase (Parser::Mode::ServerResponse);
+	assert (responseCase.Feed ("HTTP/1.1 200 OK\r\nsErVeR: private\r\ndAtE: now\r\nx-runtime: 10\r\n"
+							   "X-POWERED-BY: private\r\npRoXy-Foo: private\r\nContent-Length: 0\r\n\r\n")
+		== Result::Complete);
+	assert (responseCase.Output () == "HTTP/1.1 200 OK\r\nContent-Length: 0\r\n\r\n");
+	Parser clientResponse (Parser::Mode::ClientResponse);
+	assert (clientResponse.Feed (
+				"HTTP/1.1 200 OK\r\nConnection: close\r\nForwarded: for=1.2.3.4\r\nVia: 1.1 proxy\r\n"
+				"Proxy: private\r\nX-Forwarded-For: 10.0.0.1\r\nContent-Length: 0\r\n\r\n")
+		== Result::Complete);
+	assert (clientResponse.Output () == "HTTP/1.1 200 OK\r\nConnection: close\r\nContent-Length: 0\r\n\r\n");
 	return 0;
 }

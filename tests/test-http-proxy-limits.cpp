@@ -22,6 +22,7 @@
 #include "HTTP.h"
 #include "I2PService.h"
 #include "HTTPProxy.h"
+#include "Identity.h"
 
 namespace
 {
@@ -379,7 +380,19 @@ void TestHtmlEscaping ()
 	// Valid UTF-8 is preserved, invalid bytes become a replacement
 	// reference.
 	assert (EscapeHTML ("\xc3\xa9") == "\xc3\xa9");
+	assert (EscapeHTML ("\xf0\x9f\x98\x80") == "\xf0\x9f\x98\x80");
 	assert (EscapeHTML ("\xff") == "&#xFFFD;");
+	// Overlong forms, UTF-16 surrogates and values above U+10FFFF are
+	// rejected rather than emitted raw.
+	for (const char * invalid : { "\xc0\xaf", "\xed\xa0\x80", "\xf4\x90\x80\x80", "\xf0\x80\x80\x80" })
+	{
+		const std::string sanitized = EscapeHTML (invalid);
+		assert (sanitized.find (static_cast<char> (0xc0)) == std::string::npos);
+		assert (sanitized.find (static_cast<char> (0xed)) == std::string::npos);
+		assert (sanitized.find (static_cast<char> (0xf4)) == std::string::npos);
+		assert (sanitized.find (static_cast<char> (0xf0)) == std::string::npos);
+		assert (sanitized.find ("&#xFFFD;") != std::string::npos);
+	}
 
 	// The escaper is bounded: a 1 MiB Host cannot inflate a page freely.
 	assert (EscapeHTML (std::string (HTTP_PROXY_MAX_ESCAPED_INPUT + 100, 'a')).size () == HTTP_PROXY_MAX_ESCAPED_INPUT);
@@ -399,7 +412,9 @@ void TestOutproxyAffinity ()
 	assert (ticket && route.host == "first.i2p");
 	rotation.Report (*ticket, false, now);
 	assert (rotation.Select (post.host, post.port, route, now) && route.host == "second.i2p");
-	assert (rotation.Select (post.host, post.port, route, now) && route.host == "first.i2p");
+	// A failed exit cools down even when host/port affinity is disabled.
+	assert (rotation.Select (post.host, post.port, route, now) && route.host == "second.i2p");
+	assert (rotation.Select (post.host, post.port, route, now + OutproxyPool::Cooldown) && route.host == "first.i2p");
 
 	OutproxyPool pool (routes, true);
 	const auto older = pool.Select (post.host, post.port, route, now);
@@ -468,6 +483,11 @@ void TestOutproxyURLRedaction ()
 	assert (RedactURLUserInfo ("http://outproxy.i2p/path").find ("secret") == std::string::npos);
 	// A value without an authority is returned unchanged (bounded).
 	assert (RedactURLUserInfo ("outproxy.i2p") == "outproxy.i2p");
+	// An unescaped '@' inside a password still leaves only the host, and
+	// control bytes are flattened before the value can reach a log line.
+	assert (RedactURLUserInfo ("http://user:p@ss@outproxy.i2p:80/?x=1") == "http://outproxy.i2p:80");
+	const std::string control = RedactURLUserInfo ("http://host\r\nX: y");
+	assert (control.find ('\r') == std::string::npos && control.find ('\n') == std::string::npos);
 
 	for (const char * url : { "http://user:secret@outproxy.i2p/", "socks://user:secret@127.0.0.1:9050",
 			 "http://outproxy.i2p/?password=secret" })
@@ -480,6 +500,71 @@ void TestOutproxyURLRedaction ()
 	// The 502 "unknown outproxy" page is fixed text: no configured URL is
 	// interpolated, so an unreachable outproxy cannot leak its credential.
 	assert (RedactURLUserInfo ("") == "");
+}
+
+void TestAddressHelperParse ()
+{
+	using i2p::proxy::ExtractAddressHelperParameter;
+	using i2p::proxy::IsValidAddressHelperValue;
+	i2p::data::IdentHash identity;
+	identity.Fill (0);
+	uint8_t * bytes = identity;
+	bytes[0] = 1;
+	bytes[1] = 2;
+	bytes[2] = 3;
+	const std::string host = identity.ToBase32 () + ".b32.i2p";
+	assert (host.size () == 60);
+	assert (IsValidAddressHelperValue (host));
+	assert (!IsValidAddressHelperValue (""));
+	assert (!IsValidAddressHelperValue ("short.b32.i2p"));
+	assert (!IsValidAddressHelperValue (host + "/path"));
+	assert (!IsValidAddressHelperValue ("prefix" + host));
+	assert (!IsValidAddressHelperValue (std::string (i2p::client::MIN_DESTINATION_BASE64_LENGTH - 1, 'A')));
+	assert (!IsValidAddressHelperValue (std::string (i2p::client::MAX_DESTINATION_BASE64_LENGTH + 1, 'A')));
+	assert (!IsValidAddressHelperValue (" " + host));
+
+	std::string jump;
+	bool confirm = false;
+	std::string query = "x=1&i2paddresshelper=" + host + "&update=true&y=2";
+	assert (ExtractAddressHelperParameter (query, jump, confirm));
+	assert (jump == host && confirm && query == "x=1&y=2");
+	query = "i2paddresshelper=" + host;
+	jump.clear ();
+	confirm = true;
+	assert (ExtractAddressHelperParameter (query, jump, confirm));
+	assert (jump == host && !confirm && query.empty ());
+
+	query = "xi2paddresshelper=" + host;
+	assert (!ExtractAddressHelperParameter (query, jump, confirm));
+
+	query = "i2paddresshelper=" + host + "&i2paddresshelper=" + host;
+	const auto duplicate = query;
+	assert (!ExtractAddressHelperParameter (query, jump, confirm));
+	assert (query == duplicate && jump.empty ());
+
+	query = "i2paddresshelper=not-a-destination";
+	const auto malformed = query;
+	assert (!ExtractAddressHelperParameter (query, jump, confirm));
+	assert (query == malformed && jump.empty ());
+
+	query = "i2paddresshelper=" + host + "&i2paddresshelper=";
+	assert (!ExtractAddressHelperParameter (query, jump, confirm));
+}
+
+void TestDynamicConnectionHeaders ()
+{
+	using i2p::proxy::StripHopByHopHeaders;
+	i2p::http::HTTPReq req;
+	const std::string raw = "GET / HTTP/1.1\r\n"
+							"Connection: X-Private\r\n"
+							"X-Private: secret\r\n"
+							"X-Keep: visible\r\n"
+							"\r\n";
+	assert (req.parse (raw) > 0);
+	assert (StripHopByHopHeaders (req) == 2);
+	assert (req.GetHeader ("Connection").empty ());
+	assert (req.GetHeader ("X-Private").empty ());
+	assert (req.GetHeader ("X-Keep") == "visible");
 }
 
 void TestNullStreamHandlerAccounting ()
@@ -557,6 +642,8 @@ int main ()
 	TestHopByHopStripMatrix ();
 	TestHtmlEscaping ();
 	TestOutproxyURLRedaction ();
+	TestAddressHelperParse ();
+	TestDynamicConnectionHeaders ();
 	TestOutproxyAffinity ();
 	TestOutproxyGroups ();
 	TestNullStreamHandlerAccounting ();

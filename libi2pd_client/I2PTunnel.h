@@ -268,6 +268,8 @@ namespace client
 		I2PTunnelConnectionIRC (std::shared_ptr<I2PService> owner, std::shared_ptr<i2p::stream::Stream> stream,
 			const boost::asio::ip::tcp::endpoint & target, const std::string & m_WebircPass,
 			std::shared_ptr<boost::asio::ssl::context> sslCtx = nullptr);
+		/// Cleanses the WEBIRC credential and buffered packet text.
+		~I2PTunnelConnectionIRC ();
 
 	protected:
 		void Write (const uint8_t * buf, size_t len) override;
@@ -486,6 +488,7 @@ namespace client
 		// Resolves `targetForPort` hostnames asynchronously; a nameless (IP
 		// literal) entry is installed immediately.
 		void ResolveTargets ();
+		void CancelTargetResolvers ();
 		void HandleTargetResolve (const boost::system::error_code & ecode,
 			boost::asio::ip::tcp::resolver::results_type endpoints, uint16_t localPort);
 
@@ -536,11 +539,9 @@ namespace client
 	class I2PServerTunnelHTTPPolicy
 	{
 	public:
-		void SetHostOverride (std::string host)
-		{
-			std::lock_guard<std::mutex> lock (m_Mutex);
-			m_HostOverride = std::move (host);
-		}
+		/// Validate and replace the hostoverride fallback. Throws
+		/// std::invalid_argument on line breaks, controls or spaces.
+		void SetHostOverride (std::string host);
 		bool SetSpoofedHost (uint16_t port, std::string host, std::string & error);
 		// The spoofed host for the accepted local port, else the override.
 		std::string HostFor (uint16_t port) const;
@@ -659,8 +660,7 @@ namespace client
 			std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target) override;
 
 	private:
-		std::string m_Host, m_XI2P;
-		std::weak_ptr<const i2p::data::IdentityEx> m_From;
+		std::string m_Host;
 		bool m_I2PHeaders;
 		std::shared_ptr<I2PServerTunnelHTTPPolicy> m_Policy;
 		const uint16_t m_ProxyPort;
@@ -674,6 +674,7 @@ namespace client
 		I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
 			std::shared_ptr<ClientDestination> localDestination, const std::string & webircpass, uint16_t inport = 0,
 			bool gzip = true);
+		~I2PServerTunnelIRC ();
 
 	protected:
 		std::shared_ptr<I2PTunnelConnection> CreateI2PConnection (

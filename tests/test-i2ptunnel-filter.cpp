@@ -17,6 +17,7 @@
 #include <cassert>
 #include <filesystem>
 #include <fstream>
+#include <memory>
 #include <string>
 
 #include "I2PTunnelAccessFilter.h"
@@ -219,6 +220,83 @@ int main ()
 		// A missing file deactivates its entries instead of matching
 		// everyone.
 		assert (!Allows (filter, other, now));
+	}
+
+	// A path containing NUL is refused at parse time, and a symlink,
+	// non-regular file or oversized file leaves the list inactive rather
+	// than following it or reading unbounded data.
+	{
+		std::string error;
+		const std::string withNul = std::string ("default=deny;file allow /tmp/") + '\0' + "filter.txt";
+		assert (!FilterDefinition::Parse (withNul, error) && !error.empty ());
+
+		const auto root = std::filesystem::temp_directory_path () / "openi2pd-filter-hardening";
+		std::error_code ignored;
+		std::filesystem::remove_all (root, ignored);
+		assert (std::filesystem::create_directory (root));
+		const auto target = root / "entries.txt";
+		{
+			std::ofstream out (target, std::ofstream::binary | std::ofstream::trunc);
+			out << allowed.ToBase32 () << "\n";
+		}
+		const auto oversized = root / "oversized.txt";
+		{
+			std::ofstream out (oversized, std::ofstream::binary | std::ofstream::trunc);
+			std::string body = allowed.ToBase32 () + "\n";
+			body.resize (FilterDefinition::MAX_FILE_BYTES + 1, ' ');
+			out.write (body.data (), static_cast<std::streamsize> (body.size ()));
+		}
+		auto makeFilter = [&] (const std::filesystem::path & path)
+		{
+			auto definition = FilterDefinition::Parse (
+				std::string ("default=deny;file allow ") + path.string (), error);
+			assert (definition && error.empty ());
+			auto result = std::make_unique<TunnelAccessFilter> (definition);
+			result->SetFileCacheSeconds (0);
+			return result;
+		};
+		auto large = makeFilter (oversized);
+		assert (!Allows (*large, allowed, now));
+#ifndef _WIN32
+		const auto link = root / "link.txt";
+		std::error_code linkError;
+		std::filesystem::create_symlink (target, link, linkError);
+		if (!linkError)
+		{
+			auto linked = makeFilter (link);
+			assert (!Allows (*linked, allowed, now));
+		}
+		const auto directoryAsFile = root / "directory";
+		assert (std::filesystem::create_directory (directoryAsFile));
+		auto dir = makeFilter (directoryAsFile);
+		assert (!Allows (*dir, allowed, now));
+		std::filesystem::remove (link, ignored);
+		std::filesystem::remove (directoryAsFile, ignored);
+#endif
+		std::filesystem::remove (oversized, ignored);
+		std::filesystem::remove (target, ignored);
+		std::filesystem::remove (root, ignored);
+	}
+
+	// A failed or missing file check is rate-limited too; the file is
+	// re-observed only after the cache interval.
+	{
+		auto path = std::filesystem::temp_directory_path () / "openi2pd-filter-missing-rate.txt";
+		std::error_code ignored;
+		std::filesystem::remove (path, ignored);
+		std::string error;
+		auto definition = FilterDefinition::Parse (
+			std::string ("default=deny;file allow ") + path.string (), error);
+		assert (definition && error.empty ());
+		TunnelAccessFilter filter (definition);
+		assert (!Allows (filter, allowed, 1000));
+		{
+			std::ofstream out (path, std::ofstream::binary | std::ofstream::trunc);
+			out << allowed.ToBase32 () << "\n";
+		}
+		assert (!Allows (filter, allowed, 1002));
+		assert (Allows (filter, allowed, 1006));
+		std::filesystem::remove (path, ignored);
 	}
 
 	// Legacy inline accesslist upgrade: listed destinations only.

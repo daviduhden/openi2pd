@@ -379,6 +379,12 @@ int main ()
 			== I2PServerTunnelRequestDecision::eForbidden);
 		assert (policy.Check ("GET / HTTP/1.1\r\nForwarded: for=1.2.3.4\r\n\r\n", 100)
 			== I2PServerTunnelRequestDecision::eForbidden);
+		assert (policy.Check ("GET / HTTP/1.1\r\nX-Forwarded-Host: proxy.local\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eForbidden);
+		assert (policy.Check ("GET / HTTP/1.1\r\nX-Forwarded-Server: proxy.local\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eForbidden);
+		assert (policy.Check ("GET / HTTP/1.1\r\nX-Forwarded-For : 10.0.0.1\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eForbidden);
 		assert (policy.Check (BasicGet, 100) == I2PServerTunnelRequestDecision::eAllow);
 	}
 	{
@@ -386,6 +392,12 @@ int main ()
 		policy.SetRejectReferer (true);
 		assert (policy.Check ("GET / HTTP/1.1\r\nReferer: http://example/\r\n\r\n", 100)
 			== I2PServerTunnelRequestDecision::eForbidden);
+		assert (policy.Check ("GET / HTTP/1.1\r\nreferer: HTTPS://example/path\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eForbidden);
+		// Java rejects absolute referers only; a local relative value is
+		// allowed.
+		assert (policy.Check ("GET / HTTP/1.1\r\nReferer: /local/page\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eAllow);
 		assert (policy.Check (BasicGet, 100) == I2PServerTunnelRequestDecision::eAllow);
 	}
 	{
@@ -399,7 +411,27 @@ int main ()
 			== I2PServerTunnelRequestDecision::eForbidden);
 		assert (policy.Check ("GET / HTTP/1.1\r\nUser-Agent: Mozilla/5.0\r\n\r\n", 100)
 			== I2PServerTunnelRequestDecision::eAllow);
+		assert (policy.Check ("GET / HTTP/1.1\r\nUser-Agent: MYOB/6.66 (AN/ON)\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eAllow);
 		assert (!policy.SetRejectUserAgents (std::string (257, 'a'), error));
+		I2PServerTunnelHTTPPolicy missing;
+		assert (missing.SetRejectUserAgents ("none", error));
+		assert (missing.Check ("GET / HTTP/1.1\r\n\r\n", 100) == I2PServerTunnelRequestDecision::eForbidden);
+		assert (missing.Check ("GET / HTTP/1.1\r\nUser-Agent: Browser\r\n\r\n", 100)
+			== I2PServerTunnelRequestDecision::eAllow);
+	}
+	{
+		I2PServerTunnelHTTPPolicy policy;
+		policy.SetHostOverride (" override.example ");
+		assert (policy.HostFor (80) == "override.example");
+		bool threw = false;
+		try { policy.SetHostOverride ("bad\r\nX-Injected: 1"); }
+		catch (const std::invalid_argument &) { threw = true; }
+		assert (threw && policy.HostFor (80) == "override.example");
+		I2PServerTunnelTargetMap targets;
+		std::string error;
+		assert (!targets.Add (80, "bad host", 80, error));
+		assert (!targets.Add (80, std::string ("bad\0host", 8), 80, error));
 	}
 
 	// --- bounded POST/PUT window

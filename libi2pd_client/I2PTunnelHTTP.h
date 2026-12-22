@@ -38,6 +38,30 @@ inline constexpr size_t I2P_TUNNEL_MAX_NUM_HTTP_HEADERS = 100;
 ///
 /// This is a syntax check only: whether the upgrade is then honoured is
 /// the caller's policy decision.
+inline bool IsHTTPTokenCharacter (char ch) noexcept
+{
+	if ((ch >= 'a' && ch <= 'z') || (ch >= 'A' && ch <= 'Z') || (ch >= '0' && ch <= '9')) return true;
+	switch (ch)
+	{
+	case '!':
+	case '#':
+	case '$':
+	case '%':
+	case '&':
+	case '\'':
+	case '*':
+	case '+':
+	case '-':
+	case '.':
+	case '^':
+	case '_':
+	case '`':
+	case '|':
+	case '~': return true;
+	default: return false;
+	}
+}
+
 inline bool HasConnectionUpgradeToken (std::string_view value) noexcept
 {
 	// ASCII-only, locale-independent folding: the option is a short
@@ -47,13 +71,10 @@ inline bool HasConnectionUpgradeToken (std::string_view value) noexcept
 		= [] (char ch) noexcept -> char { return ch >= 'A' && ch <= 'Z' ? static_cast<char> (ch + ('a' - 'A')) : ch; };
 	for (size_t i = 0; i + token.size () <= value.size (); ++i)
 	{
-		// Require a token boundary so `xupgrade` and `upgrader` are not
-		// mistaken for the option itself.
-		const char before = i ? fold (value[i - 1]) : '\0';
-		const char after = i + token.size () < value.size () ? fold (value[i + token.size ()]) : '\0';
-		const bool letterBefore = before >= 'a' && before <= 'z';
-		const bool letterAfter = after >= 'a' && after <= 'z';
-		if (letterBefore || letterAfter) continue;
+		// Require an RFC 7230 token boundary so `xupgrade`, `upgrader`
+		// and `upgrade2` are not mistaken for the option itself.
+		if (i && IsHTTPTokenCharacter (value[i - 1])) continue;
+		if (i + token.size () < value.size () && IsHTTPTokenCharacter (value[i + token.size ()])) continue;
 		bool match = true;
 		for (size_t j = 0; j < token.size () && match; ++j) match = fold (value[i + j]) == token[j];
 		if (match) return true;
@@ -122,7 +143,8 @@ public:
 	Result Feed (std::string_view input)
 	{
 		if (m_Result != Result::Incomplete) return m_Result;
-		if (m_Host.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE || m_Identity.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE)
+		if (m_Host.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE || m_Identity.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE
+			|| m_Host.find_first_of ("\r\n") != std::string::npos)
 			return Reject ();
 		for (size_t i = 0; i < input.size (); ++i)
 		{
@@ -147,6 +169,14 @@ public:
 				if (m_Mode == Mode::ClientRequest && !m_ProxyConnection) m_Output += "Proxy-Connection: close\r\n";
 				if (m_Mode == Mode::ServerRequest)
 				{
+					if (!m_Host.empty () && !m_HostSeen)
+					{
+						if (m_Output.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE - 8
+							|| m_Host.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE - 8 - m_Output.size ())
+							return Reject ();
+						m_Output += "Host: " + m_Host + "\r\n";
+						m_HostSeen = true;
+					}
 					if (m_Output.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE
 						|| m_Identity.size () > I2P_TUNNEL_HTTP_MAX_HEADER_SIZE - m_Output.size ())
 						return Reject ();
@@ -163,6 +193,7 @@ public:
 			// lookalike past the prefix filters. Reject leading SP/HTAB.
 			if (!m_Line.empty () && (m_Line.front () == ' ' || m_Line.front () == '\t')) return Reject ();
 			if (++m_Lines > I2P_TUNNEL_MAX_NUM_HTTP_HEADERS) return Reject ();
+			if (!ValidateCurrentLine ()) return Reject ();
 			if (m_Mode == Mode::SequentialResponse && !CheckResponseLine ()) return Reject ();
 			if (m_Mode == Mode::ServerRequest)
 			{
@@ -238,6 +269,23 @@ private:
 		return true;
 	}
 
+	// Reject bare CR, NUL and other controls before a header line can be
+	// forwarded, and require a real RFC 7230 header name so a policy
+	// cannot be bypassed by `User-Agent : value`.
+	bool ValidateCurrentLine () const
+	{
+		auto line = std::string_view (m_Line);
+		if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
+		for (const unsigned char ch : line)
+			if (ch == '\r' || ch == '\0' || ch == 0x7f || (ch < 0x20 && ch != '\t')) return false;
+		if (m_Lines == 1) return !line.empty ();
+		const auto colon = line.find (':');
+		if (!colon || colon == line.npos) return false;
+		for (const unsigned char ch : line.substr (0, colon))
+			if (!IsHTTPTokenCharacter (static_cast<char> (ch))) return false;
+		return true;
+	}
+
 	// Check framing before sanitization strips hop-by-hop fields.
 	bool CheckResponseLine ()
 	{
@@ -277,10 +325,11 @@ private:
 	{
 		if (m_Mode == Mode::ServerResponse)
 		{
-			// Preserve the existing response exclusion policy.
+			// Preserve the existing response exclusion policy; header
+			// names are case-insensitive.
 			for (auto prefix :
 				std::array<std::string_view, 5> { "Server:", "Date:", "X-Runtime:", "X-Powered-By:", "Proxy" })
-				if (std::string_view (m_Line).starts_with (prefix)) return;
+				if (StartsWith (m_Line, prefix)) return;
 		}
 		else if (m_Mode == Mode::ClientResponse || m_Mode == Mode::SequentialResponse)
 		{
@@ -288,8 +337,9 @@ private:
 			// Hop-by-hop and proxy-only headers must not reach the local
 			// client. Transfer-Encoding stays untouched so the chunked or
 			// identity framing of the body is unchanged.
-			if (StartsWith (m_Line, "Proxy-") // Proxy-Authenticate, Proxy-Authorization, ...
+			if (StartsWith (m_Line, "Proxy-") || StartsWith (m_Line, "Proxy:")
 				|| StartsWith (m_Line, "Keep-Alive:") || StartsWith (m_Line, "TE:") || StartsWith (m_Line, "Trailer:")
+				|| StartsWith (m_Line, "Forwarded:") || StartsWith (m_Line, "Via:")
 				|| StartsWith (m_Line, "X-Forwarded-") || StartsWith (m_Line, "X-Real-IP:")
 				|| StartsWith (m_Line, "Client-IP:") || StartsWith (m_Line, "X-Originating-IP:"))
 				return;
@@ -309,11 +359,17 @@ private:
 		{
 			if (m_Mode == Mode::ServerRequest)
 			{
-				if (StartsWith (m_Line, "Keep-Alive:") || StartsWith (m_Line, "X-I2P")) return;
-				if (!m_Host.empty () && StartsWith (m_Line, "Host:"))
-				{
-					m_Output += "Host: " + m_Host + "\r\n";
+				if (StartsWith (m_Line, "Keep-Alive:") || StartsWith (m_Line, "Proxy-Connection:")
+					|| StartsWith (m_Line, "X-I2P"))
 					return;
+				if (StartsWith (m_Line, "Host:"))
+				{
+					m_HostSeen = true;
+					if (!m_Host.empty ())
+					{
+						m_Output += "Host: " + m_Host + "\r\n";
+						return;
+					}
 				}
 			}
 			if (StartsWith (m_Line, "Connection:"))
@@ -342,7 +398,7 @@ private:
 	std::string m_Host, m_Identity, m_Line, m_Output;
 	std::optional<size_t> m_Length;
 	size_t m_Bytes = 0, m_Lines = 0;
-	bool m_Connection = false, m_ProxyConnection = false;
+	bool m_Connection = false, m_ProxyConnection = false, m_HostSeen = false;
 	HTTPGzipOffer m_Offer;
 	bool m_CanGzip = false, m_I2PCoding = false;
 };

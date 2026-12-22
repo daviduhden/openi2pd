@@ -8,9 +8,13 @@
  * and an opt-in Java threshold subset. The native `default=allow|deny`
  * fallback plus an ordered list of `explicit`, `file` and `record`
  * rules whose first match decides. The definition is immutable; the
- * runtime object caches parsed `file` lists (reloaded when the file's
- * mtime/size changes, bounded to 1 MiB and 100k entries) and the
- * per-destination `record` counters.
+ * runtime object caches parsed `file` lists and the per-destination
+ * `record` counters. A file element is an operator-configured absolute
+ * path opened on the service thread as a no-follow regular file; the
+ * descriptor is read once up to 1 MiB and at most 100k valid entries
+ * are accepted. A symlink, reparse point, non-regular file, changed
+ * file, path over 1 MiB or read error leaves the list inactive (empty)
+ * instead of widening access or blocking the service thread.
  *
  * Evaluation never blocks on the packet path beyond one bounded local
  * file read per changed list and never takes a lock that the streaming
@@ -149,9 +153,10 @@ namespace client
 		// defensive check after the stream already exists.
 		Decision Peek (const i2p::data::IdentHash & peer, uint64_t nowSeconds) const;
 
-		// Test and reload hooks. A zero cache interval re-checks the file's
-		// mtime/size on every evaluation; the production default bounds the
-		// stat rate to once per five seconds.
+		// Test and reload hooks. A zero cache interval re-checks the
+		// observed file metadata on every evaluation; the production
+		// default bounds the check rate to once per five seconds even
+		// after a failed or missing file.
 		void SetFileCacheSeconds (uint64_t seconds) { m_FileCacheSeconds = seconds; }
 		void ClearRecords ();
 
@@ -166,6 +171,7 @@ namespace client
 	private:
 		struct FileCache
 		{
+			bool attempted = false;
 			bool loaded = false;
 			uint64_t mtime = 0;
 			uint64_t size = 0;

@@ -309,7 +309,8 @@ void TestBlockedClearnetTargets ()
 	// Non-globally-reachable IPv4 destinations.
 	for (const char * host : { "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "127.1.2.3", "169.254.169.254",
 			 "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.168.1.1", "198.18.0.1", "224.0.0.1", "255.255.255.255",
-			 "localhost", "app.localhost", "LOCALHOST" })
+			 "localhost", "localhost.", "app.localhost", "LOCALHOST", "127.1", "127.0.0.1.",
+			 "2130706433", "0" })
 		assert (i2p::proxy::IsBlockedClearnetTarget (host));
 
 	// IPv6 loopback, unspecified, link-local, unique-local and multicast,

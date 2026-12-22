@@ -14,15 +14,28 @@
  */
 
 #include <algorithm>
+#include <cerrno>
 #include <chrono>
 #include <charconv>
 #include <cstdint>
 #include <filesystem>
-#include <fstream>
 #include <limits>
+#include <string>
 #include <system_error>
+#include <vector>
+#ifdef _WIN32
+#ifndef NOMINMAX
+#define NOMINMAX
+#endif
+#include <windows.h>
+#else
+#include <fcntl.h>
+#include <sys/stat.h>
+#include <unistd.h>
+#endif
 #include "I2PTunnelAccessFilter.h"
 #include "Log.h"
+#include "Modern.h"
 
 namespace i2p
 {
@@ -116,10 +129,123 @@ namespace client
 			return false;
 		}
 
-		uint64_t FileMilliseconds (const std::filesystem::file_time_type & time)
+		enum class FilterFileStatus
 		{
-			return static_cast<uint64_t> (
-				std::chrono::duration_cast<std::chrono::milliseconds> (time.time_since_epoch ()).count ());
+			eLoaded,
+			eUnchanged,
+			eMissing,
+			eTooLarge,
+			eUnsafe,
+			eError
+		};
+
+#ifndef _WIN32
+		uint64_t FilterFileMetadata (const struct stat & info)
+		{
+#ifdef __APPLE__
+			return static_cast<uint64_t> (info.st_mtime) * 1000ULL
+				+ static_cast<uint64_t> (info.st_mtimespec.tv_nsec) / 1000000ULL;
+#else
+			return static_cast<uint64_t> (info.st_mtime) * 1000ULL
+				+ static_cast<uint64_t> (info.st_mtim.tv_nsec) / 1000000ULL;
+#endif
+		}
+#endif
+
+		/*
+		 * Open one descriptor-bound regular file, refuse symlinks and
+		 * reparse points, compare the descriptor metadata with a cached
+		 * snapshot and read at most MAX_FILE_BYTES from that descriptor.
+		 * A post-read metadata check rejects growth, truncation or a
+		 * concurrent replacement.
+		 */
+		FilterFileStatus LoadFilterFile (const std::string & path, bool haveCached, uint64_t cachedMtime,
+			uint64_t cachedSize, uint64_t & mtime, uint64_t & size, std::string & contents)
+		{
+			contents.clear ();
+			if (path.find ('\0') != std::string::npos) return FilterFileStatus::eUnsafe;
+#ifdef _WIN32
+			const auto file = CreateFileW (std::filesystem::path (path).c_str (), GENERIC_READ, FILE_SHARE_READ,
+				nullptr, OPEN_EXISTING, FILE_FLAG_OPEN_REPARSE_POINT, nullptr);
+			if (file == INVALID_HANDLE_VALUE)
+			{
+				const auto error = GetLastError ();
+				return (error == ERROR_FILE_NOT_FOUND || error == ERROR_PATH_NOT_FOUND)
+					? FilterFileStatus::eMissing
+					: FilterFileStatus::eError;
+			}
+			auto closeFile = i2p::modern::ScopeExit ([file] { CloseHandle (file); });
+			BY_HANDLE_FILE_INFORMATION before {};
+			if (!GetFileInformationByHandle (file, &before))
+				return FilterFileStatus::eError;
+			if (GetFileType (file) != FILE_TYPE_DISK
+				|| (before.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+				|| before.nNumberOfLinks != 1)
+				return FilterFileStatus::eUnsafe;
+			if (before.nFileSizeHigh || before.nFileSizeLow > FilterDefinition::MAX_FILE_BYTES)
+				return FilterFileStatus::eTooLarge;
+			mtime = (static_cast<uint64_t> (before.ftLastWriteTime.dwHighDateTime) << 32)
+				| before.ftLastWriteTime.dwLowDateTime;
+			size = before.nFileSizeLow;
+			if (haveCached && cachedMtime == mtime && cachedSize == size) return FilterFileStatus::eUnchanged;
+			contents.resize (static_cast<size_t> (size));
+			DWORD used = 0;
+			if (!contents.empty ()
+				&& (!ReadFile (file, contents.data (), static_cast<DWORD> (contents.size ()), &used, nullptr)
+					|| used != static_cast<DWORD> (contents.size ())))
+				return FilterFileStatus::eError;
+			BY_HANDLE_FILE_INFORMATION after {};
+			if (!GetFileInformationByHandle (file, &after))
+				return FilterFileStatus::eError;
+			if (GetFileType (file) != FILE_TYPE_DISK
+				|| (after.dwFileAttributes & (FILE_ATTRIBUTE_DIRECTORY | FILE_ATTRIBUTE_REPARSE_POINT))
+				|| after.nNumberOfLinks != 1)
+				return FilterFileStatus::eUnsafe;
+			if (after.nFileSizeHigh || after.nFileSizeLow != size
+				|| after.ftLastWriteTime.dwHighDateTime != before.ftLastWriteTime.dwHighDateTime
+				|| after.ftLastWriteTime.dwLowDateTime != before.ftLastWriteTime.dwLowDateTime)
+				return FilterFileStatus::eError;
+			return FilterFileStatus::eLoaded;
+#else
+			const int file = open (path.c_str (), O_RDONLY | O_CLOEXEC | O_NOFOLLOW | O_NONBLOCK | O_NOCTTY);
+			if (file < 0)
+			{
+				if (errno == ENOENT) return FilterFileStatus::eMissing;
+				if (errno == ELOOP || errno == ENOTDIR) return FilterFileStatus::eUnsafe;
+				return FilterFileStatus::eError;
+			}
+			auto closeFile = i2p::modern::ScopeExit ([file] { close (file); });
+			struct stat before {};
+			if (fstat (file, &before) != 0) return FilterFileStatus::eError;
+			if (!S_ISREG (before.st_mode) || before.st_nlink != 1) return FilterFileStatus::eUnsafe;
+			if (before.st_size < 0 || static_cast<uintmax_t> (before.st_size) > FilterDefinition::MAX_FILE_BYTES)
+				return FilterFileStatus::eTooLarge;
+			mtime = FilterFileMetadata (before);
+			size = static_cast<uint64_t> (before.st_size);
+			if (haveCached && cachedMtime == mtime && cachedSize == size) return FilterFileStatus::eUnchanged;
+			contents.resize (static_cast<size_t> (size));
+			for (size_t used = 0; used < contents.size ();)
+			{
+				const auto count = read (file, contents.data () + used, contents.size () - used);
+				if (count < 0 && errno == EINTR) continue;
+				if (count <= 0) return FilterFileStatus::eError;
+				used += static_cast<size_t> (count);
+			}
+			struct stat after {};
+			if (fstat (file, &after) != 0 || !S_ISREG (after.st_mode) || after.st_nlink != 1) return FilterFileStatus::eUnsafe;
+			if (after.st_size < 0 || static_cast<uintmax_t> (after.st_size) != size
+				|| after.st_mtime != before.st_mtime || after.st_ctime != before.st_ctime)
+				return FilterFileStatus::eError;
+#ifdef __APPLE__
+			if (after.st_mtimespec.tv_nsec != before.st_mtimespec.tv_nsec
+				|| after.st_ctimespec.tv_nsec != before.st_ctimespec.tv_nsec)
+				return FilterFileStatus::eError;
+#else
+			if (after.st_mtim.tv_nsec != before.st_mtim.tv_nsec || after.st_ctim.tv_nsec != before.st_ctim.tv_nsec)
+				return FilterFileStatus::eError;
+#endif
+			return FilterFileStatus::eLoaded;
+#endif
 		}
 	}
 
@@ -479,6 +605,11 @@ namespace client
 					error = "file element path too long";
 					return nullptr;
 				}
+				if (value.find ('\0') != value.npos || value.find ('\n') != value.npos || value.find ('\r') != value.npos)
+				{
+					error = "file element path contains an invalid character";
+					return nullptr;
+				}
 				if (!std::filesystem::path (std::string (value)).is_absolute ())
 				{
 					error = "file element path must be absolute";
@@ -610,51 +741,66 @@ namespace client
 		if (it == m_Files.end ()) it = m_Files.emplace (path, FileCache { }).first;
 		auto & cache = it->second;
 
-		// The stat rate is bounded; a changed mtime or size reloads the list.
-		if (cache.loaded && m_FileCacheSeconds && nowSeconds < cache.lastCheck + m_FileCacheSeconds) return cache;
-		cache.lastCheck = nowSeconds;
+		// The metadata check rate is bounded for every state, including a
+		// missing, unreadable or oversized file, so a bad path cannot make
+		// every SYN perform filesystem I/O.
+		if (cache.attempted && m_FileCacheSeconds && nowSeconds >= cache.lastCheck
+			&& nowSeconds < cache.lastCheck + m_FileCacheSeconds)
+			return cache;
 
-		std::error_code ec;
-		const std::filesystem::path file (path);
-		const auto size = std::filesystem::file_size (file, ec);
-		if (ec)
+		const bool wasLoaded = cache.loaded;
+		uint64_t mtime = 0, size = 0;
+		std::string contents;
+		const auto status = LoadFilterFile (
+			path, cache.loaded, cache.mtime, cache.size, mtime, size, contents);
+		if (status == FilterFileStatus::eUnchanged)
 		{
-			if (cache.loaded)
-				LogPrint (eLogWarning, "I2PTunnel: a filter file became unreadable; its entries are inactive");
-			cache = FileCache { }; // inactive, fail closed for `file allow` lists
 			cache.lastCheck = nowSeconds;
+			cache.attempted = true;
 			return cache;
 		}
-		const auto writeTime = std::filesystem::last_write_time (file, ec);
-		const uint64_t mtime = ec ? 0 : FileMilliseconds (writeTime);
-		if (cache.loaded && cache.mtime == mtime && cache.size == size) return cache;
+		const auto inactive = [&] () -> FileCache &
+		{
+			cache = FileCache { };
+			cache.attempted = true;
+			cache.lastCheck = nowSeconds;
+			return cache;
+		};
+		switch (status)
+		{
+			case FilterFileStatus::eMissing:
+				if (wasLoaded)
+					LogPrint (eLogWarning, "I2PTunnel: a filter file became unreadable; its entries are inactive");
+				return inactive ();
+			case FilterFileStatus::eTooLarge:
+				LogPrint (eLogWarning, "I2PTunnel: a filter file exceeds the size limit; its entries are inactive");
+				return inactive ();
+			case FilterFileStatus::eUnsafe:
+				LogPrint (eLogWarning, "I2PTunnel: a filter file is not a safe regular file; its entries are inactive");
+				return inactive ();
+			case FilterFileStatus::eError:
+				LogPrint (eLogWarning, "I2PTunnel: a filter file could not be read; its entries are inactive");
+				return inactive ();
+			case FilterFileStatus::eUnchanged: return cache;
+			case FilterFileStatus::eLoaded: break;
+		}
 
 		FileCache reloaded;
+		reloaded.attempted = true;
 		reloaded.lastCheck = nowSeconds;
 		reloaded.mtime = mtime;
 		reloaded.size = size;
-		if (size > FilterDefinition::MAX_FILE_BYTES)
-		{
-			LogPrint (eLogWarning, "I2PTunnel: a filter file exceeds the size limit; its entries are inactive");
-			cache = reloaded;
-			return cache;
-		}
-
-		std::ifstream input (file, std::ifstream::binary);
-		if (!input.is_open ())
-		{
-			LogPrint (eLogWarning, "I2PTunnel: a filter file could not be opened; its entries are inactive");
-			cache = reloaded;
-			return cache;
-		}
-		std::string line;
 		size_t entries = 0;
-		while (std::getline (input, line) && entries < FilterDefinition::MAX_FILE_ENTRIES)
+		std::string_view remaining (contents);
+		while (!remaining.empty () && entries < FilterDefinition::MAX_FILE_ENTRIES)
 		{
-			auto trimmed = Trim (line);
-			if (trimmed.empty () || trimmed.front () == '#') continue;
+			const auto newline = remaining.find ('\n');
+			const auto line = Trim (remaining.substr (
+				0, newline == std::string_view::npos ? std::string_view::npos : newline));
+			remaining.remove_prefix (newline == std::string_view::npos ? remaining.size () : newline + 1);
+			if (line.empty () || line.front () == '#') continue;
 			std::string error;
-			if (!ParseFilterTarget (trimmed, reloaded.destinations, reloaded.masks, reloaded.matchesAny, error))
+			if (!ParseFilterTarget (line, reloaded.destinations, reloaded.masks, reloaded.matchesAny, error))
 			{
 				++reloaded.rejectedLines;
 				continue;

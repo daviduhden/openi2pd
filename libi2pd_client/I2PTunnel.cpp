@@ -50,6 +50,21 @@ namespace client
 
 	namespace
 	{
+		// Host header values must be one bounded token without CR, LF,
+		// tabs, controls or interior spaces. Leading/trailing spaces are
+		// trimmed like Java's config handling; line breaks are rejected
+		// rather than silently stripped.
+		bool NormalizeHostHeaderValue (std::string_view input, std::string & output)
+		{
+			while (!input.empty () && (input.front () == ' ' || input.front () == '\t')) input.remove_prefix (1);
+			while (!input.empty () && (input.back () == ' ' || input.back () == '\t')) input.remove_suffix (1);
+			if (input.size () > FilterDefinition::MAX_TARGET_LENGTH) return false;
+			for (const unsigned char ch : input)
+				if (ch <= 0x20 || ch == 0x7f) return false;
+			output.assign (input);
+			return true;
+		}
+
 		// Closed grammar for automated client commands. Free text
 		// remains user-controlled. Tags, CTCP and DCC stay disabled.
 		void FilterIRCLine (std::string_view line, bool outbound, std::string & output)
@@ -313,7 +328,11 @@ namespace client
 		}
 	}
 
-	I2PTunnelConnection::~I2PTunnelConnection () { }
+	I2PTunnelConnection::~I2PTunnelConnection ()
+	{
+		if (m_IRC && !m_IRC->pendingWrite.empty ())
+			OPENSSL_cleanse (m_IRC->pendingWrite.data (), m_IRC->pendingWrite.size ());
+	}
 
 	void I2PTunnelConnection::I2PConnect (const uint8_t * msg, size_t len)
 	{
@@ -393,6 +412,7 @@ namespace client
 		if (m_Socket)
 		{
 			I2PTunnelSetSocketOptions (m_Socket);
+			boost::system::error_code openError;
 #ifdef __linux__
 			if (isUniqueLocal && m_RemoteEndpoint.address ().is_loopback ())
 			{
@@ -405,18 +425,32 @@ namespace client
 				auto ident = identity->GetIdentHash ();
 				if (m_RemoteEndpoint.address ().is_v4 ())
 				{
-					m_Socket->open (boost::asio::ip::tcp::v4 ());
-					MapToLoopback (m_Socket, ident, true);
+					m_Socket->open (boost::asio::ip::tcp::v4 (), openError);
+					if (!openError) MapToLoopback (m_Socket, ident, true);
 				}
 				else if (m_RemoteEndpoint.address ().is_v6 ())
 				{
-					m_Socket->open (boost::asio::ip::tcp::v6 ());
-					MapToLoopback (m_Socket, ident, false);
+					m_Socket->open (boost::asio::ip::tcp::v6 (), openError);
+					if (!openError) MapToLoopback (m_Socket, ident, false);
 				}
 			}
 #endif
-			m_Socket->async_connect (m_RemoteEndpoint,
-				std::bind (&I2PTunnelConnection::HandleConnect, shared_from_this (), std::placeholders::_1));
+			if (openError)
+			{
+				LogPrint (eLogError, "I2PTunnel: Can't open backend socket: ", openError.message ());
+				Terminate ();
+				return;
+			}
+			try
+			{
+				m_Socket->async_connect (m_RemoteEndpoint,
+					std::bind (&I2PTunnelConnection::HandleConnect, shared_from_this (), std::placeholders::_1));
+			}
+			catch (const std::exception & ex)
+			{
+				LogPrint (eLogError, "I2PTunnel: Connect initiation failed: ", ex.what ());
+				Terminate ();
+			}
 		}
 	}
 
@@ -424,11 +458,17 @@ namespace client
 	{
 		if (m_Socket)
 		{
-			if (m_RemoteEndpoint.address ().is_v6 ())
-				m_Socket->open (boost::asio::ip::tcp::v6 ());
-			else
-				m_Socket->open (boost::asio::ip::tcp::v4 ());
 			boost::system::error_code ec;
+			if (m_RemoteEndpoint.address ().is_v6 ())
+				m_Socket->open (boost::asio::ip::tcp::v6 (), ec);
+			else
+				m_Socket->open (boost::asio::ip::tcp::v4 (), ec);
+			if (ec)
+			{
+				LogPrint (eLogError, "I2PTunnel: Can't open backend socket: ", ec.message ());
+				Terminate ();
+				return;
+			}
 			m_Socket->bind (boost::asio::ip::tcp::endpoint (localAddress, 0), ec);
 			if (ec)
 				LogPrint (eLogError, "I2PTunnel: Can't bind to ", i2p::util::net::FormatAddress (localAddress), ": ",
@@ -897,6 +937,11 @@ namespace client
 	{
 	}
 
+	I2PTunnelConnectionIRC::~I2PTunnelConnectionIRC ()
+	{
+		if (!m_WebircPass.empty ()) OPENSSL_cleanse (m_WebircPass.data (), m_WebircPass.size ());
+	}
+
 	void I2PTunnelConnectionIRC::Write (const uint8_t * buf, size_t len)
 	{
 		// Identity is required before formatting any upstream data, including
@@ -909,10 +954,23 @@ namespace client
 		m_OutPacket.str ("");
 		if (m_NeedsWebIrc)
 		{
+			auto socket = GetSocket ();
+			if (!socket)
+			{
+				Terminate ();
+				return;
+			}
+			boost::system::error_code endpointError;
+			const auto local = socket->local_endpoint (endpointError);
+			if (endpointError)
+			{
+				Terminate ();
+				return;
+			}
 			m_NeedsWebIrc = false;
 			m_OutPacket << "WEBIRC " << m_WebircPass << " cgiirc "
 						<< context.GetAddressBook ().ToAddress (m_From->GetIdentHash ()) << " "
-						<< i2p::util::net::FormatAddress (GetSocket ()->local_endpoint ().address ()) << std::endl;
+						<< i2p::util::net::FormatAddress (local.address ()) << std::endl;
 		}
 
 		m_InPacket.clear ();
@@ -946,7 +1004,12 @@ namespace client
 		I2PTunnelConnection::Write ((const uint8_t *)m_OutPacket.view ().data (), m_OutPacket.view ().size ());
 	}
 
-	/* Connect to the requested server; terminate on connection failure. */
+	// One accepted local connection waiting for its destination stream.
+	// If the listener has TLS, the TLS handshake is bounded by a 15 s
+	// timer before any stream is requested; otherwise the stream request
+	// starts immediately. On success the socket, optional TLS wire and
+	// stream move into an I2PTunnelConnection through ReplaceHandler();
+	// failure terminates the handler and closes only what it still owns.
 	class I2PClientTunnelHandler : public I2PServiceHandler, public std::enable_shared_from_this<I2PClientTunnelHandler>
 	{
 	public:
@@ -1236,13 +1299,15 @@ namespace client
 		// Invalidate callbacks from a previous run so a restart cannot be
 		// disturbed by a late resolver or acceptor completion.
 		++m_Generation;
+		CancelResolver ();
+		CancelTargetResolvers ();
 		m_Endpoint.port (m_Port);
 		boost::system::error_code ec;
 		auto addr = boost::asio::ip::make_address (m_Address, ec);
 		if (!ec)
 			m_Endpoint.address (addr);
-		else
-			Resolve (nullptr);
+		else if (!Resolve (nullptr))
+			LogPrint (eLogWarning, "I2PTunnel: Server tunnel address resolution unavailable for ", m_Name);
 		{
 			std::lock_guard<std::mutex> lock (m_TargetsMutex);
 			m_ResolvedTargets.clear ();
@@ -1297,9 +1362,7 @@ namespace client
 		++m_Generation; // invalidates every outstanding completion
 		DetachAcceptor ();
 		CancelResolver ();
-		for (const auto & resolver : m_TargetResolvers)
-			if (resolver) resolver->cancel ();
-		m_TargetResolvers.clear ();
+		CancelTargetResolvers ();
 		{
 			std::lock_guard<std::mutex> lock (m_TargetsMutex);
 			m_ResolvedTargets.clear ();
@@ -1322,14 +1385,32 @@ namespace client
 		}
 		std::weak_ptr<I2PServerTunnel> weakSelf = std::static_pointer_cast<I2PServerTunnel> (weak_from_this ().lock ());
 		const auto generation = m_Generation.load ();
-		resolver->async_resolve (m_Address, "",
-			[weakSelf, generation, stream] (
-				const boost::system::error_code & ecode, boost::asio::ip::tcp::resolver::results_type endpoints)
+		try
+		{
+			resolver->async_resolve (m_Address, "",
+				[weakSelf, generation, stream] (
+					const boost::system::error_code & ecode, boost::asio::ip::tcp::resolver::results_type endpoints)
+				{
+					auto self = weakSelf.lock ();
+					if (!self || self->m_Generation.load () != generation)
+					{
+						// The tunnel stopped or restarted while this stream waited
+						// for resolution. Never leave the accepted stream unowned.
+						if (stream) stream->AbortWithReset ();
+						return;
+					}
+					self->HandleResolve (ecode, std::move (endpoints), stream);
+				});
+		}
+		catch (const std::exception &)
+		{
 			{
-				auto self = weakSelf.lock ();
-				if (!self || self->m_Generation.load () != generation) return;
-				self->HandleResolve (ecode, std::move (endpoints), stream);
-			});
+				std::lock_guard<std::mutex> lock (m_ResolverMutex);
+				if (m_Resolver == resolver) m_Resolver = nullptr;
+			}
+			if (stream) stream->AbortWithReset ();
+			return false;
+		}
 		return true;
 	}
 
@@ -1356,6 +1437,12 @@ namespace client
 		}
 		if (!ecode)
 		{
+			if (endpoints.empty ())
+			{
+				LogPrint (eLogError, "I2PTunnel: Resolver returned no address for ", m_Address);
+				if (stream) stream->AbortWithReset ();
+				return;
+			}
 			bool found = false;
 			boost::asio::ip::tcp::endpoint ep;
 			if (m_LocalAddress)
@@ -1423,7 +1510,10 @@ namespace client
 			// A hostname target is resolved asynchronously; a stream arriving
 			// before the answer exists is reset instead of blocking the service.
 			auto resolver = std::make_shared<boost::asio::ip::tcp::resolver> (GetService ());
-			m_TargetResolvers.push_back (resolver);
+			{
+				std::lock_guard<std::mutex> lock (m_TargetsMutex);
+				m_TargetResolvers.push_back (resolver);
+			}
 			std::weak_ptr<I2PServerTunnel> weakSelf
 				= std::static_pointer_cast<I2PServerTunnel> (weak_from_this ().lock ());
 			const auto generation = m_Generation.load ();
@@ -1436,6 +1526,17 @@ namespace client
 					self->HandleTargetResolve (ecode, std::move (endpoints), localPort);
 				});
 		}
+	}
+
+	void I2PServerTunnel::CancelTargetResolvers ()
+	{
+		std::vector<std::shared_ptr<boost::asio::ip::tcp::resolver>> resolvers;
+		{
+			std::lock_guard<std::mutex> lock (m_TargetsMutex);
+			resolvers.swap (m_TargetResolvers);
+		}
+		for (const auto & resolver : resolvers)
+			if (resolver) resolver->cancel ();
 	}
 
 	void I2PServerTunnel::HandleTargetResolve (const boost::system::error_code & ecode,
@@ -1811,10 +1912,19 @@ namespace client
 			handler->Terminate ();
 			return;
 		}
-		if (m_LocalAddress)
-			conn->Connect (*m_LocalAddress);
-		else
-			conn->Connect (m_IsUniqueLocal);
+		try
+		{
+			if (m_LocalAddress)
+				conn->Connect (*m_LocalAddress);
+			else
+				conn->Connect (m_IsUniqueLocal);
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "I2PTunnel: Backend connection initiation failed");
+			I2PServiceHandler * handler = conn.get ();
+			handler->Terminate ();
+		}
 	}
 
 	std::shared_ptr<I2PTunnelConnection> I2PServerTunnel::CreateI2PConnection (
@@ -1827,12 +1937,15 @@ namespace client
 		std::shared_ptr<ClientDestination> localDestination, const std::string & host, uint16_t inport, bool gzip,
 		bool i2pheaders, uint16_t proxyPort)
 		: I2PServerTunnel (name, address, port, localDestination, inport, gzip)
-		, m_Host (host)
 		, m_I2PHeaders (i2pheaders)
 		, m_Policy (std::make_shared<I2PServerTunnelHTTPPolicy> ())
 		, m_ProxyPort (proxyPort)
 	{
-		m_Policy->SetHostOverride (host);
+		std::string normalized;
+		if (!NormalizeHostHeaderValue (host, normalized))
+			throw std::invalid_argument ("Invalid server tunnel hostoverride");
+		m_Host = std::move (normalized);
+		m_Policy->SetHostOverride (m_Host);
 	}
 
 	void I2PServerTunnelHTTP::Start ()
@@ -1878,8 +1991,11 @@ namespace client
 
 	void I2PServerTunnelHTTP::SetHostOverride (const std::string & host)
 	{
-		m_Host = host;
-		m_Policy->SetHostOverride (host);
+		std::string normalized;
+		if (!NormalizeHostHeaderValue (host, normalized))
+			throw std::invalid_argument ("Invalid server tunnel hostoverride");
+		m_Policy->SetHostOverride (normalized);
+		m_Host = std::move (normalized);
 	}
 
 	bool I2PServerTunnelHTTP::SetSpoofedHost (uint16_t port, const std::string & host, std::string & error)
@@ -1910,22 +2026,23 @@ namespace client
 	std::shared_ptr<I2PTunnelConnection> I2PServerTunnelHTTP::CreateI2PConnection (
 		std::shared_ptr<i2p::stream::Stream> stream, const boost::asio::ip::tcp::endpoint & target)
 	{
-		if (m_I2PHeaders && (m_XI2P.empty () || stream->GetRemoteIdentity () != m_From.lock ()))
+		if (!stream) return nullptr;
+		std::string identityHeaders;
+		if (m_I2PHeaders)
 		{
 			auto from = stream->GetRemoteIdentity ();
 			if (!from) return nullptr;
-			m_From = from;
 			std::stringstream ss;
 			ss << X_I2P_DEST_B32 << ": " << context.GetAddressBook ().ToAddress (from->GetIdentHash ()) << "\r\n";
 			ss << X_I2P_DEST_HASH << ": " << from->GetIdentHash ().ToBase64 () << "\r\n";
 			ss << X_I2P_DEST_B64 << ": " << from->ToBase64 () << "\r\n";
-			m_XI2P = ss.str ();
+			identityHeaders = ss.str ();
 		}
 		// `spoofedhost.&lt;port&gt;` wins over the `hostoverride` fallback
 		// for the port the client connected to.
-		const auto host = m_Policy->HostFor (stream->GetLocalPort ());
+		const auto host = m_Policy->HostFor (stream->GetLocalPort ()); // stream already checked above
 		return std::make_shared<I2PServerTunnelConnectionHTTP> (
-			shared_from_this (), stream, target, host, m_XI2P, GetSSLCtx (), m_Policy);
+			shared_from_this (), stream, target, host, identityHeaders, GetSSLCtx (), m_Policy);
 	}
 
 	I2PServerTunnelIRC::I2PServerTunnelIRC (const std::string & name, const std::string & address, uint16_t port,
@@ -1933,6 +2050,11 @@ namespace client
 		: I2PServerTunnel (name, address, port, localDestination, inport, gzip)
 		, m_WebircPass (webircpass)
 	{
+	}
+
+	I2PServerTunnelIRC::~I2PServerTunnelIRC ()
+	{
+		if (!m_WebircPass.empty ()) OPENSSL_cleanse (m_WebircPass.data (), m_WebircPass.size ());
 	}
 
 	std::shared_ptr<I2PTunnelConnection> I2PServerTunnelIRC::CreateI2PConnection (
@@ -1955,7 +2077,8 @@ namespace client
 			error = "local port must not be zero";
 			return false;
 		}
-		if (host.empty () || host.size () > FilterDefinition::MAX_TARGET_LENGTH)
+		if (host.empty () || host.size () > FilterDefinition::MAX_TARGET_LENGTH
+			|| std::any_of (host.begin (), host.end (), [] (unsigned char ch) { return ch <= 0x20 || ch == 0x7f; }))
 		{
 			error = "invalid target host";
 			return false;
@@ -2076,6 +2199,15 @@ namespace client
 		}
 	}
 
+	void I2PServerTunnelHTTPPolicy::SetHostOverride (std::string host)
+	{
+		std::string normalized;
+		if (!NormalizeHostHeaderValue (host, normalized))
+			throw std::invalid_argument ("Invalid server tunnel hostoverride");
+		std::lock_guard<std::mutex> lock (m_Mutex);
+		m_HostOverride = std::move (normalized);
+	}
+
 	bool I2PServerTunnelHTTPPolicy::SetSpoofedHost (uint16_t port, std::string host, std::string & error)
 	{
 		error.clear ();
@@ -2084,7 +2216,8 @@ namespace client
 			error = "spoofedHost port must not be zero";
 			return false;
 		}
-		if (host.empty () || host.size () > MAX_PATTERN_LENGTH || host.find_first_of ("\r\n\t ") != std::string::npos)
+		std::string normalized;
+		if (!NormalizeHostHeaderValue (host, normalized) || normalized.empty ())
 		{
 			error = "invalid spoofedHost value";
 			return false;
@@ -2095,7 +2228,7 @@ namespace client
 			error = "too many spoofedHost entries";
 			return false;
 		}
-		m_SpoofedHosts[port] = std::move (host);
+		m_SpoofedHosts[port] = std::move (normalized);
 		return true;
 	}
 
@@ -2163,13 +2296,37 @@ namespace client
 		m_TotalBan = static_cast<uint64_t> (totalBan);
 	}
 
+	// Header policy and POST/PUT throttle share one lock. The first
+	// request after the window resets totals and per-origin counts while
+	// retaining active per-origin bans; when per-peer throttling is
+	// active a missing authenticated origin is refused rather than
+	// pooled into a shared bucket, and a full origin table does not
+	// evict another peer's ban. Header bytes are only inspected and
+	// never logged.
 	I2PServerTunnelRequestDecision I2PServerTunnelHTTPPolicy::Check (std::string_view header, uint64_t nowSeconds,
 		const i2p::data::IdentHash * origin)
 	{
 		const bool isPost = IsPostMethod (header);
 		std::lock_guard<std::mutex> lock (m_Mutex);
+		const auto trimOws = [] (std::string_view text)
+		{
+			while (!text.empty () && (text.front () == ' ' || text.front () == '\t')) text.remove_prefix (1);
+			while (!text.empty () && (text.back () == ' ' || text.back () == '\t')) text.remove_suffix (1);
+			return text;
+		};
+		const auto startsWithIgnoreCase = [] (std::string_view text, std::string_view prefix)
+		{
+			if (text.size () < prefix.size ()) return false;
+			for (size_t i = 0; i < prefix.size (); ++i)
+				if (ToLowerAscii (text[i]) != ToLowerAscii (prefix[i])) return false;
+			return true;
+		};
 		size_t pos = 0;
 		bool requestLine = true;
+		bool sawUserAgent = false;
+		bool rejectsMissingUserAgent = false;
+		for (const auto & pattern : m_RejectUserAgents)
+			if (pattern == "none") rejectsMissingUserAgent = true;
 		while (pos < header.size ())
 		{
 			auto end = header.find ('\n', pos);
@@ -2184,23 +2341,35 @@ namespace client
 			if (line.empty ()) break;
 			auto colon = line.find (':');
 			if (colon == std::string_view::npos) continue;
-			auto name = line.substr (0, colon);
-			auto value = line.substr (colon + 1);
+			auto name = trimOws (line.substr (0, colon));
+			auto value = trimOws (line.substr (colon + 1));
 			if (m_RejectInproxy
-				&& (HeaderNameEquals (name, "X-Forwarded-For") || HeaderNameEquals (name, "Via")
+				&& (HeaderNameEquals (name, "X-Forwarded-For") || HeaderNameEquals (name, "X-Forwarded-Server")
+					|| HeaderNameEquals (name, "X-Forwarded-Host") || HeaderNameEquals (name, "Via")
 					|| HeaderNameEquals (name, "Forwarded")))
 				return I2PServerTunnelRequestDecision::eForbidden;
-			if (m_RejectReferer && HeaderNameEquals (name, "Referer"))
+			// Java rejects only absolute Referer URIs; a relative local
+			// referer is harmless and stays allowed.
+			if (m_RejectReferer && HeaderNameEquals (name, "Referer")
+				&& (startsWithIgnoreCase (value, "http://") || startsWithIgnoreCase (value, "https://")))
 				return I2PServerTunnelRequestDecision::eForbidden;
-			if (!m_RejectUserAgents.empty () && HeaderNameEquals (name, "User-Agent"))
+			if (HeaderNameEquals (name, "User-Agent"))
 			{
+				sawUserAgent = true;
+				if (m_RejectUserAgents.empty ()) continue;
 				std::string lower;
 				lower.reserve (value.size ());
 				for (char ch : value) lower.push_back (ToLowerAscii (ch));
+				// The proxy's own anonymity User-Agent is exempt, as in
+				// Java; the special `none` token matches an absent header
+				// below rather than a substring.
+				if (lower.starts_with ("myob")) continue;
 				for (const auto & pattern : m_RejectUserAgents)
-					if (lower.find (pattern) != std::string::npos) return I2PServerTunnelRequestDecision::eForbidden;
+					if (pattern != "none" && lower.find (pattern) != std::string::npos)
+						return I2PServerTunnelRequestDecision::eForbidden;
 			}
 		}
+		if (!sawUserAgent && rejectsMissingUserAgent) return I2PServerTunnelRequestDecision::eForbidden;
 		if (isPost && (m_PostLimit || m_PerPeer))
 		{
 			const auto deny = [this]

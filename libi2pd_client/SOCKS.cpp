@@ -54,6 +54,9 @@ namespace proxy
 	}
 	static const size_t socks_buffer_size = 8192;
 
+	// Choose the upstream transfer mode before binding a listener. An
+	// I2P destination never reaches the TCP resolver, and a malformed
+	// endpoint is rejected instead of falling back to a local exit.
 	SocksExitMode SelectSocksExit (std::string_view address, std::string_view type)
 	{
 		const bool i2pHost = i2p::client::IsI2PHost (address);
@@ -130,6 +133,12 @@ namespace proxy
 		return Step::Write;
 	}
 
+	// Consume at most 4096 bytes per call and retain only the negotiated
+	// payload after success. An incomplete HTTP header fails once 8192
+	// bytes have accumulated, a completed header must fit in 8192 bytes
+	// and parse exactly, and only a 200 response is accepted. Bytes
+	// following a complete reply are returned in Payload() for the
+	// tunnel pump.
 	SocksExitHandshake::Step SocksExitHandshake::Feed (std::string_view data)
 	{
 		if (data.empty () || data.size () > 4096 || m_Phase == Phase::Done || m_Phase == Phase::New) return Fail ();
@@ -617,7 +626,9 @@ namespace proxy
 				std::bind (&SOCKSHandler::SentSocksFailed, shared_from_this (), std::placeholders::_1));
 	}
 
-	/* All hope is lost beyond this point */
+	// Send one version-specific refusal reply. Write completion
+	// terminates the connection for both SOCKS4 and SOCKS5, so no
+	// further request bytes are ever interpreted.
 	void SOCKSHandler::SocksRequestFailed (SOCKSHandler::errTypes error)
 	{
 		if (!m_sock) return;
@@ -1186,8 +1197,14 @@ namespace proxy
 							Terminate ();
 							return;
 						}
+						auto server = GetServer ();
+						if (!server)
+						{
+							Terminate ();
+							return;
+						}
 						m_UDPTunnel = std::make_shared<i2p::client::I2PUDPClientTunnel> ("", addr,
-							GetServer ()->GetNextLocalUDPEndpoint (), owner->GetLocalDestination (), m_port, false,
+							server->GetNextLocalUDPEndpoint (), owner->GetLocalDestination (), m_port, false,
 							i2p::datagram::eDatagramV3);
 						boost::asio::post (owner->GetService (),
 							[self = shared_from_this ()] (void)
@@ -1217,6 +1234,10 @@ namespace proxy
 		Terminate ();
 	}
 
+	// The success reply has been written. For CONNECT the client socket
+	// and stream move into an I2PTunnelConnection, then any remaining
+	// request bytes are forwarded through it. For UDP ASSOCIATE the
+	// client socket stays as the tunnel's control channel.
 	void SOCKSHandler::SentSocksDone (const boost::system::error_code & ecode)
 	{
 		std::lock_guard lock (m_HandshakeMutex);
@@ -1228,7 +1249,7 @@ namespace proxy
 			if (m_cmd == CMD_CONNECT)
 			{
 				auto owner = GetOwner ();
-				if (owner && m_sock && m_sock->is_open ())
+				if (owner && m_sock && m_sock->is_open () && m_stream)
 				{
 					if (Kill ()) return;
 					auto connection = std::make_shared<i2p::client::I2PTunnelConnection> (
@@ -1400,12 +1421,11 @@ namespace proxy
 
 	template <typename Socket> void SOCKSHandler::SocksUpstreamSuccess (std::shared_ptr<Socket> & upstreamSock)
 	{
-		if (!m_sock->is_open ())
+		if (!m_sock || !upstreamSock || !m_sock->is_open () || !upstreamSock->is_open ())
 		{
-			// check if the socket got closed during upstream handshake
-			LogPrint (eLogWarning, "SOCKS: Can't link to upstream because socket is closed");
-			upstreamSock = nullptr;
-			m_sock = nullptr;
+			// A late upstream handshake callback may race terminal cleanup,
+			// which clears both members and closes the sockets.
+			LogPrint (eLogWarning, "SOCKS: Can't link to upstream because a socket is closed");
 			Terminate ();
 			return;
 		}
@@ -1483,6 +1503,7 @@ namespace proxy
 	void SOCKSHandler::HandleUpstreamConnected (
 		const boost::system::error_code & ecode, const boost::asio::ip::tcp::endpoint &)
 	{
+		if (!m_sock) return;
 		if (ecode)
 		{
 			LogPrint (eLogWarning, "SOCKS: Could not connect to upstream proxy: ", ecode.message ());
@@ -1496,6 +1517,10 @@ namespace proxy
 	void SOCKSHandler::HandleUpstreamResolved (
 		const boost::system::error_code & ecode, boost::asio::ip::tcp::resolver::results_type endpoints)
 	{
+		// Resolver completion can arrive after Terminate() cleared the
+		// client socket; never create a replacement upstream socket for a
+		// retired handler.
+		if (!m_sock) return;
 		if (ecode)
 		{
 			// error resolving

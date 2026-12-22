@@ -147,6 +147,16 @@ namespace i2p::client
 
 	private:
 		using Offer = HTTPGzipOffer;
+		// Sanitize the header and decide whether to negotiate x-i2p-gzip.
+		// Server compression is offered only for a 200 shared text
+		// response with a known length in [1300, MaxServer], a matching
+		// negotiated offer and no sensitive or conflicting headers.
+		// Client decoding accepts only an explicitly negotiated 200
+		// response with no sensitive headers and bounds decoded bytes by
+		// MaxPlain. Requests carrying sensitive fields are filtered by
+		// HTTPGzipOffer before an offer is made. At most 16 filters are
+		// active globally; a server over the cap passes through, while a
+		// client decode fails closed.
 		Result Begin (std::string_view & input, bool server, bool negotiated)
 		{
 			const auto end = input.find ("\r\n\r\n");
