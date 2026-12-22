@@ -1545,7 +1545,7 @@ namespace client
 		std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::shared_ptr<SAMSession> session)
 	{
 		auto weak = weak_from_this ();
-		const auto service = m_Owner.GetService ();
+		auto & service = m_Owner.GetService ();
 		boost::asio::post (service,
 			[weak, leaseSet = std::move (leaseSet), session = std::move (session)] () mutable
 			{
