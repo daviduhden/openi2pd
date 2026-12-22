@@ -38,11 +38,16 @@ namespace i18n
 			, m_Plurals (plurals)
 			, m_Formula (formula) { };
 
-		// Get activated language name for administrative views
+		/// Internal catalog name for administrative views ("english",
+		/// "spanish", ...). The normalized tag is GetLanguageTag().
 		std::string GetLanguage () const { return m_Language; }
 
+		/// True when the catalog writes right-to-left text.
 		bool GetRTL () const { return m_RTL; }
 
+		/// Return the catalog translation, or borrow @a arg unchanged
+		/// when the key is absent. The returned view is valid while
+		/// this Locale and the caller's input storage remain alive.
 		std::string_view GetString (std::string_view arg) const
 		{
 			const auto it = m_Strings.find (arg);
@@ -56,6 +61,10 @@ namespace i18n
 			}
 		}
 
+		/// Select a plural form for English singular @a arg and plural
+		/// @a arg2, using @a arg2 as the catalog key. Counts 1 and -1
+		/// fall back to the singular; an out-of-range formula result
+		/// clamps to form zero, and an empty table falls back to English.
 		std::string GetPlural (const std::string & arg, const std::string & arg2, int n) const
 		{
 			const auto it = m_Plurals.find (arg2);
@@ -104,6 +113,11 @@ namespace i18n
 
 	namespace detail
 	{
+		// Format a translated catalog string with snprintf. With no
+		// arguments the format is returned verbatim; a negative sizing
+		// result or a write mismatch returns an empty string. The caller
+		// must pass the exact argument types the catalog contract
+		// checked; no escaping or truncation is added here.
 		template <typename... TArgs> std::string FormatPrintf (std::string_view format, TArgs &&... args)
 		{
 			if constexpr (sizeof...(TArgs) == 0)
@@ -125,6 +139,7 @@ namespace i18n
 	/*
 	 * @brief Get translation of string
 	 * @param arg String with message
+	 * @return Borrowed catalog view; an unknown key borrows @a arg.
 	 */
 	template <typename TValue> std::string_view tr (TValue && arg)
 	{
@@ -134,7 +149,8 @@ namespace i18n
 	/*
 	 * @brief Get translation of string and format it
 	 * @param arg String with message
-	 * @param args Array of arguments for string formatting
+	 * @param args Format arguments matching the checked printf contract
+	 * @return Formatted translation, or an empty string on format error.
 	 */
 	template <typename TValue, typename... TArgs> std::string tr (TValue && arg, TArgs &&... args)
 	{
@@ -144,9 +160,10 @@ namespace i18n
 
 	/*
 	 * @brief Get translation of string with plural forms
-	 * @param arg String with message in singular form
-	 * @param arg2 String with message in plural form
-	 * @param n Integer, used for selection of form
+	 * @param arg English singular key and fallback
+	 * @param arg2 English plural key and catalog lookup key
+	 * @param n Integer count used to select the form
+	 * @return Selected translation, or English fallback when absent.
 	 */
 	template <typename TValue, typename TValue2> std::string ntr (TValue && arg, TValue2 && arg2, int n)
 	{
@@ -155,10 +172,11 @@ namespace i18n
 
 	/*
 	 * @brief Get translation of string with plural forms and format it
-	 * @param arg String with message in singular form
-	 * @param arg2 String with message in plural form
-	 * @param n Integer, used for selection of form
-	 * @param args Array of arguments for string formatting
+	 * @param arg English singular key and fallback
+	 * @param arg2 English plural key and catalog lookup key
+	 * @param n Integer count used to select the form
+	 * @param args Format arguments matching the checked printf contract
+	 * @return Formatted translation, or an empty string on format error.
 	 */
 	template <typename TValue, typename TValue2, typename... TArgs>
 	std::string ntr (TValue && arg, TValue2 && arg2, int n, TArgs &&... args)

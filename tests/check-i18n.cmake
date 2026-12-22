@@ -37,9 +37,12 @@ endfunction()
 set(top "${PROJECT_ROOT}/build/CMakeLists.txt")
 set(i18n_cpp "${PROJECT_ROOT}/i18n/I18N.cpp")
 set(langs "${PROJECT_ROOT}/i18n/I18N_langs.h")
+set(english "${PROJECT_ROOT}/i18n/English.cpp")
 set(spanish "${PROJECT_ROOT}/i18n/Spanish.cpp")
 set(russian "${PROJECT_ROOT}/i18n/Russian.cpp")
 set(chinese "${PROJECT_ROOT}/i18n/ChineseSimplified.cpp")
+set(autoconf "${PROJECT_ROOT}/tools/autoconf_i2pd.cpp")
+set(mail "${PROJECT_ROOT}/mail/main.cpp")
 set(tui "${PROJECT_ROOT}/tui/main.cpp")
 set(tui_client "${PROJECT_ROOT}/tui/TuiClient.cpp")
 set(android_gradle "${PROJECT_ROOT}/android/app/build.gradle")
@@ -51,19 +54,22 @@ set(docs_index "${PROJECT_ROOT}/docs/index.md")
 set(config_doc "${PROJECT_ROOT}/docs/user-guide/configuration.md")
 set(sample_config "${PROJECT_ROOT}/contrib/i2pd.conf")
 
-foreach(path IN ITEMS "${top}" "${i18n_cpp}" "${langs}" "${spanish}" "${russian}"
-    "${chinese}" "${tui}" "${tui_client}" "${android_gradle}" "${locales}"
-    "${android_guard}" "${language_policy}" "${readme}" "${docs_index}"
-    "${config_doc}" "${sample_config}")
+foreach(path IN ITEMS "${top}" "${i18n_cpp}" "${langs}" "${english}" "${spanish}"
+    "${russian}" "${chinese}" "${autoconf}" "${mail}" "${tui}" "${tui_client}"
+    "${android_gradle}" "${locales}" "${android_guard}" "${language_policy}"
+    "${readme}" "${docs_index}" "${config_doc}" "${sample_config}")
   read_required("${path}" ignored)
 endforeach()
 
 read_required("${top}" cmake_text)
 read_required("${i18n_cpp}" i18n_text)
 read_required("${langs}" langs_text)
+read_required("${english}" english_text)
 read_required("${spanish}" spanish_text)
 read_required("${russian}" russian_text)
 read_required("${chinese}" chinese_text)
+read_required("${autoconf}" autoconf_text)
+read_required("${mail}" mail_text)
 read_required("${tui}" tui_text)
 if(tui_text MATCHES [=[SetStatus *[(] *"[^"]*" *[)]]=])
   message(FATAL_ERROR "Literal TUI status requires an explicit error flag")
@@ -90,6 +96,8 @@ foreach(catalog IN LISTS native_catalog_sources)
   endif()
 endforeach()
 
+assert_present("${english_text}" "English text is the canonical lookup key"
+  "English source/fallback catalog")
 assert_present("${langs_text}" "namespace spanish" "Spanish locale accessor")
 assert_present("${langs_text}" "namespace russian" "Russian locale accessor")
 assert_present("${langs_text}" "namespace chinese_simplified" "Chinese locale accessor")
@@ -106,6 +114,66 @@ if(tui_text MATCHES "[+][ \t\r\n]*i2p::i18n::tr")
   message(FATAL_ERROR "Materialize translated views across line breaks too")
 endif()
 assert_absent("${tui_text}" "+ i2p::i18n::tr (" "TUI translation concatenation must materialise std::string")
+# Interactive autoconf prompts and result/error output belong to the
+# shared catalogs, not raw std::cout/std::cerr literals. The wizard's
+# ASK* operands are translated by the macros and harvested by the
+# checker from those call sites.
+assert_present("${autoconf_text}"
+  [=[i2p::i18n::tr ("Language/Язык: ru, en, es, zh-Hans")]=]
+  "autoconf language prompt translation")
+assert_present("${autoconf_text}"
+  [=[i2p::i18n::tr ("Save File: (\"i2pd_.conf\"):")]=]
+  "autoconf save-file prompt translation")
+assert_present("${autoconf_text}"
+  [=[i2p::i18n::tr ("missing or unreadable file name")]=]
+  "autoconf missing-file diagnostic translation")
+assert_present("${autoconf_text}"
+  [=[i2p::i18n::tr ("file name too long")]=]
+  "autoconf overlong-name diagnostic translation")
+assert_present("${autoconf_text}"
+  [=[i2p::i18n::tr ("file name contains a NUL byte")]=]
+  "autoconf NUL-name diagnostic translation")
+assert_present("${autoconf_text}"
+  [=[i2p::i18n::tr ("Cannot write configuration file: %s", outFileName.c_str ())]=]
+  "autoconf write-failure diagnostic translation")
+assert_present("${autoconf_text}" [=[answ == "sí"]=]
+  "autoconf accepts the localized Spanish affirmative token")
+assert_present("${autoconf_text}" [=[answ == "да"]=]
+  "autoconf accepts the localized Russian affirmative token")
+assert_absent("${autoconf_text}" [=[std::cout << "Save File]=]
+  "autoconf save-file prompt must stay translated")
+assert_absent("${autoconf_text}" [=[std::cerr << "missing or unreadable file name"]=]
+  "autoconf missing-file error must stay translated")
+assert_absent("${autoconf_text}" [=[std::cerr << "file name too long"]=]
+  "autoconf overlong-name error must stay translated")
+assert_absent("${autoconf_text}" [=[std::cerr << "file name contains a NUL byte"]=]
+  "autoconf NUL-name error must stay translated")
+assert_present("${mail_text}" [=[tr ("Mail accepted by server")]=]
+  "optional mail client uses the shared catalog")
+
+# The checker must harvest every interactive frontend, not only direct
+# tr literals, and must keep command syntax verbatim in translations.
+read_required("${PROJECT_ROOT}/i18n/check-i18n-catalogs.pl" native_guard)
+assert_present("${native_guard}" "mail/main.cpp" "mail client harvest source")
+assert_present("${native_guard}" "ASKYN_MACRO" "autoconf macro harvest")
+assert_present("${native_guard}" [=[ntr\s*\(]=] "plural source-key harvest")
+assert_present("${native_guard}" "leading space mismatch" "leading separator check")
+assert_present("${native_guard}" "trailing space mismatch" "trailing separator check")
+assert_present("${native_guard}" "protected literal" "typed command/option literal check")
+assert_present("${native_guard}" "control character" "terminal control character check")
+assert_present("${spanish_text}" "Nivel de registro del daemon"
+  "Spanish daemon log label keeps the daemon qualifier")
+assert_present("${russian_text}" "Нет отменяемого пересева"
+  "Russian reseed cancellation wording")
+assert_present("${chinese_text}" "洪泛节点"
+  "Chinese floodfill label")
+assert_present("${chinese_text}" "没有可取消的重新播种任务"
+  "Chinese reseed terminology stays consistent")
+foreach(catalog_text IN ITEMS "${spanish_text}" "${russian_text}" "${chinese_text}")
+  assert_present("${catalog_text}" "Cannot write configuration file: %s"
+    "autoconf write-failure key present in every native catalog")
+endforeach()
+
 assert_present("${tui_client_text}" "--lang" "TUI language option")
 assert_present("${gradle_text}" "localeFilters += [\"en\", \"es\", \"ru\", \"zh-rCN\"]"
   "Android locale filters")
@@ -210,6 +278,17 @@ assert_present("${native_fixtures}" "win32 terminal failure probe"
 assert_present("${native_fixtures}"
   "rendered operands remain outside trusted label harvesting"
   "source harvesting must exclude rendered user data")
+read_required("${PROJECT_ROOT}/tests/i18n-catalog-fixtures.t" i18n_fixtures)
+assert_present("${i18n_fixtures}" "autoconf ASK* macro literals"
+  "native i18n fixtures cover wizard macro harvesting")
+assert_present("${i18n_fixtures}" "plural lookup is keyed by the English plural operand"
+  "native i18n fixtures cover ntr plural-key harvesting")
+assert_present("${i18n_fixtures}" "ternary tr() labels require catalog entries"
+  "native i18n fixtures cover ternary translation harvesting")
+assert_present("${i18n_fixtures}" "typed command and option literals stay verbatim"
+  "native i18n fixtures cover protected typed literals")
+assert_present("${i18n_fixtures}" "terminal C1 control characters are rejected"
+  "native i18n fixtures cover terminal control rejection")
 
 # The interpreter is passed by the test definition (configure-time
 # discovery); a run-time lookup made the contract depend on the ctest

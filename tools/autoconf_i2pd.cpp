@@ -4,10 +4,10 @@
  *
  * openi2pd: autoconf i2pd.
  *
- * Interactive i2pd.conf generator. It prompts in Russian or English for
- * clearnet or Yggdrasil-only mode and the individual paths and options,
- * then writes the assembled configuration to a chosen file. Terminal
- * input is length-bounded.
+ * Interactive i2pd.conf generator. It prompts in English, Russian,
+ * Spanish or Simplified Chinese for clearnet or Yggdrasil-only mode and
+ * the individual paths and options, then writes the assembled
+ * configuration to a chosen file. Terminal input is length-bounded.
  *
  */
 
@@ -84,14 +84,15 @@ namespace PreInitConfigs
 /// @brief Read a yes/no answer from the interactive configuration
 /// wizard.
 /// The answer is read as a whitespace-delimited token rather than one
-/// byte because the localized catalogs advertise multibyte answers:
-/// Spanish `s`/`sí` and Russian `д`/`да`. Accepting only ASCII would
-/// make the advertised prompt unusable in those languages. An
-/// unrecognized token re-asks in a loop (never recurses, so a scripted
-/// stdin cannot exhaust the stack); EOF keeps the safe default of "no".
+/// byte because the localized catalogs advertise Spanish `s` and
+/// Russian `д`. Accepting only ASCII would make the Russian prompt
+/// unusable. The spelled Spanish (`sí`) and Russian (`да`) answers and
+/// their plain/no forms are accepted as well. An unrecognized token
+/// re-asks in a loop (never recurses, so a scripted stdin cannot
+/// exhaust the stack); EOF keeps the safe default of "no".
 ///
-/// @return true for y/Y/s/S/д/Д, false for n/N/н/Н, EOF or input
-/// failure.
+/// @return true for y/Y/s/S/sí/si/д/да (and uppercase forms), false
+/// for n/N/no/н/нет (and uppercase forms), EOF or input failure.
 bool AskYN (void) noexcept
 {
 	for (;;)
@@ -104,8 +105,13 @@ bool AskYN (void) noexcept
 		{
 			return false;
 		}
-		if (answ == "y" || answ == "Y" || answ == "s" || answ == "S" || answ == "д" || answ == "Д") return true;
-		if (answ == "n" || answ == "N" || answ == "н" || answ == "Н") return false;
+		if (answ == "y" || answ == "Y" || answ == "s" || answ == "S" || answ == "sí" || answ == "Sí"
+			|| answ == "SÍ" || answ == "si" || answ == "Si" || answ == "SI" || answ == "д" || answ == "Д"
+			|| answ == "да" || answ == "Да" || answ == "ДА")
+			return true;
+		if (answ == "n" || answ == "N" || answ == "no" || answ == "No" || answ == "NO" || answ == "н"
+			|| answ == "Н" || answ == "нет" || answ == "Нет" || answ == "НЕТ")
+			return false;
 		// keep asking instead of consuming the stack with recursion
 	}
 }
@@ -117,7 +123,7 @@ void GetLanguage () noexcept
 	for (;;)
 	{
 		std::string lang;
-		std::cout << "Language/Язык: ru, en, es, zh-Hans\r\n";
+		std::cout << i2p::i18n::tr ("Language/Язык: ru, en, es, zh-Hans") << "\r\n";
 		if (!ReadToken (lang))
 		{
 			std::cerr << i2p::i18n::tr ("Input error, using English") << std::endl;
@@ -161,6 +167,8 @@ int main (void)
 	if (isOnlyYgg)
 	{
 #ifndef _WIN32
+		// Windows has no daemon mode, so the generated Yggdrasil-only
+		// profile omits daemon=true there.
 		conf << "daemon=true\r\n";
 #endif
 		conf << AutoConf::PreInitConfigs::yggOnlyConf;
@@ -206,7 +214,6 @@ int main (void)
 				"certsdir", AutoConf::Regexps::path);
 			ASKYN_MACRO (
 				"Use a different path for the PID file?", "Enter path for pidfile", "pidfile", AutoConf::Regexps::path);
-			//ASKYN_MACRO("logYN","log","log",AutoConf::Regexps::any);
 			ASKYN_MACRO ("Do you need to change the default log level?",
 				"Enter log level (warn, info, none, critical, error, debug)", "loglevel",
 				AutoConf::Regexps::any); // TODO: word type
@@ -261,18 +268,18 @@ int main (void)
 	std::cout << i2p::i18n::tr ("Config: ") << std::endl;
 	std::cout << conf.str () << std::endl;
 	//TODO: To Constexpr
-	std::cout << "Save File: (\"i2pd_.conf\"):";
+	std::cout << i2p::i18n::tr ("Save File: (\"i2pd_.conf\"):");
 	std::array<char, AutoConf::MAX_INPUT_LENGTH + 2> nameBuffer { };
 	std::cin.getline (nameBuffer.data (), nameBuffer.size ());
 	const auto count = static_cast<std::size_t> (std::cin.gcount ());
 	if (std::cin.bad () || !count)
 	{
-		std::cerr << "missing or unreadable file name" << std::endl;
+		std::cerr << i2p::i18n::tr ("missing or unreadable file name") << std::endl;
 		return 1;
 	}
 	if (std::cin.fail ())
 	{
-		std::cerr << "file name too long" << std::endl;
+		std::cerr << i2p::i18n::tr ("file name too long") << std::endl;
 		return 1;
 	}
 	// getline counts the delimiter unless EOF ended a nonempty line.
@@ -282,12 +289,12 @@ int main (void)
 		outFileName.pop_back ();
 	if (outFileName.size () > AutoConf::MAX_INPUT_LENGTH)
 	{
-		std::cerr << "file name too long" << std::endl;
+		std::cerr << i2p::i18n::tr ("file name too long") << std::endl;
 		return 1;
 	}
 	if (outFileName.find ('\0') != std::string::npos)
 	{
-		std::cerr << "file name contains a NUL byte" << std::endl;
+		std::cerr << i2p::i18n::tr ("file name contains a NUL byte") << std::endl;
 		return 1;
 	}
 	if (outFileName.empty ()) outFileName = "i2pd_.conf";
@@ -295,7 +302,7 @@ int main (void)
 	// uses instead of truncating an existing file in place.
 	if (!i2p::fs::AtomicWrite (outFileName, conf.str ()))
 	{
-		std::cerr << "cannot write " << outFileName << std::endl;
+		std::cerr << i2p::i18n::tr ("Cannot write configuration file: %s", outFileName.c_str ()) << std::endl;
 		return 1;
 	}
 	return 0;

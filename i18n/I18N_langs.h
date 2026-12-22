@@ -5,6 +5,8 @@
  * openi2pd: I18N langs.
  *
  * Declares the locale accessor for each compiled-in language unit.
+ * Each accessor returns a fresh shared_ptr to an immutable Locale over
+ * static catalog tables; callers keep it alive while using its views.
  *
  */
 

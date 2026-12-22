@@ -23,17 +23,18 @@ namespace i18n
 {
 	namespace english // language namespace
 	{
-		// language name in lowercase
+		// Internal catalog name for administrative views; Select()
+		// publishes the normalized BCP-47 tag separately as "en".
 		static std::string language = "english";
 
-		// See for language plural forms here:
-		// Reference: Localization guide, plural forms and categories.
+		// English uses the singular form for 1 and -1 and the plural
+		// form for every other count, matching GetPlural()'s fallback.
 		static int plural (int n)
 		{
 			return n != 1 && n != -1 ? 1 : 0;
 		}
 
-		// Right to Left language?
+		// English is left-to-right; Locale stores this flag unchanged.
 		static bool rtl = false;
 
 		static const LocaleStrings strings {

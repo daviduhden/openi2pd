@@ -7,9 +7,10 @@
 # Compile-free contract for the native Spanish, Russian and Simplified
 # Chinese catalogs.
 #
-# It verifies key parity, placeholder and trailing-space parity,
+# It verifies key parity, placeholder and edge-space parity,
 # UTF-8/locale hygiene, plural-form arity, that every translatable
-# source literal has an entry, and that protocol/configuration
+# source literal and plural key has an entry, that protected command/
+# option literals remain verbatim, and that protocol/configuration
 # identifiers are never translated.
 #
 # It never compiles, runs a binary or writes a file.
@@ -50,6 +51,11 @@ my @sources = map { File::Spec->catfile( $root, split m{ / }x, $_ ) } (
     'daemon/Daemon.cpp',    'tools/autoconf_i2pd.cpp',
     'tui/TerminalUnix.cpp', 'tui/TerminalWin32.cpp'
 );
+# The optional mail client is built only when its target is enabled. It is
+# still harvested whenever the source tree contains it; minimal checker
+# fixtures without a mail/ directory remain valid.
+my @optional_sources = map { File::Spec->catfile( $root, split m{ / }x, $_ ) }
+  ('mail/main.cpp');
 
 my @errors;
 
@@ -82,9 +88,57 @@ sub unescape {
     # global substitutions cannot be correct: replacing "\n" first turns
     # the literal "\\n" (a backslash and an 'n') into a newline, so an
     # escaped key collides with the key that really carries a newline.
-    my %decode = ( n => "\n", t => "\t", '"' => '"', '\\' => '\\' );
-    $value =~ s/ \\([nt"\\]) /$decode{$1}/gex;
+    my %decode = ( n => "\n", r => "\r", t => "\t", '"' => '"', '\\' => '\\' );
+    $value =~ s/ \\([nrt"\\]) /$decode{$1}/gex;
     return $value;
+}
+
+sub forbidden_control {
+    my ($value) = @_;
+
+    # C0/DEL controls except layout tab/newline/CR are terminal hazards;
+    # UTF-8 C1 controls (U+0080..U+009F) include the old 8-bit CSI.
+    return 1 if $value =~ / [\x00-\x08\x0B\x0C\x0E-\x1F\x7F] /x;
+    return 1 if $value =~ / \xC2[\x80-\x9F] /x;
+    return 1 if $value =~ / \xE2\x80[\x8E\x8F\xAA-\xAE] /x;
+    return 1 if $value =~ / \xE2\x81[\xA6-\xA9] /x;
+    return 0;
+}
+
+sub protected_literals {
+    my ($key) = @_;
+    my @tokens;
+    while ( $key =~ / ( --[a-z][a-z0-9-]* ) /gx ) {
+        push @tokens, $1;
+    }
+    for my $word (qw(YES SHUTDOWN RESTART)) {
+        push @tokens, $word if $key =~ / \b \Q$word\E \b /x;
+    }
+    if ( $key =~ / \b ON \b .* \b OFF \b /x ) {
+        push @tokens, 'ON', 'OFF';
+    }
+    for my $literal ( 'public|private', '[save]', 'history-on', 'history-off' ) {
+        push @tokens, $literal if index( $key, $literal ) >= 0;
+    }
+    my %seen;
+    return grep { !$seen{$_}++ } @tokens;
+}
+
+sub protected_literal_present {
+    my ( $value, $literal ) = @_;
+
+    # A flag such as --lang must not match a longer spelling such as
+    # --language; uppercase prompt commands are whole words too.
+    if ( $literal =~ / \A -- /x ) {
+        return $value =~ / (?<![A-Za-z0-9-]) \Q$literal\E (?![A-Za-z0-9-]) /x
+          ? 1
+          : 0;
+    }
+    if ( $literal =~ / \A (?: YES | SHUTDOWN | RESTART | ON | OFF ) \z /x ) {
+        return $value =~
+          / (?<![A-Za-z0-9_]) \Q$literal\E (?![A-Za-z0-9_]) /x ? 1 : 0;
+    }
+    return index( $value, $literal ) >= 0 ? 1 : 0;
 }
 
 sub parse_strings {
@@ -232,7 +286,7 @@ sub load_catalogs {
         fail("missing catalog $catalog->{path}") unless -f $catalog->{path};
         next                                     unless -f $catalog->{path};
         my $text = read_file( $catalog->{path} );
-        fail("BOM in $catalog->{path}")  if $text =~ / ^\xEF\xBB\xBF /x;
+        fail("BOM in $catalog->{path}")  if index( $text, "\xEF\xBB\xBF" ) >= 0;
         fail("CRLF in $catalog->{path}") if $text =~ / \r\n /x;
         fail("invalid UTF-8 in $catalog->{path}") unless valid_utf8($text);
         my $strings = parse_strings( $text, $catalog->{path} );
@@ -244,18 +298,36 @@ sub load_catalogs {
             my $value = $strings->{$key};
             fail("invalid UTF-8 value for '$key' in $catalog->{path}")
               unless valid_utf8($value);
+            fail("empty translation for '$key' in $catalog->{path}")
+              if $key ne '' && $value eq '';
+            fail("control character in key '$key' in $catalog->{path}")
+              if forbidden_control($key);
+            fail("control character in value for '$key' in $catalog->{path}")
+              if forbidden_control($value);
             my $want = placeholders($key);
             my $got  = placeholders($value);
             fail( "placeholder mismatch for '$key' in $catalog->{path}",
                 " ($want != $got)" )
               if $want ne $got;
 
-            # A trailing space in the English key is a word separator in a
-            # composed TUI line. If a translation stores its last word
-            # without it, the next label runs into the sentence, so treat a
-            # lost space as a defect.
-            if ( $key =~ / \ $ /x && $value !~ / \ $ /x ) {
-                fail("trailing space lost for '$key' in $catalog->{path}");
+            # Composition separators are load-bearing on both sides: a
+            # lost or added leading/trailing space shifts the next label
+            # or prefix into the sentence. Compare the exact runs.
+            my ($key_lead)   = $key   =~ / ^ ( [ ]* ) /x;
+            my ($value_lead) = $value =~ / ^ ( [ ]* ) /x;
+            fail("leading space mismatch for '$key' in $catalog->{path}")
+              if $key_lead ne $value_lead;
+            my ($key_trail)   = $key   =~ / ( [ ]* ) \z /x;
+            my ($value_trail) = $value =~ / ( [ ]* ) \z /x;
+            fail("trailing space mismatch for '$key' in $catalog->{path}")
+              if $key_trail ne $value_trail;
+
+            # Command words, prompt syntax and CLI flags are typed or
+            # passed back verbatim. Translating them produces a prompt the
+            # parser rejects.
+            for my $literal ( protected_literals($key) ) {
+                fail("protected literal '$literal' changed for '$key' in $catalog->{path}")
+                  unless protected_literal_present( $value, $literal );
             }
         }
 
@@ -329,11 +401,20 @@ for my $catalog ( @catalogs[ 1 .. $#catalogs ] ) {
     }
 }
 
-# Every translatable source literal must exist in all three catalogs.
+sub add_literal_run {
+    my ( $keys, $run ) = @_;
+    return unless defined $run;
+    my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
+    $keys->{ unescape( join '', @parts ) } = 1;
+}
+
+# Every translatable source literal must exist in all three catalogs,
+# and every source plural key must exist in their plural tables.
 sub harvest {
     my ($path) = @_;
     my $text = read_file($path);
     my %keys;
+    my %plurals;
 
     # Match repository identities, not native filesystem separators.
     # Keep the original path for reads and diagnostics on Windows.
@@ -346,22 +427,42 @@ sub harvest {
     my $literal_run = qr/ ((?:"(?:[^"\\]|\\.)*"\s*)+) /x;
     if ( $source =~ m{ \Atui/Terminal(?:Unix|Win32)\.cpp\z }x ) {
         while ( $text =~ /\bg_Error\s*=\s*$literal_run/gx ) {
-            my $run   = $1;
-            my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
-            $keys{ unescape( join '', @parts ) } = 1;
+            add_literal_run( \%keys, $1 );
         }
     }
     while ( $text =~ /\btr\s*\(\s*$literal_run/gx ) {
-        my @lits = $1 =~ / "((?:[^"\\]|\\.)*)" /gx;
-        $keys{ unescape( join( '', @lits ) ) } = 1;
+        add_literal_run( \%keys, $1 );
+    }
+    while ( $text =~ /\btr\s*\(\s*\w[\w.>-]*\s*\?\s*$literal_run\s*:\s*$literal_run/gx )
+    {
+        my ( $yes, $no ) = ( $1, $2 );
+        add_literal_run( \%keys, $yes );
+        add_literal_run( \%keys, $no );
     }
     while ( $text =~ /\bSetStatus\s*\(\s*$literal_run/gx ) {
-        my @lits = $1 =~ / "((?:[^"\\]|\\.)*)" /gx;
-        $keys{ unescape( join( '', @lits ) ) } = 1;
+        add_literal_run( \%keys, $1 );
     }
     while ( $text =~ /\bBeginPrompt\s*\([^,]+,\s*$literal_run/gx ) {
-        my @lits = $1 =~ / "((?:[^"\\]|\\.)*)" /gx;
-        $keys{ unescape( join( '', @lits ) ) } = 1;
+        add_literal_run( \%keys, $1 );
+    }
+    while ( $text =~ /\bntr\s*\(\s*$literal_run\s*,\s*$literal_run/gx ) {
+        my $plural = $2;
+        add_literal_run( \%plurals, $plural );
+    }
+
+    # The configuration wizard passes its translatable operands through
+    # ASK* macros that call tr(A/B). Harvest those literal arguments;
+    # the config-key operands (C/B) are deliberately not translated.
+    if ( $source eq 'tools/autoconf_i2pd.cpp' ) {
+        while ( $text =~ /\bASKYN_MACRO\s*\(\s*$literal_run\s*,\s*$literal_run/gx )
+        {
+            my ( $first, $second ) = ( $1, $2 );
+            add_literal_run( \%keys, $first );
+            add_literal_run( \%keys, $second );
+        }
+        while ( $text =~ /\bASK_(?:BOOL|TEXT)\s*\(\s*$literal_run/gx ) {
+            add_literal_run( \%keys, $1 );
+        }
     }
 
     # Label helpers in the TUI translate internally; harvest literal
@@ -375,9 +476,7 @@ sub harvest {
         while ( $text =~ / \bTAB_(?:SHORT_)?NAMES\s*=\s*\{(.*?)\}; /sgx ) {
             my $table = $1;
             while ( $table =~ /$literal_run/gx ) {
-                my $run   = $1;
-                my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
-                $keys{ unescape( join '', @parts ) } = 1;
+                add_literal_run( \%keys, $1 );
             }
         }
         if ( my ($help) =
@@ -391,34 +490,66 @@ sub harvest {
                 $keys{$key} = 1 if length($key) && $key ne 'b / %';
             }
         }
+        # The status/torrent renderers translate entries from these
+        # fixed label tables through tr(table[index]).
+        while (
+            $text =~ /
+                \b std::array \s* (?: <[^>;]*> )? \s*
+                \b (?: labels | titles | tabNames | reasons ) \s*
+                (?: = \s* )? \{ (.*?) \} ;
+            /sgx
+          )
+        {
+            my $table = $1;
+            while ( $table =~ /$literal_run/gx ) {
+                add_literal_run( \%keys, $1 );
+            }
+        }
         while (
             $text =~ /\boption\s*\(\s*"(?:[^"\\]|\\.)*"\s*,\s*$literal_run/gx )
         {
-            my $run   = $1;
-            my @parts = $run =~ / "((?:[^"\\]|\\.)*)" /gx;
-            $keys{ unescape( join '', @parts ) } = 1;
+            add_literal_run( \%keys, $1 );
         }
         while ( $text =~ /\b(?:show|add)\s*\(\s*$literal_run/gx ) {
-            my @lits = $1 =~ / "((?:[^"\\]|\\.)*)" /gx;
-            $keys{ unescape( join( '', @lits ) ) } = 1;
+            add_literal_run( \%keys, $1 );
+        }
+        while ( $text =~ /\balert\s*\(\s*$literal_run/gx ) {
+            add_literal_run( \%keys, $1 );
         }
     }
-    return \%keys;
+    return ( \%keys, \%plurals );
 }
 
 sub check_source_literals {
     my %used;
-    for my $source (@sources) {
-        fail("missing source $source") unless -f $source;
-        next                           unless -f $source;
-        my $keys = harvest($source);
-        $used{$_} = $source for keys %$keys;
+    my %used_plurals;
+    my @all_sources = ( @sources, @optional_sources );
+    for my $source (@all_sources) {
+        unless ( -f $source ) {
+            if ( grep { $_ eq $source } @optional_sources ) {
+                my ( undef, $directory ) = File::Spec->splitpath($source);
+                fail("missing source $source") if length($directory) && -d $directory;
+                next;
+            }
+            fail("missing source $source");
+            next;
+        }
+        my ( $keys, $plurals ) = harvest($source);
+        $used{$_}         = $source for keys %$keys;
+        $used_plurals{$_} = $source for keys %$plurals;
     }
     for my $key ( sort keys %used ) {
         for my $catalog (@catalogs) {
             fail(
 "$catalog->{name} catalog is missing source literal '$key' ($used{$key})"
             ) unless exists $catalog->{strings}{$key};
+        }
+    }
+    for my $key ( sort keys %used_plurals ) {
+        for my $catalog (@catalogs) {
+            fail(
+"$catalog->{name} catalog is missing plural source literal '$key' ($used_plurals{$key})"
+            ) unless exists $catalog->{plurals}{$key};
         }
     }
     return;
@@ -467,14 +598,23 @@ set;
 
 =item *
 
-a printf conversion set differs from the English key, or a trailing separator
-space was dropped;
+a printf conversion set differs from the English key, a leading or trailing
+separator space was lost or added, a non-layout C0/DEL/C1/bidi control appears
+in a key or value, or a non-empty key has an empty translation;
+
+=item *
+
+a protocol command word or option syntax that the UI asks the operator to type
+(C<YES>, C<SHUTDOWN>, C<RESTART>, C<ON>/C<OFF>, an option such as C<--lang>, or
+the prompt literals C<public|private>, C<[save]>, C<history-on> and
+C<history-off>) was changed in a translation;
 
 =item *
 
 a plural group has the wrong arity for its language (two forms for Spanish,
 three for Russian, one for Simplified Chinese), an empty form, or a key set
-that differs from the other catalogs;
+that differs from the other catalogs, or an C<ntr> source plural key is
+missing from a catalog;
 
 =item *
 
@@ -486,8 +626,12 @@ translated; or
 =item *
 
 a translatable literal harvested from F<tui/main.cpp>,
-F<libi2pd_client/HTTPProxy.cpp>, F<daemon/Daemon.cpp> or
-F<tools/autoconf_i2pd.cpp> has no entry in one of the catalogs.
+F<tui/TerminalUnix.cpp>, F<tui/TerminalWin32.cpp>,
+F<libi2pd_client/HTTPProxy.cpp>, F<daemon/Daemon.cpp>,
+F<tools/autoconf_i2pd.cpp> or F<mail/main.cpp> has no entry in one of the
+catalogs. The mail client is optional in minimal fixtures, but is harvested
+whenever present; the configuration wizard's C<ASKYN_MACRO>, C<ASK_BOOL> and
+C<ASK_TEXT> operands are harvested together with its direct C<tr> calls.
 
 =back
 
@@ -500,8 +644,12 @@ and a translation stored against a single fragment would never match.
 Backslash escapes are decoded in one left-to-right pass, so a key whose
 literal text carries a backslash followed by the letter C<n> stays distinct
 from a key that carries a real newline character. Harvested call sites are
-C<tr(...)>, C<SetStatus(...)>, C<BeginPrompt(...)> and, in F<tui/main.cpp>
-only, the label helpers C<show(...)> and C<add(...)>.
+C<tr(...)>, C<ntr(...)> plural keys, C<SetStatus(...)>, C<BeginPrompt(...)>,
+the C<ASKYN_MACRO>/C<ASK_BOOL>/C<ASK_TEXT> wizard literals, the terminal
+C<g_Error> assignment and, in F<tui/main.cpp> only, the label helpers
+C<show(...)>, C<add(...)>, C<alert(...)>, C<option(...)>, the tab-name and
+label arrays and the C<DrawHelp> description lines. Runtime rows, protocol
+tokens and user data remain outside harvesting.
 
 Printf operands are compared in their original argument order, including
 integer width/precision operands and length modifiers. Literal C<%%> is
@@ -528,4 +676,6 @@ required, which is why the check runs on OpenBSD base Perl.
 
 Read-only: no file is written, no program is compiled and no network is used.
 Diagnostics quote catalog keys but never a credential; catalogs contain UI
-text only.
+text only. Control-character checks keep terminal escape and bidi sequences
+out of trusted UI rows, and protected-literal checks keep typed command words
+and CLI option names verbatim.

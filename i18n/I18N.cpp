@@ -31,6 +31,9 @@ namespace i18n
 {
 	namespace
 	{
+		// One immutable pair of catalog and normalized tag. Readers
+		// keep the shared_ptr alive across the whole lookup, so a switch
+		// cannot remap or free the table underneath them.
 		struct Selection
 		{
 			std::shared_ptr<const Locale> locale;
@@ -46,9 +49,8 @@ namespace i18n
 		std::string Normalize (std::string_view tag)
 		{
 			// POSIX codesets do not select a different message catalog.
-			//
-			// Modifiers are handled separately so Chinese script intent is
-			// never silently discarded with an encoding suffix.
+			// Drop both `.codeset` and `@modifier` here; Select() re-reads
+			// an `@` script modifier from the original input for Chinese.
 			tag = tag.substr (0, tag.find_first_of (".@"));
 			std::string value;
 			value.reserve (tag.size ());
@@ -62,6 +64,11 @@ namespace i18n
 			return value;
 		}
 
+		// Accept zh, zh-Hans, zh-CN, zh-SG and further subtags. The
+		// Hans/Hant script is recognized only in the first subtag
+		// position; a later explicit script returns false. zh-Hant and
+		// unknown tags fall back to English instead of displaying
+		// Simplified text.
 		bool IsSimplifiedChinese (std::string_view tag)
 		{
 			if (tag == "zh") return true;
@@ -82,6 +89,9 @@ namespace i18n
 			return true;
 		}
 
+		// Guard the normalized tag before it selects a catalog:
+		// lowercase ASCII alphanumeric subtags of 1..8 bytes, each
+		// separated by one hyphen, with no leading or trailing hyphen.
 		bool ValidTag (std::string_view tag)
 		{
 			std::size_t length = 0;
@@ -100,6 +110,9 @@ namespace i18n
 			return length != 0;
 		}
 
+		// Resolve one raw tag to an immutable selection. English is the
+		// default for empty, malformed, unknown and Traditional Chinese
+		// input; only es, ru and Simplified Chinese have catalogs.
 		std::shared_ptr<const Selection> Select (const std::string & value)
 		{
 			const auto requested = Normalize (value);
@@ -136,6 +149,10 @@ namespace i18n
 			return std::make_shared<const Selection> (Selection { std::move (locale), std::move (tag) });
 		}
 
+		// First non-empty variable wins in POSIX precedence order;
+		// an unset or empty candidate is skipped, and an empty result
+		// selects English. Windows copies the value because _dupenv_s
+		// returns a heap copy that is freed immediately.
 		std::string EnvironmentLanguage ()
 		{
 			for (const char * name : { "LC_ALL", "LC_MESSAGES", "LANG" })
@@ -164,6 +181,8 @@ namespace i18n
 			// Standalone tools do not call SetLanguage themselves. Resolve the
 			// environment once on first use so LC_ALL/LC_MESSAGES/LANG selects a
 			// catalog without every tool duplicating the initialization.
+			// The strong compare-exchange publishes the winner's selection;
+			// losing first callers return that same immutable pair.
 			auto selection = g_Selection.Load ();
 			if (selection) return selection;
 			std::call_once (g_NumericLocale, [] { setlocale (LC_NUMERIC, "C"); });
@@ -173,6 +192,9 @@ namespace i18n
 		}
 	} // namespace
 
+	// An empty tag resolves the environment at call time. Later lookups
+	// snapshot the new selection atomically; LC_NUMERIC is pinned once
+	// and is never changed by language switching.
 	void SetLanguage (const std::string & tag)
 	{
 		std::call_once (g_NumericLocale, [] { setlocale (LC_NUMERIC, "C"); });
