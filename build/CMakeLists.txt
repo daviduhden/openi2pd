@@ -291,7 +291,14 @@ if(WITH_TORRENTS)
     OPTIONAL_COMPONENTS container)
   set(I2PD_BOOST_MIN_VERSION 1.81)
   set(I2PD_BOOST_COMPONENTS program_options json url)
-  set(I2PD_BOOST_OPTIONAL_COMPONENTS container)
+  if(TARGET Boost::container)
+    # The static libi2pdclient export records the private Container link
+    # edge, so an installed consumer must discover the same component.
+    list(APPEND I2PD_BOOST_COMPONENTS container)
+    set(I2PD_BOOST_OPTIONAL_COMPONENTS "")
+  else()
+    set(I2PD_BOOST_OPTIONAL_COMPONENTS container)
+  endif()
 else()
   find_package(Boost 1.74 REQUIRED COMPONENTS program_options)
   set(I2PD_BOOST_MIN_VERSION 1.74)
@@ -516,36 +523,77 @@ set(CMAKE_REQUIRED_INCLUDES "${OPENSSL_INCLUDE_DIR}")
 # dependency.
 set(CMAKE_REQUIRED_LIBRARIES "${OPENSSL_SSL_LIBRARY};${OPENSSL_CRYPTO_LIBRARY}")
 set(CMAKE_TRY_COMPILE_TARGET_TYPE EXECUTABLE)
-if(I2PD_OPENSSL_KIND STREQUAL "OpenSSL")
-  check_cxx_source_compiles("
-#include <openssl/ssl.h>
+# Reference every probed capability that the selected build branch calls,
+# not only the provider fetches, so a mismatched header/library prefix
+# fails configure for the exact API surface the code will link.
+set(_i2pd_openssl_link_probe
+"#include <openssl/ssl.h>
 #include <openssl/asn1.h>
-#include <openssl/evp.h>
-#include <openssl/bn.h>
-#include <openssl/kdf.h>
-int main() {
-  const SSL_METHOD *m = TLS_method(); (void)m;
-  ASN1_STRING *s = ASN1_STRING_new(); ASN1_STRING_free(s);
-  EVP_PKEY *p = nullptr; char g[80]; size_t n = 0; BIGNUM *b = nullptr;
-  (void)EVP_PKEY_is_a(p, \"EC\"); (void)EVP_PKEY_get_group_name(p, g, sizeof(g), &n);
-  (void)EVP_PKEY_get_bn_param(p, \"n\", &b); BN_free(b);
-  EVP_MD *md = EVP_MD_fetch(nullptr, \"SHA256\", nullptr); EVP_MD_free(md);
-  EVP_CIPHER *c = EVP_CIPHER_fetch(nullptr, \"AES-256-CBC\", nullptr); EVP_CIPHER_free(c);
-  EVP_KDF *k = EVP_KDF_fetch(nullptr, \"HKDF\", nullptr); EVP_KDF_free(k);
-  return 0;
-}"
-    I2PD_OPENSSL_LINK_OK)
-else()
-  check_cxx_source_compiles("
-#include <openssl/ssl.h>
-#include <openssl/asn1.h>
-int main() {
-  const SSL_METHOD *m = TLS_method(); (void)m;
-  ASN1_STRING *s = ASN1_STRING_new(); ASN1_STRING_free(s);
-  return 0;
-}"
-    I2PD_OPENSSL_LINK_OK)
+")
+if(I2PD_HAVE_EVP_PKEY_IS_A OR I2PD_HAVE_EVP_PKEY_GROUP_NAME OR I2PD_HAVE_EVP_PKEY_BN_PARAM
+   OR I2PD_HAVE_EVP_MD_FETCH OR I2PD_HAVE_EVP_CIPHER_FETCH OR I2PD_HAVE_EVP_KDF_FETCH
+   OR I2PD_HAVE_EVP_EC_GEN OR I2PD_HAVE_EVP_PKEY_SIPHASH)
+  string(APPEND _i2pd_openssl_link_probe "#include <openssl/evp.h>\n")
 endif()
+if(I2PD_HAVE_EVP_PKEY_BN_PARAM)
+  string(APPEND _i2pd_openssl_link_probe "#include <openssl/bn.h>\n")
+endif()
+if(I2PD_HAVE_EVP_KDF_FETCH)
+  string(APPEND _i2pd_openssl_link_probe "#include <openssl/kdf.h>\n")
+endif()
+if(I2PD_HAVE_EVP_EC_GEN)
+  string(APPEND _i2pd_openssl_link_probe "#include <openssl/ec.h>\n")
+endif()
+string(APPEND _i2pd_openssl_link_probe
+"int main() {
+  const SSL_METHOD *m = TLS_method(); (void)m;
+  ASN1_STRING *s = ASN1_STRING_new(); ASN1_STRING_free(s);
+")
+if(I2PD_HAVE_EVP_PKEY_IS_A OR I2PD_HAVE_EVP_PKEY_GROUP_NAME OR I2PD_HAVE_EVP_PKEY_BN_PARAM
+   OR I2PD_HAVE_EVP_EC_GEN OR I2PD_HAVE_EVP_PKEY_SIPHASH)
+  string(APPEND _i2pd_openssl_link_probe "  EVP_PKEY *p = nullptr; (void)p;\n")
+endif()
+if(I2PD_HAVE_EVP_PKEY_IS_A)
+  string(APPEND _i2pd_openssl_link_probe "  (void)EVP_PKEY_is_a(p, \"EC\");\n")
+endif()
+if(I2PD_HAVE_EVP_PKEY_GROUP_NAME)
+  string(APPEND _i2pd_openssl_link_probe
+    "  char g[80]; size_t n = 0; (void)EVP_PKEY_get_group_name(p, g, sizeof(g), &n);\n")
+endif()
+if(I2PD_HAVE_EVP_PKEY_BN_PARAM)
+  string(APPEND _i2pd_openssl_link_probe
+    "  BIGNUM *b = nullptr; (void)EVP_PKEY_get_bn_param(p, \"n\", &b); BN_free(b);\n")
+endif()
+if(I2PD_HAVE_EVP_MD_FETCH)
+  string(APPEND _i2pd_openssl_link_probe
+    "  EVP_MD *md = EVP_MD_fetch(nullptr, \"SHA256\", nullptr); EVP_MD_free(md);\n")
+endif()
+if(I2PD_HAVE_EVP_CIPHER_FETCH)
+  string(APPEND _i2pd_openssl_link_probe
+    "  EVP_CIPHER *c = EVP_CIPHER_fetch(nullptr, \"AES-256-CBC\", nullptr); EVP_CIPHER_free(c);\n")
+endif()
+if(I2PD_HAVE_EVP_KDF_FETCH)
+  string(APPEND _i2pd_openssl_link_probe
+    "  EVP_KDF *k = EVP_KDF_fetch(nullptr, \"HKDF\", nullptr); EVP_KDF_free(k);\n")
+endif()
+if(I2PD_HAVE_EVP_EC_GEN)
+  string(APPEND _i2pd_openssl_link_probe
+    "  EVP_PKEY *ec = EVP_EC_gen(\"P-256\"); EVP_PKEY_free(ec);\n")
+endif()
+if(I2PD_HAVE_EVP_PKEY_SIPHASH)
+  string(APPEND _i2pd_openssl_link_probe
+    "  EVP_PKEY *sip = EVP_PKEY_new_raw_private_key(EVP_PKEY_SIPHASH, nullptr, reinterpret_cast<const unsigned char *>(\"0123456789abcdef\"), 16); EVP_PKEY_free(sip);\n")
+endif()
+if(I2PD_HAVE_SSL_SET1_DNSNAME)
+  string(APPEND _i2pd_openssl_link_probe
+    "  SSL *ssl = nullptr; if (ssl) (void)SSL_set1_dnsname(ssl, \"example.org\");\n")
+elseif(I2PD_HAVE_SSL_SET1_HOST)
+  string(APPEND _i2pd_openssl_link_probe
+    "  SSL *ssl = nullptr; if (ssl) (void)SSL_set1_host(ssl, \"example.org\");\n")
+endif()
+string(APPEND _i2pd_openssl_link_probe "  return 0;\n}\n")
+check_cxx_source_compiles("${_i2pd_openssl_link_probe}" I2PD_OPENSSL_LINK_OK)
+unset(_i2pd_openssl_link_probe)
 set(CMAKE_REQUIRED_INCLUDES "${_i2pd_saved_required_includes}")
 set(CMAKE_REQUIRED_LIBRARIES "${_i2pd_saved_required_libraries}")
 set(CMAKE_REQUIRED_LINK_OPTIONS "${_i2pd_saved_required_link_options}")

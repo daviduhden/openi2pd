@@ -44,6 +44,7 @@ install -D -m 644 $S/contrib/i2pd.service %{buildroot}/usr/lib/systemd/system/i2
 install -D -m 644 $S/man/i2pd.1 %{buildroot}/usr/share/man/man1/i2pd.1
 install -D -m 644 $S/LICENSE %{buildroot}/usr/share/licenses/i2pd/LICENSE
 install -D -m 644 $S/NOTICE %{buildroot}/usr/share/licenses/i2pd/NOTICE
+install -D -m 644 $S/contrib/static/BUNDLED-NOTICES %{buildroot}/usr/share/licenses/i2pd/BUNDLED-NOTICES
 install -D -m 644 $S/ChangeLog %{buildroot}/usr/share/doc/i2pd/ChangeLog
 install -D -m 644 $S/README.md %{buildroot}/usr/share/doc/i2pd/README.md
 cp -r $S/contrib/certificates %{buildroot}/usr/share/i2pd/certificates
@@ -75,6 +76,7 @@ fi
 %files
 %license /usr/share/licenses/i2pd/LICENSE
 %license /usr/share/licenses/i2pd/NOTICE
+%license /usr/share/licenses/i2pd/BUNDLED-NOTICES
 %doc /usr/share/doc/i2pd/ChangeLog
 %doc /usr/share/doc/i2pd/README.md
 /usr/bin/i2pd

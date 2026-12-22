@@ -25,9 +25,16 @@ include(CMakeFindDependencyMacro)
 # exported link interfaces. Component lists below describe the producer
 # build; they are not additional components requested by this consumer.
 find_dependency(Threads)
-find_dependency(Boost @I2PD_BOOST_MIN_VERSION@
-  COMPONENTS @I2PD_BOOST_COMPONENTS@
-  OPTIONAL_COMPONENTS @I2PD_BOOST_OPTIONAL_COMPONENTS@)
+set(_i2pd_boost_optional_components "@I2PD_BOOST_OPTIONAL_COMPONENTS@")
+if(_i2pd_boost_optional_components)
+  find_dependency(Boost @I2PD_BOOST_MIN_VERSION@
+    COMPONENTS @I2PD_BOOST_COMPONENTS@
+    OPTIONAL_COMPONENTS ${_i2pd_boost_optional_components})
+else()
+  find_dependency(Boost @I2PD_BOOST_MIN_VERSION@
+    COMPONENTS @I2PD_BOOST_COMPONENTS@)
+endif()
+unset(_i2pd_boost_optional_components)
 find_dependency(OpenSSL COMPONENTS Crypto SSL)
 find_dependency(ZLIB 1.2.11)
 

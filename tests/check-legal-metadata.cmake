@@ -128,6 +128,10 @@ assert_present("${rpm_spec}" "%doc LICENSE NOTICE" "RPM notice")
 assert_present("${rpm_git_spec}" "%doc LICENSE NOTICE" "RPM git notice")
 assert_present("${static_docs}" "src/NOTICE" "static package notice")
 assert_present("${static_docs}" "src/LICENSE" "static package licence")
+assert_present("${static_spec}" "contrib/static/BUNDLED-NOTICES"
+  "static RPM must install the bundled third-party notice inventory")
+assert_present("${static_spec}" "%license /usr/share/licenses/i2pd/BUNDLED-NOTICES"
+  "static RPM bundled notices must be marked as license")
 assert_present("${rpm_git_spec_license}" "LICENSE.i2pd-tools" "RPM tools licence")
 assert_absent("${build_cmake}" "docs/CC-BY-SA-4.0" "CMake must not install a standalone CC notice")
 assert_absent("${static_docs}" "CC-BY-SA-4.0" "static package must not ship a CC notice")

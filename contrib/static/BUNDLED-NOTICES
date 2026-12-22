@@ -1,0 +1,16 @@
+openi2pd static third-party notices
+
+The standalone i2pd binary is statically linked with the following
+third-party components. Their own licenses apply to those components and
+take precedence over the project notice.
+
+OpenSSL - Apache-2.0
+Boost (program_options, json, url) - BSL-1.0
+zlib - Zlib
+miniupnpc - BSD-3-Clause
+musl - MIT
+libstdc++ and libgcc - GPL-3.0-or-later with GCC Runtime Library Exception
+
+Project code and packaging remain under BSD-3-Clause; see LICENSE and
+NOTICE. The Debian static package carries the equivalent inventory in
+contrib/static/debian/copyright-bundled.

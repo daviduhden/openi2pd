@@ -49,6 +49,8 @@ read_file("${PROJECT_ROOT}/build/cmake/i2pdConfig.cmake" package_config)
 read_file("${PROJECT_ROOT}/contrib/rpm/i2pd.spec" rpm)
 read_file("${PROJECT_ROOT}/contrib/rpm/i2pd-git.spec" rpm_git)
 read_file("${PROJECT_ROOT}/contrib/static/package.sh" static_package)
+read_file("${PROJECT_ROOT}/contrib/static/BUNDLED-NOTICES" static_bundled_notices)
+read_file("${PROJECT_ROOT}/contrib/static/i2pd.spec" static_rpm_spec)
 read_file("${PROJECT_ROOT}/contrib/static/debian/control" static_debian_control)
 read_file("${PROJECT_ROOT}/contrib/static/debian/source/format" static_source_format)
 read_file("${PROJECT_ROOT}/contrib/openbsd/port/Makefile" openbsd_port_make)
@@ -150,6 +152,12 @@ assert_contains("${rpm_git}" "%{_datadir}/i2pd/certificates" "i2pd-git certifica
 assert_absent("${rpm_git}" "%{_datadir}/%{name}/certificates" "i2pd-git must not create a dangling link")
 
 assert_contains("${static_package}" "debian/i2pd.tmpfiles" "static package must copy tmpfiles")
+assert_contains("${static_bundled_notices}" "OpenSSL - Apache-2.0"
+  "static bundled notices must list OpenSSL")
+assert_contains("${static_bundled_notices}" "Boost (program_options, json, url) - BSL-1.0"
+  "static bundled notices must list Boost")
+assert_contains("${static_rpm_spec}" "usr/share/licenses/i2pd/BUNDLED-NOTICES"
+  "static RPM must ship the bundled notices")
 assert_absent("${static_package}" "contrib/debian/i2pd.tmpfile" "static package must not use removed path")
 assert_contains("${static_package}" "i2pd (%s)" "static package must use a native version")
 assert_absent("${static_package}" "i2pd (%s-1)" "static native package must not add a Debian revision")

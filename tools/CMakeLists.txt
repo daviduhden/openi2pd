@@ -10,6 +10,8 @@
 # install-layout tests.
 #
 
+include("${PROJECT_ROOT}/build/cmake/TestAssertions.cmake")
+
 set(I2PD_TOOLS
   autoconf_i2pd
   b33address
@@ -80,6 +82,7 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
   target_include_directories(routerinfo-fixture PRIVATE "${LIBI2PD_DIR}")
   target_link_libraries(routerinfo-fixture PRIVATE
     libi2pd i2pd_warnings Threads::Threads)
+  i2pd_enable_test_assertions(routerinfo-fixture)
   i2pd_enable_sanitizers(routerinfo-fixture)
 
   find_package(Perl)
@@ -312,7 +315,6 @@ if(BUILD_TESTING AND NOT CMAKE_CROSSCOMPILING)
   target_compile_features(test-tools-getopt PRIVATE cxx_std_23)
   target_compile_definitions(test-tools-getopt PRIVATE I2PD_TOOLS_GETOPT_TEST)
   target_include_directories(test-tools-getopt PRIVATE "${CMAKE_CURRENT_SOURCE_DIR}")
-  include("${PROJECT_ROOT}/build/cmake/TestAssertions.cmake")
   i2pd_enable_test_assertions(test-tools-getopt)
   i2pd_enable_sanitizers(test-tools-getopt)
   include("${PROJECT_ROOT}/build/cmake/SanitizerReports.cmake")

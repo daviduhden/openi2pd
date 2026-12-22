@@ -253,8 +253,13 @@ assert_present("${package_config_text}" "@I2PD_BOOST_MIN_VERSION@"
   "installed consumers must discover the configured Boost floor")
 assert_present("${package_config_text}" "COMPONENTS @I2PD_BOOST_COMPONENTS@"
   "installed consumers must discover the configured Boost components")
-assert_present("${package_config_text}" "OPTIONAL_COMPONENTS @I2PD_BOOST_OPTIONAL_COMPONENTS@"
-  "installed consumers must discover the optional Boost.Container component")
+assert_present("${package_config_text}"
+  "set(_i2pd_boost_optional_components \"@I2PD_BOOST_OPTIONAL_COMPONENTS@\")"
+  "installed consumers must preserve the producer's optional Boost components")
+assert_present("${package_config_text}" "OPTIONAL_COMPONENTS ${_i2pd_boost_optional_components}"
+  "installed consumers must discover optional Boost components when present")
+assert_present("${top_cmake_text}" "list(APPEND I2PD_BOOST_COMPONENTS container)"
+  "producer must export Boost.Container when it links the static dependency")
 assert_present("${package_config_text}" "find_dependency(OpenSSL COMPONENTS Crypto SSL)"
   "the package config must request both OpenSSL components")
 assert_present("${package_config_text}" "find_dependency(ZLIB 1.2.11)"
@@ -900,6 +905,22 @@ foreach(probe_name IN LISTS crypto_probe_names)
   endif()
 endforeach()
 
+string(FIND "${top_cmake_text}" "set(_i2pd_openssl_link_probe" link_probe_begin)
+string(FIND "${top_cmake_text}"
+  "check_cxx_source_compiles(\"\${_i2pd_openssl_link_probe}\"" link_probe_end)
+if(link_probe_begin EQUAL -1 OR link_probe_end LESS_EQUAL link_probe_begin)
+  message(FATAL_ERROR "combined OpenSSL link probe block is missing")
+endif()
+math(EXPR link_probe_length "${link_probe_end} - ${link_probe_begin}")
+string(SUBSTRING "${top_cmake_text}" ${link_probe_begin} ${link_probe_length}
+  openssl_link_probe_text)
+foreach(required_symbol IN ITEMS
+    "EVP_PKEY_is_a" "EVP_PKEY_get_group_name" "EVP_PKEY_get_bn_param"
+    "EVP_MD_fetch" "EVP_CIPHER_fetch" "EVP_KDF_fetch" "EVP_EC_gen"
+    "SSL_set1_dnsname" "SSL_set1_host" "EVP_PKEY_SIPHASH")
+  assert_present("${openssl_link_probe_text}" "${required_symbol}"
+    "combined OpenSSL link probe must reference required symbol ${required_symbol}")
+endforeach()
 assert_present("${top_cmake_text}" "i2pd_openssl_probe_stamp(_i2pd_probe_stamp)"
   "OpenSSL cache identity must include selected link inputs")
 read_required("${PROJECT_ROOT}/tests/check-openssl-probe-stamp.cmake" probe_fixture)
@@ -929,6 +950,14 @@ foreach(consumer tests/CMakeLists.txt tools/CMakeLists.txt)
   read_required("${PROJECT_ROOT}/${consumer}" assertion_consumer)
   assert_present("${assertion_consumer}" "i2pd_enable_test_assertions("
     "Test assertion helper must cover ${consumer}")
+endforeach()
+foreach(helper IN ITEMS routerinfo-fixture)
+  assert_present("${tools_cmake_text}" "i2pd_enable_test_assertions(${helper})"
+    "Assertion helper must cover tools test fixture ${helper}")
+endforeach()
+foreach(helper IN ITEMS hybrid-peer identity-peer su3-peer)
+  assert_present("${tests_cmake_text}" "i2pd_enable_test_assertions(${helper})"
+    "Assertion helper must cover interop peer ${helper}")
 endforeach()
 read_required("${PROJECT_ROOT}/tests/test-release-assertions.cpp" assertion_regression)
 assert_present("${assertion_regression}" "assert (++evaluations == 1);"

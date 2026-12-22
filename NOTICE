@@ -51,8 +51,9 @@ Bundled native dependencies
 ---------------------------
 Static and distribution packages may bundle OpenSSL, Boost, zlib, MiniUPnPc,
 musl, libstdc++ or platform libraries. Their licenses are recorded in
-`contrib/static/debian/copyright-bundled` and in distribution package
-metadata. Those terms take precedence over this summary.
+`contrib/static/debian/copyright-bundled`, `contrib/static/BUNDLED-NOTICES`
+and in distribution package metadata. Those terms take precedence over this
+summary.
 
 Project URLs and the issue tracker are listed in `README.md` and
 `docs/index.md`. This file records attribution; it is not a replacement for
