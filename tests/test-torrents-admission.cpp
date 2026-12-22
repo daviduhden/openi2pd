@@ -1136,7 +1136,10 @@ struct TorrentAdmissionTestAccess
 		privateSeed.SetEnabled (true);
 		assert (privateSeed.Add ({ "hidden", "text", 4, 1 }));
 		assert (hidden->GetCommentStore ().Restore (false, privateSeed.Snapshot ()));
-		assert (!hidden->GetCommentStore ().SetEnabled (true));
+		const auto privateRevision = hidden->GetCommentStore ().Revision ();
+		hidden->GetCommentStore ().SetEnabled (true);
+		assert (!hidden->GetCommentStore ().IsEnabled ());
+		assert (hidden->GetCommentStore ().Revision () == privateRevision);
 		assert (!hidden->GetCommentStore ().Add ({ "hidden2", "text2", 4, 2 }));
 		const auto restricted = tunnel.BuildControlSnapshot ({ PageSection::Detail, 2 });
 		assert (restricted && restricted->torrents.size () == 1);

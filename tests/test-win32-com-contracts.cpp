@@ -32,15 +32,18 @@ namespace
 {
 void TestConnectivityMapping ()
 {
-	const int localOnly = static_cast<int> (NLM_CONNECTIVITY_IPV4_LOCAL)
-		| static_cast<int> (NLM_CONNECTIVITY_IPV6_LOCAL);
+	// The MinGW netlistmgr.h used by the Windows Clang64 lane omits the
+	// LOCAL enum members, so use the universally declared non-Internet
+	// subnet capability bits for the same offline-mapping contract.
+	const int nonInternet = static_cast<int> (NLM_CONNECTIVITY_IPV4_SUBNET)
+		| static_cast<int> (NLM_CONNECTIVITY_IPV6_SUBNET);
 	const int internet = static_cast<int> (NLM_CONNECTIVITY_IPV4_INTERNET)
 		| static_cast<int> (NLM_CONNECTIVITY_IPV6_INTERNET);
 
 	assert (!IsNetworkConnectivityOnline (NLM_CONNECTIVITY_DISCONNECTED));
-	assert (!IsNetworkConnectivityOnline (NLM_CONNECTIVITY_IPV4_LOCAL));
-	assert (!IsNetworkConnectivityOnline (NLM_CONNECTIVITY_IPV6_LOCAL));
-	assert (!IsNetworkConnectivityOnline (static_cast<NLM_CONNECTIVITY> (localOnly)));
+	assert (!IsNetworkConnectivityOnline (NLM_CONNECTIVITY_IPV4_SUBNET));
+	assert (!IsNetworkConnectivityOnline (NLM_CONNECTIVITY_IPV6_SUBNET));
+	assert (!IsNetworkConnectivityOnline (static_cast<NLM_CONNECTIVITY> (nonInternet)));
 	assert (IsNetworkConnectivityOnline (NLM_CONNECTIVITY_IPV4_INTERNET));
 	assert (IsNetworkConnectivityOnline (NLM_CONNECTIVITY_IPV6_INTERNET));
 	assert (IsNetworkConnectivityOnline (static_cast<NLM_CONNECTIVITY> (internet)));

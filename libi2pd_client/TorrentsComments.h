@@ -193,6 +193,8 @@ public:
 	/// Copy only the rows allowed for local administration.
 	/// Ratings alone return aggregates without names or IDs.
 	Presentation Present () const;
+	/// Refusal preserves retained comments, IDs and the revision.
+	/// Ingress budgets are charged independently by the peer.
 	bool Add (TorrentComment comment);
 	/// Service thread only. Revise a visible local entry. Zero
 	/// withdraws its vote. Disabled and foreign entries fail closed.

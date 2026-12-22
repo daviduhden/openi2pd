@@ -22,6 +22,7 @@
 #include <limits>
 #include <map>
 #include <set>
+#include <type_traits>
 #include <utility>
 
 namespace i2p::torrents
@@ -292,27 +293,39 @@ bool TorrentCommentStore::Add (TorrentComment comment)
 	// whose normalized key is empty) their own smaller budget. Hidden
 	// entries remain for dedupe but do not count toward either budget.
 	if (!HasVisibleOwnerRoom (m_Comments, CommentDedupeKey (comment.owner))) return false;
-	// Evict the oldest foreign entry rather than becoming permanently
-	// full. Local and hidden entries are never victims: moderation state
-	// and the operator's own comments outlive peer-supplied spam.
-	while (m_Comments.size () >= MAX_COMMENT_COUNT || m_TextUnits > MAX_COMMENT_TEXT_TOTAL_UNITS
-		|| textUnits > MAX_COMMENT_TEXT_TOTAL_UNITS - m_TextUnits)
+	// Plan all evictions first. Protected rows may leave too little
+	// room even after removing every visible peer entry.
+	size_t retainedUnits = m_TextUnits;
+	size_t victims = 0;
+	const auto fits = [&] ()
 	{
-		auto victim = m_Comments.end ();
-		for (auto it = m_Comments.begin (); it != m_Comments.end (); ++it)
-			if (!it->local && !it->hidden)
-			{
-				victim = it;
-				break;
-			}
-		if (victim == m_Comments.end ()) return false;
-		m_TextUnits -= std::min (m_TextUnits, TextUnits (victim->text));
-		m_Comments.erase (victim);
+		return m_Comments.size () - victims < MAX_COMMENT_COUNT
+			&& retainedUnits <= MAX_COMMENT_TEXT_TOTAL_UNITS - textUnits;
+	};
+	for (const auto & existing : m_Comments)
+	{
+		if (fits ()) break;
+		if (existing.local || existing.hidden) continue;
+		retainedUnits -= TextUnits (existing.text);
+		++victims;
 	}
+	if (!fits ()) return false;
+	// Grow before committing counters. With victims the vector
+	// already has space after erasure and comment moves cannot throw.
+	static_assert (std::is_nothrow_move_constructible_v<TorrentComment>
+		&& std::is_nothrow_move_assignable_v<TorrentComment>);
+	for (auto it = m_Comments.begin (); victims;)
+		if (it->local || it->hidden) ++it;
+		else
+		{
+			it = m_Comments.erase (it);
+			--victims;
+		}
 	comment.hidden = false;
-	comment.localId = m_NextId++;
-	m_TextUnits += textUnits;
+	comment.localId = m_NextId;
 	m_Comments.push_back (std::move (comment));
+	++m_NextId;
+	m_TextUnits = retainedUnits + textUnits;
 	if (m_Comments.back ().local && m_Comments.back ().rating)
 		RetireOtherVotes (m_Comments.back ().localId);
 	TrimHidden ();

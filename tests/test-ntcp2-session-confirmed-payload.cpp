@@ -158,6 +158,18 @@ void TestBlockReader ()
 		const auto result = shortReader.Next ();
 		assert (!result && result.error () == NTCP2BlockError::TruncatedHeader);
 		assert (!shortReader.Done () && shortReader.Offset () == 0);
+
+		// A complete first block leaves the same short prefix at a
+		// nonzero cursor. Preserve the last complete header.
+		Payload suffix;
+		AppendBlock (suffix, eNTCP2BlkOptions, {});
+		suffix.insert (suffix.end (), trailing, 0xff);
+		NTCP2BlockReader afterBlock { suffix };
+		assert (afterBlock.Next ());
+		const auto tail = afterBlock.Next ();
+		assert (!tail && tail.error () == NTCP2BlockError::TruncatedHeader);
+		assert (afterBlock.Offset () == NTCP2_BLOCK_HEADER_SIZE);
+		assert (afterBlock.LastType () == eNTCP2BlkOptions && afterBlock.LastDeclaredSize () == 0);
 	}
 
 	// A declared length past the end is rejected before exposing a view.

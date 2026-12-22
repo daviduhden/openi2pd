@@ -95,17 +95,17 @@ int main ()
 		// A read that completes a near-limit line and carries the next
 		// line past the old storage capacity must not discard the tail.
 		{
-			BOBCommandLineReader near;
+			BOBCommandLineReader nearLimit;
 			const std::string prefix (3500, 'p');
-			Check (near.Feed (prefix) == BOBCommandLineReader::Result::Incomplete, "near-limit prefix is incomplete");
+			Check (nearLimit.Feed (prefix) == BOBCommandLineReader::Result::Incomplete, "near-limit prefix is incomplete");
 			const std::string nextLine = "next:" + std::string (1000, 'n');
 			const std::string read = "end\n" + nextLine + "\n";
 			Check (read.size () <= BOB_COMMAND_BUFFER_SIZE, "boundary fixture fits one read");
-			Check (near.Feed (read) == BOBCommandLineReader::Result::Complete, "near-limit line completes");
-			Check (near.TakeLine () == prefix + "end", "near-limit line content is intact");
-			Check (near.HasCompleteLine (), "trailing next line is preserved");
-			Check (near.TakeLine () == nextLine, "trailing next line content is intact");
-			Check (!near.HasCompleteLine () && near.GetPendingSize () == 0, "boundary fixture drains cleanly");
+			Check (nearLimit.Feed (read) == BOBCommandLineReader::Result::Complete, "near-limit line completes");
+			Check (nearLimit.TakeLine () == prefix + "end", "near-limit line content is intact");
+			Check (nearLimit.HasCompleteLine (), "trailing next line is preserved");
+			Check (nearLimit.TakeLine () == nextLine, "trailing next line content is intact");
+			Check (!nearLimit.HasCompleteLine () && nearLimit.GetPendingSize () == 0, "boundary fixture drains cleanly");
 		}
 		{
 			BOBCommandLineReader splitTail;

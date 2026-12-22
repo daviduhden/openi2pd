@@ -254,6 +254,7 @@ void TestUpdateTransactionAndFreshness ()
 
 	// A malformed signed candidate never replaces the valid snapshot.
 	auto tampered = first;
+	assert (!tampered.empty ());
 	tampered.back () ^= 1;
 	leaseSet.Update (tampered.data () + 1, tampered.size () - 1, nullptr, true);
 	checkPreserved ();
@@ -299,6 +300,7 @@ void TestLeaseSet1UpdateTransaction ()
 	};
 
 	auto tampered = first;
+	assert (!tampered.empty ());
 	tampered.back () ^= 1;
 	leaseSet.Update (tampered.data (), tampered.size (), nullptr, true);
 	checkPreserved ();

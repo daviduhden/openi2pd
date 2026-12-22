@@ -666,15 +666,15 @@ void TestNonFloodfillLeaseSetStore ()
 	assert (!i2p::context.IsFloodfill ());
 	auto routerKeys
 		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
-	RouterPublicationTestAccess::Initialize (routerKeys);
+	i2p::RouterPublicationTestAccess::Initialize (routerKeys);
 	auto keys
 		= PrivateKeys::CreateRandomKeys (SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ECIES_X25519_AEAD);
 	const auto ident = keys.GetPublic ()->GetIdentHash ();
 	const uint32_t nowSec = static_cast<uint32_t> (i2p::util::GetMillisecondsSinceEpoch () / 1000);
 	auto ls2 = BuildLeaseSet2 (keys, nowSec - 60, nowSec + 300);
-	std::vector<uint8_t> payload (DATABASE_STORE_HEADER_SIZE, 0);
-	memcpy (payload.data () + DATABASE_STORE_KEY_OFFSET, ident.data (), 32);
-	payload[DATABASE_STORE_TYPE_OFFSET] = NETDB_STORE_TYPE_STANDARD_LEASESET2;
+	std::vector<uint8_t> payload (i2p::DATABASE_STORE_HEADER_SIZE, 0);
+	std::memcpy (payload.data () + i2p::DATABASE_STORE_KEY_OFFSET, ident.data (), IdentHash::len);
+	payload[i2p::DATABASE_STORE_TYPE_OFFSET] = NETDB_STORE_TYPE_STANDARD_LEASESET2;
 	payload.insert (payload.end (), ls2.begin () + 1, ls2.end ());
 	auto message = i2p::CreateI2NPMessage (i2p::eI2NPDatabaseStore, payload.data (), payload.size (), 0x5151);
 	assert (message);

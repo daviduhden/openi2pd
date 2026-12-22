@@ -334,10 +334,14 @@ namespace transport
 		{
 			if (m_Offset == m_Payload.size ()) return i2p::unexpected (NTCP2BlockError::End);
 			const size_t headerOffset = m_Offset;
-			if (m_Payload.size () - m_Offset < NTCP2_BLOCK_HEADER_SIZE)
+			// Establish the frame's minimum size before subtracting
+			// the header width or forming a view at the cursor.
+			if (m_Payload.size () < NTCP2_BLOCK_HEADER_SIZE
+				|| m_Offset > m_Payload.size () - NTCP2_BLOCK_HEADER_SIZE)
 				return i2p::unexpected (NTCP2BlockError::TruncatedHeader);
-			m_LastType = m_Payload[m_Offset];
-			m_LastSize = (static_cast<size_t> (m_Payload[m_Offset + 1]) << 8) | m_Payload[m_Offset + 2];
+			const auto header = m_Payload.subspan (m_Offset).first<NTCP2_BLOCK_HEADER_SIZE> ();
+			m_LastType = header[0];
+			m_LastSize = (static_cast<size_t> (header[1]) << 8) | header[2];
 			m_Offset += NTCP2_BLOCK_HEADER_SIZE;
 			if (m_LastSize > m_Payload.size () - m_Offset)
 				return i2p::unexpected (NTCP2BlockError::LengthOverflow);

@@ -93,6 +93,7 @@ int main ()
 		CreateDictionary ({ { "msg_type", CreateInteger (0) }, { "num", CreateInteger (-1) } }), now));
 	auto emptyReply = DecodeTorrentComments (EncodeTorrentComments ({ }, now), now);
 	assert (emptyReply && !emptyReply->request && emptyReply->comments.empty ());
+	const TorrentComment original { "pseudonym", "Useful torrent", 4, now - 123, false };
 	auto zeroCountReply = DecodeTorrentComments (EncodeTorrentComments ({ original }, now, 0), now);
 	assert (zeroCountReply && zeroCountReply->comments.empty ());
 	// A reply may carry up to 256 valid entries; extra entries are consumed
@@ -127,7 +128,6 @@ int main ()
 	assert (agedReply && agedReply->comments.size () == 1 && agedReply->comments.front ().time == 0);
 	auto reencoded = EncodeTorrentComments (agedReply->comments, 1);
 	assert (reencoded.find ("9:timestampi1e") != std::string::npos);
-	TorrentComment original { "pseudonym", "Useful torrent", 4, now - 123, false };
 	auto encoded = EncodeTorrentComments ({ original }, now);
 	auto decoded = DecodeTorrentComments (encoded, now);
 	assert (decoded && !decoded->request && decoded->comments.size () == 1);
@@ -333,6 +333,29 @@ int main ()
 	freshComment.time = now;
 	assert (full.Add (freshComment));
 	assert (full.Snapshot ().size () <= MAX_COMMENT_COUNT);
+
+	// A refused replacement cannot evict the only peer row.
+	TorrentCommentStore protectedRows;
+	protectedRows.SetEnabled (true);
+	for (size_t i = 0; i < 8; ++i)
+	{
+		TorrentComment entry;
+		entry.owner = "local" + std::to_string (i);
+		entry.text.assign (511, 'x');
+		entry.local = true;
+		assert (protectedRows.Add (entry));
+	}
+	static_assert (8 * 511 + 8 == MAX_COMMENT_TEXT_TOTAL_UNITS);
+	TorrentComment peerRow { "remote", "12345678", 0, now, false };
+	assert (protectedRows.Add (peerRow));
+	const auto peerRowId = protectedRows.Snapshot ().back ().localId;
+	const auto beforeRefusal = protectedRows.Revision ();
+	assert (!protectedRows.Add ({ "other", "123456789", 0, now, false }));
+	assert (protectedRows.Revision () == beforeRefusal && protectedRows.IsDuplicate (peerRow));
+	assert (protectedRows.Snapshot ().back ().localId == peerRowId);
+	assert (protectedRows.Add ({ "other", "87654321", 0, now, false }));
+	assert (!protectedRows.IsDuplicate (peerRow) && protectedRows.VisibleCount () == 9);
+	assert (protectedRows.Snapshot ().back ().localId == peerRowId + 1);
 
 	// Anonymous rating-only entries do not share one pseudonym quota.
 	TorrentCommentStore anonymous;
@@ -573,7 +596,7 @@ int main ()
 	{
 		TorrentComment c;
 		c.owner = (i % 2) ? " Alice " : "Alice";
-		if (i % 3 == 0) c.owner = "\xE2\x80\x8BAlice";
+		if (i % 3 == 0) c.owner = "\xE2\x80\x8B" "Alice";
 		c.text = "quota " + std::to_string (i);
 		assert (normalizedQuota.Add (c));
 	}
@@ -632,7 +655,7 @@ int main ()
 	localVote.local = true;
 	assert (normalizedRatings.Add (localVote));
 	TorrentComment peerPadded { " Alice ", "peer padded", 5, now, false };
-	TorrentComment peerExact { "\xE2\x80\x8BAlice", "peer exact", 3, now, false };
+	TorrentComment peerExact { "\xE2\x80\x8B" "Alice", "peer exact", 3, now, false };
 	assert (normalizedRatings.Add (peerPadded) && normalizedRatings.Add (peerExact));
 	assert (normalizedRatings.RatingCount () == 1 && normalizedRatings.AverageRating () == 2.0);
 

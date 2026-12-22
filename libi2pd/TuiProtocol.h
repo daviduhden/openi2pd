@@ -2289,11 +2289,11 @@ namespace tui
 					if (!rating || *rating > 5)
 						return i2p::unexpected (
 							ProtocolError { ErrorCode::BadArgument, "invalid comment rating" });
-					const auto separator = rest.find ('|');
-					if (separator == std::string_view::npos)
+					const auto commentSeparator = rest.find ('|');
+					if (commentSeparator == std::string_view::npos)
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "expected owner|text" });
-					const auto owner = rest.substr (0, separator);
-					const auto text = rest.substr (separator + 1);
+					const auto owner = rest.substr (0, commentSeparator);
+					const auto text = rest.substr (commentSeparator + 1);
 					if (!detail::SafeUtf16Units (owner, MAX_TORRENT_COMMENT_OWNER_UNITS)
 						|| !detail::SafeUtf16Units (text, MAX_TORRENT_COMMENT_TEXT_UNITS))
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid comment text" });
@@ -2310,12 +2310,12 @@ namespace tui
 				else if (request.type == RequestType::TorrentCommentHide || request.type == RequestType::TorrentCommentUnhide)
 				{
 					const auto token = detail::NextToken (rest);
-					const auto id = detail::ParseUnsigned (token);
-					if (!id || !*id || *id > MAX_TORRENT_COMMENT_ID)
+					const auto commentId = detail::ParseUnsigned (token);
+					if (!commentId || !*commentId || *commentId > MAX_TORRENT_COMMENT_ID)
 						return i2p::unexpected (ProtocolError { ErrorCode::BadArgument, "invalid comment id" });
 					auto trailing = detail::RejectTrailing (rest);
 					if (trailing) return i2p::unexpected (*trailing);
-					request.argument = std::to_string (*id);
+					request.argument = std::to_string (*commentId);
 					rest = { };
 				}
 				else if (request.type == RequestType::TorrentAddTracker || request.type == RequestType::TorrentRemoveTracker
