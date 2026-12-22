@@ -837,3 +837,20 @@ static, Pending CI compilation / Pending CI tests; no merge or cherry-pick.
 The scheduler regression now compares chrono durations rather than numeric
 seconds against milliseconds. Neither change alters a wire or persisted
 format, and live peer-performance parity remains unverified.
+
+## December 22 recheck and local adaptations
+
+The openssl tip remained `fbae70efb8257a52140f6435b2520b9257696d35`.
+There were no later commits to classify. The initial dispositions in
+the 213-commit table record the state at review time.
+
+- Rows 001 and 002, `e2b984b5` and `2000d774`. Adapted locally using
+  a 256-slot ring and a fixed drain batch. Reserve the wake before
+  publishing the first item. Preserve oldest eviction, release outside
+  the lock and reject retired wakes. Each new batch yields a service
+  turn. A failed handler releases the rest of its detached batch.
+- Rows 005 and 006, `55fde4b6` and `5ba20005`. The classifier already
+  covered the benchmark network. Proxy and firewall tests now check
+  198.19.255.255 and the adjacent 198.20.0.0 control.
+
+Implemented / static. Pending CI compilation and Pending CI tests.

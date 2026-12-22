@@ -92,6 +92,10 @@ run tests.
 
 ## Known issues and decisions
 
+- The 213-commit table records initial dispositions. Consult the
+  December 22 adaptation notes for the destination ring and benchmark
+  network boundary tests before reapplying rows 001, 002, 005 or 006.
+
 Follow [Stable releases on main](../../../AGENTS.md#stable-releases-on-main).
 Keep upstream branch names and release tags as read-only comparison
 inputs. Check the fork's main commit and its own vX.Y.Z namespace

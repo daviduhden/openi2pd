@@ -308,7 +308,8 @@ void TestBlockedClearnetTargets ()
 	// outproxy would reach on the local network is refused in both.
 	// Non-globally-reachable IPv4 destinations.
 	for (const char * host : { "0.0.0.0", "10.1.2.3", "100.64.0.1", "127.0.0.1", "127.1.2.3", "169.254.169.254",
-			 "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.168.1.1", "198.18.0.1", "224.0.0.1", "255.255.255.255",
+			 "172.16.0.1", "172.31.255.255", "192.0.0.1", "192.168.1.1", "198.18.0.1", "198.19.255.255",
+			 "224.0.0.1", "255.255.255.255",
 			 "localhost", "localhost.", "app.localhost", "LOCALHOST", "127.1", "127.0.0.1.",
 			 "2130706433", "0" })
 		assert (i2p::proxy::IsBlockedClearnetTarget (host));
@@ -333,7 +334,8 @@ void TestBlockedClearnetTargets ()
 
 	// Globally reachable literals and plain names stay allowed; a name is
 	// resolved by the outproxy, so it cannot be classified here.
-	for (const char * host : { "1.1.1.1", "8.8.8.8", "93.184.216.34", "2606:4700:4700::1111", "::ffff:8.8.8.8",
+	for (const char * host : { "1.1.1.1", "8.8.8.8", "198.20.0.0", "93.184.216.34", "2606:4700:4700::1111",
+			 "::ffff:8.8.8.8",
 			 "64:ff9b::808:808", "example.com", "example.i2p", "", "not-an-address", "8.8.8.8:80" })
 		assert (!i2p::proxy::IsBlockedClearnetTarget (host));
 }

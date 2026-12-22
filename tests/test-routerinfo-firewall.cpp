@@ -84,6 +84,8 @@ int main ()
 	// ranges below stay accepted because the signed fixture uses them.
 	assert (!MakeEndpoint ("198.18.0.1", 1234, Transport::NTCP2));
 	assert (!MakeEndpoint ("198.19.255.254", 1234, Transport::NTCP2));
+	assert (!MakeEndpoint ("198.19.255.255", 1234, Transport::SSU2));
+	assert (MakeEndpoint ("198.20.0.0", 1234, Transport::SSU2));
 	assert (!MakeEndpoint ("192.0.0.1", 1234, Transport::NTCP2));
 	assert (!MakeEndpoint ("192.88.99.1", 1234, Transport::NTCP2));
 	assert (!MakeEndpoint ("64:ff9b::1", 1234, Transport::NTCP2));
