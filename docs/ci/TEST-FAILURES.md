@@ -2663,3 +2663,65 @@ runtime result exists for this revision.
 Android 51176338356 passed both the arm64/x86_64 build/unit/Lint job and
 the API 29 UI job on this revision, including the Java package migration
 and Spanish `many` plural corrections. Signing remained skipped.
+
+## TF-1D94 on 1d94c23dc (4.1.0 pre-candidate)
+
+Several manual lanes on `1d94c23dc` exposed the first execution of fixtures
+added in earlier static increments. Linux floor `51182991239`, OpenSSL 3.x
+`51182996609`, OpenSSL 4.x `51183000678`, reduced-build `51182991239`, and
+Windows MSYS2 `51183010148` shared the failures below; UBSan
+`51182985000` reached the same assertions before any sanitizer report.
+OpenSSL 3.x/4.x also finished with the same list. None is CI validation of
+the later candidate.
+
+- `test-sam-datagram-framing`: expected `EXPIRES=2` / `clientMessageTimeout=750`
+  to expire at exactly 2 s/750 ms, but `I2CPSendPolicy::FromEpoch` clamps
+  active relative deadlines to 8–90 s. Test now pins the documented floor and
+  ceiling while retaining disabled/malformed cases.
+- `test-sam-control-framing`: `STYLE\tRAW` is two bare fields under the
+  documented SAM separator grammar, not `STYLE=RAW`. Fixture now tests
+  `STYLE=RAW` and separate tab/backspace/form-feed bare fields.
+- `test-routerinfo-update-transaction`: timed out from a real production
+  self-deadlock. `RemoveSSU2Introducer()`/`UpdateSSU2Introducer()` called
+  `InstallAddresses()` while holding `SSUExt::mutex`; reachability
+  recomputation re-enters `UsesIntroducer()` and locks the same non-recursive
+  mutex. Release the lock before install; also lock `mtu` copy in `SSUExt`,
+  document `m_Properties` external serialization and add update/concurrent
+  regressions.
+- `test-ssu2-peertest-policy`: stack-allocated out-of-session test sessions
+  reached `shared_from_this()` in resend scheduling and threw
+  `bad_weak_ptr`. `SendPeerTest(uint8_t)`/`SendHolePunch()` now return false on
+  build/encryption/send failure and do not arm resends; tests use shared
+  ownership and assert no resend is scheduled.
+- `test-eciesx25519-ratchet-session`: the reader asserted both
+  `MatchesRemoteStaticKey(keyX)` and `MatchesRemoteStaticKey(keyH)` were false
+  using two independent locked calls that can straddle a writer transition.
+  Add a deterministic phase, full-vector legacy snapshot checks and document
+  that legacy type/key getters are individually locked, not an atomic pair;
+  migrate Streaming/Destination consumers to `GetRemoteStaticKeyIdentity()`.
+- `test-leaseset2-multikey-negotiation-2026`: `LocalLeaseSet2` with zero
+  tunnels intentionally serializes a signed withdrawal with zero leases and
+  immediate expiry, which the standard parser rejects and clears. Test now
+  asserts the withdrawal rejection and adds a one-lease `ZeroHopsInboundTunnel`
+  fixture proving both advertised key sections parse.
+- `test-netdb-dsrm-correlation`: the receiver caps the raw reply peer list at
+  16 before filtering; the fixture placed four junk entries plus sixteen unique
+  hashes (and a duplicate) in 21 slots and expected 16 queued. Fixture now
+  pins the first-window 11 unique result and ignores post-cap entries.
+- `test-sam-stream-lifecycle`: the socket type was read from the main thread
+  while the rejected forward command's async error reply closed the socket.
+  Move observations/await to the SAM service thread and assert the socket
+  never becomes Forward and target forwarding stays unarmed.
+- `test-privsep-linux-ipc`: after the receiver closes, `poll()` reports
+  POLLIN/POLLHUP for EOF, not a queued refusal. Replace `poll()==0` checks
+  with non-consuming `recv(MSG_PEEK|MSG_DONTWAIT)` verification in all refusal
+  paths.
+- `test-privsep-worker-identity`: Linux stream-worker seccomp denied
+  `fstat`/`newfstatat`, needed by `Channel::ValidateRegistryDescriptor()` for
+  the anonymous socketpair descriptor before `StreamSession` handoff; the
+  worker exited and `Running()` failed. Allow only those metadata calls in
+  the stream profile (not the descriptor-free datagram profile) and add a
+  refused-outbound-connect liveness regression.
+
+All corrections are Implemented / static; fresh manual CI on the next
+candidate commit remains Pending.

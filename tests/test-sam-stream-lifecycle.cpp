@@ -899,19 +899,32 @@ void TestSAMForwardRejectsBusySocket ()
 			SAMDatagramTestAccess::ForwardDirect (*socket, "ID=target PORT=1234 HOST=127.0.0.1");
 		});
 	// STREAM FORWARD on the session's own control socket is rejected before
-	// it can steal the ID or arm an acceptor on the target.
-	assert (socket->GetSocketType () == SAMSocketType::eSAMSocketTypeSession);
+	// it can steal the ID or arm an acceptor on the target. The async
+	// error reply also closes the unconnected socket, so accept either
+	// Session or Terminated here and await the deterministic close below.
+	SAMSocketType observed = SAMSocketType::eSAMSocketTypeUnknown;
+	RunOnSAMService (bridge, [&socket, &observed] () { observed = socket->GetSocketType (); });
+	assert (observed == SAMSocketType::eSAMSocketTypeSession
+		|| observed == SAMSocketType::eSAMSocketTypeTerminated);
+	assert (observed != SAMSocketType::eSAMSocketTypeForward);
 	assert (!target->IsForwarding (target->ListenPort));
+	bool terminated = false;
 	auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
-	while (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeTerminated
-		&& std::chrono::steady_clock::now () < deadline)
-		std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	while (!terminated && std::chrono::steady_clock::now () < deadline)
+	{
+		RunOnSAMService (bridge, [&socket, &terminated] ()
+			{
+				terminated = socket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated;
+			});
+		if (!terminated) std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	}
 	RunOnSAMService (bridge,
 		[&socket] ()
 		{
 			if (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeTerminated)
 				socket->Terminate (nullptr);
 		});
+	assert (terminated);
 	RunOnSAMService (bridge,
 		[&bridge, target] ()
 		{
@@ -928,7 +941,7 @@ void TestDatagramAdmission ()
 {
 	const boost::asio::ip::udp::endpoint peer (boost::asio::ip::address_v4::loopback (), 1);
 	const std::array<uint8_t, 1> one {};
-	const std::vector<boost::asio::const_buffer> small { boost::asio::buffer (one) };
+	const std::vector<boost::asio::const_buffer> smallBuffers { boost::asio::buffer (one) };
 	{
 		// No network operation has started. Count posted callbacks
 		// directly and keep the retired session alive across reuse.
@@ -958,11 +971,11 @@ void TestDatagramAdmission ()
 		SAMBridge bridge ("127.0.0.1", 0, 0, true);
 		assert (!bridge.SendTo ({}, peer));
 		std::vector<uint8_t> large (SAM_SOCKET_BUFFER_SIZE);
-		assert (!bridge.SendTo ({ boost::asio::buffer (large), small.front () }, peer));
-		for (size_t i = 0; i < SAM_MAX_UDP_SENDS; ++i) assert (bridge.SendTo (small, peer));
-		assert (!bridge.SendTo (small, peer));
+		assert (!bridge.SendTo ({ boost::asio::buffer (large), smallBuffers.front () }, peer));
+		for (size_t i = 0; i < SAM_MAX_UDP_SENDS; ++i) assert (bridge.SendTo (smallBuffers, peer));
+		assert (!bridge.SendTo (smallBuffers, peer));
 		bridge.Stop ();
-		assert (!bridge.SendTo (small, peer));
+		assert (!bridge.SendTo (smallBuffers, peer));
 	}
 	{
 		SAMBridge bridge ("127.0.0.1", 0, 0, true);
@@ -970,7 +983,7 @@ void TestDatagramAdmission ()
 		static_assert (SAM_MAX_UDP_BYTES % i2p::datagram::MAX_DATAGRAM_SIZE == 0);
 		for (size_t i = 0; i < SAM_MAX_UDP_BYTES; i += block.size ())
 			assert (bridge.SendTo ({ boost::asio::buffer (block) }, peer));
-		assert (!bridge.SendTo (small, peer));
+		assert (!bridge.SendTo (smallBuffers, peer));
 		bridge.Stop ();
 	}
 }

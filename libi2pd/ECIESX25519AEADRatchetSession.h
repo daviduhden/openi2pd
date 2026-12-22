@@ -312,10 +312,14 @@ namespace garlic
 			const std::vector<std::shared_ptr<const I2NPMessage>> & msgs) override;
 
 		/// Legacy compatibility accessor. It returns a thread-local copy
-		/// of the 32-byte public key; the pointer remains valid only until
-		/// the next call to this method on the same thread. New code must
-		/// use GetRemoteStaticKeyIdentity() or MatchesRemoteStaticKey()
-		/// so the type and key come from one locked snapshot.
+		/// of the 32-byte public key copied under the state lock, so the
+		/// returned bytes are one complete key vector. The pointer remains
+		/// valid only until the next call to this method on the same thread.
+		/// A separate GetRemoteStaticKeyType() call is not part of the same
+		/// snapshot and can observe another SetRemoteStaticKey() transition.
+		/// New code must use GetRemoteStaticKeyIdentity() or
+		/// MatchesRemoteStaticKey() so the type and key come from one locked
+		/// snapshot.
 		const uint8_t * GetRemoteStaticKey () const
 		{
 			thread_local std::array<uint8_t, 32> snapshot;
@@ -323,8 +327,10 @@ namespace garlic
 			memcpy (snapshot.data (), m_RemoteStaticKey, snapshot.size ());
 			return snapshot.data ();
 		}
-		/// Legacy type accessor. Pair it with GetRemoteStaticKeyIdentity()
-		/// in new code rather than calling both legacy getters separately.
+		/// Legacy type accessor. It returns one locked snapshot of the type.
+		/// Do not pair it with a separate GetRemoteStaticKey() call while a
+		/// concurrent SetRemoteStaticKey() can run: the two calls can observe
+		/// different transitions. Use GetRemoteStaticKeyIdentity() instead.
 		i2p::data::CryptoKeyType GetRemoteStaticKeyType () const
 		{
 			std::lock_guard<std::recursive_mutex> l (m_StateMutex);

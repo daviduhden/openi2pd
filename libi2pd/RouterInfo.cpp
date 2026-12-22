@@ -2605,6 +2605,8 @@ namespace data
 			if (!addr->ssu->introducers.back ().iExp)
 				addr->ssu->introducers.back ().iExp = std::numeric_limits<uint32_t>::max ();
 		}
+		// InstallAddresses() recomputes reachability, which takes each
+		// address's SSUExt mutex. Publish only after releasing the lock.
 		return InstallAddresses (std::move (addresses));
 	}
 
@@ -2613,17 +2615,22 @@ namespace data
 		auto addresses = CloneAddresses ();
 		if (!addresses) return false;
 		auto addr = (*addresses)[v4 ? eSSU2V4Idx : eSSU2V6Idx];
-		if (addr && addr->ssu)
+		if (!addr || !addr->ssu) return false;
+		bool removed = false;
 		{
 			std::lock_guard<std::mutex> lock (addr->ssu->mutex);
 			for (auto it = addr->ssu->introducers.begin (); it != addr->ssu->introducers.end (); ++it)
 				if (h == it->iH)
 				{
 					addr->ssu->introducers.erase (it);
-					return InstallAddresses (std::move (addresses));
+					removed = true;
+					break;
 				}
 		}
-		return false;
+		// InstallAddresses() recomputes reachability, which takes each
+		// address's SSUExt mutex. Publish only after releasing the lock.
+		if (!removed) return false;
+		return InstallAddresses (std::move (addresses));
 	}
 
 	bool LocalRouterInfo::UpdateSSU2Introducer (const IdentHash & h, bool v4, uint32_t iTag, uint32_t iExp)
@@ -2631,7 +2638,8 @@ namespace data
 		auto addresses = CloneAddresses ();
 		if (!addresses) return false;
 		auto addr = (*addresses)[v4 ? eSSU2V4Idx : eSSU2V6Idx];
-		if (addr && addr->ssu)
+		if (!addr || !addr->ssu) return false;
+		bool updated = false;
 		{
 			std::lock_guard<std::mutex> lock (addr->ssu->mutex);
 			for (auto & it : addr->ssu->introducers)
@@ -2639,10 +2647,14 @@ namespace data
 				{
 					it.iTag = iTag;
 					it.iExp = iExp;
-					return InstallAddresses (std::move (addresses));
+					updated = true;
+					break;
 				}
 		}
-		return false;
+		// InstallAddresses() recomputes reachability, which takes each
+		// address's SSUExt mutex. Publish only after releasing the lock.
+		if (!updated) return false;
+		return InstallAddresses (std::move (addresses));
 	}
 }
 }

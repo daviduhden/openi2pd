@@ -96,9 +96,12 @@ namespace transport
 		bool IsPayloadBlockAllowed (uint8_t block) const override { return IsPeerTestPayloadBlockAllowed (block); }
 
 	private:
+		friend struct SSU2PeerTestTestAccess;
 		void SendPeerTest (
 			uint8_t msg, const uint8_t * signedData, size_t signedDataLen, bool delayed = false); // PeerTest message
-		void SendPeerTest (uint8_t msg); // send or resend m_SignedData
+		// Returns false when no packet was built, encrypted or sent; callers
+		// must not schedule resends for such a failure.
+		bool SendPeerTest (uint8_t msg); // send or resend m_SignedData
 		void HandlePeerTest (const uint8_t * buf, size_t len) override;
 		void HandleAddress (const uint8_t * buf, size_t len) override;
 
@@ -139,7 +142,10 @@ namespace transport
 		bool ProcessFirstIncomingMessage (uint64_t connID, uint8_t * buf, size_t len) override; // SessionRequest
 
 	private:
-		void SendHolePunch ();
+		friend struct SSU2PeerTestTestAccess;
+		// Returns false when no packet was built, encrypted or sent; callers
+		// must not schedule resends for such a failure.
+		bool SendHolePunch ();
 		void ScheduleResend ();
 
 	private:

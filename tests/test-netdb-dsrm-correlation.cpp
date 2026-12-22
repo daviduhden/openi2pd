@@ -206,9 +206,16 @@ struct NetDbRequestTestAccess
 		{
 			unique[i].Fill (0);
 			htobe32buf (unique[i], static_cast<uint32_t> (0x7000 + i));
-			peers.push_back (unique[i]);
 		}
+		// The receiver caps the wire list at 16 entries before filtering.
+		// Put four junk entries, eleven distinct hashes and one duplicate in
+		// that first window; the remaining five distinct hashes are past the
+		// cap and must never be considered.
+		static_assert (NETDB_MAX_NUM_SEARCH_REPLY_PEER_HASHES == 16);
+		constexpr size_t firstWindowUnique = 11;
+		for (size_t i = 0; i < firstWindowUnique; ++i) peers.push_back (unique[i]);
 		peers.push_back (unique.front ());
+		for (size_t i = firstWindowUnique; i < unique.size (); ++i) peers.push_back (unique[i]);
 		auto reply = CreateDatabaseSearchReply (key, std::move (peers));
 		assert (reply && reply->GetPayloadLength () >= IdentHash::len);
 		std::memcpy (reply->GetPayload () + reply->GetPayloadLength () - IdentHash::len,
@@ -217,12 +224,16 @@ struct NetDbRequestTestAccess
 		service->PostDatabaseSearchReplyMsg (std::move (reply));
 		assert (io.poll () == 1);
 		assert (!request->IsActive () && !service->FindRequest (key));
-		// Target key, queried sender, self, zero and duplicates are dropped;
-		// the 16 distinct peers are queued exactly once.
-		assert (service->m_DiscoveredRouterHashes.size () == unique.size ());
-		for (const auto & hash : unique)
-			assert (std::ranges::find (service->m_DiscoveredRouterHashes, hash)
+		// Four junk entries, one duplicate and eleven distinct hashes in the
+		// first 16 entries produce eleven discovered hashes; hashes past the
+		// receiver cap are ignored.
+		assert (service->m_DiscoveredRouterHashes.size () == firstWindowUnique);
+		for (size_t i = 0; i < firstWindowUnique; ++i)
+			assert (std::ranges::find (service->m_DiscoveredRouterHashes, unique[i])
 				!= service->m_DiscoveredRouterHashes.end ());
+		for (size_t i = firstWindowUnique; i < unique.size (); ++i)
+			assert (std::ranges::find (service->m_DiscoveredRouterHashes, unique[i])
+				== service->m_DiscoveredRouterHashes.end ());
 
 		uint32_t next = 0x10000;
 		while (service->m_DiscoveredRouterHashes.size () < MAX_DISCOVERED_ROUTER_HASHES)

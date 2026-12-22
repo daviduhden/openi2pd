@@ -1952,7 +1952,10 @@ namespace data
 		}
 		else
 		{
-			// no tunnels or withdraw
+			// Zero tunnels serialize a signed withdrawal/unpublished record
+			// with no leases and immediate expiry. Standard LeaseSet2
+			// rejects numLeases == 0, so receivers reject this record; it
+			// is not publishable.
 			SetExpirationTime (publishedTimestamp * 1000LL);
 			memset (expiresBuf, 0, 2); // expires immediately
 		}

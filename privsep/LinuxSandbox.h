@@ -91,7 +91,8 @@ LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass);
 /// After binding UDP sockets, allow only datagram and IPC I/O,
 /// memory management, time, signal return and process exit.
 bool SealDatagramWorker ();
-/// Permit only stream relays and outbound TCP after listener setup.
+/// Permit only stream relays, outbound TCP and descriptor metadata
+/// after listener setup.
 bool SealStreamWorker ();
 #endif
 /*

@@ -642,10 +642,11 @@ void TestExactParameterGrammar ()
 	assert (*FindSAMOption (options.values, "CLIENTMESSAGETIMEOUT") == "750");
 	assert (options.values.Contains ("SECRET_TOKEN"));
 
-	// Tabs, backspaces, form feeds and CR are separators/ignored; escaped
-	// separators and quotes are literal; empty and bare values are "true".
+	// Tabs, backspaces and form feeds separate fields and CR is ignored;
+	// escaped separators and quotes are literal; empty and bare values
+	// are "true".
 	auto grammar = ParseSAMParams (
-		"STYLE\tRAW\b ID=\"a b\" NAME=\"x\\\"y\\\\z\" PATH=a\\ b EMPTY= BARE \r\n"
+		"STYLE=RAW\tID=\"a b\" NAME=\"x\\\"y\\\\z\" PATH=a\\ b EMPTY= BARE \r\n"
 		"FROM_PORT=7");
 	assert (!grammar.duplicate && !grammar.malformed && !grammar.malformedQuote);
 	assert (grammar.values["STYLE"] == "RAW");
@@ -655,6 +656,16 @@ void TestExactParameterGrammar ()
 	assert (grammar.values["EMPTY"] == SAM_VALUE_TRUE);
 	assert (grammar.values["BARE"] == SAM_VALUE_TRUE);
 	assert (grammar.values["FROM_PORT"] == "7");
+
+	// A tab, backspace or form feed after a bare token starts a separate
+	// bare field instead of appending to the previous value.
+	auto separated = ParseSAMParams ("STYLE\tRAW\bBARE\fSECOND \r\nTHIRD\r\n");
+	assert (!separated.duplicate && !separated.malformed && !separated.malformedQuote);
+	assert (separated.values["STYLE"] == SAM_VALUE_TRUE);
+	assert (separated.values["RAW"] == SAM_VALUE_TRUE);
+	assert (separated.values["BARE"] == SAM_VALUE_TRUE);
+	assert (separated.values["SECOND"] == SAM_VALUE_TRUE);
+	assert (separated.values["THIRD"] == SAM_VALUE_TRUE);
 
 	// Malformed lists are reported instead of accepting a truncated value.
 	assert (ParseSAMParams ("ID=\"unterminated").malformedQuote);

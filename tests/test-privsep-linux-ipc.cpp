@@ -19,7 +19,6 @@
 #include <dirent.h>
 #include <iostream>
 #include <fcntl.h>
-#include <poll.h>
 #include <string>
 #include <string_view>
 #include <sys/socket.h>
@@ -109,6 +108,24 @@ bool SendRawWithFds (int socketFd, std::string_view frame, const int * descripto
 bool SendRaw (int socketFd, std::string_view frame)
 {
 	return SendRawWithFds (socketFd, frame, nullptr, 0);
+}
+
+/*
+ * A peer close reports POLLIN/POLLHUP/EOF, not a queued refusal record.
+ * Peek without consuming so a buffered Error frame still fails.
+ */
+void ExpectNoPendingRefusal (int socketFd)
+{
+	char byte = 0;
+	ssize_t peeked;
+	do peeked = ::recv (socketFd, &byte, 1, MSG_PEEK | MSG_DONTWAIT);
+	while (peeked < 0 && errno == EINTR);
+	if (peeked < 0)
+	{
+		assert (errno == EAGAIN || errno == EWOULDBLOCK);
+		return;
+	}
+	assert (peeked == 0); // EOF; no refusal bytes are queued
 }
 
 /*
@@ -760,8 +777,7 @@ void TestAuthenticateBeforeRefusal ()
 			auto refused = receiver.ReceiveWithFd (100);
 			assert (!refused.has_value ());
 			assert (refused.error ().find ("expected peer") != std::string::npos);
-			pollfd pending { sender.Fd (), POLLIN, 0 };
-			assert (::poll (&pending, 1, 0) == 0);
+			ExpectNoPendingRefusal (sender.Fd ());
 			if (before >= 0) assert (CountOpenFds () == before);
 		}
 	}
@@ -811,8 +827,7 @@ void TestProtocolViolationBudget ()
 	assert (terminal.error ().find ("protocol:") != std::string::npos);
 	assert (!receiver.IsOpen ());
 	assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS + 1);
-	pollfd pending { sender.Fd (), POLLIN, 0 };
-	assert (::poll (&pending, 1, 0) == 0);
+	ExpectNoPendingRefusal (sender.Fd ());
 	sender.Close ();
 }
 
@@ -986,8 +1001,7 @@ void TestRefusalSharesReceiveDeadline ()
 				assert ((*received)->type == MessageType::Ping);
 				assert ((*received)->requestId == static_cast<uint32_t> (index));
 			}
-			pollfd pending { sender.Fd (), POLLIN, 0 };
-			assert (::poll (&pending, 1, 0) == 0);
+			ExpectNoPendingRefusal (sender.Fd ());
 			ExpectReusable (sender, receiver, 1002);
 		}
 	}

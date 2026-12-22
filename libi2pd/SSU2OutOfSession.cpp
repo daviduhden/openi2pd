@@ -411,11 +411,11 @@ namespace transport
 		m_MsgNumReceived = msg;
 	}
 
-	void SSU2PeerTestSession::SendPeerTest (uint8_t msg)
+	bool SSU2PeerTestSession::SendPeerTest (uint8_t msg)
 	{
-		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return;
+		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return false;
 		auto addr = GetAddress ();
-		if (!addr) return;
+		if (!addr) return false;
 		// Out-of-session PeerTest uses the 1280-byte SSU2 floor, matching
 		// PacketBuilder2.getPadding(..., 1280).
 		AdjustMaxPayloadSize (SSU2_MIN_PACKET_SIZE);
@@ -445,7 +445,7 @@ namespace transport
 		if (!addressSize)
 		{
 			LogPrint (eLogError, "SSU2: PeerTest address block cannot be built");
-			return;
+			return false;
 		}
 		payloadSize += addressSize;
 		const size_t peerTestSize = CreatePeerTestBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize, msg,
@@ -453,7 +453,7 @@ namespace transport
 		if (!peerTestSize)
 		{
 			LogPrint (eLogError, "SSU2: PeerTest block does not fit for message ", (int)msg);
-			return;
+			return false;
 		}
 		payloadSize += peerTestSize;
 		payloadSize += CreatePaddingBlock (payload + payloadSize, GetMaxPayloadSize () - payloadSize);
@@ -470,7 +470,7 @@ namespace transport
 				payload, payloadSize, h, 32, addr->i, n, payload, sizeof (payload), true))
 		{
 			LogPrint (eLogError, "SSU2: PeerTest payload encryption failed");
-			return;
+			return false;
 		}
 		payloadSize += 16;
 		header.ll[0] ^= CreateHeaderMask (addr->i, payload + (payloadSize - 24));
@@ -478,15 +478,19 @@ namespace transport
 		memset (n, 0, 12);
 		GetServer ().ChaCha20 (h + 16, 16, addr->i, n, h + 16);
 		// send
-		if (GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, GetRemoteEndpoint ()))
-			UpdateNumSentBytes (payloadSize + 32);
+		const bool sent
+			= GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, GetRemoteEndpoint ());
+		if (sent) UpdateNumSentBytes (payloadSize + 32);
+		return sent;
 	}
 
 	void SSU2PeerTestSession::SendPeerTest (uint8_t msg, const uint8_t * signedData, size_t signedDataLen, bool delayed)
 	{
 		if (!signedData && signedDataLen) return;
 		m_SignedData.assign (signedData, signedData + signedDataLen);
-		if (!delayed) SendPeerTest (msg);
+		// A packet that could not be built, encrypted or sent must not arm a
+		// retry loop that repeats the same failure.
+		if (!delayed && !SendPeerTest (msg)) return;
 		// schedule resend for msgs 5 or 6
 		if (msg == 5 || msg == 6) ScheduleResend (msg);
 	}
@@ -527,7 +531,7 @@ namespace transport
 						{
 							if (msg > s1->m_MsgNumReceived)
 							{
-								s1->SendPeerTest (msg);
+								if (!s1->SendPeerTest (msg)) return;
 								s1->m_NumResends++;
 								s1->ScheduleResend (msg);
 							}
@@ -563,11 +567,11 @@ namespace transport
 		AdjustMaxPayloadSize (SSU2_MIN_PACKET_SIZE);
 	}
 
-	void SSU2HolePunchSession::SendHolePunch ()
+	bool SSU2HolePunchSession::SendHolePunch ()
 	{
-		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return;
+		if (IsSSU2TestAddressTooClose (GetRemoteEndpoint ().address ())) return false;
 		auto addr = GetAddress ();
-		if (!addr) return;
+		if (!addr) return false;
 		auto & ep = GetRemoteEndpoint ();
 		LogPrint (eLogDebug, "SSU2: Sending HolePunch to ", ep);
 		Header header;
@@ -592,14 +596,14 @@ namespace transport
 		if (!addressSize)
 		{
 			LogPrint (eLogError, "SSU2: HolePunch address block cannot be built");
-			return;
+			return false;
 		}
 		payloadSize += addressSize;
 		// relay response block is mandatory for the introduction
 		if (m_RelayResponseBlock.empty () || m_RelayResponseBlock.size () > GetMaxPayloadSize () - payloadSize)
 		{
 			LogPrint (eLogError, "SSU2: HolePunch relay response does not fit ", m_RelayResponseBlock.size ());
-			return;
+			return false;
 		}
 		memcpy (payload + payloadSize, m_RelayResponseBlock.data (), m_RelayResponseBlock.size ());
 		payloadSize += m_RelayResponseBlock.size ();
@@ -614,7 +618,7 @@ namespace transport
 				payload, payloadSize, h, 32, addr->i, n, payload, sizeof (payload), true))
 		{
 			LogPrint (eLogError, "SSU2: HolePunch payload encryption failed");
-			return;
+			return false;
 		}
 		payloadSize += 16;
 		header.ll[0] ^= CreateHeaderMask (addr->i, payload + (payloadSize - 24));
@@ -622,15 +626,18 @@ namespace transport
 		memset (n, 0, 12);
 		GetServer ().ChaCha20 (h + 16, 16, addr->i, n, h + 16);
 		// send
-		if (GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, ep))
-			UpdateNumSentBytes (payloadSize + 32);
+		const bool sent = GetServer ().Send (header.buf, 16, h + 16, 16, payload, payloadSize, ep);
+		if (sent) UpdateNumSentBytes (payloadSize + 32);
+		return sent;
 	}
 
 	void SSU2HolePunchSession::SendHolePunch (const uint8_t * relayResponseBlock, size_t relayResponseBlockLen)
 	{
 		if (!relayResponseBlock && relayResponseBlockLen) return;
 		m_RelayResponseBlock.assign (relayResponseBlock, relayResponseBlock + relayResponseBlockLen);
-		SendHolePunch ();
+		// A packet that could not be built, encrypted or sent must not arm a
+		// retry loop that repeats the same failure.
+		if (!SendHolePunch ()) return;
 		ScheduleResend ();
 	}
 
@@ -650,7 +657,7 @@ namespace transport
 						auto s1 = s.lock ();
 						if (s1 && s1->GetState () == eSSU2SessionStateHolePunch)
 						{
-							s1->SendHolePunch ();
+							if (!s1->SendHolePunch ()) return;
 							s1->m_NumResends++;
 							s1->ScheduleResend ();
 						}

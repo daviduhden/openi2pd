@@ -17,6 +17,7 @@
 #include <algorithm>
 #include <array>
 #include <cassert>
+#include <chrono>
 #include <cstdint>
 #include <cstring>
 #include <memory>
@@ -86,6 +87,14 @@ struct SSU2PeerTestTestAccess
 	static void HandlePeerTest (SSU2Session & session, const std::vector<uint8_t> & block)
 	{
 		session.HandlePeerTest (block.data (), block.size ());
+	}
+	static bool HasScheduledPeerTestResend (SSU2PeerTestSession & session)
+	{
+		return session.m_PeerTestResendTimer.expiry () != std::chrono::steady_clock::time_point::max ();
+	}
+	static bool HasScheduledHolePunchResend (SSU2HolePunchSession & session)
+	{
+		return session.m_HolePunchResendTimer.expiry () != std::chrono::steady_clock::time_point::max ();
 	}
 	static size_t PeerTestCount (SSU2Server & server) { return server.m_PeerTests.size (); }
 	static bool HasPeerTest (SSU2Server & server, uint32_t nonce) { return server.m_PeerTests.contains (nonce); }
@@ -387,18 +396,20 @@ void TestOutOfSessionBlockBuildFailure ()
 		SSU2Server server;
 		auto wire = std::make_shared<SSU2PeerTestTestAccess::Capture> ();
 		server.SetNetworkTransport (wire);
-		SSU2PeerTestSession session (server, 1, 2);
-		session.SetRemoteEndpoint (remote);
-		session.SendPeerTest (5, oversized.data (), oversized.size (), addr);
+		auto session = std::make_shared<SSU2PeerTestSession> (server, 1, 2);
+		session->SetRemoteEndpoint (remote);
+		session->SendPeerTest (5, oversized.data (), oversized.size (), addr);
 		assert (wire->sent == 0);
+		assert (!SSU2PeerTestTestAccess::HasScheduledPeerTestResend (*session));
 	}
 	{
 		SSU2Server server;
 		auto wire = std::make_shared<SSU2PeerTestTestAccess::Capture> ();
 		server.SetNetworkTransport (wire);
-		SSU2HolePunchSession session (server, 0x12345678, remote, addr);
-		session.SendHolePunch (oversized.data (), oversized.size ());
+		auto session = std::make_shared<SSU2HolePunchSession> (server, 0x12345678, remote, addr);
+		session->SendHolePunch (oversized.data (), oversized.size ());
 		assert (wire->sent == 0);
+		assert (!SSU2PeerTestTestAccess::HasScheduledHolePunchResend (*session));
 	}
 }
 

@@ -786,6 +786,8 @@ void CheckRemoteStaticKeySnapshot ()
 	session->SetRemoteStaticKey (hybrid, keyB.data ());
 	assert (!std::memcmp (legacy, keyA.data (), keyA.size ()));
 	assert (session->GetRemoteStaticKeyIdentity () == keyH);
+	assert (session->MatchesRemoteStaticKey (keyH));
+	assert (!session->MatchesRemoteStaticKey (keyX));
 
 	const auto destinationHash = destination.GetIdentity ()->GetIdentHash ();
 	assert (!session->GetDestinationIdentity ());
@@ -798,10 +800,53 @@ void CheckRemoteStaticKeySnapshot ()
 	const auto unchanged = session->GetDestinationIdentity ();
 	assert (unchanged && *unchanged == destinationHash);
 
+	std::atomic<bool> mismatch { false };
+
+	// Deterministic two-thread phase: the writer publishes one complete
+	// (type, key) pair and waits until the reader checked every accessor,
+	// so each predicate is evaluated against a stable state.
+	{
+		constexpr int rounds = 64;
+		std::atomic<int> published { 0 };
+		std::atomic<int> checked { 0 };
+		std::thread coordinatedWriter (
+			[&]
+			{
+				for (int i = 0; i < rounds; ++i)
+				{
+					const bool useA = (i & 1) == 0;
+					session->SetRemoteStaticKey (useA ? x25519 : hybrid, useA ? keyA.data () : keyB.data ());
+					published.store (i + 1, std::memory_order_release);
+					while (checked.load (std::memory_order_acquire) != i + 1) std::this_thread::yield ();
+				}
+			});
+		std::thread coordinatedReader (
+			[&]
+			{
+				for (int i = 0; i < rounds; ++i)
+				{
+					while (published.load (std::memory_order_acquire) != i + 1) std::this_thread::yield ();
+					const bool useA = (i & 1) == 0;
+					const auto & expected = useA ? keyX : keyH;
+					const auto & rejected = useA ? keyH : keyX;
+					const auto & expectedBytes = useA ? keyA : keyB;
+					const auto identity = session->GetRemoteStaticKeyIdentity ();
+					if (!(identity == expected) || session->MatchesRemoteStaticKey (rejected)
+						|| !session->MatchesRemoteStaticKey (expected))
+						mismatch.store (true, std::memory_order_relaxed);
+					const uint8_t * snapshot = session->GetRemoteStaticKey ();
+					if (!snapshot || std::memcmp (snapshot, expectedBytes.data (), expectedBytes.size ()) != 0)
+						mismatch.store (true, std::memory_order_relaxed);
+					checked.store (i + 1, std::memory_order_release);
+				}
+			});
+		coordinatedWriter.join ();
+		coordinatedReader.join ();
+	}
+
 	// Concurrent setter and snapshot readers must always observe one
 	// complete (type, key) pair rather than a torn legacy read.
 	std::atomic<bool> start { false };
-	std::atomic<bool> mismatch { false };
 	constexpr int iterations = 4096;
 	std::thread writer (
 		[&]
@@ -823,11 +868,14 @@ void CheckRemoteStaticKeySnapshot ()
 			{
 				const auto identity = session->GetRemoteStaticKeyIdentity ();
 				if (!(identity == keyX || identity == keyH)) mismatch.store (true, std::memory_order_relaxed);
-				if (!session->MatchesRemoteStaticKey (keyX) && !session->MatchesRemoteStaticKey (keyH))
-					mismatch.store (true, std::memory_order_relaxed);
 				const uint8_t * snapshot = session->GetRemoteStaticKey ();
-				if (!snapshot || (snapshot[0] != keyA[0] && snapshot[0] != keyB[0]))
-					mismatch.store (true, std::memory_order_relaxed);
+				const bool isA = snapshot && std::memcmp (snapshot, keyA.data (), keyA.size ()) == 0;
+				const bool isB = snapshot && std::memcmp (snapshot, keyB.data (), keyB.size ()) == 0;
+				if (!isA && !isB) mismatch.store (true, std::memory_order_relaxed);
+				// One Matches*() call is locked as a unit. Two calls against
+				// the two valid keys can legitimately straddle a transition,
+				// so the deterministic phase above pins the exact predicate.
+				(void) session->MatchesRemoteStaticKey (keyX);
 			}
 		});
 	start.store (true, std::memory_order_release);

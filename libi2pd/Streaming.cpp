@@ -841,9 +841,9 @@ namespace stream
 			if (packet->from && m_RemoteLeaseSet)
 			{
 				// stream came from ratchets session and static key must match one
-				// from LeaseSet
-				if (!m_RemoteLeaseSet->IsEncryptionKey (
-						packet->from->GetRemoteStaticKeyType (), packet->from->GetRemoteStaticKey ()))
+				// from LeaseSet; snapshot type and key atomically from one lock
+				const auto remoteKey = packet->from->GetRemoteStaticKeyIdentity ();
+				if (!m_RemoteLeaseSet->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 				{
 					LogPrint (eLogError, "Streaming: Remote LeaseSet static key mismatch for stream from ",
 						m_RemoteIdentity->GetIdentHash ().ToBase32 ());
@@ -892,8 +892,8 @@ namespace stream
 					m_RemoteLeaseSet = m_LocalDestination.GetOwner ()->FindLeaseSet (m_RemoteIdentity->GetIdentHash ());
 				if (m_RemoteLeaseSet)
 				{
-					if (!m_RemoteLeaseSet->IsEncryptionKey (
-							packet->from->GetRemoteStaticKeyType (), packet->from->GetRemoteStaticKey ()))
+					const auto remoteKey = packet->from->GetRemoteStaticKeyIdentity ();
+					if (!m_RemoteLeaseSet->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 					{
 						LogPrint (eLogError, "Streaming: Remote LeaseSet static key mismatch for stream from ",
 							m_RemoteIdentity->GetIdentHash ().ToBase32 ());
@@ -3858,8 +3858,11 @@ namespace stream
 		if (!reset && !close && (packet.GetSeqn () || packet.GetPayload () != packet.buf + packet.len)) return;
 		auto sender = FinalSender (*state);
 		auto lease = sender->m_RemoteLeaseSet;
-		if (packet.from && (!lease || !lease->IsEncryptionKey (
-			packet.from->GetRemoteStaticKeyType (), packet.from->GetRemoteStaticKey ()))) return;
+		if (packet.from)
+		{
+			const auto remoteKey = packet.from->GetRemoteStaticKeyIdentity ();
+			if (!lease || !lease->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ())) return;
+		}
 		if (flags && !sender->ProcessOptions (flags, &packet, true)) return;
 		if (reset)
 		{

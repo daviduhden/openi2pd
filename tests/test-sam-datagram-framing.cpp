@@ -88,9 +88,17 @@ int main ()
 		"SEND_TAGS=52 TAG_THRESHOLD=2 SEND_LEASESET=false EXPIRES=2", true, from, to, protocol, first));
 	assert (first.garlic.tags == 51 && first.garlic.threshold == 2 && !first.garlic.bundleLeaseSet);
 	const auto admitted = SAMDeliveryOptions::Clock::time_point {};
-	assert (!first.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (1999)));
-	assert (first.ForSend (admitted).Expired (admitted + std::chrono::seconds (2)));
-	assert (defaults.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (750)));
+	// SAM EXPIRES seconds and clientMessageTimeout milliseconds feed the
+	// I2CPSendPolicy relative window, which clamps active deadlines to
+	// 8..90 seconds; zero remains disabled.
+	assert (!first.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (7999)));
+	assert (first.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (8000)));
+	assert (!defaults.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (7999)));
+	assert (defaults.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (8000)));
+	auto capped = defaults;
+	assert (ResolveSAMDatagramOptions ("EXPIRES=120", true, from, to, protocol, capped));
+	assert (!capped.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (89999)));
+	assert (capped.ForSend (admitted).Expired (admitted + std::chrono::milliseconds (90000)));
 	assert (defaults.garlic.tags == 125 && defaults.garlic.bundleLeaseSet);
 	auto second = defaults;
 	assert (ResolveSAMDatagramOptions (

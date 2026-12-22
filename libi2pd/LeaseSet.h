@@ -468,6 +468,10 @@ namespace data
 	public:
 		typedef std::list<std::shared_ptr<const i2p::crypto::LocalEncryptionKey>> EncryptionKeys;
 
+		/// Build a signed standard LeaseSet2. An empty `tunnels` list
+		/// intentionally serializes a withdrawal record with zero leases
+		/// and immediate expiry; standard LS2 parsing rejects that record,
+		/// so publication requires at least one tunnel.
 		LocalLeaseSet2 (uint8_t storeType, const i2p::data::PrivateKeys & keys, const EncryptionKeys & encryptionKeys,
 			const std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> & tunnels, bool isPublic,
 			uint64_t publishedTimestamp, bool isPublishedEncrypted = false,

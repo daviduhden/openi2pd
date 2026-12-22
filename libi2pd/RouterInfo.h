@@ -187,9 +187,9 @@ namespace data
 		{
 			SSUExt () = default;
 			SSUExt (const SSUExt & other)
-				: mtu (other.mtu)
 			{
 				std::lock_guard<std::mutex> l (other.mutex);
+				mtu = other.mtu;
 				introducers = other.introducers;
 			}
 			SSUExt & operator= (const SSUExt &) = delete;
@@ -682,6 +682,11 @@ namespace data
 		std::shared_ptr<IdentityEx> NewIdentity (const uint8_t * buf, size_t len) const override;
 
 	private:
+		// Read by CreateBuffer()/WriteToStream() and mutated by SetProperty(),
+		// DeleteProperty(), ClearProperties() and CommitFamily(). The COW
+		// address snapshots do not cover this map: callers that rebuild the
+		// signed buffer while another thread mutates properties must
+		// serialize both (RouterContext holds m_RouterInfoMutex).
 		std::map<std::string, std::string> m_Properties;
 	};
 }

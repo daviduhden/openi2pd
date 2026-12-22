@@ -30,6 +30,7 @@
 #include "Identity.h"
 #include "LeaseSet.h"
 #include "Timestamp.h"
+#include "Tunnel.h"
 
 namespace
 {
@@ -383,7 +384,8 @@ void TestLocalKeySectionPublishing ()
 	// key sections start after the LS2 header (identity +
 	// published/expires/
 	// flags), the two-byte properties length and the one-byte key count.
-	size_t offset = keys.GetPublic ()->GetFullLen () + 4 + 2 + 2 + 2;
+	const size_t keyCountOffset = keys.GetPublic ()->GetFullLen () + 4 + 2 + 2 + 2;
+	size_t offset = keyCountOffset;
 	const uint8_t * buf = local.GetBuffer ();
 	assert (buf[offset] == 2); // unusable section skipped
 	offset++;
@@ -396,15 +398,46 @@ void TestLocalKeySectionPublishing ()
 	assert (ReadBe16 (buf + offset) == 32);
 	offset += 2 + 32;
 
-	// The serialized LeaseSet2 remains parseable and both sections match.
+	// Zero tunnels are a deliberate withdrawal/unpublished record: no
+	// leases and an immediate expiry. Standard LeaseSet2 requires at least
+	// one lease (LeaseSet2.java rejects numLeases <= 0), so the parser must
+	// reject the record and clear its parsed encryption keys.
+	assert (buf[offset] == 0); // no leases
+	assert (ReadBe16 (buf + keys.GetPublic ()->GetFullLen () + 4) == 0); // expires
 	std::vector<uint8_t> buffer;
 	buffer.push_back (NETDB_STORE_TYPE_STANDARD_LEASESET2);
 	buffer.insert (buffer.end (), buf, buf + local.GetBufferLen ());
-	auto leaseSet = ParseLeaseSet2 (buffer,
+	auto withdrawn = ParseLeaseSet2 (buffer,
 		MakeLocal ({ CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD }),
 		CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false);
+	assert (!withdrawn.IsValid ());
+	assert (!withdrawn.IsEncryptionKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key4->pub.data ()));
+
+	// A publishable standard LeaseSet2 needs at least one lease. Build a
+	// deterministic one-lease fixture from a local inbound tunnel and
+	// verify the skipped unusable section and both advertised keys survive
+	// a full parse.
+	auto tunnel = std::make_shared<i2p::tunnel::ZeroHopsInboundTunnel> ();
+	tunnel->SetCreationTime (now);
+	std::vector<std::shared_ptr<i2p::tunnel::InboundTunnel>> tunnels { tunnel };
+	i2p::data::LocalLeaseSet2 publishable (
+		NETDB_STORE_TYPE_STANDARD_LEASESET2, keys, sections, tunnels, false, now);
+	const uint8_t * publishableBuf = publishable.GetBuffer ();
+	assert (publishableBuf != nullptr);
+	assert (publishable.GetBufferLen () > local.GetBufferLen ());
+	assert (publishableBuf[keyCountOffset] == 2);
+	std::vector<uint8_t> publishableBuffer;
+	publishableBuffer.push_back (NETDB_STORE_TYPE_STANDARD_LEASESET2);
+	publishableBuffer.insert (
+		publishableBuffer.end (), publishableBuf, publishableBuf + publishable.GetBufferLen ());
+	auto leaseSet = ParseLeaseSet2 (publishableBuffer,
+		MakeLocal ({ CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD }),
+		CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, false);
+	assert (leaseSet.IsValid ());
+	assert (leaseSet.GetNumEncryptionKeys () == 2);
 	assert (leaseSet.IsEncryptionKey (CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, key4->pub.data ()));
 	assert (leaseSet.IsEncryptionKey (CRYPTO_KEY_TYPE_ECIES_MLKEM768_X25519_AEAD, key6->pub.data ()));
+	assert (!leaseSet.IsEncryptionKey (CRYPTO_KEY_TYPE_ECIES_MLKEM1024_X25519_AEAD, unusable->pub.data ()));
 }
 
 void TestEncryptedInnerNullHandling ()

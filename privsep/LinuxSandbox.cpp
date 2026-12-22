@@ -541,6 +541,14 @@ static bool SealNetworkWorker (bool stream)
 		SYS_poll,
 #endif
 	};
+	// Channel::ValidateRegistryDescriptor() fstat()s the anonymous
+	// local handoff socket before a StreamSession can carry it.
+	// glibc wraps fstat() as fstat or newfstatat(AT_EMPTY_PATH)
+	// depending on the architecture; both return descriptor
+	// metadata only and cannot open, read or write a path. The
+	// datagram profile sends no descriptor and keeps them denied.
+	// Reserve four filter instructions for the two optional
+	// entries below.
 	// Installing the final filter must not invoke a heap deleter
 	// afterwards. In particular, allocator instrumentation can depend
 	// on system calls that this role may no longer make.
@@ -573,7 +581,7 @@ static bool SealNetworkWorker (bool stream)
 		BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, 0, 0, 1),
 		BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW),
 	};
-	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + std::size (extra) + 1> filter {};
+	std::array<sock_filter, std::size (header) + 2 * std::size (allowed) + 4 + std::size (extra) + 1> filter {};
 	size_t next = 0;
 	for (const auto & instruction : header) filter[next++] = instruction;
 	for (uint32_t nr : allowed)
@@ -582,7 +590,17 @@ static bool SealNetworkWorker (bool stream)
 		filter[next++] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
 	}
 	if (stream)
+	{
+#ifdef SYS_fstat
+		filter[next++] = BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_fstat, 0, 1);
+		filter[next++] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+#endif
+#ifdef SYS_newfstatat
+		filter[next++] = BPF_JUMP (BPF_JMP | BPF_JEQ | BPF_K, SYS_newfstatat, 0, 1);
+		filter[next++] = BPF_STMT (BPF_RET | BPF_K, SECCOMP_RET_ALLOW);
+#endif
 		for (const auto & instruction : extra) filter[next++] = instruction;
+	}
 	filter[next++] = BPF_STMT (BPF_RET | BPF_K, deny);
 	struct sock_fprog program { static_cast<unsigned short> (next), filter.data () };
 	return prctl (PR_SET_SECCOMP, SECCOMP_MODE_FILTER, &program) == 0;

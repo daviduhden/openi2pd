@@ -625,9 +625,11 @@ namespace client
 					return ls;
 				}
 
+				const auto remoteKey = from ? from->GetRemoteStaticKeyIdentity ()
+											: i2p::garlic::RatchetSessionKey { GetPreferredCryptoType (), nullptr };
 				auto ls = std::make_shared<i2p::data::LeaseSet2> (storeType, buf + offset, len - offset, true,
-					shared_from_this (), from ? from->GetRemoteStaticKeyType () : GetPreferredCryptoType ());
-				if (from && !ls->IsEncryptionKey (from->GetRemoteStaticKeyType (), from->GetRemoteStaticKey ()))
+					shared_from_this (), remoteKey.keyType);
+				if (from && !ls->IsEncryptionKey (remoteKey.keyType, remoteKey.publicKey.data ()))
 				{
 					LogPrint (eLogError, "Destination: Remote LeaseSet static key mismatch");
 					return nullptr;

@@ -649,9 +649,27 @@ int main ()
 		assert (after && after != before);
 		assert ((*after)[RouterInfo::eSSU2V4Idx] != beforeAddr);
 		assert ((*after)[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 1);
+		{
+			const auto added = (*after)[RouterInfo::eSSU2V4Idx]->ssu->GetIntroducers ();
+			assert (added.size () == 1 && added[0].iTag == 7);
+		}
+		// Updating an introducer also installs a new COW snapshot and must not
+		// hold the address lock while recomputing reachability.
+		assert (local.UpdateSSU2Introducer (introducer.iH, true, 9, introducer.iExp + 1));
+		auto updated = local.GetAddresses ();
+		assert (updated && updated != after);
+		{
+			const auto original = (*after)[RouterInfo::eSSU2V4Idx]->ssu->GetIntroducers ();
+			assert (original.size () == 1 && original[0].iTag == 7);
+			const auto changed = (*updated)[RouterInfo::eSSU2V4Idx]->ssu->GetIntroducers ();
+			assert (changed.size () == 1 && changed[0].iTag == 9);
+		}
 		auto retained = local.GetAddresses ();
 		assert (local.RemoveSSU2Introducer (introducer.iH, true));
-		assert ((*retained)[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 1);
+		{
+			const auto retainedList = (*retained)[RouterInfo::eSSU2V4Idx]->ssu->GetIntroducers ();
+			assert (retainedList.size () == 1 && retainedList[0].iTag == 9);
+		}
 		assert ((*local.GetAddresses ())[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () == 0);
 	}
 
@@ -710,6 +728,14 @@ int main ()
 					auto snap = local.GetAddresses ();
 					if (!snap || !(*snap)[RouterInfo::eSSU2V4Idx]
 						|| !(*snap)[RouterInfo::eSSU2V4Idx]->ssu)
+						failed.store (true, std::memory_order_relaxed);
+					if (!local.UpdateSSU2Introducer (introducer.iH, true, introducer.iTag + 100,
+						introducer.iExp))
+						failed.store (true, std::memory_order_relaxed);
+					auto updated = local.GetAddresses ();
+					if (!updated || !(*updated)[RouterInfo::eSSU2V4Idx]
+						|| !(*updated)[RouterInfo::eSSU2V4Idx]->ssu
+						|| (*updated)[RouterInfo::eSSU2V4Idx]->ssu->GetNumIntroducers () != 1)
 						failed.store (true, std::memory_order_relaxed);
 					if (!local.RemoveSSU2Introducer (introducer.iH, true))
 						failed.store (true, std::memory_order_relaxed);

@@ -332,8 +332,44 @@ static void CheckStreamWorker ()
 	};
 	transfer (outgoing.Get (), incoming.Get ());
 	transfer (incoming.Get (), outgoing.Get ());
+	// A refused outbound connect is a per-attempt event, not a
+	// worker failure: the worker must keep serving and report the
+	// failed attempt with no handle. A bound, non-listening TCP
+	// socket holds the port against reuse while the worker's
+	// connect is refused.
+	StreamHandle refusing (socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0));
+	assert (refusing.Get () >= 0);
+	sockaddr_in refused {};
+	refused.sin_family = AF_INET;
+	refused.sin_addr.s_addr = htonl (INADDR_LOOPBACK);
+	auto refusedEndpoint = reinterpret_cast<sockaddr *> (&refused);
+	socklen_t refusedLength = sizeof (refused);
+	assert (!bind (refusing.Get (), refusedEndpoint, refusedLength));
+	assert (!getsockname (refusing.Get (), refusedEndpoint, &refusedLength));
+	i2p::transport::DatagramAddress refusedAddress;
+	refusedAddress.port = ntohs (refused.sin_port);
+	std::memcpy (refusedAddress.ip.data (), &refused.sin_addr, 4);
+	assert (worker->Connect (2, refusedAddress));
+	bool refusedEvent = false;
+	const auto refusedDeadline = std::chrono::steady_clock::now () + 5s;
+	while (!refusedEvent && std::chrono::steady_clock::now () < refusedDeadline)
+	{
+		auto event = worker->Next ();
+		if (!event)
+		{
+			assert (worker->Running ());
+			std::this_thread::sleep_for (1ms);
+			continue;
+		}
+		assert (event->attempt == 2 && event->handle.Get () < 0);
+		assert (event->peer.ip == refusedAddress.ip && event->peer.port == refusedAddress.port
+			&& event->peer.v6 == refusedAddress.v6);
+		refusedEvent = true;
+	}
+	assert (refusedEvent && worker->Running ());
+	refusing = StreamHandle ();
 	worker->Revoke ();
-	assert (!worker->Connect (2, address) && !worker->Next ());
+	assert (!worker->Connect (3, address) && !worker->Next ());
 	worker->Stop ();
 	char byte = 0;
 	assert (recv (incoming.Get (), &byte, 1, MSG_DONTWAIT) == 0);
