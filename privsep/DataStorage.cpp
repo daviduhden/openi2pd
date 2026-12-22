@@ -1309,8 +1309,7 @@ struct DataStorageClient::Impl
 			if (message.requestId != id || Clock::now () >= deadline) return 0;
 			if (message.type == MessageType::Error)
 			{
-				auto error = DecodeError (message.payload);
-				if (!error || std::get<0> (*error) != MessageType::ReadPrivateInput) return 0;
+				if (!IsCorrelatedError (message, MessageType::ReadPrivateInput, id)) return 0;
 				correlated = true;
 				lastStatus.store (DataStorageStatus::Rejected);
 				return 0;
@@ -1468,8 +1467,7 @@ struct DataStorageClient::Impl
 			// An uncorrelated Error cannot answer the pending operation:
 			// accepting it leaves the real reply queued and desynchronizes
 			// every later operation.
-			auto error = DecodeError (message.payload);
-			if (message.requestId != id || !error || std::get<0> (*error) != MessageType::DataStorageRequest)
+			if (!IsCorrelatedError (message, MessageType::DataStorageRequest, id))
 			{
 				lastStatus.store (DataStorageStatus::Busy);
 				MarkRestart ("uncorrelated worker error", false);

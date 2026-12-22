@@ -106,6 +106,9 @@ report that limitation; do not substitute local execution. Ask for:
   worker is not global separation.
 
 ## Known issues and decisions
+- Check typed refusals against request ID, operation and nonzero
+  error code. Never forward arbitrary worker detail to a client.
+  Validate successful configuration reply bodies separately.
 
 - Trace StorageRequestSequence from configuration through the first
   operation, a canceled ID, a replay and the next valid ID. Check

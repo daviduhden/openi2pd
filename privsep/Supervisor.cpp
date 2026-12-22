@@ -415,15 +415,14 @@ i2p::expected<Channel, std::string> SpawnSupervisedTorrentStorage (int rootFd, s
 	auto & reply = *selected;
 	if (reply.message.type == MessageType::Error && reply.message.requestId == id && reply.fd < 0)
 	{
-		auto decoded = DecodeError (reply.message.payload);
-		if (!decoded)
+		if (!IsCorrelatedError (reply.message, MessageType::SpawnTorrentStorage, id))
 		{
 			storageSupervisor.reset ();
 			return i2p::unexpected (std::string ("storage supervisor sent a malformed error"));
 		}
 		// A per-request rejection must not destroy the broker or other
 		// workers.
-		return i2p::unexpected (std::string ("storage supervisor rejected request: ") + std::get<2> (*decoded));
+		return i2p::unexpected (std::string ("storage supervisor rejected request"));
 	}
 	if (reply.message.type != MessageType::TorrentStorageSupervisorReply || reply.message.requestId != id
 		|| !reply.message.payload.empty () || reply.fd < 0)

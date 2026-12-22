@@ -16,6 +16,7 @@
 #include <cassert>
 #include <cstdint>
 #include <fcntl.h>
+#include <initializer_list>
 #include <limits>
 #include <poll.h>
 #include <string>
@@ -425,6 +426,25 @@ int main ()
 		assert (std::get<0> (*decodedError) == MessageType::TorrentStorageRequest);
 		assert (std::get<1> (*decodedError) == ErrorCode::Busy);
 		assert (std::get<2> (*decodedError) == "capacity");
+		Message refusal { MessageType::Error, 7, payload };
+		assert (IsCorrelatedError (refusal, MessageType::TorrentStorageRequest, 7));
+		assert (!IsCorrelatedError (refusal, MessageType::TorrentStorageRequest, 8));
+		assert (!IsCorrelatedError (refusal, MessageType::SpawnTorrentStorage, 7));
+		refusal.payload = EncodeError (MessageType::SpawnTorrentStorage, ErrorCode::Busy, "capacity");
+		assert (IsCorrelatedError (refusal, MessageType::SpawnTorrentStorage, 7));
+		refusal.payload.push_back ('x');
+		assert (!IsCorrelatedError (refusal, MessageType::SpawnTorrentStorage, 7));
+		refusal.payload = EncodeError (MessageType::SpawnTorrentStorage, ErrorCode::None, "");
+		assert (!IsCorrelatedError (refusal, MessageType::SpawnTorrentStorage, 7));
+		for (auto operation : { MessageType::ReadPrivateInput, MessageType::DataStorageRequest })
+		{
+			refusal.payload = EncodeError (operation, ErrorCode::BadField, "rejected");
+			assert (IsCorrelatedError (refusal, operation, 7));
+			assert (!IsCorrelatedError (refusal, MessageType::SpawnTorrentStorage, 7));
+			refusal.type = MessageType::DataStorageReply;
+			assert (!IsCorrelatedError (refusal, operation, 7));
+			refusal.type = MessageType::Error;
+		}
 		PayloadWriter badType;
 		badType.WriteU16 (0xffff);
 		badType.WriteU8 (static_cast<uint8_t> (ErrorCode::BadField));

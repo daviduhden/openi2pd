@@ -19,8 +19,7 @@ string(SUBSTRING "${storage}" ${begin} ${length} operation)
 # A valid envelope alone cannot correlate a reply: ID, worker generation,
 # artifact kind and typed Error's offending operation must all match.
 foreach(required IN ITEMS
-    "auto error = DecodeError (message.payload);"
-    "message.requestId != id || !error || std::get<0> (*error) != MessageType::DataStorageRequest"
+    "if (!IsCorrelatedError (message, MessageType::DataStorageRequest, id))"
     "message.type != MessageType::DataStorageReply || !decoded"
     "std::get<1> (*decoded) != static_cast<uint8_t> (kind)"
     "!IsCurrentDataStorageReply (std::get<2> (*decoded), message.requestId, generation, id)"
@@ -31,6 +30,21 @@ foreach(required IN ITEMS
     message(FATAL_ERROR "Data-storage reply authority missing: ${required}")
   endif()
 endforeach()
+
+# Private reads precede Operate. Check each refusal path separately.
+function(require_refusal_check path needle)
+  file(READ "${PROJECT_ROOT}/${path}" contents)
+  string(FIND "${contents}" "${needle}" position)
+  if(position LESS 0)
+    message(FATAL_ERROR "Missing refusal check in ${path}: ${needle}")
+  endif()
+endfunction()
+require_refusal_check("privsep/DataStorage.cpp"
+  "if (!IsCorrelatedError (message, MessageType::ReadPrivateInput, id)) return 0;")
+require_refusal_check("privsep/Supervisor.cpp"
+  "if (!IsCorrelatedError (reply.message, MessageType::SpawnTorrentStorage, id))")
+require_refusal_check("libi2pd_client/TorrentStorageWorker.cpp"
+  "if (!IsCorrelatedError (reply.message, type, id))")
 
 # Do not restore the old behavior of returning Busy while leaving the
 # real reply queued: every later request would consume its predecessor.

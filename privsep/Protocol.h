@@ -989,10 +989,9 @@ inline i2p::expected<std::tuple<bool, std::string, std::string>, ProtocolError> 
 }
 /*
  * Typed error payload: `u16 offending type | u8 ErrorCode | bounded
- * detail`. The detail is clipped to MAX_ERROR_DETAIL by the encoder, so
- * a caller cannot put a path, a payload or a credential operand of
- * arbitrary length on the wire; the request id of the frame is the
- * correlation key, and the frame never carries a descriptor.
+ * detail`. Supply only nonsecret detail. The encoder bounds the size
+ * but cannot redact credentials. Match both request id and operation
+ * before accepting a refusal. The frame never carries a descriptor.
  */
 inline std::string EncodeError (MessageType offendingType, ErrorCode code, std::string_view detail)
 {
@@ -1021,6 +1020,15 @@ inline i2p::expected<std::tuple<MessageType, ErrorCode, std::string>, ProtocolEr
 		|| detail->size () > MAX_ERROR_DETAIL)
 		return i2p::unexpected (ProtocolError { ErrorCode::BadField, "invalid error payload" });
 	return std::tuple { static_cast<MessageType> (*type), static_cast<ErrorCode> (*code), std::string (*detail) };
+}
+
+/// Match a descriptor-free refusal to one pending request. Never
+/// expose worker-provided detail as an application diagnostic.
+[[nodiscard]] inline bool IsCorrelatedError (const Message & reply, MessageType operation, uint32_t requestId)
+{
+	if (!requestId || reply.requestId != requestId || reply.type != MessageType::Error) return false;
+	const auto decoded = DecodeError (reply.payload);
+	return decoded && std::get<0> (*decoded) == operation && std::get<1> (*decoded) != ErrorCode::None;
 }
 
 /*

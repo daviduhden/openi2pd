@@ -113,8 +113,8 @@ struct TorrentStorageWorker::Impl
 	// serialize through `mutex`, so at most one frame is in flight. Both
 	// the send and receive share a capped 5 s deadline; a failure
 	// retires the worker instead of leaving a late reply that could be
-	// matched to the next request. A typed Error reply with the same
-	// request id is an operation rejection and keeps the channel usable,
+	// matched to the next request. A typed Error reply for the same
+	// request ID and operation keeps the channel usable,
 	// while a reply with a descriptor, a foreign id or an unrecognized
 	// shape is treated as corruption and retires the worker.
 	bool Exchange (i2p::privsep::MessageType type, std::string payload, int fd, std::string & result,
@@ -162,30 +162,25 @@ struct TorrentStorageWorker::Impl
 		}
 		if (reply.message.type == MessageType::Error && reply.message.requestId == id && reply.fd < 0)
 		{
-			auto decoded = DecodeError (reply.message.payload);
-			if (!decoded)
+			if (!IsCorrelatedError (reply.message, type, id))
 			{
-				ready = false;
-				process.Stop (100);
-				error = "invalid storage error response";
+				RetireMalformedReply ("invalid storage error response", error);
 				return false;
 			}
 			// A typed operation rejection is not a broken channel.
-			error = std::get<2> (*decoded);
+			error = "storage operation rejected";
 			return false;
 		}
 		if (reply.fd >= 0 || reply.message.type != MessageType::TorrentStorageReply || reply.message.requestId != id
 			|| reply.message.payload.empty ()
 			|| (reply.message.payload.front () != 0 && reply.message.payload.front () != 1))
 		{
-			ready = false;
-			process.Stop (100);
-			error = "invalid storage response";
+			RetireMalformedReply ("invalid storage response", error);
 			return false;
 		}
 		if (reply.message.payload.front ())
 		{
-			error = reply.message.payload.substr (1);
+			error = "storage operation rejected";
 			return false;
 		}
 		result = reply.message.payload.substr (1);
@@ -314,7 +309,8 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_dev));
 	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_ino));
 	std::string result;
-	if (!m_Impl->Exchange (MessageType::ConfigureTorrentStorage, setup.Data (), rootFd.fd, result, error))
+	if (!m_Impl->Exchange (MessageType::ConfigureTorrentStorage, setup.Data (), rootFd.fd, result, error)
+		|| !m_Impl->ExpectEmptyReply (result, error))
 	{
 		// Configure refusal or timeout must not leave the spawned worker
 		// alive for a later Start() to replace.
