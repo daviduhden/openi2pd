@@ -117,6 +117,10 @@ compile, run tests or run project scripts.
 
 ## Known issues and decisions
 
+- For a range of mixed character and integer literals, specify the
+  array element type. When a result requires an exception boundary,
+  construct it in place instead of assigning over a placeholder error.
+
 `PoolEdit::Parse` borrows the ticket from its operand. Consume it before
 the operand dies and reparse the owning command on the daemon thread.
 Stage and validate the whole numbered pool page before enabling edits.

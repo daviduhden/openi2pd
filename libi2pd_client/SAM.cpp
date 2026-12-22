@@ -25,6 +25,7 @@
 #include <charconv>
 #include <chrono>
 #include <future>
+#include <optional>
 #include <vector>
 #include <filesystem>
 #ifdef _WIN32
@@ -1164,13 +1165,14 @@ namespace client
 			}
 		}
 
-		// create destination
-		SAMSessionCreateResult created = i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+		// Construct the result once. Only creation failures belong
+		// to this exception boundary, leaving reply handling outside.
+		std::optional<SAMSessionCreateResult> outcome;
 		try
 		{
-			created = m_Owner.CreateSession (id, type,
+			outcome.emplace (m_Owner.CreateSession (id, type,
 				SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination, params, m_Principal.load (),
-				direction);
+				direction));
 		}
 		catch (const std::exception &)
 		{
@@ -1178,6 +1180,7 @@ namespace client
 			SendSessionI2PError ("Session creation failed");
 			return;
 		}
+		const auto & created = *outcome;
 		if (created)
 		{
 			auto session = *created;

@@ -2081,14 +2081,13 @@ namespace tui
 				return { MakeResponse (ResponseStatus::Ok, payload), false };
 			};
 
-			auto makeQuery = [] (i2p::expected<std::string, std::string> result) -> DispatchResult
+#ifndef NO_TORRENTS
+			auto makeQuery = [&makeOk] (i2p::expected<std::string, std::string> result) -> DispatchResult
 			{
 				if (!result) return { MakeErrorResponse (ErrorCode::Internal, result.error ()), false };
-				auto payload = std::move (*result);
-				if (payload.size () > MAX_RESPONSE_PAYLOAD)
-					return { MakeErrorResponse (ErrorCode::ResponseTooLarge, "snapshot too large"), false };
-				return { MakeResponse (ResponseStatus::Ok, payload), false };
+				return makeOk (std::move (*result));
 			};
+#endif
 
 			// Router-wide writes are handed to the daemon-owned executor. The
 			// IPC thread only submits a fixed-size command and waits for a

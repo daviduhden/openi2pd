@@ -100,6 +100,10 @@ the console.
 
 ## Known issues and decisions
 
+- Check printable ASCII and non-BMP scalars together in the terminal
+  fixture. Keep the torrent query adapter inside NO_TORRENTS guards
+  and reuse the common response payload limit.
+
 For `HTTP-AGENT`, keep the review status `original` outside the three
 editable profile IDs. Exercise each route independently through
 `UserAgentPolicy`, the consumed listener ticket and the Android

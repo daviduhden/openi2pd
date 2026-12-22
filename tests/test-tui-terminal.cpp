@@ -191,7 +191,8 @@ static void TestControlSanitization ()
 	}
 	for (const auto codePoint : { 0x00U, 0x09U, 0x1BU, 0x7FU, 0x85U, 0x9BU })
 		assert (text::DisplayCodePoint (codePoint) == '?');
-	for (const auto codePoint : { 'A', 0x041D, 0x4E2D, 0x1F600 })
+	constexpr std::uint32_t printable[] = { 'A', 0x041D, 0x4E2D, 0x1F600 };
+	for (const auto codePoint : printable)
 	{
 		assert (!text::IsDirectionalOrFormatControl (codePoint));
 		assert (!text::IsLineSeparator (codePoint));
