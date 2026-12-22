@@ -149,6 +149,9 @@ namespace data
 		bool AddLine (std::string_view line);
 		bool AddEntry (const OperatorBlocklistEntry & entry);
 
+		/// Merge IPv4 ranges and freeze accumulated entries into a new
+		/// immutable snapshot. Call once; do not reuse the builder
+		/// afterward.
 		std::shared_ptr<const OperatorBlocklistSnapshot> Build ();
 
 		size_t GetSkippedHostnames () const noexcept { return m_SkippedHostnames; }
@@ -189,28 +192,41 @@ namespace data
 	 * blocklist.detail from the configuration, resolves a relative path
 	 * against the data directory and publishes one immutable snapshot.
 	 * Idempotent: later calls return the first result without touching
-	 * disk. Call before netDb loads the router cache.
+	 * disk, so a failed first load stays failed until the stop helper
+	 * resets process state. Call before netDb loads the router cache.
 	 */
 	bool LoadOperatorBlocklist ();
 	/// Reread only the startup path on an administrative thread.
-	/// On failure retain the last complete snapshot.
+	/// Requires a newline-terminated file with no rejected or over-cap
+	/// line and at least one usable entry. On failure retain the last
+	/// complete snapshot.
 	bool ReloadOperatorBlocklist ();
-	/// Drain a current reload and refuse new ones until startup.
+	/// Wait for an in-flight reload, disable reloads and clear the
+	/// configured source until the next startup load.
 	void StopOperatorBlocklist ();
 	/// Hold one immutable version across all addresses of a peer.
 	std::shared_ptr<const OperatorBlocklistSnapshot> GetOperatorBlocklistSnapshot ();
 
 	/*
 	 * Query the published snapshot. Cheap and non-blocking on the hot
-	 * path.
+	 * path. Address queries check region exclusions first, then the
+	 * operator snapshot; IPv4-mapped IPv6 addresses cannot bypass
+	 * IPv4 ranges.
 	 */
 	bool IsOperatorBlockedAddress (const boost::asio::ip::address & address);
 
-	/// Parse a bounded offline policy. Reject overlapping networks,
-	/// including overlaps between selected and ignored regions.
+	/// Offline regional exclusion policy. The table is newline-terminated
+	/// lines of `CC network/prefix` where `CC` is an uppercase
+	/// two-letter code; @a codes lists requested codes separated by
+	/// commas. Every requested code must occur, only excluded rows are
+	/// retained, and overlapping networks (including between selected
+	/// and ignored regions) or trailing/embedded NULs are rejected.
+	/// Excludes() maps IPv4-mapped IPv6 addresses to IPv4 before lookup.
 	class RegionPolicy
 	{
 	public:
+		/// Parse and validate a policy. @return The owned policy, or
+		///         null on malformed input, overlap or a missing code.
 		static std::shared_ptr<const RegionPolicy> Parse (std::string_view table, std::string_view codes);
 		bool Excludes (const boost::asio::ip::address & address) const;
 		size_t Count () const { return m_V4.size () + m_V6.size (); }
@@ -221,8 +237,10 @@ namespace data
 		std::vector<Range> m_V4, m_V6;
 	};
 
-	/// Startup only. An absent configuration disables the policy.
-	/// A requested policy must match its operator-supplied digest.
+	/// Startup only. Absent blocklist.regions and blocklist.regionsha256
+	/// disable and clear the policy; otherwise regions.txt in the data
+	/// directory must match the lowercase SHA-256 hex digest before it
+	/// is parsed. Failure leaves the previous snapshot untouched.
 	bool LoadRegionPolicy ();
 	std::shared_ptr<const RegionPolicy> GetRegionPolicy ();
 	bool IsOperatorBlockedRouter (const IdentHash & hash);

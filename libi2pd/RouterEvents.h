@@ -14,10 +14,16 @@
 
 namespace i2p::util
 {
+	/// Bounded in-memory ring of router lifecycle and reachability
+	/// events. It survives component restarts but not the process;
+	/// every Record allocates nothing.
 	class RouterEvents
 	{
 	public:
+		/// Start increments the run generation. IPv4/IPv6/Online carry
+		/// the prior and resulting status; Start/Stop use 0/1.
 		enum class Kind { Start, Stop, IPv4, IPv6, Online };
+		/// `sequence` starts at 1; `observed` is wall-clock seconds.
 		struct Event
 		{
 			uint64_t sequence, generation;
@@ -25,11 +31,17 @@ namespace i2p::util
 			Kind kind;
 			unsigned before, after;
 		};
+		/// Copy of the live ring and its next sequence cursor. At most
+		/// the newest 32 events are retained after wrap-around.
 		struct Snapshot
 		{
 			std::array<Event, 32> rows {};
 			uint64_t cursor = 0, generation = 0;
-			/// Wire order follows admission, even across clock adjustments.
+			/// Encode retained events in admission order, comma-joined
+			/// decimal fields: sequence, generation, observed, KIND,
+			/// before, after, oldest first. KIND is START, STOP, IPv4,
+			/// IPv6 or ONLINE. There is no quoting or escaping. The
+			/// order follows admission, even across clock adjustments.
 			std::string Encode () const
 			{
 				static constexpr std::array names { "START", "STOP", "IPv4", "IPv6", "ONLINE" };
@@ -46,6 +58,7 @@ namespace i2p::util
 			}
 		};
 		/// No string arguments or allocation at the recording boundary.
+		/// Thread-safe; the ring replaces its oldest entry when full.
 		void Record (Kind kind, unsigned before, unsigned after)
 		{
 			std::lock_guard lock (m_Mutex);
@@ -53,6 +66,7 @@ namespace i2p::util
 			const auto index = m_Data.cursor % m_Data.rows.size ();
 			m_Data.rows[index] = { ++m_Data.cursor, m_Data.generation, std::time (nullptr), kind, before, after };
 		}
+		/// Copy the ring under the mutex; callers keep no view.
 		Snapshot Read () const
 		{
 			std::lock_guard lock (m_Mutex);

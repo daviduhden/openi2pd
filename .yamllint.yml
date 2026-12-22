@@ -3,7 +3,9 @@
 #
 # openi2pd: .yamllint.
 #
-# Configures project configuration and integration.
+# YAML lint profile for workflow and configuration files. The wider
+# line limit accommodates long CI commands; boolean literals are limited
+# to true, false and on so values stay predictable.
 #
 
 extends: default

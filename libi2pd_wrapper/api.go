@@ -5,7 +5,11 @@
  * openi2pd: api.
  *
  * Go cgo package that supplies the compile and link flags for the C++
- * libi2pdwrapper, libi2pd and libi2pdlang libraries.
+ * libi2pdwrapper, libi2pd and libi2pdlang static archives. The flags
+ * expect those archives at the repository root, a C++23 compiler with
+ * the repository headers, and host Boost, OpenSSL, zlib and libstdc++
+ * libraries. Keep this list synchronized with library dependencies and
+ * use capi.h/api.swigcxx as the stable C ABI boundary.
  *
  */
 

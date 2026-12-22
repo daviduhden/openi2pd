@@ -181,8 +181,8 @@ namespace transport
 			if (bytes[0] == 100 && bytes[1] >= 64 && bytes[1] <= 127)
 				return UPnPExternalAddressClass::CarrierGradeNat;
 			if (bytes[0] == 169 && bytes[1] == 254) return UPnPExternalAddressClass::LinkLocal;
-			// 198.18.0.0/15 benchmark range; also checked here because
-			// the shared table's upper bound currently contains a typo.
+			// 198.18.0.0/15 benchmark range; checked explicitly here so
+			// classification stays correct even if the shared table changes.
 			if (bytes[0] == 198 && (bytes[1] & 0xfe) == 18) return UPnPExternalAddressClass::Reserved;
 			if (i2p::util::net::IsInReservedRange (address)) return UPnPExternalAddressClass::Reserved;
 			return UPnPExternalAddressClass::Public;

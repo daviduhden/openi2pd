@@ -52,6 +52,8 @@ namespace i2p::mail
 	/// One POP3 session selects an explicit index, or the newest
 	/// message for index zero. Check the advertised size before
 	/// retrieval and enforce a second bound on the actual reply.
+	/// LIST must echo the requested id; the message stays on the server
+	/// (no DELE) and dot-stuffed lines are unstuffed while reading.
 	template<class Channel>
 	std::pair<unsigned, Message> Read (Channel & channel, std::string_view name,
 		std::string_view password, unsigned number)
@@ -154,6 +156,9 @@ namespace i2p::mail
 
 	/// One SMTP transaction. After DATA a failed connection leaves
 	/// delivery unknown. Never retry a submission automatically.
+	/// AUTH LOGIN sends base64 credentials with no transport security;
+	/// callers must use the loopback-only Tunnel. Multi-line replies are
+	/// accepted for up to 32 reply lines total.
 	template<class Channel>
 	void Send (Channel & channel, std::string_view name, std::string_view password, std::string_view to,
 		std::string_view subject, std::string_view body)

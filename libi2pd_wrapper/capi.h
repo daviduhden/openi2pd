@@ -17,12 +17,19 @@ extern "C"
 {
 #endif
 
-	// The embedding process controls one router lifecycle. Initialize
-	// before starting, and stop the router before releasing crypto.
+	// One embedding process controls one router lifecycle: initialize,
+	// start, stop, then release crypto. argv is parsed synchronously and
+	// appName is copied, so neither pointer needs to outlive the call.
+	// These shims do not return an error status; failures from the C++
+	// API (for example missing crypto providers) unwind as exceptions.
 	void C_InitI2P (int argc, char * argv[], const char * appName);
+	// Release crypto initialized by C_InitI2P after C_StopI2P returns.
 	void C_TerminateI2P ();
-	// The wrapper selects the application log file in the data directory.
+	// Start logging, NetDB, transports, tunnels and the router context.
+	// No log stream is passed, so the core opens <appName>.log below the
+	// detected data directory.
 	void C_StartI2P ();
+	// Stop the router components and logger; TerminateI2P stays separate.
 	void C_StopI2P ();
 	// Request a transport peer test after startup and any UPnP setup.
 	void C_RunPeerTest ();

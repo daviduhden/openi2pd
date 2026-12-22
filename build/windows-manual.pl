@@ -1,6 +1,22 @@
 #!/usr/bin/env perl
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
+#
+# openi2pd: Windows compiled HTML Help generator.
+#
+# Renders the canonical roff manuals under man/ with mandoc, builds the
+# HTML Help project and CHM with hhc/7-Zip, and verifies that the
+# archive preserves every input page. Invoked by WindowsManual.cmake as:
+#   windows-manual.pl MAN_ROOT VERSION OUTPUT MANDOC HHC 7ZIP
+#
+# The generator rejects missing or duplicate topics, unsupported roff
+# include/alias forms, malformed or unresolved internal
+# cross-references, unsafe HTML tags/attributes/styles and any mismatch
+# between source and compiled archive members. External links are
+# reduced to visible text.
+# Output is written under OUTPUT; temporary rendering files use a
+# temporary directory below OUTPUT. Requires the Windows HTML Help
+# compiler (hhc.exe); WindowsManual.cmake enforces a Windows host.
 
 use 5.016;
 use strict;

@@ -163,13 +163,13 @@ namespace data
 	}
 
 	/*
-	*
 	* Base64ToByteStream
 	* ------------------
 	*
-	* Converts BASE64 encoded string to binary format. If input buffer is
-	* not properly padded, buffer of negative length is returned
-	*
+	* Convert an I2P Base64 string to binary. The input must have a
+	* multiple-of-four length, use only the I2P alphabet and put any
+	* `=` padding at the end; otherwise return zero without touching
+	* the output. Zero also means the output buffer is too small.
 	*/
 	size_t Base64ToByteStream ( // Number of output bytes
 		std::string_view base64Str, // BASE64 encoded string

@@ -5,7 +5,10 @@
  * openi2pd: capi.
  *
  * Forwards the C entry points to i2p::api, keeping C++ types out of the
- * exported ABI. C_StartI2P does not accept the optional log stream.
+ * exported ABI. The wrappers add no error translation, so exceptions
+ * from libi2pd cross the extern "C" boundary. C_StartI2P passes a null
+ * log stream, which makes the core open <appName>.log in the detected
+ * data directory; stop before calling TerminateI2P.
  *
  */
 
@@ -34,6 +37,8 @@ extern "C"
 
 	void C_StartI2P ()
 	{
+		// Null selects the data-directory file sink assigned by
+		// i2p::api::StartI2P rather than a caller-owned stream.
 		std::shared_ptr<std::ostream> logStream;
 		return i2p::api::StartI2P (logStream);
 	}

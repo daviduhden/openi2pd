@@ -102,7 +102,8 @@ namespace config
 	 * @param argv Cmdline parameters array, should be passed from main()
 	 * @param ignoreUnknown when true, unregistered options are accepted
 	 * and kept in the option map instead of failing the parse; used by
-	 * front-ends that forward arguments to another component
+	 * front-ends that forward arguments to another component. Help
+	 * handling is suppressed, but --version is still answered.
 	 *
 	 * If --help is given in parameters, shows its list with description
 	 * and terminates the program with exitcode 0.
@@ -115,7 +116,8 @@ namespace config
 	 *
 	 * In case of parameter misuse boost throws an exception.
 	 * We internally handle type boost::program_options::unknown_option,
-	 * and then terminate the program with exitcode 1.
+	 * and then terminate the program with exitcode 1. Proxy credential
+	 * options on the command line are refused the same way.
 	 *
 	 * Other exceptions will be passed to higher level.
 	 */
@@ -123,16 +125,11 @@ namespace config
 
 	/*
 	 * @brief Load and parse given config file
-	 * @param path Path to config file
+	 * @param path Path to config file; an empty path is a no-op.
 	 *
-	 * If error occurred when opening file path is points to,
-	 * we show the error message and terminate program.
-	 *
-	 * In case of parameter misuse boost throws an exception.
-	 * We internally handle type boost::program_options::unknown_option,
-	 * and then terminate program with exitcode 1.
-	 *
-	 * Other exceptions will be passed to higher level.
+	 * If opening the file fails or a line is malformed, print a
+	 * generic diagnostic (rejected operands can carry credentials) and
+	 * terminate the program.
 	 */
 	void ParseConfig (const std::string & path);
 
@@ -145,7 +142,8 @@ namespace config
 	/*
 	 * @brief Accessor to parameters by name
 	 * @param name Name of the requested parameter
-	 * @param value Variable where to store option
+	 * @param value Variable where to store option; set to a
+	 *              default-constructed value when absent
 	 * @return this function returns false if parameter not found
 	 *
 	 * Example: uint16_t port; GetOption("sam.port", port);
@@ -170,12 +168,14 @@ namespace config
 	bool GetOptionAsAny (const std::string & name, boost::any & value);
 
 	/*
-	 * @brief Set value of given parameter
+	 * @brief Set value of given parameter and notify all consumers
 	 * @param name Name of settable parameter
 	 * @param value New parameter value
 	 * @return true if value set up successful, false otherwise
 	 *
 	 * Example: uint16_t port = 2827; SetOption("bob.port", port);
+	 * Calls notify() on the whole option map, so validation callbacks
+	 * may throw; an unknown name returns false without touching it.
 	 */
 	template <typename T> bool SetOption (const char * name, const T & value)
 	{
@@ -189,6 +189,7 @@ namespace config
 	 * @brief Check is value explicitly given or default
 	 * @param name Name of checked parameter
 	 * @return true if value set to default, false otherwise
+	 * @throws const char * when @a name is not a registered option
 	 */
 	bool IsDefault (const char * name);
 }

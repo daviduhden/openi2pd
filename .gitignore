@@ -3,7 +3,9 @@
 #
 # openi2pd: .gitignore.
 #
-# Configures project configuration and integration.
+# Ignore local build output, runtime state, editor and OS debris, and
+# credentials. Public trust anchors under contrib/certificates use .crt
+# and stay tracked; the secret patterns below are a security contract.
 #
 
 # i2pd

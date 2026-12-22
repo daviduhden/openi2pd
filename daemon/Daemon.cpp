@@ -962,8 +962,9 @@ namespace util
 	namespace
 	{
 		// Bounded policy for replacing a dead supervisor process. The
-		// supervisor owns the log worker and its restart loop; network and
-		// storage workers are still unimplemented.
+		// supervisor process owns only the log worker and its restart
+		// loop; storage and network workers have separate lifetimes and
+		// are not restarted here.
 		constexpr auto LOG_SUPERVISOR_TICK = std::chrono::milliseconds (1000);
 		constexpr auto LOG_RESTART_INITIAL_BACKOFF = std::chrono::milliseconds (500);
 		constexpr auto LOG_RESTART_MAX_BACKOFF = std::chrono::milliseconds (30000);
@@ -1284,8 +1285,8 @@ namespace util
 		 * credential gate - which must run before the first pledge and the
 		 * first spawn - needs a bounded pre-scan. Only an explicit true
 		 * counts; ClientContext remains the authority for the value that is
-		 * actually used, and the storage broker re-validates the delegated
-		 * root independently.
+		 * actually used, and the torrent storage worker/adoption path
+		 * re-validates the delegated root independently.
 		 */
 		constexpr size_t MAX_TUNNEL_SCAN_FILES = 64;
 		constexpr size_t MAX_TUNNEL_SCAN_BYTES = 256 * 1024;
@@ -1648,8 +1649,9 @@ namespace util
 		if (d->rotateLog && (!d->privsepLog || logs != "file")) return false;
 		d->privsepArtifacts = privsepEnabled && privsepArtifacts;
 #ifdef __OpenBSD__
-		// The runtime policy drops proc/exec. The supervisor itself owns
-		// bounded log-worker replacement; the core must not attempt to fork a
+		// The runtime policy drops exec; proc is retained only when an
+		// owned supervisor or verifier must be reaped. The supervisor owns
+		// bounded log-worker replacement, so the core cannot fork a
 		// replacement supervisor after that policy is installed.
 		bool openbsdPledge = false, openbsdUnveil = false;
 		i2p::config::GetOption ("openbsd.pledge_enabled", openbsdPledge);

@@ -187,6 +187,9 @@ namespace transport
 			{
 				if (generation == m_RunGeneration) Discover ();
 			});
+		// Wait briefly for the first discovery attempt to notify, but do
+		// not turn a timeout into a failed start: the worker keeps running
+		// and retries discovery on its own tick.
 		std::unique_lock<std::mutex> l (m_StartedMutex);
 		m_Thread = std::make_unique<std::thread> (&UPnP::Run, this);
 		m_Started.wait_for (l, std::chrono::seconds (5)); // 5 seconds maximum

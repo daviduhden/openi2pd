@@ -3,7 +3,11 @@
 #
 # openi2pd: .clang format.
 #
-# Configures project configuration and integration.
+# Formatting profiles for C++23 and Java sources. C++ keeps tabs,
+# WebKit base, a 120-column limit and middle pointer alignment; Java
+# uses Google style with spaces and a 100-column limit.
+# ReflowComments is disabled so source documentation is not
+# auto-wrapped.
 #
 
 ---

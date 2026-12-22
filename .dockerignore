@@ -3,7 +3,10 @@
 #
 # openi2pd: .dockerignore.
 #
-# Configures project configuration and integration.
+# Ignore file for the Docker build context. The image builds only the
+# router from the source tree, so development, packaging,
+# documentation, Android, CI and test inputs stay out. Local keys,
+# environment files and router state must never enter the context.
 #
 
 .git

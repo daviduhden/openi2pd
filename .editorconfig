@@ -3,7 +3,9 @@
 #
 # openi2pd: .editorconfig.
 #
-# Configures project configuration and integration.
+# Editor defaults for the source tree. This file guides interactive
+# editors only; .gitattributes owns repository line endings and
+# .clang-format owns C++ and Java formatting. Keep them in step.
 #
 
 # editorconfig.org

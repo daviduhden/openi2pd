@@ -15,6 +15,9 @@
 
 namespace i2p::util
 {
+	/// Closed transport/exploration plan. `values` follows `keys`;
+	/// `low`/`high` are inclusive Parse limits. `revision` is an
+	/// opaque revision number, not a timestamp.
 	struct NetworkPlan
 	{
 		static constexpr std::array keys { "transport.inboundkib", "transport.outboundkib",
@@ -26,7 +29,10 @@ namespace i2p::util
 		std::array<uint32_t, 7> values {};
 		bool operator== (const NetworkPlan &) const = default;
 
-		/// Canonical slash-delimited revision and seven decimal values.
+		/// Canonical slash-delimited revision and seven decimals. Parse
+		/// rejects leading zeros, empty fields, out-of-range values and
+		/// extra or missing separators, so only Encode's spelling of a
+		/// valid plan round-trips.
 		std::string Encode () const
 		{
 			auto result = std::to_string (revision);
@@ -77,7 +83,9 @@ namespace i2p::util
 			return previous ? pending.Encode () + "|" + previous->Encode () : pending.Encode ();
 		}
 
-		/// Single records are the original on-disk representation.
+		/// Single records are the original on-disk form; a history is
+		/// `pending|previous`, where the previous revision is exactly
+		/// pending minus one and pending must be nonzero.
 		static std::optional<NetworkPlanHistory> Parse (std::string_view text)
 		{
 			if (text.size () > 128) return {};

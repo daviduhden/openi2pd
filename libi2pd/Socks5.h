@@ -46,6 +46,11 @@ namespace transport
 	const uint8_t SOCKS5_REPLY_ADDRESS_TYPE_NOT_SUPPORTED = 0x08;
 
 	// SOCKS5 handshake
+	/// Read one SOCKS5 CONNECT reply (header, bound address and port).
+	/// Invoke handler with success or a mapped Boost.Asio error. The
+	/// chained handlers capture the socket by reference, so the socket
+	/// and executor must outlive both reads. The reply buffer is shared
+	/// by the reads. No authentication method is implemented.
 	template <typename Socket, typename Handler> void Socks5ReadReply (Socket & s, Handler handler)
 	{
 		auto readbuff = std::make_shared<std::vector<int8_t>> (258); // max possible
@@ -118,6 +123,10 @@ namespace transport
 			});
 	}
 
+	/// Send the CONNECT request in buff and read its reply. The buffer
+	/// must hold at least the 4-byte command header plus an address;
+	/// the 2-byte port goes in its last two bytes. The write handler
+	/// keeps buff alive until the write completes.
 	template <typename Socket, typename Handler>
 	void Socks5Connect (Socket & s, Handler handler, std::shared_ptr<std::vector<uint8_t>> buff, uint16_t port)
 	{
@@ -141,6 +150,7 @@ namespace transport
 			handler (boost::asio::error::make_error_code (boost::asio::error::no_buffer_space));
 	}
 
+	/// Build a CONNECT request for an IPv4 or IPv6 endpoint.
 	template <typename Socket, typename Handler>
 	void Socks5Connect (Socket & s, const boost::asio::ip::tcp::endpoint & ep, Handler handler)
 	{
@@ -165,6 +175,7 @@ namespace transport
 			handler (boost::asio::error::make_error_code (boost::asio::error::fault));
 	}
 
+	/// Build a CONNECT request for a domain name of at most 255 bytes.
 	template <typename Socket, typename Handler>
 	void Socks5Connect (Socket & s, const std::pair<std::string, uint16_t> & ep, Handler handler)
 	{
@@ -181,6 +192,10 @@ namespace transport
 			handler (boost::asio::error::make_error_code (boost::asio::error::name_too_long));
 	}
 
+	/// Perform SOCKS5 method negotiation and CONNECT to ep. Only the
+	/// no-authentication method is offered and only its selection is
+	/// accepted. Handlers run after return, so the socket and executor
+	/// must stay alive until handler is invoked.
 	template <typename Socket, typename Endpoint, typename Handler>
 	void Socks5Handshake (Socket & s, Endpoint ep, Handler handler)
 	{

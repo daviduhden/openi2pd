@@ -3,6 +3,13 @@
  * and license details.
  *
  * openi2pd: optional local tunnel mail client.
+ *
+ * NCurses UI for POP3 and SMTP over trusted local mail tunnels on
+ * loopback ports 7660 and 7659. It never resolves hostnames, opens a
+ * non-loopback socket or performs TLS itself; the operator must supply
+ * the local I2P tunnels documented in docs/user-guide/tunnels.md.
+ * Messages are text-only projections and terminal controls are
+ * stripped before display.
  */
 
 #include <clocale>
@@ -39,6 +46,9 @@ namespace
 		refresh ();
 	}
 
+	// Read bounded UTF-8 input with a single-line display budget.
+	// Validation rejects invalid UTF-8 and control characters before
+	// the value is used as an account, recipient, subject or body line.
 	std::string Input (std::string_view label, size_t limit)
 	{
 		std::string value;
@@ -67,6 +77,10 @@ namespace
 		}
 	}
 
+	// Read a printable ASCII password into caller-owned Secret storage
+	// without echo. Escape or an input error abandons the operation;
+	// Secret::View() stays valid until that scope exits and the
+	// destructor cleanses the buffer.
 	void Password (Secret & password)
 	{
 		flushinp ();
@@ -96,6 +110,9 @@ namespace
 		}
 	}
 
+	// Render a display-sanitized message, caching line offsets for the
+	// current width. Each wrapped segment is bounded to keep scrolling
+	// responsive even for a maximum-size message.
 	void Show (unsigned index, const Message & message)
 	{
 		const auto data = "#" + std::to_string (index) + "  " + message.from + "\n"
@@ -212,9 +229,15 @@ namespace
 int main ()
 {
 	using namespace i2p::mail;
+	// Require an interactive terminal, disable core dumps before any
+	// password can be entered and ignore SIGPIPE so a closed local
+	// tunnel surfaces as Failure instead of terminating the UI.
 	rlimit disabled { 0, 0 };
 	if (!isatty (STDIN_FILENO) || !isatty (STDOUT_FILENO) || setrlimit (RLIMIT_CORE, &disabled) != 0 ||
 		std::signal (SIGPIPE, SIG_IGN) == SIG_ERR) return 1;
+	// Prefer the environment locale, but require a multibyte UTF-8-like
+	// locale for display width and input validation; fall back to
+	// C.UTF-8 before giving up.
 	std::setlocale (LC_CTYPE, "");
 	if (MB_CUR_MAX == 1) std::setlocale (LC_CTYPE, "C.UTF-8");
 	if (MB_CUR_MAX == 1 || !initscr ()) return 1;

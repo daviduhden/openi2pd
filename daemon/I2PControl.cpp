@@ -9,7 +9,7 @@
  * requests. Passwords are compared in constant time, issued tokens
  * expire after one hour and every non-Authenticate method requires a
  * valid token. A self-signed certificate is generated when the
- * configured files are missing or unreadable.
+ * configured files are missing, unreadable or not a matching key pair.
  *
  */
 
@@ -150,9 +150,10 @@ namespace client
 			if (!listenAddress.is_loopback ())
 				throw std::invalid_argument ("I2PControl refuses a non-loopback listener with the default password");
 		}
-		// A local socket is protected by its mode and its peer-user check. If
-		// the platform provides neither, the password is the only gate. This
-		// is only enforced when a local listener can actually be created.
+		// A local socket is protected by its mode and its peer-user check.
+		// Where the platform lacks a peer-credential call, the constructor
+		// refuses the default password so a non-default password remains the
+		// gate; this check applies only when local sockets are available.
 #if defined(BOOST_ASIO_HAS_LOCAL_SOCKETS)
 		if (!port && !I2P_CONTROL_LOCAL_PEER_AUTH && m_Password == I2P_CONTROL_DEFAULT_PASSWORD)
 			throw std::invalid_argument (
@@ -225,8 +226,9 @@ namespace client
 		m_SSLContext.set_options (boost::asio::ssl::context::default_workarounds | boost::asio::ssl::context::no_sslv2
 			| boost::asio::ssl::context::no_sslv3 | boost::asio::ssl::context::no_tlsv1
 			| boost::asio::ssl::context::no_tlsv1_1 | boost::asio::ssl::context::single_dh_use);
-		// Make the protocol floor explicit rather than relying only on the
-		// deprecated Asio option bits. The control listener is local-only.
+		// Make the TLS 1.2 floor explicit rather than relying only on the
+		// deprecated Asio option bits; it applies to both TCP and local
+		// listeners.
 		if (SSL_CTX_set_min_proto_version (m_SSLContext.native_handle (), TLS1_2_VERSION) != 1)
 			LogPrint (eLogWarning, "I2PControl: Unable to set the TLS 1.2 minimum version");
 		boost::system::error_code ec;
