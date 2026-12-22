@@ -45,7 +45,7 @@ public final class DisplayTextTest {
     @Test
     public void sanitizeRemovesBidiAndFormatControlsAndBoundsSurrogates() {
         String unsafe = "a\u202Eb\u2066c\u200Fd\u061Ce\u2028f\u0000g\uD800h";
-        assertEquals("abcde f \uFFFDh", DisplayText.sanitize(unsafe, 64));
+        assertEquals("abcde f g\uFFFDh", DisplayText.sanitize(unsafe, 64));
         assertEquals("\uD83D\uDE80",
                 DisplayText.sanitize("\uD83D\uDE80\uD83D\uDE80", 3));
         assertEquals("a", DisplayText.sanitize("a\uD83D\uDE80z", 2));
