@@ -1,6 +1,16 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 
+# openi2pd: release candidate bundler.
+#
+# Packages one already-staged platform tree with license notices,
+# BUILDINFO and SHA256SUMS under a name binding product version,
+# platform and exact commit. A normal main-branch run requires HEAD to
+# equal GITHUB_SHA; source_ref overrides that check for an explicitly
+# pinned rebuild, still requiring HEAD to match the referenced commit.
+# The action only archives and uploads; it does not sign, tag or
+# publish a release.
+
 ---
 name: Stage candidate
 description: Bind a staged platform tree to its product version and exact revision
@@ -26,6 +36,9 @@ runs:
         SOURCE_REF: ${{ inputs.source_ref }}
       run: |
         set -euo pipefail
+        # A normal main dispatch must build the exact workflow commit. A
+        # pinned rebuild names a commit or tag and must check out that
+        # same commit; files from two revisions cannot be mixed.
         if [[ -n "$SOURCE_REF" ]]; then
           source_commit=$(git rev-parse --verify "${SOURCE_REF}^{commit}")
           test "$(git rev-parse HEAD)" = "$source_commit"
@@ -49,6 +62,8 @@ runs:
           "source_date_epoch=$epoch" "run=$GITHUB_RUN_ID" "attempt=$GITHUB_RUN_ATTEMPT" > "candidate-$PLATFORM/BUILDINFO"
         if [[ "$RUNNER_OS" == Linux ]]; then
           archive="$name.tar.gz"
+          # Normalize member order, timestamp, ownership and the gzip
+          # header so repeated packaging runs are reproducible.
           tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner \
             -C "$TREE" -cf - . | gzip -n > "candidate-$PLATFORM/$archive"
           tar -tzf "candidate-$PLATFORM/$archive" >/dev/null
@@ -79,6 +94,8 @@ runs:
           tar -tzf "candidate-$PLATFORM/$archive" >/dev/null
         fi
         cd "candidate-$PLATFORM"
+        # The manifest covers metadata, licenses and the archive; the
+        # uploaded bundle is verified before it leaves the runner.
         sha256sum BUILDINFO LICENSE LICENSE.i2pd-tools NOTICE "$archive" > SHA256SUMS
         sha256sum -c SHA256SUMS
         echo "name=$name" >> "$GITHUB_OUTPUT"

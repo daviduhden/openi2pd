@@ -3,15 +3,20 @@
 #
 # openi2pd: build Android.
 #
-# Configures build and manual CI integration.
+# Manual Android lanes: the arm64/x86_64 build, JVM tests, Lint and
+# API-29 dex checks that also produce the unsigned production APK; the
+# environment-gated signing job consuming either this run's unsigned
+# artifact or a separately verified artifact; and the opt-in x86_64 API
+# 29 emulator UI/accessibility lane. The lanes enforce the Java 25
+# source target plus explicit D8/R8 desugaring and API-29 checks.
 #
 
 ---
 name: Android
 
-# All runs are manual. Do not add push, pull_request, schedule or
-# workflow_call triggers: this repository validates every revision only
-# when a maintainer explicitly dispatches the workflow.
+# All runs are manual. Automatic triggers and workflow_call in this entry
+# workflow are forbidden; dedicated reusable-*.yml workflows may use
+# workflow_call only when called from a manual workflow_dispatch workflow.
 on:
   workflow_dispatch:
     inputs:
@@ -308,7 +313,12 @@ jobs:
             echo "Skipped SAF rebind accepted as executed" >&2
             exit 1
           fi
-          sh android/tools/check-junit-reports.sh android/app/build/test-results/testDebugUnitTest
+          if sh android/tools/check-junit-reports.sh "$fixture" --require-unit-tests; then
+            echo "Unrelated executed case accepted as Android unit coverage" >&2
+            exit 1
+          fi
+          sh android/tools/check-junit-reports.sh android/app/build/test-results/testDebugUnitTest \
+            --require-unit-tests
       - name: Assert Java 25 class-file output
         run: |
           class_file=$(find android/app/build/intermediates/javac/debug -name RouterService.class -print -quit)
@@ -332,7 +342,14 @@ jobs:
           expected_certs=$(find ../contrib/certificates -type f -name '*.crt' | wc -l | tr -d ' ')
           native=$(mktemp)
           dex_file=$(mktemp)
-          trap 'rm -f "$native" "$dex_file"' EXIT
+          strings_out=$(mktemp)
+          expected_jni=$(mktemp)
+          actual_jni=$(mktemp)
+          trap 'rm -f "$native" "$dex_file" "$strings_out" "$expected_jni" "$actual_jni"' EXIT
+          grep -oE 'Java_org_openi2pd_router_I2PD_1JNI_[A-Za-z0-9_]+' \
+            ../android/app/src/main/cpp/org_openi2pd_router_I2PD_JNI.h |
+            sort -u > "$expected_jni"
+          test -s "$expected_jni"
           for variant in debug release; do
             report="app/build/reports/lint-results-$variant.xml"
             test -s "$report"
@@ -349,9 +366,6 @@ jobs:
               apk="$PWD/${files[0]}"
               if [[ "$abi" == arm64-v8a ]]; then
                 machine='ARM aarch64'
-                if [[ "$variant" == debug ]]; then
-                  printf 'I2PD_DEBUG_APK=%s\n' "$apk" >> "$GITHUB_ENV"
-                fi
               else
                 machine='x86-64'
               fi
@@ -365,16 +379,30 @@ jobs:
                 file_output=$(file "$native")
                 grep -Fq "$machine" <<<"$file_output"
                 if [[ "$library" == libi2pd.so ]]; then
-                  symbols=$(nm -D --defined-only "$native")
-                  grep -Fq 'Java_org_openi2pd_router_I2PD' <<<"$symbols"
+                  nm -D --defined-only "$native" | awk '{ print $NF }' |
+                    grep '^Java_org_openi2pd_router_I2PD_1JNI_' |
+                    sort -u > "$actual_jni"
+                  diff -u "$expected_jni" "$actual_jni"
                 fi
               done
               grep -Fxq 'assets/i2pd.conf' <<<"$listing"
               actual_certs=$(grep -cE '^assets/certificates/.*\.crt$' <<<"$listing" || true)
               test "$actual_certs" -eq "$expected_certs"
-              unzip -p "$apk" classes.dex > "$dex_file"
-              magic=$(od -An -t x1 -N4 "$dex_file" | tr -d ' \n')
-              test "$magic" = "6465780a"
+              mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")
+              test "${#dex_entries[@]}" -ge 1
+              for dex_entry in "${dex_entries[@]}"; do
+                unzip -p "$apk" "$dex_entry" > "$dex_file"
+                test "$(od -An -t x1 -N4 "$dex_file" | tr -d ' \n')" = "6465780a"
+                version=$(od -An -t u1 -j4 -N3 "$dex_file" | tr -d ' \n')
+                test "$version" = "485157" \
+                  || { echo "$variant $abi $dex_entry is not DEX 039" >&2; exit 1; }
+                # D8 must remove record/type-switch bootstraps for API 29.
+                strings "$dex_file" > "$strings_out"
+                if grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException' "$strings_out"; then
+                  echo "$variant $abi $dex_entry contains a Java 25 bootstrap unavailable on ART 29" >&2
+                  exit 1
+                fi
+              done
               configurations=$("$aapt2" dump configurations "$apk")
               for locale in es ru zh-rCN; do
                 grep -Fxq "$locale" <<<"$configurations"
@@ -402,26 +430,6 @@ jobs:
           done
       - name: Check Android JNI declarations
         run: perl android/tools/check-android-jni-symbols.pl
-      - name: Verify Java 25 dex lowering
-        run: |
-          apk="$I2PD_DEBUG_APK"
-          dex=$(mktemp)
-          unzip -p "$apk" classes.dex > "$dex"
-          version=$(od -An -t u1 -j4 -N3 "$dex" | tr -d ' \n')
-          test "$version" = "485157" \
-            || { echo "APK classes.dex is not DEX 039 (got $version)" >&2; exit 1; }
-          # D8 must remove the record superclass, record ObjectMethods
-          # bootstrap and the sealed type-switch/MatchException
-          # references at minSdk 29. A surviving reference would fail on
-          # ART 10.
-          strings_out=$(mktemp)
-          strings "$dex" > "$strings_out"
-          if grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException' "$strings_out"; then
-            echo "DEX still contains a Java 25 bootstrap unavailable on ART 29" >&2
-            rm -f "$strings_out" "$dex"
-            exit 1
-          fi
-          rm -f "$strings_out" "$dex"
       - name: Stage Android APK artifacts
         if: always()
         run: |
@@ -901,7 +909,8 @@ jobs:
             -Pi2pd.abis=x86_64 \
             -Pandroid.injected.build.abi=x86_64 \
             -Pi2pd.cmakeArgs="$I2PD_ANDROID_CMAKE_ARGS"
-          sh tools/check-junit-reports.sh app/build/outputs/androidTest-results/connected/debug --require-saf-broker
+          sh tools/check-junit-reports.sh app/build/outputs/androidTest-results/connected/debug \
+            --require-saf-broker --require-device-tests
       - name: Collect emulator diagnostics on failure
         if: failure()
         timeout-minutes: 1

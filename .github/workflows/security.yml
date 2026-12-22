@@ -9,9 +9,9 @@
 ---
 name: Security
 
-# All runs are manual. Do not add push, pull_request, schedule or
-# workflow_call triggers: this repository validates every revision only
-# when a maintainer explicitly dispatches the workflow.
+# All runs are manual. Automatic triggers and workflow_call in this entry
+# workflow are forbidden; dedicated reusable-*.yml workflows may use
+# workflow_call only when called from a manual workflow_dispatch workflow.
 on:
   workflow_dispatch:
     inputs:
@@ -40,6 +40,24 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
         with:
           persist-credentials: false
+      - name: Validate review revision inputs
+        env:
+          BASE_REF: ${{ inputs.base_ref }}
+          HEAD_REF: ${{ inputs.head_ref }}
+        run: |
+          for name in BASE_REF HEAD_REF; do
+            value=${!name}
+            case "$value" in
+              ''|-*|*[!A-Za-z0-9._/-]*)
+                echo "$name is not a bounded git ref or commit SHA" >&2
+                exit 1
+                ;;
+            esac
+            if [ "${#value}" -gt 256 ]; then
+              echo "$name is longer than 256 characters" >&2
+              exit 1
+            fi
+          done
       - name: Review dependency changes between the selected revisions
         uses: actions/dependency-review-action@bbc44d14a204704ccc493733616cd1e93a0321ec  # v5.0.1
         with:

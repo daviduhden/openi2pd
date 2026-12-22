@@ -10,6 +10,9 @@
 #
 
 cmake_policy(SET CMP0012 NEW)
+# Preserve empty newline-split elements so list(FIND) works identically
+# under the project's CMake floor without developer warnings.
+cmake_policy(SET CMP0007 NEW)
 
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")

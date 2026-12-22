@@ -1,8 +1,25 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# Inspect native timer cancellation without configuring or compiling.
+# openi2pd: compile-free timer cancellation portability contract.
+#
+# Boost.Asio's basic_waitable_timer has no cancel(error_code&) overload
+# on the supported Boost range, and an operand-bearing cancel fails
+# native compilation. This script scans source/header pairs for
+# timer-like member names and for members declared with concrete Asio
+# timer types, rejecting the unsupported call form while allowing
+# socket and acceptor cancel(error_code&) APIs.
+#
+# The scan is a bounded lexical check: it does not resolve aliases
+# across unrelated headers or prove the call is reachable. Pairing a
+# source with only its same-stem header keeps an unrelated socket
+# member from inheriting another class's timer declaration.
+# tests/test-timer-cancellation-contract.cmake exercises positive and
+# negative fixtures, including a neutral member name.
 
+if(POLICY CMP0009)
+  cmake_policy(SET CMP0009 NEW)
+endif()
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")
 endif()

@@ -21,8 +21,9 @@ use File::Spec;
 use File::Basename qw(dirname);
 use Cwd            ();
 
-# These pins describe the existing corpus provenance, not the current
-# Java compatibility target (2.14.0). Do not relabel unchecked fixtures.
+# These pins describe the historical corpus provenance (I2P Java
+# 2.13.0), not the current compatibility target (2.14.1, checked
+# separately by check-reference.sh). Do not relabel unchecked fixtures.
 my $TAG        = 'i2p-2.13.0';
 my $COMMIT     = '9134f808337b401e8e53c73734c81fab04280c9d';
 my $SCRIPT_DIR = dirname( File::Spec->rel2abs($0) );
@@ -64,7 +65,7 @@ usage: $name [options]
 Without --binary the script only validates checked-in fixtures (hashes,
 field sizes, I2NP checksums, I2CP length framing) and provenance line
 references.  It prints "not executed" for every differential case.
-The current 2.14.0 target checkout belongs to check-reference.sh instead;
+The current 2.14.1 target checkout belongs to check-reference.sh instead;
 these fixtures have not been re-derived or validated against that target.
 USAGE
     exit $code;

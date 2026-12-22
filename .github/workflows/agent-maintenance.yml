@@ -40,3 +40,5 @@ jobs:
         run: perl tools/scripts/check-workflows.pl
       - name: Check host interpreter source policy
         run: perl tools/scripts/check-shell-policy.pl
+      - name: Validate Perl-only source portability
+        run: perl tools/tests/perl-portability.t

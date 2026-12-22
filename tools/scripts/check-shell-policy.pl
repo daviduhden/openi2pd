@@ -503,3 +503,47 @@ sub is_inline_perl_module {
     my ( $language, $flag, $payload ) = @_;
     return $language eq 'perl' && $flag =~ / [Mm] /x && $payload =~ / [;{}] /x;
 }
+
+=head1 NAME
+
+check-shell-policy.pl - static source-only interpreter embedding checker
+
+=head1 SYNOPSIS
+
+    perl tools/scripts/check-shell-policy.pl [--root DIR]
+
+DIR defaults to the repository root above the script.
+
+=head1 DESCRIPTION
+
+Walks host sources, shell/configuration files, container files, CI
+workflows and fenced command blocks in Markdown, skipping symlinks,
+generated directories, source-code extensions and files larger than
+16 MiB. It performs a conservative command-shape scan for Perl or Python
+invocations that read program source from standard input, pass inline
+source switches or name an inline module, and accepts a named script
+file or query-only C<--help>/C<--version> form.
+
+=head1 OUTPUT AND EXIT STATUS
+
+Prints one summary line on STDOUT and, for each violation, a relative
+path, line number and reason on STDERR without echoing source operands.
+Exit status is 0 when clean, 1 on policy violations, and 2 for invalid
+arguments, discovery/read failures or an unreadable root.
+
+=head1 LIMITS
+
+The scanner is lexical and intentionally conservative; it is not a shell
+parser or evaluator. It masks setup-msys2 package-list scalars and
+non-command Markdown fences but does not execute project programs.
+
+=head1 DEPENDENCIES
+
+Core Perl only (strict, warnings, File::Find, File::Basename,
+File::Spec, FindBin, Getopt::Long, Cwd, 5.016).
+
+=head1 SECURITY AND PORTABILITY
+
+Read-only and offline. It does not run interpreters, chmod or write
+files. Path matching normalizes separators through File::Spec so results
+match on POSIX and Windows hosts.

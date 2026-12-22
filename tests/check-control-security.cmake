@@ -2,6 +2,19 @@
 # license details.
 #
 # openi2pd: compile-free control, proxy and lifetime security contracts.
+#
+# This script reads production, Android and test source text in place;
+# it never configures, compiles, links, runs a binary or opens a
+# socket. Each section pins a load-bearing source shape (lock or
+# publication order, a forbidden secret/log operand, an admitted size
+# or a required lifetime pattern) that a refactor must preserve.
+# Passing proves only that the checked text still matches; behavior,
+# timing, sanitizer and platform evidence come from manual CI.
+#
+# When a checked implementation changes shape, update the contract and
+# its negative/mutation check together rather than deleting the guard.
+# Some sections include synthetic positive and negative operands to
+# keep the matcher itself honest.
 
 if(NOT PROJECT_ROOT)
   message(FATAL_ERROR "PROJECT_ROOT is required")
@@ -941,7 +954,7 @@ foreach(required IN ITEMS
   endif()
 endforeach()
 # The storage worker must never gain external-network capability.
-string(REGEX MATCH "AF_INET|SOCK_STREAM|::connect[[:space:]]*\\(" datastorage_network "${datastorage_source}")
+string(REGEX MATCH "AF_INET|SOCK_STREAM|::connect[ \t\r\n]*\\(" datastorage_network "${datastorage_source}")
 if(datastorage_network)
   message(FATAL_ERROR "Data-storage worker references an external-network primitive")
 endif()
@@ -1131,7 +1144,7 @@ endforeach()
 # No execpromises string may ever be supplied. No policy names "exec",
 # so a pledged process cannot reach a new image; the only accepted second
 # argument is the compile-time null constant declared in the header.
-string(REGEX MATCH "pledge \\([^,]+,[[:space:]]*\"" openbsd_execpromises "${openbsd_sandbox_source}")
+string(REGEX MATCH "pledge \\([^,]+,[ \t\r\n]*\"" openbsd_execpromises "${openbsd_sandbox_source}")
 if(openbsd_execpromises)
   message(FATAL_ERROR "A pledge call passes an execpromises literal")
 endif()

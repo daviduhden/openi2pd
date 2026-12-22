@@ -5,8 +5,9 @@
  * openi2pd: fuzz initialize.
  *
  * Shared libFuzzer initialization. The harness does not start the async
- * log worker, so parser diagnostics accumulate in its unbounded queue
- * queue. Disable logging before input processing to prevent exhaustion.
+ * log worker, so parser diagnostics would fill the bounded log queue.
+ * Disable logging before input processing to keep per-input diagnostic
+ * allocation and queue saturation out of the fuzz loop.
  *
  */
 

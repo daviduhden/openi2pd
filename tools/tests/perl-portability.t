@@ -122,6 +122,7 @@ my @scripts = (
     'scripts/validate-agent-knowledge.pl',
     'tests/agent_knowledge_validator/test_validator.t',
     'tests/agent_knowledge_validator/fixtures/execution-marker.pl',
+    'tests/i18n-catalog-fixtures.t',
     'tests/android-javadoc-regex.t',
     'tools/scripts/i2pdctl',
     'tools/scripts/check-doc-links.pl',

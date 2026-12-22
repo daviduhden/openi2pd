@@ -12,7 +12,7 @@ Documents regression and interoperability checks.
 
 This corpus retains its I2P Java 2.13.0 provenance at commit
 `9134f808337b401e8e53c73734c81fab04280c9d`. The current compatibility target
-is 2.14.0, checked separately; these bytes and Java line citations have not
+is 2.14.1, checked separately; these bytes and Java line citations have not
 been re-derived for it. `--reference` and `I2P_JAVA_FIXTURE_REFERENCE` select
 the historical corpus checkout, not the current target.
 

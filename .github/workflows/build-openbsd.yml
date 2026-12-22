@@ -3,15 +3,19 @@
 #
 # openi2pd: build openbsd.
 #
-# Configures build and manual CI integration.
+# Manual OpenBSD 8.0 VM lane. Requires LibreSSL, runs the full CTest
+# suite plus separate non-root credential/storage checks, and verifies
+# the POSIX Make front-end. The VM action copies logs and staged
+# install output back to this runner; no OpenBSD binary is built on
+# Linux.
 #
 
 ---
 name: OpenBSD
 
-# Automatic runs are intentionally suspended during the refactoring.
-# Only a maintainer may start this workflow manually from the Actions
-# tab.
+# All runs are manual. Automatic triggers and workflow_call in this entry
+# workflow are forbidden; dedicated reusable-*.yml workflows may use
+# workflow_call only when called from a manual workflow_dispatch workflow.
 on:
   workflow_dispatch:
     inputs:

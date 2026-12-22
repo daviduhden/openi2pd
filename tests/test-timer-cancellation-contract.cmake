@@ -1,7 +1,14 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
 #
-# Negative checker fixtures; execution belongs to manual CI.
+# Fixture self-test for check-timer-cancellation.cmake. Each @OPERAND@
+# pattern is checked once without an operand (must pass) and once with
+# one (must fail with the operand-bearing diagnostic). The edit is
+# verified before invoking the checker so an unchanged fixture cannot
+# turn the negative case into a false pass. Header-declared timer
+# members cover neutral names, while a separate unrelated source keeps
+# a socket cancel(error_code) accepted. Temporary fixtures live under
+# BINARY_DIR and are removed on completion.
 
 if(NOT PROJECT_ROOT OR NOT BINARY_DIR)
   message(FATAL_ERROR "PROJECT_ROOT and BINARY_DIR are required")

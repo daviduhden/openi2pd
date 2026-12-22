@@ -569,3 +569,52 @@ if ($failures) {
 print "check-doxygen-params: parameter documentation is complete, declared "
   . "once and every reference resolves\n";
 exit 0;
+
+=head1 NAME
+
+check-doxygen-params.pl - static Doxygen comment contract checker
+
+=head1 SYNOPSIS
+
+    perl tools/scripts/check-doxygen-params.pl [--root DIR]
+
+DIR defaults to C<$ENV{PROJECT_ROOT}> or the current directory and must
+contain the source roots named in the header comment.
+
+=head1 DESCRIPTION
+
+Reads C/C++ headers and sources under the same roots as
+F<docs/Doxyfile.source> (skipping F<tools/tests>), masks string and
+character literals, and checks documentation blocks for partial
+C<@param> lists, duplicate C<@param> entries and definition/header
+C<@param> duplication. It also verifies balanced C<@code>/C<@endcode>
+and C<@verbatim>/C<@endverbatim> blocks, rejects Javadoc inline tags in
+C/C++ comments and requires every C<@ref> target to name a symbol
+collected from the scanned tree.
+
+=head1 OUTPUT AND EXIT STATUS
+
+Diagnostics go to STDERR with file, line and affected names; a clean run
+prints a one-line summary on STDOUT. Exit status is 0 when every checked
+block is clean, 1 when documentation defects are found, and 2 for
+unknown arguments or unreadable roots/source files; a missing C<--root>
+operand terminates through C<die>.
+
+=head1 LIMITS
+
+The parser is lexical rather than a full C++ parser: a documentation
+block counts only when it immediately precedes a declaration, and two
+same-arity overloads in one scope cannot be distinguished when matching
+a definition to its declaration.
+
+=head1 DEPENDENCIES
+
+Core Perl only (strict, warnings, File::Find, File::Spec, 5.016); no
+CPAN module is required.
+
+=head1 SECURITY AND PORTABILITY
+
+Read-only and offline. It never invokes Doxygen, a compiler or a shell,
+and never prints matched source text. Path handling uses core
+File::Spec/File::Find operations so the same scan works on POSIX and
+Windows checkouts.

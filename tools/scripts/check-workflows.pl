@@ -5,10 +5,12 @@
 # openi2pd: check workflows.
 #
 # Compile-free contract for manual build/test workflows and the manual
-# agent-maintenance gate: workflow_dispatch is the only trigger, no
-# continue-on-error, and every executing ctest invocation must fail on
-# an empty selection. It never dispatches, parses YAML with a
-# third-party module or runs a workflow.
+# agent-maintenance gate: entry workflows use workflow_dispatch and
+# dedicated reusable-*.yml workflows use workflow_call only when called
+# manually; secrets: inherit, automatic triggers, continue-on-error and
+# executing ctest invocations without --no-tests=error/--output-junit
+# fail. It never dispatches, parses YAML with a third-party module or
+# runs a workflow.
 #
 
 use strict;
@@ -45,6 +47,7 @@ use FindBin qw($Bin);
         $joined =~ s/`\n\s*/ /gx;
         my @lines = split /\n/x, $joined;
         push @errors, trigger_and_ctest_errors( $file, \@lines );
+        push @errors, secrets_inherit_errors( $file, $text );
         push @errors, workflow_perl_errors( $file, $text );
         push @errors, openbsd_copyback_errors($text)
           if $file eq 'build-openbsd.yml';
@@ -60,6 +63,7 @@ use FindBin qw($Bin);
           if $path =~ m{[\\/]linux-openssl-build[\\/]action[.]ya?ml\z}x;
         push @errors, action_command_errors( $path, $text );
     }
+    push @errors, reusable_workflow_errors( \%texts, \@files );
     push @errors, openssl_branch_errors( $dir, \%texts, \@files );
     push @errors, crypto_tsan_errors( $root, $actions_dir, \%texts );
     my %blocks_for =
@@ -147,7 +151,7 @@ sub trigger_and_ctest_errors {
         # Only executing invocations are constrained. The two exclusions
         # are query-only forms: -N lists tests without running them and
         # --print-labels only reports the label inventory.
-        if (   $line =~ /(?:^|\s)ctest\s+--/x
+        if (   $line =~ /(?:^|\s)(?:\S*\/)?ctest\s+/x
             && $line !~ /\s-N(?:\s|$)/x
             && $line !~ /--print-labels/x )
         {
@@ -158,6 +162,8 @@ sub trigger_and_ctest_errors {
         }
     }
 
+    my $reusable_file =
+      $file =~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x ? 1 : 0;
     if ( !$seen_on ) {
         push @violations, "$file: missing on: block";
     }
@@ -165,10 +171,47 @@ sub trigger_and_ctest_errors {
         for my $trigger (@triggers) {
             $trigger =~ s/:$//x;
             next if $trigger eq 'workflow_dispatch';
+            next if $trigger eq 'workflow_call' && $reusable_file;
             push @violations, "$file: unsupported trigger '$trigger'";
         }
-        push @violations, "$file: workflow_dispatch is not declared"
-          unless grep { $_ eq 'workflow_dispatch' } @triggers;
+        if ($reusable_file) {
+            push @violations, "$file: reusable workflow must declare workflow_call"
+              unless grep { $_ eq 'workflow_call' } @triggers;
+            push @violations,
+              "$file: reusable workflow must not declare workflow_dispatch"
+              if grep { $_ eq 'workflow_dispatch' } @triggers;
+        }
+        else {
+            push @violations, "$file: workflow_dispatch is not declared"
+              unless grep { $_ eq 'workflow_dispatch' } @triggers;
+        }
+    }
+    return @violations;
+}
+
+sub secrets_inherit_errors {
+    my ( $file, $text ) = @_;
+    my @violations;
+    ( my $without_comments = $text ) =~ s/^[ \t]*[#].*$//mgx;
+    push @violations, "$file: secrets: inherit is forbidden"
+      if $without_comments =~ /^\s*secrets\s*:\s*inherit\b/xm;
+    return @violations;
+}
+
+sub reusable_workflow_errors {
+    my ( $texts, $files ) = @_;
+    my @violations;
+    my @manual = grep { $_ !~ /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files};
+    for my $file ( grep { /\Areusable-[A-Za-z0-9_.-]+\.ya?ml\z/x } @{$files} )
+    {
+        my $reference = './.github/workflows/' . $file;
+        my $called    = 0;
+        for my $caller (@manual) {
+            $called = 1 if index( $texts->{$caller}, $reference ) >= 0;
+        }
+        push @violations,
+          "$file: reusable workflow has no manual workflow_dispatch caller"
+          unless $called;
     }
     return @violations;
 }
@@ -187,7 +230,14 @@ sub workflow_perl_errors {
             'perl tools/scripts/check-shell-policy.pl'
         );
         push @commands,
-          'perl scripts/validate-agent-knowledge.pl --scope worktree';
+          'perl scripts/validate-agent-knowledge.pl --scope worktree',
+          'perl tools/tests/perl-portability.t';
+        if ( $file eq 'validation.yml' ) {
+            push @commands,
+              'perl tests/i18n-catalog-fixtures.t',
+              'cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake',
+              'cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake';
+        }
         for my $command (@commands) {
             push @violations, "$file: Perl knowledge contract missing: $command"
               if index( $without_comments, $command ) < 0;
@@ -540,7 +590,7 @@ sub action_command_errors {
         if ( $line =~ /^\s*continue-on-error\s*:/x ) {
             push @violations, "$path: continue-on-error is forbidden";
         }
-        if (   $line =~ /(?:^|\s)ctest\s+--/x
+        if (   $line =~ /(?:^|\s)(?:\S*\/)?ctest\s+/x
             && $line !~ /\s-N(?:\s|$)/x
             && $line !~ /--print-labels/x )
         {
@@ -712,7 +762,7 @@ sub split_job_errors {
     # owning workflow, and the former aggregate names must not return.
     my %split_jobs = (
         'build-linux.yml' =>
-          [qw(install-components interop system-openssl-floor)],
+          [qw(install-components interop no-torrents system-openssl-floor)],
         'build-android.yml' => [qw(android android-ui android-sign)],
         'validation.yml'    =>
           [qw(source-docs skills-static perl-quality sanitizers fuzz-smoke)],
@@ -728,6 +778,16 @@ sub split_job_errors {
                 push @violations, "$file: missing job '$job'";
             }
             $job_owner{$job} = $file;
+        }
+    }
+
+    if ( my $no_torrents = $blocks_for->{'build-linux.yml'}{'no-torrents'} )
+    {
+        for my $required ( '-DWITH_TORRENTS=OFF', 'ctest --test-dir build-no-torrents' )
+        {
+            push @violations,
+              "build-linux.yml: no-torrents must include $required"
+              if index( $no_torrents, $required ) < 0;
         }
     }
 
@@ -1199,6 +1259,19 @@ sub android_java_probe_errors {
     push @violations,
       'build-android.yml: Java 25 probe must not scan caches or SDKs'
       if defined($probe) && $probe =~ /\bfind\s/x;
+    for my $required (
+        q{mapfile -t dex_entries < <(grep -E '^classes([0-9]+)?\.dex$' <<<"$listing")},
+        q{diff -u "$expected_jni" "$actual_jni"},
+        q{strings "$dex_file" > "$strings_out"},
+        q{grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException'},
+        q{--require-unit-tests},
+        q{--require-saf-broker --require-device-tests}
+      )
+    {
+        push @violations,
+          'build-android.yml: APK verification lacks all-DEX or JNI-export contract'
+          if index( $text, $required ) < 0;
+    }
     return @violations;
 }
 
@@ -1491,10 +1564,12 @@ composite action files under F<.github/actions/>:
 
 =item *
 
-an F<on:> block is required. Every workflow, including
-F<agent-maintenance.yml>, must declare only C<workflow_dispatch>. Push,
-pull-request, schedule, repository-dispatch and workflow-call triggers fail
-the check;
+an F<on:> block is required. Entry workflows, including
+F<agent-maintenance.yml>, must declare only C<workflow_dispatch>. A dedicated
+F<reusable-*.yml> workflow may declare only C<workflow_call> and must be
+referenced by a manual C<workflow_dispatch> workflow; C<secrets: inherit> is
+forbidden. Push, pull-request, schedule, repository-dispatch and other
+automatic triggers fail the check;
 
 =item *
 
@@ -1526,7 +1601,7 @@ silently disables a job or removes its gate;
 =item *
 
 the lanes are split by concern and the owning workflow is pinned for
-F<build-linux.yml> (C<install-components>, C<interop>,
+F<build-linux.yml> (C<install-components>, C<interop>, C<no-torrents>,
 C<system-openssl-floor>), F<build-android.yml>
 (C<android>, C<android-ui>) and F<validation.yml> (C<source-docs>,
 C<skills-static>, C<perl-quality>, C<sanitizers>, C<fuzz-smoke>). A pinned

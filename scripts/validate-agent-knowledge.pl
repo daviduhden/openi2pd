@@ -41,9 +41,9 @@ my @infrastructure = (
     '**/scripts/lib/Openi2pd/AgentKnowledge/**',
     'tests/agent_knowledge_validator/**',
     '**/tests/agent_knowledge_validator/**',
-    '.github/workflows/agent-knowledge-validation.yml',
-    '**/agent-knowledge-validation.yml',
-    '**/agent-knowledge-validation.yaml',
+    '.github/workflows/agent-maintenance.yml',
+    '**/agent-maintenance.yml',
+    '**/agent-maintenance.yaml',
 );
 my @default_excluded = ( '__pycache__/**', '**/__pycache__/**' );
 

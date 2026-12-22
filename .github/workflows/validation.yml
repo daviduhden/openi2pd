@@ -3,15 +3,19 @@
 #
 # openi2pd: validation.
 #
-# Configures build and manual CI integration.
+# Manual lanes independent of platform builds: C++ API documentation,
+# compile-free policy/skill/legal/workflow contracts, opt-in
+# distribution Perl quality, and the sanitizer plus bounded libFuzzer
+# matrix. Sanitizer/fuzz evidence and source-doc output are uploaded
+# even after a failed step. Toolchains come from Homebrew.
 #
 
 ---
 name: Validation
 
-# All runs are manual. Do not add push, pull_request, schedule or
-# workflow_call triggers: this repository validates every revision only
-# when a maintainer explicitly dispatches the workflow.
+# All runs are manual. Automatic triggers and workflow_call in this entry
+# workflow are forbidden; dedicated reusable-*.yml workflows may use
+# workflow_call only when called from a manual workflow_dispatch workflow.
 on:
   workflow_dispatch:
     inputs:
@@ -20,8 +24,9 @@ on:
         type: boolean
         default: false
       fuzz_seconds:
-        description: "Bounded seconds per target (manual CI only)"
+        description: "Bounded seconds per target (1-600, manual CI only)"
         required: false
+        type: string
         default: "30"
 
 permissions:
@@ -94,6 +99,8 @@ jobs:
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-language-modernization.cmake
       - name: Check control and upload security independently
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-security.cmake
+      - name: Inspect control log privacy without compiling
+        run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-control-log-privacy.cmake
       - name: Inspect timer APIs before native compilation
         run: |
           cmake -DPROJECT_ROOT="$PWD" -P tests/check-timer-cancellation.cmake
@@ -110,6 +117,12 @@ jobs:
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-legal-metadata.cmake
       - name: Validate security integration without compiling
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-security-integration.cmake
+      - name: Validate Win32 COM and tray contracts without compiling
+        run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-win32-com-contracts.cmake
+      - name: Validate Perl-only source portability without compiling
+        run: perl tools/tests/perl-portability.t
+      - name: Validate native i18n catalog fixtures without compiling
+        run: perl tests/i18n-catalog-fixtures.t
       - name: Validate upstream pins without compiling
         run: cmake -DPROJECT_ROOT="$PWD" -P tests/check-upstream-pins.cmake
       - name: Validate service definitions without compiling
@@ -157,7 +170,8 @@ jobs:
             tools/tests/perl-portability.t tools/tests/maintenance-checkers.t \
             tools/tests/make-drivers.t tools/tests/interop-helpers.t \
             tests/agent_knowledge_validator/test_validator.t \
-            tests/android-javadoc-regex.t 2>&1 | tee perl-test-more.txt
+            tests/i18n-catalog-fixtures.t tests/android-javadoc-regex.t 2>&1 |
+            tee perl-test-more.txt
       - name: Run Perl::Critic
         if: ${{ !cancelled() && steps.perl_tooling.outcome == 'success' }}
         shell: bash
@@ -259,7 +273,7 @@ jobs:
             -DCMAKE_BUILD_TYPE=Debug \
             -DBUILD_TESTING=ON -DWITH_UPNP=OFF \
             -DI2PD_REQUIRE_PERL=ON \
-            -DI2PD_BUILD_TUI=ON -DI2PD_OPENSSL_EXPECT=OpenSSL \
+            -DI2PD_BUILD_TUI=ON -DI2PD_BUILD_MAIL=ON -DI2PD_OPENSSL_EXPECT=OpenSSL \
             "${sanitizer_flags[@]}" "${crypto_flags[@]}" 2>&1 | tee sanitizer-configure.log
           cmake --build build-sanitizers --parallel 2 2>&1 | tee sanitizer-build.log
           if [ "$SANITIZER_NAME" = tsan ]; then
@@ -373,10 +387,14 @@ jobs:
         run: |
           case "$FUZZ_SECONDS" in
             ''|*[!0-9]*)
-              echo "fuzz_seconds must be a non-negative integer" >&2
+              echo "fuzz_seconds must be an integer from 1 to 600" >&2
               exit 1
               ;;
           esac
+          if [ "$FUZZ_SECONDS" -lt 1 ] || [ "$FUZZ_SECONDS" -gt 600 ]; then
+            echo "fuzz_seconds must be an integer from 1 to 600" >&2
+            exit 1
+          fi
           artifact_root="$RUNNER_TEMP/fuzz-artifacts"
           mkdir -p "$artifact_root"
           summary="$RUNNER_TEMP/fuzz-summary.md"

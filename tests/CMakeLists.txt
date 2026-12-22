@@ -3,9 +3,12 @@
 #
 # openi2pd: CMakeLists.txt.
 #
-# Registers the C++ tests plus interoperability and static build-system
-# checks as CTest targets, labelled by unit, torrent, IPC, TUI and
-# security groups.
+# Registers the C++ tests plus interoperability, Android and static
+# source-contract checks as CTest targets. Every dynamic test links
+# tests/log-support.cpp and keeps assertions enabled even in Release;
+# labels group targets for CTest selection and sanitizer campaigns.
+# Platform-only and opt-in checks are registered only when their host,
+# dependency, sanitizer or external reference is present.
 #
 
 include("${PROJECT_ROOT}/build/cmake/TestAssertions.cmake")
@@ -316,7 +319,7 @@ if(WIN32)
   # Windows-only transport primitives. The test is compiled but no live
   # console, service account or cross-user ACL check is performed.
   list(APPEND I2PD_TESTS test-tui-win32-pipe test-privsep-windows-ipc test-privsep-windows-isolation
-    test-privsep-windows-supervisor)
+    test-privsep-windows-supervisor test-win32-com-contracts)
 endif()
 
 # Scripted mail exchanges use no socket, filesystem or terminal.
@@ -324,6 +327,11 @@ if(TARGET i2pd-mail)
   list(APPEND I2PD_TESTS test-mail)
 endif()
 
+# Labeling is mostly name-driven so a new regression joins the broad
+# groups without a per-test entry. Explicit blocks in this loop add
+# cross-cutting security/memory/platform labels or correct a name that
+# does not imply its area. `unit` still covers every C++ test,
+# including privileged IPC and storage suites.
 foreach(test IN LISTS I2PD_TESTS)
   i2pd_add_test(${test})
   if(test STREQUAL "test-su3-bounds")
@@ -481,6 +489,9 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test STREQUAL "test-ssu2-socket-lifecycle")
     set_property(TEST ${test} APPEND PROPERTY LABELS "concurrency;security;memory")
   endif()
+  # Broad name-pattern labels are additive; a target may carry several.
+  # The explicit blocks that follow refine or add labels where a name
+  # alone would misclassify the contract.
   if(test MATCHES "crypto|aead|aes|siphash|eddsa|elligator|blinding|su3|reseed|gost|signature|ecies|openssl|http-proxy-limits|protocol-bounds|routerinfo|ssu2|ntcp2|netdb|leaseset|torrents-security|torrents-verify-parity|i2cp-routing-session|sam-control|race|concurrency|sandbox|policy|imsg")
     set_property(TEST ${test} APPEND PROPERTY LABELS security)
   endif()
@@ -493,8 +504,11 @@ foreach(test IN LISTS I2PD_TESTS)
   if(test MATCHES "leaseset|routerinfo-java213|blocklist|torrents-(engine-interop|dht-interop|comments|magnet|creator|verify-parity|tracker-schedule)")
     set_property(TEST ${test} APPEND PROPERTY LABELS interop)
   endif()
-  if(test MATCHES "privsep-(linux|openbsd)|tui-win32|privsep-windows")
+  if(test MATCHES "privsep-(linux|openbsd)|tui-win32|privsep-windows|win32-com-contracts")
     set_property(TEST ${test} APPEND PROPERTY LABELS platform)
+  endif()
+  if(test STREQUAL "test-win32-com-contracts")
+    set_property(TEST ${test} APPEND PROPERTY LABELS "security;memory")
   endif()
   if(test MATCHES "routerinfo-firewall")
     set_property(TEST ${test} APPEND PROPERTY LABELS tools)
@@ -551,8 +565,10 @@ foreach(test IN LISTS I2PD_TESTS)
   endif()
 endforeach()
 
-# Static build-system policy check. It does not invoke a compiler, a
-# build tool or a project binary.
+# Compile-free source contracts below read checked-in files with CMake
+# script mode. They never configure, compile, run a project binary or
+# start a service; each test name identifies the contract it pins.
+# build-system-static is the broad build-policy checker.
 add_test(NAME build-system-static
   COMMAND "${CMAKE_COMMAND}"
     "-DPROJECT_ROOT=${PROJECT_ROOT}"
@@ -583,6 +599,16 @@ add_test(NAME control-security-static
     -P "${CMAKE_CURRENT_SOURCE_DIR}/check-control-security.cmake")
 set_tests_properties(control-security-static PROPERTIES
   LABELS "ci;static;security;memory"
+  TIMEOUT 30)
+
+# Windows COM/tray lifecycle source contract; reads only checked-in
+# source text and includes negative mutation fixtures.
+add_test(NAME win32-com-contracts-static
+  COMMAND "${CMAKE_COMMAND}"
+    "-DPROJECT_ROOT=${PROJECT_ROOT}"
+    -P "${CMAKE_CURRENT_SOURCE_DIR}/check-win32-com-contracts.cmake")
+set_tests_properties(win32-com-contracts-static PROPERTIES
+  LABELS "ci;static;security;platform"
   TIMEOUT 30)
 
 add_test(NAME timer-cancellation-contract
@@ -733,6 +759,14 @@ if(PERL_EXECUTABLE)
     LABELS "ci;docs;static"
     TIMEOUT 60)
 
+  add_test(NAME i18n-catalog-fixtures
+    COMMAND "${PERL_EXECUTABLE}"
+      "${CMAKE_CURRENT_SOURCE_DIR}/i18n-catalog-fixtures.t")
+  set_tests_properties(i18n-catalog-fixtures PROPERTIES
+    WORKING_DIRECTORY "${PROJECT_ROOT}"
+    LABELS "ci;docs;perl;static"
+    TIMEOUT 60)
+
   add_test(NAME workflow-static
     COMMAND "${PERL_EXECUTABLE}" "${PROJECT_ROOT}/tools/scripts/check-workflows.pl")
   set_tests_properties(workflow-static PROPERTIES
@@ -842,12 +876,13 @@ if(I2PD_INTEROP_HYBRID)
   add_executable(hybrid-peer interop/hybrid-peer.cpp)
   target_compile_features(hybrid-peer PRIVATE cxx_std_23)
   target_link_libraries(hybrid-peer PRIVATE libi2pd libi2pdlang i2pd_warnings)
+  i2pd_enable_sanitizers(hybrid-peer)
   add_dependencies(hybrid-peer hybrid-java)
   add_test(NAME interop-hybrid
     COMMAND "${Java_JAVA_EXECUTABLE}" "-Di2p.dir.config=${CMAKE_CURRENT_BINARY_DIR}/java-profile"
       -cp "${peer_classes}" HybridExchange "$<TARGET_FILE:hybrid-peer>")
   set_tests_properties(interop-hybrid PROPERTIES LABELS "interop;security" TIMEOUT 120
-    DEPENDS interop-reference)
+    DEPENDS interop-reference FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
 endif()
 if(I2PD_INTEROP_IDENTITY)
   set(identity_classes "${CMAKE_CURRENT_BINARY_DIR}/identity-classes")
@@ -860,12 +895,14 @@ if(I2PD_INTEROP_IDENTITY)
   add_executable(identity-peer interop/identity-peer.cpp)
   target_compile_features(identity-peer PRIVATE cxx_std_23)
   target_link_libraries(identity-peer PRIVATE libi2pd libi2pdlang i2pd_warnings)
+  i2pd_enable_sanitizers(identity-peer)
   add_dependencies(identity-peer identity-java)
   add_test(NAME interop-identity
     COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${identity_classes}"
       IdentityExchange "$<TARGET_FILE:identity-peer>")
   set_tests_properties(interop-identity PROPERTIES
-    LABELS "interop;security" TIMEOUT 120 DEPENDS interop-reference)
+    LABELS "interop;security" TIMEOUT 120 DEPENDS interop-reference
+    FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
 endif()
 if(I2PD_INTEROP_SU3)
   set(su3_classes "${CMAKE_CURRENT_BINARY_DIR}/su3-classes")
@@ -878,6 +915,7 @@ if(I2PD_INTEROP_SU3)
   add_executable(su3-peer interop/su3-peer.cpp)
   target_compile_features(su3-peer PRIVATE cxx_std_23)
   target_link_libraries(su3-peer PRIVATE libi2pd libi2pdlang i2pd_warnings)
+  i2pd_enable_sanitizers(su3-peer)
   add_dependencies(su3-peer su3-java)
   # Each JVM owns a private temporary profile. No shared trust root.
   set(su3_code 0)
@@ -887,7 +925,8 @@ if(I2PD_INTEROP_SU3)
       COMMAND "${Java_JAVA_EXECUTABLE}" -cp "${su3_classes}"
         Su3Exchange "$<TARGET_FILE:su3-peer>" "${su3_code}")
     set_tests_properties(interop-su3-${curve} PROPERTIES
-      LABELS "interop;security;reseed" TIMEOUT 120 DEPENDS interop-reference)
+      LABELS "interop;security;reseed" TIMEOUT 120 DEPENDS interop-reference
+      FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}")
   endforeach()
 endif()
 if(I2PD_INTEROP_REFERENCE)

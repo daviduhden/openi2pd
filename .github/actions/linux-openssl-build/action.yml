@@ -163,7 +163,7 @@ runs:
       run: |
         ctest --test-dir build-output -j 2 --output-on-failure --no-tests=error \
           --output-junit "$PWD/ctest-profile.xml" \
-          -R '^(test-(datagram-receiver-lifecycle|netdb-stop-admission|tunnels-restart|router-profile-(race|storage)|daemon-init-rollback|android-daemon-lifecycle|routerinfo-firewall)|tools-smoke)$'
+          -R '^(test-(datagram-receiver-lifecycle|netdb-stop-admission|tunnels-restart|router-profile-(race|storage)|daemon-init-rollback|android-daemon-lifecycle|routerinfo-firewall)|tools-(smoke|cli|getopt|common|hardening|inventory))$'
 
     - name: Verify CTest subsystem labels
       if: ${{ !cancelled() && steps.native_build.outcome == 'success' }}

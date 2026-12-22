@@ -318,6 +318,50 @@ sub workflow_crash_fixtures {
     validation_workflow_fixtures( $tmp, $checker );
     linux_build_action_fixtures( $tmp, $checker );
     agent_maintenance_workflow_fixtures( $tmp, $checker );
+    reusable_workflow_fixtures( $tmp, $checker );
+    return;
+}
+
+sub reusable_workflow_fixtures {
+    my ( $tmp, $checker ) = @_;
+    my ( $code, $out );
+    my $workflows =
+      File::Spec->catdir( $tmp, '.github', 'workflows' );
+    my $reusable = File::Spec->catfile( $workflows, 'reusable-probe.yml' );
+    my $caller   = File::Spec->catfile( $workflows, 'probe-caller.yml' );
+    write_file( $reusable,
+            "name: Probe\non:\n  workflow_call:\n"
+          . "permissions:\n  contents: read\n"
+          . "jobs:\n  probe:\n    runs-on: ubuntu-latest\n"
+          . "    steps:\n      - run: echo probe\n" );
+    my $caller_text =
+        "name: Probe caller\non:\n  workflow_dispatch:\n"
+      . "permissions:\n  contents: read\n"
+      . "jobs:\n  call:\n"
+      . "    uses: ./.github/workflows/reusable-probe.yml\n";
+    write_file( $caller, $caller_text );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 0, 'dedicated reusable workflow with a manual caller is valid' );
+
+    write_file( $caller,
+          "name: Probe caller\non:\n  workflow_dispatch:\n"
+        . "permissions:\n  contents: read\n"
+        . "jobs:\n  noop:\n    runs-on: ubuntu-latest\n"
+        . "    steps:\n      - run: echo noop\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'orphaned reusable workflow is rejected' );
+    like(
+        $out,
+        qr/reusable[ ]workflow[ ]has[ ]no[ ]manual[ ]workflow_dispatch[ ]caller/x,
+        'orphan reusable diagnostic identifies its missing caller'
+    );
+
+    write_file( $caller, $caller_text . "    secrets: inherit\n" );
+    ( $code, $out ) = run_checker($checker);
+    is( $code, 1, 'reusable calls must not inherit secrets' );
+    like( $out, qr/secrets:[ ]inherit[ ]is[ ]forbidden/x,
+        'secrets inherit diagnostic is explicit' );
+    unlink $reusable, $caller or die "remove reusable workflow fixtures: $!\n";
     return;
 }
 
@@ -1466,15 +1510,38 @@ sub android_locale_plural_fixtures {
         ru      => [qw(one few many other)],
         'zh-CN' => [qw(other)]
     );
-    for my $tag (qw(en es ru zh-CN)) {
+    my %strings = (
+        en      => '%1$d items',
+        es      => '%1$d elementos',
+        ru      => '%1$d элементов',
+        'zh-CN' => '%1$d 项'
+    );
+    my %words = (
+        en      => { one => 'item', other => 'items' },
+        es      => { one => 'elemento', other => 'elementos' },
+        ru      => {
+            one   => 'элемент',
+            few   => 'элемента',
+            many  => 'элементов',
+            other => 'элемента'
+        },
+        'zh-CN' => { other => '项' }
+    );
+    my $array_xml =
+        '<string-array name="probe_array"><item>%1$d first</item>'
+      . '<item>second</item></string-array>';
+    my $catalog_xml = sub {
+        my ($tag) = @_;
         my $items = join '',
-          map { qq{<item quantity="$_">%1\$d items</item>} }
+          map { qq{<item quantity="$_">%1\$d $words{$tag}{$_}</item>} }
           @{ $quantities{$tag} };
-        my $xml =
-            qq{<resources><string name="probe">%1\$d items</string>}
+        return qq{<resources><string name="probe">$strings{$tag}</string>}
+          . $array_xml
           . qq{<plurals name="probe">$items</plurals></resources>};
+    };
+    for my $tag (qw(en es ru zh-CN)) {
         write_file( File::Spec->catfile( $res, $dirs{$tag}, 'strings.xml' ),
-            $xml );
+            $catalog_xml->($tag) );
     }
     write_file(
         File::Spec->catfile( $res, 'xml', 'locales_config.xml' ),
@@ -1527,10 +1594,12 @@ sub android_locale_plural_fixtures {
     write_file( $gradle, $valid_filters );
 
     my $zh_path = File::Spec->catfile( $res, $dirs{'zh-CN'}, 'strings.xml' );
+    my $zh_probe = $strings{'zh-CN'};
     write_file( $zh_path,
-            '<resources><string name="probe">%1$d items</string>'
-          . '<plurals name="probe"><item quantity="zero">%1$d items'
-          . '</item></plurals></resources>' );
+            qq{<resources><string name="probe">$zh_probe</string>}
+          . $array_xml
+          . qq{<plurals name="probe"><item quantity="zero">%1\$d 项}
+          . qq{</item></plurals></resources>} );
     ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
     is( $code, 1, 'locale checker rejects Chinese catalog missing other' );
     like(
@@ -1540,10 +1609,11 @@ sub android_locale_plural_fixtures {
     );
 
     write_file( $zh_path,
-            '<resources><string name="probe">%1$d items</string>'
-          . '<plurals name="probe"><item quantity="one">%1$d item'
-          . '</item><item quantity="other">%1$d items</item>'
-          . '</plurals></resources>' );
+            qq{<resources><string name="probe">$zh_probe</string>}
+          . $array_xml
+          . qq{<plurals name="probe"><item quantity="one">%1\$d 项}
+          . qq{</item><item quantity="other">%1\$d 项</item>}
+          . qq{</plurals></resources>} );
     ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
     is( $code, 1, 'locale checker rejects unused Chinese one quantity' );
     like(
@@ -1551,6 +1621,121 @@ sub android_locale_plural_fixtures {
         qr/unsupported[ ]zh-CN[ ]plurals[ ]probe[ ]quantity=one/x,
         'unused Chinese quantity diagnostic is explicit'
     );
+    write_file( $zh_path, $catalog_xml->('zh-CN') );
+
+    my $es_path = File::Spec->catfile( $res, $dirs{es}, 'strings.xml' );
+    my $es_other = qq{<item quantity="other">%1\$d elementos</item>};
+    my $es_many  = qq{<item quantity="many">%1\$d elementos</item>};
+    my $es_extra = $catalog_xml->('es');
+    ok(
+        $es_extra =~ s/\Q$es_other\E/$es_other$es_many/x,
+        'mutated Spanish plural with an extra many category'
+    );
+    write_file( $es_path, $es_extra );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects extra Spanish many quantity' );
+    like(
+        $out,
+        qr/unsupported[ ]es[ ]plurals[ ]probe[ ]quantity=many/x,
+        'unused Spanish quantity diagnostic is explicit'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
+
+    my $es_probe   = qq{<string name="probe">%1\$d elementos</string>};
+    my $en_probe   = qq{<string name="probe">%1\$d items</string>};
+    my $es_english = $catalog_xml->('es');
+    ok(
+        $es_english =~ s/\Q$es_probe\E/$en_probe/x,
+        'mutated Spanish string to the English source'
+    );
+    write_file( $es_path, $es_english );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects an untranslated English string' );
+    like(
+        $out,
+        qr/untranslated[ ]es[ ]string[ ]probe/x,
+        'untranslated fallback diagnostic names locale and key'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
+
+    my $es_hyphen = qq{<string name="probe">%1\$d elementos (30-86400)</string>};
+    my $es_range  = $catalog_xml->('es');
+    ok(
+        $es_range =~ s/\Q$es_probe\E/$es_hyphen/x,
+        'mutated Spanish numeric range to an ASCII hyphen'
+    );
+    write_file( $es_path, $es_range );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects ASCII numeric range hyphens' );
+    like(
+        $out,
+        qr/ASCII[ ]hyphen[ ]range[ ]in[ ]es[ ]string[ ]probe/x,
+        'numeric typography diagnostic names locale and key'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
+
+    my $es_wrong_type = qq{<string name="probe">%1\$s elementos</string>};
+    my $es_placeholder = $catalog_xml->('es');
+    ok(
+        $es_placeholder =~ s/\Q$es_probe\E/$es_wrong_type/x,
+        'mutated Spanish string placeholder type'
+    );
+    write_file( $es_path, $es_placeholder );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects string placeholder parity drift' );
+    like(
+        $out,
+        qr/placeholder[ ]mismatch[ ]for[ ]es:probe/x,
+        'string placeholder mismatch diagnostic is explicit'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
+
+    my $es_bare_plural = $catalog_xml->('es');
+    my $es_bare_other = qq{<item quantity="other">%s elementos</item>};
+    ok(
+        $es_bare_plural =~ s/\Q$es_other\E/$es_bare_other/x,
+        'mutated Spanish plural to a non-positional placeholder'
+    );
+    write_file( $es_path, $es_bare_plural );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects non-positional plural placeholders' );
+    like(
+        $out,
+        qr/non-positional[ ]placeholder[ ]in[ ]es[ ]plurals[ ]probe:other/x,
+        'plural placeholder diagnostic names locale and quantity'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
+
+    my $es_plural_en = $catalog_xml->('es');
+    my $en_plural_other = qq{<item quantity="other">%1\$d items</item>};
+    ok(
+        $es_plural_en =~ s/\Q$es_other\E/$en_plural_other/x,
+        'mutated Spanish plural to the English source'
+    );
+    write_file( $es_path, $es_plural_en );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects an untranslated English plural' );
+    like(
+        $out,
+        qr/untranslated[ ]es[ ]plurals[ ]probe[ ]quantity=other/x,
+        'untranslated plural diagnostic names locale and quantity'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
+
+    my $es_array = $catalog_xml->('es');
+    ok(
+        $es_array =~ s/\Q<item>second<\/item>\E//x,
+        'mutated Spanish string-array item count'
+    );
+    write_file( $es_path, $es_array );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'locale checker rejects string-array item count drift' );
+    like(
+        $out,
+        qr/array[ ]item[ ]count[ ]mismatch[ ]for[ ]es[ ]array[ ]probe_array/x,
+        'array item count diagnostic names locale and array'
+    );
+    write_file( $es_path, $catalog_xml->('es') );
     return;
 }
 android_locale_plural_fixtures();
@@ -2069,12 +2254,29 @@ sub native_locale_path_fixtures {
         ru      => [qw(one few many other)],
         'zh-CN' => [qw(other)]
     );
+    my %strings = (
+        en      => '%1$d items',
+        es      => '%1$d elementos',
+        ru      => '%1$d элементов',
+        'zh-CN' => '%1$d 项'
+    );
+    my %words = (
+        en      => { one => 'item', other => 'items' },
+        es      => { one => 'elemento', other => 'elementos' },
+        ru      => {
+            one   => 'элемент',
+            few   => 'элемента',
+            many  => 'элементов',
+            other => 'элемента'
+        },
+        'zh-CN' => { other => '项' }
+    );
     for my $tag (qw(en es ru zh-CN)) {
         my $items = join '',
-          map { qq{<item quantity="$_">%1\$d items</item>} }
+          map { qq{<item quantity="$_">%1\$d $words{$tag}{$_}</item>} }
           @{ $quantities{$tag} };
         my $xml =
-            qq{<resources><string name="probe">%1\$d items</string>}
+            qq{<resources><string name="probe">$strings{$tag}</string>}
           . qq{<plurals name="probe">$items</plurals></resources>};
         write_file( File::Spec->catfile( $res, $dirs{$tag}, 'strings.xml' ),
             $xml );
@@ -2119,7 +2321,7 @@ sub native_locale_path_fixtures {
     open my $crlf, '>:raw', $ru_path or die "open $ru_path: $!\n";
     print {$crlf}
       "<resources>\r\n<plurals name=\"probe\">\r\n<item quantity=\"one\">"
-      . "%1\$d item</item>\r\n<item quantity=\"other\">%1\$d items</item>\r\n"
+      . "%1\$d элемент</item>\r\n<item quantity=\"other\">%1\$d элемента</item>\r\n"
       . "</plurals>\r\n</resources>\r\n";
     close $crlf;
     ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
@@ -2718,9 +2920,10 @@ nested directory (reported with C</> separators on every platform);
 
 =item *
 
-F<android/tools/check-android-locales.pl> must reject a catalog with CRLF
-line endings and name the file and line, so a converted checkout is
-distinguishable from a catalog defect;
+F<android/tools/check-android-locales.pl> must reject CRLF line endings,
+wrong plural categories, untranslated English fallbacks, ASCII numeric
+range hyphens, placeholder drift and string-array item count drift, naming
+the offending locale and resource;
 
 =item *
 

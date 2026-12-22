@@ -1,6 +1,16 @@
 # See the LICENSE file at the top of the project tree for copyright and
 # license details.
 
+# openi2pd: release preparation.
+#
+# Manual-only pre-publication checks for a main-branch candidate:
+# validate release metadata, reproduce a deterministic source archive
+# with BUILDINFO and SHA256SUMS, and exercise crash/signal/key-rejection
+# recovery in a loopback-only network namespace. long_soak selects a
+# thirty-minute daemon hold; otherwise the recovery driver holds for
+# sixty seconds. This workflow creates artifacts and evidence only; it
+# never tags, signs or publishes a release.
+
 ---
 name: Release preparation
 on:
@@ -13,6 +23,10 @@ on:
 
 permissions:
   contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   source:

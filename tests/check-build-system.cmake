@@ -227,6 +227,18 @@ foreach(abi_selector IN ITEMS abiFilters include)
     "${abi_selector}(*['arm64-v8a', 'x86_64', 'armeabi-v7a', 'x86'].intersect(i2pdAbis))"
     "native and packaged Android ABI selections must match")
 endforeach()
+assert_present("${top_cmake_text}" "WITH_FUZZERS requires WITH_TORRENTS=ON"
+  "fuzzer configuration must reject torrent-disabled no-op stub targets")
+foreach(required IN ITEMS
+    "tests/test-tools-common.cpp" "add_test(NAME tools-common"
+    "tests/test-tools-hardening.cmake" "add_test(NAME tools-hardening")
+  assert_present("${tools_cmake_text}" "${required}"
+    "tool regression registration is missing: ${required}")
+endforeach()
+assert_present("${top_cmake_text}" "set(I2PD_BUILD_TOOLS OFF CACHE BOOL \"Build i2pd auxiliary tools\" FORCE)"
+  "top-level Android configuration must disable host-only tools like the wrapper")
+assert_present("${android_wrapper_text}" [=[list(PREPEND CMAKE_PREFIX_PATH "${_i2pd_prefix}")]=]
+  "the Android wrapper must preserve caller dependency prefixes")
 assert_present("${android_wrapper_text}" [=[file(REAL_PATH "${I2PD_ANDROID_ARM64_PREFIX}" _i2pd_arm64_root)]=]
   "resolve the arm64 dependency root before comparing ABI prefixes")
 assert_present("${android_wrapper_text}" [=[file(REAL_PATH "${I2PD_ANDROID_X64_PREFIX}" _i2pd_x64_root)]=]
@@ -588,7 +600,7 @@ foreach(_marker IN ITEMS "duplicate @param documentation for Load"
 endforeach()
 
 # The fuzzer inventory is also explicit: adding a source without wiring
-# it to the manual Fuzzing workflow must fail the static check.
+# it to the manual Validation fuzz-smoke job must fail the static check.
 file(GLOB _i2pd_fuzz_sources RELATIVE "${PROJECT_ROOT}/tests/fuzz" "${PROJECT_ROOT}/tests/fuzz/*.cpp")
 foreach(_source IN LISTS _i2pd_fuzz_sources)
   string(REGEX REPLACE "\\.cpp$" "" _fuzzer_name "${_source}")
@@ -859,7 +871,7 @@ file(GLOB_RECURSE _i2pd_format_sources
 foreach(_format_source IN LISTS _i2pd_format_sources)
   file(READ "${_format_source}" _format_text)
   string(REGEX MATCH
-    "(^|[^A-Za-z0-9_])(sprintf|vsprintf|strcat|strncat|strcpy|strncpy)[[:space:]]*[(]"
+    "(^|[^A-Za-z0-9_])(sprintf|vsprintf|strcat|strncat|strcpy|strncpy)[ \t\r\n]*[(]"
     _unsafe_match "${_format_text}")
   if(_unsafe_match)
     message(FATAL_ERROR "unsafe C string function in ${_format_source}: ${_unsafe_match}")
@@ -933,7 +945,7 @@ endif()
 foreach(required_test IN ITEMS
     test-tui-protocol test-tui-terminal test-tui-pipe-name test-tui-win32-pipe
     test-privsep-windows-ipc test-privsep-windows-isolation test-privsep-windows-supervisor
-    test-win32-shutdown-deadline test-profile-static-lifetime test-i2p-service-readiness
+    test-win32-com-contracts test-win32-shutdown-deadline test-profile-static-lifetime test-i2p-service-readiness
     test-tunnel-destination-cache test-destination-leaseset-session test-deadline-mutex
     test-child-stop-budget test-atomic-shared-ptr test-kad-dht test-udp-ack-lifecycle
     test-ssu2-proxy-lifecycle test-ssu2-socket-lifecycle test-ssu2-receive-lifecycle test-streaming-sendstate test-streaming-packet-ownership test-streaming-destination-packets test-streaming-registration test-ratchet-tag-publication test-ratchet-key-transaction test-torrents-admission test-torrents-requests test-eddsa
@@ -946,7 +958,7 @@ foreach(required_test IN ITEMS
 endforeach()
 
 # Prepared text-only parser regressions run with this contract in CI.
-set(valid_filter_fixture "$testPattern = '^' + '(test-(tui-protocol|tui-terminal|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-shutdown-deadline|profile-static-lifetime|i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrents-requests|eddsa|signature-identity-hardening|crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions)|command-line-policy-rejections|i2pd-command-line-policy)' + '$'\nctest -R $testPattern\n")
+set(valid_filter_fixture "$testPattern = '^' + '(test-(tui-protocol|tui-terminal|tui-pipe-name|tui-win32-pipe|privsep-windows-(ipc|isolation|supervisor)|win32-com-contracts|win32-shutdown-deadline|profile-static-lifetime|i2p-service-readiness|tunnel-destination-cache|destination-leaseset-session|deadline-mutex|child-stop-budget|atomic-shared-ptr|kad-dht|udp-ack-lifecycle|ssu2-proxy-lifecycle|ssu2-socket-lifecycle|ssu2-receive-lifecycle|streaming-sendstate|streaming-packet-ownership|streaming-destination-packets|streaming-registration|ratchet-tag-publication|ratchet-key-transaction|torrents-admission|torrents-requests|eddsa|signature-identity-hardening|crypto-audit-bounds|signed-data-bounds|command-line-policy|release-assertions)|command-line-policy-rejections|i2pd-command-line-policy)' + '$'\nctest -R $testPattern\n")
 read_msvc_test_pattern("${valid_filter_fixture}" fixture_pattern fixture_error)
 if(fixture_error OR NOT fixture_pattern STREQUAL assertion_filter)
   message(FATAL_ERROR "MSVC literal concatenation fixture failed")

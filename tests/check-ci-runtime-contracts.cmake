@@ -2,7 +2,15 @@
 # and license details.
 #
 # Compile-free guards for runtime fixes and their regression wiring.
-# These inspect source only and do not validate runtime behavior.
+#
+# Source text cannot prove a lifetime, lock or error path at run time;
+# these checks keep the specific ordering, ownership, admission and
+# diagnostic shapes that behavioral tests in manual CI exercise.
+# Several blocks also read tests/CMakeLists.txt and test sources to pin
+# regression registration, so deleting a test is caught here too. The
+# checks are lexical and intentionally conservative: a legitimate
+# refactor updates the contract together with the source and test.
+# No checker configures, compiles or runs a project binary.
 
 function(require_runtime_source path needle)
   file(READ "${PROJECT_ROOT}/${path}" source)

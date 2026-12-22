@@ -3,15 +3,20 @@
 #
 # openi2pd: build Linux.
 #
-# Configures build and manual CI integration.
+# Manual Linux validation lanes split by concern: an opt-in Ubuntu
+# distribution-floor lane (GCC 13 / Clang 17 with system OpenSSL 3.0
+# and unprivileged worker cases), the Homebrew component-install and
+# consumer-package check, and pinned Java interoperability exchanges
+# against OpenSSL 3.x and 4.x. Full OpenSSL-branch build and test lanes
+# live in build-linux-openssl3.yml and build-linux-openssl4.yml.
 #
 
 ---
 name: Linux
 
-# All runs are manual. Do not add push, pull_request, schedule or
-# workflow_call triggers: this repository validates every revision only
-# when a maintainer explicitly dispatches the workflow.
+# All runs are manual. Automatic triggers and workflow_call in this entry
+# workflow are forbidden; dedicated reusable-*.yml workflows may use
+# workflow_call only when called from a manual workflow_dispatch workflow.
 on:
   workflow_dispatch:
     inputs:
@@ -83,7 +88,7 @@ jobs:
             -DCMAKE_C_COMPILER="$cc" -DCMAKE_CXX_COMPILER="$cxx" "${compiler_options[@]}" \
             -DCMAKE_MAKE_PROGRAM=/usr/bin/ninja -DCMAKE_BUILD_TYPE=Release \
             -DBUILD_TESTING=ON -DI2PD_REQUIRE_PERL=ON -DI2PD_BUILD_TUI=ON \
-            -DOPENSSL_ROOT_DIR=/usr -DI2PD_OPENSSL_EXPECT=OpenSSL \
+            -DI2PD_BUILD_MAIL=ON -DOPENSSL_ROOT_DIR=/usr -DI2PD_OPENSSL_EXPECT=OpenSSL \
             -DI2PD_OPENSSL_EXPECT_VERSION="$openssl_version" 2>&1 | tee floor-configure.log
           /usr/bin/cmake --build build-floor --parallel 2 2>&1 | tee floor-build.log
           /usr/bin/ctest --test-dir build-floor -j 2 --output-on-failure \
@@ -127,6 +132,41 @@ jobs:
             floor-ctest.xml
             floor-root-Testing
             build-floor/Testing
+          if-no-files-found: warn
+          retention-days: 7
+
+  no-torrents:
+    name: Reduced build without BitTorrent
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1  # v7.0.1
+        with:
+          persist-credentials: false
+      - name: Install latest build tools from Homebrew
+        timeout-minutes: 20
+        uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
+      - name: Build and test without BitTorrent
+        run: |
+          set -euo pipefail
+          cmake -S build -B build-no-torrents -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release -DBUILD_TESTING=ON \
+            -DWITH_TORRENTS=OFF -DWITH_UPNP=OFF \
+            -DI2PD_BUILD_TUI=OFF -DI2PD_BUILD_TOOLS=OFF \
+            -DI2PD_OPENSSL_EXPECT=OpenSSL 2>&1 | tee no-torrents-configure.log
+          cmake --build build-no-torrents --parallel 2 2>&1 | tee no-torrents-build.log
+          ctest --test-dir build-no-torrents -j 2 --output-on-failure \
+            --no-tests=error --output-junit "$PWD/no-torrents-ctest.xml"
+      - name: Upload reduced-build evidence
+        if: always()
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9  # v7.0.2
+        with:
+          name: no-torrents-evidence
+          path: |
+            no-torrents-configure.log
+            no-torrents-build.log
+            no-torrents-ctest.xml
+            build-no-torrents/Testing
           if-no-files-found: warn
           retention-days: 7
 
@@ -282,7 +322,7 @@ jobs:
         run: |
           perl tests/interop/check-vectors.pl --require-reference
       - name: Install native interop toolchain
-        uses: ./.github/actions/brew-toolchain
+        uses: ./.github/actions/brew-toolchain  # zizmor: ignore[self-repository] actionlint 1.7.12 does not accept GitHub $/ self-repository syntax
         with:
           openssl: openssl@${{ matrix.major }}
       - name: Authenticate hybrid Noise traffic, signed destinations and Java ECDSA reseeds
