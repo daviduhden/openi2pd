@@ -8,7 +8,9 @@
  * bits, supporting insert, remove, closest-peer selection (one or many,
  * with an optional filter) and stale-entry cleanup. Child nodes are
  * uniquely owned and collapsed singles are promoted; the table does no
- * locking and relies on the caller's synchronisation.
+ * locking and relies on the caller's synchronisation. Query and cleanup
+ * predicates are carried through the traversal stack instead of shared
+ * mutable member state.
  *
  */
 
@@ -20,15 +22,44 @@ namespace i2p
 {
 namespace data
 {
-	void DHTNode::MoveRouterUp (bool fromOne)
+	namespace
 	{
-		auto & side = fromOne ? one : zero;
-		if (side)
+		/// Build the replacement subtree for a leaf split: one unary
+		/// branch per shared leading bit and a binary split at the
+		/// first differing bit. The caller commits the result only
+		/// after every allocation succeeds.
+		std::unique_ptr<DHTNode> BuildSplitNode (const std::shared_ptr<RouterInfo> & existing,
+			const std::shared_ptr<RouterInfo> & incoming, int level)
 		{
-			if (router) router = nullptr; // shouldn't happen
-			router = std::move (side->router);
-			side.reset ();
+			const int existingBit = existing->GetIdentHash ().GetBit (level);
+			const int incomingBit = incoming->GetIdentHash ().GetBit (level);
+			auto node = std::make_unique<DHTNode> ();
+			if (existingBit == incomingBit)
+			{
+				auto child = BuildSplitNode (existing, incoming, level + 1);
+				if (existingBit)
+					node->SetBranch (nullptr, std::move (child));
+				else
+					node->SetBranch (std::move (child), nullptr);
+				return node;
+			}
+			auto existingChild = std::make_unique<DHTNode> (existing);
+			auto incomingChild = std::make_unique<DHTNode> (incoming);
+			if (incomingBit)
+				node->SetBranch (std::move (existingChild), std::move (incomingChild));
+			else
+				node->SetBranch (std::move (incomingChild), std::move (existingChild));
+			return node;
 		}
+	}
+
+	void DHTNode::MoveRouterUp (bool fromOne) noexcept
+	{
+		auto * branch = GetBranch ();
+		if (!branch) return;
+		auto & side = fromOne ? branch->one : branch->zero;
+		if (!side || !side->IsLeaf ()) return;
+		SetRouter (std::move (side->GetRouter ()));
 	}
 
 	DHTTable::DHTTable ()
@@ -50,77 +81,39 @@ namespace data
 	void DHTTable::Insert (const std::shared_ptr<RouterInfo> & r)
 	{
 		if (!r) return;
-		return Insert (r, m_Root.get (), 0);
+		Insert (r, m_Root.get (), 0);
 	}
 
 	void DHTTable::Insert (const std::shared_ptr<RouterInfo> & r, DHTNode * root, int level)
 	{
-		if (root->router)
+		if (auto * branch = root->GetBranch ())
 		{
-			if (root->router->GetIdentHash () == r->GetIdentHash ())
+			const int bit = r->GetIdentHash ().GetBit (level);
+			auto & child = bit ? branch->one : branch->zero;
+			if (!child)
 			{
-				root->router = r; // replace
-				return;
-			}
-			auto r2 = root->router;
-			root->router = nullptr;
-			m_Size--;
-			int bit1, bit2;
-			do
-			{
-				bit1 = r->GetIdentHash ().GetBit (level);
-				bit2 = r2->GetIdentHash ().GetBit (level);
-				if (bit1 == bit2)
-				{
-					if (bit1)
-					{
-						if (root->one) return; // something wrong
-						root->one = std::make_unique<DHTNode> ();
-						root = root->one.get ();
-					}
-					else
-					{
-						if (root->zero) return; // something wrong
-						root->zero = std::make_unique<DHTNode> ();
-						root = root->zero.get ();
-					}
-					level++;
-				}
-			} while (bit1 == bit2);
-
-			if (!root->zero) root->zero = std::make_unique<DHTNode> ();
-			if (!root->one) root->one = std::make_unique<DHTNode> ();
-			if (bit1)
-			{
-				Insert (r2, root->zero.get (), level + 1);
-				Insert (r, root->one.get (), level + 1);
-			}
-			else
-			{
-				Insert (r2, root->one.get (), level + 1);
-				Insert (r, root->zero.get (), level + 1);
-			}
-		}
-		else
-		{
-			if (!root->zero && !root->one)
-			{
-				root->router = r;
+				child = std::make_unique<DHTNode> (r);
 				m_Size++;
 				return;
 			}
-			int bit = r->GetIdentHash ().GetBit (level);
-			if (bit)
-			{
-				if (!root->one) root->one = std::make_unique<DHTNode> ();
-				Insert (r, root->one.get (), level + 1);
-			}
-			else
-			{
-				if (!root->zero) root->zero = std::make_unique<DHTNode> ();
-				Insert (r, root->zero.get (), level + 1);
-			}
+			Insert (r, child.get (), level + 1);
+			return;
 		}
+		if (root->IsEmpty ())
+		{
+			root->SetRouter (r);
+			m_Size++;
+			return;
+		}
+		const auto & existing = root->GetRouter ();
+		if (existing->GetIdentHash () == r->GetIdentHash ())
+		{
+			root->SetRouter (r); // replace
+			return;
+		}
+		auto split = BuildSplitNode (existing, r, level);
+		root->m_State = std::move (split->m_State);
+		m_Size++;
 	}
 
 	bool DHTTable::Remove (const IdentHash & h)
@@ -130,42 +123,52 @@ namespace data
 
 	bool DHTTable::Remove (const IdentHash & h, DHTNode * root, int level)
 	{
-		if (root)
+		if (!root) return false;
+		if (root->IsLeaf ())
 		{
-			if (root->router && root->router->GetIdentHash () == h)
+			if (root->GetRouter ()->GetIdentHash () == h)
 			{
-				root->router = nullptr;
+				root->Clear ();
 				m_Size--;
 				return true;
 			}
-			int bit = h.GetBit (level);
-			if (bit)
+			return false;
+		}
+		auto * branch = root->GetBranch ();
+		if (!branch) return false;
+		const int bit = h.GetBit (level);
+		if (bit)
+		{
+			if (branch->one && Remove (h, branch->one.get (), level + 1))
 			{
-				if (root->one && Remove (h, root->one.get (), level + 1))
+				if (branch->one->IsEmpty ())
 				{
-					if (root->one->IsEmpty ())
-					{
-						root->one.reset ();
-						if (root->zero && root->zero->router) root->MoveRouterUp (false);
-					}
-					else if (root->one->router && !root->zero)
-						root->MoveRouterUp (true);
-					return true;
-				}
-			}
-			else
-			{
-				if (root->zero && Remove (h, root->zero.get (), level + 1))
-				{
-					if (root->zero->IsEmpty ())
-					{
-						root->zero.reset ();
-						if (root->one && root->one->router) root->MoveRouterUp (true);
-					}
-					else if (root->zero->router && !root->one)
+					branch->one.reset ();
+					if (branch->zero && branch->zero->IsLeaf ())
 						root->MoveRouterUp (false);
-					return true;
+					else if (!branch->zero)
+						root->Clear ();
 				}
+				else if (branch->one->IsLeaf () && !branch->zero)
+					root->MoveRouterUp (true);
+				return true;
+			}
+		}
+		else
+		{
+			if (branch->zero && Remove (h, branch->zero.get (), level + 1))
+			{
+				if (branch->zero->IsEmpty ())
+				{
+					branch->zero.reset ();
+					if (branch->one && branch->one->IsLeaf ())
+						root->MoveRouterUp (true);
+					else if (!branch->one)
+						root->Clear ();
+				}
+				else if (branch->zero->IsLeaf () && !branch->one)
+					root->MoveRouterUp (false);
+				return true;
 			}
 		}
 		return false;
@@ -173,58 +176,12 @@ namespace data
 
 	std::shared_ptr<RouterInfo> DHTTable::FindClosest (const IdentHash & h, const Filter & filter) const
 	{
-		if (filter) m_Filter = filter;
-		auto r = FindClosest (h, m_Root.get (), 0);
-		m_Filter = nullptr;
-		return r;
-	}
-
-	std::shared_ptr<RouterInfo> DHTTable::FindClosest (const IdentHash & h, DHTNode * root, int level) const
-	{
-		bool split = false;
-		do
+		if (!filter)
 		{
-			if (root->router) return (!m_Filter || m_Filter (root->router)) ? root->router : nullptr;
-			split = root->zero && root->one;
-			if (!split)
-			{
-				if (root->zero)
-					root = root->zero.get ();
-				else if (root->one)
-					root = root->one.get ();
-				else
-					return nullptr;
-				level++;
-			}
-		} while (!split);
-		int bit = h.GetBit (level);
-		if (bit)
-		{
-			if (root->one)
-			{
-				auto r = FindClosest (h, root->one.get (), level + 1);
-				if (r) return r;
-			}
-			if (root->zero)
-			{
-				auto r = FindClosest (h, root->zero.get (), level + 1);
-				if (r) return r;
-			}
+			AcceptAll accept;
+			return FindClosest (h, m_Root.get (), 0, accept);
 		}
-		else
-		{
-			if (root->zero)
-			{
-				auto r = FindClosest (h, root->zero.get (), level + 1);
-				if (r) return r;
-			}
-			if (root->one)
-			{
-				auto r = FindClosest (h, root->one.get (), level + 1);
-				if (r) return r;
-			}
-		}
-		return nullptr;
+		return FindClosest (h, m_Root.get (), 0, filter);
 	}
 
 	std::vector<std::shared_ptr<RouterInfo>> DHTTable::FindClosest (
@@ -233,90 +190,25 @@ namespace data
 		std::vector<std::shared_ptr<RouterInfo>> vec;
 		if (num > 0)
 		{
-			if (filter) m_Filter = filter;
-			FindClosest (h, num, m_Root.get (), 0, vec);
-			m_Filter = nullptr;
+			if (filter)
+				FindClosest (h, num, m_Root.get (), 0, vec, filter);
+			else
+			{
+				AcceptAll accept;
+				FindClosest (h, num, m_Root.get (), 0, vec, accept);
+			}
 		}
 		return vec;
 	}
 
-	void DHTTable::FindClosest (const IdentHash & h, size_t num, DHTNode * root, int level,
-		std::vector<std::shared_ptr<RouterInfo>> & hashes) const
-	{
-		if (hashes.size () >= num) return;
-		bool split = false;
-		do
-		{
-			if (root->router)
-			{
-				if (!m_Filter || m_Filter (root->router)) hashes.push_back (root->router);
-				return;
-			}
-			split = root->zero && root->one;
-			if (!split)
-			{
-				if (root->zero)
-					root = root->zero.get ();
-				else if (root->one)
-					root = root->one.get ();
-				else
-					return;
-				level++;
-			}
-		} while (!split);
-		int bit = h.GetBit (level);
-		if (bit)
-		{
-			if (root->one) FindClosest (h, num, root->one.get (), level + 1, hashes);
-			if (hashes.size () < num && root->zero) FindClosest (h, num, root->zero.get (), level + 1, hashes);
-		}
-		else
-		{
-			if (root->zero) FindClosest (h, num, root->zero.get (), level + 1, hashes);
-			if (hashes.size () < num && root->one) FindClosest (h, num, root->one.get (), level + 1, hashes);
-		}
-	}
-
 	void DHTTable::Cleanup (const Filter & filter)
 	{
-		if (filter)
+		if (!filter)
 		{
-			m_Filter = filter;
-			Cleanup (m_Root.get ());
-			m_Filter = nullptr;
-		}
-		else
 			Clear ();
-	}
-
-	void DHTTable::Cleanup (DHTNode * root)
-	{
-		if (!root) return;
-		if (root->router)
-		{
-			if (!m_Filter || !m_Filter (root->router))
-			{
-				m_Size--;
-				root->router = nullptr;
-			}
 			return;
 		}
-		if (root->zero)
-		{
-			Cleanup (root->zero.get ());
-			if (root->zero->IsEmpty ()) root->zero.reset ();
-		}
-		if (root->one)
-		{
-			Cleanup (root->one.get ());
-			if (root->one->IsEmpty ())
-			{
-				root->one.reset ();
-				if (root->zero && root->zero->router) root->MoveRouterUp (false);
-			}
-			else if (root->one->router && !root->zero)
-				root->MoveRouterUp (true);
-		}
+		Cleanup (m_Root.get (), filter);
 	}
 
 	void DHTTable::Print (std::stringstream & s)
@@ -324,27 +216,25 @@ namespace data
 		Print (s, m_Root.get (), 0);
 	}
 
-	void DHTTable::Print (std::stringstream & s, DHTNode * root, int level)
+	void DHTTable::Print (std::stringstream & s, const DHTNode * root, int level) const
 	{
 		if (!root) return;
 		s << std::string (level, '-');
-		if (root->router)
-		{
-			if (!root->zero && !root->one)
-				s << '>' << GetIdentHashAbbreviation (root->router->GetIdentHash ());
-			else
-				s << "error";
-		}
+		if (root->IsLeaf ())
+			s << '>' << GetIdentHashAbbreviation (root->GetRouter ()->GetIdentHash ());
 		s << std::endl;
-		if (root->zero)
+		if (const auto * branch = root->GetBranch ())
 		{
-			s << std::string (level, '-') << "0" << std::endl;
-			Print (s, root->zero.get (), level + 1);
-		}
-		if (root->one)
-		{
-			s << std::string (level, '-') << "1" << std::endl;
-			Print (s, root->one.get (), level + 1);
+			if (branch->zero)
+			{
+				s << std::string (level, '-') << "0" << std::endl;
+				Print (s, branch->zero.get (), level + 1);
+			}
+			if (branch->one)
+			{
+				s << std::string (level, '-') << "1" << std::endl;
+				Print (s, branch->one.get (), level + 1);
+			}
 		}
 	}
 }

@@ -103,9 +103,15 @@ namespace fs
 		bool MatchesPath (const std::filesystem::path & candidate, const std::string & ident) const;
 		/* remove file by ident */
 		void Remove (const std::string & ident);
-		/* find all files in storage and store list in provided vector */
+		/*
+		 * Recursively collect regular files below the store root and
+		 * append their paths to @a files. A symlink to a regular file
+		 * is reported by its own path; directory symlinks are not
+		 * followed. Filesystem errors throw. No lock is taken; callers
+		 * serialize traversal with concurrent updates.
+		 */
 		void Traverse (std::vector<std::string> & files);
-		/* visit every file in this storage with a visitor */
+		/* Same walk, visiting each regular file path. */
 		void Iterate (FilenameVisitor v);
 	};
 
@@ -162,7 +168,8 @@ namespace fs
 	 * @brief Get list of files in directory
 	 * @param path Path to directory
 	 * @param files Vector to store found files
-	 * @return true on success and false if directory not exists
+	 * @return true on success and false if directory not exists;
+	 *         other filesystem errors throw
 	 */
 	bool ReadDir (const std::string & path, std::vector<std::string> & files);
 

@@ -556,7 +556,7 @@ namespace log
 			m_IsRunning.store (false, std::memory_order_relaxed);
 		}
 		m_StartCondition.notify_all ();
-		m_Queue.WakeUp ();
+		m_Queue.WakeForStop ();
 		if (m_Thread)
 		{
 			if (m_Thread->joinable ()) m_Thread->join ();
@@ -654,14 +654,15 @@ namespace log
 			std::lock_guard<std::mutex> l (m_LogMutex);
 			format = m_TimeFormat;
 		}
-		struct tm caltime;
+		struct tm caltime {};
 #ifdef _WIN32
-		localtime_s (&caltime, &t);
+		const bool converted = localtime_s (&caltime, &t) == 0;
 #else
-		localtime_r (&t, &caltime);
+		const bool converted = localtime_r (&t, &caltime) != nullptr;
 #endif
 		m_LastDateTime[0] = 0;
-		if (!format.empty () && !strftime (m_LastDateTime, sizeof (m_LastDateTime), format.c_str (), &caltime))
+		if (!format.empty () &&
+			(!converted || !strftime (m_LastDateTime, sizeof (m_LastDateTime), format.c_str (), &caltime)))
 		{
 			std::snprintf (m_LastDateTime, sizeof (m_LastDateTime), "%lld", static_cast<long long> (t));
 		}
@@ -772,10 +773,11 @@ namespace log
 			std::shared_ptr<LogMsg> msg;
 			while ((msg = m_Queue.Get ())) Process (msg);
 			FlushStream ();
-			// Bounded wait: Stop() may clear m_IsRunning and signal between
-			// the check above and Wait(), and a missed wakeup must not hang
-			// the join.
-			if (m_IsRunning.load (std::memory_order_relaxed)) m_Queue.Wait (1, 0);
+			// WaitForData observes both queued records and m_IsRunning, so a
+			// record queued before this call or a stop notification racing
+			// with the check above cannot be missed.
+			if (m_IsRunning.load (std::memory_order_relaxed))
+				m_Queue.WaitForData (std::chrono::seconds (1), m_IsRunning);
 		}
 
 		// Stop() wakes the thread after clearing m_IsRunning. Drain and flush

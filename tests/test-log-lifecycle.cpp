@@ -421,6 +421,27 @@ int main ()
 		std::filesystem::remove (path);
 	}
 
+	// Records queued before the writer waits and while it drains must be
+	// delivered in order, and Stop() must not lose work still queued.
+	{
+		i2p::log::Log log;
+		std::mutex mutex;
+		std::vector<std::string> records;
+		log.SetSink (
+			[&] (LogLevel, std::time_t, std::string_view text)
+			{
+				std::lock_guard<std::mutex> l (mutex);
+				records.emplace_back (text);
+			});
+		log.Start ();
+		for (int i = 0; i < 64; ++i)
+			Append (log, "burst-" + std::to_string (i));
+		log.Stop ();
+		assert (records.size () == 64);
+		assert (records.front () == "burst-0");
+		assert (records.back () == "burst-63");
+	}
+
 	// Reopen follows a rotated ordinary file by path, but each file remains
 	// an independent append target and no stream swap loses queued records.
 	{

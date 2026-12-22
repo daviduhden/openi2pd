@@ -157,11 +157,13 @@ namespace log
 			const std::string & path, std::shared_ptr<std::ostream> stream, const std::shared_ptr<std::ostream> & expected);
 
 		/*
-			 * @brief Makes formatted string from unix timestamp
-			 * @param ts Second since epoch
-			 *
-			 * This function internally caches the result for last provided value
-			 */
+		 * @brief Format a Unix timestamp with the configured strftime
+		 *        pattern into writer-thread storage
+		 * @param ts Seconds since epoch
+		 *
+		 * The returned pointer is valid only until the next call. It
+		 * runs on the logger thread and is not thread-safe.
+		 */
 		const char * TimeAsString (std::time_t ts);
 
 	public:
@@ -175,10 +177,14 @@ namespace log
 		};
 		LogLevel GetLogLevel () const { return m_MinLevel.load (std::memory_order_relaxed); };
 		using Clock = std::chrono::steady_clock;
-		/// Duration zero clears an override. The global off switch wins.
+		/// Give one component an effective level of warning..debug for
+		/// at most 900 seconds. Zero seconds clears it; invalid input
+		/// fails. Start() and Stop() clear all overrides. ComponentEvent()
+		/// still suppresses events when the global level is eLogNone.
 		bool SetOverride (size_t component, LogLevel level, unsigned seconds,
 			Clock::time_point now = Clock::now ()) noexcept;
-		/// Remaining seconds are rounded up. Zero means no override.
+		/// Remaining seconds round up and cap at 900. Returns the global
+		/// level with zero seconds when no override is active.
 		std::pair<LogLevel, unsigned> Override (size_t component,
 			Clock::time_point now = Clock::now ()) const noexcept;
 
@@ -228,11 +234,16 @@ namespace log
 #endif
 
 		/*
-			 * @brief Format log message and write to output stream/syslog
-			 *
-			 * The record is consumed by reference; the caller keeps ownership of
-			 * the shared message.
-			 */
+		 * @brief Enqueue a formatted record and update the recent ring
+		 *
+		 * Text is truncated to LOG_QUEUE_MAX_TEXT bytes; the ring copy is
+		 * limited to LOG_RECENT_TEXT_LIMIT bytes and bytes below 0x20
+		 * (except TAB) are flattened. A full queue drops the record and
+		 * increments GetDroppedCount() without blocking the producer.
+		 * The synchronous test sink sees the record before enqueueing.
+		 * The caller keeps the shared message; any router thread may
+		 * call this.
+		 */
 		void Append (std::shared_ptr<i2p::log::LogMsg> &);
 
 		/// Adopt a replacement only for the current direct file sink.
@@ -249,10 +260,13 @@ namespace log
 		}
 
 		/*
-			 * Route processed records to an external sink (privilege-separated
-			 * log worker). When set, the process never opens or writes a log
-			 * file itself. Must be configured before Start().
-			 */
+		 * Route processed records to an external sink (privilege-
+		 * separated log worker) instead of the local destination. The
+		 * writer skips local file writes for processed records and
+		 * Reopen() refuses while a sink is set. The sink receives each
+		 * record verbatim without timestamp or level prefix. Configure
+		 * before Start().
+		 */
 		void SetSink (SinkFunction sink)
 		{
 			std::lock_guard<std::mutex> l (m_LogMutex);

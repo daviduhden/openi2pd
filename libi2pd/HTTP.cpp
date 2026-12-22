@@ -125,6 +125,7 @@ namespace http
 
 	bool URL::parse (const char * str, std::size_t len)
 	{
+		if (!str) return false;
 		return parse ({ str, len ? len : strlen (str) });
 	}
 
@@ -479,28 +480,34 @@ namespace http
 		return num;
 	}
 
+	static bool HasHeaderToken (const std::string & value, const std::string & token)
+	{
+		std::vector<std::string> directives;
+		boost::split (directives, value, boost::is_any_of (","), boost::token_compress_on);
+		for (auto & directive : directives)
+		{
+			// Drop optional parameters after ';' before matching the token.
+			const auto parameter = directive.find (';');
+			if (parameter != std::string::npos) directive.resize (parameter);
+			boost::algorithm::trim (directive);
+			if (boost::iequals (directive, token)) return true;
+		}
+		return false;
+	}
+
 	bool HTTPRes::is_chunked () const
 	{
 		auto it = headers.find ("Transfer-Encoding");
 		if (it == headers.end ()) return false;
-		if (it->second.find ("chunked") != std::string::npos) return true;
-		return false;
+		return HasHeaderToken (it->second, "chunked");
 	}
 
 	bool HTTPRes::is_gzipped (bool includingI2PGzip) const
 	{
 		auto it = headers.find ("Content-Encoding");
 		if (it == headers.end ()) return false; /* no header */
-
-		std::vector<std::string> encodingDirectives;
-		boost::split (encodingDirectives, it->second, boost::is_any_of (","), boost::token_compress_on);
-		for (auto & directive : encodingDirectives)
-		{
-			boost::algorithm::trim (directive);
-			if (boost::iequals (directive, "gzip")) return true; /* gotcha! */
-			if (includingI2PGzip && boost::iequals (directive, "x-i2p-gzip")) return true;
-		}
-		return false;
+		if (HasHeaderToken (it->second, "gzip")) return true; /* gotcha! */
+		return includingI2PGzip && HasHeaderToken (it->second, "x-i2p-gzip");
 	}
 
 	long int HTTPMsg::content_length () const
@@ -549,7 +556,7 @@ namespace http
 				if (tokens.size () != 3) return -1;
 				if (!is_http_version (tokens[0])) return -1;
 				auto res = std::from_chars (tokens[1].data (), tokens[1].data () + tokens[1].size (), code);
-				if (res.ec != std::errc ()) return -1;
+				if (res.ec != std::errc () || res.ptr != tokens[1].data () + tokens[1].size ()) return -1;
 				if (code < 100 || code >= 600) return -1;
 				/* all ok */
 				version = tokens[0];
@@ -628,29 +635,34 @@ namespace http
 	{
 		std::string decoded;
 		decoded.reserve (url.length ());
-		size_t start = 0;
-		for (size_t i = 0; i < url.length (); i++)
+		for (size_t i = 0; i < url.length ();)
 		{
-			auto c = url[i];
-			if (c == '%')
+			if (url[i] != '%')
 			{
-				decoded.append (url, start, i - start);
-				if (i + 3 <= url.length ())
-				{
-					unsigned char ch;
-					auto res = std::from_chars (url.data () + i + 1, url.data () + i + 3, ch, 16);
-					if (res.ec == std::errc () && (ch || allow_null))
-						decoded += ch;
-					else
-						decoded.append (url, i, 3);
-					i += 2;
-					start = i + 1;
-				}
-				else
-					break;
+				decoded.push_back (url[i]);
+				++i;
+				continue;
 			}
+			if (i + 2 < url.length ())
+			{
+				unsigned char ch = 0;
+				const auto * begin = url.data () + i + 1;
+				const auto * end = begin + 2;
+				auto res = std::from_chars (begin, end, ch, 16);
+				if (res.ec == std::errc () && res.ptr == end)
+				{
+					if (ch || allow_null)
+					{
+						decoded.push_back (static_cast<char> (ch));
+						i += 3;
+						continue;
+					}
+				}
+			}
+			// Truncated, malformed or disallowed %00 escapes stay literal.
+			decoded.push_back ('%');
+			++i;
 		}
-		if (start < url.length ()) decoded.append (url, start);
 		return decoded;
 	}
 

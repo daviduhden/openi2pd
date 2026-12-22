@@ -77,29 +77,35 @@ namespace http
 
 		/*
 		 * @brief Tries to parse url from string
-		 * @return true on success, false on invalid url
+		 * @param str NUL-terminated only when len is zero; then strlen
+		 *            is used.
+		 * @return true on success, false on an empty or malformed URL,
+		 *         including a zero or non-numeric explicit port.
+		 * On a fresh URL, absent fields stay empty.
 		 */
 		bool parse (const char * str, std::size_t len = 0);
 		bool parse (std::string_view url);
 
 		/*
-		 * @brief Parse query part of url to key/value map
-		 * @note Honestly, this should be implemented with std::multimap
+		 * Parse query part of url to a key/value map without percent
+		 * decoding; repeated keys keep the first value (params.clear()
+		 * runs first). An empty key or valueless parameter is allowed.
 		 */
 		bool parse_query (std::map<std::string, std::string> & params) const;
 
+		/// Encode params as `key=value&...` without escaping; empty
+		/// params leaves the query unchanged.
 		void create_query (const std::map<std::string, std::string> & params);
 
 		/*
-		 * @brief Serialize URL structure to url
-		 * @note Returns relative url if schema if empty, absolute url
-		 *       otherwise
+		 * Serialize URL structure. Emit scheme://user@host:port only
+		 * when schema is non-empty and requestTargetOnly is false; an
+		 * empty relative target becomes "/". Keep the query even when
+		 * empty if hasquery is true.
 		 */
 		std::string to_string (bool requestTargetOnly = false) const;
 
-		/*
-		 * @brief return true if the host is inside i2p
-		 */
+		/// Case-sensitive `.i2p` host suffix test; no name validation.
 		bool is_i2p () const;
 	};
 
@@ -107,12 +113,16 @@ namespace http
 	{
 		std::map<std::string, std::string, CaseInsensitiveLess> headers;
 
+		/// Insert or replace an existing header; without replace an
+		/// existing value is kept.
 		void add_header (const char * name, const std::string & value, bool replace = false);
 		void add_header (const char * name, const char * value, bool replace = false);
 		void del_header (const char * name);
 		std::string get_header (const std::string & name) const;
 
-		/* @brief Returns declared message length or -1 if unknown */
+		/// Parse the declared Content-Length as a complete decimal
+		/// value. @return The length, or -1 when absent, malformed or
+		/// above the 64 MiB local cap.
 		long int content_length () const;
 	};
 
@@ -129,9 +139,12 @@ namespace http
 			, uri ("/") { };
 
 		/*
-		 * @brief Tries to parse HTTP request from string
-		 * @return -1 on error, 0 on incomplete query, >0 on success
-		 * @note Positive return value is a size of header
+		 * Parse the complete header block of a request. The method must
+		 * be in the supported allowlist and the version HTTP/1.0 or
+		 * HTTP/1.1; header names are validated as tokens and duplicate
+		 * headers are kept in order.
+		 * @return -1 on error, 0 when the terminator is not present,
+		 *         or the header size including terminator.
 		 */
 		int parse (const char * buf, size_t len);
 		int parse (std::string_view buf);
@@ -141,9 +154,12 @@ namespace http
 		void write (std::ostream & o) const;
 
 		void AddHeader (const std::string & name, const std::string & value);
+		/// Replace the first case-insensitive match only.
 		void UpdateHeader (const std::string & name, const std::string & value);
+		/// Remove every header whose name starts with @a name, except
+		/// an exact case-insensitive match for @a exempt.
 		void RemoveHeader (
-			const std::string & name, const std::string & exempt); // remove all headers starting with name, but exempt
+			const std::string & name, const std::string & exempt);
 		void RemoveHeader (const std::string & name) { RemoveHeader (name, ""); };
 		std::string GetHeader (std::string_view name) const;
 		size_t GetNumHeaders (std::string_view name) const;
@@ -172,53 +188,59 @@ namespace http
 		}
 
 		/*
-		 * @brief Tries to parse HTTP response from string
-		 * @return -1 on error, 0 on incomplete query, >0 on success
-		 * @note Positive return value is a size of header
+		 * Parse the complete header block of a response.
+		 * @return -1 on error, 0 when the terminator is not present,
+		 *         or the header size including terminator.
 		 */
 		int parse (const char * buf, size_t len);
 		int parse (const std::string_view buf);
 
 		/*
-		 * @brief Serialize HTTP response to string
-		 * @note If @a version is set to HTTP/1.1, and Date header is missing,
-		 *   it will be generated based on current time and added to headers
-		 * @note If @a body is set and Content-Length header is missing,
-		 *   this header will be added, based on body's length
+		 * Serialize the response, mutating headers and status as
+		 * needed: add Date for HTTP/1.1 when missing, replace status
+		 * "OK" with the code text when code is not 200, and add
+		 * Content-Length when a non-empty body has none. Append a
+		 * non-empty body after the header terminator.
 		 */
 		std::string to_string ();
 
-		/* @brief Checks that response declared as chunked data */
+		/* True when Transfer-Encoding contains a case-insensitive
+		 * comma-separated "chunked" token with whitespace trimmed. */
 		bool is_chunked () const;
 
-		/* @brief Checks that response contains compressed data */
+		/// True when Content-Encoding has a gzip token, or x-i2p-gzip
+		/// when includingI2PGzip is true. Tokens are trimmed and
+		/// matched case-insensitively.
 		bool is_gzipped (bool includingI2PGzip = true) const;
 	};
 
 	/*
 	 * @brief returns HTTP status string by integer code
 	 * @param code HTTP code [100, 599]
-	 * @return Immutable string with status
+	 * @return Immutable string with status, or "Unknown Status"
 	 */
 	std::string_view HTTPCodeToStatus (int code);
 
 	/*
-	 * @brief Replaces %-encoded characters in string with their values
-	 * @param url Source string
-	 * @param null If set to true - decode also %00 sequence, otherwise -
-	 *             skip
-	 * @return Decoded string
+	 * Decode %XX escapes without treating '+' as space. A %00 escape
+	 * is preserved as text when @a null is false; invalid or truncated
+	 * escapes are preserved literally without duplicating prefix text.
 	 */
 	std::string UrlDecode (std::string_view url, bool null = false);
 
 	/*
-	 * @brief Merge HTTP response content with Transfer-Encoding: chunked
-	 * @param in Input stream
-	 * @param out Output stream
-	 * @return true on success, false otherwise
+	 * Write the data of a chunked body to @a out until the zero-length
+	 * chunk. Ignore chunk extensions after ';' and trailing whitespace
+	 * on the size line; cap each chunk at 10 MiB and check the decoded
+	 * length before reading. There is no total output cap. Return false
+	 * on a malformed size, an oversized/short chunk or an output stream
+	 * error; the input position is left after the final zero chunk
+	 * (trailers are not consumed).
 	 */
 	bool MergeChunkedResponse (std::istream & in, std::ostream & out);
 
+	/// Build `Basic base64(user:pass)`, or empty when both inputs are
+	/// empty. Inputs are not validated or escaped.
 	std::string CreateBasicAuthorizationString (const std::string & user, const std::string & pass);
 
 } // http

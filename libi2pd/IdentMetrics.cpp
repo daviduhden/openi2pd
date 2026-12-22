@@ -70,6 +70,9 @@ namespace data
 
 	void PeerOrdering::SetKey (const uint8_t * key)
 	{
+		// Cached groups derive from the old key and must not survive either
+		// a successful replacement or a failed random/provider setup.
+		m_OrderingGroups.clear ();
 		m_IsKeyValid = false;
 		m_PeerOrderingKey.Wipe ();
 		if (key)
@@ -111,7 +114,7 @@ namespace data
 
 	int PeerOrdering::CalculatePeerOrderingGroup (const IdentHash & routerIdent)
 	{
-		if (!m_IsKeyValid) return 0;
+		if (!m_IsKeyValid) return PEER_ORDERING_GROUP_UNAVAILABLE;
 		uint8_t hash[16] { };
 #if OPENSSL_SIPHASH
 		size_t l = sizeof (hash);
@@ -123,7 +126,7 @@ namespace data
 			// A provider without SipHash must not turn uninitialised stack
 			// bytes into a peer-ordering decision.
 			LogPrint (eLogError, "IdentMetrics: SipHash peer ordering failed");
-			return 0;
+			return PEER_ORDERING_GROUP_UNAVAILABLE;
 		}
 #else
 		i2p::crypto::Siphash<16> (hash, routerIdent, 32, m_PeerOrderingKey);
@@ -141,6 +144,7 @@ namespace data
 			return it->second.first;
 		}
 		int group = CalculatePeerOrderingGroup (routerIdent);
+		if (group < 0) return group;
 		m_OrderingGroups.emplace (routerIdent, std::pair { group, ts });
 		return group;
 	}

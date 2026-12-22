@@ -194,12 +194,19 @@ namespace util
 	size_t Mapping::FromBuffer (const uint8_t * buf, size_t len)
 	{
 		if (len < 2) return 0;
+		// The body parser returns 0 for zero size or truncation, but
+		// this wrapper still reports the 2-byte prefix. Callers that
+		// need strict validation must inspect the wire bytes.
 		return FromBuffer (bufbe16toh (buf), buf + 2, len - 2) + 2;
 	}
 
 	size_t Mapping::FromBuffer (size_t size, const uint8_t * buf, size_t len)
 	{
 		if (!size || len < size) return 0;
+		// Each entry is `len key '=' len value ';'`. A malformed entry
+		// stops parsing while keeping earlier options; duplicate keys
+		// retain the first inserted value. The declared size is still
+		// returned so permissive callers can advance past the block.
 		size_t offset = 0;
 		while (offset < size)
 		{
@@ -271,6 +278,10 @@ namespace util
 
 	size_t Mapping::ToBuffer (uint8_t * buf, size_t len) const
 	{
+		// Emit whole options only: a buffer too small for the next
+		// option ends the body rather than truncating it. At least two
+		// bytes are required for the prefix.
+		if (!buf || len < 2) return 0;
 		size_t offset = 2;
 		for (auto it : m_Options)
 		{
@@ -459,7 +470,6 @@ namespace util
 				return fallback;
 			}
 
-			bool found_address = false;
 			pCurrAddresses = pAddresses;
 			while (pCurrAddresses)
 			{
@@ -472,12 +482,14 @@ namespace util
 					LPSOCKADDR lpAddr = pUnicast->Address.lpSockaddr;
 					sockaddr_in6 * localInterfaceAddress = (sockaddr_in6 *)lpAddr;
 
+					bool found_address = true;
 					for (int j = 0; j != 8; ++j)
 					{
 						if (localInterfaceAddress->sin6_addr.u.Word[j] != inputAddress.sin6_addr.u.Word[j])
+						{
+							found_address = false;
 							break;
-						else
-							found_address = true;
+						}
 					}
 
 					if (found_address)
@@ -572,7 +584,7 @@ namespace util
 					}
 #else
 				int fd = socket (family, SOCK_DGRAM, 0);
-				if (fd > 0)
+				if (fd >= 0)
 				{
 					ifreq ifr { };
 					i2p::util::CopyString (ifr.ifr_name, sizeof (ifr.ifr_name), ifa->ifa_name ? ifa->ifa_name : "");

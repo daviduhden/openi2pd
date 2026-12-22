@@ -153,8 +153,8 @@ namespace util
 	};
 
 	/// Mutex-protected FIFO for nullable, copyable elements. Legacy
-	/// Wait calls listen for notifications only. WaitForData also
-	/// observes queued elements and the owner's running state.
+	/// Wait calls ignore spurious notifications when queued elements
+	/// exist. WaitForData also observes the owner's running state.
 	template <typename Element, size_t Capacity = 0, typename Clock = std::chrono::steady_clock> class Queue
 	{
 	public:
@@ -213,51 +213,49 @@ namespace util
 			}
 		}
 
-		/// Wait at most once for notification and return the next element.
-		/// @return nullptr if woken without an element, including a spurious
-		///         wake.
+		/// Wait for an element and return the next one. Spurious wakes
+		/// are ignored while the queue is empty.
 		Element GetNext ()
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
-			auto el = GetNonThreadSafe ();
-			if (!el)
-			{
-				m_NonEmpty.wait (l);
-				el = GetNonThreadSafe ();
-			}
-			return el;
+			m_NonEmpty.wait (l, [this] { return !m_Queue.empty (); });
+			return GetNonThreadSafe ();
 		}
 
 		/// As GetNext(), with a timed wait. Despite the legacy parameter
-		/// name, usec is interpreted as milliseconds.
+		/// name, usec is interpreted as milliseconds. Data queued before
+		/// the call is returned immediately.
 		Element GetNextWithTimeout (int usec)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
-			auto el = GetNonThreadSafe ();
-			if (!el)
-			{
-				m_NonEmpty.wait_for (l, std::chrono::milliseconds (usec));
-				el = GetNonThreadSafe ();
-			}
-			return el;
+			if (!m_NonEmpty.wait_for (l, std::chrono::milliseconds (usec),
+					[this] { return !m_Queue.empty (); }))
+				return nullptr;
+			return GetNonThreadSafe ();
 		}
 
+		/// Wait until an element is queued; returns immediately when the
+		/// queue is already non-empty.
 		void Wait ()
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
-			m_NonEmpty.wait (l);
+			m_NonEmpty.wait (l, [this] { return !m_Queue.empty (); });
 		}
 
-		/// Wait for a notification without checking queue contents.
+		/// Wait for queued data without an owner running predicate.
+		/// Spurious notifications are ignored until data exists or the
+		/// timeout expires. Use WaitForData() for worker loops that also
+		/// stop on an owner flag.
 		/// @param sec Whole seconds in the wait duration.
 		/// @param usec Additional milliseconds (legacy name).
-		/// @return False on timeout; true can also indicate a spurious wake.
+		/// @return True when the queue is non-empty, including data queued
+		///         before the call; false on timeout with an empty queue.
 		bool Wait (int sec, int usec)
 		{
 			std::unique_lock<std::mutex> l (m_QueueMutex);
 			if constexpr (Capacity > 0) Increment (m_Health.polls);
-			return m_NonEmpty.wait_for (l, std::chrono::seconds (sec) + std::chrono::milliseconds (usec))
-				!= std::cv_status::timeout;
+			return m_NonEmpty.wait_for (l, std::chrono::seconds (sec) + std::chrono::milliseconds (usec),
+				[this] { return !m_Queue.empty (); });
 		}
 
 		/// Wait for existing or arriving work until timeout or stop.
@@ -323,7 +321,13 @@ namespace util
 			return result;
 		}
 
-		void WakeUp () { m_NonEmpty.notify_all (); };
+		/// Notify waiters under the queue mutex so a predicate check and
+		/// sleep cannot lose the notification.
+		void WakeUp ()
+		{
+			std::lock_guard lock (m_QueueMutex);
+			m_NonEmpty.notify_all ();
+		}
 
 		Element Get ()
 		{

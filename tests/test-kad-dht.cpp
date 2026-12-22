@@ -4,9 +4,11 @@
  *
  * openi2pd: test kad dht.
  *
- * Checks deterministic Kademlia insertion, exact-hash lookup, duplicate
- * replacement, leaf removal with sibling promotion, filtered cleanup
- * and full node release on destruction.
+ * Checks deterministic Kademlia insertion and insertion-order
+ * independence, exact-hash lookup, duplicate replacement, leaf removal
+ * with sibling promotion, filtered cleanup and collapse, throwing and
+ * reentrant const queries, zero-count/default filters and full node
+ * release on destruction.
  *
  */
 
@@ -308,6 +310,211 @@ void TestCleanupWithFilter ()
 	assert (promoted.str () == ">" + GetIdentHashAbbreviation (one->hash) + "\n");
 }
 
+void TestThrowingPredicateStateRestoration ()
+{
+	auto nodes = MakeNodes (16);
+	DHTTable table;
+	for (const auto & node : nodes) table.Insert (node.router);
+
+	int calls = 0;
+	bool threw = false;
+	try
+	{
+		(void)table.FindClosest (nodes[0].hash, [&calls] (const std::shared_ptr<RouterInfo> &) -> bool
+		{
+			++calls;
+			throw std::runtime_error ("find");
+		});
+	}
+	catch (const std::runtime_error &)
+	{
+		threw = true;
+	}
+	assert (threw && calls == 1);
+
+	// A throwing query must not leave a filter behind for later calls.
+	assert (table.FindClosest (nodes[0].hash) == nodes[0].router);
+	assert (table.FindClosest (nodes[0].hash, 4).size () == 4);
+
+	threw = false;
+	try
+	{
+		(void)table.FindClosest (nodes[0].hash, 4,
+			[] (const std::shared_ptr<RouterInfo> &) -> bool { throw std::runtime_error ("find-many"); });
+	}
+	catch (const std::runtime_error &)
+	{
+		threw = true;
+	}
+	assert (threw);
+	assert (table.FindClosest (nodes[0].hash, 4).size () == 4);
+
+	// Cleanup predicate failures propagate without stale state or
+	// structural damage; earlier decisions stay counted consistently.
+	threw = false;
+	try
+	{
+		table.Cleanup ([] (const std::shared_ptr<RouterInfo> &) -> bool
+		{
+			throw std::runtime_error ("cleanup");
+		});
+	}
+	catch (const std::runtime_error &)
+	{
+		threw = true;
+	}
+	assert (threw);
+	assert (table.GetSize () == nodes.size ());
+	assert (table.FindClosest (nodes[0].hash) == nodes[0].router);
+
+	int seen = 0;
+	threw = false;
+	try
+	{
+		table.Cleanup ([&seen] (const std::shared_ptr<RouterInfo> &) -> bool
+		{
+			if (++seen == 2) throw std::runtime_error ("cleanup-partial");
+			return false;
+		});
+	}
+	catch (const std::runtime_error &)
+	{
+		threw = true;
+	}
+	assert (threw && seen == 2);
+	assert (table.GetSize () == nodes.size () - 1);
+	assert (table.FindClosest (nodes[0].hash) != nullptr);
+
+	table.Cleanup ([] (const std::shared_ptr<RouterInfo> &) { return true; });
+	assert (table.GetSize () == nodes.size () - 1);
+	assert (table.FindClosest (nodes[0].hash, nodes.size (),
+				[] (const std::shared_ptr<RouterInfo> &) { return true; })
+			.size ()
+		== nodes.size () - 1);
+}
+
+void TestConstReentrantQueries ()
+{
+	auto nodes = MakeNodes (16);
+	DHTTable table;
+	for (const auto & node : nodes) table.Insert (node.router);
+
+	const DHTTable & constTable = table;
+	const auto outerTarget = nodes[3].hash;
+	const auto innerTarget = nodes[11].hash;
+	const auto expectedInner = constTable.FindClosest (innerTarget);
+	assert (expectedInner == nodes[11].router);
+
+	size_t predicateCalls = 0;
+	const auto outer = constTable.FindClosest (outerTarget, [&] (const std::shared_ptr<RouterInfo> & router)
+	{
+		++predicateCalls;
+		const auto inner = constTable.FindClosest (
+			innerTarget, [] (const std::shared_ptr<RouterInfo> &) { return true; });
+		assert (inner == expectedInner);
+		return router == nodes[3].router;
+	});
+	assert (outer == nodes[3].router);
+	assert (predicateCalls == 1);
+
+	const auto list = constTable.FindClosest (outerTarget, 4, [&] (const std::shared_ptr<RouterInfo> &)
+	{
+		const auto innerList = constTable.FindClosest (
+			innerTarget, 2, [] (const std::shared_ptr<RouterInfo> &) { return true; });
+		assert (innerList.size () == 2);
+		assert (innerList.front () == nodes[11].router);
+		return true;
+	});
+	assert (list.size () == 4);
+	assert (list.front () == nodes[3].router);
+}
+
+void TestNoFilterAndZeroCount ()
+{
+	auto nodes = MakeNodes (8);
+	DHTTable table;
+	for (const auto & node : nodes) table.Insert (node.router);
+
+	const auto target = nodes[2].hash;
+	const auto expected = table.FindClosest (target, nodes.size (),
+		[] (const std::shared_ptr<RouterInfo> &) { return true; });
+	assert (expected.size () == nodes.size ());
+
+	using Filter = std::function<bool (const std::shared_ptr<RouterInfo> &)>;
+	const Filter empty;
+	assert (table.FindClosest (target, nodes.size ()) == expected);
+	assert (table.FindClosest (target, nodes.size (), empty) == expected);
+	assert (table.FindClosest (target) == expected.front ());
+	assert (table.FindClosest (target, empty) == expected.front ());
+	assert (table.FindClosest (target, nullptr) == expected.front ());
+
+	int invocations = 0;
+	const auto none = table.FindClosest (target, 0, [&invocations] (const std::shared_ptr<RouterInfo> &)
+	{
+		++invocations;
+		return true;
+	});
+	assert (none.empty ());
+	assert (invocations == 0);
+	assert (table.FindClosest (target, 0, nullptr).empty ());
+	assert (table.FindClosest (target, 0, empty).empty ());
+
+	DHTTable emptyTable;
+	assert (!emptyTable.FindClosest (target));
+	assert (emptyTable.FindClosest (target, 4).empty ());
+	assert (emptyTable.FindClosest (target, 4, empty).empty ());
+}
+
+void TestCleanupCollapse ()
+{
+	auto nodes = MakeNodes (16);
+	DHTTable table;
+	for (const auto & node : nodes) table.Insert (node.router);
+
+	const auto keep = nodes[7];
+	table.Cleanup ([&keep] (const std::shared_ptr<RouterInfo> & r) { return r == keep.router; });
+	assert (table.GetSize () == 1);
+	assert (table.FindClosest (keep.hash) == keep.router);
+	for (const auto & node : nodes)
+		assert (table.FindClosest (node.hash) == keep.router);
+	assert (table.FindClosest (keep.hash, 4).size () == 1);
+
+	std::stringstream collapsed;
+	table.Print (collapsed);
+	assert (collapsed.str () == ">" + GetIdentHashAbbreviation (keep.hash) + "\n");
+}
+
+void TestInsertionOrdering ()
+{
+	auto nodes = MakeNodes (16);
+	DHTTable forward;
+	DHTTable reverse;
+	for (const auto & node : nodes) forward.Insert (node.router);
+	for (auto it = nodes.rbegin (); it != nodes.rend (); ++it) reverse.Insert (it->router);
+	assert (forward.GetSize () == nodes.size ());
+	assert (reverse.GetSize () == nodes.size ());
+
+	for (const auto & probe : nodes)
+	{
+		assert (forward.FindClosest (probe.hash) == probe.router);
+		assert (reverse.FindClosest (probe.hash) == probe.router);
+		const auto all = forward.FindClosest (probe.hash, nodes.size (),
+			[] (const std::shared_ptr<RouterInfo> &) { return true; });
+		const auto reversed = reverse.FindClosest (probe.hash, nodes.size (),
+			[] (const std::shared_ptr<RouterInfo> &) { return true; });
+		assert (all == reversed);
+		assert (all.size () == nodes.size ());
+		assert (all.front () == probe.router);
+	}
+
+	const auto & rejected = nodes[0].router;
+	const auto rejectFirst = [&rejected] (const std::shared_ptr<RouterInfo> & r) { return r != rejected; };
+	assert (forward.FindClosest (nodes[0].hash, rejectFirst)
+		== reverse.FindClosest (nodes[0].hash, rejectFirst));
+	assert (forward.FindClosest (nodes[0].hash, nodes.size (), rejectFirst)
+		== reverse.FindClosest (nodes[0].hash, nodes.size (), rejectFirst));
+}
+
 void TestDestructionAndRelease ()
 {
 	auto nodes = MakeNodes (16);
@@ -341,6 +548,11 @@ int main ()
 	TestRemoveLeafAndPromotion ();
 	TestClear ();
 	TestCleanupWithFilter ();
+	TestThrowingPredicateStateRestoration ();
+	TestConstReentrantQueries ();
+	TestNoFilterAndZeroCount ();
+	TestCleanupCollapse ();
+	TestInsertionOrdering ();
 	TestDestructionAndRelease ();
 	return 0;
 }

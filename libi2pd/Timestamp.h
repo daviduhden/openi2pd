@@ -168,10 +168,11 @@ namespace util
 	NTPReplyError ValidateNTPReply (std::span<const uint8_t> packet, uint64_t expectedOrigin, uint32_t & serverSeconds);
 
 	/*
-	 * Majority agreement for clock offsets. Small offsets are returned
+	 * Agreement threshold for clock offsets. Small offsets are returned
 	 * from a single sample; a larger jump requires NTP_AGREEMENT_SAMPLES
 	 * samples whose spread is inside NTP_AGREEMENT_WINDOW. Samples older
-	 * than NTP_AGREEMENT_SAMPLE_LIFETIME are discarded.
+	 * than NTP_AGREEMENT_SAMPLE_LIFETIME are discarded, and a split
+	 * window retains only its newest sample for the next attempt.
 	 */
 	class NTPOffsetAgreement
 	{

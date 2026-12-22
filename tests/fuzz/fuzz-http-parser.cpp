@@ -39,7 +39,9 @@ extern "C" int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 	// comparison.
 	using Parser = i2p::client::I2PTunnelHTTPHeader;
 	const auto tunnelInput = input.substr (0, i2p::client::I2P_TUNNEL_HTTP_MAX_HEADER_SIZE + 4096);
-	for (auto mode : { Parser::Mode::ClientRequest, Parser::Mode::ServerRequest, Parser::Mode::ServerResponse })
+	for (auto mode :
+		{ Parser::Mode::ClientRequest, Parser::Mode::ServerRequest, Parser::Mode::ServerResponse,
+			Parser::Mode::ClientResponse, Parser::Mode::SequentialResponse })
 	{
 		Parser whole (mode, "local", "X-I2P-DestHash: trusted\r\n");
 		Parser fragmented (mode, "local", "X-I2P-DestHash: trusted\r\n");

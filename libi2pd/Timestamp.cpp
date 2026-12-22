@@ -75,6 +75,10 @@ namespace util
 
 	uint64_t ProtocolClock::Read (uint64_t wall, uint64_t steady)
 	{
+		// Stable or discontinuous samples reset the slew baseline;
+		// otherwise move the applied offset at most 1 ms per 25 ms of
+		// both wall and steady progress, so a wall-clock jump cannot
+		// earn slew credit beyond steady progress.
 		const auto gap = uint64_t { 150000 };
 		if (wall < m_LastWall || steady < m_LastSteady || wall - m_LastWall >= gap || steady - m_LastSteady >= gap
 			|| m_State.appliedMs == m_State.targetMs)
@@ -245,8 +249,10 @@ namespace util
 		}
 		if (highest - lowest > NTP_AGREEMENT_WINDOW)
 		{
-			// Keep collecting samples but never apply a split vote: the oldest
-			// sample is discarded so a stale value cannot pin the decision.
+			// Keep collecting samples but never apply a split window:
+			// discard the disagreeing set and retain only the newest
+			// sample so an old outlier cannot pin or poison the next
+			// decision.
 			m_Samples[0] = m_Samples[m_Count - 1];
 			m_Count = 1;
 			return std::nullopt;

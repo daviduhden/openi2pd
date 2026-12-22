@@ -34,6 +34,17 @@ namespace data
 		{
 			return len <= std::numeric_limits<uInt>::max ();
 		}
+
+		bool ResetInflator (z_stream & inflator)
+		{
+			const int err = inflateReset (&inflator);
+			if (err != Z_OK)
+			{
+				LogPrint (eLogError, "Gzip: Inflate reset error ", err);
+				return false;
+			}
+			return true;
+		}
 	}
 
 	GzipInflator::GzipInflator ()
@@ -50,7 +61,7 @@ namespace data
 
 	size_t GzipInflator::Inflate (const uint8_t * in, size_t inLen, uint8_t * out, size_t outLen)
 	{
-		if (inLen < 20) return 0; // min 20 if compressed and 23 in not compressed
+		if (!in || !out || inLen < 20) return 0; // min 20 if compressed and 23 in not compressed
 		if (in[10] == 0x01) // non compressed
 		{
 			size_t len = bufle16toh (in + 11);
@@ -63,13 +74,13 @@ namespace data
 			memcpy (out, in + 15, len);
 			return len;
 		}
-		if (m_IsDirty) inflateReset (&m_Inflator);
-		m_IsDirty = true;
 		if (!IsZlibLength (inLen) || !IsZlibLength (outLen))
 		{
 			LogPrint (eLogError, "Gzip: Buffer is too large");
 			return 0;
 		}
+		if (m_IsDirty && !ResetInflator (m_Inflator)) return 0;
+		m_IsDirty = true;
 		m_Inflator.next_in = const_cast<uint8_t *> (in);
 		m_Inflator.avail_in = static_cast<uInt> (inLen);
 		m_Inflator.next_out = out;
@@ -97,13 +108,13 @@ namespace data
 			resultLen = len;
 			return true;
 		}
-		if (m_IsDirty) inflateReset (&m_Inflator);
-		m_IsDirty = true;
 		if (!IsZlibLength (inLen) || !IsZlibLength (outLen))
 		{
 			LogPrint (eLogError, "Gzip: Buffer is too large");
 			return false;
 		}
+		if (m_IsDirty && !ResetInflator (m_Inflator)) return false;
+		m_IsDirty = true;
 		m_Inflator.next_in = const_cast<uint8_t *> (in);
 		m_Inflator.avail_in = static_cast<uInt> (inLen);
 		m_Inflator.next_out = out;
@@ -120,39 +131,116 @@ namespace data
 
 	void GzipInflator::Inflate (const uint8_t * in, size_t inLen, std::ostream & os)
 	{
-		m_IsDirty = true;
-		std::array<uint8_t, GZIP_CHUNK_SIZE> out;
+		if (!in)
+		{
+			LogPrint (eLogError, "Gzip: Null input");
+			os.setstate (std::ios_base::failbit);
+			return;
+		}
 		if (!IsZlibLength (inLen))
 		{
 			LogPrint (eLogError, "Gzip: Input is too large");
 			os.setstate (std::ios_base::failbit);
 			return;
 		}
+		if (m_IsDirty && !ResetInflator (m_Inflator))
+		{
+			os.setstate (std::ios_base::failbit);
+			return;
+		}
+		m_IsDirty = true;
+		std::array<uint8_t, GZIP_CHUNK_SIZE> out;
 		m_Inflator.next_in = const_cast<uint8_t *> (in);
 		m_Inflator.avail_in = static_cast<uInt> (inLen);
-		int ret;
-		do
+		for (;;)
 		{
 			m_Inflator.next_out = out.data ();
 			m_Inflator.avail_out = static_cast<uInt> (GZIP_CHUNK_SIZE);
-			ret = inflate (&m_Inflator, Z_NO_FLUSH);
-			if (ret < 0)
+			const int ret = inflate (&m_Inflator, Z_NO_FLUSH);
+			if (ret != Z_OK && ret != Z_STREAM_END)
 			{
-				inflateEnd (&m_Inflator);
+				LogPrint (eLogError, "Gzip: Inflate error ", ret);
 				os.setstate (std::ios_base::failbit);
-				break;
+				return;
 			}
-			os.write ((char *)out.data (), GZIP_CHUNK_SIZE - m_Inflator.avail_out);
-		} while (!m_Inflator.avail_out); // more data to read
+			const size_t produced = GZIP_CHUNK_SIZE - m_Inflator.avail_out;
+			if (produced)
+				os.write (reinterpret_cast<const char *> (out.data ()),
+					static_cast<std::streamsize> (produced));
+			if (!os) return;
+			if (ret == Z_STREAM_END) return;
+			if (m_Inflator.avail_out != 0)
+			{
+				// All input was consumed without reaching the end of the
+				// gzip member, so the stream is truncated.
+				LogPrint (eLogError, "Gzip: Truncated stream");
+				os.setstate (std::ios_base::failbit);
+				return;
+			}
+		}
 	}
 
 	void GzipInflator::Inflate (std::istream & in, std::ostream & out)
 	{
-		std::array<uint8_t, GZIP_CHUNK_SIZE> buf;
-		while (!in.eof ())
+		if (m_IsDirty && !ResetInflator (m_Inflator))
 		{
-			in.read ((char *)buf.data (), GZIP_CHUNK_SIZE);
-			Inflate (buf.data (), in.gcount (), out);
+			out.setstate (std::ios_base::failbit);
+			return;
+		}
+		m_IsDirty = true;
+		std::array<uint8_t, GZIP_CHUNK_SIZE> buf, outBuf;
+		bool streamEnded = false;
+		while (!in.eof () && !streamEnded)
+		{
+			in.read (reinterpret_cast<char *> (buf.data ()), GZIP_CHUNK_SIZE);
+			const std::streamsize got = in.gcount ();
+			if (got <= 0)
+			{
+				if (in.bad ())
+				{
+					LogPrint (eLogError, "Gzip: Input stream error");
+					out.setstate (std::ios_base::failbit);
+				}
+				break;
+			}
+			m_Inflator.next_in = buf.data ();
+			m_Inflator.avail_in = static_cast<uInt> (got);
+			for (;;)
+			{
+				const uInt beforeIn = m_Inflator.avail_in;
+				m_Inflator.next_out = outBuf.data ();
+				m_Inflator.avail_out = static_cast<uInt> (GZIP_CHUNK_SIZE);
+				const int ret = inflate (&m_Inflator, Z_NO_FLUSH);
+				if (ret == Z_BUF_ERROR && m_Inflator.avail_in == 0) break; // need more input
+				if (ret != Z_OK && ret != Z_STREAM_END)
+				{
+					LogPrint (eLogError, "Gzip: Inflate error ", ret);
+					out.setstate (std::ios_base::failbit);
+					return;
+				}
+				const size_t produced = GZIP_CHUNK_SIZE - m_Inflator.avail_out;
+				if (produced)
+					out.write (reinterpret_cast<const char *> (outBuf.data ()),
+						static_cast<std::streamsize> (produced));
+				if (!out) return;
+				if (ret == Z_STREAM_END)
+				{
+					streamEnded = true;
+					break;
+				}
+				if (m_Inflator.avail_in == 0 && m_Inflator.avail_out != 0) break; // consumed this chunk
+				if (m_Inflator.avail_in == beforeIn && produced == 0)
+				{
+					LogPrint (eLogError, "Gzip: Inflate made no progress");
+					out.setstate (std::ios_base::failbit);
+					return;
+				}
+			}
+		}
+		if (!streamEnded && out)
+		{
+			LogPrint (eLogError, "Gzip: Truncated stream");
+			out.setstate (std::ios_base::failbit);
 		}
 	}
 

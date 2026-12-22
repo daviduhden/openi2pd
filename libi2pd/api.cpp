@@ -140,6 +140,7 @@ namespace api
 		if (leaseSet)
 		{
 			auto stream = dest->CreateStream (leaseSet);
+			if (!stream) return nullptr;
 			stream->Send (nullptr, 0); // connect
 			return stream;
 		}

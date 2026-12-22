@@ -17,6 +17,7 @@
 #include <atomic>
 #include <cerrno>
 #include <charconv>
+#include <climits>
 #include <cstring>
 #include <fstream>
 #include <mutex>
@@ -204,14 +205,24 @@ namespace fs
 	const std::string GetUTF8DataDir ()
 	{
 #ifdef _WIN32
-		int size = MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), static_cast<int> (dataDir.size ()), nullptr, 0);
-		std::wstring utf16Str (size, L'\0');
-		MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), static_cast<int> (dataDir.size ()), &utf16Str[0], size);
-		int utf8Size = WideCharToMultiByte (
-			CP_UTF8, 0, utf16Str.c_str (), static_cast<int> (utf16Str.size ()), nullptr, 0, nullptr, nullptr);
-		std::string utf8Str (utf8Size, '\0');
-		WideCharToMultiByte (CP_UTF8, 0, utf16Str.c_str (), static_cast<int> (utf16Str.size ()), &utf8Str[0], utf8Size,
-			nullptr, nullptr);
+		if (dataDir.empty ()) return {};
+		if (dataDir.size () > static_cast<size_t> (INT_MAX)) return {};
+		const int inputLen = static_cast<int> (dataDir.size ());
+		const int size = MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), inputLen, nullptr, 0);
+		if (size <= 0) return {};
+		std::wstring utf16Str (static_cast<size_t> (size), L'\0');
+		if (MultiByteToWideChar (CP_ACP, 0, dataDir.c_str (), inputLen, utf16Str.data (), size) != size)
+			return {};
+		if (utf16Str.size () > static_cast<size_t> (INT_MAX)) return {};
+		const int utf16Len = static_cast<int> (utf16Str.size ());
+		const int utf8Size = WideCharToMultiByte (
+			CP_UTF8, 0, utf16Str.c_str (), utf16Len, nullptr, 0, nullptr, nullptr);
+		if (utf8Size <= 0) return {};
+		std::string utf8Str (static_cast<size_t> (utf8Size), '\0');
+		if (WideCharToMultiByte (
+				CP_UTF8, 0, utf16Str.c_str (), utf16Len, utf8Str.data (), utf8Size, nullptr, nullptr)
+			!= utf8Size)
+			return {};
 		return utf8Str;
 #else
 		return dataDir; // linux, osx, android uses UTF-8 by default

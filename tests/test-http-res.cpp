@@ -129,6 +129,32 @@ int main ()
 	HTTPRes injectedResponse;
 	assert (injectedResponse.parse (injected, strlen (injected)) == -1);
 
+	/* status code must consume the whole token */
+	for (const char * badStatus : { "HTTP/1.1 200x OK\r\n\r\n", "HTTP/1.1 20 0 OK\r\n\r\n",
+			 "HTTP/1.1 +200 OK\r\n\r\n", "HTTP/1.1 700 OK\r\n\r\n" })
+	{
+		HTTPRes badResponse;
+		assert (badResponse.parse (badStatus, strlen (badStatus)) == -1);
+	}
+
+	/* Transfer-Encoding is a comma-separated, case-insensitive token list with
+	 * optional parameters; prefixes and longer tokens do not match. */
+	{
+		HTTPRes chunked;
+		chunked.add_header ("Transfer-Encoding", "GZIP, Chunked");
+		assert (chunked.is_chunked ());
+		chunked.add_header ("Transfer-Encoding", " chunked ; foo=bar ", true);
+		assert (chunked.is_chunked ());
+		chunked.add_header ("Transfer-Encoding", "notchunked", true);
+		assert (!chunked.is_chunked ());
+		chunked.add_header ("Transfer-Encoding", "chunkedx", true);
+		assert (!chunked.is_chunked ());
+		chunked.add_header ("Transfer-Encoding", "gzip", true);
+		assert (!chunked.is_chunked ());
+		chunked.add_header ("Transfer-Encoding", "xchunked, gzip", true);
+		assert (!chunked.is_chunked ());
+	}
+
 	/* proxy error statuses must have stable reason phrases */
 	assert (HTTPCodeToStatus (400) == "Bad Request");
 	assert (HTTPCodeToStatus (431) == "Request Header Fields Too Large");

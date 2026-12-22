@@ -317,6 +317,9 @@ namespace util
 
 	void SetThreadName (const char * name);
 
+	/// I2P Mapping option codec. The wire form is a 2-byte big-endian
+	/// body size followed by entries of `len(name) name '=' len(value)
+	/// value ';'`, with 1-byte lengths. Encoding is ordered by key.
 	class Mapping
 	{
 	public:
@@ -330,8 +333,21 @@ namespace util
 		{
 		}
 
+		/// Parse a 2-byte length-prefixed Mapping. Returns 0 only when
+		/// `len < 2`; otherwise returns the prefix plus the declared
+		/// body length even when the body is truncated or malformed.
+		/// Tolerates malformed and duplicate entries; pre-validate the
+		/// wire bytes when strict rejection is required.
 		size_t FromBuffer (const uint8_t * buf, size_t len);
+		/// Parse a counted body without its 2-byte prefix. Returns the
+		/// declared `size` when `len >= size` (0 when `size` is zero),
+		/// stopping at the first malformed entry while keeping earlier
+		/// entries. Duplicate keys keep the first value.
 		size_t FromBuffer (size_t size, const uint8_t * buf, size_t len); //without 2 bytes size
+		/// Encode complete options in key order until the next option
+		/// does not fit, write the prefix for the emitted body and
+		/// return bytes written. The output needs at least 2 bytes and
+		/// must not alias stored strings.
 		size_t ToBuffer (uint8_t * buf, size_t len) const;
 
 		/// Full wire length, including the two-byte prefix.
