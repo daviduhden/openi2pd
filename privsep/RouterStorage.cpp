@@ -28,7 +28,6 @@
 #include "LinuxSandbox.h"
 #include "OpenBSDSandbox.h"
 #include <mutex>
-#include <optional>
 #include <limits>
 #include <utility>
 #include <cerrno>
@@ -166,6 +165,12 @@ struct RouterStorageClient::Impl
 		if (rootFd < 0)
 		{
 			error = "router storage root capability is closed";
+			return false;
+		}
+		// Configuration itself consumes a request ID on restart.
+		if (next == std::numeric_limits<uint32_t>::max () || generation == std::numeric_limits<uint32_t>::max ())
+		{
+			error = "router storage sequence exhausted";
 			return false;
 		}
 		const uint32_t nextGeneration = generation + 1;
@@ -470,9 +475,8 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 #endif
 	if (!channel.Send ({ MessageType::RouterStorageReply, config.message.requestId, std::string (1, '\0') }, 5000))
 		return 1;
-	uint32_t lastRequest = 0;
+	StorageRequestSequence sequence (config.message.requestId);
 	unsigned loopViolations = 0;
-	std::optional<uint32_t> cancelledRequest;
 	while (true)
 	{
 		auto incoming = channel.ReceiveWithFd (30000);
@@ -520,7 +524,7 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 				if (!reject (ErrorCode::BadField, "invalid cancel request")) return 1;
 				continue;
 			}
-			cancelledRequest = *cancelled;
+			sequence.Cancel (*cancelled);
 			continue;
 		}
 		if (request.type != MessageType::RouterStorageRequest || !request.requestId || request.payload.size () < 2
@@ -529,20 +533,12 @@ int RunRouterStorageWorker (int fd, int inheritedRoot)
 			if (!reject (ErrorCode::BadField, "invalid router storage request")) return 1;
 			continue;
 		}
-		if (cancelledRequest && request.requestId == *cancelledRequest)
-		{
-			cancelledRequest.reset ();
-			if (!channel.Send ({ MessageType::RouterStorageReply, request.requestId, std::string (1, '\1') }, 5000))
-				return 1;
-			continue;
-		}
-		if (request.requestId <= lastRequest)
+		if (sequence.Admit (request.requestId) != StorageRequestSequence::Result::Admitted)
 		{
 			if (!channel.Send ({ MessageType::RouterStorageReply, request.requestId, std::string (1, '\1') }, 5000))
 				return 1;
 			continue;
 		}
-		lastRequest = request.requestId;
 		bool success = AtomicWrite (
 			root.value, static_cast<uint8_t> (request.payload.front ()), std::string_view (request.payload).substr (1));
 		if (!channel.Send (

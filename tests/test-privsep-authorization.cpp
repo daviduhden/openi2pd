@@ -4,7 +4,7 @@
  *
  * openi2pd: privsep authorization.
  *
- * Compile-free authorization contract: the message registry is the only
+ * Authorization contract: the message registry is the only
  * authority for which role may receive which type, a worker never
  * accepts a reply (except the typed Error refusal that names a refused
  * frame) and the request-issuing side never accepts a request (except
@@ -231,6 +231,25 @@ void TestCancelCodec ()
 	assert (!DecodeCancel (EncodeCancel (0)));
 }
 
+void TestStorageCancellation ()
+{
+	using Result = StorageRequestSequence::Result;
+	StorageRequestSequence sequence (1);
+	assert (sequence.Admit (1) == Result::Stale);
+	sequence.Cancel (3);
+	assert (sequence.Admit (2) == Result::Admitted);
+	sequence.Cancel (2); // Late advice cannot displace request 3.
+	assert (sequence.Admit (3) == Result::Cancelled);
+	assert (sequence.Admit (3) == Result::Stale);
+	assert (sequence.Admit (2) == Result::Stale);
+	assert (sequence.Admit (4) == Result::Admitted);
+	sequence.Cancel (UINT32_MAX);
+	assert (sequence.Admit (UINT32_MAX) == Result::Cancelled);
+	assert (sequence.Admit (UINT32_MAX) == Result::Stale);
+	assert (sequence.Admit (0) == Result::Stale);
+	assert (sequence.Admit (1) == Result::Stale);
+}
+
 void TestInspection ()
 {
 	const std::string frame = Frame (PROTOCOL_VERSION, static_cast<uint16_t> (MessageType::Ping), 0xdeadbeef, "");
@@ -258,6 +277,7 @@ int main ()
 	TestDescriptorPolicy ();
 	TestVersionAndLimits ();
 	TestCancelCodec ();
+	TestStorageCancellation ();
 	TestInspection ();
 	return 0;
 }

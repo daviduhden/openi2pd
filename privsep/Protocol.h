@@ -1148,6 +1148,38 @@ inline std::string EncodeDataStorageReply (uint8_t status, uint8_t kind, uint32_
 	return writer.Data ();
 }
 
+/// One synchronous storage worker owns this sequence for the
+/// lifetime of its configured channel. Cancellation can suppress
+/// one pending operation and never rolls back an admitted operation.
+class StorageRequestSequence final
+{
+public:
+	enum class Result { Admitted, Cancelled, Stale };
+
+	/// Start after the acknowledged configuration request.
+	explicit constexpr StorageRequestSequence (uint32_t configured) noexcept : m_Last (configured) { }
+
+	/// Ignore late advice without displacing a pending cancellation.
+	constexpr void Cancel (uint32_t id) noexcept
+	{
+		if (id > m_Last) m_Cancelled = id;
+	}
+
+	/// Consume a fresh ID even when cancellation prevents execution.
+	[[nodiscard]] constexpr Result Admit (uint32_t id) noexcept
+	{
+		if (id <= m_Last) return Result::Stale;
+		m_Last = id;
+		const bool cancelled = m_Cancelled == id;
+		if (m_Cancelled <= id) m_Cancelled = 0;
+		return cancelled ? Result::Cancelled : Result::Admitted;
+	}
+
+private:
+	uint32_t m_Last;
+	uint32_t m_Cancelled = 0;
+};
+
 inline std::string EncodeCancel (uint32_t requestId)
 {
 	PayloadWriter writer;

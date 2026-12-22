@@ -34,7 +34,6 @@
 #include <set>
 #include <limits>
 #include <map>
-#include <optional>
 #ifndef _WIN32
 #include <cerrno>
 #include <stdio.h>
@@ -482,7 +481,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 	std::map<uint32_t, File> files;
 	uint32_t scratch = 0;
 	uint32_t next = 0;
-	uint32_t lastRequest = 0;
+	StorageRequestSequence sequence (config.message.requestId);
 	struct Cleanup
 	{
 		std::map<uint32_t, File> & files;
@@ -492,7 +491,6 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		}
 	} cleanup { files };
 	unsigned loopViolations = 0;
-	std::optional<uint32_t> cancelledRequest;
 	while (true)
 	{
 		auto received = channel.ReceiveWithFd (30000);
@@ -538,7 +536,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 				if (!reject (ErrorCode::BadField, "invalid cancel request")) return 1;
 				continue;
 			}
-			cancelledRequest = *cancelled;
+			sequence.Cancel (*cancelled);
 			continue;
 		}
 		if (request.type != MessageType::TorrentStorageRequest || !request.requestId)
@@ -546,9 +544,9 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 			if (!reject (ErrorCode::BadField, "invalid torrent storage request")) return 1;
 			continue;
 		}
-		if (cancelledRequest && request.requestId == *cancelledRequest)
+		const auto admission = sequence.Admit (request.requestId);
+		if (admission == StorageRequestSequence::Result::Cancelled)
 		{
-			cancelledRequest.reset ();
 			if (!channel.Send (
 					{ MessageType::Error, request.requestId,
 						EncodeError (MessageType::TorrentStorageRequest, ErrorCode::Busy, "request cancelled") },
@@ -560,7 +558,7 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 		// request must not re-execute a mutation. The reply is an operation
 		// failure so the channel remains usable for a later legitimate
 		// request.
-		if (request.requestId <= lastRequest)
+		if (admission == StorageRequestSequence::Result::Stale)
 		{
 			if (!channel.Send ({ MessageType::Error, request.requestId,
 								   EncodeError (MessageType::TorrentStorageRequest, ErrorCode::BadField,
@@ -569,7 +567,6 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 				return 1;
 			continue;
 		}
-		lastRequest = request.requestId;
 		PayloadReader reader (request.payload);
 		auto operation = reader.ReadU8 ();
 		bool success = false;
@@ -583,11 +580,12 @@ int RunTorrentStorageWorker (int fd, int inheritedRoot)
 				&& *length <= static_cast<uint64_t> (std::numeric_limits<off_t>::max ())
 				&& files.size () < TorrentStorageHandles && next != std::numeric_limits<uint32_t>::max ())
 			{
-				int opened = OpenPayload (root.fd, *path, *length, *create != 0);
-				if (opened >= 0)
+				Fd opened { OpenPayload (root.fd, *path, *length, *create != 0) };
+				if (opened.fd >= 0)
 				{
 					auto id = ++next;
-					files.emplace (id, File { opened, *length, *create != 0 });
+					files.emplace (id, File { opened.fd, *length, *create != 0 });
+					opened.fd = -1;
 					PayloadWriter writer;
 					writer.WriteU32 (id);
 					result = writer.Data ();

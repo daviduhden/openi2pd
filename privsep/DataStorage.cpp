@@ -921,9 +921,8 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 	return 1;
 #endif
 	if (!SendStatus (channel, config.message.requestId, DataStorageStatus::Ok, 0, generation)) return 1;
-	uint32_t lastRequest = config.message.requestId;
+	StorageRequestSequence sequence (config.message.requestId);
 	unsigned violations = 0;
-	std::optional<uint32_t> cancelledRequest;
 	std::optional<PendingArtifact> pending;
 	std::optional<PrivateSnapshot> snapshot;
 	while (true)
@@ -984,7 +983,7 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			// Advisory only: this worker is synchronous, so a cancel that
 			// arrives after the write started cannot roll it back. It
 			// suppresses a matching request that has not run yet.
-			cancelledRequest = *cancelled;
+			sequence.Cancel (*cancelled);
 			continue;
 		}
 		if (request.type == MessageType::ReadPrivateInput)
@@ -997,7 +996,7 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			auto name = fields.ReadString ();
 			const auto spec = i2p::data::ClassifyPrivateInput (name ? *name : std::string_view {});
 			if (!epoch || *epoch != generation || !offset || !kind || !name || !fields.Done ()
-				|| !spec.kind || spec.kind != *kind || request.requestId <= lastRequest
+				|| !spec.kind || spec.kind != *kind
 				|| (*offset && (!snapshot || snapshot->last + 1 != request.requestId
 					|| snapshot->offset != *offset || snapshot->name != *name
 					|| PrivateSnapshot::Clock::now () >= snapshot->deadline)))
@@ -1006,11 +1005,15 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 				if (!reject (ErrorCode::BadField, "invalid private read")) return 1;
 				continue;
 			}
-			lastRequest = request.requestId;
-			const bool cancelled = cancelledRequest && *cancelledRequest == lastRequest;
-			if (cancelled)
+			const auto admission = sequence.Admit (request.requestId);
+			if (admission == StorageRequestSequence::Result::Stale)
 			{
-				cancelledRequest.reset ();
+				snapshot.reset ();
+				if (!reject (ErrorCode::BadField, "invalid private read")) return 1;
+				continue;
+			}
+			if (admission == StorageRequestSequence::Result::Cancelled)
+			{
 				snapshot.reset ();
 			}
 			else if (!*offset && !snapshot.emplace ().Load (root.value, *name, spec.limit))
@@ -1022,12 +1025,6 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 		if (request.type != MessageType::DataStorageRequest || !request.requestId)
 		{
 			if (!reject (ErrorCode::BadField, "invalid data storage operation")) return 1;
-			continue;
-		}
-		if (cancelledRequest && request.requestId == *cancelledRequest)
-		{
-			cancelledRequest.reset ();
-			if (!SendStatus (channel, request.requestId, DataStorageStatus::Busy, 0, generation)) return 1;
 			continue;
 		}
 		auto decoded = DecodeDataStorageRequest (request.payload);
@@ -1048,14 +1045,15 @@ int RunDataStorageWorker (int fd, int inheritedRoot)
 			if (!reject (ErrorCode::BadField, "non-canonical artifact name")) return 1;
 			continue;
 		}
-		if (request.requestId <= lastRequest)
+		const auto admission = sequence.Admit (request.requestId);
+		if (admission != StorageRequestSequence::Result::Admitted)
 		{
-			// A replayed or out-of-order id is refused, never executed twice.
+			if (admission == StorageRequestSequence::Result::Cancelled) pending.reset ();
 			if (!SendStatus (channel, request.requestId, DataStorageStatus::Busy, decoded->kind, generation)) return 1;
-			if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return 1;
+			if (admission == StorageRequestSequence::Result::Stale && ++violations > Channel::MAX_PROTOCOL_VIOLATIONS)
+				return 1;
 			continue;
 		}
-		lastRequest = request.requestId;
 		const bool ok = ApplyArtifact (root.value, layout, *decoded, request.requestId, pending);
 		if (!ok) pending.reset ();
 		if (!SendStatus (channel, request.requestId, ok ? DataStorageStatus::Ok : DataStorageStatus::Rejected,
@@ -1165,6 +1163,12 @@ struct DataStorageClient::Impl
 		if (rootFd < 0)
 		{
 			error = "data storage root capability is closed";
+			return false;
+		}
+		// Configuration itself consumes a request ID on restart.
+		if (nextRequest == std::numeric_limits<uint32_t>::max () || generation == std::numeric_limits<uint32_t>::max ())
+		{
+			error = "data storage sequence exhausted";
 			return false;
 		}
 		const uint32_t nextGeneration = generation + 1;

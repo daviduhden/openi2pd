@@ -107,6 +107,10 @@ report that limitation; do not substitute local execution. Ask for:
 
 ## Known issues and decisions
 
+- Trace StorageRequestSequence from configuration through the first
+  operation, a canceled ID, a replay and the next valid ID. Check
+  private snapshot and staged artifact retirement independently.
+
 - When extending StorageArtifact, update the exhaustive DirectPath
   switch in tests/test-artifact-storage.cpp alongside the worker and
   direct backends. Verify fixed root leaves, exact size boundaries,

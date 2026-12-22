@@ -683,3 +683,16 @@ This inventory describes routing at the API boundary. It does not
 remove general filesystem access from the core. The Linux and OpenBSD
 fixtures exercise private inputs through an actual child. Execution
 and operating-system enforcement remain pending manual CI.
+
+## Storage cancellation and request ordering
+
+The POSIX router, torrent and data storage loops start their request
+sequence at the acknowledged configuration ID. A valid operation
+suppressed by advisory cancellation consumes its own ID. Repeating
+that ID cannot perform the mutation. Late advice about a consumed ID
+cannot replace pending advice for a newer operation. Only one future
+cancellation is retained. The data worker clears incomplete artifact
+state on cancellation and correlates Busy with the requested kind.
+The private input reader shares the sequence and retires its snapshot.
+This does not cancel already executing work or authorize replay on a
+replacement channel. Windows file delegation has a separate loop.
