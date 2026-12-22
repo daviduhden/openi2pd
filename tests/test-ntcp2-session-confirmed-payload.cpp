@@ -87,7 +87,7 @@ void TestNegotiatedPadding ()
 	AppendRouterInfoBlock (frame);
 	AppendBlock (frame, eNTCP2BlkOptions, extended);
 	size_t ri = 0;
-	assert (ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
+	assert (i2p::transport::ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
 	assert ((policy.ReceiveRatios () == Range { 0, 0 }));
 	assert ((policy.SendRange (4096, 1000) == Range { 240, 256 }));
 	assert ((policy.SendRange (4096, 103) == Range { 84, 100 }));
@@ -101,7 +101,8 @@ void TestNegotiatedPadding ()
 	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
 	// Reject a malformed suffix before publishing a negotiated value.
 	frame.push_back (eNTCP2BlkPadding);
-	assert (!ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
+	assert (!i2p::transport::ValidateNTCP2SessionConfirmedPayload (frame.data (), frame.size (), ri, &policy));
+	assert (ri == 0);
 	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
 
 	// A short Options block is accepted by Java's handshake callback
@@ -110,8 +111,19 @@ void TestNegotiatedPadding ()
 	Payload shortOptions;
 	AppendRouterInfoBlock (shortOptions);
 	AppendBlock (shortOptions, eNTCP2BlkOptions, Payload (11, 0xFF));
-	assert (ValidateNTCP2SessionConfirmedPayload (
+	assert (i2p::transport::ValidateNTCP2SessionConfirmedPayload (
 		std::span<const uint8_t> (shortOptions.data (), shortOptions.size ()), ri, &policy));
+	assert ((policy.ReceiveRatios () == Range { 0, 1 }));
+	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
+	// A default snapshot cannot distinguish preservation from reset.
+	policy = policy.Merge (extended);
+	assert (i2p::transport::ValidateNTCP2SessionConfirmedPayload (
+		shortOptions.data (), shortOptions.size (), ri, &policy));
+	assert ((policy.ReceiveRatios () == Range { 0, 0 }));
+	assert ((policy.SendRange (4096, 1000) == Range { 240, 256 }));
+	Payload absent;
+	AppendRouterInfoBlock (absent);
+	assert (i2p::transport::ValidateNTCP2SessionConfirmedPayload (absent.data (), absent.size (), ri, &policy));
 	assert ((policy.ReceiveRatios () == Range { 0, 1 }));
 	assert ((policy.SendRange (4096, 1000) == Range { 0, 128 }));
 }
@@ -205,9 +217,18 @@ int main ()
 		Payload payload;
 		AppendRouterInfoBlock (payload, 16);
 		size_t riDataSize = 0;
-		assert (ValidateNTCP2SessionConfirmedPayload (
+		assert (i2p::transport::ValidateNTCP2SessionConfirmedPayload (
 			std::span<const uint8_t> (payload.data (), payload.size ()), riDataSize));
 		assert (riDataSize == 16);
+
+		// Neither overload may retain a length from a previous frame.
+		payload.pop_back ();
+		assert (!i2p::transport::ValidateNTCP2SessionConfirmedPayload (
+			std::span<const uint8_t> (payload), riDataSize));
+		assert (riDataSize == 0);
+		riDataSize = 16;
+		assert (!Validate (payload, riDataSize));
+		assert (riDataSize == 0);
 	}
 
 	// RouterInfo + Padding (Options is optional).
@@ -333,7 +354,7 @@ int main ()
 		Payload payload;
 		assert (!Validate (payload));
 		size_t riDataSize = 123;
-		assert (!ValidateNTCP2SessionConfirmedPayload (nullptr, 0, riDataSize));
+		assert (!i2p::transport::ValidateNTCP2SessionConfirmedPayload (nullptr, 0, riDataSize));
 		assert (riDataSize == 0);
 	}
 

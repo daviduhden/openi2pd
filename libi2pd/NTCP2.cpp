@@ -153,7 +153,7 @@ namespace transport
 			{
 				// Options may only appear once, before padding.
 				if (gotOptions) return false;
-				negotiated = negotiated.Merge (block->payload);
+				if (padding) negotiated = padding->Merge (block->payload);
 				gotOptions = true;
 			}
 			else if (block->type == eNTCP2BlkPadding)

@@ -116,6 +116,9 @@ compile, run tests or run project scripts.
   relevant manual CI lane reruns.
 
 ## Known issues and decisions
+- Qualify free functions at each test entry point. A using directive
+  inside a helper does not cover main, and a span of bytes cannot
+  supply a transport namespace by argument-dependent lookup.
 
 - For a range of mixed character and integer literals, specify the
   array element type. When a result requires an exception boundary,

@@ -384,8 +384,9 @@ namespace transport
 	// last (spec/ntcp2 "Block Ordering Rules"). No other block type is
 	// allowed in the handshake. Returns false on any malformed or
 	// out-of-order block and stores the RouterInfo block data size (flag +
-	// RouterInfo) on success. Publish the optional padding snapshot
-	// only after validating the entire payload.
+	// RouterInfo) on success. The optional snapshot is updated only
+	// after validating the entire payload. An absent Options block
+	// selects local defaults. A short one preserves the input snapshot.
 	[[nodiscard]] bool ValidateNTCP2SessionConfirmedPayload (
 		std::span<const uint8_t> payload, size_t & routerInfoDataSize, NTCP2Padding * padding = nullptr);
 	[[nodiscard]] bool ValidateNTCP2SessionConfirmedPayload (
