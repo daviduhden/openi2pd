@@ -1142,4 +1142,8 @@ mistakes: SAM deadline clamps and separators, LeaseSet2 zero-lease
 withdrawal records, the raw 16-peer DSRM cap, async close races, and
 `poll()` returning EOF after peer close are test-contract errors. Check
 all parallel lanes for the same root cause, and never weaken a valid
-liveness/security assertion to hide a failing product path.
+liveness/security assertion to hide a failing product path. An Asio
+default-constructed steady_timer has epoch expiry (`time_point{}`), not
+`time_point::max()`; test resend scheduling by comparing against epoch.
+Shell checkers shared with OpenBSD must use POSIX ERE instead of GNU
+`\b` word boundaries.

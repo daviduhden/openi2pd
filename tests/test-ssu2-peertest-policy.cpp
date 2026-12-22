@@ -90,11 +90,13 @@ struct SSU2PeerTestTestAccess
 	}
 	static bool HasScheduledPeerTestResend (SSU2PeerTestSession & session)
 	{
-		return session.m_PeerTestResendTimer.expiry () != std::chrono::steady_clock::time_point::max ();
+		// A default-constructed Asio steady_timer has epoch expiry; only
+		// expires_after()/expires_at() moves it into the future.
+		return session.m_PeerTestResendTimer.expiry () != std::chrono::steady_clock::time_point {};
 	}
 	static bool HasScheduledHolePunchResend (SSU2HolePunchSession & session)
 	{
-		return session.m_HolePunchResendTimer.expiry () != std::chrono::steady_clock::time_point::max ();
+		return session.m_HolePunchResendTimer.expiry () != std::chrono::steady_clock::time_point {};
 	}
 	static size_t PeerTestCount (SSU2Server & server) { return server.m_PeerTests.size (); }
 	static bool HasPeerTest (SSU2Server & server, uint32_t nonce) { return server.m_PeerTests.contains (nonce); }

@@ -2723,5 +2723,20 @@ the later candidate.
   the stream profile (not the descriptor-free datagram profile) and add a
   refused-outbound-connect liveness regression.
 
+The old OpenBSD 8.0 lane (`51183005139`) also failed
+`android-config-static`: `android/tools/java25-probe/check-config.sh` used
+GNU grep `\b` in method-reference denylist patterns, which OpenBSD's grep
+does not interpret as a word boundary (`values::getFirst;` was rejected by
+the self-test). Replace `\b` with a portable non-identifier/end delimiter
+in the three affected patterns.
+
+The first candidate run (`601cbcb31`) confirmed the reduced-build lane
+fails only the new `test-ssu2-peertest-policy` resend assertion: Asio's
+default `steady_timer` expiry is the clock epoch, not `time_point::max()`,
+so the test helper now compares against epoch to detect `expires_after()`
+scheduling. Candidate Linux interop/components, Packaging services/container/
+static musl, Windows compiled manual and Security/Agent Knowledge passed
+before this correction; the remaining lanes await fresh validation.
+
 All corrections are Implemented / static; fresh manual CI on the next
 candidate commit remains Pending.

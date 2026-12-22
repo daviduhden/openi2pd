@@ -1072,7 +1072,11 @@ Record the exact AGENTS.md `Tracking states` value and state which validations w
 For Android releases, verify the application ID independently of the Java
 namespace and JNI symbols. Keep Gradle unsigned and pass its exact artifact
 ID to the approved release signer. Verify the certificate, version metadata,
-and native libraries before exposing the release artifact. With release
+and native libraries before exposing the release artifact. The source
+checker runs on OpenBSD and Linux: keep its grep -E denylist expressions
+POSIX-portable (for example, delimit method references with
+`([^A-Za-z0-9_]|$)` instead of GNU `\b`, which OpenBSD grep treats
+differently). With release
 splits and `universalApk = true`, assert the universal APK's
 versionName/versionCode (base plus the highest ABI offset plus one) and its
 exact unsigned artifact filename alongside the per-ABI checks; the signer

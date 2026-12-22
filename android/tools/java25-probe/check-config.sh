@@ -152,7 +152,7 @@ jdk_only_pattern='java\.lang\.foreign|java\.lang\.invoke|java\.lang\.classfile|j
 # 29 floor. The list is per method name because the class-level factory
 # names (`Map.of` vs `Map.ofEntries`) and the String strip variants are
 # different API levels.
-collection_pattern='(List|Map|Set)\.(of|ofEntries|copyOf)\(|Stream\.(toList|ofNullable|takeWhile|dropWhile|mapMulti)\(|\.toList\(\)|Optional\.(isEmpty|or|stream)\(|Collectors\.toUnmodifiable|Objects\.requireNonNullElse(Get)?\(|::toList\b'
+collection_pattern='(List|Map|Set)\.(of|ofEntries|copyOf)\(|Stream\.(toList|ofNullable|takeWhile|dropWhile|mapMulti)\(|\.toList\(\)|Optional\.(isEmpty|or|stream)\(|Collectors\.toUnmodifiable|Objects\.requireNonNullElse(Get)?\(|::toList([^A-Za-z0-9_]|$)'
 # These are instance methods: requiring a String class receiver misses
 # real calls such as text.repeat(3) or (prefix + suffix).strip(). Match
 # the member-call shape, including whitespace before the parenthesis;
@@ -160,7 +160,7 @@ collection_pattern='(List|Map|Set)\.(of|ofEntries|copyOf)\(|Stream\.(toList|ofNu
 # This is a conservative source guard, not receiver-type resolution.
 # Leave ambiguous names to Android Lint: BufferedReader.lines() is
 # supported at the API 29 floor, and other types may define transform.
-string_api_pattern='\.(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|indent|translateEscapes|formatted)[[:space:]]*\(|::(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|formatted)\b'
+string_api_pattern='\.(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|indent|translateEscapes|formatted)[[:space:]]*\(|::(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|formatted)([^A-Za-z0-9_]|$)'
 # Java 21 additions that arrive through SequencedCollection when the
 # compile classpath exposes JDK 25, plus Java 19/21 platform methods
 # absent from API 29: List.getFirst/getLast/addFirst/addLast/
@@ -171,8 +171,9 @@ string_api_pattern='\.(repeat|isBlank|strip|stripLeading|stripTrailing|stripInde
 # LinkedList first/last helpers predate API 29, but a receiver typed as
 # List or Collection cannot call them there, so the call shape stays
 # refused and `peekFirst`/`pollFirst`/`offerFirst` are the approved
-# replacements.
-java21_api_pattern='\.(getFirst|getLast|addFirst|addLast|removeFirst|removeLast)\(|\.reversed\(\)|\.stripIndent\(|Math\.clamp\(|\.threadId\(|::(getFirst|getLast|addFirst|addLast|removeFirst|removeLast|reversed)\b'
+# replacements. The method-reference suffix avoids GNU grep's \b
+# extension because OpenBSD grep treats it differently.
+java21_api_pattern='\.(getFirst|getLast|addFirst|addLast|removeFirst|removeLast)\(|\.reversed\(\)|\.stripIndent\(|Math\.clamp\(|\.threadId\(|::(getFirst|getLast|addFirst|addLast|removeFirst|removeLast|reversed)([^A-Za-z0-9_]|$)'
 
 for source_dir in "$root/android/app/src/main/java" "$root/android/app/src/androidTest/java"; do
 	if grep -RInE "$jdk_only_pattern" "$source_dir"; then
