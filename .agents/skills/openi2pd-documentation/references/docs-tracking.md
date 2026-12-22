@@ -17,7 +17,7 @@ Use with `SKILL.md`. This is a writing and review checklist, not a doc build.
 | Tests pass | manual CI test job passed; name the lane |
 | Secure/audited | findings recorded, fixes and sanitizer/fuzz evidence |
 | Full privilege separation | workers + supervisor + negative capability tests exist |
-| Package/service works | package build + service lifecycle run on a disposable host |
+| Package/service works | package build + service lifecycle run in manual GitHub Actions CI |
 | Java-compatible | controlled Java/C++ run, not only source comparison |
 
 Do not convert “source exists” into “validated”.
@@ -84,7 +84,8 @@ the current state look better.
 - `android-locale-policy`, branding validator and palette/docs copy checks
 - `agent-skills-static` when `.agents/skills/` is touched
 - Markdown/XML/YAML inspection where applicable
-- no local execution by the writing agent
+- compile-free checkers required by `AGENTS.md` may run locally; dynamic
+  builds, tests and generators remain in manual GitHub Actions CI
 
 ## Source-comment pass
 

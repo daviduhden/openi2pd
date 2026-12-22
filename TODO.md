@@ -10,6 +10,65 @@ Documents project documentation.
 
 # Master TODO
 
+## 2026-12-22 static hardening continuation
+
+- DOC-2026-12-22 — Implemented / static; Pending CI compilation; Pending CI
+  tests. Documentation/comment pass and permanent agent-policy/skill
+  synchronization; `validate-agent-knowledge.pl --scope worktree` and
+  `check-doxygen-params.pl` pass, while dynamic documentation lanes remain
+  Pending CI documentation checks.
+- CORE-2026-12-22 — Implemented / static; Pending CI compilation; Pending CI
+  tests. Parser/utility hardening (HTTP, Gzip, Mapping, URL, API stream
+  creation, RedDSA, peer ordering, Windows path/time/X.509 edges).
+- CONC-2026-12-22 — Implemented / static; Pending CI compilation; Pending CI
+  tests. Ratchet key/destination snapshots, predicate queue waits and stop
+  wakeups, authenticated Datagram3 promotion, Win32 COM/tray lifetime,
+  client RPC/BOB/SOCKS null handling, KadDHT and PostQuantum modernization.
+- PRIVSEP-2026-12-22 — Implemented / static; Pending CI compilation; Pending
+  CI tests. IPC registry/send-side descriptor policy, violation-budget close,
+  OpenBSD imsg ownership/policy checks, Windows pipe bounds/ConnectBound and
+  stream/network worker refusal/idle behavior.
+- UPSTREAM-2026-12-22 — Implemented / static; Pending CI compilation; Pending
+  CI tests. Reviewed upstream `openssl` range `988ef86e..fbae70ef` (213
+  commits, all SHA decisions in `docs/upstream-sync.md`); applicable fixes
+  tracked for manual CI validation.
+- AUDIT-2026-12-22 — Pending. Remaining high-priority static findings from
+  the broad security/memory/concurrency/protocol/packaging audits (storage
+  padding/promotion/SAF claims, OpenBSD/Linux/Windows isolation gaps, Android
+  UI/timer/lifetime, netDb/DHT/PEX/tunnel/streaming/datagram conformance,
+  i18n resources/CLI, service and packaging drift) require bounded
+  implementation and manual CI validation; none is marked Validated by CI.
+- CI-AUDIT-2026-12-22 — Pending (static audit only). Remaining CI coverage
+  gaps identified by the manual-workflow/CTest audits include: grant-capable
+  SAF provider and API 33/34 device cases plus R8-minified verification;
+  Win32 COM/tray runtime and cross-user tests; OpenBSD imsg negative
+  descriptor/legacy-release tests, live data/router storage workers and port
+  `pkg_add`/`rcctl` validation; torrent storage fault-injection and
+  PEX/DHT tunnel integration tests; static/regular RPM, static Debian
+  install/upgrade, OpenBSD port, Docker runtime and non-systemd service smoke
+  lanes; firewall syntax validation and fuller CLI output/dedup/budget
+  vectors; live Java peer/differential exchanges; and sustained stress/soak
+  lanes. None is implemented or validated here.
+- CI-2026-12-22 — Implemented / static; Pending CI compilation; Pending CI
+  tests. `skills-static` and `agent-maintenance.yml` run the Perl-only
+  source portability guard; Win32 COM contracts are labeled, heap-diagnosed,
+  uploaded and checked statically; interop peers are sanitizer-instrumented
+  with report patterns; `WITH_FUZZERS` rejects `WITH_TORRENTS=OFF`; Android
+  CMake matches the wrapper; pinned Windows staging copies both action files;
+  static-package Pre-Depends and static-ELF patterns are pinned; timer
+  recursive globs use `CMP0009 NEW`; validator infrastructure names the real
+  maintenance workflow; `build-linux.yml` adds a `WITH_TORRENTS=OFF` reduced
+  build/test job; Android APK verification scans every DEX and all JNI
+  exports; the Java 25 probe and config guard cover API-29-safe forms;
+  `workflow_call` is restricted to dedicated `reusable-*.yml` workflows with
+  manual `workflow_dispatch` callers; workflow input/pin/concurrency hygiene is
+  updated; new tool and i18n fixture tests plus control-log-privacy are
+  registered and wired into static lanes; Android JUnit reports require the
+  new unit/device regressions; sanitizers and floor builds enable mail; the
+  HTTP and privsep fuzzers cover the new modes/batches; the ineffective
+  `[[:space:]]` CMake regexes in the unsafe-C-function and control-security
+  guards were corrected. Manual workflow evidence remains pending.
+
 ## First stable release
 
 - REL-400 — Validated by CI. The complete manual matrix passed on

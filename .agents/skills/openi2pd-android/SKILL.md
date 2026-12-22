@@ -849,9 +849,10 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
   no Activity/Listener may be retained. Reuse the process-lifetime SAF bridge
   global class reference and keep old bridges alive for their payloads.
 - Prepared gates: all nested probe classes dexed at `--min-api 29`, DEX 039
-  and no record/type-switch bootstraps in the packaged DEX. There is no
-  automated API denylist; API-30+/33+ usage is prevented by review only.
-  Real Gradle/D8/R8/Lint/device evidence is manual CI only.
+  and no record/type-switch bootstraps in every packaged DEX; the checked-in
+  Java 25 config guard (`check-config.sh`) enforces the API-29 source
+  denylist, reflection/method-reference forms and JDK-only families. Real
+  Gradle/D8/R8/Lint/device evidence is manual CI only.
 - The CI Java 25 D8/R8 probe must follow `:i2pd:assembleDebug`: unit-test and
   lint tasks alone do not establish app dexing. Resolve the tool's container
   through the actual plugin classloader rather than assuming a Maven module
@@ -974,8 +975,7 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - Do not add main-thread JNI, unbounded snapshots, raw native pointers, raw
   file paths, URI-to-path conversion or recursive SAF deletion.
 - Do not weaken the SAF/AIDL authority checks or Binder recovery fencing.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

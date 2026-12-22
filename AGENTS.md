@@ -13,19 +13,97 @@ Documents project documentation.
 This file is for agents working in this repository. It is not user-facing
 documentation.
 
+## Mandatory operating policy
+
+These rules bind the coordinator and every subagent for code, tests,
+documentation, configuration, tooling, releases and reviews. Detailed
+procedures live in the sections below and in `.agents/skills/`; they must
+not contradict this policy.
+
+- Before modifying code or any maintained file, launch at least one
+  read-only reconnaissance subagent whenever subagents are available. Split
+  broad work among specialized subagents with disjoint file ownership; if
+  delegation is unavailable, report the limitation rather than replacing it
+  with local execution.
+- Consult `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, the applicable
+  `AGENTS.md`/`SKILL.md` instructions and relevant technical records first.
+  Reconcile task IDs, status and evidence instead of repeating completed work
+  or reporting stale limitations.
+- The coordinator assigns independent files, forbids concurrent edits to the
+  same file, reviews every subagent result and diff, adapts shared
+  interfaces, and integrates only verified changes. Subagents stay inside
+  their assigned scope and report proposed tracking rows to the coordinator.
+- Implement real fixes and prepared regressions for demonstrated in-scope
+  defects; do not stop at an exclusively descriptive audit unless the user
+  explicitly requests a read-only review. Record out-of-scope findings as
+  independent proposals without silently fixing them.
+- When any defect, warning or test failure is found, search the repository
+  for semantically equivalent patterns across consumers, overloads,
+  templates, macros, scripts, configurations and platform branches, and
+  correct all justified occurrences rather than only the named file.
+- Deep refactorings are allowed and expected when they produce a complete
+  design: internal API breaks, ownership changes, moves and build-graph
+  changes may temporarily break compilation because CI owns compilation.
+  Never sacrifice security, interoperability or correctness for a locally
+  buildable tree.
+- Never compile, configure builds, run tests, sanitizers, fuzzers, Gradle,
+  Doxygen/Javadoc generation or other dynamic checks locally, including
+  compiler `-fsyntax-only` invocations. All dynamic validation belongs to
+  manually dispatched GitHub Actions workflows only.
+- Examine historical GitHub Actions errors, warnings, skips and failures
+  with read-only GitHub CLI (`gh`) during triage and before declaring a
+  warning or failure closed, including successful jobs. Do not dispatch,
+  rerun, cancel or mutate remote workflows, artifacts or releases without
+  explicit authorization; never copy secrets or full logs into the tree.
+- Fix warning and failure causes instead of hiding them with suppressions,
+  unjustified casts, reduced diagnostic levels, deleted tests or ignored
+  failures. Prepare strict manual CI policies for first-party code and keep
+  the warning/failure inventory current.
+- Permit preventive static compile/link audits without invoking a compiler,
+  even syntax-only, and prepare focused regressions plus manual CI
+  validation for every corrected defect.
+- For long-running stability work, investigate initialization, configuration,
+  reconnect/reload/restart, shutdown/drain, resource exhaustion, persistence
+  corruption and failure recovery across all affected subsystems, and
+  prepare extended recovery tests for manual CI.
+- Keep the modern language policy mandatory: prefer advanced C++23 and Java
+  25 facilities with explicit contracts and tests even without immediate
+  performance gains, while respecting documented toolchain and Android API
+  availability limits.
+- Develop only on `main`; never create version branches. Releases are
+  immutable annotated `vX.Y.Z` tags on manually validated main commits.
+- Never create commits, pushes, tags, releases, worktrees or temporary
+  commits without explicit user authorization for the coordinator; subagents
+  never perform Git or release operations. Use the configured Git identity
+  and never attribute authorship or co-authorship to an agent or add
+  agent/co-author/generated-by trailers.
+- Keep static implementation (`Implemented / static`,
+  `Pending CI compilation`, `Pending CI tests`) distinct from real manual CI
+  validation (`Validated by CI`). Never present code inspection or an earlier
+  run as validation of current changes.
+- Review and update `AGENTS.md`, the applicable `SKILL.md`/references and
+  `TODO.md`/`ROADMAP.md`/`PROGRESS.md` after every relevant modification,
+  including this policy itself; remove contradictory or obsolete statements
+  without discarding still-valid technical knowledge.
+
 ## Stable releases on main
 
 Develop only on `main`. Never create or maintain a version branch,
 including `release/*`, `stable/*`, `beta/*`, a branch named `4.0.0` or
-`v4.0.0`, or any similar or git-flow auxiliary branch. The first planned
-stable version is 4.0.0. Identify stable releases by immutable annotated
-`vX.Y.Z` tags on the exact commit validated by manual CI on main. Sign
-tags with the configured signing identity whenever available. Never move,
-replace or delete a published tag. A correction requires a new version and
-fresh validation. Preserve the user's Git author, committer and signing
-configuration. Preparation grants no publication authority; only the
-coordinator may commit, push, tag or publish a release after explicit user
-authorization, and subagents never perform those operations.
+`v4.0.0`, or any similar or git-flow auxiliary branch. Stable version 4.0.0
+is published as immutable tag `v4.0.0` on the manually validated `main`
+commit `993377e84384c33cde1e343edfdc34dce2fcc51b`; future stable releases
+use new immutable tags on validated `main` commits. Identify stable
+releases by immutable annotated `vX.Y.Z` tags on the exact commit
+validated by manual CI on main. Sign tags with the configured signing
+identity whenever available. Never move, replace or delete a published
+tag. A correction requires a new version and fresh validation. Preserve
+the user's Git author, committer and signing configuration; use the
+configured Git identity and never attribute authorship or co-authorship
+to an agent or add agent, co-author or generated-by trailers. Preparation
+grants no publication authority; only the coordinator may commit, push,
+tag or publish a release after explicit user authorization, and subagents
+never perform those operations.
 
 Each release requires parallel reconnaissance by specialist subagents,
 static-only local inspection, global searches for equivalent defects and
@@ -89,10 +167,12 @@ weakening, or removal of security restrictions.
 
 ### CI is the only dynamic validator
 
-All builds and tests run through GitHub Actions. Every workflow, including
-`.github/workflows/agent-maintenance.yml`, is `workflow_dispatch`-only. Do not
-add `push`, `pull_request`, `schedule`, `repository_dispatch` or
-`workflow_call` triggers. Do not attribute results from an earlier revision to
+All builds and tests run through GitHub Actions. Entry workflows, including
+`.github/workflows/agent-maintenance.yml`, are manual-only
+(`workflow_dispatch`). A dedicated `reusable-*.yml` workflow may use
+`workflow_call` only when referenced by a manual `workflow_dispatch` workflow;
+do not add `push`, `pull_request`, `schedule`, `repository_dispatch` or any
+other automatic trigger. Do not attribute results from an earlier revision to
 current local changes. Do not commit or
 push without authorization. When changes exist only locally, prepare the tests
 and leave their execution pending in CI.
@@ -214,10 +294,13 @@ pending.
 ### Subagent coordination
 
 When creating a subagent, pass this policy explicitly. Prevent subagents from
-building or running tests on their own initiative. Parallelise independent
-refactors, coordinate shared interfaces, accept not-yet-compiled
-implementations, review diffs statically, record integration risks and report
-proposed tracking updates to the coordinator.
+building or running tests on their own initiative. Distribute extensive work
+among specialized subagents, assign each an explicit disjoint file set, and
+never let two agents edit the same file. The coordinator reviews every
+subagent report and diff, coordinates shared interfaces, accepts
+not-yet-compiled implementations, records integration risks and keeps static
+implementation distinct from real CI validation. Subagents report proposed
+tracking updates to the coordinator.
 
 ## Hard rules
 
@@ -226,6 +309,12 @@ proposed tracking updates to the coordinator.
   create commits, pushes, tags or releases.
 - Do not create worktrees or temporary commits unless the coordinator
   explicitly allows it.
+- Use the configured Git identity and signing configuration. Never add
+  agent authorship, co-authorship, generated-by or co-author trailers to
+  commits, tags, notes or release metadata.
+- Preserve and inspect historical GitHub Actions evidence with read-only
+  `gh`; never dispatch, rerun, cancel or mutate remote state without
+  explicit authorization.
 - Do not overwrite existing modifications. Inspect `git status` and `git diff`
   before editing.
 - Do not edit files outside the assigned scope.
@@ -234,7 +323,9 @@ proposed tracking updates to the coordinator.
   coordinator.
 - Do not reintroduce GNU make, the HTTP admin console, web assets, submodules
   or hidden downloads.
-- Keep every CI workflow manual-only (`workflow_dispatch`), including the
+- Keep every CI workflow manual-only (`workflow_dispatch` entry workflows and
+  dedicated `reusable-*.yml` `workflow_call` workflows called only by them),
+  including the
   maintenance gate defined above. No other trigger is allowed.
 - Preserve copyright, license, SPDX, NOTICE and upstream provenance.
 - Do not weaken `pledge`/`unveil`, cryptographic checks, signature/AEAD
@@ -389,7 +480,9 @@ repository and leave the working files intact.
 Review untracked text after selective staging too: a worktree-only diff does
 not inspect its whitespace, modes or accidental generated content.
 
-1. Read `TODO.md`, `ROADMAP.md`, `PROGRESS.md` and relevant technical reports.
+1. Read `TODO.md`, `ROADMAP.md`, `PROGRESS.md`, the applicable
+   `AGENTS.md`/`SKILL.md` instructions and relevant technical reports.
+   Launch at least one read-only reconnaissance subagent before editing.
 2. Inspect the real code and current diff.
 3. Implement only the assigned task; keep diffs reviewable.
 4. Add or update tests when the component has a test target.
@@ -418,7 +511,7 @@ Every `SKILL.md` keeps the sections enforced by
 `tests/check-agent-skills.cmake`: `Activate when`, `Inspect first`,
 `Reference sources`, `Reconnaissance`, `Parallel implementation`,
 `Conventions`, `Known issues and decisions`, `Do not`, `Prepare for CI`,
-`Tracking` and `References`. The README inventory, `expected_skills` and
+`Maintenance & Continuous Learning`, `Tracking` and `References`. The README inventory, `expected_skills` and
 skill directory names must move together. UI translation work uses the
 `openi2pd-i18n` skill; protocol/wire text remains English.
 
@@ -488,8 +581,9 @@ repeat it only when that review finds an error that is corrected.
 
 The `agent-maintenance.yml` gate is also manual-only and runs the compile-free
 agent/skill synchronization checks on demand. Build, test, packaging and
-release validation stay `workflow_dispatch`-only. This does not change branch
-protection settings.
+release validation stay manual-only: `workflow_dispatch` entry workflows may
+call dedicated `reusable-*.yml` workflows, but automatic triggers remain
+forbidden. This does not change branch protection settings.
 
 ### Shared Agent Knowledge Validation Contract
 
@@ -748,7 +842,8 @@ CI. Update the feature matrix in `docs/cpp23-migration.md` and
   prerequisite ordering, overrides and framework-specific install authority.
   File-based syntax checks are distinct from inline source execution.
 - Build, test, packaging, release-validation and maintenance workflows are
-  all `workflow_dispatch`-only. Actions are SHA-pinned and
+  manual-only (`workflow_dispatch`, plus `workflow_call` only in dedicated
+  reusable workflows invoked by manual workflows). Actions are SHA-pinned and
   checkout credentials are not persisted.
 - OpenBSD is first-class; do not weaken pledge/unveil or LibreSSL support.
   Supported crypto floors are OpenSSL 3.0.2–4.0.x and LibreSSL 4.0+ with
@@ -2718,12 +2813,13 @@ uploaded. A skipped stub returns 77 with a registered `SKIP_RETURN_CODE`; it
 must never print `skip:` and return 0. Do not use `continue-on-error` to hide a
 failing test, and do not treat an empty CTest selection as success.
 
-Every workflow remains `workflow_dispatch`-only, including
-`agent-maintenance.yml`. `workflow_call` is not allowed.
-`tools/scripts/check-workflows.pl` is the compile-free guard (CTest
-`workflow-static` and the `skills-static` job): it rejects other triggers,
-`continue-on-error`, and any executing ctest line without
-`--no-tests=error`/`--output-junit`.
+Every workflow remains manual-only: `workflow_dispatch` entry workflows,
+including `agent-maintenance.yml`, and dedicated `reusable-*.yml`
+`workflow_call` workflows referenced only by them. Automatic triggers and
+`secrets: inherit` are forbidden. `tools/scripts/check-workflows.pl` is the
+compile-free guard (CTest `workflow-static` and the `skills-static` job): it
+rejects unsupported triggers, `continue-on-error`, and any executing ctest
+line without `--no-tests=error`/`--output-junit`.
 
 The fuzzer inventory is a four-way contract: `tests/fuzz/*.cpp`,
 `tests/CMakeLists.txt`, `.github/workflows/validation.yml` and `docs/testing.md`
@@ -3433,8 +3529,10 @@ that removing its flag alone fails the source contract.
 
 ## GitHub security integration (2026-12-19, static)
 
-The repository keeps all repository-owned GitHub Actions workflows
-`workflow_dispatch`-only, including manual `security.yml` dependency review.
+The repository keeps all repository-owned GitHub Actions workflows manual-only
+(`workflow_dispatch`, with `workflow_call` restricted to dedicated reusable
+workflows invoked by manual dispatch), including manual `security.yml`
+dependency review.
 GitHub-managed services are distinct from workflow files: `dependabot.yml`
 configures version updates only, while alerts, security updates, secret
 scanning, push protection, private vulnerability reporting, CodeQL default
@@ -3578,7 +3676,7 @@ the explicit local review queue; origin matching alone is never
 authenticity. The product version centralizes in `libi2pd/version.h`; the
 I2P wire version remains 0.9.70 and the network ID remains 2. Release
 tags, artifact provenance, checksum and publication rules live in
-`openi2pd-release`; no stable tag or release exists until the validated
-main commit is explicitly tagged. Static implementation is not dynamic
+`openi2pd-release`; each stable release exists only as an immutable tag
+on the validated main commit. Static implementation is not dynamic
 validation: record exact manual CI runs and keep unresolved platform,
 interoperability and isolation limits explicit in the readiness register.

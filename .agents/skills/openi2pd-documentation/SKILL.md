@@ -296,6 +296,15 @@ available.
   Shepherd file can trip a forbidden-wait-loop rule; reword the comment,
   never weaken the checker. Run the owning compile-free checker after a
   comment pass.
+- For a broad comment pass, verify comment-only changes by stripping C/C++,
+  Java, Perl, shell, CMake, YAML, XML and man-page comments from both the
+  baseline and worktree and comparing the remaining tokens; inspect files
+  whose format requires manual review separately. Run
+  `perl tools/scripts/check-doxygen-params.pl --root .` because a new
+  documentation block that names only some parameters (for example one new
+  `@param`) fails the manual Doxygen lane even when the rest of the file is
+  unchanged. Keep `@param` on the declaration, never its `.cpp` definition,
+  and add the missing parameter rather than deleting the tag.
 
 - Security policy and vulnerability management (2026-12-19, static): the
   public policy is `.github/SECURITY.md` using GitHub Private Vulnerability
@@ -310,24 +319,28 @@ available.
 
 ## Do not
 
-- Do not compile, run CTest, link/branding validators, `mkdocs`, man-page
-  formatters or project scripts locally.
+- Do not compile, configure, build, run CTest, `mkdocs`, Doxygen or
+  Javadoc generation, man-page formatters or dynamic project scripts locally.
+  Compile-free source/link/branding checks required by `AGENTS.md` may and
+  should run locally.
 - Do not claim CI, package, device, interoperability or sanitizer validation
   from documentation/source inspection.
 - Do not change protocol names, binary names, config/data paths or persisted
   formats in docs without a migration.
 - Do not add personal credits, donation links or outdated upstream install
   instructions.
-- Build/test/package workflows remain `workflow_dispatch`-only; the
+- Build/test/package workflows remain manual-only (`workflow_dispatch`,
+  with `workflow_call` only in dedicated reusable workflows called manually); the
   compile-free agent-maintenance gate is also manual-only.
   See `openi2pd-ci` for workflow policy.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
 - Keep `perl tools/scripts/check-doc-links.pl docs` and the branding validator
-  in the Linux CI job; prepare them but do not run locally.
+  in the Linux CI job. They are compile-free checks and may run locally when
+  enabled by `AGENTS.md`; generated docs (`mkdocs`, Doxygen/Javadoc, man-page
+  formatters) remain manual CI only.
 - Check Markdown anchors, relative paths and `docs/mkdocs.yml` navigation by
   inspection.
 - Keep `docs/file-headers.md` exceptions current for new binary/generated

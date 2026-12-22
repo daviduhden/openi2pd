@@ -14,17 +14,21 @@ Use with `SKILL.md`. All jobs are manual; no result here validates a revision.
 |---|---|---|
 | `build-linux-openssl3.yml` | Linux Clang/GCC | latest Homebrew `openssl@3` bottle, full graph/CTest + labels; branch/version verified before build |
 | `build-linux-openssl4.yml` | Linux Clang/GCC | latest Homebrew `openssl@4` bottle, full graph/CTest + labels; branch/version verified before build |
-| `build-linux.yml` | install-components, interop | component staging/consumer; pinned Java reference |
-| `build-android.yml` | android (arm64), android-ui (opt-in) | Java 25/JNI/APK, unit/Lint, Javadoc; API 29 emulator UI/accessibility |
+| `build-linux.yml` | system-openssl-floor (opt-in), no-torrents, install-components, interop | distribution floor + unprivileged worker cases; reduced `WITH_TORRENTS=OFF` build/CTest; component staging/consumer; pinned Java reference |
+| `build-android.yml` | android, android-ui (opt-in), android-sign (opt-in) | Java 25/JNI/APK, unit/Lint, Javadoc; API 29 emulator UI/accessibility; isolated signing |
 | `validation.yml` | source-docs, skills-static, perl-quality (opt-in), sanitizers, fuzz-smoke | Doxygen; compile-free skills/workflow/service/packaging/legal/upstream checks; optional Perl::Critic; ASan+UBSan, UBSan-only and TSan; fifteen libFuzzer targets + bounded smoke |
 | `crypto-tsan.yml` | crypto-tsan | shared tsan-openssl composite builds pinned crypto/providers with Clang TSan; focused registry test, linked paths and images retained; full sanitizer TSan row reuses the composite |
 | `build-openbsd.yml` | OpenBSD | LibreSSL build, full CTest, platform tests |
-| `build-windows.yml` | MSYS2/Clang64, MSVC | full Windows graph/CTest; TUI/API/install |
-| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts; seven-manager Service staging; static Debian/RPM-style package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge |
+| `build-windows.yml` | windows-manual, build (MSYS2/Clang64), build-msvc | compiled CHM; full Windows graph/CTest; TUI/API/install |
+| `packaging.yml` | service-contracts, service-install-matrix, static-musl, container-image, Debian | static contracts; Service staging; static Debian package; container image; Debian lintian/autopkgtest, conffile reinstall, remove/purge |
+| `release-preparation.yml` | source, recovery | manual pre-publication archive/evidence and loopback recovery soak |
+| `agent-maintenance.yml` | instruction-sync | compile-free validator, skills, workflow and portability contracts |
 | `security.yml` | dependency-review (manual range), sbom | explicit `base_ref`/`head_ref` dependency review; high-severity threshold; no license policy; asynchronous SPDX SBOM export with SHA-256 and artifact retention; no automatic pull-request trigger |
 
-Build/test/package workflows use `workflow_dispatch`; the compile-free
-agent-maintenance gate is a manual workflow. Actions are
+Entry workflows use `workflow_dispatch`; dedicated `reusable-*.yml` workflows
+may use `workflow_call` only when called by a manual workflow, and
+`secrets: inherit` is forbidden. The compile-free agent-maintenance gate is a
+manual workflow. Actions are
 SHA-pinned and checkout credentials are not persisted. `.github/dependabot.yml`
 controls version updates for `github-actions`, `gradle`, `docker`, and `vcpkg`;
 alerts and security updates are separate repository settings. Dependabot

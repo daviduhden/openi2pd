@@ -10010,3 +10010,118 @@ through normal fast-forward post-tag commits.
   post-publication tracking update. Compile-free workflow, docs-link/nav
   and agent-knowledge checks passed locally; no full non-Windows matrix
   was re-dispatched for the workflow/documentation commit.
+
+## 2026-12-22 — Static hardening, documentation and parity audit continuation
+
+- Implemented / static; Pending CI compilation; Pending CI tests — a broad
+  documentation/comment pass and permanent operating-policy synchronization
+  across `AGENTS.md`, `.agents/skills/README.md` and all 18 skills, including
+  mandatory reconnaissance, static-only validation, read-only `gh` triage,
+  repo-wide equivalent-pattern review, Git identity/no-agent-attribution and
+  tracking obligations. `validate-agent-knowledge.pl --scope worktree`
+  passes (AK004 manual relevance warning expected).
+- Implemented / static; Pending CI compilation; Pending CI tests — core
+  parser/util hardening: HTTP URL decoding/header/status parsing, Gzip
+  reset/error lifecycle, Windows IPv6 MTU matching and fd-0 handling,
+  `Mapping::ToBuffer` short-buffer/null guard, `URL::parse(nullptr)`,
+  `api::CreateStream` null-stream handling, RedDSA zero-scalar rejection,
+  peer-ordering key cache/availability fail-closed behavior, checked Windows
+  UTF-8 path conversion, temporal conversion failure fallback, and bounded
+  X.509 helper null/empty handling.
+- Implemented / static; Pending CI compilation; Pending CI tests — ratchet
+  remote-static-key snapshots/destination atomics, predicate-based queue wait
+  and stop wakeups in Tunnels/Log, authenticated Datagram3 promotion, Win32
+  COM/tray lifecycle fixes, client RPC/BOB/SOCKS null/lifetime fixes,
+  `KadDHT` stateless constrained traversal/variant node, `PostQuantum` RAII
+  backend/spans, and internal IPC registry/endpoint/credential/transport
+  hardening including OpenBSD imsg descriptor ownership and Windows
+  `ConnectBound` direct PID/session checks.
+- Implemented / static; Pending CI compilation; Pending CI tests — upstream
+  `openssl` review of `988ef86e..fbae70ef` records all 213 SHAs and
+  dispositions in `docs/upstream-sync.md`; applicable follow-ups were sent to
+  subsystem owners. Android Lint en-dash strings and `CMP0007` policy were
+  corrected; Win32 COM contract tests are registered in CMake/workflow.
+- CI evidence (historical/current HEAD distinction) — the published
+  `v4.0.0` commit `993377e84` passed the twelve-workflow matrix, with
+  warnings/skips reviewed in `docs/ci/` and `docs/release/4.0.0-readiness.md`;
+  local worktree changes above have not been compiled or tested and remain
+  Pending CI compilation/tests.
+- Pending / static audit findings — detailed proposals for netDb/LeaseSet,
+  SAM/I2CP/Streaming/Datagram, I2PSnark DHT/PEX/comments/storage, tunnels,
+  OpenBSD/Linux/Windows isolation, Android SAF lifecycle, TUI/Android parity,
+  packaging/service definitions and i18n remain to be reviewed and, where
+  approved, implemented and validated by manual CI.
+
+## 2026-12-22 — Manual CI infrastructure and test-integration continuation
+
+- Implemented / static; Pending CI compilation; Pending CI tests. The
+  static workflow checker, `git diff --check` and agent-knowledge
+  validator pass locally; no manual workflow was dispatched for these
+  local edits and no local build/test was run.
+- The validation `skills-static` and `agent-maintenance.yml` gates now
+  run `perl tools/tests/perl-portability.t`; the Win32 COM contract
+  checker runs in `skills-static`, and `test-win32-com-contracts` has
+  `platform;security;memory` labels, PageHeap diagnostics and uploaded
+  MSVC artifacts. The MSVC expected filter in
+  `tests/read-msvc-test-pattern.cmake`, workflow filter and CMake
+  registration are synchronized.
+- Interoperability peer executables (`hybrid-peer`, `identity-peer`,
+  `su3-peer`) now receive `i2pd_enable_sanitizers()`, and interop tests
+  carry the sanitizer report failure pattern. `WITH_FUZZERS=ON` with
+  `WITH_TORRENTS=OFF` is rejected instead of compiling no-op torrent
+  fuzz stubs. The Android top-level CMake graph now matches the Gradle
+  wrapper's disabled host surfaces and prepends dependency prefixes.
+- Pinned Windows rebuilds overlay both `stage-candidate/action.yml` and
+  `version.cmake`. The packaging static output check accepts both
+  `statically linked` and `static-pie linked`; the static Debian control
+  requires `init-system-helpers (>= 1.54~)` and is pinned by
+  `check-packaging.cmake`. `check-timer-cancellation.cmake` sets
+  `CMP0009 NEW` before recursive globbing, and the agent-knowledge
+  validator infrastructure exemption names `agent-maintenance.yml`.
+- Added a manual `build-linux.yml` `no-torrents` job that configures,
+  builds and runs CTest with `WITH_TORRENTS=OFF`, and guarded the
+  `NO_TORRENTS` headers/test fixture so the reduced graph compiles.
+  Android APK verification now scans every `classes*.dex` in debug and
+  release splits and compares every packaged `libi2pd.so` JNI export
+  against the checked-in header; the Java 25 probe is API-29-safe and
+  checks D8/R8 DEX bootstraps, and `check-config.sh` covers additional
+  reflection and method-reference forms.
+- Workflow policy now allows `workflow_call` only in dedicated
+  `reusable-*.yml` files referenced by a manual `workflow_dispatch` entry
+  workflow and rejects `secrets: inherit`; `AGENTS.md`, docs, skills,
+  `check-workflows.pl` and the workflow comments are synchronized.
+  `check-workflows.pl` also catches path-prefixed `ctest` invocations.
+  Hygiene fixes add `release-preparation.yml` concurrency, a bounded
+  `fuzz_seconds` type/range, validated security revisions, early
+  `source_ref` checks, the missing action version comment and local-action
+  annotation.
+- Registered the new compile-free regressions: `tools-common` and
+  `tools-hardening` in `tools/CMakeLists.txt` (with syntax/critic
+  inventories), `i18n-catalog-fixtures` in CMake, `skills-static`,
+  `perl-quality` and `perl-portability.t`, and
+  `check-control-log-privacy.cmake` in `skills-static`. The focused Linux
+  action also selects the new tool tests.
+- The Android JUnit report checker now requires the new
+  `RouterControlOpTest`, `CommentPresentationTest`,
+  `RouterComponentAuthorityTest` and `RouterControlClientDeviceTest`
+  suites/cases in their respective lanes. The sanitizer matrix and
+  distribution-floor configure enable `I2PD_BUILD_MAIL=ON`; the HTTP fuzzer
+  covers all five tunnel modes and the privsep fuzzer exercises network
+  batch decoding. `tests/check-i18n.cmake` ordering and the protected
+  literal boundary were corrected so the compile-free i18n checker passes;
+  `test-privsep-openbsd-imsg` now uses bounded `CopyString`.
+  `tests/check-build-system.cmake` also pins the new tool test
+  registrations, and its unsafe C-string scanner plus the
+  `check-control-security.cmake` regexes now use supported CMake
+  whitespace classes instead of the ineffective `[[:space:]]` spelling;
+  both compile-free checkers pass with the corrected patterns. All
+  compile-free static checks and documentation link/navigation checks pass
+  locally. No local compilation, CTest, sanitizer, fuzzer, Gradle or device
+  run was performed.
+- CI audit and read-only source reviews identified further unimplemented
+  items (R8 keep rules, grant-capable SAF provider/device tests, API 33/34
+  instrumentation, firewall syntax lanes, live Java-peer and static/regular
+  RPM/OpenBSD port/service-start lanes, multi-UID worker isolation,
+  delegated-storage and daemonization lifetime gaps, and multiple
+  protocol/concurrency divergences); these remain Pending/static and are
+  not claimed validated.

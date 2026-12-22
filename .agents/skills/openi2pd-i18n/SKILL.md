@@ -42,6 +42,7 @@ translations.
   `tests/test-i18n-locale.cpp`, `tests/check-i18n.cmake`,
   `i18n/check-i18n-catalogs.pl` (key/plural coverage authority) and
   `android/tools/check-android-locales.pl`.
+- Current `TODO.md`, `ROADMAP.md` and `PROGRESS.md` rows for this subsystem.
 
 ## Reference sources
 
@@ -310,11 +311,12 @@ affirmative keys in localized confirmation prompts.
 - Do not add `Locale.setDefault`, process-wide configuration updates or a
   second locale override path.
 - Do not use byte counts for TUI columns or split a UTF-8 sequence.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do
-  not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies or fetch/vendor code locally to enable a build or
-  test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths
-  unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by
+  [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those
+  operations, and only the coordinator may do so with explicit user
+  authorization. Preserve LICENSE/NOTICE/provenance and technical
+  identifiers/paths unless an approved migration exists. Inspect
+  `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -369,3 +371,9 @@ unchanged. A standalone key is insufficient context for translators.
 For a translated countdown, append the separator and the formatted
 value independently. The TUI source contract also covers the variadic
 translation overload, even though its return type owns the result.
+
+Keep `i18n-catalog-fixtures` registered in CTest, the Perl syntax and
+optional critic inventories, and the `skills-static` lane. Catalog
+checker changes must update the negative fixtures and the literal
+fixture loaded by `check-i18n.cmake`; do not leave a new `.t` file
+discovered only by the portability scan.

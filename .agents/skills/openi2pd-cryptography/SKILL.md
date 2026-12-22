@@ -535,15 +535,15 @@ cannot establish successful export of its private scalar.
 
 ## Do not
 
-- Do not compile, run CTest, sanitizers, fuzzers, Java peers or validators
-  locally.
+- Do not compile, configure, build, run CTest, sanitizers, fuzzers, Java
+  peers or dynamic validators locally. Compile-free checks required by
+  `AGENTS.md` may run locally.
 - Do not disable signature/AEAD verification, lower key sizes, reuse nonces,
   accept unknown critical fields or add a cleartext fallback.
 - Do not add a new cryptographic dependency or runtime download without an
   approved task, license review and CI build lane.
 - Do not copy Java/GPL implementation text; implement from the specification.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

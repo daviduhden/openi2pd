@@ -568,10 +568,10 @@ the prepared target count from the exact published run count.
 - Do not make an option silently change a wire/persisted format or a security
   boundary.
 - Keep every workflow, including the compile-free `agent-maintenance.yml`
-  gate, `workflow_dispatch`-only. Use `openi2pd-ci` for workflow trigger policy
+  gate, manual-only (`workflow_dispatch`; `workflow_call` only in dedicated
+  reusable workflows invoked manually). Use `openi2pd-ci` for workflow trigger policy
   and validation.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -593,6 +593,19 @@ Use `BUILD`/`DEPS`/D or the architecture area. Record target/option changes,
 consumers, test registration and platform lanes. Propose a dated `PROGRESS.md` entry and any `TODO.md`/`ROADMAP.md` changes to the coordinator; append them only when explicitly assigned; subagents report proposed rows to the coordinator.
 
 Record the exact AGENTS.md `Tracking states` value and state which validations were not run; do not collapse them into “pending”.
+
+`WITH_FUZZERS=ON` requires `WITH_TORRENTS=ON` as well as
+`BUILD_TESTING=ON`, ASan and UBSan. The three torrent fuzz targets
+compile to no-op stubs under `NO_TORRENTS`; reject that configuration
+instead of accepting false coverage. The Android configuration in the
+top-level CMake graph must match the Gradle wrapper: host libraries,
+tools, tests and binaries are disabled, Torrents and UPnP are enabled,
+and the wrapper prepends its dependency prefix instead of discarding a
+caller-provided `CMAKE_PREFIX_PATH`.
+
+Compile-free recursive inventories set `CMP0009 NEW` before
+`file(GLOB_RECURSE ...)`, including helper scripts included from other
+static checks, so directory symlinks are not followed.
 
 ## References
 

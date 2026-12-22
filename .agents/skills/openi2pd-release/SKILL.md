@@ -90,12 +90,14 @@ test, dispatch workflows, or modify tracked files.
 - Keep the product version centralized in `libi2pd/version.h`. Do not
   change I2P wire version, network ID, IPC version, persisted formats,
   ABI/SOVERSION or dependency versions merely for a product bump.
-- Preserve the configured Git `user.name`, `user.email` and signing
-  settings. Do not add agent authorship or co-author trailers.
-- All workflows remain `workflow_dispatch`-only; `workflow_call` is not an
-  allowed trigger (reusable logic lives in composite actions under
-  `.github/actions/`). A tag must not trigger automatic CI. Publication stays
-  manual through GitHub CLI or a separately authorized publish workflow.
+- Git identity, no-agent-attribution, branch and publication rules are owned
+  by [AGENTS.md](../../../AGENTS.md#stable-releases-on-main) and its Hard
+  rules; follow those rules instead of duplicating them here.
+- Entry workflows remain `workflow_dispatch`-only; `workflow_call` is allowed
+  only in dedicated `reusable-*.yml` workflows referenced by manual dispatch.
+  Shared steps remain composite actions under `.github/actions/`. A tag must
+  not trigger automatic CI. Publication stays manual through GitHub CLI or a
+  separately authorized publish workflow.
 - Generate binary artifacts only through manually dispatched CI on the
   published candidate. Verify artifact provenance, file names, checksums,
   notices, signatures, APK certificates and absence of debug/test files.
@@ -186,7 +188,8 @@ Record candidate commits, run IDs/results, release decisions and remaining
 blockers in `PROGRESS.md`, `TODO.md`, `ROADMAP.md`, `docs/ci/` and
 `docs/release/4.0.0-readiness.md`. Subagents report proposed tracking
 changes to the coordinator; they do not edit those files or perform Git
-operations.
+operations. Record the exact AGENTS.md `Tracking states` value and state
+which validations were not run; never collapse those states into "pending".
 
 ## References
 

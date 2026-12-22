@@ -419,16 +419,16 @@ display pending or failed settings writes alongside the applied values.
 
 ## Do not
 
-- Do not compile, run CTest, the console, sanitizers, fuzzers or validators
-  locally.
+- Do not compile, configure, build, run CTest, the console, sanitizers,
+  fuzzers or dynamic validators locally. Compile-free checks required by
+  `AGENTS.md` may run locally.
 - Do not reintroduce an HTTP admin console, web assets, HTML/CSS/JS, Node/V8,
   QuickJS or a browser bridge.
 - Do not install the TUI as a service, start a second router instance or let it
   open files/peer connections directly.
 - Do not leak keys, private identities, raw paths or file descriptors through
   status/log responses.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

@@ -2145,8 +2145,10 @@ Debian package built and passed Lintian/DEP-8 but its remove assertion failed
 because it checked an empty package-owned directory; the workflow now seeds a
 private marker to test actual state preservation. Debian configure also
 reported unset CMake CMP0167. Corrections are recorded as CE-044/046/047 and
-CW-006/007; the OpenBSD Boost.Asio linker warning remains an external finding
-(CW-004). These local changes are static only and await CI on a revision that
+CW-006/007; the OpenBSD Boost.Asio linker warning (CW-004) is a historical
+dependency-formatter path avoided by the project formatter, and later
+published OpenBSD runs were warning-free. These local changes are static only
+and await CI on a revision that
 contains them. The earlier Android locale failure is fixed in the current
 worktree but likewise remains unvalidated remotely.
 

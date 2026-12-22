@@ -164,10 +164,11 @@ limitation; do not substitute local execution. Ask for:
 - Preserve pledge/unveil ordering, fd4 root handoff, post-pledge `sendfd`/
   `recvfd` restrictions and LibreSSL 4.0+/OpenSSL 4.x compatibility.
 - The OpenBSD linker warning for `strcat()` originates in Boost.Asio's
-  `socket_ops::inet_ntop` implementation included by `SOCKS.cpp`, not a direct
-  first-party call. Keep it dependency-owned in the warning inventory; do not
-  suppress the linker warning or patch an installed Boost tree. Revisit only
-  with a maintained upstream fix or a narrow supported adaptation.
+  inline `socket_ops::inet_ntop` formatter. Avoid instantiating Asio
+  address/endpoint formatting on POSIX; use `FormatAddress`/`FormatEndpoint`
+  and the typed `LogPrint` overloads. Published OpenBSD runs after
+  `ffeb657b` were warning-free, including strict-warnings runs. Do not
+  suppress the linker warning or patch installed Boost.
 - Unsupported sandbox paths must return CTest SKIP (77), never a false pass.
 - OpenBSD compilation, service lifecycle, TUI and storage-broker runtime
   evidence remain pending manual CI.
@@ -196,15 +197,21 @@ limitation; do not substitute local execution. Ask for:
 - Remaining: broker respawn for router/data, and TUI/I2PControl sockets inside
   a storage-unveiled datadir are still a named-socket isolation gap.
 
+- OpenBSD `imsg_get_fd()` detaches a descriptor from the imsg buffer and
+  `imsg_free()`/`ibuf_free()` closes any remaining descriptor. Adopt this
+  ownership in `OpenBSDImsg` and reject non-AF_UNIX, listening, queued and
+  policy-forbidden descriptors. Keep OpenBSD worker spawns before the
+  one-way creation barrier and never assume pledge/unveil survives execve.
+
 ## Do not
 
-- Do not compile, run CTest, `systemd-analyze`, rc.d, package or validators
-  locally.
+- Do not compile, configure, build, run CTest, `systemd-analyze`, rc.d,
+  packages or dynamic validators locally. Compile-free checks required by
+  `AGENTS.md` may run locally.
 - Do not add promises or unveiled paths merely to silence a failure.
 - Do not replace a failed sandbox with an unsandboxed fallback.
 - Do not claim OpenBSD runtime validation without the manual VM/CI evidence.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

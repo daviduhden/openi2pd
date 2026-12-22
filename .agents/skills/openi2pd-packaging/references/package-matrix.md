@@ -7,7 +7,7 @@ openi2pd package and service matrix.
 # Package and service matrix
 
 Use with `SKILL.md`. This is a static inventory; package/service execution is
-manual CI or disposable-host work.
+manual GitHub Actions CI only.
 
 ## Package surfaces
 
@@ -56,8 +56,8 @@ A path change requires migration, compatibility symlinks/dual-read and tests.
 - Debian: `dpkg-buildpackage`, `lintian`, `autopkgtest`, `dpkg -L`, conffile
   and upgrade/remove/purge checks.
 - systemd: `systemd-analyze verify`; start/stop/restart/status/reload.
-- OpenRC/runit/s6/s6-rc/Shepherd/SysV: start/stop/restart/status/reload on a
-  disposable host; signal/shutdown ordering.
+- OpenRC/runit/s6/s6-rc/Shepherd/SysV: start/stop/restart/status/reload in
+  manual GitHub Actions CI; signal/shutdown ordering.
 - OpenBSD: rc.d lifecycle, pidfile, sandbox paths, TUI/log worker, and the
   external `port/` merge template (`PLIST`, `@rcscript`, `@sample`).
 - No TUI unit/init script; no duplicate daemon; no service auto-start on

@@ -458,18 +458,32 @@ worker exit; retain both without removing containment to change results.
   and snapshot accessors; `Start()` is single-use and serialized by
   `m_LifecycleMutex` with `Stop()`. Retired channels must not be touched.
 
+- Windows `ConnectBound` must query the named-pipe server PID/session
+  directly rather than opening the supervisor token from a low-privilege
+  worker. The named-pipe receive buffer is exactly the maximum frame size;
+  synchronous write/read failures and failed typed refusals close the
+  channel. Linux network/stream workers validate canonical addresses,
+  handle idle timeouts without exiting, and answer unauthorized/duplicate
+  configuration with bounded typed refusals while preserving generation and
+  descriptor fencing.
+- Linux daemonization must not occur after process-owned storage workers
+  have been spawned; their PID/wait authority would leave the final daemon.
+  The Linux supervisor still lacks a live network/write sandbox, and
+  OpenBSD/Windows close-on-exec and descriptor ownership rules remain
+  platform-specific review points.
+
 ## Do not
 
-- Do not compile, run CTest, sanitizers, console/pipe tests or validators
-  locally.
+- Do not compile, configure, build, run CTest, sanitizers, console/pipe
+  tests or dynamic validators locally. Compile-free checks required by
+  `AGENTS.md` may run locally.
 - Do not lower DACL protection, disable peer checks, inherit arbitrary handles
   or fall back to a weaker transport.
 - Do not add a service that runs the TUI, a second router instance or an
   auto-start trigger.
 - Do not claim Windows/Linux runtime validation from a cross-compile or static
   review.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

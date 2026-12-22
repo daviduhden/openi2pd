@@ -1194,17 +1194,17 @@ so asynchronous lookups complete even when registration is refused.
 
 ## Do not
 
-- Do not compile, run CTest, sanitizers, fuzzers, Gradle or project validators
-  locally. Run the shared agent-knowledge validator when required by the
-  repository maintenance contract; it does not build or execute product code.
+- Do not compile, configure, build, run CTest, sanitizers, fuzzers,
+  Gradle or dynamic project validators locally. Compile-free checks required
+  by `AGENTS.md`, including the shared agent-knowledge validator, may run
+  locally.
 - Do not weaken bounds, signature/AEAD checks, `pledge`/`unveil`, sandbox
   policy, credential checks or resource limits.
 - Do not add `continue-on-error`, ignore a sanitizer finding or delete a test
   to obtain a green result.
 - Do not ship a new wire or persisted format without a specification,
   migration and compatibility test.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

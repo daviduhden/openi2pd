@@ -333,10 +333,10 @@ of manager startup and of the existing start-limit settings.
   permissions.
 - Do not claim package/service validation from a manifest inspection.
 - Keep every workflow, including the compile-free `agent-maintenance.yml`
-  gate, `workflow_dispatch`-only. Use `openi2pd-ci` for workflow trigger policy
+  gate, manual-only (`workflow_dispatch`; `workflow_call` only in dedicated
+  reusable workflows invoked manually). Use `openi2pd-ci` for workflow trigger policy
   and validation.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -401,3 +401,10 @@ artifact as a release candidate.
 Check invoke-rc.d flags against the generated Pre-Depends field in the
 same control archive. The debhelper substitution can be empty even
 when the generated maintainer scripts pass --skip-systemd-native.
+The static musl package installs the same systemd/init integration and
+therefore also needs `init-system-helpers (>= 1.54~)` in `Pre-Depends`,
+pinned by `tests/check-packaging.cmake` alongside the main package.
+
+When checking a static ELF with `file`, accept both `statically linked`
+and `static-pie linked`; pin both spellings in the workflow and the
+packaging checker so a non-PIE build is not rejected.

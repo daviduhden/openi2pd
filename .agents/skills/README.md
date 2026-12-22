@@ -81,16 +81,21 @@ by `openi2pd-tui`.
 
 ## Working contract
 
-- Read the selected `SKILL.md`, then only the referenced material needed for
-  the task.
-- Launch at least one read-only reconnaissance subagent when subagents are
-  available. Split independent implementation work across owners; do not let
-  two agents edit the same file.
+- Read `AGENTS.md` `## Mandatory operating policy`, the selected `SKILL.md`
+  and only the referenced material needed for the task. Consult `TODO.md`,
+  `ROADMAP.md`, `PROGRESS.md` and applicable instructions before editing.
+- Launch at least one read-only reconnaissance subagent before modifying
+  code when subagents are available; distribute broad work across
+  specialized subagents with disjoint files and let the coordinator review
+  and integrate every result. Do not let two agents edit the same file.
+- Implement real fixes and prepared regressions instead of stopping at a
+  descriptive audit unless the task is explicitly read-only. Search the
+  repository for equivalent patterns whenever a defect or warning is found.
 - Every repository change performs the mandatory `Continuous Agent & Skills
-  Maintenance` procedure in `AGENTS.md` and includes a substantive update to
-  at least one relevant instruction or skill file. The manual maintenance gate
-  checks structure, changed paths and local references; semantic relevance
-  remains an explicit review obligation.
+  Maintenance` procedure in `AGENTS.md`, updates affected instructions or
+  skills with substantive reusable knowledge, and keeps tracking documents
+  coherent. The manual maintenance gate checks structure, changed paths and
+  local references; semantic relevance remains an explicit review obligation.
 - Never duplicate normative policy. Link the single `AGENTS.md` owner and keep
   only the subsystem procedure, file map, invariant or review step here. A
   rule change updates the owner and removes stale copies in the same
@@ -98,10 +103,17 @@ by `openi2pd-tui`.
   restated.
 - Do not compile, configure a build, run CTest, Gradle, sanitizers, fuzzers or
   dynamic project tests locally. Compile-free structural checks required by
-  `AGENTS.md` may and should run locally. Other dynamic validation is dispatched
-  manually in CI.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; only the coordinator may perform explicitly authorized Git or release operations. Inspect `git status`/`git diff` and preserve existing worktree changes.
-- Do not install dependencies or fetch/vendor code locally to enable a build, test or inspection; no hidden downloads.
+  `AGENTS.md` may and should run locally. Inspect historical GitHub Actions
+  evidence read-only with `gh` during triage; never dispatch or mutate remote
+  state without explicit authorization.
+- Git, worktree, commit, tag, push and release rules are owned by
+  `AGENTS.md` Hard rules and Stable releases; subagents never perform those
+  operations, and only the coordinator may do so with explicit user
+  authorization using the configured Git identity. Inspect `git status`/`git diff`
+  and preserve existing worktree changes.
+- Do not install dependencies or fetch/vendor code locally to enable a build,
+  test or inspection; no hidden downloads. Preserve LICENSE/NOTICE/provenance
+  and technical identifiers/paths unless an approved migration exists.
 - Record code as implemented by static analysis separately from pending CI
   compilation, pending CI tests and validated-by-CI states.
 - Keep `TODO.md`, `ROADMAP.md` and `PROGRESS.md` coherent. Subagents report

@@ -514,8 +514,7 @@ a false positive. This checker does not resolve C++ symbol tables.
 - Do not add Python, CPAN, Node, a runtime download or a hidden checkout.
 - Do not add an HTTP/web admin console or cleartext torrent/RPC path.
 - Do not execute generated firewall rules or require root in a test.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -597,3 +596,9 @@ For SAM account changes, keep the locked descriptor in the replacement
 routine through the final identity check and rename. Test duplicate
 rejection with an available staging directory so a collision cannot
 accidentally satisfy the negative case.
+
+Keep `tools-common`, `tools-hardening`, `tools-getopt`, `tools-cli`,
+`tools-smoke`, `tools-regressions` and `tools-inventory` registered on
+every platform that builds tools. Add behavior regressions to the
+appropriate existing target rather than leaving a new fixture file
+unreferenced; preserve the sanitizer report pattern on each test.

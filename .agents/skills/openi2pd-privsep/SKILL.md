@@ -612,18 +612,34 @@ the direct file as a fallback.
   `Start()` is one-shot under `m_LifecycleMutex`; snapshot accessors avoid
   returning references into state reset by `Stop()`/`ReleaseWorker()`.
 
+- Endpoint channels now enforce descriptor presence/kind on both send and
+  receive, reject pre-queued records with a nonblocking peek, and close the
+  channel on violation-budget exhaustion. Keep `MessageSpec` validation and
+  send-side checks synchronized with the registry; rejected decoded payloads
+  are cleansed before discard. OpenBSD imsg adoption rejects non-AF_UNIX,
+  listening and pre-queued descriptors, and a received descriptor is
+  detached before `imsg_free` and closed exactly once on decode failure.
+- Windows `ConnectBound` verifies the server PID/session without opening the
+  supervisor token from the container; pipe receives use exactly the max
+  frame size, failed pipe I/O closes the channel, and worker standard
+  handles are explicitly listed. Stream/network workers continue after idle
+  timeouts and answer unauthorized/duplicate frames with bounded typed
+  refusals. Daemonization with pre-spawned storage workers, isolated stdout
+  logging, Linux supervisor confinement and Windows monitor/restart loops
+  remain open review boundaries.
+
 ## Do not
 
-- Do not compile, run CTest, sanitizers, process tests or project validators
-  locally.
+- Do not compile, configure, build, run CTest, sanitizers, process tests
+  or dynamic validators locally. Compile-free checks required by `AGENTS.md`
+  may run locally.
 - Do not weaken `pledge`/`unveil`, seccomp/Landlock, DACLs, peer checks,
   descriptor closure or worker authorization.
 - Do not add a generic privileged RPC surface, an inherited directory fd after
   sandboxing or an unauthenticated restart path.
 - Do not claim network/storage/crypto separation until those workers and
   negative tests exist.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

@@ -858,14 +858,14 @@ a new advertised network capability.
 
 ## Do not
 
-- Do not compile, run CTest, interop scripts, Java peers or project validators
-  locally.
+- Do not compile, configure, build, run CTest, interop scripts, Java
+  peers or dynamic validators locally. Compile-free checks required by
+  `AGENTS.md` may run locally.
 - Do not touch the public I2P network from tests or examples.
 - Do not change I2P wire/persisted formats without a specification reference
   and migration/compatibility test.
 - Do not claim “fully compatible” from a fixture pass or a source comparison.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

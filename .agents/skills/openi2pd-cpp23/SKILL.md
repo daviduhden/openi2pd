@@ -475,16 +475,16 @@ rejected session can increase the ticket count after a status read.
 
 ## Do not
 
-- Do not compile, configure, run CTest, sanitizers, fuzzers or project scripts
-  locally.
+- Do not compile, configure, build, run CTest, sanitizers, fuzzers or
+  dynamic project scripts locally. Compile-free checks required by
+  `AGENTS.md` may run locally.
 - Do not copy Java architecture or accidental behavior into C++.
 - Do not weaken bounds checks, signature/AEAD verification, `pledge`/`unveil`,
   sandbox policy or untrusted-input limits.
 - Do not perform repository-wide formatting or unrelated renames.
 - Keep OpenBSD and LibreSSL viable; do not introduce OpenSSL-only APIs
   without the existing feature-selected LibreSSL fallback.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 

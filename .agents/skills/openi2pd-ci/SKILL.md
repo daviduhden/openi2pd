@@ -1,6 +1,6 @@
 ---
 name: openi2pd-ci
-description: Use when changing openi2pd manual GitHub Actions workflows, CTest label integration, sanitizer or fuzzer jobs, or triaging CI logs with GitHub CLI after explicit authorization.
+description: Use when changing openi2pd manual GitHub Actions workflows, CTest label integration, sanitizer or fuzzer jobs, or examining historical CI errors, warnings and failures with GitHub CLI.
 ---
 
 ## Maintenance & Continuous Learning
@@ -22,15 +22,18 @@ coordinator.
 
 Read [`../../../AGENTS.md`](../../../AGENTS.md) first. The static-only policy
 applies: an implementation agent may edit workflows and prepare tests, but may
-not dispatch, compile, run CTest, invoke sanitizers/fuzzers or call
-`gh workflow run` locally or remotely without explicit authorization.
+not compile, configure, run CTest or invoke sanitizers/fuzzers locally.
+Read-only `gh` inspection of historical runs, jobs, logs and artifacts is part
+of mandatory triage, including successful-job warnings; never dispatch,
+rerun, cancel or mutate remote state without explicit authorization.
 
 ## Inspect first
 
 - `.github/workflows/build-linux.yml`, `build-android.yml`,
   `validation.yml`, `build-linux-openssl3.yml`, `build-linux-openssl4.yml`,
   `build-openbsd.yml`, `build-windows.yml`, `packaging.yml`,
-  `agent-maintenance.yml`, `crypto-tsan.yml` and `security.yml`; the local
+  `release-preparation.yml`, `agent-maintenance.yml`, `crypto-tsan.yml` and
+  `security.yml`; the local
   composite actions under `.github/actions/`; `.github/dependabot.yml`,
   `.github/SECURITY.md`, `.github/ISSUE_TEMPLATE/config.yml` and
   `docs/security/github-security.md`.
@@ -64,8 +67,10 @@ limitation; do not substitute local execution. Ask for:
 4. packaging/service/Android steps and their dependencies;
 5. existing run IDs/logs and whether they predate the current revision.
 
-Ask for line references and exact job names. Do not let them dispatch a
-workflow, run `gh`, build or test.
+Ask for line references and exact job names, and require historical run/job
+evidence tied to each executed SHA. Read-only `gh` log inspection is
+permitted and expected; never let reconnaissance agents dispatch or mutate a
+workflow, build or test.
 
 ## Parallel implementation
 
@@ -97,7 +102,9 @@ workflow, run `gh`, build or test.
   and run in manual CI; report generator coverage and unresolved warnings.
 
 - Every workflow, including the compile-free `agent-maintenance.yml` gate,
-  remains `workflow_dispatch`-only. The maintenance gate runs the Perl
+  remains manual-only (`workflow_dispatch`, plus `workflow_call` only in
+  dedicated `reusable-*.yml` workflows called by manual dispatch). The
+  maintenance gate runs the Perl
   validator contract and structural checks, never native/JVM builds or product
   tests. `check-workflows.pl` rejects every other trigger, so adding one needs
   an explicit policy and checker update.
@@ -204,7 +211,7 @@ workflow, run `gh`, build or test.
 - Keep jobs reproducible: pinned toolchains/dependencies where practical, no
   hidden downloads into the source tree, bounded timeouts.
 - Add negative/failure-path tests, not only smoke checks.
-- Keep `Fuzzing` and sanitizer jobs manual and separate; do not fold them into a
+- Keep `fuzz-smoke` and sanitizer jobs manual and separate; do not fold them into a
   push-triggered job.
 - Keep `agent-skills-static` (frontmatter, required sections, links, reference
   closure and policy pointers), `language-modernization-static` (AGENTS.md
@@ -764,9 +771,11 @@ and termination stack still do not identify the failing initializer.
   `strings`, `file` or `nm` output to a temporary file before grepping.
 - Review trigger parsing against the current AGENTS policy, including
   reusable events: a dispatch declaration must not let a second event pass
-  unchecked. Keep a negative fixture that adds `workflow_call` to an
-  otherwise valid workflow. Manual results never validate an unpublished
-  local tree.
+  unchecked. Allow `workflow_call` only in dedicated `reusable-*.yml` files
+  referenced by a manual `workflow_dispatch` workflow; keep a negative fixture
+  that adds `workflow_call` to an otherwise valid entry workflow and reject
+  `secrets: inherit`. Manual results never validate an unpublished local
+  tree.
 
 
 - Start a compile-failure triage with the real manual runs:
@@ -837,16 +846,18 @@ and termination stack still do not identify the failing initializer.
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic
   project tests locally. Compile-free structural checks required by
   `AGENTS.md` may run locally.
-- Do not dispatch or watch a workflow, read remote logs with `gh`, or otherwise
-  act on GitHub without explicit coordinator authorization.
+- Do not dispatch, rerun, cancel or watch a workflow, or otherwise mutate
+  GitHub state, without explicit coordinator authorization. Read-only `gh`
+  examination of historical errors, warnings and failures is required for
+  triage and must not copy secrets or full logs into the tree.
 - Do not add `push`, `pull_request`, `schedule`, `repository_dispatch` or
-  `workflow_call` triggers. Keep `workflow_dispatch` as the only trigger.
-  This includes CodeQL and dependency-review workflows; use explicit manual
-  inputs instead of automatic pull-request triggers.
+  other automatic triggers. Keep entry workflows `workflow_dispatch`-only and
+  restrict `workflow_call` to dedicated `reusable-*.yml` files referenced by a
+  manual workflow. This includes CodeQL and dependency-review workflows; use
+  explicit manual inputs instead of automatic pull-request triggers.
 - Do not hide a failure by deleting a test, weakening an assertion or
   suppressing warnings.
-- Do not create commits, tags, releases, worktrees or temporary commits, and do not push; inspect `git status`/`git diff` before editing.
-- Do not install dependencies, fetch/vendor code or perform hidden downloads to enable a local build or test. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists (AGENTS.md).
+- Git, worktree, commit, tag and push rules are owned by [AGENTS.md](../../../AGENTS.md#hard-rules); subagents never perform those operations, and only the coordinator may do so with explicit user authorization. Preserve LICENSE/NOTICE/provenance and technical identifiers/paths unless an approved migration exists. Inspect `git status`/`git diff` before editing.
 
 ## Prepare for CI
 
@@ -1011,3 +1022,64 @@ classifying any watch exit as a job failure.
 For a missing source expression after a time-unit change, inspect
 the helper and its consumer independently. Require ordering within
 the specific sender from clock capture to guarded serialization.
+
+Run `perl tools/tests/perl-portability.t` in both the validation
+`skills-static` lane and `agent-maintenance.yml`; a change confined to
+workflow or script files must not wait for an optional build lane to
+enforce the host-language policy. Keep the step name free of the
+forbidden interpreter token because `check-workflows.pl` scans active
+step text as well as commands.
+
+For pinned Windows rebuilds, overlay the complete
+`.github/actions/stage-candidate` action (`action.yml` and
+`version.cmake`), not only the action entry point. Keep the exact
+`.workflow-stage/.github/actions/stage-candidate/action.yml` marker
+that `check-workflows.pl` pins while copying every helper file.
+
+Interoperability peer executables must call
+`i2pd_enable_sanitizers()` and every interop CTest must carry
+`FAIL_REGULAR_EXPRESSION "${I2PD_SANITIZER_REPORT}"`; otherwise the
+peer links an instrumented archive without runtime flags or a child
+sanitizer report cannot fail the test.
+
+A selected Win32 regression belongs in the CMake registration, MSVC
+filter, PageHeap list, uploaded executable artifacts and the
+compile-free `skills-static` step together. Keep the expected regex in
+`tests/read-msvc-test-pattern.cmake` byte-for-byte synchronized with the
+workflow filter.
+
+The static-musl verification accepts both `statically linked` and
+`static-pie linked` from `file`; pin both spellings in
+`tests/check-packaging.cmake`. The agent-knowledge validator's
+infrastructure exemption names the real `.github/workflows/
+agent-maintenance.yml` file; a nonexistent historical workflow name
+does not exempt maintenance-only changes.
+
+The manual Linux workflow includes a `no-torrents` reduced build and
+test job. Keep `WITH_TORRENTS=OFF` in a real manual lane because
+`NO_TORRENTS` guard holes compile only in that configuration.
+
+For Android APK verification, inspect every `classes*.dex` in both
+debug and release APKs for the DEX header/version and forbidden Java 25
+bootstraps, and compare the packaged `libi2pd.so` exported `Java_*`
+symbols against the complete checked-in JNI header list. The Java 25
+probe stays API-29-safe, requires `od`, accepts the app's sealed,
+record, enum-switch and `case null` forms, and scans its D8/R8 DEX
+outputs. `check-config.sh` rejects reflection/method-reference/API
+forms that evade simple member-call patterns.
+
+Keep the tool hardening and catalog-fixture tests registered where both
+CTest and Perl lanes discover them: `tools-common`, `tools-hardening`,
+`i18n-catalog-fixtures` and `control-log-privacy-static`. Validate
+workflow input shapes and bounds before use, give every entry workflow a
+non-cancelling `concurrency` block, and keep the compile-free static
+checker synchronized when workflow step names or evidence markers move.
+
+The Android JUnit checker requires the current unit suites
+(`RouterControlOpTest`, `CommentPresentationTest`) and device suites
+(`RouterComponentAuthorityTest`, `RouterControlClientDeviceTest`) in
+addition to SAF broker coverage; a generic "some test ran" report is not
+enough. Sanitizer and distribution-floor builds enable
+`I2PD_BUILD_MAIL=ON` so `test-mail` is part of the matrix. The HTTP fuzzer
+covers all five tunnel transformer modes and the privsep fuzzer covers
+network/stream batch parsing.
