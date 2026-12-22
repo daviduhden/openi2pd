@@ -59,6 +59,21 @@ struct NetworkBatch
 		return writer.Data ();
 	}
 
+	/*
+	 * Family, port and address-byte shape shared by wire decoding and the
+	 * local datagram admission path. An IPv4 address must be right-padded
+	 * with zeroes; an IPv6 address must not use the IPv4-mapped prefix.
+	 */
+	static bool IsWellFormedAddress (const Address & address)
+	{
+		if (!address.port) return false;
+		const auto zero = [] (uint8_t b) { return b == 0; };
+		if (!address.v6)
+			return std::all_of (address.ip.begin () + 4, address.ip.end (), zero);
+		return !(std::all_of (address.ip.begin (), address.ip.begin () + 10, zero) && address.ip[10] == 255
+			&& address.ip[11] == 255);
+	}
+
 	/// Validate every entry before authorizing any socket operation.
 	static std::optional<NetworkBatch> Parse (
 		const Message & message, MessageType type, uint32_t request, uint64_t expectedGeneration, uint8_t submitted = 0)
@@ -87,17 +102,13 @@ struct NetworkBatch
 			auto family = reader.ReadU8 ();
 			auto port = reader.ReadU16 ();
 			auto ip = reader.ReadRaw (16);
-			if (!family || (*family != 4 && *family != 6) || !port || !*port || !ip) return { };
+			if (!family || (*family != 4 && *family != 6) || !port || !ip) return { };
 			auto & item = result.entries[i];
 			auto & address = item.address;
 			address.v6 = *family == 6;
 			address.port = *port;
 			std::memcpy (address.ip.data (), ip->data (), 16);
-			const auto zero = [] (uint8_t b) { return b == 0; };
-			if (!address.v6 && !std::all_of (address.ip.begin () + 4, address.ip.end (), zero)) return { };
-			if (address.v6 && std::all_of (address.ip.begin (), address.ip.begin () + 10, zero) && address.ip[10] == 255
-				&& address.ip[11] == 255)
-				return { };
+			if (!IsWellFormedAddress (address)) return { };
 			if (configure)
 			{
 				if (i && address.v6 == result.entries[0].address.v6) return { };

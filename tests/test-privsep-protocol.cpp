@@ -58,6 +58,23 @@ void ExpectDecodeError (const std::string & frame, ErrorCode expected)
 
 static void CheckNetworkBatches ()
 {
+	NetworkBatch::Address address;
+	address.port = 4000;
+	assert (NetworkBatch::IsWellFormedAddress (address));
+	address.ip[4] = 1;
+	assert (!NetworkBatch::IsWellFormedAddress (address));
+	address = { };
+	address.port = 4001;
+	address.v6 = true;
+	address.ip[15] = 1;
+	assert (NetworkBatch::IsWellFormedAddress (address));
+	address.ip[10] = 0xff;
+	address.ip[11] = 0xff;
+	assert (!NetworkBatch::IsWellFormedAddress (address));
+	address.ip[10] = address.ip[11] = 0;
+	address.port = 0;
+	assert (!NetworkBatch::IsWellFormedAddress (address));
+
 	NetworkBatch config;
 	config.generation = 15;
 	config.count = 2;
@@ -97,6 +114,10 @@ static void CheckNetworkBatches ()
 	Message result { reply, 3, batch.EncodePayload (reply) };
 	assert (!NetworkBatch::Parse (result, reply, 3, 15, 1));
 	assert (NetworkBatch::Parse (result, reply, 3, 15, 2));
+	batch.sentMask = 0xff;
+	Message fullMask { reply, 4, batch.EncodePayload (reply) };
+	assert (!NetworkBatch::Parse (fullMask, reply, 4, 15, 7));
+	assert (NetworkBatch::Parse (fullMask, reply, 4, 15, 8));
 }
 
 int main ()
@@ -116,6 +137,23 @@ int main ()
 	assert (std::get<0> (*record) == 4);
 	assert (std::get<1> (*record) == 123456789);
 	assert (std::get<2> (*record) == "hello\nworld");
+
+	// Golden header vector: network byte order, magic "IP2P", current
+	// version and 16-byte layout are wire-visible and must not drift.
+	{
+		const Message empty { MessageType::Ping, 0x01020304u, { } };
+		auto header = EncodeHeader (empty);
+		assert (header.has_value ());
+		assert (header->size () == HEADER_SIZE);
+		const unsigned char expected[HEADER_SIZE] = { 0x49, 0x50, 0x32, 0x50, 0x00, static_cast<unsigned char> (PROTOCOL_VERSION),
+			0x00, 0x04, 0x01, 0x02, 0x03, 0x04, 0x00, 0x00, 0x00, 0x00 };
+		assert (*header == std::string (reinterpret_cast<const char *> (expected), sizeof (expected)));
+		auto combined = Encode (empty);
+		assert (combined.has_value () && *combined == *header);
+		assert (!EncodeHeader ({ static_cast<MessageType> (MAX_MESSAGE_TYPE + 1), 0, { } }).has_value ());
+		Message oversized { MessageType::Ping, 0, std::string (1, 'x') };
+		assert (!EncodeHeader (oversized).has_value ());
+	}
 
 	// Header validation: magic, version, type and length are checked
 	// before
@@ -397,6 +435,18 @@ int main ()
 		badCode.WriteU8 (0xff);
 		badCode.WriteString ("x");
 		assert (!DecodeError (badCode.Data ()).has_value ());
+		// The encoder clips the detail to MAX_ERROR_DETAIL, and the
+		// decoder accepts the maximum while rejecting one more byte.
+		const std::string clipped = EncodeError (
+			MessageType::TorrentStorageRequest, ErrorCode::BadField, std::string (MAX_ERROR_DETAIL + 100, 'd'));
+		auto clippedDecoded = DecodeError (clipped);
+		assert (clippedDecoded.has_value ());
+		assert (std::get<2> (*clippedDecoded).size () == MAX_ERROR_DETAIL);
+		PayloadWriter overDetail;
+		overDetail.WriteU16 (static_cast<uint16_t> (MessageType::Ping));
+		overDetail.WriteU8 (static_cast<uint8_t> (ErrorCode::BadField));
+		overDetail.WriteString (std::string (MAX_ERROR_DETAIL + 1, 'd'));
+		assert (!DecodeError (overDetail.Data ()).has_value ());
 	}
 
 	// The operation matrix is shared by every transport and endpoint.
@@ -482,6 +532,43 @@ int main ()
 		assert (std::get<1> (*decodedError) == ErrorCode::BadField);
 		attributable->second.Close ();
 		attributable->first.Close ();
+	}
+
+	// A required descriptor that is absent, or present with the wrong
+	// kind, is an attributable BadField refusal on the serving endpoint.
+	{
+		auto descriptorPair = Channel::CreatePair ();
+		assert (descriptorPair.has_value ());
+		descriptorPair->second.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+		auto config = EncodeLogConfig (false, "/tmp/openi2pd-channel-missing.log", "test");
+		assert (config.has_value ());
+		assert (descriptorPair->first.Send (Message { MessageType::ConfigureLogFd, 5, *config }).has_value ());
+		auto idle = descriptorPair->second.ReceiveWithFd (100);
+		assert (idle.has_value () && !idle->has_value ());
+		auto missing = descriptorPair->first.Receive (1000);
+		assert (missing.has_value () && missing->has_value ());
+		assert ((*missing)->type == MessageType::Error && (*missing)->requestId == 5);
+		auto missingError = DecodeError ((*missing)->payload);
+		assert (missingError.has_value ());
+		assert (std::get<0> (*missingError) == MessageType::ConfigureLogFd);
+		assert (std::get<1> (*missingError) == ErrorCode::BadField);
+
+		const int wrongKind = ::open ("/dev/null", O_RDONLY);
+		assert (wrongKind >= 0);
+		assert (descriptorPair->first.SendWithFd (Message { MessageType::ConfigureLogFd, 6, *config }, wrongKind)
+				.has_value ());
+		::close (wrongKind);
+		auto wrongIdle = descriptorPair->second.ReceiveWithFd (100);
+		assert (wrongIdle.has_value () && !wrongIdle->has_value ());
+		auto wrong = descriptorPair->first.Receive (1000);
+		assert (wrong.has_value () && wrong->has_value ());
+		assert ((*wrong)->type == MessageType::Error && (*wrong)->requestId == 6);
+		auto wrongError = DecodeError ((*wrong)->payload);
+		assert (wrongError.has_value ());
+		assert (std::get<1> (*wrongError) == ErrorCode::BadField);
+		assert (descriptorPair->second.IsOpen ());
+		descriptorPair->second.Close ();
+		descriptorPair->first.Close ();
 	}
 
 	// A tolerated refusal must not shrink the receive buffer: the frame

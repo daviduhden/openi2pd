@@ -74,11 +74,12 @@ struct PeerExpectation
  * request-issuing client need.
  *
  * `Endpoint` is what a serving worker sets: it additionally enforces
- * the per-type descriptor policy (kind and requiredness), answers an
- * attributable frame fault with a typed `Error` correlated by request
- * id instead of dropping the connection, and accounts every tolerated
- * violation against `MAX_PROTOCOL_VIOLATIONS`. Credential and
- * ancillary-data failures stay fatal in both modes.
+ * the per-type descriptor policy (kind and requiredness) on both sends
+ * and receives, answers an attributable frame fault with a typed
+ * `Error` correlated by request id instead of dropping the connection,
+ * and accounts every tolerated violation against
+ * `MAX_PROTOCOL_VIOLATIONS`. Credential and ancillary-data failures
+ * stay fatal in both modes.
  *
  * "Attributable" means magic, version, declared length and message type
  * all agree with the registry: the typed Error names the offending type,
@@ -122,9 +123,10 @@ public:
 	static Channel Adopt (int fd);
 	/*
 	 * Adopt a descriptor received from another process after validating
-	 * that it is an AF_UNIX SOCK_SEQPACKET socket with the expected peer
-	 * UID. On failure the descriptor is closed and the caller receives an
-	 * error; it is never returned half-validated.
+	 * that it is a connected, non-listening AF_UNIX SOCK_SEQPACKET socket
+	 * with the expected peer UID and no queued record or peer hangup. On
+	 * failure the descriptor is closed and the caller receives an error;
+	 * it is never returned half-validated.
 	 */
 	static i2p::expected<Channel, std::string> AdoptValidated (int fd, uint32_t expectedUid);
 
@@ -187,8 +189,9 @@ public:
 	 * The receive is bounded by @a timeoutMs. Readiness is advisory:
 	 * if recvmsg() returns EAGAIN after poll(), the receive retries
 	 * within the original deadline.
-	 * Recoverable refusal writes share that same remaining budget; they
-	 * cannot extend a finite receive deadline with a new send timeout.
+	 * Recoverable refusal writes are capped at 250 ms and use at most
+	 * the remaining receive deadline, so a refusal cannot extend a
+	 * finite receive budget with a new send timeout.
 	 * A negative timeout keeps the historical infinite-wait meaning. A
 	 * timeout returns an empty optional; transport, credential and
 	 * protocol failures return an error.
@@ -234,11 +237,13 @@ private:
 		const Message & message, int fd, bool infinite, std::chrono::steady_clock::time_point deadline);
 	/*
 	 * Reply with a typed Error and account the violation; false means
-	 * "close". `frame.type` must be a type that has a registry row: the
-	 * payload's offending-type field is decoded with the same registry, so
-	 * an unknown value would make the refusal unreadable.
-	 * The caller supplies the capped absolute receive deadline; preparing
-	 * the Error payload cannot grant a new relative timeout.
+	 * "close". Exceeding the budget closes this channel itself. `frame.type`
+	 * must be a type that has a registry row: the payload's offending-type
+	 * field is decoded with the same registry, so an unknown value would
+	 * make the refusal unreadable.
+	 * The caller supplies a deadline capped to the receive deadline and
+	 * 250 ms; preparing the Error payload cannot grant a new relative
+	 * timeout.
 	 */
 	bool RejectFrame (
 		const Message & frame, ErrorCode code, std::string_view detail, std::chrono::steady_clock::time_point deadline);

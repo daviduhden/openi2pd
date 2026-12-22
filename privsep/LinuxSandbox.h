@@ -44,9 +44,9 @@ struct LinuxSandboxProfile
 	bool allowPersistentWrites = false;
 	/*
 	 * Restrict regular-file/directory reads to delegated writable
-	 * roots and readablePaths. When set, a missing Landlock build
-	 * header or unavailable kernel ABI fails closed even if
-	 * requireLandlock is false. */
+	 * roots and readablePaths. A missing Landlock build header fails
+	 * the sandbox unconditionally; an unavailable kernel ABI fails
+	 * closed here even when requireLandlock is false. */
 	bool restrictFilesystemReads = false;
 	/* Deny every new socket/socketpair, including AF_UNIX. */
 	bool denySocketCreation = false;
@@ -80,10 +80,11 @@ struct LinuxSandboxProfile
  * backend policy for a given platform must never grant more than this
  * profile, and the profile never implies that the role already runs in
  * its own process.
- * Log, Storage and direct SSU2 Network have worker implementations.
- * Crypto serves RouterInfo signing. Admin is a policy only, and
- * Supervisor is applied only through `ApplyLinuxSupervisorSandbox`,
- * which deliberately installs no Landlock/seccomp/namespace domain.
+ * Log, Storage, direct SSU2 and direct NTCP2 Network workers exist.
+ * The Crypto profile confines RouterInfo signing and the reseed
+ * verifier. Admin is a policy only, and Supervisor is applied only
+ * through `ApplyLinuxSupervisorSandbox`, which deliberately installs
+ * no Landlock/seccomp/namespace domain.
  */
 LinuxSandboxProfile GetLinuxSandboxProfile (WorkerClass workerClass);
 #if defined(__linux__)

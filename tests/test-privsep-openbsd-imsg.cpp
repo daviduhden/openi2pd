@@ -12,13 +12,17 @@
 #include <cassert>
 #include <cerrno>
 #include <cstdint>
+#include <cstdlib>
+#include <cstring>
 #include <fcntl.h>
 #include <string>
 #include <sys/socket.h>
 #include <sys/stat.h>
 #include <sys/types.h>
+#include <sys/un.h>
 #include <unistd.h>
 
+#include "libi2pd/util.h"
 #include "privsep/OpenBSDImsg.h"
 
 using namespace i2p::privsep;
@@ -42,15 +46,44 @@ int main ()
 	assert (uid.has_value ());
 	assert (*uid == geteuid ());
 
-	// A validated adoption rejects a wrong peer uid and a non-socket.
+	// A validated adoption rejects a wrong peer uid and a non-socket, and
+	// closes every rejected descriptor exactly once.
 	{
 		int wrong[2] = { -1, -1 };
 		assert (socketpair (AF_UNIX, SOCK_STREAM, 0, wrong) == 0);
 		assert (!ImsgChannel::AdoptValidated (wrong[0], geteuid () + 1).has_value ());
+		assert (fcntl (wrong[0], F_GETFD) < 0 && errno == EBADF);
 		close (wrong[1]);
 		const int regular = open ("/dev/null", O_RDONLY | O_CLOEXEC);
 		assert (regular >= 0);
 		assert (!ImsgChannel::AdoptValidated (regular, geteuid ()).has_value ());
+		assert (fcntl (regular, F_GETFD) < 0 && errno == EBADF);
+	}
+	// Only AF_UNIX stream/seqpacket sockets are accepted; a connected
+	// foreign-family socket and a listening AF_UNIX socket are refused
+	// before fdpass or credential checks.
+	{
+		const int inet = socket (AF_INET, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		assert (inet >= 0);
+		assert (!ImsgChannel::AdoptValidated (inet, geteuid ()).has_value ());
+		assert (fcntl (inet, F_GETFD) < 0 && errno == EBADF);
+
+		char socketPath[] = "/tmp/openi2pd-imsg-listen-XXXXXX";
+		const int placeholder = mkstemp (socketPath);
+		assert (placeholder >= 0);
+		close (placeholder);
+		unlink (socketPath);
+		const int listener = socket (AF_UNIX, SOCK_STREAM | SOCK_CLOEXEC, 0);
+		assert (listener >= 0);
+		sockaddr_un address { };
+		address.sun_family = AF_UNIX;
+		assert (std::strlen (socketPath) < sizeof (address.sun_path));
+		i2p::util::CopyString (address.sun_path, sizeof (address.sun_path), socketPath);
+		assert (bind (listener, reinterpret_cast<sockaddr *> (&address), sizeof (address)) == 0);
+		assert (listen (listener, 1) == 0);
+		assert (!ImsgChannel::AdoptValidated (listener, geteuid ()).has_value ());
+		assert (fcntl (listener, F_GETFD) < 0 && errno == EBADF);
+		unlink (socketPath);
 	}
 
 	// A failed oversized compose keeps caller descriptor ownership;
@@ -89,11 +122,24 @@ int main ()
 	// is refused before a frame is queued and the channel stays usable.
 	auto unknownType = left->Send (Message { static_cast<MessageType> (0xffff), 9, { } });
 	assert (!unknownType.has_value ());
-	// Zero budget still permits one nonblocking write on an idle socket.
-	assert (left->Send (Message { MessageType::Ping, 9, { } }, -1, 0).has_value ());
-	auto stillUsable = right->Receive (1000);
-	assert (stillUsable.has_value () && stillUsable->has_value ());
-	assert ((*stillUsable)->message.requestId == 9);
+	// The descriptor policy is enforced on send before compose: a type
+	// that forbids descriptors keeps caller ownership, and a RequiredFile
+	// type cannot be sent without one.
+	{
+		const int forbidden = open ("/dev/null", O_RDONLY | O_CLOEXEC);
+		assert (forbidden >= 0);
+		auto descriptorOnPing = left->Send (Message { MessageType::Ping, 10, { } }, forbidden);
+		assert (!descriptorOnPing.has_value ());
+		assert (fcntl (forbidden, F_GETFD) >= 0);
+		close (forbidden);
+		auto missingDescriptor = left->Send (Message { MessageType::ConfigureLogFd, 11, { } });
+		assert (!missingDescriptor.has_value ());
+		// Zero budget still permits one nonblocking write on an idle socket.
+		assert (left->Send (Message { MessageType::Ping, 9, { } }, -1, 0).has_value ());
+		auto stillUsable = right->Receive (1000);
+		assert (stillUsable.has_value () && stillUsable->has_value ());
+		assert ((*stillUsable)->message.requestId == 9);
+	}
 
 	// imsgbuf_read may buffer several complete messages in one read. They
 	// must all be consumed from the user buffer before polling again.
@@ -109,13 +155,13 @@ int main ()
 		assert ((*buffered)->message.requestId == id);
 	}
 
-	const int fd = open ("/dev/null", O_RDONLY | O_CLOEXEC);
+	char filePath[] = "/tmp/openi2pd-imsg-fd-XXXXXX";
+	const int fd = mkstemp (filePath);
 	assert (fd >= 0);
+	unlink (filePath);
 	// imsg_compose(3) closes a successfully composed descriptor in the
-	// sender. ConfigureLogFd is the registry type that may carry a file
-	// descriptor; the imsg adapter is test-only and does not yet enforce
-	// the registry kind, so this exercises descriptor transport rather
-	// than policy.
+	// sender. ConfigureLogFd is the registry type that may carry a regular
+	// file descriptor, and both ends enforce its RequiredFile policy.
 	assert (left->Send (Message { MessageType::ConfigureLogFd, 8, { } }, fd).has_value ());
 	auto withFd = right->Receive (1000);
 	assert (withFd.has_value ());
@@ -124,7 +170,7 @@ int main ()
 	assert ((*withFd)->fd >= 0);
 	struct stat info { };
 	assert (fstat ((*withFd)->fd, &info) == 0);
-	assert (S_ISCHR (info.st_mode));
+	assert (S_ISREG (info.st_mode));
 	close ((*withFd)->fd);
 	return 0;
 }

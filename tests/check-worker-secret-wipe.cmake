@@ -1,5 +1,15 @@
 # See the LICENSE file at the top of the project tree for copyright
 # and license details.
+#
+# openi2pd: compile-free worker stack-secret lifetime contract.
+#
+# privsep/Worker.cpp copies the worker identity handshake into stack
+# NONCE/SIZE arrays; each copy must be followed by its StackSecretWipe
+# call on the same path so secret bytes are not left on the worker
+# stack. The checker counts the expected declarations, verifies each
+# is immediately followed by the matching wipe, and then removes each
+# expected wipe in turn to prove the guard rejects every omission.
+# It is a textual guard, not a C++ scope or control-flow proof.
 # Prepared source contract; execution belongs to manual CI.
 function(worker_stack_secrets_guarded source output)
   # Exclude the semicolon from matches so CMake lists preserve each item.

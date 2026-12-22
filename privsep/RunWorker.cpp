@@ -104,6 +104,28 @@ int RunWorker (std::string_view role, std::string_view fdArgument)
 		std::fprintf (stderr, "privsep worker: channel fd is not a SOCK_SEQPACKET socket\n");
 		return 1;
 	}
+#ifdef SO_DOMAIN
+	{
+		int domain = 0;
+		socklen_t domainLength = sizeof (domain);
+		if (getsockopt (fd, SOL_SOCKET, SO_DOMAIN, &domain, &domainLength) != 0 || domain != AF_UNIX)
+		{
+			std::fprintf (stderr, "privsep worker: channel fd is not an AF_UNIX socket\n");
+			return 1;
+		}
+	}
+#endif
+#ifdef SO_ACCEPTCONN
+	{
+		int accepting = 0;
+		socklen_t acceptingLength = sizeof (accepting);
+		if (getsockopt (fd, SOL_SOCKET, SO_ACCEPTCONN, &accepting, &acceptingLength) == 0 && accepting)
+		{
+			std::fprintf (stderr, "privsep worker: channel fd is a listening socket\n");
+			return 1;
+		}
+	}
+#endif
 	if (geteuid () == 0)
 	{
 		// Worker policies assume an already unprivileged service identity. A

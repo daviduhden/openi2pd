@@ -20,6 +20,8 @@
 #include <cerrno>
 #include <cstddef>
 #include <grp.h>
+#include <openssl/crypto.h>
+#include "Modern.h"
 #include <mutex>
 #include <pwd.h>
 #include <string_view>
@@ -37,7 +39,10 @@ namespace
 	/*
 	 * Fixed NSS scratch buffer. The first attempt uses half of it and one
 	 * ERANGE retry uses all of it, so a hostile or broken account database
-	 * cannot make the lookup grow without a limit.
+	 * cannot make the lookup grow without a limit. The scratch copy can
+	 * contain account fields (including a password field on some NSS
+	 * backends), so it is wiped before the lookup returns even though
+	 * only the numeric ids are retained.
 	 */
 	constexpr size_t LOOKUP_BUFFER_SIZE = 16384;
 
@@ -59,13 +64,18 @@ namespace
 
 	/*
 	 * Run one bounded NSS lookup (getpwnam_r/getgrnam_r share this
-	 * shape). */
-	template <typename Lookup> int LookupBounded (Lookup && lookup)
+	 * shape). The result is consumed before the scratch buffer is wiped,
+	 * and the buffer never escapes to the caller.
+	 */
+	template <typename Lookup, typename Consume> int LookupBounded (Lookup && lookup, Consume && consume)
 	{
 		std::array<char, LOOKUP_BUFFER_SIZE> buffer { };
-		const int error = lookup (buffer.data (), buffer.size () / 2);
-		if (error != ERANGE) return error;
-		return lookup (buffer.data (), buffer.size ());
+		auto wipe = i2p::modern::ScopeExit ([&] () noexcept
+			{ OPENSSL_cleanse (buffer.data (), buffer.size ()); });
+		int error = lookup (buffer.data (), buffer.size () / 2);
+		if (error == ERANGE) error = lookup (buffer.data (), buffer.size ());
+		if (error == 0) consume ();
+		return error;
 	}
 }
 
@@ -89,34 +99,53 @@ i2p::expected<WorkerCredentials, std::string> ResolveWorkerCredentials (std::str
 	const std::string userName (user);
 	struct passwd userEntry { };
 	struct passwd * userResult = nullptr;
+	bool userFound = false;
+	uint32_t resolvedUid = 0;
+	uint32_t resolvedGid = 0;
 	const int userError = LookupBounded (
 		[&] (char * buffer, size_t size)
 		{
 			userResult = nullptr;
 			return ::getpwnam_r (userName.c_str (), &userEntry, buffer, size, &userResult);
+		},
+		[&] ()
+		{
+			userFound = userResult != nullptr;
+			if (userFound)
+			{
+				resolvedUid = static_cast<uint32_t> (userEntry.pw_uid);
+				resolvedGid = static_cast<uint32_t> (userEntry.pw_gid);
+			}
 		});
 	if (userError != 0) return i2p::unexpected (std::string ("cannot resolve privsep.user"));
-	if (!userResult) return i2p::unexpected (std::string ("privsep.user does not exist"));
+	if (!userFound) return i2p::unexpected (std::string ("privsep.user does not exist"));
 	// A worker must never run as the superuser: every sandbox bypass would
 	// then be a full privilege compromise.
-	if (userEntry.pw_uid == 0) return i2p::unexpected (std::string ("privsep.user must not be the superuser"));
-	credentials.uid = static_cast<uint32_t> (userEntry.pw_uid);
-	credentials.gid = static_cast<uint32_t> (userEntry.pw_gid);
+	if (resolvedUid == 0) return i2p::unexpected (std::string ("privsep.user must not be the superuser"));
+	credentials.uid = resolvedUid;
+	credentials.gid = resolvedGid;
 
 	if (!group.empty ())
 	{
 		const std::string groupName (group);
 		struct group groupEntry { };
 		struct group * groupResult = nullptr;
+		bool groupFound = false;
+		uint32_t resolvedGidExplicit = 0;
 		const int groupError = LookupBounded (
 			[&] (char * buffer, size_t size)
 			{
 				groupResult = nullptr;
 				return ::getgrnam_r (groupName.c_str (), &groupEntry, buffer, size, &groupResult);
+			},
+			[&] ()
+			{
+				groupFound = groupResult != nullptr;
+				if (groupFound) resolvedGidExplicit = static_cast<uint32_t> (groupEntry.gr_gid);
 			});
 		if (groupError != 0) return i2p::unexpected (std::string ("cannot resolve privsep.group"));
-		if (!groupResult) return i2p::unexpected (std::string ("privsep.group does not exist"));
-		credentials.gid = static_cast<uint32_t> (groupEntry.gr_gid);
+		if (!groupFound) return i2p::unexpected (std::string ("privsep.group does not exist"));
+		credentials.gid = resolvedGidExplicit;
 	}
 	credentials.configured = true;
 	return credentials;
@@ -177,11 +206,14 @@ bool DropWorkerCredentialsInChild (const WorkerCredentials & credentials)
 {
 	if (!credentials.configured) return true;
 	// Already at the requested identity with no supplementary groups:
-	// there is nothing to drop. Skipping the calls keeps a worker that is
-	// already past its pledge (the supervisor) working, because setgroups
-	// needs superuser authority and, on OpenBSD, every one of these calls
-	// needs the id promise.
-	if (static_cast<uint32_t> (::geteuid ()) == credentials.uid
+	// there is nothing to drop. Both real and effective ids must match;
+	// a saved/real identity difference is not a complete drop. Skipping
+	// the calls keeps a worker that is already past its pledge (the
+	// supervisor) working, because setgroups needs superuser authority
+	// and, on OpenBSD, every one of these calls needs the id promise.
+	if (static_cast<uint32_t> (::getuid ()) == credentials.uid
+		&& static_cast<uint32_t> (::geteuid ()) == credentials.uid
+		&& static_cast<uint32_t> (::getgid ()) == credentials.gid
 		&& static_cast<uint32_t> (::getegid ()) == credentials.gid && ::getgroups (0, nullptr) == 0)
 		return true;
 	// setgroups(2) is restricted to the superuser. A child that is already

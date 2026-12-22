@@ -33,6 +33,7 @@ int main ()
 #include <cstdint>
 #include <cstring>
 #include <grp.h>
+#include <limits>
 #include <pwd.h>
 #include <string>
 #include <string_view>
@@ -168,6 +169,17 @@ int main (int argc, char ** argv)
 	{
 		const WorkerCredentials credentials { true, 1234, 5678 };
 		assert (DescribeWorkerCredentials (credentials) == "uid=1234 gid=5678");
+	}
+
+	// Parent authorization accepts only this unprivileged worker identity
+	// or uid 0 (the delegating root core), never a foreign uid.
+	{
+		const uint32_t self = static_cast<uint32_t> (::geteuid ());
+		assert (self != 0);
+		assert (IsAllowedParentUid (self));
+		assert (IsAllowedParentUid (0));
+		const uint32_t foreign = self == std::numeric_limits<uint32_t>::max () ? 1 : self + 1;
+		assert (!IsAllowedParentUid (foreign));
 	}
 
 	// A different identity cannot be adopted by an unprivileged process:

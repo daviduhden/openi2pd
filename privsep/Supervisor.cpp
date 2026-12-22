@@ -640,11 +640,11 @@ int RunTorrentStorageSupervisor (int fd)
 				return 1;
 			continue;
 		}
-		// A dedicated `&lt;datadir&gt;/torrents` payload root is required
-		// before the "." case can be rejected; today the torrent tunnel may
-		// request the whole data directory. Do not widen this fallback to a
-		// future router or data-storage role: those already own a narrower
-		// root.
+		// Historical broker note: "." resolved the broker root, which the
+		// old core passed as the whole data directory. Current provisioning
+		// reserves the torrents subdirectory instead; never widen a
+		// fallback to a router or data-storage role, which own narrower
+		// roots.
 		const std::string relative (*path);
 		if (relative != "." && !SafeStoragePath (relative))
 		{
@@ -733,8 +733,9 @@ int RunTorrentStorageSupervisor (int fd)
  *
  * @param fd inherited worker channel (descriptor 3 in the exec'ed
  * process).
- * @return 0 on a requested Shutdown, 1 on any protocol, credential or
- * spawn failure; the caller must treat both as the end of this worker.
+ * @return 0 on a requested Shutdown or clean control-channel EOF, 1 on
+ * any protocol, credential or spawn failure; the caller must treat both
+ * as the end of this worker.
  */
 int RunSupervisor (int fd)
 {

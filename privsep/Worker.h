@@ -461,8 +461,9 @@ i2p::expected<ChildProcess, std::string> SpawnLogWorker (std::string_view execut
  * The child is bound to a fresh CSPRNG nonce over descriptor 5 and
  * drops to the configured service identity before execve; the caller
  * keeps the channel end and must Reattach/Configure it with a LogSink.
- * On OpenBSD this must run before the core's runtime pledge removes
- * proc/exec.
+ * On OpenBSD this must run before the core's runtime pledge drops exec;
+ * `proc` is kept only when an owned supervisor or verifier must be
+ * reaped.
  */
 i2p::expected<ChildProcess, std::string> SpawnSupervisor ();
 /*

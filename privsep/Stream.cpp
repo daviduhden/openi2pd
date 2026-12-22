@@ -3,6 +3,14 @@
  * and license details.
  *
  * openi2pd: delegated Linux TCP streams.
+ *
+ * The network worker owns listener and outbound TCP sockets, while the
+ * core receives one anonymous AF_UNIX stream pair per accepted or
+ * connected peer. Only opaque relay bytes and numeric endpoints cross
+ * the control channel; the worker limits attempts to 64 and active
+ * streams to 1024 and drains a 4 KiB relay chunk within 30 seconds.
+ * Every session handoff carries a local socket descriptor that the core
+ * revalidates before use.
  */
 #if defined(__linux__)
 #include "Network.h"
@@ -175,6 +183,10 @@ namespace
 		}
 	};
 
+	// One client owns one pump thread and one child for its lifetime.
+	// m_Run->mutex guards pending and events; the listening flags are
+	// frozen before the pump starts, and only the pump thread touches
+	// the control channel, child and request state.
 	class Client final : public Transport
 	{
 	public:
@@ -183,6 +195,12 @@ namespace
 		bool Start (std::span<const Address> local) override
 		{
 			if (local.size () > 2 || m_Run->generation) return false;
+			std::array<bool, 2> families { };
+			for (const auto & address : local)
+			{
+				if (!NetworkBatch::IsWellFormedAddress (address) || families[address.v6]) return false;
+				families[address.v6] = true;
+			}
 			static std::atomic<uint64_t> next { 0 };
 			auto previous = next.load ();
 			do
@@ -193,7 +211,7 @@ namespace
 			config.generation = m_Run->generation = previous + 1;
 			for (const auto & address : local)
 			{
-				if (!address.port || std::exchange (m_Run->listening[address.v6], true)) return false;
+				m_Run->listening[address.v6] = true;
 				config.entries[config.count++].address = address;
 			}
 			auto child = SpawnWorker ("network", {});
@@ -517,10 +535,39 @@ int RunStreamWorker (Channel & channel, const Message & first)
 	for (size_t i = 0; i < config->count; ++i)
 		if (!worker.Bind (config->entries[i].address)) return 1;
 	if (!SealStreamWorker () || !worker.Reply (0)) return 1;
+	unsigned violations = 0;
+	auto reject = [&] (const Message & message, ErrorCode code, std::string_view detail) -> bool
+	{
+		if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+		return channel.Send ({ MessageType::Error, message.requestId, EncodeError (message.type, code, detail) }, 1000)
+			.has_value ();
+	};
 	for (;;)
 	{
 		auto next = channel.Receive (5000);
-		if (!next || !*next || !worker.Exchange (**next)) return 1;
+		if (!next) return 1;
+		if (!*next) continue; // idle timeout leaves the channel usable
+		const auto & message = **next;
+		if (!AllowsOperation (EndpointRole::Network, message.type))
+		{
+			if (!reject (message, ErrorCode::NotAuthorized, "operation is not allowed on the network endpoint"))
+				return 1;
+			continue;
+		}
+		if (message.type == MessageType::Error) return 1;
+		if (message.type == MessageType::Shutdown) return 0;
+		if (message.type == MessageType::Ping)
+		{
+			if (!channel.Send ({ MessageType::Pong, message.requestId, { } }, 1000)) return 1;
+			continue;
+		}
+		if (message.type == MessageType::ConfigureNetwork || message.type == MessageType::ConfigureStream
+			|| message.type == MessageType::NetworkExchange)
+		{
+			if (!reject (message, ErrorCode::BadField, "operation is not valid on the stream transport")) return 1;
+			continue;
+		}
+		if (!worker.Exchange (message)) return 1;
 	}
 }
 }

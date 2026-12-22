@@ -913,6 +913,56 @@ void TestFrameBounds ()
 	client->Close ();
 }
 
+void TestMaximumFrameBoundary ()
+{
+	const std::wstring name = MakeTestPipeName (L"frame-max");
+	auto server = WindowsServer::Create (name);
+	assert (server.has_value ());
+	const std::string nonce = TestNonce ();
+	const std::wstring nonceHex = TestNonceHexA ();
+	std::unique_ptr<WindowsChannel> client;
+	std::thread worker (StartTestWorker (
+		name, [&nonce] (WindowsChannel & channel) { SendHello (channel, WindowsWorkerRole::Storage, nonce); }, client));
+	auto accepted = server->AcceptBound (
+		5000, GetCurrentProcessId (), CurrentSessionId (), WindowsWorkerRole::Storage, nonceHex, nullptr);
+	worker.join ();
+	assert (accepted.has_value ());
+	assert (client);
+
+	// A record one byte above MAX_MESSAGE_SIZE must exceed the receive
+	// buffer itself and terminate the channel; it cannot be decoded as an
+	// attributable oversized frame and answered with a typed refusal.
+	PayloadWriter oversized;
+	oversized.WriteU32 (PROTOCOL_MAGIC);
+	oversized.WriteU16 (PROTOCOL_VERSION);
+	oversized.WriteU16 (static_cast<uint16_t> (MessageType::RouterStorageRequest));
+	oversized.WriteU32 (60);
+	oversized.WriteU32 (static_cast<uint32_t> (MAX_MESSAGE_SIZE + 1 - HEADER_SIZE));
+	oversized.WriteRaw (std::string (MAX_MESSAGE_SIZE + 1 - HEADER_SIZE, 'x'));
+	const std::string record = oversized.Data ();
+	assert (record.size () == MAX_MESSAGE_SIZE + 1);
+	const HANDLE clientPipe = client->Native ();
+	std::thread writer (
+		[&record, clientPipe]
+		{
+			HANDLE writerEvent = CreateEventW (nullptr, TRUE, FALSE, nullptr);
+			assert (writerEvent != nullptr);
+			OVERLAPPED overlapped { };
+			overlapped.hEvent = writerEvent;
+			DWORD count = 0;
+			BOOL result = WriteFile (
+				clientPipe, record.data (), static_cast<DWORD> (record.size ()), &count, &overlapped);
+			if (!result && GetLastError () == ERROR_IO_PENDING)
+				GetOverlappedResult (clientPipe, &overlapped, &count, TRUE);
+			CloseHandle (writerEvent);
+		});
+	auto terminal = accepted->Receive (3000);
+	assert (!terminal.has_value ());
+	assert (!accepted->IsOpen ());
+	writer.join ();
+	client->Close ();
+}
+
 // Exercise the actual verifier service over a local pipe. The
 // malformed DER yields a parser refusal. Require an explicit close
 // before allowing another epoch and reject a mismatched close.
@@ -1113,8 +1163,13 @@ void TestReconnectAfterClose ()
 	connector.join ();
 	assert (accepted.has_value ());
 	assert (client);
-	accepted->Close ();
+	// A failed write after the peer closes must retire the local channel
+	// instead of leaving an apparently open transport.
 	client->Close ();
+	auto broken = accepted->Send ({ MessageType::Ping, 1, { } }, 1000);
+	assert (!broken.has_value ());
+	assert (!accepted->IsOpen ());
+	accepted->Close ();
 
 	// The closed pair is unusable and the old name accepts no new worker.
 	assert (!accepted->IsOpen ());
@@ -1304,6 +1359,7 @@ int main ()
 	TestDuplicateHelloIsRefused ();
 	TestAuthorizationAndDescriptorRefusal ();
 	TestFrameBounds ();
+	TestMaximumFrameBoundary ();
 	TestLegacyAcceptRoundTripAndTimeout ();
 	TestCompletedRecordDuringCancel ();
 	TestReconnectAfterClose ();

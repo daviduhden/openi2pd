@@ -5,18 +5,13 @@
  * openi2pd: WindowsIpc.
  *
  * Declares the Windows confinement and IPC layer: restricted worker
- * tokens,
- * AppContainer/LPAC delegation, Job Objects with a mitigation policy,
- * the
- * message-mode named-pipe server and channel that carry the shared
- * Protocol
- * frames, and the exec'ed worker entry point. A worker inherits no
- * handle: it
+ * tokens, AppContainer/LPAC delegation, Job Objects with a mitigation
+ * policy, the message-mode named-pipe server and channel that carry the
+ * shared Protocol frames, and the exec'ed worker entry point. A worker
+ * inherits no IPC handle (only its three NUL standard handles): it
  * reconnects by name, proves a per-spawn CSPRNG nonce with a
- * WorkerHello frame
- * and is bound to the spawned PID, session and AppContainer SID before
- * a
- * single request frame is served.
+ * WorkerHello frame and is bound to the spawned PID, session and
+ * AppContainer SID before a single request frame is served.
  *
  */
 
@@ -564,13 +559,10 @@ public:
 	 * Direction is checked first when the endpoint has a role: the
 	 * request-issuing side sends requests, a bound worker sends replies,
 	 * and a
-	 * WorkerHello is only sendable before the role is bound. A timeout or
-	 * a
-	 * short write closes the channel and is reported as a failure, because
-	 * the
-	 * record may already have been delivered; the caller must not retry it
-	 * on a
-	 * replacement channel.
+	 * WorkerHello is only sendable before the role is bound. A timeout,
+	 * short write or pipe I/O failure closes the channel and is reported
+	 * as a failure, because the record may already have been delivered;
+	 * the caller must not retry it on a replacement channel.
 	 */
 	i2p::expected<void, std::string> Send (const Message & message, DWORD timeoutMs = 5000);
 	/*
@@ -587,7 +579,9 @@ public:
 	 * finished
 	 * while the cancellation was in flight is delivered rather than
 	 * discarded.
-	 * Receive() must not be called concurrently on the same channel.
+	 * A record larger than one maximum legal frame is terminal. A pipe
+	 * read failure closes the channel; only an idle timeout leaves it
+	 * open. Receive() must not be called concurrently on the same channel.
 	 */
 	i2p::expected<std::optional<Message>, std::string> Receive (DWORD timeoutMs = 1000);
 	/*

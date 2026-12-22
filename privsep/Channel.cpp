@@ -240,9 +240,14 @@ i2p::expected<Channel, std::string> Channel::AdoptValidated (int fd, uint32_t ex
 	}
 	// A broker must not hand over a socket with a frame already queued:
 	// its kernel credentials would carry the broker's uid and could
-	// impersonate the worker before the first genuine reply.
-	int pending = 0;
-	if (::ioctl (fd, FIONREAD, &pending) != 0 || pending != 0)
+	// impersonate the worker before the first genuine reply. Peek
+	// instead of FIONREAD so a zero-length record is also detected,
+	// and reject an unconnected or closed peer as unusable.
+	char peekByte = 0;
+	ssize_t peeked = -1;
+	do peeked = ::recv (fd, &peekByte, 1, MSG_PEEK | MSG_DONTWAIT);
+	while (peeked < 0 && errno == EINTR);
+	if (peeked != -1 || (errno != EAGAIN && errno != EWOULDBLOCK))
 	{
 		channel.Close ();
 		return i2p::unexpected ("adopted channel has a pending record");
@@ -339,6 +344,12 @@ i2p::expected<void, std::string> Channel::SendWithFdUntil (
 	if (!IsOpen ()) return i2p::unexpected ("channel is closed");
 	if (fd >= 0 && fcntl (fd, F_GETFD) < 0)
 		return i2p::unexpected (std::string ("invalid descriptor: ") + strerror (errno));
+	if (m_EnforcementPolicy == EnforcementPolicy::Endpoint)
+	{
+		std::string descriptorFault;
+		if (!ValidateRegistryDescriptor (message.type, fd, descriptorFault))
+			return i2p::unexpected (descriptorFault);
+	}
 	auto header = EncodeHeader (message);
 	if (!header) return i2p::unexpected (std::string (header.error ().text));
 	// Two iovecs: the header is built once and the payload is referenced
@@ -424,7 +435,13 @@ bool Channel::RejectFrame (
 {
 	// The budget is charged before the send so a peer cannot force an
 	// unbounded error loop by filling the socket in both directions.
-	if (++m_ProtocolViolations > MAX_PROTOCOL_VIOLATIONS) return false;
+	// Exhausting the budget is terminal: close the channel so no later
+	// valid frame can be accepted from the violating peer.
+	if (++m_ProtocolViolations > MAX_PROTOCOL_VIOLATIONS)
+	{
+		Close ();
+		return false;
+	}
 	std::string_view bounded = detail.substr (0, MAX_ERROR_DETAIL);
 	return SendWithFdUntil (
 		{ MessageType::Error, frame.requestId, EncodeError (frame.type, code, bounded) }, -1, false, deadline)
@@ -476,10 +493,10 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 	// header contract).
 
 	// A protocol refusal is part of this receive, not a fresh operation.
-	// Keep the historical refusal cap for infinite receives; finite calls
-	// inherit the original deadline, including nonblocking timeout zero.
-	// Keep it absolute through payload preparation and nested sends so
-	// preemption cannot turn remaining time into a fresh relative budget.
+	// Refusal writes get at most 250 ms and never more than a finite
+	// call's remaining deadline (including nonblocking timeout zero).
+	// Keep that deadline absolute through payload preparation and nested
+	// sends so preemption cannot turn remaining time into a fresh budget.
 	const auto refusalDeadline = [&]
 	{
 		const auto capped = MakeDeadline (250);
@@ -734,7 +751,7 @@ i2p::expected<std::optional<ReceivedMessage>, std::string> Channel::ReceiveWithF
 					::close (receivedFd);
 					receivedFd = -1;
 				}
-				if (message->type == MessageType::PrivateInputReply)
+				if (!message->payload.empty ())
 					OPENSSL_cleanse (message->payload.data (), message->payload.size ());
 				if (!RejectFrame (*message, ErrorCode::BadField, descriptorFault, refusalDeadline ()))
 					return i2p::unexpected ("protocol: " + descriptorFault);

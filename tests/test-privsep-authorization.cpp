@@ -55,6 +55,33 @@ void TestRegistry ()
 	assert (ValidateDirectionInvariants ());
 }
 
+void TestMessageSpecValidation ()
+{
+	const MessageSpec valid = kMessageSpecs[0];
+	assert (ValidateMessageSpec (valid));
+	auto mutated = valid;
+	mutated.receivers = 0;
+	assert (!ValidateMessageSpec (mutated));
+	mutated = valid;
+	mutated.receivers = static_cast<uint16_t> (mutated.receivers | static_cast<uint16_t> (1u << 15));
+	assert (!ValidateMessageSpec (mutated));
+	mutated = valid;
+	mutated.direction = static_cast<MessageDirection> (2);
+	assert (!ValidateMessageSpec (mutated));
+	mutated = valid;
+	mutated.descriptors = static_cast<DescriptorPolicy> (7);
+	assert (!ValidateMessageSpec (mutated));
+	mutated = valid;
+	mutated.minVersion = 0;
+	assert (!ValidateMessageSpec (mutated));
+	mutated = valid;
+	mutated.minVersion = static_cast<uint16_t> (PROTOCOL_VERSION + 1);
+	assert (!ValidateMessageSpec (mutated));
+	mutated = valid;
+	mutated.maxPayload = MAX_MESSAGE_SIZE - HEADER_SIZE + 1;
+	assert (!ValidateMessageSpec (mutated));
+}
+
 void TestRoleDirections ()
 {
 	for (uint16_t value = 1; value <= MAX_MESSAGE_TYPE; ++value)
@@ -226,6 +253,7 @@ void TestInspection ()
 int main ()
 {
 	TestRegistry ();
+	TestMessageSpecValidation ();
 	TestRoleDirections ();
 	TestDescriptorPolicy ();
 	TestVersionAndLimits ();

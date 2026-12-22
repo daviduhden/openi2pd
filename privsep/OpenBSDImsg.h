@@ -67,10 +67,10 @@ public:
 	 */
 	static i2p::expected<ImsgChannel, std::string> Adopt (int fd);
 	/*
-	 * Validate an inherited stream socket and peer UID before enabling
-	 * imsg fd passing. The imsg adapter is not production-wired yet; this
-	 * is the mandatory gate for any future supervisor/network control
-	 * channel.
+	 * Validate an inherited AF_UNIX stream/seqpacket socket, reject a
+	 * listener, and check peer UID before enabling imsg fd passing. The
+	 * imsg adapter is not production-wired yet; this is the mandatory
+	 * gate for any future supervisor/network control channel.
 	 */
 	static i2p::expected<ImsgChannel, std::string> AdoptValidated (int fd, uint32_t expectedUid);
 
@@ -88,6 +88,8 @@ public:
 	 * bound all remaining writes and waits by one absolute deadline, and
 	 * negative values wait indefinitely. Timeout or write/poll failure
 	 * closes the channel because the queued frame may be partially sent.
+	 * The registry descriptor policy is checked before compose; a policy
+	 * or compose rejection leaves @a fd owned by the caller.
 	 */
 	i2p::expected<void, std::string> Send (const Message & message, int fd = -1, int timeoutMs = 5000);
 	/*
@@ -100,7 +102,8 @@ public:
 	 * frame larger than MAX_IMSGSIZE (16 KiB) minus the imsg header cannot
 	 * be carried at all, so a per-type ceiling above that is
 	 * POSIX/Windows-only until chunking exists. A received descriptor
-	 * still gets FD_CLOEXEC before it is returned.
+	 * gets FD_CLOEXEC and is checked against the registry's descriptor
+	 * policy before it is returned; a rejected descriptor is closed.
 	 */
 	i2p::expected<std::optional<ReceivedMessage>, std::string> Receive (int timeoutMs = 1000);
 

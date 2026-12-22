@@ -16,9 +16,9 @@
  * adds the shared MessageSpec registry (per-type roles, direction,
  * minimum version, payload ceiling and descriptor policy) and the
  * advisory Cancel frame. Version 5 adds Windows WorkerHello. Version
- * 6 adds direct UDP transport. Versions 1..5 remain decodable.
- * A type whose minimum version is newer
- * than the frame is rejected rather than interpreted with different
+ * 6 adds Linux direct UDP and TCP network worker operations. Versions
+ * 1..6 remain decodable. A type whose minimum version is newer than
+ * the frame is rejected rather than interpreted with different
  * semantics.
  */
 
@@ -43,7 +43,8 @@ namespace i2p::privsep
 inline constexpr uint32_t PROTOCOL_MAGIC = 0x49503250; // "IP2P"
 // Version 2 adds the typed Error message and the shared role allowlist,
 // while version 3 adds the data-storage frames. Version 4 adds the
-// advisory Cancel and version 5 the Windows worker identity handshake.
+// message registry and advisory Cancel, version 5 the Windows worker
+// identity handshake and version 6 the direct network worker frames.
 // Older frames stay readable so a worker from an earlier build cannot
 // be silently starved of its own protocol.
 inline constexpr uint16_t MIN_PROTOCOL_VERSION = 1;
@@ -508,6 +509,48 @@ constexpr bool DescriptorPresenceAllowed (MessageType type, bool present)
 	return false;
 }
 
+constexpr bool IsKnownMessageDirection (MessageDirection direction)
+{
+	switch (direction)
+	{
+	case MessageDirection::Request:
+	case MessageDirection::Reply: return true;
+	}
+	return false;
+}
+
+constexpr bool IsKnownDescriptorPolicy (DescriptorPolicy policy)
+{
+	switch (policy)
+	{
+	case DescriptorPolicy::None:
+	case DescriptorPolicy::OptionalFile:
+	case DescriptorPolicy::RequiredFile:
+	case DescriptorPolicy::OptionalDirectory:
+	case DescriptorPolicy::RequiredDirectory:
+	case DescriptorPolicy::OptionalSocket:
+	case DescriptorPolicy::RequiredSocket: return true;
+	}
+	return false;
+}
+
+/*
+ * Validate one registry row in isolation. This is the single structural
+ * check used by `ValidateMessageRegistry` and by negative fixtures that
+ * mutate one field at a time.
+ */
+constexpr bool ValidateMessageSpec (const MessageSpec & spec)
+{
+	if (!IsKnownMessageDirection (spec.direction)) return false;
+	if (!IsKnownDescriptorPolicy (spec.descriptors)) return false;
+	if (spec.receivers == 0) return false;
+	if ((spec.receivers & static_cast<uint16_t> (~kAnyReceiverMask)) != 0) return false;
+	if (spec.maxPayload > MAX_MESSAGE_SIZE - HEADER_SIZE) return false;
+	if (spec.maxPayload > std::numeric_limits<uint32_t>::max ()) return false;
+	if (spec.minVersion < MIN_PROTOCOL_VERSION || spec.minVersion > PROTOCOL_VERSION) return false;
+	return true;
+}
+
 /*
  * Authorize one received frame for a receiving role. A sender cannot
  * claim a different role on the wire, a reply type is not accepted by a
@@ -529,7 +572,9 @@ constexpr bool AllowsOperation (EndpointRole role, MessageType type)
  * - a request is received by worker endpoints only, except the
  *   pre-dispatch spawn proof the accepting side must read;
  * - a reply reaches the requesting side, never a pure worker role,
- *   except the typed `Error` refusal a refused worker must read.
+ *   except the typed `Error` refusal a refused worker must read;
+ * - only the storage broker receives another reply, because it issues
+ *   its own requests and consumes the dual-use supervisor reply.
  *
  * A violation changes the topology: it decides whether a worker can
  * drive the router or forge another client's reply.
@@ -538,6 +583,7 @@ constexpr bool ValidateDirectionInvariants ()
 {
 	for (const auto & spec : kMessageSpecs)
 	{
+		if (!ValidateMessageSpec (spec)) return false;
 		if (spec.direction == MessageDirection::Request)
 		{
 			if (IsPreDispatchHandshake (spec.type))
@@ -546,6 +592,7 @@ constexpr bool ValidateDirectionInvariants ()
 				continue;
 			}
 			if ((spec.receivers & RoleBit (EndpointRole::Core)) != 0) return false;
+			if ((spec.receivers & static_cast<uint16_t> (~kAllWorkersMask)) != 0) return false;
 			continue;
 		}
 		// Every reply reaches the requesting side. The broker's dual-use
@@ -553,6 +600,11 @@ constexpr bool ValidateDirectionInvariants ()
 		if ((spec.receivers & RoleBit (EndpointRole::Core)) == 0) return false;
 		if (spec.type == MessageType::Error) continue;
 		if ((spec.receivers & kPureWorkerMask) != 0) return false;
+		const uint16_t permitted = RoleBit (EndpointRole::Core) | RoleBit (EndpointRole::StorageBroker);
+		if ((spec.receivers & static_cast<uint16_t> (~permitted)) != 0) return false;
+		if ((spec.receivers & RoleBit (EndpointRole::StorageBroker)) != 0
+			&& spec.type != MessageType::TorrentStorageSupervisorReply)
+			return false;
 	}
 	return true;
 }
@@ -565,8 +617,7 @@ constexpr bool ValidateMessageRegistry ()
 	for (const auto & spec : kMessageSpecs)
 	{
 		if (static_cast<size_t> (spec.type) != expected) return false;
-		if (spec.maxPayload > MAX_MESSAGE_SIZE - HEADER_SIZE) return false;
-		if (spec.minVersion < MIN_PROTOCOL_VERSION || spec.minVersion > PROTOCOL_VERSION) return false;
+		if (!ValidateMessageSpec (spec)) return false;
 		++expected;
 	}
 	return expected == static_cast<size_t> (MAX_MESSAGE_TYPE) + 1;

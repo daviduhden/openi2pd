@@ -286,6 +286,9 @@ static void CheckStreamWorker ()
 	assert (worker->Running ());
 	assert (!worker->Connect (0, address));
 	assert (!worker->Connect (1, {}));
+	auto malformedPeer = address;
+	malformedPeer.ip[4] = 1;
+	assert (!worker->Connect (1, malformedPeer));
 	assert (worker->Connect (1, address));
 	assert (!worker->Connect (1, address));
 	StreamHandle incoming, outgoing;
@@ -372,6 +375,9 @@ static void CheckNetworkWorker ()
 		},
 		[&sent] (size_t size) { sent += size; }));
 	assert (network->Port (false) == address.port && !network->Port (true));
+	auto malformedRemote = address;
+	malformedRemote.ip[4] = 1;
+	assert (!network->Send (malformedRemote, packet));
 	assert (network->Send (address, packet));
 	const auto result = ready.wait_for (std::chrono::seconds (5));
 	network->Stop ();
@@ -419,6 +425,21 @@ int main (int argc, char ** argv)
 	assert (!WorkerRoleFromName ("").has_value ());
 	assert (!WorkerRoleFromName ("unknown").has_value ());
 	assert (!WorkerRoleName (static_cast<WorkerRole> (0)));
+	for (auto role : { WorkerRole::Log, WorkerRole::Supervisor, WorkerRole::RouterStorage, WorkerRole::DataStorage,
+			 WorkerRole::Network, WorkerRole::RouterSigner, WorkerRole::ReseedVerifier,
+			 WorkerRole::TorrentStorage })
+		assert (!WorkerRoleTakesInheritedRoot (role));
+	for (auto role : { WorkerRole::RouterStorageInherited, WorkerRole::TorrentStorageInherited,
+			 WorkerRole::DataStorageInherited, WorkerRole::TorrentStorageSupervisor })
+		assert (WorkerRoleTakesInheritedRoot (role));
+	{
+		auto wrongRoot = SpawnWorkerWithRoot ("log", { }, 0);
+		assert (!wrongRoot.has_value ());
+		assert (wrongRoot.error ().find ("does not accept an inherited root") != std::string::npos);
+		auto missingRoot = SpawnWorker ("router-storage-inherited", { });
+		assert (!missingRoot.has_value ());
+		assert (missingRoot.error ().find ("requires an inherited root") != std::string::npos);
+	}
 
 	const uint32_t uid = static_cast<uint32_t> (geteuid ());
 	const uint32_t gid = static_cast<uint32_t> (getegid ());
@@ -471,6 +492,10 @@ int main (int argc, char ** argv)
 		assert (spawned.has_value ());
 		assert (spawned->Pid () > 0);
 		auto & channel = spawned->ChannelFd ();
+		const auto & expectation = channel.GetPeerExpectation ();
+		assert (expectation.configured && expectation.requireGid && expectation.requirePid);
+		assert (!expectation.allowRoot && expectation.uid == uid && expectation.gid == gid);
+		assert (expectation.pid == static_cast<uint32_t> (spawned->Pid ()));
 		assert (channel.Send (Message { MessageType::Ping, 7, { } }, 5000).has_value ());
 		auto reply = channel.Receive (5000);
 		assert (reply.has_value () && reply->has_value ());
@@ -545,6 +570,7 @@ int main (int argc, char ** argv)
 		for (size_t i = 1; i < unknown.size (); ++i) unknown[i] = static_cast<uint8_t> (i);
 		const auto result = RunHelloScenario (frozen, "log", unknown, true);
 		assert (result.exitCode == 1);
+		assert (result.error.empty ());
 	}
 	{
 		// A uid-0 record is never accepted, even with a known role and a

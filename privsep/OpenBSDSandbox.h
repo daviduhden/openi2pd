@@ -32,11 +32,13 @@ namespace i2p::privsep
  * entering its service loop.
  * Log, Storage and Supervisor match processes that exist today (the
  * log worker, the data/router/torrent storage workers and the log
- * supervisor). StorageBroker is retained as a disabled role identifier:
- * it cannot be built because spawning a worker after its own sandbox
- * would require the forbidden pledge(2) "exec" promise. Network, Crypto
- * and Admin are policy-builder-only: no process claims those roles yet,
- * so a reviewable policy row is not a backend.
+ * supervisor). ReseedVerifier is a real worker but installs its own
+ * stdio-only pledge directly rather than using a builder row here.
+ * StorageBroker is retained as a disabled role identifier: it cannot be
+ * built because spawning a worker after its own sandbox would require
+ * the forbidden pledge(2) "exec" promise. Network, Crypto and Admin
+ * are policy-builder-only: no process claims those roles yet, so a
+ * reviewable policy row is not a backend.
  */
 enum class OpenBSDWorkerRole : uint8_t
 {

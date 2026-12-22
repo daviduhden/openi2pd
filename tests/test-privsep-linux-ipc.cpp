@@ -322,6 +322,29 @@ void TestAdoptRejectsPendingRecord ()
 	assert (!adopted.has_value ());
 	assert (adopted.error ().find ("pending") != std::string::npos);
 	::close (fds[1]);
+
+	// A zero-length queued record has no payload bytes, so FIONREAD alone
+	// would report zero; a peek must still reject the adoption.
+	{
+		int emptyFds[2] = { -1, -1 };
+		assert (::socketpair (AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0, emptyFds) == 0);
+		assert (SendRaw (emptyFds[1], ""));
+		auto withEmpty = Channel::AdoptValidated (emptyFds[0], static_cast<uint32_t> (geteuid ()));
+		assert (!withEmpty.has_value ());
+		assert (withEmpty.error ().find ("pending") != std::string::npos);
+		::close (emptyFds[1]);
+	}
+
+	// An unconnected socket has no peer record or payload; it must not be
+	// adopted as a live worker channel.
+	{
+		const int unconnected = ::socket (AF_UNIX, SOCK_SEQPACKET | SOCK_CLOEXEC, 0);
+		if (unconnected >= 0)
+		{
+			auto rejected = Channel::AdoptValidated (unconnected, static_cast<uint32_t> (geteuid ()));
+			assert (!rejected.has_value ());
+		}
+	}
 }
 
 void TestDescriptorTransfer ()
@@ -575,6 +598,27 @@ void TestSendValidation ()
 	assert (!invalidFd.has_value ());
 	assert (invalidFd.error ().find ("invalid descriptor") != std::string::npos);
 	ExpectReusable (pair->first, pair->second, 34);
+
+	// Endpoint enforcement also validates the outgoing descriptor policy:
+	// a forbidden descriptor and a missing required descriptor are refused
+	// before a record is queued.
+	auto endpoint = Channel::CreatePair ();
+	assert (endpoint.has_value ());
+	endpoint->first.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+	const int regular = OpenDescriptor ("/dev/null", O_RDONLY);
+	auto forbidden = endpoint->first.SendWithFd (Message { MessageType::Ping, 35, { } }, regular);
+	assert (!forbidden.has_value ());
+	close (regular);
+	ExpectReusable (endpoint->first, endpoint->second, 36);
+	auto logConfig = EncodeLogConfig (false, "/tmp/openi2pd-missing.log", "test");
+	assert (logConfig.has_value ());
+	auto missing = endpoint->first.Send (Message { MessageType::ConfigureLogFd, 37, *logConfig });
+	assert (!missing.has_value ());
+	const int wrongKind = OpenDescriptor ("/dev/null", O_RDONLY);
+	auto badKind = endpoint->first.SendWithFd (Message { MessageType::ConfigureLogFd, 38, *logConfig }, wrongKind);
+	assert (!badKind.has_value ());
+	close (wrongKind);
+	ExpectReusable (endpoint->first, endpoint->second, 39);
 }
 
 void TestChannelOwnership ()
@@ -735,6 +779,41 @@ void TestAuthenticateBeforeRefusal ()
 	assert (response.has_value () && response->has_value ());
 	assert ((*response)->type == MessageType::Error && (*response)->requestId == 600);
 	ExpectReusable (sender, receiver, 601);
+}
+
+void TestProtocolViolationBudget ()
+{
+	auto pair = Channel::CreatePair ();
+	assert (pair.has_value ());
+	auto & sender = pair->first;
+	auto & receiver = pair->second;
+	receiver.SetEnforcementPolicy (EnforcementPolicy::Endpoint);
+	for (unsigned attempt = 0; attempt < Channel::MAX_PROTOCOL_VIOLATIONS; ++attempt)
+	{
+		auto malformed = BuildHeader (static_cast<uint16_t> (MessageType::Ping), 2000 + attempt, 1);
+		malformed += 'x';
+		assert (SendRaw (sender.Fd (), malformed));
+		auto idle = receiver.ReceiveWithFd (0);
+		assert (idle.has_value () && !idle->has_value ());
+		auto refusal = sender.Receive (1000);
+		assert (refusal.has_value () && refusal->has_value ());
+		assert ((*refusal)->type == MessageType::Error);
+		assert ((*refusal)->requestId == 2000 + attempt);
+		assert (receiver.ProtocolViolations () == attempt + 1);
+	}
+	// The ninth fault exceeds the budget, closes the serving endpoint and
+	// produces no further refusal.
+	auto terminalMalformed = BuildHeader (static_cast<uint16_t> (MessageType::Ping), 3000, 1);
+	terminalMalformed += 'x';
+	assert (SendRaw (sender.Fd (), terminalMalformed));
+	auto terminal = receiver.ReceiveWithFd (0);
+	assert (!terminal.has_value ());
+	assert (terminal.error ().find ("protocol:") != std::string::npos);
+	assert (!receiver.IsOpen ());
+	assert (receiver.ProtocolViolations () == Channel::MAX_PROTOCOL_VIOLATIONS + 1);
+	pollfd pending { sender.Fd (), POLLIN, 0 };
+	assert (::poll (&pending, 1, 0) == 0);
+	sender.Close ();
 }
 
 void TestTransactionDeadline ()
@@ -995,6 +1074,7 @@ int main ()
 	TestChannelOwnership ();
 	TestClosedChannel ();
 	TestAuthenticateBeforeRefusal ();
+	TestProtocolViolationBudget ();
 	TestTransactionDeadline ();
 	TestSendDeadlineAfterDrain ();
 	TestReceiveDeadline ();

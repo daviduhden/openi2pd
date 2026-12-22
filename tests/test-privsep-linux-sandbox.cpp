@@ -37,6 +37,7 @@
 #include <unistd.h>
 
 #include "privsep/LinuxSandbox.h"
+#include "util.h"
 
 using namespace i2p::privsep;
 
@@ -602,7 +603,7 @@ int main ()
 			if (!applied) _exit (77);
 			struct sockaddr_un address { };
 			address.sun_family = AF_UNIX;
-			std::strncpy (address.sun_path, "/tmp/openi2pd-denied-connect", sizeof (address.sun_path) - 1);
+			i2p::util::CopyString (address.sun_path, sizeof (address.sun_path), "/tmp/openi2pd-denied-connect");
 			const int code = connect (fds[0], reinterpret_cast<struct sockaddr *> (&address), sizeof (address));
 			_exit (code < 0 && (errno == EACCES || errno == EPERM) ? 0 : 3);
 		}

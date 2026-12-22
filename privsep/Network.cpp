@@ -2,7 +2,8 @@
  * See the LICENSE file at the top of the project tree for copyright
  * and license details.
  *
- * openi2pd: Linux network worker for direct SSU2 datagrams.
+ * openi2pd: Linux network worker for direct SSU2 datagrams and
+ * delegated NTCP2 TCP streams.
  */
 
 #if defined(__linux__)
@@ -168,6 +169,12 @@ namespace
 		bool Start (std::span<const Address> local, Receiver receive, Sent sent) override
 		{
 			if (local.empty () || local.size () > 2 || !receive || !sent || m_Run->generation) return false;
+			std::array<bool, 2> families { };
+			for (const auto & address : local)
+			{
+				if (!NetworkBatch::IsWellFormedAddress (address) || families[address.v6]) return false;
+				families[address.v6] = true;
+			}
 			static std::atomic<uint64_t> next { 0 };
 			auto previous = next.load ();
 			do
@@ -179,14 +186,17 @@ namespace
 			config.generation = m_Run->generation;
 			for (const auto & address : local)
 			{
-				if (!address.port || m_Run->ports[address.v6]) return false;
 				m_Run->ports[address.v6] = address.port;
 				config.entries[config.count++].address = address;
 			}
 			auto child = SpawnWorker ("network", { });
 			if (!child) return false;
 			m_Run->worker = std::move (*child);
-			if (!m_Run->Exchange (config, MessageType::ConfigureNetwork, receive, sent)) return false;
+			if (!m_Run->Exchange (config, MessageType::ConfigureNetwork, receive, sent))
+			{
+				Stop ();
+				return false;
+			}
 			m_Run->ready.store (true);
 			m_Pump = std::jthread (
 				[run = m_Run, receive = std::move (receive), sent = std::move (sent)] (std::stop_token stop)
@@ -202,13 +212,16 @@ namespace
 					}
 					run->ready.store (false);
 					run->worker.ChannelFd ().Close ();
+					run->worker.Stop ();
 				});
 			return true;
 		}
 
 		bool Send (const Address & remote, Bytes packet) override
 		{
-			if (packet.size () < 32 || packet.size () > 1500 || !remote.port || !Port (remote.v6)) return false;
+			if (packet.size () < 32 || packet.size () > 1500 || !NetworkBatch::IsWellFormedAddress (remote)
+				|| !Port (remote.v6))
+				return false;
 			std::lock_guard lock (m_Run->mutex);
 			if (!m_Run->ready.load () || m_Run->pending.size () >= 256) return false;
 			m_Run->pending.emplace_back (
@@ -254,20 +267,55 @@ int RunNetworkWorker (int fd)
 	auto peer = channel.PeerUid ();
 	if (!peer || !IsAllowedParentUid (*peer) || !::geteuid ()) return 1;
 	if (!ApplyLinuxSandbox (GetLinuxSandboxProfile (WorkerClass::Network))) return 1;
-	auto first = channel.Receive (5000);
-	if (!first || !*first) return 1;
-	if ((**first).type == MessageType::ConfigureStream) return RunStreamWorker (channel, **first);
-	auto config = NetworkBatch::Parse (**first, MessageType::ConfigureNetwork, 1, 0);
-	if (!config) return 1;
-	std::array<Socket, 2> sockets;
-	for (size_t i = 0; i < config->count; ++i)
+	unsigned violations = 0;
+	auto reject = [&] (const Message & message, ErrorCode code, std::string_view detail) -> bool
 	{
-		const auto & address = config->entries[i].address;
+		if (++violations > Channel::MAX_PROTOCOL_VIOLATIONS) return false;
+		return channel.Send ({ MessageType::Error, message.requestId, EncodeError (message.type, code, detail) }, 1000)
+			.has_value ();
+	};
+	NetworkBatch config;
+	bool configured = false;
+	const auto startupDeadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (!configured)
+	{
+		auto first = channel.ReceiveUntil (startupDeadline);
+		if (!first || !*first) return 1;
+		const auto & message = **first;
+		if (message.type == MessageType::Error) return 1;
+		if (message.type == MessageType::Shutdown) return 0;
+		if (message.type == MessageType::Ping)
+		{
+			if (!channel.Send ({ MessageType::Pong, message.requestId, { } }, 1000)) return 1;
+			continue;
+		}
+		// The first configuration frame selects the transport:
+		// ConfigureNetwork binds UDP sockets here, while ConfigureStream
+		// enters the stream worker.
+		if (message.type == MessageType::ConfigureStream) return RunStreamWorker (channel, message);
+		if (message.type != MessageType::ConfigureNetwork)
+		{
+			const bool allowed = AllowsOperation (EndpointRole::Network, message.type);
+			if (!reject (message, allowed ? ErrorCode::BadField : ErrorCode::NotAuthorized,
+					allowed ? "network worker is not configured" : "operation is not allowed on the network endpoint"))
+				return 1;
+			if (std::chrono::steady_clock::now () >= startupDeadline) return 1;
+			continue;
+		}
+		auto parsed = NetworkBatch::Parse (message, MessageType::ConfigureNetwork, 1, 0);
+		if (!parsed) return 1;
+		config = std::move (*parsed);
+		configured = true;
+	}
+	std::array<Socket, 2> sockets;
+	for (size_t i = 0; i < config.count; ++i)
+	{
+		const auto & address = config.entries[i].address;
 		if (!Bind (sockets[address.v6], address)) return 1;
 	}
 	if (!SealDatagramWorker ()) return 1;
 	NetworkBatch ack;
-	ack.generation = config->generation;
+	ack.generation = config.generation;
 	if (!channel.Send ({ MessageType::NetworkReply, 1, ack.EncodePayload (MessageType::NetworkReply) }, 1000)) return 1;
 	uint32_t last = 1;
 	size_t turn = 0;
@@ -278,20 +326,31 @@ int RunNetworkWorker (int fd)
 		if (!next) return 1;
 		if (!*next) continue;
 		const auto & message = **next;
-		if (!AllowsOperation (EndpointRole::Network, message.type)) return 1;
+		if (!AllowsOperation (EndpointRole::Network, message.type))
+		{
+			if (!reject (message, ErrorCode::NotAuthorized, "operation is not allowed on the network endpoint"))
+				return 1;
+			continue;
+		}
+		if (message.type == MessageType::Error) return 1;
 		if (message.type == MessageType::Shutdown) return 0;
 		if (message.type == MessageType::Ping)
 		{
 			if (!channel.Send ({ MessageType::Pong, message.requestId, { } }, 1000)) return 1;
 			continue;
 		}
-		auto batch = NetworkBatch::Parse (message, MessageType::NetworkExchange, last + 1, config->generation);
+		if (message.type == MessageType::ConfigureNetwork || message.type == MessageType::ConfigureStream)
+		{
+			if (!reject (message, ErrorCode::BadField, "network worker is already configured")) return 1;
+			continue;
+		}
+		auto batch = NetworkBatch::Parse (message, MessageType::NetworkExchange, last + 1, config.generation);
 		if (!batch) return 1;
 		++last;
 		for (size_t i = 0; i < batch->count; ++i)
 			if (sockets[batch->entries[i].address.v6].fd < 0) return 1;
 		NetworkBatch reply;
-		reply.generation = config->generation;
+		reply.generation = config.generation;
 		for (size_t i = 0; i < batch->count; ++i)
 		{
 			const auto & item = batch->entries[i];

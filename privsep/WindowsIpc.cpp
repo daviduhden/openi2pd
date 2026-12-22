@@ -1483,7 +1483,7 @@ i2p::expected<WindowsChannel, std::string> WindowsChannel::ConnectBound (
 	const std::wstring & pipeName, DWORD expectedServerProcessId, DWORD expectedSessionId, DWORD timeoutMs)
 {
 	if (!IsLocalPipeName (pipeName)) return i2p::unexpected ("worker pipe name is not local");
-	const auto deadline = std::chrono::steady_clock::now () + std::chrono::milliseconds (timeoutMs);
+	const auto deadline = DeadlineAfter (timeoutMs);
 	HANDLE pipe = INVALID_HANDLE_VALUE;
 	DWORD lastError = ERROR_FILE_NOT_FOUND;
 	while (true)
@@ -1494,12 +1494,11 @@ i2p::expected<WindowsChannel, std::string> WindowsChannel::ConnectBound (
 			FILE_FLAG_OVERLAPPED | SECURITY_SQOS_PRESENT | SECURITY_IDENTIFICATION, nullptr);
 		if (pipe != INVALID_HANDLE_VALUE) break;
 		lastError = GetLastError ();
-		const auto now = std::chrono::steady_clock::now ();
-		if (now >= deadline) break;
+		if (std::chrono::steady_clock::now () >= deadline) break;
 		if (lastError != ERROR_PIPE_BUSY && lastError != ERROR_FILE_NOT_FOUND)
 			return i2p::unexpected ("CreateFile(worker pipe): " + Win32ErrorText (lastError));
-		const DWORD remaining
-			= static_cast<DWORD> (std::chrono::duration_cast<std::chrono::milliseconds> (deadline - now).count ());
+		const DWORD remaining = RemainingDeadlineMs (deadline);
+		if (!remaining) break;
 		WaitNamedPipeW (pipeName.c_str (), std::min<DWORD> (remaining, 100));
 		const DWORD retryBudget = RemainingDeadlineMs (deadline);
 		if (!retryBudget) break;
@@ -1516,14 +1515,26 @@ i2p::expected<WindowsChannel, std::string> WindowsChannel::ConnectBound (
 	}
 	if (expectedServerProcessId != 0 || expectedSessionId != 0)
 	{
-		auto peer = channel.Peer ();
-		if (!peer)
+		// The client already has the server PID/session from the pipe
+		// handle. Reading them directly avoids opening the supervisor
+		// process or its token, which a low-privilege AppContainer worker
+		// may not be allowed to query.
+		DWORD serverProcessId = 0;
+		DWORD serverSessionId = 0;
+		if (!GetNamedPipeServerProcessId (pipe, &serverProcessId))
 		{
+			const DWORD error = GetLastError ();
 			channel.Close ();
-			return i2p::unexpected (peer.error ());
+			return i2p::unexpected ("GetNamedPipeServerProcessId: " + Win32ErrorText (error));
 		}
-		if ((expectedServerProcessId != 0 && peer->processId != expectedServerProcessId)
-			|| (expectedSessionId != 0 && peer->sessionId != expectedSessionId))
+		if (!GetNamedPipeServerSessionId (pipe, &serverSessionId))
+		{
+			const DWORD error = GetLastError ();
+			channel.Close ();
+			return i2p::unexpected ("GetNamedPipeServerSessionId: " + Win32ErrorText (error));
+		}
+		if ((expectedServerProcessId != 0 && serverProcessId != expectedServerProcessId)
+			|| (expectedSessionId != 0 && serverSessionId != expectedSessionId))
 		{
 			channel.Close ();
 			return i2p::unexpected ("worker pipe server PID/session does not match the expected supervisor");
@@ -1562,7 +1573,11 @@ i2p::expected<void, std::string> WindowsChannel::SendUntil (const Message & mess
 	if (!result)
 	{
 		const DWORD error = GetLastError ();
-		if (error != ERROR_IO_PENDING) return i2p::unexpected ("WriteFile(worker pipe): " + Win32ErrorText (error));
+		if (error != ERROR_IO_PENDING)
+		{
+			Close ();
+			return i2p::unexpected ("WriteFile(worker pipe): " + Win32ErrorText (error));
+		}
 		const auto outcome = WaitOverlappedUntil (m_Pipe, overlapped, deadline);
 		if (outcome.completed)
 			written = outcome.transferred;
@@ -1596,18 +1611,25 @@ i2p::expected<std::optional<Message>, std::string> WindowsChannel::Receive (DWOR
 i2p::expected<std::optional<Message>, std::string> WindowsChannel::ReceiveUntil (WindowsDeadline deadline)
 {
 	if (!IsOpen ()) return i2p::unexpected ("worker pipe is closed");
-	// One byte over the maximum legal frame: every larger message-mode
-	// record
-	// raises ERROR_MORE_DATA and is terminal, with no 16-byte dead zone.
-	if (m_ReadBuffer.size () != MAX_MESSAGE_SIZE + 1) m_ReadBuffer.assign (MAX_MESSAGE_SIZE + 1, '\0');
+	// The receive buffer is exactly one maximum legal frame. A larger
+	// message-mode record therefore raises ERROR_MORE_DATA and is
+	// terminal instead of becoming a valid prefix plus a separate tail.
+	if (m_ReadBuffer.size () != MAX_MESSAGE_SIZE) m_ReadBuffer.assign (MAX_MESSAGE_SIZE, '\0');
 	if (!m_ReadEvent.IsValid ())
 	{
 		m_ReadEvent.Reset (CreateEventW (nullptr, TRUE, FALSE, nullptr));
 		if (!m_ReadEvent.IsValid ())
+		{
+			Close ();
 			return i2p::unexpected ("CreateEvent(receive): " + Win32ErrorText (GetLastError ()));
+		}
 	}
 	if (!ResetEvent (m_ReadEvent.Native ()))
-		return i2p::unexpected ("ResetEvent(receive): " + Win32ErrorText (GetLastError ()));
+	{
+		const DWORD error = GetLastError ();
+		Close ();
+		return i2p::unexpected ("ResetEvent(receive): " + Win32ErrorText (error));
+	}
 
 	OVERLAPPED overlapped { };
 	overlapped.hEvent = m_ReadEvent.Native ();
@@ -1627,7 +1649,11 @@ i2p::expected<std::optional<Message>, std::string> WindowsChannel::ReceiveUntil 
 			Close ();
 			return i2p::unexpected ("worker pipe closed");
 		}
-		if (error != ERROR_IO_PENDING) return i2p::unexpected ("ReadFile(worker pipe): " + Win32ErrorText (error));
+		if (error != ERROR_IO_PENDING)
+		{
+			Close ();
+			return i2p::unexpected ("ReadFile(worker pipe): " + Win32ErrorText (error));
+		}
 		const auto outcome = WaitOverlappedUntil (m_Pipe, overlapped, deadline);
 		if (outcome.completed)
 			read = outcome.transferred;
@@ -1676,9 +1702,14 @@ i2p::expected<std::optional<Message>, std::string> WindowsChannel::ReceiveUntil 
 			&& ++m_ProtocolViolations <= MAX_WINDOWS_PROTOCOL_VIOLATIONS)
 		{
 			const auto offending = static_cast<MessageType> (inspection.rawType);
-			(void)SendUntil ({ MessageType::Error, inspection.requestId,
-								 EncodeError (offending, decoded.error ().code, decoded.error ().text) },
+			const auto sentRefusal = SendUntil ({ MessageType::Error, inspection.requestId,
+												 EncodeError (offending, decoded.error ().code, decoded.error ().text) },
 				std::min (deadline, DeadlineAfter (250)));
+			if (!sentRefusal)
+			{
+				Close ();
+				return i2p::unexpected ("worker pipe refusal: " + sentRefusal.error ());
+			}
 			return std::optional<Message> { };
 		}
 		Close ();
@@ -1702,9 +1733,14 @@ i2p::expected<std::optional<Message>, std::string> WindowsChannel::ReceiveUntil 
 	{
 		if (++m_ProtocolViolations <= MAX_WINDOWS_PROTOCOL_VIOLATIONS)
 		{
-			(void)SendUntil ({ MessageType::Error, decoded->requestId,
-								 EncodeError (decoded->type, ErrorCode::NotAuthorized, refusal) },
+			const auto sentRefusal = SendUntil ({ MessageType::Error, decoded->requestId,
+													EncodeError (decoded->type, ErrorCode::NotAuthorized, refusal) },
 				std::min (deadline, DeadlineAfter (250)));
+			if (!sentRefusal)
+			{
+				Close ();
+				return i2p::unexpected ("worker pipe authorization refusal: " + sentRefusal.error ());
+			}
 			return std::optional<Message> { };
 		}
 		Close ();
