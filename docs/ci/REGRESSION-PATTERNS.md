@@ -1154,3 +1154,14 @@ Compare failed literal matches with the actual diagnostic before changing
 a scanner. In Perl extended patterns, quote an interpolated diagnostic
 and exercise a key that differs only in whitespace. Check the original
 checker exit status separately.
+
+## CI-CB8C
+
+Exercise duplicate trigger keys, inline event lists, fake reusable
+callers in comments and bare CTest commands independently. Preserve
+physical YAML lines for trigger checks and join continued shell lines
+only for commands. Check literal spacing after Perl /x conversions.
+
+Check CTest evidence per command. A listing or a JUnit path in one
+invocation cannot satisfy another invocation on the same shell line.
+Preserve quoted separators in regular expressions and filenames.

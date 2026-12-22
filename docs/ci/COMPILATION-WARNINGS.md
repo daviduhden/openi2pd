@@ -1686,3 +1686,25 @@ reported upstream MLKEM annotation, UPnP finalizer and CPUID native
 access warnings and disabled NTP. Keep those upstream diagnostics
 visible. Runner Landlock ABI 8 coverage, MSYS2 package notices and
 absent downstream artifacts are separate from compiler warnings.
+
+## CW-CB8C on cb8c329087afc5b1e6d8fd4dc4477a1c08b93544
+
+Linux 51162557113 exposed two first-party warnings before CE-CB8C-01.
+
+- GCC 13 job 158011360300 reported possible uninitialized shared
+  ownership in shared_ptr_base.h while assigning the expected result
+  initialized at SAM.cpp line 1168. Construct the actual result once
+  inside the exception boundary. The warning alone does not establish
+  an invalid memory access.
+- Reduced job 158011360507 reported unused makeQuery at
+  TuiServerCommon.cpp line 2084. Compile it under the same torrent
+  feature guard as its callers and share the response size check.
+
+Pending CI compilation. Keep the external notices visible. Android
+51162574397 reaches Configuration.setVisible through Android Gradle
+Plugin internals and reports a Vulkan unmap warning on emulator exit.
+Debian DEP-8 job 158011481270 in successful 51162592439 reports
+deprecated --force-yes outside the maintained commands. Java jobs
+158011360218 and 158011360444 still show the upstream annotation,
+finalizer, native access and NTP notices from CW-1D89. Runner ABI 8
+limits Landlock coverage and MSYS2 emits package update notices.

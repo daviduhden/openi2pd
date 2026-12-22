@@ -2615,3 +2615,21 @@ Quote the literal diagnostics and reject the collapsed spelling.
 The earlier sanitizer jobs in 51149351292 instead failed
 perl-maintenance-checkers. The fixture fixes in ba46c24ff precede the
 new catalog failure. Fresh full CTest results remain pending.
+
+## TF-CB8C on cb8c329087afc5b1e6d8fd4dc4477a1c08b93544
+
+Validation 51162551399 job 158011342508 passed Test::More, then
+Perl::Critic failed. Artifact 17591655744 records 24 findings.
+
+| Source | Findings and corrective action |
+|---|---|
+| android/tools/check-android-locales.pl | 2 complex routines. Separate base plurals and arrays from translated comparisons. |
+| i18n/check-i18n-catalogs.pl | 2 complex routines, missing return, 3 variable naming findings and one long regex. Separate key and TUI checks, name captures and split the array grammar. |
+| tests/i18n-catalog-fixtures.t | 5 regex modes and one error report. Use extended mode and croak on failed wait. |
+| tools/scripts/check-workflows.pl | One complex routine and 2 regex modes. Separate trigger selection, event policy and command scanning. |
+| tools/tests/maintenance-checkers.t | 3 long patterns and 3 regex modes. Quote expected messages and preserve literal spaces. |
+
+The full sanitizer suites stopped at CE-CB8C-01. The 15 smoke entries
+in job 158011341416 and the separate instrumented OpenSSL test in
+51162597714 job 158011500178 passed on this SHA. Neither covers the
+new queue, cancellation or storage fixtures. Pending CI tests.

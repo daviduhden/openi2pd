@@ -710,3 +710,11 @@ Inspect virtual access at the call site's static type. Verify both
 ownership and pointee constness when a snapshot API is shared between
 observer and mutation paths. Compile each handler in the manual matrix
 even when earlier targets stop before that translation unit.
+
+## BUILD-040
+
+An explicitly typed loop variable cannot repair mixed braced range
+deduction. In Java, select a single operand type before choosing a UI
+overload. Inspect feature-disabled builds for helpers whose callers
+are conditional. For ownership warnings compare construction and
+assignment paths in both expected implementations.

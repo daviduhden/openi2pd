@@ -3428,3 +3428,13 @@ See TF-2105-02 in TEST-FAILURES.md. Linux 50815107024/156822963558
 on 21053c064 terminated with std::invalid_argument before exercising
 the stop behavior. Treat this as a constructor default regression.
 Require an actual stop and both route checks on the corrected build.
+
+## RT-CB8C preventive findings
+
+Static findings after cb8c32908. No sanitizer trace established these
+paths. A failed post could leave the first incoming garlic message
+queued without a consumer. A canceled operation in three storage
+workers could leave its ID reusable. Replacing a completed torrent
+piece could leave a previous read authorized to update its cache.
+The new dispatch, authorization and scheduler regressions exercise
+these transitions. Pending CI compilation and Pending CI tests.

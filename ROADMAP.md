@@ -2930,3 +2930,14 @@ Android API 29, catalog and instrumented runs. Inspect link, runtime,
 sanitizer and artifact results past the client compilation barrier.
 Keep MSVC cancellation and skipped device coverage open until those
 jobs execute. See [the diagnostic inventory](docs/ci/COMPILATION-ERRORS.md).
+
+## December 22 continuation after cb8c32908
+
+Prioritize BUILD-040 and CI-CB8C before drawing runtime conclusions from
+the full matrix. Follow with UPSTREAM-010 queue recovery, IPC-040
+worker cancellation, TORRENT-040 resume replacement and PROP-1213
+directional I2CP evidence, including missing configuration defaults.
+Exercise reduced Linux and both compiler
+floors, strict native branches, API 29 instrumentation, full sanitizers
+and Perl quality. Retain the separate Java peer, real SAF provider and
+platform sandbox work. These are post-4.0.0 changes on main.

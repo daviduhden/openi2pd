@@ -3224,3 +3224,14 @@ boundaries open alongside the individual outstanding columns.
 |---|---|---|
 | BUILD-039 | Implemented / static, Pending CI compilation, Pending CI tests | Follow CI-826F-02 through proxy teardown, SAM overrides, mutable I2CP operations and HostLookup completion. Verify all native and package jobs in docs/ci/COMPILATION-ERRORS.md. |
 | CI-1D89 | Implemented / static, Pending CI tests | Verify catalog literal matching, repeated tunnel retirement, I2CP destination identity and Android foreground service masks in the manual matrix. |
+
+## December 22 continuation after cb8c32908
+
+| ID | State | Acceptance |
+|---|---|---|
+| BUILD-040 | Implemented / static, Pending CI compilation, Pending CI tests | Follow BUILD-039 through typed terminal scalars, reduced TUI dispatch, SAM result construction and Android comment ratings. Recheck strict builds and API 29. |
+| CI-CB8C | Implemented / static, Pending CI tests | Follow CI-1D89 through all 24 Perl::Critic findings, workflow policy mutations and per-command CTest checks. Run validation with perl_style enabled. |
+| UPSTREAM-010 | Implemented / static, Pending CI compilation, Pending CI tests | Check bounded garlic FIFO, failed wake, stale turns, restart and benchmark address boundaries. |
+| IPC-040 | Implemented / static, Pending CI compilation, Pending CI tests | Check canceled storage ID rejection, configuration sequence exhaustion and artifact retirement on POSIX workers. |
+| TORRENT-040 | Implemented / static, Pending CI compilation, Pending CI tests | Recheck epoch-bound uploads across replacement, failure and cache recovery. |
+| PROP-1213 follow-up | Implemented / static, Pending CI compilation, Pending CI tests | Verify asymmetric and partially initialized bandwidth reports against the Java 2.14.1 layout. |

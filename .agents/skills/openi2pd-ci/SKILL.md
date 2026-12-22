@@ -264,6 +264,10 @@ workflow, build or test.
 
 ## Known issues and decisions
 
+- Inspect the Test::More summary and Perl::Critic artifact independently.
+  Compare the reduced Linux job with full builds for unused helpers
+  whose callers disappear under NO_TORRENTS.
+
 - Compare successful jobs within each run. A signing-only Android run
   skips both compilation and instrumentation. A new reduced build may
   have no successful predecessor even when the workflow does.

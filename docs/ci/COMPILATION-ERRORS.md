@@ -2979,3 +2979,28 @@ The native failures precede link and runtime evidence for affected
 targets. Missing install, debug, fuzz and MSVC outputs follow early
 termination. Neither packaging scripts nor a sanitizer finding explain
 these failures.
+
+## BUILD-040 on cb8c329087afc5b1e6d8fd4dc4477a1c08b93544
+
+The previous HTTP proxy and I2CP diagnostics no longer stopped these
+jobs. CE-CB8C-01 was the mixed char and int initializer list at
+tests/test-tui-terminal.cpp line 194. The range declaration cannot
+supply an element type for deduction. Use an explicitly typed array
+of Unicode scalars and retain all four positive controls.
+
+| Run | Jobs affected by CE-CB8C-01 |
+|---|---|
+| 51162557113 | Clang 17 158011360209, GCC 13 158011360300, reduced Linux 158011360507 |
+| 51162563279 | OpenSSL 3 GCC 158011380873, Clang 158011381400 |
+| 51162568923 | OpenSSL 4 GCC 158011398634, Clang 158011399128 |
+| 51162580646 | OpenBSD 158011441248 |
+| 51162586816 | MSYS2 158012432969. MSVC 158011461305 was canceled |
+| 51162551399 | TSan 158011341442, UBSan 158011341500, ASan/UBSan 158011341593 |
+
+CE-CB8C-02 affected Android 51162574397 in build 158011420982 and
+device job 158011420411. javac reached TorrentsFragment.java line 2881
+and found no setText overload for a conditional mixing an integer
+resource ID and a String. Resolve all six labels in the owning dialog
+and use the same array when the rating changes. Neither job proved
+device behavior. Both fixes are Implemented / static, Pending CI
+compilation and Pending CI tests.

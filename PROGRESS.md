@@ -10213,3 +10213,38 @@ failure have different causes. The proxy regression checks repeated
 retirement with a sibling, the I2CP fixture compares both destination
 views, and the Android fixture retains both service mask assertions.
 No local compilation or dynamic tests were performed.
+
+## December 22 continuation from cb8c329087afc5b1e6d8fd4dc4477a1c08b93544
+
+The initial main tree was clean. GitHub still lists 23 release assets
+for v4.0.0 at 993377e84384c33cde1e343edfdc34dce2fcc51b. No publication
+or version changes. The upstream openssl head and Java stable tag were
+unchanged. See [upstream decisions](docs/upstream-sync.md) and
+[I2CP comparison](docs/INTEROPERABILITY.md).
+
+Historical CI on cb8c32908 passed agent maintenance 51162546525,
+packaging 51162592439 including DEP-8, and instrumented OpenSSL
+51162597714. Linux 51162557113 passed install 158011359602 and
+interop 158011360218 and 158011360444. Validation 51162551399 passed
+source documentation 158011341225, static checks 158011340702 and
+fuzz smoke 158011341416. Windows manual 158011461853 passed while
+MSVC was canceled. See [compile failures](docs/ci/COMPILATION-ERRORS.md),
+[warnings](docs/ci/COMPILATION-WARNINGS.md) and
+[Perl quality](docs/ci/TEST-FAILURES.md) for the other jobs.
+
+BUILD-040 and CI-CB8C address the new build and tooling diagnostics.
+UPSTREAM-010 uses bounded reusable slots and one posted turn per
+garlic batch. IPC-040 consumes canceled request IDs. TORRENT-040
+rejects stale reads after a resume claim changes. PROP-1213 follows
+directional transport credit through the real loopback reply. The
+existing CTest, Android JVM, Perl and device registrations cover the
+updated fixtures. New code remains Implemented / static, Pending CI
+compilation and Pending CI tests. No local builds or tests.
+
+Final static review added a retained generation across Stop and a
+failed scheduler ticket replay to UPSTREAM-010. CI-CB8C checks separate
+CTest invocations on the same line, including quoted separators.
+For PROP-1213, GetOption clears an absent value. Transport startup
+previously clamped that zero to 128 KiB while I2CP assumed 256 KiB.
+Both now read the registered default when the option is absent.
+An explicit zero still takes the minimum clamp. Pending CI tests.
