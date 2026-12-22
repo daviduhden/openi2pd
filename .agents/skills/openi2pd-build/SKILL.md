@@ -110,6 +110,9 @@ build.
   let packaging install competing definitions.
 
 ## Known issues and decisions
+Trace each native build to its generator before forwarding Ninja
+keep-going arguments. Check pipeline status and artifact retention
+independently of the test prerequisite.
 
 For a multi-ABI Android build, verify the dependency prefix selected for
 each ANDROID_ABI, both native libraries in each APK and the separate

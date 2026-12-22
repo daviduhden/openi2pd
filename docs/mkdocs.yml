@@ -118,6 +118,7 @@ nav:
       - Guide: developer-guide/README.md
       - Source documentation: source-documentation.md
       - Agent knowledge validation: agent-knowledge-validation.md
+      - Build regressions: BUILD-REGRESSIONS.md
       - Compilation errors: ci/COMPILATION-ERRORS.md
       - Compilation warnings: ci/COMPILATION-WARNINGS.md
       - December parity validation: ci/parity-december.md

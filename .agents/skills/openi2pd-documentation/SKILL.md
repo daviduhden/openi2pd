@@ -135,6 +135,9 @@ branding validators or a build.
   than rewriting history without cause.
 
 ## Known issues and decisions
+Keep docs/BUILD-REGRESSIONS.md as an index into docs/ci. Preserve
+historical filenames and link to jobs for the revision that emitted
+each diagnostic. Identify later path migrations separately.
 Separate per-proposal implementation evidence from the results of
 overlapping CI runs. A shared workflow name and branch do not identify
 the revision. Check the SHA and reruns of privilege-dependent tests

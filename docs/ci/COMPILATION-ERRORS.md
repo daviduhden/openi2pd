@@ -3004,3 +3004,12 @@ resource ID and a String. Resolve all six labels in the owning dialog
 and use the same array when the rating changes. Neither job proved
 device behavior. Both fixes are Implemented / static, Pending CI
 compilation and Pending CI tests.
+
+## BUILD-041 on 138364f51
+
+See [the platform job inventory](../BUILD-REGRESSIONS.md). The TUI
+fixture now compiled. The next blocker, introduced by 52bb68fde,
+was an unqualified ValidateNTCP2SessionConfirmedPayload at lines
+208 and 336 in tests/test-ntcp2-session-confirmed-payload.cpp.
+Both overloads now use i2p::transport explicitly. MSVC was canceled.
+Pending CI compilation.

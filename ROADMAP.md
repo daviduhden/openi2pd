@@ -470,7 +470,8 @@ recorded separately from static review. No "compatible" claim without evidence.
 1. Use CI JDK 25, Android SDK 37 and NDK r30 LTS+ (local builds are frozen). The
    Android UI ships en/es/ru/zh-CN; `locales_config.xml`/`localeFilters` and the
    four resource catalogs must stay synchronized. Android plural categories
-   are one/other for en/es, one/few/many/other for ru, and other only for zh-CN.
+   are one/other for en, one/many/other for es, one/few/many/other for ru,
+   and other only for zh-CN.
 2. Validate Gradle 9.9.4/AGP 9.4.1 and toolchain 25 in CI.
 3. Build APK/DEX; run Android Lint, unit tests and JNI/device tests.
 4. Continue Java 25 source refactor (records, sealed types, pattern matching,
@@ -2941,3 +2942,12 @@ Exercise reduced Linux and both compiler
 floors, strict native branches, API 29 instrumentation, full sanitizers
 and Perl quality. Retain the separate Java peer, real SAF provider and
 platform sandbox work. These are post-4.0.0 changes on main.
+
+## Regression follow-up for 138364f51
+
+Use [the regression index](docs/BUILD-REGRESSIONS.md) to compare targets
+beyond the NTCP2 failure. Retain the full sanitizer, strict compiler,
+OpenBSD and Windows gates. Verify Android source package migration on
+both ABIs, including Binder and SAF, and test upgrades with retained
+app data and existing launcher and Quick Settings shortcuts. Keep
+macOS and 32-bit validation gaps explicit.

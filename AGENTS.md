@@ -2678,7 +2678,8 @@ BSD scope and install parity; never drop the inherited holders.
 `docs/i18n.md` is the single four-language policy: native/config
 `en`/`es`/`ru`/`zh-Hans`, Android `en`/`es`/`ru`/`zh-CN`, English fallback,
 `zh-TW`/`zh-Hant` English fallback, plural arity (es 2, ru 3, native zh 1;
-Android requires `one`+`other`), the translated/identifier boundary and the
+Android uses locale-specific categories including Spanish `many` and
+Chinese `other` only), the translated/identifier boundary and the
 English-only documentation/store-metadata rule. README, `docs/index.md` and the
 configuration table must link it. `check-i18n.cmake` pins the tags and links.
 
@@ -3716,3 +3717,16 @@ before publication and the last use of the admission identity. Exercise
 failed scheduling, repeat delivery, replacement during an active read
 and success on a fresh identity. Distinguish cancellation of pending
 work from a rollback of completed effects.
+
+## Cross-platform regression evidence
+
+Keep [the build regression index](docs/BUILD-REGRESSIONS.md) connected
+to the detailed CI histories. Distinguish the first failed target from
+independent targets built later by Ninja. A retained executable and its
+checksum establish build provenance only. Check run and job results
+before recording test execution.
+
+When moving Android sources, verify all Java and AIDL source sets, the
+standalone probe, JNI names and class lookup strings, generated headers,
+fixture producers, XML views and test report selectors. Preserve the
+installation ID and stable Intent actions and extras separately.

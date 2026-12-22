@@ -2633,3 +2633,11 @@ The full sanitizer suites stopped at CE-CB8C-01. The 15 smoke entries
 in job 158011341416 and the separate instrumented OpenSSL test in
 51162597714 job 158011500178 passed on this SHA. Neither covers the
 new queue, cancellation or storage fixtures. Pending CI tests.
+
+## TF-1383 on 138364f51
+
+[Validation](https://github.com/daviduhden/openi2pd/actions/runs/51168914047)
+passed Test::More. Artifact 17593483241 lists a single Perl::Critic
+finding in check-workflows.pl at line 601. Extract a positive operand
+predicate and reject empty reports even on ctest.exe. The sanitizer
+jobs hit BUILD-041 before CTest. No sanitizer result follows from this.

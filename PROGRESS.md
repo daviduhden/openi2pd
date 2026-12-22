@@ -10248,3 +10248,24 @@ For PROP-1213, GetOption clears an absent value. Transport startup
 previously clamped that zero to 128 KiB while I2CP assumed 256 KiB.
 Both now read the registered default when the option is absent.
 An explicit zero still takes the minimum clamp. Pending CI tests.
+
+## December 22 manual CI review of 138364f51
+
+The [regression index](docs/BUILD-REGRESSIONS.md) records the exact
+historical jobs and comparison points. Reviewed 100 recent runs,
+including cancellations, successful jobs and the Perl quality artifact.
+The full native suites stopped at the NTCP2 fixture. The previous
+Android namespace passed 75 API 29 cases, but the successful Lint
+step reported four Spanish MissingQuantity warnings.
+
+BUILD-041 and NET-1383 cover both validation overloads and short Options.
+CI-1383 separates each CTest report path and image inventory. IPC-1383
+checks typed refusals and startup replies. TUI-1383 keeps slot identity
+across restart and aligns ncurses output with layout. ANDROID-1383 moves
+133 Java and AIDL sources across six roots, updates 56 native method
+names and preserves the installation ID and Intent vocabulary. The
+locale checker and its two fixture producers now require Spanish many.
+
+Static cross-review covered the package roots, native lookup strings,
+build and test registration, error paths and consumers. No local
+compilation or tests. Pending CI compilation and Pending CI tests.

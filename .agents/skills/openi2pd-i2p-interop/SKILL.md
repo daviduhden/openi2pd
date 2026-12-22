@@ -98,6 +98,8 @@ peer or add a hidden external checkout. The reference is for reading only.
   protocol requirement justifies it.
 
 ## Known issues and decisions
+For NTCP2 Options, seed a nondefault policy before testing short or
+absent blocks. Compare pointer and span failure outputs separately.
 
 - Compare I2CP BandwidthLimits fields 3 and 5 under asymmetric
   transport snapshots. Equal startup credits can conceal reuse of

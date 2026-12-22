@@ -1165,3 +1165,8 @@ only for commands. Check literal spacing after Perl /x conversions.
 Check CTest evidence per command. A listing or a JUnit path in one
 invocation cannot satisfy another invocation on the same shell line.
 Preserve quoted separators in regular expressions and filenames.
+
+For named native entry points, compare the Java package, source tree,
+AIDL descriptors, native lookup strings and emitted JNI prefix. Check
+the names of the synthetic report suites and the real suites together.
+A matching application ID does not establish a matching class name.

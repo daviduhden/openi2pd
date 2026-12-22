@@ -1708,3 +1708,13 @@ deprecated --force-yes outside the maintained commands. Java jobs
 158011360218 and 158011360444 still show the upstream annotation,
 finalizer, native access and NTP notices from CW-1D89. Runner ABI 8
 limits Landlock coverage and MSYS2 emits package update notices.
+
+## CW-1383 on 138364f51
+
+[Android job 158033442276](https://github.com/daviduhden/openi2pd/actions/runs/51168935674/job/158033442276)
+reported four Spanish MissingQuantity warnings in logs_summary,
+torrent_session_count, torrent_count and runtime_admin_reseed_status.
+The current Lint requires many. Update both Perl fixture generators
+and retain the unsupported-category control with few. The earlier
+SAM and reduced TUI diagnostics did not recur in the available logs.
+See [external notices](../BUILD-REGRESSIONS.md). Pending CI tests.

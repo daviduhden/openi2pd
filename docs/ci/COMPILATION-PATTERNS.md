@@ -718,3 +718,8 @@ deduction. In Java, select a single operand type before choosing a UI
 overload. Inspect feature-disabled builds for helpers whose callers
 are conditional. For ownership warnings compare construction and
 assignment paths in both expected implementations.
+
+A local using directive in a helper cannot resolve free functions in
+main. Review pointer and span overloads at each call site. A passing
+fuzzer can use the fully qualified name while a separate unit test
+fails to compile. See [BUILD-041](../BUILD-REGRESSIONS.md).

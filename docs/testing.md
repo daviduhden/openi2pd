@@ -1136,3 +1136,13 @@ and payload size at fixed counts, with and without concurrent lookups.
 Use a warm-up and preserve individual measurements and workload inputs.
 Do not impose a shared-runner latency threshold until the variance is
 known. The baseline and timing harness are pending.
+
+## Independent compiler diagnostics
+
+The manual Linux compiler, reduced, OpenSSL, sanitizer, MSYS2 and
+OpenBSD builds use Ninja with `-- -k 0` to collect independent failures
+in one run. A failed prerequisite still blocks its dependents. The
+build retains its failure status and the original job deadline. Full
+CTest requires build success. Match each staged sanitizer image to
+its hash and revision, then inspect JUnit for execution evidence.
+See the [build regression index](BUILD-REGRESSIONS.md).

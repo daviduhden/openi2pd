@@ -1547,3 +1547,10 @@ Live differential validation remains pending.
 Transport startup and I2CP share the 256 KiB default when an embedder
 has no registered burst option. An explicit zero remains subject to
 the normal 128 KiB minimum and steady-rate floor in the reply.
+
+## NTCP2 Options snapshot regression
+
+SessionConfirmed validates all blocks before publishing a padding
+snapshot. Short Options preserve a supplied snapshot. Absent Options
+select local defaults. The fixture now distinguishes both using a
+nondefault offer. See [NET-1383](BUILD-REGRESSIONS.md) for CI status.
