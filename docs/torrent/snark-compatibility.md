@@ -451,3 +451,13 @@ No peer ranking is persisted. This differs from Java's precise scoring.
 short blocks, alternating torrents, reciprocity, expiry and vacancies.
 Implemented / static. Pending CI compilation and Pending CI tests.
 Live throughput, contention and Java peer behavior remain unmeasured.
+
+## Resume replacement during upload
+
+A new completion claim advances the block epoch before dropping cached
+data. Cached service reads and disk reads check the admitted epoch under
+the piece lock. A stale completion cannot publish verified bytes or mark
+the replacement corrupt. The scheduler fixture replaces a claim during
+the last provider read and checks recovery on a fresh epoch. Local
+storage ownership changed without changing the piece wire format.
+Pending CI compilation and Pending CI tests.

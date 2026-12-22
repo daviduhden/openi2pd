@@ -787,7 +787,9 @@ namespace torrents
 		/// authenticate the data or establish that a pending storage write
 		/// has finished.
 		bool IsComplete () const;
-		// Pending local verification must not publish candidate availability.
+		/// Replace the completion claim under the piece lock and
+		/// retire earlier request and storage epochs. The new claim
+		/// remains unverified until its own digest check succeeds.
 		void Complete (bool pendingVerification = false);
 		/// Hash the buffer against the metainfo digest under the piece lock.
 		/// @return true only when the bytes match. A piece whose buffer was
@@ -853,9 +855,11 @@ namespace torrents
 		/// Staged pieces require hashing on the disk queue.
 		bool NeedsDiskHash () const;
 		bool HasData () const;
-		// Copies a validated block under the piece lock. The caller never
-		// retains a pointer into a buffer that another thread can free.
-		bool CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out) const;
+		/// Copy verified cache bytes under the piece lock. Uploads
+		/// supply their admission epoch. A stale epoch or unavailable
+		/// range returns false and leaves the caller's output intact.
+		bool CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out,
+			std::optional<uint64_t> epoch = std::nullopt) const;
 		/// Read and hash one complete piece into private scratch, returning
 		/// only the requested block. The caller reserves GetSize() bytes
 		/// before dispatching IO. Exact fragment coverage and the captured
@@ -2191,7 +2195,7 @@ namespace torrents
 
 		std::optional<RequestedBlockLease> GetNextBlockToRequest ();
 		bool RequestNextBlocks ();
-		bool SendRequestedBlock (const RequestedBlock & requestedBlock);
+		bool SendRequestedBlock (const RequestedBlock & requestedBlock, uint64_t epoch);
 		// Service thread: cached sends and disk loads share the same six
 		// active slots and the existing total 32-request admission bound.
 		void ProcessUploadRequests ();

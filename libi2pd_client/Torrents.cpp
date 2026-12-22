@@ -1884,13 +1884,13 @@ namespace torrents
 	void Piece::Complete (bool pendingVerification)
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		++m_BlockEpoch;
 		DeleteDataBufferLocked ();
 		m_Blocks.reset ();
 		m_IsRequested = false;
 		m_IsSaving = pendingVerification;
-		// Completion alone (a resume bitfield or a pre-existing final file)
-		// is not proof that the bytes match the hash. Only VerifyHash() sets
-		// this flag.
+		// A new resume claim needs its own digest check. Earlier
+		// uploads cannot verify or invalidate the replacement.
 		m_IsVerified = false;
 		// The bounded verification pass owns the pending flag; a caller that
 		// marks the piece complete explicitly also ends that bookkeeping.
@@ -2230,9 +2230,11 @@ namespace torrents
 		return static_cast<bool> (m_Data);
 	}
 
-	bool Piece::CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out) const
+	bool Piece::CopyBlock (size_t offset, size_t len, std::vector<uint8_t> & out,
+		std::optional<uint64_t> epoch) const
 	{
 		std::lock_guard<std::mutex> l (m_Mutex);
+		if (epoch && *epoch != m_BlockEpoch) return false;
 		// Unverified data may come from a resume bitfield or a previous
 		// partial load; never serve it to a peer. The caller falls back to
 		// the disk load path, which hashes the whole piece first.
@@ -2259,7 +2261,7 @@ namespace torrents
 			std::copy_n (m_Hash, expected.size (), expected.begin ());
 		}
 		if (!CoversPayload (fragments)) return false;
-		if (CopyBlock (offset, len, out)) return true;
+		if (CopyBlock (offset, len, out, epoch)) return true;
 		auto scratch = std::make_unique<uint8_t[]> (m_Size);
 		for (const auto & fragment : fragments)
 		{
@@ -6196,7 +6198,7 @@ namespace torrents
 				return;
 			}
 			m_IncomingRequestsQueue.pop_front ();
-			if (SendRequestedBlock (request)) continue;
+			if (SendRequestedBlock (request, *epoch)) continue;
 			auto ticket = m_UploadLoads.Acquire (request, *epoch, requestedPiece.GetSize ());
 			if (!ticket)
 			{
@@ -6292,7 +6294,7 @@ namespace torrents
 		}
 	}
 
-	bool PeerConnection::SendRequestedBlock (const RequestedBlock & requestedBlock)
+	bool PeerConnection::SendRequestedBlock (const RequestedBlock & requestedBlock, uint64_t epoch)
 	{
 		if (m_UploadClosing.load (std::memory_order_acquire)) return false;
 		if (!m_Stream || !m_IsEstablished || !m_Torrent || m_IsRemoteChoked || m_Torrent->IsRemoved ()
@@ -6310,7 +6312,7 @@ namespace torrents
 		// returns a private copy, so the buffer cannot be freed by Reset,
 		// MarkCorrupt or the disk thread while SendPieceMsg is using it.
 		std::vector<uint8_t> block;
-		if (piece.CopyBlock (offset, len, block))
+		if (piece.CopyBlock (offset, len, block, epoch))
 			SendPieceMsg (index, offset, block.data (), block.size ());
 		else
 			ret = false;

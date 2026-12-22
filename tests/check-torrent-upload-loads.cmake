@@ -35,6 +35,7 @@ foreach(required IN ITEMS
     "m_NumPieces + m_UploadLoads.Size () < MAX_NUM_PIECES"
     "!m_Torrent->GetPiece (index).GetUploadEpoch (offset, length)"
     "requestedPiece.GetUploadEpoch (requestOffset, requestLength)"
+    "SendRequestedBlock (request, *epoch)"
     "m_UploadLoads.Acquire (request, *epoch, requestedPiece.GetSize ())"
     "const std::weak_ptr<PeerConnection> weakPeer = weak_from_this ();"
     "const std::weak_ptr<TorrentsTunnel> weakTunnel = tunnel;"
@@ -110,10 +111,21 @@ require_upload_steps("bool Piece::CoversPayload (" "bool Piece::VerifyPendingPay
   "covered += fragment.fragmentSize;"
   "return covered && covered == m_Size;")
 
+require_upload_steps("void Piece::Complete (" "bool Piece::VerifyHash ("
+  "++m_BlockEpoch;"
+  "DeleteDataBufferLocked ();")
+require_upload_steps("bool Piece::CopyBlock (" "bool Piece::ReadVerifiedBlock ("
+  "std::lock_guard<std::mutex> l (m_Mutex);"
+  "if (epoch && *epoch != m_BlockEpoch) return false;"
+  "out.assign (m_Data.get () + offset,")
+require_upload_steps("bool PeerConnection::SendRequestedBlock (" "void PeerConnection::SendRequestMsg ("
+  "piece.CopyBlock (offset, len, block, epoch)"
+  "SendPieceMsg (index, offset, block.data (), block.size ());")
+
 # Authenticate scratch before publishing any returned or cached bytes.
 require_upload_steps("bool Piece::ReadVerifiedBlock (" "void Piece::NewDataBufferLocked ("
   "if (!CoversPayload (fragments)) return false;"
-  "if (CopyBlock (offset, len, out)) return true;"
+  "if (CopyBlock (offset, len, out, epoch)) return true;"
   "auto scratch = std::make_unique<uint8_t[]> (m_Size);"
   "|| !fragment.file->Load ("
   "if (!SHA1 (scratch.get (), m_Size, digest.data ()) || digest != expected) return false;"

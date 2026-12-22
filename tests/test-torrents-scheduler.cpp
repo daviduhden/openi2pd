@@ -233,6 +233,26 @@ void TestUploadScratchPublication ()
 	piece.ReleaseData ();
 	storage->onRead = [&] { piece.MarkPendingVerification (); };
 	assert (!read (fragments) && !piece.HasData () && !piece.IsVerified ());
+
+	// Replace the resume claim during the final provider read.
+	piece.Complete ();
+	const auto retired = piece.GetBlockEpoch ();
+	const auto finalRead = storage->reads + fragments.size ();
+	storage->onRead = [&]
+	{
+		if (storage->reads == finalRead) piece.Complete ();
+	};
+	assert (!piece.ReadVerifiedBlock (fragments, 0, 4096, retired, cancelled, block));
+	assert (storage->reads == finalRead && block.empty ());
+	assert (piece.IsComplete () && !piece.HasData () && !piece.IsVerified ());
+	assert (!piece.MarkCorrupt (retired));
+	storage->onRead = { };
+	const auto current = piece.GetBlockEpoch ();
+	assert (current != retired && piece.ReadVerifiedBlock (fragments, 0, 4096, current, cancelled, block));
+	assert (piece.IsVerified () && piece.HasData ());
+	assert (!piece.ReadVerifiedBlock (fragments, 0, 4096, retired, cancelled, block) && block.empty ());
+	assert (!piece.CopyBlock (0, 4096, block, retired) && block.empty ());
+	assert (piece.CopyBlock (0, 4096, block, current) && block.size () == 4096);
 }
 
 void TestVerifiedWrite ()

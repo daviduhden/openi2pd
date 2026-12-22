@@ -130,6 +130,10 @@ Do not let them edit, build or run tests.
 
 ## Known issues and decisions
 
+- Replacing a resume claim must invalidate in-flight reads. Exercise
+  both the service cache and the final provider read, including stale
+  failure followed by a successful read on the replacement epoch.
+
 - Keep SAF preview behind the storage role and `Torrent::PreviewMetainfo`.
   Run the same files, names and piece geometry checks as an import, then
   stop before peer ID generation, piece allocation or info hashing. Never
