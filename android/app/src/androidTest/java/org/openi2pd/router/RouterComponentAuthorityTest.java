@@ -83,13 +83,12 @@ public final class RouterComponentAuthorityTest {
         Context context = ApplicationProvider.getApplicationContext();
         ServiceInfo router = context.getPackageManager().getServiceInfo(
                 new ComponentName(context, RouterService.class), 0);
+        final int types = router.getForegroundServiceType();
         assertTrue("dataSync is the API 29..33 foreground type",
-                (router.foregroundServiceType
-                        & ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) != 0);
+                (types & ServiceInfo.FOREGROUND_SERVICE_TYPE_DATA_SYNC) != 0);
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             assertTrue("specialUse is required on API 34+",
-                    (router.foregroundServiceType
-                            & ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) != 0);
+                    (types & ServiceInfo.FOREGROUND_SERVICE_TYPE_SPECIAL_USE) != 0);
         }
     }
 

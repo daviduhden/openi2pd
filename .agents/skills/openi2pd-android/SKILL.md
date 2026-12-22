@@ -128,6 +128,10 @@ run Gradle, install an APK or run a device test.
 
 ## Known issues and decisions
 
+- Check manifest assertions against the public SDK for the oldest
+  device. Read the foreground service mask from ServiceInfo through
+  getForegroundServiceType() and guard newer bits by API level.
+
 - Build Tools 37.0.0 `aapt2 dump badging` reports the minimum API as
   `minSdkVersion:'29'`, and `apksigner verify --print-certs` labels the
   certificate as `V3.0 Signer: certificate SHA-256 digest:`. Pin signer
