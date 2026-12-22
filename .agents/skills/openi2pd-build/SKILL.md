@@ -565,13 +565,16 @@ the prepared target count from the exact published run count.
   the source-docs lane (CE-012).
 
 - The combined linked OpenSSL probe must reference every selected
-  capability branch (`EVP_EC_gen`, the chosen `SSL_set1_*` hostname
-  setter and SipHash when probed), not only provider fetches. When the
-  producer links `Boost::Container`, append it to the exported required
-  Boost components instead of leaving it only optional in the installed
+  capability branch (`ASN1_STRING_get0_data`/`ASN1_STRING_length`,
+  `EVP_EC_gen`, the chosen `SSL_set1_*` hostname setter and SipHash when
+  probed), not only provider fetches. When the producer links
+  `Boost::Container`, append it to the exported required Boost
+  components instead of leaving it only optional in the installed
   package config. Helper test executables and interop peers must receive
   `i2pd_enable_test_assertions()`; the static RPM must install
-  `contrib/static/BUNDLED-NOTICES`.
+  `contrib/static/BUNDLED-NOTICES`. Escape literal CMake variable
+  references (`\${...}`) inside checker needles so they are not expanded
+  before matching.
 
 ## Do not
 

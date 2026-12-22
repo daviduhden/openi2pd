@@ -256,7 +256,8 @@ assert_present("${package_config_text}" "COMPONENTS @I2PD_BOOST_COMPONENTS@"
 assert_present("${package_config_text}"
   "set(_i2pd_boost_optional_components \"@I2PD_BOOST_OPTIONAL_COMPONENTS@\")"
   "installed consumers must preserve the producer's optional Boost components")
-assert_present("${package_config_text}" "OPTIONAL_COMPONENTS ${_i2pd_boost_optional_components}"
+assert_present("${package_config_text}"
+  "OPTIONAL_COMPONENTS \${_i2pd_boost_optional_components}"
   "installed consumers must discover optional Boost components when present")
 assert_present("${top_cmake_text}" "list(APPEND I2PD_BOOST_COMPONENTS container)"
   "producer must export Boost.Container when it links the static dependency")
@@ -915,6 +916,7 @@ math(EXPR link_probe_length "${link_probe_end} - ${link_probe_begin}")
 string(SUBSTRING "${top_cmake_text}" ${link_probe_begin} ${link_probe_length}
   openssl_link_probe_text)
 foreach(required_symbol IN ITEMS
+    "ASN1_STRING_get0_data" "ASN1_STRING_length"
     "EVP_PKEY_is_a" "EVP_PKEY_get_group_name" "EVP_PKEY_get_bn_param"
     "EVP_MD_fetch" "EVP_CIPHER_fetch" "EVP_KDF_fetch" "EVP_EC_gen"
     "SSL_set1_dnsname" "SSL_set1_host" "EVP_PKEY_SIPHASH")

@@ -613,10 +613,13 @@ sub has_junit_path {
         my $path = $args->[ $index + 1 ];
         return 0 if $path eq q{""} || $path eq q{''};
         return 0 if $path =~ /^-/x;
-        # Shell redirections such as 2>&1, 1>log or report>log are not
-        # report paths even when their first character is alphanumeric.
+        # Shell redirections such as 2>&1, 1>log, report>log or
+        # "report">log are not report paths. Remove quoted spans first
+        # so a quoted report name remains legal while an unquoted
+        # redirect after it is still refused.
         return 0 if $path =~ /^[0-9]*[<>]/x;
-        return 0 if $path !~ /^['"]/x && $path =~ /[<>]/x;
+        ( my $unquoted = $path ) =~ s/ '[^']*' | "(?:\\.|[^"\\])*" //gx;
+        return 0 if $unquoted =~ /[<>]/x;
         return $path =~ /^ [^<>-] /x;
     }
     return 0;

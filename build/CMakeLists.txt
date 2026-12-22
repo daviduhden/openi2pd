@@ -547,8 +547,13 @@ endif()
 string(APPEND _i2pd_openssl_link_probe
 "int main() {
   const SSL_METHOD *m = TLS_method(); (void)m;
-  ASN1_STRING *s = ASN1_STRING_new(); ASN1_STRING_free(s);
+  ASN1_STRING *s = ASN1_STRING_new();
 ")
+if(I2PD_HAVE_ASN1_STRING_GET0_DATA)
+  string(APPEND _i2pd_openssl_link_probe
+    "  const unsigned char *d = ASN1_STRING_get0_data(s); (void)d; (void)ASN1_STRING_length(s);\n")
+endif()
+string(APPEND _i2pd_openssl_link_probe "  ASN1_STRING_free(s);\n")
 if(I2PD_HAVE_EVP_PKEY_IS_A OR I2PD_HAVE_EVP_PKEY_GROUP_NAME OR I2PD_HAVE_EVP_PKEY_BN_PARAM
    OR I2PD_HAVE_EVP_EC_GEN OR I2PD_HAVE_EVP_PKEY_SIPHASH)
   string(APPEND _i2pd_openssl_link_probe "  EVP_PKEY *p = nullptr; (void)p;\n")

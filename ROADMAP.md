@@ -2958,6 +2958,7 @@ Compare the successor run across Linux, both OpenSSL branches, OpenBSD,
 Windows MSVC/MinGW, sanitizers, Perl quality and packaging. Confirm the
 test fixtures compile into CTest execution before drawing any runtime or
 sanitizer conclusion. Keep Android migration/signing gaps and the
-uncompleted OpenBSD/OpenSSL 3 GCC results explicit. The new static IPC
-and CMake fixes require fresh compilation and tests; do not claim they
-are validated from source review.
+completed OpenBSD/OpenSSL 3 fixture failures with their unverified later
+CTest/sanitizer suites explicit. The new static IPC and CMake fixes
+require fresh compilation and tests; do not claim they are validated
+from source review.

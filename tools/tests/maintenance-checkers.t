@@ -401,7 +401,7 @@ sub reusable_workflow_fixtures {
     is( $code, 0, 'quoted separators stay inside CTest arguments' );
     for my $operand (
         q{""}, q{''}, '--verbose', '> log', q{},
-        '2>/dev/null', '2>&1', '1>log', 'report>log'
+        '2>/dev/null', '2>&1', '1>log', 'report>log', '"report">log'
       )
     {
         my $command = "ctest.exe --no-tests=error --output-junit $operand";

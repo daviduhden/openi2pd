@@ -860,10 +860,12 @@ and termination stack still do not identify the failing initializer.
   makes C4456 shadowing fatal; rename inner locals.
 - Workflow text checkers must join shell backslash-newline
   continuations before parsing lists, reject numeric/embedded shell
-  redirections as JUnit paths, require `set -euo pipefail` in evidence
-  steps, check resolved tool paths, and never append an empty
-  `LD_LIBRARY_PATH` component. Perl::Critic rejects ambiguous names such
-  as `record`; use a domain name such as `identity_step`.
+  redirections as JUnit paths (strip quoted spans first so
+  `"report">log` is still refused while `"a>b.xml"` stays legal),
+  require `set -euo pipefail` in evidence steps, check resolved tool
+  paths, and never append an empty `LD_LIBRARY_PATH` component.
+  Perl::Critic rejects ambiguous names such as `record`; use a domain
+  name such as `identity_step`.
 
 ## Do not
 
