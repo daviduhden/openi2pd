@@ -40,6 +40,7 @@
 #include "Identity.h"
 #include "LeaseSet.h"
 #include "Streaming.h"
+#include "Blinding.h"
 #include "Destination.h" // PROTOCOL_TYPE_* for the SAM 3.3 style listen protocol
 #include "Datagram.h"
 #include "Expected.h"
@@ -272,17 +273,60 @@ namespace client
 		return "SAM";
 	}
 
+	// SAMUtils.parseParams() treats these ASCII bytes as field separators
+	// (space, backspace, form feed and tab) and ignores CR/LF inside a
+	// command line.
+	inline bool IsSAMFieldSeparator (char ch)
+	{
+		return ch == ' ' || ch == '\t' || ch == '\f' || ch == '\b';
+	}
+
+	// First two command words and the remaining parameter list. Leading
+	// separators are ignored, repeated separators collapse between words,
+	// and the parameter list starts after the second word's separator.
+	struct SAMCommandTokens
+	{
+		std::string_view first;
+		std::string_view second;
+		std::string_view params;
+	};
+
+	inline SAMCommandTokens ParseSAMCommandTokens (std::string_view line)
+	{
+		SAMCommandTokens tokens;
+		auto isIgnorable = [] (char ch) { return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n'; };
+		size_t pos = 0;
+		while (pos < line.size () && isIgnorable (line[pos])) ++pos;
+		const size_t firstStart = pos;
+		while (pos < line.size () && !isIgnorable (line[pos])) ++pos;
+		tokens.first = line.substr (firstStart, pos - firstStart);
+		while (pos < line.size () && isIgnorable (line[pos])) ++pos;
+		const size_t secondStart = pos;
+		while (pos < line.size () && !isIgnorable (line[pos])) ++pos;
+		tokens.second = line.substr (secondStart, pos - secondStart);
+		if (!tokens.second.empty ())
+		{
+			while (pos < line.size () && isIgnorable (line[pos])) ++pos;
+			tokens.params = line.substr (pos);
+		}
+		return tokens;
+	}
+
 	// Classifies the first token of a control line. `argument` receives
-	// the remainder after the first space; SAMv3Handler keeps the rest of
-	// a PING/PONG line verbatim instead of parsing key=value fields. AUTH
-	// is a one-word command whose argument may carry credentials, so
+	// the remainder after the first separator; SAMv3Handler keeps the rest
+	// of a PING/PONG line verbatim instead of parsing key=value fields.
+	// AUTH is a one-word command whose argument may carry credentials, so
 	// callers must not log it.
 	inline SAMControlCommand ParseSAMControlCommand (std::string_view line, std::string_view & argument)
 	{
 		argument = { };
-		auto space = line.find (' ');
-		auto word = space == std::string_view::npos ? line : line.substr (0, space);
-		if (space != std::string_view::npos) argument = line.substr (space + 1);
+		size_t pos = 0;
+		while (pos < line.size () && IsSAMFieldSeparator (line[pos])) ++pos;
+		auto rest = line.substr (pos);
+		size_t separator = 0;
+		while (separator < rest.size () && !IsSAMFieldSeparator (rest[separator])) ++separator;
+		auto word = rest.substr (0, separator);
+		if (separator < rest.size ()) argument = rest.substr (separator + 1);
 		if (SAMCommandEquals (word, "PING")) return SAMControlCommand::eSAMControlCommandPing;
 		if (SAMCommandEquals (word, "PONG")) return SAMControlCommand::eSAMControlCommandPong;
 		if (SAMCommandEquals (word, "HELP")) return SAMControlCommand::eSAMControlCommandHelp;
@@ -290,7 +334,7 @@ namespace client
 		if (SAMCommandEquals (word, "QUIT")) return SAMControlCommand::eSAMControlCommandQuit;
 		if (SAMCommandEquals (word, "STOP")) return SAMControlCommand::eSAMControlCommandStop;
 		if (SAMCommandEquals (word, "EXIT")) return SAMControlCommand::eSAMControlCommandExit;
-		if (space == std::string_view::npos) return SAMControlCommand::eSAMControlCommandUnknown;
+		if (separator >= rest.size ()) return SAMControlCommand::eSAMControlCommandUnknown;
 		return SAMControlCommand::eSAMControlCommandNone;
 	}
 
@@ -338,7 +382,7 @@ namespace client
 	{
 		auto isSeparator = [] (char ch)
 		{
-			return ch == ' ' || ch == '\t' || ch == '\f';
+			return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
 		};
 		size_t pos = 0;
 		while (pos < line.size () && isSeparator (line[pos])) ++pos;
@@ -376,33 +420,88 @@ namespace client
 
 	inline bool IsSAMSendCommand (std::string_view line)
 	{
-		auto firstSpace = line.find (' ');
-		if (firstSpace == std::string_view::npos) return false;
-		size_t secondStart = firstSpace + 1;
-		while (secondStart < line.size () && line[secondStart] == ' ') ++secondStart;
-		auto secondSpace = secondStart < line.size () ? line.find (' ', secondStart) : std::string_view::npos;
-		auto second = line.substr (
-			secondStart, secondSpace == std::string_view::npos ? std::string_view::npos : secondSpace - secondStart);
-		return (SAMCommandEquals (line.substr (0, firstSpace), "DATAGRAM")
-				   || SAMCommandEquals (line.substr (0, firstSpace), "RAW"))
-			&& SAMCommandEquals (second, "SEND");
+		auto tokens = ParseSAMCommandTokens (line);
+		return (SAMCommandEquals (tokens.first, "DATAGRAM") || SAMCommandEquals (tokens.first, "RAW"))
+			&& SAMCommandEquals (tokens.second, "SEND");
 	}
 
 	// Returns the value of a `NAME=value` field in a SAM parameter list.
-	// Like Java's parseParams(), only whole space-delimited fields match,
-	// so bytes of a SEND payload can never be mistaken for a parameter.
+	// Like Java's parseParams(), only whole fields match, quoted values
+	// are returned without their outer quotes, and spaces/tabs/form feeds/
+	// backspaces delimit fields. An empty value stays empty here so tests
+	// and callers can distinguish it from an absent field; ParseSAMParams
+	// maps both bare and empty fields to Java's "true".
 	inline std::string_view FindSAMParam (std::string_view params, std::string_view name)
 	{
+		auto isSeparator = [] (char ch)
+		{
+			return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
+		};
 		size_t pos = 0;
 		while (pos < params.size ())
 		{
-			auto end = params.find (' ', pos);
-			if (end == std::string_view::npos) end = params.size ();
-			auto field = params.substr (pos, end - pos);
-			if (field.size () > name.size () && field[name.size ()] == '='
-				&& SAMCommandEquals (field.substr (0, name.size ()), name))
-				return field.substr (name.size () + 1);
-			pos = end + 1;
+			while (pos < params.size () && isSeparator (params[pos])) ++pos;
+			if (pos >= params.size ()) break;
+			const size_t keyStart = pos;
+			while (pos < params.size () && params[pos] != '=' && !isSeparator (params[pos])) ++pos;
+			const bool hasValue = pos < params.size () && params[pos] == '=';
+			auto key = params.substr (keyStart, pos - keyStart);
+			if (hasValue) ++pos;
+			std::string_view value;
+			if (pos < params.size () && params[pos] == '"')
+			{
+				const size_t start = ++pos;
+				bool escaped = false;
+				while (pos < params.size ())
+				{
+					const char ch = params[pos];
+					if (escaped)
+					{
+						escaped = false;
+						++pos;
+						continue;
+					}
+					if (ch == '\\')
+					{
+						escaped = true;
+						++pos;
+						continue;
+					}
+					if (ch == '"') break;
+					++pos;
+				}
+				value = params.substr (start, pos - start);
+				if (pos < params.size () && params[pos] == '"') ++pos;
+				while (pos < params.size () && !isSeparator (params[pos])) ++pos;
+			}
+			else if (hasValue)
+			{
+				const size_t valueStart = pos;
+				bool escaped = false;
+				while (pos < params.size ())
+				{
+					const char ch = params[pos];
+					if (escaped)
+					{
+						escaped = false;
+						++pos;
+						continue;
+					}
+					if (ch == '\\')
+					{
+						escaped = true;
+						++pos;
+						continue;
+					}
+					if (isSeparator (ch)) break;
+					++pos;
+				}
+				value = params.substr (valueStart, pos - valueStart);
+			}
+			else
+				value = { };
+			if (hasValue && key.size () == name.size () && SAMCommandEquals (key, name)) return value;
+			if (!hasValue && key.empty ()) break;
 		}
 		return { };
 	}
@@ -418,86 +517,159 @@ namespace client
 	}
 
 	// A parsed SAM parameter list. Java's SAMUtils.parseParams() throws
-	// when the same key appears twice, which terminates the control
-	// connection, so the duplicate condition is reported to the SAM
-	// command handlers instead of silently keeping the first or last
-	// value.
+	// when the same key appears twice, which closes the control connection,
+	// so duplicate and malformed conditions are reported to the command
+	// handlers instead of silently keeping one value or guessing.
 	struct SAMParams
 	{
 		i2p::util::Mapping values;
 		bool duplicate = false;
 		bool malformedQuote = false;
+		bool malformed = false;
 	};
 
-	// Parses a SAM parameter list. Keys are normalized to upper case,
-	// quoted values honour backslash escapes and a bare token is a present
-	// parameter with the value "true", because SAMUtils.getBool() treats
-	// `SILENT`, `HEADER` and `KEY` without `=value` as true. Spaces, tabs
-	// and form feeds separate fields, like SAMUtils.parseParams().
+	// SAM's own parameter names are matched case-insensitively (the local
+	// compatibility extension), while I2CP and streaming option keys are
+	// preserved byte-for-byte: the SAM specification forbids upper-casing
+	// them because I2CP option names are case-sensitive. Values are never
+	// case-folded.
+	inline bool IsSAMCanonicalParameter (std::string_view key)
+	{
+		static constexpr std::string_view names[] = { "MIN", "MAX", "USER", "PASSWORD", "STYLE", "DIRECTION", "ID",
+			"SILENT", "DESTINATION", "NAME", "SIGNATURE_TYPE", "CRYPTO_TYPE", "SIZE", "HOST", "LISTEN_PORT",
+			"LISTEN_PROTOCOL", "PORT", "FROM_PORT", "TO_PORT", "PROTOCOL", "HEADER", "OPTIONS", "KEY", "SSL",
+			"SEND_TAGS", "TAG_THRESHOLD", "EXPIRES", "SEND_LEASESET" };
+		for (auto name : names)
+			if (SAMCommandEquals (key, name)) return true;
+		return false;
+	}
+
+	inline std::string CanonicalSAMParamKey (std::string_view key)
+	{
+		if (IsSAMCanonicalParameter (key)) return ToUpperSAMCommand (key);
+		return std::string (key);
+	}
+
+	// Parses a SAM parameter list like SAMUtils.parseParams(): spaces,
+	// tabs, form feeds and backspaces separate fields; CR and LF are
+	// ignored; a backslash escapes the next byte inside or outside quotes;
+	// quoted values preserve separators and `=`; and a bare or empty value
+	// becomes "true" (SAMUtils.getBool semantics). A key seen twice, an
+	// unterminated quote/escape, an empty key or text adjacent to a closing
+	// quote marks the list invalid instead of accepting a partial value.
 	inline SAMParams ParseSAMParams (std::string_view buf)
 	{
 		SAMParams result;
-		auto isSeparator = [] (char ch) { return ch == ' ' || ch == '\t' || ch == '\f'; };
-		size_t pos = 0;
-		auto skipSeparators = [&buf, &pos, &isSeparator] ()
+		std::string key, value;
+		bool sawEquals = false;
+		bool quoted = false;
+		bool quoteStarted = false;
+		bool quoteEnded = false;
+		bool escaped = false;
+		auto commit = [&] ()
 		{
-			while (pos < buf.size () && isSeparator (buf[pos])) ++pos;
-		};
-		while (pos < buf.size ())
-		{
-			skipSeparators ();
-			if (pos >= buf.size ()) break;
-
-			const size_t keyStart = pos;
-			while (pos < buf.size () && buf[pos] != '=' && !isSeparator (buf[pos])) ++pos;
-			if (pos >= buf.size () || buf[pos] != '=')
+			if (!key.empty ())
 			{
-				// A bare token is a parameter without a value: skip it without
-				// desynchronising the rest of the line, but record it as true.
-				auto bare = ToUpperSAMCommand (buf.substr (keyStart, pos - keyStart));
-				while (pos < buf.size () && !isSeparator (buf[pos])) ++pos;
-				if (!bare.empty () && !result.values.Insert (bare, SAM_VALUE_TRUE)) result.duplicate = true;
+				if (!sawEquals)
+				{
+					if (!result.values.Insert (CanonicalSAMParamKey (key), SAM_VALUE_TRUE)) result.duplicate = true;
+				}
+				else
+				{
+					const auto stored = CanonicalSAMParamKey (key);
+					if (!result.values.Insert (stored, value.empty () ? SAM_VALUE_TRUE : value)) result.duplicate = true;
+				}
+			}
+			key.clear ();
+			value.clear ();
+			sawEquals = false;
+			quoted = false;
+			quoteStarted = false;
+			quoteEnded = false;
+			escaped = false;
+		};
+
+		for (char ch : buf)
+		{
+			if (escaped)
+			{
+				(sawEquals ? value : key).push_back (ch);
+				escaped = false;
 				continue;
 			}
-			auto key = ToUpperSAMCommand (buf.substr (keyStart, pos - keyStart));
-			++pos;
-			std::string value;
-			if (pos < buf.size () && buf[pos] == '"')
+			if (ch == '\\')
 			{
-				// SAMUtils.parseParams() supports quoted values. A backslash
-				// escapes the next byte; an unterminated quote consumes the
-				// remainder as a bounded value.
-				++pos;
-				bool escaped = false;
-				bool closed = false;
-				while (pos < buf.size ())
+				if (!quoted && quoteEnded)
 				{
-					const char ch = buf[pos++];
-					if (escaped)
+					result.malformed = true;
+					result.malformedQuote = true;
+					continue;
+				}
+				escaped = true;
+				continue;
+			}
+			if (ch == '\r' || ch == '\n') continue;
+			if (ch == '"')
+			{
+				if (!sawEquals)
+				{
+					result.malformed = true;
+					result.malformedQuote = true;
+					continue;
+				}
+				if (!quoted)
+				{
+					if (quoteStarted || !value.empty ())
 					{
-						value.push_back (ch);
-						escaped = false;
-					}
-					else if (ch == '\\')
-						escaped = true;
-					else if (ch == '"')
-					{
-						closed = true;
-						break;
+						result.malformed = true;
+						result.malformedQuote = true;
 					}
 					else
-						value.push_back (ch);
+					{
+						quoted = true;
+						quoteStarted = true;
+					}
 				}
-				if (escaped) value.push_back ('\\');
-				if (!closed || (pos < buf.size () && !isSeparator (buf[pos]))) result.malformedQuote = true;
+				else
+				{
+					quoted = false;
+					quoteEnded = true;
+				}
+				continue;
 			}
-			else
+			if (!quoted && IsSAMFieldSeparator (ch))
 			{
-				const size_t valueStart = pos;
-				while (pos < buf.size () && !isSeparator (buf[pos])) ++pos;
-				value.assign (buf.substr (valueStart, pos - valueStart));
+				commit ();
+				continue;
 			}
-			if (!key.empty () && !result.values.Insert (key, value)) result.duplicate = true;
+			if (!quoted && sawEquals && quoteEnded)
+			{
+				result.malformed = true;
+				result.malformedQuote = true;
+				continue;
+			}
+			if (!quoted && !sawEquals && ch == '=')
+			{
+				if (key.empty ()) result.malformed = true;
+				sawEquals = true;
+				continue;
+			}
+			if (!sawEquals)
+				key.push_back (ch);
+			else
+				value.push_back (ch);
+		}
+		if (escaped)
+			result.malformed = true;
+		if (quoted)
+		{
+			result.malformed = true;
+			result.malformedQuote = true;
+		}
+		if (!escaped && !quoted)
+		{
+			if (sawEquals && key.empty ()) result.malformed = true;
+			commit ();
 		}
 		return result;
 	}
@@ -511,6 +683,34 @@ namespace client
 		auto value = params[name];
 		return value.empty () || SAMCommandEquals (value, SAM_VALUE_TRUE);
 	}
+
+	// Case-insensitive lookup for SAM defaults that share names with I2CP
+	// options (`crypto.tagsToSend`, `clientMessageTimeout`, ...) whose key
+	// spelling is preserved in the destination option mapping.
+	inline const std::string * FindSAMOption (const i2p::util::Mapping & params, std::string_view name)
+	{
+		const std::string * fallback = nullptr;
+		for (const auto & [key, value] : params.GetOptions ())
+		{
+			if (key.size () == name.size () && std::equal (key.begin (), key.end (), name.begin ()))
+				return &value;
+			if (!fallback && SAMCommandEquals (key, name)) fallback = &value;
+		}
+		return fallback;
+	}
+
+	// SAM key files are exact PrivateKeyFile blocks (destination, private
+	// key, signing private key, optional verified offline section and/or
+	// bound b33 offline keys). Trailing garbage is refused instead of being
+	// ignored by PrivateKeys::FromBase64().
+	bool ParseSAMPrivateDestination (std::string_view encoded, i2p::data::PrivateKeys & keys);
+	// Same exact-consumption rule for a public base64 Destination.
+	bool ParseSAMDestinationIdentity (std::string_view encoded, i2p::data::IdentityEx & identity);
+	// Resolves BlindingInfo client-auth material for a b33 destination.
+	// Returns false only when the blinded address requires client auth and
+	// no usable 32-byte secret is registered; never logs key material.
+	bool ResolveSAMBlindedAuthSecret (
+		const i2p::data::BlindedPublicKey & blinded, std::vector<uint8_t> & secret);
 
 	// SAM version components are compared numerically, component by
 	// component, like Java's VersionComparator. Concatenating the digits
@@ -596,20 +796,16 @@ namespace client
 		// same way instead of requiring exactly one literal space.
 		auto nextToken = [] (std::string_view & rest, std::string_view & token)
 		{
-			while (!rest.empty () && (rest.front () == ' ' || rest.front () == '\t' || rest.front () == '\f'))
-				rest.remove_prefix (1);
+			auto isIgnorable = [] (char ch)
+			{
+				return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
+			};
+			while (!rest.empty () && isIgnorable (rest.front ())) rest.remove_prefix (1);
 			if (rest.empty ()) return false;
-			auto pos = rest.find_first_of (" \t\f");
-			if (pos == std::string_view::npos)
-			{
-				token = rest;
-				rest = { };
-			}
-			else
-			{
-				token = rest.substr (0, pos);
-				rest.remove_prefix (pos);
-			}
+			size_t pos = 0;
+			while (pos < rest.size () && !isIgnorable (rest[pos])) ++pos;
+			token = rest.substr (0, pos);
+			rest.remove_prefix (pos);
 			return !token.empty ();
 		};
 
@@ -619,7 +815,8 @@ namespace client
 			return SAMHandshakeResult::eSAMHandshakeInvalid;
 
 		auto parsed = ParseSAMParams (rest);
-		if (parsed.duplicate) return SAMHandshakeResult::eSAMHandshakeInvalid;
+		if (parsed.duplicate || parsed.malformed || parsed.malformedQuote)
+			return SAMHandshakeResult::eSAMHandshakeInvalid;
 		const auto & params = parsed.values;
 
 		bool hasMin = false, hasMax = false;
@@ -692,7 +889,10 @@ namespace client
 	// reported and the content never reaches a log record.
 	inline std::string MakeSAMUnexpectedMessageLogLine (std::string_view line)
 	{
-		auto isSeparator = [] (char ch) { return ch == ' ' || ch == '\t' || ch == '\f'; };
+		auto isSeparator = [] (char ch)
+		{
+			return IsSAMFieldSeparator (ch) || ch == '\r' || ch == '\n';
+		};
 		size_t fields = 0, pos = 0;
 		while (pos < line.size ())
 		{
@@ -754,19 +954,25 @@ namespace client
 		frame.frameLength = frame.lineLength;
 		auto line = input.substr (0, newline);
 		if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
+		std::string normalized;
+		if (line.find ('\r') != std::string_view::npos)
+		{
+			normalized.assign (line);
+			std::erase (normalized, '\r');
+			line = normalized;
+		}
 		if (!IsSAMSendCommand (line)) return SAMFrameStatus::eSAMFrameComplete;
 		if (!sendLimit) return SAMFrameStatus::eSAMFrameComplete; // no SEND-capable session
-		// Locate the end of the second command word; repeated spaces are
-		// allowed between the words. A SEND without a parameter list is
-		// complete immediately so the handler can report the missing SIZE.
-		auto firstSpace = line.find (' ');
-		size_t secondStart = firstSpace + 1;
-		while (secondStart < line.size () && line[secondStart] == ' ') ++secondStart;
-		auto secondSpace = secondStart < line.size () ? line.find (' ', secondStart) : std::string_view::npos;
-		if (secondSpace == std::string_view::npos) return SAMFrameStatus::eSAMFrameComplete;
+		auto tokens = ParseSAMCommandTokens (line);
+		if (tokens.params.empty ()) return SAMFrameStatus::eSAMFrameComplete;
+		// The SIZE field uses the same quoted/escaped parameter grammar as
+		// the handler; a SIZE= token inside another quoted value must not
+		// choose the payload length.
+		auto parsed = ParseSAMParams (tokens.params);
+		if (parsed.duplicate || parsed.malformed || parsed.malformedQuote)
+			return SAMFrameStatus::eSAMFrameComplete; // the handler rejects the line
 		size_t size = 0;
-		if (!ParseSAMNumber (FindSAMParam (line.substr (secondSpace + 1), SAM_PARAM_SIZE), size) || !size
-			|| size > sendLimit)
+		if (!ParseSAMNumber (parsed.values[SAM_PARAM_SIZE], size) || !size || size > sendLimit)
 			return SAMFrameStatus::eSAMFrameComplete; // the handler validates and reports it
 		if (input.size () - frame.lineLength < size)
 			return input.size () >= SAM_SOCKET_BUFFER_SIZE ? SAMFrameStatus::eSAMFrameTooLong
@@ -889,6 +1095,8 @@ namespace client
 		// destination. Must run on the SAM service.
 		static bool ArmAcceptorOnService (
 			const std::shared_ptr<SAMSession> & session, const std::shared_ptr<SAMSocket> & socket);
+		static void ArmQueuedAcceptOnService (
+			const std::shared_ptr<SAMSession> & session, uint16_t listenPort);
 		void RearmQueuedAccept (uint16_t listenPort);
 
 		void SendMessageReply (std::string_view msg, bool close);
@@ -947,7 +1155,9 @@ namespace client
 		// there is reported empty rather than splitting the reply line.
 		void SendSubsessionStatusOk (std::string_view id);
 		void SendSubsessionError (std::string_view id, std::string_view msg);
-		void SendSessionI2PError (const std::string & msg);
+		// SESSION CREATE failures leave the control connection usable (Java
+		// keeps the handler loop alive); parser faults close it.
+		void SendSessionI2PError (const std::string & msg, bool close = false);
 		void SendStreamI2PError (const std::string & msg);
 		void SendStreamCantReachPeer (const std::string & msg);
 		// Returns the payload bytes consumed (0 when the payload is not
@@ -956,7 +1166,8 @@ namespace client
 		size_t ProcessDatagramSend (std::string_view line, const char * payload, size_t available);
 
 		void Connect (std::shared_ptr<const i2p::data::LeaseSet> remote, std::shared_ptr<SAMSession> session = nullptr);
-		void HandleConnectLeaseSetRequestComplete (std::shared_ptr<i2p::data::LeaseSet> leaseSet);
+		void HandleConnectLeaseSetRequestComplete (
+			std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::shared_ptr<SAMSession> session);
 		void SendNamingLookupReply (const std::string & name,
 			const std::shared_ptr<i2p::data::LeaseSet> & leaseSet, bool options);
 		void HandleSessionReadinessCheckTimer (const boost::system::error_code & ecode);
@@ -1014,7 +1225,7 @@ namespace client
 		mutable std::mutex m_IDMutex; // protects m_ID for ListSockets() readers
 		std::string m_ID; // nickname
 		bool m_IsSilent;
-		bool m_IsAccepting; // for eSAMSocketTypeAcceptor only
+		bool m_IsAccepting; // armed acceptor/forwarder owns the streaming acceptor
 		bool m_IsReceiving; // for eSAMSocketTypeStream only
 		bool m_IsI2PReceiving = false; // one outstanding I2P-side read
 		bool m_IsReading = false; // one outstanding control read
@@ -1284,12 +1495,23 @@ namespace client
 		SAMDeliveryOptions Delivery;
 		bool Header = false; // raw UDP forwarding: prepend PROTOCOL/FROM/TO
 
+		// Async destination callbacks (b33 send lookup) retain this weak
+		// token instead of a raw SAMSession pointer; Close() retires it
+		// even while a cleanup timer still owns the session object.
+		std::shared_ptr<std::atomic<bool>> lifetime = std::make_shared<std::atomic<bool>> (false);
+		std::atomic<bool> closed { false };
+
 		SAMSession (SAMBridge & parent, std::string_view name, SAMSessionType type);
-		virtual ~SAMSession () { };
+		virtual ~SAMSession () = default;
 
 		virtual std::shared_ptr<ClientDestination> GetLocalDestination () = 0;
 		virtual void StopLocalDestination () = 0;
-		virtual void Close () { CloseStreams (); };
+		virtual void Close ()
+		{
+			closed.store (true);
+			if (lifetime) lifetime->store (true);
+			CloseStreams ();
+		};
 
 		void CloseStreams ();
 
@@ -1355,6 +1577,7 @@ namespace client
 
 		SAMSubSession (std::shared_ptr<SAMMasterSession> master, std::string_view name, SAMSessionType type,
 			uint16_t port, uint8_t listenProtocol = 0);
+		~SAMSubSession () override;
 		// implements SAMSession
 		std::shared_ptr<ClientDestination> GetLocalDestination ();
 		void StopLocalDestination ();
@@ -1379,6 +1602,7 @@ namespace client
 			uint16_t pingInterval = 0);
 		bool RequiresAuthentication () const { return static_cast<bool> (m_Auth); }
 		bool RequiresTLS () const { return static_cast<bool> (m_TLS); }
+		bool IsStopping () const { return m_Stopping.load (); }
 		bool IsCertificateCurrent () const { return m_TLS && m_TLS->ValidNow (); }
 		uint64_t GetAuthenticationFailures () const { return m_Auth ? m_Auth->Failures () : 0; }
 		size_t AccountCount () const { return m_Auth ? m_Auth->Count () : 0; }

@@ -136,34 +136,56 @@ void TestDestinationEndpoints (const i2p::data::IdentityEx & identity)
 		assert (secret[0] == 0x10);
 	}
 
-	// authType PSK (2): only the secret flag carries material, no auth
-	// key.
+	// authType PSK (3): Java requires the 32-byte auth private key and
+	// treats the optional FLAG_SECRET string as separate blinding
+	// material, not as the PSK auth key.
 	{
 		auto buf = MakeDestinationMessage (0x10 | eI2CPBlindingAuthPSK, identity, 0);
+		AppendAuthKey (buf, 0x20);
 		AppendSecret (buf, Secret32 ('a'));
 		I2CPBlindingInfo info;
 		assert (ParseI2CPBlindingInfoMessage (buf.data (), buf.size (), info, error) == eI2CPBlindingInfoOk);
 		assert (info.authType == eI2CPBlindingAuthPSK);
-		assert (info.authPrivateKey.empty ());
-		assert (info.secret.size () == 32);
-		assert (GetI2CPBlindingAuthSecret (info) == std::vector<uint8_t> (info.secret.begin (), info.secret.end ()));
+		assert (info.authPrivateKey.size () == 32);
+		assert (info.secret.size () == 32 && info.hasSecret);
+		const auto secret = GetI2CPBlindingAuthSecret (info);
+		assert (secret.size () == 32 && secret[0] == 0x20);
+		// Missing auth key is malformed even when the secret is present.
+		auto noKey = MakeDestinationMessage (0x10 | eI2CPBlindingAuthPSK, identity, 0);
+		AppendSecret (noKey, Secret32 ('a'));
+		assert (ParseI2CPBlindingInfoMessage (noKey.data (), noKey.size (), info, error)
+			== eI2CPBlindingInfoMalformed);
+		assert (info.authPrivateKey.empty () && info.secret.empty () && !info.hasSecret);
 	}
 
-	// authType DH+PSK (3): both present, the private key wins as the
-	// usable secret (either one decrypts, the key is the stronger
-	// material).
+	// A secret-only record is valid blinding metadata but carries no
+	// client-auth key.
 	{
-		auto buf = MakeDestinationMessage (0x10 | eI2CPBlindingAuthDHAndPSK, identity, 0);
-		AppendAuthKey (buf, 0x20);
-		AppendSecret (buf, Secret32 ('0'));
+		auto buf = MakeDestinationMessage (0x10, identity, 0);
+		AppendSecret (buf, "blinding-secret");
 		I2CPBlindingInfo info;
 		assert (ParseI2CPBlindingInfoMessage (buf.data (), buf.size (), info, error) == eI2CPBlindingInfoOk);
-		assert (info.authType == eI2CPBlindingAuthDHAndPSK);
-		assert (info.authPrivateKey.size () == 32);
-		assert (info.secret.size () == 32);
-		const auto secret = GetI2CPBlindingAuthSecret (info);
-		assert (secret.size () == 32);
-		assert (secret[0] == 0x20);
+		assert (info.authType == eI2CPBlindingAuthNone);
+		assert (info.hasSecret && info.secret == "blinding-secret");
+		assert (GetI2CPBlindingAuthSecret (info).empty ());
+	}
+
+	// Auth type 2 is not a Java BlindData scheme (AUTH_PSK is 3).
+	{
+		auto buf = MakeDestinationMessage (2, identity, 0);
+		AppendAuthKey (buf, 0x21);
+		I2CPBlindingInfo info;
+		assert (ParseI2CPBlindingInfoMessage (buf.data (), buf.size (), info, error)
+			== eI2CPBlindingInfoMalformed);
+		assert (info.authPrivateKey.empty () && info.secret.empty ());
+	}
+
+	// Reserved flag bits above FLAG_SECRET are rejected.
+	{
+		auto buf = MakeDestinationMessage (0x20, identity, 0);
+		I2CPBlindingInfo info;
+		assert (ParseI2CPBlindingInfoMessage (buf.data (), buf.size (), info, error)
+			== eI2CPBlindingInfoMalformed);
 	}
 
 	// Expiration is seconds on the wire and milliseconds in the record.
@@ -185,7 +207,7 @@ void TestDestinationEndpoints (const i2p::data::IdentityEx & identity)
 	// Truncation at every length must fail without reading past the
 	// buffer.
 	{
-		auto full = MakeDestinationMessage (0x10 | eI2CPBlindingAuthDHAndPSK, identity, 0);
+		auto full = MakeDestinationMessage (0x10 | eI2CPBlindingAuthPSK, identity, 0);
 		AppendAuthKey (full, 0x30);
 		AppendSecret (full, Secret32 ('A'));
 		for (size_t len = 0; len < full.size (); len++)
@@ -197,11 +219,13 @@ void TestDestinationEndpoints (const i2p::data::IdentityEx & identity)
 		I2CPBlindingInfo info;
 		assert (ParseI2CPBlindingInfoMessage (full.data (), full.size (), info, error) == eI2CPBlindingInfoOk);
 
-		// One trailing byte is rejected.
+		// One trailing byte is rejected; the diagnostic and reset
+		// record never echo or retain the secret bytes.
 		auto trailing = full;
 		trailing.push_back (0);
 		assert (ParseI2CPBlindingInfoMessage (trailing.data (), trailing.size (), info, error)
 			== eI2CPBlindingInfoMalformed);
+		assert (error.find ('A') == std::string::npos && info.authPrivateKey.empty () && info.secret.empty ());
 	}
 
 	// An unknown blind type is unsupported, not malformed.
@@ -316,6 +340,82 @@ void TestRegistry (const i2p::data::IdentityEx & identity)
 		assert (!FindI2CPBlindingInfoBySigningKey (identity.GetSigningKeyType (), identity.GetSigningPublicKeyBuffer (),
 			identity.GetSigningPublicKeyLen (), found));
 		assert (GetI2CPBlindingInfoCount () == 0);
+	}
+
+	// A later record with the same material may extend or shorten the
+	// announced lifetime, but expiration 0 (never/unspecified) does not
+	// erase an existing finite expiry.
+	{
+		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
+		const uint64_t expiry[4] = { now + 300000, now + 600000, now + 400000, now + 200000 };
+		I2CPBlindingInfo base;
+		base.endpointType = eI2CPBlindingEndpointKey;
+		base.signingKeyType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
+		base.signingKey.assign (32, 0x51);
+		base.authType = eI2CPBlindingAuthDH;
+		base.authPrivateKey.assign (32, 0x61);
+		base.expiration = expiry[0];
+		StoreI2CPBlindingInfo (base);
+		I2CPBlindingInfo later = base;
+		later.expiration = expiry[1];
+		StoreI2CPBlindingInfo (later);
+		I2CPBlindingInfo found;
+		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
+			base.signingKey.size (), found));
+		assert (found.expiration == expiry[1]);
+		I2CPBlindingInfo shorter = base;
+		shorter.expiration = expiry[2];
+		StoreI2CPBlindingInfo (shorter);
+		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
+			base.signingKey.size (), found));
+		assert (found.expiration == expiry[2]);
+		I2CPBlindingInfo unspecified = base;
+		unspecified.expiration = 0;
+		StoreI2CPBlindingInfo (unspecified);
+		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
+			base.signingKey.size (), found));
+		assert (found.expiration == expiry[2]);
+
+		// New auth material with an earlier expiry replaces the record
+		// instead of retaining the old later expiry; old secret material
+		// is not carried over to a new key.
+		I2CPBlindingInfo rotated = base;
+		rotated.authPrivateKey.assign (32, 0x62);
+		rotated.expiration = expiry[3];
+		StoreI2CPBlindingInfo (rotated);
+		assert (FindI2CPBlindingInfoBySigningKey (base.signingKeyType, base.signingKey.data (),
+			base.signingKey.size (), found));
+		assert (found.expiration == expiry[3]);
+		assert (found.authPrivateKey == rotated.authPrivateKey);
+		assert (!found.hasSecret && found.secret.empty ());
+
+		// A TYPE_KEY record without an identity updates the same entry
+		// and preserves the destination identity supplied earlier.
+		I2CPBlindingInfo withIdentity;
+		withIdentity.endpointType = eI2CPBlindingEndpointDestination;
+		withIdentity.identity = std::make_shared<i2p::data::IdentityEx> (identity);
+		withIdentity.signingKeyType = identity.GetSigningKeyType ();
+		withIdentity.signingKey.assign (identity.GetSigningPublicKeyBuffer (),
+			identity.GetSigningPublicKeyBuffer () + identity.GetSigningPublicKeyLen ());
+		withIdentity.authType = eI2CPBlindingAuthDH;
+		withIdentity.authPrivateKey.assign (32, 0x61);
+		withIdentity.expiration = expiry[0];
+		ClearI2CPBlindingInfos ();
+		StoreI2CPBlindingInfo (withIdentity);
+		I2CPBlindingInfo keyOnly;
+		keyOnly.endpointType = eI2CPBlindingEndpointKey;
+		keyOnly.signingKeyType = withIdentity.signingKeyType;
+		keyOnly.signingKey = withIdentity.signingKey;
+		keyOnly.authType = eI2CPBlindingAuthDH;
+		keyOnly.authPrivateKey = withIdentity.authPrivateKey;
+		keyOnly.expiration = expiry[1];
+		StoreI2CPBlindingInfo (keyOnly);
+		assert (FindI2CPBlindingInfoBySigningKey (withIdentity.signingKeyType, withIdentity.signingKey.data (),
+			withIdentity.signingKey.size (), found));
+		assert (found.identity && found.identity->GetIdentHash () == identity.GetIdentHash ());
+		assert (found.expiration == expiry[1]);
+		assert (found.authPrivateKey == withIdentity.authPrivateKey);
+		ClearI2CPBlindingInfos ();
 	}
 
 	// The registry is bounded: many distinct registrations cannot grow it
@@ -439,14 +539,25 @@ void TestSendDeadline ()
 	using i2p::client::I2CPSendPolicy;
 	using Clock = I2CPSendPolicy::Clock;
 	const auto start = Clock::time_point {} + seconds (1);
-	const auto deadline = I2CPSendPolicy::FromEpoch (1500, 1000, start);
-	assert (!deadline.Expired (start + milliseconds (499)));
-	assert (deadline.Expired (start + milliseconds (500)));
-	assert (I2CPSendPolicy::FromEpoch (1000, 1000, start).Expired (start));
-	assert (I2CPSendPolicy::FromEpoch (999, 1000, start).Expired (start));
-	assert (!I2CPSendPolicy::FromEpoch (0, 1000, start).Expired (Clock::time_point::max ()));
-	const auto distant = I2CPSendPolicy::FromEpoch (0xffffffffffffULL, 1000, start);
-	assert (distant.limit > start && distant.limit < Clock::time_point::max ());
+	constexpr uint64_t epoch = 1'700'000'000'000ULL;
+	// Values below 24 hours are relative intervals (Java compatibility)
+	// and are clamped to the 8..90 second active window.
+	const auto interval = I2CPSendPolicy::FromEpoch (1500, epoch, start);
+	assert (!interval.Expired (start + milliseconds (7999)));
+	assert (interval.Expired (start + milliseconds (8000)));
+	// Absolute timestamps in the past are expired; one second ahead is
+	// clamped up to the minimum.
+	assert (I2CPSendPolicy::FromEpoch (epoch - 1, epoch, start).Expired (start));
+	assert (I2CPSendPolicy::FromEpoch (epoch, epoch, start).Expired (start));
+	const auto minimum = I2CPSendPolicy::FromEpoch (epoch + 1000, epoch, start);
+	assert (!minimum.Expired (start + milliseconds (7999)));
+	assert (minimum.Expired (start + milliseconds (8000)));
+	const auto distant = I2CPSendPolicy::FromEpoch (epoch + 86400000ULL, epoch, start);
+	assert (!distant.Expired (start + milliseconds (89999)));
+	assert (distant.Expired (start + milliseconds (90000)));
+	assert (!I2CPSendPolicy::FromEpoch (0, epoch, start).Expired (Clock::time_point::max ()));
+	const auto saturated = I2CPSendPolicy::FromEpoch (0xffffffffffffULL, 1000, start);
+	assert (saturated.limit > start && saturated.limit < Clock::time_point::max ());
 
 	const auto suppressed = I2CPSendPolicy::FromEpoch (0, 1000, start, 0x01ff);
 	assert (!suppressed.Expired (Clock::time_point::max ()));
@@ -456,8 +567,8 @@ void TestSendDeadline ()
 	assert (suppressed.delivery.NeedsTags (32, 191));
 	assert (!suppressed.delivery.NeedsTags (32, 192));
 	assert (!suppressed.delivery.NeedsTags (0, 0));
-	assert (deadline.delivery.bundleLeaseSet && deadline.delivery.TagCount (32) == 32);
-	assert (deadline.delivery.NeedsTags (32, 21) && !deadline.delivery.NeedsTags (32, 22));
+	assert (interval.delivery.bundleLeaseSet && interval.delivery.TagCount (32) == 32);
+	assert (interval.delivery.NeedsTags (32, 21) && !interval.delivery.NeedsTags (32, 22));
 	const auto reserved = I2CPSendPolicy::Decode (0xfe00);
 	assert (reserved.bundleLeaseSet && !reserved.tags && !reserved.threshold);
 	const auto countOnly = I2CPSendPolicy::Decode (0x000a);
@@ -473,14 +584,14 @@ void TestHostReplyEncoding (const i2p::data::IdentityEx & identity)
 {
 	using namespace i2p::client;
 
-	// Auth scheme -> HostReply result mapping.
+	// Auth scheme -> HostReply result mapping. Java has no DH+PSK scheme;
+	// missing auth material for DH or PSK is KEY_REQUIRED.
 	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthNone, false) == eI2CPHostReplySuccess);
 	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthDH, false) == eI2CPHostReplyKeyRequired);
-	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthPSK, false) == eI2CPHostReplySecretRequired);
-	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthDHAndPSK, false) == eI2CPHostReplySecretAndKeyRequired);
+	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthPSK, false) == eI2CPHostReplyKeyRequired);
 	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthDH, true) == eI2CPHostReplySuccess);
 	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthPSK, true) == eI2CPHostReplySuccess);
-	assert (GetI2CPHostReplyResultForAuth (eI2CPBlindingAuthDHAndPSK, true) == eI2CPHostReplySuccess);
+	assert (GetI2CPHostReplyResultForAuth (2, false) == eI2CPHostReplyFailure);
 	assert (GetI2CPHostReplyResultForAuth (9, false) == eI2CPHostReplyFailure);
 
 	auto identityCopy = std::make_shared<i2p::data::IdentityEx> (identity);
@@ -514,6 +625,70 @@ void TestHostReplyEncoding (const i2p::data::IdentityEx & identity)
 		auto payload = BuildI2CPHostReplyPayload (1, 2, nullptr);
 		assert (payload.size () == 7);
 		assert (payload[6] == eI2CPHostReplyFailure);
+	}
+}
+
+void TestHostLookupParser (const i2p::data::IdentityEx & identity)
+{
+	using namespace i2p::client;
+	I2CPHostLookupRequest request;
+
+	auto appendHeader = [] (std::vector<uint8_t> & buf, uint8_t type)
+	{
+		Append16 (buf, 0x1234);
+		Append32 (buf, 0xdeadbeef);
+		Append32 (buf, 5000);
+		buf.push_back (type);
+	};
+	{
+		std::vector<uint8_t> buf;
+		appendHeader (buf, 0);
+		for (int i = 0; i < 32; ++i) buf.push_back ((uint8_t)i);
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
+		assert (request.sessionID == 0x1234 && request.requestID == 0xdeadbeef && request.timeout == 5000);
+		assert (request.lookupType == 0 && !request.requestOptions);
+		assert (request.hasHash && !request.hasHost && request.hash.data ()[0] == 0 && request.hash.data ()[31] == 31);
+		for (size_t length = 0; length < buf.size (); ++length)
+			assert (ParseI2CPHostLookupMessage (buf.data (), length, request) == I2CPHostLookupParse::Malformed);
+	}
+	{
+		std::vector<uint8_t> buf;
+		appendHeader (buf, 2);
+		for (int i = 0; i < 32; ++i) buf.push_back ((uint8_t)(i + 1));
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
+		assert (request.requestOptions && request.hasHash && !request.hasHost);
+	}
+	{
+		const std::string host = "example.i2p";
+		std::vector<uint8_t> buf;
+		appendHeader (buf, 3);
+		buf.push_back ((uint8_t)host.size ());
+		buf.insert (buf.end (), host.begin (), host.end ());
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
+		assert (request.requestOptions && request.hasHost && !request.hasHash);
+		assert (request.host == host);
+		for (size_t length = 11; length < buf.size (); ++length)
+			assert (ParseI2CPHostLookupMessage (buf.data (), length, request) == I2CPHostLookupParse::Malformed);
+		auto empty = buf;
+		empty[11] = 0;
+		assert (ParseI2CPHostLookupMessage (empty.data (), 12, request) == I2CPHostLookupParse::Malformed);
+	}
+	{
+		std::vector<uint8_t> identityBuf (identity.GetFullLen ());
+		assert (identity.ToBuffer (identityBuf.data (), identityBuf.size ()) == identityBuf.size ());
+		std::vector<uint8_t> buf;
+		appendHeader (buf, 4);
+		buf.insert (buf.end (), identityBuf.begin (), identityBuf.end ());
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Ok);
+		assert (request.requestOptions && request.hasHash && request.identityLen == identityBuf.size ());
+		assert (request.hash == identity.GetIdentHash ());
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size () - 1, request) == I2CPHostLookupParse::Malformed);
+	}
+	{
+		std::vector<uint8_t> buf;
+		appendHeader (buf, 5);
+		assert (ParseI2CPHostLookupMessage (buf.data (), buf.size (), request) == I2CPHostLookupParse::Unsupported);
+		assert (request.sessionID == 0x1234 && request.requestID == 0xdeadbeef && !request.requestOptions);
 	}
 }
 
@@ -564,7 +739,8 @@ void TestSendMessageSeams (const i2p::data::IdentityEx & identity)
 		assert (CheckI2CPSendMessage (request, 0x0102, false, 1000) == I2CPSendMessageCheck::BadSession);
 	}
 
-	// SEND MESSAGE EXPIRES: expiration is milliseconds since epoch, 0 =
+	// SEND MESSAGE EXPIRES: values below 24h are relative intervals
+	// (Java compatibility), larger values are epoch milliseconds, 0 =
 	// never.
 	{
 		auto buf = makeRequest (true, 5000);
@@ -574,9 +750,15 @@ void TestSendMessageSeams (const i2p::data::IdentityEx & identity)
 		const auto options = I2CPSendPolicy::Decode (request.flags);
 		assert (options.tags == 12 && options.threshold == 57 && !options.bundleLeaseSet);
 		assert (CheckI2CPSendMessage (request, 0x0102, true, 4000) == I2CPSendMessageCheck::Ok);
-		// Java uses "expiration <= now".
-		assert (CheckI2CPSendMessage (request, 0x0102, true, 5000) == I2CPSendMessageCheck::Expired);
-		assert (CheckI2CPSendMessage (request, 0x0102, true, 6000) == I2CPSendMessageCheck::Expired);
+		assert (CheckI2CPSendMessage (request, 0x0102, true, 6000) == I2CPSendMessageCheck::Ok);
+
+		constexpr uint64_t absolute = 1'700'000'000'000ULL;
+		auto absoluteRequest = makeRequest (true, absolute);
+		assert (ParseI2CPSendMessage (absoluteRequest.data (), absoluteRequest.size (), true, request));
+		assert (request.expiration == absolute);
+		assert (CheckI2CPSendMessage (request, 0x0102, true, absolute - 1000) == I2CPSendMessageCheck::Ok);
+		assert (CheckI2CPSendMessage (request, 0x0102, true, absolute) == I2CPSendMessageCheck::Expired);
+		assert (CheckI2CPSendMessage (request, 0x0102, true, absolute + 1000) == I2CPSendMessageCheck::Expired);
 
 		auto noExpiry = makeRequest (true, 0);
 		assert (ParseI2CPSendMessage (noExpiry.data (), noExpiry.size (), true, request));
@@ -749,6 +931,7 @@ int main ()
 	TestSendDeadline ();
 	TestHostReplyEncoding (identity);
 	TestSendMessageSeams (identity);
+	TestHostLookupParser (identity);
 	TestDataPayloadCapacity ();
 	TestOutboundFrameCapacity ();
 	TestAdmissionPolicy ();

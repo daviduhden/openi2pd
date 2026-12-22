@@ -30,6 +30,7 @@
 #include <boost/asio.hpp>
 
 #include "I2CP.h"
+#include "Log.h"
 #include "Config.h"
 #include "Identity.h"
 #include "I2PEndian.h"
@@ -269,6 +270,134 @@ uint16_t CreateSession (Socket & socket, const i2p::data::PrivateKeys & keys, bo
 	const auto status = ReadFrame (socket, I2CP_SESSION_STATUS_MESSAGE);
 	assert (status.size () == 3 && status[2] == expected);
 	return bufbe16toh (status.data ());
+}
+
+void TestHostLookupProtocolAndLogPrivacy ()
+{
+	using namespace i2p::client;
+	using namespace i2p::data;
+	auto & logger = i2p::log::Logger ();
+	LogPrint (eLogWarning, "i2cp-redaction-capture-begin");
+	const auto before = logger.GetRecent (0, i2p::log::LOG_RECENT_CAPACITY);
+	assert (!before.empty ());
+	assert (before.back ().text == "i2cp-redaction-capture-begin");
+	const auto sequence = before.back ().sequence;
+
+	boost::asio::io_context clients;
+	I2CPServer server ("127.0.0.1", 0, true);
+	server.Start ();
+	Socket socket (clients);
+	socket.connect (server.GetEndpoint ());
+	boost::asio::write (socket, boost::asio::buffer (&I2CP_PROTOCOL_BYTE, 1));
+
+	auto append16 = [] (std::vector<uint8_t> & buf, uint16_t value)
+	{
+		buf.push_back ((uint8_t)(value >> 8));
+		buf.push_back ((uint8_t)value);
+	};
+	auto append32 = [] (std::vector<uint8_t> & buf, uint32_t value)
+	{
+		buf.push_back ((uint8_t)(value >> 24));
+		buf.push_back ((uint8_t)(value >> 16));
+		buf.push_back ((uint8_t)(value >> 8));
+		buf.push_back ((uint8_t)value);
+	};
+	auto makeHostLookup = [&] (uint16_t sessionID, uint32_t requestID, uint8_t type)
+	{
+		std::vector<uint8_t> body;
+		append16 (body, sessionID);
+		append32 (body, requestID);
+		append32 (body, 1000);
+		body.push_back (type);
+		return body;
+	};
+
+	// An unsupported lookup type returns proposal 167 result 7.
+	{
+		auto body = makeHostLookup (0xFFFF, 0x11223344, 5);
+		SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, body.data (), body.size ());
+		auto reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
+		assert (reply.size () == 7 && reply[6] == eI2CPHostReplyLookupTypeUnsupported);
+		assert (bufbe16toh (reply.data ()) == 0xFFFF && bufbe32toh (reply.data () + 2) == 0x11223344);
+	}
+	// A truncated hash lookup returns generic failure without closing the
+	// connection.
+	{
+		auto body = makeHostLookup (0xFFFF, 0x55667788, 0);
+		body.resize (body.size () + 10);
+		SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, body.data (), body.size ());
+		auto reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
+		assert (reply.size () == 7 && reply[6] == eI2CPHostReplyFailure);
+		assert (bufbe32toh (reply.data () + 2) == 0x55667788);
+	}
+
+	// A b33 address carrying the per-client-auth flag needs a BlindingInfo
+	// record before decryption; without one the reply is KEY_REQUIRED.
+	auto keys = PrivateKeys::CreateRandomKeys (
+		SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, CRYPTO_KEY_TYPE_ELGAMAL, true);
+	const auto id = CreateSession (socket, keys, false);
+	{
+		const auto b33 = BlindedPublicKey (keys.GetPublic (), true).ToB33 ();
+		assert (!b33.empty ());
+		const std::string host = b33 + ".b33.i2p";
+		auto body = makeHostLookup (id, 0x01020304, 1);
+		body.push_back (static_cast<uint8_t> (host.size ()));
+		body.insert (body.end (), host.begin (), host.end ());
+		SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, body.data (), body.size ());
+		auto reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
+		assert (reply.size () == 7 && reply[6] == eI2CPHostReplyKeyRequired);
+		assert (bufbe16toh (reply.data ()) == id && bufbe32toh (reply.data () + 2) == 0x01020304);
+	}
+
+	// Type 4 returns the client-supplied destination directly (with empty
+	// LS2 options when no local LeaseSet exists), matching LookupDestJob.
+	{
+		std::vector<uint8_t> identity (keys.GetPublic ()->GetFullLen ());
+		assert (keys.GetPublic ()->ToBuffer (identity.data (), identity.size ()) == identity.size ());
+		auto body = makeHostLookup (id, 0x05060708, 4);
+		body.insert (body.end (), identity.begin (), identity.end ());
+		SendFrame (socket, I2CP_HOST_LOOKUP_MESSAGE, body.data (), body.size ());
+		auto reply = ReadFrame (socket, I2CP_HOST_REPLY_MESSAGE);
+		assert (reply.size () == 7 + identity.size () + 2);
+		assert (reply[6] == eI2CPHostReplySuccess);
+		assert (bufbe16toh (reply.data ()) == id && bufbe32toh (reply.data () + 2) == 0x05060708);
+		i2p::data::IdentityEx parsed (reply.data () + 7, identity.size ());
+		assert (parsed.IsValid () && parsed.GetIdentHash () == keys.GetPublic ()->GetIdentHash ());
+		assert (reply[reply.size () - 2] == 0 && reply[reply.size () - 1] == 0);
+	}
+
+	// Hostnames in BlindingInfo diagnostics are untrusted operands and
+	// must never reach the log. HostLookup name misses are covered after
+	// the address book stops logging raw lookup names.
+	const std::string sentinel = "redaction-host-sentinel";
+	{
+		std::vector<uint8_t> body;
+		append16 (body, id);
+		body.push_back (0); // auth none
+		body.push_back (eI2CPBlindingEndpointHost);
+		append16 (body, 7); // EdDSA blind type
+		append32 (body, 0);
+		body.push_back (static_cast<uint8_t> (sentinel.size ()));
+		body.insert (body.end (), sentinel.begin (), sentinel.end ());
+		SendFrame (socket, I2CP_BLINDING_INFO_MESSAGE, body.data (), body.size ());
+	}
+
+	bool outcome = false, authOutcome = false;
+	assert (WaitUntil ([&]
+		{
+			const auto records = logger.GetRecent (sequence, i2p::log::LOG_RECENT_CAPACITY);
+			for (const auto & record : records)
+			{
+				assert (record.text.find (sentinel) == std::string::npos);
+				if (record.text.find ("I2CP: BlindingInfo endpoint type 1 is not supported") != std::string::npos)
+					outcome = true;
+				if (record.text.find ("I2CP: Blinded LeaseSet needs client auth type") != std::string::npos)
+					authOutcome = true;
+			}
+			return outcome && authOutcome;
+		},
+		std::chrono::seconds (3)));
+	server.Stop ();
 }
 
 void TestGetDateConditional ()
@@ -837,9 +966,9 @@ int main ()
 		assert (session->GetSessionID () == 0xFFFF);
 	}
 
-	// A destination stopping itself from its own worker must defer the
-	// join to a different thread. Reaching the destructor with a joinable
-	// thread would terminate the process.
+	// A destination stopping itself from its own worker must stop its
+	// executor without self-joining or detaching; a later external Stop()
+	// joins the worker and releases the self-reference.
 	{
 		auto socket = std::make_shared<boost::asio::ip::tcp::socket> (server.GetService ());
 		auto owner = std::make_shared<I2CPSession> (server, socket);
@@ -914,6 +1043,7 @@ int main ()
 	assert (server.GetAdmissionPolicy ().maxSessions >= 1);
 
 	server.Stop ();
+	TestHostLookupProtocolAndLogPrivacy ();
 	TestGetDateConditional ();
 	TestBandwidthLimits ();
 	TestServerLifecycle ();

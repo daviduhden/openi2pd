@@ -63,6 +63,36 @@ struct SAMDatagramTestAccess
 	}
 
 	static bool HasWrites (const SAMSocket & socket) { return !socket.m_WriteQueue.empty (); }
+
+	static void ConfigureAcceptor (SAMSocket & socket, std::string_view id, uint16_t port)
+	{
+		socket.SetID (id);
+		socket.m_ListenPort = port;
+		socket.SetSocketType (SAMSocketType::eSAMSocketTypeAcceptor);
+	}
+
+	static void ConfigureSession (SAMSocket & socket, std::string_view id)
+	{
+		socket.SetID (id);
+		socket.SetSocketType (SAMSocketType::eSAMSocketTypeSession);
+	}
+
+	static void OpenSocket (SAMSocket & socket)
+	{
+		boost::system::error_code ec;
+		socket.m_Socket.open (boost::asio::ip::tcp::v4 (), ec);
+		assert (!ec);
+	}
+
+	static void AcceptOnService (SAMSocket & socket, std::shared_ptr<i2p::stream::Stream> stream)
+	{
+		socket.HandleI2PAcceptOnService (std::move (stream));
+	}
+
+	static void ForwardDirect (SAMSocket & socket, std::string_view params)
+	{
+		socket.ProcessStreamForward (params);
+	}
 };
 }
 
@@ -556,6 +586,54 @@ void TestSAMUnknownCommands ()
 	bridge.Stop ();
 }
 
+void TestSAMControlErrors ()
+{
+	using namespace boost::asio;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	const auto endpoint = bridge.GetEndpoint ();
+	bridge.Start ();
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		// A failed SESSION CREATE keeps the control connection usable.
+		client.Write ("SESSION CREATE STYLE=STREAM\nPING\n");
+		assert (client.ReadLine () == "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"ID not specified\"\n");
+		assert (client.ReadLine () == "PONG\n");
+	}
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		// Duplicate or malformed parameters answer with a fixed error and
+		// close the control connection without echoing the operands.
+		client.Write ("NAMING LOOKUP NAME=one NAME=two\n");
+		assert (client.ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Duplicate parameter\"\n");
+	}
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("NAMING LOOKUP NAME=\"unterminated\n");
+		assert (client.ReadLine ()
+			== "SESSION STATUS RESULT=I2P_ERROR MESSAGE=\"Malformed parameter\"\n");
+	}
+	{
+		io_context io;
+		SamTestClient client (io, endpoint);
+		client.Handshake ();
+		client.Write ("NAMING LOOKUP\n");
+		assert (client.ReadLine ()
+			== "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" MESSAGE=\"Must specify NAME\"\n");
+		client.Write ("NAMING LOOKUP NAME=ME\n");
+		assert (client.ReadLine ()
+			== "NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" "
+			   "MESSAGE=\"Name=ME requires established session\"\n");
+	}
+	bridge.Stop ();
+}
+
 void TestSAMStreamDirection ()
 {
 	using namespace boost::asio;
@@ -751,6 +829,99 @@ void TestSAMStreamDirection ()
 	bridge.Stop ();
 }
 
+void TestSAMAcceptOwnership ()
+{
+	using Access = SAMDatagramTestAccess;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	auto session = std::make_shared<TestSession> (bridge);
+	assert (bridge.AddSession (session));
+
+	// Terminating a merely queued ACCEPT removes only that socket; it must
+	// not consume and arm the oldest queued ACCEPT while the current armed
+	// acceptor is still live.
+	auto armed = std::make_shared<SAMSocket> (bridge);
+	auto queued = std::make_shared<SAMSocket> (bridge);
+	Access::ConfigureAcceptor (*armed, "test", 55);
+	Access::ConfigureAcceptor (*queued, "test", 55);
+	assert (session->EnqueueAccept (armed, 0));
+	assert (session->EnqueueAccept (queued, 0));
+	queued->Terminate (nullptr);
+	assert (session->GetAcceptQueueSize () == 1);
+	for (int i = 0; i < 32 && bridge.GetService ().poll_one () != 0; ++i)
+	{
+	}
+	assert (session->GetAcceptQueueSize () == 1);
+	armed->Terminate (nullptr);
+	assert (session->GetAcceptQueueSize () == 0);
+
+	// An incoming STREAM ACCEPT without a remote identity must close
+	// cleanly instead of dereferencing the missing identity.
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto owner = std::make_shared<i2p::client::ClientDestination> (bridge.GetService (), keys, false);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (owner);
+	auto stream = std::make_shared<i2p::stream::Stream> (bridge.GetService (), streaming);
+	auto acceptor = std::make_shared<SAMSocket> (bridge);
+	Access::ConfigureAcceptor (*acceptor, "test", 0);
+	Access::OpenSocket (*acceptor);
+	bridge.AddSocket (acceptor);
+	Access::AcceptOnService (*acceptor, stream);
+	assert (acceptor->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated);
+	for (int i = 0; i < 32 && bridge.GetService ().poll_one () != 0; ++i)
+	{
+	}
+	assert (session->GetAcceptQueueSize () == 0);
+}
+
+void TestSAMForwardRejectsBusySocket ()
+{
+	using Access = SAMDatagramTestAccess;
+	SAMBridge bridge ("127.0.0.1", 0, 0, true);
+	bridge.Start ();
+	std::shared_ptr<SAMSession> target;
+	RunOnSAMService (bridge,
+		[&bridge, &target] ()
+		{
+			auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+				i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+				i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+			i2p::util::Mapping params;
+			auto created = bridge.CreateSession ("target", SAMSessionType::eSAMSessionTypeStream,
+				keys.ToBase64 (), params, 0, SAMStreamDirection::eSAMStreamDirectionBoth);
+			assert (created);
+			target = *created;
+		});
+	auto socket = std::make_shared<SAMSocket> (bridge);
+	Access::OpenSocket (*socket);
+	Access::ConfigureSession (*socket, "source");
+	RunOnSAMService (bridge, [&socket] ()
+		{
+			SAMDatagramTestAccess::ForwardDirect (*socket, "ID=target PORT=1234 HOST=127.0.0.1");
+		});
+	// STREAM FORWARD on the session's own control socket is rejected before
+	// it can steal the ID or arm an acceptor on the target.
+	assert (socket->GetSocketType () == SAMSocketType::eSAMSocketTypeSession);
+	assert (!target->IsForwarding (target->ListenPort));
+	auto deadline = std::chrono::steady_clock::now () + std::chrono::seconds (5);
+	while (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeTerminated
+		&& std::chrono::steady_clock::now () < deadline)
+		std::this_thread::sleep_for (std::chrono::milliseconds (5));
+	RunOnSAMService (bridge,
+		[&socket] ()
+		{
+			if (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeTerminated)
+				socket->Terminate (nullptr);
+		});
+	RunOnSAMService (bridge,
+		[&bridge, target] ()
+		{
+			bridge.CloseSession ("target");
+			auto dest = target->GetLocalDestination ();
+			if (dest && dest->GetRefCounter () == 0) context.DeleteLocalDestination (dest);
+		});
+	bridge.Stop ();
+}
+
 // Hold the executor idle so neither admission limit depends on
 // loopback speed. Stop must revoke even the unconsumed first wake.
 void TestDatagramAdmission ()
@@ -815,7 +986,10 @@ int main ()
 	TestSAMAuth ();
 	TestSAMRotation ();
 	TestSAMUnknownCommands ();
+	TestSAMControlErrors ();
 	TestSAMStreamDirection ();
+	TestSAMAcceptOwnership ();
+	TestSAMForwardRejectsBusySocket ();
 	TestDatagramAdmission ();
 	// The control buffer must hold the largest SAM RAW SEND frame (32 KiB
 	// payload plus a base64 destination/command), and the receive buffer

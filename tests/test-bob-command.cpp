@@ -91,6 +91,63 @@ int main ()
 			Check (overflowed, "newline-free flood overflows");
 			Check (flood.GetPendingSize () <= BOB_MAX_COMMAND_LINE + 1, "flood buffer is bounded");
 		}
+
+		// A read that completes a near-limit line and carries the next
+		// line past the old storage capacity must not discard the tail.
+		{
+			BOBCommandLineReader near;
+			const std::string prefix (3500, 'p');
+			Check (near.Feed (prefix) == BOBCommandLineReader::Result::Incomplete, "near-limit prefix is incomplete");
+			const std::string nextLine = "next:" + std::string (1000, 'n');
+			const std::string read = "end\n" + nextLine + "\n";
+			Check (read.size () <= BOB_COMMAND_BUFFER_SIZE, "boundary fixture fits one read");
+			Check (near.Feed (read) == BOBCommandLineReader::Result::Complete, "near-limit line completes");
+			Check (near.TakeLine () == prefix + "end", "near-limit line content is intact");
+			Check (near.HasCompleteLine (), "trailing next line is preserved");
+			Check (near.TakeLine () == nextLine, "trailing next line content is intact");
+			Check (!near.HasCompleteLine () && near.GetPendingSize () == 0, "boundary fixture drains cleanly");
+		}
+		{
+			BOBCommandLineReader splitTail;
+			const std::string prefix (3500, 's');
+			Check (splitTail.Feed (prefix) == BOBCommandLineReader::Result::Incomplete, "split prefix is incomplete");
+			const std::string tail = std::string (1000, 't');
+			Check (splitTail.Feed ("end\n" + tail) == BOBCommandLineReader::Result::Complete,
+				"split line completes with partial tail");
+			Check (splitTail.TakeLine () == prefix + "end", "split line content is intact");
+			Check (splitTail.HasCompleteLine () == false, "partial tail is not complete yet");
+			Check (splitTail.Feed ("finish\n") == BOBCommandLineReader::Result::Complete, "split tail completes");
+			Check (splitTail.TakeLine () == tail + "finish", "partial tail bytes survive the next read");
+			Check (!splitTail.HasCompleteLine () && splitTail.GetPendingSize () == 0, "split fixture drains cleanly");
+		}
+		{
+			// Two maximum-size lines are bounded and both survive one batch.
+			BOBCommandLineReader doubled;
+			const std::string first (BOB_MAX_COMMAND_LINE, 'a');
+			const std::string second (BOB_MAX_COMMAND_LINE, 'b');
+			const std::string both = first + "\n" + second + "\n";
+			Check (doubled.Feed (both) == BOBCommandLineReader::Result::Complete, "double maximum batch completes");
+			Check (doubled.GetPendingSize () <= 2 * (BOB_MAX_COMMAND_LINE + 1), "double batch storage is bounded");
+			Check (doubled.TakeLine () == first, "first maximum line survives");
+			Check (doubled.HasCompleteLine (), "second maximum line is queued");
+			Check (doubled.TakeLine () == second, "second maximum line survives");
+			Check (!doubled.HasCompleteLine () && doubled.GetPendingSize () == 0, "double maximum batch drains");
+		}
+		{
+			BOBCommandLineReader emptyLine;
+			Check (emptyLine.Feed ("\n") == BOBCommandLineReader::Result::Complete, "empty line completes");
+			Check (emptyLine.HasCompleteLine (), "empty line is queued");
+			Check (emptyLine.TakeLine ().empty (), "empty line returns empty text");
+			Check (!emptyLine.HasCompleteLine () && emptyLine.GetPendingSize () == 0, "empty line is consumed");
+		}
+		{
+			BOBCommandLineReader oversizedTail;
+			const std::string huge = "ok\n" + std::string (BOB_MAX_COMMAND_LINE + 2, 'x');
+			Check (oversizedTail.Feed (huge) == BOBCommandLineReader::Result::Overflow,
+				"unbounded trailing data overflows instead of truncating silently");
+			Check (oversizedTail.GetPendingSize () <= 2 * (BOB_MAX_COMMAND_LINE + 1),
+				"overflowing tail retains bounded storage");
+		}
 	}
 
 	// --- port operand

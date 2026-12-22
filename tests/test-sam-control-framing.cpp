@@ -19,9 +19,16 @@
 
 #include <cassert>
 #include <chrono>
+#include <cstdint>
 #include <string>
 #include <string_view>
+#include <vector>
 
+#include "Base.h"
+#include "Config.h"
+#include "Crypto.h"
+#include "I2CP.h"
+#include "Modern.h"
 #include "SAM.h"
 
 namespace
@@ -187,15 +194,19 @@ void TestParameterLookup ()
 	assert (FindSAMParam ("", "SIZE").empty ());
 	assert (FindSAMParam ("SIZE=", "SIZE").empty ());
 
-	// SAMUtils.parseParams() tokenizes quoted values and normalizes keys.
+	// SAMUtils.parseParams() tokenizes quoted values and normalizes only the
+	// closed SAM parameter vocabulary; I2CP/streaming option keys keep their
+	// exact spelling because those option names are case-sensitive.
 	auto params = SAMSocket::ExtractParams ("id=MySession name=\"two words\" path=\"a\\\"b\" bare");
 	assert (params["ID"] == "MySession");
 	assert (params["NAME"] == "two words");
-	assert (params["PATH"] == "a\"b");
+	assert (params["path"] == "a\"b");
+	assert (!params.Contains ("PATH"));
+	assert (params.Contains ("i2cp.leaseSetEncType") == false);
 	// A bare token is a present parameter with the value "true"
 	// (SAMUtils.getBool treats KEY/SILENT/HEADER without '=' as true).
-	assert (params.Contains ("BARE"));
-	assert (params["BARE"] == SAM_VALUE_TRUE);
+	assert (params.Contains ("bare"));
+	assert (params["bare"] == SAM_VALUE_TRUE);
 
 	uint16_t port = 0;
 	assert (ParseSAMNumber ("1234", port) && port == 1234);
@@ -615,10 +626,166 @@ void TestSendCommandDetection ()
 	assert (!IsSAMSendCommand ("DATAGRAM SENDS SIZE=1"));
 	assert (!IsSAMSendCommand ("SESSION CREATE STYLE=RAW"));
 }
+
+void TestExactParameterGrammar ()
+{
+	// I2CP/streaming keys keep their case-sensitive spelling while the closed
+	// SAM parameter names remain case-insensitive.
+	auto options = ParseSAMParams (
+		"i2cp.leaseSetEncType=6,4 crypto.tagsToSend=125 clientMessageTimeout=750 "
+		"shouldBundleReplyInfo=false SECRET_TOKEN=value");
+	assert (!options.duplicate && !options.malformed && !options.malformedQuote);
+	assert (options.values["i2cp.leaseSetEncType"] == "6,4");
+	assert (!options.values.Contains ("I2CP.LEASESETENCTYPE"));
+	assert (options.values["crypto.tagsToSend"] == "125");
+	assert (options.values["clientMessageTimeout"] == "750");
+	assert (*FindSAMOption (options.values, "CLIENTMESSAGETIMEOUT") == "750");
+	assert (options.values.Contains ("SECRET_TOKEN"));
+
+	// Tabs, backspaces, form feeds and CR are separators/ignored; escaped
+	// separators and quotes are literal; empty and bare values are "true".
+	auto grammar = ParseSAMParams (
+		"STYLE\tRAW\b ID=\"a b\" NAME=\"x\\\"y\\\\z\" PATH=a\\ b EMPTY= BARE \r\n"
+		"FROM_PORT=7");
+	assert (!grammar.duplicate && !grammar.malformed && !grammar.malformedQuote);
+	assert (grammar.values["STYLE"] == "RAW");
+	assert (grammar.values["ID"] == "a b");
+	assert (grammar.values["NAME"] == "x\"y\\z");
+	assert (grammar.values["PATH"] == "a b");
+	assert (grammar.values["EMPTY"] == SAM_VALUE_TRUE);
+	assert (grammar.values["BARE"] == SAM_VALUE_TRUE);
+	assert (grammar.values["FROM_PORT"] == "7");
+
+	// Malformed lists are reported instead of accepting a truncated value.
+	assert (ParseSAMParams ("ID=\"unterminated").malformedQuote);
+	assert (ParseSAMParams ("ID=\"unterminated").malformed);
+	assert (ParseSAMParams ("ID=\"a\"junk").malformedQuote);
+	assert (ParseSAMParams ("=value").malformed);
+	assert (ParseSAMParams ("ID=value\\").malformed);
+	assert (!ParseSAMParams ("ID=\"a b\" SIZE=3").malformed);
+
+	auto tokens = ParseSAMCommandTokens ("\tSESSION\t  CREATE \t ID=x");
+	assert (tokens.first == "SESSION" && tokens.second == "CREATE");
+	assert (tokens.params == "ID=x");
+	auto pingTokens = ParseSAMCommandTokens ("SESSION");
+	assert (pingTokens.first == "SESSION" && pingTokens.second.empty ());
+
+	std::string_view argument;
+	assert (ParseSAMControlCommand ("PING\t123", argument) == SAMControlCommand::eSAMControlCommandPing);
+	assert (argument == "123");
+	assert (ParseSAMControlCommand ("PING  a\tb", argument) == SAMControlCommand::eSAMControlCommandPing);
+	assert (argument == " a\tb");
+
+	// Quoted SIZE values and tab separators frame the SEND payload, and a
+	// SIZE= token inside another quoted parameter cannot spoof the length.
+	SAMFrame frame;
+	const std::string quoted = "RAW SEND DESTINATION=\"SIZE=99\" SIZE=\"3\"\nxyz";
+	assert (GetSAMNextFrame (quoted, SAM_RAW_SEND_MAX_SIZE, frame) == SAMFrameStatus::eSAMFrameComplete);
+	assert (frame.payloadLength == 3 && frame.frameLength == quoted.size ());
+	const std::string spoofed = "RAW SEND DESTINATION=\" SIZE=9 \" SIZE=3\nxyz";
+	assert (GetSAMNextFrame (spoofed, SAM_RAW_SEND_MAX_SIZE, frame) == SAMFrameStatus::eSAMFrameComplete);
+	assert (frame.payloadLength == 3 && frame.frameLength == spoofed.size ());
+	const std::string tabbed = "RAW\tSEND\tSIZE=3\nxyz";
+	assert (GetSAMNextFrame (tabbed, SAM_RAW_SEND_MAX_SIZE, frame) == SAMFrameStatus::eSAMFrameComplete);
+	assert (frame.payloadLength == 3 && frame.frameLength == tabbed.size ());
+	assert (GetSAMNextFrame ("RAW SEND SIZE=1 SIZE=2\nx", SAM_RAW_SEND_MAX_SIZE, frame)
+		== SAMFrameStatus::eSAMFrameComplete);
+	assert (frame.payloadLength == 0);
+}
+
+void TestDestinationAndOfflineParsing ()
+{
+	using i2p::data::ByteStreamToBase64;
+	using i2p::data::IdentityEx;
+	using i2p::data::PrivateKeys;
+
+	auto keys = PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const std::string normal = keys.ToBase64 ();
+	PrivateKeys parsed;
+	assert (ParseSAMPrivateDestination (normal, parsed));
+	assert (parsed.GetPublic () && parsed.GetPublic ()->GetIdentHash () == keys.GetPublic ()->GetIdentHash ());
+	assert (!parsed.IsOfflineSignature ());
+
+	// Trailing bytes after a valid key file are rejected.
+	std::vector<uint8_t> raw (keys.GetFullLen ());
+	assert (keys.ToBuffer (raw.data (), raw.size ()) == raw.size ());
+	raw.push_back (0x42);
+	const std::string trailing = ByteStreamToBase64 (raw.data (), raw.size ());
+	assert (!ParseSAMPrivateDestination (trailing, parsed));
+	assert (!ParseSAMPrivateDestination (normal.substr (0, normal.size () - 4), parsed));
+	assert (!ParseSAMPrivateDestination ("not-base64", parsed));
+
+	// An offline-signed destination round-trips with its delegation intact;
+	// an expired delegation is refused during parsing.
+	auto offline = keys.CreateOfflineKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, UINT32_MAX);
+	assert (offline.IsOfflineSignature ());
+	PrivateKeys parsedOffline;
+	assert (ParseSAMPrivateDestination (offline.ToBase64 (), parsedOffline));
+	assert (parsedOffline.IsOfflineSignature ());
+	assert (parsedOffline.GetOfflineSignature () == offline.GetOfflineSignature ());
+	assert (parsedOffline.GetPublic ()->GetIdentHash () == offline.GetPublic ()->GetIdentHash ());
+	auto expired = keys.CreateOfflineKeys (i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, 1);
+	assert (expired.IsOfflineSignature ());
+	assert (!ParseSAMPrivateDestination (expired.ToBase64 (), parsedOffline));
+
+	// Public Destination parsing also requires exact consumption.
+	IdentityEx identity;
+	const std::string publicDest = keys.GetPublic ()->ToBase64 ();
+	assert (ParseSAMDestinationIdentity (publicDest, identity));
+	assert (identity.GetIdentHash () == keys.GetPublic ()->GetIdentHash ());
+	std::vector<uint8_t> identityRaw (keys.GetPublic ()->GetFullLen ());
+	assert (keys.GetPublic ()->ToBuffer (identityRaw.data (), identityRaw.size ()) == identityRaw.size ());
+	identityRaw.push_back (0);
+	assert (!ParseSAMDestinationIdentity (
+		ByteStreamToBase64 (identityRaw.data (), identityRaw.size ()), identity));
+}
+
+void TestBlindingInfoResolution ()
+{
+	using i2p::data::BlindedPublicKey;
+	ClearI2CPBlindingInfos ();
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519,
+		i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	const auto identity = keys.GetPublic ();
+	BlindedPublicKey blinded (identity, true);
+	assert (blinded.IsValid () && blinded.RequiresClientAuth ());
+	BlindedPublicKey decoded (blinded.ToB33 ());
+	assert (decoded.IsValid () && decoded.RequiresClientAuth ());
+
+	// Missing client-auth material fails closed for a b33 that requires it.
+	std::vector<uint8_t> secret (1, 1);
+	assert (!ResolveSAMBlindedAuthSecret (decoded, secret));
+	assert (secret.empty ());
+
+	// A registered 32-byte DH/PSK secret is returned for the matching b33.
+	I2CPBlindingInfo info;
+	info.endpointType = eI2CPBlindingEndpointDestination;
+	info.identity = identity;
+	info.signingKeyType = identity->GetSigningKeyType ();
+	info.signingKey.assign (identity->GetSigningPublicKeyBuffer (),
+		identity->GetSigningPublicKeyBuffer () + identity->GetSigningPublicKeyLen ());
+	info.authType = eI2CPBlindingAuthDH;
+	info.authPrivateKey.assign (32, 0x5a);
+	StoreI2CPBlindingInfo (info);
+	assert (ResolveSAMBlindedAuthSecret (decoded, secret));
+	assert (secret.size () == 32 && secret == info.authPrivateKey);
+
+	const std::vector<uint8_t> expected = info.authPrivateKey;
+	info.WipeSecrets ();
+	assert (expected != info.authPrivateKey);
+	ClearI2CPBlindingInfos ();
+	assert (!ResolveSAMBlindedAuthSecret (decoded, secret));
+}
 } // namespace
 
 int main ()
 {
+	i2p::config::Init ();
+	if (!i2p::crypto::InitCrypto (false)) return 1;
+	auto cryptoCleanup = i2p::modern::ScopeExit ([] { i2p::crypto::TerminateCrypto (); });
 	TestSingleAndPipelinedLines ();
 	TestSendFraming ();
 	TestBufferLimits ();
@@ -636,5 +803,8 @@ int main ()
 	TestSessionProbe ();
 	TestNamingOptions ();
 	TestSendCommandDetection ();
+	TestExactParameterGrammar ();
+	TestDestinationAndOfflineParsing ();
+	TestBlindingInfoResolution ();
 	return 0;
 }

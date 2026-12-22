@@ -33,28 +33,73 @@ namespace i2p
 {
 namespace client
 {
+	// A completed line is stored separately from the pending tail so a read
+	// that completes a near-limit line still preserves the next line. Both
+	// buffers are bounded: a completed line holds at most
+	// BOB_MAX_COMMAND_LINE+1 bytes and the pending tail at most the same.
 	BOBCommandLineReader::Result BOBCommandLineReader::Feed (std::string_view bytes)
 	{
-		// One bounded line plus its terminator is all that is ever stored.
 		constexpr size_t capacity = BOB_MAX_COMMAND_LINE + 1;
-		if (m_Pending.size () < capacity)
+		const bool hasQueuedLine = m_HasCompletedLine || m_Pending.find ('\n') != std::string::npos;
+		if (hasQueuedLine)
 		{
-			const size_t room = capacity - m_Pending.size ();
-			m_Pending.append (bytes.substr (0, std::min (room, bytes.size ())));
-		}
-		const auto newline = m_Pending.find ('\n');
-		if (newline != std::string::npos)
-		{
-			// A line longer than the limit is rejected even if it does end.
-			if (newline > BOB_MAX_COMMAND_LINE) return Result::Overflow;
+			// The caller normally takes a completed line before feeding
+			// again; if it does not, refuse input that would exceed the
+			// bounded tail rather than silently dropping bytes.
+			if (m_Pending.size () > capacity || bytes.size () > capacity - m_Pending.size ())
+				return Result::Overflow;
+			m_Pending.append (bytes);
 			return Result::Complete;
 		}
-		if (m_Pending.size () >= capacity) return Result::Overflow;
-		return Result::Incomplete;
+
+		const auto newline = bytes.find ('\n');
+		if (newline == std::string_view::npos)
+		{
+			if (m_Pending.size () > BOB_MAX_COMMAND_LINE
+				|| bytes.size () > BOB_MAX_COMMAND_LINE - m_Pending.size ())
+			{
+				// Keep the stored prefix bounded for diagnostics and tests.
+				const size_t room = m_Pending.size () < capacity ? capacity - m_Pending.size () : 0;
+				m_Pending.append (bytes.substr (0, std::min (room, bytes.size ())));
+				return Result::Overflow;
+			}
+			m_Pending.append (bytes);
+			return Result::Incomplete;
+		}
+
+		// A line longer than the limit is rejected even if it does end.
+		if (m_Pending.size () > BOB_MAX_COMMAND_LINE
+			|| newline > BOB_MAX_COMMAND_LINE - m_Pending.size ())
+		{
+			const size_t room = m_Pending.size () < capacity ? capacity - m_Pending.size () : 0;
+			m_Pending.append (bytes.substr (0, std::min (room, bytes.size ())));
+			return Result::Overflow;
+		}
+
+		const auto tail = bytes.substr (newline + 1);
+		if (tail.size () > capacity
+			|| (tail.find ('\n') == std::string_view::npos && tail.size () > BOB_MAX_COMMAND_LINE))
+			return Result::Overflow;
+
+		m_CompletedLine.assign (m_Pending);
+		m_CompletedLine.append (bytes.substr (0, newline + 1));
+		m_HasCompletedLine = true;
+		m_Pending.assign (tail);
+		return Result::Complete;
 	}
 
 	std::string BOBCommandLineReader::TakeLine ()
 	{
+		if (m_HasCompletedLine)
+		{
+			std::string line = std::move (m_CompletedLine);
+			m_CompletedLine.clear ();
+			m_HasCompletedLine = false;
+			if (!line.empty () && line.back () == '\n') line.pop_back ();
+			// Strip the optional CR of a CRLF peer (Transmission does this).
+			if (!line.empty () && line.back () == '\r') line.pop_back ();
+			return line;
+		}
 		const auto newline = m_Pending.find ('\n');
 		if (newline == std::string::npos) return { };
 		std::string line = m_Pending.substr (0, newline);
@@ -123,9 +168,11 @@ namespace client
 		}
 
 		// The command listener is an INET socket, so a per-user peer
-		// credential is not universally available. Where the platform exposes
-		// one it is enforced; otherwise the peer must at least be local and
-		// the operator must opt in explicitly to the private-key reply.
+		// credential is not universally available. Linux enforces
+		// same-effective-UID through SO_PEERCRED (falling back only when
+		// the kernel reports that the socket family lacks it); every
+		// accepted peer must be loopback. The private-key reply also
+		// needs an explicit operator opt-in.
 		bool IsTrustedCommandPeer (boost::asio::ip::tcp::socket & socket)
 		{
 			boost::system::error_code ec;
@@ -153,12 +200,26 @@ namespace client
 
 	void BOBI2PTunnelIncomingConnection::Established ()
 	{
+		auto stream = GetStream ();
+		if (!stream)
+		{
+			LogPrint (eLogError, "BOB: Established connection has no stream");
+			Terminate ();
+			return;
+		}
 		if (m_IsQuiet)
 			StreamReceive ();
 		else
 		{
 			// send destination first like received from I2P
-			const std::string dest = GetStream ()->GetRemoteIdentity ()->ToBase64 () + "\n";
+			auto identity = stream->GetRemoteIdentity ();
+			if (!identity)
+			{
+				LogPrint (eLogError, "BOB: Remote identity is missing");
+				Terminate ();
+				return;
+			}
+			const std::string dest = identity->ToBase64 () + "\n";
 			// The guard must cover the buffer that is actually filled and
 			// forwarded: the identity line is copied into m_StreamBuffer
 			// (I2P_TUNNEL_CONNECTION_STREAM_BUFFER_SIZE bytes), not into the
@@ -1070,8 +1131,12 @@ namespace client
 				auto leaseSet = localDestination->FindLeaseSet (addr->identHash);
 				if (leaseSet)
 				{
-					SendReplyOK (leaseSet->GetIdentity ()->ToBase64 ());
-					return;
+					auto identity = leaseSet->GetIdentity ();
+					if (identity)
+					{
+						SendReplyOK (identity->ToBase64 ());
+						return;
+					}
 				}
 			}
 			// trying to request
@@ -1082,8 +1147,9 @@ namespace client
 			{
 				if (auto s = weak.lock ())
 				{
-					if (ls)
-						s->SendReplyOK (ls->GetIdentity ()->ToBase64 ());
+					auto identity = ls ? ls->GetIdentity () : nullptr;
+					if (identity)
+						s->SendReplyOK (identity->ToBase64 ());
 					else
 						s->SendReplyError ("LeaseSet Not found");
 				}
@@ -1109,8 +1175,9 @@ namespace client
 				return;
 			}
 			auto ls = i2p::data::netdb.FindLeaseSet (addr->identHash);
-			if (ls)
-				SendReplyOK (ls->GetIdentity ()->ToBase64 ());
+			auto identity = ls ? ls->GetIdentity () : nullptr;
+			if (identity)
+				SendReplyOK (identity->ToBase64 ());
 			else
 				SendReplyError ("Local LeaseSet Not found");
 		}

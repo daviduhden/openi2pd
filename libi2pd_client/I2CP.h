@@ -21,6 +21,7 @@
 #include <array>
 #include <bitset>
 #include <chrono>
+#include <limits>
 #include <mutex>
 #include <thread>
 #include <map>
@@ -149,14 +150,17 @@ namespace client
 		eI2CPHostReplyKeyRequired = 3,
 		eI2CPHostReplySecretAndKeyRequired = 4,
 		eI2CPHostReplyDecryptionFailure = 5,
-		eI2CPHostReplyLeaseSetLookupFailure = 6
+		eI2CPHostReplyLeaseSetLookupFailure = 6,
+		eI2CPHostReplyLookupTypeUnsupported = 7
 	};
 
-	// Maps the client-auth scheme of a stored BlindingInfo record onto the
-	// HostReply result the requesting session receives. authType follows
-	// BlindingInfoMessage: 0 none, 1 DH (private key), 2 PSK (secret), 3
-	// DH+PSK. A usable secret is the 32 bytes LeaseSet2 client auth
-	// consumes.
+	// Maps a stored BlindingInfo client-auth scheme onto the HostReply
+	// result. authType follows BlindingInfoMessage (Java BlindData):
+	// 0 none, 1 DH, 3 PSK; 2 and values above 3 are invalid. Both DH and
+	// PSK carry a 32-byte auth private key, so missing material is
+	// KEY_REQUIRED. A b33 secret requirement is checked by the caller
+	// from the address flags; the secret string never substitutes for the
+	// auth key.
 	uint8_t GetI2CPHostReplyResultForAuth (uint8_t authType, bool hasUsableSecret);
 
 	// Builds a complete HOST REPLY payload (without the I2CP header). A
@@ -178,7 +182,9 @@ namespace client
 	/// payload pointers borrow the input passed to ParseI2CPSendMessage
 	/// and cannot outlive it. Flags and expiration exist only in the
 	/// expires form; the 48-bit expiration is epoch milliseconds, with 0
-	/// meaning no expiry.
+	/// meaning no expiry. Java accepts values below 24 hours as a
+	/// relative interval; the helpers below apply the same compatibility
+	/// rule and clamp active non-default deadlines to 8..90 seconds.
 	struct I2CPSendMessageRequest
 	{
 		uint16_t sessionID = 0xFFFF;
@@ -228,6 +234,34 @@ namespace client
 	I2CPSendMessageCheck CheckI2CPSendMessage (
 		const I2CPSendMessageRequest & request, uint16_t ownSessionID, bool hasDestination, uint64_t nowMilliseconds);
 
+	enum class I2CPHostLookupParse : uint8_t
+	{
+		Ok = 0,
+		Malformed = 1,
+		Unsupported = 2
+	};
+	/// Decoded HOST LOOKUP payload. `host` and the type-4 `identity`
+	/// bytes borrow the input passed to ParseI2CPHostLookupMessage and
+	/// cannot outlive it. The header fields are populated whenever the
+	/// input holds the 11-byte header.
+	struct I2CPHostLookupRequest
+	{
+		uint16_t sessionID = 0xFFFF;
+		uint32_t requestID = 0;
+		uint32_t timeout = 0;
+		uint8_t lookupType = 0;
+		bool requestOptions = false;
+		bool hasHash = false;
+		i2p::data::IdentHash hash { };
+		bool hasHost = false;
+		std::string_view host { };
+		const uint8_t * identity = nullptr;
+		size_t identityLen = 0;
+	};
+	/// Pure HOST LOOKUP type 0..4 parse and length validation.
+	I2CPHostLookupParse ParseI2CPHostLookupMessage (
+		const uint8_t * buf, size_t len, I2CPHostLookupRequest & request);
+
 	/// Process-wide hint counters without session identifiers.
 	/// Counts refer to attempts, including a cached-path retry.
 	struct I2CPDeliveryDiagnostics
@@ -238,11 +272,16 @@ namespace client
 	I2CPDeliveryDiagnostics GetI2CPDeliveryDiagnostics () noexcept;
 
 	/// Bind per-message hints to one monotonic admission sample.
-	/// Zero disables expiry. Saturation keeps finite dates distinct
-	/// from the disabled sentinel even on nanosecond clocks.
+	/// Zero disables expiry. A nonzero value below 24 hours is a relative
+	/// interval (Java OutboundClientMessageOneShotJob compatibility);
+	/// active deadlines are clamped to 8..90 seconds. Saturation keeps
+	/// finite dates distinct from the disabled sentinel.
 	struct I2CPSendPolicy
 	{
 		using Clock = std::chrono::steady_clock;
+		inline static constexpr uint64_t RelativeExpirationLimit = 24ull * 60 * 60 * 1000;
+		inline static constexpr uint64_t MinimumTimeout = 8ull * 1000;
+		inline static constexpr uint64_t MaximumTimeout = 90ull * 1000;
 		Clock::time_point limit = Clock::time_point::max ();
 		i2p::garlic::GarlicDeliveryOptions delivery {};
 
@@ -264,12 +303,23 @@ namespace client
 			using std::chrono::milliseconds;
 			const auto options = Decode (flags);
 			if (!expiration) return { Clock::time_point::max (), options };
-			if (expiration <= epoch) return { admitted, options };
+			uint64_t deadline = expiration;
+			if (deadline < RelativeExpirationLimit)
+			{
+				if (deadline > std::numeric_limits<uint64_t>::max () - epoch)
+					deadline = std::numeric_limits<uint64_t>::max ();
+				else
+					deadline += epoch;
+			}
+			if (deadline <= epoch) return { admitted, options };
+			uint64_t remaining = deadline - epoch;
+			if (remaining < MinimumTimeout) remaining = MinimumTimeout;
+			if (remaining > MaximumTimeout) remaining = MaximumTimeout;
 			const auto last = Clock::time_point::max () - Clock::duration (1);
 			const auto base = admitted > Clock::time_point {} ? admitted : Clock::time_point {};
 			const auto room = std::chrono::duration_cast<milliseconds> (last - base).count ();
-			if (expiration - epoch > static_cast<uint64_t> (room)) return { last, options };
-			return { admitted + milliseconds (static_cast<milliseconds::rep> (expiration - epoch)), options };
+			if (room < 0 || static_cast<uint64_t> (room) < remaining) return { last, options };
+			return { base + milliseconds (static_cast<milliseconds::rep> (remaining)), options };
 		}
 
 		bool Expired (Clock::time_point now = Clock::now ()) const noexcept
@@ -286,16 +336,24 @@ namespace client
 		eI2CPBlindingEndpointDestination = 2,
 		eI2CPBlindingEndpointKey = 3
 	};
+	// BlindingInfoMessage flags low nibble (Java BlindData AUTH_*): 0
+	// none, 1 DH, 3 PSK. Value 2 and values above 3 are malformed.
 	enum I2CPBlindingAuthType : uint8_t
 	{
 		eI2CPBlindingAuthNone = 0,
 		eI2CPBlindingAuthDH = 1,
-		eI2CPBlindingAuthPSK = 2,
-		eI2CPBlindingAuthDHAndPSK = 3
+		eI2CPBlindingAuthPSK = 3
 	};
 
 	struct I2CPBlindingInfo
 	{
+		I2CPBlindingInfo () = default;
+		I2CPBlindingInfo (const I2CPBlindingInfo &) = default;
+		I2CPBlindingInfo (I2CPBlindingInfo &&) noexcept = default;
+		I2CPBlindingInfo & operator= (const I2CPBlindingInfo & other);
+		I2CPBlindingInfo & operator= (I2CPBlindingInfo && other) noexcept;
+		~I2CPBlindingInfo ();
+
 		uint8_t endpointType = eI2CPBlindingEndpointDestination;
 		std::shared_ptr<const i2p::data::IdentityEx> identity; // destination endpoint only
 		i2p::data::SigningKeyType blindType = i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519;
@@ -304,10 +362,18 @@ namespace client
 		// endpoints, which carry no signing key.
 		std::vector<uint8_t> signingKey;
 		uint8_t authType = eI2CPBlindingAuthNone;
-		std::vector<uint8_t> authPrivateKey; // DH / DH+PSK: 32 bytes
-		std::string secret; // PSK / DH+PSK: the per-client secret bytes
+		// 32-byte DH or PSK auth key (Java PrivateKey authKey); required
+		// for auth types 1 and 3.
+		std::vector<uint8_t> authPrivateKey;
+		// Blinding secret string for per-secret blinded destinations. It
+		// is not the PSK client-auth key and is never logged.
+		std::string secret;
+		bool hasSecret = false; // FLAG_SECRET was present, including empty
 		uint64_t expiration = 0; // milliseconds since epoch, 0 = never
 		std::string host; // host endpoint only
+
+		/// Wipe authPrivateKey and secret in place; destructor also calls it.
+		void WipeSecrets () noexcept;
 	};
 
 	enum I2CPBlindingInfoResult : uint8_t
@@ -333,9 +399,9 @@ namespace client
 	// A b33 address carries the unblinded signing key and types.
 	// The daily blinded store key is a separate lookup authority.
 	bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded, I2CPBlindingInfo & info);
-	// The 32-byte value LeaseSet2 client auth consumes: the DH private key
-	// for auth types 1/3, otherwise the PSK secret for types 2/3. Empty
-	// when the record carries no usable material.
+	// The 32-byte value LeaseSet2 client auth consumes: the auth
+	// private key for both DH (1) and PSK (3), matching Java's
+	// BlindData.getAuthPrivKey(). Empty when absent or malformed.
 	std::vector<uint8_t> GetI2CPBlindingAuthSecret (const I2CPBlindingInfo & info);
 	size_t GetI2CPBlindingInfoCount ();
 	void ClearI2CPBlindingInfos (); // tests and shutdown
@@ -370,7 +436,7 @@ namespace client
 		I2CPDestination (boost::asio::io_context & service, std::shared_ptr<I2CPSession> owner,
 			std::shared_ptr<const i2p::data::IdentityEx> identity, bool isPublic, bool isSameThread,
 			const i2p::util::Mapping & params);
-		~I2CPDestination () { };
+		~I2CPDestination ();
 
 		void Stop () override;
 
@@ -384,8 +450,16 @@ namespace client
 		// install-time check for them instead of rejecting a valid set.
 		bool IsAdvertisedEncryptionKey (i2p::data::CryptoKeyType keyType, const uint8_t * key, size_t keyLen,
 			const i2p::data::LeaseSet2 & ls, bool & verifiable) const;
-		void LeaseSetCreated (const uint8_t * buf, size_t len); // called from I2CPSession
-		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len); // called from I2CPSession
+		// Called from I2CPSession. Nonzero expiration is the validated
+		// lease-set expiry in milliseconds; zero keeps the requested lease
+		// time. Updates are marshalled to the destination service when it
+		// runs on a separate thread.
+		void LeaseSetCreated (const uint8_t * buf, size_t len, uint64_t expiration = 0);
+		void LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration = 0);
+		/// Decrypt and authenticate an encrypted LeaseSet2 for this
+		/// destination without changing destination state. False logs the
+		/// non-secret cause; callers must reject before installing keys.
+		bool ValidateEncryptedLeaseSet2 (const uint8_t * buf, size_t len) const;
 		/// Copy a payload for this session and report the terminal
 		/// outcome for nonzero nonce while its owner remains active.
 		/// Optional blinding material belongs to this connection.
@@ -447,9 +521,10 @@ namespace client
 		mutable std::mutex m_OwnerMutex;
 		std::shared_ptr<I2CPSession> m_Owner; // guarded by m_OwnerMutex
 		std::shared_ptr<const i2p::data::IdentityEx> m_Identity;
+		mutable std::mutex m_EncryptionKeysMutex;
 		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>>
-			m_EncryptionKeys; // last is most preferable
-		uint64_t m_LeaseSetExpirationTime;
+			m_EncryptionKeys; // last is most preferable; guarded by mutex
+		uint64_t m_LeaseSetExpirationTime = 0;
 		bool m_IsCreatingLeaseSet, m_IsSameThread;
 		// First selectable type of i2cp.leaseSetEncType (Java publication
 		// order).
@@ -642,6 +717,10 @@ namespace client
 		LocalClientAuth::Principal m_Principal = 0;
 		LocalClientAuth::Principal m_PendingPrincipal = 0;
 		std::shared_ptr<I2CPBlindingStore> m_BlindingStore;
+		// Parsed session options without credentials (LoginOptions strips
+		// usernames/passwords). Used to inherit primary options into child
+		// sessions on the same connection.
+		i2p::util::Mapping m_Params;
 		mutable std::mutex m_DestinationMutex;
 		std::shared_ptr<I2CPDestination> m_Destination;
 		std::mutex m_RoutingSessionsMutex;

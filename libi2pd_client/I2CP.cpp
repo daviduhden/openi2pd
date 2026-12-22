@@ -25,6 +25,7 @@
 #include <set>
 #include <boost/algorithm/string/predicate.hpp>
 #include <openssl/rand.h>
+#include <openssl/crypto.h>
 #include "Base.h"
 #include "I2PEndian.h"
 #include "Log.h"
@@ -117,7 +118,67 @@ namespace client
 				entries.erase (oldest);
 			}
 		}
+
+		bool FindI2CPBlindingInfoBySigningKeyInStore (I2CPBlindingStore & store,
+			i2p::data::SigningKeyType keyType, const uint8_t * key, size_t keyLen, I2CPBlindingInfo & info)
+		{
+			if (!key || !keyLen) return false;
+			std::lock_guard lock (store.mutex);
+			PruneBlindingInfos (i2p::util::GetMillisecondsSinceEpoch (), store);
+			auto it = store.entries.find (MakeBlindingInfoKey (keyType, key, keyLen));
+			if (it == store.entries.end ()) return false;
+			info = it->second.info;
+			return true;
+		}
 	} // namespace
+
+	void I2CPBlindingInfo::WipeSecrets () noexcept
+	{
+		if (!authPrivateKey.empty ()) OPENSSL_cleanse (authPrivateKey.data (), authPrivateKey.size ());
+		if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+	}
+
+	I2CPBlindingInfo::~I2CPBlindingInfo ()
+	{
+		WipeSecrets ();
+	}
+
+	I2CPBlindingInfo & I2CPBlindingInfo::operator= (const I2CPBlindingInfo & other)
+	{
+		if (this == &other) return *this;
+		WipeSecrets ();
+		endpointType = other.endpointType;
+		identity = other.identity;
+		blindType = other.blindType;
+		signingKeyType = other.signingKeyType;
+		signingKey = other.signingKey;
+		authType = other.authType;
+		authPrivateKey = other.authPrivateKey;
+		secret = other.secret;
+		hasSecret = other.hasSecret;
+		expiration = other.expiration;
+		host = other.host;
+		return *this;
+	}
+
+	I2CPBlindingInfo & I2CPBlindingInfo::operator= (I2CPBlindingInfo && other) noexcept
+	{
+		if (this == &other) return *this;
+		WipeSecrets ();
+		endpointType = other.endpointType;
+		identity = std::move (other.identity);
+		blindType = other.blindType;
+		signingKeyType = other.signingKeyType;
+		signingKey = std::move (other.signingKey);
+		authType = other.authType;
+		authPrivateKey = std::move (other.authPrivateKey);
+		secret = std::move (other.secret);
+		hasSecret = other.hasSecret;
+		expiration = other.expiration;
+		host = std::move (other.host);
+		other.WipeSecrets ();
+		return *this;
+	}
 
 	I2CPDeliveryDiagnostics GetI2CPDeliveryDiagnostics () noexcept
 	{
@@ -162,11 +223,11 @@ namespace client
 		switch (authType)
 		{
 		case eI2CPBlindingAuthNone: return eI2CPHostReplySuccess;
-		// A PSK-only destination needs the shared secret; a DH destination
-		// the per-client private key; DH+PSK needs one of the two.
-		case eI2CPBlindingAuthPSK: return eI2CPHostReplySecretRequired;
-		case eI2CPBlindingAuthDH: return eI2CPHostReplyKeyRequired;
-		case eI2CPBlindingAuthDHAndPSK: return eI2CPHostReplySecretAndKeyRequired;
+		// Java stores a 32-byte auth PrivateKey for both DH and PSK; a
+		// missing usable key is KEY_REQUIRED. Secret-blinded b33 addresses
+		// are checked separately from their 0x02 flag.
+		case eI2CPBlindingAuthDH:
+		case eI2CPBlindingAuthPSK: return eI2CPHostReplyKeyRequired;
 		default: return eI2CPHostReplyFailure;
 		}
 	}
@@ -282,9 +343,61 @@ namespace client
 		if (!hasDestination) return I2CPSendMessageCheck::BadSession;
 		if (!request.hasNonce || !request.identity || !request.identityLen) return I2CPSendMessageCheck::BadMessage;
 		if (request.payloadLen && !request.payload) return I2CPSendMessageCheck::BadMessage;
-		// Java uses "expiration > 0 && expiration <= now".
-		if (request.expiration && request.expiration <= nowMilliseconds) return I2CPSendMessageCheck::Expired;
+		// Java accepts values below 24 hours as a relative interval for
+		// compatibility with older clients; a timestamp (or an interval
+		// whose exact deadline is computed by FromEpoch) is checked here
+		// only when it is clearly in the past.
+		if (request.expiration >= I2CPSendPolicy::RelativeExpirationLimit
+			&& request.expiration <= nowMilliseconds)
+			return I2CPSendMessageCheck::Expired;
 		return I2CPSendMessageCheck::Ok;
+	}
+
+	I2CPHostLookupParse ParseI2CPHostLookupMessage (
+		const uint8_t * buf, size_t len, I2CPHostLookupRequest & request)
+	{
+		request = I2CPHostLookupRequest { };
+		if (!buf || len < 11) return I2CPHostLookupParse::Malformed;
+		request.sessionID = bufbe16toh (buf);
+		request.requestID = bufbe32toh (buf + 2);
+		request.timeout = bufbe32toh (buf + 6);
+		request.lookupType = buf[10];
+		request.requestOptions = request.lookupType >= 2 && request.lookupType <= 4;
+		switch (request.lookupType)
+		{
+		case 0: // hash
+		case 2: // hash + LS2 options
+			if (len - 11 < 32) return I2CPHostLookupParse::Malformed;
+			request.hash = i2p::data::IdentHash (buf + 11);
+			request.hasHash = true;
+			return I2CPHostLookupParse::Ok;
+		case 1: // address
+		case 3: // address + LS2 options
+		{
+			// DataHelper.readString() uses a 1-byte length; reject
+			// truncation and an empty name instead of clamping.
+			if (len < 12) return I2CPHostLookupParse::Malformed;
+			const uint8_t nameLen = buf[11];
+			if (!nameLen || 12 + static_cast<size_t> (nameLen) > len)
+				return I2CPHostLookupParse::Malformed;
+			request.hasHost = true;
+			request.host = std::string_view (reinterpret_cast<const char *> (buf + 12), nameLen);
+			return I2CPHostLookupParse::Ok;
+		}
+		case 4: // Destination + LS2 options
+		{
+			i2p::data::IdentityEx identity;
+			const size_t identityLen = identity.FromBuffer (buf + 11, len - 11);
+			if (!identityLen || identityLen > len - 11)
+				return I2CPHostLookupParse::Malformed;
+			request.hash = identity.GetIdentHash ();
+			request.hasHash = true;
+			request.identity = buf + 11;
+			request.identityLen = identityLen;
+			return I2CPHostLookupParse::Ok;
+		}
+		default: return I2CPHostLookupParse::Unsupported;
+		}
 	}
 
 	I2CPBlindingInfoResult ParseI2CPBlindingInfoMessage (
@@ -292,51 +405,42 @@ namespace client
 	{
 		error.clear ();
 		info = I2CPBlindingInfo { };
+		auto fail = [&info, &error] (I2CPBlindingInfoResult result, std::string_view message)
+		{
+			error.assign (message.data (), message.size ());
+			info = I2CPBlindingInfo { };
+			return result;
+		};
 		constexpr uint8_t FLAG_AUTH = 0x0f;
 		constexpr uint8_t FLAG_SECRET = 0x10;
 		// sessionId(2), flags(1), endpointType(1), blindType(2), expiration
 		// seconds(4), endpoint, optional 32-byte auth private key, optional
 		// 1-byte length secret.
-		if (!buf || len < 10)
-		{
-			error = "message is too short";
-			return eI2CPBlindingInfoMalformed;
-		}
+		if (!buf || len < 10) return fail (eI2CPBlindingInfoMalformed, "message is too short");
 		size_t offset = 2; // sessionId is validated by the caller
 		const uint8_t flags = buf[offset++];
+		if (flags & 0xe0) return fail (eI2CPBlindingInfoMalformed, "unsupported flags");
 		const uint8_t authType = flags & FLAG_AUTH;
-		// Java accepts none, DH, PSK and DH+PSK only; a value above 3 is a
-		// corrupt flags byte, not an unknown scheme to ignore.
-		if (authType > eI2CPBlindingAuthDHAndPSK)
-		{
-			error = "bad auth type";
-			return eI2CPBlindingInfoMalformed;
-		}
+		// Java BlindData accepts only AUTH_NONE (0), AUTH_DH (1) and
+		// AUTH_PSK (3). Value 2 and values above 3 are corrupt flags, not
+		// an unknown scheme to ignore.
+		if (authType != eI2CPBlindingAuthNone && authType != eI2CPBlindingAuthDH
+			&& authType != eI2CPBlindingAuthPSK)
+			return fail (eI2CPBlindingInfoMalformed, "bad auth type");
 		info.authType = authType;
 		const uint8_t endpointType = buf[offset++];
 		if (endpointType > eI2CPBlindingEndpointKey)
-		{
-			error = "bad endpoint type";
-			return eI2CPBlindingInfoMalformed;
-		}
+			return fail (eI2CPBlindingInfoMalformed, "bad endpoint type");
 		info.endpointType = endpointType;
 		const uint16_t blindType = bufbe16toh (buf + offset);
 		offset += 2;
 		{
 			std::unique_ptr<i2p::crypto::Verifier> verifier (
 				i2p::data::IdentityEx::CreateVerifier ((i2p::data::SigningKeyType)blindType));
-			if (!verifier)
-			{
-				error = "unsupported blind type";
-				return eI2CPBlindingInfoUnsupported;
-			}
+			if (!verifier) return fail (eI2CPBlindingInfoUnsupported, "unsupported blind type");
 		}
 		info.blindType = (i2p::data::SigningKeyType)blindType;
-		if (len - offset < 4)
-		{
-			error = "message is truncated";
-			return eI2CPBlindingInfoMalformed;
-		}
+		if (len - offset < 4) return fail (eI2CPBlindingInfoMalformed, "message is truncated");
 		// seconds on the wire, milliseconds in the registry; 0 = never.
 		info.expiration = (uint64_t)bufbe32toh (buf + offset) * 1000;
 		offset += 4;
@@ -344,26 +448,15 @@ namespace client
 		switch (endpointType)
 		{
 		case eI2CPBlindingEndpointHash:
-			if (len - offset < 32)
-			{
-				error = "hash is truncated";
-				return eI2CPBlindingInfoMalformed;
-			}
+			if (len - offset < 32) return fail (eI2CPBlindingInfoMalformed, "hash is truncated");
 			offset += 32;
 			break;
 		case eI2CPBlindingEndpointHost:
 		{
-			if (len - offset < 1)
-			{
-				error = "host is truncated";
-				return eI2CPBlindingInfoMalformed;
-			}
+			if (len - offset < 1) return fail (eI2CPBlindingInfoMalformed, "host is truncated");
 			const uint8_t hostLen = buf[offset++];
 			if (!hostLen || len - offset < hostLen)
-			{
-				error = "host is malformed";
-				return eI2CPBlindingInfoMalformed;
-			}
+				return fail (eI2CPBlindingInfoMalformed, "host is malformed");
 			info.host.assign ((const char *)buf + offset, hostLen);
 			offset += hostLen;
 			break;
@@ -373,17 +466,11 @@ namespace client
 			auto identity = std::make_shared<i2p::data::IdentityEx> ();
 			const size_t identityLen = identity->FromBuffer (buf + offset, len - offset);
 			if (!identityLen || identityLen > len - offset)
-			{
-				error = "destination is malformed";
-				return eI2CPBlindingInfoMalformed;
-			}
+				return fail (eI2CPBlindingInfoMalformed, "destination is malformed");
 			const auto * key = identity->GetSigningPublicKeyBuffer ();
 			const auto keyLen = identity->GetSigningPublicKeyLen ();
 			if (!key || !keyLen)
-			{
-				error = "destination has no signing public key";
-				return eI2CPBlindingInfoMalformed;
-			}
+				return fail (eI2CPBlindingInfoMalformed, "destination has no signing public key");
 			info.identity = identity;
 			info.signingKeyType = identity->GetSigningKeyType ();
 			info.signingKey.assign (key, key + keyLen);
@@ -392,95 +479,96 @@ namespace client
 		}
 		case eI2CPBlindingEndpointKey:
 		{
-			if (len - offset < 2)
-			{
-				error = "key type is truncated";
-				return eI2CPBlindingInfoMalformed;
-			}
+			if (len - offset < 2) return fail (eI2CPBlindingInfoMalformed, "key type is truncated");
 			const uint16_t keyType = bufbe16toh (buf + offset);
 			offset += 2;
 			std::unique_ptr<i2p::crypto::Verifier> verifier (
 				i2p::data::IdentityEx::CreateVerifier ((i2p::data::SigningKeyType)keyType));
-			if (!verifier)
-			{
-				error = "unsupported endpoint key type";
-				return eI2CPBlindingInfoUnsupported;
-			}
+			if (!verifier) return fail (eI2CPBlindingInfoUnsupported, "unsupported endpoint key type");
 			const auto keyLen = verifier->GetPublicKeyLen ();
 			if (!keyLen || len - offset < keyLen)
-			{
-				error = "key is truncated";
-				return eI2CPBlindingInfoMalformed;
-			}
+				return fail (eI2CPBlindingInfoMalformed, "key is truncated");
 			info.signingKeyType = (i2p::data::SigningKeyType)keyType;
 			info.signingKey.assign (buf + offset, buf + offset + keyLen);
 			offset += keyLen;
 			break;
 		}
-		default: error = "bad endpoint type"; return eI2CPBlindingInfoMalformed;
+		default: return fail (eI2CPBlindingInfoMalformed, "bad endpoint type");
 		}
 
-		// The 32-byte auth private key exists for the DH schemes only; PSK
-		// carries the secret and nothing else.
-		if (authType == eI2CPBlindingAuthDH || authType == eI2CPBlindingAuthDHAndPSK)
+		// Java reads the 32-byte auth private key for both DH and PSK and
+		// rejects a missing key; the secret string is separate blinding
+		// material (FLAG_SECRET), never the PSK auth key.
+		if (authType == eI2CPBlindingAuthDH || authType == eI2CPBlindingAuthPSK)
 		{
-			if (len - offset < 32)
-			{
-				error = "auth key is truncated";
-				return eI2CPBlindingInfoMalformed;
-			}
+			if (len - offset < 32) return fail (eI2CPBlindingInfoMalformed, "auth key is truncated");
 			info.authPrivateKey.assign (buf + offset, buf + offset + 32);
 			offset += 32;
 		}
 		if (flags & FLAG_SECRET)
 		{
-			if (len - offset < 1)
-			{
-				error = "secret is truncated";
-				return eI2CPBlindingInfoMalformed;
-			}
+			if (len - offset < 1) return fail (eI2CPBlindingInfoMalformed, "secret is truncated");
 			const uint8_t secretLen = buf[offset++];
 			if (len - offset < secretLen)
-			{
-				error = "secret is malformed";
-				return eI2CPBlindingInfoMalformed;
-			}
+				return fail (eI2CPBlindingInfoMalformed, "secret is malformed");
 			info.secret.assign ((const char *)buf + offset, secretLen);
+			info.hasSecret = true;
 			offset += secretLen;
 		}
 		if (offset != len)
-		{
-			error = "message has trailing bytes";
-			return eI2CPBlindingInfoMalformed;
-		}
+			return fail (eI2CPBlindingInfoMalformed, "message has trailing bytes");
 		return eI2CPBlindingInfoOk;
 	}
 
 	static void StoreI2CPBlindingInfo (I2CPBlindingInfo info, I2CPBlindingStore & store)
 	{
 		if (info.signingKey.empty ()) return;
+		if (info.identity)
+		{
+			const auto * identityKey = info.identity->GetSigningPublicKeyBuffer ();
+			const auto identityKeyLen = info.identity->GetSigningPublicKeyLen ();
+			if (!identityKey || identityKeyLen != info.signingKey.size ()
+				|| info.identity->GetSigningKeyType () != info.signingKeyType
+				|| CRYPTO_memcmp (identityKey, info.signingKey.data (), identityKeyLen) != 0)
+			{
+				// Java BlindData.setDestination rejects a mismatched SPK.
+				LogPrint (eLogWarning, "I2CP: BlindingInfo identity does not match signing key");
+				return;
+			}
+		}
 		auto key = MakeBlindingInfoKey (info.signingKeyType, info.signingKey.data (), info.signingKey.size ());
 		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
 		std::lock_guard lock (store.mutex);
 		PruneBlindingInfos (now, store, &key);
 		auto it = store.entries.find (key);
-		if (it != store.entries.end ())
+		if (it == store.entries.end ())
 		{
-			// A second registration for the same signing key must not erase
-			// material that the first one already supplied.
-			auto & existing = it->second.info;
-			if (!info.identity) info.identity = existing.identity;
-			if (info.authType == eI2CPBlindingAuthNone)
-			{
-				info.authType = existing.authType;
-				info.authPrivateKey = existing.authPrivateKey;
-			}
-			if (info.secret.empty ()) info.secret = existing.secret;
-			if (!info.expiration)
-				info.expiration = existing.expiration;
-			else if (existing.expiration && info.expiration < existing.expiration)
-				info.expiration = existing.expiration;
+			store.entries.insert_or_assign (std::move (key), I2CPBlindingStore::Entry { std::move (info), now });
+			return;
 		}
+		auto & existing = it->second;
+		// A record without auth material only updates the lifetime of an
+		// existing entry, matching Java handleBlindingInfo. A non-empty new
+		// key or FLAG_SECRET value replaces the record and carries its own
+		// expiration, so a revocation cannot retain the old later expiry.
+		const bool keyChanged = !info.authPrivateKey.empty ()
+			&& (existing.info.authPrivateKey.empty () || info.authPrivateKey != existing.info.authPrivateKey);
+		const bool secretChanged = info.hasSecret
+			&& (!existing.info.hasSecret || info.secret != existing.info.secret);
+		if (!keyChanged && !secretChanged)
+		{
+			// Expiration 0 on the wire means never/unspecified. Keep an
+			// existing finite lifetime in that case; a nonzero announced
+			// expiration is authoritative and may shorten a revoked
+			// registration as well as extend it.
+			if (info.expiration && info.expiration != existing.info.expiration)
+			{
+				existing.info.expiration = info.expiration;
+				existing.updated = now;
+			}
+			return;
+		}
+		if (!info.identity) info.identity = existing.info.identity;
 		store.entries.insert_or_assign (std::move (key), I2CPBlindingStore::Entry { std::move (info), now });
 	}
 
@@ -492,14 +580,8 @@ namespace client
 	bool FindI2CPBlindingInfoBySigningKey (
 		i2p::data::SigningKeyType keyType, const uint8_t * key, size_t keyLen, I2CPBlindingInfo & info)
 	{
-		if (!key || !keyLen) return false;
-		const uint64_t now = i2p::util::GetMillisecondsSinceEpoch ();
-		std::lock_guard<std::mutex> l (g_PublicBlindingStore.mutex);
-		PruneBlindingInfos (now, g_PublicBlindingStore);
-		auto it = g_PublicBlindingStore.entries.find (MakeBlindingInfoKey (keyType, key, keyLen));
-		if (it == g_PublicBlindingStore.entries.end ()) return false;
-		info = it->second.info;
-		return true;
+		return FindI2CPBlindingInfoBySigningKeyInStore (
+			g_PublicBlindingStore, keyType, key, keyLen, info);
 	}
 
 	static bool FindI2CPBlindingInfoByBlindedKey (const i2p::data::BlindedPublicKey & blinded,
@@ -525,22 +607,15 @@ namespace client
 	std::vector<uint8_t> GetI2CPBlindingAuthSecret (const I2CPBlindingInfo & info)
 	{
 		// LeaseSet2::ExtractClientAuthData() consumes exactly 32 bytes: the
-		// per-client DH private key or the PSK. Anything else cannot be used
-		// and must not be passed on as if it were a key.
+		// per-client DH private key or PSK authPrivateKey. Java's
+		// BlindingInfoMessage carries that key for both AUTH_DH and
+		// AUTH_PSK; the secret string is separate blinding material.
 		static constexpr size_t SECRET_LEN = 32;
 		switch (info.authType)
 		{
 		case eI2CPBlindingAuthDH:
-			if (info.authPrivateKey.size () == SECRET_LEN) return info.authPrivateKey;
-			return { };
 		case eI2CPBlindingAuthPSK:
-			if (info.secret.size () == SECRET_LEN)
-				return std::vector<uint8_t> (info.secret.begin (), info.secret.end ());
-			return { };
-		case eI2CPBlindingAuthDHAndPSK:
 			if (info.authPrivateKey.size () == SECRET_LEN) return info.authPrivateKey;
-			if (info.secret.size () == SECRET_LEN)
-				return std::vector<uint8_t> (info.secret.begin (), info.secret.end ());
 			return { };
 		default: return { };
 		}
@@ -580,6 +655,18 @@ namespace client
 			= ParseLeaseSetEncryptionTypes (params[I2CP_PARAM_LEASESET_ENCRYPTION_TYPE]).preferred;
 	}
 
+	I2CPDestination::~I2CPDestination ()
+	{
+		std::map<i2p::data::CryptoKeyType, std::shared_ptr<i2p::crypto::LocalEncryptionKey>> keys;
+		{
+			std::lock_guard lock (m_EncryptionKeysMutex);
+			keys.swap (m_EncryptionKeys);
+		}
+		for (auto & entry : keys)
+			if (entry.second && !entry.second->priv.empty ())
+				OPENSSL_cleanse (entry.second->priv.data (), entry.second->priv.size ());
+	}
+
 	void I2CPDestination::Stop ()
 	{
 		m_LeaseSetCreationTimer.cancel ();
@@ -615,10 +702,25 @@ namespace client
 			LogPrint (eLogError, "I2CP: invalid private key length ", expected, " for type ", (int)keyType);
 			return;
 		}
-		auto it = m_EncryptionKeys.find (keyType);
-		if (it != m_EncryptionKeys.end () && it->second->priv.size () == encryptionKey->priv.size ()
-			&& !memcmp (it->second->priv.data (), key, expected)) // same key
+		bool allZero = true;
+		for (size_t i = 0; i < expected; ++i)
+			if (key[i])
+			{
+				allZero = false;
+				break;
+			}
+		if (allZero)
+		{
+			LogPrint (eLogError, "I2CP: empty private key for type ", (int)keyType);
 			return;
+		}
+		{
+			std::lock_guard lock (m_EncryptionKeysMutex);
+			auto it = m_EncryptionKeys.find (keyType);
+			if (it != m_EncryptionKeys.end () && it->second && it->second->priv.size () == encryptionKey->priv.size ()
+				&& !memcmp (it->second->priv.data (), key, expected)) // same key
+				return;
+		}
 		// Legacy type-1 storage is 256 bytes while the I2CP scalar is 32
 		// bytes. Zero the remainder so no stale key material is read by a
 		// decryptor.
@@ -627,9 +729,11 @@ namespace client
 		encryptionKey->CreateDecryptor (); // from private key
 		if (!encryptionKey->decryptor)
 		{
+			OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
 			LogPrint (eLogError, "I2CP: unsupported encryption key type ", (int)keyType);
 			return;
 		}
+		std::lock_guard lock (m_EncryptionKeysMutex);
 		m_EncryptionKeys.insert_or_assign (keyType, encryptionKey);
 	}
 
@@ -650,10 +754,25 @@ namespace client
 			LogPrint (eLogError, "I2CP: invalid X25519 private key length ", expected);
 			return;
 		}
-		auto it = m_EncryptionKeys.find (keyType);
-		if (it != m_EncryptionKeys.end () && it->second->priv.size () == 32
-			&& !memcmp (it->second->priv.data (), key, 32)) // same key
+		bool allZero = true;
+		for (size_t i = 0; i < expected; ++i)
+			if (key[i])
+			{
+				allZero = false;
+				break;
+			}
+		if (allZero)
+		{
+			LogPrint (eLogError, "I2CP: empty X25519 private key for type ", (int)keyType);
 			return;
+		}
+		{
+			std::lock_guard lock (m_EncryptionKeysMutex);
+			auto it = m_EncryptionKeys.find (keyType);
+			if (it != m_EncryptionKeys.end () && it->second && it->second->priv.size () == 32
+				&& !memcmp (it->second->priv.data (), key, 32)) // same key
+				return;
+		}
 		auto encryptionKey = std::make_shared<i2p::crypto::LocalEncryptionKey> (keyType);
 		if (encryptionKey->priv.size () != 32)
 		{
@@ -663,9 +782,16 @@ namespace client
 		memcpy (encryptionKey->priv.data (), key, 32);
 		// create decryptor manually
 		auto decryptor = std::make_shared<i2p::crypto::ECIESX25519AEADRatchetDecryptor> (key, true);
+		if (i2p::data::Tag<32> (decryptor->GetPubicKey ()).IsZero ())
+		{
+			OPENSSL_cleanse (encryptionKey->priv.data (), encryptionKey->priv.size ());
+			LogPrint (eLogError, "I2CP: invalid X25519 public key for type ", (int)keyType);
+			return;
+		}
 		encryptionKey->decryptor = decryptor;
 		// assign public key from decryptor
 		memcpy (encryptionKey->pub.data (), decryptor->GetPubicKey (), encryptionKey->pub.size ());
+		std::lock_guard lock (m_EncryptionKeysMutex);
 		m_EncryptionKeys.insert_or_assign (keyType, encryptionKey);
 	}
 
@@ -673,18 +799,21 @@ namespace client
 		const uint8_t * encrypted, uint8_t * data, i2p::data::CryptoKeyType preferredCrypto) const
 	{
 		std::shared_ptr<i2p::crypto::LocalEncryptionKey> encryptionKey;
-		if (!m_EncryptionKeys.empty ())
 		{
-			if (m_EncryptionKeys.rbegin ()->first == preferredCrypto)
-				encryptionKey = m_EncryptionKeys.rbegin ()->second;
-			else
+			std::lock_guard lock (m_EncryptionKeysMutex);
+			if (!m_EncryptionKeys.empty ())
 			{
-				auto it = m_EncryptionKeys.find (preferredCrypto);
-				if (it != m_EncryptionKeys.end ()) encryptionKey = it->second;
+				if (m_EncryptionKeys.rbegin ()->first == preferredCrypto)
+					encryptionKey = m_EncryptionKeys.rbegin ()->second;
+				else
+				{
+					auto it = m_EncryptionKeys.find (preferredCrypto);
+					if (it != m_EncryptionKeys.end ()) encryptionKey = it->second;
+				}
+				if (!encryptionKey) encryptionKey = m_EncryptionKeys.rbegin ()->second;
 			}
-			if (!encryptionKey) encryptionKey = m_EncryptionKeys.rbegin ()->second;
 		}
-		if (encryptionKey)
+		if (encryptionKey && encryptionKey->decryptor)
 			return encryptionKey->decryptor->Decrypt (encrypted, data);
 		else
 			LogPrint (eLogError, "I2CP: Decryptor is not set");
@@ -693,13 +822,21 @@ namespace client
 
 	const uint8_t * I2CPDestination::GetEncryptionPublicKey (i2p::data::CryptoKeyType keyType) const
 	{
+		// Return a thread-local snapshot so a concurrent key replacement
+		// cannot free the map value while the caller formats or copies it.
+		thread_local std::array<uint8_t, 256> snapshot { };
+		std::lock_guard lock (m_EncryptionKeysMutex);
 		auto it = m_EncryptionKeys.find (keyType);
-		if (it != m_EncryptionKeys.end ()) return it->second->pub.data ();
-		return nullptr;
+		if (it == m_EncryptionKeys.end () || !it->second || it->second->pub.empty ()
+			|| it->second->pub.size () > snapshot.size ())
+			return nullptr;
+		memcpy (snapshot.data (), it->second->pub.data (), it->second->pub.size ());
+		return snapshot.data ();
 	}
 
 	bool I2CPDestination::SupportsEncryptionType (i2p::data::CryptoKeyType keyType) const
 	{
+		std::lock_guard lock (m_EncryptionKeysMutex);
 		auto it = m_EncryptionKeys.find (keyType);
 		return it != m_EncryptionKeys.end () && it->second && it->second->decryptor && !it->second->pub.empty ();
 	}
@@ -735,6 +872,7 @@ namespace client
 		// "highest installed type" was used before, which contradicts an
 		// explicit "4,6" order. A configured type that the client never
 		// supplied falls back to the highest installed one.
+		std::lock_guard lock (m_EncryptionKeysMutex);
 		if (m_EncryptionKeys.empty ()) return 0;
 		if (m_ConfiguredPreferredCryptoType)
 		{
@@ -746,6 +884,7 @@ namespace client
 
 	i2p::data::CryptoKeyType I2CPDestination::GetRatchetsHighestCryptoType () const
 	{
+		std::lock_guard lock (m_EncryptionKeysMutex);
 		if (m_EncryptionKeys.empty ()) return 0;
 		auto cryptoType = m_EncryptionKeys.rbegin ()->first;
 		return cryptoType >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD ? cryptoType : 0;
@@ -762,28 +901,30 @@ namespace client
 			[session, weak, timer] (const boost::system::error_code & ecode)
 			{
 				session->DisarmResponseTimer ();
-				if (ecode != boost::asio::error::operation_aborted && !session->IsTerminated ()
-					&& session->IsResponseRequired () && // response still required
-					session->GetDestinationPtr ()) // we know ident hash
+				if (ecode == boost::asio::error::operation_aborted || session->IsTerminated ()
+					|| !session->IsResponseRequired ()) // response still required
+					return;
+				// Take a coherent snapshot of the destination identity.
+				auto destination = session->GetDestinationIdentity ();
+				if (!destination) return;
+				auto s = weak.lock ();
+				if (!s) return;
+				auto pool = s->GetTunnelPool ();
+				if (!pool) return;
+				auto ls = s->FindLeaseSet (*destination);
+				if (!ls) return;
+				// No data messages, only the ratchet session response.
+				auto garlic = session->WrapSingleMessage (nullptr);
+				if (!garlic) return;
+				auto leases = ls->GetNonExpiredLeases (false);
+				if (!leases.empty ())
 				{
-					auto s = weak.lock ();
-					if (!s) return;
-					auto pool = s->GetTunnelPool ();
-					if (!pool) return;
-					auto ls = s->FindLeaseSet (*session->GetDestinationPtr ());
-					if (!ls) return;
-					auto garlic = session->WrapSingleMessage (nullptr); // no data messages
-					if (!garlic) return;
-					auto leases = ls->GetNonExpiredLeases (false);
-					if (!leases.empty ())
+					auto remoteLease = leases[s->GetRng () () % leases.size ()];
+					auto outboundTunnel = pool->GetNextOutboundTunnel ();
+					if (outboundTunnel)
 					{
-						auto remoteLease = leases[s->GetRng () () % leases.size ()];
-						auto outboundTunnel = pool->GetNextOutboundTunnel ();
-						if (outboundTunnel)
-						{
-							LogPrint (eLogDebug, "I2CP: Sending ratchets session response");
-							s->SendMsg (garlic, outboundTunnel, remoteLease);
-						}
+						LogPrint (eLogDebug, "I2CP: Sending ratchets session response");
+						s->SendMsg (garlic, outboundTunnel, remoteLease);
 					}
 				}
 			});
@@ -797,8 +938,12 @@ namespace client
 			LogPrint (eLogWarning, "I2CP: data message is too short ", len);
 			return;
 		}
-		uint32_t length = bufbe32toh (buf);
-		if (length > len - 4) length = static_cast<uint32_t> (len - 4);
+		const uint32_t length = bufbe32toh (buf);
+		if (!IsValidDataMessageLength (length, len))
+		{
+			LogPrint (eLogError, "I2CP: Data message length ", length, " does not match payload ", len - 4);
+			return;
+		}
 		if (auto owner = GetSessionOwner ()) owner->SendMessagePayloadMessage (buf + 4, length);
 	}
 
@@ -868,23 +1013,93 @@ namespace client
 			LogPrint (eLogError, "I2CP: Can't request LeaseSet");
 	}
 
-	void I2CPDestination::LeaseSetCreated (const uint8_t * buf, size_t len)
+	namespace
 	{
+		std::shared_ptr<i2p::data::LocalEncryptedLeaseSet2> DecryptI2CPEncryptedLeaseSet (
+			const std::shared_ptr<const i2p::data::IdentityEx> & identity, const uint8_t * buf, size_t len)
+		{
+			if (!identity || !buf || !len) return nullptr;
+			auto encrypted = std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (identity, buf, len);
+			if (!encrypted->GetInnerLeaseSet ())
+			{
+				LogPrint (eLogError, "I2CP: Encrypted LeaseSet2 could not be decrypted");
+				return nullptr;
+			}
+			i2p::data::BlindedPublicKey blinded (identity);
+			const size_t keyLen = blinded.GetPublicKeyLen ();
+			if (!blinded.IsValid () || len < 2 + keyLen + 4)
+			{
+				LogPrint (eLogError, "I2CP: Encrypted LeaseSet2 has no valid blinded key");
+				return nullptr;
+			}
+			const uint32_t published = bufbe32toh (buf + 2 + keyLen);
+			char date[9] {};
+			i2p::util::GetDateString (published, date);
+			const auto expected = blinded.GetStoreHash (date);
+			if (expected.IsZero () || encrypted->GetStoreHash () != expected)
+			{
+				LogPrint (eLogError, "I2CP: Encrypted LeaseSet2 store key does not match its published day");
+				return nullptr;
+			}
+			return encrypted;
+		}
+	} // namespace
+
+	bool I2CPDestination::ValidateEncryptedLeaseSet2 (const uint8_t * buf, size_t len) const
+	{
+		return DecryptI2CPEncryptedLeaseSet (m_Identity, buf, len) != nullptr;
+	}
+
+	void I2CPDestination::LeaseSetCreated (const uint8_t * buf, size_t len, uint64_t expiration)
+	{
+		if (!buf || !len) return;
+		if (!m_IsSameThread)
+		{
+			std::vector<uint8_t> copy (buf, buf + len);
+			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+			boost::asio::post (GetService (),
+				[weak, data = std::move (copy), expiration] ()
+				{
+					if (auto self = weak.lock ())
+						self->LeaseSetCreated (data.data (), data.size (), expiration);
+				});
+			return;
+		}
 		m_IsCreatingLeaseSet = false;
 		m_LeaseSetCreationTimer.cancel ();
 		auto ls = std::make_shared<i2p::data::LocalLeaseSet> (m_Identity, buf, len);
-		ls->SetExpirationTime (m_LeaseSetExpirationTime);
+		ls->SetExpirationTime (expiration ? expiration : m_LeaseSetExpirationTime);
 		SetLeaseSet (ls);
 	}
 
-	void I2CPDestination::LeaseSet2Created (uint8_t storeType, const uint8_t * buf, size_t len)
+	void I2CPDestination::LeaseSet2Created (
+		uint8_t storeType, const uint8_t * buf, size_t len, uint64_t expiration)
 	{
+		if (!buf || !len) return;
+		if (!m_IsSameThread)
+		{
+			std::vector<uint8_t> copy (buf, buf + len);
+			std::weak_ptr<I2CPDestination> weak = GetSharedFromThis ();
+			boost::asio::post (GetService (),
+				[weak, storeType, data = std::move (copy), expiration] ()
+				{
+					if (auto self = weak.lock ())
+						self->LeaseSet2Created (storeType, data.data (), data.size (), expiration);
+				});
+			return;
+		}
 		m_IsCreatingLeaseSet = false;
 		m_LeaseSetCreationTimer.cancel ();
-		auto ls = (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
-			? std::make_shared<i2p::data::LocalEncryptedLeaseSet2> (m_Identity, buf, len)
-			: std::make_shared<i2p::data::LocalLeaseSet2> (storeType, m_Identity, buf, len);
-		ls->SetExpirationTime (m_LeaseSetExpirationTime);
+		std::shared_ptr<i2p::data::LocalLeaseSet> ls;
+		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
+		{
+			auto encrypted = DecryptI2CPEncryptedLeaseSet (m_Identity, buf, len);
+			if (!encrypted) return;
+			ls = std::move (encrypted);
+		}
+		else
+			ls = std::make_shared<i2p::data::LocalLeaseSet2> (storeType, m_Identity, buf, len);
+		ls->SetExpirationTime (expiration ? expiration : m_LeaseSetExpirationTime);
 		SetLeaseSet (ls);
 	}
 
@@ -897,6 +1112,17 @@ namespace client
 		{
 			if (auto owner = GetSessionOwner ())
 				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusSendFailureExpired);
+			return;
+		}
+		auto wipeSecret = i2p::modern::ScopeExit (
+			[&secret]
+			{
+				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			});
+		if (blinded && (!blinded->IsValid () || (blinded->RequiresClientAuth () && secret.size () != 32)))
+		{
+			if (auto owner = GetSessionOwner ())
+				owner->SendMessageStatusMessage (nonce, eI2CPMessageStatusNoLeaseSet);
 			return;
 		}
 		// A pending lookup can outlive the destination's pool. Its
@@ -1161,51 +1387,53 @@ namespace client
 			// joinable.
 			m_StopRequested.store (false);
 			m_Self = GetRunnableSharedFromThis ();
-			boost::asio::post (GetIOService (),
-				[this] ()
-				{
-					std::lock_guard<std::mutex> l (m_ServiceThreadMutex);
-					m_ServiceThreadID = std::this_thread::get_id ();
-				});
-			I2CPDestination::Start ();
-			StartIOService ();
+			try
+			{
+				boost::asio::post (GetIOService (),
+					[weak = std::weak_ptr<RunnableI2CPDestination> (m_Self)] ()
+					{
+						if (auto self = weak.lock ())
+						{
+							std::lock_guard<std::mutex> l (self->m_ServiceThreadMutex);
+							self->m_ServiceThreadID = std::this_thread::get_id ();
+						}
+					});
+				I2CPDestination::Start ();
+				StartIOService ();
+			}
+			catch (...)
+			{
+				m_StopRequested.store (true);
+				I2CPDestination::Stop ();
+				m_Self.reset ();
+				throw;
+			}
 		}
 	}
 
 	void RunnableI2CPDestination::Stop ()
 	{
-		if (m_StopRequested.exchange (true)) return;
-		if (!IsRunning ())
+		const bool firstStop = !m_StopRequested.exchange (true);
+		if (firstStop && IsInServiceThread ())
 		{
+			// Cancel timers and detach from the session on the owning
+			// thread. StopIOService() keeps the joinable thread object for
+			// an external Stop/destructor; never detach a thread here.
 			I2CPDestination::Stop ();
-			m_Self.reset ();
+			StopIOService ();
+			std::lock_guard<std::mutex> l (m_ServiceThreadMutex);
+			m_ServiceThreadID = { };
 			return;
 		}
-
-		if (IsInServiceThread ())
-		{
-			// Cancel timers and detach from the session immediately, but let a
-			// different thread perform the blocking join. Joining from this
-			// thread would throw std::system_error (or abort in a destructor).
-			I2CPDestination::Stop ();
-			auto self = m_Self;
-			if (!self)
-			{
-				LogPrint (eLogError, "I2CP: Destination service cannot defer its own stop");
-				return;
-			}
-			std::thread (
-				[self] () mutable
-				{
-					self->StopIOService ();
-					self->m_Self.reset ();
-				})
-				.detach ();
-			return;
-		}
-
-		I2CPDestination::Stop ();
+		// Stops the context and joins the worker before touching timers or
+		// session-owned state. A self-stop has already stopped the context
+		// and left the thread joinable for this external join.
 		StopIOService ();
+		{
+			std::lock_guard<std::mutex> l (m_ServiceThreadMutex);
+			m_ServiceThreadID = { };
+		}
+		if (firstStop) I2CPDestination::Stop ();
 		m_Self.reset ();
 	}
 
@@ -1527,6 +1755,15 @@ namespace client
 		}
 	}
 
+	// Authentication gate before a handler or crypto work runs. With an
+	// authentication policy configured, an unauthenticated connection
+	// may send only GET_DATE (with credentials in its options mapping)
+	// and, when strict mode is off, CREATE_SESSION (whose options are
+	// located without parsing the identity). The shared verifier budget
+	// is charged on denial. A verified principal is pinned to the
+	// connection; a CREATE_SESSION principal becomes active only after
+	// its signed SessionConfig validates. Credentials are parsed into
+	// borrowed views, never through Mapping or any logging path.
 	bool I2CPSession::AdmitInitialMessage (uint8_t type)
 	{
 		if (!m_Owner.m_Auth) return true;
@@ -1858,7 +2095,7 @@ namespace client
 
 	void I2CPSession::CreateSessionMessageHandler (const uint8_t * buf, size_t len)
 	{
-		if (m_Destination)
+		if (GetDestination ())
 		{
 			if (!m_Sessions) return;
 			// A candidate has no socket or assigned ID. An invalid
@@ -1892,7 +2129,13 @@ namespace client
 		}
 		if (primary)
 		{
-			const auto parent = primary->m_Destination->GetIdentity ();
+			auto parentDestination = primary->GetDestination ();
+			const auto parent = parentDestination ? parentDestination->GetIdentity () : nullptr;
+			if (!parent)
+			{
+				SendSessionStatusMessage (eI2CPSessionStatusInvalid);
+				return;
+			}
 			const auto type = identity->GetCryptoKeyType ();
 			// Compare typed public keys, excluding random padding.
 			const size_t length = type == i2p::data::CRYPTO_KEY_TYPE_ELGAMAL ? 256
@@ -1994,10 +2237,13 @@ namespace client
 				if (offlineOk)
 				{
 					transientVerifier->SetPublicKey (transientKey.data ());
-					std::vector<uint8_t> offlineSignature (identity->GetSignatureLen ());
-					offlineOk = i2p::data::Base64ToByteStream (
-									offlineSigStr, offlineSignature.data (), offlineSignature.size ())
-						== offlineSignature.size ();
+					const size_t destinationSignatureLen = identity->GetSignatureLen ();
+					offlineOk = destinationSignatureLen > 0;
+					std::vector<uint8_t> offlineSignature (offlineOk ? destinationSignatureLen : 0);
+					if (offlineOk)
+						offlineOk = i2p::data::Base64ToByteStream (
+										offlineSigStr, offlineSignature.data (), offlineSignature.size ())
+							== offlineSignature.size ();
 					if (offlineOk)
 					{
 						std::vector<uint8_t> signedData (6 + keyLen);
@@ -2021,8 +2267,8 @@ namespace client
 			}
 		}
 
-		auto signatureLen = transientVerifier ? transientVerifier->GetSignatureLen () : identity->GetSignatureLen ();
-		if (signatureLen != len - offset)
+		const auto signatureLen = transientVerifier ? transientVerifier->GetSignatureLen () : identity->GetSignatureLen ();
+		if (!signatureLen || signatureLen != len - offset)
 		{
 			LogPrint (eLogError, "I2CP: Invalid session signature length");
 			SendSessionStatusMessage (eI2CPSessionStatusInvalid); // invalid
@@ -2039,6 +2285,14 @@ namespace client
 				SendSessionStatusMessage (eI2CPSessionStatusDuplicate);
 				return;
 			}
+			if (primary)
+			{
+				// Java copies the primary options and applies the child's
+				// overrides. Credentials were stripped from both mappings.
+				for (const auto & [name, value] : primary->m_Params.GetOptions ())
+					if (!params.Contains (name)) params.Insert (name, value);
+			}
+			m_Params = params;
 			auto destination = m_Owner.IsSingleThread ()
 				? std::make_shared<I2CPDestination> (
 					  m_Owner.GetService (), shared_from_this (), identity, true, true, params)
@@ -2068,7 +2322,7 @@ namespace client
 				LogPrint (eLogDebug, "I2CP: Session ", GetSessionID (), " created");
 				try
 				{
-					m_Destination->Start ();
+					destination->Start ();
 					if (!SendSessionStatusMessage (eI2CPSessionStatusCreated)) TerminateInOwnerThread ();
 				}
 				catch (...)
@@ -2113,63 +2367,56 @@ namespace client
 	void I2CPSession::ReconfigureSessionMessageHandler (const uint8_t * buf, size_t len)
 	{
 		I2CPSessionStatus status = eI2CPSessionStatusInvalid; // rejected
+		auto destination = GetDestination ();
 		if (len > sizeof (uint16_t))
 		{
-			uint16_t sessionID = bufbe16toh (buf);
-			if (sessionID == m_SessionID.load () && m_Destination)
+			const uint16_t sessionID = bufbe16toh (buf);
+			if (sessionID == m_SessionID.load () && destination)
 			{
-				buf += sizeof (uint16_t);
-				const uint8_t * body = buf;
+				constexpr size_t base = sizeof (uint16_t);
 				i2p::data::IdentityEx ident;
-				if (ident.FromBuffer (buf, len - sizeof (uint16_t)))
+				const size_t identLen = ident.FromBuffer (buf + base, len - base);
+				const auto identity = destination->GetIdentity ();
+				if (!identLen || !identity)
+					LogPrint (eLogError, "I2CP: Malformed reconfigure destination");
+				else if (ident != *identity)
+					LogPrint (eLogError, "I2CP: Reconfigure destination mismatch");
+				else if (len - base < identLen + sizeof (uint16_t))
+					LogPrint (eLogError, "I2CP: Reconfigure message is too short");
+				else
 				{
-					if (ident == *m_Destination->GetIdentity ())
+					const size_t optionsOffset = base + identLen + sizeof (uint16_t);
+					const uint16_t optssize = bufbe16toh (buf + base + identLen);
+					const size_t dateOffset = optionsOffset + optssize;
+					const size_t signatureLen = ident.GetSignatureLen ();
+					const size_t sigOffset = dateOffset + sizeof (uint64_t);
+					if (!signatureLen || sigOffset > len || signatureLen != len - sigOffset)
 					{
-						size_t identsz = ident.GetFullLen ();
-						buf += identsz;
-						if (sizeof (uint16_t) + identsz + sizeof (uint16_t) <= len)
-						{
-							uint16_t optssize = bufbe16toh (buf);
-							if (sizeof (uint16_t) + identsz + sizeof (uint16_t) + (size_t)optssize + sizeof (uint64_t)
-									+ ident.GetSignatureLen ()
-								<= len)
-							{
-								buf += sizeof (uint16_t);
-								i2p::util::Mapping opts;
-								LoginOptions login;
-								if (!login.Parse (buf, optssize, &opts))
-								{
-									SendSessionStatusMessage (eI2CPSessionStatusInvalid);
-									return;
-								}
-								buf += optssize;
-								//uint64_t date = bufbe64toh(buf);
-								buf += sizeof (uint64_t);
-								const uint8_t * sig = buf;
-								if (ident.Verify (body, len - sizeof (uint16_t) - ident.GetSignatureLen (), sig))
-								{
-									if (m_Destination->Reconfigure (opts))
-									{
-										LogPrint (eLogInfo, "I2CP: Reconfigured destination");
-										status = eI2CPSessionStatusUpdated; // updated
-									}
-									else
-										LogPrint (eLogWarning, "I2CP: Failed to reconfigure destination");
-								}
-								else
-									LogPrint (eLogError, "I2CP: Invalid reconfigure message signature");
-							}
-							else
-								LogPrint (eLogError, "I2CP: Mapping size mismatch");
-						}
-						else
-							LogPrint (eLogError, "I2CP: Reconfigure message is too short");
+						LogPrint (eLogError, "I2CP: Reconfigure message length mismatch");
 					}
 					else
-						LogPrint (eLogError, "I2CP: Destination mismatch");
+					{
+						i2p::util::Mapping opts;
+						LoginOptions login;
+						if (!login.Parse (buf + optionsOffset, optssize, &opts))
+						{
+							SendSessionStatusMessage (eI2CPSessionStatusInvalid);
+							return;
+						}
+						if (ident.Verify (buf + base, sigOffset - base, buf + sigOffset))
+						{
+							if (destination->Reconfigure (opts))
+							{
+								LogPrint (eLogInfo, "I2CP: Reconfigured destination");
+								status = eI2CPSessionStatusUpdated; // updated
+							}
+							else
+								LogPrint (eLogWarning, "I2CP: Failed to reconfigure destination");
+						}
+						else
+							LogPrint (eLogError, "I2CP: Invalid reconfigure message signature");
+					}
 				}
-				else
-					LogPrint (eLogError, "I2CP: Malfromed destination");
 			}
 			else
 				LogPrint (eLogError, "I2CP: Session mismatch");
@@ -2249,7 +2496,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: Unexpected sessionID ", sessionID);
 			return;
 		}
-		auto destination = m_Destination;
+		auto destination = GetDestination ();
 		if (!destination)
 		{
 			LogPrint (eLogError, "I2CP: CreateLeaseSetMessage without a session destination");
@@ -2326,7 +2573,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: Failed to install the LeaseSet encryption key");
 			return;
 		}
-		destination->LeaseSetCreated (buf + offset, len - offset);
+		destination->LeaseSetCreated (buf + offset, len - offset, expires);
 	}
 
 	void I2CPSession::CreateLeaseSet2MessageHandler (const uint8_t * buf, size_t len)
@@ -2336,19 +2583,20 @@ namespace client
 			LogPrint (eLogError, "I2CP: CreateLeaseSet2Message is too short ", len);
 			return;
 		}
-		uint16_t sessionID = bufbe16toh (buf);
+		const uint16_t sessionID = bufbe16toh (buf);
 		if (sessionID != m_SessionID.load ())
 		{
 			LogPrint (eLogError, "I2CP: Unexpected sessionID ", sessionID);
 			return;
 		}
-		size_t offset = 2;
-		if (!m_Destination)
+		auto destination = GetDestination ();
+		if (!destination)
 		{
 			LogPrint (eLogError, "I2CP: CreateLeaseSet2Message without a session destination");
 			return;
 		}
-		uint8_t storeType = buf[offset];
+		size_t offset = 2;
+		const uint8_t storeType = buf[offset];
 		offset++; // store type
 		i2p::data::LeaseSet2 ls (storeType, buf + offset, len - offset); // outer layer only for encrypted
 		if (!ls.IsValid ())
@@ -2358,15 +2606,28 @@ namespace client
 		}
 		// Check the selected session before installing any keys. A
 		// valid signature alone can belong to a sibling destination.
-		const auto identity = m_Destination->GetIdentity ();
+		const auto identity = destination->GetIdentity ();
+		if (!identity)
+		{
+			LogPrint (eLogError, "I2CP: CreateLeaseSet2Message without a session identity");
+			return;
+		}
 		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2)
 		{
 			i2p::data::BlindedPublicKey blinded (identity);
-			char date[9];
+			char date[9] {};
 			i2p::util::GetDateString (ls.GetPublishedTimestamp (), date);
-			if (!blinded.IsValid () || !ls.IsStoreKey (blinded.GetStoreHash (date))) return;
+			if (!blinded.IsValid () || !ls.IsStoreKey (blinded.GetStoreHash (date)))
+			{
+				LogPrint (eLogError, "I2CP: Encrypted LeaseSet2 does not match the session destination");
+				return;
+			}
 		}
-		else if (!ls.IsStoreKey (identity->GetIdentHash ())) return;
+		else if (!ls.IsStoreKey (identity->GetIdentHash ()))
+		{
+			LogPrint (eLogError, "I2CP: LeaseSet2 does not match the session destination");
+			return;
+		}
 		offset += ls.GetBufferLen ();
 		if (storeType == i2p::data::NETDB_STORE_TYPE_META_LEASESET2)
 		{
@@ -2379,30 +2640,50 @@ namespace client
 				LogPrint (eLogError, "I2CP: CreateLeaseSet2Message has trailing bytes");
 				return;
 			}
-			m_Destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen ());
+			destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime ());
 			return;
 		}
+		if (storeType == i2p::data::NETDB_STORE_TYPE_ENCRYPTED_LEASESET2
+			&& !destination->ValidateEncryptedLeaseSet2 (ls.GetBuffer (), ls.GetBufferLen ()))
+			return;
 		// private keys
 		if (offset >= len)
 		{
 			LogPrint (eLogError, "I2CP: CreateLeaseSet2Message is too short for private keys");
 			return;
 		}
-		int numPrivateKeys = buf[offset];
+		const int numPrivateKeys = buf[offset];
 		offset++;
 		std::vector<std::pair<i2p::data::CryptoKeyType, std::vector<uint8_t>>> stagedKeys;
+		auto wipeStagedKeys = i2p::modern::ScopeExit (
+			[&stagedKeys]
+			{
+				for (auto & key : stagedKeys)
+					if (!key.second.empty ())
+						OPENSSL_cleanse (key.second.data (), key.second.size ());
+			});
 		stagedKeys.reserve (numPrivateKeys > 0 ? numPrivateKeys : 0);
+		std::set<uint16_t> keyTypes;
 		for (int i = 0; i < numPrivateKeys; i++)
 		{
-			if (offset + 4 > len) return;
-			uint16_t keyType = bufbe16toh (buf + offset);
+			if (offset + 4 > len)
+			{
+				LogPrint (eLogError, "I2CP: CreateLeaseSet2Message private key header is truncated");
+				return;
+			}
+			const uint16_t keyType = bufbe16toh (buf + offset);
 			offset += 2; // encryption type
-			uint16_t keyLen = bufbe16toh (buf + offset);
-			offset += 2; // private key length
+			const uint16_t keyLen = bufbe16toh (buf + offset);
+			offset += sizeof (uint16_t); // private key length
 			const size_t expected = GetI2CPPrivateKeyLen (keyType);
 			if (!expected || keyLen != expected || offset + keyLen > len)
 			{
 				LogPrint (eLogError, "I2CP: bad private key length ", keyLen, " for type ", keyType);
+				return;
+			}
+			if (!keyTypes.insert (keyType).second)
+			{
+				LogPrint (eLogError, "I2CP: duplicate private key type ", keyType);
 				return;
 			}
 			stagedKeys.emplace_back (static_cast<i2p::data::CryptoKeyType> (keyType),
@@ -2440,7 +2721,7 @@ namespace client
 			for (const auto & key : stagedKeys)
 			{
 				bool verifiable = false;
-				if (!m_Destination->IsAdvertisedEncryptionKey (
+				if (!destination->IsAdvertisedEncryptionKey (
 						key.first, key.second.data (), key.second.size (), ls, verifiable))
 				{
 					LogPrint (
@@ -2455,10 +2736,10 @@ namespace client
 		for (const auto & key : stagedKeys)
 		{
 			if (key.first >= i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD)
-				m_Destination->SetECIESx25519EncryptionPrivateKey (key.first, key.second.data (), key.second.size ());
+				destination->SetECIESx25519EncryptionPrivateKey (key.first, key.second.data (), key.second.size ());
 			else
-				m_Destination->SetEncryptionPrivateKey (key.first, key.second.data (), key.second.size ());
-			if (!m_Destination->SupportsEncryptionType (key.first))
+				destination->SetEncryptionPrivateKey (key.first, key.second.data (), key.second.size ());
+			if (!destination->SupportsEncryptionType (key.first))
 			{
 				// A partially installed key set would publish a LeaseSet that no
 				// peer can use for this type.
@@ -2467,7 +2748,7 @@ namespace client
 			}
 		}
 
-		m_Destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen ());
+		destination->LeaseSet2Created (storeType, ls.GetBuffer (), ls.GetBufferLen (), ls.GetExpirationTime ());
 	}
 
 	void I2CPSession::SendMessageMessageHandler (const uint8_t * buf, size_t len)
@@ -2496,9 +2777,10 @@ namespace client
 				SendMessageStatusMessage (request.nonce, eI2CPMessageStatusBadMessage, request.sessionID);
 			return;
 		}
+		auto destination = GetDestination ();
 		const auto admitted = I2CPSendPolicy::Clock::now ();
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
-		switch (CheckI2CPSendMessage (request, m_SessionID.load (), m_Destination != nullptr, now))
+		switch (CheckI2CPSendMessage (request, m_SessionID.load (), destination != nullptr, now))
 		{
 		case I2CPSendMessageCheck::BadSession:
 			LogPrint (eLogWarning, "I2CP: Send message for an unknown session ", request.sessionID);
@@ -2521,7 +2803,7 @@ namespace client
 		if (request.flags & 0xf800) reservedHints.fetch_add (1, std::memory_order_relaxed);
 		if (request.flags & 0x0600) reliabilityHints.fetch_add (1, std::memory_order_relaxed);
 
-		if (!m_Destination->IsReady ())
+		if (!destination->IsReady ())
 		{
 			ComponentEvent (DiagnosticComponent::I2CP, eLogInfo, "I2CP: Destination is not ready");
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLocalTunnels);
@@ -2531,7 +2813,7 @@ namespace client
 		// The cache is indexed by the parsed identity hash, so every
 		// signature/crypto type keys its own entry and a crafted identity
 		// cannot reuse another peer's session.
-		auto remoteIdentHash = GetI2CPRoutingSessionKey (request.identity, request.identityLen);
+		const auto remoteIdentHash = GetI2CPRoutingSessionKey (request.identity, request.identityLen);
 		std::shared_ptr<i2p::garlic::GarlicRoutingSession> remoteSession;
 		{
 			std::lock_guard<std::mutex> l (m_RoutingSessionsMutex);
@@ -2545,8 +2827,8 @@ namespace client
 			}
 		}
 		const auto policy = I2CPSendPolicy::FromEpoch (request.expiration, now, admitted, request.flags);
-		const bool sent = remoteSession &&
-			m_Destination->SendMsg (request.payload, request.payloadLen, remoteSession, policy);
+		const bool sent = remoteSession
+			&& destination->SendMsg (request.payload, request.payloadLen, remoteSession, policy);
 		if (sent)
 			SendMessageStatusMessage (request.nonce, eI2CPMessageStatusGuaranteedSuccess);
 		else if (policy.Expired ())
@@ -2557,20 +2839,40 @@ namespace client
 			// credential admission, SendMsgTo owns the final status.
 			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
 			std::vector<uint8_t> secret;
+			auto wipeSecret = i2p::modern::ScopeExit (
+				[&secret]
+				{
+					if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+				});
 			if (m_BlindingStore)
 			{
 				// Only this connection and its subsessions share the
-				// registry. Never retry a registered target in clear.
-				std::lock_guard lock (m_BlindingStore->mutex);
-				PruneBlindingInfos (i2p::util::GetMillisecondsSinceEpoch (), *m_BlindingStore);
-				for (const auto & entry : m_BlindingStore->entries)
+				// registry. Match the unblinded signing key of the wire
+				// identity (TYPE_DEST and TYPE_KEY records both carry it).
+				// Never retry a registered target in clear.
+				bool hasEntries = false;
 				{
-					const auto & info = entry.second.info;
-					if (!info.identity || info.identity->GetIdentHash () != remoteIdentHash) continue;
-					blinded = std::make_shared<i2p::data::BlindedPublicKey> (
-						info.identity, info.authType != eI2CPBlindingAuthNone);
-					secret = GetI2CPBlindingAuthSecret (info);
-					break;
+					std::lock_guard lock (m_BlindingStore->mutex);
+					PruneBlindingInfos (i2p::util::GetMillisecondsSinceEpoch (), *m_BlindingStore);
+					hasEntries = !m_BlindingStore->entries.empty ();
+				}
+				if (hasEntries)
+				{
+					auto identity = std::make_shared<i2p::data::IdentityEx> (
+						request.identity, request.identityLen);
+					if (identity->IsValid () && identity->GetFullLen () == request.identityLen
+						&& identity->GetSigningPublicKeyBuffer ())
+					{
+						I2CPBlindingInfo info;
+						if (FindI2CPBlindingInfoBySigningKeyInStore (*m_BlindingStore,
+								identity->GetSigningKeyType (), identity->GetSigningPublicKeyBuffer (),
+								identity->GetSigningPublicKeyLen (), info))
+						{
+							blinded = std::make_shared<i2p::data::BlindedPublicKey> (
+								identity, info.authType != eI2CPBlindingAuthNone);
+							secret = GetI2CPBlindingAuthSecret (info);
+						}
+					}
 				}
 			}
 			if (blinded && (!blinded->IsValid () || (blinded->RequiresClientAuth () && secret.size () != 32)))
@@ -2578,7 +2880,7 @@ namespace client
 				SendMessageStatusMessage (request.nonce, eI2CPMessageStatusNoLeaseSet);
 				return;
 			}
-			m_Destination->SendMsgTo (request.payload, request.payloadLen, remoteIdentHash, request.nonce,
+			destination->SendMsgTo (request.payload, request.payloadLen, remoteIdentHash, request.nonce,
 				std::move (blinded), std::move (secret), policy);
 		}
 	}
@@ -2590,170 +2892,222 @@ namespace client
 			LogPrint (eLogError, "I2CP: HostLookup message is too short ", len);
 			return;
 		}
-		uint16_t sessionID = bufbe16toh (buf);
-		if (sessionID == m_SessionID.load () || sessionID == 0xFFFF) // -1 means without session
+		I2CPHostLookupRequest request;
+		const auto parsed = ParseI2CPHostLookupMessage (buf, len, request);
+		if (parsed == I2CPHostLookupParse::Malformed)
 		{
-			uint32_t requestID = bufbe32toh (buf + 2);
-			//uint32_t timeout = bufbe32toh (buf + 6);
-			i2p::data::IdentHash ident;
-			std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
-			uint8_t lookupType = buf[10];
-			// Proposal 167: types 2-4 request the LeaseSet options mapping.
-			bool requestOptions = lookupType == 2 || lookupType == 3 || lookupType == 4;
-			switch (lookupType)
+			LogPrint (eLogError, "I2CP: Malformed HostLookup message type ", (int)request.lookupType,
+				" length ", len);
+			SendHostReplyMessage (request.requestID, request.sessionID, nullptr);
+			return;
+		}
+		if (parsed == I2CPHostLookupParse::Unsupported)
+		{
+			LogPrint (eLogError, "I2CP: HostLookup request type ", (int)request.lookupType, " is not supported");
+			SendHostReplyMessage (request.requestID, request.sessionID, nullptr, false,
+				eI2CPHostReplyLookupTypeUnsupported);
+			return;
+		}
+		const uint16_t sessionID = request.sessionID;
+		const uint32_t requestID = request.requestID;
+		// 0xFFFF means a lookup without a session.
+		if (sessionID != m_SessionID.load () && sessionID != 0xFFFF)
+		{
+			LogPrint (eLogError, "I2CP: HostLookup for unexpected session ", sessionID);
+			SendHostReplyMessage (requestID, sessionID, nullptr);
+			return;
+		}
+		auto ownDestination = GetDestination ();
+		i2p::data::IdentHash ident;
+		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
+		if (request.hasHost)
+		{
+			auto addr = i2p::client::context.GetAddressBook ().GetAddress (request.host);
+			if (!addr)
 			{
-			case 0: // hash
-			case 2: // hash + LS2 options
-				if (len < 43)
-				{
-					LogPrint (eLogError, "I2CP: HostLookup hash is truncated");
-					SendHostReplyMessage (requestID, sessionID, nullptr);
-					return;
-				}
-				ident = i2p::data::IdentHash (buf + 11);
-				break;
-			case 1: // address
-			case 3: // address + LS2 options
-			{
-				// DataHelper.readString() uses a 1-byte length; reject truncation
-				// instead of clamping like Mapping::ExtractString() does.
-				if (len < 13)
-				{
-					LogPrint (eLogError, "I2CP: Address lookup is truncated");
-					SendHostReplyMessage (requestID, sessionID, nullptr);
-					return;
-				}
-				uint8_t nameLen = buf[11];
-				if (!nameLen || 12 + (size_t)nameLen > len)
-				{
-					LogPrint (eLogError, "I2CP: Address lookup is malformed");
-					SendHostReplyMessage (requestID, sessionID, nullptr);
-					return;
-				}
-				std::string_view name ((const char *)buf + 12, nameLen);
-				auto addr = i2p::client::context.GetAddressBook ().GetAddress (name);
-				if (!addr)
-				{
-					LogPrint (eLogError, "I2CP: Address ", name, " not found");
-					SendHostReplyMessage (requestID, sessionID, nullptr);
-					return;
-				}
-				if (addr->IsIdentHash ())
-					ident = addr->identHash;
-				else if (addr->blindedPublicKey)
-					blinded = addr->blindedPublicKey;
-				else
-				{
-					LogPrint (eLogError, "I2CP: Address ", name, " has no destination");
-					SendHostReplyMessage (requestID, sessionID, nullptr);
-					return;
-				}
-				break;
-			}
-			case 4: // Destination + LS2 options
-			{
-				i2p::data::IdentityEx identity;
-				if (!identity.FromBuffer (buf + 11, len - 11))
-				{
-					LogPrint (eLogError, "I2CP: HostLookup destination is malformed");
-					SendHostReplyMessage (requestID, sessionID, nullptr);
-					return;
-				}
-				ident = identity.GetIdentHash ();
-				break;
-			}
-			default:
-				LogPrint (eLogError, "I2CP: Request type ", (int)lookupType, " is not supported");
+				// Never log client-supplied host text.
+				LogPrint (eLogError, "I2CP: HostLookup address lookup failed, length ", request.host.size ());
 				SendHostReplyMessage (requestID, sessionID, nullptr);
 				return;
 			}
-
-			std::shared_ptr<LeaseSetDestination> destination = m_Destination;
-			if (!destination && blinded && m_Principal)
-			{
-				SendHostReplyMessage (requestID, sessionID, nullptr);
-				return;
-			}
-			if (!destination) destination = i2p::client::context.GetSharedLocalDestination ();
-			if (destination)
-			{
-				std::shared_ptr<i2p::data::LeaseSet> ls;
-				if (!blinded) ls = destination->FindLeaseSet (ident);
-				if (ls)
-					SendHostReplyMessage (requestID, sessionID, std::move (ls), requestOptions);
-				else
-				{
-					// A per-connection record overrides local access policy
-					// for the original signing key carried by the b33.
-					// Without usable material the reply tells the client which
-					// part is missing instead of reporting a bare failure.
-					std::vector<uint8_t> secret;
-					if (blinded)
-					{
-						I2CPBlindingInfo blindingInfo;
-						if (m_BlindingStore && FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo, *m_BlindingStore))
-						{
-							// A shared pre-session destination may use its
-							// own access policy, never a connection secret.
-							if (!m_Destination && blindingInfo.authType != eI2CPBlindingAuthNone)
-							{
-								SendHostReplyMessage (requestID, sessionID, nullptr);
-								return;
-							}
-							secret = GetI2CPBlindingAuthSecret (blindingInfo);
-							const uint8_t result
-								= GetI2CPHostReplyResultForAuth (blindingInfo.authType, !secret.empty ());
-							if (result != eI2CPHostReplySuccess)
-							{
-								// Never log the key or the secret, only the scheme.
-								LogPrint (eLogWarning, "I2CP: Blinded LeaseSet needs client auth type ",
-									(int)blindingInfo.authType);
-								SendHostReplyMessage (requestID, sessionID, nullptr, requestOptions, result);
-								return;
-							}
-						}
-					}
-					std::weak_ptr<I2CPSession> weak = shared_from_this ();
-					auto complete = [weak, requestID, sessionID, blinded, requestOptions] (
-										std::shared_ptr<i2p::data::LeaseSet> leaseSet)
-					{
-						auto s = weak.lock ();
-						if (!s) return;
-						uint8_t result = eI2CPHostReplySuccess;
-						// A b33 LeaseSet is stored under the blinded store key.
-						// Its inner identity is necessarily different from the
-						// unblinded BlindingInfo destination, so compare the
-						// store key that was actually requested.
-						if (leaseSet && blinded)
-						{
-							auto ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (leaseSet.get ());
-							if (!ls2 || !ls2->IsStoreKey (blinded->GetStoreHash ()))
-							{
-								LogPrint (eLogError, "I2CP: Blinded LeaseSet store key does not match request");
-								leaseSet = nullptr;
-								// The reply arrived but could not be authenticated
-								// or decrypted: that is DECRYPTION_FAILURE, not a
-								// plain lookup failure.
-								result = eI2CPHostReplyDecryptionFailure;
-							}
-						}
-						// A null completion without a decryption result is a
-						// lookup that timed out or found no LeaseSet.
-						if (!leaseSet && result == eI2CPHostReplySuccess) result = eI2CPHostReplyLeaseSetLookupFailure;
-						s->SendHostReplyMessage (requestID, sessionID, std::move (leaseSet), requestOptions, result);
-					};
-					if (blinded)
-						destination->RequestDestinationWithEncryptedLeaseSet (
-							blinded, complete, secret.empty () ? nullptr : secret.data (), secret.size ());
-					else
-						destination->RequestDestination (ident, complete);
-				}
-			}
+			if (addr->IsIdentHash ())
+				ident = addr->identHash;
+			else if (addr->blindedPublicKey)
+				blinded = addr->blindedPublicKey;
 			else
+			{
+				LogPrint (eLogError, "I2CP: HostLookup address has no destination");
 				SendHostReplyMessage (requestID, sessionID, nullptr);
+				return;
+			}
+		}
+		else if (request.lookupType == 4)
+		{
+			// Java LookupDestJob returns the supplied Destination directly
+			// (type 4 always requests LS2 options); it does not turn that
+			// request into a blinded lookup even when BlindingInfo exists.
+			auto resolvedIdentity = std::make_shared<i2p::data::IdentityEx> (
+				request.identity, request.identityLen);
+			if (!resolvedIdentity->IsValid () || resolvedIdentity->GetFullLen () != request.identityLen
+				|| !resolvedIdentity->GetSigningPublicKeyBuffer ())
+			{
+				LogPrint (eLogError, "I2CP: HostLookup destination is malformed");
+				SendHostReplyMessage (requestID, sessionID, nullptr);
+				return;
+			}
+			std::vector<uint8_t> options;
+			// Include the locally cached standard LeaseSet2 options when
+			// present, otherwise an empty Mapping as Java does.
+			std::shared_ptr<LeaseSetDestination> destination = ownDestination;
+			if (!destination) destination = i2p::client::context.GetSharedLocalDestination ();
+			auto ls = destination ? destination->FindLeaseSet (request.hash) : nullptr;
+			if (ls && ls->GetStoreType () == i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2)
+			{
+				if (const auto * ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (ls.get ()))
+				{
+					const auto & properties = ls2->GetProperties ();
+					if (!properties.IsEmpty ())
+					{
+						options.resize (4096);
+						options.resize (properties.ToBuffer (options.data (), options.size ()));
+					}
+				}
+			}
+			if (options.empty ()) options = { 0, 0 };
+			auto payload = BuildI2CPHostReplyPayload (
+				requestID, sessionID, std::move (resolvedIdentity), options);
+			SendI2CPMessage (I2CP_HOST_REPLY_MESSAGE, payload.data (), payload.size ());
+			return;
 		}
 		else
-			LogPrint (eLogError, "I2CP: Unexpected sessionID ", sessionID);
+		{
+			ident = request.hash;
+			if (m_BlindingStore)
+			{
+				I2CPBlindingInfo matched;
+				bool found = false;
+				{
+					std::lock_guard lock (m_BlindingStore->mutex);
+					PruneBlindingInfos (i2p::util::GetMillisecondsSinceEpoch (), *m_BlindingStore);
+					for (const auto & entry : m_BlindingStore->entries)
+					{
+						const auto & info = entry.second.info;
+						if (!info.identity || info.identity->GetIdentHash () != ident) continue;
+						matched = info;
+						found = true;
+						break;
+					}
+				}
+				if (found && matched.identity)
+					blinded = std::make_shared<i2p::data::BlindedPublicKey> (
+						matched.identity, matched.authType != eI2CPBlindingAuthNone);
+			}
+		}
+
+		if (!ownDestination && blinded && m_Principal)
+		{
+			SendHostReplyMessage (requestID, sessionID, nullptr);
+			return;
+		}
+		if (blinded && !blinded->IsValid ())
+		{
+			LogPrint (eLogError, "I2CP: HostLookup blinded destination is invalid");
+			SendHostReplyMessage (requestID, sessionID, nullptr);
+			return;
+		}
+		std::vector<uint8_t> secret;
+		auto wipeSecret = i2p::modern::ScopeExit (
+			[&secret]
+			{
+				if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ());
+			});
+		if (blinded)
+		{
+			I2CPBlindingInfo blindingInfo;
+			const bool haveInfo = m_BlindingStore
+				&& FindI2CPBlindingInfoByBlindedKey (*blinded, blindingInfo, *m_BlindingStore);
+			if (haveInfo)
+			{
+				// A shared pre-session destination may use its own access
+				// policy, never a connection secret.
+				if (!ownDestination && blindingInfo.authType != eI2CPBlindingAuthNone)
+				{
+					SendHostReplyMessage (requestID, sessionID, nullptr);
+					return;
+				}
+				secret = GetI2CPBlindingAuthSecret (blindingInfo);
+			}
+			uint8_t result = eI2CPHostReplySuccess;
+			if (blinded->RequiresClientAuth () && secret.size () != 32)
+				result = eI2CPHostReplyKeyRequired;
+			else if (haveInfo)
+				result = GetI2CPHostReplyResultForAuth (blindingInfo.authType, secret.size () == 32);
+			if (result != eI2CPHostReplySuccess)
+			{
+				// Never log the key or the secret, only the scheme.
+				LogPrint (eLogWarning, "I2CP: Blinded LeaseSet needs client auth type ",
+					(int)(haveInfo ? blindingInfo.authType : eI2CPBlindingAuthNone));
+				SendHostReplyMessage (requestID, sessionID, nullptr, request.requestOptions, result);
+				return;
+			}
+		}
+		std::shared_ptr<LeaseSetDestination> destination = ownDestination;
+		if (!destination) destination = i2p::client::context.GetSharedLocalDestination ();
+		if (!destination)
+		{
+			SendHostReplyMessage (requestID, sessionID, nullptr);
+			return;
+		}
+		if (!blinded)
+		{
+			auto ls = destination->FindLeaseSet (ident);
+			if (ls)
+			{
+				SendHostReplyMessage (requestID, sessionID, std::move (ls), request.requestOptions);
+				return;
+			}
+		}
+		const auto requestedStoreKey = blinded ? blinded->GetStoreHash () : i2p::data::IdentHash { };
+		if (blinded && requestedStoreKey.IsZero ())
+		{
+			LogPrint (eLogError, "I2CP: HostLookup blinded store key is unavailable");
+			SendHostReplyMessage (requestID, sessionID, nullptr);
+			return;
+		}
+		std::weak_ptr<I2CPSession> weak = shared_from_this ();
+		auto complete = [weak, requestID, sessionID, blinded, requestedStoreKey, requestOptions] (
+							std::shared_ptr<i2p::data::LeaseSet> leaseSet)
+		{
+			auto s = weak.lock ();
+			if (!s) return;
+			uint8_t result = eI2CPHostReplySuccess;
+			// A b33 LeaseSet is stored under the blinded store key.
+			// Its inner identity is necessarily different from the
+			// unblinded BlindingInfo destination, so compare the
+			// store key that was actually requested.
+			if (leaseSet && blinded)
+			{
+				auto ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (leaseSet.get ());
+				if (!ls2 || !ls2->IsStoreKey (requestedStoreKey))
+				{
+					LogPrint (eLogError, "I2CP: Blinded LeaseSet store key does not match request");
+					leaseSet = nullptr;
+					// The reply arrived but could not be authenticated
+					// or decrypted: that is DECRYPTION_FAILURE, not a
+					// plain lookup failure.
+					result = eI2CPHostReplyDecryptionFailure;
+				}
+			}
+			// A null completion without a decryption result is a
+			// lookup that timed out or found no LeaseSet.
+			if (!leaseSet && result == eI2CPHostReplySuccess) result = eI2CPHostReplyLeaseSetLookupFailure;
+			s->SendHostReplyMessage (requestID, sessionID, std::move (leaseSet), requestOptions, result);
+		};
+		if (blinded)
+			destination->RequestDestinationWithEncryptedLeaseSet (
+				blinded, complete, secret.empty () ? nullptr : secret.data (), secret.size ());
+		else
+			destination->RequestDestination (ident, complete);
 	}
 
 	void I2CPSession::BlindingInfoMessageHandler (const uint8_t * buf, size_t len)
@@ -2786,9 +3140,11 @@ namespace client
 		if (info.endpointType == eI2CPBlindingEndpointHash || info.endpointType == eI2CPBlindingEndpointHost)
 		{
 			// Java's handleBlindingInfo() cannot use these either: the record
-			// cannot be matched to a LeaseSet store key.
-			LogPrint (eLogWarning, "I2CP: BlindingInfo endpoint type ", (int)info.endpointType, " is not supported",
-				info.endpointType == eI2CPBlindingEndpointHost ? (": " + info.host) : "");
+			// cannot be matched to a LeaseSet store key. Host names are
+			// client-supplied operands and are never logged.
+			LogPrint (eLogWarning, "I2CP: BlindingInfo endpoint type ", (int)info.endpointType,
+				" is not supported, host length ",
+				info.endpointType == eI2CPBlindingEndpointHost ? info.host.size () : 0);
 			return;
 		}
 		LogPrint (eLogDebug, "I2CP: BlindingInfo for ",
@@ -2812,11 +3168,14 @@ namespace client
 			// mapping when available, otherwise an empty Mapping.
 			if (leaseSet && leaseSet->GetStoreType () == i2p::data::NETDB_STORE_TYPE_STANDARD_LEASESET2)
 			{
-				const auto & properties = static_cast<const i2p::data::LeaseSet2 *> (leaseSet.get ())->GetProperties ();
-				if (!properties.IsEmpty ())
+				if (const auto * ls2 = dynamic_cast<const i2p::data::LeaseSet2 *> (leaseSet.get ()))
 				{
-					options.resize (4096);
-					options.resize (properties.ToBuffer (options.data (), options.size ()));
+					const auto & properties = ls2->GetProperties ();
+					if (!properties.IsEmpty ())
+					{
+						options.resize (4096);
+						options.resize (properties.ToBuffer (options.data (), options.size ()));
+					}
 				}
 			}
 			if (options.empty ()) options = { 0, 0 };
@@ -2842,26 +3201,31 @@ namespace client
 			LogPrint (eLogError, "I2CP: DestLookupMessage is too short ", len);
 			return;
 		}
-		if (m_Destination)
+		auto destination = GetDestination ();
+		if (destination)
 		{
-			auto ls = m_Destination->FindLeaseSet (buf);
-			if (ls)
+			auto ls = destination->FindLeaseSet (buf);
+			if (ls && ls->GetIdentity ())
 			{
 				auto l = ls->GetIdentity ()->GetFullLen ();
 				std::vector<uint8_t> identBuf (l);
 				ls->GetIdentity ()->ToBuffer (identBuf.data (), l);
 				SendI2CPMessage (I2CP_DEST_REPLY_MESSAGE, identBuf.data (), l);
 			}
+			else if (ls)
+			{
+				SendI2CPMessage (I2CP_DEST_REPLY_MESSAGE, buf, 32);
+			}
 			else
 			{
 				std::weak_ptr<I2CPSession> weak = shared_from_this ();
 				i2p::data::IdentHash ident (buf);
-				m_Destination->RequestDestination (ident,
+				destination->RequestDestination (ident,
 					[weak, ident] (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 					{
 						auto s = weak.lock ();
 						if (!s) return;
-						if (leaseSet) // found
+						if (leaseSet && leaseSet->GetIdentity ()) // found
 						{
 							auto l = leaseSet->GetIdentity ()->GetFullLen ();
 							std::vector<uint8_t> identBuf (l);
@@ -3066,6 +3430,10 @@ namespace client
 		FinishIncoming (buf, len, false);
 	}
 
+	// A non-loopback I2CP bind requires both an I2CP authentication
+	// policy and TLS, and any configured policy/identity must be for the
+	// I2CP service rather than a SAM verifier. Loopback listeners may
+	// run without either for local clients.
 	static boost::asio::ip::tcp::endpoint I2CPListener (const std::string & address, uint16_t port,
 		const std::shared_ptr<LocalClientAuth> & auth, const std::shared_ptr<LocalClientTLS> & tls)
 	{

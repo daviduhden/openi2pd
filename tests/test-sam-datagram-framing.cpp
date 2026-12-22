@@ -106,6 +106,16 @@ int main ()
 	assert (defaults.ApplyDefaults (ParseSAMParams ("shouldBundleReplyInfo=false").values));
 	assert (ResolveSAMDatagramOptions ("SEND_LEASESET=true", false, from, to, protocol, defaults));
 	assert (!defaults.garlic.bundleLeaseSet);
+	// A UDP per-datagram SEND_LEASESET=true cannot re-enable a session's
+	// explicit privacy restriction.
+	assert (ResolveSAMDatagramOptions ("SEND_LEASESET=true", true, from, to, protocol, defaults));
+	assert (!defaults.garlic.bundleLeaseSet);
+	auto permissive = SAMDeliveryOptions ();
+	assert (permissive.garlic.bundleLeaseSet);
+	assert (ResolveSAMDatagramOptions ("SEND_LEASESET=false", true, from, to, protocol, permissive));
+	assert (!permissive.garlic.bundleLeaseSet);
+	assert (ResolveSAMDatagramOptions ("SEND_LEASESET=true", true, from, to, protocol, permissive));
+	assert (!permissive.garlic.bundleLeaseSet);
 
 	// Any 3.x version is accepted on the first line.
 	assert (ParseSAMDatagramHeader ("3.0 nick dest", header));

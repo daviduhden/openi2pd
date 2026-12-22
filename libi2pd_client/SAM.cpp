@@ -96,6 +96,72 @@ namespace client
 		return cert && i2p::crypto::X509TimeWindow (X509_get0_notBefore (cert), X509_get0_notAfter (cert));
 	}
 
+	bool ParseSAMPrivateDestination (std::string_view encoded, i2p::data::PrivateKeys & keys)
+	{
+		keys = i2p::data::PrivateKeys ();
+		if (encoded.empty () || encoded.size () % 4 != 0) return false;
+		std::vector<uint8_t> buf (encoded.size () / 4 * 3);
+		auto cleanse = i2p::modern::ScopeExit ([&buf] ()
+			{ if (!buf.empty ()) OPENSSL_cleanse (buf.data (), buf.size ()); });
+		const size_t len = i2p::data::Base64ToByteStream (encoded, buf.data (), buf.size ());
+		if (!len) return false;
+		const size_t consumed = keys.FromBuffer (buf.data (), len);
+		if (consumed != len)
+		{
+			keys = i2p::data::PrivateKeys ();
+			return false;
+		}
+		return true;
+	}
+
+	bool ParseSAMDestinationIdentity (std::string_view encoded, i2p::data::IdentityEx & identity)
+	{
+		identity = i2p::data::IdentityEx ();
+		if (encoded.empty () || encoded.size () % 4 != 0) return false;
+		std::vector<uint8_t> buf (encoded.size () / 4 * 3);
+		auto cleanse = i2p::modern::ScopeExit ([&buf] ()
+			{ if (!buf.empty ()) OPENSSL_cleanse (buf.data (), buf.size ()); });
+		const size_t len = i2p::data::Base64ToByteStream (encoded, buf.data (), buf.size ());
+		if (!len) return false;
+		const size_t consumed = identity.FromBuffer (buf.data (), len);
+		if (consumed != len)
+		{
+			identity = i2p::data::IdentityEx ();
+			return false;
+		}
+		return true;
+	}
+
+	bool ResolveSAMBlindedAuthSecret (
+		const i2p::data::BlindedPublicKey & blinded, std::vector<uint8_t> & secret)
+	{
+		secret.clear ();
+		I2CPBlindingInfo info;
+		if (FindI2CPBlindingInfoByBlindedKey (blinded, info))
+		{
+			auto resolved = GetI2CPBlindingAuthSecret (info);
+			if (resolved.size () == 32) secret = std::move (resolved);
+		}
+		// A public blinded LeaseSet needs no client-auth material. When the
+		// b33 advertises client authentication, fail closed instead of
+		// issuing a request that cannot decrypt the reply.
+		if (!blinded.RequiresClientAuth ()) return true;
+		return secret.size () == 32;
+	}
+
+	namespace
+	{
+		bool ResolveSAMCryptoType (const i2p::util::Mapping & params, i2p::data::CryptoKeyType & type)
+		{
+			if (!params.Contains (SAM_PARAM_CRYPTO_TYPE)) return true;
+			uint16_t value = 0;
+			if (!ParseSAMNumber (params[SAM_PARAM_CRYPTO_TYPE], value)) return false;
+			if (!i2p::crypto::GetCryptoPublicKeyLen (static_cast<i2p::data::CryptoKeyType> (value))) return false;
+			type = static_cast<i2p::data::CryptoKeyType> (value);
+			return true;
+		}
+	}
+
 	SAMSocket::SAMSocket (SAMBridge & owner)
 		: m_Owner (owner)
 		, m_Socket (owner.GetService ())
@@ -136,6 +202,7 @@ namespace client
 		CancelControlDeadline ();
 		++m_ProbeGeneration;
 		m_ProbeTimer.cancel ();
+		m_Timer.cancel ();
 		ReleaseControlConnection ();
 		m_Wire.CancelWrite ();
 
@@ -154,16 +221,20 @@ namespace client
 			auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
 			if (session)
 			{
+				const bool wasArmed = m_IsAccepting;
+				m_IsAccepting = false;
 				session->RemoveAccept (shared_from_this ());
 				if (previousType == SAMSocketType::eSAMSocketTypeForward) session->RemoveForwardAcceptor (m_ListenPort);
-				if (m_IsAccepting && session->GetLocalDestination ())
+				if (wasArmed && session->GetLocalDestination ())
 					session->GetLocalDestination ()->StopAcceptingStreams (m_ListenPort);
-				// The armed acceptor is gone: a queued ACCEPT for the same port
-				// must be armed again or it would wait forever. The queued
-				// sockets are separate control connections, so their own
-				// deadlines are unaffected.
-				RearmQueuedAccept (m_ListenPort);
+				// Only the socket that actually owned the armed acceptor may
+				// re-arm the next queued ACCEPT on that port. Terminating a
+				// merely queued socket must not arm a second acceptor while
+				// the current one is still live.
+				if (wasArmed) RearmQueuedAccept (m_ListenPort);
 			}
+			else
+				m_IsAccepting = false;
 			break;
 		}
 		default:;
@@ -272,8 +343,10 @@ namespace client
 			!SAMSessionProbe::Enabled (m_Owner.m_PingInterval, m_Version, m_SocketType)) return;
 		if (!m_Probe.expected.empty ()) return Terminate ("SAM: PONG timeout");
 		// Probe only between complete frames, on a dedicated SESSION
-		// socket. STREAM handoffs and active writes stay untouched.
-		if (!m_IsReading || m_InputSize || m_IsCommandPending || m_IsReplyQueued) return;
+		// socket. An idle control read is expected while waiting for the
+		// next command; only a partial frame, a deferred command/reply or an
+		// active write suppresses the probe.
+		if (m_InputSize || m_IsCommandPending || m_IsReplyQueued) return;
 		if (m_IsWriting) return ArmSessionProbe ();
 		if (!m_Probe.Begin (SAMSessionProbe::Clock::now () + std::chrono::seconds (m_Owner.m_PingInterval))) return;
 		ArmSessionProbe ();
@@ -293,11 +366,12 @@ namespace client
 	{
 		auto parsed = ParseSAMParams (buf);
 		params = std::move (parsed.values);
-		if (!parsed.duplicate) return true;
-		// Java SAMUtils.parseParams() throws on a duplicate key, which closes
-		// the control connection. There is no SAM error reply for this.
-		LogPrint (eLogError, "SAM: Duplicate parameter key in command");
-		Terminate ("SAM: duplicate parameter");
+		if (!parsed.duplicate && !parsed.malformed && !parsed.malformedQuote) return true;
+		// SAMv3Handler lets SAMUtils.parseParams() throw, answers with a
+		// SESSION STATUS I2P_ERROR (never echoing the operand) and then
+		// closes the control connection.
+		LogPrint (eLogError, "SAM: Invalid parameter list in command");
+		SendSessionI2PError (parsed.duplicate ? "Duplicate parameter" : "Malformed parameter", true);
 		return false;
 	}
 
@@ -394,32 +468,39 @@ namespace client
 			// positive value up and subsequent values down.
 			auto parseTags = [&params] (std::string_view key, const auto & table, uint16_t & out)
 			{
-				if (!params.Contains (key)) return true;
+				const auto * raw = FindSAMOption (params, key);
+				if (!raw) return true;
 				uint32_t value = 0;
-				if (!ParseSAMNumber (params[key], value) || value > 0x7fffffffU) return false;
+				if (!ParseSAMNumber (*raw, value) || value > 0x7fffffffU) return false;
 				out = value ? table[1] : 0;
 				for (const auto count : table)
 					if (count <= value && count > out) out = count;
 				return true;
 			};
 			auto candidate = settings;
-			if (!parseTags (udp ? "SEND_TAGS" : "CRYPTO.TAGSTOSEND",
+			if (!parseTags (udp ? "SEND_TAGS" : "crypto.tagsToSend",
 					I2CPSendPolicy::TagCounts, candidate.garlic.tags) ||
-				!parseTags (udp ? "TAG_THRESHOLD" : "CRYPTO.LOWTAGTHRESHOLD",
+				!parseTags (udp ? "TAG_THRESHOLD" : "crypto.lowTagThreshold",
 					I2CPSendPolicy::TagThresholds, candidate.garlic.threshold)) return false;
-			const auto timeout = udp ? "EXPIRES" : "CLIENTMESSAGETIMEOUT";
-			if (params.Contains (timeout))
+			const auto timeout = udp ? "EXPIRES" : "clientMessageTimeout";
+			if (const auto * raw = FindSAMOption (params, timeout))
 			{
 				uint32_t value = 0;
-				if (!ParseSAMNumber (params[timeout], value) || value > 0x7fffffffU) return false;
+				if (!ParseSAMNumber (*raw, value) || value > 0x7fffffffU) return false;
 				candidate.timeoutMillis = udp ? uint64_t (value) * 1000 : value;
 			}
-			const auto bundle = udp ? "SEND_LEASESET" : "SHOULDBUNDLEREPLYINFO";
-			if (params.Contains (bundle))
+			const auto bundle = udp ? "SEND_LEASESET" : "shouldBundleReplyInfo";
+			if (const auto * raw = FindSAMOption (params, bundle))
 			{
-				// Preserve an explicit session privacy restriction.
-				if (SAMCommandEquals (params[bundle], SAM_VALUE_FALSE)) candidate.garlic.bundleLeaseSet = false;
-				else if (!SAMCommandEquals (params[bundle], SAM_VALUE_TRUE)) return false;
+				if (SAMCommandEquals (*raw, SAM_VALUE_FALSE)) candidate.garlic.bundleLeaseSet = false;
+				else if (SAMCommandEquals (*raw, SAM_VALUE_TRUE))
+				{
+					// An explicit session privacy restriction cannot be
+					// re-enabled by a per-datagram override.
+					if (settings.garlic.bundleLeaseSet) candidate.garlic.bundleLeaseSet = true;
+				}
+				else
+					return false;
 			}
 			settings = candidate;
 			return true;
@@ -444,7 +525,7 @@ namespace client
 		auto from = fromPort;
 		auto to = toPort;
 		auto proto = protocol;
-		if (parsed.duplicate || parsed.malformedQuote ||
+		if (parsed.duplicate || parsed.malformed || parsed.malformedQuote ||
 			!ParseSAMPort (parsed.values, SAM_PARAM_FROM_PORT, from) ||
 			!ParseSAMPort (parsed.values, SAM_PARAM_TO_PORT, to) ||
 			!ParseSAMProtocol (parsed.values, SAM_PARAM_PROTOCOL, proto) ||
@@ -481,48 +562,35 @@ namespace client
 		return 0;
 	}
 
-	// Borrow credentials in place, including the quoted spelling used
-	// by SAM clients. Only version bounds reach the generic parser.
+	// Parses HELLO credentials with the shared parameter grammar (quoted
+	// values, escapes, duplicate refusal) while keeping only MIN/MAX in the
+	// negotiation line. Credential operands never reach a log record.
 	static LocalClientAuth::Principal AuthenticateHello (
 		LocalClientAuth & auth, std::string_view input, std::string & negotiation)
 	{
-		auto next = [&input] ()
-		{
-			auto start = input.find_first_not_of (" \t\f");
-			if (start == input.npos) return std::string_view {};
-			input.remove_prefix (start);
-			auto word = input.substr (0, input.find_first_of (" \t\f"));
-			input.remove_prefix (word.size ());
-			return word;
-		};
-		if (!SAMCommandEquals (next (), "HELLO") || !SAMCommandEquals (next (), "VERSION"))
+		auto tokens = ParseSAMCommandTokens (input);
+		if (!SAMCommandEquals (tokens.first, "HELLO") || !SAMCommandEquals (tokens.second, "VERSION"))
 			return auth.Verify ({}, {});
+		const auto parsed = ParseSAMParams (tokens.params);
+		if (parsed.duplicate || parsed.malformed || parsed.malformedQuote) return auth.Verify ({}, {});
 		negotiation = "HELLO VERSION";
 		std::string_view user, password;
 		bool seenUser = false, seenPassword = false;
-		for (;;)
+		for (const auto & [rawKey, value] : parsed.values.GetOptions ())
 		{
-			auto word = next ();
-			if (word.empty ()) break;
-			const auto split = word.find ('=');
-			if (split == word.npos) return auth.Verify ({}, {});
-			auto key = word.substr (0, split);
-			auto value = word.substr (split + 1);
-			if (value.size () >= 2 && value.front () == '"' && value.back () == '"')
-				value = value.substr (1, value.size () - 2);
-			if (SAMCommandEquals (key, "USER") && !seenUser)
+			if (rawKey == "USER" && !seenUser)
 			{
 				user = value;
 				seenUser = true;
 			}
-			else if (SAMCommandEquals (key, "PASSWORD") && !seenPassword)
+			else if (rawKey == "PASSWORD" && !seenPassword)
 			{
 				password = value;
 				seenPassword = true;
 			}
-			else if ((SAMCommandEquals (key, "MIN") || SAMCommandEquals (key, "MAX"))
-				&& !value.empty () && value.find_first_not_of ("0123456789.*") == value.npos)
-				negotiation.append (" ").append (key).append ("=").append (value);
+			else if ((rawKey == "MIN" || rawKey == "MAX") && !value.empty ()
+				&& value.find_first_not_of ("0123456789.*") == std::string::npos)
+				negotiation.append (" ").append (rawKey).append ("=").append (value);
 			else
 				return auth.Verify ({}, {});
 		}
@@ -631,6 +699,13 @@ namespace client
 		std::string_view line (m_InputBuffer, frame.lineLength);
 		line.remove_suffix (1); // '\n'
 		if (!line.empty () && line.back () == '\r') line.remove_suffix (1);
+		std::string normalizedLine;
+		if (line.find ('\r') != std::string_view::npos)
+		{
+			normalizedLine.assign (line);
+			std::erase (normalizedLine, '\r');
+			line = normalizedLine;
+		}
 
 		if (!SAMCanDispatchCommands (m_IsHandshakeDone))
 		{
@@ -646,7 +721,7 @@ namespace client
 
 	void SAMSocket::ProcessControlLine (std::string_view line, size_t lineLength)
 	{
-		while (!line.empty () && line.front () == ' ') line.remove_prefix (1);
+		while (!line.empty () && IsSAMFieldSeparator (line.front ())) line.remove_prefix (1);
 		if (line.empty ())
 		{
 			// SAMv3Handler ignores empty lines.
@@ -654,8 +729,8 @@ namespace client
 			return;
 		}
 
-		if (m_Owner.RequiresAuthentication ()
-			&& SAMCommandEquals (line.substr (0, line.find_first_of (" \t\f")), "HELLO"))
+		const auto tokens = ParseSAMCommandTokens (line);
+		if (m_Owner.RequiresAuthentication () && SAMCommandEquals (tokens.first, "HELLO"))
 		{
 			ConsumeInput (lineLength);
 			SendReplyWithMessage (SAM_HANDSHAKE_I2P_ERROR_MESSAGE, "Unexpected HELLO", true);
@@ -665,9 +740,7 @@ namespace client
 		auto control = ParseSAMControlCommand (line, argument);
 		if (control != SAMControlCommand::eSAMControlCommandNone)
 		{
-			auto space = line.find (' ');
-			auto word = space == std::string_view::npos ? line : line.substr (0, space);
-			auto reply = MakeSAMControlReply (control, word, argument);
+			auto reply = MakeSAMControlReply (control, tokens.first, argument);
 			// Log only the operation: command operands can carry credentials.
 			ComponentEvent (DiagnosticComponent::SAM, eLogDebug, "SAM: Control command received");
 			// The argument borrows the input that ConsumeInput clears.
@@ -702,72 +775,58 @@ namespace client
 			}
 		}
 
-		// Normalize the separator so repeated spaces do not merge the words.
-		std::string commandStorage;
-		std::string_view command;
-		std::string_view params;
-		auto firstSpace = line.find (' ');
-		if (firstSpace == std::string_view::npos)
-			command = line;
-		else
+		auto matches = [&tokens] (std::string_view expected)
 		{
-			size_t secondStart = firstSpace + 1;
-			while (secondStart < line.size () && line[secondStart] == ' ') ++secondStart;
-			auto secondSpace = secondStart < line.size () ? line.find (' ', secondStart) : std::string_view::npos;
-			commandStorage.reserve (firstSpace + 1
-				+ (secondSpace == std::string_view::npos ? line.size () - secondStart : secondSpace - secondStart));
-			commandStorage.append (line.substr (0, firstSpace));
-			commandStorage.push_back (' ');
-			if (secondStart < line.size ())
-				commandStorage.append (line.substr (secondStart,
-					secondSpace == std::string_view::npos ? std::string_view::npos : secondSpace - secondStart));
-			command = commandStorage;
-			if (secondSpace != std::string_view::npos) params = line.substr (secondSpace + 1);
-		}
+			auto separator = expected.find (' ');
+			if (separator == std::string_view::npos) return false;
+			return SAMCommandEquals (tokens.first, expected.substr (0, separator))
+				&& SAMCommandEquals (tokens.second, expected.substr (separator + 1));
+		};
+		auto params = tokens.params;
 
-		if (SAMCommandEquals (command, SAM_SESSION_CREATE))
+		if (matches (SAM_SESSION_CREATE))
 		{
 			ProcessSessionCreate (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_STREAM_CONNECT))
+		else if (matches (SAM_STREAM_CONNECT))
 		{
 			// Bytes behind the command line are stream payload, as in
 			// SAMv3Handler; copy them into the pre-connect buffer.
 			ProcessStreamConnect (params, m_InputBuffer + lineLength, m_InputSize - lineLength);
 			ConsumeInput (m_InputSize);
 		}
-		else if (SAMCommandEquals (command, SAM_STREAM_ACCEPT))
+		else if (matches (SAM_STREAM_ACCEPT))
 		{
 			ProcessStreamAccept (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_STREAM_FORWARD))
+		else if (matches (SAM_STREAM_FORWARD))
 		{
 			ProcessStreamForward (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_DEST_GENERATE))
+		else if (matches (SAM_DEST_GENERATE))
 		{
 			ProcessDestGenerate (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_NAMING_LOOKUP))
+		else if (matches (SAM_NAMING_LOOKUP))
 		{
 			ProcessNamingLookup (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_SESSION_ADD))
+		else if (matches (SAM_SESSION_ADD))
 		{
 			ProcessSessionAdd (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_SESSION_REMOVE))
+		else if (matches (SAM_SESSION_REMOVE))
 		{
 			ProcessSessionRemove (params);
 			ConsumeInput (lineLength);
 		}
-		else if (SAMCommandEquals (command, SAM_DATAGRAM_SEND) || SAMCommandEquals (command, SAM_RAW_SEND))
+		else if (matches (SAM_DATAGRAM_SEND) || matches (SAM_RAW_SEND))
 		{
 			size_t available = m_InputSize - lineLength;
 			size_t consumed = ProcessDatagramSend (params, m_InputBuffer + lineLength, available);
@@ -863,7 +922,11 @@ namespace client
 			// A control read may complete just after the socket switched to
 			// stream mode; those bytes are payload, not commands. The read
 			// started at m_InputSize, which cannot change while it is pending.
-			if (!bytes_transferred) return Receive ();
+			if (!bytes_transferred)
+			{
+				Terminate ("SAM: connection closed");
+				return;
+			}
 			if (!m_Stream)
 			{
 				Terminate ("No Stream Remaining");
@@ -891,7 +954,7 @@ namespace client
 	{
 		if (m_SocketType != SAMSocketType::eSAMSocketTypeUnknown)
 		{
-			SendSessionI2PError ("Socket already in use");
+			SendSessionI2PError ("Session already exists");
 			return;
 		}
 		// SESSION STATUS may be delayed until the destination is ready; no
@@ -907,17 +970,25 @@ namespace client
 		std::string_view destination = params[SAM_PARAM_DESTINATION];
 		LogPrint (eLogDebug, MakeSAMSessionCreateLogLine (style, !id.empty ()));
 
-		if (id.empty () || !IsAcceptableSAMSessionName (id))
+		if (id.empty ())
 		{
-			// Java SAMv3Handler requires the ID property.
-			SendMessageReply (SAM_SESSION_CREATE_INVALID_ID, true);
+			SendSessionI2PError ("ID not specified");
 			return;
 		}
-		SetID (id);
+		if (!IsAcceptableSAMSessionName (id))
+		{
+			SendSessionI2PError ("Invalid ID");
+			return;
+		}
 		if (m_Owner.FindSession (id, m_Principal.load ()))
 		{
 			// session exists
-			SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_ID, true);
+			SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_ID, false);
+			return;
+		}
+		if (style.empty ())
+		{
+			SendSessionI2PError ("No SESSION STYLE specified");
 			return;
 		}
 
@@ -948,7 +1019,7 @@ namespace client
 		if (type == SAMSessionType::eSAMSessionTypeUnknown)
 		{
 			// unknown style
-			SendSessionI2PError ("Unknown STYLE");
+			SendSessionI2PError ("Unrecognized SESSION STYLE");
 			return;
 		}
 
@@ -1057,43 +1128,60 @@ namespace client
 		//ensure we actually received a destination
 		if (destination.empty ())
 		{
-			SendMessageReply (SAM_SESSION_STATUS_INVALID_KEY, true);
+			SendSessionI2PError ("DESTINATION not specified");
 			return;
 		}
 
 		if (!SAMCommandEquals (destination, SAM_VALUE_TRANSIENT))
 		{
-			//ensure it's a base64 string
 			i2p::data::PrivateKeys keys;
-			if (!keys.FromBase64 (destination))
+			if (!ParseSAMPrivateDestination (destination, keys))
 			{
-				SendMessageReply (SAM_SESSION_STATUS_INVALID_KEY, true);
+				SendMessageReply (SAM_SESSION_STATUS_INVALID_KEY, false);
 				return;
 			}
 		}
-		else if (params.Contains (SAM_PARAM_SIGNATURE_TYPE))
+		else
 		{
-			// SAMv1Handler/SAMv3Handler reject an unsupported SIGNATURE_TYPE
-			// instead of silently falling back to DSA-SHA1.
-			i2p::data::SigningKeyType signatureType;
-			if (!m_Owner.ResolveSignatureType (params[SAM_PARAM_SIGNATURE_TYPE], signatureType))
+			if (params.Contains (SAM_PARAM_SIGNATURE_TYPE))
 			{
-				// The selected SIGNATURE_TYPE is client input. It is never
-				// echoed into the quoted MESSAGE field: a quote or a control
-				// byte there would make the reply unparsable, and the reason
-				// does not need the value.
-				SendSessionI2PError ("Unsupported SIGNATURE_TYPE");
+				// SAMv1Handler/SAMv3Handler reject an unsupported SIGNATURE_TYPE
+				// instead of silently falling back to DSA-SHA1.
+				i2p::data::SigningKeyType signatureType;
+				if (!m_Owner.ResolveSignatureType (params[SAM_PARAM_SIGNATURE_TYPE], signatureType))
+				{
+					// The selected SIGNATURE_TYPE is client input. It is never
+					// echoed into the quoted MESSAGE field.
+					SendSessionI2PError ("Unsupported SIGNATURE_TYPE");
+					return;
+				}
+			}
+			i2p::data::CryptoKeyType cryptoType = i2p::data::CRYPTO_KEY_TYPE_ELGAMAL;
+			if (!ResolveSAMCryptoType (params, cryptoType))
+			{
+				SendSessionI2PError ("Unsupported CRYPTO_TYPE");
 				return;
 			}
 		}
 
 		// create destination
-		auto created = m_Owner.CreateSession (id, type,
-			SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination, params, m_Principal.load (),
-			direction);
+		SAMSessionCreateResult created = i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+		try
+		{
+			created = m_Owner.CreateSession (id, type,
+				SAMCommandEquals (destination, SAM_VALUE_TRANSIENT) ? "" : destination, params, m_Principal.load (),
+				direction);
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "SAM: Session creation failed");
+			SendSessionI2PError ("Session creation failed");
+			return;
+		}
 		if (created)
 		{
 			auto session = *created;
+			SetID (id);
 			m_SocketType = SAMSocketType::eSAMSocketTypeSession;
 			session->FromPort = fromPort;
 			session->ToPort = toPort;
@@ -1139,19 +1227,21 @@ namespace client
 			else
 			{
 				m_Timer.expires_after (std::chrono::seconds (SAM_SESSION_READINESS_CHECK_INTERVAL));
-				m_Timer.async_wait (std::bind (
-					&SAMSocket::HandleSessionReadinessCheckTimer, shared_from_this (), std::placeholders::_1));
+				m_Timer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & ecode)
+					{
+						if (auto socket = weak.lock ()) socket->HandleSessionReadinessCheckTimer (ecode);
+					});
 			}
 		}
 		else
 		{
 			const auto error = created.error ();
 			if (error == SAMSessionCreateError::DuplicateId)
-				SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_ID, true);
+				SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_ID, false);
 			else if (error == SAMSessionCreateError::DirectionConflict)
 				SendSessionI2PError ("Session direction conflicts with existing destination");
 			else
-				SendMessageReply (SAM_SESSION_CREATE_DUPLICATED_DEST, true);
+				SendSessionI2PError ("Invalid destination or session options");
 		}
 	}
 
@@ -1169,10 +1259,14 @@ namespace client
 					else
 					{
 						m_Timer.expires_after (std::chrono::seconds (SAM_SESSION_READINESS_CHECK_INTERVAL));
-						m_Timer.async_wait (std::bind (
-							&SAMSocket::HandleSessionReadinessCheckTimer, shared_from_this (), std::placeholders::_1));
+						m_Timer.async_wait ([weak = weak_from_this ()] (const boost::system::error_code & next)
+							{
+								if (auto socket = weak.lock ()) socket->HandleSessionReadinessCheckTimer (next);
+							});
 					}
 				}
+				else
+					SendSessionI2PError ("Session closed", true);
 			}
 			else
 				Terminate ("SAM: session socket closed");
@@ -1182,15 +1276,20 @@ namespace client
 	void SAMSocket::SendSessionCreateReplyOk ()
 	{
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
-		if (session)
+		if (!session) return;
+		auto destination = session->GetLocalDestination ();
+		auto signing = destination ? destination->GetPrivateKeysSnapshot () : nullptr;
+		if (!signing)
 		{
-			std::string priv = session->GetLocalDestination ()->GetPrivateKeysSnapshot ()->ToBase64 ();
-			const int formatted
-				= std::snprintf (m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_SESSION_CREATE_REPLY_OK, priv.c_str ());
-			const size_t l2
-				= formatted <= 0 ? 0 : std::min<size_t> (static_cast<size_t> (formatted), SAM_SOCKET_BUFFER_SIZE - 1);
-			SendMessageReply ({ m_Buffer, l2 }, false);
+			SendSessionI2PError ("Session keys unavailable");
+			return;
 		}
+		std::string priv = signing->ToBase64 ();
+		const int formatted
+			= std::snprintf (m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_SESSION_CREATE_REPLY_OK, priv.c_str ());
+		const size_t l2
+			= formatted <= 0 ? 0 : std::min<size_t> (static_cast<size_t> (formatted), SAM_SOCKET_BUFFER_SIZE - 1);
+		SendMessageReply ({ m_Buffer, l2 }, false);
 	}
 
 	void SAMSocket::ProcessStreamConnect (std::string_view buf, const char * payload, size_t rem)
@@ -1215,6 +1314,11 @@ namespace client
 		if (id.empty ())
 		{
 			SendStreamI2PError ("ID not specified");
+			return;
+		}
+		if (destination.empty ())
+		{
+			SendStreamI2PError ("Destination not specified");
 			return;
 		}
 		if (SAMIsParamTrue (params, SAM_PARAM_SILENT)) m_IsSilent = true;
@@ -1245,6 +1349,11 @@ namespace client
 				SendMessageReply (SAM_STREAM_STATUS_INVALID_DIRECTION, true);
 				return;
 			}
+			if (rem > SAM_SOCKET_BUFFER_SIZE)
+			{
+				SendStreamI2PError ("Connect payload too long");
+				return;
+			}
 			if (rem > 0) // handle follow on data
 			{
 				// payload points past the command's line terminator (LF or CRLF).
@@ -1260,44 +1369,74 @@ namespace client
 			else
 			{
 				auto dest = std::make_shared<i2p::data::IdentityEx> ();
-				size_t l = dest->FromBase64 (destination);
-				if (l > 0)
+				if (ParseSAMDestinationIdentity (destination, *dest))
 				{
 					context.GetAddressBook ().InsertFullAddress (dest);
 					addr = std::make_shared<Address> (dest->GetIdentHash ());
 				}
 			}
 
+			auto weak = weak_from_this ();
+			std::weak_ptr<SAMSession> weakSession = session;
+			auto complete = [weak, weakSession] (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
+			{
+				auto socket = weak.lock ();
+				auto owner = weakSession.lock ();
+				if (socket && owner)
+					socket->HandleConnectLeaseSetRequestComplete (std::move (leaseSet), std::move (owner));
+			};
 			if (addr && addr->IsValid ())
 			{
+				auto localDest = session->GetLocalDestination ();
+				if (!localDest)
+				{
+					SendStreamI2PError ("Session destination unavailable");
+					return;
+				}
 				if (addr->IsIdentHash ())
 				{
-					if (session->GetLocalDestination ()->GetIdentHash () != addr->identHash)
+					if (localDest->GetIdentHash () != addr->identHash)
 					{
-						auto leaseSet = session->GetLocalDestination ()->FindLeaseSet (addr->identHash);
+						auto leaseSet = localDest->FindLeaseSet (addr->identHash);
 						if (leaseSet)
 						{
 							// SAMSocket state (stream pointer, timer, buffers) is owned
 							// by the SAM service. Only the network operation inside
 							// CreateNewOutgoingStream is handed to the destination.
-							auto s = shared_from_this ();
-							boost::asio::post (
-								m_Owner.GetService (), [s, leaseSet, session] () { s->Connect (leaseSet, session); });
+							std::weak_ptr<SAMSession> cachedSession = session;
+							boost::asio::post (m_Owner.GetService (),
+								[weak, leaseSet, cachedSession] ()
+								{
+									auto socket = weak.lock ();
+									auto owner = cachedSession.lock ();
+									if (socket && owner) socket->Connect (leaseSet, owner);
+								});
 						}
 						else
-						{
-							session->GetLocalDestination ()->RequestDestination (addr->identHash,
-								std::bind (&SAMSocket::HandleConnectLeaseSetRequestComplete, shared_from_this (),
-									std::placeholders::_1));
-						}
+							localDest->RequestDestination (addr->identHash, std::move (complete));
 					}
 					else
 						SendStreamCantReachPeer ("Can't connect to myself");
 				}
 				else // B33
-					session->GetLocalDestination ()->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey,
-						std::bind (&SAMSocket::HandleConnectLeaseSetRequestComplete, shared_from_this (),
-							std::placeholders::_1));
+				{
+					if (!addr->blindedPublicKey)
+					{
+						SendMessageReply (SAM_STREAM_STATUS_INVALID_KEY, true);
+						return;
+					}
+					std::vector<uint8_t> secret;
+					auto wipeSecret = i2p::modern::ScopeExit ([&secret] ()
+						{ if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ()); });
+					if (!ResolveSAMBlindedAuthSecret (*addr->blindedPublicKey, secret))
+					{
+						LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth");
+						SendStreamCantReachPeer ("LeaseSet requires client authentication");
+						return;
+					}
+					localDest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, std::move (complete),
+						secret.empty () ? nullptr : secret.data (), secret.size ());
+				}
 			}
 			else
 				SendMessageReply (SAM_STREAM_STATUS_INVALID_KEY, true);
@@ -1310,6 +1449,13 @@ namespace client
 	{
 		if (m_SocketType == SAMSocketType::eSAMSocketTypeTerminated) return;
 		if (!session) session = m_Owner.FindSession (m_ID, m_Principal.load ());
+		else if (m_Owner.FindSession (session->Name, m_Principal.load ()) != session)
+		{
+			// A removed session name may already belong to a replacement;
+			// never complete a stale lookup on the successor.
+			SendMessageReply (SAM_STREAM_STATUS_INVALID_ID, true);
+			return;
+		}
 		if (session)
 		{
 			if (!SAMStreamDirectionAllowsCreate (session->Direction))
@@ -1318,14 +1464,19 @@ namespace client
 				SendMessageReply (SAM_STREAM_STATUS_INVALID_DIRECTION, true);
 				return;
 			}
-			if (session->GetLocalDestination ()->SupportsEncryptionType (remote->GetEncryptionType ()))
+			auto localDest = session->GetLocalDestination ();
+			if (!localDest || !remote)
+			{
+				SendStreamCantReachPeer ("LeaseSet not found");
+				return;
+			}
+			if (localDest->SupportsEncryptionType (remote->GetEncryptionType ()))
 			{
 				m_SocketType = SAMSocketType::eSAMSocketTypeStream;
 				// The control phase is over; stream payload has its own idle
 				// handling.
 				CancelControlDeadline ();
-				auto localDest = session->GetLocalDestination ();
-				uint16_t fromPort = m_ConnectFromPort ? m_ConnectFromPort : session->FromPort;
+				uint16_t fromPort = m_ConnectFromPort;
 				auto streamingDest = localDest->GetStreamingDestination (fromPort);
 				if (!streamingDest && fromPort) streamingDest = localDest->CreateStreamingDestination (fromPort);
 				try
@@ -1390,14 +1541,22 @@ namespace client
 			std::bind (&SAMSocket::HandleStreamConnectTimer, shared_from_this (), std::placeholders::_1));
 	}
 
-	void SAMSocket::HandleConnectLeaseSetRequestComplete (std::shared_ptr<i2p::data::LeaseSet> leaseSet)
+	void SAMSocket::HandleConnectLeaseSetRequestComplete (
+		std::shared_ptr<i2p::data::LeaseSet> leaseSet, std::shared_ptr<SAMSession> session)
 	{
-		auto s = shared_from_this ();
-		boost::asio::post (m_Owner.GetService (),
-			[s, leaseSet] ()
+		auto weak = weak_from_this ();
+		const auto service = m_Owner.GetService ();
+		boost::asio::post (service,
+			[weak, leaseSet = std::move (leaseSet), session = std::move (session)] () mutable
 			{
+				auto s = weak.lock ();
+				if (!s || s->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated ||
+					s->m_Owner.m_Stopping.load ())
+					return;
+				if (!session || s->m_Owner.FindSession (session->Name, s->m_Principal.load ()) != session)
+					return;
 				if (leaseSet)
-					s->Connect (leaseSet);
+					s->Connect (std::move (leaseSet), std::move (session));
 				else
 				{
 					LogPrint (eLogError, "SAM: Destination to connect not found");
@@ -1466,10 +1625,18 @@ namespace client
 			}
 			if (!streamDest->IsAcceptorSet ())
 			{
+				try
+				{
+					streamDest->AcceptOnce (
+						std::bind (&SAMSocket::HandleI2PAccept, shared_from_this (), std::placeholders::_1));
+				}
+				catch (const std::exception &)
+				{
+					SendStreamI2PError ("Streaming destination is not available");
+					return;
+				}
 				m_IsAccepting = true;
 				SendMessageReply (SAM_STREAM_STATUS_OK, false);
-				streamDest->AcceptOnce (
-					std::bind (&SAMSocket::HandleI2PAccept, shared_from_this (), std::placeholders::_1));
 			}
 			else
 			{
@@ -1499,6 +1666,11 @@ namespace client
 			return;
 		}
 		LogPrint (eLogDebug, "SAM: Stream forward request");
+		if (m_SocketType != SAMSocketType::eSAMSocketTypeUnknown)
+		{
+			SendStreamI2PError ("Socket already in use");
+			return;
+		}
 
 		i2p::util::Mapping params;
 		if (!GetCommandParams (buf, params)) return;
@@ -1605,8 +1777,17 @@ namespace client
 		if (SAMIsParamTrue (params, SAM_PARAM_SILENT)) m_IsSilent = true;
 
 		session->AddForwardAcceptor (listenPort);
-		streamDest->SetAcceptor (
-			std::bind (&SAMSocket::HandleI2PForward, shared_from_this (), std::placeholders::_1, ep));
+		try
+		{
+			streamDest->SetAcceptor (
+				std::bind (&SAMSocket::HandleI2PForward, shared_from_this (), std::placeholders::_1, ep));
+		}
+		catch (const std::exception &)
+		{
+			m_IsAccepting = false;
+			SendStreamI2PError ("Forwarding failed");
+			return;
+		}
 
 		SendMessageReply (SAM_STREAM_STATUS_OK, false);
 	}
@@ -1643,9 +1824,13 @@ namespace client
 		}
 		bool isRaw = session->Type == SAMSessionType::eSAMSessionTypeRaw;
 		size_t size = 0;
-		// SAMRawSession/SAMDatagramSession limits
-		if (!ParseSAMNumber (params[SAM_PARAM_SIZE], size) || !size
-			|| size > session->DatagramSendLimit ())
+		// SAMRawSession/SAMDatagramSession limits. The raw frame ceiling is
+		// fixed; datagram framing may have a smaller payload budget, and a
+		// Datagram1 session with an offline key has no usable framing at all.
+		// Like Java, read the declared payload before dropping that send so a
+		// client cannot desynchronise the control stream or lose the session.
+		const size_t protocolLimit = isRaw ? SAM_RAW_SEND_MAX_SIZE : SAM_DATAGRAM_SEND_MAX_SIZE;
+		if (!ParseSAMNumber (params[SAM_PARAM_SIZE], size) || !size || size > protocolLimit)
 		{
 			LogPrint (eLogWarning, "SAM: Invalid SEND size");
 			Terminate ("SAM: invalid SEND size");
@@ -1701,8 +1886,27 @@ namespace client
 			SendMessageReply (SAM_DEST_REPLY_I2P_ERROR, true);
 			return;
 		}
-		params.Get (SAM_PARAM_CRYPTO_TYPE, cryptoType);
-		auto keys = i2p::data::PrivateKeys::CreateRandomKeys (signatureType, cryptoType, true);
+		if (!ResolveSAMCryptoType (params, cryptoType))
+		{
+			SendMessageReply (SAM_DEST_REPLY_I2P_ERROR, true);
+			return;
+		}
+		i2p::data::PrivateKeys keys;
+		try
+		{
+			keys = i2p::data::PrivateKeys::CreateRandomKeys (signatureType, cryptoType, true);
+		}
+		catch (const std::exception &)
+		{
+			LogPrint (eLogError, "SAM: Destination key generation failed");
+			SendMessageReply (SAM_DEST_REPLY_I2P_ERROR, true);
+			return;
+		}
+		if (!keys.GetPublic ())
+		{
+			SendMessageReply (SAM_DEST_REPLY_I2P_ERROR, true);
+			return;
+		}
 		const int l = std::snprintf (m_Buffer, SAM_SOCKET_BUFFER_SIZE, SAM_DEST_REPLY,
 			keys.GetPublic ()->ToBase64 ().c_str (), keys.ToBase64 ().c_str ());
 		if (l <= 0 || static_cast<size_t> (l) >= SAM_SOCKET_BUFFER_SIZE)
@@ -1732,6 +1936,11 @@ namespace client
 			auto suffix = name.substr (name.size () - 8);
 			return SAMCommandEquals (suffix, ".b32.i2p") || SAMCommandEquals (suffix, ".b33.i2p");
 		}
+
+		bool SAMB32Name (std::string_view name)
+		{
+			return name.size () > 8 && SAMCommandEquals (name.substr (name.size () - 8), ".b32.i2p");
+		}
 	}
 
 	std::string MakeSAMNamingReply (std::string_view name, std::string_view base64,
@@ -1750,7 +1959,7 @@ namespace client
 				// Proposal 167 has no key escape. Address book metadata
 				// and private configuration are never service records.
 				if (!SAMNamingToken (key) || key.find ('=') != key.npos ||
-					(!SAMHashName (name) && (key == "a" || key == "s" || key == "v"))) continue;
+					(!SAMB32Name (name) && (key == "a" || key == "s" || key == "v"))) continue;
 				const auto upper = ToUpperSAMCommand (key);
 				if (upper.starts_with ("I2CP.") || upper.starts_with ("SAM.") ||
 					upper.find ("PASSWORD") != upper.npos || upper.find ("SECRET") != upper.npos ||
@@ -1777,12 +1986,19 @@ namespace client
 		m_IsCommandPending = true;
 		i2p::util::Mapping params;
 		if (!GetCommandParams (buf, params)) return;
+		if (!params.Contains (SAM_PARAM_NAME))
+			return SendMessageReply (
+				"NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" MESSAGE=\"Must specify NAME\"\n", false);
 		std::string name (params[SAM_PARAM_NAME]);
 		if (!SAMNamingToken (name)) return SendMessageReply (MakeSAMNamingReply ({}, {}), false);
 		const bool options = SAMCommandEquals (params["OPTIONS"], SAM_VALUE_TRUE);
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
 		auto dest = session ? session->GetLocalDestination () : context.GetSharedLocalDestination ();
-		if (!dest || (name == "ME" && !session)) return SendMessageReply (MakeSAMNamingReply (name, {}), false);
+		if (name == "ME" && !session)
+			return SendMessageReply ("NAMING REPLY RESULT=KEY_NOT_FOUND NAME=\"\" "
+									 "MESSAGE=\"Name=ME requires established session\"\n",
+				false);
+		if (!dest) return SendMessageReply (MakeSAMNamingReply (name, {}), false);
 		if (name == "ME")
 		{
 			auto identity = dest->GetIdentity ();
@@ -1804,7 +2020,8 @@ namespace client
 					if (!socket || socket->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated ||
 						socket->m_Owner.m_Stopping.load ()) return;
 					if (plain && ls && ls->IsValid () && !ls->IsExpired ())
-						context.GetAddressBook ().InsertFullAddress (ls->GetIdentity ());
+						if (auto identity = ls->GetIdentity ())
+							context.GetAddressBook ().InsertFullAddress (identity);
 					socket->SendNamingLookupReply (name, ls, options);
 				});
 		};
@@ -1815,7 +2032,20 @@ namespace client
 			dest->RequestDestination (addr->identHash, std::move (complete));
 		}
 		else
-			dest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, std::move (complete));
+		{
+			if (!addr->blindedPublicKey)
+				return SendMessageReply (MakeSAMNamingReply (name, {}), false);
+			std::vector<uint8_t> secret;
+			auto wipeSecret = i2p::modern::ScopeExit ([&secret] ()
+				{ if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ()); });
+			if (!ResolveSAMBlindedAuthSecret (*addr->blindedPublicKey, secret))
+			{
+				LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth");
+				return SendMessageReply (MakeSAMNamingReply (name, {}), false);
+			}
+			dest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey, std::move (complete),
+				secret.empty () ? nullptr : secret.data (), secret.size ());
+		}
 	}
 
 	void SAMSocket::ProcessSessionAdd (std::string_view buf)
@@ -2037,7 +2267,13 @@ namespace client
 				SendSubsessionStatusOk (id);
 			}
 			else
+			{
+				// A STREAM subsession constructor creates its port-scoped
+				// streaming destination before registration; undo it when the
+				// global ID insertion wins by another session.
+				subsession->StopLocalDestination ();
 				SendSubsessionError (id, "Duplicate ID " + std::string (id));
+			}
 		}
 		else
 			SendSubsessionError (id, "Wrong session type");
@@ -2115,10 +2351,10 @@ namespace client
 		SendMessageReply ({ m_Buffer, len }, false);
 	}
 
-	void SAMSocket::SendSessionI2PError (const std::string & msg)
+	void SAMSocket::SendSessionI2PError (const std::string & msg, bool close)
 	{
 		LogPrint (eLogError, "SAM: Session I2P error");
-		SendReplyWithMessage (SAM_SESSION_STATUS_I2P_ERROR, msg, true);
+		SendReplyWithMessage (SAM_SESSION_STATUS_I2P_ERROR, msg, close);
 	}
 
 	void SAMSocket::SendStreamI2PError (const std::string & msg)
@@ -2214,6 +2450,11 @@ namespace client
 		}
 		else
 		{
+			if (!bytes_transferred)
+			{
+				Terminate ("SAM: connection closed");
+				return;
+			}
 			if (m_Stream)
 			{
 				m_Stream->AsyncSend ((uint8_t *)m_Buffer, bytes_transferred,
@@ -2245,7 +2486,9 @@ namespace client
 				auto len = m_Stream->ReadSome (buff.get (), SAM_STREAM_BUFFER_SIZE);
 				if (len > 0) // still some data
 				{
-					WriteI2PDataImmediate (std::move (buff), len);
+					auto s = shared_from_this ();
+					QueueI2PWrite (std::move (buff), len,
+						[s] (const boost::system::error_code &) { s->Terminate ("no more data"); });
 				}
 				else // no more data
 					Terminate ("no more data");
@@ -2349,19 +2592,17 @@ namespace client
 			{
 				if (bytes_transferred > 0)
 				{
-					WriteI2PData (bytes_transferred);
+					auto buff = std::make_shared<uint8_t[]> (bytes_transferred);
+					memcpy (buff.get (), m_StreamBuffer, bytes_transferred);
+					auto s = shared_from_this ();
+					QueueI2PWrite (std::move (buff), bytes_transferred,
+						[s] (const boost::system::error_code &) { s->Terminate ("stream read error"); });
 				}
 				else
-				{
-					auto s = shared_from_this ();
-					boost::asio::post (m_Owner.GetService (), [s] { s->Terminate ("stream read error"); });
-				}
+					Terminate ("stream read error");
 			}
 			else
-			{
-				auto s = shared_from_this ();
-				boost::asio::post (m_Owner.GetService (), [s] { s->Terminate ("stream read error (op aborted)"); });
-			}
+				Terminate ("stream read error (op aborted)");
 		}
 		else
 		{
@@ -2386,6 +2627,8 @@ namespace client
 		const std::shared_ptr<SAMSession> & session, const std::shared_ptr<SAMSocket> & socket)
 	{
 		if (!session || !socket) return false;
+		if (session->closed.load () || session->m_Bridge.IsStopping ()) return false;
+		if (socket->m_SocketType != SAMSocketType::eSAMSocketTypeAcceptor) return false;
 		if (!SAMStreamDirectionAllowsReceive (session->Direction)) return false;
 		auto localDest = session->GetLocalDestination ();
 		if (!localDest) return false;
@@ -2397,27 +2640,46 @@ namespace client
 			if (streamDest) streamDest->Start ();
 		}
 		if (!streamDest) return false;
+		// One SAM ACCEPT is armed per port; queued sockets wait in the
+		// session queue until the armed one is consumed or torn down.
+		if (streamDest->IsAcceptorSet ()) return false;
+		try
+		{
+			streamDest->AcceptOnce (std::bind (&SAMSocket::HandleI2PAccept, socket, std::placeholders::_1));
+		}
+		catch (const std::exception &)
+		{
+			return false;
+		}
 		socket->m_IsAccepting = true;
-		streamDest->AcceptOnce (std::bind (&SAMSocket::HandleI2PAccept, socket, std::placeholders::_1));
 		return true;
+	}
+
+	void SAMSocket::ArmQueuedAcceptOnService (
+		const std::shared_ptr<SAMSession> & session, uint16_t listenPort)
+	{
+		if (!session || session->closed.load () || session->m_Bridge.IsStopping ()) return;
+		if (session->m_Bridge.FindSession (session->Name, session->principal) != session) return;
+		for (;;)
+		{
+			auto next = session->TakeNextAcceptOnPort (listenPort);
+			if (!next) return;
+			if (next->GetSocketType () == SAMSocketType::eSAMSocketTypeAcceptor
+				&& ArmAcceptorOnService (session, next))
+				return;
+			next->Terminate (nullptr);
+		}
 	}
 
 	void SAMSocket::RearmQueuedAccept (uint16_t listenPort)
 	{
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
 		if (!session) return;
-		auto next = session->TakeNextAcceptOnPort (listenPort);
-		if (!next) return;
 		LogPrint (eLogDebug, "SAM: Re-arming a queued ACCEPT on port ", listenPort);
 		// Arm on the SAM service: Terminate can run inside a destination
 		// callback, where the streaming destination must not be touched.
 		boost::asio::post (m_Owner.GetService (),
-			[session, next] ()
-			{
-				if (next->GetSocketType () != SAMSocketType::eSAMSocketTypeAcceptor
-					|| !ArmAcceptorOnService (session, next))
-					next->Terminate (nullptr);
-			});
+			[session, listenPort] () { ArmQueuedAcceptOnService (session, listenPort); });
 	}
 
 	void SAMSocket::HandleI2PAcceptOnService (std::shared_ptr<i2p::stream::Stream> stream)
@@ -2426,11 +2688,17 @@ namespace client
 		{
 			LogPrint (eLogWarning, "SAM: Incoming stream arrived for a closed acceptor");
 			stream->Close ();
-			stream.reset ();
+			if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
+				Terminate ("SAM: acceptor socket closed");
+			return;
 		}
 		if (!stream)
 		{
-			LogPrint (eLogWarning, "SAM: I2P acceptor has been reset");
+			if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
+			{
+				LogPrint (eLogWarning, "SAM: I2P acceptor has been reset");
+				Terminate ("SAM: acceptor reset");
+			}
 			return;
 		}
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
@@ -2438,55 +2706,51 @@ namespace client
 		{
 			LogPrint (eLogWarning, "SAM: Incoming stream refused for non-receiving session");
 			stream->Close ();
-			m_IsAccepting = false;
+			// Leave m_IsAccepting set so Terminate re-arms the next queued
+			// ACCEPT for this port.
 			Terminate ("SAM: incoming stream refused");
 			return;
 		}
+		LogPrint (eLogDebug, "SAM: Incoming I2P connection for session ", m_ID);
+		m_SocketType = SAMSocketType::eSAMSocketTypeStream;
+		CancelControlDeadline ();
+		m_IsAccepting = false;
+		m_Stream = stream;
+		auto remoteIdentity = stream->GetRemoteIdentity ();
+		if (remoteIdentity) context.GetAddressBook ().InsertFullAddress (remoteIdentity);
+		// Re-arm the next pending ACCEPT of *this* listen port. Queued
+		// acceptors of other ports stay queued; a subsession's ACCEPT must
+		// never be armed on another port's destination.
+		ArmQueuedAcceptOnService (session, m_ListenPort);
+		if (!m_IsSilent)
 		{
-			LogPrint (eLogDebug, "SAM: Incoming I2P connection for session ", m_ID);
-			m_SocketType = SAMSocketType::eSAMSocketTypeStream;
-			CancelControlDeadline ();
-			m_IsAccepting = false;
-			m_Stream = stream;
-			context.GetAddressBook ().InsertFullAddress (stream->GetRemoteIdentity ());
+			if (!remoteIdentity)
 			{
-				// Re-arm the next pending ACCEPT of *this* listen port. Queued
-				// acceptors of other ports stay queued; a subsession's ACCEPT
-				// must never be armed on another port's destination.
-				auto socket = session->TakeNextAcceptOnPort (m_ListenPort);
-				if (socket)
-				{
-					if (socket->GetSocketType () != SAMSocketType::eSAMSocketTypeAcceptor
-						|| !ArmAcceptorOnService (session, socket))
-						socket->Terminate (nullptr);
-				}
+				LogPrint (eLogError, "SAM: Incoming stream has no remote identity");
+				stream->Close ();
+				Terminate ("SAM: incoming stream missing identity");
+				return;
 			}
-			if (!m_IsSilent)
+			// get remote peer address
+			std::string ident = remoteIdentity->ToBase64 ();
+			if (m_Version >= SAM_VERSION_32)
 			{
-				if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
-				{
-					// get remote peer address
-					std::string ident = stream->GetRemoteIdentity ()->ToBase64 ();
-					if (m_Version >= SAM_VERSION_32)
-					{
-						// SAMv3Handler.notifyStreamIncomingConnection(): peer port then
-						// local port
-						ident.append (" FROM_PORT=");
-						ident.append (std::to_string (stream->GetRemotePort ()));
-						ident.append (" TO_PORT=");
-						ident.append (std::to_string (stream->GetLocalPort ()));
-					}
-					ident.push_back ('\n');
-					// send remote peer address back to client like received from
-					// stream
-					QueueI2PData (reinterpret_cast<const uint8_t *> (ident.data ()), ident.size ());
-				}
+				// SAMv3Handler.notifyStreamIncomingConnection(): peer port then
+				// local port
+				ident.append (" FROM_PORT=");
+				ident.append (std::to_string (stream->GetRemotePort ()));
+				ident.append (" TO_PORT=");
+				ident.append (std::to_string (stream->GetLocalPort ()));
 			}
-			// The socket was an acceptor and did not read commands; start the
-			// client->I2P direction now that it carries stream payload.
-			if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated) Receive ();
-			I2PReceive ();
+			ident.push_back ('\n');
+			// send remote peer address back to client like received from
+			// stream
+			QueueI2PData (reinterpret_cast<const uint8_t *> (ident.data ()), ident.size ());
 		}
+		// The socket was an acceptor and did not read commands; start the
+		// client->I2P direction now that it carries stream payload.
+		if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated) Receive ();
+		I2PReceive ();
 	}
 
 	void SAMSocket::HandleI2PForward (std::shared_ptr<i2p::stream::Stream> stream, boost::asio::ip::tcp::endpoint ep)
@@ -2500,69 +2764,90 @@ namespace client
 		std::shared_ptr<i2p::stream::Stream> stream, boost::asio::ip::tcp::endpoint ep)
 	{
 		auto session = m_Owner.FindSession (m_ID, m_Principal.load ());
-		if (!stream || !session || !SAMStreamDirectionAllowsReceive (session->Direction))
+		if (!stream)
 		{
-			if (stream)
+			if (m_SocketType != SAMSocketType::eSAMSocketTypeTerminated)
 			{
-				LogPrint (eLogWarning, "SAM: Incoming forward refused for non-receiving session");
-				stream->Close ();
-				m_IsAccepting = false;
-				Terminate ("SAM: incoming forward refused");
-			}
-			else
 				LogPrint (eLogWarning, "SAM: I2P forward acceptor has been reset");
+				Terminate ("SAM: forward acceptor reset");
+			}
 			return;
 		}
-		if (stream)
+		if (!session || !SAMStreamDirectionAllowsReceive (session->Direction) || m_Owner.IsStopping () ||
+			m_SocketType == SAMSocketType::eSAMSocketTypeTerminated)
 		{
-			LogPrint (eLogDebug, "SAM: Incoming forward I2P connection for session ", m_ID);
-			auto newSocket = std::make_shared<SAMSocket> (m_Owner);
-			newSocket->m_Principal.store (m_Principal.load ());
-			newSocket->SetSocketType (SAMSocketType::eSAMSocketTypeStream);
-			auto s = shared_from_this ();
-			newSocket->GetSocket ().async_connect (ep,
-				[s, newSocket, stream] (const boost::system::error_code & ecode)
-				{
-					if (!ecode)
-					{
-						s->m_Owner.AddSocket (newSocket);
-						newSocket->Receive ();
-						newSocket->m_Stream = stream;
-						newSocket->SetID (s->m_ID);
-						if (!s->m_IsSilent)
-						{
-							// get remote peer address
-							auto dest = stream->GetRemoteIdentity ()->ToBase64 ();
-							if (s->m_Version >= SAM_VERSION_32)
-							{
-								dest.append (" FROM_PORT=");
-								dest.append (std::to_string (stream->GetRemotePort ()));
-								dest.append (" TO_PORT=");
-								dest.append (std::to_string (stream->GetLocalPort ()));
-							}
-							if (dest.length () + 1 > SAM_STREAM_BUFFER_SIZE)
-							{
-								LogPrint (eLogError, "SAM: Remote identity is too long ", dest.length ());
-								newSocket->TerminateClose ();
-							}
-							else
-							{
-								dest.push_back ('\n');
-								// send identity like it has been received from stream
-								newSocket->QueueI2PData (
-									reinterpret_cast<const uint8_t *> (dest.data ()), dest.size ());
-								newSocket->I2PReceive ();
-							}
-						}
-						else
-							newSocket->I2PReceive ();
-					}
-					else
-						stream->AsyncClose ();
-				});
+			LogPrint (eLogWarning, "SAM: Incoming forward refused for non-receiving session");
+			stream->Close ();
+			return;
 		}
-		else
-			LogPrint (eLogWarning, "SAM: I2P forward acceptor has been reset");
+		LogPrint (eLogDebug, "SAM: Incoming forward I2P connection for session ", m_ID);
+		auto newSocket = std::make_shared<SAMSocket> (m_Owner);
+		newSocket->m_Principal.store (m_Principal.load ());
+		newSocket->SetSocketType (SAMSocketType::eSAMSocketTypeStream);
+		newSocket->SetID (m_ID);
+		newSocket->m_Version = m_Version;
+		auto weakSelf = weak_from_this ();
+		const bool silent = m_IsSilent;
+		const int version = m_Version;
+		// Add before connecting so bridge stop can terminate the pending
+		// socket and cancel the connect.
+		m_Owner.AddSocket (newSocket);
+		newSocket->m_Timer.expires_after (std::chrono::milliseconds (SAM_STREAM_CONNECT_TIMEOUT));
+		newSocket->m_Timer.async_wait ([weakNew = newSocket->weak_from_this ()] (const boost::system::error_code & ec)
+			{
+				if (ec) return;
+				if (auto socket = weakNew.lock ()) socket->Terminate ("SAM: forward connect timeout");
+			});
+		newSocket->GetSocket ().async_connect (ep,
+			[weakSelf, newSocket, stream, silent, version] (const boost::system::error_code & ecode)
+			{
+				newSocket->m_Timer.cancel ();
+				if (newSocket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated)
+				{
+					stream->AsyncClose ();
+					return;
+				}
+				auto forwarder = weakSelf.lock ();
+				if (ecode || !forwarder || forwarder->m_SocketType == SAMSocketType::eSAMSocketTypeTerminated
+					|| forwarder->m_Owner.m_Stopping.load ())
+				{
+					stream->AsyncClose ();
+					newSocket->Terminate ("SAM: forward connect failed");
+					return;
+				}
+				newSocket->m_Stream = stream;
+				if (!silent)
+				{
+					auto remoteIdentity = stream->GetRemoteIdentity ();
+					if (!remoteIdentity)
+					{
+						LogPrint (eLogError, "SAM: Forwarded stream has no remote identity");
+						stream->Close ();
+						newSocket->Terminate ("SAM: forwarded stream missing identity");
+						return;
+					}
+					std::string dest = remoteIdentity->ToBase64 ();
+					if (version >= SAM_VERSION_32)
+					{
+						dest.append (" FROM_PORT=");
+						dest.append (std::to_string (stream->GetRemotePort ()));
+						dest.append (" TO_PORT=");
+						dest.append (std::to_string (stream->GetLocalPort ()));
+					}
+					if (dest.length () + 1 > SAM_STREAM_BUFFER_SIZE)
+					{
+						LogPrint (eLogError, "SAM: Remote identity is too long ", dest.length ());
+						newSocket->Terminate ("SAM: remote identity too long");
+						return;
+					}
+					dest.push_back ('\n');
+					// send identity like it has been received from stream
+					newSocket->QueueI2PData (reinterpret_cast<const uint8_t *> (dest.data ()), dest.size ());
+					if (newSocket->GetSocketType () == SAMSocketType::eSAMSocketTypeTerminated) return;
+				}
+				newSocket->Receive ();
+				newSocket->I2PReceive ();
+			});
 	}
 
 	// Charge the copy before crossing executors. The reservation
@@ -2872,6 +3157,14 @@ namespace client
 		{
 			itr->Terminate (nullptr);
 		}
+		{
+			// CloseSession removes the map entry before Close(), so a
+			// terminating acceptor cannot find this session to remove itself
+			// from these registries.
+			std::lock_guard<std::mutex> l (acceptQueueMutex);
+			acceptQueue.clear ();
+			forwardAcceptors.clear ();
+		}
 	}
 
 	size_t SAMSession::DatagramSendLimit ()
@@ -2910,7 +3203,7 @@ namespace client
 		else
 		{
 			auto dest = std::make_shared<i2p::data::IdentityEx> ();
-			if (dest->FromBase64 (std::string (destination)) > 0)
+			if (ParseSAMDestinationIdentity (destination, *dest))
 			{
 				context.GetAddressBook ().InsertFullAddress (dest);
 				addr = std::make_shared<Address> (dest->GetIdentHash ());
@@ -2922,11 +3215,16 @@ namespace client
 			return;
 		}
 		// DatagramDestination owns localDest, so retaining it in a callback
-		// stored by localDest's LeaseSet request map would form a cycle.
+		// stored by localDest's LeaseSet request map would form a cycle. The
+		// session lifetime token suppresses a lookup that completes after
+		// the SAM session closed.
 		std::weak_ptr<i2p::datagram::DatagramDestination> weakDatagram = datagramDest;
-		auto sendTo = [weakDatagram, type = Type, version = DatagramVersion, fromPort, toPort, protocol, delivery] (
-						  const uint8_t * p, size_t l, const i2p::data::IdentHash & ident)
+		std::weak_ptr<std::atomic<bool>> weakLifetime = lifetime;
+		auto sendTo = [weakLifetime, weakDatagram, type = Type, version = DatagramVersion, fromPort, toPort,
+						  protocol, delivery] (const uint8_t * p, size_t l, const i2p::data::IdentHash & ident)
 		{
+			auto alive = weakLifetime.lock ();
+			if (!alive || alive->load ()) return;
 			auto datagram = weakDatagram.lock ();
 			if (!datagram || delivery.Expired ()) return;
 			if (type == SAMSessionType::eSAMSessionTypeDatagram)
@@ -2947,12 +3245,27 @@ namespace client
 			// b33: the leaseset lookup is async and the receive buffer is
 			// reused, so copy the payload, then send to the resolved ident hash
 			// once the leaseset arrives.
-			auto data = std::make_shared<std::vector<uint8_t>> (payload, payload + len);
+			if (!addr->blindedPublicKey)
+			{
+				LogPrint (eLogError, "SAM: Datagram invalid blinded destination");
+				return;
+			}
+			std::vector<uint8_t> secret;
+			auto wipeSecret = i2p::modern::ScopeExit ([&secret] ()
+				{ if (!secret.empty ()) OPENSSL_cleanse (secret.data (), secret.size ()); });
+			if (!ResolveSAMBlindedAuthSecret (*addr->blindedPublicKey, secret))
+			{
+				LogPrint (eLogWarning, "SAM: Blinded LeaseSet requires client auth");
+				return;
+			}
+			auto data = std::make_shared<std::vector<uint8_t>> ();
+			if (len) data->assign (payload, payload + len);
 			localDest->RequestDestinationWithEncryptedLeaseSet (addr->blindedPublicKey,
 				[sendTo, data] (std::shared_ptr<i2p::data::LeaseSet> ls)
 				{
 					if (ls) sendTo (data->data (), data->size (), ls->GetIdentHash ());
-				});
+				},
+				secret.empty () ? nullptr : secret.data (), secret.size ());
 		}
 	}
 
@@ -2979,11 +3292,18 @@ namespace client
 		// SESSION CREATEs resolve to the same identity hash; only its last
 		// user may stop it.
 		if (localDestination->Release () > 0) return;
-		// stop accepting new streams
+		// stop accepting new streams on the session's port and its default
+		// destination
+		localDestination->StopAcceptingStreams (ListenPort);
 		localDestination->StopAcceptingStreams ();
 		// terminate existing streams
 		auto s = localDestination->GetStreamingDestination (); // TODO: take care about datagrams
 		if (s) s->Stop ();
+		if (ListenPort)
+		{
+			if (auto portDestination = localDestination->RemoveStreamingDestination (ListenPort))
+				portDestination->Stop ();
+		}
 	}
 
 	void SAMMasterSession::Close ()
@@ -3006,12 +3326,20 @@ namespace client
 		// Everything that selects receivers or the port-scoped streaming
 		// destination reads the base ListenPort.
 		ListenPort = port;
-		if (Type == SAMSessionType::eSAMSessionTypeStream && port)
+		if (Type == SAMSessionType::eSAMSessionTypeStream && port && masterSession)
 		{
 			// additional streaming destination, use default if port is 0
-			auto d = masterSession->GetLocalDestination ()->CreateStreamingDestination (inPort);
-			if (d) d->Start ();
+			if (auto masterDest = masterSession->GetLocalDestination ())
+			{
+				auto d = masterDest->CreateStreamingDestination (inPort);
+				if (d) d->Start ();
+			}
 		}
+	}
+
+	SAMSubSession::~SAMSubSession ()
+	{
+		StopLocalDestination ();
 	}
 
 	std::shared_ptr<ClientDestination> SAMSubSession::GetLocalDestination ()
@@ -3433,7 +3761,8 @@ namespace client
 		if (destination != "")
 		{
 			i2p::data::PrivateKeys keys;
-			if (!keys.FromBase64 (destination)) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+			if (!ParseSAMPrivateDestination (destination, keys) || !keys.GetPublic ())
+				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			localDestination = i2p::client::context.FindLocalDestination (keys.GetPublic ()->GetIdentHash ());
 			// A second application cannot inherit a live destination's
 			// handlers, even when presenting the same key material.
@@ -3467,11 +3796,47 @@ namespace client
 					".  Try later");
 				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			}
+			if (localDestination)
+			{
+				// Offline key material must match or successfully renew the
+				// destination's current authorization; never report a session
+				// as active while silently ignoring a supplied delegation.
+				const auto current = localDestination->GetPrivateKeysSnapshot ();
+				if (!current) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+				if (keys.IsOfflineSignature ())
+				{
+					if (!current->IsOfflineSignature ()
+						|| keys.GetOfflineSignature () != current->GetOfflineSignature ())
+					{
+						if (!current->IsOfflineSignature ()
+							|| !localDestination->UpdateOfflineSignature (keys))
+							return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+					}
+				}
+				const auto suppliedB33 = keys.GetB33OfflineKeys ();
+				if (suppliedB33.GetLen ())
+				{
+					const auto & currentB33 = current->GetB33OfflineKeys ();
+					if (currentB33.GetLen () != suppliedB33.GetLen ()
+						|| memcmp (currentB33.GetBuffer (), suppliedB33.GetBuffer (), suppliedB33.GetLen ()) != 0)
+						return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+				}
+			}
 			if (!localDestination)
-				localDestination = m_IsSingleThread
-					? i2p::client::context.CreateNewLocalDestination (
-						  GetIOService (), keys, desiredPublic, destinationOptions)
-					: i2p::client::context.CreateNewLocalDestination (keys, desiredPublic, destinationOptions);
+			{
+				try
+				{
+					localDestination = m_IsSingleThread
+						? i2p::client::context.CreateNewLocalDestination (
+							  GetIOService (), keys, desiredPublic, destinationOptions)
+						: i2p::client::context.CreateNewLocalDestination (keys, desiredPublic, destinationOptions);
+				}
+				catch (const std::exception &)
+				{
+					LogPrint (eLogError, "SAM: Destination creation failed");
+					return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+				}
+			}
 		}
 		else // transient
 		{
@@ -3481,18 +3846,30 @@ namespace client
 			if (!params.IsEmpty ())
 			{
 				auto signatureTypeStr = params[SAM_PARAM_SIGNATURE_TYPE];
-				if (!signatureTypeStr.empty ())
+				if (!signatureTypeStr.empty () && !ResolveSignatureType (signatureTypeStr, signatureType))
 				{
-					if (!ResolveSignatureType (signatureTypeStr, signatureType))
-						LogPrint (eLogWarning, "SAM: ", SAM_PARAM_SIGNATURE_TYPE, " is invalid ", signatureTypeStr);
+					LogPrint (eLogWarning, "SAM: Invalid SIGNATURE_TYPE");
+					return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 				}
-				params.Get (SAM_PARAM_CRYPTO_TYPE, cryptoType);
+				if (!ResolveSAMCryptoType (params, cryptoType))
+				{
+					LogPrint (eLogWarning, "SAM: Invalid CRYPTO_TYPE");
+					return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+				}
 			}
-			localDestination = m_IsSingleThread
-				? i2p::client::context.CreateNewLocalDestination (GetIOService (), desiredPublic, signatureType,
-					  cryptoType, destinationOptions)
-				: i2p::client::context.CreateNewLocalDestination (
-					  desiredPublic, signatureType, cryptoType, destinationOptions);
+			try
+			{
+				localDestination = m_IsSingleThread
+					? i2p::client::context.CreateNewLocalDestination (GetIOService (), desiredPublic, signatureType,
+						  cryptoType, destinationOptions)
+					: i2p::client::context.CreateNewLocalDestination (
+						  desiredPublic, signatureType, cryptoType, destinationOptions);
+			}
+			catch (const std::exception &)
+			{
+				LogPrint (eLogError, "SAM: Destination creation failed");
+				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+			}
 		}
 		if (localDestination)
 		{
@@ -3503,7 +3880,8 @@ namespace client
 			session->principal = principal;
 			session->Delivery = defaults;
 			std::unique_lock<std::mutex> l (m_SessionsMutex);
-			if (m_Auth && !m_Auth->Active (principal)) return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
+			if (m_Auth && !m_Auth->Active (principal))
+				return i2p::unexpected (SAMSessionCreateError::InvalidDestination);
 			auto ret = m_Sessions.emplace (id, session);
 			if (!ret.second) return i2p::unexpected (SAMSessionCreateError::DuplicateId);
 			// Transfer one destination reference only after winning insertion.

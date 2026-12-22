@@ -123,10 +123,11 @@ namespace client
 	/*
 	 * Bounded line accumulator for the command channel.
 	 *
-	 * Feed() never stores more than one command line plus its terminator,
-	 * so a peer that sends no newline is disconnected instead of growing
-	 * memory, and a pipelined burst keeps its remaining complete lines
-	 * queued.
+	 * Feed() keeps a completed line plus a bounded pending tail, so a read
+	 * that finishes a near-limit line still preserves the following line
+	 * without allowing unbounded growth. A newline-free line past the
+	 * limit, or a tail that cannot fit the bounded storage, is an
+	 * Overflow. Complete lines stay queued for TakeLine().
 	 */
 	class BOBCommandLineReader
 	{
@@ -139,15 +140,25 @@ namespace client
 		};
 
 		Result Feed (std::string_view bytes);
-		bool HasCompleteLine () const { return m_Pending.find ('\n') != std::string::npos; }
+		bool HasCompleteLine () const
+		{
+			return m_HasCompletedLine || m_Pending.find ('\n') != std::string::npos;
+		}
 		// Removes and returns the first complete line without its CR/LF
 		// ending.
 		std::string TakeLine ();
-		void Clear () { m_Pending.clear (); }
-		size_t GetPendingSize () const { return m_Pending.size (); }
+		void Clear ()
+		{
+			m_Pending.clear ();
+			m_CompletedLine.clear ();
+			m_HasCompletedLine = false;
+		}
+		size_t GetPendingSize () const { return m_Pending.size () + (m_HasCompletedLine ? m_CompletedLine.size () : 0); }
 
 	private:
 		std::string m_Pending;
+		std::string m_CompletedLine;
+		bool m_HasCompletedLine = false;
 	};
 
 	enum class BOBPortResult
@@ -314,6 +325,11 @@ namespace client
 	};
 
 	class BOBCommandChannel;
+	/// One local command session. Replies share one streambuf, so a
+	/// handler writes exactly one reply and Send() serializes it; the
+	/// next queued line is only processed after an async write completes.
+	/// Normal socket errors close the session; protocol errors are
+	/// returned as ERROR lines without retaining operands.
 	class BOBCommandSession : public std::enable_shared_from_this<BOBCommandSession>
 	{
 		enum class TunnelType
