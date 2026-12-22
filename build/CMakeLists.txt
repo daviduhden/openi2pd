@@ -120,6 +120,11 @@ if(WITH_FUZZERS AND (NOT WITH_ADDRSANITIZER OR NOT WITH_UNDEFSANITIZER))
     "WITH_FUZZERS requires WITH_ADDRSANITIZER=ON and WITH_UNDEFSANITIZER=ON; "
     "an uninstrumented library archive would make the fuzzers report false success.")
 endif()
+if(WITH_FUZZERS AND NOT WITH_TORRENTS)
+  message(FATAL_ERROR
+    "WITH_FUZZERS requires WITH_TORRENTS=ON; torrent fuzz targets compile "
+    "out to no-op stubs when the BitTorrent client is disabled.")
+endif()
 # A static executable and a sanitizer runtime cannot be combined
 # portably: the sanitizer needs its own shared runtime and `-static`
 # conflicts with it. Fail instead of silently producing a partially
@@ -223,9 +228,15 @@ endif()
 if(ANDROID)
   set(I2PD_BUILD_TUI OFF)
   # Android uses the JNI shared library; there is no supported
-  # standalone Android daemon executable. The app wrapper already forces
-  # this off, and the manual native CI build must use the same graph.
+  # standalone Android daemon executable, host library install surface,
+  # tools or tests. The app wrapper already forces this graph, and the
+  # manual native CI build must use the same graph.
   set(WITH_BINARY OFF CACHE BOOL "Build the router executable" FORCE)
+  set(WITH_LIBRARY OFF CACHE BOOL "Install libraries and headers" FORCE)
+  set(I2PD_BUILD_TOOLS OFF CACHE BOOL "Build i2pd auxiliary tools" FORCE)
+  set(WITH_TORRENTS ON CACHE BOOL "Include the BitTorrent client" FORCE)
+  set(WITH_UPNP ON CACHE BOOL "Include support for the UPnP client" FORCE)
+  set(BUILD_TESTING OFF CACHE BOOL "Build unit and protocol tests" FORCE)
 endif()
 
 if(I2PD_BUILD_JNI AND NOT ANDROID)
