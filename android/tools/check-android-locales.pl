@@ -238,7 +238,7 @@ sub check_string_catalogs {
 # quantities the language actually uses, and keep the same placeholders
 # as the base form. Android selects only `other` for Chinese cardinal
 # plurals; requiring a synthetic `one` entry creates an unused-resource
-# Lint warning, and extra Spanish/Russian quantities are equally unused.
+# Lint warning. Spanish also requires many on the current SDK.
 sub check_base_plurals {
     my ( $base_plurals, $quantities ) = @_;
     for my $name ( sort keys %$base_plurals ) {
@@ -269,7 +269,7 @@ sub check_plural_catalogs {
 
     my %plural_counts = (
         en      => [qw(one other)],
-        es      => [qw(one other)],
+        es      => [qw(one many other)],
         ru      => [qw(one few many other)],
         'zh-CN' => [qw(other)]
     );
@@ -608,7 +608,8 @@ policy tokens;
 
 positional placeholders in the source catalog and in every translation, with
 plural resources present in each catalog and using exactly the quantity forms
-the language needs (C<one>/C<other>, plus C<few>/C<many> for Russian, and
+the language needs (C<one>/C<other>, plus C<many> for Spanish,
+C<few>/C<many> for Russian, and
 C<other> only for Chinese), and with ASCII hyphen numeric ranges rejected in
 favor of the typographic en dash;
 

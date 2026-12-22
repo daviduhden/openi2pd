@@ -1577,7 +1577,7 @@ sub android_locale_plural_fixtures {
     );
     my %quantities = (
         en      => [qw(one other)],
-        es      => [qw(one other)],
+        es      => [qw(one many other)],
         ru      => [qw(one few many other)],
         'zh-CN' => [qw(other)]
     );
@@ -1589,7 +1589,7 @@ sub android_locale_plural_fixtures {
     );
     my %words = (
         en      => { one => 'item', other => 'items' },
-        es      => { one => 'elemento', other => 'elementos' },
+        es      => { one => 'elemento', many => 'elementos', other => 'elementos' },
         ru      => {
             one   => 'элемент',
             few   => 'элемента',
@@ -1697,17 +1697,26 @@ sub android_locale_plural_fixtures {
     my $es_path = File::Spec->catfile( $res, $dirs{es}, 'strings.xml' );
     my $es_other = qq{<item quantity="other">%1\$d elementos</item>};
     my $es_many  = qq{<item quantity="many">%1\$d elementos</item>};
+    my $es_missing = $catalog_xml->('es');
+    ok( $es_missing =~ s/\Q$es_many\E//x, 'removed Spanish many' );
+    write_file( $es_path, $es_missing );
+    ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
+    is( $code, 1, 'Spanish many is required by Android Lint' );
+    like( $out, qr/missing[ ]es[ ]plurals[ ]probe[ ]quantity=many/x,
+        'missing Spanish quantity is diagnosed' );
+
+    my $es_few = qq{<item quantity="few">%1\$d elementos</item>};
     my $es_extra = $catalog_xml->('es');
     ok(
-        $es_extra =~ s/\Q$es_other\E/$es_other$es_many/x,
-        'mutated Spanish plural with an extra many category'
+        $es_extra =~ s/\Q$es_other\E/$es_other$es_few/x,
+        'mutated Spanish plural with an extra few category'
     );
     write_file( $es_path, $es_extra );
     ( $code, $out ) = run_checker( $locale_checker, '--root', $android );
-    is( $code, 1, 'locale checker rejects extra Spanish many quantity' );
+    is( $code, 1, 'locale checker rejects extra Spanish few quantity' );
     like(
         $out,
-        qr/unsupported[ ]es[ ]plurals[ ]probe[ ]quantity=many/x,
+        qr/unsupported[ ]es[ ]plurals[ ]probe[ ]quantity=few/x,
         'unused Spanish quantity diagnostic is explicit'
     );
     write_file( $es_path, $catalog_xml->('es') );
@@ -2323,7 +2332,7 @@ sub native_locale_path_fixtures {
     );
     my %quantities = (
         en      => [qw(one other)],
-        es      => [qw(one other)],
+        es      => [qw(one many other)],
         ru      => [qw(one few many other)],
         'zh-CN' => [qw(other)]
     );
@@ -2335,7 +2344,7 @@ sub native_locale_path_fixtures {
     );
     my %words = (
         en      => { one => 'item', other => 'items' },
-        es      => { one => 'elemento', other => 'elementos' },
+        es      => { one => 'elemento', many => 'elementos', other => 'elementos' },
         ru      => {
             one   => 'элемент',
             few   => 'элемента',

@@ -150,10 +150,13 @@ public final class LocaleResourceTest {
         assertEquals(one, ru.getResources().getQuantityString(R.plurals.torrent_count, 21));
         assertEquals(few, ru.getResources().getQuantityString(R.plurals.torrent_count, 22));
         assertEquals(many, ru.getResources().getQuantityString(R.plurals.torrent_count, 11));
-        // Spanish has one/other; Simplified Chinese uses one text form.
+        // Spanish many and other share the plural template. Older
+        // Android releases can select other for both counts.
         Configuration esConfig = new Configuration(base.getResources().getConfiguration());
         esConfig.setLocale(Locale.forLanguageTag("es-ES"));
         Context es = base.createConfigurationContext(esConfig);
+        assertEquals(es.getResources().getQuantityString(R.plurals.torrent_count, 2),
+                es.getResources().getQuantityString(R.plurals.torrent_count, 1_000_000));
         assertTrue("Spanish plural forms must differ",
                 !es.getResources()
                         .getQuantityString(R.plurals.torrent_count, 1)

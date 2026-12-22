@@ -932,8 +932,9 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 
 - Counts use `<plurals>` in all four locales (ru one/few/many/other) and
   `getQuantityString`; never concatenate a number with an English plural.
-  The locale guard models Android quantity categories per locale: English and
-  Spanish use one/other, Russian uses one/few/many/other, and Simplified
+  The locale guard models Android quantity categories per locale. English uses
+  one/other and Spanish uses one/many/other.
+  Russian uses one/few/many/other, and Simplified
   Chinese uses other only. Do not restore Chinese `one` entries to appease a
   checker; Android Lint treats them as unused.
   Placeholders are positional (`%1$s`). User-visible validation errors use

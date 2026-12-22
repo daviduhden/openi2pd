@@ -82,8 +82,9 @@ the text crosses a protocol/IPC boundary.
   every printf conversion in count and type. Use positional Android tokens
   (`%1$s`, `%2$d`) and never add a bare `%s`.
 - Native catalogs use Russian one/few/many forms, Spanish two forms and one
-  Simplified Chinese form. Android uses one/other for English and Spanish,
-  one/few/many/other for Russian, and other only for Simplified Chinese.
+  Simplified Chinese form. Android uses one/other for English,
+  one/many/other for Spanish, one/few/many/other for Russian,
+  and other only for Simplified Chinese.
   Do not add a synthetic Chinese `one` item: Lint reports it as unused.
 - UTF-8 without BOM, LF endings and natural target-language terminology.
   Product/protocol identifiers and file names stay verbatim.
@@ -296,7 +297,8 @@ affirmative keys in localized confirmation prompts.
   `docs/i18n.md` is the single policy page and must be linked from README,
   `docs/index.md` and the configuration table.
 - Native plural arity differs from Android quantity categories. The locale
-  checker enforces `one`/`other` for en/es, `one`/`few`/`many`/`other` for ru,
+  checker enforces `one`/`other` for en, `one`/`many`/`other` for es,
+  `one`/`few`/`many`/`other` for ru,
   and `other` only for zh-CN. Keep Chinese catalogs free of synthetic
   quantities that Android Lint reports as unused.
 - Documentation is English-only; store metadata is English-only unless a

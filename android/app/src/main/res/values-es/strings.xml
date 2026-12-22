@@ -263,6 +263,7 @@ Defines native Android application resources.
     <string name="logs_loading">Esperando al servicio del router…</string>
     <plurals name="logs_summary">
         <item quantity="one">Se muestra %1$d de %2$d</item>
+        <item quantity="many">Se muestran %1$d de %2$d</item>
         <item quantity="other">Se muestran %1$d de %2$d</item>
     </plurals>
     <string name="logs_cleared">Entradas de registro borradas.</string>
@@ -477,6 +478,7 @@ Defines native Android application resources.
 
     <plurals name="torrent_session_count">
         <item quantity="one">Sesión %1$s · %2$d torrent</item>
+        <item quantity="many">Sesión %1$s · %2$d torrents</item>
         <item quantity="other">Sesión %1$s · %2$d torrents</item>
     </plurals>
     <string name="torrent_creation_progress">Creando torrent: bytes procesados %1$d</string>
@@ -503,6 +505,7 @@ Defines native Android application resources.
     <string name="torrent_session">Elegir sesión de torrents</string>
     <plurals name="torrent_count">
         <item quantity="one">Torrent: %1$d</item>
+        <item quantity="many">Torrents: %1$d</item>
         <item quantity="other">Torrents: %1$d</item>
     </plurals>
 
@@ -790,6 +793,7 @@ Defines native Android application resources.
     <string name="runtime_admin_reseed_confirm">¿Contactar ahora con los servidores de reseed configurados? Puede tardar varios minutos y se ejecuta en segundo plano.</string>
     <plurals name="runtime_admin_reseed_status">
         <item quantity="one">Fase %1$s · %2$d intento · %3$d correcto</item>
+        <item quantity="many">Fase %1$s · %2$d intentos · %3$d correctos</item>
         <item quantity="other">Fase %1$s · %2$d intentos · %3$d correctos</item>
     </plurals>
     <string name="runtime_admin_reseed_error">Último error: %1$s</string>
