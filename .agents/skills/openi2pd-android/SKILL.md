@@ -978,6 +978,13 @@ does not resolve intentional ABI coverage or AGP deprecation findings.
 - A second same-UID process is not a privilege boundary; keep SAF authority
   and router/presentation split claims separate from Android UID isolation.
 
+- Current Android source namespace is `dev.uhden.i2pd.router` and the
+  installation ID is `dev.uhden.i2pd`; historical `org.openi2pd.router`
+  rows are superseded. Keep exported Intent action strings and extra
+  names stable. Android 51176338356 on 4984bc2bf validated build, JVM
+  tests, Lint, locale fixtures and API 29 UI; upgrade and signing paths
+  remain separate evidence.
+
 ## Do not
 
 - Do not compile, run Gradle, unit/instrumentation tests, Lint, an emulator or

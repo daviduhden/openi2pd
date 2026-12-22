@@ -28,7 +28,7 @@ provenance.
 | C++/ABI identifiers | `libi2pd`, `libi2pdclient`, `i2p::...` namespaces, installed headers | **Retained** for ABI/source compatibility |
 | Executable | `i2pd` | **Retained temporarily**; rename requires a migration/alias plan (TODO REBRAND-005) |
 | Config/data paths | `i2pd.conf`, `~/.i2pd`, `/var/lib/i2pd`, `i2pd.log`, `i2pd-tui.sock` | **Retained temporarily**; migration plan required (TODO REBRAND-006) |
-| Android application identity | `org.purplei2p.i2pd`, PurpleI2P package/namespace | Namespace renamed to `org.openi2pd.router`; application ID is `dev.uhden.i2pd` (historical audit row retained) |
+| Android application identity | `org.purplei2p.i2pd`, PurpleI2P package/namespace | Historical namespace `org.openi2pd.router` was superseded: the current namespace is `dev.uhden.i2pd.router` and application ID is `dev.uhden.i2pd` (Android build, JVM tests, Lint and API 29 UI passed on 4984bc2bf; upgrade behavior remains unvalidated) |
 | Android visible name | `i2pd` | **Renamed** to `openi2pd` |
 | Visual identity | i2pd/PurpleI2P app icon, docs logo, favicon, screenshots | **Replaced with the supplied openi2pd mark** |
 | Service description | `C++ daemon ...` | **Renamed** to `openi2pd router`; the temporary `open-i2pd.service` alias was removed because no packaged upgrade path owned it |

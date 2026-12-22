@@ -424,6 +424,12 @@ display pending or failed settings writes alongside the applied values.
   Keep a real successful connect/request/reconnect path beside the policy
   regression (`TF-059`).
 
+- `TuiProtocol.h` parser branches run inside one large function; MSVC
+  C4456 is fatal under `/WX`, so inner locals such as comment
+  separators and comment IDs need distinct names from outer `separator`
+  and `id`. Keep `Put` as the terminal-control backstop even when layout
+  helpers operate on already-sanitized text.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, the console, sanitizers,

@@ -2951,3 +2951,13 @@ OpenBSD and Windows gates. Verify Android source package migration on
 both ABIs, including Binder and SAF, and test upgrades with retained
 app data and existing launcher and Quick Settings shortcuts. Keep
 macOS and 32-bit validation gaps explicit.
+
+## After the 4984bc2bf manual matrix
+
+Compare the successor run across Linux, both OpenSSL branches, OpenBSD,
+Windows MSVC/MinGW, sanitizers, Perl quality and packaging. Confirm the
+test fixtures compile into CTest execution before drawing any runtime or
+sanitizer conclusion. Keep Android migration/signing gaps and the
+uncompleted OpenBSD/OpenSSL 3 GCC results explicit. The new static IPC
+and CMake fixes require fresh compilation and tests; do not claim they
+are validated from source review.

@@ -852,6 +852,19 @@ and termination stack still do not identify the failing initializer.
   read-only. `security-integration-static` checks the file-level contracts;
   new manual workflow runs must be recorded separately from local checks.
 
+- Fixing an early compile stop exposes previously unbuilt test
+  translation units. Qualify project namespace helpers at every test
+  call site, split hex escapes from following identifier letters, guard
+  nonempty vectors before `.back()`, never use Windows macros such as
+  `near`/`far` as locals, and choose MinGW-present enum bits. MSVC `/WX`
+  makes C4456 shadowing fatal; rename inner locals.
+- Workflow text checkers must join shell backslash-newline
+  continuations before parsing lists, reject numeric/embedded shell
+  redirections as JUnit paths, require `set -euo pipefail` in evidence
+  steps, check resolved tool paths, and never append an empty
+  `LD_LIBRARY_PATH` component. Perl::Critic rejects ambiguous names such
+  as `record`; use a domain name such as `identity_step`.
+
 ## Do not
 
 - Do not compile, configure, run CTest, sanitizers, fuzzers, Gradle or dynamic

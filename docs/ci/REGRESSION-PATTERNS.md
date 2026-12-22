@@ -1170,3 +1170,18 @@ For named native entry points, compare the Java package, source tree,
 AIDL descriptors, native lookup strings and emitted JNI prefix. Check
 the names of the synthetic report suites and the real suites together.
 A matching application ID does not establish a matching class name.
+
+## CI and IPC regressions after 4984bc2bf
+
+For workflow shell snippets parsed as text, normalize backslash-newline
+continuations before tokenizing and treat leading numeric redirections
+(`2>`, `2>&1`, `1>log`) or embedded unquoted `<`/`>` as operators, not
+report paths. Require `set -euo pipefail` in `if: always()` evidence
+steps, avoid empty path components in `LD_LIBRARY_PATH`, and check the
+resolved tool path instead of an always-true nonempty string.
+
+For single-flight storage request completion, cancellation advice is
+first-wins for the one pending slot; stale/replayed IDs consume the
+same violation budget in every worker. Authorized flat DHT leaves
+must use the same authority predicate for open, replace and remove.
+Capture descriptor presence before closing/resetting a received `fd`.

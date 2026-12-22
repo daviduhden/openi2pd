@@ -17,9 +17,9 @@ matrix.
 | Dependency | Minimum | Why this minimum | Used by |
 |---|---|---|---|
 | C++ compiler | GCC 13, Clang 17, MSVC 19.35 (VS 2022 17.5) | C++23 language/library baseline (`std::jthread`, `std::span`, concepts, `std::atomic_ref`, `std::filesystem`, `std::endian`/`std::byteswap`); the portable `i2p::expected` shim remains only for the OpenBSD base libc++ gap | Everything |
-| CMake | 3.24 | Modern target/usage requirements, `install(EXPORT)`, `CMakePackageConfigHelpers` and `CMAKE_TRY_COMPILE_TARGET_TYPE`; available on all supported platforms | Build |
+| CMake | 3.24 | Modern target/usage requirements, `install(EXPORT)`, `CMakePackageConfigHelpers` and `CMAKE_TRY_COMPILE_TARGET_TYPE`; available on all supported platforms. The optional Ninja presets use schema 5 and therefore require CMake 3.25 when `cmake --preset` is used; direct configuration keeps the 3.24 floor. | Build |
 | Ninja | 1.10 | Generator for the POSIX make front-end; CMake's `Unix Makefiles` generator emits GNU make syntax | Build front-end |
-| Boost | 1.74 for program_options; 1.81 with torrents | `Boost::program_options` supplies the core compiled dependency; Asio/Beast/property_tree/algorithm are header-only. Torrent RPC additionally links the compiled `Boost::json` and `Boost::url` libraries. `Boost.Container` is linked when the host ships it because a static Boost.JSON needs its out-of-line `pmr` symbols; shared builds normally resolve it transitively, while a static configure fails clearly when it is absent. The joint torrent dependency floor is 1.81; including their public headers alone does not supply implementations. | `libi2pd`, `libi2pd_client` |
+| Boost | 1.74 for program_options; 1.81 with torrents | `Boost::program_options` supplies the core compiled dependency; Asio/Beast/property_tree/algorithm are header-only. Torrent RPC additionally links the compiled `Boost::json` and `Boost::url` libraries. `Boost.Container` is linked when the host ships it because a static Boost.JSON needs its out-of-line `pmr` symbols; when the producer links it, the installed package config requires the same component instead of leaving it optional. Shared builds normally resolve it transitively, while a static configure fails clearly when it is absent. The joint torrent dependency floor is 1.81; including their public headers alone does not supply implementations. | `libi2pd`, `libi2pd_client` |
 | OpenSSL | 3.0.2 minimum; feature-probed 4.x | EVP/provider/KDF/param-building APIs used by the supported code paths. OpenSSL 4.0 removed fixed TLS version methods, opaque ASN.1 strings, engine/custom-method APIs and several deprecated entry points; the tree uses `TLS_method()`/Asio role contexts, ASN.1 accessors and provider fetches. CMake reads the selected headers directly, runs compile-only feature probes and one linked modern-API probe, and caches a backend/probe stamp so a reused build directory cannot mix OpenSSL and LibreSSL answers. Ed25519ph/type 8 uses plain Ed25519; ML-KEM remains a runtime-gated 3.5+ feature. | `libi2pd`, `libi2pd_client`, daemon, tools |
 | LibreSSL | 4.0 (OpenBSD 7.7+) | SHA-1/SipHash/Ed25519 APIs used by the code; the pre-4.0 in-place ChaCha20-Poly1305 workaround is gone. CMake reads `LIBRESSL_VERSION_TEXT` from the selected `opensslv.h` rather than treating the frozen compatibility version as an OpenSSL release. Feature probes select legacy EC/RSA accessors only where the provider API is absent; both `SSL_set1_dnsname` and `SSL_set1_host` are probed and a backend with neither fails configure. PQ code remains capability-gated. | OpenBSD builds |
 | zlib | 1.2.11 | `inflateInit2`, raw-deflate SU3 ZIP handling; enforced by CMake | `libi2pd`, tests |
@@ -69,9 +69,11 @@ without ML-KEM:
   `EVP_MD_fetch`, `EVP_CIPHER_fetch`, `EVP_KDF_fetch`, `EVP_EC_gen`,
   `ASN1_STRING_get0_data`, `TLS_method`, `SSL_set1_dnsname` and
   `SSL_set1_host`. OpenSSL must provide the modern probes; LibreSSL keeps the
-  small legacy fallback branches. One combined link probe checks the required
-  modern API surface, and the cached answers are bound to a backend, toolchain
-  and flag stamp. These probes never execute a target binary.
+  small legacy fallback branches. One combined link probe references every
+  selected linked capability (`EVP_EC_gen`, the chosen hostname setter and
+  probed SipHash as well as provider fetches), and the cached answers are
+  bound to a backend, toolchain and flag stamp. These probes never execute a
+  target binary.
 - `I2PD_OPENSSL_EXPECT` / `I2PD_OPENSSL_EXPECT_VERSION` are optional CI guards
   that fail configuration when the selected backend is not the intended one.
 - `OPENSSL_VERSION_NUMBER` / `LIBRESSL_VERSION_NUMBER` guards remain only where

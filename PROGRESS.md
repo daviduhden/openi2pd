@@ -102,7 +102,9 @@ for current work.
 - Audited brand references and created `docs/REBRANDING.md`.
 - Android applicationId/namespace changed to `org.openi2pd.router`; Java
   packages, manifest and JNI symbols updated. This is a breaking install
-  identity change, documented for migration.
+  identity change, documented for migration. (Superseded by `83f50d921` and
+  `010c05c5b`: the current application ID is `dev.uhden.i2pd` and the current
+  namespace is `dev.uhden.i2pd.router`.)
 - Added neutral placeholder icon (`contrib/artwork/open-i2pd-icon.svg`),
   regenerated Android mipmaps, Windows icon, docs logo/favicon; removed old
   screenshots and WebView visuals.
@@ -10269,3 +10271,33 @@ locale checker and its two fixture producers now require Spanish many.
 Static cross-review covered the package roots, native lookup strings,
 build and test registration, error paths and consumers. No local
 compilation or tests. Pending CI compilation and Pending CI tests.
+
+## December 22 manual CI follow-up on 4984bc2bf (static)
+
+The [regression index](docs/BUILD-REGRESSIONS.md) records the exact
+runs and comparison points. Linux 51176321475, OpenSSL 4
+51176332490, OpenSSL 3 Clang 51176326910, Validation 51176315220 and
+Windows 51176348325 exposed newly reached test compile failures after
+BUILD-041 compiled: unqualified netDb test symbols, a void
+`SetEnabled()` assertion, comment fixture declaration order and hex
+escapes, MinGW `near`/missing enum names, MSVC C4456 in
+`TuiProtocol.h`, GCC array-bounds in the LeaseSet regression and a
+GCC block-reader warning. All are corrected statically with focused
+regressions; no local build or test was run.
+
+Perl quality passed 2013 Test::More checks and failed Critic on the
+ambiguous `record` variable. The checker now handles continued
+sanitizer image loops, rejects FD/embedded redirection operands,
+requires `set -euo pipefail` in the identity step, validates the
+resolved symbolizer path and avoids empty `LD_LIBRARY_PATH` components.
+Static IPC review corrected first-live cancellation retention, stale
+reply violation accounting, authorized flat DHT metadata removal and
+descriptor-presence capture before closing replies. Static build review
+extended the linked OpenSSL probe, synchronized `Boost::Container`
+package discovery, preserved assertions in helper executables and added
+static RPM bundled notices. Android 51176338356 passed build, JVM tests,
+Lint and API 29 UI on 4984bc2bf, validating the namespace migration and
+Spanish plural corrections; signing was skipped and upgrade behavior
+remains unvalidated. OpenBSD and both OpenSSL 3 compilers later completed
+with the same fixture compile failures and no additional diagnostic.
+Pending CI compilation and Pending CI tests.

@@ -635,6 +635,14 @@ the direct file as a fallback.
   logging, Linux supervisor confinement and Windows monitor/restart loops
   remain open review boundaries.
 
+- `StorageRequestSequence` retains the first live pending cancellation;
+  a lower/later future ID cannot overwrite it. Stale/replayed request
+  IDs must charge the same `MAX_PROTOCOL_VIOLATIONS` budget in torrent
+  and router workers as in data-storage. Authorized flat DHT metadata
+  must use the same authority predicate for open, replace and remove.
+  Capture descriptor presence before closing and resetting a received
+  `fd`; never re-read the stale integer during reply validation.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, process tests

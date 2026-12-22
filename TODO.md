@@ -1030,8 +1030,8 @@ they do not establish 2.14.0 compatibility. See NET-026.
 
 - [x] **[REBRAND-000]** Audit brand/identity references and create `docs/REBRANDING.md`.
   - Status Implemented; static classification complete.
-- [x] **[REBRAND-001]** Rename Android applicationId/namespace to `org.openi2pd.router` and update JNI/package references.
-  - Status Implemented / compile validation pending (no SDK).
+- [x] **[REBRAND-001]** Rename Android applicationId/namespace and update JNI/package references.
+  - Status Validated by CI on `4984bc2bf` for the current `applicationId "dev.uhden.i2pd"` and namespace `dev.uhden.i2pd.router` (historical namespace `org.openi2pd.router` superseded by `010c05c5b`); upgrade from older application IDs remains pending. Android build, JVM tests, Lint and API 29 UI passed in run 51176338356.
 - [x] **[REBRAND-002]** Replace legacy visual identity with neutral placeholder icons; remove old screenshots/logo references.
   - Status Implemented; PNG/ICO/vector generated; dynamic rendering not checked.
 - [x] **[REBRAND-003]** Remove personal upstream install/donation/team links from Android/docs.
@@ -3245,4 +3245,14 @@ boundaries open alongside the individual outstanding columns.
 | CI-1383 | Implemented / static, Pending CI tests | Check Perl quality, JUnit operands, sanitizer image inventories and Ninja failure propagation. |
 | IPC-1383 | Implemented / static, Pending CI tests | Reject cross-operation storage errors. Verify worker startup, channel retirement and later valid replies. |
 | TUI-1383 | Implemented / static, Pending CI tests | Check administrative restart with a waiting caller and control-safe ncursesw output. |
-| ANDROID-1383 | Implemented / static, Pending CI compilation, Pending CI tests | Build the renamed Java and AIDL packages, check both JNI ABIs and run Lint, locale fixtures and API 29 tests. Confirm upgrade behavior separately. |
+| ANDROID-1383 | Validated by CI on 4984bc2bf; upgrade behavior pending | Android run 51176338356 passed arm64/x86_64 build, JVM unit tests, Lint and API 29 UI/instrumentation; signing was skipped and upgrade migration remains unvalidated. |
+
+## Manual CI follow-up on 4984bc2bf (2026-12-22, static corrections)
+
+| ID | State | Acceptance |
+|---|---|---|
+| BUILD-042 | Implemented / static; Pending CI compilation; Pending CI tests | Rebuild all native lanes after test namespace qualification, private-comment assertion repair, comment fixture order/hex escapes, `near` rename, MinGW connectivity enum selection, MSVC C4456 renames, GCC nonempty-vector guards and the bounds-first NTCP2 block reader. Run CTest/sanitizers. |
+| CI-4984 | Implemented / static; Pending CI tests | Verify Perl::Critic naming, multiline sanitizer image parsing, FD/embedded redirection refusal, identity-step `set -euo pipefail`, resolved symbolizer path and no empty `LD_LIBRARY_PATH` segment; run workflow-static and maintenance fixtures. |
+| IPC-4984 | Implemented / static; Pending CI compilation; Pending CI tests | Verify first-live `StorageRequestSequence::Cancel`, stale-ID violation budget in torrent/router workers, authorized flat DHT metadata removal, and descriptor-presence capture before close in storage/supervisor clients. |
+| BUILD-4984 | Implemented / static; Pending CI compilation; Pending CI tests | Verify the combined OpenSSL link probe references all selected capabilities, installed package config requires `Boost::Container` when linked, assertion preservation covers helper executables, and the static RPM ships bundled notices. |
+| ANDROID-4984 | Implemented / static; Pending CI tests | Current namespace documentation matches `dev.uhden.i2pd.router`; future Android runs must still confirm upgrade behavior and signing when enabled. |

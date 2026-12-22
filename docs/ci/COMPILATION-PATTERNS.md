@@ -723,3 +723,22 @@ A local using directive in a helper cannot resolve free functions in
 main. Review pointer and span overloads at each call site. A passing
 fuzzer can use the fully qualified name while a separate unit test
 fails to compile. See [BUILD-041](../BUILD-REGRESSIONS.md).
+
+## Namespace and literal hazards in newly reached fixtures
+
+A local `using namespace` inside one function never reaches `main` or
+another anonymous helper; qualify project namespace symbols at each
+call site. C++ hex escapes consume following hexadecimal digits, so
+adjacent identifier text must be a separate string literal. GCC
+`-Warray-bounds` can reject `.back()` on a vector whose nonemptiness
+is not proven; assert the invariant before indexing instead of
+changing the fixture's intent. Windows headers define legacy macros
+such as `near`/`far`, so never use those spellings for locals in code
+compiled on both platforms, and MinGW headers may omit newer enum
+members such as `NLM_CONNECTIVITY_*_LOCAL`; exercise the same
+contract with universally present bits.
+
+Per-function MSVC C4456 shadowing is compile-fatal under `/WX`. Rename
+inner parser locals rather than suppressing the diagnostic. Check
+`git grep` for sibling declarations in the same function when adding
+nested parser branches.

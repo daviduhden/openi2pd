@@ -993,6 +993,12 @@ A typed null completion and an allocation exception are separate paths.
   metadata above roughly 64 GiB is still rejected fail-closed. Update the
   static assertions, fuzzer bounds and storage-worker tests together.
 
+- `TorrentCommentStore::Add` plans evictions before mutating rows;
+  protected local/hidden entries may leave no room, in which case the
+  refusal preserves rows, IDs and revision. With victims the vector
+  keeps capacity so moving the new row cannot throw and counters update
+  only after publication; keep the protected-row regression.
+
 ## Do not
 
 - Do not compile, run CTest, sanitizers, fuzzers, Gradle or dynamic project

@@ -3013,3 +3013,54 @@ was an unqualified ValidateNTCP2SessionConfirmedPayload at lines
 208 and 336 in tests/test-ntcp2-session-confirmed-payload.cpp.
 Both overloads now use i2p::transport explicitly. MSVC was canceled.
 Pending CI compilation.
+
+## BUILD-042 on 4984bc2bf
+
+Implemented / static. Pending CI compilation and Pending CI tests.
+These jobs stopped before CTest; the Android lane passed independently
+on the same revision.
+
+| Run | Configuration and affected jobs |
+|---|---|
+| 51176321475 | Linux GCC/Clang/reduced builds |
+| 51176332490 | OpenSSL 4 GCC/Clang |
+| 51176326910 | OpenSSL 3 GCC/Clang (both complete; GCC also hit CE-4984-04) |
+| 51176343491 | OpenBSD LibreSSL (same fixture errors only) |
+| 51176315220 | ASan+UBSan, UBSan and TSan sanitizer builds |
+| 51176348325 | Windows MSYS2 and MSVC |
+
+- CE-4984-01. `tests/test-netdb-store-lookup-hardening.cpp:669,675-677`
+  used `RouterPublicationTestAccess` and `DATABASE_STORE_*` from the
+  anonymous namespace after only importing `i2p::data`. Qualify the
+  helper with `i2p::` and the frame constants with `i2p::`; use
+  `std::memcpy` and `IdentHash::len`.
+- CE-4984-02. `tests/test-torrents-admission.cpp:1139` negated
+  `TorrentCommentStore::SetEnabled()`, whose return type is `void`.
+  Assert `!IsEnabled()` and unchanged `Revision()` after the refused
+  enable on a private torrent.
+- CE-4984-03. `tests/test-torrents-comments.cpp:96,131,163,166,176,180`
+  referenced `original` before its declaration; lines 576 and 635
+  used `"\xE2\x80\x8BAlice"`, where `A` is consumed as a hex digit.
+  Move the fixture declaration before first use, split the UTF-8
+  literal from `"Alice"`, preserve the normalized dedupe vectors and
+  extend the protected-row eviction fixture.
+- CE-4984-04. OpenSSL 4 GCC reported `-Werror=array-bounds` at
+  `tests/test-leaseset2-java213-regression.cpp:257,302` for
+  `tampered.back() ^= 1;`. Assert the vector is nonempty before
+  mutating its last byte; the test intent is unchanged.
+- CE-4984-05. MSVC job 158059038779 rejected C4456 at
+  `libi2pd/TuiProtocol.h:2292,2313` (`separator` and `id` shadowed
+  earlier function locals). Rename them to `commentSeparator` and
+  `commentId`.
+- CE-4984-06. MSYS2 Clang64 rejected `tests/test-bob-command.cpp:98-108`
+  because Windows headers define `near` as an empty macro; rename the
+  local reader to `nearLimit`.
+- CE-4984-07. MSYS2 Clang64 lacks `NLM_CONNECTIVITY_IPV4_LOCAL` and
+  `NLM_CONNECTIVITY_IPV6_LOCAL` in its netlistmgr.h. Use the
+  universally declared IPv4/IPv6 subnet capability bits to exercise
+  the same offline mapping contract in `tests/test-win32-com-contracts.cpp`.
+
+No failure in these jobs attributed to a runtime assertion,
+sanitizer report, OOM or network condition. The Windows MSVC tests
+and late targets were not reached; keep them pending on the corrected
+revision.

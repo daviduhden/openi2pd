@@ -3730,3 +3730,33 @@ When moving Android sources, verify all Java and AIDL source sets, the
 standalone probe, JNI names and class lookup strings, generated headers,
 fixture producers, XML views and test report selectors. Preserve the
 installation ID and stable Intent actions and extras separately.
+
+## December 22 manual CI follow-up on `4984bc2bf` (static)
+
+Newly reached translation units expose fixture-only compile failures
+that earlier stops hid. Qualify namespace symbols at every test call
+site, split C++ hex escapes from following identifier letters, assert
+nonemptiness before `.back()` when GCC's optimizer can prove an empty
+path, and never use Windows legacy macro names (`near`, `far`) as local
+identifiers. MinGW headers may omit newer enum members; use values
+present on every supported SDK. MSVC `/WX` treats C4456 shadowing as an
+error, so rename inner parser locals rather than suppressing it.
+
+Workflow source checkers that parse shell lists must join
+backslash-newline continuations before extracting operands, must reject
+numeric or embedded redirections as JUnit paths, and must require
+`set -euo pipefail` in evidence steps. Never add an empty component to
+`LD_LIBRARY_PATH`; resolve tool paths rather than testing an always
+nonempty string.
+
+For single-flight IPC request sequences, only the first live
+cancellation is retained and stale/replayed IDs consume the same
+violation budget in every worker. Authorized flat DHT metadata uses the
+same authority predicate for open, replace and remove. Capture
+descriptor presence before closing and resetting a received descriptor
+instead of re-reading a stale integer. The combined OpenSSL link probe
+must reference every capability the selected branch links, the
+installed CMake package config must follow whether `Boost::Container`
+was actually used by the producer, and helper test executables keep
+assertions enabled. The static RPM must install the bundled third-party
+notice inventory (`contrib/static/BUNDLED-NOTICES`).

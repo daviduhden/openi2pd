@@ -1718,3 +1718,28 @@ The current Lint requires many. Update both Perl fixture generators
 and retain the unsupported-category control with few. The earlier
 SAM and reduced TUI diagnostics did not recur in the available logs.
 See [external notices](../BUILD-REGRESSIONS.md). Pending CI tests.
+
+## CW-4984 warnings on 4984bc2bf and static follow-up
+
+Confirmed by CI on the observed revision; corrections await manual CI.
+
+- CW-4984-01 (GCC 13 floor). `libi2pd/NTCP2.h:340` emitted
+  `-Warray-bounds` while inlining `NTCP2BlockReader::Next()` for a
+  two-byte fixture. The subtraction-based check could also underflow
+  for an inconsistent cursor. Check `m_Payload.size()` before
+  subtracting the header width and read through a bounded `.first<3>()`
+  subspan. The nonzero-cursor regression in
+  `tests/test-ntcp2-session-confirmed-payload.cpp` covers a short
+  suffix after a complete Options block.
+- CW-4984-02 (MSVC /WX C4456). `libi2pd/TuiProtocol.h:2292,2313`
+  shadowed `separator`/`id`; renamed as recorded in CE-4984-05.
+- CW-4984-03 (GCC OpenSSL 4 `-Werror=array-bounds`).
+  `tests/test-leaseset2-java213-regression.cpp:257,302`; see
+  CE-4984-04.
+- CW-4984-04 (hex escape sequence out of range).
+  `tests/test-torrents-comments.cpp:576,635`; split the adjacent
+  string literals as recorded in CE-4984-03.
+- External tooling notices remain distinct: Landlock ABI 8 versus 10
+  on the runner, MSYS2 package advisories and Android Gradle/Lint
+  dependency notices are not project compiler warnings. No suppression
+  flag was added.

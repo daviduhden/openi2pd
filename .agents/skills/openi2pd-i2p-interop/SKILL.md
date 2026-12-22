@@ -868,6 +868,12 @@ a new advertised network capability.
   cooldown-bounded. The shared reserved table's 198.18.0.0/15 bound is
   `198.19.255.255`.
 
+- `NTCP2BlockReader::Next()` checks the payload length before
+  subtracting the 3-byte header width and reads the header through a
+  bounded `.first<3>()` view. Keep the nonzero-cursor short-suffix
+  regression; short Options blocks preserve the caller padding
+  snapshot and absent Options use local defaults.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, interop scripts, Java

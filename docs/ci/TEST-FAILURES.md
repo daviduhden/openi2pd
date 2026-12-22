@@ -2641,3 +2641,25 @@ passed Test::More. Artifact 17593483241 lists a single Perl::Critic
 finding in check-workflows.pl at line 601. Extract a positive operand
 predicate and reject empty reports even on ctest.exe. The sanitizer
 jobs hit BUILD-041 before CTest. No sanitizer result follows from this.
+
+## TF-4984 on 4984bc2bf
+
+Validation 51176315220 job 158058921830 passed Test::More (10 files,
+2013 tests) and failed Perl::Critic with exit code 2:
+
+```
+tools/scripts/check-workflows.pl:918:5: Ambiguously named variable "record"
+tools/scripts/check-workflows.pl:920:5: Ambiguously named variable "record"
+```
+
+The checker variable is renamed `identity_step` in the correction. The
+new sanitizer identity checks also normalize shell backslash
+continuations before extracting the image list, reject FD/embedded
+redirections in JUnit paths, require `set -euo pipefail`, and the
+workflow fixes remove the trailing empty `LD_LIBRARY_PATH` component.
+The sanitizer jobs failed only at BUILD-042 compilation; no sanitizer
+runtime result exists for this revision.
+
+Android 51176338356 passed both the arm64/x86_64 build/unit/Lint job and
+the API 29 UI job on this revision, including the Java package migration
+and Spanish `many` plural corrections. Signing remained skipped.

@@ -480,6 +480,13 @@ rejected session can increase the ticket count after a status read.
   shadow a local (`context`, `l`, `ind`) across nested scopes. A wire field
   still gets one cast at serialization, not a narrowed accumulator.
 
+- C++ hex escapes consume following hex digits; split `"\x..A"` into
+  `"\x.." "A"`. On GCC with optimization, assert vector nonemptiness
+  before `.back()` when the analyzer can prove an empty path. Windows
+  headers define `near`/`far` as empty macros, so never use those local
+  names. Bounds-check spans before subtracting a header width; read a
+  fixed header through a checked `.first<N>()`.
+
 ## Do not
 
 - Do not compile, configure, build, run CTest, sanitizers, fuzzers or

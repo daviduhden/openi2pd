@@ -3446,3 +3446,37 @@ findings. Distinguish a missing Options block from one too short to
 update policy, correlate refusals by operation as well as ID, and
 validate slot identity after wait before retiring a result. Runtime
 reproduction remains pending.
+
+## RT-4984 static IPC and TUI review
+
+Static findings only; no sanitizer or runtime trace established these
+paths. Pending CI compilation and Pending CI tests.
+
+- `StorageRequestSequence::Cancel` retained only one pending ID but
+  let a lower future ID overwrite an existing higher cancellation.
+  Preserve the first live cancellation and cover out-of-order future
+  advice in `tests/test-privsep-authorization.cpp`.
+- TorrentStorage and RouterStorage answered stale/replayed request IDs
+  without charging `loopViolations`, unlike DataStorage. Charge the
+  shared `MAX_PROTOCOL_VIOLATIONS` budget before sending the refusal.
+- `MetadataRemove` required `SafeMetadata`, while an authorized flat
+  DHT leaf (such as `legacy-cache`) is accepted by begin/open through
+  `authorizedDHT`. Pass that authority predicate to removal and add
+  the delegated DHT deletion/removal-read regression.
+- Descriptor-bearing storage replies were validated by inspecting the
+  raw `fd` value after closing it. Capture `hasDescriptor` before
+  close, reset the owned value to `-1`, and validate correlations
+  against the captured flag in TorrentStorageWorker, RouterStorage and
+  Supervisor.
+- The incoming garlic queue still invokes its scheduling callback while
+  holding the queue mutex. Production passes a deferred post and the
+  test pins the throwing-post contract; this remains an explicit
+  review boundary rather than a confirmed defect.
+- TUI layout helpers (`TruncateUtf8`, `WrapUtf8`, `TailUtf8`) can retain
+  raw control bytes while width uses `DisplayCodePoint`; current output
+  paths pass through `Terminal::Put`, which replaces controls. Review
+  direct callers before adding one that bypasses `Put`.
+- `WITH_HARDENING` adds `-D_FORTIFY_SOURCE=2` globally on GCC/Clang;
+  distribution hardening flags may already select a different level.
+  Do not weaken the level; review compiler/distro flag composition
+  before changing it, and treat it as a configure warning risk only.

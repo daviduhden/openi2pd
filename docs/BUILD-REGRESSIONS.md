@@ -59,3 +59,36 @@ and upstream Java deprecation and native access warnings. No suppression
 was added. MSVC completion, macOS and 32-bit coverage, the new Binder
 descriptors and long-running queue behavior remain open. No sanitizer
 stack or runtime crash was established by the compile failures.
+
+## December 22, 2026 follow-up on 4984bc2bf
+
+The observed revision is [4984bc2bfc43376b9e6171512c881e6cfc9a3439](https://github.com/daviduhden/openi2pd/commit/4984bc2bfc43376b9e6171512c881e6cfc9a3439).
+All corrections below await manual CI on the successor revision; no
+local compilation, test execution, sanitizer run or package run was
+performed.
+
+| ID and evidence | Cause and affected files | Correction and required regression |
+|---|---|---|
+| BUILD-042, confirmed by CI | Newly reached test translation units had unqualified `RouterPublicationTestAccess`/`DATABASE_STORE_*`; a void `SetEnabled()` assertion; `original` used before declaration and ambiguous `\x..A` hex escapes; MinGW `near` macro collision and missing `NLM_CONNECTIVITY_*_LOCAL`; MSVC C4456 in `TuiProtocol.h`; GCC array-bounds on `tampered.back()`; GCC array-bounds warning in `NTCP2BlockReader::Next()`. | Qualify test symbols, assert the observable private-comment state, move the fixture declaration and split hex literals, rename `nearLimit` and use universally declared subnet bits, rename inner TUI locals, guard nonempty vectors before `back()`, and make the block reader check bounds before forming a header view. Add the NTCP2 nonzero-cursor regression. Rebuild and run all native lanes. |
+| CI-4984, confirmed by CI and static review | Perl::Critic reported `record` as ambiguous in `check-workflows.pl`; the workflow checker consumed only the first line of a continued sanitizer image loop, accepted redirection tokens as JUnit paths, and did not require `set -euo pipefail` on the identity step; the symbolizer test was always true and `LD_LIBRARY_PATH` gained a trailing empty component. | Rename the checker variable, join shell continuations for the loop parser, reject FD/embedded redirections in JUnit operands, require the identity-step shell guard and upload directory, check the resolved clang path, and use conditional `:+` path joins. Extend the negative fixtures and re-run Perl quality/static checks. |
+| IPC-4984, confirmed by static review | `StorageRequestSequence::Cancel` let a lower future ID overwrite a pending higher cancellation; stale IDs in TorrentStorage/RouterStorage did not charge the violation budget; authorized flat DHT metadata could be written/read but not removed; reply handlers classified descriptor presence from stale `fd` values after closing. | Retain the first live cancellation, charge stale replies consistently, pass the authorized-DHT predicate to metadata removal, and capture descriptor presence before closing/resetting. Add sequence and delegated DHT removal regressions. |
+| BUILD-4984, confirmed by static review | The linked OpenSSL probe omitted `EVP_EC_gen`, hostname setters and SipHash; the exported package config treated a linked `Boost::Container` as optional; fixture/interop helper executables lacked assertion preservation; the static RPM omitted bundled third-party notices. | Reference every selected linked OpenSSL capability, export `Boost::Container` as a required component when the producer links it, enable test assertions for helper executables, and install `BUNDLED-NOTICES` in the static RPM with packaging checks. |
+| ANDROID-4984, preventive documentation | Historical rebranding rows still named `org.openi2pd.router` after the package move to `dev.uhden.i2pd.router`. | Mark historical rows and update the current namespace while preserving the stable installation ID and action strings. |
+
+## Configuration evidence
+
+| Run | Evidence on 4984bc2bf | Earlier comparison |
+|---|---|---|
+| [Linux](https://github.com/daviduhden/openi2pd/actions/runs/51176321475) | GCC 13, Clang 17 and reduced builds failed on test qualification/comment fixtures; install and both Java interoperability jobs passed. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860472205) |
+| [Linux OpenSSL 4](https://github.com/daviduhden/openi2pd/actions/runs/51176332490) | GCC similarly reached the tests and also reported the `test-leaseset2-java213-regression` array-bounds error under `-Werror`; Clang failed the same fixtures. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860483251) |
+| [Linux OpenSSL 3](https://github.com/daviduhden/openi2pd/actions/runs/51176326910) | Both Clang and GCC failed at the same test fixtures; GCC also reported the LeaseSet array-bounds error. No additional diagnostic appeared. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860477886) |
+| [Validation](https://github.com/daviduhden/openi2pd/actions/runs/51176315220) | All three sanitizer jobs failed at the same test compilation fixtures; Perl quality passed Test::More and failed Critic on the ambiguous `record` name; source docs, fuzz smoke and agent-skills static passed. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860503916) |
+| [Windows](https://github.com/daviduhden/openi2pd/actions/runs/51176348325) | MSYS2 failed on the new fixture qualification, `near`, and missing MinGW connectivity enum names; MSVC failed compiling `i2pd` on C4456; the compiled manual succeeded. | [92cd75e73](https://github.com/daviduhden/openi2pd/actions/runs/50918152805) |
+| [OpenBSD](https://github.com/daviduhden/openi2pd/actions/runs/51176343491) | LibreSSL job completed with the same test fixture compile errors and no additional diagnostic. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860488255) |
+| [Android](https://github.com/daviduhden/openi2pd/actions/runs/51176338356) | Validated by CI on 4984bc2bf: arm64/x86_64 build, JVM unit tests, Lint and API 29 UI/instrumentation passed; signing was skipped. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860498805) |
+| Packaging, instrumented TSan, agent knowledge | [Packaging 51176353086](https://github.com/daviduhden/openi2pd/actions/runs/51176353086), [TSan 51176357518](https://github.com/daviduhden/openi2pd/actions/runs/51176357518) and Agent Knowledge Validation 51176310055 succeeded on 4984bc2bf. | [993377e84](https://github.com/daviduhden/openi2pd/actions/runs/50860509179) |
+
+The earlier BUILD-041 qualification fix compiled; it did not validate the
+downstream suites. No sanitizer runtime trace, crash or OOM was produced by
+the compile stops. MSVC completion, strict-warning permutations and future
+Android signing coverage remain open.

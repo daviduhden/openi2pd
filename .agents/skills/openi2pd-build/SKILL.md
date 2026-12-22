@@ -390,7 +390,9 @@ the prepared target count from the exact published run count.
 - `i2pdConfig.cmake` requests the `Libraries`/`Development` package components,
   keeps the zlib and Boost floors, requests both OpenSSL components and treats
   a missing Development component as a normal not-found result instead of a
-  fatal `set_and_check` abort.
+  fatal `set_and_check` abort. It preserves whether the producer linked
+  `Boost::Container` by adding it to required components instead of leaving it
+  only optional.
 - The `default`/`portable`/`ci-linux` presets use schema 5 (CMake 3.25) and
   expose install presets; `portable` disables tests. Keep presets in sync with
   the documented option defaults.
@@ -561,6 +563,15 @@ the prepared target count from the exact published run count.
   `WARN_AS_ERROR`. Escape placeholders as `&lt;...&gt;` (or avoid angle
   brackets) in headers/protocol prose; comments-only edits can otherwise fail
   the source-docs lane (CE-012).
+
+- The combined linked OpenSSL probe must reference every selected
+  capability branch (`EVP_EC_gen`, the chosen `SSL_set1_*` hostname
+  setter and SipHash when probed), not only provider fetches. When the
+  producer links `Boost::Container`, append it to the exported required
+  Boost components instead of leaving it only optional in the installed
+  package config. Helper test executables and interop peers must receive
+  `i2pd_enable_test_assertions()`; the static RPM must install
+  `contrib/static/BUNDLED-NOTICES`.
 
 ## Do not
 
