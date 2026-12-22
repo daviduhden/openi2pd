@@ -18,6 +18,7 @@
 #include <vector>
 #include <cassert>
 #include <filesystem>
+#include <fstream>
 #include <string>
 #if defined(__linux__) && !defined(__ANDROID__)
 #include "../privsep/LinuxSandbox.h"
@@ -103,7 +104,13 @@ int main (int argc, char ** argv)
 		const auto inbox = root / ".openi2pd-state" / "inbox";
 		assert (::mkdir (inbox.c_str (), 0700) == 0);
 		const auto file = inbox / "one.torrent";
-		assert (i2p::torrents::WriteFileNoFollow (file, record.data (), record.size ()));
+		{
+			std::ofstream out (file, std::ios::binary | std::ios::trunc);
+			assert (out);
+			out.write (reinterpret_cast<const char *> (record.data ()), record.size ());
+			out.close ();
+			assert (out);
+		}
 		assert (worker.ReadInbox (true, restored, error));
 		assert (restored == std::vector<uint8_t> (record.begin (), record.end ()));
 		assert (worker.ReadInbox (false, restored, error) && restored.empty ());

@@ -12,6 +12,7 @@
 #include <exception>
 #include <limits>
 #include <mutex>
+#include <string_view>
 #if (defined(__linux__) || defined(__OpenBSD__)) && !defined(__ANDROID__) && !defined(I2PD_NO_PRIVSEP)
 #include "../privsep/Worker.h"
 #include "../privsep/Credentials.h"
@@ -53,6 +54,51 @@ struct TorrentStorageWorker::Impl
 	{
 		ready = false;
 		process.ChannelFd ().Close ();
+	}
+	// A failed Start is synchronous, not unwind: close the channel and reap
+	// the partial child so a retry cannot leave a second worker running.
+	void RetireFailedStart () noexcept
+	{
+		ready = false;
+		process.ChannelFd ().Close ();
+		try
+		{
+			process.Stop (1000);
+		}
+		catch (...)
+		{
+			try
+			{
+				process.Disown ();
+			}
+			catch (...)
+			{
+			}
+		}
+	}
+	// A malformed per-operation result violates the reply contract. Retire
+	// the channel instead of reusing a worker whose framing may be suspect.
+	void RetireMalformedReply (std::string_view detail, std::string & error)
+	{
+		ready = false;
+		process.ChannelFd ().Close ();
+		try
+		{
+			process.Stop (100);
+		}
+		catch (...)
+		{
+		}
+		error.assign (detail.data (), detail.size ());
+	}
+	// Every acknowledgement operation requires exactly the status byte
+	// already stripped by Exchange. Extra bytes mean a protocol violation,
+	// not a successful mutation, and retire the worker channel.
+	bool ExpectEmptyReply (const std::string & reply, std::string & error)
+	{
+		if (reply.empty ()) return true;
+		RetireMalformedReply ("invalid storage response", error);
+		return false;
 	}
 	struct ExceptionRetirement
 	{
@@ -222,9 +268,14 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 		error = "unsafe authorized storage root";
 		return false;
 	}
+	// A prior failed operation may have closed the channel while its child
+	// was still exiting; reap it before adopting or spawning another.
+	m_Impl->RetireFailedStart ();
 #if defined(__OpenBSD__)
-	// A slot is tied to one canonical path and directory identity.
-	// Refuse aliases before consuming a one-shot reservation.
+	// OpenBSD adopts a pre-created supervised broker channel instead of
+	// spawning after the core has pledged. A slot is tied to one
+	// canonical path and directory identity, so refuse aliases before
+	// consuming a one-shot reservation.
 	if (root.lexically_normal () != absolute)
 	{
 		error = "storage requires a canonical reserved root";
@@ -248,19 +299,30 @@ bool TorrentStorageWorker::Start (const std::filesystem::path & root, std::strin
 		error = child.error ();
 		return false;
 	}
+	// Linux/other POSIX spawns the worker and passes the authorized root
+	// descriptor with ConfigureTorrentStorage. The payload carries the
+	// canonical path and the root device/inode so the worker verifies it
+	// received the same directory the parent inspected.
 	m_Impl->process = std::move (*child);
 	PayloadWriter setup;
 	if (!setup.WritePath (absolute.string ()))
 	{
 		error = "storage root path exceeds the IPC bound";
+		m_Impl->RetireFailedStart ();
 		return false;
 	}
 	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_dev));
 	setup.WriteU64BE (static_cast<uint64_t> (rootStatus.st_ino));
 	std::string result;
-	const bool ok = m_Impl->Exchange (MessageType::ConfigureTorrentStorage, setup.Data (), rootFd.fd, result, error);
-	m_Impl->ready = ok;
-	return ok;
+	if (!m_Impl->Exchange (MessageType::ConfigureTorrentStorage, setup.Data (), rootFd.fd, result, error))
+	{
+		// Configure refusal or timeout must not leave the spawned worker
+		// alive for a later Start() to replace.
+		m_Impl->RetireFailedStart ();
+		return false;
+	}
+	m_Impl->ready = true;
+	return true;
 #endif
 #else
 	(void)root;
@@ -283,6 +345,7 @@ std::optional<uint64_t> TorrentStorageWorker::AvailableBytes ()
 	auto amount = reader.ReadU64BE ();
 	if (amount && reader.Done () && *amount <= (std::numeric_limits<uint64_t>::max () >> 20))
 		return *amount << 20;
+	m_Impl->RetireMalformedReply ("invalid storage capacity", error);
 #endif
 	return { };
 }
@@ -302,7 +365,7 @@ uint32_t TorrentStorageWorker::OpenScratch (std::string & error)
 	PayloadReader reader (reply);
 	auto id = reader.ReadU32 ();
 	if (id && *id && reader.Done ()) return *id;
-	error = "invalid scratch handle";
+	m_Impl->RetireMalformedReply ("invalid scratch handle", error);
 #else
 	error = "isolated torrent storage unavailable";
 #endif
@@ -338,7 +401,7 @@ uint32_t TorrentStorageWorker::Register (
 	auto id = reader.ReadU32 ();
 	if (!id || !*id || !reader.Done ())
 	{
-		error = "invalid storage handle";
+		m_Impl->RetireMalformedReply ("invalid storage handle", error);
 		return 0;
 	}
 	return *id;
@@ -370,7 +433,7 @@ bool TorrentStorageWorker::Read (uint32_t handle, uint64_t offset, std::span<uin
 	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
 	if (reply.size () != bytes.size ())
 	{
-		error = "invalid storage read length";
+		m_Impl->RetireMalformedReply ("invalid storage read length", error);
 		return false;
 	}
 	std::copy (reply.begin (), reply.end (), bytes.begin ());
@@ -402,8 +465,8 @@ bool TorrentStorageWorker::Write (uint32_t handle, uint64_t offset, std::span<co
 	std::string request = header.Data ();
 	if (!bytes.empty ()) request.append (reinterpret_cast<const char *> (bytes.data ()), bytes.size ());
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, std::move (request), -1, reply, error)
-		&& reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, std::move (request), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)handle;
 	(void)offset;
@@ -427,13 +490,19 @@ bool TorrentStorageWorker::Release (uint32_t handle, std::string & error)
 	request.WriteU8 (static_cast<uint8_t> (StorageOperation::Release));
 	request.WriteU32 (handle);
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error) && reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)handle;
 	error = "isolated torrent storage unavailable";
 	return false;
 #endif
 }
+// The client only checks relative path shape and the file-length limit.
+// The worker is the authority that verifies source/target are exact
+// siblings and performs the no-replace promotion; recoverOnly asks it
+// to finish or validate a prior interrupted promotion without creating
+// a new link.
 bool TorrentStorageWorker::Promote (
 	const std::filesystem::path & source, const std::filesystem::path & target, uint64_t length,
 	std::string & error, bool recoverOnly)
@@ -457,7 +526,8 @@ bool TorrentStorageWorker::Promote (
 	}
 	request.WriteU64BE (length);
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error) && reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)source;
 	(void)target;
@@ -488,7 +558,8 @@ bool TorrentStorageWorker::Remove (const std::filesystem::path & relative, uint6
 	}
 	request.WriteU64BE (length);
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error) && reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)relative;
 	(void)length;
@@ -516,7 +587,8 @@ bool TorrentStorageWorker::RemoveEmptyDirectory (const std::filesystem::path & r
 		return false;
 	}
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error) && reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)relative;
 	error = "isolated torrent storage unavailable";
@@ -524,6 +596,10 @@ bool TorrentStorageWorker::RemoveEmptyDirectory (const std::filesystem::path & r
 #endif
 }
 
+// DHT state uses a legacy flat filename in the torrents directory.
+// Only a single safe component is accepted here: separators and the
+// reserved .openi2pd/.i2pd prefixes are refused so metadata authority
+// can never reach payload or internal staging names.
 bool TorrentStorageWorker::AuthorizeDHTMetadata (const std::filesystem::path & relative, std::string & error)
 {
 	std::lock_guard lock (m_Impl->mutex);
@@ -545,7 +621,8 @@ bool TorrentStorageWorker::AuthorizeDHTMetadata (const std::filesystem::path & r
 		return false;
 	}
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error) && reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)relative;
 	error = "isolated torrent storage unavailable";
@@ -561,6 +638,13 @@ bool TorrentStorageWorker::ReadInbox (bool visit, std::vector<uint8_t> & bytes, 
 {
 	return ReadRegistered ({ }, bytes, error, visit ? Scan::Visit : Scan::Close);
 }
+// Open metadata or advance the inbox cursor, then read the announced
+// size in MaxTransfer chunks under one 30 s total deadline and release
+// the transient handle before returning. Output is swapped into bytes
+// only after every chunk and the release succeed; a malformed size or
+// handle retires the worker. An inbox visit with zero handle and size
+// means no candidate. Scan::Close sends the worker's cursor-reset
+// request.
 bool TorrentStorageWorker::ReadRegistered (
 	const std::filesystem::path & relative, std::vector<uint8_t> & bytes, std::string & error, Scan scan)
 {
@@ -635,9 +719,9 @@ bool TorrentStorageWorker::ReadRegistered (
 		PayloadWriter release;
 		release.WriteU8 (static_cast<uint8_t> (StorageOperation::Release));
 		release.WriteU32 (*handle);
-		const bool released
-			= m_Impl->Exchange (MessageType::TorrentStorageRequest, release.Data (), -1, reply, error, deadline)
-			&& reply.empty ();
+		const bool acknowledged
+			= m_Impl->Exchange (MessageType::TorrentStorageRequest, release.Data (), -1, reply, error, deadline);
+		const bool released = acknowledged && m_Impl->ExpectEmptyReply (reply, error);
 		if (!ok) error = original;
 		ok = ok && released;
 	}
@@ -649,6 +733,11 @@ bool TorrentStorageWorker::ReadRegistered (
 	return false;
 #endif
 }
+// Begin/Chunk/Commit transaction. A successful commit is the only
+// publication point. If a chunk or commit acknowledgment is missing the
+// channel is retired and an abort is attempted only while the channel
+// remains usable; a lost commit reply may already have published, so
+// the caller must not treat failure as rollback proof.
 bool TorrentStorageWorker::ReplaceMetadata (
 	const std::filesystem::path & relative, std::span<const uint8_t> bytes, std::string & error)
 {
@@ -669,8 +758,9 @@ bool TorrentStorageWorker::ReplaceMetadata (
 	std::string reply;
 	auto exchange = [&] (std::string payload)
 	{
-		return m_Impl->Exchange (MessageType::TorrentStorageRequest, std::move (payload), -1, reply, error, deadline)
-			&& reply.empty ();
+		if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, std::move (payload), -1, reply, error, deadline))
+			return false;
+		return m_Impl->ExpectEmptyReply (reply, error);
 	};
 	PayloadWriter begin;
 	begin.WriteU8 (static_cast<uint8_t> (StorageOperation::MetadataBegin));
@@ -750,7 +840,8 @@ bool TorrentStorageWorker::RemoveMetadata (const std::filesystem::path & relativ
 		return false;
 	}
 	std::string reply;
-	return m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error) && reply.empty ();
+	if (!m_Impl->Exchange (MessageType::TorrentStorageRequest, request.Data (), -1, reply, error)) return false;
+	return m_Impl->ExpectEmptyReply (reply, error);
 #else
 	(void)relative;
 	error = "isolated torrent storage unavailable";

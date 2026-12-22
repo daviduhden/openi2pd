@@ -799,6 +799,8 @@ namespace torrents
 				state->owner = nullptr;
 				state->waits.fill (nullptr);
 			});
+		ClearRuntimeState ();
+		m_NextDHTExploratoryTime = i2p::util::GetMonotonicSeconds () + DHT_INITIAL_EXPLORATORY_INTERVAL;
 		auto dest = m_Tunnel.GetLocalDestination ();
 		if (dest && m_DHTFileName.empty ()) m_DHTFileName = dest->GetIdentHash ().ToBase32 () + ".dht";
 		if (m_DHTFileName.empty ()) m_DHTFileName = "nodest.dht";
@@ -859,6 +861,10 @@ namespace torrents
 		std::lock_guard<std::mutex> persistence (m_ServiceState->persistenceMutex);
 		if (!m_DHTFileName.empty () && m_DHTFileName[0] && IsValidStateFileName (m_DHTFileName))
 			Save (GetDHTFilePath (m_DHTFileName));
+		// A stopped generation must not leave served peers, tokens or pending
+		// queries alive for a later Start(). Private-hash suppression is a
+		// session guarantee and deliberately survives the restart.
+		ClearRuntimeState ();
 	}
 
 	bool TorrentsDHT::IsValidStateFileName (std::string_view name)
@@ -1966,8 +1972,9 @@ namespace torrents
 		const auto & hash = torrent.GetInfoHash ();
 		return CreateDictionary (
 			{ { "id", CreateByteString ({ reinterpret_cast<const char *> (id.data ()), id.size () }) },
-				{ "seed", CreateInteger (torrent.IsSwarmSeed () ? 1 : 0) },
 				{ "info_hash", CreateByteString ({ reinterpret_cast<const char *> (hash.data ()), hash.size () }) },
+				{ "port", CreateInteger (TORRENT_PORT) },
+				{ "seed", CreateInteger (torrent.IsSwarmSeed () ? 1 : 0) },
 				{ "token", CreateByteString (token) } });
 	}
 
@@ -2358,6 +2365,16 @@ namespace torrents
 		if (it == m_Torrents.end ()) return;
 		it->second->RemovePeer (dest->GetIdentHash ());
 		if (it->second->CleanUp (i2p::util::GetMonotonicSeconds ())) m_Torrents.erase (it);
+	}
+
+	void TorrentsDHT::ClearRuntimeState ()
+	{
+		m_Queries.clear ();
+		m_Torrents.clear ();
+		m_IncomingTokens.Clear ();
+		m_FailedPeers.clear ();
+		m_HeardFrom.clear ();
+		m_RawFrameLimiter = DHTRawFrameLimiter { };
 	}
 
 	void TorrentsDHT::PurgeInfoHash (const Torrent::InfoHash & infoHash)

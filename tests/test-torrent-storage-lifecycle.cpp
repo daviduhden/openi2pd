@@ -45,6 +45,9 @@ int main (int argc, char ** argv)
 	i2p::torrents::TorrentStorageWorker worker;
 	std::string error;
 	assert (worker.Start (root, error));
+	// Rejecting a second Start must preserve the running worker.
+	assert (!worker.Start (root, error));
+	assert (error.find ("already running") != std::string::npos);
 	std::array<uint8_t, 4> bytes { 1, 2, 3, 4 };
 	auto handle = worker.Register ("nested/payload.part", bytes.size (), error, true);
 	assert (handle && worker.Write (handle, 0, bytes, error) && worker.Release (handle, error));
@@ -115,6 +118,21 @@ int main (int argc, char ** argv)
 	assert (worker.RemoveEmptyDirectory ("nested", error));
 	worker.Stop ();
 	assert (!worker.RemoveMetadata ("test.torrent", error));
+	// A completed stop can be followed by a fresh worker generation.
+	assert (worker.Start (root, error));
+	assert (worker.ReplaceMetadata ("restart.resume", bytes, error));
+	assert (worker.RemoveMetadata ("restart.resume", error));
+	worker.Stop ();
+	{
+		// A failed Start before spawning must not poison a later Start on the
+		// same client object.
+		i2p::torrents::TorrentStorageWorker failed;
+		assert (!failed.Start (root / "missing-root", error));
+		assert (!error.empty ());
+		assert (failed.Start (root, error));
+		assert (failed.AvailableBytes ().has_value ());
+		failed.Stop ();
+	}
 	return 0;
 #else
 	return i2p::test::SkipCapability ("storage lifecycle fixture requires desktop Linux");

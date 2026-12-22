@@ -31,8 +31,7 @@ extern "C" int LLVMFuzzerTestOneInput (const uint8_t * data, size_t size)
 	std::string_view input (reinterpret_cast<const char *> (data), size);
 
 	// Every returned view must point into the input: the decoder never
-	// copies
-	// and never manufactures bytes.
+	// copies and never manufactures bytes.
 	const auto inRange = [&input] (std::string_view view)
 	{
 		if (view.empty ()) return true;

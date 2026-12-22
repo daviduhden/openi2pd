@@ -280,6 +280,28 @@ namespace torrents
 		m_RecoveryOutstanding = false;
 		m_StartupRevision = NextPageRevision ();
 		m_StartupRecoveryPending.store (true);
+		auto failStart = [this] (std::string_view message, const std::string & error)
+		{
+			LogPrint (eLogError, message, error);
+			// Startup is a storage transaction too: revoke partial child
+			// authority and release both workers before returning. A failed
+			// Start must not leave a running worker that a later Stop() cannot
+			// reach because m_Stopping is already set.
+			RevokeInboundAccepts ();
+			if (m_DHTStorageWorker)
+			{
+				m_DHTStorageWorker->Stop ();
+				m_DHTStorageWorker.reset ();
+			}
+			if (m_StorageWorker)
+			{
+				m_StorageWorker->Stop ();
+				m_StorageWorker.reset ();
+			}
+			m_StartupRecoveryPending.store (false, std::memory_order_release);
+			m_StartupError = true;
+			m_Stopping.store (true, std::memory_order_release);
+		};
 		if (m_UseIsolatedStorage)
 		{
 			std::string error;
@@ -287,8 +309,7 @@ namespace torrents
 			if (!CreateDirectoriesWithinRootNoFollow (m_TorrentsDir, { })
 				|| !m_StorageWorker->Start (m_TorrentsDir, error))
 			{
-				m_Stopping = true;
-				LogPrint (eLogError, "TorrentsTunnel: Required isolated storage failed: ", error);
+				failStart ("TorrentsTunnel: Required isolated storage failed: ", error);
 				return;
 			}
 		}
@@ -300,10 +321,7 @@ namespace torrents
 			m_DHTStorageWorker = std::make_shared<TorrentStorageWorker> ();
 			if (!CreateDirectoriesWithinRootNoFollow (root, { }) || !m_DHTStorageWorker->Start (root, error))
 			{
-				m_Stopping = true;
-				LogPrint (eLogError, "TorrentsTunnel: Required DHT storage failed: ", error);
-				m_DHTStorageWorker->Stop ();
-				if (m_StorageWorker) m_StorageWorker->Stop ();
+				failStart ("TorrentsTunnel: Required DHT storage failed: ", error);
 				return;
 			}
 			m_DHT->SetPersistence (
@@ -780,8 +798,17 @@ namespace torrents
 									self->m_StartupError = !policy;
 									self->RestoreLimits (limits);
 									self->m_ApplyingRecovery = true;
+									// Any failure after startup admission must still
+									// release the service-thread gate. Otherwise every
+									// control command and discovery path stays busy.
 									auto recoveryGuard = i2p::modern::ScopeExit (
-										[&] { self->m_ApplyingRecovery = false; });
+										[&]
+										{
+											self->m_ApplyingRecovery = false;
+											self->m_MagnetRecoveryPause.clear ();
+											self->m_StartupRecoveryPending.store (
+												false, std::memory_order_release);
+										});
 									std::vector<TorrentMagnetState> records;
 									for (const auto & [name, bytes] : magnets)
 									{
@@ -820,7 +847,7 @@ namespace torrents
 										if (slots) self->PublishCatalog (std::move (*slots), true);
 										else self->m_CatalogError = true;
 									}
-									self->m_StartupRecoveryPending.store (false);
+									self->m_StartupRecoveryPending.store (false, std::memory_order_release);
 									for (const auto & torrent : self->GetTorrents ())
 										self->DiscoverAddedTorrent (torrent);
 								}
@@ -833,12 +860,30 @@ namespace torrents
 					catch (const std::exception & ex)
 					{
 						LogPrint (eLogError, "TorrentsTunnel: Initial torrent scan failed: ", ex.what ());
+						// A failed scan must not leave the recovery gate set
+						// forever. Complete startup on the service thread with
+						// no loaded records.
+						try
+						{
+							boost::asio::post (self->GetService (),
+								[self, generation] ()
+								{
+									if (self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
+									self->m_StartupError = true;
+									self->m_StartupRecoveryPending.store (false, std::memory_order_release);
+								});
+						}
+						catch (const std::exception &)
+						{
+						}
 					}
 				});
 		}
 		catch (const std::exception & ex)
 		{
 			LogPrint (eLogError, "TorrentsTunnel: Can't queue initial torrent scan: ", ex.what ());
+			m_StartupError = true;
+			m_StartupRecoveryPending.store (false, std::memory_order_release);
 		}
 	}
 
@@ -1181,6 +1226,14 @@ namespace torrents
 			{
 				LogPrint (eLogError, "TorrentsTunnel: Refusing to create file outside ", m_TorrentsDir);
 				torrent->SetError (eTorrentErrorFilesystem);
+				continue;
+			}
+			if (it->IsPadding ())
+			{
+				// BEP 47 padding belongs to the piece layout only. It has
+				// no payload path, document, .part sibling or promotion.
+				it->SetIsPart (false);
+				presentFiles[currentFile] = true;
 				continue;
 			}
 			// Documents have no POSIX payload path and require no .part rename.
@@ -1611,6 +1664,7 @@ namespace torrents
 				const auto & files = torrent->GetFiles ();
 				for (size_t i = 0; i < files.size (); ++i)
 				{
+					if (files[i]->IsPadding ()) continue;
 					const auto length = files[i]->GetFileLength ();
 					if (!wanted[i] && length) continue;
 					auto path = files[i]->GetFullFilePath ();
@@ -1784,6 +1838,7 @@ namespace torrents
 					if (self->m_Stopping || torrent->IsRemoved ()
 						|| self->FindTorrent (torrent->GetInfoHash ()) != torrent)
 						return;
+					if (it->IsPadding ()) continue;
 					if (!it->GetFileLength ())
 					{
 						it->Complete ();
@@ -3051,8 +3106,18 @@ namespace torrents
 					(void)torrent->SetCreatedBy (previous);
 				return { false, "torrent metadata cannot be rewritten safely", command.torrentId };
 			}
+			std::weak_ptr<TorrentsTunnel> owner
+				= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+			const auto generation = m_TransferGeneration.load ();
 			boost::asio::post (GetDiskIOService (),
-				[this, torrent, content = std::move (content)] { SaveTorrentFile (torrent, content); });
+				[owner, generation, torrent, content = std::move (content)] ()
+				{
+					auto self = owner.lock ();
+					if (!self || self->m_Stopping || generation != self->m_TransferGeneration.load ()
+						|| torrent->IsRemoved () || self->FindTorrent (torrent->GetInfoHash ()) != torrent)
+						return;
+					self->SaveTorrentFile (torrent, content);
+				});
 			return { true, "metadata updated; persistence queued", command.torrentId };
 		}
 		case TorrentCommandKind::AddTracker:
@@ -3312,9 +3377,10 @@ namespace torrents
 	}
 
 	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddTorrent (
-		std::string_view torrentFileContent, bool * locationFailure)
+		std::string_view torrentFileContent, bool * locationFailure, bool * duplicate)
 	{
 		if (locationFailure) *locationFailure = false;
+		if (duplicate) *duplicate = false;
 		if (m_Stopping) return { nullptr, 0 };
 		auto torrent = std::make_shared<Torrent> (torrentFileContent);
 		// An unparseable or incomplete metainfo must not enter the session:
@@ -3372,6 +3438,7 @@ namespace torrents
 			return { nullptr, 0 };
 		}
 		auto existing = FindTorrent (torrent->GetInfoHash ());
+		if (existing && duplicate) *duplicate = true;
 		if (!existing)
 		{
 			if (!SetTorrentPathWithinRoot (torrent)) return { nullptr, 0 };
@@ -3415,7 +3482,11 @@ namespace torrents
 			}
 			// Lost an insertion race with a removal or another add.
 			existing = FindTorrentByID (id);
-			if (existing) return { existing, id };
+			if (existing)
+			{
+				if (duplicate) *duplicate = true;
+				return { existing, id };
+			}
 			return { nullptr, 0 };
 		}
 		return { existing, FindTorrentID (existing) };
@@ -3459,24 +3530,28 @@ namespace torrents
 			});
 	}
 
-	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnet (std::string_view magnet)
+	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnet (
+		std::string_view magnet, bool * duplicate)
 	{
+		if (duplicate) *duplicate = false;
 		if (m_Stopping) return { nullptr, 0 };
 		auto parsed = ParseTorrentMagnet (magnet);
 		if (!parsed) return { nullptr, 0 };
 		return AddMagnetState (
 			{ parsed->infoHash, parsed->name.empty () ? ToHexString (parsed->infoHash) : parsed->name, parsed->trackers,
 				false },
-			false);
+			false, duplicate);
 	}
 
 	std::pair<std::shared_ptr<Torrent>, int> TorrentsTunnel::AddMagnetState (
-		const TorrentMagnetState & state, bool restoring)
+		const TorrentMagnetState & state, bool restoring, bool * duplicate)
 	{
+		if (duplicate) *duplicate = false;
 		if (m_Stopping) return { nullptr, 0 };
 		std::string error;
 		if (EncodeTorrentMagnetState (state, error).empty ()) return { nullptr, 0 };
 		auto existing = FindTorrent (state.infoHash);
+		if (existing && duplicate) *duplicate = true;
 		if (existing && existing->IsValid ()) return { existing, FindTorrentID (existing) };
 		TorrentMagnetState merged = state;
 		if (existing)
@@ -3522,7 +3597,9 @@ namespace torrents
 				boost::asio::post (GetService (), [self, torrent] { self->DiscoverAddedTorrent (torrent); });
 			return { torrent, id };
 		}
-		return { FindTorrentByID (id), id };
+		auto raced = FindTorrentByID (id);
+		if (raced && duplicate) *duplicate = true;
+		return { raced, id };
 	}
 
 	std::pair<int, bool> TorrentsTunnel::InsertTorrent (std::shared_ptr<Torrent> torrent, bool * locationFailure)
@@ -3681,7 +3758,7 @@ namespace torrents
 		const bool hasMetadata = !torrent->GetFullPath ().empty ();
 		auto self = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
 		boost::asio::post (GetDiskIOService (),
-			[this, self, torrent, deleteFiles, hasMetadata] ()
+			[self, torrent, deleteFiles, hasMetadata] ()
 			{
 				bool cleanupSucceeded = false;
 				bool cleanupFailed = false;
@@ -3709,8 +3786,9 @@ namespace torrents
 					const auto relative
 						= std::filesystem::path (".openi2pd-state") / (ToHexString (torrent->GetInfoHash ()) + suffix);
 					std::string error;
-					const bool removed = m_StorageWorker ? m_StorageWorker->RemoveMetadata (relative, error)
-														 : RemoveFileNoFollow (m_TorrentsDir, relative, error);
+					const bool removed = self->m_StorageWorker
+						? self->m_StorageWorker->RemoveMetadata (relative, error)
+						: RemoveFileNoFollow (self->m_TorrentsDir, relative, error);
 					if (!removed) cleanupFailed = true;
 				}
 				// An unresolved magnet owns only hash-bound recovery files. Its
@@ -3721,20 +3799,21 @@ namespace torrents
 					return;
 				}
 				auto fullPath = torrent->GetFullPath ();
-				if (!IsContainedPath (fullPath, true))
+				if (!self->IsContainedPath (fullPath, true))
 				{
-					LogPrint (eLogError, "TorrentsTunnel: Refusing to remove path outside ", m_TorrentsDir);
+					LogPrint (eLogError, "TorrentsTunnel: Refusing to remove path outside ", self->m_TorrentsDir);
 					cleanupFailed = true;
 					return;
 				}
 				std::string error;
-				const auto relative = fullPath.lexically_relative (m_TorrentsDir);
+				const auto relative = fullPath.lexically_relative (self->m_TorrentsDir);
 				for (const auto & suffix : { ".torrent", ".resume" })
 				{
 					auto metadata = relative;
 					metadata += suffix;
-					const bool removed = m_StorageWorker ? m_StorageWorker->RemoveMetadata (metadata, error)
-														 : RemoveFileNoFollow (m_TorrentsDir, metadata, error);
+					const bool removed = self->m_StorageWorker
+						? self->m_StorageWorker->RemoveMetadata (metadata, error)
+						: RemoveFileNoFollow (self->m_TorrentsDir, metadata, error);
 					if (!removed) cleanupFailed = true;
 				}
 				if (deleteFiles)
@@ -3744,13 +3823,16 @@ namespace torrents
 					std::vector<std::filesystem::path> directories;
 					for (const auto & file : torrent->GetFiles ())
 					{
+						// BEP 47 padding files are synthetic: they never own a
+						// payload pathname that deletion may remove.
+						if (file->IsPadding ()) continue;
 						if (file->HasFinalNameStorage ())
 						{
 							if (!file->RemovePayload (error)) cleanupFailed = true;
 							continue;
 						}
 						file->Close ();
-						const auto name = file->GetFullFilePath ().lexically_relative (m_TorrentsDir);
+						const auto name = file->GetFullFilePath ().lexically_relative (self->m_TorrentsDir);
 						if (!IsSafeRelativePath (name) || (torrent->IsSingleFile () ? name != relative
 								: !IsPathLexicallyWithinRoot (relative, name)))
 						{
@@ -3762,8 +3844,9 @@ namespace torrents
 							auto payload = name;
 							payload += suffix;
 							const auto length = file->GetFileLength ();
-							const bool removed = m_StorageWorker ? m_StorageWorker->Remove (payload, length, error)
-								: RemoveFileNoFollow (m_TorrentsDir, payload, error, length);
+							const bool removed = self->m_StorageWorker
+								? self->m_StorageWorker->Remove (payload, length, error)
+								: RemoveFileNoFollow (self->m_TorrentsDir, payload, error, length);
 							if (!removed) cleanupFailed = true;
 						}
 						for (auto parent = name.parent_path (); !parent.empty (); parent = parent.parent_path ())
@@ -3774,12 +3857,12 @@ namespace torrents
 					directories.erase (std::unique (directories.begin (), directories.end ()), directories.end ());
 					for (const auto & directory : directories)
 					{
-						if (m_StorageWorker)
-							(void)m_StorageWorker->RemoveEmptyDirectory (directory, error);
+						if (self->m_StorageWorker)
+							(void)self->m_StorageWorker->RemoveEmptyDirectory (directory, error);
 						else
 						{
-							const auto path = m_TorrentsDir / directory;
-							if (!IsContainedPath (path, true)) continue;
+							const auto path = self->m_TorrentsDir / directory;
+							if (!self->IsContainedPath (path, true)) continue;
 #ifdef _WIN32
 							(void)RemoveDirectoryW (path.c_str ());
 #else
@@ -4885,17 +4968,41 @@ namespace torrents
 			ConnectToPeer (torrent, peer, torrent->GetPeerCandidateOrigin (peer));
 	}
 
+	TorrentsTunnel::TimerCallback TorrentsTunnel::MakeTimerCallback (TimerSlot slot, TimerAction action)
+	{
+		const auto index = static_cast<size_t> (slot);
+		const auto wait = ++m_TimerWaits[index];
+		const auto generation = m_TransferGeneration.load ();
+		const std::weak_ptr<TorrentsTunnel> owner
+			= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
+		return [owner, index, wait, generation, action = std::move (action)] (
+				   const boost::system::error_code & ec)
+		{
+			auto self = owner.lock ();
+			if (!self) return;
+			if (self->m_Stopping.load (std::memory_order_acquire)
+				|| generation != self->m_TransferGeneration.load (std::memory_order_acquire)
+				|| self->m_TimerWaits[index] != wait)
+				return;
+			self->m_TimerWaits[index] = 0;
+			if (ec) return;
+			action (*self, ec);
+		};
+	}
+
+	void TorrentsTunnel::ScheduleTimer (boost::asio::steady_timer & timer, std::chrono::milliseconds delay,
+		TimerSlot slot, TimerAction action)
+	{
+		if (m_Stopping.load (std::memory_order_acquire)) return;
+		timer.expires_after (delay);
+		timer.async_wait (MakeTimerCallback (slot, std::move (action)));
+	}
+
 	void TorrentsTunnel::ScheduleTrackerRequestsCheck ()
 	{
-		m_TrackerRequestsCheckTimer.expires_after (std::chrono::milliseconds (TRACKER_REQUESTS_CHECK_TIMEOUT));
-		const std::weak_ptr<TorrentsTunnel> owner = std::static_pointer_cast<TorrentsTunnel> (shared_from_this ());
-		m_TrackerRequestsCheckTimer.async_wait (
-			[owner, generation = m_TransferGeneration.load ()] (const boost::system::error_code & ec)
-			{
-				auto self = owner.lock ();
-				if (ec || !self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
-				self->HandleTrackerRequestsCheckTimer (ec);
-			});
+		ScheduleTimer (m_TrackerRequestsCheckTimer, std::chrono::milliseconds (TRACKER_REQUESTS_CHECK_TIMEOUT),
+			TimerSlot::TrackerCheck, [] (TorrentsTunnel & owner, const boost::system::error_code & ec)
+			{ owner.HandleTrackerRequestsCheckTimer (ec); });
 	}
 
 	void TorrentsTunnel::HandleTrackerRequestsCheckTimer (const boost::system::error_code & ecode)
@@ -4978,9 +5085,9 @@ namespace torrents
 
 	void TorrentsTunnel::ScheduleKeepAliveCheck ()
 	{
-		m_KeepAliveCheckTimer.expires_after (std::chrono::seconds (PEER_KEEP_ALIVE_CHECK_INTERVAL));
-		m_KeepAliveCheckTimer.async_wait (
-			std::bind (&TorrentsTunnel::HandleKeepAliveCheckTimer, this, std::placeholders::_1));
+		ScheduleTimer (m_KeepAliveCheckTimer, std::chrono::seconds (PEER_KEEP_ALIVE_CHECK_INTERVAL),
+			TimerSlot::KeepAlive, [] (TorrentsTunnel & owner, const boost::system::error_code & ec)
+			{ owner.HandleKeepAliveCheckTimer (ec); });
 	}
 
 	void TorrentsTunnel::HandleKeepAliveCheckTimer (const boost::system::error_code & ecode)
@@ -5000,9 +5107,9 @@ namespace torrents
 	void TorrentsTunnel::ScheduleReconnectCheck ()
 	{
 		m_ReconnectCheckTimer.cancel ();
-		m_ReconnectCheckTimer.expires_after (std::chrono::seconds (RECONNECT_CHECK_INTERVAL));
-		m_ReconnectCheckTimer.async_wait (
-			std::bind (&TorrentsTunnel::HandleReconnectCheckTimer, this, std::placeholders::_1));
+		ScheduleTimer (m_ReconnectCheckTimer, std::chrono::seconds (RECONNECT_CHECK_INTERVAL), TimerSlot::Reconnect,
+			[] (TorrentsTunnel & owner, const boost::system::error_code & ec)
+			{ owner.HandleReconnectCheckTimer (ec); });
 	}
 
 	void TorrentsTunnel::HandleReconnectCheckTimer (const boost::system::error_code & ecode)
@@ -5403,9 +5510,9 @@ namespace torrents
 	void TorrentsTunnel::ScheduleStatusUpdate ()
 	{
 		m_TorrentsStatusUpdateTimer.cancel ();
-		m_TorrentsStatusUpdateTimer.expires_after (std::chrono::seconds (TORRENTS_STATUS_UPDATE_CHECK_INTERVAL));
-		m_TorrentsStatusUpdateTimer.async_wait (
-			std::bind (&TorrentsTunnel::HandleTorrentsStatusUpdateTimer, this, std::placeholders::_1));
+		ScheduleTimer (m_TorrentsStatusUpdateTimer, std::chrono::seconds (TORRENTS_STATUS_UPDATE_CHECK_INTERVAL),
+			TimerSlot::StatusUpdate, [] (TorrentsTunnel & owner, const boost::system::error_code & ec)
+			{ owner.HandleTorrentsStatusUpdateTimer (ec); });
 	}
 
 	void TorrentsTunnel::HandleTorrentsStatusUpdateTimer (const boost::system::error_code & ecode)
@@ -6424,10 +6531,14 @@ namespace torrents
 
 	void TorrentsTunnel::SendDHTPingQuery (const i2p::data::IdentHash & toIdent, uint16_t toPort)
 	{
+		std::weak_ptr<TorrentsTunnel> owner
+			= std::static_pointer_cast<TorrentsTunnel> (weak_from_this ().lock ());
 		boost::asio::post (GetService (),
-			[this, toIdent, toPort] ()
+			[owner, generation = m_TransferGeneration.load (), toIdent, toPort] ()
 			{
-				if (m_DHT) m_DHT->SendPingQuery (toIdent, toPort);
+				auto self = owner.lock ();
+				if (!self || self->m_Stopping || generation != self->m_TransferGeneration.load ()) return;
+				if (self->m_DHT) self->m_DHT->SendPingQuery (toIdent, toPort);
 			});
 	}
 }

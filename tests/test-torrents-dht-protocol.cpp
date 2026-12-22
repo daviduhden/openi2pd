@@ -64,6 +64,20 @@ struct DHTLifecycleTestAccess
 		std::lock_guard admission (dht.m_ServiceState->ownerMutex);
 		dht.HandleDHTStateSaveTimer (boost::system::error_code { });
 	}
+	static void AddRuntimeState (TorrentsDHT & dht, const DHTIncomingToken & token)
+	{
+		auto source = std::make_shared<Torrent> (token.infoHash);
+		auto request = std::make_shared<RequestInfo> (source, 1);
+		auto swarm = std::make_shared<DHTTorrent> ();
+		assert (swarm->AddPeer (token.peer, false));
+		dht.m_Torrents.emplace (token.infoHash, swarm);
+		assert (dht.m_IncomingTokens.Issue (token) == DHTTokenStore::Admission::Issued);
+		using Row = TorrentsDHT::PendingQuery;
+		assert (dht.m_Queries.emplace (7, Row { token.peer, token.port, eKRPCQueryGetPeers, request, 1 }).second);
+		dht.m_FailedPeers.emplace (token.peer, 1);
+		dht.m_HeardFrom.emplace (token.nodeID, 1);
+	}
+	static size_t PendingQueries (const TorrentsDHT & dht) { return dht.m_Queries.size (); }
 	using Action = std::function<void (TorrentsDHT &, const boost::system::error_code &)>;
 	using Callback = std::function<void (const boost::system::error_code &)>;
 	static Callback Timer (TorrentsDHT & dht, DHTTimerSlot slot, Action action)
@@ -833,6 +847,37 @@ void TestTimerOwnerAdmission ()
 	assert (weak.expired ());
 }
 
+void TestStopClearsRuntimeState ()
+{
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	TorrentsTunnel tunnel ("dht-stop-state-test", destination, "/unused-authority", std::string_view { }, false);
+	TorrentsDHT dht (tunnel, 1234, "runtime.dht");
+	assert (dht.IsInitialized ());
+	dht.SetPersistence ([] (const std::filesystem::path &, std::vector<uint8_t> &, std::string &) { return false; },
+		[] (const std::filesystem::path &, std::span<const uint8_t>, std::string &) { return true; });
+	dht.Start ();
+	const auto peer = MakePeer (0x12);
+	const auto token = MakeToken (0x21, MakeNodeID (peer, 0x4100, 1), peer, MakeInfoHash (0x34), 0x4100, 200);
+	DHTLifecycleTestAccess::AddRuntimeState (dht, token);
+	const auto privateHash = MakeInfoHash (0x56);
+	dht.MarkPrivate (privateHash);
+	assert (dht.GetNumTorrents () == 1 && dht.GetNumIncomingTokens () == 1);
+	assert (dht.GetNumHeardFrom () == 1 && dht.GetNumFailedPeers () == 1);
+	assert (DHTLifecycleTestAccess::PendingQueries (dht) == 1);
+	dht.Stop ();
+	assert (dht.GetNumTorrents () == 0 && dht.GetNumIncomingTokens () == 0);
+	assert (dht.GetNumHeardFrom () == 0 && dht.GetNumFailedPeers () == 0);
+	assert (DHTLifecycleTestAccess::PendingQueries (dht) == 0);
+	assert (dht.IsLocallyPrivate (privateHash));
+	dht.Start ();
+	assert (dht.GetNumTorrents () == 0 && dht.GetNumIncomingTokens () == 0);
+	assert (dht.IsLocallyPrivate (privateHash));
+	dht.Stop ();
+}
+
 } // namespace
 
 int main ()
@@ -852,6 +897,7 @@ int main ()
 	TestStateRecords ();
 	TestPersistenceGeneration ();
 	TestTimerOwnerAdmission ();
+	TestStopClearsRuntimeState ();
 	return 0;
 }
 

@@ -71,14 +71,15 @@ public:
 	/// Authorize one legacy flat DHT state filename from trusted startup
 	/// configuration.
 	bool AuthorizeDHTMetadata (const std::filesystem::path & relative, std::string & error);
-	/// Read bounded metadata into @a bytes, publishing it only on complete
-	/// success.
+	/// Read bounded metadata (at most 8 MiB) into @a bytes, publishing it
+	/// only on complete success.
 	bool ReadMetadata (const std::filesystem::path & relative, std::vector<uint8_t> & bytes, std::string & error);
 	/// Serialized visit to the fixed inbox. Empty success means
-	/// no candidate. Pass false to close the worker cursor.
+	/// no candidate. Pass false to reset the worker cursor.
 	bool ReadInbox (bool visit, std::vector<uint8_t> & bytes, std::string & error);
-	/// Replace metadata in a bounded chunked transaction; failure does not
-	/// prove that a commit sent to the worker was rolled back.
+	/// Replace metadata (at most 8 MiB) in a bounded chunked
+	/// transaction; failure does not prove that a commit sent to the
+	/// worker was rolled back.
 	bool ReplaceMetadata (const std::filesystem::path & relative, std::span<const uint8_t> bytes, std::string & error);
 	bool RemoveMetadata (const std::filesystem::path & relative, std::string & error);
 	void Stop ();

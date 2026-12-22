@@ -58,8 +58,11 @@ namespace i2p
 {
 namespace torrents
 {
-	/// Service-thread hysteresis. An active but peerless seed may
-	/// reduce its target. Only a separate no-work window can suspend.
+	/// Service-thread hysteresis fed by the status timer in monotonic
+	/// seconds. Ineligible or busy activity resets both windows. After
+	/// 4*63 s idle an eligible tunnel reduces its pool demand; suspending
+	/// additionally requires 20*63 s with no running torrent. A clock
+	/// regression restarts the affected window.
 	class TorrentIdlePolicy
 	{
 	public:
@@ -450,14 +453,16 @@ namespace torrents
 		/// effects. Trackers must be explicit I2P endpoints and a private
 		/// torrent needs at least one; the download root is confined beneath
 		/// the torrents directory before the session map is touched.
-		/// The optional location failure flag is borrowed synchronously.
+		/// The optional location failure and duplicate flags are borrowed
+		/// synchronously. A duplicate reports the incumbent ID.
 		/// @return (torrent, id > 0) on success, (nullptr, 0) on rejection.
 		std::pair<std::shared_ptr<Torrent>, int> AddTorrent (
-			std::string_view torrentFileContent, bool * locationFailure = nullptr);
+			std::string_view torrentFileContent, bool * locationFailure = nullptr, bool * duplicate = nullptr);
 		/// Insert a BEP 9 magnet. Without metadata it yields a metadata-less
 		/// stub whose files, trackers and privacy are validated only when the
 		/// info dictionary arrives (UpdateTorrentInfo).
-		std::pair<std::shared_ptr<Torrent>, int> AddMagnet (std::string_view magnet); // return (torrent, id)
+		std::pair<std::shared_ptr<Torrent>, int> AddMagnet (
+			std::string_view magnet, bool * duplicate = nullptr); // return (torrent, id)
 		// RPC entry points marshal to the tunnel service thread; they never
 		// touch m_Torrents from an HTTP I/O thread. A timeout returns
 		// a value-initialized failure with no id or error detail.
@@ -530,7 +535,8 @@ namespace torrents
 		bool DispatchInitialDiscovery (const std::shared_ptr<Torrent> & torrent,
 			const std::function<void ()> & trackers, const std::function<void ()> & dht);
 		void DiscoverAddedTorrent (const std::shared_ptr<Torrent> & torrent);
-		std::pair<std::shared_ptr<Torrent>, int> AddMagnetState (const TorrentMagnetState & state, bool restoring);
+		std::pair<std::shared_ptr<Torrent>, int> AddMagnetState (
+			const TorrentMagnetState & state, bool restoring, bool * duplicate = nullptr);
 
 		// True when path is lexically inside m_TorrentsDir and neither the
 		// root nor any component in between is a symlink. Existing leaves
@@ -709,6 +715,20 @@ namespace torrents
 		void ScheduleTrackerRequestDeadline (const TrackerRequestKey & key, uint64_t authority);
 		void HandleTrackerRequestTimeout (const TrackerRequestKey & key, uint64_t authority);
 
+		enum class TimerSlot : size_t
+		{
+			TrackerCheck,
+			KeepAlive,
+			Reconnect,
+			StatusUpdate,
+			Count
+		};
+		using TimerAction = std::function<void (TorrentsTunnel &, const boost::system::error_code &)>;
+		using TimerCallback = std::function<void (const boost::system::error_code &)>;
+		TimerCallback MakeTimerCallback (TimerSlot slot, TimerAction action);
+		void ScheduleTimer (boost::asio::steady_timer & timer, std::chrono::milliseconds delay, TimerSlot slot,
+			TimerAction action);
+
 		void ScheduleTrackerRequestsCheck ();
 		void HandleTrackerRequestsCheckTimer (const boost::system::error_code & ecode);
 
@@ -823,6 +843,8 @@ namespace torrents
 		bool ReservePayloadLocked (const std::shared_ptr<Torrent> & torrent);
 		boost::asio::steady_timer m_TrackerRequestsCheckTimer, m_KeepAliveCheckTimer, m_ReconnectCheckTimer,
 			m_TorrentsStatusUpdateTimer, m_TransferTimer;
+		std::array<uint64_t, static_cast<size_t> (TimerSlot::Count)> m_TimerWaits { };
+		friend struct TorrentTimerTestAccess;
 		void UpdatePoolDemand (uint64_t now);
 		bool WakePool ();
 		TorrentIdlePolicy m_IdlePolicy;

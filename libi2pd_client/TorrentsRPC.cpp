@@ -72,6 +72,10 @@ namespace torrents
 
 	// The callback authority is independent of the public facade. A stopped
 	// generation is drained before this state can admit another session.
+	// `running` gates publication of new sessions; `dispatch` carries the
+	// reply executor and generation used to fence queued engine work,
+	// while `routes` maps both accepted path spellings to a weakly held
+	// tunnel and its optional Basic credential.
 	struct TorrentsRPCState
 	{
 		struct Route
@@ -326,15 +330,20 @@ namespace torrents
 				LogPrint (eLogInfo, "TorrentsRPC: Missing or invalid method");
 				return ErrorResponse (GetTag (jsonRequest), "Invalid Request");
 			}
-			auto method = jsonRequest.at ("method").as_string ();
+			const std::string method (jsonRequest.at ("method").as_string ());
 			auto it = methods.find (method);
 			if (it == methods.end ())
 			{
 				LogPrint (eLogInfo, "TorrentsRPC: Method not found");
 				return ErrorResponse (GetTag (jsonRequest), "Method not found");
 			}
-			if (jsonRequest.contains ("arguments") && !jsonRequest.at ("arguments").is_object ())
-				return ErrorResponse (GetTag (jsonRequest), "Invalid Request");
+			if (jsonRequest.contains ("arguments"))
+			{
+				if (!jsonRequest.at ("arguments").is_object ())
+					return ErrorResponse (GetTag (jsonRequest), "Invalid Request");
+			}
+			else
+				jsonRequest["arguments"] = boost::json::object { };
 			return (this->*(it->second)) (std::move (jsonRequest));
 		}
 		catch (const std::exception &)
@@ -427,6 +436,7 @@ namespace torrents
 			return ErrorResponse (GetTag (jsonRequest), "Invalid Request");
 		std::shared_ptr<Torrent> torrent;
 		int id = 0;
+		bool duplicate = false;
 		if (hasMetainfo)
 		{
 			const auto & metainfo = arguments.at ("metainfo");
@@ -444,7 +454,7 @@ namespace torrents
 			if (!written || consumed != b64torrent.size ())
 				return ErrorResponse (GetTag (jsonRequest), "invalid or corrupt torrent file");
 			torrentFileContent.resize (written);
-			std::tie (torrent, id) = m_Tunnel->AddTorrent (torrentFileContent);
+			std::tie (torrent, id) = m_Tunnel->AddTorrent (torrentFileContent, nullptr, &duplicate);
 		}
 		else
 		{
@@ -454,7 +464,7 @@ namespace torrents
 			std::string_view magnet (magnetString.data (), magnetString.size ());
 			if (magnet.empty () || magnet.size () > MAX_RPC_MAGNET_LENGTH)
 				return ErrorResponse (GetTag (jsonRequest), "Invalid magnet link");
-			std::tie (torrent, id) = m_Tunnel->AddMagnet (magnet);
+			std::tie (torrent, id) = m_Tunnel->AddMagnet (magnet, &duplicate);
 		}
 
 		if (torrent)
@@ -475,10 +485,10 @@ namespace torrents
 			torrentInfo["id"] = id;
 			torrentInfo["hashString"] = std::move (summary.value.hexHash);
 			torrentInfo["name"] = std::move (summary.value.name);
-			if (id)
+			if (!duplicate)
 			{
 				response["torrent-added"] = torrentInfo;
-				LogPrint (eLogDebug, "TorrentsRPC: torrent added ", torrentInfo["name"].as_string ());
+				LogPrint (eLogDebug, "TorrentsRPC: Torrent added");
 			}
 			else
 			{
@@ -786,7 +796,13 @@ namespace torrents
 				std::string flags;
 				auto stream = it->GetStream ();
 				bool isIncoming = stream ? stream->IsIncoming () : false;
-				auto identHashStr = stream ? stream->GetRemoteIdentity ()->GetIdentHash ().ToBase64 () : "";
+				// An established peer normally carries its remote identity,
+				// but a stream whose identity is unavailable or already
+				// released must yield an empty address instead of a null
+				// dereference while formatting the response.
+				auto identity = stream ? stream->GetRemoteIdentity () : nullptr;
+				std::string identHashStr;
+				if (identity) identHashStr = identity->GetIdentHash ().ToBase64 ();
 				peer["address"] = identHashStr.substr (0, 4);
 				peer["port"] = TORRENT_PORT;
 				peer["identHash"] = identHashStr;
@@ -914,11 +930,16 @@ namespace torrents
 		size_t ind = 0;
 		for (const auto & it : torrentFiles)
 		{
-			boost::json::object file;
-			file["name"] = std::filesystem::relative (it->GetFullFilePath (), torrentsDir).string ();
-			file["length"] = it->GetFileLength ();
-			file["bytesCompleted"] = (ind < filesCompleted.size ()) ? filesCompleted[ind] : 0;
-			files.push_back (file);
+			// BEP 47 padding entries have no user-visible payload file, but
+			// their index still participates in the completed-bytes vector.
+			if (!it->IsPadding ())
+			{
+				boost::json::object file;
+				file["name"] = std::filesystem::relative (it->GetFullFilePath (), torrentsDir).string ();
+				file["length"] = it->GetFileLength ();
+				file["bytesCompleted"] = (ind < filesCompleted.size ()) ? filesCompleted[ind] : 0;
+				files.push_back (file);
+			}
 			ind++;
 		}
 		return files;
@@ -953,7 +974,7 @@ namespace torrents
 
 		std::string_view peerIDStr ((const char *)peerID.data (), peerID.size ());
 		if (peerIDStr.substr (0, 6) == "-I2PD-") return "i2pd";
-		if (peerIDStr[0] == '-')
+		if (!peerIDStr.empty () && peerIDStr[0] == '-')
 		{
 			auto it = twoChars.find (peerIDStr.substr (1, 2));
 			if (it != twoChars.end ()) return std::string (it->second);
@@ -962,7 +983,7 @@ namespace torrents
 			return "Tixati";
 
 		std::string unknown ("Unknown (");
-		for (auto ch : peerIDStr) unknown.push_back (std::isprint ((uint8_t)ch) ? ch : '?');
+		for (auto ch : peerIDStr) unknown.push_back (std::isprint (static_cast<unsigned char> (ch)) ? ch : '?');
 		unknown.push_back (')');
 		return unknown;
 	}
@@ -1114,6 +1135,10 @@ namespace torrents
 		m_RequestParser.header_limit (8192);
 	}
 
+	// Idempotent teardown. Cancels any queued engine work under the
+	// dispatch mutex, closes both socket and timer, and removes only
+	// this session id from the listener map. Must run on the service
+	// thread or after its join.
 	void TorrentsRPCSession::Close ()
 	{
 		if (std::exchange (m_Closed, true)) return;
@@ -1158,6 +1183,15 @@ namespace torrents
 			boost::beast::bind_front_handler (&TorrentsRPCSession::HandleRequest, shared_from_this ()));
 	}
 
+	// Process one parsed POST. Route lookup and credential comparison
+	// happen before JSON parsing; a matched route requires an
+	// application/json media type and a nonempty body. Dispatch reserves
+	// one of MAX_SESSIONS pending jobs under the generation lock, then
+	// posts to the tunnel executor and bounds the round trip by
+	// RPC_SERVICE_TIMEOUT. A timeout after admission answers 504 because
+	// the operation outcome is unknown; before admission it answers 503.
+	// Late completions are rejected by the deadline, generation, canceled
+	// flag and work identity checks.
 	void TorrentsRPCSession::HandleRequest (const boost::system::error_code & ecode, size_t)
 	{
 		if (m_Closed) return;
@@ -1184,15 +1218,22 @@ namespace torrents
 		std::string_view pathView (path.data (), path.size ());
 		std::shared_ptr<TorrentsTunnel> tunnel;
 		std::string authString;
+		bool stopped = false;
 		if (auto state = m_State.lock ())
 		{
 			std::lock_guard lock (state->mutex);
-			if (!state->running) return;
-			if (auto route = state->routes.find (pathView); route != state->routes.end ())
+			if (!state->running)
+				stopped = true;
+			else if (auto route = state->routes.find (pathView); route != state->routes.end ())
 			{
 				tunnel = route->second.tunnel.lock ();
 				authString = route->second.credential;
 			}
+		}
+		if (stopped)
+		{
+			Close ();
+			return;
 		}
 		if (!tunnel)
 		{
@@ -1395,6 +1436,12 @@ namespace torrents
 		return m_State->sessions.size ();
 	}
 
+	// Listener lifecycle is serialized by m_LifecycleMutex. The acceptor
+	// is reused across restarts after a clean stop; every new run bumps
+	// the dispatch generation and publishes the reply executor before
+	// starting the worker service, revoking it on failure. Failure
+	// unwinds by clearing admission before joining, then drains the
+	// stopped executor.
 	void TorrentsRPCServer::Start ()
 	{
 		std::lock_guard lifecycle (m_LifecycleMutex);
@@ -1477,6 +1524,10 @@ namespace torrents
 		GetService ().stop ();
 	}
 
+	// Register both `/path/rpc` and `/path/rpc/` atomically so the
+	// trailing-slash spelling cannot bypass authentication. The stored
+	// route keeps a weak tunnel reference and either an empty credential
+	// or a bounded, precomputed Basic Authorization value.
 	void TorrentsRPCServer::AddTunnel (std::string_view path, std::shared_ptr<TorrentsTunnel> tunnel, bool auth,
 		const std::string & user, const std::string & pass)
 	{

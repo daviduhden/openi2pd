@@ -24,6 +24,7 @@
 #include <limits>
 #include <memory>
 #include <mutex>
+#include <span>
 #include <string>
 #include <string_view>
 #include <thread>
@@ -31,6 +32,7 @@
 #include <vector>
 #include <boost/json.hpp>
 
+#include "Base.h"
 #include "Torrents.h"
 #include "TorrentsControl.h"
 #include "TorrentsDHT.h"
@@ -98,6 +100,28 @@ struct TorrentInboundAcceptTestAccess
 		history.Expire (1800);
 		for (const auto & fault : history.faults) assert (!fault.strikes && fault.peer.IsZero ());
 	}
+
+	static void EstablishPeer (PeerConnection & peer, std::string_view remoteName)
+	{
+		peer.m_IsEstablished = true;
+		peer.m_RemoteName.assign (remoteName);
+	}
+	static void RegisterTorrent (TorrentsTunnel & tunnel, const std::shared_ptr<Torrent> & torrent)
+	{
+		tunnel.m_Torrents[torrent->GetInfoHash ()] = torrent;
+	}
+	static void PrepareHandshake (PeerConnection & peer, const Torrent & torrent)
+	{
+		std::memset (peer.m_ReceiveBuffer, 0, HANDSHAKE_MSG_LENGTH);
+		peer.m_ReceiveBuffer[0] = 19;
+		std::memcpy (peer.m_ReceiveBuffer + 1, "BitTorrent protocol", 19);
+		std::memcpy (peer.m_ReceiveBuffer + 28, torrent.GetInfoHash ().data (), 20);
+		static constexpr char peerId[20] = "-OPENI2PD-TESTPEER1";
+		std::memcpy (peer.m_ReceiveBuffer + 48, peerId, sizeof (peerId));
+		peer.m_ReceiveBufferOffset = HANDSHAKE_MSG_LENGTH;
+		peer.m_NextMsgLength = 0;
+	}
+	static void Handshake (PeerConnection & peer) { peer.HandleHandshakeMsg (); }
 
 	static void CheckFaults (const std::shared_ptr<TorrentsTunnel> & tunnel, auto makeStream, auto accept)
 	{
@@ -239,6 +263,35 @@ struct TorrentDiscoveryTestAccess
 		tunnel.m_AdminState.clear ();
 	}
 };
+
+struct TorrentTimerTestAccess
+{
+	using Slot = TorrentsTunnel::TimerSlot;
+	using Action = TorrentsTunnel::TimerAction;
+	using Callback = TorrentsTunnel::TimerCallback;
+	static Callback Timer (TorrentsTunnel & tunnel, Slot slot, Action action)
+	{
+		return tunnel.MakeTimerCallback (slot, std::move (action));
+	}
+	static void Stop (TorrentsTunnel & tunnel)
+	{
+		tunnel.m_Stopping.store (true, std::memory_order_release);
+		++tunnel.m_TransferGeneration;
+	}
+	static void Restart (TorrentsTunnel & tunnel)
+	{
+		tunnel.m_Stopping.store (false, std::memory_order_release);
+		++tunnel.m_TransferGeneration;
+	}
+	static bool IsStopping (const TorrentsTunnel & tunnel)
+	{
+		return tunnel.m_Stopping.load (std::memory_order_acquire);
+	}
+	static bool HasStorageWorkers (const TorrentsTunnel & tunnel)
+	{
+		return static_cast<bool> (tunnel.m_StorageWorker) || static_cast<bool> (tunnel.m_DHTStorageWorker);
+	}
+};
 }
 
 // The size constant must be computed in 64 bits even on ILP32, where
@@ -376,6 +429,26 @@ std::string MakeMultiFileTorrent (std::string_view name, std::initializer_list<s
 	return Dict ({ { "info",
 		Dict ({ { "files", "l" + file + "e" }, { "name", Bytes (name) }, { "piece length", "i16384e" },
 			{ "pieces", Bytes (hashes) } }) } });
+}
+
+std::string MakePaddingTorrent (std::string_view name)
+{
+	std::string hashes (4 * SHA_DIGEST_LENGTH, 'A');
+	auto file = [] (std::string_view path, size_t length, bool padding)
+	{
+		std::string fields ("d");
+		if (padding) fields += Bytes ("attr") + Bytes ("p");
+		fields += Bytes ("length") + "i" + std::to_string (length) + "e";
+		fields += Bytes ("path") + StringList ({ path });
+		fields += "e";
+		return fields;
+	};
+	const auto files = "l" + file ("real.bin", 32768, false) + file ("padding.bin", 16384, true)
+		+ file ("last.bin", 16384, false) + "e";
+	return Dict ({ { "announce", Bytes ("http://tracker.i2p/announce") },
+		{ "info",
+			Dict ({ { "files", files }, { "name", Bytes (name) }, { "piece length", "i16384e" },
+				{ "pieces", Bytes (hashes) } }) } });
 }
 
 std::filesystem::path MakeTempDir ()
@@ -1617,6 +1690,105 @@ void TestRPCMetadataFields ()
 	server.Stop ();
 }
 
+void TestRPCNullPeerIdentity ()
+{
+	TempDir dir { MakeTempDir () };
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (destination);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("rpc-peer", destination, dir.path.string (), "", false);
+	auto [torrent, id] = tunnel->AddTorrent (MakeSingleFileTorrent ());
+	assert (torrent && id > 0);
+	auto peerKeys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto stream = std::make_shared<i2p::stream::Stream> (service, streaming);
+	i2p::stream::StreamReceiveTestAccess::SetIdentity (*stream, peerKeys.GetPublic ());
+	auto peer = std::make_shared<PeerConnection> (tunnel, stream, torrent, ePeerConnectionOriginIncoming);
+	assert (torrent->AddConnection (peer, 0));
+	TorrentInboundAcceptTestAccess::EstablishPeer (*peer, "fixture-peer");
+	// An established connection whose stream lost its remote identity must
+	// render an empty address instead of dereferencing a null identity.
+	i2p::stream::StreamReceiveTestAccess::SetIdentity (*stream, nullptr);
+
+	auto work = boost::asio::make_work_guard (service);
+	auto & diskService = tunnel->GetDiskIOService ();
+	auto diskWork = boost::asio::make_work_guard (diskService);
+	std::jthread disk ([&] { diskService.run (); });
+	std::jthread engine ([&] { service.run (); });
+	auto stopEngine = i2p::modern::ScopeExit (
+		[&]
+		{
+			tunnel->Stop ();
+			diskWork.reset ();
+			disk.join ();
+			destination->Stop ();
+			service.stop ();
+			engine.join ();
+			tunnel.reset ();
+		});
+
+	TorrentsRPCServer server ("127.0.0.1", 0);
+	server.AddTunnel ("", tunnel);
+	server.Start ();
+	boost::asio::io_context clients;
+	boost::asio::ip::tcp::socket client (clients);
+	client.connect (server.GetEndpoint ());
+	const auto body = "{\"method\":\"torrent-get\",\"arguments\":{\"fields\":[\"peers\"],\"ids\":["
+		+ std::to_string (id) + "]}}";
+	boost::asio::write (client, boost::asio::buffer (RpcPost (body)));
+	const auto response = ReadClosedRPC (client);
+	const auto split = response.find ("\r\n\r\n");
+	assert (split != std::string::npos);
+	const auto json = boost::json::parse (response.substr (split + 4));
+	const auto & entries = json.as_object ().at ("arguments").as_object ().at ("torrents").as_array ();
+	assert (entries.size () == 1);
+	const auto & peers = entries.front ().as_object ().at ("peers").as_array ();
+	assert (peers.size () == 1);
+	const auto & listed = peers.front ().as_object ();
+	const auto & identHash = listed.at ("identHash").as_string ();
+	const auto & address = listed.at ("address").as_string ();
+	assert (identHash.size () == 0 && address.size () == 0);
+	assert (listed.at ("port").as_int64 () == TORRENT_PORT);
+	const auto & clientName = listed.at ("clientName").as_string ();
+	assert (std::string_view (clientName.data (), clientName.size ()) == "fixture-peer");
+	server.Stop ();
+}
+
+void TestNullPeerIdentityConnectionPaths ()
+{
+	TempDir dir { MakeTempDir () };
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto streaming = std::make_shared<i2p::stream::StreamingDestination> (destination);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("null-identity", destination, dir.path.string (), "", false);
+	auto torrent = std::make_shared<Torrent> (MakeSingleFileTorrent ());
+	assert (torrent && torrent->IsValid ());
+
+	// Outgoing connect with a stream that has no authenticated remote
+	// identity: AddConnection rejects it and logging must not dereference
+	// the null identity.
+	auto outgoingStream = std::make_shared<i2p::stream::Stream> (service, streaming);
+	i2p::stream::StreamReceiveTestAccess::SetIdentity (*outgoingStream, nullptr);
+	auto outgoing
+		= std::make_shared<PeerConnection> (tunnel, outgoingStream, torrent, ePeerConnectionOriginTracker);
+	outgoing->Connect ();
+	assert (torrent->GetConnections ().empty ());
+
+	// Incoming handshake where the peer cannot be added because its stream
+	// lost the remote identity; the duplicate/refused log path is safe.
+	TorrentInboundAcceptTestAccess::RegisterTorrent (*tunnel, torrent);
+	auto incomingStream = std::make_shared<i2p::stream::Stream> (service, streaming);
+	i2p::stream::StreamReceiveTestAccess::SetIdentity (*incomingStream, nullptr);
+	auto incoming = std::make_shared<PeerConnection> (tunnel, incomingStream);
+	TorrentInboundAcceptTestAccess::PrepareHandshake (*incoming, *torrent);
+	TorrentInboundAcceptTestAccess::Handshake (*incoming);
+	assert (torrent->GetConnections ().empty ());
+}
+
 void TestRPCExpiredRequestDoesNotMutate ()
 {
 	TempDir dir { MakeTempDir () };
@@ -1641,6 +1813,163 @@ void TestRPCExpiredRequestDoesNotMutate ()
 	engine.restart ();
 	assert (engine.poll () > 0); // Observe the queued work after revocation.
 	assert (tunnel->GetNumTrackers () == trackerCount);
+	server.Stop ();
+}
+
+void TestTunnelTimerAuthority ()
+{
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto tunnel = std::make_shared<TorrentsTunnel> (
+		"timer-authority", destination, "/unused-authority", std::string_view { }, false);
+	size_t calls = 0;
+	auto action = [&calls] (TorrentsTunnel &, const boost::system::error_code &) { ++calls; };
+	for (size_t index = 0; index < static_cast<size_t> (TorrentTimerTestAccess::Slot::Count); ++index)
+	{
+		const auto slot = static_cast<TorrentTimerTestAccess::Slot> (index);
+		auto stale = TorrentTimerTestAccess::Timer (*tunnel, slot, action);
+		auto current = TorrentTimerTestAccess::Timer (*tunnel, slot, action);
+		const size_t before = calls;
+		stale (boost::system::error_code { });
+		stale (boost::asio::error::operation_aborted);
+		assert (calls == before);
+		current (boost::system::error_code { });
+		assert (calls == before + 1);
+		current (boost::system::error_code { });
+		assert (calls == before + 1);
+		auto cancelled = TorrentTimerTestAccess::Timer (*tunnel, slot, action);
+		cancelled (boost::asio::error::operation_aborted);
+		cancelled (boost::system::error_code { });
+		assert (calls == before + 1);
+	}
+	auto staleRun = TorrentTimerTestAccess::Timer (*tunnel, TorrentTimerTestAccess::Slot::KeepAlive, action);
+	const size_t beforeStop = calls;
+	TorrentTimerTestAccess::Stop (*tunnel);
+	staleRun (boost::system::error_code { });
+	assert (calls == beforeStop);
+	TorrentTimerTestAccess::Restart (*tunnel);
+	auto fresh = TorrentTimerTestAccess::Timer (*tunnel, TorrentTimerTestAccess::Slot::KeepAlive, action);
+	fresh (boost::system::error_code { });
+	assert (calls == beforeStop + 1);
+
+	std::weak_ptr<TorrentsTunnel> released = tunnel;
+	auto orphan = TorrentTimerTestAccess::Timer (*tunnel, TorrentTimerTestAccess::Slot::StatusUpdate, action);
+	tunnel.reset ();
+	assert (released.expired ());
+	const size_t beforeDestroy = calls;
+	orphan (boost::system::error_code { });
+	assert (calls == beforeDestroy);
+}
+
+void TestFailedIsolatedStorageStartCleanup ()
+{
+	TempDir dir { MakeTempDir () };
+	const auto blocked = dir.path / "blocked";
+	{
+		std::ofstream file (blocked);
+		file << "not a directory";
+	}
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto tunnel = std::make_shared<TorrentsTunnel> (
+		"iso-start-failure", destination, blocked.string (), std::string_view { }, false, std::string_view { }, true);
+	tunnel->Start ();
+	assert (TorrentTimerTestAccess::IsStopping (*tunnel));
+	assert (!TorrentTimerTestAccess::HasStorageWorkers (*tunnel));
+}
+
+void TestRPCDuplicatePaddingAndErrors ()
+{
+	TempDir dir { MakeTempDir () };
+	boost::asio::io_context service;
+	auto keys = i2p::data::PrivateKeys::CreateRandomKeys (
+		i2p::data::SIGNING_KEY_TYPE_EDDSA_SHA512_ED25519, i2p::data::CRYPTO_KEY_TYPE_ELGAMAL, true);
+	auto destination = std::make_shared<i2p::client::ClientDestination> (service, keys, false);
+	auto tunnel = std::make_shared<TorrentsTunnel> ("rpc-dup-pad", destination, dir.path.string (), "", false);
+	auto [paddedTorrent, paddedId] = tunnel->AddTorrent (MakePaddingTorrent ("padded-rpc"));
+	assert (paddedTorrent && paddedId > 0);
+	auto work = boost::asio::make_work_guard (service);
+	auto & diskService = tunnel->GetDiskIOService ();
+	auto diskWork = boost::asio::make_work_guard (diskService);
+	std::jthread disk ([&] { diskService.run (); });
+	std::jthread engine ([&] { service.run (); });
+	auto stopEngine = i2p::modern::ScopeExit (
+		[&]
+		{
+			tunnel->Stop ();
+			diskWork.reset ();
+			disk.join ();
+			destination->Stop ();
+			service.stop ();
+			engine.join ();
+			tunnel.reset ();
+		});
+	{
+		auto promise = std::make_shared<std::promise<void>> ();
+		auto future = promise->get_future ();
+		boost::asio::post (tunnel->GetDiskIOService (), [promise] { promise->set_value (); });
+		assert (future.wait_for (std::chrono::seconds (2)) == std::future_status::ready);
+	}
+	TorrentsRPCServer server ("127.0.0.1", 0);
+	server.AddTunnel ("", tunnel);
+	server.Start ();
+	boost::asio::io_context clients;
+	auto call = [&] (const std::string & body)
+	{
+		boost::asio::ip::tcp::socket client (clients);
+		client.connect (server.GetEndpoint ());
+		boost::asio::write (client, boost::asio::buffer (RpcPost (body)));
+		const auto response = ReadClosedRPC (client);
+		const auto split = response.find ("\r\n\r\n");
+		assert (split != std::string::npos);
+		return boost::json::parse (response.substr (split + 4));
+	};
+	auto resultText = [] (const boost::json::value & response)
+	{
+		const auto & result = response.as_object ().at ("result").as_string ();
+		return std::string_view (result.data (), result.size ());
+	};
+
+	const std::string metainfo = MakeMultiFileTorrent ("rpc-duplicate", { "file.bin" }, 16384, 1);
+	const std::string encoded = i2p::data::ByteStreamToBase64 (
+		std::span<const uint8_t> (reinterpret_cast<const uint8_t *> (metainfo.data ()), metainfo.size ()));
+	const std::string addBody = "{\"method\":\"torrent-add\",\"arguments\":{\"metainfo\":\"" + encoded + "\"}}";
+	const auto added = call (addBody);
+	assert (resultText (added) == "success");
+	{
+		const auto & arguments = added.as_object ().at ("arguments").as_object ();
+		assert (arguments.contains ("torrent-added") && !arguments.contains ("torrent-duplicate"));
+	}
+	const auto duplicate = call (addBody);
+	assert (resultText (duplicate) == "success");
+	{
+		const auto & arguments = duplicate.as_object ().at ("arguments").as_object ();
+		assert (arguments.contains ("torrent-duplicate") && !arguments.contains ("torrent-added"));
+	}
+
+	const auto paddedFiles = call ("{\"method\":\"torrent-get\",\"arguments\":{\"ids\":[" + std::to_string (paddedId)
+		+ "],\"fields\":[\"files\"]}}");
+	assert (resultText (paddedFiles) == "success");
+	const auto & torrents = paddedFiles.as_object ().at ("arguments").as_object ().at ("torrents").as_array ();
+	assert (torrents.size () == 1);
+	const auto & files = torrents.front ().as_object ().at ("files").as_array ();
+	assert (files.size () == 2);
+	for (const auto & file : files)
+	{
+		const auto & name = file.as_object ().at ("name").as_string ();
+		assert (std::string_view (name.data (), name.size ()).find ("padding") == std::string_view::npos);
+	}
+
+	// A missing arguments object is equivalent to an empty one; method
+	// validation still reports its own error instead of a parse failure.
+	assert (resultText (call (R"({"method":"session-get"})")) == "success");
+	assert (resultText (call (R"({"method":"torrent-get"})")) == "Invalid Request");
+	assert (resultText (call (R"({"method":"torrent-get","arguments":null})")) == "Invalid Request");
+	assert (resultText (call (R"({"method":"torrent-add"})")) == "Invalid Request");
 	server.Stop ();
 }
 
@@ -1881,7 +2210,12 @@ int main ()
 	TestMagnetRecovery ();
 	TestRPCAdmissionAndRestart ();
 	TestRPCMetadataFields ();
+	TestRPCNullPeerIdentity ();
+	TestNullPeerIdentityConnectionPaths ();
 	TestRPCExpiredRequestDoesNotMutate ();
+	TestTunnelTimerAuthority ();
+	TestFailedIsolatedStorageStartCleanup ();
+	TestRPCDuplicatePaddingAndErrors ();
 	TestI2PTrackerHostValidation ();
 	TestPieceBlockBounds ();
 	TestCanAcceptPieceBlock ();

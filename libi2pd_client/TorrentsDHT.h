@@ -776,6 +776,10 @@ namespace torrents
 		// info hash. Shared by MarkPrivate() and Forget(); never logs the
 		// hash.
 		void PurgeInfoHash (const Torrent::InfoHash & infoHash);
+		// Drops per-run network state (pending queries, served peers, incoming
+		// tokens, failure/heard-from windows, raw-frame budget) while retaining
+		// the routing table and the bounded private-hash suppression set.
+		void ClearRuntimeState ();
 		void HandlePingQuery (const i2p::data::IdentHash & fromIdent, uint16_t fromPort, std::string_view transactionID,
 			const NodeID & nodeID);
 		void HandleGetPeersQuery (std::string_view transactionID, std::shared_ptr<Node> from,

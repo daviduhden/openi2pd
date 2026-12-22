@@ -33,6 +33,9 @@ namespace torrents
 
 	/// One bounded request. Completions own the session, and the weak
 	/// state reference never extends the listener's admission lifetime.
+	/// The parser caps headers at 8 KiB and the body at 32 MiB; a single
+	/// deadline covers each request or response phase. Responses always
+	/// close the connection.
 	class TorrentsRPCSession : public std::enable_shared_from_this<TorrentsRPCSession>
 	{
 	public:
@@ -81,7 +84,12 @@ namespace torrents
 		void AddTunnel (std::string_view path, std::shared_ptr<TorrentsTunnel> tunnel, bool auth = false,
 			const std::string & user = "", const std::string & pass = "");
 		std::shared_ptr<TorrentsTunnel> GetTunnel (std::string_view path) const;
+		/// Return whether @a path requires authentication and the
+		/// precomputed Basic credential header. The returned string is
+		/// secret-derived; never log it or expose it in status output.
 		std::pair<bool, std::string> GetAuth (std::string_view path) const;
+		/// Return the local listener endpoint and registered path for
+		/// @a tunnel, or an empty pair when it is not registered.
 		std::pair<boost::asio::ip::tcp::endpoint, std::string> GetTunnelEndpoint (
 			std::shared_ptr<TorrentsTunnel> tunnel) const;
 
