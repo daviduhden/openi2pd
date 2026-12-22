@@ -712,7 +712,8 @@ namespace data
 			SetEarliestLeaseDate (0);
 			ClearEncryptionState ();
 			m_EncryptionKeys.clear ();
-			m_Leases.clear ();
+			UpdateLeasesBegin ();
+			UpdateLeasesEnd ();
 			m_Properties.CleanUp ();
 		};
 

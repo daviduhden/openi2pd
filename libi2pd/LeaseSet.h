@@ -163,6 +163,7 @@ namespace data
 		virtual bool IsEncryptionKey (CryptoKeyType /* type */, const uint8_t * /* key */) const { return false; };
 		virtual std::shared_ptr<const i2p::crypto::Verifier> GetTransientVerifier () const { return nullptr; };
 		virtual bool IsPublishedEncrypted () const { return false; };
+		virtual bool IsPublic () const { return true; };
 
 		// implements RoutingDestination
 		std::shared_ptr<const IdentityEx> GetIdentity () const { return m_Identity; };
@@ -242,7 +243,7 @@ namespace data
 			= CRYPTO_KEY_TYPE_ECIES_X25519_AEAD, uint8_t expectedAuth = 0); // store type 5, called from local netdb only
 		uint8_t GetStoreType () const override { return m_StoreType; };
 		uint32_t GetPublishedTimestamp () const override { return m_PublishedTimestamp; };
-		bool IsPublic () const { return m_IsPublic; };
+		bool IsPublic () const override { return m_IsPublic; };
 		// LeaseSet2 options mapping (proposal 167 HostReply types 2-4).
 		const i2p::util::Mapping & GetProperties () const { return m_Properties; };
 		bool IsPublishedEncrypted () const override { return m_IsPublishedEncrypted; };
