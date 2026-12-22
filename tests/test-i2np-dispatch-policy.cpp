@@ -17,6 +17,7 @@
 #include <array>
 #include <cassert>
 #include <span>
+#include <utility>
 #include <cstdint>
 #include <cstring>
 #include <list>
@@ -341,6 +342,99 @@ void TestGarlicQueueBound ()
 	for (size_t size = 0; size < MAX_INCOMING_GARLIC_QUEUE; size++) assert (!IsIncomingGarlicQueueFull (size));
 	assert (IsIncomingGarlicQueueFull (MAX_INCOMING_GARLIC_QUEUE));
 	assert (IsIncomingGarlicQueueFull (MAX_INCOMING_GARLIC_QUEUE + 1000));
+
+	IncomingGarlicQueue queue;
+	using Ticket = IncomingGarlicQueue::Ticket;
+	Ticket pending;
+	size_t wakes = 0;
+	auto post = [&] (Ticket ticket)
+	{
+		pending = ticket;
+		++wakes;
+	};
+	auto message = [] (uint32_t id)
+	{
+		const uint8_t payload = 0;
+		auto msg = CreateI2NPMessage (eI2NPData, &payload, 1, id);
+		assert (msg);
+		return msg;
+	};
+	struct PostFailure { };
+	Ticket failed;
+	try
+	{
+		queue.Push (message (1), [&failed] (Ticket ticket)
+			{
+				failed = ticket;
+				throw PostFailure {};
+			});
+		assert (false);
+	}
+	catch (const PostFailure &) { }
+	assert (!failed.run.expired () && queue.Size () == 0 && queue.Dropped () == 0);
+
+	std::weak_ptr<I2NPMessage> oldest;
+	for (uint32_t id = 1; id <= MAX_INCOMING_GARLIC_QUEUE + 1; ++id)
+	{
+		auto msg = message (id);
+		if (id == 1)
+		{
+			// A pool deleter may inspect the producer queue. It must
+			// see a fully installed replacement outside the lock.
+			oldest = msg;
+			auto * raw = msg.get ();
+			msg = std::shared_ptr<I2NPMessage> (raw,
+				[owner = std::move (msg), &queue] (I2NPMessage *) mutable
+				{
+					assert (queue.Size () == MAX_INCOMING_GARLIC_QUEUE);
+					owner.reset ();
+				});
+		}
+		queue.Push (std::move (msg), post);
+	}
+	assert (wakes == 1 && oldest.expired ());
+	// A failed scheduler may have retained a runnable copy.
+	queue.Drain (failed, [] (auto) { assert (false); });
+	assert (queue.Size () == MAX_INCOMING_GARLIC_QUEUE && queue.Dropped () == 1);
+	const auto first = pending;
+	uint32_t expected = 2;
+	queue.Drain (first, [&] (auto msg)
+		{
+			assert (msg->GetMsgID () == expected);
+			if (expected == 2) queue.Push (message (500), post);
+			++expected;
+		});
+	assert (expected == MAX_INCOMING_GARLIC_QUEUE + 2 && wakes == 2 && queue.Size () == 1);
+
+	queue.Drain (first, [] (auto) { assert (false); });
+	assert (queue.Size () == 1);
+	const auto stale = pending;
+	queue.Stop ();
+	queue.Push (message (501), post);
+	assert (stale.run.expired () && queue.Size () == 0 && wakes == 2);
+	queue.Start ();
+	queue.Push (message (502), post);
+	queue.Drain (stale, [] (auto) { assert (false); });
+	assert (wakes == 3 && queue.Size () == 1);
+	queue.Drain (pending, [] (auto msg) { assert (msg->GetMsgID () == 502); });
+	assert (queue.Size () == 0 && queue.Dropped () == 1);
+
+	queue.Push (message (503), post);
+	queue.Push (message (504), post);
+	// Revocation must work while another holder pins the old run.
+	const auto retained = pending.run.lock ();
+	assert (retained);
+	size_t delivered = 0;
+	queue.Drain (pending, [&] (auto msg)
+		{
+			++delivered;
+			assert (msg->GetMsgID () == 503);
+			queue.Stop ();
+			queue.Start ();
+			queue.Push (message (505), post);
+		});
+	assert (delivered == 1 && queue.Size () == 1);
+	queue.Drain (pending, [] (auto msg) { assert (msg->GetMsgID () == 505); });
 }
 } // namespace
 

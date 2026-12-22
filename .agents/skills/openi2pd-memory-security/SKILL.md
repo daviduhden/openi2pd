@@ -107,6 +107,11 @@ Do not let reconnaissance agents edit, compile, execute tests or run scripts.
 
 ## Known issues and decisions
 
+- For IncomingGarlicQueue review a throwing wake, eviction with a
+  reentrant deleter, duplicate delivery and Stop inside a consumer.
+  Retain a generation across restart to test explicit revocation.
+  A detached batch remains bounded separately from pending messages.
+
 - For negotiated HTTP gzip, compare Java HTTPResponseOutputStream and
   I2PTunnelHTTPServer with HTTPGzip.h. The I2P Content-Length counts
   decoded bytes. Java may compress the chunk framing too. Keep explicit

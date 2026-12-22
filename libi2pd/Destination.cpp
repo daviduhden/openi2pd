@@ -283,6 +283,7 @@ namespace client
 			m_Nickname = i2p::data::GetIdentHashAbbreviation (GetIdentHash ()); // set default nickname
 		LoadTags ();
 		StartPublishing ();
+		m_IncomingMsgsQueue.Start ();
 		m_Pool->SetLocalDestination (shared_from_this ());
 		m_Pool->SetActive (true);
 		m_CleanupTimer.expires_after (std::chrono::seconds (DESTINATION_CLEANUP_TIMEOUT));
@@ -296,6 +297,7 @@ namespace client
 
 	void LeaseSetDestination::Stop ()
 	{
+		m_IncomingMsgsQueue.Stop ();
 		m_CleanupTimer.cancel ();
 		StopPublishing ();
 		if (m_Pool)
@@ -463,51 +465,21 @@ namespace client
 	{
 		if (!msg) return;
 		static I2NPDropCounter queueDropLogs;
-		bool post = false;
-		uint64_t dropped = 0;
-		{
-			std::lock_guard<std::mutex> l (m_IncomingMsgsQueueMutex);
-			// The queue is fed by network input before the destination service
-			// runs, so it is bounded: drop the oldest message and count it.
-			if (IsIncomingGarlicQueueFull (m_IncomingMsgsQueue.size ()) && !m_IncomingMsgsQueue.empty ())
+		auto weak = weak_from_this ();
+		if (weak.expired ()) return;
+		const auto dropped = m_IncomingMsgsQueue.Push (std::move (msg),
+			[&] (IncomingGarlicQueue::Ticket ticket)
 			{
-				m_IncomingMsgsQueue.pop_front ();
-				dropped = m_NumDroppedIncomingMsgs.fetch_add (1, std::memory_order_relaxed) + 1;
-			}
-			post = m_IncomingMsgsQueue.empty ();
-			m_IncomingMsgsQueue.push_back (msg);
-		}
+				boost::asio::post (m_Service, [weak, ticket]
+					{
+						if (auto self = weak.lock ())
+							self->m_IncomingMsgsQueue.Drain (ticket,
+								[&self] (auto message) { self->HandleGarlicMessage (std::move (message)); });
+					});
+			});
 		if (dropped && queueDropLogs.Record ())
 			LogPrint (eLogWarning, "Destination: Incoming garlic queue is full, dropped the oldest message (", dropped,
 				" dropped)");
-		if (post)
-		{
-			std::weak_ptr<LeaseSetDestination> weak = weak_from_this ();
-			boost::asio::post (m_Service,
-				[weak] ()
-				{
-					auto s = weak.lock ();
-					if (!s) return;
-					// Drain until the queue stays empty. A producer that pushed
-					// while a previous swap was in progress saw a non-empty
-					// queue and therefore scheduled no handler of its own, so a
-					// single swap would leave its message queued indefinitely.
-					for (;;)
-					{
-						std::list<std::shared_ptr<I2NPMessage>> receivedMsgs;
-						{
-							std::lock_guard<std::mutex> l (s->m_IncomingMsgsQueueMutex);
-							s->m_IncomingMsgsQueue.swap (receivedMsgs);
-						}
-						if (receivedMsgs.empty ()) return;
-						for (auto & it : receivedMsgs) s->HandleGarlicMessage (it);
-						{
-							std::lock_guard<std::mutex> l (s->m_IncomingMsgsQueueMutex);
-							if (s->m_IncomingMsgsQueue.empty ()) return;
-						}
-					}
-				});
-		}
 	}
 
 	void LeaseSetDestination::ProcessDeliveryStatusMessage (std::shared_ptr<I2NPMessage> msg)

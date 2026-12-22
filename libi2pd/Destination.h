@@ -18,6 +18,7 @@
 #include <atomic>
 #include <array>
 #include <chrono>
+#include <cstdint>
 #include <thread>
 #include <mutex>
 #include <set>
@@ -76,6 +77,118 @@ namespace client
 	{
 		return queueSize >= MAX_INCOMING_GARLIC_QUEUE;
 	}
+
+	/// Fixed FIFO for network producers and the destination executor.
+	/// One deferred wake owns each batch. Stop revokes future
+	/// admissions without waiting for consumers that have already
+	/// passed the per-message stop check.
+	class IncomingGarlicQueue
+	{
+		struct Run
+		{
+			// A ticket holder may pin this run past Stop.
+			std::atomic<bool> stopped { false };
+		};
+		using Message = std::shared_ptr<I2NPMessage>;
+		using Batch = std::array<Message, MAX_INCOMING_GARLIC_QUEUE>;
+
+	public:
+		/// Copy into the deferred wake without pinning a generation.
+		struct Ticket
+		{
+			std::weak_ptr<const Run> run;
+			uint64_t batch = 0;
+		};
+
+		/// Open a new generation after Stop. Initial admission is
+		/// available before the destination service starts.
+		void Start ()
+		{
+			std::lock_guard lock (m_Mutex);
+			if (!m_Run) m_Run = std::make_shared<Run> ();
+		}
+
+		/// Release pending messages outside the producer lock.
+		void Stop ()
+		{
+			Batch retired;
+			std::lock_guard lock (m_Mutex);
+			if (m_Run) m_Run->stopped.store (true, std::memory_order_release);
+			m_Run.reset ();
+			Detach (retired);
+		}
+
+		/// Schedule must defer execution and never reenter this
+		/// queue inline. A throwing post leaves the queue unchanged.
+		/// Return the cumulative eviction count only on overflow.
+		template<typename Schedule>
+		uint64_t Push (Message message, Schedule && schedule)
+		{
+			Message retired;
+			std::lock_guard lock (m_Mutex);
+			if (!message || !m_Run) return 0;
+			if (!m_Size)
+			{
+				// Retire even a failed post's ticket before retrying.
+				std::forward<Schedule> (schedule) (Ticket { m_Run, ++m_Batch });
+			}
+			if (IsIncomingGarlicQueueFull (m_Size))
+			{
+				retired = std::exchange (m_Items[m_Head], std::move (message));
+				m_Head = (m_Head + 1) % m_Items.size ();
+				return ++m_Dropped;
+			}
+			m_Items[(m_Head + m_Size) % m_Items.size ()] = std::move (message);
+			++m_Size;
+			return 0;
+		}
+
+		/// Consume a posted batch once on the service executor.
+		/// New arrivals schedule a separate turn even if a consumer
+		/// throws. Unprocessed members of a failed batch are released.
+		template<typename Consume>
+		void Drain (Ticket ticket, Consume && consume)
+		{
+			const auto run = ticket.run.lock ();
+			if (!run) return;
+			Batch batch;
+			size_t count;
+			{
+				std::lock_guard lock (m_Mutex);
+				if (ticket.batch != m_Batch || run != m_Run) return;
+				count = Detach (batch);
+			}
+			for (size_t i = 0; i < count && !run->stopped.load (std::memory_order_acquire); ++i)
+				consume (std::move (batch[i]));
+		}
+
+		size_t Size () const
+		{
+			std::lock_guard lock (m_Mutex);
+			return m_Size;
+		}
+		uint64_t Dropped () const
+		{
+			std::lock_guard lock (m_Mutex);
+			return m_Dropped;
+		}
+
+	private:
+		// Caller holds m_Mutex and supplies an empty batch.
+		size_t Detach (Batch & batch) noexcept
+		{
+			for (size_t i = 0; i < m_Size; ++i)
+				batch[i] = std::move (m_Items[(m_Head + i) % m_Items.size ()]);
+			m_Head = 0;
+			return std::exchange (m_Size, 0);
+		}
+
+		mutable std::mutex m_Mutex;
+		std::shared_ptr<Run> m_Run = std::make_shared<Run> ();
+		Batch m_Items;
+		size_t m_Head = 0, m_Size = 0;
+		uint64_t m_Batch = 0, m_Dropped = 0;
+	};
 
 	// Java DataMessage: the 4-byte declared length must cover the whole
 	// payload. Trailing bytes used to be ignored by every protocol
@@ -378,10 +491,7 @@ namespace client
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<i2p::data::LeaseSet>> m_RemoteLeaseSets;
 		std::unordered_map<i2p::data::IdentHash, std::shared_ptr<LeaseSetRequest>> m_LeaseSetRequests;
 
-		std::list<std::shared_ptr<I2NPMessage>> m_IncomingMsgsQueue;
-		mutable std::mutex m_IncomingMsgsQueueMutex;
-		// Number of garlic messages discarded because the queue was full.
-		std::atomic<uint64_t> m_NumDroppedIncomingMsgs { 0 };
+		IncomingGarlicQueue m_IncomingMsgsQueue;
 
 		std::shared_ptr<i2p::tunnel::TunnelPool> m_Pool;
 		mutable std::mutex m_LeaseSetMutex;
@@ -427,12 +537,11 @@ namespace client
 		// queue was full.
 		uint64_t GetNumDroppedIncomingMsgs () const
 		{
-			return m_NumDroppedIncomingMsgs.load (std::memory_order_relaxed);
+			return m_IncomingMsgsQueue.Dropped ();
 		}
 		size_t GetNumQueuedIncomingMsgs () const
 		{
-			std::lock_guard<std::mutex> l (m_IncomingMsgsQueueMutex);
-			return m_IncomingMsgsQueue.size ();
+			return m_IncomingMsgsQueue.Size ();
 		}
 		std::future<std::vector<i2p::garlic::ECIESX25519AEADRatchetSessionPtr>> GetECIESx25519SessionsList () const
 		{

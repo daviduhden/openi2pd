@@ -3350,7 +3350,7 @@ skill and `docs/torrent/security.md` for the current boundary.
   denylist includes inherited `SequencedCollection` methods, `String.stripIndent`,
   `Math.clamp` and `Thread.threadId`. Metric labels associate their value view
   with `android:labelFor`.
-- The latest upstream review window is `4f357490..988ef86e`; its per-commit
+- The latest upstream review window is `988ef86e..fbae70ef`; its per-commit
   dispositions are in `docs/upstream-sync.md`. Do not port the intrusive
   receive queue or connection replacement without fixing pooled ownership and
   identity-keyed removal first.
@@ -3708,3 +3708,11 @@ override. Check calls after successful registration too, including
 exception paths. Verify that repeated retirement leaves a sibling
 registered. Compare successful jobs by configuration when a workflow
 can skip compilation or run only a signing step.
+
+## Admission after failure or replacement
+
+For queue and storage changes, review the first fallible operation
+before publication and the last use of the admission identity. Exercise
+failed scheduling, repeat delivery, replacement during an active read
+and success on a fresh identity. Distinguish cancellation of pending
+work from a rollback of completed effects.
