@@ -16,6 +16,8 @@
 
 package org.openi2pd.java25probe;
 
+import java.util.ArrayList;
+import java.util.Collections;
 import java.util.List;
 
 public final class Java25Probe {
@@ -24,6 +26,11 @@ public final class Java25Probe {
     record Started(String name, long at) implements Event {}
 
     record Stopped(long at, String reason) implements Event {}
+
+    enum Mode {
+        RUNNING,
+        STOPPED
+    }
 
     /* Exhaustive pattern switch over a sealed hierarchy. */
     static String describe(Event event) {
@@ -36,8 +43,28 @@ public final class Java25Probe {
         };
     }
 
+    static String describe(Mode mode) {
+        return switch (mode) {
+            case RUNNING -> "running";
+            case STOPPED -> "stopped";
+        };
+    }
+
+    static String describeCommand(String command) {
+        return switch (command) {
+            case null -> "none";
+            case "start" -> "start requested";
+            case "stop" -> "stop requested";
+            default -> "unknown";
+        };
+    }
+
     static List<String> describeAll(List<Event> events) {
-        return events.stream().map(Java25Probe::describe).toList();
+        List<String> result = new ArrayList<>();
+        for (Event event : events) {
+            result.add(describe(event));
+        }
+        return Collections.unmodifiableList(result);
     }
 
     static class Base {
@@ -58,9 +85,13 @@ public final class Java25Probe {
     }
 
     public static void main(String[] args) {
-        List<Event> events = List.of(
-                new Started("router", 1L), new Started("router", 0L), new Stopped(2L, "shutdown"));
+        List<Event> events = new ArrayList<>();
+        events.add(new Started("router", 1L));
+        events.add(new Started("router", 0L));
+        events.add(new Stopped(2L, "shutdown"));
         System.out.println(describeAll(events));
+        System.out.println(describe(Mode.RUNNING));
+        System.out.println(describeCommand(null));
         System.out.println("validated=" + new Validated(25).value);
     }
 }

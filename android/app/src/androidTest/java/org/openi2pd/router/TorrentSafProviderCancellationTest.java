@@ -242,6 +242,12 @@ public final class TorrentSafProviderCancellationTest {
             claims.release(1);
             assertTrue(claims.admit(2, "a", "provider", "one", before));
             assertFalse(claims.admit(1, "b", "provider", "two", after));
+            // A deleted document releases its exact name and identity claim
+            // so a later creation under the same path can be admitted.
+            claims.release(2, "b");
+            assertTrue(claims.admit(2, "b", "provider", "three", after));
+            claims.releaseDocument("provider", "one");
+            assertTrue(claims.admit(2, "a", "provider", "four", before));
             byte[] original = new byte[64], replaced = new byte[64];
             Os.pread(first.getFileDescriptor(), original, 0, original.length, 0);
             Os.pread(second.getFileDescriptor(), replaced, 0, replaced.length, 0);

@@ -114,19 +114,26 @@ if [ -n "${R8_JAR:-}" ] || [ -n "${ANDROID_JAR:-}" ]; then
 
 	echo
 	echo "== DEX magic =="
-	if command -v od >/dev/null 2>&1; then
-		od -An -c -N8 "$dex_dir/classes.dex"
-		od -An -c -N8 "$r8_dir/classes.dex"
+	if ! command -v od >/dev/null 2>&1; then
+		echo "ERROR: od is required for DEX version verification" >&2
+		exit 1
+	fi
+	for dex in "$dex_dir"/classes*.dex "$r8_dir"/classes*.dex; do
+		test -f "$dex" || continue
+		od -An -c -N8 "$dex"
 		# minSdk 29 must produce DEX version 039, not the older 037 used by
 		# historical --min-api 24 probes.
-		for dex in "$dex_dir/classes.dex" "$r8_dir/classes.dex"; do
-			version=$(od -An -t u1 -j4 -N3 "$dex" | tr -d ' \n')
-			if [ "$version" != "485157" ]; then # '039' in ASCII (48/51/57)
-				echo "ERROR: $dex is not DEX 039 (got $version)" >&2
-				exit 1
-			fi
-		done
-	fi
+		version=$(od -An -t u1 -j4 -N3 "$dex" | tr -d ' \n')
+		if [ "$version" != "485157" ]; then # '039' in ASCII (48/51/57)
+			echo "ERROR: $dex is not DEX 039 (got $version)" >&2
+			exit 1
+		fi
+		if strings "$dex" |
+			grep -Eq 'java/lang/Record|ObjectMethods|SwitchBootstraps|MatchException'; then
+			echo "ERROR: $dex keeps a Java 25 bootstrap unavailable on ART 29" >&2
+			exit 1
+		fi
+	done
 else
 	echo
 	echo "D8/R8: skipped (set R8_JAR and ANDROID_JAR to run the --min-api 29 checks)"

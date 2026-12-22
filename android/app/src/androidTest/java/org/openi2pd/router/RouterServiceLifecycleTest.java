@@ -116,6 +116,33 @@ public final class RouterServiceLifecycleTest {
         }
     }
 
+    @Test
+    public void expiredDrainIsNotARequestedRunForBroadcastRestore() {
+        Context context = ApplicationProvider.getApplicationContext();
+        var state = context.getSharedPreferences("router_state", Context.MODE_PRIVATE);
+        try {
+            long now = System.currentTimeMillis();
+            assertTrue(state.edit()
+                            .putBoolean("should_run", true)
+                            .putString("run_phase", "draining")
+                            .putLong("graceful_deadline_epoch_ms", now - 1_000L)
+                            .commit());
+            assertFalse("an expired drain is already terminal",
+                    RouterService.isStartRequested(context));
+            assertTrue(state.edit()
+                            .putLong("graceful_deadline_epoch_ms", now + 60_000L)
+                            .commit());
+            assertTrue("a live drain still requests its remaining window",
+                    RouterService.isStartRequested(context));
+        } finally {
+            state.edit()
+                    .putBoolean("should_run", false)
+                    .putString("run_phase", "stopped")
+                    .putLong("graceful_deadline_epoch_ms", 0L)
+                    .commit();
+        }
+    }
+
     /* Exercise the receiver callback without sending a protected broadcast. */
     @Test
     public void bootBroadcastNeverRestartsAStoppedRouter() {

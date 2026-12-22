@@ -150,6 +150,21 @@ public final class UiConfirmationAuthorityTest {
     }
 
     @Test
+    public void sessionChangeDuringReplacementCleanupCancelsTheSuccessor() {
+        var authority = new UiConfirmationAuthority();
+        authority.start();
+        int[] closed = {0};
+        authority.register(() -> {
+            closed[0]++;
+            authority.sessionChanged();
+        });
+        assertNull("a session change during cleanup must cancel the new window",
+                authority.register(() -> fail("stale-session window retained")));
+        assertEquals(1, closed[0]);
+        assertTrue(authority.consume(authority.register(() -> {}), true));
+    }
+
+    @Test
     public void stopAndSessionRetirementRejectReentrantOpening() {
         for (boolean stop : new boolean[] {false, true}) {
             var authority = new UiConfirmationAuthority();

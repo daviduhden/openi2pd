@@ -45,7 +45,7 @@ Defines native Android application resources.
     <string name="book_private">Частные</string>
     <string name="book_shadow">Скрывает публичную запись</string>
     <string name="book_restarted">Книга изменилась. Показана первая страница.</string>
-    <string name="private_binding">Личные · + имя назначение или - имя</string>
+    <string name="private_binding">Личная привязка · + имя назначения или - имя</string>
     <string name="private_shadow">Разрешить скрыть или открыть общую запись?</string>
     <string name="book_more">Следующая страница</string>
     <string name="log_window">Временная диагностика</string>
@@ -216,7 +216,7 @@ Defines native Android application resources.
     <string name="network_clock_unknown">Диагностика часов недоступна</string>
     <string name="network_clock_synchronized">Часы синхронизированы</string>
     <string name="network_clock_unsynchronized">Часы не синхронизированы</string>
-    <string name="network_clock_offset">Смещение часов применённое %1$s / целевое %2$s мс</string>
+    <string name="network_clock_offset">Применённое смещение часов %1$s / целевое %2$s мс</string>
     <string name="network_clock_consensus">Возраст согласования часов %1$s с</string>
     <string name="network_clock_consensus_unknown">Возраст согласования часов неизвестен</string>
     <string name="address_format">%1$s %2$s:%3$d (%4$s)</string>
@@ -262,10 +262,10 @@ Defines native Android application resources.
     <string name="logs_empty_filtered">Нет записей, соответствующих текущим фильтрам</string>
     <string name="logs_loading">Ожидание службы роутера…</string>
     <plurals name="logs_summary">
-        <item quantity="one">Показан %1$d из %2$d сохранённого</item>
-        <item quantity="few">Показано %1$d из %2$d сохранённых</item>
-        <item quantity="many">Показано %1$d из %2$d сохранённых</item>
-        <item quantity="other">Показано %1$d из %2$d сохранённых</item>
+        <item quantity="one">Показан %1$d из %2$d</item>
+        <item quantity="few">Показано %1$d из %2$d</item>
+        <item quantity="many">Показано %1$d из %2$d</item>
+        <item quantity="other">Показано %1$d из %2$d</item>
     </plurals>
     <string name="logs_cleared">Записи журнала очищены.</string>
     <string name="tile_state_format">%1$s: %2$s</string>
@@ -498,7 +498,7 @@ Defines native Android application resources.
     <string name="torrent_start_all">Запустить все торренты</string>
     <string name="torrent_stop_all">Остановить все торренты</string>
     <string name="torrent_reannounce_all">Повторно объявить все торренты</string>
-    <string name="torrent_add_magnet">Добавить magnet</string>
+    <string name="torrent_add_magnet">Добавить magnet-ссылку</string>
     <string name="torrent_magnet_hint">Magnet-ссылка или инфохеш v1 (40 hex или 32 Base32)</string>
     <string name="torrent_dht">Состояние DHT</string>
     <string name="torrent_loading">Загрузка…</string>
@@ -965,9 +965,9 @@ Defines native Android application resources.
     <string name="am_reseed_export">Экспорт ZIP без подписи</string>
     <string name="am_reseed_failure">Ошибка экспорта. Проверьте выборку и новый файл.</string>
     <string name="am_reseed_saved">Архив ZIP без подписи сохранён</string>
-    <string name="am_reseed_cancel">Отменить начальную загрузку</string>
-    <string name="am_reseed_cancel_confirm">Отменить запрос до импорта?</string>
-    <string name="reseed_no_job">Нет доступных для отмены загрузок</string>
+    <string name="am_reseed_cancel">Отменить пересев</string>
+    <string name="am_reseed_cancel_confirm">Отменить этот запрос до импорта?</string>
+    <string name="reseed_no_job">Нет пересева для отмены</string>
     <string name="local_su3_confirm">Проверить документ и импортировать недавние маршрутизаторы? Допускаются только подписанные архивы SU3 до 8 МиБ.</string>
     <string name="su3_isolated">Изолированная проверка SU3</string>
     <string name="su3_isolated_notice">Нужен перезапуск. Без изоляции маршрутизатор не запустится. ZIP без подписи не принимаются.</string>

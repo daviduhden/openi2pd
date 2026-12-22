@@ -185,6 +185,12 @@ public class DashboardFragment extends Fragment {
      * command still goes through the service and is re-validated there.
      */
     private RouterSnapshot lastSnapshot;
+    /*
+     * Watches the native progress sequence across polls. The 30 s
+     * stalled-sampler warning is presentation-only; leaving or
+     * recreating the view resets the window so a pause in polling is
+     * not mistaken for a frozen router.
+     */
     private final SamplerWatch samplerWatch = new SamplerWatch();
 
     @Override
@@ -193,6 +199,7 @@ public class DashboardFragment extends Fragment {
         out.putBoolean("dashboardEditing", editing);
     }
 
+    /* Tear down the transient editor dialog before detaching views. */
     @Override
     public void onDestroyView() {
         samplerWatch.reset();

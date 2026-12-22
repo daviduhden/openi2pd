@@ -69,6 +69,24 @@ public final class ServiceOwnerEpochTest {
     }
 
     @Test
+    public void throwingBookkeepingStillQueuesTheMandatoryStop() throws Exception {
+        long owner = ServiceOwnerEpoch.acquire();
+        int[] stops = {0};
+        try {
+            ServiceOwnerEpoch.retireAndQueueStop(
+                    owner, wasCurrent -> { throw new IllegalStateException("bookkeeping"); },
+                    () -> stops[0]++);
+            fail("bookkeeping failure must propagate");
+        } catch (IllegalStateException expected) {
+            // The caller still observes the retirement failure, but the
+            // mandatory native stop is already queued.
+        }
+        assertFalse(ServiceOwnerEpoch.isCurrent(owner));
+        ServiceOwnerEpoch.processWorker().submit(() -> {}).get(5, TimeUnit.SECONDS);
+        assertEquals(1, stops[0]);
+    }
+
+    @Test
     public void ownerExecutorFencesStaleSubmissionsAndDrainsAcceptedWorkBeforeStop()
             throws Exception {
         long oldOwner = ServiceOwnerEpoch.acquire();

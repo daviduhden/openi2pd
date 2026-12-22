@@ -49,6 +49,7 @@ public class StatisticsFragment extends Fragment {
     private static final String STATE_CHART_DOWNLOAD = "chart_download";
     private static final String STATE_CHART_UPLOAD = "chart_upload";
     private static final String STATE_LAST_SAMPLE_UPTIME = "chart_last_uptime";
+    private static final String STATE_PERIOD = "chart_period";
 
     private RouterViewModel viewModel;
     private TrafficChartView trafficChart;
@@ -70,6 +71,12 @@ public class StatisticsFragment extends Fragment {
     private TextView metrics;
     private View netDbRefresh;
     private TextView netDbCounts;
+    /*
+     * Request generation for the on-demand netDb aggregate and the
+     * uptime at which it was requested. A new request, view teardown or
+     * daemon restart increments the generation so an older callback is
+     * ignored and the previous aggregate is cleared.
+     */
     private long netDbRequest;
     private long netDbUptime = -1;
 
@@ -93,6 +100,11 @@ public class StatisticsFragment extends Fragment {
         metrics = view.findViewById(R.id.operational_metrics);
         TextView selector = view.findViewById(R.id.rate_period);
         selector.setText(R.string.statistics_change_period);
+        /*
+         * Cycle through period 0 (live chart) and the available rate
+         * pages: 0..3 with three pages, 0..5 with five. Switching
+         * clears the chart and forces a fresh sample baseline.
+         */
         selector.setOnClickListener(ignored -> {
             var sample = viewModel.getSnapshot().getValue();
             period = (period + 1) % (sample != null && sample.ratePages().size() == 5 ? 6 : 4);
@@ -117,6 +129,7 @@ public class StatisticsFragment extends Fragment {
             trafficChart.restoreHistory(savedInstanceState.getLongArray(STATE_CHART_DOWNLOAD),
                     savedInstanceState.getLongArray(STATE_CHART_UPLOAD));
             lastSampleUptime = savedInstanceState.getLong(STATE_LAST_SAMPLE_UPTIME, -1L);
+            period = Math.max(0, Math.min(savedInstanceState.getInt(STATE_PERIOD, 0), 5));
         }
 
         render(viewModel.getSnapshot().getValue());
@@ -182,7 +195,7 @@ public class StatisticsFragment extends Fragment {
      * actually appended.</p>
      */
     private void render(@Nullable RouterSnapshot snapshot) {
-        if (snapshot == null || (period > 3 && snapshot.ratePages().size() != 5)) {
+        if (snapshot != null && period > 3 && snapshot.ratePages().size() != 5) {
             period = 0;
             trafficChart.clear();
             lastSampleUptime = -1L;
@@ -338,6 +351,7 @@ public class StatisticsFragment extends Fragment {
             outState.putLongArray(STATE_CHART_UPLOAD, trafficChart.copyUploadHistory());
         }
         outState.putLong(STATE_LAST_SAMPLE_UPTIME, lastSampleUptime);
+        outState.putInt(STATE_PERIOD, period);
         super.onSaveInstanceState(outState);
     }
 }

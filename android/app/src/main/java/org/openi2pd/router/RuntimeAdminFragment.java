@@ -32,21 +32,27 @@ import com.google.android.material.dialog.MaterialAlertDialogBuilder;
 import com.google.android.material.textfield.TextInputEditText;
 import com.google.android.material.textfield.TextInputLayout;
 
-/*
+/**
  * Bounded runtime administration.
  *
- * <p>Each control maps to one typed native command: {@code
- * startTunnel}/{@code stopTunnel}, {@code requestReseed}, the bounded
- * transit/bandwidth/share setters, and {@code banRouter}/{@code
- * unbanRouter}. The live setters use fixed typed queue commands; none
- * writes persisted configuration. There is no generic admin entry
- * point, free-form option, path or URL argument. Results arrive as the
- * closed outcome tokens produced by the native protocol and are shown
+ * <p>Every control maps to a closed typed command through the
+ * service-owned bridge: paginated tunnel inventory and start/stop or
+ * batch actions, tunnel configuration preview/apply, listener TLS and
+ * certificate inspection, HTTP agent/gzip policy, router
+ * directory/pool previews, managed tunnel profiles, temporary lease
+ * review, local reseed import/export/cancel, live
+ * transit/bandwidth/share setters and in-memory router bans. Live
+ * setters never write persisted configuration. There is no generic
+ * admin entry point, free-form option or arbitrary path argument. Only
+ * typed command fields, bounded tickets and user-picked content URIs
+ * cross Binder; results arrive as closed native outcome tokens rendered
  * as localized text.</p>
  *
- * <p>Dialog clicks carry authority from their opening view and recheck
- * the single-flight mutation gate. Destroying the view revokes that
- * authority before dismissing its one retained dialog.</p>
+ * <p>Main thread only. Callbacks capture {@link #generation} and a
+ * dialog token so a result from a destroyed view or old session is
+ * dropped. Dialog clicks recheck the single-flight mutation gate;
+ * {@link #onDestroyView()} revokes dialog authority and increments the
+ * generation before releasing the view.</p>
  */
 public final class RuntimeAdminFragment extends Fragment {
     /* Bounds shared with the native bridge. */
@@ -64,7 +70,7 @@ public final class RuntimeAdminFragment extends Fragment {
             new java.util.LinkedHashMap<>();
     private int serviceOffset, pageGeneration;
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
-    /*
+    /**
      * View generation. Command and read callbacks run after their JNI
      * call has returned, so each one captures the current value and is
      * dropped once {@link #onDestroyView()} has incremented it; a stale
@@ -226,7 +232,7 @@ public final class RuntimeAdminFragment extends Fragment {
         MaterialButton local = UiFactory.button(requireContext());
         local.setText(R.string.local_su3);
         local.setOnClickListener(ignored -> {
-            if (busy || readingBundle || importGeneration == generation) return;
+            if (busy || readingBundle || importGeneration != -1) return;
             importGeneration = generation;
             try {
                 signedBundle.launch(new String[]{"*/*"});
@@ -329,6 +335,11 @@ public final class RuntimeAdminFragment extends Fragment {
         return title;
     }
 
+    /*
+     * Refresh tunnel page, optional ban watch and reseed status. Each
+     * callback is fenced by the view generation so a late reply cannot
+     * touch a detached view or a recreated screen.
+     */
     private void refresh() {
         if (status == null) {
             return;
@@ -437,6 +448,11 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
+    /*
+     * Fetch one 16-row tunnel page. The page generation fence drops an
+     * older response when the user pages again; an empty out-of-range
+     * page falls back to offset zero.
+     */
     private void readPage(int offset) {
         int expected = generation;
         int request = ++pageGeneration;
@@ -458,6 +474,13 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
+    /*
+     * Render one page of public tunnel rows. Buttons are enabled from
+     * frozen entry state, ticket-bearing actions stay session-scoped,
+     * and marked batch selections retain only rows captured under the
+     * same page data. Public labels are display-only and never become
+     * command operands.
+     */
     private void renderTunnels(RuntimeAdminPolicy.Inventory page) {
         if (serviceOffset > 0) {
             var previous = UiFactory.button(requireContext());
@@ -907,6 +930,11 @@ public final class RuntimeAdminFragment extends Fragment {
         showDialog(token, report);
     }
 
+    /*
+     * Preview, report or apply one tunnel-configuration reload. The
+     * ticket returned by a preview is required for pages and apply, and
+     * the page summary is rebuilt from typed change tokens only.
+     */
     private void reload(UiDialogEpoch.Token token, String action, int ticket,
             boolean preview, int offset) {
         if (!maySubmitDialog(token)) return;
@@ -1306,6 +1334,11 @@ public final class RuntimeAdminFragment extends Fragment {
                         0, "0")));
     }
 
+    /*
+     * Fetch one read-only router-directory page under a filter triple
+     * and continuation revision. A stale or malformed page clears the
+     * presentation instead of mixing rows from two revisions.
+     */
     private void readRouterTypes(UiDialogEpoch.Token token, String filter, int offset, String revision) {
         if (!maySubmitDialog(token)) return;
         busy = true;
@@ -1334,6 +1367,11 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
+    /*
+     * Fetch one tunnel-pool page. Read-only/inactive entries remain
+     * visible but cannot open an edit; an empty out-of-range page
+     * returns to offset zero.
+     */
     private void readPools(UiDialogEpoch.Token token, int offset) {
         if (!maySubmitDialog(token)) return;
         busy = true;
@@ -1376,6 +1414,11 @@ public final class RuntimeAdminFragment extends Fragment {
         });
     }
 
+    /*
+     * Edit one pool shape with a two-step preview token. The displayed
+     * ordinal is presentation only; the preview token, not the ordinal
+     * or a re-resolved index, authorizes the apply.
+     */
     private void editPool(UiDialogEpoch.Token token, RuntimeAdminPolicy.Pool item, int ordinal) {
         if (!item.editable() || !maySubmitDialog(token)) return;
         var column = UiFactory.scrollingColumn(requireContext());
@@ -1459,6 +1502,12 @@ public final class RuntimeAdminFragment extends Fragment {
                 }));
     }
 
+    /*
+     * Populate a profile form from a decoded managed profile and
+     * validate the re-encoded draft locally before confirmation. The
+     * native parser independently checks address, backend and policy
+     * authorization.
+     */
     private void editProfile(UiDialogEpoch.Token token, RuntimeAdminPolicy.Managed item) {
         if (!maySubmitDialog(token)) return;
         boolean server = item.kind().matches("server|http|irc|httpbidirserver|streamrserver");
@@ -1559,6 +1608,11 @@ public final class RuntimeAdminFragment extends Fragment {
         showDialog(token, builder, false);
     }
 
+    /*
+     * Register a dialog against the captured view token before showing
+     * it. Sensitive detail dialogs (lease tickets and similar) carry
+     * FLAG_SECURE; replacement or teardown dismisses the prior window.
+     */
     private void showDialog(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, boolean privateDetail) {
         if (!maySubmitDialog(token))
             return;

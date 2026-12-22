@@ -117,7 +117,27 @@ public final class AddressBookFragment extends Fragment {
         subscriptionRows = new LinearLayout(requireContext());
         subscriptionRows.setOrientation(LinearLayout.VERTICAL);
         content.addView(subscriptionRows);
+        RouterViewModel.HostsPicker picker = model.hostsPicker();
+        if (picker != null) {
+            if (!picker.export() || (picker.ticket().matches("[0-9a-f]{32}")
+                                            && picker.bytes() > 0
+                                            && picker.bytes() <= HostsTransfer.MAX_EXPORT)) {
+                pickerOwner = generation;
+                exportReview = picker.export()
+                        ? new HostsTransfer.Review(
+                                picker.ticket(), picker.bytes(), 0, 0, 0, 0, 0)
+                        : null;
+                busy = true;
+                status.setText(R.string.address_book_loading);
+            } else {
+                model.clearHostsPicker();
+            }
+        }
         return scroll;
+    }
+
+    private boolean changingConfigurations() {
+        return getActivity() != null && getActivity().isChangingConfigurations();
     }
 
     @Override
@@ -129,7 +149,12 @@ public final class AddressBookFragment extends Fragment {
     @Override
     public void onDestroyView() {
         dialogs.retireView();
-        exportReview = null;
+        if (!changingConfigurations()) {
+            cancelHosts(exportReview);
+            exportReview = null;
+            pickerOwner = -1;
+            if (model != null) model.clearHostsPicker();
+        }
         ++generation;
         busy = false;
         rows = null;
@@ -169,7 +194,7 @@ public final class AddressBookFragment extends Fragment {
             busy = false;
             rows.removeAllViews();
             int count = 0;
-            for (String line : response.split("\\n")) {
+            for (String line : (response == null ? "" : response).split("\\n")) {
                 String[] fields = line.split("\\|", -1);
                 if (fields.length != 3 || fields[0].isEmpty() || fields[1].isEmpty())
                     continue;
@@ -205,7 +230,8 @@ public final class AddressBookFragment extends Fragment {
             if (expected != generation || subscriptionRows == null || status == null || !isAdded())
                 return;
             subscriptionRows.removeAllViews();
-            java.util.List<String> urls = RuntimeAdminPolicy.parseSubscriptions(response);
+            java.util.List<String> urls = RuntimeAdminPolicy.parseSubscriptions(
+                    response == null ? "" : response);
             for (String url : urls) {
                 MaterialButton row = UiFactory.button(requireContext());
                 row.setText(url);
@@ -601,7 +627,7 @@ public final class AddressBookFragment extends Fragment {
             if (expected != generation || status == null || !isAdded())
                 return;
             java.util.ArrayList<String> patterns = new java.util.ArrayList<>();
-            for (String line : response.split("\\n")) {
+            for (String line : (response == null ? "" : response).split("\\n")) {
                 if (!line.isEmpty() && patterns.size() < 200)
                     patterns.add(line);
             }
@@ -642,12 +668,15 @@ public final class AddressBookFragment extends Fragment {
         pickerOwner = generation;
         exportReview = plan;
         try {
+            model.saveHostsPicker(plan != null, plan == null ? "" : plan.ticket(),
+                    plan == null ? 0 : plan.bytes());
             if (plan == null) openHosts.launch(new String[]{"text/plain", "application/octet-stream"});
             else saveHosts.launch("hosts.txt");
         } catch (RuntimeException unavailable) {
             busy = false;
             pickerOwner = -1;
             exportReview = null;
+            model.clearHostsPicker();
             cancelHosts(plan);
             status.setText(R.string.hosts_failed);
         }
@@ -657,12 +686,17 @@ public final class AddressBookFragment extends Fragment {
         int owner = pickerOwner;
         if (owner == -1) return;
         pickerOwner = -1;
+        model.clearHostsPicker();
         var plan = exportReview;
         exportReview = null;
-        if (owner != generation || !isAdded() || status == null) return;
+        if (owner != generation || !isAdded() || status == null) {
+            cancelHosts(plan);
+            return;
+        }
         busy = false;
         if (uri == null || !"content".equals(uri.getScheme()) || save != (plan != null)) {
             cancelHosts(plan);
+            if (status != null) status.setText("");
             return;
         }
         if (!save) {
@@ -678,7 +712,7 @@ public final class AddressBookFragment extends Fragment {
     }
 
     private void cancelHosts(HostsTransfer.Review plan) {
-        if (plan != null && isAdded() && status != null)
+        if (plan != null && model != null)
             model.addressReview("HOSTS-CANCEL " + plan.ticket(), ignored -> {});
     }
 
@@ -841,8 +875,9 @@ public final class AddressBookFragment extends Fragment {
         model.addressReview(request, result -> {
             if (generation != expected || !isAdded() || status == null) return;
             busy = false;
-            if (result.contains("\nresult=ok\n")) refresh();
-            else status.setText(result.contains("\nresult=accepted\n")
+            String reply = result == null ? "" : result;
+            if (reply.contains("\nresult=ok\n")) refresh();
+            else status.setText(reply.contains("\nresult=accepted\n")
                     ? R.string.book_queued : R.string.address_book_failed);
         });
     }

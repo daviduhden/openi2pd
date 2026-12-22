@@ -142,4 +142,55 @@ public final class UiDialogEpochTest {
         dialogs.retireView();
         assertEquals(3, closed[0]);
     }
+
+    @Test
+    public void retirementDuringReplacementCleanupCannotPublishAWindow() {
+        var dialogs = new UiDialogEpoch();
+        dialogs.openView();
+        var token = dialogs.token();
+        dialogs.replace(token, dialogs::retireView);
+        var refused = dialogs.replace(token, () -> fail("revoked replacement shown"));
+        assertNull(refused);
+        assertFalse(dialogs.isCurrent(token));
+        assertNull(dialogs.token());
+        assertNull(dialogs.replace(token, () -> fail("stale view retained")));
+    }
+
+    @Test
+    public void retirementDuringOpenCleanupWinsOverHiddenSuccessor() {
+        var dialogs = new UiDialogEpoch();
+        dialogs.openView();
+        var token = dialogs.token();
+        dialogs.replace(token, dialogs::retireView);
+        dialogs.openView();
+        assertNull("a cleanup retirement must not publish a hidden view", dialogs.token());
+        assertNull(dialogs.replace(token, () -> fail("retired view retained")));
+        dialogs.openView();
+        assertNotNull(dialogs.token());
+    }
+
+    @Test
+    public void reentrantOpeningAndNestingDuringCleanupAreRejected() {
+        var dialogs = new UiDialogEpoch();
+        dialogs.openView();
+        var oldToken = dialogs.token();
+        UiDialogEpoch.Registration[] nested = {null};
+        dialogs.replace(oldToken, () -> {
+            dialogs.openView();
+            nested[0] = dialogs.nest(oldToken, () -> fail("nested cleanup retained"));
+            assertNull(dialogs.replace(oldToken, () -> fail("replacement cleanup retained")));
+        });
+        dialogs.openView();
+        assertNotNull(dialogs.token());
+        assertNull(nested[0]);
+        var token = dialogs.token();
+        int[] closed = {0};
+        dialogs.replace(token, () -> {
+            dialogs.openView();
+            assertSame(token, dialogs.token());
+        });
+        assertNotNull(dialogs.replace(token, () -> closed[0]++));
+        dialogs.retireView();
+        assertEquals(1, closed[0]);
+    }
 }

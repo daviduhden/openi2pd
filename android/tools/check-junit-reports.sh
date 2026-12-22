@@ -6,15 +6,24 @@
 set -eu
 
 dir=${1:?JUnit report directory required}
-case ${2-} in
-'') require_broker=false ;;
---require-saf-broker) require_broker=true ;;
-*)
-	echo "Unknown report requirement" >&2
-	exit 1
-	;;
-esac
+shift
+require_broker=false
+require_unit=false
+require_device=false
+for requirement in "$@"; do
+	case "$requirement" in
+	--require-saf-broker) require_broker=true ;;
+	--require-unit-tests) require_unit=true ;;
+	--require-device-tests) require_device=true ;;
+	*)
+		echo "Unknown report requirement" >&2
+		exit 1
+		;;
+	esac
+done
 broker_executed=false
+unit_executed=false
+device_executed=false
 executed=false
 for report in "$dir"/TEST-*.xml; do
 	if [ ! -f "$report" ]; then
@@ -55,9 +64,47 @@ for report in "$dir"/TEST-*.xml; do
 			broker_executed=true
 		fi
 	fi
+	if [ "$require_unit" = true ]; then
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="org.openi2pd.router.RouterControlOpTest"
+            and not(testcase/skipped)
+            and testcase[@name="documentAndStorageOperandsAreClosed"]
+            and testcase[@name="adminOperandsAreClosed"]
+            and testcase[@name="reviewRevisionAndOperandBoundsStayCanonical"]]
+          and //testsuite[@name="org.openi2pd.router.CommentPresentationTest"
+            and not(testcase/skipped)
+            and testcase[@name="newestAndOlderPagesExposeBothDirections"]
+            and testcase[@name="staleEmptyPageCorrectsToLastRetainedPage"]
+            and testcase[@name="displayedRangeIsClampedAndNeverExceedsTotal"]])' "$report")
+		if [ "$covered" = true ]; then
+			unit_executed=true
+		fi
+	fi
+	if [ "$require_device" = true ]; then
+		covered=$(xmllint --nonet --xpath 'boolean(
+          //testsuite[@name="org.openi2pd.router.RouterComponentAuthorityTest"
+            and not(testcase/skipped)
+            and testcase[@name="exportedComponentsAreMinimalAndProcessScoped"]
+            and testcase[@name="routerForegroundTypeMatchesTheApiFloor"]
+            and testcase[@name="cleartextPlatformTrafficStaysDisabled"]]
+          and //testsuite[@name="org.openi2pd.router.RouterControlClientDeviceTest"
+            and not(testcase/skipped)
+            and testcase[@name="binderFailureFailsPendingOnceAndFencesLaterRequests"]])' "$report")
+		if [ "$covered" = true ]; then
+			device_executed=true
+		fi
+	fi
 done
 if [ "$require_broker" = true ] && [ "$broker_executed" != true ]; then
 	echo "Missing executed SAF broker retirement and rebind coverage in $dir" >&2
+	exit 1
+fi
+if [ "$require_unit" = true ] && [ "$unit_executed" != true ]; then
+	echo "Missing executed Android unit regression coverage in $dir" >&2
+	exit 1
+fi
+if [ "$require_device" = true ] && [ "$device_executed" != true ]; then
+	echo "Missing executed Android device authority coverage in $dir" >&2
 	exit 1
 fi
 if [ "$executed" != true ]; then

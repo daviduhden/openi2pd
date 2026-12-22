@@ -105,6 +105,64 @@ final class UiText {
     }
 
     /*
+     * Bounded comment page decision. The server clamps an offset past the
+     * retained set to an empty page; an empty non-zero page is corrected
+     * to the last page that still holds a record, as the native TUI does.
+     */
+    record CommentPage(int offset, int count, int total, boolean truncated,
+            int correctionOffset, int newerOffset, int olderOffset) {
+        boolean needsCorrection() {
+            return correctionOffset >= 0;
+        }
+
+        boolean hasNewer() {
+            return newerOffset >= 0;
+        }
+
+        boolean hasOlder() {
+            return olderOffset >= 0;
+        }
+    }
+
+    /*
+     * Normalize one server comment slice before display or paging. The
+     * displayed range never exceeds total and the page size stays bounded;
+     * a malformed reply cannot produce a negative or overlapping slice.
+     */
+    static CommentPage commentPage(int offset, int count, int total, boolean truncated) {
+        final int page = TorrentControl.COMMENT_PAGE;
+        final int maxOffset = 255;
+        final int maxTotal = maxOffset + 1;
+        int safeTotal = Math.max(0, Math.min(total, maxTotal));
+        int safeOffset = Math.max(0, Math.min(offset, maxOffset));
+        if (safeOffset > safeTotal)
+            safeOffset = safeTotal;
+        int safeCount = Math.max(0, Math.min(count, page));
+        if (safeOffset <= safeTotal) {
+            int remaining = safeTotal - safeOffset;
+            if (safeCount > remaining)
+                safeCount = remaining;
+        }
+        int correction = -1;
+        if (count == 0 && total > 0 && offset > 0) {
+            int last = ((Math.min(total, maxTotal) - 1) / page) * page;
+            last = Math.min(Math.max(0, last), maxOffset);
+            if (last != offset)
+                correction = last;
+        }
+        int newer = -1;
+        int older = -1;
+        if (correction < 0) {
+            if (safeOffset > 0)
+                newer = Math.max(0, safeOffset - page);
+            if (truncated && safeCount > 0 && safeOffset + safeCount < safeTotal)
+                older = Math.min(maxOffset, safeOffset + safeCount);
+        }
+        return new CommentPage(safeOffset, safeCount, safeTotal, truncated,
+                correction, newer, older);
+    }
+
+    /*
      * Map only exact, known diagnostics; remote text is not
      * reinterpreted.
      */
@@ -135,6 +193,13 @@ final class UiText {
             case "Invalid comment or rating", "Invalid comment page" ->
                 R.string.torrent_invalid_comment;
             case "Invalid torrent session" -> R.string.torrent_invalid_session;
+            case "invalid comment view",
+                    "visible local comment and rating 0-5 required",
+                    "comment ID not found",
+                    "comment ID not found or visible comment budget full",
+                    "comments disabled, duplicate, invalid or full",
+                    "invalid or oversized comment" -> R.string.torrent_invalid_comment;
+            case "comments disabled for private torrents" -> R.string.torrent_comments_private;
             case "Invalid control response", "Invalid control header", "Invalid response length",
                     "Invalid response field", "Duplicate response field", "malformed response",
                     "oversized response" ->

@@ -6,9 +6,10 @@
 #
 # Compile-free locale contract check. Verifies the supported resource
 # directories, locales_config, Gradle filters, Fastlane allowlist,
-# catalog key parity, positional placeholder parity, non-translatable
-# identifier handling and the per-app locale override boundary. It never
-# runs Gradle or a device.
+# catalog key/array/plural parity, positional placeholder parity,
+# untranslated English fallbacks, numeric range typography,
+# non-translatable identifier handling and the per-app locale override
+# boundary. It never runs Gradle or a device.
 #
 
 use strict;
@@ -101,8 +102,11 @@ sub plurals {
     my %out;
     while ( $xml =~ /<plurals\s+name="([^"]+)"[^>]*>(.*?)<\/plurals>/sgx ) {
         my ( $name, $body ) = ( $1, $2 );
+        fail("duplicate plurals $name in $path") if exists $out{$name};
         my %quantity;
         while ( $body =~ /<item\s+quantity="([^"]+)"[^>]*>(.*?)<\/item>/sgx ) {
+            fail("duplicate $path plurals $name quantity=$1")
+              if exists $quantity{$1};
             $quantity{$1} = $2;
         }
         $out{$name} = \%quantity;
@@ -110,10 +114,63 @@ sub plurals {
     return \%out;
 }
 
+sub arrays {
+    my ($path) = @_;
+    my $xml = read_file($path);
+    my ( %items, %attrs );
+    while ( $xml =~ /<string-array\s+([^>]*?)>(.*?)<\/string-array>/sgx ) {
+        my ( $raw_attrs, $body ) = ( $1, $2 );
+        next unless $raw_attrs =~ /\bname="([^"]+)"/x;
+        my $name = $1;
+        fail("duplicate string-array $name in $path") if exists $items{$name};
+        my @list;
+        while ( $body =~ /<item(?:\s[^>]*)?>(.*?)<\/item>/sgx ) {
+            push @list, $1;
+        }
+        $items{$name} = \@list;
+        $attrs{$name} = $raw_attrs;
+    }
+    return ( \%items, \%attrs );
+}
+
 sub placeholders {
     my ($value) = @_;
     my @matches = ( $value =~ /%(?:\d+\$)?[-+ 0#]*\d*(?:\.\d+)?[sd]/gx );
     return join( ',', sort @matches );
+}
+
+sub ascii_digit_range {
+    my ($value) = @_;
+    return $value =~ /\d-\d/x;
+}
+
+sub non_positional_placeholder {
+    my ($value) = @_;
+    return $value =~ /%(?!%|\d+\$)[-+ 0#]*\d*(?:\.\d+)?[sdif]/x;
+}
+
+# A translated catalog entry that still equals the English source is a
+# fallback gap unless every ASCII word is a technical token, a unit, a
+# language endonym or a shared Spanish spelling. URLs and the managed
+# profile TLS policy literal are identifiers, not prose.
+sub untranslated_english {
+    my ( $name, $source, $value ) = @_;
+    return 0 unless $value eq $source;
+    return 0 if $value =~ m{://}x;
+    return 0 if $name =~ /^pref_language_/x;
+    return 0 if $value eq 'TLS (off, listener, system)';
+
+    my $rest = $value;
+    $rest =~ s/%\d+\$[-+ 0#]*\d*(?:\.\d+)?[sdif]//gx;
+    $rest =~ s/\\n//gx;
+    my %neutral = map { lc($_) => 1 } qw(
+      B GiB KiB MiB s d h m min ID TLS NTCP2 SSU2 IPv4 IPv6
+      visible General Error Normal No Torrent Torrents Tracker Trackers
+    );
+    while ( $rest =~ /([A-Za-z][A-Za-z0-9]*)/gx ) {
+        return 1 unless $neutral{ lc $1 };
+    }
+    return 0;
 }
 
 sub check_resource_directories {
@@ -141,6 +198,10 @@ sub check_resource_directories {
 sub check_string_catalogs {
     my ( $base, $base_attrs ) = @_;
 
+    for my $name ( sort keys %$base ) {
+        fail("ASCII hyphen range in values string $name")
+          if ascii_digit_range( $base->{$name} );
+    }
     my %translations;
     for my $tag (qw(es ru zh-CN)) {
         my $path =
@@ -163,23 +224,50 @@ sub check_string_catalogs {
             my $got  = placeholders( $translated->{$name} );
             fail("placeholder mismatch for $tag:$name ($want != $got)")
               if $want ne $got;
+            fail("ASCII hyphen range in $tag string $name")
+              if ascii_digit_range( $translated->{$name} );
+            fail("untranslated $tag string $name")
+              if untranslated_english( $name, $base->{$name},
+                $translated->{$name} );
         }
     }
     return \%translations;
 }
 
-# Plural resources must exist in every catalog with the quantities the
-# language actually uses, and keep the same placeholders as the base
-# form. Android selects only `other` for Chinese cardinal plurals; requiring
-# a synthetic `one` entry creates an unused-resource Lint warning.
+# Plural resources must exist in every catalog with exactly the
+# quantities the language actually uses, and keep the same placeholders
+# as the base form. Android selects only `other` for Chinese cardinal
+# plurals; requiring a synthetic `one` entry creates an unused-resource
+# Lint warning, and extra Spanish/Russian quantities are equally unused.
 sub check_plural_catalogs {
     my ($base_plurals) = @_;
 
     my %plural_counts = (
+        en      => [qw(one other)],
         es      => [qw(one other)],
         ru      => [qw(one few many other)],
         'zh-CN' => [qw(other)]
     );
+    for my $name ( sort keys %$base_plurals ) {
+        for my $quantity ( @{ $plural_counts{en} } ) {
+            fail("missing en plurals $name quantity=$quantity")
+              unless exists $base_plurals->{$name}{$quantity};
+        }
+        my $want = placeholders( $base_plurals->{$name}{other} // '' );
+        for my $quantity ( sort keys %{ $base_plurals->{$name} } ) {
+            fail("unsupported en plurals $name quantity=$quantity")
+              unless grep { $_ eq $quantity } @{ $plural_counts{en} };
+            my $value = $base_plurals->{$name}{$quantity};
+            fail("ASCII hyphen range in en plurals $name:$quantity")
+              if ascii_digit_range($value);
+            fail("non-positional placeholder in en plurals $name:$quantity")
+              if non_positional_placeholder($value);
+            my $got = placeholders($value);
+            fail( "placeholder mismatch for en plurals $name:$quantity",
+                " ($want != $got)" )
+              if $want ne $got;
+        }
+    }
     for my $tag (qw(es ru zh-CN)) {
         my $path =
           File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );
@@ -193,19 +281,82 @@ sub check_plural_catalogs {
                 fail("missing $tag plurals $name quantity=$quantity")
                   unless exists $translated->{$name}{$quantity};
             }
-            my $want = placeholders( $base_plurals->{$name}{other} );
-            for my $quantity ( keys %{ $translated->{$name} } ) {
+            my $want = placeholders( $base_plurals->{$name}{other} // '' );
+            for my $quantity ( sort keys %{ $translated->{$name} } ) {
                 fail("unsupported $tag plurals $name quantity=$quantity")
-                  if $tag eq 'zh-CN' && $quantity ne 'other';
-                my $got = placeholders( $translated->{$name}{$quantity} );
+                  unless grep { $_ eq $quantity }
+                  @{ $plural_counts{$tag} };
+                my $value = $translated->{$name}{$quantity};
+                my $got   = placeholders($value);
                 fail( "placeholder mismatch for $tag plurals $name:$quantity",
                     " ($want != $got)" )
                   if $want ne $got;
+                fail("ASCII hyphen range in $tag plurals $name:$quantity")
+                  if ascii_digit_range($value);
+                fail("non-positional placeholder in $tag plurals $name:$quantity")
+                  if non_positional_placeholder($value);
+                fail("untranslated $tag plurals $name quantity=$quantity")
+                  if exists $base_plurals->{$name}{$quantity}
+                  && untranslated_english( "plurals.$name.$quantity",
+                    $base_plurals->{$name}{$quantity}, $value );
             }
         }
         for my $name ( sort keys %$translated ) {
             fail("extra $tag plurals $name")
               unless exists $base_plurals->{$name};
+        }
+    }
+    return;
+}
+
+sub check_array_catalogs {
+    my ( $base_arrays, $base_attrs ) = @_;
+
+    for my $name ( sort keys %$base_arrays ) {
+        next if $base_attrs->{$name} =~ /translatable="false"/x;
+        my $items = $base_arrays->{$name};
+        for my $index ( 0 .. $#$items ) {
+            fail("ASCII hyphen range in values array $name:$index")
+              if ascii_digit_range( $items->[$index] );
+            fail("non-positional placeholder in values array $name:$index")
+              if non_positional_placeholder( $items->[$index] );
+        }
+    }
+    for my $tag (qw(es ru zh-CN)) {
+        my $path =
+          File::Spec->catfile( $res, $language_dir{$tag}, 'strings.xml' );
+        next unless -f $path;
+        my ( $translated, $translated_attrs ) = arrays($path);
+        for my $name ( sort keys %$base_arrays ) {
+            next if $base_attrs->{$name} =~ /translatable="false"/x;
+            fail("missing $tag array $name")
+              unless exists $translated->{$name};
+            next unless exists $translated->{$name};
+            my $want_items = $base_arrays->{$name};
+            my $got_items  = $translated->{$name};
+            fail( "array item count mismatch for $tag array $name (",
+                scalar(@$want_items) . " != " . scalar(@$got_items) . ")" )
+              if scalar(@$want_items) != scalar(@$got_items);
+            my $limit =
+              scalar(@$want_items) < scalar(@$got_items)
+              ? scalar(@$want_items)
+              : scalar(@$got_items);
+            for my $index ( 0 .. $limit - 1 ) {
+                my $want = placeholders( $want_items->[$index] );
+                my $got  = placeholders( $got_items->[$index] );
+                fail("placeholder mismatch for $tag array $name:$index ($want != $got)")
+                  if $want ne $got;
+                fail("ASCII hyphen range in $tag array $name:$index")
+                  if ascii_digit_range( $got_items->[$index] );
+                fail("non-positional placeholder in $tag array $name:$index")
+                  if non_positional_placeholder( $got_items->[$index] );
+            }
+        }
+        for my $name ( sort keys %$translated ) {
+            fail("extra $tag array $name")
+              unless exists $base_arrays->{$name};
+            fail("translatable=false key $name present in $tag")
+              if $base_attrs->{$name} =~ /translatable="false"/x;
         }
     }
     return;
@@ -221,13 +372,12 @@ sub check_positional_placeholders {
 
     for my $name ( keys %$base ) {
         fail("non-positional placeholder in values string $name")
-          if $base->{$name} =~ /%(?!%|\d+\$)[-+ 0#]*\d*(?:\.\d+)?[sdif]/x;
+          if non_positional_placeholder( $base->{$name} );
     }
     for my $tag ( keys %{$translations} ) {
         for my $name ( keys %{ $translations->{$tag} } ) {
             fail("non-positional placeholder in $tag string $name")
-              if $translations->{$tag}{$name} =~
-              /%(?!%|\d+\$)[-+ 0#]*\d*(?:\.\d+)?[sdif]/x;
+              if non_positional_placeholder( $translations->{$tag}{$name} );
         }
     }
     return;
@@ -386,6 +536,8 @@ my ( $base, $base_attrs ) = catalog($base_path);
 my $translations = check_string_catalogs( $base, $base_attrs );
 my $base_plurals = plurals($base_path);
 check_plural_catalogs($base_plurals);
+my ( $base_arrays, $base_array_attrs ) = arrays($base_path);
+check_array_catalogs( $base_arrays, $base_array_attrs );
 check_positional_placeholders( $base, $translations );
 check_locale_configuration();
 check_locale_overrides();
@@ -433,15 +585,20 @@ qualifiers, so a stray F<values-zh> cannot silently serve Traditional Chinese;
 
 =item *
 
-catalog parity with F<values/strings.xml>, including that a
-C<translatable="false"> key is not translated and that no translated key is
-missing or extra;
+catalog parity with F<values/strings.xml>, including string, plural and
+string-array keys and item counts, that a C<translatable="false"> key is not
+translated, that no translated key is missing or extra, and that a
+translation is not an English fallback except for technical tokens, units,
+URLs, endonyms, shared Spanish spellings and the literal managed-profile TLS
+policy tokens;
 
 =item *
 
 positional placeholders in the source catalog and in every translation, with
-plural resources present in each catalog and using the quantity forms the
-language needs (C<one>/C<other>, plus C<few>/C<many> for Russian);
+plural resources present in each catalog and using exactly the quantity forms
+the language needs (C<one>/C<other>, plus C<few>/C<many> for Russian, and
+C<other> only for Chinese), and with ASCII hyphen numeric ranges rejected in
+favor of the typographic en dash;
 
 =item *
 
@@ -464,7 +621,9 @@ Each defect is printed on STDERR, followed by a C<FAIL:> summary, and the exit
 status is 1. A clean run prints one C<OK:> line on STDOUT and exits 0. A
 missing resource directory reports C<FAIL:> on STDOUT and also exits 1; an
 unreadable manifest, Gradle file, preferences file or Fastlane metadata
-directory aborts through C<croak> (typically status 255).
+directory aborts through C<croak> (typically status 255). Numeric range,
+untranslated fallback, array item count and unsupported plural-quantity
+diagnostics name the locale, resource kind and key or quantity.
 
 A byte-order mark or a CRLF line ending is reported once per file, with the
 first offending line for CRLF, as in C<CRLF line ending in PATH:LINE>. That
@@ -475,9 +634,10 @@ Windows working tree is not reported as broken.
 =head1 FILE FORMAT
 
 XML is matched with regular expressions rather than a parser, because only
-core modules are allowed: string and plural bodies are compared verbatim and
-placeholders are extracted with a positional-aware pattern. Java, XML and C++
-sources are scanned for resource references after comment stripping.
+core modules are allowed: string, plural and string-array bodies are compared
+verbatim and placeholders are extracted with a positional-aware pattern.
+Java, XML and C++ sources are scanned for resource references after comment
+stripping. Duplicate plural names and duplicate quantities are rejected.
 
 =head1 DEPENDENCIES
 

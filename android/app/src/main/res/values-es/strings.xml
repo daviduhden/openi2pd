@@ -262,9 +262,8 @@ Defines native Android application resources.
     <string name="logs_empty_filtered">Ninguna entrada coincide con los filtros actuales</string>
     <string name="logs_loading">Esperando al servicio del router…</string>
     <plurals name="logs_summary">
-        <item quantity="one">%1$d mostrado de %2$d conservado</item>
-        <item quantity="other">%1$d mostrados de %2$d conservados</item>
-        <item quantity="many">%1$d mostrados de %2$d conservados</item>
+        <item quantity="one">Se muestra %1$d de %2$d</item>
+        <item quantity="other">Se muestran %1$d de %2$d</item>
     </plurals>
     <string name="logs_cleared">Entradas de registro borradas.</string>
     <string name="tile_state_format">%1$s: %2$s</string>
@@ -324,7 +323,7 @@ Defines native Android application resources.
     <string name="about_build_release">Compilación de versión</string>
     <string name="about_data_directory_label">Directorio de datos</string>
     <string name="about_license_label">Licencia</string>
-    <string name="about_license_summary">openi2pd se distribuye bajo la licencia BSD 3-Clause. Los avisos de copyright y atribución del proyecto upstream i2pd-android se conservan en el código fuente y en los archivos de licencia.</string>
+    <string name="about_license_summary">openi2pd se distribuye bajo la licencia BSD 3-Clause. Los avisos de copyright y atribución del proyecto original i2pd-android se conservan en el código fuente y en los archivos de licencia.</string>
     <string name="about_repository_label">Repositorio de código fuente</string>
     <string name="about_data_unavailable">No disponible</string>
 
@@ -452,7 +451,7 @@ Defines native Android application resources.
     <string name="torrent_tracker_paused">Pausa el torrent y espera a que los metadatos estén completos antes de cambiar los trackers.</string>
     <string name="torrent_files">Archivos</string>
     <string name="torrent_peers">Pares</string>
-    <string name="torrent_trackers">Rastreadores</string>
+    <string name="torrent_trackers">Trackers</string>
     <string name="torrent_transfer_summary">Completado: %1$s / %2$s B\nDescarga: %3$s B/s · Subida: %4$s B/s</string>
     <string name="torrent_dht_summary">Nodos: %1$s\nCubos: %2$s\nTorrents: %3$s\nPares fallidos: %4$s</string>
     <string name="torrent_refresh">Actualizar torrents</string>
@@ -479,7 +478,6 @@ Defines native Android application resources.
     <plurals name="torrent_session_count">
         <item quantity="one">Sesión %1$s · %2$d torrent</item>
         <item quantity="other">Sesión %1$s · %2$d torrents</item>
-        <item quantity="many">Sesión %1$s · %2$d torrents</item>
     </plurals>
     <string name="torrent_creation_progress">Creando torrent: bytes procesados %1$d</string>
     <string name="torrent_metadata_ready">Metadatos listos. Elige Exportar torrent generado. La siembra desde orígenes SAF no está disponible.</string>
@@ -506,7 +504,6 @@ Defines native Android application resources.
     <plurals name="torrent_count">
         <item quantity="one">Torrent: %1$d</item>
         <item quantity="other">Torrents: %1$d</item>
-        <item quantity="many">Torrents: %1$d</item>
     </plurals>
 
     <string name="torrent_private_badge">privado</string>
@@ -683,7 +680,7 @@ Defines native Android application resources.
     <string name="profile_name">Nombre nuevo o existente (A–Z, a–z, 0–9, _, -)</string>
     <string name="profile_sessions">Límite de sesiones</string>
     <string name="profile_aux">Segundo puerto local</string>
-    <string name="profile_reduce">Reducir tras segundos de inactividad (30-86400, 0 desactiva)</string>
+    <string name="profile_reduce">Reducir tras segundos de inactividad (30–86400, 0 desactiva)</string>
     <string name="profile_suspend">Suspender después de la reducción (segundos, 0 desactiva)</string>
     <string name="profile_total_posts">Límite POST/PUT global</string>
     <string name="profile_peer_posts">Límite POST/PUT por par</string>
@@ -794,7 +791,6 @@ Defines native Android application resources.
     <plurals name="runtime_admin_reseed_status">
         <item quantity="one">Fase %1$s · %2$d intento · %3$d correcto</item>
         <item quantity="other">Fase %1$s · %2$d intentos · %3$d correctos</item>
-        <item quantity="many">Fase %1$s · %2$d intentos · %3$d correctos</item>
     </plurals>
     <string name="runtime_admin_reseed_error">Último error: %1$s</string>
     <string name="runtime_admin_reseed_started">Reseed iniciado.</string>
@@ -826,7 +822,7 @@ Defines native Android application resources.
     <string name="pref_language_russian">Ruso</string>
     <string name="pref_language_chinese_simplified">Chino simplificado</string>
     <string name="torrent_creation_failed_unknown">Creación fallida o cancelada</string>
-    <string name="torrent_create_source_invalid">Elija un archivo o carpeta existente en el almacenamiento de torrents</string>
+    <string name="torrent_create_source_invalid">Elige un archivo o carpeta existente en el almacenamiento de torrents</string>
     <string name="torrent_operation_failed_generic">La operación de torrent falló</string>
     <string name="log_row_description">%1$s, %2$s, %3$s</string>
     <string name="notification_channel_name">Estado del router</string>

@@ -60,6 +60,15 @@ public class TorrentSafTransferTest {
     }
 
     @Test
+    public void revocationInsideBeginPreventsOperation() {
+        var calls = new java.util.concurrent.atomic.AtomicInteger();
+        var owner = new TorrentSafTransfer.Export(() -> calls.incrementAndGet() >= 2);
+        assertFalse(owner.begin(1, () -> fail("revoked operation must not run")));
+        assertFalse(owner.canAbort(1));
+        assertEquals(2, calls.get());
+    }
+
+    @Test
     public void fragmentsAdvanceBothOffsetsAndRemaining() throws Exception {
         List<String> calls = new ArrayList<>();
         int[] checks = {0};

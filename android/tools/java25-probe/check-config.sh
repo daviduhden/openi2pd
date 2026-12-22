@@ -145,14 +145,14 @@ grep -Fq 'gracefulStopExpired' "$root/android/app/src/main/java/org/openi2pd/rou
 # These JDK APIs are not provided by Android's java.* bootclasspath.
 # Keep them out of app and instrumentation source; the Java 25 probe is
 # outside this scan.
-jdk_only_pattern='java\.lang\.foreign|java\.lang\.invoke|java\.lang\.classfile|java\.lang\.ScopedValue|java\.lang\.StableValue|java\.util\.Sequenced|javax\.crypto\.KDF|java\.security\.PEMEncoder|java\.security\.PEMDecoder|Thread\.ofVirtual|Thread\.startVirtualThread|Thread\.ofPlatform|Executors\.newVirtualThreadPerTaskExecutor|StructuredTaskScope|java\.util\.concurrent\.Flow|HexFormat|java\.lang\.MatchException|java\.util\.random\.RandomGenerator|jdk\.incubator\.vector'
+jdk_only_pattern='java\.lang\.foreign|java\.lang\.invoke|java\.lang\.classfile|java\.lang\.ScopedValue|java\.lang\.StableValue|java\.util\.Sequenced|javax\.crypto\.KDF|java\.security\.PEMEncoder|java\.security\.PEMDecoder|Thread\.ofVirtual|Thread\.startVirtualThread|Thread\.ofPlatform|Executors\.newVirtualThreadPerTaskExecutor|StructuredTaskScope|java\.util\.concurrent\.Flow|HexFormat|java\.lang\.MatchException|java\.util\.random\.RandomGenerator|jdk\.incubator\.vector|SwitchBootstraps|ObjectMethods|\.(isRecord|isSealed|getRecordComponents|getPermittedSubclasses)\(|\.orElseThrow\(\)|\.ifPresentOrElse\('
 # Collection/String convenience APIs exist only on newer Android
 # releases. Unit tests under src/test run on the build JDK and are
 # intentionally exempt; main and instrumentation sources run on the API
 # 29 floor. The list is per method name because the class-level factory
 # names (`Map.of` vs `Map.ofEntries`) and the String strip variants are
 # different API levels.
-collection_pattern='(List|Map|Set)\.(of|ofEntries|copyOf)\(|Stream\.(toList|ofNullable|takeWhile|dropWhile|mapMulti)\(|\.toList\(\)|Optional\.(isEmpty|or|stream)\(|Collectors\.toUnmodifiable|Objects\.requireNonNullElse(Get)?\('
+collection_pattern='(List|Map|Set)\.(of|ofEntries|copyOf)\(|Stream\.(toList|ofNullable|takeWhile|dropWhile|mapMulti)\(|\.toList\(\)|Optional\.(isEmpty|or|stream)\(|Collectors\.toUnmodifiable|Objects\.requireNonNullElse(Get)?\(|::toList\b'
 # These are instance methods: requiring a String class receiver misses
 # real calls such as text.repeat(3) or (prefix + suffix).strip(). Match
 # the member-call shape, including whitespace before the parenthesis;
@@ -160,7 +160,7 @@ collection_pattern='(List|Map|Set)\.(of|ofEntries|copyOf)\(|Stream\.(toList|ofNu
 # This is a conservative source guard, not receiver-type resolution.
 # Leave ambiguous names to Android Lint: BufferedReader.lines() is
 # supported at the API 29 floor, and other types may define transform.
-string_api_pattern='\.(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|indent|translateEscapes|formatted)[[:space:]]*\('
+string_api_pattern='\.(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|indent|translateEscapes|formatted)[[:space:]]*\(|::(repeat|isBlank|strip|stripLeading|stripTrailing|stripIndent|formatted)\b'
 # Java 21 additions that arrive through SequencedCollection when the
 # compile classpath exposes JDK 25, plus Java 19/21 platform methods
 # absent from API 29: List.getFirst/getLast/addFirst/addLast/
@@ -172,7 +172,7 @@ string_api_pattern='\.(repeat|isBlank|strip|stripLeading|stripTrailing|stripInde
 # List or Collection cannot call them there, so the call shape stays
 # refused and `peekFirst`/`pollFirst`/`offerFirst` are the approved
 # replacements.
-java21_api_pattern='\.(getFirst|getLast|addFirst|addLast|removeFirst|removeLast)\(|\.reversed\(\)|\.stripIndent\(|Math\.clamp\(|\.threadId\('
+java21_api_pattern='\.(getFirst|getLast|addFirst|addLast|removeFirst|removeLast)\(|\.reversed\(\)|\.stripIndent\(|Math\.clamp\(|\.threadId\(|::(getFirst|getLast|addFirst|addLast|removeFirst|removeLast|reversed)\b'
 
 for source_dir in "$root/android/app/src/main/java" "$root/android/app/src/androidTest/java"; do
 	if grep -RInE "$jdk_only_pattern" "$source_dir"; then
@@ -229,6 +229,21 @@ for sample in \
 	'String.format(pattern, value);'; do
 	denylist_selftest "$string_api_pattern" no "$sample"
 done
+for sample in \
+	'values.stream().map(String::strip).toList();' \
+	'descriptor.getRecordComponents();' \
+	'Optional.ofNullable(value).ifPresentOrElse(a, b);'; do
+	denylist_selftest "$jdk_only_pattern|$string_api_pattern|$collection_pattern" yes "$sample"
+done
+for sample in \
+	'classType.isRecord();' \
+	'classType.isSealed();' \
+	'classType.getPermittedSubclasses();' \
+	'SwitchBootstraps.typeSwitch;' \
+	'ObjectMethods.bootstrap;' \
+	'Optional.ofNullable(value).orElseThrow();'; do
+	denylist_selftest "$jdk_only_pattern" yes "$sample"
+done
 
 for sample in \
 	'orders.getFirst();' \
@@ -242,6 +257,12 @@ for sample in \
 	'Math.clamp(port, 1, 65535);' \
 	'Thread.currentThread().threadId();'; do
 	denylist_selftest "$java21_api_pattern" yes "$sample"
+done
+for sample in \
+	'ints.stream().boxed().map(Integer::intValue).toList();' \
+	'values::getFirst;' \
+	'names::strip;'; do
+	denylist_selftest "$java21_api_pattern|$collection_pattern|$string_api_pattern" yes "$sample"
 done
 for sample in \
 	'int reversed = orders.size();' \

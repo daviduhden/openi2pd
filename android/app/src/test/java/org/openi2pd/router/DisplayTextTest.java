@@ -41,4 +41,17 @@ public final class DisplayTextTest {
         assertEquals(prefix.toString(), entry.message());
         assertEquals("", new LogEntry(1, 2, null, null).message());
     }
+
+    @Test
+    public void sanitizeRemovesBidiAndFormatControlsAndBoundsSurrogates() {
+        String unsafe = "a\u202Eb\u2066c\u200Fd\u061Ce\u2028f\u0000g\uD800h";
+        assertEquals("abcde f \uFFFDh", DisplayText.sanitize(unsafe, 64));
+        assertEquals("\uD83D\uDE80",
+                DisplayText.sanitize("\uD83D\uDE80\uD83D\uDE80", 3));
+        assertEquals("a", DisplayText.sanitize("a\uD83D\uDE80z", 2));
+        assertEquals("", DisplayText.sanitize(unsafe, 0));
+        assertEquals("", DisplayText.sanitize(null, 4));
+        assertThrows(IllegalArgumentException.class, () -> DisplayText.sanitize("x", -1));
+        assertEquals(512, DisplayText.sanitize("x".repeat(600), 512).length());
+    }
 }

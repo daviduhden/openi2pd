@@ -13,7 +13,16 @@ import java.util.Arrays;
 import java.util.function.Function;
 import java.util.regex.Pattern;
 
-/** Document bytes stay on the service worker. Never log review IDs. */
+/**
+ * Document bytes stay on the service worker. Never log review IDs.
+ *
+ * <p>Imports use {@code HOSTS-BEGIN}, a sequence of hex-encoded
+ * {@code HOSTS-PART} frames and an implicit final frame whose ticket
+ * changes; any failure sends {@code HOSTS-CANCEL}. Exports read the
+ * frozen ASCII snapshot page by page and cancel on error. Review
+ * records deliberately stringify without their ticket so they cannot
+ * leak into diagnostics.</p>
+ */
 final class HostsTransfer {
     static final int LIMIT = 262144;
     static final int MAX_EXPORT = 1048576;
@@ -29,6 +38,10 @@ final class HostsTransfer {
         @Override public String toString() { return "Hosts review"; }
     }
 
+    /*
+     * Parse one exact review/progress record. Every field is bounded
+     * and ordered; bytes must not exceed MAX_EXPORT. Null rejects.
+     */
     static Review parse(String raw) {
         if (raw == null || raw.length() > 200) return null;
         var match = REVIEW.matcher(raw);
@@ -40,7 +53,16 @@ final class HostsTransfer {
                 Integer.parseInt(match.group(6)), Integer.parseInt(match.group(7)));
     }
 
-    /** Reject short, extended or reordered input before any commit. */
+    /**
+     * Reject short, extended or reordered input before any commit.
+     *
+     * <p>BEGIN must report zero bytes consumed. Each 448-byte chunk is
+     * hex encoded and its progress must report the exact cumulative
+     * offset. The non-final part must keep the original ticket; the
+     * final part must rotate it and is accepted only with no trailing
+     * input byte. The scratch buffer is cleared and a failed transfer
+     * sends one exact-ticket cancel from finally.</p>
+     */
     static String upload(InputStream input, int length, Function<String, String> send) throws IOException {
         if (length <= 0 || length > LIMIT) throw new IOException();
         byte[] scratch = new byte[448];
@@ -53,7 +75,7 @@ final class HostsTransfer {
                 int filled = 0;
                 while (filled < count) {
                     int got = input.read(scratch, filled, count - filled);
-                    if (got <= 0) throw new IOException();
+                    if (got <= 0 || got > count - filled) throw new IOException();
                     filled += got;
                 }
                 boolean last = offset + count == length;
@@ -76,11 +98,23 @@ final class HostsTransfer {
             throw new IOException();
         } finally {
             Arrays.fill(scratch, (byte) 0);
-            if (!complete) send.apply("HOSTS-CANCEL " + plan.ticket());
+            if (!complete) {
+                try {
+                    send.apply("HOSTS-CANCEL " + plan.ticket());
+                } catch (RuntimeException ignored) {
+                    // Preserve the original transfer failure.
+                }
+            }
         }
     }
 
-    /** Collect the entire frozen ASCII snapshot before opening output. */
+    /**
+     * Collect the entire frozen ASCII snapshot before opening output.
+     *
+     * <p>Reads exact 4096-character pages with printable ASCII plus LF,
+     * requires the final byte to be a newline, and scrubs the buffer
+     * while cancelling the ticket on an I/O or runtime error.</p>
+     */
     static byte[] download(String ticket, int size, Function<String, String> send) throws IOException {
         if (size <= 0 || size > MAX_EXPORT || !ticket.matches("[0-9a-f]{32}")) throw new IOException();
         byte[] data = new byte[size];
@@ -98,7 +132,11 @@ final class HostsTransfer {
             return data;
         } catch (IOException | RuntimeException error) {
             Arrays.fill(data, (byte) 0);
-            send.apply("HOSTS-CANCEL " + ticket);
+            try {
+                send.apply("HOSTS-CANCEL " + ticket);
+            } catch (RuntimeException ignored) {
+                // Preserve the original export failure.
+            }
             throw error;
         }
     }

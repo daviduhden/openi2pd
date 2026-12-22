@@ -160,4 +160,15 @@ public final class RouterControlCodecTest {
         assertEquals(RouterControlOp.CREATE,
                 RouterControlOp.decode(code, 1, 3, new String[]{"content://x"}));
     }
+
+    @Test
+    public void codecRejectsMissingAndMalformedFramesWithIoFailure() {
+        assertThrows(IOException.class, () -> RouterControlCodec.snapshot((RouterSnapshot) null));
+        assertThrows(IOException.class, () -> RouterControlCodec.snapshot((byte[]) null));
+        assertThrows(IOException.class, () -> RouterControlCodec.logs((List<LogEntry>) null));
+        assertThrows(IOException.class, () -> RouterControlCodec.logs((byte[]) null));
+        byte[] badState = {0, 4, 98, 97, 100, 120};
+        assertThrows(IOException.class, () -> RouterControlCodec.snapshot(badState));
+        assertThrows(IOException.class, () -> RouterControlCodec.logs(new byte[] {0, 0, 0, 1}));
+    }
 }

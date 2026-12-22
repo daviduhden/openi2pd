@@ -99,12 +99,20 @@ public class MainActivity extends AppCompatActivity {
     private int lastActionMask = -1;
     private boolean everServiceConnected;
     private boolean serviceBannerTimedOut;
+    /*
+     * One-shot confirmation authority for this visible foreground
+     * interval. A connectivity or native-start session change retires
+     * pending dialog authority below, so an old confirmation cannot act
+     * on a successor service session.
+     */
     private final UiConfirmationAuthority confirmations = new UiConfirmationAuthority();
     private boolean confirmationServiceConnected;
     private boolean confirmationNativeStarted;
     /*
      * Defer the very first auto-start until the permission dialog
-     * resolves.
+     * resolves. The preference flag keeps that hand-off across process
+     * death during the system dialog; onStart or the permission result
+     * clears it.
      */
     private boolean startAfterPermissionResult;
     private boolean pendingAutostart;
@@ -458,7 +466,11 @@ public class MainActivity extends AppCompatActivity {
         return new DashboardFragment();
     }
 
-    /* Open the log detail from a dashboard quick action. */
+    /*
+     * Open the log detail from a dashboard quick action. openDetail
+     * ignores a duplicate top entry and updates the title before the
+     * asynchronous transaction commits.
+     */
     public void openLogs() {
         openDetail(new LogsFragment(), TAG_LOGS, R.string.logs_title);
     }
@@ -814,6 +826,11 @@ public class MainActivity extends AppCompatActivity {
         }
     }
 
+    /*
+     * Leaving the foreground revokes confirmation authority before
+     * hiding UI observation; a pending dialog callback cannot act after
+     * onStop or onDestroy.
+     */
     @Override
     protected void onStop() {
         confirmations.stop();

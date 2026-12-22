@@ -149,6 +149,66 @@ public final class RouterRunStateTest {
     }
 
     @Test
+    public void postedDrainTimerFollowsTheDurablePhaseNotTheNativeSchedule() {
+        RouterRunState draining = RouterRunState.stopped().running(NOW).draining(NOW + 60_000L);
+        assertEquals(RouterRunState.DrainTimerDecision.Reschedule,
+                draining.drainTimerDecision(NOW));
+        assertEquals(RouterRunState.DrainTimerDecision.Reschedule,
+                draining.drainTimerDecision(NOW + 59_999L));
+        assertEquals(RouterRunState.DrainTimerDecision.Stop,
+                draining.drainTimerDecision(NOW + 60_000L));
+        assertEquals(RouterRunState.DrainTimerDecision.Stop,
+                draining.drainTimerDecision(NOW + 61_000L));
+
+        // A cancel or explicit new run leaves a stale timer with no
+        // authority to stop the successor, even if the native wrapper
+        // still reports a schedule.
+        assertEquals(RouterRunState.DrainTimerDecision.Ignore,
+                draining.cancelGraceful().drainTimerDecision(NOW + 60_000L));
+        assertEquals(RouterRunState.DrainTimerDecision.Ignore,
+                draining.running(NOW).drainTimerDecision(NOW + 60_000L));
+        assertEquals(RouterRunState.DrainTimerDecision.Ignore,
+                RouterRunState.stopped().drainTimerDecision(NOW + 60_000L));
+
+        // Re-arming a drain to a later wall-clock deadline reschedules
+        // the earlier posted callback instead of stopping early.
+        RouterRunState rearmed = draining.draining(NOW + 120_000L);
+        assertEquals(RouterRunState.DrainTimerDecision.Reschedule,
+                rearmed.drainTimerDecision(NOW + 60_000L));
+        assertEquals(60_000L, rearmed.remainingDrainMs(NOW + 60_000L));
+    }
+
+    @Test
+    public void repeatedRunAndCancelFencingAdvanceTheDurableGeneration() {
+        RouterRunState running = RouterRunState.stopped().running(NOW);
+        RouterRunState fenced = running.running(NOW);
+        assertEquals(RouterRunState.Phase.Running, fenced.phase());
+        assertTrue("a repeated start must fence an older queued command",
+                fenced.generation() > running.generation());
+
+        // cancelGraceful() is a no-op on Running by itself; the service
+        // uses running() to fence an in-flight graceful-stop command.
+        assertEquals(running, running.cancelGraceful());
+
+        RouterRunState stopped = running.stop();
+        assertEquals(RouterRunState.Phase.Stopped, stopped.phase());
+        assertEquals(stopped, stopped.cancelGraceful());
+    }
+
+    @Test
+    public void expiredDrainIsNotARequestedRunForBroadcastRestore() {
+        RouterRunState expired = RouterRunState.stopped().running(NOW).draining(NOW - 1L);
+        assertTrue("the phase still needs reconciliation", expired.shouldRun());
+        assertFalse("a broadcast must not wake an already expired drain",
+                expired.shouldRunAt(NOW));
+
+        RouterRunState live = RouterRunState.stopped().running(NOW).draining(NOW + 1L);
+        assertTrue(live.shouldRunAt(NOW));
+        assertTrue(RouterRunState.stopped().running(NOW).shouldRunAt(NOW + 10_000_000L));
+        assertFalse(RouterRunState.stopped().shouldRunAt(NOW));
+    }
+
+    @Test
     public void cancelGracefulReturnsToRunningAndClearsTheDeadline() {
         RouterRunState draining = RouterRunState.stopped().running(NOW).draining(NOW + 60_000L);
         RouterRunState cancelled = draining.cancelGraceful();

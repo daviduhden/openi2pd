@@ -45,7 +45,7 @@ Defines native Android application resources.
     <string name="book_private">私有</string>
     <string name="book_shadow">隐藏了公开条目</string>
     <string name="book_restarted">地址簿已更改，现显示第一页。</string>
-    <string name="private_binding">私有 · + 名称 目标 或 - 名称</string>
+    <string name="private_binding">私有 · + 名称 目标地址 或 - 名称</string>
     <string name="private_shadow">允许隐藏或显示公共绑定吗？</string>
     <string name="book_more">下一页</string>
     <string name="log_window">定时诊断</string>
@@ -216,7 +216,7 @@ Defines native Android application resources.
     <string name="network_clock_unknown">时钟诊断不可用</string>
     <string name="network_clock_synchronized">时钟已同步</string>
     <string name="network_clock_unsynchronized">时钟未同步</string>
-    <string name="network_clock_offset">时钟偏移 已应用 %1$s / 目标 %2$s 毫秒</string>
+    <string name="network_clock_offset">已应用时钟偏移 %1$s / 目标 %2$s 毫秒</string>
     <string name="network_clock_consensus">时钟共识时长 %1$s 秒</string>
     <string name="network_clock_consensus_unknown">时钟共识时长未知</string>
     <string name="address_format">%1$s %2$s:%3$d（%4$s）</string>
@@ -458,7 +458,7 @@ Defines native Android application resources.
     <string name="torrent_tracker_paused">更改 Tracker 前，请先暂停种子任务并等待元信息完整。</string>
     <string name="torrent_files">文件</string>
     <string name="torrent_peers">对等节点</string>
-    <string name="torrent_trackers">Tracker 服务器</string>
+    <string name="torrent_trackers">Tracker</string>
     <string name="torrent_transfer_summary">已完成：%1$s / %2$s B\n下载：%3$s B/s · 上传：%4$s B/s</string>
     <string name="torrent_dht_summary">节点：%1$s\n存储桶：%2$s\n种子任务：%3$s\n失败的对等节点：%4$s</string>
     <string name="torrent_refresh">刷新种子任务</string>
@@ -790,17 +790,17 @@ Defines native Android application resources.
     <string name="runtime_admin_tunnel_failed">隧道命令被拒绝。</string>
     <string name="runtime_admin_state_running">运行中</string>
     <string name="runtime_admin_state_stopped">已停止</string>
-    <string name="runtime_admin_reseed_title">NetDb 重新种子</string>
-    <string name="runtime_admin_reseed_now">立即重新种子</string>
-    <string name="runtime_admin_reseed_confirm">现在联系已配置的种子服务器？这可能需要数分钟并在后台运行。</string>
+    <string name="runtime_admin_reseed_title">NetDb 重新播种</string>
+    <string name="runtime_admin_reseed_now">立即重新播种</string>
+    <string name="runtime_admin_reseed_confirm">现在联系已配置的重新播种服务器？这可能需要数分钟并在后台运行。</string>
     <plurals name="runtime_admin_reseed_status">
         <item quantity="other">阶段 %1$s · 尝试 %2$d 次 · 成功 %3$d 次</item>
     </plurals>
     <string name="runtime_admin_reseed_error">上次错误：%1$s</string>
-    <string name="runtime_admin_reseed_started">重新种子已启动。</string>
-    <string name="runtime_admin_reseed_running">重新种子已在进行中。</string>
-    <string name="runtime_admin_reseed_disabled">配置已禁用重新种子。</string>
-    <string name="runtime_admin_reseed_failed">重新种子请求被拒绝。</string>
+    <string name="runtime_admin_reseed_started">重新播种已启动。</string>
+    <string name="runtime_admin_reseed_running">重新播种已在进行中。</string>
+    <string name="runtime_admin_reseed_disabled">配置已禁用重新播种。</string>
+    <string name="runtime_admin_reseed_failed">重新播种请求被拒绝。</string>
     <string name="runtime_admin_bans_title">路由器屏蔽</string>
     <string name="runtime_admin_bans_hint">屏蔽使用 44 个字符的 base64 路由器标识哈希，并持续到路由器重启。</string>
     <string name="runtime_admin_ban_action">屏蔽路由器</string>
@@ -846,10 +846,10 @@ Defines native Android application resources.
     <string name="torrent_invalid_magnet">无效的磁力链接</string>
     <string name="torrent_invalid_selection">无效的种子或评论选择</string>
     <string name="torrent_invalid_metainfo">无效的种子元数据文本</string>
-    <string name="torrent_invalid_tracker">请使用不含凭据的 http:// 或 udp:// I2P tracker</string>
+    <string name="torrent_invalid_tracker">请使用不含凭据的 http:// 或 udp:// I2P Tracker</string>
     <string name="torrent_invalid_comment">评论、评分或页面无效</string>
     <string name="torrent_invalid_session">无效的种子会话</string>
-    <string name="torrent_invalid_response">tracker 或控制响应格式错误或过大</string>
+    <string name="torrent_invalid_response">Tracker 或控制响应格式错误或过大</string>
     <string name="torrent_file_progress">%1$s / %2$s 字节</string>
     <string name="router_status_firewalled">受防火墙限制</string>
     <string name="router_status_proxy">代理连接</string>
@@ -953,9 +953,9 @@ Defines native Android application resources.
     <string name="am_reseed_export">导出未签名的 ZIP</string>
     <string name="am_reseed_failure">导出失败。请检查样本和新文件。</string>
     <string name="am_reseed_saved">已保存未签名的 ZIP</string>
-    <string name="am_reseed_cancel">取消引导</string>
+    <string name="am_reseed_cancel">取消重新播种</string>
     <string name="am_reseed_cancel_confirm">导入之前取消此请求？</string>
-    <string name="reseed_no_job">没有可取消的引导任务</string>
+    <string name="reseed_no_job">没有可取消的重新播种任务</string>
     <string name="local_su3_confirm">验证此文档并导入近期路由器？仅接受不超过 8 MiB 的已签名 SU3 文件。</string>
     <string name="su3_isolated">隔离式 SU3 验证器</string>
     <string name="su3_isolated_notice">需要重启。隔离不可用时路由器无法启动。拒绝导入未签名的 ZIP。</string>

@@ -188,6 +188,12 @@ public final class LocaleResourceTest {
             assertEquals(context.getString(R.string.router_status_firewalled),
                     UiText.routerStatus(context, "Firewalled"));
             assertEquals(opaque, UiText.diagnostic(context, opaque));
+            assertEquals(context.getString(R.string.torrent_comments_private),
+                    UiText.diagnostic(context, "comments disabled for private torrents"));
+            assertEquals(context.getString(R.string.torrent_invalid_comment),
+                    UiText.diagnostic(context, "comments disabled, duplicate, invalid or full"));
+            assertEquals(context.getString(R.string.torrent_invalid_comment),
+                    UiText.diagnostic(context, "comment ID not found"));
             assertEquals("future-state", UiText.torrentStatus(context, "future-state"));
             String formatted = context.getString(R.string.torrent_file_progress, opaque, "999");
             assertTrue(formatted.contains(opaque) && formatted.contains("999"));

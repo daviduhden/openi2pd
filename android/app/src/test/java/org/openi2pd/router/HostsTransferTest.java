@@ -65,4 +65,22 @@ public final class HostsTransferTest {
         assertThrows(IOException.class, () -> HostsTransfer.download(ID, 1, line -> "x"));
         assertThrows(IOException.class, () -> HostsTransfer.download(ID, 1048577, line -> ""));
     }
+
+    @Test public void uploadRejectsOverreadAndCancelsTheTicket() {
+        var canceled = new String[] {null};
+        var overread = new ByteArrayInputStream(new byte[64]) {
+            @Override public synchronized int read(byte[] bytes, int offset, int length) {
+                return length + 1;
+            }
+        };
+        assertThrows(IOException.class, () -> HostsTransfer.upload(overread, 64, line -> {
+            if (line.startsWith("HOSTS-BEGIN ")) return preview(ID, 0);
+            if (line.startsWith("HOSTS-CANCEL ")) {
+                canceled[0] = line;
+                return "";
+            }
+            return "";
+        }));
+        assertEquals("HOSTS-CANCEL " + ID, canceled[0]);
+    }
 }

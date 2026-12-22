@@ -36,7 +36,19 @@ import java.io.IOException;
 import java.lang.ref.WeakReference;
 import java.util.Arrays;
 
-/** Transient client screen. No mail state is saved or sent to the router service. */
+/**
+ * Transient client screen. No mail state is saved or sent to the router
+ * service.
+ *
+ * <p>Credentials and message content exist only in view fields and
+ * byte arrays for the lifetime of this screen; nothing is persisted or
+ * added to saved state. The activity window and password dialog carry
+ * {@code FLAG_SECURE}, fields disable suggestions/autofill and content
+ * capture, and teardown clears buffers and restores the window flag
+ * only when this fragment added it. Picker results are bound to the
+ * view token and a single active task; {@link #onStop()} cancels that
+ * task and reports the interruption instead of silently succeeding.</p>
+ */
 public final class MailFragment extends Fragment {
     private static final Handler MAIN = new Handler(Looper.getMainLooper());
     private final UiDialogEpoch dialogs = new UiDialogEpoch();
@@ -56,6 +68,11 @@ public final class MailFragment extends Fragment {
     private final androidx.activity.result.ActivityResultLauncher<String> create =
             registerForActivityResult(new ActivityResultContracts.CreateDocument("text/plain"), uri -> picked(uri, true));
 
+    /*
+     * Install screenshot protection for the lifetime of this view and
+     * build the transient form. View fields are intentionally not saved
+     * across recreation.
+     */
     @Override @NonNull public View onCreateView(@NonNull LayoutInflater inflater,
             @Nullable ViewGroup parent, @Nullable Bundle saved) {
         dialogs.openView();
@@ -144,6 +161,12 @@ public final class MailFragment extends Fragment {
         return text == null ? "" : text.toString();
     }
 
+    /*
+     * Validate local operands, ask for the password in a secure dialog,
+     * and submit one password-authenticated operation. Both plaintext
+     * and encoded password buffers are cleared; the EditText is cleared
+     * in finally even on validation or start failure.
+     */
     private void authorize(UiDialogEpoch.Token token, MailClient.Service service) {
         if (!ready(token)) return;
         String user = value(name), to = value(recipient), title = value(subject), draft = value(body);
@@ -197,6 +220,11 @@ public final class MailFragment extends Fragment {
         show(token, builder, secret);
     }
 
+    /*
+     * Register one dialog with the view epoch before showing it so a
+     * replacement or teardown dismisses it and revokes old callbacks.
+     * Secure dialogs carry FLAG_SECURE; dismissal clears secret input.
+     */
     private void show(UiDialogEpoch.Token token, MaterialAlertDialogBuilder builder, TextInputEditText secret) {
         if (!ready(token)) return;
         var dialog = builder.create();
@@ -212,6 +240,11 @@ public final class MailFragment extends Fragment {
         dialog.show();
     }
 
+    /*
+     * Remember which view and direction opened the picker. The result
+     * and resume path consume it once so a recreated view cannot act on
+     * a stale selection or export a message it never loaded.
+     */
     private void picker(UiDialogEpoch.Token token, boolean export) {
         if (!ready(token) || (export && received == null)) return;
         pending = token;
@@ -276,6 +309,12 @@ public final class MailFragment extends Fragment {
             column.getChildAt(i).setEnabled(enabled);
     }
 
+    /*
+     * Start one bounded MailTask and disable the form. The result is
+     * posted to main with a weak fragment reference and accepted only
+     * while the same task and view token are current. A failed lane
+     * admission restores the form and reports the failure.
+     */
     private boolean start(UiDialogEpoch.Token token, @StringRes int failure, Work work) {
         var task = new MailTask();
         var owner = new WeakReference<>(this);
@@ -337,12 +376,17 @@ public final class MailFragment extends Fragment {
         }
     }
 
+    /*
+     * Leaving the screen cancels any active network/provider task and
+     * reports an interrupted outcome; a late success cannot update the
+     * detached view because the view epoch is also retired on destroy.
+     */
     @Override public void onStop() {
         if (active != null) {
             active.cancel();
             active = null;
-            editing(true);
-            status.setText(interrupted);
+            if (column != null) editing(true);
+            if (status != null) status.setText(interrupted);
         }
         super.onStop();
     }

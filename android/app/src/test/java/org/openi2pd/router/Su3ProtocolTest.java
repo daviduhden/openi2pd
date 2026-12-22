@@ -94,4 +94,29 @@ public final class Su3ProtocolTest {
                 fixture(new byte[][] {new byte[Su3Protocol.RECORD + 1]})));
         assertThrows(IllegalArgumentException.class, () -> exchange(fixture(new byte[Su3Protocol.COUNT + 1][])));
     }
+
+    @Test public void nullOperandsAndTransportAreRejected() {
+        assertThrows(IllegalArgumentException.class, () -> new Su3Protocol.Client(0,
+                (generation, op, index, input) -> null));
+        assertThrows(IllegalArgumentException.class, () -> new Su3Protocol.Client(1,
+                (Su3Protocol.Transport) null));
+        var client = new Su3Protocol.Client(1, fixture(RECORDS));
+        assertThrows(IllegalArgumentException.class, () -> client.extract(null, KEY, ARCHIVE, true));
+        assertThrows(IllegalArgumentException.class, () -> client.extract(SIGNER, null, ARCHIVE, true));
+        assertThrows(IllegalArgumentException.class, () -> client.extract(SIGNER, KEY, null, true));
+    }
+
+    @Test public void wrongEpochAndOversizedStepPermanentlyRetireSession() {
+        Su3Protocol.Parser parser = (signer, key, archive, fresh) -> RECORDS;
+        var wrongEpoch = new Su3Protocol.Session();
+        assertEquals(16, wrongEpoch.step(1, Su3Protocol.HELLO, 0, Su3Protocol.EMPTY, parser).length);
+        assertEquals(0, wrongEpoch.step(2, Su3Protocol.BEGIN, 0, Su3Protocol.EMPTY, parser).length);
+        assertEquals(0, wrongEpoch.step(1, Su3Protocol.HELLO, 0, Su3Protocol.EMPTY, parser).length);
+
+        var oversized = new Su3Protocol.Session();
+        assertEquals(16, oversized.step(1, Su3Protocol.HELLO, 0, Su3Protocol.EMPTY, parser).length);
+        assertEquals(0, oversized.step(1, Su3Protocol.BEGIN, 0,
+                new byte[Su3Protocol.BLOCK + 1], parser).length);
+        assertEquals(0, oversized.step(1, Su3Protocol.HELLO, 0, Su3Protocol.EMPTY, parser).length);
+    }
 }

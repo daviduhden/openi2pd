@@ -55,6 +55,8 @@ public final class TorrentsFragment extends Fragment {
     private static final int MAX_COMMENT_OFFSET = 255;
     /* Records a torrent retains, including hidden entries. */
     private static final int MAX_COMMENT_TOTAL = 256;
+    private static final int MAX_COMMENT_OWNER = 32;
+    private static final int MAX_COMMENT_TEXT = 512;
     private RouterViewModel model;
     private LinearLayout rows;
     private TextView status;
@@ -87,6 +89,22 @@ public final class TorrentsFragment extends Fragment {
     private InboxSelection inbox;
     private MaterialButton inboxStop;
     private boolean scanning;
+    /*
+     * Bounded comment dialog/draft state. Configuration changes preserve
+     * the current page and an open draft; a normal dismissal clears them
+     * and process death never persists them.
+     */
+    private int commentTargetTunnel = -1;
+    private String commentTargetId = "";
+    private String commentTargetName = "";
+    private String commentTargetHash = "";
+    private int commentPageOffset;
+    private boolean commentDialogOpen;
+    private boolean commentDraftOpen;
+    private boolean commentPending;
+    private boolean restoreCommentUi;
+    private String commentDraftOwner = "", commentDraftText = "";
+    private int commentDraftRating;
     private final ActivityResultLauncher<Intent> inboxTree =
             registerForActivityResult(new ActivityResultContracts.StartActivityForResult(), result -> {
                 var selected = inbox;
@@ -178,6 +196,22 @@ public final class TorrentsFragment extends Fragment {
         state.putString("torrent_current_tunnel_name", currentTunnelName);
     }
 
+    @Override
+    public void onPause() {
+        if (model != null) {
+            if (commentTargetTunnel >= 0) {
+                model.saveCommentUi(new RouterViewModel.CommentUi(
+                        commentTargetTunnel, commentTargetId, commentTargetName,
+                        commentTargetHash, commentPageOffset, commentDialogOpen,
+                        commentDraftOpen, commentPending, commentDraftOwner,
+                        commentDraftText, commentDraftRating));
+            } else {
+                model.clearCommentUi();
+            }
+        }
+        super.onPause();
+    }
+
     @Nullable
     @Override
     public View onCreateView(@NonNull LayoutInflater inflater, @Nullable ViewGroup container,
@@ -216,8 +250,10 @@ public final class TorrentsFragment extends Fragment {
                 return;
             }
             closeInbox();
-            inbox = new InboxSelection(dialogs.token(), tunnel, currentTunnelName,
-                    java.util.UUID.randomUUID().toString().replace("-", ""));
+            String selectionId =
+                    java.util.UUID.randomUUID().toString().replace("-", "");
+            inbox = new InboxSelection(dialogs.token(), tunnel, currentTunnelName, selectionId);
+            model.saveInboxPicker(tunnel, currentTunnelName, selectionId);
             try {
                 inboxTree.launch(new Intent(Intent.ACTION_OPEN_DOCUMENT_TREE)
                         .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION));
@@ -304,6 +340,43 @@ public final class TorrentsFragment extends Fragment {
             storageHash = "";
             currentTunnelName = "";
         }
+        RouterViewModel.InboxPicker picker = model.inboxPicker();
+        if (picker != null && picker.tunnel() == tunnel
+                && picker.id().matches("[0-9a-f]{32}")
+                && (picker.name().isEmpty() || picker.name().equals(currentTunnelName))) {
+            inbox = new InboxSelection(dialogs.token(), tunnel, currentTunnelName, picker.id());
+        }
+        RouterViewModel.CommentUi savedComment = model.commentUi();
+        if (savedComment != null) {
+            commentTargetTunnel = savedComment.tunnel() >= 0 ? savedComment.tunnel() : -1;
+            commentTargetId = savedComment.torrentId() != null
+                            && savedComment.torrentId().matches("[1-9][0-9]{0,9}")
+                    ? savedComment.torrentId()
+                    : "";
+            commentTargetName = safeTunnelName(savedComment.name());
+            commentTargetHash = savedComment.hash() != null
+                            && savedComment.hash().matches("[0-9a-fA-F]{40}")
+                    ? savedComment.hash()
+                    : "";
+            commentPageOffset =
+                    Math.max(0, Math.min(savedComment.offset(), MAX_COMMENT_OFFSET));
+            commentDialogOpen = savedComment.dialogOpen();
+            commentDraftOpen = savedComment.draftOpen();
+            commentPending = savedComment.pending();
+            commentDraftOwner =
+                    DisplayText.bound(savedComment.draftOwner(), MAX_COMMENT_OWNER);
+            commentDraftText =
+                    DisplayText.bound(savedComment.draftText(), MAX_COMMENT_TEXT);
+            commentDraftRating = Math.max(0, Math.min(savedComment.draftRating(), 5));
+            if (commentTargetTunnel != tunnel || commentTargetId.isEmpty()
+                    || (!commentTargetName.isEmpty()
+                            && !commentTargetName.equals(currentTunnelName))) {
+                clearCommentState();
+            } else {
+                restoreCommentUi =
+                        commentDialogOpen || commentDraftOpen || commentPending;
+            }
+        }
         return scroll;
     }
 
@@ -353,7 +426,10 @@ public final class TorrentsFragment extends Fragment {
     @Override
     public void onDestroyView() {
         dialogs.retireView();
-        closeInbox();
+        if (!changingConfigurations())
+            clearCommentState();
+        if (scanning || !changingConfigurations())
+            closeInbox();
         inboxStop = null;
         marked.clear();
         listFilter = "";
@@ -495,6 +571,7 @@ public final class TorrentsFragment extends Fragment {
         dialog.setOnDismissListener(ignored -> {
             dialogOwners.remove(dialog);
             dialogs.dismissed(registration);
+            owner.dispatchDismissed();
         });
         try {
             dialog.show();
@@ -517,9 +594,27 @@ public final class TorrentsFragment extends Fragment {
         private final int selectedTunnel = tunnel;
         private final String selectedName = currentTunnelName;
         private androidx.appcompat.app.AlertDialog created;
+        private Runnable dismissed;
 
         OwnedDialogBuilder() {
             super(TorrentsFragment.this.requireContext());
+        }
+
+        OwnedDialogBuilder onDismiss(Runnable action) {
+            dismissed = action;
+            return this;
+        }
+
+        void dispatchDismissed() {
+            Runnable action = dismissed;
+            dismissed = null;
+            if (action == null)
+                return;
+            try {
+                action.run();
+            } catch (RuntimeException ignored) {
+                // A dismissal bookkeeping failure must not break dialog teardown.
+            }
         }
 
         boolean current() {
@@ -595,6 +690,7 @@ public final class TorrentsFragment extends Fragment {
     private void selectSession(int index) {
         if (index != tunnel) {
             closeInbox();
+            clearCommentState();
             marked.clear();
             listRevision = listCursor = 0;
             listFilter = "";
@@ -659,14 +755,21 @@ public final class TorrentsFragment extends Fragment {
     private void closeInbox() {
         var selected = inbox;
         inbox = null;
+        if (model != null) model.clearInboxPicker();
         if (selected == null) return;
         if (scanning) busy = false;
         scanning = false;
-        inboxStop.setVisibility(View.GONE);
-        status.setText("");
+        if (inboxStop != null) inboxStop.setVisibility(View.GONE);
+        if (status != null) status.setText("");
         model.torrentInbox(selected.tunnel(), selected.id(), "close", ignored -> {});
     }
 
+    /*
+     * Drive the broker's one-shot inbox scan: a content URI starts the
+     * scan, a numeric action approves one previewed entry, and "close"
+     * retires the token. Every reply must still match the captured
+     * session, view token and tunnel before labels are updated.
+     */
     private void readInbox(InboxSelection selected, String action, java.util.ArrayList<String> labels) {
         if (!currentInbox(selected) || !ready()) return;
         scanning = busy = true;
@@ -699,6 +802,12 @@ public final class TorrentsFragment extends Fragment {
         });
     }
 
+    /*
+     * Show remaining previewed entries. Entries approved earlier are
+     * blanked in labels so the operator cannot approve one twice. When
+     * nothing remains, retire the inbox and either report an empty scan
+     * or refresh the torrent list.
+     */
     private void showInbox(InboxSelection selected, java.util.ArrayList<String> labels) {
         if (!currentInbox(selected)) return;
         var choices = new java.util.ArrayList<String>();
@@ -989,6 +1098,7 @@ public final class TorrentsFragment extends Fragment {
             rows.removeAllViews();
             if (listCursor == 0) {
                 refresh();
+                maybeRestoreCommentUi();
                 return;
             }
             currentTunnelName = safeTunnelName(fields.getOrDefault("torrent.tunnel.name", ""));
@@ -1067,6 +1177,7 @@ public final class TorrentsFragment extends Fragment {
             if (page.next() > 0)
                 button(rows, R.string.torrent_next_page,
                         ignored -> transfers(page.next(), page.revision()));
+            maybeRestoreCommentUi();
         }
     }
 
@@ -1220,8 +1331,10 @@ public final class TorrentsFragment extends Fragment {
                             case 5 -> detailPage(id, hash, TorrentControl.Section.TRACKERS, 0, 0);
                             case 6 -> {
                                 try {
+                                    int start = commentStartOffset(tunnel, id, hash);
                                     request(TorrentControl.commentPage(
-                                                    tunnel, id, 0, TorrentControl.COMMENT_PAGE),
+                                                    tunnel, id, start,
+                                                    TorrentControl.COMMENT_PAGE),
                                             fields -> comments(id, fields));
                                 } catch (IllegalArgumentException error) {
                                     if (status != null)
@@ -1893,6 +2006,12 @@ public final class TorrentsFragment extends Fragment {
                     fields.getOrDefault("detail.policyRevision", ""));
     }
 
+    /*
+     * Configure SAF metainfo creation for one picked document or tree.
+     * Tracker and privacy choices are revalidated against the current
+     * catalog revision before submit, and the dialog token fences every
+     * nested picker/choice callback against a recreated view.
+     */
     private void configureSafCreation(android.net.Uri source, boolean tree) {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
@@ -2296,6 +2415,130 @@ public final class TorrentsFragment extends Fragment {
                                                  : R.string.torrent_priority_normal);
     }
 
+    private boolean changingConfigurations() {
+        return getActivity() != null && getActivity().isChangingConfigurations();
+    }
+
+    private void rememberCommentTarget(String id, String hash) {
+        commentTargetTunnel = tunnel;
+        commentTargetId = id == null ? "" : id;
+        commentTargetName = currentTunnelName;
+        commentTargetHash = hash == null ? "" : hash;
+    }
+
+    private boolean commentTargetMatches(int tunnel, String id, String hash) {
+        return commentTargetTunnel == tunnel && commentTargetId.equals(id)
+                && (commentTargetHash.isEmpty() || hash == null || hash.isEmpty()
+                        || commentTargetHash.equalsIgnoreCase(hash));
+    }
+
+    private int commentStartOffset(int tunnel, String id, String hash) {
+        if (!commentTargetMatches(tunnel, id, hash))
+            return 0;
+        return Math.max(0, Math.min(commentPageOffset, MAX_COMMENT_OFFSET));
+    }
+
+    private void clearCommentDraft() {
+        commentDraftOpen = false;
+        commentDraftOwner = "";
+        commentDraftText = "";
+        commentDraftRating = 0;
+    }
+
+    private void clearCommentState() {
+        commentTargetTunnel = -1;
+        commentTargetId = "";
+        commentTargetName = "";
+        commentTargetHash = "";
+        commentPageOffset = 0;
+        commentDialogOpen = false;
+        commentPending = false;
+        restoreCommentUi = false;
+        clearCommentDraft();
+        if (model != null)
+            model.clearCommentUi();
+    }
+
+    private void maybeRestoreCommentUi() {
+        if (!restoreCommentUi || status == null || !isAdded() || busy)
+            return;
+        if (commentTargetTunnel != tunnel || commentTargetId.isEmpty()
+                || (!commentTargetName.isEmpty()
+                        && !commentTargetName.equals(currentTunnelName))) {
+            restoreCommentUi = false;
+            clearCommentState();
+            return;
+        }
+        restoreCommentUi = false;
+        if (commentDraftOpen) {
+            addComment(commentTargetId, commentTargetHash);
+            return;
+        }
+        if (commentDialogOpen || commentPending) {
+            String id = commentTargetId;
+            int offset = commentPending ? 0 : Math.max(0,
+                    Math.min(commentPageOffset, MAX_COMMENT_OFFSET));
+            if (commentPending) {
+                commentPageOffset = 0;
+                status.setText(R.string.torrent_loading);
+            }
+            try {
+                request(TorrentControl.commentPage(
+                                tunnel, id, offset, TorrentControl.COMMENT_PAGE),
+                        fields -> comments(id, fields));
+            } catch (IllegalArgumentException error) {
+                status.setText(getString(R.string.torrent_error, errorText(error)));
+            }
+        }
+    }
+
+    private void openCommentPage(OwnedDialogBuilder owner, androidx.appcompat.app.AlertDialog current,
+            String id, String hash, int offset) {
+        if (!owner.ready())
+            return;
+        int target = Math.max(0, Math.min(offset, MAX_COMMENT_OFFSET));
+        try {
+            String command = TorrentControl.commentPage(
+                    tunnel, id, target, TorrentControl.COMMENT_PAGE);
+            if (current != null)
+                current.dismiss();
+            rememberCommentTarget(id, hash);
+            commentDialogOpen = true;
+            commentPending = false;
+            commentPageOffset = target;
+            status.setText(R.string.torrent_loading);
+            request(command, fields -> comments(id, fields));
+        } catch (IllegalArgumentException error) {
+            status.setText(getString(R.string.torrent_error, errorText(error)));
+        }
+    }
+
+    private static void watchCommentDraft(TextInputEditText field, boolean owner,
+            TorrentsFragment fragment) {
+        field.addTextChangedListener(new android.text.TextWatcher() {
+            @Override
+            public void beforeTextChanged(CharSequence text, int start, int count, int after) {
+                // Not needed.
+            }
+
+            @Override
+            public void onTextChanged(CharSequence text, int start, int before, int count) {
+                // Not needed.
+            }
+
+            @Override
+            public void afterTextChanged(android.text.Editable text) {
+                String value = text == null ? "" : text.toString();
+                if (owner)
+                    fragment.commentDraftOwner =
+                            DisplayText.bound(value, MAX_COMMENT_OWNER);
+                else
+                    fragment.commentDraftText =
+                            DisplayText.bound(value, MAX_COMMENT_TEXT);
+            }
+        });
+    }
+
     /*
      * Comment page size the daemon emits per TORRENT-DETAIL response.
      * The daemon retains up to 256 records (64 hidden) and the dialog
@@ -2305,6 +2548,8 @@ public final class TorrentsFragment extends Fragment {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
             return;
+        String rawHash = fields.getOrDefault("detail.hash", "");
+        String hash = rawHash.matches("[0-9a-fA-F]{40}") ? rawHash : "";
         boolean enabled = "1".equals(fields.get("comments.enabled"))
                 || "true".equals(fields.get("comments.enabled"));
         boolean privateTorrent = "1".equals(fields.get("detail.private"));
@@ -2318,6 +2563,28 @@ public final class TorrentsFragment extends Fragment {
         int localCount = number(fields, "comments.local", MAX_COMMENT_TOTAL);
         boolean truncated = "1".equals(fields.get("comments.truncated"))
                 || "true".equals(fields.get("comments.truncated"));
+        UiText.CommentPage commentPage =
+                UiText.commentPage(offset, count, total, truncated);
+        if (commentPage.needsCorrection()) {
+            int corrected = commentPage.correctionOffset();
+            rememberCommentTarget(id, hash);
+            commentDialogOpen = true;
+            commentPending = false;
+            commentPageOffset = corrected;
+            status.setText(R.string.torrent_loading);
+            try {
+                request(TorrentControl.commentPage(
+                                tunnel, id, corrected, TorrentControl.COMMENT_PAGE),
+                        refreshed -> comments(id, refreshed));
+            } catch (IllegalArgumentException error) {
+                status.setText(getString(R.string.torrent_error, errorText(error)));
+            }
+            return;
+        }
+        rememberCommentTarget(id, hash);
+        commentDialogOpen = true;
+        commentPending = false;
+        commentPageOffset = commentPage.offset();
         ScrollView scroll = new ScrollView(requireContext());
         LinearLayout content = new LinearLayout(requireContext());
         content.setOrientation(LinearLayout.VERTICAL);
@@ -2327,17 +2594,20 @@ public final class TorrentsFragment extends Fragment {
         content.addView(privacy);
         if (ratingsVisible) {
             TextView summary = new TextView(requireContext());
-            String average = fields.getOrDefault("comments.average", "0");
-            String ratings = fields.getOrDefault("comments.ratingCount", "0");
+            String average = DisplayText.sanitize(
+                    fields.getOrDefault("comments.average", "0"), 16);
+            String ratings = DisplayText.sanitize(
+                    fields.getOrDefault("comments.ratingCount", "0"), 16);
             summary.setText(textVisible ? getString(R.string.torrent_comments_summary,
-                    Integer.toString(total), average, ratings)
+                    Integer.toString(commentPage.total()), average, ratings)
                     : getString(R.string.torrent_ratings_summary, average, ratings));
             content.addView(summary);
         }
         TextView paging = new TextView(requireContext());
         paging.setText(getString(R.string.torrent_comments_page,
-                Integer.toString(count == 0 ? 0 : offset + 1), Integer.toString(offset + count),
-                Integer.toString(total), Integer.toString(hiddenCount),
+                Integer.toString(commentPage.count() == 0 ? 0 : commentPage.offset() + 1),
+                Integer.toString(commentPage.offset() + commentPage.count()),
+                Integer.toString(commentPage.total()), Integer.toString(hiddenCount),
                 Integer.toString(localCount)));
         if (textVisible)
             content.addView(paging);
@@ -2357,6 +2627,12 @@ public final class TorrentsFragment extends Fragment {
                              .setView(scroll)
                              .setNegativeButton(android.R.string.ok, null)
                              .create();
+        dialogOwner.onDismiss(() -> {
+            if (changingConfigurations())
+                return;
+            if (commentTargetTunnel == tunnel && commentTargetId.equals(id))
+                commentDialogOpen = false;
+        });
         if (!privateTorrent) {
             if (fields.containsKey("comments.view") && mask.matches("[0-3]")) {
                 TextView notice = new TextView(requireContext());
@@ -2377,8 +2653,12 @@ public final class TorrentsFragment extends Fragment {
                         String command = TorrentControl.TransferPolicy.read(fields)
                                 .commentView(tunnel, id, texts.isChecked(), ratings.isChecked());
                         dialog.dismiss();
+                        rememberCommentTarget(id, hash);
+                        commentDialogOpen = true;
+                        commentPageOffset = 0;
                         request(command, result -> request(TorrentControl.commentPage(
-                                tunnel, id, 0, TorrentControl.COMMENT_PAGE), page -> comments(id, page)));
+                                tunnel, id, 0, TorrentControl.COMMENT_PAGE),
+                                page -> comments(id, page)));
                     } catch (IllegalArgumentException error) {
                         status.setText(getString(R.string.torrent_error, errorText(error)));
                     }
@@ -2418,9 +2698,9 @@ public final class TorrentsFragment extends Fragment {
                 if (!dialogOwner.ready())
                     return;
                 dialog.dismiss();
-                addComment(id);
+                addComment(id, hash);
             });
-        int shown = textVisible ? Math.min(count, TorrentControl.COMMENT_PAGE) : 0;
+        int shown = textVisible ? commentPage.count() : 0;
         for (int i = 0; i < shown; ++i) {
             String prefix = "comment." + i + ".";
             boolean hidden = "1".equals(fields.get(prefix + "hidden"))
@@ -2429,13 +2709,14 @@ public final class TorrentsFragment extends Fragment {
                     || "true".equals(fields.get(prefix + "local"));
             String localId = fields.getOrDefault(prefix + "id", "");
             try {
-                if (Long.parseLong(localId) <= 0)
+                if (!localId.matches("[1-9][0-9]{0,18}") || Long.parseLong(localId) <= 0)
                     throw new IllegalArgumentException("Invalid comment ID");
             } catch (NumberFormatException error) {
                 throw new IllegalArgumentException("Invalid comment ID");
             }
             MaterialButton entry = UiFactory.button(requireContext());
-            String owner = fields.getOrDefault(prefix + "owner", "");
+            String owner = DisplayText.sanitize(
+                    fields.getOrDefault(prefix + "owner", ""), MAX_COMMENT_OWNER);
             String rating = fields.getOrDefault(prefix + "rating", "0");
             StringBuilder label = new StringBuilder();
             if (hidden)
@@ -2444,13 +2725,15 @@ public final class TorrentsFragment extends Fragment {
                 label.append(getString(R.string.torrent_comment_local)).append(" \u00b7 ");
             label.append(owner.isEmpty() ? getString(R.string.torrent_comment_anonymous) : owner);
             if (ratingsVisible)
-                label.append(" \u00b7 ").append("0".equals(rating)
-                        ? getString(R.string.torrent_comment_no_rating) : rating + "/5");
+                label.append(" \u00b7 ").append(rating.matches("[1-5]")
+                        ? rating + "/5" : getString(R.string.torrent_comment_no_rating));
             String when = commentAge(fields.getOrDefault(prefix + "time", "0"));
             if (!when.isEmpty())
                 label.append(" \u00b7 ").append(when);
-            // Text mode retains hidden previews for moderation.
-            label.append("\n").append(fields.getOrDefault(prefix + "text", ""));
+            // Text mode retains hidden previews for moderation. The
+            // sanitizer is display-only; the wire values stay unchanged.
+            label.append("\n").append(DisplayText.sanitize(
+                    fields.getOrDefault(prefix + "text", ""), MAX_COMMENT_TEXT));
             entry.setText(label.toString());
             final boolean unhide = hidden;
             entry.setOnClickListener(ignored -> {
@@ -2469,13 +2752,16 @@ public final class TorrentsFragment extends Fragment {
                                         String command = TorrentControl.commentId(
                                                 tunnel, id, localId, !unhide);
                                         dialog.dismiss();
+                                        rememberCommentTarget(id, hash);
+                                        commentDialogOpen = true;
+                                        commentPageOffset = commentPage.offset();
                                         // Keep the operator on the
                                         // same page after a
                                         // moderation decision.
                                         request(command,
                                                 result
                                                 -> request(TorrentControl.commentPage(tunnel, id,
-                                                                   offset,
+                                                                   commentPage.offset(),
                                                                    TorrentControl.COMMENT_PAGE),
                                                         refreshed -> comments(id, refreshed)));
                                     } catch (IllegalArgumentException error) {
@@ -2501,8 +2787,12 @@ public final class TorrentsFragment extends Fragment {
                                             String command = TorrentControl.TransferPolicy.read(fields)
                                                     .rate(tunnel, id, localId, choice);
                                             dialog.dismiss();
+                                            rememberCommentTarget(id, hash);
+                                            commentDialogOpen = true;
+                                            commentPageOffset = commentPage.offset();
                                             request(command, result -> request(
-                                                    TorrentControl.commentPage(tunnel, id, offset,
+                                                    TorrentControl.commentPage(tunnel, id,
+                                                            commentPage.offset(),
                                                             TorrentControl.COMMENT_PAGE),
                                                     refreshed -> comments(id, refreshed)));
                                         } catch (IllegalArgumentException error) {
@@ -2519,20 +2809,15 @@ public final class TorrentsFragment extends Fragment {
             empty.setText(R.string.torrent_comments_empty_page);
             content.addView(empty);
         }
-        int next = offset + shown;
-        if (truncated && shown > 0 && next > offset && next < total && next <= MAX_COMMENT_OFFSET) {
-            button(content, R.string.torrent_comments_more, ignored -> {
-                if (!dialogOwner.ready())
-                    return;
-                try {
-                    String command = TorrentControl.commentPage(
-                            tunnel, id, next, TorrentControl.COMMENT_PAGE);
-                    dialog.dismiss();
-                    request(command, page -> comments(id, page));
-                } catch (IllegalArgumentException error) {
-                    status.setText(getString(R.string.torrent_error, errorText(error)));
-                }
-            });
+        if (commentPage.hasNewer()) {
+            int target = commentPage.newerOffset();
+            button(content, R.string.torrent_previous_page, ignored
+                    -> openCommentPage(dialogOwner, dialog, id, hash, target));
+        }
+        if (commentPage.hasOlder()) {
+            int target = commentPage.olderOffset();
+            button(content, R.string.torrent_comments_more, ignored
+                    -> openCommentPage(dialogOwner, dialog, id, hash, target));
         }
         showDialog(dialogOwner, dialog);
     }
@@ -2555,10 +2840,19 @@ public final class TorrentsFragment extends Fragment {
         }
     }
 
-    private void addComment(String id) {
+    private void addComment(String id, String hash) {
         var dialogOwner = dialogBuilder();
         if (!dialogOwner.ready())
             return;
+        boolean restore = commentDraftOpen && commentTargetTunnel == tunnel
+                && commentTargetId.equals(id)
+                && (commentTargetHash.isEmpty() || hash.isEmpty()
+                        || commentTargetHash.equalsIgnoreCase(hash));
+        String initialOwner = restore
+                ? DisplayText.bound(commentDraftOwner, MAX_COMMENT_OWNER) : "";
+        String initialText = restore
+                ? DisplayText.bound(commentDraftText, MAX_COMMENT_TEXT) : "";
+        int initialRating = restore ? Math.max(0, Math.min(commentDraftRating, 5)) : 0;
         LinearLayout form = new LinearLayout(requireContext());
         form.setOrientation(LinearLayout.VERTICAL);
         TextView privacy = new TextView(requireContext());
@@ -2567,20 +2861,25 @@ public final class TorrentsFragment extends Fragment {
         TextInputLayout ownerLayout = new TextInputLayout(requireContext());
         TextInputEditText owner = new TextInputEditText(ownerLayout.getContext());
         owner.setHint(R.string.torrent_comment_owner);
-        owner.setFilters(
-                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(32)});
+        owner.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(MAX_COMMENT_OWNER)});
+        owner.setText(initialOwner);
+        watchCommentDraft(owner, true, this);
         ownerLayout.addView(owner);
         form.addView(ownerLayout);
         TextInputLayout textLayout = new TextInputLayout(requireContext());
         TextInputEditText text = new TextInputEditText(textLayout.getContext());
         text.setHint(R.string.torrent_comment_text);
-        text.setFilters(
-                new android.text.InputFilter[] {new android.text.InputFilter.LengthFilter(512)});
+        text.setFilters(new android.text.InputFilter[] {
+                new android.text.InputFilter.LengthFilter(MAX_COMMENT_TEXT)});
+        text.setText(initialText);
+        watchCommentDraft(text, false, this);
         textLayout.addView(text);
         form.addView(textLayout);
-        final int[] rating = {0};
+        final int[] rating = {initialRating};
         MaterialButton chooseRating = UiFactory.button(requireContext());
-        chooseRating.setText(R.string.torrent_comment_no_rating);
+        chooseRating.setText(initialRating == 0 ? R.string.torrent_comment_no_rating
+                                                : initialRating + "/5");
         chooseRating.setOnClickListener(ignored -> {
             if (!dialogOwner.ready())
                 return;
@@ -2591,17 +2890,30 @@ public final class TorrentsFragment extends Fragment {
                     .setSingleChoiceItems(options, rating[0],
                             (choice, value) -> {
                                 rating[0] = value;
+                                commentDraftRating = value;
                                 chooseRating.setText(options[value]);
                                 choice.dismiss();
                             })
                     .show();
         });
         form.addView(chooseRating);
+        rememberCommentTarget(id, hash);
+        commentDialogOpen = false;
+        commentDraftOpen = true;
+        commentDraftOwner = initialOwner;
+        commentDraftText = initialText;
+        commentDraftRating = initialRating;
         var dialog = dialogOwner.setTitle(R.string.torrent_comment_add)
                              .setView(form)
                              .setNegativeButton(R.string.action_cancel, null)
                              .setPositiveButton(R.string.torrent_comment_publish, null)
                              .create();
+        dialogOwner.onDismiss(() -> {
+            if (changingConfigurations())
+                return;
+            if (commentTargetTunnel == tunnel && commentTargetId.equals(id))
+                clearCommentDraft();
+        });
         dialog.setOnShowListener(ignored
                 -> dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE)
                         .setOnClickListener(view -> {
@@ -2616,12 +2928,18 @@ public final class TorrentsFragment extends Fragment {
                                 // composed comment.
                                 if (!ready())
                                     return;
+                                commentPending = true;
+                                commentDialogOpen = true;
+                                commentPageOffset = 0;
                                 dialog.dismiss();
                                 request(command,
-                                        result
-                                        -> request(TorrentControl.commentPage(tunnel, id, 0,
-                                                           TorrentControl.COMMENT_PAGE),
-                                                refreshed -> comments(id, refreshed)));
+                                        result -> request(TorrentControl.commentPage(
+                                                            tunnel, id, 0,
+                                                            TorrentControl.COMMENT_PAGE),
+                                                refreshed -> {
+                                                    commentPending = false;
+                                                    comments(id, refreshed);
+                                                }));
                             } catch (IllegalArgumentException error) {
                                 textLayout.setError(errorText(error));
                             }
@@ -2655,7 +2973,7 @@ public final class TorrentsFragment extends Fragment {
     private void detachStorage(String hash) {
         if (hash == null || !hash.matches("[0-9a-fA-F]{40}") || currentTunnelName.isEmpty())
             return;
-        // The torrrent is already gone; a failed grant release is
+        // The torrent is already gone; a failed grant release is
         // reported but never resurrects the row. The operation is off
         // the main thread.
         final int expected = generation;

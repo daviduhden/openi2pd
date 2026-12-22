@@ -21,7 +21,7 @@ import org.junit.Test;
 
 import java.util.List;
 
-/*
+/**
  * Pins the Java side of the runtime-administration JNI contract.
  *
  * <p>Every bound here is applied twice: Java rejects an oversized value
@@ -648,6 +648,38 @@ public class RuntimeAdminPolicyTest {
         assertTrue(RuntimeAdminPolicy.parseSubscriptions("").isEmpty());
         assertTrue(RuntimeAdminPolicy.parseSubscriptions(null).isEmpty());
         assertTrue(RuntimeAdminPolicy.parseSubscriptions(repeat('a', 600)).isEmpty());
+    }
+
+    @Test
+    public void boundedValidatorsRejectControlsAndMalformedPatterns() {
+        assertTrue(RuntimeAdminPolicy.isValidTunnelName("web"));
+        assertFalse(RuntimeAdminPolicy.isValidTunnelName("web\u0085"));
+        assertFalse(RuntimeAdminPolicy.isValidAddressName("site.i2p\n"));
+        assertFalse(RuntimeAdminPolicy.isValidDestination("AAAA\t"));
+        assertFalse(RuntimeAdminPolicy.isValidSubscriptionUrl("http://reg.i2p/hosts.txt\n"));
+
+        assertTrue(RuntimeAdminPolicy.isValidBlockedPattern("*.site.i2p"));
+        assertTrue(RuntimeAdminPolicy.isValidBlockedPattern("Sub.Example.I2P"));
+        for (String bad : new String[] {"site.i2p ", "site.i2p\n", ".site.i2p",
+                "-site.i2p", "a..b.i2p", "a.-b.i2p", "a-.b.i2p", "a.i2",
+                "*.example.com", "a/b.i2p", null})
+            assertFalse(RuntimeAdminPolicy.isValidBlockedPattern(bad));
+
+        assertTrue(RuntimeAdminPolicy.isRuntimeLogLevel("debug"));
+        assertTrue(RuntimeAdminPolicy.isRuntimeLogLevel("critical"));
+        for (String bad : new String[] {"", "DEBUG", "Warning", "warn ", "verbose", null})
+            assertFalse(RuntimeAdminPolicy.isRuntimeLogLevel(bad));
+
+        assertTrue(RuntimeAdminPolicy.validRevision("18446744073709551615"));
+        for (String bad : new String[] {"0", "01", "18446744073709551616", "1\n", "", null})
+            assertFalse(RuntimeAdminPolicy.validRevision(bad));
+
+        var note = RuntimeAdminPolicy.addressNote(
+                "revision=18446744073709551615\nnote=*\n");
+        assertEquals("18446744073709551615", note.revision());
+        assertEquals(null, RuntimeAdminPolicy.addressNote(
+                "revision=18446744073709551616\nnote=*\n"));
+        assertFalse(RuntimeAdminPolicy.parseReseedStatus("p".repeat(2000) + "|1|1|0|0|0|").isKnown());
     }
 
     private static String repeat(char value, int count) {
