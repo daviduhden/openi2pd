@@ -10,15 +10,15 @@
 #
 # Maintainer phases: configure/reconfigure create the account and repair
 # only missing paths; abort-upgrade/abort-remove/abort-deconfigure leave
-# the system unchanged; triggered is a no-op because this script owns no
-# trigger state and the debhelper snippets own every service action. An
-# unknown phase is a packaging error and exits non-zero, matching
-# debian/postinst. The script runs as root, is idempotent and aborts on
-# the first failing command (set -e). It never starts or stops the
-# router and performs no network operation; service integration happens
-# at the DEBHELPER marker. Only root-owned, otherwise empty directories
-# are repaired, so any ownership or mode set by the administrator
-# survives an upgrade.
+# the system unchanged; triggered exits 0 before the debhelper marker
+# because this script owns no trigger-maintained state, so no service
+# action runs for that phase. An unknown phase is a packaging error and
+# exits non-zero, matching debian/postinst. The script runs as root, is
+# idempotent and aborts on the first failing command (set -e). It never
+# starts or stops the router and performs no network operation; service
+# integration on configure/reconfigure happens at the DEBHELPER marker.
+# Only root-owned, otherwise empty directories are repaired, so any
+# ownership or mode set by the administrator survives an upgrade.
 #
 
 set -e
@@ -71,9 +71,9 @@ abort-upgrade | abort-remove | abort-deconfigure)
 	exit 0
 	;;
 triggered)
-	# A deferred trigger activation is not a configuration step: the
-	# debhelper snippets own the service action and no state here is
-	# trigger-maintained.
+	# A deferred trigger activation is not a configuration step: no
+	# state here is trigger-maintained, and exiting before the
+	# DEBHELPER marker intentionally runs no service snippet.
 	exit 0
 	;;
 *)

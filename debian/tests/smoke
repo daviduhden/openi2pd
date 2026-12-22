@@ -5,27 +5,20 @@
 # openi2pd: smoke.
 #
 # Bounded, non-destructive autopkgtest for the installed packages. It
-# checks
-# the package split, conffiles, service/init/tmpfiles wiring, user and
-# directories, and static syntax only. It never starts the router or
-# uses the
-# network.
+# checks the package split, conffiles, service/init/tmpfiles wiring,
+# user and directories, installed payload and shell/Perl syntax. It
+# runs the installed binaries only for --version probes, runs perl -c
+# and optional local validators (systemd-analyze, apparmor_parser,
+# desktop-file-validate) when installed, and otherwise uses read-only
+# dpkg-query/grep/stat probes. It never starts the router, contacts the
+# network or modifies installed state.
 #
 # Invocation: run by autopkgtest after the built packages are installed,
-# with
-# the dpkg database and both packages available; it reads the installed
-# paths
-# and changes no file. Optional validators (systemd-analyze,
-# apparmor_parser,
-# desktop-file-validate) run only when installed. Each check prints
-# FAIL: on
-# stderr and exits 1 at the first mismatch; the final line is the pass
-# marker. A
-# package install may already have started the router through
-# invoke-rc.d, so
-# the test inspects the installation and leaves any running instance and
-# its
-# state untouched.
+# with the dpkg database and both packages available. Each check prints
+# FAIL: on stderr and exits 1 at the first mismatch; the final line is
+# the pass marker. A package install may already have started the router
+# through invoke-rc.d, so the test inspects the installation and leaves
+# any running instance and its state untouched.
 #
 
 set -eu
@@ -118,9 +111,8 @@ if printf '%s\n' "$conffiles" | grep -F ' /var/' >/dev/null; then
 	fail "a /var path is registered as a conffile"
 fi
 
-# Service integration: one native unit, one executable SysV fallback and
-# a
-# tmpfiles policy for non-systemd managers.
+# Service integration: one native systemd unit, one executable SysV
+# fallback and a systemd-tmpfiles policy for systemd hosts.
 unit=
 for candidate in /lib/systemd/system/i2pd.service \
 	/usr/lib/systemd/system/i2pd.service; do
@@ -152,10 +144,8 @@ grep -qE '^d /run/i2pd 0700 i2pd i2pd ' "$tmpfiles" ||
 	fail "$tmpfiles lacks the runtime directory"
 
 # A native systemd unit plus a SysV script must not start the daemon
-# twice.
-# The unit has exactly one ExecStart and the maintainer script must not
-# issue
-# a manual systemctl/invoke-rc.d start.
+# twice. The unit has exactly one ExecStart and the maintainer script
+# must not issue a manual systemctl/invoke-rc.d start.
 execstart_count=$(grep -c '^ExecStart=' "$unit" || true)
 [ "$execstart_count" -eq 1 ] || fail "$unit must have exactly one ExecStart"
 
@@ -197,11 +187,9 @@ if command -v systemd-analyze >/dev/null 2>&1; then
 fi
 
 # Optional OpenRC/runit installation paths are checked statically when
-# present.
-# OpenRC reuses /etc/init.d/i2pd on Debian-derived systems, so the
-# syntax check
-# above covers it; runit/s6 paths are tested if a local package supplies
-# them.
+# present. OpenRC reuses /etc/init.d/i2pd on Debian-derived systems, so
+# the syntax check above covers it; runit/s6 paths are tested if a local
+# package supplies them.
 for runit_run in /etc/sv/i2pd/run /etc/s6/sv/i2pd/run; do
 	if [ -e "$runit_run" ]; then
 		sh -n "$runit_run" || fail "invalid runit script: $runit_run"
@@ -264,12 +252,11 @@ dpkg-query -L i2pd | grep -qE '/usr/share/man/man1/i2pdctl\.1(\.gz)?$' ||
 dpkg-query -L i2pd-tui | grep -qE '/usr/share/man/man1/i2pd-tui\.1(\.gz)?$' ||
 	fail "i2pd-tui.1 is not owned by i2pd-tui"
 # A package installation may have started the router through
-# invoke-rc.d;
-# this test does not stop or restart it and never touches router state.
+# invoke-rc.d; this test does not stop or restart it and never touches
+# router state.
 
 # i2pdctl is Perl with an openssl fallback; syntax-check it without
-# executing
-# a request.
+# executing a request.
 perl -c /usr/bin/i2pdctl >/dev/null 2>&1 || fail "i2pdctl failed perl -c"
 command -v openssl >/dev/null 2>&1 || fail "missing openssl command"
 

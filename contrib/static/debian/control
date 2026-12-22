@@ -18,7 +18,7 @@ Rules-Requires-Root: no
 
 Package: i2pd
 Architecture: amd64 arm64 armhf i386 s390x
-Pre-Depends: ${misc:Pre-Depends}
+Pre-Depends: ${misc:Pre-Depends}, init-system-helpers (>= 1.54~)
 Depends: adduser, ${misc:Depends}
 Description: Full-featured C++ implementation of I2P client (static build)
  I2P (Invisible Internet Protocol) is a universal anonymous network layer.

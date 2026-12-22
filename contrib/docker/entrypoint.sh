@@ -4,14 +4,20 @@
 #
 # openi2pd: entrypoint.
 #
-# Container entrypoint that links mounted certificates into the
-# data directory, forwards extra arguments to i2pd and execs the router.
-# --help runs the router's own help without starting it.
+# Container entrypoint that links the image-baked certificate tree into
+# the persisted data directory, prepends image default arguments and
+# execs the router. --help runs the router's own help without touching
+# the data directory or starting the router.
+#
+# DATA_DIR and DEFAULT_ARGS are required ENV values supplied by the
+# image and may be overridden by the operator. DATA_DIR must be writable
+# by the runtime user so the certificate link can be created; the baked
+# certificate directory itself is read-only reference data.
 #
 
 COMMAND=/usr/local/bin/i2pd
-# DATA_DIR and DEFAULT_ARGS come from image ENV and may be overridden
-# by the operator. The runtime user needs write access to DATA_DIR.
+# The runtime user needs write access to DATA_DIR; see the header for
+# the ENV contract. Only the first argument selects the help fast path.
 
 if [ "$1" = "--help" ]; then
 	set -- "$COMMAND" --help

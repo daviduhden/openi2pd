@@ -158,6 +158,8 @@ assert_contains("${static_debian_control}" "Rules-Requires-Root: no"
   "static package must not require root for binary targets")
 assert_absent("${static_debian_control}" "Rules-Requires-Root: binary-targets"
   "static package still uses the obsolete binary-targets value")
+assert_contains("${static_debian_control}" "Pre-Depends: \${misc:Pre-Depends}, init-system-helpers (>= 1.54~)"
+  "static package must require init-system-helpers for generated maintainer scripts")
 
 assert_contains("${debian_control}" "Pre-Depends: \${misc:Pre-Depends}, init-system-helpers (>= 1.54~)"
   "main package must keep generated pre-dependencies and require invoke-rc.d flag support")
@@ -288,8 +290,8 @@ assert_absent("${debian_i2pd_lintian}" "i2pd-tui:"
   "daemon Lintian overrides must not contain the TUI package")
 assert_contains("${debian_tui_lintian}" "i2pd-tui: possible-gpl-code-linked-with-openssl"
   "TUI Lintian override must be in the TUI package file")
-assert_contains("${packaging_workflow}" "grep -Eq 'static(-pie)? linked' static-file.txt"
-  "static-musl verification must accept static PIE file descriptions")
+assert_contains("${packaging_workflow}" "grep -Eq 'statically linked|static-pie linked' static-file.txt"
+  "static-musl verification must accept static and static PIE file descriptions")
 foreach(required IN ITEMS
     "dpkg-buildpackage -us -uc -b 2>&1 | tee ../debian-build.log"
     "Unknown DWARF DW_FORM_0x1f2[01]"

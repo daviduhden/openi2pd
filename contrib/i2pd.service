@@ -63,6 +63,11 @@ SendSIGKILL=yes
 # StartLimitIntervalSec/StartLimitBurst in [Unit] bound the retry rate.
 # A confirmed TUI restart uses a clean, distinct exit only after
 # ordered shutdown. Keep this opt-in and both directives together.
+# OPENI2PD_RESTART opts this invocation into that restart protocol; the
+# daemon arms it only in foreground service mode when its parent is
+# PID 1 and systemd supplied a valid INVOCATION_ID. Status 75 is treated
+# as success yet forces a fresh start so the TUI can confirm a new
+# generation.
 Environment=OPENI2PD_RESTART=systemd-v1
 SuccessExitStatus=75
 RestartForceExitStatus=75
