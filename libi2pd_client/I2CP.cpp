@@ -2367,7 +2367,7 @@ namespace client
 	void I2CPSession::ReconfigureSessionMessageHandler (const uint8_t * buf, size_t len)
 	{
 		I2CPSessionStatus status = eI2CPSessionStatusInvalid; // rejected
-		auto destination = GetDestination ();
+		auto destination = PinDestination ();
 		if (len > sizeof (uint16_t))
 		{
 			const uint16_t sessionID = bufbe16toh (buf);
@@ -2496,7 +2496,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: Unexpected sessionID ", sessionID);
 			return;
 		}
-		auto destination = GetDestination ();
+		auto destination = PinDestination ();
 		if (!destination)
 		{
 			LogPrint (eLogError, "I2CP: CreateLeaseSetMessage without a session destination");
@@ -2589,7 +2589,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: Unexpected sessionID ", sessionID);
 			return;
 		}
-		auto destination = GetDestination ();
+		auto destination = PinDestination ();
 		if (!destination)
 		{
 			LogPrint (eLogError, "I2CP: CreateLeaseSet2Message without a session destination");
@@ -2777,7 +2777,7 @@ namespace client
 				SendMessageStatusMessage (request.nonce, eI2CPMessageStatusBadMessage, request.sessionID);
 			return;
 		}
-		auto destination = GetDestination ();
+		auto destination = PinDestination ();
 		const auto admitted = I2CPSendPolicy::Clock::now ();
 		const auto now = i2p::util::GetMillisecondsSinceEpoch ();
 		switch (CheckI2CPSendMessage (request, m_SessionID.load (), destination != nullptr, now))
@@ -2917,7 +2917,7 @@ namespace client
 			SendHostReplyMessage (requestID, sessionID, nullptr);
 			return;
 		}
-		auto ownDestination = GetDestination ();
+		auto ownDestination = PinDestination ();
 		i2p::data::IdentHash ident;
 		std::shared_ptr<const i2p::data::BlindedPublicKey> blinded;
 		if (request.hasHost)
@@ -3046,7 +3046,7 @@ namespace client
 			{
 				// Never log the key or the secret, only the scheme.
 				LogPrint (eLogWarning, "I2CP: Blinded LeaseSet needs client auth type ",
-					(int)(haveInfo ? blindingInfo.authType : eI2CPBlindingAuthNone));
+					static_cast<int> (blindingInfo.authType));
 				SendHostReplyMessage (requestID, sessionID, nullptr, request.requestOptions, result);
 				return;
 			}
@@ -3075,7 +3075,8 @@ namespace client
 			return;
 		}
 		std::weak_ptr<I2CPSession> weak = shared_from_this ();
-		auto complete = [weak, requestID, sessionID, blinded, requestedStoreKey, requestOptions] (
+		auto complete = [weak, requestID, sessionID, blinded, requestedStoreKey,
+							requestOptions = request.requestOptions] (
 							std::shared_ptr<i2p::data::LeaseSet> leaseSet)
 		{
 			auto s = weak.lock ();
@@ -3201,7 +3202,7 @@ namespace client
 			LogPrint (eLogError, "I2CP: DestLookupMessage is too short ", len);
 			return;
 		}
-		auto destination = GetDestination ();
+		auto destination = PinDestination ();
 		if (destination)
 		{
 			auto ls = destination->FindLeaseSet (buf);

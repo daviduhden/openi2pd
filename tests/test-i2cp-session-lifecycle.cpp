@@ -46,6 +46,8 @@ namespace i2p::client
 // a remote floodfill. Replies take the production DatabaseStore path.
 struct LeaseSetLookupTestAccess
 {
+	static auto Pin (I2CPSession & session) { return session.PinDestination (); }
+
 	// Retain the lookup while its own timer publishes expiration.
 	// Call the late completions only after observing that frame.
 	static std::function<void ()> HoldExpired (I2CPDestination & destination, const data::IdentHash & identity)
@@ -647,7 +649,8 @@ void TestSendStatuses ()
 	const auto id = CreateSession (socket, local, true);
 	auto session = server.FindSessionByID (id);
 	assert (session);
-	auto destination = std::const_pointer_cast<I2CPDestination> (session->GetDestination ());
+	auto destination = LeaseSetLookupTestAccess::Pin (*session);
+	assert (destination == session->GetDestination ());
 	assert (destination);
 	auto status = [&] (uint32_t nonce, uint8_t code)
 	{

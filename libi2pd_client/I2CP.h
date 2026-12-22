@@ -606,8 +606,7 @@ namespace client
 		/// A session being retired may already have detached it.
 		std::shared_ptr<const I2CPDestination> GetDestination () const
 		{
-			std::lock_guard lock (m_DestinationMutex);
-			return m_Destination;
+			return PinDestination ();
 		}
 
 		// called from I2CPDestination
@@ -656,6 +655,15 @@ namespace client
 		void GetBandwidthLimitsMessageHandler (const uint8_t * buf, size_t len);
 
 	private:
+		friend struct LeaseSetLookupTestAccess;
+		// Pin for session operations without holding the destination lock
+		// across destination calls. Stop may detach the owner.
+		std::shared_ptr<I2CPDestination> PinDestination () const
+		{
+			std::lock_guard lock (m_DestinationMutex);
+			return m_Destination;
+		}
+
 		void ReadProtocolByte ();
 		void ReceiveHeader ();
 		void HandleReceivedHeader ();

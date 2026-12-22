@@ -99,6 +99,11 @@ peer or add a hidden external checkout. The reference is for reading only.
 
 ## Known issues and decisions
 
+- Keep I2CP server snapshots read-only. Session handlers pin a mutable
+  destination under the same mutex and release the lock before use.
+  Capture HostLookup option flags by value because the request borrows
+  the receive buffer. Check SAM overrides on every session variant.
+
 - For delegated NTCP2, trace both session admission paths through
   `NTCP2Stream` and the Linux relay in `privsep/Stream.cpp`. Match the
   IPC generation and request independently of the connection attempt.

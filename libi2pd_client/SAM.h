@@ -1551,10 +1551,10 @@ namespace client
 
 		SAMSingleSession (
 			SAMBridge & parent, std::string_view name, SAMSessionType type, std::shared_ptr<ClientDestination> dest);
-		~SAMSingleSession ();
+		~SAMSingleSession () override;
 
-		std::shared_ptr<ClientDestination> GetLocalDestination () { return localDestination; };
-		void StopLocalDestination ();
+		std::shared_ptr<ClientDestination> GetLocalDestination () override { return localDestination; }
+		void StopLocalDestination () override;
 	};
 
 	struct SAMMasterSession : public SAMSingleSession
@@ -1562,7 +1562,7 @@ namespace client
 		std::set<std::string, std::less<>> subsessions;
 		SAMMasterSession (SAMBridge & parent, std::string_view name, std::shared_ptr<ClientDestination> dest)
 			: SAMSingleSession (parent, name, SAMSessionType::eSAMSessionTypeMaster, dest) { };
-		void Close ();
+		void Close () override;
 	};
 
 	struct SAMSubSession : public SAMSession
@@ -1579,8 +1579,8 @@ namespace client
 			uint16_t port, uint8_t listenProtocol = 0);
 		~SAMSubSession () override;
 		// implements SAMSession
-		std::shared_ptr<ClientDestination> GetLocalDestination ();
-		void StopLocalDestination ();
+		std::shared_ptr<ClientDestination> GetLocalDestination () override;
+		void StopLocalDestination () override;
 	};
 
 	enum class SAMSessionCreateError
