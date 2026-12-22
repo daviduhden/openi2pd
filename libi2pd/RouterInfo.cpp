@@ -1395,7 +1395,7 @@ namespace data
 			LogPrint (eLogError, "RouterInfo: Artifact name is not a canonical identity hash");
 			return false;
 		}
-		const size_t identityLen = GetIdentityBufferLen (buf->data (), len);
+		size_t identityLen = GetIdentityBufferLen (buf->data (), len);
 		// SHA256() writes through its third argument, and IdentHash exposes
 		// only a const data() view, so hash into a local array and compare.
 		uint8_t actual[IdentHash::len] { };

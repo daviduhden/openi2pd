@@ -576,6 +576,8 @@ namespace data
 		CompatibleTransports GetReachableTransports () const { return m_ReachableTransports.load (); };
 		void SetReachableTransports (CompatibleTransports transports) { m_ReachableTransports.store (transports); };
 		void SetCongestion (Congestion c) { m_Congestion.store (c); };
+		AddressesPtr CloneAddresses () const;
+		bool InstallAddresses (AddressesPtr addresses);
 
 	private:
 		bool LoadFile (const std::string & fullPath);
@@ -589,8 +591,6 @@ namespace data
 		uint8_t ExtractAddressCaps (std::string_view value) const;
 		bool UpdateIntroducers (std::shared_ptr<Address> address, uint64_t ts);
 		std::shared_ptr<Address> CloneAddress (const Address & source) const;
-		AddressesPtr CloneAddresses () const;
-		bool InstallAddresses (AddressesPtr addresses);
 		template <typename Filter> std::shared_ptr<const Address> GetAddress (Filter filter) const;
 		virtual bool StoresProperties () const { return false; };
 		virtual std::shared_ptr<Buffer> NewBuffer () const;

@@ -1895,7 +1895,7 @@ namespace data
 						service, PhaseBudget (hostDeadline), token,
 						[&]
 						{
-							boost::asio::async_read_some (sock, boost::asio::buffer (responseChunk),
+							sock.async_read_some (boost::asio::buffer (responseChunk),
 								[&] (const boost::system::error_code & ec, std::size_t count)
 								{
 									readError = ec;
